@@ -1,5 +1,242 @@
 # ChatGPT instruction comparison
 
+## Resolving executed LibJS bodies before preparing uncalled templates
+
+At the quiet checkpoint, the document scheduler used to prepare a
+module or classic-script template batch before resolving each slice
+of executed-function cache keys. On a large cold queue, this put
+uncalled-function preparation ahead of work that could attach native
+entries for code the page had already run.
+
+The experimental policy holds template preparation until the
+executed-function cache-key queue is empty. The scheduler still starts eager batches as
+before and resumes template preparation once the executed-key queue
+is empty. Module templates retain precedence over classic-script
+templates, and the switch shares the same disk keys and bytecode
+cache.
+
+### Focused checks
+
+The native disk cache, startup batch, cache completion, classic
+script template and cache abandonment suites passed 30 executions
+across both policies with default GC, no GC and poisoned production
+preallocation. The regression verifies that the scheduler yields to
+an unresolved queue, continues yielding after a partial slice, and
+allows templates again once the queue is fully resolved. It also
+covers a new VM without a cache and a sibling on an existing cache.
+
+The V 0.5.2 staged compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The focused commands used `-enable-globals -memory-limit 10G -cc clang
+-parallel-cc`. Production added `-prod -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. The 3 GiB guards exited zero
+at 1,104,805,888, 1,105,838,080 and 1,696,727,040 bytes peak sampled
+RSS. The exact AST corpus passed 99 of 100 and retained the
+`classes.js` mismatch.
+
+### Managed build and measurement protocol
+
+The managed build of `51edba1a54a7a8c1bf9fa20d6d709f0e58c1d219`
+used literal V `-prod -parallel-cc` in 33 C units. Its executable
+SHA-256 was
+`026361f59919de75a103bb39f47a72ad8ebc21bb715c1dc7cd517d6d7d0c7b9b`.
+Build and headless smoke guards exited zero at 9,458,827,264
+and 82,378,752 bytes peak RSS.
+
+Both timed cohorts pinned the sealed original-origin ChatGPT homepage,
+author scripts, executable identities and reference PNG. They used
+an unfocused 1024×768 viewport at 2×, a five-second settle and fresh
+private profiles and HTTP caches. OS filesystem and shader caches
+were retained. The scope starts at exclusive coalition creation and
+includes exited owned helpers. Vox reads at encoded PNG. Brave
+brackets PNG encoding and CDP delivery. GPU and outside-coalition
+work are excluded. Core Graphics verified all window bounds on the
+built-in display. The sealed manifest and reference PNG SHA-256
+values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+### Same-build cold scheduling comparison
+
+Both settings ran seven alternating pairs in the same executable.
+All 14 processes passed content, exact pixels, laptop placement,
+ownership and zero browser/kernel exit checks.
+
+| Pair | Interleaved instructions | Executed keys first | Compiled bodies, interleaved / priority | Module functions prepared, interleaved / priority | Module yields under priority |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,499,407,282 | 26,041,325,036 | 7,204 / 6,843 | 6,277 / 3,502 | 30 |
+| 2 | 26,306,020,018 | 26,848,103,573 | 6,821 / 6,568 | 5,992 / 3,305 | 30 |
+| 3 | 26,733,417,735 | 26,381,764,484 | 6,695 / 8,211 | 6,134 / 5,461 | 8 |
+| 4 | 25,759,830,624 | 26,292,939,991 | 6,684 / 6,846 | 6,150 / 3,506 | 30 |
+| 5 | 25,681,663,774 | 26,095,703,143 | 6,697 / 5,287 | 5,733 / 3,027 | 30 |
+| 6 | 25,596,962,108 | 26,670,474,005 | 7,201 / 6,437 | 6,084 / 3,216 | 30 |
+| 7 | 25,683,313,596 | 25,591,611,401 | 7,330 / 4,649 | 6,045 / 2,910 | 30 |
+
+Median instructions rose from 25,759,830,624 to 26,292,939,991 (2.07%).
+Priority used fewer instructions in three pairs. It left fewer
+uncalled module functions prepared in all seven pairs. Variation
+in completed native compilation and overlapping instruction ranges
+leave the size of a launch regression uncertain. The default returns
+to interleaved preparation. Set
+`VOX_LIBJS_NATIVE_CACHE_RESOLVE_EXECUTED_KEYS_FIRST=1` to opt in.
+
+The comparison driver and memory guard exited zero. The guard
+adopted 28 processes and sampled 746,455,040 bytes peak RSS.
+Trial start times ran from 16:40:02 to 16:43:13 UTC on 18 logical
+CPUs, with one-minute loads of 23.32–38.55.
+
+### Cold comparison against Brave with executed-key priority
+
+This cohort used the original default-on executable. Brave was
+158.1.100.62 (Chromium 158.0.8127.108). Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,048,629,983 | 17,296,555,305 | 17,336,015,022 | 6,836 |
+| 2 | 26,310,768,134 | 16,995,737,226 | 17,006,457,067 | 6,048 |
+| 3 | 25,864,500,437 | 17,453,658,795 | 17,453,983,387 | 6,851 |
+| 4 | 26,916,419,692 | 17,094,388,360 | 17,103,341,682 | 6,056 |
+| 5 | 26,776,071,349 | 17,899,826,296 | 17,912,710,866 | 5,536 |
+| 6 | 27,549,281,546 | 18,923,534,039 | 18,937,981,449 | 6,563 |
+| 7 | 26,714,576,941 | 18,582,564,411 | 18,588,626,717 | 8,781 |
+
+Vox's median was **26,714,576,941**. Brave's median
+lower bound was **17,453,658,795**. The highest
+Vox count divided by the lowest Brave lower bound was
+**1.62095**. All seven pairs passed content,
+exact pixels, laptop placement and ownership with zero browser and
+kernel exits. Driver and guard exited 1 on the performance gate.
+The guard adopted 56 processes and sampled 869,384,192 bytes
+peak RSS. Trial starts ranged from 16:43:32 to 16:46:17 UTC
+with one-minute loads of 17.08–24.90.
+
+### Instrumented cold replay
+
+Both traces used LibJS, matched full content and exact reference
+pixels on the built-in display, and reported zero external compiler
+invocations. The direct launches shared the observer's coalition.
+Stage counts cover the browser main thread through encoded PNG.
+Browser, observer and memory guard exited zero in both cases.
+
+| Measure | Interleaved | Executed keys first |
+| --- | ---: | ---: |
+| First native batch-ready callback since browser main | 3.005 s | 2.981 s |
+| Native batch-ready callbacks before capture | 75 | 55 |
+| Compiled bodies at capture | 8,653 | 6,501 |
+| Native entries | 126,650 | 133,661 |
+| Direct native steps | 2,803,395 | 3,035,323 |
+| Module functions prepared | 6,099 | 3,598 |
+| Executable preparation calls | 8,644 | 6,756 |
+| Exclusive executable preparation instructions | 2,491,632,737 | 1,662,831,464 |
+| Exclusive Promise job instructions | 5,117,456,011 | 4,924,780,473 |
+| Exclusive queued-microtask instructions | 3,295,970,667 | 3,094,659,438 |
+| Main-thread instructions through PNG | 37,530,557,151 | 35,271,130,529 |
+
+The traces produced different amounts of compiled code and include
+instrumentation overhead. The unprofiled cohort determines the
+launch result. Peak sampled RSS was 717,176,832 and 728,858,624
+bytes, respectively.
+
+In both traces only about 43 million of the measured Promise-job
+instructions came before the first native batch-ready callback
+completed. All measured queued-microtask instructions came after
+that point. In the interleaved trace, 5,074,742,342 exclusive
+Promise-job instructions and 3,295,970,667 queued-microtask
+instructions remained after the callback. The ready event marks
+one batch becoming available. The later jobs can still call bodies
+that have yet to compile.
+
+### Trained native cache under both policies
+
+Both fresh training visits used a 39-second settle and compiled
+14,751 bodies without external Clang. Each finished all 263
+module template jobs and prepared 13,701 module functions with
+zero unsupported bodies. They recorded 40,171 native entries
+under interleaving and 34,552 under executed-key priority.
+
+Each fresh revisit reopened its corresponding cache with
+`VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`.
+
+| Measure | Interleaved | Executed keys first |
+| --- | ---: | ---: |
+| Compiled bodies reopened | 4,398 | 4,396 |
+| Native entries | 391,795 | 391,777 |
+| Direct native steps | 14,186,943 | 14,186,779 |
+| Native cache misses | 0 | 0 |
+| New compiled bodies or compiler calls | 0 | 0 |
+| Training peak RSS, bytes | 711,278,592 | 726,073,344 |
+| Revisit peak RSS, bytes | 565,592,064 | 570,834,944 |
+
+All four launches confirmed LibJS content, reference pixels and
+laptop placement. Browser, observer and guard exited zero.
+
+The live signed-out check on the original executable submitted the
+test prompt and displayed “hello” through the configured SOCKS proxy.
+It exercised LibJS with JavaScriptCore uninitialized, compiled
+9,004 bodies and made 1,019,542 native entries. It recorded zero
+uncaught script errors, used the laptop display, and exited zero
+under the guard at 945,684,480 bytes peak RSS.
+
+### Restored default
+
+Commit `c171c8ba5c1580e2cc79244aee6623bcc5fa4fa2` makes key
+priority opt-in. After that change the native disk cache and
+startup batch suites passed 18 further executions. The tests used
+the unset, explicit interleaved and explicit priority settings
+in each of default GC, no GC and poisoned production preallocation.
+The focused guard exits were zero with peak RSS of 1,046,872,064,
+1,020,084,224 and 1,667,481,600 bytes.
+
+The rebuilt executable SHA-256 was
+`3a0acc5fe23287a18eacdf6f5b2f5ac947709d26da4ac38c11e882bfe929e78c`.
+It used literal V `-prod -parallel-cc` in 33 C units.
+The managed build guard exited zero at 10,890,838,016 bytes peak RSS.
+The explicit LibJS headless smoke guard exited zero at
+34,996,224 bytes peak RSS.
+
+Seven further alternating cold pairs used the same sealed input
+and capture protocol on the laptop display, with the priority
+switch unset. Native compilation stayed enabled. All seven Vox
+audits recorded zero module-template yields to executed keys.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,007,197,556 | 17,221,610,458 | 17,237,081,828 | 6,817 |
+| 2 | 26,188,103,488 | 17,188,673,687 | 17,198,745,320 | 6,564 |
+| 3 | 25,406,054,386 | 17,772,853,903 | 17,782,056,560 | 6,048 |
+| 4 | 26,330,903,485 | 17,195,115,378 | 17,198,459,152 | 6,953 |
+| 5 | 25,996,512,055 | 17,629,531,459 | 17,631,251,944 | 7,074 |
+| 6 | 25,965,870,712 | 17,242,856,651 | 17,253,387,839 | 6,696 |
+| 7 | 25,939,154,935 | 17,620,203,566 | 17,621,962,071 | 4,128 |
+
+Vox's median was **25,996,512,055**. Brave's median
+lower bound was **17,242,856,651**. The highest
+Vox observation divided by the lowest Brave bound was
+**1.53188**. Every pair passed content, exact pixels, display
+placement and ownership with zero browser and kernel exits.
+The driver and guard exited 1 on the performance gate.
+The guard adopted 57 processes and sampled 890,617,856 bytes
+peak RSS. Trial starts ranged from 16:56:38 to 16:59:34 UTC
+with one-minute loads of 33.01–39.27.
+
+A fresh instance of the restored default reopened
+**4,404 compiled bodies** with the compiler disabled and
+ran 391,797 native entries and 14,187,070 directly
+lowered steps. It had zero cache misses and matched the complete
+content audit and exact reference pixels. Browser, observer and guard exited zero at
+742,375,424 bytes peak RSS.
+
+Live signed-out ChatGPT displayed “hello” after prompt submission
+in the same rebuilt executable on the laptop display. It used
+the configured SOCKS proxy and recorded 9,237 compiled
+bodies, 1,111,119 native LibJS entries, JavaScriptCore
+uninitialized and zero uncaught script errors.
+Browser, observer and guard exited zero at
+997,244,928 bytes peak RSS.
+
 ## Checking pseudo-element candidates through the combined layer index
 
 The preceding active cold profile spent 3,154,320,275 exclusive
