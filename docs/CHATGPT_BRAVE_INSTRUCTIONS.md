@@ -1,5 +1,210 @@
 # ChatGPT instruction comparison
 
+## Planning LibJS compiled call arguments in one pass
+
+The previous cold stack sample found a generic V array read in
+`native_call_argument_span` while preparing arm64 tables. The
+planner formerly built an operand view to check a contiguous span.
+For scattered two-argument calls it then resolved the same two
+slots again to build the packed pair. Commit `bcadc93b7` checks
+the argument range once, reads its words directly, and uses the
+same resolved slots for either plan. Individual operands still
+use the checked slot resolver. Empty lists, invalid ranges, and
+unrepresentable pairs retain the normal VM path.
+`VOX_LIBJS_DIRECT_NATIVE_CALL_ARGUMENT_PLANS=0` selects the previous
+planner on the same executable.
+
+### Table preparation fixtures
+
+Seven alternating fresh-process pairs per fixture measured retired
+instructions on the calling thread using staged production
+preallocation. Parsing, bytecode compilation, and cache-key
+preparation happened before timing. The fixtures ran no author code
+and mapped no native images. The synthetic workload prepared 7,680
+calls across 768 bodies. The five largest JavaScript modules from
+the archived signed-out ChatGPT assets prepared 22,677 calls
+across 6,512 bodies and 333,898 instruction rows. The archived
+workload selected 12,386 spans and 2,531 packed pairs under
+both policies.
+
+Direct planning used 6.64% fewer median instructions on the
+call-heavy fixture and 0.61% fewer on the archived fixture.
+All 28 runs exited zero and produced byte-identical output within
+each fixture. Table hashes were
+`2b62e334d1b66b700f6bcf713976c73bc4a8bf3ad3958e4c4e5e854a42552229`
+and `44f07273635ba78981a12d506e7e67c6569da2fcc878829628aa35054e38800e`.
+The fixture source SHA-256 was
+`e9bee3b980c6af35c8b192a07ddbffb7bdd106f60b74280aaf818e7bbfbed11a`
+and the executable SHA-256 was
+`e38843fd679c28353bed62af1f9148bb3b0fd378becd767088f43ee91423a9a8`.
+
+| Pair | Call-heavy fixture, generic / direct | Archived ChatGPT modules, generic / direct |
+| ---: | ---: | ---: |
+| 1 | 7,529,813 / 6,912,651 | 113,001,811 / 112,332,096 |
+| 2 | 7,403,283 / 6,912,319 | 113,133,672 / 112,242,909 |
+| 3 | 7,403,429 / 6,898,937 | 112,960,624 / 112,382,059 |
+| 4 | 7,408,347 / 6,907,692 | 113,262,019 / 112,348,827 |
+| 5 | 7,439,105 / 6,915,278 | 113,026,365 / 112,296,710 |
+| 6 | 7,403,793 / 6,923,022 | 113,025,612 / 112,229,336 |
+| 7 | 7,398,935 / 6,879,737 | 113,222,919 / 112,371,034 |
+| Median | 7,403,793 / 6,912,319 | 113,026,365 / 112,332,096 |
+
+### Focused checks
+
+The native bulk-function, arm64 bulk and call-execution suites
+passed 18 executions under both policies in default GC, no GC
+and staged production preallocation. The differential case
+checked adjacent, scattered, repeated, wide, malformed and
+out-of-range operands and preserved the existing plan rows.
+The runtime suites exercised native calls, reentrant frame
+storage, exceptions and fallback.
+
+V `0.5.3 8880c52` SHA-256 was
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`.
+The default and no-GC runs used `-enable-globals -memory-limit 10G
+-cc clang`. Staged V SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`,
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and
+arena and retired-heap poisoning. The focused compile guards
+sampled up to 1,658,585,088 bytes of aggregate RSS.
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Production browser
+
+The managed C `-prod -parallel-cc` build used 33 units. Executable
+SHA-256 was `754d6bcee7f48f74f34fd79df3f09915406923e705c77200fb60596abac492ce`.
+Its input seal `c46941ae78d0be7ee795f6997f5a6fbd4db52056bf756166212ce23be0828e25`
+includes pre-existing checkout changes. The build and headless
+smoke guards exited zero at peaks of 10,800,381,952 and
+34,668,544 bytes of sampled RSS.
+
+The comparison used the original-origin disk replay, original
+author scripts, empty private profiles and caches, an unfocused
+1024×768 document viewport at 2×, and a five-second settle. Core
+Graphics verified the 1728×1117 built-in display. OS filesystem
+and shader caches were retained. Counters began at creation of
+each browser's exclusive resource coalition and included owned
+processes that exited. Vox ended at document PNG encoding. Brave's
+interval bracketed CDP PNG delivery and included native window
+and target setup. GPU device work and outside services were excluded.
+
+The 1,411 pinned inputs included archive manifest SHA-256
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and unchanged reference PNG SHA-256
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave CDP reported `Chrome/158.0.8127.108`. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Cold Vox and Brave
+
+| Pair | Vox with LibJS | Brave interval through CDP delivery | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,822,351,957 | 17,198,911,676–17,225,189,483 | 3,879 |
+| 2 | 27,117,970,935 | 17,209,018,220–17,220,938,555 | 5,159 |
+| 3 | 26,241,240,840 | 17,152,463,085–17,167,571,113 | 5,286 |
+| 4 | 25,963,908,035 | 17,090,443,398–17,090,697,062 | 4,261 |
+| 5 | 26,692,959,477 | 17,217,409,441–17,242,587,189 | 4,522 |
+| 6 | 26,294,430,110 | 17,140,667,498–17,149,453,973 | 4,768 |
+| 7 | 26,739,524,791 | 17,152,655,490–17,186,964,606 | 4,512 |
+| Median with Brave lower bound | 26,294,430,110 | 17,152,655,490 | |
+
+Trials ran from 03:52:31 to 03:54:44 UTC on December 7, 2026, with
+one-minute loads of 9.20–14.99 on an 18-CPU host.
+All browser and kernel exits were zero. Every content, pixel,
+built-in display and applicable process-ownership check passed.
+The guard adopted 60 process identities, sampled up to
+881,131,520 bytes of aggregate RSS, and exited 1
+because Vox missed the speed threshold. The highest observed Vox
+count divided by the lowest Brave lower bound was
+1.586733.
+
+### Same-build call-plan control
+
+| Pair | Generic call plans | Direct call plans | Compiled bodies generic / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,967,840,224 | 27,131,864,651 | 6,176 / 4,909 |
+| 2 | 29,155,281,657 | 26,425,006,541 | 6,944 / 7,076 |
+| 3 | 27,257,264,881 | 27,035,587,658 | 6,944 / 6,569 |
+| 4 | 28,116,636,164 | 28,390,258,349 | 6,817 / 4,646 |
+| Median | 27,686,950,522.5 | 27,083,726,154.5 | |
+
+Trials ran from 03:54:49 to 03:56:42 UTC on December 7, 2026, with
+one-minute loads of 9.23–42.99 on an 18-CPU host.
+All browser and kernel exits were zero. Every content, pixel,
+built-in display and applicable process-ownership check passed.
+The guard adopted 18 process identities, sampled up to
+759,644,160 bytes of aggregate RSS, and exited 1
+under the driver’s benchmark gate. Both arms used Vox and
+the default compiled LibJS cache policy.
+
+The direct median changed by -2.18%.
+Direct planning used fewer instructions in 2 of 4 pairs.
+
+Compiled body counts varied across visits and host load rose above
+the CPU count. The ranges overlap and the whole-page effect
+remains unresolved.
+
+### Native code and cache reuse
+
+The cold training visit compiled 13,071 bodies, lowered 665,037
+instructions, and mapped 214 arm64 batches with no external
+compiler invocation. A fresh process reopened 4,404 compiled
+bodies with `/usr/bin/false` as the native compiler. It executed
+391,799 native entries, 683,245 planned calls, 55,210 spans and
+90,936 pairs. Capture and shutdown had zero misses, pending or
+invalid entries, new compilations or compiler invocations.
+
+| Fresh process with compiler disabled | Hits | Misses | Native entries | Planned calls | Strict reuse |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Direct | 4,404 | 0 | 391,799 | 683,245 | Passed |
+| Generic | 4,394 | 1 | 391,777 | 683,217 | Failed |
+
+Both visits matched the document and exact pixels on the laptop
+display and used native ABI
+`ced7b422291301bde8aa47a327125204e6bcb90f1e4d5cf415caba055722111b`.
+The generic visit's cache miss is retained in the diagnostic result.
+
+The combined diagnostic guard exited 1 because the generic revisit
+failed its strict reuse check. It sampled up to 1,022,345,216 bytes
+of aggregate RSS. All diagnostic browser processes and the stack
+sampler exited zero.
+
+The live signed-out visit submitted the prompt and displayed
+“hello” on the built-in display. The same managed executable
+recorded 1,098,464 native LibJS entries and 9,766 compiled bodies,
+with zero uncaught script errors. The live browser and guard
+exited zero at 991,297,536 bytes of sampled peak RSS.
+
+### Separate cold profiles
+
+The traced browser matched content and exact pixels on the
+built-in display. It inherited the observer's coalition and its
+main thread retired 35,755,578,897 instructions through encoded
+PNG capture with instrumentation enabled. Trace SHA-256 was
+`19ed13aefa06513bfc6a8ae03d45b8f56dc40b925748914715366bf31987adc1`.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| Promise jobs | 521 | 4,720,937,689 |
+| Queued microtasks | 42 | 3,008,533,634 |
+| Style construction | 8,572 | 2,475,700,498 |
+| LibJS executable preparation | 7,650 | 1,843,154,416 |
+| LibJS heap collection | 7 | 1,523,741,900 |
+| Absolute-positioned layout | 6 | 1,322,719,122 |
+
+The independent stack sample attached about 0.40 seconds after
+launch and requested nine seconds. It recorded 957 non-waiting
+main-thread observations out of 5,886. Of the eight generic
+array-access leaves, four occurred in identifier resolution,
+with others in scope collection, parsing, and resize observation.
+The sample recorded none in native call-argument planning.
+It supplies investigation leads without measuring a speedup.
+Sample SHA-256 was
+`58c4f3ed38255de5ada6f0477fcf71fb7ded9d02d3951eeea628847c7b91b28a`.
+
 ## Lowering LibJS bulk arm64 instruction rows with direct access
 
 A cold stack sample of the preceding production build requested
