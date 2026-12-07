@@ -1,5 +1,183 @@
 # ChatGPT instruction comparison
 
+## Reusing storage for repeated short UTF-16 appends
+
+LibJS can now reuse backing storage when repeatedly appending
+two through eight UTF-16 code units to a string of at least 64
+units. A flat concatenation result can start one growing branch,
+and each published string retains its original length and code
+units. An append to an older prefix copies the visible units when
+it forks. The original single-unit path remains available.
+`VOX_LIBJS_APPEND_SHORT_STRING_TAILS=0` selects the control.
+
+### Focused measurements
+
+The test driver measured the VM's calling thread around execution
+and checked the returned values and restored frame stack.
+Compiled trials reopened both cached bodies in a fresh process
+with the compiler disabled. Separate diagnostics checked
+native entries and append counters. Each row is the median of
+seven alternating pairs.
+
+| Workload | Control instructions | Short-tail instructions | Change |
+| --- | ---: | ---: | ---: |
+| Three-unit repeated append, interpreted | 101,905,728 | 7,599,995 | −92.54% |
+| Three-unit repeated append, compiled | 99,849,562 | 9,713,995 | −90.27% |
+| Eight-unit repeated append, interpreted | 134,552,860 | 7,786,244 | −94.21% |
+| Eight-unit repeated append, compiled | 132,866,376 | 9,823,933 | −92.61% |
+| Single-unit repeated append, compiled | 9,238,050 | 9,127,417 | −1.20% |
+| Nine-unit repeated append, compiled | 156,438,515 | 155,059,611 | −0.88% |
+| Independent appends to a fixed literal prefix, compiled | 149,717,234 | 150,576,009 | +0.57% |
+| Independent appends to a fixed computed prefix, compiled | 150,111,128 | 151,315,147 | +0.80% |
+
+Of the 5,499 short append results using the new path in each
+compiled repeated workload, 5,485 and 5,483 reused storage.
+The literal and computed prefix controls reused none of their
+40,000 independent appends. The initial prototype grew every
+independent append and cost 16.62% more in the compiled literal
+control. The shipped policy leaves the initial result exact-sized.
+
+The fixture source, executable and driver SHA-256 values were
+`a8ea63b035d89dbde9ccdca54ff4c0115f204e69ab498dd605d3b9d3f7854580`,
+`76af0946b8fa240582ed5a44ca18739b9645c54a08e706abc98a9837b0cc471b`,
+and `4066f1c03dceb6b574ab85c56bafe1528fa9cf068634ae0f6a0063e1ad3b7fa7`.
+Fixture build and timing guards exited zero at 2,271,821,824
+and 192,315,392 bytes peak sampled RSS.
+
+### Regression checks
+
+The concatenation, string code unit and value operation suites
+ran with both switch settings. They check saved prefixes, forks
+from full storage, NUL and lone surrogate values, growth, and
+compiled reopening. The tests used V 0.5.2 with `-enable-globals
+-memory-limit 10G -cc clang`, in default GC and no GC. The
+production ownership checks also used `-prod -parallel-cc
+-prealloc -gc none -d vox_js_heap` with arena and retired-heap
+poisoning. The V compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The first test pass hit disk-space errors creating native cache
+directories in `/tmp`. The cache tests now use V's configurable
+temporary directory and the default-GC and no-GC rerun passed
+all twelve executions. Its guard exited zero at 1,103,659,008
+bytes peak RSS. The exact AST corpus exited 1 with 99 of 100
+fixtures matched and the existing `classes.js` mismatch.
+
+All six production runtime executions passed. The combined first
+guard exited 1 from the earlier `/tmp` errors and sampled
+1,765,457,920 bytes peak RSS.
+
+### Production and archived browser measurements
+
+Commit `12d0e57f435fde76e9e28effff6c627694b528ed` requested V
+`-prod -parallel-cc` with 33 C units. The published executable SHA-256 was
+`67333f00f6174dd8bc57cf6b2e3980b40da60888abc6572d0b4a0887651bd4b3`.
+The packaged ARM64 runner SHA-256 was
+`75f627684c65a46b4597ca380a5e8a7f52b1125b0e83afd6f54f4432dc92a78b`.
+The first managed attempt built and passed the headless smoke
+check. Disk exhaustion prevented writing its publication receipt.
+The worker retried the same request after moving stale V test
+cache files off the workspace volume.
+
+The build guard and smoke guard exited 0 at 10,893,639,680 bytes
+and 0 at 97,370,112 bytes peak sampled RSS, respectively.
+
+The replay used the original sealed script bytes, an unfocused
+1024×768 document at 2×, a five-second settle, and fresh private
+profiles, caches and temporary directories. OS filesystem and
+shader caches were retained. Exclusive coalition counts start
+at browser launch. Vox ends at encoded document PNG. Brave
+brackets PNG encoding and CDP delivery. GPU and other work
+outside the coalition are excluded. The archive and retained
+reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+The first comparison preflight rejected a shortened title before
+either browser launched. The completed cohort uses the exact
+title from the retained audit. Brave was pinned throughout.
+Its executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+#### Seven cold comparisons with Brave
+
+| Pair | Vox | Brave lower | Brave upper | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,938,877,393 | 16,712,123,852 | 16,722,573,111 | 7,073 |
+| 2 | 24,758,078,775 | 16,658,982,842 | 16,703,880,505 | 6,689 |
+| 3 | 25,738,175,618 | 16,632,398,645 | 16,645,241,698 | 6,565 |
+| 4 | 24,774,989,234 | 16,583,485,001 | 16,605,023,526 | 6,822 |
+| 5 | 25,226,464,216 | 16,670,171,928 | 16,680,965,108 | 5,921 |
+| 6 | 25,126,378,426 | 16,634,395,443 | 16,646,046,220 | 6,945 |
+| 7 | 25,808,071,975 | 16,740,081,381 | 16,743,916,367 | 6,689 |
+
+Vox's median was 25,226,464,216 instructions. Brave's lower-bound median
+was 16,658,982,842. The highest Vox count divided by the lowest Brave
+lower bound was 1.5641. The performance target remains unmet.
+All captures passed content, exact pixels, process ownership,
+laptop placement and browser exit checks.
+Launch and capture ran from 21:08:09 through 21:10:40 UTC.
+One-minute host loads at launch ranged from 10.72 to 16.03 on
+18 logical CPUs.
+The guard adopted 53 processes and sampled 864,272,384 bytes
+peak RSS. The driver exited 1 because Vox missed the performance gate.
+
+#### Same-executable cold controls
+
+| Pair | Short tails disabled | Short tails enabled | Bodies compiled, disabled / enabled |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,046,815,026 | 24,932,817,133 | 6,695 / 6,434 |
+| 2 | 24,880,975,054 | 24,930,822,507 | 6,815 / 5,154 |
+| 3 | 24,720,431,713 | 25,107,422,332 | 5,921 / 5,154 |
+| 4 | 25,811,065,335 | 24,855,836,491 | 6,436 / 6,304 |
+
+The medians were 24,963,895,040 with the switch off and
+24,931,819,820 with it on (−0.13%). The median paired change was
+−0.13%. Runs differed in how many bodies compiled before capture.
+Pairs went in both directions. A whole-page gain is unresolved.
+All captures passed content, exact pixels, process ownership,
+laptop placement and browser exit checks.
+Launch and capture ran from 21:10:47 through 21:12:16 UTC.
+One-minute host loads at launch ranged from 8.63 to 10.08 on
+18 logical CPUs.
+The guard adopted 16 processes and the driver exited
+0 at 768,311,296 bytes peak sampled RSS.
+
+### Compiled cache, cold profile and live guest
+
+Each archived observation used a fresh process and private browser
+profile. The first three observations shared the same persistent code
+cache and fresh HTTP caches. Every image matched the retained PNG
+exactly on the laptop. Each observation recorded 693 short-tail
+appends, with 163 using the current backing allocation.
+
+| Observation | New native bodies | Cache hits | Native entries |
+| --- | ---: | ---: | ---: |
+| Cold training | 14,751 | 0 | 31,840 |
+| Follow-up with compiler enabled | 0 | 4,403 | 391,795 |
+| Fresh process with compiler disabled | 0 | 4,395 | 391,681 |
+| Separate cold scope trace | 6,952 | 0 | 37,473 |
+
+The revisit used `/usr/bin/false` as the compiler. Capture and
+shutdown recorded no cache misses, invalid or pending bodies,
+new compilations, or compiler calls.
+
+The cold trace measured 30,178,622,671 main-thread instructions
+through PNG encoding, including instrumentation. Promise jobs
+used 4,490,474,580 exclusive instructions. Queued microtasks
+used 2,956,027,701. Absolute-position layout used 1,729,765,746,
+style construction used 1,623,831,158, and LibJS executable
+preparation used 1,232,442,171. The directly launched process
+inherited the observer's coalition, so these figures attribute
+main-thread work. All four browsers and the diagnostic guard
+exited zero at 719,011,840 bytes peak sampled RSS.
+
+Live signed-out ChatGPT submitted the prompt and displayed
+“hello” with LibJS on the built-in display. It recorded 1,076,764
+native entries and 9,524 compiled bodies, with no uncaught
+script errors. Browser and guard exited zero at 958,775,296
+bytes peak sampled RSS.
+
 ## Reusing LibJS lexer line state and operator lookahead
 
 A cold guarded replay on executable SHA-256
