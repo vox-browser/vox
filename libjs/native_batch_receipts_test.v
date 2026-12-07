@@ -6,6 +6,52 @@ import os
 import platform
 import rand
 
+fn test_packed_batch_receipt_lines_match_line_endings_and_own_storage() {
+	for contents in ['', 'a', '\n', '\r\n', 'a\r\nb\n\rc\rd\r\n\r\n', 'a\r\nb\rc\nd'] {
+		mutable_input := contents.clone()
+		expected := mutable_input.split_into_lines()
+		lines := native_batch_receipt_lines(mutable_input) or { panic('small receipt rejected') }
+		for index in 0 .. mutable_input.len { unsafe { mutable_input.str[index] = `x` } }
+		assert lines == expected
+		for line in lines { assert unsafe { line.str[line.len] } == 0 }
+	}
+}
+
+fn test_native_batch_receipt_decodes_full_batches_and_rejects_extra_lines() {
+	abi := 'a'.repeat(64)
+	field_digest := 'a0123456789bcdef'.repeat(4)
+	library := field_digest + dl.dl_ext
+	keys := []string{len: native_batch_receipt_limit, init: '0'.repeat(62) + '${index:02x}'}
+	mut expected := [native_batch_receipt_header, abi, library, field_digest]
+	expected << keys
+	for separator in ['\n', '\r\n', '\r'] {
+		for suffix in ['', separator] {
+			contents := expected.join(separator) + suffix
+			digest := native_cache_digest_string(contents)
+			assert decode_native_batch_receipt(contents, abi, digest)? == expected
+			assert decode_native_batch_receipt(contents, 'b'.repeat(64), digest) == none
+			assert decode_native_batch_receipt(contents, abi, field_digest) == none
+		}
+	}
+	contents := expected.join('\n') + '\n' + field_digest + '\n'
+	assert decode_native_batch_receipt(contents, abi, native_cache_digest_string(contents)) == none
+}
+
+fn test_native_receipt_digest_accepts_only_lowercase_hex_bytes() {
+	mut bytes := []u8{len: 65, init: `0`}
+	bytes[64] = 0
+	value := unsafe { tos(&u8(bytes.data), 64) }
+	for pos in [0, 15, 31, 47, 63] {
+		for byte in 0 .. 256 {
+			bytes[pos] = u8(byte)
+			assert valid_native_digest(value) == ((byte >= `0` && byte <= `9`) || (byte >= `a` && byte <= `f`))
+		}
+		bytes[pos] = `0`
+	}
+	assert !valid_native_digest('0'.repeat(63))
+	assert !valid_native_digest('0'.repeat(65))
+}
+
 fn test_native_batch_receipts_preserve_symbol_order_and_refresh_after_publication() {
 	if !use_native_batch_receipts() { return }
 	directory := os.join_path(os.temp_dir(), 'vox-native-receipts-' + rand.uuid_v4())

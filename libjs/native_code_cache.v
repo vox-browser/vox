@@ -415,7 +415,15 @@ fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, file
 }
 
 fn valid_native_digest(value string) bool {
-	return value.len == 64 && value.bytes().all((it >= `0` && it <= `9`) || (it >= `a` && it <= `f`))
+	if value.len != 64 { return false }
+	if !direct_native_receipt_decode {
+		return value.bytes().all((it >= `0` && it <= `9`) || (it >= `a` && it <= `f`))
+	}
+	for index in 0 .. 64 {
+		byte := unsafe { value.str[index] }
+		if (byte < `0` || byte > `9`) && (byte < `a` || byte > `f`) { return false }
+	}
+	return true
 }
 
 fn (mut cache NativeCodeCache) load(key string) !NativeCachedEntry {

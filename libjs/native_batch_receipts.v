@@ -12,6 +12,7 @@ const native_batch_receipt_max_bytes = 16384
 const native_batch_receipts_disabled = os.getenv('VOX_LIBJS_NATIVE_BATCH_RECEIPTS') == '0'
 const native_cache_probe_each_key = os.getenv('VOX_LIBJS_NATIVE_PROBE_EACH_KEY') == '1'
 const native_record_directory_snapshot = os.getenv('VOX_LIBJS_NATIVE_RECORD_DIRECTORY_SNAPSHOT') != '0'
+const direct_native_receipt_decode = os.getenv('VOX_LIBJS_DIRECT_NATIVE_RECEIPT_DECODE') != '0'
 
 struct NativeBatchReceiptLookup {
 mut:
@@ -166,10 +167,40 @@ fn read_native_batch_receipt(directory string, abi string, filename string) ?[]s
 fn decode_native_batch_receipt(contents string, abi string, expected string) ?[]string {
 	if contents.len > native_batch_receipt_max_bytes
 		|| native_cache_digest_string(contents) != expected { return none }
-	lines := contents.split_into_lines()
+	lines := if direct_native_receipt_decode {
+		native_batch_receipt_lines(contents) or { return none }
+	} else {
+		contents.split_into_lines()
+	}
 	if lines.len < 5 || lines.len > 4 + native_batch_receipt_limit
 		|| lines[0] != native_batch_receipt_header || lines[1] != abi
 		|| !native_lookup_library_name(lines[2]) || !valid_native_digest(lines[3])
 		|| !lines[4..].all(valid_native_digest(it)) { return none }
+	return lines
+}
+
+fn native_batch_receipt_lines(contents string) ?[]string {
+	// Keep one writable buffer per receipt. Terminate each line in the copy;
+	// the cache still copies retained fields out of the parser's workspace.
+	buffer := contents.clone()
+	mut bytes := buffer.str
+	mut lines := []string{cap: 4 + contents.len / 65}
+	mut start := 0
+	for end := 0; end < buffer.len; end++ {
+		byte := unsafe { bytes[end] }
+		if byte != `\n` && byte != `\r` { continue }
+		if lines.len == 4 + native_batch_receipt_limit { return none }
+		unsafe {
+			bytes[end] = 0
+			lines << tos(bytes + start, end - start)
+			// Consume CRLF as one delimiter, including in mixed input.
+			if byte == `\r` && end + 1 < buffer.len && bytes[end + 1] == `\n` { end++ }
+		}
+		start = end + 1
+	}
+	if start < buffer.len {
+		if lines.len == 4 + native_batch_receipt_limit { return none }
+		lines << unsafe { tos(bytes + start, buffer.len - start) }
+	}
 	return lines
 }
