@@ -1,5 +1,172 @@
 # ChatGPT instruction comparison
 
+## Skipping redundant LibJS arena root offset checks
+
+The previous managed executable,
+`a062853907c8832e534db787c49f3fea98d04c05f85ce5956f81442169cc526a`,
+matched the archived ChatGPT reference content and pixels on the
+built-in display. Six collections accounted for 1,248,991,636
+exclusive main-thread instructions in the separate traced capture.
+The 4.7-second census recorded 629,330,792 cumulative bytes in the
+vector marker and 10,175,784 section rejections. The baseline browser
+and guard exited zero at 736,542,720 bytes peak sampled RSS. The first
+diagnostic invocation failed to import the runtime-input helper and
+launched no browser. The successful trace SHA-256 was
+`491a13ba04806b3d07da01181eea360bff0cf506705a159a6f0d09be9694afc7`.
+
+Boehm fills every entry of its valid-offset table when it accepts all
+interior pointers, as the LibJS heap does. Commit `2a96cf22c` checks
+that mode once per bounded chunk in the default arm64 arena marker
+and uses Boehm's existing unchecked offset path. Header validation,
+mark bits, original reference locations, and mark-stack continuations
+still apply. The existing marker handles restricted offsets. Set
+`VOX_JS_HEAP_CHECK_ARENA_OFFSETS=1` to use the earlier checks in the
+same executable.
+
+### Focused collection measurements
+
+Each observation made six collections over 64 MiB of arena ranges
+with one active marker. Populated trials validated 16,384 rooted
+objects and a payload checksum of 134,225,920. The fixtures included
+odd-byte interior references and, in all-interior mode, pointers
+1.5 MiB into large objects. The instruction interval covers the
+collecting thread and excludes setup and assertions. The empty
+control exercises edge trimming without entering the vector marker.
+
+| Layout | Previous median | Candidate median | Change |
+| --- | ---: | ---: | ---: |
+| Empty | 144,841,519 | 144,876,211 | +0.02% |
+| Clustered | 152,879,478 | 152,702,580 | −0.12% |
+| Spaced | 133,308,196 | 132,702,891 | −0.45% |
+| Dense aliases | 1,679,563,989 | 1,576,313,844 | −6.15% |
+| Restricted offsets, spaced, two pairs | 135,898,959.5 | 141,820,270 | +4.36% |
+
+The restricted-offset trial registered a three-byte displacement
+and verified that the candidate selected Boehm's checked path.
+Its measured cost includes dispatch through the fallback callback.
+Both arms retained all 16,384 objects.
+
+| Pair | Empty, previous / candidate | Clustered | Spaced | Dense aliases |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 144,890,630 / 144,775,452 | 152,879,478 / 152,681,479 | 132,587,144 / 132,383,741 | 1,679,006,715 / 1,576,313,844 |
+| 2 | 144,756,564 / 144,730,386 | 153,499,006 / 152,674,495 | 133,308,196 / 132,236,843 | 1,679,075,436 / 1,575,568,210 |
+| 3 | 144,841,519 / 144,876,211 | 152,861,768 / 152,828,960 | 132,536,279 / 132,923,185 | 1,679,317,767 / 1,574,701,026 |
+| 4 | 144,953,746 / 145,124,259 | 153,142,773 / 152,641,526 | 135,324,896 / 134,390,208 | 1,681,090,925 / 1,575,191,012 |
+| 5 | 144,665,921 / 145,250,018 | 152,628,607 / 152,829,357 | 137,491,652 / 132,102,956 | 1,679,654,754 / 1,576,437,820 |
+| 6 | 144,822,575 / 144,742,827 | 152,945,056 / 152,702,580 | 132,638,795 / 132,702,891 | 1,681,742,542 / 1,577,633,322 |
+| 7 | 145,552,545 / 144,927,756 | 152,732,269 / 152,819,425 | 133,419,774 / 133,736,589 | 1,679,563,989 / 1,578,406,355 |
+
+The restricted-offset pairs measured 136,790,350 / 141,450,629
+and 135,007,569 / 142,189,911 instructions. The fixture and
+`clang -O3` executable SHA-256 values were
+`7d02a199d9a1b06df94971e43a67a7084f2f0969d5772cb1d916eeeca70fd75c`
+and `a47d0f9c4956760d74745fed937ee55feb26399f512f1d25372323d605c846a5`.
+The initial fixture build lacked the bundled Boehm include directory.
+The corrected build and measurement guards exited zero at
+137,887,744 and 98,156,544 bytes peak sampled RSS.
+
+Nineteen focused executions passed across ordinary GC, no GC, and
+poisoned production preallocation. WeakRef and Promise job-limit suites
+ran in all three modes. The heap roots, scope and trigger suites ran
+under both offset policies in production, and the roots suite also
+ran the scalar path. It verifies odd-byte interior pointers and
+payloads across vector groups, chunk continuations and the scalar
+tail. V `0.5.3 8880c52` used `-enable-globals -memory-limit 10G
+-cc clang -skip-running`. The production compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`
+and used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The combined guard exited zero at 1,682,210,816 bytes peak sampled
+RSS. The exact upstream AST driver exited 1 with 99 passing fixtures
+and the existing `classes.js` mismatch.
+
+### Cold archived ChatGPT comparison
+
+Managed receipt `20261207-093834-4632a919` published executable
+SHA-256 `6c7efb8e861ed23c94fa70a43a9222720a13de8c5f9bfb502633f3e14ee2b706`.
+It used 33 production parallel C units and passed explicit LibJS
+headless smoke. Its verified input SHA-256 was
+`b97034172408a6702d85a3fa68f49d5c82e7de930dfaaa4d92e5af0573d491d2`,
+including local edits already present in the canonical checkout. The
+build guard exited zero at 10,890,428,416 bytes peak sampled RSS.
+
+Both browsers ran the sealed archive at its original origin with
+fresh private profiles and caches, an unfocused 1024×768 viewport
+at 2×, and a five-second settlement period. Filesystem and shader
+caches were retained. The manifest and fixed PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Counters start at exclusive coalition creation and include exited
+owned tasks and browser startup and window setup. Vox reads its
+counter after encoding the PNG. Brave's samples bracket encoding
+and CDP delivery. GPU and outside-coalition services are excluded.
+All 14 captures passed full content, pixel, process ownership and
+normal kernel exit checks. Each visible window was verified inside
+the built-in laptop display. One-minute host load was 4.42–7.12 on
+18 CPUs. The guard adopted 60 process identities, sampled 893,779,968
+bytes peak RSS and returned the driver's exit 1 for the missed target.
+
+| Pair | Vox with LibJS | Brave lower bound | Brave upper bound | Vox compiled bodies |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,280,694,408 | 17,147,381,371 | 17,176,386,997 | 3,625 |
+| 2 | 26,517,392,189 | 17,148,867,424 | 17,170,121,063 | 3,490 |
+| 3 | 26,063,084,794 | 17,931,810,341 | 17,931,828,222 | 3,366 |
+| 4 | 26,170,141,970 | 17,219,992,804 | 17,232,103,572 | 3,749 |
+| 5 | 26,036,132,922 | 17,271,858,601 | 17,311,532,804 | 3,619 |
+| 6 | 26,221,521,753 | 17,883,764,809 | 17,914,331,760 | 3,749 |
+| 7 | 26,655,710,386 | 17,850,676,207 | 17,850,920,715 | 3,622 |
+
+Medians were **26,221,521,753 Vox** and **17,271,858,601 Brave lower
+bound**. Peak Vox divided by the lowest Brave lower bound was
+**1.554506×**. Vox compiled through its in-process arm64 path
+without external compiler calls. Vox still trails Brave.
+
+### Same-executable controls and path verification
+
+| Pair | Previous offsets | Skipped offsets | Compiled bodies, previous / skipped |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,797,684,962 | 26,563,988,695 | 3,620 / 3,491 |
+| 2 | 26,280,425,703 | 25,590,322,321 | 3,484 / 3,617 |
+| 3 | 26,469,494,238 | 26,722,036,219 | 3,365 / 3,620 |
+| 4 | 26,342,924,038 | 26,028,870,978 | 3,492 / 3,491 |
+
+The median fell from 26,311,674,870.5 to 26,296,429,836.5
+instructions, or 0.06%. The ranges overlap, changes went both
+ways, and compiled-body counts differed between arms. There is
+no attributed whole-page saving. All eight captures passed the
+same checks on the built-in display. The guard adopted 24
+process identities and exited zero at 786,350,080 bytes peak
+sampled RSS. One-minute host load was 5.02–5.96 on 18 CPUs.
+
+A separate cold trace confirmed that the new marker processed
+695,949,208 cumulative vector-root bytes by the 4.7-second census.
+The comparison still checked offsets and processed 700,502,448
+bytes. Both traces contained six collections. The collecting
+main thread recorded 1,368,827,637 and 1,373,816,098 collection
+instructions, respectively. The page content and pixels matched
+in both traces. These readings include instrumentation and the
+collections covered different work.
+
+### Native-cache reopen and live ChatGPT
+
+Fresh archive training compiled 14,145 bodies. A second process
+compiled nine more. The compiler-disabled third process reopened
+4,397 bodies and executed 391,847 native entries. The capture and
+shutdown audits reported zero misses, compilations and compiler
+invocations. All three visits matched the reference content and
+pixels and exited zero. The built-in display observer verified
+each window. The guard adopted all three processes and exited
+zero at 737,787,904 bytes peak sampled RSS.
+
+A fresh signed-out session on the built-in display submitted the
+test prompt on live ChatGPT and displayed “hello.” LibJS compiled
+9,483 bodies, ran 1,171,153 native entries and reported zero
+uncaught script errors. The browser and guard exited zero, and the
+guard sampled 1,017,790,464 bytes peak RSS.
+
 ## Batching LibJS compact operand rows during startup
 
 The cold archived replay on executable SHA-256
