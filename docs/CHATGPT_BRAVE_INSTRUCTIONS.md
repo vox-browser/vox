@@ -1,5 +1,198 @@
 # ChatGPT instruction comparison
 
+## Checking pseudo-element candidates through the combined layer index
+
+The preceding active cold profile spent 3,154,320,275 exclusive
+main-thread instructions constructing styles. ChatGPT's archived
+stylesheets put pseudo-element rules in multiple cascade layers.
+Candidate checks previously looked up the same element's selector
+buckets once per layer before deciding whether a pseudo needed a cascade.
+
+The coarse pseudo-element check and the generated-content check now use
+the existing combined rule index when the scope builder has indexed the
+layers. They still read live declarations and keep the per-layer path
+for separately assembled caches. The combined view only answers whether
+there is a candidate. Cascade winners continue to use layer order.
+`VOX_DISABLE_COMBINED_PSEUDO_CANDIDATE_LOOKUP=1` restores the per-layer
+checks on the same executable.
+
+### Focused style measurements
+
+The archived fixture inlined the two retained stylesheet responses
+in the archived homepage and left author scripts unexecuted. The timed
+full pass styled 833 elements. The insertion pass styled a copy with
+719 elements. The synthetic fixture styled 1,205 elements, including
+selectors across 17 layers and conditional generated content.
+
+Each workload ran seven alternating pairs in fresh processes, with one
+counted style update after setup. Both settings produced byte-identical
+computed-style digests. The archive digest covered 602,176 longhands
+and was `166d2d6f04ca8055a50588604bb43c1320d4964b9348f245bbc2eb6b87c5b071`.
+The synthetic fixture covered 933,528 longhands and produced
+`709cdefae20f678d39c5adaecdaa6470c59720acc30f3c3f6b0dbaf9222d858c`.
+
+| Pair | Archive full, per-layer / combined | Archive insertion, per-layer / combined | Synthetic full, per-layer / combined |
+| ---: | ---: | ---: | ---: |
+| 1 | 444,171,362 / 425,652,688 | 404,372,095 / 385,861,046 | 296,574,149 / 225,457,084 |
+| 2 | 445,414,413 / 426,523,176 | 404,020,562 / 391,330,434 | 295,789,776 / 224,932,165 |
+| 3 | 446,645,922 / 423,786,906 | 406,522,140 / 391,491,782 | 296,045,760 / 225,078,897 |
+| 4 | 444,464,560 / 422,962,082 | 410,293,677 / 388,502,678 | 295,548,695 / 225,303,708 |
+| 5 | 445,788,978 / 422,714,009 | 406,978,329 / 389,462,713 | 295,569,875 / 225,393,384 |
+| 6 | 443,115,385 / 424,432,764 | 406,857,247 / 390,536,178 | 295,339,455 / 225,525,175 |
+| 7 | 445,775,124 / 422,887,012 | 407,455,284 / 390,384,668 | 295,305,935 / 225,025,850 |
+| Median | 445,414,413 / 423,786,906 | 406,857,247 / 390,384,668 | 295,569,875 / 225,303,708 |
+
+The median instruction reductions were 4.86%, 4.05% and 23.77%,
+respectively. Executable, archived-fixture and synthetic-fixture
+SHA-256 values were
+`8e92f90f540889836fc7270fed3eb8965baf2f0d26ef50d8591e16f61f95e608`,
+`b1078c313da6cdf6c8ab3537e4907443f13f1cce79aea77632853c3abf8e7145`,
+`4875a501667c724063d1bdd97623737f8d65fdc67cd5839c83622097f0f96a6b`.
+The build and timing guards exited zero and recorded 5,781,372,928
+and 382,238,720 bytes peak sampled RSS, respectively.
+
+### Focused verification
+
+Generated-content candidate tests passed under both settings, with
+default GC, no GC and poisoned production preallocation. They cover
+live CSSOM edits of `content`, and confirm that a manually appended
+layer still takes part in both candidate checks. The pseudo-subject
+index and rule-cache extension suites passed both settings with default
+GC. Those suites exercise complete rebuilds and extensions with new or
+inserted layered sheets.
+
+The staged V 0.5.2 compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The commands used `-enable-globals -memory-limit 10G -cc clang
+-parallel-cc` with three C compiler jobs. Production preallocation
+added `-prod -prealloc -gc none -d vox_js_heap`. Compiler and runtime
+guards exited zero.
+
+### Managed build and capture protocol
+
+The managed build of `9495a071f3bcfd6f07a8670b48c80ba586885d5e`
+used literal V `-prod -parallel-cc` in 33 C units. The executable
+SHA-256 was
+`24652e8745fa3fe8ec240e70cc19dd0be6cde8a7c25982168d7a967ef407a8bd`.
+Build and headless smoke guards exited zero at 10,888,462,336 and
+84,885,504 bytes peak RSS.
+
+Both cohorts used the sealed original-origin ChatGPT homepage with
+the original author scripts, an unfocused 1024×768 viewport at 2×,
+a five-second settle and fresh private profiles and HTTP caches.
+OS filesystem and shader caches were retained. Counting starts at
+exclusive coalition creation and includes exited owned helpers.
+Vox reads at encoded PNG. Brave brackets PNG encoding and CDP
+delivery. GPU and outside-coalition work are excluded. Window bounds
+were verified on the built-in laptop display. The sealed manifest
+and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+### First same-executable cold cohort
+
+| Pair | Per-layer instructions | Combined instructions | Per-layer / combined bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,935,477,075 | 25,040,086,109 | 4,894 / 5,280 |
+| 2 | 24,986,287,467 | 25,041,898,972 | 4,888 / 4,771 |
+| 3 | 24,621,567,760 | 24,759,357,778 | 4,131 / 4,263 |
+| 4 | 24,580,812,805 | 24,608,638,377 | 4,132 / 4,643 |
+
+Medians were 24,778,522,417.5 and 24,899,721,943.5, a 0.49% increase.
+The combined arm used more instructions in every pair and the ranges
+overlapped. The quantity of native code compiled before capture varied.
+All eight browser exits were zero and passed content, exact pixels and
+process ownership. Observer and guard exited zero. The guard adopted
+16 PIDs at 767,311,872 bytes peak sampled RSS. One-minute loads
+ranged from 11.57 to 18.10 on 18 logical CPUs.
+
+### Cold archived comparison with Brave
+
+Brave 158.1.100.62 reported Chromium 158.0.8127.108. Executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 24,688,565,294 | 16,982,280,584 | 16,985,452,647 | 4,252 |
+| 2 | 24,548,802,354 | 17,027,763,310 | 17,032,959,696 | 4,391 |
+| 3 | 24,674,986,093 | 16,933,263,075 | 16,939,545,678 | 4,000 |
+| 4 | 24,959,904,087 | 16,877,130,945 | 16,905,501,068 | 4,392 |
+| 5 | 24,884,669,940 | 16,899,559,921 | 16,914,387,560 | 4,898 |
+| 6 | 24,637,738,180 | 17,040,997,087 | 17,068,448,421 | 4,258 |
+| 7 | 24,571,222,494 | 17,110,170,747 | 17,114,329,992 | 3,500 |
+
+Vox's median was **24,674,986,093**. Brave's median lower bound
+was **16,982,280,584**. The highest Vox observation divided by
+the lowest Brave bound was **1.47892**. Every browser exited zero
+and passed full content, exact pixels and process ownership.
+The observer and guard exited 1 on the 5%-below-Brave performance
+gate. The guard adopted 55 PIDs and sampled 872,726,528 bytes peak
+RSS. Launches began from 16:18:52 to 16:20:43 UTC at one-minute
+loads of 8.98–11.25.
+
+### Native cache, live site and instrumented style checks
+
+The training visit compiled 14,751 bodies and entered native code
+29,487 times. A fresh visit with the compiler disabled reopened
+4,403 bodies with zero misses or new compilation. It made 391,795
+native entries and 14,187,000 directly lowered steps. Both visits
+matched the content audit and exact reference pixels on the laptop.
+Browser, observer and guard exits were zero at 751,058,944 and
+571,392,000 bytes peak RSS.
+
+Live signed-out ChatGPT submitted the test prompt and displayed
+“hello” under LibJS through the configured SOCKS proxy. The browser
+compiled 1,476 bodies, made 110,266 native entries and reported zero
+uncaught script errors with JavaScriptCore uninitialized. It used
+the built-in display. Browser, checker and guard all exited zero at
+988,315,648 bytes peak sampled RSS.
+
+Separate cold replays counted pseudo-candidate queries with
+main-thread stage tracing enabled. Both matched content and exact
+pixels on the built-in display. Their direct launches shared the
+observer coalition. Browser, checker and guard exits were zero at
+729,022,464 and 725,024,768 bytes peak RSS.
+
+| Measure | Per-layer diagnostic | Combined diagnostic |
+| --- | ---: | ---: |
+| Combined candidate queries | 0 | 13,464 |
+| Generated-content attempts | 5,974 | 4,252 |
+| Generated-content skips | 3,795 | 2,724 |
+| Style-construction calls | 12,035 | 8,572 |
+| Exclusive style-construction instructions | 3,158,258,654 | 2,179,164,115 |
+| Exclusive style-update instructions | 1,821,075,370 | 1,327,692,003 |
+| Main-thread instructions through PNG | 38,046,662,583 | 35,236,820,143 |
+
+These traces establish use of the combined index. Style call counts
+differed and tracing adds overhead, so their instruction differences
+do not establish a launch saving.
+
+### Confirmation on the same executable
+
+A second four-pair cohort checked whether the first cohort's
+increase persisted. The binary, frozen inputs, viewport, capture
+policy and display were the same. Both cohorts are retained.
+
+| Pair | Per-layer instructions | Combined instructions | Per-layer / combined bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,674,493,305 | 25,123,577,783 | 4,128 / 4,382 |
+| 2 | 25,321,227,966 | 25,053,865,419 | 4,777 / 4,640 |
+| 3 | 24,886,967,744 | 25,003,583,240 | 5,416 / 4,383 |
+| 4 | 26,311,793,229 | 25,309,524,501 | 5,276 / 6,565 |
+
+Confirmation medians were 25,104,097,855 and 25,088,721,601,
+a 0.06% decrease. Two pairs favored each setting. The pooled
+medians across all eight pairs were 24,911,222,409.5 and
+25,040,992,540.5, a 0.52% increase. The ranges overlap and
+completed native compilation varies, leaving the whole-page
+effect unresolved. All eight confirmation visits passed content,
+exact pixels, display and process-ownership checks. Observer
+and guard exited zero. The guard adopted 16 PIDs with
+764,231,680 bytes peak RSS. One-minute loads ranged from 8.15
+to 10.08 on 18 logical CPUs.
+
 ## Reusing the LibJS property hash across indexed prototypes
 
 The prototype cache hashes the incoming property name to find its cache
