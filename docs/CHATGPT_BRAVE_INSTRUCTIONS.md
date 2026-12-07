@@ -1,5 +1,194 @@
 # ChatGPT instruction comparison
 
+## Reusing validated LibJS import records during binding reads
+
+The preceding cold profile counted 4,695,300,206 exclusive
+main-thread instructions in Promise jobs and 3,008,417,421 in
+queued microtasks. The counts include author code running inside
+those jobs. New stack samples caught mostly run-loop waits and
+native-cache publication. A separate archived replay with opcode
+diagnostics trained 14,145 native bodies. Its compiler-disabled
+revisit recorded 391,783 native entries and 1,670,775 native
+binding reads, including 735,724 module-binding reads. It reopened
+4,394 bodies with nine misses and made zero compiler calls. Both
+visits matched content and pixels on the built-in display. Their
+browser and guard exits were zero at 730,513,408 bytes peak
+aggregate RSS. The measured browser executable SHA-256 was
+`665dd3e690f741a7aaed048c528c9cec2d45a1695dc830f214c80163ea7af315`.
+
+The first sampling attempt ran out of disk space before PNG
+publication. Two retries captured the reference pixels. The
+samples starting at 2.1 and 5.0 seconds recorded 1,515 and 1,489
+main-thread stacks, with 1,389 and 1,312 leaves in the run-loop
+wait respectively. The installed pixel checker had a missing
+dynamic library. A guarded rebuild of the checker verified zero
+differing pixels in both captures and left the reference intact.
+
+A hinted named import now validates the alias and resolves its
+current target slot in the same call. The existing target
+lookup still handles a changed slot and reads the live export
+value. A failed hint returns to ordinary lookup, including the
+normal missing and uninitialized binding handling. The switch
+`VOX_LIBJS_DIRECT_HINTED_IMPORT_READS=0` selects separate alias
+validation and slot resolution on the same executable.
+
+### Compiled fixtures
+
+Each of three workloads ran seven alternating fresh-process
+pairs with 480,000 binding reads per process. The named-import
+workloads covered a one-code-unit alias and a longer ASCII
+alias. Both observed the initial value and an update in the
+exporting module. The module-local control used the same
+loop. Before timing, each process reopened the seeded native
+bodies with the compiler disabled and verified one native
+entry, 1,063 direct steps and 384 module reads over 32 probe
+iterations. The new path counted 384 direct hinted import reads
+in the two eligible fixtures and zero for the control. Timed
+runs recorded zero misses, new compilations and compiler calls.
+The counter used calling-thread instructions with diagnostics disabled.
+
+The first version returned the validated record from a separate
+helper. It used 0.80% and 0.74% more median instructions in the
+two import fixtures. Resolving the target in the alias-validation
+call used 1.56% and 1.45% fewer instructions. The module-local
+median rose 0.02%.
+
+The fixture source and executable SHA-256 values were
+`60c9774d48c4f127e110102a5285aeacc6751901aa0115f5cdd5e4be81802b4d`
+and `b18b2b5b998c65b1ad1b164a45a0b02b7b76126423fa7dadb92d59e0f08563aa`.
+Build and runtime guards exited zero at aggregate RSS peaks
+of 2,250,522,624 and 131,366,912 bytes. Two initial fixture
+runs omitted module loading because it was inside an assertion
+in the staged production build. The final fixture uses explicit
+checks for loading, expected values and native activity.
+
+| Pair | Short alias, previous / new | Long alias, previous / new | Module-local, previous / new |
+| ---: | ---: | ---: | ---: |
+| 1 | 175,271,030 / 172,516,308 | 195,920,960 / 193,179,057 | 148,844,193 / 148,867,795 |
+| 2 | 175,244,183 / 172,532,625 | 195,897,838 / 193,010,649 | 148,845,325 / 148,995,596 |
+| 3 | 175,245,316 / 172,554,270 | 195,884,183 / 193,145,269 | 148,844,192 / 148,891,565 |
+| 4 | 175,296,799 / 172,364,183 | 195,890,644 / 193,054,444 | 148,873,450 / 149,014,878 |
+| 5 | 175,247,833 / 172,364,192 | 195,894,152 / 193,011,713 | 148,844,183 / 148,845,227 |
+| 6 | 175,308,375 / 172,432,976 | 195,895,382 / 193,029,466 | 148,868,913 / 148,844,184 |
+| 7 | 175,244,192 / 172,600,676 | 195,890,658 / 193,045,548 | 148,844,192 / 148,850,668 |
+| Median | 175,247,833 / 172,516,308 | 195,894,152 / 193,045,548 | 148,844,193 / 148,867,795 |
+
+### Focused checks
+
+The module graph, binding hint and native binding read suites
+passed 18 final runs across both policies and three memory modes.
+The checks exercise live exports and re-exports, initialization
+errors, equal UTF-16 aliases with different backing strings,
+mismatched names and out-of-range import positions.
+
+V `0.5.3 8880c52` SHA-256 was
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`.
+The base commands used `-enable-globals -memory-limit 10G -cc clang`
+with default GC and `-gc none`. Production tests used staged V
+SHA-256 `3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and
+arena and retired-heap poisoning. Compiler and runtime guards
+sampled up to 1,671,921,664 and 103,006,208 bytes aggregate RSS.
+The exact AST corpus passed 99 of 100 fixtures and exited 1
+on the existing `classes.js` mismatch.
+
+### Production browser
+
+The managed C `-prod -parallel-cc` build of commit `c20ffa690`
+used 33 C units. The executable SHA-256 was
+`ca2243f80323f9aeb321aabfb231456187d442ed3492523bf29d7f464dd2f31e`.
+The verified seal `436c654d733289f289535963c7443ead3ab28a45a6ae6a9ecdb775b6700641a5`
+includes pre-existing checkout changes. The build and headless
+smoke guards passed at sampled aggregate RSS peaks of
+10,906,550,272 and 67,010,560 bytes.
+
+Fresh browser processes used the same sealed original-origin
+replay, original author scripts, unfocused 1024×768 document
+viewport at 2×, five-second settle, and fresh private profiles and
+caches. The OS filesystem and shader caches were retained.
+Core Graphics verified all window bounds on the 1728×1117
+built-in display. Counters started at exclusive resource-coalition
+creation and retained owned exited tasks. Vox ended at encoded
+document PNG availability. Brave bracketed CDP PNG delivery and
+included native window and target setup. The counters excluded
+GPU device work and outside services.
+
+The 1,411 pinned inputs included manifest SHA-256
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and reference PNG SHA-256
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave CDP identified `Chrome/158.0.8127.108`.
+The Brave executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Cold launch through PNG capture
+
+| Pair | Vox with LibJS | Brave interval through CDP delivery | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,638,570,709 | 17,282,665,500–17,296,552,293 | 6,688 |
+| 2 | 26,126,783,043 | 17,207,432,547–17,217,504,150 | 6,436 |
+| 3 | 26,077,339,004 | 17,488,231,408–17,491,410,637 | 5,922 |
+| 4 | 27,603,151,191 | 17,228,883,654–17,233,228,184 | 6,053 |
+| 5 | 27,464,743,130 | 17,461,078,922–17,475,789,297 | 6,434 |
+| 6 | 27,547,265,722 | 17,284,366,283–17,300,166,035 | 6,183 |
+| 7 | 27,864,365,087 | 17,244,736,041–17,280,677,231 | 9,180 |
+
+All seven pairs passed the content, exact pixel, ownership
+and built-in display checks. Every browser exited zero.
+The Vox median was 27,547,265,722 retired instructions
+and Brave's median lower bound was 17,282,665,500.
+The highest Vox count divided by the lowest Brave lower bound
+was 1.619321. The cohort missed the driver's 5% target and the
+repository's 10% target. The comparison and guard exited 1.
+The guard adopted 57 process identities without adoption errors
+and sampled 874,364,928 bytes peak aggregate RSS. Trials ran
+on December 7 from 05:55:02 to 05:57:35 UTC. One-minute host load
+ranged from 9.89 to 20.31 on 18 CPUs.
+
+### Same-executable Vox comparison
+
+| Pair | Previous instructions | Direct instructions | Compiled bodies, previous / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,341,586,590 | 26,439,351,645 | 5,030 / 4,003 |
+| 2 | 26,618,522,950 | 26,835,711,941 | 4,772 / 4,769 |
+| 3 | 27,597,223,635 | 26,525,387,507 | 5,028 / 4,512 |
+| 4 | 26,232,792,353 | 25,950,838,826 | 4,516 / 4,383 |
+
+All four alternating pairs passed the content, pixel, ownership
+and built-in display checks. The direct policy used fewer
+instructions in three of four pairs and the median was 2.31% lower.
+Every lower-count direct visit compiled fewer bodies. The
+near-matched pair compiled 4,772 and 4,769 bodies and used 0.82%
+more with the direct policy. Whole-page savings remain unresolved.
+All browser, observer and guard exits were zero. The guard
+adopted 21 process identities and sampled 758,267,904 bytes peak
+aggregate RSS. Trials ran from 05:57:41 to 05:59:02 UTC with
+one-minute host loads from 7.27 to 9.18 on 18 CPUs.
+
+### Native execution and live ChatGPT
+
+| Archived visit | Compiled bodies | Cache hits / misses | Native entries | Direct hinted import reads |
+| --- | ---: | ---: | ---: | ---: |
+| Cold training | 14,153 | 0 / 4,416 | 28,451 | 0 |
+| Fresh process, compiler enabled | 0 | 4,405 / 0 | 391,898 | 102,536 |
+| Fresh process, compiler disabled | 0 | 4,403 / 0 | 391,699 | 102,525 |
+
+All three captures passed content and exact pixels on the built-in
+display. LibJS executed and JavaScriptCore remained uninitialized.
+The last visit used `/usr/bin/false` as the compiler. Its capture
+and shutdown both recorded zero misses, invalid entries, pending
+executables, new compilations and compiler calls. All browsers
+exited zero. The guard adopted three processes and exited zero
+at 721,518,592 bytes peak aggregate RSS.
+
+A fresh live signed-out process submitted the prompt through native
+input and displayed “hello” on the built-in display. It ran
+1,242,043 native entries, compiled 10,427 bodies and reported
+zero uncaught script errors. JavaScriptCore stayed uninitialized.
+Browser, verifier and guard exited zero. The guard reported
+1,005,780,992 bytes peak aggregate RSS.
+
 ## Reusing fixed longhand metadata during style construction
 
 The preceding startup trace recorded 3,408,534,576 exclusive
