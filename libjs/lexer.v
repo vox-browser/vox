@@ -3,6 +3,8 @@ module libjs
 import os
 
 const keyword_lookup_by_initial = os.getenv('VOX_LIBJS_KEYWORDS_BY_INITIAL') != '0'
+const track_lexer_trivia_lines = os.getenv('VOX_LIBJS_TRACK_LEXER_TRIVIA_LINES') != '0'
+const reuse_lexer_punctuator_lookahead = os.getenv('VOX_LIBJS_REUSE_PUNCTUATOR_LOOKAHEAD') != '0'
 
 // Lexer: tokenizes UTF-16 JavaScript source code — translated from lexer.rs.
 
@@ -574,6 +576,34 @@ fn (mut l Lexer) consume_ascii_code_units(width int) {
 	}
 }
 
+@[inline]
+@[direct_array_access]
+fn (mut l Lexer) consume_long_punctuator() TokenType {
+	position := l.position
+	length := l.source.len
+	if position >= length { return .invalid }
+	first, second := l.current_code_unit, l.source[position]
+	// Each longer operator repeats its first code unit, except !==.
+	if (first == second || (first == u16(`!`) && second == u16(`=`))) && position + 1 < length {
+		kind := parse_three_char_token(first, second, l.source[position + 1])
+		if kind != .invalid {
+			if kind == .unsigned_shift_right && position + 2 < length && l.source[position + 2] == u16(`=`) {
+				l.consume_ascii_code_units(4)
+				return .unsigned_shift_right_equals
+			}
+			l.consume_ascii_code_units(3)
+			return kind
+		}
+	}
+	kind := parse_two_char_token(first, second)
+	if kind != .invalid && !(kind == .question_mark_period && position + 1 < length
+		&& lex_is_ascii_digit(l.source[position + 1])) {
+		l.consume_ascii_code_units(2)
+		return kind
+	}
+	return .invalid
+}
+
 // The current code unit is already known to be ordinary ASCII string text.
 @[direct_array_access]
 fn (mut l Lexer) consume_ascii_string_run(quote u16) {
@@ -1008,6 +1038,8 @@ fn (mut l Lexer) peek() Token {
 
 fn (mut l Lexer) lex_token() Token {
 	trivia_start := l.position
+	trivia_first := l.current_code_unit
+	trivia_line := l.line_number
 	in_template := l.template_states.len > 0
 	mut line_has_token_yet := l.line_column > 1
 	mut unterminated_comment := false
@@ -1072,6 +1104,24 @@ fn (mut l Lexer) lex_token() Token {
 	value_start := l.position
 	value_start_line_number := l.line_number
 	value_start_column_number := l.line_column
+	mut trivia_has_line_terminator := false
+	if trivia_start > 0 && value_start > trivia_start {
+		if track_lexer_trivia_lines {
+			// consume() counts CRLF once. It can leave the line unchanged
+			// for a leading LF or for a trailing terminator consumed at EOF.
+			trivia_has_line_terminator = trivia_line != value_start_line_number
+				|| is_line_terminator_cp(u32(trivia_first))
+				|| (l.eof && is_line_terminator_cp(u32(l.source[value_start - 2])))
+		} else {
+			for ci in trivia_start - 1 .. value_start - 1 {
+				if is_line_terminator_cp(u32(l.source[ci])) {
+					trivia_has_line_terminator = true
+					break
+				}
+			}
+		}
+	}
+
 	mut token_type := TokenType.invalid
 	did_consume_whitespace_or_comments := trivia_start != value_start
 
@@ -1275,34 +1325,41 @@ fn (mut l Lexer) lex_token() Token {
 				l.consume_ascii_code_units(1)
 			}
 
-			if !found_token && l.match4(ch(u8(`>`)), ch(u8(`>`)), ch(u8(`>`)), ch(u8(`=`))) {
-				found_token = true
-				token_type = .unsigned_shift_right_equals
-				l.consume_ascii_code_units(4)
-			}
-
-			if !found_token && l.position + 1 < l.source_len() {
-				c0 := l.current_code_unit
-				c1 := l.source[l.position]
-				c2 := l.source[l.position + 1]
-				tt := parse_three_char_token(c0, c1, c2)
-				if tt != .invalid {
-					found_token = true
-					token_type = tt
-					l.consume_ascii_code_units(3)
-				}
-			}
-
-			if !found_token && l.position < l.source_len() {
-				c0 := l.current_code_unit
-				c1 := l.source[l.position]
-				tt := parse_two_char_token(c0, c1)
-				if tt != .invalid {
-					if !(tt == .question_mark_period && l.position + 1 < l.source_len()
-						&& lex_is_ascii_digit(l.source[l.position + 1])) {
+			if !found_token {
+				if reuse_lexer_punctuator_lookahead {
+					token_type = l.consume_long_punctuator()
+					found_token = token_type != .invalid
+				} else {
+					if l.match4(ch(u8(`>`)), ch(u8(`>`)), ch(u8(`>`)), ch(u8(`=`))) {
 						found_token = true
-						token_type = tt
-						l.consume_ascii_code_units(2)
+						token_type = .unsigned_shift_right_equals
+						l.consume_ascii_code_units(4)
+					}
+
+					if !found_token && l.position + 1 < l.source_len() {
+						c0 := l.current_code_unit
+						c1 := l.source[l.position]
+						c2 := l.source[l.position + 1]
+						tt := parse_three_char_token(c0, c1, c2)
+						if tt != .invalid {
+							found_token = true
+							token_type = tt
+							l.consume_ascii_code_units(3)
+						}
+					}
+
+					if !found_token && l.position < l.source_len() {
+						c0 := l.current_code_unit
+						c1 := l.source[l.position]
+						tt := parse_two_char_token(c0, c1)
+						if tt != .invalid {
+							if !(tt == .question_mark_period && l.position + 1 < l.source_len()
+								&& lex_is_ascii_digit(l.source[l.position + 1])) {
+								found_token = true
+								token_type = tt
+								l.consume_ascii_code_units(2)
+							}
+						}
 					}
 				}
 			}
@@ -1337,18 +1394,6 @@ fn (mut l Lexer) lex_token() Token {
 	}
 
 	l.current_token_type = token_type
-
-	mut trivia_has_line_terminator := false
-	if trivia_start > 0 && value_start > trivia_start {
-		for ci in trivia_start - 1 .. value_start - 1 {
-			cu := l.source[ci]
-			if cu == ch(u8(`\n`)) || cu == ch(u8(`\r`)) || cu == line_separator
-				|| cu == paragraph_separator {
-				trivia_has_line_terminator = true
-				break
-			}
-		}
-	}
 
 	vs := if value_start > 0 { u32(value_start - 1) } else { u32(0) }
 	ts := if trivia_start > 0 { u32(trivia_start - 1) } else { u32(0) }
