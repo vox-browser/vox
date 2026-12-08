@@ -3,7 +3,6 @@
 module libjs
 
 import crypto.sha256
-import hash
 import os
 import platform
 import processmetrics
@@ -720,7 +719,7 @@ fn (mut w CodeWriter) sized_executable(executable &Executable, synthesized map[v
 		return err
 	}
 	length := w.bytes.len - start
-	digest := hash.wyhash_c(unsafe { &u8(w.bytes.data) + start }, u64(length), code_cache_hash_seed)
+	digest := code_cache_checksum(unsafe { &u8(w.bytes.data) + start }, u64(length))
 	$if little_endian {
 		if code_cache_pack_executable_fields && !code_cache_generic_scalar_writer && !code_cache_legacy_file_writer {
 			fields := [u32(length), 0, u32(digest), u32(digest >> 32)]!
@@ -882,7 +881,7 @@ fn encode_code_cache_file(source &CodeCacheSource, gather_payload bool) !Encoded
 		utf16_string(parsed.source_text).as_slice()
 	}
 	result.units_hash = if use_mapped_units { source.units_hash } else {
-		hash.wyhash_c(&u8(units.data), u64(units.len) * 2, code_cache_hash_seed)
+		code_cache_checksum(&u8(units.data), u64(units.len) * 2)
 	}
 	units_position := w.bytes.len
 	w.u32(0)
@@ -939,7 +938,7 @@ fn encode_code_cache_file(source &CodeCacheSource, gather_payload bool) !Encoded
 	w.put_u32(prefix, u32(result.size))
 	w.put_u32(prefix + 4, u32(head))
 	// Last: the tables in the head hold every position by now.
-	digest := hash.wyhash_c(unsafe { &u8(w.bytes.data) + start }, u64(head - start), code_cache_hash_seed)
+	digest := code_cache_checksum(unsafe { &u8(w.bytes.data) + start }, u64(head - start))
 	w.put_u32(prefix + 8, u32(digest))
 	w.put_u32(prefix + 12, u32(digest >> 32))
 	result.bytes = w.bytes
@@ -1251,7 +1250,7 @@ fn decode_code_cache(bytes []u8, source ?string, source_digest string, kind Sour
 	if total != bytes.len { return error('length') }
 	start := r.offset
 	if head < start || head > total { return error('head') }
-	if hash.wyhash_c(unsafe { &u8(bytes.data) + start }, u64(head - start), code_cache_hash_seed) != expected {
+	if code_cache_checksum(unsafe { &u8(bytes.data) + start }, u64(head - start)) != expected {
 		return error('damaged')
 	}
 	digest := if source != none {
@@ -1305,7 +1304,7 @@ fn decode_code_cache(bytes []u8, source ?string, source_digest string, kind Sour
 		return error('source')
 	}
 	if units_count > 0 && (units_offset < head || units_offset % 2 != 0 || units_offset + units_count * 2 > total
-		|| hash.wyhash_c(unsafe { &u8(bytes.data) + units_offset }, u64(units_count) * 2, code_cache_hash_seed) != units_hash) {
+		|| code_cache_checksum(unsafe { &u8(bytes.data) + units_offset }, u64(units_count) * 2) != units_hash) {
 		return error('units')
 	}
 	mut class_element_offsets := map[int]int{}
@@ -1370,7 +1369,7 @@ fn read_code_cache_executable_payload(bytes []u8, offset int) ?[]u8 {
 	start := offset + code_cache_executable_header_size
 	if length > u64(0xffffffff) || length > u64(bytes.len - start) { return none }
 	expected := code_cache_read_u64_le(unsafe { header + 8 })
-	if hash.wyhash_c(unsafe { &u8(bytes.data) + start }, length, code_cache_hash_seed) != expected {
+	if code_cache_checksum(unsafe { &u8(bytes.data) + start }, length) != expected {
 		if report_syntax_release { eprintln('LibJS code cache: executable damaged') }
 		return none
 	}

@@ -20,6 +20,19 @@ var square = new Square("sq");
 [...counter(2, 9)].join(",") + "/" + square.area() + "/" + square.secret + "/" + shapes({ a: 5 }) + "/" + String(big) + String(neg) + ratio + nothing
 '
 
+fn test_cache_checksum_matches_the_existing_format_at_every_word_boundary() {
+	buffer := []u8{len: 4099, init: u8((index * 71) ^ (index >> 3) ^ 0xa5)}
+	for start in 0 .. 8 {
+		for length in 0 .. 160 {
+			assert code_cache_checksum(unsafe { &u8(buffer.data) + start }, u64(length)) ==
+				hash.sum64(buffer[start..start + length], code_cache_hash_seed)
+		}
+		// Finish exactly at the end of the buffer, including a partial word.
+		assert code_cache_checksum(unsafe { &u8(buffer.data) + start }, u64(buffer.len - start)) ==
+			hash.sum64(buffer[start..], code_cache_hash_seed)
+	}
+}
+
 fn test_cache_utf16_fields_preserve_empty_lengths_alignment_and_raw_units() {
 	text := utf16_string_from_code_units([u16(0x61), 0, 0xd800, 0xfffe])
 	for capacity in [0, 8, 32] {
