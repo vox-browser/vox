@@ -5,9 +5,11 @@ import platform
 import dom
 import os
 import mimesniff
+import processmetrics
 import url as liburl
 
 const keep_style_root_walks = os.getenv('VOX_KEEP_STYLE_ROOT_WALKS') == '1'
+const retain_universal_fallback_stylesheet_query = os.getenv('VOX_RETAIN_UNIVERSAL_FALLBACK_STYLESHEET_QUERY') == '1'
 
 // dom <-> css bridge
 // ==================
@@ -891,7 +893,7 @@ pub fn sync_document_style_elements(document &dom.Document) {
 	root := unsafe { &dom.Node(document) }
 	base_url := document.base_url().to_string()
 	mut link_sources := []DocumentStyleSource{}
-	for element in query_selector_all(root, '*') {
+	for element in fallback_stylesheet_link_candidates(root) {
 		if element.local_name() != 'link' {
 			continue
 		}
@@ -952,6 +954,12 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		}
 	}
 	evaluate_media_rules_for_document(document)
+}
+
+fn fallback_stylesheet_link_candidates(root &dom.Node) []&dom.Element {
+	stage := processmetrics.begin_thread_instruction_substage('fallback_stylesheet_link_query')
+	defer { stage.finish() }
+	return query_selector_all(root, if retain_universal_fallback_stylesheet_query { '*' } else { 'link' })
 }
 
 // Return the live CSSOM sheet owned by a document <style> or <link> element.
