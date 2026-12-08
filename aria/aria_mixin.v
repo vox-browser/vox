@@ -17,8 +17,6 @@ mut:
 	default_role_       ?Role
 	role_resolver_      ?RoleResolver
 	element_references_ map[string]&dom.Element
-	list_references_    map[string][]&dom.Element
-	list_reference_set_ map[string]bool
 	list_cache_         map[string][]&dom.Element
 }
 
@@ -190,21 +188,12 @@ pub fn (mut mixin ARIAMixin) set_element_reference(name string, value ?&dom.Elem
 }
 
 pub fn (mixin &ARIAMixin) element_reference_list(name string) ?[]&dom.Element {
-	if !mixin.list_reference_set_[name] {
-		return none
-	}
-	value := mixin.list_references_[name] or { return []&dom.Element{} }
-	return value.clone()
+	return mixin.element.explicitly_set_aria_elements(name)
 }
 
 pub fn (mut mixin ARIAMixin) set_element_reference_list(name string, value ?[]&dom.Element) {
-	if elements := value {
-		mixin.list_references_[name] = elements.clone()
-		mixin.list_reference_set_[name] = true
-	} else {
-		mixin.list_references_.delete(name)
-		mixin.list_reference_set_.delete(name)
-	}
+	mut element := unsafe { &dom.Element(mixin.element) }
+	element.set_explicitly_set_aria_elements(name, value)
 	mixin.list_cache_.delete(name)
 }
 

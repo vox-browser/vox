@@ -4923,11 +4923,10 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 		//   one valid IDREF, and the current node is not already part of an aria-describedby traversal, process its IDREFs
 		//   in the order they occur:
 		reference_attribute := if target == .name { 'aria-labelledby' } else { 'aria-describedby' }
-		if idrefs := element.get_attribute(reference_attribute) {
-			if Node.first_valid_id(idrefs, document) != none {
+		if references := element.aria_associated_elements(reference_attribute) {
+			if references.len > 0 {
 				mut accumulated_text := strings.new_builder(0)
-				for id_ref in idrefs.fields() {
-					referenced_element := document.get_element_by_id(id_ref) or { continue }
+				for referenced_element in references {
 					referenced_node := referenced_element.as_node()
 					if visited_nodes[referenced_node.unique_id()] {
 						// A self-reference may contribute its aria-label even though
@@ -5136,8 +5135,8 @@ pub fn (n &Node) accessible_description(document &Document) !string {
 		return ''
 	}
 	element := n.as_element() or { return '' }
-	described_by := element.get_attribute('aria-describedby') or { '' }
-	if Node.first_valid_id(described_by, document) == none {
+	described_by := element.aria_associated_elements('aria-describedby') or { []&Element{} }
+	if described_by.len == 0 {
 		if description := element.get_attribute('aria-description') {
 			return strip_and_collapse_ascii_whitespace(description)
 		}
@@ -5154,8 +5153,7 @@ pub fn (n &Node) accessible_description(document &Document) !string {
 	}
 	mut visited_nodes := map[UniqueNodeID]bool{}
 	mut builder := strings.new_builder(0)
-	for id in described_by.fields() {
-		description_element := document.get_element_by_id(id) or { continue }
+	for description_element in described_by {
 		description := description_element.as_node().name_or_description(.name, document, mut visited_nodes, .yes, .yes)!
 		append_accessible_text(mut builder, description)
 	}

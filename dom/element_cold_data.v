@@ -30,6 +30,7 @@ mut:
 	part_list                 ?&DOMTokenList
 	parts                     []string
 	associated_pseudo_element ?int
+	aria_element_references map[string][]&Element
 }
 
 fn (e &Element) copy_custom_data() &ElementCustomData {
@@ -65,6 +66,7 @@ fn (e &Element) copy_binding_data() &ElementBindingData {
 		parts:                     old.parts
 		associated_pseudo_element: old.associated_pseudo_element
 		cryptographic_nonce: old.cryptographic_nonce
+		aria_element_references: old.aria_element_references
 	}
 }
 
@@ -127,4 +129,27 @@ fn (e &Element) svg_box_references() []&Element {
 fn (e &Element) svg_paint_references() []&Element {
 	if e.dependency_data_ == unsafe { nil } { return []&Element{} }
 	return e.dependency_data_.svg_paint
+}
+
+// Explicit ARIA element lists belong to the DOM identity, so accessibility and
+// different binding wrappers observe the same references, including targets
+// without IDs.
+pub fn (e &Element) explicitly_set_aria_elements(name string) ?[]&Element {
+	if e.binding_data_ == unsafe { nil } { return none }
+	value := e.binding_data_.aria_element_references[name] or { return none }
+	return value.clone()
+}
+
+pub fn (mut e Element) set_explicitly_set_aria_elements(name string, elements ?[]&Element) {
+	mut state := e.copy_binding_data()
+	state.aria_element_references = state.aria_element_references.clone()
+	if values := elements { state.aria_element_references[name] = values.clone() }
+	else { state.aria_element_references.delete(name) }
+	e.binding_data_ = state
+	mut document := e.document()
+	document.bump_dom_tree_version()
+}
+
+pub fn (e &Element) aria_associated_elements(name string) ?[]&Element {
+	return e.get_the_attribute_associated_elements(name, e.explicitly_set_aria_elements(name))
 }
