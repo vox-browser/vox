@@ -68344,3 +68344,212 @@ driver and guard exits were zero. The guard adopted four processes and
 sampled 599,506,944 bytes peak RSS. This instrumented pair verifies cache
 compatibility and native execution. One-minute launch load reached
 61.68, and timing from this pair earns no performance credit.
+
+## Indexed LibJS cache for short UTF-8 strings
+
+The built-in-display ChatGPT cold diagnostic used Vox SHA-256
+`09a631f75efe4c479b7d0ff33cb13c574994893ed61069fdc801b0ac9878b11b`.
+It sampled
+`VM.create_cached_utf8_string` in the V map lookup. Its two archived
+replays passed the content, reference-pixel and ownership checks.
+The main-thread stage run spent 1,176,884,577 exclusive instructions
+preparing 8,252 LibJS function executables. That stage includes work
+beyond string creation.
+
+Commit `8332832fb` keeps up to 128 decoded strings and owns their
+original UTF-8 bytes in one bounded allocation. It checks the most recent key
+before hashing and uses a fixed index with exact byte comparisons.
+It clears the index and its value roots together at capacity, reusing
+the allocation. When an index collision occurs, the cache probes the
+next slot. `VOX_LIBJS_SHORT_UTF8_SLOT_CACHE=0` selects the V map
+control without changing bytecode or native cache identity.
+
+The split-C probe creates one VM per observation. It verifies every
+fixture value against the UTF-16 decoder before timing and checks the
+total code units returned inside the measured loop. The 5,373-value
+fixture uses tags and attribute names and values in source order from
+the sealed archived HTML. The churn fixture uses 384 distinct short
+strings drawn from the same HTML and archived JavaScript literals. The
+other fixtures repeat one property name, cycle 16 strings including
+Unicode and an embedded NUL, or cycle 64 strings with common starts
+and ends. There were 639,387 to 640,000 string requests per sample.
+
+The guarded probe used V source revision
+`186321afeef7198a8e52144fde8aa929a1b10f44` and 33 C units with
+`-enable-globals -memory-limit 10G -prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The first two probe builds stopped at the test driver's JSON and
+private length APIs. The corrected probe alternated the two settings.
+The probe uses calling-thread instructions and puts VM creation,
+fixture decoding and the preflight outside the timed interval.
+
+
+#### Prefix/suffix buckets, two pairs
+
+| Fixture | V map median | Candidate median | Change |
+| --- | ---: | ---: | ---: |
+| One repeated property name | 105,904,964.0 | 143,714,052.0 | +35.70% |
+| 16 repeated strings | 165,437,783.5 | 141,772,972.5 | -14.30% |
+| Archived HTML names and attribute values | 397,373,179.5 | 259,599,725.0 | -34.67% |
+| 384 distinct archived strings | 891,117,339.5 | 530,304,496.0 | -40.49% |
+| 64 names with common starts and ends | 182,404,982.5 | 639,336,550.0 | +250.50% |
+
+#### Full-key buckets with recent hit, three pairs
+
+| Fixture | V map median | Candidate median | Change |
+| --- | ---: | ---: | ---: |
+| One repeated property name | 105,714,066 | 106,301,793 | +0.56% |
+| 16 repeated strings | 165,401,162 | 177,686,261 | +7.43% |
+| Archived HTML names and attribute values | 397,646,069 | 305,096,579 | -23.27% |
+| 384 distinct archived strings | 891,976,583 | 585,424,698 | -34.37% |
+| 64 names with common starts and ends | 182,653,082 | 399,344,072 | +118.64% |
+
+#### Open addressing with long-key hash, seven pairs
+
+| Fixture | V map median | Candidate median | Change |
+| --- | ---: | ---: | ---: |
+| One repeated property name | 105,654,013 | 96,680,181 | -8.49% |
+| 16 repeated strings | 165,348,603 | 160,314,570 | -3.04% |
+| Archived HTML names and attribute values | 397,471,532 | 287,241,937 | -27.73% |
+| 384 distinct archived strings | 890,763,655 | 567,054,092 | -36.34% |
+| 64 names with common starts and ends | 182,293,653 | 208,198,702 | +14.21% |
+
+#### Final indexed cache, seven pairs
+
+| Fixture | V map median | Candidate median | Change |
+| --- | ---: | ---: | ---: |
+| One repeated property name | 105,706,165 | 96,766,524 | -8.46% |
+| 16 repeated strings | 165,621,499 | 152,540,610 | -7.90% |
+| Archived HTML names and attribute values | 399,061,760 | 283,070,493 | -29.07% |
+| 384 distinct archived strings | 894,371,092 | 564,976,708 | -36.83% |
+| 64 names with common starts and ends | 182,656,807 | 185,019,626 | +1.29% |
+
+Matched raw counts list the V map followed by the indexed cache.
+
+| Pair | One repeated | 16 repeated | Archived HTML | Archived churn | Common ends |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 105,781,964 / 96,794,402 | 165,373,280 / 152,757,959 | 398,619,344 / 283,733,413 | 895,045,122 / 564,864,541 | 182,396,821 / 184,813,228 |
+| 2 | 105,613,949 / 96,766,524 | 166,678,608 / 152,540,610 | 398,239,768 / 283,698,360 | 894,371,092 / 565,593,718 | 182,389,597 / 185,380,450 |
+| 3 | 105,634,103 / 96,666,150 | 165,621,499 / 153,139,190 | 399,032,090 / 283,070,493 | 893,946,957 / 565,335,862 | 182,835,582 / 185,446,799 |
+| 4 | 105,706,165 / 96,684,646 | 165,595,792 / 152,907,641 | 399,341,809 / 282,892,934 | 894,429,992 / 564,299,444 | 182,807,937 / 185,470,586 |
+| 5 | 105,896,945 / 96,768,545 | 165,565,650 / 152,500,111 | 399,061,760 / 282,774,104 | 894,183,478 / 564,976,708 | 182,544,033 / 185,019,626 |
+| 6 | 105,672,218 / 96,833,276 | 165,878,478 / 152,519,118 | 399,135,859 / 282,983,361 | 896,653,942 / 565,273,271 | 182,656,807 / 184,831,517 |
+| 7 | 105,721,902 / 96,730,056 | 165,719,698 / 152,500,018 | 399,296,793 / 283,557,551 | 893,612,814 / 564,431,267 | 183,006,434 / 184,917,264 |
+
+
+The first two prototypes replaced on a per-bucket basis. The indexed
+table keeps all 128 entries through the next miss. The final hash uses
+overlapping word loads for strings up to 24 bytes. The long-key stress
+control remained 1.29% above the V map.
+
+All eight final guarded checks passed. The short-string cache suite
+ran with both settings in default GC, no GC and production
+preallocation. The production heap collection suite also passed with
+both settings. Tests cover source-byte mutation, malformed UTF-8,
+embedded NUL, index collisions, rollover and the VM's root set.
+The exact AST corpus retained its existing `classes.js` mismatch
+and passed the other 99 cases.
+
+### Published build and live chat
+
+The managed `-prod -parallel-cc` build produced 33 C units and
+passed its headless smoke check. The browser runs below shared a
+publication lease on SHA-256
+`c639c77aa1f5473541eda5600d4b2aae4bf2391dbdca7483b90c37f537e54a62`.
+
+The fresh signed-out window opened on the laptop's built-in display
+over the configured SOCKS route. `tools/test_chatgpt_libjs_guest.py
+--built-in-display` submitted “reply with exactly hello” and verified
+the visible “hello” reply. LibJS ran 890,092 native entries and compiled
+8,770 bodies. The new cache recorded 6,973 hits and
+11,569 misses. JavaScriptCore stayed uninitialized. The browser
+reported zero script errors. The browser, verifier and guard exited
+zero. The guard sampled 964,493,312 bytes peak RSS.
+
+### Cold launches against Brave
+
+Seven alternating pairs used the original archived ChatGPT homepage,
+fresh private profiles, a 1024×768 CSS-pixel viewport, 2× backing scale,
+a five-second settle and the laptop's built-in display. OS file and
+shader caches were retained. The archive manifest and matching
+2048×1536 reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The counters started at exclusive browser resource coalition creation
+and included native window setup. Vox ended at its encoded-PNG marker.
+The Brave interval brackets CDP screenshot delivery and includes target
+creation and resizing. Work outside those coalitions is excluded.
+Every launch passed document identity and completeness, exact reference
+pixels, ownership, display placement and kernel exit checks. All Vox
+launches executed LibJS with JavaScriptCore uninitialized. The driver
+and 12 GiB guard exited 1 for the missed instruction gate. The guard
+adopted 50 processes and sampled 871,006,208 bytes peak RSS. On
+18 logical CPUs, one-minute launch loads ranged from 17.21 to 20.18.
+
+| Pair | Vox | Brave interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,938,124,926 | 16,811,995,139–16,829,787,128 | 6,043 |
+| 2 | 23,802,172,614 | 16,919,538,352–16,926,513,571 | 7,075 |
+| 3 | 24,756,652,884 | 16,848,739,819–16,852,207,485 | 6,951 |
+| 4 | 24,756,891,205 | 16,558,263,532–16,572,373,724 | 6,692 |
+| 5 | 23,986,253,107 | 16,906,610,466–16,916,671,254 | 6,816 |
+| 6 | 23,890,986,978 | 16,811,754,367–16,818,525,262 | 6,689 |
+| 7 | 25,082,513,103 | 16,947,236,256–16,967,366,078 | 6,690 |
+
+Vox's median was **23,986,253,107** instructions. Brave's median lower
+bound was **16,848,739,819**. The largest Vox upper bound was
+**1.5148×** the smallest Brave lower bound. The 5%-below-Brave gate
+remained unmet (`2,508,251,310,300 > 1,573,035,035,540`).
+
+### Same-build cold controls
+
+These replay pairs used fresh profiles and the same bundle, fixture,
+viewport, scale, settlement and display as the Brave comparison.
+Both members of each pair are Vox, with the previous V map selected
+only in the control. All eight captures passed. The driver and guard
+exited zero. The guard adopted 16 processes and sampled 757,874,688
+bytes peak RSS. One-minute launch loads ranged from 20.60 to 45.19.
+
+| Pair | V map | Indexed cache | Compiled bodies, map / indexed |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,779,164,022 | 23,790,535,066 | 4,770 / 4,769 |
+| 2 | 24,711,933,933 | 23,782,837,060 | 5,034 / 4,646 |
+| 3 | 23,785,421,516 | 23,696,890,449 | 4,779 / 4,644 |
+| 4 | 23,810,238,503 | 23,995,309,034 | 4,767 / 4,897 |
+
+The medians were 23,797,830,009.5 and 23,786,686,063 instructions.
+The indexed median fell 0.047%, and the pairs split two each way.
+Compilation counts and host load varied. The full-page effect remains
+unresolved.
+
+A separate diagnostic pair counted 7,992 indexed-cache hits and
+37,500 misses in the indexed run. Both captures passed and both
+browser exits were zero. The map and indexed runs used 23,799,357,814
+and 24,855,027,798 instructions and installed 4,641 and 5,033 compiled
+bodies. This pair establishes that the path ran on the archive.
+
+### Compiler-disabled revisit
+
+Four training launches completed successfully using the indexed
+cache. They left 336 pinned files, including 164 bytecode cache files
+and 85 native batch receipts. A fresh copy of that seed was used for
+each replay with `/usr/bin/false` as the compiler. The original file
+hashes matched before and after both replays. The captured and
+shutdown receipts reported the same values.
+
+| Cache | Compiled bodies reopened | Native entries | Native direct steps |
+| --- | ---: | ---: | ---: |
+| V map | 4,397 | 391,848 | 14,188,856 |
+| Indexed | 4,395 | 391,775 | 14,186,998 |
+
+Both runs had zero native cache misses, invalid entries, pending
+entries, newly compiled bodies, compiler invocations, mapped batches
+and reported script errors. The indexed cache recorded 7,793 hits and
+37,496 misses. Both launches passed content, pixel, ownership, and
+built-in display checks. The browser, driver and guard exits were
+zero. The guard adopted four processes and sampled 593,723,392 bytes
+peak RSS. This pair used native diagnostics and verifies reuse.
