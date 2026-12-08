@@ -66927,3 +66927,96 @@ Driver and guard exited 0. The guard adopted 4
 process identities including 2 of 2 browser roots and sampled
 611,352,576 bytes peak RSS. Launch loads were 13.30–13.53
 across 18 CPUs from 05:23:03 to 05:23:25 UTC.
+
+## Assembling LibJS native cache keys in a bounded stack buffer
+
+Commit `7578cd3f5` changes how LibJS assembles source-scoped disk keys.
+A source-scoped native disk key hashes the colon-separated cache ABI,
+source digest, filename digest, bytecode scope and hexadecimal digest
+of the encoded instruction stream. The macOS path assembles those
+same bytes in a stack buffer and writes the inner digest’s lowercase
+hex directly into it. Inputs larger than 512 bytes and configurations
+without accelerated SHA-256 use the existing path.
+`VOX_LIBJS_NATIVE_CACHE_STACK_KEY_DIGEST=0` restores the string assembly
+in the same executable.
+
+### Focused instruction measurements
+
+Each isolated case generated 100,000 disk keys with 32-, 640- or
+8,192-byte instruction streams. The archive fixture parsed seven original
+ChatGPT modules before timing. It then prepared uncalled functions and
+queued native keys, without executing author code or starting a compiler.
+Both fixtures used calling-thread hardware counters under production
+preallocation. Each pair produced identical keys and the same body
+counts.
+
+| Pair | 32 bytes, strings / stack | 640 bytes, strings / stack | 8,192 bytes, strings / stack | Seven modules, strings / stack |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 472,539,551 / 387,479,790 | 605,701,162 / 523,004,016 | 2,020,684,071 / 1,929,332,794 | 416,356,092 / 411,940,863 |
+| 2 | 470,369,869 / 388,250,814 | 605,297,946 / 521,446,576 | 2,015,832,394 / 1,929,801,851 | 415,701,014 / 412,643,431 |
+| 3 | 469,414,417 / 387,988,457 | 604,216,391 / 522,319,768 | 2,011,082,653 / 1,932,492,724 | 414,161,791 / 408,579,495 |
+| 4 | 470,266,379 / 387,986,446 | 604,874,028 / 521,679,728 | 2,017,733,084 / 1,934,083,127 | 416,084,899 / 411,724,768 |
+| 5 | 472,188,729 / 387,013,989 | 605,857,434 / 521,432,597 | 2,017,002,294 / 1,930,247,252 | 412,391,133 / 409,679,257 |
+| 6 | 472,752,951 / 389,040,691 | 606,524,991 / 522,472,905 | 2,017,924,853 / 1,932,589,364 | 417,669,778 / 409,960,860 |
+| 7 | 469,754,954 / 388,870,676 | 604,364,119 / 521,536,662 | 2,015,351,757 / 1,927,169,264 | 413,895,449 / 407,331,915 |
+
+The isolated medians fell by **17.51%**, **13.81%** and **4.30%**.
+The median total preparing the seven modules fell from 415,701,014
+to 409,960,860 instructions (**1.38%**). Each archive run prepared
+6,891 bodies and queued 6,884 keys. All fourteen runs agreed
+on the SHA-256 of each module’s sorted key list. The stack path used
+fewer instructions in every isolated and aggregate pair.
+The measurement guard exited zero at 283,262,976 bytes sampled RSS.
+The probe executable SHA-256 was
+`2fa7503c94361a5d4552b2b34ba277b6fa8e78b1284eb242254d79e178e16d4b`.
+
+### Focused verification
+
+The digest, native-cache and native script template suites passed all
+18 executions with both policies in default GC, GC-none and poisoned
+production preallocation. The digest oracle checks the literal
+colon-separated input with portable SHA-256. It includes embedded
+zeroes, UTF-8, empty bytecode, inputs on both sides of the stack
+limit and a long scope. The native suites also exercise observable
+JavaScript results and fresh-VM cache reuse with the compiler disabled.
+
+V 0.5.3 `b39bf03` used `-enable-globals -memory-limit 10G -cc clang`.
+The staged compiler added `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap`. Compile and runtime guards exited zero at
+1,686,503,424 and
+276,086,784 bytes sampled peak RSS.
+The exact upstream AST comparison passed 99 of 100 fixtures and
+reproduced the existing `classes.js` mismatch.
+
+### Production build and display availability
+
+Managed receipt `20261208-083121-67e54595` published the feature in a
+33-unit C build with V `-prod -parallel-cc`. Its verified build-input
+SHA-256 was
+`2e09b0f7b6e7e524875f7d7a45342828233e5cbb0eb29b361c53af77e3989c73`.
+The staged V compiler SHA-256 was
+`42ede0a0685ea5285ca4ec84d79007735b2c761cde4c54b1a0a1471a0341f2f4`.
+The published executable SHA-256 was
+`fae21cfe3db7be55c95e5d61ecff2411b1d6cdd526be5dce0f642a9bd538fe00`.
+The build and managed smoke guards exited zero at 8,264,056,832 and
+69,009,408 bytes sampled peak RSS, respectively.
+
+A fresh process from the published executable ran
+`--headless-smoke --js-engine=libjs`. It passed LibJS bytecode execution,
+idle runtime cleanup, DOM mutation and click dispatch. The explicit
+smoke and its guard exited zero.
+
+The built-in-display preflight stopped the diagnostic replay, live guest
+check, seven-pair Brave cohort, same-executable cold comparisons, cache
+training and warm controls before any windowed browser launched. Core
+Graphics listed one active and online display, the external monitor.
+macOS reported the laptop lid closed. Every windowed driver and guard
+exited 1, with zero browser processes adopted.
+
+Two guarded headless layout-tree attempts targeted the original archive
+origin and the live URL through the configured SOCKS proxy. Both drivers
+and guards exited zero. Each returned a two-line layout tree with no
+ChatGPT heading, composer or runtime audit. The feature's live reply,
+archived capture, native cache reopen and full-page instruction results
+remain pending. The preceding production build supplies the latest
+complete seven-pair cohort and live guest result.
