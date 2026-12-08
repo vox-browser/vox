@@ -239,6 +239,10 @@ pub fn (mut controller FetchController) stop_request() {
 	assert controller.state_ != .ongoing
 	controller.pending_request_stopped_ = true
 	controller.pending_request_ = none
+	if mut pending := controller.pending_preloaded_response_ {
+		controller.pending_preloaded_response_ = none
+		pending.abandon()
+	}
 	// Stopping a transport may leave its stream without a terminal event.
 	if controller.body_accumulator_ != unsafe { nil } {
 		mut accumulator := controller.body_accumulator_
@@ -424,6 +428,7 @@ mut:
 	response_            ?&Response
 	callback_            ?PendingResponseCallback
 	callback_registered_ bool
+	abandoned_           bool
 }
 
 pub fn PendingResponse.create(mut request Request, response ?&Response) &PendingResponse {
@@ -440,6 +445,7 @@ pub fn (response &PendingResponse) is_resolved() bool {
 }
 
 pub fn (mut pending PendingResponse) when_loaded(callback PendingResponseCallback) {
+	if pending.abandoned_ { return }
 	assert !pending.callback_registered_
 	pending.callback_registered_ = true
 	pending.callback_ = callback
@@ -449,11 +455,22 @@ pub fn (mut pending PendingResponse) when_loaded(callback PendingResponseCallbac
 }
 
 pub fn (mut pending PendingResponse) resolve(response &Response) {
+	if pending.abandoned_ { return }
 	assert pending.response_ == none
 	pending.response_ = response
 	if pending.callback_ != none {
 		pending.run_callback()
 	}
+}
+
+
+// A stopped fetch has no response left to hand over. Drop both ownership
+// links without invoking callbacks when its pending preload eventually ends.
+fn (mut pending PendingResponse) abandon() {
+	pending.abandoned_ = true
+	pending.callback_ = none
+	mut request := pending.request
+	request.remove_pending_response(pending)
 }
 
 pub fn (pending &PendingResponse) response() ?&Response {
@@ -1119,7 +1136,11 @@ pub fn main_fetch(params &FetchParams, host &FetchHost) &PendingResponse {
 		if pending := controller.pending_preloaded_response() {
 			return pending
 		}
-		pending := PendingResponse.create(mut request, none)
+		mut pending := PendingResponse.create(mut request, none)
+		if controller.state() != .ongoing {
+			pending.abandon()
+			return pending
+		}
 		controller.set_pending_preloaded_response(pending)
 		return pending
 	}
