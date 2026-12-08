@@ -2,17 +2,10 @@ module main
 
 import dom
 import gg
-import os
-import processmetrics
 
 fn C.native_decode_jpeg_yuv(bytes &u8, length uint, width &int, height &int, size &int, chroma_subsampling &int) &u8
 fn C.native_decode_jpeg_rgba_with_owner(bytes &u8, length uint, width &i32, height &i32, pitch &i32, cached &i32) &u8
 fn C.native_prepare_paint_jpeg(pixels &u8, size uint) i32
-fn C.native_open_jpeg_rgba(bytes &u8, length uint, width &i32, height &i32) voidptr
-fn C.native_read_jpeg_rgba(handle voidptr, bytes &u8, length uint, pixels &u8, width i32, height i32) bool
-fn C.native_close_jpeg_rgba(handle voidptr)
-
-const retain_jpeg_bitmap_pixel_copy = os.getenv('VOX_RETAIN_JPEG_BITMAP_PIXEL_COPY') == '1'
 
 // Decode JPEG pixels with libjpeg-turbo's default islow IDCT and fancy chroma
 // upsampling, as Chromium and upstream LibWeb do. Color-managed, CMYK and
@@ -22,45 +15,25 @@ fn native_jpeg_bitmap(bytes []u8) ?&dom.Bitmap_ {
 		if bytes.len < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 || bytes[2] != 0xFF {
 			return none
 		}
-		stage := processmetrics.begin_thread_instruction_substage('jpeg_bitmap_decode')
-		defer { stage.finish() }
-		if retain_jpeg_bitmap_pixel_copy {
-			return native_jpeg_bitmap_with_pixel_copy(bytes)
-		}
-		mut width, mut height := i32(0), i32(0)
-		length := uint(bytes.len)
-		decoder := C.native_open_jpeg_rgba(bytes.data, length, &width, &height)
-		if decoder == unsafe { nil } { return none }
-		defer { C.native_close_jpeg_rgba(decoder) }
-		pitch := int(width) * 4
-		pixels := []u8{len: pitch * int(height)}
-		if !C.native_read_jpeg_rgba(decoder, bytes.data, length, pixels.data, width, height) {
-			unsafe { pixels.free() }
+		mut width := 0
+		mut height := 0
+		mut pitch := 0
+		decoded := C.native_decode_jpeg_rgba(bytes.data, uint(bytes.len), &width, &height, &pitch)
+		if decoded == unsafe { nil } {
 			return none
 		}
+		defer {
+			C.native_free_jpeg_pixels(decoded)
+		}
+		mut pixels := []u8{len: pitch * height}
+		unsafe { vmemcpy(pixels.data, decoded, pixels.len) }
 		return &dom.Bitmap_{
-			width:                    int(width)
-			height:                   int(height)
+			width:                    width
+			height:                   height
 			pitch:                    pitch
 			data:                     pixels
 			native_rows_are_top_down: true
 		}
-	} $else {
-		_ = bytes
-		return none
-	}
-}
-
-fn native_jpeg_bitmap_with_pixel_copy(bytes []u8) ?&dom.Bitmap_ {
-	$if macos {
-		mut width, mut height, mut pitch := 0, 0, 0
-		decoded := C.native_decode_jpeg_rgba(bytes.data, uint(bytes.len), &width, &height, &pitch)
-		if decoded == unsafe { nil } { return none }
-		defer { C.native_free_jpeg_pixels(decoded) }
-		pixels := []u8{len: pitch * height}
-		unsafe { vmemcpy(pixels.data, decoded, pixels.len) }
-		return &dom.Bitmap_{width: width, height: height, pitch: pitch, data: pixels,
-			native_rows_are_top_down: true}
 	} $else {
 		_ = bytes
 		return none
