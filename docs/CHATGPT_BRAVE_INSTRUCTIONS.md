@@ -69814,3 +69814,71 @@ browser and guest verifier exited zero, and the outer live audit
 wrapper returned 1 because no shutdown audit was written. The archive
 replays verify capture and shutdown together. These are functional
 checks and do not establish a performance result against Brave.
+
+## Verify native-cache shutdown after the live ChatGPT reply
+
+The guest verifier now closes the browser window through AppKit.
+The existing immediate-exit command remains available to the engine
+benchmark drivers. Before requesting a close, the verifier clears
+any earlier shutdown receipt. After browser exit it checks for a
+fresh audit with the same LibJS backend, native cache mode and ABI,
+and checks that the live reply counters survive shutdown. The
+verifier rejects a missing, inconsistent or interrupted shutdown.
+
+The new `--lookup-only-from NATIVE_CACHE` option copies a trained
+cache into a fresh guest profile and checks both the reply and
+shutdown for native reuse with zero compilation. Uncached bodies
+can still run in the interpreter.
+
+Two normal live visits on the earlier bundle displayed “hello” and
+wrote their shutdown audits on the laptop's built-in display. Both
+browser and verifier processes exited zero. The memory guard
+returned 125 because a child remained at exit. A process-tree probe
+identified the filter worker in the retiring browser's tree.
+Production macOS cleanup now releases and reaps the process-owned
+worker after retiring the browser's documents.
+
+The native driver compiled with warnings treated as errors. All
+ten guest verifier tests passed, including stale and inconsistent
+audits, refused or timed-out closes, and compiler-disabled misses.
+The filter-worker suite passed with default GC and no GC under the
+3 GiB runtime guards. The test's automatic helper build used the
+unsupported V option `-bug-report-url` on the first attempt. The
+successful runs supplied the real and fake helpers compiled
+separately with the current toolchain. The V revision was
+`33f185e4622076984da7036b9c0398df5969fd2e`.
+
+The verifier change is committed as `6902aebb7`. The application
+cleanup change is committed as `057bfe4b7`.
+
+The resulting bundle reaped the filter worker. A follow-up process
+trace identified a different Vox child starting while the normal
+browser closed and completing after the browser exited. The
+verifier now waits for its own LibJS bytecode completion helper at
+the same private cache path and in the same process group. It keeps
+tracking that process across re-exec and reports a timeout if it
+fails to finish. The twelve verifier tests include the bounded wait,
+identity matching and exclusion of other process groups.
+
+### Live retest
+
+The managed 33-unit bundle at verified revision `057bfe4b7` used
+executable SHA-256
+`432efa9b58d04bfcb5182e2d632a13a973e8d37b72651c096fa0396592bb9e55`.
+Both visits used fresh signed-out profiles and the configured SOCKS
+route. They displayed “hello” through LibJS on the built-in laptop
+display. Both had zero uncaught script errors, wrote shutdown audits,
+and returned zero from the browser, verifier and memory guard.
+
+| Mode | Reply native entries | Shutdown native entries | Shutdown native hits | Shutdown native misses | Native bodies compiled by shutdown |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Normal | 1,105,979 | 1,107,443 | 0 | 5,866 | 10,671 |
+| Lookup-only | 1,725,970 | 1,748,692 | 6,617 | 179 | 0 |
+
+The normal shutdown receipt showed 151 pending native bodies. The
+verifier observed and waited for one private bytecode completion
+helper. The lookup-only audit showed zero pending native bodies,
+compiler invocations and in-process native batches at the reply and
+at shutdown. It required no helper wait. The memory guards sampled
+1,013,727,232 and 925,630,464 bytes peak RSS, respectively. These
+checks cover shutdown and live compatibility.
