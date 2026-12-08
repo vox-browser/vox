@@ -258,6 +258,41 @@ fn test_flex_container_blockifies_inline_child() {
 	assert child_computed.display() == Display.from_short(.block)
 }
 
+fn test_grid_container_blockifies_through_nested_display_contents() {
+	mut doc := dom.Document.create(dom.url_about_blank())
+	defer { doc.finalize() }
+	mut grid := doc.create_element_ns('http://www.w3.org/1999/xhtml', 'div')!
+	mut outer := doc.create_element_ns('http://www.w3.org/1999/xhtml', 'div')!
+	mut inner := doc.create_element_ns('http://www.w3.org/1999/xhtml', 'div')!
+	mut child := doc.create_element_ns('http://www.w3.org/1999/xhtml', 'span')!
+	grid.set_attribute_value('style', 'display: grid')
+	outer.set_attribute_value('style', 'display: contents')
+	inner.set_attribute_value('style', 'display: contents')
+	child.set_attribute_value('style', 'display: inline')
+	mut grid_node := grid.as_node()
+	mut outer_node := outer.as_node()
+	mut inner_node := inner.as_node()
+	grid_node.append_child(outer_node)!
+	outer_node.append_child(inner_node)!
+	inner_node.append_child(child.as_node())!
+
+	computer := StyleComputer.new(doc)
+	for element in [grid, outer, inner] {
+		mut target := dom.AbstractElement.new(element, none)
+		style := computer.compute_style(target)
+		target.set_computed_properties(computed_properties_to_dom(style))
+	}
+	computed := computer.compute_style(dom.AbstractElement.new(child, none))
+	assert computed.display_before_box_type_transformation() == Display.from_short(.inline_)
+	assert computed.display() == Display.from_short(.block)
+
+	grid.set_attribute_value('style', 'display: flow-root')
+	mut container := dom.AbstractElement.new(grid, none)
+	updated := computer.compute_style(container)
+	container.set_computed_properties(computed_properties_to_dom(updated))
+	assert computer.compute_style(dom.AbstractElement.new(child, none)).display() == Display.from_short(.inline_)
+}
+
 fn test_full_style_pipeline_resolves_inherited_custom_properties_and_shorthands() {
 	doc := dom.Document.create(dom.url_about_blank())
 	mut parent := doc.create_element_ns('http://www.w3.org/1999/xhtml', 'div') or {

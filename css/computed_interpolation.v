@@ -16443,7 +16443,17 @@ enum BoxTypeTransformation {
 	inlinify
 }
 
-fn required_box_type_transformation(style &ComputedProperties, abstract_element dom.AbstractElement) BoxTypeTransformation {
+const retain_repeated_box_type_inputs = os.getenv('VOX_RETAIN_REPEATED_BOX_TYPE_INPUTS') == '1'
+
+fn is_out_of_flow_for_box_type(style &ComputedProperties) bool {
+	if retain_repeated_box_type_inputs {
+		return style.position() == .absolute || style.position() == .fixed
+	}
+	return style.position() in [.absolute, .fixed]
+}
+
+fn required_box_type_transformation(style &ComputedProperties, abstract_element dom.AbstractElement,
+	out_of_flow bool) BoxTypeTransformation {
 	// NOTE: We never blockify <br> elements. They are always inline.
 	//       There is currently no way to express in CSS how a <br> element really behaves.
 	//       Spec issue: https://github.com/whatwg/html/issues/2291
@@ -16453,7 +16463,7 @@ fn required_box_type_transformation(style &ComputedProperties, abstract_element 
 	}
 
 	// Absolute positioning or floating an element blockifies the box's display type. [CSS2]
-	if style.position() == .absolute || style.position() == .fixed || style.float_() != .none_ {
+	if out_of_flow || style.float_() != .none_ {
 		return .blockify
 	}
 
@@ -16462,27 +16472,28 @@ fn required_box_type_transformation(style &ComputedProperties, abstract_element 
 	// NOTE: If we're computing style for a pseudo-element, the effective parent will be the originating element itself, not its parent.
 	mut parent := abstract_element.element_to_inherit_style_from()
 
-	// Climb out of `display: contents` context.
+	// Read each ancestor once while climbing through display: contents to
+	// find the display that determines whether the element is a flex or grid item.
 	for {
-		current := parent or { break }
-		dom_parent_style := current.computed_properties() or { break }
-		parent_style := computed_properties_from_dom(dom_parent_style) or { break }
-		if !parent_style.display().is_contents() {
-			break
-		}
-		parent = current.element_to_inherit_style_from()
-	}
-
-	// A parent with a grid or flex display value blockifies the box's display type. [CSS-GRID-1] [CSS-FLEXBOX-1]
-	if current := parent {
-		if dom_parent_style := current.computed_properties() {
-			if parent_style := computed_properties_from_dom(dom_parent_style) {
-				parent_display := parent_style.display()
-				if parent_display.is_grid_inside() || parent_display.is_flex_inside() {
-					return .blockify
-				}
+		current := parent or { return .none_ }
+		dom_parent_style := current.computed_properties() or { return .none_ }
+		if retain_repeated_box_type_inputs {
+			parent_style := computed_properties_from_dom(dom_parent_style) or { return .none_ }
+			if !parent_style.display().is_contents() {
+				stored := current.computed_properties() or { return .none_ }
+				computed := computed_properties_from_dom(stored) or { return .none_ }
+				display := computed.display()
+				return if display.is_grid_inside() || display.is_flex_inside() { .blockify } else { .none_ }
+			}
+		} else {
+			if dom_parent_style.css_handle == unsafe { nil } { return .none_ }
+			// The DOM style already publishes the computed display flags.
+			display := dom_parent_style.display()
+			if !display.is_contents() {
+				return if display.is_grid_inside() || display.is_flex_inside() { .blockify } else { .none_ }
 			}
 		}
+		parent = current.element_to_inherit_style_from()
 	}
 
 	return .none_
@@ -16490,13 +16501,20 @@ fn required_box_type_transformation(style &ComputedProperties, abstract_element 
 
 pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties ComputedProperties, abstract_element dom.AbstractElement) {
 	_ = s
-	adjust_grid_lanes_subgrid_axes(mut computed_properties,abstract_element)
+	stage := processmetrics.begin_thread_instruction_substage('style_box_type_transformation')
+	defer { stage.finish() }
 	// 2.7. Automatic Box Type Transformations
 	//
 	// Some layout effects require blockification or inlinification of the box type,
 	// which sets the box's computed outer display type to block or inline (respectively).
 	// (This has no effect on display types that generate no box at all, such as none or contents.)
 	display_before_transformation := computed_properties.display()
+	grid_display := if retain_repeated_box_type_inputs {
+		computed_properties.display()
+	} else { display_before_transformation }
+	if grid_display.is_grid_inside() {
+		adjust_grid_lanes_subgrid_axes(mut computed_properties, abstract_element)
+	}
 	computed_properties.set_display_before_box_type_transformation(display_before_transformation)
 	mut display := display_before_transformation
 	is_document_element := abstract_element.pseudo_element() == none
@@ -16504,9 +16522,14 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 	// https://drafts.csswg.org/css-overflow-4/#webkit-line-clamp
 	// A vertical legacy box with active clamping computes to a flow-root while
 	// retaining its authored display for compatibility-sensitive layout.
-	if computed_properties.webkit_box_orient() == .vertical
-		&& computed_properties.continue_value() != .auto_
-		&& display.is_webkit_box_inside() {
+	legacy_clamp := if retain_repeated_box_type_inputs {
+		computed_properties.webkit_box_orient() == .vertical
+			&& computed_properties.continue_value() != .auto_ && display.is_webkit_box_inside()
+	} else {
+		display.is_webkit_box_inside() && computed_properties.webkit_box_orient() == .vertical
+			&& computed_properties.continue_value() != .auto_
+	}
+	if legacy_clamp {
 		display = if display.is_inline_outside() {
 			Display.from_short(.inline_block)
 		} else {
@@ -16543,11 +16566,15 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 
 	// https://www.w3.org/TR/CSS2/visuren.html#dis-pos-flo
 	// If 'position' has the value 'absolute' or 'fixed', [...] 'float' is set to 'none'.
-	if computed_properties.position() == .absolute || computed_properties.position() == .fixed {
+	out_of_flow := is_out_of_flow_for_box_type(computed_properties)
+	if out_of_flow {
 		computed_properties.set_property_without_modifying_flags(.float_, dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.none_))))
 	}
 
-	match required_box_type_transformation(computed_properties, abstract_element) {
+	positioned := if retain_repeated_box_type_inputs {
+		is_out_of_flow_for_box_type(computed_properties)
+	} else { out_of_flow }
+	match required_box_type_transformation(computed_properties, abstract_element, positioned) {
 		.none_ {}
 		.blockify {
 			if display.is_block_outside() {
