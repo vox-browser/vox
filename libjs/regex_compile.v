@@ -92,7 +92,7 @@ fn (mut c RegexBytecodeCompiler) choices(items []RegexCompileChoice) {
 			RegexCompileAlternative { c.alternative(item.value) }
 			RegexCompileComponent { c.component(item.value) }
 			RegexCompileOperand { c.set_operand(item.value, item.length) }
-			RegexCompileExpression { c.set_at_length(item.value, item.length) }
+			RegexCompileExpression { c.set_at_length_atomically(item.value, item.length) }
 			RegexCompileString { c.point_string(item.points) }
 		}
 		if index + 1 < items.len {
