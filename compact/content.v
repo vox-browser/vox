@@ -370,6 +370,7 @@ fn (mut binding CompactElementQueryBinding) query(input string) !string {
 	} else {
 		binding.node_for_key(key) or { return error('TypeError: Invalid Element receiver') }
 	}
+	if action == 'documentAll' { return binding.document_all_query(root, selector) }
 	if action in ['importNode', 'createHTMLDocument', 'parseFromString', 'createDocument', 'constructDocument', 'createDocumentType',
 		'createProcessingInstruction', 'createCDATASection', 'documentNode', 'documentValue', 'documentCurrentScript', 'setDocumentTitle',
 		'documentCreateElement', 'documentCreateElementWithOptions', 'documentCreateElementNS', 'documentElementById', 'ownerDocument', 'elementURL'] {
