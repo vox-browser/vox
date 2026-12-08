@@ -184,6 +184,16 @@ pub fn (screen &Screen) avail_height() int {
 	return int(screen.web_exposed_available_screen_area.height.to_double())
 }
 
+// The origin of the Web-exposed available screen area, including negative
+// coordinates on displays positioned left of or above the primary display.
+pub fn (screen &Screen) avail_left() int {
+	return int(screen.web_exposed_available_screen_area.x.to_double())
+}
+
+pub fn (screen &Screen) avail_top() int {
+	return int(screen.web_exposed_available_screen_area.y.to_double())
+}
+
 // https://drafts.csswg.org/cssom-view-1/#dom-screen-colordepth
 pub fn (screen &Screen) color_depth() u32 {
 	_ = screen
