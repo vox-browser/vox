@@ -70307,8 +70307,8 @@ exited zero, and the verifier and guard exited 1.
 
 Replacing the deprecated `usize` spellings with `uint` in the JPEG worker
 code and its tests unblocked the managed build. The JPEG work subsequently
-landed in `4421a36fb` with those spellings. All five
-focused JPEG tests passed with the staged preallocation compiler, `-gc none`,
+landed in `4421a36fb` with those spellings and was reverted in `0ba762b21`.
+All five focused JPEG tests passed with the staged preallocation compiler, `-gc none`,
 `-d vox_js_heap` and arena poisoning. The production browser also passed its
 headless smoke test. The 33-unit managed receipt verifies `f8b5b24f7` with
 local changes, including the JPEG work. The executable SHA-256 was
