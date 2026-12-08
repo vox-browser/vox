@@ -555,6 +555,11 @@ pub fn HTMLFormElementModel.create(element &dom.HTMLFormElement) &HTMLFormElemen
 	}
 	mut mutable_element := unsafe { &dom.HTMLFormElement(element) }
 	mutable_element.form_element_model_ = voidptr(model)
+	mut node := form_element.as_node()
+	node.set_lifecycle_hook(dom.NodeLifecycleHook{
+		target: model
+		removed_from: html_form_removed_from
+	})
 	return model
 }
 
