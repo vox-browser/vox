@@ -449,6 +449,8 @@ fn test_large_named_export_lists_resolve_live_aliases_after_cache_decode() {
 	mut fixture := new_module_graph_fixture({
 		'/source.js': declarations
 		'/relay.js': 'export {${aliases.join(',')}} from "./source.js";'
+		'/other.js': 'export default 100;export const constant0=900;export const additional=42;'
+		'/mixed.js': 'export {${aliases.join(',')}} from "./source.js";export * from "./other.js";'
 		'/main.js': 'import {"λ" as live, constant17, advance} from "./relay.js";' +
 			'export function read(){advance();return live+constant17}'
 	})!
@@ -464,6 +466,15 @@ fn test_large_named_export_lists_resolve_live_aliases_after_cache_decode() {
 	relay.summary_ = decoded
 	statement := decoded.statements[0]
 	lambda := utf16_string('λ')
+	relay_names := relay.module_export_names([])
+	assert relay_names.len == aliases.len
+	assert relay_names[0] == utf16_string('constant0')
+	assert relay_names[18] == lambda
+	assert relay_names[19] == utf16_string('')
+	assert relay_names[20] == utf16_string('advance')
+	if index_module_export_lists {
+		assert decoded.indexed_export_names()? == relay_names
+	}
 	assert statement.named_export_position(lambda) == 18
 	assert statement.named_export_position(utf16_string('')) == 19
 	missing := utf16_string('δ')
@@ -486,4 +497,16 @@ fn test_large_named_export_lists_resolve_live_aliases_after_cache_decode() {
 	assert relay.export_value(mut fixture.vm, utf16_string(''))!.as_double() == 41
 	assert call(mut fixture.vm, read, js_undefined(), [])!.as_double() == 59
 	assert relay.export_value(mut fixture.vm, lambda)!.as_double() == 42
+
+	mut mixed := fixture.load_and_link('/mixed.js')!
+	mixed_summary := mixed.module_summary()?
+	assert mixed_summary.indexed_export_names() == none
+	mixed_names := mixed.module_export_names([])
+	assert mixed_names.len == relay_names.len + 1
+	assert mixed_names[..relay_names.len] == relay_names
+	assert mixed_names.last() == utf16_string('additional')
+	evaluation := mixed.evaluate(mut fixture.vm)!
+	assert evaluation.promise.state == .fulfilled
+	original := mixed.export_value(mut fixture.vm, utf16_string('constant0'))!
+	assert original.as_double() == 0
 }

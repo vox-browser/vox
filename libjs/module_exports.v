@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const collect_indexed_module_export_names = os.getenv('VOX_LIBJS_COLLECT_INDEXED_EXPORT_NAMES') != '0'
+
 struct ModuleExportResolve {
 	target &SourceTextModule
 	name Utf16String
@@ -66,12 +70,36 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	return star
 }
 
+fn (summary &ModuleSummary) indexed_export_names() ?[]Utf16String {
+	mut entries := []ExportEntry{}
+	for statement in summary.statements {
+		if statement.is_import || statement.exports.len == 0 { continue }
+		if entries.len > 0 || statement.export_positions == unsafe { nil }
+			|| statement.export_positions.count != statement.exports.len {
+			return none
+		}
+		entries = statement.exports
+	}
+	if entries.len == 0 { return none }
+	// One list with a table entry for every row has distinct names.
+	// Star exports still require walking the other modules.
+	mut names := []Utf16String{cap: entries.len}
+	for entry in entries {
+		if entry.kind == .module_request_all_but_default { return none }
+		names << (entry.export_name or { return none })
+	}
+	return names
+}
+
 fn (module_record &SourceTextModule) module_export_names(visited []voidptr) []Utf16String {
 	if visited.len>=4096 || StackInfo.new().size_free()<512*1024 { return [] }
 	if visited.contains(voidptr(module_record)) { return [] }
+	summary := module_record.module_summary() or { return [] }
+	if collect_indexed_module_export_names {
+		if names := summary.indexed_export_names() { return names }
+	}
 	mut seen := visited.clone();seen << voidptr(module_record)
 	mut names := []Utf16String{}
-	summary := module_record.module_summary() or { return names }
 	for export in summary.statements {
 		if export.is_import { continue }
 		for entry in export.exports {
