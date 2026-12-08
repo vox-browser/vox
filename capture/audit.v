@@ -175,6 +175,7 @@ struct CaptureAuditFontFace {
 
 struct CaptureAudit {
 	url                    string
+	navigation_start_ms    f64
 	title                  string
 	ready                  string
 	visibility             string
@@ -352,6 +353,7 @@ fn (app &BrowserApp) capture_audit_from_matches(config CaptureAuditConfig, match
 	}
 	return CaptureAudit{
 		url:                         app.document.url.serialize()
+		navigation_start_ms:         app.document.load_timing_info.navigation_start_time
 		title:                       app.document.title()
 		ready:                       app.document.readiness().str()
 		visibility:                  app.document.visibility_state()

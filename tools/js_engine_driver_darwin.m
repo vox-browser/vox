@@ -19,6 +19,7 @@
 // `shot` (payload: output path) writes the presented page pixels as RGBA rows.
 // `click` takes x and y in logical points from the top left of the input view.
 // `scroll-up` adds a positive precise-wheel delta after the same x and y.
+// `reload` delivers the browser's Command-R shortcut to the native input view.
 // `close` asks AppKit to close the browser window and run its shutdown callbacks.
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -164,19 +165,24 @@ static unsigned short key_code(unichar c)
     return at && lower < 128 ? (unsigned short)(at - letters) : 0;
 }
 
-static void send_key(NSString *characters)
+static void send_key_with_modifiers(NSString *characters, NSEventModifierFlags modifiers)
 {
     unichar c = [characters characterAtIndex:0];
     NSWindow *window = input_view.window;
     NSTimeInterval time = NSProcessInfo.processInfo.systemUptime;
-    NSEvent *down = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+    NSEvent *down = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:modifiers
         timestamp:time windowNumber:window.windowNumber context:nil characters:characters
         charactersIgnoringModifiers:characters isARepeat:NO keyCode:key_code(c)];
-    NSEvent *up = [NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:0
+    NSEvent *up = [NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:modifiers
         timestamp:time windowNumber:window.windowNumber context:nil characters:characters
         charactersIgnoringModifiers:characters isARepeat:NO keyCode:key_code(c)];
     [input_view keyDown:down];
     [input_view keyUp:up];
+}
+
+static void send_key(NSString *characters)
+{
+    send_key_with_modifiers(characters, 0);
 }
 
 static BOOL scan_window_location(NSScanner *scanner, NSPoint *location)
@@ -387,6 +393,13 @@ static void execute(NSString *identifier, NSString *command, NSString *payload)
     } else if ([command isEqualToString:@"scroll-up"]) {
         respond(identifier, send_scroll_up(payload) ? @{ @"scrolled" : @YES }
             : @{ @"error" : @"scroll-up needs a point inside the input view and a positive delta" }, time);
+    } else if ([command isEqualToString:@"reload"]) {
+        if (!input_view.window) {
+            respond(identifier, @{ @"error" : @"no browser window to reload" }, time);
+            return;
+        }
+        send_key_with_modifiers(@"r", NSEventModifierFlagCommand);
+        respond(identifier, @{ @"requested" : @YES }, now_seconds());
     } else if ([command isEqualToString:@"typelat"]) {
         NSRange newline = [payload rangeOfString:@"\n"];
         if (newline.location == NSNotFound || !hook_page_view()) {

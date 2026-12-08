@@ -35,7 +35,7 @@ fn (mut navigation NavigationController) cancel_page_preload() {
 
 fn (mut app BrowserApp) commit_preloaded_page(loaded LoadedPage, add_history bool) {
 	app.install_loaded_page(loaded, add_history)
-	app.update_current_history_entry(loaded)
+	app.update_current_history_entry(loaded, !add_history)
 }
 
 fn (mut app BrowserApp) retain_navigation_resource(resource_url string, resource PreloadedResource) {

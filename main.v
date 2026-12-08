@@ -3887,11 +3887,12 @@ fn (mut app BrowserApp) replace_load_status(status string) {
 	}
 }
 
-fn (mut app BrowserApp) update_current_history_entry(loaded LoadedPage) {
+fn (mut app BrowserApp) update_current_history_entry(loaded LoadedPage, replace_url bool) {
 	if app.history_index < 0 || app.history_index >= app.history.len {
 		return
 	}
-	if app.history[app.history_index].url != loaded.url {
+	current := app.history[app.history_index]
+	if !replace_url && current.url != loaded.url {
 		return
 	}
 	app.history[app.history_index] = HistoryEntry{
@@ -3900,6 +3901,7 @@ fn (mut app BrowserApp) update_current_history_entry(loaded LoadedPage) {
 		content_type: loaded.content_type
 		response_headers: loaded.response_headers
 		response_status: loaded.response_status
+		scroll_y: current.scroll_y
 	}
 }
 
@@ -4246,7 +4248,11 @@ fn (mut app BrowserApp) navigate(address string, add_history bool) {
 		}, add_history)
 		return
 	}
-	app.install_loaded_page(loaded, add_history)
+	if add_history {
+		app.install_loaded_page(loaded, true)
+	} else {
+		app.commit_preloaded_page(loaded, false)
+	}
 }
 
 fn (mut app BrowserApp) start_pending_navigation() {
@@ -4315,7 +4321,16 @@ fn (mut app BrowserApp) reload() {
 	}
 	replaced := voidptr(app.document)
 	app.save_history_scroll_position()
-	app.navigate(app.history[app.history_index].url, false)
+	// SPA routing can change the committed document's URL without a new response.
+	// Keep its address reachable after the outgoing document's arena is retired.
+	persistent := platform.enter_persistent()
+	address := if app.document != unsafe { nil } {
+		app.document.url.serialize().clone()
+	} else {
+		app.history[app.history_index].url
+	}
+	platform.leave_persistent(persistent)
+	app.navigate(address, false)
 	app.start_history_scroll_restoration(replaced)
 }
 

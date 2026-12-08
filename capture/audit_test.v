@@ -70,6 +70,7 @@ fn test_interval_observation_rewrites_the_active_audit() {
 
 fn test_capture_audit_reads_retained_text_attributes_counts_and_geometry() {
 	mut document := html.parse_document('<!doctype html><title>Capture</title><style>body{margin:0}.row{width:70px;height:20px}</style><div class="row" data-key="one">Первый</div><div class="row" data-key="two">Second</div>')
+	document.load_timing_info.navigation_start_time = 124.5
 	mut app := BrowserApp{document: document, js_messages: ['retained diagnostic']}
 	app.relayout(200, 232)
 	before_list := document.cached_display_list() or { panic('missing retained display list') }
@@ -97,6 +98,7 @@ fn test_capture_audit_reads_retained_text_attributes_counts_and_geometry() {
 	assert voidptr(document.cached_display_list() or { panic('missing retained list') }) == voidptr(before_list)
 	decoded := json2.decode[CaptureAudit](json2.encode(audit, escape_unicode: true))!
 	assert decoded.selections[0].elements[0].text == 'Первый'
+	assert decoded.navigation_start_ms == 124.5
 }
 
 fn test_capture_audit_does_not_materialize_missing_image_or_font_state() {

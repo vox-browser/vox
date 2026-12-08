@@ -22,6 +22,9 @@ from measure_sealed_github_instructions import clean_environment, fingerprint
 
 PROMPT = 'reply with exactly hello'
 FOLLOW_UP_PROMPT = 'reply with exactly goodbye'
+RELOAD_PROMPT = 'reply with exactly zebra'
+FOLLOW_UP_TURNS = (PROMPT, 'hello', FOLLOW_UP_PROMPT, 'goodbye')
+RELOAD_TURNS = (*FOLLOW_UP_TURNS, RELOAD_PROMPT, 'zebra')
 SELECTORS = [
     dict(name='editor', selector='#mobile-composer-prompt, #prompt-textarea, textarea[name=prompt-textarea]',
          attributes=['id'], input_state=True),
@@ -164,22 +167,28 @@ def conversation_path(audit):
     return None
 
 
-def follow_up_layout(audit, path, *, visible=True):
+def follow_up_layout(audit, path, *, visible=True, expected=FOLLOW_UP_TURNS):
     if not path or conversation_path(audit) != path or visible_elements(audit, 'stop'):
         return None
-    expected = [PROMPT, 'hello', FOLLOW_UP_PROMPT, 'goodbye']
     elements = visible_elements if visible else audit_elements
     roles = elements(audit, 'message_roles')
     if roles:
-        actual = [(element['attributes'].get('data-message-author-role'), element['text'].strip())
-                  for element in roles]
-        if actual == list(zip(('user', 'assistant', 'user', 'assistant'), expected)):
+        actual = tuple((element['attributes'].get('data-message-author-role'), element['text'].strip())
+                       for element in roles)
+        if actual == tuple(zip(('user', 'assistant') * (len(expected) // 2), expected)):
             return 'message roles'
         return None
     paragraphs = [element['text'].strip() for element in elements(audit, 'paragraphs')]
-    if [text for text in paragraphs if text in expected] == expected:
+    if tuple(text for text in paragraphs if text in expected) == expected:
         return 'conversation paragraphs'
     return None
+
+
+def restored_conversation(audit, path, earlier_start):
+    start = audit.get('navigation_start_ms')
+    return (type(start) in (int, float) and math.isfinite(start) and start > earlier_start
+            and audit.get('ready') == 'complete' and audit.get('fully_active') is True
+            and bool(follow_up_layout(audit, path, visible=False) and visible_elements(audit, 'editor')))
 
 
 def element_window_point(audit, element):
@@ -227,6 +236,16 @@ def submit_prompt(driver, audit_path, process, prompt, result):
     observe(audit_path, process, 15, typed, 'the typed prompt')
     result['typed_prompt'] = prompt
     driver.request('type', '\r')
+
+
+def focus_composer(driver, audit_path, process, audit, path):
+    if not focused_editor(audit):
+        x, y = composer_window_point(audit)
+        click = driver.request('click', f'{x} {y}')['result']
+        if click.get('clicked') is not True:
+            raise RuntimeError(click.get('error', 'The composer click was rejected'))
+        observe(audit_path, process, 15, lambda a: conversation_path(a) == path and focused_editor(a),
+                'the focused composer in the current conversation')
 
 
 def reveal_follow_up(driver, audit_path, process, audit, path):
@@ -349,7 +368,8 @@ def wait_for_code_cache_helpers(executable, profile, timeout=8):
     raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
 
 
-def check(output, laptop, lookup_seed=None, follow_up=False):
+def check(output, laptop, lookup_seed=None, follow_up=False, reload=False):
+    follow_up = follow_up or reload
     output.mkdir(parents=True)
     control = output / 'control'
     control.mkdir()
@@ -408,20 +428,45 @@ def check(output, laptop, lookup_seed=None, follow_up=False):
                 cache = record_reply(result, final, 'hello', visible_turn(final))
                 if follow_up:
                     path = conversation_path(final)
-                    if not focused_editor(final):
-                        x, y = composer_window_point(final)
-                        click = driver.request('click', f'{x} {y}')['result']
-                        if click.get('clicked') is not True:
-                            raise RuntimeError(click.get('error', 'The follow-up click was rejected'))
-                    observe(audit_path, process, 15,
-                            lambda a: conversation_path(a) == path and focused_editor(a),
-                            'the focused composer in the current conversation')
+                    focus_composer(driver, audit_path, process, final, path)
                     follow_up_result = result['follow_up'] = {}
                     submit_prompt(driver, audit_path, process, FOLLOW_UP_PROMPT, follow_up_result)
                     final = observe(audit_path, process, 75, lambda a: follow_up_layout(a, path, visible=False),
                                     'both replies in the same conversation')
                     final = reveal_follow_up(driver, audit_path, process, final, path)
                     cache = record_reply(follow_up_result, final, 'goodbye', follow_up_layout(final, path))
+                if reload:
+                    earlier_start = final.get('navigation_start_ms')
+                    if type(earlier_start) not in (int, float) or not math.isfinite(earlier_start) or earlier_start <= 0:
+                        raise RuntimeError('The first conversation document did not report its navigation start')
+                    shutdown_path.unlink(missing_ok=True)
+                    response = driver.request('reload')['result']
+                    if response.get('requested') is not True:
+                        raise RuntimeError(response.get('error', 'The reload shortcut was rejected'))
+                    restored = observe(audit_path, process, 75,
+                                       lambda a: restored_conversation(a, path, earlier_start),
+                                       'both earlier replies and the composer in the reloaded document')
+                    verify_shutdown_cache(cache, json.loads(shutdown_path.read_text()), lookup_seed is not None)
+                    vox_libjs_gate(restored)
+                    reloaded_start = restored['navigation_start_ms']
+                    reload_result = result['reload'] = dict(earlier_navigation_start_ms=earlier_start,
+                        navigation_start_ms=reloaded_start, restored_replies=['hello', 'goodbye'])
+                    focus_composer(driver, audit_path, process, restored, path)
+                    submit_prompt(driver, audit_path, process, RELOAD_PROMPT, reload_result)
+
+                    def reloaded_turn(audit):
+                        if audit.get('navigation_start_ms') != reloaded_start:
+                            return None
+                        layout = follow_up_layout(audit, path, visible=False, expected=RELOAD_TURNS)
+                        if layout:
+                            selector = 'message_roles' if layout == 'message roles' else 'paragraphs'
+                            if any(element['text'].strip() == 'zebra'
+                                   for element in visible_elements(audit, selector)):
+                                return layout
+                        return None
+
+                    final = observe(audit_path, process, 75, reloaded_turn, 'a visible reply after reload')
+                    cache = record_reply(reload_result, final, 'zebra', reloaded_turn(final))
             except (OSError, RuntimeError, TimeoutError, ValueError) as error:
                 result['error'] = str(error)
             finally:
@@ -452,6 +497,8 @@ def main():
     parser.add_argument('--built-in-display', action='store_true')
     parser.add_argument('--follow-up', action='store_true',
                         help='Submit a second prompt in the same conversation and check both replies')
+    parser.add_argument('--reload', action='store_true',
+                        help='Check both earlier replies survive Command-R and submit a third prompt')
     parser.add_argument('--lookup-only-from', type=Path, metavar='NATIVE_CACHE',
                         help='Copy an existing LibJS native cache and run without native compilation')
     args = parser.parse_args()
@@ -463,7 +510,7 @@ def main():
             parser.error('--lookup-only-from requires a LibJS native cache directory')
         if output.is_relative_to(lookup_seed):
             parser.error('--output must be outside the native cache seed')
-    return check(output, args.built_in_display, lookup_seed, args.follow_up)
+    return check(output, args.built_in_display, lookup_seed, args.follow_up, args.reload)
 
 
 if __name__ == '__main__':

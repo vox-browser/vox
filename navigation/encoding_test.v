@@ -122,7 +122,7 @@ fn test_native_page_cache_and_history_keep_transport_charset_with_raw_response_b
 		history:       [HistoryEntry{ url: loaded.url }]
 		history_index: 0
 	}
-	app.update_current_history_entry(loaded)
+	app.update_current_history_entry(loaded, false)
 	assert app.history[0].markup == loaded.markup
 	assert app.history[0].content_type == loaded.content_type
 }

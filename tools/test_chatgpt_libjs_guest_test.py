@@ -6,8 +6,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from test_chatgpt_libjs_guest import (
-    FOLLOW_UP_PROMPT, PROMPT, close_browser, composer_window_point, focused_editor, follow_up_layout,
-    reveal_follow_up, verified_browser_revision, verify_shutdown_cache, visible_turn, wait_for_code_cache_helpers,
+    FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, close_browser, composer_window_point,
+    focused_editor, follow_up_layout, restored_conversation, reveal_follow_up, verified_browser_revision,
+    verify_shutdown_cache, visible_turn, wait_for_code_cache_helpers,
 )
 
 
@@ -89,6 +90,29 @@ class GuestAuditTest(unittest.TestCase):
         wrong_role = dict(audit(message_roles=roles, paragraphs=[element(text) for _, text in expected]),
                           url=desktop['url'])
         self.assertIsNone(follow_up_layout(wrong_role, path))
+
+    def test_reload_requires_a_new_active_document_with_the_earlier_replies_and_composer(self):
+        path = '/uc/thread'
+        current = dict(audit(paragraphs=[element(text) for text in FOLLOW_UP_TURNS],
+                             editor=[element('', id='mobile-composer-prompt')]),
+                       url=f'https://chatgpt.com{path}', ready='complete',
+                       fully_active=True, navigation_start_ms=110.5)
+        self.assertTrue(restored_conversation(current, path, 90))
+        for changes in (dict(navigation_start_ms=90), dict(navigation_start_ms=None),
+                        dict(fully_active=False), dict(ready='interactive'),
+                        audit(paragraphs=[element(text) for text in FOLLOW_UP_TURNS]),
+                        audit(editor=[element('')])):
+            with self.subTest(changes=changes):
+                self.assertFalse(restored_conversation(dict(current, **changes), path, 90))
+
+    def test_reply_after_reload_requires_all_three_ordered_turns(self):
+        path = '/uc/thread'
+        turns = [element(text) for text in RELOAD_TURNS]
+        current = dict(audit(paragraphs=turns), url=f'https://chatgpt.com{path}')
+        self.assertEqual(follow_up_layout(current, path, expected=RELOAD_TURNS), 'conversation paragraphs')
+        for paragraphs in (turns[2:], turns[:-2] + turns[-2:][::-1]):
+            self.assertIsNone(follow_up_layout(dict(current, **audit(paragraphs=paragraphs)), path,
+                                               expected=RELOAD_TURNS))
 
     def test_native_scroll_reveals_retained_turns_that_are_above_the_viewport(self):
         path = '/uc/thread'
