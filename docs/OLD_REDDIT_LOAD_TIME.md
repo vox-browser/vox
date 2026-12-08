@@ -3,6 +3,138 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 HTTP cache publication
+
+Commit `e2ddc9ac9` stages the body and four metadata files for each
+resource before entering the request scope's cancellation lock. The
+existing entry remains readable during preparation. Under the lock,
+the writer publishes the verified receipt after moving the other files
+into place. A cancelled request disposes of the temporary files without
+changing the published entry. The disk schema and reader checks are
+unchanged. `VOX_SERIAL_RESOURCE_CACHE_PUBLICATION=1` keeps preparation
+inside the lock on the same executable.
+
+The `cachepolicy/disk_test.v` suite passed with V `5efa06d`, `-cc clang`,
+`-enable-globals` and `-memory-limit 10G`, in default GC, `-gc none`, and
+`-prealloc -gc none`. Its regressions cover staged visibility, abandonment,
+repeated publication, and competing writers. The 3 GiB guards exited zero
+at 223,838,208, 223,543,296, and 223,772,672 bytes respectively. The
+default-GC browser cache suite passed with the staged graphics and HTTP
+modules, including cancellation and an active `no-store` replacement.
+Its combined compiler and runtime guard exited zero at 5,493,932,032 bytes.
+
+A standalone production/preallocation probe wrote all 45 distinct
+subresource bodies served in the baseline trace, 2,120,924 bytes in
+total. Sixteen workers shared one lock and wrote into a fresh directory
+on each trial. The same staged writer ran with preparation outside and
+inside the lock, alternating order for seven pairs. Every result was
+read back and checked for the exact URL and body. Compilation and run
+guards exited zero at 514,031,616 and 49,233,920 bytes.
+
+| Pair | Preparation outside lock (ms) | Preparation inside lock (ms) |
+| ---: | ---: | ---: |
+| 1 | 40.295 | 61.384 |
+| 2 | 40.209 | 61.312 |
+| 3 | 43.987 | 51.544 |
+| 4 | 39.622 | 58.707 |
+| 5 | 42.289 | 59.308 |
+| 6 | 43.869 | 62.906 |
+| 7 | 43.529 | 75.398 |
+
+The paired median elapsed ratio was 0.67491, with a 19.085 ms median
+paired saving. The probe includes spawning and joining the workers.
+It measures cache publication with all workers contending for one lock.
+
+The pre-change production control ran seven alternating pairs, starting
+with Brave. The same archived 148-response replay, 25 ordered posts,
+five author-script hashes, fresh browser processes and private caches,
+1024×768 viewport at 1×, and fixed 750 ms settle were used. The timed
+interval ran from launch through completed document PNG. OS caches stayed
+in place. All browser exits, exact per-engine RGBA checks, and runtime
+audits passed. Vox executed LibJS with JavaScriptCore uninitialized.
+
+| Pair | Baseline Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1867.059 | 2131.805 |
+| 2 | 1782.425 | 2036.147 |
+| 3 | 1723.305 | 2026.155 |
+| 4 | 1692.333 | 1965.441 |
+| 5 | 1767.423 | 2012.893 |
+| 6 | 1885.726 | 2090.404 |
+| 7 | 2139.845 | 2013.679 |
+
+Vox won six pairs and took 12.42% less time at the paired median.
+The median paired shortfall against a 30% reduction was 358.398 ms.
+One-minute launch loads were 101.90–113.20 on the 18-CPU host. The
+3 GiB guard adopted all seven Brave roots, exited zero and sampled
+1,111,310,336 bytes at peak. The baseline 33-unit parallel C build was
+verified at `c5da26b66`, with executable SHA-256
+`8f683e2138b09118703f40020a03423d4586b346336e17e141f2640d7c6baeaa`.
+A separate instrumented baseline pair passed at 1939.669 and 1835.978 ms.
+Its guard exited zero at 751,157,248 bytes.
+
+The repeat on the same baseline build started with Vox. Its Vox/Brave
+times were 1896.589/2054.905, 1659.796/1947.516, 1726.086/1992.780,
+1646.703/1951.272, 1689.599/2030.261, 1771.672/1992.208, and
+1728.102/2097.889 ms. Every capture and exit passed. Vox won all seven
+pairs and took 14.77% less time at the paired median, 296.535 ms short
+of the target. At launch loads of 39.46–65.57, the guard adopted all
+seven Brave roots and sampled a peak of 1,117,323,264 bytes.
+
+### Production browser checks
+
+Receipt `20261208-132109-9bc96622` published a 33-unit parallel C build
+verified at `e2ddc9ac9`, including the separate LibJS change `b1f119a01`.
+Startup smoke passed. The executable SHA-256 was
+`5b0cda7e9e296fcac4db89146cf09dfb21af6354fa7d48a7f9a850f9b04ecf03`.
+The parallel compiler hash was
+`16a675081c1a489b98de207bcfab9ff58989cdbe20ef16dfa62a04a2efbc4d51`,
+changed from `491308ffbb67fb1bda5b5660c8d8836feb83fcd94d665eb7749ecc251c374031`
+in the baseline. Brave, the replay, and the bundled libraries and adblock
+worker retained their identities.
+
+All four instrumented captures published 40 resource receipts with
+unchanged audited results. Summing the durations of all lock holds gave
+35.463 and 22.390 ms with preparation outside the lock, compared with
+79.000 and 55.633 ms with preparation inside it. The corresponding
+capture times were 1840.606/1782.315 and 1545.641/1620.609 ms. The sums
+measure the lock holds across workers. The diagnostic guard exited zero
+at 751,337,472 bytes with launch loads of 46.75–49.16.
+
+In the first seven unprofiled pairs on that executable, outside/inside
+capture times were 1519.815/1424.836, 1573.231/1431.518,
+1494.060/1496.816, 1503.811/1511.805, 1484.608/1495.290,
+1716.700/1707.122, and 1590.459/1542.942 ms. The default path won three
+pairs and had a median paired delay of 9.578 ms. All captures and exits
+passed. At launch loads of 32.75–43.64, the 3 GiB guard sampled a peak of
+731,611,136 bytes.
+
+The reverse-order repeat used the same executable. Outside/inside
+times were 1499.533/1498.679, 1475.848/1421.595, 1421.629/1526.981,
+1404.457/1416.902, 1386.796/1404.840, 1349.449/1411.574, and
+1584.462/1431.207 ms. The default path won four pairs, saving 12.445 ms
+at the paired median. All captures and exits passed. Launch loads were
+18.79–24.06, and the guard sampled a peak of 731,021,312 bytes. The two
+same-executable cohorts leave the whole-page effect unresolved.
+
+| Pair | Updated Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1636.947 | 1779.329 |
+| 2 | 1575.639 | 1758.387 |
+| 3 | 1666.280 | 1789.159 |
+| 4 | 1414.872 | 1675.545 |
+| 5 | 1461.179 | 1678.082 |
+| 6 | 1560.596 | 1651.442 |
+| 7 | 1621.844 | 1835.142 |
+
+Vox won all seven pairs, with a paired median elapsed ratio of 0.89607
+and a paired median lead of 182.748 ms. It remained 344.768 ms short of
+the 30% target. The slowest Vox capture divided by the fastest Brave
+capture was 1.00898. Every exact RGBA, content, script, runtime, and
+temporary-file check passed. The browser and guard exits were zero, and
+the guard adopted all seven Brave roots and sampled 1,105,477,632 bytes
+at peak. Launch load ranged from 24.33 to 31.73.
+
 ## December 8 CSS animation traversal
 
 Commit `7f6eda8ed` lets style recomputation skip shadow-including branches
