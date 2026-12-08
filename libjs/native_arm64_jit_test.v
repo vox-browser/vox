@@ -85,6 +85,8 @@ fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 		}
 		mut first_mapping := voidptr(0)
 		mut first_digest := ''
+		prepared_image := encode_native_arm64_image(entries, tables.data)!
+		prepared_digest := native_cache_digest_bytes(prepared_image)
 		for attempt in 0 .. 3 {
 			if attempt < 2 { os.mkdir_all(job)! }
 			prepared := if attempt == 0 {
@@ -92,7 +94,9 @@ fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 				build
 			} else {
 				NativeLibraryBuild{...build, job: if attempt == 1 { job } else { '' },
-					arm64_image: encode_native_arm64_image(entries, tables.data)!}
+					arm64_image: prepared_image
+					arm64_image_digest: if attempt == 2 { prepared_digest } else { '' }
+				}
 			}
 			compiled := prepared.compile_and_publish(directory, abi, keys)!
 			assert compiled.mapping != unsafe { nil }
@@ -143,13 +147,21 @@ fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 		if _ := open_native_arm64_image(path, record.library_sha256, runner) {
 			assert false, 'Expected a digest mismatch'
 		}
+		if image := map_native_arm64_image(bytes, runner, expected: record.library_sha256,
+			prepared: prepared_digest) {
+			close_native_image(image.handle, image.mapping)
+			assert false, 'An expected digest must verify the actual bytes'
+		} else {
+			assert err.msg() == 'Native arm64 image digest mismatch'
+		}
 		assert vm.run(mut script)!.as_string().str() == expected
 		bytes[8] = 0
 		bytes[9] = 0
 		bytes[10] = 0
 		bytes[11] = 0
-		if _ := native_arm64_image_layout(bytes) {
-			assert false, 'Expected rejection of an empty step table'
+		if image := map_native_arm64_image(bytes, runner, prepared: prepared_digest) {
+			close_native_image(image.handle, image.mapping)
+			assert false, 'A prepared digest does not validate the image layout'
 		}
 	}
 }

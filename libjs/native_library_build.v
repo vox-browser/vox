@@ -26,17 +26,18 @@ $if macos && arm64 {
 }
 
 struct NativeLibraryBuild {
-	compiler        string
-	job             string
-	stats           NativeCodeStats
-	optimization    NativeLibraryOptimization
-	preamble_length int
-	runner_object   string
-	arm64_runner    string
-	arm64_image     []u8
-	arm64_preamble  string
-	assembly        bool
-	object_file     bool
+	compiler           string
+	job                string
+	stats              NativeCodeStats
+	optimization       NativeLibraryOptimization
+	preamble_length    int
+	runner_object      string
+	arm64_runner       string
+	arm64_image        []u8
+	arm64_image_digest string
+	arm64_preamble     string
+	assembly           bool
+	object_file        bool
 }
 
 enum NativeLibraryOptimization {
@@ -135,8 +136,9 @@ fn prepare_native_library_inputs(selected []&Executable, directory string, compi
 		.unoptimized { 'O0' }
 		.fast_isel { 'O0:fast-isel' }
 	}
+	arm64_image_digest := if arm64_image.len > 0 { native_cache_digest_bytes(arm64_image) } else { '' }
 	key := if arm64_image.len > 0 {
-		native_cache_digest_string('libjs-native-arm64-image-v1:${os.file_name(runner)}:${native_cache_digest_bytes(arm64_image)}')
+		native_cache_digest_string('libjs-native-arm64-image-v1:${os.file_name(runner)}:${arm64_image_digest}')
 	} else {
 		table_key := if tables.data.len == 0 { '' }
 			else { 'binary-tables:${native_cache_digest_bytes(tables.data)}:' }
@@ -168,6 +170,7 @@ fn prepare_native_library_inputs(selected []&Executable, directory string, compi
 		runner_object: runner
 		arm64_runner: arm64_runner
 		arm64_image: arm64_image
+		arm64_image_digest: arm64_image_digest
 		arm64_preamble: arm64_preamble
 	}
 	if arm64_image.len > 0 && !native_arm64_stage_mapped_jobs { return build }
@@ -376,7 +379,7 @@ fn (build &NativeLibraryBuild) compile_mapped() !NativeCompiledLibrary {
 	started := time.sys_mono_now()
 	input := if build.job == '' { '' } else { os.join_path(build.job, native_arm64_image_input) }
 	image := if build.arm64_image.len > 0 {
-		map_native_arm64_image(build.arm64_image, '', build.arm64_runner)!
+		map_native_arm64_image(build.arm64_image, build.arm64_runner, prepared: build.arm64_image_digest)!
 	} else {
 		open_native_arm64_image(input, '', build.arm64_runner)!
 	}

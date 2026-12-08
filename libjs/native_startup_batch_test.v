@@ -475,6 +475,7 @@ fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
 		assert batch.build.optimization == (if expected_mapped { NativeLibraryOptimization.fast_isel } else { .optimized })
 		if expected_mapped && native_arm64_lazy_staging {
 			assert batch.build.arm64_image.len > 0
+			assert batch.build.arm64_image_digest == native_cache_digest_bytes(batch.build.arm64_image)
 			assert (batch.build.job != '') == native_arm64_stage_mapped_jobs
 		}
 		compiled := batch.build.compile_and_publish(batch.directory, batch.abi, batch.keys)!

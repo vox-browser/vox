@@ -173,6 +173,7 @@ fn (mut cache NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier
 			runner_object: build.runner_object.clone()
 			arm64_runner: build.arm64_runner.clone()
 			arm64_image: build.arm64_image.clone()
+			arm64_image_digest: build.arm64_image_digest.clone()
 			arm64_preamble: build.arm64_preamble.clone()
 			assembly: build.assembly
 			object_file: build.object_file

@@ -17,6 +17,7 @@ const native_arm64_image_max_bytes = native_arm64_image_header_size +
 const native_arm64_image_input = 'code' + native_arm64_image_extension
 const native_arm64_jit_enabled = os.getenv('VOX_LIBJS_NATIVE_ARM64_JIT') != '0'
 const native_arm64_lazy_staging = os.getenv('VOX_LIBJS_NATIVE_ARM64_LAZY_STAGING') != '0'
+const reuse_prepared_arm64_image_digest = os.getenv('VOX_LIBJS_REUSE_PREPARED_ARM64_IMAGE_DIGEST') != '0'
 
 $if macos && arm64 {
 	#include "@VMODROOT/libjs/native_arm64_jit.h"
@@ -174,15 +175,26 @@ fn open_native_arm64_image_in_workspace(path string, expected string, runner str
 	if os.file_size(path) > native_arm64_image_max_bytes {
 		return error('Native arm64 image is too large')
 	}
-	return map_native_arm64_image(os.read_bytes(path)!, expected, runner)
+	return map_native_arm64_image(os.read_bytes(path)!, runner, expected: expected)
 }
 
-fn map_native_arm64_image(bytes []u8, expected string, runner string) !NativeArm64Image {
+@[params]
+struct NativeArm64ImageDigests {
+	expected string
+	// From the build that owns these bytes, or its byte-identical worker copy.
+	prepared string
+}
+
+fn map_native_arm64_image(bytes []u8, runner string, digests NativeArm64ImageDigests) !NativeArm64Image {
 	$if macos && arm64 {
 		if runner == '' { return error('Packaged LibJS arm64 runner is unavailable') }
 		layout := native_arm64_image_layout(bytes)!
-		digest := native_cache_digest_bytes(bytes)
-		if expected != '' && digest != expected { return error('Native arm64 image digest mismatch') }
+		digest := if reuse_prepared_arm64_image_digest && digests.prepared != '' && digests.expected == '' {
+			digests.prepared
+		} else {
+			native_cache_digest_bytes(bytes)
+		}
+		if digests.expected != '' && digest != digests.expected { return error('Native arm64 image digest mismatch') }
 		handle := dl.open_opt(runner, dl.rtld_now | dl.rtld_local)!
 		dispatch := dl.sym_opt(handle, native_arm64_bulk_dispatch_symbol[1..]) or {
 			dl.close(handle)
