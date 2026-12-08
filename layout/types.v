@@ -183,12 +183,20 @@ pub mut:
 	rect                 css.CSSPixelRect
 	horizontal_alignment StaticPositionAlignment = .start
 	vertical_alignment   StaticPositionAlignment = .start
+	horizontal_safe_fallback ?StaticPositionAlignment
+	vertical_safe_fallback ?StaticPositionAlignment
 }
 
 pub fn (position StaticPositionRect) aligned_position_for_box_with_size(size css.CSSPixelSize) css.CSSPixelPoint {
 	mut x := position.rect.x
 	mut y := position.rect.y
-	match position.horizontal_alignment {
+	horizontal_alignment := if size.width().raw_value() > position.rect.width.raw_value() {
+		position.horizontal_safe_fallback or { position.horizontal_alignment }
+	} else { position.horizontal_alignment }
+	vertical_alignment := if size.height().raw_value() > position.rect.height.raw_value() {
+		position.vertical_safe_fallback or { position.vertical_alignment }
+	} else { position.vertical_alignment }
+	match horizontal_alignment {
 		.center {
 			x = x.plus(position.rect.width.minus(size.width()).divided_by_float(2))
 		}
@@ -197,7 +205,7 @@ pub fn (position StaticPositionRect) aligned_position_for_box_with_size(size css
 		}
 		.start {}
 	}
-	match position.vertical_alignment {
+	match vertical_alignment {
 		.center {
 			y = y.plus(position.rect.height.minus(size.height()).divided_by_float(2))
 		}

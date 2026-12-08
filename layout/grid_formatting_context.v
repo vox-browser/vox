@@ -174,6 +174,12 @@ fn set_grid_abspos_containing_rect(mut state LayoutState, container &Node, child
 		rect: rect
 		horizontal_alignment: static_position_alignment_for_grid_item(container,grid_inline_alignment(container, child),true)
 		vertical_alignment: static_position_alignment_for_grid_item(container,grid_block_alignment(container, child),false)
+		horizontal_safe_fallback: if grid_item_alignment_is_safe(container, child, true) {
+			?StaticPositionAlignment(if grid_axis_reversed(container, true) { .end } else { .start })
+		} else { none }
+		vertical_safe_fallback: if grid_item_alignment_is_safe(container, child, false) {
+			?StaticPositionAlignment(if grid_axis_reversed(container, false) { .end } else { .start })
+		} else { none }
 	})
 }
 

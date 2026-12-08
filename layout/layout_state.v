@@ -794,9 +794,7 @@ pub fn (mut u UsedValues) set_inline_end_static_position_rect(position StaticPos
 		u.inline_end_static_position_snapshot_ = arena.allocate_inline_end_snapshot(position)
 	} else {
 		u.inline_end_static_position_snapshot_ = &StaticPositionRect{
-			rect: position.rect
-			horizontal_alignment: position.horizontal_alignment
-			vertical_alignment: position.vertical_alignment
+			...position
 		}
 	}
 }
