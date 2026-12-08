@@ -29,11 +29,16 @@ select existing checkouts.
 #### macOS
 
 ```sh
-brew install freetype openssl ffmpeg libavif
+brew install freetype openssl ffmpeg libavif icu4c pkgconf
 eval "$(sh tools/run_v_tool.sh dev_build_env)"
 v .
 ./vox2 https://example.com
 ```
+
+ICU supplies Unicode search collation and grapheme boundaries. The development
+environment and production builder discover Homebrew’s keg-only `icu4c` package
+automatically. Direct compiler invocations also need its `lib/pkgconfig` directory
+on `PKG_CONFIG_PATH`.
 
 The first setup installs the [HarfBuzz VPM module](https://github.com/vlang/harfbuzz),
 including a checksum-verified, optimized HarfBuzz 15.1.0 archive for Apple Silicon
@@ -73,7 +78,7 @@ and receipt validation read the same bytes at the canonical receipt paths.
 ```sh
 sudo apt-get update
 sudo apt-get install build-essential clang pkg-config git ca-certificates \
-    libjavascriptcoregtk-4.1-dev libglib2.0-dev libharfbuzz-dev \
+    libjavascriptcoregtk-4.1-dev libglib2.0-dev libharfbuzz-dev libicu-dev \
     libcurl4-openssl-dev libssl-dev libegl1-mesa-dev libgles2-mesa-dev \
     libgl1-mesa-dev libxi-dev libxcursor-dev libxrandr-dev libx11-dev \
     libasound2-dev libgc-dev libfreetype-dev libfontconfig-dev libwebp-dev \
