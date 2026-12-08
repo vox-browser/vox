@@ -11,6 +11,7 @@ import time
 const disable_initial_script_layout_wait = os.getenv('VOX_DISABLE_INITIAL_SCRIPT_LAYOUT_WAIT') == '1'
 const disable_old_reddit_readiness_layout_wait = os.getenv('VOX_DISABLE_OLD_REDDIT_READINESS_LAYOUT_WAIT') == '1'
 const retain_initial_image_layout_order = os.getenv('VOX_RETAIN_INITIAL_IMAGE_LAYOUT_ORDER') == '1'
+const retain_readiness_background_preload_order = os.getenv('VOX_RETAIN_READINESS_BACKGROUND_PRELOAD_ORDER') == '1'
 const initial_readiness_layout_diagnostics = os.getenv('VOX_FRAME_TIMELINE_DIAGNOSTICS') != ''
 const initial_script_layout_budget = 16 * time.millisecond
 
@@ -56,11 +57,15 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 	app.sync_window_activity()
 	viewport_width := if width > 0 { width } else { initial_width }
 	viewport_height := if height > app.chrome_height() { height - app.chrome_height() } else { 1 }
-	app.document.set_viewport_rect(dom.Rect{
-		width: f64(viewport_width) / app.page_zoom
-		height: f64(viewport_height) / app.page_zoom
-	})
+	css_width := f64(viewport_width) / app.page_zoom
+	css_height := f64(viewport_height) / app.page_zoom
+	app.document.set_viewport_rect(dom.Rect{width: css_width, height: css_height})
 	$if macos {
+		// Select and fetch the initial CSS images while the layout tree is
+		// deferred. Later style changes still go through ordinary paint discovery.
+		if wait_for_readiness && !retain_readiness_background_preload_order {
+			app.prime_initial_paint_resources(css_width, css_height)
+		}
 		// Document-only capture already waits for parsing to finish. Give one
 		// short, stylesheet-unblocked script a chance to finish before building
 		// geometry that its changes could invalidate.

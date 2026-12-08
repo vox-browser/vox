@@ -219,6 +219,7 @@ fn test_old_reddit_readiness_wait_preserves_forced_geometry_and_deadline() {
 		runtime.mark_document_state_dirty()
 		app.prepare_initial_resource_viewport()
 		app.begin_frame_preparation()
+		styles_before := document.style_invalidation_counters().element_style_recomputations
 		before := time.sys_mono_now()
 		app.prepare_initial_layout_and_images(320, 240 + app.chrome_height())
 		assert completed.len == 1
@@ -236,6 +237,9 @@ fn test_old_reddit_readiness_wait_preserves_forced_geometry_and_deadline() {
 		assert app.initial_layout_waits_for_script(deadline - 1)
 		assert !app.initial_layout_waits_for_script(deadline)
 		assert document.layout_root == unsafe { nil }
+		styles_after := document.style_invalidation_counters().element_style_recomputations
+		assert (styles_after > styles_before) == (!retain_readiness_background_preload_order
+			&& !disable_initial_background_preload)
 		app.initial_script_layout_deadline_ns = time.sys_mono_now() + time.second
 		app.finish_frame_preparation()
 		assert app.initial_layout_pending
