@@ -7,10 +7,11 @@ and normal request filtering enabled. Live Brave parity remains unverified.
 
 Seven alternating pairs used the 148-response replay at the original URL,
 fresh processes and private profiles and caches, a 1024×768 document
-viewport at 1×, and 750 ms of settling. The measured interval started at
-fresh launch and ended when the complete document PNG was available. Every
-run matched its browser's existing exact RGBA reference and passed the
-25-post identity and five author-script hash checks. The Vox audit
+viewport at 1×, and 750 ms of settling. OS caches stayed in place. The
+measured interval started at fresh launch and ended when the complete
+document PNG was available. Every run matched its browser's existing
+exact RGBA reference and passed the 25-post identity and five author-script
+hash checks. The Vox audit
 confirmed that LibJS executed and JavaScriptCore stayed uninitialized.
 The 3 GiB guard adopted all seven Brave roots and observed a peak of
 1,098,842,112 bytes. The guard and all browser processes exited zero.
@@ -56,7 +57,9 @@ elapsed effect of the cache unresolved under the observed contention.
 Commit `a112635ce` batches literal quoted HTML attribute text for both
 the lookahead tokenizer and the live document parser, retaining the
 ordinary tokenizer's full source-position history. Its focused suite
-passed with V `5efa06d`, `-enable-globals`, and `-memory-limit 10G`.
+passed with V `5efa06d`, `-enable-globals`, and `-memory-limit 10G`
+under default GC and `-prealloc -gc none`. The guards exited zero at
+2,749,988,864 and 2,404,024,320 bytes respectively.
 In a standalone lookahead probe on the archived HTML, each arm counted
 1,545 start tags and 247,980 bytes of attribute values. Switching off the
 bulk path with `VOX_DISABLE_QUOTED_ATTRIBUTE_RUNS=1` in the same executable
@@ -75,7 +78,11 @@ gave the following mean milliseconds per scan over 16 scans per launch.
 The paired median scan time fell 26.31%. The probe used V `5efa06d`
 with default GC. One-minute load ranged from 43.63 to 47.54, and the
 3 GiB run guard exited zero at 83,116,032 bytes. This probe measured
-tokenization of the listing's HTML bytes within each process.
+tokenization of the listing's HTML bytes within each process. In a repeat
+with `-prod -prealloc -gc none` and a scratch arena per scan, the bulk
+path won all seven pairs with a paired median ratio of 0.73397. The
+tag and attribute counts agreed, one-minute load ranged from 46.69 to
+50.96, and the guard exited zero at 110,428,160 bytes.
 
 Commit `b63af74af` decodes a response sniffed as UTF-8 directly into
 the UTF-8 string used by navigation. The focused navigation suite passed
@@ -96,7 +103,14 @@ median paired ratio was 0.00548. One-minute load ranged from 70.65 to
 76.24. The guard exited zero at 63,668,224 bytes. This probe measured
 only decoding of the in-memory response bytes.
 
-A later single-C-unit baseline at `08761f3e3` used executable SHA-256
+The same decoder probe with `-prod -prealloc -gc none` opened and
+retired a scratch arena per decode. The medians were 0.028 ms direct
+and 3.090 ms through UTF-16, with a paired ratio of 0.00879 across
+seven pairs. One-minute load ranged from 180.26 to 182.55. The guard
+exited zero at 69,484,544 bytes.
+
+A later single-C-unit baseline requested at `08761f3e3` verified its
+compiled inputs at `ab2fa06b5` and used executable SHA-256
 `5835308894c1d6fd76d9266e7b7a3810da458447fda43ec22c66e8345fc88317`.
 The browser timings are diagnostic because Brave's pair-two capture
 differed from its pixel reference and the guard was given the wrong
@@ -115,8 +129,7 @@ launch load ranged from 60.15 to 73.03.
 | 7 | 1656.807 | 2355.280 |
 
 The observed paired median ratio was 0.77264, 163.420 ms short of the
-30% target at the paired median. Browser-level validation of the two
-changes still needs a successfully published build containing them.
+30% target at the paired median.
 
 The same single-unit executable also checked the existing short ASCII
 shaping and per-range wait options together. The stage trace confirmed
@@ -128,6 +141,117 @@ unprofiled pairs, the enabled/control times were 1806.322/1688.059,
 The options won three pairs and had a median paired delay of 80.709 ms.
 All 16 captures passed, with zero browser and guard exits. The two
 guards peaked at 712,048,640 and 742,440,960 bytes respectively.
+
+Seven additional pairs on that executable disabled eager native-cache
+startup with `VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP=0`. The disabled/default
+times were 1780.638/1769.019, 1850.021/1934.250, 1720.456/1736.328,
+1811.076/1568.940, 1621.928/1656.235, 1544.216/1645.822, and
+1904.240/1865.210 ms. Disabling won four pairs with a median paired lead
+of 15.872 ms. All 14 captures and exits passed, and the guard peaked at
+700,874,752 bytes. The mixed timing results leave the existing policy
+in place.
+
+Two stack-sampling launches also passed at 2058.530 and 2077.910 ms.
+Both `sample` processes exited zero and produced reports with empty
+call graphs. The run supplied no stack attribution. The guard exited
+zero at 776,634,368 bytes.
+
+### Browser comparison after the parser changes
+
+Production receipt `20261208-120029-61b36259` verified both changes at
+`b63af74af` and passed build and headless smoke. The requested parallel
+build fell back to a single C unit because the compiler lacked native-header
+splitting support. The executable SHA-256 was
+`460e6bf045cea69173d96dd256c29ff013c0edc1784744d787cc0f91c4989745`.
+
+| Pair | Vox (ms) | Brave (ms) | Both changes enabled (ms) | Both disabled (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1904.045 | 2366.217 | 1780.154 | 1779.851 |
+| 2 | 1845.804 | 2161.728 | 1838.658 | 1865.136 |
+| 3 | 2089.204 | 2165.788 | 1879.586 | 1831.436 |
+| 4 | 1859.265 | 2018.356 | 1826.813 | 1897.993 |
+| 5 | 1733.629 | 2579.595 | 1957.997 | 1767.516 |
+| 6 | 1858.493 | 2238.185 | 1892.890 | 1728.848 |
+| 7 | 1814.529 | 2107.187 | 1783.146 | 1770.587 |
+
+Vox with LibJS won all seven Brave pairs with a paired median ratio of
+0.85386, or 14.61% less elapsed time. Its median paired lead was
+315.923 ms and its paired median shortfall against the 30% target was
+332.595 ms. The slowest Vox capture divided by the fastest Brave
+capture was 1.03510. All captures passed the existing content, script,
+runtime, and exact-pixel audits. All browser and guard exits were zero.
+The Brave guard adopted seven roots and sampled a peak of
+1,042,382,848 bytes. One-minute launch loads were 75.39–83.45.
+
+The two parser controls on the same executable restored scalar quoted
+attribute scanning and the original UTF-16 projection. With both changes
+enabled, two of seven pairs finished earlier and the median paired delay
+was 12.560 ms. The replay server's median paired delay from the main
+document request to the first stylesheet request fell 0.613 ms. All
+captures and exits passed. The guard sampled 727,220,224 bytes at peak.
+One-minute launch loads were 80.11–82.11.
+
+The reverse-order repeat used the same executable and ran the same
+two controls. Enabled/disabled times were 1711.871/1860.925,
+1817.942/1635.397, 1657.289/1724.932, 1626.214/1612.953,
+1753.897/1711.435, 1660.123/1565.821, and 1557.412/1588.104 ms.
+The enabled arm won three pairs with a median paired delay of 13.261 ms.
+The delay from the main request to the first stylesheet request fell by
+a paired median of 5.644 ms. The browser and guard exits were zero, all
+captures passed, and the guard sampled 704,888,832 bytes at peak. The
+launch loads were 79.58–86.59. The two cohorts leave any end-to-end
+improvement from the parser changes unverified.
+
+A separate unsigned-in live launch of this executable ended at Reddit's
+sign-in page. The page reported complete readiness with the title
+`Welcome to Reddit` and zero listing posts. The browser and 3 GiB guard
+exited zero. Peak sampled RSS was 207,257,600 bytes.
+
+The decoder-only control on this single-unit executable gave enabled/disabled
+times of 1653.273/1549.319, 1625.509/1559.160, 1561.174/1578.919,
+1626.244/1577.903, 1591.333/1646.957, 1587.735/1746.655, and
+1734.038/1832.119 ms. Direct decoding won four pairs with a median paired
+lead of 17.745 ms. All captures and exits passed. The guard peaked at
+730,808,320 bytes and one-minute launch loads ranged from 109.69 to 117.52.
+
+The shared build then published receipt `20261208-122356-3d78b0a9` at
+`e711f4281` with the restored 33-unit parallel C build and both parser
+changes. Its executable SHA-256 was
+`ff6659069f70f173c83006f97ded06b8e087a92875d634195df2d0052323f4a5`.
+The tokenizer-only control on this executable gave enabled/disabled times
+of 1693.989/1929.093, 1684.198/2074.848, 2144.646/2022.975,
+1848.516/2001.528, 1809.692/1888.747, 1850.876/1887.453, and
+1737.526/1858.031 ms. Bulk scanning won six pairs with a median paired
+lead of 120.505 ms. All captures and exits passed. The guard peaked at
+729,677,824 bytes and one-minute launch loads ranged from 122.33 to 156.15.
+Launch-to-PNG variations under contention were substantially larger than
+the tokenizer-only probe's per-scan differences.
+
+This parallel build passed its startup smoke and ran a separate
+seven-pair Brave cohort in reverse launch order. The scope and reference
+pixels from the baseline were kept.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1718.173 | 2111.216 |
+| 2 | 1713.123 | 2054.979 |
+| 3 | 1805.559 | 2173.552 |
+| 4 | 1729.450 | 2045.044 |
+| 5 | 1821.376 | 2123.529 |
+| 6 | 1828.493 | 2144.057 |
+| 7 | 1864.119 | 2061.760 |
+
+The paired median ratio was 0.84568, or 15.43% less elapsed time.
+Vox won all seven pairs, with a median paired lead of 315.594 ms
+and a median paired shortfall of 297.919 ms against the 30% target.
+The slowest Vox capture divided by the fastest Brave capture was
+0.91153. All pixel, content, script, and runtime checks passed, all
+browser and guard exits were zero, and the Brave guard adopted all
+seven roots and peaked at 1,029,570,560 bytes. One-minute launch load
+ranged from 137.54 to 152.99. The parallel compiler SHA-256 changed
+from `42ede0a0685ea5285ca4ec46e03230099f1d258bdcb336f29ebb1c4dbc0ccc76`
+at the baseline to
+`491308ffbb67fb1bda5b5660c8d8836feb83fcd94d665eb7749ecc251c374031`.
 
 ## Selective telemetry suppression
 
