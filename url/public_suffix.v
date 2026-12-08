@@ -131,15 +131,30 @@ pub fn is_public_suffix(input string) bool {
 
 // PublicSuffixData::find_matching_registrable_domain().
 pub fn get_registrable_domain(input string) ?string {
+	rule := lookup_public_suffix(input) or { return none }
+	return rule.registrable_domain()
+}
+
+struct PublicSuffixMatch {
+	domain NormalizedPublicSuffixDomain
+	suffix string
+}
+
+fn lookup_public_suffix(input string) ?PublicSuffixMatch {
 	domain := normalize_public_suffix_domain(input) or { return none }
 	suffix := matching_public_suffix(domain.host) or { return none }
-	if domain.host == suffix {
+	return PublicSuffixMatch{domain: domain, suffix: suffix}
+}
+
+fn (rule PublicSuffixMatch) registrable_domain() ?string {
+	host := rule.domain.host
+	if host == rule.suffix {
 		return none
 	}
-	subhost := domain.host[..domain.host.len - suffix.len].trim_right('.')
+	subhost := host[..host.len - rule.suffix.len].trim_right('.')
 	if subhost == '' {
 		return none
 	}
 	start_index := subhost.last_index('.') or { -1 }
-	return domain.host[start_index + 1..] + domain.trailing_dot
+	return host[start_index + 1..] + rule.domain.trailing_dot
 }

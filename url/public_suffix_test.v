@@ -30,3 +30,22 @@ fn test_public_suffix_wildcard_exception_and_canonical_labels() {
 	assert get_public_suffix('www.xn--55qx5d.cn')? == 'xn--55qx5d.cn'
 	assert get_public_suffix('127.0.0.1') == none
 }
+
+fn test_host_registrable_domain_preserves_rule_and_fallback_boundaries() {
+	for row in [
+		['a.b.ck', 'a.b.ck'],
+		['www.ck.', 'www.ck.'],
+		['cdn.user.github.io', 'user.github.io'],
+		['www.xn--55qx5d.cn.', 'www.xn--55qx5d.cn.'],
+		['x.y.vox-unknown.', 'y.vox-unknown.'],
+		['.label.vox-unknown', 'label.vox-unknown'],
+		['COM', 'COM'],
+	] {
+		assert Host.from_string(row[0]).registrable_domain()? == row[1]
+	}
+	for host in ['com.', 'b.ck', 'github.io', 'xn--55qx5d.cn', 'vox-unknown', '.'] {
+		assert Host.from_string(host).registrable_domain() == none
+	}
+	assert Host.ipv4(0x7f000001).registrable_domain() == none
+	assert Host.opaque('a.example.com').registrable_domain() == none
+}

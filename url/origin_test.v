@@ -92,6 +92,18 @@ fn test_create_opaque_uses_fresh_nonce_and_same_site_uses_registrable_domain() {
 	assert !a.is_same_site(c)
 }
 
+fn test_same_site_checks_scheme_before_equal_host_and_preserves_private_boundaries() {
+	first := https_origin('chatgpt.com', u16(443))
+	assert first.is_same_site(https_origin('chatgpt.com', u16(8443)))
+	assert !first.is_same_site(Origin.tuple('http', Host.from_string('chatgpt.com'), u16(443), none))
+	assert https_origin('a.user.github.io', none).is_same_site(https_origin('b.user.github.io', none))
+	assert !https_origin('one.github.io', none).is_same_site(https_origin('two.github.io', none))
+	assert !https_origin('one.b.ck', none).is_same_site(https_origin('two.b.ck', none))
+	ip := Origin.tuple('https', Host.ipv4(0x7f000001), u16(443), none)
+	assert ip.is_same_site(Origin.tuple('https', Host.ipv4(0x7f000001), u16(8443), none))
+	assert !ip.is_same_site(Origin.tuple('https', Host.ipv4(0x7f000002), u16(443), none))
+}
+
 fn test_url_origin_algorithm() {
 	assert parse('https://example.test/path')?.origin().serialize() == 'https://example.test'
 	assert parse('blob:https://example.test/id')?.origin().serialize() == 'https://example.test'
