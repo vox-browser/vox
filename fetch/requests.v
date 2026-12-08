@@ -557,7 +557,7 @@ pub fn (request &Request) cross_origin_embedder_policy_allows_credentials() bool
 		return true
 	}
 	origin := request.origin.origin or { return false }
-	return origin.is_same_origin(request.current_url().origin()) && request.redirect_taint() != .same_origin
+	return origin.is_same_origin(request.current_url().origin()) && request.redirect_taint() == .same_origin
 }
 
 pub fn request_destination_to_string(destination Destination) string {
