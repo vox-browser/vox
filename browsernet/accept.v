@@ -20,6 +20,7 @@ pub fn request_accept_header(request_type string) string {
 		}
 		return 'image/apng,image/svg+xml,image/*,*/*;q=0.8'
 	}
+	if request_type == 'text' { return 'text/plain,*/*;q=0.5' }
 	return '*/*'
 }
 

@@ -1702,6 +1702,7 @@ pub fn fetch_with_parallel_queue(request &Request, algorithms &FetchAlgorithms, 
 				.image { 'image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5' }
 				.json { 'application/json,*/*;q=0.5' }
 				.style { 'text/css,*/*;q=0.1' }
+				.text { 'text/plain,*/*;q=0.5' }
 				else { value }
 			}
 		}
