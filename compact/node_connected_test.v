@@ -46,7 +46,7 @@ fn test_compact_node_connected_getter_brands_nodes_without_author_hooks() {
 	}
 	mut messages := []string{}
 	run_document_javascript(document, 'about:blank', [r'
-const descriptor=Object.getOwnPropertyDescriptor(Element.prototype,"isConnected"),get=descriptor.get;
+const descriptor=Object.getOwnPropertyDescriptor(Node.prototype,"isConnected"),get=descriptor.get;
 if(get.name!=="get isConnected"||get.length!==0||"prototype" in get||descriptor.set!==undefined||!descriptor.enumerable||!descriptor.configurable)throw new Error("connection descriptor");
 function typeError(callback){let threw=false;try{callback()}catch(error){threw=error instanceof TypeError}if(!threw)throw new Error("expected TypeError");}
 let hooks=0;const fake={get __state(){hooks++;throw new Error("state")}},proxy=new Proxy(host,{get(){hooks++;throw new Error("proxy get")},getPrototypeOf(){hooks++;throw new Error("proxy prototype")}});
@@ -54,6 +54,12 @@ for(const receiver of [null,undefined,false,1,"node",Symbol(),1n,{},fake,proxy,O
 typeError(()=>new get());
 if(hooks||get.call(host)!==true||get.call(host.firstChild)!==true||get.call(document)!==true)throw new Error("native connection brand");
 const fragment=document.createDocumentFragment();if(get.call(fragment)!==false)throw new Error("fragment brand");
+class HostedFragment extends DocumentFragment {get isConnected(){return host.isConnected;}}
+Object.setPrototypeOf(fragment,HostedFragment.prototype);
+if(!fragment.isConnected||get.call(fragment)!==false)throw new Error("fragment must use its prototype connection getter");
+host.remove();
+if(fragment.isConnected)throw new Error("fragment must observe the host connection");
+document.body.appendChild(host);
 typeError(()=>{ "use strict";host.isConnected=false;});
 if(host.isConnected!==true)throw new Error("read-only connection");
 console.log("connection conversion passed");

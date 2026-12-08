@@ -9,6 +9,6 @@ const __compactNodeConnected=Object.getOwnPropertyDescriptor({get isConnected(){
  const own=__compactNodeState(this);
  return __queryElements(own.bridgeKey,"nodeConnected","");
 }},"isConnected").get;
-for(const owner of [Element.prototype,document])Object.defineProperty(owner,"isConnected",{get:__compactNodeConnected,enumerable:true,configurable:true});
+Object.defineProperty(Node.prototype,"isConnected",{get:__compactNodeConnected,enumerable:true,configurable:true});
 '
 }
