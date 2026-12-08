@@ -70389,3 +70389,50 @@ reported the entry-transport diagnostic. The revisit removed its raw logs
 and the browser, verifier and guard all exited zero. The failed turn's
 three JSON conversions completed. The reason the page omitted the
 conversation update after those conversions remains unresolved.
+
+### Observe reactions to the Fetch body promises
+
+Commit `16fb6246c` associates a traced body method with the intrinsic
+promise it returns. The LibJS reaction queue records when a callable job
+is queued, starts, returns, throws or is interrupted. It records whether
+the source promise fulfilled or rejected. The trace does not install
+an observer reaction and never records a callback argument or result.
+The existing verifier joins these job events to the Fetch receipt by
+the body promise ID, including when the page reads a cloned response.
+
+The native Fetch fixture checked two jobs on one fulfilled body promise,
+including an `await` continuation and a `.then()` handler that threw. It
+also checked reactions to an unusable body, invalid JSON and a late stream
+failure. All 11 Fetch tests passed in default GC, `-gc none` and production
+preallocation with arena poisoning. The Promise intrinsics, internal
+observation and async execution suites passed with V `7ffce10`. The host
+checkpoint suite retained the documented async-generator assertion at
+`promise_host_checkpoint_test.v:40`. The exact AST corpus passed 99 of
+100 fixtures with the existing `classes.js` mismatch. All 54 guest-verifier
+and archive-driver tests passed.
+
+The managed 33-unit production build verified `16fb6246c` and passed its
+headless smoke test. Its executable SHA-256 was
+`9ea82f6344ff7d7bfece39a2c8091457c2a6c98092d1c15ee7ea6c5768f4ce3d`.
+The first fresh guest visit displayed “hello” through LibJS on the built-in
+display. The finalization response's JSON promise reaction returned 6.114
+seconds after Enter. The document called Fetch for the conversation update
+at 6.148 seconds, and curl completed it with HTTP 200 and result zero at
+8.484 seconds. The page reported the entry-transport diagnostic with zero
+uncaught script errors. The browser, verifier and guard exited zero and
+the verifier removed its raw logs.
+
+A fresh revisit on the same executable and route timed out. All three
+setup POSTs returned HTTP 200 with curl result zero. Their JSON promises
+each recorded a queued, started and returned fulfillment reaction. The
+finalization reaction queued at 4.254090 seconds after Enter, started at
+4.254139 and returned at 4.254188. The page issued no conversation update
+to document Fetch or curl. It reported the entry-transport diagnostic and
+zero uncaught script errors or unaddressed Fetch rejections. Both visits
+verified built-in display placement and fault recorder installation. The
+timeout browser exited zero and the verifier and guard exited 1. The
+verifier removed its raw logs.
+
+The trace covers the jobs attached directly to the setup body promises.
+The finalization reaction returned in both visits. The cause of the missing
+conversation update after that point remains unresolved.
