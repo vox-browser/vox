@@ -67176,3 +67176,78 @@ Driver and guard exited 0. The guard adopted 4
 process identities including 2 of 2 browser roots and sampled
 601,751,552 bytes peak RSS. Launch loads were 117.29–121.43
 across 18 CPUs from 06:38:02 to 06:38:31 UTC.
+
+
+## Classifying ASCII identifier tails with a bounded table
+
+Commit `16cefd9f4` uses a 128-byte ASCII lookup to scan identifier tails
+in LibJS. A checked code unit indexes the table, which accepts letters,
+digits, `_` and `$`. Other code units still reach the existing Unicode,
+escape or delimiter handling. `VOX_LIBJS_DIRECT_IDENTIFIER_TAIL=0`
+selects the previous scan in the same executable.
+
+The published post-rebase executable SHA-256 was
+`a6081672f846ec3da697f090b8906e43552829f6897b576a6c6c968022f5d35d`.
+Live signed-out ChatGPT replied “hello” through compiled LibJS on the
+built-in display. It recorded 1,157,092 native entries, 9,265 compiled
+bodies and zero uncaught errors. The guest driver, browser and 3 GiB
+guard exited zero. The sampled peak was 971,751,424 bytes RSS.
+
+Two separate traced archive launches passed content, process ownership,
+exact pixel and built-in display checks. Promise jobs accounted for
+4,424,380,900 and 4,623,584,830 exclusive main-thread instructions.
+Queued microtasks accounted for 2,929,431,225 and 3,003,652,632.
+An independent stack sample during one of those traced launches caught
+`consume_ascii_identifier_tail`. Disassembly of the 33-unit executable
+showed the scan calling `lex_is_ascii_digit` when a code unit was outside
+the letter ranges. The sample SHA-256 was
+`c801ad313f8beb61e9b72930cebdcabaa4e3d0f80f45f38ecc89c8223fde32f1`.
+The archive trace and guard exited zero and adopted both browser roots.
+Its sampled peak was 735,756,288 bytes RSS.
+
+### Focused instruction measurements
+
+The first version moved the digit comparison into the scan. In the
+focused executable the compiler inlined the previous comparison too.
+The lexing median changed from 352,746,262 to 351,791,250 (−0.27%, five
+of seven pairs lower). The parsing median changed from 1,486,347,803 to
+1,484,947,000 (−0.09%, three of seven lower). Those runs measured the
+first version only.
+
+The final table probe lexed, then parsed, all 289 unchanged archived
+application modules at the browser parser limit of 256. Both stages
+used calling-thread counters in seven alternating fresh-process pairs.
+Source loading and the UTF-16 conversion for the lexer stage were outside
+measurement. Each run counted 1,297,437 tokens with an identical
+checksum of their types and source spans. All modules parsed with zero
+diagnostics.
+
+| Pair | Lexing, previous / table | Parsing, previous / table |
+| ---: | ---: | ---: |
+| 1 | 351,578,886 / 344,184,954 | 1,481,042,672 / 1,472,966,876 |
+| 2 | 350,526,502 / 342,451,606 | 1,474,643,866 / 1,461,538,915 |
+| 3 | 350,841,230 / 343,537,498 | 1,478,469,715 / 1,473,478,095 |
+| 4 | 352,836,122 / 342,888,919 | 1,473,084,380 / 1,479,206,764 |
+| 5 | 351,782,802 / 342,817,995 | 1,480,600,532 / 1,470,020,233 |
+| 6 | 350,259,857 / 342,650,629 | 1,473,603,344 / 1,469,129,155 |
+| 7 | 351,631,960 / 342,811,889 | 1,475,660,814 / 1,468,528,444 |
+
+The lexer median fell from 351,578,886 to 342,817,995 instructions
+(**2.49%**), with all seven pairs lower. The parsing median fell from
+1,475,660,814 to 1,470,020,233 (**0.38%**), with six pairs lower. The
+build and runtime guards exited zero at 1,070,039,040 and 163,807,232
+bytes sampled peak RSS. The final probe executable SHA-256 was
+`9f073330b5f7598b598b6299ca03b5ea4fe44bb887070e08d12e37561980c9bb`.
+
+The identifier suite tested all ASCII units, source columns, private
+names, supplementary characters and escapes. It passed with both modes
+in default GC and GC-none. The ordinary V compiler was 0.5.3 `5efa06d`.
+The preallocation probe used the staged V compiler with literal `-prod`,
+`-prealloc -gc none -d vox_js_heap`, and `-memory-limit 10G`. Its standalone
+C invocation fell back to one C unit. The exact upstream AST corpus
+passed 99 of 100 cases with the existing `classes.js` mismatch.
+
+The managed 33-unit build for the lexer change is pending. The live
+reply and two instrumented archive captures above used the preceding
+published build. Full-page optimization credit requires a matched
+comparison on a published build containing the change.
