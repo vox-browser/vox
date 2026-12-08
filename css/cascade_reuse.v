@@ -19,19 +19,23 @@ import platform
 // attr(), if(), inherit() or custom functions, are cascaded every time.
 const disable_cascade_reuse = os.getenv('VOX_DISABLE_CASCADE_REUSE') != ''
 const allocate_cascade_reuse_keys = os.getenv('VOX_ALLOCATE_CASCADE_REUSE_KEYS') != ''
+const copy_cached_cascade_entries = os.getenv('VOX_COPY_CACHED_CASCADE_ENTRIES') == '1'
 const cascade_reuse_limit = 4096
 
-struct CascadeReuseChain {
-	id      PropertyID
-	entries []CascadedPropertiesEntry // newest first
+struct CascadeReuseHead {
+	id    PropertyID
+	index int
 }
 
 @[heap]
 struct CascadeReuseEntry {
-	key      []u64
-	chains   []CascadeReuseChain
-	present  []u16
-	uses_var bool
+	key         []u64
+	heads       []CascadeReuseHead
+	chunks      []&CascadedPropertiesEntryChunk
+	entry_count int
+	free_index  int
+	present     []u16
+	uses_var    bool
 }
 
 @[heap]
@@ -161,39 +165,48 @@ fn note_cascade_substitution(abstract_element dom.AbstractElement, unresolved Un
 }
 
 fn snapshot_cascade(cascaded &CascadedProperties, key []u64, uses_var bool) &CascadeReuseEntry {
-	mut chains := []CascadeReuseChain{cap: cascaded.entry_heads_.active.len}
+	mut heads := []CascadeReuseHead{cap: cascaded.entry_heads_.active.len}
 	for id in cascaded.entry_heads_.active {
-		mut entries := []CascadedPropertiesEntry{}
-		mut index := cascaded.entry_heads_.get(id)
-		for index >= 0 {
-			node := cascaded.entry_node(index)
-			entries << node.entry
-			index = node.previous
-		}
-		chains << CascadeReuseChain{id: id, entries: entries}
+		heads << CascadeReuseHead{id: id, index: cascaded.entry_heads_.get(id)}
+	}
+	chunk_count := (cascaded.allocated_entry_count_ + cascaded_property_entry_chunk_size - 1) / cascaded_property_entry_chunk_size
+	mut chunks := []&CascadedPropertiesEntryChunk{cap: chunk_count}
+	for index in 0 .. chunk_count {
+		source := cascaded.entry_chunks_[index]
+		chunks << &CascadedPropertiesEntryChunk{nodes: source.nodes}
 	}
 	mut present := []u16{}
 	for index, bit in cascaded.contained_properties_cache_ {
 		if bit != 0 { present << u16(index) }
 	}
-	return &CascadeReuseEntry{key: key.clone(), chains: chains, present: present, uses_var: uses_var}
+	return &CascadeReuseEntry{
+		key: key.clone()
+		heads: heads
+		chunks: chunks
+		entry_count: cascaded.allocated_entry_count_
+		free_index: cascaded.free_entry_index_
+		present: present
+		uses_var: uses_var
+	}
 }
 
-// Rebuilds the snapshot in an empty scratch cascade: the same chains, in the
-// same active order, and the same presence bits.
+// A scratch cascade keeps its own mutable heads and presence bits. Its
+// entry chains can share the snapshot until a caller changes the cascade.
 fn replay_cascade(mut cascaded CascadedProperties, entry &CascadeReuseEntry) {
 	mut arena_entry := platform.ArenaEntry{}
 	entered := cascaded.scratch_arena_ != unsafe { nil }
 	if entered { arena_entry = cascaded.scratch_arena_.enter() }
-	defer { if entered { cascaded.scratch_arena_.leave(arena_entry) } }
 	for index in entry.present {
 		cascaded.contained_properties_cache_[int(index)] = 1
 	}
-	for chain in entry.chains {
-		mut previous := -1
-		for position := chain.entries.len - 1; position >= 0; position-- {
-			previous = cascaded.allocate_entry(chain.entries[position], previous)
-		}
-		cascaded.entry_heads_.set(chain.id, previous)
+	for head in entry.heads {
+		cascaded.entry_heads_.set(head.id, head.index)
 	}
+	if entered { cascaded.scratch_arena_.leave(arena_entry) }
+	if entry.entry_count == 0 { return }
+	cascaded.owned_entry_chunks_ = cascaded.entry_chunks_
+	cascaded.entry_chunks_ = entry.chunks
+	cascaded.allocated_entry_count_ = entry.entry_count
+	cascaded.free_entry_index_ = entry.free_index
+	if copy_cached_cascade_entries { cascaded.make_entry_chunks_writable() }
 }

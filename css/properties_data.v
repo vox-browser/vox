@@ -228,6 +228,7 @@ pub mut:
 mut:
 	entry_heads_           CascadedPropertyHeads
 	entry_chunks_          []&CascadedPropertiesEntryChunk
+	owned_entry_chunks_    ?[]&CascadedPropertiesEntryChunk
 	allocated_entry_count_ int
 	free_entry_index_      int = -1
 	scratch_arena_ &platform.Arena = unsafe { nil }
@@ -245,6 +246,28 @@ pub fn CascadedProperties.new() &CascadedProperties {
 
 fn (c &CascadedProperties) entry_node(index int) &CascadedPropertiesEntryNode {
 	return unsafe { &c.entry_chunks_[index / cascaded_property_entry_chunk_size].nodes[index % cascaded_property_entry_chunk_size] }
+}
+
+fn (mut c CascadedProperties) make_entry_chunks_writable() {
+	owned := c.owned_entry_chunks_ or { return }
+	borrowed := c.entry_chunks_
+	c.entry_chunks_ = owned
+	c.owned_entry_chunks_ = none
+	mut arena_entry := platform.ArenaEntry{}
+	entered := c.scratch_arena_ != unsafe { nil } && borrowed.len > owned.len
+	if entered {
+		arena_entry = c.scratch_arena_.enter()
+	}
+	defer {
+		if entered { c.scratch_arena_.leave(arena_entry) }
+	}
+	for index, source in borrowed {
+		if index == c.entry_chunks_.len {
+			c.entry_chunks_ << unsafe { &CascadedPropertiesEntryChunk(vcalloc(int(sizeof(CascadedPropertiesEntryChunk)))) }
+		}
+		mut destination := c.entry_chunks_[index]
+		unsafe { *destination = *source }
+	}
 }
 
 fn (mut c CascadedProperties) allocate_entry(entry CascadedPropertiesEntry, previous int) int {
@@ -296,6 +319,7 @@ pub fn (mut c CascadedProperties) revert_layer_property_in_context(property_id P
 
 fn (mut c CascadedProperties) revert_entries(property_id PropertyID, important Important, origin CascadeOrigin, layer_name ?string, source_shadow_root ?&dom.ShadowRoot, layer_only bool) {
 	if !c.entry_heads_.contains(property_id) { return }
+	c.make_entry_chunks_writable()
 	mut index := c.entry_heads_.get(property_id)
 	mut first_kept := -1
 	mut last_kept := -1
@@ -409,6 +433,7 @@ fn parse_substituted_property_value(property_id PropertyID, result []ComponentVa
 }
 
 pub fn (mut c CascadedProperties) set_property(property_id PropertyID, value &dom.StyleValue, important Important, origin CascadeOrigin, layer_name ?string, source voidptr, source_shadow_root ?&dom.ShadowRoot) {
+	c.make_entry_chunks_writable()
 	mut entry := platform.ArenaEntry{}
 	mut entered := c.scratch_arena_ != unsafe { nil } && retain_cascade_override_arena_entries
 	if entered { entry = c.scratch_arena_.enter() }

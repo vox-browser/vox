@@ -149,3 +149,56 @@ fn test_cascade_reuse_lookup_workspace_belongs_to_its_lease() {
 	assert refilled[1] == 1
 	assert stored.key[1] == 0
 }
+
+fn test_cached_cascade_entries_are_shared_until_a_lease_writes() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	defer { document.release_native_storage() }
+	mut storage := document.enter_native_storage()
+	defer { storage.finish() }
+	computer := StyleComputer.new(document)
+	value := &dom.StyleValue{css_text: 'base'}
+	override := &dom.StyleValue{css_text: 'override'}
+
+	mut source := computer.acquire_cascade_scratch()
+	mut properties := source.properties
+	properties.set_property(.color, value, .no, .user_agent, none, unsafe { nil }, none)
+	properties.set_property(.color, override, .yes, .author, 'theme', unsafe { nil }, none)
+	properties.set_property(.width, value, .no, .author, none, unsafe { nil }, none)
+	properties.revert_property(.width, .no, .author)
+	snapshot := snapshot_cascade(properties, [], false)
+	source.finish()
+
+	mut first := computer.acquire_cascade_scratch()
+	mut first_properties := first.properties
+	replay_cascade(mut first_properties, snapshot)
+	mut second := computer.acquire_cascade_scratch()
+	mut second_properties := second.properties
+	replay_cascade(mut second_properties, snapshot)
+	if !copy_cached_cascade_entries {
+		index := first_properties.winning_entry_index(.color)
+		assert voidptr(first_properties.entry_node(index)) == voidptr(second_properties.entry_node(index))
+	}
+	second_properties.revert_layer_property(.color, .yes, 'theme')
+	second_properties.set_property(.height, value, .no, .author, none, unsafe { nil }, none)
+	assert second_properties.allocated_entry_count_ == snapshot.entry_count
+	assert voidptr(second_properties.property(.color)?) == voidptr(value)
+	assert voidptr(first_properties.property(.color)?) == voidptr(override)
+	assert first_properties.property(.height) == none
+	second.finish()
+
+	first_properties.set_property(.color, value, .yes, .author, 'theme', unsafe { nil }, none)
+	assert voidptr(first_properties.property(.color)?) == voidptr(value)
+	first.finish()
+
+	mut later := computer.acquire_cascade_scratch()
+	mut later_properties := later.properties
+	assert later_properties.property(.color) == none
+	replay_cascade(mut later_properties, snapshot)
+	assert voidptr(later_properties.property(.color)?) == voidptr(override)
+	assert later_properties.property(.width) == none
+	assert later_properties.property(.height) == none
+	later.finish()
+	assert later_properties.owned_entry_chunks_ == none
+	assert later_properties.property(.color) == none
+}

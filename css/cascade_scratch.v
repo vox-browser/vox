@@ -66,6 +66,11 @@ fn (mut lease CascadeScratchLease) finish() {
 	assert pool.depth > 0
 	assert voidptr(pool.slots[pool.depth - 1].properties) == voidptr(lease.properties)
 	mut properties := lease.properties
+	if owned := properties.owned_entry_chunks_ {
+		properties.entry_chunks_ = owned
+		properties.owned_entry_chunks_ = none
+		properties.allocated_entry_count_ = 0
+	}
 	for index in 0 .. properties.allocated_entry_count_ {
 		mut node := properties.entry_node(index)
 		node.entry = CascadedPropertiesEntry{}
