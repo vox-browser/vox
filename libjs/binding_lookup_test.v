@@ -46,6 +46,30 @@ fn test_single_unit_lookup_uses_exact_live_slot_names() {
 	assert environment.find_binding_index_linear(utf16_string_from_code_units([u16(0xdc00)])) == 3
 }
 
+fn test_two_unit_lookup_preserves_unaligned_live_names_and_slot_order() {
+	mut environment := DeclarativeEnvironment.create(none)
+	// Place the embedded NUL and lone surrogate at a word-unaligned address.
+	mut units := [3]u16{}
+	offset := if unsafe { u64(voidptr(&units[0])) & 3 == 0 } { 1 } else { 0 }
+	units[offset + 1] = 0xdc00
+	name := Utf16String{units: unsafe { &units[offset] }, count: 2}
+	copy := utf16_string_from_code_units([u16(0), 0xdc00])
+	environment.bindings = [
+		DeclarativeBinding{name: copy, deleted: true},
+		DeclarativeBinding{name: utf16_string_from_code_units([u16(0), 0xd800])},
+		DeclarativeBinding{name: utf16_string_from_code_units([u16(1), 0xdc00])},
+		DeclarativeBinding{name: name},
+		DeclarativeBinding{name: copy},
+	]
+	assert environment.find_binding_index_linear(name) == 3
+	assert environment.find_binding_index_linear(copy) == 3
+	environment.bindings[3].deleted = true
+	assert environment.find_binding_index_linear(name) == 4
+	environment.bindings[4].name = utf16_string_from_code_units([u16(0), 0xdc00, 0x62])
+	assert environment.find_binding_index_linear(name) == -1
+	assert environment.find_binding_index_linear(utf16_string_from_code_units([u16(0), 0xd800])) == 1
+}
+
 fn binding_lookup_fixture(mut vm VM) !&DeclarativeEnvironment {
 	mut env := DeclarativeEnvironment.create(none)
 	for index in 0 .. 96 {

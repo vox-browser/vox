@@ -56,6 +56,7 @@ $if test {
 }
 
 const leaf_single_unit_binding_scan = os.getenv('VOX_LIBJS_LEAF_SINGLE_UNIT_BINDING_SCAN') != '0'
+const leaf_two_unit_binding_scan = os.getenv('VOX_LIBJS_LEAF_TWO_UNIT_BINDING_SCAN') != '0'
 
 // Keep the one-unit scan in a leaf function. It compares the whole name
 // without saving the registers used by the general scan's memcmp call.
@@ -71,10 +72,31 @@ fn (environment &DeclarativeEnvironment) find_single_unit_binding_index(unit u16
 	return -1
 }
 
+// Both names cover exactly four bytes. A fixed-size comparison also
+// works for an unaligned view into mapped bytecode.
+@[noinline]
+fn (environment &DeclarativeEnvironment) find_two_unit_binding_index(word u32) int {
+	bindings := unsafe { &DeclarativeBinding(environment.bindings.data) }
+	for index in 0 .. environment.bindings.len {
+		binding := unsafe { &bindings[index] }
+		if !binding.deleted && binding.name.count == 2 {
+			mut candidate := u32(0)
+			unsafe { C.memcpy(&candidate, binding.name.units, sizeof(candidate)) }
+			if candidate == word { return index }
+		}
+	}
+	return -1
+}
+
 @[inline]
 fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16String) int {
-	if leaf_single_unit_binding_scan && name.count == 1 {
+	if name.count == 1 && leaf_single_unit_binding_scan {
 		return environment.find_single_unit_binding_index(unsafe { name.units[0] })
+	}
+	if name.count == 2 && leaf_two_unit_binding_scan {
+		mut word := u32(0)
+		unsafe { C.memcpy(&word, name.units, sizeof(word)) }
+		return environment.find_two_unit_binding_index(word)
 	}
 	return environment.find_binding_index_linear_general(name)
 }
