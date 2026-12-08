@@ -2078,6 +2078,22 @@ pub fn recompute_style_for_subtree(mut style_computer StyleComputer, node &dom.N
 	mutable_node.set_entire_subtree_needs_style_update(false)
 }
 
+pub struct StyleUpdateVisitor {
+pub:
+	context voidptr
+	visit fn (voidptr, &dom.Element) bool = unsafe { nil }
+}
+
+// Observe published styles during one synchronous update. A visitor may
+// stop early and may read computed styles without triggering another update.
+pub fn update_style_visiting_elements(mut document dom.Document, visitor StyleUpdateVisitor) {
+	mut computer := css_style_computer_for(document)
+	previous := computer.style_update_visitor_
+	computer.style_update_visitor_ = visitor
+	defer { computer.style_update_visitor_ = previous }
+	document.update_style()
+}
+
 fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, needs_inherited_style_update bool, recompute_elements_depending_on_custom_properties bool, parent_display_changed bool, ancestor_needs_descendant_style_recompute bool, ancestor_is_display_none bool) RequiredInvalidationAfterStyleChange {
 	needs_full_style_update := node.document().needs_full_style_update()
 	mut invalidation := RequiredInvalidationAfterStyleChange{}
@@ -2161,6 +2177,10 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
 			if computed := computed_properties_from_dom(dom_computed) {
 				is_display_none = computed.display().is_none()
 			}
+		}
+		visitor := style_computer.style_update_visitor_
+		if visitor.visit != unsafe { nil } && !visitor.visit(visitor.context, element) {
+			style_computer.style_update_visitor_ = StyleUpdateVisitor{}
 		}
 
 		// Slotted nodes inherit from their slot in the flat tree, rather than

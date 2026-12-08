@@ -11377,6 +11377,8 @@ pub mut:
 
 @[heap]
 pub struct StyleComputer {
+mut:
+	style_update_visitor_ StyleUpdateVisitor
 pub mut:
 	scroll_state_query_containers_ map[voidptr]&ScrollStateQueryContainer
 	relative_scroll_query_directions_ map[u64]u8

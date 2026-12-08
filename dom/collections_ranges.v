@@ -284,7 +284,7 @@ pub fn (n &Node) next_in_pre_order(root ?&Node) ?&Node {
 	return n.next_after_pre_order_subtree(root)
 }
 
-fn (n &Node) next_after_pre_order_subtree(root ?&Node) ?&Node {
+pub fn (n &Node) next_after_pre_order_subtree(root ?&Node) ?&Node {
 	mut current := unsafe { &Node(n) }
 	for {
 		if root_node := root {

@@ -58,9 +58,11 @@ fn (mut app BrowserApp) prime_document_paint_resources() {
 const disable_initial_background_preload = os.getenv('VOX_DISABLE_INITIAL_BACKGROUND_PRELOAD') != ''
 const initial_background_preload_diagnostics = os.getenv('VOX_INITIAL_BACKGROUND_PRELOAD_DIAGNOSTICS') != ''
 const disable_extended_initial_image_preloads = os.getenv('VOX_DISABLE_EXTENDED_INITIAL_IMAGE_PRELOADS') != ''
+const retain_post_style_background_preload = os.getenv('VOX_RETAIN_POST_STYLE_BACKGROUND_PRELOAD') == '1'
 // Leave at least half the transport slots available for scripts, fonts, and
 // images requested by the document while layout runs.
 const initial_image_preload_limit = max_concurrent_resource_fetches / 2
+const initial_style_background_visit_limit = 128
 
 struct InitialBackgroundPreloads {
 	limit int
@@ -69,21 +71,104 @@ mut:
 	seen map[string]bool
 }
 
+fn (mut found InitialBackgroundPreloads) collect_element(element &dom.Element) bool {
+	style := css.computed_properties_for_element(element) or { return false }
+	display := style.display()
+	if display.is_none() { return false }
+	if !display.is_contents() && style.visibility() == .visible {
+		for address in style.background_resource_urls() {
+			if address in found.seen { continue }
+			found.seen[address] = true
+			found.urls << address
+			if found.urls.len == found.limit { return false }
+		}
+	}
+	return true
+}
+
 fn collect_initial_background_preloads(node &dom.Node, mut found InitialBackgroundPreloads) {
 	if found.urls.len >= found.limit { return }
 	if element := node.as_element() {
-		style := css.computed_properties_for_element(element) or { return }
-		if style.display().is_none() { return }
-		if !style.display().is_contents() && style.visibility() == .visible {
-			for address in style.background_resource_urls() {
-				if address in found.seen { continue }
-				found.seen[address] = true
-				found.urls << address
-				if found.urls.len == found.limit { return }
-			}
-		}
+		if !found.collect_element(element) { return }
 	}
 	for child in node.children { collect_initial_background_preloads(child, mut found) }
+}
+
+struct InitialBackgroundStyleVisit {
+	app &BrowserApp = unsafe { nil }
+mut:
+	next &dom.Element = unsafe { nil }
+	found InitialBackgroundPreloads
+	jobs []ResourceFetchJob
+	visited int
+}
+
+fn (mut visit InitialBackgroundStyleVisit) collect_next(element &dom.Element) {
+	node := element.as_node()
+	if visit.found.collect_element(element) {
+		visit.next = node.next_element_in_pre_order() or { unsafe { nil } }
+		return
+	}
+	mut candidate := node.next_after_pre_order_subtree(none)
+	for {
+		current := candidate or {
+			visit.next = unsafe { nil }
+			return
+		}
+		if next := current.as_element() {
+			visit.next = next
+			return
+		}
+		candidate = current.next_in_pre_order(none)
+	}
+}
+
+fn initial_background_style_visit(context voidptr, element &dom.Element) bool {
+	mut visit := unsafe { &InitialBackgroundStyleVisit(context) }
+	if visit.next == unsafe { nil } || visit.found.urls.len >= visit.found.limit {
+		return false
+	}
+	// Style may visit a shadow tree or prioritize the quirks body earlier
+	// than the light-DOM walk. Advance only along the already styled prefix.
+	if voidptr(element) != voidptr(visit.next) { return true }
+	visit.visited++
+	first := visit.found.urls.len
+	visit.collect_next(element)
+	if visit.found.urls.len > first {
+		mut app := unsafe { &BrowserApp(visit.app) }
+		for index in first .. visit.found.urls.len {
+			app.enqueue_background_resource(visit.found.urls[index], mut visit.jobs)
+		}
+		if initial_background_preload_diagnostics && visit.jobs.len != 0 {
+			eprintln('VOX_INITIAL_STYLE_BACKGROUND_PRELOAD requests=${visit.jobs.len} elements=${visit.visited}')
+		}
+		app.start_background_resource_batch(visit.jobs)
+		visit.jobs.clear()
+	}
+	return visit.next != unsafe { nil } && visit.found.urls.len < visit.found.limit
+		&& visit.visited < initial_style_background_visit_limit
+}
+
+fn (mut app BrowserApp) prime_backgrounds_during_initial_style(width f64, height f64, limit int,
+	mut jobs []ResourceFetchJob) {
+	mut visit := InitialBackgroundStyleVisit{
+		app: app
+		next: app.document.document_element() or { unsafe { nil } }
+		found: InitialBackgroundPreloads{limit: limit}
+		jobs: jobs
+	}
+	layout.prepare_initial_resource_styles(app.document, width, height,
+		visitor: css.StyleUpdateVisitor{context: voidptr(&visit), visit: initial_background_style_visit})
+	first := visit.found.urls.len
+	// The ordinary scan handles the remainder when style did not visit a
+	// node, the visitor reached its limit, or the document was up to date.
+	for visit.next != unsafe { nil } && visit.found.urls.len < limit {
+		visit.collect_next(visit.next)
+	}
+	for index in first .. visit.found.urls.len {
+		app.enqueue_background_resource(visit.found.urls[index], mut visit.jobs)
+	}
+	jobs = visit.jobs
 }
 
 fn (mut app BrowserApp) prime_initial_paint_resources(width f64, height f64) {
@@ -95,11 +180,15 @@ fn (mut app BrowserApp) prime_initial_paint_resources(width f64, height f64) {
 		app.enqueue_initial_tab_favicon(mut jobs)
 	}
 	if !disable_initial_background_preload {
-		layout.prepare_initial_resource_styles(app.document, width, height)
 		limit := if disable_extended_initial_image_preloads { 4 } else { initial_image_preload_limit - jobs.len }
-		mut found := InitialBackgroundPreloads{limit: limit}
-		collect_initial_background_preloads(app.document.as_node(), mut found)
-		for address in found.urls { app.enqueue_background_resource(address, mut jobs) }
+		if !retain_post_style_background_preload && old_reddit_subreddit_listing(app.document.url.serialize()) {
+			app.prime_backgrounds_during_initial_style(width, height, limit, mut jobs)
+		} else {
+			layout.prepare_initial_resource_styles(app.document, width, height)
+			mut found := InitialBackgroundPreloads{limit: limit}
+			collect_initial_background_preloads(app.document.as_node(), mut found)
+			for address in found.urls { app.enqueue_background_resource(address, mut jobs) }
+		}
 	}
 	app.start_background_resource_batch(jobs)
 	if initial_background_preload_diagnostics {
