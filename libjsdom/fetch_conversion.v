@@ -95,9 +95,12 @@ fn (host &Host) fetch_request(mut vm libjs.VM, input libjs.Value, options libjs.
 	}
 	mut address := ''
 	if source.request == none { address = input.to_primitive_string(mut vm)!.utf16.to_well_formed().str() }
-	if trace_id != 0 {
-		trace_address := if request := source.request { request.url() } else { address }
-		trace_document_fetch_target(trace_id, trace_address, client.fetch_request_client_api_base_url().value)
+	mut trace_address := ''
+	if trace_id != 0 { trace_address = if request := source.request { request.url() } else { address } }
+	defer {
+		if trace_id != 0 {
+			trace_document_fetch_target(trace_id, trace_address, client.fetch_request_client_api_base_url().value)
+		}
 	}
 	fetch_dictionary(mut vm, options)!
 	// WebIDL converts dictionary members in lexicographic order, before the
@@ -127,6 +130,7 @@ fn (host &Host) fetch_request(mut vm libjs.VM, input libjs.Value, options libjs.
 	}
 	if source.request == none {
 		url := dom.dom_url_parse(address, client.fetch_request_client_api_base_url(), 'UTF-8') or { return vm.throw_error(.type_error, 'Invalid request URL') }
+		if trace_id != 0 { trace_address = url.value }
 		source = fetch.RequestInput{url: url, environment: client}
 	}
 	body := converted_body.materialize(mut vm)!.value

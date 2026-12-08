@@ -116,10 +116,15 @@ fn test_native_fetch_trace_preserves_conversion_and_distinguishes_rejection_from
 		fetch("./trace-abort",{signal:controller.signal}).catch(e=>{if(e===23)rejected++});
 		fetch(new Request("./trace-ok",{method:"POST"}));
 		fetch("./trace/fail").catch(e=>{if(e instanceof TypeError)rejected++});
+		fetch("./trace-base",{get method(){
+			var base=document.createElement("base");base.href="/changed/";document.head.appendChild(base);
+			return "GET";
+		}});
 	')!
 	native_fetch_drain(mut vm)
 	assert native_fetch_eval(mut vm, 'count===1&&rejected===3')!.as_bool()
-	assert seen.urls == ['https://native-fetch.test/base/trace-ok', 'https://native-fetch.test/base/trace/fail']
+	assert seen.urls == ['https://native-fetch.test/base/trace-ok', 'https://native-fetch.test/base/trace/fail',
+		'https://native-fetch.test/changed/trace-base']
 	if document_fetch_trace_path == '' { return }
 	mut records := []FetchTraceTestRecord{}
 	mut urls := map[u64]string{}
@@ -140,6 +145,7 @@ fn test_native_fetch_trace_preserves_conversion_and_distinguishes_rejection_from
 	assert events_by_target[base + 'trace-abort'] == ['called', 'target', 'aborted']
 	assert events_by_target[base + 'trace-ok'] == ['called', 'target', 'dispatched', 'response']
 	assert events_by_target[base + 'trace/fail'] == ['called', 'target', 'dispatched', 'network_error']
+	assert events_by_target['https://native-fetch.test/changed/trace-base'] == ['called', 'target', 'dispatched', 'response']
 }
 
 fn test_native_response_json_captures_intrinsic_parser_and_reports_syntax_failures() {
