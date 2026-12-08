@@ -30,7 +30,7 @@ const __compactAttributeNodes=(function(){
  for(const name of ["namespaceURI","prefix","localName","name"]){accessor(name,function(){return info(this)[name];});}
  accessor("nodeName",function(){return info(this).name;});
  accessor("nodeType",function(){own(this);return 2;});
- for(const name of ["value","nodeValue","textContent"]){
+ for(const name of ["value","nodeValue"]){
   accessor(name,function(){return info(this).value;},function(value){
    const key=own(this),converted=name!=="value"&&value===null?"":string(value);
    const result=native.call(null,"setValue",{attribute:key,value:converted});
@@ -102,7 +102,7 @@ const __compactAttributeNodes=(function(){
  Object.defineProperty(Element.prototype,"getAttributeNodeNS",{value:function getAttributeNodeNS(namespace,localName){const state=native.state(this);if(arguments.length<2)throw new TypeError("getAttributeNodeNS requires two arguments");return byNamespace(state,nullable(namespace),string(localName));},writable:true,enumerable:true,configurable:true});
  for(const name of ["setAttributeNode","setAttributeNodeNS"])Object.defineProperty(Element.prototype,name,{value:{[name](attribute){const state=native.state(this);if(arguments.length===0)throw new TypeError(name+" requires an Attr");return mutate(state,"setNode",{attribute:own(attribute)});}}[name],writable:true,enumerable:true,configurable:true});
  Object.defineProperty(Element.prototype,"removeAttributeNode",{value:function removeAttributeNode(attribute){const state=native.state(this);if(arguments.length===0)throw new TypeError("removeAttributeNode requires an Attr");return mutate(state,"removeNode",{attribute:own(attribute)});},writable:true,enumerable:true,configurable:true});
- return {map};
+ return {map,has:receiver=>nodes.has(receiver),nodeValue:Object.getOwnPropertyDescriptor(Attr.prototype,"nodeValue")};
 })();
 '
 }

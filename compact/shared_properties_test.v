@@ -44,7 +44,7 @@ if(inheritedFirstChild){
  if(!inherited||typeof inherited.get!=="function")throw new Error("Element.prototype.firstChild");
  if(first.firstChild===null||first.firstChild.nodeValue!=="one"||drawing.firstChild!==null||wrappers[3].firstChild!==null)throw new Error("inherited firstChild value");
 }
-for(const name of ["id","firstChild","parentNode","parentElement","textContent","innerHTML","className","name","hidden","disabled","checked","indeterminate","sheet"]){
+for(const name of ["id","firstChild","parentNode","parentElement","innerHTML","className","name","hidden","disabled","checked","indeterminate","sheet"]){
  if(inheritedFirstChild&&name==="firstChild")continue;
  const getter=Object.getOwnPropertyDescriptor(first,name).get,setter=Object.getOwnPropertyDescriptor(first,name).set;
  for(const object of wrappers){
@@ -216,4 +216,41 @@ class Transition extends HTMLElement {
 customElements.define("x-transition",Transition);
 '], runtime, mut messages)
 	assert messages == ['completed'], messages.join('\n')
+}
+
+fn test_node_text_content_supports_logical_fragment_overrides() {
+	mut document := shared_properties_document('<!doctype html><div id="host" data-state="one">old</div>')!
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		retire_shared_properties_document(mut document)
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const descriptor=Object.getOwnPropertyDescriptor(Node.prototype,"textContent");
+if(!descriptor.configurable||!descriptor.enumerable)throw Error("textContent descriptor");
+const fragment=document.createDocumentFragment(),attr=host.getAttributeNode("data-state"),text=document.createTextNode("text"),comment=document.createComment("comment");
+for(const node of [host,fragment,attr,text,comment,document,document.doctype]){
+ if(Object.hasOwn(node,"textContent"))throw Error("textContent is an own property");
+}
+if(descriptor.get.call(host)!=="old"||attr.textContent!=="one"||text.textContent!=="text"||comment.textContent!=="comment")throw Error("native text content");
+attr.textContent="two";text.textContent="new";comment.textContent=null;
+if(host.getAttribute("data-state")!=="two"||text.data!=="new"||comment.data!=="")throw Error("text writes");
+document.textContent="ignored";document.doctype.textContent="ignored";
+if(document.textContent!==null||document.doctype.textContent!==null)throw Error("document text content");
+for(const operation of [()=>descriptor.get.call({}),()=>descriptor.set.call({},"x"),()=>{host.textContent=Symbol();}]){
+ let rejected=false;try{operation();}catch(error){rejected=error instanceof TypeError;}
+ if(!rejected)throw Error("textContent validation");
+}
+fragment.textContent="native";
+Object.setPrototypeOf(fragment,Object.create(DocumentFragment.prototype,{textContent:{
+ get(){return host.textContent;},set(value){host.textContent=value;}
+}}));
+fragment.textContent="logical";
+if(descriptor.get.call(fragment)!=="native"||fragment.textContent!=="logical"||host.textContent!=="logical")throw Error("logical fragment text content");
+host.textContent=null;
+if(host.textContent!==""||host.firstChild!==null)throw Error("null removes text");
+console.log("textContent passed");
+'], runtime, mut messages)
+	assert messages == ['textContent passed'], messages.join('\n')
 }
