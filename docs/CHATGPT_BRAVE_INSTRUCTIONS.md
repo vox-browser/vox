@@ -67901,3 +67901,265 @@ across 18 CPUs from 10:27:28 to 10:29:57 UTC.
 The cohort measures the full snapshot, including the separate resource
 cache change in `e2ddc9ac9`. The component fixtures isolate the hash
 implementation. The published build remained above the Brave target.
+
+## LibJS arena root prefix experiment
+
+A cold archived visit on executable
+`5fdf7e080fed0b3def12ba944bb70914306227cab32d63ec671fa3bf77a10170` sampled 960 main-thread leaves,
+including 13 in the LibJS arena root marker and 20 in Boehm marking.
+The sampler was separate from the stage trace. Both visits matched the
+reference pixels with LibJS on the built-in display and passed browser
+exit and ownership checks. Sample SHA-256 was `b48315fa334f5638cea9c52f29d0ced7827d2d0f6945b26e4e33c6b56d370a1c`.
+The guard exited zero at 1,088,700,416 bytes peak RSS.
+
+Commit `a77ffd1b6` uses a NEON upper-word test for the empty prefix of
+each bounded paired-scan chunk. The inclusive upper-word bounds include
+the high words of every address in the collector’s strict full-width
+range. The existing marker handles the first possible hit and the rest
+of the chunk in address order, with the original reference locations.
+Chunks with only empty pairs return after queuing their continuation.
+Partial tails, scalar scanning and alias coalescing retain their original
+handling. `VOX_JS_HEAP_SKIP_EMPTY_ARENA_PREFIX=0` selects the previous
+paired scan within the same executable.
+
+### Collector measurements and focused checks
+
+A preliminary prototype checked individual survivors from every
+upper-word mask. It saved 17.1% in the one-marker spaced fixture and
+increased mixed and dense counts by 10.0% and 13.3%. The prefix version
+uses the original full-width loop for every nonempty suffix.
+
+The final fixture ran six full collections over 128 arena ranges
+totaling 64 MiB. It verified 1,024 marked objects, the original byte
+offset of each interior reference and identical payload checksums in
+each nonempty layout. Synthetic upper-word tests exercised strict
+range boundaries and every lane. Process-wide instruction readings
+include all active markers. Each layout used seven alternating
+pairs per marker count.
+
+| Markers | Root layout | Control median | Prefix median | Change |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | empty | 144,789,351 | 144,915,079 | +0.09% |
+| 1 | spaced | 128,777,885 | 107,422,241 | -16.58% |
+| 1 | mixed | 191,372,577 | 193,045,607 | +0.87% |
+| 1 | clustered | 132,400,965 | 110,175,572 | -16.79% |
+| 1 | dense | 1,686,778,083 | 1,688,421,847 | +0.10% |
+| 4 | empty | 146,351,059 | 146,473,646 | +0.08% |
+| 4 | spaced | 132,318,480 | 110,633,988 | -16.39% |
+| 4 | mixed | 194,210,529 | 195,862,503 | +0.85% |
+| 4 | clustered | 136,295,437 | 113,449,881 | -16.76% |
+| 4 | dense | 1,694,527,796 | 1,693,480,017 | -0.06% |
+
+| Pair with one marker | Empty | Spaced | Mixed | Clustered | Dense |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 145,055,740 / 144,915,079 | 128,777,885 / 107,400,787 | 191,407,524 / 193,065,042 | 132,313,059 / 110,175,572 | 1,686,663,823 / 1,688,409,725 |
+| 2 | 144,706,120 / 144,747,369 | 128,839,653 / 107,422,241 | 191,399,680 / 193,040,604 | 132,311,312 / 110,151,084 | 1,686,833,820 / 1,688,726,122 |
+| 3 | 144,864,187 / 144,717,781 | 128,734,928 / 107,328,285 | 191,366,244 / 193,045,607 | 132,400,965 / 110,219,241 | 1,687,019,984 / 1,688,414,869 |
+| 4 | 144,676,966 / 145,168,861 | 128,892,413 / 107,543,866 | 191,372,577 / 193,109,013 | 132,386,402 / 110,109,415 | 1,686,710,509 / 1,688,363,653 |
+| 5 | 144,695,018 / 144,918,364 | 128,734,450 / 107,401,211 | 191,352,718 / 193,021,110 | 132,458,678 / 110,031,147 | 1,686,897,319 / 1,688,737,524 |
+| 6 | 144,809,915 / 144,769,205 | 128,732,235 / 107,452,240 | 191,370,932 / 193,023,094 | 132,480,856 / 110,203,518 | 1,686,760,041 / 1,688,421,847 |
+| 7 | 144,789,351 / 145,093,130 | 128,788,579 / 107,591,722 | 191,469,017 / 193,054,138 | 132,576,878 / 110,180,452 | 1,686,778,083 / 1,688,502,152 |
+
+| Pair with four markers | Empty | Spaced | Mixed | Clustered | Dense |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 146,591,179 / 146,126,419 | 133,107,059 / 110,718,031 | 194,210,529 / 195,862,503 | 135,860,036 / 113,342,205 | 1,691,129,989 / 1,716,817,061 |
+| 2 | 146,631,750 / 146,865,824 | 132,058,290 / 110,330,582 | 194,027,677 / 195,066,241 | 136,196,833 / 115,023,774 | 1,695,351,114 / 1,693,131,337 |
+| 3 | 146,351,059 / 145,988,701 | 132,018,575 / 110,049,786 | 194,441,840 / 197,048,948 | 137,158,124 / 113,864,015 | 1,695,654,443 / 1,693,006,898 |
+| 4 | 146,391,972 / 146,599,042 | 133,396,382 / 111,261,933 | 195,478,429 / 195,521,901 | 136,295,437 / 114,735,375 | 1,693,391,497 / 1,701,225,815 |
+| 5 | 146,119,271 / 146,473,646 | 132,810,826 / 110,633,988 | 193,787,722 / 196,210,782 | 136,582,614 / 113,320,025 | 1,700,144,235 / 1,690,342,323 |
+| 6 | 146,244,242 / 145,957,595 | 132,015,090 / 110,486,616 | 193,563,427 / 197,199,501 | 136,625,948 / 113,449,881 | 1,691,247,806 / 1,694,644,913 |
+| 7 | 146,247,637 / 146,743,753 | 132,318,480 / 110,662,061 | 194,476,946 / 195,283,732 | 136,008,474 / 113,361,362 | 1,694,527,796 / 1,693,480,017 |
+
+The separate counter runs skipped 376,406,016 bytes
+in the spaced fixture and 389,578,752 bytes
+in the clustered fixture. The focus measurement guard exited zero at
+91,570,176 bytes peak sampled RSS.
+The `clang -O3 -pthread` fixture and executable SHA-256 values were
+`f7430c1d9c8415019b472a9ba242c306bed843723112fc465b0dbe723faf87e5` and
+`39265cb7eb3e228d2b826d84143accceeb9a92e7b7066c08d969e118a13563a9`.
+
+All 15 focused runs passed. Weak-reference tests used default GC,
+no GC and poisoned production preallocation. The production root and
+collection-trigger tests covered both policies. Further root runs
+requested four markers and exercised the aliases, unfiltered and scalar
+controls. The extended ownership test checks references after a wholly
+empty scan chunk and in a partial tail. Native-enabled binaries were
+checked for the new setting before launch.
+
+The focused compiles used V 0.5.3 with `-enable-globals -memory-limit
+10G -cc clang -skip-running`. The staged compiler used `-prod
+-parallel-cc -prealloc -gc none -d vox_js_heap -nocache`. The exact
+upstream AST corpus passed 99 of 100 fixtures and still reports the
+existing `classes.js` mismatch.
+
+### Published browser and live guest chat
+
+The managed receipt `20261208-134337-6f2b9044` published verified revision
+`a77ffd1b6d8056be90fa6a1eddf9ec46355344a6` with literal `-prod -parallel-cc`
+and 33 C units. Its executable SHA-256 was
+`67ab17910fe18c6d33cee784b776a3438d3837a072a4fdfadfd0904fc1bb629e`.
+The build-input seal and staged compiler SHA-256 values were
+`7e45a5e476c46882abf87a461062454cbcb71e01a7e27819a66b1822c70bb65f` and
+`16a675081c1a489b98de207bcfab9ff58989cdbe20ef16dfa62a04a2efbc4d51`.
+The build and smoke guards exited zero at
+11,418,271,744 and 85,901,312 bytes sampled peak RSS.
+
+Live signed-out ChatGPT submitted the guest prompt and showed “hello”
+on the built-in laptop display through LibJS. The audit recorded
+execution generation 3,885,
+229,283 native entries, 3,463 compiled
+bodies and zero uncaught script errors. The browser, driver and guard
+exited zero. Sampled peak RSS was 964,575,232 bytes.
+
+The cold launches replayed the original author scripts using fresh
+private profiles and HTTP caches. Both browsers settled unfocused for
+five seconds at 1024×768 and 2× on the built-in display. OS filesystem
+and shader caches were retained. Counts began at exclusive resource
+coalition creation and included owned exited helpers. Vox’s endpoint
+was encoded document PNG availability. Brave’s interval brackets CDP
+capture delivery. GPU and outside-coalition work were excluded.
+
+The archive manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Vox’s AVIF and LibJS bulk-runner SHA-256 values were
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` and
+`26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+
+#### Cold launches against Brave
+
+Chromium reported `Chrome/158.0.8127.108`. Brave’s executable and framework
+SHA-256 values were `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both browsers started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,013,795,366 | 16,709,000,809–16,716,628,084 | 6434 |
+| 2 | 23,897,739,652 | 16,878,945,924–16,889,149,284 | 6566 |
+| 3 | 23,767,149,775 | 16,691,671,148–16,700,581,909 | 6824 |
+| 4 | 24,041,780,386 | 16,811,323,968–16,822,278,149 | 7070 |
+| 5 | 23,514,508,433 | 16,674,026,056–16,683,007,671 | 5919 |
+| 6 | 25,046,478,846 | 16,768,378,458–16,788,001,732 | 6695 |
+| 7 | 23,912,541,612 | 16,704,951,456–16,714,488,076 | 6944 |
+
+Vox’s median was **23,912,541,612** and Brave’s median lower bound was **16,709,000,809**.
+The worst ratio was **1.5021** and the 5%-below-Brave gate
+failed (2,504,647,884,600 > 1,584,032,475,320).
+All captures passed content, exact pixels, ownership, placement and exit checks.
+
+The benchmark and guard returned the instruction gate’s exit 1. The guard adopted 56
+process identities including 14 of 14 browser roots and sampled
+887,537,664 bytes peak RSS. Launch loads were 14.64–34.44
+across 18 CPUs from 10:45:45 to 10:48:26 UTC.
+
+The cold cohort replayed the original scripts using private fresh
+profiles and HTTP caches, with an unfocused 1024×768 viewport at 2×
+and five seconds of settling on the built-in display. OS filesystem and
+shader caches were retained. Both browsers used exclusive coalition
+creation as their starting boundary and included owned exited helpers.
+Vox counted through document PNG availability. Brave’s interval brackets
+CDP capture delivery. GPU and outside-coalition work were excluded.
+
+The archive manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The AVIF helper and LibJS bulk-runner SHA-256 values were
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` and
+`26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+
+#### Cold launches against Brave
+
+Chromium reported `Chrome/158.0.8127.108`. Brave’s executable and framework
+SHA-256 values were `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both browsers started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,013,795,366 | 16,709,000,809–16,716,628,084 | 6434 |
+| 2 | 23,897,739,652 | 16,878,945,924–16,889,149,284 | 6566 |
+| 3 | 23,767,149,775 | 16,691,671,148–16,700,581,909 | 6824 |
+| 4 | 24,041,780,386 | 16,811,323,968–16,822,278,149 | 7070 |
+| 5 | 23,514,508,433 | 16,674,026,056–16,683,007,671 | 5919 |
+| 6 | 25,046,478,846 | 16,768,378,458–16,788,001,732 | 6695 |
+| 7 | 23,912,541,612 | 16,704,951,456–16,714,488,076 | 6944 |
+
+Vox’s median was **23,912,541,612** and Brave’s median lower bound was **16,709,000,809**.
+The worst ratio was **1.5021** and the 5%-below-Brave gate
+failed (2,504,647,884,600 > 1,584,032,475,320).
+All captures passed content, exact pixels, ownership, placement and exit checks.
+
+The benchmark and guard returned the instruction gate’s exit 1. The guard adopted 56
+process identities including 14 of 14 browser roots and sampled
+887,537,664 bytes peak RSS. Launch loads were 14.64–34.44
+across 18 CPUs from 10:45:45 to 10:48:26 UTC.
+
+### Same-executable trained-cache controls
+
+Four archived visits at five-, seven-, eleven- and fifteen-second
+settle durations trained one LibJS native cache. The training driver
+and guard exited zero and sampled 723,681,280
+bytes peak RSS. Each revisit used a private copy of the same 330
+byte-verified cache files with `/usr/bin/false` in place of the compiler.
+
+The instrumented pair matched the reference pixels and passed content,
+ownership, placement and browser exit checks. Both arms reopened 4,395
+bodies with zero misses. They recorded 391,775
+and 391,777 native entries with prefix skipping
+disabled and enabled, respectively. The diagnostic driver and guard
+exited zero at 597,655,552 bytes peak sampled RSS.
+
+The final timed census recorded 187,663,712 vector root bytes in the
+control and 183,835,080 in the prefix run. The prefix run skipped
+56,329,600 of those bytes. The six completed main-thread collection
+scopes through PNG capture used 759,111,187 instructions in the control
+and 757,026,951 with prefix skipping. The staged counter and census
+runs were separate from the ordinary launch measurements.
+
+The ordinary comparison omitted native-execution instrumentation.
+Its wrapper still expected detailed execution counters and returned
+exit 1 for their absence. Revalidation of the same attempts used
+the capture and shutdown cache receipts, with actual native execution
+verified by the separate instrumented pair. All eight browser exits,
+content audits, PNGs, ownership checks and display checks passed.
+The guard adopted 16 process identities including all eight
+roots, and sampled 612,253,696 bytes peak RSS. All attempts are
+shown below.
+
+| Pair | Original scan | Skip empty prefixes | Capture cache hits, original / prefix | Cache misses, original / prefix |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 20,466,523,882 | 20,466,561,216 | 4,395 / 4,395 | 0 / 0 |
+| 2 | 20,546,284,670 | 20,584,738,817 | 4,395 / 4,395 | 0 / 1 |
+| 3 | 20,492,534,732 | 20,521,438,275 | 4,397 / 4,395 | 0 / 0 |
+| 4 | 20,328,009,283 | 20,539,821,591 | 4,397 / 4,395 | 0 / 0 |
+
+The prefix arm of pair 2 took one native cache miss and recorded the
+expected compiler error from `/usr/bin/false`. In the three zero-miss
+pairs the median rose from 20,466,523,882 to
+20,521,438,275 instructions (+0.27%).
+All three had higher observed launch counts with the prefix scan,
+including the effectively flat first pair. Pairs 3 and 4 also differed
+by two reopened bodies. This archive cohort showed no launch saving.
+
+### Restored production scanner
+
+Commit `456bd2531` restored the original paired scanner and retained
+the expanded root-retention regression. That test passed in poisoned
+production preallocation with one marker requested, four markers
+requested, and the scalar control. The three guards exited zero with a
+largest sampled peak RSS of 131,072 bytes.
+
+Receipt `20261208-135455-20d5010d` published verified source
+`7b2218898e78476d6745eaf760b162fe9bd791d5` in 33 C units.
+The restored executable SHA-256 was
+`218aab4ec32a94035ccc858142ff3687bf21e67be9e08ce59b2d708eca1aa754`
+and its build-input SHA-256 was
+`f4dee5b0aa7c40f9704d0d348ab747a24be4bab6011f6ef9b9c17d6ac9464bc4`.
+The build and headless smoke guards exited zero at
+11,137,515,520 and 56,639,488 bytes peak RSS.
+
+A fresh signed-out ChatGPT session on the built-in display submitted
+the prompt and displayed “hello” with LibJS execution generation
+3,587, 1,041,772 native entries,
+9,034 compiled bodies and zero uncaught script errors.
+The browser, driver and guard exited zero. The live guard sampled
+944,357,376 bytes peak RSS.
