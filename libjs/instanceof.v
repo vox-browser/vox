@@ -40,8 +40,5 @@ pub fn instance_of(mut vm VM, value Value, target Value) !Value {
 	if !target.is_function() {
 		return vm.throw_error_type(.type_error, .not_a_function, target.str())
 	}
-	// The pinned upstream's no-handler branch passes (target, value), despite
-	// the helper's argument order above. Preserve that body exactly; normal
-	// functions inherit Function.prototype's default handler and avoid it.
-	return ordinary_has_instance(mut vm, target, value)
+	return ordinary_has_instance(mut vm, value, target)
 }

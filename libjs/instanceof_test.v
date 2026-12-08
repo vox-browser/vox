@@ -83,14 +83,14 @@ fn test_instanceof_accessor_errors_propagate_and_bound_targets_use_their_own_han
 	}
 }
 
-fn test_no_handler_instanceof_branch_retains_the_pinned_upstream_operand_order() {
+fn test_no_handler_instanceof_branch_uses_the_constructor_as_its_target() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	prototype := Object.create(vm.realm(), none)
 	target := instance_test_target(mut vm, prototype)
 	instance := Object.create(vm.realm(), prototype)
 	assert ordinary_has_instance(mut vm, Value.from_object(instance), Value.from_object(target))!.to_boolean()
-	assert !instance_of(mut vm, Value.from_object(instance), Value.from_object(target))!.to_boolean()
+	assert instance_of(mut vm, Value.from_object(instance), Value.from_object(target))!.to_boolean()
 }
 
 fn default_handler_eval(mut vm VM, source string) !Value {
