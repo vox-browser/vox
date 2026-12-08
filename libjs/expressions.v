@@ -10,6 +10,7 @@ import platform
 
 // Same-binary memory control for the old eager left operand and boxed names.
 const keep_boxed_secondary_expressions = os.getenv('VOX_LIBJS_KEEP_BOXED_SECONDARY_EXPRESSIONS') != ''
+const early_strict_arguments_check = os.getenv('VOX_LIBJS_EARLY_STRICT_ARGUMENTS_CHECK') != '0'
 
 fn (expression Expression) retain_secondary_operand(eager &Expression) &Expression {
 	if eager != unsafe { nil } { return eager }
@@ -115,8 +116,8 @@ fn (mut p Parser) parse_expression(min_precedence int, associativity Associativi
 	p.last_primary_was_parenthesized = false
 	expression, should_continue := p.parse_primary_expression(min_precedence, forbidden)
 
-	// Check for freestanding `arguments` references after parse_primary_expression.
-	if expression.kind.tag == .identifier_expr {
+	// Only sloppy functions need to track references to mapped arguments here.
+	if (!p.flags.strict_mode || !early_strict_arguments_check) && expression.kind.tag == .identifier_expr {
 		if id := expression.kind.identifier() {
 			if utf16_equals_ascii(id.name.as_slice(), 'arguments') && !p.flags.strict_mode
 				&& !p.scope_collector.has_declaration_in_current_function(id.name.as_slice()) {

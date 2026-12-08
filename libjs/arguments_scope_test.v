@@ -104,3 +104,14 @@ fn test_catch_arguments_does_not_shadow_the_arguments_object_after_the_catch() {
 	function := arguments_scope_function('function f(a) { try { throw [2]; } catch (arguments) { arguments[0] = 3; } return arguments[0] + a; }', 'f')
 	assert_arguments_parameter_mapping(function, true)
 }
+
+fn test_strict_arguments_reference_keeps_its_parameter_unmapped() ! {
+	const_body := 'arguments[0] = 9; return a;'
+	assert_arguments_parameter_mapping(arguments_scope_function('function f(a) { ${const_body} }', 'f'), true)
+	assert_arguments_parameter_mapping(arguments_scope_function('function f(a) { "use strict"; ${const_body} }', 'f'), false)
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('function f(a) { "use strict"; ${const_body} } f(3)', vm.realm(),
+		'strict-arguments.js', unsafe { nil })!
+	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 2000})!.as_double() == 3
+}
