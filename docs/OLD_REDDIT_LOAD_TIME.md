@@ -3,6 +3,51 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 CSS function indexing
+
+Commit `70734e9f0` collects CSS function definitions in the same effective
+rule traversal as selectors and keyframes when building a complete stylesheet
+cache. Sheets with shared selector indexes still contribute each function
+definition in cascade order. The duplicate-sheet tests passed with V
+`4c38c11` in default GC, `-gc none`, and preallocation. The default and
+preallocation checks also passed with `VOX_RETAIN_CSS_FUNCTION_RULE_WALKS=1`.
+The custom function scope and rule-cache extension suites passed in default
+GC. Each compile used `-enable-globals`, `-memory-limit 10G`, and
+`-cc clang`. All final compiler and test guards exited zero.
+
+The standalone benchmark parsed the ten stylesheets linked by the archived
+HTML, then measured thread CPU while it built the index on a fresh process
+and eleven more times after invalidating it. It verified each stylesheet URL
+and pinned the executable and input hashes for both arms. The ordered
+354,683 input bytes had aggregate SHA-256
+`0c039fffe6a600fe28418beafa4bf4e676441d61c9f3f5788aeda61cead2a459`.
+The preallocation executable SHA-256 was
+`14d383c0b44becf9de8185053e8398b4cfc651b4eb73d0610a77003d53d901f9`.
+
+| Pair | First combined (ms) | First separate (ms) | Repeat median combined (ms) | Repeat median separate (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 36.491 | 35.292 | 36.905 | 36.177 |
+| 2 | 34.775 | 34.681 | 34.515 | 35.043 |
+| 3 | 37.179 | 33.604 | 34.381 | 35.576 |
+| 4 | 35.736 | 37.602 | 34.114 | 34.980 |
+| 5 | 37.017 | 36.623 | 34.916 | 35.355 |
+| 6 | 36.282 | 38.354 | 34.636 | 35.487 |
+| 7 | 36.456 | 36.363 | 35.067 | 34.953 |
+
+The first build added 0.094 ms at the paired median. Repeat builds saved
+0.529 ms at the paired median, or 1.51% of scope CPU time by the median
+paired ratio. Launch loads were 59.97–66.96 on 18 CPUs. Four separate
+instrumented pairs changed the first-build count by less than 0.05% at the
+paired median and reduced repeat-build main-thread instructions by 0.40%.
+The CPU and counter guards exited zero at 177,635,328 and 178,061,312
+sampled bytes.
+
+The managed production worker had an earlier build running when the commit
+requested its build. The latest completed bundle available for this check
+was still `6e8231e9b`. A full browser replay of `70734e9f0` and a fresh
+Brave comparison are pending. The last completed settled comparison remains
+17.19% less elapsed time at the paired median, short of the 30% target.
+
 ## December 8 native window creation and first canvas update
 
 Four instrumented captures on production receipt `20261208-175143-c5e2bfaa`
