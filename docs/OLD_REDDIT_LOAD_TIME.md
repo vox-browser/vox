@@ -3,6 +3,204 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 JPEG bitmap rows
+
+The archive requested 22 distinct JPEG responses with 1,263,360 bytes of
+decoded RGBA rows. Commit `8396cd5fb` writes those rows directly to
+the V allocation retained by the bitmap and releases failed output through
+the same allocator. Libjpeg-turbo still determines eligibility and decoded
+pixels. The separate native paint decoder still controls paint sampling.
+The same-executable control uses `VOX_RETAIN_JPEG_BITMAP_PIXEL_COPY=1`.
+
+The focused suite checks exact rows for baseline and progressive JPEGs,
+including odd widths and heights, and covers ICC-profiled and truncated
+input. A first combined test invocation lacked a PNG fixture declared in
+the raster suite. The JPEG suite then compiled independently. A managed
+production attempt required the current V `uint` spelling in the native
+interface, which replaced the deprecated `usize` spelling. Both policies
+passed the standalone suite under default GC, `-gc none`, and preallocation.
+The corrected interface passed the production-style preallocation rerun
+with arena poisoning. The focused guards exited zero. The checks used
+clang, `-enable-globals`, and `-memory-limit 10G`.
+
+Receipt `20261209-001925-5ca1fec2` published head `f72c4f688` with 33
+parallel C `-prod` units and a dirty inventory. Executable SHA-256 was
+`0464d98fc9700f37d50ef4d68a637df3817a35256e7ca2285670be3c4be72aad`.
+The build and headless smoke guards exited zero at 11,484,020,736 and
+67,502,080 sampled bytes. The same-size SVG source-switch reftest was
+pixel-exact and its guard exited zero.
+
+All six instrumented runs called the native bitmap decoder 22 times.
+The direct and copying scopes used 16,134,920/16,911,082,
+16,545,304/17,026,156, and 16,264,985/16,855,862 main-thread
+instructions. The paired median was 590,877 instructions lower.
+Diagnostic PNG times were 1251.660/1113.306, 1062.802/1079.337, and
+966.719/986.672 ms at loads of 37.55–38.75. The guard exited zero at
+809,762,816 sampled bytes.
+
+| Pair | Settled direct (ms) | Settled control (ms) | Ready direct (ms) | Ready control (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1548.890 | 1472.644 | 806.002 | 672.530 | 1795.545 | 1893.460 | 1367.566 | 1472.538 |
+| 2 | 1574.261 | 1514.631 | 879.462 | 866.181 | 1870.514 | 1885.013 | 1141.136 | 1384.532 |
+| 3 | 1710.316 | 1455.840 | 706.268 | 777.974 | 2058.758 | 2801.815 | 922.274 | 1208.572 |
+| 4 | 1529.335 | 1651.266 | 782.390 | 933.559 | 2320.003 | 2802.248 | 769.381 | 1104.080 |
+| 5 | 1531.552 | 1622.401 | 708.246 | 711.780 | 2159.938 | 2200.100 | 792.015 | 976.047 |
+| 6 | 1493.812 | 1639.619 | 1007.889 | 873.574 | 2086.932 | 2075.135 | 923.057 | 1047.389 |
+| 7 | 1436.209 | 1400.442 | 963.870 | 775.019 | 2007.120 | 2074.689 | 917.170 | 1025.473 |
+
+The direct decoder won three pairs in each same-build comparison. It
+took 35.767 ms longer at the settled paired median and 13.281 ms longer
+at the ready paired median. Launch loads were 33.06–38.75 and
+31.09–34.56. The guards exited zero at 740,638,720 and 762,331,136 bytes.
+
+Vox won six settled Brave pairs and used 3.26% less time at the paired
+median. The first ready Brave capture differed from its reference by
+5,405 pixels in thumbnail regions within (69, 364)–(138, 612), which
+invalidated that cohort. Its observed median ratio was 0.82420. Launch
+loads were 33.06–39.44 and 42.93–46.21. All browser exits were zero.
+The settled and ready guards exited zero and 2 and sampled
+1,202,913,280 and 1,135,132,672 bytes with eight Brave adoptions each.
+All Vox references, posts, and external script hashes matched. Vox ran
+LibJS with JavaScriptCore uninitialized throughout.
+
+The reverse settled comparison used receipt `20261209-002158-98a5ecbb`
+at head `476bdce27`, with identical build inputs and executable SHA-256
+`ecf51b90404ab4f563e0ec3b3853187191c4640a3cfc8a55cfca06ebbbd8aff9`.
+The previous executable had already left the bundle lease. The build
+and startup smoke guards exited zero at 11,460,919,296 and 69,648,384
+sampled bytes.
+
+| Pair | Settled direct (ms) | Settled control (ms) |
+| ---: | ---: | ---: |
+| 1 | 1767.834 | 1738.970 |
+| 2 | 1798.693 | 1662.587 |
+| 3 | 1478.628 | 1593.110 |
+| 4 | 1593.886 | 1781.698 |
+| 5 | 1592.851 | 1572.037 |
+| 6 | 1590.077 | 1469.073 |
+| 7 | 1523.974 | 1463.758 |
+
+The direct decoder won two pairs and took 28.863 ms longer at the paired
+median. Every exact capture and process exit passed. Launch loads were
+35.58–41.06 and the guard exited zero at 755,941,376 sampled bytes.
+Commit `141889ef6` restored the original decoder after the settled
+regression repeated. All three touched files matched their pre-experiment
+contents after the revert.
+
+### Cold stylesheet-cache diagnostic
+
+Two separate native stack samples, taken at 1 ms intervals for up to one
+second after launch, observed CSS stylesheet serialization and file
+rename on the document thread. Both samples and captures passed. The
+instrumented PNG times were 2287.609 and 2083.650 ms at launch load 36.33.
+The guard exited zero at 799,801,344 sampled bytes. The sample timings
+were excluded from the unprofiled comparisons.
+
+Three instrumented pairs used the same executable with the original JPEG
+path in both arms and toggled `VOX_CSS_CACHE=0`. The normal arm wrote a
+412,272-byte compiled stylesheet to its fresh profile in each run.
+Turning off the cache reduced the parser scope by a paired median of
+10,680,677 main-thread instructions. PNG times with the cache off/on were
+1163.219/874.997, 955.139/820.830, and 868.774/990.156 ms. All six passed
+the exact audits. Launch loads were 30.27–31.41 and the guard exited zero
+at 785,137,664 bytes. The normal cache policy stayed enabled.
+
+The final `--headless-smoke` passed on the available `476bdce27` bundle
+with its original-JPEG-path control enabled. Both exits were zero.
+
+## December 9 CSS box type inputs
+
+Four headless baseline captures on verified head `42f810426` computed
+1,571 styles per launch. Exclusive main-thread computed-property work
+was 197.4–197.9 million instructions. The instrumented zero-settle
+captures took 797.585, 689.305, 685.886, and 760.862 ms. All matched the
+existing reference and passed the content, script, and LibJS audits.
+Launch loads were 43.13–46.45 on 18 CPUs. The guard exited zero at
+777,289,728 sampled bytes, and the executable SHA-256 was
+`4510493c33441e194c2e8d0194fb13e17dd2e90f6572883eadb1e375891d41d6`.
+
+Commit `e6cb33b62` reuses computed display and position when deriving an
+element's box type. The grid-lanes check shares the display lookup, and
+legacy line-clamp inputs are inspected for legacy box displays. The
+ancestor walk reads the already published DOM display flags through
+`display: contents`. The same-build control sets
+`VOX_RETAIN_REPEATED_BOX_TYPE_INPUTS=1`.
+
+Focused checks covered the root and its pseudo-elements, floating and
+absolute-positioned boxes, flex items, grid items through nested
+`display: contents`, changing the grid parent to flow layout, and legacy
+line clamping. Both policies passed under default GC, `-gc none`, and
+poisoned `-prealloc -gc none`. Builds used clang, `-enable-globals`, and
+`-memory-limit 10G`. V `7ffce10` had SHA-256
+`ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`.
+The preallocation compiler SHA-256 was
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+
+Receipt `20261209-000444-fba24a80` verified head `e6cb33b62` with a dirty
+inventory and 33 parallel C `-prod` units. The staged executable
+SHA-256 was `b6ee0b694f6fcd73dc28288d98d13b4b90b6d08a6db37414233f2afd77de2821`.
+Its build and startup smoke guards exited zero at 11,517,247,488 and
+88,457,216 sampled bytes. The `line-clamp-properties` headless reftest
+compared pixel-exactly and exited zero.
+
+The diagnostic box-transform scope used 26,178,267, 26,495,698, and
+27,625,955 main-thread instructions with the change, compared with
+27,579,266, 27,435,327, and 27,875,896 with repeated reads. Its paired
+median reduction was 939,629 instructions. The zero-settle PNG captures
+took 2702.676/1408.773, 1361.038/1384.916, and 1196.962/1222.947 ms at launch
+loads of 40.70–42.59. The guard exited zero at 796,835,840 sampled bytes.
+
+| Pair | Settled candidate (ms) | Settled control (ms) | Ready candidate (ms) | Ready control (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1796.272 | 1700.391 | 794.026 | 737.522 | 1436.053 | 1701.501 | 907.940 | 1084.770 |
+| 2 | 1593.925 | 1671.174 | 695.658 | 777.014 | 1472.051 | 1908.912 | 704.119 | 1040.770 |
+| 3 | 1539.883 | 1395.353 | 871.868 | 997.678 | 1458.351 | 1655.439 | 775.539 | 1070.939 |
+| 4 | 1688.495 | 1482.198 | 736.842 | 732.100 | 1491.782 | 1923.296 | 814.452 | 1111.168 |
+| 5 | 1554.843 | 1586.343 | 690.979 | 706.241 | 1773.823 | 1633.706 | 897.021 | 1392.062 |
+| 6 | 1469.826 | 1763.394 | 809.865 | 916.770 | 1739.183 | 2199.371 | 1000.344 | 1311.681 |
+| 7 | 1763.456 | 1584.542 | 631.178 | 1002.612 | 1893.428 | 1836.109 | 1070.708 | 1252.602 |
+
+The same-build comparison won three of seven settled pairs and five of
+seven ready pairs. At the paired medians, it took 95.880 ms longer and
+81.356 ms less, respectively. Launch loads were 32.02–39.60 and
+29.65–33.11. Guards exited zero at 744,488,960 and 743,407,616 bytes.
+
+Vox used 15.60% less time at the paired median against Brave with the
+shared 750 ms settle, winning five pairs. The shortfall against 30% was
+245.002 ms. With zero added settle Vox won all seven pairs and used
+26.70% less time, with a 36.634 ms shortfall. The ratios were 0.84399
+and 0.73297. The slowest Vox divided by the fastest Brave was 1.15898
+and 1.02877. Launch loads were 21.85–27.75 and 24.76–28.11. The guards
+exited zero at 1,202,847,744 and 1,156,857,856 sampled bytes and adopted
+eight Brave roots each, including calibration.
+
+All 62 diagnostic and timed captures kept their browser's exact RGBA
+reference, all 25 posts in order, the five original script hashes, and
+normal process exits. Vox executed LibJS with JavaScriptCore
+uninitialized. The same 148-response archive, private per-launch profile
+and HTTP cache, retained OS caches, 1024×768 viewport, and 1× output were
+used throughout. Timings ended at the completed document PNG including
+CDP delivery for Brave.
+
+The reverse-order settled repeat used the same executable and fixture.
+
+| Pair | Settled candidate (ms) | Settled control (ms) |
+| ---: | ---: | ---: |
+| 1 | 1738.869 | 1695.390 |
+| 2 | 1571.775 | 1484.705 |
+| 3 | 1705.103 | 1625.237 |
+| 4 | 1523.731 | 1561.791 |
+| 5 | 1579.729 | 1667.751 |
+| 6 | 1490.175 | 1635.720 |
+| 7 | 1492.822 | 1459.752 |
+
+The change won three pairs and added 33.070 ms at the paired median.
+All 14 captures passed their audits, and the guard exited zero at
+752,402,432 sampled bytes. Launch loads were 27.91–30.26. Commit
+`6bc3cdbc5` restored the original box type calculation after the settled
+delay repeated. All three affected files matched their pre-experiment
+contents after the revert.
+
 ## December 8 background requests during style resolution
 
 Commit `c8f3b665c` starts eligible Old Reddit listing background requests
