@@ -27,6 +27,24 @@ fn test_get_combines_multiple_values() {
 	assert list.headers()[1].name == 'X-Test'
 }
 
+fn test_response_cookie_values_preserve_field_order_and_raw_values() {
+	mut list := HeaderList.create()
+	list.append(Header{'Content-Type', 'text/plain'})
+	assert list.response_cookie_values().len == 0
+	list.append(Header{'Set-Cookie2', 'ignored=1'})
+	list.append(Header{'Set-Cookie', 'first=1; Expires=Wed, 09 Jun 2038 10:18:14 GMT'})
+	list.append(Header{'sEt-CoOkIe', 'second=2'})
+	list.append(Header{'SET-COOKIE', ''})
+	list.append(Header{'Set-Coo\u212aie', 'legacy=3'})
+	assert list.response_cookie_values() == list.headers()
+		.filter(it.name.to_lower() == 'set-cookie').map(it.value)
+	assert list.response_cookie_values()[..3] == [
+		'first=1; Expires=Wed, 09 Jun 2038 10:18:14 GMT',
+		'second=2',
+		'',
+	]
+}
+
 fn test_is_empty() {
 	mut list := HeaderList.create()
 	assert list.is_empty() == true

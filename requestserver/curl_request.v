@@ -30,6 +30,7 @@ pub fn transfers_in_flight() int {
 // and first-byte times, and wall-clock start/header/finish timestamps.
 const curl_transfer_log_path = os.getenv('VOX_CURL_TRANSFER_LOG')
 const disable_curl_pipewait = os.getenv('VOX_DISABLE_CURL_PIPEWAIT') != ''
+const trace_skipped_response_cookies = os.getenv('VOX_RESPONSE_COOKIE_DIAGNOSTICS') == '1'
 
 @[heap]
 pub struct CurlRequest {
@@ -322,10 +323,18 @@ fn (mut request CurlRequest) transfer_headers_to_client_if_needed() bool {
 	}
 	if request.request_.includes_credentials() {
 		// HeaderList retains repeated Set-Cookie fields, including redirects.
-		values := request.response_headers_.headers().filter(it.name.to_lower() == 'set-cookie').map(it.value)
-		browsercookies.store_response_cookies(request.request_.current_url().serialize(),
-			request.request_.serialize_origin(), request.request_.mode == .navigate
-				&& !request.request_.target_is_nested_navigable, request.request_.method, values)
+		values := if browsercookies.direct_response_cookie_work {
+			request.response_headers_.response_cookie_values()
+		} else {
+			request.response_headers_.headers().filter(it.name.to_lower() == 'set-cookie').map(it.value)
+		}
+		if values.len != 0 || !browsercookies.direct_response_cookie_work {
+			browsercookies.store_response_cookies(request.request_.current_url().serialize(),
+				request.request_.serialize_origin(), request.request_.mode == .navigate
+					&& !request.request_.target_is_nested_navigable, request.request_.method, values)
+		} else if trace_skipped_response_cookies {
+			eprintln('Vox response cookies: no fields')
+		}
 	}
 	response.set_request_server_request(request.request_handle())
 	request.receiver_.set_response(response)

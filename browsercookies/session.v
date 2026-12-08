@@ -4,6 +4,7 @@
 module browsercookies
 
 import httpcookie
+import os
 import platform
 import sync
 import time
@@ -34,6 +35,7 @@ mut:
 }
 
 const session_jar = &Jar{}
+pub const direct_response_cookie_work = os.getenv('VOX_DIRECT_RESPONSE_COOKIES') != '0'
 
 // HTTP callers supply the initiator's schemeful site. Document access does
 // not apply the HTTP SameSite retrieval filter and still excludes HttpOnly.
@@ -64,6 +66,7 @@ pub fn set_cookie(record &url.URL, cookie httpcookie.ParsedCookie, source httpco
 }
 
 pub fn store_response_cookies(resource_url string, source_url string, top_level bool, method string, values []string) {
+	if direct_response_cookie_work && values.len == 0 { return }
 	record := url.parse(resource_url) or { return }
 	context := request_context(&record, source_url, top_level, method)
 	for value in values {

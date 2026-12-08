@@ -186,19 +186,32 @@ fn test_curl_body_callback_copies_data_before_the_input_buffer_is_reused() {
 	assert body.fully_read()! == 'abcdbc'.bytes()
 }
 
-fn serve_redirect_response(mut listener net.TcpListener) {
+fn serve_redirect_response(mut listener net.TcpListener) string {
+	mut redirected_request := ''
 	for hop in 0 .. 2 {
 		mut socket := listener.accept() or { panic(err) }
+		socket.set_read_timeout(2 * time.second)
 		mut input := []u8{len: 4096}
-		_ := socket.read(mut input) or { panic(err) }
+		mut request_head := ''
+		for !request_head.contains('\r\n\r\n') {
+			count := socket.read(mut input) or { panic(err) }
+			if count == 0 { break }
+			request_head += input[..count].bytestr()
+		}
 		response := if hop == 0 {
-			'HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 3\r\nConnection: close\r\n\r\nold'
+			'HTTP/1.1 103 Early Hints\r\nSet-Cookie: vox_redirect_hint=ignored; Path=/final\r\n\r\n' +
+				'HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 3\r\nConnection: close\r\n' +
+				'Set-Cookie: vox_redirect_order=old; Path=/final\r\n' +
+				'sEt-CoOkIe: vox_redirect_expiry=good; Path=/final; Expires=Wed, 09 Jun 2038 10:18:14 GMT\r\n' +
+				'SET-COOKIE: vox_redirect_order=new; Path=/final\r\n\r\nold'
 		} else {
+			redirected_request = request_head
 			'HTTP/1.1 200 Final\r\nContent-Type: text/plain\r\nContent-Length: 4\r\nConnection: close\r\n\r\nreal'
 		}
 		socket.write_string(response) or { panic(err) }
 		socket.close() or {}
 	}
+	return redirected_request
 }
 
 fn native_transport_settings(address string) (&html.EnvironmentSettingsObject, &html.EventLoop) {
@@ -364,5 +377,9 @@ fn test_actual_redirect_does_not_recursively_add_or_remove_handles_in_curl_body_
 	assert request.response_url().ends_with('/final')
 	assert connection.active_request_count() == 0
 	assert (request.fetch_request_ or { panic('missing Fetch request') }).redirect_count == 1
-	server.wait()
+	redirected_request := server.wait()
+	assert redirected_request.contains('vox_redirect_order=new')
+	assert redirected_request.contains('vox_redirect_expiry=good')
+	assert !redirected_request.contains('vox_redirect_order=old')
+	assert !redirected_request.contains('vox_redirect_hint')
 }
