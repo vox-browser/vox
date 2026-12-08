@@ -12,7 +12,8 @@ from unittest.mock import Mock, patch
 from test_chatgpt_libjs_guest import (
     ENTRY_TRANSPORT_ERROR, FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, close_browser,
     composer_window_point, conversation_fetch_lifecycle, conversation_post_lifecycle, conversation_transfer_trace,
-    focused_editor, follow_up_layout, reloaded_conversation, reveal_follow_up, verified_browser_revision,
+    focused_editor, follow_up_layout, guest_runtime_gate, main, record_reply, reloaded_conversation,
+    reveal_follow_up, verified_browser_revision,
     verify_shutdown_cache, visible_turn, wait_for_code_cache_helpers,
 )
 
@@ -215,6 +216,46 @@ int main(int argc, char **argv)
             verified_browser_revision(receipt, 'different-executable')
         with self.assertRaises(RuntimeError):
             verified_browser_revision(dict(receipt, exit=1), 'published-executable')
+
+    def test_javascriptcore_control_requires_the_active_native_context(self):
+        runtime = dict(engine='javascriptcore', native_context_initialized=True,
+                       libjs_execution_generation=19)
+        page = dict(configured_javascript_engine='javascriptcore', javascript_runtime=runtime)
+        self.assertEqual(guest_runtime_gate(page, 'javascriptcore'), runtime)
+        for replacement in (dict(engine='libjs'), dict(native_context_initialized=False)):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(RuntimeError, 'JavaScriptCore'):
+                guest_runtime_gate(dict(page, javascript_runtime=dict(runtime, **replacement)), 'javascriptcore')
+        with self.assertRaisesRegex(RuntimeError, 'JavaScriptCore'):
+            guest_runtime_gate(dict(page, configured_javascript_engine='libjs'), 'javascriptcore')
+        with self.assertRaisesRegex(RuntimeError, 'LibJS'):
+            guest_runtime_gate(page, 'libjs')
+
+    def test_javascriptcore_reply_uses_the_same_audit_without_libjs_cache_data(self):
+        page = dict(configured_javascript_engine='javascriptcore', url='https://chatgpt.com/',
+                    javascript_runtime=dict(engine='javascriptcore', native_context_initialized=True,
+                                            libjs_execution_generation=19), native_reported_error_count=0)
+        result = {}
+        self.assertIsNone(record_reply(result, page, 'hello', 'message roles', 'javascriptcore'))
+        self.assertEqual(result['reply'], 'hello')
+        self.assertEqual(result['native_script_errors'], 0)
+        self.assertNotIn('cache_hits', result)
+        with self.assertRaisesRegex(RuntimeError, 'JavaScriptCore reported uncaught script errors'):
+            record_reply(result, dict(page, native_reported_error_count=1), 'hello', 'message roles',
+                         'javascriptcore')
+        self.assertEqual(result['reply'], 'hello')
+        self.assertEqual(result['native_script_errors'], 1)
+
+    def test_guest_cli_defaults_to_libjs_and_rejects_lookup_only_in_javascriptcore(self):
+        with patch.object(sys, 'argv', ['verifier', '--output', 'receipt']), \
+                patch('test_chatgpt_libjs_guest.check', return_value=0) as check:
+            self.assertEqual(main(), 0)
+            self.assertEqual(check.call_args.kwargs['engine'], 'libjs')
+        with patch.object(sys, 'argv', ['verifier', '--output', 'receipt', '--engine=javascriptcore',
+                                       '--lookup-only-from', 'cache']), \
+                patch('sys.stderr') as stderr, self.assertRaises(SystemExit):
+            main()
+        self.assertIn('--lookup-only-from requires --engine=libjs',
+                      ''.join(call.args[0] for call in stderr.write.call_args_list))
 
     def test_desktop_message_roles_take_precedence(self):
         self.assertEqual(visible_turn(audit(user=[element(PROMPT)], assistant=[element('hello')])),

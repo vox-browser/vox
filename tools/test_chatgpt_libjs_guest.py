@@ -284,16 +284,31 @@ def reveal_follow_up(driver, audit_path, process, audit, path):
     raise RuntimeError('The follow-up reply was outside the visible viewport')
 
 
-def record_reply(result, audit, reply, message_layout):
-    result['reply'] = reply
-    result['message_layout'] = message_layout
-    result['runtime'] = vox_libjs_gate(audit)
+def guest_runtime_gate(audit, engine):
+    if engine == 'libjs':
+        return vox_libjs_gate(audit)
+    runtime = audit.get('javascript_runtime', {})
+    if (audit.get('configured_javascript_engine') != 'javascriptcore'
+            or runtime.get('engine') != 'javascriptcore'
+            or runtime.get('native_context_initialized') is not True):
+        raise RuntimeError('Vox did not execute the page with JavaScriptCore')
+    return dict(engine='javascriptcore', native_context_initialized=True,
+                libjs_execution_generation=runtime.get('libjs_execution_generation'))
+
+
+def record_reply(result, audit, reply, message_layout, engine):
+    result['runtime'] = guest_runtime_gate(audit, engine)
     result['document_url'] = audit['url']
     if urlsplit(audit['url']).hostname != urlsplit(URL).hostname:
         raise RuntimeError('The reply audit is outside ChatGPT')
+    result['reply'] = reply
+    result['message_layout'] = message_layout
     result['native_script_errors'] = audit['native_reported_error_count']
     if result['native_script_errors']:
-        raise RuntimeError('LibJS reported uncaught script errors')
+        label = 'LibJS' if engine == 'libjs' else 'JavaScriptCore'
+        raise RuntimeError(f'{label} reported uncaught script errors')
+    if engine != 'libjs':
+        return None
     cache = audit['compiled_javascript_cache']
     result['native_entries'] = (cache.get('native_execution') or {}).get('entries', 0)
     result['compiled_bodies'] = cache['native']['compiled_executables']
@@ -495,7 +510,7 @@ def conversation_transfer_trace(transfer_log, audit_path):
 
 
 def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, record_fault_location=False,
-          *, trace_transfers=False):
+          *, trace_transfers=False, engine='libjs'):
     follow_up = follow_up or reload
     output.mkdir(parents=True)
     control = output / 'control'
@@ -518,9 +533,11 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
     environment.update(VOX_TEST_WINDOW='1', VOX_PROFILE_DIR=str(profile), VOX_COOKIE_FILE='',
                        LADYBIRD_CACHE_DIR=str(output / 'cache'), VOX_CAPTURE_AUDIT_CONFIG=str(config),
                        VOX_CAPTURE_AUDIT_PATH=str(audit_path), VOX_NATIVE_OBSERVATION_INTERVAL_MS='350',
-                       VOX_LIBJS_NATIVE_DIAGNOSTICS='1',
-                       VOX_LIBJS_NATIVE_CACHE_FINAL_AUDIT_PATH=str(shutdown_path), VOX_JS_DRIVER_DIR=str(control),
+                       VOX_JS_DRIVER_DIR=str(control),
                        VOX_JS_DRIVER_ORIGIN=URL, DYLD_INSERT_LIBRARIES=str(library))
+    if engine == 'libjs':
+        environment.update(VOX_LIBJS_NATIVE_DIAGNOSTICS='1',
+                           VOX_LIBJS_NATIVE_CACHE_FINAL_AUDIT_PATH=str(shutdown_path))
     if lookup_seed is not None:
         environment['VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY'] = '1'
     if record_fault_location:
@@ -531,16 +548,17 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
         if trace_transfers:
             transfer_log = output / '.curl-transfers.jsonl'
             lifecycle_log = output / '.curl-post-lifecycle.jsonl'
-            fetch_log = output / '.libjs-fetch.jsonl'
-            for log in (transfer_log, lifecycle_log, fetch_log):
+            trace_paths = dict(VOX_CURL_TRANSFER_LOG=transfer_log,
+                               VOX_CURL_POST_LIFECYCLE_LOG=lifecycle_log)
+            if engine == 'libjs':
+                trace_paths['VOX_LIBJS_FETCH_TRACE'] = output / '.libjs-fetch.jsonl'
+            for variable, log in trace_paths.items():
                 log.touch(mode=0o600)
                 cleanup.callback(log.unlink, missing_ok=True)
-            environment['VOX_CURL_TRANSFER_LOG'] = str(transfer_log)
-            environment['VOX_CURL_POST_LIFECYCLE_LOG'] = str(lifecycle_log)
-            environment['VOX_LIBJS_FETCH_TRACE'] = str(fetch_log)
+                environment[variable] = str(log)
         receipt = json.loads((ROOT / 'Build/production-build/latest.json').read_text())
         executable = Path(receipt['executable'])
-        command = [str(executable), '--enable-javascript', '--js-engine=libjs',
+        command = [str(executable), '--enable-javascript', f'--js-engine={engine}',
                    '--window-width=1024', '--window-height=880', URL]
         files = [library, *(path for path in executable.parent.parent.rglob('*') if path.is_file())]
         pins = fingerprint(files)
@@ -561,12 +579,12 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                 ready = observe(audit_path, process, 60,
                                 lambda a: a.get('ready') == 'complete' and focused_editor(a),
                                 'the focused guest composer')
-                vox_libjs_gate(ready)
+                result['runtime'] = guest_runtime_gate(ready, engine)
                 submit_prompt(driver, audit_path, process, PROMPT, result)
                 final = observe(audit_path, process, 75,
                                 lambda a: visible_turn(a) and (not follow_up or conversation_path(a)),
                                 'a visible hello reply')
-                cache = record_reply(result, final, 'hello', visible_turn(final))
+                cache = record_reply(result, final, 'hello', visible_turn(final), engine)
                 if follow_up:
                     path = conversation_path(final)
                     focus_composer(driver, audit_path, process, final)
@@ -575,7 +593,7 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                     final = observe(audit_path, process, 75, lambda a: follow_up_layout(a, path, visible=False),
                                     'both replies in the same conversation')
                     final = reveal_follow_up(driver, audit_path, process, final, path)
-                    cache = record_reply(follow_up_result, final, 'goodbye', follow_up_layout(final, path))
+                    cache = record_reply(follow_up_result, final, 'goodbye', follow_up_layout(final, path), engine)
                 if reload:
                     earlier_start = final.get('navigation_start_ms')
                     if type(earlier_start) not in (int, float) or not math.isfinite(earlier_start) or earlier_start <= 0:
@@ -587,8 +605,9 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                     reloaded = observe(audit_path, process, 75,
                                        lambda a: reloaded_conversation(a, path, earlier_start),
                                        'the composer after reloading the conversation URL')
-                    verify_shutdown_cache(cache, json.loads(shutdown_path.read_text()), lookup_seed is not None)
-                    vox_libjs_gate(reloaded)
+                    if engine == 'libjs':
+                        verify_shutdown_cache(cache, json.loads(shutdown_path.read_text()), lookup_seed is not None)
+                    guest_runtime_gate(reloaded, engine)
                     reloaded_start = reloaded['navigation_start_ms']
                     outcome = reloaded_conversation(reloaded, path, earlier_start)
                     reload_result = result['reload'] = dict(earlier_navigation_start_ms=earlier_start,
@@ -613,7 +632,7 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                         return None
 
                     final = observe(audit_path, process, 75, reloaded_turn, 'a visible reply after reload')
-                    cache = record_reply(reload_result, final, 'zebra', reloaded_turn(final))
+                    cache = record_reply(reload_result, final, 'zebra', reloaded_turn(final), engine)
             except (OSError, RuntimeError, TimeoutError, ValueError) as error:
                 result['error'] = str(error)
             finally:
@@ -622,7 +641,7 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                 result['browser_exit'], shutdown_error = close_browser(process, driver, shutdown_path)
                 if shutdown_error:
                     result['shutdown_error'] = shutdown_error
-            if not (result.get('error') or result.get('shutdown_error') or result['browser_exit']):
+            if engine == 'libjs' and not (result.get('error') or result.get('shutdown_error') or result['browser_exit']):
                 try:
                     shutdown = json.loads(shutdown_path.read_text())
                     verify_shutdown_cache(cache, shutdown, lookup_seed is not None)
@@ -639,7 +658,7 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
             try:
                 trace = conversation_transfer_trace(transfer_log, audit_path)
                 trace['post_lifecycle'] = conversation_post_lifecycle(lifecycle_log)
-                trace['document_fetch'] = conversation_fetch_lifecycle(fetch_log)
+                trace['document_fetch'] = conversation_fetch_lifecycle(trace_paths['VOX_LIBJS_FETCH_TRACE']) if engine == 'libjs' else None
                 result['transfer_trace'] = trace
             except (OSError, ValueError, TypeError, KeyError) as error:
                 result['transfer_trace_error'] = type(error).__name__
@@ -653,6 +672,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--built-in-display', action='store_true')
+    parser.add_argument('--engine', choices=['libjs', 'javascriptcore'], default='libjs',
+                        help='Run the LibJS verifier or its JavaScriptCore control')
     parser.add_argument('--follow-up', action='store_true',
                         help='Submit a second prompt in the same conversation and check both replies')
     parser.add_argument('--reload', action='store_true',
@@ -667,13 +688,15 @@ def main():
     output = args.output.resolve()
     lookup_seed = args.lookup_only_from
     if lookup_seed is not None:
+        if args.engine != 'libjs':
+            parser.error('--lookup-only-from requires --engine=libjs')
         lookup_seed = lookup_seed.resolve()
         if not lookup_seed.is_dir():
             parser.error('--lookup-only-from requires a LibJS native cache directory')
         if output.is_relative_to(lookup_seed):
             parser.error('--output must be outside the native cache seed')
     return check(output, args.built_in_display, lookup_seed, args.follow_up, args.reload,
-                 args.record_fault_location, trace_transfers=args.trace_transfers)
+                 args.record_fault_location, trace_transfers=args.trace_transfers, engine=args.engine)
 
 
 if __name__ == '__main__':
