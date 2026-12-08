@@ -138,6 +138,7 @@ mut:
 	pending_request_            ?&Request
 	pending_network_request_    ?RequestServerRequest
 	pending_preloaded_response_ ?&PendingResponse
+	preload_cancel_steps_        ?fn ()
 	body_accumulator_           &FetchBodyAccumulator = unsafe { nil }
 	requires_network_           bool
 	has_started_request_        bool
@@ -239,6 +240,7 @@ pub fn (mut controller FetchController) stop_request() {
 	assert controller.state_ != .ongoing
 	controller.pending_request_stopped_ = true
 	controller.pending_request_ = none
+	controller.preload_cancel_steps_ = none
 	if mut pending := controller.pending_preloaded_response_ {
 		controller.pending_preloaded_response_ = none
 		pending.abandon()
@@ -1142,6 +1144,19 @@ pub fn main_fetch(params &FetchParams, host &FetchHost) &PendingResponse {
 			return pending
 		}
 		controller.set_pending_preloaded_response(pending)
+		fallback_host := *host
+		controller.preload_cancel_steps_ = fn [params,pending,fallback_host] () {
+			// Defer fallback so stopping the document and its preload together
+			// cannot start a new network request between their stop steps.
+			deferred_invoke_for_request(params.request,fn [params,pending,fallback_host] () {
+				if params.controller.state() != .ongoing {
+					mut abandoned := unsafe { &PendingResponse(pending) }
+					abandoned.abandon()
+					return
+				}
+				resolve_pending_response_from(pending,main_fetch(params,&fallback_host))
+			})
+		}
 		return pending
 	}
 	if response == none {

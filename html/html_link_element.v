@@ -787,6 +787,7 @@ pub fn (mut link HTMLLinkElementModel) preload(mut options LinkProcessingOptions
 		store_preloaded_resource(document, key, entry)
 	}
 	response := fetch_resource(request.url, .preload, request.crossorigin) or {
+		entry.cancel()
 		link.fire_event('error')
 		return
 	}
@@ -794,7 +795,7 @@ pub fn (mut link HTMLLinkElementModel) preload(mut options LinkProcessingOptions
 }
 
 fn (mut link HTMLLinkElementModel) complete_preload_response(mut entry PreloadEntry, succeeded bool, response LinkResourceResponse) {
-	if !succeeded { link.fire_event('error'); return }
+	if !succeeded { entry.cancel(); link.fire_event('error'); return }
 	entry.set_response(response)
 	if response.status < 200 || response.status >= 300 {
 		link.fire_event('error')
