@@ -3784,7 +3784,6 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 	if app.initial_script_layout_deadline_ns != 0 {
 		if app.initial_layout_waits_for_script(time.sys_mono_now()) { return }
 		app.initial_script_layout_deadline_ns = 0
-		app.initial_readiness_wait_starts_on_frame = false
 	}
 	if app.initial_layout_pending && app.screenshot_path != '' && app.document != unsafe { nil }
 		&& !app.document.layout_is_up_to_date() && !app.initial_text_fonts_are_loading() {
@@ -7704,7 +7703,6 @@ fn (mut app BrowserApp) draw() {
 		app.poll_blocking_script_responses_on_deferred_frame()
 		return
 	}
-	app.start_initial_readiness_wait_for_frame(frame_start)
 	mut painted_document := false
 	defer { app.finish_loading_frame(frame_start, painted_document) }
 	preparation_instructions := processmetrics.begin_instruction_stage('frame_preparation')
