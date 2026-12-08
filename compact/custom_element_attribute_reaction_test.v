@@ -102,3 +102,37 @@ console.log(order.join(","));
 '], runtime, mut messages)
 	assert messages == ['attribute,connected,disconnected,connected,returned'], messages.join('\n')
 }
+
+fn test_compact_upgrades_finish_construction_before_delivering_queued_callbacks() {
+	$if !darwin && !linux { return }
+	mut document := parse_browser_navigation_document('<!doctype html><body></body>', dom.URL{
+		value: 'https://example.test/'
+	}, none)
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const order=[];
+class Icon extends HTMLElement {
+ static get observedAttributes(){return ["name"];}
+ constructor(){
+  super();
+  order.push("start");
+  if(!this.hasAttribute("name")||!this.isConnected)throw Error("upgrade owner");
+  this.initialized=true;
+  order.push("finish");
+ }
+ attributeChangedCallback(name,oldValue,value){order.push(value+":"+this.initialized);}
+ connectedCallback(){order.push("connected:"+this.initialized);}
+}
+customElements.define("x-icon",Icon);
+const template=document.createElement("template");
+template.innerHTML="<x-icon name=first></x-icon><x-icon name=second></x-icon>";
+Node.prototype.appendChild.call(document.body,template.content.cloneNode(true));
+console.log(order.join(","));
+'], runtime, mut messages)
+	assert messages == ['start,finish,first:true,connected:true,start,finish,second:true,connected:true'], messages.join('\n')
+}

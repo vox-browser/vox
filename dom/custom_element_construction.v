@@ -142,6 +142,10 @@ pub fn invoke_scoped_custom_element_reactions(queue []&Element) {
 }
 
 fn invoke_element_custom_reactions(mut element Element, hook CustomElementConstructionHook) {
+	// An upgrade queues attribute and connection callbacks before running its
+	// constructor. Compact DOM reads can drain the backup queue during that
+	// constructor, so leave these callbacks for the original invocation.
+	if element.custom_element_state_ == .precustomized { return }
 	for {
 		// Leave later reactions in the queue while author code runs. A nested
 		// DOM operation on this element can encounter those reactions as well.
