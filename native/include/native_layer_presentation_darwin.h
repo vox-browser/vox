@@ -897,6 +897,20 @@ static void native_layer_moved_to_window(id self, SEL command) {
     view.layer.contentsGravity = kCAGravityResize;
     view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
     view.needsDisplay = YES;
+    NSWindow *window = view.window;
+    // Sokol first attaches the canvas to a temporary window, then embeds it
+    // inside the host's content view. Let the host finish showing and sizing
+    // before giving the dirty canvas its first display opportunity.
+    if (!window || window.contentView == view || getenv("VOX_RETAIN_APPKIT_INITIAL_FRAME_SCHEDULE")) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (view.window != window || !window.isVisible || view.isHiddenOrHasHiddenAncestor
+            || NSIsEmptyRect(view.bounds) || !view.needsDisplay
+            || native_layer_presenting || native_layer_document_work_active
+            || objc_getAssociatedObject(view, &native_layer_frame_generation_key)) return;
+        if (native_frame_timeline_enabled())
+            fprintf(stderr, "VOX_TIMELINE initial_display t=%.6f\n", native_frame_timeline_now());
+        [view displayIfNeeded];
+    });
 }
 
 static void native_layer_backing_changed(id self, SEL command) {
