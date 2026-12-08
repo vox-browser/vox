@@ -67410,7 +67410,101 @@ at 1,443,938,304 and 154,828,800 bytes sampled peak RSS.
 V was 0.5.3 `5efa06d`. The staged probe executable SHA-256 was
 `b5b6aabe80effcd1d3655a68aeff1a9126c2dd03488d02ac2617bb2e49509e59`.
 
-The shared worker’s compiler fell back to one C unit after its
-native-header patch could not be applied. The next worker uses the
-previously verified split-capable V compiler. Windowed validation and
-whole-page comparison await a matching managed publication.
+### Published single-unit browser and cache verification
+
+Receipt `20261208-114437-9adcb789` published verified source revision
+`ab2fa06b557f9c45d767032b944f6e08878fd458` with build-input SHA-256
+`85283beaf15cc08391d39d718f332156037a4773b112072e91b541f3e7b7e1ec`.
+The executable SHA-256 was
+`5835308894c1d6fd76d9266e7b7a3810da458447fda43ec22c66e8345fc88317`.
+The V native-header patch failed to apply to the selected compiler, so
+the managed `-prod -parallel-cc` request produced a sealed single C
+unit. Build and smoke guards exited zero with sampled peaks of
+6,995,853,312 and 88,768,512 bytes RSS. All current browser observations
+use this single-unit executable.
+
+Live signed-out ChatGPT accepted the guest prompt and displayed “hello”
+through the configured SOCKS proxy. The selected runtime was LibJS
+with execution generation 4,491. The audit recorded 1,114,406 native
+entries, 9,228 compiled bodies and zero uncaught script errors. The
+built-in display was verified, and the browser, driver and 3 GiB guard
+exited zero. The guard sampled 974,438,400 bytes peak RSS. The driver’s
+reported revision is the queued request’s head. The executable hash
+matched the receipt’s verified source revision above.
+
+A separate production-preallocation test trained a native cache with
+each parser setting and reopened it in a fresh process under the other
+setting, with `/usr/bin/false` as the compiler. The captured callbacks
+changed the mapped formal through `arguments[0]` in sloppy code and
+returned the original formal in strict code. Training produced five
+compiled bodies and ran two native entries after compilation. Each
+revisit reported five hits and five native entries with zero misses,
+invalid entries, pending bodies, new compilations or compiler calls.
+The checks ran with arena and retired JS heap poisoning. The build and
+runtime guards exited zero at 1,549,877,248 and 56,623,104 bytes
+sampled peak RSS. The probe executable SHA-256 was
+`a67573915421868879bc79ea1721645acc57d0ecac058d1ccd09a450d8d64a11`.
+
+The archive replays preserved the original URLs and author scripts.
+They used an unfocused 1024×768 document at 2×, five seconds of settling,
+and empty private user profiles and HTTP caches. OS filesystem and
+shader caches were retained. Counts begin at exclusive resource
+coalition creation and include owned exited helpers. The Vox endpoint
+is encoded document PNG availability. Brave brackets that event through
+CDP delivery. GPU and outside-coalition work are excluded. The archive
+manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Vox’s AVIF and LibJS bulk-runner library SHA-256 values were
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`
+and `26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+
+#### Same-executable cold controls
+
+| Pair | Late check | Early check | Compiled bodies, late / early |
+| ---: | ---: | ---: | ---: |
+| 1 | 19,202,147,427 | 19,517,562,332 | 6947 / 7080 |
+| 2 | 19,587,973,418 | 19,431,988,314 | 5671 / 6054 |
+| 3 | 19,623,008,187 | 18,732,969,401 | 7207 / 5664 |
+| 4 | 19,746,333,321 | 18,927,680,338 | 7202 / 7075 |
+
+The median moved from 19,605,490,802.5 to 19,179,834,326.0 instructions
+(-2.17%). The early check used fewer instructions
+in 3 of 4 pairs. Conservative separation was -315,414,905.
+
+Driver and guard exited 0. The guard adopted 16
+process identities including 8 of 8 browser roots and sampled
+749,797,376 bytes peak RSS. Launch loads were 38.58–72.86
+across 18 CPUs from 09:01:46 to 09:03:28 UTC.
+
+#### Cold launches against Brave with the single-unit build
+
+Chromium reported `Chrome/158.0.8127.108`. Brave’s executable and framework
+SHA-256 values were `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both browsers started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 19,633,187,683 | 16,827,131,976–16,830,379,848 | 7335 |
+| 2 | 19,179,381,133 | 16,616,179,849–16,628,029,579 | 7203 |
+| 3 | 19,470,825,847 | 16,865,205,053–16,878,459,656 | 7076 |
+| 4 | 19,414,035,858 | 17,046,908,984–17,050,382,215 | 6693 |
+| 5 | 19,808,368,780 | 16,657,580,336–16,668,845,206 | 7462 |
+| 6 | 19,245,006,432 | 16,762,312,628–16,773,086,525 | 6304 |
+| 7 | 19,970,500,469 | 16,695,799,141–16,703,836,804 | 7587 |
+
+Vox’s median was **19,470,825,847** and Brave’s median lower bound was **16,762,312,628**.
+The worst ratio was **1.2019** and the 5%-below-Brave gate
+failed (1,997,050,046,900 > 1,578,537,085,655).
+All captures passed content, exact pixels, ownership, placement and exit checks.
+
+Driver and guard exited 1. The guard adopted 56
+process identities including 14 of 14 browser roots and sampled
+870,547,456 bytes peak RSS. Launch loads were 47.81–77.79
+across 18 CPUs from 09:04:19 to 09:07:40 UTC.
+
+The lookup settings used different numbers of compiled bodies in every
+cold control pair. The page-level instruction saving attributable to the
+strict-mode check remains unresolved. The 5,000,000-instruction broad-check
+checkpoint was not triggered. The single-unit counts apply to this build;
+a matching 33-unit production comparison remains open.
