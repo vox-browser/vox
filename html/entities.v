@@ -1,5 +1,9 @@
 module html
 
+import os
+
+const retain_named_character_reference_prefix_lookup = os.getenv('VOX_RETAIN_NAMED_CHARACTER_REFERENCE_PREFIX_LOOKUP') == '1'
+
 // Named character reference matching for the HTML tokenizer.
 //
 // Ladybird (C++) uses a generated DAFSA (deterministic acyclic finite state automaton) to match
@@ -31,36 +35,74 @@ $if test {
 
 struct NamedCharacterReferenceMatcher {
 mut:
-	// The characters consumed so far (always ASCII; try_consume rejects code points > 0x7F).
-	consumed string
-	// The longest prefix of `consumed` that is itself a complete entity name, or '' if none.
-	last_match       string
+	// A half-open range in the sorted table. Every name in it shares the
+	// consumed prefix, so its next byte is ordered within this range.
+	first          int
+	limit          int = named_char_ref_data.len
+	consumed_count int
 	last_match_index int = -1
+	// Only the retained prefix lookup keeps an allocated copy of the prefix.
+	prefix_lookup_text string
 }
 
 fn (mut m NamedCharacterReferenceMatcher) reset() {
-	m.consumed = ''
-	m.last_match = ''
+	m.first = 0
+	m.limit = named_char_ref_data.len
+	m.consumed_count = 0
 	m.last_match_index = -1
+	m.prefix_lookup_text = ''
 }
 
 // If `c` is the code point of a child of the current node, advances and returns true.
 fn (mut m NamedCharacterReferenceMatcher) try_consume_code_point(c rune) bool {
-	if c > 0x7F {
+	if u32(c) > 0x7f {
 		return false
 	}
 	return m.try_consume_ascii_char(u8(c))
 }
 
 fn (mut m NamedCharacterReferenceMatcher) try_consume_ascii_char(c u8) bool {
-	candidate := m.consumed + c.ascii_str()
+	if c == 0 || c > 0x7f { return false }
+	if retain_named_character_reference_prefix_lookup {
+		return m.try_consume_using_prefix_lookup(c)
+	}
+	depth := m.consumed_count
+	first := named_char_ref_byte_lower_bound(m.first, m.limit, depth, c)
+	if first == m.limit { return false }
+	name := named_char_ref_data[first].name
+	if name.len <= depth || name[depth] != c { return false }
+	m.first = first
+	m.limit = named_char_ref_byte_lower_bound(first + 1, m.limit, depth, c + 1)
+	m.consumed_count++
+	// A complete name sorts ahead of its longer continuations.
+	if name.len == m.consumed_count { m.last_match_index = first }
+	return true
+}
+
+fn named_char_ref_byte_lower_bound(start int, limit int, depth int, byte u8) int {
+	mut first := start
+	mut end := limit
+	for first < end {
+		middle := first + (end - first) / 2
+		name := named_char_ref_data[middle].name
+		if name.len <= depth || name[depth] < byte {
+			first = middle + 1
+		} else {
+			end = middle
+		}
+	}
+	return first
+}
+
+fn (mut m NamedCharacterReferenceMatcher) try_consume_using_prefix_lookup(c u8) bool {
+	candidate := m.prefix_lookup_text + c.ascii_str()
 	index := named_char_ref_lower_bound(candidate)
 	if index == named_char_ref_data.len || !named_char_ref_data[index].name.starts_with(candidate) {
 		return false
 	}
-	m.consumed = candidate
+	m.prefix_lookup_text = candidate
+	m.consumed_count = candidate.len
 	if named_char_ref_data[index].name == candidate {
-		m.last_match = named_char_ref_data[index].name
 		m.last_match_index = index
 	}
 	return true
@@ -75,12 +117,13 @@ fn (m NamedCharacterReferenceMatcher) code_points() ?NamedCharacterReferenceData
 }
 
 fn (m &NamedCharacterReferenceMatcher) last_match_ends_with_semicolon() bool {
-	return m.last_match.ends_with(';')
+	return m.last_match_index >= 0 && named_char_ref_data[m.last_match_index].name.ends_with(';')
 }
 
 // How many code points were consumed past the end of the longest complete match.
 fn (m &NamedCharacterReferenceMatcher) overconsumed_code_points() int {
-	return m.consumed.len - m.last_match.len
+	if m.last_match_index < 0 { return m.consumed_count }
+	return m.consumed_count - named_char_ref_data[m.last_match_index].name.len
 }
 
 // The XML adapter resolves complete named HTML references through the same
