@@ -300,6 +300,12 @@ fn hide_cookie_banners_with_dependencies(document &dom.Document) (int, bool) {
 	document_node := unsafe { &dom.Node(document) }
 	document_node.visit_subtree(fn [banners_ptr, text_sensitive_ptr] (node &dom.Node) dom.TraversalDecision {
 		element := node.as_element() or { return .@continue }
+		// Consent lightboxes can open a separate backdrop and trap focus.
+		// Keep their controls reachable even before the dialog opens.
+		name := element.local_name()
+		if name.ends_with('-lightbox') && has_cookie_banner_identity(name) {
+			return .skip_children_and_continue
+		}
 		mut matched := is_cookie_banner_container(element) && element.has_attribute('data-vox-cookie-blocked')
 		if !matched {
 			result, reads_text := cookie_banner_match_with_dependencies(element)

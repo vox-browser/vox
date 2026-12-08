@@ -151,6 +151,9 @@ def capture_vox(directory, replay, executable):
             dict(name=name, selector=selector, limit=4) for name, selector in SELECTORS.items()]))
         environment = native_capture_environment(directory / 'profile', replay.ready['ca'],
             directory / 'cache', audit, config, directory / 'adblock.jsonl', SETTLE_SECONDS)
+        # Exercise the ordinary blocker policy so hiding a blocking lightbox
+        # fails the same readiness check as a missing consent dialog.
+        environment.pop('VOX_BLOCK_COOKIE_BANNERS', None)
         environment.update(VOX_PROXY=replay.ready['proxy'], VOX_CAPTURE_DOCUMENT_ACTIVE='1',
             VOX_CAPTURE_RENDER_DEVICE_PIXEL_RATIO=str(SCALE), VOX_COOKIE_FILE='')
         command = [str(binary), '--headless=screenshot', '--screenshot', str(directory / 'document.png'),
