@@ -6,8 +6,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from test_chatgpt_libjs_guest import (
-    PROMPT, close_browser, focused_editor, verified_browser_revision, verify_shutdown_cache, visible_turn,
-    wait_for_code_cache_helpers,
+    FOLLOW_UP_PROMPT, PROMPT, close_browser, composer_window_point, focused_editor, follow_up_layout,
+    reveal_follow_up, verified_browser_revision, verify_shutdown_cache, visible_turn, wait_for_code_cache_helpers,
 )
 
 
@@ -61,6 +61,60 @@ class GuestAuditTest(unittest.TestCase):
         turn = dict(paragraphs=[element(PROMPT), element('hello')])
         self.assertIsNone(visible_turn(audit(**turn, stop=[element('Stop')])))
         self.assertIsNotNone(visible_turn(audit(**turn, stop=[element('Stop', width=0)])))
+
+    def test_follow_up_requires_ordered_visible_turns_in_the_original_conversation(self):
+        path = '/uc/first-thread'
+        replies = [element(PROMPT), element('hello'), element(FOLLOW_UP_PROMPT), element('goodbye')]
+        current = dict(audit(paragraphs=replies), url=f'https://chatgpt.com{path}?view=guest')
+        self.assertEqual(follow_up_layout(current, path), 'conversation paragraphs')
+        for alternate in ('https://chatgpt.com/uc/different-thread', 'https://chatgpt.com/',
+                          f'https://bogus.example{path}'):
+            self.assertIsNone(follow_up_layout(dict(current, url=alternate), path))
+        for paragraphs in [replies[1:], replies[:2] + replies[2:][::-1],
+                           [element(PROMPT, y=800)] + replies[1:], replies + [element('goodbye')]]:
+            with self.subTest(paragraphs=paragraphs):
+                changed = dict(audit(paragraphs=paragraphs), url=current['url'])
+                self.assertIsNone(follow_up_layout(changed, path))
+        generating = dict(audit(paragraphs=replies, stop=[element('Stop')]), url=current['url'])
+        self.assertIsNone(follow_up_layout(generating, path))
+
+    def test_follow_up_requires_roles_when_the_conversation_exposes_them(self):
+        path = '/c/thread'
+        expected = (('user', PROMPT), ('assistant', 'hello'),
+                    ('user', FOLLOW_UP_PROMPT), ('assistant', 'goodbye'))
+        roles = [element(text, **{'data-message-author-role': role}) for role, text in expected]
+        desktop = dict(audit(message_roles=roles), url=f'https://chatgpt.com{path}')
+        self.assertEqual(follow_up_layout(desktop, path), 'message roles')
+        roles[-1] = element('goodbye', **{'data-message-author-role': 'user'})
+        wrong_role = dict(audit(message_roles=roles, paragraphs=[element(text) for _, text in expected]),
+                          url=desktop['url'])
+        self.assertIsNone(follow_up_layout(wrong_role, path))
+
+    def test_native_scroll_reveals_retained_turns_that_are_above_the_viewport(self):
+        path = '/uc/thread'
+        after_reply = dict(audit(paragraphs=[element(PROMPT, y=-151), element('hello', y=-29),
+                                           element(FOLLOW_UP_PROMPT, y=111), element('goodbye', y=233)]),
+                           url=f'https://chatgpt.com{path}', page_zoom=1, viewport_top=88)
+        self.assertIsNone(follow_up_layout(after_reply, path))
+        self.assertEqual(follow_up_layout(after_reply, path, visible=False), 'conversation paragraphs')
+        visible = dict(after_reply, **audit(paragraphs=[element(PROMPT, y=87), element('hello', y=209),
+                                                      element(FOLLOW_UP_PROMPT, y=349), element('goodbye', y=471)]))
+        driver = Mock()
+        driver.request.return_value = dict(result=dict(scrolled=True))
+        with patch('test_chatgpt_libjs_guest.observe', return_value=visible) as observer:
+            self.assertIs(reveal_follow_up(driver, Path('/audit.json'), Mock(), after_reply, path), visible)
+            self.assertEqual(observer.call_args.args[3](visible), 'conversation paragraphs')
+            self.assertIsNone(observer.call_args.args[3](after_reply))
+        driver.request.assert_called_once_with('scroll-up', '35.0 331.0 192')
+
+    def test_click_uses_the_visible_composer_region_and_window_coordinates(self):
+        editor = element('', id='mobile-composer-prompt')
+        editor['rect'] = dict(x=-10, y=370, width=30, height=40)
+        snapshot = dict(audit(editor=[editor]), viewport_top=88, page_zoom=2)
+        self.assertEqual(composer_window_point(snapshot), (20, 842))
+        for alternate in (0, float('inf'), None):
+            with self.assertRaises(RuntimeError):
+                composer_window_point(dict(snapshot, page_zoom=alternate))
 
     def test_only_the_visible_focused_editor_is_used(self):
         mobile = element('', id='mobile-composer-prompt')

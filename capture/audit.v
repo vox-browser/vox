@@ -181,6 +181,9 @@ struct CaptureAudit {
 	fully_active           bool
 	viewport_width         int
 	viewport_height        int
+	// Window points from the top edge, and window points per CSS pixel.
+	viewport_top           f64
+	page_zoom              f64
 	display_device_pixel_ratio f64
 	rendering_device_pixel_ratio f64
 	layout_coordinate_scale f64
@@ -355,6 +358,8 @@ fn (app &BrowserApp) capture_audit_from_matches(config CaptureAuditConfig, match
 		fully_active:                app.document.is_fully_active()
 		viewport_width:              app.viewport_width
 		viewport_height:             app.viewport_height
+		viewport_top:                f64(app.page_top())
+		page_zoom:                   app.page_zoom
 		display_device_pixel_ratio: app.document.display_device_pixel_ratio()
 		rendering_device_pixel_ratio: app.document.rendering_device_pixel_ratio()
 		layout_coordinate_scale: app.document.layout_coordinate_scale()

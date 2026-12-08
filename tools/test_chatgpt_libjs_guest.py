@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Verify a live signed-out ChatGPT turn through the native Vox input view."""
+"""Verify a live signed-out ChatGPT conversation through the native Vox input view."""
 
 import argparse
 from contextlib import contextmanager
 import ctypes
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +21,7 @@ from measure_sealed_github_instructions import clean_environment, fingerprint
 
 
 PROMPT = 'reply with exactly hello'
+FOLLOW_UP_PROMPT = 'reply with exactly goodbye'
 SELECTORS = [
     dict(name='editor', selector='#mobile-composer-prompt, #prompt-textarea, textarea[name=prompt-textarea]',
          attributes=['id'], input_state=True),
@@ -28,6 +30,8 @@ SELECTORS = [
     dict(name='paragraphs', selector='main p'),
     dict(name='stop', selector='button[data-testid=stop-button], button[aria-label="Stop generating"]'),
 ]
+MESSAGE_ROLES = dict(name='message_roles', selector='[data-message-author-role=user], [data-message-author-role=assistant]',
+                     attributes=['data-message-author-role'])
 
 
 class Point(ctypes.Structure):
@@ -111,10 +115,16 @@ def use_laptop_display(required):
         restore()
 
 
+def audit_elements(audit, name):
+    return next((item['elements'] for item in audit.get('selections', []) if item['name'] == name), [])
+
+
 def visible_elements(audit, name):
-    elements = next((item['elements'] for item in audit.get('selections', []) if item['name'] == name), [])
-    width, height = audit['viewport_width'], audit['viewport_height']
-    return [element for element in elements
+    zoom = audit.get('page_zoom', 1)
+    if not (isinstance(zoom, (int, float)) and math.isfinite(zoom) and zoom > 0):
+        raise RuntimeError('The capture audit reported an invalid page zoom')
+    width, height = audit['viewport_width'] / zoom, audit['viewport_height'] / zoom
+    return [element for element in audit_elements(audit, name)
             if (box := element['rect'])['width'] > 0 and box['height'] > 0
             and box['x'] < width and box['y'] < height
             and box['x'] + box['width'] > 0 and box['y'] + box['height'] > 0]
@@ -145,6 +155,52 @@ def visible_turn(audit):
     return None
 
 
+def conversation_path(audit):
+    location = urlsplit(audit.get('url', ''))
+    path = location.path.rstrip('/')
+    if location.scheme == 'https' and location.hostname == urlsplit(URL).hostname:
+        if path.startswith(('/c/', '/uc/')):
+            return path
+    return None
+
+
+def follow_up_layout(audit, path, *, visible=True):
+    if not path or conversation_path(audit) != path or visible_elements(audit, 'stop'):
+        return None
+    expected = [PROMPT, 'hello', FOLLOW_UP_PROMPT, 'goodbye']
+    elements = visible_elements if visible else audit_elements
+    roles = elements(audit, 'message_roles')
+    if roles:
+        actual = [(element['attributes'].get('data-message-author-role'), element['text'].strip())
+                  for element in roles]
+        if actual == list(zip(('user', 'assistant', 'user', 'assistant'), expected)):
+            return 'message roles'
+        return None
+    paragraphs = [element['text'].strip() for element in elements(audit, 'paragraphs')]
+    if [text for text in paragraphs if text in expected] == expected:
+        return 'conversation paragraphs'
+    return None
+
+
+def element_window_point(audit, element):
+    zoom, top = audit.get('page_zoom'), audit.get('viewport_top')
+    if not (isinstance(zoom, (int, float)) and math.isfinite(zoom) and zoom > 0
+            and isinstance(top, (int, float)) and math.isfinite(top) and top >= 0):
+        raise RuntimeError('The capture audit did not report the document viewport position and zoom')
+    box = element['rect']
+    left, top_edge = max(box['x'] * zoom, 0), max(box['y'] * zoom, 0)
+    right = min((box['x'] + box['width']) * zoom, audit['viewport_width'])
+    bottom = min((box['y'] + box['height']) * zoom, audit['viewport_height'])
+    return (left + right) / 2, top + (top_edge + bottom) / 2
+
+
+def composer_window_point(audit):
+    editor = next(iter(visible_elements(audit, 'editor')), None)
+    if editor is None:
+        raise RuntimeError('The follow-up composer is outside the visible viewport')
+    return element_window_point(audit, editor)
+
+
 def observe(path, process, timeout, predicate, stage):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -159,6 +215,52 @@ def observe(path, process, timeout, predicate, stage):
             raise RuntimeError(f'Verification browser exited during {stage}')
         time.sleep(0.15)
     raise TimeoutError(f'Timed out waiting for {stage}')
+
+
+def submit_prompt(driver, audit_path, process, prompt, result):
+    driver.request('type', prompt)
+
+    def typed(audit):
+        editor = focused_editor(audit)
+        return editor and (editor.get('input') or {}).get('value', editor['text']) == prompt
+
+    observe(audit_path, process, 15, typed, 'the typed prompt')
+    result['typed_prompt'] = prompt
+    driver.request('type', '\r')
+
+
+def reveal_follow_up(driver, audit_path, process, audit, path):
+    if follow_up_layout(audit, path):
+        return audit
+    for name in ('message_roles', 'paragraphs'):
+        for element in visible_elements(audit, name):
+            if element['text'].strip() == 'goodbye':
+                x, y = element_window_point(audit, element)
+                delta = math.ceil(audit['viewport_height'] / 4)
+                response = driver.request('scroll-up', f'{x} {y} {delta}')['result']
+                if response.get('scrolled') is not True:
+                    raise RuntimeError(response.get('error', 'The history scroll was rejected'))
+                return observe(audit_path, process, 15, lambda a: follow_up_layout(a, path),
+                               'both replies visible after scrolling to the earlier turn')
+    raise RuntimeError('The follow-up reply was outside the visible viewport')
+
+
+def record_reply(result, audit, reply, message_layout):
+    result['reply'] = reply
+    result['message_layout'] = message_layout
+    result['runtime'] = vox_libjs_gate(audit)
+    result['document_url'] = audit['url']
+    if urlsplit(audit['url']).hostname != urlsplit(URL).hostname:
+        raise RuntimeError('The reply audit is outside ChatGPT')
+    result['native_script_errors'] = audit['native_reported_error_count']
+    if result['native_script_errors']:
+        raise RuntimeError('LibJS reported uncaught script errors')
+    cache = audit['compiled_javascript_cache']
+    result['native_entries'] = (cache.get('native_execution') or {}).get('entries', 0)
+    result['compiled_bodies'] = cache['native']['compiled_executables']
+    result['cache_hits'] = cache['native']['cache_hits']
+    result['cache_misses'] = cache['native']['cache_misses']
+    return cache
 
 
 def verified_browser_revision(receipt, executable_sha256):
@@ -247,7 +349,7 @@ def wait_for_code_cache_helpers(executable, profile, timeout=8):
     raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
 
 
-def check(output, laptop, lookup_seed=None):
+def check(output, laptop, lookup_seed=None, follow_up=False):
     output.mkdir(parents=True)
     control = output / 'control'
     control.mkdir()
@@ -258,7 +360,8 @@ def check(output, laptop, lookup_seed=None):
     audit_path = output / 'audit.json'
     shutdown_path = output / 'native-cache-final.json'
     config = output / 'audit-config.json'
-    config.write_text(json.dumps(dict(selectors=SELECTORS, describe_native_errors=True)))
+    selectors = SELECTORS + [MESSAGE_ROLES] if follow_up else SELECTORS
+    config.write_text(json.dumps(dict(selectors=selectors, describe_native_errors=True)))
     library = output / 'driver.dylib'
     build_js_engine_driver(library)
     environment = clean_environment()
@@ -298,30 +401,27 @@ def check(output, laptop, lookup_seed=None):
                                 lambda a: a.get('ready') == 'complete' and focused_editor(a),
                                 'the focused guest composer')
                 vox_libjs_gate(ready)
-                driver.request('type', PROMPT)
-
-                def typed(audit):
-                    editor = focused_editor(audit)
-                    return editor and (editor.get('input') or {}).get('value', editor['text']) == PROMPT
-
-                observe(audit_path, process, 15, typed, 'the typed prompt')
-                result['typed_prompt'] = PROMPT
-                driver.request('type', '\r')
-                final = observe(audit_path, process, 75, visible_turn, 'a visible hello reply')
-                result['reply'] = 'hello'
-                result['message_layout'] = visible_turn(final)
-                result['runtime'] = vox_libjs_gate(final)
-                result['document_url'] = final['url']
-                if urlsplit(final['url']).hostname != urlsplit(URL).hostname:
-                    raise RuntimeError('The reply audit is outside ChatGPT')
-                result['native_script_errors'] = final['native_reported_error_count']
-                if result['native_script_errors']:
-                    raise RuntimeError('LibJS reported uncaught script errors')
-                cache = final['compiled_javascript_cache']
-                result['native_entries'] = (cache.get('native_execution') or {}).get('entries', 0)
-                result['compiled_bodies'] = cache['native']['compiled_executables']
-                result['cache_hits'] = cache['native']['cache_hits']
-                result['cache_misses'] = cache['native']['cache_misses']
+                submit_prompt(driver, audit_path, process, PROMPT, result)
+                final = observe(audit_path, process, 75,
+                                lambda a: visible_turn(a) and (not follow_up or conversation_path(a)),
+                                'a visible hello reply')
+                cache = record_reply(result, final, 'hello', visible_turn(final))
+                if follow_up:
+                    path = conversation_path(final)
+                    if not focused_editor(final):
+                        x, y = composer_window_point(final)
+                        click = driver.request('click', f'{x} {y}')['result']
+                        if click.get('clicked') is not True:
+                            raise RuntimeError(click.get('error', 'The follow-up click was rejected'))
+                    observe(audit_path, process, 15,
+                            lambda a: conversation_path(a) == path and focused_editor(a),
+                            'the focused composer in the current conversation')
+                    follow_up_result = result['follow_up'] = {}
+                    submit_prompt(driver, audit_path, process, FOLLOW_UP_PROMPT, follow_up_result)
+                    final = observe(audit_path, process, 75, lambda a: follow_up_layout(a, path, visible=False),
+                                    'both replies in the same conversation')
+                    final = reveal_follow_up(driver, audit_path, process, final, path)
+                    cache = record_reply(follow_up_result, final, 'goodbye', follow_up_layout(final, path))
             except (OSError, RuntimeError, TimeoutError, ValueError) as error:
                 result['error'] = str(error)
             finally:
@@ -350,6 +450,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--built-in-display', action='store_true')
+    parser.add_argument('--follow-up', action='store_true',
+                        help='Submit a second prompt in the same conversation and check both replies')
     parser.add_argument('--lookup-only-from', type=Path, metavar='NATIVE_CACHE',
                         help='Copy an existing LibJS native cache and run without native compilation')
     args = parser.parse_args()
@@ -361,7 +463,7 @@ def main():
             parser.error('--lookup-only-from requires a LibJS native cache directory')
         if output.is_relative_to(lookup_seed):
             parser.error('--output must be outside the native cache seed')
-    return check(output, args.built_in_display, lookup_seed)
+    return check(output, args.built_in_display, lookup_seed, args.follow_up)
 
 
 if __name__ == '__main__':
