@@ -2659,17 +2659,18 @@ fn test_svg_radial_gradient_paints_retain_two_circle_linked_resource_algorithms(
 	assert serialized.contains('paint-order="stroke fill"')
 }
 
-fn test_svg_radial_gradient_object_bounding_box_defaults_match_cpp_width_resolution() {
+fn test_svg_radial_gradient_object_bounding_box_defaults_keep_unit_space() {
 	document := html.parse_document('<!doctype html><style>html, body { margin: 0 }</style><svg width="100" height="100"><defs><radialGradient id="spot"><stop stop-color="white"/><stop offset="100%" stop-color="black"/></radialGradient></defs><rect x="10" y="5" width="80" height="40" fill="url(#spot) red"/></svg>')
 	root := layout_document_typed_in_viewport(document, 120, 120)
 	paths := root.paint_commands().filter(it.kind == 'draw_svg_path')
 	assert paths.len == 1
 	gradient := paths[0].fill_radial_gradient() or { panic('missing default radial gradient') }
-	assert gradient.start_center == painting.Point{50, 25}
-	assert gradient.end_center == painting.Point{50, 25}
+	assert gradient.start_center == painting.Point{0.5, 0.5}
+	assert gradient.end_center == painting.Point{0.5, 0.5}
 	assert gradient.start_radius == 0
-	// SVGRadialGradientElement.cpp resolves object-box radii against width.
-	assert gradient.end_radius == 40
+	assert gradient.end_radius == 0.5
+	transform := gradient.gradient.gradient_transform or { panic('missing box transform') }
+	assert transform.a == 80 && transform.d == 40 && transform.e == 10 && transform.f == 5
 }
 
 fn test_svg_pattern_paints_retain_linked_tile_display_list() {
