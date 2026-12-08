@@ -778,6 +778,7 @@ fn install_document_layout_hook_with_callback(document &dom.Document,
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.set_layout_update_hook(dom.DocumentLayoutUpdateHook{
 		callback: callback
+		builds_initial_tree_from_scratch: true
 		style_did_update: document_layout_style_did_update
 		retire_native_layout: retire_native_document_layout
 		commit_position_options: commit_document_position_try_options

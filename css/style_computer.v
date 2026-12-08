@@ -2176,12 +2176,14 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
 	}
 
 	mut mutable_node := unsafe { &dom.Node(node) }
-	if node_invalidation.needs_relayout() {
-		mutable_node.set_needs_layout_update(.style_change)
-	}
-	if node_invalidation.needs_layout_tree_rebuild()
-		&& !style_change_cannot_change_layout_tree(node, is_display_none) {
-		mark_layout_tree_rebuild_for_style_change(node, .style_change)
+	if !node_invalidation.is_none() && node.document().needs_per_node_layout_invalidation() {
+		if node_invalidation.needs_relayout() {
+			mutable_node.set_needs_layout_update(.style_change)
+		}
+		if node_invalidation.needs_layout_tree_rebuild()
+			&& !style_change_cannot_change_layout_tree(node, is_display_none) {
+			mark_layout_tree_rebuild_for_style_change(node, .style_change)
+		}
 	}
 	mutable_node.set_needs_style_update(false)
 	invalidation = required_invalidation_after_style_change_or(invalidation, node_invalidation)
