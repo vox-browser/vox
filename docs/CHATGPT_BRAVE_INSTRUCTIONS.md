@@ -65458,3 +65458,284 @@ Peak sampled RSS was 750,796,800 bytes. The trial interval was
 The scoped two-unit lookup savings support keeping the scanner
 enabled. The Promise fixture showed no clear reduction. The whole-page
 effect and the 5,000,000-instruction broad verification checkpoint remain open.
+
+## LibJS arena heap-section lookup (2026-12-08)
+
+The vector marker checks a conservative 4,096-bucket map after a
+block-header cache miss. The prototype read one byte per bucket using
+the same folded 1 MiB sections, address bounds, header validation and
+interior-pointer handling.
+The collector rebuilt the table under its lock and retained the conservative
+all-sections fallback for incremental marking and wide section spans.
+`VOX_JS_HEAP_BYTE_ARENA_SECTIONS=0` selected the bitmap in the prototype
+binary. The trained-cache results led to restoring the bitmap in production.
+
+### Collector measurements and ownership
+
+The first prototype expanded the per-chunk header cache from eight to
+32 entries. It saved 42.27% in the deliberately colliding layout with
+either marker count. The other layouts ranged from 1.04% fewer to
+0.71% more instructions. The prototype was reverted. A separate
+archived baseline with the original eight-entry cache rejected
+9,996,118 and 7,514,843 candidate words at the heap-section filter.
+It scanned 634,177,224 and 471,608,280 vector root bytes, respectively.
+The six and five main-thread collections used 1,232,611,746 and
+968,055,593 instructions before PNG capture. The separately
+instrumented baseline used executable SHA-256
+`88a2827d9405cc3567975d7e08537bcdf640af4a1fae1cdda46a935ada4e62fd`.
+Both captures passed with the browser, driver and guard exiting 0.
+
+The standalone collector fixture scanned 64 MiB of arena roots in each of
+six full collections per run. Both implementations used the same
+`clang -O3 -pthread` executable, with fresh processes and seven
+alternating pairs for each layout and marker count. The fixture
+verified the active marker count and checked the mark bits, interior
+addresses and payloads of all 1,024 coverage objects in every nonempty
+run. The mixed layout supplied rejected candidates at an eight-word
+stride. The dense layout supplied them at every remaining word.
+The 140 header-cache prototype trials and 196 byte-index trials
+all passed. CPU counts are process-wide through the last collection.
+
+| Markers | Root layout | Bitmap median | Byte-index median | Change |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Empty | 148,704,242 | 148,832,065 | +0.086% |
+| 1 | Clustered | 146,127,110 | 145,741,125 | −0.264% |
+| 1 | Spaced | 114,364,080 | 114,369,291 | +0.005% |
+| 1 | Adjacent aliases | 1,649,571,923 | 1,649,189,113 | −0.023% |
+| 1 | Header collisions | 2,846,646,972 | 2,695,926,233 | −5.295% |
+| 1 | Mixed rejections | 253,431,144 | 234,480,541 | −7.478% |
+| 1 | Dense rejections | 1,135,501,778 | 983,748,649 | −13.364% |
+| 4 | Empty | 148,791,245 | 148,498,295 | −0.197% |
+| 4 | Clustered | 147,766,258 | 146,915,712 | −0.576% |
+| 4 | Spaced | 116,101,795 | 115,808,918 | −0.252% |
+| 4 | Adjacent aliases | 1,655,502,900 | 1,650,499,433 | −0.302% |
+| 4 | Header collisions | 2,850,954,381 | 2,703,776,017 | −5.162% |
+| 4 | Mixed rejections | 256,442,747 | 238,349,045 | −7.056% |
+| 4 | Dense rejections | 1,136,688,075 | 990,021,929 | −12.903% |
+
+The byte index used fewer instructions in every collision, mixed and
+dense pair. The fixture driver and guard exited 0 for both prototypes.
+Byte-index fixture executable SHA-256 was
+`38b944d95c62e17d12c27936a526a0522139770413ab09d2e51b57b4d790fac8`.
+
+The focused root test interleaves allocation order across the scan,
+retains odd-byte interior pointers past a section boundary, and checks
+ownership through scope retirement and forced collection. The exact AST
+corpus still reports `classes.js` as its sole mismatch, with 99/100
+fixtures passing.
+
+All 23 focused executions passed. The root, scope, and collection-trigger
+suites ran with poisoned production preallocation under both lookup
+settings. Root tests also used four markers and exercised the scalar,
+unfiltered, and explicit-offset paths. Weak-reference and Promise-budget
+tests ran under default GC, GC-none and poisoned preallocation with both
+settings. The compiler was V 0.5.3 `8f00b73`, with
+`-enable-globals -memory-limit 10G -cc clang`. The staged V added
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` for preallocation.
+Compiler and runtime guards exited 0 and peaked at 1,677,524,992
+and 86,736,896 sampled bytes.
+
+Four separate guarded executions enabled incremental collection. All 4,096
+buckets were permissive under each representation, and the live roots
+survived with both one and four markers.
+
+### Prototype production build and live ChatGPT
+
+Commit `d4886f2bb` built with 33 parallel C units. Receipt
+`20261208-060817-39f6359e` recorded build and smoke exits 0 and 0.
+Peak sampled RSS was 10,894,786,560 and 39,403,520 bytes, respectively.
+Executable SHA-256 was
+`d37ba922d3def6b0271c30a1f002e4e9a8a1d359d67bfc3a6769a62e7da448af`.
+The stable build-input seal was
+`8cc6e7b6d8542360384c1d6732b5c6e59b18b5cc3795d402b6cc4097ccd483c2`.
+The staged compiler SHA-256 was
+`42ede0a0685ea5285ca4ec84d79007735b2c761cde4c54b1a0a1471a0341f2f4`.
+
+The signed-out live visit ran in a fresh process on the built-in display
+through the configured SOCKS route. It submitted the prompt and displayed
+“hello” with 879,267 native LibJS entries, 9,021 compiled bodies and zero
+uncaught script errors. The JavaScriptCore context stayed uninitialized.
+The browser and guard exited 0. The guard peaked at 971,456,512 sampled bytes.
+
+### Archived launch validation
+
+The archived homepage replayed the original author scripts at their
+original origins. Both browsers used the same reference PNG and
+passed the retained content audit. Both browsers used private profiles,
+an unfocused 1024×768 viewport at 2× and a five-second settle. The operating
+system retained filesystem and shader caches. Core Graphics checked actual
+built-in display placement. The hardware counts start at exclusive
+resource coalition creation, including exited owned work. Vox ends at
+PNG encoding. Brave brackets encoding and CDP delivery. The interval
+excludes GPU work and processes outside the owned coalition.
+
+Archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Pixel comparator SHA-256 was
+`4d90baddc7f789da0f380ace82e12df1fed21d7a2b99ec25756052b4e3d06c9b`.
+Brave 158.1.100.62 executable SHA-256 was
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+Brave Browser Framework SHA-256 was
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+libVoxAVIF.dylib SHA-256 was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+The bundled LibJS runner dylib SHA-256 was
+`26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+
+#### Collector eligibility
+
+Two instrumented same-executable pairs checked the selected representation
+at capture and recorded main-thread collection stages. The collector
+processed millions of rejected candidate words under both settings.
+Collections and root bytes varied between visits. The diagnostic confirms
+that ChatGPT reaches the new lookup.
+
+| Pair | Representation | Collections | Root bytes | Section rejections | Main-thread collection instructions |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Byte index | 7 | 707,042,864 | 10,701,144 | 1,390,197,398 |
+| 1 | Bitmap | 5 | 505,914,288 | 7,108,980 | 940,043,319 |
+| 2 | Bitmap | 6 | 681,987,608 | 10,786,450 | 1,322,760,810 |
+| 2 | Byte index | 6 | 599,573,768 | 9,026,540 | 1,095,297,556 |
+
+All four instrumented captures passed. The driver and guard exited 0.
+The guard adopted eight process identities, including all four browser
+roots, and peaked at 746,668,032 sampled bytes.
+
+#### Cold launches against Brave
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,481,483,621 | 16,963,133,034–16,963,802,798 | 5,288 |
+| 2 | 24,608,318,688 | 16,761,507,654–16,775,977,886 | 6,688 |
+| 3 | 24,410,402,229 | 16,796,004,749–16,796,025,499 | 7,203 |
+| 4 | 25,596,116,477 | 16,674,366,987–16,686,744,371 | 6,563 |
+| 5 | 24,244,945,022 | 16,678,514,293–16,694,186,342 | 6,692 |
+| 6 | 24,563,759,243 | 16,664,128,495–16,666,076,773 | 6,435 |
+| 7 | 25,150,301,078 | 16,987,385,792–16,995,045,142 | 6,432 |
+
+The median was **24,563,759,243** for Vox and **16,761,507,654** for Brave’s lower bound.
+The worst ratio was **1.5360**. The exact 5%-below-Brave gate failed (2,559,611,647,700 > 1,583,092,207,025).
+All fourteen launches passed content, exact pixels, ownership, built-in placement and browser exit checks.
+
+Driver and guard exited 1. The guard adopted all 14 browser roots and 56 process identities total,
+with a peak of 872,529,920 sampled bytes. Trial interval and launch load were 03:10:57–03:13:28 UTC, 10.61–16.46 one-minute load on 18 CPUs.
+
+#### Same-executable cold controls
+
+| Pair | Bitmap instructions | Byte-index instructions | Compiled bodies, bitmap / byte index |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,096,836,910 | 25,549,351,664 | 5,674 / 6,436 |
+| 2 | 24,521,941,582 | 24,416,896,217 | 5,278 / 5,148 |
+| 3 | 24,542,400,226 | 24,009,568,804 | 5,288 / 5,540 |
+| 4 | 24,517,583,053 | 24,964,535,657 | 5,286 / 5,795 |
+
+The median changed from 24,532,170,904.0 to 24,690,715,937.0 (+0.65%).
+The byte index used fewer instructions in 2 of 4 pairs.
+The conservative separation was -1,031,768,611 instructions.
+
+Driver and guard exited 0. The guard adopted all 8 browser roots and 16 process identities total,
+with a peak of 764,231,680 sampled bytes. Trial interval and launch load were 03:13:35–03:14:59 UTC, 13.03–15.36 one-minute load on 18 CPUs.
+
+#### Fresh-process native cache reuse
+
+Four visits trained the native cache. The last two visits used
+`/usr/bin/false` as the compiler and checked the cache at capture
+and after shutdown. Each visit opened a fresh browser with a private
+HTTP cache on the built-in display.
+
+| Pair | Lookup | Compiled bodies | Cache hits | Cache misses | Native entries |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Byte index | 5,537 | 0 | 4,406 | 25,787 |
+| 1 | Bitmap | 1,880 | 3,138 | 1,256 | 277,654 |
+| 2 | Bitmap | 9 | 4,400 | 9 | 391,794 |
+| 2 | Byte index | 0 | 4,395 | 0 | 391,777 |
+| 3 | Byte index | 0 | 4,395 | 0 | 391,777 |
+| 3 | Bitmap | 0 | 4,405 | 0 | 391,868 |
+
+Both compiler-disabled visits recorded zero misses, invalid entries,
+pending bodies and compiler calls at capture and on shutdown.
+
+Driver and guard exited 0. The guard adopted all 6 browser roots and 12 process identities total,
+with a peak of 726,384,640 sampled bytes. Trial interval and launch load were 03:15:06–03:16:08 UTC, 13.19–13.94 one-minute load on 18 CPUs.
+
+#### Same-executable trained-cache controls
+
+Both settings used fresh HTTP caches and privately copied the same trained
+native cache. The compiler was disabled. Native cache auditing was enabled
+for both settings. No collector counters or stage timings were enabled.
+
+| Pair | Bitmap instructions | Byte-index instructions | Native cache hits, bitmap / byte index |
+| ---: | ---: | ---: | ---: |
+| 1 | 21,215,491,683 | 22,017,006,724 | 4,403 / 4,403 |
+| 2 | 22,055,974,754 | 22,079,799,954 | 4,403 / 4,403 |
+| 3 | 21,199,626,197 | 21,991,230,523 | 4,401 / 4,405 |
+| 4 | 21,190,245,787 | 21,261,592,496 | 4,395 / 4,395 |
+
+The median changed from 21,207,558,940.0 to 22,004,118,623.5 (+3.76%).
+The byte index used fewer instructions in 0 of 4 pairs.
+The conservative separation was -889,554,167 instructions.
+
+Driver and guard exited 0. The guard adopted all 8 browser roots and 16 process identities total,
+with a peak of 603,095,040 sampled bytes. Trial interval and launch load were 03:16:18–03:17:43 UTC, 13.25–15.04 one-minute load on 18 CPUs.
+
+All eight visits had zero cache misses, invalid entries, pending bodies
+and compiler calls at capture and shutdown. The cache snapshot contained
+354 files and 69,968,655 bytes, with a path-and-content SHA-256 of
+`9098efca2e5547a4e5b70370f20c62491f0360c49334fec7fc5b4a057200ec2f`.
+The harness verified the source snapshot after every trial.
+
+The cold controls split two pairs each way as native compilation varied.
+With the compiler disabled, the byte index used more instructions in all
+four pairs, including three with identical cache-hit counts. The
+collector-only savings did not translate into a measured page improvement.
+The bitmap was restored. The 5,000,000-instruction broad-check checkpoint
+was not triggered.
+
+### Restored production bitmap
+
+Commit `ad0f09aa1` restored the original collector source and retained
+the strengthened root-retention test. The focused production test
+passed with one and four markers. The build and smoke checks exited 0.
+The managed receipt was `20261208-061849-151a1b68`.
+
+Restored executable SHA-256 was
+`5270c623dbb2370d5de6656ba3fdb7417ba3a9cb2315bfe57be7264b0e7d6ee5`. Its stable build-input seal was
+`55e0304bc98d964f5fb8bfd1e1566785ec41b42a0704272c537335be776c3500`.
+The build and smoke guards peaked at 9,209,610,240
+and 54,558,720 sampled bytes, respectively.
+
+A fresh signed-out ChatGPT session on the built-in display submitted
+the prompt and displayed “hello” through the configured SOCKS route.
+The live audit recorded 897,018 native LibJS entries,
+8,717 compiled bodies, and zero uncaught script errors.
+The browser and guard exited 0.
+Peak sampled live RSS was 971,325,440 bytes.
+
+Two visits reopened 4,403 compiled bodies each from the prototype’s
+cache. Both passed content, exact pixels, ownership and built-in placement.
+One passed the strict cache check. The other recorded one missing body
+at capture and shutdown and an exit from the disabled compiler command.
+Both browser processes exited 0. The driver and guard exited 1.
+
+Four fresh visits then trained the cache on the restored build. Two
+compiler-disabled revisits reopened 4,403 and 4,395 bodies. The first
+was clean, and the second recorded one miss. All six visits passed
+content, exact pixels, built-in placement and browser exit checks.
+The driver and guard exited 1 under the strict zero-miss check.
+
+Two further training visits used 11- and 15-second settles, seeded
+from that cache. The second training visit compiled one additional body.
+Two compiler-disabled visits used the original five-second settle. Both
+passed the strict cache check at capture and shutdown.
+
+| Visit | Compiled bodies reopened | Cache misses |
+| ---: | ---: | ---: |
+| 1 | 4,405 | 0 |
+| 2 | 4,395 | 0 |
+
+All four visits passed content, exact pixels, built-in placement and
+browser exit checks. The driver and guard exited 0.
+The guard adopted 8 process identities including all four
+browser roots, with a peak of 601,505,792 sampled bytes.
