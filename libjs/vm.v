@@ -248,6 +248,7 @@ mut:
 	regexp_match_scratch &RegexVmScratch = unsafe { nil }
 	regexp_engine_cache []RegexEngineCacheEntry
 	short_utf8_strings map[string]&PrimitiveString
+	short_utf8_cache &ShortUtf8Cache = unsafe { nil }
 	generated_string_cache []?&PrimitiveString
 	native_type_names []&PrimitiveString
 	global_binding_hints []GlobalBindingHint
@@ -389,6 +390,7 @@ pub fn VM.create() &VM {
 		stack_info_:                StackInfo.new()
 		interpreter_stack_:         InterpreterStack.new()
 		string_to_atom_cache:       []StringToAtomCacheEntry{len: string_to_atom_cache_size}
+		short_utf8_cache:           if use_short_utf8_slots { &ShortUtf8Cache{} } else { unsafe { nil } }
 		fly_string_cache:           []?&PrimitiveString{len: fly_string_cache_size, init: none}
 		numeric_string_cache:       []?&PrimitiveString{len: numeric_string_cache_size, init: none}
 		large_numeric_string_cache: []NumericStringCacheEntry{len: large_numeric_string_cache_size}
@@ -1407,6 +1409,13 @@ pub fn (vm &VM) gather_roots(mut roots HeapRoots) {
 		for value in buffer.values { roots.add_value(value) }
 	}
 	for _, cached in vm.short_utf8_strings { roots.add(voidptr(cached)) }
+	if vm.short_utf8_cache != unsafe { nil } {
+		roots.add(voidptr(vm.short_utf8_cache))
+		for index in 0 .. vm.short_utf8_cache.count {
+			entry := unsafe { &vm.short_utf8_cache.entries[index] }
+			roots.add(voidptr(entry.value))
+		}
+	}
 	for entry in vm.generated_string_cache { if cached := entry { roots.add(voidptr(cached)) } }
 	roots.add(voidptr(vm.empty_string_))
 	for cached in vm.single_ascii_character_strings {

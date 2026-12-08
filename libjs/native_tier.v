@@ -52,6 +52,8 @@ pub mut:
 	slow_steps u64
 	function_environments_reused u64
 	generated_string_hits u64
+	short_utf8_slot_hits u64
+	short_utf8_slot_misses u64
 	argument_workspace_calls u64
 	stack_argument_snapshots u64
 	single_call_arguments_borrowed u64
