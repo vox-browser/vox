@@ -70,7 +70,11 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 		165, 174, 255, 263, 264, 271, 511, 512, 519, 520, 959, 1015, 1023, 1024, 1025,
 		1032, 1035, 2047, 2048, 2065, 2084]
 	mut weak := []voidptr{cap: offsets.len}
-	for index, offset in offsets {
+	for index in 0 .. offsets.len {
+		// Interleave allocations across the two halves of the scan. The
+		// marker sees roots in address order, separate from allocation order.
+		position := if index % 2 == 0 { index / 2 } else { (offsets.len + 1) / 2 + index / 2 }
+		offset := offsets[position]
 		entered := js_heap_enter()
 		bytes := if index == 0 { 2 * 1024 * 1024 } else { 128 * 1024 }
 		object := unsafe { &u64(malloc_noscan(bytes)) }
