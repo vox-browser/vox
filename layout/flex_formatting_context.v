@@ -285,6 +285,31 @@ fn flex_base_size_for_definite_basis(item &Node, item_state &UsedValues, base CS
 	return flex_base_size_after_cross_constraints(item, item_state, base, row_axis)
 }
 
+// Flex-basis sizes a table's content box along its inline axis. The
+// anonymous wrapper's own border/padding are zero, so recover the table edges.
+fn flex_table_definite_basis_extra(item &Node, row_axis bool, containing_width CSSPixels) CSSPixels {
+	if !item.is_table_wrapper()
+		|| row_axis != (item.computed_values().writing_mode() == .horizontal_tb) {
+		return CSSPixels.new(0)
+	}
+	for table in item.children() {
+		if !table.display().is_table_inside() { continue }
+		computed := table.computed_values()
+		if computed.box_sizing() == .border_box || computed.border_collapse() == .collapse {
+			return CSSPixels.new(0)
+		}
+		mut edges := CSSPixels.new(0)
+		for property in if row_axis { [css.PropertyID.padding_left, .padding_right] } else { [css.PropertyID.padding_top, .padding_bottom] } {
+			edges = edges.plus(css_px(computed.length_percentage_to_px(property, containing_width.to_double()) or { 0.0 }))
+		}
+		for property in if row_axis { [css.PropertyID.border_left_width, .border_right_width] } else { [css.PropertyID.border_top_width, .border_bottom_width] } {
+			edges = edges.plus(css_px(resolve_used_border_width(computed, property)))
+		}
+		return edges
+	}
+	return CSSPixels.new(0)
+}
+
 fn flex_base_width(mut state LayoutState, item &Node, container_state &UsedValues, item_state &UsedValues) CSSPixels {
 	container_width := container_state.content_width()
 	computed := item.computed_values()
@@ -292,7 +317,7 @@ fn flex_base_width(mut state LayoutState, item &Node, container_state &UsedValue
 	if !basis.is_content && !basis.size.is_auto()
 		&& (!basis.size.is_stretch() || flex_stretch_basis_is_definite(item_state, true)) {
 		if value := resolve_layout_content_size(item, basis.size, container_width, item_state, true) {
-			return flex_base_size_for_definite_basis(item, item_state, value, true)
+			return flex_base_size_for_definite_basis(item, item_state, value.plus(flex_table_definite_basis_extra(item, true, container_width)), true)
 		}
 	}
 	if basis.size.is_auto() {
@@ -336,11 +361,11 @@ fn flex_base_height(mut state LayoutState, item &Node, container_height ?CSSPixe
 		&& (!basis.size.is_stretch() || flex_stretch_basis_is_definite(item_state, false)) {
 		if height := container_height {
 			if value := resolve_layout_content_size(item, basis.size, height, item_state, false) {
-				return flex_base_size_for_definite_basis(item, item_state, value, false)
+				return flex_base_size_for_definite_basis(item, item_state, value.plus(flex_table_definite_basis_extra(item, false, if containing := item_state.containing_block_used_values() { containing.content_width() } else { CSSPixels.new(0) })), false)
 			}
 		} else if !basis.size.contains_percentage() {
 			if value := resolve_layout_content_size(item, basis.size, CSSPixels.new(0), item_state, false) {
-				return flex_base_size_for_definite_basis(item, item_state, value, false)
+				return flex_base_size_for_definite_basis(item, item_state, value.plus(flex_table_definite_basis_extra(item, false, if containing := item_state.containing_block_used_values() { containing.content_width() } else { CSSPixels.new(0) })), false)
 			}
 		}
 	}
