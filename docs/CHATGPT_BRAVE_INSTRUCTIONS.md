@@ -70740,3 +70740,99 @@ updates completed with HTTP 200 and curl result zero. All reply audits
 recorded zero uncaught script errors, and the browser, verifier and guard
 exited zero. The fault recorder check passed, and the verifier removed its
 temporary transfer logs.
+
+### Refresh the cold ChatGPT comparison against Brave
+
+The launch comparison uses the original archived author scripts, fresh
+private profiles and caches, a 1024×768 CSS-pixel viewport at 2× scale, and
+five seconds of settling. It retains OS file and shader caches. The replay
+serves the retained bytes at the original origin. Both browsers capture
+unfocused documents in visible windows on the laptop's built-in display.
+WindowServer bounds sampled for each measured browser root verified the
+placement throughout each trial.
+
+Both counters start at exclusive resource-coalition creation and include
+browser and window startup. Vox ends at its encoded-PNG marker. Brave's
+interval brackets CDP screenshot delivery and includes target setup.
+The counts exclude work outside the measured coalitions. The archive
+manifest and pixel reference SHA-256 values remain
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`, with executable and framework
+SHA-256 values
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The first preflight ended before either browser launched because the shared
+pixel comparator aborted while comparing the reference with itself. The
+replacement was built from `tools/pixel_diff.v` with V `7ffce10`,
+`-b c -cc clang -gc none -enable-globals -memory-limit 10G`. Its self-check
+found zero differing pixels across all 3,145,728 pixels. Its SHA-256 was
+`3fe5391dc936f88f4cc149e87041033a16f9917258e3ed44cafa3f66871410e2`.
+
+#### Published build with eager image requests
+
+The first seven pairs pinned the latest completed build at launch,
+`5f2e08de1`, with 33 parallel production C units and executable SHA-256
+`e00fc62fe59d9c859be2e78cdbac82cf679b09449eaa90c0eb51b54352dc69b1`.
+
+| Pair | Vox launch instructions | Brave launch interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,847,522,601 | 17,247,375,968–17,256,544,031 | 7,207 |
+| 2 | 24,808,344,971 | 17,174,838,178–17,200,640,310 | 7,071 |
+| 3 | 24,636,812,935 | 16,944,113,985–16,953,138,633 | 7,077 |
+| 4 | 23,919,565,249 | 17,050,322,285–17,050,322,285 | 6,698 |
+| 5 | 24,186,045,542 | 17,046,109,144–17,049,082,178 | 6,815 |
+| 6 | 24,837,595,241 | 17,118,239,326–17,125,692,508 | 6,825 |
+| 7 | 24,802,264,151 | 16,944,436,014–16,957,487,029 | 7,081 |
+
+The Vox median was 24,636,812,935 instructions. Brave's median lower
+bound was 17,050,322,285. The highest Vox count divided by the lowest
+Brave lower bound was 1.4659. The five-percent target failed
+(`2,483,759,524,100 <= 1,609,690,828,575`), so the driver and guard exited 1.
+All fourteen browsers exited zero and passed the content, exact pixel,
+ownership and built-in display checks. The guard adopted 55 processes
+and sampled 872,824,832 bytes peak RSS. One-minute host loads ranged
+from 36.74 to 57.80.
+
+#### Published build after the eager image request revert
+
+The second cohort pinned `aeff7e42c`, also built with 33 parallel production
+C units. The executable SHA-256 was
+`a7d79207d811683c47230489b5ccc1ff0bc26a26e6782ce63d30ba7e30ed13b6`.
+Both cohorts used the same Brave executable, archive, reference and pixel
+tool hashes.
+
+| Pair | Vox launch instructions | Brave launch interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,988,001,106 | Ownership rejected | 6,435 |
+| 2 | 24,849,128,041 | 17,100,114,926–17,107,749,954 | 6,823 |
+| 3 | 23,741,381,008 | 16,981,585,663–16,997,544,044 | 7,074 |
+| 4 | 24,801,220,742 | 17,026,682,012–17,033,276,590 | 7,074 |
+| 5 | 24,723,487,969 | 17,045,100,267–17,060,697,164 | 7,077 |
+| 6 | 24,686,106,363 | 17,046,237,678–17,058,847,901 | 7,202 |
+| 7 | 23,817,895,592 | 17,116,619,537–17,119,997,729 | 7,331 |
+
+The first Brave trial rejected a renderer whose arguments and parent PID
+pointed to a separate concurrent headless test. The renderer exited before
+its identity and coalition could be verified. The measured Brave window
+stayed on the built-in display and its cleanup exited zero. Its PNG also
+matched the reference in a separate comparison after the cohort. The
+ownership failure invalidates the seven-pair result.
+
+The remaining six pairs and all seven Vox launches passed the content,
+pixel, placement and ownership checks. Vox executed LibJS in every launch
+and reported zero uncaught script errors. The driver and guard exited 1 for
+the rejected trial. The guard adopted 53 processes and sampled 888,504,320
+bytes peak RSS. One-minute host loads ranged from 26.78 to 39.14.
+
+Two live signed-out LibJS visits on the laptop display reached ChatGPT's
+sign-in alert before the first reply. The first used the reverted cohort's
+executable and recorded the alert at 6.958512 seconds after Enter. The
+managed worker published a new executable between visits from the
+documentation-only revision `65a51336a`, SHA-256
+`7ec3534a6ff0d260d8ff2c36d09185c15875f546257b0316c84a38bdd1d45086`.
+That visit recorded the alert at 5.452276 seconds. All three setup requests
+returned HTTP 200 in both visits, and neither visit started a conversation
+update. The browsers exited zero and each verifier drained one cache helper.
+Both guards completed normally with verifier status 1 for the sign-in alert.
