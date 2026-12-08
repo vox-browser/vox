@@ -37,3 +37,42 @@ globalThis.fragmentElementsPassed=true;
 	assert messages == []string{}
 	assert runtime.evaluate_host('fragmentElementsPassed')! == 'true'
 }
+
+fn test_compact_fragment_selectors_allow_logical_tree_overrides() {
+	mut document := html.parse_document('<!doctype html><main id="host"></main>')
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	run_document_javascript(document, 'https://fragment.test/', [r'
+const fragment=document.createDocumentFragment(),child=document.createElement("span");
+child.id="child";
+fragment.appendChild(child);
+const nativeOne=DocumentFragment.prototype.querySelector,nativeAll=DocumentFragment.prototype.querySelectorAll;
+for(const name of ["querySelector","querySelectorAll"]){
+ const descriptor=Object.getOwnPropertyDescriptor(DocumentFragment.prototype,name);
+ if(!descriptor.writable||!descriptor.enumerable||!descriptor.configurable||Object.hasOwn(fragment,name))throw Error(name+" descriptor");
+}
+if(nativeOne.call(fragment,"#child")!==child||nativeAll.call(fragment,"span")[0]!==child)throw Error("native selectors");
+const logical=Object.create(DocumentFragment.prototype,{
+ querySelector:{value:selector=>host.querySelector(selector)},
+ querySelectorAll:{value:selector=>host.querySelectorAll(selector)}
+});
+Object.setPrototypeOf(fragment,logical);
+host.appendChild(fragment);
+if(nativeOne.call(fragment,"#child")!==null||nativeAll.call(fragment,"span").length!==0)throw Error("drained fragment");
+if(fragment.querySelector("#child")!==child||fragment.querySelectorAll("span")[0]!==child)throw Error("logical selectors");
+const shadow=host.attachShadow({mode:"open"}),rendered=document.createElement("strong");
+shadow.appendChild(rendered);
+if(shadow.querySelector("strong")!==rendered||nativeAll.call(shadow,"strong")[0]!==rendered)throw Error("shadow selectors");
+for(const invoke of [()=>nativeOne.call(host,"span"),()=>nativeOne.call(fragment),()=>nativeAll.call(fragment,Symbol())]){
+ let rejected=false;
+ try{invoke();}catch(error){rejected=error instanceof TypeError;}
+ if(!rejected)throw Error("selector validation");
+}
+console.log("fragment selectors passed");
+'], runtime, mut messages)
+	assert messages == ['fragment selectors passed'], messages.join('\n')
+}

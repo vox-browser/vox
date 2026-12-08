@@ -11,6 +11,15 @@ function __compactFragmentState(receiver){
  if(!state||state.nodeType!==11)throw new TypeError("Illegal DocumentFragment receiver");
  return state;
 }
+for(const name of ["querySelector","querySelectorAll"]){
+ const method={[name](selectors){
+  const state=__compactFragmentState(this);
+  if(arguments.length===0)throw new TypeError(name+" requires a selector");
+  if(typeof selectors==="symbol")throw new TypeError("Cannot convert a Symbol to a string");
+  return __queryElements(state.bridgeKey,name,String(selectors));
+ }}[name];
+ Object.defineProperty(DocumentFragment.prototype,name,{value:method,writable:true,enumerable:true,configurable:true});
+}
 for(const [name,relation] of [["firstElementChild","first"],["lastElementChild","last"]]){
  Object.defineProperty(DocumentFragment.prototype,name,{get:function(){
   return __queryElements(__compactFragmentState(this).bridgeKey,"elementRelative",relation);
