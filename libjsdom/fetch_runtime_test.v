@@ -5,6 +5,7 @@ import dom
 import fetch
 import html
 import http
+import layout
 import libjs
 import os
 import rand
@@ -17,6 +18,7 @@ mut:
 	methods []string
 	bodies []string
 	errors []string
+	streaming_response_body ?&fetch.Body
 }
 
 fn native_fetch_fixture() !(&Host, &libjs.VM, &dom.Document, &FetchObservations) {
@@ -39,7 +41,11 @@ fn native_fetch_fixture() !(&Host, &libjs.VM, &dom.Document, &FetchObservations)
 		mut response := fetch.Response.create()
 		response.url_list = request.url_list.clone()
 		response.header_list.append(http.Header{name: 'Content-Type', value: 'application/json'})
-		response.set_body_bytes('{"answer":42}'.bytes())
+		if body := record.streaming_response_body {
+			response.body = body
+		} else {
+			response.set_body_bytes('{"answer":42}'.bytes())
+		}
 		return response
 	}})!
 	return host, vm, document, seen
@@ -160,5 +166,99 @@ fn test_native_fetch_callbacks_reuse_compiled_entries_in_a_fresh_vm_without_comp
 		vm.close_native_code()!
 		host.close()
 		document.finalize()
+	}
+}
+
+fn test_native_fetch_stream_callbacks_measure_updated_inline_layout() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-fetch-geometry-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut cold_geometry := ''
+	for lookup_only in [false, true] {
+		mut host, mut vm, mut document, mut seen := native_fetch_fixture()!
+		defer {
+			vm.close_native_code() or {}
+			host.close()
+			document.destroy_a_document_and_its_descendants()
+			document.finalize()
+			document.release_native_storage()
+		}
+		document.enable_native_storage()
+		layout.enable_native_paint_tree_storage(document)
+		mut navigable := &dom.Navigable{active_document_: document, is_top_level_traversable_: true}
+		navigable.traversable_navigable_ = navigable
+		document.set_cached_navigable(navigable)
+		mut page_body := document.body()?
+		page_body.set_inner_html('<p style="width:120px;font:16px/20px monospace"><span id="reply">Start</span></p>')!
+		_ = layout.run_document_layout(document, 320, 240)?
+
+		body := fetch.Body.streaming()
+		seen.streaming_response_body = body
+		// Keep the transport-side stream before Fetch installs the response
+		// handover transform. Closing that source also runs Fetch's EOF hook.
+		mut receiver := fetch.FetchedDataReceiver.create_for_stream(body.stream())
+		receiver.set_body(body)
+		vm.enable_native_code_cache_with_options(directory,
+			if lookup_only { '/usr/bin/false' } else { '/usr/bin/clang' },
+			libjs.NativeCodeCacheOptions{lookup_only: lookup_only})!
+		vm.diagnose_native_code(true)!
+		native_fetch_eval(mut vm, '
+			var reply = document.getElementById("reply"), reader, firstRect, failure;
+			var decoder = new TextDecoder(), heights = [], lineCounts = [], finished = false;
+			function appendChunk(entry) {
+				if (entry.done) {
+					finished = true;
+					return;
+				}
+				reply.firstChild.appendData(decoder.decode(entry.value, {stream: true}));
+				var bounds = reply.getBoundingClientRect();
+				if (!firstRect) firstRect = bounds;
+				heights.push(bounds.height);
+				lineCounts.push(reply.getClientRects().length);
+				return reader.read().then(appendChunk);
+			}
+			fetch("./data").then(function readBody(response) {
+				reader = response.body.getReader();
+				return reader.read().then(appendChunk);
+			}).catch(function reportFailure(error) { failure = String(error); });
+		')!
+		native_fetch_drain(mut vm)
+		assert seen.urls == ['https://native-fetch.test/base/data']
+		assert native_fetch_eval(mut vm, 'heights.length === 0 && !finished && failure === undefined')!.as_bool()
+		for index, chunk in [' with a few words', ' and enough text for more wrapped lines'] {
+			before := vm.native_code_activity()?.entries
+			receiver.handle_network_data(fetch.NetworkResponseData.from_bytes(chunk.bytes()), .ongoing)
+			native_fetch_drain(mut vm)
+			if lookup_only || index > 0 {
+				assert vm.native_code_activity()?.entries > before
+			}
+			assert native_fetch_eval(mut vm, 'heights.length === ${index + 1} && !finished && failure === undefined')!.as_bool()
+			if !lookup_only && index == 0 {
+				assert vm.flush_native_code_cache()!.compiled_executables > 0
+			}
+		}
+		receiver.handle_network_data(fetch.NetworkResponseData{}, .complete)
+		native_fetch_drain(mut vm)
+		assert native_fetch_eval(mut vm, '
+			finished && failure === undefined
+			&& reply.textContent === "Start with a few words and enough text for more wrapped lines"
+			&& lineCounts[0] > 1 && lineCounts[1] > lineCounts[0]
+			&& firstRect.height === heights[0] && heights[1] > heights[0]
+		')!.as_bool()
+		geometry := native_fetch_eval(mut vm, 'JSON.stringify([heights, lineCounts])')!.as_string().str()
+		if lookup_only {
+			assert geometry == cold_geometry
+		} else {
+			cold_geometry = geometry.clone()
+		}
+		assert seen.errors.len == 0 && vm.take_promise_job_errors().len == 0
+		assert host.fetch_operations.len == 0
+		stats := vm.flush_native_code_cache()!
+		if lookup_only {
+			assert stats.lookup_only && stats.cache_hits > 0
+			assert stats.compiler_invocations == 0 && stats.compiled_executables == 0
+			assert stats.pending_executables == 0
+		} else {
+			assert stats.compiled_executables > 0
+		}
 	}
 }
