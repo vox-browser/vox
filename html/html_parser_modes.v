@@ -856,10 +856,15 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 	// Void elements: area, br, embed, img, keygen, wbr.
 	if token.is_start_tag() && token.tag_name in ['area', 'br', 'embed', 'img', 'keygen', 'wbr'] {
 		p.reconstruct_the_active_formatting_elements()
-		p.insert_html_element(token)
+		element := p.insert_html_element(token)
 		p.stack_of_open_elements.pop()
 		token.acknowledge_self_closing_flag_if_set()
 		p.frameset_ok = false
+		if token.tag_name == 'img' && !p.parsing_fragment {
+			if hook := p.image_inserted_hook {
+				hook(unsafe { &dom.HTMLImageElement(element) })
+			}
+		}
 		return
 	}
 	if token.is_start_tag() && token.tag_name == 'input' {

@@ -79,6 +79,11 @@ fn browser_parser_created(target voidptr, parser &html.HTMLParser) {
 		})!
 	})
 	owner.set_async_script_fetch_hook(host.scripts.parser_fetch_hook())
+	if host.parser_generation == 1 && !retain_parser_image_discovery {
+		owner.set_image_inserted_hook(fn [host] (image &dom.HTMLImageElement) {
+			install_inserted_parser_image(image, host.images)
+		})
+	}
 	owner.set_script_execute_hook_with_element(fn [host] (element &dom.HTMLScriptElement, kind html.ScriptElementType, source string, address dom.URL) ! {
 		mut binding := unsafe { &BrowserParserScriptHost(host) }
 		binding.execute(element, kind, source, address)!

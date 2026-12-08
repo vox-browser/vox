@@ -141,6 +141,7 @@ pub mut:
 	script_execute_hook                ?ScriptElementExecuteHook
 	script_execute_hook_with_element   ?ScriptElementExecuteHookWithElement
 	speculative_fetch_hook             ?SpeculativeFetchHook
+	image_inserted_hook                ?ParserImageInsertedHook
 	active_speculative_html_parser     ?&SpeculativeHTMLParser
 	encoding_confidence                EncodingConfidence = .irrelevant
 	change_encoding_callback           ?HTMLParserChangeEncodingCallback
@@ -406,6 +407,12 @@ pub fn (mut p HTMLParser) set_script_execute_hook_with_element(execute ?ScriptEl
 
 pub fn (mut p HTMLParser) set_speculative_fetch_hook(hook ?SpeculativeFetchHook) {
 	p.speculative_fetch_hook = hook
+}
+
+pub type ParserImageInsertedHook = fn (&dom.HTMLImageElement)
+
+pub fn (mut p HTMLParser) set_image_inserted_hook(hook ?ParserImageInsertedHook) {
+	p.image_inserted_hook = hook
 }
 
 pub fn (p &HTMLParser) has_active_speculative_html_parser() bool {
