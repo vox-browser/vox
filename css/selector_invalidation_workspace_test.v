@@ -86,6 +86,36 @@ fn test_selector_invalidation_subject_matches_keep_positive_dependencies() {
 	assert data.plan_for_property(InvalidationProperty.class('hidden'))?.invalidate_self
 }
 
+fn test_single_compound_invalidation_flags_match_graph_publication() {
+	mut actual := StyleInvalidationData{}
+	mut reference := StyleInvalidationData{}
+	selectors := ['.root > .child', '.root + .sibling', 'DIV.root#item[DATA-KEY]:hover::before',
+		'.root', 'section.root[aria-hidden]', '*', '.outer:is(.root, .child)']
+	for index, text in selectors {
+		boundary := index == 3 || index == 4
+		parsed_reference := selector_from_text(text)
+		root := if boundary {
+			make_invalidate_whole_subtree_invalidation()
+		} else {
+			make_invalidate_self_invalidation()
+		}
+		_ = build_invalidation_sets_for_selector_impl(mut reference, parsed_reference, .no, root)
+
+		mut storage := platform.new_arena('temporary compound selector input')
+		entry := storage.enter()
+		selector := selector_from_text(text.clone())
+		if index % 2 == 0 { prepare_selector_invalidation_projection(selector) }
+		storage.leave(entry)
+		build_owned_selector_invalidation(mut actual, selector, boundary)
+		storage.release()
+		assert_owned_invalidation_matches_reference(actual, reference)
+	}
+	root := actual.plan_for_property(InvalidationProperty.class('root'))?
+	assert root.invalidate_self && root.invalidate_whole_subtree
+	assert root.descendant_rules.len == 0 && root.sibling_rules.len == 0
+	assert actual.plan_for_property(InvalidationProperty.attribute('data-key'))?.invalidate_self
+}
+
 fn test_unpublished_selector_dependencies_grow_match_sets_without_retaining_old_maps() {
 	mut selectors := []Selector{}
 	for index in 0 .. 128 {

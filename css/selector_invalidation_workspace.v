@@ -1,6 +1,9 @@
 module css
 
+import os
 import platform
+
+const retain_flat_selector_invalidation_graph = os.getenv('VOX_RETAIN_FLAT_SELECTOR_INVALIDATION_GRAPH') == '1'
 
 struct InvalidationPublication {
 	key string
@@ -13,14 +16,72 @@ fn build_owned_selector_invalidation(mut destination StyleInvalidationData, sele
 	boundary bool, options InvalidationMergeOptions) {
 	scratch := platform.begin_thread_scratch('selector invalidation')
 	defer { scratch.finish() }
+	groups := selector_groups_for_invalidation(selector)
+	if groups.len == 0 { return }
 	mut temporary := StyleInvalidationData{}
+	if !retain_flat_selector_invalidation_graph && groups.len == 1
+		&& direct_invalidation_flags_apply(groups[0].simple_selectors) {
+		root := InvalidationPlan{}
+		properties := build_invalidation_set_for_simple_selectors(groups[0].simple_selectors,
+			.no, mut temporary, .no, &root)
+		publish_direct_invalidation_flags(mut destination, &properties, scratch, boundary)
+		return
+	}
 	root := if boundary {
 		make_invalidate_whole_subtree_invalidation()
 	} else {
 		make_invalidate_self_invalidation()
 	}
-	_ = build_invalidation_sets_for_selector_impl(mut temporary, selector, .no, root)
+	_ = build_invalidation_sets_for_selector_groups(mut temporary, groups, .no, root)
 	publish_owned_selector_invalidation(mut destination, &temporary, scratch, options)
+}
+
+// A single compound without selector arguments has no descendant or sibling
+// payloads and cannot add relational selector features.
+fn direct_invalidation_flags_apply(selectors []InvalidationSimpleSelector) bool {
+	for selector in selectors {
+		if selector.nested_selectors.len > 0 { return false }
+	}
+	return true
+}
+
+fn publish_direct_invalidation_flags(mut destination StyleInvalidationData, properties &InvalidationSet,
+	scratch platform.ThreadScratchScope, boundary bool) {
+	if !properties.has_first_property_ { return }
+	// Enumerate keys while the scratch scope owns their temporary copies.
+	keys := if additional := properties.additional_properties_ {
+		additional.keys()
+	} else {
+		[]string{}
+	}
+	scratch.leave()
+	set_direct_invalidation_flag(mut destination, properties.first_property_key_,
+		properties.first_property_, boundary)
+	if additional := properties.additional_properties_ {
+		for key in keys {
+			set_direct_invalidation_flag(mut destination, key, additional[key], boundary)
+		}
+	}
+}
+
+fn set_direct_invalidation_flag(mut destination StyleInvalidationData, key string,
+	property InvalidationProperty, boundary bool) {
+	if mut existing := destination.invalidation_plans[key] {
+		if !boundary {
+			existing.invalidate_self = true
+		} else if !existing.invalidate_whole_subtree {
+			existing.invalidate_whole_subtree = true
+			existing.descendant_rules.clear()
+			existing.sibling_rules.clear()
+		}
+		return
+	}
+	owned_key := key.clone()
+	destination.invalidation_plans[owned_key] = &InvalidationPlan{
+		invalidate_self: !boundary
+		invalidate_whole_subtree: boundary
+	}
+	destination.invalidation_plan_properties[owned_key] = own_invalidation_property(property)
 }
 
 // Copy the final union from an unpublished graph. The source can belong to

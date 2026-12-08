@@ -11085,6 +11085,13 @@ const retain_separate_invalidation_subject_set = os.getenv('VOX_RETAIN_SEPARATE_
 
 fn build_invalidation_sets_for_selector_impl(mut style_invalidation_data StyleInvalidationData, selector Selector, inside_nth_child_pseudo_class InsideNthChildPseudoClass, root_invalidation_plan &InvalidationPlan) InvalidationSet {
 	groups := selector_groups_for_invalidation(selector)
+	return build_invalidation_sets_for_selector_groups(mut style_invalidation_data, groups,
+		inside_nth_child_pseudo_class, root_invalidation_plan)
+}
+
+fn build_invalidation_sets_for_selector_groups(mut style_invalidation_data StyleInvalidationData,
+	groups []InvalidationSimpleSelectorGroup, inside_nth_child_pseudo_class InsideNthChildPseudoClass,
+	root_invalidation_plan &InvalidationPlan) InvalidationSet {
 	if groups.len == 0 {
 		return InvalidationSet{}
 	}
