@@ -78,8 +78,12 @@ fn parse_browser_navigation_document_with_scripting(markup string, document_url 
 // parsing entry points above. Use the translated HTML encoding sniffing rules
 // before the tokenizer consumes them: a BOM wins over the transport charset,
 // which wins over a meta declaration.
+const disable_navigation_utf8_decoder = os.getenv('VOX_DISABLE_NAVIGATION_UTF8_DECODER') != ''
+
 fn decode_browser_navigation_response(body string, content_type string) (string, string) {
 	mut workspace := platform.begin_thread_scratch('navigation text decoding')
+	// Sniffing and whole-response decoding only read the immutable response.
+	bytes := unsafe { body.str.vbytes(body.len) }
 	mut transport_encoding := if mime := mimesniff.MimeType.parse(content_type) {
 		if charset := mime.parameters()['charset'] { encoding.get_an_encoding(charset) } else { none }
 	} else {
@@ -94,11 +98,17 @@ fn decode_browser_navigation_response(body string, content_type string) (string,
 			}
 		}
 	}
-	encoding_name := html.run_html_encoding_sniffing_algorithm(body.bytes(), transport_encoding)
-	decoder := encoding.TextDecoder.construct(encoding_name, encoding.TextDecoderOptions{}) or {
-		panic(err)
+	encoding_name := html.run_html_encoding_sniffing_algorithm(bytes, transport_encoding)
+	markup := if !disable_navigation_utf8_decoder && encoding_name == 'UTF-8' {
+		// HTML input is a UTF-8 V string. The Web API's TextDecoder also
+		// constructs UTF-16 for its JavaScript result before projecting back.
+		encoding.decode_source_utf8_whole_to_utf8(bytes, true, false) or { panic(err) }
+	} else {
+		decoder := encoding.TextDecoder.construct(encoding_name, encoding.TextDecoderOptions{}) or {
+			panic(err)
+		}
+		decoder.decode(bytes, encoding.TextDecodeOptions{}) or { panic(err) }
 	}
-	markup := decoder.decode(body.bytes(), encoding.TextDecodeOptions{}) or { panic(err) }
 	workspace.leave()
 	owned_markup := markup.clone()
 	owned_encoding := encoding_name.clone()
