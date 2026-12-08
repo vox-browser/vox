@@ -3,6 +3,84 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 parser stylesheet link discovery
+
+The parser host used to query the full document for external stylesheet
+links before each blocking script and at the end of parsing. The cache
+keeps link elements in document order. Appending, removing, or moving a
+subtree that can contain a link retires the cached list. The install
+step still reads current attributes and resolves the preferred sheet set
+on each call. A matching subtree tag bit can conservatively trigger an
+extra scan after a hash collision. The scanner uses the document's
+retained allocation owner when a script resumes parsing within scratch
+storage. The control is `VOX_RETAIN_PARSER_STYLESHEET_LINK_SEARCH=1`.
+
+The focused external-stylesheet suite passed with both lookup policies
+under default GC, `-gc none`, and `-prealloc -gc none` with arena poisoning.
+It covered late link attributes, current sheet-set selection, reordered
+and removed links, fragment insertion, and use after scratch retirement.
+Compiles used clang, `-enable-globals` and `-memory-limit 10G`.
+The default and no-GC compiler was V `7ffce10` with SHA-256
+`ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`.
+Preallocation used the production compiler. All final focused build
+and run guards exited zero.
+
+Commit `eeeae8279` published in receipt `20261208-221604-0f78c1ce`
+with 33 parallel C `-prod` units and a dirty source inventory. The
+compiler and executable SHA-256 values were
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`
+and `41995b314ac35911454e4e602a0030d7aedbec17db741d8cb8d74c72927d7b72`.
+The build and smoke guards exited zero at 11,475,828,736 and
+59,244,544 sampled bytes. The same lease pinned the executable, native
+libraries and worker through all four cohorts.
+
+All three diagnostic pairs made ten calls to install parser stylesheets
+per arm. Their measured DOM tag query stages fell from 18 to 11 per
+launch. The entire stylesheet scope took 73,305,798/73,733,061,
+73,212,124/73,892,376, and 73,093,675/73,839,424 main-thread instructions
+with the cache and repeated search. The median paired reduction was
+680,252 instructions. The diagnostic launch-to-PNG pairs with no added
+settle were 814.571/739.174, 746.792/768.519, and 749.959/741.220 ms.
+The diagnostic guard exited zero at 789,610,496 sampled bytes and
+one-minute launch loads of 20.12–21.72.
+
+| Pair | Cached Vox (ms) | Repeated search Vox (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1478.975 | 1454.957 | 1344.959 | 1478.057 | 552.949 | 742.218 |
+| 2 | 1405.314 | 1496.950 | 1334.608 | 1469.380 | 519.462 | 681.697 |
+| 3 | 1401.025 | 1406.226 | 1340.064 | 1493.052 | 538.966 | 713.639 |
+| 4 | 1416.515 | 1409.200 | 1336.198 | 1467.137 | 550.524 | 725.506 |
+| 5 | 1341.577 | 1415.580 | 1334.375 | 1479.492 | 616.596 | 793.650 |
+| 6 | 1343.947 | 1405.842 | 1335.871 | 1497.971 | 605.710 | 858.210 |
+| 7 | 1344.562 | 1347.370 | 1333.525 | 1470.025 | 650.550 | 878.396 |
+
+The seven unprofiled pairs against the repeated search used 750 ms
+settle. The cache won five pairs with a 5.201 ms median paired lead
+and a ratio of 0.99630. Individual variation exceeded the median lead.
+Launch loads ranged from 21.74 to 24.17, and the guard sampled
+742,195,200 bytes with exit zero.
+
+Both cross-browser cohorts used fresh headless processes, private
+profiles and HTTP caches, and retained OS caches. They used the 148-response
+manifest `bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`
+and a 1024×768 viewport at 1×. The endpoint was completed document PNG,
+including CDP delivery for Brave. Brave reported Chromium
+`158.0.8127.108` with executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+All captures passed the exact per-engine pixel references, 25 ordered
+posts and five script hashes. Vox executed LibJS with JavaScriptCore
+uninitialized. All browser and guard exits were zero.
+
+Vox won all seven pairs in each cross-browser cohort. The paired
+median elapsed ratios were 0.90714 with the 750 ms settle and 0.75524
+without added settle, or 9.29% and 24.48% less time. The median paired
+leads were 136.500 and 177.055 ms. The gaps to 30% were 304.507 and
+39.419 ms. The slowest Vox divided by the fastest Brave was 0.91672
+and 0.95431 respectively. Launch loads were 18.85–21.59 and 18.57–19.65
+on 18 CPUs. The guards each adopted eight Brave roots and peaked at
+1,175,191,552 and 1,199,931,392 bytes. A direct signed-out live request
+redirected to login with HTTP 403.
+
 ## December 8 pseudo-element type lookup
 
 Four headless traces on verified head `f3ad89b73` recorded 62.65–63.47
