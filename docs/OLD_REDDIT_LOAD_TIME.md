@@ -3,6 +3,121 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 shared CSS cascade entries
+
+A separate headless baseline verified at `9fa93b7ff` measured 201.6–204.5
+million exclusive main-thread instructions in style construction and
+197.2–199.8 million in computed properties across four captures. One
+trace spent 162 ms in the first full style pass over 1,523 elements. All
+four captures matched the archived reference. The guard exited zero at
+726,908,928 sampled bytes before the Mac restarted.
+
+Commit `4ada7ee83` keeps cascade entry chunks in a batch-owned snapshot.
+A matching element reads the same entries and keeps its own property heads
+and presence bits. Overrides and rollbacks copy entries into the active
+cascade's scratch storage before writing. The comparison control uses
+`VOX_COPY_CACHED_CASCADE_ENTRIES=1` to copy the same snapshot immediately.
+
+The cascade reuse and scratch suites passed in default GC, `-gc none`,
+and `-prealloc -gc none` with arena poisoning. Cascade reuse passed with
+eager copying in each GC mode. Quirks table color passed in default GC
+and preallocation. The focused builds used `-cc clang -enable-globals
+-memory-limit 10G`. Default and no-GC tests used V `7ffce10` with SHA-256
+`ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`.
+The prepared preallocation compiler SHA-256 was
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`.
+The separate entry-storage differential suite emitted the same two
+assertion failures before and after the change. Its vector reference
+rolls back named entries across cascade origins and shadow contexts.
+The current engine limits each layer rollback to its origin and scope.
+A signed-out live request redirected to Reddit's login page with HTTP 403.
+
+The shared build compiled and passed smoke in
+`20261208-212120-748615e1`, which was superseded after another source
+inventory change. Receipt `20261208-212310-30a403bd` verified
+`4ada7ee83` with 33 parallel C `-prod` units and a dirty source inventory.
+The staged executable SHA-256 was
+`8ccd7ccce06d25df4d1bb38b92f4f0e1a7dd17401127e91738f69c83b367f2ed`.
+The production compiler SHA-256 was
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+The build and managed smoke guards exited zero at 11,463,163,904 and
+42,582,016 sampled bytes. A separate fresh headless smoke exited zero.
+The measurements pinned the staged executable, native libraries, and
+worker under the same lease.
+
+Three diagnostic pairs with zero added settle measured exclusive
+main-thread style construction instructions and the first full style
+pass. The instruction differences were mixed.
+
+| Pair | Shared instructions | Eager copy instructions | Shared style pass (ms) | Eager copy style pass (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 203,737,580 | 204,360,645 | 101.436 | 105.003 |
+| 2 | 203,533,239 | 202,708,641 | 94.466 | 103.935 |
+| 3 | 203,456,338 | 204,232,883 | 105.212 | 105.653 |
+
+| Pair | Shared Vox (ms) | Eager copy Vox (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1261.657 | 1245.024 | 1266.057 | 1434.178 | 506.452 | 699.968 |
+| 2 | 1222.624 | 1248.498 | 1272.971 | 1435.996 | 503.530 | 714.255 |
+| 3 | 1263.466 | 1225.161 | 1200.818 | 1323.405 | 510.924 | 739.389 |
+| 4 | 1212.316 | 1254.370 | 1254.523 | 1321.249 | 477.565 | 683.778 |
+| 5 | 1206.603 | 1219.365 | 1262.323 | 1364.256 | 486.715 | 695.800 |
+| 6 | 1208.815 | 1212.198 | 1246.712 | 1363.849 | 453.180 | 579.973 |
+| 7 | 1221.594 | 1209.206 | 1268.338 | 1500.374 | 408.344 | 577.957 |
+
+In the unprofiled same-build cohort with 750 ms settle, sharing won
+four of seven pairs with a 3.383 ms median paired lead. The paired
+ratio was 0.99721. The diagnostic and same-build guards exited zero
+at 772,112,384 and 742,260,736 sampled bytes. Launch loads ranged from
+25.15 to 26.38 and 20.00 to 25.15 respectively on the 18-CPU host.
+The small whole-load difference varied across the pairs.
+
+Both browser cohorts used the 148-response manifest
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`,
+headless processes, a 1× 1024×768 document viewport, and fresh browser
+profiles and HTTP caches. The OS caches stayed in place following the
+host restart. Timing ran from each launch through the completed document
+PNG, including CDP delivery for Brave. Brave reported Chromium
+`158.0.8127.108` and executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+The existing pixel-reference hashes, 25 ordered posts, and five script
+response hashes passed in every candidate capture and both Brave
+cohorts. Vox executed LibJS with JavaScriptCore uninitialized. All
+browser and guard exits were zero.
+
+Vox won all seven pairs with the 750 ms settle and all seven without
+added settle. The median paired ratios were 0.90737 and 0.70497,
+respectively. Vox took 9.26% and 29.50% less elapsed time. The median
+paired leads were 122.586 and 206.213 ms. The gaps to 30% were 274.435
+and 3.551 ms. The slowest Vox divided by the fastest Brave was 0.96346
+and 0.88402. The guards each adopted eight Brave roots, including
+calibration, and peaked at 1,203,552,256 and 1,141,669,888 bytes.
+Launch loads ranged from 18.66 to 21.95 and 21.95 to 25.64.
+
+Another settled cohort ran while the committed build was in progress.
+Its published receipt `20261208-211901-86ca962c` verified an earlier
+head `f69348a2a` and carried the cascade change in its dirty inventory,
+as shown by the new control string in the executable. It is an interim
+comparison. The executable SHA-256 was
+`5b0f6f40aa527f1dbe54dd7193c90378a2cad2c6ff36654bcfa0d6d9ebdaac3c`.
+
+| Pair | Interim Vox (ms) | Interim Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1554.898 | 1760.811* |
+| 2 | 1530.231 | 1712.015 |
+| 3 | 1521.243 | 1791.234 |
+| 4 | 1546.416 | 1726.640* |
+| 5 | 1388.910 | 1444.278 |
+| 6 | 1309.424 | 1456.185 |
+| 7 | 1397.838 | 1502.502 |
+
+Brave pairs one and four differed from its reference by 2,610 and 350
+thumbnail pixels. The full cohort failed the pixel gate despite zero
+browser exits. Its observed median paired ratio was 0.89562. The
+guard exited 2 at 1,209,860,096 sampled bytes and adopted eight Brave
+roots. Launch loads ranged from 27.52 to 30.45. The 30% settled target
+remains open.
+
 ## December 8 parallel PNG encoding at the logical viewport size
 
 The two archive fetch attempts each downloaded 147 of 148 responses.
