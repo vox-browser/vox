@@ -3,6 +3,134 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 lazy class collections
+
+Commit `80fce3c1a` makes `getElementsByClassName()` create its live
+collection without walking the tree. An index-zero read can stop at
+the first match in tree order. Length, later indices and named lookups
+build the existing cache, which keeps observing tree and attribute
+changes. The same-executable control sets
+`VOX_RETAIN_EAGER_CLASS_COLLECTIONS=1`.
+
+The focused DOM and LibJS class collection suites passed under both
+policies with default GC, `-gc none` and browser `-prealloc -gc none`.
+Preallocation also passed with `VOX_ARENA_POISON=1`. The six compile
+guards sampled at most 3,082,502,144 bytes and every guard exited zero.
+The builds used V `7ffce10` and the prepared production compiler with
+clang, `-enable-globals` and `-memory-limit 10G`.
+
+A standalone preallocated production probe made 300 new class queries
+per timed batch on a synthetic 1,860-element tree. It checked that each
+index-zero read returned the first matching element. Each value is the
+median of nine batches in a fresh process.
+
+| Pair | Lazy (ms) | Eager (ms) |
+| ---: | ---: | ---: |
+| 1 | 0.077 | 6.127 |
+| 2 | 0.077 | 5.874 |
+| 3 | 0.080 | 7.000 |
+| 4 | 0.094 | 8.105 |
+| 5 | 0.093 | 6.033 |
+| 6 | 0.079 | 5.820 |
+| 7 | 0.096 | 6.057 |
+
+The paired median ratio was 0.01312 on this first-match workload. The
+compile and runtime guards exited zero at 1,570,570,240 and 34,340,864
+sampled bytes.
+
+The preceding startup diagnostic verified the executable at `617692191`,
+SHA-256 `c4628b4eb58d2ec1e46fe376162ff94f4c075b4a4d1f9165b5fc82ea46b62e42`.
+The original-origin archive contained 148 responses and its manifest
+SHA-256 was
+`df5786588362e7b8eac5ca1c42ef3d95628feea8a066091b2b314c27942b60d1`.
+All four diagnostic captures matched the Vox pixel reference, the 25
+ordered posts and the five external script bodies. LibJS executed with
+JavaScriptCore uninitialized. The two method traces measured the first
+AppKit shared application call at 309.538 and 292.407 ms. Their primary
+window initializers took 56.218 and 42.644 ms and the temporary window
+initializers took 1.541 and 1.301 ms. The first Metal device call took
+about 0.07 ms. All ten stylesheet fetch workers finished before the
+first canvas update, with leads of 236.604–433.633 ms across the four
+captures. All five scripts were requested during startup and the page
+reused three worker-prepared script parses on every run. The two native
+stack samples found eager class collection walks in the LibJS DOM
+binding. All diagnostic browser and sampler exits were zero. The guard
+exited zero at 446,562,304 sampled bytes.
+
+Managed receipt `20261209-014415-eb0cb06d` compiled successfully and
+passed headless smoke, then the worker discarded it after the source
+inventory changed during compilation. Its automatic retry
+`20261209-014618-aff5661e` verified `cfb919140`, which includes
+`80fce3c1a`, and published executable SHA-256
+`455ea2990c5f57c065dfc2a51dd2087856bffd1b00abf570f690bc8d6e914b34`.
+The build used 33 parallel C units and literal `-prod`. The build and
+smoke guards exited zero at 11,533,451,264 and 65,568,768 sampled bytes.
+The AVIF library, LibJS bulk runner, and adblock worker respectively
+used SHA-256
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`,
+`57f6044ac43c370bca9343976f41037208a2bd957db806fe00d9e9cabbe31db7`,
+and `23730813384f8a6d4e0e9a5effa9d8f20ca266c56ea2b2c6cd315306fa918bbe`.
+
+| Pair | Lazy (ms) | Eager (ms) | Lazy, reverse order (ms) | Eager, reverse order (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1592.799 | 1528.133 | 1476.768 | 1762.220 |
+| 2 | 1472.166 | 1538.550 | 1702.027 | 1656.066 |
+| 3 | 1565.551 | 1464.070 | 1526.564 | 1691.361 |
+| 4 | 1468.318 | 1424.298 | 1598.815 | 1476.511 |
+| 5 | 1550.104 | 1463.235 | 1461.251 | 1642.010 |
+| 6 | 1461.940 | 1638.288 | 1609.376 | 1618.278 |
+| 7 | 1473.964 | 1699.564 | 1473.406 | 1556.693 |
+
+The lazy policy won three pairs in the first cohort and five in the
+reverse-order cohort. The paired medians were a 44.020 ms delay and an
+83.287 ms saving. Across both cohorts, the paired median saving was
+37.643 ms. The spread leaves the whole-page gain from the change
+unresolved. One-minute launch loads were 41.27–51.83 and 34.12–35.45
+on the 18-CPU host. The guards exited zero and peaked at 381,747,200 and
+398,491,648 sampled bytes.
+
+Both browsers ran headless with fresh processes, private profiles and
+HTTP caches, and retained OS caches. Timing began at direct browser
+process launch and ended when the complete document PNG was available.
+Brave opened a blank target before setting its 1024×768 at 1× viewport
+and navigating at the original replay URL. Its interval includes CDP
+capture and PNG delivery. Brave 158.1.100.62 reported Chromium
+158.0.8127.108, with executable and framework SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The same document viewport and replay were used in Vox. The paired
+runs audited each browser's exact RGBA reference, ordered post IDs and
+five author-script hashes. Vox ran LibJS with JavaScriptCore uninitialized.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1455.370 | 1618.352 | 939.174 | 1027.796 |
+| 2 | 1457.706 | 1542.808 | 949.144 | 1021.849 |
+| 3 | 1385.078 | 1556.308 | 940.064 | 1225.379 |
+| 4 | 1374.277 | 1539.734 | 855.610 | 1146.112 |
+| 5 | 1443.148 | 1959.601 | 859.669 | 1061.350 |
+| 6 | 1468.362 | 1775.157 | 894.768 | 1215.531 |
+| 7 | 1629.355 | 1655.561 | 831.302 | 1160.897 |
+
+Vox finished first in every pair. With the shared 750 ms settle,
+its paired median lead was 165.457 ms, or 10.75% less elapsed time.
+Its median shortfall against the 30% target was 296.463 ms.
+The slowest Vox time divided by the fastest Brave time was 1.05821.
+The separate zero-added-settle cohort measured 23.28% less time at
+the paired median, with a shortfall of 82.299 ms. Its highest Vox to
+lowest Brave ratio was 0.92885. All audited browser and guard exits
+were zero. The guards adopted seven Brave roots each and peaked at
+822,312,960 and 843,399,168 bytes. One-minute launch loads were
+36.42–41.27 and 33.87–36.75.
+
+A preflight viewport pair on the previous executable captured at
+2065.791 and 2268.211 ms for Vox and Brave. Both browser exits were
+zero. The guard exited 2 because the script auditor tried to read a
+request URL from a proxy connection record. The corrected auditor
+passed each subsequent pair. The live signed-out Vox check on the
+measured executable reached Reddit's login page with zero listing
+posts. It exited zero under a 228,605,952-byte guard peak.
+
 ## December 9 common quoted character references
 
 Commit `7856f2fb3` directly decodes `&quot;`, `&amp;`, `&apos;`, `&lt;`,
