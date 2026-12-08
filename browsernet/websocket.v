@@ -559,7 +559,7 @@ fn (mut connection WebSocketConnection) exchange(mut stream WebSocketStream, ini
 			close_sent = true
 			close_deadline = time.sys_mono_now() + i64(websocket_close_wait_ms) * 1_000_000
 			stream.write_all(websocket_frame(8, websocket_close_payload(close_code, close_reason))) or {
-				connection.emit(WebSocketEvent{ kind: .close, code: 1006 })
+				connection.fail()
 				return
 			}
 		}
@@ -568,7 +568,7 @@ fn (mut connection WebSocketConnection) exchange(mut stream WebSocketStream, ini
 			if close_sent {
 				remaining := (close_deadline - time.sys_mono_now()) / 1_000_000
 				if remaining <= 0 {
-					connection.emit(WebSocketEvent{ kind: .close, code: 1006 })
+					connection.fail()
 					return
 				}
 				timeout = int(remaining)
@@ -585,19 +585,11 @@ fn (mut connection WebSocketConnection) exchange(mut stream WebSocketStream, ini
 				|| err.msg().contains('did not receive any data') {
 				continue
 			}
-			if close_sent {
-				connection.emit(WebSocketEvent{ kind: .close, code: 1006 })
-			} else {
-				connection.fail()
-			}
+			connection.fail()
 			return
 		}
 		if n <= 0 {
-			if close_sent {
-				connection.emit(WebSocketEvent{ kind: .close, code: 1006 })
-			} else {
-				connection.fail()
-			}
+			connection.fail()
 			return
 		}
 		buffer << chunk[..n]
