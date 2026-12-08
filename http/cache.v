@@ -84,7 +84,7 @@ pub fn is_cacheable_request(method string, request_headers &HeaderList) bool {
 		return false
 	}
 	if cache_control := request_headers.get('Cache-Control') {
-		if cache_ascii_lowercase(cache_control).contains('no-store') {
+		if contains_cache_control_directive(cache_control, 'no-store') {
 			return false
 		}
 	}
@@ -311,7 +311,7 @@ pub fn cache_lifetime_status(request_headers &HeaderList, response_headers &Head
 		}
 	}
 	if value := request_cache_control {
-		if cache_ascii_lowercase(value).contains('no-cache') {
+		if contains_cache_control_directive(value, 'no-cache') {
 			return revalidation_status(response_headers, .must_revalidate)
 		}
 		if max_age := extract_cache_control_duration_directive(value, 'max-age', none) {
