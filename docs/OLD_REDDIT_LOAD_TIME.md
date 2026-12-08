@@ -3,6 +3,82 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 compiled stylesheet spellings
+
+Commit `68a85f772` interns compiled stylesheet spellings by offsets into
+the encoded cache image. Equality still compares the complete spelling,
+including the separator in packed declaration sources. The writer keeps
+offsets valid across buffer growth, and cache readers use the existing file
+format. `VOX_RETAIN_COMPILED_STYLESHEET_TEXT_KEYS=1` restores the previous
+string-key index for a same-executable comparison.
+
+The focused suite passed both policies in default GC, `-gc none`, and
+`-prealloc -gc none` with arena poisoning. It covered a forced collision,
+buffer growth, mapped selectors and declarations, rejected files, and
+cache size limits. The checks used clang, `-enable-globals`, and
+`-memory-limit 10G`. V `7ffce10` and the prepared preallocation compiler
+had SHA-256 values
+`ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69` and
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+
+Managed receipt `20261209-003338-1116e363` verified `68a85f772` in 33
+parallel C `-prod` units with a dirty source inventory. Executable SHA-256
+was `c9f03ed8270f7be662783f87b3220ac7a30bd1c1b655ac6e45686855a501ecb0`.
+The build and headless smoke guards exited zero at 11,522,899,968 and
+61,358,080 sampled bytes.
+
+The candidate and control encoding scopes used 5,382,557/5,611,192,
+5,517,333/5,590,230, and 5,510,499/5,530,487 main-thread instructions.
+The paired median reduction was 72,897 instructions. Each encoded
+412,272 bytes with two top-level selectors and 2,080 distinct declaration
+lists from 2,798 input lists. The three diagnostic capture pairs took
+1055.134/1207.610, 1267.903/1153.813, and 1113.147/1185.414 ms at launch
+loads of 36.30–37.48. The guard exited zero at 789,528,576 sampled bytes.
+A separate fresh process using the legacy writer setting mapped the
+candidate's cache and restored both selectors and all 2,798 declaration
+lists. Both captures matched exactly and exited zero. Their guard exited
+zero at 729,038,848 sampled bytes.
+
+The unprofiled comparisons use the 148-response original-origin replay,
+fresh headless processes and private profiles and HTTP caches, retained
+OS caches, and a 1024×768 viewport at 1×. The endpoint is completed
+document PNG capture from launch, including CDP delivery in Brave.
+Settled runs include 750 ms in both arms. Ready runs use no added settle
+and begin with the control or Brave. Brave 158.1.100.62 (Chromium
+158.0.8127.108) uses executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Settled candidate (ms) | Settled control (ms) | Ready candidate (ms) | Ready control (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1737.121 | 1859.589 | 697.045 | 692.855 | 1744.975 | 1637.534 | 874.992 | 970.264 |
+| 2 | 1463.031 | 1681.391 | 630.706 | 608.744 | 1629.673 | 1660.741 | 799.074 | 1026.505 |
+| 3 | 1524.931 | 1481.178 | 595.998 | 597.048 | 1459.620 | 1722.518 | 692.781 | 1012.182 |
+| 4 | 1469.916 | 1493.542 | 588.426 | 577.890 | 1466.724 | 1697.931 | 694.375 | 1307.867 |
+| 5 | 1483.256 | 1466.111 | 536.706 | 549.377 | 1498.268 | 1711.951 | 1073.505 | 1166.223 |
+| 6 | 1472.547 | 1478.707 | 542.240 | 611.641 | 1459.206 | 1744.328 | 802.042 | 1030.177 |
+| 7 | 1406.682 | 1426.263 | 695.972 | 698.806 | 1481.226 | 1699.389 | 894.061 | 1180.461 |
+
+The same-build candidate won five settled pairs and four ready pairs,
+with median paired savings of 19.581 and 1.050 ms. Launch loads were
+29.09–38.23 and 24.79–27.80. The guards exited zero at 744,472,576 and
+757,284,864 sampled bytes. The cache writer remains enabled based on
+the smaller encoding scope and compatible storage. Whole-load variation
+limits how much of the elapsed difference can be attributed to the change.
+
+Vox won six settled Brave pairs and took 12.84% less time at the paired
+median. Its median lead was 218.163 ms and its median shortfall against
+30% was 291.654 ms. Vox won seven ready pairs and took 22.16% less time,
+with a median lead of 228.134 ms and a median shortfall of 80.520 ms.
+The slowest Vox divided by the fastest Brave was 1.06561 and 1.10640
+respectively. All captures matched the existing per-engine pixel references,
+all 25 ordered posts, and all five script response hashes. Vox executed
+LibJS with JavaScriptCore uninitialized. All exits were zero. The guards
+adopted eight Brave roots each, including calibration, and sampled
+1,124,352,000 and 1,195,540,480 bytes. Launch loads were 25.84–29.15 and
+28.60–33.84.
+
 ## December 9 JPEG bitmap rows
 
 The archive requested 22 distinct JPEG responses with 1,263,360 bytes of
