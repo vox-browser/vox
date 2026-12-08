@@ -7193,6 +7193,13 @@ pub fn (mut e Element) moved_from_with_context(is_subtree_root NodeIsSubtreeRoot
 			mut document := unsafe { &Document(e.document()) }
 			document.note_svg_paint_resources_changed()
 		}
+		if e.local_name() == 'use' {
+			if old_parent := old_ancestor {
+				if voidptr(old_parent.root()) != voidptr(e.as_node().root()) {
+					e.svg_use_process_the_url()
+				}
+			}
+		}
 	}
 
 	// HTMLStyleElement::moved_from() and SVGStyleElement::moved_from().
@@ -7691,6 +7698,18 @@ fn (e &Element) svg_use_referenced_element() ?&Element {
 	if !e.svg_use_reference_is_same_document(reference) {
 		resource := e.document().svg_use_resource_document(reference) or { return none }
 		return resource.rendering_element_by_id(url_percent_decode(fragment))
+	}
+	// A use in an author shadow tree resolves in that tree. Cloned uses
+	// first leave the enclosing use-instance trees to find the source scope.
+	mut root := e.as_node().root()
+	for {
+		shadow := root.as_shadow_root() or { break }
+		host := shadow.host() or { break }
+		if host.is_svg_element() && host.local_name() == 'use' {
+			root = host.as_node().root()
+			continue
+		}
+		return shadow.ParentNode.rendering_element_by_id(url_percent_decode(fragment))
 	}
 	return e.document().rendering_element_by_id(url_percent_decode(fragment))
 }
