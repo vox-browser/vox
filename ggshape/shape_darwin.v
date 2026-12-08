@@ -13,6 +13,11 @@ import platform
 // diagnostics (VOX_GG_DIAGNOSTICS=1) prints one line per descriptor offered
 // to gg.canvas with whether it was drawn, for coverage counts from captures.
 const diagnostics = os.getenv('VOX_GG_DIAGNOSTICS') == '1'
+// The context reserves cache storage for pipelines built on first use.
+// Explicit Metal batch settings still precompile the full set.
+const eager_document_pipelines = os.getenv('VOX_LAZY_GG_METAL_PIPELINES') != '1'
+	|| os.getenv('VOX_PARALLEL_GG_METAL_PIPELINES') == '1'
+	|| os.getenv('VOX_PARALLEL_GG_METAL_SHADER_LIBRARIES') == '1'
 const prepare_document_pipelines_early = os.getenv('VOX_EARLY_GG_METAL_PIPELINES') == '1'
 	&& os.getenv('VOX_PARALLEL_GG_METAL_PIPELINES') == '1'
 
@@ -73,14 +78,16 @@ fn (mut state GpuState) initialize() ! {
 	}
 	canvas.prepare_document_shader_resources()
 	mut ctx := canvas.new_gpu_context()!
-	batched_shaders := canvas.submit_document_shader_libraries()
-	state.pipelines_pending = C.vox_gg_metal_begin_pipeline_batch()
-	ctx.precompile()
-	if batched_shaders {
-		canvas.finish_document_shader_libraries()
-	}
-	if state.pipelines_pending {
-		C.vox_gg_metal_close_pipeline_submissions()
+	if eager_document_pipelines {
+		batched_shaders := canvas.submit_document_shader_libraries()
+		state.pipelines_pending = C.vox_gg_metal_begin_pipeline_batch()
+		ctx.precompile()
+		if batched_shaders {
+			canvas.finish_document_shader_libraries()
+		}
+		if state.pipelines_pending {
+			C.vox_gg_metal_close_pipeline_submissions()
+		}
 	}
 	state.ctx = ctx
 }
@@ -665,7 +672,7 @@ pub fn draw_tile_leaf(mut rows []u8, x int, y int, width int, height int, tile_w
 		return 0
 	}
 	samples := if shape.force_msaa != 0 { 4 } else { 1 }
-	leaf := SurfaceRegion{
+	region := SurfaceRegion{
 		surface_width:  tile_width
 		surface_height: tile_height
 		x:              x
@@ -674,9 +681,9 @@ pub fn draw_tile_leaf(mut rows []u8, x int, y int, width int, height int, tile_w
 		height:         height
 	}
 	mut key := new_leaf_cache_key(leaf_cache_tile_shape, i32(samples), rows.data, i32(width * 4),
-		leaf, backdrop != 0)
+		region, backdrop != 0)
 	key.add_shape(shape)
-	if key.fetch(rows.data, i32(width * 4), leaf) { return 1 }
+	if key.fetch(rows.data, i32(width * 4), region) { return 1 }
 	mut tile := []u8{len: tile_width * tile_height * 4}
 	for row in 0 .. height {
 		unsafe {
@@ -692,6 +699,6 @@ pub fn draw_tile_leaf(mut rows []u8, x int, y int, width int, height int, tile_w
 			vmemcpy(&rows[row * width * 4], &tile[((y + row) * tile_width + x) * 4], width * 4)
 		}
 	}
-	key.store(rows.data, i32(width * 4), leaf)
+	key.store(rows.data, i32(width * 4), region)
 	return 1
 }
