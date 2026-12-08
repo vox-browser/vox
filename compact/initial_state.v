@@ -49,6 +49,7 @@ fn javascript_initial_element_state(element &dom.Element, bridge_key string, ele
 		'disabled':         json2.Any(element.has_attribute('disabled'))
 		'parentKey':        json2.Any(parent_key)
 	}
+	if element.custom_element_is_value() != none { state['customizedBuiltIn'] = json2.Any(true) }
 	if element.is_html_element() && element.local_name() == 'select' {
 		select_element := unsafe { &dom.HTMLSelectElement(element) }
 		state['value'] = json2.Any(compact_select_value(select_element))

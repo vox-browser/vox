@@ -158,3 +158,32 @@ fn test_compact_custom_element_class_members_replace_facade_members() {
  '], runtime, mut messages)
 	assert messages == []string{}, messages.str()
 }
+
+fn test_custom_element_upgrades_preserve_author_properties_set_before_definition() {
+	address := dom.URL{value: 'https://custom-upgrade.test/'}
+	mut document := html.parse_navigation_document('<!doctype html><x-icon></x-icon><button is="x-button"></button>', address, address.origin(), none) or { panic(err) }
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close(); document.finalize() }
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const icon=document.querySelector("x-icon"),button=document.querySelector("button");
+icon.shape="menu";
+Object.defineProperty(button,"value",{value:"author",configurable:true});
+class Icon extends HTMLElement {
+ get shape(){return "default";}
+ set shape(value){this.configuredShape=value;}
+ constructor(){super();const shape=this.shape;delete this.shape;this.shape=shape;}
+}
+class Button extends HTMLButtonElement {
+ get value(){return "default";}
+}
+customElements.define("x-icon",Icon);
+customElements.define("x-button",Button,{extends:"button"});
+if(icon.configuredShape!=="menu"||icon.shape!=="default")throw Error("upgrade lost a pre-definition property");
+if(!(button instanceof Button)||button.value!=="author")throw Error("upgrade replaced an author descriptor");
+const fresh=new Button();
+if(fresh.value!=="default")throw Error("native own property hid the custom class");
+console.log("pre-upgrade properties passed");
+'], runtime, mut messages)
+	assert messages == ['pre-upgrade properties passed'], messages.join('\n')
+}

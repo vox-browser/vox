@@ -4,8 +4,9 @@ module main
 // element objects. React's focused-element traversal tests HTMLIFrameElement.
 fn compact_html_interfaces_bootstrap() string {
 	return r'
-const __nativeHTMLConstructor=globalThis.__ladybirdHTMLConstructor,__HTMLConstructorTypeError=TypeError,__HTMLConstructorProxy=Proxy,__compactSetElementPrototype=Object.setPrototypeOf;
+const __nativeHTMLConstructor=globalThis.__ladybirdHTMLConstructor,__compactRememberHTMLFacade=globalThis.__ladybirdRememberHTMLFacade,__HTMLConstructorTypeError=TypeError,__HTMLConstructorProxy=Proxy,__compactSetElementPrototype=Object.setPrototypeOf;
 delete globalThis.__ladybirdHTMLConstructor;
+delete globalThis.__ladybirdRememberHTMLFacade;
 function __makeHTMLConstructor(name){
  const target=({[name]:function(){throw new __HTMLConstructorTypeError("Illegal "+name+" constructor");}})[name];
  const constructor=new __HTMLConstructorProxy(target,{construct(target,args,newTarget){if(newTarget===constructor)throw new __HTMLConstructorTypeError("Illegal "+name+" constructor");return __nativeHTMLConstructor(newTarget,name,target.prototype);}});
