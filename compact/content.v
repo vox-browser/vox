@@ -64,6 +64,8 @@ fn install_compact_element_content_binding_with_policy(document &dom.Document, m
 			}
 		}, fn [mut binding] (key string, namespace ?string, name string, input trustedtypes.TrustedTypeOrString, namespaced bool, state string) !browserjs.HostFunctionReply {
 			return binding.set_trusted_attribute(key, namespace, name, input, namespaced, state, true)
+		}, fn [mut binding] (key string, input trustedtypes.TrustedHTML, state string) ! {
+			binding.set_trusted_inner_html(key, input, state)!
 		})!
 	}
 	install_compact_mutation_observer_binding(mut binding, mut runtime)!

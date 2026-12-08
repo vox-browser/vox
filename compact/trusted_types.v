@@ -1,5 +1,7 @@
 module main
 
+import html
+import platform
 import trustedtypes
 import x.json2
 
@@ -28,6 +30,19 @@ fn compact_trusted_types_query(source string) !string {
 	return if value := result { json2.encode(value) } else { 'null' }
 }
 
+fn (mut binding CompactElementQueryBinding) set_trusted_inner_html(key string, input trustedtypes.TrustedHTML, encoded_state string) ! {
+	mut storage := binding.document.native_storage()
+	mut scope := platform.RetainedArenaScope{}
+	if storage != unsafe { nil } { scope = storage.enter_nested() }
+	defer { scope.finish() }
+	state := if encoded_state == '' { json2.Any(json2.Null{}) } else { json2.decode[json2.Any](encoded_state)! }
+	node := binding.equality_node(key.clone(), state)!
+	mut element := node.as_element() or { return error('TypeError: Illegal Element receiver') }
+	html.install_document_fragment_parsing_hook(element.document())
+	element.set_inner_html_trusted(input)!
+	binding.note_node_tree_mutation()
+}
+
 // https://w3c.github.io/trusted-types/dist/spec/#trusted-type-policy-factory
 fn compact_trusted_types_bootstrap() string {
 	return r'
@@ -35,10 +50,12 @@ const __compactTrustedTypes=(function(){
  "use strict";
  const nativeCreatePolicy=globalThis.__ladybirdCreateTrustedTypePolicy;
  const nativeAttribute=globalThis.__ladybirdSetTrustedAttribute;
+ const nativeInnerHTML=globalThis.__ladybirdSetTrustedInnerHTML;
  const nativeFactoryGetter=globalThis.__ladybirdTrustedTypesFactoryGetter;
  const registerFactory=globalThis.__ladybirdRegisterTrustedTypesFactory;
  delete globalThis.__ladybirdCreateTrustedTypePolicy;
  delete globalThis.__ladybirdSetTrustedAttribute;
+ delete globalThis.__ladybirdSetTrustedInnerHTML;
  delete globalThis.__ladybirdTrustedTypesFactoryGetter;
  delete globalThis.__ladybirdRegisterTrustedTypesFactory;
  const data=new WeakMap(),policies=new WeakMap(),get=WeakMap.prototype.get,set=WeakMap.prototype.set,has=WeakMap.prototype.has;
@@ -134,6 +151,15 @@ const __compactTrustedTypes=(function(){
  Object.defineProperty(globalThis,"trustedTypes",{get:factoryGetter,enumerable:true,configurable:true});
  let refresh;
  function input(value){const own=__elementApply(get,data,[value]);return own?{kind:own.name,value:own.value}:{kind:"",value:string(value)};}
+ function setInnerHTML(state,value){
+  const own=__elementApply(get,data,[value]);
+  if(!own||own.name!=="TrustedHTML"||typeof nativeInnerHTML!=="function")return false;
+  try{nativeInnerHTML(state.bridgeKey,own.value,state.created?__pendingStringify(state):"",__compactNeedsNativeReplay());}
+  catch(error){throw __compactNativeError(error);}
+  __compactInvalidateContent(state);
+  __compactMutationFlush(true);
+  return true;
+ }
  function elementState(receiver){
   let state=__elementApply(__elementRecordGet,__elementRecords,[receiver]);
   if(!state){const local=__compactForeignNode(receiver);if(local)state=__elementApply(__elementRecordGet,__elementRecords,[local]);}
@@ -156,7 +182,7 @@ const __compactTrustedTypes=(function(){
   elementState(this);if(arguments.length<2)throw new TypeError("setAttribute requires a name and value");setAttribute(this,null,name,value,false);
  }}.setAttribute,writable:true,enumerable:true,configurable:true});
  for(const state of Object.values(__state.elements)){const object=state.__object;if(object&&__elementApply(__elementRecordGet,__elementRecords,[object]))delete object.setAttribute;}
- return {nativeAttributes:typeof nativeAttribute==="function",input,setAttribute,setRefresh(value){refresh=value;}};
+ return {nativeAttributes:typeof nativeAttribute==="function",input,setAttribute,setInnerHTML,setRefresh(value){refresh=value;}};
 })();
 '
 }

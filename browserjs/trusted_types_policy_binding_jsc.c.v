@@ -13,6 +13,7 @@ import webidl
 // callback then only settles pending custom element reactions.
 pub type TrustedTypesReplay = fn (&Runtime, bool) !
 pub type TrustedTypesAttributeSetter = fn (string, ?string, string, trustedtypes.TrustedTypeOrString, bool, string) !HostFunctionReply
+pub type TrustedTypesHTMLSetter = fn (string, trustedtypes.TrustedHTML, string) !
 
 @[heap]
 struct TrustedTypesPolicyBinding {
@@ -38,7 +39,7 @@ struct TrustedTypesCallbackOption {
 
 // Policy creation and DOM enforcement must consult the same Window factory.
 // The compact interface supplies actual callback values, never serialized IDs.
-pub fn (mut runtime Runtime) install_trusted_types_policy_binding(document &dom.Document, replay TrustedTypesReplay, setter TrustedTypesAttributeSetter) ! {
+pub fn (mut runtime Runtime) install_trusted_types_policy_binding(document &dom.Document, replay TrustedTypesReplay, setter TrustedTypesAttributeSetter, set_inner_html TrustedTypesHTMLSetter) ! {
 	runtime.require_javascript_value_context()!
 	// The native Window factory can retain a policy after its document payload
 	// retires. Its callback must still be able to observe the closed guard.
@@ -46,6 +47,7 @@ pub fn (mut runtime Runtime) install_trusted_types_policy_binding(document &dom.
 	defer { platform.leave_persistent(persistent) }
 	runtime.own_closure(voidptr(replay))
 	runtime.own_closure(voidptr(setter))
+	runtime.own_closure(voidptr(set_inner_html))
 	if document.relevant_settings_object() == unsafe { nil } {
 		_ := html.WindowModel.create_top_level(document, none, '')!
 	}
@@ -62,6 +64,20 @@ pub fn (mut runtime Runtime) install_trusted_types_policy_binding(document &dom.
 		return binding.set_trusted_attribute(args) or {
 			return runtime.actual_javascript_exception(runtime.trusted_attribute_exception(err))
 		}
+	})!
+	inner_html := runtime.make_native_value_host_function('', 4, fn [binding, set_inner_html] (_ voidptr, args []voidptr) !voidptr {
+		if binding.closed || args.len != 4 { return error('Invalid private TrustedHTML setter call') }
+		mut runtime := unsafe { &Runtime(binding.runtime) }
+		workspace := platform.begin_thread_scratch('trusted innerHTML transport')
+		defer { workspace.finish() }
+		key := runtime.binding_dom_string(args[0])!
+		markup := (runtime.binding_dom_utf16(args[1])!).str()
+		state := runtime.binding_dom_string(args[2])!
+		full := C.JSValueToBoolean(runtime.context, args[3])
+		workspace.leave()
+		binding.replay(runtime, full)!
+		set_inner_html(key, trustedtypes.TrustedHTML{data: markup}, state)!
+		return C.vox_jsc_JSValueMakeUndefined(runtime.context)
 	})!
 	getter := runtime.make_native_value_host_function('get trustedTypes', 0, fn [binding] (receiver voidptr, _ []voidptr) !voidptr {
 		mut runtime := unsafe { &Runtime(binding.runtime) }
@@ -80,9 +96,9 @@ pub fn (mut runtime Runtime) install_trusted_types_policy_binding(document &dom.
 	register_runtime_binding(mut trusted_types_policy_bindings_, runtime.context, binding)
 	// This bootstrap property is configurable so the compact closure can take
 	// ownership and remove it before any author script executes.
-	installer := runtime.evaluate_host_value('(function(operation,attribute,getter,register){Object.defineProperty(globalThis,"__ladybirdCreateTrustedTypePolicy",{value:operation,configurable:true});Object.defineProperty(globalThis,"__ladybirdSetTrustedAttribute",{value:attribute,configurable:true});Object.defineProperty(globalThis,"__ladybirdTrustedTypesFactoryGetter",{value:getter,configurable:true});Object.defineProperty(globalThis,"__ladybirdRegisterTrustedTypesFactory",{value:register,configurable:true});})')!
+	installer := runtime.evaluate_host_value('(function(operation,attribute,getter,register,innerHTML){Object.defineProperty(globalThis,"__ladybirdCreateTrustedTypePolicy",{value:operation,configurable:true});Object.defineProperty(globalThis,"__ladybirdSetTrustedAttribute",{value:attribute,configurable:true});Object.defineProperty(globalThis,"__ladybirdTrustedTypesFactoryGetter",{value:getter,configurable:true});Object.defineProperty(globalThis,"__ladybirdRegisterTrustedTypesFactory",{value:register,configurable:true});Object.defineProperty(globalThis,"__ladybirdSetTrustedInnerHTML",{value:innerHTML,configurable:true});})')!
 	defer { runtime.release_javascript_value(installer) }
-	runtime.call_javascript_function(installer, C.vox_jsc_JSValueMakeUndefined(runtime.context), [operation, attribute, getter, register])!
+	runtime.call_javascript_function(installer, C.vox_jsc_JSValueMakeUndefined(runtime.context), [operation, attribute, getter, register, inner_html])!
 	runtime.add_close_handler(fn [binding] () {
 		mut owner := unsafe { &TrustedTypesPolicyBinding(binding) }
 		owner.closed = true

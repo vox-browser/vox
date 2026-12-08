@@ -3109,8 +3109,16 @@ pub fn (mut e Element) recompute_inherited_style() RequiredInvalidationAfterStyl
 // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-innerhtml
 pub fn (mut e Element) set_inner_html(value string) ! {
 	compliant_string := e.document().trusted_types_compliant_html(value, 'element-inner-html')!
+	e.set_inner_html_markup(compliant_string)!
+}
+
+pub fn (mut e Element) set_inner_html_trusted(value trustedtypes.TrustedHTML) ! {
+	e.set_inner_html_markup(value.data)!
+}
+
+fn (mut e Element) set_inner_html_markup(markup string) ! {
 	mut node := unsafe { &Node(&e) }
-	node.unsafely_set_html(&e, compliant_string)!
+	node.unsafely_set_html(&e, markup)!
 	node.set_needs_style_update(true)
 	if node.is_connected() {
 		node.set_needs_layout_tree_update(true, .element_set_inner_html)
