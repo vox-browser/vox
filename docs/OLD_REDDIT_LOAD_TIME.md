@@ -3,6 +3,103 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 direct invalidation flags for simple compounds
+
+Commit `241b55fcc` publishes the invalidation flags from a single compound
+selector when none of its simple selectors takes selector arguments. This
+avoids building and merging a temporary invalidation graph for each eligible
+selector. Publication retains the existing self and subtree merge rules and
+copies newly published keys into the destination arena. Combinators and
+selector arguments keep the graph path. The same-build control sets
+`VOX_RETAIN_FLAT_SELECTOR_INVALIDATION_GRAPH=1`.
+
+Four initial headless traces on verified head `55529c9fa` used executable
+SHA-256 `ac9ca3dece0f16d45ead099ef915e3a187fe9f4c531e8e4d276e308594950857`.
+Each entered the rule-cache scope three times and measured 108,663,608 to
+109,011,352 exclusive main-thread instructions there. All four captures
+passed and their guard exited zero at 768,606,208 sampled bytes.
+
+The workspace tests compared both paths against the full graph builder
+with prepared and unprepared selectors, scope roots, and retired source
+arenas. Both modes passed in default GC, `-gc none`, and preallocation
+with arena poisoning. The rule-cache extension suite passed in default
+GC and both preallocation modes. The repeated-storage suite passed in both
+preallocation modes with the workspace helpers included through `-file-list`.
+The compiles used clang, `-enable-globals`, and `-memory-limit 10G`. Default
+and no-GC runs used V `7ffce10`, SHA-256
+`ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`.
+
+Receipt `20261208-223512-289e612b` verified staged head `6db659312`,
+including `241b55fcc`, with a dirty source inventory and 33 parallel C
+`-prod` units. The executable SHA-256 was
+`4096931661e30973921ccce35e2e6ffcdb5e61ac3b68139cc17810fbc6e0ce66`.
+The compiler SHA-256 was
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`,
+also used for the focused `-prealloc -gc none` builds. The production build
+and smoke guards exited zero at 11,464,884,224 and 54,624,256 sampled bytes.
+The cohorts pinned the same executable, native libraries, filter worker,
+and other replay inputs and verified their identities throughout.
+
+In three instrumented pairs, the direct and graph paths took
+100,565,814/109,072,422, 100,813,287/108,914,026, and
+100,797,365/107,734,881 exclusive main-thread rule-cache instructions.
+The median paired reduction was 8,100,739 instructions. Their zero-settle
+launch-to-PNG pairs were 787.029/741.765, 751.844/733.791, and
+651.994/726.328 ms. All six captures passed. The guard exited zero at
+782,204,928 sampled bytes at launch loads of 24.93–25.96 on 18 CPUs.
+
+| Pair | Direct (ms) | Graph (ms) | Direct, reverse (ms) | Graph, reverse (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1419.340 | 1427.982 | 1336.748 | 1323.074 | 1342.664 | 1487.114 | 604.012 | 849.760 |
+| 2 | 1343.903 | 1385.223 | 1347.670 | 1346.321 | 1326.641 | 1424.898 | 550.589 | 752.285 |
+| 3 | 1354.028 | 1302.072 | 1335.254 | 1347.883 | 1340.405 | 1416.924 | 541.485 | 805.326 |
+| 4 | 1292.343 | 1279.813 | 1332.414 | 1354.895 | 1374.031 | 1471.818 | 592.516 | 754.266 |
+| 5 | 1291.981 | 1276.831 | 1344.272 | 1349.150 | 1343.121 | 1527.878 | 525.956 | 698.223 |
+| 6 | 1309.655 | 1267.790 | 1352.185 | 1381.580 | 1383.860 | 1526.057 | 544.724 | 717.668 |
+| 7 | 1304.774 | 1298.698 | 1295.462 | 1326.706 | 1338.441 | 1464.078 | 617.379 | 826.050 |
+
+Both unprofiled same-build cohorts added a 750 ms settle. The first started
+with the direct path, which won two pairs and added 12.529 ms at the paired
+median. The reverse order won five and saved 12.629 ms at the paired median.
+The opposite directions leave the elapsed-time effect unresolved. Launch
+loads were 22.59–24.05 and 13.89–14.42. The guards exited zero at
+741,490,688 and 744,734,720 sampled bytes.
+
+Vox won all seven pairs in each Brave comparison. With the 750 ms settle,
+it took 8.58% less time at the paired median (ratio 0.91419) with a
+125.638 ms lead and a 315.620 ms shortfall to 30%. The zero-settle cohort
+started with Brave and measured 25.26% less time (ratio 0.74739), a
+201.696 ms lead, and a 37.200 ms shortfall to 30%. Dividing the slowest Vox
+by the fastest Brave gave 0.97667 and 0.88421. Launch loads were 19.80–22.07
+and 18.08–19.09. The guards adopted eight Brave roots each including
+calibration and sampled 1,130,774,528 and 1,201,618,944 bytes. All browser
+and guard exits were zero.
+
+The cohorts ran headless through completed document PNG at 1024×768 and
+1×, including CDP delivery for Brave. Each launch used a fresh process,
+profile, and HTTP cache. OS caches stayed in place. Both browsers used
+the same 148-response original-origin replay, with manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+Every capture passed its exact per-engine pixel reference, 25 ordered
+posts, and five script hashes. Vox executed LibJS with JavaScriptCore
+uninitialized. Brave reported Chromium `158.0.8127.108`, executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`,
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The signed-out live request redirected to login with HTTP 403.
+
+The standard headless screenshot smoke passed seven cases exactly and
+`canvas-text` within its existing tolerance. The three cases that exceeded
+their upstream references also failed in the same-build control. Each
+candidate/control pair had identical RGBA bytes across all 480,000 pixels.
+Their differences against upstream were 6,106 pixels for `inline-node`,
+2,345 for `ordered-list`, and 9,976 for `text-decorations`. The full and
+focused screenshot guards exited 1.
+
+The wider preallocation suites for style invalidation, relational selector
+settling, and unchanged relational dependencies passed in both modes with
+arena poisoning. All focused compiler and runtime guards exited zero.
+
 ## December 8 selector invalidation match sets
 
 Four headless traces on verified head `9b0499f64` each entered the
