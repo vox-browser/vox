@@ -67356,3 +67356,61 @@ number of compiled bodies differed in every pair, including a difference
 of 1,775 in pair two. Host load was high. These observations leave the
 full-page saving attributable to the lexer unresolved, so the
 5,000,000-instruction broad-check checkpoint did not trigger.
+
+
+## Skipping mapped arguments tracking in strict LibJS expressions
+
+Commit `ab2fa06b5` checks strict mode before inspecting the parsed primary
+expression for a freestanding `arguments` reference. That tracking is
+used by sloppy functions with mapped arguments. Name lookup and the
+ordinary arguments object retain their previous behavior.
+`VOX_LIBJS_EARLY_STRICT_ARGUMENTS_CHECK=0` selects the old ordering in
+the same executable.
+
+An earlier experiment walked enclosing function scopes directly for
+`this` and `new.target`. It reduced the nested-function fixture median
+from 70,090,099 to 59,341,829 instructions (−15.34%). The archived-module
+median moved from 1,452,149,592 to 1,452,308,247 (+0.011%). Metadata
+matched under both settings. The receiver-scope experiment was reverted.
+
+### Focused parsing and behavior checks
+
+The guarded probe parsed all 289 original archived ChatGPT application
+modules at the browser depth limit. The strict and sloppy fixtures each
+parsed the same synthetic source with 120 functions and repeated
+identifier and `arguments` references. Source reads were outside the
+calling-thread counter interval. The mode was selected before each
+fresh process. All runs parsed without errors and produced the same
+function metadata checksum for each fixture.
+
+| Pair | Archived modules, previous / early | Strict fixture, previous / early | Sloppy fixture, previous / early |
+| ---: | ---: | ---: | ---: |
+| 1 | 1,455,482,130 / 1,452,935,761 | 51,048,390 / 50,504,558 | 51,256,660 / 51,281,290 |
+| 2 | 1,454,411,543 / 1,452,608,644 | 51,041,679 / 50,542,595 | 51,308,192 / 51,278,178 |
+| 3 | 1,453,540,162 / 1,451,339,775 | 51,032,483 / 50,482,518 | 51,307,026 / 51,316,961 |
+| 4 | 1,453,645,535 / 1,451,484,413 | 51,006,855 / 50,441,773 | 51,316,663 / 51,524,314 |
+| 5 | 1,454,214,442 / 1,452,928,055 | 51,021,580 / 50,441,907 | 51,401,470 / 51,294,613 |
+| 6 | 1,453,640,100 / 1,451,634,900 | 50,976,550 / 50,497,624 | 51,295,053 / 51,428,153 |
+| 7 | 1,453,833,819 / 1,452,513,268 | 51,009,058 / 50,479,769 | 51,401,489 / 51,394,707 |
+
+The archive median fell from 1,453,833,819 to 1,452,513,268 instructions
+(**0.09%**). The strict fixture fell from 51,021,580 to 50,482,518
+(**1.06%**). Both improved in all seven pairs. The sloppy median moved
+from 51,308,192 to 51,316,961 (+0.017%) and was lower in three pairs.
+
+The arguments-scope suite passed under both policies in default GC and
+GC-none. It verifies that strict `arguments[0]` assignment leaves the
+formal parameter unchanged while sloppy functions retain mapped arguments
+metadata. The exact AST corpus produced the same 100 byte-for-byte outputs
+under both modes and reproduced the existing upstream `classes.js` mismatch.
+The staged probe used `-enable-globals -memory-limit 10G -prod -parallel-cc
+-prealloc -gc none -d vox_js_heap`. The standalone C build fell back to
+one compilation unit. Build and runtime measurement guards exited zero
+at 1,443,938,304 and 154,828,800 bytes sampled peak RSS.
+V was 0.5.3 `5efa06d`. The staged probe executable SHA-256 was
+`b5b6aabe80effcd1d3655a68aeff1a9126c2dd03488d02ac2617bb2e49509e59`.
+
+The shared worker’s compiler fell back to one C unit after its
+native-header patch could not be applied. The next worker uses the
+previously verified split-capable V compiler. Windowed validation and
+whole-page comparison await a matching managed publication.
