@@ -271,10 +271,10 @@ pub:
 
 pub fn (borders BordersData) to_device_pixels(converter DevicePixelConverter) DeviceBordersData {
 	return DeviceBordersData{
-		top: DeviceBorderData{borders.top.color, borders.top.line_style, converter.enclosing_device_pixels(borders.top.width)}
-		right: DeviceBorderData{borders.right.color, borders.right.line_style, converter.enclosing_device_pixels(borders.right.width)}
-		bottom: DeviceBorderData{borders.bottom.color, borders.bottom.line_style, converter.enclosing_device_pixels(borders.bottom.width)}
-		left: DeviceBorderData{borders.left.color, borders.left.line_style, converter.enclosing_device_pixels(borders.left.width)}
+		top: DeviceBorderData{borders.top.color, borders.top.line_style, converter.border_width_device_pixels(borders.top.width)}
+		right: DeviceBorderData{borders.right.color, borders.right.line_style, converter.border_width_device_pixels(borders.right.width)}
+		bottom: DeviceBorderData{borders.bottom.color, borders.bottom.line_style, converter.border_width_device_pixels(borders.bottom.width)}
+		left: DeviceBorderData{borders.left.color, borders.left.line_style, converter.border_width_device_pixels(borders.left.width)}
 	}
 }
 
