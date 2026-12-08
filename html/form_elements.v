@@ -139,6 +139,7 @@ pub fn (model &HTMLTextAreaElementModel) value() string {
 }
 
 pub fn (mut model HTMLTextAreaElementModel) set_value(value string) {
+	model.set_value_was_last_changed_by_user_edit(false)
 	if model.replace_value(value) {
 		length := u32(form_string_to_utf16(model.value()).len)
 		model.text.set_the_selection_range(length, length, .none, .value_change)

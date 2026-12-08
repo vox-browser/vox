@@ -640,7 +640,9 @@ fn form_utf16_to_string(units []u16) string {
 // The C++ base calls these virtual owner operations during range replacement.
 // Traced records preserve that dispatch without an escaping V callback.
 pub interface TextControlValueOwner {
+	value_was_last_changed_by_user_edit() bool
 mut:
+	set_value_was_last_changed_by_user_edit(bool)
 	set_dirty_value_flag(bool)
 	set_relevant_value(string) !
 }
@@ -970,8 +972,14 @@ pub fn (mut text FormAssociatedTextControlElement) set_range_text_with_source(re
 	result << replacement_units
 	result << value_units[actual_end..]
 	value := form_utf16_to_string(result)
-	if mut owner := text.value_owner_ { owner.set_relevant_value(value)! }
-	else { text.set_relevant_value(value) }
+	if mut owner := text.value_owner_ {
+		was_user_edit := owner.value_was_last_changed_by_user_edit()
+		owner.set_relevant_value(value)!
+		// A no-op replacement does not change who last changed the value.
+		owner.set_value_was_last_changed_by_user_edit(if value_units[actual_start..actual_end] != replacement_units {
+			source != .dom
+		} else { was_user_edit })
+	} else { text.set_relevant_value(value) }
 	new_end := actual_start + replacement_units.len
 	mut selection_start := old_selection_start
 	mut selection_end := old_selection_end
