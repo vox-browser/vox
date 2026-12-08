@@ -82,6 +82,7 @@ pub fn serialize_key_path(key_path KeyPath) string {
 fn serialize_value_to_json(value Value) !string {
 	return match value.kind {
 		.undefined { error('undefined is not JSON serializable') }
+		.array_buffer_view { error('ArrayBuffer view inspection is not implemented') }
 		.null_ { 'null' }
 		.boolean { value.bool_.str() }
 		.number, .date {

@@ -1856,7 +1856,7 @@ fn note_structural_pseudo_class_match_attempt(context &MatchContext, target &dom
 fn matches_pseudo_class(pseudo_class PseudoClassSelector, element &dom.Element, shadow_host ?&dom.Element, mut context MatchContext, scope ?&dom.ParentNode, selector_kind SelectorKind) bool {
 	context.attempted_pseudo_class_matches.set(pseudo_class.type_, true)
 	match pseudo_class.type_ {
-		.invalid {
+		.invalid, .current_ {
 			return false
 		}
 		.link, .any_link {

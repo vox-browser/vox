@@ -4607,6 +4607,10 @@ pub fn pseudo_element_name(pseudo PseudoElement) string {
 		.part { 'part' }
 		.placeholder { 'placeholder' }
 		.selection { 'selection' }
+		.target_text { 'target-text' }
+		.spelling_error { 'spelling-error' }
+		.grammar_error { 'grammar-error' }
+		.search_text { 'search-text' }
 		.slider_fill { 'slider-fill' }
 		.slider_thumb { 'slider-thumb' }
 		.slider_track { 'slider-track' }

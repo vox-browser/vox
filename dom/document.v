@@ -13525,6 +13525,7 @@ pub fn (d &Document) root_element() ?&SVGSVGElement {
 // --- Enum to_string helpers ---
 pub fn invalidate_layout_tree_reason_to_string(reason InvalidateLayoutTreeReason) string {
 	return match reason {
+		.navigable_active_document_changed { 'NavigableActiveDocumentChanged' }
 		.document_add_an_element_to_the_top_layer {
 			'DocumentAddAnElementToTheTopLayer'
 		}
