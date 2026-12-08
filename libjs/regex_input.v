@@ -15,7 +15,7 @@ pub:
 	bytes []u8
 }
 
-pub const regex_match_limit = u64(10_000_000)
+pub const regex_match_limit = u64(100_000_000)
 
 pub enum RegexVmResult {
 	match
