@@ -69521,6 +69521,15 @@ production-preallocation compiler SHA-256 was
 The exact upstream AST corpus returned 99 passes and the existing
 `classes.js` mismatch.
 
+The three suites were `libjs/module_native_templates_test.v`,
+`libjs/native_batch_receipts_test.v`, and
+`browserjs/native_dynamic_module_templates_test.v`. Each used
+`v -enable-globals -memory-limit 10G -skip-running -o BINARY SUITE`,
+adding `-gc none` or `-prod -prealloc -gc none -parallel-cc` for the
+two alternate modes. Each guarded binary ran with
+`VOX_NATIVE_TEMPLATE_VALIDATE_LOADED_RECEIPTS=0` and `=1`. The exact
+AST command was `v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`.
+
 ### Open-library receipt check
 
 In each trial, a production-preallocation test opened one real native
@@ -69582,6 +69591,10 @@ A fresh signed-out window on the built-in display submitted
 displayed “hello.” LibJS recorded 1,135,752 native entries and 9,859
 compiled bodies, with zero script errors and JavaScriptCore
 uninitialized. Browser, verifier and guard exited zero.
+The live verifier was `python3 tools/test_chatgpt_libjs_guest.py --built-in-display`.
+The archive wrapper called `tools/chatgpt_browser_instructions.py`'s
+driver with the actual built-in window bounds and private cache inputs
+described below.
 
 ### Cross-build archive replay
 
