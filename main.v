@@ -8964,6 +8964,10 @@ fn run_browser(arguments []string) {
 		}
 		cleanup_fn: fn (mut app BrowserApp) {
 			app.cleanup_browser_tabs()
+			$if macos {
+				// Reap the process-owned filter worker after retiring the documents.
+				_ = adblock.release_unused_engine()
+			}
 		}
 		frame_fn: fn (mut app BrowserApp) {
 			app.draw_browser_tabs()
