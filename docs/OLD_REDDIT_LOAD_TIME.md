@@ -3,6 +3,85 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 pseudo-element type lookup
+
+Four headless traces on verified head `f3ad89b73` recorded 62.65–63.47
+million exclusive main-thread instructions in pseudo-element style
+recomputation. The full style pass visited 1,523 elements in each trace.
+All four captures passed and the 3 GiB guard exited zero at 763,707,392
+sampled bytes. The baseline executable SHA-256 was
+`852709ac4599cc58c1a062bb780e104a006c252554bbdd84e0ad8224c54a9c43`.
+
+Commit `53d20419e` gives each indexed rule cache a table keyed directly
+by pseudo-element type. Caches allocate the table on the first indexed
+pseudo rule. Matching still uses the same per-type rule buckets and
+retains the separate shadow scope paths for parts and assigned slots.
+`VOX_USE_SPARSE_PSEUDO_SUBJECT_INDEX=1` restores hash-map lookups for
+the same-build comparison.
+
+The pseudo-subject tests passed in default GC, `-gc none`, and browser
+preallocation with both lookup policies. The generated-content and
+rule-cache extension tests passed under default GC and preallocation.
+Extension also passed with the sparse control. Compiles used
+`-cc clang -enable-globals -memory-limit 10G`, and the focused guards
+all exited zero. The compiler was V `7ffce10` with SHA-256
+`ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`
+for default GC and no GC. Preallocation used the production compiler.
+
+Receipt `20261208-220404-0d216d5a` verified head `72cf2af1e` with
+a dirty source inventory and 33 parallel C `-prod` units. The
+compiler and executable SHA-256 values were
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`
+and `37041b3b80e6821c12b6672410f14fcde6ce7b90bec88b8d03b3b4e013c094fb`.
+The build and smoke guards exited zero at 11,533,615,104 and
+73,433,088 sampled bytes. One lease pinned the same staged executable,
+native libraries, and worker through the timed and instrumented cohorts.
+
+Three instrumented pairs measured the indexed/sparse pseudo-element
+scope at 61,051,093/62,453,212, 61,189,724/61,158,955, and
+61,272,116/62,417,292 instructions. The paired median reduction was
+1,145,176 instructions. Their launch-to-PNG times with zero settle
+were 622.022/562.862, 584.217/573.099, and 575.540/499.495 ms.
+Launch loads ranged from 26.34 to 27.76, and the guard sampled
+780,435,456 bytes with exit zero.
+
+| Pair | Indexed Vox (ms) | Sparse Vox (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1261.545 | 1329.970 | 1228.133 | 1393.428 | 524.593 | 684.400 |
+| 2 | 1338.287 | 1334.805 | 1206.693 | 1337.920 | 502.683 | 639.898 |
+| 3 | 1319.807 | 1271.594 | 1220.986 | 1313.319 | 493.023 | 643.587 |
+| 4 | 1223.243 | 1235.304 | 1210.034 | 1322.000 | 467.047 | 649.404 |
+| 5 | 1220.677 | 1254.707 | 1208.023 | 1336.684 | 467.840 | 662.720 |
+| 6 | 1205.141 | 1216.614 | 1220.606 | 1350.379 | 423.494 | 572.441 |
+| 7 | 1311.454 | 1196.320 | 1212.512 | 1346.763 | 449.343 | 613.100 |
+
+The seven unprofiled same-build pairs used 750 ms settle. Direct indexing
+won four pairs with an 11.473 ms median paired lead and a 0.99057 paired
+median ratio. Several individual variations exceeded that lead. Launch
+loads ranged from 21.77 to 26.34, and the guard sampled 761,217,024 bytes.
+
+Both Brave cohorts used the same headless 1024×768 viewport at 1× and
+148-response original-origin replay, manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+The browsers started fresh with private profiles and HTTP caches. OS
+caches stayed in place. Timing ran through completed document PNG,
+including CDP delivery for Brave. Brave reported Chromium
+`158.0.8127.108` and executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+All captures passed the exact per-engine pixel references, 25 ordered
+posts, and five script hashes. Vox executed LibJS with JavaScriptCore
+uninitialized. Every browser and guard exited zero.
+
+Vox won all seven pairs with 750 ms settle and all seven without
+added settle. Its paired median elapsed ratios were 0.90375 and
+0.73980, or 9.63% and 26.02% less elapsed time. The paired median leads
+were 129.773 and 159.806 ms. The gaps to 30% were 272.344 and 22.786 ms.
+The slowest Vox divided by the fastest Brave was 0.93514 and 0.91642.
+Launch loads ranged from 18.72 to 21.77 and 17.75 to 19.39 on the
+18-CPU host. The guards each adopted eight Brave roots and sampled
+1,204,600,832 and 1,205,878,784 bytes. A fresh signed-out live request
+redirected to login with HTTP 403.
+
 ## December 8 shared CSS cascade entries
 
 A separate headless baseline verified at `9fa93b7ff` measured 201.6–204.5
