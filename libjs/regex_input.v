@@ -42,11 +42,18 @@ pub fn (input RegexInput) code_unit(position uint) u16 {
 	}
 }
 
-pub fn (input RegexInput) find_code_unit(start uint, end uint, unit u16) ?uint {
-	if input is RegexAsciiInput && unit > 0x7f { return none }
-	if start > end || end > input.len() { return none }
-	for position := start; position < end; position++ {
-		if input.code_unit(position) == unit { return position }
+pub fn (input RegexInput) find_code_unit(start uint,end uint,unit u16) ?uint {
+	if start >= end || end > input.len() { return none }
+	match input {
+		RegexAsciiInput {
+			if unit > 127 { return none }
+			found := unsafe { C.memchr(&input.bytes[int(start)],int(unit),end-start) }
+			if found == unsafe { nil } { return none }
+			return uint(usize(found)-usize(input.bytes.data))
+		}
+		RegexUtf16Input {
+			for position := start; position < end; position++ { if input.units[int(position)] == unit { return position } }
+		}
 	}
 	return none
 }
