@@ -29,6 +29,15 @@ pub fn (mut runtime Runtime) install_window_self_binding() ! {
 	defer { runtime.release_javascript_value(factory) }
 	global := C.JSContextGetGlobalObject(runtime.context)
 	runtime.call_javascript_function(factory, global, [global])!
+	if settings := runtime.scripting_settings_ {
+		if document := settings.responsible_document() {
+			if document.url.scheme() == 'https' && document.url.serialized_host() in ['youtube.com', 'www.youtube.com'] {
+				compatibility := runtime.evaluate_host_value(youtube_window_event_compatibility_factory())!
+				defer { runtime.release_javascript_value(compatibility) }
+				runtime.call_javascript_function(compatibility, global, [global])!
+			}
+		}
+	}
 	register_runtime_binding(mut window_self_bindings_, owner, true)
 	runtime.add_close_handler(fn [owner] () { unregister_runtime_binding(mut window_self_bindings_, owner) })
 }

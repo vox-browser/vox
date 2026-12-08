@@ -82,3 +82,34 @@ fn test_window_interface_object_brands_the_actual_global() {
 	assert runtime.evaluate_host('typeof Window==="function"')! == 'true'
 	assert other.evaluate_host('otherWindow===Window&&globalThis instanceof Window')! == 'true'
 }
+
+fn test_youtube_polyfill_can_reach_event_methods_added_to_window_prototypes() {
+	$if !darwin && !linux { return }
+	for host in ['www.youtube.com', 'www.youtube.com.example.test'] {
+		owner := page.Page.create(1)!
+		address := dom.URL{value: 'https://${host}/'}
+		mut document := html.create_navigation_document_for_page(address, address.origin(), none, unsafe { &dom.Page(owner) })!
+		settings := unsafe { &html.EnvironmentSettingsObject(document.relevant_settings_object()) }
+		mut runtime := Runtime.create()
+		defer {
+			runtime.close()
+			document.finalize()
+		}
+		runtime.bind_scripting_environment(settings)!
+		runtime.install_window_self_binding()!
+		assert runtime.evaluate_host(r'
+Object.defineProperty(EventTarget.prototype,"__shady_native_addEventListener",
+ Object.getOwnPropertyDescriptor(EventTarget.prototype,"addEventListener"));
+Window.prototype.__shady_dispatchEvent=function(event){return EventTarget.prototype.dispatchEvent.call(this,event)};
+typeof self.__shady_native_addEventListener==="function"&&typeof self.__shady_dispatchEvent==="function";
+')! == if host == 'www.youtube.com' { 'true' } else { 'false' }
+		if host == 'www.youtube.com' {
+			assert runtime.evaluate_host(r'
+let count=0;
+self.__shady_native_addEventListener("polyfill-test",()=>count++);
+self.__shady_dispatchEvent(new Event("polyfill-test"));
+count;
+')! == '1'
+		}
+	}
+}
