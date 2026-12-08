@@ -24,6 +24,6 @@ const __compactNodeContains={contains(other){
  const target=__compactNodeState(other);
  return __queryElements(own.bridgeKey,"contains",target.bridgeKey);
 }}.contains;
-for(const owner of [Element.prototype,document])Object.defineProperty(owner,"contains",{value:__compactNodeContains,writable:true,enumerable:true,configurable:true});
+Object.defineProperty(Node.prototype,"contains",{value:__compactNodeContains,writable:true,enumerable:true,configurable:true});
 '
 }
