@@ -21,8 +21,11 @@
 @[has_globals]
 module dom
 
+import os
 import platform
 import strings
+
+const retain_eager_class_collections = os.getenv('VOX_RETAIN_EAGER_CLASS_COLLECTIONS') == '1'
 
 __global dom_live_ranges map[u64]&Range
 
@@ -628,7 +631,7 @@ pub fn (c &HTMLCollection) item(index int) ?&Element {
 	if index < 0 {
 		return none
 	}
-	// Unsorted tag queries start without a cache. An index-zero read only
+	// Unsorted tag and class queries start without a cache. An index-zero read only
 	// needs the first match in tree order. Other readers can build the cache.
 	if index == 0 && !c.cache_initialized && c.root != unsafe { nil }
 		&& c.scope == .descendants && voidptr(c.sort) == voidptr(never_sort_elements) {
@@ -2103,7 +2106,7 @@ pub fn (mut p ParentNode) move_before(node &Node, child ?&Node) ! {
 pub fn (mut p ParentNode) get_elements_by_class_name(class_names string) &HTMLCollection {
 	list_of_class_names := split_on_ascii_whitespace(class_names)
 	quirks_mode := p.as_node().document().in_quirks_mode()
-	return HTMLCollection.create(&p, .descendants, fn [list_of_class_names, quirks_mode] (element &Element) bool {
+	collection := HTMLCollection.create_without_cache(&p, .descendants, fn [list_of_class_names, quirks_mode] (element &Element) bool {
 		if list_of_class_names.len == 0 {
 			return false
 		}
@@ -2117,7 +2120,9 @@ pub fn (mut p ParentNode) get_elements_by_class_name(class_names string) &HTMLCo
 			}
 		}
 		return true
-	}, never_sort_elements)
+	}, never_sort_elements, 0)
+	if retain_eager_class_collections { collection.update_cache_if_needed() }
+	return collection
 }
 
 pub fn (p &ParentNode) get_element_by_id(id string) ?&Element {
