@@ -38,11 +38,7 @@ function __compactInstallNodeProperties(node,state){
   previousSibling:{get(){return __queryElements(record(this).bridgeKey,"previousSibling","");}},
   __firstChildOf:{get(){const parent=this.parentNode;return parent&&parent.nodeType===1&&parent.firstChild===this?parent.__state.bridgeKey:undefined;}},
   nodeValue:{get(){return [3,4,7,8].includes(record(this).nodeType)?__elementApply(read,this,[]):null;},set(value){write(this,value,true);}},
-  textContent:{get(){return __queryElements(record(this).bridgeKey,"nodeText","");},set(value){const own=record(this);if(typeof value==="symbol")throw new TypeError("Cannot convert a Symbol to a string");__queryElements(own.bridgeKey,"setNodeText",value===null?"":String(value));__compactInvalidateContent(own);}},
-  appendChild:{value:function appendChild(child){record(this);return __compactInsertNode(this,child,null,false);}},
-  insertBefore:{value:function insertBefore(child,reference){record(this);return __compactInsertNode(this,child,reference,true);}},
-  removeChild:{value:function removeChild(child){const own=record(this),target=__compactNodeState(child);__queryElements(own.bridgeKey,"removeChild",target.bridgeKey);return child;}},
-  cloneNode:{value:function cloneNode(deep){return __queryElements(record(this).bridgeKey,"cloneNode",deep?"deep":"shallow");}}
+  textContent:{get(){return __queryElements(record(this).bridgeKey,"nodeText","");},set(value){const own=record(this);if(typeof value==="symbol")throw new TypeError("Cannot convert a Symbol to a string");__queryElements(own.bridgeKey,"setNodeText",value===null?"":String(value));__compactInvalidateContent(own);}}
  });
  if([3,4,7,8].includes(state.nodeType))Object.defineProperties(node,{data:{get:read,set(value){write(this,value,false);}},length:{get(){return __elementApply(read,this,[]).length;}}});
 }
@@ -71,11 +67,7 @@ function __compactInstallNodeProperties(node,state){
   previousSibling:{get(){return __compactNodeNavigation(__compactSharedNodeRecord(this),"previousSibling");}},
   __firstChildOf:{get(){const parent=this.parentNode;return parent&&parent.nodeType===1&&parent.firstChild===this?parent.__state.bridgeKey:undefined;}},
   nodeValue:{get(){return [3,4,7,8].includes(__compactSharedNodeRecord(this).nodeType)?__elementApply(__compactSharedNodeRead,this,[]):null;},set(value){__compactSharedNodeWrite(this,value,true);}},
-  textContent:{get(){return __queryElements(__compactSharedNodeRecord(this).bridgeKey,"nodeText","");},set(value){const own=__compactSharedNodeRecord(this);if(typeof value==="symbol")throw new TypeError("Cannot convert a Symbol to a string");__queryElements(own.bridgeKey,"setNodeText",value===null?"":String(value));__compactInvalidateContent(own);}},
-  appendChild:{value:function appendChild(child){__compactSharedNodeRecord(this);return __compactInsertNode(this,child,null,false);}},
-  insertBefore:{value:function insertBefore(child,reference){__compactSharedNodeRecord(this);return __compactInsertNode(this,child,reference,true);}},
-  removeChild:{value:function removeChild(child){const own=__compactSharedNodeRecord(this),target=__compactNodeState(child);__queryElements(own.bridgeKey,"removeChild",target.bridgeKey);return child;}},
-  cloneNode:{value:function cloneNode(deep){return __queryElements(__compactSharedNodeRecord(this).bridgeKey,"cloneNode",deep?"deep":"shallow");}}
+  textContent:{get(){return __queryElements(__compactSharedNodeRecord(this).bridgeKey,"nodeText","");},set(value){const own=__compactSharedNodeRecord(this);if(typeof value==="symbol")throw new TypeError("Cannot convert a Symbol to a string");__queryElements(own.bridgeKey,"setNodeText",value===null?"":String(value));__compactInvalidateContent(own);}}
  };
  Object.defineProperties(node,{__state:{value:state},nodeType:{value:state.nodeType},nodeName:{value:state.nodeName}});
  Object.defineProperties(node,__compactNodePropertyDescriptors);
