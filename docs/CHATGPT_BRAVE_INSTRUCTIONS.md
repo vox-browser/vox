@@ -65936,3 +65936,207 @@ The table-construction improvement supports keeping the fused path enabled.
 The two higher-count fused launches also compiled more bodies, and the
 four controls split evenly. The whole-page effect remains unresolved.
 The 5,000,000-instruction broad-check checkpoint was not triggered.
+
+## Resolving common native LibJS operand slots directly
+
+Commit `3ec58505a` checks register and constant bounds in the native
+slot resolver and returns the frame slot directly on success. Locals
+and rejected operands use the general resolver and retain its precise
+errors. `VOX_LIBJS_DIRECT_NATIVE_OPERAND_SLOTS=0` selects the general
+resolver for every operand in the same executable.
+
+### Profiles and focused validation
+
+Two cold samples on the built-in display reached ARM64 table building
+and published 101 mapped native batches each. Native lowering appeared
+in seven main-thread observations in each sample. The general operand
+resolver appeared once inside lowering. The sampler, driver and guard
+exited 0. The guard adopted four process identities including both
+browser roots and peaked at 1,819,394,048 sampled bytes.
+The sampled executable SHA-256 was
+`5e04c6fe78d7694f7ab0fe1b3f4bc621aeae3b080a4ad86e0217f491d6101165`.
+
+The operand, native bulk and ARM64 object suites passed all 18 runs
+across both settings and default GC, GC-none and poisoned production
+preallocation. The operand test compares the exact slot and error
+against the general resolver for valid, malformed and boundary
+encodings. The native tests cover direct execution and cache reuse.
+Compiler invocations used `-enable-globals -memory-limit 10G -cc clang`.
+Default and GC-none tests used V 0.5.3 `b39bf03`. The pinned staged
+compiler added `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The exact AST corpus passed 99 of 100, with the existing `classes.js`
+mismatch.
+
+### Operand-table measurements
+
+Each fresh process built seven complete tables after the bytecode
+was ready. The synthetic fixture used 768 functions and 73,728
+instructions, including register, constant and local operands. The
+archive fixture prepared 6,495 functions and 333,895 instructions
+from the five largest ChatGPT JavaScript assets without executing
+author code. Both settings produced byte-identical operand tables
+and identical fast-instruction counts in all 28 trials.
+
+| Pair | Synthetic general | Synthetic direct | Archive general | Archive direct |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 128,708,238 | 99,496,331 | 805,799,377 | 744,230,742 |
+| 2 | 129,029,915 | 99,685,720 | 804,673,280 | 742,517,684 |
+| 3 | 129,133,705 | 99,912,160 | 804,399,885 | 741,667,187 |
+| 4 | 129,931,948 | 100,117,579 | 804,208,914 | 741,429,689 |
+| 5 | 129,200,876 | 100,011,276 | 806,145,402 | 737,677,141 |
+| 6 | 128,747,313 | 100,249,053 | 805,220,874 | 739,230,526 |
+| 7 | 129,470,888 | 99,687,898 | 807,513,387 | 741,439,158 |
+
+Synthetic medians were **129,133,705** and **99,912,160**, a
+**22.63% reduction**. Archived medians were **805,220,874** and
+**741,439,158**, a **7.92% reduction**. The direct resolver
+used fewer instructions in all fourteen pairs. Fixture executable
+SHA-256 was
+`48e89b11719e75343dcdfca06837dad881a4e25f1ef52b61cbdd23337439099c`.
+The archive table SHA-256 was
+`5e314e294f41e6f59d6f2adb6736d8ddc1658e6d05f7c8c792bb798a4528528a`.
+
+The focused compile and runtime guards exited 0 at 1,673,150,464
+and 106,987,520 sampled bytes. The fixture driver and guard exited
+0. The fixture guard peaked at 421,298,176 sampled bytes.
+
+### Managed production build
+
+The earlier documentation-only request `20261208-064354-5419b58f`
+picked up a different V compiler, fell back to one C unit and failed
+on existing exhaustive enum matches in CSS, DOM, HTML and IndexedDB.
+It published no bundle. The feature build selected the cached
+compiler from the last successful production receipt. Its SHA-256
+was `42ede0a0685ea5285ca4ec84d79007735b2c761cde4c54b1a0a1471a0341f2f4`.
+
+The feature receipt `20261208-065058-8e7daee1` used 33 parallel C
+units. The build and smoke checks exited 0, at 11,106,975,744 and
+89,440,256 sampled bytes, respectively. Executable SHA-256 was
+`3819ace5776213568e3b6be0edf5449b13e34aa9e4ddaea1edf6f8b9fcbc185a`.
+The stable build-input seal was
+`1f8867450ab96d89562ae6462c1bb3e9943f99a4fa5fc0d499e288ca6a481c3`.
+
+### Live ChatGPT
+
+The fresh signed-out session submitted the prompt through the
+configured SOCKS route and displayed “hello” on the built-in display.
+The audit recorded 1,082,378 native LibJS entries, 8,917 compiled
+bodies and zero uncaught script errors. JavaScriptCore stayed
+uninitialized. The browser and guard exited 0, and peak sampled
+RSS was 976,830,464 bytes.
+
+The 83 ARM64 images retained after exit contained 991 move rows
+that read or wrote a reserved register. These slots are below the
+local and constant areas of a validated frame, so their native
+lowering used a checked register operand. The retained image
+set digest was
+`daf2151745faee23a3360fd29c488804389137b66aaf835c30083df0489a9335`.
+
+### Archived launch validation
+
+The replay served the original scripts at their original origins.
+Both engines used fresh private profiles and HTTP caches, an
+unfocused 1024×768 viewport at 2×, a five-second settle and the
+same saved PNG. The OS retained filesystem and shader caches.
+Core Graphics verified built-in display placement. Counts start
+at owned coalition creation and include exited owned processes.
+Vox ends at native PNG encoding. Brave brackets encoding and
+CDP delivery. GPU work and services outside the owned coalition
+are excluded.
+
+Archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Pixel comparator SHA-256 was
+`e2ebfa9a22a335614f802d7e0686fcaf2a6a4fe8ddbb84988a6b5a8b6fc7f163`.
+Brave 158.1.100.62 executable SHA-256 was
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+Brave Browser Framework SHA-256 was
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The bundled AVIF dylib SHA-256 was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+The bundled LibJS runner dylib SHA-256 was
+`26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+
+#### Production eligibility
+
+Direct sample SHA-256 was `a511cb12b89f64dcfba584bac490cbf7eb09464fb4bf7afd3c25082279429c4b`. It recorded
+49 mapped native batches through capture.
+General sample SHA-256 was `3b62ec6e9b367a36e67c3cc85d71413ee146fd9fa614fda9ab0807ee800d2ad7`. It recorded
+54 mapped native batches through capture.
+
+The driver and guard exited 0. The guard adopted 4
+process identities including all 2 browser roots and peaked at
+1,675,722,752 sampled bytes. Launch load was
+20.71–22.06 on 18 CPUs. The trial interval was 03:53:37–03:54:03 UTC.
+
+#### Cold launches against Brave
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,538,187,843 | 16,787,499,080–16,798,024,550 | 6,687 |
+| 2 | 24,397,116,339 | 16,686,875,662–16,698,801,931 | 6,304 |
+| 3 | 24,426,403,492 | 16,610,526,435–16,653,837,526 | 6,557 |
+| 4 | 25,262,965,850 | 16,760,277,869–16,799,640,953 | 7,075 |
+| 5 | 24,348,100,638 | 16,640,609,980–16,652,660,641 | 6,817 |
+| 6 | 24,242,419,402 | 16,910,517,914–16,922,943,465 | 7,077 |
+| 7 | 24,725,883,075 | 16,636,656,678–16,637,314,802 | 6,823 |
+
+Vox’s median was **24,426,403,492** and Brave’s median lower bound was
+**16,686,875,662**. The worst ratio was **1.5209**. The 5%-below-Brave
+gate failed (2,526,296,585,000 > 1,578,000,011,325). All fourteen trials passed
+content, exact pixels, ownership, built-in display placement and normal exit.
+
+The driver and guard exited 1. The guard adopted 56
+process identities including all 14 browser roots and peaked at
+869,433,344 sampled bytes. Launch load was
+15.52–19.92 on 18 CPUs. The trial interval was 03:54:10–03:56:47 UTC.
+
+#### Same-executable cold controls
+
+| Pair | General slot instructions | Direct slot instructions | Compiled bodies, general / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,289,146,106 | 24,073,400,349 | 6,563 / 5,925 |
+| 2 | 25,561,756,109 | 24,057,886,322 | 6,433 / 6,309 |
+| 3 | 24,800,154,600 | 24,507,082,502 | 7,456 / 6,697 |
+| 4 | 24,632,063,023 | 24,864,618,694 | 6,820 / 6,824 |
+
+The median changed from 25,044,650,353.0 to 24,290,241,425.5 (-3.01%).
+The direct checks used fewer instructions in 3 of 4 matched pairs.
+The conservative separation was -232,555,671 instructions.
+
+The driver and guard exited 0. The guard adopted 16
+process identities including all 8 browser roots and peaked at
+758,988,800 sampled bytes. Launch load was
+14.46–18.20 on 18 CPUs. The trial interval was 03:56:53–03:58:27 UTC.
+
+#### Fresh-process native cache reuse
+
+Four visits trained the cache under alternating slot settings, with
+5-, 7-, 11- and 15-second settles. The first direct visit produced
+46 ARM64 images containing 591 move rows that referenced reserved
+registers. The last two visits ran with the original five-second settle
+and the compiler set to `/usr/bin/false`. Both passed the strict capture
+and shutdown audits, including native execution, zero misses, invalid
+entries, pending bodies and compiler calls.
+
+| Pair | Slot resolver | New bodies | Cache hits | Cache misses | Native entries | Check exit |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Direct | 5,414 | 0 | 4,417 | 22,604 | 0 |
+| 1 | General | 2,005 | 3,009 | 1,398 | 282,770 | 0 |
+| 2 | General | 1 | 4,396 | 1 | 391,866 | 0 |
+| 2 | Direct | 0 | 4,403 | 0 | 391,795 | 0 |
+| 3 | Direct | 0 | 4,395 | 0 | 391,782 | 0 |
+| 3 | General | 0 | 4,403 | 0 | 391,797 | 0 |
+
+The driver and guard exited 0. The guard adopted 12
+process identities including all 6 browser roots and peaked at
+744,456,192 sampled bytes. Launch load was
+13.03–14.27 on 18 CPUs. The trial interval was 03:58:33–03:59:52 UTC.
+
+The measured table-construction reduction supports keeping the direct
+checks enabled. All three lower-count page trials also compiled fewer
+bodies, while the remaining pair favored the general path. The
+whole-page effect remains unresolved and the 5,000,000-instruction
+broad-check checkpoint was not triggered.
