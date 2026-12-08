@@ -6,6 +6,7 @@ The native observer captures the window, or the screenshot path captures only
 the document, and quits normally. Use the memory guard with the same PID registry.
 """
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import math
@@ -102,6 +103,45 @@ def native_lookup_only_verified(observed, final):
     return observed['native']['abi'] == final['native']['abi']
 
 
+def wait_for_code_cache_helpers(executable, directory, timeout=8):
+    # Document cleanup can hand partial bytecode back to the helper. The
+    # helper can re-exec itself without the inherited-lock argument.
+    command = f'{executable} --vox-complete-code-cache-v1 {directory}'
+    expected = {command, command + ' --inherited-lock'}
+    group = str(os.getpgrp())
+    observed = set()
+    deadline = time.monotonic() + timeout
+    quiet = False
+    while time.monotonic() < deadline:
+        snapshot = subprocess.check_output(['/bin/ps', '-ww', '-axo',
+                                            'pid=,pgid=,stat=,lstart=,command='], text=True, timeout=2)
+        active = set()
+        for line in snapshot.splitlines():
+            fields = line.split(None, 8)
+            if len(fields) != 9 or fields[1] != group or fields[2].startswith('Z'):
+                continue
+            identity = (fields[0], *fields[3:8])
+            if fields[8] in expected or identity in observed:
+                active.add(identity)
+        if not active and quiet:
+            return len(observed)
+        quiet = not active
+        observed.update(active)
+        time.sleep(0.05)
+    raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
+
+
+def finish_browser(process, binary, cache_directory, result):
+    if process.poll() is None:
+        process.kill()
+        result['browser_exit'] = process.wait()
+    if cache_directory is not None and cache_directory.is_dir():
+        try:
+            result['code_cache_helpers_drained'] = wait_for_code_cache_helpers(binary, cache_directory)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            result['code_cache_helper_error'] = str(error)
+
+
 def run(args):
     output, binary = args.output.resolve(), args.binary.resolve()
     archive = args.archive.resolve() if args.archive is not None else None
@@ -161,6 +201,11 @@ def run(args):
             LADYBIRD_SCREENSHOT_DELAY_SECONDS=str(args.observe_ms / 1000))
         if args.ready_selector is not None:
             environment['VOX_CAPTURE_READY_SELECTOR'] = args.ready_selector
+    cache_directory = None
+    if args.engine == 'libjs' and not args.disable_native_cache:
+        cache_root = (args.native_cache.resolve() if args.native_cache is not None else
+                      profile / 'libjs-native-code')
+        cache_directory = cache_root / 'compiled-js'
     command = [str(binary), '--enable-javascript', '--js-engine=' + args.engine,
                '--window-width', '1024', '--window-height',
                '852' if args.document_capture else '880']
@@ -192,10 +237,9 @@ def run(args):
         date_epoch_ms=args.date_epoch_ms,
         observer_sha256=digest(Path(__file__)), sample_after=args.sample_after,
         host_before=dict(cpu_count=os.cpu_count(), load=os.getloadavg(), unix=time.time()))
-    process = None
     try:
         # The standalone diagnostic uses the shared native libraries too.
-        with canonical_bundle_lease(ROOT / 'Build/v/Vox.app'):
+        with canonical_bundle_lease(ROOT / 'Build/v/Vox.app'), ExitStack() as browser_cleanup:
             paths = [binary, *runtime_input_paths(binary, environment),
                      *sorted((ROOT / 'Build/v').glob('*.dylib'))]
             if archive is not None:
@@ -207,6 +251,7 @@ def run(args):
             with (output / 'browser.log').open('w') as log:
                 process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                                            cwd=ROOT, env=environment)
+                browser_cleanup.callback(finish_browser, process, binary, cache_directory, result)
                 result['pid'] = process.pid
                 publish_adopted_processes(args.memory_guard_registry, [process.pid])
                 (output / 'launch.json').write_text(json.dumps(result, indent=2) + '\n')
@@ -272,24 +317,31 @@ def run(args):
                 result['native_reuse'] = dict(passed=not errors, errors=errors,
                     scope='Native cache/execution only; content, pixels and performance require separate checks')
     finally:
-        if process is not None and process.poll() is None:
-            process.kill()
-            result['browser_exit'] = process.wait()
         if replay is not None:
             replay.server.shutdown()
             replay.server.server_close()
         if not args.keep_scratch:
             for directory in (http_cache, profile):
+                if directory == profile and 'code_cache_helper_error' in result:
+                    continue
                 if directory.is_dir():
-                    shutil.rmtree(directory)
+                    try:
+                        shutil.rmtree(directory)
+                    except OSError as error:
+                        result.setdefault('cleanup_errors', []).append(str(error))
+        result['http_cache']['retained'] = http_cache.is_dir()
+        result['profile_retained'] = profile.is_dir()
         result['host_after'] = dict(load=os.getloadavg(), unix=time.time())
         (output / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps({key: result.get(key) for key in
         ['pid', 'browser_exit', 'document', 'counts', 'png_present', 'changed_inputs', 'http_cache',
          'javascript_diagnostics', 'native_reuse', 'native_lookup_only_verified',
-         'generated_code_cache_verified']}, ensure_ascii=False))
+         'generated_code_cache_verified', 'code_cache_helpers_drained',
+         'code_cache_helper_error', 'cleanup_errors', 'profile_retained']}, ensure_ascii=False))
     return 0 if (result.get('browser_exit') == 0 and result.get('png_present')
                  and not result.get('changed_inputs')
+                 and 'code_cache_helper_error' not in result
+                 and 'cleanup_errors' not in result
                  and (not args.native_cache_lookup_only
                       or result.get('native_lookup_only_verified') is True)
                  and (not args.generated_code_cache

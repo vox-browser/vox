@@ -173,18 +173,31 @@ cache.mkdir(parents=True, exist_ok=True)
 profile = Path(os.environ['VOX_PROFILE_DIR'])
 profile.mkdir()
 (profile / 'retained').write_text('private profile')
+(profile / 'libjs-native-code/compiled-js').mkdir(parents=True)
 (output / 'cache-launch.json').write_text(json.dumps(dict(cache=str(cache), before=before,
     imported_cookie_file=os.environ.get('VOX_COOKIE_FILE', 'unset'))))
 Path(os.environ['VOX_NATIVE_OBSERVATION_SCREENSHOT']).write_bytes(b'fixture capture')
 ''')
             binary.chmod(0o755)
+
+            def drain(executable, cache_directory):
+                self.assertEqual(executable, binary.resolve())
+                profile = cache_directory.parents[1]
+                self.assertTrue((profile.parent / 'window.png').is_file())
+                self.assertTrue((profile / 'retained').is_file())
+                if profile.parent.name == 'failed':
+                    raise RuntimeError('bytecode helper still running')
+                (cache_directory / 'completed').write_text('compiled bytecode')
+                return 1
+
             with patch.dict(os.environ, {'LADYBIRD_CACHE_DIR': str(shared),
                                         'VOX_COOKIE_FILE': str(root / 'ambient-cookies.txt')}), \
                     patch.object(diagnostic, 'canonical_bundle_lease',
                                  return_value=contextlib.nullcontext()), \
                     patch.object(diagnostic, 'runtime_input_paths', return_value=[]), \
-                    patch.object(diagnostic, 'publish_adopted_processes'):
-                for name in ['first', 'second']:
+                    patch.object(diagnostic, 'publish_adopted_processes'), \
+                    patch.object(diagnostic, 'wait_for_code_cache_helpers', side_effect=drain) as wait:
+                for name in ['first', 'second', 'failed']:
                     output = root / name
                     arguments = ['diagnostic', '--binary', str(binary), '--output', str(output),
                                  '--url', 'https://example.com/', '--observe-ms', '1',
@@ -196,20 +209,30 @@ Path(os.environ['VOX_NATIVE_OBSERVATION_SCREENSHOT']).write_bytes(b'fixture capt
                             contextlib.redirect_stdout(io.StringIO()), \
                             self.assertRaises(SystemExit) as result:
                         diagnostic.main()
-                    self.assertEqual(result.exception.code, 0)
+                    failed = name == 'failed'
+                    self.assertEqual(result.exception.code, int(failed))
                     launch = json.loads((output / 'cache-launch.json').read_text())
                     self.assertEqual(launch, dict(cache=str(output.resolve() / 'http-cache'), before=[],
                                                   imported_cookie_file=''))
                     summary = json.loads((output / 'summary.json').read_text())
                     self.assertEqual(summary['http_cache']['initial_entries'], 0)
                     self.assertEqual(summary['http_cache']['retained'], keep_scratch)
+                    self.assertEqual(summary['profile_retained'], keep_scratch or failed)
                     self.assertEqual(summary['imported_cookies'], 'disabled')
+                    if failed:
+                        self.assertEqual(summary['browser_exit'], 0)
+                        self.assertEqual(summary['code_cache_helper_error'], 'bytecode helper still running')
+                        self.assertTrue((output / 'profile/retained').is_file())
+                        self.assertFalse((output / 'http-cache').exists())
+                        continue
+                    self.assertEqual(summary['code_cache_helpers_drained'], 1)
                     if keep_scratch:
                         self.assertEqual((output / 'http-cache/retained').read_text(), 'private response')
                         self.assertEqual((output / 'profile/retained').read_text(), 'private profile')
                     else:
                         self.assertFalse((output / 'http-cache').exists())
                         self.assertFalse((output / 'profile').exists())
+                self.assertEqual(wait.call_count, 3)
             self.assertEqual((shared / 'retained').read_text(), 'ambient response')
             self.assertEqual(sorted(p.name for p in shared.iterdir()), ['retained'])
 

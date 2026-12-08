@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from browser_bundle_lease import ROOT, publication_lease
 from chatgpt_browser_instructions import vox_libjs_gate
-from libjs_browser_diagnostic import native_lookup_only_verified
+from libjs_browser_diagnostic import native_lookup_only_verified, wait_for_code_cache_helpers
 from measure_chatgpt_engines import Driver, URL, build_js_engine_driver
 from measure_sealed_github_instructions import clean_environment, fingerprint
 
@@ -398,35 +398,6 @@ def verify_shutdown_cache(capture, shutdown, lookup_only):
                 compiler_invocations=after.get('compiler_invocations'))
 
 
-def wait_for_code_cache_helpers(executable, profile, timeout=8):
-    # Document cleanup can hand partial bytecode back to the helper. The
-    # helper can re-exec itself without the inherited-lock argument.
-    directory = profile / 'libjs-native-code' / 'compiled-js'
-    command = f'{executable} --vox-complete-code-cache-v1 {directory}'
-    expected = {command, command + ' --inherited-lock'}
-    group = str(os.getpgrp())
-    observed = set()
-    deadline = time.monotonic() + timeout
-    quiet = False
-    while time.monotonic() < deadline:
-        snapshot = subprocess.check_output(['/bin/ps', '-ww', '-axo',
-                                            'pid=,pgid=,stat=,lstart=,command='], text=True, timeout=2)
-        active = set()
-        for line in snapshot.splitlines():
-            fields = line.split(None, 8)
-            if len(fields) != 9 or fields[1] != group or fields[2].startswith('Z'):
-                continue
-            identity = (fields[0], *fields[3:8])
-            if fields[8] in expected or identity in observed:
-                active.add(identity)
-        if not active and quiet:
-            return len(observed)
-        quiet = not active
-        observed.update(active)
-        time.sleep(0.05)
-    raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
-
-
 def record_libjs_shutdown(result, capture, shutdown_path, executable, profile, lookup_only):
     if not (result.get('error') or result.get('shutdown_error') or result['browser_exit']):
         try:
@@ -435,7 +406,8 @@ def record_libjs_shutdown(result, capture, shutdown_path, executable, profile, l
         except (OSError, RuntimeError, ValueError) as error:
             result['shutdown_error'] = str(error)
     try:
-        result['code_cache_helpers_drained'] = wait_for_code_cache_helpers(executable, profile)
+        result['code_cache_helpers_drained'] = wait_for_code_cache_helpers(
+            executable, profile / 'libjs-native-code' / 'compiled-js')
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result['code_cache_helper_error'] = str(error)
 

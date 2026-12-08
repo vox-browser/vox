@@ -270,7 +270,7 @@ int main(int argc, char **argv)
 
     def test_observer_reports_sign_in_without_waiting_and_preserves_a_complete_reply(self):
         page = dict(audit(sign_in_alert=[element('Sign in to continue')]), url='https://chatgpt.com/')
-        with tempfile.TemporaryDirectory() as folder, patch('test_chatgpt_libjs_guest.time.sleep') as sleep:
+        with tempfile.TemporaryDirectory() as folder, patch('libjs_browser_diagnostic.time.sleep') as sleep:
             path = Path(folder) / 'audit.json'
             path.write_text(json.dumps(page))
             process = Mock()
@@ -507,10 +507,10 @@ int main(int argc, char **argv)
             unrelated + f'12 204 R Tue Dec 8 20:00:01 2026 (different-process)\n',
             unrelated,
         ]
-        with patch('test_chatgpt_libjs_guest.os.getpgrp', return_value=204), \
-                patch('test_chatgpt_libjs_guest.subprocess.check_output', side_effect=snapshots) as ps, \
-                patch('test_chatgpt_libjs_guest.time.sleep'):
-            self.assertEqual(wait_for_code_cache_helpers(executable, profile), 1)
+        with patch('libjs_browser_diagnostic.os.getpgrp', return_value=204), \
+                patch('libjs_browser_diagnostic.subprocess.check_output', side_effect=snapshots) as ps, \
+                patch('libjs_browser_diagnostic.time.sleep'):
+            self.assertEqual(wait_for_code_cache_helpers(executable, directory), 1)
         self.assertEqual(ps.call_count, 4)
 
     def test_sign_in_failure_still_drains_the_private_cache_helper(self):
@@ -519,7 +519,7 @@ int main(int argc, char **argv)
         profile = Path('/private profile')
         with patch('test_chatgpt_libjs_guest.wait_for_code_cache_helpers', return_value=1) as drain:
             record_libjs_shutdown(result, None, Path('/missing-audit'), executable, profile, False)
-        drain.assert_called_once_with(executable, profile)
+        drain.assert_called_once_with(executable, profile / 'libjs-native-code' / 'compiled-js')
         self.assertEqual(result, dict(error='ChatGPT requested sign-in', failure_reason='sign_in_required',
                                       browser_exit=0, code_cache_helpers_drained=1))
 
@@ -530,20 +530,20 @@ int main(int argc, char **argv)
             with patch('test_chatgpt_libjs_guest.wait_for_code_cache_helpers',
                        side_effect=RuntimeError('bytecode helper still running')) as drain:
                 record_libjs_shutdown(result, cache_receipt(), missing_audit, Path('/Vox'), Path('/profile'), False)
-        drain.assert_called_once_with(Path('/Vox'), Path('/profile'))
+        drain.assert_called_once_with(Path('/Vox'), Path('/profile/libjs-native-code/compiled-js'))
         self.assertIn('missing-audit', result['shutdown_error'])
         self.assertEqual(result['code_cache_helper_error'], 'bytecode helper still running')
 
     def test_cache_helper_timeout_is_reported(self):
         executable = Path('/Vox')
-        profile = Path('/profile')
+        directory = Path('/profile/libjs-native-code/compiled-js')
         line = '12 204 R Tue Dec 8 20:00:00 2026 /Vox --vox-complete-code-cache-v1 /profile/libjs-native-code/compiled-js\n'
-        with patch('test_chatgpt_libjs_guest.os.getpgrp', return_value=204), \
-                patch('test_chatgpt_libjs_guest.subprocess.check_output', return_value=line), \
-                patch('test_chatgpt_libjs_guest.time.sleep'), \
-                patch('test_chatgpt_libjs_guest.time.monotonic', side_effect=[0, 0.01, 0.1]):
+        with patch('libjs_browser_diagnostic.os.getpgrp', return_value=204), \
+                patch('libjs_browser_diagnostic.subprocess.check_output', return_value=line), \
+                patch('libjs_browser_diagnostic.time.sleep'), \
+                patch('libjs_browser_diagnostic.time.monotonic', side_effect=[0, 0.01, 0.1]):
             with self.assertRaisesRegex(RuntimeError, 'bytecode helper did not finish'):
-                wait_for_code_cache_helpers(executable, profile, timeout=0.05)
+                wait_for_code_cache_helpers(executable, directory, timeout=0.05)
 
 
 if __name__ == '__main__':
