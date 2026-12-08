@@ -548,6 +548,28 @@ fn test_template_batch_receipts_queue_a_missing_library_and_reuse_an_intact_one(
 	expected_queued := if reuse_native_template_receipts { 1 } else { 2 }
 	assert result.queued == expected_queued
 	assert result.reused_batch_receipts == 2 - expected_queued
+	assert result.reused_loaded_batch_receipts == 0
+	if reuse_native_template_receipts {
+		revisit_tier := vm.native_tier or { panic('missing revisit cache') }
+		mut revisit_cache := revisit_tier.persistent or { panic('missing revisit disk cache') }
+		intact := revisit_cache.batch_receipt(intact_key) or { panic('missing intact receipt') }
+		assert intact.library in revisit_cache.libraries
+		libraries_before := revisit_cache.libraries.len
+		entries_before := revisit_cache.entries.len
+		mut validation := NativeTemplatePreparation{}
+		assert !validation.validate_template_receipt(NativeCacheRecord{
+			...intact
+			library_sha256: '0'.repeat(64)
+		}, mut revisit_cache)
+		assert !validation.validate_template_receipt(NativeCacheRecord{
+			...intact
+			symbol: 1000000
+		}, mut revisit_cache)
+		assert validation.validate_template_receipt(intact, mut revisit_cache)
+		assert validation.reused_loaded_batch_receipts == if validate_loaded_native_template_receipts { 1 } else { 0 }
+		assert revisit_cache.libraries.len == libraries_before
+		assert revisit_cache.entries.len == entries_before
+	}
 	assert vm.flush_native_code_cache()!.compiled_executables == u64(expected_queued)
 	assert record.evaluate(mut vm)!.promise.state == .fulfilled
 	first := record.export_value(mut vm, utf16_string('first'))!

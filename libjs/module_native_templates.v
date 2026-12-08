@@ -6,6 +6,7 @@ import platform
 
 const reuse_observed_native_templates = os.getenv('VOX_LIBJS_NATIVE_REUSE_OBSERVED_TEMPLATES') == '1'
 const reuse_native_template_receipts = os.getenv('VOX_LIBJS_NATIVE_REUSE_TEMPLATE_RECEIPTS') != '0'
+const validate_loaded_native_template_receipts = os.getenv('VOX_NATIVE_TEMPLATE_VALIDATE_LOADED_RECEIPTS') != '0'
 const share_native_template_disk_keys = os.getenv('VOX_LIBJS_NATIVE_SHARE_TEMPLATE_DISK_KEYS') != '0'
 const native_template_syntax_on_demand = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_SYNTAX_ON_DEMAND') != '0'
 const scope_revisit_native_templates = os.getenv('VOX_LIBJS_NATIVE_SCOPE_REVISIT_TEMPLATES') != '0'
@@ -96,6 +97,7 @@ pub:
 	prepared    int
 	queued      int
 	reused_batch_receipts int
+	reused_loaded_batch_receipts int
 	unsupported int
 	deferred int
 	diagnostics []string
@@ -107,6 +109,7 @@ mut:
 	prepared    int
 	queued      int
 	reused_batch_receipts int
+	reused_loaded_batch_receipts int
 	unsupported int
 	deferred int
 	diagnostics []string
@@ -140,10 +143,10 @@ fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cach
 	} else {
 		none
 	}
-	if receipt != none {
-		// Confirm the library and symbol through the ordinary load path.
-		// Calls still attach the executable and account for their own hits.
-		if _ := cache.load_with_receipt(key, receipt) {
+	if record := receipt {
+		// Validate the receipt without attaching this executable. Calls still
+		// attach their own entries and account for their own hits.
+		if result.validate_template_receipt(record, mut cache) {
 			result.reused_batch_receipts++
 			return
 		}
@@ -154,6 +157,23 @@ fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cach
 	// checked attachment without changing observed hit/miss counts here.
 	cache.set_pending_executable(key, executable)
 	result.queued++
+}
+
+fn (mut result NativeTemplatePreparation) validate_template_receipt(record NativeCacheRecord, mut cache NativeCodeCache) bool {
+	if validate_loaded_native_template_receipts {
+		if library := cache.libraries[record.library] {
+			// The cache already owns this library. A template only checks the
+			// digest and symbol, so there is no entry metadata to retain.
+			if library.digest != record.library_sha256 { return false }
+			if _ := library.entry(record.symbol) {
+				result.reused_loaded_batch_receipts++
+				return true
+			}
+			return false
+		}
+	}
+	if _ := cache.load_with_receipt(record.key, record) { return true }
+	return false
 }
 
 fn (mut cache NativeCodeCache) template_disk_key(executable &Executable, observed ?string) string {
@@ -330,6 +350,7 @@ fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source 
 		prepared: result.prepared
 		queued: result.queued
 		reused_batch_receipts: result.reused_batch_receipts
+		reused_loaded_batch_receipts: result.reused_loaded_batch_receipts
 		unsupported: result.unsupported
 		deferred: result.deferred
 		diagnostics: result.diagnostics

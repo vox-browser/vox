@@ -28,6 +28,7 @@ pub mut:
 	prepared_functions    int
 	queued_functions      int
 	reused_batch_receipts int
+	reused_loaded_batch_receipts int
 	unsupported_functions int
 	deferred_functions    int
 	yielded_to_executed_keys int
@@ -137,6 +138,7 @@ fn (mut runtime Runtime) prepare_native_module_templates_batch() {
 	runtime.libjs_native_template_audit_.prepared_functions += result.prepared
 	runtime.libjs_native_template_audit_.queued_functions += result.queued
 	runtime.libjs_native_template_audit_.reused_batch_receipts += result.reused_batch_receipts
+	runtime.libjs_native_template_audit_.reused_loaded_batch_receipts += result.reused_loaded_batch_receipts
 	runtime.libjs_native_template_audit_.unsupported_functions += result.unsupported
 	runtime.libjs_native_template_audit_.deferred_functions += result.deferred
 	for message in result.diagnostics {
