@@ -1896,6 +1896,11 @@ pub fn (mut e Element) visit_edges(mut visitor CellVisitor) {
 			visitor.visit(pe)
 		}
 	}
+	if e.binding_data_ != unsafe { nil } {
+		for _, references in e.binding_data_.aria_element_references {
+			for reference in references { visitor.visit(reference) }
+		}
+	}
 	if mut cs := e.counters_set_ {
 		cs.visit_edges(visitor)
 	}
@@ -6803,37 +6808,31 @@ pub fn (e &Element) has_hidden_ancestor() bool {
 	return false
 }
 
-// Returns true when this element's id is mentioned by another element's
-// aria-labelledby or aria-describedby attribute in the same root subtree.
-//
-// The C++ implementation consults Web::ARIA::AriaData, which collects every
-// IDREF-list ARIA attribute. The translated ARIA module depends on DOM and
-// therefore cannot be imported here without a cycle, so this DOM-side bridge
-// scans the naming and description IDREF tokens directly.
+// Hidden naming/description targets can be referenced by their ID or directly
+// through ariaLabelledByElements/ariaDescribedByElements, including SVG owners.
 pub fn (e &Element) is_referenced() bool {
-	id := e.id() or { return false }
-	root := e.as_node().root()
-	return id_referenced_in_subtree(root, id)
+	return element_referenced_in_subtree(e.as_node().root(), e)
 }
 
-fn id_referenced_in_subtree(node &Node, id string) bool {
+fn element_referenced_in_subtree(node &Node, target &Element) bool {
 	if element := node.as_element() {
-		if element.is_html_element() {
-			for attribute in ['aria-labelledby', 'aria-describedby'] {
+		for attribute in ['aria-labelledby', 'aria-describedby'] {
+			if references := element.explicitly_set_aria_elements(attribute) {
+				for reference in references {
+					if voidptr(reference) == voidptr(target) { return true }
+				}
+			}
+			if id := target.id() {
 				if references := element.get_attribute(attribute) {
 					for token in references.fields() {
-						if token == id {
-							return true
-						}
+						if token == id { return true }
 					}
 				}
 			}
 		}
 	}
 	for child in node.children {
-		if id_referenced_in_subtree(child, id) {
-			return true
-		}
+		if element_referenced_in_subtree(child, target) { return true }
 	}
 	return false
 }
