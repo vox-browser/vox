@@ -44,7 +44,7 @@ if(inheritedFirstChild){
  if(!inherited||typeof inherited.get!=="function")throw new Error("Element.prototype.firstChild");
  if(first.firstChild===null||first.firstChild.nodeValue!=="one"||drawing.firstChild!==null||wrappers[3].firstChild!==null)throw new Error("inherited firstChild value");
 }
-for(const name of ["id","firstChild","parentNode","parentElement","innerHTML","className","name","hidden","disabled","checked","indeterminate","sheet"]){
+for(const name of ["id","firstChild","parentNode","parentElement","innerHTML","className","name","disabled","checked","indeterminate","sheet"]){
  if(inheritedFirstChild&&name==="firstChild")continue;
  const getter=Object.getOwnPropertyDescriptor(first,name).get,setter=Object.getOwnPropertyDescriptor(first,name).set;
  for(const object of wrappers){
@@ -253,4 +253,42 @@ if(host.textContent!==""||host.firstChild!==null)throw Error("null removes text"
 console.log("textContent passed");
 '], runtime, mut messages)
 	assert messages == ['textContent passed'], messages.join('\n')
+}
+
+fn test_html_hidden_reflection_allows_custom_element_accessors_added_after_creation() {
+	mut document := shared_properties_document('<!doctype html><div id="host"></div><svg></svg>')!
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		retire_shared_properties_document(mut document)
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const descriptor=Object.getOwnPropertyDescriptor(HTMLElement.prototype,"hidden");
+if(!descriptor.configurable||!descriptor.enumerable||Object.hasOwn(host,"hidden"))throw Error("hidden descriptor");
+host.setAttribute("hidden","UNTIL-FOUND");
+if(host.hidden!=="until-found")throw Error("hidden read");
+for(const [value,expected] of [[true,""],[false,null],[0,null],[NaN,null],[-1,""],[null,""],[undefined,""],["",null],["uNtIl-FoUnD","until-found"]]){
+ host.hidden=value;
+ if(host.getAttribute("hidden")!==expected)throw Error("hidden reflection "+String(value));
+}
+const svg=document.querySelector("svg");
+if("hidden" in svg)throw Error("non-HTML hidden property");
+for(const operation of [()=>descriptor.get.call(svg),()=>descriptor.set.call(svg,true),()=>{host.hidden=Symbol();}]){
+ let rejected=false;try{operation();}catch(error){rejected=error instanceof TypeError;}
+ if(!rejected)throw Error("hidden validation");
+}
+const order=[];
+class Panel extends HTMLElement {
+ connectedCallback(){descriptor.set.call(this,this.shouldHide);}
+}
+customElements.define("x-panel",Panel);
+const panel=document.createElement("x-panel");
+Object.defineProperty(Panel.prototype,"hidden",{get(){return this.shouldHide;},set(value){order.push(value);this.shouldHide=value;}});
+panel.hidden=true;
+host.appendChild(panel);
+if(!panel.hidden||panel.getAttribute("hidden")!==""||order.length!==1)throw Error("author accessor");
+console.log("hidden passed");
+'], runtime, mut messages)
+	assert messages == ['hidden passed'], messages.join('\n')
 }
