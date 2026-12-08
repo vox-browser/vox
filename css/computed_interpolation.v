@@ -15547,9 +15547,11 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			}
 		}
 		if background := element.get_attribute('background') {
-			if parsed_url := element.document().encoding_parse_url(background) {
-				if value := parse_css_value_logic(.background_image, 'url("${parsed_url.serialize()}")') {
-					set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .background_image, value)
+			if background.len > 0 {
+				if parsed_url := element.document().encoding_parse_url(background) {
+					if value := parse_css_value_logic(.background_image, 'url("${parsed_url.serialize()}")') {
+						set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .background_image, value)
+					}
 				}
 			}
 		}
@@ -15951,9 +15953,11 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			}
 		}
 		if background := element.get_attribute('background') {
-			if parsed_url := element.document().encoding_parse_url(background) {
-				if value := parse_css_value_logic(.background_image, 'url("${parsed_url.serialize()}")') {
-					set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .background_image, value)
+			if background.len > 0 {
+				if parsed_url := element.document().encoding_parse_url(background) {
+					if value := parse_css_value_logic(.background_image, 'url("${parsed_url.serialize()}")') {
+						set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .background_image, value)
+					}
 				}
 			}
 		}
