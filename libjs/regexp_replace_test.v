@@ -40,10 +40,11 @@ fn test_regexp_replace_preserves_conversion_and_callback_exceptions() {
 fn test_cached_turbo_style_regexp_replacement_runs_with_compiler_disabled() {
 	directory := os.join_path(os.getenv_opt('TMPDIR') or { os.temp_dir() }, 'vox-native-regexp-replace-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
+	compiler := os.getenv_opt('VOX_LIBJS_TEST_CC') or { '/usr/bin/clang' }
 	for visit in 0 .. 2 {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
-		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
+		vm.enable_native_code_cache(directory, if visit == 0 { compiler } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
 		assert regexp_replace_eval(mut vm, 'function css(s){return s.replace(/^\\n/,"").replace(/\\n/g,"")}css("\\nbody{\\ncolor:red}")==="body{color:red}"')!.as_bool()
 		activity := vm.diagnose_native_code(false)!
