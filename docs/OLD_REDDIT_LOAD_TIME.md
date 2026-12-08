@@ -3,6 +3,267 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 background requests during style resolution
+
+Commit `c8f3b665c` starts eligible Old Reddit listing background requests
+as the first style pass publishes computed styles. It walks the light DOM
+in the same order as the post-style scan and lets that scan resume from
+the first unvisited element. Hidden subtrees, duplicate URLs, the shared
+image and favicon budget, normal filtering, and the fetch pool still
+follow the existing policy. The same-executable control sets
+`VOX_RETAIN_POST_STYLE_BACKGROUND_PRELOAD=1`.
+
+Focused tests covered cascade precedence, `display:none`, `display:contents`,
+visibility overrides, URL deduplication and limits, capture readiness, and
+the resume path. The first compile exposed the preload test's stale budget
+name. The first preallocation run then caught a crash in the optional
+pointer used to resume the scan. The revised code passed both policies with
+default GC and `-prealloc -gc none` with arena poisoning. The separate
+initial resource layout test also passed with default GC. All successful
+test guards exited zero. Compiles used clang, `-enable-globals`, and
+`-memory-limit 10G`. V `7ffce10` had SHA-256
+`ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`.
+The preallocation compiler SHA-256 was
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+
+### First 128 elements
+
+Receipt `20261208-232546-f7a5907e` verified head `c8f3b665c` with a dirty
+inventory and 33 parallel C `-prod` units. Executable SHA-256 was
+`10d6401584851ba75cde96f64196a5939b000ef705729232f44682113cef1f34`.
+The build and smoke guards exited zero at 11,514,757,120 and 53,411,840
+sampled bytes.
+
+The three instrumented launches started the dropdown icon request and
+favicon together at the ninth visited element. The icon moved earlier
+by 1.694, 90.056, and 30.250 ms from the main response request. The last
+of the five CSS image requests moved earlier in one pair and later in two.
+Inclusive style-construction work fell by 341,316, 346,332, and 457,343
+main-thread instructions. Diagnostic PNG times were 671.726/597.891,
+604.243/604.806, and 565.354/542.847 ms. The guard exited zero at
+768,802,816 sampled bytes.
+
+| Pair | Settled candidate (ms) | Settled control (ms) | Ready candidate (ms) | Ready control (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1317.817 | 1334.601 | 439.389 | 443.674 | 1269.880 | 1391.591 | 390.550 | 544.173 |
+| 2 | 1270.641 | 1276.743 | 490.939 | 481.573 | 1203.287 | 1328.330 | 385.542 | 558.198 |
+| 3 | 1271.556 | 1276.932 | 552.137 | 543.936 | 1200.156 | 1282.728 | 394.163 | 568.102 |
+| 4 | 1266.880 | 1268.637 | 515.564 | 504.182 | 1162.286 | 1286.719 | 382.838 | 586.511 |
+| 5 | 1262.673 | 1225.196 | 481.579 | 491.045 | 1161.511 | 1287.523 | 446.733 | 616.093 |
+| 6 | 1192.016 | 1176.930 | 480.487 | 504.225 | 1196.375 | 1339.525 | 435.705 | 569.652 |
+| 7 | 1208.319 | 1230.231 | 493.213 | 504.508 | 1202.032 | 1333.585 | 475.304 | 585.411 |
+
+The same-build comparison won five of seven settled pairs and four of
+seven ready pairs, saving 5.377 and 4.285 ms at the paired medians. The
+last of the five CSS requests moved earlier by paired medians of 1.863
+and 5.160 ms. Launch loads were 13.49–15.79 and 13.49–14.55 on 18 CPUs.
+The guards sampled 739,557,376 and 742,555,648 bytes.
+
+Vox won every pair against Brave. With the shared 750 ms settle, Vox
+used 9.67% less elapsed time at the paired median (ratio 0.90329), with
+a 268.523 ms shortfall against 30%. Without the added settle, the ratio
+was 0.71770, or 28.23% less time and a 9.630 ms shortfall against 30%.
+The slowest Vox divided by the fastest Brave was 0.98998 and 0.87344.
+Launch loads were 12.00–13.34 and 10.71–11.28. The guards sampled
+1,121,566,720 and 1,160,822,784 bytes and adopted eight Brave roots each
+including calibration.
+
+All 62 launches in the diagnostics and timed pairs exited zero and
+passed the existing exact per-engine RGBA references, viewport and
+25-post order checks, and five original script hashes. Vox ran LibJS
+with JavaScriptCore uninitialized. Both browsers ran headless at
+1024×768 and 1×, with private per-launch profiles and HTTP caches, and
+retained OS caches. Timings ran from process launch through the complete
+document PNG, including CDP delivery for Brave. The executable, native
+libraries, filter worker, and 148-response replay were pinned. The
+manifest SHA-256 was
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+Brave reported Chromium `158.0.8127.108`. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The signed-out live request redirected to login with HTTP 403.
+
+### First 384 elements
+
+Commit `c4df9abed` extended the scan to reach the header sprite, signup
+art, and first post's controls. The focused suite passed again with both
+policies under default GC and preallocation with arena poisoning. The
+33-unit parallel production receipt `20261208-233116-da0b9665` verified
+head `16fb6246c` with a dirty inventory. The executable SHA-256 was
+`9ea82f6344ff7d7bfece39a2c8091457c2a6c98092d1c15ee7ea6c5768f4ce3d`.
+Build and smoke guards exited zero at 11,484,364,800 and 63,406,080
+sampled bytes.
+
+The extended scan queued every CSS image and the favicon during style
+resolution at visited elements 9, 165, 227, and 255. In three instrumented
+pairs the last CSS request moved by −200.842, +183.370, and +135.374 ms,
+where positive means earlier. Layout, script execution, and content
+audits still completed. Inclusive installation used 8,623,036 more,
+6,170,170 fewer, and 5,997,566 fewer main-thread instructions. Diagnostic
+PNG times were 1247.449/1020.745, 968.934/1057.811, and 934.174/966.846 ms
+at launch loads of 31.81–34.24. The guard exited zero at 813,744,128 bytes.
+
+| Pair | Settled candidate (ms) | Settled control (ms) | Settled candidate, reverse (ms) | Settled control, reverse (ms) | Ready candidate (ms) | Ready control (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1598.827 | 1501.749 | 1473.803 | 1720.403 | 987.741 | 958.423 | 1652.681 | 1941.011 | 974.928 | 1283.183 |
+| 2 | 1583.114 | 1554.416 | 1655.330 | 1534.305 | 1007.645 | 751.235 | 1812.047 | 1960.713 | 995.904 | 1128.945 |
+| 3 | 1691.278 | 1678.338 | 1710.532 | 1779.445 | 804.392 | 957.479 | 1725.757 | 2232.356 | 893.448 | 1229.510 |
+| 4 | 1677.501 | 1626.708 | 1600.343 | 1842.535 | 858.091 | 773.616 | 1729.257 | 1943.677 | 848.453 | 1032.580 |
+| 5 | 1982.278 | 1506.477 | 1798.018 | 1800.826 | 881.472 | 877.054 | 1706.744 | 1705.458 | 886.273 | 1050.683 |
+| 6 | 1548.536 | 1653.155 | 1848.820 | 1708.094 | 991.163 | 901.389 | 1488.709 | 1893.234 | 864.456 | 1113.333 |
+| 7 | 1496.499 | 1663.390 | 1706.987 | 1732.888 | 694.565 | 999.844 | 1662.221 | 1622.614 | 694.531 | 1147.617 |
+
+The last CSS request started a paired median 34.311 ms earlier in the
+first settled cohort, 26.732 ms earlier in the reverse settled cohort,
+and 20.809 ms earlier in the ready cohort. The candidate took 28.698 ms
+longer, 25.900 ms less, and 29.319 ms longer at the paired capture medians,
+winning two, five, and two pairs. Launch loads were 28.95–34.38,
+24.62–29.78, and 30.13–33.07. The guards exited zero at 768,720,896,
+764,493,824, and 756,170,752 sampled bytes.
+
+The Brave comparison used 11.03% less time in the settled cohort (five
+wins) and 22.35% less time in the ready cohort (seven wins). The median
+shortfalls to 30% were 368.683 and 85.123 ms. The slowest Vox divided
+by the fastest Brave was 1.11675 and 0.96448. Launch loads were
+30.44–33.61 and 27.48–32.31. Guards exited zero at 1,125,187,584 and
+1,142,276,096 sampled bytes, adopting eight Brave roots each. All 76
+diagnostic and timed captures passed the same pixel, content, script,
+and runtime audits, and all launches exited zero.
+
+The headless screenshot smoke suite matched seven cases exactly and
+`canvas-text` within its existing tolerance. `inline-node`, `ordered-list`,
+and `text-decorations` differed from upstream by 6,106, 2,345, and 9,976
+pixels in both policies. Their same-build candidate and control RGBA
+hashes matched. Both smoke guards exited 1. The SVG image source-switch
+reftest was pixel-exact and its guard exited zero.
+
+Commit `e6d6b3aa3` restored the 128-element limit after the wider scan's
+elapsed-time results disagreed. `paint/resource_preload.v` matched its
+contents at `c8f3b665c` after the revert.
+
+### Restored 128-element scan
+
+The focused tests passed again with default GC and poisoned preallocation.
+The 33-unit parallel production receipt `20261208-233756-07ad35e2`
+verified head `e6d6b3aa3` with a dirty inventory. The executable SHA-256
+was `3c3bb3226ffc703e0fb78b85dae309301839529185e380fcaf7f9e77a23edae8`.
+The build and smoke guards exited zero at 11,452,661,760 and 91,258,880
+sampled bytes.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1923.114 | 2481.814 | 1062.537 | 1326.321 |
+| 2 | 1996.288 | 2114.823 | 940.663 | 1181.145 |
+| 3 | 1916.376 | 2007.912 | 1030.420 | 1242.381 |
+| 4 | 1928.800 | 1956.243 | 912.837 | 1120.175 |
+| 5 | 1829.190 | 2006.840 | 905.535 | 1243.989 |
+| 6 | 1856.080 | 1994.057 | 957.754 | 1250.742 |
+| 7 | 1843.778 | 2066.612 | 991.937 | 1136.872 |
+
+Vox won all seven settled pairs with 6.92% less elapsed time at the paired
+median (ratio 0.93081) and a 460.240 ms shortfall to 30%. All settled
+audits passed. The third ready Brave capture differed from its reference
+by 2,610 pixels in the thumbnail region from (69, 528) through (138, 569).
+That difference invalidated the ready cohort, whose observed median
+ratio was 0.80112. The launch loads were 60.98–68.89 and 45.83–57.59.
+All processes exited zero. The guards exited zero and 2 and sampled
+1,131,626,496 and 1,199,079,424 bytes with eight Brave adoptions each.
+
+## December 8 first LibJS task collection
+
+On the restored build, three instrumented pairs raised both collection
+thresholds to 128 MiB. They avoided one collection per launch and
+118,329,545–120,746,433 main-thread instructions. At capture the mapped
+heap was 34,816,000 bytes, compared with 32,325,632–32,505,856 for the
+control. The paired median saving was 41.967 ms at launch loads of
+42.27–45.83. The guard exited zero at 801,177,600 sampled bytes.
+
+With the allocation threshold left at its standard value, separate
+32 and 48 MiB task-only trials also avoided one collection and ended at
+34,816,000 mapped bytes in all six launches. The 32 MiB arm avoided
+118,611,102–120,206,085 main-thread instructions. Its paired median
+diagnostic saving was 34.193 ms, while 48 MiB took 43.076 ms longer.
+Launch loads were 43.06–45.68 and 43.23–44.58. All 18 instrumented
+captures across the three threshold settings passed the exact audits.
+The task-only guards exited zero at 804,716,544 and 775,241,728 bytes.
+
+| Pair | 128 MiB task and allocation (ms) | Control (ms) | 32 MiB task (ms) | Control (ms) | 48 MiB task (ms) | Control (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1061.662 | 1103.629 | 1521.325 | 1555.518 | 1020.346 | 977.270 |
+| 2 | 1021.067 | 1021.154 | 1275.666 | 1526.526 | 922.969 | 1005.385 |
+| 3 | 1062.443 | 1110.470 | 1242.152 | 1103.216 | 776.437 | 689.535 |
+
+Commit `e9336f924` sets the initial JavaScript task threshold to 32 MiB.
+The allocation-triggered threshold starts at 64 MiB, and any collection
+hands both back to the existing live-heap policy. The same-executable
+control restores the 16 MiB initial task threshold with
+`VOX_RETAIN_JS_HEAP_COLD_TASK_THRESHOLD=1`. The standalone startup test
+checks the first collection under each policy. The trigger, scope, and
+root tests passed in both modes with the production V compiler,
+`-memory-limit 10G`, `-enable-globals`, `-prealloc -gc none`, `-d vox_js_heap`,
+and arena poisoning. Running the new cold test inside the trigger suite
+first disturbed a later test's live-heap baseline. Each suite passed
+after the cold test moved to its own fresh process. The production-style
+LibJS heap stress test also passed both policies, collecting unreachable
+objects and preserving live objects across a second allocation cycle.
+Its explicit collection left 2,605,056 and 2,670,592 bytes live in the
+candidate and control.
+
+Production validation of this source change was interrupted by the shared
+build. Receipts `20261208-234901-97e4c7ce` and `20261208-234949-467d2e8d`
+exited 1 because the concurrent Fetch trace accessed the private
+`libjs.Position` type from `libjsdom/fetch_trace.v`. The successfully
+compiled predecessor of those attempts had been marked superseded.
+
+The latest published bundle for the follow-up was verified at `6622a7c3b`,
+executable SHA-256
+`02377470530acfb3b5b8172af7c83fd5300bab3389b21f26d4868b8796281605`.
+Its existing environment override reproduced the initial 32 MiB task
+threshold for a same-executable comparison. This override also fixes
+later task thresholds, though none of its runs reached a collection
+before capture. The control collected once in each run. All 28 captures
+and exits passed headlessly. Candidate heap mapping was 34,816,000 bytes
+compared with 32,309,248–32,358,400 for the control.
+
+| Pair | Settled 32 MiB (ms) | Control (ms) | Ready 32 MiB (ms) | Control (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1753.470 | 1579.485 | 894.472 | 838.321 |
+| 2 | 1706.823 | 1515.250 | 869.262 | 1009.581 |
+| 3 | 1652.349 | 1867.710 | 852.801 | 910.922 |
+| 4 | 1801.254 | 1769.238 | 883.622 | 686.151 |
+| 5 | 1690.292 | 1726.880 | 969.159 | 959.878 |
+| 6 | 1696.155 | 1459.837 | 844.344 | 957.625 |
+| 7 | 1835.157 | 1750.453 | 889.305 | 902.221 |
+
+With the shared settle it won two of seven pairs and the paired median
+took 84.704 ms longer. Without the added settle it won four of seven and
+saved 12.916 ms at the paired median. Launch loads were 31.38–35.53 and
+29.46–31.33. The guards exited zero at 763,953,152 and 756,940,800
+sampled bytes.
+
+The reverse-order settled repeat used the same bundle and override.
+
+| Pair | Settled 32 MiB (ms) | Control (ms) |
+| ---: | ---: | ---: |
+| 1 | 1573.294 | 1395.179 |
+| 2 | 1939.944 | 1751.313 |
+| 3 | 1938.444 | 1824.954 |
+| 4 | 1851.006 | 1774.244 |
+| 5 | 1746.620 | 1862.529 |
+| 6 | 1824.092 | 1901.027 |
+| 7 | 1884.676 | 1896.307 |
+
+The override won three of seven pairs and took 76.762 ms longer at the
+paired median. All captures passed, all browser exits were zero, and the
+guard exited zero at 766,083,072 sampled bytes. Launch loads ranged from
+33.43 to 37.16. Commit `a876faa67` restored the previous heap threshold
+after both settled comparisons regressed. The active optimization remains
+the 128-element background scan. It has passed exact production capture
+audits, and the 30% elapsed-time target with the shared settle remains open.
+The published `6622a7c3b` bundle passed the final `--headless-smoke` check
+with the default heap policy. The browser and its guard exited zero.
+
 ## December 8 JPEG thumbnail decoding on fetch workers
 
 The archived listing requested 24 preview images. Twenty-two had JPEG bodies
