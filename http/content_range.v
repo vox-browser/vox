@@ -55,6 +55,10 @@ fn parse_single_byte_content_range_as_values(input string) ?ContentRangeValues {
 	} else {
 		?u64(parse_all_digits_u64(rest) or { return none })
 	}
+	if last_byte_pos < first_byte_pos { return none }
+	if length := complete_length {
+		if length <= last_byte_pos { return none }
+	}
 	return ContentRangeValues{
 		first_byte_pos:  first_byte_pos
 		last_byte_pos:   last_byte_pos
@@ -65,7 +69,10 @@ fn parse_single_byte_content_range_as_values(input string) ?ContentRangeValues {
 // https://fetch.spec.whatwg.org/#concept-header-extract-content-range-values
 pub fn (list &HeaderList) extract_content_range_values() ?ContentRangeValues {
 	// 1-2. The value of the first `Content-Range` header; failure (none) when absent.
-	content_range_value := list.get('Content-Range') or { return none }
-	// 3-8. Parse it as a single byte content-range; failure (none) on a parse error.
-	return parse_single_byte_content_range_as_values(content_range_value)
+	for header in list.headers {
+		if equals_ignoring_ascii_case(header.name, 'Content-Range') {
+			return parse_single_byte_content_range_as_values(header.value)
+		}
+	}
+	return none
 }
