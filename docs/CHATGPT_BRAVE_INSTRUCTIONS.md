@@ -70219,3 +70219,51 @@ The entry-transport diagnostic was present. The conversation update started
 2.66 seconds after Enter and completed at 4.64 seconds with HTTP 200 and
 libcurl result 0. The browser, verifier and guard exited zero, and the raw
 log was removed.
+
+### Distinguish unstarted and cancelled conversation POSTs
+
+Commit `69bd4b3c8` adds request-server lifecycle events to the guest
+verifier's optional transfer trace. Each POST gets an ID and records when
+Vox queues it, when the easy handle enters curl's multi handle, and when
+curl reports completion or Vox stops the transfer. The verifier records
+when it requested browser shutdown so that transport stops during teardown
+can be distinguished from stops during the reply wait. Older production
+bundles still provide the completion-only trace. The lifecycle field is
+unavailable on those builds and is empty on a supported build with no
+matching events.
+
+The native loopback test observed cancellation before and after curl
+admission and a complete HTTP 201 response. It checked the lifecycle IDs,
+event order and removal of query strings and fragments. The native
+transport suite passed with V `7ffce10` under default GC and `-gc none`,
+and with the staged preallocation compiler and arena poisoning. Build and
+runtime guards exited zero. These runs disabled PIPEWAIT for the existing
+parallel-burst case, which serialized with its default setting even with
+tracing disabled. The provisional JSON encoder triggered an arena poison
+fault and was replaced before the passing runs. All 51 guest-verifier and
+archive-driver tests passed.
+
+The older published bundle, `7b6829318`, displayed “hello” on the built-in
+display while the new build was pending. Its receipt contained the completed
+POSTs and no lifecycle data. The browser, verifier and guard exited zero.
+
+The managed 33-unit build of `69bd4b3c8` passed its headless smoke test.
+Its executable SHA-256 was
+`298a272d19df5bbfe4198f42bbd5d1ae8e6471451581ece815e81716a9288341`.
+The first live visit used the configured SOCKS route and timed out after
+native Enter. The three setup POSTs were queued and admitted to curl. All
+three completed with HTTP 200 and libcurl result 0. Requirements finalization
+completed 3.44 seconds after Enter. The request server never queued a
+conversation update, and the trace contained no cancelled POST. The
+built-in display and fault recorder checks passed. The browser exited zero,
+and the verifier and guard exited 1. Both temporary raw logs were removed.
+
+A fresh visit on the same executable and route displayed “hello” through
+LibJS. Vox queued the update 3.29 seconds after Enter and admitted it to curl
+at 3.35 seconds. It completed at 5.47 seconds with HTTP 200 and libcurl
+result 0. At reply capture LibJS had executed 1,233,978 native entries with
+zero uncaught script errors. Both visits reported the page's entry-transport
+diagnostic. The fresh visit passed the built-in display and fault recorder
+checks, removed both raw logs, and returned zero from the browser, verifier
+and guard. In the timeout, the gap occurred before a conversation update
+reached the curl request server. The reason for that gap remains unresolved.
