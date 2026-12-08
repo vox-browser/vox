@@ -34,6 +34,7 @@ SELECTORS = {
     'search': 'input[name=search_query],input[role=combobox]',
     'page_manager': 'ytd-page-manager',
     'feed': 'ytd-feed-nudge-renderer',
+    'consent': 'tp-yt-paper-dialog#dialog',
 }
 BRAVE_AUDIT = """(() => {
  const selectors = %s;
