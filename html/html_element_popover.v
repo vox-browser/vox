@@ -88,6 +88,14 @@ fn document_fullscreen_hide_popovers(_ voidptr, document &dom.Document, element 
 		}
 	}
 	html_element_hide_all_popovers_until(endpoint, .no, .yes)
+	// The hide events can show the fullscreen target as a popover. Hide it
+	// before setting its fullscreen flag, while hiding is still permitted.
+	if element.is_html_element() {
+		html_element := unsafe { &dom.HTMLElement(element) }
+		if html_element.popover_visibility_state() == .showing {
+			html_element_hide_popover(html_element, .no, .no, .no, .no, none) or {}
+		}
+	}
 }
 
 fn document_fullscreen_container_iframe_flag(_ voidptr, container &dom.Node) bool {
@@ -227,7 +235,7 @@ pub fn html_element_check_popover_validity(element &dom.HTMLElement, expected_to
 		false
 	}
 	is_modal_dialog := dom_element.local_name() == 'dialog' && unsafe { &dom.HTMLDialogElement(dom_element) }.is_modal_
-	if (ignore_dom_state == .no && !dom_element.is_connected()) || !document.is_fully_active() || (ignore_dom_state == .no && wrong_document) || is_modal_dialog {
+	if (ignore_dom_state == .no && !dom_element.is_connected()) || !document.is_fully_active() || (ignore_dom_state == .no && wrong_document) || is_modal_dialog || dom_element.is_fullscreen_element() {
 		return popover_validity_error(throw_exceptions, 'InvalidStateError: Element is not in a valid state to show a popover')
 	}
 	return true
@@ -278,16 +286,13 @@ pub fn html_element_show_popover(element &dom.HTMLElement, throw_exceptions Thro
 	fire_events := if nested_show { FireEvents.no } else { FireEvents.yes }
 	mut mutable_element := unsafe { &dom.HTMLElement(element) }
 	mutable_element.set_popover_showing_or_hiding(true)
+	defer {
+		if !nested_show { mutable_element.set_popover_showing_or_hiding(false) }
+	}
 	if !dispatch_popover_toggle_event(element, 'beforetoggle', 'closed', 'open', true, source) {
-		if !nested_show {
-			mutable_element.set_popover_showing_or_hiding(false)
-		}
 		return
 	}
 	if !html_element_check_popover_validity(element, .no, throw_exceptions, document, .no)! {
-		if !nested_show {
-			mutable_element.set_popover_showing_or_hiding(false)
-		}
 		return
 	}
 
@@ -323,18 +328,12 @@ pub fn html_element_show_popover(element &dom.HTMLElement, throw_exceptions Thro
 	if original_type or { '' } in ['auto', 'hint'] {
 		kind := stack_to_append_to or { return error('InvalidStateError: popover stack is missing') }
 		if !popover_optional_string_equal(original_type, html_element_popover(element)) {
-			if !nested_show {
-				mutable_element.set_popover_showing_or_hiding(false)
-			}
 			if throw_exceptions == .yes {
 				return error('InvalidStateError: Element is not in a valid state to show a popover')
 			}
 			return
 		}
 		if !html_element_check_popover_validity(element, .no, throw_exceptions, document, .no)! {
-			if !nested_show {
-				mutable_element.set_popover_showing_or_hiding(false)
-			}
 			return
 		}
 		match kind {
@@ -353,9 +352,6 @@ pub fn html_element_show_popover(element &dom.HTMLElement, throw_exceptions Thro
 	mutable_element.set_popover_visibility_state(.showing)
 	mutable_element.set_popover_trigger(source)
 	html_element_queue_a_popover_toggle_event_task(element, 'closed', 'open', source)
-	if !nested_show {
-		mutable_element.set_popover_showing_or_hiding(false)
-	}
 }
 
 pub fn html_element_hide_popover_for_bindings(element &dom.HTMLElement) ! {
