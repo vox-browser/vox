@@ -292,6 +292,48 @@ fn test_module_graph_loading_can_complete_asynchronously_and_rejects_once() {
 	assert result.promise.result.as_object().error_kind()?==.syntax_error
 }
 
+fn test_failed_graph_load_keeps_transitive_dependencies_retryable() {
+	mut fixture := new_module_graph_fixture({
+		'/start.js': 'import { answer } from "./shared.js"; export default answer;'
+		'/shared.js': 'import { value } from "./deferred.js"; export const answer = value + 1;'
+		'/other.js': 'export { answer } from "./shared.js";'
+	})!
+	fixture.deferred = true
+	mut start := fixture.modules['/start.js']!
+	shared := fixture.modules['/shared.js']!
+	failed := start.load_requested_modules(mut fixture.vm, unsafe { nil })
+	fixture.complete(fixture.pending.pop())
+	assert failed.promise.state == .pending
+	assert !shared.graph_load_complete
+	fixture.complete(fixture.pending.pop())
+	assert failed.promise.state == .rejected
+	assert !start.graph_load_complete
+	assert !shared.graph_load_complete
+
+	fixture.modules['/deferred.js'] = SourceTextModule.parse('export const value = 41;',
+		fixture.realm, '/deferred.js', unsafe { nil })!
+	retry := start.load_requested_modules(mut fixture.vm, unsafe { nil })
+	assert retry.promise.state == .pending
+	assert fixture.pending.len == 1
+	fixture.complete(fixture.pending.pop())
+	assert retry.promise.state == .fulfilled
+	assert start.graph_load_complete == skip_loaded_module_graphs
+	assert shared.graph_load_complete == skip_loaded_module_graphs
+
+	mut other := fixture.modules['/other.js']!
+	later := other.load_requested_modules(mut fixture.vm, unsafe { nil })
+	assert later.promise.state == .pending
+	fixture.complete(fixture.pending.pop())
+	assert later.promise.state == .fulfilled
+	assert fixture.pending.len == 0
+	assert fixture.requests['/deferred.js'] == 2
+	start.link(mut fixture.vm)!
+	other.link(mut fixture.vm)!
+	evaluation := other.evaluate(mut fixture.vm)!
+	assert evaluation.promise.state == .fulfilled
+	assert other.export_value(mut fixture.vm, utf16_string('answer'))!.as_double() == 42
+}
+
 fn test_module_graph_uses_one_execution_budget_for_all_dependency_bodies() {
 	mut fixture := new_module_graph_fixture({
 		'/b.js':'for(var i=0;i<60;i++){}export const n=1;'

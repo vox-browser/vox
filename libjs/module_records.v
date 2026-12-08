@@ -287,6 +287,8 @@ mut:
 	// Import and export statements (module_summary.v).
 	summary_ ?&ModuleSummary
 	graph_requests_ ?[]ModuleRequest
+	// Records the NEW to UNLINKED transition independently of link status.
+	graph_load_complete bool
 }
 
 // 16.2.1.7.1 ParseModule ( sourceText, realm, hostDefined ), https://tc39.es/ecma262/#sec-parsemodule

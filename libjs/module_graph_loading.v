@@ -6,6 +6,7 @@ import platform
 import processmetrics
 
 const reuse_module_graph_requests = os.getenv('VOX_LIBJS_REUSE_MODULE_REQUEST_LIST') != '0'
+const skip_loaded_module_graphs = os.getenv('VOX_LIBJS_SKIP_LOADED_MODULE_GRAPHS') != '0'
 
 // CyclicModule.cpp::InnerModuleLoading / ContinueModuleLoading. The embedding
 // loader owns I/O; completion may be immediate or arrive on its event loop.
@@ -53,13 +54,20 @@ fn continue_source_module_loading(mut vm VM,state &GraphLoadingState,result Modu
 	mut loading := unsafe { &GraphLoadingState(state) }
 	if !loading.is_loading { return }
 	mut capability := loading.promise_capability or { return }
+	stage := processmetrics.begin_thread_instruction_substage('libjs_module_graph_loading')
+	defer { stage.finish() }
 	if reason := result.thrown {
 		loading.is_loading=false
 		capability.promise.reject(mut vm,reason)
 		return
 	}
 	module_record := result.module_record or { return }
-	if !loading.visited.any(same_module(it,module_record)) {
+	already_loaded := if module_record is SourceTextModule {
+		skip_loaded_module_graphs && module_record.graph_load_complete
+	} else {
+		false
+	}
+	if !already_loaded && !loading.visited.any(same_module(it,module_record)) {
 		if loading.visited.len>=4096 || vm.stack_info_.size_free()<512*1024 {
 			continue_source_module_loading(mut vm,state,ModuleLoadResult.from_error(vm.throw_error(.internal_error,'LibJS module graph loading budget exceeded')))
 			return
@@ -95,6 +103,16 @@ fn continue_source_module_loading(mut vm VM,state &GraphLoadingState,result Modu
 	loading.pending_module_count--
 	if loading.pending_module_count==0 {
 		loading.is_loading=false
+		if skip_loaded_module_graphs {
+			// Only a successful graph load can make the visited dependency
+			// lists complete. Deferred requests can still fail until then.
+			for visited in loading.visited {
+				if visited is SourceTextModule {
+					mut loaded := unsafe { &SourceTextModule(visited) }
+					loaded.graph_load_complete = true
+				}
+			}
+		}
 		capability.promise.fulfill(js_undefined())
 	}
 }
