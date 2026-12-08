@@ -311,8 +311,15 @@ fn (mut demuxer TrackBufferDemuxer) erase_frames_and_dependants(run_index int, f
 	}
 	// A replacement GOP can land in another run. Resolve the next read by
 	// presentation time instead of keeping an index into the surviving frames.
+	// current_frame_ names the next unread frame. After a successful read,
+	// decoder state belongs to the previously delivered group; deleting a
+	// future independent keyframe must not rewind that reader. A pending seek
+	// still protects its target before its first frame has been delivered.
+	active_frame := if !demuxer.cursor_jumped_ && demuxer.current_frame_ > 0 {
+		demuxer.current_frame_ - 1
+	} else { demuxer.current_frame_ }
 	if demuxer.current_run_ == run_index
-		&& removed_frames_overlap_group_being_read(run, demuxer.current_frame_, first_frame, count) {
+		&& removed_frames_overlap_group_being_read(run, active_frame, first_frame, count) {
 		demuxer.needs_reanchoring_ = true
 	}
 	demuxer.total_bytes_ -= bytes
