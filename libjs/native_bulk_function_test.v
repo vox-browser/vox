@@ -375,6 +375,9 @@ fn test_bulk_move_pairs_preserve_taken_branches_resume_and_budget() {
 		bytecode_length:             u32(instructions.len)
 	}
 	rows := native_bulk_function(executable, native_bulk_function_minimum)!.steps
+	mut reference_rows := [][6]u32{len: instructions.len}
+	reference := lower_native_bulk_function(executable, mut reference_rows, false)!
+	assert rows == reference.steps
 	assert rows[0][0] == if native_move_pairs_enabled { native_plan_move_pair } else { native_plan_move }
 	assert rows[1][0] == native_plan_move
 	assert rows[2][0] == if native_move_pairs_enabled { native_plan_move_branch } else { native_plan_move }
@@ -414,6 +417,34 @@ fn test_bulk_move_pairs_preserve_taken_branches_resume_and_budget() {
 			if available == 1 { assert frame.values[5].as_bool() == (start == 0) }
 		}
 	}
+}
+
+fn test_native_move_pairs_require_the_branch_to_read_the_written_slot() {
+	written := Operand.register(5)
+	other := Operand.register(6)
+	instructions := [
+		Instruction{op: .mov, lhs: other, dst: written},
+		Instruction{op: .jump_if_true, lhs: other, target: 5},
+		Instruction{op: .mov, lhs: other, dst: written},
+		Instruction{op: .jump_if_true, lhs: written, target: 5},
+		Instruction{op: .mov, lhs: written, dst: other},
+		Instruction{op: .nop},
+	]
+	executable := &Executable{
+		registers_and_locals_count: 7
+		instructions: instructions
+		bytecode_length: u32(instructions.len)
+	}
+	mut direct_rows := [][6]u32{len: instructions.len}
+	mut reference_rows := [][6]u32{len: instructions.len}
+	direct := lower_native_bulk_function(executable, mut direct_rows, true)!
+	reference := lower_native_bulk_function(executable, mut reference_rows, false)!
+	assert direct.steps == reference.steps && direct.fast_count == reference.fast_count
+	assert direct.steps[0][0] == native_plan_move
+	assert direct.steps[1][0] == native_bulk_jump_true_step
+	assert direct.steps[2][0] == if native_move_pairs_enabled { native_plan_move_branch } else { native_plan_move }
+	assert direct.steps[3][0] == native_bulk_jump_true_step
+	assert direct.steps[4][0] == native_plan_move
 }
 
 fn test_packaged_bulk_runner_links_and_invalid_object_uses_full_source() {

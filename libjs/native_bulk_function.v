@@ -5,6 +5,7 @@ import strings
 
 const native_bulk_functions_enabled = os.getenv('VOX_LIBJS_NATIVE_WHOLE_PLANS') != '0'
 const native_move_pairs_enabled = os.getenv('VOX_LIBJS_NATIVE_MOVE_PAIRS') != '0'
+const native_fuse_moves_while_lowering = os.getenv('VOX_LIBJS_NATIVE_FUSE_MOVES_WHILE_LOWERING') != '0'
 const native_binding_property_pairs_enabled = os.getenv('VOX_LIBJS_NATIVE_BINDING_PROPERTY_PAIRS') != '0'
 const native_binding_call_pairs_enabled = os.getenv('VOX_LIBJS_NATIVE_BINDING_CALL_PAIRS') != '0'
 const direct_native_bulk_lowering = os.getenv('VOX_LIBJS_DIRECT_NATIVE_BULK_LOWERING') != '0'
@@ -99,6 +100,8 @@ fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32, direct
 	// buffer. Property rows use their own array and cannot move either buffer.
 	instructions := unsafe { &Instruction(executable.instructions.data) }
 	rows := unsafe { &u32(steps.data) }
+	fuse_moves := direct && native_move_pairs_enabled && native_fuse_moves_while_lowering
+	mut previous_move := false
 	mut properties := [][native_property_plan_words]u32{}
 	mut fast_count := 0
 	for offset in 0 .. count {
@@ -185,12 +188,35 @@ fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32, direct
 		}
 		if step[0] != 0 && step[0] != native_plan_property && step[0] != native_plan_call { fast_count++ }
 		if direct {
-			unsafe { vmemcpy(rows + offset * 6, &step[0], int(sizeof(step))) }
+			unsafe {
+				destination := rows + offset * 6
+				if fuse_moves {
+					if previous_move {
+						mut previous := destination - 6
+						if step[0] == native_plan_move {
+							previous[0] = native_plan_move_pair
+							previous[3] = step[1]
+							previous[4] = step[2]
+						} else if step[0] in [native_bulk_jump_true_step, native_bulk_jump_false_step]
+							&& step[1] == previous[1] {
+							previous[0] = native_plan_move_branch
+							previous[3] = step[2]
+							previous[4] = u32(step[0] == native_bulk_jump_true_step)
+						}
+						// The scalar pass skips the tail of a fused pair.
+						// When no pair matched, this row cannot be a move.
+						previous_move = false
+					} else {
+						previous_move = step[0] == native_plan_move
+					}
+				}
+				vmemcpy(destination, &step[0], int(sizeof(step)))
+			}
 		} else {
 			steps[offset] = step
 		}
 	}
-	if native_move_pairs_enabled { combine_native_move_pairs(mut steps) }
+	if native_move_pairs_enabled && !fuse_moves { combine_native_move_pairs(mut steps) }
 	return NativeBulkFunction{steps: steps, properties: properties, fast_count: fast_count}
 }
 
