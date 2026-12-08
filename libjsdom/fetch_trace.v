@@ -2,6 +2,8 @@
 @[has_globals]
 module libjsdom
 
+import fetch
+import libjs
 import os
 import platform
 import sync.stdatomic
@@ -21,6 +23,11 @@ enum DocumentFetchTraceEvent {
 	dispatched
 	network_error
 	response
+	body_called
+	body_unusable
+	body_stream_error
+	body_conversion_error
+	body_converted
 }
 
 fn initialize_document_fetch_trace() {
@@ -42,6 +49,23 @@ fn trace_document_fetch_target(id u64, address string, base_address string) {
 }
 
 fn trace_document_fetch(id u64, event DocumentFetchTraceEvent, address string, status u16) {
+	write_document_fetch_trace(id, event, address, status, '')
+}
+
+fn trace_document_fetch_body(id u64, event DocumentFetchTraceEvent, method string) {
+	write_document_fetch_trace(id, event, '', 0, method)
+}
+
+fn (mut host Host) wrap_traced_fetch_response(native &fetch.ResponseObject, trace_id u64) libjs.Value {
+	if trace_id != 0 { host.fetch_response_trace_ids[voidptr(native)] = trace_id }
+	return host.wrap_response(native, none)
+}
+
+fn (host &Host) fetch_response_trace_id(native &fetch.ResponseObject) u64 {
+	return if document_fetch_trace_path == '' { u64(0) } else { host.fetch_response_trace_ids[voidptr(native)] }
+}
+
+fn write_document_fetch_trace(id u64, event DocumentFetchTraceEvent, address string, status u16, body_method string) {
 	if id == 0 { return }
 	scratch := platform.begin_thread_scratch('LibJS Fetch trace receipt')
 	defer { scratch.finish() }
@@ -49,5 +73,5 @@ fn trace_document_fetch(id u64, event DocumentFetchTraceEvent, address string, s
 	defer { file.close() }
 	safe_url := address.replace('\\', '\\\\').replace('"', '\\"')
 	at_us := time.now().unix_micro()
-	file.write_string('{"id":${id},"event":"${event}","url":"${safe_url}","status":${status},"at_us":${at_us}}\n') or {}
+	file.write_string('{"id":${id},"event":"${event}","url":"${safe_url}","status":${status},"at_us":${at_us},"body_method":"${body_method}"}\n') or {}
 }

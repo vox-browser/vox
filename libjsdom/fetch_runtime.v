@@ -84,7 +84,7 @@ pub fn (mut host Host) install_fetch(client fetch.RequestClient, transport &fetc
 				persistent := platform.enter_persistent()
 				defer { platform.leave_persistent(persistent) }
 				current.response = response
-				value := owner.wrap_response(fetch.ResponseObject.from_response(response, .immutable), none)
+				value := owner.wrap_traced_fetch_response(fetch.ResponseObject.from_response(response, .immutable), current.trace_id)
 				owner.settle_fetch_promise(current.capability, value, false)
 			}
 			process_response_end_of_body: fn [operation] (_ &fetch.Response) {
@@ -162,5 +162,6 @@ fn (mut host Host) close_fetch() {
 	host.release_retired_fetch_aborts()
 	host.fetch_requests.clear()
 	host.fetch_responses.clear()
+	host.fetch_response_trace_ids.clear()
 	host.fetch_wrappers.clear()
 }

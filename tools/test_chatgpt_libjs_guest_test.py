@@ -37,6 +37,19 @@ def cache_receipt(*, lookup_only=False):
 
 
 class GuestAuditTest(unittest.TestCase):
+    def test_body_events_keep_the_method_and_do_not_include_payloads(self):
+        path = '/unauth-mweb/sentinel/chat-requirements/finalize'
+        with tempfile.TemporaryDirectory() as folder:
+            fetch_log = Path(folder) / 'fetch.jsonl'
+            records = [dict(event='enabled'), dict(id=4, event='target', url='https://chatgpt.com' + path, at_us=5),
+                       dict(id=4, event='body_called', body_method='json', at_us=8),
+                       dict(id=4, event='body_converted', body_method='json', body='private', at_us=11)]
+            fetch_log.write_text(''.join(json.dumps(record) + '\n' for record in records))
+            self.assertEqual(conversation_fetch_lifecycle(fetch_log)['events'][-2:], [
+                dict(id=4, event='body_called', body_method='json', path=path, at_us=8),
+                dict(id=4, event='body_converted', body_method='json', path=path, at_us=11),
+            ])
+
     def test_document_fetch_trace_keeps_pre_dispatch_rejections_for_the_target(self):
         path = '/unauth-mweb/conversation/updates'
         target = dict(id=4, event='target', url='https://chatgpt.com' + path + '?private=value', at_us=5)

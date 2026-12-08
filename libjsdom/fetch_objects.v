@@ -78,7 +78,10 @@ fn (mut host Host) install_fetch_objects() ! {
 			defer { platform.leave_persistent(persistent) }
 			mut owner := unsafe { &Host(host) }
 			if is_request { return owner.wrap_request(host.request_receiver(mut vm)!.clone() or { return libjs.throw_completion(host.fetch_error_value(mut vm, err)) }, none) }
-			return owner.wrap_response(host.response_receiver(mut vm)!.clone() or { return libjs.throw_completion(host.fetch_error_value(mut vm, err)) }, none)
+			native := host.response_receiver(mut vm)!
+			clone := native.clone() or { return libjs.throw_completion(host.fetch_error_value(mut vm, err)) }
+			trace_id := host.fetch_response_trace_id(native)
+			return owner.wrap_traced_fetch_response(clone, trace_id)
 		}, libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable)
 		host.accessor(mut prototype, 'body', fn [host, is_request] (mut vm libjs.VM) !libjs.Value {
 			native := if is_request { host.request_receiver(mut vm)!.body_mixin() } else { host.response_receiver(mut vm)!.body_mixin() }
@@ -91,14 +94,16 @@ fn (mut host Host) install_fetch_objects() ! {
 				host.require_open(mut vm)!
 				capability := libjs.new_promise_capability(mut vm, libjs.Value.from_object(host.realm.promise_constructor_record()))!
 				mut owner := unsafe { &Host(host) }
+				mut trace_id := u64(0)
 				body := if is_request {
 					native := host.request_receiver(mut vm) or { owner.settle_fetch_error(capability, err); return capability.promise }
 					native.body_mixin()
 				} else {
 					native := host.response_receiver(mut vm) or { owner.settle_fetch_error(capability, err); return capability.promise }
+					trace_id = host.fetch_response_trace_id(native)
 					native.body_mixin()
 				}
-				owner.consume_fetch_body(body, method, capability)
+				owner.consume_fetch_body(body, method, capability, trace_id)
 				return capability.promise
 			}, libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable)
 		}
@@ -145,26 +150,40 @@ fn (mut host Host) install_fetch_objects() ! {
 	}
 }
 
-fn (mut host Host) consume_fetch_body(body fetch.BodyMixin, method string, capability &libjs.JSPromiseCapability) {
-	if body.is_unusable() { host.settle_fetch_error(capability, error('TypeError: Body is unusable')); return }
+fn (mut host Host) consume_fetch_body(body fetch.BodyMixin, method string, capability &libjs.JSPromiseCapability, trace_id u64) {
+	trace_document_fetch_body(trace_id, .body_called, method)
+	if body.is_unusable() {
+		trace_document_fetch_body(trace_id, .body_unusable, method)
+		host.settle_fetch_error(capability, error('TypeError: Body is unusable'))
+		return
+	}
 	mut stream := if native := body.body { native.stream() } else { fetch.Body.from_bytes([], .bytes).stream() }
-	mut reader := stream.get_default_reader() or { host.settle_fetch_error(capability, err); return }
+	mut reader := stream.get_default_reader() or {
+		trace_document_fetch_body(trace_id, .body_stream_error, method)
+		host.settle_fetch_error(capability, err)
+		return
+	}
 	owner := &host
 	content_type := if mime := body.mime_type { mime.serialized() } else { '' }
-	reader.read_all_bytes_with_steps(fn [owner, method, capability, content_type] (bytes []u8) {
+	reader.read_all_bytes_with_steps(fn [owner, method, capability, content_type, trace_id] (bytes []u8) {
 		mut host := unsafe { &Host(owner) }
 		if host.closed { return }
-		host.invoke_fetch_callback(fn [owner, method, capability, content_type, bytes] (mut vm libjs.VM) !libjs.Value {
+		host.invoke_fetch_callback(fn [owner, method, capability, content_type, bytes, trace_id] (mut vm libjs.VM) !libjs.Value {
 			mut host := unsafe { &Host(owner) }
 			value := host.fetch_body_result(mut vm, method, bytes, content_type) or {
+				trace_document_fetch_body(trace_id, .body_conversion_error, method)
 				return capability.settle_value(mut vm, true, host.fetch_error_value(mut vm, err))
 			}
+			trace_document_fetch_body(trace_id, .body_converted, method)
 			return capability.settle_value(mut vm, false, value)
 		})
 		host.release_completed_fetch_aborts()
-	}, fn [owner, capability] (reason webidl.Value) {
+	}, fn [owner, capability, trace_id, method] (reason webidl.Value) {
 		mut host := unsafe { &Host(owner) }
-		if !host.closed { host.settle_fetch_error(capability, webidl.ValueException{value: reason}) }
+		if !host.closed {
+			trace_document_fetch_body(trace_id, .body_stream_error, method)
+			host.settle_fetch_error(capability, webidl.ValueException{value: reason})
+		}
 	})
 	host.release_completed_fetch_aborts()
 }

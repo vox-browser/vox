@@ -198,6 +198,7 @@ mut:
 	response_prototype &libjs.Object = unsafe { nil }
 	fetch_requests map[voidptr]&fetch.RequestObject
 	fetch_responses map[voidptr]&fetch.ResponseObject
+	fetch_response_trace_ids map[voidptr]u64
 	fetch_wrappers map[voidptr]&libjs.Object
 	fetch_operations []&DocumentFetchOperation
 	fetch_signal_operations map[voidptr]&DocumentFetchOperation

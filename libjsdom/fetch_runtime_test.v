@@ -44,6 +44,8 @@ fn native_fetch_fixture() !(&Host, &libjs.VM, &dom.Document, &FetchObservations)
 		response.header_list.append(http.Header{name: 'Content-Type', value: 'application/json'})
 		if body := record.streaming_response_body {
 			response.body = body
+		} else if request.current_url().serialize().ends_with('/trace-body-bad-json') {
+			response.set_body_bytes('{'.bytes())
 		} else {
 			response.set_body_bytes('{"answer":42}'.bytes())
 		}
@@ -99,10 +101,26 @@ fn test_native_fetch_conversion_and_network_failures_reject_with_original_values
 }
 
 struct FetchTraceTestRecord {
-	id     u64
-	event  string
-	url    string
-	status u16
+	id          u64
+	event       string
+	url         string
+	status      u16
+	body_method string
+}
+
+fn fetch_trace_records_by_target() !map[string][]FetchTraceTestRecord {
+	mut records := []FetchTraceTestRecord{}
+	mut urls := map[u64]string{}
+	for line in os.read_lines(document_fetch_trace_path)! {
+		record := json2.decode[FetchTraceTestRecord](line)!
+		if record.event == 'target' { urls[record.id] = record.url }
+		records << record
+	}
+	mut records_by_target := map[string][]FetchTraceTestRecord{}
+	for record in records {
+		if target := urls[record.id] { records_by_target[target] << record }
+	}
+	return records_by_target
 }
 
 fn test_native_fetch_trace_preserves_conversion_and_distinguishes_rejection_from_dispatch() {
@@ -126,26 +144,53 @@ fn test_native_fetch_trace_preserves_conversion_and_distinguishes_rejection_from
 	assert seen.urls == ['https://native-fetch.test/base/trace-ok', 'https://native-fetch.test/base/trace/fail',
 		'https://native-fetch.test/changed/trace-base']
 	if document_fetch_trace_path == '' { return }
-	mut records := []FetchTraceTestRecord{}
-	mut urls := map[u64]string{}
-	for line in os.read_lines(document_fetch_trace_path)! {
-		record := json2.decode[FetchTraceTestRecord](line)!
-		if record.event == 'target' { urls[record.id] = record.url }
-		records << record
-	}
-	mut events_by_target := map[string][]string{}
-	for record in records {
-		if target := urls[record.id] {
-			events_by_target[target] << record.event
-			if target.ends_with('/trace-ok') && record.event == 'response' { assert record.status == 200 }
-		}
-	}
+	records := fetch_trace_records_by_target()!
 	base := 'https://native-fetch.test/base/'
-	assert events_by_target[base + 'trace-conversion'] == ['called', 'target', 'request_rejected']
-	assert events_by_target[base + 'trace-abort'] == ['called', 'target', 'aborted']
-	assert events_by_target[base + 'trace-ok'] == ['called', 'target', 'dispatched', 'response']
-	assert events_by_target[base + 'trace/fail'] == ['called', 'target', 'dispatched', 'network_error']
-	assert events_by_target['https://native-fetch.test/changed/trace-base'] == ['called', 'target', 'dispatched', 'response']
+	assert records[base + 'trace-conversion'].map(it.event) == ['called', 'target', 'request_rejected']
+	assert records[base + 'trace-abort'].map(it.event) == ['called', 'target', 'aborted']
+	ok := records[base + 'trace-ok']
+	assert ok.map(it.event) == ['called', 'target', 'dispatched', 'response']
+	assert ok.last().status == 200
+	assert records[base + 'trace/fail'].map(it.event) == ['called', 'target', 'dispatched', 'network_error']
+	assert records['https://native-fetch.test/changed/trace-base'].map(it.event) == ['called', 'target', 'dispatched', 'response']
+}
+
+fn test_native_fetch_trace_reports_body_conversion_and_rejections_after_headers() {
+	mut host, mut vm, mut document, mut seen := native_fetch_fixture()!
+	defer { host.close(); document.finalize() }
+	native_fetch_eval(mut vm, '
+		var received=0, unusable=false, invalid=false, failed=false;
+		fetch("./trace-body-ok").then(async response=>{
+			var copy=response.clone();
+			received=(await copy.json()).answer;
+			await copy.json().catch(e=>{unusable=e instanceof TypeError});
+		});
+		fetch("./trace-body-bad-json").then(response=>response.json()).catch(e=>{invalid=e instanceof SyntaxError});
+	')!
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'received===42&&unusable&&invalid')!.as_bool()
+	mut streamed := fetch.Body.streaming()
+	seen.streaming_response_body = streamed
+	native_fetch_eval(mut vm, 'fetch("./trace-body-stream").then(response=>response.json()).catch(()=>{failed=true});')!
+	native_fetch_drain(mut vm)
+	assert !native_fetch_eval(mut vm, 'failed')!.as_bool()
+	mut stream := streamed.stream()
+	stream.error('TypeError: fixture read error')
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'failed')!.as_bool()
+	if document_fetch_trace_path == '' { return }
+	records := fetch_trace_records_by_target()!
+	base := 'https://native-fetch.test/base/trace-body-'
+	for suffix, expected in {
+		'ok': ['body_called', 'body_converted', 'body_called', 'body_unusable']
+		'bad-json': ['body_called', 'body_conversion_error']
+		'stream': ['body_called', 'body_stream_error']
+	} {
+		events := records[base + suffix].filter(it.body_method != '')
+		assert events.map(it.event) == expected
+		assert events.all(it.body_method == 'json')
+		assert events.all(it.url == '')
+	}
 }
 
 fn test_native_response_json_captures_intrinsic_parser_and_reports_syntax_failures() {

@@ -442,6 +442,8 @@ def conversation_fetch_lifecycle(fetch_log):
             receipt = dict(id=call_id, event=event, path=path, at_us=record['at_us'])
             if event == 'response':
                 receipt['status'] = record['status']
+            if method := record.get('body_method'):
+                receipt['body_method'] = method
             events.append(receipt)
         elif event == 'request_rejected' and call_id not in observed_targets:
             unaddressed_rejections += 1
