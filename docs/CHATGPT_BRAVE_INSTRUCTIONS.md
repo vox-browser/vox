@@ -69882,3 +69882,74 @@ compiler invocations and in-process native batches at the reply and
 at shutdown. It required no helper wait. The memory guards sampled
 1,013,727,232 and 925,630,464 bytes peak RSS, respectively. These
 checks cover shutdown and live compatibility.
+
+## Verify a follow-up turn in live ChatGPT
+
+The live guest verifier accepts `--follow-up`. It waits for the first
+reply, records the conversation path, and submits a second prompt
+through Vox's native input view. It checks that both prompts and
+their replies remain in order under the same conversation path. It
+recognizes both explicit message roles and the signed-out transcript
+that renders each message as a paragraph.
+
+On the built-in laptop display, ChatGPT moved focus to the reply
+heading after “hello”. The composer remained on screen. The verifier
+uses the browser's audited viewport origin and page zoom to refocus
+it with a native click. The next reply scrolled the first turn above
+the viewport, so the verifier also sends a native wheel event over
+the transcript when needed and requires both turns to be visible.
+The existing shutdown audit and private bytecode-helper checks run
+after the last verified reply.
+
+### Focused verification
+
+All 16 verifier unit tests passed, including the conversation path,
+role and transcript ordering, viewport coordinate mapping, and the
+scroll when the first turn is outside the viewport. The native driver
+compiled with `clang -O2 -Wall -Wextra -Werror -dynamiclib -fobjc-arc`.
+The focused `capture/audit_test.v` suite passed under a 3 GiB runtime
+guard. The first direct compile lacked the prepared GG module
+adapter. The retry used the outputs of `prepare_ui2` and
+`prepare_http_compat` with
+`v -enable-globals -memory-limit 10G -b c -cc clang -path PATH -skip-running -o BINARY capture/audit_test.v`.
+
+An exploratory live run used the earlier published bundle's measured
+viewport offset to check native click and scroll. It displayed both
+“hello” and “goodbye” on the original conversation path after the
+wheel event, with zero script errors and successful browser,
+verifier and memory-guard exits. The managed-build retest below uses
+the viewport metadata emitted by the browser.
+
+The 29 ChatGPT archive-driver unit tests also passed. The focused
+capture suite used V revision `33f185e4622076984da7036b9c0398df5969fd2e`.
+The follow-up verifier is committed as `bfbdd0ea4`.
+
+### Published bundle
+
+The managed 33-unit production build passed its headless smoke test
+at verified revision `ee8262bff`. Its executable SHA-256 was
+`936e75c8d49d43cc1a82942dc77e38d895ff6edb69777dfc54acfcff6ce35d0b`.
+Two fresh signed-out visits on the built-in display used the
+configured SOCKS route. The second reopened a private copy of the
+first visit's native cache with `--lookup-only-from`.
+
+Both visits used `tools/test_chatgpt_libjs_guest.py --built-in-display --follow-up`.
+The audit reported a viewport top of 88 window points, a page zoom of
+1, and a 1024×768 viewport. Both visits refocused the composer with
+a native click and scrolled back to show all four transcript
+paragraphs at y positions 87, 209, 349, and 471. The “hello” and
+“goodbye” replies shared the same conversation URL within each
+visit, with LibJS execution and zero uncaught script errors on both
+turns.
+
+| Mode | First reply native entries | Follow-up native entries | Shutdown native hits | Shutdown native misses | Native bodies compiled by shutdown |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Normal | 1,170,540 | 2,184,460 | 0 | 6,358 | 11,126 |
+| Lookup-only | 1,743,758 | 2,778,611 | 6,912 | 12 | 0 |
+
+At lookup-only shutdown, there were zero pending native bodies,
+compiler invocations or in-process native batches. Browser, verifier,
+and guard exits were zero in both modes. The normal verifier waited
+for one private bytecode helper, and the lookup-only verifier observed
+none. The memory guards sampled 1,035,272,192 and 808,566,784 bytes
+peak RSS, respectively.
