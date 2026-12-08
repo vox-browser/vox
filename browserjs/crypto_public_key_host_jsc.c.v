@@ -10,7 +10,8 @@ fn (mut host CryptoHost) install_get_public_key() ! {
 	mut runtime := unsafe { &Runtime(host.runtime) }
 	handle := voidptr(&host)
 	derive := runtime.make_value_host_function(fn [handle] (_ voidptr, args []voidptr) !voidptr {
-		mut host := unsafe { &CryptoHost(handle) }
+		source := unsafe { &CryptoHost(handle) }
+		mut host := source.receiver_owner(source.argument(args, 0))
 		native := host.get_public_key_operation(args) or { return host.rejected_crypto_promise(err) }
 		return host.crypto_promise(native)
 	})!
