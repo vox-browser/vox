@@ -3,6 +3,199 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 stylesheet indexing
+
+Commit `90b63e514` indexes selectors and keyframes in the same effective
+stylesheet traversal. It looks up a pseudo-class bucket only when the
+selector contains that pseudo-class. The rule-cache extension suite
+passed with V `5efa06d`, `-enable-globals`, `-memory-limit 10G`, and
+`-cc clang` under default GC, `-gc none`, and `-prealloc -gc none`.
+All compiler and runtime guards exited zero. The new test checks
+name collisions across sheets, nested pseudo-classes, and inactive
+`@supports` blocks.
+
+Separate instrumented launches on `8332832fb` placed the initial
+rule-cache build at 119,902,612 and 121,076,041 main-thread instructions
+and 10.215 and 10.638 ms of CPU. On `90b63e514`, that stage used
+116,782,780 and 116,471,826 instructions and 10.285 and 10.339 ms of CPU.
+Both builds used 33 parallel production C units. All four captures
+passed and both guards exited zero. The trials used separate builds and
+do not isolate an end-to-end improvement.
+
+The following unprofiled cohort used production receipt
+`20261208-153752-f213ceb9` at verified head `90b63e514`, with executable
+SHA-256 `bd8baef351c653c032055942562d834eaa034b93add40b1e25d2f2e0af3711f5`.
+The build and startup smoke passed. Brave reported Chromium
+`158.0.8127.108`; the app executable SHA-256 was
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+Seven alternating pairs measured
+launch through completed document PNG, including the 750 ms settle.
+The 148-response replay, 1024×768 viewport at 1×, fresh browser profiles
+and caches, retained OS caches, and per-engine pixel references stayed
+fixed.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 2086.737 | 2185.610 |
+| 2 | 1385.575 | 2098.354 |
+| 3 | 1339.674 | 1562.073 |
+| 4 | 1416.751 | 1610.028 |
+| 5 | 1387.007 | 1534.582 |
+| 6 | 1403.054 | 1615.644 |
+| 7 | 1371.418 | 1502.215 |
+
+All 14 captures passed the exact pixel and content audits, including
+25 ordered posts and five unchanged script response hashes. Vox ran
+LibJS with JavaScriptCore uninitialized. Vox won all seven pairs with
+a paired median elapsed ratio of 0.87995, or 12.00% less time. The
+median paired lead was 193.277 ms and the shortfall against the 30%
+target was 289.731 ms. The slowest Vox capture divided by the fastest
+Brave capture was 1.38911. Launch loads ranged from 12.15 to 16.03.
+Every browser and guard exited zero. The guard adopted all seven Brave
+roots and sampled 1,111,359,488 bytes at peak.
+
+Commit `aa06cfd72` uses the ordinary selector index for unlayered
+stylesheets. A scope adding its first layer rebuilds once with a
+combined index. Later layer additions can extend that index. The
+rule-cache extension suite passed under default GC, `-gc none`, and
+`-prealloc -gc none`, and the layered matching suite passed under
+preallocation. The same preallocation extension suite passed with the
+original index enabled via `VOX_RETAIN_COMBINED_UNLAYERED_RULE_CACHE=1`.
+All compilation and test guards exited zero with the compiler and flags
+above.
+
+Receipt `20261208-154414-6f30a11f` verified `aa06cfd72` in 33
+parallel production units with executable SHA-256
+`b76b756ee041cab16cc6c6677f8f324a25f610c181ae2440365a3a3719d575bb`.
+This build also includes `cf2441ea8`, a separate URL suffix optimization.
+Build and smoke guards exited zero at 7,879,196,672 and 83,591,168 sampled
+bytes. Browser libraries, archive and Brave inputs matched the preceding
+cohort.
+
+In two instrumented pairs, the main rule-cache build used 110,521,303
+and 111,761,603 main-thread instructions with the shared index, down
+from 116,460,107 and 116,821,137 with the duplicate. CPU times were
+11.569/12.499 and 13.058/11.392 ms. All four captures and exits passed.
+The diagnostic guard peaked at 756,908,032 bytes.
+
+| Pair | Shared index (ms) | Duplicate index (ms) | Updated Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1347.383 | 1354.116 | 1703.414 | 1796.563 |
+| 2 | 1373.971 | 1432.659 | 1464.059 | 1758.639 |
+| 3 | 1354.696 | 1403.154 | 1627.350 | 1832.709 |
+| 4 | 1563.623 | 1542.176 | 1577.206 | 1979.164 |
+| 5 | 1421.598 | 1315.012 | 1447.877 | 1756.951 |
+| 6 | 1386.684 | 1404.422 | 1539.001 | 1805.124 |
+| 7 | 1418.960 | 1432.976 | 1495.721 | 1820.460 |
+
+The same-executable cohort started with the shared index. It finished
+earlier in five of seven pairs, with a 14.015 ms median paired saving.
+Launch loads were 16.49–20.59 and the guard sampled 728,809,472 bytes.
+The reverse-order repeat gave shared/duplicate times of
+1494.406/1479.345, 1490.612/1469.261, 1532.434/1508.447,
+1402.995/1433.266, 2014.555/1410.902, 1552.669/1499.717, and
+1615.986/1484.048 ms. The shared index won one pair and took
+23.987 ms longer at the paired median. Launch loads were 11.13–12.22,
+the guard peaked at 731,938,816 bytes, and every capture and exit
+passed. The whole-load effect remains unresolved across the two cohorts.
+
+The alternating Brave cohort started with Brave. Vox won all seven
+pairs, taking 16.75% less elapsed time at the paired median (ratio
+0.83250). Its median paired lead was 294.580 ms and the median
+shortfall against 30% less time was 233.012 ms. The highest Vox time
+divided by the lowest Brave time was 0.96953, and launch loads ranged
+from 18.67 to 20.87. All captures in both cohorts passed the exact
+pixel, content, script and LibJS audits. All browser and guard exits
+were zero. The cross-browser guard sampled 1,099,825,152 bytes and
+adopted all seven Brave roots.
+
+### Ready-handler layout
+
+A separate probe added callback timers to the archived HTML and left
+all five external script responses unchanged. Both LibJS captures
+matched the reference pixels and content. The main `reddit` ready
+callback took 58.5 and 75.9 ms. Its nested jQuery
+`.live-timestamp:visible` lookup took 24.9 and 35.2 ms. The
+`reddit-init` telemetry callback took 2.7 and 2.9 ms. A preliminary
+diagnostic stopped before launch because its linked replay bodies
+failed archive validation. The file-backed retry exited zero.
+
+On the original HTML, two separate diagnostic launches captured an
+initial tree build at 79.504 and 82.737 ms, followed by another build
+when `offsetWidth` ran at 24.315 and 21.672 ms. Both captures passed.
+The guard exited zero at 684,834,816 sampled bytes. The timings are
+instrumented and the second build runs inside the measured ready
+callback.
+
+Commit `6f0895c1b` gives the ready event one 16 ms frame interval
+before the native shell builds the first layout tree on eligible
+Old Reddit listings with LibJS. Synchronous geometry reads can still
+flush layout. The focused preallocation frame suite and default-GC
+HTML parser end-state suite passed with V `5efa06d`. An initial frame
+fixture failed its geometry check before the test installed the layout
+hook that real navigation supplies. Both corrected compiler and runtime
+guards exited zero.
+
+Receipt `20261208-155605-39f6359e` verified `6f0895c1b` with 33
+parallel production C units and executable SHA-256
+`dbad5b5c99ca9f61a2b2efb4acf12efcdc595096167e0eafa630e861e9370ea3`.
+The build and smoke guards exited zero at 8,118,697,984 and
+87,801,856 sampled bytes. In the diagnostic pair with detailed timing,
+document installation's relayout marker fell from 154 ms to 0 ms
+because layout moved outside installation. Both arms still built a
+tree before the callback and rebuilt it inside `offsetWidth`. Those
+second rebuilds took 12.042 ms with the wait and 13.228 ms with it
+disabled. Initial native layer submission came 388 and 401 ms after
+document installation respectively. All diagnostic captures passed.
+
+The same-build control sets
+`VOX_DISABLE_OLD_REDDIT_READINESS_LAYOUT_WAIT=1`. With the control first
+and alternating, the wait/disabled times were 1508.049/1519.543,
+1491.664/1776.483, 1353.704/1520.184, 1241.020/1323.592,
+3087.662/1440.622, 2898.947/2599.512, and 2509.724/2680.032 ms.
+The wait won five pairs with a median paired saving of 82.572 ms.
+Launch loads were 24.33–32.54 and the guard sampled 730,185,728 bytes.
+Starting with the wait and alternating gave 1344.828/1323.924,
+1519.408/1358.462, 1419.770/1496.887, 1399.952/1458.056,
+1396.903/1511.407, 1392.215/1520.079, and 1384.192/1945.699 ms.
+The wait again won five pairs, with a 77.117 ms median paired saving.
+Launch loads were 8.53–9.03 and the guard sampled 744,603,648 bytes.
+Every capture and exit passed in both cohorts. The repeat confirms
+an elapsed improvement on this replay, while the instrumented builds
+still show both layout passes.
+
+The first cross-browser command stopped before any launch when the
+system temporary directory hit its disk limit. With the temporary
+directory moved to the scratch volume, seven alternating pairs
+completed on the original archive, starting with Vox.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1392.605 | 1967.395 |
+| 2 | 1357.488 | 1726.049 |
+| 3 | 1390.108 | 1554.261 |
+| 4 | 1215.036 | 1527.528 |
+| 5 | 1216.693 | 1437.708 |
+| 6 | 1226.661 | 1471.134 |
+| 7 | 1210.006 | 1508.430 |
+
+Vox won all seven pairs. Its paired median elapsed ratio was 0.80216,
+or 19.78% less time. The median paired lead was 298.424 ms and the
+median shortfall against the 30% target was 154.105 ms. The highest Vox
+time divided by the lowest Brave time was 0.96863. Launch loads were
+10.11–12.53. Every timed capture passed the exact reference, 25-post,
+five-script and LibJS checks, and all exits were zero. The guard
+adopted all seven Brave roots and sampled 1,121,288,192 bytes.
+
+In the reverse-order follow-up, Brave's second attempt hit the CDP
+watchdog. The Vox/Brave times for the other pairs were
+1387.398/1804.419, 1343.409/1666.586, 1357.386/1601.161,
+1328.917/1655.429, 1339.075/1554.850, and 1407.923/1767.525 ms.
+Vox finished the incomplete pair in 1416.198 ms. The 3 GiB guard
+adopted all seven Brave roots, sampled 1,094,860,800 bytes at peak,
+and exited 1. Launch loads ranged from 7.81 to 9.27. The incomplete
+cohort supplies no acceptance result.
+
 ## December 8 Old Reddit DASH initialization
 
 A diagnostic replay delayed the reviewed video bundle's Browserify DASH
