@@ -1,4 +1,5 @@
 import copy
+import json
 from pathlib import Path
 import shutil
 import signal
@@ -9,7 +10,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from test_chatgpt_libjs_guest import (
-    FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, close_browser, composer_window_point,
+    ENTRY_TRANSPORT_ERROR, FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, close_browser,
+    composer_window_point, conversation_transfer_trace,
     focused_editor, follow_up_layout, reloaded_conversation, reveal_follow_up, verified_browser_revision,
     verify_shutdown_cache, visible_turn, wait_for_code_cache_helpers,
 )
@@ -35,6 +37,28 @@ def cache_receipt(*, lookup_only=False):
 
 
 class GuestAuditTest(unittest.TestCase):
+    def test_transfer_trace_keeps_only_completed_guest_posts_and_no_query(self):
+        prepare = '/unauth-mweb/conversation/prepare'
+        updates = '/unauth-mweb/conversation/updates'
+        first = dict(method='POST', url='https://chatgpt.com' + prepare, status=200, result=0,
+                     started_us=10, finished_us=80)
+        second = dict(first, url='https://chatgpt.com' + updates + '?private=value', status=0, result=28,
+                      started_us=20, finished_us=70)
+        rows = [second, dict(first, method='GET'), dict(first, url='https://example.com' + prepare),
+                dict(first, url='https://chatgpt.com/other'), first]
+        with tempfile.TemporaryDirectory() as folder:
+            transfers = Path(folder) / 'transfers.jsonl'
+            capture = Path(folder) / 'capture.json'
+            transfers.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            capture.write_text(json.dumps(dict(javascript_diagnostics=[ENTRY_TRANSPORT_ERROR])))
+            trace = conversation_transfer_trace(transfers, capture)
+            capture.unlink()
+            self.assertIsNone(conversation_transfer_trace(transfers, capture)['entry_transport_error'])
+        self.assertEqual(trace, dict(entry_transport_error=True, completed_posts=[
+            dict(path=prepare, status=200, curl_result=0, started_us=10, finished_us=80),
+            dict(path=updates, status=0, curl_result=28, started_us=20, finished_us=70),
+        ]))
+
     @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('clang') and shutil.which('nm'),
                          'requires the macOS native toolchain')
     def test_fault_recorder_reports_only_linked_executable_locations(self):

@@ -2,7 +2,7 @@
 """Verify a live signed-out ChatGPT conversation through the native Vox input view."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes
 import json
 import math
@@ -25,6 +25,13 @@ FOLLOW_UP_PROMPT = 'reply with exactly goodbye'
 RELOAD_PROMPT = 'reply with exactly zebra'
 FOLLOW_UP_TURNS = (PROMPT, 'hello', FOLLOW_UP_PROMPT, 'goodbye')
 RELOAD_TURNS = (*FOLLOW_UP_TURNS, RELOAD_PROMPT, 'zebra')
+GUEST_POST_PATHS = frozenset({
+    '/unauth-mweb/sentinel/chat-requirements/prepare',
+    '/unauth-mweb/sentinel/chat-requirements/finalize',
+    '/unauth-mweb/conversation/prepare',
+    '/unauth-mweb/conversation/updates',
+})
+ENTRY_TRANSPORT_ERROR = 'lightweight_web_app_entry_transport_failed initial transport_error'
 SELECTORS = [
     dict(name='editor', selector='#mobile-composer-prompt, #prompt-textarea, textarea[name=prompt-textarea]',
          attributes=['id'], input_state=True),
@@ -247,6 +254,7 @@ def submit_prompt(driver, audit_path, process, prompt, result):
 
     observe(audit_path, process, 15, typed, 'the typed prompt')
     result['typed_prompt'] = prompt
+    result['prompt_submitted_us'] = time.time_ns() // 1000
     driver.request('type', '\r')
 
 
@@ -380,7 +388,30 @@ def wait_for_code_cache_helpers(executable, profile, timeout=8):
     raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
 
 
-def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, record_fault_location=False):
+def conversation_transfer_trace(transfer_log, audit_path):
+    completed = []
+    with transfer_log.open() as transfers:
+        for line in transfers:
+            transfer = json.loads(line)
+            if transfer['method'] != 'POST':
+                continue
+            url = urlsplit(transfer['url'])
+            if (url.scheme, url.netloc) != ('https', urlsplit(URL).netloc) or url.path not in GUEST_POST_PATHS:
+                continue
+            completed.append(dict(path=url.path, status=transfer['status'], curl_result=transfer['result'],
+                                  started_us=transfer['started_us'], finished_us=transfer['finished_us']))
+    completed.sort(key=lambda transfer: transfer['started_us'])
+    try:
+        audit = json.loads(audit_path.read_text())
+    except (OSError, ValueError):
+        entry_error = None
+    else:
+        entry_error = ENTRY_TRANSPORT_ERROR in audit['javascript_diagnostics']
+    return dict(completed_posts=completed, entry_transport_error=entry_error)
+
+
+def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, record_fault_location=False,
+          *, trace_transfers=False):
     follow_up = follow_up or reload
     output.mkdir(parents=True)
     control = output / 'control'
@@ -412,7 +443,12 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
         environment['VOX_JS_DRIVER_FAULT_LOCATION'] = '1'
     driver = Driver(control)
     result = {}
-    with publication_lease(ROOT, shared=True):
+    with ExitStack() as cleanup, publication_lease(ROOT, shared=True):
+        if trace_transfers:
+            transfer_log = output / '.curl-transfers.jsonl'
+            transfer_log.touch(mode=0o600)
+            cleanup.callback(transfer_log.unlink, missing_ok=True)
+            environment['VOX_CURL_TRANSFER_LOG'] = str(transfer_log)
         receipt = json.loads((ROOT / 'Build/production-build/latest.json').read_text())
         executable = Path(receipt['executable'])
         command = [str(executable), '--enable-javascript', '--js-engine=libjs',
@@ -508,9 +544,15 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                     result['shutdown_error'] = str(error)
         if pins != fingerprint(files):
             result['error'] = 'The browser or driver changed during verification'
+        if trace_transfers:
+            try:
+                result['transfer_trace'] = conversation_transfer_trace(transfer_log, audit_path)
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                result['transfer_trace_error'] = type(error).__name__
     (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
-    return int(bool(result.get('error') or result.get('shutdown_error') or result['browser_exit']))
+    return int(bool(result.get('error') or result.get('shutdown_error') or result.get('transfer_trace_error')
+                    or result['browser_exit']))
 
 
 def main():
@@ -525,6 +567,8 @@ def main():
                         help='Copy an existing LibJS native cache and run without native compilation')
     parser.add_argument('--record-fault-location', action='store_true',
                         help='Record the signal and linked instruction address in browser.log if Vox faults')
+    parser.add_argument('--trace-transfers', action='store_true',
+                        help='Record completed guest conversation POSTs and the entry transport diagnostic')
     args = parser.parse_args()
     output = args.output.resolve()
     lookup_seed = args.lookup_only_from
@@ -535,7 +579,7 @@ def main():
         if output.is_relative_to(lookup_seed):
             parser.error('--output must be outside the native cache seed')
     return check(output, args.built_in_display, lookup_seed, args.follow_up, args.reload,
-                 args.record_fault_location)
+                 args.record_fault_location, trace_transfers=args.trace_transfers)
 
 
 if __name__ == '__main__':
