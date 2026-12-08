@@ -5,6 +5,12 @@ import os
 
 const split_layout_alignment_text = os.getenv('VOX_LAYOUT_SPLIT_ALIGNMENT_TEXT') == '1'
 const report_layout_alignment_keywords = os.getenv('VOX_DIAGNOSTIC_LAYOUT_ALIGNMENT_KEYWORDS') == '1'
+const early_block_content_alignment = os.getenv('VOX_LAYOUT_EARLY_BLOCK_ALIGNMENT') != '0'
+
+struct BlockContentAlignment {
+	text     string
+	position string
+}
 
 // Computed alignment normally contains one keyword. Use its retained text
 // directly and leave compound values to the existing qualifier handling.
@@ -26,21 +32,34 @@ fn block_content_alignment_position(text string) string {
 }
 
 fn block_content_alignment_applies(root &Node) bool {
-	return root.is_block_container()
-		&& (root.display().is_flow_inside() || root.display().is_flow_root_inside() || root.display().is_table_caption())
+	return (root.display().is_flow_inside() || root.display().is_flow_root_inside() || root.display().is_table_caption())
 		&& !root.is_replaced_box() && !root.is_viewport() && !root.is_table_wrapper()
 		&& root.computed_values().writing_mode() == .horizontal_tb
 		&& !root.computed_values().establishes_multi_column_container()
+}
+
+fn block_content_alignment(root &Node) ?BlockContentAlignment {
+	if !root.is_block_container() { return none }
+	if !early_block_content_alignment && !block_content_alignment_applies(root) { return none }
+	// Most blocks use the initial value. Read the resolved property before
+	// checking which formatting context owns alignment.
+	text := block_content_alignment_text(root)
+	if early_block_content_alignment && text == 'normal' {
+		if report_layout_alignment_keywords { eprintln('Vox layout alignment skip: block normal') }
+		return none
+	}
+	position := block_content_alignment_position(text)
+	if position !in ['center', 'end', 'flex-end', 'flow-end', 'space-around', 'space-evenly'] { return none }
+	if early_block_content_alignment && !block_content_alignment_applies(root) { return none }
+	return BlockContentAlignment{text: text, position: position}
 }
 
 // CSS Align 3, content distribution for ordinary horizontal block containers.
 // Apply after final sizing, before positioned descendants and relative insets.
 // Flex/grid/table/multicol contexts retain their own alignment algorithms.
 fn align_block_contents(mut state LayoutState, root &Node) {
-	if !block_content_alignment_applies(root) { return }
-	text := block_content_alignment_text(root)
-	align := block_content_alignment_position(text)
-	if align !in ['center', 'end', 'flex-end', 'flow-end', 'space-around', 'space-evenly'] { return }
+	alignment := block_content_alignment(root) or { return }
+	align := alignment.position
 	styled := root.as_node_with_style() or { return }
 	mut values := state.get_mutable(styled)
 	mut extent := CSSPixels.new(0)
@@ -63,7 +82,7 @@ fn align_block_contents(mut state LayoutState, root &Node) {
 	// Default overflow alignment for blocks is safe: overflowing content stays
 	// at block-start. Distributed values align the whole contents as one unit.
 	free_space := values.content_height().minus(extent)
-	if free_space.raw_value() <= 0 && !text.starts_with('unsafe ') { return }
+	if free_space.raw_value() <= 0 && !alignment.text.starts_with('unsafe ') { return }
 	delta := if align in ['end', 'flex-end', 'flow-end'] { free_space } else { free_space.divided_by_float(2) }
 	for index in 0 .. values.line_boxes.len {
 		shift_line_box(mut state, mut values.line_boxes[index], CSSPixels.new(0), delta)

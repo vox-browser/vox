@@ -1,5 +1,6 @@
 module layout
 
+import css
 import html
 import dom
 
@@ -56,6 +57,21 @@ fn test_block_content_alignment_keeps_qualifiers_and_last_baseline_fallback() {
 				else if align.ends_with('center') { free/2 } else { free }
 			assert block_alignment_values(document,result,'child').offset.y().to_double() == expected
 		}
+	}
+}
+
+fn test_block_content_alignment_rechecks_normal_after_live_style_changes() {
+	mut document := html.parse_document('<!doctype html><style>*{margin:0}
+		#outer{height:80px}#child{height:20px}</style>
+		<div id="outer"><div id="child"></div></div>')
+	defer { document.finalize() }
+	outer := document.get_element_by_id('outer') or { panic('missing outer') }
+	mut style := css.element_style(outer)
+	for index, align in ['normal', 'safe center', 'normal'] {
+		style.set_property('align-content', align, '')!
+		result := run_document_layout(document, 400, 300) or { panic('layout failed') }
+		expected := if index == 1 { 30.0 } else { 0.0 }
+		assert block_alignment_values(document, result, 'child').offset.y().to_double() == expected
 	}
 }
 

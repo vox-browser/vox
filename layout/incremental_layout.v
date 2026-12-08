@@ -860,9 +860,7 @@ fn subtree_layout_inputs_difference(a &UsedValues, b &UsedValues) string {
 
 // align_block_contents() would move the box's children after layout.
 fn block_contents_need_alignment(node &Node) bool {
-	if !block_content_alignment_applies(node) { return false }
-	align := block_content_alignment_position(block_content_alignment_text(node))
-	return align in ['center', 'end', 'flex-end', 'flow-end', 'space-around', 'space-evenly']
+	return block_content_alignment(node) != none
 }
 
 // Same-binary control: treat every list item and generated box as dependent
