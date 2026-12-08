@@ -81,3 +81,33 @@ fn test_inline_bitwise_handlers_match_slow_paths() {
 		assert value.as_string().str() == expected, source
 	}
 }
+
+fn test_interpreted_tagged_bitwise_preserves_unsigned_results_and_number_coercion() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse('
+		function operations(a, b) {
+			return [a&b, a|b, a^b, a<<b, a>>b, a>>>b].join();
+		}
+		let calls = 0;
+		const object = { valueOf() { calls++; return -7; } };
+		const ordinary = operations(-7, 2);
+		const masked = operations(-2147483648, 32);
+		const fractional = operations(4294967297.5, 33);
+		const coerced = operations(object, 2);
+		const big = 12n & 5n;
+		ordinary === "0,-5,-5,-28,-2,1073741822" &&
+		masked === "0,-2147483616,-2147483616,-2147483648,-2147483648,2147483648" &&
+		fractional === "1,33,32,2,0,0" &&
+		coerced === ordinary && calls === 6 && big === 4n;
+	', vm.realm(), 'tagged-bitwise.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries == 0
+	assert activity.interpreted_tagged_bitwise_steps == if inline_interpreter_dispatch
+		&& interpreted_tagged_bitwise && !checked_interpreter_operands { u64(12) } else { u64(0) }
+}

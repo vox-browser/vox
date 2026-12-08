@@ -696,6 +696,7 @@ const direct_executable_entry = os.getenv('VOX_LIBJS_DIRECT_EXECUTABLE_ENTRY') !
 const inline_tagged_strict_equality = os.getenv('VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY') != '0'
 const inline_loose_equality = os.getenv('VOX_LIBJS_INLINE_LOOSE_EQUALITY') != '0'
 const interpreted_tagged_integer_arithmetic = os.getenv('VOX_LIBJS_INTERPRETED_TAGGED_INTEGER_ARITHMETIC') != '0'
+const interpreted_tagged_bitwise = os.getenv('VOX_LIBJS_INTERPRETED_TAGGED_BITWISE') != '0'
 const interpreted_packed_index_reads = os.getenv('VOX_LIBJS_INTERPRETED_PACKED_INDEX_READS') != '0'
 const inline_interpreted_binding_hints = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_BINDING_HINTS') != '0'
 const inline_interpreted_shaped_reads = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_SHAPED_READS') != '0'
@@ -1102,6 +1103,22 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.number_bitwise {
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
+					if interpreted_tagged_bitwise && (u64(left.bits) & u64(right.bits)) >= value_i32_tag {
+						bits := number_bitwise_operation(i32(u32(u64(left.bits))),
+							i32(u32(u64(right.bits))), instruction.op)
+						// Only an unsigned result with its high bit set needs a double.
+						result := if instruction.op == .unsigned_right_shift && bits < 0 {
+							value_from_double(f64(u32(bits)))
+						} else {
+							Value.from_i32(bits)
+						}
+						if mut tier := vm.native_tier {
+							if tier.diagnostics { tier.activity.interpreted_tagged_bitwise_steps++ }
+						}
+						unsafe { values[slot.dst] = result }
+						pc++
+						continue
+					}
 					if left.is_number() && right.is_number() {
 						bits := number_bitwise_operation(number_to_i32(left.as_double()),
 							number_to_i32(right.as_double()), instruction.op)
