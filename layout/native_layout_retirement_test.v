@@ -48,6 +48,37 @@ fn test_native_layout_pass_retirement_keeps_copied_lazy_text_geometry() {
 	assert dom.collect_visual_lines(unsafe { &dom.Text(node) }).len > expected.len
 }
 
+fn test_retired_text_projection_keeps_its_lines_when_the_live_tree_is_reindexed() {
+	$if !prealloc { return }
+	mut document := native_retirement_test_document('<!doctype html><div id="before"></div><section style="display:flow-root;width:140px"><p id="text">This text wraps onto several lines inside the retained block.</p></section>')
+	defer { native_retirement_test_close(mut document) }
+	_ = run_document_layout(document, 320, 300)?
+	initial := document_layout_result(document)?
+	text := document.get_element_by_id('text')?.as_node().first_child()?
+	mirror := text.layout_node()?
+	copied := *mirror
+	typed := unsafe { &Node(mirror.real_layout_handle()) }
+	expected := collect_uncached_dom_visual_lines(typed, initial.state)
+	assert expected.len > 1
+
+	mut before := document.get_element_by_id('before')?
+	before.set_inner_html('<p>New preceding block</p><p>Another preceding block</p>')!
+	document.update_layout(.debugging)
+	current := document_layout_result(document)?
+	assert text.layout_node()?.real_layout_handle() == voidptr(typed)
+	assert initial.state.used_values_store.pages.len == 0
+
+	// An in-place rebuild may preserve indexes. Reassign them in tree order,
+	// as a full tree assembly with retained branches would.
+	_ = assign_layout_indexes(current.root)
+	owner := typed.containing_block()?
+	assert owner.layout_index() != expected[0].owner_paintable
+	actual := copied.visual_lines()
+	assert actual.len == expected.len
+	matches := actual == expected
+	assert matches, 'retired projection should keep its old lines, caret stops and owner index'
+}
+
 fn test_native_block_snapshot_storage_follows_reused_layout() {
 	$if !prealloc { return }
 	mut document := native_retirement_test_document('<!doctype html><div id="changed"></div><section id="stable" style="overflow:hidden;width:180px"><p id="wrapped">Several unchanged words wrap onto lines inside this isolated block.</p></section>')

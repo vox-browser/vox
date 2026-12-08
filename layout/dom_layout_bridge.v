@@ -111,20 +111,19 @@ fn commit_dom_layout_attachment(root_box &Node, state &LayoutState, prepared Pre
 }
 
 struct VisualLineGeometry {
-	node  &NodeWithStyle
-	lines []LineBox
+	owner_paintable u32
+	lines           []LineBox
 }
 
 fn (state &LayoutState) visual_line_geometry(node &NodeWithStyle) ?VisualLineGeometry {
+	index := node.layout_index()
 	if used := state.try_get(node) {
 		if voidptr(used.node_) == voidptr(node) {
-			return VisualLineGeometry{node: node, lines: used.line_boxes}
+			return VisualLineGeometry{owner_paintable: index, lines: used.line_boxes}
 		}
 		return none
 	}
-	geometry := state.retired_visual_line_geometry_[node.layout_index()] or { return none }
-	if voidptr(geometry.node) != voidptr(node) { return none }
-	return geometry
+	return state.retired_visual_line_geometry_[u64(voidptr(node))] or { return none }
 }
 
 fn collect_dom_text_visual_lines(box &Node, state &LayoutState) []dom.VisualLine {
@@ -250,6 +249,10 @@ fn visual_caret_coordinate_at(stops []dom.VisualCaretStop, offset int) ?f64 {
 // layout engine keeps the equivalent committed LineBox data, so materialize a
 // cycle-safe copy on the DOM layout placeholder while that state is current.
 fn collect_dom_visual_lines(box &Node, state &LayoutState) []dom.VisualLine {
+	if state.retired_visual_line_geometry_.len != 0 {
+		// The old line geometry still has its committed owner indexes.
+		return collect_uncached_dom_visual_lines(box, state)
+	}
 	containing_block := box.containing_block() or { return []dom.VisualLine{} }
 	if mut cached := state.inline_layouts_[u64(voidptr(containing_block))] {
 		owner := containing_block.layout_index()
@@ -330,7 +333,7 @@ fn collect_uncached_dom_visual_lines(box &Node, state &LayoutState) []dom.Visual
 					start_offset: empty_line_offset
 					end_offset: empty_line_offset
 					end_offset_with_trailing_whitespace: empty_line_offset
-					owner_paintable: containing_styled.layout_index()
+					owner_paintable: geometry.owner_paintable
 					line_index: u32(physical_line_index)
 					physical_line_index: physical_line_index
 					has_forced_break: line.has_forced_break_
@@ -368,7 +371,7 @@ fn collect_uncached_dom_visual_lines(box &Node, state &LayoutState) []dom.Visual
 			end_offset: end_offset
 			end_offset_with_trailing_whitespace: end_offset
 			has_fragments: true
-			owner_paintable: containing_styled.layout_index()
+			owner_paintable: geometry.owner_paintable
 			line_index: u32(physical_line_index)
 			caret_stops: caret_stops
 			physical_line_index: physical_line_index

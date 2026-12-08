@@ -1456,7 +1456,7 @@ mut:
 	block_paint_owners_ map[u64]&RetainedBlockLayout
 	inline_layouts_ map[u64]&RetainedInlineLayout
 	previous_inline_layouts_ map[u64]&RetainedInlineLayout
-	retired_visual_line_geometry_ map[u32]VisualLineGeometry
+	retired_visual_line_geometry_ map[u64]VisualLineGeometry
 	paint_coordinates_ &PaintCoordinateSession = unsafe { nil }
 	measurement_scratch_ MeasurementScratchScope
 	// Text-control relayout (text_control_relayout.v): the final inner layout

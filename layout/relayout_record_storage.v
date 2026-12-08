@@ -111,6 +111,8 @@ fn (mut state LayoutState) retire_native_layout_pass_storage(document &dom.Docum
 	defer { allocations.finish() }
 	// Copies of the DOM's lazy visual-line provider may still need these
 	// immutable, document-owned buffers after the native slots are gone.
+	// Retained nodes can be renumbered during the next tree assembly. Find
+	// the old lines by node identity and keep the owner index from this pass.
 	for page_index, page in state.used_values_store.pages {
 		if page == unsafe { nil } { continue }
 		for slot_index, slot in page.entries {
@@ -118,8 +120,8 @@ fn (mut state LayoutState) retire_native_layout_pass_storage(document &dom.Docum
 			values := unsafe { &UsedValues(slot) }
 			if values.node_ != unsafe { nil } && values.line_boxes.len > 0 {
 				index := (u32(page_index) << layout_state_page_bits) | u32(slot_index)
-				state.retired_visual_line_geometry_[index] = VisualLineGeometry{
-					node: values.node_
+				state.retired_visual_line_geometry_[u64(voidptr(values.node_))] = VisualLineGeometry{
+					owner_paintable: index
 					lines: values.line_boxes
 				}
 			}
