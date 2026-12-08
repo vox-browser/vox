@@ -6,6 +6,7 @@ import processmetrics
 
 import math
 import dom
+import infra
 import os
 import platform
 import strconv
@@ -15857,7 +15858,8 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			}
 		}
 		if cellspacing := element.get_attribute('cellspacing') {
-			if value := html_dimension_presentational_hint(cellspacing, .border_spacing, false) {
+			if spacing := infra.parse_non_negative_integer(cellspacing) {
+				value := StyleValue(LengthStyleValue.create(Length.make_px(f64(spacing))))
 				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .border_spacing, value)
 			}
 		}
