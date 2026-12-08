@@ -70836,3 +70836,48 @@ That visit recorded the alert at 5.452276 seconds. All three setup requests
 returned HTTP 200 in both visits, and neither visit started a conversation
 update. The browsers exited zero and each verifier drained one cache helper.
 Both guards completed normally with verifier status 1 for the sign-in alert.
+
+### Drain bytecode helpers during archived diagnostics
+
+A cold archived LibJS visit reached the complete ChatGPT document and
+captured its window with zero native script errors. The diagnostic then
+exited 1 before writing its summary. Vox had exited while its bytecode
+helper was still completing files in the private profile, and profile
+removal failed with “Directory not empty.”
+
+The standalone diagnostic now uses the same helper wait as the live
+guest verifier. It waits after the browser exits and keeps the browser
+publication lease until the helper is done. A failed wait preserves the
+profile and records the error and browser exit separately. The diagnostic,
+guest, browser comparison and performance policy suites passed all 85 cases
+under the 3 GiB guard.
+
+The corrected archived run verified the complete, active ChatGPT
+document under LibJS with JavaScriptCore uninitialized and zero native
+script errors. It recorded one drained helper, removed the private
+profile and HTTP cache, and preserved the result. Core Graphics
+recorded 76 window bounds, all inside the built-in display. The browser,
+diagnostic and guard exited zero. Peak sampled RSS was 728,711,168 bytes.
+The PNG was a whole-window functional diagnostic.
+
+The archived replay and a fresh signed-out live run used executable
+SHA-256 `d5468d3922aebdacad7a6297842c0bd601b7fff38cf254ed32b18979222b64dd`.
+The production receipt records HEAD `099075083` with modified source
+inputs and 33 parallel production C units. The live run on the built-in
+display received “hello” and “goodbye” in one conversation, reloaded, then
+received “zebra” in a new conversation. All three updates returned
+HTTP 200 with curl result zero. The three replies recorded zero native
+script errors. The fresh document after reload recorded 6,634 compiled
+cache hits and 1,766,379 native entries at the final reply. The browser,
+verifier and guard exited zero. Peak sampled RSS was 1,149,976,576 bytes.
+
+A fresh compiler-disabled live visit using that cache reached a sign-in
+prompt before the first reply. The browser exited zero and the verifier
+and guard reported exit 1. Separately, one archived training visit
+and a fresh lookup-only visit used the same executable and an explicit
+native cache. Core Graphics verified both windows on the built-in display.
+The lookup-only visit captured the complete document with zero native
+script errors. Capture and shutdown each recorded 3,586 native cache
+hits, 825 misses, 326,335 native entries, and zero compilations or
+compiler invocations. Both browser exits and the guard exit were zero.
+Peak sampled RSS for the pair was 738,148,352 bytes.
