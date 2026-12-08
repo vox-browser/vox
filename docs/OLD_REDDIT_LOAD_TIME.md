@@ -3,6 +3,120 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 computed longhand inputs
+
+Commit `a19f208f4` skips a second computed-style cache check when the
+current CSS value and the already-validated retained value share the
+same wrapper. Restore still checks the retained typed payload,
+independent values and declaration importance. An ordered index of
+inherited longhands now supplies parent hashing, snapshots and
+anonymous block construction. The same-executable control
+`VOX_RETAIN_REPEATED_LONGHAND_INPUT_CHECKS=1` restores the second
+payload check. Both settings use the ordered index.
+
+The focused longhand suite passed with both settings in default GC,
+`-gc none` and `-prealloc -gc none`. It covers in-place mutations,
+independent equal values, absent inherited inputs and a shared value
+whose declaration importance changes. It also checks the inherited
+index against property metadata in order. The anonymous computed
+geometry suite passed with both settings under preallocation. The
+preallocated runs enabled arena poisoning. Compilation used V
+`7ffce10` or the prepared compiler with SHA-256
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`,
+clang, `-enable-globals` and `-memory-limit 10G`. Every guard exited
+zero. Compile and runtime guards sampled peaks of 2,146,140,160 and
+11,436,032 bytes.
+
+The recaptured 148-response archive used the same patched main body as
+the Metal comparison, SHA-256
+`13cce7942f063bdad065cdf595d10bd22a0e455b02dea84b1937f758cee0a24f`.
+The archive manifest SHA-256 was
+`13ece0dccfb78413843062e54575ccc96a4c632b6a95d41ec8098b27d592d795`.
+All responses returned HTTP 200. The archive guard exited zero at
+75,694,080 sampled bytes.
+
+Two headless baseline traces used verified head `bf9c30905`,
+executable SHA-256
+`b1ababffe9c985d6f2e09653e68243f5292c04a511ad467b09f92d0f8952e5be`.
+Style update spans totaled 896,752,513 and 898,849,010 main-thread
+instructions over 128 and 136 calls. Computed-property spans totaled
+197,591,273 and 197,645,758 over 1,570 calls each. These nested spans
+include instrumentation. Both captures matched Vox's exact RGBA
+reference, verified all 25 ordered posts and the five unchanged
+scripts, and ran LibJS with JavaScriptCore uninitialized. The trace
+guard exited zero at 402,620,416 sampled bytes.
+
+Managed receipt `20261209-025334-11b2d585` verified `a19f208f4`
+with 33 parallel C `-prod` units and executable SHA-256
+`55f5e0197dd9c3facdde7df53f034bf6233eeaebd4c4c4deee4a42620a517502`.
+The build and headless smoke guards exited zero at 11,434,622,976
+and 86,212,608 sampled bytes.
+
+In two same-executable diagnostic pairs, Vox skipped 129,568 second
+checks per capture. The computed-property spans measured
+184,626,727/193,184,408 and 185,107,725/192,902,728 main-thread
+instructions with the skip and the repeated checks. Every capture
+made 1,582 calls to the measured scope. The savings were 8,557,681
+and 7,795,003 instructions in the instrumented spans. The four
+diagnostic captures passed the exact audits. The guard exited zero
+at 450,625,536 sampled bytes.
+
+The unprofiled same-executable comparison alternated fresh headless
+launches at 1024×768 and 1×, with private profiles and HTTP caches,
+retained OS caches and a 750 ms settle. Every trial passed the exact
+pixel, runtime and content audits.
+
+| Pair | Reuse checks (ms) | Repeat checks (ms) |
+| ---: | ---: | ---: |
+| 1 | 1890.312 | 1995.329 |
+| 2 | 1955.421 | 1963.961 |
+| 3 | 1818.432 | 2070.224 |
+| 4 | 1729.664 | 2000.157 |
+| 5 | 1680.536 | 1638.973 |
+| 6 | 1762.334 | 1708.433 |
+| 7 | 1768.219 | 1782.563 |
+
+The skip won five pairs with a 14.343 ms median paired saving
+(0.80% less time). Launch loads were 37.46–44.27 on 18 CPUs.
+The spread leaves the whole-load effect uncertain. The guard
+exited zero at 419,528,704 sampled bytes.
+
+The two headless Brave comparisons used the same verified Vox
+executable. Brave started from a blank target, applied viewport
+metrics, navigated and saved the PNG delivered through CDP. One
+cohort used the shared 750 ms settle. The other used zero added
+settle. Brave reported Chromium `158.0.8127.108`. The executable
+and framework kept the hashes from the Metal comparison below.
+Each capture matched the exact per-engine RGBA reference, the
+25 ordered posts and five unchanged script files. Vox ran LibJS
+with JavaScriptCore uninitialized. All browser exits were zero.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1840.709 | 1947.882 | 839.252 | 865.833 |
+| 2 | 1789.605 | 1851.544 | 608.999 | 777.934 |
+| 3 | 1727.361 | 2139.425 | 829.376 | 1265.005 |
+| 4 | 1862.732 | 2069.487 | 834.769 | 1158.836 |
+| 5 | 1853.332 | 2209.341 | 800.855 | 1159.285 |
+| 6 | 1474.737 | 1733.009 | 858.566 | 1171.418 |
+| 7 | 1383.513 | 1560.645 | 870.462 | 1103.604 |
+
+Vox won all 14 pairs. By the paired median it took 11.35% less
+time with the shared settle and 26.71% less time without an added
+settle. The median shortfalls against 30% were 306.793 and 38.574 ms.
+The slowest-Vox to fastest-Brave ratios were 1.19357 and 1.11894.
+Launch loads were 41.70–46.05 and 38.59–41.17. Each guard adopted
+seven Brave roots and exited zero at 790,478,848 and 867,876,864
+sampled bytes.
+
+The broad headless suite on the same executable passed eight of
+eleven cases against Ladybird revision `963d46a8`.
+`inline-node`, `ordered-list` and `text-decorations` showed the
+previously reported upstream differences. All three produced
+identical RGBA with the repeated-check control. Both runs used
+the inherited index. The broad and control guards exited 1 at
+221,675,520 and 212,598,784 sampled bytes.
+
 ## December 9 Metal pipeline setup and pixel transfers
 
 The August 23 listing was recovered with original HTML SHA-256
