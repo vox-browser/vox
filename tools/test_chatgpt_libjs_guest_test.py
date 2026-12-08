@@ -343,6 +343,7 @@ int main(int argc, char **argv)
         self.assertEqual(reloaded_conversation(current, path, 90), 'conversation restored')
         for changes in (dict(navigation_start_ms=90), dict(navigation_start_ms=None),
                         dict(fully_active=False), dict(ready='interactive'),
+                        dict(environment_creation_url='https://chatgpt.com/uc/other'),
                         audit(paragraphs=[element(text) for text in FOLLOW_UP_TURNS]),
                         audit(editor=[element('')])):
             with self.subTest(changes=changes):
@@ -360,6 +361,23 @@ int main(int argc, char **argv)
             with self.subTest(module=module):
                 snapshot = dict(current, javascript_runtime=dict(modules=[dict(url=module)]))
                 self.assertEqual(reloaded_conversation(snapshot, path, 90), expected)
+
+    def test_fresh_guest_composer_uses_native_environment_identity_in_both_engines(self):
+        path = '/uc/thread'
+        creation_url = f'https://chatgpt.com{path}'
+        current = dict(audit(editor=[element('', id='mobile-composer-prompt')]), url='https://chatgpt.com/',
+                       ready='complete', fully_active=True, navigation_start_ms=110.5,
+                       environment_creation_url=creation_url)
+        for engine in ('javascriptcore', 'libjs'):
+            with self.subTest(engine=engine):
+                snapshot = dict(current, javascript_runtime=dict(engine=engine, modules=[]))
+                self.assertEqual(reloaded_conversation(snapshot, path, 90), 'fresh guest composer')
+        old_module = dict(url=creation_url + '#vox-libjs-inline-12')
+        for address in ('https://chatgpt.com/', 'https://chatgpt.com/uc/other', 'https://unrelated.test/uc/thread'):
+            with self.subTest(address=address):
+                snapshot = dict(current, environment_creation_url=address,
+                                javascript_runtime=dict(modules=[old_module]))
+                self.assertIsNone(reloaded_conversation(snapshot, path, 90))
 
     def test_reply_after_reload_requires_all_three_ordered_turns(self):
         path = '/uc/thread'

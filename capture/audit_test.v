@@ -156,7 +156,21 @@ fn test_capture_audit_does_not_create_a_scripting_environment_to_count_errors() 
 	app := BrowserApp{document: document}
 	audit := app.collect_capture_audit(CaptureAuditConfig{})!
 	assert audit.native_reported_error_count == 0
+	assert audit.environment_creation_url == ''
 	assert document.relevant_settings_object() == unsafe { nil }
+}
+
+fn test_capture_audit_keeps_the_environment_url_after_a_document_url_change() {
+	address := dom.URL{value: 'https://reload-audit.test/uc/thread'}
+	mut document := parse_browser_navigation_document('<!doctype html><title>Conversation</title>', address, none)
+	defer { document.finalize() }
+	document.set_url(dom.URL{value: 'https://reload-audit.test/'})
+	app := BrowserApp{document: document}
+	audit := app.collect_capture_audit(CaptureAuditConfig{})!
+	assert audit.url == 'https://reload-audit.test/'
+	assert audit.environment_creation_url == address.serialize()
+	decoded := json2.decode[CaptureAudit](json2.encode(audit, escape_unicode: true))!
+	assert decoded.environment_creation_url == address.serialize()
 }
 
 fn test_capture_audit_only_describes_native_javascript_errors_when_requested() {

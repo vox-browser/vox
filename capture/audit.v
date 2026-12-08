@@ -175,6 +175,8 @@ struct CaptureAuditFontFace {
 
 struct CaptureAudit {
 	url                    string
+	// The window environment retains its creation URL across same-document history updates.
+	environment_creation_url string
 	navigation_start_ms    f64
 	title                  string
 	ready                  string
@@ -318,9 +320,11 @@ fn (app &BrowserApp) capture_audit_from_matches(config CaptureAuditConfig, match
 	mut native_reported_error_count := 0
 	mut native_reported_errors := []string{}
 	mut native_reported_error_information := []html.ReportedErrorInformation{}
+	mut environment_creation_url := ''
 	record := app.document.relevant_settings_object()
 	if record != unsafe { nil } {
 		settings := unsafe { &html.EnvironmentSettingsObject(record) }
+		environment_creation_url = settings.environment().creation_url.serialize()
 		if scope := settings.window_or_worker_global_scope() {
 			native_reported_error_count = scope.reported_error_count()
 			native_reported_error_information = scope.reported_error_information()
@@ -353,6 +357,7 @@ fn (app &BrowserApp) capture_audit_from_matches(config CaptureAuditConfig, match
 	}
 	return CaptureAudit{
 		url:                         app.document.url.serialize()
+		environment_creation_url:    environment_creation_url
 		navigation_start_ms:         app.document.load_timing_info.navigation_start_time
 		title:                       app.document.title()
 		ready:                       app.document.readiness().str()

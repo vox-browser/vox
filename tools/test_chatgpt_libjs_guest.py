@@ -203,11 +203,15 @@ def reloaded_conversation(audit, path, earlier_start):
             or audit.get('ready') != 'complete' or audit.get('fully_active') is not True
             or not visible_elements(audit, 'editor')):
         return None
+    creation_url = audit.get('environment_creation_url')
+    if creation_url and conversation_path(dict(url=creation_url)) != path:
+        return None
     if follow_up_layout(audit, path, visible=False):
         return 'conversation restored'
     if audit.get('url') == URL:
-        # The signed-out app can replace its route after loading the conversation.
-        # Its inline module retains the URL the replacement document loaded.
+        if creation_url:
+            return 'fresh guest composer'
+        # Older bundles expose the original route in LibJS's inline module URL.
         modules = (audit.get('javascript_runtime') or {}).get('modules', [])
         for module in modules:
             if (urlsplit(module.get('url', '')).fragment.startswith('vox-libjs-inline-')
@@ -644,7 +648,8 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                     guest_runtime_gate(reloaded, engine)
                     reloaded_start = reloaded['navigation_start_ms']
                     outcome = reloaded_conversation(reloaded, path, earlier_start)
-                    reload_result.update(navigation_start_ms=reloaded_start, outcome=outcome, settled_url=reloaded['url'])
+                    reload_result.update(navigation_start_ms=reloaded_start, outcome=outcome, settled_url=reloaded['url'],
+                                         environment_creation_url=reloaded.get('environment_creation_url'))
                     if engine == 'libjs':
                         retired = json.loads(shutdown_path.read_text())
                         reload_result['retired_native_cache_shutdown'] = verify_shutdown_cache(cache, retired, lookup_only)
