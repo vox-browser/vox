@@ -15,7 +15,9 @@ const small_preloaded_stylesheet_source_bytes = 32 * 1024
 const small_preloaded_stylesheet_arena_bytes = 4 * 1024 * 1024
 const large_preloaded_stylesheet_source_bytes = 512 * 1024
 const large_preloaded_stylesheet_arena_bytes = 64 * 1024 * 1024
-const preloaded_stylesheet_syntax_slots = 4
+const preloaded_stylesheet_syntax_slots = 8
+const preloaded_stylesheet_small_budget = 4 * small_preloaded_stylesheet_arena_bytes
+const retain_four_preloaded_stylesheet_slots = os.getenv('VOX_RETAIN_FOUR_PRELOADED_STYLESHEET_SLOTS') == '1'
 const preloaded_stylesheet_syntax_label = 'preloaded stylesheet syntax'
 const preloaded_stylesheet_selector_label = 'preloaded stylesheet selectors'
 
@@ -31,6 +33,7 @@ mut:
 	storage platform.DetachedThreadScratch
 	selector_storage platform.DetachedThreadScratch
 	rule_storage platform.DetachedThreadScratch
+	small_cache_bytes i64
 }
 
 @[heap]
@@ -44,7 +47,8 @@ struct PreloadedStylesheetSyntaxCache {
 mut:
 	mutex &sync.Mutex = sync.new_mutex()
 	entries [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax
-	next int
+	small_count int
+	small_bytes i64
 	large PreloadedStylesheetSyntax
 	preparing_large bool
 }
@@ -120,14 +124,15 @@ pub fn prepare_preloaded_stylesheet_syntax(text string, options PreloadedStylesh
 		rule_storage: rule_storage
 		thread_id: thread_id
 	}
-	capacity := staged.storage.capacity() + staged.selector_storage.capacity() + staged.rule_storage.capacity()
-	limit := if large { large_preloaded_stylesheet_arena_bytes } else { small_preloaded_stylesheet_arena_bytes }
-	if large && preloaded_stylesheet_syntax_diagnostics {
-		eprintln('VOX_PRELOADED_LARGE_STYLESHEET_SYNTAX bytes=${text.len} arena=${capacity} staged=${capacity <= limit}')
-	}
-	if capacity > limit {
-		staged.discard()
-		return
+	if large {
+		capacity := staged.storage.capacity() + staged.selector_storage.capacity() + staged.rule_storage.capacity()
+		if preloaded_stylesheet_syntax_diagnostics {
+			eprintln('VOX_PRELOADED_LARGE_STYLESHEET_SYNTAX bytes=${text.len} arena=${capacity} staged=${capacity <= large_preloaded_stylesheet_arena_bytes}')
+		}
+		if capacity > large_preloaded_stylesheet_arena_bytes {
+			staged.discard()
+			return
+		}
 	}
 	preloaded_stylesheet_syntax_.insert(staged)
 }
@@ -237,7 +242,7 @@ fn (mut staged PreloadedStylesheetSyntax) adopt_selectors(document &dom.Document
 	return true
 }
 
-// Limit large parsing to one worker. The four small slots remain available
+// Limit large parsing to one worker. The small staging cache remains available
 // while large input is prepared or waiting for its document to claim it.
 fn (mut cache PreloadedStylesheetSyntaxCache) begin_large_preparation(text string) bool {
 	cache.mutex.lock()
@@ -280,19 +285,50 @@ fn (mut cache PreloadedStylesheetSyntaxCache) publish_large_rule_payload(lease &
 }
 
 fn (mut cache PreloadedStylesheetSyntaxCache) insert(entry PreloadedStylesheetSyntax) {
-	cache.mutex.lock()
-	mut discarded := if entry.input.len > small_preloaded_stylesheet_source_bytes {
-		old := cache.large
+	if entry.input.len > small_preloaded_stylesheet_source_bytes {
+		cache.mutex.lock()
+		mut old := cache.large
 		cache.large = entry
-		old
-	} else {
-		old := cache.entries[cache.next]
-		cache.entries[cache.next] = entry
-		cache.next = (cache.next + 1) % cache.entries.len
-		old
+		cache.mutex.unlock()
+		old.discard()
+		return
 	}
+	mut staged := entry
+	staged.small_cache_bytes = staged.storage.capacity() + staged.selector_storage.capacity() + staged.rule_storage.capacity()
+	if staged.small_cache_bytes > small_preloaded_stylesheet_arena_bytes {
+		staged.discard()
+		return
+	}
+	mut discarded := [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax{}
+	mut drop_count := 0
+	cache.mutex.lock()
+	for cache.small_count - drop_count >= preloaded_stylesheet_small_slots()
+		|| cache.small_bytes + staged.small_cache_bytes > preloaded_stylesheet_small_budget {
+		discarded[drop_count] = cache.entries[drop_count]
+		cache.small_bytes -= discarded[drop_count].small_cache_bytes
+		drop_count++
+	}
+	if drop_count > 0 { cache.remove_small_entries(0, drop_count) }
+	cache.entries[cache.small_count] = staged
+	cache.small_count++
+	cache.small_bytes += staged.small_cache_bytes
 	cache.mutex.unlock()
-	discarded.discard()
+	for index in 0 .. drop_count { discarded[index].discard() }
+}
+
+fn preloaded_stylesheet_small_slots() int {
+	return if retain_four_preloaded_stylesheet_slots { 4 } else { preloaded_stylesheet_syntax_slots }
+}
+
+fn (mut cache PreloadedStylesheetSyntaxCache) remove_small_entries(index int, count int) {
+	remaining := cache.small_count - count
+	for i in index .. remaining {
+		cache.entries[i] = cache.entries[i + count]
+	}
+	for i in remaining .. cache.small_count {
+		cache.entries[i] = PreloadedStylesheetSyntax{}
+	}
+	cache.small_count = remaining
 }
 
 // Exactly one consumer claims the staging lease. Later consumers use the
@@ -307,9 +343,11 @@ fn (mut cache PreloadedStylesheetSyntaxCache) take(text string) ?PreloadedStyles
 		cache.large = PreloadedStylesheetSyntax{}
 		return entry
 	}
-	for index, entry in cache.entries {
+	for index in 0 .. cache.small_count {
+		entry := cache.entries[index]
 		if entry.input != text { continue }
-		cache.entries[index] = PreloadedStylesheetSyntax{}
+		cache.small_bytes -= entry.small_cache_bytes
+		cache.remove_small_entries(index, 1)
 		return entry
 	}
 	return none
@@ -321,7 +359,8 @@ fn (mut cache PreloadedStylesheetSyntaxCache) release_unused() {
 	mut large := cache.large
 	cache.entries = [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax{}
 	cache.large = PreloadedStylesheetSyntax{}
-	cache.next = 0
+	cache.small_count = 0
+	cache.small_bytes = 0
 	cache.mutex.unlock()
 	for mut entry in entries { entry.discard() }
 	large.discard()

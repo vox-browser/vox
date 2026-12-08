@@ -115,13 +115,14 @@ fn test_preloaded_syntax_evicts_old_leases_and_clears_idle_entries() {
 	defer { release_unused_stylesheet_syntax() }
 	first := preloaded_stylesheet_test_source('.probe-0 { color: red }')
 	if !preloaded_stylesheet_syntax_eligible(first) { return }
-	for index in 0 .. preloaded_stylesheet_syntax_slots + 1 {
+	slots := preloaded_stylesheet_small_slots()
+	for index in 0 .. slots + 1 {
 		source := preloaded_stylesheet_test_source('.probe-${index} { color: red }')
 		worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source)
 		worker.wait()
 	}
 	assert preloaded_stylesheet_syntax_.take(first) == none
-	last := preloaded_stylesheet_test_source('.probe-${preloaded_stylesheet_syntax_slots} { color: red }')
+	last := preloaded_stylesheet_test_source('.probe-${slots} { color: red }')
 	mut staged := preloaded_stylesheet_syntax_.take(last) or { panic('missing latest stylesheet') }
 	release_unused_stylesheet_syntax()
 	assert staged.rules.len == 1
@@ -129,8 +130,41 @@ fn test_preloaded_syntax_evicts_old_leases_and_clears_idle_entries() {
 	assert staged.storage.capacity() > 0
 	staged.discard()
 	assert staged.storage.capacity() == 0
-	for index in 1 .. preloaded_stylesheet_syntax_slots {
+	for index in 1 .. slots {
 		assert preloaded_stylesheet_syntax_.take(preloaded_stylesheet_test_source('.probe-${index} { color: red }')) == none
+	}
+}
+
+fn test_preloaded_syntax_limits_the_total_small_lease_capacity() {
+	$if prealloc {
+		mut cache := PreloadedStylesheetSyntaxCache{}
+		defer { cache.release_unused() }
+		mut inputs := []string{}
+		mut total := i64(0)
+		for index in 0 .. 6 {
+			input := preloaded_stylesheet_test_source('.small-${index} { color: red }')
+			if !preloaded_stylesheet_syntax_eligible(input) { return }
+			inputs << input
+			scratch := platform.begin_thread_scratch('small stylesheet budget test')
+			// Keep a small input in a relatively large lease. Charge capacity,
+			// including allocator overhead, independently of CSS source length.
+			owned := input.repeat(520)[..input.len]
+			storage := scratch.detach()
+			capacity := storage.capacity()
+			assert capacity > preloaded_stylesheet_small_budget / 6
+			assert capacity <= small_preloaded_stylesheet_arena_bytes
+			total += capacity
+			cache.insert(PreloadedStylesheetSyntax{input: owned, storage: storage})
+			assert cache.small_bytes <= preloaded_stylesheet_small_budget
+		}
+		assert total > preloaded_stylesheet_small_budget
+		assert cache.take(inputs[0]) == none
+		before_claim := cache.small_bytes
+		mut latest := cache.take(inputs.last()) or { panic('missing newest lease') }
+		assert cache.small_bytes == before_claim - latest.storage.capacity()
+		latest.discard()
+		cache.release_unused()
+		assert cache.small_bytes == 0 && cache.small_count == 0
 	}
 }
 
@@ -138,7 +172,7 @@ fn test_preloaded_syntax_accepts_concurrent_producers() {
 	release_unused_stylesheet_syntax()
 	defer { release_unused_stylesheet_syntax() }
 	mut inputs := []string{}
-	for index in 0 .. preloaded_stylesheet_syntax_slots {
+	for index in 0 .. preloaded_stylesheet_small_slots() {
 		inputs << preloaded_stylesheet_test_source('.probe-${index} { width: ${index + 1}px }')
 	}
 	if !preloaded_stylesheet_syntax_eligible(inputs[0]) { return }
@@ -178,11 +212,11 @@ fn test_large_preloaded_syntax_keeps_a_separate_slot_and_converts_after_worker_e
 	os.unsetenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX')
 	mut workers := []thread{}
 	workers << spawn prepare_stylesheet_in_retiring_fetch_scratch(source, prefer_worker_selectors: true)
-	for index in 0 .. preloaded_stylesheet_syntax_slots {
+	for index in 0 .. preloaded_stylesheet_small_slots() {
 		workers << spawn prepare_stylesheet_in_retiring_fetch_scratch(preloaded_stylesheet_test_source('.small-${index} { color: blue }'))
 	}
 	for worker in workers { worker.wait() }
-	for index in 0 .. preloaded_stylesheet_syntax_slots {
+	for index in 0 .. preloaded_stylesheet_small_slots() {
 		mut staged := preloaded_stylesheet_syntax_.take(preloaded_stylesheet_test_source('.small-${index} { color: blue }')) or { panic('missing small stylesheet') }
 		staged.discard()
 	}
