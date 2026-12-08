@@ -1332,6 +1332,12 @@ pub fn http_network_or_cache_fetch(params &FetchParams, host &FetchHost) &Pendin
 	}
 	http_request.add_origin_header()
 	append_fetch_metadata_headers_for_request(mut http_request)
+	if initiator := http_request.initiator {
+		if initiator == .prefetch {
+			remove_request_headers(mut http_request,['Sec-Purpose'])
+			http_request.header_list.append(http.Header{name:'Sec-Purpose',value:'prefetch'})
+		}
+	}
 	if !http_request.header_list.contains('User-Agent') {
 		http_request.header_list.append(http.Header{
 			name:  'User-Agent'
