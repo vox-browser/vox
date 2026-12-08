@@ -37,6 +37,26 @@ def cache_receipt(*, lookup_only=False):
 
 
 class GuestAuditTest(unittest.TestCase):
+    def test_promise_links_keep_follow_on_jobs_on_the_original_fetch_receipt(self):
+        path = '/unauth-mweb/sentinel/chat-requirements/finalize'
+        rows = [dict(event='enabled'), dict(id=3, event='target', url='https://chatgpt.com' + path, at_us=1),
+                dict(id=3, event='body_called', promise_id=10, body_method='json', at_us=2),
+                dict(event='promise_link', promise_id=11, parent_promise_id=10, link_kind='async_result', at_us=3),
+                dict(event='promise_link', promise_id=12, parent_promise_id=11, link_kind='adoption_target', at_us=4),
+                dict(event='promise_settled', promise_id=11, job_id=0, rejected=True, at_us=5),
+                dict(event='reaction_threw', promise_id=12, job_id=9, rejected=False, at_us=6),
+                dict(event='promise_link', promise_id=15, parent_promise_id=99, link_kind='async_result', at_us=7)]
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'fetch.jsonl'
+            log.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            events = conversation_fetch_lifecycle(log)['events']
+        self.assertEqual(events[-4:], [
+            dict(id=3, path=path, body_method='json', **rows[3]),
+            dict(id=3, path=path, body_method='json', **rows[4]),
+            dict(id=3, path=path, event='promise_settled', body_method='json', promise_id=11, rejected=True, at_us=5),
+            dict(id=3, path=path, body_method='json', **rows[6]),
+        ])
+
     def test_reactions_are_joined_to_the_exact_body_promise(self):
         path = '/unauth-mweb/sentinel/chat-requirements/finalize'
         target = dict(event='target', id=4, url='https://chatgpt.com' + path, at_us=1)

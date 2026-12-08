@@ -50,6 +50,10 @@ fn (mut execution AsyncExecution) complete(mut vm VM, value Value, rejected bool
 fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext, value Value) ! {
 	promise_value := promise_resolve(mut vm, Value.from_object(execution.realm.promise_constructor_record()), value)!
 	mut promise := promise_value.as_object().exotic_object_slots().promise_record or { return error('Await PromiseResolve did not produce a Promise') }
+	if vm.host_link_traced_promise != unsafe { nil } {
+		vm.link_traced_capability(promise, execution.capability, .async_result)
+		PromiseReactionTraceJob{promise_id: execution.capability.trace_id()}.emit(vm, false, .async_suspended)
+	}
 	frame.frame_initialized = true
 	frame.yield_is_await = true
 	mut saved := frame.copy()
@@ -77,6 +81,9 @@ fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext,
 
 fn (mut execution AsyncExecution) resume(mut vm VM, value Value, rejected bool) !Value {
 	if execution.done { return js_undefined() }
+	if vm.host_link_traced_promise != unsafe { nil } {
+		PromiseReactionTraceJob{promise_id: execution.capability.trace_id()}.emit(vm, rejected, .async_resumed)
+	}
 	returned := execution.resume_body(mut vm, value, rejected) or {
 		execution.complete(mut vm, execution_error_value(mut vm, execution.realm, err), true)!
 		return js_undefined()

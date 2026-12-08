@@ -107,6 +107,8 @@ struct FetchTraceTestRecord {
 	status      u16
 	body_method string
 	promise_id  u32
+	parent_promise_id u32
+	link_kind   string
 	job_id      u64
 	rejected    bool
 }
@@ -119,11 +121,14 @@ fn fetch_trace_records_by_target() !map[string][]FetchTraceTestRecord {
 		record := json2.decode[FetchTraceTestRecord](line)!
 		if record.event == 'target' { urls[record.id] = record.url }
 		if record.event == 'body_called' && record.promise_id != 0 { promises[record.promise_id] = record.id }
+		if record.event == 'promise_link' {
+			if id := promises[record.parent_promise_id] { promises[record.promise_id] = id }
+		}
 		records << record
 	}
 	mut records_by_target := map[string][]FetchTraceTestRecord{}
 	for record in records {
-		id := if record.event.starts_with('reaction_') { promises[record.promise_id] } else { record.id }
+		id := if record.id == 0 { promises[record.promise_id] } else { record.id }
 		if target := urls[id] { records_by_target[target] << record }
 	}
 	return records_by_target
@@ -210,10 +215,43 @@ fn test_native_fetch_trace_reports_body_conversion_and_rejections_after_headers(
 	assert unusable_jobs.map(it.event) == ['reaction_enqueued', 'reaction_started', 'reaction_returned']
 	assert unusable_jobs.all(it.rejected)
 	for suffix in ['bad-json', 'stream'] {
-		jobs := records[base + suffix].filter(it.event.starts_with('reaction_'))
+		source := records[base + suffix].filter(it.event == 'body_called')[0]
+		jobs := records[base + suffix].filter(it.promise_id == source.promise_id && it.event.starts_with('reaction_'))
 		assert jobs.map(it.event) == ['reaction_enqueued', 'reaction_started', 'reaction_returned']
 		assert jobs.all(it.rejected && it.job_id == jobs[0].job_id)
 	}
+}
+
+fn test_native_fetch_trace_links_then_adoption_and_async_results() {
+	mut host, mut vm, mut document, seen := native_fetch_fixture()!
+	defer { host.close(); document.finalize() }
+	native_fetch_eval(mut vm, '
+		var output=0;
+		fetch("./trace-lineage").then(async response=>{
+			var answer=await response.json().then(value=>value.answer+1);
+			await Promise.resolve();
+			return answer;
+		}).then(value=>{output=value});
+	')!
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'output===43')!.as_bool()
+	assert seen.errors.len == 0
+	if document_fetch_trace_path == '' { return }
+	records := fetch_trace_records_by_target()!['https://native-fetch.test/base/trace-lineage']
+	body := records.filter(it.event == 'body_called')[0]
+	links := records.filter(it.event == 'promise_link')
+	then_result := links.filter(it.link_kind == 'then_result' && it.parent_promise_id == body.promise_id)
+	assert then_result.len == 1
+	async_result := links.filter(it.link_kind == 'async_result' && it.parent_promise_id == then_result[0].promise_id)
+	assert async_result.len == 1
+	id := async_result[0].promise_id
+	assert records.filter(it.promise_id == id && it.event.starts_with('async_')).map(it.event) == [
+		'async_suspended', 'async_resumed', 'async_suspended', 'async_resumed',
+	]
+	assert records.filter(it.promise_id == id && it.event == 'promise_settled').len == 1
+	adoption := links.filter(it.link_kind == 'adoption_target' && it.parent_promise_id == id)
+	assert adoption.len == 1
+	assert records.filter(it.promise_id == adoption[0].promise_id && it.event == 'reaction_returned').len == 1
 }
 
 fn test_native_response_json_captures_intrinsic_parser_and_reports_syntax_failures() {

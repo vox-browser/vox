@@ -433,6 +433,8 @@ def conversation_fetch_lifecycle(fetch_log):
                     paths[record['id']] = path
             elif record['event'] == 'body_called' and record.get('promise_id'):
                 promises[record['promise_id']] = (record['id'], record['body_method'])
+            elif record['event'] == 'promise_link' and (parent := promises.get(record['parent_promise_id'])):
+                promises[record['promise_id']] = parent
             records.append(record)
     if not enabled:
         return None
@@ -450,12 +452,17 @@ def conversation_fetch_lifecycle(fetch_log):
             if promise_id := record.get('promise_id'):
                 receipt['promise_id'] = promise_id
             events.append(receipt)
-        elif event.startswith('reaction_') and (source := promises.get(record['promise_id'])):
+        elif not call_id and (source := promises.get(record.get('promise_id'))):
             fetch_id, method = source
             if path := paths.get(fetch_id):
-                events.append(dict(id=fetch_id, path=path, event=event, at_us=record['at_us'],
-                                   body_method=method, promise_id=record['promise_id'], job_id=record['job_id'],
-                                   rejected=record['rejected']))
+                receipt = dict(id=fetch_id, path=path, event=event, at_us=record['at_us'],
+                               body_method=method, promise_id=record['promise_id'])
+                for key in ('parent_promise_id', 'link_kind', 'rejected'):
+                    if key in record:
+                        receipt[key] = record[key]
+                if job_id := record.get('job_id'):
+                    receipt['job_id'] = job_id
+                events.append(receipt)
         elif event == 'request_rejected' and call_id not in observed_targets:
             unaddressed_rejections += 1
     return dict(events=events, unaddressed_rejections=unaddressed_rejections)

@@ -29,6 +29,7 @@ mut:
 	// bit also represents a pair with no handlers and no result capability.
 	first_reaction PromiseReactionPair
 	has_first_reaction bool
+	reaction_trace_depth u8
 	reaction_trace_id u32
 	additional_reactions []PromiseReactionPair
 }
@@ -68,9 +69,9 @@ fn (mut promise Promise) enqueue_pending_reactions(mut vm VM, rejects bool, valu
 	first := promise.first_reaction
 	additional := promise.additional_reactions
 	promise.clear_pending_reactions()
-	enqueue_promise_reaction(mut vm, first.select(rejects), value, promise.reaction_trace_id)
+	enqueue_promise_reaction(mut vm, first.select(rejects), value, &promise)
 	for pair in additional {
-		enqueue_promise_reaction(mut vm, pair.select(rejects), value, promise.reaction_trace_id)
+		enqueue_promise_reaction(mut vm, pair.select(rejects), value, &promise)
 	}
 }
 
@@ -85,6 +86,9 @@ pub fn (mut promise Promise) fulfill(value Value) {
 	// 6. Set promise.[[PromiseState]] to fulfilled.
 	promise.state = .fulfilled
 	if mut vm := promise.owner_vm {
+		if promise.reaction_trace_id != 0 {
+			PromiseReactionTraceJob{promise_id: promise.reaction_trace_id}.emit(vm, false, .settled)
+		}
 		promise.enqueue_pending_reactions(mut vm, false, value)
 	} else {
 		promise.clear_pending_reactions()
@@ -101,6 +105,9 @@ pub fn (mut promise Promise) reject(mut vm VM, reason Value) {
 	promise.result = reason
 	// 6. Set promise.[[PromiseState]] to rejected.
 	promise.state = .rejected
+	if promise.reaction_trace_id != 0 {
+		PromiseReactionTraceJob{promise_id: promise.reaction_trace_id}.emit(vm, true, .settled)
+	}
 	// 7. If promise.[[PromiseIsHandled]] is false, perform HostPromiseRejectionTracker(promise, "reject").
 	if !promise.is_handled {
 		vm.host_promise_rejection_tracker(mut promise, RejectionOperation.reject)

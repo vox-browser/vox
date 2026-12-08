@@ -353,6 +353,11 @@ fn resolve_builtin_promise_in(mut vm VM, realm &Realm, promise &Promise, value V
 		return
 	}
 	if !then.is_function() { target.fulfill(value); return }
+	if vm.host_link_traced_promise != unsafe { nil } {
+		if source := value.as_object().exotic_object_slots().promise_record {
+			vm.link_traced_promise(source, mut target, .adoption_target)
+		}
+	}
 	callback := vm.host_make_job_callback(then.as_function())
 	owner := &vm
 	job := fn [owner, promise, value, callback] () !Value {
@@ -414,21 +419,24 @@ pub fn observe_module_promise(mut vm VM, promise &Promise, fulfilled Value, reje
 // PerformPromiseThen permits an absent result capability for await's internal
 // reactions. It never reads user-replaced then or @@species properties.
 fn perform_promise_then(mut vm VM, mut promise Promise, fulfilled Value, rejected Value, capability &JSPromiseCapability) {
+	if promise.reaction_trace_id != 0 { vm.link_traced_capability(&promise, capability, .then_result) }
 	on_fulfilled := if fulfilled.is_function() { vm.host_make_job_callback(fulfilled.as_function()) } else { unsafe { nil } }
 	on_rejected := if rejected.is_function() { vm.host_make_job_callback(rejected.as_function()) } else { unsafe { nil } }
 	pair := PromiseReactionPair{fulfilled: on_fulfilled, rejected: on_rejected, capability: capability}
 	match promise.state {
 		.pending { promise.append_pending_reaction(mut vm, pair) }
-		.fulfilled { enqueue_promise_reaction(mut vm, pair.select(false), promise.result, promise.reaction_trace_id) }
+		.fulfilled { enqueue_promise_reaction(mut vm, pair.select(false), promise.result, &promise) }
 		.rejected {
 			if !promise.is_handled { vm.host_promise_rejection_tracker(mut promise, .handle) }
-			enqueue_promise_reaction(mut vm, pair.select(true), promise.result, promise.reaction_trace_id)
+			enqueue_promise_reaction(mut vm, pair.select(true), promise.result, &promise)
 		}
 	}
 	promise.set_is_handled()
 }
 
-fn enqueue_promise_reaction(mut vm VM, reaction PromiseReaction, value Value, trace_id u32) {
+fn enqueue_promise_reaction(mut vm VM, reaction PromiseReaction, value Value, source &Promise) {
+	trace_id := source.reaction_trace_id
+	if trace_id != 0 { vm.link_traced_capability(source, reaction.capability, .then_result) }
 	owner := &vm
 	realm := if reaction.handler != unsafe { nil } { reaction.handler.callback.realm() } else { none }
 	if trace_id != 0 && reaction.handler != unsafe { nil } && vm.host_trace_promise_reaction != unsafe { nil } {

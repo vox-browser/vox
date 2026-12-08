@@ -61,13 +61,19 @@ struct DocumentFetchBodyTrace {
 
 fn begin_document_fetch_body_trace(mut vm libjs.VM, capability &libjs.JSPromiseCapability, id u64, method string) DocumentFetchBodyTrace {
 	if id == 0 { return DocumentFetchBodyTrace{} }
-	serial := stdatomic.add_u64(&document_fetch_promise_trace_id_, 1)
-	mut promise_id := u32(0)
-	if serial <= u64(max_u32) && capability.tag_promise_reactions(u32(serial)) {
-		promise_id = u32(serial)
+	mut promise_id := allocate_document_fetch_promise_id()
+	if promise_id != 0 && capability.tag_promise_reactions(promise_id) {
 		vm.host_trace_promise_reaction = trace_document_fetch_promise_reaction
+		vm.host_link_traced_promise = trace_document_fetch_promise_link
+	} else {
+		promise_id = 0
 	}
 	return DocumentFetchBodyTrace{fetch_id: id, method: method, promise_id: promise_id}
+}
+
+fn allocate_document_fetch_promise_id() u32 {
+	serial := stdatomic.add_u64(&document_fetch_promise_trace_id_, 1)
+	return if serial <= u64(max_u32) { u32(serial) } else { u32(0) }
 }
 
 fn (trace DocumentFetchBodyTrace) emit(event DocumentFetchTraceEvent) {
@@ -80,7 +86,24 @@ fn trace_document_fetch_promise_reaction(promise_id u32, job_id u64, rejected bo
 	mut file := os.open_append(document_fetch_trace_path) or { return }
 	defer { file.close() }
 	at_us := time.now().unix_micro()
-	file.write_string('{"event":"reaction_${phase}","promise_id":${promise_id},"job_id":${job_id},"rejected":${rejected},"at_us":${at_us}}\n') or {}
+	event := match phase {
+		.settled { 'promise_settled' }
+		.async_suspended, .async_resumed { phase.str() }
+		else { 'reaction_${phase}' }
+	}
+	file.write_string('{"event":"${event}","promise_id":${promise_id},"job_id":${job_id},"rejected":${rejected},"at_us":${at_us}}\n') or {}
+}
+
+fn trace_document_fetch_promise_link(parent u32, kind libjs.PromiseTraceLink) u32 {
+	id := allocate_document_fetch_promise_id()
+	if id == 0 { return 0 }
+	scratch := platform.begin_thread_scratch('LibJS Fetch promise link receipt')
+	defer { scratch.finish() }
+	mut file := os.open_append(document_fetch_trace_path) or { return 0 }
+	defer { file.close() }
+	at_us := time.now().unix_micro()
+	file.write_string('{"event":"promise_link","promise_id":${id},"parent_promise_id":${parent},"link_kind":"${kind}","at_us":${at_us}}\n') or { return 0 }
+	return id
 }
 
 fn (mut host Host) wrap_traced_fetch_response(native &fetch.ResponseObject, trace_id u64) libjs.Value {
