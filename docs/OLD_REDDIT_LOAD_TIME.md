@@ -3,6 +3,90 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 parallel PNG encoding at the logical viewport size
+
+The two archive fetch attempts each downloaded 147 of 148 responses.
+They missed different images. Combining the complete responses in
+discovery order restored the pinned manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+Every response matched its manifest body hash.
+
+On receipt `20261208-202927-9fd13341` at `ee8262bff`, two instrumented
+pairs toggled the initial background preload. The guard exited zero at
+780,943,360 sampled bytes. Each run still performed
+exactly one full CSS style pass and one smaller subsequent pass.
+With default preloads the first pass visited 1,523 elements. With
+preloads disabled it visited 1,524, and the background requests moved
+to the regular post-layout path. All four screenshots passed and
+contained the same 23 ImageIO IDAT chunks. The diagnostic control is
+independent of the PNG encoder comparison.
+
+Commit `c9a2f4cac` lets a logical-size opaque sRGB screenshot with
+3 MiB to just under 4 MiB of unfiltered scanlines use the existing two-band parallel
+deflate encoder. Its same-executable control sets
+`VOX_RETAIN_SNAPSHOT_PNG_BAND_THRESHOLD=1`. Larger images retain the
+original band count. The PNG path carries the same decoded RGBA,
+color-space and density metadata.
+
+`tools/native_snapshot_png_test.m` passed with Apple Clang 21.0.0 and `-O2`
+under manual and automatic reference counting. The tests verify the
+lower threshold, a two-band 1024×768 logical capture, the larger Retina
+capture and 45 smaller format, profile and density cases. The two full
+snapshot cases compare decoded rows, logical dimensions and color
+spaces against the ImageIO output. Compile guards sampled 165,675,008 and 152,272,896 bytes, in that
+order. Runtime guards sampled 171,327,488 and 163,659,776 bytes.
+All four guards exited zero.
+
+A separate test loaded one archived Old Reddit frame and measured nine
+encodes per sample across seven alternating pairs after a warmup.
+The candidate median was 9.257 ms per encode and the control median
+was 16.784 ms. The median paired ratio was 0.54589, a 45.41% reduction
+for encoding. Decoded RGBA SHA-256
+`90dbf9031c6650b74ff500db81811c6b60c795fc1b1ed348b3ec46ed791c960d`
+and the 1024×768, 72 DPI sRGB metadata matched exactly. The two-band PNG
+was 376,584 bytes versus 375,767 bytes for ImageIO. Both guards exited
+zero with 162,824,192 sampled bytes for compilation and 38,240,256
+for the test.
+
+### Settled baseline during the production rebuild
+
+Both browsers launched headless with fresh processes, private profiles
+and HTTP caches at 1024×768 and 1×. OS caches stayed in place. The endpoint
+was the completed document PNG including CDP delivery in Brave. The
+baseline ran while the managed build retried publication. Its parallel
+C `-prod` executable SHA-256 was
+`936e75c8d49d43cc1a82942dc77e38d895ff6edb69777dfc54acfcff6ce35d0b`.
+Brave and its framework retained the identities recorded in the
+small-stylesheet measurements below.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1902.409 | 3406.280 |
+| 2 | 1889.618 | 2385.994 |
+| 3 | 2001.804 | 2555.536 |
+| 4 | 1934.922 | 2631.982 |
+| 5 | 1955.743 | 2725.571 |
+| 6 | 1903.849 | 2681.187 |
+| 7 | 1774.038 | 2010.404 |
+
+Vox won all seven pairs with the 750 ms settle, taking 26.48% less
+time at the paired median. Its median lead was 697.059 ms and its
+median shortfall against 30% was 92.535 ms. Vox still used the ImageIO
+fallback in every run. Launch loads were 18.63–33.01. All pixel,
+post, script and LibJS audits passed and all browser exits were zero.
+The guard adopted eight Brave roots including calibration and exited
+zero at 1,083,523,072 sampled bytes.
+
+### Production validation status
+
+Managed receipts `20261208-203600-a3a10333`,
+`20261208-203814-cba8143c`, and `20261208-204045-9989c233`
+compiled and passed headless smoke with the encoder change. Each was
+superseded before publication when the shared source inventory changed.
+The last completed bundle available for the paired browser runs was
+still the baseline above. The full-browser PNG comparison for
+`c9a2f4cac` and the settled 30% target remain open.
+
 ## December 8 HTML tokenizer work during Old Reddit startup
 
 The original-origin replay rebuilt all 148 responses and matched manifest
