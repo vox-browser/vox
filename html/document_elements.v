@@ -385,7 +385,9 @@ pub fn html_body_presentational_hints(attributes map[string]string, inherited_fr
 		hints.color = legacy_dom_color(attributes['text'])
 	}
 	if background := attributes['background'] {
-		hints.background_image = dom.dom_url_parse(background, base_url, 'UTF-8')
+		if background.len > 0 {
+			hints.background_image = dom.dom_url_parse(background, base_url, 'UTF-8')
+		}
 	}
 	hints.margin_top = first_body_margin(attributes, 'marginheight', 'topmargin', inherited_frame_attributes, 'marginheight')
 	hints.margin_bottom = first_body_margin(attributes, 'marginheight', 'bottommargin', inherited_frame_attributes, 'marginheight')
@@ -411,7 +413,12 @@ pub fn html_body_element_attribute_changed(body &dom.HTMLBodyElement, name strin
 		}
 	} else if name == 'background' {
 		mut mutable_body := unsafe { &dom.HTMLBodyElement(body) }
-		mutable_body.background_url_ = document.encoding_parse_url(value or { '' })
+		mutable_body.background_url_ = none
+		if background := value {
+			if background.len > 0 {
+				mutable_body.background_url_ = document.encoding_parse_url(background)
+			}
+		}
 	}
 }
 
