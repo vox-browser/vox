@@ -1444,8 +1444,8 @@ pub fn (vm &VM) gather_roots(mut roots HeapRoots) {
 	for context in vm.context_chain() {
 		context.visit_roots(mut roots)
 	}
-	for context in vm.interpreter_stack_.recycled {
-		if cached := context.cached_call_environment { expose_function_environment(cached); roots.add(voidptr(cached)) }
+	for frame in vm.interpreter_stack_.recycled {
+		if cached := frame.context.cached_call_environment { expose_function_environment(cached); roots.add(voidptr(cached)) }
 	}
 	for context in vm.interpreter_stack_.parked_contexts() {
 		if cached := context.cached_call_environment { expose_function_environment(cached); roots.add(voidptr(cached)) }

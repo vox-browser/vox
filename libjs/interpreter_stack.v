@@ -17,7 +17,7 @@ mut:
 	call_argument_workspaces []&CallArgumentWorkspace
 	call_argument_depth int
 	contexts      []&ExecutionContext // Owned by this stack and never sliced.
-	recycled      []&ExecutionContext
+	recycled      []RecycledFrame
 	recycled_bytes uint
 	// context_reuse.v: parked call_body() frames. A separate record keeps the
 	// VM's later fields within short load offsets.

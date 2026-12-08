@@ -224,8 +224,8 @@ fn test_interpreter_stack_releases_nested_frames_and_clears_tail_slots() {
 	assert stack.depth() == 1 && stack.top() == mark
 	assert first.stack_allocated && !second.stack_allocated && !third.stack_allocated
 	assert stack.recycled.len == 2
-	assert voidptr(stack.recycled[0]) == voidptr(third)
-	assert voidptr(stack.recycled[1]) == voidptr(second)
+	assert voidptr(stack.recycled[0].context) == voidptr(third)
+	assert voidptr(stack.recycled[1].context) == voidptr(second)
 	unsafe {
 		slots := &voidptr(stack.contexts.data)
 		assert slots[0] == voidptr(first)

@@ -188,19 +188,21 @@ fn test_context_pool_removal_keeps_reuse_and_eviction_order() {
 	second := stack.allocate_reusable(20, [], 0) or { panic('second reuse') }
 	assert voidptr(first) == voidptr(frames[1]) && voidptr(second) == voidptr(frames[3])
 	assert stack.recycled.len == 3
-	assert voidptr(stack.recycled[0]) == voidptr(frames[4])
-	assert voidptr(stack.recycled[1]) == voidptr(frames[2])
-	assert voidptr(stack.recycled[2]) == voidptr(frames[0])
+	assert voidptr(stack.recycled[0].context) == voidptr(frames[4])
+	assert voidptr(stack.recycled[1].context) == voidptr(frames[2])
+	assert voidptr(stack.recycled[2].context) == voidptr(frames[0])
 	assert stack.recycled_bytes == frame_size_in_bytes(6) + frame_size_in_bytes(10) + frame_size_in_bytes(30)
 	stack.evict_recycled_context()
 	assert stack.recycled.len == 2
-	assert voidptr(stack.recycled[0]) == voidptr(frames[2])
-	assert voidptr(stack.recycled[1]) == voidptr(frames[0])
+	assert voidptr(stack.recycled[0].context) == voidptr(frames[2])
+	assert voidptr(stack.recycled[1].context) == voidptr(frames[0])
 	assert stack.recycled_bytes == frame_size_in_bytes(10) + frame_size_in_bytes(30)
 	if direct_recycled_frame_removal {
 		unsafe {
-			pointers := &voidptr(stack.recycled.data)
-			for index in stack.recycled.len .. frames.len { assert pointers[index] == nil }
+			entries := &RecycledFrame(stack.recycled.data)
+			for index in stack.recycled.len .. frames.len {
+				assert entries[index].context == nil && entries[index].capacity == 0
+			}
 		}
 	}
 }
@@ -225,7 +227,24 @@ fn test_context_pool_capacity_lookup_preserves_best_fit_and_ties() {
 	assert stack.find_recycled_context(17) == -1
 	stack.deallocate(0)
 	assert stack.recycled.len == 4
-	assert voidptr(stack.recycled[stack.find_recycled_context(16)]) == voidptr(frames[0])
+	for entry in stack.recycled {
+		assert entry.capacity == u64(entry.context.values.cap)
+	}
+	assert voidptr(stack.recycled[stack.find_recycled_context(16)].context) == voidptr(frames[0])
+}
+
+fn test_context_pool_keeps_cached_call_environments_in_vm_roots() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mark := vm.interpreter_stack_.top()
+	mut frame := vm.interpreter_stack_.allocate_reusable(8, [], 0) or { panic('frame') }
+	environment := vm.obtain_call_environment(mut frame, none)
+	vm.interpreter_stack_.deallocate(mark)
+	assert vm.interpreter_stack_.recycled.len == 1
+	assert voidptr(vm.interpreter_stack_.recycled[0].context.cached_call_environment?) == voidptr(environment)
+	mut roots := HeapRoots{}
+	vm.gather_roots(mut roots)
+	assert roots.contains(voidptr(environment))
 }
 
 fn test_evicted_frame_record_accepts_a_new_layout_without_reusing_exposed_values() {

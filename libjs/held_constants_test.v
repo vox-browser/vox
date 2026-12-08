@@ -11,7 +11,7 @@ fn test_pooled_frames_hold_constants_and_clear_everything_else() {
 	frame.values[5] = Value.from_i32(42)
 	stack.deallocate(0)
 	assert stack.recycled.len == 1
-	pooled := stack.recycled[0]
+	pooled := stack.recycled[0].context
 	assert pooled.values[3].as_double() == 7 && pooled.values[4].as_double() == 8
 	assert pooled.values[2].is_undefined() && pooled.values[5].is_undefined()
 	again := stack.allocate_reusable(3, first, 1) or { panic('again') }
@@ -29,7 +29,7 @@ fn test_pooled_frames_hold_constants_and_clear_everything_else() {
 	reused.values = reused.values.clone()
 	stack.deallocate(0)
 	if stack.recycled.len == 1 {
-		assert stack.recycled[0].values[3].is_undefined()
+		assert stack.recycled[0].context.values[3].is_undefined()
 	}
 }
 

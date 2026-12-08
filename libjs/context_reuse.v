@@ -18,7 +18,14 @@ const pooled_frames_only = os.getenv('VOX_LIBJS_POOLED_FRAMES_ONLY') != ''
 const drop_evicted_frame_records = os.getenv('VOX_LIBJS_DROP_EVICTED_FRAME_RECORDS') != ''
 const direct_recycled_frame_removal = os.getenv('VOX_LIBJS_DIRECT_RECYCLED_FRAME_REMOVAL') != '0'
 const recycled_capacity_distance = os.getenv('VOX_LIBJS_RECYCLED_CAPACITY_DISTANCE') != '0'
+const inline_recycled_frame_capacity = os.getenv('VOX_LIBJS_INLINE_RECYCLED_FRAME_CAPACITY') != '0'
 const report_frame_pool_activity = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
+
+// A frame's backing capacity stays fixed while the pool owns it.
+struct RecycledFrame {
+	context &ExecutionContext = unsafe { nil }
+	capacity u64
+}
 
 @[inline]
 fn use_parked_frames() bool {
@@ -313,14 +320,31 @@ fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, argu
 
 @[direct_array_access]
 fn (stack &InterpreterStack) find_recycled_context(count u64) int {
+	if !recycled_capacity_distance || !inline_recycled_frame_capacity {
+		return stack.find_recycled_context_through_frame(count)
+	}
 	mut best := -1
-	// Allow up to 25% spare capacity so small calls leave larger frames available.
+	// Unsigned subtraction rejects undersized frames. Allow no more than
+	// 25% spare capacity and keep the newest frame on equal fits.
+	mut best_excess := count / 4 + 1
+	for index := stack.recycled.len - 1; index >= 0; index-- {
+		excess := stack.recycled[index].capacity - count
+		if excess == 0 { return index }
+		if excess < best_excess {
+			best = index
+			best_excess = excess
+		}
+	}
+	return best
+}
+
+@[direct_array_access]
+fn (stack &InterpreterStack) find_recycled_context_through_frame(count u64) int {
+	mut best := -1
 	if recycled_capacity_distance {
 		mut best_excess := count / 4 + 1
 		for index := stack.recycled.len - 1; index >= 0; index-- {
-			// Unsigned subtraction wraps undersized frames past the allowed
-			// excess. One comparison checks both bounds and ranks fits.
-			excess := u64(stack.recycled[index].values.cap) - count
+			excess := u64(stack.recycled[index].context.values.cap) - count
 			if excess == 0 { return index }
 			if excess < best_excess {
 				best = index
@@ -331,7 +355,7 @@ fn (stack &InterpreterStack) find_recycled_context(count u64) int {
 	}
 	mut best_capacity := count + count / 4 + 1
 	for index := stack.recycled.len - 1; index >= 0; index-- {
-		capacity := u64(stack.recycled[index].values.cap)
+		capacity := u64(stack.recycled[index].context.values.cap)
 		if capacity == count { return index }
 		if capacity > count && capacity < best_capacity {
 			best = index
@@ -348,18 +372,18 @@ fn (stack &InterpreterStack) find_recycled_context(count u64) int {
 fn (mut stack InterpreterStack) take_recycled_context(index int) &ExecutionContext {
 	last := stack.recycled.len - 1
 	if !direct_recycled_frame_removal {
-		if index == last { return pop_last(mut stack.recycled, 'empty context pool') }
-		context := stack.recycled[index]
+		if index == last { return pop_last(mut stack.recycled, 'empty context pool').context }
+		context := stack.recycled[index].context
 		stack.recycled.delete(index)
 		return context
 	}
 	unsafe {
-		mut frames := &voidptr(stack.recycled.data)
-		context := &ExecutionContext(frames[index])
+		mut frames := &RecycledFrame(stack.recycled.data)
+		context := frames[index].context
 		if index < last {
-			vmemmove(frames + index, frames + index + 1, (last - index) * int(sizeof(voidptr)))
+			vmemmove(frames + index, frames + index + 1, (last - index) * int(sizeof(RecycledFrame)))
 		}
-		frames[last] = nil
+		frames[last] = RecycledFrame{}
 		stack.recycled.len = last
 		return context
 	}
@@ -410,7 +434,7 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 		stack.evict_recycled_context()
 	}
 	context.clear_for_reuse(recyclable_environment)
-	push_within_capacity(mut stack.recycled, &context)
+	push_within_capacity(mut stack.recycled, RecycledFrame{context: &context, capacity: u64(context.values.cap)})
 	stack.recycled_bytes += size
 }
 
@@ -421,7 +445,7 @@ fn (mut stack InterpreterStack) pool_cleared_context(mut context ExecutionContex
 		|| stack.recycled_bytes + size > reusable_context_bytes_limit {
 		stack.evict_recycled_context()
 	}
-	push_within_capacity(mut stack.recycled, &context)
+	push_within_capacity(mut stack.recycled, RecycledFrame{context: &context, capacity: u64(context.values.cap)})
 	stack.recycled_bytes += size
 }
 
