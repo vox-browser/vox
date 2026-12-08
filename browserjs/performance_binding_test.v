@@ -89,6 +89,32 @@ fn test_performance_binding_brands_before_conversion_and_clears_native_buffers()
 	assert runtime.evaluate_host('globalThis.nativePerformance=performance;performance=123;performance===123&&nativePerformance instanceof Performance')! == 'true'
 }
 
+fn test_performance_timing_exposes_the_live_document_timing_record() {
+	$if !darwin && !linux {
+		return
+	}
+	mut runtime, mut document, mut scope := native_performance_fixture()!
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	runtime.install_performance_binding()!
+	document.load_timing_info.dom_complete_time = 0
+	assert runtime.evaluate_host(r'
+ globalThis.savedTiming=performance.timing;
+ const responseStart=Object.getOwnPropertyDescriptor(PerformanceTiming.prototype,"responseStart").get;
+ let rejected=false;
+ try{responseStart.call(Object.create(PerformanceTiming.prototype));}catch(error){rejected=error instanceof TypeError}
+ savedTiming===performance.timing&&savedTiming instanceof PerformanceTiming&&
+  savedTiming.domComplete===0&&Number.isFinite(savedTiming.responseStart)&&rejected;
+ ')! == 'true'
+	document.load_timing_info.dom_complete_time = 19
+	mut performance := scope.performance()
+	timing := performance.timing()
+	assert timing.dom_complete() > 0
+	assert runtime.evaluate_host('savedTiming.domComplete===savedTiming.toJSON().domComplete && savedTiming.domComplete')!.u64() == timing.dom_complete()
+}
+
 fn test_performance_binding_buffer_full_event_can_clear_and_reenter_native_timeline() {
 	$if !darwin && !linux {
 		return
