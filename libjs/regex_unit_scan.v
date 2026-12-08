@@ -23,7 +23,7 @@ fn regex_unit_matches[P](matcher P,point u32) bool {
 	$else { return false }
 }
 
-fn regex_greedy_code_units[P](input RegexInput,start uint,minimum u32,maximum ?u32,matcher P,mut output []i32) i32 {
+fn regex_greedy_code_units[P](input RegexInput,start uint,minimum u32,maximum ?u32,matcher P,mut sink RegexMatchSink) i32 {
 	mut position := start
 	mut count := i32(0)
 	for position < input.len() {
@@ -34,10 +34,7 @@ fn regex_greedy_code_units[P](input RegexInput,start uint,minimum u32,maximum ?u
 		limit := match_start + if bound := maximum { if bound < remaining { uint(bound) } else { remaining } } else { remaining }
 		for position < limit && regex_unit_matches[P](matcher,u32(input.code_unit(position))) { position++ }
 		if position-match_start >= minimum {
-			index := int(count)*2
-			if index+1 >= output.len { return -1 }
-			output[index] = i32(match_start)
-			output[index+1] = i32(position)
+			if !sink.push(RegexMatchPair{start:match_start,end:position}) { return -1 }
 			count++
 		}
 	}
@@ -57,20 +54,20 @@ fn regex_search_filtered_code_units[P](program &RegexProgram,input RegexInput,st
 	return if hit_limit { .limit_exceeded } else { .no_match }
 }
 
-fn regex_specialized_greedy_scan(input RegexInput,start uint,minimum u32,maximum ?u32,matcher RegexSimpleMatch,mut output []i32) ?i32 {
+fn regex_specialized_greedy_scan(input RegexInput,start uint,minimum u32,maximum ?u32,matcher RegexSimpleMatch,mut sink RegexMatchSink) ?i32 {
 	match matcher {
-		RegexBytecodeCharClass { return regex_greedy_code_units(input,start,minimum,maximum,matcher,mut output) }
-		RegexLiteral { return regex_greedy_code_units(input,start,minimum,maximum,matcher,mut output) }
-		RegexCharNoCase { return regex_greedy_code_units(input,start,minimum,maximum,matcher,mut output) }
-		RegexAnyChar { return regex_greedy_code_units(input,start,minimum,maximum,matcher,mut output) }
+		RegexBytecodeCharClass { return regex_greedy_code_units(input,start,minimum,maximum,matcher,mut sink) }
+		RegexLiteral { return regex_greedy_code_units(input,start,minimum,maximum,matcher,mut sink) }
+		RegexCharNoCase { return regex_greedy_code_units(input,start,minimum,maximum,matcher,mut sink) }
+		RegexAnyChar { return regex_greedy_code_units(input,start,minimum,maximum,matcher,mut sink) }
 		RegexBuiltinCharacterClass {
 			match matcher {
-				.whitespace { return regex_greedy_code_units(input,start,minimum,maximum,RegexWhitespaceUnit{},mut output) }
-				.non_whitespace { return regex_greedy_code_units(input,start,minimum,maximum,RegexNonWhitespaceUnit{},mut output) }
-				.digit { return regex_greedy_code_units(input,start,minimum,maximum,RegexDigitUnit{},mut output) }
-				.non_digit { return regex_greedy_code_units(input,start,minimum,maximum,RegexNonDigitUnit{},mut output) }
-				.word { return regex_greedy_code_units(input,start,minimum,maximum,RegexWordUnit{},mut output) }
-				.non_word { return regex_greedy_code_units(input,start,minimum,maximum,RegexNonWordUnit{},mut output) }
+				.whitespace { return regex_greedy_code_units(input,start,minimum,maximum,RegexWhitespaceUnit{},mut sink) }
+				.non_whitespace { return regex_greedy_code_units(input,start,minimum,maximum,RegexNonWhitespaceUnit{},mut sink) }
+				.digit { return regex_greedy_code_units(input,start,minimum,maximum,RegexDigitUnit{},mut sink) }
+				.non_digit { return regex_greedy_code_units(input,start,minimum,maximum,RegexNonDigitUnit{},mut sink) }
+				.word { return regex_greedy_code_units(input,start,minimum,maximum,RegexWordUnit{},mut sink) }
+				.non_word { return regex_greedy_code_units(input,start,minimum,maximum,RegexNonWordUnit{},mut sink) }
 			}
 		}
 		else { return none }

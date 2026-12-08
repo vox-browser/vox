@@ -32,9 +32,9 @@ fn (mut regex RegExpObject) builtin_replace_result(mut vm VM, text &PrimitiveStr
 	if slots.len == 0 { return RegExpReplaceResult{} }
 	mut values := []Value{cap: slots.len / 2}
 	for index := 0; index < slots.len; index += 2 {
-		values << if slots[index] < 0 { js_undefined() } else {
-			Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.utf16.as_slice()[int(slots[index])..int(slots[index + 1])])))
-		}
+		values << if pair := regex_capture_pair(slots,uint(index/2)) {
+			Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.utf16.as_slice()[int(pair.start)..int(pair.end)])))
+		} else { js_undefined() }
 	}
 	mut groups := js_undefined()
 	if regex.compiled().program.named_groups.len > 0 {

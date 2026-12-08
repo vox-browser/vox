@@ -19,6 +19,7 @@ mut:
 	iterator_step NativeIteratorStep = unsafe { nil }
 	intrinsic_regexp_flag ?RegExpFlags
 	intrinsic_regexp_exec bool
+	intrinsic_regexp_flags bool
 	intrinsic_array_iterator_next bool
 }
 

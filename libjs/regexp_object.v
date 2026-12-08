@@ -198,6 +198,7 @@ fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 			}
 			return Value.from_bool(regex.flags.has(flag))
 		}, 0, PropertyName.from_str(name), 'get')
+		getter.intrinsic_regexp_flags = name == 'flags'
 		if name !in ['source', 'flags'] {
 			getter.intrinsic_regexp_flag = match name {
 				'global' { RegExpFlags.global }
@@ -286,7 +287,7 @@ fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Valu
 	if slots.len == 0 { return js_null() }
 	mut values := []Value{}
 	for index := 0; index < slots.len; index += 2 {
-		values << if slots[index] < 0 { js_undefined() } else { Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.utf16.as_slice()[int(slots[index])..int(slots[index + 1])]))) }
+		values << if pair := regex_capture_pair(slots,uint(index/2)) { Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.utf16.as_slice()[int(pair.start)..int(pair.end)]))) } else { js_undefined() }
 	}
 	mut result := ArrayObject.create_from(mut vm, vm.realm(), values, vm.realm().array_prototype_record())!.object
 	result.create_data_property_or_throw(mut vm, regexp_index_key, Value.from_i32(slots[0]))!
@@ -306,9 +307,9 @@ fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Valu
 	if regex.flags.has(.has_indices) {
 		mut indices := []Value{}
 		for index := 0; index < slots.len; index += 2 {
-			indices << if slots[index] < 0 { js_undefined() } else {
-				Value.from_object(ArrayObject.create_from(mut vm, vm.realm(), [Value.from_i32(slots[index]), Value.from_i32(slots[index + 1])], vm.realm().array_prototype_record())!.object)
-			}
+			indices << if pair := regex_capture_pair(slots,uint(index/2)) {
+				Value.from_object(ArrayObject.create_from(mut vm,vm.realm(),[Value.from_f64(f64(pair.start)),Value.from_f64(f64(pair.end))],vm.realm().array_prototype_record())!.object)
+			} else { js_undefined() }
 		}
 		mut array := ArrayObject.create_from(mut vm, vm.realm(), indices, vm.realm().array_prototype_record())!.object
 		mut named_indices := js_undefined()
@@ -330,8 +331,24 @@ fn regexp_symbol_match(mut vm VM) !Value {
 	if !vm.this_value().is_object() { return vm.throw_error(.type_error, 'RegExp match requires an object') }
 	mut object := vm.this_value().as_object()
 	text := vm.argument(0).to_primitive_string(mut vm)!
-	if !object.get(mut vm, PropertyName.from_str('global'))!.to_boolean() { return regexp_exec(mut vm, object, text) }
-	unicode := object.get(mut vm, PropertyName.from_str('unicode'))!.to_boolean() || object.get(mut vm, PropertyName.from_str('unicodeSets'))!.to_boolean()
+	if regexp_can_bulk_match(mut vm,object) {
+		if regex := object.regexp_object() {
+			if matches := regex.find_all_matches(mut vm,text) {
+				defer { unsafe { matches.free() } }
+				object.set(mut vm,regexp_last_index_key,Value.from_i32(0),.yes)!
+				if matches.len == 0 { return js_null() }
+				mut values := []Value{cap:matches.len}
+				for pair in matches {
+					vm.consume_execution_budget()!
+					values << Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.utf16.as_slice()[int(pair.start)..int(pair.end)])))
+				}
+				return Value.from_object(ArrayObject.create_from(mut vm,vm.realm(),values,vm.realm().array_prototype_record())!.object)
+			}
+		}
+	}
+	flags := object.get(mut vm,regexp_flags_key)!.to_primitive_string(mut vm)!.utf16
+	if !flags.as_slice().contains(u16(`g`)) { return regexp_exec(mut vm,object,text) }
+	unicode := flags.as_slice().contains(u16(`u`)) || flags.as_slice().contains(u16(`v`))
 	object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)!
 	mut matches := []Value{}
 	for {

@@ -56,27 +56,24 @@ pub fn regex_execute_simple_greedy_scan_into(program RegexProgram, input RegexIn
 	return false
 }
 
-pub fn regex_find_all_simple_scan(program RegexProgram, input RegexInput, start uint, scan RegexSimpleScan, mut output []i32) i32 {
+pub fn regex_find_all_simple_scan(program RegexProgram,input RegexInput,start uint,scan RegexSimpleScan,mut output []i32) i32 {
+	mut sink := RegexFixedMatchBuffer{data:unsafe { &i32(output.data) },capacity:output.len}
+	return regex_find_all_simple_scan_with_sink(program,input,start,scan,mut sink)
+}
+
+fn regex_find_all_simple_scan_with_sink(program RegexProgram,input RegexInput,start uint,scan RegexSimpleScan,mut sink RegexMatchSink) i32 {
 	if !program.unicode && scan is RegexGreedyLoop && scan.min >= 1 {
-		if count := regex_specialized_greedy_scan(input,start,scan.min,scan.max,scan.matcher,mut output) { return count }
+		if count := regex_specialized_greedy_scan(input,start,scan.min,scan.max,scan.matcher,mut sink) { return count }
 	}
-	capacity := uint(output.len)
 	mut count := i32(0)
-	mut pos := start
-	for {
-		if pos > input.len() { break
-		 }
-		mut pair := [i32(-1), -1]
-		if !regex_execute_simple_scan_into(program, input, pos, scan, mut pair) { break
-		 }
-		match_start := pair[0]
-		match_end := pair[1]
-		index := uint(count) * 2
-		if index + 1 >= capacity { return -1 }
-		output[int(index)] = match_start
-		output[int(index + 1)] = match_end
+	mut position := start
+	for position <= input.len() {
+		mut slots := [i32(-1),-1]
+		if !regex_execute_simple_scan_into(program,input,position,scan,mut slots) { break }
+		pair := regex_capture_pair(slots,0) or { break }
+		if !sink.push(pair) { return -1 }
 		count++
-		pos = if match_end == match_start { uint(match_end) + 1 } else { uint(match_end) }
+		position = if pair.end == pair.start { pair.end+1 } else { pair.end }
 	}
 	return count
 }
