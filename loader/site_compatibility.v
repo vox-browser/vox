@@ -5,6 +5,7 @@
 module loader
 
 import dom
+import math
 import platform
 import urlpattern
 import x.json2
@@ -87,6 +88,8 @@ fn parse_exposed_interfaces(object map[string]json2.Any) ![]string {
 pub struct SiteCompatibilityRule {
 mut:
 	patterns_                   []string
+	origins_                    []dom.Origin
+	max_chromium_major_version_  ?u32
 	compiled_patterns_          []&urlpattern.URLPattern
 	user_agent_transformations_ []UserAgentTransformation
 	exposed_interfaces_         []string
@@ -99,10 +102,43 @@ pub fn SiteCompatibilityRule.from_json(value json2.Any) !SiteCompatibilityRule {
 	object := value as map[string]json2.Any
 	transformations := parse_user_agent_transformations(object)!
 	exposed_interfaces := parse_exposed_interfaces(object)!
-	if transformations.len == 0 && exposed_interfaces.len == 0 {
+	mut maximum := ?u32(none)
+	if cap_value := object['max_chromium_major_version'] {
+		number := match cap_value {
+			f64, f32, i64, int, i32, i16, i8, u64, u32, u16, u8 { cap_value.f64() }
+			else { return error('Maximum Chromium major version must be a positive integer') }
+		}
+		if number <= 0 || number > 4294967295 || math.floor(number) != number {
+			return error('Maximum Chromium major version must be a positive integer')
+		}
+		maximum = u32(number)
+	}
+	if transformations.len == 0 && exposed_interfaces.len == 0 && maximum == none {
 		return error("Site-compatibility rule must contain a 'user_agent' or an 'expose_experimental_interfaces' array")
 	}
-	return SiteCompatibilityRule.create(parse_patterns(object)!, transformations, exposed_interfaces)
+	if origins := object['origins'] {
+		if 'matches' in object || 'sites' in object || origins !is []json2.Any {
+			return error('Site-compatibility rule must specify origins or matches')
+		}
+		items := origins as []json2.Any
+		if items.len == 0 { return error('Site-compatibility origins must not be empty') }
+		mut parsed := []dom.Origin{}
+		for item in items {
+			if item !is string { return error('Site-compatibility origins must be strings') }
+			text := item as string
+			url := dom.dom_url_parse(text, dom.url_about_blank(), 'utf-8') or { return error('Invalid site-compatibility origin') }
+			origin := url.origin()
+			if origin.is_opaque() || origin.serialize() != text {
+				return error('Site-compatibility origins must be serialized tuple origins')
+			}
+			parsed << origin
+		}
+		return SiteCompatibilityRule{origins_: parsed, max_chromium_major_version_: maximum,
+			user_agent_transformations_: transformations, exposed_interfaces_: exposed_interfaces}
+	}
+	mut rule := SiteCompatibilityRule.create(parse_patterns(object)!, transformations, exposed_interfaces)!
+	rule.max_chromium_major_version_ = maximum
+	return rule
 }
 
 pub fn SiteCompatibilityRule.create(patterns []string, transformations []UserAgentTransformation, exposed_interfaces []string) !SiteCompatibilityRule {
@@ -138,6 +174,9 @@ pub fn (rule &SiteCompatibilityRule) exposes_experimental_interface(name string)
 }
 
 pub fn (rule &SiteCompatibilityRule) matches(url dom.URL) bool {
+	for origin in rule.origins_ {
+		if origin.is_same_origin(url.origin()) { return true }
+	}
 	// Each URLPattern component allocates a regex VM stack and captures.
 	// Header and feature policy lookups keep only the match decision.
 	scratch := platform.begin_thread_scratch('site compatibility match')
@@ -169,7 +208,27 @@ pub fn (rule &SiteCompatibilityRule) apply_user_agent_transformations(user_agent
 			.hide_ladybird { transformed = remove_ladybird_product(transformed) }
 		}
 	}
+	if maximum := rule.max_chromium_major_version_ {
+		return cap_chromium_version(transformed, maximum)
+	}
 	return transformed
+}
+
+fn cap_chromium_version(user_agent string, maximum u32) string {
+	mut start := 0
+	for start < user_agent.len {
+		mut end := start
+		for end < user_agent.len && user_agent[end] != ` ` { end++ }
+		product := user_agent[start .. end]
+		if product.starts_with('Chrome/') {
+			major := product[7..].all_before('.')
+			if major.len > 0 && major.bytes().all(it >= `0` && it <= `9`) && major.u64() > u64(maximum) {
+				return user_agent[..start] + 'Chrome/${maximum}.0.0.0' + user_agent[end..]
+			}
+		}
+		start = end + 1
+	}
+	return user_agent
 }
 
 pub struct SiteCompatibilityData {
@@ -192,6 +251,10 @@ pub fn default_site_compatibility_data() SiteCompatibilityData {
 		'https://cnn.com/*',
 		'https://*.cnn.com/*',
 	], [.hide_ladybird], []) or { panic('Invalid built-in CNN compatibility rule: ${err}') })
+	// Select Meet's main-thread effects for its current origin only.
+	mut meet := SiteCompatibilityRule.create(['https://meet.google.com/*'], [], []) or { panic(err) }
+	meet.max_chromium_major_version_ = u32(121)
+	data.add_rule(meet)
 	return data
 }
 
