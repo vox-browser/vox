@@ -67247,7 +67247,15 @@ The preallocation probe used the staged V compiler with literal `-prod`,
 C invocation fell back to one C unit. The exact upstream AST corpus
 passed 99 of 100 cases with the existing `classes.js` mismatch.
 
-The managed 33-unit build for the lexer change is pending. The live
-reply and two instrumented archive captures above used the preceding
-published build. Full-page optimization credit requires a matched
-comparison on a published build containing the change.
+Both lexer settings produced byte-identical output for all 100 upstream
+AST fixtures, including the existing `classes.js` mismatch. The
+name-sorted TSV of AST filenames and their SHA-256 digests had SHA-256
+`2976f83321bd89e1aa1678eb3c279dcd163fadd88de7fb1e8ebfbf0107c95216`.
+The comparison guard exited zero at 50,675,712 bytes sampled peak RSS.
+
+Managed receipts `20261208-104404-37519df5` and `20261208-110422-62190fd4`
+compiled 33 C units and passed their staged headless smoke tests. The
+worker marked both attempts superseded after the checkout inputs
+changed. The live reply and two instrumented archive captures above
+used the preceding published build. Whole-page comparison of the lexer
+change remains pending on a published build containing it.
