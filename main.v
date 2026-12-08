@@ -42,6 +42,7 @@ import referrerpolicy
 import requestserver
 import selection
 import sokol.sapp
+import sokol.gfx
 import sri
 import storageapi
 import strconv
@@ -51,6 +52,7 @@ import url
 import v.embed_file as _
 import webvtt
 import xpath
+import yuv
 import x.json2
 
 $if macos {
@@ -5263,6 +5265,14 @@ fn (mut app BrowserApp) create_image_from_resource_bytes(image_url string, bytes
 			image.id = app.ctx.cache_image(image)
 			return image
 		}
+	}
+	if (yuv.jpeg_exif_orientation(bytes) or { 1 }) != 1 {
+		bitmap := browser_decode_raster_image_bytes(bytes)!
+		mut image := gg.Image{width: bitmap.width, height: bitmap.height, nr_channels: 4,
+			ok: true, data: bitmap.data.data, texture_filter: app.ctx.config.texture_filter}
+		if gfx.is_valid() { image.init_sokol_image() }
+		image.id = app.ctx.cache_image(image)
+		return image
 	}
 	return app.ctx.create_image_from_byte_array(bytes)
 }
