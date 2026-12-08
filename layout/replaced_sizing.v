@@ -546,6 +546,13 @@ fn box_is_sized_as_replaced_element(state &LayoutState, node &Node, available_sp
 	}
 
 	if box.has_preferred_aspect_ratio() || box.has_auto_content_box_size() {
+		// Size containment supplies a content size, not a natural replaced
+		// size. Let normal inline sizing fill the containing block first.
+		if !node.is_replaced_box() && node.has_size_containment()
+			&& should_treat_width_as_auto(state, box, available_space)
+			&& node.computed_values().size_value(.height).is_auto() {
+			return false
+		}
 		// AD-HOC: If box has preferred aspect ratio but width and height are not specified, then we
 		//         should size it as a normal box to match other browsers.
 		auto_size := box.auto_content_box_size()
