@@ -39,6 +39,23 @@ const native_jpeg_test_444 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBw
 
 const native_jpeg_test_odd_progressive = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wgARCAAFAAcDASIAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABUBAQEAAAAAAAAAAAAAAAAAAAME/9oADAMBAAIQAxAAAAELx//EABYQAQEBAAAAAAAAAAAAAAAAAAIBEf/aAAgBAQABBQJzB//EABkRAQACAwAAAAAAAAAAAAAAAAIAARESQf/aAAgBAwEBPwHdEnF8n//EABcRAQADAAAAAAAAAAAAAAAAAAMAEjH/2gAIAQIBAT8BEDrk/8QAFRABAQAAAAAAAAAAAAAAAAAAAQD/2gAIAQEABj8CUv/EABYQAAMAAAAAAAAAAAAAAAAAAAABMf/aAAgBAQABPyGUGf/aAAwDAQACAAMAAAAQ8//EABcRAQADAAAAAAAAAAAAAAAAAAEAQVH/2gAIAQMBAT8QTDBhS2f/xAAWEQEBAQAAAAAAAAAAAAAAAAABACH/2gAIAQIBAT8QRo3/xAAXEAEBAQEAAAAAAAAAAAAAAAARAQBB/9oACAEBAAE/EFSIUezf/9k='
 
+fn test_native_jpeg_bitmap_owns_exact_rows_for_odd_and_progressive_streams() {
+	$if macos {
+		for fixture in [native_jpeg_test_odd_baseline, native_jpeg_test_odd_progressive] {
+			bytes := base64.decode(fixture)
+			bitmap := native_jpeg_bitmap(bytes) or { panic('valid JPEG') }
+			copied := native_jpeg_bitmap_with_pixel_copy(bytes) or { panic('valid JPEG') }
+			assert bitmap.width == 7 && bitmap.height == 5 && bitmap.pitch == 28
+			assert bitmap.native_rows_are_top_down
+			assert bitmap.data.len == 140
+			assert bitmap.data == copied.data
+		}
+		bytes := base64.decode(native_jpeg_test_odd_baseline)
+		truncated := bytes[..bytes.len - 40]
+		assert native_jpeg_bitmap(truncated) == none
+	}
+}
+
 fn test_native_jpeg_yuv_decoding_packs_padded_planes_of_baseline_and_progressive_streams() {
 	$if macos {
 		baseline := base64.decode(native_jpeg_test_odd_baseline)

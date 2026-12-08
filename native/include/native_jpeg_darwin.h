@@ -107,6 +107,11 @@ static bool native_read_jpeg_rgba(void *handle, const uint8_t *bytes, size_t len
         width * 4, height, 7, 0) == 0;
 }
 
+static void native_close_jpeg_rgba(void *handle)
+{
+    tj_destroy(handle);
+}
+
 // Image cache IDs can keep these addresses as long as the native window lives.
 // Bound the extra compressed storage and keep decoded addresses stable across
 // kernel eviction. Quartz providers pin the rows even after the draw returns.
