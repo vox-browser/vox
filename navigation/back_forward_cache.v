@@ -239,7 +239,6 @@ fn (mut app BrowserApp) restore_back_forward_cached_page(from_index int, target 
 	app.screenshot_scroll_awaits_content = false
 	app.screenshot_initial_viewport_ready = false
 	app.initial_layout_pending = false
-	app.initial_capture_font_layout_pending = false
 	app.defer_initial_rendering_opportunity(false)
 	app.status = app.load_status
 	app.document_presented = false

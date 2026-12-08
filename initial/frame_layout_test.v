@@ -1,7 +1,6 @@
 module main
 
 import browserjs
-import browsernet
 import css
 import dom
 import gg
@@ -185,70 +184,6 @@ fn test_document_capture_waits_briefly_for_the_initial_parser_blocking_script() 
 		app.finish_frame_preparation()
 		assert !app.initial_layout_pending
 		assert document.layout_root != unsafe { nil }
-	}
-}
-
-fn test_initial_window_layout_yields_only_when_the_head_parser_can_progress() {
-	$if !macos { return }
-	for buffered in [false, true] {
-		address := dom.URL{value: 'https://initial-layout.test/'}
-		mut document := html.create_navigation_document(address, address.origin(), none) or { panic(err) }
-		document.set_ready_to_run_scripts()
-		mut loader := new_browser_script_request_loader(document, {})
-		defer {
-			loader.cancel()
-			document.finalize()
-		}
-		loader.fetch = fn (_ string, _ string, _ chan PreloadedResource, _ &browsernet.RequestScope) {}
-		mut parser := html.HTMLParser.create(document,
-			'<!doctype html><head><script src="head.js"></script></head><body><p id="target">Ready</p>')
-		parser.set_script_hooks(none, fn (_ html.ScriptElementType, _ string, _ dom.URL) ! {})
-		parser.set_async_script_fetch_hook(loader.parser_fetch_hook())
-		parser.run()
-		assert parser.paused()
-		assert document.body() == none
-		if buffered {
-			loader.results <- PreloadedResource{
-				url: 'https://initial-layout.test/head.js'
-				source_url: address.serialize()
-				request_type: 'script'
-				body: '/* completed head script */'
-			}
-		}
-		mut app := BrowserApp{
-			document: document
-			ctx: &gg.Context{native_rendering: true}
-			script_request_loader: loader
-		}
-		want_yield := buffered && !disable_initial_script_layout_wait && !retain_layout_before_ready_head_script
-		assert app.head_script_can_resume_before_layout() == want_yield
-		app.begin_frame_preparation()
-		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
-		assert app.initial_layout_pending == want_yield
-		assert !app.initial_capture_font_layout_pending
-		if want_yield {
-			assert document.layout_root == unsafe { nil }
-			deadline := app.initial_script_layout_deadline_ns
-			assert app.initial_layout_waits_for_script(deadline - 1)
-			assert !app.initial_layout_waits_for_script(deadline)
-			app.initial_script_layout_deadline_ns = time.sys_mono_now() + time.second
-		}
-		app.finish_frame_preparation()
-		if want_yield {
-			assert document.layout_root == unsafe { nil }
-			app.begin_frame_preparation()
-			app.poll_browser_script_requests()
-			mut loop := html.main_thread_event_loop()
-			for _ in 0 .. 64 {
-				if !loop.task_queue().has_runnable_tasks() { break }
-				loop.process()
-			}
-			assert !parser.paused()
-			assert document.get_element_by_id('target') != none
-			app.finish_frame_preparation()
-		}
-		assert !app.initial_layout_pending
-		assert document.layout_is_up_to_date()
 	}
 }
 

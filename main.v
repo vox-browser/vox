@@ -3798,7 +3798,7 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 		if app.initial_layout_waits_for_script(time.sys_mono_now()) { return }
 		app.initial_script_layout_deadline_ns = 0
 	}
-	if app.initial_layout_pending && app.initial_capture_font_layout_pending && app.document != unsafe { nil }
+	if app.initial_layout_pending && app.document != unsafe { nil }
 		&& !app.document.layout_is_up_to_date() && !app.initial_text_fonts_are_loading() {
 		// Loaded metrics can change font selection in the already computed
 		// styles. Settle those new requests before constructing capture geometry.
@@ -3814,7 +3814,6 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 		return
 	}
 	app.initial_layout_pending = false
-	app.initial_capture_font_layout_pending = false
 	app.defer_initial_rendering_opportunity(false)
 	if app.document == unsafe { nil } {
 		return
