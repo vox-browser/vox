@@ -3,6 +3,150 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 JPEG thumbnail decoding on fetch workers
+
+The archived listing requested 24 preview images. Twenty-two had JPEG bodies
+and two had PNG bodies. In one baseline trace the first preview request followed
+the main request by 210 ms and the last by 250 ms. The first paint command
+recording happened once per launch. Moving small JPEG decodes to the existing
+fetch workers lets the document thread receive pixels while it runs style and
+layout. Model publication, load callbacks, and the compressed response used
+by native paint still follow the normal image path.
+
+The worker checks up to 64 KiB of compressed input and allocates at most
+128 KiB of decoded rows per result. The existing TurboJPEG decoder keeps
+profiled and unsupported inputs on the usual decode path. The document
+owner copies the rows before delivering callbacks. Cancellation drains
+results already queued and a producer frees any buffer it could not publish.
+Child document completions share the same handoff. The same-build control
+sets `VOX_DISABLE_WORKER_JPEG_THUMBNAIL_DECODE=1`.
+
+Focused suites passed with both decode policies in default GC, `-gc none`,
+and `-prealloc -gc none` with arena poisoning. They covered exact JPEG rows,
+oversized or color-profiled input, SVG fallback, buffered-result cleanup,
+asynchronous image and load delivery, lazy images, favicon sharing, and
+child documents. The wider preallocation harness initially failed an
+existing lazy-image redraw assertion, then passed in both decode modes.
+An earlier compile caught the second image completion consumer in child
+documents. The first wider compile also hit a native header include-order
+error, which the corrected test invocation avoided by loading the navigation
+test header before the document frame test header.
+
+Builds used clang, `-enable-globals`, and `-memory-limit 10G`. Default GC and
+no-GC checks used V `7ffce10`, SHA-256
+`ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`.
+Preallocation used the production compiler, SHA-256
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+
+The baseline traces used head `b17274841` and executable SHA-256
+`3104bbe9d9720b8f9568fe5d5e927f7472789f00b81eb5f7371d2ba5d8e27d27`.
+The two instrumented pairs used the ordinary and reduced initial
+background-request batches. They took 760.258/659.788 and
+577.118/597.075 ms without an added settle. All captures matched, and
+the 3 GiB guard exited zero at 774,782,976 sampled bytes.
+
+Receipt `20261208-230858-84eeba1e` verified staged head `4421a36fb` with
+a dirty source inventory and 33 parallel C `-prod` units. Its executable
+SHA-256 was
+`8e08c15af2057f742733a771043e383d2795e6908a3f09fff21b3445c5ac2ca3`.
+The production build and headless smoke guards exited zero at
+11,536,973,824 and 68,206,592 sampled bytes. The measured cohorts pinned
+the same executable, native libraries, filter worker, and archive inputs.
+
+The eligibility pair adopted 22 worker-decoded JPEGs with the change
+and zero in the control. Both exact captures passed at 621.416/610.822 ms
+without an added settle. The guard exited zero at 729,661,440 sampled bytes.
+In three separately instrumented pairs without the adoption logging,
+inclusive main-thread image completion took 3,416,772/18,941,467,
+3,469,367/18,858,334, and 3,643,471/18,874,311 instructions. The median
+paired reduction was 15,388,967 main-thread instructions. The corresponding
+zero-settle times were 619.190/616.346, 654.634/651.106, and
+649.417/647.725 ms. All six captures passed at launch loads of 17.95–18.55.
+The guard exited zero at 792,526,848 sampled bytes.
+
+| Pair | Worker (ms) | Document (ms) | Worker, reverse (ms) | Document, reverse (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1295.225 | 1297.698 | 1333.253 | 1355.071 | 1272.772 | 1442.299 | 545.599 | 727.701 |
+| 2 | 1354.416 | 1293.273 | 1340.387 | 1299.133 | 1341.680 | 1486.986 | 561.119 | 799.651 |
+| 3 | 1346.090 | 1336.165 | 1354.831 | 1325.710 | 1333.652 | 1473.664 | 557.118 | 762.902 |
+| 4 | 1347.457 | 1383.031 | 1308.939 | 1353.306 | 1342.877 | 1481.027 | 553.511 | 793.215 |
+| 5 | 1371.492 | 1342.177 | 1330.892 | 1358.122 | 1332.479 | 1467.592 | 603.232 | 784.400 |
+| 6 | 1382.249 | 1346.378 | 1346.117 | 1327.063 | 1348.583 | 1486.947 | 561.436 | 740.674 |
+| 7 | 1416.619 | 1411.306 | 1304.261 | 1294.258 | 1331.308 | 1470.372 | 542.664 | 755.030 |
+
+In two seven-pair unprofiled comparisons with the fixed 750 ms settle,
+worker decoding won two and three pairs. It added 9.925 and 10.003 ms
+at the paired medians. The repeat started with the document decoder.
+Launch loads were 16.10–17.95 and 12.31–13.97. The guards exited zero
+at 743,948,288 and 741,736,448 sampled bytes. Commit `0ba762b21`
+restored the original decoder because the same-build elapsed-time
+regression repeated. All 15 touched source and test files matched their
+pre-experiment contents after the revert.
+
+Vox won all seven pairs in both Brave comparisons. With the 750 ms settle
+it took 9.46% less elapsed time by the paired median (ratio 0.90542).
+The paired median lead was 139.064 ms and the shortfall to 30% was
+302.088 ms. Without the added settle it took 26.97% less time (ratio
+0.73026), with a 205.784 ms lead and a 23.087 ms shortfall to 30%.
+The slowest Vox divided by the fastest Brave was 0.93502 and 0.82896.
+Launch loads were 15.45–16.72 and 14.77–16.06 on 18 CPUs. The guards
+exited zero, adopted eight Brave roots each including calibration,
+and sampled 1,199,996,928 and 1,202,847,744 bytes.
+
+Every cold launch used a fresh profile and HTTP cache. The archive
+kept its 148-response manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+The browsers ran headless at 1024×768 and 1×. The endpoint included the
+completed PNG and CDP delivery for Brave. OS caches stayed in place.
+All captures passed their per-engine exact pixels, 25 ordered post IDs,
+five script hashes, and browser exits. Vox executed LibJS with
+JavaScriptCore uninitialized. Brave reported Chromium `158.0.8127.108`,
+executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`,
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The direct signed-out live request redirected to login with HTTP 403.
+
+The `svg-image-source-switch-same-size` reftest passed pixel-exactly.
+The broader headless screenshot suite passed seven cases exactly and
+`canvas-text` within its existing tolerance. `inline-node`,
+`ordered-list`, and `text-decorations` exceeded upstream references in
+both decoder modes. Candidate and control captures had identical RGBA
+bytes for each case. Their upstream difference counts were 6,106,
+2,345, and 9,976 pixels. The wider screenshot guards exited 1.
+
+### Restored document-thread decoding
+
+The focused preallocation suite passed again after the revert with
+arena poisoning. Receipt `20261208-231354-eab4d6bf` published the restored
+build at verified head `6b7742b3d` with 33 parallel C `-prod` units.
+The receipt marks the source inventory dirty. The executable SHA-256 was
+`cd0f11b6df03c69b13899a6be44638068f96f458f91106c9b058de4a747fc147`.
+The build and smoke guards exited zero at 11,496,112,128 and
+47,333,376 sampled bytes. Both headless cohorts followed the same
+archive, timing, cache, viewport, and audit protocol on that build.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1400.991 | 1466.382 | 486.078 | 665.500 |
+| 2 | 1350.462 | 1544.218 | 493.996 | 687.104 |
+| 3 | 1278.399 | 1444.362 | 502.760 | 674.389 |
+| 4 | 1289.612 | 1426.176 | 483.363 | 629.298 |
+| 5 | 1266.290 | 1378.803 | 479.401 | 644.439 |
+| 6 | 1281.986 | 1400.593 | 494.401 | 663.107 |
+| 7 | 1297.438 | 1463.496 | 541.280 | 742.084 |
+
+Vox won all seven pairs in both cohorts. With the fixed 750 ms settle
+it took 9.58% less time at the paired median (ratio 0.90424), with a
+136.564 ms lead and a 291.289 ms shortfall to 30%. Without the added
+settle it took 25.61% less time (ratio 0.74390), with a 171.629 ms lead
+and a 28.294 ms shortfall. The slowest Vox divided by the fastest Brave
+was 1.01609 and 0.86013. Launch loads were 18.01–22.97 and 15.29–17.05.
+All 28 captures passed their exact pixel, content, script, and runtime
+audits. Every browser and guard exited zero. Each guard adopted eight
+Brave roots including calibration and sampled 1,199,112,192 and
+1,171,472,384 bytes respectively.
+
 ## December 8 custom-property data publication
 
 Commit `02112879f` keeps the existing element or pseudo-element custom-property
