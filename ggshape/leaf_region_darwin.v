@@ -74,6 +74,11 @@ pub fn draw_region(pixels &u8, pitch i32, region SurfaceRegion, has_background i
 		|| C.pthread_main_np() == 0 {
 		return 0
 	}
+	if has_background != 0 && !retain_gpu_integral_rect_strokes
+		&& draw_integral_rect_stroke(pixels, pitch, region, shape) {
+		if diagnostics { eprintln('VOX_GG integral rectangular stroke') }
+		return 1
+	}
 	mut key := new_leaf_cache_key(leaf_cache_shape, 0, pixels, pitch, region, has_background != 0)
 	key.add_shape(shape)
 	if key.fetch(pixels, pitch, region) { return 1 }

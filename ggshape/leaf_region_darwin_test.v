@@ -135,6 +135,52 @@ fn test_shape_regions_match_whole_tile_draws() {
 	assert_padding_kept(rows)
 }
 
+fn test_integral_rect_stroke_matches_gpu_region_pixels() {
+	for scale in [f32(1), 2] {
+		for samples in [i32(0), 1] {
+			for start_x in [f32(7.5), 14.5] {
+				shape := C.VoxGraphiteShape{
+					matrix: [scale, 0, 2, 0, scale, 1, 0, 0, 1]!
+					rect: [start_x / scale, 8.5 / scale, 37 / scale, 23 / scale, 0, 0, 0, 0, 0, 0, 0, 0]!
+					thickness: 1 / scale
+					anti_alias: 1
+					force_msaa: samples
+					red: 66
+					green: 112
+					blue: 162
+					alpha: 255
+				}
+				mut whole := tile_backdrop()
+				assert draw(whole.data, tile_width, tile_height, tile_width * 4, 1, &shape) == 1
+				mut rows := leaf_rows(tile_backdrop())
+				assert draw_integral_rect_stroke(rows.data, leaf_pitch, leaf, &shape)
+				assert rows == leaf_rows(whole), 'scale ${scale}, multisampled ${samples}, left ${start_x}'
+				assert rows != leaf_rows(tile_backdrop())
+				assert_padding_kept(rows)
+				mut actual := leaf_rows(tile_backdrop())
+				assert draw_region(actual.data, leaf_pitch, leaf, 1, &shape) == 1
+				assert actual == rows
+			}
+		}
+	}
+}
+
+fn test_integral_rect_stroke_declines_fractional_and_rounded_coverage() {
+	mut shape := C.VoxGraphiteShape{
+		matrix: [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+		rect: [f32(13.25), 14.5, 31, 21, 0, 0, 0, 0, 0, 0, 0, 0]!
+		thickness: 1
+		anti_alias: 1
+		alpha: 255
+	}
+	mut rows := leaf_rows(tile_backdrop())
+	assert !draw_integral_rect_stroke(rows.data, leaf_pitch, leaf, &shape)
+	shape.rect[0] = 13.5
+	shape.rect[4], shape.rect[5] = 1.5, 1.5
+	assert !draw_integral_rect_stroke(rows.data, leaf_pitch, leaf, &shape)
+	assert rows == leaf_rows(tile_backdrop())
+}
+
 fn test_rectangular_shadow_uses_tile_coordinates_with_partial_transfers() {
 	for radius in [f32(0), 4] {
 		for samples in [i32(0), 1] {
