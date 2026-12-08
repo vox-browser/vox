@@ -417,6 +417,9 @@ pub fn (mut parser WebMByteStreamParser) parse_initialization_segment(bytes []u8
 				}
 				info_position = field.data_end
 			}
+			if timestamp_scale == 0 {
+				return error('WebM TimestampScale must be greater than zero')
+			}
 			found_info = true
 		} else if child.id == tracks_id {
 			if !found_info {
