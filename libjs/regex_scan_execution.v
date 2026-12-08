@@ -57,6 +57,9 @@ pub fn regex_execute_simple_greedy_scan_into(program RegexProgram, input RegexIn
 }
 
 pub fn regex_find_all_simple_scan(program RegexProgram, input RegexInput, start uint, scan RegexSimpleScan, mut output []i32) i32 {
+	if !program.unicode && scan is RegexGreedyLoop && scan.min >= 1 {
+		if count := regex_specialized_greedy_scan(input,start,scan.min,scan.max,scan.matcher,mut output) { return count }
+	}
 	capacity := uint(output.len)
 	mut count := i32(0)
 	mut pos := start
