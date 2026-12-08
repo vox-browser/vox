@@ -675,6 +675,18 @@ fn svg_text_box_starts_text_chunk(text_box &Node) bool {
 		|| first_svg_text_position(element.get_attribute_value('y'), CSSPixels.new(1), text_box.computed_values().length_resolution_context()) != none
 }
 
+// Map start/end anchors to physical chunk edges using the direction of the
+// first rendered character's element (SVG 2 text layout algorithm).
+fn svg_text_anchor_in_direction(style &css.ComputedValues) css.TextAnchor {
+	anchor := style.text_anchor()
+	if style.direction() != .rtl { return anchor }
+	return match anchor {
+		.start { css.TextAnchor.end_ }
+		.end_ { css.TextAnchor.start }
+		else { anchor }
+	}
+}
+
 fn measure_svg_text_chunk_subtree(node &Node, chunk_start &Node, viewport_width CSSPixels,
 	mut measurement SVGTextChunkMeasurement) {
 	if measurement.finished || node.is_svg_text_path_box() {
@@ -692,7 +704,7 @@ fn measure_svg_text_chunk_subtree(node &Node, chunk_start &Node, viewport_width 
 				text := svg_direct_text_contents(element)
 				if text.len > 0 {
 					if !measurement.found_rendered_text {
-						measurement.anchor = node.computed_values().text_anchor()
+						measurement.anchor = svg_text_anchor_in_direction(node.computed_values())
 						measurement.found_rendered_text = true
 					}
 					shaped := svg_shape_text(node, text)
