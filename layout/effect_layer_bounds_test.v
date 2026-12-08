@@ -57,3 +57,33 @@ fn test_effect_surface_bounds_distinguish_unclipped_and_empty_scopes() {
 	assert empty_begin.has_clip
 	assert empty_begin.clip_width == 0 && empty_begin.clip_height == 0
 }
+
+$if macos {
+	fn test_blur_clips_ancestor_overflow_after_filtering_but_keeps_descendant_clips() {
+		mut tree := painting.new_accumulated_visual_context_tree()
+		ancestor := tree.append(painting.ClipVisualData{rect: painting.IntRect{10, 20, 100, 80}}, 0)
+		blur := tree.append(painting.EffectsVisualData{
+			filter: painting.GfxFilter{operations: [painting.GfxFilterOperation{kind: 'blur', first: 10}]}
+		}, ancestor)
+		inside := tree.append(painting.ClipVisualData{rect: painting.IntRect{10, 0, 50, 40}}, blur)
+		snapshot := painting.ScrollStateSnapshot{}
+		context := flatten_compatibility_visual_context(tree, inside, snapshot)
+		assert context.clip == LayoutRect{10, 0, 50, 40}
+		assert context.clips.len == 1
+		assert !flatten_compatibility_visual_context(tree, blur, snapshot).has_clip
+		assert compatibility_visual_context_clip(&tree, inside, snapshot).clip == LayoutRect{10, 20, 50, 20}
+		commands := lower_visual_layers([PaintCommand{
+			kind: 'fill_rect'
+			visual_layer_list: context.layer_list
+			clip_list: context.clip_list
+		}])
+		assert commands.map(it.kind) == ['begin_css_filter_layer', 'fill_rect', 'end_css_filter_layer']
+		assert commands[0].clip_list.items[0].rect == LayoutRect{10, 20, 100, 80}
+		assert commands[1].clip_list.items[0].rect == LayoutRect{10, 0, 50, 40}
+		assert commands[2].visual_layer().filter_output_clips == commands[0].clip_list
+		mut memo := new_compatibility_visual_context_memo(&tree, snapshot)
+		slot := memo.resolve(inside)
+		assert memo.contexts[slot].clip == context.clip
+		assert memo.contexts[slot].layer_list.items[0].filter_output_clips.items[0].rect == LayoutRect{10, 20, 100, 80}
+	}
+}

@@ -2301,10 +2301,23 @@ fn apply_compatibility_visual_context_node(tree &painting.AccumulatedVisualConte
 				flattened.group_opacity *= node.data.opacity
 			}
 			if filter := node.data.filter {
+				mut output_clips := unsafe { &PaintClipList(nil) }
+				$if macos {
+					if filter.nodes.len == 0 && filter.operations.len == 1
+						&& filter.operations[0].kind == 'blur' && flattened.clips.len > 0
+						&& flattened.clips.all(!it.is_path && !it.is_svg_mask && !it.is_svg_content_mask) {
+						// Ancestor overflow clips constrain the filtered image. The
+						// blur still samples child pixels on both sides of the clip.
+						output_clips = &PaintClipList{items: flattened.clips}
+						flattened.clips = []PaintClip{}
+						flattened.has_clip = false
+					}
+				}
 				flattened.layers << PaintVisualLayer{
 					kind: .css_filter
 					scope_id: u64(index)
 					filter: filter
+					filter_output_clips: output_clips
 				}
 			}
 		}
@@ -2314,8 +2327,8 @@ fn apply_compatibility_visual_context_node(tree &painting.AccumulatedVisualConte
 	}
 }
 
-// The effective clip that flattening derives for `index`: the same affine and
-// clip-intersection rules, without building clip/layer lists or 4x4 matrices.
+// The final output clip for `index`, including clips that replay applies after
+// a filter. Resolve it without building clip/layer lists or 4x4 matrices.
 struct CompatibilityVisualContextClip {
 mut:
 	transform [6]f64 = [f64(1), 0, 0, 1, 0, 0]!
@@ -2609,6 +2622,7 @@ fn lower_visual_replay_steps(commands []PaintCommand, steps []CompatibilityVisua
 			result << PaintCommand{
 				kind: compatibility_begin_visual_layer_kind(desired[index])
 				visual_layer_data: &PaintVisualLayer{ ...desired[index] }
+				clip_list: desired[index].filter_output_clips
 				has_clip: desired[index].clip_rect != none
 				clip_x: layer_clip.x
 				clip_y: layer_clip.y
@@ -3009,6 +3023,7 @@ fn record_cached_paint_commands_with_visual_context_into(steps []CompatibilityPa
 			result << PaintCommand{
 				kind: compatibility_begin_visual_layer_kind(desired[index])
 				visual_layer_data: &PaintVisualLayer{ ...desired[index] }
+				clip_list: desired[index].filter_output_clips
 				has_clip: desired[index].clip_rect != none
 				clip_x: layer_clip.x
 				clip_y: layer_clip.y

@@ -745,6 +745,7 @@ pub:
 	// bounds conservatively limit the native transparency surface.
 	clip_rect  ?LayoutRect
 	filter     ?painting.GfxFilter = ?painting.GfxFilter(none)
+	filter_output_clips &PaintClipList = unsafe { nil }
 	mask_clip  PaintClip
 	svg_graphics_opacity bool
 	// The command's clip was narrowed to known ink for surface allocation.

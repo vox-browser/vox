@@ -5983,6 +5983,20 @@ fn native_paint_leaf_opacity(command &layout.PaintCommand) f64 {
 	return if command.group_opacity > 0 { command.opacity / command.group_opacity } else { 1.0 }
 }
 
+fn (app &BrowserApp) add_native_rounded_paint_clip(clip layout.PaintClip, page_x f32,
+	page_y f32, scroll_y f32) {
+	$if macos {
+		matrix := normalized_paint_transform(clip.transform)
+		radii := clip.corner_radii
+		C.native_add_corner_rounded_clip(f32(clip.rect.x), f32(clip.rect.y), f32(clip.rect.width),
+			f32(clip.rect.height), f32(radii.top_left.x), f32(radii.top_left.y),
+			f32(radii.top_right.x), f32(radii.top_right.y), f32(radii.bottom_right.x),
+			f32(radii.bottom_right.y), f32(radii.bottom_left.x), f32(radii.bottom_left.y),
+			f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]),
+			f32(matrix[5]), page_x, page_y, scroll_y, f32(app.ctx.height))
+	}
+}
+
 fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x f32, page_y f32,
 	window_height int, options PaintCommandReplayOptions) {
 	leaf_instructions := paint_leaf_instruction_stage(source_command.kind)
@@ -6153,6 +6167,12 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 	if command.kind == 'begin_css_filter_layer' {
 		$if macos {
 			if app.ctx.native_rendering {
+				if command.clip_list != unsafe { nil } {
+					C.native_begin_clip()
+					for clip in command.clip_list.items {
+						app.add_native_rounded_paint_clip(clip, page_x, page_y, 0)
+					}
+				}
 				if filter := command.visual_layer().filter {
 					if filter.nodes.len == 0 && filter.operations.len == 1
 						&& filter.operations[0].kind in ['blur', 'drop-shadow'] {
@@ -6173,6 +6193,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 		$if macos {
 			if app.ctx.native_rendering {
 				C.native_end_css_filter_layer()
+				if command.visual_layer().filter_output_clips != unsafe { nil } {
+					C.native_end_clip()
+				}
 			}
 		}
 		return
@@ -6259,10 +6282,10 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 						}
 						if clip_index == gpu_image_ancestor_clip || clip_index == gpu_gradient_ancestor_clip
 							|| (gpu_rectangle_clip >= 0 && chromium_rectangle_clip_contains(command, clip_index)) { continue }
-						matrix := normalized_paint_transform(clip.transform)
 						if clip.is_svg_mask || clip.is_svg_content_mask {
 							app.prepare_native_svg_layer_mask(clip, page_x, page_y, f32(scroll_y), true)
 						} else if clip.is_path {
+							matrix := normalized_paint_transform(clip.transform)
 							if clip.path_data.len < layout.compatibility_clip_path_segment_stride {
 								C.native_end_clip()
 								return
@@ -6275,8 +6298,7 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 								}, f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
 							}
 						} else {
-							radii := clip.corner_radii
-							C.native_add_corner_rounded_clip(f32(clip.rect.x), f32(clip.rect.y), f32(clip.rect.width), f32(clip.rect.height), f32(radii.top_left.x), f32(radii.top_left.y), f32(radii.top_right.x), f32(radii.top_right.y), f32(radii.bottom_right.x), f32(radii.bottom_right.y), f32(radii.bottom_left.x), f32(radii.bottom_left.y), f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
+							app.add_native_rounded_paint_clip(clip, page_x, page_y, f32(scroll_y))
 						}
 					}
 				} else {
