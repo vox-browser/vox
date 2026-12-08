@@ -17,6 +17,7 @@ import url
 
 const disable_retained_viewport_paint_refresh = os.getenv('VOX_DISABLE_RETAINED_VIEWPORT_PAINT_REFRESH') != ''
 const viewport_paint_refresh_diagnostics = os.getenv('VOX_VIEWPORT_PAINT_REFRESH_DIAGNOSTICS') != ''
+const retain_initial_font_walk = os.getenv('VOX_RETAIN_INITIAL_FONT_WALK') == '1'
 
 enum SVGReferencedResourceKind {
 	mask
@@ -351,6 +352,11 @@ pub fn prepare_initial_document_fonts(document &dom.Document) {
 	// Start only faces selected by rendered text, without building throwaway
 	// fallback geometry. Metric-only font queries intentionally do not fetch.
 	computer := css.css_style_computer_for(document).font_computer()
+	stage := processmetrics.begin_thread_instruction_substage('initial_font_text_walk')
+	defer { stage.finish() }
+	// Style and media rules have already synchronized their registered faces.
+	// With only platform fonts, there are no author downloads to start.
+	if !retain_initial_font_walk && computer.font_faces.len == 0 { return }
 	unsafe { &dom.Node(document) }.visit_subtree(fn [computer] (node &dom.Node) dom.TraversalDecision {
 		if element := node.as_element() {
 			computed := css.computed_properties_for_element(element) or { return .skip_children_and_continue }
@@ -372,6 +378,7 @@ pub fn prepare_initial_document_fonts(document &dom.Document) {
 			return .@continue
 		}
 		fonts := computed.computed_font_list(computer)
+		if !retain_initial_font_walk && fonts.pending_faces.len == 0 { return .@continue }
 		for code_point in text.runes() {
 			_ = fonts.font_for_code_point_for_shaping(u32(code_point))
 		}

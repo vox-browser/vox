@@ -1,7 +1,30 @@
 module layout
 
 import css
+import dom
 import html
+
+fn test_initial_font_preparation_discovers_a_face_added_after_a_font_free_pass() {
+	$if !macos { return }
+	mut document := html.parse_document('<!doctype html><style>p{font-family:AddedFixture,serif}</style><p>Visible text</p>')
+	defer { document.finalize() }
+	prepare_initial_document_fonts(document)
+	computer := css.css_style_computer_for(document)
+	assert computer.font_computer().font_faces.len == 0
+	assert document.layout_root == unsafe { nil }
+
+	mut style := document.create_element_ns(dom.namespace_html_uri, 'style')!
+	css_text := document.create_text_node('@font-face{font-family:AddedFixture;src:url(file:///System/Library/Fonts/Supplemental/Arial.ttf)}')
+	mut style_node := style.as_node()
+	style_node.append_child(css_text.as_node())!
+	mut root := document.document_element()?.as_node()
+	root.append_child(style_node)!
+	prepare_initial_document_fonts(document)
+	faces := computer.font_face_set_.set_entries()
+	assert faces.len == 1
+	assert faces[0].status() == .loaded
+	assert document.layout_root == unsafe { nil }
+}
 
 fn test_initial_font_preparation_selects_visible_text_faces_without_geometry() {
 	$if !macos { return }
