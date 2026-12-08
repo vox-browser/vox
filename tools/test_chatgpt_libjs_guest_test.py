@@ -12,8 +12,8 @@ from unittest.mock import Mock, patch
 from test_chatgpt_libjs_guest import (
     ENTRY_TRANSPORT_ERROR, FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, SignInRequired, close_browser,
     composer_window_point, conversation_fetch_lifecycle, conversation_post_lifecycle, conversation_transfer_trace,
-    focused_editor, follow_up_layout, guest_runtime_gate, main, observe, record_reply, reloaded_conversation,
-    reveal_follow_up, verified_browser_revision,
+    focused_editor, follow_up_layout, guest_runtime_gate, main, observe, record_libjs_shutdown, record_reply,
+    reloaded_conversation, reveal_follow_up, verified_browser_revision,
     verify_shutdown_cache, visible_sign_in_alert, visible_turn, wait_for_code_cache_helpers,
 )
 
@@ -494,6 +494,27 @@ int main(int argc, char **argv)
                 patch('test_chatgpt_libjs_guest.time.sleep'):
             self.assertEqual(wait_for_code_cache_helpers(executable, profile), 1)
         self.assertEqual(ps.call_count, 4)
+
+    def test_sign_in_failure_still_drains_the_private_cache_helper(self):
+        result = dict(error='ChatGPT requested sign-in', failure_reason='sign_in_required', browser_exit=0)
+        executable = Path('/Vox')
+        profile = Path('/private profile')
+        with patch('test_chatgpt_libjs_guest.wait_for_code_cache_helpers', return_value=1) as drain:
+            record_libjs_shutdown(result, None, Path('/missing-audit'), executable, profile, False)
+        drain.assert_called_once_with(executable, profile)
+        self.assertEqual(result, dict(error='ChatGPT requested sign-in', failure_reason='sign_in_required',
+                                      browser_exit=0, code_cache_helpers_drained=1))
+
+    def test_shutdown_reports_receipt_and_helper_errors_independently(self):
+        result = dict(browser_exit=0)
+        with tempfile.TemporaryDirectory() as folder:
+            missing_audit = Path(folder) / 'missing-audit'
+            with patch('test_chatgpt_libjs_guest.wait_for_code_cache_helpers',
+                       side_effect=RuntimeError('bytecode helper still running')) as drain:
+                record_libjs_shutdown(result, cache_receipt(), missing_audit, Path('/Vox'), Path('/profile'), False)
+        drain.assert_called_once_with(Path('/Vox'), Path('/profile'))
+        self.assertIn('missing-audit', result['shutdown_error'])
+        self.assertEqual(result['code_cache_helper_error'], 'bytecode helper still running')
 
     def test_cache_helper_timeout_is_reported(self):
         executable = Path('/Vox')

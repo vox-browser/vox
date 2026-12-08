@@ -423,6 +423,19 @@ def wait_for_code_cache_helpers(executable, profile, timeout=8):
     raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
 
 
+def record_libjs_shutdown(result, capture, shutdown_path, executable, profile, lookup_only):
+    if not (result.get('error') or result.get('shutdown_error') or result['browser_exit']):
+        try:
+            shutdown = json.loads(shutdown_path.read_text())
+            result['native_cache_shutdown'] = verify_shutdown_cache(capture, shutdown, lookup_only)
+        except (OSError, RuntimeError, ValueError) as error:
+            result['shutdown_error'] = str(error)
+    try:
+        result['code_cache_helpers_drained'] = wait_for_code_cache_helpers(executable, profile)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        result['code_cache_helper_error'] = str(error)
+
+
 def guest_conversation_path(address):
     url = urlsplit(address)
     if (url.scheme, url.netloc) == ('https', urlsplit(URL).netloc) and url.path in GUEST_POST_PATHS:
@@ -565,6 +578,7 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
         environment['VOX_JS_DRIVER_FAULT_LOCATION'] = '1'
     driver = Driver(control)
     result = {}
+    cache = None
     with ExitStack() as cleanup, publication_lease(ROOT, shared=True):
         if trace_transfers:
             transfer_log = output / '.curl-transfers.jsonl'
@@ -667,13 +681,8 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                 result['browser_exit'], shutdown_error = close_browser(process, driver, shutdown_path)
                 if shutdown_error:
                     result['shutdown_error'] = shutdown_error
-            if engine == 'libjs' and not (result.get('error') or result.get('shutdown_error') or result['browser_exit']):
-                try:
-                    shutdown = json.loads(shutdown_path.read_text())
-                    result['native_cache_shutdown'] = verify_shutdown_cache(cache, shutdown, lookup_only)
-                    result['code_cache_helpers_drained'] = wait_for_code_cache_helpers(executable, profile)
-                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                    result['shutdown_error'] = str(error)
+            if engine == 'libjs':
+                record_libjs_shutdown(result, cache, shutdown_path, executable, profile, lookup_only)
         if pins != fingerprint(files):
             result['error'] = 'The browser or driver changed during verification'
         if trace_transfers:
@@ -686,8 +695,8 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                 result['transfer_trace_error'] = type(error).__name__
     (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
-    return int(bool(result.get('error') or result.get('shutdown_error') or result.get('transfer_trace_error')
-                    or result['browser_exit']))
+    return int(bool(result.get('error') or result.get('shutdown_error') or result.get('code_cache_helper_error')
+                    or result.get('transfer_trace_error') or result['browser_exit']))
 
 
 def main():
