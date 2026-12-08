@@ -38,3 +38,26 @@ fn test_child_references_keep_capture_and_local_slots_separate_between_functions
 	ast_text := parsed.dump_ast()!
 	assert ast_text.count('Identifier "name" [variable:0] (let)') == 2, ast_text
 }
+
+fn test_scope_identifier_merges_keep_empty_capture_markers_and_reference_order() {
+	mut scope := ScopeRecord{}
+	scope.merge_identifier_group('name', IdentifierGroup{captured_by_nested_function: true})
+	first := Identifier.new(SourceRange{}, utf16_string('name'))
+	second := Identifier.new(SourceRange{}, utf16_string('name'))
+	third := Identifier.new(SourceRange{}, utf16_string('name'))
+	mut child := IdentifierGroup{used_inside_with_statement: true}
+	child.append_identifier(first)
+	scope.merge_identifier_group('name', child)
+	mut sibling := IdentifierGroup{}
+	sibling.append_identifier(second)
+	sibling.append_identifier(third)
+	scope.merge_identifier_group('name', sibling)
+
+	group := scope.identifier_groups['name'] or { panic('merged identifier group is missing') }
+	references := group.references()
+	assert group.captured_by_nested_function && group.used_inside_with_statement
+	assert references.len == 3
+	assert voidptr(references[0]) == voidptr(first)
+	assert voidptr(references[1]) == voidptr(second)
+	assert voidptr(references[2]) == voidptr(third)
+}

@@ -8,6 +8,7 @@ import os
 import platform
 
 const omit_fixed_function_var_references = os.getenv('VOX_LIBJS_OMIT_FIXED_FUNCTION_VAR_REFERENCES') != '0'
+const inline_first_scope_identifier = os.getenv('VOX_LIBJS_INLINE_FIRST_SCOPE_IDENTIFIER') != '0'
 
 // Scope analysis for the parser — translated from scope_collector.rs.
 
@@ -67,8 +68,35 @@ struct IdentifierGroup {
 mut:
 	captured_by_nested_function bool
 	used_inside_with_statement  bool
+	first_identifier            &Identifier = unsafe { nil }
 	identifiers                 []&Identifier
 	declaration_kind            int // 0=none, 1=var, 2=let, 3=const
+}
+
+// A singleton borrows its pointer slot for read-only resolution. Additions
+// promote it to an owned list before the first pointer can be changed.
+@[inline]
+fn (group &IdentifierGroup) references() []&Identifier {
+	if group.first_identifier == unsafe { nil } { return group.identifiers }
+	return array{
+		data:         unsafe { &group.first_identifier }
+		len:          1
+		cap:          1
+		element_size: int(sizeof(voidptr))
+		flags:        .nofree
+	}
+}
+
+@[inline]
+fn (mut group IdentifierGroup) append_identifier(id &Identifier) {
+	if group.first_identifier != unsafe { nil } {
+		group.identifiers = [group.first_identifier, id]
+		group.first_identifier = unsafe { nil }
+	} else if inline_first_scope_identifier && group.identifiers.len == 0 {
+		group.first_identifier = id
+	} else {
+		group.identifiers << id
+	}
 }
 
 struct PendingIdentifierGroup {
@@ -650,14 +678,19 @@ fn (mut sc ScopeCollector) register_identifier_key(id &Identifier, key string, d
 	// Borrow the value on a hit. Insertion on a miss can move map storage.
 	mut group := unsafe {
 		&sc.records[index].identifier_groups[key] or {
-			sc.records[index].identifier_groups[key] = IdentifierGroup{
-				identifiers:      [id]
-				declaration_kind: dk_int
+			entry := if inline_first_scope_identifier {
+				IdentifierGroup{first_identifier: id, declaration_kind: dk_int}
+			} else {
+				IdentifierGroup{
+					identifiers:      [id]
+					declaration_kind: dk_int
+				}
 			}
+			sc.records[index].identifier_groups[key] = entry
 			return
 		}
 	}
-	group.identifiers << id
+	group.append_identifier(id)
 	if dk_int != 0 && group.declaration_kind == 0 {
 		group.declaration_kind = dk_int
 	}
@@ -670,7 +703,17 @@ fn (mut record ScopeRecord) merge_identifier_group(key string, incoming Identifi
 			return
 		}
 	}
-	group.identifiers << incoming.identifiers
+	if incoming.first_identifier != unsafe { nil } {
+		group.append_identifier(incoming.first_identifier)
+	} else if group.first_identifier != unsafe { nil } && incoming.identifiers.len > 0 {
+		mut identifiers := []&Identifier{cap: incoming.identifiers.len + 1}
+		identifiers << group.first_identifier
+		identifiers << incoming.identifiers
+		group.identifiers = identifiers
+		group.first_identifier = unsafe { nil }
+	} else {
+		group.identifiers << incoming.identifiers
+	}
 	group.captured_by_nested_function = group.captured_by_nested_function
 		|| incoming.captured_by_nested_function
 	group.used_inside_with_statement = group.used_inside_with_statement
@@ -1013,10 +1056,11 @@ fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_s
 	// Defer regular propagation until after explicit parent capture markers.
 	for key, original_group in scope.identifier_groups {
 		mut group := original_group
+		identifiers := group.references()
 
 		// Annotate each Identifier AST node with its declaration kind.
 		if group.declaration_kind != 0 {
-			for id in group.identifiers {
+			for id in identifiers {
 				unsafe {
 					id.declaration_kind = u8(group.declaration_kind)
 				}
@@ -1041,7 +1085,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_s
 
 		// Identifier text is interned outside the parse arena; compiled code
 		// keeps local names after release_syntax() frees that arena.
-		local_name := if group.identifiers.len > 0 { *group.identifiers[0].name } else { Utf16String{} }
+		local_name := if identifiers.len > 0 { *identifiers[0].name } else { Utf16String{} }
 		name_u16 := local_name.as_slice()
 		// Non-arrow functions implicitly declare `arguments` as a local.
 		if scope.scope_type == .function_scope && !scope.is_arrow_function
@@ -1073,7 +1117,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_s
 		// Function expression name binding.
 		if scope.scope_type == .function_scope
 			&& !scope.is_function_declaration && var_flags & var_flag_bound != 0 {
-			for id in group.identifiers {
+			for id in identifiers {
 				unsafe {
 					id.is_inside_scope_with_eval = true
 				}
@@ -1116,7 +1160,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_s
 			&& var_flags & (var_flag_function_declaration | var_flag_forbidden_lexical) == 0
 		if (module_binding || local_lexical || function_var) && !initiated_by_eval
 			&& !group.used_inside_with_statement && !scope.poisoned_by_eval_in_scope_chain {
-			for id in group.identifiers {
+			for id in identifiers {
 				unsafe {
 					id.has_fixed_declarative_binding = !id.is_inside_scope_with_eval
 				}
@@ -1130,7 +1174,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_s
 			can_use_global := !(suppress_globals || group.used_inside_with_statement
 				|| initiated_by_eval || is_module_declaration)
 			if can_use_global {
-				for id in group.identifiers {
+				for id in identifiers {
 					unsafe {
 						if !id.is_inside_scope_with_eval {
 							id.is_global = true
@@ -1171,7 +1215,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_s
 							if is_function_parameter {
 								argument_index := scope.get_parameter_index(name_u16)
 								if argument_index >= 0 {
-									for id in group.identifiers {
+									for id in identifiers {
 										id.local_index = u32(argument_index)
 										id.local_type = 1 // argument
 									}
@@ -1181,7 +1225,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_s
 										name: local_name
 										kind: .var_kind
 									}
-									for id in group.identifiers {
+									for id in identifiers {
 										id.local_index = lvi
 										id.local_type = 2 // variable
 									}
@@ -1196,7 +1240,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_s
 								if kind == .arguments_object {
 									sd.references_implicit_arguments = true
 								}
-								for id in group.identifiers {
+								for id in identifiers {
 									id.local_index = lvi
 									id.local_type = 2 // variable
 								}
@@ -1214,13 +1258,13 @@ fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_s
 
 			if scope.scope_type == .with_scope {
 				group.used_inside_with_statement = true
-				for id in group.identifiers {
+				for id in identifiers {
 					unsafe { id.is_inside_with = true }
 				}
 			}
 
 			if scope.eval_in_current_function {
-				for id in group.identifiers {
+				for id in identifiers {
 					unsafe {
 						id.is_inside_scope_with_eval = true
 					}
