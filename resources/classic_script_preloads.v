@@ -14,6 +14,11 @@ import time
 const max_initial_classic_script_preloads = 6
 const classic_preparse_handoff_timeout = 2 * time.second
 
+struct PreloadedClassicSyntax {
+	parsed &libjs.ParsedSource
+	defers_old_reddit_dash bool
+}
+
 @[heap]
 struct NavigationClassicScriptPreloads {
 	urls []string
@@ -22,7 +27,7 @@ struct NavigationClassicScriptPreloads {
 	scope &browsernet.RequestScope
 mut:
 	syntax_mutex sync.Mutex
-	parsed_scripts map[string]&libjs.ParsedSource
+	parsed_scripts map[string]PreloadedClassicSyntax
 }
 
 fn initial_classic_script_preloads_allowed(loaded LoadedPage) bool {
@@ -102,23 +107,25 @@ fn fetch_initial_classic_script_preload(address string, source string, preloads 
 	// Keep the bytes immediately available. If the parser reaches this script
 	// before the worker finishes, the normal frontend runs on the main thread.
 	if !preloads.preparse_libjs || !fetched || scope.is_cancelled() { return }
-	if parsed := browserjs.preparse_retained_classic_script(retained.body) {
+	deferred := prepare_old_reddit_lazy_dash(source, address, retained.body)
+	if parsed := browserjs.preparse_retained_classic_script(deferred or { retained.body }) {
 		mut owner := unsafe { &NavigationClassicScriptPreloads(preloads) }
-		owner.offer_preparsed_classic_script(address, parsed)
+		owner.offer_preparsed_classic_script(address, PreloadedClassicSyntax{parsed, deferred != none})
 	}
 }
 
-fn (mut preloads NavigationClassicScriptPreloads) offer_preparsed_classic_script(address string, parsed &libjs.ParsedSource) {
+fn (mut preloads NavigationClassicScriptPreloads) offer_preparsed_classic_script(address string,
+	syntax PreloadedClassicSyntax) {
 	preloads.syntax_mutex.lock()
-	preloads.parsed_scripts[address] = parsed
+	preloads.parsed_scripts[address] = syntax
 	preloads.syntax_mutex.unlock()
 	// The worker owns unclaimed syntax even if navigation is abandoned before
 	// a script loader is installed. A claim transfers ownership to the parser.
 	preloads.scope.wait_for_cancellation(classic_preparse_handoff_timeout)
-	if unclaimed := preloads.take_preparsed_classic_script(address) { unclaimed.release_syntax() }
+	if unclaimed := preloads.take_preparsed_classic_script(address) { unclaimed.parsed.release_syntax() }
 }
 
-fn (mut preloads NavigationClassicScriptPreloads) take_preparsed_classic_script(address string) ?&libjs.ParsedSource {
+fn (mut preloads NavigationClassicScriptPreloads) take_preparsed_classic_script(address string) ?PreloadedClassicSyntax {
 	preloads.syntax_mutex.lock()
 	defer { preloads.syntax_mutex.unlock() }
 	parsed := preloads.parsed_scripts[address] or { return none }
@@ -184,7 +191,7 @@ fn (mut loader BrowserScriptRequestLoader) cancel_classic_script_preloads() {
 	}
 }
 
-fn (loader &BrowserScriptRequestLoader) take_preloaded_classic_syntax(address string) ?&libjs.ParsedSource {
+fn (loader &BrowserScriptRequestLoader) take_preloaded_classic_syntax(address string) ?PreloadedClassicSyntax {
 	mut preloads := loader.classic_script_preloads or { return none }
 	if !preloads.preparse_libjs { return none }
 	return preloads.take_preparsed_classic_script(address)

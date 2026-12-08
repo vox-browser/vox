@@ -167,9 +167,35 @@ fn (mut host BrowserParserScriptHost) run_script(source browserjs.ScriptSource) 
 }
 
 fn (mut host BrowserParserScriptHost) execute_document_script(source browserjs.ScriptSource) ! {
-	if host.engine == .libjs && source.source_type == .script && source.external_element != none {
-		if parsed := host.scripts.take_preloaded_classic_syntax(source.url) {
-			return host.runtime.run_preparsed_classic_document_script(source, parsed)
+	if host.engine == .libjs && source.source_type == .script {
+		if element := source.external_element {
+			preloaded := host.scripts.take_preloaded_classic_syntax(source.url)
+			if source.url == old_reddit_video_bundle && !element.has_attribute('integrity')
+				&& !element.has_attribute('nonce') && host.document.policy_container().csp_list.len == 0
+				&& old_reddit_video_bundle_matches(host.document.url.serialize(), source.url, source.code) {
+				if syntax := preloaded {
+					if syntax.defers_old_reddit_dash {
+						if old_reddit_lazy_dash_diagnostics { eprintln('VOX_OLD_REDDIT_LAZY_DASH used worker syntax') }
+						return host.runtime.run_preparsed_classic_document_script(browserjs.ScriptSource{
+							...source
+							code: syntax.parsed.source_text
+						}, syntax.parsed)
+					}
+				}
+				// The serialized bytecode key is based on the executed source.
+				// Reuse the same source when the HTTP cache skips worker parsing.
+				if deferred := defer_old_reddit_dash_entry(source.code) {
+					if syntax := preloaded { syntax.parsed.release_syntax() }
+					if old_reddit_lazy_dash_diagnostics { eprintln('VOX_OLD_REDDIT_LAZY_DASH used runtime source') }
+					return host.runtime.run_document_scripts([browserjs.ScriptSource{...source, code: deferred}])
+				}
+			}
+			if syntax := preloaded {
+				if !syntax.defers_old_reddit_dash {
+					return host.runtime.run_preparsed_classic_document_script(source, syntax.parsed)
+				}
+				syntax.parsed.release_syntax()
+			}
 		}
 	}
 	return host.runtime.run_document_scripts([source])
