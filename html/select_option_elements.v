@@ -596,9 +596,21 @@ pub fn html_select_element_placeholder_label_option(select_element &dom.HTMLSele
 		return none
 	}
 	first := options[0]
-	parent := option_node(first).parent_node() or { return none }
-	if html_option_element_value(first) == '' && parent.is_same_node(select_node(select_element)) {
-		return first
+	if html_option_element_value(first) != '' {
+		return none
+	}
+	mut ancestor := option_node(first).parent_node()
+	for ancestor != none {
+		current := ancestor or { break }
+		if current.is_same_node(select_node(select_element)) {
+			return first
+		}
+		if ancestor_element := current.as_element() {
+			if ancestor_element.is_html_element() && ancestor_element.local_name() == 'optgroup' {
+				return none
+			}
+		}
+		ancestor = current.parent_node()
 	}
 	return none
 }
