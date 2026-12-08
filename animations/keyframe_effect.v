@@ -599,7 +599,7 @@ pub fn (effect &KeyframeEffect) retained_compositor_animations() []compositor.Vi
 }
 
 pub fn (mut effect KeyframeEffect) set_retained_compositor_animations(values []compositor.VisualAnimation) {
-	effect.retained_compositor_animations_ = values.clone()
+	effect.retained_compositor_animations_ = values.map(it.normalized_transforms())
 }
 
 pub fn (mut effect KeyframeEffect) clear_retained_compositor_animations() {
@@ -697,7 +697,12 @@ pub fn (mut effect KeyframeEffect) set_compositor_keyframe_value_cache(target_ki
 			effect.compositor_filter_keyframe_value_cache_ = cache
 		}
 		.transform {
-			effect.compositor_transform_keyframe_value_cache_ = cache
+			if value := cache {
+				effect.compositor_transform_keyframe_value_cache_ = CompositorKeyframeValueCache{
+					...value
+					values: compositor.normalize_transform_keyframe_values(value.values)
+				}
+			} else { effect.compositor_transform_keyframe_value_cache_ = none }
 		}
 	}
 }
