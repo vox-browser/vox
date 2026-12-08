@@ -504,7 +504,7 @@ fn (mut effect KeyframeEffect) install_processed_keyframes(input []BaseKeyframe)
 			effect.target_custom_properties_[name] = true
 		}
 		offset := keyframe.computed_offset or { continue }
-		set.keyframes_by_key[u64(offset * 100_000.0)] = resolved
+		set.keyframes_by_key[u64(css.keyframe_key_for_offset(offset))] = resolved
 	}
 	generate_initial_and_final_frames(mut set, effect.target_properties_)
 	generate_initial_and_final_custom_frames(mut set, effect.target_custom_properties_)

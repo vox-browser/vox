@@ -1158,7 +1158,7 @@ fn style_scope_resolve_keyframe_set_from_rule(rule &CSSRule) &KeyFrameSet {
 
 		keys := keyframe_rule.keyframe_keys()
 		for index, keyframe_key in keys {
-			key := int(keyframe_key.value() * animation_key_frame_key_scale_factor)
+			key := keyframe_key_from_scaled_offset(keyframe_key.value() * animation_key_frame_key_scale_factor)
 			if existing_keyframe := keyframe_set.keyframes_by_key[key] {
 				mut merged_keyframe := existing_keyframe
 				for property_id, value in resolved_keyframe.properties {
