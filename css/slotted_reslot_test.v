@@ -2,6 +2,40 @@ module css
 
 import dom
 
+fn test_slotted_rule_matching_observes_changes_to_the_assigned_slot() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut document_node := document.as_node()
+	mut host := document.create_element_ns(dom.namespace_html_uri, 'div')!
+	document_node.append_child(host.as_node())!
+	mut leaf := document.create_element_ns(dom.namespace_html_uri, 'span')!
+	leaf.set_attribute_value('class', 'target')
+	mut host_node := host.as_node()
+	host_node.append_child(leaf.as_node())!
+	shadow := host.attach_shadow(dom.ShadowRootInit{mode: .open})!
+	mut slot := document.create_element_ns(dom.namespace_html_uri, 'slot')!
+	slot.set_attribute_value('name', 'named')
+	mut shadow_node := unsafe { &dom.Node(shadow) }
+	shadow_node.append_child(slot.as_node())!
+	add_shadow_root_author_style_sheet(shadow, '::slotted(.target) { color: red }')
+
+	computer := StyleComputer.new(document)
+	subject := dom.AbstractElement.new(leaf, none)
+	style_before := computer.compute_style(subject)
+	assert leaf.as_node().assigned_slot_internal() == none
+	assert style_before.property(.color, .no)?.css_text != 'rgb(255, 0, 0)'
+
+	leaf.set_attribute_value('slot', 'named')
+	style_assigned := computer.compute_style(subject)
+	assert leaf.as_node().assigned_slot_internal() != none
+	assert style_assigned.property(.color, .no)?.css_text == 'rgb(255, 0, 0)'
+
+	slot.set_attribute_value('name', 'renamed')
+	style_after := computer.compute_style(subject)
+	assert leaf.as_node().assigned_slot_internal() == none
+	assert style_after.property(.color, .no)?.css_text == style_before.property(.color, .no)?.css_text
+}
+
 fn test_slotted_rules_skip_intermediate_reslotted_slot_elements() {
 	document := dom.Document.create(dom.url_about_blank())
 	mut outer_host := document.create_element_ns('http://www.w3.org/1999/xhtml', 'outer-host') or {

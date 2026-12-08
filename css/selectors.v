@@ -10,6 +10,7 @@ const selector_ancestor_hash_count = 8
 const selector_unbounded_sibling_invalidation_distance = int(0x3fffffff)
 const selector_html_namespace = 'http://www.w3.org/1999/xhtml'
 const check_all_selector_tag_documents = os.getenv('VOX_CHECK_ALL_SELECTOR_TAG_DOCUMENTS') == '1'
+const retain_selector_input_lookups = os.getenv('VOX_RETAIN_SELECTOR_INPUT_LOOKUPS') == '1'
 
 // This is a <complex-selector> in the spec. https://www.w3.org/TR/selectors-4/#complex
 pub enum SelectorKind {
@@ -2233,6 +2234,10 @@ fn fast_matches(selector Selector, element_to_match &dom.Element, shadow_host ?&
 	if !fast_matches_compound_selector(compound_selectors[compound_selectors.len - 1], current, shadow_host, mut context) {
 		return false
 	}
+	if !retain_selector_input_lookups && compound_selectors.len == 1
+		&& compound_selectors[0].combinator == .no_combinator {
+		return true
+	}
 
 	// NOTE: If we fail after following a child combinator, we may need to backtrack
 	//       to the last matched descendant. We store the state here.
@@ -2257,7 +2262,11 @@ fn fast_matches(selector Selector, element_to_match &dom.Element, shadow_host ?&
 					return false
 				}
 				left_compound_selector := compound_selectors[compound_selector_index]
-				mut ancestor := parent_element(current)
+				mut ancestor := if retain_selector_input_lookups {
+					parent_element(current)
+				} else {
+					backtrack_element
+				}
 				for ancestor != none {
 					ancestor_element := ancestor or { break }
 					if fast_matches_compound_selector(left_compound_selector, ancestor_element, shadow_host, mut context) {

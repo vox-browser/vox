@@ -2742,9 +2742,11 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 
 	scope.build_rule_cache_if_needed()
 
-	root_node := abstract_element.element().as_node().root()
-	shadow_root := root_node.as_shadow_root()
-	element_shadow_root := abstract_element.element().shadow_root()
+	element := abstract_element.element()
+	subject_node := element.as_node()
+	shadow_root := subject_node.root().as_shadow_root()
+	element_shadow_root := element.shadow_root()
+	assigned_slot := subject_node.assigned_slot_internal()
 	scope_rule_root := if scope_node := scope.node {
 		scope_node.as_shadow_root()
 	} else {
@@ -2753,17 +2755,16 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 
 	mut shadow_host := ?&dom.Element(none)
 	if element_shadow_root != none {
-		shadow_host = abstract_element.element()
+		shadow_host = element
 	} else if root := shadow_root {
 		shadow_host = root.host()
 	}
 
 	primary_cache := scope.rule_cache_for_cascade_origin(cascade_origin, qualified_layer_name)
-	subject_node := abstract_element.element().as_node()
 	// In the ordinary document tree there are no host, slot or part scopes
 	// which could contribute a rule after an empty primary lookup.
 	if !disable_pseudo_subject_rule_index && shadow_root == none && element_shadow_root == none
-		&& subject_node.assigned_slot_internal() == none {
+		&& assigned_slot == none {
 		if cache := primary_cache {
 			if pseudo_subject_rule_cache(cache, abstract_element) == none { return []ScopedMatchingRule{} }
 		} else {
@@ -2776,7 +2777,7 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 		style_computer.release_matching_rule_candidates(mut candidate_buffer, rules_to_run)
 	}
 	subject_is_reslotted_slot := subject_node.is_html_slot_element()
-		&& subject_node.root().is_shadow_root()
+		&& shadow_root != none
 	if rule_cache := primary_cache {
 		style_scope_add_cached_rules_to_run(style_computer, abstract_element, rule_cache, scope_rule_root, shadow_root, element_shadow_root, mut rules_to_run)
 	}
@@ -2795,10 +2796,12 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 		}
 	}
 
-	if !subject_is_reslotted_slot {
+	if !subject_is_reslotted_slot && (retain_selector_input_lookups || assigned_slot != none) {
 		style_scope_add_slotted_rules_for_available_scopes(style_computer, abstract_element, cascade_origin, qualified_layer_name, scope, shadow_root, element_shadow_root, mut rules_to_run)
 	}
-	style_scope_add_part_rules_for_available_scopes(style_computer, abstract_element, cascade_origin, qualified_layer_name, scope, shadow_root, element_shadow_root, mut rules_to_run)
+	if retain_selector_input_lookups || shadow_root != none {
+		style_scope_add_part_rules_for_available_scopes(style_computer, abstract_element, cascade_origin, qualified_layer_name, scope, shadow_root, element_shadow_root, mut rules_to_run)
+	}
 
  record_diagnostic_instruction_scope(12, diagnostic_scope_start)
 	// No selector can match when all ordinary, host, slot and part paths
@@ -2819,6 +2822,7 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 	if disable_lazy_repeated_rule_memo {
 		repeated_rule_matches.entries = map[u64]RepeatedRuleMatch{}
 	}
+	subject_pseudo := style_scope_pseudo_element_from_abstract_element(abstract_element)
 	for scoped_rule_to_run in rules_to_run {
 		// NOTE: When matching an element that is itself a shadow host against a
 		// rule from outside its own shadow root, we must not use the element as
@@ -2837,7 +2841,8 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 			}
 		}
 		mut shadow_host_to_use := shadow_host
-		if abstract_element.element().is_shadow_host() && !style_scope_optional_shadow_root_equal(rule_root, abstract_element.element().shadow_root()) {
+		own_root := if retain_selector_input_lookups { element.shadow_root() } else { element_shadow_root }
+		if own_root != none && !style_scope_optional_shadow_root_equal(rule_root, own_root) {
 			if root := rule_root {
 				shadow_host_to_use = root.host()
 			} else {
@@ -2846,27 +2851,23 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 		}
 
 		selector := rule_to_run.selector
-		mut rule_shadow_root_for_context := ?&dom.ShadowRoot(none)
-		if root := rule_root {
-			rule_shadow_root_for_context = unsafe { &dom.ShadowRoot(root) }
-		}
 		// Matching is synchronous. Reuse the context allocation while resetting
 		// every rule's subject, shadow traversal state and attempted metadata.
 		candidate_buffer.context = MatchContext{
 			style_sheet_for_rule: rule_to_run.sheet
-			subject: abstract_element.element()
+			subject: element
 			pseudo_argument: abstract_element.pseudo_argument
-			rule_shadow_root: rule_shadow_root_for_context
+			rule_shadow_root: rule_root
 			collect_per_element_selector_involvement_metadata: true
 			has_result_cache: style_scope_has_result_cache_boundary(style_computer)
 		}
 		mut selector_scope := ?&dom.ParentNode(none)
 		mut resolved_scope_root := ?&dom.Element(none)
 		if rule_to_run.scope_rule != none {
-			scope_root := style_scope_root_for_matching_rule(rule_to_run, abstract_element.element(), shadow_host_to_use, rule_root) or { continue }
+			scope_root := style_scope_root_for_matching_rule(rule_to_run, element, shadow_host_to_use, rule_root) or { continue }
 			resolved_scope_root = unsafe { &dom.Element(scope_root) }
 			selector_scope = unsafe { &dom.ParentNode(scope_root) }
-			if style_scope_elements_equal(scope_root, abstract_element.element())
+			if style_scope_elements_equal(scope_root, element)
 				&& !selector.contains_pseudo_class(.scope)
 				&& !selector.contains_the_nesting_selector() {
 				continue
@@ -2874,9 +2875,18 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 		}
 
 		mut did_match := false
+		pseudo := if retain_selector_input_lookups {
+			style_scope_pseudo_element_from_abstract_element(abstract_element)
+		} else {
+			subject_pseudo
+		}
 		if selector.is_slotted() {
-			if abstract_element.element().as_node().assigned_slot_internal() == none
-				|| subject_is_reslotted_slot {
+			mut slot := if retain_selector_input_lookups {
+				subject_node.assigned_slot_internal()
+			} else {
+				assigned_slot
+			}
+			if slot == none || subject_is_reslotted_slot {
 				style_scope_merge_attempted_pseudo_class_matches(mut attempted_pseudo_class_matches, candidate_buffer.context)
 				continue
 			}
@@ -2887,7 +2897,6 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 			// ::slotted() argument. For nested slots, find the slot that lives in
 			// the same shadow root as the rule.
 			mut matching_slot := ?&dom.HTMLSlotElement(none)
-			mut slot := abstract_element.element().as_node().assigned_slot_internal()
 			for {
 				current_slot := slot or { break }
 				if style_scope_optional_shadow_root_equal(style_scope_slot_node(current_slot).root().as_shadow_root(), rule_root) {
@@ -2897,7 +2906,7 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 				slot = style_scope_slot_node(current_slot).assigned_slot_internal()
 			}
 			if actual_slot := matching_slot {
-				candidate_buffer.context.slotted_element = abstract_element.element()
+				candidate_buffer.context.slotted_element = element
 				matching_slot_element := style_scope_matching_slot_element(actual_slot)
 				candidate_buffer.context.subject = matching_slot_element
 
@@ -2909,11 +2918,10 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 			}
 		} else if rule_to_run.scope_rule == none && rule_root == none
 			&& shadow_host_to_use == none && !selector.has_part_pseudo_element() {
-			did_match = match_repeated_rule_selector(selector, abstract_element.element(),
-				style_scope_pseudo_element_from_abstract_element(abstract_element),
+			did_match = match_repeated_rule_selector(selector, element, pseudo,
 				mut candidate_buffer.context, mut repeated_rule_matches, storage)
 		} else {
-			did_match = matches(selector, abstract_element.element(), shadow_host_to_use, mut candidate_buffer.context, style_scope_pseudo_element_from_abstract_element(abstract_element), selector_scope, .normal, none)
+			did_match = matches(selector, element, shadow_host_to_use, mut candidate_buffer.context, pseudo, selector_scope, .normal, none)
 		}
 
 		style_scope_merge_attempted_pseudo_class_matches(mut attempted_pseudo_class_matches, candidate_buffer.context)
@@ -2951,7 +2959,7 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 				shadow_root: style_scope_mut_shadow_root_option(rule_root)
 				resolved_scope_root: resolved_scope_root
 				scope_proximity: if root := resolved_scope_root {
-					style_scope_proximity(abstract_element.element(), root)
+					style_scope_proximity(element, root)
 				} else {
 					int(0x3fffffff)
 				}
