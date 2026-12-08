@@ -7,6 +7,7 @@ import os
 import platform
 
 const disable_tokenized_navigation_preloads = os.getenv('VOX_DISABLE_TOKENIZED_NAVIGATION_PRELOADS') != ''
+const retain_navigation_data_attribute_values = os.getenv('VOX_RETAIN_NAVIGATION_DATA_ATTRIBUTE_VALUES') == '1'
 
 struct TokenizedNavigationPreloads {
 	urls []string
@@ -46,7 +47,11 @@ fn tokenized_navigation_preloads(loaded LoadedPage, options NavigationPreloadOpt
 }
 
 fn collect_tokenized_navigation_preloads(markup string, base_url string, document_encoding string, options NavigationPreloadOptions) ?TokenizedNavigationPreloads {
-	mut tokenizer := html.HTMLTokenizer.new(markup)
+	mut tokenizer := if retain_navigation_data_attribute_values {
+		html.HTMLTokenizer.new(markup)
+	} else {
+		html.HTMLTokenizer.new_for_navigation_resource_discovery(markup)
+	}
 	mut styles := []string{}
 	mut scripts := []string{}
 	mut script_type_urls := []string{}

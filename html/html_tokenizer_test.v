@@ -403,6 +403,27 @@ fn test_duplicate_attributes_are_normalized() {
 	assert tokens[0].had_duplicate_attribute
 }
 
+fn test_navigation_resource_scan_ignores_only_quoted_data_values() {
+	input := '<img DATA-CACHEDHTML="&quot;<link href=wrong.css>\r\n한\x00" data-cachedhtml=duplicate data-other=unquoted data-single=\'<img src=wrong.png>&apos;\' src="real.png?a&amp;b"><link rel=stylesheet href=real.css>'
+	mut plain := HTMLTokenizer.new(input)
+	mut discovery := HTMLTokenizer.new_for_navigation_resource_discovery(input)
+	full := plain.next_token()?
+	filtered := discovery.next_token()?
+	assert full.attribute('data-cachedhtml')? == '"<link href=wrong.css>\n한\ufffd'
+	assert full.attribute('data-single')? == "<img src=wrong.png>'"
+	assert filtered.had_duplicate_attribute()
+	assert filtered.tag_attributes().map(it.local_name) == full.tag_attributes().map(it.local_name)
+	assert filtered.attribute('data-cachedhtml')? == ''
+	assert filtered.attribute('data-single')? == ''
+	assert filtered.attribute('data-other')? == 'unquoted'
+	assert filtered.attribute('src')? == 'real.png?a&b'
+	assert filtered.tag_attributes().last() == full.tag_attributes().last()
+	assert discovery.next_token()?.attribute('href')? == 'real.css'
+
+	mut incomplete := HTMLTokenizer.new_for_navigation_resource_discovery('<img data-template="&quot;<img src=wrong.png>')
+	assert incomplete.next_token()?.is_end_of_file()
+}
+
 fn test_tokenizer_replaces_each_wtf8_surrogate_and_preserves_scalar_input() {
 	source := '\ufeff한' + [u8(0xed), 0xa0, 0x80, 0xed, 0xb0, 0x80].bytestr() + '😀'
 	tokenizer := HTMLTokenizer.new(source)

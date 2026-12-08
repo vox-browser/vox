@@ -164,6 +164,7 @@ mut:
 	// Whether a parser has registered an adjusted-current-node in a non-HTML namespace. Always
 	// false in the standalone tokenizer (used only for CDATA in foreign content).
 	parser_in_foreign_content bool
+	omit_quoted_data_values   bool
 }
 
 fn decoded_html_string_for_tokenizer(input string) string {
@@ -1614,13 +1615,13 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 					if c := current {
 						if is_html_whitespace(c) {
 							continue
-						} else if c == `"` {
-							t.state = .attribute_value_double_quoted
-							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`"`, stop) }
-							continue
-						} else if c == `'` {
-							t.state = .attribute_value_single_quoted
-							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`'`, stop) }
+						} else if c == `"` || c == `'` {
+							t.state = if c == `"` { .attribute_value_double_quoted } else { .attribute_value_single_quoted }
+							if t.omit_quoted_data_values && t.current_token.attributes[li0].local_name.starts_with('data-')
+								&& t.skip_quoted_discovery_attribute(c, stop) {
+								continue
+							}
+							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(c, stop) }
 							continue
 						} else if c == `>` {
 							return t.switch_to_and_emit_current_token(.data)

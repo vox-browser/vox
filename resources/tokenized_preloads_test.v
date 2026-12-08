@@ -11,6 +11,7 @@ fn test_tokenized_navigation_preloads_match_full_discovery_with_raw_text_and_url
 		'<html><head><style>i:before{content:"<script src=bad.js>"}</style><link rel="preload" as="style" type="text/css; charset=utf-8" href="/x.css"><link rel="stylesheet" href="/x.css"></head><body><textarea><img src="fake.png"></textarea><img src="/x.css"><script src="/x.css"></script><script src="/right.js" type="APPLICATION/JAVASCRIPT"></script><script src="/data.json" type="application/json"></script></body></html>',
 		'<html><head><base href="https://preload.test/root/page"><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><link rel="stylesheet" href="page.css"></head><body></body></html>',
 		'<html><head><link rel="stylesheet" href="persistent.css"><link rel="stylesheet" title="A &amp; B" href="first.css"><script src="x.js"></script><link rel="stylesheet" title="A & B" href="second.css"></head><body></body></html>',
+		'<html><head><link data-preview="&quot;<link href=wrong.css>" rel="stylesheet" href="right.css"></head><body><img data-template=\'&lt;img src="wrong.png"&gt;\' src="real.png?a&amp;b"></body></html>',
 	] {
 		loaded := LoadedPage{url:'https://preload.test/root/page', markup:markup, content_type:'text/html;charset=utf-8'}
 		found := tokenized_navigation_preloads(loaded) or { panic('eligible preload input rejected') }
@@ -37,6 +38,7 @@ fn test_tokenized_navigation_preloads_keep_sensitive_contexts_on_the_full_parser
 		'<link rel="stylesheet" type="application/json" href="unused.css">',
 		'<link rel="alternate stylesheet" href="unused.css">', '<link rel="stylesheet" disabled href="unused.css">',
 		'<style title="Set">b{color:red}</style>',
+		'<img data-template="&quot;<img src=wrong.png>" DATA-TEMPLATE="duplicate" src="photo.png">',
 	] {
 		markup := '<html><head><link rel="stylesheet" href="early.css"></head><body>${content}</body></html>'
 		assert collect_tokenized_navigation_preloads(markup, 'https://preload.test/', 'UTF-8') == none
