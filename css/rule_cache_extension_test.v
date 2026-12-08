@@ -180,6 +180,38 @@ fn test_appended_sheets_extend_the_rule_cache_like_a_complete_build() {
 	assert extended.contains('size_queries=true')
 }
 
+fn test_rule_cache_indexes_selectors_and_effective_keyframes_in_sheet_order() {
+	mut document, head := extension_document()
+	defer { document.finalize() }
+	extension_add_sheet(document, head, '@keyframes pulse { from { opacity: 0.1 } } .tile { color: red }')
+	extension_add_sheet(document, head, '
+		@supports (display: block) {
+			.tile:is(:hover, :focus) { color: blue }
+			@keyframes pulse { from { opacity: 0.5 } }
+		}
+		@supports (display: nonsense) {
+			.tile:active { color: green }
+			@keyframes pulse { from { opacity: 0.9 } }
+		}
+	')
+	scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	cache := scope.rule_cache or { panic('missing rule cache') }
+	pulse := cache.author_rule_cache.main.rules_by_animation_keyframes['pulse'] or {
+		panic('missing effective keyframes')
+	}
+	start := pulse.keyframes_by_key[0] or { panic('missing start keyframe') }
+	opacity := start.properties[.opacity] or { panic('missing opacity') }
+	assert opacity.css_text == '0.5'
+	for pseudo in [PseudoClass.hover, .focus] {
+		pseudo_cache := scope.get_pseudo_class_rule_cache(pseudo) or { panic('missing pseudo cache') }
+		tile := pseudo_cache.rules_by_class['tile'] or { panic('missing pseudo selector') }
+		assert tile.len == 1
+	}
+	active_cache := scope.get_pseudo_class_rule_cache(.active) or { panic('missing active cache') }
+	assert 'tile' !in active_cache.rules_by_class
+}
+
 fn test_appended_invalidation_batch_preserves_published_match_sets() {
 	mut document, head := extension_document()
 	defer { document.finalize() }

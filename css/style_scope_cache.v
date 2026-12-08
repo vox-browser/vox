@@ -833,11 +833,18 @@ fn style_scope_namespace_filter_for_rule(selector Selector, sheet &CSSStyleSheet
 	return default_namespace
 }
 
-fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
-	if rule.type_ !in [.style, .nested_declarations] { return }
+fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 	mut context := unsafe { &RuleCacheBuildContext(raw_context) }
-	mut scope := unsafe { &StyleScope(context.scope) }
 	mut rule_caches := unsafe { &RuleCaches(context.rule_caches) }
+	if rule.type_ == .keyframes {
+		// Keyframe names follow sheet order, even when an identical sheet's
+		// selector rules share an index with another copy.
+		mut main_cache := rule_caches.main
+		style_scope_add_keyframes_rule_to_cache(mut main_cache, rule)
+		return
+	}
+	if rule.type_ != .style && rule.type_ != .nested_declarations { return }
+	mut scope := unsafe { &StyleScope(context.scope) }
 	sheet := context.sheet
 	cascade_origin := context.cascade_origin
 	mut mutable_insights := unsafe { &SelectorInsights(context.insights) }
@@ -937,16 +944,13 @@ fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
 		matching_rule.pseudo_element = pseudo_element
 
 		for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
+			if !selector.contains_pseudo_class(pseudo_class) { continue }
 			mut pseudo_class_cache := scope.pseudo_class_rule_cache[pseudo_class] or {
 				continue
 			}
-			if selector.contains_pseudo_class(pseudo_class) {
-				// For pseudo class rule caches we intentionally pass no
-				// pseudo-element, because we don't want to bucket pseudo
-				// class rules by pseudo-element type.
-				pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
-				pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
-			}
+			// Pseudo-class lookups ignore pseudo-element buckets.
+			pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
+			pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
 		}
 
 		rule_cache.add_rule(matching_rule, pseudo_element, contains_root_pseudo_class)
@@ -1035,13 +1039,10 @@ fn (mut scope StyleScope) cache_rules_of_sheets(cascade_origin CascadeOrigin, in
 			invalidation: invalidation
 			duplicate_group: duplicate_group
 		}
-		sheet.for_each_effective_rule_with_context(.preorder, voidptr(&context), style_scope_cache_style_rule)
+		sheet.for_each_effective_rule_with_context(.preorder, voidptr(&context), style_scope_cache_rule)
 		if context.prepared_invalidation_selectors > 0 {
 			eprintln('VOX_UA_SELECTOR_INVALIDATION selectors=${context.prepared_invalidation_selectors}')
 		}
-
-		// Loosely based on https://drafts.csswg.org/css-animations-2/#keyframe-processing
-		sheet.for_each_effective_rule_with_context(.preorder, voidptr(rule_caches.main), style_scope_cache_keyframes_rule)
 	}
 }
 
