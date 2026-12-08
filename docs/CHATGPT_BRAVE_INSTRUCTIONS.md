@@ -70267,3 +70267,38 @@ diagnostic. The fresh visit passed the built-in display and fault recorder
 checks, removed both raw logs, and returned zero from the browser, verifier
 and guard. In the timeout, the gap occurred before a conversation update
 reached the curl request server. The reason for that gap remains unresolved.
+
+### Trace the document Fetch call before curl
+
+Commit `48051cea3` adds document Fetch receipts to `--trace-transfers`.
+They record entry to LibJS's `fetch()` binding, its resolved target, and
+request construction rejection, abort, dispatch, network error or response.
+The trace uses the input's existing WebIDL conversion and does not invoke
+its author-defined getters or coercions again. It records the origin and
+path without query strings or fragments. The verifier retains events for the
+guest conversation routes and a count of rejected calls that had no HTTP
+target. It removes the temporary raw log after the visit.
+
+The focused fixture checked one input coercion, a thrown conversion error,
+an already-aborted request, a response and a simulated network error. Its
+first run used a URL outside the fixture's failure rule. After correcting
+the URL, all ten native Fetch tests passed with V `7ffce10` under default GC
+and `-gc none`, and with the staged preallocation compiler, `-d vox_js_heap`
+and arena poisoning. Build and runtime guards exited zero for all three
+modes. All 52 guest-verifier and archive-driver tests passed.
+
+Commit `b122ccd81` also checks a Fetch option getter that changes the
+document base URL. The trace records the URL from the real request
+conversion, which uses the changed base. All ten native Fetch tests passed
+again in the three memory modes after that change.
+
+The managed production build stopped on deprecated `usize` declarations
+in `native/jpeg.v` and a cast in `resources/image_transfer_queue.v`. Live
+validation of the document Fetch trace is pending a published bundle.
+The previously published executable `b17274841` had SHA-256
+`3104bbe9d9720b8f9568fe5d5e927f7472789f00b81eb5f7371d2ba5d8e27d27`.
+Its fresh LibJS visit used the built-in display and reproduced the reply
+timeout after three setup POSTs completed with HTTP 200 and libcurl result
+zero. The compatible verifier recorded `document_fetch: null`, removed its
+raw logs, and confirmed installation of the fault recorder. The browser
+exited zero, and the verifier and guard exited 1.
