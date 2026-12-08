@@ -63,3 +63,126 @@ The HTML `hidden` reflection fix was also exercised on executable
 `1780e70f7f4a78924a45686838694fd8c3684951b2507642bcb158897ed4ea0d`.
 The document completed with the same pixel gap and zero native script
 exceptions. The checked-in Brave image and archive hashes matched throughout.
+
+The legacy `document.all` binding restored the four sidebar icons. On executable
+`852709ac4599cc58c1a062bb780e104a006c252554bbdd84e0ad8224c54a9c43`,
+147,401 pixels differed, with 6,605 differing by more than three levels. The
+binding supports indexed and named access and calls. JavaScriptCore's public
+embedding API leaves the legacy `typeof`, boolean and loose-equality behavior
+unimplemented.
+
+Executable `783034d51124a1db1e05e28b1f616f8aa3ff56f5ea214b6ee95af22b49f16cf7`
+restored the masthead menu icon by preserving author properties during
+custom-element upgrade. It also painted the consent button rims using the two
+opaque gradient masks. The managed receipt is `20261208-220147-3c2547d4`
+at commit `9b0d5104f`. Both engines completed the offline readiness check,
+Brave matched all 960,000 reference pixels, and Vox reported zero native
+script exceptions. The exact cross-browser check exited 1 with this result.
+
+| Metric | Result |
+| --- | ---: |
+| Differing pixels | 144,111 of 960,000 |
+| Pixels differing by more than 3 levels | 2,498 |
+| Pixels differing by more than 10 levels | 1,017 |
+| Pixels differing by more than 25 levels | 367 |
+| Maximum channel error | 37 |
+| Mean absolute channel error | 0.1378 |
+
+The same executable completed a fresh-profile live navigation to
+`https://www.youtube.com/` using the local network proxy. At 1200×800 and
+scale 1, JavaScriptCore reached `complete`. The masthead, search field,
+signed-out feed and consent dialog rendered with zero reported script errors.
+The placeholder skeleton was absent. The browser and 3 GiB memory guard both
+exited 0. A separate startup smoke check and four SVG reftests covering image
+replacement, hidden inherited styles and ID collisions passed. Each SVG
+reftest had zero pixel differences.
+
+The device-pixel mask snapping change in `6d2909bba` made the square corners
+exact in a separate 32-box gradient-mask reduction. Differences across all
+boxes fell from 8,064 to 2,586, with the residual confined to the rounded boxes.
+On the unmodified homepage, executable
+`41995b314ac35911454e4e602a0030d7aedbec17db741d8cb8d74c72927d7b72`
+differed in 144,092 pixels, with a maximum error of 36 and 2,498 pixels
+differing by more than three levels.
+
+The isolated blurred-highlight fixture reproduced an 18-level difference
+when the source crossed an overflow clip. Moving the clip to the filter
+output in `9b0499f64` reduced the maximum error to 2 in that fixture. With
+the original replay, executable
+`e3cf53abf90daad2ff3a3388e91c6e60050ce0bae8f9415cf5b27c34feab278b`
+differed in 140,888 pixels, with 433 differing by more than three levels.
+The largest channel error was 40 and the mean absolute channel error was
+0.1203. Both browsers reached document readiness with the pinned HTML
+hash, Brave matched every reference pixel, and Vox reported zero native
+script errors. The exact replay check exited 1. This executable also passed a
+fresh live navigation with the same signed-out readiness checks.
+
+The feed card's thin border had matching computed styles and box geometry,
+but its paint commands were discarded after consent opened. `6caad1b40`
+keeps the viewport inside the root raster interest rectangle when the root's
+scrollable content is smaller. The border returned on executable
+`7bf24498a2b4646802c5a384b50738707a12a6da3b4b5ef03d06a85aab6cbe64`
+from managed receipt `20261208-222448-b769a091`. The original replay differed
+in 140,721 pixels, with 141 differing by more than three levels and a mean
+absolute channel error of 0.1132. A fresh live navigation, the startup smoke
+check and all four SVG reftests passed on this executable.
+
+`55529c9fa` retained the original corner radii where the snapped mask image
+edges cut the rounded clip. This reduced the strict replay to 140,619
+differing pixels on executable
+`ac9ca3dece0f16d45ead099ef915e3a187fe9f4c531e8e4d276e308594950857`.
+Only 37 pixels differed by more than three levels, and the maximum channel
+error fell to 10. The standalone mask reduction fell from 2,586 to 2,328
+differing pixels and from maximum error 255 to 75. Startup and all four SVG
+reftests passed again. The strict comparison still requires zero differences.
+
+The default cookie blocker previously hid YouTube's consent lightbox and
+left its separate backdrop across the viewport. `16818d577` preserves
+consent lightboxes and their controls, and the exact comparison now runs
+with the ordinary blocker enabled. Executable
+`e4433f7c625281177c515feab6b6271d1544cfe1b03ece649b0ae73b151f87c5`
+from managed receipt `20261208-223339-c8578fb8` produced a Vox PNG identical
+to the preceding replay, with the same 140,619 differing pixels against
+Brave. The independent Brave capture matched all 960,000 reference pixels.
+Of the differing pixels, 137,968 differed by one level, including 107,326
+in the backdrop band. Both browsers reached readiness, Vox reported zero
+native script errors, and the exact check exited 1.
+
+The same executable loaded the live homepage with the default blocker in a
+fresh profile. The feed and consent dialog rendered, the two consent buttons
+had nonzero layout, and the audit found zero blocked elements, skeleton
+elements or native script errors. The live browser, startup check, four
+pixel-exact SVG regressions and their memory guards exited 0.
+
+## Reduced backdrop case
+
+A standalone black fixed backdrop at opacity 0.3 and a shadowed white box
+reproduce the main low-level difference without page scripts. Save this HTML
+and open it in a 1200×800 document viewport at scale 1.
+
+```html
+<!doctype html>
+<style>
+  html, body { margin: 0; background: white; }
+  #backdrop { position: fixed; inset: 0; background: black; opacity: .3; }
+  #dialog {
+    position: fixed; left: 250px; top: 0; width: 700px; height: 800px;
+    background: white; border-radius: 2px;
+    box-shadow: 0 16px 24px 2px rgba(0,0,0,.14),
+                0 6px 30px 5px rgba(0,0,0,.12),
+                0 8px 10px -5px rgba(0,0,0,.4);
+  }
+</style>
+<div id="backdrop"></div><div id="dialog"></div>
+```
+
+The reduction produced 138,028 differing pixels with a maximum channel
+error of 2 under the original GPU settings. At the left edge, Brave renders
+gray 179 from rows 211 through 464 and gray 178 elsewhere. Vox renders gray
+178 from top to bottom. A fresh Brave run with `--disable-gpu-rasterization`
+also renders gray 178 from top to bottom, with GPU compositing still enabled.
+`--disable-gpu` produces the same flat column. A trace of the default run
+confirmed Graphite and GPU rasterization, and the traced screenshot matched
+the untraced reduction byte for byte. The full-page comparison keeps the
+original GPU settings and reference. The highest remaining errors in that
+comparison are on the outline of the consent dialog's sign-in button.
