@@ -12,6 +12,7 @@ pub:
 	upgrade fn (voidptr, &Element, &CustomElementDefinition) ! = unsafe { nil }
 	// Invoke a lifecycle callback reaction with the element as this value.
 	invoke fn (voidptr, &Element, CustomElementCallbackReaction) ! = unsafe { nil }
+	enqueue_in_active_scope fn (&Element) bool = unsafe { nil }
 }
 
 pub fn (mut document Document) set_custom_element_construction_hook(hook ?CustomElementConstructionHook) {
@@ -112,10 +113,9 @@ pub fn (d &Document) has_pending_custom_element_reactions() bool {
 }
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#invoke-custom-element-reactions
-// The compact script bridge has no per-operation [CEReactions] stack. It
-// drains the backup element queue at its replay boundaries instead: after
-// define(), after queued script writes reach the native tree, and after task
-// replays. A nested request leaves newly queued elements to the active drain.
+// Drain backup reactions at the script bridge's replay boundaries. A nested
+// drain leaves backup work to its caller. Explicit [CEReactions] scopes have
+// their own queues and can finish while a backup callback is running.
 pub fn (mut d Document) invoke_custom_element_reactions() {
 	if d.custom_element_reaction_backup_queue.len == 0 || d.invoking_custom_element_reactions {
 		return
@@ -127,22 +127,34 @@ pub fn (mut d Document) invoke_custom_element_reactions() {
 	for d.custom_element_reaction_backup_queue.len > 0 {
 		mut element := d.custom_element_reaction_backup_queue[0]
 		d.custom_element_reaction_backup_queue.delete(0)
-		for {
-			reactions := element.take_custom_element_reactions()
-			if reactions.len == 0 { break }
-			for reaction in reactions {
-				match reaction {
-					CustomElementUpgradeReaction {
-						element.upgrade_element(reaction.custom_element_definition) or {
-							hook.report(hook.target, err)
-						}
-					}
-					CustomElementCallbackReaction {
-						hook.invoke(hook.target, element, reaction) or { hook.report(hook.target, err) }
-					}
+		invoke_element_custom_reactions(mut element, hook)
+	}
+	d.processing_custom_element_reaction_backup_queue = false
+}
+
+pub fn invoke_scoped_custom_element_reactions(queue []&Element) {
+	for queued in queue {
+		mut element := unsafe { &Element(queued) }
+		hook := element.document().custom_element_construction_hook_ or { continue }
+		if hook.upgrade == unsafe { nil } || hook.invoke == unsafe { nil } { continue }
+		invoke_element_custom_reactions(mut element, hook)
+	}
+}
+
+fn invoke_element_custom_reactions(mut element Element, hook CustomElementConstructionHook) {
+	for {
+		// Leave later reactions in the queue while author code runs. A nested
+		// DOM operation on this element can encounter those reactions as well.
+		reaction := element.take_next_custom_element_reaction() or { return }
+		match reaction {
+			CustomElementUpgradeReaction {
+				element.upgrade_element(reaction.custom_element_definition) or {
+					hook.report(hook.target, err)
 				}
+			}
+			CustomElementCallbackReaction {
+				hook.invoke(hook.target, &element, reaction) or { hook.report(hook.target, err) }
 			}
 		}
 	}
-	d.processing_custom_element_reaction_backup_queue = false
 }

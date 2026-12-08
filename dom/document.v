@@ -4836,6 +4836,11 @@ pub fn (mut d Document) remove_element_by_id(id string, element &Element) {
 }
 
 pub fn (mut d Document) enqueue_custom_element_reaction_element(element &Element) {
+	if hook := d.custom_element_construction_hook_ {
+		if hook.enqueue_in_active_scope != unsafe { nil } && hook.enqueue_in_active_scope(element) {
+			return
+		}
+	}
 	for queued in d.custom_element_reaction_backup_queue {
 		if voidptr(queued) == voidptr(element) {
 			return

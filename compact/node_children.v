@@ -4,6 +4,7 @@ module main
 import browserjs
 import browserjs.querywire
 import dom
+import html
 import os
 import platform
 import x.json2
@@ -134,21 +135,27 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 			created
 		}
 		was_connected := child.is_connected()
-		if action == 'insertNode' {
-			reference_key := request.reference
-			mut reference := ?&dom.Node(none)
-			if reference_key != '' {
-				reference = binding.node_for_key(reference_key) or { return error('TypeError: Invalid reference node') }
-			}
-			parent.pre_insert(child, reference)!
-		} else {
-			parent.append_child(child)!
+		mut reference := ?&dom.Node(none)
+		if action == 'insertNode' && request.reference != '' {
+			reference = binding.node_for_key(request.reference) or { return error('TypeError: Invalid reference node') }
 		}
+		compact_insert_node_with_reactions(mut parent, child, reference)!
 		if connected || was_connected { binding.note_node_tree_mutation() }
 		return binding.encode_node_state(child)
 	}
 	if connected { binding.note_node_tree_mutation() }
 	return json2.encode(root.text_content() or { '' })
+}
+
+fn compact_insert_node_with_reactions(mut parent dom.Node, child &dom.Node, reference ?&dom.Node) ! {
+	mut agent := html.relevant_similar_origin_window_agent()
+	agent.custom_element_reactions_stack.push_element_queue()
+	defer {
+		if queue := agent.custom_element_reactions_stack.pop_element_queue() {
+			dom.invoke_scoped_custom_element_reactions(queue)
+		}
+	}
+	parent.pre_insert(child, reference)!
 }
 
 fn (mut binding CompactElementQueryBinding) note_node_tree_mutation() {

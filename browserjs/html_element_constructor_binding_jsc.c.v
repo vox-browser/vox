@@ -60,6 +60,7 @@ pub fn (mut runtime Runtime) install_html_element_constructor_binding(wrap HTMLE
 		report: report_javascript_custom_element_exception
 		upgrade: upgrade_javascript_custom_element
 		invoke: invoke_javascript_custom_element_callback
+		enqueue_in_active_scope: html.enqueue_in_active_custom_element_reaction_scope
 	})
 	runtime.add_close_handler(fn [owner, document] () {
 		mut mutable_document := unsafe { &dom.Document(document) }

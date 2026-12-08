@@ -4783,8 +4783,6 @@ pub fn (e &Element) has_registered_intersection_observer(observer voidptr) bool 
 fn (mut e Element) enqueue_an_element_on_the_appropriate_element_queue() {
 	// 1. Let reactionsStack be element's relevant agent's custom element reactions stack.
 	// 2. If reactionsStack is empty, add element to reactionsStack's backup element queue.
-	// The current V port has no HTML agent or microtask queue, so the backup queue
-	// is stored on the node document and processed by future custom-element runtime wiring.
 	mut document := unsafe { &Document(e.document()) }
 	document.enqueue_custom_element_reaction_element(e)
 }
@@ -4807,6 +4805,15 @@ pub fn (mut e Element) take_custom_element_reactions() []CustomElementReaction {
 	state.reactions = []CustomElementReaction{}
 	e.custom_data_ = state
 	return reactions
+}
+
+fn (mut e Element) take_next_custom_element_reaction() ?CustomElementReaction {
+	if e.custom_data_ == unsafe { nil } || e.custom_data_.reactions.len == 0 { return none }
+	reaction := e.custom_data_.reactions[0]
+	mut state := e.copy_custom_data()
+	state.reactions = state.reactions[1..]
+	e.custom_data_ = state
+	return reaction
 }
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#enqueue-a-custom-element-upgrade-reaction
