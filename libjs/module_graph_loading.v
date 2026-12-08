@@ -6,7 +6,7 @@ import platform
 import processmetrics
 
 const reuse_module_graph_requests = os.getenv('VOX_LIBJS_REUSE_MODULE_REQUEST_LIST') != '0'
-const skip_loaded_module_graphs = os.getenv('VOX_LIBJS_SKIP_LOADED_MODULE_GRAPHS') != '0'
+const skip_loaded_module_graphs = os.getenv('VOX_LIBJS_SKIP_LOADED_MODULE_GRAPHS') == '1'
 
 // CyclicModule.cpp::InnerModuleLoading / ContinueModuleLoading. The embedding
 // loader owns I/O; completion may be immediate or arrive on its event loop.
