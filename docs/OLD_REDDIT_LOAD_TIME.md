@@ -3,6 +3,121 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 native window creation and first canvas update
+
+Four instrumented captures on production receipt `20261208-175143-c5e2bfaa`
+put the first AppKit canvas update 23.205–26.582 ms after the first redraw
+request, at one-minute launch loads of 2.96–3.12 on the 18-CPU host. The four
+captures passed and the 3 GiB guard exited zero at 754,761,728 sampled bytes.
+
+Commit `e3473cd03` requested an initial AppKit view display on the main queue
+after the canvas moved into its window. The prepared-wake and retained-capture
+tests passed under manual and automatic reference counting. The managed
+33-unit parallel C `-prod` build at `20261208-175557-0ea70392` and its
+headless smoke both passed, sampling 11,411,865,600 and 91,914,240 guarded
+bytes. The staged executable SHA-256 was
+`44530c8205a61fe0b091245a7e3bc0cd021bc6b25e82a229614a92de67d3937a`.
+Its probe never reached the added display call. The two candidate/control
+pairs, with `VOX_RETAIN_APPKIT_INITIAL_FRAME_SCHEDULE=1` in the control,
+were 2389.718/1725.054 and 1804.072/1784.341 ms at launch loads of 65.69–67.14.
+The four captures passed at 751,091,712 guarded bytes. Commit `320150887`
+restored the original scheduling, and both native test modes passed again.
+
+Separate diagnostics on the original executable used temporary probes. Asking
+the window to display finished before the canvas began updating. Asking the
+canvas layer to display began its first update within 0.05 ms of the startup
+delegate returning, compared with 3.28–3.58 ms in its control. The latter
+pump also produced nested AppKit update attempts. Across four passive startup
+captures under heavy host load, the browser window initializer took
+35.116–43.490 ms of the delegate's 50.767–65.398 ms. The temporary Sokol window
+initializer took 1.314–6.975 ms. The launch-to-PNG times below include profiling
+overhead and show the variation of this host. All 12 captures passed and
+their three 3 GiB guards exited zero, sampling 757,268,480, 760,512,512 and
+750,288,896 bytes respectively.
+
+| Probe | First pair (ms) | Second pair (ms) | One-minute launch load |
+| --- | ---: | ---: | ---: |
+| Window display / control | 2195.979 / 1934.016 | 1797.898 / 1786.061 | 63.10–65.48 |
+| Layer display / control | 1890.660 / 2077.324 | 1877.248 / 2005.899 | 65.32–67.94 |
+| Passive window timing / repeat | 1978.665 / 1732.696 | 1971.526 / 1821.116 | 64.01–67.48 |
+
+Temporarily passing `defer:YES` to the browser's window initializer reduced
+its two sampled wall times to 23.521 and 22.929 ms from 48.011 and 43.414 ms.
+The full startup delegate changed to 58.180 and 57.891 ms from 67.630 and
+61.977 ms. The temporary window consumed some of the saved time. Both
+instrumented pairs passed at 756,432,896 guarded bytes and guard exit zero.
+Their launch-to-PNG times were 1985.873/1782.391 and 1751.483/1805.465 ms.
+
+The next two cohorts used the same injected initializer in both arms with no
+stage logging. The candidate set `VOX_FORCE_WINDOW_DEFER=1`. The second
+cohort reversed which arm started first. This was a provisional test of the
+window initializer on the existing executable.
+
+| Pair | Deferred (ms) | Control (ms) | Deferred, reverse (ms) | Control, reverse (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1921.239 | 1733.694 | 1594.477 | 1715.157 |
+| 2 | 1626.907 | 1651.811 | 1651.107 | 1752.918 |
+| 3 | 1680.436 | 1616.234 | 1648.912 | 1700.112 |
+| 4 | 1655.494 | 1626.110 | 1724.262 | 1670.288 |
+| 5 | 1678.005 | 1669.168 | 1677.629 | 1737.151 |
+| 6 | 1665.109 | 1614.882 | 1649.696 | 1711.162 |
+| 7 | 1655.954 | 1596.194 | 1646.012 | 1644.446 |
+
+Deferring added 50.226 ms in the first order and saved 59.522 ms in the
+reverse order at the paired medians. The pooled paired median was a
+5.202 ms delay. All captures passed at launch loads of 49.57–59.31 and
+57.32–59.68, with guard exits zero and peaks of 732,659,712 and
+737,558,528 bytes. The startup probes showed no repeatable whole-load gain.
+All window initialization probes remained temporary.
+
+### Brave comparison on restored scheduling
+
+The published production executable at `6e8231e9b` already contained the
+restored source. Both comparisons used its SHA-256
+`2fceb267f0ce12b75e94026ae8355614c6b70a662614792d8136d2ba8defbc3e`
+under the shared bundle lease. The parallel C build used 33 units and
+literal `-prod`. Brave reported Chromium `158.0.8127.108`. Brave executable
+and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The Vox AVIF helper SHA-256 was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+
+The 148-response replay at the original URL retained manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+The endpoint was a completed document PNG, including CDP delivery in Brave.
+Both browsers used fresh processes and private profiles and HTTP caches.
+The viewport was 1024×768 at 1× and OS filesystem and graphics caches were
+retained. All runs checked the five original external script responses,
+the 25 ordered posts and the established per-engine RGBA references.
+Vox passed its LibJS execution audit with JavaScriptCore uninitialized.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1687.433 | 2041.862 | 927.221 | 1217.904 |
+| 2 | 1756.675 | 1935.032 | 868.178 | 1172.387 |
+| 3 | 1609.529 | 1908.962 | 987.255 | 1177.153 |
+| 4 | 1583.509 | 1946.398 | 995.430 | 1269.730* |
+| 5 | 1657.363 | 1887.096 | 839.308 | 1233.538 |
+| 6 | 1601.476 | 1940.721 | 886.553 | 1185.290 |
+| 7 | 1689.478 | 2040.216 | 890.319 | 1232.161 |
+
+With the established 750 ms settle, all seven pairs passed and Vox used
+17.19% less elapsed time by the paired median (ratio 0.82809). Its paired
+median lead was 339.245 ms, leaving a 261.327 ms median shortfall against
+30%. The slowest Vox divided by the fastest Brave was 0.93089. The guard
+exited zero, adopted all seven Brave roots and sampled 997,425,152 bytes
+at one-minute launch loads of 62.39–75.22.
+
+The separate ready-only attempt began with Brave. Pair four (*) differed
+from Brave's reference in 5,147 RGBA pixels. Including every attempt, the
+descriptive paired median ratio was 0.74796 and the slowest Vox divided
+by the fastest Brave was 0.84906. This cohort failed the reference audit.
+All browser exits were zero. The guard exited 2, adopted all seven Brave
+roots and sampled 1,186,725,888 bytes at launch loads of 61.03–73.92.
+A fresh signed-out live request redirected to Reddit sign-in and returned
+HTTP 403.
+
 ## December 8 layout invalidation before the first build
 
 On baseline receipt `20261208-173256-f39c53ae`, four instrumented
