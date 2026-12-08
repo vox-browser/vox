@@ -420,18 +420,21 @@ pub fn (demuxer &TrackBufferDemuxer) total_bytes() int {
 	return demuxer.total_bytes_
 }
 
-fn (demuxer &TrackBufferDemuxer) frame_is_evictable(frame DemuxedCodedFrame, current_time f64) bool {
-	mut protected_start := current_time
-	mut protected_end := current_time
-	if cursor_time := demuxer.cursor_presentation_timestamp_ {
-		if cursor_time < protected_start {
-			protected_start = cursor_time
-		}
-		if cursor_time > protected_end {
-			protected_end = cursor_time
-		}
+// Protect the active reader and the keyframe a new reader or seek would use.
+// Counting candidates must not move the live cursor.
+fn (demuxer &TrackBufferDemuxer) protected_presentation_range(current_time f64) (f64, f64) {
+	mut start := current_time
+	mut end := current_time
+	if cursor := demuxer.cursor_presentation_timestamp_ {
+		if cursor < start { start = cursor }
+		if cursor > end { end = cursor }
 	}
-	return frame.timestamp < protected_start || frame.timestamp > protected_end
+	if run_index, frame_index := demuxer.keyframe_position_for_time(current_time) {
+		seek_time := demuxer.runs_[run_index].frames[frame_index].timestamp
+		if seek_time < start { start = seek_time }
+		if seek_time > end { end = seek_time }
+	}
+	return start, end
 }
 
 fn (demuxer &TrackBufferDemuxer) run_ends_at_last_appended_frame(run FrameRun) bool {
@@ -443,13 +446,14 @@ pub fn (demuxer &TrackBufferDemuxer) earliest_evictable_frame_timestamp(current_
 	if demuxer.runs_.len == 0 {
 		return none
 	}
+	protected_start, _ := demuxer.protected_presentation_range(current_time)
 	run := demuxer.runs_[0]
 	mut frame_count := 0
 	for frame in run.frames {
 		if frame_count > 0 && frame.is_keyframe {
 			break
 		}
-		if !demuxer.frame_is_evictable(frame, current_time) {
+		if frame.timestamp >= protected_start {
 			return none
 		}
 		frame_count++
@@ -478,7 +482,8 @@ pub fn (demuxer &TrackBufferDemuxer) latest_evictable_frame_timestamp(current_ti
 		return none
 	}
 	frame := run.frames.last()
-	if !demuxer.frame_is_evictable(frame, current_time) {
+	_, protected_end := demuxer.protected_presentation_range(current_time)
+	if frame.timestamp <= protected_end {
 		return none
 	}
 	return frame.timestamp
@@ -604,8 +609,8 @@ pub fn (demuxer &TrackBufferDemuxer) select_fast_seek_target_for_track(target f6
 	return best_timestamp or { target }
 }
 
-pub fn (mut demuxer TrackBufferDemuxer) seek_to_most_recent_keyframe(timestamp f64) ! {
-	run_index := demuxer.find_run_to_play_from(timestamp) or { return error('NeedMoreData') }
+fn (demuxer &TrackBufferDemuxer) keyframe_position_for_time(timestamp f64) ?(int, int) {
+	run_index := demuxer.find_run_to_play_from(timestamp) or { return none }
 	run := demuxer.runs_[run_index]
 	mut keyframe_index := 0
 	for index in 1 .. run.frames.len {
@@ -615,6 +620,12 @@ pub fn (mut demuxer TrackBufferDemuxer) seek_to_most_recent_keyframe(timestamp f
 			keyframe_index = index
 		}
 	}
+	return run_index, keyframe_index
+}
+
+pub fn (mut demuxer TrackBufferDemuxer) seek_to_most_recent_keyframe(timestamp f64) ! {
+	run_index, keyframe_index := demuxer.keyframe_position_for_time(timestamp) or { return error('NeedMoreData') }
+	run := demuxer.runs_[run_index]
 	demuxer.current_run_ = run_index
 	demuxer.current_frame_ = keyframe_index
 	demuxer.cursor_presentation_timestamp_ = run.frames[keyframe_index].timestamp
