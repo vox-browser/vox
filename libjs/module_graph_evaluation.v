@@ -99,7 +99,7 @@ fn (mut module_record SourceTextModule) inner_module_evaluate(mut vm VM, mut sta
 	module_record.module_dfs_ancestor = state.index
 	state.index++
 	state.stack << &module_record
-	for request in module_record.requested_module_requests() {
+	for request in module_record.graph_module_requests() {
 		vm.consume_execution_budget()!
 		mut target := module_record.imported_source_module(mut vm, request)!
 		target.inner_module_evaluate(mut vm, mut state, limits)!

@@ -318,10 +318,53 @@ fn test_import_bindings_reject_assignment_without_changing_the_exporter() {
 }
 
 fn test_module_requests_deduplicate_attribute_sets_without_requiring_key_order() {
-    mut vm := VM.create()
-    create_simple_execution_context(mut vm)
-    module_record := SourceTextModule.parse('import "./a.js" with {type:"json",mode:"x"};import "./a.js" with {mode:"x",type:"json"};',vm.realm(),'/main.js',unsafe { nil })!
-    assert module_record.requested_module_requests().len==1
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	module_record := SourceTextModule.parse('import "./a.js" with {type:"json",mode:"x"};' +
+		'import "./b.js";export * from "./a.js" with {mode:"x",type:"json"};' +
+		'import "./a.js" with {mode:"y",type:"json"};', vm.realm(), '/main.js', unsafe { nil })!
+	mut requests := module_record.requested_module_requests()
+	assert requests.map(it.module_specifier.str()) == ['./a.js', './b.js', './a.js']
+	assert requests[0].attributes[0].key.str() == 'type'
+	assert requests[2].attributes[0].value.str() == 'y'
+	requests[0].attributes[0].value = utf16_string('edited')
+	requests.delete(1)
+	retained := module_record.requested_module_requests()
+	assert retained.len == 3
+	assert retained[0].attributes[0].value.str() == 'json'
+}
+
+fn test_graph_requests_are_isolated_from_host_edits_to_cached_module_attributes() {
+	mut fixture := new_module_graph_fixture({
+		'/source.js': 'export let value=42;'
+		'/entry.js': 'import {value} from "./source.js" with {mode:"x"};' +
+			'export const answer=value;import "./source.js" with {mode:"x"};'
+	})!
+	mut entry := fixture.modules['/entry.js']!
+	summary := entry.module_summary()?
+	mut writer := CodeWriter{}
+	writer.module_summary(summary)
+	mut reader := CodeReader{bytes: writer.bytes, views: true}
+	entry.summary_ = reader.module_summary()!
+	source := fixture.modules['/source.js']!
+	fixture.vm.host_load_imported_module = fn [source] (referrer ImportedModuleReferrer,
+		request ModuleRequest, _ voidptr, payload ImportedModulePayload) {
+		original := own_module_request(request)
+		mut attrs := unsafe { request.attributes }
+		attrs[0].value = utf16_string('host edit')
+		finish_loading_imported_module(referrer, original, payload,
+			ModuleLoadResult.from_module(Module(source)))
+	}
+	loading := entry.load_requested_modules(mut fixture.vm, unsafe { nil })
+	assert loading.promise.state == .fulfilled
+	assert entry.loaded.len == 1
+	requests := entry.requested_module_requests()
+	assert requests[0].attributes[0].value.str() == 'x'
+	entry.link(mut fixture.vm)!
+	result := entry.evaluate(mut fixture.vm)!
+	assert result.promise.state == .fulfilled
+	answer := entry.export_value(mut fixture.vm, utf16_string('answer'))!
+	assert answer.as_double() == 42
 }
 
 // Hinted module reads see live import bindings, namespace imports, local

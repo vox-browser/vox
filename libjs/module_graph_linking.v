@@ -31,7 +31,7 @@ fn (mut module_record SourceTextModule) inner_module_link(mut vm VM,mut state Mo
 	mut executable := module_record.compile_module(mut vm)!
 	executable.release_ascii_source_units()
 	vm.note_code_cache_top_level(module_record.parsed, executable, module_record.module_body_start, module_record.module_summary())
-	for request in module_record.requested_module_requests() {
+	for request in module_record.graph_module_requests() {
 		mut target := module_record.imported_source_module(mut vm,request)!
 		target.inner_module_link(mut vm,mut state)!
 		if target.module_status==.linking && target.module_dfs_ancestor<module_record.module_dfs_ancestor {

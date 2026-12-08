@@ -16,15 +16,20 @@ pub:
 
 // 16.2.1.3 ModuleRequestsEqual ( left, right ), https://tc39.es/ecma262/#sec-ModuleRequestsEqual
 pub fn module_requests_equal(record LoadedModuleRequest, request ModuleRequest) bool {
+	return module_request_matches(record.specifier, record.attributes, request)
+}
+
+@[inline]
+fn module_request_matches(specifier Utf16String, attributes []ImportAttribute, request ModuleRequest) bool {
 	// 1. If left.[[Specifier]] is not right.[[Specifier]], return false.
-	if record.specifier != request.module_specifier {
+	if specifier != request.module_specifier {
 		return false
 	}
 	// 2-4. Both attribute lists must contain the same key/value pairs.
-	if record.attributes.len != request.attributes.len {
+	if attributes.len != request.attributes.len {
 		return false
 	}
-	for attribute in record.attributes {
+	for attribute in attributes {
 		mut found := false
 		for other in request.attributes {
 			if attribute.key == other.key && attribute.value == other.value {
@@ -281,6 +286,7 @@ mut:
 	module_namespace_ ?&Object
 	// Import and export statements (module_summary.v).
 	summary_ ?&ModuleSummary
+	graph_requests_ ?[]ModuleRequest
 }
 
 // 16.2.1.7.1 ParseModule ( sourceText, realm, hostDefined ), https://tc39.es/ecma262/#sec-parsemodule

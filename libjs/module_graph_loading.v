@@ -1,21 +1,42 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+import platform
+import processmetrics
+
+const reuse_module_graph_requests = os.getenv('VOX_LIBJS_REUSE_MODULE_REQUEST_LIST') != '0'
+
 // CyclicModule.cpp::InnerModuleLoading / ContinueModuleLoading. The embedding
 // loader owns I/O; completion may be immediate or arrive on its event loop.
 pub fn (module_record &SourceTextModule) requested_module_requests() []ModuleRequest {
+	return module_record.graph_module_requests().map(own_module_request(it))
+}
+
+fn collect_module_graph_requests(summary &ModuleSummary) []ModuleRequest {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_module_request_collection')
+	defer { stage.finish() }
 	mut requests := []ModuleRequest{}
-	summary := module_record.module_summary() or { return requests }
 	for statement in summary.statements {
 		request := statement.module_request or { continue }
-		if !requests.any(module_requests_equal(LoadedModuleRequest{specifier:it.module_specifier,attributes:it.attributes,module_record:Module(module_record)},request)) {
-			// Loaded-module records keep the request after release_syntax().
-			requests << ModuleRequest{
-				module_specifier: request.module_specifier.clone()
-				attributes: request.attributes.map(ImportAttribute{key: it.key.clone(), value: it.value.clone()})
-			}
+		if !requests.any(module_request_matches(it.module_specifier, it.attributes, request)) {
+			requests << request
 		}
 	}
+	return requests
+}
+
+// The summary owns the request data after syntax release. Internal graph
+// traversals read this list, and the public API returns independent copies.
+fn (module_record &SourceTextModule) graph_module_requests() []ModuleRequest {
+	if requests := module_record.graph_requests_ { return requests }
+	summary := module_record.module_summary() or { return [] }
+	if !reuse_module_graph_requests { return collect_module_graph_requests(summary) }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	requests := collect_module_graph_requests(summary)
+	mut owner := unsafe { &SourceTextModule(module_record) }
+	owner.graph_requests_ = requests
 	return requests
 }
 
@@ -46,7 +67,7 @@ fn continue_source_module_loading(mut vm VM,state &GraphLoadingState,result Modu
 		loading.visited << module_record
 		if module_record is SourceTextModule {
 			referrer := ImportedModuleReferrer.from_module(module_record)
-			for request in module_record.requested_module_requests() {
+			for request in module_record.graph_module_requests() {
 				if !loading.is_loading { return }
 				loading.requested_module_count++
 				if loading.requested_module_count>16384 {
@@ -64,7 +85,8 @@ fn continue_source_module_loading(mut vm VM,state &GraphLoadingState,result Modu
 						mut agent := unsafe { &VM(owner) }
 						continue_source_module_loading(mut agent,state,loaded)
 					})
-					vm.host_load_imported_module(referrer,request,loading.host_defined,payload)
+					// The host can retain or edit the request and its attributes.
+					vm.host_load_imported_module(referrer,own_module_request(request),loading.host_defined,payload)
 				}
 			}
 		}
