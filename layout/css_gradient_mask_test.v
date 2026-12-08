@@ -79,3 +79,31 @@ fn test_color_only_image_preserves_transparent_mask_group() {
  gradient := mask.operations[0].fill_linear_gradient or { panic('color mask') }
  assert gradient.gradient.color_stops.all(it.color.a == 0)
 }
+
+fn test_opaque_exclusion_masks_preserve_the_fractional_rounded_rim() {
+	mut document := dom.Document.create(dom.URL{value: 'https://mask.test/'})
+	defer { document.finalize() }
+	mut element := document.create_element_ns('http://www.w3.org/1999/xhtml', 'div') or { panic(err) }
+	element.set_attribute_value('style', '-webkit-mask:-webkit-linear-gradient(white 0 0) content-box, -webkit-linear-gradient(white 0 0);mask-composite:exclude')
+	mut computer := css.StyleComputer.new(document)
+	computed := computer.compute_style(dom.AbstractElement.new(element, none))
+	_ = css.resolve_computed_values_for_document(computed, document)
+	node := NodeWithStyle.new(document, element.as_node(), computed)
+	padding := css.CSSPixels.nearest_value_for(.5)
+	radius := CornerRadius{20, 20}
+	used := &UsedValues{
+		padding_left: padding
+		padding_top: padding
+		padding_right: padding
+		padding_bottom: padding
+	}
+	mask := css_opaque_exclusion_mask(unsafe { &Node(node) }, computed, painting.Rect{0, 0, 90, 40},
+		BoxRadii{radius, radius, radius, radius}, used) or { panic('missing exclusion mask') }
+	assert mask.operations.len == 1
+	path := mask.operations[0].path
+	assert path.fill_rule == .even_odd
+	assert path.segments.len == 20
+	assert path.segments[0].point == painting.Point{20, 0}
+	assert path.segments[10].point == painting.Point{20, .5}
+	assert path.segments[12].radii == painting.Size{19.5, 19.5}
+}

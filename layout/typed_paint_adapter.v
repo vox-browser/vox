@@ -4267,7 +4267,10 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 	svg_mask = svg_url_mask_for_box(node, state, used)
 	if svg_mask == none {
 		if target_element := paint_element {
-			svg_mask = css_mask_image_for_box(target_element, computed, border_box_bounds, node)
+			svg_mask = css_opaque_exclusion_mask(node, computed, border_box_bounds, border_radii, used)
+			if svg_mask == none {
+				svg_mask = css_mask_image_for_box(target_element, computed, border_box_bounds, node)
+			}
 		}
 	}
 	if image_box := node.as_image_box() {
