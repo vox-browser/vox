@@ -23,10 +23,9 @@ fn test_chromium_object_bounding_box_gradients_use_unit_space() {
 	transform := blink.gradient.gradient_transform or { panic('missing gradient transform') }
 	assert transform.a == 60 && transform.d == 40 && transform.e == 10 && transform.f == 10
 	assert transform.b == 0 && transform.c == 0
-	// LibWeb maps only the endpoints into user space.
+	// Both rendering policies use the same SVG coordinate system.
 	libweb := chromium_svg_gradient_fill(false).fill_linear_gradient() or { panic('missing gradient') }
-	assert libweb.start_point.x == 10 && libweb.end_point.x == 70 && libweb.end_point.y == 34
-	if libweb_transform := libweb.gradient.gradient_transform {
-		assert libweb_transform.a == 1 && libweb_transform.d == 1
-	}
+	assert libweb.start_point == blink.start_point
+	assert libweb.end_point == blink.end_point
+	assert libweb.gradient.gradient_transform == blink.gradient.gradient_transform
 }

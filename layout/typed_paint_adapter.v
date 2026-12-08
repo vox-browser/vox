@@ -2338,14 +2338,8 @@ fn painting_clip_path_bounds(path painting.ClipPathVisualData) ?painting.Rect {
 	return painting.Rect{min_x, min_y, max_x - min_x, max_y - min_y}
 }
 
-// SVG maps objectBoundingBox gradient coordinates through the bounding-box
-// transform, so a non-square box skews linear isolines and makes radial
-// gradients elliptical, as in Chromium. LibWeb maps only the endpoints into
-// user space; Chromium-policy documents follow the specification.
-fn svg_gradient_uses_bounding_box_space(node &Node) bool {
-	return node.document().font_rendering_policy() == .chromium
-}
-
+// SVG applies the gradient transform in unit bounding-box coordinates, then
+// maps that space onto the geometry's bounding box.
 fn svg_bounding_box_gradient_transform(gradient_transform svg.AffineTransform, bounds painting.Rect,
 	unit_space bool) svg.AffineTransform {
 	if !unit_space {
@@ -2373,6 +2367,7 @@ fn resolve_svg_linear_gradient_paint_style(node &Node, state &LayoutState,
 	viewport := svg_paint_viewport_size(node, state)
 	mut seen := map[i64]bool{}
 	units := svg_gradient_units(element, mut seen)
+	if units == .object_bounding_box && (bounds.width <= 0 || bounds.height <= 0) { return none }
 	seen.clear()
 	x1 := svg_linear_gradient_coordinate(element, 'x1', svg.percentage(0), mut seen)
 	seen.clear()
@@ -2381,7 +2376,7 @@ fn resolve_svg_linear_gradient_paint_style(node &Node, state &LayoutState,
 	x2 := svg_linear_gradient_coordinate(element, 'x2', svg.percentage(100), mut seen)
 	seen.clear()
 	y2 := svg_linear_gradient_coordinate(element, 'y2', svg.percentage(0), mut seen)
-	unit_space := units == .object_bounding_box && svg_gradient_uses_bounding_box_space(node)
+	unit_space := units == .object_bounding_box
 	resolve_x := fn [units, bounds, viewport, unit_space] (value svg.NumberPercentage) f64 {
 		return if unit_space {
 			value.value
@@ -2439,6 +2434,7 @@ fn resolve_svg_radial_gradient_paint_style(node &Node, state &LayoutState,
 	viewport := svg_paint_viewport_size(node, state)
 	mut seen := map[i64]bool{}
 	units := svg_gradient_units(element, mut seen)
+	if units == .object_bounding_box && (bounds.width <= 0 || bounds.height <= 0) { return none }
 	seen.clear()
 	start_x := svg_radial_gradient_start_coordinate(element, 'fx', 'cx', mut seen)
 	seen.clear()
@@ -2451,7 +2447,7 @@ fn resolve_svg_radial_gradient_paint_style(node &Node, state &LayoutState,
 	end_y := svg_radial_gradient_coordinate(element, 'cy', svg.percentage(50), false, mut seen)
 	seen.clear()
 	end_radius := svg_radial_gradient_coordinate(element, 'r', svg.percentage(50), true, mut seen)
-	unit_space := units == .object_bounding_box && svg_gradient_uses_bounding_box_space(node)
+	unit_space := units == .object_bounding_box
 	resolve_x := fn [units, bounds, viewport, unit_space] (value svg.NumberPercentage) f64 {
 		return if unit_space {
 			value.value
