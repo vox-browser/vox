@@ -665,14 +665,14 @@ fn (mut object Object) ordinary_define_own_property(key PropertyName, descriptor
 
 // 10.1.7 [[HasProperty]] ( P ), https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-hasproperty-p
 pub fn (object &Object) internal_has_property(key PropertyName) bool {
-	if array := object.exotic_object_slots().typed_array {
-		if index := typed_array_property_index(key) { return is_valid_integer_index(array, index) }
-	}
-	if object.internal_get_own_property(key) != none {
-		return true
-	}
-	if parent := object.prototype {
-		return parent.internal_has_property(key)
+	mut current := ?&Object(object)
+	for {
+		holder := current or { return false }
+		if array := holder.exotic_object_slots().typed_array {
+			if index := typed_array_property_index(key) { return is_valid_integer_index(array, index) }
+		}
+		if holder.internal_get_own_property(key) != none { return true }
+		current = holder.prototype
 	}
 	return false
 }
