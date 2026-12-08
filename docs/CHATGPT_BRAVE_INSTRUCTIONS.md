@@ -67059,3 +67059,120 @@ ChatGPT heading, composer or runtime audit. The feature's live reply,
 archived capture, native cache reopen and full-page instruction results
 remain pending. The preceding production build supplies the latest
 complete seven-pair cohort and live guest result.
+
+
+### Browser verification after the built-in display returned
+
+The windowed trials used the published feature bundle from receipt
+`20261208-083121-67e54595`, with the executable hash above. The checkout
+was back on `master` after the rebase. A later production attempt
+stopped at non-exhaustive CSS and DOM matches, so the trials used the
+existing verified bundle. Core Graphics confirmed each accepted window
+on display 1, the built-in panel. The Vox AVIF and LibJS runner library
+SHA-256 values were `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`
+and `26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+The rebased feature commit is `5ffdd0dcb`. Its cache implementation and
+focused test files match the published revision.
+
+The sealed replay used the archived author scripts and original URLs
+with an unfocused 1024×768 document at 2×. Cold visits used empty private
+profiles and HTTP caches, retained the OS filesystem and shader caches,
+and settled for five seconds. The counter starts at exclusive resource
+coalition creation, with exited owned helpers included. Vox ends at
+encoded PNG availability. Brave’s sampled interval brackets CDP
+capture and PNG delivery. The endpoints exclude GPU and
+outside-coalition work. The archive manifest and reference PNG SHA-256
+values were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Live signed-out ChatGPT accepted the guest prompt and displayed “hello”
+through the configured SOCKS proxy.
+The execution audit selected LibJS with generation 4,469, recorded
+1,179,795 native entries and 9,394 compiled bodies, and reported zero
+uncaught script errors. The fresh browser, driver and 3 GiB guard
+exited zero. The guard sampled 971,833,344 bytes peak RSS.
+
+#### Archived key generation diagnostic
+
+String assembly encoded 9,086 keys,
+compiled 7,209 bodies and recorded
+4,423 cold misses.
+Stack buffer encoded 8,743 keys,
+compiled 6,952 bodies and recorded
+4,416 cold misses.
+
+Driver and guard exited 0. The guard adopted 4
+process identities including 2 of 2 browser roots and sampled
+746,782,720 bytes peak RSS. Launch loads were 52.65–57.75
+across 18 CPUs from 06:29:32 to 06:30:08 UTC.
+
+#### Cold launches against Brave
+
+Chromium reported `Chrome/158.0.8127.108`. Brave’s executable and framework
+SHA-256 values were `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both browsers started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,580,051,972 | 16,901,158,223–16,901,887,348 | 7588 |
+| 2 | 24,751,174,244 | 16,874,657,198–16,917,517,618 | 7461 |
+| 3 | 25,271,941,371 | 17,087,268,996–17,098,527,724 | 7455 |
+| 4 | 25,569,399,361 | 17,068,842,446–17,076,476,118 | 7461 |
+| 5 | 25,744,330,507 | 16,938,263,294–16,943,753,862 | 7330 |
+| 6 | 25,619,303,823 | 17,016,689,547–17,023,416,917 | 7458 |
+| 7 | 25,650,650,081 | 16,731,060,608–16,738,156,685 | 7589 |
+
+Vox’s median was **25,580,051,972** and Brave’s median lower bound was **16,938,263,294**.
+The worst ratio was **1.5387** and the 5%-below-Brave gate
+failed (2,574,433,050,700 > 1,589,450,757,760).
+All captures passed content, exact pixels, ownership, placement and exit checks.
+
+Driver and guard exited 1. The guard adopted 58
+process identities including 14 of 14 browser roots and sampled
+880,803,840 bytes peak RSS. Launch loads were 51.79–83.75
+across 18 CPUs from 06:30:52 to 06:34:21 UTC.
+
+#### Same-executable cold controls
+
+| Pair | String assembly | Stack buffer | Compiled bodies, strings / stack |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,662,173,009 | 25,565,923,359 | 6690 / 7461 |
+| 2 | 25,638,897,152 | 25,796,806,696 | 7591 / 7589 |
+| 3 | 24,663,125,707 | 25,590,106,161 | 7203 / 7587 |
+| 4 | 25,611,893,725 | 25,463,180,931 | 7335 / 7461 |
+
+The median moved from 25,625,395,438.5 to 25,578,014,760.0 instructions
+(-0.18%). The stack path used fewer instructions
+in 2 of 4 pairs. Conservative separation was -1,133,680,989.
+
+Driver and guard exited 0. The guard adopted 16
+process identities including 8 of 8 browser roots and sampled
+745,816,064 bytes peak RSS. Launch loads were 83.98–109.46
+across 18 CPUs from 06:34:29 to 06:36:24 UTC.
+
+Compilation counts varied and host load was high throughout. The four
+controls leave the whole-page gain unresolved. The 5,000,000-instruction
+broad-check checkpoint was not triggered.
+
+#### Fresh compiler-disabled cache reopens
+
+Four visits trained a cache under both settings with five-, seven-,
+eleven- and fifteen-second settle periods.
+
+Driver and guard exited 0. The guard adopted 8
+process identities including 4 of 4 browser roots and sampled
+718,274,560 bytes peak RSS. Launch loads were 107.36–117.57
+across 18 CPUs from 06:36:32 to 06:37:50 UTC.
+
+Each revisit reopened a private copy of the same trained cache
+with `/usr/bin/false` as the compiler.
+
+String assembly reopened 4,404 bodies and ran 391,797 native entries.
+Capture and shutdown showed zero misses, invalid entries, pending bodies and compiler calls.
+Stack buffer reopened 4,406 bodies and ran 391,870 native entries.
+Capture and shutdown showed zero misses, invalid entries, pending bodies and compiler calls.
+
+Driver and guard exited 0. The guard adopted 4
+process identities including 2 of 2 browser roots and sampled
+601,751,552 bytes peak RSS. Launch loads were 117.29–121.43
+across 18 CPUs from 06:38:02 to 06:38:31 UTC.
