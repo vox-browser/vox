@@ -55,12 +55,10 @@ enum {
 static unsigned vox_js_heap_arena_root_proc;
 static int vox_js_heap_filter_arena_sections;
 static int vox_js_heap_pair_arena_scan;
-static int vox_js_heap_skip_empty_arena_prefix;
 static size_t vox_js_heap_arena_chunk_bytes = vox_root_scan_chunk_bytes;
 static int vox_js_heap_trace_arena_scan;
 static uint64_t vox_js_heap_arena_aliases;
 static uint64_t vox_js_heap_arena_section_rejections;
-static uint64_t vox_js_heap_empty_arena_prefix_bytes;
 static uint64_t vox_js_heap_arena_sections[vox_root_section_words];
 
 static inline unsigned vox_js_heap_root_section(uintptr_t address) {
@@ -117,19 +115,6 @@ static inline uint64_t vox_js_heap_root_group_flags(const unsigned char *group,
     return vget_lane_u64(vreinterpret_u64_u8(flags), 0);
 }
 
-/* Each lane holds the high word of one pointer on little-endian ARM.
- * Inclusive high-word bounds form a superset of the plausible addresses. */
-static inline int vox_js_heap_root_pair_may_contain_address(const unsigned char *pair,
-                                                            uint32x4_t first, uint32x4_t span) {
-    uint32x4_t matches = vdupq_n_u32(0);
-    for (unsigned block = 0; block < 4; ++block) {
-        const uint32_t *words = (const uint32_t *)(const void *)(pair + 32 * block);
-        uint32x4_t high_words = vld2q_u32(words).val[1];
-        matches = vorrq_u32(matches, vcleq_u32(vsubq_u32(high_words, first), span));
-    }
-    return vmaxvq_u32(matches) != 0;
-}
-
 static inline __attribute__((always_inline)) mse *
 vox_js_heap_mark_arena_group(ptr_t group, uint64_t candidates, mse *top, mse *limit,
                             hdr_cache_entry *hdr_cache, int filter_sections, int check_offset,
@@ -160,23 +145,6 @@ vox_js_heap_scan_arena_range(word *start, mse *mark_stack_top, mse *mark_stack_l
 
     uintptr_t low = (uintptr_t)GC_least_plausible_heap_addr;
     uintptr_t high = (uintptr_t)GC_greatest_plausible_heap_addr;
-    if (!coalesce_aliases && vox_js_heap_pair_arena_scan && vox_js_heap_skip_empty_arena_prefix) {
-        ptr_t prefix_start = cursor;
-        uint32x4_t first_high = vdupq_n_u32((uint32_t)(low >> 32));
-        uint32x4_t high_span = vdupq_n_u32((uint32_t)((high >> 32) - (low >> 32)));
-        /* Skip proven-empty pairs at the start of this bounded chunk.
-         * A possible hit transfers the rest to the full-width scan. */
-        while (end - cursor >= 2 * vox_root_group_bytes
-               && !vox_js_heap_root_pair_may_contain_address((const unsigned char *)cursor,
-                                                            first_high, high_span)) {
-            cursor += 2 * vox_root_group_bytes;
-        }
-        if (vox_js_heap_trace_arena_scan && cursor != prefix_start) {
-            __atomic_fetch_add(&vox_js_heap_empty_arena_prefix_bytes,
-                               (uint64_t)(cursor - prefix_start), __ATOMIC_RELAXED);
-        }
-        if (cursor == end) return mark_stack_top;
-    }
     uint64x2_t first = vdupq_n_u64(low + 1);
     uint64x2_t span = vdupq_n_u64(high - low - 1);
     DECLARE_HDR_CACHE;
@@ -286,8 +254,6 @@ void vox_js_heap_enable_arena_root_scan(void) {
         vox_js_heap_filter_arena_sections = !sections || strcmp(sections, "0") != 0;
         const char *paired = getenv("VOX_JS_HEAP_PAIR_ARENA_SCAN");
         vox_js_heap_pair_arena_scan = !paired || strcmp(paired, "0") != 0;
-        const char *skip_prefix = getenv("VOX_JS_HEAP_SKIP_EMPTY_ARENA_PREFIX");
-        vox_js_heap_skip_empty_arena_prefix = !skip_prefix || strcmp(skip_prefix, "0") != 0;
         const char *chunk = getenv("VOX_JS_HEAP_LARGE_ARENA_SCAN_CHUNKS");
         vox_js_heap_arena_chunk_bytes = chunk && strcmp(chunk, "0") == 0
             ? vox_root_small_chunk_bytes : vox_root_scan_chunk_bytes;
@@ -423,7 +389,6 @@ void vox_js_heap_dump_census(FILE *out) {
 #ifdef VOX_JS_HEAP_VECTOR_ROOTS
     uint64_t arena_aliases = __atomic_load_n(&vox_js_heap_arena_aliases, __ATOMIC_RELAXED);
     uint64_t arena_section_rejections = __atomic_load_n(&vox_js_heap_arena_section_rejections, __ATOMIC_RELAXED);
-    uint64_t empty_arena_prefix_bytes = __atomic_load_n(&vox_js_heap_empty_arena_prefix_bytes, __ATOMIC_RELAXED);
     int arena_elides_offset_checks = vox_js_heap_arena_root_proc && GC_all_interior_pointers
         && GC_mark_procs[vox_js_heap_arena_root_proc] == vox_js_heap_mark_arena_range_with_interiors;
 #endif
@@ -450,7 +415,6 @@ void vox_js_heap_dump_census(FILE *out) {
     if (vox_js_heap_trace_arena_scan) {
         fprintf(out, "gcarena_aliases %llu\n", (unsigned long long)arena_aliases);
         fprintf(out, "gcarena_section_rejections %llu\n", (unsigned long long)arena_section_rejections);
-        fprintf(out, "gcarena_empty_prefix_bytes %llu\n", (unsigned long long)empty_arena_prefix_bytes);
         fprintf(out, "gcarena_elides_offset_checks %d\n", arena_elides_offset_checks);
         fprintf(out, "gcarena_chunk_bytes %zu\n", vox_js_heap_arena_chunk_bytes);
     }
