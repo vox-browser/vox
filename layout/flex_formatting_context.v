@@ -1295,6 +1295,15 @@ fn flex_static_main_axis_alignment(container &Node, direction css.FlexDirection)
 	}
 }
 
+fn flex_static_cross_safe_fallback(container &Node, child &Node, horizontal bool) ?StaticPositionAlignment {
+	mut text := (child.computed_values().property(.align_self, .yes) or { return none }).css_text
+	if text == 'auto' {
+		text = (container.computed_values().property(.align_items, .yes) or { return none }).css_text
+	}
+	if !text.starts_with('safe ') { return none }
+	return if grid_axis_reversed(container, horizontal) { StaticPositionAlignment.end } else { .start }
+}
+
 fn set_flex_abspos_static_positions(mut state LayoutState, container &Node, container_state &UsedValues, direction css.FlexDirection) {
 	row_axis := direction in [.row, .row_reverse]
 	main_alignment := flex_static_main_axis_alignment(container, direction)
@@ -1311,11 +1320,14 @@ fn set_flex_abspos_static_positions(mut state LayoutState, container &Node, cont
 		} else {
 			StaticPositionAlignment.start
 		}
+		cross_safe_fallback := flex_static_cross_safe_fallback(container, child, !row_axis)
 		mut child_state := state.mutable_internal_box_values(styled)
 		child_state.set_static_position_rect(StaticPositionRect{
 			rect: css.CSSPixelRect.new(0, 0, container_state.content_width().to_double(), container_state.content_height().to_double())
 			horizontal_alignment: if row_axis { main_alignment } else { cross_alignment }
 			vertical_alignment: if row_axis { cross_alignment } else { main_alignment }
+			horizontal_safe_fallback: if row_axis { none } else { cross_safe_fallback }
+			vertical_safe_fallback: if row_axis { cross_safe_fallback } else { none }
 		})
 	}
 }
