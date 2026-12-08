@@ -4111,8 +4111,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	}
 	app.install_browser_history_listeners()
 	app.record_browser_visit(loaded)
-	app.finish_initial_ready_image_requests()
-	app.prepare_initial_document_layout(if app.viewport_width > 0 { app.viewport_width } else { initial_width }, if app.viewport_height > 0 {
+	app.prepare_initial_layout_and_images(if app.viewport_width > 0 { app.viewport_width } else { initial_width }, if app.viewport_height > 0 {
 		app.viewport_height + app.chrome_height()
 	} else {
 		initial_height

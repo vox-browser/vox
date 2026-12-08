@@ -206,14 +206,33 @@ fn test_old_reddit_readiness_wait_preserves_forced_geometry_and_deadline() {
 			js_runtime: browserjs.Runtime.create_with_engine(.libjs)
 		}
 		defer { app.js_runtime.close() }
+		image_url := 'https://old.reddit.com/fixture.png'
+		mut loader := new_browser_image_request_loader(document, map[string]PreloadedResource{})
+		completed := chan bool{cap: 1}
+		loader.pending[address.serialize() + '\n' + image_url] = [fn [completed] (decoded ?html.DecodedImageData) {
+			completed <- decoded == none
+		}]
+		if refill_image_queue_on_main { loader.transfers.active = 1 }
+		loader.results <- PreloadedResource{url: image_url, source_url: address.serialize(), error: 'fixture failure'}
+		app.image_request_loader = loader
+		mut runtime := app.js_runtime
+		runtime.mark_document_state_dirty()
 		app.prepare_initial_resource_viewport()
 		app.begin_frame_preparation()
 		before := time.sys_mono_now()
-		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
+		app.prepare_initial_layout_and_images(320, 240 + app.chrome_height())
+		assert completed.len == 1
+		assert <-completed
+		assert !runtime.take_document_state_dirty()
+		if retain_initial_image_layout_order {
+			assert document.layout_root != unsafe { nil }
+			app.finish_frame_preparation()
+			continue
+		}
 		assert app.initial_layout_pending
 		deadline := app.initial_script_layout_deadline_ns
-		assert deadline >= before + old_reddit_readiness_layout_budget
-		assert deadline <= time.sys_mono_now() + old_reddit_readiness_layout_budget
+		assert deadline >= before + initial_script_layout_budget
+		assert deadline <= time.sys_mono_now() + initial_script_layout_budget
 		assert app.initial_layout_waits_for_script(deadline - 1)
 		assert !app.initial_layout_waits_for_script(deadline)
 		assert document.layout_root == unsafe { nil }

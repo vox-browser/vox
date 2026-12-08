@@ -4,17 +4,31 @@ import css
 import dom
 import html
 import layout
-import math
 import os
 import processmetrics
 import time
 
 const disable_initial_script_layout_wait = os.getenv('VOX_DISABLE_INITIAL_SCRIPT_LAYOUT_WAIT') == '1'
 const disable_old_reddit_readiness_layout_wait = os.getenv('VOX_DISABLE_OLD_REDDIT_READINESS_LAYOUT_WAIT') == '1'
+const retain_initial_image_layout_order = os.getenv('VOX_RETAIN_INITIAL_IMAGE_LAYOUT_ORDER') == '1'
 const initial_readiness_layout_diagnostics = os.getenv('VOX_FRAME_TIMELINE_DIAGNOSTICS') != ''
 const initial_script_layout_budget = 16 * time.millisecond
-const old_reddit_readiness_layout_budget = i64(math.clamp(f64(
-	os.getenv_opt('VOX_OLD_REDDIT_READINESS_LAYOUT_WAIT_MS') or { '32' }.int()), 1, 64)) * time.millisecond
+
+fn (app &BrowserApp) can_wait_for_initial_readiness_layout() bool {
+	return $if macos {
+		app.ctx != unsafe { nil } && app.ctx.native_rendering && app.old_reddit_initial_readiness_needs_layout()
+	} $else { false }
+}
+
+fn (mut app BrowserApp) prepare_initial_layout_and_images(width int, height int) {
+	// A buffered image's callback can cause the shell to synchronize layout.
+	// Arm the readiness wait first so that only an explicit DOM geometry
+	// query can force layout while the first frame is deferred.
+	wait_before_images := !retain_initial_image_layout_order && app.can_wait_for_initial_readiness_layout()
+	if !wait_before_images { app.finish_initial_ready_image_requests() }
+	app.prepare_initial_document_layout(width, height)
+	if wait_before_images { app.finish_initial_ready_image_requests() }
+}
 
 // Native capture already waits for fonts before publishing document pixels.
 // Start the selected text faces before geometry, then let their HTML loading
@@ -22,13 +36,11 @@ const old_reddit_readiness_layout_budget = i64(math.clamp(f64(
 fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 	native_capture := app.ctx != unsafe { nil } && app.ctx.native_rendering
 		&& app.screenshot_path != ''
-	wait_for_readiness := $if macos {
-		app.ctx != unsafe { nil } && app.ctx.native_rendering
-			&& app.old_reddit_initial_readiness_needs_layout()
-	} $else { false }
+	wait_for_readiness := app.can_wait_for_initial_readiness_layout()
 	if initial_readiness_layout_diagnostics && app.document != unsafe { nil }
 		&& old_reddit_subreddit_listing(app.document.url.serialize()) {
-		eprintln('VOX_INITIAL_READINESS_LAYOUT wait=${wait_for_readiness} readiness=${app.document.readiness()}'
+		eprintln('VOX_INITIAL_READINESS_LAYOUT wait=${wait_for_readiness} has_layout=${app.document.layout_root != unsafe { nil }}'
+			+ ' readiness=${app.document.readiness()}'
 			+ ' event_pending=${html.document_can_dispatch_dom_content_loaded(app.document)}'
 			+ ' styles_blocking=${app.document.has_a_style_sheet_that_is_blocking_scripts()}'
 			+ ' autofocus=${app.document.autofocus_candidates().len} restoring_scroll=${app.history_scroll_restoration != none}')
@@ -55,9 +67,8 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 		if wait_for_readiness || (os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1'
 			&& !disable_initial_script_layout_wait && app.document.has_pending_parsing_blocking_script()
 			&& !app.document.has_a_style_sheet_that_is_blocking_scripts()) {
-			budget := if wait_for_readiness { old_reddit_readiness_layout_budget } else { initial_script_layout_budget }
-			app.initial_script_layout_deadline_ns = time.sys_mono_now() + budget
-			C.native_wake_browser_after(int(budget / time.millisecond))
+			app.initial_script_layout_deadline_ns = time.sys_mono_now() + initial_script_layout_budget
+			C.native_wake_browser_after(int(initial_script_layout_budget / time.millisecond))
 		}
 	}
 	if app.initial_script_layout_deadline_ns == 0 {
