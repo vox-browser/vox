@@ -66140,3 +66140,198 @@ checks enabled. All three lower-count page trials also compiled fewer
 bodies, while the remaining pair favored the general path. The
 whole-page effect remains unresolved and the 5,000,000-instruction
 broad-check checkpoint was not triggered.
+
+## Reusing the digest of prepared LibJS ARM64 images
+
+Commit `fa9efcf61` carries the SHA-256 computed for a fresh ARM64
+image’s cache key through mapping and publication. The background
+worker clones the bytes and digest into the same retained arena.
+Mapping still validates the image layout. Reopening an image from disk
+still computes and verifies its digest from the actual file bytes.
+`VOX_LIBJS_REUSE_PREPARED_ARM64_IMAGE_DIGEST=0` restores the second
+hash of freshly prepared images in the same executable.
+
+### Profiles and focused checks
+
+Two cold archive samples published 98 and 100 mapped batches by
+capture. The mapper’s instruction digest appeared in one and three
+busy stack observations, respectively, under `compile_mapped`.
+The samples locate the second hash. They are wall-stack observations.
+Both visits passed content, exact pixels, ownership, built-in placement
+and normal exit. The driver, samplers and guard exited 0.
+The guard adopted four identities including both roots and peaked
+at 2,002,305,024 sampled bytes. The baseline executable SHA-256 was
+`3819ace5776213568e3b6be0edf5449b13e34aa9e4ddaea1edf6f8b9fcbc185a`.
+
+The ARM64 mapper, native startup and native cache workspace suites
+passed all 18 runs in both digest modes, with default GC, GC-none
+and poisoned production preallocation. The tests check the
+worker’s retained copy, digest agreement after publication, rejection
+of altered disk images, rejection of a malformed image layout and
+compiler-disabled reopening. V 0.5.3 `b39bf03` used
+`-enable-globals -memory-limit 10G -cc clang`. The staged production
+compiler added `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The compile and runtime guards exited 0, at 1,689,190,400 and
+247,398,400 sampled bytes. The exact AST corpus passed 99 of 100,
+with the existing `classes.js` mismatch.
+
+### Mapping and publication measurements
+
+The fixtures used the 98 images retained by the first cold archive
+visit. They contained 9,090 native bodies and 14,569,016 bytes. Each
+run processed the entire set five times with seven alternating
+fresh-process pairs per workload. Input digests were prepared
+before measurement, as they are when building cache keys. The
+publication workload includes mapping, entry collection, atomic file
+publication and mapping teardown. The fixture checked all reported
+digests and rehashed each published file outside the measured interval.
+
+| Pair | Mapping, rehash | Mapping, reuse | Publication, rehash | Publication, reuse |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,702,199,980 | 1,563,620,264 | 4,179,259,003 | 3,994,263,405 |
+| 2 | 1,702,110,949 | 1,573,149,518 | 3,957,064,846 | 3,771,843,799 |
+| 3 | 1,701,196,452 | 1,563,929,049 | 3,842,873,259 | 3,750,057,546 |
+| 4 | 1,722,676,486 | 1,562,378,282 | 3,889,650,795 | 3,800,118,736 |
+| 5 | 1,699,265,933 | 1,567,080,375 | 3,927,341,223 | 3,829,992,535 |
+| 6 | 1,703,162,445 | 1,564,656,122 | 3,921,474,212 | 3,837,021,316 |
+| 7 | 1,722,377,227 | 1,563,717,915 | 3,926,363,025 | 3,808,006,018 |
+
+Mapping medians were **1,702,199,980** and **1,563,929,049**, an
+**8.12% reduction**. Mapping plus publication medians were
+**3,926,363,025** and **3,808,006,018**, a **3.01% reduction**.
+Digest reuse used fewer instructions in all fourteen pairs. All
+28 executions and the guard exited 0. The guard peaked at
+94,453,760 sampled bytes. Fixture executable SHA-256 was
+`9a9a95d3c8486f2f0d6b0e757232da27d04ca18dac936a039f45de4ddebec011`.
+The image-set digest was
+`9625ac199c0b4450cb838f04397e8eb6ecff89f29a01dd99de981468dc64a05a`.
+
+### Managed production and live ChatGPT
+
+The first managed build (`20261208-070801-978247db`) failed while
+writing parallel C object files because the ordinary build volume
+ran out of space. The managed retry used temporary compiler storage
+and the same compiler and parallel production settings. Receipt
+`20261208-070943-e1625f2c` recorded 33 C units and build and smoke
+exits 0 and 0. Peak sampled RSS was 10,305,060,864 and 90,390,528
+bytes, respectively. Executable SHA-256 was
+`9c8d70eecb7d4c7c2e78eb71ac3b4453eefc7772368d747c895ecb0a45e5b618`.
+The sealed input SHA-256 was
+`4ee47667e743bb5d4ba853fb24668743e9b211a23b8084259e3708fc4d40eec3`.
+The staged compiler SHA-256 was
+`42ede0a0685ea5285ca4ec84d79007735b2c761cde4c54b1a0a1471a0341f2f4`.
+
+A fresh signed-out ChatGPT session submitted the prompt through
+the configured SOCKS route and displayed “hello” on the built-in
+display. The audit recorded 883,197 native LibJS entries, 8,749
+compiled bodies and zero uncaught script errors. JavaScriptCore
+stayed uninitialized. The live diagnostics recorded 73 in-process
+mappings from retained operands. The browser and guard exited 0
+and the guard peaked at 976,306,176 sampled bytes.
+
+### Archived launch validation
+
+The replay served original responses at their original origins.
+Both engines used fresh private profiles and HTTP caches, a
+1024×768 unfocused viewport at 2×, a five-second settle and the
+same reference PNG. The OS retained filesystem and shader caches.
+Core Graphics verified built-in display placement. Counts start
+at owned coalition creation and include exited owned tasks.
+Vox ends at native PNG encoding. Brave brackets encoding through
+CDP delivery. GPU work and services outside the owned coalition
+are excluded.
+
+Archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Pixel comparator SHA-256 was
+`e2ebfa9a22a335614f802d7e0686fcaf2a6a4fe8ddbb84988a6b5a8b6fc7f163`.
+Brave 158.1.100.62 executable SHA-256 was
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+Brave Browser Framework SHA-256 was
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The bundled AVIF dylib SHA-256 was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+The bundled LibJS runner dylib SHA-256 was
+`26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+
+#### Production diagnostics
+
+Digest reuse sample SHA-256 was `12092571fc382e57f9622e1157687b3f9b8815f1af1a1478a93f281255048ae1`. It recorded
+76 mapped native batches through capture.
+Rehash sample SHA-256 was `c25008161a1e0fe19bc169e1cff748b1bf5c835d20b00b08664c901705007a59`. It recorded
+54 mapped native batches through capture.
+
+The driver and guard exited 0. The guard adopted 4
+process identities including all 2 browser roots and peaked at
+1,775,648,768 sampled bytes. Launch load was
+16.77–17.26 on 18 CPUs. The trial interval was 04:12:06–04:12:32 UTC.
+
+#### Cold launches against Brave
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,617,196,500 | 17,173,671,396–17,179,863,910 | 6,693 |
+| 2 | 24,358,476,244 | 16,701,664,381–16,710,608,401 | 6,056 |
+| 3 | 24,788,379,389 | 16,521,098,121–16,530,912,986 | 6,948 |
+| 4 | 24,795,417,360 | 16,436,383,988–16,476,618,224 | 7,460 |
+| 5 | 24,595,738,074 | 16,715,753,070–16,725,011,774 | 6,947 |
+| 6 | 25,069,330,703 | 16,990,747,722–17,006,609,977 | 6,946 |
+| 7 | 25,561,147,522 | 16,972,121,994–16,979,626,258 | 7,458 |
+
+Vox’s median was **24,788,379,389** and Brave’s median lower bound was
+**16,715,753,070**. The worst ratio was **1.5552**. The 5%-below-Brave
+gate failed (2,556,114,752,200 > 1,561,456,478,860). All fourteen trials passed
+content, exact pixels, ownership, built-in display placement and normal exit.
+
+The driver and guard exited 1. The guard adopted 58
+process identities including all 14 browser roots and peaked at
+886,390,784 sampled bytes. Launch load was
+12.86–15.86 on 18 CPUs. The trial interval was 04:12:38–04:15:21 UTC.
+
+#### Same-executable cold controls
+
+| Pair | Rehash instructions | Digest reuse instructions | Compiled bodies, rehash / reuse |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,027,184,879 | 24,979,805,029 | 7,457 / 7,332 |
+| 2 | 24,855,751,153 | 26,086,836,198 | 6,819 / 7,074 |
+| 3 | 24,490,134,195 | 25,425,713,594 | 6,570 / 7,451 |
+| 4 | 24,652,965,504 | 25,626,676,245 | 6,691 / 6,948 |
+
+The median changed from 24,754,358,328.5 to 25,526,194,919.5 (+3.12%).
+Digest reuse used fewer instructions in 1 of 4 matched pairs.
+The conservative separation was -1,596,702,003 instructions.
+
+The driver and guard exited 0. The guard adopted 16
+process identities including all 8 browser roots and peaked at
+762,724,352 sampled bytes. Launch load was
+16.99–19.89 on 18 CPUs. The trial interval was 04:15:31–04:17:12 UTC.
+
+#### Fresh-process native cache reuse
+
+Four visits trained the cache under both mapper policies, with 5-,
+7-, 11- and 15-second settles. The last two fresh processes used the
+original five-second settle with `/usr/bin/false` as compiler. Both
+passed content, exact pixels, ownership and built-in display checks.
+The capture and shutdown audits verified native execution and zero
+cache misses, invalid entries, pending bodies and compiler calls.
+
+| Pair | Mapper policy | New bodies | Cache hits | Cache misses | Native entries | Check exit |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Digest reuse | 6,562 | 0 | 4,406 | 29,938 | 0 |
+| 1 | Rehash | 3,531 | 3,630 | 781 | 325,776 | 0 |
+| 2 | Rehash | 0 | 4,395 | 0 | 391,779 | 0 |
+| 2 | Digest reuse | 0 | 4,397 | 0 | 391,882 | 0 |
+| 3 | Digest reuse | 0 | 4,395 | 0 | 391,779 | 0 |
+| 3 | Rehash | 0 | 4,395 | 0 | 391,782 | 0 |
+
+The driver and guard exited 0. The guard adopted 12
+process identities including all 6 browser roots and peaked at
+748,273,664 sampled bytes. Launch load was
+12.52–16.76 on 18 CPUs. The trial interval was 04:17:18–04:18:42 UTC.
+
+The isolated mapping and publication gains support keeping digest
+reuse enabled. Each of the three higher-count reuse launches also
+compiled more bodies. The whole-page effect remains unresolved and
+the 5,000,000-instruction broad-check checkpoint was not triggered.
