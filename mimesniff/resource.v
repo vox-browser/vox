@@ -433,11 +433,14 @@ mut:
 	no_sniff                  bool
 	computed_mime_type_       MimeType
 	resource_header_          []u8
+	resource_header_available_ bool
+	resource_header_needed_ bool
 }
 
 pub fn Resource.create(data []u8, configuration SniffingConfiguration) Resource {
 	mut resource := Resource{
 		no_sniff:            configuration.no_sniff
+		resource_header_available_: true
 		computed_mime_type_: MimeType.create('application', 'octet-stream')
 	}
 	resource.read_the_resource_header(data)
@@ -448,6 +451,25 @@ pub fn Resource.create(data []u8, configuration SniffingConfiguration) Resource 
 
 pub fn Resource.sniff(data []u8, configuration SniffingConfiguration) MimeType {
 	return Resource.create(data, configuration).computed_mime_type()
+}
+
+// Returns none when the MIME type depends on body bytes that have not arrived.
+// An unavailable header is different from an available, empty response body.
+pub fn Resource.sniff_without_resource_header(configuration SniffingConfiguration) ?MimeType {
+	mut resource := Resource{
+		no_sniff: configuration.no_sniff
+		computed_mime_type_: MimeType.create('application', 'octet-stream')
+	}
+	resource.supplied_mime_type_detection_algorithm(configuration.scheme, configuration.supplied_type)
+	resource.context_specific_sniffing_algorithm(configuration.sniffing_context)
+	if resource.resource_header_needed_ { return none }
+	return resource.computed_mime_type_
+}
+
+fn (mut resource Resource) has_resource_header_for_sniffing() bool {
+	if resource.resource_header_available_ { return true }
+	resource.resource_header_needed_ = true
+	return false
 }
 
 pub fn (resource &Resource) computed_mime_type() MimeType {
@@ -483,11 +505,13 @@ fn (mut resource Resource) mime_type_sniffing_algorithm() {
 	}
 	if supplied := resource.supplied_mime_type {
 		if supplied.essence() in ['unknown/unknown', 'application/unknown', '*/*'] {
+			if !resource.has_resource_header_for_sniffing() { return }
 			resource.computed_mime_type_ = rules_for_identifying_an_unknown_mime_type(resource.resource_header_,
 				!resource.no_sniff)
 			return
 		}
 	} else {
+		if !resource.has_resource_header_for_sniffing() { return }
 		resource.computed_mime_type_ = rules_for_identifying_an_unknown_mime_type(resource.resource_header_,
 			!resource.no_sniff)
 		return
@@ -504,6 +528,7 @@ fn (mut resource Resource) mime_type_sniffing_algorithm() {
 }
 
 fn (mut resource Resource) rules_for_distinguishing_if_a_resource_is_text_or_binary() {
+	if !resource.has_resource_header_for_sniffing() { return }
 	header := resource.resource_header_
 	if (header.len >= 2 && ((header[0] == 0xfe && header[1] == 0xff)
 		|| (header[0] == 0xff && header[1] == 0xfe)))
@@ -522,6 +547,7 @@ fn (mut resource Resource) context_match(context SniffingContext) {
 			return
 		}
 	}
+	if !resource.has_resource_header_for_sniffing() { return }
 	matched := match context {
 		.image { match_an_image_type_pattern(resource.resource_header_) }
 		.audio_or_video { match_an_audio_or_video_type_pattern(resource.resource_header_) }
