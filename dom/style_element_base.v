@@ -229,7 +229,6 @@ pub fn (mut base StyleElementBase) update_a_style_block(update_source StyleEleme
 		// Boundary: without the CSS module there is no StyleScope to own the sheet.
 		return
 	}
-	text_content := style_element.as_node().text_content() or { '' }
 	media_attribute := style_element.get_attribute('media') or { '' }
 	title_attribute := if style_element.as_node().in_a_document_tree() {
 		style_element.get_attribute('title') or { '' }
@@ -238,7 +237,7 @@ pub fn (mut base StyleElementBase) update_a_style_block(update_source StyleEleme
 	}
 	scope := style_element.as_node().document_or_shadow_root_style_scope_node()
 	base.style_sheet_scope_ = scope
-	base.associated_css_style_sheet_ = create_a_css_style_sheet(scope, text_content, style_element,
+	base.associated_css_style_sheet_ = create_a_css_style_sheet(scope, child_text, style_element,
 		media_attribute, title_attribute, none)
 
 	base.evaluate_associated_style_sheet_media_queries()
