@@ -11081,6 +11081,8 @@ fn add_invalidation_sets_to_cover_scope_leakage_of_relative_selector_in_has_pseu
 	}
 }
 
+const retain_separate_invalidation_subject_set = os.getenv('VOX_RETAIN_SEPARATE_INVALIDATION_SUBJECT_SET') == '1'
+
 fn build_invalidation_sets_for_selector_impl(mut style_invalidation_data StyleInvalidationData, selector Selector, inside_nth_child_pseudo_class InsideNthChildPseudoClass, root_invalidation_plan &InvalidationPlan) InvalidationSet {
 	groups := selector_groups_for_invalidation(selector)
 	if groups.len == 0 {
@@ -11093,13 +11095,24 @@ fn build_invalidation_sets_for_selector_impl(mut style_invalidation_data StyleIn
 
 	for index, group in groups {
 		is_rightmost := index == 0
+		mut needs_separate_subject_set := retain_separate_invalidation_subject_set
 		for simple_selector in group.simple_selectors {
-			in_has := simple_selector.type_ == .pseudo_class && simple_selector.pseudo_class == .has
-			collect_properties_used_in_has(simple_selector, mut style_invalidation_data, in_has)
+			if retain_separate_invalidation_subject_set || simple_selector.nested_selectors.len > 0 {
+				needs_separate_subject_set = true
+				in_has := simple_selector.type_ == .pseudo_class && simple_selector.pseudo_class == .has
+				collect_properties_used_in_has(simple_selector, mut style_invalidation_data, in_has)
+			}
 		}
 
 		invalidation_properties := build_invalidation_set_for_simple_selectors(group.simple_selectors, .no, mut style_invalidation_data, inside_nth_child_pseudo_class, root_invalidation_plan)
-		mut subject_match_set := build_invalidation_set_for_simple_selectors(group.simple_selectors, .yes, mut style_invalidation_data, inside_nth_child_pseudo_class, root_invalidation_plan)
+		// Only selector arguments can introduce properties that the subject
+		// match excludes (inside :not()). Ordinary compounds share the set.
+		subject_match_set := if needs_separate_subject_set {
+			build_invalidation_set_for_simple_selectors(group.simple_selectors, .yes,
+				mut style_invalidation_data, inside_nth_child_pseudo_class, root_invalidation_plan)
+		} else {
+			invalidation_properties
+		}
 		subject_matches_any := subject_match_set.is_empty() && simple_selector_group_matches_any(group.simple_selectors)
 
 		if is_rightmost {

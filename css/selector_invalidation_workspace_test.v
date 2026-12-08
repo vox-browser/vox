@@ -62,6 +62,30 @@ fn test_prepared_selector_projections_preserve_document_invalidation_plans() {
 	}
 }
 
+fn test_selector_invalidation_subject_matches_keep_positive_dependencies() {
+	mut data := StyleInvalidationData{}
+	selector := selector_from_text('.parent > .visible[open]:hover')
+	prepare_selector_invalidation_projection(selector)
+	data.build_invalidation_sets_for_selector(selector)
+
+	parent := data.plan_for_property(InvalidationProperty.class('parent'))?
+	assert parent.descendant_rules.len == 1
+	subject := parent.descendant_rules[0].match_set
+	assert subject.property_count() == 3
+	assert invalidation_set_has_stored_key(&subject, '.visible')
+	assert invalidation_set_has_stored_key(&subject, '[open]')
+	assert invalidation_set_has_stored_key(&subject, ':hover')
+	assert data.plan_for_property(InvalidationProperty.attribute('open'))?.invalidate_self
+
+	data.build_invalidation_sets_for_selector(selector_from_text('.other > .shown:not(.hidden)'))
+	other := data.plan_for_property(InvalidationProperty.class('other'))?
+	assert other.descendant_rules.len == 1
+	other_subject := other.descendant_rules[0].match_set
+	assert other_subject.property_count() == 1
+	assert invalidation_set_has_stored_key(&other_subject, '.shown')
+	assert data.plan_for_property(InvalidationProperty.class('hidden'))?.invalidate_self
+}
+
 fn test_unpublished_selector_dependencies_grow_match_sets_without_retaining_old_maps() {
 	mut selectors := []Selector{}
 	for index in 0 .. 128 {
