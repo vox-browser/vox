@@ -38,6 +38,7 @@ const code_cache_reuse_loaded_function_records = os.getenv('VOX_LIBJS_CODE_CACHE
 const code_cache_compact_rewrite = os.getenv('VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE') != '0'
 const code_cache_reserve_initial_payload = os.getenv('VOX_LIBJS_CODE_CACHE_RESERVE_INITIAL_PAYLOAD') != '0'
 const code_cache_copy_function_spans = os.getenv('VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS') != '0'
+const code_cache_direct_rewrite_offsets = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_REWRITE_OFFSETS') != '0'
 const code_cache_group_pending_spans = os.getenv('VOX_LIBJS_CODE_CACHE_GROUP_PENDING_SPANS') != '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
@@ -1009,12 +1010,25 @@ fn (mut w CodeCacheFileWriter) write_pending_function_spans(source &CodeCacheSou
 // Copy a run up to the last record's end. A new body splits the run and is
 // aligned separately, even if its index had no bytes in the previous file.
 fn (mut w CodeCacheFileWriter) write_function_spans(source &CodeCacheSource, table int, count int) ! {
+	// Both tables cover the entire function range. Check their bounds once
+	// before relocating each entry of an owned layout.
+	direct := $if little_endian {
+		code_cache_direct_rewrite_offsets && source.code_table >= 0 && source.code_table <= source.bytes.len
+			&& table >= 0 && table <= w.bytes.len && count <= (source.bytes.len - source.code_table) / 4
+			&& count <= (w.bytes.len - table) / 4
+	} $else { false }
+	has_pending := !direct || source.function_pending.len > 0
+	previous := if direct { unsafe { &u8(source.bytes.data) + source.code_table } } else { unsafe { &u8(nil) } }
 	mut first := -1
 	mut last := -1
 	mut displacement := 0
 	mut copied := 0
 	for index in 0 .. count {
-		offset := code_table_entry(source.bytes, source.code_table, index)
+		offset := if direct {
+			int(code_cache_read_u32_le(unsafe { previous + 4 * index }))
+		} else {
+			code_table_entry(source.bytes, source.code_table, index)
+		}
 		position := table + 4 * index
 		if offset > 0 {
 			if first < 0 {
@@ -1023,14 +1037,22 @@ fn (mut w CodeCacheFileWriter) write_function_spans(source &CodeCacheSource, tab
 				displacement = w.file_position() - offset
 			}
 			last = offset
-			w.put_u32(position, u32(offset + displacement))
-		} else if pending := source.function_pending[index] {
-			if first >= 0 {
-				w.append_function_span(source.bytes, first, last)!
-				first = -1
-				copied++
+			relocated := u32(offset + displacement)
+			if direct {
+				// Appending payload may move the writer's backing array.
+				unsafe { C.memcpy(&u8(w.bytes.data) + position, &relocated, sizeof(relocated)) }
+			} else {
+				w.put_u32(position, relocated)
 			}
-			w.place(source, -1, pending, position)!
+		} else if has_pending {
+			if pending := source.function_pending[index] {
+				if first >= 0 {
+					w.append_function_span(source.bytes, first, last)!
+					first = -1
+					copied++
+				}
+				w.place(source, -1, pending, position)!
+			}
 		}
 	}
 	if first >= 0 {
@@ -1039,6 +1061,7 @@ fn (mut w CodeCacheFileWriter) write_function_spans(source &CodeCacheSource, tab
 	}
 	if report_syntax_release && copied > 0 {
 		eprintln('LibJS code cache: copied function executables in ${copied} spans')
+		if direct { eprintln('LibJS code cache: used bounded offset tables for ${count} function slots') }
 	}
 }
 

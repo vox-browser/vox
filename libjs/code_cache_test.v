@@ -1150,6 +1150,7 @@ fn test_borrowed_cache_payload_preserves_bytes_and_offsets_across_publications()
 	large := &Executable{...small, instructions: []Instruction{len: 256, init: end}, bytecode_length: 256}
 	source.top_level_pending = source.encode_pending(small, false) or { panic('missing top level') }
 	for index := parsed.function_table.entries.len - 1; index > 0; index-- {
+		if index == 3 || index == 7 { continue }
 		executable := if index % 2 == 0 { large } else { small }
 		span := source.encode_pending(executable, false) or { panic('missing function') }
 		source.function_pending[index] = span
@@ -1171,10 +1172,18 @@ fn test_borrowed_cache_payload_preserves_bytes_and_offsets_across_publications()
 		source.write(directory, path)!
 		span := source.encode_pending(large, false) or { panic('missing function for rewrite') }
 		source.function_pending[0] = span
+		source.function_pending[3] = source.encode_pending(small, false) or { panic('missing function inside stored range') }
 		rewrite := encode_code_cache_file(&source, true)!
+		// Relocating stored runs must produce the same offsets and bytes as
+		// copying each function independently, including untouched gaps.
+		owned_layout := source.own_function_layout
+		source.own_function_layout = false
 		expected := encode_code_cache(&source)!
+		source.own_function_layout = owned_layout
 		assert rewrite.spans.len > 0
 		if rewrite.materialize() != expected.bytes { panic('gathered rewrite differs from flat encoding') }
+		assert code_table_entry(expected.bytes, expected.code_table, 3) > 0
+		assert code_table_entry(expected.bytes, expected.code_table, 7) == 0
 		new_mapping, old_size := publish_encoded_code_cache(path, rewrite)!
 		assert old_size == flat.bytes.len
 		if new_mapping != expected.bytes || mapped != flat.bytes { panic('publication changed a mapped cache') }
