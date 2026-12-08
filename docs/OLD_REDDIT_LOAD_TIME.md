@@ -3,6 +3,97 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 custom-property data publication
+
+Commit `02112879f` keeps the existing element or pseudo-element custom-property
+data when the cascade inherits the same environment. The style pass reads
+the previous environment once and skips a second publication when it already
+owns the selected record. When sampled custom properties have an animation
+overlay, the cascade publishes that overlay with its resolved base in one
+operation. `VOX_RETAIN_UNCHANGED_CUSTOM_PROPERTY_PUBLICATION=1` restores the
+redundant writes for the matched control.
+
+The reproduction for an inherited color across a child style update and
+removal of the parent's inline variable passed in both modes in default GC,
+`-gc none`, and `-prealloc -gc none` with arena poisoning. The preallocation
+cascade workspace, cascade storage, and map comparison suites also passed in
+both modes. The workspace run included the existing empty-cascade and
+deferred-declaration helpers. An earlier command named the deferred-declaration
+test incorrectly and exited 1 before compilation. The environment reuse suite
+exited 1 at the post-registration identity assertion at line 179 in both
+modes and when rebuilt with the previous source. The focused builds used
+clang, `-enable-globals`, and `-memory-limit 10G`. Default and no-GC builds
+used V `7ffce10`, SHA-256
+`ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`.
+Preallocation used the production compiler.
+
+In a separate baseline trace on verified head `7b6829318`, installation took
+204–226 ms and each launch ran one LibJS collection. The four captures
+matched their reference. Two instrumented pairs alternated the default
+heap trigger and `VOX_JS_HEAP_COUNT_DOCUMENT=0`. Their zero-settle PNG times were 801.956/707.821 and 667.091/641.384 ms. Under those settings the
+collection still ran before the first complete frame in all four launches,
+using 105,359,469–113,874,868 main-thread instructions. The guard exited
+zero at 775,536,640 sampled bytes. The baseline executable SHA-256 was
+`6341fd028e7f6147433f46f68bcca114d95815beca9610a65716468ab5a07c0b`.
+
+Receipt `20261208-225109-4f3b6d29` published the build with 33 parallel C
+`-prod` units at verified head `69bd4b3c8`, including `02112879f`, with a
+dirty source inventory. The executable SHA-256 was
+`298a272d19df5bbfe4198f42bbd5d1ae8e6471451581ece815e81716a9288341`.
+The compiler SHA-256 was
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+Build and smoke guards exited zero at 11,522,031,616 and 53,149,696
+sampled bytes. All cohorts pinned this executable, its runtime libraries,
+the filter worker, and the replay inputs.
+
+In three instrumented pairs, inclusive main-thread style-construction
+counts with the change and with redundant writes were 695,797,760/694,673,960,
+695,074,385/696,851,462, and 695,240,251/695,803,688 instructions. The paired
+median reduction was 563,437. The corresponding zero-settle PNG times were
+660.857/673.469, 655.356/650.665, and 711.319/729.779 ms. All six captures
+passed at launch loads of 19.24–20.91 on the 18-CPU host. The guard exited
+zero at 803,553,280 sampled bytes.
+
+| Pair | Fewer writes (ms) | Control (ms) | Fewer writes, reverse (ms) | Control, reverse (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1401.665 | 1343.958 | 1293.264 | 1340.522 | 1407.294 | 1572.100 | 546.281 | 748.415 |
+| 2 | 1273.758 | 1284.409 | 1335.586 | 1339.649 | 1410.190 | 1547.056 | 554.787 | 740.091 |
+| 3 | 1303.606 | 1343.271 | 1338.201 | 1345.145 | 1352.348 | 1499.343 | 539.534 | 709.625 |
+| 4 | 1345.661 | 1352.558 | 1403.344 | 1405.422 | 1359.830 | 1507.474 | 489.444 | 708.461 |
+| 5 | 1376.242 | 1345.116 | 1326.804 | 1326.363 | 1385.384 | 1599.015 | 545.398 | 699.336 |
+| 6 | 1330.918 | 1344.178 | 1328.030 | 1323.810 | 1410.431 | 1544.408 | 526.127 | 685.567 |
+| 7 | 1327.801 | 1408.821 | 1269.656 | 1321.945 | 1409.931 | 1546.880 | 534.970 | 737.786 |
+
+The two unprofiled same-build cohorts used the fixed 750 ms settle and
+opposite starting orders. The change won five of seven pairs each time,
+with median paired savings of 10.650 and 4.063 ms. Launch loads ranged
+from 17.24 to 19.24 and from 16.44 to 19.02. The guards exited zero at
+742,031,360 and 741,490,688 sampled bytes. The observed gain varied across
+pairs and was small relative to normal whole-load variation.
+
+Vox won every pair against Brave in both cohorts. With the 750 ms settle,
+Vox used 9.79% less elapsed time at the paired median (ratio 0.90206).
+Its paired median lead was 146.994 ms and the shortfall to 30% was
+306.824 ms. Without the added settle, Vox used 25.04% less time (ratio
+0.74962), with a 185.304 ms lead and a 36.723 ms shortfall to 30%. The
+slowest Vox divided by the fastest Brave was 0.94070 and 0.80924.
+Launch loads were 16.74–19.56 and 18.93–20.47. The guards exited zero,
+adopted eight Brave roots each including calibration, and sampled
+1,157,169,152 and 1,118,797,824 bytes.
+
+All comparisons used headless 1024×768 at 1×, and timed launch through
+completed document PNG including CDP delivery for Brave. Each launch had
+its own process, profile, and HTTP cache. OS caches were retained. The
+148-response original-origin archive kept manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+Every run passed its exact per-engine reference, 25 ordered post IDs,
+all five script hashes, and process exit. Vox executed LibJS and left
+JavaScriptCore uninitialized. Brave reported Chromium `158.0.8127.108`.
+The executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The direct signed-out live request redirected to login with HTTP 403.
+
 ## December 8 direct invalidation flags for simple compounds
 
 Commit `241b55fcc` publishes the invalidation flags from a single compound
