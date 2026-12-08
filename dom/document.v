@@ -8131,6 +8131,7 @@ pub fn (d &Document) needs_per_node_layout_invalidation() bool {
 		|| d.layout_engine_handle_ != unsafe { nil } {
 		return true
 	}
+	if d.needs_full_layout_tree_update { return false }
 	hook := d.layout_update_hook_ or { return true }
 	return !hook.builds_initial_tree_from_scratch
 }

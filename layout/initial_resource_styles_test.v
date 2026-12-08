@@ -23,15 +23,17 @@ fn test_initial_resource_style_preparation_preserves_scroll_and_later_geometry()
 fn test_initial_layout_uses_current_styles_and_keeps_later_invalidation() {
 	mut document := html.parse_document('<!doctype html><style>body{margin:0}.hidden{display:none}</style><section id="parent"></section>')
 	defer { document.finalize() }
-	prepare_initial_resource_styles(document, 320, 200)
+	document.set_needs_full_layout_tree_update(true)
 	parent := document.get_element_by_id('parent')?
 	mut parent_node := parent.as_node()
 	parent_node.set_needs_layout_tree_update(false, .style_change)
 	mut target := document.create_element('div')!
 	target.set_attribute_value('style', 'width:90px;height:20px')
 	parent_node.append_child(target.as_node())!
-	document.update_style()
-	assert parent_node.needs_layout_tree_update_() == (os.getenv('VOX_RETAIN_INITIAL_LAYOUT_INVALIDATIONS') == '1')
+	control := os.getenv('VOX_RETAIN_INITIAL_LAYOUT_INVALIDATIONS') == '1'
+	assert parent_node.needs_layout_tree_update_() == control
+	prepare_initial_resource_styles(document, 320, 200)
+	assert parent_node.needs_layout_tree_update_() == control
 	assert document.layout_engine_handle() == unsafe { nil }
 	_ = layout_document_typed_in_viewport(document, 320, 200)
 	assert document.layout_is_up_to_date()
