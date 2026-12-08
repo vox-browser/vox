@@ -39,6 +39,8 @@ SELECTORS = [
     dict(name='assistant', selector='[data-message-author-role=assistant] p, [data-message-author-role=assistant]'),
     dict(name='paragraphs', selector='main p'),
     dict(name='stop', selector='button[data-testid=stop-button], button[aria-label="Stop generating"]'),
+    dict(name='sign_in_alert', limit=8,
+         selector='[role=alert]:not([aria-hidden=true]) :is(strong, h1, h2, h3, [role=heading]):not([aria-hidden=true])'),
 ]
 MESSAGE_ROLES = dict(name='message_roles', selector='[data-message-author-role=user], [data-message-author-role=assistant]',
                      attributes=['data-message-author-role'])
@@ -54,6 +56,10 @@ class Size(ctypes.Structure):
 
 class Rect(ctypes.Structure):
     _fields_ = [('origin', Point), ('size', Size)]
+
+
+class SignInRequired(RuntimeError):
+    pass
 
 
 def native_function(library, name, result, *arguments):
@@ -229,6 +235,14 @@ def composer_window_point(audit):
     return element_window_point(audit, editor)
 
 
+def visible_sign_in_alert(audit):
+    origin = urlsplit(audit.get('url', ''))
+    if origin.scheme != 'https' or origin.netloc != urlsplit(URL).netloc:
+        return False
+    return any(' '.join(element['text'].split()).casefold() == 'sign in to continue'
+               for element in visible_elements(audit, 'sign_in_alert'))
+
+
 def observe(path, process, timeout, predicate, stage):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -239,6 +253,8 @@ def observe(path, process, timeout, predicate, stage):
         else:
             if predicate(audit):
                 return audit
+            if visible_sign_in_alert(audit):
+                raise SignInRequired(f'ChatGPT requested sign-in while waiting for {stage}')
         if process.poll() is not None:
             raise RuntimeError(f'Verification browser exited during {stage}')
         time.sleep(0.15)
@@ -633,6 +649,10 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
 
                     final = observe(audit_path, process, 75, reloaded_turn, 'a visible reply after reload')
                     cache = record_reply(reload_result, final, 'zebra', reloaded_turn(final), engine)
+            except SignInRequired as error:
+                result['error'] = str(error)
+                result['failure_reason'] = 'sign_in_required'
+                result['sign_in_observed_us'] = time.time_ns() // 1000
             except (OSError, RuntimeError, TimeoutError, ValueError) as error:
                 result['error'] = str(error)
             finally:

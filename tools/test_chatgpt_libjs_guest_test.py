@@ -10,11 +10,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from test_chatgpt_libjs_guest import (
-    ENTRY_TRANSPORT_ERROR, FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, close_browser,
+    ENTRY_TRANSPORT_ERROR, FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, SignInRequired, close_browser,
     composer_window_point, conversation_fetch_lifecycle, conversation_post_lifecycle, conversation_transfer_trace,
-    focused_editor, follow_up_layout, guest_runtime_gate, main, record_reply, reloaded_conversation,
+    focused_editor, follow_up_layout, guest_runtime_gate, main, observe, record_reply, reloaded_conversation,
     reveal_follow_up, verified_browser_revision,
-    verify_shutdown_cache, visible_turn, wait_for_code_cache_helpers,
+    verify_shutdown_cache, visible_sign_in_alert, visible_turn, wait_for_code_cache_helpers,
 )
 
 
@@ -256,6 +256,33 @@ int main(int argc, char **argv)
             main()
         self.assertIn('--lookup-only-from requires --engine=libjs',
                       ''.join(call.args[0] for call in stderr.write.call_args_list))
+
+    def test_sign_in_alert_requires_the_visible_blocking_heading_on_chatgpt(self):
+        origin = 'https://chatgpt.com/'
+        heading = element(' Sign in\n to continue ')
+        self.assertTrue(visible_sign_in_alert(dict(audit(sign_in_alert=[heading]), url=origin)))
+        for page in (dict(audit(sign_in_alert=[heading]), url='https://example.com/'),
+                     dict(audit(sign_in_alert=[element('Sign in')]), url=origin),
+                     dict(audit(sign_in_alert=[element('Sign in to continue', y=800)]), url=origin),
+                     dict(audit(paragraphs=[heading]), url=origin)):
+            with self.subTest(page=page):
+                self.assertFalse(visible_sign_in_alert(page))
+
+    def test_observer_reports_sign_in_without_waiting_and_preserves_a_complete_reply(self):
+        page = dict(audit(sign_in_alert=[element('Sign in to continue')]), url='https://chatgpt.com/')
+        with tempfile.TemporaryDirectory() as folder, patch('test_chatgpt_libjs_guest.time.sleep') as sleep:
+            path = Path(folder) / 'audit.json'
+            path.write_text(json.dumps(page))
+            process = Mock()
+            with self.assertRaisesRegex(SignInRequired, 'waiting for a visible hello reply'):
+                observe(path, process, 75, visible_turn, 'a visible hello reply')
+            sleep.assert_not_called()
+            process.poll.assert_not_called()
+
+            page = dict(audit(sign_in_alert=[element('Sign in to continue')], user=[element(PROMPT)],
+                              assistant=[element('hello')]), url='https://chatgpt.com/')
+            path.write_text(json.dumps(page))
+            self.assertEqual(observe(path, process, 75, visible_turn, 'a visible hello reply'), page)
 
     def test_desktop_message_roles_take_precedence(self):
         self.assertEqual(visible_turn(audit(user=[element(PROMPT)], assistant=[element('hello')])),
