@@ -62,31 +62,22 @@ fn form_element_nearest_ancestor(element &dom.Element, local_name string) ?&dom.
 	return none
 }
 
-fn form_element_find_first_html_element_by_id(root &dom.Node, id string) ?&dom.Element {
+fn form_element_find_first_element_by_id(root &dom.Node, id string) ?&dom.Element {
 	if candidate := root.as_element() {
-		if candidate.is_html_element() {
-			if candidate_id := candidate.id() {
-				if candidate_id == id {
-					return candidate
-				}
-			}
+		if candidate_id := candidate.id() {
+			if candidate_id == id { return candidate }
 		}
 	}
 	for child in root.children {
-		if element := form_element_find_first_html_element_by_id(child, id) {
-			return element
-		}
+		if element := form_element_find_first_element_by_id(child, id) { return element }
 	}
 	return none
 }
 
 fn form_element_find_form_by_id(root &dom.Node, id string) ?&dom.HTMLFormElement {
-	// FormAssociatedElement::reset_form_owner(), step 4: stop at the first
-	// matching HTML element even when that element cannot own a form control.
-	element := form_element_find_first_html_element_by_id(root, id) or { return none }
-	if element.local_name() != 'form' {
-		return none
-	}
+	// The first matching element wins even when a non-HTML element owns the ID.
+	element := form_element_find_first_element_by_id(root, id) or { return none }
+	if !element.is_html_element() || element.local_name() != 'form' { return none }
 	return unsafe { &dom.HTMLFormElement(element) }
 }
 
@@ -325,26 +316,16 @@ pub fn computed_listed_element_form_owner(element &dom.Element) ?&dom.HTMLFormEl
 
 pub fn (mut control FormAssociatedElement) reset_form_owner() {
 	control.parser_inserted = false
-	if current_form := control.form_ {
-		if !control.is_listed() || !control.element.has_attribute('form') {
-			if ancestor := form_element_nearest_ancestor(control.element, 'form') {
-				if voidptr(ancestor) == voidptr(current_form) {
-					return
-				}
-			}
-		}
-	}
-	control.set_form(none)
+	mut new_form := ?&dom.HTMLFormElement(none)
 	if control.is_listed() && control.element.is_connected() && control.element.has_attribute('form') {
-		form_id := control.element.get_attribute('form') or { return }
-		if form := form_element_find_form_by_id(control.element.as_node().root(), form_id) {
-			control.set_form(form)
-		}
-		return
+		form_id := control.element.get_attribute('form') or { '' }
+		new_form = form_element_find_form_by_id(control.element.as_node().root(), form_id)
+	} else if ancestor := form_element_nearest_ancestor(control.element, 'form') {
+		new_form = unsafe { &dom.HTMLFormElement(ancestor) }
 	}
-	if ancestor := form_element_nearest_ancestor(control.element, 'form') {
-		control.set_form(unsafe { &dom.HTMLFormElement(ancestor) })
-	}
+	// set_form returns without detaching when the owner is unchanged, preserving
+	// the form's past names for this control.
+	control.set_form(new_form)
 }
 
 pub fn (mut control FormAssociatedElement) reset_algorithm() {
