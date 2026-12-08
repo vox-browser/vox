@@ -145,6 +145,59 @@ fn test_shaped_string_filter_preserves_collisions_prototypes_and_shape_transitio
 	assert first.get(mut vm, inherited)!.as_i32() == 42
 }
 
+fn test_shaped_string_positions_preserve_older_collisions_and_shared_prefixes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut parent := Object.create(vm.realm(), none)
+	mut first := Object.create(vm.realm(), parent)
+	mut sibling := Object.create(vm.realm(), parent)
+	older := PropertyName.from_str('abcd')
+	newer := PropertyName.from_str('abed')
+	inherited := PropertyName.from_str('abfd')
+	assert shaped_string_key_bucket(older.string_value) == shaped_string_key_bucket(newer.string_value)
+	assert shaped_string_key_bucket(newer.string_value) == shaped_string_key_bucket(inherited.string_value)
+	parent.define_direct_property(inherited, Value.from_i32(99), 7)
+
+	mut prefix := [
+		older,
+		PropertyName.from_str(''),
+		PropertyName.from_utf16(utf16_string_from_code_units([u16(0xdc00), 0])),
+	]
+	for index in 0 .. 12 { prefix << PropertyName.from_str('member_${index}') }
+	for index, key in prefix {
+		first.define_direct_property(key, Value.from_i32(i32(index)), 7)
+		sibling.define_direct_property(key, Value.from_i32(i32(index + 100)), 7)
+	}
+	assert voidptr(first.property_shape) == voidptr(sibling.property_shape)
+
+	first.define_direct_property(newer, Value.from_i32(15), 7)
+	assert first.property_shape != unsafe { nil }
+	assert first.properties.len == shape_property_limit
+	assert first.find_own_property(newer) == 15
+	assert sibling.find_own_property(newer) == -1
+	assert first.find_own_property(older) == 0
+	assert first.find_own_property(PropertyName{}) == 1
+	assert first.get(mut vm, inherited)!.as_i32() == 99
+	assert first.find_own_property(inherited) == -1
+	for index, key in prefix {
+		assert first.get(mut vm, key)!.as_i32() == index
+		assert sibling.get(mut vm, key)!.as_i32() == index + 100
+	}
+	if filter_shaped_string_lookups && index_shaped_string_lookups {
+		assert first.property_lookup_hints() == none
+		assert sibling.property_lookup_hints() == none
+	}
+
+	first.define_direct_property(newer, Value.from_i32(47), attribute_configurable)
+	assert first.get(mut vm, newer)!.as_i32() == 47
+	assert first.get(mut vm, older)!.as_i32() == 0
+	assert first.internal_delete(older)
+	assert first.property_shape == unsafe { nil }
+	assert first.find_own_property(older) == -1
+	assert first.get(mut vm, newer)!.as_i32() == 47
+	assert sibling.get(mut vm, older)!.as_i32() == 100
+}
+
 fn test_scratch_mutation_does_not_move_durable_property_storage_into_scratch() {
 	$if prealloc {
 		mut vm := VM.create()

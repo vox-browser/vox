@@ -31,6 +31,9 @@ struct PropertyShape {
 	has_non_string_keys bool
 	has_enumerable_names bool
 	string_key_filter u64
+	// Sixteen four-bit property offsets, indexed by the low bits of the bucket.
+	string_key_positions u64
+	string_key_collisions u16
 mut:
 	// A child appended its key in this shape's metadata buffer.
 	extended bool
@@ -48,6 +51,7 @@ mut:
 	append_hits u64
 	previous_append_hits u64
 	filtered_string_lookups u64
+	indexed_string_lookups u64
 }
 
 fn new_empty_property_shape() &PropertyShape {
@@ -75,6 +79,11 @@ pub fn (realm &Realm) shape_previous_append_hits() u64 {
 pub fn (realm &Realm) shape_filtered_string_lookups() u64 {
 	if realm.empty_property_shape == unsafe { nil } { return 0 }
 	return realm.empty_property_shape.cache.filtered_string_lookups
+}
+
+pub fn (realm &Realm) shape_indexed_string_lookups() u64 {
+	if realm.empty_property_shape == unsafe { nil } { return 0 }
+	return realm.empty_property_shape.cache.indexed_string_lookups
 }
 
 // The cache owns no live shapes or symbol keys. A live object owns its
@@ -177,16 +186,30 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 	} else {
 		descriptors[offset] = PropertyMetadata{key: descriptors[offset].key, attributes: metadata.attributes}
 	}
-	// An attribute transition keeps the same keys. An append creates a new
-	// mask even when the parent and child share the metadata backing array.
+	// An attribute transition keeps the same keys. An append updates the
+	// child's index even when both shapes share a metadata backing array.
 	mut string_key_filter := shape.string_key_filter
+	mut string_key_positions := shape.string_key_positions
+	mut string_key_collisions := shape.string_key_collisions
 	if filter_shaped_string_lookups && adding && key.is_string() {
-		string_key_filter |= shaped_string_key_bit(key.string_value)
+		bucket := shaped_string_key_bucket(key.string_value)
+		if index_shaped_string_lookups {
+			lane := bucket & 15
+			shift := lane * 4
+			// The four filter bits with these low bits share one slot.
+			if string_key_filter & (u64(0x0001000100010001) << lane) != 0 {
+				string_key_collisions |= u16(1) << lane
+			}
+			string_key_positions = (string_key_positions & ~(u64(15) << shift)) | (u64(offset) << shift)
+		}
+		string_key_filter |= u64(1) << bucket
 	}
 	next := &PropertyShape{cache: cache, metadata: descriptors, hash: hash,
 		has_non_string_keys: borrow_for_in_shape_keys && (shape.has_non_string_keys || !key.is_string()),
 		has_enumerable_names: has_enumerable_names,
-		string_key_filter: string_key_filter}
+		string_key_filter: string_key_filter,
+		string_key_positions: string_key_positions,
+		string_key_collisions: string_key_collisions}
 	weak := WeakCellReference.create(voidptr(next)) or { return none }
 	cache.transitions[hash] = weak
 	if adding && reuse_shape_append { shape.remember_append(weak) }

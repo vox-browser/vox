@@ -422,6 +422,10 @@ fn (object &Object) find_own_property(key PropertyName) int {
 		if property_lookup_hints_disabled_for_test { return object.find_own_property_linear(key) }
 	}
 	if object.properties.len >= property_lookup_minimum() {
+		if object.property_shape != unsafe { nil } && key.kind == .string_key
+			&& index_shaped_string_lookups && filter_shaped_string_lookups && use_string_key_scans() {
+			return object.find_own_string_property(key.string_value)
+		}
 		return object.find_own_property_with_hints(key)
 	}
 	return object.find_own_property_linear(key)

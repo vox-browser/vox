@@ -21,6 +21,7 @@ pub:
 	shape_append_hits          u64
 	shape_previous_append_hits u64
 	shape_filtered_string_lookups u64
+	shape_indexed_string_lookups u64
 	href_resolution_cache_hits u64
 	date_clock_epoch_ms        ?f64
 }
@@ -43,6 +44,7 @@ pub fn (runtime &Runtime) compiled_code_cache_audit() CompiledJavaScriptCacheAud
 		shape_append_hits:          runtime.realm.shape_append_hits()
 		shape_previous_append_hits: runtime.realm.shape_previous_append_hits()
 		shape_filtered_string_lookups: runtime.realm.shape_filtered_string_lookups()
+		shape_indexed_string_lookups: runtime.realm.shape_indexed_string_lookups()
 		href_resolution_cache_hits: if host := runtime.libjs_document_host_ { host.href_resolution_cache_hits() } else { u64(0) }
 		date_clock_epoch_ms:        runtime.agent_vm.date_clock_epoch_milliseconds()
 		module_preparation:         NativeModulePreparationAudit{
