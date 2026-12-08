@@ -210,6 +210,8 @@ fn duration(values []Directive, name string, valueless ?i64) ?i64 {
 }
 
 fn http_date(value string) ?i64 {
+	// HTTP cache dates end in the literal GMT designator.
+	if !value.ends_with(' GMT') { return none }
 	parsed := time.parse_rfc2616(value) or { return none }
 	return parsed.unix_milli()
 }

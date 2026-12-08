@@ -233,6 +233,8 @@ pub fn has_preconditions(headers &HeaderList) bool {
 
 fn parse_http_date(value ?string) ?i64 {
 	date := value or { return none }
+	// HTTP cache dates end in the literal GMT designator.
+	if !date.ends_with(' GMT') { return none }
 	parsed := time.parse_rfc2616(date) or { return none }
 	return parsed.unix_milli()
 }
