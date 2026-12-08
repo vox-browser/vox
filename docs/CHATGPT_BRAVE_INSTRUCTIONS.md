@@ -67005,6 +67005,28 @@ The 3 GiB guard exited zero with 426,999,808 bytes sampled peak RSS.
 This probe prepared code and derived cache keys without executing the
 site or starting a native compiler.
 
+### Fresh-process interoperability between key modes
+
+A standalone LibJS probe used the unchanged archived route parser
+`a-B8doc-Ub.js` and condition factory `a-3oAKa9VE.js` with their original
+URLs. It checked that the route parser returned `fr` and `bonjour` for
+`/fr/translate/bonjour` and returned `undefined` for the streaming and
+unmatched routes. It also executed the condition factory's returned
+callback for both boolean inputs and checked the result.
+
+One fresh process trained an empty cache with string assembly, then a
+second process reopened it with stack assembly and `/usr/bin/false`
+as compiler. The reverse pairing used a separate empty cache. Each
+training process compiled six bodies in one compiler invocation. Each
+revisit made 13 native entries, reported six cache hits, and ended with
+zero misses, invalid entries, pending bodies or compiler invocations.
+All four processes and the runtime guard exited zero. The probe compiled
+with V `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`, then ran
+with arena and retired JS heap poisoning. The build and runtime guards
+sampled peaks of 2,346,156,032 and 71,712,768 bytes RSS. The probe
+executable SHA-256 was
+`24ef9d3933679731b812013225f193e944e3a7c2939b2be8a767ada6c89368a7`.
+
 ### Production build and display availability
 
 Managed receipt `20261208-083121-67e54595` published the feature in a
