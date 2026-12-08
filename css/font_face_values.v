@@ -4918,7 +4918,7 @@ fn (mut computer FontComputer) compute_font_for_style_values_impl(font_family []
 	// NB: @font-feature-values can't apply to the default font since it's not loaded from CSS
 	default_font := platform_default_font_boundary(font_size_in_pt, variation, font_feature_data.to_shape_features(map[string][]u32{}))
 	if font_list.is_empty() {
-		fallback_family := platform_generic_font_name_boundary('ui-sans-serif',
+		fallback_family := platform_generic_font_name_boundary('serif',
 			computer.font_rendering_policy())
 		computer.append_family_fonts(mut font_list, fallback_family, weight, slope,
 			font_size_in_pt, variation, font_feature_data)
