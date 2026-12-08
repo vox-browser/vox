@@ -70067,3 +70067,25 @@ document recorded 6,643 shutdown hits, 181 misses, and zero native
 bodies compiled. The recorder handles SIGSEGV and SIGBUS. No test
 in this follow-up produced a new fault location for the original
 crash.
+
+### Preserve retired text projections across reindexing
+
+Commit `00f7d7f3b` fixes a related geometry regression in native
+layout retirement. An unmaterialized copy of a text projection
+returned zero visual lines after a newer pass renumbered the
+retained containing block. The old pass now looks up its saved
+line boxes by node identity and projects them with its original
+owner index. The regression fixture expected three lines and
+failed on the baseline. The native retirement suite passed with
+the staged preallocation compiler. The lazy visual-line and inline
+paintable suites passed with V `7ffce10` and default GC. All three
+suites ran under the 3 GiB runtime guard.
+
+The managed 33-unit production executable for `00f7d7f3b` had
+SHA-256 `783034d51124a1db1e05e28b1f616f8aa3ff56f5ea214b6ee95af22b49f16cf7`.
+A normal visit and a lookup-only visit both installed the fault
+recorder on the built-in display and passed through the third
+reply. Both browsers and guards exited zero. The lookup-only
+replacement document recorded 6,639 shutdown hits, 170 misses
+and zero native bodies compiled. The cause of the earlier
+streaming layout crash remains unresolved.
