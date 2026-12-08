@@ -127,3 +127,58 @@ fn test_cross_origin_fetch_requires_include_and_omit_rejects_response_cookies() 
 	assert runtime.evaluate_host('document.cookie')! == 'seed=initial; include=response'
 	assert server.wait() == ['', 'seed=initial', '']
 }
+
+fn serve_same_origin_cookie_post_fixture(mut listener net.TcpListener, path string) []string {
+	mut cookies := []string{}
+	for route in ['prepare', 'finish'] {
+		mut socket := listener.accept() or { panic(err) }
+		request := cookie_fixture_request(mut socket)
+		assert request.starts_with('POST ${path}${route} HTTP/')
+		cookies << fixture_cookie_header(request)
+		body := if route == 'prepare' { '{"ready":false}' } else { '{"ready":true}' }
+		cookie := if route == 'prepare' { 'Set-Cookie: session=fixture; HttpOnly; Path=${path}\r\n' } else { '' }
+		socket.write_string('HTTP/1.1 200 OK\r\n${cookie}Content-Type: application/json\r\nContent-Length: ${body.len}\r\nConnection: close\r\n\r\n${body}') or { panic(err) }
+		socket.close() or {}
+	}
+	return cookies
+}
+
+fn check_same_origin_cookie_post(engine browserjs.Engine) ! {
+	mut listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	listener.set_accept_timeout(8 * time.second)
+	defer { listener.close() or {} }
+	path := '/json-cookie-${listener.addr()!.port()!}/'
+	server := spawn serve_same_origin_cookie_post_fixture(mut listener, path)
+	address := 'http://${listener.addr()!}${path}page'
+	mut document := parse_browser_navigation_document('<!doctype html>', dom.URL{value: address}, none)
+	mut runtime := browserjs.Runtime.create_with_engine(engine)
+	defer { runtime.close(); document.finalize() }
+	mut messages := []string{}
+	run_document_javascript(document, address, [r'
+globalThis.postResult = "pending";
+(async function () {
+ const options = {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"};
+ const first = await fetch("prepare", options);
+ const preparation = await first.json();
+ const second = await fetch("finish", options);
+ const completion = await second.json();
+ postResult = first.status === 200 && second.status === 200 && preparation.ready === false
+     && completion.ready === true && document.cookie === "" ? "passed" : "failed";
+})().catch(() => { postResult = "rejected"; });
+'], runtime, mut messages)
+	assert messages == []
+	deadline := time.sys_mono_now() + 5 * time.second
+	mut loop := html.main_thread_event_loop()
+	loop.spin_until(fn [runtime, deadline] () bool {
+		return (runtime.evaluate_host('postResult') or { 'pending' }) != 'pending' || time.sys_mono_now() >= deadline
+	})
+	assert runtime.evaluate_host('postResult')! == 'passed'
+	assert runtime.native_context_initialized() == (engine == .javascriptcore)
+	assert server.wait() == ['', 'session=fixture']
+}
+
+fn test_same_origin_json_post_preserves_session_cookies_in_both_engines() {
+	$if !darwin && !linux { return }
+	check_same_origin_cookie_post(.javascriptcore)!
+	check_same_origin_cookie_post(.libjs)!
+}
