@@ -51,29 +51,22 @@ enum {
     vox_root_section_shift = 20,
     vox_root_section_words = 64,
     vox_root_section_bits = 64 * vox_root_section_words,
-    vox_root_section_bitmap = 1,
-    vox_root_section_bytes = 2,
 };
 static unsigned vox_js_heap_arena_root_proc;
 static int vox_js_heap_filter_arena_sections;
-static int vox_js_heap_byte_arena_sections;
 static int vox_js_heap_pair_arena_scan;
 static size_t vox_js_heap_arena_chunk_bytes = vox_root_scan_chunk_bytes;
 static int vox_js_heap_trace_arena_scan;
 static uint64_t vox_js_heap_arena_aliases;
 static uint64_t vox_js_heap_arena_section_rejections;
 static uint64_t vox_js_heap_arena_sections[vox_root_section_words];
-static unsigned char vox_js_heap_arena_section_flags[vox_root_section_bits];
 
 static inline unsigned vox_js_heap_root_section(uintptr_t address) {
     return (unsigned)(address >> vox_root_section_shift) & (vox_root_section_bits - 1);
 }
 
-static inline int vox_js_heap_root_section_present(ptr_t candidate, int filter_sections) {
+static inline int vox_js_heap_root_section_present(ptr_t candidate) {
     unsigned section = vox_js_heap_root_section((uintptr_t)candidate);
-    if (filter_sections == vox_root_section_bytes) {
-        return vox_js_heap_arena_section_flags[section] != 0;
-    }
     return (vox_js_heap_arena_sections[section / 64] >> (section % 64)) & 1;
 }
 
@@ -93,7 +86,7 @@ vox_js_heap_push_arena_candidate(ptr_t candidate, mse *top, mse *limit, ptr_t so
         HC_HIT();
         header = entry->hce_hdr;
     } else {
-        if (!vox_js_heap_root_section_present(candidate, filter_sections)) {
+        if (!vox_js_heap_root_section_present(candidate)) {
             (*section_rejections)++;
             return top;
         }
@@ -233,7 +226,7 @@ vox_js_heap_mark_arena_range_with_aliases(word *start, mse *top, mse *limit, wor
 
 static GC_ATTR_NO_SANITIZE_ADDR_MEM_THREAD mse *GC_CALLBACK
 vox_js_heap_mark_arena_range_with_sections(word *start, mse *top, mse *limit, word bytes) {
-    return vox_js_heap_scan_arena_range(start, top, limit, bytes, 0, vox_root_section_bitmap, TRUE);
+    return vox_js_heap_scan_arena_range(start, top, limit, bytes, 0, 1, TRUE);
 }
 
 static GC_ATTR_NO_SANITIZE_ADDR_MEM_THREAD mse *GC_CALLBACK
@@ -243,20 +236,12 @@ vox_js_heap_mark_arena_range_with_interiors(word *start, mse *top, mse *limit, w
     if (!GC_all_interior_pointers) {
         return vox_js_heap_mark_arena_range_with_sections(start, top, limit, bytes);
     }
-    return vox_js_heap_scan_arena_range(start, top, limit, bytes, 0, vox_root_section_bitmap, FALSE);
-}
-
-static GC_ATTR_NO_SANITIZE_ADDR_MEM_THREAD mse *GC_CALLBACK
-vox_js_heap_mark_arena_range_with_byte_sections(word *start, mse *top, mse *limit, word bytes) {
-    if (!GC_all_interior_pointers) {
-        return vox_js_heap_scan_arena_range(start, top, limit, bytes, 0, vox_root_section_bytes, TRUE);
-    }
-    return vox_js_heap_scan_arena_range(start, top, limit, bytes, 0, vox_root_section_bytes, FALSE);
+    return vox_js_heap_scan_arena_range(start, top, limit, bytes, 0, 1, FALSE);
 }
 
 static GC_ATTR_NO_SANITIZE_ADDR_MEM_THREAD mse *GC_CALLBACK
 vox_js_heap_mark_arena_range_with_sections_and_aliases(word *start, mse *top, mse *limit, word bytes) {
-    return vox_js_heap_scan_arena_range(start, top, limit, bytes, 1, vox_root_section_bitmap, TRUE);
+    return vox_js_heap_scan_arena_range(start, top, limit, bytes, 1, 1, TRUE);
 }
 #endif
 
@@ -280,10 +265,7 @@ void vox_js_heap_enable_arena_root_scan(void) {
                         : vox_js_heap_mark_arena_range_with_sections)
             : (coalesce ? vox_js_heap_mark_arena_range_with_aliases : vox_js_heap_mark_arena_range);
         if (!check_offsets && vox_js_heap_filter_arena_sections && !coalesce) {
-            const char *byte_sections = getenv("VOX_JS_HEAP_BYTE_ARENA_SECTIONS");
-            vox_js_heap_byte_arena_sections = !byte_sections || strcmp(byte_sections, "0") != 0;
-            mark_range = vox_js_heap_byte_arena_sections ? vox_js_heap_mark_arena_range_with_byte_sections
-                                                        : vox_js_heap_mark_arena_range_with_interiors;
+            mark_range = vox_js_heap_mark_arena_range_with_interiors;
         }
         vox_js_heap_arena_root_proc = GC_new_proc(mark_range);
     }
@@ -297,33 +279,25 @@ void vox_js_heap_enable_arena_root_scan(void) {
 void vox_js_heap_prepare_arena_root_scan(void) {
 #ifdef VOX_JS_HEAP_VECTOR_ROOTS
     if (!vox_js_heap_filter_arena_sections) return;
-    void *table = vox_js_heap_byte_arena_sections ? (void *)vox_js_heap_arena_section_flags
-                                                  : (void *)vox_js_heap_arena_sections;
-    size_t table_size = vox_js_heap_byte_arena_sections ? sizeof(vox_js_heap_arena_section_flags)
-                                                       : sizeof(vox_js_heap_arena_sections);
     // An incremental mark can carry arena entries past heap growth.
     if (GC_incremental) {
-        memset(table, 0xff, table_size);
+        memset(vox_js_heap_arena_sections, 0xff, sizeof(vox_js_heap_arena_sections));
         return;
     }
-    memset(table, 0, table_size);
+    memset(vox_js_heap_arena_sections, 0, sizeof(vox_js_heap_arena_sections));
     for (size_t index = 0; index < GC_n_heap_sects; index++) {
         uintptr_t start = (uintptr_t)GC_heap_sects[index].hs_start;
         size_t size = GC_heap_sects[index].hs_bytes;
         if (!size) continue;
         uintptr_t end = start + size - 1;
         if (end < start || (end >> vox_root_section_shift) - (start >> vox_root_section_shift) >= vox_root_section_bits - 1) {
-            memset(table, 0xff, table_size);
+            memset(vox_js_heap_arena_sections, 0xff, sizeof(vox_js_heap_arena_sections));
             return;
         }
         uintptr_t last = end >> vox_root_section_shift;
         for (uintptr_t number = start >> vox_root_section_shift; number <= last; number++) {
             unsigned section = (unsigned)number & (vox_root_section_bits - 1);
-            if (vox_js_heap_byte_arena_sections) {
-                vox_js_heap_arena_section_flags[section] = 0xff;
-            } else {
-                vox_js_heap_arena_sections[section / 64] |= UINT64_C(1) << (section % 64);
-            }
+            vox_js_heap_arena_sections[section / 64] |= UINT64_C(1) << (section % 64);
         }
     }
 #endif
@@ -415,9 +389,8 @@ void vox_js_heap_dump_census(FILE *out) {
 #ifdef VOX_JS_HEAP_VECTOR_ROOTS
     uint64_t arena_aliases = __atomic_load_n(&vox_js_heap_arena_aliases, __ATOMIC_RELAXED);
     uint64_t arena_section_rejections = __atomic_load_n(&vox_js_heap_arena_section_rejections, __ATOMIC_RELAXED);
-    GC_mark_proc arena_proc = vox_js_heap_arena_root_proc ? GC_mark_procs[vox_js_heap_arena_root_proc] : NULL;
-    int arena_elides_offset_checks = GC_all_interior_pointers
-        && (arena_proc == vox_js_heap_mark_arena_range_with_interiors || arena_proc == vox_js_heap_mark_arena_range_with_byte_sections);
+    int arena_elides_offset_checks = vox_js_heap_arena_root_proc && GC_all_interior_pointers
+        && GC_mark_procs[vox_js_heap_arena_root_proc] == vox_js_heap_mark_arena_range_with_interiors;
 #endif
     UNLOCK();
     for (size_t granules = 1; granules <= MAXOBJGRANULES; granules++) {
@@ -442,7 +415,6 @@ void vox_js_heap_dump_census(FILE *out) {
     if (vox_js_heap_trace_arena_scan) {
         fprintf(out, "gcarena_aliases %llu\n", (unsigned long long)arena_aliases);
         fprintf(out, "gcarena_section_rejections %llu\n", (unsigned long long)arena_section_rejections);
-        fprintf(out, "gcarena_byte_section_filter %d\n", vox_js_heap_byte_arena_sections);
         fprintf(out, "gcarena_elides_offset_checks %d\n", arena_elides_offset_checks);
         fprintf(out, "gcarena_chunk_bytes %zu\n", vox_js_heap_arena_chunk_bytes);
     }
