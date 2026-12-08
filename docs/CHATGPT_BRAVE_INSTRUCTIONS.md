@@ -70147,3 +70147,36 @@ compiler was
 The C builds used `-enable-globals -memory-limit 10G` and the
 prepared UI2 and HTTP module paths. Both build and runtime guards
 exited zero in all three modes.
+
+### Verify streamed inline geometry over HTTP in the production browser
+
+Commit `cb1e8c90d` adds `tools/test_libjs_stream_layout.py`. Its loopback
+HTTP server sends three response records. It waits for an acknowledgement
+after each of the first two geometry reads before it sends the next record.
+The page appends to an inline text node and changes its ancestor from flex to
+grid while the response is in flight. It checks line growth and verifies that
+the first saved rectangle keeps its original height.
+
+The final run used the managed 33-unit production executable `16818d577`
+with SHA-256 `e4433f7c625281177c515feab6b6271d1544cfe1b03ece649b0ae73b151f87c5`.
+The normal visit and the fresh lookup-only visit both verified the built-in
+display and installed the fault recorder. Both returned the same height and
+line-count pairs, `[119, 6]`, `[219, 11]`, and `[319, 16]`. The normal visit
+compiled six bodies after the response finished. The lookup-only visit
+recorded five cache hits, zero misses, 19 native entries, and zero compiler
+invocations or compiled bodies at shutdown. Both browsers and the 3 GiB guard
+exited zero. All 49 verifier and archive-driver tests also passed.
+
+The first prototype completed the geometry checks and then closed before
+the idle compiler produced cache entries. The final verifier waits for that
+cache before closing the training process. A run on `55529c9fa` with the
+wait in place also passed.
+
+Two live signed-out visits on `16818d577` used the configured SOCKS proxy
+and the built-in display with the fault recorder installed. Both reported
+`lightweight_web_app_entry_transport_failed initial transport_error`.
+The first visit reached the reply deadline after entering the prompt. Its
+browser exited zero and the verifier and guard exited 1. The second displayed
+“hello” under LibJS and recorded 1,284,666 native entries at shutdown. The
+browser, verifier and guard exited zero. The earlier live streaming layout
+crash remains unexplained.
