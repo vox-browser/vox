@@ -33,10 +33,7 @@
  }
  
  fn write_v3_parallel_c_source(path string, header_name string, body string, owner bool, is_shared bool) ! {
-@@ -3412,12 +3421,14 @@
- 	return directive['include'.len..].trim_left(' \t')
- }
- 
+@@ -3415,9 +3424,11 @@
 -// Only generated C is inspected here. Includes stay with the C compiler; a
 -// quoted native header may own state and therefore keeps the build in one unit.
 -fn v3_parallel_c_declaration_header(prefix string, vroot string) (string, bool) {
@@ -131,7 +128,7 @@
  		return os.Result{
  			exit_code: v3_parallel_cc_monolithic_exit_code
  			output:    v3_parallel_cc_monolithic_message
-@@ -3689,6 +3709,53 @@
+@@ -3689,5 +3709,52 @@
  			exit_code: 1
  			output:    'failed to write parallel C header ${header_path}: ${err.msg()}'
  		}
@@ -184,7 +181,6 @@
 +		eprintln('parallel C: ${bodies.len + 1} units; the first also compiles the functions of ${owner_parts.len} of ${parts.len} body parts (${owner_size} bytes) that use names only its native sources declare')
  	}
  	cache_root := v3_parallel_c_cache_root()
- 	mut use_object_cache := cache_objects
 @@ -3709,14 +3776,12 @@
  	}
  	mut tasks := []&V3ParallelCCompileTask{cap: bodies.len + 1}
@@ -1365,13 +1361,19 @@
  	// Compiler phases deliberately oversubscribe the workers with small chunks
  	// so that uneven AST bodies do not leave cores idle. Buffer the whole normal
  	// batch: otherwise Pool.run has to wait for early completions while it is
---- a/vlib/sokol/c/sokol_v_post.c
-+++ b/vlib/sokol/c/sokol_v_post.c
-@@ -1,2 +1,6 @@
--// This implementation belongs to the native owner in a cached build.
-+// This implementation belongs to the native owner in a cached build. A parallel
-+// C build repeats the native directives in every unit, and only its first unit
-+// may define these functions; sokol_v_post.h declares them for the others.
+--- a/vlib/sokol/c/declaration.c.v
++++ b/vlib/sokol/c/declaration.c.v
+@@ -166,4 +166,4 @@
+ }
+ 
+ #include "@DIR/sokol_v_post.h"
+-#include "@DIR/sokol_v_post.c"
++#include "@DIR/sokol_v_post_owner.c"
+--- /dev/null
++++ b/vlib/sokol/c/sokol_v_post_owner.c
+@@ -0,0 +1,5 @@
++// The first parallel C unit owns the implementations. The declarations in
++// sokol_v_post.h are visible in every unit.
 +#if !defined(V_PARALLEL_CC) || defined(V_PARALLEL_CC_OUT_0)
- #include "sokol_v.post.h"
++#include "sokol_v_post.c"
 +#endif
