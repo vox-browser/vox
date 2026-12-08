@@ -52,7 +52,7 @@ fn test_transform_parsing_and_composition() {
 	assert math.abs(matrix.e - 10) < 0.0001
 	assert math.abs(matrix.f - 20) < 0.0001
 	assert parse_transform('scale()') == none
-	assert (parse_transform('rotate(10 20)') or { []Transform{} })[0].values[2] == 0
+	assert parse_transform('rotate(10 20)') == none
 	assert (parse_transform('translate(10-20)') or { []Transform{} })[0].values[1] == -20
 	assert parse_transform('matrix(1 0 0 1 4 5)') or { []Transform{} }.len == 1
 }
