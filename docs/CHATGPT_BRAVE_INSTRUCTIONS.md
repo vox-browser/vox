@@ -70591,3 +70591,47 @@ script observes the exact false and true response fields. The cookie stays
 out of `document.cookie`. All three document cookie-session tests passed with
 V `7ffce10` in default GC and `-gc none`. The reason the live service
 required sign-in in these LibJS visits remains unresolved.
+
+### Distinguish the guest sign-in alert from a reply timeout
+
+The LibJS visit that reached the sign-in branch displayed an in-page alert
+headed “Sign in to continue,” with visible “Sign in” and “New chat” actions.
+All three setup requests returned HTTP 200, four traced promises rejected
+at the sign-in constructor, and no conversation update started. The earlier
+verifier waited 75 seconds for the reply. The browser exited zero and the
+verifier and guard exited 1.
+
+Commit `f72c4f688` reports the visible alert on the ChatGPT origin as a
+sign-in requirement and records when it appeared. A completed reply takes
+precedence when the reply and alert appear in the same audit. All 61 Python
+guest-verifier and archive-driver tests passed. A replay of the heading and
+geometry captured from the blocked visit classified the sign-in requirement
+on the first audit read.
+
+The signed-out visits used the configured SOCKS route and the production
+executable verified at `42f810426`, SHA-256
+`4510493c33441e194c2e8d0194fb13e17dd2e90f6572883eadb1e375891d41d6`.
+All verified the built-in display and fault recorder, and the verifier
+removed its temporary transfer logs. A direct HTTPS request to the homepage
+returned 403.
+
+A fresh LibJS visit displayed “hello.” Its update finished with HTTP 200
+and curl result zero 7.887431 seconds after Enter. A separate LibJS visit
+displayed “hello” and “goodbye” in the same conversation. Its two updates
+finished with HTTP 200 and curl result zero 7.712841 and 4.741781 seconds
+after their respective prompts. Both LibJS runs had zero uncaught script
+errors and zero browser, verifier and guard exits. The JavaScriptCore
+control displayed “hello” and recorded one uncaught script error. Its
+conversation update completed with HTTP 200 and curl result zero. Its
+browser exited zero and the verifier and guard exited 1.
+
+A fresh LibJS visit requested the follow-up and reload workflow with a native
+cache seed and compilation disabled. The site displayed the sign-in alert
+before the first reply. The new verifier reported `sign_in_required` at
+6.854906 seconds after Enter and closed the browser. All three setup requests
+returned HTTP 200, four linked promises rejected at the same sign-in
+constructor, and no conversation update started. The shutdown receipt
+recorded 5,538 cache hits, 44 misses and zero compiler invocations. The
+browser exited zero and the verifier and guard exited 1. Reload remained
+unexercised because the guest session required sign-in before the first
+reply.
