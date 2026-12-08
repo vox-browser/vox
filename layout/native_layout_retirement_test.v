@@ -79,6 +79,63 @@ fn test_retired_text_projection_keeps_its_lines_when_the_live_tree_is_reindexed(
 	assert matches, 'retired projection should keep its old lines, caret stops and owner index'
 }
 
+fn test_streamed_inline_geometry_matches_rebuilt_layout_after_each_read() {
+	$if !prealloc { return }
+	markup := '<!doctype html><style>body{margin:0}#reply{width:132px;display:flow-root;font:16px/20px monospace}</style><div id="before"></div><div id="host" style="display:flex"> <p id="reply"><span id="inline">Reply: <b id="chunk">first</b></span><a id="empty"></a></p> </div>'
+	mut retained := native_retirement_test_document(markup)
+	defer { native_retirement_test_close(mut retained) }
+	mut rebuilt := native_retirement_test_document(markup)
+	defer { native_retirement_test_close(mut rebuilt) }
+	_ = run_document_layout(retained, 360, 300)?
+	_ = run_document_layout(rebuilt, 360, 300)?
+	retained_inline := retained.get_element_by_id('inline')?
+	rebuilt_inline := rebuilt.get_element_by_id('inline')?
+	retained_chunk := retained.get_element_by_id('chunk')?
+	rebuilt_chunk := rebuilt.get_element_by_id('chunk')?
+	mut retained_host := retained.get_element_by_id('host')?
+	mut rebuilt_host := rebuilt.get_element_by_id('host')?
+	mut retained_text := retained_chunk.as_node().first_child()?.as_character_data()?
+	mut rebuilt_text := rebuilt_chunk.as_node().first_child()?.as_character_data()?
+	initial_lines := retained_chunk.get_client_rects().len
+	for index, chunk in [' streamed words', ' with more wrapped text', ' and a final chunk'] {
+		previous := document_layout_result(retained)?.state
+		retained_text.append_data(chunk)!
+		rebuilt_text.append_data(chunk)!
+		if index == 1 {
+			mut before := retained.get_element_by_id('before')?
+			mut control_before := rebuilt.get_element_by_id('before')?
+			before.set_inner_html('<p>A preceding block</p>')!
+			control_before.set_inner_html('<p>A preceding block</p>')!
+			retained_host.set_attribute_value('style', 'display:grid')
+			rebuilt_host.set_attribute_value('style', 'display:grid')
+		}
+		rebuilt.set_needs_full_layout_tree_update(true)
+		for elements in [[retained_inline, rebuilt_inline], [retained_chunk, rebuilt_chunk]] {
+			actual_bounds := elements[0].get_bounding_client_rect()
+			control_bounds := elements[1].get_bounding_client_rect()
+			assert actual_bounds == control_bounds, 'chunk ${index}'
+			actual_rects := elements[0].get_client_rects()
+			control_rects := elements[1].get_client_rects()
+			matches := actual_rects == control_rects
+			assert matches, 'inline client rectangles after chunk ${index}'
+			assert elements[0].as_node().layout_node()?.paintables_.len == elements[1].as_node().layout_node()?.paintables_.len
+		}
+		assert voidptr(document_layout_result(retained)?.state) != voidptr(previous)
+		assert previous.used_values_store.layout_pass_arena == unsafe { nil }
+		host := unsafe { &Node(retained_host.as_node().layout_node()?.real_layout_handle()) }
+		mut skipped_runs := 0
+		for child in host.children() {
+			if can_skip_anonymous_text_run(child) {
+				assert child.dom_layout_node_ != unsafe { nil }
+				assert child.dom_layout_node_.paintables_.len == 0
+				skipped_runs++
+			}
+		}
+		assert skipped_runs > 0
+	}
+	assert retained_chunk.get_client_rects().len > initial_lines
+}
+
 fn test_native_block_snapshot_storage_follows_reused_layout() {
 	$if !prealloc { return }
 	mut document := native_retirement_test_document('<!doctype html><div id="changed"></div><section id="stable" style="overflow:hidden;width:180px"><p id="wrapped">Several unchanged words wrap onto lines inside this isolated block.</p></section>')

@@ -53,17 +53,10 @@ fn can_skip_anonymous_text_run(box &Node) bool {
 		if child.is_block_container() {
 			return false
 		}
-	}
-	mut pending := box.children()
-	for pending.len > 0 {
-		node := pending.pop()
-		if text := node.as_text_node() {
-			if !string_is_ascii_whitespace(text.source_text_) {
-				return false
-			}
-			continue
+		text := child.as_text_node() or { return false }
+		if !string_is_ascii_whitespace(text.source_text_) {
+			return false
 		}
-		return false
 	}
 	return true
 }
