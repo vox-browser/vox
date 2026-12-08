@@ -15639,6 +15639,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			}
 		}
 	}
+	if tag_name == 'textarea' && element.get_attribute_value('wrap').to_lower() == 'off' {
+		set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .white_space_collapse, StyleValue(KeywordStyleValue.create(.preserve)))
+		set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_wrap_mode, StyleValue(KeywordStyleValue.create(.nowrap)))
+	}
 	if tag_name in ['pre', 'listing', 'xmp'] && element.has_attribute('wrap') {
 		set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_wrap_mode, StyleValue(KeywordStyleValue.create(.wrap)))
 	}
