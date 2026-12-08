@@ -69,7 +69,7 @@ fn enqueue(root string, background bool, c_mode string, prod string, backend str
 		}
 		if mode !in ['single', 'parallel'] { mode = if v_prod { 'single' } else { 'parallel' } }
 	}
-	request := map[string]json.Any{
+	mut request := map[string]json.Any{
 		'id':      unique_id()
 		'head':    git(root, 'rev-parse', 'HEAD')!.trim_space()
 		'c_mode':  mode
@@ -79,6 +79,10 @@ fn enqueue(root string, background bool, c_mode string, prod string, backend str
 		} else {
 			json.Any(selected_backend)
 		}
+	}
+	scratch := os.getenv('VOX_BUILD_SCRATCH_DIR')
+	if scratch != '' {
+		request['scratch_dir'] = if os.is_abs_path(scratch) { scratch } else { join(root, scratch) }
 	}
 	write_json(join(state, 'request.json'), json.Any(request))!
 	if background { start_worker(root, '--worker')! }
@@ -175,13 +179,14 @@ fn remove_staged_browser(stage string, receipt string) ! {
 	remove(stage)!
 }
 
-fn build_attempt(root string, state string, request Record, before Record, receipt string) !Record {
-	stage := temporary(join(root, 'Build'), '.production-output-')!
-	defer {
-		remove_staged_browser(stage, receipt) or { eprintln('Staged browser cleanup: ${err}') }
-	}
-	write_json(join(receipt, 'inputs-before.json'), json.Any(before))!
+fn build_attempt_environment(request Record) map[string]string {
 	mut env := os.environ()
+	// The process that consumes a coalesced request can predate its submission.
+	if scratch := request['scratch_dir'] {
+		env['VOX_BUILD_SCRATCH_DIR'] = scratch.str()
+	} else {
+		env.delete('VOX_BUILD_SCRATCH_DIR')
+	}
 	env['VOX_BUILD_C_MODE'] = (request['c_mode'] or { json.Null{} }).str()
 	env['VOX_BUILD_V_PROD'] = if (request['v_prod'] or { json.Null{} }).bool() { '1' } else { '0' }
 	if (request['backend'] or { json.Null{} }) is string {
@@ -189,7 +194,16 @@ fn build_attempt(root string, state string, request Record, before Record, recei
 	} else {
 		env.delete('VOX_BUILD_BACKEND')
 	}
-	code := run_build(root, stage, receipt, env)!
+	return env
+}
+
+fn build_attempt(root string, state string, request Record, before Record, receipt string) !Record {
+	stage := temporary(join(root, 'Build'), '.production-output-')!
+	defer {
+		remove_staged_browser(stage, receipt) or { eprintln('Staged browser cleanup: ${err}') }
+	}
+	write_json(join(receipt, 'inputs-before.json'), json.Any(before))!
+	code := run_build(root, stage, receipt, build_attempt_environment(request))!
 	mut record := map[string]json.Any{
 		'request': json.Any(request)
 		'inputs':  json.Any(before)

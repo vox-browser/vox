@@ -174,6 +174,30 @@ fn test_queue_coalesces_explicit_backend_and_prod_requests() ! {
 	assert (pending['c_mode'] or { json.Null{} }).str() == 'single'
 }
 
+fn test_queued_build_uses_its_own_compiler_scratch_directory() ! {
+	root := fixture_repository()!
+	defer { remove(root) or {} }
+	key := 'VOX_BUILD_SCRATCH_DIR'
+	previous := os.getenv_opt(key)
+	defer {
+		if value := previous {
+			os.setenv(key, value, true)
+		} else {
+			os.unsetenv(key)
+		}
+	}
+	request_path := join(state_dir(root), 'request.json')
+	os.setenv(key, 'compiler scratch', true)
+	enqueue(root, false, '', '', '')!
+	custom := load(request_path)!
+	os.unsetenv(key)
+	enqueue(root, false, '', '', '')!
+	default_request := load(request_path)!
+	os.setenv(key, join(root, 'worker scratch'), true)
+	assert build_attempt_environment(custom)[key] == join(root, 'compiler scratch')
+	assert key !in build_attempt_environment(default_request)
+}
+
 fn test_managed_prod_request_selects_platform_c_mode() ! {
 	root := fixture_repository()!
 	defer { remove(root) or {} }
