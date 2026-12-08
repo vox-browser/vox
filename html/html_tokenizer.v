@@ -6,6 +6,7 @@ import strings
 
 const disable_quoted_attribute_runs = os.getenv('VOX_DISABLE_QUOTED_ATTRIBUTE_RUNS') != ''
 const retain_quoted_attribute_positions = os.getenv('VOX_RETAIN_QUOTED_ATTRIBUTE_POSITIONS') == '1'
+const retain_quoted_reference_matcher = os.getenv('VOX_RETAIN_QUOTED_REFERENCE_MATCHER') == '1'
 
 // Translation of Libraries/LibWeb/HTML/Parser/HTMLTokenizer.{h,cpp}.
 //
@@ -1643,6 +1644,10 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 							t.state = .after_attribute_value_quoted
 							continue
 						} else if c == `&` {
+							if !retain_quoted_reference_matcher && t.consume_common_quoted_reference(stop) {
+								if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`"`, stop) }
+								continue
+							}
 							t.return_state = .attribute_value_double_quoted
 							t.state = .character_reference
 							continue
@@ -1665,6 +1670,10 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 							t.state = .after_attribute_value_quoted
 							continue
 						} else if c == `&` {
+							if !retain_quoted_reference_matcher && t.consume_common_quoted_reference(stop) {
+								if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`'`, stop) }
+								continue
+							}
 							t.return_state = .attribute_value_single_quoted
 							t.state = .character_reference
 							continue

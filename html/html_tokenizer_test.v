@@ -144,6 +144,30 @@ fn test_quoted_attribute_runs_keep_token_payload_and_spans_across_stream_chunks(
 	assert actual.attribute('b')? == 'plain\n<not-a-tag> & last'
 }
 
+fn test_common_quoted_references_match_streamed_attributes_and_positions() {
+	input := '<i a="&quot;&lt;&gt;&amp;&apos;&nbsp;&amp;lt;&AMP;&notit;&amp=x&#38;\r\n😀" b=\'&apos;&quot;&amp;\'><i c="&quot'
+	mut closed := HTMLTokenizer.new(input)
+	mut streamed := HTMLTokenizer.create()
+	streamed.append_to_input_stream(input)
+	first := closed.next_token()?
+	assert first == streamed.next_token()?
+	assert first.attribute('a')? == '"<>&\'\u00a0&lt;&&notit;&amp=x&\n😀'
+	assert first.attribute('b')? == '\'"&'
+	assert streamed.next_token() == none
+	streamed.close_input_stream()
+	assert closed.next_token()? == streamed.next_token()?
+
+	mut tokenizer := HTMLTokenizer.new('quot;rest')
+	tokenizer.insertion_point = 4
+	assert !tokenizer.consume_common_quoted_reference(.yes)
+	assert tokenizer.current_offset == 0 && tokenizer.current_builder.len == 0
+	tokenizer.insertion_point = 5
+	assert tokenizer.consume_common_quoted_reference(.yes)
+	assert tokenizer.current_offset == 5
+	assert runes_to_string(tokenizer.current_builder) == '"'
+	assert tokenizer.nth_last_position(0) == Position{0, 5}
+}
+
 fn test_closed_quoted_attribute_run_compacts_only_committed_positions() {
 	prefix := '日本語😀\n'.repeat(500) + 'end'
 	mut tokenizer := HTMLTokenizer.new(prefix + '&notit;"')

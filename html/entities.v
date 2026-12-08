@@ -4,6 +4,49 @@ import os
 
 const retain_named_character_reference_prefix_lookup = os.getenv('VOX_RETAIN_NAMED_CHARACTER_REFERENCE_PREFIX_LOOKUP') == '1'
 
+// The tokenizer has consumed the ampersand. A complete semicolon-terminated
+// name can be committed immediately, including when it decodes to the quote
+// delimiting this attribute. Legacy spellings and incomplete references use
+// the ordinary matcher and its attribute-specific ambiguity rules.
+fn (mut t HTMLTokenizer) consume_common_quoted_reference(stop StopAtInsertionPoint) bool {
+	if !t.input_stream_closed { return false }
+	mut limit := t.decoded_input.len
+	if stop == .yes {
+		if insertion_point := t.insertion_point {
+			if insertion_point < limit { limit = insertion_point }
+		}
+	}
+	available := limit - t.current_offset
+	if available < 3 { return false }
+	input := unsafe { &rune(t.decoded_input.data) + t.current_offset }
+	value, length := common_quoted_reference(input, available)
+	if length == 0 { return false }
+	t.current_builder << value
+	t.skip(length)
+	return true
+}
+
+fn common_quoted_reference(input &rune, available int) (rune, int) {
+	unsafe {
+		match input[0] {
+			`q` {
+				if available >= 5 && input[1] == `u` && input[2] == `o` && input[3] == `t` && input[4] == `;` { return `"`, 5 }
+			}
+			`a` {
+				if available >= 4 && input[1] == `m` && input[2] == `p` && input[3] == `;` { return `&`, 4 }
+				if available >= 5 && input[1] == `p` && input[2] == `o` && input[3] == `s` && input[4] == `;` { return `'`, 5 }
+			}
+			`l` { if input[1] == `t` && input[2] == `;` { return `<`, 3 } }
+			`g` { if input[1] == `t` && input[2] == `;` { return `>`, 3 } }
+			`n` {
+				if available >= 5 && input[1] == `b` && input[2] == `s` && input[3] == `p` && input[4] == `;` { return rune(0xa0), 5 }
+			}
+			else {}
+		}
+	}
+	return 0, 0
+}
+
 // Named character reference matching for the HTML tokenizer.
 //
 // Ladybird (C++) uses a generated DAFSA (deterministic acyclic finite state automaton) to match
