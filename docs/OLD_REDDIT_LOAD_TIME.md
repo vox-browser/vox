@@ -3,6 +3,161 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 layout invalidation before the first build
+
+On baseline receipt `20261208-173256-f39c53ae`, four instrumented
+captures spent 63–67 ms in the first full style pass and 28.4–29.9 ms
+in the first geometry query. In every run that query rebuilt the tree once.
+The baseline executable SHA-256 was
+`992c4d3132fee1cf794a18f5fada0113b359b152413c7185dc4fc0a10ae9e50f`.
+The 3 GiB guard exited zero at 757,317,632 sampled bytes.
+
+Commit `96d2ccb14` skips per-node geometry invalidation while the translated
+layout hook will build an entire tree. Style and resource processing still
+run. A DOM insertion checks for existing geometry after its post-connection
+steps, which may synchronously force layout. The focused layout tests passed
+with default GC and with preallocation and arena poisoning. The
+default-GC hidden-style invalidation suite also passed. All compiles used
+`-enable-globals`, `-memory-limit 10G`, and the staged V 0.5.3 compiler
+SHA-256 `16a675081c1a489b98de207bcfab9ff58989cdbe20ef16dfa62a04a2efbc4d51`.
+
+Receipt `20261208-174108-d5000048` verified the 33-unit parallel C
+`-prod` executable with SHA-256
+`280eb93fc10b99467532398381ce4d8a29abe9dd25ee867828c36c99d7602bd0`.
+The build and smoke guards exited zero at 11,435,753,472 and 98,041,856
+sampled bytes. Instrumentation still recorded the same parser insertion
+invalidation counts in both arms at the first `offsetWidth` lookup.
+The full style pass visited 1,523 elements in every diagnostic capture.
+Its enabled times were 65.851 and 64.755 ms, compared with 65.709 and
+66.851 ms in the control. The four diagnostic captures passed at
+752,058,368 guarded bytes.
+
+Two alternating seven-pair tests used the same executable and
+`VOX_RETAIN_INITIAL_LAYOUT_INVALIDATIONS=1` as the control. The
+second cohort reversed the starting order.
+
+| Pair | Deferred (ms) | Control (ms) | Deferred repeat (ms) | Control repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1166.803 | 1156.161 | 1146.115 | 1159.110 |
+| 2 | 1153.025 | 1155.327 | 1162.317 | 1148.916 |
+| 3 | 1155.946 | 1156.380 | 1150.887 | 1149.142 |
+| 4 | 1159.911 | 1156.751 | 1149.817 | 1167.879 |
+| 5 | 1172.615 | 1146.198 | 1154.236 | 1155.014 |
+| 6 | 1142.580 | 1149.500 | 1153.104 | 1151.087 |
+| 7 | 1158.337 | 1162.822 | 1165.943 | 1155.860 |
+
+The first build had a 0.434 ms median paired saving and a 1.745 ms
+median paired delay. Launch loads on 18 CPUs were 4.33–4.84 and
+4.01–4.59. The 3 GiB guards sampled 753,500,160 and 752,304,128 bytes.
+These controls show no repeatable whole-load improvement.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1150.874 | 1413.988 | 373.189 | 594.817 |
+| 2 | 1153.069 | 1353.253 | 359.796 | 621.843 |
+| 3 | 1155.469 | 1380.012 | 371.450 | 598.486 |
+| 4 | 1158.912 | 1351.118 | 367.335 | 633.468 |
+| 5 | 1141.351 | 1377.427 | 373.104 | 606.337 |
+| 6 | 1165.066 | 1381.373 | 367.446 | 612.980 |
+| 7 | 1152.795 | 1382.750 | 363.840 | 604.756 |
+
+The first build won every Brave pair. The paired median elapsed ratios
+were 0.83729 with the 750 ms settle and 0.60163 without an added settle.
+The settled result used 16.27% less time and was 189.461 ms short of 30%.
+Slowest-Vox to fastest-Brave ratios were 0.86230 and 0.62740. Launch loads
+were 3.72–4.01 and 3.46–3.59. Both guards adopted all seven Brave
+roots and sampled 1,176,109,056 and 1,215,610,880 bytes respectively.
+
+Commit `7a3430dd1` marked the complete build before the response parser
+ran. The layout tests passed with default GC and with preallocation
+and arena poisoning, and the preallocation control passed. Navigation
+response-policy tests confirmed the full-build flag before and after
+parsing while retaining HTTP and meta policy handling.
+
+Receipt `20261208-174558-e9b56974` verified the 33-unit parallel
+`-prod` executable SHA-256
+`ac09bb29e5fddd621f56032e536af753c93ccea85c64e63903b773feb7b0e516`.
+The build and smoke guards exited zero at 11,443,535,872 and 34,750,464
+sampled bytes. Two diagnostic pairs confirmed the earlier branch
+removed parser insertion invalidations from the first geometry query.
+The query still rebuilt once at 28.322 and 28.263 ms, compared with
+28.961 and 28.959 ms. Character-data changes remained in the
+invalidation counts. The guard exited zero at 752,189,440 bytes.
+
+| Pair | Earlier marking (ms) | Control (ms) | Earlier marking repeat (ms) | Control repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1175.415 | 1152.075 | 1159.699 | 1156.266 |
+| 2 | 1157.924 | 1148.376 | 1153.738 | 1144.866 |
+| 3 | 1161.345 | 1144.944 | 1171.326 | 1146.351 |
+| 4 | 1144.331 | 1163.088 | 1143.985 | 1156.067 |
+| 5 | 1159.517 | 1167.003 | 1160.688 | 1160.418 |
+| 6 | 1154.216 | 1152.710 | 1148.087 | 1142.064 |
+| 7 | 1163.932 | 1152.201 | 1162.541 | 1147.326 |
+
+Earlier marking added 9.548 and 6.023 ms at the paired medians,
+winning two pairs in the first order and one in the reverse order.
+Launch loads were 4.08–4.63 and 4.02–4.31. The 3 GiB guards sampled
+752,615,424 and 753,369,088 bytes.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1161.667 | 1413.873 | 374.460 | 621.881 |
+| 2 | 1145.268 | 1364.171 | 373.554 | 608.668 |
+| 3 | 1150.912 | 1367.969 | 383.583 | 614.686 |
+| 4 | 1144.612 | 1358.139 | 370.720 | 601.375 |
+| 5 | 1147.343 | 1379.178 | 367.842 | 590.874 |
+| 6 | 1146.099 | 1376.211 | 370.439 | 608.598 |
+| 7 | 1161.271 | 1374.108 | 376.271 | 593.919 |
+
+The second build won all seven Brave pairs in both scopes. The paired
+median elapsed ratios were 0.83953 and 0.61645. The settled result used
+16.05% less time and was 190.349 ms short of 30%. Slowest-Vox to
+fastest-Brave ratios were 0.85534 and 0.64918. Launch loads were
+3.86–4.68 and 4.39–4.92. Both guards adopted seven Brave roots, sampling
+1,125,711,872 and 1,219,543,040 bytes respectively.
+
+Commit `fdec39503` reverted both changes. The source and tests match
+`c4611e9a2` byte for byte, and the original resource-layout test passed
+under preallocation and arena poisoning. Receipt
+`20261208-174916-0c3b34d4` verified the restored 33-unit parallel
+`-prod` executable SHA-256
+`d0312847f69cd8e35ebe8255a7d5044b2a130a9ae78e6d5bef496bf2e8539592`.
+Build and smoke guards exited zero at 11,393,335,296 and 30,425,088
+sampled bytes.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1245.094 | 1348.392 | 379.397 | 601.216 |
+| 2 | 1178.319 | 1368.170 | 376.194 | 569.084 |
+| 3 | 1161.667 | 1372.563 | 365.026 | 607.686 |
+| 4 | 1159.579 | 1340.045 | 386.480 | 617.331 |
+| 5 | 1151.401 | 1366.550 | 377.805 | 588.774 |
+| 6 | 1156.411 | 1359.434 | 373.544 | 627.851 |
+| 7 | 1146.073 | 1361.902 | 378.312 | 607.083 |
+
+The restored build won every pair. With the 750 ms settle, Vox took
+14.93% less time by the paired median (ratio 0.85066) and was
+204.807 ms short of 30%. Without an added settle it took 37.40%
+less time (ratio 0.62605). Slowest-Vox to fastest-Brave ratios were
+0.92914 and 0.67913. Launch loads were 4.97–5.43 and 4.92–5.26.
+The guards adopted all seven Brave roots each and sampled
+1,121,402,880 and 1,211,138,048 bytes.
+
+Each browser comparison used the original 148-response archive with
+manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`
+and measured fresh launch through saved PNG at 1024×768 and 1×.
+Both processes used fresh profiles and HTTP caches. OS caches were
+retained. The settled cohorts started with Brave and the ready cohorts
+started with Vox. Brave reported Chromium `158.0.8127.108`. Its
+executable, framework and Vox's native libraries and filtering worker
+kept the same hashes across builds. Every measured browser and guard
+exited zero. Each capture matched its existing per-engine RGBA
+reference, all 25 posts in order and five unchanged author-script
+responses. Vox executed LibJS with JavaScriptCore uninitialized.
+A fresh signed-out live request was redirected to sign-in and ended
+with HTTP 403.
+
 ## December 8 pixel-aligned border replay
 
 Commit `43e33e447` paints opaque square-corner strokes directly into the
