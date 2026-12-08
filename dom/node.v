@@ -4716,6 +4716,7 @@ pub fn (mut n Node) append_child_impl(node &Node) {
 	mutable_node.parent_ = n
 	mutable_node.index_in_parent_ = n.children.len
 	n.children << node
+	if node.may_have_css_animations_in_subtree_ { n.note_css_animation_in_subtree() }
 	n.note_element_membership_change(node)
 }
 
@@ -4729,6 +4730,7 @@ pub fn (mut n Node) insert_before_impl(node &Node, child ?&Node) {
 	mut mutable_node := unsafe { &Node(node) }
 	mutable_node.parent_ = n
 	n.children.insert(index, node)
+	if node.may_have_css_animations_in_subtree_ { n.note_css_animation_in_subtree() }
 	n.note_element_membership_change(node)
 	for child_index := index; child_index < n.children.len; child_index++ {
 		mut current := unsafe { &Node(n.children[child_index]) }

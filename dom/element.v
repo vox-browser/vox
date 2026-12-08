@@ -6035,6 +6035,33 @@ pub fn (e &Element) document_scoped_view_transition_name() ?string {
 	return props.view_transition_name()
 }
 
+const retain_full_display_animation_walk = os.getenv('VOX_RETAIN_FULL_DISPLAY_ANIMATION_WALK') == '1'
+
+// Remember the shadow-including path to a CSS animation target. Stale marks
+// after removal or cancellation are harmless. Insertion and shadow attachment
+// extend the mark to the new ancestors of a previously marked subtree.
+fn (mut n Node) note_css_animation_in_subtree() {
+	mut ancestor := &n
+	for !ancestor.may_have_css_animations_in_subtree_ {
+		ancestor.may_have_css_animations_in_subtree_ = true
+		parent := ancestor.parent_or_shadow_host() or { break }
+		ancestor = unsafe { &Node(parent) }
+	}
+}
+
+pub fn (n &Node) update_css_animations_after_display_change() {
+	if !retain_full_display_animation_walk && !n.may_have_css_animations_in_subtree_ { return }
+	n.for_each_shadow_including_inclusive_descendant(fn (descendant &Node) TraversalDecision {
+		if !retain_full_display_animation_walk && !descendant.may_have_css_animations_in_subtree_ {
+			return .skip_children_and_continue
+		}
+		if mut element := descendant.as_element() {
+			element.play_or_cancel_animations_after_display_property_change()
+		}
+		return .@continue
+	})
+}
+
 pub fn (mut e Element) play_or_cancel_animations_after_display_property_change() {
 	// OPTIMIZATION: We don't care about elements with no CSS defined animations.
 	if !e.has_css_defined_animations_flag || e.rare_data_ == unsafe { nil }

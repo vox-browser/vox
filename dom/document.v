@@ -533,6 +533,7 @@ pub mut:
 	has_child_affected_by_backward_structural_changes_ bool
 	in_editable_subtree_                               bool
 	is_connected_                                      bool
+	may_have_css_animations_in_subtree_                 bool
 
 	unique_id_                UniqueNodeID
 mut:

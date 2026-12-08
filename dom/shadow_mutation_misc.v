@@ -4544,6 +4544,8 @@ pub fn (mut abstract_element AbstractElement) set_css_defined_animations(animati
 	mut data := element.ensure_rare_style_data()
 	data.css_defined_animations[key] = animations.clone()
 	element.has_css_defined_animations_flag = true
+	mut node := element.as_node()
+	node.note_css_animation_in_subtree()
 }
 
 pub fn (mut abstract_element AbstractElement) set_css_defined_animation(name string, animation &CSSAnimation_) {

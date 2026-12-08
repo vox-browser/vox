@@ -1171,13 +1171,9 @@ fn (s &StyleComputer) recompute_style_with_ancestor_filter(mut abstract_element 
 	}
 	new_non_animated_display_is_none := computed_display_is_none_ignoring_animations(computed)
 	if old_non_animated_display_is_none != new_non_animated_display_is_none {
-		element.as_node().for_each_shadow_including_inclusive_descendant(fn (node &dom.Node) dom.TraversalDecision {
-			if node.is_element() {
-				mut descendant := unsafe { &dom.Element(node) }
-				descendant.play_or_cancel_animations_after_display_property_change()
-			}
-			return .@continue
-		})
+		animation_stage := processmetrics.begin_thread_instruction_substage('style_animation_display_update')
+		element.as_node().update_css_animations_after_display_change()
+		animation_stage.finish()
 	}
 	if previous := old_style {
 		if previous.display().is_none() != computed.display().is_none() {
