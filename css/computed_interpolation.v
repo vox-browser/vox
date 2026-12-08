@@ -16522,7 +16522,8 @@ fn required_box_type_transformation(style &ComputedProperties, abstract_element 
 		if dom_parent_style := current.computed_properties() {
 			if parent_style := computed_properties_from_dom(dom_parent_style) {
 				parent_display := parent_style.display()
-				if parent_display.is_grid_inside() || parent_display.is_flex_inside() {
+				if parent_display.is_grid_inside() || (parent_display.is_flex_inside()
+					&& !parent_display.is_webkit_box_inside()) {
 					return .blockify
 				}
 			}
