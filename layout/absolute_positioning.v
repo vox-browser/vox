@@ -526,6 +526,7 @@ fn layout_absolutely_positioned_box_once(mut state LayoutState, box &Node) {
 		containing_width, box_state, true)
 	mut forced_height := resolve_absolute_content_size(state, box, containing_state, .height,
 		containing_height, box_state, false)
+	mut ratio_derived_height := false
 	resolve_absolute_anchor_margins(state, box, containing_state, mut box_state, containing_width)
 	preferred_width := computed.size_value(.width)
 	preferred_height := computed.size_value(.height)
@@ -566,6 +567,7 @@ fn layout_absolutely_positioned_box_once(mut state LayoutState, box &Node) {
 		size := compute_replaced_size_with_box_model(replaced,abspos_available_space,ReplacedBoxModel{...model,size_overrides:substitutions})
 		if forced_width != none && forced_height == none && replaced.has_preferred_aspect_ratio() {
 			forced_height = intrinsic_content_height_from_aspect_ratio(replaced,box_state,size.width())
+			ratio_derived_height = forced_height != none
 		} else if forced_height != none && forced_width == none && replaced.has_preferred_aspect_ratio() {
 			forced_width = intrinsic_content_width_from_aspect_ratio(replaced,box_state,size.height())
 		}
@@ -651,6 +653,7 @@ fn layout_absolutely_positioned_box_once(mut state LayoutState, box &Node) {
 	box_state = layout_independent_child_with_forced_height_definiteness(mut state, box,
 		mut containing_state, containing_width, containing_height, forced_width, forced_height,
 		computed_height_establishes_definite_containing_block_height(preferred_height)
+			|| ratio_derived_height
 			|| (preferred_height.is_auto() && top != none && bottom != none && vertical_alignment.stretches()))
 
 	resolve_absolute_anchor_margins(state, box, containing_state, mut box_state, containing_width)
