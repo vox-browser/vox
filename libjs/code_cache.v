@@ -694,7 +694,13 @@ fn (mut r CodeReader) module_summary() !&ModuleSummary {
 			exports << ExportEntry{kind: unsafe { ExportEntryKind(int(kind)) }, export_name: export_name,
 				local_or_import_name: local_name}
 		}
-		statements << ModuleStatementSummary{is_import: is_import, module_request: request, imports: imports, exports: exports}
+		statements << ModuleStatementSummary{
+			is_import: is_import
+			module_request: request
+			imports: imports
+			exports: exports
+			export_positions: module_export_positions(exports)
+		}
 	}
 	return &ModuleSummary{statements: statements}
 }

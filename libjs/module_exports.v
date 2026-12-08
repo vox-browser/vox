@@ -29,25 +29,25 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	summary := module_record.module_summary() or { return none }
 	for export in summary.statements {
 		if export.is_import { continue }
-		for entry in export.exports {
-			if (entry.export_name or { continue })!=name { continue }
-			if request := export.module_request {
-				target := module_record.find_imported_source_module(request) or { return none }
-				if entry.kind==.module_request_all { return ResolvedModuleExport{target:target,namespace:true} }
-				return target.resolve_module_export(entry.local_or_import_name or { return none },seen)
-			}
-			local := entry.local_or_import_name or { return none }
-			for data in summary.statements {
-				if !data.is_import { continue }
-				for binding in data.imports {
-					if binding.local_name!=local { continue }
-					target := module_record.find_imported_source_module(data.module_request or { continue }) or { return none }
-					if original := binding.import_name { return target.resolve_module_export(original,seen) }
-					return ResolvedModuleExport{target:target,namespace:true}
-				}
-			}
-			return ResolvedModuleExport{target:module_record,name:local}
+		index := export.named_export_position(name)
+		if index < 0 { continue }
+		entry := export.exports[index]
+		if request := export.module_request {
+			target := module_record.find_imported_source_module(request) or { return none }
+			if entry.kind==.module_request_all { return ResolvedModuleExport{target:target,namespace:true} }
+			return target.resolve_module_export(entry.local_or_import_name or { return none },seen)
 		}
+		local := entry.local_or_import_name or { return none }
+		for data in summary.statements {
+			if !data.is_import { continue }
+			for binding in data.imports {
+				if binding.local_name!=local { continue }
+				target := module_record.find_imported_source_module(data.module_request or { continue }) or { return none }
+				if original := binding.import_name { return target.resolve_module_export(original,seen) }
+				return ResolvedModuleExport{target:target,namespace:true}
+			}
+		}
+		return ResolvedModuleExport{target:module_record,name:local}
 	}
 	if name==utf16_string('default') { return none }
 	mut star := ?ResolvedModuleExport(none)

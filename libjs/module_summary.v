@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
 import platform
+
+const index_module_export_lists = os.getenv('VOX_LIBJS_INDEX_MODULE_EXPORT_LISTS') != '0'
+const module_export_index_minimum = 16
+const module_export_index_limit = 4096
 
 // A module's import and export statements, in program order, with names
 // owned outside its syntax. SourceTextModule's [[RequestedModules]],
@@ -13,11 +18,52 @@ struct ModuleStatementSummary {
 	module_request ?ModuleRequest
 	imports        []ImportEntry
 	exports        []ExportEntry
+	export_positions &PositionTable = unsafe { nil }
 }
 
 @[heap]
 struct ModuleSummary {
 	statements []ModuleStatementSummary
+}
+
+fn module_export_positions(exports []ExportEntry) &PositionTable {
+	if !index_module_export_lists || exports.len < module_export_index_minimum
+		|| exports.len > module_export_index_limit {
+		return unsafe { nil }
+	}
+	mut positions := &PositionTable{}
+	positions.reset_for_entries(exports.len)
+	for index, entry in exports {
+		if name := entry.export_name {
+			hash := utf16_lookup_hash(name)
+			// Keep the first position. A different name at that hash
+			// uses the exact scan, including on a mapped code cache.
+			if positions.get(hash) == none {
+				positions.set(hash, index)
+			}
+		}
+	}
+	return positions
+}
+
+@[inline]
+fn (statement &ModuleStatementSummary) named_export_position(name Utf16String) int {
+	if statement.export_positions != unsafe { nil } {
+		index := statement.export_positions.get(utf16_lookup_hash(name)) or { return -1 }
+		if stored := statement.exports[index].export_name {
+			if stored == name {
+				return index
+			}
+		}
+	}
+	for index, entry in statement.exports {
+		if stored := entry.export_name {
+			if stored == name {
+				return index
+			}
+		}
+	}
+	return -1
 }
 
 fn own_module_request(request ModuleRequest) ModuleRequest {
@@ -44,9 +90,13 @@ fn module_summary_from_program(program ProgramData) &ModuleSummary {
 			}
 		} else if statement.kind.tag == .export_stmt {
 			data := statement.kind.export_data() or { continue }
+			exports := data.entries.map(ExportEntry{kind: it.kind,
+				export_name: own_optional_name(it.export_name),
+				local_or_import_name: own_optional_name(it.local_or_import_name)})
 			statements << ModuleStatementSummary{
 				module_request: if request := data.module_request { ?ModuleRequest(own_module_request(request)) } else { none }
-				exports:        data.entries.map(ExportEntry{kind: it.kind, export_name: own_optional_name(it.export_name), local_or_import_name: own_optional_name(it.local_or_import_name)})
+				exports: exports
+				export_positions: module_export_positions(exports)
 			}
 		}
 	}

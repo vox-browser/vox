@@ -435,3 +435,55 @@ fn test_indexed_module_import_names_preserve_live_bindings_and_exact_lookup() {
 	}
 	assert fixture.modules['/origin.js']!.export_value(mut fixture.vm, utf16_string('n'))!.as_double() == 3
 }
+
+fn test_large_named_export_lists_resolve_live_aliases_after_cache_decode() {
+	mut declarations := 'export let value=40;export function advance(){value++}'
+	mut aliases := []string{}
+	for index in 0 .. 18 {
+		declarations += 'export const constant${index}=${index};'
+		aliases << 'constant${index}'
+	}
+	aliases << 'value as "λ"'
+	aliases << 'value as ""'
+	aliases << 'advance'
+	mut fixture := new_module_graph_fixture({
+		'/source.js': declarations
+		'/relay.js': 'export {${aliases.join(',')}} from "./source.js";'
+		'/main.js': 'import {"λ" as live, constant17, advance} from "./relay.js";' +
+			'export function read(){advance();return live+constant17}'
+	})!
+	mut relay := fixture.modules['/relay.js']!
+	summary := relay.module_summary()?
+	mut writer := CodeWriter{}
+	writer.module_summary(summary)
+	mut reader := CodeReader{bytes: writer.bytes, views: true}
+	decoded := reader.module_summary()!
+	mut round_trip := CodeWriter{}
+	round_trip.module_summary(decoded)
+	assert round_trip.bytes == writer.bytes
+	relay.summary_ = decoded
+	statement := decoded.statements[0]
+	lambda := utf16_string('λ')
+	assert statement.named_export_position(lambda) == 18
+	assert statement.named_export_position(utf16_string('')) == 19
+	missing := utf16_string('δ')
+	assert statement.named_export_position(missing) == -1
+	if index_module_export_lists {
+		mut positions := unsafe { statement.export_positions }
+		assert positions != unsafe { nil }
+		assert positions.count == aliases.len
+		// Pretend the hash belongs to another row. Compare the full UTF-16
+		// spelling on a hit, including when the requested name is absent.
+		positions.set(utf16_lookup_hash(lambda), 17)
+		positions.set(utf16_lookup_hash(missing), 17)
+		assert statement.named_export_position(lambda) == 18
+		assert statement.named_export_position(missing) == -1
+	}
+	mut main := fixture.load_and_link('/main.js')!
+	assert main.evaluate(mut fixture.vm)!.promise.state == .fulfilled
+	read := main.export_value(mut fixture.vm, utf16_string('read'))!
+	assert call(mut fixture.vm, read, js_undefined(), [])!.as_double() == 58
+	assert relay.export_value(mut fixture.vm, utf16_string(''))!.as_double() == 41
+	assert call(mut fixture.vm, read, js_undefined(), [])!.as_double() == 59
+	assert relay.export_value(mut fixture.vm, lambda)!.as_double() == 42
+}
