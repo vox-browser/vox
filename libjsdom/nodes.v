@@ -56,6 +56,10 @@ fn (mut host Host) wrap_node(node &dom.Node) libjs.Value {
 		if element := node.as_element() {
 			if element.local_name() == 'select' { host.attach_select_indices(mut object, element) }
 			if element.local_name() == 'form' { host.attach_form_properties(mut object, element) }
+			// Script can select a resource before the element is connected.
+			if interface_name == 'HTMLAudioElement' || interface_name == 'HTMLVideoElement' {
+				if prepare := host.hooks.prepare_media { prepare(element) }
+			}
 		}
 	}
 	return libjs.Value.from_object(object)

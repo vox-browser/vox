@@ -2875,7 +2875,8 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 				return false
 			}
 		}
-		mutable_runtime.install_libjs_document(document) or {
+		mutable_runtime.install_libjs_document_with_media_loader(document,
+			media_loader or { install_video_poster_fetch_hook }) or {
 			messages << 'LibJS DOM bindings: ${err.msg()}'
 			return false
 		}

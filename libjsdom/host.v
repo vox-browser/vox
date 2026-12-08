@@ -23,6 +23,7 @@ pub:
 	after_callback   ?fn ()
 	can_run_callback ?fn () bool
 	changed          ?fn ()
+	prepare_media    ?fn (&dom.Element)
 	console          ?fn (string)
 	exception        ?fn (string)
 }
@@ -271,6 +272,7 @@ pub fn Host.create(vm &libjs.VM, realm &libjs.Realm, document &dom.Document, hoo
 	host.install_ranges()
 	host.install_element_selectors()
 	host.install_html_element_interfaces()!
+	host.install_media_elements()!
 	host.install_datasets()!
 	host.install_template_elements()!
 	host.install_node_lists()!

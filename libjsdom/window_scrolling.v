@@ -62,21 +62,14 @@ fn (mut host Host) wrap_scroll_promise(mut vm libjs.VM, native &dom.Promise) !li
 	return capability.promise
 }
 
-fn (host &Host) reject_scroll_promise(mut vm libjs.VM, err IError) !libjs.Value {
-	if !libjs.is_throw_completion(err) { return err }
-	capability := libjs.new_promise_capability(mut vm, libjs.Value.from_object(host.realm.promise_constructor_record()))!
-	capability.settle(mut vm, true, libjs.thrown_value(err))!
-	return capability.promise
-}
-
 fn (mut host Host) install_scroll_methods(mut receiver libjs.Object, viewport bool) {
 	for name in ['scroll', 'scrollTo', 'scrollBy'] {
 		host.method_attributes(mut receiver, name, 0, fn [host, name, viewport] (mut vm libjs.VM) !libjs.Value {
 			mut owner := unsafe { &Host(host) }
 			if viewport {
-				return owner.window_scroll(mut vm, name) or { return owner.reject_scroll_promise(mut vm, err) }
+				return owner.window_scroll(mut vm, name) or { return owner.reject_dom_promise(mut vm, err) }
 			}
-			return owner.element_scroll(mut vm, name) or { return owner.reject_scroll_promise(mut vm, err) }
+			return owner.element_scroll(mut vm, name) or { return owner.reject_dom_promise(mut vm, err) }
 		}, libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable)
 	}
 }
