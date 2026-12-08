@@ -70635,3 +70635,63 @@ recorded 5,538 cache hits, 44 misses and zero compiler invocations. The
 browser exited zero and the verifier and guard exited 1. Reload remained
 unexercised because the guest session required sign-in before the first
 reply.
+
+### Fix the minimum-height layout crash during guest follow-up
+
+A fresh LibJS visit on `f72c4f688` displayed “hello” and “goodbye,” then
+reloaded into a fresh guest composer and displayed “zebra” in a new
+conversation. Its executable SHA-256 was
+`0464d98fc9700f37d50ef4d68a637df3817a35256e7ca2285670be3c4be72aad`.
+All three conversation updates completed with HTTP 200 and curl result
+zero. All replies had zero uncaught script errors. The browser, verifier
+and guard exited zero.
+
+The first fresh lookup-only visit seeded from that run used the published
+`476bdce27` executable with SHA-256
+`ecf51b90404ab4f563e0ec3b3853187191c4640a3cfc8a55cfca06ebbbd8aff9`.
+It displayed “hello,” then exited 1 during layout after the second prompt.
+The panic reported `LayoutState subtree root Box <div> does not contain
+BlockContainer <div>`. The verifier and guard exited 1 before the reload
+shortcut. Both runs verified the built-in display and fault recorder on
+the configured SOCKS route.
+
+The focused nested grid reproduced the same assertion and stack through
+`LayoutState.populate_node_from()` and block layout. A minimum-height probe
+walked beyond the containing-block geometry available in its surrounding
+measurement. Commit `eb153ea94` reuses the existing ancestor-copying helper,
+which stops at the first unavailable ancestor. The new regression asserts
+the measured 80-pixel height and that the surrounding probe still has no
+geometry for the omitted ancestor. The four minimum-height tests passed
+with V `7ffce10` in default GC, `-gc none` and preallocation with arena
+poisoning. The neighboring nested-grid sizing test passed in default GC.
+
+Commit `fee9d6021` keeps the retired document's verified cache counters in
+the reload result and includes compiler invocations in the shutdown
+summary. All 61 Python guest-verifier and archive-driver tests passed.
+
+The first managed build passed its headless smoke test and was superseded
+when the shared source inputs changed. The 33-unit replacement passed its
+smoke test and published with verified revision `68a85f772` and executable
+SHA-256 `c9f03ed8270f7be662783f87b3220ac7a30bd1c1b655ac6e45686855a501ecb0`.
+
+The patched lookup-only visit used a fresh profile and the original cache
+seed. It displayed “hello” and “goodbye” in the same conversation, reloaded
+into a fresh guest composer, and displayed “zebra” in a new conversation.
+All three updates completed with HTTP 200 and curl result zero. All three
+reply audits verified LibJS and zero uncaught script errors. The original
+document recorded 6,911 native cache hits and 14 misses, and its replacement
+recorded 6,654 hits and 167 misses. Both recorded zero compiler invocations
+and zero compiled bodies. The browser, verifier and guard exited zero.
+The laptop placement and fault recorder checks passed, and the verifier
+removed the temporary transfer logs.
+
+Two additional fresh profiles on the patched build reached ChatGPT's
+sign-in alert before the first reply. The browser exited zero in both.
+The first verifier exited 1 and the guard returned 125 because a private
+bytecode helper was still running after verification ended. Commit
+`3ddb26ef1` makes the verifier wait for its private cache helper after failed
+visits and preserve the original failure reason. The repeat waited for one
+helper, and the guard reported normal completion with verifier exit 1 for
+the sign-in requirement. Both visits recorded HTTP 200 on all three setup
+requests, zero uncaught script errors, and no conversation update. All 63
+Python guest-verifier and archive-driver tests passed after the cleanup fix.
