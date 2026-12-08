@@ -730,8 +730,6 @@ const retain_parser_end_progress_turn = os.getenv('VOX_RETAIN_PARSER_END_PROGRES
 // Same-binary control: also flush layout in the progress check that precedes
 // the completion task, which flushes it again for a rendered document.
 const retain_parser_end_progress_layout = os.getenv('VOX_RETAIN_PARSER_END_PROGRESS_LAYOUT') != ''
-const retain_parser_load_progress_turn = os.getenv('VOX_RETAIN_PARSER_LOAD_PROGRESS_TURN') == '1'
-const parser_load_progress_diagnostics = os.getenv('VOX_PARSER_LOAD_PROGRESS_DIAGNOSTICS') == '1'
 
 pub enum HTMLParserEndPhase {
 	waiting_for_deferred_scripts
@@ -746,7 +744,6 @@ pub struct HTMLParserEndState {
 mut:
 	phase_        HTMLParserEndPhase = .waiting_for_deferred_scripts
 	check_pending bool
-	readiness_event_owns_load_continuation bool
 	document      &dom.Document = unsafe { nil }
 	parser        ?&HTMLParser
 	document_stream_generation u64
@@ -778,28 +775,8 @@ fn html_parser_end_state_schedule_callback(target voidptr) {
 
 pub fn (mut state HTMLParserEndState) schedule_progress_check() {
 	if state.phase_ == .completed || state.check_pending || state.document.has_been_destroyed()
-		|| state.readiness_event_owns_load_continuation
 		|| state.document_stream_generation != state.document.html_parser_stream_generation() {
 		return
-	}
-	if !retain_parser_load_progress_turn && !retain_parser_end_progress_layout
-		&& state.phase_ == .waiting_for_load_event_delay && state.document.is_fully_active()
-		&& state.document.has_claimed_dom_content_loaded() {
-		// A local blocker guarantees that the progress check cannot finish.
-		// Its release will schedule the next check.
-		if state.document.number_of_things_delaying_the_load_event > 0 {
-			return
-		}
-		// For a top-level document the completion task owns the only
-		// required layout flush. It will recheck delays from child frames.
-		if parser_end_is_top_level(state.document) && state.document.pending_module_readiness_scripts == 0
-			&& !state.document.has_scripts_to_execute_as_soon_as_possible() {
-			if parser_load_progress_diagnostics {
-				eprintln('VOX_PARSER_LOAD_PROGRESS direct_completion=1')
-			}
-			state.complete(checkpoint_before_load: true)
-			return
-		}
 	}
 	state.check_pending = true
 	state_pointer := voidptr(state)
@@ -917,25 +894,13 @@ fn parser_end_navigable_container_is_rendered(document &dom.Document) bool {
 fn (mut state HTMLParserEndState) advance_to_asap_scripts_phase(checkpoint_before_event bool) {
 	document := state.document
 	generation := state.document_stream_generation
-	state.phase_ = .waiting_for_asap_scripts
-	state.readiness_event_owns_load_continuation = checkpoint_before_event && !retain_parser_load_progress_turn
-		&& !retain_parser_end_progress_layout && parser_end_is_top_level(document)
-	state_pointer := voidptr(state)
-	owns_load_continuation := state.readiness_event_owns_load_continuation
-	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [document, generation, checkpoint_before_event, state_pointer, owns_load_continuation] () {
+	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [document, generation, checkpoint_before_event] () {
 		// The early enqueue skips the progress task's microtask checkpoint.
 		// Jobs can replace this input stream, so validate it afterwards.
 		if checkpoint_before_event { perform_a_microtask_checkpoint() }
 		if document.has_been_destroyed() || generation != document.html_parser_stream_generation() { return }
 		mut allocations := enter_html_document_storage(document)
 		defer { allocations.finish() }
-		defer {
-			if owns_load_continuation && !document.has_been_destroyed()
-				&& generation == document.html_parser_stream_generation() {
-				mut end_state := unsafe { &HTMLParserEndState(state_pointer) }
-				end_state.finish_readiness_event_task()
-			}
-		}
 		mut mutable_document := unsafe { &dom.Document(document) }
 		if !mutable_document.claim_readiness_event('DOMContentLoaded') {
 			return
@@ -945,31 +910,10 @@ fn (mut state HTMLParserEndState) advance_to_asap_scripts_phase(checkpoint_befor
 		if generation != document.html_parser_stream_generation() { return }
 		mutable_document.mark_dom_content_loaded_event_end()
 	})
+	state.phase_ = .waiting_for_asap_scripts
 }
 
-fn parser_end_is_top_level(document &dom.Document) bool {
-	navigable := document.navigable() or { return false }
-	return navigable.container() == none
-}
-
-fn (mut state HTMLParserEndState) finish_readiness_event_task() {
-	state.readiness_event_owns_load_continuation = false
-	// The event has run. A pending script still needs ordinary progress
-	// checks. Otherwise the last current blocker will wake the load phase.
-	if state.document.has_claimed_dom_content_loaded()
-		&& !state.document.has_scripts_to_execute_as_soon_as_possible()
-		&& state.document.pending_module_readiness_scripts == 0 {
-		state.phase_ = .waiting_for_load_event_delay
-	}
-	state.schedule_progress_check()
-}
-
-@[params]
-struct ParserEndCompletionOptions {
-	checkpoint_before_load bool
-}
-
-fn (mut state HTMLParserEndState) complete(options ParserEndCompletionOptions) {
+fn (mut state HTMLParserEndState) complete() {
 	if state.phase_ in [.completion_queued, .completed] {
 		return
 	}
@@ -977,28 +921,20 @@ fn (mut state HTMLParserEndState) complete(options ParserEndCompletionOptions) {
 	state_pointer := voidptr(state)
 	document := state.document
 	parser := state.parser
-	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [state_pointer, document, parser, options] () {
-		// The direct path inherits the progress task's microtask checkpoint.
-		// A job can replace the document stream or start another load.
-		if options.checkpoint_before_load { perform_a_microtask_checkpoint() }
+	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [state_pointer, document, parser] () {
+		mut allocations := enter_html_document_storage(document)
+		defer { allocations.finish() }
 		mut end_state := unsafe { &HTMLParserEndState(state_pointer) }
+		mut mutable_document := unsafe { &dom.Document(document) }
 		if end_state.phase_ != .completion_queued || document.has_been_destroyed()
 			|| end_state.document_stream_generation != document.html_parser_stream_generation() {
 			return
 		}
-		mut allocations := enter_html_document_storage(document)
-		defer { allocations.finish() }
-		mut mutable_document := unsafe { &dom.Document(document) }
 		// DOMContentLoaded runs before this task. A listener can start a new
 		// script, image, or child navigation, so its delay must still have an
 		// owner that will resume these steps when the resource completes.
 		if mutable_document.has_scripts_to_execute_as_soon_as_possible() {
 			end_state.phase_ = .waiting_for_asap_scripts
-			return
-		}
-		if options.checkpoint_before_load && (mutable_document.pending_module_readiness_scripts > 0
-			|| mutable_document.anything_is_delaying_the_load_event()) {
-			end_state.phase_ = .waiting_for_load_event_delay
 			return
 		}
 		// An intervening task can give an element an image that only starts
