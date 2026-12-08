@@ -14,7 +14,8 @@ fn (mut host CryptoHost) install_export_key() ! {
 	mut runtime := unsafe { &Runtime(host.runtime) }
 	handle := voidptr(&host)
 	export := runtime.make_value_host_function(fn [handle] (_ voidptr, args []voidptr) !voidptr {
-		mut host := unsafe { &CryptoHost(handle) }
+		source := unsafe { &CryptoHost(handle) }
+		mut host := source.receiver_owner(source.argument(args, 0))
 		native := host.export_key_operation(args) or { return host.rejected_crypto_promise(err) }
 		return host.crypto_promise(native)
 	})!

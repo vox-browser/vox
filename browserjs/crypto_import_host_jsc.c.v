@@ -25,7 +25,8 @@ fn (mut host CryptoHost) install_import_key() ! {
 		return host.runtime.binding_string(value)
 	})!
 	primes := runtime.make_value_host_function(fn [handle] (_ voidptr, args []voidptr) !voidptr {
-		mut host := unsafe { &CryptoHost(handle) }
+		source := unsafe { &CryptoHost(handle) }
+		mut host := source.receiver_owner(source.argument(args, 0))
 		value := host.convert_jwk_dictionary(host.argument(args, 0), true) or { return host.exception(err) }
 		mut properties := value.object_value.clone()
 		// Internal sequence results shadow inherited getters for absent fields;
