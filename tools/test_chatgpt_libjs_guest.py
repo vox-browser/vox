@@ -184,11 +184,23 @@ def follow_up_layout(audit, path, *, visible=True, expected=FOLLOW_UP_TURNS):
     return None
 
 
-def restored_conversation(audit, path, earlier_start):
+def reloaded_conversation(audit, path, earlier_start):
     start = audit.get('navigation_start_ms')
-    return (type(start) in (int, float) and math.isfinite(start) and start > earlier_start
-            and audit.get('ready') == 'complete' and audit.get('fully_active') is True
-            and bool(follow_up_layout(audit, path, visible=False) and visible_elements(audit, 'editor')))
+    if (type(start) not in (int, float) or not math.isfinite(start) or start <= earlier_start
+            or audit.get('ready') != 'complete' or audit.get('fully_active') is not True
+            or not visible_elements(audit, 'editor')):
+        return None
+    if follow_up_layout(audit, path, visible=False):
+        return 'conversation restored'
+    if audit.get('url') == URL:
+        # The signed-out app can replace its route after loading the conversation.
+        # Its inline module retains the URL the replacement document loaded.
+        modules = (audit.get('javascript_runtime') or {}).get('modules', [])
+        for module in modules:
+            if (urlsplit(module.get('url', '')).fragment.startswith('vox-libjs-inline-')
+                    and conversation_path(module) == path):
+                return 'fresh guest composer'
+    return None
 
 
 def element_window_point(audit, element):
@@ -238,14 +250,14 @@ def submit_prompt(driver, audit_path, process, prompt, result):
     driver.request('type', '\r')
 
 
-def focus_composer(driver, audit_path, process, audit, path):
+def focus_composer(driver, audit_path, process, audit):
     if not focused_editor(audit):
         x, y = composer_window_point(audit)
         click = driver.request('click', f'{x} {y}')['result']
         if click.get('clicked') is not True:
             raise RuntimeError(click.get('error', 'The composer click was rejected'))
-        observe(audit_path, process, 15, lambda a: conversation_path(a) == path and focused_editor(a),
-                'the focused composer in the current conversation')
+        observe(audit_path, process, 15, lambda a: a.get('url') == audit['url'] and focused_editor(a),
+                'the focused composer in the current document')
 
 
 def reveal_follow_up(driver, audit_path, process, audit, path):
@@ -428,7 +440,7 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False):
                 cache = record_reply(result, final, 'hello', visible_turn(final))
                 if follow_up:
                     path = conversation_path(final)
-                    focus_composer(driver, audit_path, process, final, path)
+                    focus_composer(driver, audit_path, process, final)
                     follow_up_result = result['follow_up'] = {}
                     submit_prompt(driver, audit_path, process, FOLLOW_UP_PROMPT, follow_up_result)
                     final = observe(audit_path, process, 75, lambda a: follow_up_layout(a, path, visible=False),
@@ -443,19 +455,25 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False):
                     response = driver.request('reload')['result']
                     if response.get('requested') is not True:
                         raise RuntimeError(response.get('error', 'The reload shortcut was rejected'))
-                    restored = observe(audit_path, process, 75,
-                                       lambda a: restored_conversation(a, path, earlier_start),
-                                       'both earlier replies and the composer in the reloaded document')
+                    reloaded = observe(audit_path, process, 75,
+                                       lambda a: reloaded_conversation(a, path, earlier_start),
+                                       'the composer after reloading the conversation URL')
                     verify_shutdown_cache(cache, json.loads(shutdown_path.read_text()), lookup_seed is not None)
-                    vox_libjs_gate(restored)
-                    reloaded_start = restored['navigation_start_ms']
+                    vox_libjs_gate(reloaded)
+                    reloaded_start = reloaded['navigation_start_ms']
+                    outcome = reloaded_conversation(reloaded, path, earlier_start)
                     reload_result = result['reload'] = dict(earlier_navigation_start_ms=earlier_start,
-                        navigation_start_ms=reloaded_start, restored_replies=['hello', 'goodbye'])
-                    focus_composer(driver, audit_path, process, restored, path)
+                        navigation_start_ms=reloaded_start, outcome=outcome, settled_url=reloaded['url'])
+                    focus_composer(driver, audit_path, process, reloaded)
                     submit_prompt(driver, audit_path, process, RELOAD_PROMPT, reload_result)
 
                     def reloaded_turn(audit):
                         if audit.get('navigation_start_ms') != reloaded_start:
+                            return None
+                        if outcome == 'fresh guest composer':
+                            new_path = conversation_path(audit)
+                            if new_path and new_path != path:
+                                return follow_up_layout(audit, new_path, expected=RELOAD_TURNS[-2:])
                             return None
                         layout = follow_up_layout(audit, path, visible=False, expected=RELOAD_TURNS)
                         if layout:
@@ -498,7 +516,7 @@ def main():
     parser.add_argument('--follow-up', action='store_true',
                         help='Submit a second prompt in the same conversation and check both replies')
     parser.add_argument('--reload', action='store_true',
-                        help='Check both earlier replies survive Command-R and submit a third prompt')
+                        help='Reload after two replies, check the guest composer and submit a third prompt')
     parser.add_argument('--lookup-only-from', type=Path, metavar='NATIVE_CACHE',
                         help='Copy an existing LibJS native cache and run without native compilation')
     args = parser.parse_args()

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from test_chatgpt_libjs_guest import (
     FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, close_browser, composer_window_point,
-    focused_editor, follow_up_layout, restored_conversation, reveal_follow_up, verified_browser_revision,
+    focused_editor, follow_up_layout, reloaded_conversation, reveal_follow_up, verified_browser_revision,
     verify_shutdown_cache, visible_turn, wait_for_code_cache_helpers,
 )
 
@@ -97,13 +97,26 @@ class GuestAuditTest(unittest.TestCase):
                              editor=[element('', id='mobile-composer-prompt')]),
                        url=f'https://chatgpt.com{path}', ready='complete',
                        fully_active=True, navigation_start_ms=110.5)
-        self.assertTrue(restored_conversation(current, path, 90))
+        self.assertEqual(reloaded_conversation(current, path, 90), 'conversation restored')
         for changes in (dict(navigation_start_ms=90), dict(navigation_start_ms=None),
                         dict(fully_active=False), dict(ready='interactive'),
                         audit(paragraphs=[element(text) for text in FOLLOW_UP_TURNS]),
                         audit(editor=[element('')])):
             with self.subTest(changes=changes):
-                self.assertFalse(restored_conversation(dict(current, **changes), path, 90))
+                self.assertIsNone(reloaded_conversation(dict(current, **changes), path, 90))
+
+    def test_fresh_guest_composer_requires_proof_the_conversation_document_loaded(self):
+        path = '/uc/thread'
+        current = dict(audit(editor=[element('', id='mobile-composer-prompt')]),
+                       url='https://chatgpt.com/', ready='complete', fully_active=True,
+                       navigation_start_ms=110.5)
+        for module, expected in [('https://chatgpt.com/uc/thread#vox-libjs-inline-12', 'fresh guest composer'),
+                                 ('https://chatgpt.com/#vox-libjs-inline-12', None),
+                                 ('https://chatgpt.com/uc/other#vox-libjs-inline-12', None),
+                                 ('https://chatgpt.com/uc/thread#fake', None)]:
+            with self.subTest(module=module):
+                snapshot = dict(current, javascript_runtime=dict(modules=[dict(url=module)]))
+                self.assertEqual(reloaded_conversation(snapshot, path, 90), expected)
 
     def test_reply_after_reload_requires_all_three_ordered_turns(self):
         path = '/uc/thread'
