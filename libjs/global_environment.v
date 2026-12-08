@@ -13,6 +13,8 @@ pub mut:
 
 // 9.1.2.5 NewGlobalEnvironment ( G, thisValue ), https://tc39.es/ecma262/#sec-newglobalenvironment
 pub fn GlobalEnvironment.create(global_object &Object, this_value &Object) &GlobalEnvironment {
+	mut global := unsafe { &Object(global_object) }
+	global.set_global_this_value(this_value)
 	return &GlobalEnvironment{
 		kind:               .global
 		object_record:      ObjectEnvironment.create(global_object, false, none)
