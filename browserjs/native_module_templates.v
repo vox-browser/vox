@@ -53,7 +53,8 @@ fn (mut runtime Runtime) queue_cached_native_module_misses() {
 
 fn (mut runtime Runtime) enqueue_native_module_template_job(module_record &libjs.SourceTextModule,
 	cached_bytecode_only bool) {
-	if !runtime.libjs_native_cache_enabled_ || runtime.libjs_native_cache_failed_ || runtime.closed {
+	if !runtime.libjs_native_cache_enabled_ || runtime.libjs_native_cache_lookup_only_
+		|| runtime.libjs_native_cache_failed_ || runtime.closed {
 		return
 	}
 	key := voidptr(module_record)

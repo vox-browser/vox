@@ -88,6 +88,17 @@ class DiagnosticSourceTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertTrue(arguments.generated_code_cache)
 
+    def test_lookup_only_requires_libjs_with_native_cache_enabled(self):
+        args = ['--url', 'https://example.com/', '--native-cache-lookup-only']
+        result, arguments = self.invoke(args)
+        self.assertEqual(result, 0)
+        self.assertTrue(arguments.native_cache_lookup_only)
+        for conflict in [['--disable-native-cache'], ['--engine', 'javascriptcore']]:
+            with self.subTest(conflict=conflict), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    self.invoke(args + conflict)
+                self.assertEqual(error.exception.code, 2)
+
 
 class NativeReuseAuditTests(unittest.TestCase):
     def receipt(self):
@@ -126,6 +137,21 @@ class NativeReuseAuditTests(unittest.TestCase):
         final = self.receipt()
         final['native']['abi'] = 'another-abi'
         self.assertTrue(diagnostic.native_reuse_errors(self.receipt(), final))
+
+    def test_lookup_only_allows_uncached_bodies_and_requires_both_audits(self):
+        capture = self.receipt()
+        capture['native'].update(lookup_only=True, cache_misses=2, mapped_batches=0)
+        final = copy.deepcopy(capture)
+        self.assertTrue(diagnostic.native_lookup_only_verified(capture, final))
+        self.assertTrue(diagnostic.native_reuse_errors(capture, final))
+        for key, value in [('lookup_only', False), ('mapped_batches', 1), ('abi', 'other'),
+                           ('pending_executables', 1), ('compiler_invocations', 1),
+                           ('last_error', 'Native compiler exited 1: ')]:
+            with self.subTest(key=key):
+                changed = copy.deepcopy(final)
+                changed['native'][key] = value
+                self.assertFalse(diagnostic.native_lookup_only_verified(capture, changed))
+        self.assertFalse(diagnostic.native_lookup_only_verified(capture, None))
 
 
 class HttpCacheIsolationTests(unittest.TestCase):

@@ -99,6 +99,7 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 	}
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
+	if cache.lookup_only { return }
 	if cache.background_batch != none { return }
 	quiet_hot_batch := !startup_only && tier.resolve_quiet_hot_native_batch()
 	minimum_calls := if quiet_hot_batch { native_eager_startup_calls }

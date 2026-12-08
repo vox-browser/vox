@@ -85,6 +85,23 @@ def native_reuse_errors(observed, final):
     return errors
 
 
+def native_lookup_only_verified(observed, final):
+    for receipt in (observed, final):
+        if not isinstance(receipt, dict) or receipt.get('engine') != 'libjs':
+            return False
+        if receipt.get('native_context_initialized') is not False:
+            return False
+        native = receipt.get('native')
+        if not isinstance(native, dict) or native.get('lookup_only') is not True or not native.get('abi'):
+            return False
+        if native.get('last_error') != '':
+            return False
+        for key in ('pending_executables', 'compiled_executables', 'compiler_invocations', 'mapped_batches'):
+            if type(native.get(key)) is not int or native[key] != 0:
+                return False
+    return observed['native']['abi'] == final['native']['abi']
+
+
 def run(args):
     output, binary = args.output.resolve(), args.binary.resolve()
     archive = args.archive.resolve() if args.archive is not None else None
@@ -123,6 +140,8 @@ def run(args):
         environment['VOX_LIBJS_NATIVE_GENERATED_CODE_CACHE'] = '1'
     if args.disable_native_cache:
         environment['VOX_LIBJS_NATIVE_CACHE'] = '0'
+    if args.native_cache_lookup_only:
+        environment['VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY'] = '1'
     if args.frontend_cache is not None:
         environment['VOX_LIBJS_FRONTEND_CACHE'] = args.frontend_cache
     if args.native_compiler is not None:
@@ -158,6 +177,7 @@ def run(args):
                     response_policy='frozen response archive' if replay is not None
                     else 'current direct HTTP(S) responses; page bytes may change'),
         native_cache=environment.get('VOX_LIBJS_NATIVE_CACHE', 'profile default'),
+        native_cache_lookup_only=args.native_cache_lookup_only,
         native_compiler=environment.get('VOX_LIBJS_NATIVE_COMPILER', 'clang'),
         frontend_cache=environment.get('VOX_LIBJS_FRONTEND_CACHE', 'native-cache policy'),
         audit_interval_ms=args.audit_interval_ms,
@@ -236,6 +256,9 @@ def run(args):
                 result['native_error_count'] = audit.get('native_reported_error_count', 0)
                 result['native_error_information'] = audit.get('native_reported_error_information', [])
             result['png_present'] = capture_png.is_file()
+            if args.native_cache_lookup_only:
+                result['native_lookup_only_verified'] = native_lookup_only_verified(
+                    result.get('compiled_javascript_cache'), result.get('compiled_javascript_cache_final'))
             if args.generated_code_cache:
                 result['generated_code_cache_verified'] = all(
                     isinstance(receipt, dict)
@@ -263,9 +286,12 @@ def run(args):
         (output / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps({key: result.get(key) for key in
         ['pid', 'browser_exit', 'document', 'counts', 'png_present', 'changed_inputs', 'http_cache',
-         'javascript_diagnostics', 'native_reuse', 'generated_code_cache_verified']}, ensure_ascii=False))
+         'javascript_diagnostics', 'native_reuse', 'native_lookup_only_verified',
+         'generated_code_cache_verified']}, ensure_ascii=False))
     return 0 if (result.get('browser_exit') == 0 and result.get('png_present')
                  and not result.get('changed_inputs')
+                 and (not args.native_cache_lookup_only
+                      or result.get('native_lookup_only_verified') is True)
                  and (not args.generated_code_cache
                       or result.get('generated_code_cache_verified') is True)
                  and (not args.require_native_reuse
@@ -289,6 +315,8 @@ def main():
                        help='Explicit persistent cache shared by first/reopened diagnostics')
     cache.add_argument('--disable-native-cache', action='store_true',
                        help='Use the interpreter as a separate diagnostic control')
+    parser.add_argument('--native-cache-lookup-only', action='store_true',
+                        help='Run cached LibJS native code and interpret misses without native compilation')
     parser.add_argument('--native-compiler', type=Path,
                         help='Use /usr/bin/false on reopen to detect unexpected compilation')
     parser.add_argument('--frontend-cache', choices=['on', 'off'],
@@ -317,6 +345,8 @@ def main():
     parser.add_argument('--ready-selector',
                         help='Wait for this selector before a document-only capture')
     args = parser.parse_args()
+    if args.native_cache_lookup_only and (args.engine != 'libjs' or args.disable_native_cache):
+        parser.error('--native-cache-lookup-only requires LibJS with its native cache enabled')
     if args.generated_code_cache and (args.engine != 'libjs' or args.native_cache is None):
         parser.error('--generated-code-cache requires LibJS and --native-cache')
     if args.require_native_reuse and (args.engine != 'libjs' or args.native_cache is None

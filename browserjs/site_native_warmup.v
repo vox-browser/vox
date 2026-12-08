@@ -54,6 +54,7 @@ pub fn plan_site_native_warmup(address string) (Engine, ?&SiteNativeWarmup) {
 	if os.is_dir(root) && libjs.native_site_cache_ready(root, identity, site_warmup_options()) {
 		return .libjs, none
 	}
+	if native_cache_lookup_only() { return .javascriptcore, none }
 	warmup := ?&SiteNativeWarmup(&SiteNativeWarmup{root: root.clone(), identity: identity.clone()})
 	return .javascriptcore, warmup
 }

@@ -103,6 +103,7 @@ pub fn compile_native_site_cache(root string, identity string, compiler string,
 fn compile_native_site_records(root string, identity string, compiler string,
 	options NativeCodeCacheOptions, sources []NativeSiteSourceRecord, omitted int, omission string,
 	observer NativeSiteCompileObserver) ! {
+	if options.lookup_only { return error('Native site compilation is disabled in lookup-only mode') }
 	if sources.len == 0 || sources.len > native_site_source_limit {
 		return error('Invalid native site source count')
 	}

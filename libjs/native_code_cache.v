@@ -27,6 +27,7 @@ struct NativeCodeCache {
 	arm64_runner string
 	packaged_compiler PackagedNativeCompiler
 	generated_code_identity bool
+	lookup_only bool
 	scope_revisit_templates bool
 	new_document_cache bool
 mut:
@@ -37,6 +38,7 @@ mut:
 	deferred_template_keys map[voidptr]string
 	source_hashes map[voidptr]string
 	filename_digests map[voidptr]NativeFilenameDigest
+	lookup_misses []NativeCacheMissDiagnostic
 	pending       map[string]&Executable
 	pending_key_index &NativePendingKeyIndex = unsafe { nil }
 	// Multiple executable instances can share one pending disk record.
@@ -114,6 +116,7 @@ pub struct NativeCacheStats {
 pub mut:
 	abi                  string
 	identity_kind        string
+	lookup_only          bool
 	pending_executables  int
 	pending_index_recoveries u64
 	// Part of pending_executables. These are counted by live executable until
@@ -267,6 +270,8 @@ pub:
 	// Experimental reuse of exactly matching generated function code, across
 	// source URLs and edits. The ordinary source-bound cache remains default.
 	generated_code_identity bool
+	// Execute existing native entries and interpret misses without queuing native work.
+	lookup_only bool
 	// A newly created cache has nothing to load during document startup.
 	// Register its executables now and resolve their cache keys at idle.
 	defer_keys_for_new_cache bool
@@ -293,7 +298,7 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 		os.mkdir_all(path)!
 		false
 	}
-	defer_keys := created && options.defer_keys_for_new_cache
+	defer_keys := !options.lookup_only && created && options.defer_keys_for_new_cache
 	vm.ensure_native_type_names()
 	packaged := packaged_native_compiler()
 	arm64_runner := existing_native_compiler_asset(packaged.arm64)
@@ -310,8 +315,9 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 				&& native_packaged_arm64_batches_enabled(arm64_runner, compiler) && os.is_file(packaged.object)
 			abi: abi
 			generated_code_identity: options.generated_code_identity
-			scope_revisit_templates: scope_revisit_native_templates && options.defer_keys_for_new_cache && !created
-			new_document_cache: created
+			lookup_only: options.lookup_only
+			scope_revisit_templates: !options.lookup_only && scope_revisit_native_templates && options.defer_keys_for_new_cache && !created
+			new_document_cache: created && !options.lookup_only
 			collect_cold_executables: defer_keys
 		}
 	}
@@ -325,6 +331,7 @@ pub fn (vm &VM) native_code_cache_stats() NativeCacheStats {
 				...cache.stats
 				abi: cache.abi
 				identity_kind: if cache.generated_code_identity { 'generated-code' } else { 'source' }
+				lookup_only: cache.lookup_only
 				pending_executables: cache.pending.len + deferred_count
 				deferred_key_executables: deferred_count
 				filename_digests: cache.filename_digests.len
@@ -595,7 +602,8 @@ fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executab
 		return
 	}
 	receipt := cache.batch_receipt_in_lookup(key, mut lookup)
-	if receipt != none || cache.individual_record_in_lookup(key, mut lookup.individual) {
+	has_record := receipt != none || cache.individual_record_in_lookup(key, mut lookup.individual)
+	if has_record {
 		started := time.sys_mono_now()
 		if entry := cache.load_with_receipt(key, receipt) {
 			cache.stats.load_ms += f64(time.sys_mono_now() - started) / 1e6
@@ -610,6 +618,10 @@ fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executab
 		}
 	}
 	cache.stats.cache_misses++
+	if cache.lookup_only {
+		if tier.diagnostics { cache.record_native_cache_miss(key, executable, has_record) }
+		return
+	}
 	if cache.scope_revisit_templates && executable.parsed_source.syntax_type == .module {
 		if source := executable.source_code { cache.note_module_template_source_miss(source.filename) }
 	}
@@ -702,6 +714,7 @@ pub fn (mut vm VM) flush_native_code_cache_batch() !NativeCacheStats {
 	}
 	mut tier := vm.native_tier or { return NativeCacheStats{} }
 	mut cache := tier.persistent or { return NativeCacheStats{} }
+	if cache.lookup_only { return vm.native_code_cache_stats() }
 	if cache.background_batch != none {
 		return error('Native disk cache compilation already running in the background')
 	}

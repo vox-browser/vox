@@ -13,6 +13,10 @@ const keep_abandoned_native_work = os.getenv('VOX_LIBJS_KEEP_ABANDONED_NATIVE_WO
 const poll_document_native_cache = os.getenv('VOX_LIBJS_NATIVE_COMPLETION_POLL') == '1'
 const map_native_eager_at_script_boundary = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_AT_SCRIPT_BOUNDARY') == '1'
 
+fn native_cache_lookup_only() bool {
+	return os.getenv('VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY') == '1'
+}
+
 // Every LibJS document uses its profile's persistent executable cache. Ordinary
 // standalone Runtime.evaluate calls and the JavaScriptCore backend are unaffected.
 fn (mut runtime Runtime) initialize_document_native_cache() {
@@ -22,6 +26,7 @@ fn (mut runtime Runtime) initialize_document_native_cache() {
 	compiler := os.getenv_opt('VOX_LIBJS_NATIVE_COMPILER') or { 'clang' }
 	options := libjs.NativeCodeCacheOptions{
 		...site_warmup_options()
+		lookup_only: native_cache_lookup_only()
 		defer_keys_for_new_cache: runtime.scripting_settings_ != none
 			&& os.getenv('VOX_LIBJS_NATIVE_CACHE_DEFER_KEYS') != '0'
 	}
@@ -30,6 +35,7 @@ fn (mut runtime Runtime) initialize_document_native_cache() {
 		return
 	}
 	runtime.libjs_native_cache_enabled_ = true
+	runtime.libjs_native_cache_lookup_only_ = options.lookup_only
 	runtime.libjs_native_cache_partition_ = os.real_path(directory)
 	// Compiled modules beside the native code: later visits skip parsing them.
 	runtime.enable_document_code_cache(os.join_path(directory, 'compiled-js')) or {
@@ -61,7 +67,7 @@ pub fn (runtime &Runtime) javascript_compilation_progress() ?int {
 
 fn (mut runtime Runtime) flush_document_native_cache() {
 	if !runtime.libjs_native_cache_enabled_ { return }
-	if !runtime.libjs_native_cache_failed_ {
+	if !runtime.libjs_native_cache_failed_ && !runtime.libjs_native_cache_lookup_only_ {
 		if runtime.scripting_settings_ == none {
 			for runtime.has_pending_native_module_templates() { runtime.prepare_native_module_templates_batch() }
 			runtime.agent_vm.flush_native_code_cache() or { runtime.fail_document_native_cache(err) }
@@ -88,7 +94,7 @@ fn (runtime &Runtime) write_final_native_cache_audit() {
 
 fn (runtime &Runtime) schedule_document_native_cache() {
 	mut owner := unsafe { &Runtime(runtime) }
-	if !owner.libjs_native_cache_enabled_ || owner.closed {
+	if !owner.libjs_native_cache_enabled_ || owner.libjs_native_cache_lookup_only_ || owner.closed {
 		return
 	}
 	if owner.libjs_native_cache_failed_ {

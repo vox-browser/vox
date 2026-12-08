@@ -14,6 +14,7 @@ pub:
 	frontend                   LibJSFrontendCacheStats
 	function_bytecode          libjs.FunctionCompilationActivity
 	pending_native             []libjs.NativePendingExecutableDiagnostic
+	missed_native              []libjs.NativeCacheMissDiagnostic
 	module_preparation         NativeModulePreparationAudit
 	script_preparation         NativeScriptPreparationAudit
 	native_execution           ?libjs.NativeCodeActivity
@@ -39,6 +40,7 @@ pub fn (runtime &Runtime) compiled_code_cache_audit() CompiledJavaScriptCacheAud
 		frontend:                   runtime.frontend_code_cache_stats()
 		function_bytecode:          runtime.realm.function_compilation_stats()
 		pending_native:             runtime.agent_vm.pending_native_code_cache_diagnostics(16)
+		missed_native:              runtime.agent_vm.native_code_cache_miss_diagnostics()
 		native_execution:           runtime.agent_vm.native_code_activity()
 		frame_value_pool:           runtime.agent_vm.frame_value_pool_activity()
 		shape_append_hits:          runtime.realm.shape_append_hits()

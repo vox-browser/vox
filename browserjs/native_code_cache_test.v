@@ -13,6 +13,7 @@ fn test_libjs_document_second_open_uses_compiled_code_without_running_the_compil
 	directory := os.join_path(os.temp_dir(), 'vox-document-native-' + rand.uuid_v4())
 	previous := os.getenv_opt('VOX_LIBJS_NATIVE_CACHE')
 	previous_compiler := os.getenv_opt('VOX_LIBJS_NATIVE_COMPILER')
+	previous_lookup_only := os.getenv_opt('VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY')
 	os.setenv('VOX_LIBJS_NATIVE_CACHE', directory, true)
 	defer {
 		if value := previous {
@@ -25,9 +26,12 @@ fn test_libjs_document_second_open_uses_compiled_code_without_running_the_compil
 		} else {
 			os.unsetenv('VOX_LIBJS_NATIVE_COMPILER')
 		}
+		if value := previous_lookup_only { os.setenv('VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY', value, true) }
+		else { os.unsetenv('VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY') }
 		os.rmdir_all(directory) or {}
 	}
-	for visit in 0 .. 2 {
+	for visit in 0 .. 3 {
+		os.setenv('VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY', if visit == 2 { '1' } else { '0' }, true)
 		os.setenv('VOX_LIBJS_NATIVE_COMPILER', if visit == 0 {
 			'/usr/bin/clang'
 		} else {
@@ -56,6 +60,30 @@ fn test_libjs_document_second_open_uses_compiled_code_without_running_the_compil
 			assert stats.cache_hits == 2 && stats.cache_misses == 0
 			assert stats.compiler_invocations == 0
 			assert activity.entries == 2 && activity.fast_steps > 0
+		}
+		if visit == 2 {
+			assert stats.lookup_only
+			runtime.agent_vm.diagnose_native_code(true)!
+			assert runtime.run_document_scripts_collect_errors([ScriptSource{
+				url: 'https://github.githubassets.com/assets/uncached.js'
+				code: 'function late(){return 17} document.getElementById("result").textContent=late()+"";'
+			}]).len == 0
+			assert document.get_element_by_id('result')?.as_node().text_content()? == '17'
+			module_record := libjs.SourceTextModule.parse('export function idle(){return 23}',
+				runtime.realm, 'https://github.githubassets.com/assets/uncached.mjs', unsafe { nil })!
+			runtime.queue_native_module_templates(module_record)
+			assert runtime.libjs_native_template_jobs_.len == 0 && runtime.libjs_native_script_jobs_.len == 0
+			assert !runtime.libjs_native_cache_pending_ && runtime.libjs_native_cache_timer_ == unsafe { nil }
+			audit := runtime.compiled_code_cache_audit()
+			assert audit.native.cache_hits == 2 && audit.native.cache_misses == 2
+			assert audit.native.pending_executables == 0 && audit.native.compiled_executables == 0
+			assert audit.native.last_error == ''
+			assert audit.missed_native.len == 2
+			assert audit.missed_native.any(it.executable.name == 'late' && !it.invalid_record)
+			engine, warmup := plan_site_native_warmup('https://github.com/vlang/uncached-site')
+			assert engine == .javascriptcore && warmup == none
+		} else {
+			assert !stats.lookup_only
 		}
 		assert !runtime.native_context_initialized()
 		runtime.close()

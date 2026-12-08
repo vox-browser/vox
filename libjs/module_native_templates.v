@@ -276,6 +276,7 @@ fn (mut module_record SourceTextModule) prepare_native_template_range(mut vm VM,
 	}
 	tier := vm.native_tier or { return NativeModuleTemplateBatch{ done: true } }
 	mut cache := tier.persistent or { return NativeModuleTemplateBatch{ done: true } }
+	if cache.lookup_only { return NativeModuleTemplateBatch{ next_index: start, done: true } }
 	count := module_record.parsed.function_table.entries.len
 	if start > count { return error('Native function template start exceeds the source table') }
 	mut context := ExecutionContext.create(0, [], 0)
@@ -310,6 +311,7 @@ pub fn (mut script Script) prepare_native_function_templates(mut vm VM, start in
 	if !vm.native_code_cache_is_idle() { return error('Native template preparation requires an idle VM') }
 	tier := vm.native_tier or { return NativeModuleTemplateBatch{ done: true } }
 	mut cache := tier.persistent or { return NativeModuleTemplateBatch{ done: true } }
+	if cache.lookup_only { return NativeModuleTemplateBatch{ next_index: start, done: true } }
 	if script.parsed == unsafe { nil } || start > script.parsed.function_table.entries.len {
 		return error('Native script template start exceeds the source table')
 	}
