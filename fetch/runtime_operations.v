@@ -275,13 +275,20 @@ pub fn (params &FetchParams) fetch_params_preloaded_response_candidate() Preload
 pub fn (mut params FetchParams) set_preloaded_response_candidate(candidate PreloadedResponseCandidate) {
 	params.preloaded_response_candidate = candidate.kind
 	params.preloaded_response = candidate.response
-	if candidate.kind == .response {
+	if candidate.kind == .pending { return }
+	mut controller := params.controller
+	if mut pending := controller.pending_preloaded_response() {
+		controller.set_pending_preloaded_response(none)
+		cancel_steps := controller.preload_cancel_steps_
+		controller.preload_cancel_steps_ = none
+		if controller.state() != .ongoing {
+			pending.abandon()
+			return
+		}
 		if response := candidate.response {
-			mut controller := params.controller
-			if mut pending := controller.pending_preloaded_response() {
-				controller.set_pending_preloaded_response(none)
-				pending.resolve(response)
-			}
+			pending.resolve(response)
+		} else if steps := cancel_steps {
+			steps()
 		}
 	}
 }

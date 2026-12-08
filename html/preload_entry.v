@@ -7,7 +7,7 @@ module html
 
 import dom
 
-pub type PreloadedResponseAvailable = fn (LinkResourceResponse)
+pub type PreloadedResponseAvailable = fn (?LinkResourceResponse)
 
 @[heap]
 pub struct PreloadEntry {
@@ -15,6 +15,7 @@ pub mut:
 	integrity_metadata    string
 	response              ?LinkResourceResponse
 	on_response_available ?PreloadedResponseAvailable
+	cancelled             bool
 }
 
 pub fn create_a_preload_key(request PotentialCORSRequest) PreloadKey {
@@ -43,10 +44,22 @@ pub fn store_preloaded_resource(document &dom.Document, key PreloadKey, entry &P
 }
 
 pub fn (mut entry PreloadEntry) set_response(response LinkResourceResponse) {
+	if entry.cancelled { return }
 	entry.response = response
 	if callback := entry.on_response_available {
-		callback(response)
 		entry.on_response_available = none
+		callback(response)
+	}
+}
+
+// A cancelled preload has no response to deliver. Wake an existing consumer
+// with none so it can fetch independently, and refuse later consumption.
+pub fn (mut entry PreloadEntry) cancel() {
+	if entry.response != none || entry.cancelled { return }
+	entry.cancelled = true
+	if callback := entry.on_response_available {
+		entry.on_response_available = none
+		callback(none)
 	}
 }
 
@@ -63,6 +76,7 @@ pub fn consume_a_preloaded_resource(document &dom.Document, url dom.URL, destina
 		return false
 	}
 	mut entry := unsafe { &PreloadEntry(handle) }
+	if entry.cancelled { return false }
 
 	// FIXME: Parse and compare consumer and preload integrity metadata per SRI.
 	_ = integrity_metadata
