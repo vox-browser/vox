@@ -24,7 +24,6 @@ static unsigned vox_js_heap_retired_scopes; /* bit per slot */
 
 enum {
     VOX_JS_HEAP_MIN_TASK_BYTES = 16 * 1024 * 1024,
-    VOX_JS_HEAP_INITIAL_TASK_BYTES = 32 * 1024 * 1024,
     VOX_JS_HEAP_MAX_TASK_BYTES = 64 * 1024 * 1024,
     VOX_JS_HEAP_MIN_ALLOC_BYTES = 64 * 1024 * 1024,
 };
@@ -34,9 +33,7 @@ typedef struct {
     int overridden;
 } VoxHeapCollectionTrigger;
 
-/* Let startup finish a little more document work before the first task
- * collection. After any collection the usual live-heap policy takes over. */
-static VoxHeapCollectionTrigger vox_js_heap_task_trigger = {VOX_JS_HEAP_INITIAL_TASK_BYTES, 0};
+static VoxHeapCollectionTrigger vox_js_heap_task_trigger = {VOX_JS_HEAP_MIN_TASK_BYTES, 0};
 static VoxHeapCollectionTrigger vox_js_heap_alloc_trigger = {VOX_JS_HEAP_MIN_ALLOC_BYTES, 0};
 static int vox_js_heap_retain_allocation_pages;
 
@@ -240,10 +237,6 @@ static int vox_js_heap_ready(void) {
         const char *vector_roots = getenv("VOX_JS_HEAP_VECTOR_ARENA_ROOTS");
         if (vox_js_heap_trim_arena_roots && (!vector_roots || strcmp(vector_roots, "0") != 0)) {
             vox_js_heap_enable_arena_root_scan();
-        }
-        const char *retain_cold_task_threshold = getenv("VOX_RETAIN_JS_HEAP_COLD_TASK_THRESHOLD");
-        if (retain_cold_task_threshold && strcmp(retain_cold_task_threshold, "1") == 0) {
-            vox_js_heap_task_trigger.bytes = VOX_JS_HEAP_MIN_TASK_BYTES;
         }
         vox_js_heap_override_trigger(&vox_js_heap_task_trigger, getenv("VOX_JS_HEAP_TASK_BYTES"));
         const char *alloc = getenv("VOX_JS_HEAP_STRESS_BYTES");
