@@ -6540,6 +6540,15 @@ pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, v
 		if e.local_name() == 'use' && local_name in ['href', 'xlink:href'] {
 			e.svg_use_process_the_url()
 		}
+		if e.local_name() == 'use' && local_name in ['width', 'height'] {
+			if shadow := e.shadow_root() {
+				if first := shadow.as_node().first_child() {
+					if mut instance := first.as_element() {
+						e.svg_use_override_dimension(mut instance, local_name, e.svg_use_referenced_element())
+					}
+				}
+			}
+		}
 		if (e.local_name() == 'clipPath' && local_name == 'clipPathUnits')
 			|| (e.local_name() == 'mask'
 				&& local_name in ['maskUnits', 'maskContentUnits', 'x', 'y', 'width', 'height']) {
@@ -7787,14 +7796,8 @@ fn (mut e Element) svg_use_clone_element_tree_as_our_shadow_tree(target ?&Elemen
 	}
 	clone_node := to_clone.as_node().clone_node(e.document(), true, none) or { return }
 	if mut clone_element := clone_node.as_element() {
-		if clone_element.local_name() in ['svg', 'symbol'] {
-			if e.has_attribute('width') {
-				clone_element.set_attribute_value('width', e.get_attribute_value('width'))
-			}
-			if e.has_attribute('height') {
-				clone_element.set_attribute_value('height', e.get_attribute_value('height'))
-			}
-		}
+		e.svg_use_override_dimension(mut clone_element, 'width', to_clone)
+		e.svg_use_override_dimension(mut clone_element, 'height', to_clone)
 	}
 	shadow_node.append_child(clone_node) or {}
 	// inserted() leaves UA shadow-tree clones alone. Initialize their nested
@@ -7808,6 +7811,23 @@ fn (mut e Element) svg_use_clone_element_tree_as_our_shadow_tree(target ?&Elemen
 		}
 		return .@continue
 	})
+}
+
+fn (e &Element) svg_use_override_dimension(mut instance Element, name string, original ?&Element) {
+	if instance.local_name() !in ['svg', 'symbol'] { return }
+	if value := e.get_attribute(name) {
+		if svg_use_dimension_is_valid(e.document(), name, value) {
+			instance.set_attribute_value(name, value)
+			return
+		}
+	}
+	if source := original {
+		if value := source.get_attribute(name) {
+			instance.set_attribute_value(name, value)
+			return
+		}
+	}
+	instance.remove_attribute(name)
 }
 
 fn (mut e Element) svg_use_process_the_url() {
