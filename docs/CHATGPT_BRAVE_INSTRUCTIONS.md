@@ -68553,3 +68553,190 @@ and reported script errors. The indexed cache recorded 7,793 hits and
 built-in display checks. The browser, driver and guard exits were
 zero. The guard adopted four processes and sampled 593,723,392 bytes
 peak RSS. This pair used native diagnostics and verifies reuse.
+
+## Avoid repeated public-suffix classification on ChatGPT requests
+
+A cold archived profile on Vox
+`c639c77aa1f5473541eda5600d4b2aae4bf2391dbdca7483b90c37f537e54a62`
+sampled public-suffix matching inside same-site checks from both
+cookie request headers and response cookie storage. Two archived
+diagnostic launches passed content, pixel and built-in display checks.
+
+The same-site check now compares the schemes first and accepts equal
+hosts without looking up the suffix. When the hosts differ, each
+registrable-domain lookup uses a single explicit suffix match. URL
+parsing, the committed suffix table, cookie policy, wildcard and
+exception handling, and the unknown-domain fallback keep their
+existing behavior. `VOX_URL_REUSE_SITE_SUFFIX=0` selects the separate
+lookups in the same executable.
+
+### Focused verification
+
+Both settings produced byte-identical public-suffix and
+registrable-domain outputs for 30,729 host strings. The inputs include
+rules from the embedded table, exceptions, substitutions for
+wildcards, Unicode, noncanonical strings and trailing dots. The
+output SHA-256 was
+`2eab679549b3dbbe10989d5de675c5c90e500bac89e9a45330cf3dd069531cdb`.
+
+The component executable used V revision
+`186321afeef7198a8e52144fde8aa929a1b10f44`, 33 C units,
+`-enable-globals -memory-limit 10G -prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+An initial compile of the probe failed on its optional URL parser
+handler. The corrected probe parsed all URLs before measurement.
+It counted calling-thread instructions for repeated
+`Origin.is_same_site` calls. Both settings gave the same same-site
+counts on every run. All 311 request URLs in the sealed archive
+share the document's scheme and host. The mixed-host fixture covers
+different hosts under known, wildcard, private and unknown suffixes,
+as well as IP addresses and a different scheme.
+
+| Fixture | Previous median | Single-lookup median | Reduction |
+| --- | ---: | ---: | ---: |
+| Same origin, 12,000 checks | 3,620,639,868 | 3,361,758 | 99.91% |
+| Archived URLs, 11,818 checks | 3,565,505,067 | 3,228,338 | 99.91% |
+| Mixed hosts, 12,000 checks | 3,134,887,897 | 1,577,483,050 | 49.68% |
+
+The seven matched instruction pairs list previous followed by single
+lookup. The driver and 3 GiB guard exited zero.
+
+| Pair | Same origin | Archived URLs | Mixed hosts |
+| ---: | ---: | ---: | ---: |
+| 1 | 3,621,824,607 / 3,361,758 | 3,566,099,114 / 3,228,329 | 3,134,887,897 / 1,576,896,582 |
+| 2 | 3,619,581,136 / 3,361,758 | 3,564,498,065 / 3,228,338 | 3,134,787,165 / 1,578,491,490 |
+| 3 | 3,619,889,369 / 3,361,749 | 3,564,004,259 / 3,228,330 | 3,135,800,022 / 1,580,953,537 |
+| 4 | 3,620,639,868 / 3,372,483 | 3,565,945,579 / 3,228,329 | 3,135,557,987 / 1,577,483,050 |
+| 5 | 3,621,329,773 / 3,361,758 | 3,565,924,442 / 3,228,338 | 3,133,722,451 / 1,576,991,052 |
+| 6 | 3,620,628,022 / 3,361,750 | 3,565,408,256 / 3,228,338 | 3,134,166,123 / 1,576,970,916 |
+| 7 | 3,621,095,471 / 3,367,578 | 3,565,505,067 / 3,265,124 | 3,135,965,325 / 1,578,522,862 |
+
+The public-suffix, origin and cookie session suites passed with
+both settings in default GC, no GC and production preallocation.
+All 18 guarded runs exited zero. The focused cases cover wildcard
+and exception boundaries, private suffixes, case and root-dot
+handling, IPv4 versus domain hosts, and scheme and port handling.
+
+### Published build and live chat
+
+The browser checks pinned the 33-unit managed production executable
+SHA-256 `b76b756ee041cab16cc6c6677f8f324a25f610c181ae2440365a3a3719d575bb`.
+Its request started at `90b63e514` and the publication verified the
+checkout at `aa06cfd72`, which contains `cf2441ea8`. The headless
+smoke check passed. All archived runs shared a bundle lease.
+
+The fresh built-in-display live verification went over the configured
+SOCKS route. `tools/test_chatgpt_libjs_guest.py --built-in-display`
+submitted “reply with exactly hello” and observed “hello” in the
+conversation. The LibJS audit recorded 1,102,870 native entries and
+9,458 compiled bodies. JavaScriptCore stayed uninitialized and the
+browser reported zero script errors. The browser, verifier and guard
+exited zero. The guard sampled 976,486,400 bytes peak RSS.
+
+### Cold launch attempts against Brave
+
+Seven alternating attempts used fresh private profiles, original
+archived author scripts, a 1024×768 CSS-pixel viewport at 2×
+backing scale, a five-second settle, and the laptop's built-in display.
+OS file and shader caches were retained. The archived manifest SHA-256
+was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The 2048×1536 reference PNG hash was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Brave reported `Chrome/158.0.8127.108`. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The scope starts with each browser's exclusive resource coalition
+and includes native window setup. Vox ends at its PNG-encoded
+marker. The Brave interval brackets CDP screenshot delivery and
+includes target setup. Work outside the owned coalitions is excluded.
+
+| Pair | Vox | Brave interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,695,712,409 | 16,903,426,935–16,916,436,306 | 5,411 |
+| 2 | 23,353,613,785 | Ownership check failed | 5,793 |
+| 3 | 24,624,980,555 | 16,555,683,561–16,576,727,840 | 7,586 |
+| 4 | 23,843,580,562 | 16,742,224,264–16,748,731,346 | 6,184 |
+| 5 | 24,581,808,734 | 16,783,423,568–16,794,781,366 | 5,665 |
+| 6 | 24,614,369,440 | 17,290,532,949–17,307,636,835 | 5,656 |
+| 7 | 23,278,076,625 | 16,713,357,895–16,714,248,253 | 5,538 |
+
+The second Brave audit found a crashpad handler and a
+code-sign clone cleanup helper in coalition 30939, outside the
+measured coalition 30935. Placement passed and its cleanup exit
+was zero. The driver and guard exited 1. All seven Vox captures and
+the six other Brave captures passed the reference pixels, content,
+ownership, built-in display and exit checks. The guard adopted
+57 processes and sampled 892,010,496 bytes peak RSS. One-minute
+launch loads ranged from 12.44 to 23.28 across the successful launches.
+The incomplete cohort supplies no new cross-browser acceptance result.
+
+### Same-build browser controls
+
+Four cold pairs shared the published executable, archive, viewport,
+settle period, cache policy and built-in display. Both arms ran Vox
+with LibJS and differed only in the suffix lookup setting. All eight
+captures passed the content, pixel, ownership and display checks.
+Each browser, driver and guard exited zero. The guard adopted 16
+processes and sampled 748,634,112 bytes peak RSS. One-minute launch
+loads ranged from 10.41 to 13.43.
+
+| Pair | Previous checks | Single lookup | Compiled bodies, previous / single |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,639,424,284 | 24,976,308,813 | 6,440 / 5,669 |
+| 2 | 24,861,627,345 | 23,473,045,665 | 6,446 / 6,560 |
+| 3 | 24,738,758,162 | 24,982,218,536 | 6,952 / 7,584 |
+| 4 | 23,511,822,163 | 23,352,289,290 | 6,439 / 5,927 |
+
+The medians were 24,189,091,223 and 24,224,677,239
+instructions. The candidate median increased 0.15%. Two pairs
+improved, two regressed, and compilation counts differed.
+
+A separate diagnostic pair counted 530 identical-host shortcuts
+before capture in the candidate. Its two launches matched reference
+pixels and passed the content, placement and ownership checks.
+The previous run used 24,783,427,227 instructions and compiled
+6,563 bodies. The candidate used 24,454,922,477 instructions and
+compiled 6,561 bodies. The added diagnostics and single pair
+limit this result to confirmation that the path ran.
+
+### Compiler-disabled cache reuse and controls
+
+Four training launches with the new site checks installed the
+bytecode and native code. They left 324 pinned files, including
+164 bytecode records and 79 native batch receipts. Each replay
+started in a fresh process from a copy of that seed and used
+`/usr/bin/false` as its native compiler. The trained seed's file
+hashes were verified before and after the matched runs.
+
+The separate reuse diagnostic passed both pixel and ownership
+checks. Both settings reopened 4,395 compiled bodies at capture and
+shutdown. The previous checks ran 391,777 native entries and
+14,186,777 direct steps. The single-lookup run ran 391,779 native
+entries and 14,186,804 direct steps. Both reported zero misses, invalid
+or pending entries, new compiled bodies, compiler invocations or
+mapped batches. Browser, driver and guard exits were zero. The guard
+adopted four processes and sampled 595,640,320 bytes peak RSS.
+
+Four uninstrumented performance pairs also used copies of the
+same trained seed with the compiler disabled. All eight launches
+matched the unchanged reference pixels and full content on the
+built-in display, with a verified resource coalition. The driver
+and guard exited zero. The guard adopted 16 processes and sampled
+600,621,056 bytes peak RSS. One-minute launch loads ranged from
+10.04 to 14.00.
+
+| Pair | Previous checks | Single lookup | Cached bodies, previous / single |
+| ---: | ---: | ---: | ---: |
+| 1 | 20,537,848,062 | 20,401,288,637 | 4,395 / 4,395 |
+| 2 | 20,548,884,406 | 20,317,832,554 | 4,395 / 4,395 |
+| 3 | 20,603,954,180 | 20,406,455,649 | 4,395 / 4,395 |
+| 4 | 21,245,436,575 | 20,325,976,072 | 4,405 / 4,395 |
+
+The single-lookup path used fewer instructions in all four pairs.
+The medians were 20,576,419,293 and 20,363,632,354.5, a **1.03%**
+reduction. Capture and shutdown receipts reported zero native misses
+or new compilation in every launch. The fourth control reopened
+ten additional native bodies. The first three pairs had equal
+cache-hit counts and each favored the new path. The cold
+full-page effect remains unresolved.
