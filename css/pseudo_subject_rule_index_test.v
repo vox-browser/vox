@@ -121,3 +121,32 @@ fn test_indexed_pseudo_candidate_query_matches_bucket_scan_for_scope_caches() {
 	}
 	assert positives > elements.len
 }
+
+fn test_pseudo_style_recompute_clears_state_after_candidate_rule_removal() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	document.set_browsing_context(&dom.BrowsingContext{})
+	element := document.create_element('div')!
+	add_document_author_style_sheet(document,
+		'div::before { --label: "first"; content: var(--label) } div::after { content: "last" }')
+	computer := css_style_computer_for(document)
+	mut target := dom.AbstractElement.new(element, none)
+	before := dom.AbstractElement.new(element, .before)
+	after := dom.AbstractElement.new(element, .after)
+	mut changed := false
+	_, _ = computer.recompute_style_with_invalidation(mut target, &changed)
+	assert before.computed_properties() != none
+	assert before.custom_property_data() != none
+	assert after.computed_properties() != none
+	assert element.get_pseudo_element(int(dom.PseudoElement.first_line)) == none
+
+	scope := css_style_scope_for_document(document)
+	mut sheet := scope.stylesheets_for_cascade_origin(.author)[0]
+	sheet.delete_rule(0)!
+	invalidated, _ := computer.recompute_style_with_invalidation(mut target, &changed)
+	assert invalidated.needs_layout_tree_rebuild()
+	assert before.computed_properties() == none
+	assert before.custom_property_data() == none
+	assert after.computed_properties() != none
+}

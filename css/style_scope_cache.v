@@ -479,6 +479,11 @@ fn (scope &StyleScope) has_candidate_rule_for_pseudo_element_in(abstract_element
 	// that its pseudo-element has no matching rules there.
 	if abstract_element.element().has_part_names() { return true }
 	scope.build_rule_cache_if_needed()
+	return scope.has_candidate_in_built_rule_cache(abstract_element, pseudo_element, indexed)
+}
+
+fn (scope &StyleScope) has_candidate_in_built_rule_cache(abstract_element dom.AbstractElement,
+	pseudo_element PseudoElement, indexed bool) bool {
 	for caches in [scope.author_rule_cache, scope.user_rule_cache, scope.user_agent_rule_cache]! {
 		if value := caches {
 			if value.has_candidate_rule_for_pseudo_element_in(abstract_element, pseudo_element, indexed) {

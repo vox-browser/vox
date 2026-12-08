@@ -1187,8 +1187,14 @@ fn (s &StyleComputer) recompute_style_with_ancestor_filter(mut abstract_element 
 
 	pseudo_elements := [dom.PseudoElement.before, .after, .selection, .first_letter, .first_line,
 		.backdrop, .marker]!
+	pseudo_stage := processmetrics.begin_thread_instruction_substage('style_pseudo_element_recompute')
 	process_backdrop := element.rendered_in_top_layer()
 	process_marker := had_list_marker || computed.display().is_list_item()
+	// The originating element supplies the same rule scope for every pseudo.
+	// Parts still need to consult rules across scope boundaries.
+	use_local_pseudo_scope := !retain_repeated_pseudo_candidate_preflight && !element.has_part_names()
+	pseudo_scope := if use_local_pseudo_scope { css_style_scope_for(*abstract_element) } else { unsafe { nil } }
+	if use_local_pseudo_scope { pseudo_scope.build_rule_cache_if_needed() }
 	mut mutable_computer := unsafe { &StyleComputer(s) }
 	mut pseudo_filter_ancestors := []&dom.Element{}
 	mut did_push_pseudo_ancestors := false
@@ -1196,16 +1202,21 @@ fn (s &StyleComputer) recompute_style_with_ancestor_filter(mut abstract_element 
 		if (pseudo_element == .backdrop && !process_backdrop)
 			|| (pseudo_element == .marker && !process_marker) { continue }
 		pseudo_abstract := dom.AbstractElement.new(abstract_element.element(), pseudo_element)
+		css_pseudo_element := style_scope_pseudo_element_from_dom(pseudo_element)
+		has_candidate := if use_local_pseudo_scope {
+			pseudo_scope.has_candidate_in_built_rule_cache(pseudo_abstract, css_pseudo_element, true)
+		} else {
+			css_style_scope_for(pseudo_abstract).has_indexed_candidate_rule_for_pseudo_element(pseudo_abstract, css_pseudo_element)
+		}
+		old_record := element.get_pseudo_element(int(pseudo_element))
+		if !retain_repeated_pseudo_candidate_preflight && !has_candidate && old_record == none { continue }
 		mut old_pseudo_style := ?&ComputedProperties(none)
-		if old_dom_pseudo_style := pseudo_abstract.computed_properties() {
-			old_pseudo_style = computed_properties_from_dom(old_dom_pseudo_style)
+		if previous := old_record {
+			if old_dom_pseudo_style := previous.computed_properties() {
+				old_pseudo_style = computed_properties_from_dom(old_dom_pseudo_style)
+			}
 		}
-		css_pseudo_element := style_scope_pseudo_element_from_abstract_element(pseudo_abstract) or {
-			continue
-		}
-		scope := css_style_scope_for(pseudo_abstract)
 		mut new_pseudo_style := ?&ComputedProperties(none)
-		has_candidate := scope.has_indexed_candidate_rule_for_pseudo_element(pseudo_abstract, css_pseudo_element)
 		if has_candidate {
 			// Recomputations outside the top-down style walk may have no
 			// ancestor filter. Seed the entire chain once for this pseudo batch.
@@ -1234,6 +1245,7 @@ fn (s &StyleComputer) recompute_style_with_ancestor_filter(mut abstract_element 
 	for ancestor in pseudo_filter_ancestors {
 		mutable_computer.pop_ancestor(ancestor)
 	}
+	pseudo_stage.finish()
 
 	if old_style != none && (element_style_changed || element_custom_properties_changed) {
 		element.invalidate_descendant_styles_depending_on_style_container_query()

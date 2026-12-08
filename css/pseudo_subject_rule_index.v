@@ -7,6 +7,7 @@ const disable_pseudo_subject_rule_index = os.getenv('VOX_DISABLE_PSEUDO_SUBJECT_
 // Answer has_candidate_rule_for_pseudo_element() by scanning every bucket.
 const disable_pseudo_candidate_index_lookup = os.getenv('VOX_DISABLE_PSEUDO_CANDIDATE_INDEX_LOOKUP') != ''
 const disable_combined_pseudo_candidate_lookup = os.getenv('VOX_DISABLE_COMBINED_PSEUDO_CANDIDATE_LOOKUP') != ''
+const retain_repeated_pseudo_candidate_preflight = os.getenv('VOX_RETAIN_REPEATED_PSEUDO_CANDIDATE_PREFLIGHT') == '1'
 
 // Scope-built caches keep the same bucket order and MatchingRule identities,
 // with an additional view for each terminal pseudo-element. A ::before query
