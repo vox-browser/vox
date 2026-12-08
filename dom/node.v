@@ -5047,10 +5047,10 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 				}
 			}
 			if slot := node_as_html_slot_element(n) {
-				if text := element.as_node().text_content() {
-					accumulated_text.write_string(text)
+				assigned_nodes := slot.assigned_nodes()
+				if assigned_nodes.len > 0 {
+					child_nodes = assigned_nodes.clone()
 				}
-				child_nodes = slot.assigned_nodes()
 			}
 			for child_node in ownership.child_nodes(n, child_nodes) {
 				if !child_node.is_element() && !child_node.is_text() {
