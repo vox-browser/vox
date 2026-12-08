@@ -3,6 +3,132 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 cold baseline for the 30% target
+
+Seven alternating pairs used the 148-response replay at the original URL,
+fresh processes and private profiles and caches, a 1024×768 document
+viewport at 1×, and 750 ms of settling. The measured interval started at
+fresh launch and ended when the complete document PNG was available. Every
+run matched its browser's existing exact RGBA reference and passed the
+25-post identity and five author-script hash checks. The Vox audit
+confirmed that LibJS executed and JavaScriptCore stayed uninitialized.
+The 3 GiB guard adopted all seven Brave roots and observed a peak of
+1,098,842,112 bytes. The guard and all browser processes exited zero.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1791.100 | 2206.476 |
+| 2 | 1759.523 | 1979.600 |
+| 3 | 1705.932 | 1945.184 |
+| 4 | 1693.267 | 1955.225 |
+| 5 | 1661.095 | 2069.393 |
+| 6 | 1720.727 | 1965.574 |
+| 7 | 1799.541 | 2026.977 |
+
+Vox won all seven pairs. The median paired elapsed ratio was 0.87543,
+or 12.46% less time. The median paired lead was 244.847 ms and the
+median paired shortfall against 30% less time was 344.304 ms. One-minute
+launch loads ranged from 49.85 to 93.61 on the 18-CPU host. A separate
+unsigned-in direct visit ended at the Reddit sign-in page.
+
+The Vox executable from the successful 33-unit parallel production build
+at `499768e99` had SHA-256
+`0d00934e91e8812e6c871555a7776cf3f6ab589d6b999d477034181f54dd6e75`.
+Its verified inputs were marked dirty in the build receipt. Brave
+158.1.100.62 reported Chromium 158.0.8127.108. Its executable and
+framework SHA-256 hashes were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The manifest SHA-256 was
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+
+The separate stage traces recorded 167 and 194 ms for document parsing
+and 199 and 222 ms for the initial style and layout pipeline. The
+instrumented captures were 1747.534/1747.772 and 2011.627/1887.162 ms
+in two repeat pairs. In a separate instrumented code-cache probe, Vox
+with the bytecode cache enabled and disabled captured at
+2221.337/1931.519, 1922.557/2177.201, and 2098.633/1829.290 ms. The
+same three large bundles adopted worker-prepared syntax in both modes.
+All diagnostic captures passed. The 3 GiB guards exited zero and peaked
+at 750,796,800 and 720,633,856 bytes respectively. The probes leave the
+elapsed effect of the cache unresolved under the observed contention.
+
+Commit `a112635ce` batches literal quoted HTML attribute text for both
+the lookahead tokenizer and the live document parser, retaining the
+ordinary tokenizer's full source-position history. Its focused suite
+passed with V `5efa06d`, `-enable-globals`, and `-memory-limit 10G`.
+In a standalone lookahead probe on the archived HTML, each arm counted
+1,545 start tags and 247,980 bytes of attribute values. Switching off the
+bulk path with `VOX_DISABLE_QUOTED_ATTRIBUTE_RUNS=1` in the same executable
+gave the following mean milliseconds per scan over 16 scans per launch.
+
+| Pair | Bulk (ms) | Scalar (ms) |
+| ---: | ---: | ---: |
+| 1 | 37.855 | 51.369 |
+| 2 | 54.303 | 58.026 |
+| 3 | 53.889 | 86.116 |
+| 4 | 44.481 | 71.471 |
+| 5 | 55.280 | 61.710 |
+| 6 | 48.326 | 58.675 |
+| 7 | 52.232 | 71.099 |
+
+The paired median scan time fell 26.31%. The probe used V `5efa06d`
+with default GC. One-minute load ranged from 43.63 to 47.54, and the
+3 GiB run guard exited zero at 83,116,032 bytes. This probe measured
+tokenization of the listing's HTML bytes within each process.
+
+Commit `b63af74af` decodes a response sniffed as UTF-8 directly into
+the UTF-8 string used by navigation. The focused navigation suite passed
+with the same compiler and flags plus the staged graphics and HTTP
+modules. It compared the direct result with the public TextDecoder for
+multibyte text, embedded NUL, malformed sequences, and competing byte-order
+marks and charset declarations. The guard exited zero at 5,845,745,664
+bytes. A second run with `-prealloc -gc none` exited zero at
+5,643,354,112 bytes. The first compile without the staged graphics
+module stopped at two missing shader-library functions and executed
+no tests.
+
+A standalone decoder probe first compared the complete decoded strings
+for the archived 370,202-byte HTML body. Across seven alternating pairs
+of 96 decodes per launch, the direct path took a median 0.142 ms per
+decode and the UTF-16 projection took 26.622 ms with default GC. The
+median paired ratio was 0.00548. One-minute load ranged from 70.65 to
+76.24. The guard exited zero at 63,668,224 bytes. This probe measured
+only decoding of the in-memory response bytes.
+
+A later single-C-unit baseline at `08761f3e3` used executable SHA-256
+`5835308894c1d6fd76d9266e7b7a3810da458447fda43ec22c66e8345fc88317`.
+The browser timings are diagnostic because Brave's pair-two capture
+differed from its pixel reference and the guard was given the wrong
+Brave PID registry path. All browser exits were zero. The runner and
+guard returned 2, with a sampled peak of 704,069,632 bytes. One-minute
+launch load ranged from 60.15 to 73.03.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1809.567 | 2450.029 |
+| 2 | 1717.206 | 2178.352 |
+| 3 | 1953.672 | 2232.410 |
+| 4 | 1699.954 | 2219.759 |
+| 5 | 1738.223 | 2249.719 |
+| 6 | 1938.065 | 2236.604 |
+| 7 | 1656.807 | 2355.280 |
+
+The observed paired median ratio was 0.77264, 163.420 ms short of the
+30% target at the paired median. Browser-level validation of the two
+changes still needs a successfully published build containing them.
+
+The same single-unit executable also checked the existing short ASCII
+shaping and per-range wait options together. The stage trace confirmed
+61 consumed worker shapes with the options and 33 in the control, and
+the captures took 1977.530 and 2134.219 ms respectively. In seven
+unprofiled pairs, the enabled/control times were 1806.322/1688.059,
+1642.642/1687.019, 1914.406/1753.514, 1788.175/1635.555,
+1686.223/1978.199, 1610.843/1648.107, and 1846.597/1765.888 ms.
+The options won three pairs and had a median paired delay of 80.709 ms.
+All 16 captures passed, with zero browser and guard exits. The two
+guards peaked at 712,048,640 and 742,440,960 bytes respectively.
+
 ## Selective telemetry suppression
 
 Commit `91fc26ce1` suppresses two startup telemetry entry points after
