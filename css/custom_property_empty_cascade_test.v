@@ -88,3 +88,28 @@ fn test_empty_custom_cascade_preserves_animation_overlay_when_base_changes() {
 	assert child_abstract.custom_property_data()?.get('--accent')?.css_text == 'green'
 	assert child_abstract.custom_property_data()?.get('--animated')?.css_text == '10px'
 }
+
+fn test_recomputed_child_keeps_inherited_custom_data_until_parent_declaration_is_removed() {
+	mut parent, mut child := empty_cascade_test_elements()
+	mut document := unsafe { &dom.Document(parent.document()) }
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut root := document.as_node()
+	root.append_child(parent.as_node()) or { panic(err) }
+	parent.set_attribute_value('style', '--accent: red')
+	add_document_author_style_sheet(document, 'span { color: var(--accent, blue) }')
+	css_style_computer_for(document)
+	document.update_style()
+	assert computed_value_for(child, .color)? == 'rgb(255, 0, 0)'
+	inherited := child.custom_property_data(none)?
+
+	child.set_attribute_value('style', 'display: block')
+	document.update_style()
+	assert voidptr(child.custom_property_data(none)?) == voidptr(inherited)
+	assert computed_value_for(child, .color)? == 'rgb(255, 0, 0)'
+
+	parent.set_attribute_value('style', 'display: block')
+	document.update_style()
+	assert child.custom_property_data(none) == none
+	assert computed_value_for(child, .color)? == 'rgb(0, 0, 255)'
+}

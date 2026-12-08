@@ -14858,7 +14858,9 @@ fn has_cascaded_custom_property_declarations(abstract_element dom.AbstractElemen
 	return false
 }
 
-fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) {
+const retain_unchanged_custom_property_publication = os.getenv('VOX_RETAIN_UNCHANGED_CUSTOM_PROPERTY_PUBLICATION') == '1'
+
+fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) ?&dom.CSSCustomPropertyData_ {
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_custom_properties')
 	defer { load_instruction_stage.finish() }
 	diagnostic_scope_start := begin_diagnostic_instruction_scope()
@@ -14878,9 +14880,11 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 		if parent := abstract_element.element_to_inherit_style_from() {
 			inherited = inheritable_custom_property_data(parent)
 		}
-		mut mutable_element := abstract_element
-		mutable_element.set_custom_property_data(inherited)
-		return
+		if retain_unchanged_custom_property_publication
+			|| !optional_custom_property_data_identity_equal(previous_data, inherited) {
+			abstract_element.set_custom_property_data(inherited)
+		}
+		return previous_data
 	}
 	// Resolve inheritance before entering temporary storage: inheritable() can
 	// publish a generation-checked cache on the parent's environment.
@@ -14894,14 +14898,6 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 		platform.ThreadScratchScope{}
 	}
 	defer { scratch.finish() }
-	mut had_animation_overlay := false
-	mut animated_values := map[string]dom.CSSCustomProperty_{}
-	if existing := abstract_element.custom_property_data() {
-		if existing.is_animation_overlay() {
-			had_animation_overlay = true
-			animated_values = existing.own_values
-		}
-	}
 	mut cascaded_all := map[string]StyleProperty{}
 	for layer in matching_rule_set.author_rules {
 		cascade_custom_properties(abstract_element, layer.rules, mut cascaded_all)
@@ -14926,21 +14922,23 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 	// Intermediate cascade maps can retire after publication.
 	mut retained := platform.enter_retained_allocations()
 	defer { retained.finish() }
-	mut mutable_abstract_element := abstract_element
-	if cascaded_own.len == 0 {
-		if parent := parent_data {
-			mutable_abstract_element.set_custom_property_data(parent)
-		} else {
-			mutable_abstract_element.set_custom_property_data(none)
-		}
+	base := if cascaded_own.len == 0 {
+		parent_data
 	} else {
-		mutable_abstract_element.set_custom_property_data(dom.CSSCustomPropertyData_.create(cascaded_own, parent_data))
+		?&dom.CSSCustomPropertyData_(dom.CSSCustomPropertyData_.create(cascaded_own, parent_data))
 	}
-	if had_animation_overlay {
-		base := mutable_abstract_element.custom_property_data()
-		mutable_abstract_element.set_custom_property_data(dom.CSSCustomPropertyData_.create_animation_overlay(animated_values,
-			base))
+	if previous := previous_data {
+		if has_overlay {
+			abstract_element.set_custom_property_data(dom.CSSCustomPropertyData_.create_animation_overlay(previous.own_values,
+				base))
+			return previous_data
+		}
 	}
+	if retain_unchanged_custom_property_publication
+		|| !optional_custom_property_data_identity_equal(previous_data, base) {
+		abstract_element.set_custom_property_data(base)
+	}
+	return previous_data
 }
 
 pub fn (s &StyleComputer) compute_style_impl(abstract_element dom.AbstractElement, mode ComputeStyleMode, did_change_custom_properties ?&bool, scope &StyleScope) ?&ComputedProperties {
@@ -15054,8 +15052,7 @@ fn (s &StyleComputer) compute_style_impl_with_animated_custom_property_recompute
 		}
 	}
 
-	old_custom_property_data := abstract_element.custom_property_data()
-	install_custom_property_data_for_style(abstract_element, matching_rule_set)
+	old_custom_property_data := install_custom_property_data_for_style(abstract_element, matching_rule_set)
 	next_custom_checkpoint, custom_elapsed := css_style_profile_checkpoint(profile_checkpoint)
 	profile_checkpoint = next_custom_checkpoint
 	css_style_profile_custom_ns += custom_elapsed
@@ -15093,7 +15090,8 @@ fn (s &StyleComputer) compute_style_impl_with_animated_custom_property_recompute
 	} else {
 		false
 	}
-	new_has_animation_overlay := if new_data := abstract_element.custom_property_data() {
+	current_custom_property_data := abstract_element.custom_property_data()
+	new_has_animation_overlay := if new_data := current_custom_property_data {
 		new_data.is_animation_overlay()
 	} else {
 		false
@@ -15117,12 +15115,17 @@ fn (s &StyleComputer) compute_style_impl_with_animated_custom_property_recompute
 	// Keep unchanged resolved environments shared with inherited descendants.
 	// Replacing an equal root record would otherwise force every descendant to
 	// compare the root's complete custom-property map during the same style pass.
-	mut mutable_abstract_element := abstract_element
-	mutable_abstract_element.set_custom_property_data(reuse_unchanged_custom_property_environment(
-		old_custom_property_data, abstract_element.custom_property_data()))
+	mut published_custom_property_data := current_custom_property_data
+	if retain_unchanged_custom_property_publication || old_custom_property_data != none {
+		published_custom_property_data = reuse_unchanged_custom_property_environment(
+			old_custom_property_data, current_custom_property_data)
+		if retain_unchanged_custom_property_publication || !optional_custom_property_data_identity_equal(
+			current_custom_property_data, published_custom_property_data) {
+			abstract_element.set_custom_property_data(published_custom_property_data)
+		}
+	}
 	if did_change := did_change_custom_properties {
-		new_custom_property_data := abstract_element.custom_property_data()
-		if report_custom_property_change(old_custom_property_data, new_custom_property_data) {
+		if report_custom_property_change(old_custom_property_data, published_custom_property_data) {
 			unsafe { set_custom_properties_changed(did_change) }
 		}
 	}
