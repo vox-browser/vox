@@ -8,6 +8,27 @@ const disable_pseudo_subject_rule_index = os.getenv('VOX_DISABLE_PSEUDO_SUBJECT_
 const disable_pseudo_candidate_index_lookup = os.getenv('VOX_DISABLE_PSEUDO_CANDIDATE_INDEX_LOOKUP') != ''
 const disable_combined_pseudo_candidate_lookup = os.getenv('VOX_DISABLE_COMBINED_PSEUDO_CANDIDATE_LOOKUP') != ''
 const retain_repeated_pseudo_candidate_preflight = os.getenv('VOX_RETAIN_REPEATED_PSEUDO_CANDIDATE_PREFLIGHT') == '1'
+const use_sparse_pseudo_subject_index = os.getenv('VOX_USE_SPARSE_PSEUDO_SUBJECT_INDEX') == '1'
+const pseudo_subject_type_count = int(PseudoElement.unknown) + 1
+
+// Only caches with indexed pseudo rules allocate this table. Most lookups
+// find an empty slot, so a direct nullable pointer also handles the miss.
+@[heap]
+struct PseudoSubjectRuleIndex {
+mut:
+	slots [pseudo_subject_type_count]&RuleCache
+	sparse map[PseudoElement]&RuleCache
+}
+
+@[inline]
+fn (cache &RuleCache) indexed_pseudo_subject_target(target PseudoElement) &RuleCache {
+	index := cache.pseudo_subject_index_
+	if index == unsafe { nil } { return unsafe { nil } }
+	if use_sparse_pseudo_subject_index {
+		return index.sparse[target] or { unsafe { nil } }
+	}
+	return index.slots[int(target)]
+}
 
 // Scope-built caches keep the same bucket order and MatchingRule identities,
 // with an additional view for each terminal pseudo-element. A ::before query
@@ -38,10 +59,17 @@ fn (mut cache RuleCache) index_pseudo_subject_rule(rule &MatchingRule,
 
 fn (mut cache RuleCache) index_pseudo_subject_target(rule &MatchingRule,
 	pseudo_element ?PseudoElement, contains_root bool, target PseudoElement) {
-	mut index := cache.pseudo_subject_rules_[target] or {
-		created := RuleCache.new()
-		cache.pseudo_subject_rules_[target] = created
-		created
+	if cache.pseudo_subject_index_ == unsafe { nil } {
+		cache.pseudo_subject_index_ = &PseudoSubjectRuleIndex{}
+	}
+	mut index := cache.indexed_pseudo_subject_target(target)
+	if index == unsafe { nil } {
+		index = RuleCache.new()
+		if use_sparse_pseudo_subject_index {
+			cache.pseudo_subject_index_.sparse[target] = index
+		} else {
+			cache.pseudo_subject_index_.slots[int(target)] = index
+		}
 	}
 	index.fold_id_and_class_name_case = cache.fold_id_and_class_name_case
 	index.add_rule(rule, pseudo_element, contains_root)
@@ -49,7 +77,9 @@ fn (mut cache RuleCache) index_pseudo_subject_target(rule &MatchingRule,
 
 fn pseudo_subject_rule_cache_for_type(cache &RuleCache, pseudo PseudoElement) ?&RuleCache {
 	if disable_pseudo_subject_rule_index || !cache.pseudo_subject_index_ready_ { return cache }
-	return cache.pseudo_subject_rules_[pseudo] or { return none }
+	index := cache.indexed_pseudo_subject_target(pseudo)
+	if index == unsafe { nil } { return none }
+	return index
 }
 
 fn pseudo_subject_rule_cache(cache &RuleCache, element dom.AbstractElement) ?&RuleCache {

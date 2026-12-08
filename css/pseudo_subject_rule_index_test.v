@@ -30,6 +30,14 @@ fn test_pseudo_subject_index_preserves_matches_candidate_presence_and_order() {
 		cache.add_rule(rule, pseudo, false)
 		cache.index_pseudo_subject_rule(rule, pseudo, false)
 	}
+	if !disable_pseudo_subject_rule_index {
+		before := cache.indexed_pseudo_subject_target(.before)
+		after := cache.indexed_pseudo_subject_target(.after)
+		assert before != unsafe { nil }
+		assert after != unsafe { nil }
+		assert voidptr(before) != voidptr(after)
+		assert cache.indexed_pseudo_subject_target(.backdrop) == unsafe { nil }
+	}
 	computer := StyleComputer.new(document)
 	for class_name in ['card active', 'absent', 'other'] {
 		target.set_attribute_value('class', class_name)
@@ -79,7 +87,7 @@ fn test_pseudo_subject_index_leaves_manual_caches_and_scope_crossing_rules_avail
 	}
 	assert cache.slotted_rules.len == 1
 	assert cache.part_rules.len == 1
-	assert cache.pseudo_subject_rules_.len == 0
+	assert cache.pseudo_subject_index_ == unsafe { nil }
 }
 
 // The style pass's indexed query answers as the scan of every bucket does for

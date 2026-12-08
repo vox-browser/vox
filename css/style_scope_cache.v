@@ -348,7 +348,8 @@ fn (cache &RuleCache) has_candidate_rule_for_pseudo_element(abstract_element dom
 fn (cache &RuleCache) has_indexed_candidate_rule_for_pseudo_element(abstract_element dom.AbstractElement, pseudo_element PseudoElement) bool {
 	if cache.disjunctive_subject_masks_trusted_ && cache.pseudo_subject_index_ready_
 		&& !disable_pseudo_subject_rule_index && !disable_pseudo_candidate_index_lookup {
-		index := cache.pseudo_subject_rules_[pseudo_element] or { return false }
+		index := cache.indexed_pseudo_subject_target(pseudo_element)
+		if index == unsafe { nil } { return false }
 		return index.has_pseudo_subject_candidate(abstract_element, pseudo_element)
 	}
 	return cache.has_pseudo_subject_candidate(abstract_element, pseudo_element)

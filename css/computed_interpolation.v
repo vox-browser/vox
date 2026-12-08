@@ -11352,7 +11352,7 @@ pub mut:
 	disjunctive_subject_masks_trusted_ bool
 	rules_by_animation_keyframes map[string]&KeyFrameSet
 	pseudo_subject_index_ready_ bool
-	pseudo_subject_rules_ map[PseudoElement]&RuleCache
+	pseudo_subject_index_ &PseudoSubjectRuleIndex = unsafe { nil }
 }
 
 @[heap]

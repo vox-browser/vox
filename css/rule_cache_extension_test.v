@@ -108,7 +108,10 @@ fn extension_rule_cache(label string, cache &RuleCache, mut out []string) {
 		masks := cache.disjunctive_subject_masks_
 		out << '${label}.masks=${masks.bits}:${masks.rules.len}'
 	}
-	for pseudo, index in cache.pseudo_subject_rules_ {
+	for slot in 0 .. pseudo_subject_type_count {
+		pseudo := unsafe { PseudoElement(slot) }
+		index := cache.indexed_pseudo_subject_target(pseudo)
+		if index == unsafe { nil } { continue }
 		extension_rule_cache('${label}.subject.${pseudo}', index, mut out)
 	}
 }
