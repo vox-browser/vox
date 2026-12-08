@@ -5452,6 +5452,7 @@ pub mut:
 	dom_tree_version_cell_                   &u64 = unsafe { nil }
 	light_dom_id_class_attribute_version_     u64
 	light_dom_element_version_                u64
+	light_dom_link_version_                   u64
 	script_element_tree_version_              u64
 	attribute_version_                       u64
 	form_association_attribute_version_      u64
@@ -6329,6 +6330,12 @@ pub fn (d &Document) light_dom_element_version() u64 {
 
 pub fn (mut d Document) bump_light_dom_element_version() {
 	d.light_dom_element_version_++
+}
+
+// A possible insertion, removal, or move of a link in the document's light
+// tree advances this version. Link attributes are read live by the caller.
+pub fn (d &Document) light_dom_link_version() u64 {
+	return d.light_dom_link_version_
 }
 
 // Dynamic script discovery follows the membership and tree order of script

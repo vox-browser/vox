@@ -22,6 +22,7 @@ mut:
 	site_native_warmup ?&browserjs.SiteNativeWarmup
 	runtime           &browserjs.Runtime = unsafe { nil }
 	initial_resources map[string]PreloadedResource
+	stylesheet_links  ParserStylesheetLinkDiscovery
 	svg_resources     map[string]PreloadedResource
 	messages          []string
 	initialized       bool
@@ -139,7 +140,7 @@ fn (mut host BrowserParserScriptHost) execute(script &dom.HTMLScriptElement,
 
 fn (mut host BrowserParserScriptHost) run_script(source browserjs.ScriptSource) ! {
 	install_parser_document_resources(host.document, host.images, host.media_loader)
-	host.messages << install_parser_external_styles(host.document,
+	host.messages << host.stylesheet_links.install(host.document,
 		host.document.base_url().serialize(), host.initial_resources)
 	if !host.initialize() { return error('Document script runtime is unavailable') }
 	if !compact_document_can_run_script(host.document) { return }
@@ -208,7 +209,7 @@ fn (mut host BrowserParserScriptHost) did_finish_parsing() {
 	install_parser_document_resources(document, host.images, host.media_loader)
 	// A resumed parser can discover links after the shell's first resource scan.
 	// Install those before end-of-parsing tasks can publish document readiness.
-	host.messages << install_parser_external_styles(document, document.base_url().serialize(),
+	host.messages << host.stylesheet_links.install(document, document.base_url().serialize(),
 		host.initial_resources)
 	host.install_svg_use_resources()
 	// Raw Window handlers need bindings before the parser queues readiness tasks,

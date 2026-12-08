@@ -4763,10 +4763,14 @@ fn (n &Node) note_element_membership_change(child &Node) {
 	if document != unsafe { nil } {
 		mut owner := unsafe { &Document(document) }
 		owner.bump_light_dom_element_version()
+		if retain_unpruned_tag_queries || child.subtree_may_match_tag_query(link_tag_query_bit) {
+			owner.light_dom_link_version_++
+		}
 	}
 }
 
 pub const retain_unpruned_tag_queries = os.getenv('VOX_RETAIN_UNPRUNED_TAG_QUERY_WALK') == '1'
+const link_tag_query_bit = tag_query_bit('link')
 
 // A possible match, including the node itself. Hash collisions and removed
 // tags can leave extra bits, so callers still run their exact selector matcher.
