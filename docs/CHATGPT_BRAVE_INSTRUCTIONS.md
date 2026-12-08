@@ -71021,3 +71021,159 @@ requested sign-in before the first reply. The browser exited zero
 and the verifier drained one bytecode helper. The verifier and guard
 reported exit 1 for the sign-in alert. Peak sampled RSS was
 828,932,096 bytes.
+
+### Index large LibJS named export lists
+
+Sixteen archived ChatGPT modules contain named export lists with at
+least 16 entries. The largest list has 549 names. LibJS resolves names
+during linking, including when it validates the exports of a module
+and binds dependent imports. Each lookup scanned the list in source
+order.
+
+Large lists now build a position table from the UTF-16 name hash.
+The index keeps the first match and checks the full name at that
+position. A hash collision uses the exact scan. The index is derived
+from the declaration after parsing or code-cache decode, so the
+serialized module summary format stays the same. Lists smaller than
+16 or larger than 4,096 entries use the scan. Set
+`VOX_LIBJS_INDEX_MODULE_EXPORT_LISTS=0` to measure the scan in the
+same executable.
+
+#### Archived export-list fixture
+
+The fixture used the original bytes of the 16 modules and parsed them
+before measurement. It measured building the module summaries, then a
+pass resolving all 1,330 declared names and one absent key per list.
+It also measured 200 more passes. All matches and absences produced the
+same position checksum in both modes. The fixture did not execute
+author code. Each of the seven alternating pairs used fresh processes
+of the same production-preallocation executable.
+
+| Pair | Linear summary and first pass | Indexed summary and first pass | Linear 200 passes | Indexed 200 passes |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 7,807,203 | 1,524,507 | 1,312,212,422 | 25,523,139 |
+| 2 | 7,815,272 | 1,486,049 | 1,312,950,201 | 25,529,074 |
+| 3 | 7,749,588 | 1,482,773 | 1,312,525,493 | 25,523,139 |
+| 4 | 7,815,831 | 1,479,682 | 1,311,972,796 | 25,524,176 |
+| 5 | 7,811,361 | 1,481,089 | 1,313,610,050 | 25,523,139 |
+| 6 | 7,756,808 | 1,480,283 | 1,312,512,445 | 25,523,139 |
+| 7 | 7,818,784 | 1,481,948 | 1,312,174,037 | 25,523,148 |
+
+The first lookup pass used 129,337 median instructions with the index,
+down from 6,562,933. Summary construction rose from 1,239,609 to
+1,352,611 median instructions. The median of construction plus the
+first pass fell from 7,811,361 to 1,481,948.
+
+The fixture executable and source SHA-256 values were
+`1ace0b3ff265e7b9121a4f7aa368db2ba365c6cdaf67738a1f9834fe9a5729a0`
+and `f1970add2279c8963c06cf13c7a104606cf677679e970a1709619ae22ea6f15e`.
+The fixture compiler used staged V 0.5.3 with
+`-enable-globals -memory-limit 10G -cc clang -prod -prealloc -gc none`.
+
+The implementation is in `617692191`. The module graph and code-cache
+suites passed with both policies in default GC, no GC and production
+preallocation. Dynamic-import execution also passed in production
+preallocation with both policies, including the fresh-VM native cache
+reopen with compilation disabled. The regression resolves a live
+re-export under its Unicode and empty-string names, forces a hash to
+point at a different row, and verifies byte-identical summary encoding
+after decode. The test guards exited zero. The exact upstream AST
+comparison passed 99 of 100 and exited 1 on the existing `classes.js`
+difference.
+
+#### Matched cold browser captures
+
+The published production bundle used 33 parallel C units with the
+same build-input seal before and after compilation,
+`288c6a6a2e2a36770da3b8d539e670f2a9587daefd7bc358cfbedc988e5b57b7`.
+The worker built from the working tree before the feature commit
+landed. The committed source matches a later production request
+with the same seal. Both settings used executable SHA-256
+`c1fb67223965f55917217ead99209195ee7a5a4ed9dad2771566ceaca5010acc`.
+
+The trials used empty profiles and HTTP caches, sealed original
+author scripts, an unfocused 1024×768 CSS-pixel viewport at 2× scale,
+and a five-second settle. The trials retained OS file and shader caches. The
+instruction scope runs from exclusive coalition creation through
+encoded document PNG. Core Graphics verified the windows on the
+laptop's built-in display. The archive manifest and unchanged pixel
+reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Cold pair | Linear launch | Indexed launch | Compiled bodies, linear / indexed |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,128,546,321 | 24,402,835,307 | 7,457 / 9,194 |
+| 2 | 23,824,740,342 | 23,701,646,953 | 5,925 / 6,564 |
+| 3 | 25,729,435,651 | 24,004,418,689 | 9,287 / 7,334 |
+| 4 | 24,509,598,139 | 23,933,127,725 | 7,074 / 6,558 |
+
+The launch median fell from 24,319,072,230 to 23,968,773,207
+instructions (-1.44%). The indexed setting used fewer instructions in
+three of four pairs. Compiled body counts varied across the runs,
+leaving whole-page attribution unresolved. All eight captures
+matched the reference pixels and passed the LibJS, content, coalition
+ownership, and display checks. Each evaluated all 16 fixture modules.
+The driver and guard exited zero. The guard adopted 16 processes
+and sampled 755,908,608 bytes of peak RSS. The driver observed
+one-minute launch load averages from 26.34 to 52.83 on 18 CPUs.
+
+Two separate instrumented pairs also passed all capture checks. The
+browser host's module-link marker covered one interval per launch,
+at 425,313 and 549,697 instructions with linear lookup and 457,299
+and 622,916 with indexing. Dynamic imports call the module linker
+through the VM, outside that marker. These four samples do not
+measure total module linking. The guard exited zero and sampled
+814,317,568 bytes peak RSS.
+
+#### Bytecode-cache identity and lookup-only replay
+
+The first lookup-only cohort copied one trained cache into four
+fresh profiles. Every trial reopened 4,395 native bodies with zero
+compiler invocations. The linear trials did 258 background parses
+each, compared with 101 in the indexed trials. The comparison flag
+was included in the bytecode-cache identity, which gave the two
+policies different bytecode-cache coverage despite the identical
+seed files. This invalidates the cohort for performance attribution.
+
+| Attempted warm pair | Linear launch | Indexed launch |
+| ---: | ---: | ---: |
+| 1 | 29,766,387,038 | 22,411,762,460 |
+| 2 | 29,724,373,852 | 22,374,473,300 |
+
+The initial live visit on this executable loaded ChatGPT under LibJS
+on the built-in display with zero native script errors. ChatGPT
+requested sign-in before the first reply. The browser exited zero
+and the verifier reported exit 1.
+
+Commit `12f983223` excludes the performance flag from bytecode-cache
+identity. The production-preallocation code-cache suite passed with
+both settings, including assertions that explicit values preserve the
+same identity as the unset flag. The corrected production executable
+`65c25e8d938099a3d79b12944351a0e291162d25409d46f0c02ffa6ec5e1be8e`
+passed smoke and used 33 parallel C units. Its verified source revision
+was `80fce3c1a`, which includes the fix.
+
+A fresh archived training visit on that executable populated a new
+seed. Both settings reopened the same pinned seed with compiler
+invocations and newly compiled native bodies at zero. Background
+parses converged to 96–97 per capture. All captures verified LibJS,
+content, exact reference pixels, coalition ownership, and actual
+window placement on the built-in display.
+
+| Corrected lookup-only pair | Linear launch | Indexed launch | Native hits, linear / indexed |
+| ---: | ---: | ---: | ---: |
+| 1 | 20,521,558,394 | 21,263,403,265 | 4,394 / 4,403 |
+| 2 | 20,606,359,363 | 20,494,307,366 | 4,394 / 4,394 |
+
+Native misses were zero or one per capture. The two pairs split evenly.
+The corrected indexed median was 1.53% higher. The training and replay
+guards exited zero and sampled 719,798,272 and 599,883,776 bytes of peak
+RSS. The fixture establishes the lookup saving. The matched browser
+cohorts leave its launch effect unresolved.
+
+The corrected production bundle also loaded live ChatGPT on the
+built-in display with LibJS and zero native script errors. ChatGPT
+requested sign-in before the first reply. The browser exited zero,
+the verifier drained one bytecode helper, and the verifier and
+guard reported exit 1 for the sign-in prompt.
