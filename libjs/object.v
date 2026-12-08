@@ -172,6 +172,8 @@ pub interface HostProperties {
 // keeping them inline more than doubled every object record.
 pub struct ObjectSlots {
 pub mut:
+	// Only global objects carry this host-supplied receiver (for example WindowProxy).
+	global_this_value ?&Object
 	// The complete key index of indexed prototypes and very large objects.
 	indexed_properties ?&IndexedProperties
 	private_elements []PrivateElement // [[PrivateElements]], separate from own properties
@@ -236,6 +238,7 @@ mut:
 	// Class constructors can supply their own [[SourceText]].
 	source_text     ?&Utf16String
 	native_callable bool
+	global_object_accessor bool
 }
 
 const empty_function_slots = &ObjectFunctionSlots{}
@@ -323,6 +326,7 @@ pub mut:
 	// The intrinsic record that selects this override remains a separate slice.
 	immutable_prototype bool
 	is_arguments_object bool // Also brands ordinary strict/unmapped arguments.
+	is_global_object bool
 	// slots.indexed_properties is set; every own-property lookup tests this.
 	has_indexed_properties bool
 mut:
@@ -769,11 +773,11 @@ pub fn (object &Object) internal_get(mut vm VM, key PropertyName, receiver Value
 	// A host descriptor may have no ordinary property cell, or override a
 	// data/accessor cell. Only the matching owned Accessor carries cache state.
 	if index<0 || !object.stored_own_value(index).is_accessor() {
-		return call(mut vm,getter,receiver,[]Value{})
+		return call(mut vm,getter,accessor_this_value(getter, receiver),[]Value{})
 	}
 	accessor := object.stored_own_value(index).as_accessor()
 	if !same_value(getter,accessor_function_value(accessor.getter)) {
-		return call(mut vm,getter,receiver,[]Value{})
+		return call(mut vm,getter,accessor_this_value(getter, receiver),[]Value{})
 	}
 	return object.get_accessor_value(mut vm, key, receiver, accessor)
 }
@@ -797,7 +801,7 @@ fn (object &Object) get_accessor_value(mut vm VM, key PropertyName, receiver Val
 		}
 	}
 	result := vm.intrinsic_regexp_flag_value(getter, receiver) or {
-		call(mut vm, getter, receiver, []Value{})!
+		call(mut vm, getter, accessor_this_value(getter, receiver), []Value{})!
 	}
 	if receiver_uses_holder_cache {
 		if cached_key := accessor.cached_value_key {
@@ -861,7 +865,7 @@ pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value
 				setter := accessor_function_value(property.value.as_accessor().setter)
 				if setter.is_undefined() { return false }
 				vm.record_direct_accessor_dispatch(true)
-				call(mut vm, setter, receiver, [value])!
+				call(mut vm, setter, accessor_this_value(setter, receiver), [value])!
 				return true
 			}
 			if receiver.is_object() && voidptr(receiver.as_object()) == voidptr(&object) {
@@ -893,7 +897,7 @@ pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value
 	if descriptor.is_accessor_descriptor() {
 		setter := descriptor.setter or { js_undefined() }
 		if setter.is_undefined() { return false }
-		call(mut vm, setter, receiver, [value])!
+		call(mut vm, setter, accessor_this_value(setter, receiver), [value])!
 		return true
 	}
 	if !(descriptor.writable or { false }) { return false }
