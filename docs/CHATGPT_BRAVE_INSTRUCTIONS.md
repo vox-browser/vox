@@ -70121,3 +70121,29 @@ guard exits were zero for both. The lookup-only replacement
 document recorded 6,668 cache hits, 164 misses and zero native
 bodies compiled. The earlier streaming layout crash remains
 unexplained.
+
+### Measure layout inside LibJS Fetch stream callbacks
+
+Commit `99ce620b5` adds an offline fixture with a simulated Fetch
+transport. It delivers two chunks through `FetchedDataReceiver`,
+runs the LibJS body-reader callbacks and queries
+`getBoundingClientRect()` and `getClientRects()` after each DOM
+update. It checks line growth, the first rectangle's snapshot
+value and successful Fetch end-of-body cleanup.
+
+The first chunk runs with an empty native cache. The test compiles
+the callback at idle and observes native entries during the second
+chunk in the same VM. A fresh lookup-only VM reports native entries
+for both chunks and the same recorded geometry, with zero compiler
+invocations, compiled bodies and pending entries. The simulated
+transport makes callback delivery deterministic. The earlier live
+streaming crash remains unexplained.
+
+All nine tests in `libjsdom/fetch_runtime_test.v` passed under
+default GC, `-gc none` and preallocation with `-gc none`. The first
+two used V `7ffce10`. The SHA-256 of the staged preallocation
+compiler was
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+The C builds used `-enable-globals -memory-limit 10G` and the
+prepared UI2 and HTTP module paths. Both build and runtime guards
+exited zero in all three modes.
