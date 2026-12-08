@@ -69,6 +69,8 @@ pub fn (mut context NavigatorBeaconContext) send_beacon(url string, data ?Beacon
 		header_list:      header_list
 		body:             request_body
 		keepalive:        true
+		// CORS preflights follow from non-safelisted beacon headers.
+		unsafe_request:   true
 		initiator_type:   .beacon
 		origin:           fetch.RequestOrigin{
 			is_client: false
