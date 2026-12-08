@@ -463,9 +463,10 @@ completed production bundle by default, following the shared-build rules above.
 
 ## Screenshot conformance workflow
 
-- Run windowed tests and visual checks on the display away from the pointer
-  when two monitors are connected. Screenshot launches select it automatically;
-  use `VOX_TEST_WINDOW=1` for other test launches. See
+- On macOS, screenshot launches render offscreen by default. For tests that
+  exercise a visible window, use `VOX_SHOW_TEST_WINDOW=1` with screenshots or
+  `VOX_TEST_WINDOW=1` for interactive launches. The test window goes on the
+  display away from the pointer when two monitors are connected. See
   [test window placement](docs/TEST_WINDOW_PLACEMENT.md).
 
 - Capture only the rendered document viewport from the native V browser (excluding

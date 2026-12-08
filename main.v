@@ -108,6 +108,7 @@ fn C.native_prevent_app_nap()
 fn C.native_position_window_top_right()
 
 fn C.native_prepare_test_window()
+fn C.native_prepare_hidden_capture()
 
 fn C.native_finish_test_window()
 
@@ -523,6 +524,7 @@ mut:
 	restore_tab                string
 	headless_smoke             bool
 	headless_layout_tree       bool
+	headless_screenshot        bool
 	screenshot                 string
 	screenshot_viewport_height int
 	screenshot_scroll_y        int
@@ -720,6 +722,9 @@ fn parse_launch_options(arguments []string) !LaunchOptions {
 			options.js_engine_explicit = true
 		} else if argument == '--headless=layout-tree' {
 			options.headless_layout_tree = true
+		} else if argument == '--headless=screenshot' {
+			$if !macos { return error('--headless=screenshot is supported on macOS') }
+			options.headless_screenshot = true
 		} else if argument == '--screenshot' {
 			if index + 1 >= arguments.len {
 				return error('--screenshot requires a PNG output path')
@@ -780,6 +785,10 @@ fn parse_launch_options(arguments []string) !LaunchOptions {
 			return error('only one URL, HTML path, or literal HTML source is supported')
 		}
 		index++
+	}
+	if options.headless_screenshot && (options.screenshot == '' || options.headless_smoke
+		|| options.headless_layout_tree) {
+		return error('--headless=screenshot requires --screenshot and a rendering launch')
 	}
 	return options
 }
@@ -8983,7 +8992,9 @@ fn run_browser(arguments []string) {
 	disable_native_writing_tools()
 	disable_native_ui_intelligence()
 	$if macos {
-		if options.screenshot != '' || os.getenv('VOX_TEST_WINDOW') == '1' {
+		if options.screenshot != '' && (options.headless_screenshot || os.getenv('VOX_SHOW_TEST_WINDOW') != '1') {
+			C.native_prepare_hidden_capture()
+		} else if options.screenshot != '' || os.getenv('VOX_TEST_WINDOW') == '1' {
 			C.native_prepare_test_window()
 		}
 	}

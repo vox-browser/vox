@@ -79,6 +79,7 @@ static id<NSObject> native_activity_token;
 // Keep the test display selected before Sokol starts, including when the app
 // has no main or key window because the user is working in another application.
 void native_position_window_top_right(void) {
+	if (native_test_window_hidden_host) return;
 	NSWindow *window = [NSApp mainWindow];
 	if (window == nil) {
 		window = [NSApp keyWindow];
@@ -123,7 +124,7 @@ static void native_consider_largest_view(NSView *view, NSView **largest_view, CG
 static NSView *native_browser_view(void) {
 	// Native field editors and app switching can make an auxiliary window key
 	// or main. Keep using the drawable's owning window while it is attached.
-	NSWindow *window = [native_cached_browser_view window];
+	NSWindow *window = native_test_window_hidden_host ?: [native_cached_browser_view window];
 	if (window == nil) {
 		window = [NSApp mainWindow];
 	}
@@ -148,6 +149,15 @@ static NSView *native_browser_view(void) {
     // view still has positive bounds. Resolve against the live window tree.
     native_cached_browser_view = largest_view;
     return largest_view;
+}
+
+static void native_start_hidden_capture_host(NSWindow *window) {
+	native_layer_queue_offscreen_frame(window.contentView);
+}
+
+void native_prepare_hidden_capture(void) {
+	native_layer_updates_offscreen = YES;
+	native_prepare_test_window_host(native_start_hidden_capture_host);
 }
 
 // Sokol keeps a MetalKit parent behind its native Cocoa drawing child. The
@@ -335,6 +345,10 @@ static void native_mark_browser_redraw(void) {
 	const char *diagnostics = getenv("VOX_REDRAW_SCOPE_DIAGNOSTICS");
 	if (diagnostics && *diagnostics)
 		fprintf(stderr, "VOX_REDRAW_SCOPE all=%d count=%lu\n", redraw_all, (unsigned long)count);
+	if (native_layer_updates_offscreen) {
+		native_layer_queue_offscreen_frame(window.contentView);
+		return;
+	}
 	NSEvent *event = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
 	                                location:NSZeroPoint
 	                           modifierFlags:0

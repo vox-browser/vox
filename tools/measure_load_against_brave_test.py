@@ -1,6 +1,7 @@
 import struct
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import zlib
 
 from measure_load_against_brave import (brave_command, check_viewport, compare, png_size,
@@ -58,7 +59,7 @@ class LoadAgainstBraveTests(unittest.TestCase):
         measure_load_against_brave.certificate_spki = lambda ca: 'SPKI=' + ca
         try:
             args = SimpleNamespace(brave='/Applications/Brave', position=(40, 30), width=1024,
-                                   screenshot_scale=2)
+                                   screenshot_scale=2, windowed=True)
             replay = SimpleNamespace(ready=dict(proxy='socks5h://127.0.0.1:9000', ca='/tmp/ca.pem'))
             command = brave_command(args, '/tmp/profile', replay, 905, 'https://example.test/')
         finally:
@@ -71,6 +72,15 @@ class LoadAgainstBraveTests(unittest.TestCase):
             self.assertIn(flag, command)
         # No emulation and no headless mode: the page loads in a normal window.
         self.assertFalse([flag for flag in command if 'headless' in flag])
+
+    def test_brave_default_is_headless_and_does_not_need_a_desktop_position(self):
+        args = SimpleNamespace(brave='/Applications/Brave', width=1024, screenshot_scale=1)
+        replay = SimpleNamespace(ready=dict(proxy='socks5h://127.0.0.1:9000', ca='/tmp/ca.pem'))
+        with patch.object(measure_load_against_brave, 'certificate_spki', return_value='spki'):
+            command = brave_command(args, '/tmp/profile', replay, 900, 'about:blank')
+        self.assertIn('--headless', command)
+        self.assertIn('--window-size=1024,900', command)
+        self.assertFalse(any(arg.startswith('--window-position=') for arg in command))
 
 
 if __name__ == '__main__':

@@ -15,6 +15,13 @@ static NSScreen *display(CGFloat x, CGFloat y, CGFloat width, CGFloat height) {
     return (NSScreen *)screen;
 }
 
+static NSWindow *started_host;
+
+static void start_hidden_capture(NSWindow *window) {
+    assert(!window.visible);
+    started_host = window;
+}
+
 int main(void) {
     @autoreleasepool {
         NSScreen *primary = display(0, 0, 1920, 1080);
@@ -37,19 +44,32 @@ int main(void) {
             @selector(activateIgnoringOtherApps:)));
         IMP order = method_getImplementation(class_getInstanceMethod(NSWindow.class,
             @selector(makeKeyAndOrderFront:)));
+        IMP policy = method_getImplementation(class_getInstanceMethod(NSApplication.class,
+            @selector(setActivationPolicy:)));
         NSScreen *expected = native_test_window_other_screen(NSScreen.screens,
             NSEvent.mouseLocation, NSScreen.mainScreen);
-        native_prepare_test_window();
-        native_prepare_test_window(); // repeated preparation must not replace the saved IMPs
-        assert(native_test_window_screen == expected);
+        const char *show = getenv("VOX_SHOW_TEST_WINDOW");
+        BOOL windowed = show && strcmp(show, "1") == 0;
+        if (windowed) {
+            native_prepare_test_window();
+            assert(native_test_window_screen == expected);
+        } else {
+            native_prepare_test_window_host(start_hidden_capture);
+        }
+        native_prepare_test_window(); // Repeated preparation keeps the installed mode and saved IMPs.
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
         [NSApp activateIgnoringOtherApps:YES]; // Sokol startup sequence
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         window.releasedWhenClosed = NO;
         [window makeKeyAndOrderFront:nil];
+        assert(window.visible == windowed);
+        if (!windowed) {
+            assert(started_host == window && native_test_window_hidden_host == window);
+            assert(NSApp.activationPolicy == NSApplicationActivationPolicyAccessory);
+            native_test_window_position(window, expected);
+        }
         NSSize size = window.frame.size;
-        assert(window.visible);
         assert(fabs(NSMaxY(window.frame) - NSMaxY(expected.visibleFrame)) < 1);
         assert(fabs(NSMinX(window.frame) - MAX(NSMinX(expected.visibleFrame),
             NSMaxX(expected.visibleFrame) - size.width)) < 1);
@@ -68,6 +88,8 @@ int main(void) {
             @selector(activateIgnoringOtherApps:))) == activate);
         assert(method_getImplementation(class_getInstanceMethod(NSWindow.class,
             @selector(makeKeyAndOrderFront:))) == order);
+        assert(method_getImplementation(class_getInstanceMethod(NSApplication.class,
+            @selector(setActivationPolicy:))) == policy);
         // Positioning preserves an oversized viewport instead of resizing it.
         [window setContentSize:NSMakeSize(2200, 600)];
         native_test_window_position(window, left);

@@ -6,6 +6,9 @@
 static NSScreen *native_test_window_screen;
 static IMP native_test_window_original_activate;
 static IMP native_test_window_original_order;
+static IMP native_test_window_original_policy;
+static NSWindow *native_test_window_hidden_host;
+static void (*native_test_window_start_hidden)(NSWindow *);
 
 // Snapshot the pointer's display before Sokol activates the application. In a
 // mirrored arrangement there is no independent display to move the test onto.
@@ -40,8 +43,22 @@ static void native_test_window_ignore_activation(id application, SEL selector, B
     (void)flag;
 }
 
+static BOOL native_test_window_keep_accessory(id application, SEL selector,
+    NSApplicationActivationPolicy policy) {
+    (void)application;
+    (void)selector;
+    (void)policy;
+    return YES;
+}
+
 static void native_test_window_order(NSWindow *window, SEL selector, id sender) {
     (void)selector;
+    if (native_test_window_start_hidden) {
+        native_test_window_hidden_host = window;
+        // Sokol finishes configuring the display size after this call.
+        native_test_window_start_hidden(window);
+        return;
+    }
     NSScreen *screen = native_test_window_screen;
     if (![[NSScreen screens] containsObject:screen]) screen = window.screen;
     native_test_window_position(window, screen);
@@ -51,14 +68,23 @@ static void native_test_window_order(NSWindow *window, SEL selector, id sender) 
     [window orderFront:sender];
 }
 
-void native_prepare_test_window(void) {
+static void native_prepare_test_window_host(void (*start_hidden)(NSWindow *)) {
     if (native_test_window_original_activate) return;
     [NSApplication sharedApplication];
-    native_test_window_screen = native_test_window_other_screen(NSScreen.screens,
-        NSEvent.mouseLocation, NSScreen.mainScreen);
+    native_test_window_hidden_host = nil;
+    native_test_window_start_hidden = start_hidden;
+    if (start_hidden) {
+        NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
+        native_test_window_original_policy = method_setImplementation(
+            class_getInstanceMethod(NSApplication.class, @selector(setActivationPolicy:)),
+            (IMP)native_test_window_keep_accessory);
+    } else {
+        native_test_window_screen = native_test_window_other_screen(NSScreen.screens,
+            NSEvent.mouseLocation, NSScreen.mainScreen);
 #if !__has_feature(objc_arc)
-    [native_test_window_screen retain];
+        [native_test_window_screen retain];
 #endif
+    }
     // Sokol unconditionally calls both methods before its init callback. Limit
     // these replacements to test startup, then restore AppKit's implementations.
     native_test_window_original_activate = method_setImplementation(
@@ -69,12 +95,21 @@ void native_prepare_test_window(void) {
         (IMP)native_test_window_order);
 }
 
+void native_prepare_test_window(void) {
+    native_prepare_test_window_host(NULL);
+}
+
 void native_finish_test_window(void) {
     if (!native_test_window_original_activate) return;
     method_setImplementation(class_getInstanceMethod(NSApplication.class,
         @selector(activateIgnoringOtherApps:)), native_test_window_original_activate);
     method_setImplementation(class_getInstanceMethod(NSWindow.class,
         @selector(makeKeyAndOrderFront:)), native_test_window_original_order);
+    if (native_test_window_original_policy) {
+        method_setImplementation(class_getInstanceMethod(NSApplication.class,
+            @selector(setActivationPolicy:)), native_test_window_original_policy);
+        native_test_window_original_policy = NULL;
+    }
     native_test_window_original_activate = NULL;
     native_test_window_original_order = NULL;
 #if !__has_feature(objc_arc)

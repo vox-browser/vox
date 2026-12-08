@@ -184,7 +184,11 @@ def run_trial(args, counters, index, label, extra_environment):
     for assignment in extra_environment:
         key, _, value = assignment.partition('=')
         env[key] = value
-    command = [str(args.vox), '--enable-javascript', '--js-engine=' + args.js_engine,
+    windowed = getattr(args, 'windowed', False)
+    if windowed:
+        env['VOX_SHOW_TEST_WINDOW'] = '1'
+    capture_flags = [] if windowed else ['--headless=screenshot']
+    command = [str(args.vox), *capture_flags, '--enable-javascript', '--js-engine=' + args.js_engine,
                '--window-width', str(args.width), '--window-height', str(args.height + 112),
                '--screenshot-viewport-height', str(args.height), '--screenshot', str(png), args.url]
     samples, lines = [], []
@@ -302,6 +306,7 @@ def main():
                              'can otherwise be captured between two of its script phases.')
     parser.add_argument('--first-submission', action='store_true',
                         help='Also report launch to the first submitted document layer (instrumented).')
+    parser.add_argument('--windowed', action='store_true', help='Show the native test window.')
     parser.add_argument('--env', action='append', default=[], metavar='NAME=VALUE',
                         help='Extra browser environment for every trial.')
     parser.add_argument('--control-env', action='append', default=[], metavar='NAME=VALUE',
@@ -333,6 +338,7 @@ def main():
                for label, _ in variants}
     result = dict(scope=__doc__, url=args.url, viewport=[args.width, args.height],
                   js_engine=args.js_engine, screenshot_scale=args.screenshot_scale,
+                  windowed=args.windowed,
                   ready_selector=args.ready_selector,
                   variants={label: extra_environment for label, extra_environment in variants},
                   first_submission_instrumented=args.first_submission, **identity,

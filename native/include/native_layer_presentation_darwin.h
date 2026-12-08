@@ -31,6 +31,7 @@ static CGFloat native_layer_capture_scale;
 static BOOL native_layer_presenting;
 static BOOL native_layer_document_work_active;
 static BOOL native_layer_copying_capture;
+static BOOL native_layer_updates_offscreen;
 // Main-thread redraw deliveries, distinct from merely servicing the run loop.
 static uint64_t native_layer_redraw_generation;
 static uint64_t native_layer_paint_generation;
@@ -826,6 +827,8 @@ static BOOL native_layer_wants_update(id self, SEL command) {
     return YES;
 }
 
+static void native_layer_queue_offscreen_frame(NSView *view);
+
 static void native_layer_update(id self, SEL command) {
     (void)command;
     if (native_frame_timeline_enabled())
@@ -879,6 +882,7 @@ static void native_layer_update(id self, SEL command) {
                 return;
             }
             view.needsDisplay = YES;
+            if (native_layer_updates_offscreen) native_layer_queue_offscreen_frame(view);
         });
     }
 }
@@ -1026,6 +1030,26 @@ static void native_when_document_work_idle(dispatch_block_t capture) {
         return;
     }
     capture();
+}
+
+// AppKit only schedules display passes for ordered windows. Use the same
+// canvas update on the main queue for a hidden screenshot host.
+static void native_layer_queue_offscreen_frame(NSView *view) {
+    if (!native_layer_is_browser_view(view)) {
+        for (NSView *child in view.subviews) native_layer_queue_offscreen_frame(child);
+        return;
+    }
+    static BOOL queued;
+    if (queued) return;
+    queued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        native_when_document_work_idle(^{
+            queued = NO;
+            if (!view.window) return;
+            view.needsDisplay = NO;
+            native_layer_update(view, @selector(updateLayer));
+        });
+    });
 }
 
 // Both screenshot entry points use this scoped override. AppKit's ordinary

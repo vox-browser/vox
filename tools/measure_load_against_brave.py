@@ -3,10 +3,11 @@
 
 Every round launches each browser once, alternating which goes first, with an
 empty profile and cache against the same offline archive
-(tools/page_archive.py) at its original URL. Both open a normal window of the
-same document viewport and device scale and receive the URL on their command
-line, so startup, window creation, fetching, scripts, layout, raster and PNG
-encoding are inside both intervals.
+(tools/page_archive.py) at its original URL. Both use a hidden rendering host
+by default. Use --windowed to measure with visible desktop windows. Both use
+the same document viewport and device scale and receive the URL on their
+command line. Startup, rendering setup, fetching, scripts, layout, raster and
+PNG encoding are inside both intervals.
 
 Endpoints:
   Vox    process launch to the completed document PNG that --screenshot
@@ -125,11 +126,15 @@ class ProcessTree:
 
 
 def brave_command(args, profile, replay, outer_height, url):
-    x, y = args.position
+    if getattr(args, 'windowed', False):
+        x, y = args.position
+        display_flags = [f'--window-position={x},{y}']
+    else:
+        display_flags = ['--headless']
     # --test-type hides the warning bar for the certificate flag below.
     return [str(args.brave), '--no-first-run', '--no-default-browser-check', '--test-type',
             '--disable-background-networking', '--remote-debugging-port=0',
-            f'--user-data-dir={profile}', f'--window-position={x},{y}',
+            f'--user-data-dir={profile}', *display_flags,
             f'--window-size={args.width},{outer_height}',
             f'--force-device-scale-factor={args.screenshot_scale}',
             '--proxy-server=' + replay.ready['proxy'].replace('socks5h://', 'socks5://'),
@@ -266,6 +271,7 @@ def main():
     parser.add_argument('--settle-seconds', type=float, default=0)
     parser.add_argument('--sample-interval', type=float, default=.002)
     parser.add_argument('--timeout', type=float, default=120)
+    parser.add_argument('--windowed', action='store_true', help='Show both browsers on the desktop.')
     parser.add_argument('--ready-selector', metavar='SELECTOR',
                         help='Both browsers capture only after this selector matches.')
     parser.add_argument('--env', action='append', default=[], metavar='NAME=VALUE',
@@ -275,8 +281,8 @@ def main():
     args.url = args.url or load_archive(args.archive)['url']
     args.first_submission = False
     args.output.mkdir(parents=True, exist_ok=False)
-    display = test_display()
-    args.position = display['position']
+    display = test_display() if args.windowed else None
+    args.position = display['position'] if display else None
     counters = ThreadCounters()
     tree = ProcessTree(counters)
     identity = dict(vox=str(args.vox), vox_sha256=digest(args.vox), brave=str(args.brave),
@@ -314,7 +320,7 @@ def main():
     result = dict(scope=__doc__, url=args.url, viewport=[args.width, args.height],
                   screenshot_scale=args.screenshot_scale, ready_selector=args.ready_selector,
                   settle_seconds=args.settle_seconds, js_engine=args.js_engine, vox_environment=args.env,
-                  display=display, **identity, summary=summary, trials=rows)
+                  display=display, windowed=args.windowed, **identity, summary=summary, trials=rows)
     (args.output / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
 
