@@ -47,7 +47,6 @@ pub fn (object &Object) has_own_property_checked(mut vm VM, key PropertyName) !b
 }
 
 pub fn (object &Object) has_property_checked(mut vm VM, key PropertyName) !bool {
-	if proxy := object.exotic_slots.proxy_object { return proxy.has(mut vm, key) }
 	mut current := ?&Object(object)
 	for {
 		holder := current or { return false }
@@ -64,7 +63,10 @@ pub fn (object &Object) has_property_checked(mut vm VM, key PropertyName) !bool 
 				return true
 			}
 		} else {
-			if proxy := holder.exotic_slots.proxy_object { return proxy.has(mut vm, key) }
+			if proxy := holder.exotic_slots.proxy_object {
+				if vm.did_reach_stack_space_limit() { return vm.throw_error_type(.internal_error, .call_stack_size_exceeded) }
+				return proxy.has(mut vm, key)
+			}
 			if array := holder.exotic_object_slots().typed_array {
 				if index := typed_array_property_index(key) { return is_valid_integer_index(array, index) }
 			}
