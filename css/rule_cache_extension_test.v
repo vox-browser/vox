@@ -254,7 +254,7 @@ fn test_appended_invalidation_batch_preserves_published_match_sets() {
 fn test_layered_and_inserted_sheets_extend_and_other_invalidations_build_completely() {
 	mut document, head := extension_document()
 	defer { document.finalize() }
-	first := extension_add_sheet(document, head, '.a{color:red}')
+	first := extension_add_sheet(document, head, '@layer base; .a{color:red}')
 	mut scope := css_style_scope_for_document(document)
 	scope.build_rule_cache_if_needed()
 	before := rule_cache_extension_count()
@@ -304,4 +304,29 @@ fn test_layered_and_inserted_sheets_extend_and_other_invalidations_build_complet
 	scope.build_rule_cache_if_needed()
 	assert rule_cache_extension_count() == before + 4
 	assert extension_snapshot(scope) == extension_complete_build(mut scope)
+}
+
+fn test_first_layer_addition_indexes_both_previous_and_new_rules() {
+	mut document, head := extension_document()
+	defer { document.finalize() }
+	extension_add_sheet(document, head, '.first { color: red }')
+	mut scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	initial := scope.rule_cache or { panic('missing initial rule cache') }
+	lookup := scope.rule_cache_for_cascade_origin(.author, all_layers_rule_cache_name) or {
+		panic('missing all-layers lookup')
+	}
+	assert (voidptr(initial.author_rule_cache.main) == voidptr(lookup)) == !retain_combined_unlayered_rule_cache
+	before := rule_cache_extension_count()
+	extension_add_sheet(document, head, '@layer theme { .second { color: blue } }')
+	scope.build_rule_cache_if_needed()
+	assert rule_cache_extension_count() == before + if retain_combined_unlayered_rule_cache { 1 } else { 0 }
+	combined := scope.rule_cache_for_cascade_origin(.author, all_layers_rule_cache_name) or {
+		panic('missing combined rule cache')
+	}
+	assert 'first' in combined.rules_by_class
+	assert 'second' in combined.rules_by_class
+	unlayered := scope.rule_cache_for_cascade_origin(.author, none) or { panic('missing main rule cache') }
+	assert 'first' in unlayered.rules_by_class
+	assert 'second' !in unlayered.rules_by_class
 }

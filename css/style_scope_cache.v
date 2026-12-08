@@ -25,8 +25,7 @@ mut:
 pub mut:
 	main     &RuleCache = unsafe { nil }
 	by_layer map[string]&RuleCache
-	// Every rule of `main` and `by_layer` in one index, in the same insertion
-	// order (combined_author_matching.v).
+	// The combined index in a layered author scope. Unlayered scopes use main.
 	all &RuleCache = unsafe { nil }
 }
 
@@ -34,7 +33,7 @@ pub fn RuleCaches.new() &RuleCaches {
 	return &RuleCaches{
 		main: RuleCache.new()
 		by_layer: map[string]&RuleCache{}
-		all: RuleCache.new()
+		all: if retain_combined_unlayered_rule_cache { RuleCache.new() } else { unsafe { nil } }
 	}
 }
 
@@ -576,6 +575,11 @@ pub fn (mut scope StyleScope) populate_new_rule_cache() &StyleCache {
 	scope.evaluate_unowned_sheet_media_queries()
 
 	scope.build_qualified_layer_names_cache()
+	// The final empty entry stands for unlayered declarations. The combined
+	// index only adds information when there are also named author layers.
+	if scope.qualified_layer_names_in_order.len > 1 && !retain_combined_unlayered_rule_cache {
+		if mut caches := scope.author_rule_cache { caches.all = RuleCache.new() }
+	}
 
 	scope.pseudo_class_rule_cache = map[PseudoClass]&RuleCache{}
 	for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
@@ -1288,7 +1292,7 @@ pub fn (scope &StyleScope) rule_cache_for_cascade_origin(cascade_origin CascadeO
 	rule_caches_by_layer := scope.rule_caches_for_origin(cascade_origin) or { return none }
 	if layer_name := qualified_layer_name {
 		if layer_name == all_layers_rule_cache_name {
-			if rule_caches_by_layer.all == unsafe { nil } { return none }
+			if rule_caches_by_layer.all == unsafe { nil } { return rule_caches_by_layer.main }
 			return rule_caches_by_layer.all
 		}
 		return rule_caches_by_layer.by_layer[layer_name] or { return none }

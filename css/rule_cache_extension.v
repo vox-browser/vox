@@ -88,18 +88,20 @@ pub fn (mut scope StyleScope) invalidate_rule_cache_for_appended_sheet() {
 
 // What an added sheet contains that the extension must handle. Imported
 // sheets load and change on their own schedule; they keep the complete build.
-// Layered rules can join: their caches are kept by layer name, and the
-// extension orders the names again from every sheet.
+// A scope with a combined index can extend it with new layered rules.
+// The first layer in an unlayered scope needs to index its existing rules too.
 struct RuleCacheSheetContents {
 mut:
 	imports              bool
 	order_dependent_defs bool
+	layer_blocks         bool
 }
 
 fn rule_cache_scan_rules(rules &CSSRuleList, mut contents RuleCacheSheetContents) {
 	for rule in rules.rules {
 		if rule.type_ == .import_rule { contents.imports = true }
 		if rule.type_ in [.keyframes, .function_rule] { contents.order_dependent_defs = true }
+		if rule.type_ == .layer_block { contents.layer_blocks = true }
 		if children := rule.rules {
 			rule_cache_scan_rules(children, mut contents)
 		}
@@ -160,6 +162,9 @@ fn (scope &StyleScope) extension_sheets(saved &ExtendableRuleCache) !RuleCacheEx
 			rule_cache_scan_rules(sheet.rules, mut contents)
 			if contents.imports { return error('import') }
 			if contents.order_dependent_defs && order_dependent_after { return error('keyframes or function') }
+			if contents.layer_blocks && saved.cache.author_rule_cache.all == unsafe { nil } {
+				return error('first layered stylesheet')
+			}
 			index := low + i64(offset + 1) * step
 			if index < 0 || index > i64(max_u32) { return error('no index space') }
 			indexes[run_start + offset] = uint(index)
