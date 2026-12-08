@@ -3,6 +3,101 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 pixel-aligned border replay
+
+Commit `43e33e447` paints opaque square-corner strokes directly into the
+existing BGRA region when both edges land on device pixels. Fractional,
+rounded, clipped, translucent and wide-gamut strokes continue through the
+existing raster path. The leaf-region suite compared the new output with
+Metal at 1× and 2×, with and without multisampling and with region cropping
+and row padding. Default GC, `-gc none`, and preallocation with arena
+poisoning passed under the memory guards. The staged V 0.5.3 compiler had
+SHA-256 `16a675081c1a489b98de207bcfab9ff58989cdbe20ef16dfa62a04a2efbc4d51`.
+All checks used `-enable-globals` and `-memory-limit 10G`.
+
+Receipt `20261208-172730-bdea883c` verified the production executable
+SHA-256 `2e3817ad4968ccff6f307e7eac4f14afd2e8d93ad57e2455402c29608353eb14`
+with 33 parallel C units and `-prod`. Build and smoke guards exited zero
+at 11,395,514,368 and 28,557,312 sampled bytes.
+
+Two instrumented pairs recorded four direct strokes per launch. The
+aggregate border replay spans were 6.386 and 6.411 ms, compared with
+10.203 and 9.528 ms with the GPU-only control. All 54 timed border leaves
+were present in each capture. The guard sampled 753,188,864 bytes.
+The separate glyph prefetch trial ran on receipt `20261208-171610-2281fd72`
+with executable SHA-256
+`9fb043ee95182294ba4c67b6fd080f3e9d9c31e3bb1baa89ae6345c1e1dcd700`.
+Glyph prefetch published 50 masks before the join on the first
+instrumented launch. It won three of seven unprofiled pairs and added
+4.169 ms at the paired median, so it remains opt-in. The timing guard
+sampled 754,663,424 bytes at launch loads of 2.28–2.59 on 18 CPUs.
+
+The unprofiled control used `VOX_RETAIN_GPU_INTEGRAL_RECT_STROKES=1`
+on the same binary. Both cohorts alternated fresh launches and used the
+750 ms settle. The repeat reversed the starting order.
+
+| Pair | Direct (ms) | GPU (ms) | Direct repeat (ms) | GPU repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1150.410 | 1164.138 | 1160.712 | 1163.245 |
+| 2 | 1156.335 | 1177.699 | 1136.545 | 1154.237 |
+| 3 | 1162.586 | 1164.055 | 1172.878 | 1155.670 |
+| 4 | 1151.250 | 1174.510 | 1168.420 | 1168.387 |
+| 5 | 1161.946 | 1161.016 | 1150.409 | 1168.318 |
+| 6 | 1164.930 | 1153.417 | 1162.402 | 1169.796 |
+| 7 | 1142.175 | 1154.184 | 1161.388 | 1151.905 |
+
+Direct replay won five and four pairs, with paired median whole-load
+savings of 12.008 and 2.533 ms. Launch loads were 3.84–4.66 and
+3.87–4.40. The guards sampled 751,878,144 and 752,566,272 bytes.
+
+The Brave comparison used the original-origin archive with 148 responses
+and manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+Both browsers started fresh with private profiles and HTTP caches. The
+1024×768 document viewport used 1× capture on the same display. OS caches
+were retained. The timer ended when the document PNG had been saved. The
+settled cohort started with Brave. The cohort without an added settle
+started with Vox. Brave reported Chromium `158.0.8127.108`. Brave's
+executable and framework hashes were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1166.897 | 1396.352 | 371.616 | 592.835 |
+| 2 | 1152.055 | 1339.672 | 364.783 | 605.360 |
+| 3 | 1157.484 | 1372.091 | 357.101 | 582.689 |
+| 4 | 1149.765 | 1368.947 | 373.360 | 598.673 |
+| 5 | 1155.401 | 1345.087 | 378.110 | 623.274 |
+| 6 | 1160.514 | 1376.379 | 365.060 | 620.900 |
+| 7 | 1159.627 | 1389.934 | 380.181 | 599.403 |
+
+Vox won all seven pairs in both cohorts. With the 750 ms settle, Vox's
+paired median elapsed ratio was 0.84316, or 15.68% less time. The median
+shortfall to 30% less was 197.020 ms. The slowest Vox divided by the
+fastest Brave was 0.87103. Without an added settle, the paired median
+ratio was 0.61285, or 38.71% less time. The slowest Vox divided by the
+fastest Brave was 0.65246. Launch loads were 3.37–3.91 and 3.13–3.32.
+Each guard adopted all seven Brave roots and sampled 1,183,744,000 and
+1,183,809,536 bytes respectively.
+
+The existing parallel Metal compilation switches were also tested on
+this build. Both diagnostic launches prepared 23 shader libraries and 42
+pipelines off-thread. No early gradient submission was eligible, and
+the pipelines were still pending when the first draw joined them.
+The unprofiled pipeline/default capture pairs were 1161.827/1142.650,
+1142.722/1154.857, 1152.062/1162.601, 1164.428/1149.821,
+1157.335/1160.498, 1165.560/1162.922, and 1167.781/1155.452 ms.
+Parallel compilation won three pairs and added 2.638 ms at the paired
+median. Launch loads were 2.79–3.00, and the timing guard sampled
+753,090,560 bytes. The switches remain opt-in.
+
+All measured browser and guard exits were zero. Captures matched the exact
+established per-engine RGBA hashes, all 25 ordered posts and the five
+unchanged author-script responses. Vox executed LibJS with JavaScriptCore
+uninitialized. The signed-out live request redirected to sign-in and
+returned HTTP 403, so the results apply to the archived listing.
+
 ## December 8 scheduling document load completion
 
 The 148-response replay restored to manifest SHA-256
