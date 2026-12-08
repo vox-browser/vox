@@ -26,6 +26,7 @@ import time
 pub const computed_properties_normal_line_height_scale = 1.15
 
 const computed_property_flag_byte_count = (number_of_longhand_properties + 7) / 8
+const retain_eager_position_try_reference_scope = os.getenv('VOX_RETAIN_EAGER_POSITION_TRY_REFERENCE_SCOPE') == '1'
 
 // --- Small support records for layout/rendering and DOM integration adapters ---
 pub struct ComputedColor {
@@ -12262,7 +12263,12 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 	properties.root_font_metrics_depend_on_viewport_metrics_ = s.root_element_font_metrics_depend_on_viewport_metrics
 	properties.subject_element_ = abstract_element.element()
 	properties.subject_is_pseudo_ = abstract_element.pseudo_element() != none
-	properties.position_try_reference_scope_ = position_try_reference_scope(abstract_element,cascaded_properties)
+	// Only a declared fallback can reference a different tree's scope. For
+	// other styles, the lookup can use the subject's own scope on demand.
+	if retain_eager_position_try_reference_scope
+		|| cascaded_properties.winning_entry_index(.position_try_fallbacks) >= 0 {
+		properties.position_try_reference_scope_ = position_try_reference_scope(abstract_element, cascaded_properties)
+	}
 	properties.position_try_was_rendered_ = position_try_target_has_geometry(abstract_element)
 	if old_dom := abstract_element.computed_properties() {
 		if old := computed_properties_from_dom(old_dom) {
