@@ -1,9 +1,11 @@
 module main
 
 import adblock
+import browsernet
 import encoding.base64
 import html
 import net
+import net.http
 import os
 import page
 import time
@@ -194,10 +196,17 @@ fn test_static_disk_cached_image_response_reaches_the_replay_cache_before_paint(
 		[adblock.ResponseHeader{name: 'content-type', value: 'image/png'},
 			adblock.ResponseHeader{name: 'cache-control', value: 'public, max-age=60'},
 			adblock.ResponseHeader{name: 'date', value: time.utc().http_header_string()}], 200)
+	source_url := 'https://async-native-image.test/listing'
+	assert disk_cached_browser_resource_after_filter(resource_url, source_url, 'image',
+		browsernet.FilteredRequest{url: resource_url})?.body == pixels
+	assert disk_cached_browser_resource_after_filter(resource_url, source_url, 'image',
+		browsernet.FilteredRequest{url: source_url}) == none
+	assert disk_cached_browser_resource_after_filter(resource_url, source_url, 'image',
+		browsernet.FilteredRequest{url: resource_url, replacement: http.Response{}}) == none
 	owner := page.Page.create(1)!
 	mut app := &BrowserApp{page_model: owner, script_policy: .disabled, viewport_width: 320, viewport_height: 200}
 	app.install_loaded_page(LoadedPage{
-		url: 'https://async-native-image.test/listing'
+		url: source_url
 		markup: '<!doctype html><img id="thumb" src="/thumb.png?width=140&amp;s=1" width="1" height="1">'
 		content_type: 'text/html'
 	}, false)

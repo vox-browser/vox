@@ -1113,6 +1113,11 @@ fn cached_browser_resource_response(resolved string, filtered_url string, owner_
 fn disk_cached_browser_resource(resource_url string, source_url string, request_type string) ?PreloadedResource {
 	if !resource_url.starts_with('http://') && !resource_url.starts_with('https://') { return none }
 	filtered := browsernet.filter(adblock.Request{url: resource_url, source_url: source_url, request_type: request_type}) or { return none }
+	return disk_cached_browser_resource_after_filter(resource_url, source_url, request_type, filtered)
+}
+
+fn disk_cached_browser_resource_after_filter(resource_url string, source_url string, request_type string,
+	filtered browsernet.FilteredRequest) ?PreloadedResource {
 	if filtered.replacement != none || filtered.url != resource_url { return none }
 	resource := cached_browser_resource_response(resource_url, filtered.url, source_url, request_type) or { return none }
 	if resource.adblock_replacement { return none }

@@ -17,6 +17,7 @@ const trace_image_failures = os.getenv('VOX_TRACE_IMAGE_FAILURES') != ''
 // shell's response cache, as before. Native replay then refetches JPEG/WebP
 // pixels and repaints the whole document when they arrive.
 const disable_image_disk_cache_retention = os.getenv('VOX_DISABLE_IMAGE_DISK_CACHE_RETENTION') != ''
+const retain_image_cache_request_filter = os.getenv('VOX_RETAIN_IMAGE_CACHE_REQUEST_FILTER') == '1'
 
 fn trace_image_failure(url string, reason string) {
 	if trace_image_failures { eprintln('Vox image request failed: ${url} ${reason}') }
@@ -214,7 +215,12 @@ fn (mut loader BrowserImageRequestLoader) request_now(image &dom.HTMLImageElemen
 	}
 	// This helper never performs network I/O, including for a cached redirect.
 	// Available pixels keep their natural size in the very first layout.
-	if resource := disk_cached_browser_resource(resource_url, source_url, 'image') {
+	cached := if retain_image_cache_request_filter {
+		disk_cached_browser_resource(resource_url, source_url, 'image')
+	} else {
+		disk_cached_browser_resource_after_filter(resource_url, source_url, 'image', filtered)
+	}
+	if resource := cached {
 		decoded := browser_decoded_resource_image(address, resource) or { finish_browser_image_request(complete, none); return }
 		// JPEG, WebP and color-managed PNG pixels replay from the response bytes
 		// rather than the decoded model. Without the response the first replay
