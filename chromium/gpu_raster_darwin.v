@@ -95,6 +95,29 @@ fn geometry_grid_covers_filter_output(grid DocumentGeometryGrid, x int, y int, c
 const full_tile_leaf_transfers = os.getenv('VOX_GG_FULL_TILE_TRANSFERS') != ''
 const retain_full_rectangular_shadow_tiles = os.getenv('VOX_FULL_RECTANGULAR_SHADOW_TILES') != ''
 const rectangular_shadow_tile_diagnostics = os.getenv('VOX_RECTANGULAR_SHADOW_TILE_DIAGNOSTICS') != ''
+const retain_single_tile_leaf_copies = os.getenv('VOX_RETAIN_SINGLE_TILE_LEAF_COPIES') == '1'
+const document_geometry_diagnostics = os.getenv('VOX_GG_DIAGNOSTICS') == '1'
+
+// When one tile publishes every pixel, the leaf's own buffer can receive the
+// readback. Keep the tile coordinates and exclude padding owned by another tile.
+fn single_tile_leaf_region(grid DocumentGeometryGrid, x int, y int, width int, height int,
+	col int, row int) ?ggshape.SurfaceRegion {
+	local_x := x - col * (grid.width - 2)
+	local_y := y - row * (grid.height - 2)
+	if local_x < int(col > 0) || local_y < int(row > 0)
+		|| local_x + width > grid.width - int(col + 1 < grid.columns)
+		|| local_y + height > grid.height - int(row + 1 < grid.rows) {
+		return none
+	}
+	return ggshape.SurfaceRegion{
+		surface_width: grid.width
+		surface_height: grid.height
+		x: local_x
+		y: local_y
+		width: width
+		height: height
+	}
+}
 
 // A leaf is drawn on a surface of its compositor tile's size, which keeps the
 // tile's sample positions, but it can change only its own rows. LeafTileRows
@@ -181,7 +204,7 @@ fn document_shape_in_tile(shape &C.VoxGraphiteShape, grid DocumentGeometryGrid, 
 fn draw_document_shape_tiles(pixels &u8, width i32, height i32, pitch i32, backdrop i32,
 	first_x int, first_y int, shape &C.VoxGraphiteShape) i32 {
 	grid := document_geometry_grid
-	if os.getenv('VOX_GG_DIAGNOSTICS') == '1' {
+	if document_geometry_diagnostics {
 		eprintln('VOX_GEOMETRY target=${width}x${height} first=${first_x},${first_y} grid=${grid.width}x${grid.height}/${grid.columns},${grid.rows} origin=${grid.origin_x},${grid.origin_y} filter_clip=${shape.has_filter_clip}:${shape.filter_clip}')
 	}
 	x0 := first_x - int(math.round(grid.origin_x))
@@ -189,13 +212,26 @@ fn draw_document_shape_tiles(pixels &u8, width i32, height i32, pitch i32, backd
 	if !document_shape_uses_tiles(grid, x0, y0, int(width), int(height), shape) {
 		return ggshape.draw(pixels, width, height, pitch, backdrop, shape)
 	}
+	first_col := geometry_tile_owner(x0, grid.width, grid.columns)
+	first_row := geometry_tile_owner(y0, grid.height, grid.rows)
+	if !retain_single_tile_leaf_copies && !full_tile_leaf_transfers && shape.has_filter_clip == 0 {
+		if region := single_tile_leaf_region(grid, x0, y0, int(width), int(height), first_col, first_row) {
+			draw := document_shape_in_tile(shape, grid, x0, y0, first_col, first_row)
+			if ggshape.draw_region(pixels, pitch, region, backdrop, &draw) != 0 {
+				if document_geometry_diagnostics {
+					eprintln('VOX_GEOMETRY direct leaf rows shape ${width}x${height}')
+				}
+				return 1
+			}
+		}
+	}
 	mut result := []u8{len: int(height) * int(pitch)}
 	unsafe { vmemcpy(result.data, pixels, result.len) }
 	// Allocated by the first tile that needs whole-tile transfers.
 	mut tile := []u8{}
-	for row in geometry_tile_owner(y0, grid.height, grid.rows) .. geometry_tile_owner(y0 + height - 1, grid.height, grid.rows) + 1 {
+	for row in first_row .. geometry_tile_owner(y0 + height - 1, grid.height, grid.rows) + 1 {
 		oy := row * (grid.height - 2)
-		for col in geometry_tile_owner(x0, grid.width, grid.columns) .. geometry_tile_owner(x0 + width - 1, grid.width, grid.columns) + 1 {
+		for col in first_col .. geometry_tile_owner(x0 + width - 1, grid.width, grid.columns) + 1 {
 			ox := col * (grid.width - 2)
 			left, top := math.max(x0, ox), math.max(y0, oy)
 			right, bottom := math.min(x0 + width, ox + grid.width), math.min(y0 + height, oy + grid.height)
@@ -334,13 +370,29 @@ fn draw_document_path_tiles(pixels &u8, width i32, height i32, pitch i32, backdr
 	if !geometry_grid_covers_leaf(grid, x0, y0, int(width), int(height)) {
 		return ggshape.draw_path(pixels, width, height, pitch, backdrop, path)
 	}
+	first_col := geometry_tile_owner(x0, grid.width, grid.columns)
+	first_row := geometry_tile_owner(y0, grid.height, grid.rows)
+	if !retain_single_tile_leaf_copies && !full_tile_leaf_transfers {
+		if region := single_tile_leaf_region(grid, x0, y0, int(width), int(height), first_col, first_row) {
+			mut draw := *path
+			draw.matrix[2] += f32(region.x)
+			draw.matrix[5] += f32(region.y)
+			multisampled := i32(first_row * grid.columns + first_col) in grid.cells
+			if ggshape.draw_path_region(pixels, pitch, region, backdrop, &draw, multisampled) != 0 {
+				if document_geometry_diagnostics {
+					eprintln('VOX_GEOMETRY direct leaf rows path ${width}x${height}')
+				}
+				return 1
+			}
+		}
+	}
 	mut result := []u8{len: int(height) * int(pitch)}
 	unsafe { vmemcpy(result.data, pixels, result.len) }
 	// Allocated by the first tile that needs whole-tile transfers.
 	mut tile := []u8{}
-	for row in geometry_tile_owner(y0, grid.height, grid.rows) .. geometry_tile_owner(y0 + height - 1, grid.height, grid.rows) + 1 {
+	for row in first_row .. geometry_tile_owner(y0 + height - 1, grid.height, grid.rows) + 1 {
 		oy := row * (grid.height - 2)
-		for col in geometry_tile_owner(x0, grid.width, grid.columns) .. geometry_tile_owner(x0 + width - 1, grid.width, grid.columns) + 1 {
+		for col in first_col .. geometry_tile_owner(x0 + width - 1, grid.width, grid.columns) + 1 {
 			ox := col * (grid.width - 2)
 			left, top := math.max(x0, ox), math.max(y0, oy)
 			right, bottom := math.min(x0 + width, ox + grid.width), math.min(y0 + height, oy + grid.height)
