@@ -19,3 +19,24 @@ fn test_native_cache_digest_preserves_known_sha256_values_and_binary_inputs() {
 		assert native_cache_digest_string(text) == sha256.hexhash(text)
 	}
 }
+
+fn test_native_disk_key_digest_preserves_the_composite_input() {
+	defer { set_native_cache_digests_for_testing(true) }
+	source := 'source' + u8(0).ascii_str() + 'hash'
+	filename := 'file:λ'
+	binary := [u8(0), 255, 1, 2, 0]
+	fixed_bytes := 'abi'.len + source.len + filename.len + 4 + 64
+	for accelerated in [false, true] {
+		set_native_cache_digests_for_testing(accelerated)
+		for scope_length in [0, 1, native_cache_key_digest_limit - fixed_bytes - 1,
+			native_cache_key_digest_limit - fixed_bytes,
+			native_cache_key_digest_limit - fixed_bytes + 1, 4096] {
+			scope := 'a'.repeat(scope_length)
+			for bytes in [binary, []u8{}] {
+				body := sha256.sum(bytes).hex()
+				expected := sha256.hexhash('abi:' + source + ':' + filename + ':' + scope + ':' + body)
+				assert native_cache_disk_key_digest('abi', source, filename, scope, bytes) == expected
+			}
+		}
+	}
+}

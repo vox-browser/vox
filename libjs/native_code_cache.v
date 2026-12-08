@@ -412,9 +412,8 @@ fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, file
 	if use_native_key_encoding() { cache.stats.in_place_encoded_key_bytes += u64(bytes.len) }
 	cache.stats.encoded_disk_keys++
 	if bytes.cap > capacity { cache.stats.disk_keys_with_buffer_growth++ }
-	return native_cache_digest_string(cache.abi + ':' + source_hash + ':' +
-		filename_digest + ':' + executable.native_cache_scope + ':' +
-		native_cache_digest_bytes(bytes))
+	return native_cache_disk_key_digest(cache.abi, source_hash, filename_digest,
+		executable.native_cache_scope, bytes)
 }
 
 fn valid_native_digest(value string) bool {
