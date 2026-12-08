@@ -3,6 +3,228 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 skipping browser chrome in headless document captures
+
+Commit `3ce3a3453` skips mounting UI2's toolbar, menus and status controls
+for headless document-only screenshots. The same native content inset and
+document viewport apply. Full-window screenshots, visible test windows and
+captures explicitly opening DevTools use the normal chrome. The matched
+control sets `VOX_RETAIN_HEADLESS_CAPTURE_CHROME=1`.
+
+V `33f185e` built `capture/paint_readiness_test.v` with the staged font,
+HTTP and UI2 modules using `-memory-limit 10G -enable-globals -cc clang`,
+`vox_ui2` and `vox_sparse_ttf` in default GC. All three tests passed.
+The build and runtime guards exited zero at 4,395,843,584 and 32,768
+sampled bytes.
+
+Receipt `20261208-200952-9fcc7d66` published the change in a 33-unit
+parallel C `-prod` build verified at `a6543fdad`, with executable SHA-256
+`b934cce1b171574630161251236650b6f93bc8a4ddf10eafe6b43f361047e9db`.
+The source inventory was marked dirty and includes separate DOM bindings.
+The compiler SHA-256 remained
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`.
+Build and smoke guards passed at 11,468,701,696 and 76,464,128 sampled bytes.
+
+The two matched diagnostic pairs ran on that executable. Native-window
+initialization used 3,976,393 and 3,985,337 main-thread instructions
+with chrome omitted, compared with 106,861,452 and 106,314,429 in the
+controls. Thread CPU times were 0.847 and 0.890 ms versus 19.338 and
+21.060 ms. The frame chrome scope used at most 210,056 instructions in
+both candidate launches versus 28,570,094 and 25,174,408 in the controls.
+All four captures passed at one-minute launch loads of 14.65–15.15.
+The guard exited zero at 765,673,472 sampled bytes.
+
+The unprofiled cohorts used the same original-origin archive, fresh
+processes, caches and profiles, 1024×768 viewport at 1×, and exact
+per-browser RGBA and document checks. Both browsers ran headless. OS caches
+stayed in place. Timing includes startup and complete PNG output,
+including CDP delivery in Brave. Each cohort alternated browser order.
+
+| Pair | Chrome omitted, settled (ms) | Chrome retained, settled (ms) | Chrome omitted, ready (ms) | Chrome retained, ready (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1332.093 | 1314.817 | 387.147 | 433.410 |
+| 2 | 1265.376 | 1232.470 | 416.261 | 452.175 |
+| 3 | 1246.894 | 1820.747 | 404.680 | 464.045 |
+| 4 | 1254.383 | 1431.144 | 390.885 | 412.647 |
+| 5 | 1316.081 | 1369.831 | 440.729 | 423.667 |
+| 6 | 1255.511 | 1293.693 | 406.037 | 416.822 |
+| 7 | 1266.555 | 1308.817 | 392.637 | 422.016 |
+
+Omitting chrome won five of seven pairs with the 750 ms settle and six
+of seven without an added settle. The paired median savings were
+42.263 and 29.378 ms. Launch loads were 12.27–14.44 and 10.72–12.27.
+All captures and guard runs exited zero. The 3 GiB guards sampled
+752,795,648 and 742,719,488 bytes respectively.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1329.365 | 1411.497 | 430.665 | 659.765 |
+| 2 | 1195.279 | 1375.833 | 426.040 | 646.631 |
+| 3 | 1170.904 | 1414.419 | 464.323 | 670.989 |
+| 4 | 1267.778 | 1449.567 | 420.980 | 607.689 |
+| 5 | 1180.358 | 1313.616 | 520.634 | 675.555 |
+| 6 | 1186.680 | 1342.953 | 509.180 | 685.167 |
+| 7 | 1186.056 | 1342.215 | 530.662 | 781.750 |
+
+Vox won all seven settled pairs and took 11.64% less time by the paired
+median (ratio 0.88363). Its median lead was 156.274 ms and the median
+shortfall against the 30% target was 246.612 ms. The slowest Vox divided
+by the fastest Brave was 1.01199. With no added settle, Vox also won all
+seven pairs and took 30.80% less time (ratio 0.69200). Its median lead
+was 206.666 ms. It cleared 30% at the paired median by 5.370 ms and the
+slowest Vox divided by the fastest Brave was 0.87325.
+
+Every cross-browser capture passed its existing reference, the 25-post
+audit and the five original script hashes. Vox ran LibJS with
+JavaScriptCore uninitialized. Browser and guard exits were zero. Each
+guard adopted eight Brave roots including calibration. Sampled peaks were
+1,103,331,328 bytes settled and 1,074,200,576 bytes ready-only, at
+one-minute launch loads of 9.72–10.90 and 8.66–9.41. The 30% result
+applies to the archived listing captured without the added settle.
+
+On the same build, a local focused-input fixture produced identical
+640×480 document pixels in both chrome modes and preserved its expected
+background and focus colors. The full-window capture produced 640×592.
+The macOS observer sampled 26, 59 and 61 times across those launches
+and found zero visible Vox windows and zero foreground activations.
+All browser, observer and guard exits were zero, and the guard sampled
+120,815,616 bytes.
+
+## December 8 small stylesheet staging
+
+The headless replay restored all 148 responses with the established
+manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+Vox and Brave ran fresh processes with private profiles and HTTP caches,
+a 1024×768 viewport at 1×, and retained OS caches. The endpoints ran from
+launch through the completed document PNG, including CDP delivery in
+Brave. Every capture checked the existing exact per-browser RGBA
+references, 25 ordered posts and five original script responses. Vox
+executed LibJS while JavaScriptCore stayed uninitialized.
+
+The starting production receipt `20261208-194141-85439f0b` used 33
+parallel C `-prod` units at `afd96ca26`, with executable SHA-256
+`020bc768e16f529f48b42a37724c6d1919949dddb764eeb17ffc8bdaf8011afb`.
+The receipt marks the source inventory dirty. Brave reported Chromium
+`158.0.8127.108`, with executable and framework SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1295.773 | 1358.548 | 558.798 | 661.749 |
+| 2 | 1219.496 | 1297.274 | 482.437 | 651.319 |
+| 3 | 1204.074 | 1327.236 | 1014.391 | 652.271 |
+| 4 | 1230.066 | 1327.742 | 813.780 | 791.270 |
+| 5 | 1297.195 | 1275.184 | 655.474 | 779.982 |
+| 6 | 1243.195 | 1303.885 | 621.655 | 713.622 |
+| 7 | 1341.642 | 1493.468 | 542.412 | 659.614 |
+
+Vox took 6.00% less time by the paired median with the 750 ms settle
+and 15.56% less in the ready-only cohort. It won six and five pairs,
+respectively. The median shortfalls against 30% were 311.405 ms and
+109.486 ms. The slowest Vox divided by the fastest Brave was 1.05212
+and 1.55744. Both cohorts passed all audits and all browser and guard
+exits were zero. The guards adopted eight Brave roots each, including
+calibration, and sampled 1,121,665,024 and 1,127,251,968 bytes. Launch
+loads were 6.23–6.77 and 6.12–7.53.
+
+Four additional instrumented Vox launches each adopted the 306,287-byte
+main stylesheet and four worker-prepared small sheets. The small
+stylesheets adopted varied between runs. Main-thread CSS parsing
+recorded 78,808,206 to 82,041,720 instructions and 12.744 to 14.884 ms
+of CPU before the first native layer submission. All four captures
+passed and the guard exited zero at 725,794,816 sampled bytes. This
+diagnostic measured phase cost and excluded its launch times from the
+timed cohorts.
+
+Commit `f3fc18aac` admits up to eight small worker-prepared stylesheets
+within the previous worst-case 16 MiB staging budget. It charges detached
+arena capacity and returns the charge when a document claims the entry.
+A large stylesheet still has its separate slot. The four-slot control
+sets `VOX_RETAIN_FOUR_PRELOADED_STYLESHEET_SLOTS=1`.
+
+V `33f185e` compiled the focused `css/preloaded_stylesheet_syntax_test.v`
+suite with `-memory-limit 10G -enable-globals -cc clang`, using default
+GC, `-gc none`, and `-prealloc -gc none`. Each test executable exited
+zero under a 3 GiB guard in both slot policies. The native preallocation
+tests cover the byte limit, oldest-entry eviction, capacity returned
+on claim, and concurrent producers. One initial test fixture allocated
+more than the per-sheet limit and exited 1. The corrected fixture bounds
+each individual lease and exceeds the aggregate limit across leases.
+Compile guards exited zero at 1,974,747,136, 1,936,130,048 and
+2,095,038,464 sampled bytes in the order above.
+
+Production receipt `20261208-195753-49d9bed7` passed compilation and smoke.
+A newer source inventory superseded it before publication.
+
+Receipt `20261208-195929-f2453389` published the candidate in a 33-unit
+parallel C `-prod` build verified at `9a8f720ec`. The executable SHA-256
+was `522504809b1c0990377fe35170f9a70a86d243a28f530b6b0cc383bd5427c2a4`
+and compiler SHA-256 was
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`.
+The receipt marks the source inventory dirty and includes a separate
+LibJS change. Build and smoke guards exited zero and sampled
+11,517,689,856 and 34,406,400 bytes.
+
+In two matched pairs on that executable, the expanded staging cache
+adopted all five eligible small sheets in both runs. The four-slot
+policy adopted four small sheets each time. All four runs adopted the
+306,287-byte main sheet and passed every content and pixel check.
+Main-thread CSS parsing used 77,336,605 and 77,937,175 instructions with
+expanded staging, compared with 81,969,353 and 79,553,732. Thread CPU
+times were 15.320 and 14.383 ms versus 12.752 and 14.370 ms. Each run
+made 19 parsing calls before the first native layer submission. The
+diagnostic guard exited zero at 749,731,840 sampled bytes. Its timings
+were excluded from the unprofiled cohorts.
+
+Each unprofiled same-build cohort used seven alternating pairs without
+an added settle. The second cohort reversed the starting order.
+
+| Pair | Expanded (ms) | Four slots (ms) | Expanded, reverse (ms) | Four slots, reverse (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 709.796 | 744.960 | 871.783 | 1032.430 |
+| 2 | 736.865 | 720.394 | 746.055 | 942.681 |
+| 3 | 717.095 | 734.698 | 718.822 | 1006.101 |
+| 4 | 700.567 | 707.551 | 689.590 | 941.748 |
+| 5 | 723.473 | 701.639 | 882.752 | 899.302 |
+| 6 | 679.786 | 671.689 | 837.762 | 821.750 |
+| 7 | 654.234 | 670.308 | 813.836 | 739.770 |
+
+Expanded staging won four and five pairs, with respective median
+paired savings of 6.984 and 160.646 ms. The pooled median paired saving
+was 16.312 ms. Launch loads were 11.08–11.66 and 12.65–13.72 on the
+18-CPU host. All captures passed and the guards exited zero at
+735,920,128 and 725,647,360 sampled bytes. The variation leaves the
+size of the whole-load gain unresolved.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1645.449 | 1767.532 | 794.576 | 1146.842 |
+| 2 | 1861.806 | 1537.147 | 788.681 | 1262.816 |
+| 3 | 1696.997 | 2133.009 | 1134.747 | 1362.593* |
+| 4 | 1953.852 | 1871.907 | 1196.624 | 974.554 |
+| 5 | 1800.331 | 2046.745 | 747.212 | 898.826 |
+| 6 | 1613.855 | 1771.742 | 809.452 | 949.498 |
+| 7 | 2145.833 | 1868.182 | 1026.967 | 1261.218 |
+
+In the settled headless comparison Vox won four of seven pairs and
+took 6.91% less time at the paired median (ratio 0.93093). The paired
+median lead was 122.082 ms and the paired median shortfall against 30%
+was 408.177 ms. The slowest Vox divided by the fastest Brave was 1.39598.
+All 14 captures passed. The guard adopted eight Brave roots including
+calibration and exited zero at 1,090,600,960 sampled bytes. Launch loads
+were 13.48–16.84, higher than in the starting comparison.
+
+In the separate ready-only attempt, Brave pair three (*) differed from
+its reference in 2,610 pixels in one thumbnail. All other checks passed
+and all browser exits were zero. The descriptive median paired ratio
+across all seven attempts was 0.83132. The failed pixel audit invalidates
+that cohort. Its guard adopted eight Brave roots including calibration
+and exited 2 at 1,085,128,704 sampled bytes. Launch loads were
+15.86–18.11. The same archive, profiles, engine and headless capture
+modes were in use throughout.
+
 ## December 8 headless production captures
 
 Commit `5ee733170` keeps screenshot hosts off the macOS desktop and
