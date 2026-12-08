@@ -1001,6 +1001,9 @@ pub fn scheme_fetch(params &FetchParams, host &FetchHost) &PendingResponse {
 					range_end = full_length - 1
 				}
 			} else {
+				if full_length == 0 {
+					return PendingResponse.create(mut request, Response.network_error('A suffix range of an empty blob selects nothing'))
+				}
 				suffix_length := range_end or {
 					return PendingResponse.create(mut request, Response.network_error('Invalid empty byte range'))
 				}
