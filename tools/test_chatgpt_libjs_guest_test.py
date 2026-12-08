@@ -1,6 +1,9 @@
 import copy
 from pathlib import Path
+import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -32,6 +35,49 @@ def cache_receipt(*, lookup_only=False):
 
 
 class GuestAuditTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('clang') and shutil.which('nm'),
+                         'requires the macOS native toolchain')
+    def test_fault_recorder_reports_only_linked_executable_locations(self):
+        code = """
+#include "js_engine_fault_location_darwin.h"
+
+int main(int argc, char **argv)
+{
+    (void)argv;
+    if (!js_engine_install_fault_location()) return 3;
+    if (argc == 1) return raise(SIGBUS);
+    ucontext_t context = {0};
+    _STRUCT_MCONTEXT64 machine = {0};
+    context.uc_mcontext = &machine;
+#if defined(__arm64__)
+    machine.__ss.__pc = (uintptr_t)&main;
+#elif defined(__x86_64__)
+    machine.__ss.__rip = (uintptr_t)&main;
+#endif
+    js_engine_record_fault_location(SIGSEGV, NULL, &context);
+    return 4;
+}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / 'fault-recorder'
+            subprocess.run(['clang', '-O2', '-Wall', '-Wextra', '-Werror', '-x', 'c',
+                            '-I', str(Path(__file__).resolve().parent), '-', '-o', str(binary)],
+                           input=code, text=True, check=True)
+            symbols = subprocess.check_output(['nm', str(binary)], text=True).splitlines()
+            main_address = next(line.split()[0] for line in symbols if line.endswith(' T _main'))
+            linked = subprocess.run([binary, 'linked'], capture_output=True, text=True)
+            outside = subprocess.run([binary], capture_output=True, text=True)
+        self.assertEqual(linked.returncode, 128 + signal.SIGSEGV)
+        self.assertEqual(linked.stderr.splitlines(), [
+            'VOX_NATIVE_FAULT signal=11',
+            f'VOX_NATIVE_FAULT linked_pc={main_address}',
+        ])
+        self.assertEqual(outside.returncode, 128 + signal.SIGBUS)
+        self.assertEqual(outside.stderr.splitlines(), [
+            'VOX_NATIVE_FAULT signal=10',
+            'VOX_NATIVE_FAULT outside main executable',
+        ])
+
     def test_live_verifier_reports_the_revision_of_the_published_binary(self):
         receipt = dict(exit=0, executable_sha256='published-executable',
                        request=dict(head='queued-revision'), verified_inputs=dict(head='built-revision'))

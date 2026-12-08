@@ -380,7 +380,7 @@ def wait_for_code_cache_helpers(executable, profile, timeout=8):
     raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
 
 
-def check(output, laptop, lookup_seed=None, follow_up=False, reload=False):
+def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, record_fault_location=False):
     follow_up = follow_up or reload
     output.mkdir(parents=True)
     control = output / 'control'
@@ -408,6 +408,8 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False):
                        VOX_JS_DRIVER_ORIGIN=URL, DYLD_INSERT_LIBRARIES=str(library))
     if lookup_seed is not None:
         environment['VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY'] = '1'
+    if record_fault_location:
+        environment['VOX_JS_DRIVER_FAULT_LOCATION'] = '1'
     driver = Driver(control)
     result = {}
     with publication_lease(ROOT, shared=True):
@@ -429,6 +431,8 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False):
                 result['window'] = window
                 if laptop and not window['built_in_display']:
                     raise RuntimeError('The test window is outside the built-in display')
+                if record_fault_location and not window.get('fault_location_ready'):
+                    raise RuntimeError('The native fault recorder did not install')
                 ready = observe(audit_path, process, 60,
                                 lambda a: a.get('ready') == 'complete' and focused_editor(a),
                                 'the focused guest composer')
@@ -519,6 +523,8 @@ def main():
                         help='Reload after two replies, check the guest composer and submit a third prompt')
     parser.add_argument('--lookup-only-from', type=Path, metavar='NATIVE_CACHE',
                         help='Copy an existing LibJS native cache and run without native compilation')
+    parser.add_argument('--record-fault-location', action='store_true',
+                        help='Record the signal and linked instruction address in browser.log if Vox faults')
     args = parser.parse_args()
     output = args.output.resolve()
     lookup_seed = args.lookup_only_from
@@ -528,7 +534,8 @@ def main():
             parser.error('--lookup-only-from requires a LibJS native cache directory')
         if output.is_relative_to(lookup_seed):
             parser.error('--output must be outside the native cache seed')
-    return check(output, args.built_in_display, lookup_seed, args.follow_up, args.reload)
+    return check(output, args.built_in_display, lookup_seed, args.follow_up, args.reload,
+                 args.record_fault_location)
 
 
 if __name__ == '__main__':

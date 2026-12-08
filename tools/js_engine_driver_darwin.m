@@ -26,6 +26,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <objc/runtime.h>
+#include "js_engine_fault_location_darwin.h"
 #include "native_test_presented_frame.h"
 #include <JavaScriptCore/JavaScript.h>
 #include <JavaScriptCore/JSStringRefCF.h>
@@ -480,8 +481,12 @@ static void wait_for_window(void)
         return;
     }
     NSNumber *display = input_view.window.screen.deviceDescription[@"NSScreenNumber"];
+    const char *record_fault = getenv("VOX_JS_DRIVER_FAULT_LOCATION");
+    bool fault_location_ready = record_fault && !strcmp(record_fault, "1")
+        && js_engine_install_fault_location();
     respond(@"window", @{ @"window" : @YES, @"display" : display ?: @0,
-        @"built_in_display" : @(display && CGDisplayIsBuiltin(display.unsignedIntValue)) }, now_seconds());
+        @"built_in_display" : @(display && CGDisplayIsBuiltin(display.unsignedIntValue)),
+        @"fault_location_ready" : @(fault_location_ready) }, now_seconds());
     pthread_t thread;
     pthread_create(&thread, NULL, poll_requests, NULL);
     pthread_detach(thread);
