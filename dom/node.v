@@ -4891,13 +4891,19 @@ pub fn (n &Node) build_accessibility_tree(mut parent AccessibilityTreeNode) {
 	}
 }
 
+struct AccessibleNameSource {
+mut:
+	used_title bool
+}
+
 // https://www.w3.org/TR/accname-1.2/#mapping_additional_nd_te
 pub fn (n &Node) name_or_description(target NameOrDescription, document &Document, mut visited_nodes map[UniqueNodeID]bool, is_descendant IsDescendant, should_compute_role ShouldComputeRole) !string {
 	ownership := accessible_name_ownership(n, document)
-	return n.name_or_description_with_ownership(target, document, mut visited_nodes, is_descendant, should_compute_role, &ownership)
+	mut source := AccessibleNameSource{}
+	return n.name_or_description_with_ownership(target, document, mut visited_nodes, is_descendant, should_compute_role, &ownership, mut source)
 }
 
-fn (n &Node) name_or_description_with_ownership(target NameOrDescription, document &Document, mut visited_nodes map[UniqueNodeID]bool, is_descendant IsDescendant, should_compute_role ShouldComputeRole, ownership &AccessibleNameOwnership) !string {
+fn (n &Node) name_or_description_with_ownership(target NameOrDescription, document &Document, mut visited_nodes map[UniqueNodeID]bool, is_descendant IsDescendant, should_compute_role ShouldComputeRole, ownership &AccessibleNameOwnership, mut source AccessibleNameSource) !string {
 	_ = should_compute_role
 	// The text alternative for a given element is computed as follows:
 	// 1. Set the root node to the given element, the current node to the root node, and the total accumulated text to the
@@ -4937,7 +4943,8 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 						}
 						continue
 					}
-					result := referenced_node.name_or_description_with_ownership(target, document, mut visited_nodes, .yes, .yes, ownership)!
+					mut referenced_source := AccessibleNameSource{}
+					result := referenced_node.name_or_description_with_ownership(target, document, mut visited_nodes, .yes, .yes, ownership, mut referenced_source)!
 					accumulated_text.write_string(' ')
 					accumulated_text.write_string(result)
 				}
@@ -5068,7 +5075,8 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 				if visited_nodes[child_node.unique_id()] {
 					continue
 				}
-				result := child_node.name_or_description_with_ownership(target, document, mut visited_nodes, .yes, should_compute_role, ownership)!
+				mut child_source := AccessibleNameSource{}
+				result := child_node.name_or_description_with_ownership(target, document, mut visited_nodes, .yes, should_compute_role, ownership, mut child_source)!
 				if should_add_space {
 					accumulated_text.write_string(' ')
 					accumulated_text.write_string(result)
@@ -5103,6 +5111,7 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 		}
 		if title := element.get_attribute('title') {
 			if title.len > 0 {
+				source.used_title = true
 				return title
 			}
 		}
@@ -5129,7 +5138,19 @@ pub fn (n &Node) accessible_description(document &Document) !string {
 	element := n.as_element() or { return '' }
 	described_by := element.get_attribute('aria-describedby') or { '' }
 	if Node.first_valid_id(described_by, document) == none {
-		return strip_and_collapse_ascii_whitespace(element.get_attribute('aria-description') or { '' })
+		if description := element.get_attribute('aria-description') {
+			return strip_and_collapse_ascii_whitespace(description)
+		}
+		if element.is_html_element() && element.local_name() == 'button' {
+			if title := element.get_attribute('title') {
+				mut visited := map[UniqueNodeID]bool{}
+				ownership := accessible_name_ownership(n, document)
+				mut source := AccessibleNameSource{}
+				n.name_or_description_with_ownership(.name, document, mut visited, .no, .yes, &ownership, mut source)!
+				if !source.used_title { return strip_and_collapse_ascii_whitespace(title) }
+			}
+		}
+		return ''
 	}
 	mut visited_nodes := map[UniqueNodeID]bool{}
 	mut builder := strings.new_builder(0)
