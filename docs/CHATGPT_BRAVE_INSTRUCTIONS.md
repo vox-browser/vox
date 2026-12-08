@@ -70695,3 +70695,48 @@ helper, and the guard reported normal completion with verifier exit 1 for
 the sign-in requirement. Both visits recorded HTTP 200 on all three setup
 requests, zero uncaught script errors, and no conversation update. All 63
 Python guest-verifier and archive-driver tests passed after the cleanup fix.
+
+### Verify reload identity in the native capture audit
+
+A fresh profile with an empty native cache on `68a85f772` completed all
+three LibJS turns on the built-in display through the configured SOCKS
+route. The first conversation displayed “hello” and “goodbye.” After
+reload the app presented a fresh guest composer and displayed “zebra” in
+a new conversation. All three conversation updates completed with HTTP 200
+and curl result zero, and all reply audits recorded zero uncaught script
+errors. Both browser and verifier exited zero, the guard completed
+normally, and the verifier removed its temporary transfer logs.
+
+The first document recorded zero native cache hits and 11,406 compiled
+bodies at shutdown. The second document reused 6,646 native cache entries
+and recorded 409 compiled bodies. The executable SHA-256 was
+`c9f03ed8270f7be662783f87b3220ac7a30bd1c1b655ac6e45686855a501ecb0`.
+
+Commit `707f69af9` adds the window environment's creation URL to the native
+capture audit alongside the current document URL. The guest verifier uses
+the creation URL to confirm which conversation was loaded, including when
+the app returns the visible route to the homepage. Published bundles
+predating the audit field still use the LibJS inline-module URL as evidence
+of the original route. All 11 native capture audit tests passed with V
+`7ffce10`, including the creation URL test, which also passed with `-gc none`.
+The 64 Python archive-driver and guest-verifier tests passed.
+
+The managed 33-unit production build published at verified revision
+`7f91f85d8` with executable SHA-256
+`253d6fb11c532a12c70068ac7c0a67139131b1749208313820783560b7f957b9`.
+The published build passed its headless smoke test. A loopback fixture
+exercised native reload on the built-in display in both engines. The first
+document changed the visible route to `/uc/local-reload`, and the server
+observed the reload request at that route. The replacement document changed
+the visible route to `/`. Its audit retained `/uc/local-reload` as the
+creation URL and reported a new navigation start. Both browser processes
+and the guard exited zero.
+
+A fresh signed-out ChatGPT visit on the published build also completed all
+three LibJS turns on the built-in display. The replacement audit's creation
+URL matched the original conversation while the visible route returned to
+the homepage. The final reply appeared in a new conversation. All three
+updates completed with HTTP 200 and curl result zero. All reply audits
+recorded zero uncaught script errors, and the browser, verifier and guard
+exited zero. The fault recorder check passed, and the verifier removed its
+temporary transfer logs.
