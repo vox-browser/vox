@@ -198,12 +198,17 @@ pub fn (mut control FormAssociatedElement) set_form(form ?&dom.HTMLFormElement) 
 		if target := form { if voidptr(current) == voidptr(target) { return } }
 	} else if form == none { return }
 	if old_form := control.form_ {
-		if mut model := html_form_element_model_for(old_form) { model.forget_past_names_for_element(control.element) }
+		if mut model := html_form_element_model_for(old_form) {
+			model.forget_past_names_for_element(control.element)
+			model.controls_ = model.controls_.filter(voidptr(it) != voidptr(&control))
+		}
 		remove_associated_element_from_form(old_form, control.element)
 	}
 	control.form_ = form
 	if new_form := form {
 		add_associated_element_to_form(new_form, control.element)
+		mut model := HTMLFormElementModel.create(new_form)
+		if !model.controls_.any(voidptr(it) == voidptr(&control)) { model.controls_ << &control }
 	}
 	// Form controls collections are live and their membership can change even
 	// when the DOM tree itself does not. Invalidate the document's collection

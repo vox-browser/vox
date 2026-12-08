@@ -22,6 +22,19 @@ pub:
 	unhandled_invalid_controls []&FormAssociatedElement
 }
 
+// Reset controls that stayed in the old tree when their form was removed.
+// Controls inside the removed subtree keep their association with that form.
+fn html_form_removed_from(target voidptr, _ dom.NodeIsSubtreeRoot, _ ?&dom.Node, old_root &dom.Node) {
+	form := unsafe { &HTMLFormElementModel(target) }
+	for control in form.controls_.clone() {
+		if !control.element.as_node().root().is_same_node(old_root) { continue }
+		owner := control.form() or { continue }
+		if voidptr(owner) != voidptr(form.element) { continue }
+		mut mutable_control := unsafe { &FormAssociatedElement(control) }
+		mutable_control.reset_form_owner()
+	}
+}
+
 fn html_form_element_is_listed(element &dom.Element) bool {
 	return element.local_name() in ['button', 'fieldset', 'input', 'object', 'output', 'select',
 		'textarea']
