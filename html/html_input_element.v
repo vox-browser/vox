@@ -372,6 +372,18 @@ pub fn (model &HTMLInputElementModel) selected_text_for_stringifier() ?string {
 	return model.text_control.selected_text_for_stringifier()
 }
 
+pub fn (model &HTMLInputElementModel) value_was_last_changed_by_user_edit() bool {
+	return model.value_last_changed_by_user_edit_
+}
+
+pub fn (mut model HTMLInputElementModel) set_value_was_last_changed_by_user_edit(value bool) {
+	if model.value_last_changed_by_user_edit_ == value { return }
+	model.value_last_changed_by_user_edit_ = value
+	model.update_validity()
+	mut node := input_element(&model).as_node()
+	node.invalidate_style(.style_change)
+}
+
 pub fn (mut model HTMLInputElementModel) set_dirty_value_flag(flag bool) {
 	model.dirty_value_ = flag
 	model.text_control.dirty_value_flag = flag
@@ -460,6 +472,7 @@ pub fn (mut model HTMLInputElementModel) type_attribute_changed(old_state HTMLIn
 	} else if old_mode != .value && new_mode == .value {
 		model.value_ = element.get_attribute_value('value')
 		model.dirty_value_ = false
+		model.value_last_changed_by_user_edit_ = false
 	} else if old_mode != .filename && new_mode == .filename {
 		model.value_ = ''
 		model.selected_files_ = none
@@ -1289,7 +1302,7 @@ pub fn (mut model HTMLInputElementModel) did_edit_text_node(input_type string, d
 		model.value_ = model.value_sanitization_algorithm(text.data())
 	}
 	model.dirty_value_ = true
-	model.value_last_changed_by_user_edit_ = true
+	if model.value_ != old_value { model.set_value_was_last_changed_by_user_edit(true) }
 	model.text_control.dirty_value_flag = true
 	model.text_control.set_relevant_value(model.value_)
 	if model.value_ != old_value {
@@ -2617,6 +2630,7 @@ pub fn (mut model HTMLInputElementModel) form_associated_element_attribute_chang
 		}
 		'value' {
 			if !model.dirty_value_ {
+				model.value_last_changed_by_user_edit_ = false
 				model.value_ = model.value_sanitization_algorithm(value or { '' })
 				model.text_control.set_relevant_value(model.value_)
 				model.update_shadow_tree()
@@ -2711,6 +2725,7 @@ fn html_element_cloning_steps(source &dom.Element, copy &dom.Node, subtree bool)
 pub fn (model &HTMLInputElementModel) cloned(mut copy HTMLInputElementModel, _ bool) {
 	copy.value_ = model.value_
 	copy.dirty_value_ = model.dirty_value_
+	copy.value_last_changed_by_user_edit_ = model.value_last_changed_by_user_edit_
 	copy.text_control.set_relevant_value(model.text_control.relevant_value())
 	source_input := unsafe { &dom.HTMLInputElement(model.element) }
 	mut copy_input := unsafe { &dom.HTMLInputElement(copy.element) }
@@ -2766,7 +2781,8 @@ pub fn (mut model HTMLInputElementModel) update_validity() {
 	min_length := limited_nonnegative_attribute(element, 'minlength')
 	length := i32(form_string_to_utf16(model.value()).len)
 	// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#setting-maximum-input-length-requirements:-the-maxlength-attribute
-	user_edited := model.dirty_value_ && model.value_last_changed_by_user_edit_
+	length_constraints_apply := model.type_state_ in [.text, .search, .telephone, .url, .email, .password]
+	user_edited := length_constraints_apply && model.dirty_value_ && model.value_last_changed_by_user_edit_
 	model.control.too_long_ = user_edited && max_length >= 0 && length > max_length
 	model.control.too_short_ = user_edited && model.value() != '' && min_length >= 0 && length < min_length
 }
@@ -2782,6 +2798,7 @@ pub fn (mut model HTMLInputElementModel) commit_pending_changes() {
 pub fn (mut model HTMLInputElementModel) reset() {
 	model.user_validity_ = false
 	model.dirty_value_ = false
+	model.value_last_changed_by_user_edit_ = false
 	model.value_ = model.sanitize_value(input_element(&model).get_attribute_value('value'))
 	mut input := unsafe { &dom.HTMLInputElement(model.element) }
 	input.set_checkedness(input_element(&model).has_attribute('checked'), false)
@@ -2799,6 +2816,7 @@ pub fn (mut model HTMLInputElementModel) reset_algorithm() {
 
 pub fn (mut model HTMLInputElementModel) clear() {
 	model.dirty_value_ = false
+	model.value_last_changed_by_user_edit_ = false
 	model.value_ = model.sanitize_value('')
 	mut input := unsafe { &dom.HTMLInputElement(model.element) }
 	input.set_checkedness(input_element(&model).has_attribute('checked'), false)

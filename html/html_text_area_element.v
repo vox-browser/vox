@@ -32,6 +32,18 @@ pub fn (model &HTMLTextAreaElementModel) api_value() string {
 	return normalize_textarea_api_newlines(model.raw_value_)
 }
 
+pub fn (model &HTMLTextAreaElementModel) value_was_last_changed_by_user_edit() bool {
+	return model.value_user_edited
+}
+
+pub fn (mut model HTMLTextAreaElementModel) set_value_was_last_changed_by_user_edit(value bool) {
+	if model.value_user_edited == value { return }
+	model.value_user_edited = value
+	model.update_validity()
+	mut node := textarea_element(&model).as_node()
+	node.invalidate_style(.style_change)
+}
+
 pub fn (mut model HTMLTextAreaElementModel) set_dirty_value_flag(value bool) {
 	model.dirty_value = value
 	model.text.dirty_value_flag = value
@@ -135,6 +147,7 @@ pub fn (model &HTMLTextAreaElementModel) default_tab_index_value() i32 {
 pub fn (mut model HTMLTextAreaElementModel) reset_algorithm() {
 	model.user_validity = false
 	model.dirty_value = false
+	model.value_user_edited = false
 	model.text.dirty_value_flag = false
 	model.set_raw_value(model.default_value())
 	model.sync_text_node_to_api_value()
@@ -144,6 +157,7 @@ pub fn (mut model HTMLTextAreaElementModel) reset_algorithm() {
 
 pub fn (mut model HTMLTextAreaElementModel) clear_algorithm() {
 	model.dirty_value = false
+	model.value_user_edited = false
 	model.text.dirty_value_flag = false
 	model.set_raw_value('')
 	model.sync_text_node_to_api_value()
@@ -155,6 +169,7 @@ pub fn (mut model HTMLTextAreaElementModel) clear_algorithm() {
 pub fn (model &HTMLTextAreaElementModel) cloned(mut copy HTMLTextAreaElementModel, _ bool) {
 	copy.set_raw_value(model.raw_value_)
 	copy.dirty_value = model.dirty_value
+	copy.value_user_edited = model.value_user_edited
 	copy.text.dirty_value_flag = model.text.dirty_value_flag
 }
 
@@ -265,11 +280,12 @@ pub fn (mut model HTMLTextAreaElementModel) form_associated_element_attribute_ch
 
 pub fn (mut model HTMLTextAreaElementModel) did_edit_text_node(input_type string, data ?string) {
 	text_node := model.text_node_ or { return }
+	old_value := model.api_value()
 	model.set_raw_value(text_node.data())
 	// The first edit is already dirty when listeners run. Reentrant value or
 	// defaultValue access must not replace that edit with the default text.
 	model.dirty_value = true
-	model.value_user_edited = true
+	if model.api_value() != old_value { model.set_value_was_last_changed_by_user_edit(true) }
 	model.text.dirty_value_flag = true
 	model.dispatch_input_event(input_type, data)
 	model.user_validity = true
