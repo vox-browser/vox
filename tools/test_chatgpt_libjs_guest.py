@@ -388,6 +388,10 @@ def verify_shutdown_cache(capture, shutdown, lookup_only):
         raise RuntimeError('The live reply audit recorded no compiled LibJS execution')
     if lookup_only and (not native_lookup_only_verified(capture, shutdown) or before['cache_hits'] == 0):
         raise RuntimeError('Live reply and shutdown did not verify native reuse without compilation')
+    return dict(abi=after['abi'], lookup_only=after['lookup_only'],
+                native_entries=shutdown['native_execution']['entries'], cache_hits=after['cache_hits'],
+                cache_misses=after['cache_misses'], compiled_bodies=after['compiled_executables'],
+                compiler_invocations=after.get('compiler_invocations'))
 
 
 def wait_for_code_cache_helpers(executable, profile, timeout=8):
@@ -528,6 +532,7 @@ def conversation_transfer_trace(transfer_log, audit_path):
 def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, record_fault_location=False,
           *, trace_transfers=False, engine='libjs'):
     follow_up = follow_up or reload
+    lookup_only = lookup_seed is not None
     output.mkdir(parents=True)
     control = output / 'control'
     control.mkdir()
@@ -618,16 +623,17 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
                     response = driver.request('reload')['result']
                     if response.get('requested') is not True:
                         raise RuntimeError(response.get('error', 'The reload shortcut was rejected'))
+                    reload_result = result['reload'] = dict(earlier_navigation_start_ms=earlier_start)
                     reloaded = observe(audit_path, process, 75,
                                        lambda a: reloaded_conversation(a, path, earlier_start),
                                        'the composer after reloading the conversation URL')
-                    if engine == 'libjs':
-                        verify_shutdown_cache(cache, json.loads(shutdown_path.read_text()), lookup_seed is not None)
                     guest_runtime_gate(reloaded, engine)
                     reloaded_start = reloaded['navigation_start_ms']
                     outcome = reloaded_conversation(reloaded, path, earlier_start)
-                    reload_result = result['reload'] = dict(earlier_navigation_start_ms=earlier_start,
-                        navigation_start_ms=reloaded_start, outcome=outcome, settled_url=reloaded['url'])
+                    reload_result.update(navigation_start_ms=reloaded_start, outcome=outcome, settled_url=reloaded['url'])
+                    if engine == 'libjs':
+                        retired = json.loads(shutdown_path.read_text())
+                        reload_result['retired_native_cache_shutdown'] = verify_shutdown_cache(cache, retired, lookup_only)
                     focus_composer(driver, audit_path, process, reloaded)
                     submit_prompt(driver, audit_path, process, RELOAD_PROMPT, reload_result)
 
@@ -664,11 +670,7 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
             if engine == 'libjs' and not (result.get('error') or result.get('shutdown_error') or result['browser_exit']):
                 try:
                     shutdown = json.loads(shutdown_path.read_text())
-                    verify_shutdown_cache(cache, shutdown, lookup_seed is not None)
-                    native = shutdown['native']
-                    result['native_cache_shutdown'] = dict(abi=native['abi'], lookup_only=native['lookup_only'],
-                        native_entries=shutdown['native_execution']['entries'], cache_hits=native['cache_hits'],
-                        cache_misses=native['cache_misses'], compiled_bodies=native['compiled_executables'])
+                    result['native_cache_shutdown'] = verify_shutdown_cache(cache, shutdown, lookup_only)
                     result['code_cache_helpers_drained'] = wait_for_code_cache_helpers(executable, profile)
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                     result['shutdown_error'] = str(error)

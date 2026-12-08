@@ -452,7 +452,10 @@ int main(int argc, char **argv)
         capture = cache_receipt()
         shutdown = copy.deepcopy(capture)
         shutdown['native_execution']['entries'] += 1
-        verify_shutdown_cache(capture, shutdown, lookup_only=False)
+        shutdown['native']['compiler_invocations'] = 3
+        self.assertEqual(verify_shutdown_cache(capture, shutdown, lookup_only=False),
+                         dict(abi='test-abi', lookup_only=False, native_entries=6, cache_hits=2,
+                              cache_misses=1, compiled_bodies=1, compiler_invocations=3))
         for name, alternate in [('abi', 'unrelated-abi'), ('cache_hits', 0), ('lookup_only', True)]:
             with self.subTest(name=name):
                 unrelated = copy.deepcopy(shutdown)
@@ -466,7 +469,9 @@ int main(int argc, char **argv)
         capture = cache_receipt(lookup_only=True)
         shutdown = copy.deepcopy(capture)
         shutdown['native']['cache_misses'] += 1
-        verify_shutdown_cache(capture, shutdown, lookup_only=True)
+        summary = verify_shutdown_cache(capture, shutdown, lookup_only=True)
+        self.assertEqual(summary['compiler_invocations'], 0)
+        self.assertEqual(summary['cache_misses'], 2)
         shutdown['native']['compiled_executables'] = 1
         with self.assertRaises(RuntimeError):
             verify_shutdown_cache(capture, shutdown, lookup_only=True)
