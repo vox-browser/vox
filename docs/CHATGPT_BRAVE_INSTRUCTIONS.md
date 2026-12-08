@@ -71177,3 +71177,156 @@ built-in display with LibJS and zero native script errors. ChatGPT
 requested sign-in before the first reply. The browser exited zero,
 the verifier drained one bytecode helper, and the verifier and
 guard reported exit 1 for the sign-in prompt.
+
+### Collect export names directly from a single indexed list
+
+LibJS collects export names during linking and namespace creation. For
+each new name, the general path scans the names it has already collected.
+When a module has a single named export list and its existing position
+index contains a row for every entry, each name is already known to be
+distinct. LibJS now copies those names in declaration order. Multiple
+lists, star re-exports, and incomplete indexes use the general path.
+`VOX_LIBJS_COLLECT_INDEXED_EXPORT_NAMES=0` selects the general path
+without changing the bytecode-cache identity.
+
+#### Archived export enumeration fixture
+
+All 16 sealed ChatGPT modules from the export-index study qualified.
+A fresh fixture process parsed the original module bytes and built the
+module summaries before taking its first counter reading. Each
+measured interval collected all 1,330 export names 50 times. Every
+run verified the complete name arrays and their order. No author
+code ran. The same production-preallocation executable ran both
+settings in seven alternating pairs.
+
+| Pair | Scan retired instructions | Indexed collection retired instructions |
+| ---: | ---: | ---: |
+| 1 | 281,932,482 | 6,616,012 |
+| 2 | 281,332,902 | 6,655,879 |
+| 3 | 281,644,632 | 6,651,443 |
+| 4 | 281,169,419 | 6,658,801 |
+| 5 | 281,232,229 | 6,695,354 |
+| 6 | 281,537,618 | 6,637,595 |
+| 7 | 281,843,806 | 6,761,447 |
+
+The median fell from 281,537,618 to 6,655,879 retired instructions
+(-97.64%). Dividing by the 50 repetitions gives 5.63 million and
+133,118 instructions per pass over the 16 modules. The executable
+SHA-256 was
+`6187a31d0be3fea63cf2eafe6f1cdf1642748a13e82559ed10c4318b9d29fcd4`.
+The fixture source SHA-256 was
+`03109d29a7c66511f4092d02a19b85b360022d97e23b51fb66a30e818e54d9f8`.
+The build used staged V 0.5.3 with `-enable-globals -cc clang
+-memory-limit 10G -prod -prealloc -gc none -d vox_js_heap`.
+
+The implementation is in `d749a71d0`. The module graph and code-cache
+suites passed with both settings in default GC, no GC and production
+preallocation. Dynamic import passed in production preallocation with
+both settings, including fresh-VM native reuse with compilation
+disabled. An additional module graph run passed with name collection
+enabled and the underlying lookup index disabled. The regression
+checks source order after reading the bytecode cache, UTF-16 and
+empty names, exact collision fallback, and a star export that repeats
+an explicitly exported name. The exact AST corpus passed 99 of 100
+fixtures and exited 1 on the existing `classes.js` difference.
+
+#### Production replay
+
+The published build used 33 parallel production C units and passed the
+headless smoke test. Executable SHA-256 was
+`6d8c5f8eaf4f4016391bea9ef6f5a7de4a48c05142bb0b8edf97dbbb645021e7`.
+The build began at `d749a71d0` and verified at `5f4aab791`, with
+the same input seal
+`65d002630a441a389737fe577e037ad1610914f91f02bbcee7728b18f4069126`.
+The build and smoke guards exited zero.
+
+The replay used original author scripts, fresh private profiles and HTTP
+caches, an unfocused 1024×768 CSS-pixel viewport at 2× scale, and a
+five-second settle. The archive served responses at their original origins.
+OS file and shader caches were retained between trials. Core Graphics
+verified window bounds on the laptop's built-in display. Archive
+manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+The comparison starts at exclusive resource coalition creation and
+includes exited owned helpers. Vox ends at the encoded document PNG
+marker. Brave's interval brackets screenshot encoding and CDP
+delivery. The counters exclude GPU and outside-coalition work.
+
+| Cold control pair | Scan | Indexed collection | Compiled bodies, scan / indexed |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,462,801,077 | 24,066,881,698 | 6,947 / 7,202 |
+| 2 | 24,052,301,513 | 23,439,039,966 | 7,073 / 6,555 |
+| 3 | 24,710,785,969 | 23,879,492,371 | 7,078 / 6,694 |
+| 4 | 25,205,738,684 | 23,931,510,269 | 6,437 / 7,465 |
+
+The indexed median was 23,905,501,320, down from 24,586,793,523
+(-2.77%). All four pairs used fewer instructions with the indexed
+path. Compilation counts varied across the runs. All eight captures
+matched the reference pixels, passed the content and ownership checks,
+and evaluated all 16 fixture modules under LibJS. The driver and guard
+exited zero. The guard adopted 16 processes and sampled 763,363,328
+bytes peak RSS. Observed one-minute load averages at launch ranged
+from 26.03 to 37.68 on 18 CPUs.
+
+#### Seven cold launch pairs against Brave
+
+Brave reported `Chrome/158.0.8127.108`. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox launch instructions | Brave launch interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,387,929,632 | 17,125,574,851–17,164,383,030 | 6,817 |
+| 2 | 24,432,246,995 | 16,975,307,638–16,988,660,456 | 7,077 |
+| 3 | 24,027,207,567 | 16,917,724,389–16,942,380,297 | 6,944 |
+| 4 | 23,893,643,520 | 16,932,590,962–16,945,187,947 | 7,206 |
+| 5 | 23,585,848,099 | 17,226,004,025–17,228,232,484 | 6,948 |
+| 6 | 23,589,248,903 | 17,035,911,308–17,044,696,131 | 6,689 |
+| 7 | 24,175,927,574 | 16,982,855,234–16,990,725,798 | 7,075 |
+
+Vox's median was 24,027,207,567. Brave's median lower bound was
+16,982,855,234. The highest Vox total divided by the lowest Brave lower
+bound was 1.44418. All 14 captures matched the reference pixels and
+passed the content, ownership, and laptop placement checks. Each Vox
+trial evaluated the 16 fixture modules under LibJS. All browser exits
+were zero. The driver and guard returned 1 because the benchmark's
+95% instruction target failed. The guard adopted 58 processes and
+sampled 869,941,248 bytes peak RSS. One-minute load averages at launch
+ranged from 22.23 to 33.32 on 18 CPUs.
+
+#### Compiled-cache reuse and live ChatGPT
+
+A fresh archived process opened a private copy of the indexed
+control's trained cache with compilation disabled. The complete
+document was active under LibJS. Capture and shutdown each reported
+3,608 native cache hits, 803 misses, and zero compiler invocations.
+The capture recorded 328,078 compiled native entries and zero native
+script errors. The browser and guard exited zero. The guard sampled
+580,894,720 bytes peak RSS.
+
+The same executable loaded live signed-out ChatGPT on the laptop's
+built-in display and returned “hello.” The reply audit recorded
+1,156,896 native entries and zero script errors. The verifier
+drained one bytecode helper on exit. The browser, verifier, and
+guard exited zero, with 950,108,160 bytes peak sampled RSS.
+
+Two additional matched pairs copied the same indexed control's native
+cache into fresh profiles with the compiler disabled. All four
+captures matched the reference pixels and passed the content,
+ownership, and built-in display checks. Every process performed 101
+background parses. Capture and shutdown verified zero compiler
+invocations. Each capture reopened at least 3,606 native bodies.
+
+| Trained-cache pair | Scan instructions | Indexed collection instructions | Native hits, scan / indexed |
+| ---: | ---: | ---: | ---: |
+| 1 | 21,394,033,373 | 21,559,788,020 | 3,609 / 3,607 |
+| 2 | 21,242,254,981 | 22,019,732,688 | 3,607 / 3,606 |
+
+The indexed median was 2.21% higher in these two pairs. Native cache
+misses ranged from 796 to 805. The guard exited zero, adopted ten
+processes, and measured 598,491,136 bytes peak RSS. The isolated
+fixture establishes the enumeration saving. The cold and trained
+launch controls give mixed results for the full page.
