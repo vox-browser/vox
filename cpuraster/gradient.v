@@ -230,9 +230,9 @@ fn canvas_gradient_shader(gradient CanvasGradient, m Matrix) CanvasShader {
 		colors << [gradient.stops[i + 1], gradient.stops[i + 2], gradient.stops[i + 3],
 			gradient.stops[i + 4]]!
 	}
-	// ValidGradient(): at least one color.
+	// An empty CanvasGradient is transparent black, including copy compositing.
 	if colors.len == 0 {
-		return CanvasShader{}
+		return color_shader([f32(0), 0, 0, 0]!)
 	}
 	gradient_matrix := if local := gradient.local_transform {
 		combined := sk_concat(canvas_affine([m.a, m.b, m.c, m.d, m.e, m.f]!), canvas_affine(local))
