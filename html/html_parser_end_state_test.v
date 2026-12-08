@@ -131,6 +131,28 @@ fn test_parser_end_dispatches_readiness_after_pending_microtasks() {
 	assert order.events == ['microtask', 'DOMContentLoaded']
 }
 
+fn test_parser_end_queues_load_from_the_dom_content_loaded_task() {
+	mut document := dom.Document.create(dom.URL{value: 'https://example.test/parser-ready-load'})
+	defer { document.finalize() }
+	_ = WindowModel.create_top_level(document, none, 'parser-ready-load')!
+	document.set_ready_to_run_scripts()
+	HTMLParser.the_end(document, none)
+	state := unsafe { &HTMLParserEndState(document.html_parser_end_state()) }
+	process_event_loop_until(fn [document] () bool { return document.has_claimed_dom_content_loaded() })
+	assert document.has_claimed_dom_content_loaded()
+	assert document.readiness() == .interactive
+	if !eager_parser_end_layout && !retain_parser_end_progress_turn {
+		if retain_parser_load_progress_turn || retain_parser_end_progress_layout {
+			assert state.phase() == .waiting_for_asap_scripts
+		} else {
+			assert state.phase() == .completion_queued
+			assert !state.has_pending_check()
+		}
+	}
+	process_event_loop_until(fn [document] () bool { return document.readiness() == .complete })
+	assert document.readiness() == .complete
+}
+
 fn test_parser_end_queues_load_only_after_the_last_local_delay() {
 	mut document := dom.Document.create(dom.URL{value: 'https://example.test/parser-load-order'})
 	defer { document.finalize() }

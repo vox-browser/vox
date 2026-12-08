@@ -746,6 +746,7 @@ pub struct HTMLParserEndState {
 mut:
 	phase_        HTMLParserEndPhase = .waiting_for_deferred_scripts
 	check_pending bool
+	readiness_event_owns_load_continuation bool
 	document      &dom.Document = unsafe { nil }
 	parser        ?&HTMLParser
 	document_stream_generation u64
@@ -777,6 +778,7 @@ fn html_parser_end_state_schedule_callback(target voidptr) {
 
 pub fn (mut state HTMLParserEndState) schedule_progress_check() {
 	if state.phase_ == .completed || state.check_pending || state.document.has_been_destroyed()
+		|| state.readiness_event_owns_load_continuation
 		|| state.document_stream_generation != state.document.html_parser_stream_generation() {
 		return
 	}
@@ -790,15 +792,13 @@ pub fn (mut state HTMLParserEndState) schedule_progress_check() {
 		}
 		// For a top-level document the completion task owns the only
 		// required layout flush. It will recheck delays from child frames.
-		if navigable := state.document.navigable() {
-			if navigable.container() == none && state.document.pending_module_readiness_scripts == 0
-				&& !state.document.has_scripts_to_execute_as_soon_as_possible() {
-				if parser_load_progress_diagnostics {
-					eprintln('VOX_PARSER_LOAD_PROGRESS direct_completion=1')
-				}
-				state.complete(checkpoint_before_load: true)
-				return
+		if parser_end_is_top_level(state.document) && state.document.pending_module_readiness_scripts == 0
+			&& !state.document.has_scripts_to_execute_as_soon_as_possible() {
+			if parser_load_progress_diagnostics {
+				eprintln('VOX_PARSER_LOAD_PROGRESS direct_completion=1')
 			}
+			state.complete(checkpoint_before_load: true)
+			return
 		}
 	}
 	state.check_pending = true
@@ -917,13 +917,25 @@ fn parser_end_navigable_container_is_rendered(document &dom.Document) bool {
 fn (mut state HTMLParserEndState) advance_to_asap_scripts_phase(checkpoint_before_event bool) {
 	document := state.document
 	generation := state.document_stream_generation
-	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [document, generation, checkpoint_before_event] () {
+	state.phase_ = .waiting_for_asap_scripts
+	state.readiness_event_owns_load_continuation = checkpoint_before_event && !retain_parser_load_progress_turn
+		&& !retain_parser_end_progress_layout && parser_end_is_top_level(document)
+	state_pointer := voidptr(state)
+	owns_load_continuation := state.readiness_event_owns_load_continuation
+	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [document, generation, checkpoint_before_event, state_pointer, owns_load_continuation] () {
 		// The early enqueue skips the progress task's microtask checkpoint.
 		// Jobs can replace this input stream, so validate it afterwards.
 		if checkpoint_before_event { perform_a_microtask_checkpoint() }
 		if document.has_been_destroyed() || generation != document.html_parser_stream_generation() { return }
 		mut allocations := enter_html_document_storage(document)
 		defer { allocations.finish() }
+		defer {
+			if owns_load_continuation && !document.has_been_destroyed()
+				&& generation == document.html_parser_stream_generation() {
+				mut end_state := unsafe { &HTMLParserEndState(state_pointer) }
+				end_state.finish_readiness_event_task()
+			}
+		}
 		mut mutable_document := unsafe { &dom.Document(document) }
 		if !mutable_document.claim_readiness_event('DOMContentLoaded') {
 			return
@@ -933,7 +945,23 @@ fn (mut state HTMLParserEndState) advance_to_asap_scripts_phase(checkpoint_befor
 		if generation != document.html_parser_stream_generation() { return }
 		mutable_document.mark_dom_content_loaded_event_end()
 	})
-	state.phase_ = .waiting_for_asap_scripts
+}
+
+fn parser_end_is_top_level(document &dom.Document) bool {
+	navigable := document.navigable() or { return false }
+	return navigable.container() == none
+}
+
+fn (mut state HTMLParserEndState) finish_readiness_event_task() {
+	state.readiness_event_owns_load_continuation = false
+	// The event has run. A pending script still needs ordinary progress
+	// checks. Otherwise the last current blocker will wake the load phase.
+	if state.document.has_claimed_dom_content_loaded()
+		&& !state.document.has_scripts_to_execute_as_soon_as_possible()
+		&& state.document.pending_module_readiness_scripts == 0 {
+		state.phase_ = .waiting_for_load_event_delay
+	}
+	state.schedule_progress_check()
 }
 
 @[params]
