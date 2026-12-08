@@ -1432,7 +1432,7 @@ fn (mut vm VM) compile_or_load_script(mut script Script) !&Executable {
 fn (mut vm VM) cached_function_executable(function &ECMAScriptFunction) ?&Executable {
 	parsed := function.parsed_source() or { return none }
 	mut source := code_cache_entry(parsed) or { return none }
-	if source.bytes.len == 0 || !function.data.released { return none }
+	if source.bytes.len == 0 { return none }
 	table_index := source.function_index(parsed, function.data) or { -1 }
 	class_element := if table_index >= 0 { -1 } else { source.synthesized_records()[voidptr(function.data)] or { return none } }
 	offset := if table_index >= 0 {

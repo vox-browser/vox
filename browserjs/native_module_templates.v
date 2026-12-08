@@ -3,6 +3,7 @@ module browserjs
 
 import libjs
 import os
+import platform
 import time
 
 const prioritize_held_native_templates = os.getenv('VOX_LIBJS_NATIVE_PRIORITIZE_HELD_TEMPLATES') == '1'
@@ -12,6 +13,7 @@ const native_template_priority_burst = 4
 @[heap]
 struct NativeModulePreparationJob {
 	module_record &libjs.SourceTextModule
+	cached_bytecode_only bool
 mut:
 	index int
 	priority_batches_passed int
@@ -20,32 +22,53 @@ mut:
 pub struct NativeModulePreparationAudit {
 pub mut:
 	requested_modules     int
+	cached_bytecode_modules int
 	completed_modules     int
 	pending_modules       int
 	prepared_functions    int
 	queued_functions      int
 	reused_batch_receipts int
 	unsupported_functions int
+	deferred_functions    int
 	yielded_to_executed_keys int
 	diagnostics           []string
 }
 
 fn (mut runtime Runtime) queue_native_module_templates(module_record &libjs.SourceTextModule) {
+	// A cache hit does not need a template job. Revisit misses register this
+	// module later while the native cache is idle.
+	if module_record.parsed.is_from_code_cache() { return }
+	runtime.enqueue_native_module_template_job(module_record, false)
+}
+
+fn (mut runtime Runtime) queue_cached_native_module_misses() {
+	for filename in runtime.agent_vm.missed_unqueued_native_modules() {
+		module_record := runtime.libjs_modules_[filename] or { continue }
+		if module_record.parsed.is_from_code_cache() {
+			runtime.enqueue_native_module_template_job(module_record, true)
+		}
+	}
+}
+
+fn (mut runtime Runtime) enqueue_native_module_template_job(module_record &libjs.SourceTextModule,
+	cached_bytecode_only bool) {
 	if !runtime.libjs_native_cache_enabled_ || runtime.libjs_native_cache_failed_ || runtime.closed {
 		return
 	}
-	// Preparing templates compiles uncalled functions from syntax; a module
-	// loaded from the compiled-code cache has none and would parse again.
-	if module_record.parsed.is_from_code_cache() { return }
 	key := voidptr(module_record)
 	if runtime.libjs_native_template_seen_[key] { return }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
 	runtime.libjs_native_template_seen_[key] = true
-	runtime.libjs_native_template_jobs_ << &NativeModulePreparationJob{ module_record: module_record }
+	runtime.libjs_native_template_jobs_ << &NativeModulePreparationJob{
+		module_record: module_record, cached_bytecode_only: cached_bytecode_only
+	}
 	runtime.agent_vm.register_native_module_template_source(module_record)
-	if runtime.scripting_settings_ != none {
+	if !cached_bytecode_only && runtime.scripting_settings_ != none {
 		runtime.agent_vm.reserve_native_template_bytecode(module_record.parsed)
 	}
 	runtime.libjs_native_template_audit_.requested_modules++
+	if cached_bytecode_only { runtime.libjs_native_template_audit_.cached_bytecode_modules++ }
 }
 
 fn (runtime &Runtime) has_pending_native_module_templates() bool {
@@ -100,7 +123,7 @@ fn (mut runtime Runtime) prepare_native_module_templates_batch() {
 	if report_native_template_order && selected != 0 {
 		eprintln('LibJS template queue: prioritized ${module_record.parsed.source_text.len} source bytes at function ${job.index}')
 	}
-	result := module_record.prepare_native_function_templates(mut runtime.agent_vm, job.index, 128) or {
+	result := runtime.prepare_native_module_template_job(mut module_record, job) or {
 		if runtime.libjs_native_template_audit_.diagnostics.len < 16 {
 			runtime.libjs_native_template_audit_.diagnostics << '${module_record.filename()}: ${err.msg()}'
 		}
@@ -115,6 +138,7 @@ fn (mut runtime Runtime) prepare_native_module_templates_batch() {
 	runtime.libjs_native_template_audit_.queued_functions += result.queued
 	runtime.libjs_native_template_audit_.reused_batch_receipts += result.reused_batch_receipts
 	runtime.libjs_native_template_audit_.unsupported_functions += result.unsupported
+	runtime.libjs_native_template_audit_.deferred_functions += result.deferred
 	for message in result.diagnostics {
 		if runtime.libjs_native_template_audit_.diagnostics.len < 16 {
 			runtime.libjs_native_template_audit_.diagnostics << message
@@ -125,4 +149,12 @@ fn (mut runtime Runtime) prepare_native_module_templates_batch() {
 		runtime.libjs_native_template_audit_.completed_modules++
 		runtime.agent_vm.finish_native_module_template_source(module_record)
 	}
+}
+
+fn (mut runtime Runtime) prepare_native_module_template_job(mut module_record libjs.SourceTextModule,
+	job &NativeModulePreparationJob) !libjs.NativeModuleTemplateBatch {
+	if job.cached_bytecode_only {
+		return module_record.prepare_cached_native_function_templates(mut runtime.agent_vm, job.index, 128)
+	}
+	return module_record.prepare_native_function_templates(mut runtime.agent_vm, job.index, 128)
 }

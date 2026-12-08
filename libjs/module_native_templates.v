@@ -30,6 +30,19 @@ fn (mut cache NativeCodeCache) note_module_template_source_miss(filename Utf16St
 	cache.module_template_sources[key] = source
 }
 
+// A document can recover native coverage for a bytecode-cache module after
+// the first native miss, without keeping template jobs for every warm module.
+pub fn (vm &VM) missed_unqueued_native_modules() []string {
+	tier := vm.native_tier or { return []string{} }
+	cache := tier.persistent or { return []string{} }
+	if !cache.scope_revisit_templates || cache.stats.cache_misses == 0 { return []string{} }
+	mut filenames := []string{}
+	for filename, source in cache.module_template_sources {
+		if source.missed && !source.queued { filenames << filename }
+	}
+	return filenames
+}
+
 pub fn (mut vm VM) register_native_module_template_source(module_record &SourceTextModule) {
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
@@ -84,15 +97,18 @@ pub:
 	queued      int
 	reused_batch_receipts int
 	unsupported int
+	deferred int
 	diagnostics []string
 }
 
 struct NativeTemplatePreparation {
+	cached_bytecode_only bool
 mut:
 	prepared    int
 	queued      int
 	reused_batch_receipts int
 	unsupported int
+	deferred int
 	diagnostics []string
 	lookup      NativeBatchReceiptLookup
 	compiler_stack_minimum uint
@@ -172,18 +188,36 @@ fn (mut result NativeTemplatePreparation) prepare_function(mut vm VM, mut cache 
 		function.field_initializer_name = name
 		function.has_field_initializer_name = true
 	}
-	stack_minimum := if reuse_native_template_stack_bounds { &result.compiler_stack_minimum } else { unsafe { nil } }
-	executable := function.compile_with_lexical_registers(mut vm, LexicalRegisterExclusions{}, stack_minimum) or {
-		// Failure to restore the source affects the entire batch. Ordinary
-		// bytecode failures after syntax attaches remain local to one body.
-		if parsed := function.parsed_source() {
-			if parsed.syntax_released && data.released { return err }
+	executable := if result.cached_bytecode_only {
+		shareable := function.can_share_function_compilation()
+		if !shareable && !function.is_class_element() {
+			result.deferred++
+			return
 		}
-		result.unsupported++
-		if result.diagnostics.len < 16 {
-			result.diagnostics << '${filename}:${data.source_text_start}: ${err.msg()}'
+		if existing := function.cached_function_compilation() {
+			existing
+		} else {
+			cached := vm.cached_function_executable(function) or {
+				result.deferred++
+				return
+			}
+			if shareable { function.remember_function_compilation(cached) }
+			cached
 		}
-		return
+	} else {
+		stack_minimum := if reuse_native_template_stack_bounds { &result.compiler_stack_minimum } else { unsafe { nil } }
+		function.compile_with_lexical_registers(mut vm, LexicalRegisterExclusions{}, stack_minimum) or {
+			// Failure to restore the source affects the entire batch. Ordinary
+			// bytecode failures after syntax attaches remain local to one body.
+			if parsed := function.parsed_source() {
+				if parsed.syntax_released && data.released { return err }
+			}
+			result.unsupported++
+			if result.diagnostics.len < 16 {
+				result.diagnostics << '${filename}:${data.source_text_start}: ${err.msg()}'
+			}
+			return
+		}
 	}
 	result.queue(executable, mut cache)
 	result.prepare_initializers(mut vm, mut cache, executable, filename)!
@@ -205,6 +239,17 @@ fn (mut result NativeTemplatePreparation) prepare_initializers(mut vm VM, mut ca
 // Constants and register layouts stay in the module's own realm; machine code
 // will still read each actual invocation's values and defining environment.
 pub fn (mut module_record SourceTextModule) prepare_native_function_templates(mut vm VM, start int, limit int) !NativeModuleTemplateBatch {
+	return module_record.prepare_native_template_range(mut vm, start, limit, false)
+}
+
+// A revisit can prepare stored bodies without asking the parser to fill holes
+// in the bytecode cache. Missing or unusable bytecode is deferred to a call.
+pub fn (mut module_record SourceTextModule) prepare_cached_native_function_templates(mut vm VM, start int, limit int) !NativeModuleTemplateBatch {
+	return module_record.prepare_native_template_range(mut vm, start, limit, true)
+}
+
+fn (mut module_record SourceTextModule) prepare_native_template_range(mut vm VM, start int, limit int,
+	cached_bytecode_only bool) !NativeModuleTemplateBatch {
 	if start < 0 || limit <= 0 { return error('Invalid native function template range') }
 	if !vm.native_code_cache_is_idle() {
 		return error('Native template preparation requires an idle VM')
@@ -220,8 +265,13 @@ pub fn (mut module_record SourceTextModule) prepare_native_function_templates(mu
 	context.script_or_module = ScriptOrModule.from_module(Module(&module_record))
 	vm.push_execution_context_checked(mut context)!
 	defer { vm.pop_current_context() }
-	source := module_record.compile_module(mut vm)!
-	return prepare_native_source_templates(mut vm, mut cache, source, module_record.module_filename, start, limit)
+	source := if cached_bytecode_only {
+		module_record.module_executable or { return error('Cached native templates require a linked module') }
+	} else {
+		module_record.compile_module(mut vm)!
+	}
+	return prepare_native_source_templates(mut vm, mut cache, source, module_record.module_filename,
+		start, limit, cached_bytecode_only)
 }
 
 // The idle key resolver can stop deferring new keys before a document has
@@ -251,19 +301,19 @@ pub fn (mut script Script) prepare_native_function_templates(mut vm VM, start in
 	vm.push_execution_context_checked(mut context)!
 	defer { vm.pop_current_context() }
 	source := if cached := script.cached_executable { cached } else { vm.compile_or_load_script(mut script)! }
-	return prepare_native_source_templates(mut vm, mut cache, source, script.filename, start, limit)
+	return prepare_native_source_templates(mut vm, mut cache, source, script.filename, start, limit, false)
 }
 
 fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source &Executable,
-	filename string, start int, limit int) !NativeModuleTemplateBatch {
+	filename string, start int, limit int, cached_bytecode_only bool) !NativeModuleTemplateBatch {
 	parsed := source.parsed_source
 	if parsed == unsafe { nil } { return error('Native template preparation requires a parsed source') }
 	released := parsed.syntax_released
-	if !native_template_syntax_on_demand { parsed.ensure_syntax()! }
+	if !cached_bytecode_only && !native_template_syntax_on_demand { parsed.ensure_syntax()! }
 	table := &parsed.function_table
 	count := table.entries.len
 	end := if limit > count - start { count } else { start + limit }
-	mut result := NativeTemplatePreparation{}
+	mut result := NativeTemplatePreparation{cached_bytecode_only: cached_bytecode_only}
 	if start == 0 { result.prepare_initializers(mut vm, mut cache, source, filename)! }
 	for index in start .. end {
 		// Released sources still own their function records. Compilation can
@@ -281,6 +331,7 @@ fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source 
 		queued: result.queued
 		reused_batch_receipts: result.reused_batch_receipts
 		unsupported: result.unsupported
+		deferred: result.deferred
 		diagnostics: result.diagnostics
 	}
 }

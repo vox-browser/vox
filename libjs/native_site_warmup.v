@@ -301,7 +301,7 @@ fn prepare_site_program(mut vm VM, mut cache NativeCodeCache, realm &Realm, sour
 	mut index := 0
 	for {
 		batch := prepare_native_source_templates(mut vm, mut cache, executable, source.filename,
-			index, 128)!
+			index, 128, false)!
 		templates.unsupported += batch.unsupported
 		for diagnostic in batch.diagnostics {
 			if templates.diagnostics.len == 16 { break }

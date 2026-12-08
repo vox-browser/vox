@@ -195,6 +195,7 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 				return
 			}
 			runtime.libjs_native_cache_deadline_ = now
+			runtime.queue_cached_native_module_misses()
 			defer_templates := runtime.agent_vm.should_defer_native_template_preparation()
 			if runtime.has_pending_native_module_templates() {
 				if defer_templates {
