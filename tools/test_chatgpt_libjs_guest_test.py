@@ -1,6 +1,6 @@
 import unittest
 
-from test_chatgpt_libjs_guest import PROMPT, focused_editor, visible_turn
+from test_chatgpt_libjs_guest import PROMPT, focused_editor, verified_browser_revision, visible_turn
 
 
 def element(text, *, y=20, width=30, **attributes):
@@ -15,6 +15,15 @@ def audit(**selections):
 
 
 class GuestAuditTest(unittest.TestCase):
+    def test_live_verifier_reports_the_revision_of_the_published_binary(self):
+        receipt = dict(exit=0, executable_sha256='published-executable',
+                       request=dict(head='queued-revision'), verified_inputs=dict(head='built-revision'))
+        self.assertEqual(verified_browser_revision(receipt, 'published-executable'), 'built-revision')
+        with self.assertRaises(RuntimeError):
+            verified_browser_revision(receipt, 'different-executable')
+        with self.assertRaises(RuntimeError):
+            verified_browser_revision(dict(receipt, exit=1), 'published-executable')
+
     def test_desktop_message_roles_take_precedence(self):
         self.assertEqual(visible_turn(audit(user=[element(PROMPT)], assistant=[element('hello')])),
                          'message roles')

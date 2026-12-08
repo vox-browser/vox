@@ -159,6 +159,12 @@ def observe(path, process, timeout, predicate, stage):
     raise TimeoutError(f'Timed out waiting for {stage}')
 
 
+def verified_browser_revision(receipt, executable_sha256):
+    if receipt['exit'] != 0 or receipt['executable_sha256'] != executable_sha256:
+        raise RuntimeError('The executable did not match a successful production build receipt')
+    return receipt['verified_inputs']['head']
+
+
 def check(output, laptop):
     output.mkdir(parents=True)
     control = output / 'control'
@@ -188,8 +194,9 @@ def check(output, laptop):
                    '--window-width=1024', '--window-height=880', URL]
         files = [library, *(path for path in executable.parent.parent.rglob('*') if path.is_file())]
         pins = fingerprint(files)
-        result.update(command=command, executable_sha256=pins[str(executable)]['sha256'],
-                      revision=receipt['request']['head'])
+        executable_sha256 = pins[str(executable)]['sha256']
+        result.update(command=command, executable_sha256=executable_sha256,
+                      revision=verified_browser_revision(receipt, executable_sha256))
         with (output / 'browser.log').open('wb') as log, use_laptop_display(laptop) as restore:
             process = subprocess.Popen(command, env=environment, stdout=log, stderr=subprocess.STDOUT)
             result['pid'] = process.pid
