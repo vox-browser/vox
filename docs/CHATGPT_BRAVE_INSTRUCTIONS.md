@@ -70180,3 +70180,42 @@ browser exited zero and the verifier and guard exited 1. The second displayed
 “hello” under LibJS and recorded 1,284,666 native entries at shutdown. The
 browser, verifier and guard exited zero. The earlier live streaming layout
 crash remains unexplained.
+
+### Trace live guest conversation transfers
+
+Commit `b443fa218` adds `--trace-transfers` to
+`tools/test_chatgpt_libjs_guest.py`. The result records the native Enter
+submission timestamp, timestamps and HTTP and libcurl status codes for
+completed guest conversation and requirements POSTs, and the entry-transport
+diagnostic from the final audit. It also writes this summary when the reply
+times out. The summary omits query strings and the verifier removes the
+temporary raw transfer log. All 50 guest-verifier and archive-driver tests passed.
+
+Two exploratory live visits used guarded fresh profiles, the configured
+SOCKS route and the built-in display. Both emitted the entry-transport
+diagnostic. On `16818d577`, the conversation update POST completed with
+HTTP 200 and libcurl result 0, and the page displayed “hello.” On
+`6db659312`, the conversation prepare and requirements POSTs completed
+with HTTP 200 and libcurl result 0. The reply timed out without a completed
+conversation update in the trace. Both browsers exited zero. The first
+verifier and guard exited zero, and the second verifier and guard exited 1.
+The transfer log records completions, so it leaves the state of any
+unfinished or cancelled request unresolved.
+
+The verifier option reproduced that timeout on `6db659312`, executable
+SHA-256 `4096931661e30973921ccce35e2e6ffcdb5e61ac3b68139cc17810fbc6e0ce66`.
+It retained the three completed setup POSTs and the entry diagnostic in
+`result.json`. Requirements finalization started 2.77 seconds after the
+native Enter request and returned HTTP 200 with libcurl result 0. The trace
+contained no completed conversation update. The built-in display and fault
+recorder checks passed, the browser exited zero, and the verifier and guard
+exited 1. The temporary raw transfer log was removed.
+
+The final verifier ran on `7b6829318`, executable SHA-256
+`6341fd028e7f6147433f46f68bcca114d95815beca9610a65716468ab5a07c0b`.
+That fresh visit displayed “hello” on the built-in display with LibJS,
+1,078,771 native entries at reply capture, and zero uncaught script errors.
+The entry-transport diagnostic was present. The conversation update started
+2.66 seconds after Enter and completed at 4.64 seconds with HTTP 200 and
+libcurl result 0. The browser, verifier and guard exited zero, and the raw
+log was removed.
