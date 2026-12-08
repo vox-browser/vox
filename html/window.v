@@ -235,7 +235,8 @@ pub fn (window &WindowModel) event() ?&dom.Event {
 pub fn (mut window WindowModel) window_open_steps(url string, target string, features string) !WindowOpenResult {
 	opened := window.window_open_steps_internal(url, target, features)!
 	target_context := opened.navigable or { return WindowOpenResult{} }
-	if opened.no_opener == .yes || opened.window_type == .new_with_no_opener {
+	if opened.window_type == .new_with_no_opener
+		|| (opened.no_opener == .yes && target.to_lower() !in ['_self', '_parent', '_top']) {
 		return WindowOpenResult{}
 	}
 	return WindowOpenResult{
