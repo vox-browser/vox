@@ -3,6 +3,152 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 stylesheet link lookup and initial font probing
+
+Commit `009535e53` uses the indexed type selector for fallback stylesheet
+link discovery. Synchronization still checks the exact local name, reads
+current link attributes, and retains existing CSSOM sheets. Its control is
+`VOX_RETAIN_UNIVERSAL_FALLBACK_STYLESHEET_QUERY=1`. Commit `ef2ebe5e3`
+preserves initial style and media evaluation, then skips capture's text
+walk when the document has no registered author faces. During a walk,
+cascades without pending faces skip the code-point probes. Its control
+is `VOX_RETAIN_INITIAL_FONT_WALK=1`.
+
+The focused suites covered tree order, namespaced link candidates,
+removing links, CSSOM edits across media changes, faces added after a
+font-free pass, visible text and collapsed whitespace. Both policies
+passed each suite with V `7ffce10` in default GC and `-gc none`, and
+with the prepared production compiler in `-prealloc -gc none`.
+All runs enabled arena poisoning and the preallocated runs exercised
+it. Compilation used clang, `-enable-globals` and `-memory-limit 10G`.
+The six compile guards exited zero and peaked at 1,944,305,664,
+1,926,955,008, 2,104,885,248, 3,251,257,344, 3,234,332,672, and
+3,268,608,000 bytes. The existing local-file stylesheet media test
+failed at `insert_rule()` with a cross-origin error in both lookup
+modes. The new regression fixture used an in-memory same-origin
+HTTPS response and passed in both modes.
+
+The 148 responses were recaptured from the original August 23 HTML
+and its resources. All archive responses were HTTP 200. This seal uses
+the same fixed guest cookie, clock, random value, and scroll anchoring
+policy with a different injection spelling. Its manifest SHA-256 was
+`c2bb40d4e5dadaf3d23c8e1471e1078313c57569b14c7eb7aeb54e6484f9f718`,
+and its patched main body SHA-256 was
+`791694f628acbeb08786d24bf16fc1ac28279d067ab7998e1328d529f6e7de7e`.
+The archive guard exited zero at 111,017,984 sampled bytes.
+
+Four headless baseline traces used verified head `d749a71d0` and
+executable SHA-256
+`6d8c5f8eaf4f4016391bea9ef6f5a7de4a48c05142bb0b8edf97dbbb645021e7`.
+The first typed tree build took 14–22 ms, flow and geometry took
+33–58 ms, and DOM attachment took 3–7 ms. The ten sheets contained no
+`@font-face` declarations. All traces matched the established pixel
+reference and verified LibJS execution, the 25 ordered posts, and
+five original scripts. The guard exited zero at 375,357,440 sampled
+bytes. A separate baseline viewport calibration matched both browsers'
+established references and content audits. Its times were
+1988.714/2788.501 ms for Vox and Brave, and its guard exited zero at
+764,903,424 sampled bytes.
+
+Managed receipt `20261209-020159-53e79bc8` verified a 33-unit parallel
+C `-prod` build at `009535e53` with a dirty inventory. It already
+contained both changes. The executable included both controls and
+exercised them in separate runtime traces. Its SHA-256 was
+`0bd84de3a80a0830766ee6ce05a1dca180909227785f3be47223a25f0275a1db`.
+
+The four link lookups per diagnostic capture consumed
+869,008/1,093,409 and 851,767/1,109,694 main-thread instructions with
+the indexed and universal queries. Initial font probing consumed
+61,904/9,826,584 and 61,546/9,939,217 main-thread instructions with
+the skip and the full walk. These thread-counter spans include
+instrumentation overhead. The two link diagnostic pairs took
+2078.788/2061.338 and 2108.699/1858.048 ms to complete their PNGs.
+The two font diagnostic pairs took 1946.955/1815.410 and
+2035.195/1821.811 ms. Their one-minute launch loads ranged from
+47.78 to 56.46 on the 18-CPU host. Both guards exited zero at
+380,846,080 and 404,586,496 sampled bytes.
+
+| Pair | Indexed links (ms) | Universal query (ms) | Font walk skipped (ms) | Full font walk (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2175.327 | 2307.209 | 2108.544 | 2184.085 |
+| 2 | 2111.614 | 2203.315 | 1733.340 | 2111.416 |
+| 3 | 2329.729 | 2278.334 | 2185.467 | 2127.845 |
+| 4 | 2117.340 | 2311.674 | 2269.916 | 2336.280 |
+| 5 | 2176.214 | 2074.429 | 2259.656 | 2334.109 |
+| 6 | 2214.658 | 2215.209 | 2424.140 | 2170.163 |
+| 7 | 2151.991 | 2208.982 | 2223.380 | 1965.687 |
+
+Unprofiled same-executable comparisons used the 750 ms settle.
+The indexed query won five pairs with a median paired saving of
+56.991 ms. Skipping the font walk won four pairs with a median paired
+saving of 66.364 ms. One-minute launch loads of 58.67–82.03 and
+83.62–87.58 and the spread between samples leave the elapsed-time
+effect of each change unresolved. Guards exited zero with peaks of
+418,430,976 and 406,945,792 sampled bytes.
+
+Receipt `20261209-020526-16b7cbc4` verified `ef2ebe5e3` with 33
+parallel C `-prod` units and executable SHA-256
+`1cbc544d9e5e16461ae0c6b94a700f15b007e0a8643c86a5b725ab153a7868cf`.
+The two managed build guards exited zero at 11,497,357,312 and
+11,484,004,352 bytes. Headless startup smoke passed in both builds
+with guard peaks of 70,418,432 and 65,372,160 bytes.
+
+The first settled cohort used the first executable and the ready cohort
+used the second. All trials were headless, with a 1024×768 viewport at
+1×, fresh processes, private profiles and HTTP caches, and retained OS
+caches. Timing ran from process launch to a complete document PNG.
+Brave opened a blank target, applied viewport metrics and navigated
+before capturing through CDP. Both cohorts preserved the existing exact
+RGBA references, all 25 posts in order, and the five author-script
+hashes. Vox ran LibJS with JavaScriptCore uninitialized. The native
+libraries, adblock worker and Brave executable and framework matched
+the hashes in the preceding lazy collection comparison. Brave reported
+Chromium 158.0.8127.108.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1792.576 | 5499.771 | 994.289 | 1158.783 |
+| 2 | 1859.129 | 1882.782 | 902.048 | 1151.335 |
+| 3 | 1806.372 | 1959.081 | 975.259 | 1203.786 |
+| 4 | 2025.264 | 2059.284 | 948.679 | 1230.690 |
+| 5 | 1989.904 | 2255.407 | 919.301 | 1308.744 |
+| 6 | 1856.606 | 2108.166 | 922.425 | 1336.221 |
+| 7 | 1777.568 | 1965.763 | 997.024 | 1186.919 |
+
+Vox finished first in every pair. The 750 ms settle cohort measured
+9.57% less time by paired median. The zero-added-settle cohort
+measured 21.65% less. Their median shortfalls against 30% were
+411.119 and 96.113 ms. The slowest Vox to fastest Brave ratios were
+1.07568 and 0.86597. The one-minute loads were 58.75–85.51 and
+52.95–57.97. Both guards adopted seven Brave roots and exited zero at
+847,822,848 and 857,128,960 sampled bytes. All browser exits were zero.
+
+A second settled cohort used the later executable and started with
+Brave. Its pair times are retained below. Brave's sixth capture
+differed from its exact reference in 4,371 thumbnail-region pixels.
+All browser exits were zero. The cohort failed its pixel check and the
+guard exited 2 after adopting seven Brave roots, at 834,977,792 sampled
+bytes. One-minute launch loads were 44.79–49.70.
+
+| Pair | Settled Vox, repeat (ms) | Settled Brave, repeat (ms) |
+| ---: | ---: | ---: |
+| 1 | 2033.569 | 2375.512 |
+| 2 | 1854.331 | 2154.436 |
+| 3 | 1823.557 | 2148.315 |
+| 4 | 1916.719 | 2453.413 |
+| 5 | 1841.906 | 2419.649 |
+| 6 | 2028.192 | 2286.142 |
+| 7 | 1792.692 | 2135.779 |
+
+The broad headless screenshot suite passed eight of eleven cases at
+Ladybird revision `963d46a8`. `inline-node`, `ordered-list`, and
+`text-decorations` differed from their upstream references and
+produced identical RGBA in the repeat with both controls enabled.
+The screenshot and control guards exited 1 at 189,546,496 and 192,446,464
+sampled bytes. The live signed-out headless Vox launch on `ef2ebe5e3`
+again reached Reddit's login page with zero listing posts. It exited
+zero, with a guard peak of 224,641,024 bytes.
+
 ## December 9 lazy class collections
 
 Commit `80fce3c1a` makes `getElementsByClassName()` create its live
