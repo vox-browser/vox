@@ -70548,3 +70548,46 @@ one uncaught script error. The browser, verifier and guard exited zero.
 What caused the service to require sign-in during the HTTP-200 attempt
 remains unresolved. The guest conversation remains intermittent on the
 tested route.
+
+### Compare both engines with the same guest verifier
+
+Commit `9103be8f6` adds a JavaScriptCore control to the guest verifier.
+Both engines use the same native input, reply, script error and curl checks.
+The control verifies JavaScriptCore's active native context. LibJS remains
+the verifier default and retains its native cache checks. The 59 Python
+guest-verifier and archive-driver tests passed.
+
+Both pairs used fresh profiles, the configured SOCKS route, and the
+production executable verified at `42f810426`, SHA-256
+`4510493c33441e194c2e8d0194fb13e17dd2e90f6572883eadb1e375891d41d6`.
+LibJS went first in one pair and JavaScriptCore went first in the other.
+All four verified the built-in display and fault recorder. Both engines
+reported the entry-transport diagnostic in every visit, all browsers exited
+zero, and the verifiers removed the temporary transfer logs.
+
+Both LibJS visits timed out waiting for “hello” with zero uncaught script
+errors. Each setup request completed with HTTP 200 and curl result zero.
+Each visit had four linked rejections from the previously identified sign-in
+error constructor at `sentinel-BuvL6u8N.js` line 1, column 4559. The first
+rejection came 5.647381 and 3.202551 seconds after Enter, respectively.
+Neither visit started a conversation update. Both JavaScriptCore visits
+displayed “hello,” and their conversation updates completed with HTTP 200
+and curl result zero at 6.044842 and 6.024855 seconds after Enter. Each
+reported one uncaught script error. The verifier and guard exited 1 in all
+four visits.
+
+A fifth visit used a fresh LibJS profile seeded with only the native cache
+from the first run. Its shutdown receipt recorded 5,232 cache hits, zero
+misses and zero compiler invocations in lookup-only mode. The same four
+sign-in rejections occurred and the page timed out before issuing a
+conversation update. All three setup requests returned HTTP 200. The
+browser exited zero and the verifier and guard exited 1. This reproduces
+the guest failure with native compilation disabled.
+
+Commit `786505ab7` adds a loopback fixture for the same-origin session
+behavior used by the setup sequence. In both engines, the first JSON POST
+receives an HttpOnly cookie, the second POST sends that cookie, and the
+script observes the exact false and true response fields. The cookie stays
+out of `document.cookie`. All three document cookie-session tests passed with
+V `7ffce10` in default GC and `-gc none`. The reason the live service
+required sign-in in these LibJS visits remains unresolved.
