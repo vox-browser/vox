@@ -69,6 +69,68 @@ fn process_event_loop_until(condition fn () bool) {
 	}
 }
 
+@[heap]
+struct ParserEndEventOrder {
+mut:
+	events []string
+}
+
+fn test_parser_end_without_deferred_scripts_queues_readiness_before_later_tasks() {
+	mut document := dom.Document.create(dom.URL{value: 'https://example.test/parser-ready-order'})
+	defer { document.finalize() }
+	_ = WindowModel.create_top_level(document, none, 'parser-ready-order')!
+	document.set_ready_to_run_scripts()
+	mut order := &ParserEndEventOrder{}
+	unsafe { &dom.EventTarget(document) }.add_event_listener_without_options('DOMContentLoaded',
+		dom.IDLEventListener.create(&dom.CallbackType{
+		handle_event: fn [mut order] (_ &dom.Event, _ ?&dom.EventTarget) dom.JSValue {
+			order.events << 'DOMContentLoaded'
+			return dom.js_undefined()
+		}
+	}))
+	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [mut order] () {
+		order.events << 'before EOF'
+	})
+	HTMLParser.the_end(document, none)
+	assert document.readiness() == .interactive
+	assert order.events.len == 0
+	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [mut order] () {
+		order.events << 'after EOF'
+	})
+	process_event_loop_until(fn [order] () bool { return order.events.len == 3 })
+	if retain_parser_end_progress_turn || eager_parser_end_layout {
+		assert order.events == ['before EOF', 'after EOF', 'DOMContentLoaded']
+	} else {
+		assert order.events == ['before EOF', 'DOMContentLoaded', 'after EOF']
+	}
+	process_event_loop_until(fn [document] () bool { return document.readiness() == .complete })
+	assert document.readiness() == .complete
+	assert order.events.len == 3
+}
+
+fn test_parser_end_dispatches_readiness_after_pending_microtasks() {
+	mut document := dom.Document.create(dom.URL{value: 'https://example.test/parser-ready-microtask'})
+	defer { document.finalize() }
+	_ = WindowModel.create_top_level(document, none, 'parser-ready-microtask')!
+	document.set_ready_to_run_scripts()
+	mut order := &ParserEndEventOrder{}
+	unsafe { &dom.EventTarget(document) }.add_event_listener_without_options('DOMContentLoaded',
+		dom.IDLEventListener.create(&dom.CallbackType{
+		handle_event: fn [mut order] (_ &dom.Event, _ ?&dom.EventTarget) dom.JSValue {
+			order.events << 'DOMContentLoaded'
+			return dom.js_undefined()
+		}
+	}))
+	HTMLParser.the_end(document, none)
+	queue_a_microtask(document, fn [mut order] () {
+		order.events << 'microtask'
+	})
+	assert order.events.len == 0
+	process_event_loop_until(fn [document] () bool { return document.readiness() == .complete })
+	assert document.readiness() == .complete
+	assert order.events == ['microtask', 'DOMContentLoaded']
+}
+
 fn test_parser_end_state_resumes_each_async_phase() {
 	unsafe {
 		html_parser_end_executed_scripts.clear()

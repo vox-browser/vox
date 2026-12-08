@@ -726,6 +726,7 @@ fn (mut p HTMLParser) stop_the_speculative_html_parser() {
 
 // Same-binary control: flush the readiness layout before DOMContentLoaded runs.
 const eager_parser_end_layout = os.getenv('VOX_EAGER_PARSER_END_LAYOUT') != ''
+const retain_parser_end_progress_turn = os.getenv('VOX_RETAIN_PARSER_END_PROGRESS_TURN') == '1'
 // Same-binary control: also flush layout in the progress check that precedes
 // the completion task, which flushes it again for a rendered document.
 const retain_parser_end_progress_layout = os.getenv('VOX_RETAIN_PARSER_END_PROGRESS_LAYOUT') != ''
@@ -823,7 +824,7 @@ fn (mut state HTMLParserEndState) check_progress() {
 			if state.document.pending_module_readiness_scripts > 0 { return }
 		}
 		if state.document.pending_module_readiness_scripts > 0 { return }
-		state.advance_to_asap_scripts_phase()
+		state.advance_to_asap_scripts_phase(false)
 		// DOMContentLoaded is queued now, and the remaining steps spin the event
 		// loop. Let its listeners run before the layout flush below, so that
 		// flush includes their DOM changes; flushing first laid out the whole
@@ -890,11 +891,14 @@ fn parser_end_navigable_container_is_rendered(document &dom.Document) bool {
 	return element.document().update_style_for_element(element, true)
 }
 
-fn (mut state HTMLParserEndState) advance_to_asap_scripts_phase() {
+fn (mut state HTMLParserEndState) advance_to_asap_scripts_phase(checkpoint_before_event bool) {
 	document := state.document
 	generation := state.document_stream_generation
-	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [document, generation] () {
-		if generation != document.html_parser_stream_generation() { return }
+	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [document, generation, checkpoint_before_event] () {
+		// The early enqueue skips the progress task's microtask checkpoint.
+		// Jobs can replace this input stream, so validate it afterwards.
+		if checkpoint_before_event { perform_a_microtask_checkpoint() }
+		if document.has_been_destroyed() || generation != document.html_parser_stream_generation() { return }
 		mut allocations := enter_html_document_storage(document)
 		defer { allocations.finish() }
 		mut mutable_document := unsafe { &dom.Document(document) }
@@ -1043,6 +1047,14 @@ pub fn HTMLParser.the_end(document &dom.Document, parser ?&HTMLParser) {
 	}
 	mut state := HTMLParserEndState.create(document, parser)
 	mutable_document.set_html_parser_end_state(voidptr(state), html_parser_end_state_schedule_callback)
+	// If the parser has no deferred scripts to wait for, it can queue
+	// DOMContentLoaded now. An extra progress task lets tasks queued after EOF
+	// run ahead of the event, including late installation resource callbacks.
+	if !retain_parser_end_progress_turn && !eager_parser_end_layout && document.is_fully_active()
+		&& document.pending_module_readiness_scripts == 0
+		&& document.first_script_to_execute_when_parsing_has_finished() == none {
+		state.advance_to_asap_scripts_phase(true)
+	}
 	state.schedule_progress_check()
 }
 
