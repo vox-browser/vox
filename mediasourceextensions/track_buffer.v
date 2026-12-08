@@ -634,6 +634,11 @@ pub fn (mut demuxer TrackBufferDemuxer) seek_to_most_recent_keyframe(timestamp f
 }
 
 pub fn (mut demuxer TrackBufferDemuxer) next_frame() !DemuxedCodedFrame {
+	// Eviction protects the first seek's landing group before a reader exists.
+	// Reading the old default cursor would bypass that protection.
+	if demuxer.cursor_presentation_timestamp_ == none {
+		return error('InvalidState: Seek before reading')
+	}
 	if demuxer.aborted_ {
 		return error('Aborted: Read aborted')
 	}

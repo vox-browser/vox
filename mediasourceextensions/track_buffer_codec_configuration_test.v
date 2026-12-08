@@ -29,6 +29,7 @@ fn test_track_buffer_only_resends_a_configuration_when_it_changes_between_runs()
 	demuxer.add_coded_frame(codec_configuration_test_frame(5, none))
 	demuxer.add_coded_frame(codec_configuration_test_frame(8, [u8(2)]))
 
+	demuxer.seek_to_most_recent_keyframe(0)!
 	assert demuxer.next_frame()!.new_codec_configuration? == [u8(1)]
 	assert demuxer.next_frame()!.new_codec_configuration == none
 	assert demuxer.next_frame()!.new_codec_configuration == none
@@ -42,6 +43,7 @@ fn test_track_buffer_preserves_the_active_configuration_when_evicting_a_run_head
 	demuxer.add_coded_frame(codec_configuration_test_frame(1, none))
 
 	assert demuxer.take_earliest_frame_and_dependants() == 1
+	demuxer.seek_to_most_recent_keyframe(0)!
 	frame := demuxer.next_frame()!
 	assert frame.timestamp == 1
 	assert frame.new_codec_configuration? == [u8(7)]
@@ -53,6 +55,7 @@ fn test_track_buffer_seek_supplies_the_configuration_active_at_the_target() {
 	demuxer.add_coded_frame(codec_configuration_test_frame(1, none))
 	demuxer.add_coded_frame(codec_configuration_test_frame(4, [u8(2)]))
 	demuxer.add_coded_frame(codec_configuration_test_frame(5, none))
+	demuxer.seek_to_most_recent_keyframe(0)!
 	assert demuxer.next_frame()!.new_codec_configuration? == [u8(1)]
 
 	demuxer.seek_to_most_recent_keyframe(5)!
@@ -81,6 +84,7 @@ fn test_track_buffer_cursor_follows_a_split_tail_past_an_overlapping_run() {
 		...codec_configuration_test_frame(5, [u8(3)])
 		decode_timestamp: 0
 	})
+	demuxer.seek_to_most_recent_keyframe(0)!
 	assert demuxer.next_frame()!.timestamp == 0
 
 	demuxer.remove_coded_frames_and_dependants_in_range(10, 11)
