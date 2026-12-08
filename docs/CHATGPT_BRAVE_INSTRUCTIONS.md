@@ -67759,3 +67759,145 @@ the guest prompt and showed “hello” with LibJS execution generation
 9,333 compiled bodies and zero uncaught script errors.
 The browser, driver and guard exited zero. The guard sampled
 953,925,632 bytes peak RSS.
+
+## Separate LibJS UTF-16 hash diagnostics from ordinary lookups
+
+Implementation commit `b1f119a01` retains both diagnostic controls.
+
+Cold stage traces on the preceding 33-unit executable
+`629ac8365898f8cb0b14d98cdaf282df95d8e7f34489d8fa1c22e9bee27e240b` sampled seven runtime hash leaves and one parser hash leaf across
+2,190 main-thread observations. Both archived visits ran Vox with LibJS
+and passed the content, exact-pixel, ownership and built-in-display
+checks. The trace driver and guard exited zero with
+1,204,027,392 bytes peak sampled RSS.
+
+The original 33-unit ARM64 build set up a stack frame before checking
+the diagnostic flag in both hash wrappers. The new wrappers share the
+checked array walk in an out-of-line function. Runtime lookup lends its
+UTF-16 string header to the diagnostic path. Disassembly in the
+split-C fixture shows the ordinary paths skip stack setup. Both policies
+hash the same UTF-16 units with FNV-1a. Embedded NULs, lone surrogates
+and slices into existing storage keep their original hashes.
+
+### Focused measurements
+
+Seven alternating fresh-process pairs per fixture used calling-thread
+instructions. The runtime cases hashed 16 short or long names 100,000
+times each and checked exact checksums. The archive case parsed the
+289 unchanged ChatGPT modules, covering 3,479,511 source bytes and
+14,851 function records. Source I/O and syntax release were outside
+the timed region. The separate diagnostic runs with both array-walk
+flags enabled preserved the same results.
+
+| Build and implementation | Short names | Long names | Archived module parsing |
+| --- | ---: | ---: | ---: |
+| Single C unit, out-of-line array walks | -0.05% | +0.05% | +0.12% |
+| 33 C units, out-of-line array walks | -5.21% | -2.38% | +0.06% |
+| 33 C units, borrowed runtime header | -12.00% | -4.85% | -0.22% |
+
+The borrowed-header version used fewer instructions in all seven
+short-name pairs, all seven long-name pairs and six of seven archive
+pairs. Its matched counts follow.
+
+| Pair | Short names, control / candidate | Long names, control / candidate | Archive parse, control / candidate |
+| ---: | ---: | ---: | ---: |
+| 1 | 122,215,841 / 107,513,158 | 287,120,074 / 272,348,435 | 2,003,830,936 / 2,002,087,745 |
+| 2 | 122,264,747 / 107,553,887 | 286,427,314 / 273,345,783 | 2,005,230,960 / 1,999,457,773 |
+| 3 | 122,118,708 / 107,659,388 | 287,780,864 / 273,188,080 | 2,003,123,386 / 2,006,191,429 |
+| 4 | 121,910,700 / 107,768,881 | 287,427,525 / 272,429,289 | 2,006,647,181 / 2,004,390,022 |
+| 5 | 122,388,991 / 107,534,872 | 286,560,413 / 273,279,802 | 2,006,452,367 / 2,000,469,105 |
+| 6 | 122,492,947 / 107,501,755 | 286,995,568 / 273,676,940 | 2,010,775,094 / 1,998,567,610 |
+| 7 | 122,018,531 / 107,757,470 | 287,404,700 / 272,298,517 | 2,012,532,281 / 2,005,408,794 |
+
+The split fixture control and candidate executable SHA-256 values were
+`047839b2d6c65ab505f56149482f8fbcfcdf34c4335fd9b5ccb32b7f8202ab96` and
+`10d5f25091d0dc38914da7275034fcfc38e066935e43e389b6a77ee5973c0bcc`.
+The fixture implementation SHA-256 was
+`2eeb95ee427cb8a4f1ef2050b3bc84490b3ec8046c748ca1b0433eb12849304b`.
+The measurement guard exited zero with
+78,184,448 bytes peak sampled RSS.
+
+### Focused regression checks
+
+The property and binding lookup suites passed under default GC,
+`-gc none`, and poisoned production preallocation with both array-walk
+flags disabled and enabled. The 12 runtime guards exited zero. The
+largest sampled peak RSS was 12,238,848 bytes.
+Focused binaries used V 0.5.3 `5efa06d` or the staged compiler with
+SHA-256 `491308ffbb67fb1bda5b5660c8d8836feb83fcd94d665eb7749ecc251c374031`.
+Build flags included `-enable-globals -memory-limit 10G -cc clang
+-skip-running`. The production variant used `-prod -parallel-cc
+-prealloc -gc none -d vox_js_heap`.
+
+Both controls ran `v -enable-globals -memory-limit 10G run
+tools/libjs_ast_corpus.v --all`. Each returned 99 of 100 expected
+fixtures and exited 1 for the existing `classes.js` mismatch. The
+100 actual AST outputs were byte-identical between policies.
+
+### Published browser and live ChatGPT
+
+Receipt `20261208-132109-9bc96622` published a 33-unit production build
+at verified revision `e2ddc9ac98054e2a31a9f1ab61a1d362de3cf80c`.
+Its executable and build-input SHA-256 values were
+`5b0cda7e9e296fcac4db89146cf09dfb21af6354fa7d48a7f9a850f9b04ecf03` and
+`44dffe410c1f4c65357ee59088096c17d5affb1aab94b6d5b3eb4258eec770d8`.
+The staged compiler SHA-256 was
+`16a675081c1a489b98de207bcfab9ff58989cdbe20ef16dfa62a04a2efbc4d51`.
+The production build and headless smoke guards exited zero and
+sampled 11,441,143,808 and 54,919,168 bytes peak RSS.
+Both ordinary hash branches skipped frame setup in the published
+ARM64 executable. The runtime lookup used a tail branch for the
+borrowed-header diagnostic helper.
+
+A fresh signed-out ChatGPT session on the built-in display submitted
+the prompt and showed “hello”. The document audit recorded LibJS
+execution generation 4,111,
+902,484 native entries, 8,851 compiled
+bodies and zero uncaught script errors. The browser, driver, and guard
+exited zero. The guard sampled 980,090,880 bytes peak RSS.
+
+The cold cohort used the published executable above and replayed the
+original author scripts through fresh private profiles and HTTP caches.
+Both browsers settled unfocused for five seconds at 1024×768 and 2× on
+the built-in display. OS filesystem and shader caches were retained.
+Counts start at exclusive resource-coalition creation and include owned
+exited helpers. Vox’s endpoint was encoded document PNG availability.
+Brave’s interval brackets CDP capture delivery. GPU and outside-coalition
+work were excluded.
+
+The archived manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The AVIF helper and LibJS bulk-runner SHA-256 values were
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` and
+`26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+
+#### Cold launches against Brave
+
+Chromium reported `Chrome/158.0.8127.108`. Brave’s executable and framework
+SHA-256 values were `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both browsers started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,805,299,578 | 16,872,708,056–16,877,144,429 | 6306 |
+| 2 | 23,740,380,464 | 16,693,921,758–16,709,680,977 | 6816 |
+| 3 | 23,813,191,821 | 16,757,830,921–16,773,482,912 | 5289 |
+| 4 | 23,770,136,084 | 16,702,362,995–16,717,432,304 | 5023 |
+| 5 | 23,863,308,834 | 16,837,199,367–16,864,885,258 | 5162 |
+| 6 | 24,839,926,424 | 16,829,058,504–16,829,898,884 | 5027 |
+| 7 | 24,129,066,682 | 16,672,578,905–16,696,483,659 | 5921 |
+
+Vox’s median was **23,813,191,821** and Brave’s median lower bound was **16,757,830,921**.
+The worst ratio was **1.4899** and the 5%-below-Brave gate
+failed (2,483,992,642,400 > 1,583,894,995,975).
+All captures passed content, exact pixels, ownership, placement and exit checks.
+
+The benchmark and memory guard returned the instruction gate’s exit 1. The guard adopted 51
+process identities including 14 of 14 browser roots and sampled
+866,828,288 bytes peak RSS. Launch loads were 15.80–37.41
+across 18 CPUs from 10:27:28 to 10:29:57 UTC.
+
+The cohort measures the full snapshot, including the separate resource
+cache change in `e2ddc9ac9`. The component fixtures isolate the hash
+implementation. The published build remained above the Brave target.
