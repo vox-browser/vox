@@ -19,8 +19,7 @@ struct ComputedLonghandParentHashHint {
 fn inherited_longhand_hash(parent &ComputedProperties) ?u64 {
 	mut hash := u64(0x9e3779b97f4a7c15)
 	ensure_computed_interpolation_inherited_cache()
-	for index in 0 .. number_of_longhand_properties {
-		if computed_interpolation_inherited_cache[index] == 0 { continue }
+	for index in computed_interpolation_inherited_indices {
 		value := parent.raw_property_at_index(index)
 		mut value_hash := u64(0)
 		if value != unsafe { nil } {

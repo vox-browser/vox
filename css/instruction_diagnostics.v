@@ -88,6 +88,10 @@ fn record_diagnostic_longhand_rejection(id PropertyID, value &dom.StyleValue) {
 }
 
 pub fn report_diagnostic_instruction_scopes() {
+	if longhand_input_check_diagnostics && longhand_reported_input_checks != longhand_reused_input_checks {
+		longhand_reported_input_checks = longhand_reused_input_checks
+		eprintln('Vox longhand restore checks: skipped=${longhand_reused_input_checks}')
+	}
 	report_attribute_value_invalidation()
 	report_generated_pseudo_content_diagnostics()
 	if diagnostic_style_reasons_enabled {

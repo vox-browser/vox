@@ -5,7 +5,12 @@ import dom
 import math
 import os
 
+const retain_repeated_longhand_input_checks = os.getenv('VOX_RETAIN_REPEATED_LONGHAND_INPUT_CHECKS') == '1'
+const longhand_input_check_diagnostics = os.getenv('VOX_LONGHAND_INPUT_CHECK_DIAGNOSTICS') == '1'
+
 __global (
+	longhand_reused_input_checks u64
+	longhand_reported_input_checks u64
 	computed_longhand_extension_mode int
 	computed_longhand_extension_diagnostics bool
 	computed_longhand_extension_reported bool
@@ -514,6 +519,17 @@ fn computed_longhand_reuse_input_matches(input &ComputedLonghandReuseInput, valu
 	return computed_longhand_reuse_snapshot_matches(&input.snapshot, value)
 }
 
+// The retained original has just passed the payload check. The current
+// property lookup is synchronous and can return that same wrapper.
+@[inline]
+fn computed_longhand_reuse_current_input_matches(input &ComputedLonghandReuseInput, value &dom.StyleValue) bool {
+	if !retain_repeated_longhand_input_checks && voidptr(input.value) == voidptr(value) {
+		if longhand_input_check_diagnostics { longhand_reused_input_checks++ }
+		return true
+	}
+	return computed_longhand_reuse_input_matches(input, value)
+}
+
 struct ComputedLonghandCascadeKey {
 	count int
 	hash u64
@@ -635,13 +651,13 @@ fn (s &StyleComputer) restore_computed_longhands(key ComputedLonghandReuseKey,
 		if !computed_longhand_reuse_input_matches(input, input.value) { return false }
 		index := int(input.id) - int(first_longhand_property_id())
 		value := key.parent.raw_property_at_index(index)
-		if !computed_longhand_reuse_input_matches(input, value) { return false }
+		if !computed_longhand_reuse_current_input_matches(input, value) { return false }
 	}
 	for input_index in 0 .. entry.inputs.len {
 		input := &entry.inputs[input_index]
 		if !computed_longhand_reuse_input_matches(input, input.value) { return false }
 		property := cascaded.style_property(input.id) or { return false }
-		if !computed_longhand_reuse_input_matches(input, property.value)
+		if !computed_longhand_reuse_current_input_matches(input, property.value)
 			|| property.important != input.important {
 			return false
 		}
@@ -727,9 +743,9 @@ fn (s &StyleComputer) remember_computed_longhands(key ComputedLonghandReuseKey,
 		property := cascaded.style_property(id) or { continue }
 		inputs << ComputedLonghandReuseInput{ id: id, value: property.value, typed_handle: property.value.css_value_handle, snapshot: computed_longhand_reuse_snapshot(property.value), semantic: true, important: property.important }
 	}
-	mut parent_inputs := []ComputedLonghandReuseInput{cap: 64}
-	for index in 0 .. number_of_longhand_properties {
-		if computed_interpolation_inherited_cache[index] == 0 { continue }
+	ensure_computed_interpolation_inherited_cache()
+	mut parent_inputs := []ComputedLonghandReuseInput{cap: computed_interpolation_inherited_indices.len}
+	for index in computed_interpolation_inherited_indices {
 		value := key.parent.raw_property_at_index(index)
 		id := unsafe { PropertyID(index + int(first_longhand_property_id())) }
 		// Include absent slots as well: hash collisions must not hide a later

@@ -364,6 +364,37 @@ fn test_longhand_reuse_rejects_in_place_parent_and_cascaded_value_mutations() {
 	longhand_reuse_assert_oracle(updated_width, computer, element, mut cascaded)
 }
 
+fn test_longhand_reuse_checks_importance_when_the_value_is_shared() {
+	computer, _, element, parent_style := longhand_reuse_fixture()
+	width := parse_css_value(ParsingParams{}, '70px', .width) or { panic('width') }
+	mut important := longhand_reuse_cascade(width)
+	mut normal := CascadedProperties.new()
+	normal.set_property(.width, width, .no, .author, none, unsafe { nil }, none)
+	abstract_element := dom.AbstractElement.new(element, none)
+	computer.begin_computed_property_page_batch()
+	defer { computer.end_computed_property_page_batch() }
+	_ = computer.compute_properties(abstract_element, mut important)
+	key := computer.computed_longhand_reuse_key(abstract_element, normal,
+		parent_style, false) or { panic('eligible style') }
+	mut probe := computed_properties_with_initial_values()
+	assert computer.restore_computed_longhands(key, important, mut probe)
+	assert !computer.restore_computed_longhands(key, normal, mut probe)
+	actual := computer.compute_properties(abstract_element, mut normal)
+	longhand_reuse_assert_oracle(actual, computer, element, mut normal)
+}
+
+fn test_inherited_longhand_indices_match_property_metadata_in_order() {
+	ensure_computed_interpolation_inherited_cache()
+	mut expected := []int{}
+	for index in 0 .. number_of_longhand_properties {
+		id := property_id_from_longhand_index(index) or { panic('longhand property') }
+		if is_inherited_property(id) {
+			expected << index
+		}
+	}
+	assert computed_interpolation_inherited_indices == expected
+}
+
 fn test_longhand_reuse_excludes_face_relative_lengths_and_expires_at_outer_batch_end() {
 	computer, _, element, parent_style := longhand_reuse_fixture()
 	abstract_element := dom.AbstractElement.new(element, none)

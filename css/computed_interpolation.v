@@ -1539,6 +1539,7 @@ fn ensure_computed_interpolation_inherited_cache() {
 			if id := property_id_from_longhand_index(index) {
 				if is_inherited_property(id) {
 					computed_interpolation_inherited_cache[index] = 1
+					computed_interpolation_inherited_indices << index
 				}
 			}
 		}
@@ -1548,6 +1549,7 @@ fn ensure_computed_interpolation_inherited_cache() {
 
 __global (
 	computed_interpolation_inherited_cache             = []u8{}
+	computed_interpolation_inherited_indices           = []int{}
 	computed_interpolation_inherited_cache_initialized bool
 )
 
@@ -1856,10 +1858,7 @@ pub fn (c &ComputedProperties) clone_for_anonymous_block() &ComputedProperties {
 	clone.subject_element_ = c.subject_element_
 	clone.subject_is_pseudo_ = c.subject_is_pseudo_
 	ensure_computed_interpolation_inherited_cache()
-	for index, inherited in computed_interpolation_inherited_cache {
-		if inherited == 0 {
-			continue
-		}
+	for index in computed_interpolation_inherited_indices {
 		value := c.raw_property_at_index(index)
 		if value != unsafe { nil } {
 			clone.set_raw_property_at_index(index, value)
