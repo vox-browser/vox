@@ -510,3 +510,31 @@ fn test_large_named_export_lists_resolve_live_aliases_after_cache_decode() {
 	original := mixed.export_value(mut fixture.vm, utf16_string('constant0'))!
 	assert original.as_double() == 0
 }
+
+fn test_module_export_binding_validation_checks_exact_names_before_environment_setup() {
+	mut declarations := 'export const λ=42;'
+	for index in 0 .. 64 {
+		declarations += 'export const binding${index}=${index};'
+	}
+	mut fixture := new_module_graph_fixture({'/entry.js': declarations})!
+	mut entry := fixture.modules['/entry.js']!
+	mut executable := entry.compile_module(mut fixture.vm)!
+	name := utf16_string('λ')
+	absent := utf16_string('δ')
+	mut positions := index_export_binding_names(executable.global_bindings)
+	wanted := positions.get(utf16_lookup_hash(name))?
+	other := positions.get(utf16_lookup_hash(utf16_string('binding0')))?
+	positions.set(utf16_lookup_hash(name), other)
+	positions.set(utf16_lookup_hash(absent), other)
+	assert export_binding_exists(executable.global_bindings, name, &positions)
+	assert !export_binding_exists(executable.global_bindings, absent, &positions)
+	entry.validate_module_exports(mut fixture.vm, executable)!
+	executable.global_bindings.delete(wanted)
+	if _ := fixture.load_and_link('/entry.js') {
+		assert false, 'An export missing from the executable must fail during linking'
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .syntax_error
+		assert entry.module_status == .unlinked
+		assert entry.module_environment == none
+	}
+}
