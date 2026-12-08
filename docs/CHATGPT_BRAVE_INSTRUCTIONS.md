@@ -71581,3 +71581,116 @@ sign-in before returning a reply. The browser exited zero and the
 verifier drained one bytecode helper. The verifier and guard
 reported exit 1 for the sign-in prompt. Peak sampled RSS was
 818,495,488 bytes.
+
+### Reusing module dependency lists (2026-12-09)
+
+Commit `2991e86a8` collects the dependency list from a source module's
+summary once and shares it across loading, linking, and evaluation.
+Dependency order and attribute-set comparison are preserved. Public
+callers and host loaders receive independent copies. The graph test
+exercises an attribute mutation by a host loader using a decoded
+module summary and verifies the resulting import and evaluation.
+
+#### Dependency collection
+
+A production-preallocation test parsed the eight archived JavaScript
+modules with the most static-import matches before sampling retired
+instructions. It built their summaries before the first reading,
+then made three graph traversals, including the first construction
+of each list. Each trial visited the same 879 requests in the same
+order. Seven fresh-process pairs alternated `VOX_LIBJS_REUSE_MODULE_REQUEST_LIST`
+between `0` and `1` on one executable.
+
+| Pair | Recollect instructions | Reuse instructions |
+| ---: | ---: | ---: |
+| 1 | 1,625,394 | 540,354 |
+| 2 | 1,583,707 | 549,689 |
+| 3 | 1,590,327 | 540,327 |
+| 4 | 1,584,367 | 540,043 |
+| 5 | 1,583,707 | 540,043 |
+| 6 | 1,584,428 | 540,335 |
+| 7 | 1,584,282 | 540,071 |
+
+The median fell from 1,584,367 to 540,327 instructions (65.90%).
+The run guard exited zero and sampled 77,332,480 bytes peak RSS.
+
+The guarded module graph and bytecode cache suites passed under
+both settings with V 0.5.3 `7ffce10` in default GC and `-gc none`.
+They also passed with both settings in the managed preallocation
+compiler's `-prod -prealloc -gc none -d vox_js_heap` mode, with
+compiler SHA-256
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+The focused dynamic import suite passed under both preallocation
+settings. All compilations used `-enable-globals -memory-limit 10G`
+and Clang. The exact upstream AST command,
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`,
+returned 1 with 99 passes and the existing `classes.js` mismatch.
+
+#### Production replay
+
+Receipt `20261209-023405-44f16cd1` published `2991e86a8` in 33
+parallel production C units and passed headless smoke. The verified
+input seal was
+`112d6497b260d4407c0a7de4ebd6953e96d67801ed41cace8e3c920e9eb63781`.
+Both policies used executable SHA-256
+`423a2d06262f9aa71901224b43537dd1d821cbedc9665e44515f575f6ef0fb2a`.
+
+Each cold launch used an empty private profile and HTTP cache, the
+original archived author scripts and origins, an unfocused
+1024×768 CSS-pixel document at 2× scale, and a five-second settle.
+OS file and shader caches were retained. Launch instructions cover
+exclusive coalition creation through encoded document PNG and
+include native window setup and exited owned helpers. The archive
+manifest and pixel reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Cold pair | Recollect launch instructions | Reuse launch instructions | Bytecode bodies compiled, recollect / reuse | Native bodies compiled, recollect / reuse |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 24,679,648,531 | 23,022,291,992 | 8,721 / 6,794 | 6,694 / 4,005 |
+| 2 | 24,665,000,527 | 23,071,603,403 | 8,734 / 6,873 | 6,822 / 4,123 |
+| 3 | 23,744,810,409 | 23,639,727,251 | 8,270 / 8,001 | 6,692 / 6,565 |
+| 4 | 23,506,185,145 | 23,821,039,797 | 8,494 / 8,289 | 6,049 / 6,558 |
+
+The median fell from 24,204,905,468 to 23,355,665,327
+instructions (3.51%). Reuse used fewer instructions in three
+pairs. The largest differences coincided with substantially less
+native compilation at capture, leaving the full-page effect uncertain.
+Every run captured 263 LibJS module records and passed the
+unchanged pixel, content, process ownership, and built-in display
+checks. All eight browsers, the driver and the guard exited zero.
+The guard adopted 16 processes and sampled 765,329,408 bytes peak RSS.
+One-minute load at launch ranged from 29.53 to 44.56 on 18 CPUs.
+
+Two separate instrumented pairs measured retired main-thread
+instructions within the `libjs_module_request_collection` marker.
+Within each pair the recollect policy ran the collector 1,538 times
+and reuse ran it 263 times, once per module record.
+
+| Instrumented pair | Recollect instructions | Reuse instructions |
+| ---: | ---: | ---: |
+| 1 | 100,747,842 | 17,785,197 |
+| 2 | 100,467,485 | 17,387,052 |
+
+The marked median fell from 100,607,663.5 to 17,586,124.5
+instructions (82.52%). All four captures passed the same pixel,
+content, ownership, and built-in display checks. The driver and
+guard exited zero. The guard adopted eight processes and sampled
+851,247,104 bytes peak RSS.
+
+#### Compiled-cache reuse and live ChatGPT
+
+A fresh archived process opened a private copy of the first reuse
+trial's cache with compilation disabled. Capture and shutdown
+recorded 2,574 native cache hits, 1,834 misses, and zero compiler
+invocations. The complete LibJS document had 235,090 native
+entries at capture and zero reported script errors. The browser
+and guard exited zero. Peak sampled RSS was 578,469,888 bytes.
+
+Live ChatGPT loaded and submitted the signed-out prompt on the
+built-in display using the same executable. The document was
+complete under LibJS and reported zero script errors. ChatGPT
+requested sign-in before it returned a reply. The browser exited
+zero, the verifier drained one bytecode helper, and the verifier
+and guard returned 1 for the sign-in prompt. Peak sampled RSS was
+834,895,872 bytes.
