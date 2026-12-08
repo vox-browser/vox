@@ -3,6 +3,10 @@
 // function body; the source Rust compiled function is evaluated by that body.
 module css
 
+import os
+
+const retain_css_function_rule_walks = os.getenv('VOX_RETAIN_CSS_FUNCTION_RULE_WALKS') != ''
+
 pub struct CachedFunctionDefinition {
 pub:
 	function             &CSSRule
@@ -22,18 +26,22 @@ struct CachedFunctionRuleContext {
 }
 
 fn cache_function_rule(raw_context voidptr, rule &CSSRule) {
+	if rule.type_ != .function_rule { return }
 	context := unsafe { &CachedFunctionRuleContext(raw_context) }
 	mut cache := unsafe { &StyleCache(context.cache) }
-	origin := context.origin
-	if rule.type_ != .function_rule { return }
+	cache.add_function_rule(rule, context.origin)
+}
+
+fn (mut cache StyleCache) add_function_rule(rule &CSSRule, origin CascadeOrigin) {
 	mut mutable_rule := unsafe { &CSSRule(rule) }
-	mut definitions := cache.function_rules_by_name[rule.kind_data().function_name] or { []CachedFunctionDefinition{} }
+	name := rule.kind_data().function_name
+	mut definitions := cache.function_rules_by_name[name] or { []CachedFunctionDefinition{} }
 	definitions << CachedFunctionDefinition{
 		function:             rule
 		qualified_layer_name: mutable_rule.qualified_layer_name()
 		cascade_origin:       origin
 	}
-	cache.function_rules_by_name[rule.kind_data().function_name] = definitions
+	cache.function_rules_by_name[name] = definitions
 }
 
 fn (scope &StyleScope) cache_function_definitions(mut cache StyleCache, origin CascadeOrigin) {

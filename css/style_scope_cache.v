@@ -586,28 +586,32 @@ pub fn (mut scope StyleScope) populate_new_rule_cache() &StyleCache {
 		scope.pseudo_class_rule_cache[pseudo_class] = RuleCache.new()
 	}
 
+	mut cache := &StyleCache{}
 	if insights := scope.selector_insights {
+		options := RuleCacheBuildOptions{
+			unpublished: true
+			function_cache: if retain_css_function_rule_walks { none } else { ?&StyleCache(cache) }
+		}
 		// A fresh dependency graph has no outstanding readers. Growing its
 		// match sets in place keeps each successive selector from retaining a
 		// discarded copy of all the earlier keys.
-		scope.make_rule_cache_for_origin(.author, insights, true)
-		scope.make_rule_cache_for_origin(.user, insights, true)
-		scope.make_rule_cache_for_origin(.user_agent, insights, true)
+		scope.make_rule_cache_for_origin(.author, insights, options)
+		scope.make_rule_cache_for_origin(.user, insights, options)
+		scope.make_rule_cache_for_origin(.user_agent, insights, options)
 	}
 
-	cache := &StyleCache{
-		qualified_layer_names_in_order: scope.qualified_layer_names_in_order.clone()
-		selector_insights: scope.selector_insights or { &SelectorInsights{} }
-		pseudo_class_rule_cache: scope.pseudo_class_rule_cache.clone()
-		style_invalidation_data: scope.style_invalidation_data or { StyleInvalidationData.new() }
-		author_rule_cache: scope.author_rule_cache or { RuleCaches.new() }
-		user_rule_cache: scope.user_rule_cache or { RuleCaches.new() }
-		user_agent_rule_cache: scope.user_agent_rule_cache or { RuleCaches.new() }
-		has_size_container_queries: scope.has_size_container_queries
-	}
-	mut function_cache := unsafe { &StyleCache(cache) }
-	for origin in [CascadeOrigin.author, .user, .user_agent] {
-		scope.cache_function_definitions(mut function_cache, origin)
+	cache.qualified_layer_names_in_order = scope.qualified_layer_names_in_order.clone()
+	cache.selector_insights = scope.selector_insights or { &SelectorInsights{} }
+	cache.pseudo_class_rule_cache = scope.pseudo_class_rule_cache.clone()
+	cache.style_invalidation_data = scope.style_invalidation_data or { StyleInvalidationData.new() }
+	cache.author_rule_cache = scope.author_rule_cache or { RuleCaches.new() }
+	cache.user_rule_cache = scope.user_rule_cache or { RuleCaches.new() }
+	cache.user_agent_rule_cache = scope.user_agent_rule_cache or { RuleCaches.new() }
+	cache.has_size_container_queries = scope.has_size_container_queries
+	if retain_css_function_rule_walks {
+		for origin in [CascadeOrigin.author, .user, .user_agent] {
+			scope.cache_function_definitions(mut cache, origin)
+		}
 	}
 	scope.rule_cache = cache
 	return cache
@@ -786,22 +790,24 @@ struct RuleCacheBuildContext {
 	style_sheet_index uint
 	fold_id_and_class_name_case bool
 	invalidation_data ?&StyleInvalidationData
-	invalidation RuleCacheInvalidationBuild
+	options RuleCacheBuildOptions
+mut:
 	// The indexed rules of a sheet whose identical copies share them.
 	duplicate_group &DuplicateSheetGroup = unsafe { nil }
-mut:
+	definitions_only bool
 	rule_index uint
 	prepared_invalidation_selectors int
 }
 
 @[params]
-struct RuleCacheInvalidationBuild {
+struct RuleCacheBuildOptions {
 	unpublished bool
 	staged_data ?&StyleInvalidationData
 	storage &platform.Arena = unsafe { nil }
+	function_cache ?&StyleCache
 }
 
-fn (build RuleCacheInvalidationBuild) add_selector(mut data StyleInvalidationData,
+fn (build RuleCacheBuildOptions) add_selector(mut data StyleInvalidationData,
 	selector Selector, boundary bool) {
 	if build.storage == unsafe { nil } {
 		data.build_selector_dependencies(selector, boundary, build.unpublished)
@@ -847,7 +853,13 @@ fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 		style_scope_add_keyframes_rule_to_cache(mut main_cache, rule)
 		return
 	}
-	if rule.type_ != .style && rule.type_ != .nested_declarations { return }
+	if rule.type_ == .function_rule {
+		if mut cache := context.options.function_cache {
+			cache.add_function_rule(rule, context.cascade_origin)
+		}
+		return
+	}
+	if context.definitions_only || (rule.type_ != .style && rule.type_ != .nested_declarations) { return }
 	mut scope := unsafe { &StyleScope(context.scope) }
 	sheet := context.sheet
 	cascade_origin := context.cascade_origin
@@ -866,11 +878,11 @@ fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 			if user_agent_syntax_diagnostics && selector.has_invalidation_projection() {
 				context.prepared_invalidation_selectors++
 			}
-			context.invalidation.add_selector(mut mutable_invalidation_data, selector, false)
+			context.options.add_selector(mut mutable_invalidation_data, selector, false)
 		}
 		if scope_rule := rule.parent_scope_rule() {
 			style_scope_collect_boundary_selector_dependencies(scope_rule, mut mutable_invalidation_data,
-				mut mutable_insights, context.invalidation)
+				mut mutable_insights, context.options)
 		}
 	}
 
@@ -970,18 +982,12 @@ fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 	context.rule_index++
 }
 
-fn style_scope_cache_keyframes_rule(context voidptr, rule &CSSRule) {
-	if rule.type_ != .keyframes { return }
-	mut cache := unsafe { &RuleCache(context) }
-	style_scope_add_keyframes_rule_to_cache(mut cache, rule)
-}
-
 pub fn (mut scope StyleScope) make_rule_cache_for_cascade_origin(cascade_origin CascadeOrigin, insights &SelectorInsights) {
-	scope.make_rule_cache_for_origin(cascade_origin, insights, false)
+	scope.make_rule_cache_for_origin(cascade_origin, insights)
 }
 
 fn (mut scope StyleScope) make_rule_cache_for_origin(cascade_origin CascadeOrigin, insights &SelectorInsights,
-	unpublished_invalidation bool) {
+	options RuleCacheBuildOptions) {
 	sheets := scope.stylesheets_for_cascade_origin(cascade_origin)
 	// A complete build indexes its own copies; only an extension shares the
 	// groups of the build it extends.
@@ -989,7 +995,7 @@ fn (mut scope StyleScope) make_rule_cache_for_origin(cascade_origin CascadeOrigi
 	// Only the order of sheet indexes matters to the cascade. A stride leaves
 	// room for sheets that rule_cache_extension.v inserts between them.
 	indexes := rule_cache_strided_indexes(sheets.len)
-	scope.cache_rules_of_sheets(cascade_origin, insights, sheets, indexes, unpublished: unpublished_invalidation)
+	scope.cache_rules_of_sheets(cascade_origin, insights, sheets, indexes, options)
 	if cascade_origin == .author {
 		scope.rule_cache_author_sheets_ = sheets
 		scope.rule_cache_author_sheet_indexes_ = indexes
@@ -999,38 +1005,16 @@ fn (mut scope StyleScope) make_rule_cache_for_origin(cascade_origin CascadeOrigi
 // Adds the rules of `sheets`, whose cascade-order sheet indexes are `indexes`,
 // to the origin's caches.
 fn (mut scope StyleScope) cache_rules_of_sheets(cascade_origin CascadeOrigin, insights &SelectorInsights, sheets []&CSSStyleSheet,
-	indexes []uint, invalidation RuleCacheInvalidationBuild) {
+	indexes []uint, options RuleCacheBuildOptions) {
 	fold_id_and_class_name_case := if document := scope.document() { document.in_quirks_mode() } else { false }
 	mut mutable_insights := unsafe { &SelectorInsights(insights) }
-	invalidation_data := if staged := invalidation.staged_data { ?&StyleInvalidationData(staged) } else { scope.style_invalidation_data }
+	invalidation_data := if staged := options.staged_data { ?&StyleInvalidationData(staged) } else { scope.style_invalidation_data }
 
 	identities, last_copy := duplicate_sheet_identities(cascade_origin, sheets)
 	for position, sheet in sheets {
 		style_sheet_index := indexes[position]
 		mut rule_caches := scope.rule_caches_for_origin_mut(cascade_origin) or { continue }
 		identity := identities[position]
-		mut duplicate_group := unsafe { &DuplicateSheetGroup(nil) }
-		if identity != '' {
-			if mut group := scope.rule_cache_duplicate_groups_[identity] {
-				// An identical copy is already indexed (by an earlier build this
-				// cache extends): match its rules at the latest copy's index.
-				if style_sheet_index > group.index {
-					for mut rule in group.rules { rule.style_sheet_index = style_sheet_index }
-					group.index = style_sheet_index
-				}
-				report_duplicate_style_sheet(sheet, 'shared', group.index)
-				sheet.for_each_effective_rule_with_context(.preorder, voidptr(rule_caches.main), style_scope_cache_keyframes_rule)
-				continue
-			}
-			if last_copy[identity] != position {
-				// A later copy among these sheets is indexed instead.
-				report_duplicate_style_sheet(sheet, 'skipped', style_sheet_index)
-				sheet.for_each_effective_rule_with_context(.preorder, voidptr(rule_caches.main), style_scope_cache_keyframes_rule)
-				continue
-			}
-			duplicate_group = &DuplicateSheetGroup{ index: style_sheet_index }
-			scope.rule_cache_duplicate_groups_[identity] = duplicate_group
-		}
 		mut context := RuleCacheBuildContext{
 			scope: &scope
 			rule_caches: rule_caches
@@ -1040,8 +1024,26 @@ fn (mut scope StyleScope) cache_rules_of_sheets(cascade_origin CascadeOrigin, in
 			style_sheet_index: style_sheet_index
 			fold_id_and_class_name_case: fold_id_and_class_name_case
 			invalidation_data: invalidation_data
-			invalidation: invalidation
-			duplicate_group: duplicate_group
+			options: options
+		}
+		if identity != '' {
+			if mut group := scope.rule_cache_duplicate_groups_[identity] {
+				// An identical copy is already indexed (by an earlier build this
+				// cache extends): match its rules at the latest copy's index.
+				if style_sheet_index > group.index {
+					for mut rule in group.rules { rule.style_sheet_index = style_sheet_index }
+					group.index = style_sheet_index
+				}
+				report_duplicate_style_sheet(sheet, 'shared', group.index)
+				context.definitions_only = true
+			} else if last_copy[identity] != position {
+				// A later copy among these sheets is indexed instead.
+				report_duplicate_style_sheet(sheet, 'skipped', style_sheet_index)
+				context.definitions_only = true
+			} else {
+				context.duplicate_group = &DuplicateSheetGroup{ index: style_sheet_index }
+				scope.rule_cache_duplicate_groups_[identity] = context.duplicate_group
+			}
 		}
 		sheet.for_each_effective_rule_with_context(.preorder, voidptr(&context), style_scope_cache_rule)
 		if context.prepared_invalidation_selectors > 0 {
@@ -1056,7 +1058,7 @@ pub fn (scope &StyleScope) have_size_container_queries() bool {
 }
 
 fn style_scope_collect_boundary_selector_dependencies(scope_rule &CSSRule, mut invalidation_data StyleInvalidationData, mut insights SelectorInsights,
-	build RuleCacheInvalidationBuild) {
+	build RuleCacheBuildOptions) {
 	mut current_scope_rule := ?&CSSRule(scope_rule)
 	for {
 		current := current_scope_rule or { break }
