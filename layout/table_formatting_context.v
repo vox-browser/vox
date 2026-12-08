@@ -1072,8 +1072,11 @@ fn compute_table_column_intrinsic_percentages(column_count int, column_definitio
 			math.inf(1)
 		}
 		for column in definition.index .. definition.column_end(column_count) {
-			has_intrinsic_percentage[column] = computed.size_value(.width).is_percentage() || computed.size_value(.max_width).is_percentage()
-			intrinsic_percentages[column] = math.min(width_percentage, max_width_percentage)
+			percentage := math.min(width_percentage, max_width_percentage)
+			has_intrinsic_percentage[column] = if fixed_mode {
+				computed.size_value(.width).is_percentage()
+			} else { percentage > 0 }
+			intrinsic_percentages[column] = percentage
 		}
 	}
 	for placement_index, placement in placements {
@@ -2061,6 +2064,7 @@ fn calculate_table_grid_intrinsic_widths(mut state LayoutState, table &Node, per
 	mut min_widths := []CSSPixels{len: column_count, init: CSSPixels.new(0)}
 	mut max_widths := []CSSPixels{len: column_count, init: CSSPixels.new(0)}
 	mut constrained_columns := []bool{len: column_count}
+	fixed_mode := table_uses_fixed_mode_layout(table)
 	for definition in column_definitions {
 		// The width specified for a column is its table-column's when that is
 		// not auto, and otherwise its table-column-group's. The same box makes
@@ -2080,13 +2084,10 @@ fn calculate_table_grid_intrinsic_widths(mut state LayoutState, table &Node, per
 		} else {
 			CSSPixels.new(0)
 		}
-		definition_max_width := if definition_computed.size_value(.max_width).is_length() {
-			definition_computed.size_value(.max_width).to_px(layout_length_resolution_context(sizing_node), percentage_basis)
-		} else {
-			CSSPixels.max()
-		}
-		definition_min_size := css_pixels_max(definition_min_width, definition_width)
-		definition_max_size := css_pixels_max(definition_min_width, css_pixels_min(definition_max_width, definition_width))
+		// Automatic tables may shrink a column below its preferred width. As in
+		// other engines, a column's length max-width does not constrain it.
+		definition_min_size := if fixed_mode { css_pixels_max(definition_min_width, definition_width) } else { definition_min_width }
+		definition_max_size := css_pixels_max(definition_min_width, definition_width)
 		for column in definition.index .. definition.column_end(column_count) {
 			min_widths[column] = css_pixels_max(min_widths[column], definition_min_size)
 			max_widths[column] = css_pixels_max(max_widths[column], definition_max_size)
@@ -2095,7 +2096,6 @@ fn calculate_table_grid_intrinsic_widths(mut state LayoutState, table &Node, per
 			}
 		}
 	}
-	fixed_mode := table_uses_fixed_mode_layout(table)
 	for placement in placements {
 		// Only a measured, non-spanning cell can constrain its column. In
 		// fixed layout the cells of later rows do not measure the columns.
