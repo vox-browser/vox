@@ -4,8 +4,8 @@ import dom
 
 // Grid lanes provide shared tracks only in the lanes axis. A child grid's
 // orthogonal writing mode maps that physical axis to its own rows or columns.
-// The caller has already established that the child is a grid.
 fn adjust_grid_lanes_subgrid_axes(mut properties ComputedProperties, element dom.AbstractElement) {
+	if !properties.display().is_grid_inside() { return }
 	mut parent := element.element_to_inherit_style_from()
 	for {
 		current := parent or { return }
