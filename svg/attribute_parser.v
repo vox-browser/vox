@@ -358,7 +358,7 @@ pub fn parse_transform(input string) ?[]Transform {
 				TransformKind.scale
 			}
 			'rotate' {
-				if parameters.len < 1 || parameters.len > 3 {
+				if parameters.len !in [1, 3] {
 					return none
 				}
 				for index, parameter in parameters {
@@ -414,7 +414,12 @@ fn parse_transform_parameters(input string) ?[]f64 {
 	scanner.whitespace()
 	for !scanner.done() {
 		parameters << scanner.number() or { return none }
-		scanner.comma_whitespace()
+		scanner.whitespace()
+		if !scanner.done() && scanner.current() == `,` {
+			scanner.index++
+			scanner.whitespace()
+			if scanner.done() { return none }
+		}
 	}
 	return parameters
 }
