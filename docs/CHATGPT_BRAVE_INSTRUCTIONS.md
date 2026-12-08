@@ -64277,11 +64277,9 @@ executable copy to the production staging directory failed with
 bytes peak sampled RSS. A separate streaming write to a temporary
 Build file could allocate only 3 MiB before reporting `ENOSPC`.
 
-The previous published executable remains `2174ef298`, SHA-256
-`0e1cd44a3c760ac220bd43f5f6a841a37ce055f4c25c3ba102dbc440dbee9b3e`.
-The cold same-executable controls, new Brave pairs, browser cache
-revisit and live check for the batch writer await publication.
-The last valid cold cohort is recorded below.
+The published executable during those attempts was `2174ef298`,
+SHA-256 `0e1cd44a3c760ac220bd43f5f6a841a37ce055f4c25c3ba102dbc440dbee9b3e`.
+The batch writer’s browser validation resumed after publication.
 
 The published baseline opened both live windows on the built-in
 laptop display. A direct connection timed out waiting for the
@@ -64290,3 +64288,135 @@ submitted the test prompt and displayed “hello” with LibJS.
 It compiled 9,288 native bodies, entered compiled code 1,014,589
 times and reported zero native script errors. Browser and guard
 exited zero at 946,634,752 bytes peak sampled RSS.
+
+### Published build and live ChatGPT check
+
+Managed receipt `20261208-031231-1d6a59ce` published
+`ca734698c88bab8fc3f52fd3e77461d228653d09`, which includes the
+batch writer. The 33-unit `-prod -parallel-cc` build used the
+same input seal as the failed attempts. The build used RAM scratch
+and released 40 MiB of reserved staging space during bundle signing.
+The build and headless smoke guards exited zero at 10,836,049,920 and
+30,523,392 bytes peak sampled RSS. The published executable matched
+SHA-256 `2ddb68ff64bbc446b8bffb5435ec8fb35e7867443711fb987110e96071e6dc57`.
+
+A fresh signed-out process on the built-in laptop display opened live
+ChatGPT through the configured SOCKS route. The native driver typed
+and submitted “reply with exactly hello” and verified the separate
+visible “hello” reply. LibJS recorded 889,422 native entries, 8,705
+compiled bodies, and zero native script errors. JavaScriptCore stayed
+uninitialized. The browser, checker, and 3 GiB guard exited zero at
+983,859,200 bytes peak sampled RSS. The checker was
+`tools/test_chatgpt_libjs_guest.py --built-in-display`.
+
+An archived cold visit trained the native cache and a second fresh
+visit reused it with compilation available. The next two fresh
+processes each reopened 4,395 compiled bodies with
+`VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`. The previous writer ran on
+the first of those two launches and batching was enabled on the
+second. Both reopened with zero misses, compiler calls, pending bodies,
+or invalid entries at capture and on shutdown. They executed 391,773
+and 391,776 native entries respectively. All four replays matched the
+unchanged PNG, passed the LibJS and content audits, and ran on the
+built-in display. The browser exits and guard exit were zero. The
+guard adopted all four browser roots and nine processes overall at
+754,040,832 bytes peak sampled RSS.
+
+### Cold archived launches
+
+The cohort used `tools/chatgpt_browser_instructions.py` with
+`--vox-js-engine libjs --unfocused --repeat 7 --settle-seconds 5` and
+the retained `chatgpt-home-20261104-v2` archive, PNG, and Brave audit.
+The original scripts ran at the archived origins with a 1024×768
+document viewport at 2× scale. Each trial used an empty profile and
+browser cache. OS filesystem and shader caches were retained. The
+guard received the same private PID registry as the driver.
+Core Graphics checked the location of each fresh window independently.
+The scope begins at exclusive coalition creation, includes exited
+owned helpers, and ends at native PNG encoding for Vox. For Brave it
+brackets the encoded PNG and CDP response. GPU and outside-coalition
+work are excluded.
+
+The manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+the reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`,
+and the pixel comparator SHA-256 was
+`4d90baddc7f789da0f380ace82e12df1fed21d7a2b99ec25756052b4e3d06c9b`.
+Brave was 158.1.100.62 with executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+The driver rechecked the browser bundles, archive resources, reference,
+and native library hashes throughout.
+
+| Pinned library | SHA-256 |
+| --- | --- |
+| Vox AVIF | `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` |
+| LibJS bulk runner | `ea8b52feb5361b4e0f6f7d4bdd15e1683269549d7855b346f6d4b91d99ce851f` |
+| Brave Browser Framework | `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326` |
+
+The first attempt recorded 23,875,760,707 Vox instructions against
+Brave’s interval of 16,678,600,159–16,694,557,013. On pair two Brave
+reported `ENOSPC` creating its singleton socket directory and did
+not reach the debugger. The second Vox count was 23,940,230,232.
+The debugger watchdog rejected the cohort and the guard exited 1
+at 854,605,824 bytes peak sampled RSS. The retry explicitly supplied
+both app launches with a short `TMPDIR` path on the job’s RAM volume.
+
+All fourteen browsers in the retry exited zero and passed the content,
+exact pixel, process ownership, and built-in display checks. The Vox
+audit recorded the batched writer processing 17,146,300–20,153,576 key
+bytes per launch. The first launch remains in the cohort.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 39,417,735,458 | 16,744,338,979–16,755,516,722 | 7,326 |
+| 2 | 25,392,795,311 | 16,820,156,494–16,829,617,798 | 5,408 |
+| 3 | 24,092,482,783 | 16,707,672,560–16,731,745,177 | 4,265 |
+| 4 | 25,235,650,858 | 16,808,340,018–16,835,385,863 | 6,306 |
+| 5 | 24,769,834,429 | 16,698,674,410–16,701,568,553 | 6,310 |
+| 6 | 24,174,561,912 | 16,835,828,434–16,842,403,690 | 6,177 |
+| 7 | 25,539,355,485 | 16,764,853,869–16,765,423,104 | 6,825 |
+
+The Vox median was **25,235,650,858** instructions. Brave’s median
+lower bound was **16,764,853,869**. The highest Vox count divided by
+the lowest Brave lower bound was **2.3605**. The driver and guard
+exited 1 because the 5%-below-Brave target was missed. The guard
+adopted all fourteen browser roots and 52 processes overall, with
+869,613,568 bytes peak sampled RSS. The 18-CPU host’s one-minute load
+ranged from 9.47 to 17.02 at launches. The cohort ran from 00:37:43
+to 00:40:07 UTC.
+
+### Same-executable key writer controls
+
+The initial four pairs passed their browser checks, but the handoff
+left the guard report empty. The table retains those observations.
+Both arms used the same Vox executable and private profiles. The
+previous writer was selected with `VOX_LIBJS_NATIVE_BATCHED_KEY_ROWS=0`.
+
+| Pair | Previous writer | Batched writer | Bodies compiled, previous / batched |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,764,772,297 | 25,147,597,673 | 3,748 / 4,901 |
+| 2 | 23,890,641,534 | 23,861,412,704 | 3,739 / 3,742 |
+| 3 | 23,789,069,785 | 23,869,676,766 | 3,621 / 3,491 |
+| 4 | 23,887,232,732 | 23,932,382,549 | 3,613 / 3,618 |
+
+The guarded repeat used the RAM-backed temporary path in both arms.
+All eight launches passed their browser, content, pixel, display,
+and ownership checks. The batched writer processed
+18,341,492–20,216,336 key bytes per candidate and zero in the controls.
+
+| Pair | Previous writer | Batched writer | Bodies compiled, previous / batched |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,182,791,475 | 25,403,281,316 | 9,121 / 5,413 |
+| 2 | 24,367,564,043 | 25,364,287,851 | 4,391 / 6,307 |
+| 3 | 25,235,983,259 | 24,267,267,884 | 6,567 / 6,054 |
+| 4 | 39,617,769,613 | 40,210,161,723 | 8,935 / 7,719 |
+
+The guarded median rose from 25,209,387,367 to 25,383,784,583.5
+instructions (+0.69%). The batch writer had the lower count in one
+pair. The amount of native compilation varied between runs. The
+whole-page effect remains unresolved, and the component measurements
+earn no launch optimization credit. The driver and guard exited zero.
+The guard adopted all eight browser roots and 16 processes overall at
+762,970,112 bytes peak sampled RSS. The launches ran from 00:40:15 to
+00:41:42 UTC with one-minute host load between 13.30 and 15.91.
