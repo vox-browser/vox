@@ -67508,3 +67508,92 @@ cold control pair. The page-level instruction saving attributable to the
 strict-mode check remains unresolved. The 5,000,000-instruction broad-check
 checkpoint was not triggered. The single-unit counts apply to this build;
 a matching 33-unit production comparison remains open.
+
+### Restored 33-unit production browser
+
+Commit `e711f4281` updated the native-header patch for current V
+(`3d2aa7f78a`). The patch also applied to the source immediately before
+V’s Sokol HWND change. An object-symbol check verified that the Sokol
+post implementations were emitted once in both single and parallel modes.
+The patched compiler built and ran a headless Sokol program in 33 C
+units with V’s single-unit fallback disabled.
+
+Receipt `20261208-122356-3d78b0a9` published Vox 0.1.8 at verified revision
+`e711f42816f88c8b163dc224e9aa5b43dd144d5f`. Build-input SHA-256 was
+`032a9c4de08a01f136b252ca0c1c7c992ef295164b3925a00304eca9493c3ed1`.
+The executable SHA-256 was
+`ff6659069f70f173c83006f97ded06b8e087a92875d634195df2d0052323f4a5`,
+with staged compiler SHA-256
+`491308ffbb67fb1bda5b5660c8d8836feb83fcd94d665eb7749ecc251c374031`.
+The production build used literal `-prod -parallel-cc` and 33 units.
+The build and headless smoke guards exited zero with sampled peak
+RSS of 12,068,421,632 and 77,545,472 bytes.
+
+On the built-in display, live signed-out ChatGPT accepted the prompt
+and displayed “hello” through the configured SOCKS proxy. The audit
+identified LibJS execution generation 4,494, with 1,135,481 native
+entries, 9,015 compiled bodies and zero uncaught script errors. The
+browser, driver and 3 GiB guard exited zero. Sampled peak RSS was
+978,305,024 bytes.
+
+The archived launches used the same pinned manifest, reference PNG,
+AVIF helper and LibJS bulk-runner as the single-unit cohort above.
+Both browsers used fresh profiles and caches, unmodified author
+scripts and an unfocused 1024×768 document at 2×, with five seconds of
+settling on the built-in display. OS filesystem and shader caches
+were retained. Counts cover exclusive resource coalition creation
+through encoded PNG availability, with Brave’s CDP capture bracket
+reported as an interval. They include owned exited helpers and
+exclude GPU and outside-coalition work.
+
+#### Cold launches against Brave
+
+Chromium reported `Chrome/158.0.8127.108`. Brave’s executable and framework
+SHA-256 values were `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both browsers started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,698,976,292 | 16,742,136,089–16,742,732,686 | 7463 |
+| 2 | 24,263,683,514 | 16,582,550,182–16,589,635,056 | 7461 |
+| 3 | 25,286,336,899 | 16,808,487,437–16,822,530,355 | 7458 |
+| 4 | 25,325,780,071 | 16,813,983,595–16,853,271,767 | 7590 |
+| 5 | 24,572,593,745 | 16,733,758,995–16,747,875,881 | 7464 |
+| 6 | 24,720,657,655 | 16,782,106,937–16,790,272,502 | 7327 |
+| 7 | 24,109,662,349 | 16,501,763,340–16,507,785,817 | 6951 |
+
+Vox’s median was **24,720,657,655** and Brave’s median lower bound was **16,742,136,089**.
+The worst ratio was **1.5573** and the 5%-below-Brave gate
+failed (2,569,897,629,200 > 1,567,667,517,300).
+All captures passed content, exact pixels, ownership, placement and exit checks.
+
+The instruction target produced driver and guard exit 1. The guard adopted 59
+process identities including 14 of 14 browser roots and sampled
+895,942,656 bytes peak RSS. Launch loads were 137.54–193.98
+across 18 CPUs from 09:29:19 to 09:34:01 UTC.
+
+#### Same-executable cold controls
+
+Both settings used the published 33-unit executable. Each pair used
+`VOX_LIBJS_EARLY_STRICT_ARGUMENTS_CHECK=0` for the late check and `=1`
+for the early check.
+
+| Pair | Late check | Early check | Compiled bodies, late / early |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,098,068,458 | 24,588,530,537 | 7454 / 7589 |
+| 2 | 24,292,816,749 | 25,691,392,655 | 7459 / 7459 |
+| 3 | 25,378,327,192 | 25,441,684,716 | 7329 / 7585 |
+| 4 | 24,493,570,383 | 24,776,921,480 | 7202 / 7202 |
+
+The median moved from 24,795,819,420.5 to 25,109,303,098.0 instructions
+(+1.26%). The early check used fewer instructions
+in 1 of 4 pairs. Conservative separation was -1,398,575,906.
+
+Driver and guard exited 0. The guard adopted 16
+process identities including 8 of 8 browser roots and sampled
+741,916,672 bytes peak RSS. Launch loads were 185.84–212.57
+across 18 CPUs from 09:34:26 to 09:37:16 UTC.
+
+Pairs 2 and 4 compiled the same number of bodies, and the early check
+used more launch instructions in both. The controls show no full-page
+saving in this cohort.
