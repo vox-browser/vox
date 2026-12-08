@@ -170,10 +170,12 @@ def main():
         assert Path(report(root.pid)['first_image']).resolve() == library, 'probe did not become dyld image zero'
         first_frame = report(root.pid)['frame']
         first_title = report(root.pid)['title']
-        command(root.pid, 'new')
-        data = wait('new tab has independent ready process', lambda s: len(s['tabs']) == 2 and
+        command(root.pid, 'command-new')
+        data = wait('Command-T opens a ready tab from the document', lambda s: len(s['tabs']) == 2 and
                     selected(s) != root.pid and report(selected(s)).get('visible') and
-                    report(selected(s)).get('painted') and not report(root.pid).get('visible'))
+                    report(selected(s)).get('painted') and report(selected(s)).get('address_focused') and
+                    report(selected(s)).get('title', '').startswith('New Tab') and
+                    not report(root.pid).get('visible'))
         second = selected(data)
         assert second != root.pid
         wait('hidden original leaves the application switcher', lambda s:
@@ -204,9 +206,12 @@ def main():
             switch_without_blank(source, index, target, [root.pid, second])
         wait('the shown tab keeps the single switcher entry', lambda s:
              selected(s) == root.pid and single_switcher_entry(s))
-        command(root.pid, 'new')
-        data = wait('third tab has a third PID', lambda s: len(s['tabs']) == 3 and selected(s) not in (root.pid, second)
-                    and report(selected(s)).get('visible'))
+        command(root.pid, 'command-new-from-address', executable_image_removed=True)
+        data = wait('Command-T opens a ready tab after the mapped executable is removed',
+                    lambda s: len(s['tabs']) == 3 and selected(s) not in (root.pid, second) and
+                    report(selected(s)).get('visible') and report(selected(s)).get('painted') and
+                    report(selected(s)).get('address_focused') and
+                    report(selected(s)).get('title', '').startswith('New Tab'))
         third = selected(data)
         assert len({root.pid, second, third}) == 3
         wait('only the shown tab is in the Dock and application switcher', lambda s:

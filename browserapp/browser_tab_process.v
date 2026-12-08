@@ -170,6 +170,16 @@ fn (mut app BrowserApp) quit_process_tab() {
 	}
 }
 
+fn browser_tab_executable() !string {
+	$if macos {
+		if path := browserwindow.launch_executable_path() {
+			if os.is_file(path) && os.is_executable(path) { return path }
+		}
+	}
+	// A manually moved bundle can still have a valid path to the running image.
+	return adblock.current_executable_path()
+}
+
 fn (mut app BrowserApp) open_process_tab(address string, background bool) {
 	mut call_arguments := ['--window-width=${app.viewport_width}',
 		'--window-height=${app.viewport_height + app.chrome_height()}', '--js-engine=${app.js_engine}']
@@ -178,9 +188,7 @@ fn (mut app BrowserApp) open_process_tab(address string, background bool) {
 	if app.script_policy == .disabled { call_arguments << '--disable-javascript' }
 	if app.auto_open_devtools { call_arguments << '--auto-open-devtools-for-tabs' }
 	call_arguments << address
-	// On macOS os.executable() can name an injected dylib (dyld image zero).
-	// Use the kernel-backed path shared with the isolated worker launcher.
-	executable := adblock.current_executable_path() or {
+	executable := browser_tab_executable() or {
 		eprintln('Vox: cannot locate the new-tab executable: ${err}')
 		return
 	}
