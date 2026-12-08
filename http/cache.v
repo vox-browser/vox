@@ -346,5 +346,5 @@ pub fn cache_lifetime_status(request_headers &HeaderList, response_headers &Head
 	if calculate_stale_while_revalidate_lifetime(response_headers, freshness_lifetime) > current_age {
 		return revalidation_status(response_headers, .stale_while_revalidate)
 	}
-	return .expired
+	return revalidation_status(response_headers, .must_revalidate)
 }
