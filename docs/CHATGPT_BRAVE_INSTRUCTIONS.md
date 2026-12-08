@@ -71453,3 +71453,131 @@ on the laptop's built-in display. The reply audit recorded 1,246,230
 native entries and zero script errors. The verifier drained one
 bytecode helper. The browser, verifier, and guard exited zero.
 Peak sampled RSS was 969,162,752 bytes.
+
+### Index imported names used by local exports
+
+LibJS checks whether a local export names an imported binding before
+resolving it. Large modules had been scanning the import declarations
+for every such export. A summary now builds an index when it has
+16–4,096 imports and at least eight local exports. The index keeps the
+first declaration for each hash and checks the full UTF-16 name.
+Collisions use an exact scan. Namespace imports, named imports and
+live binding identity still resolve through their original declarations.
+The linker derives the index after parsing or reading the bytecode
+cache. Setting `VOX_LIBJS_INDEX_MODULE_EXPORT_IMPORTS=0` selects the
+scan with the same code-cache identity.
+
+#### Archived import-name fixture
+
+The fixture selected six unmodified modules with large import and
+export lists. They contained 1,053 imported names and 972 local export
+entries. Each fresh process parsed those sources before measurement.
+The counters covered summary construction, one import lookup per
+local export, and 50 further passes. Both settings produced the same
+lookup checksum in seven alternating pairs.
+
+| Pair | Scan summary and first pass | Indexed summary and first pass | Scan 50 passes | Indexed 50 passes |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 3,763,005 | 1,585,554 | 121,782,742 | 4,012,692 |
+| 2 | 4,027,246 | 1,624,165 | 121,923,514 | 3,999,340 |
+| 3 | 3,680,483 | 1,635,225 | 121,979,266 | 3,999,340 |
+| 4 | 3,758,686 | 1,830,224 | 121,593,245 | 3,999,340 |
+| 5 | 3,902,985 | 1,595,657 | 122,268,251 | 3,999,340 |
+| 6 | 3,833,103 | 1,597,828 | 121,678,298 | 3,999,340 |
+| 7 | 3,778,833 | 1,601,173 | 121,835,727 | 4,025,395 |
+
+The first lookup pass fell from 2,433,439 median instructions to
+81,689. Summary construction rose from 1,345,394 to 1,519,484
+median instructions. The median of both intervals combined fell
+from 3,778,833 to 1,601,173 (-57.63%). The 50-pass median fell
+from 121,835,727 to 3,999,340 (-96.72%).
+
+The fixture executable and source SHA-256 values were
+`4f1167aa7f7c049a5cd4771f2825ef6f7da73350d1078180f6cdd840cd0bb01f`
+and `8ffbb54dac07b962c61c0d00e64030c9ee07520f948203349c6ed13afe43fa98`.
+The fixture used staged V 0.5.3 with `-cc clang -enable-globals
+-memory-limit 10G -prod -prealloc -gc none -d vox_js_heap`.
+
+The implementation is in `4509d456d`. Module graph and code-cache
+suites passed with both lookup policies in default GC, no GC, and
+production preallocation. The production dynamic-import suite also
+passed with both policies. The focused regression checks exact lookup
+after a hash collision, namespace and named imports, live re-exports,
+and a byte-identical cache round trip. The exact AST corpus passed
+99 of 100 fixtures and exited 1 on the existing `classes.js`
+difference.
+
+#### Production replay
+
+Receipt `20261209-022034-baa1d3f8` published `4509d456d` in
+33 parallel production C units and passed headless smoke. Its
+verified build input seal was
+`8dca9562076cb5dd1a9980ac577e771f549d0417435ddb9878ad89e1d1466ad6`.
+Both policies used executable SHA-256
+`7b71cf202a143685a0e5f675d4b2fcab5d14e45c3971287eb403abb3da9dec43`.
+The build and smoke guards exited zero.
+
+The archive served the original author scripts and responses at
+their original origins. Each launch used an empty profile and HTTP
+cache, an unfocused 1024×768 CSS-pixel viewport at 2× scale, and
+a five-second settle. OS file and shader caches were retained.
+Core Graphics checked actual window bounds on the laptop's
+built-in display. The full launch count runs from exclusive
+resource coalition creation through encoded document PNG. The
+archive manifest and pixel reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Cold control pair | Scan launch instructions | Indexed launch instructions | Compiled bodies, scan / indexed |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,278,768,764 | 23,595,829,257 | 9,061 / 6,947 |
+| 2 | 23,891,516,044 | 24,640,073,074 | 6,952 / 6,434 |
+| 3 | 24,585,416,315 | 23,659,569,293 | 6,947 / 6,446 |
+| 4 | 24,723,518,480 | 23,845,294,462 | 7,325 / 6,815 |
+
+The launch median fell from 24,432,092,539.5 to 23,752,431,877.5
+instructions (-2.78%). The indexed setting used fewer instructions
+in three pairs. Native compilation varied across the launches.
+All eight captures matched the reference pixels, passed content,
+coalition ownership and display checks, and evaluated the six fixture
+modules under LibJS. The driver and guard exited zero. The guard
+adopted 16 processes and sampled 755,793,920 bytes peak RSS.
+One-minute load at launch ranged from 44.72 to 51.46 on 18 CPUs.
+
+#### Browser export-validation phase
+
+Two separate instrumented pairs used the shared VM export-validation
+marker. Each browser completed 263 validation scopes. The sums are
+main-thread retired instructions inside those scopes. Summary
+construction precedes most calls to this marker. The component
+fixture includes its cost separately.
+
+| Instrumented pair | Scan validation instructions | Indexed validation instructions |
+| ---: | ---: | ---: |
+| 1 | 37,185,761 | 28,463,754 |
+| 2 | 37,193,597 | 28,726,581 |
+
+The validation median fell from 37,189,679 to 28,595,167.5 instructions,
+about 23%. Every capture passed the reference pixel, content,
+ownership and built-in display checks. The guard adopted eight
+processes, sampled 784,580,608 bytes peak RSS and exited zero. The
+instrumented measurements establish the phase saving. The varying
+compilation counts in the unprofiled controls leave the size of
+the full-launch gain uncertain.
+
+#### Compiled-cache reuse and live ChatGPT
+
+A fresh archived process reopened a private copy of the indexed
+control's trained cache with compilation disabled. Capture and
+shutdown both recorded 3,613 native cache hits, 795 misses, and zero
+compiler invocations. The complete document ran under LibJS with
+331,225 native entries at capture and zero native script errors.
+The browser and guard exited zero. Peak sampled RSS was
+587,907,072 bytes.
+
+The same executable loaded live signed-out ChatGPT on the laptop's
+built-in display with zero native script errors. ChatGPT requested
+sign-in before returning a reply. The browser exited zero and the
+verifier drained one bytecode helper. The verifier and guard
+reported exit 1 for the sign-in prompt. Peak sampled RSS was
+818,495,488 bytes.
