@@ -3,6 +3,165 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 Metal pipeline setup and pixel transfers
+
+The August 23 listing was recovered with original HTML SHA-256
+`bb2c53652ab3c0b500490568ba1f2e60824d8eb485954d842bd457bb5fc0c65e`.
+The replay uses the fixed guest cookie, clock and random value and disables
+scroll anchoring. The 148 responses all returned HTTP 200. The manifest
+SHA-256 was
+`aff91fd34399b5a8902b34b7941a3084561a703e513c33d4cf849c0e136c5913`
+and the patched listing had SHA-256
+`13cce7942f063bdad065cdf595d10bd22a0e455b02dea84b1937f758cee0a24f`.
+The archive guard exited zero at 75,857,920 sampled bytes.
+
+A headless calibration on verified head `0a4591028` matched Vox's
+existing exact RGBA reference, all 25 ordered posts and all five unchanged
+author scripts. LibJS executed, with JavaScriptCore uninitialized. The
+executable SHA-256 was
+`a3745f4fb014a1b39bec4838726bdfecda5cf5b079890cf2c83b41fdcd171b83`.
+The guard exited zero at 380,518,400 sampled bytes.
+
+On the same executable, two instrumented pairs used
+`VOX_LAZY_GG_METAL_PIPELINES=1`. Each trial dispatched a full paint twice
+and recorded six SVG leaves. On-demand total raster replay measured
+436,476,644 and 434,895,050 main-thread instructions. Eager replay
+measured 456,312,044 and 445,228,113. The six SVG leaves respectively
+used 31,900,733/53,408,946 and 31,151,743/42,508,545 instructions.
+The spans include instrumentation. All four captures passed the
+pixel and content audits, and the guard exited zero at 416,399,360
+sampled bytes.
+
+The unprofiled Metal comparison used verified head `2991e86a8`,
+executable SHA-256
+`423a2d06262f9aa71901224b43537dd1d821cbedc9665e44515f575f6ef0fb2a`.
+Each capture used a fresh headless process, empty profile and HTTP
+cache, 1024×768 at 1× and a 750 ms settle. OS caches were retained.
+The timer ran from browser launch through the saved PNG. Each pair
+compared the two policies in that same executable.
+
+| Pair | On demand (ms) | Eager (ms) |
+| ---: | ---: | ---: |
+| 1 | 1168.048 | 1156.002 |
+| 2 | 1153.946 | 1162.268 |
+| 3 | 1158.010 | 1173.519 |
+| 4 | 1172.402 | 1176.263 |
+| 5 | 1183.847 | 1179.157 |
+| 6 | 1289.775 | 1254.671 |
+| 7 | 1356.838 | 1511.209 |
+
+All fourteen runs passed the exact reference, runtime and content
+checks. On-demand setup won four pairs and saved 3.861 ms at the paired
+median. Launch loads were 40.12–40.59 on 18 CPUs. The guard exited zero
+at 379,994,112 sampled bytes. The whole-load effect remains uncertain
+and on-demand setup remains opt-in.
+
+The settled baseline against Brave used that same Vox executable and
+the same headless scope. Brave began at a blank target, applied 1024×768
+metrics and navigated before capturing through CDP. It reported Chromium
+`158.0.8127.108`. All processes exited zero and the document audits
+passed. Brave's sixth capture differed from the exact reference in 2,537
+thumbnail pixels at (69, 364)–(138, 402), so the whole cohort failed.
+
+| Pair | Baseline Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1587.513 | 4433.093 |
+| 2 | 1666.045 | 1788.241 |
+| 3 | 1562.019 | 1818.489 |
+| 4 | 1582.247 | 1694.021 |
+| 5 | 1503.824 | 1668.154 |
+| 6 | 1723.990 | 1779.990 |
+| 7 | 1461.505 | 1694.340 |
+
+The descriptive paired median was 9.85% less elapsed time. Launch loads
+were 28.08–29.81. The guard adopted seven Brave roots and exited 2 at
+843,988,992 sampled bytes.
+
+Commit `5e16e349b` sends ordinary shapes and SVG paths directly to
+their existing output buffer when one compositor tile owns the whole
+leaf. It retains the tile's origin and sample count. The existing
+buffered path handles tile seam overlaps, picture-edge padding and
+filtered shapes. `VOX_RETAIN_SINGLE_TILE_LEAF_COPIES=1` keeps the
+buffered path for comparison.
+
+The focused headless suite preserves the archived SVG pixels at both
+sample counts and exercises a translucent shape over a backdrop. It
+also checks padded rows and the tile ownership boundaries. Both
+policies passed with default GC, `-gc none` and `-prealloc -gc none`.
+The preallocated run enabled arena poisoning. The compiler checkouts
+were V `7ffce10` and the prepared production compiler with SHA-256
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+Compilation used clang, `-enable-globals` and `-memory-limit 10G`.
+Every guard exited zero. Compile guards sampled at most 5,954,420,736
+bytes. Focused runtime guards sampled at most 27,394,048 bytes.
+A separate test trace recorded eight direct SVG draws and one direct
+shape draw.
+
+Managed receipt `20261209-024237-1b8291ad` verified `5e16e349b` with
+33 parallel C `-prod` units. The executable SHA-256 was
+`161b0aed74a8c3b74ddfccffefdf63a0401a06579a6ab4e9f36c135a86ccb8c7`.
+Build and headless smoke guards exited zero at 11,479,613,440 and
+62,095,360 sampled bytes.
+
+In two diagnostic pairs on that executable, the new path handled 20
+shape draws and three SVG draws per capture. The buffered controls
+reported zero direct draws. Each capture matched the existing exact
+RGBA reference and passed the LibJS and content audits. Instrumented
+raster replay measured 310,718,138/310,123,155 and
+309,414,191/309,101,131 main-thread instructions with direct/buffered
+rows. The direct path wrote a diagnostic line for each use. The guard
+exited zero at 454,721,536 sampled bytes.
+
+| Pair | Direct rows (ms) | Buffered rows (ms) |
+| ---: | ---: | ---: |
+| 1 | 1488.906 | 1411.722 |
+| 2 | 1464.777 | 1482.848 |
+| 3 | 1480.322 | 1481.817 |
+| 4 | 1459.695 | 1482.060 |
+| 5 | 1479.253 | 1724.463 |
+| 6 | 1638.684 | 1582.849 |
+| 7 | 1617.345 | 1480.195 |
+
+The unprofiled same-executable cohort used the 750 ms settle. The
+direct path won four pairs with a paired median saving of 1.495 ms.
+All captures passed the pixel, content and runtime audits. The guard
+exited zero at 411,467,776 sampled bytes. Launch loads were 40.90–48.04.
+The whole-load effect remains uncertain.
+
+The two headless Brave comparisons used the same verified Vox
+executable. Both followed the launch-to-complete-PNG scope above.
+One cohort used a shared 750 ms settle. The other used zero added
+settle. Brave's executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The filtering worker and native libraries remained pinned during
+both runs. All browser exits were zero, each capture matched its
+existing per-engine reference, and all 25 posts and five unchanged
+script files passed the content checks. Vox executed LibJS with
+JavaScriptCore uninitialized.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1714.696 | 1881.636 | 1183.200 | 1207.026 |
+| 2 | 1716.753 | 2028.762 | 1015.191 | 1326.200 |
+| 3 | 1731.376 | 1943.968 | 985.102 | 1146.373 |
+| 4 | 1721.438 | 1830.175 | 1037.518 | 1412.946 |
+| 5 | 1672.354 | 1763.104 | 1130.928 | 1200.803 |
+| 6 | 1919.845 | 2195.198 | 938.416 | 1118.842 |
+| 7 | 1907.394 | 2062.405 | 871.231 | 1115.454 |
+
+Vox won every pair. It took 8.87% less time with the shared settle
+and 16.13% less time without an added settle at the paired median.
+The median shortfalls against 30% were 397.551 and 155.227 ms.
+The slowest Vox divided by the fastest Brave yielded 1.08890 and
+1.06073. One-minute launch loads were 40.90–45.02 and 47.52–49.24.
+Each guard adopted seven Brave roots and exited zero at 860,930,048
+and 878,608,384 sampled bytes.
+
+A fresh signed-out live headless visit on `2991e86a8` reached
+Reddit's login page. The browser and guard exited zero at 230,555,648
+sampled bytes. The frozen replay supplies the listing for measurements.
+
 ## December 9 selector inputs during matching
 
 Commit `b9872490d` reuses the matching subject's element, pseudo-element,
