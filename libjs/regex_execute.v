@@ -28,6 +28,11 @@ pub fn regex_execute_into_with_scratch(program &RegexProgram, input RegexInput, 
 			.no_match
 		}
 	}
+	if !program.unicode && !hints.starts_with_anchor && hints.first_char == none {
+		if filter := hints.first_filter {
+			if result := regex_specialized_first_filter(program,input,start,filter,mut output,mut scratch) { return result }
+		}
+	}
 	mut vm := regex_vm_state(program, input, start, mut scratch)
 	if hints.starts_with_anchor && !hints.anchor_multiline {
 		result := vm.run()
