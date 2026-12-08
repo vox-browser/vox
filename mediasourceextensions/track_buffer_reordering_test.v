@@ -26,6 +26,7 @@ fn test_track_buffer_delivers_reordered_frames_in_decode_order() {
 
 	assert demuxer.run_count() == 1
 	assert demuxer.coded_frames().map(it.timestamp) == [f64(0), 1, 2]
+	demuxer.seek_to_most_recent_keyframe(0)!
 	assert demuxer.next_frame()!.timestamp == 0
 	assert demuxer.next_frame()!.timestamp == 2
 	assert demuxer.next_frame()!.timestamp == 1
@@ -42,6 +43,7 @@ fn test_track_buffer_starts_new_runs_at_decode_discontinuities() {
 	demuxer.add_coded_frame(reordered_test_frame(5, 1, 1, false))
 
 	assert demuxer.run_count() == 2
+	demuxer.seek_to_most_recent_keyframe(0)!
 	assert demuxer.next_frame()!.timestamp == 0
 	assert demuxer.next_frame()!.timestamp == 1
 	assert demuxer.next_frame()!.timestamp == 4
@@ -100,6 +102,7 @@ fn test_track_buffer_reads_the_replacement_group_after_overlapping_removal() {
 	for index in 0 .. 6 {
 		demuxer.add_coded_frame(reordered_test_frame(f64(index), f64(index), 1, index % 2 == 0))
 	}
+	demuxer.seek_to_most_recent_keyframe(0)!
 	for timestamp in [f64(0), 1, 2] {
 		assert demuxer.next_frame()!.timestamp == timestamp
 	}
