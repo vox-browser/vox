@@ -5,6 +5,10 @@ import os
 const keyword_lookup_by_initial = os.getenv('VOX_LIBJS_KEYWORDS_BY_INITIAL') != '0'
 const track_lexer_trivia_lines = os.getenv('VOX_LIBJS_TRACK_LEXER_TRIVIA_LINES') != '0'
 const reuse_lexer_punctuator_lookahead = os.getenv('VOX_LIBJS_REUSE_PUNCTUATOR_LOOKAHEAD') != '0'
+const direct_lexer_identifier_tail = os.getenv('VOX_LIBJS_DIRECT_IDENTIFIER_TAIL') != '0'
+// Each group covers sixteen ASCII code units. Only A-Z, a-z, 0-9, _ and $ continue an identifier.
+const ascii_identifier_tail = '0000000000000000' + '0000000000000000' + '0000100000000000' + '1111111111000000' +
+	'0111111111111111' + '1111111111100001' + '0111111111111111' + '1111111111100000'
 
 // Lexer: tokenizes UTF-16 JavaScript source code — translated from lexer.rs.
 
@@ -719,14 +723,21 @@ fn (l &Lexer) is_surrogate_pair(len int) bool {
 fn (mut l Lexer) consume_ascii_identifier_tail() {
 	start := l.position - 1
 	mut end := start
-	for end < l.source.len {
-		unit := l.source[end]
-		letter := unit | 0x20
-		if !((letter >= u16(`a`) && letter <= u16(`z`)) || lex_is_ascii_digit(unit)
-			|| unit == u16(`_`) || unit == u16(`$`)) {
-			break
+	if direct_lexer_identifier_tail {
+		source := l.source
+		for end < source.len {
+			unit := source[end]
+			if unit >= ascii_identifier_tail.len || unsafe { ascii_identifier_tail.str[unit] } != `1` { break }
+			end++
 		}
-		end++
+	} else {
+		for end < l.source.len {
+			unit := l.source[end]
+			letter := unit | 0x20
+			if !((letter >= u16(`a`) && letter <= u16(`z`)) || lex_is_ascii_digit(unit)
+				|| unit == u16(`_`) || unit == u16(`$`)) { break }
+			end++
+		}
 	}
 	if end == start { return }
 	l.line_column += u32(end - start)

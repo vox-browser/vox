@@ -51,3 +51,15 @@ fn test_lexer_identifier_starts_keep_escaped_and_supplementary_lengths() {
 	mut bad := Lexer.new(utf16(r'\u0030'), 1, 0)
 	assert bad.next().token_type == .invalid
 }
+
+fn test_lexer_ascii_identifier_tail_stops_at_each_non_identifier_unit() {
+	for unit in u16(0) .. u16(128) {
+		accepted := (unit >= `a` && unit <= `z`) || (unit >= `A` && unit <= `Z`)
+			|| (unit >= `0` && unit <= `9`) || unit == `_` || unit == `$`
+		mut lexer := Lexer.new([u16(`a`), unit, u16(`b`), u16(`;`)], 1, 0)
+		lexer.consume_ascii_identifier_tail()
+		assert lexer.position == if accepted { 4 } else { 2 }
+		assert lexer.current_code_unit == if accepted { u16(`;`) } else { unit }
+		assert lexer.line_column == if accepted { u32(4) } else { u32(2) }
+	}
+}
