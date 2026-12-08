@@ -4,6 +4,7 @@ module css
 import hash
 import os
 import platform
+import processmetrics
 import time
 
 // Persistent compiled stylesheets. The first parse of a large author
@@ -207,7 +208,9 @@ fn (mut cache CompiledStylesheetCache) finish(sheet &CompiledStylesheet) {
 fn (mut cache CompiledStylesheetCache) write(sheet &CompiledStylesheet) ! {
 	scratch := platform.begin_thread_scratch('compiled stylesheet')
 	defer { scratch.finish() }
+	encode_stage := processmetrics.begin_thread_instruction_substage('compiled_stylesheet_encode')
 	bytes := encode_compiled_stylesheet(sheet.entries, sheet.lists, cache.abi, compiled_stylesheet_address(sheet.key))
+	encode_stage.finish()
 	if bytes.len > compiled_stylesheet_maximum_bytes { return error('too large') }
 	path := cache.path(sheet.key)
 	os.mkdir_all(os.dir(path))!

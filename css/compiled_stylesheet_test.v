@@ -1,6 +1,7 @@
 module css
 
 import dom
+import hash
 import os
 import platform
 
@@ -25,6 +26,28 @@ fn compiled_test_sources() [][]DeferredPropertySource {
 		[pack_deferred_property_source('--x', '', .no), pack_deferred_property_source('width', '1/**/px', .no),
 			pack_deferred_property_source('content', '"中"', .yes)],
 	]
+}
+
+fn test_compiled_text_index_checks_collisions_after_buffer_growth() {
+	red := 'color\x00red'
+	tan := 'color\x00tan'
+	mut writer := CompiledStylesheetWriter{ address: compiled_stylesheet_address('text') }
+	writer.reserve(int(sizeof(CompiledStylesheetHeader)))
+	red_address := writer.text_address(red)
+	// Seed the second spelling's slot with a different spelling of equal length.
+	writer.text_locations[hash.sum64_string(tan, compiled_stylesheet_hash_seed)] =
+		CompiledTextLocation{offset: int(red_address - writer.address), length: red.len}
+	tan_address := writer.text_address(tan)
+	assert tan_address != red_address
+	for index in 0 .. 512 {
+		writer.text_address('spelling-${index}')
+	}
+	for spelling, address in {red: red_address, tan: tan_address} {
+		assert writer.text_address(spelling) == address
+		offset := int(address - writer.address)
+		assert writer.bytes[offset..offset + spelling.len] == spelling.bytes()
+		assert writer.bytes[offset + spelling.len] == 0
+	}
 }
 
 fn assert_compiled_graph_matches(actual Selector, expected Selector) {

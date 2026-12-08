@@ -1,6 +1,7 @@
 module css
 
 import hash
+import os
 
 // A compiled stylesheet is a file of validated selector graphs and deferred
 // declaration sources in the layout the engine uses. Its records point to
@@ -136,11 +137,19 @@ fn (header &CompiledStylesheetHeader) declaration_sources(sources []DeferredProp
 
 // Writing
 
+const retain_compiled_stylesheet_text_keys = os.getenv('VOX_RETAIN_COMPILED_STYLESHEET_TEXT_KEYS') == '1'
+
+struct CompiledTextLocation {
+	offset int
+	length int
+}
+
 struct CompiledStylesheetWriter {
 	address u64
 mut:
 	bytes           []u8
 	texts           map[string]u64
+	text_locations  map[u64]CompiledTextLocation
 	graphs          map[voidptr]u64
 	pseudo_elements map[voidptr]u64
 }
@@ -173,13 +182,42 @@ fn (mut w CompiledStylesheetWriter) store(address u64, source voidptr, size int)
 
 // Every text has a terminator and is marked as a literal: it is never freed.
 fn (mut w CompiledStylesheetWriter) text(value string) string {
-	address := w.texts[value] or {
-		written := w.reserve(value.len + 1)
-		w.store(written, value.str, value.len)
-		w.texts[value] = written
-		written
+	address := if retain_compiled_stylesheet_text_keys {
+		w.texts[value] or {
+			written := w.reserve(value.len + 1)
+			w.store(written, value.str, value.len)
+			w.texts[value] = written
+			written
+		}
+	} else {
+		w.text_address(value)
 	}
 	return unsafe { string{ str: &u8(voidptr(address)), len: value.len, is_lit: 1 } }
+}
+
+fn (mut w CompiledStylesheetWriter) text_address(value string) u64 {
+	mut key := hash.sum64_string(value, compiled_stylesheet_hash_seed)
+	for {
+		location := w.text_locations[key] or {
+			address := w.reserve(value.len + 1)
+			w.store(address, value.str, value.len)
+			w.text_locations[key] = CompiledTextLocation{
+				offset: int(address - w.address)
+				length: value.len
+			}
+			return address
+		}
+		// Offsets remain valid when reserving space relocates the buffer.
+		// Check the complete spelling, including embedded NULs in declarations.
+		if location.length == value.len
+			&& (value.len == 0 || unsafe {
+				vmemcmp(&u8(w.bytes.data) + location.offset, value.str, value.len)
+			} == 0) {
+			return w.address + u64(location.offset)
+		}
+		key++
+	}
+	return 0
 }
 
 fn (mut w CompiledStylesheetWriter) name(source SelectorName) SelectorName {
