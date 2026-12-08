@@ -37,7 +37,10 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 	}
 	// Most replacements keep the text's length; growing from empty left every
 	// outgrown buffer in the arena.
-	mut output := []u16{cap: text.utf16.len()}
+	mut output := []u16{}
+	mut output_started := false
+	mut skipped_noop := false
+	plain_replacement := !functional && !template.as_slice().contains(u16(`$`))
 	mut next_source := u64(0)
 	for result in results {
 		vm.consume_execution_budget()!
@@ -58,6 +61,14 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 			get_substitution(mut vm, matched.utf16, text.utf16, position, captures, named, template)!
 		}
 		if u64(position) >= next_source {
+			// An intrinsic result names exactly this input span. Keep unchanged
+			// matches in the next prefix instead of copying them into a builder.
+			// Custom results and substitutions retain every observable operation.
+			if plain_replacement && result.object == none && utf16_equals(matched.utf16.as_slice(),template.as_slice()) {
+				skipped_noop = true
+				continue
+			}
+			if !output_started { output = []u16{cap:text.utf16.len()}; output_started = true }
 			prefix := text.utf16.as_slice()[int(next_source)..int(position)]
 			combined := checked_js_string_length_sum(mut vm, uint(output.len), uint(prefix.len), .string_size_must_not_overflow)!
 			checked_js_string_length_sum(mut vm, combined, uint(replacement.len()), .string_size_must_not_overflow)!
@@ -66,6 +77,7 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 			next_source = u64(position) + u64(matched.utf16.len())
 		}
 	}
+	if skipped_noop && !output_started { return Value.from_string(text) }
 	if next_source < u64(text.utf16.len()) {
 		tail := text.utf16.as_slice()[int(next_source)..]
 		checked_js_string_length_sum(mut vm, uint(output.len), uint(tail.len), .string_size_must_not_overflow)!
