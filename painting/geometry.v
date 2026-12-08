@@ -221,6 +221,13 @@ pub fn (converter DevicePixelConverter) rounded_device_pixels(css_pixels f64) in
 	return int(math.round(css_pixels * converter.scale_))
 }
 
+// Border widths have already been snapped to a whole device pixel. Their
+// fixed-point CSS representation can lie just above that exact value.
+pub fn (converter DevicePixelConverter) border_width_device_pixels(css_pixels f64) int {
+	pixels := converter.rounded_device_pixels(css_pixels)
+	return if pixels == 0 && css_pixels > 0 { 1 } else { pixels }
+}
+
 pub fn (converter DevicePixelConverter) enclosing_device_pixels(css_pixels f64) int {
 	return int(math.ceil(css_pixels * converter.scale_))
 }
