@@ -70027,3 +70027,43 @@ reported a segmentation fault in
 callback. The verifier and guard exited 1. Both fresh repeats on
 `9fa93b7ff` passed. The Git changes between those revisions were
 documentation-only, and the cause of the crash remains unresolved.
+
+### Recheck the intermittent layout fault
+
+A fresh normal visit on the published `9fa93b7ff` build trained
+the private native cache. An initial set of lookup attempts did
+not produce verifier results while the filesystem was nearly
+full. Three attempts recorded an out-of-space error.
+
+Four fresh lookup-only runs copied that normal visit's cache and
+used the same pinned executable on the built-in laptop display.
+A separate diagnostic library was installed in those four
+processes to record the linked instruction address on a native
+fault. All runs showed “hello” and “goodbye” before reload, then
+“zebra” from a fresh guest composer. Both the browser and verifier
+exited zero in all four runs. The replacement-document shutdown
+receipts reported 6,638–6,672 native cache hits, 166–181 misses,
+and zero native bodies compiled. The earlier layout fault did
+not recur in this cohort.
+
+The verifier's `--record-fault-location` option requests that
+diagnostic from the native input driver when the window appears.
+It confirms installation in the window result and writes the
+signal and linked address to `browser.log` if the instruction
+belongs to the main executable. A fault outside the executable
+is labeled separately. The address can be matched to the build
+recorded in `result.json` using `nm` or `llvm-objdump`. The focused
+native test checked the reported address against the fixture's
+symbol table and checked the outside-executable case. All 49
+verifier and archive-driver tests passed.
+
+The integrated flag from `a82592f20` then passed one normal and one
+lookup-only visit on the same executable
+(`09d71b9017e025083057676f53c9ebd953a365bf55d72949158181bd4c340d63`).
+Both window receipts confirmed the recorder was installed and
+the browser was on the built-in display. Both trips completed the
+third reply and exited normally. The lookup-only replacement
+document recorded 6,643 shutdown hits, 181 misses, and zero native
+bodies compiled. The recorder handles SIGSEGV and SIGBUS. No test
+in this follow-up produced a new fault location for the original
+crash.
