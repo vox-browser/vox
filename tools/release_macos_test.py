@@ -163,7 +163,7 @@ class ReleaseFlowTests(unittest.TestCase):
         self.assertEqual(self.calls[3][1], (self.root, self.checkout, 'c0ffee'))
         # The release checkout builds the committed bump; the DMG lands in the canonical Build/.
         self.assertEqual(self.calls[4][1], (self.checkout, '0.1.1', dmg, False))
-        self.assertEqual(dmg, self.root / 'Build/deploy' / ('Vox-0.1.1-%s.dmg' % release.platform.machine()))
+        self.assertEqual(dmg, self.root / 'Build/deploy' / ('Vox-0.1.1-macos-%s.dmg' % release.platform.machine()))
         self.assertEqual(self.calls[5][1], (release.REPOSITORY, '0.1.1', dmg, '15.0'))
         self.assertEqual(self.calls[6][1], ('0.1.1', release.WEBSITE_HOST))
         self.assertEqual(self.calls[7][1], (release.REPOSITORY, '0.1.1', dmg.name))

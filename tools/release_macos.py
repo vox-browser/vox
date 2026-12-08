@@ -55,6 +55,10 @@ def format_version(parts):
     return '.'.join(map(str, parts))
 
 
+def macos_filename(version, architecture):
+    return 'Vox-%s-macos-%s.dmg' % (version, architecture)
+
+
 def next_version(current, released, requested=None):
     """An explicit version, a newer one already in Info.plist, or the next patch release."""
     previous = parse_version(released)
@@ -401,8 +405,12 @@ def release(root, deploy, output=None, package_only=False, requested=None,
         if output is None:
             architecture = (command(['dpkg', '--print-architecture']).strip()
                             if target == 'linux' else platform.machine())
-            filename = ('vox-%s-1-%s.pkg.tar.zst' % (version, architecture)
-                        if target == 'linux-arch' else 'Vox-%s-%s%s' % (version, architecture, extension))
+            if target == 'macos':
+                filename = macos_filename(version, architecture)
+            elif target == 'linux-arch':
+                filename = 'vox-%s-1-%s.pkg.tar.zst' % (version, architecture)
+            else:
+                filename = 'Vox-%s-%s%s' % (version, architecture, extension)
             output = root / 'Build/deploy' / filename
         artifact = deploy(checkout, output, package_only)
         manifest = json.loads(artifact.with_name(artifact.name + '.json').read_text())
@@ -427,6 +435,9 @@ def publish_website_only(root, repository=REPOSITORY, host=WEBSITE_HOST):
     dmgs = [name for name in release_assets(repository, version) if name.endswith('.dmg')]
     if not dmgs:
         raise RuntimeError('The GitHub release %s has no DMG to download' % version)
+    dmg = macos_filename(version, 'arm64')
+    if dmg not in dmgs:
+        dmg = dmgs[0]
     publish_website_version(version, host)
-    check_download(repository, version, dmgs[0])
+    check_download(repository, version, dmg)
     return version

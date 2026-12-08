@@ -148,7 +148,7 @@ def deploy(root=ROOT, output=None, package_only=False, library_directory=None):
         if not version or any(c not in '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-+' for c in version):
             raise RuntimeError('Invalid release version in Info.plist')
         if output is None:
-            output = root / 'Build/deploy' / ('Vox-' + version + '-' + platform.machine() + '.dmg')
+            output = root / 'Build/deploy' / release_macos.macos_filename(version, platform.machine())
         output = Path(output).resolve()
         if output.suffix.lower() != '.dmg' or output.is_relative_to(source.resolve()):
             raise RuntimeError('Choose a .dmg output path outside the canonical app')
