@@ -3,6 +3,105 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 background preloads before initial layout
+
+Four instrumented baseline launches on receipt `20261208-164454-d3ee5e16`
+found the five stylesheet images requested 264.85–309.66 ms after
+the main request. All captures matched the reference. The guard exited
+zero and sampled 749,748,224 bytes. The executable SHA-256 was
+`3afd6e99de7f9331ea7893a4c1ee8c465cef361004582ea6bcf64a8fdff26a7f`.
+
+Commit `d223b39af` uses the ordinary computed-style background preload
+before starting the bounded layout wait on eligible Old Reddit listings.
+Later style changes still use ordinary paint discovery. The focused
+preallocation frame suite passed in both orders with V `5efa06d`,
+`-enable-globals` and `-memory-limit 10G`. It checks that style can
+run during initial preparation while layout remains deferred, buffered
+image callbacks still run, and script geometry reads still work.
+The compiler and runtime guards exited zero.
+
+Receipt `20261208-165110-bf94eba4` verified the 33-unit parallel build
+with executable SHA-256
+`9f5918c24d2f5ef688c66efe745b9d32e4b22cf2c4bbb676f3b1ca598d85aaae`.
+Build and smoke guards exited zero at 12,011,438,080 and 34,635,776
+sampled bytes. In three diagnostic pairs, requesting the last of the
+same five stylesheet images moved forward from 275.51 to 265.61 ms,
+268.46 to 238.76 ms, and 294.31 to 223.90 ms after the main request.
+Style work moved into document installation. One early-preload run
+still rebuilt geometry twice. The instrumented guard exited zero at
+760,545,280 bytes, and all six captures passed their exact pixel and
+content audits.
+
+| Pair | Earlier preloads (ms) | Control (ms) | Earlier preloads, repeat (ms) | Control, repeat (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1150.566 | 1150.768 | 1158.671 | 1164.312 | 1142.555 | 1432.358 |
+| 2 | 1153.922 | 1159.716 | 1157.912 | 1149.231 | 1156.740 | 1378.586 |
+| 3 | 1147.902 | 1161.610 | 1162.962 | 1168.808 | 1156.199 | 1364.136 |
+| 4 | 1163.381 | 1153.910 | 1146.719 | 1157.072 | 1164.616 | 1375.539 |
+| 5 | 1154.887 | 1156.376 | 1149.513 | 1169.547 | 1143.115 | 1380.930 |
+| 6 | 1149.231 | 1154.396 | 1168.227 | 1151.689 | 1157.616 | 1371.214 |
+| 7 | 1136.569 | 1149.723 | 1162.374 | 1145.392 | 1145.620 | 1385.240 |
+
+The same-executable control sets
+`VOX_RETAIN_READINESS_BACKGROUND_PRELOAD_ORDER=1`. The first cohort
+started with the control and the repeat started with the earlier
+preloads. The new order won six and four pairs and saved 5.165 and
+5.641 ms at the paired medians. Launch loads were 4.14–4.76 and
+3.33–3.53. The guards sampled 755,892,224 and 751,910,912 bytes.
+
+Vox won every Brave pair with 16.09% less elapsed time at the paired
+median (ratio 0.83908). Its median lead was 221.846 ms. The median
+shortfall against 30% was 191.730 ms. The highest Vox time divided
+by the lowest Brave time was 0.85374. Launch loads were 3.53–3.89.
+The guard adopted seven Brave roots and sampled 1,122,091,008 bytes.
+Every timed browser and guard exited zero. Every capture passed the
+existing exact per-engine references, 25-post audit and five original
+external script hashes. Vox executed LibJS with JavaScriptCore
+uninitialized. All three cohorts used the existing 148-response replay,
+1024×768 at 1×, fresh browser profiles and caches, retained OS caches,
+and launch through document PNG including the shared 750 ms settle.
+
+### Capture as soon as the document is ready
+
+Two separate cohorts used the same production executable, replay,
+document viewport, profiles, readiness gates and per-engine pixel
+references. Both browsers captured as soon as their readiness gates
+passed, with zero added settle. Vox's endpoint was the completed PNG
+written by the native capture. Brave's endpoint included CDP screenshot
+delivery. Brave started the first pair of the second cohort.
+
+| Pair | Vox-first cohort Vox (ms) | Brave (ms) | Brave-first cohort Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 375.657 | 665.632 | 360.215 | 657.236 |
+| 2 | 366.802 | 625.082 | 369.330 | 599.325 |
+| 3 | 373.714 | 600.970 | 371.817 | 601.787 |
+| 4 | 370.433 | 598.298 | 378.322 | 595.079 |
+| 5 | 361.378 | 599.122 | 376.995 | 585.811 |
+| 6 | 376.332 | 616.251 | 360.311 | 579.032 |
+| 7 | 369.196 | 592.467 | 374.626 | 615.948 |
+
+All 28 captures matched their expected pixels, 25 ordered posts, and
+five original external script hashes. The runtime audits passed and
+all browser and guard exits were zero. The guards adopted seven Brave
+roots each and sampled 1,221,246,976 and 1,155,710,976 bytes at launch
+loads of 2.98–4.20 and 3.42–4.36.
+
+Vox won all 14 pairs. It took 38.93% and 38.21% less elapsed time by
+cohort, with a pooled paired median ratio of 0.61705 and a pooled
+median lead of 229.982 ms. The pooled median landed 49.816 ms inside
+the 30% threshold for capture without an added settle. The slowest Vox
+time divided by the fastest Brave time across both cohorts was 0.65337.
+The established 750 ms comparison above retains its 191.730 ms shortfall.
+
+The earlier-preload control was also checked without an added settle.
+Starting with the control and alternating, enabled/control times were
+372.134/368.238, 355.908/369.455, 357.471/371.185, 373.681/369.573,
+368.770/364.883, 362.994/367.837, and 372.809/379.064 ms. The earlier
+preloads won four of seven, with a paired median saving of 4.843 ms.
+All captures and exits passed. The guard sampled 743,702,528 bytes
+at launch loads of 4.36–4.57. A fresh direct HTTP request still
+redirected to Reddit sign-in.
+
 ## December 8 parser readiness and buffered images
 
 Commit `e614c3592` queues `DOMContentLoaded` at parser EOF when the active
