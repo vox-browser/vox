@@ -5087,7 +5087,10 @@ pub fn (n &Node) accessible_description(document &Document) !string {
 		return ''
 	}
 	element := n.as_element() or { return '' }
-	described_by := element.get_attribute('aria-describedby') or { return '' }
+	described_by := element.get_attribute('aria-describedby') or { '' }
+	if Node.first_valid_id(described_by, document) == none {
+		return strip_and_collapse_ascii_whitespace(element.get_attribute('aria-description') or { '' })
+	}
 	mut visited_nodes := map[UniqueNodeID]bool{}
 	mut builder := strings.new_builder(0)
 	for id in described_by.fields() {
