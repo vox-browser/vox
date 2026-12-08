@@ -297,6 +297,39 @@ fn test_inline_moves_branches_and_negation_keep_uninitialized_operand_errors() {
 	}
 }
 
+fn test_inline_conditional_branches_distinguish_immediate_and_cell_truthiness() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	reg := Operand.register(5)
+	values := [
+		[js_undefined(), js_null(), Value.from_bool(false), Value.from_f64(-0.0),
+			Value.from_string(vm.empty_string())],
+		[Value.from_bool(true), Value.from_i32(-1), Value.from_f64(0.5),
+			Value.from_string(vm.create_string(utf16_string('0'))),
+			Value.from_object(Object.create(vm.realm(), none))],
+	]
+	for op in [OpCode.jump_if_true, .jump_if_false] {
+		executable := &Executable{
+			registers_and_locals_count: 6
+			constants: [Value.from_i32(0), Value.from_i32(1)]
+			instructions: [
+				Instruction{op: .get_argument, dst: reg}
+				Instruction{op: op, lhs: reg, target: 3}
+				Instruction{op: .end, lhs: Operand.constant(0)}
+				Instruction{op: .end, lhs: Operand.constant(1)}
+			]
+			bytecode_length: 4
+		}
+		for group, operands in values {
+			expected := if (group == 1) == (op == .jump_if_true) { 1 } else { 0 }
+			for value in operands {
+				mut frame := bytecode_frame(mut vm, executable, [value])
+				assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{})!.as_i32() == expected
+			}
+		}
+	}
+}
+
 fn test_operand_encoding_and_linked_value_layout() {
 	executable := &Executable{
 		registers_and_locals_count: 8

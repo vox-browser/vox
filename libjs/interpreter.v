@@ -938,8 +938,13 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.branch {
 					value := unsafe { values[slot.lhs] }
-					if u64(value.bits) != value_empty_bits {
-						if value.to_boolean() == (instruction.op == .jump_if_true) {
+					bits := u64(value.bits)
+					if bits != value_empty_bits {
+						// Of the low-page immediates, only true is truthy.
+						condition := if bits < value_cell_min {
+							bits == value_true_bits
+						} else { value.to_boolean() }
+						if condition == (instruction.op == .jump_if_true) {
 							pc = instruction.target
 						} else {
 							pc++
