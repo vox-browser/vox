@@ -848,6 +848,7 @@ fn style_sheet_state_loading_state(sheet voidptr) dom.CSSStyleSheetLoadingState 
 }
 
 fn init() {
+	dom.install_svg_use_dimension_validator(svg_use_dimension_is_valid_for_dom)
 	dom.install_document_font_face_set_factory(document_font_face_set_for_dom)
 	dom.install_document_visual_viewport_factory(document_visual_viewport_for_dom)
 	dom.install_style_sheet_scope_hooks(dom.StyleSheetScopeHooks{
