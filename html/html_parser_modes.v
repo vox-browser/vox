@@ -525,14 +525,14 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_start_tag() && token.tag_name == 'form' {
-		if p.form_element != none && !p.stack_of_open_elements.contains_template_element() {
+		if p.form_element != none && !p.parsing_template_contents() {
 			return
 		}
 		if p.stack_of_open_elements.has_in_button_scope('p') {
 			p.close_a_p_element()
 		}
 		element := p.insert_html_element(token)
-		if !p.stack_of_open_elements.contains_template_element() {
+		if !p.parsing_template_contents() {
 			p.form_element = element
 		}
 		return
@@ -700,7 +700,7 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_end_tag() && token.tag_name == 'form' {
-		if !p.stack_of_open_elements.contains_template_element() {
+		if !p.parsing_template_contents() {
 			form := p.form_element or { return }
 			p.form_element = none
 			if !p.stack_of_open_elements.has_in_scope_element(form) {
