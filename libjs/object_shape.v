@@ -19,14 +19,19 @@ const shape_transition_limit = if os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1
 const copy_shape_metadata = os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1'
 const reuse_shape_append = os.getenv('VOX_LIBJS_REUSE_SHAPE_APPEND') != '0'
 const reuse_two_shape_appends = os.getenv('VOX_LIBJS_REUSE_TWO_SHAPE_APPENDS') == '1'
+const pack_shape_attributes = os.getenv('VOX_SHAPE_PACKED_ATTRIBUTES') != '0'
+const trace_packed_shape_attributes = os.getenv('VOX_SHAPE_ATTRIBUTE_DIAGNOSTICS') == '1'
 const shape_diagnostics = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 const shape_accessor = u8(8)
+const shape_hash_seed = u64(14695981039346656037)
+const shape_hash_prime = u64(1099511628211)
 
 @[heap]
 struct PropertyShape {
 	cache &PropertyShapeCache
 	metadata []PropertyMetadata
-	hash u64 = 14695981039346656037
+	// When attributes are packed separately, the rolling hash covers only keys.
+	hash u64 = shape_hash_seed
 	dense_array bool
 	has_non_string_keys bool
 	has_enumerable_names bool
@@ -34,6 +39,7 @@ struct PropertyShape {
 	// Sixteen four-bit property offsets, indexed by the low bits of the bucket.
 	string_key_positions u64
 	string_key_collisions u16
+	packed_attributes u64
 mut:
 	// A child appended its key in this shape's metadata buffer.
 	extended bool
@@ -128,14 +134,43 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 	// collected, and different descriptor changes can reach the same layout.
 	mut count := shape.metadata.len
 	mut hash := shape.hash
+	mut stored_hash := shape.hash
+	mut packed_attributes := shape.packed_attributes
 	mut has_enumerable_names := false
-	if adding {
+	if pack_shape_attributes {
+		if adding {
+			count++
+			stored_hash = (stored_hash ^ property_lookup_hash(key)) * shape_hash_prime
+		} else if trace_packed_shape_attributes {
+			eprintln('Vox LibJS shape: packed attribute update')
+		}
+		// Shapes hold at most sixteen keys and only the three descriptor
+		// bits and the accessor bit. A replacement keeps its original key.
+		shift := offset * 4
+		packed_attributes = (packed_attributes & ~(u64(15) << shift))
+			| (u64(metadata.attributes) << shift)
+		hash = (stored_hash ^ packed_attributes) * shape_hash_prime
+		if borrow_for_in_shape_keys {
+			named_enumerable := metadata.has_enumerable_name()
+			has_enumerable_names = shape.has_enumerable_names || named_enumerable
+			if !adding && !named_enumerable && shape.metadata[offset].has_enumerable_name() {
+				has_enumerable_names = false
+				for index, entry in shape.metadata {
+					if index != offset && entry.has_enumerable_name() {
+						has_enumerable_names = true
+						break
+					}
+				}
+			}
+		}
+	} else if adding {
 		count++
 		hash = property_metadata_hash(hash, metadata)
+		stored_hash = hash
 		has_enumerable_names = borrow_for_in_shape_keys
 			&& (shape.has_enumerable_names || metadata.has_enumerable_name())
 	} else {
-		hash = 14695981039346656037
+		hash = shape_hash_seed
 		for index, entry in shape.metadata {
 			updated := if index == offset { metadata } else { entry }
 			hash = property_metadata_hash(hash, updated)
@@ -143,6 +178,7 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 				has_enumerable_names = true
 			}
 		}
+		stored_hash = hash
 	}
 	if weak := cache.transitions[hash] {
 		cell := weak.cell()
@@ -204,7 +240,8 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 		}
 		string_key_filter |= u64(1) << bucket
 	}
-	next := &PropertyShape{cache: cache, metadata: descriptors, hash: hash,
+	next := &PropertyShape{cache: cache, metadata: descriptors, hash: stored_hash,
+		packed_attributes: packed_attributes,
 		has_non_string_keys: borrow_for_in_shape_keys && (shape.has_non_string_keys || !key.is_string()),
 		has_enumerable_names: has_enumerable_names,
 		string_key_filter: string_key_filter,
@@ -253,8 +290,8 @@ fn (mut cache PropertyShapeCache) sweep_dead_transitions() {
 
 @[inline]
 fn property_metadata_hash(hash u64, metadata PropertyMetadata) u64 {
-	key_hash := (hash ^ property_lookup_hash(metadata.key)) * 1099511628211
-	return (key_hash ^ u64(metadata.attributes)) * 1099511628211
+	key_hash := (hash ^ property_lookup_hash(metadata.key)) * shape_hash_prime
+	return (key_hash ^ u64(metadata.attributes)) * shape_hash_prime
 }
 
 @[inline]

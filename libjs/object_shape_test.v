@@ -64,6 +64,45 @@ fn test_shapes_track_attributes_and_symbols_without_sharing_accessors() {
 	assert voidptr(first.property_shape) == voidptr(direct.property_shape)
 }
 
+fn test_full_shapes_reuse_descriptor_layouts_and_track_the_last_enumerable_name() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	symbol := PropertyName.from_symbol(Symbol.create(utf16_string('marker'), .unique))
+	first_name := PropertyName.from_str('visible')
+	last_name := PropertyName.from_str('finalRésumé')
+	mut keys := [symbol, first_name]
+	for index in 2 .. shape_property_limit - 1 {
+		keys << PropertyName.from_number(u32(index))
+	}
+	keys << last_name
+	mut changed := Object.create(realm, none)
+	mut direct := Object.create(realm, none)
+	for index, key in keys {
+		changed.define_direct_property(key, Value.from_i32(1), if index < 2 { u8(7) } else { attribute_configurable })
+		if index == shape_property_limit - 1 {
+			direct.define_direct_accessor(key, none, none, attribute_configurable)
+		} else {
+			direct.define_direct_property(key, Value.from_i32(2), if index == 0 { u8(7) } else { attribute_configurable })
+		}
+	}
+	original := changed.property_shape
+	assert original != unsafe { nil }
+	assert !borrow_for_in_shape_keys || original.has_enumerable_names
+	changed.define_direct_accessor(last_name, none, none, attribute_configurable)
+	assert !borrow_for_in_shape_keys || changed.property_shape.has_enumerable_names
+	changed.define_direct_property(first_name, Value.from_i32(3), attribute_configurable)
+	assert changed.property_shape != unsafe { nil }
+	assert voidptr(changed.property_shape) == voidptr(direct.property_shape)
+	assert !borrow_for_in_shape_keys || !changed.property_shape.has_enumerable_names
+	assert !borrow_for_in_shape_keys || original.has_enumerable_names
+	assert changed.get(mut vm, first_name)!.as_i32() == 3
+	assert direct.get(mut vm, first_name)!.as_i32() == 2
+	assert changed.get(mut vm, last_name)!.is_undefined()
+	changed.define_direct_property(PropertyName.from_number(5), Value.from_i32(4), 7)
+	assert !borrow_for_in_shape_keys || changed.property_shape.has_enumerable_names
+}
+
 fn test_shape_dictionary_fallback_keeps_indexed_and_large_objects_working() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
