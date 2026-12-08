@@ -495,6 +495,10 @@ pub fn is_strictly_equal(lhs Value, rhs Value) bool {
 		if (left & right) >= value_i32_tag { return left == right }
 		return strict_equal_cells_or_numbers(lhs, rhs)
 	}
+	// Cell/immediate identity proves equality except for floating-point NaN.
+	// Private interpreter-only values are not part of Strict Equality.
+	if lhs.bits == rhs.bits && lhs.tag() in [.undefined, .null, .boolean, .int32,
+		.string, .bigint, .symbol, .object] { return true }
 	if lhs.is_number() && rhs.is_number() { return lhs.as_double() == rhs.as_double() }
 	if lhs.tag() != rhs.tag() { return false }
 	return match lhs.tag() {
