@@ -2286,19 +2286,13 @@ fn parse_numeric_value(value []u16) f64 {
 }
 
 fn parse_integer_with_radix(digits string, radix u32) f64 {
-	mut result := f64(0)
-	for c in digits.bytes() {
-		mut d := u32(0)
-		if c >= `0` && c <= `9` {
-			d = u32(c - `0`)
-		} else if c >= `a` && c <= `f` {
-			d = u32(c - `a` + 10)
-		} else if c >= `A` && c <= `F` {
-			d = u32(c - `A` + 10)
-		} else {
-			continue
-		}
-		result = result * f64(radix) + f64(d)
+	// Keep the significant bits and a sticky remainder, then round once.
+	// Accumulating in f64 rounds each step of a long non-decimal literal.
+	bits_per_digit := match radix {
+		2 { 1 }
+		8 { 3 }
+		16 { 4 }
+		else { panic('unexpected numeric literal radix') }
 	}
-	return result
+	return power_of_two_radix_digits_to_f64(digits.bytes().map(u16(it)), int(radix), bits_per_digit)
 }
