@@ -4,13 +4,17 @@ import css
 import dom
 import html
 import layout
+import math
 import os
 import processmetrics
 import time
 
 const disable_initial_script_layout_wait = os.getenv('VOX_DISABLE_INITIAL_SCRIPT_LAYOUT_WAIT') == '1'
 const disable_old_reddit_readiness_layout_wait = os.getenv('VOX_DISABLE_OLD_REDDIT_READINESS_LAYOUT_WAIT') == '1'
+const initial_readiness_layout_diagnostics = os.getenv('VOX_FRAME_TIMELINE_DIAGNOSTICS') != ''
 const initial_script_layout_budget = 16 * time.millisecond
+const old_reddit_readiness_layout_budget = i64(math.clamp(f64(
+	os.getenv_opt('VOX_OLD_REDDIT_READINESS_LAYOUT_WAIT_MS') or { '32' }.int()), 1, 64)) * time.millisecond
 
 // Native capture already waits for fonts before publishing document pixels.
 // Start the selected text faces before geometry, then let their HTML loading
@@ -22,6 +26,13 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 		app.ctx != unsafe { nil } && app.ctx.native_rendering
 			&& app.old_reddit_initial_readiness_needs_layout()
 	} $else { false }
+	if initial_readiness_layout_diagnostics && app.document != unsafe { nil }
+		&& old_reddit_subreddit_listing(app.document.url.serialize()) {
+		eprintln('VOX_INITIAL_READINESS_LAYOUT wait=${wait_for_readiness} readiness=${app.document.readiness()}'
+			+ ' event_pending=${html.document_can_dispatch_dom_content_loaded(app.document)}'
+			+ ' styles_blocking=${app.document.has_a_style_sheet_that_is_blocking_scripts()}'
+			+ ' autofocus=${app.document.autofocus_candidates().len} restoring_scroll=${app.history_scroll_restoration != none}')
+	}
 	if (!wait_for_readiness && (!native_capture || app.js_runtime != unsafe { nil }))
 		|| app.layout_tree_only
 		|| app.document.layout_root != unsafe { nil } {
@@ -44,8 +55,9 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 		if wait_for_readiness || (os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1'
 			&& !disable_initial_script_layout_wait && app.document.has_pending_parsing_blocking_script()
 			&& !app.document.has_a_style_sheet_that_is_blocking_scripts()) {
-			app.initial_script_layout_deadline_ns = time.sys_mono_now() + initial_script_layout_budget
-			C.native_wake_browser_after(int(initial_script_layout_budget / time.millisecond))
+			budget := if wait_for_readiness { old_reddit_readiness_layout_budget } else { initial_script_layout_budget }
+			app.initial_script_layout_deadline_ns = time.sys_mono_now() + budget
+			C.native_wake_browser_after(int(budget / time.millisecond))
 		}
 	}
 	if app.initial_script_layout_deadline_ns == 0 {
@@ -74,8 +86,8 @@ fn (app &BrowserApp) initial_layout_waits_for_script(now i64) bool {
 }
 
 // The listing's ready handlers initialize controls before reading timestamp
-// geometry. Give those handlers one frame to run before building the first
-// tree. Geometry reads still flush immediately at their normal boundary.
+// geometry. Give their queued tasks a bounded head start before building the
+// first tree. Geometry reads still flush at their normal boundary.
 fn (app &BrowserApp) old_reddit_initial_readiness_needs_layout() bool {
 	return !disable_old_reddit_readiness_layout_wait && app.js_runtime != unsafe { nil }
 		&& app.js_runtime.engine == .libjs && app.document != unsafe { nil }

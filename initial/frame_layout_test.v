@@ -208,9 +208,12 @@ fn test_old_reddit_readiness_wait_preserves_forced_geometry_and_deadline() {
 		defer { app.js_runtime.close() }
 		app.prepare_initial_resource_viewport()
 		app.begin_frame_preparation()
+		before := time.sys_mono_now()
 		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
 		assert app.initial_layout_pending
 		deadline := app.initial_script_layout_deadline_ns
+		assert deadline >= before + old_reddit_readiness_layout_budget
+		assert deadline <= time.sys_mono_now() + old_reddit_readiness_layout_budget
 		assert app.initial_layout_waits_for_script(deadline - 1)
 		assert !app.initial_layout_waits_for_script(deadline)
 		assert document.layout_root == unsafe { nil }
