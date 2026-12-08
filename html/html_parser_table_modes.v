@@ -97,11 +97,13 @@ fn (mut p HTMLParser) handle_in_table(mut token HTMLToken) {
 		return
 	}
 	if token.is_start_tag() && token.tag_name == 'form' {
-		if p.form_element != none || p.stack_of_open_elements.contains_template_element() {
+		if p.form_element != none && !p.parsing_template_contents() {
 			return
 		}
 		element := p.insert_html_element(token)
-		p.form_element = element
+		if !p.parsing_template_contents() {
+			p.form_element = element
+		}
 		p.stack_of_open_elements.pop()
 		return
 	}
