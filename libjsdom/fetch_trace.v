@@ -64,6 +64,7 @@ fn begin_document_fetch_body_trace(mut vm libjs.VM, capability &libjs.JSPromiseC
 	mut promise_id := allocate_document_fetch_promise_id()
 	if promise_id != 0 && capability.tag_promise_reactions(promise_id) {
 		vm.host_trace_promise_reaction = trace_document_fetch_promise_reaction
+		vm.host_trace_promise_rejection = trace_document_fetch_promise_rejection
 		vm.host_link_traced_promise = trace_document_fetch_promise_link
 	} else {
 		promise_id = 0
@@ -104,6 +105,30 @@ fn trace_document_fetch_promise_link(parent u32, kind libjs.PromiseTraceLink) u3
 	at_us := time.now().unix_micro()
 	file.write_string('{"event":"promise_link","promise_id":${id},"parent_promise_id":${parent},"link_kind":"${kind}","at_us":${at_us}}\n') or { return 0 }
 	return id
+}
+
+fn trace_document_fetch_promise_rejection(promise_id u32, rejection libjs.PromiseTraceRejection) {
+	scratch := platform.begin_thread_scratch('LibJS Fetch promise rejection receipt')
+	defer { scratch.finish() }
+	mut file := os.open_append(document_fetch_trace_path) or { return }
+	defer { file.close() }
+	at_us := time.now().unix_micro()
+	error_site := promise_rejection_script_location(rejection.error_source)
+	rejection_site := promise_rejection_script_location(rejection.rejection_source)
+	file.write_string('{"event":"promise_rejection","promise_id":${promise_id},"reason_kind":"${rejection.kind}","error_site":${error_site},"rejection_site":${rejection_site},"at_us":${at_us}}\n') or {}
+}
+
+fn promise_rejection_script_location(source ?libjs.PromiseTraceSource) string {
+	location := source or { return 'null' }
+	address := url.parse(location.filename.str()) or { return 'null' }
+	if address.scheme !in ['http', 'https'] { return 'null' }
+	script := address.serialize_path().all_after_last('/')
+	if script.len > 160 || (!script.ends_with('.js') && !script.ends_with('.mjs')) { return 'null' }
+	for character in script {
+		if !((character >= `0` && character <= `9`) || (character >= `a` && character <= `z`)
+			|| (character >= `A` && character <= `Z`) || character in [`-`, `_`, `.`]) { return 'null' }
+	}
+	return '{"script":"${script}","line":${location.line},"column":${location.column}}'
 }
 
 fn (mut host Host) wrap_traced_fetch_response(native &fetch.ResponseObject, trace_id u64) libjs.Value {

@@ -18,6 +18,26 @@ pub enum PromiseTraceLink {
 	async_result
 }
 
+pub struct PromiseTraceRejection {
+pub:
+	kind             string
+	error_source     ?PromiseTraceSource
+	rejection_source ?PromiseTraceSource
+}
+
+pub struct PromiseTraceSource {
+pub:
+	filename Utf16String
+	line     u32
+	column   u32
+}
+
+fn (location SourceCodeRange) promise_trace_source() ?PromiseTraceSource {
+	filename := location.filename()
+	if filename.is_empty() { return none }
+	return PromiseTraceSource{filename: filename, line: location.start.line, column: location.start.column}
+}
+
 const promise_trace_depth_limit = u8(8)
 
 // A tag selects reactions of an intrinsic promise without adding a reaction
@@ -58,4 +78,50 @@ fn (trace PromiseReactionTraceJob) emit(vm &VM, rejected bool, phase PromiseReac
 	if trace.promise_id != 0 && vm.host_trace_promise_reaction != unsafe { nil } {
 		vm.host_trace_promise_reaction(trace.promise_id, trace.job_id, rejected, phase)
 	}
+}
+
+fn (vm &VM) trace_promise_rejection(promise_id u32, reason Value) {
+	if vm.host_trace_promise_rejection == unsafe { nil } { return }
+	tag := reason.tag()
+	mut kind := match tag {
+		.int32, .double { 'number' }
+		else { tag.str() }
+	}
+	mut error_source := ?PromiseTraceSource(none)
+	if reason.is_object() {
+		// Native error data is independent of author-defined name, message and
+		// stack properties. Do not call accessors or stringify the reason.
+		if error_data := reason.as_object().slots.error_data {
+			kind = if name := error_data.host_name {
+				text := name.str()
+				if text in ['AbortError', 'DataCloneError', 'InvalidStateError', 'NetworkError',
+					'NotAllowedError', 'NotSupportedError', 'OperationError', 'SecurityError', 'TimeoutError'] {
+					text
+				} else {
+					'DOMException'
+				}
+			} else {
+				error_data.kind.name()
+			}
+			for frame in error_data.traceback {
+				if location := frame.cached_source_range {
+					if source := location.promise_trace_source() {
+						error_source = source
+						break
+					}
+				}
+			}
+		}
+	}
+	mut rejection_source := ?PromiseTraceSource(none)
+	for frame in vm.stack_trace() {
+		if location := frame.source_range {
+			if source := location.promise_trace_source() {
+				rejection_source = source
+				break
+			}
+		}
+	}
+	vm.host_trace_promise_rejection(promise_id, PromiseTraceRejection{kind: kind, error_source: error_source,
+		rejection_source: rejection_source})
 }

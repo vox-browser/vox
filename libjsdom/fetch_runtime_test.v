@@ -111,6 +111,14 @@ struct FetchTraceTestRecord {
 	link_kind   string
 	job_id      u64
 	rejected    bool
+	reason_kind string
+	error_site  ?FetchTraceScriptLocation
+}
+
+struct FetchTraceScriptLocation {
+	script string
+	line int
+	column int
 }
 
 fn fetch_trace_records_by_target() !map[string][]FetchTraceTestRecord {
@@ -252,6 +260,53 @@ fn test_native_fetch_trace_links_then_adoption_and_async_results() {
 	adoption := links.filter(it.link_kind == 'adoption_target' && it.parent_promise_id == id)
 	assert adoption.len == 1
 	assert records.filter(it.promise_id == adoption[0].promise_id && it.event == 'reaction_returned').len == 1
+}
+
+fn test_native_fetch_trace_classifies_rejections_without_reading_author_properties() {
+	mut host, mut vm, mut document, seen := native_fetch_fixture()!
+	defer { host.close(); document.finalize() }
+	mut script := libjs.Script.parse('
+		var getters=0, observed=0;
+		var nativeError=new TypeError("trace-secret-message");
+		for(var key of ["name","message","stack"]){
+			Object.defineProperty(nativeError,key,{get(){getters++;return "trace-secret-getter"}});
+		}
+		function rejectAfterBody(path,reason){
+			return fetch(path).then(response=>response.json().then(()=>{throw reason})).catch(error=>{
+				if(error===reason)observed++;
+			});
+		}
+		rejectAfterBody("./trace-native-rejection",nativeError);
+		rejectAfterBody("./trace-primitive-rejection","trace-secret-value");
+		rejectAfterBody("./trace-abort-rejection",new DOMException("trace-secret-abort","AbortError"));
+		rejectAfterBody("./trace-host-rejection",new DOMException("trace-secret-host","trace-secret-name"));
+	', vm.realm(), 'https://native-fetch.test/assets/rejection-trace.js?trace-secret-query#trace-secret-fragment', unsafe { nil })!
+	vm.run_with_limits(mut script, libjs.ExecutionLimits{max_instructions: 100000})!
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'getters===0&&observed===4')!.as_bool()
+	assert seen.errors.len == 0
+	if document_fetch_trace_path == '' { return }
+	receipt := os.read_file(document_fetch_trace_path)!
+	assert !receipt.contains('trace-secret-')
+	records := fetch_trace_records_by_target()!
+	base := 'https://native-fetch.test/base/trace-'
+	for suffix, kind in {
+		'native-rejection': 'TypeError'
+		'primitive-rejection': 'string'
+		'abort-rejection': 'AbortError'
+		'host-rejection': 'DOMException'
+	} {
+		events := records[base + suffix].filter(it.event == 'promise_rejection')
+		assert events.len > 0
+		assert events.all(it.reason_kind == kind)
+		if kind == 'string' {
+			assert events[0].error_site == none
+		} else {
+			site := events[0].error_site or { panic('missing rejection error site') }
+			assert site.script == 'rejection-trace.js'
+			assert site.line > 0
+		}
+	}
 }
 
 fn test_native_response_json_captures_intrinsic_parser_and_reports_syntax_failures() {

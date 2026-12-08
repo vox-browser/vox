@@ -460,6 +460,11 @@ def conversation_fetch_lifecycle(fetch_log):
                 for key in ('parent_promise_id', 'link_kind', 'rejected'):
                     if key in record:
                         receipt[key] = record[key]
+                if event == 'promise_rejection':
+                    receipt['reason_kind'] = record['reason_kind']
+                    for key in ('error_site', 'rejection_site'):
+                        if site := record.get(key):
+                            receipt[key] = {field: site[field] for field in ('script', 'line', 'column')}
                 if job_id := record.get('job_id'):
                     receipt['job_id'] = job_id
                 events.append(receipt)

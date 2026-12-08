@@ -37,6 +37,21 @@ def cache_receipt(*, lookup_only=False):
 
 
 class GuestAuditTest(unittest.TestCase):
+    def test_promise_rejection_receipt_keeps_kind_and_source_coordinates(self):
+        path = '/unauth-mweb/sentinel/chat-requirements/prepare'
+        site = dict(script='setup.js', line=9, column=12)
+        rows = [dict(event='enabled'), dict(id=3, event='target', url='https://chatgpt.com' + path, at_us=1),
+                dict(id=3, event='body_called', promise_id=10, body_method='json', at_us=2),
+                dict(event='promise_link', promise_id=11, parent_promise_id=10, link_kind='async_result', at_us=3),
+                dict(event='promise_rejection', promise_id=11, at_us=4, reason_kind='TypeError', message='private',
+                     error_site=dict(site, function='private'), rejection_site=None)]
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'fetch.jsonl'
+            log.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            event = conversation_fetch_lifecycle(log)['events'][-1]
+        self.assertEqual(event, dict(id=3, path=path, event='promise_rejection', at_us=4, body_method='json',
+                                     promise_id=11, reason_kind='TypeError', error_site=site))
+
     def test_promise_links_keep_follow_on_jobs_on_the_original_fetch_receipt(self):
         path = '/unauth-mweb/sentinel/chat-requirements/finalize'
         rows = [dict(event='enabled'), dict(id=3, event='target', url='https://chatgpt.com' + path, at_us=1),

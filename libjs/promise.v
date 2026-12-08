@@ -107,6 +107,7 @@ pub fn (mut promise Promise) reject(mut vm VM, reason Value) {
 	promise.state = .rejected
 	if promise.reaction_trace_id != 0 {
 		PromiseReactionTraceJob{promise_id: promise.reaction_trace_id}.emit(vm, true, .settled)
+		vm.trace_promise_rejection(promise.reaction_trace_id, reason)
 	}
 	// 7. If promise.[[PromiseIsHandled]] is false, perform HostPromiseRejectionTracker(promise, "reject").
 	if !promise.is_handled {
