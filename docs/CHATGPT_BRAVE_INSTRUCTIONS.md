@@ -70436,3 +70436,46 @@ verifier removed its raw logs.
 The trace covers the jobs attached directly to the setup body promises.
 The finalization reaction returned in both visits. The cause of the missing
 conversation update after that point remains unresolved.
+
+### Follow the setup promise chain
+
+Commit `6622a7c3b` extends the Fetch receipt to trace links from a response
+body promise to its `.then()` result, a promise that adopts it, and the
+result promise of an async function awaiting it. The trace records linked
+promise settlement and the tagged async function's suspensions and
+resumptions. It follows up to eight links from each tagged body promise.
+The records carry IDs, event times, and fulfillment or rejection state.
+They carry no promise values or exception text.
+
+The native fixture follows a JSON read through a `.then()` result, two
+async suspensions and resumptions, and adoption by a promise with an
+existing reaction. All 12 Fetch tests passed in default GC, `-gc none` and
+production preallocation with arena poisoning. Promise intrinsics, native
+observation and async execution passed with V `7ffce10`. The exact AST
+corpus passed 99 of 100 fixtures with the existing `classes.js` mismatch.
+All 55 guest-verifier and archive-driver tests passed.
+
+The managed 33-unit production build passed its headless smoke test and
+verified `6622a7c3b`. Its executable SHA-256 was
+`02377470530acfb3b5b8172af7c83fd5300bab3389b21f26d4868b8796281605`.
+Two fresh signed-out visits used this executable, the configured SOCKS
+route, and the built-in display. Both ran LibJS with zero uncaught script
+errors and reported the page's entry-transport diagnostic. The verifier
+confirmed the fault recorder and removed temporary raw logs in both runs.
+
+In the timeout, the finalization response's JSON body promise fulfilled
+and its awaiting async function's result fulfilled at 4.251384 seconds
+after Enter. The reaction to that result returned at 4.251657 seconds.
+At 4.251700 seconds a promise linked to the earlier requirements preparation
+body rejected. Three linked async results then rejected as they resumed.
+The final linked async result fulfilled at 4.264364 seconds. There was no
+conversation update at document Fetch or curl. The browser exited zero
+and the verifier and guard exited 1.
+
+The revisit displayed “hello.” Its corresponding four linked promises
+fulfilled between 4.349493 and 4.352741 seconds. It called Fetch for the
+conversation update at 4.369666 seconds and curl completed the request at
+7.723183 seconds with HTTP 200 and result zero. The browser, verifier and
+guard exited zero. The rejection distinguishes the observed failure from
+the successful revisit. The trace records settlement state. The value and
+origin of the rejection remain unresolved.
