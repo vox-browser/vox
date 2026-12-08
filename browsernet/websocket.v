@@ -285,6 +285,14 @@ fn (connection &WebSocketConnection) handshake(mut stream WebSocketStream, targe
 	}
 	head := received[..end].bytestr()
 	rest := received[end + 4..].clone()
+	protocol, set_cookies := websocket_parse_handshake_response(head, key, connection.protocols)!
+	if set_cookies.len > 0 {
+		browsercookies.store_response_cookies(target.http_url, connection.source_url, false, 'GET', set_cookies)
+	}
+	return protocol, rest
+}
+
+fn websocket_parse_handshake_response(head string, key string, offered_protocols []string) !(string, []string) {
 	lines := head.split('\r\n')
 	status := lines[0].fields()
 	if status.len < 2 || status[1] != '101' {
@@ -300,6 +308,12 @@ fn (connection &WebSocketConnection) handshake(mut stream WebSocketStream, targe
 			set_cookies << value
 			continue
 		}
+		if name == 'sec-websocket-accept' && name in headers {
+			if headers[name] != value {
+				return error('WebSocket handshake has conflicting Sec-WebSocket-Accept values')
+			}
+			continue
+		}
 		headers[name] = if name in headers { headers[name] + ', ' + value } else { value }
 	}
 	if (headers['upgrade'] or { '' }).to_lower() != 'websocket'
@@ -309,20 +323,17 @@ fn (connection &WebSocketConnection) handshake(mut stream WebSocketStream, targe
 	if (headers['sec-websocket-accept'] or { '' }) != websocket_accept_value(key) {
 		return error('WebSocket handshake has an invalid Sec-WebSocket-Accept')
 	}
-	if (headers['sec-websocket-extensions'] or { '' }) != '' {
+	if (headers['sec-websocket-extensions'] or { '' }).split(',').any(it.trim(' \t') != '') {
 		return error('WebSocket server selected an extension that was not requested')
 	}
 	protocol := headers['sec-websocket-protocol'] or { '' }
-	if protocol != '' && protocol !in connection.protocols {
+	if protocol != '' && protocol !in offered_protocols {
 		return error('WebSocket server selected an unrequested subprotocol')
 	}
-	if protocol == '' && connection.protocols.len > 0 && 'sec-websocket-protocol' in headers {
+	if protocol == '' && offered_protocols.len > 0 && 'sec-websocket-protocol' in headers {
 		return error('WebSocket server selected an empty subprotocol')
 	}
-	if set_cookies.len > 0 {
-		browsercookies.store_response_cookies(target.http_url, connection.source_url, false, 'GET', set_cookies)
-	}
-	return protocol, rest
+	return protocol, set_cookies
 }
 
 // Client frames are always final and masked.
