@@ -5,6 +5,7 @@ import css
 import dom
 import gg
 import html
+import layout
 import os
 import page
 import time
@@ -177,6 +178,50 @@ fn test_document_capture_waits_briefly_for_the_initial_parser_blocking_script() 
 		assert document.layout_root == unsafe { nil }
 		if completes {
 			_ = document.take_pending_parsing_blocking_script()
+		} else {
+			app.initial_script_layout_deadline_ns = 1
+		}
+		app.begin_frame_preparation()
+		app.finish_frame_preparation()
+		assert !app.initial_layout_pending
+		assert document.layout_root != unsafe { nil }
+	}
+}
+
+fn test_old_reddit_readiness_wait_preserves_forced_geometry_and_deadline() {
+	$if !macos { return }
+	for completion in ['geometry', 'readiness', 'deadline'] {
+		address := dom.URL{value: 'https://old.reddit.com/r/voxtest/'}
+		mut document := html.parse_document_with_url('<!doctype html><p id="probe" style="width:70px">Initial layout</p>', address)
+		defer { document.finalize() }
+		_ = html.WindowModel.create_top_level(document, none, 'initial-readiness-layout')!
+		layout.install_document_layout_hook(document)
+		document.detach_parser()
+		document.set_ready_to_run_scripts()
+		html.HTMLParser.the_end(document, none)
+		assert html.document_can_dispatch_dom_content_loaded(document)
+		mut app := BrowserApp{
+			document: document
+			ctx: &gg.Context{native_rendering: true}
+			js_runtime: browserjs.Runtime.create_with_engine(.libjs)
+		}
+		defer { app.js_runtime.close() }
+		app.prepare_initial_resource_viewport()
+		app.begin_frame_preparation()
+		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
+		assert app.initial_layout_pending
+		deadline := app.initial_script_layout_deadline_ns
+		assert app.initial_layout_waits_for_script(deadline - 1)
+		assert !app.initial_layout_waits_for_script(deadline)
+		assert document.layout_root == unsafe { nil }
+		app.initial_script_layout_deadline_ns = time.sys_mono_now() + time.second
+		app.finish_frame_preparation()
+		assert app.initial_layout_pending
+		if completion == 'geometry' {
+			assert document.get_element_by_id('probe')?.get_bounding_client_rect().width == 70
+		} else if completion == 'readiness' {
+			assert document.claim_readiness_event('DOMContentLoaded')
+			assert !html.document_can_dispatch_dom_content_loaded(document)
 		} else {
 			app.initial_script_layout_deadline_ns = 1
 		}

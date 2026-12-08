@@ -36,3 +36,17 @@ pub fn document_runs_deferred_scripts(document &dom.Document) bool {
 	return html_script_element_is_ready_to_be_parser_executed(script)
 		&& !document.has_a_style_sheet_that_is_blocking_scripts()
 }
+
+// Readiness can make progress in the event loop without fetching another
+// script or a blocking sheet. A listener can still demand synchronous layout.
+pub fn document_can_dispatch_dom_content_loaded(document &dom.Document) bool {
+	if !document.has_html_parser_end_state() || document.has_claimed_dom_content_loaded()
+		|| document.has_been_destroyed() || document.pending_module_readiness_scripts > 0
+		|| document.has_a_style_sheet_that_is_blocking_scripts()
+		|| document.first_script_to_execute_when_parsing_has_finished() != none {
+		return false
+	}
+	state := unsafe { &HTMLParserEndState(document.html_parser_end_state()) }
+	return state.phase_ != .completed
+		&& state.document_stream_generation == document.html_parser_stream_generation()
+}

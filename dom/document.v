@@ -9513,6 +9513,10 @@ pub fn (d &Document) document_completely_loaded_deferred() bool {
 	return d.completely_loaded_deferred
 }
 
+pub fn (d &Document) has_claimed_dom_content_loaded() bool {
+	return d.fired_dom_content_loaded
+}
+
 // DOMContentLoaded and load fire once per input stream. The native parser owns
 // their sequencing; hosts used without a parser share these event claims.
 pub fn (mut d Document) claim_readiness_event(name string) bool {
