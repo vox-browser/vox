@@ -25,11 +25,7 @@ mut:
 @[direct_array_access]
 fn parser_name_hash(units []u16) u64 {
 	if parser_name_array_walk {
-		mut hash := utf16_lookup_hash_offset
-		for unit in units {
-			hash = (hash ^ u64(unit)) * 1099511628211
-		}
-		return hash
+		return utf16_fnv1a_array(units)
 	}
 	return utf16_fnv1a(unsafe { &u16(units.data) }, units.len)
 }

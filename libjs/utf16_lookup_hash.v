@@ -19,9 +19,21 @@ fn utf16_fnv1a(units &u16, count int) u64 {
 // the array loop, including unpaired surrogates and embedded zeroes.
 fn utf16_lookup_hash(text Utf16String) u64 {
 	if utf16_lookup_array_walk {
-		mut hash := utf16_lookup_hash_offset
-		for unit in text.as_slice() { hash = (hash ^ u64(unit)) * 1099511628211 }
-		return hash
+		return utf16_lookup_array_hash(&text)
 	}
 	return utf16_fnv1a(text.units, text.count)
+}
+
+// Keep the slice conversion and checked array iteration in the diagnostic
+// path so a raw-span lookup can remain a leaf function.
+@[noinline]
+fn utf16_lookup_array_hash(text &Utf16String) u64 {
+	return utf16_fnv1a_array(text.as_slice())
+}
+
+@[noinline]
+fn utf16_fnv1a_array(units []u16) u64 {
+	mut hash := utf16_lookup_hash_offset
+	for unit in units { hash = (hash ^ u64(unit)) * 1099511628211 }
+	return hash
 }

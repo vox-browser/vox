@@ -5,10 +5,13 @@ fn test_lookup_hashes_preserve_raw_utf16_units_and_views() {
 	text := Utf16String{units: unsafe { &units[0] }, count: units.len}
 	view := Utf16String{units: unsafe { &units[1] }, count: units.len - 2}
 	assert utf16_lookup_hash(Utf16String{}) == 0xcbf29ce484222325
+	assert parser_name_hash([]u16{}) == 0xcbf29ce484222325
 	assert binding_lookup_hash(text) == 0x387d03cdbb9d0a4d
 	assert property_lookup_hash(PropertyName.from_utf16(text)) == 0x387d03cdbb9d0a4d
+	assert parser_name_hash(text.as_slice()) == 0x387d03cdbb9d0a4d
 	assert binding_lookup_hash(view) == 0xa01e061e5cab62a9
 	assert property_lookup_hash(PropertyName.from_utf16(view)) == 0xa01e061e5cab62a9
+	assert parser_name_hash(view.as_slice()) == 0xa01e061e5cab62a9
 }
 
 fn lookup_test_object() (&VM, &Object) {
