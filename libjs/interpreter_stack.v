@@ -36,6 +36,7 @@ mut:
 	reused_frame_records u64
 	retired_frame_buffer_bytes u64
 	direct_body_frame_releases u64
+	bulk_cleared_native_arguments u64
 	recycled_pool_lookups u64
 	recycled_pool_hits u64
 	recycled_pool_slots_offered u64

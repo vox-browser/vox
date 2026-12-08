@@ -93,3 +93,38 @@ fn test_native_frames_abandon_exposed_records() {
 	assert reused.function == none
 	assert reused.realm == none && reused.lexical_environment == none
 }
+
+fn test_native_frame_release_clears_live_arguments_before_reuse() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	function := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm VM) !Value {
+		if vm.argument(0).is_object() {
+			// A plain throw leaves the frame private. Constructing an Error
+			// exposes its stack frames when it captures their traceback.
+			return throw_completion(Value.from_i32(-1))
+		}
+		return vm.argument(0)
+	}, 1, PropertyName.from_str('probe'), none)
+	callee := Value.from_object(function.object)
+	for count in [1, 2, 3, 4, 7, 8, 9, 19] {
+		value := Value.from_object(Object.create(vm.realm(), none))
+		arguments := []Value{len: count, init: value}
+		if _ := call(mut vm, callee, js_undefined(), arguments) {
+			assert false, 'the native argument probe should throw'
+		} else {
+			assert is_throw_completion(err)
+			assert thrown_value(err).as_double() == -1
+		}
+		stack := vm.interpreter_stack()
+		assert stack.depth() == 0 && stack.native_frame_depth == 0
+		frame := stack.native_frames[0]
+		assert frame != unsafe { nil }
+		assert frame.values.len == 0 && frame.values.cap >= count && frame.argument_count == 0
+		for index in 0 .. count {
+			assert unsafe { (&Value(frame.values.data))[index] }.is_undefined()
+		}
+		assert call(mut vm, callee, js_undefined(), [])!.is_undefined()
+		assert call(mut vm, callee, js_undefined(), [Value.from_i32(42)])!.as_double() == 42
+		assert voidptr(stack.native_frames[0]) == voidptr(frame)
+	}
+}

@@ -139,6 +139,7 @@ pub mut:
 	regexp_replace_results u64
 	reused_frame_records u64
 	direct_body_frame_releases u64
+	bulk_cleared_native_arguments u64
 	// Capacity of retired prealloc buffers. Only eligible full pages
 	// inside these buffers can lose their physical backing.
 	retired_frame_buffer_bytes u64

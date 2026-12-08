@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // Native builtin frames hold only their arguments: no registers, locals or
 // constants. Upstream allocates them on the native stack for each call; here
 // each native nesting depth keeps one frame record for the next call at that
@@ -10,6 +12,7 @@ module libjs
 // abandoned to its holders and the depth gets a fresh one.
 
 const native_frame_minimum_capacity = 8
+const bulk_native_frame_argument_clear = os.getenv('VOX_LIBJS_BULK_NATIVE_FRAME_ARGUMENT_CLEAR') != '0'
 
 $if test {
 	__global native_frame_slots_disabled_for_test bool
@@ -81,9 +84,27 @@ fn (mut stack InterpreterStack) release_native_frame(mut context ExecutionContex
 	}
 	// The record keeps its storage; only the logical length is reset.
 	mut values := unsafe { context.values }
+	if values.len > 0 {
+		if bulk_native_frame_argument_clear {
+			if values.len <= 2 {
+				// Avoid a cross-unit call for the common short frames.
+				unsafe {
+					mut data := &Value(values.data)
+					data[0] = Value{}
+					data[values.len - 1] = Value{}
+				}
+			} else {
+				clear_frame_value_span(values.data, 0, values.len)
+			}
+			if report_frame_pool_activity { stack.bulk_cleared_native_arguments += u64(values.len) }
+		} else {
+			unsafe {
+				data := &Value(values.data)
+				for index in 0 .. values.len { data[index] = js_undefined() }
+			}
+		}
+	}
 	unsafe {
-		data := &Value(values.data)
-		for index in 0 .. values.len { data[index] = js_undefined() }
 		values.len = 0
 		*context = ExecutionContext{
 			values: values

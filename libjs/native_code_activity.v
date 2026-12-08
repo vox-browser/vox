@@ -27,6 +27,7 @@ pub fn (vm &VM) native_code_activity() ?NativeCodeActivity {
 	mut activity := tier.activity_snapshot()
 	activity.reused_frame_records = vm.interpreter_stack_.reused_frame_records
 	activity.direct_body_frame_releases = vm.interpreter_stack_.direct_body_frame_releases
+	activity.bulk_cleared_native_arguments = vm.interpreter_stack_.bulk_cleared_native_arguments
 	activity.retired_frame_buffer_bytes = vm.interpreter_stack_.retired_frame_buffer_bytes
 	return activity
 }
