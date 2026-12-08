@@ -3,6 +3,193 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 DOM tag queries
+
+Commit `ecae45d1d` skips light-tree branches that cannot match the tag
+required by a selector. Live `getElementsByTagName()` collections use the
+same subtree summary for unprefixed ASCII names. Exact matching still
+checks tag case, namespaces and selector conditions. The tests cover
+detached branches, moves between documents, shadow roots, and live
+collections after insertion and removal. The focused CSS and collection
+tests passed with V `5efa06d`, `-cc clang`, `-enable-globals` and
+`-memory-limit 10G`, under default GC, `-gc none` and `-prealloc -gc none`.
+Both also passed with the same-binary control
+`VOX_RETAIN_UNPRUNED_TAG_QUERY_WALK=1`. The default-GC DOM smoke suite
+passed. Compilation and runtime guards all exited zero.
+
+The pre-change 33-unit parallel build at `8d599fd3b` had executable
+SHA-256 `5fdf7e080fed0b3def12ba944bb70914306227cab32d63ec671fa3bf77a10170`
+and production receipt `20261208-132948-ddc972a7`. Seven pairs alternated
+launch order, starting with Brave. The timed interval ran from fresh
+launch through the completed document PNG, including the same 750 ms
+settle. The 148-response original-origin replay, 1024×768 viewport at
+1×, fresh processes, private profiles and caches, and retained OS
+caches matched the prior cohort. All captures passed exact per-browser
+RGBA hashes, the 25 ordered posts, and the five archived author-script
+hashes. Vox executed LibJS with JavaScriptCore uninitialized.
+
+| Pair | Baseline Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1446.897 | 1815.682 |
+| 2 | 1428.343 | 1733.016 |
+| 3 | 1489.292 | 1727.933 |
+| 4 | 1411.945 | 1680.485 |
+| 5 | 1493.287 | 1691.507 |
+| 6 | 1476.968 | 1741.091 |
+| 7 | 1424.503 | 1754.484 |
+
+Vox won all seven pairs with a paired median elapsed ratio of 0.84020
+and a median paired lead of 268.540 ms. The median shortfall against a
+30% reduction was 235.606 ms. One-minute launch loads ranged from 8.73
+to 10.66 on the 18-CPU host. The 3 GiB guard adopted all seven Brave
+roots and sampled a peak of 1,098,842,112 bytes. The guard and every
+browser exited zero. Brave 158.1.100.62 and the replay matched the
+identities below.
+
+In a separate diagnostic on that build, disabling the initial background
+image scan left the style construction counts essentially unchanged.
+Defaults recorded 3,334 scopes in both runs and the controls recorded
+3,335 and 3,331. Disabling load-frame throttling in a second diagnostic
+also preserved the audited captures. The default trace recorded its first
+throttle mark after the page was ready for capture in both runs. The
+probes left both behaviors in place.
+An earlier style diagnostic stopped at the first capture because its audit
+configuration was missing. Its guard exited 1 at 740,737,024 bytes. The
+corrected style and throttle diagnostics both exited zero.
+
+Receipt `20261208-134536-e0c88d0b` verified the updated 33-unit parallel
+build at `ecae45d1d`. Its executable SHA-256 was
+`0ede5f2599258adbf8d7441722ed67e39487a42582dcad7c18674121bc4903ae`.
+The 12 GiB build guard exited zero at 11,384,193,024 sampled bytes and
+startup smoke passed. The build also includes the separate LibJS arena
+root-scan change `a77ffd1b6`. The parallel compiler, packaged native
+libraries, adblock worker, Brave executable, Brave framework, and all
+replay inputs matched the baseline. The ready artifact was leased before
+publication, then the same executable published to the canonical bundle.
+
+Two instrumented pairs on that executable used the subtree summary in the
+default run and disabled it in the control. The default runs measured
+7,880,620 and 7,520,408 main-thread instructions in 87 and 81 independent
+tag queries, respectively. The controls measured 42,518,076 and
+42,539,201 instructions in 81 queries each. Summed thread CPU was
+0.949 and 0.831 ms by default and 4.277 and 4.073 ms with the full walks.
+These scopes measure the independent CSS queries. They exclude collection
+traversal and the cost of maintaining the subtree summary. Capture times
+were 1733.335/1458.655 and 1435.865/1440.086 ms. The diagnostic guard
+exited zero at 752,009,216 bytes.
+
+The unprofiled same-executable comparisons alternated launch order.
+The first started with pruning enabled and the repeat started with the
+full walk. All captures and exits passed.
+
+| Pair | Pruned walk (ms) | Full walk (ms) | Pruned walk, repeat (ms) | Full walk, repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1288.667 | 1351.577 | 1281.380 | 1416.274 |
+| 2 | 1497.375 | 1357.927 | 1240.927 | 1242.741 |
+| 3 | 1498.216 | 1881.922 | 1403.006 | 1350.003 |
+| 4 | 1684.448 | 1701.533 | 1463.818 | 1467.091 |
+| 5 | 1684.625 | 1864.687 | 1401.051 | 1416.431 |
+| 6 | 1493.193 | 1636.742 | 1389.485 | 1396.005 |
+| 7 | 1487.357 | 1494.103 | 1417.209 | 1402.480 |
+
+Pruning won six pairs in the first cohort and five in the repeat. The
+median paired savings were 62.910 and 3.274 ms. Launch loads were
+13.57–31.13 and 14.68–15.79, with guard peaks of 750,534,656 and
+747,962,368 bytes. The timing spread leaves the whole-load gain unresolved.
+
+The Brave cohort used the same fixed capture scope and started with Brave.
+
+| Pair | Updated Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1383.408 | 1648.216 |
+| 2 | 1368.009 | 1586.108 |
+| 3 | 1307.526 | 1601.163 |
+| 4 | 1321.552 | 1630.617 |
+| 5 | 1303.960 | 1634.158 |
+| 6 | 1330.688 | 1559.127 |
+| 7 | 1336.724 | 1722.040 |
+
+Every exact pixel, ordered-post, script hash and runtime check passed.
+Vox won all seven pairs. The paired median ratio was 0.81661, or 18.34%
+less time, with a 293.637 ms median paired lead. The median shortfall
+against 30% less time was 186.712 ms. The slowest Vox capture divided
+by the fastest Brave capture was 0.88730. Launch loads were 20.66–27.02.
+All browser exits and the 3 GiB guard exit were zero. The guard adopted
+all seven Brave roots and sampled a peak of 1,190,445,056 bytes.
+
+### Selectors with combinators
+
+Commit `7b2218898` applies the same subtree summary to general DOM
+queries when every selector alternative has a required ASCII tag on its
+rightmost compound. The exact matcher still resolves ancestor and sibling
+relations, namespaces, and pseudo-classes in the original scope. The
+focused tests compare the bucketed walk with the full DOM walk in standards
+and quirks modes, including scoped selectors, qualified names, and groups
+whose tagless alternatives require a full walk. They passed with V
+`5efa06d`, `-enable-globals` and `-memory-limit 10G` under default GC,
+`-gc none`, and `-prealloc -gc none`. The independent-query suite passed
+again in default GC. The follow-up control
+`VOX_RETAIN_UNPRUNED_GENERAL_TAG_QUERY_WALK=1` also passed in default GC
+and preallocation. Compilation and runtime guards exited zero.
+
+Receipt `20261208-135455-20d5010d` verified the updated 33-unit parallel
+build at `7b2218898`, with startup smoke passing and executable SHA-256
+`218aab4ec32a94035ccc858142ff3687bf21e67be9e08ce59b2d708eca1aa754`.
+This build includes `456bd2531`, which restores the previous LibJS arena
+root scan. The same-executable control toggles only general tag pruning.
+The measured browser and fixture inputs kept their previous hashes
+except for Vox's executable. The production build and smoke guards exited
+zero at 11,137,515,520 and 56,639,488 sampled bytes.
+
+The two instrumented pairs recorded 35 general tag queries in each arm.
+With pruning they used 3,244,626 and 3,243,211 main-thread instructions,
+down from 8,333,046 and 8,295,325 with the full walks. Thread CPU was
+0.503 and 0.379 ms with pruning, compared with 1.229 and 1.065 ms. The
+capture times were 1771.930/1766.192 and 1504.822/1601.952 ms. The 3 GiB
+diagnostic guard exited zero at 754,843,648 bytes.
+
+| Pair | Pruned walk (ms) | Full walk (ms) | Updated Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1342.338 | 1406.352 | 1400.429 | 1672.048 |
+| 2 | 1411.603 | 1407.370 | 1401.499 | 1691.582 |
+| 3 | 1357.301 | 1381.858 | 1412.566 | 1692.736 |
+| 4 | 1325.078 | 1360.825 | 1411.928 | 1702.581 |
+| 5 | 1445.617 | 1491.206 | 1355.779 | 1800.720 |
+| 6 | 1483.111 | 1401.044 | 1405.551 | 1771.729 |
+| 7 | 1409.258 | 1409.538 | 1406.215 | 1720.816 |
+
+Both unprofiled cohorts alternated launch order. The control cohort
+began with the full walk and the Brave cohort began with Vox. Pruning
+won five control pairs with a median paired saving of 24.557 ms. Launch
+loads were 17.12–21.33 and the guard sampled a peak of 730,955,776 bytes.
+Vox won all seven Brave pairs. Its paired median elapsed ratio was
+0.82851, or 17.15% less time, and its median paired lead was 290.653 ms.
+It finished 217.392 ms short of the 30% target at the paired median.
+The slowest Vox capture divided by the fastest Brave capture was 0.84481.
+Launch loads were 13.97–16.79. All captures passed the same reference,
+25-post, five-script and LibJS runtime checks. Every browser and guard
+exited zero. The cross-browser guard adopted all seven Brave roots and
+sampled a peak of 1,099,415,552 bytes.
+
+The repeat on the same executable started with the pruned walk. Its
+pruned/full capture times were 1446.360/1346.385, 1484.883/1376.180,
+1410.769/1406.868, 1412.692/1380.408, 1416.291/1420.397,
+1346.734/1345.907, and 1341.774/1325.211 ms. Pruning won one pair and
+had a median paired delay of 16.563 ms. At launch loads of 26.27–36.29,
+all captures and exits passed and the guard sampled 729,874,432 bytes.
+The two control cohorts show no repeatable whole-load gain.
+
+### Native startup probe
+
+A separate instrumented run of the same build timed two AppKit window
+initializations and Metal device creation. The first titled window took
+56.120 and 40.630 ms. The second, borderless window took 2.736 and
+2.749 ms. The startup Metal device calls took 0.369
+and 0.137 ms. Four captures passed, with instrumented/control capture
+times of 2377.812/2118.957 and 2059.559/1837.381 ms. The guard exited
+zero at 755,531,776 bytes. The probe SHA-256 was
+`fe357161e282a5d359bab8721d1046914998a0f610a9a3d9959def9a74d1e548`.
+
 ## December 8 HTTP cache publication
 
 Commit `e2ddc9ac9` stages the body and four metadata files for each
