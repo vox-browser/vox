@@ -7,6 +7,7 @@
 #include "native_state.h"
 typedef struct {
     __typeof__(curl_global_init)* global_init;
+    __typeof__(curl_version_info)* version_info;
     __typeof__(curl_multi_init)* multi_init;
     __typeof__(curl_multi_cleanup)* multi_cleanup;
     __typeof__(curl_multi_socket_action)* multi_socket_action;
@@ -44,6 +45,7 @@ static void vox_curl_load_api(void) {
         abort(); \
     }
     VOX_CURL_RESOLVE(global_init, curl_global_init)
+    VOX_CURL_RESOLVE(version_info, curl_version_info)
     VOX_CURL_RESOLVE(multi_init, curl_multi_init)
     VOX_CURL_RESOLVE(multi_cleanup, curl_multi_cleanup)
     VOX_CURL_RESOLVE(multi_socket_action, curl_multi_socket_action)
@@ -70,7 +72,7 @@ static const VoxCurlApi* vox_curl_api(void) {
 static int vox_curl_library_loaded(void) { return vox_curl_loaded_api.global_init != NULL; }
 #else
 static const VoxCurlApi vox_curl_linked_api = {
-    curl_global_init, curl_multi_init, curl_multi_cleanup, curl_multi_socket_action,
+    curl_global_init, curl_version_info, curl_multi_init, curl_multi_cleanup, curl_multi_socket_action,
     curl_multi_perform, curl_multi_wait,
     curl_multi_add_handle, curl_multi_remove_handle, curl_multi_setopt, curl_multi_info_read,
     curl_easy_init, curl_easy_cleanup, curl_easy_pause, curl_easy_setopt, curl_easy_getinfo,
@@ -79,10 +81,12 @@ static const VoxCurlApi vox_curl_linked_api = {
 static const VoxCurlApi* vox_curl_api(void) { return &vox_curl_linked_api; }
 static int vox_curl_library_loaded(void) { return 1; }
 #endif
+#include "curl_tls.h"
 VOX_NATIVE_STATE pthread_once_t vox_curl_global_once VOX_NATIVE_STATE_INIT(PTHREAD_ONCE_INIT);
 VOX_NATIVE_STATE int vox_curl_global_result;
 static void vox_curl_initialize_once(void) {
     vox_curl_global_result = vox_curl_api()->global_init(CURL_GLOBAL_ALL);
+    if (vox_curl_global_result == CURLE_OK) pthread_once(&vox_curl_tls_once, vox_curl_initialize_tls_policy);
 }
 // All callers request CURL_GLOBAL_ALL. Complete global initialization once
 // before any worker creates an easy/multi handle, including on older libcurl.
@@ -107,6 +111,8 @@ static int vox_curl_setopt_pointer(void* handle, int option, void* value) { retu
 // An explicit bundle remains authoritative, including an invalid bundle path.
 static CURLcode vox_curl_server_trust(void *handle, const char *bundle) {
     const VoxCurlApi *api = vox_curl_api();
+    CURLcode handshake = vox_curl_configure_tls_handshake(handle);
+    if (handshake != CURLE_OK) return handshake;
     if (bundle && bundle[0]) return api->easy_setopt(handle, CURLOPT_CAINFO, bundle);
 #ifdef _WIN32
     CURLcode result = api->easy_setopt(handle, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
