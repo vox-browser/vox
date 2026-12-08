@@ -67597,3 +67597,165 @@ across 18 CPUs from 09:34:26 to 09:37:16 UTC.
 Pairs 2 and 4 compiled the same number of bodies, and the early check
 used more launch instructions in both. The controls show no full-page
 saving in this cohort.
+
+## Direct conditional branches for immediate LibJS values
+
+Commit `0cc92e28c` handles low-page immediates directly for the
+interpreter’s JumpIfTrue and JumpIfFalse handlers. The empty sentinel
+still triggers the existing operand error. Booleans, null and undefined
+are decided from their tags. Numbers and cells continue through
+ToBoolean. Operand slots and native cache keys keep their existing format.
+
+Two instrumented launches on the preceding 33-unit executable
+`ff6659069f70f173c83006f97ded06b8e087a92875d634195df2d0052323f4a5`
+passed content, exact pixels, process ownership and built-in-display
+checks. Both ran Vox with LibJS. Promise jobs accounted for
+4,417,186,480 and 4,417,556,266 exclusive main-thread instructions.
+Queued microtasks accounted for 2,917,246,625 and 2,928,602,300.
+One wall sample had 62 of 1,205 main-thread leaves in the interpreter
+loop. The sample SHA-256 was `4ae644ad929db9eb161de1c57581aad8218d7c3cd07dabb836e8c3b8a4e9b433`.
+The trace driver and guard exited zero and the guard sampled
+1,145,765,888 bytes of peak RSS.
+
+### Focused instruction measurements
+
+The two initial prototypes changed where register moves were dispatched.
+Seven alternating fresh-process pairs per fixture ran interpreted bytecode
+for 96,000 iterations in production preallocation. Every timed and warm
+call checked its result. The calling-thread instruction counter excludes
+parsing and warm-up. The control and candidate C builds used 33 units.
+
+| Prototype | Fixture | Control median | Candidate median | Change |
+| --- | --- | ---: | ---: | ---: |
+| Opcode-table moves | Register moves and integer branches | 100,712,599 | 105,524,390 | +4.78% |
+| Opcode-table moves | Property reads, calls and integer branches | 324,293,362 | 325,781,194 | +0.46% |
+| Per-frame move selector | Register moves and integer branches | 100,680,426 | 104,374,093 | +3.67% |
+| Per-frame move selector | Property reads, calls and integer branches | 324,342,286 | 329,514,340 | +1.59% |
+
+Both move prototypes increased instructions in every pair and were
+discarded. The immediate truthiness version retained the original move
+dispatch. The two primary fixtures produce Boolean branch operands.
+A third fixture uses numeric, string, BigInt, and object values that
+exercise the general ToBoolean path. It follows the same protocol.
+
+| Fixture | Control median | Direct condition median | Change | Pairs lower |
+| --- | ---: | ---: | ---: | ---: |
+| Register moves and integer branches | 100,640,559 | 99,884,787 | -0.75% | 7 of 7 |
+| Property reads, calls and integer branches | 324,523,032 | 323,459,001 | -0.33% | 7 of 7 |
+| General truthiness | 68,728,647 | 68,634,585 | -0.14% | 6 of 7 |
+
+| Pair | Moves, control / candidate | Properties and calls, control / candidate | General truthiness, control / candidate |
+| ---: | ---: | ---: | ---: |
+| 1 | 100,666,700 / 99,884,787 | 324,615,028 / 323,186,879 | 68,829,232 / 68,634,585 |
+| 2 | 100,640,559 / 99,795,988 | 324,575,686 / 324,320,513 | 68,724,753 / 68,638,786 |
+| 3 | 100,639,838 / 100,035,909 | 323,981,347 / 323,129,516 | 68,728,647 / 68,590,209 |
+| 4 | 100,635,994 / 99,795,979 | 324,523,032 / 322,873,063 | 68,722,214 / 68,843,814 |
+| 5 | 100,803,257 / 100,076,688 | 324,720,606 / 323,459,001 | 68,739,434 / 68,590,209 |
+| 6 | 101,126,370 / 99,851,663 | 324,070,787 / 323,814,721 | 68,908,048 / 68,693,849 |
+| 7 | 100,635,993 / 100,079,612 | 324,150,826 / 323,525,429 | 68,724,889 / 68,619,499 |
+
+The branch fixture source SHA-256 was `9ecd303a58bf752d7e2d7548c3bcfc0efaf84fb18f1af0bfbccf3034f75fd0f9`.
+Its control and candidate executable SHA-256 values were
+`2bbbdca65cec1b64bbb878f516ee148359d5f8f7a76812ca70d7dcd4c3f4adff` and
+`22517dfdc454180989c42bfacca99cf1bcc8b39b4fe7f9fb138f7059b739578c`.
+The general truthiness fixture source SHA-256 was
+`bd068d1835cb13a98994bf4cecbc60d4aeec543c0bc34aaddea3ad19ecc9ecc1`.
+Its executable SHA-256 values were
+`25701b5c801c04b8ccbf81b0bcdd056378589fff3257fc43a0b48928fd4a5854` and
+`833555e27658d4715195ff5ed09d0539c445493335b98fda4c318add77540b78`.
+
+### Correctness and published browser
+
+Nine focused interpreter runs passed with default GC, no GC, and
+poisoned production preallocation. Each mode ran inline dispatch,
+checked operands, and inline dispatch with move pairing disabled.
+The branch test covers both jump directions with immediate, numeric,
+string and object values. The existing uninitialized-operand check
+also passed. The focused binaries were built from
+`libjs/interpreter_test.v` with `-enable-globals -memory-limit 10G -cc
+clang -skip-running`. The ordinary and no-GC compiler reported V 0.5.3
+`5efa06d`. The staged compiler SHA-256 was
+`491308ffbb67fb1bda5b5660c8d8836feb83fcd94d665eb7749ecc251c374031`,
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+Build guards sampled 951,058,432, 944,128,000 and 1,749,729,280 bytes
+peak RSS. The command `v -enable-globals -memory-limit 10G run
+tools/libjs_ast_corpus.v --all` passed 99 of 100 fixtures and exited 1
+for the existing `classes.js` mismatch.
+
+The published 33-unit executable SHA-256 was `e00703c9ceba1db51537b8000b1319b0ea2af5c93a74a73d1e6b990230368009`.
+The receipt’s verified checkout head was `7c939b0ba96a99d222661a6d4f9d5b7d6b5c25d0`.
+The source snapshot contained checkout changes. ARM64 disassembly
+confirmed the direct low-page check and the ToBoolean call for the
+remaining values in the published interpreter. Its build-input SHA-256
+was `0cc53c63f0b2c3b5518292cf0af4193f889108592792210e6d023b9c97ab177f`.
+
+Live signed-out ChatGPT accepted the guest prompt on the built-in
+display and showed “hello” with LibJS execution generation
+4,728. The audit recorded
+949,732 native entries, 8,987
+compiled bodies and zero uncaught script errors. The browser, driver,
+and guard exited zero. The guard sampled 980,549,632
+bytes peak RSS.
+
+The cold cohort used that pinned executable and retained the archive’s
+original scripts. Both browsers used fresh profiles, 1024×768 at 2×,
+and five seconds of unfocused settling on the built-in display.
+OS filesystem and shader caches were retained. The archive manifest
+and PNG reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Vox’s AVIF and LibJS bulk-runner SHA-256 values were
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` and
+`26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+Counting started at exclusive resource-coalition creation. Vox’s
+endpoint was encoded PNG availability and Brave’s endpoint was the
+CDP capture bracket. Owned exited helpers were included. GPU and
+other work outside the coalition were excluded.
+
+#### Cold launches against Brave
+
+Chromium reported `Chrome/158.0.8127.108`. Brave’s executable and framework
+SHA-256 values were `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both browsers started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,879,160,043 | 16,584,365,464–16,599,744,340 | 7074 |
+| 2 | 23,953,060,503 | 16,686,138,879–16,711,015,233 | 7074 |
+| 3 | 24,996,388,855 | 16,316,122,780–16,317,857,677 | 7464 |
+| 4 | 24,236,219,346 | 16,524,611,854–16,526,417,370 | 7081 |
+| 5 | 23,872,154,728 | 16,817,626,340–16,826,998,330 | 6947 |
+| 6 | 24,109,735,658 | 16,714,499,234–16,727,315,086 | 7073 |
+| 7 | 24,063,943,731 | 16,729,914,967–16,745,514,408 | 7074 |
+
+Vox’s median was **24,063,943,731** and Brave’s median lower bound was **16,686,138,879**.
+The worst ratio was **1.5320** and the 5%-below-Brave gate
+failed (2,499,638,885,500 > 1,550,031,664,100).
+All captures passed content, exact pixels, ownership, placement and exit checks.
+
+The missed instruction target yielded driver and guard exit 1. The guard adopted 55
+process identities including 14 of 14 browser roots and sampled
+867,434,496 bytes peak RSS. Launch loads were 165.83–214.47
+across 18 CPUs from 10:02:17 to 10:05:45 UTC.
+
+The archived cohort measures the full published snapshot, which also
+contained an initial-layout scheduling change. The fixture timings
+isolate the interpreter change. The cold page counts show that the
+snapshot remained above the Brave target.
+
+### Live confirmation from the committed production build
+
+Receipt `20261208-130007-065045e7` published verified revision
+`0cc92e28c56ceff98c79c5e9048e779602454151` in 33 C units.
+The executable SHA-256 was `629ac8365898f8cb0b14d98cdaf282df95d8e7f34489d8fa1c22e9bee27e240b`
+and the build-input SHA-256 was
+`b0af621427d0293040015f683ab7ea295f00bdb9e9f5e724b2812cfc22dfa0fb`.
+The managed build and headless smoke guards exited zero and sampled
+11,510,235,136 and 90,324,992 bytes peak RSS.
+
+A fresh signed-out process on the built-in laptop display submitted
+the guest prompt and showed “hello” with LibJS execution generation
+4,318, 1,015,277 native entries,
+9,333 compiled bodies and zero uncaught script errors.
+The browser, driver and guard exited zero. The guard sampled
+953,925,632 bytes peak RSS.
