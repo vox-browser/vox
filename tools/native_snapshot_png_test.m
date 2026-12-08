@@ -134,10 +134,11 @@ static void test_parallel_deflate(void)
     puts("PASS two to eight PNG deflate bands, filter bytes, padded rows and serial fallback");
 }
 
-static void test_large_snapshot_png(const char *directory)
+static void test_snapshot_png(const char *directory, size_t width, size_t height,
+    double scale, NSString *name)
 {
     @autoreleasepool {
-        const size_t width = 2051, height = 1541, pitch = width * 4 + 12;
+        const size_t pitch = width * 4 + 12;
         NSMutableData *pixels = [NSMutableData dataWithLength:pitch * height];
         for (size_t y = 0; y < height; ++y) {
             uint8_t *row = (uint8_t *)pixels.mutableBytes + y * pitch;
@@ -156,7 +157,7 @@ static void test_large_snapshot_png(const char *directory)
         assert(image);
         NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
         assert(bitmap);
-        bitmap.size = NSMakeSize(width / 2.0, height / 2.0);
+        bitmap.size = NSMakeSize(width / scale, height / scale);
         native_presented_pixels_attach(bitmap, (NativePresentedPixels){pixels.bytes, width, height, pitch});
         NSString *output = [NSString stringWithUTF8String:directory];
         // Run before loading the optional compressor to exercise ImageIO and
@@ -166,9 +167,25 @@ static void test_large_snapshot_png(const char *directory)
         assert(unsetenv("VOX_SERIAL_SNAPSHOT_PNG") == 0);
         NSData *candidate = native_encode_snapshot_png(bitmap);
         assert(reference && candidate && ![reference isEqualToData:candidate]);
-        assert([reference writeToFile:[output stringByAppendingPathComponent:@"large-reference.png"] atomically:YES]);
-        assert([candidate writeToFile:[output stringByAppendingPathComponent:@"large-candidate.png"] atomically:YES]);
+        NSBitmapImageRep *original = [[NSBitmapImageRep alloc] initWithData:reference];
+        NSBitmapImageRep *encoded = [[NSBitmapImageRep alloc] initWithData:candidate];
+        assert(original && encoded);
+        assert(original.pixelsWide == width && encoded.pixelsWide == width);
+        assert(original.pixelsHigh == height && encoded.pixelsHigh == height);
+        assert(NSEqualSizes(original.size, encoded.size));
+        assert(CFEqual(CGImageGetColorSpace(original.CGImage),
+                       CGImageGetColorSpace(encoded.CGImage)));
+        assert(original.bitsPerPixel == 32 && encoded.bitsPerPixel == 32);
+        for (size_t y = 0; y < height; ++y)
+            assert(!memcmp(original.bitmapData + y * original.bytesPerRow,
+                           encoded.bitmapData + y * encoded.bytesPerRow, width * 4));
+        assert([reference writeToFile:[output stringByAppendingPathComponent:
+            [name stringByAppendingString:@"-reference.png"]] atomically:YES]);
+        assert([candidate writeToFile:[output stringByAppendingPathComponent:
+            [name stringByAppendingString:@"-candidate.png"]] atomically:YES]);
 #if !__has_feature(objc_arc)
+        [original release];
+        [encoded release];
         [bitmap release];
 #endif
         CGImageRelease(image);
@@ -177,13 +194,32 @@ static void test_large_snapshot_png(const char *directory)
     }
 }
 
+static void test_logical_viewport_deflate_threshold(void)
+{
+    const size_t row_bytes = 1024 * 4, pitch = row_bytes + 11, height = 768;
+    uint8_t *pixels = calloc(height, pitch);
+    assert(pixels);
+    VoxSnapshotIDAT chunks[VOX_SNAPSHOT_PNG_MAX_BANDS];
+    unsetenv("VOX_RETAIN_SNAPSHOT_PNG_BAND_THRESHOLD");
+    assert(!native_snapshot_deflate_rows(pixels, row_bytes, height - 1, pitch, chunks));
+    assert(native_snapshot_deflate_rows(pixels, row_bytes, height, pitch, chunks) == 2);
+    free(chunks[0].bytes);
+    free(chunks[1].bytes);
+    assert(setenv("VOX_RETAIN_SNAPSHOT_PNG_BAND_THRESHOLD", "1", 1) == 0);
+    assert(!native_snapshot_deflate_rows(pixels, row_bytes, height, pitch, chunks));
+    assert(unsetenv("VOX_RETAIN_SNAPSHOT_PNG_BAND_THRESHOLD") == 0);
+    free(pixels);
+}
+
 int main(int argc, const char *argv[])
 {
     assert(argc == 2 || argc == 3);
     test_opacity_scan();
     test_large_opacity_scan();
     test_parallel_deflate();
-    test_large_snapshot_png(argv[1]);
+    test_logical_viewport_deflate_threshold();
+    test_snapshot_png(argv[1], 2051, 1541, 2, @"large");
+    test_snapshot_png(argv[1], 1024, 768, 1, @"logical");
     if (argc == 3) {
         assert(dlopen(argv[2], RTLD_NOW | RTLD_GLOBAL));
         typedef size_t (*Compressor)(const void *, size_t, void *, size_t);

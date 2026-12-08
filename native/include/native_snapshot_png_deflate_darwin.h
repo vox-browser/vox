@@ -118,7 +118,12 @@ static size_t native_snapshot_deflate_rows(const uint8_t *pixels, size_t row_byt
         return 0;
     size_t stride = row_bytes + 1;
     // A 2048×1536 Retina capture can fill six bands at this granularity.
-    size_t lanes = stride * height / (2u * 1024u * 1024u);
+    size_t scanline_bytes = stride * height;
+    size_t lanes = scanline_bytes / (2u * 1024u * 1024u);
+    // A 1024×768 logical viewport has just over 3 MiB of scanlines. It can
+    // split into two bands while larger captures retain their band sizes.
+    if (lanes == 1 && scanline_bytes >= 3u * 1024u * 1024u
+        && !getenv("VOX_RETAIN_SNAPSHOT_PNG_BAND_THRESHOLD")) lanes = 2;
     if (lanes > height) lanes = height;
     if (lanes < 2 || getenv("VOX_SERIAL_SNAPSHOT_PNG")) return 0;
     if (lanes > VOX_SNAPSHOT_PNG_MAX_BANDS) lanes = VOX_SNAPSHOT_PNG_MAX_BANDS;
