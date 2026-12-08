@@ -132,3 +132,11 @@ fn test_chromium_exclusion_mask_snaps_the_rounded_content_clip_at_device_scale()
 		assert path.segments[15].point == painting.Point{20, 40 - pixel}
 	}
 }
+
+fn test_chromium_exclusion_mask_intersects_rounded_clip_with_snapped_image_edges() {
+	path := gradient_mask_test_rim(painting.Rect{0, 0, 90, 40}, .5, CornerRadius{20, 20}, true, 1)
+	assert path.segments[10].point.y == 1
+	assert math.abs(path.segments[10].point.x - (20 - math.sqrt(39))) < 1e-8
+	assert path.segments[12].point == painting.Point{90, 20}
+	assert path.segments[12].radii == painting.Size{20, 20}
+}

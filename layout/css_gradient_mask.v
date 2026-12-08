@@ -41,29 +41,28 @@ fn css_opaque_exclusion_mask(node &Node, computed &css.ComputedProperties, borde
 	bottom := used.border_bottom.to_double() + used.padding_bottom.to_double()
 	mut outer := border_rect
 	mut inner := css_mask_inset_rect(border_rect, left, top, right, bottom)
+	mut rounded_clip := inner
 	if node.document().font_rendering_policy() == .chromium {
 		scale := chromium_paint_pixel_scale(voidptr(node))
 		outer = css_mask_snap_rect(outer, scale)
 		inner = css_mask_snap_rect(inner, scale)
+		rounded_clip = inner
 		if border_radii != BoxRadii{} {
 			// The rounded content clip also constrains the snapped image rect.
 			// Blink rounds its negative outsets before applying them.
-			rounded_clip := css_mask_inset_rect(outer, -math.floor(.5 - left * scale) / scale,
+			rounded_clip = css_mask_inset_rect(outer, -math.floor(.5 - left * scale) / scale,
 				-math.floor(.5 - top * scale) / scale, -math.floor(.5 - right * scale) / scale,
 				-math.floor(.5 - bottom * scale) / scale)
 			inner = inner.intersection(rounded_clip)
 		}
 	}
-	inner_radii := normalize_box_radii(BoxRadii{
-		top_left:     shrink_corner_radius(border_radii.top_left, inner.x - outer.x, inner.y - outer.y)
-		top_right:    shrink_corner_radius(border_radii.top_right, outer.right() - inner.right(), inner.y - outer.y)
-		bottom_right: shrink_corner_radius(border_radii.bottom_right, outer.right() - inner.right(), outer.bottom() - inner.bottom())
-		bottom_left:  shrink_corner_radius(border_radii.bottom_left, inner.x - outer.x, outer.bottom() - inner.bottom())
-	}, inner.width, inner.height)
 	bounds := compatibility_enclosing_int_rect(LayoutRect{outer.x, outer.y, outer.width, outer.height})
 	mut segments := []painting.ClipPathSegment{cap: 20}
-	append_rounded_mask_rect(mut segments, outer, border_radii)
-	append_rounded_mask_rect(mut segments, inner, inner_radii)
+	append_rounded_mask_rect(mut segments, outer, outer, normalize_box_radii(border_radii, outer.width, outer.height))
+	if inner.width > 0 && inner.height > 0 {
+		inner_radii := css_mask_inset_radii(border_radii, outer, rounded_clip)
+		append_rounded_mask_rect(mut segments, inner, rounded_clip, inner_radii)
+	}
 	operations := [painting.SVGMaskPaintOperation{
 		kind: .path
 		path: painting.ClipPathVisualData{
@@ -92,22 +91,58 @@ fn css_mask_snap_rect(rect painting.Rect, scale f64) painting.Rect {
 	return painting.Rect{snapped.x, snapped.y, snapped.width, snapped.height}
 }
 
-fn append_rounded_mask_rect(mut segments []painting.ClipPathSegment, rect painting.Rect, radii BoxRadii) {
-	if rect.width <= 0 || rect.height <= 0 { return }
-	mut corners := [radii.top_right, radii.bottom_right, radii.bottom_left, radii.top_left]!
-	for index, radius in corners {
-		if radius.x == 0 || radius.y == 0 { corners[index] = CornerRadius{} }
+fn css_mask_inset_radii(radii BoxRadii, outer painting.Rect, inner painting.Rect) BoxRadii {
+	left, top := inner.x - outer.x, inner.y - outer.y
+	right, bottom := outer.right() - inner.right(), outer.bottom() - inner.bottom()
+	return normalize_box_radii(BoxRadii{
+		top_left: shrink_corner_radius(radii.top_left, left, top)
+		top_right: shrink_corner_radius(radii.top_right, right, top)
+		bottom_right: shrink_corner_radius(radii.bottom_right, right, bottom)
+		bottom_left: shrink_corner_radius(radii.bottom_left, left, bottom)
+	}, inner.width, inner.height)
+}
+
+// Intersect a corner ellipse with the snapped image edges. The arc keeps its
+// original radii and its endpoints move to the intersections with those edges.
+fn css_mask_corner_extent(radius CornerRadius, inset_x f64, inset_y f64) painting.Point {
+	if radius.x <= inset_x || radius.y <= inset_y || radius.x == 0 || radius.y == 0 {
+		return painting.Point{}
 	}
+	x := 1 - inset_x / radius.x
+	y := 1 - inset_y / radius.y
+	if x * x + y * y <= 1 { return painting.Point{} }
+	return painting.Point{radius.x * (x - math.sqrt(1 - y * y)),
+		radius.y * (y - math.sqrt(1 - x * x))}
+}
+
+fn append_rounded_mask_rect(mut segments []painting.ClipPathSegment, rect painting.Rect,
+	clip painting.Rect, radii BoxRadii) {
+	if rect.width <= 0 || rect.height <= 0 { return }
+	left_inset := math.max(0, rect.x - clip.x)
+	top_inset := math.max(0, rect.y - clip.y)
+	right_inset := math.max(0, clip.right() - rect.right())
+	bottom_inset := math.max(0, clip.bottom() - rect.bottom())
+	tr := css_mask_corner_extent(radii.top_right, right_inset, top_inset)
+	br := css_mask_corner_extent(radii.bottom_right, right_inset, bottom_inset)
+	bl := css_mask_corner_extent(radii.bottom_left, left_inset, bottom_inset)
+	tl := css_mask_corner_extent(radii.top_left, left_inset, top_inset)
+	if rect != clip && (tr.x + tl.x > rect.width || br.x + bl.x > rect.width
+		|| tr.y + br.y > rect.height || tl.y + bl.y > rect.height) {
+		// A deeply clipped box can remove a complete edge. Retain the valid
+		// inset contour for that case rather than emitting crossed segments.
+		append_rounded_mask_rect(mut segments, rect, rect, css_mask_inset_radii(radii, clip, rect))
+		return
+	}
+	corners := [radii.top_right, radii.bottom_right, radii.bottom_left, radii.top_left]!
 	right, bottom := rect.right(), rect.bottom()
-	starts := [painting.Point{right - corners[0].x, rect.y},
-		painting.Point{right, bottom - corners[1].y}, painting.Point{rect.x + corners[2].x, bottom},
-		painting.Point{rect.x, rect.y + corners[3].y}]!
-	ends := [painting.Point{right, rect.y + corners[0].y}, painting.Point{right - corners[1].x, bottom},
-		painting.Point{rect.x, bottom - corners[2].y}, painting.Point{rect.x + corners[3].x, rect.y}]!
+	starts := [painting.Point{right - tr.x, rect.y}, painting.Point{right, bottom - br.y},
+		painting.Point{rect.x + bl.x, bottom}, painting.Point{rect.x, rect.y + tl.y}]!
+	ends := [painting.Point{right, rect.y + tr.y}, painting.Point{right - br.x, bottom},
+		painting.Point{rect.x, bottom - bl.y}, painting.Point{rect.x + tl.x, rect.y}]!
 	segments << painting.ClipPathSegment{kind: .move_to, point: ends[3]}
 	for index, radius in corners {
 		segments << painting.ClipPathSegment{kind: .line_to, point: starts[index]}
-		if radius.x > 0 && radius.y > 0 {
+		if starts[index] != ends[index] {
 			segments << painting.ClipPathSegment{
 				kind: .elliptical_arc_to
 				point: ends[index]
