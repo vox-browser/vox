@@ -66,6 +66,7 @@ mut:
 	pending_editing_scroll ?&dom.InputEventsTarget
 	hovered_link           string
 	initial_layout_pending bool
+	initial_capture_font_layout_pending bool
 	initial_script_layout_deadline_ns i64
 	document_presented     bool
 
