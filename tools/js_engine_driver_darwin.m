@@ -17,6 +17,7 @@
 // delay until the page view's layer next publishes new contents
 // (tools/measure_chatgpt_typing.py). Publication is not physical scanout.
 // `shot` (payload: output path) writes the presented page pixels as RGBA rows.
+// `close` asks AppKit to close the browser window and run its shutdown callbacks.
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
@@ -339,6 +340,14 @@ static void execute(NSString *identifier, NSString *command, NSString *payload)
         respond(identifier, @{ @"pid" : @(getpid()) }, time);
     } else if ([command isEqualToString:@"usage"]) {
         respond(identifier, usage(), time);
+    } else if ([command isEqualToString:@"close"]) {
+        NSWindow *window = input_view.window;
+        if (!window) {
+            respond(identifier, @{ @"error" : @"no browser window to close" }, time);
+            return;
+        }
+        respond(identifier, @{ @"requested" : @YES }, time);
+        [window performClose:nil];
     } else if ([command isEqualToString:@"quit"]) {
         respond(identifier, usage(), time);
         exit(0);

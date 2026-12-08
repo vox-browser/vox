@@ -7,12 +7,14 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 from urllib.parse import urlsplit
 
 from browser_bundle_lease import ROOT, publication_lease
 from chatgpt_browser_instructions import vox_libjs_gate
+from libjs_browser_diagnostic import native_lookup_only_verified
 from measure_chatgpt_engines import Driver, URL, build_js_engine_driver
 from measure_sealed_github_instructions import clean_environment, fingerprint
 
@@ -165,13 +167,67 @@ def verified_browser_revision(receipt, executable_sha256):
     return receipt['verified_inputs']['head']
 
 
-def check(output, laptop):
+def close_browser(process, driver, shutdown_path):
+    failure = None
+    if process.poll() is None:
+        try:
+            # A retired document might have written an earlier audit.
+            shutdown_path.unlink(missing_ok=True)
+            response = driver.request('close', timeout=8)
+            reply = response.get('result') if isinstance(response, dict) else None
+            if not isinstance(reply, dict):
+                raise RuntimeError('Browser returned a malformed close response')
+            if reply.get('requested') is not True:
+                raise RuntimeError(reply.get('error', 'Browser did not acknowledge the close request'))
+        except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+            failure = str(error)
+            process.terminate()
+    else:
+        failure = 'Browser exited before the close request'
+    try:
+        return process.wait(timeout=12), failure
+    except subprocess.TimeoutExpired:
+        process.kill()
+        return process.wait(), 'Browser did not exit after the close request'
+
+
+def verify_shutdown_cache(capture, shutdown, lookup_only):
+    for receipt in (capture, shutdown):
+        if (not isinstance(receipt, dict) or receipt.get('engine') != 'libjs'
+                or receipt.get('native_context_initialized') is not False
+                or not isinstance(receipt.get('native'), dict)
+                or not isinstance(receipt.get('native_execution'), dict)):
+            raise RuntimeError('Live reply and shutdown must both record LibJS native execution')
+    before, after = capture['native'], shutdown['native']
+    if not before.get('abi') or before['abi'] != after.get('abi'):
+        raise RuntimeError('Shutdown did not report the native ABI observed at the live reply')
+    if before.get('lookup_only') is not lookup_only or after.get('lookup_only') is not lookup_only:
+        raise RuntimeError('The native cache mode did not match the requested mode at live reply and shutdown')
+    counters = [('execution generation', capture.get('libjs_execution_generation'),
+                 shutdown.get('libjs_execution_generation')),
+                ('native entries', capture['native_execution'].get('entries'),
+                 shutdown['native_execution'].get('entries'))]
+    counters.extend((key, before.get(key), after.get(key)) for key in
+                    ('cache_hits', 'cache_misses', 'compiled_executables'))
+    for name, initial, final in counters:
+        if type(initial) is not int or type(final) is not int or initial < 0 or final < initial:
+            raise RuntimeError(f'Shutdown did not preserve the live reply counter for {name}')
+    if not capture['native_execution']['entries']:
+        raise RuntimeError('The live reply audit recorded no compiled LibJS execution')
+    if lookup_only and (not native_lookup_only_verified(capture, shutdown) or before['cache_hits'] == 0):
+        raise RuntimeError('Live reply and shutdown did not verify native reuse without compilation')
+
+
+def check(output, laptop, lookup_seed=None):
     output.mkdir(parents=True)
     control = output / 'control'
     control.mkdir()
     profile = output / 'profile'
     profile.mkdir()
+    if lookup_seed is not None:
+        shutil.copytree(lookup_seed, profile / 'libjs-native-code')
     audit_path = output / 'audit.json'
+    shutdown_path = output / 'native-cache-final.json'
     config = output / 'audit-config.json'
     config.write_text(json.dumps(dict(selectors=SELECTORS, describe_native_errors=True)))
     library = output / 'driver.dylib'
@@ -183,8 +239,11 @@ def check(output, laptop):
     environment.update(VOX_TEST_WINDOW='1', VOX_PROFILE_DIR=str(profile), VOX_COOKIE_FILE='',
                        LADYBIRD_CACHE_DIR=str(output / 'cache'), VOX_CAPTURE_AUDIT_CONFIG=str(config),
                        VOX_CAPTURE_AUDIT_PATH=str(audit_path), VOX_NATIVE_OBSERVATION_INTERVAL_MS='350',
-                       VOX_LIBJS_NATIVE_DIAGNOSTICS='1', VOX_JS_DRIVER_DIR=str(control),
+                       VOX_LIBJS_NATIVE_DIAGNOSTICS='1',
+                       VOX_LIBJS_NATIVE_CACHE_FINAL_AUDIT_PATH=str(shutdown_path), VOX_JS_DRIVER_DIR=str(control),
                        VOX_JS_DRIVER_ORIGIN=URL, DYLD_INSERT_LIBRARIES=str(library))
+    if lookup_seed is not None:
+        environment['VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY'] = '1'
     driver = Driver(control)
     result = {}
     with publication_lease(ROOT, shared=True):
@@ -232,34 +291,47 @@ def check(output, laptop):
                 cache = final['compiled_javascript_cache']
                 result['native_entries'] = (cache.get('native_execution') or {}).get('entries', 0)
                 result['compiled_bodies'] = cache['native']['compiled_executables']
-                if not result['native_entries']:
-                    raise RuntimeError('The audit recorded no compiled LibJS execution')
+                result['cache_hits'] = cache['native']['cache_hits']
+                result['cache_misses'] = cache['native']['cache_misses']
             except (OSError, RuntimeError, TimeoutError, ValueError) as error:
                 result['error'] = str(error)
             finally:
-                if process.poll() is None:
-                    try:
-                        driver.request('quit', timeout=8)
-                    except (OSError, TimeoutError):
-                        process.terminate()
+                result['browser_exit'], shutdown_error = close_browser(process, driver, shutdown_path)
+                if shutdown_error:
+                    result['shutdown_error'] = shutdown_error
+            if not (result.get('error') or result.get('shutdown_error') or result['browser_exit']):
                 try:
-                    result['browser_exit'] = process.wait(timeout=12)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    result['browser_exit'] = process.wait()
+                    shutdown = json.loads(shutdown_path.read_text())
+                    verify_shutdown_cache(cache, shutdown, lookup_seed is not None)
+                    native = shutdown['native']
+                    result['native_cache_shutdown'] = dict(abi=native['abi'], lookup_only=native['lookup_only'],
+                        native_entries=shutdown['native_execution']['entries'], cache_hits=native['cache_hits'],
+                        cache_misses=native['cache_misses'], compiled_bodies=native['compiled_executables'])
+                except (OSError, RuntimeError, ValueError) as error:
+                    result['shutdown_error'] = str(error)
         if pins != fingerprint(files):
             result['error'] = 'The browser or driver changed during verification'
     (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
-    return int(bool(result.get('error') or result['browser_exit']))
+    return int(bool(result.get('error') or result.get('shutdown_error') or result['browser_exit']))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--built-in-display', action='store_true')
+    parser.add_argument('--lookup-only-from', type=Path, metavar='NATIVE_CACHE',
+                        help='Copy an existing LibJS native cache and run without native compilation')
     args = parser.parse_args()
-    return check(args.output.resolve(), args.built_in_display)
+    output = args.output.resolve()
+    lookup_seed = args.lookup_only_from
+    if lookup_seed is not None:
+        lookup_seed = lookup_seed.resolve()
+        if not lookup_seed.is_dir():
+            parser.error('--lookup-only-from requires a LibJS native cache directory')
+        if output.is_relative_to(lookup_seed):
+            parser.error('--output must be outside the native cache seed')
+    return check(output, args.built_in_display, lookup_seed)
 
 
 if __name__ == '__main__':
