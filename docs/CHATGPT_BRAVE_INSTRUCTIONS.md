@@ -69496,3 +69496,163 @@ Ownership and script-error checks passed. Browser, driver and guard
 exits were zero. The guard adopted four processes and sampled
 589,463,552 bytes peak RSS. The seed hashes stayed fixed across all
 recovery and compiler-disabled launches.
+
+## Check native module template receipts against open libraries
+
+Native template preparation checks batch receipts for bodies that have
+yet to execute. If the library is already open, it now checks the
+existing handle's digest and resolves the receipt's symbol without
+copying entry metadata into persistent storage. A library first
+encountered during preparation still follows the owning load path.
+Author calls attach their own executables and record their own hits.
+The capture audit counts receipt checks satisfied by an open library.
+
+The missing-library regression queues the missing body, opens the
+intact library through its receipt, and verifies subsequent open-handle
+checks reject a changed digest and an out-of-range symbol. A valid
+check leaves the library and executable-entry maps the same size.
+Both settings passed all three focused suites in default GC, no GC
+and production preallocation. The suites cover native batch receipts,
+module templates and dynamic module recovery. All 18 focused runtime
+exits were zero under the 3 GiB guards. The default and no-GC modes
+used V revision `33f185e4622076984da7036b9c0398df5969fd2e`. The
+production-preallocation compiler SHA-256 was
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`.
+The exact upstream AST corpus returned 99 passes and the existing
+`classes.js` mismatch.
+
+### Open-library receipt check
+
+In each trial, a production-preallocation test opened one real native
+library and timed 100,000 checks of its batch receipt. The same binary
+used `VOX_NATIVE_TEMPLATE_VALIDATE_LOADED_RECEIPTS=0` for the control.
+All checks succeeded. The measured interval starts and ends on the
+calling thread around the check loop. The guard and all test exits
+were zero. The median fell from 369,829,988 to 314,846,137 retired
+instructions, a 14.87% reduction.
+
+| Pair | Control | Open-library check |
+| ---: | ---: | ---: |
+| 1 | 369,170,906 | 315,004,575 |
+| 2 | 370,108,832 | 314,306,609 |
+| 3 | 369,856,612 | 314,191,424 |
+| 4 | 369,829,988 | 314,846,137 |
+| 5 | 369,812,391 | 314,818,299 |
+| 6 | 369,837,856 | 314,903,796 |
+| 7 | 369,174,799 | 314,947,139 |
+
+### Archived cache inputs
+
+The preceding published 33-unit build at `dfb304a53`, executable
+SHA-256 `e2e313ed95e9fef444f7c43d593fc2b1c7ac10f9de73c5a5efa043e7037efe3a`,
+trained the seeds. A fresh signed-out visit using that build also
+displayed “hello” through compiled LibJS on the laptop's built-in
+display. Browser, verifier and guard exits were zero.
+
+Four archive training launches used the original author scripts,
+a 1024×768 viewport at 2× backing scale, and the unchanged reference
+PNG. All passed content, pixel, built-in display and ownership checks.
+The first cold launch established the partial seed, with 159 bytecode
+files and 40 native batch receipts. The second launch recorded 2,791
+native cache hits and 1,610 misses, and compiled 2,904 new bodies by
+capture. The final two launches each recorded 4,395 hits with zero
+misses. The completed seed contained 164 bytecode files and 119 batch
+receipts. Training browser, driver and guard exited zero. The guard
+adopted eight processes and sampled 754,073,600 bytes peak RSS.
+
+The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The first preflight stopped before any browser launch because the
+local `Build/pixel-tools/pixel_diff` executable aborted on the
+reference image. Training and subsequent checks used the previously
+verified alternative executable at `/Volumes/VoxKeyDigest/pixel_diff`.
+
+### Published candidate and live ChatGPT
+
+The managed 33-unit build at `8bdf71825` passed its headless smoke
+check. The executable SHA-256 was
+`5912e758c55a6175072b59d54c971e55a0780be34edeeb401370c0b3009b97ab`.
+Each archive cohort used a shared publication lease and checked the
+binary and fixture identities throughout the run.
+
+A fresh signed-out window on the built-in display submitted
+“reply with exactly hello” through the configured SOCKS route and
+displayed “hello.” LibJS recorded 1,135,752 native entries and 9,859
+compiled bodies, with zero script errors and JavaScriptCore
+uninitialized. Browser, verifier and guard exited zero.
+
+### Cross-build archive replay
+
+The old native receipts kept ABI
+`fa4a49801aa78c4f91eb1fb8c0938e2af0553762b1f25950583296a60c2ed15a`.
+The candidate reopened them from private copies. The frontend bytecode
+identity includes the executable's metadata, so these cross-build
+visits rebuilt bytecode. OS filesystem and shader caches were retained.
+
+In a separate diagnostic pair, both settings reused 1,966 batch
+receipts during template preparation. The candidate verified all
+1,966 against already-open libraries. It recorded 1,611 native misses
+and compiled 5,554 bodies by capture, versus 1,610 misses and 5,784
+bodies in the control. Both browser exits were zero and both captures
+passed content, pixel, ownership and built-in placement. The guard
+adopted seven processes and sampled 763,756,544 bytes peak RSS.
+
+Four alternating pairs used the same candidate executable, partial
+seed and 9-second screenshot settle with native execution diagnostics
+off. The exclusive coalition counter covers startup through encoded
+document PNG availability. All eight captures passed the gates.
+The candidate used fewer instructions in two of the four pairs and
+had a 1.34% lower median. The number of compiled bodies varied across
+settings and pairs, so the comparison leaves the launch effect
+unresolved. The guard exited zero, adopted 25 processes and sampled
+765,968,384 bytes peak RSS.
+
+| Pair | Control instructions | Candidate instructions | Control compiled bodies | Candidate compiled bodies |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,671,119,160 | 26,809,284,725 | 5,693 | 5,691 |
+| 2 | 27,840,750,977 | 27,465,231,725 | 5,747 | 5,586 |
+| 3 | 26,925,949,399 | 27,087,702,353 | 6,058 | 6,506 |
+| 4 | 27,703,796,426 | 26,770,805,503 | 6,473 | 5,638 |
+
+In two separate compiler-disabled launches from the completed
+previous-build seed, the enabled receipt path reopened 4,395 bodies
+at capture and shutdown with zero native misses and 391,777 native
+entries. The control reopened 4,394 bodies, recorded nine misses and
+reported that the `/usr/bin/false` compiler exited 1. Both passed
+content, pixel, placement and ownership, and both browser exits
+were zero. The strict cache check rejected the control and returned
+exit 1 through the driver and guard. The guard adopted 15 processes
+and sampled 760,954,880 bytes peak RSS.
+
+### Same-build cached-bytecode recovery
+
+With a partial cache trained on the candidate executable, both
+diagnostic launches queued 97 modules from the bytecode cache and
+recorded 2,935 native hits and 1,466 native misses. The candidate
+validated 1,642 receipts against open libraries and compiled 4,402
+bodies by capture. The control reused 1,686 batch receipts through the
+ordinary loader and compiled 4,793 bodies. The corresponding launch
+counts were 22,769,612,111 and 22,815,312,735. These diagnostic
+launches each executed 258,330 native entries. Both matched content
+and pixels on the built-in display and passed process ownership.
+Browser, driver and guard exited zero. The guard adopted four
+processes and sampled 623,427,584 bytes peak RSS.
+
+Two additional candidate-build training visits produced a seed with
+164 bytecode files and 120 native batch receipts. With private copies
+of that seed and `/usr/bin/false` as the compiler, the enabled path
+reopened 4,400 native bodies and recorded three misses. The control
+reopened 4,397 with zero misses. They executed 391,792 and 391,850
+native entries, respectively, with zero new compiled bodies. The
+results agreed at capture and shutdown. Both browsers exited zero
+after passing the content, pixel, placement and ownership checks.
+The strict cache verifier rejected the enabled run after the compiler
+stub returned 1. The driver and guard returned 1 and the guard adopted
+four processes, sampling 605,208,576 bytes peak RSS.
+
+The bytecode and native seed hashes stayed fixed during the
+compiler-disabled and recovery pairs. The two seed comparisons
+establish native reuse on the published candidate. They leave complete
+coverage across archived visits unresolved.
