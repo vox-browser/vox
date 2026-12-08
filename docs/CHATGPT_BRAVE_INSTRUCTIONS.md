@@ -66335,3 +66335,194 @@ The isolated mapping and publication gains support keeping digest
 reuse enabled. Each of the three higher-count reuse launches also
 compiled more bodies. The whole-page effect remains unresolved and
 the 5,000,000-instruction broad-check checkpoint was not triggered.
+
+## Rejecting ordinary block alignment before layout context checks
+
+Commit `53f97f964` makes the positioned-layout pass and its retained-subtree check share one
+alignment lookup. The lookup reads the animated computed property and returns
+early for `normal`. Only positions that can move the contents proceed to
+formatting-context checks. The existing computation still handles last baseline
+and qualified overflow. `VOX_LAYOUT_EARLY_BLOCK_ALIGNMENT=0` restores the
+context-first order in the same executable.
+
+Two guarded traces of the preceding published bundle
+(`9c8d70eecb7d4c7c2e78eb71ac3b4453eefc7772368d747c895ecb0a45e5b618`)
+measured 1,395,695,187 and 1,401,041,207 exclusive main-thread instructions
+across five positioned-layout passes per launch. The traces cover the archived
+ChatGPT content and reference PNG on the built-in display. The driver and guard
+exited zero. The guard adopted both browser roots and sampled 736,378,880 bytes
+peak RSS. Trace instructions include diagnostic overhead.
+
+### Focused geometry and instruction counts
+
+The native browser fixture has 2,048 ordinary block boxes. LibJS checks all
+2,048 child offsets, safe and unsafe overflow, last-baseline fallback,
+an absolute inset, and geometry after changing `normal` to `safe center`
+and back. The first reference probe passed geometry and placement but lacked
+the coalition endpoint needed by the stage reader. The corrected reference
+pinned the preceding production build and emitted four complete passes.
+Source SHA-256 was
+`509a8d4fc1d850f2e36311f29927acbe7aee19d6a96e190f9b0d621ec7772a57`.
+Reference PNG SHA-256 was
+`0549d41b7d7d2bce78e1770a5560241dc217aa60aaa64e68f06f8820971242ca`.
+
+| Pair | Context first | Alignment first |
+| ---: | ---: | ---: |
+| 1 | 5,007,541 | 3,851,028 |
+| 2 | 5,053,182 | 3,705,792 |
+| 3 | 4,978,544 | 3,708,384 |
+| 4 | 5,037,980 | 3,732,357 |
+| 5 | 4,995,882 | 3,746,583 |
+| 6 | 4,969,719 | 3,751,850 |
+| 7 | 5,091,153 | 3,899,235 |
+
+The medians were **5,007,541** and **3,746,583** exclusive main-thread
+positioned-layout instructions across four complete passes, a
+**25.18%** reduction on this fixture. The alignment-first policy won all seven
+pairs. Every trial passed the assertions and matched the prior PNG exactly.
+Core Graphics verified the window on the built-in display. The component
+driver and guard exited zero at 331,776,000 bytes peak sampled RSS.
+The trial interval was 04:28:22–04:29:34 UTC.
+
+### Managed build and benchmark protocol
+
+Managed receipt `20261208-072624-dc57871c` used V
+`-prod -parallel-cc` with 33 C units. The candidate changes were present
+in the canonical source before commit. The verified build-input hash
+`1512050bcb503b333df1bce89459b384bf13c10bb65ff40c189eea7f4e46bcb1`
+matched across the build. Executable SHA-256 was
+`12ae43aa40ab3e61bb770bd001fa05dff152e29c71ae36f514b4c86994a075f3`.
+V compiler SHA-256 was
+`42ede0a0685ea5285ca4ec84d79007735b2c761cde4c54b1a0a1471a0341f2f4`.
+The build used RAM-backed compiler scratch after a preceding managed build
+failed from insufficient filesystem space. The managed build and staged
+headless smoke exited zero. The smoke guard sampled 74,366,976 bytes RSS.
+
+The archived pairs use the original scripts at their original origins,
+an unfocused 1024×768 document at 2×, fresh private profiles and HTTP
+caches, and a five-second settle. OS filesystem and shader caches were
+retained. The capture boundary runs from exclusive coalition creation
+through encoded document PNG. Brave brackets production of the PNG and
+its arrival over CDP. The counters exclude GPU and outside-coalition
+services. A separate live guest test used the configured connection route.
+The sealed manifest and unchanged reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+The bundled AVIF and LibJS runner SHA-256 values were
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`
+and `26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+The build guard sampled 10,484,645,888 bytes peak RSS.
+
+#### Archive path and live guest
+
+A separate diagnostic capture counted 1,214 ordinary-block early returns.
+The fast and context-first captures both passed content, exact pixels,
+ownership and built-in placement checks. Driver and guard exited zero.
+The guard adopted both browser roots and sampled 738,328,576 bytes peak
+RSS. Launch loads were 14.64–14.67 across 18 logical CPUs from
+04:29:41 to 04:30:07 UTC.
+
+A fresh signed-out visit through the configured SOCKS proxy ran LibJS and
+showed a visible “hello” reply to the typed prompt. The verified built-in
+window reported 808,996 native entries, 7,822 compiled bodies and zero
+uncaught native script errors. Both browser and guard exited zero.
+The live guard sampled 992,264,192 bytes peak RSS.
+
+#### Cold launches against Brave
+
+Brave was 158.1.100.62 with Chromium 158.0.8127.108. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The profiles and compiled caches started empty.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,434,039,958 | 16,760,952,637–16,774,396,018 | 7,843 |
+| 2 | 25,711,328,750 | 16,841,740,346–16,862,218,455 | 6,818 |
+| 3 | 24,493,074,435 | 16,767,994,784–16,783,665,123 | 7,073 |
+| 4 | 24,523,150,908 | 16,893,103,814–16,900,332,272 | 6,563 |
+| 5 | 25,616,411,158 | 16,895,199,950–16,895,948,412 | 6,826 |
+| 6 | 24,626,955,087 | 19,010,050,062–19,026,773,846 | 6,688 |
+| 7 | 24,610,746,220 | 16,783,699,180–16,792,454,104 | 6,050 |
+
+Pair 6 Brave passed content, placement and exit checks. Its blue cookie
+banner outline caused 17,885 different pixels, which invalidated the
+cohort. Its PNG SHA-256 was
+`2def1571fa9aba88ede20cce4acff35f27443c087d3ae9eb46e72cb78af2c479`.
+All seven Vox captures passed. All browser roots were verified on the
+built-in display and adopted by the guard. The descriptive medians over
+all attempts were 24,626,955,087 for Vox and 16,841,740,346 for Brave’s
+lower bound. The cohort has no qualifying comparison statistic and
+leaves the 5%-below-Brave target open.
+
+The driver and guard exited 1. The guard adopted 53 processes and sampled
+951,123,968 bytes peak RSS. Launch loads were 13.02–16.29 across 18 logical
+CPUs. Trials ran from 04:30:14 to 04:32:49 UTC.
+
+#### Same-executable cold controls
+
+| Pair | Context first | Alignment first | Bodies compiled, context / alignment first |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,161,908,156 | 24,777,564,582 | 6,055 / 6,310 |
+| 2 | 25,154,281,553 | 25,180,744,390 | 6,057 / 6,433 |
+| 3 | 24,494,286,454 | 25,090,903,975 | 6,303 / 6,308 |
+| 4 | 25,099,417,286 | 25,659,517,972 | 6,305 / 6,948 |
+
+The alignment-first runs used 1.37% more median launch instructions and
+compiled more bodies in each pair. The full-page cold comparison leaves
+the isolated change’s launch effect unresolved. All eight captures passed.
+The driver and guard exited zero. The guard adopted 16 processes including
+all eight browser roots and sampled 746,487,808 bytes peak RSS. Launch loads
+were 10.27–12.70 across 18 logical CPUs from 04:32:55 to 04:34:24 UTC.
+
+#### Fresh-process compiled cache and matched stage diagnostic
+
+Four visits trained the cache with both policies and 5-, 7-, 11- and
+15-second settles. Each fresh reuse trial started from a private copy
+of that cache and set the compiler to `/usr/bin/false`. In the first
+pair, both processes reopened 4,403 native bodies and made 391,795
+native entries. Capture and orderly-shutdown audits both showed zero
+misses, invalid entries, pending bodies, and compiler calls. Both
+captures passed content, exact pixels, ownership and built-in display.
+The training and reuse drivers and guards exited zero. The training
+guard adopted all four browser roots and sampled 745,275,392 bytes
+peak RSS. The first reuse guard adopted both browser roots and
+sampled 587,956,224 bytes peak RSS.
+
+The separate instrumented pairs measured exclusive main-thread instructions
+in positioned layout. Parentheses give the number of completed passes.
+
+| Pair | Context first | Alignment first | Compiled cache hits, context / alignment first |
+| ---: | ---: | ---: | ---: |
+| 1 | 1,733,844,290 (6) | 1,699,806,207 (7) | 4,404 / 4,394 |
+| 2 | 1,360,962,829 (6) | 1,361,407,411 (6) | 4,396 / 4,398 |
+| 3 | 1,359,792,935 (6) | 1,360,512,671 (6) | 4,395 / 4,396 |
+| 4 | 1,360,192,300 (6) | 1,360,482,127 (6) | 4,401 / 4,396 |
+
+The median moved from 1,360,577,564.5 to 1,360,960,041, an increase
+of 0.03%. Pair 1 made a different number of positioned-layout passes.
+The context-first run in pair 4 recorded two cache misses and a disabled
+compiler error. It passed the capture checks and failed the strict cache
+reopen check. The first two dedicated cache reopens and seven other stage
+trials passed the strict check at both capture and shutdown. The stage
+driver and guard exited zero based on captures. The guard adopted 16
+processes including all eight browser roots and sampled 621,019,136 bytes
+peak RSS. Trials ran from 04:36:26 to 04:37:58 UTC at 12.37–17.08
+one-minute load on 18 logical CPUs.
+
+The fixture supports enabling the early return. The archived site provides
+no clear whole-page saving. The 5,000,000-instruction broad-check
+checkpoint was not triggered.
+
+#### Focused V test limit
+
+The standalone V coverage adds the `normal` → `safe center` →
+`normal` mutation regression. Guarded default-GC builds with ordinary
+and parallel C, and the production-preallocation parallel build, exceeded
+the 12 GiB sampled process-tree limit. Their compiler children exited 137
+at 12,935,725,056, 13,040,943,104, and 12,942,737,408 bytes sampled RSS.
+The separate `-check` attempt reached the V compiler's 10 GiB physical
+footprint limit and exited 1. The guarded browser fixture executed the
+geometry assertions under both policies in the production build.
