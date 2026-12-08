@@ -69377,3 +69377,122 @@ processes and sampled 636,993,536 bytes peak RSS. One-minute loads at
 the successful launches ranged from 5.07 to 5.99. The three complete
 pairs split one improvement and two regressions. The incomplete cohort
 leaves the whole-page warm effect unresolved.
+
+## Recover native templates from cached module bytecode after a miss
+
+The previous ChatGPT warm cohort recorded nine native misses in one
+compiler-disabled control. That launch still produced the expected
+document and pixels. It showed that the seed did not cover every body
+the visit requested. The browser also skipped native template
+preparation for every module loaded from the bytecode cache, so
+normal warm visits with a compiler available could only add the
+bodies they happened to execute.
+
+After a native miss on a scoped revisit, idle preparation now finds
+the corresponding loaded module and considers its stored bytecode
+in the existing batches of up to 128 function-table entries. Modules
+with no native misses need no new template jobs. Cached-mode
+preparation does not restore source syntax. A function without usable
+bytecode is deferred to ordinary execution, and the document audit
+counts both cached-bytecode modules and deferred functions. Author
+function bodies do not run during preparation.
+
+### Focused verification
+
+The dynamic module regression creates a cache containing the module's
+native entry, stored bytecode for two functions and a third function
+without stored bytecode. A warm visit calls one function and records a
+native miss. Idle preparation compiles the uncalled sibling from
+bytecode, defers the third function and keeps syntax released. The
+sibling's author side effect stays absent until a fresh VM with
+`/usr/bin/false` as its compiler invokes it, returns 42 and records
+zero native cache misses.
+
+The first fixture build used a direct assignment through the
+immutable runtime VM field. The corrected fixture assigns through
+the existing mutable VM pointer. The exact upstream AST comparison
+reported 99 passes and the existing `classes.js` mismatch.
+
+The dynamic import, native module template and bytecode cache suites
+passed in default GC, no GC and production preallocation. All nine
+guarded runtime exits were zero. The first two modes used V revision
+`33f185e4622076984da7036b9c0398df5969fd2e`. The production-preallocation
+compiler SHA-256 was
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`.
+The fix is committed as `319ba796f`.
+
+### Published baseline
+
+The prior completed 33-unit bundle at `db0aea1eb`, executable
+SHA-256 `2b9fe624bd190b6faf6f4d8e653f8f6597fec83b3e61ac587e04c735f6492580`,
+displayed “hello” in a fresh signed-out ChatGPT process through
+the configured SOCKS route. The built-in display placement passed.
+LibJS recorded 1,306,171 native entries and 10,303 compiled bodies
+with zero script errors. JavaScriptCore stayed uninitialized.
+Browser, verifier and guard exits were zero.
+
+### Published recovery build and live ChatGPT
+
+The managed 33-unit build passed its headless smoke check and
+published at `319ba796f`. The executable SHA-256 was
+`93ea384ce10bc2de84bfd2bea50b9fef23c80af65c7653a53663a1c069b1e223`.
+The live and archived checks pinned the bundle under a shared
+publication lease.
+
+A fresh signed-out window on the built-in display submitted
+“reply with exactly hello” through the configured SOCKS route and
+displayed “hello.” LibJS recorded 1,315,516 native entries and
+9,825 compiled bodies with zero script errors. JavaScriptCore stayed
+uninitialized. Browser, verifier and guard exits were zero. The guard
+sampled 978,747,392 bytes peak RSS.
+
+### Archived training and revisit
+
+The archive driver pinned the original ChatGPT scripts, the unchanged
+2048×1536 reference PNG and the 1024×768 CSS-pixel viewport at 2×
+backing scale. Every replay used a fresh process with a visible window
+on the built-in display. The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and the reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+These runs checked coverage and compatibility.
+
+All four training launches passed the content, pixel, placement,
+process ownership and script-error checks. The first cold launch
+compiled 5,158 bodies by capture and 5,286 by shutdown. The second
+launch saw 1,307 native misses, queued template jobs from 93 modules
+already stored as bytecode, compiled 3,093 new bodies by capture and
+still had 58 template module jobs ready. The next two launches
+recorded 4,405 and 4,395 native hits with zero misses and zero new
+compiled bodies. The trained seed contained 412 files, including
+164 bytecode files and 123 native batch receipts. Browser, driver and
+guard exits were zero. The guard adopted eight processes and sampled
+743,079,936 bytes peak RSS.
+
+Two recovery launches started with private copies of the same stored
+bytecode and an empty native ABI directory. They used a 17-second
+settle and the native compiler remained available. Both queued template
+work for 162 bytecode-cache modules and reported 96 background parses
+on other frontend work. Content, pixels, built-in placement and process
+ownership passed, with zero script errors.
+
+| Recovery launch | Native bodies compiled by capture | Functions prepared | Template module jobs still ready |
+| ---: | ---: | ---: | ---: |
+| 1 | 12,615 | 11,588 | 24 |
+| 2 | 13,008 | 12,162 | 22 |
+
+Both recovery launches recorded ten native entries by capture. The
+capture and shutdown totals agreed, including the remaining work.
+Browser, driver and guard exits were zero. The guard adopted four
+processes and sampled 596,754,432 bytes peak RSS.
+
+Two separate processes reopened private copies of the full trained
+seed with `/usr/bin/false` as the compiler. Both reopened 4,395 native
+bodies, with zero misses, compiler invocations and new compiled
+bodies at capture and shutdown. They recorded 391,777 and 391,779
+native entries, with 14,186,871 and 14,186,783 direct steps. Both
+matched the expected content and PNG on the built-in display.
+Ownership and script-error checks passed. Browser, driver and guard
+exits were zero. The guard adopted four processes and sampled
+589,463,552 bytes peak RSS. The seed hashes stayed fixed across all
+recovery and compiler-disabled launches.
