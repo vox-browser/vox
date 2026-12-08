@@ -66526,3 +66526,210 @@ at 12,935,725,056, 13,040,943,104, and 12,942,737,408 bytes sampled RSS.
 The separate `-check` attempt reached the V compiler's 10 GiB physical
 footprint limit and exited 1. The guarded browser fixture executed the
 geometry assertions under both policies in the production build.
+
+## Reading recycled LibJS frame capacity from the pool
+
+Commit `1fa1c98fa` keeps a frame pointer and backing capacity together in each
+private pool entry. The capacity stays fixed while the pool owns the frame. The lookup reads
+that capacity from the entry, with the existing best-fit bound and newest
+tie-break. Removal and eviction move complete entries and clear freed
+slots on the direct path. The VM still visits cached call environments
+through the pooled frames when gathering roots.
+`VOX_LIBJS_INLINE_RECYCLED_FRAME_CAPACITY=0` selects a capacity read
+through the frame record in the same executable, using the same pool
+entry representation.
+
+The preceding published executable SHA-256 was
+`72859ca27c023ba2c6df75986b0df4dc34abfbc9e5fb76d87ce5dfa0fff16d33`.
+A separate cold trace accounted for 4,413,479,368 exclusive main-thread
+instructions in Promise jobs, 2,926,348,195 in queued microtasks, and
+1,363,198,917 in positioned layout. The wall-stack sample placed six
+leaf observations in recycled frame capacity lookup. The sample
+SHA-256 was `f3ea22a328a161376bc657d3bcdf21fd28186c1550e2ff8a1b9593f0e5f7d84b`. These are diagnostic
+measurements with different endpoints and sampling methods. Both
+diagnostic launches passed full content, pixel, ownership and built-in
+placement checks. The guard and sampler exited zero, and the guard
+adopted both roots at 954,269,696 bytes peak sampled RSS.
+
+### Focused measurements and checks
+
+The production-preallocation fixture exercised a 64-frame pool with
+2,000,000 best-fit lookups, a separate 500,000 acquisition and release
+loop, and 180,000 groups of nested JavaScript calls. Each pair matched
+its expected result. Counts are calling-thread hardware instructions
+after setup. The first implementation kept a control branch in the
+lookup loop. Its isolated lookup, frame-reuse and JavaScript medians
+changed by −13.71%, −6.79% and +0.0007%. Those measurements apply to
+that initial implementation. The final implementation branches before
+the scan and was measured again.
+
+| Pair | Lookup, through frame / in pool | Reuse, through frame / in pool | JavaScript, through frame / in pool |
+| ---: | ---: | ---: | ---: |
+| 1 | 1,034,448,887 / 924,848,150 | 555,002,786 / 530,192,258 | 1,846,124,118 / 1,846,351,190 |
+| 2 | 1,034,664,776 / 924,799,832 | 555,175,735 / 530,174,189 | 1,846,772,527 / 1,846,203,522 |
+| 3 | 1,034,475,417 / 924,983,612 | 554,962,955 / 529,991,839 | 1,846,173,057 / 1,846,327,391 |
+| 4 | 1,034,669,979 / 924,566,932 | 555,021,865 / 530,207,629 | 1,846,356,769 / 1,846,402,807 |
+| 5 | 1,034,510,730 / 924,824,314 | 555,175,814 / 530,173,457 | 1,846,529,425 / 1,846,888,832 |
+| 6 | 1,034,918,562 / 925,159,766 | 555,075,499 / 530,129,315 | 1,846,409,969 / 1,846,293,536 |
+| 7 | 1,035,501,780 / 925,086,689 | 555,285,942 / 530,461,736 | 1,846,468,840 / 1,847,360,347 |
+
+The lookup median fell from 1,034,664,776 to 924,848,150 instructions
+(−10.61%) and the acquisition-and-release median fell from 555,075,499
+to 530,174,189 (−4.49%). The new path won all seven pairs in both
+fixtures. The JavaScript median changed by −0.0032%, with the
+in-pool read lower in two of seven pairs. Arm64 disassembly
+confirmed that the candidate loop loads the capacity directly
+and has no per-row policy branch.
+
+The final focused suites passed 36 runs with both lookup policies
+across default GC, GC-none and poisoned production preallocation.
+They cover stack accounting, best-fit and tie order, middle removal,
+eviction, held constants, exposed frames, native callbacks, async
+execution and collection roots for pooled call environments. All
+three legacy-removal and capacity-comparison controls also passed.
+The compile guards peaked at 1,682,358,272 bytes sampled RSS and the
+runtime guards at 94,093,312 bytes. The production fixture guard
+exited zero at 18,513,920 bytes. Its executable SHA-256 was
+`4655ccaa3719890d8df12198af2382966e781e51fae0632c4323e8c46932163d`.
+
+V 0.5.3 b39bf03 used `-enable-globals -memory-limit 10G -cc clang`.
+The staged compiler added `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap`. The exact upstream AST comparison passed 99 of 100
+fixtures and reproduced the existing `classes.js` mismatch.
+
+### Production build and ChatGPT checks
+
+Managed receipt `20261208-075236-c11fdf35` used V `-prod -parallel-cc`
+with 33 C units. The build input seal
+`21910710d1a60cc91b44e85cc55ef3687c7f2ce85f998d4646ea307e4e5b3783` matched across the build.
+The Vox executable SHA-256 was
+`10cf94f80ccd243a3202b6c4aa100a33e6675bf5431968f157af153c6b320263`. The staged compiler SHA-256 was
+`42ede0a0685ea5285ca4ec84d79007735b2c761cde4c54b1a0a1471a0341f2f4`. The AVIF dylib and LibJS runner
+SHA-256 values were `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` and
+`26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+Build and headless smoke exited zero at 9,576,202,240 and
+56,229,888 bytes sampled RSS, respectively.
+
+The archived comparisons use the original scripts at their original
+origins, an unfocused 1024×768 document at 2×, and five seconds of
+settle with fresh private profiles and HTTP caches. OS filesystem
+and shader caches were retained. The scope runs from exclusive
+coalition creation through encoded document PNG, including startup
+and window setup. Brave brackets PNG encoding and CDP arrival.
+GPU and outside-coalition work are excluded. The sealed manifest and
+reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+The live signed-out guest visit submitted the prompt through compiled
+LibJS and displayed “hello” on the built-in display using the configured
+SOCKS proxy. It recorded 885,992 native entries,
+8,843 compiled bodies and zero uncaught native
+script errors. Browser and guard exited zero at 950,501,376
+bytes peak sampled RSS.
+
+In the separate archived path diagnostic, the in-pool read made 75,926
+recycled-frame lookups, with 66,906 hits and 3,990,238 offered entries.
+The control made 76,942 lookups, with 67,831 hits and 4,005,399 offered
+entries. Offered entries sum the pool sizes at lookup and include entries
+after early hits. Both captures matched content and pixels, completed
+normally and passed ownership and laptop placement checks. The driver
+and guard exited zero. The guard adopted both roots and sampled
+748,814,336 bytes peak RSS. Launch loads ranged from 13.07 to 14.08
+on 18 CPUs from 04:54:11 to 04:54:32 UTC.
+
+#### Cold launches against Brave
+
+Brave’s Chromium product was `Chrome/158.0.8127.108`. Browser executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both engines started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,652,551,157 | 16,898,815,840–16,907,408,086 | 7074 |
+| 2 | 24,497,122,086 | 16,665,118,005–16,701,995,465 | 5153 |
+| 3 | 25,220,589,448 | 16,800,567,726–16,817,863,537 | 4515 |
+| 4 | 24,328,488,745 | 16,768,888,745–16,794,475,373 | 5026 |
+| 5 | 25,384,856,851 | 16,671,993,639–16,698,239,173 | 6566 |
+| 6 | 24,532,137,838 | 16,651,657,702–16,656,385,253 | 6695 |
+| 7 | 25,468,502,378 | 16,784,823,083–16,801,257,875 | 6696 |
+
+Vox’s median was **25,220,589,448** and Brave’s median lower bound was
+**16,768,888,745** across all attempts.
+The worst ratio was **1.5405**. The 5%-below-Brave gate
+failed (2,565,255,115,700 > 1,581,907,481,690).
+Every capture passed content, exact pixels, process ownership,
+built-in placement and exit checks.
+
+The driver and guard exited 1. The guard adopted 53
+process identities including 14 of 14 browser roots and sampled
+873,119,744 bytes peak RSS. Launch loads were 8.62–11.50
+across 18 CPUs from 04:54:53 to 04:57:15 UTC.
+
+#### Same-executable cold controls
+
+| Pair | Read through frame | Capacity read in pool | Compiled bodies, through frame / in pool |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,445,461,032 | 25,642,425,120 | 6814 / 7459 |
+| 2 | 24,413,026,544 | 25,240,279,970 | 7335 / 7073 |
+| 3 | 24,803,171,676 | 24,592,768,146 | 6818 / 6557 |
+| 4 | 25,200,813,615 | 25,713,239,699 | 7207 / 7208 |
+
+The median moved from 24,624,316,354.0 to 25,441,352,545.0 instructions
+(+3.32%). The in-pool read used fewer instructions in 1 of 4 pairs.
+The conservative separation was -1,300,213,155 instructions. All captures passed.
+
+The driver and guard exited 0. The guard adopted 16
+process identities including 8 of 8 browser roots and sampled
+752,746,496 bytes peak RSS. Launch loads were 9.34–11.22
+across 18 CPUs from 04:57:22 to 04:59:01 UTC.
+
+#### Compiler-disabled compiled-cache reopens
+
+Four visits trained the cache under both policies with 5-, 7-, 11- and
+15-second settles. The fresh-process comparisons each copied that cache
+before launch and set the compiler to `/usr/bin/false`.
+
+Training. The driver and guard exited 0. The guard adopted 10
+process identities including 4 of 4 browser roots and sampled
+747,290,624 bytes peak RSS. Launch loads were 11.48–12.78
+across 18 CPUs from 04:59:08 to 05:00:12 UTC.
+
+The strict read through the frame reopened 4,395 bodies and
+ran 391,777 native entries. The capture and shutdown
+audits showed zero misses, invalid entries, pending bodies and
+compiler calls.
+The strict read in the pool reopened 4,395 bodies and
+ran 391,779 native entries. The capture and shutdown
+audits showed zero misses, invalid entries, pending bodies and
+compiler calls.
+
+Strict verification. The driver and guard exited 0. The guard adopted 4
+process identities including 2 of 2 browser roots and sampled
+596,148,224 bytes peak RSS. Launch loads were 11.48–11.57
+across 18 CPUs from 05:00:17 to 05:00:39 UTC.
+
+#### Same-executable trained-cache controls
+
+| Pair | Read through frame | Capacity read in pool | Cache hits, through frame / in pool | Misses, through frame / in pool |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 20,972,375,207 | 21,963,907,494 | 4395 / 4396 | 0 / 9 |
+| 2 | 21,929,781,260 | 21,092,652,693 | 4394 / 4395 | 9 / 0 |
+| 3 | 21,069,865,647 | 21,818,080,206 | 4397 / 4395 | 0 / 9 |
+| 4 | 21,093,080,366 | 21,119,086,960 | 4395 / 4395 | 0 / 0 |
+
+The median moved from 21,081,473,006.5 to 21,468,583,583.0 instructions
+(+1.84%). The in-pool read used fewer instructions in 1 of 4 pairs.
+The conservative separation was -991,532,287 instructions. All captures passed.
+
+The driver and guard exited 0. The guard adopted 16
+process identities including 8 of 8 browser roots and sampled
+602,456,064 bytes peak RSS. Launch loads were 10.94–12.46
+across 18 CPUs from 05:00:46 to 05:02:24 UTC.
+
+In the first three trained-cache pairs the higher-count launch also
+missed nine bodies. Pair 4 had zero misses and 4,395 hits in both
+launches, with the in-pool read using 0.12% more instructions. The local
+fixture supports the in-pool read. The full-page comparisons leave its
+launch effect unresolved. The 5,000,000-instruction broad-check
+checkpoint was not triggered.
