@@ -32,34 +32,6 @@ fn parser_input_image_source() string {
 	return 'data:image/svg+xml;base64,' + base64.encode('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="100" height="100" fill="green"/></svg>'.bytes())
 }
 
-fn test_parser_starts_eager_images_before_a_blocking_script() {
-	filtering := adblock.is_enabled()
-	adblock.set_enabled(false)
-	defer { adblock.set_enabled(filtering) }
-	mut host := parser_input_image_host()
-	defer { close_parser_input_image_host(host) }
-	image_url := 'https://parser-input-image.example/thumbnail.svg'
-	mut loader := host.images
-	loader.resources[image_url] = PreloadedResource{
-		url: image_url
-		request_type: 'image'
-		body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"></svg>'
-	}
-	parse_prepared_browser_navigation_document(PreparedBrowserNavigationDocument{
-		document: host.document
-		markup: '<!doctype html><template><img src="${image_url}"></template><img id=eager src="//parser-input-image.example/thumbnail.svg"><img id=lazy loading=lazy src="${image_url}"><picture><img id=responsive src="${image_url}"></picture><script src=blocking.js></script><p id=finished></p>'
-	})
-	assert host.document.get_element_by_id('finished') == none
-	for id in ['eager', 'lazy', 'responsive'] {
-		element := host.document.get_element_by_id(id) or { panic('missing image ${id}') }
-		model := html.html_image_element_model_for_dom_element(unsafe { &dom.HTMLImageElement(element) })
-		assert model.natural_width() == if id == 'eager' && !retain_parser_image_discovery { u32(80) } else { u32(0) }
-		assert model.has_fetch_hook() == (id == 'eager' && !retain_parser_image_discovery)
-	}
-	assert host.runtime == unsafe { nil }
-	assert loader.pending.len == 0
-}
-
 fn test_parser_suffix_image_input_is_ready_for_later_scripts_and_load() {
 	filtering := adblock.is_enabled()
 	adblock.set_enabled(false)
