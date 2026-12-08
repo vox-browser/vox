@@ -80,30 +80,55 @@ fn test_color_only_image_preserves_transparent_mask_group() {
  assert gradient.gradient.color_stops.all(it.color.a == 0)
 }
 
-fn test_opaque_exclusion_masks_preserve_the_fractional_rounded_rim() {
+fn gradient_mask_test_rim(rect painting.Rect, inset f64, radius CornerRadius, chromium bool, scale f64) painting.ClipPathVisualData {
 	mut document := dom.Document.create(dom.URL{value: 'https://mask.test/'})
 	defer { document.finalize() }
+	if chromium {
+		document.set_font_rendering_policy(.chromium)
+		document.set_rendering_device_pixel_ratio(scale)
+	}
 	mut element := document.create_element_ns('http://www.w3.org/1999/xhtml', 'div') or { panic(err) }
 	element.set_attribute_value('style', '-webkit-mask:-webkit-linear-gradient(white 0 0) content-box, -webkit-linear-gradient(white 0 0);mask-composite:exclude')
 	mut computer := css.StyleComputer.new(document)
 	computed := computer.compute_style(dom.AbstractElement.new(element, none))
 	_ = css.resolve_computed_values_for_document(computed, document)
 	node := NodeWithStyle.new(document, element.as_node(), computed)
-	padding := css.CSSPixels.nearest_value_for(.5)
-	radius := CornerRadius{20, 20}
+	padding := css.CSSPixels.nearest_value_for(inset)
 	used := &UsedValues{
 		padding_left: padding
 		padding_top: padding
 		padding_right: padding
 		padding_bottom: padding
 	}
-	mask := css_opaque_exclusion_mask(unsafe { &Node(node) }, computed, painting.Rect{0, 0, 90, 40},
+	mask := css_opaque_exclusion_mask(unsafe { &Node(node) }, computed, rect,
 		BoxRadii{radius, radius, radius, radius}, used) or { panic('missing exclusion mask') }
 	assert mask.operations.len == 1
-	path := mask.operations[0].path
+	return mask.operations[0].path
+}
+
+fn test_opaque_exclusion_masks_preserve_the_fractional_rounded_rim() {
+	path := gradient_mask_test_rim(painting.Rect{0, 0, 90, 40}, .5, CornerRadius{20, 20}, false, 1)
 	assert path.fill_rule == .even_odd
 	assert path.segments.len == 20
 	assert path.segments[0].point == painting.Point{20, 0}
 	assert path.segments[10].point == painting.Point{20, .5}
 	assert path.segments[12].radii == painting.Size{19.5, 19.5}
+}
+
+fn test_chromium_exclusion_mask_snaps_the_content_and_border_boxes_independently() {
+	path := gradient_mask_test_rim(painting.Rect{.25, .25, 90, 40}, .25, CornerRadius{}, true, 1)
+	assert path.segments[0].point == painting.Point{0, 0}
+	assert path.segments[6].point == painting.Point{1, 1}
+	assert path.segments[8].point == painting.Point{90, 40}
+}
+
+fn test_chromium_exclusion_mask_snaps_the_rounded_content_clip_at_device_scale() {
+	for scale in [1.0, 2.0] {
+		pixel := 1.0 / scale
+		path := gradient_mask_test_rim(painting.Rect{pixel / 4, pixel / 4, 90, 40}, 3 * pixel / 4,
+			CornerRadius{20, 20}, true, scale)
+		assert path.segments[10].point == painting.Point{20, pixel}
+		assert path.segments[12].point == painting.Point{90 - pixel, 20}
+		assert path.segments[15].point == painting.Point{20, 40 - pixel}
+	}
 }

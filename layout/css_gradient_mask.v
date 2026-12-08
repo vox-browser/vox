@@ -1,6 +1,7 @@
 module layout
 
 import css
+import math
 import painting
 
 // For two fully opaque gradient tiles, exclude is the symmetric difference
@@ -34,23 +35,31 @@ fn css_opaque_exclusion_mask(node &Node, computed &css.ComputedProperties, borde
 			computed.length_resolution_context(), colors) or { return none }
 		if !gradient_stops_or_fallback(gradient).all(it.color.a == 255) { return none }
 	}
-	outer := if node.document().font_rendering_policy() == .chromium {
-		snapped := pixel_snapped_layout_rect_at_scale(LayoutRect{border_rect.x, border_rect.y,
-			border_rect.width, border_rect.height}, chromium_paint_pixel_scale(voidptr(node)))
-		painting.Rect{snapped.x, snapped.y, snapped.width, snapped.height}
-	} else { border_rect }
 	left := used.border_left.to_double() + used.padding_left.to_double()
 	top := used.border_top.to_double() + used.padding_top.to_double()
 	right := used.border_right.to_double() + used.padding_right.to_double()
 	bottom := used.border_bottom.to_double() + used.padding_bottom.to_double()
-	inner := painting.Rect{outer.x + left, outer.y + top, outer.width - left - right,
-		outer.height - top - bottom}
-	inner_radii := BoxRadii{
-		top_left:     shrink_corner_radius(border_radii.top_left, left, top)
-		top_right:    shrink_corner_radius(border_radii.top_right, right, top)
-		bottom_right: shrink_corner_radius(border_radii.bottom_right, right, bottom)
-		bottom_left:  shrink_corner_radius(border_radii.bottom_left, left, bottom)
+	mut outer := border_rect
+	mut inner := css_mask_inset_rect(border_rect, left, top, right, bottom)
+	if node.document().font_rendering_policy() == .chromium {
+		scale := chromium_paint_pixel_scale(voidptr(node))
+		outer = css_mask_snap_rect(outer, scale)
+		inner = css_mask_snap_rect(inner, scale)
+		if border_radii != BoxRadii{} {
+			// The rounded content clip also constrains the snapped image rect.
+			// Blink rounds its negative outsets before applying them.
+			rounded_clip := css_mask_inset_rect(outer, -math.floor(.5 - left * scale) / scale,
+				-math.floor(.5 - top * scale) / scale, -math.floor(.5 - right * scale) / scale,
+				-math.floor(.5 - bottom * scale) / scale)
+			inner = inner.intersection(rounded_clip)
+		}
 	}
+	inner_radii := normalize_box_radii(BoxRadii{
+		top_left:     shrink_corner_radius(border_radii.top_left, inner.x - outer.x, inner.y - outer.y)
+		top_right:    shrink_corner_radius(border_radii.top_right, outer.right() - inner.right(), inner.y - outer.y)
+		bottom_right: shrink_corner_radius(border_radii.bottom_right, outer.right() - inner.right(), outer.bottom() - inner.bottom())
+		bottom_left:  shrink_corner_radius(border_radii.bottom_left, inner.x - outer.x, outer.bottom() - inner.bottom())
+	}, inner.width, inner.height)
 	bounds := compatibility_enclosing_int_rect(LayoutRect{outer.x, outer.y, outer.width, outer.height})
 	mut segments := []painting.ClipPathSegment{cap: 20}
 	append_rounded_mask_rect(mut segments, outer, border_radii)
@@ -72,6 +81,15 @@ fn css_opaque_exclusion_mask(node &Node, computed &css.ComputedProperties, borde
 		cache_key: svg_mask_visual_cache_key(bounds, .alpha, operations)
 		scope_id: svg_resource_scope_id(node, 3)
 	}
+}
+
+fn css_mask_inset_rect(rect painting.Rect, left f64, top f64, right f64, bottom f64) painting.Rect {
+	return painting.Rect{rect.x + left, rect.y + top, rect.width - left - right, rect.height - top - bottom}
+}
+
+fn css_mask_snap_rect(rect painting.Rect, scale f64) painting.Rect {
+	snapped := pixel_snapped_layout_rect_at_scale(LayoutRect{rect.x, rect.y, rect.width, rect.height}, scale)
+	return painting.Rect{snapped.x, snapped.y, snapped.width, snapped.height}
 }
 
 fn append_rounded_mask_rect(mut segments []painting.ClipPathSegment, rect painting.Rect, radii BoxRadii) {
