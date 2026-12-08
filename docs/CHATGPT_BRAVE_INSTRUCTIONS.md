@@ -70089,3 +70089,35 @@ reply. Both browsers and guards exited zero. The lookup-only
 replacement document recorded 6,639 shutdown hits, 170 misses
 and zero native bodies compiled. The cause of the earlier
 streaming layout crash remains unresolved.
+
+### Check streamed inline geometry against a full rebuild
+
+Commit `ab3eb6bb0` adds a deterministic native layout test that
+appends three text chunks, changes an ancestor from flex to grid,
+and inserts a preceding block. Each chunk is followed by synchronous
+bounds and client-rectangle reads. The test compares the retained
+path with a forced full rebuild, checks paintable counts and skipped
+anonymous runs, and verifies that each prior native layout pass
+retires. The anonymous whitespace check now uses one read-only
+pass over the child list.
+
+The seven preallocation retirement tests and the default-GC
+whitespace-reuse test passed. The default-GC formatting suite
+reported the same seven assertion failures, with identical actual
+and expected values, on the original and updated traversals.
+
+Live checks used the managed 33-unit executable from `eeeae8279`,
+which includes `ab3eb6bb0`. Its SHA-256 was
+`41995b314ac35911454e4e602a0030d7aedbec17db741d8cb8d74c72927d7b72`.
+All three visits verified the built-in display and installed the
+fault recorder. The first visit showed both replies before reload.
+The replacement page reported an entry transport error and kept
+the third prompt in the composer until the reply deadline. Vox
+exited normally.
+
+A fresh normal visit and its lookup-only revisit both completed
+the third reply with zero reported script errors. The browser and
+guard exits were zero for both. The lookup-only replacement
+document recorded 6,668 cache hits, 164 misses and zero native
+bodies compiled. The earlier streaming layout crash remains
+unexplained.
