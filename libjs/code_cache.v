@@ -188,6 +188,7 @@ fn code_cache_settings_identity() string {
 			'VOX_LIBJS_INDEX_MODULE_EXPORT_LISTS',
 			'VOX_LIBJS_COLLECT_INDEXED_EXPORT_NAMES',
 			'VOX_LIBJS_INDEX_MODULE_EXPORT_BINDINGS',
+			'VOX_LIBJS_INDEX_MODULE_EXPORT_IMPORTS',
 			'VOX_LIBJS_INTERPRETED_CALL_ARGUMENT_SPANS',
 			'VOX_LIBJS_COMPACT_LEXICAL_CANDIDATES',
 			'VOX_LIBJS_VALIDATE_ENCODED_OPERAND_LIMITS',
@@ -705,7 +706,7 @@ fn (mut r CodeReader) module_summary() !&ModuleSummary {
 			export_positions: module_export_positions(exports)
 		}
 	}
-	return &ModuleSummary{statements: statements}
+	return new_module_summary(statements)
 }
 
 // Executables carry a length prefix so a loaded file is indexed without

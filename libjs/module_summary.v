@@ -5,6 +5,7 @@ import os
 import platform
 
 const index_module_export_lists = os.getenv('VOX_LIBJS_INDEX_MODULE_EXPORT_LISTS') != '0'
+const index_module_export_imports = os.getenv('VOX_LIBJS_INDEX_MODULE_EXPORT_IMPORTS') != '0'
 const module_export_index_minimum = 16
 const module_export_index_limit = 4096
 
@@ -24,6 +25,80 @@ struct ModuleStatementSummary {
 @[heap]
 struct ModuleSummary {
 	statements []ModuleStatementSummary
+	imported_locals &ModuleImportedLocals = unsafe { nil }
+}
+
+struct ModuleImportLocation {
+	statement int
+	entry     int
+}
+
+@[heap]
+struct ModuleImportedLocals {
+	locations []ModuleImportLocation
+	positions PositionTable
+}
+
+struct ModuleLocalImport {
+	request ModuleRequest
+	import_name ?Utf16String
+}
+
+fn new_module_summary(statements []ModuleStatementSummary) &ModuleSummary {
+	return &ModuleSummary{
+		statements: statements
+		imported_locals: module_imported_locals(statements)
+	}
+}
+
+fn module_imported_locals(statements []ModuleStatementSummary) &ModuleImportedLocals {
+	if !index_module_export_imports { return unsafe { nil } }
+	mut imports := 0
+	mut local_exports := 0
+	for statement in statements {
+		if statement.is_import {
+			if statement.module_request != none { imports += statement.imports.len }
+		} else if statement.module_request == none {
+			local_exports += statement.exports.len
+		}
+	}
+	if imports < 16 || imports > 4096 || local_exports < 8 { return unsafe { nil } }
+	mut locations := []ModuleImportLocation{cap: imports}
+	mut positions := PositionTable{}
+	positions.reset_for_entries(imports)
+	for statement_index, statement in statements {
+		if !statement.is_import || statement.module_request == none { continue }
+		for entry, binding in statement.imports {
+			hash := utf16_lookup_hash(binding.local_name)
+			if positions.get(hash) != none { continue }
+			positions.set(hash, locations.len)
+			locations << ModuleImportLocation{statement_index, entry}
+		}
+	}
+	return &ModuleImportedLocals{locations, positions}
+}
+
+fn (summary &ModuleSummary) find_local_import(name Utf16String) ?ModuleLocalImport {
+	if summary.imported_locals != unsafe { nil } {
+		position := summary.imported_locals.positions.get(utf16_lookup_hash(name)) or { return none }
+		location := summary.imported_locals.locations[position]
+		statement := &summary.statements[location.statement]
+		binding := &statement.imports[location.entry]
+		if binding.local_name == name {
+			request := statement.module_request or { return none }
+			return ModuleLocalImport{request, binding.import_name}
+		}
+		// A shared hash may belong to another local import name.
+	}
+	for statement in summary.statements {
+		if !statement.is_import { continue }
+		for binding in statement.imports {
+			if binding.local_name != name { continue }
+			request := statement.module_request or { continue }
+			return ModuleLocalImport{request, binding.import_name}
+		}
+	}
+	return none
 }
 
 fn module_export_positions(exports []ExportEntry) &PositionTable {
@@ -100,7 +175,7 @@ fn module_summary_from_program(program ProgramData) &ModuleSummary {
 			}
 		}
 	}
-	return &ModuleSummary{statements: statements}
+	return new_module_summary(statements)
 }
 
 // Built from the syntax on first use, which loading reaches before any

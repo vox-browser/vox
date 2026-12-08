@@ -42,14 +42,10 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 			return target.resolve_module_export(entry.local_or_import_name or { return none },seen)
 		}
 		local := entry.local_or_import_name or { return none }
-		for data in summary.statements {
-			if !data.is_import { continue }
-			for binding in data.imports {
-				if binding.local_name!=local { continue }
-				target := module_record.find_imported_source_module(data.module_request or { continue }) or { return none }
-				if original := binding.import_name { return target.resolve_module_export(original,seen) }
-				return ResolvedModuleExport{target:target,namespace:true}
-			}
+		if binding := summary.find_local_import(local) {
+			target := module_record.find_imported_source_module(binding.request) or { return none }
+			if original := binding.import_name { return target.resolve_module_export(original,seen) }
+			return ResolvedModuleExport{target:target,namespace:true}
 		}
 		return ResolvedModuleExport{target:module_record,name:local}
 	}

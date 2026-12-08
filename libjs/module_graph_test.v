@@ -538,3 +538,60 @@ fn test_module_export_binding_validation_checks_exact_names_before_environment_s
 		assert entry.module_environment == none
 	}
 }
+
+fn test_module_export_import_index_keeps_live_names_and_namespaces_across_cache_decode() {
+	mut aliases := []string{}
+	mut exports := []string{}
+	for index in 0 .. 24 {
+		aliases << if index == 0 { 'spare as alias0' } else { 'value as alias${index}' }
+		exports << 'alias${index}'
+	}
+	aliases << 'value as λ'
+	aliases << 'advance'
+	exports << 'λ as "Ω"'
+	exports << 'advance'
+	exports << 'ns'
+	mut fixture := new_module_graph_fixture({
+		'/source.js': 'export let value=40;export const spare=1;export function advance(){value++}'
+		'/relay.js': 'import {${aliases.join(',')}} from "./source.js";' +
+			'import * as ns from "./source.js";export {${exports.join(',')}};'
+		'/entry.js': 'import {"Ω" as live, alias23, advance, ns} from "./relay.js";' +
+			'export function read(){advance();return live+alias23+ns.value}'
+	})!
+	mut relay := fixture.modules['/relay.js']!
+	summary := relay.module_summary()?
+	mut writer := CodeWriter{}
+	writer.module_summary(summary)
+	mut reader := CodeReader{bytes: writer.bytes, views: true}
+	decoded := reader.module_summary()!
+	mut round_trip := CodeWriter{}
+	round_trip.module_summary(decoded)
+	assert round_trip.bytes == writer.bytes
+	relay.summary_ = decoded
+	lambda := utf16_string('λ')
+	missing := utf16_string('Λ')
+	if index_module_export_imports {
+		assert decoded.imported_locals != unsafe { nil }
+		mut positions := decoded.imported_locals.positions
+		other := positions.get(utf16_lookup_hash(utf16_string('alias0')))?
+		positions.set(utf16_lookup_hash(lambda), other)
+		positions.set(utf16_lookup_hash(missing), other)
+		relay.summary_ = &ModuleSummary{
+			statements: decoded.statements
+			imported_locals: &ModuleImportedLocals{decoded.imported_locals.locations, positions}
+		}
+	}
+	active := relay.module_summary()?
+	assert active.find_local_import(missing) == none
+	binding := active.find_local_import(lambda)?
+	assert binding.import_name? == utf16_string('value')
+	assert active.find_local_import(utf16_string('ns'))?.import_name == none
+	mut entry := fixture.load_and_link('/entry.js')!
+	evaluation := entry.evaluate(mut fixture.vm)!
+	assert evaluation.promise.state == .fulfilled
+	read := entry.export_value(mut fixture.vm, utf16_string('read'))!
+	first := call(mut fixture.vm, read, js_undefined(), [])!
+	second := call(mut fixture.vm, read, js_undefined(), [])!
+	assert first.as_double() == 123
+	assert second.as_double() == 126
+}
