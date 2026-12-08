@@ -70479,3 +70479,72 @@ conversation update at 4.369666 seconds and curl completed the request at
 guard exited zero. The rejection distinguishes the observed failure from
 the successful revisit. The trace records settlement state. The value and
 origin of the rejection remain unresolved.
+
+### Identify the first linked rejection
+
+Commit `d6b81e904` records the native error type or JavaScript value type for
+each rejection in a tagged Fetch body promise chain. It records a script
+basename and coordinates when the native error traceback or active VM frame
+provides them. The trace uses native metadata without reading JavaScript
+properties or recording exception messages or values.
+
+All 13 Fetch tests passed in default GC, `-gc none` and production
+preallocation with arena poisoning. The fixture checked rejection identity,
+native error classification, suppression of arbitrary DOMException names,
+and containment of script URL details. The 21 Promise intrinsics tests and
+56 Python guest-verifier and archive-driver tests passed. The focused builds
+used V `7ffce10` and the staged preallocation compiler with SHA-256
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+The exact AST corpus passed 99 of 100 with the existing `classes.js`
+mismatch.
+
+The managed 33-unit production build passed its headless smoke test and
+verified the source at `42f810426`. Its executable SHA-256 was
+`4510493c33441e194c2e8d0194fb13e17dd2e90f6572883eadb1e375891d41d6`.
+The two single-turn LibJS visits used this executable and the configured
+SOCKS route. Both verified the built-in display and fault recorder, ran the
+document through LibJS, and had zero uncaught script errors. Both recorded
+the page's entry-transport diagnostic. The verifiers removed the raw logs.
+
+The first visit displayed “hello” with zero linked promise rejections. The
+document called Fetch for the conversation update 3.027023 seconds after
+Enter. Curl completed it with HTTP 200 and result zero at 5.096994 seconds.
+The browser, verifier and guard exited zero.
+
+The second visit timed out. All three setup POSTs completed with HTTP 200
+and curl result zero. The finalization reaction returned at 3.022886 seconds
+after Enter. The first promise linked to the requirements preparation body
+rejected at 3.022964 seconds. All four linked rejections recorded `Error`
+created at `sentinel-BuvL6u8N.js` line 1, column 4559. Their active rejection
+locations were unavailable. The conversation update appeared in neither
+document Fetch nor curl. The browser exited zero and the verifier and guard
+exited 1.
+
+The follow-up variant used the same LibJS build and route. It timed out
+before the first reply. Requirements finalization completed with HTTP 503
+and curl result zero at 4.076341 seconds after Enter. The same four linked
+promises rejected with `Error` created at line 1, column 4683 of the same
+script. The first rejection was at 4.358403 seconds. The site issued no
+conversation update, so the verifier never submitted the second prompt.
+The built-in display and fault recorder checks passed. The browser exited
+zero and the verifier and guard exited 1.
+
+The public script with the recorded basename had SHA-256
+`fd936764d40530f8c0ac7caa5dabf2151f935eca4a2d0b31a9396c8393a444fc`.
+The error class at column 4559 is constructed by the script's sign-in
+requirement branch. The constructor at column 4683 handles an unsuccessful
+HTTP response and carries its status. These correspond to the HTTP-200
+setup in the single-turn timeout and the HTTP-503 finalization in the
+follow-up attempt. The verifier retained request timing and status without
+recording the response bodies or exception values.
+
+The JavaScriptCore control used the same executable, built-in display,
+SOCKS route and prompt. An initial attempt stopped before Enter because the
+control required a zero LibJS generation. The corrected control verified
+the configured engine, active engine and initialized JavaScriptCore context.
+It displayed “hello” and completed the conversation update with HTTP 200
+and curl result zero. It recorded the same entry-transport diagnostic and
+one uncaught script error. The browser, verifier and guard exited zero.
+What caused the service to require sign-in during the HTTP-200 attempt
+remains unresolved. The guest conversation remains intermittent on the
+tested route.
