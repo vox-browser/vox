@@ -14,7 +14,7 @@ const __compactHidden={
  },
  set hidden(value){
   const state=__compactHiddenState(this);
-  if(typeof value!=="boolean"&&typeof value!=="number")value=__compactNativeAttributes.string(value);
+  if(value!=null&&typeof value!=="boolean"&&typeof value!=="number")value=__compactNativeAttributes.string(value);
   if(!value){__compactNativeAttributes.remove(state,"hidden",true);return;}
   const attribute=typeof value==="string"&&value.toLowerCase()==="until-found"?"until-found":"";
   __compactNativeAttributes.write(state,"hidden",attribute,true);

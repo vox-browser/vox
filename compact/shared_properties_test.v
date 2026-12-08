@@ -268,7 +268,7 @@ const descriptor=Object.getOwnPropertyDescriptor(HTMLElement.prototype,"hidden")
 if(!descriptor.configurable||!descriptor.enumerable||Object.hasOwn(host,"hidden"))throw Error("hidden descriptor");
 host.setAttribute("hidden","UNTIL-FOUND");
 if(host.hidden!=="until-found")throw Error("hidden read");
-for(const [value,expected] of [[true,""],[false,null],[0,null],[NaN,null],[-1,""],[null,""],[undefined,""],["",null],["uNtIl-FoUnD","until-found"]]){
+for(const [value,expected] of [[true,""],[false,null],[0,null],[NaN,null],[-1,""],[null,null],[undefined,null],["",null],["uNtIl-FoUnD","until-found"]]){
  host.hidden=value;
  if(host.getAttribute("hidden")!==expected)throw Error("hidden reflection "+String(value));
 }
