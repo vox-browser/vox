@@ -66733,3 +66733,197 @@ launches, with the in-pool read using 0.12% more instructions. The local
 fixture supports the in-pool read. The full-page comparisons leave its
 launch effect unresolved. The 5,000,000-instruction broad-check
 checkpoint was not triggered.
+
+## Batching LibJS bytecode-cache name tables
+
+Commit `e3a40b07e` reserves one span for an executable’s identifier
+and local-name tables when they contain at least four names together. The
+wire format still starts each table and name with its original length word.
+An odd starting offset needs one alignment byte at the first nonempty name.
+Empty names consume only the length word. The existing scalar writer
+handles smaller tables and configurations that disable packed UTF-16 spans.
+`VOX_LIBJS_CODE_CACHE_PACK_NAME_TABLES=0` selects that writer in the same
+executable.
+
+Two guarded cold traces of prior production executable
+`847eecfc6899175b2c175b13c2ba1f50ab09fe4e22ed0da494b30bf9340cfaa8`
+recorded 445,449,830 and 457,708,922 exclusive main-thread instructions
+in 7,183 and 7,486 bytecode-cache encoding scopes. Both launches
+passed original content, exact pixels, process ownership, normal
+exit and built-in laptop placement checks. Tracing overhead is
+included in these diagnostic counts.
+
+### Focused measurements
+
+Each isolated case writes the two name tables 200,000 times. The tables
+have four, sixteen or sixty-four names each. The seven largest archived
+ChatGPT JavaScript modules under `/assets/`, by response bytes made up the second fixture.
+That fixture measures preparing uncalled function templates through
+bytecode-cache encoding, with source parsing outside the interval.
+Both fixtures count the calling thread. All matched trials produced
+byte-identical name tables and pending cache records. The seven modules
+prepared 6,891 bodies and encoded 6,867 function records in each run.
+
+| Pair | Four each, scalar / batched | Sixteen each, scalar / batched | Sixty-four each, scalar / batched | Seven modules, scalar / batched |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 190,339,871 / 101,161,080 | 703,587,393 / 331,896,820 | 2,851,905,013 / 1,358,567,001 | 449,000,259 / 447,035,022 |
+| 2 | 190,253,950 / 101,007,847 | 703,944,611 / 331,992,179 | 2,850,492,889 / 1,357,804,338 | 447,835,020 / 445,690,619 |
+| 3 | 190,019,966 / 101,040,135 | 703,706,931 / 331,795,260 | 2,851,127,331 / 1,357,904,835 | 448,641,795 / 447,398,622 |
+| 4 | 190,247,768 / 101,219,703 | 703,922,132 / 331,653,295 | 2,851,505,274 / 1,358,081,422 | 443,551,885 / 439,680,990 |
+| 5 | 190,038,932 / 101,077,666 | 704,467,579 / 331,900,832 | 2,851,546,706 / 1,359,309,986 | 444,922,187 / 439,309,516 |
+| 6 | 190,398,332 / 101,055,281 | 703,873,578 / 331,640,976 | 2,850,473,190 / 1,358,436,745 | 447,201,033 / 446,973,103 |
+| 7 | 190,073,483 / 101,205,139 | 704,285,176 / 332,046,354 | 2,854,037,577 / 1,359,915,234 | 442,353,347 / 445,980,618 |
+
+The median instruction reductions were **46.87%**, **52.85%** and
+**52.36%** in the three table fixtures. The batched writer won all seven
+pairs in each. The archived module total fell from 447,201,033 to
+445,980,618 instructions (−0.27%), with six of seven pairs lower.
+The probe used the production preallocation compiler. Its executable
+SHA-256 was `23c8cebfdb41ffcb4fde3d7c590efde0d568aa4a38fabea75a235c1d4f5fe5e7`.
+The probe guard exited 0 at 175,620,096 bytes sampled RSS.
+The preceding cold trace driver and guard exited 0 at
+735,100,928 bytes peak sampled RSS and adopted both browser roots.
+
+### Functional verification
+
+The code-cache codec, cache lifecycle and native script template suites
+passed all 18 runs under both settings, in default GC, GC-none and
+poisoned production preallocation. The new test compares all possible
+splits of four names between the two tables at even and odd offsets,
+with and without available output capacity. Its cases exercise all-empty
+tables, leading empty names, an embedded zero and a lone surrogate.
+The generic scalar, unpacked UTF-16 and generic span controls also passed.
+
+V 0.5.3 `b39bf03` used `-enable-globals -memory-limit 10G -cc clang`.
+The staged compiler added `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap`. Compile and runtime guards exited zero at
+1,735,213,056 and
+691,044,352 bytes peak sampled RSS,
+respectively. The exact upstream AST corpus passed 99 of 100 and
+reproduced the existing `classes.js` mismatch.
+
+### Production build and replay
+
+The automatic production build stopped at the linker with an out-of-space
+error. The managed retry used RAM-backed compiler storage and preserved
+the production C settings. Managed receipt `20261208-081416-88a228f2`
+used V `-prod -parallel-cc` with 33 C units. Its build input seal
+`e3160f994a8ed13bd01ed36a8457d4e2785ef0a1733f8a6c1c0fc762835a3ad1` matched across the build.
+The Vox executable SHA-256 was
+`1ce07568410c0cf8da78eac0aba7f0053ca00fa857a9c4142df7f99dba4ad4ca`. The staged compiler SHA-256 was
+`42ede0a0685ea5285ca4ec84d79007735b2c761cde4c54b1a0a1471a0341f2f4`. The AVIF dylib and LibJS runner
+SHA-256 values were `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` and
+`26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+The retry and headless smoke exited zero at 10,994,909,184
+and 39,403,520 bytes sampled peak RSS, respectively.
+
+The archive trials run original scripts at their recorded origins
+with an unfocused 1024×768 document at 2× and a five-second settle.
+Cold launches start with fresh private profiles and HTTP caches. OS
+filesystem and shader caches were retained. The scope runs from
+exclusive resource-coalition creation through completed document PNG.
+Brave brackets the CDP capture boundary. GPU and outside-coalition
+work are excluded. Core Graphics checks that each window is on the
+laptop’s built-in display. The sealed manifest and reference PNG
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+The live signed-out visitor submitted a prompt and displayed “hello”
+through compiled LibJS on the built-in display via the configured
+SOCKS proxy. The browser ran 909,458 native entries,
+compiled 8,842 bodies and reported zero uncaught
+script errors. Browser and guard exited zero. The guard sampled
+975,945,728 bytes peak RSS.
+
+#### Instrumented archived encode scopes
+
+The individual writes run spent 490,908,494 calling-thread
+instructions in 8,079 completed encoding scopes.
+The batched writes run spent 483,451,688 calling-thread
+instructions in 7,979 completed encoding scopes.
+Both measurements include tracing overhead. Different compilation counts
+preclude attributing the full difference to the writer.
+
+Driver and guard exited 0. The guard adopted 4
+process identities including 2 of 2 browser roots and sampled
+750,747,648 bytes peak RSS. Launch loads were 15.92–16.36
+across 18 CPUs from 05:16:21 to 05:16:46 UTC.
+
+#### Cold launches against Brave
+
+Chromium reported `Chrome/158.0.8127.108`. Brave’s executable and framework
+SHA-256 values were `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both browsers started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,552,010,414 | 16,783,865,959–16,796,950,435 | 6693 |
+| 2 | 25,239,544,049 | 16,636,420,119–16,642,847,065 | 6952 |
+| 3 | 25,576,722,988 | 16,771,017,857–16,783,758,996 | 7329 |
+| 4 | 24,940,687,110 | 16,699,239,095–16,708,067,324 | 7198 |
+| 5 | 24,468,238,332 | 16,801,229,933–16,805,627,969 | 6947 |
+| 6 | 25,590,420,266 | 16,540,554,483–16,541,911,428 | 7333 |
+| 7 | 25,310,214,021 | 16,546,023,539–16,554,301,585 | 6950 |
+
+Vox’s median was **25,310,214,021** and Brave’s median lower bound was **16,699,239,095**.
+The worst ratio was **1.5471** and the 5%-below-Brave gate
+failed (2,559,042,026,600 > 1,571,352,675,885).
+All captures passed content, exact pixels, ownership, placement and exit checks.
+
+Driver and guard exited 1. The guard adopted 54
+process identities including 14 of 14 browser roots and sampled
+871,907,328 bytes peak RSS. Launch loads were 12.86–14.48
+across 18 CPUs from 05:17:13 to 05:19:56 UTC.
+
+#### Same-executable cold controls
+
+| Pair | Individual writes | Batched writes | Compiled bodies, individual / batched |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,597,272,971 | 24,407,254,330 | 6943 / 6691 |
+| 2 | 24,427,833,730 | 25,384,855,697 | 6439 / 6954 |
+| 3 | 26,282,292,542 | 24,269,194,352 | 9348 / 6561 |
+| 4 | 25,356,993,197 | 25,642,533,687 | 7078 / 7585 |
+
+The median moved from 24,977,133,084.0 to 24,896,055,013.5 instructions
+(-0.32%). The batched writer used fewer instructions
+in 2 of 4 pairs. Conservative separation was -1,214,699,957.
+
+Driver and guard exited 0. The guard adopted 16
+process identities including 8 of 8 browser roots and sampled
+763,478,016 bytes peak RSS. Launch loads were 13.00–13.96
+across 18 CPUs from 05:20:04 to 05:21:43 UTC.
+
+Every lower-count launch in the same-executable cold pairs also compiled
+fewer JavaScript bodies. The comparison leaves the whole-page effect
+unresolved. The 5,000,000-instruction broad-check checkpoint was not
+triggered.
+
+#### Fresh compiler-disabled cache reopens
+
+Four visits trained a cache under both settings with five-, seven-,
+eleven- and fifteen-second settle periods.
+
+Driver and guard exited 0. The guard adopted 8
+process identities including 4 of 4 browser roots and sampled
+718,356,480 bytes peak RSS. Launch loads were 13.50–13.80
+across 18 CPUs from 05:21:51 to 05:22:56 UTC.
+
+Each revisit reopened a private copy of the trained cache with
+`/usr/bin/false` as compiler. The capture and shutdown audits
+checked native execution, misses, invalid entries, pending bodies and
+compiler calls.
+
+Individual writes reopened 4,403 bodies, ran
+391,797 native entries and recorded
+18 frontend cache hits.
+Both audits recorded zero misses, invalid entries, pending bodies and compiler calls.
+Batched writes reopened 4,395 bodies, ran
+391,779 native entries and recorded
+18 frontend cache hits.
+Both audits recorded zero misses, invalid entries, pending bodies and compiler calls.
+
+Driver and guard exited 0. The guard adopted 4
+process identities including 2 of 2 browser roots and sampled
+611,352,576 bytes peak RSS. Launch loads were 13.30–13.53
+across 18 CPUs from 05:23:03 to 05:23:25 UTC.
