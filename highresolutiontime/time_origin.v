@@ -34,11 +34,13 @@ pub fn coarsen_time(timestamp DOMHighResTimeStamp, cross_origin_isolated_capabil
 		coarsening_factor = 200
 	}
 	// 3. Coarsen timestamp so its resolution will not exceed time resolution.
-	bucket := i64(math.floor(f64(timestamp) * f64(coarsening_factor)))
-	mut coarse := f64(bucket) / f64(coarsening_factor)
+	// Keep the integral bucket in floating point: non-finite timestamps and
+	// values outside i64's range must not undergo an invalid integer cast.
+	bucket := math.floor(f64(timestamp) * f64(coarsening_factor))
+	mut coarse := bucket / f64(coarsening_factor)
 	// The source avoids selecting the previous bucket when a representable
 	// division result lies immediately below its intended bucket boundary.
-	if math.floor(coarse * f64(coarsening_factor)) < f64(bucket) {
+	if math.floor(coarse * f64(coarsening_factor)) < bucket {
 		coarse = math.nextafter(coarse, math.inf(1))
 	}
 	return coarse
