@@ -3,6 +3,140 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 HTML tokenizer work during Old Reddit startup
+
+The original-origin replay rebuilt all 148 responses and matched manifest
+SHA-256 `bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+The listing contained 1,545 parsed start tags, with 184,714 decoded
+characters in `data-cachedhtml` attributes alone. The original source
+included 5,200 occurrences of `&quot;`, 1,647 of `&lt;`, 1,646 of `&gt;`,
+and 688 of `&amp;`.
+
+Commit `63e0b884e` retains the final position of committed quoted-value
+runs in closed-input tokenization. Streaming and insertion-point pauses
+keep the original source history. Commit `cba088c3d` uses a narrowing
+range in the existing sorted entity table, removing prefix string
+allocations from named-reference matching. Controls set
+`VOX_RETAIN_QUOTED_ATTRIBUTE_POSITIONS=1` and
+`VOX_RETAIN_NAMED_CHARACTER_REFERENCE_PREFIX_LOOKUP=1`.
+
+V `33f185e` ran `html/html_tokenizer_test.v` in default GC, `-gc none`
+and `-prealloc -gc none` for the position change. Matching was checked
+with `html/entities_index_test.v`,
+`html/named_character_reference_storage_test.v` and the tokenizer suite
+in default GC and preallocation. Both control policies and both new
+paths passed their focused checks. The test builds used `-memory-limit
+10G -enable-globals -cc clang`. The preallocation matcher test verified
+that advancement, lookup and result retrieval did not increase arena
+usage. The entity index test compared every ASCII continuation of every
+known prefix against the fixed table. The relevant tests also checked
+positions, character-reference backtracking, and streaming equivalence.
+
+An initial four-capture diagnostic used the wrong audit configuration
+key. All captures reached the listing, but the missing post selection
+invalidated the run and its guard exited 1. With the named selector
+configured, all four captures passed on the same executable. The guard
+exited zero at 730,595,328 sampled bytes.
+
+The starting managed receipt `20261208-201423-007ee15c` verified
+`057bfe4b7` with 33 parallel C `-prod` units. Its executable SHA-256
+was `432efa9b58d04bfcb5182e2d632a13a973e8d37b72651c096fa0396592bb9e55`.
+Vox and Brave both ran headless in fresh processes with private profiles
+and HTTP caches, at 1024×768 and scale 1, retaining OS caches. Launch to
+completed PNG includes CDP delivery in Brave. All timings kept the
+established per-browser pixel references, five original script responses,
+25 ordered posts and LibJS execution with JavaScriptCore uninitialized.
+
+| Pair | Starting Vox, settled (ms) | Brave, settled (ms) |
+| ---: | ---: | ---: |
+| 1 | 1397.791 | 1605.062 |
+| 2 | 1402.131 | 1598.550 |
+| 3 | 1321.500 | 1363.777 |
+| 4 | 1336.489 | 1385.040 |
+| 5 | 1224.215 | 1343.863 |
+| 6 | 1251.387 | 1360.381 |
+| 7 | 1210.945 | 1382.511 |
+
+The starting build won all seven pairs with the 750 ms settle and took
+8.90% less elapsed time by the paired median. Its median lead was
+119.648 ms and the median shortfall to 30% was 283.511 ms.
+The guard exited zero at 1,127,481,344 sampled bytes, with eight Brave
+roots including calibration, at one-minute launch loads of 10.27–10.61.
+
+Candidate receipt `20261208-202523-e43350a1` published the two changes at
+`cba088c3d`, with executable SHA-256
+`e9806e162c8e3c08ada6d4e77d077828fa803d818a32fdae089b66a699d7cc02`.
+Both build receipts marked their input inventories dirty and used the same
+compiler SHA-256
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`
+and literal parallel C `-prod` with 33 units. The candidate build and
+smoke guards exited zero at 7,551,959,040 and 93,306,880 sampled bytes.
+Brave and its framework retained the identities recorded in the
+small-stylesheet measurements below.
+
+| Pair | New, settled (ms) | Control, settled (ms) | New, ready (ms) | Control, ready (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1266.594 | 1182.265 | 486.577 | 488.488 |
+| 2 | 1176.465 | 1175.158 | 478.703 | 493.714 |
+| 3 | 1165.887 | 1257.901 | 518.800 | 520.569 |
+| 4 | 1315.471 | 1375.759 | 485.522 | 491.273 |
+| 5 | 1214.696 | 1160.683 | 481.070 | 483.279 |
+| 6 | 1199.733 | 1195.882 | 475.229 | 489.171 |
+| 7 | 1221.236 | 1232.402 | 487.671 | 487.450 |
+
+The same-build comparison used both retained paths in the control. The
+candidate added 1.307 ms at the paired median with the settle and saved
+2.209 ms without it. Both cohorts passed every audit. Their guards
+exited zero, sampling 738,344,960 and 737,722,368 bytes. The one-minute
+launch loads were 19.77–24.51 and 16.88–18.59. These results leave the
+whole-load effect unresolved.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1230.631 | 1420.910 | 402.314 | 656.943 |
+| 2 | 1337.956 | 1496.475 | 388.925 | 576.079 |
+| 3 | 1315.376 | 1440.349 | 411.514 | 603.876 |
+| 4 | 1322.121 | 1433.684 | 462.951 | 625.003 |
+| 5 | 1311.903 | 1417.775 | 475.127 | 667.980 |
+| 6 | 1316.388 | 1419.163 | 419.245 | 589.639 |
+| 7 | 1328.706 | 1430.406 | 583.489 | 643.869* |
+
+With the 750 ms settle, Vox won all seven pairs and used 7.78% less
+elapsed time at the paired median (ratio 0.92218). The paired median
+lead was 111.563 ms, and the shortfall to 30% was 318.542 ms. The
+slowest Vox over the fastest Brave was 0.94370. The cohort passed all
+audits. Its guard adopted eight Brave roots and exited zero at
+1,165,737,984 sampled bytes. Launch loads were 14.09–16.17.
+
+Brave pair seven (*) in the ready-only attempt differed from its reference
+in 768 pixels confined to one thumbnail. The other 13 captures and all
+content audits passed. The paired median ratio across all seven attempts
+was 0.71102. The guard exited 2 at 1,169,276,928 sampled bytes and adopted
+eight Brave roots. Launch loads were 13.15–14.02. All browser exits were
+zero. The pixel mismatch invalidates the ready-only cohort.
+
+A separate microbenchmark used the frozen listing HTML with SHA-256
+`51b8180183856b6ccf17caf5c2b4d82532ae47e7d727849f75abbd024f62fb5e`.
+It ran the tokenizer in the existing speculative scanner's text modes,
+without resource loading or construction of the DOM. A single V C
+`-prod -prealloc -gc none` binary ran seven rounds with alternating
+orders. Each policy executed 30 timed scans per round after one warmup
+scan. The byte-count and source-position checksum was 194,509,723
+in every run. The guard exited zero at 110,444,544 sampled bytes.
+Host launch loads were 13.11–13.42.
+
+| Tokenizer settings | Median time for 30 scans (ms) | Median paired ratio to both retained paths |
+| --- | ---: | ---: |
+| Both changes | 134.827 | 0.54180 |
+| Range matching only | 138.763 | 0.54588 |
+| Compact positions only | 257.267 | 1.00001 |
+| Both retained paths | 250.957 | 1.00000 |
+
+Together the changes reduced tokenizer scan time by 45.82% at the paired
+median, with almost all of the measured gain from range matching. A fresh
+signed-out live HTTP request redirected to Reddit sign-in and returned
+403. The browser measurements apply to the archive.
+
 ## December 8 skipping browser chrome in headless document captures
 
 Commit `3ce3a3453` skips mounting UI2's toolbar, menus and status controls
