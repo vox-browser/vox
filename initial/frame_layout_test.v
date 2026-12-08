@@ -213,7 +213,9 @@ fn test_old_reddit_readiness_wait_preserves_forced_geometry_and_deadline() {
 			completed <- decoded == none
 		}]
 		if refill_image_queue_on_main { loader.transfers.active = 1 }
-		loader.results <- PreloadedResource{url: image_url, source_url: address.serialize(), error: 'fixture failure'}
+		loader.results <- BrowserImageTransferResult{
+			resource: PreloadedResource{url: image_url, source_url: address.serialize(), error: 'fixture failure'}
+		}
 		app.image_request_loader = loader
 		mut runtime := app.js_runtime
 		runtime.mark_document_state_dirty()

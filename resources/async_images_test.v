@@ -244,7 +244,13 @@ fn test_superseded_native_image_completion_cannot_mutate_replacement_document() 
 		markup: '<!doctype html><p id="new">Replacement document</p>'
 	}, false)
 	defer { app.document.finalize(); old.finalize() }
-	loader.results <- PreloadedResource{url: 'https://async-native-image.test/stale.png', source_url: old.url.serialize(), body: base64.decode(async_browser_image_png).bytestr()}
+	loader.results <- BrowserImageTransferResult{
+		resource: PreloadedResource{
+			url: 'https://async-native-image.test/stale.png'
+			source_url: old.url.serialize()
+			body: base64.decode(async_browser_image_png).bytestr()
+		}
+	}
 	app.poll_browser_image_requests()
 	assert !marker.called
 	assert app.document.get_element_by_id('new') != none

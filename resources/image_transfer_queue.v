@@ -1,6 +1,7 @@
 module main
 
 import browsernet
+import dom
 import os
 import platform
 import sync
@@ -9,14 +10,23 @@ const max_browser_image_fetches = 8
 const refill_image_queue_after_decode = os.getenv('VOX_REFILL_IMAGE_QUEUE_AFTER_DECODE') != ''
 const refill_image_queue_on_main = refill_image_queue_after_decode
 	|| os.getenv('VOX_REFILL_IMAGE_QUEUE_ON_MAIN') != ''
+const disable_worker_jpeg_thumbnail_decode = os.getenv('VOX_DISABLE_WORKER_JPEG_THUMBNAIL_DECODE') == '1'
+const worker_jpeg_thumbnail_diagnostics = os.getenv('VOX_WORKER_JPEG_THUMBNAIL_DIAGNOSTICS') == '1'
+const max_worker_jpeg_encoded_bytes = 64 * 1024
+const max_worker_jpeg_decoded_bytes = 128 * 1024
 
 struct BrowserImageFetchJob {
 	url string
 	source_url string
 }
 
-// Transfer workers share only this queue. Image models, decoding and
-// completion callbacks stay on the document thread.
+struct BrowserImageTransferResult {
+	resource PreloadedResource
+	jpeg BrowserJPEGThumbnail
+}
+
+// Transfer workers share this queue and can decode a bounded JPEG before
+// publishing its response. Image models and callbacks stay on the document thread.
 @[heap]
 struct BrowserImageTransferQueue {
 mut:
@@ -98,14 +108,18 @@ fn (mut queue BrowserImageTransferQueue) cancel() {
 }
 
 fn fetch_queued_browser_images(first BrowserImageFetchJob, mut queue BrowserImageTransferQueue,
-	results chan PreloadedResource, scope &browsernet.RequestScope) {
+	results chan BrowserImageTransferResult, scope &browsernet.RequestScope) {
 	defer { scope.release() }
 	platform.retain_thread_allocations()
 	mut job := first
 	for !scope.is_cancelled() {
 		resource := fetch_resource_job(ResourceFetchJob{url: job.url, request_type: 'image'},
 			job.source_url, scope)
-		if !publish_resource_result(resource, results, scope) { break }
+		jpeg := if scope.is_cancelled() { BrowserJPEGThumbnail{} } else { prepare_worker_jpeg_thumbnail(resource) }
+		if !browsernet.publish_result(BrowserImageTransferResult{resource, jpeg}, results, scope) {
+			jpeg.release()
+			break
+		}
 		next := if refill_image_queue_on_main {
 			?BrowserImageFetchJob(none)
 		} else {
@@ -117,4 +131,20 @@ fn fetch_queued_browser_images(first BrowserImageFetchJob, mut queue BrowserImag
 		job = next or { return }
 	}
 	queue.finish_transfer()
+}
+
+fn prepare_worker_jpeg_thumbnail(resource PreloadedResource) BrowserJPEGThumbnail {
+	$if macos {
+		if !disable_worker_jpeg_thumbnail_decode && resource.error == ''
+			&& resource.body.len >= 4 && resource.body.len <= max_worker_jpeg_encoded_bytes
+			&& resource.body[0] == 0xff && resource.body[1] == 0xd8 && resource.body[2] == 0xff
+			&& browser_response_mime_essence(resource.response_headers) != 'image/svg+xml'
+			&& !browser_image_resource_is_svg(dom.URL{value: resource.url}) {
+			bytes := unsafe { resource.body.str.vbytes(resource.body.len) }
+			return decode_browser_jpeg_thumbnail(bytes, uint(max_worker_jpeg_decoded_bytes))
+		}
+	} $else {
+		_ = resource
+	}
+	return BrowserJPEGThumbnail{}
 }

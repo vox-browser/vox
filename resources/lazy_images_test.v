@@ -181,11 +181,13 @@ fn test_capture_waits_for_started_lazy_request_but_not_distant_deferred_images()
 	assert !app.document.anything_is_delaying_the_load_event()
 	assert app.font_resources_ready_for_capture()
 	assert !app.document_resources_ready_for_capture()
-	loader.results <- PreloadedResource{
-		url:address
-		source_url:app.document.url.serialize()
-		request_type:'image'
-		body:base64.decode(lazy_native_png.all_after(',')).bytestr()
+	loader.results <- BrowserImageTransferResult{
+		resource: PreloadedResource{
+			url: address
+			source_url: app.document.url.serialize()
+			request_type: 'image'
+			body: base64.decode(lazy_native_png.all_after(',')).bytestr()
+		}
 	}
 	app.poll_browser_image_requests()
 	app.relayout(320,284)

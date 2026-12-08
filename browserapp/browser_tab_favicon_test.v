@@ -102,12 +102,14 @@ fn test_tab_favicon_shares_the_active_document_image_fetch() {
 		assert app.background_resource_pending.len == 0
 		assert !app.browser_text_cache().favicon_complete
 
-		loader.results <- PreloadedResource{
-			url: address
-			source_url: page
-			request_type: 'image'
-			body: if succeeds { base64.decode(tab_favicon_test_png).bytestr() } else { '' }
-			error: if succeeds { '' } else { 'image fetch failed' }
+		loader.results <- BrowserImageTransferResult{
+			resource: PreloadedResource{
+				url: address
+				source_url: page
+				request_type: 'image'
+				body: if succeeds { base64.decode(tab_favicon_test_png).bytestr() } else { '' }
+				error: if succeeds { '' } else { 'image fetch failed' }
+			}
 		}
 		app.poll_browser_image_requests()
 		assert key !in loader.pending

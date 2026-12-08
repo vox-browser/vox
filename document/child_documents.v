@@ -459,22 +459,19 @@ fn (mut service BrowserHostedDocument) poll(mut messages []string) bool {
 		mut received := 0
 		for loader.results.len > 0 && (refill_image_queue_after_decode || received < ready) {
 			select {
-				resource := <-loader.results {
+				result := <-loader.results {
 					received++
 					if refill_image_queue_on_main {
 						loader.transfers.finish_transfer()
 					}
+					resource := result.resource
 					key := resource.source_url + '\n' + resource.url
-					callbacks := loader.pending[key] or { continue }
-					loader.pending.delete(key)
-					mut decoded := ?html.DecodedImageData(none)
-					if resource.error == '' {
-						if address := dom.dom_url_parse(resource.url, service.document.base_url(), 'UTF-8') {
-							if value := browser_decoded_image_data(address, resource.body.bytes()) {
-								decoded = value
-							}
-						}
+					callbacks := loader.pending[key] or {
+						result.jpeg.release()
+						continue
 					}
+					loader.pending.delete(key)
+					decoded := result.consume_decoded_image(service.document.base_url(), false)
 					for callback in callbacks { finish_browser_image_request(callback, decoded) }
 					changed = true
 				}

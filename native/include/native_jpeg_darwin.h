@@ -139,8 +139,8 @@ static NativePaintJpeg *native_find_paint_jpeg(const uint8_t *pixels)
 
 // Returns tightly packed, top-down, opaque RGBA rows. Paint callers can take
 // the registered rows directly. Other callers keep the ordinary malloc ABI.
-static uint8_t *native_decode_jpeg_rgba_with_owner(const uint8_t *bytes, size_t length,
-    int *width, int *height, int *pitch, int *cached)
+static uint8_t *native_decode_jpeg_rgba_limited(const uint8_t *bytes, size_t length,
+    int *width, int *height, int *pitch, int *cached, size_t decoded_limit)
 {
     *width = *height = *pitch = 0;
     if (cached) *cached = 0;
@@ -149,6 +149,10 @@ static uint8_t *native_decode_jpeg_rgba_with_owner(const uint8_t *bytes, size_t 
     if (!handle) return NULL;
 
     size_t size = (size_t)w * h * 4;
+    if (size > decoded_limit) {
+        tj_destroy(handle);
+        return NULL;
+    }
     uint8_t *pixels = NULL;
     mach_vm_address_t mapping = 0;
     uint8_t *encoded = NULL;
@@ -194,6 +198,18 @@ static uint8_t *native_decode_jpeg_rgba_with_owner(const uint8_t *bytes, size_t 
     }
     *width = w; *height = h; *pitch = w * 4;
     return pixels;
+}
+
+static uint8_t *native_decode_jpeg_rgba_with_owner(const uint8_t *bytes, size_t length,
+    int *width, int *height, int *pitch, int *cached)
+{
+    return native_decode_jpeg_rgba_limited(bytes, length, width, height, pitch, cached, SIZE_MAX);
+}
+
+static uint8_t *native_decode_jpeg_thumbnail(const uint8_t *bytes, size_t length,
+    int *width, int *height, int *pitch, size_t decoded_limit)
+{
+    return native_decode_jpeg_rgba_limited(bytes, length, width, height, pitch, NULL, decoded_limit);
 }
 
 static uint8_t *native_decode_jpeg_rgba(const uint8_t *bytes, size_t length,

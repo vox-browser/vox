@@ -8,6 +8,7 @@ import dom
 import html
 import platform
 import painting
+import processmetrics
 
 // Diagnostic: VOX_TRACE_IMAGE_FAILURES=1 reports image fetches that complete
 // without decoded pixels, with their transport error, so a broken image in a
@@ -30,7 +31,7 @@ fn (app &BrowserApp) can_load_images_asynchronously() bool {
 @[heap]
 struct BrowserImageRequestLoader {
 	document &dom.Document
-	results chan PreloadedResource
+	results chan BrowserImageTransferResult
 	requests &browsernet.RequestScope = browsernet.new_request_scope()
 mut:
 	resources map[string]PreloadedResource
@@ -58,7 +59,7 @@ fn new_browser_image_request_loader(document &dom.Document, resources map[string
 	return &BrowserImageRequestLoader{
 		document: document
 		resources: images
-		results: chan PreloadedResource{cap: max_cached_resources}
+		results: chan BrowserImageTransferResult{cap: max_cached_resources}
 	}
 }
 
@@ -74,6 +75,12 @@ fn (mut loader BrowserImageRequestLoader) cancel() {
 	loader.cancelled = true
 	loader.requests.cancel()
 	loader.requests.release()
+	// Cancellation excludes further publication. Release any decoded rows
+	// which the document thread had not yet claimed.
+	for loader.results.len > 0 {
+		result := <-loader.results
+		result.jpeg.release()
+	}
 	for _, request in loader.cors_requests { request.cancel() }
 	loader.cors_requests = map[string]&BrowserCORSImageRequest{}
 	loader.cors_queued = []&BrowserCORSImageRequest{}
@@ -258,9 +265,30 @@ fn persistent_preloaded_resource(resource PreloadedResource) PreloadedResource {
 	}
 }
 
+// Consume the queued rows once. Child documents keep their existing URL-based
+// fallback when the response needs the document-thread decoder.
+fn (result BrowserImageTransferResult) consume_decoded_image(base_url dom.URL, use_response_type bool) ?html.DecodedImageData {
+	defer { result.jpeg.release() }
+	resource := result.resource
+	if resource.error != '' { return none }
+	address := dom.dom_url_parse(resource.url, base_url, 'UTF-8') or { return none }
+	if result.jpeg.pixels != unsafe { nil } && !browser_image_resource_is_svg(address) {
+		if worker_jpeg_thumbnail_diagnostics {
+			eprintln('Vox image worker: adopted JPEG ${result.jpeg.width}x${result.jpeg.height}')
+		}
+		return browser_bitmap_decoded_image(address, result.jpeg.copy_bitmap())
+	}
+	if use_response_type {
+		return browser_decoded_resource_image(address, resource) or { return none }
+	}
+	return browser_decoded_image_data(address, resource.body.bytes()) or { return none }
+}
+
 fn (mut app BrowserApp) poll_browser_image_requests() {
 	mut loader := app.image_request_loader or { return }
 	if voidptr(loader.document) != voidptr(app.document) { return }
+	stage := processmetrics.begin_thread_instruction_substage('async_image_completion')
+	defer { stage.finish() }
 	if loader.disk_cache_responses.len > 0 {
 		persistent := platform.enter_persistent()
 		for resource in loader.disk_cache_responses { app.retain_navigation_resource(resource.url, resource) }
@@ -274,8 +302,9 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 	mut received := 0
 	for loader.results.len > 0 && (refill_image_queue_after_decode || received < ready) {
 		select {
-			resource := <-loader.results {
+			result := <-loader.results {
 				received++
+				resource := result.resource
 				if refill_image_queue_on_main {
 					loader.transfers.finish_transfer()
 					if !refill_image_queue_after_decode && loader.cors_queued.len == 0 {
@@ -283,13 +312,13 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 					}
 				}
 				key := resource.source_url + '\n' + resource.url
-				callbacks := loader.pending[key] or { continue }
+				callbacks := loader.pending[key] or {
+					result.jpeg.release()
+					continue
+				}
 				loader.pending.delete(key)
-				mut decoded := ?html.DecodedImageData(none)
+				decoded := result.consume_decoded_image(loader.document.base_url(), true)
 				if resource.error == '' {
-					if address := dom.dom_url_parse(resource.url, loader.document.base_url(), 'UTF-8') {
-						if data := browser_decoded_resource_image(address, resource) { decoded = data }
-					}
 					app.retain_navigation_resource(resource.url, resource)
 				}
 				if decoded == none {

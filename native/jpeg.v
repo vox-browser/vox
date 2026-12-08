@@ -7,6 +7,51 @@ fn C.native_decode_jpeg_yuv(bytes &u8, length uint, width &int, height &int, siz
 fn C.native_decode_jpeg_rgba_with_owner(bytes &u8, length uint, width &i32, height &i32, pitch &i32, cached &i32) &u8
 fn C.native_prepare_paint_jpeg(pixels &u8, size uint) i32
 
+$if macos {
+	fn C.native_decode_jpeg_thumbnail(bytes &u8, length uint, width &i32, height &i32,
+		pitch &i32, decoded_limit uint) &u8
+}
+
+// Transfer only the decoder's malloc-owned rows across threads. Construct the
+// bitmap and its image model in the document owner's allocation scope.
+struct BrowserJPEGThumbnail {
+	pixels &u8 = unsafe { nil }
+	width  int
+	height int
+	pitch  int
+}
+
+fn decode_browser_jpeg_thumbnail(bytes []u8, decoded_limit uint) BrowserJPEGThumbnail {
+	$if macos {
+		mut width, mut height, mut pitch := i32(0), i32(0), i32(0)
+		pixels := C.native_decode_jpeg_thumbnail(bytes.data, uint(bytes.len), &width, &height,
+			&pitch, decoded_limit)
+		return BrowserJPEGThumbnail{pixels, int(width), int(height), int(pitch)}
+	} $else {
+		_ = bytes
+		_ = decoded_limit
+		return BrowserJPEGThumbnail{}
+	}
+}
+
+fn (image BrowserJPEGThumbnail) copy_bitmap() &dom.Bitmap_ {
+	mut pixels := []u8{len: image.pitch * image.height}
+	unsafe { vmemcpy(pixels.data, image.pixels, pixels.len) }
+	return &dom.Bitmap_{
+		width: image.width
+		height: image.height
+		pitch: image.pitch
+		data: pixels
+		native_rows_are_top_down: true
+	}
+}
+
+fn (image BrowserJPEGThumbnail) release() {
+	$if macos {
+		if image.pixels != unsafe { nil } { C.native_free_jpeg_pixels(image.pixels) }
+	}
+}
+
 // Decode JPEG pixels with libjpeg-turbo's default islow IDCT and fancy chroma
 // upsampling, as Chromium and upstream LibWeb do. Color-managed, CMYK and
 // undecodable streams return none and keep the existing decoder.

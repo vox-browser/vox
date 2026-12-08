@@ -16,7 +16,7 @@ fn initial_image_completion_fixture() (BrowserApp, &InitialImageCompletionRecord
 	address := 'https://initial-image.test/missing.png'
 	mut loader := &BrowserImageRequestLoader{
 		document: document
-		results: chan PreloadedResource{cap: 1}
+		results: chan BrowserImageTransferResult{cap: 1}
 	}
 	if refill_image_queue_on_main {
 		loader.transfers.active = 1
@@ -25,10 +25,12 @@ fn initial_image_completion_fixture() (BrowserApp, &InitialImageCompletionRecord
 		record.calls++
 		record.available = image != none
 	}]
-	loader.results <- PreloadedResource{
-		url: address
-		source_url: 'https://initial-image.test/'
-		error: 'fixture failure'
+	loader.results <- BrowserImageTransferResult{
+		resource: PreloadedResource{
+			url: address
+			source_url: 'https://initial-image.test/'
+			error: 'fixture failure'
+		}
 	}
 	return BrowserApp{document: document, image_request_loader: loader}, record
 }
