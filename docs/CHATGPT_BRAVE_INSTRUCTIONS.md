@@ -68910,3 +68910,266 @@ batches. They passed the content, pixel, ownership and placement
 checks. Browser, driver and guard exits were zero. The guard
 adopted four processes and sampled 595,443,712 bytes peak RSS.
 This instrumented pair verifies reuse across both settings.
+
+## Keep singleton identifier references inline during LibJS scope analysis
+
+An archived ChatGPT stack sample contained identifier registration and
+resolution. Each new name in a scope allocated a single-element array
+even when it had only one reference. A scope group now holds one
+reference directly and allocates a list when another reference arrives.
+Resolution borrows the singleton's pointer slot within the current
+scope visit. Merge order and empty capture markers are preserved.
+`VOX_LIBJS_INLINE_FIRST_SCOPE_IDENTIFIER=0` selects array allocation
+for single references in the same executable.
+
+### Component comparison
+
+Each observation measured calling-thread instructions spent parsing
+and resolving seven archived modules (1,788,038 unchanged source bytes)
+or a script with 500 functions, mixed local references and captures.
+One parse per source used the browser's depth limit of 256. File reads,
+AST dumps and syntax release were outside the intervals. The production
+preallocation compiler SHA-256 was
+`16a675081c1a489b98de207bcfab9ff58989cdbe20ef16dfa62a04a2efbc4d51`.
+The final probe executable SHA-256 was
+`c8794ff068458ce8fd158687c6d14d075928a40a70bea7eee264b4a781730786`.
+The guarded timing checks exited zero.
+
+| Fixture | Array median | Inline median | Reduction |
+| --- | ---: | ---: | ---: |
+| Archived modules | 1,052,597,744 | 1,034,539,023 | 1.72% |
+| Nested scopes | 56,559,621 | 55,043,275 | 2.68% |
+
+All seven final pairs favored the inline path for both fixtures.
+Exact values below list the array path first.
+
+| Pair | Archived modules | Nested scopes |
+| ---: | ---: | ---: |
+| 1 | 1,048,501,296 / 1,034,539,023 | 56,393,635 / 54,903,422 |
+| 2 | 1,053,191,333 / 1,038,946,875 | 56,735,862 / 55,333,195 |
+| 3 | 1,056,844,985 / 1,030,027,677 | 57,229,493 / 55,366,474 |
+| 4 | 1,052,597,744 / 1,041,527,649 | 56,496,598 / 54,977,758 |
+| 5 | 1,042,764,315 / 1,032,256,448 | 56,553,579 / 55,011,850 |
+| 6 | 1,053,006,806 / 1,039,172,508 | 56,559,621 / 55,043,275 |
+| 7 | 1,045,892,145 / 1,020,815,692 | 56,644,109 / 55,305,146 |
+
+The first prototype kept a separate first reference during all walks.
+The final version preserves array iteration by borrowing the single
+pointer slot. The table retains the first prototype and the preliminary
+final-version timing runs. The latter completed timing before the
+subsequent full-AST dump exceeded the 3 GiB guard.
+
+| Pair | First prototype, archive | First prototype, nested | Preliminary final, archive | Preliminary final, nested |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,052,955,383 / 1,026,257,420 | 56,739,616 / 55,237,571 | 1,051,786,269 / 1,040,666,640 | 57,485,020 / 55,250,002 |
+| 2 | 1,042,519,790 / 1,020,095,142 | 57,225,731 / 54,920,324 | 1,045,728,478 / 1,033,365,884 | 58,090,547 / 55,527,877 |
+| 3 | 1,043,872,187 / 1,027,657,642 | 56,539,366 / 55,005,894 | 1,050,703,431 / 1,024,978,278 | 57,015,311 / 55,834,353 |
+| 4 | 1,049,323,388 / 1,025,918,443 | 56,418,850 / 55,484,119 | 1,048,085,884 / 1,029,163,458 | 57,084,551 / 55,117,985 |
+| 5 | 1,045,751,143 / 1,021,155,049 | 57,046,947 / 55,399,071 | 1,056,574,950 / 1,027,396,787 | 57,350,757 / 55,552,411 |
+| 6 | 1,047,122,800 / 1,024,026,040 | 56,631,775 / 55,135,121 | 1,052,602,168 / 1,034,818,110 | 57,453,409 / 56,220,162 |
+| 7 | 1,043,277,791 / 1,020,107,437 | 56,422,708 / 54,834,850 | 1,051,340,932 / 1,033,508,373 | 57,061,156 / 55,998,024 |
+
+Both settings produced the same AST dump SHA-256
+`679d00432acc299251c1dabc403143dad9dd59e6261163fdb9e5e0a15c5137e4`
+for the archived analytics module. Attempts to dump a second or larger
+archived module in production preallocation hit the 3 GiB memory guard.
+The upstream AST corpus completed under both settings with 99 passes and
+the existing `classes.js` mismatch.
+
+### Scope and ownership checks
+
+The scope-order, arguments-scope and worker-scope suites passed with
+both settings in default GC, no GC and production preallocation.
+All 18 guarded runtime exits were zero. The new case merges an empty
+capture marker with one child reference, then merges two references
+from a sibling. It checks the flags and the identity and order of all
+three references. The default-GC and no-GC compiler was V revision
+`4c38c1149c24cce44b24149fa7d1fd32257b2a8f`. The preallocation checks
+used the same compiler binary as the component above.
+The scope-order suite also passed both settings with the updated
+production preallocation compiler SHA-256
+`09ccf9332c2794cb24c65df64b9ad62a4ddd7e74a2a8327cd0fae8c67b851015`.
+The production-preallocation block-function suite passed with both
+settings, including strict and Annex B functions. A fresh VM
+with its compiler disabled reopened native code and verified
+that block closures retained separate environments.
+
+### Published baseline and live ChatGPT
+
+While the managed worker prepared an updated V compiler, a fresh
+signed-out process ran the previously published build
+`6e8231e9b`, executable SHA-256
+`2fceb267f0ce12b75e94026ae8355614c6b70a662614792d8136d2ba8defbc3e`.
+On the built-in display, `tools/test_chatgpt_libjs_guest.py
+--built-in-display` submitted “reply with exactly hello” through the
+configured SOCKS route and observed “hello.” The audit recorded
+1,280,297 native entries, 10,715 compiled bodies and zero script
+errors, with JavaScriptCore uninitialized. The browser and 3 GiB
+guard exited zero. This build predates the new scope layout.
+
+### Published scope build and live ChatGPT
+
+The managed worker built the 33-unit production app and passed the
+headless smoke test. Publication verified the source at `e643b651a`,
+which contains `6bf72f2d2` unchanged. The executable SHA-256 was
+`4469f9b0140508fb8926a99932cbeb2425c1e12424d1ccd423bfb97552364b68`
+and the production compiler SHA-256 was
+`04636e40b3d05585540bc3ed7fb7f31e167018fa5746c0b4f76b37973df6c69f`.
+The browser checks shared a publication lease and pinned the executable.
+
+A fresh signed-out window on the built-in display submitted the same
+prompt over the configured SOCKS proxy and displayed “hello.” The
+LibJS audit recorded 1,251,330 native entries, 9,674 compiled bodies
+and zero script errors. JavaScriptCore stayed uninitialized. The
+browser, verifier and guard exited zero. Peak sampled RSS was
+997,081,088 bytes.
+
+### Same-build cold launch
+
+Four alternating pairs used the same executable, empty private profiles,
+the original archived scripts, a 1024×768 CSS-pixel viewport at 2×
+backing scale and a five-second settle on the built-in display. The
+counter covered exclusive coalition creation through the encoded
+document PNG. Both arms ran Vox with LibJS and retained OS file and
+shader caches.
+
+| Pair | Array path | Inline path | Compiled bodies, array / inline |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,695,341,399 | 23,801,709,948 | 7,453 / 7,206 |
+| 2 | 24,795,666,697 | 23,980,836,259 | 7,335 / 6,688 |
+| 3 | 24,685,652,131 | 23,772,943,120 | 7,333 / 6,948 |
+| 4 | 24,670,088,745 | 23,515,077,549 | 7,587 / 7,204 |
+
+The inline path used 23,787,326,534 median instructions, 3.66% below
+the array path's 24,690,496,765. It compiled fewer bodies in every
+pair. The cold comparison cannot isolate instruction savings from the
+scope change. All eight launches matched content and reference pixels
+and passed the display and ownership checks. Browser, driver and
+guard exits were zero. The guard adopted 16 processes and sampled
+727,433,216 bytes peak RSS. One-minute launch loads ranged from
+32.99 to 43.93.
+
+### Cold launch attempts against Brave
+
+Seven alternating attempts used the same cold archive and display
+conditions. Vox's counter ended at the PNG-encoded marker. The
+Brave interval brackets CDP screenshot delivery and includes target
+setup. Both scopes start at exclusive coalition creation and
+include native window setup. Work outside the measured coalitions
+is excluded.
+
+The archive manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox | Brave interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,008,751,178 | 17,333,030,751–17,342,681,595 | 7,457 |
+| 2 | 25,259,784,742 | 16,787,126,582–16,796,728,000 | 9,095 |
+| 3 | 24,864,854,706 | Ownership check failed | 7,591 |
+| 4 | 24,860,998,799 | 17,344,965,964–17,351,919,181 | 7,587 |
+| 5 | 24,665,787,117 | 16,533,136,092–16,533,491,455 | 7,083 |
+| 6 | 23,791,135,364 | 16,755,191,942–16,768,370,396 | 7,201 |
+| 7 | 24,583,418,717 | 16,795,521,519 | 7,331 |
+
+The third Brave attempt found helper PID 6693 in coalition 31508,
+outside the launch's measured coalition 31510. The check ended
+before capture, with no verified window placement. Browser cleanup
+exited zero. All seven Vox and six other Brave launches passed the
+pixel, content, display, ownership and browser-exit checks. The
+driver and memory guard exited 1. The guard adopted 51 processes
+and sampled 893,501,440 bytes peak RSS. One-minute loads at the
+successful launches ranged from 35.73 to 64.16. This incomplete
+cohort supplies no new cross-browser acceptance result.
+
+### Initial compiler-disabled comparison and cache control correction
+
+Four successive training launches with the inline path passed content,
+pixel, display and ownership checks. The warm seed contained 338 files,
+including 164 bytecode records and 86 native batch receipts. Each revisit
+used a private copy of the same seed with `/usr/bin/false` as the native
+compiler. The seed hashes were verified around the revisits.
+
+The instrumented pair reopened 4,403 native bodies in each arm
+with zero misses and zero new compilation. The array run recorded
+391,797 native entries and 14,187,334 direct steps. The inline run
+recorded 391,795 entries and 14,187,022 direct steps. Browser, driver
+and guard exits were zero. The pair observed 30,941,781,321 and
+21,273,169,718 launch instructions respectively.
+
+The first uninstrumented warm pairs also passed the capture and
+ownership checks. The exact observations are retained below.
+
+| Pair | Array path | Inline path | Background parses, array / inline |
+| ---: | ---: | ---: | ---: |
+| 1 | 29,433,306,939 | 21,026,947,403 | 258 / 96 |
+| 2 | 29,300,073,993 | 21,067,175,753 | 258 / 97 |
+| 3 | 29,253,081,410 | 20,256,990,024 | 258 / 96 |
+| 4 | 29,695,918,044 | 20,453,644,962 | 258 / 96 |
+
+The bytecode cache identity initially included the scope storage
+selector. The array arm therefore reused the native code but did
+162 additional background parses in three pairs and 161 in the
+other pair. These measurements do not isolate identifier storage.
+The cache identity now excludes the selector, and the regression
+checks that an unset selector and both explicit values name the
+same bytecode cache.
+
+The code-cache suite passed with both settings in default GC, no GC
+and production preallocation. All six 3 GiB guarded runtime exits
+were zero. The default-GC and no-GC compiler was V revision
+`33f185e4622076984da7036b9c0398df5969fd2e`. The production compiler
+SHA-256 was
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`.
+The correction is committed as `a15dd873a`.
+
+### Corrected cache comparison
+
+The corrected production bundle was verified at `a15dd873a` and
+passed the headless smoke test. Its 33-unit executable SHA-256 was
+`93f44aa4e9a764adcb66caa14ab457d32b65904c03b3f05bda2440a1aaf47763`.
+A fresh signed-out window on the built-in display displayed “hello”
+through the configured SOCKS route. It recorded 1,261,464 native
+entries, 9,681 compiled bodies and zero script errors. JavaScriptCore
+stayed uninitialized. Browser, verifier and guard exits were zero.
+The guard sampled 1,007,976,448 bytes peak RSS.
+
+Four training launches passed and left 332 pinned files, including
+164 bytecode records and 83 native batch receipts. Every corrected
+revisit started a fresh process from a private copy of that seed.
+The compiler was `/usr/bin/false` and the seed hashes stayed fixed.
+
+The instrumented pair reported 96 background parses and 4,403
+native cache hits in each arm. Both capture and shutdown reported
+zero misses, invalid or pending entries, new compiled bodies,
+compiler invocations and mapped batches. The array arm recorded
+391,695 native entries and 14,191,466 direct steps. The inline arm
+recorded 391,795 entries and 14,187,027 direct steps. All checks
+passed, including the unchanged reference pixels and built-in
+placement. The driver and guard exited zero. The guard adopted
+four processes and sampled 599,801,856 bytes peak RSS.
+
+Four additional alternating pairs kept native diagnostics off and
+used fresh copies of the same seed. Capture and shutdown reported
+zero native misses and zero new native compilation. All eight
+launches passed the content, pixel, ownership and display checks.
+Browser, driver and guard exits were zero. The guard adopted 16
+processes and sampled 617,906,176 bytes peak RSS. One-minute loads
+at launch ranged from 9.13 to 10.58.
+
+| Pair | Array path | Inline path | Native hits, array / inline | Background parses, array / inline |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 20,178,108,983 | 20,444,895,332 | 4,395 / 4,397 | 96 / 96 |
+| 2 | 20,339,853,681 | 21,060,397,519 | 4,395 / 4,403 | 96 / 96 |
+| 3 | 21,105,949,608 | 20,339,693,354 | 4,403 / 4,395 | 96 / 98 |
+| 4 | 20,329,495,899 | 20,405,656,715 | 4,395 / 4,395 | 97 / 96 |
+
+The array median was 20,334,674,790 instructions. The inline median
+was 20,425,276,023.5, an increase of 0.45%. One pair improved and
+three regressed. The corrected warm controls show no whole-page
+saving. The component comparison establishes a reduction in
+the parsing and scope-analysis work.
