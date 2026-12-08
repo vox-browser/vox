@@ -3,6 +3,116 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 scheduling document load completion
+
+The 148-response replay restored to manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+In four instrumented baseline launches, the last of 24 thumbnail
+requests started 191.5–233.1 ms after the main request. In each trace
+the five stylesheet image requests came later. The four baseline
+captures passed and the 3 GiB guard exited zero at 759,349,248 bytes.
+
+Commit `45849fcaf` queues the top-level load completion task
+when the last local blocker clears and the parser is already waiting
+for load delays. Completion runs its microtask checkpoint and
+rechecks the stream, child-frame delays and resources discovered
+during layout. The production receipt `20261208-170448-500a0eec`
+verified the 33-unit parallel C executable with SHA-256
+`caded8dcf3b8d176d280943abe036af7dc5f26fe5d1d542179c95c340e327f6e`.
+Build and smoke guards exited zero at 12,303,073,280 and 34,750,464
+sampled bytes. The direct completion marker was absent in the three
+enabled diagnostic launches. This was consistent with the progress
+check still being queued while `DOMContentLoaded` ran.
+
+The first build won three of seven same-build pairs against
+`VOX_RETAIN_PARSER_LOAD_PROGRESS_TURN=1`, with a 1.811 ms paired
+median delay. It won all seven settled Brave pairs with 16.17%
+less elapsed time by the paired median (ratio 0.83828), leaving
+189.964 ms to the 30% target. Without an added settle it won all
+seven Brave pairs with 38.00% less elapsed time (ratio 0.62004).
+Every capture passed the reference, post order, script hash and LibJS
+audits. All browser and guard exits were zero. One-minute launch loads
+were 4.17–4.48, 4.17–5.36 and 5.01–5.39 respectively. The guards
+sampled 754,352,128, 1,132,150,784 and 1,200,111,616 bytes,
+adopting all seven Brave roots in each cross-browser cohort.
+
+Commit `41d39385a` starts the load continuation from the early
+`DOMContentLoaded` task on eligible top-level pages. Pending
+scripts still resume through the ordinary progress check. The full
+default-GC parser end-state suite and the focused browser preallocation
+tests passed with V `5efa06d`, `-enable-globals` and `-memory-limit 10G`
+with either task order. The new cases cover task order, leaving the
+document interactive until the load task runs, multiple blockers, and
+a microtask that starts another load.
+
+Receipt `20261208-170920-59e1bc8a` verified the 33-unit parallel
+production executable with SHA-256
+`8f9ec09c43114a15c5280b556069f3d209af3bc40f2b50c7d4f1f9ff1a75c9ac`.
+Build and smoke guards exited zero at 11,428,282,368 and 87,457,792
+sampled bytes. This build took the direct completion path once in each
+of three instrumented launches. All three control launches used the
+previous task order. All six captures passed the existing audits.
+
+| Pair | Continuation (ms) | Control (ms) | Continuation, repeat (ms) | Control, repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1170.030 | 1162.704 | 1161.376 | 1144.732 |
+| 2 | 1160.392 | 1164.692 | 1168.288 | 1160.117 |
+| 3 | 1166.853 | 1161.072 | 1146.609 | 1162.468 |
+| 4 | 1161.117 | 1156.653 | 1159.149 | 1159.814 |
+| 5 | 1176.085 | 1138.319 | 1159.117 | 1146.804 |
+| 6 | 1161.066 | 1170.780 | 1176.160 | 1173.728 |
+| 7 | 1156.182 | 1149.725 | 1158.057 | 1165.177 |
+
+The first settled cohort started with the control and the second
+started with the continuation. The continuation added 5.781 and
+2.432 ms at the paired medians. Launch loads were 4.13–4.84 and
+4.26–4.62. The 3 GiB guards sampled 752,386,048 and 757,137,408 bytes.
+In a same-build trial without an added settle, the continuation won
+four of seven pairs and saved 4.462 ms at the paired median. Its guard
+sampled 743,899,136 bytes at launch loads of 4.19–4.32.
+
+In the cross-browser comparison, the continuation build took 15.45%
+less time with the 750 ms settle (ratio 0.84551 and a 199.520 ms
+shortfall to 30%). Without an added settle it took 38.12% less time
+(ratio 0.61876). Vox won all seven pairs in both cohorts. Launch loads
+were 3.85–4.28 and 4.27–4.68. The respective guards sampled
+1,120,354,304 and 1,200,865,280 bytes, adopting seven Brave roots each.
+Every browser and guard exited zero. All measurements kept the exact
+per-engine pixel references, 25 ordered posts, five original external
+script hashes, and verified actual LibJS execution. A fresh direct
+request still redirected to Reddit sign-in.
+
+Commit `2ca094681` reverted both scheduling experiments after the
+two settled controls showed a delay. The parser source and tests
+match their pre-experiment contents, and the default-GC parser suite
+passed after the revert. Receipt `20261208-171352-be8a7582` verified the
+restored 33-unit parallel C executable with SHA-256
+`c35f04d2fd7235ba55f9116ebdf9021d3b1763e402db33766234cfebe23c03c1`.
+Build and smoke guards exited zero at 11,459,723,264 and 25,804,800
+sampled bytes.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1228.292 | 1345.027 | 377.315 | 590.132 |
+| 2 | 1150.695 | 1364.003 | 375.936 | 604.308 |
+| 3 | 1162.948 | 1363.225 | 369.771 | 603.643 |
+| 4 | 1160.276 | 1355.322 | 362.422 | 619.285 |
+| 5 | 1154.287 | 1357.213 | 363.815 | 601.658 |
+| 6 | 1158.255 | 1366.343 | 372.207 | 615.827 |
+| 7 | 1161.999 | 1372.695 | 361.883 | 601.178 |
+
+The restored build won all seven pairs in each scope. The cohort
+with the 750 ms settle started with Brave. Vox took 14.95% less
+elapsed time by the paired median (ratio 0.85048), leaving a
+204.238 ms median shortfall against 30%. The slowest Vox divided
+by the fastest Brave was 0.91321. The cohort without an added
+settle started with Vox. Vox took 39.53% less time (ratio 0.60469).
+The slowest Vox divided by the fastest Brave was 0.63937.
+Launch loads were 4.31–5.16 and 4.37–4.54. The guards adopted seven
+Brave roots each and sampled 1,161,592,832 and 1,128,448,000 bytes.
+All browsers and guards exited zero. Every capture passed its
+existing exact RGBA reference and the content, script and runtime audits.
+
 ## December 8 background preloads before initial layout
 
 Four instrumented baseline launches on receipt `20261208-164454-d3ee5e16`
