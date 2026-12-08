@@ -4514,6 +4514,13 @@ pub fn property_maximum_value_count(property_id PropertyID) uint {
 
 pub fn resolve_legacy_value_alias(property_id PropertyID, keyword Keyword) ?Keyword {
 	return match property_id {
+		.webkit_box_orient {
+			match keyword {
+				.block_axis { Keyword.vertical }
+				.inline_axis { Keyword.horizontal }
+				else { none }
+			}
+		}
 		.overflow {
 			match keyword {
 				.overlay { Keyword.auto }
@@ -4836,7 +4843,7 @@ fn property_accepts_keyword_string(property_id PropertyID, value string) bool {
 			lowercase_value == 'none'
 		}
 		.webkit_box_orient {
-			lowercase_value in ['horizontal', 'vertical']
+			lowercase_value in ['horizontal', 'vertical', 'block-axis', 'inline-axis']
 		}
 		.webkit_font_smoothing {
 			lowercase_value in ['auto', 'none', 'antialiased', 'subpixel-antialiased']

@@ -2180,6 +2180,8 @@ pub enum Keyword {
 	triangle
 	sesame
 	pinch_zoom
+	block_axis
+	inline_axis
 }
 
 pub fn (keyword Keyword) is_css_wide_keyword() bool {
@@ -3121,11 +3123,15 @@ pub fn string_from_keyword(keyword Keyword) string {
 		.over { 'over' }
 		.no_limit { 'no-limit' }
 		.pinch_zoom { 'pinch-zoom' }
+		.block_axis { 'block-axis' }
+		.inline_axis { 'inline-axis' }
 	}
 }
 
 pub fn keyword_from_string(input string) ?Keyword {
 	name := to_ascii_lowercase(input)
+	if name == 'block-axis' { return .block_axis }
+	if name == 'inline-axis' { return .inline_axis }
 	if name == 'mixed' { return .mixed }
 	if name == 'sideways' { return .sideways }
 	if name == 'cap' { return .cap }
