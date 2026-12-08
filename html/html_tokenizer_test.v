@@ -144,6 +144,32 @@ fn test_quoted_attribute_runs_keep_token_payload_and_spans_across_stream_chunks(
 	assert actual.attribute('b')? == 'plain\n<not-a-tag> & last'
 }
 
+fn test_closed_quoted_attribute_run_compacts_only_committed_positions() {
+	prefix := '日本語😀\n'.repeat(500) + 'end'
+	mut tokenizer := HTMLTokenizer.new(prefix + '&notit;"')
+	tokenizer.consume_quoted_attribute_run(`"`, .no)
+	assert tokenizer.nth_last_position(0) == Position{500, 3}
+	assert tokenizer.peek_code_point(0, .no)? == rune(`&`)
+	if !retain_quoted_attribute_positions {
+		assert tokenizer.source_positions.len == 1
+	}
+
+	source := '<i a="' + prefix + '&notit;&&#xZ&notin;&#13;\r\n😀" b=second c=\'last\'>x</i>'
+	mut closed := HTMLTokenizer.new(source)
+	mut streamed := HTMLTokenizer.create()
+	streamed.append_to_input_stream(source)
+	first := closed.next_token()?
+	assert first == streamed.next_token()?
+	assert first.attribute('a')? == prefix + '&notit;&&#xZ∉\r\n😀'
+	assert first.attribute('b')? == 'second'
+	assert first.attribute('c')? == 'last'
+	assert closed.next_token()? == streamed.next_token()?
+	assert closed.next_token()? == streamed.next_token()?
+	assert streamed.next_token() == none
+	streamed.close_input_stream()
+	assert closed.next_token()? == streamed.next_token()?
+}
+
 fn test_open_stream_can_pause_during_fixed_lookahead() {
 	mut tokenizer := HTMLTokenizer.create()
 	tokenizer.append_to_input_stream('<!DOC')

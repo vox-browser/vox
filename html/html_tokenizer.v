@@ -5,6 +5,7 @@ import os
 import strings
 
 const disable_quoted_attribute_runs = os.getenv('VOX_DISABLE_QUOTED_ATTRIBUTE_RUNS') != ''
+const retain_quoted_attribute_positions = os.getenv('VOX_RETAIN_QUOTED_ATTRIBUTE_POSITIONS') == '1'
 
 // Translation of Libraries/LibWeb/HTML/Parser/HTMLTokenizer.{h,cpp}.
 //
@@ -382,20 +383,35 @@ fn (mut t HTMLTokenizer) consume_quoted_attribute_run(quote rune, stop StopAtIns
 	if end == start { return }
 	run := unsafe { t.decoded_input[start..end] }
 	t.current_builder << run
-	// Keep the scalar path's full position history, including when a token is
-	// suspended and the next chunk resumes it through a character reference.
 	position_count := t.source_positions.len
 	if position_count > 0 {
 		mut position := t.source_positions[position_count - 1]
-		unsafe { t.source_positions.grow_len(run.len) }
-		for index, code_point in run {
-			if code_point == `\n` {
-				position.line++
-				position.column = 0
-			} else {
-				position.column++
+		if t.input_stream_closed && stop == .no && !retain_quoted_attribute_positions {
+			// The literal prefix is committed to the attribute builder. A later
+			// reference can rewind only the input beginning at its own ampersand,
+			// and the closing quote supplies the next attribute boundary.
+			for code_point in run {
+				if code_point == `\n` {
+					position.line++
+					position.column = 0
+				} else {
+					position.column++
+				}
 			}
-			unsafe { t.source_positions[position_count + index] = position }
+			t.source_positions[0] = position
+			t.source_positions.trim(1)
+		} else {
+			// An insertion-point or streaming pause retains the scalar history.
+			unsafe { t.source_positions.grow_len(run.len) }
+			for index, code_point in run {
+				if code_point == `\n` {
+					position.line++
+					position.column = 0
+				} else {
+					position.column++
+				}
+				unsafe { t.source_positions[position_count + index] = position }
+			}
 		}
 	}
 	t.prev_offset = end - 1
