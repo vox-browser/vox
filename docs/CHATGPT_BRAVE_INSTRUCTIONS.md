@@ -68740,3 +68740,173 @@ or new compilation in every launch. The fourth control reopened
 ten additional native bodies. The first three pairs had equal
 cache-hit counts and each favored the new path. The cold
 full-page effect remains unresolved.
+
+## Skip cookie work on responses without Set-Cookie
+
+The archived ChatGPT fixture contains 311 responses and 4,397 header
+fields with zero Set-Cookie fields. The transport previously cloned
+each eligible response's header list, lowercased its names, and
+parsed URLs for cookie storage even when the field list was empty.
+The new path scans the original header list, retains each cookie
+value in wire order, and skips URL work on empty lists. Repeated
+fields, commas in expiry dates, raw-name compatibility, credential
+checks and redirect ordering are preserved.
+`VOX_DIRECT_RESPONSE_COOKIES=0` selects the previous path.
+
+### Focused checks
+
+The component executable used V revision
+`186321afeef7198a8e52144fde8aa929a1b10f44`, 33 C units and
+`-enable-globals -memory-limit 10G -prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+It replayed the archive's header lists and empty cookie prep, or
+compared extraction on a mixed subset of 63 lists with repeated
+synthetic cookie fields in 42 of them. Each extracted list
+was compared against the previous implementation before timing.
+The timed mixed observations each returned 1,529,136 cookie bytes.
+The driver and 3 GiB guard exited zero.
+
+| Fixture | Previous median | Direct median | Reduction |
+| --- | ---: | ---: | ---: |
+| Archived empty responses, 27,990 per run | 1,526,246,014 | 51,181,181 | 96.65% |
+| Mixed header extraction, 27,972 per run | 176,649,258 | 72,838,995 | 58.77% |
+
+The values below are calling-thread retired instructions. Each
+paired observation lists previous followed by direct.
+
+| Pair | Archived | Mixed |
+| ---: | ---: | ---: |
+| 1 | 1,527,369,395 / 51,164,873 | 177,035,823 / 72,884,790 |
+| 2 | 1,526,302,737 / 51,291,162 | 177,051,317 / 72,997,044 |
+| 3 | 1,529,510,696 / 51,132,126 | 176,310,416 / 72,764,578 |
+| 4 | 1,526,179,473 / 51,181,181 | 177,056,886 / 72,959,708 |
+| 5 | 1,525,159,423 / 51,132,183 | 176,649,258 / 72,820,426 |
+| 6 | 1,524,809,544 / 51,296,667 | 176,484,723 / 72,769,141 |
+| 7 | 1,526,246,014 / 51,202,923 | 175,108,536 / 72,838,995 |
+
+The header list, cookie session and native curl suites passed
+with both settings in default GC, no GC and production preallocation.
+The initial full GC curl control with the usual pipe wait failed the
+existing burst concurrency assertion (one connection instead of more
+than one). The full curl suites then passed with
+`VOX_DISABLE_CURL_PIPEWAIT=1`. Separate production redirect-only runs
+passed with normal pipe wait under both settings. That case covers
+a 103 response whose cookie is ignored, repeated mixed-case cookie
+fields, an expiry containing a comma, and the cookie header for
+the next hop.
+
+### Published build and live chat
+
+The first feature build passed the headless smoke test. The managed
+worker superseded it because the source inputs changed during the
+build. Its next attempt was interrupted during C compilation.
+The browser checks used a subsequently published 33-unit production
+build verified at `6e8231e9b`, which includes `e064a486d` unchanged.
+Its executable SHA-256 was
+`2fceb267f0ce12b75e94026ae8355614c6b70a662614792d8136d2ba8defbc3e`.
+That bundle passed the headless smoke test and remained pinned by a
+shared publication lease throughout the browser checks.
+
+In a fresh signed-out process on the built-in display,
+`tools/test_chatgpt_libjs_guest.py --built-in-display` submitted
+“reply with exactly hello” over the configured SOCKS route and
+observed “hello” in the conversation. The audit recorded 1,266,935
+native entries, 10,098 compiled bodies and zero script errors.
+JavaScriptCore stayed uninitialized. The browser, verifier and guard
+exited zero. The guard sampled 999,014,400 bytes peak RSS.
+
+### Cold launch against Brave
+
+Seven alternating pairs used original archived author scripts, empty
+private profiles, a five-second settle and a 1024×768 CSS-pixel
+viewport at 2× backing scale on the built-in display. The runs
+retained OS filesystem and shader caches. Replay served the frozen
+responses at their original origin.
+
+The counters start at exclusive resource coalition creation and
+include native window setup. Vox ends at the PNG-encoded marker.
+The Brave interval brackets CDP screenshot delivery and includes
+target setup. The counts exclude work outside the owned coalitions.
+
+The archived manifest and 2048×1536 reference PNG SHA-256 hashes
+were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`. Its executable and framework
+hashes were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox | Brave interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,194,507,298 | 16,705,803,601–16,727,882,225 | 3,744 |
+| 2 | 23,263,483,238 | 16,825,796,289–16,862,007,020 | 4,766 |
+| 3 | 23,285,442,191 | 16,692,411,202–16,710,799,845 | 4,766 |
+| 4 | 23,496,880,269 | 16,675,881,879–16,694,075,631 | 5,284 |
+| 5 | 23,898,503,794 | 16,877,505,624–16,887,330,714 | 5,542 |
+| 6 | 24,982,151,341 | 16,795,611,351–16,799,861,860 | 9,064 |
+| 7 | 24,701,533,650 | 16,734,684,928–16,742,088,807 | 7,328 |
+
+All 14 browser processes exited zero and passed the full content,
+reference pixel, ownership and built-in display checks. The Vox
+captures recorded LibJS execution, zero script errors and no
+JavaScriptCore initialization. The driver and guard exited 1 because
+the instruction target failed. The guard adopted 55 processes and
+sampled 884,064,256 bytes peak RSS. One-minute host load at launch
+ranged from 4.41 to 92.45.
+
+The Vox median was 23,496,880,269 instructions. The Brave median
+lower bound was 16,734,684,928. The highest Vox upper bound divided by
+the lowest Brave lower bound was 1.4981. The 5% target required
+`2,498,215,134,100 <= 1,584,208,778,505`, which failed.
+
+### Same-build cookie controls
+
+Four uninstrumented cold pairs shared the published executable and
+the archived launch conditions above. Both arms used LibJS and
+differed only in the cookie-work setting. All eight launches
+matched the expected content and pixels and passed ownership and
+built-in display checks. Browser, driver and guard exits were zero.
+The guard adopted 16 processes and sampled 772,390,912 bytes
+peak RSS. One-minute launch loads ranged from 65.97 to 79.90 on this
+18-CPU host.
+
+| Pair | Previous | Direct | Compiled bodies, previous / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,579,664,873 | 23,635,383,616 | 6,433 / 6,428 |
+| 2 | 24,614,681,813 | 24,476,141,683 | 6,573 / 6,437 |
+| 3 | 23,786,537,624 | 23,756,661,925 | 6,431 / 6,050 |
+| 4 | 23,579,004,184 | 24,651,758,141 | 6,825 / 7,074 |
+
+The medians were 23,683,101,248.5 and 24,140,401,804 instructions,
+a 1.83% increase. Two pairs improved and two regressed. Compilation
+counts and host load differed, leaving the whole-page effect
+unresolved.
+
+In a separate instrumented pair, the direct path skipped cookie
+preparation 255 times before capture. Both launches passed the
+same content, pixel, ownership and placement checks. The previous
+path used 23,922,626,660 instructions and compiled 7,073 bodies.
+The direct path used 23,920,127,734 instructions and compiled
+7,071 bodies. Browser, driver and guard exits were zero. The guard
+adopted four processes and sampled 733,741,056 bytes peak RSS.
+This pair confirms the new path ran.
+
+### Compiler-disabled cache reuse
+
+Four training launches used the direct cookie path, starting with
+an empty native cache and retaining it between launches. All four
+passed the content, pixel, ownership and placement checks. The
+training driver and guard exited zero. The seed contained 336
+files, including 164 bytecode records and 85 native batch receipts.
+The revisit pair used fresh processes and private copies of the
+same seed, with `/usr/bin/false` as the native compiler. The seed
+hashes matched before and after the revisits.
+
+Both fresh launches reopened 4,403 compiled bodies at capture
+and shutdown. The previous and direct paths recorded 391,795
+and 391,699 native entries, with 14,187,032 and 14,191,244 direct
+steps respectively. Both recorded zero misses, invalid or pending
+entries, new compiled bodies, compiler invocations and mapped
+batches. They passed the content, pixel, ownership and placement
+checks. Browser, driver and guard exits were zero. The guard
+adopted four processes and sampled 595,443,712 bytes peak RSS.
+This instrumented pair verifies reuse across both settings.
