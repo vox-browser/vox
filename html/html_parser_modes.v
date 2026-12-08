@@ -400,6 +400,7 @@ fn (mut p HTMLParser) handle_after_head(mut token HTMLToken) {
 fn (mut p HTMLParser) after_head_anything_else(mut token HTMLToken) {
 	mut synth := HTMLToken.make_start_tag('body')
 	p.insert_html_element(synth)
+	p.frameset_ok = true
 	p.insertion_mode = .in_body
 	p.process_using_the_rules_for(.in_body, mut token)
 }
