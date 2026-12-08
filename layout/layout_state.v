@@ -474,18 +474,24 @@ fn (mut u UsedValues) set_node(node &NodeWithStyle, containing_block_used_values
 	if width := resolve_definite_size(node, computed, computed.size_value(.width), containing_block_used_values, true, u) {
 		// Constraints clamp a resolved axis; an indefinite axis has no size to
 		// clamp until its formatting context resolves it later.
-		min_width := resolve_definite_size(node, computed, computed.size_value(.min_width), containing_block_used_values, true, u)
+		minimum_width := computed.size_value(.min_width)
+		min_width := if minimum_width.is_auto() && !size_has_keyword_calc_size(minimum_width) {
+			?CSSPixels(none)
+		} else {
+			resolve_definite_size(node, computed, minimum_width, containing_block_used_values, true, u)
+		}
 		max_width := resolve_definite_size(node, computed, computed.size_value(.max_width), containing_block_used_values, true, u)
 		u.content_width_ = clamp_to_max_dimension_value(width)
 		u.has_definite_width_ = true
-		if minimum := min_width {
-			if u.content_width_.raw_value() < minimum.raw_value() {
-				u.content_width_ = clamp_to_max_dimension_value(minimum)
-			}
-		}
+		// The minimum wins when it is greater than the maximum.
 		if maximum := max_width {
 			if u.content_width_.raw_value() > maximum.raw_value() {
 				u.content_width_ = clamp_to_max_dimension_value(maximum)
+			}
+		}
+		if minimum := min_width {
+			if u.content_width_.raw_value() < minimum.raw_value() {
+				u.content_width_ = clamp_to_max_dimension_value(minimum)
 			}
 		}
 	}
@@ -494,14 +500,15 @@ fn (mut u UsedValues) set_node(node &NodeWithStyle, containing_block_used_values
 		max_height := resolve_definite_size(node, computed, computed.size_value(.max_height), containing_block_used_values, false, u)
 		u.content_height_ = clamp_to_max_dimension_value(height)
 		u.has_definite_height_ = true
-		if minimum := min_height {
-			if u.content_height_.raw_value() < minimum.raw_value() {
-				u.content_height_ = clamp_to_max_dimension_value(minimum)
-			}
-		}
+		// The minimum wins when it is greater than the maximum.
 		if maximum := max_height {
 			if u.content_height_.raw_value() > maximum.raw_value() {
 				u.content_height_ = clamp_to_max_dimension_value(maximum)
+			}
+		}
+		if minimum := min_height {
+			if u.content_height_.raw_value() < minimum.raw_value() {
+				u.content_height_ = clamp_to_max_dimension_value(minimum)
 			}
 		}
 	}
