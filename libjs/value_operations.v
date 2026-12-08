@@ -293,9 +293,20 @@ fn number_binary_operation(x f64, y f64, op OpCode) f64 {
 		.sub { x - y }
 		.mul { x * y }
 		.div { x / y }
-		.mod_ { math.fmod(x, y) }
+		.mod_ { number_remainder(x, y) }
 		else { number_exponentiate(x, y) }
 	}
+}
+
+@[inline]
+fn number_remainder(dividend f64, divisor f64) f64 {
+	const_max_safe_integer := f64(9007199254740991)
+	if dividend > 0 && divisor > 0 && dividend <= const_max_safe_integer && divisor <= const_max_safe_integer
+		&& f64(i64(dividend)) == dividend && f64(i64(divisor)) == divisor {
+		return f64(i64(dividend) % i64(divisor))
+	}
+	// Keep fractions, infinities, NaN, zero divisors and signed zero on fmod.
+	return math.fmod(dividend,divisor)
 }
 
 // 7.1.6 ToInt32 for a Number. In-range values truncate directly; NaN fails both
