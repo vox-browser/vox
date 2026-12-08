@@ -3,6 +3,181 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 parser readiness and buffered images
+
+Commit `e614c3592` queues `DOMContentLoaded` at parser EOF when the active
+document has no deferred scripts or pending module evaluation. Delivery
+still runs asynchronously, after the microtask checkpoint. The default-GC
+parser end-state suite and the two focused preallocation regressions passed
+with V `5efa06d`, `-enable-globals`, and `-memory-limit 10G`. The full
+preallocation suite failed the deferred-script trace and container-style
+child-arena assertions with both the new and original task order.
+
+Receipt `20261208-162247-500f13df` verified `e614c3592` in 33 parallel
+production C units with executable SHA-256
+`ffcfc3d57e35203a65260bc7568ca01f9e9b0825b72ba18ff2bb62420ab7cf4d`.
+Build and smoke guards exited zero and sampled 12,343,967,744 and
+29,163,520 peak bytes. An earlier build was superseded by a source
+change. The next worker stopped before publishing and its queued
+request completed after the worker restarted.
+
+The matched control sets `VOX_RETAIN_PARSER_END_PROGRESS_TURN=1` on
+the same executable. Starting with the control and alternating,
+the early queue won five of seven pairs and saved 7.524 ms at
+the paired median. Launch loads were 9.63–12.06 and the guard
+sampled 755,908,608 bytes. Two instrumented pairs still rebuilt
+the layout tree inside `offsetWidth`, spending 7.846–8.416 ms in
+those second rebuilds. The guard for that probe exited zero at
+751,960,064 bytes.
+
+Commit `b79392897` tried a 32 ms initial layout wait. The frame suite
+passed under preallocation with both 32 ms and the 16 ms control
+(`VOX_OLD_REDDIT_READINESS_LAYOUT_WAIT_MS=16`). Receipt
+`20261208-162929-c7fb5943` verified the 33-unit build with executable
+SHA-256 `4a038d104e081b0fc4123d28ba4f52d7b18f84b467a52e01e5decb5178f70fb2`.
+Build and smoke guards exited zero at 12,370,132,992 and 26,132,480
+sampled bytes. At launch loads of 5.55–6.18 the 32 ms arm won two
+of seven same-build pairs and added 12.115 ms at the paired median.
+Its guard sampled 754,335,744 bytes. In three diagnostic pairs,
+all six documents were interactive, stylesheet-unblocked and
+eligible to wait. In three of those six loads the first layout tree
+already existed when the shell checked whether to wait. Buffered
+image completions could trigger this early layout through script
+state synchronization. The diagnostic guard sampled 755,662,848
+bytes and exited zero.
+
+| Pair | Early parser queue (ms) | Brave (ms) | 32 ms wait (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1156.433 | 1485.419 | 1209.167 | 1431.025 |
+| 2 | 1154.033 | 1356.616 | 1271.120 | 1437.605 |
+| 3 | 1158.134 | 1389.708 | 1212.180 | 1446.736 |
+| 4 | 1162.336 | 1376.502 | 1280.247 | 1466.810 |
+| 5 | 1152.324 | 1370.254 | 1329.884 | 1415.837 |
+| 6 | 1160.809 | 1367.730 | 1331.968 | 1599.034 |
+| 7 | 1168.558 | 1357.510 | 1232.652 | 1467.812 |
+
+Vox won all seven pairs in each cross-browser cohort. The parser build
+took 15.56% less time at the paired median (ratio 0.84441), leaving a
+198.784 ms median shortfall against 30%. The 32 ms build took 15.50%
+less time (ratio 0.84497), leaving 212.645 ms. The highest Vox divided
+by the lowest Brave time was 0.86138 and 0.94076 respectively.
+Launch loads were 12.06–15.43 and 6.02–6.65. The guards adopted all
+seven Brave roots and sampled 1,129,234,432 and 1,129,578,496 bytes.
+
+All timed captures and guards exited zero. The runs used the same
+148-response archive, 1024×768 at 1×, fresh processes and profiles,
+retained OS caches, and launch through completed document PNG with
+the shared 750 ms settling period. Each capture passed its exact
+per-engine pixel reference, 25 ordered posts, five script response
+hashes and its runtime audit. The replay uses the public August 23
+snapshot with a synthetic guest cookie, fixed timestamp clock and
+fixed sign-up banner variant. Vox executed LibJS and left
+JavaScriptCore uninitialized. Brave was Chromium `158.0.8127.108`
+with app executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+
+Commit `766174715` restores 16 ms and arms the wait before buffered image
+completions can synchronize shell layout. The preallocation frame suite
+passed with the new and original order
+(`VOX_RETAIN_INITIAL_IMAGE_LAYOUT_ORDER=1`). The focused fixture covers
+consumption of the buffered callback, asynchronous script-state replay,
+synchronous geometry, and release at readiness or deadline. Its compiler
+guard sampled 5,949,587,456 bytes. Receipt `20261208-163429-c933bf0b`
+verified the 33-unit production executable with SHA-256
+`529c014df96204bc665e791c46916d85a23f8c98e6cccdf5a0564d30d62bf0a8`.
+The checkout also had this report's pending edits. Build and smoke
+guards exited zero at 11,434,459,136 and 89,309,184 sampled bytes.
+
+In four instrumented pairs, the new order armed the wait before shell
+layout every time. The original order had already laid out two of the
+four documents when it reached the wait. Three of the four new-order
+captures needed one layout-tree rebuild, compared with two of four
+in the control. All eight captures passed. The 3 GiB guard sampled
+753,762,304 bytes and exited zero.
+
+| Pair | Wait armed first (ms) | Original image order (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1215.874 | 1234.315 | 1207.319 | 1523.925 |
+| 2 | 1196.782 | 1235.046 | 1189.541 | 1477.712 |
+| 3 | 1190.833 | 1213.976 | 1236.158 | 1425.463 |
+| 4 | 1213.089 | 1209.744 | 1188.946 | 1441.606 |
+| 5 | 1228.813 | 1234.751 | 1198.283 | 1429.597 |
+| 6 | 1197.250 | 1196.433 | 1178.624 | 1414.602 |
+| 7 | 1198.779 | 1198.643 | 1187.419 | 1432.189 |
+
+The new order won four same-executable pairs, saving 5.938 ms at the
+paired median. That cohort started with the control and alternated.
+Vox won all seven Brave pairs with 17.09% less elapsed time at the
+paired median (ratio 0.82909). The median lead was 244.770 ms and
+the median shortfall against 30% was 184.886 ms. The highest Vox
+time divided by the lowest Brave time was 0.87386. Launch loads
+were 7.09–7.90 and 6.36–7.09 respectively. All 28 captures passed
+the same audits and exits were zero. The guards sampled
+758,710,272 and 1,185,710,080 bytes. The Brave guard adopted all
+seven roots.
+
+Three unprofiled same-build probes each ran seven alternating pairs.
+Disabling the persistent LibJS native and bytecode caches won all
+seven and saved 15.195 ms at the paired median on fresh profiles.
+The guard sampled 755,073,024 bytes at launch loads of 4.51–5.09.
+Disabling initial background preloads won one pair and added 9.991 ms,
+with 756,711,424 peak bytes at loads of 4.87–5.67. Disabling load
+render throttling won three pairs and added 0.965 ms, with
+753,188,864 peak bytes at loads of 4.99–5.60. All 42 captures passed
+and all exits were zero. The production settings stayed enabled.
+
+A direct unsigned-in HTTP request on December 8 still reached Reddit's
+sign-in page. It returned HTTP 200 at the login URL, so the comparison
+covers the archived listing.
+
+### Image cache request filtering
+
+Commit `23a93f382` reuses the image request's filter decision when
+checking the disk cache. Rewritten addresses and replacement responses
+keep their existing paths. The preallocation async-image suite passed
+with the new path and with `VOX_RETAIN_IMAGE_CACHE_REQUEST_FILTER=1`.
+It checks the first layout's cached image and cache lookup behavior
+for original, rewritten and replaced requests.
+
+Receipt `20261208-164149-0c3b34d4` verified the 33-unit production
+build with executable SHA-256
+`20006966c8f3fecc1b60cc767a330bf490ba71c2583b7f6e7432f9f75d56856a`.
+The only pending edits were to this report. Build and smoke guards
+exited zero at 11,453,710,336 and 34,144,256 sampled bytes. In two
+separate diagnostic pairs, image request filter calls fell from 289
+to 243 across two loads per arm. The stylesheet, script and
+main-resource filter call counts were identical. All four diagnostic
+captures passed and the guard exited zero at 749,666,304 bytes.
+
+| Pair | Filter reused (ms) | Filter repeated (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1149.462 | 1139.561 | 1154.031 | 1429.465 |
+| 2 | 1149.862 | 1153.444 | 1146.259 | 1359.936 |
+| 3 | 1151.809 | 1160.461 | 1155.922 | 1384.817 |
+| 4 | 1159.146 | 1159.519 | 1146.042 | 1367.074 |
+| 5 | 1148.084 | 1149.428 | 1160.607 | 1376.468 |
+| 6 | 1147.260 | 1151.849 | 1157.495 | 1372.267 |
+| 7 | 1156.188 | 1161.805 | 1154.353 | 1369.434 |
+
+Reusing the filter decision won six pairs with a 3.582 ms median
+paired saving. The alternating cohort started with the control.
+Vox won all seven alternating Brave pairs with 15.71% less elapsed
+time at the paired median (ratio 0.84288). The median lead was
+215.861 ms and the median shortfall against 30% was 194.304 ms.
+The highest Vox time divided by the lowest Brave time was 0.85343.
+Launch loads were 5.26–6.05 and 4.92–8.22 in table order. Both
+cohorts passed every capture audit and exit check. The guards sampled
+757,268,480 and 1,125,646,336 bytes, adopting all seven Brave roots.
+
+The final same-executable comparison enabled or disabled the early
+parser queue, image/layout ordering and filter reuse together.
+Starting with the control and alternating, the enabled/control times
+were 1154.093/1162.394, 1160.319/1164.089, 1154.729/1153.930,
+1156.219/1154.167, 1161.321/1154.330, 1147.031/1148.666, and
+1152.019/1157.767 ms. The three changes won four pairs and saved
+1.635 ms at the paired median. Every capture and exit passed. Launch
+loads were 6.52–7.72 and the guard sampled 755,564,544 bytes.
+
 ## December 8 stylesheet indexing
 
 Commit `90b63e514` indexes selectors and keyframes in the same effective
