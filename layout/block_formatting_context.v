@@ -792,13 +792,8 @@ fn (mut bfc BlockFormattingContext) layout_block_level_box(mut state LayoutState
 				none
 			}
 			measuring_state.populate_node_from(mut state, box)
-			mut ancestor := box_as_node.containing_block()
-			for ancestor != none {
-				ancestor_node := ancestor or { break }
-				ancestor_styled := unsafe { &Node(ancestor_node) }.as_node_with_style() or { break }
-				measuring_state.populate_node_from(mut state, ancestor_styled)
-				ancestor = unsafe { &Node(ancestor_node) }.containing_block()
-			}
+			// A surrounding measurement can stop before the root of the containing-block chain.
+			populate_intrinsic_containing_block_chain(mut measuring_state, mut state, box_as_node)
 			mut measuring_values := measuring_state.get_mutable(box)
 			measured := layout_inside_independent_formatting_context_with_mode(mut measuring_state, box_as_node, mut measuring_values, bfc.layout_mode, AvailableSpace.new(AvailableSize.make_definite(css_px(content_width)), AvailableSize.make_indefinite()))
 			minimum := clamp_content_height_for_node(mut measuring_state, box, measuring_values, CSSPixels.new(0), containing_block_height)
