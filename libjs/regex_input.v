@@ -92,21 +92,24 @@ pub fn (input RegexInput) ranges_equal(left_start uint, right_start uint, length
 	return true
 }
 
-pub fn regex_decode_code_point(unicode bool, input RegexInput, position uint) u32 {
-	if unicode && is_utf16_high_surrogate(input.code_unit(position)) && position + 1 < input.len()
-		&& is_utf16_low_surrogate(input.code_unit(position + 1)) {
-		return 0x10000 + ((u32(input.code_unit(position)) - 0xd800) << 10) +
-			(u32(input.code_unit(position + 1)) - 0xdc00)
+@[inline]
+pub fn regex_code_point_and_len(unicode bool,input RegexInput,position uint) (u32,uint) {
+	unit := input.code_unit(position)
+	if unicode && is_utf16_high_surrogate(unit) && position+1 < input.len() {
+		next := input.code_unit(position+1)
+		if is_utf16_low_surrogate(next) { return 0x10000+((u32(unit)-0xd800)<<10)+(u32(next)-0xdc00),uint(2) }
 	}
-	return u32(input.code_unit(position))
+	return u32(unit),uint(1)
 }
 
-pub fn regex_code_point_len(unicode bool, input RegexInput, position uint) uint {
-	if unicode && is_utf16_high_surrogate(input.code_unit(position)) && position + 1 < input.len()
-		&& is_utf16_low_surrogate(input.code_unit(position + 1)) {
-		return 2
-	}
-	return 1
+pub fn regex_decode_code_point(unicode bool,input RegexInput,position uint) u32 {
+	point,_ := regex_code_point_and_len(unicode,input,position)
+	return point
+}
+
+pub fn regex_code_point_len(unicode bool,input RegexInput,position uint) uint {
+	_,length := regex_code_point_and_len(unicode,input,position)
+	return length
 }
 
 pub fn regex_copy_captures_to_out(registers []i32, capture_count u32, mut output []i32) {
