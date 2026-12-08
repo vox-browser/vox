@@ -106,19 +106,25 @@ struct FetchTraceTestRecord {
 	url         string
 	status      u16
 	body_method string
+	promise_id  u32
+	job_id      u64
+	rejected    bool
 }
 
 fn fetch_trace_records_by_target() !map[string][]FetchTraceTestRecord {
 	mut records := []FetchTraceTestRecord{}
 	mut urls := map[u64]string{}
+	mut promises := map[u32]u64{}
 	for line in os.read_lines(document_fetch_trace_path)! {
 		record := json2.decode[FetchTraceTestRecord](line)!
 		if record.event == 'target' { urls[record.id] = record.url }
+		if record.event == 'body_called' && record.promise_id != 0 { promises[record.promise_id] = record.id }
 		records << record
 	}
 	mut records_by_target := map[string][]FetchTraceTestRecord{}
 	for record in records {
-		if target := urls[record.id] { records_by_target[target] << record }
+		id := if record.event.starts_with('reaction_') { promises[record.promise_id] } else { record.id }
+		if target := urls[id] { records_by_target[target] << record }
 	}
 	return records_by_target
 }
@@ -159,16 +165,18 @@ fn test_native_fetch_trace_reports_body_conversion_and_rejections_after_headers(
 	mut host, mut vm, mut document, mut seen := native_fetch_fixture()!
 	defer { host.close(); document.finalize() }
 	native_fetch_eval(mut vm, '
-		var received=0, unusable=false, invalid=false, failed=false;
+		var received=0, thrown=false, unusable=false, invalid=false, failed=false;
 		fetch("./trace-body-ok").then(async response=>{
 			var copy=response.clone();
-			received=(await copy.json()).answer;
+			var json=copy.json();
+			json.then(()=>{throw 19}).catch(e=>{thrown=e===19});
+			received=(await json).answer;
 			await copy.json().catch(e=>{unusable=e instanceof TypeError});
 		});
 		fetch("./trace-body-bad-json").then(response=>response.json()).catch(e=>{invalid=e instanceof SyntaxError});
 	')!
 	native_fetch_drain(mut vm)
-	assert native_fetch_eval(mut vm, 'received===42&&unusable&&invalid')!.as_bool()
+	assert native_fetch_eval(mut vm, 'received===42&&thrown&&unusable&&invalid')!.as_bool()
 	mut streamed := fetch.Body.streaming()
 	seen.streaming_response_body = streamed
 	native_fetch_eval(mut vm, 'fetch("./trace-body-stream").then(response=>response.json()).catch(()=>{failed=true});')!
@@ -190,6 +198,21 @@ fn test_native_fetch_trace_reports_body_conversion_and_rejections_after_headers(
 		assert events.map(it.event) == expected
 		assert events.all(it.body_method == 'json')
 		assert events.all(it.url == '')
+	}
+	ok := records[base + 'ok']
+	converted := ok.filter(it.event == 'body_converted')[0]
+	unusable := ok.filter(it.event == 'body_unusable')[0]
+	assert converted.promise_id != 0 && unusable.promise_id != converted.promise_id
+	assert ok.filter(it.promise_id == converted.promise_id && it.event.starts_with('reaction_')).map(it.event) == [
+		'reaction_enqueued', 'reaction_enqueued', 'reaction_started', 'reaction_threw', 'reaction_started', 'reaction_returned',
+	]
+	unusable_jobs := ok.filter(it.promise_id == unusable.promise_id && it.event.starts_with('reaction_'))
+	assert unusable_jobs.map(it.event) == ['reaction_enqueued', 'reaction_started', 'reaction_returned']
+	assert unusable_jobs.all(it.rejected)
+	for suffix in ['bad-json', 'stream'] {
+		jobs := records[base + suffix].filter(it.event.starts_with('reaction_'))
+		assert jobs.map(it.event) == ['reaction_enqueued', 'reaction_started', 'reaction_returned']
+		assert jobs.all(it.rejected && it.job_id == jobs[0].job_id)
 	}
 }
 

@@ -37,6 +37,23 @@ def cache_receipt(*, lookup_only=False):
 
 
 class GuestAuditTest(unittest.TestCase):
+    def test_reactions_are_joined_to_the_exact_body_promise(self):
+        path = '/unauth-mweb/sentinel/chat-requirements/finalize'
+        target = dict(event='target', id=4, url='https://chatgpt.com' + path, at_us=1)
+        body = dict(event='body_called', id=4, promise_id=11, body_method='json', at_us=2)
+        reaction = dict(event='reaction_started', promise_id=11, job_id=3, rejected=False, at_us=7)
+        records = [dict(event='enabled'), target, body, dict(body, promise_id=12, body_method='text'),
+                   reaction, dict(reaction, promise_id=12, job_id=4, rejected=True),
+                   dict(reaction, promise_id=13, job_id=5)]
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'fetch.jsonl'
+            log.write_text(''.join(json.dumps(record) + '\n' for record in records))
+            events = conversation_fetch_lifecycle(log)['events']
+        self.assertEqual(events[-2:], [
+            dict(reaction, id=4, path=path, body_method='json'),
+            dict(reaction, id=4, path=path, body_method='text', promise_id=12, job_id=4, rejected=True),
+        ])
+
     def test_body_events_keep_the_method_and_do_not_include_payloads(self):
         path = '/unauth-mweb/sentinel/chat-requirements/finalize'
         with tempfile.TemporaryDirectory() as folder:

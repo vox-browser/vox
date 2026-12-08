@@ -289,6 +289,7 @@ mut:
 	global_symbol_registry_ map[string]GlobalSymbolRegistryEntry
 
 	promise_jobs                       []PromiseJob
+	promise_reaction_trace_jobs         u64
 	intrinsic_promise_capability       PromiseCapabilityExecutor
 	promise_jobs_external bool
 	kept_objects []Value
@@ -352,6 +353,7 @@ pub mut:
 	host_enqueue_finalization_registry_cleanup_job fn (mut registry FinalizationRegistry) = unsafe { nil }
 	host_enqueue_promise_job                       fn (job PromiseJob, realm ?&Realm) = unsafe { nil }
 	host_make_job_callback                         fn (callback FunctionObject) &JobCallback = unsafe { nil }
+	host_trace_promise_reaction fn (promise_id u32, job_id u64, rejected bool, phase PromiseReactionTracePhase) = unsafe { nil }
 	host_get_code_for_eval                         fn (object &Object) ?&PrimitiveString = unsafe { nil }
 	host_ensure_can_compile_strings                fn (realm &Realm, parameter_strings []Utf16String, body_string Utf16String, code_string Utf16String, compilation_type CompilationType, parameter_args []Value, body_arg Value) ! = unsafe { nil }
 	host_ensure_can_add_private_element            fn (mut object Object) ! = unsafe { nil }

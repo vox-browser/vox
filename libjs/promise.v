@@ -29,6 +29,7 @@ mut:
 	// bit also represents a pair with no handlers and no result capability.
 	first_reaction PromiseReactionPair
 	has_first_reaction bool
+	reaction_trace_id u32
 	additional_reactions []PromiseReactionPair
 }
 
@@ -67,9 +68,9 @@ fn (mut promise Promise) enqueue_pending_reactions(mut vm VM, rejects bool, valu
 	first := promise.first_reaction
 	additional := promise.additional_reactions
 	promise.clear_pending_reactions()
-	enqueue_promise_reaction(mut vm, first.select(rejects), value)
+	enqueue_promise_reaction(mut vm, first.select(rejects), value, promise.reaction_trace_id)
 	for pair in additional {
-		enqueue_promise_reaction(mut vm, pair.select(rejects), value)
+		enqueue_promise_reaction(mut vm, pair.select(rejects), value, promise.reaction_trace_id)
 	}
 }
 

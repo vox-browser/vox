@@ -14,6 +14,7 @@ const document_fetch_trace_path = os.getenv('VOX_LIBJS_FETCH_TRACE')
 
 __global document_fetch_trace_enabled_ u64
 __global document_fetch_trace_id_ u64
+__global document_fetch_promise_trace_id_ u64
 
 enum DocumentFetchTraceEvent {
 	called
@@ -49,11 +50,37 @@ fn trace_document_fetch_target(id u64, address string, base_address string) {
 }
 
 fn trace_document_fetch(id u64, event DocumentFetchTraceEvent, address string, status u16) {
-	write_document_fetch_trace(id, event, address, status, '')
+	write_document_fetch_trace(id, event, address, status, '', 0)
 }
 
-fn trace_document_fetch_body(id u64, event DocumentFetchTraceEvent, method string) {
-	write_document_fetch_trace(id, event, '', 0, method)
+struct DocumentFetchBodyTrace {
+	fetch_id u64
+	method string
+	promise_id u32
+}
+
+fn begin_document_fetch_body_trace(mut vm libjs.VM, capability &libjs.JSPromiseCapability, id u64, method string) DocumentFetchBodyTrace {
+	if id == 0 { return DocumentFetchBodyTrace{} }
+	serial := stdatomic.add_u64(&document_fetch_promise_trace_id_, 1)
+	mut promise_id := u32(0)
+	if serial <= u64(max_u32) && capability.tag_promise_reactions(u32(serial)) {
+		promise_id = u32(serial)
+		vm.host_trace_promise_reaction = trace_document_fetch_promise_reaction
+	}
+	return DocumentFetchBodyTrace{fetch_id: id, method: method, promise_id: promise_id}
+}
+
+fn (trace DocumentFetchBodyTrace) emit(event DocumentFetchTraceEvent) {
+	write_document_fetch_trace(trace.fetch_id, event, '', 0, trace.method, trace.promise_id)
+}
+
+fn trace_document_fetch_promise_reaction(promise_id u32, job_id u64, rejected bool, phase libjs.PromiseReactionTracePhase) {
+	scratch := platform.begin_thread_scratch('LibJS Fetch reaction trace receipt')
+	defer { scratch.finish() }
+	mut file := os.open_append(document_fetch_trace_path) or { return }
+	defer { file.close() }
+	at_us := time.now().unix_micro()
+	file.write_string('{"event":"reaction_${phase}","promise_id":${promise_id},"job_id":${job_id},"rejected":${rejected},"at_us":${at_us}}\n') or {}
 }
 
 fn (mut host Host) wrap_traced_fetch_response(native &fetch.ResponseObject, trace_id u64) libjs.Value {
@@ -65,7 +92,7 @@ fn (host &Host) fetch_response_trace_id(native &fetch.ResponseObject) u64 {
 	return if document_fetch_trace_path == '' { u64(0) } else { host.fetch_response_trace_ids[voidptr(native)] }
 }
 
-fn write_document_fetch_trace(id u64, event DocumentFetchTraceEvent, address string, status u16, body_method string) {
+fn write_document_fetch_trace(id u64, event DocumentFetchTraceEvent, address string, status u16, body_method string, promise_id u32) {
 	if id == 0 { return }
 	scratch := platform.begin_thread_scratch('LibJS Fetch trace receipt')
 	defer { scratch.finish() }
@@ -73,5 +100,5 @@ fn write_document_fetch_trace(id u64, event DocumentFetchTraceEvent, address str
 	defer { file.close() }
 	safe_url := address.replace('\\', '\\\\').replace('"', '\\"')
 	at_us := time.now().unix_micro()
-	file.write_string('{"id":${id},"event":"${event}","url":"${safe_url}","status":${status},"at_us":${at_us},"body_method":"${body_method}"}\n') or {}
+	file.write_string('{"id":${id},"event":"${event}","url":"${safe_url}","status":${status},"at_us":${at_us},"body_method":"${body_method}","promise_id":${promise_id}}\n') or {}
 }

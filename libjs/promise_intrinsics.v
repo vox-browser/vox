@@ -419,38 +419,62 @@ fn perform_promise_then(mut vm VM, mut promise Promise, fulfilled Value, rejecte
 	pair := PromiseReactionPair{fulfilled: on_fulfilled, rejected: on_rejected, capability: capability}
 	match promise.state {
 		.pending { promise.append_pending_reaction(mut vm, pair) }
-		.fulfilled { enqueue_promise_reaction(mut vm, pair.select(false), promise.result) }
+		.fulfilled { enqueue_promise_reaction(mut vm, pair.select(false), promise.result, promise.reaction_trace_id) }
 		.rejected {
 			if !promise.is_handled { vm.host_promise_rejection_tracker(mut promise, .handle) }
-			enqueue_promise_reaction(mut vm, pair.select(true), promise.result)
+			enqueue_promise_reaction(mut vm, pair.select(true), promise.result, promise.reaction_trace_id)
 		}
 	}
 	promise.set_is_handled()
 }
 
-fn enqueue_promise_reaction(mut vm VM, reaction PromiseReaction, value Value) {
+fn enqueue_promise_reaction(mut vm VM, reaction PromiseReaction, value Value, trace_id u32) {
 	owner := &vm
+	realm := if reaction.handler != unsafe { nil } { reaction.handler.callback.realm() } else { none }
+	if trace_id != 0 && reaction.handler != unsafe { nil } && vm.host_trace_promise_reaction != unsafe { nil } {
+		vm.promise_reaction_trace_jobs++
+		trace := PromiseReactionTraceJob{promise_id: trace_id, job_id: vm.promise_reaction_trace_jobs}
+		trace.emit(vm, reaction.rejects, .enqueued)
+		job := fn [owner, reaction, value, trace] () !Value {
+			mut vm := unsafe { &VM(owner) }
+			return run_promise_reaction(mut vm, reaction, value, trace)
+		}
+		vm.host_enqueue_promise_job(job, realm)
+		return
+	}
 	job := fn [owner, reaction, value] () !Value {
 		mut vm := unsafe { &VM(owner) }
-		vm.consume_execution_budget()!
-		mut result := value
-		mut rejects := reaction.rejects
-		if reaction.handler != unsafe { nil } {
-			mut function := unsafe { &JobCallback(reaction.handler) }
-			if returned := vm.host_call_job_callback(mut function, js_undefined(), [value]) {
-				result = returned
-				rejects = false
-			} else {
-				if !is_throw_completion(err) { return err }
-				result = thrown_value(err)
-				rejects = true
-			}
-		}
-		if reaction.capability != unsafe { nil } {
-			reaction.capability.settle(mut vm, rejects, result)!
-		}
-		return js_undefined()
+		return run_promise_reaction(mut vm, reaction, value, PromiseReactionTraceJob{})
 	}
-	realm := if reaction.handler != unsafe { nil } { reaction.handler.callback.realm() } else { none }
 	vm.host_enqueue_promise_job(job, realm)
+}
+
+fn run_promise_reaction(mut vm VM, reaction PromiseReaction, value Value, trace PromiseReactionTraceJob) !Value {
+	vm.consume_execution_budget() or {
+		trace.emit(vm, reaction.rejects, .interrupted)
+		return err
+	}
+	mut result := value
+	mut rejects := reaction.rejects
+	if reaction.handler != unsafe { nil } {
+		mut function := unsafe { &JobCallback(reaction.handler) }
+		trace.emit(vm, reaction.rejects, .started)
+		if returned := vm.host_call_job_callback(mut function, js_undefined(), [value]) {
+			trace.emit(vm, reaction.rejects, .returned)
+			result = returned
+			rejects = false
+		} else {
+			if !is_throw_completion(err) {
+				trace.emit(vm, reaction.rejects, .interrupted)
+				return err
+			}
+			trace.emit(vm, reaction.rejects, .threw)
+			result = thrown_value(err)
+			rejects = true
+		}
+	}
+	if reaction.capability != unsafe { nil } {
+		reaction.capability.settle(mut vm, rejects, result)!
+	}
+	return js_undefined()
 }
