@@ -69173,3 +69173,207 @@ was 20,425,276,023.5, an increase of 0.45%. One pair improved and
 three regressed. The corrected warm controls show no whole-page
 saving. The component comparison establishes a reduction in
 the parsing and scope-analysis work.
+
+## Pack descriptor flags separately from shared LibJS shape keys
+
+Two traced archived Vox launches passed the full content, ownership,
+unchanged PNG and built-in display checks. The executable SHA-256 was
+`3501e2c02864d0effe4057dae5f1e8ef2a8be206e9adcfc930b1b999f64d8e8c`.
+They recorded 30,075,113,440 and 29,580,174,999 main-thread instructions
+through PNG encoding with tracing enabled. One stack sample contained
+seven property hash leaves. Two went through shape transitions,
+including a replacement of an existing descriptor. The stack sample
+SHA-256 was
+`20844bac66df7883bf8760532810f18564011720ae0980d23bc16f91cc0fdd50`.
+The sample and guarded replay exited zero.
+
+Updating a descriptor keeps the shape's ordered keys. The new path
+keeps a rolling hash of the keys and four descriptor bits per property,
+covering all sixteen slots. A descriptor change reuses the key hash.
+Append and update paths can still reach the same cached shape, and
+cache hits check the actual keys and flags. Enumerator eligibility
+uses the existing summary unless the update removes an enumerable
+name, in which case it checks the remaining names. The flag
+`VOX_SHAPE_PACKED_ATTRIBUTES=0` selects the previous hash in the same
+executable.
+
+### Calling-thread component checks
+
+Seven matched pairs per fixture alternated fresh processes. The
+descriptor fixtures each made 200,000 updates to the final property of
+a sixteen-key ordinary object. The append fixtures made 16,000 objects
+with sixteen keys, sharing one layout or selecting from 129 final keys.
+Each run checked values and the resulting key count after timing.
+The guard exited zero and sampled 70,418,432 bytes of peak RSS.
+
+The probe executable SHA-256 was
+`864ca518a8d4ba58f97cf7df63e801c0898b7673ebd80d3674ed34fce257ba9d`.
+The V production-preallocation compiler SHA-256 was
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`.
+The build used `-memory-limit 10G -enable-globals -prod -parallel-cc
+-prealloc -gc none -d vox_js_heap`.
+
+| Fixture | Previous median | Packed median | Median change | Pairs lower |
+| --- | ---: | ---: | ---: | ---: |
+| Descriptor changes, long names | 1,181,919,586 | 524,039,865 | -55.66% | 7/7 |
+| Descriptor changes, short names | 881,244,777 | 512,113,062 | -41.89% | 7/7 |
+| Append the same layout | 191,877,152 | 192,150,498 | +0.14% | 2/7 |
+| Append branching layouts | 226,409,567 | 226,557,527 | +0.07% | 1/7 |
+
+Exact values list previous followed by packed.
+
+| Pair | Long names | Short names | Repeated append | Branching append |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,181,359,963 / 525,236,856 | 880,713,796 / 512,217,284 | 192,271,438 / 192,150,498 | 226,101,706 / 226,544,568 |
+| 2 | 1,181,676,310 / 525,984,012 | 882,067,008 / 513,561,838 | 191,862,494 / 192,314,496 | 226,638,123 / 226,643,163 |
+| 3 | 1,181,919,586 / 523,890,232 | 880,652,861 / 512,179,829 | 191,729,832 / 192,426,918 | 226,295,395 / 226,756,696 |
+| 4 | 1,182,066,613 / 524,039,865 | 881,244,777 / 510,723,589 | 191,879,463 / 191,978,151 | 226,453,941 / 226,646,813 |
+| 5 | 1,181,859,454 / 523,507,323 | 882,484,857 / 511,879,344 | 192,183,167 / 191,895,300 | 226,431,377 / 226,557,527 |
+| 6 | 1,182,787,908 / 524,417,642 | 882,960,324 / 512,113,062 | 191,877,152 / 192,227,795 | 226,409,567 / 226,299,576 |
+| 7 | 1,182,413,938 / 523,741,690 | 880,831,039 / 511,653,543 | 191,781,080 / 192,092,664 | 226,334,215 / 226,553,257 |
+
+The compiler rejected result propagation in the initial test driver.
+Its corrected preliminary
+run measured 1,176,183,703 / 521,834,181 instructions for descriptor
+changes and 189,846,398 / 189,935,682 for repeated append. Those counts
+precede the final field placement and paired probes.
+
+### Focused checks
+
+Object-shape and `for…in` suites passed with both settings in default
+GC, no GC and production preallocation. The native named and indexed
+property-read suites passed under both preallocation settings.
+All 16 focused runtime receipts exited zero under the 3 GiB guard.
+The new regression changes the last of sixteen descriptor slots and
+the last enumerable string key, while retaining an enumerable symbol.
+It checks that the changed layout shares the direct layout's shape,
+that the old shape retains its enumeration flags, and that the two
+objects retain their own values. Default-GC and no-GC checks ran on V
+revision `33f185e4622076984da7036b9c0398df5969fd2e`.
+
+### Production build and live ChatGPT
+
+The managed 33-unit build at `f56726bbe` passed the headless smoke
+check. All candidate browser runs pinned executable SHA-256
+`348d68d64327255fa4b367f955d06ac708081a93716ffad79702a4316dbc4e4e`
+under a shared publication lease. The earlier sampled build and both
+candidate settings reported the same native ABI
+`fa4a49801aa78c4f91eb1fb8c0938e2af0553762b1f25950583296a60c2ed15a`.
+
+A fresh signed-out window on the built-in display submitted
+“reply with exactly hello” through the configured SOCKS route and
+displayed “hello.” LibJS recorded 1,223,737 native entries and 9,902
+compiled bodies with zero script errors. JavaScriptCore stayed
+uninitialized. Browser, verifier and guard exits were zero. Peak
+sampled RSS was 970,604,544 bytes.
+
+A separate instrumented replay counted 6,256 packed descriptor updates
+before capture with the new path enabled. The control recorded zero.
+Both captures passed content, reference pixels, ownership and built-in
+display checks. Previous and packed runs used 24,701,636,016 and
+23,935,475,556 launch instructions and compiled 6,698 and 5,794 bodies
+respectively. Browser, driver and guard exits were zero. The guard
+adopted four processes and sampled 731,955,200 bytes peak RSS.
+The instrumentation establishes execution of the new path.
+
+### Same-build cold launch
+
+Four alternating pairs used empty private profiles and the original
+archived author scripts. Both arms ran Vox with LibJS and used the
+1024×768 CSS-pixel viewport, 2× backing scale and five-second settle
+on the built-in display. Replay served the frozen response bytes at
+their original origin. The runs retained OS file and shader caches.
+The counter covers exclusive resource coalition creation through
+encoded document PNG availability.
+
+| Pair | Previous | Packed | Compiled bodies, previous / packed |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,537,363,486 | 23,589,952,846 | 6,182 / 6,433 |
+| 2 | 23,446,853,431 | 23,464,161,039 | 5,671 / 5,665 |
+| 3 | 24,634,159,240 | 23,435,678,798 | 5,412 / 5,541 |
+| 4 | 24,554,204,199 | 23,446,559,690 | 9,231 / 5,794 |
+
+The packed path's median was 23,455,360,364.5 instructions, 4.44%
+below the previous path's 24,545,783,842.5. Three pairs used fewer
+instructions. Native compilation counts varied, particularly in
+pair four. All eight launches passed the pixel, content, display
+and process ownership checks. Browser, driver and guard exits were
+zero. The guard adopted 16 processes and sampled 777,797,632 bytes
+peak RSS. One-minute loads ranged from 8.49 to 11.87.
+
+### Cold launch against Brave
+
+Seven alternating pairs used the same cold archive, viewport, settle,
+and display conditions. Counters start at exclusive coalition creation
+and include native window setup. Vox ends at its PNG-encoded marker.
+The Brave interval brackets CDP screenshot delivery and includes target
+setup. Work outside the measured coalitions is excluded.
+
+The archive manifest and unchanged reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox | Brave interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,667,288,396 | 17,222,190,226–17,246,700,736 | 5,151 |
+| 2 | 23,990,520,614 | 16,852,320,308–16,867,660,681 | 6,947 |
+| 3 | 24,682,345,955 | 16,907,582,360–16,937,736,736 | 7,205 |
+| 4 | 23,176,267,978 | 16,851,464,064–16,890,470,129 | 4,256 |
+| 5 | 23,441,216,505 | 16,916,828,347–16,951,371,820 | 4,512 |
+| 6 | 23,274,614,462 | 16,944,314,377–16,948,953,223 | 4,006 |
+| 7 | 23,164,909,497 | 16,941,179,551–16,956,561,928 | 4,134 |
+
+All 14 launches passed the pixel, content, built-in placement,
+process ownership and browser-exit checks. Every Vox capture executed
+LibJS without JavaScriptCore initialization and reported zero script
+errors. The guard adopted 54 processes and sampled 885,637,120 bytes
+peak RSS. One-minute loads ranged from 7.69 to 12.08.
+
+The Vox median was 23,441,216,505 instructions. The Brave median
+lower bound was 16,916,828,347. The highest Vox upper bound divided
+by the lowest Brave lower bound was 1.4647. The driver and guard
+exited 1 because the 5% target failed
+(`2,468,234,595,500 <= 1,600,889,086,080`).
+
+### Native cache reuse
+
+Four training launches passed the content, pixel, placement and
+ownership checks. The seed contained 336 files, including 164 bytecode
+records and 85 native batch receipts. Each timed revisit used a fresh
+process, a private copy of the pinned seed and `/usr/bin/false` as
+its native compiler. Seed hashes matched before and after the replays.
+
+The instrumented revisit reopened 4,401 native bodies with the previous
+path and 4,395 with the packed path. At capture and shutdown both
+reported zero misses, invalid or pending entries, new compiled bodies,
+compiler invocations and mapped batches. Previous and packed arms
+recorded 391,788 and 391,777 native entries, with 14,188,988 and
+14,186,746 direct steps. Their launch totals were 20,658,311,074
+and 20,685,845,326 instructions. Both passed content, pixel,
+display and ownership checks. Browser, driver and guard exits were zero.
+The guard adopted four processes and sampled 596,836,352 bytes peak RSS.
+
+Four additional pairs disabled native tracing and used the same seed
+and compiler policy. All eight captures matched the reference and
+passed the content, display and ownership checks.
+
+| Pair | Previous | Packed | Native hits, previous / packed |
+| ---: | ---: | ---: | ---: |
+| 1 | 21,215,042,204 (cache check failed) | 20,456,453,103 | 4,394 / 4,395 |
+| 2 | 20,191,456,761 | 20,206,315,043 | 4,395 / 4,395 |
+| 3 | 20,393,212,132 | 20,172,926,360 | 4,397 / 4,395 |
+| 4 | 20,030,149,560 | 20,295,530,956 | 4,395 / 4,395 |
+
+The first control recorded nine native misses. The disabled compiler
+returned 1, and the capture and shutdown cache receipts retained that
+error. Its browser exited zero. The other seven launches recorded zero
+misses and new compilation in both receipts. The driver and guard
+exited 1 because of the failed cache check. The guard adopted 16
+processes and sampled 636,993,536 bytes peak RSS. One-minute loads at
+the successful launches ranged from 5.07 to 5.99. The three complete
+pairs split one improvement and two regressions. The incomplete cohort
+leaves the whole-page warm effect unresolved.
