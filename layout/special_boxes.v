@@ -1222,10 +1222,12 @@ pub fn FieldSetBox.new(document &dom.Document, element &dom.Element, computed_va
 	// behave as inline-block. Otherwise, it is expected to behave as flow-root.
 	// This changes only the layout-facing display, not the computed value.
 	display := box.computed_values_.display()
-	if display.is_flow_inside() {
+	keeps_display := (display.is_flex_inside() && !display.is_webkit_box_inside())
+		|| display.is_grid_inside()
+	if !keeps_display && !display.is_none() {
 		mut values := unsafe { &css.MutableComputedValues(box.computed_values_) }
-		values.set_display(css.Display.from_outside_inside_and_list_item(display.outside(), .flow_root,
-			display.list_item()))
+		outside := if display.is_inline_outside() { css.DisplayOutside.inline_ } else { css.DisplayOutside.block }
+		values.set_display(css.Display.from_outside_inside(outside, .flow_root))
 	}
 	return box
 }

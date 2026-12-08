@@ -1944,7 +1944,7 @@ pub fn (c &ComputedProperties) clone_for_button_content_box(display Display) &Co
 // positioned independently. Flex layout and alignment apply to this anonymous
 // content wrapper instead.
 pub fn (mut c ComputedProperties) take_properties_for_fieldset_content_box() &ComputedProperties {
-	display := if c.display().is_flex_inside() {
+	display := if c.display().is_flex_inside() && !c.display().is_webkit_box_inside() {
 		Display.from_outside_inside(.block, .flex)
 	} else {
 		Display.from_short(.flow_root)
