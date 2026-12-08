@@ -10,8 +10,8 @@ import re
 import subprocess
 import sys
 
-V_REVISION = 'e56410795a17252decb76e8f253ff5b1431569d6'
-VC_REVISION = '35748fb7a452583e69efef0f86e60d0ba1618acf'
+V_REVISION = 'acae6eac6c8be96ad00457e9160590d2fc1038f3'
+VC_REVISION = '9fe5bde72d08bc60ee8213e8862ddfa17a4dcae8'
 UI2_REVISION = 'f18e784d96a27991974ef8cfdd25b33830a9f067'
 
 
@@ -212,14 +212,16 @@ def main():
     (compiler / 'manifest.json').write_text(json.dumps(dict(
         sha256=digest(wrapper), scoped_compiler_sha256=digest(compiler / 'v'),
         bootstrap=str(compiler / 'v-seed'), vlib=str(compiler / 'vlib'))) + '\n')
-    # The Linux overlay stages the standalone clip helper itself. For older
-    # tags with the helper in the Metal upload file, stage it in the dependency.
+    # The current V library and the Linux overlay provide the standalone helper.
     clip_source = source / 'tools/ui2/gg_document_clip.v'
     if clip_source.exists():
         clip = clip_source.read_text()
     else:
         clip = portable_clip((source / 'tools/ui2/gg_document_image.v').read_text())
-        (compiler / 'vlib/gg/canvas/vox_document_clip.v').write_text(clip)
+        canvas = compiler / 'vlib/gg/canvas'
+        # An older tagged build needs its own implementation under the native
+        # helper's current name so the library still has one definition.
+        (canvas / 'document_clip.v').write_text(clip)
     environment.update(V_BIN=str(wrapper))
     for key in ('VOX_MATCH_SCOPE_CC', 'VOX_MATCH_SCOPE_RECEIPT'):
         environment.pop(key, None)
