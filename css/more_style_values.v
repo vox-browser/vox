@@ -1971,7 +1971,11 @@ pub fn (style_value RadialSizeStyleValue) properties_equal(other RadialSizeStyle
 				}
 			}
 			StyleValue {
-				if other_component !is StyleValue || !component.equals(&other_component) {
+				if other_component !is StyleValue {
+					return false
+				}
+				other_value := other_component as StyleValue
+				if !component.equals(&other_value) {
 					return false
 				}
 			}
