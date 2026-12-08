@@ -66988,6 +66988,23 @@ The staged compiler added `-prod -parallel-cc -prealloc -gc none
 The exact upstream AST comparison passed 99 of 100 fixtures and
 reproduced the existing `classes.js` mismatch.
 
+### Full application-module key compatibility
+
+The same production-preallocation probe checked both key paths against all
+289 successful `.js` responses under `chatgpt.com/unauth-mweb/assets/`
+in the frozen archive. Each body matched the recorded byte count and
+SHA-256 before the run. The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+
+Both settings exited zero and prepared 14,941 bodies, queuing 14,918
+keys. Every module had the same body and key counts and the same
+sorted key-list digest. The name-sorted TSV of module names, prepared
+counts, queued counts and per-module key-list digests had SHA-256
+`6b86d0563bca47ed7f4d1fb3e16b2bb1722250a1ceee978667c7a6418614deda`.
+The 3 GiB guard exited zero with 426,999,808 bytes sampled peak RSS.
+This probe prepared code and derived cache keys without executing the
+site or starting a native compiler.
+
 ### Production build and display availability
 
 Managed receipt `20261208-083121-67e54595` published the feature in a
