@@ -1,6 +1,7 @@
 module libjs
 
 import os
+import datatypes
 import time
 import math.big
 
@@ -295,7 +296,7 @@ mut:
 	weak_ref_targets_until_idle []Value
 	running_promise_jobs bool
 	promise_job_errors []IError
-	finalization_registry_cleanup_jobs []FinalizationRegistry
+	finalization_registry_cleanup_jobs datatypes.Deque[FinalizationRegistry]
 
 	empty_string_                  &PrimitiveString = unsafe { nil }
 	single_ascii_character_strings []&PrimitiveString
@@ -1308,12 +1309,12 @@ pub fn (vm &VM) promise_job_count() int {
 }
 
 pub fn (mut vm VM) run_queued_finalization_registry_cleanup_jobs() {
-	for vm.finalization_registry_cleanup_jobs.len > 0 {
-		mut registry := vm.finalization_registry_cleanup_jobs.pop()
+	for !vm.finalization_registry_cleanup_jobs.is_empty() {
+		mut registry := vm.finalization_registry_cleanup_jobs.pop_front() or { break }
 		// FIXME: Handle any uncaught exceptions here.
 		registry.cleanup(mut vm) or {
 			if registry.has_empty_cells() {
-				vm.finalization_registry_cleanup_jobs << registry
+				vm.finalization_registry_cleanup_jobs.push_back(registry)
 			}
 		}
 	}
@@ -1321,11 +1322,11 @@ pub fn (mut vm VM) run_queued_finalization_registry_cleanup_jobs() {
 
 // 9.10.4.1 HostEnqueueFinalizationRegistryCleanupJob ( finalizationRegistry ), https://tc39.es/ecma262/#sec-host-cleanup-finalization-registry
 pub fn (mut vm VM) enqueue_finalization_registry_cleanup_job(mut registry FinalizationRegistry) {
-	vm.finalization_registry_cleanup_jobs << registry
+	vm.finalization_registry_cleanup_jobs.push_back(registry)
 }
 
 pub fn (vm &VM) finalization_registry_cleanup_job_count() int {
-	return vm.finalization_registry_cleanup_jobs.len
+	return vm.finalization_registry_cleanup_jobs.len()
 }
 
 // 27.2.1.9 HostPromiseRejectionTracker ( promise, operation ), https://tc39.es/ecma262/#sec-host-promise-rejection-tracker
@@ -1438,7 +1439,7 @@ pub fn (vm &VM) gather_roots(mut roots HeapRoots) {
 	for _, entry in vm.global_symbol_registry_ {
 		roots.add(voidptr(entry.symbol))
 	}
-	for registry in vm.finalization_registry_cleanup_jobs {
+	for registry in vm.finalization_registry_cleanup_jobs.array() {
 		roots.add(finalization_registry_identity(registry))
 	}
 	for context in vm.context_chain() {
