@@ -8,7 +8,7 @@ fn test_native_image_request_poll_does_not_allocate_while_waiting_or_idle() {
 	defer { document.finalize() }
 	mut loader := &BrowserImageRequestLoader{
 		document: document
-		results:  chan BrowserImageTransferResult{cap: 8}
+		results:  chan PreloadedResource{cap: 8}
 	}
 	mut app := &BrowserApp{ document: document, image_request_loader: loader }
 	// Outstanding work and a completely idle loader both use the same empty

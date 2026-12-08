@@ -97,13 +97,8 @@ fn test_polled_image_completion_does_not_queue_a_replay_after_its_prepared_frame
 		if refill_image_queue_on_main {
 			loader.transfers.active = 1
 		}
-		loader.results <- BrowserImageTransferResult{
-			resource: PreloadedResource{
-				url: address
-				source_url: document.url.serialize()
-				body: base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=').bytestr()
-			}
-		}
+		loader.results <- PreloadedResource{url:address,source_url:document.url.serialize(),
+			body:base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=').bytestr()}
 		before := C.vox_test_document_preparation_begin()
 		defer { C.vox_test_document_preparation_end() }
 		app.begin_frame_preparation()

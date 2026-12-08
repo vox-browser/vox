@@ -1659,7 +1659,9 @@ fn browser_decoded_image_data_for_type(resource_url dom.URL, bytes []u8, mime_es
 		return browser_decode_svg_image(resource_url, bytes)
 	}
 	if deferred := browser_deferred_png_bitmap(bytes, share_encoded_bytes) {
-		return browser_bitmap_decoded_image(resource_url, deferred)
+		decoded := html.BitmapDecodedImageData.create([html.BitmapDecodedImageFrame{frame: dom.DecodedImageFrame_.create(deferred)}], 0, false)
+		decoded.set_is_cors_cross_origin(resource_url.scheme() in ['http', 'https'])
+		return decoded
 	}
 	mut bitmap := browser_decode_raster_image_bytes(bytes)!
 	bitmap.native_resource_replay_compatible = browser_raster_can_share_native_pixels(bytes)
@@ -1670,10 +1672,6 @@ fn browser_decoded_image_data_for_type(resource_url dom.URL, bytes []u8, mime_es
 				bytes.data, uint(bytes.len), 0)
 		}
 	}
-	return browser_bitmap_decoded_image(resource_url, bitmap)
-}
-
-fn browser_bitmap_decoded_image(resource_url dom.URL, bitmap &dom.Bitmap_) html.DecodedImageData {
 	decoded := html.BitmapDecodedImageData.create([html.BitmapDecodedImageFrame{frame: dom.DecodedImageFrame_.create(bitmap)}], 0, false)
 	// Legacy cache entries contain only encoded bytes, without final redirect
 	// origins or response headers. Keep those remote pixels opaque to readback.

@@ -1,7 +1,5 @@
 module main
 
-import adblock
-import dom
 import encoding.base64
 
 // An 8x4 4:2:0 JPEG; the expected pixels are libjpeg-turbo's default decode.
@@ -30,55 +28,6 @@ fn test_native_jpeg_decoding_leaves_profiles_and_other_formats_to_stb() {
 	assert native_jpeg_bitmap(base64.decode(native_jpeg_test_icc_image)) == none
 	assert native_jpeg_bitmap('GIF89a'.bytes()) == none
 	assert native_jpeg_bitmap([]u8{}) == none
-}
-
-fn test_worker_jpeg_thumbnail_matches_document_decode_and_respects_limits() {
-	$if macos {
-		bytes := base64.decode(native_jpeg_test_image)
-		reference := native_jpeg_bitmap(bytes) or { panic('missing native JPEG decode') }
-		below_limit := decode_browser_jpeg_thumbnail(bytes, uint(reference.data.len - 1))
-		assert below_limit.pixels == unsafe { nil }
-		resource := PreloadedResource{url: 'https://images.test/thumb', body: bytes.bytestr()}
-		decoded := prepare_worker_jpeg_thumbnail(resource)
-		if disable_worker_jpeg_thumbnail_decode {
-			assert decoded.pixels == unsafe { nil }
-		} else {
-			assert decoded.pixels != unsafe { nil }
-			bitmap := decoded.copy_bitmap()
-			decoded.release()
-			assert bitmap.width == reference.width && bitmap.height == reference.height
-			assert bitmap.pitch == reference.pitch && bitmap.native_rows_are_top_down
-			assert bitmap.data == reference.data
-		}
-		mislabeled := PreloadedResource{
-			...resource
-			response_headers: [adblock.ResponseHeader{name: 'Content-Type', value: 'image/svg+xml'}]
-		}
-		assert prepare_worker_jpeg_thumbnail(mislabeled).pixels == unsafe { nil }
-		assert prepare_worker_jpeg_thumbnail(PreloadedResource{
-			...resource
-			url: 'https://images.test/thumb.SVG?v=1'
-		}).pixels == unsafe { nil }
-		assert prepare_worker_jpeg_thumbnail(PreloadedResource{
-			...resource
-			body: base64.decode(native_jpeg_test_icc_image).bytestr()
-		}).pixels == unsafe { nil }
-	}
-}
-
-fn test_cancelled_loader_drains_buffered_jpeg_rows() {
-	$if macos {
-		mut document := dom.Document.create(dom.url_about_blank())
-		defer { document.finalize() }
-		mut loader := new_browser_image_request_loader(document, {})
-		bytes := base64.decode(native_jpeg_test_image)
-		jpeg := decode_browser_jpeg_thumbnail(bytes, uint(max_worker_jpeg_decoded_bytes))
-		assert jpeg.pixels != unsafe { nil }
-		loader.results <- BrowserImageTransferResult{jpeg: jpeg}
-		loader.cancel()
-		assert loader.results.len == 0
-		loader.cancel()
-	}
 }
 
 // A 7x5 4:2:0 JPEG: TurboJPEG pads the luma plane to 8x6, so the decoder packs
