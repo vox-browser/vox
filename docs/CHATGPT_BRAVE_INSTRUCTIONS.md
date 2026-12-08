@@ -70349,3 +70349,43 @@ modules plus 27 additional fulfilled evaluations. All four audits were
 taken after the reply or its deadline. The traces establish that failed turns
 did not reach document Fetch for the update route. The reason the page
 omitted that call remains unresolved.
+
+### Trace Fetch response body conversion
+
+Commit `2a2d3c320` extends `--trace-transfers` beyond response headers. It
+associates each fetched `Response` and its clones with the original Fetch
+receipt and records body method calls, successful conversion, unusable
+bodies, stream errors and conversion errors. The trace records method names
+and event times. Response content and error values stay out of the receipt.
+
+The native fixture checked the original promise results for a cloned JSON
+response, a second read of a used body, invalid JSON, and a stream that
+failed after headers arrived. The recorded events distinguished all four
+cases. All 11 native Fetch tests passed in default GC and `-gc none` with V
+`7ffce10`, and under the staged preallocation compiler with `-d vox_js_heap`
+and arena poisoning. All 53 guest-verifier and archive-driver tests passed.
+
+The managed 33-unit production build passed its headless smoke test. The
+receipt verified `2a2d3c320` with executable SHA-256
+`eb062feab38b8086396a56062bdfd15739c5f45e53cbd283dcb91533374a5cfc`.
+The first signed-out visit used the configured SOCKS route and the built-in
+display. Curl completed the three setup POSTs with HTTP 200 and result zero.
+LibJS called `Response.json()` and converted the body successfully for all
+three. Finalization's JSON conversion completed 3.482 seconds after Enter.
+The reply timed out without a conversation update reaching document Fetch
+or curl, with zero unaddressed Fetch rejections and zero uncaught script
+errors. The browser exited zero, the verifier and guard exited 1, and the
+verifier removed its raw logs.
+
+The fresh revisit used the same executable, route and native input, with
+no added delay before typing. It displayed “hello” on the built-in display.
+The three setup responses again converted successfully with
+`Response.json()`. Finalization converted at 3.237 seconds and the document
+called Fetch for the conversation update at 3.247 seconds. Curl completed
+the update at 5.318 seconds with HTTP 200 and result zero. LibJS had executed
+1,185,102 native entries at reply capture, with zero uncaught script errors.
+Both visits confirmed built-in display placement and the fault recorder and
+reported the entry-transport diagnostic. The revisit removed its raw logs
+and the browser, verifier and guard all exited zero. The failed turn's
+three JSON conversions completed. The reason the page omitted the
+conversation update after those conversions remains unresolved.
