@@ -4,6 +4,22 @@ import dom
 import gg
 import os
 
+fn test_only_hidden_document_screenshots_omit_browser_chrome() {
+	interactive := LaunchOptions{}
+	assert !interactive.uses_hidden_screenshot_host(false)
+	assert !interactive.omits_capture_chrome(false, true)
+	mut capture := LaunchOptions{ screenshot: 'document.png' }
+	assert capture.uses_hidden_screenshot_host(false)
+	assert !capture.uses_hidden_screenshot_host(true)
+	assert capture.omits_capture_chrome(true, true)
+	assert !capture.omits_capture_chrome(true, false)
+	assert !capture.omits_capture_chrome(false, true)
+	capture.headless_screenshot = true
+	assert capture.uses_hidden_screenshot_host(true)
+	capture.auto_open_devtools = true
+	assert !capture.omits_capture_chrome(true, true)
+}
+
 fn test_native_capture_waits_for_document_readiness_and_keeps_progressive_windows() {
 	$if !macos { return }
 	mut document := dom.Document.create(dom.url_about_blank())

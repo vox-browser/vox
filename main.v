@@ -659,7 +659,7 @@ fn browser_window_size() gg.Size {
 	}
 }
 
-fn (mut app BrowserApp) initialize_native_window() {
+fn (mut app BrowserApp) initialize_native_window(omit_capture_chrome bool) {
 	$if linux {
 		// Loading and navigation can skip a draw while still servicing events.
 		// Preserve the last completed frame on X11 until the next submission.
@@ -673,7 +673,7 @@ fn (mut app BrowserApp) initialize_native_window() {
 		if app.screenshot_path != '' {
 			C.native_position_window_top_right()
 		}
-		app.mount_address_bar()
+		app.prepare_window_chrome(omit_capture_chrome)
 	}
 	if app.auto_open_devtools { app.show_devtools(false) }
 	if app.source_label == browser_new_tab_url { app.focus_address_bar() }
@@ -8945,6 +8945,9 @@ fn run_browser(arguments []string) {
 	}
 
 	app.initialize_browser_tabs()
+	hidden_screenshot_host := options.uses_hidden_screenshot_host(os.getenv('VOX_SHOW_TEST_WINDOW') == '1')
+	omit_capture_chrome := options.omits_capture_chrome(hidden_screenshot_host,
+		os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1') && os.getenv('VOX_RETAIN_HEADLESS_CAPTURE_CHROME') != '1'
 	app.ctx = gg.new_context(
 		width: options.width
 		height: options.height
@@ -8953,8 +8956,8 @@ fn run_browser(arguments []string) {
 		window_title: browser_window_title('')
 		bg_color: gg.rgb(232, 237, 243)
 		native_rendering: $if macos { true } $else { false }
-		init_fn: fn (mut app BrowserApp) {
-			app.initialize_native_window()
+		init_fn: fn [omit_capture_chrome] (mut app BrowserApp) {
+			app.initialize_native_window(omit_capture_chrome)
 			css.finish_user_agent_stylesheet_startup()
 			app.schedule_native_observation()
 			app.start_browser_update_check()
@@ -8992,7 +8995,7 @@ fn run_browser(arguments []string) {
 	disable_native_writing_tools()
 	disable_native_ui_intelligence()
 	$if macos {
-		if options.screenshot != '' && (options.headless_screenshot || os.getenv('VOX_SHOW_TEST_WINDOW') != '1') {
+		if hidden_screenshot_host {
 			C.native_prepare_hidden_capture()
 		} else if options.screenshot != '' || os.getenv('VOX_TEST_WINDOW') == '1' {
 			C.native_prepare_test_window()

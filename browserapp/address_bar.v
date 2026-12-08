@@ -18,6 +18,20 @@ mut:
 
 const address_bar_owner = &AddressBarOwner{}
 
+fn (mut app BrowserApp) prepare_window_chrome(omit_capture_chrome bool) {
+	if !omit_capture_chrome {
+		app.mount_address_bar()
+		return
+	}
+	$if vox_ui2 && macos ? {
+		// A document-only capture still uses the same full-size content view.
+		// Keep its cropped viewport geometry without creating toolbar controls,
+		// menus or the loading and memory indicator timers.
+		parent := macos.msg_id(sapp.macos_get_window(), 'contentView')
+		browserwindow.prepare_chrome_window(voidptr(parent))
+	}
+}
+
 fn (mut app BrowserApp) mount_address_bar() {
 	$if vox_ui2 ? {
 		if app.chrome_height() == 0 { return }

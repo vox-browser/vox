@@ -2,6 +2,14 @@ module main
 
 import os
 
+fn (options &LaunchOptions) uses_hidden_screenshot_host(show_test_window bool) bool {
+	return options.screenshot != '' && (options.headless_screenshot || !show_test_window)
+}
+
+fn (options &LaunchOptions) omits_capture_chrome(hidden_host bool, document_only bool) bool {
+	return hidden_host && document_only && options.screenshot != '' && !options.auto_open_devtools
+}
+
 fn (app &BrowserApp) schedule_document_screenshot(path string) bool {
 	$if macos {
 		if path != '' && os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1' {
