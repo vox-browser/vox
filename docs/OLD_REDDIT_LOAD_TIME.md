@@ -83,9 +83,83 @@ Managed receipts `20261208-203600-a3a10333`,
 `20261208-203814-cba8143c`, and `20261208-204045-9989c233`
 compiled and passed headless smoke with the encoder change. Each was
 superseded before publication when the shared source inventory changed.
-The last completed bundle available for the paired browser runs was
-still the baseline above. The full-browser PNG comparison for
-`c9a2f4cac` and the settled 30% target remain open.
+The paired browser runs above used the last completed bundle available
+at the time.
+
+### Published production comparison
+
+Receipt `20261208-204435-97483955` also passed smoke and was superseded.
+Receipt `20261208-204726-fbff2473` then published the encoder change at
+`dc6ffb790`. The executable SHA-256 was
+`eabb7b2edfc662c53f24779ae1a49fd3704133e43cc089dbf75d54f4fe7c1df5`.
+The build used 33 parallel C `-prod` units and compiler SHA-256
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`.
+It recorded a dirty source inventory. The build and smoke guards exited
+zero at 11,023,646,720 and 76,644,352 sampled bytes. Overlapping leases
+pinned the same executable through the timed runs and the diagnostic.
+The archive rebuilt to the same 148-response manifest and each cohort
+verified its inputs throughout.
+
+| Pair | Two bands, settled (ms) | ImageIO, settled (ms) | Two bands, ready (ms) | ImageIO, ready (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1760.880 | 1426.984 | 935.699 | 913.836 |
+| 2 | 2077.568 | 1440.268 | 1098.918 | 1029.131 |
+| 3 | 1719.033 | 1726.110 | 1127.436 | 1031.829 |
+| 4 | 1879.638 | 2024.194 | 1083.263 | 884.645 |
+| 5 | 1921.445 | 1809.986 | 880.420 | 826.200 |
+| 6 | 2087.232 | 1989.254 | 851.364 | 936.316 |
+| 7 | 2038.168 | 1859.125 | 1156.361 | 1136.453 |
+
+All 28 Vox captures passed the exact pixel and content audits. The
+candidate produced two IDAT chunks in every run and the control produced
+23. Launch loads were 21.96–32.56 and 30.54–32.19. At the paired median,
+candidate whole-load time was 111.459 ms higher with the 750 ms settle
+and 54.220 ms higher with no added settle. Both guards exited zero,
+sampling 741,244,928 and 749,699,072 bytes. Main-thread CPU use varied
+by considerably more than the duration of encoding in several pairs.
+
+Three additional diagnostic pairs enabled the native capture instruction
+checkpoints with zero added settle. The wall durations below are measured
+between log receipt for `capture_converted` and
+`capture_document_encoded`. The counters cover Vox's process, including
+its compression workers.
+
+| Pair | Two bands (ms) | ImageIO (ms) | Two bands (instructions) | ImageIO (instructions) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 11.644 | 24.146 | 111,738,848 | 132,800,678 |
+| 2 | 14.436 | 26.976 | 113,868,508 | 133,075,886 |
+| 3 | 11.408 | 24.417 | 111,624,797 | 134,796,681 |
+
+The encode interval dropped 12.540 ms at the paired median. The
+median paired ratio was 0.48223, and process instructions also fell in
+every pair. One-minute launch loads ranged from 23.37 to 28.09. Every diagnostic
+capture passed and the guard exited zero at 708,739,072 sampled bytes.
+The pre-encode log arrived 797.950 to 1,230.448 ms after launch in these
+traces. The unprofiled cohorts showed no end-to-end gain under the
+measured load.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1778.286 | 2434.232 | 868.948 | 1049.262 |
+| 2 | 1819.844 | 2310.977* | 1017.999 | 1326.079 |
+| 3 | 1800.839 | 1994.141 | 1011.720 | 1464.981* |
+| 4 | 1689.980 | 2108.052 | 1033.565 | 1264.378 |
+| 5 | 1678.367 | 2003.841 | 988.088 | 1184.619 |
+| 6 | 1541.933 | 2574.181 | 772.672 | 916.921 |
+| 7 | 1779.152 | 1947.572 | 700.959 | 1147.295* |
+
+Both comparisons used headless processes, the existing 1024×768 viewport
+at 1×, private profiles and HTTP caches, and the same per-browser pixel
+references. Vox passed all 14 pixel checks and executed LibJS with
+JavaScriptCore uninitialized. All ordered-post and five-script hashes
+passed in both engines. Brave thumbnail differences affected 8,357
+pixels in settled pair two, and 258 and 768 pixels in ready pairs three
+and seven. All browser exits were zero. The guards adopted eight Brave
+roots each, including calibration, and exited 2 with sampled peaks of
+1,131,626,496 and 1,173,078,016 bytes. Launch loads were 27.19–31.51 and
+24.50–26.94. Both cohorts failed the reference gate. The paired ratios
+across all attempts were 0.80168 and 0.81745. The 30% settled target
+remains open.
 
 ## December 8 HTML tokenizer work during Old Reddit startup
 
