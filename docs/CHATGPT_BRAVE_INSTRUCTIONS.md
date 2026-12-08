@@ -70881,3 +70881,143 @@ script errors. Capture and shutdown each recorded 3,586 native cache
 hits, 825 misses, 326,335 native entries, and zero compilations or
 compiler invocations. Both browser exits and the guard exit were zero.
 Peak sampled RSS for the pair was 738,148,352 bytes.
+
+### Create Metal document pipelines on demand
+
+A one-second stack sample from a cold archived ChatGPT visit on
+`d5468d3922aebdacad7a6297842c0bd601b7fff38cf254ed32b18979222b64dd`
+included 22 main-thread samples in GG's Metal context initialization.
+The samples included shader compilation and waits inside the driver.
+The first GG shape currently prepares 42 solid pipeline variants.
+`VOX_LAZY_GG_METAL_PIPELINES=1` creates the shared context and lets the
+first draw that needs each variant create it. Explicit parallel
+pipeline and shader-library batch settings still precompile the set.
+The option is in `fff552cde`.
+
+#### Offscreen Metal fixture
+
+Each pair used fresh processes of the same production-preallocation
+fixture and reversed the order on alternate pairs. Main-thread retired
+instructions include the first 48×32 rounded-rectangle draw and its
+readback. The next draw separately measures the first 4× multisampled
+version in the same context. The fixture used separate scratch scopes
+for the two shapes. Both policies produced byte-identical BGRA readbacks
+at both sample counts in every trial.
+
+| Pair | Eager first | On-demand first | Eager first 4× | On-demand first 4× |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 114,496,793 | 85,774,437 | 1,183,682 | 1,751,367 |
+| 2 | 107,089,409 | 85,401,169 | 1,073,170 | 1,733,661 |
+| 3 | 111,580,575 | 93,087,672 | 1,122,996 | 1,727,996 |
+| 4 | 82,223,509 | 91,299,740 | 1,081,120 | 1,720,833 |
+| 5 | 113,600,396 | 89,426,219 | 1,087,739 | 1,684,389 |
+| 6 | 82,330,369 | 88,869,139 | 1,095,261 | 1,739,532 |
+| 7 | 114,285,940 | 89,318,651 | 1,103,785 | 1,760,112 |
+
+First-draw medians were 111,580,575 and 89,318,651 instructions.
+On-demand creation used 19.95% fewer instructions and won five pairs.
+The first 4× draw cost 58.29% more, rising from 1,095,261 to
+1,733,661. Medians of the two intervals added within each run were
+112,703,571 and 91,078,763 instructions.
+
+Fixture executable and source SHA-256 values were
+`eca8f2ba801c6a5df786cce29a4d43fcd943d8a17a255caae2a98e25282e4d68`
+and `0c4f104794c3ddd67dce23d0a14a7f9e78f4642b1edd6504147d5c0ec0e7b72d`.
+Readback SHA-256 values were
+`077a938d38a9dfd6db860a7f3464d5149bbd8913f4f1a19d97811c4efe8f07d7`
+and `9cff500546ee346afe64a135f91be5ab9f05acc1edbc477a451be4f98cb68f4a`.
+Compilation used staged V SHA-256
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`
+with `-cc clang -enable-globals -memory-limit 10G -prealloc -gc none -prod`.
+The compile and measurement guards exited zero and sampled peak
+RSS of 702,529,536 and 49,840,128 bytes.
+
+The shape, gradient-clip, leaf-region and pipeline preparation suites
+passed in both modes. The first leaf-region compile exposed a
+pre-existing test constant that collided with a local production name.
+Renaming the local allowed the same assertions to run. Pipeline
+preparation also passed with poisoned scratch allocations and with
+the explicit early Metal batch. The ownership regression changes the
+shape's color after scratch retirement to exercise the cached first
+pipeline with a fresh draw. The successful focused runtime guard
+exits were zero with peak RSS below 58 MB.
+
+#### Archived ChatGPT launch controls
+
+Managed build `20261209-011419-de9b8f23` compiled in 33 parallel
+production C units and passed its headless smoke test. The source seal
+matched before and after compilation at
+`76b5e1d49be434126964244d76f2001c5478fdd111a33270224580750b7ea540`.
+The commit landed during the build, and the verified inputs record
+`fff552cde`. Both policies ran executable SHA-256
+`0608a833e28129b688c961fd510558935a9bd5affb203e610b3455def2401bab`.
+The build and smoke guards both exited zero.
+
+Each trial launched a fresh process with original archived author
+scripts, an unfocused 1024×768 CSS-pixel viewport at 2× scale, and a
+five-second settle. The replay supplied original-origin responses, and
+OS file and shader caches were retained. Both configurations used
+exclusive resource-coalition counters through the encoded document PNG
+marker. Core Graphics verified the visible windows on the built-in
+display. The archive manifest, reference PNG, and pixel comparator
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`, and
+`3fe5391dc936f88f4cc149e87041033a16f9917258e3ed44cafa3f66871410e2`.
+
+| Cold pair | Eager launch | On-demand launch | Compiled bodies, eager / on demand |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,683,259,368 | 24,734,873,067 | 7,076 / 6,950 |
+| 2 | 24,001,255,457 | 24,033,569,958 | 7,073 / 6,811 |
+| 3 | 23,979,465,372 | 24,730,682,095 | 7,067 / 7,333 |
+| 4 | 24,760,128,952 | 24,721,620,541 | 7,204 / 7,196 |
+| 5 | 24,030,124,331 | 25,108,272,950 | 7,074 / 8,737 |
+| 6 | 25,107,694,811 | 23,756,914,397 | 8,687 / 6,687 |
+| 7 | 24,800,271,845 | 24,670,751,095 | 7,081 / 7,078 |
+
+All cold captures matched the reference pixels and passed the content,
+LibJS runtime, coalition ownership, and display checks. Profiles and HTTP
+caches were empty at launch. The median rose from 24,683,259,368 to
+24,721,620,541 instructions (+0.16%), with three of seven pairs using
+fewer instructions. Native compilation varied across the pairs. The driver
+and guard exited zero. The guard adopted 28 processes and sampled
+742,539,264 bytes peak RSS.
+One-minute host load at launch ranged from 43.95 to 57.43 on 18 CPUs.
+
+The trained-cache controls copied the first eager trial's native cache
+into each new profile. They verified the seed's files before and after
+every run and kept HTTP caches empty. Lookup-only mode and
+`/usr/bin/false` as the native compiler disabled compilation. Capture
+and shutdown records verified zero compiler invocations and no newly
+compiled bodies in every trial.
+
+| Trained-cache pair | Eager launch | On-demand launch | Cache hits, eager / on demand |
+| ---: | ---: | ---: | ---: |
+| 1 | 22,220,268,456 | 21,132,023,084 | 3,639 / 3,632 |
+| 2 | 21,294,218,328 | 21,375,339,558 | 3,636 / 3,634 |
+| 3 | 21,173,175,220 | 21,748,632,033 | 3,634 / 3,643 |
+| 4 | 21,949,411,900 | 21,426,471,458 | 3,639 / 3,634 |
+
+The median fell from 21,621,815,114 to 21,400,905,508 instructions
+(-1.02%). Two pairs favored each policy, with 764 or 765 cache misses per
+capture. All captures again passed the reference, content, LibJS,
+ownership, and display checks. The driver and guard exited zero.
+The guard adopted 16 processes and sampled 611,106,816 bytes peak RSS.
+One-minute host load ranged from 41.05 to 59.76. The variance in both
+cohorts leaves the full-page effect unresolved. On-demand creation
+stays opt-in.
+
+Two separate instrumented pairs each recorded 18 combined vertex and
+fragment shader builds under eager preparation and 10 under on-demand
+creation. All four document captures matched the reference and passed
+the same content, ownership, and built-in display checks. The guard
+adopted eight processes, sampled 738,623,488 bytes peak RSS, and exited
+zero.
+
+A fresh live visit with on-demand creation on the same executable
+reached the complete ChatGPT document under LibJS on the built-in
+display. The capture recorded zero native script errors, and ChatGPT
+requested sign-in before the first reply. The browser exited zero
+and the verifier drained one bytecode helper. The verifier and guard
+reported exit 1 for the sign-in alert. Peak sampled RSS was
+828,932,096 bytes.
