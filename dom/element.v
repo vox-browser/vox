@@ -2423,6 +2423,7 @@ pub fn (mut e Element) set_shadow_root(sr ?&ShadowRoot) {
 		return
 	}
 	if current_shadow_root != unsafe { nil } {
+		disconnect_subtree_before_steps(unsafe { &Node(current_shadow_root) })
 		mut current_fragment := unsafe { &DocumentFragment(current_shadow_root) }
 		current_fragment.set_host(none)
 		mut current_node := unsafe { &Node(current_shadow_root) }
@@ -2442,8 +2443,9 @@ pub fn (mut e Element) set_shadow_root(sr ?&ShadowRoot) {
 	if new_shadow_root != unsafe { nil } {
 		mut new_fragment := unsafe { &DocumentFragment(new_shadow_root) }
 		new_fragment.set_host(&e)
-		mut new_node := unsafe { &Node(new_shadow_root) }
-		new_node.set_is_connected(e.is_connected())
+		new_node := unsafe { &Node(new_shadow_root) }
+		set_subtree_connection_state(new_node, e.is_connected())
+		if e.is_connected() { publish_subtree_ids(new_node, true) }
 	}
 	mut node := unsafe { &Node(&e) }
 	node.invalidate_style(.element_set_shadow_root)

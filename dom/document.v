@@ -533,6 +533,7 @@ pub mut:
 	has_child_affected_by_backward_structural_changes_ bool
 	in_editable_subtree_                               bool
 	is_connected_                                      bool
+	insertion_steps_pending_                           bool
 
 	unique_id_                UniqueNodeID
 mut:

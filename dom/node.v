@@ -2450,6 +2450,44 @@ fn collect_nodes_for_post_connection(node &Node, mut nodes []&Node) {
 	}
 }
 
+// Publish structural state for the entire subtree before running any steps:
+// callbacks on an early node may inspect later descendants and their IDs.
+fn set_subtree_connection_state(root &Node, connected bool) {
+	root.for_each_shadow_including_inclusive_descendant(fn [connected] (descendant &Node) TraversalDecision {
+		mut node := unsafe { &Node(descendant) }
+		node.is_connected_ = connected
+		if !connected { node.insertion_steps_pending_ = false }
+		return .@continue
+	})
+}
+
+fn publish_subtree_ids(root &Node, add bool) {
+	root.for_each_shadow_including_inclusive_descendant(fn [add] (descendant &Node) TraversalDecision {
+		if element := descendant.as_element() {
+			if id := element.id() {
+				mut id_map := unsafe { &ElementByIdMap(element.document_or_shadow_root_element_by_id_map()) }
+				if add { id_map.add(id, element) }
+				else { id_map.remove(id, element) }
+			}
+		}
+		return .@continue
+	})
+}
+
+fn disconnect_subtree_before_steps(root &Node) {
+	set_subtree_connection_state(root, false)
+	publish_subtree_ids(root, false)
+}
+
+fn run_pending_post_connection_steps(nodes []&Node) {
+	for node in nodes {
+		if !node.insertion_steps_pending_ { continue }
+		mut mutable_node := unsafe { &Node(node) }
+		mutable_node.insertion_steps_pending_ = false
+		if node.is_connected() { mutable_node.post_connection() }
+	}
+}
+
 fn run_post_connection_steps(nodes []&Node) {
 	if !allocate_single_node_insertion_snapshots && nodes.len == 1 {
 		mut node := unsafe { &Node(nodes[0]) }
@@ -2545,13 +2583,19 @@ pub fn (mut n Node) insert_before(node &Node, child ?&Node, suppress_observers b
 	}
 	// Only this private vector is temporary. Restore the caller's owner before
 	// adoption, observer records, and reentrant callbacks publish their data.
-	scratch.leave()
+	scratch.suspend()
 	defer { scratch.finish() }
 	n.insert_node_snapshot(node, child, suppress_observers, nodes, is_fragment)
 }
 
 fn (mut n Node) insert_node_snapshot(node &Node, child ?&Node, suppress_observers bool,
 	nodes []&Node, is_fragment bool) {
+	// The caller can supply a stack-backed single-node input. Descendant snapshots
+	// have their own lifetime, suspended whenever insertion can run callbacks.
+	scratch := platform.begin_thread_scratch('insertion descendant snapshot')
+	mut post_connection_nodes := []&Node{}
+	scratch.suspend()
+	defer { scratch.finish() }
 	// 2. Let count be nodes's size.
 	count := nodes.len
 	// 3. If count is 0, then return.
@@ -2598,11 +2642,23 @@ fn (mut n Node) insert_node_snapshot(node &Node, child ?&Node, suppress_observer
 		assign_slottables_for_a_tree(node_to_insert.root())
 		mut inserted_node := unsafe { &Node(node_to_insert) }
 		inserted_node.invalidate_style(.node_insert_before)
-		inserted_node.for_each_shadow_including_inclusive_descendant(fn (inclusive_descendant &Node) TraversalDecision {
-			mut mutable_descendant := unsafe { &Node(inclusive_descendant) }
+		scratch.resume()
+		mut insertion_nodes := []&Node{}
+		collect_nodes_for_post_connection(node_to_insert, mut insertion_nodes)
+		post_connection_nodes << insertion_nodes
+		scratch.suspend()
+		set_subtree_connection_state(node_to_insert, n.is_connected())
+		if n.is_connected() { publish_subtree_ids(node_to_insert, true) }
+		for descendant in insertion_nodes {
+			mut mutable_descendant := unsafe { &Node(descendant) }
+			mutable_descendant.insertion_steps_pending_ = true
+		}
+		for descendant in insertion_nodes {
+			if !descendant.insertion_steps_pending_ { continue }
+			mut mutable_descendant := unsafe { &Node(descendant) }
 			mutable_descendant.inserted()
-			return .@continue
-		})
+			if !descendant.is_connected() { mutable_descendant.insertion_steps_pending_ = false }
+		}
 	}
 	if !suppress_observers {
 		n.queue_tree_mutation_record(nodes, [], previous_sibling, child or { unsafe { nil } })
@@ -2611,7 +2667,7 @@ fn (mut n Node) insert_node_snapshot(node &Node, child ?&Node, suppress_observer
 		type_: .inserted
 		node: node
 	})
-	run_post_connection_steps(nodes)
+	run_pending_post_connection_steps(post_connection_nodes)
 	if n.is_connected() {
 		// NB: Called during DOM insertion, layout is not up to date.
 		if layout_node := n.unsafe_layout_node() {
@@ -2758,6 +2814,7 @@ pub fn (mut n Node) remove(suppress_observers bool) {
 			mutable_parent.set_needs_layout_tree_update(true, .node_remove)
 		}
 	}
+	disconnect_subtree_before_steps(&n)
 	mut mutable_parent := unsafe { &Node(parent) }
 	mutable_parent.remove_child_impl(n)
 	if assigned_slot := assigned_slot_for_node(&n) {
@@ -3643,7 +3700,6 @@ pub fn (mut n Node) removed_from(old_parent ?&Node, old_root &Node) {
 }
 
 pub fn (mut n Node) removed_from_with_context(is_subtree_root NodeIsSubtreeRoot, old_ancestor ?&Node, old_root &Node) {
-	n.is_connected_ = false
 	if element := n.as_element() {
 		if n.is_html_base_element() {
 			mut base := unsafe { &HTMLBaseElement(element) }
@@ -4770,7 +4826,7 @@ pub fn (n &Node) is_child_allowed(node &Node) bool {
 }
 
 pub fn (mut n Node) children_changed(metadata ChildrenChangedMetadata) {
-	defer { if n.is_connected() && metadata.type_ == .inserted { n.post_connection() } }
+	defer { if n.is_connected() && !n.insertion_steps_pending_ && metadata.type_ == .inserted { n.post_connection() } }
 	if element := n.as_element() {
 		mut mutable_element := unsafe { &Element(element) }
 		mutable_element.children_changed(metadata)
