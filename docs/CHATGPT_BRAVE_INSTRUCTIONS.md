@@ -64191,3 +64191,102 @@ This trace includes expensive process-counter polling at each fine boundary. Its
 The workload retains the original one-time SOCKS capture, author scripts/references, original-origin replay, empty private profiles/caches, 1024×768 at scale two, five-second unfocused settle and retained OS filesystem/shader caches. The scope remains exclusive coalition creation through encoded document PNG, including startup/window setup and Brave CDP delivery; GPU/outside-coalition work is excluded.
 
 The [verification receipt](performance/chatgpt-style-substages-verification-20261106.json) authenticates focused checks, source proofs, commands, counters, memory guards, raw logs, PNGs and all archives. This diagnostic chooses subsequent CPU targets; it earns no page saving or broad checkpoint, and carry stays zero. **The 20B target and original 5%-below-Brave target remain unmet.**
+
+## Writing LibJS native cache keys in batches
+
+The cold ChatGPT replays encode millions of native instruction fields
+while preparing templates and resolving executed bodies. The previous
+writer reserved space for a key and copied one row at a time. The
+new batch writer reserves all fixed rows up front and checks the
+remaining space for each row with variable operands. It runs only on
+the verified little-endian record layout. If shared operand ranges
+outgrow the reservation, V encodes the complete suffix with the
+growing writer. This preserves each row’s flags, argument count and
+operand order in both disk and lookup keys. Set
+`VOX_LIBJS_NATIVE_BATCHED_KEY_ROWS=0` for the previous packed writer.
+
+The first batch design repeated the capacity checks on fixed rows.
+It used 7.75% more median instructions in the isolated fixture and
+0.14% more while preparing the archive modules. Reserving fixed rows
+once removed those checks from rows with zero operands.
+
+### Matched component measurements
+
+The row fixture wrote 2,500,000 mixed fixed and variable rows after an
+unaligned prefix. The archive fixture parsed seven original ChatGPT
+asset modules before timing, then prepared 6,891 bodies and queued
+6,884 without running author code or invoking the native compiler.
+It encoded 14,677,540 bytes of instruction rows and operands under
+each setting. The row bytes and the sorted archive key sets matched
+within every pair.
+
+| Pair | Rows, previous | Rows, batched | Archive, previous | Archive, batched |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 77,953,705 | 50,731,973 | 416,847,008 | 409,885,727 |
+| 2 | 77,880,806 | 50,573,210 | 413,037,951 | 411,089,243 |
+| 3 | 77,719,188 | 50,729,211 | 414,422,997 | 411,201,133 |
+| 4 | 77,875,212 | 50,640,147 | 415,066,255 | 410,914,339 |
+| 5 | 77,719,683 | 50,728,102 | 414,932,140 | 410,276,769 |
+| 6 | 77,882,642 | 50,570,676 | 415,646,288 | 408,454,326 |
+| 7 | 77,840,370 | 50,740,455 | 416,161,942 | 410,299,155 |
+
+The isolated median fell from 77,875,212 to 50,728,102 instructions
+(-34.86%). The archive median fell from 415,066,255 to 410,299,155
+(-1.15%). All fourteen pairs favored the batch writer. The row
+output and sorted archive key SHA-256 values were
+`be64ac0dd4fd582b40cfb968828e86c92542fb3b13c7c906587270ce85eb8990`
+and `f44a152a0340a18c485c9e096c07d36a2b82d36cab78630cea964b0609a3b98d`.
+
+The fixture executable SHA-256 was
+`7f10d9865b4285e582294eabfc75036de9588b65d3ed5ad2f35c13cbb6e454f2`.
+The source SHA-256 was
+`bd6979e35b113797e8ae3a78c3545cc6fbf86000b54c3beb0a1570c22126f933`.
+The guarded component build and comparison exited zero at 1,627,832,320
+and 174,637,056 bytes peak sampled RSS.
+
+### Focused verification
+
+Fourteen final suite executions passed. They covered the key writer
+under both settings in default GC, no GC and production preallocation,
+plus native lookup, compiled callbacks, digests, and batch receipts
+in production preallocation. Production checks enabled arena and
+retired-heap poisoning. The key tests cover shared argument ranges,
+an unaligned prefix, exact bytes, and fallback after exhausting a
+reservation. The compiled callback checks reopened a fresh VM with
+its compiler disabled. The focused build and runtime guards exited
+zero, with peak RSS up to 1,694,679,040 and 86,540,288 bytes.
+
+The tests used V 0.5.3 with `-enable-globals -memory-limit 10G -cc clang`,
+`-gc none` for no GC, and `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` for production. Compiler SHA-256 values were
+`7322e8abcdaac767f3a0b3ef2e41c1533f19db30aa0d584540c659996d70e75f`
+and `e866a8084e661115982f5c6e6e239bc67bd0047dd418cdf757fb4cdc91fcab2d`
+for the ordinary and production compilers. The AST corpus passed
+99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Browser validation blocked during staging
+
+The managed builds for `e1064b43ea21b2989996ddd703633b0a90793cc5`
+used literal `-prod -parallel-cc` in 33 C units. Receipts
+`20261208-025455-1797b505` and `20261208-025940-05cd6a01`
+both recorded the input seal
+`ddf2aea63540ee2b223b118f9a9ea2eb13f5dd100d1285bb3ef4e0160f96b588`.
+Both compiled and signed the browser in RAM scratch. The final
+executable copy to the production staging directory failed with
+`ENOSPC`. Both guards exited 1, with 9,845,473,280 and 9,978,888,192
+bytes peak sampled RSS. A separate streaming write to a temporary
+Build file could allocate only 3 MiB before reporting `ENOSPC`.
+
+The previous published executable remains `2174ef298`, SHA-256
+`0e1cd44a3c760ac220bd43f5f6a841a37ce055f4c25c3ba102dbc440dbee9b3e`.
+The cold same-executable controls, new Brave pairs, browser cache
+revisit and live check for the batch writer await publication.
+The last valid cold cohort is recorded below.
+
+The published baseline opened both live windows on the built-in
+laptop display. A direct connection timed out waiting for the
+guest composer. A fresh run through the configured SOCKS proxy
+submitted the test prompt and displayed “hello” with LibJS.
+It compiled 9,288 native bodies, entered compiled code 1,014,589
+times and reported zero native script errors. Browser and guard
+exited zero at 946,634,752 bytes peak sampled RSS.
