@@ -29,6 +29,28 @@ pub fn transfers_in_flight() int {
 // Diagnostic JSON lines for completed transfers: new connections, handshake
 // and first-byte times, and wall-clock start/header/finish timestamps.
 const curl_transfer_log_path = os.getenv('VOX_CURL_TRANSFER_LOG')
+// POST lifecycle receipts include curl admission and explicit stops. Keep the
+// completion-only timing log unchanged for existing consumers.
+const curl_post_lifecycle_log_path = os.getenv('VOX_CURL_POST_LIFECYCLE_LOG')
+__global curl_post_lifecycle_id_ u64
+__global curl_post_lifecycle_enabled_ u64
+
+enum CurlPostLifecycleEvent {
+	queued
+	started
+	completed
+	cancelled
+}
+
+fn initialize_post_lifecycle_trace() {
+	if curl_post_lifecycle_log_path == '' || !stdatomic.compare_and_swap_u64(&curl_post_lifecycle_enabled_, 0, 1) {
+		return
+	}
+	mut file := os.open_append(curl_post_lifecycle_log_path) or { return }
+	defer { file.close() }
+	file.write_string('{"event":"enabled"}\n') or {}
+}
+
 const disable_curl_pipewait = os.getenv('VOX_DISABLE_CURL_PIPEWAIT') != ''
 const trace_skipped_response_cookies = os.getenv('VOX_RESPONSE_COOKIE_DIAGNOSTICS') == '1'
 
@@ -57,6 +79,9 @@ mut:
 	request_body_ []u8
 	started_us_ i64
 	headers_us_ i64
+	lifecycle_id_ u64
+	lifecycle_url_ string
+	lifecycle_completed_ bool
 	// Lease on the native storage holding request_, params_ and their
 	// policy records; released when the transfer stops or finishes.
 	storage_lease_ voidptr
@@ -161,6 +186,10 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 	// Fetch authorizes credentials explicitly. curl must not synthesize an
 	// Authorization header from the URL regardless of the credentials mode.
 	transport_url := request.current_url().serialize_without_credentials()
+	if curl_post_lifecycle_log_path != '' && request.method == 'POST' {
+		native.lifecycle_id_ = stdatomic.add_u64(&curl_post_lifecycle_id_, 1)
+		native.lifecycle_url_ = transport_url.all_before('?').all_before('#').clone()
+	}
 	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_URL, transport_url.str), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_DISALLOW_USERNAME_IN_URL, 1), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_PROTOCOLS, i64(C.CURLPROTO_HTTP | C.CURLPROTO_HTTPS)), C.CURLE_OK)
@@ -214,6 +243,7 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_WRITEDATA, native), C.CURLE_OK)
 	connection.requests_[native.id_] = native
 	stdatomic.add_u64(&curl_transfers_in_flight_, 1)
+	if native.lifecycle_id_ != 0 { native.log_post_lifecycle(.queued, -1) }
 	handle := native.request_handle()
 	native.receiver_.set_network_request(handle)
 	mut controller := params.controller
@@ -226,6 +256,7 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 		if native.finished_ || native.stop_requested_ { return }
 		check_curl_result(C.vox_curl_multi_add_handle(native.connection_.multi_, native.easy_), C.CURLM_OK)
 		native.in_multi_ = true
+		if native.lifecycle_id_ != 0 { native.log_post_lifecycle(.started, -1) }
 	})
 	return pending
 }
@@ -374,9 +405,24 @@ fn (request &CurlRequest) log_transfer(result int) {
 	file.writeln('{"url":"${address}","method":"${request.request_.method}","pool":"${ptr_str(request.connection_)}","owner":"${ptr_str(request.owner_)}","result":${result},"status":${C.vox_curl_status(request.easy_)},"version":${C.vox_curl_version(request.easy_)},"connects":${C.vox_curl_num_connects(request.easy_)},"started_us":${request.started_us_},"headers_us":${request.headers_us_},"finished_us":${time.now().unix_micro()},"queue_us":${C.vox_curl_queue_time(request.easy_)},"connect_us":${C.vox_curl_time(request.easy_, C.CURLINFO_CONNECT_TIME_T)},"tls_us":${C.vox_curl_time(request.easy_, C.CURLINFO_APPCONNECT_TIME_T)},"pretransfer_us":${C.vox_curl_time(request.easy_, C.CURLINFO_PRETRANSFER_TIME_T)},"first_byte_us":${C.vox_curl_time(request.easy_, C.CURLINFO_STARTTRANSFER_TIME_T)},"total_us":${C.vox_curl_time(request.easy_, C.CURLINFO_TOTAL_TIME_T)}}') or {}
 }
 
+fn (request &CurlRequest) log_post_lifecycle(event CurlPostLifecycleEvent, result int) {
+	scratch := platform.begin_thread_scratch('curl POST lifecycle receipt')
+	defer { scratch.finish() }
+	mut file := os.open_append(curl_post_lifecycle_log_path) or { return }
+	defer { file.close() }
+	address := request.lifecycle_url_.replace('\\', '\\\\').replace('"', '\\"')
+	at_us := time.now().unix_micro()
+	status := int(C.vox_curl_status(request.easy_))
+	file.write_string('{"id":${request.lifecycle_id_},"url":"${address}","event":"${event}","at_us":${at_us},"status":${status},"curl_result":${result}}\n') or {}
+}
+
 fn (mut request CurlRequest) notify_fetch_complete(result int) {
 	if request.finished_ { return }
 	if curl_transfer_log_path != '' { request.log_transfer(result) }
+	if request.lifecycle_id_ != 0 && !request.stop_requested_ && !request.lifecycle_completed_ {
+		request.lifecycle_completed_ = true
+		request.log_post_lifecycle(.completed, result)
+	}
 	if request.adblock_blocked_ { request.stop(); return }
 	if result == C.CURLE_OK {
 		if !request.transfer_headers_to_client_if_needed() { request.stop(); return }
@@ -428,6 +474,9 @@ fn (mut request CurlRequest) release_request_storage() {
 fn (mut request CurlRequest) free_curl_structs() {
 	if request.finished_ { return }
 	request.finished_ = true
+	if request.lifecycle_id_ != 0 && !request.lifecycle_completed_ {
+		request.log_post_lifecycle(.cancelled, -1)
+	}
 	request.receiver_.stop_caching_incomplete_response()
 	if request.in_multi_ {
 		check_curl_result(C.vox_curl_multi_remove_handle(request.connection_.multi_, request.easy_), C.CURLM_OK)

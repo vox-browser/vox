@@ -388,6 +388,34 @@ def wait_for_code_cache_helpers(executable, profile, timeout=8):
     raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
 
 
+def guest_post_path(address):
+    url = urlsplit(address)
+    if (url.scheme, url.netloc) == ('https', urlsplit(URL).netloc) and url.path in GUEST_POST_PATHS:
+        return url.path
+    return None
+
+
+def conversation_post_lifecycle(lifecycle_log):
+    events = []
+    enabled = False
+    with lifecycle_log.open() as records:
+        for line in records:
+            record = json.loads(line)
+            event = record['event']
+            if event == 'enabled':
+                enabled = True
+                continue
+            if (path := guest_post_path(record['url'])) is None:
+                continue
+            receipt = dict(id=record['id'], path=path, event=event, at_us=record['at_us'])
+            if event in ('completed', 'cancelled'):
+                receipt['status'] = record['status']
+            if event == 'completed':
+                receipt['curl_result'] = record['curl_result']
+            events.append(receipt)
+    return events if enabled else None
+
+
 def conversation_transfer_trace(transfer_log, audit_path):
     completed = []
     with transfer_log.open() as transfers:
@@ -395,10 +423,9 @@ def conversation_transfer_trace(transfer_log, audit_path):
             transfer = json.loads(line)
             if transfer['method'] != 'POST':
                 continue
-            url = urlsplit(transfer['url'])
-            if (url.scheme, url.netloc) != ('https', urlsplit(URL).netloc) or url.path not in GUEST_POST_PATHS:
+            if (path := guest_post_path(transfer['url'])) is None:
                 continue
-            completed.append(dict(path=url.path, status=transfer['status'], curl_result=transfer['result'],
+            completed.append(dict(path=path, status=transfer['status'], curl_result=transfer['result'],
                                   started_us=transfer['started_us'], finished_us=transfer['finished_us']))
     completed.sort(key=lambda transfer: transfer['started_us'])
     try:
@@ -446,9 +473,12 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
     with ExitStack() as cleanup, publication_lease(ROOT, shared=True):
         if trace_transfers:
             transfer_log = output / '.curl-transfers.jsonl'
-            transfer_log.touch(mode=0o600)
-            cleanup.callback(transfer_log.unlink, missing_ok=True)
+            lifecycle_log = output / '.curl-post-lifecycle.jsonl'
+            for log in (transfer_log, lifecycle_log):
+                log.touch(mode=0o600)
+                cleanup.callback(log.unlink, missing_ok=True)
             environment['VOX_CURL_TRANSFER_LOG'] = str(transfer_log)
+            environment['VOX_CURL_POST_LIFECYCLE_LOG'] = str(lifecycle_log)
         receipt = json.loads((ROOT / 'Build/production-build/latest.json').read_text())
         executable = Path(receipt['executable'])
         command = [str(executable), '--enable-javascript', '--js-engine=libjs',
@@ -528,6 +558,8 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
             except (OSError, RuntimeError, TimeoutError, ValueError) as error:
                 result['error'] = str(error)
             finally:
+                if trace_transfers:
+                    result['close_requested_us'] = time.time_ns() // 1000
                 result['browser_exit'], shutdown_error = close_browser(process, driver, shutdown_path)
                 if shutdown_error:
                     result['shutdown_error'] = shutdown_error
@@ -546,7 +578,9 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
             result['error'] = 'The browser or driver changed during verification'
         if trace_transfers:
             try:
-                result['transfer_trace'] = conversation_transfer_trace(transfer_log, audit_path)
+                trace = conversation_transfer_trace(transfer_log, audit_path)
+                trace['post_lifecycle'] = conversation_post_lifecycle(lifecycle_log)
+                result['transfer_trace'] = trace
             except (OSError, ValueError, TypeError, KeyError) as error:
                 result['transfer_trace_error'] = type(error).__name__
     (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
@@ -568,7 +602,7 @@ def main():
     parser.add_argument('--record-fault-location', action='store_true',
                         help='Record the signal and linked instruction address in browser.log if Vox faults')
     parser.add_argument('--trace-transfers', action='store_true',
-                        help='Record completed guest conversation POSTs and the entry transport diagnostic')
+                        help='Record the guest conversation POST lifecycle and the entry transport diagnostic')
     args = parser.parse_args()
     output = args.output.resolve()
     lookup_seed = args.lookup_only_from

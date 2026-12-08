@@ -55,6 +55,7 @@ mut:
 pub fn CurlConnection.create() !&CurlConnection {
 	entry := platform.enter_persistent()
 	defer { platform.leave_persistent(entry) }
+	initialize_post_lifecycle_trace()
 	mut connection := &CurlConnection{}
 	connection.timer_ = platform.Timer.create_single_shot(0, fn [mut connection] () {
 		if due := connection.timer_due_at_ {

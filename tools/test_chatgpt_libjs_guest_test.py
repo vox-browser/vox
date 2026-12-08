@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from test_chatgpt_libjs_guest import (
     ENTRY_TRANSPORT_ERROR, FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, close_browser,
-    composer_window_point, conversation_transfer_trace,
+    composer_window_point, conversation_post_lifecycle, conversation_transfer_trace,
     focused_editor, follow_up_layout, reloaded_conversation, reveal_follow_up, verified_browser_revision,
     verify_shutdown_cache, visible_turn, wait_for_code_cache_helpers,
 )
@@ -37,6 +37,27 @@ def cache_receipt(*, lookup_only=False):
 
 
 class GuestAuditTest(unittest.TestCase):
+    def test_post_lifecycle_distinguishes_an_idle_trace_from_an_older_browser(self):
+        with tempfile.TemporaryDirectory() as folder:
+            trace = Path(folder) / 'lifecycle.jsonl'
+            trace.touch()
+            self.assertIsNone(conversation_post_lifecycle(trace))
+            trace.write_text('{"event":"enabled"}\n')
+            self.assertEqual(conversation_post_lifecycle(trace), [])
+            path = '/unauth-mweb/conversation/updates'
+            queued = dict(id=5, event='queued', url='https://chatgpt.com' + path + '?private=value',
+                          at_us=10, status=0, curl_result=-1)
+            with trace.open('a') as records:
+                for record in (queued, dict(queued, id=6, url='https://example.org' + path),
+                               dict(queued, event='started', at_us=20),
+                               dict(queued, event='cancelled', at_us=30, status=200)):
+                    records.write(json.dumps(record) + '\n')
+            self.assertEqual(conversation_post_lifecycle(trace), [
+                dict(id=5, path=path, event='queued', at_us=10),
+                dict(id=5, path=path, event='started', at_us=20),
+                dict(id=5, path=path, event='cancelled', at_us=30, status=200),
+            ])
+
     def test_transfer_trace_keeps_only_completed_guest_posts_and_no_query(self):
         prepare = '/unauth-mweb/conversation/prepare'
         updates = '/unauth-mweb/conversation/updates'
