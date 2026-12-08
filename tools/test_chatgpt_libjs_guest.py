@@ -388,7 +388,7 @@ def wait_for_code_cache_helpers(executable, profile, timeout=8):
     raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
 
 
-def guest_post_path(address):
+def guest_conversation_path(address):
     url = urlsplit(address)
     if (url.scheme, url.netloc) == ('https', urlsplit(URL).netloc) and url.path in GUEST_POST_PATHS:
         return url.path
@@ -405,7 +405,7 @@ def conversation_post_lifecycle(lifecycle_log):
             if event == 'enabled':
                 enabled = True
                 continue
-            if (path := guest_post_path(record['url'])) is None:
+            if (path := guest_conversation_path(record['url'])) is None:
                 continue
             receipt = dict(id=record['id'], path=path, event=event, at_us=record['at_us'])
             if event in ('completed', 'cancelled'):
@@ -416,6 +416,38 @@ def conversation_post_lifecycle(lifecycle_log):
     return events if enabled else None
 
 
+def conversation_fetch_lifecycle(fetch_log):
+    enabled = False
+    paths = {}
+    observed_targets = set()
+    records = []
+    with fetch_log.open() as lines:
+        for line in lines:
+            record = json.loads(line)
+            if record['event'] == 'enabled':
+                enabled = True
+            elif record['event'] == 'target':
+                observed_targets.add(record['id'])
+                if path := guest_conversation_path(record['url']):
+                    paths[record['id']] = path
+            records.append(record)
+    if not enabled:
+        return None
+    events = []
+    unaddressed_rejections = 0
+    for record in records:
+        event = record['event']
+        call_id = record.get('id')
+        if path := paths.get(call_id):
+            receipt = dict(id=call_id, event=event, path=path, at_us=record['at_us'])
+            if event == 'response':
+                receipt['status'] = record['status']
+            events.append(receipt)
+        elif event == 'request_rejected' and call_id not in observed_targets:
+            unaddressed_rejections += 1
+    return dict(events=events, unaddressed_rejections=unaddressed_rejections)
+
+
 def conversation_transfer_trace(transfer_log, audit_path):
     completed = []
     with transfer_log.open() as transfers:
@@ -423,7 +455,7 @@ def conversation_transfer_trace(transfer_log, audit_path):
             transfer = json.loads(line)
             if transfer['method'] != 'POST':
                 continue
-            if (path := guest_post_path(transfer['url'])) is None:
+            if (path := guest_conversation_path(transfer['url'])) is None:
                 continue
             completed.append(dict(path=path, status=transfer['status'], curl_result=transfer['result'],
                                   started_us=transfer['started_us'], finished_us=transfer['finished_us']))
@@ -474,11 +506,13 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
         if trace_transfers:
             transfer_log = output / '.curl-transfers.jsonl'
             lifecycle_log = output / '.curl-post-lifecycle.jsonl'
-            for log in (transfer_log, lifecycle_log):
+            fetch_log = output / '.libjs-fetch.jsonl'
+            for log in (transfer_log, lifecycle_log, fetch_log):
                 log.touch(mode=0o600)
                 cleanup.callback(log.unlink, missing_ok=True)
             environment['VOX_CURL_TRANSFER_LOG'] = str(transfer_log)
             environment['VOX_CURL_POST_LIFECYCLE_LOG'] = str(lifecycle_log)
+            environment['VOX_LIBJS_FETCH_TRACE'] = str(fetch_log)
         receipt = json.loads((ROOT / 'Build/production-build/latest.json').read_text())
         executable = Path(receipt['executable'])
         command = [str(executable), '--enable-javascript', '--js-engine=libjs',
@@ -580,6 +614,7 @@ def check(output, laptop, lookup_seed=None, follow_up=False, reload=False, recor
             try:
                 trace = conversation_transfer_trace(transfer_log, audit_path)
                 trace['post_lifecycle'] = conversation_post_lifecycle(lifecycle_log)
+                trace['document_fetch'] = conversation_fetch_lifecycle(fetch_log)
                 result['transfer_trace'] = trace
             except (OSError, ValueError, TypeError, KeyError) as error:
                 result['transfer_trace_error'] = type(error).__name__
@@ -602,7 +637,7 @@ def main():
     parser.add_argument('--record-fault-location', action='store_true',
                         help='Record the signal and linked instruction address in browser.log if Vox faults')
     parser.add_argument('--trace-transfers', action='store_true',
-                        help='Record the guest conversation POST lifecycle and the entry transport diagnostic')
+                        help='Record guest conversation Fetch and curl stages and the entry transport diagnostic')
     args = parser.parse_args()
     output = args.output.resolve()
     lookup_seed = args.lookup_only_from

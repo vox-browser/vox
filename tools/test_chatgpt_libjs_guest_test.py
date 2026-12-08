@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from test_chatgpt_libjs_guest import (
     ENTRY_TRANSPORT_ERROR, FOLLOW_UP_PROMPT, FOLLOW_UP_TURNS, PROMPT, RELOAD_TURNS, close_browser,
-    composer_window_point, conversation_post_lifecycle, conversation_transfer_trace,
+    composer_window_point, conversation_fetch_lifecycle, conversation_post_lifecycle, conversation_transfer_trace,
     focused_editor, follow_up_layout, reloaded_conversation, reveal_follow_up, verified_browser_revision,
     verify_shutdown_cache, visible_turn, wait_for_code_cache_helpers,
 )
@@ -37,6 +37,25 @@ def cache_receipt(*, lookup_only=False):
 
 
 class GuestAuditTest(unittest.TestCase):
+    def test_document_fetch_trace_keeps_pre_dispatch_rejections_for_the_target(self):
+        path = '/unauth-mweb/conversation/updates'
+        target = dict(id=4, event='target', url='https://chatgpt.com' + path + '?private=value', at_us=5)
+        records = [dict(event='enabled'), dict(id=4, event='called', at_us=3), target,
+                   dict(id=4, event='request_rejected', at_us=7),
+                   dict(target, id=5, url='https://example.org' + path),
+                   dict(id=5, event='request_rejected', at_us=9),
+                   dict(id=6, event='request_rejected', at_us=11)]
+        with tempfile.TemporaryDirectory() as folder:
+            fetch_log = Path(folder) / 'fetch.jsonl'
+            fetch_log.touch()
+            self.assertIsNone(conversation_fetch_lifecycle(fetch_log))
+            fetch_log.write_text(''.join(json.dumps(record) + '\n' for record in records))
+            self.assertEqual(conversation_fetch_lifecycle(fetch_log), dict(unaddressed_rejections=1, events=[
+                dict(id=4, event='called', path=path, at_us=3),
+                dict(id=4, event='target', path=path, at_us=5),
+                dict(id=4, event='request_rejected', path=path, at_us=7),
+            ]))
+
     def test_post_lifecycle_distinguishes_an_idle_trace_from_an_older_browser(self):
         with tempfile.TemporaryDirectory() as folder:
             trace = Path(folder) / 'lifecycle.jsonl'

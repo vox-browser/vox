@@ -87,7 +87,7 @@ fn (host &Host) fetch_error_value(mut vm libjs.VM, err IError) libjs.Value {
 	return libjs.Value.from_object(libjs.create_error(mut vm, host.realm, kind, libjs.utf16_string(message.all_after(': '))))
 }
 
-fn (host &Host) fetch_request(mut vm libjs.VM, input libjs.Value, options libjs.Value, new_target ?&libjs.Object) !(&fetch.RequestObject, ?&libjs.Object) {
+fn (host &Host) fetch_request(mut vm libjs.VM, input libjs.Value, options libjs.Value, new_target ?&libjs.Object, trace_id u64) !(&fetch.RequestObject, ?&libjs.Object) {
 	client := host.fetch_client or { return vm.throw_error(.type_error, 'Fetch has no owning environment') }
 	mut source := fetch.RequestInput{environment: client}
 	if input.is_object() {
@@ -95,6 +95,10 @@ fn (host &Host) fetch_request(mut vm libjs.VM, input libjs.Value, options libjs.
 	}
 	mut address := ''
 	if source.request == none { address = input.to_primitive_string(mut vm)!.utf16.to_well_formed().str() }
+	if trace_id != 0 {
+		trace_address := if request := source.request { request.url() } else { address }
+		trace_document_fetch_target(trace_id, trace_address, client.fetch_request_client_api_base_url().value)
+	}
 	fetch_dictionary(mut vm, options)!
 	// WebIDL converts dictionary members in lexicographic order, before the
 	// native Request constructor validates and applies the resulting snapshot.

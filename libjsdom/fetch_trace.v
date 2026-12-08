@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: BSD-2-Clause
+@[has_globals]
+module libjsdom
+
+import os
+import platform
+import sync.stdatomic
+import time
+import url
+
+const document_fetch_trace_path = os.getenv('VOX_LIBJS_FETCH_TRACE')
+
+__global document_fetch_trace_enabled_ u64
+__global document_fetch_trace_id_ u64
+
+enum DocumentFetchTraceEvent {
+	called
+	target
+	request_rejected
+	aborted
+	dispatched
+	network_error
+	response
+}
+
+fn initialize_document_fetch_trace() {
+	if document_fetch_trace_path == '' || !stdatomic.compare_and_swap_u64(&document_fetch_trace_enabled_, 0, 1) {
+		return
+	}
+	mut file := os.open_append(document_fetch_trace_path) or { return }
+	defer { file.close() }
+	file.write_string('{"event":"enabled"}\n') or {}
+}
+
+fn trace_document_fetch_target(id u64, address string, base_address string) {
+	scratch := platform.begin_thread_scratch('LibJS Fetch trace URL')
+	defer { scratch.finish() }
+	base := url.parse(base_address) or { return }
+	target := url.parse_with_base(address, &base) or { return }
+	if target.scheme !in ['http', 'https'] { return }
+	trace_document_fetch(id, .target, target.origin().serialize() + target.serialize_path(), 0)
+}
+
+fn trace_document_fetch(id u64, event DocumentFetchTraceEvent, address string, status u16) {
+	if id == 0 { return }
+	scratch := platform.begin_thread_scratch('LibJS Fetch trace receipt')
+	defer { scratch.finish() }
+	mut file := os.open_append(document_fetch_trace_path) or { return }
+	defer { file.close() }
+	safe_url := address.replace('\\', '\\\\').replace('"', '\\"')
+	at_us := time.now().unix_micro()
+	file.write_string('{"id":${id},"event":"${event}","url":"${safe_url}","status":${status},"at_us":${at_us}}\n') or {}
+}

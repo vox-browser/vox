@@ -5,6 +5,7 @@ import dom
 import fetch
 import html
 import http
+import json2
 import layout
 import libjs
 import os
@@ -95,6 +96,50 @@ fn test_native_fetch_conversion_and_network_failures_reject_with_original_values
 	native_fetch_drain(mut vm)
 	assert native_fetch_eval(mut vm, 'original&&network&&missing')!.as_bool()
 	assert seen.errors.len == 0
+}
+
+struct FetchTraceTestRecord {
+	id     u64
+	event  string
+	url    string
+	status u16
+}
+
+fn test_native_fetch_trace_preserves_conversion_and_distinguishes_rejection_from_dispatch() {
+	mut host, mut vm, mut document, seen := native_fetch_fixture()!
+	defer { host.close(); document.finalize() }
+	native_fetch_eval(mut vm, '
+		var count=0, rejected=0;
+		var input={toString(){count++;return "./trace-conversion?private=value#fragment"}};
+		fetch(input,{get body(){throw 17}}).catch(e=>{if(e===17)rejected++});
+		var controller=new AbortController();controller.abort(23);
+		fetch("./trace-abort",{signal:controller.signal}).catch(e=>{if(e===23)rejected++});
+		fetch(new Request("./trace-ok",{method:"POST"}));
+		fetch("./trace/fail").catch(e=>{if(e instanceof TypeError)rejected++});
+	')!
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'count===1&&rejected===3')!.as_bool()
+	assert seen.urls == ['https://native-fetch.test/base/trace-ok', 'https://native-fetch.test/base/trace/fail']
+	if document_fetch_trace_path == '' { return }
+	mut records := []FetchTraceTestRecord{}
+	mut urls := map[u64]string{}
+	for line in os.read_lines(document_fetch_trace_path)! {
+		record := json2.decode[FetchTraceTestRecord](line)!
+		if record.event == 'target' { urls[record.id] = record.url }
+		records << record
+	}
+	mut events_by_target := map[string][]string{}
+	for record in records {
+		if target := urls[record.id] {
+			events_by_target[target] << record.event
+			if target.ends_with('/trace-ok') && record.event == 'response' { assert record.status == 200 }
+		}
+	}
+	base := 'https://native-fetch.test/base/'
+	assert events_by_target[base + 'trace-conversion'] == ['called', 'target', 'request_rejected']
+	assert events_by_target[base + 'trace-abort'] == ['called', 'target', 'aborted']
+	assert events_by_target[base + 'trace-ok'] == ['called', 'target', 'dispatched', 'response']
+	assert events_by_target[base + 'trace/fail'] == ['called', 'target', 'dispatched', 'network_error']
 }
 
 fn test_native_response_json_captures_intrinsic_parser_and_reports_syntax_failures() {

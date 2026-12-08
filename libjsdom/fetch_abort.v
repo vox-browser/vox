@@ -46,6 +46,7 @@ fn (mut operation DocumentFetchOperation) abort_from_signal() {
 	mut host := unsafe { &Host(operation.host) }
 	if host.closed || operation.finished || operation.aborted { return }
 	operation.aborted = true
+	trace_document_fetch(operation.trace_id, .aborted, '', 0)
 	signal := operation.request.signal()
 	native_reason := signal.reason().as_webidl_value() or { return }
 	mut vm := host.vm

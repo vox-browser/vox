@@ -54,7 +54,7 @@ fn (mut host Host) install_fetch_objects() ! {
 			mut owner := unsafe { &Host(host) }
 			if is_request {
 				if vm.argument_count() < 1 { return vm.throw_error(.type_error, 'Request requires an input') }
-				native, parent := host.fetch_request(mut vm, vm.argument(0), vm.argument(1), new_target) or { return libjs.throw_completion(host.fetch_error_value(mut vm, err)) }
+				native, parent := host.fetch_request(mut vm, vm.argument(0), vm.argument(1), new_target, 0) or { return libjs.throw_completion(host.fetch_error_value(mut vm, err)) }
 				return owner.wrap_request(native, parent).as_object()
 			}
 			converted_body := host.fetch_body_init(mut vm, vm.argument(0))!
