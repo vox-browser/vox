@@ -467,7 +467,7 @@ pub fn (rule_list &CSSRuleList) for_each_effective_rule(order TraversalOrder, ca
 			.container_rule, .function_rule, .layer_block, .media, .page, .scope, .style, .supports {
 				rule.for_each_effective_rule(order, callback)
 			}
-			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .property {
+			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .position_try, .property {
 			}
 		}
 
@@ -492,7 +492,7 @@ pub fn (rule_list &CSSRuleList) for_each_effective_rule_with_context(order Trave
 			.container_rule, .function_rule, .layer_block, .media, .page, .scope, .style, .supports {
 				rule.for_each_effective_rule_with_context(order, context, callback)
 			}
-			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .property {
+			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .position_try, .property {
 			}
 		}
 
@@ -576,7 +576,7 @@ pub fn (mut rule_list CSSRuleList) evaluate_media_queries(document &dom.Document
 					}
 				}
 			}
-			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .property, .page {
+			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .position_try, .property, .page {
 			}
 		}
 	}

@@ -449,6 +449,7 @@ pub fn (window &WindowModel) query_media_feature(media_feature css.MediaFeatureI
 			})
 		}
 		.update { css.MediaFeatureValue.from_ident('fast') }
+		.webkit_transform_3d { css.MediaFeatureValue.from_integer(1) }
 		.width { css.MediaFeatureValue.from_length(css.Length.make_px(f64(inner_width))) }
 	}
 }

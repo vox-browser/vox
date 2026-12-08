@@ -4619,6 +4619,10 @@ pub fn pseudo_element_name(pseudo PseudoElement) string {
 		.highlight { 'highlight' }
 		.color_swatch { 'color-swatch' }
 		.webkit_color_swatch_wrapper { '-webkit-color-swatch-wrapper' }
+		.target_text { 'target-text' }
+		.spelling_error { 'spelling-error' }
+		.grammar_error { 'grammar-error' }
+		.search_text { 'search-text' }
 		.known_pseudo_element_count, .unknown_webkit { '' }
 	}
 }

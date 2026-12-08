@@ -93,6 +93,14 @@ fn serialize_value_to_json(value Value) !string {
 		}
 		.string_ { json2.encode(value.text) }
 		.binary { json2.encode(value.bytes) }
+		.array_buffer_view {
+			start := u64(value.view_offset)
+			end := start + u64(value.view_byte_length)
+			if end > u64(value.bytes.len) {
+				return error('array buffer view is out of bounds')
+			}
+			json2.encode(value.bytes[int(start)..int(end)])
+		}
 		.array {
 			mut items := []string{cap: value.items.len}
 			for item in value.items {

@@ -44,6 +44,10 @@ fn test_inspection_serializes_keys_key_paths_and_record_values() {
 		'live': bool_value(true)
 	})) == '{"live":true,"name":"Ladybird"}'
 	assert serialize_record_value(undefined_value()) == '<unserializable>'
+	mut view := array_buffer_view_value('Uint8Array', [u8(1), 2, 3, 4], 1, 2, u32(2))!
+	assert serialize_record_value(view) == '[2,3]'
+	view.view_byte_length = 4
+	assert serialize_record_value(view) == '<unserializable>'
 }
 
 fn test_inspection_lists_same_origin_documents_databases_stores_and_records() {

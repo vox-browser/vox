@@ -1859,6 +1859,10 @@ fn matches_pseudo_class(pseudo_class PseudoClassSelector, element &dom.Element, 
 		.invalid {
 			return false
 		}
+		.current_ {
+			// Temporal context for :current is not tracked by the selector engine.
+			return false
+		}
 		.link, .any_link {
 			// NOTE: AnyLink should match whether the link is visited or not, so if we ever start matching
 			//       :visited, we'll need to handle these differently.

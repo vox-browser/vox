@@ -13537,6 +13537,9 @@ pub fn invalidate_layout_tree_reason_to_string(reason InvalidateLayoutTreeReason
 		.document_pending_top_layer_removals_processed {
 			'DocumentPendingTopLayerRemovalsProcessed'
 		}
+		.navigable_active_document_changed {
+			'NavigableActiveDocumentChanged'
+		}
 	}
 }
 
