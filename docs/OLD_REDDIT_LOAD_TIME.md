@@ -3,6 +3,177 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 skipping unused values during resource discovery
+
+Commit `dab5ae96d` skips decoding quoted `data-*` values during the
+navigation resource scan. The lookahead still records attribute names,
+checks for duplicates, and decodes resource URLs. The live HTML parser
+still materializes author data attributes from the original markup.
+`VOX_RETAIN_NAVIGATION_DATA_ATTRIBUTE_VALUES=1` restores full value
+decoding in the lookahead for a same-executable comparison.
+
+Tokenizer tests passed with default GC, `-gc none`, and
+`-prealloc -gc none` with arena poisoning. The preallocation browser
+navigation suite passed with both scan policies. Cases include duplicate
+case-normalized names, raw markup inside quoted values, character
+references, CRLF, NUL, a truncated attribute, and real resource URLs
+following the skipped text. The tests used V `7ffce10` and the prepared
+compiler recorded in the stylesheet cache section, clang,
+`-enable-globals`, and `-memory-limit 10G`. The four compile guards
+exited zero at 2,785,443,840, 2,747,236,352, 2,797,748,224, and
+5,978,161,152 sampled bytes. All runtime guards exited zero.
+
+The standalone optimized C probe tokenized the unmodified August 23 HTML
+with a fresh scratch arena per scan. Its source body SHA-256 was
+`bb2c53652ab3c0b500490568ba1f2e60824d8eb485954d842bd457bb5fc0c65e`.
+Both policies found 1,542 start tags, 3,457 attributes, 49,104 bytes in
+non-data values, and the same ordered `href` and `src` values. The new
+path saved materializing 198,876 decoded bytes in quoted data values.
+Each sample timed 16 scans after verifying the resource projection.
+
+| Pair | Quoted data skipped (ms) | Full values (ms) |
+| ---: | ---: | ---: |
+| 1 | 2.762 | 4.735 |
+| 2 | 2.835 | 4.762 |
+| 3 | 2.804 | 4.727 |
+| 4 | 2.553 | 4.871 |
+| 5 | 2.742 | 4.655 |
+| 6 | 2.580 | 4.681 |
+| 7 | 2.747 | 4.593 |
+
+The median paired tokenizer ratio was 0.58910, a 41.09% reduction for
+this scan. One-minute load was 39.35. The compile and runtime guards exited
+zero at 4,512,317,440 and 117,080,064 sampled bytes.
+
+The archived listing and its 148 responses were recaptured for the
+browser diagnostic. The frozen replay uses a synthetic guest `loid`
+cookie, a `Date.now()` value of 1787509718000, a `Math.random()` value
+of 0.5, and disabled scroll anchoring.
+The fixed variant reproduced the existing exact Vox and Brave RGBA
+references, 25 ordered posts, and five script hashes in a separate pilot.
+The manifest SHA-256 was
+`98542b05d47d4763ef24275125065c288e3f80c9f799cc43120c56df3b53f5eb`,
+so this comparison uses a separately sealed input. The other two banner
+pilots reached the listing and passed content and script checks, but their
+pixels differed. The three Vox/Brave pilot times were 1318.896/1456.354 ms
+with draw 0.1 and zero settle, 1569.818/1974.424 ms with draw 0.5 and 750 ms
+settle, and 2014.468/2036.452 ms with draw 0.9 and 750 ms settle. The guards
+exited 2, zero, and 2 respectively. All three pilots remain outside the
+timed cohorts. Recapture had zero unavailable resources, and its guard
+exited zero at 67,829,760 sampled bytes.
+
+Managed receipt `20261209-010601-cc9120c3` verified `a28c23cbc`, which
+includes `dab5ae96d`, with a dirty source inventory and 33 parallel C
+`-prod` units. The staged executable SHA-256 was
+`701dcc31f4693f0dfbf6849de929df4b564241b8f8c6a2c54b0f9c15f3fd68a7`.
+The build and headless startup guards exited zero with 11,544,182,784 and
+65,257,472 sampled bytes.
+
+Three separate diagnostics with timing logs passed every audit. Their
+new-path/control times were 1017.231/902.998, 1102.880/987.674, and
+1062.816/1035.971 ms. The first stylesheet requests, measured at the replay
+server relative to the main request, arrived at 37.575/22.451,
+41.523/41.817, and 25.064/44.006 ms. The guard exited zero with 747,503,616
+sampled bytes. One-minute launch loads ranged from 35.97 to 38.90.
+
+| Pair | Settled new path (ms) | Settled control (ms) | Ready new path (ms) | Ready control (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1723.123 | 1656.892 | 976.938 | 982.553 |
+| 2 | 1476.961 | 1658.227 | 1074.252 | 903.868 |
+| 3 | 1591.001 | 1661.300 | 973.256 | 939.916 |
+| 4 | 1526.777 | 1521.702 | 967.579 | 943.153 |
+| 5 | 1485.031 | 1550.850 | 822.431 | 939.443 |
+| 6 | 1773.237 | 1688.916 | 909.354 | 928.632 |
+| 7 | 1815.191 | 1791.505 | 929.411 | 952.310 |
+
+The new path won three settled pairs and four ready pairs. Its paired
+median added 5.075 ms with the 750 ms settle and saved 5.615 ms without
+an added settle. The first stylesheet request advanced 4.904 and 7.363 ms
+at the paired medians. All headless captures matched the existing RGBA
+references and passed the document, script, and LibJS audits. Guard and
+browser exits were zero. The guards sampled 777,453,568 and 744,914,944
+bytes at launch loads of 36.30–39.15 and 37.53–40.33 respectively.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1682.526 | 1889.263 | 1204.821 | 1308.816 |
+| 2 | 1786.039 | 1952.401 | 1196.073 | 1476.319 |
+| 3 | 1642.637 | 1944.630 | 1092.455 | 1382.170 |
+| 4 | 1669.063 | 1902.737 | 1214.353 | 1402.546 |
+| 5 | 1741.861 | 1948.308 | 1210.666 | 1547.783 |
+| 6 | 1731.932 | 2052.465* | 1103.112 | 1359.599 |
+| 7 | 1617.046 | 1859.455 | 1011.493 | 1628.673* |
+
+The Brave comparisons used the same headless 1024×768 viewport at 1×,
+fresh profiles and HTTP caches, and retained OS caches. Launch-to-PNG
+includes CDP delivery. The observed paired median ratios were 0.87719
+settled and 0.81017 ready. Both cohorts failed the exact pixel gate.
+Brave settled pair six (*) differed by 2,610 pixels in a thumbnail at
+(69, 528)–(138, 569). Ready pair seven (*) differed by 258 pixels at
+(69, 588)–(138, 612). All Vox pixel checks and every content and script
+check passed. Browser exits were zero and both guards adopted eight Brave
+roots. Both guards exited 2 and sampled 1,126,400,000 and 1,206,763,520
+bytes at launch loads of 36.41–39.88 and 36.85–42.41 respectively.
+
+The same-build repeat switched the launch order in both cohorts.
+
+| Pair | Settled new path (ms) | Settled control (ms) | Ready new path (ms) | Ready control (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1939.994 | 2135.880 | 1008.189 | 975.124 |
+| 2 | 1900.937 | 1955.678 | 915.859 | 988.444 |
+| 3 | 1833.392 | 1873.855 | 978.238 | 970.680 |
+| 4 | 1828.154 | 1700.768 | 914.684 | 866.896 |
+| 5 | 1659.501 | 1696.145 | 894.284 | 920.051 |
+| 6 | 1642.631 | 1770.833 | 784.503 | 847.588 |
+| 7 | 1776.582 | 1762.434 | 876.572 | 865.790 |
+
+The new path won five settled pairs and three ready pairs. At the paired
+median it saved 40.463 ms settled and added 7.558 ms ready. The first
+stylesheet request arrived 0.517 ms later and 7.458 ms earlier at the
+respective paired medians. All captures passed and guard and browser
+exits were zero. The guards sampled 776,798,208 and 759,087,104 bytes
+at launch loads of 36.40–39.60 and 37.37–39.35. The new path stays enabled
+for its tokenizer saving. The whole-load effect varied with the cohort.
+
+The headless screenshot smoke set passed eight cases and reproduced the
+three upstream reference differences from the prior check. `inline-node`,
+`ordered-list`, and `text-decorations` produced byte-identical RGBA with
+both scan policies. The two guards exited 1 at 152,600,576 and 148,930,560
+sampled bytes. The separate `svg-image-source-switch-same-size` reftest
+passed pixel-exactly and its guard exited zero at 147,996,672 bytes.
+
+The reverse-order settled Brave comparison used the same executable and
+replay. All seven headless pairs matched the existing pixel references,
+all 25 posts, and all five script hashes. Vox executed LibJS and kept
+JavaScriptCore uninitialized. The same executable published after the
+staged lease released.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1481.865 | 1922.999 |
+| 2 | 1439.663 | 2049.664 |
+| 3 | 1926.398 | 2091.792 |
+| 4 | 1823.081 | 2078.953 |
+| 5 | 1823.741 | 1971.710 |
+| 6 | 1787.461 | 1966.306 |
+| 7 | 1743.986 | 1969.456 |
+
+Vox won all seven pairs, using 11.45% less time at the paired median.
+The median lead was 225.470 ms and the shortfall against 30% was
+367.814 ms. The slowest Vox divided by the fastest Brave was 1.00177.
+Browser exits and the guard exited zero. The guard adopted eight Brave
+roots and sampled 1,184,776,192 bytes. Launch loads were 37.19–40.78.
+
+The final ready cohort switched the starting order and used the same
+published executable. Validated Vox/Brave times were 1024.300/1176.261,
+967.801/1170.930, 1104.516/1215.952, 1158.232/1219.560,
+1158.854/1286.458, and 1086.494/1290.243 ms for pairs one through four,
+six, and seven. Vox finished pair five in 1198.265 ms. Brave produced a
+PNG in that pair but exceeded the 12-second shutdown deadline, so the
+driver did not record a completed timing. The guard adopted all eight
+Brave roots and exited 1 at 1,200,603,136 sampled bytes. The incomplete
+cohort supplies no benchmark result for capture without an added settle.
+
 ## December 9 eager parser images
 
 In the preceding settled Brave cohort, both engines requested the same
