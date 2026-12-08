@@ -21,3 +21,22 @@ fn ui_event_bootstrap() string {
  return UIEvent.prototype;
 })'
 }
+
+fn focus_event_bootstrap() string {
+	return r'(function(UIEvent,global,construct,relatedTarget){
+ const apply=Reflect.apply,define=Object.defineProperty,T=TypeError;
+ function FocusEvent(type,eventInitDict={}){
+  if(!new.target)throw new T("FocusEvent constructor requires new");
+  if(arguments.length===0)throw new T("FocusEvent constructor requires one argument");
+  apply(construct,this,[type,eventInitDict]);
+ }
+ Object.setPrototypeOf(FocusEvent,UIEvent);
+ FocusEvent.prototype=Object.create(UIEvent.prototype);
+ define(FocusEvent.prototype,"constructor",{value:FocusEvent,writable:true,configurable:true});
+ define(FocusEvent,"prototype",{writable:false});
+ define(FocusEvent.prototype,"relatedTarget",{get:relatedTarget,enumerable:true,configurable:true});
+ define(FocusEvent.prototype,Symbol.toStringTag,{value:"FocusEvent",configurable:true});
+ define(global,"FocusEvent",{value:FocusEvent,writable:true,configurable:true});
+ return FocusEvent.prototype;
+})'
+}
