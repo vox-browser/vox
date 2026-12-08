@@ -3,6 +3,133 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 selector inputs during matching
+
+Commit `b9872490d` reuses the matching subject's element, pseudo-element,
+shadow roots and slot within each rule collection. Fast selectors reuse
+the parent already saved for backtracking and return directly after
+matching a single compound. The control
+`VOX_RETAIN_SELECTOR_INPUT_LOOKUPS=1` restores the repeated lookups.
+
+The slot reassignment and borrowed fast-selector suites passed with
+both policies in default GC, `-gc none`, and `-prealloc -gc none`.
+The shadow-part and rule candidate suites also passed with both
+policies under preallocation. The reassignment test reused a style
+computer and subject across slot insertion and removal. Compilation
+used V `7ffce10` or the prepared compiler with SHA-256
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`,
+clang, `-enable-globals`, and `-memory-limit 10G`. The preallocated runs
+used arena poisoning. All guards exited zero with compile and test
+peaks of 2,104,016,896 and 8,077,312 sampled bytes.
+
+The original August 23 HTML had SHA-256
+`bb2c53652ab3c0b500490568ba1f2e60824d8eb485954d842bd457bb5fc0c65e`.
+The 148-response archive retained the fixed guest cookie, clock,
+random value and scroll anchoring policy. Its manifest SHA-256 was
+`99dd5f187a2e3c1bc4cccd4c85ae384db0a2363b2cb60317468291646ae37241`,
+and the replayed listing's SHA-256 was
+`791694f628acbeb08786d24bf16fc1ac28279d067ab7998e1328d529f6e7de7e`.
+All archive responses returned HTTP 200. The archive guard exited
+zero at 107,003,904 sampled bytes.
+
+Four headless baseline traces on `ef2ebe5e3` measured 95,502,684,
+95,078,743, 94,791,571 and 95,063,880 main-thread rule-matching
+instructions. The runs made 1,593, 1,605, 1,605 and 1,605 matching
+calls. The executable SHA-256 was
+`1cbc544d9e5e16461ae0c6b94a700f15b007e0a8643c86a5b725ab153a7868cf`.
+The trace guard exited zero at 423,493,632 sampled bytes.
+
+Receipt `20261209-022034-baa1d3f8` verified a 33-unit parallel C
+`-prod` build at `4509d456d` with a dirty source inventory. The binary
+contained the selector changes, including the control, before the
+commit. Its SHA-256 was
+`7b71cf202a143685a0e5f675d4b2fcab5d14e45c3971287eb403abb3da9dec43`.
+The build and headless smoke guards exited zero at 11,492,507,648
+and 64,274,432 sampled bytes. All three cohorts below used this
+same executable. The native libraries, filtering worker and Brave
+executable and framework kept the hashes from the stylesheet and
+font probing comparison. Brave reported Chromium `158.0.8127.108`.
+
+Two diagnostic pairs compared the policies with 1,605 matching calls
+in every capture. Reuse measured 94,853,280 and 94,477,758
+main-thread instructions, compared with 95,391,666 and 95,247,741 for
+the repeated lookups. This is a reduction of 538,386 and 769,983
+instructions within an instrumented span. All four diagnostic captures
+passed, and the guard exited zero at 446,136,320 sampled bytes. In the
+first reuse trace, two full paint dispatches ran for 69.0 and 22.3 ms.
+The screenshot code also made two later frame attempts of about 0.1 ms
+each. Neither attempt ran a full paint dispatch.
+
+The unprofiled cohorts alternated fresh headless processes at
+1024×768 and 1×, with private profiles and HTTP caches and retained
+OS caches. Timing ran from launch to the saved document PNG and
+included Brave's blank target initialization and CDP delivery.
+All browser exits were zero. Document audits verified the 25 posts
+in order and the unchanged five script files. Vox ran LibJS with
+JavaScriptCore uninitialized. Each capture passed the existing exact
+per-engine RGBA check except for Brave in pair 2 without added settle.
+
+| Pair | Reuse (ms) | Repeated (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2179.540 | 2004.598 | 1963.269 | 2282.587 | 1355.617 | 1838.741 |
+| 2 | 1867.712 | 1984.032 | 1760.375 | 2119.868 | 1106.172 | 1829.478 |
+| 3 | 2002.766 | 2144.750 | 1699.825 | 2224.758 | 1401.480 | 2430.873 |
+| 4 | 2135.051 | 2170.252 | 1954.497 | 2050.949 | 1415.106 | 2353.515 |
+| 5 | 1872.812 | 1972.610 | 1864.647 | 2375.628 | 1447.698 | 1897.974 |
+| 6 | 2088.596 | 2089.100 | 1918.282 | 2358.640 | 1142.256 | 2024.625 |
+| 7 | 2229.070 | 1841.080 | 1955.313 | 2601.656 | 1221.963 | 2002.140 |
+
+With the shared 750 ms settle, reuse won five pairs with a 35.201 ms
+median paired saving. The difference between trials leaves the
+whole-load effect uncertain. The guard exited zero at 416,088,064
+sampled bytes and the one-minute launch loads were 45.36–50.81 on
+18 CPUs.
+
+Vox won all seven of the settled Brave pairs and took 18.67% less
+time by the paired median. Its median lead was 440.358 ms and its
+median shortfall against 30% was 267.234 ms. Slowest Vox divided by
+fastest Brave was 0.95725. The guard adopted seven Brave roots and
+exited zero at 867,581,952 sampled bytes. Launch loads were 42.16–51.46.
+
+The descriptive median without added settle was 39.54% less time,
+with a slowest-Vox to fastest-Brave ratio of 0.79132. Brave in pair 2
+differed by 768 thumbnail pixels at (69, 672)–(138, 741). The entire
+cohort failed the reference audit. The guard adopted seven Brave
+roots and exited 2 at 830,242,816 sampled bytes. Launch loads were
+40.40–43.16.
+
+The settled repeat started with Brave on the managed `b9872490d`
+build from receipt `20261209-022400-263fd1a0`. The executable kept
+33 parallel C `-prod` units and had SHA-256
+`5dacc1dbecde3358267a8aa70616b1492f09348ca5663d9671d56b16d1358ef0`.
+The build and headless smoke guards exited zero at 11,487,690,752
+and 65,798,144 sampled bytes.
+
+| Pair | Repeat Vox (ms) | Repeat Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 2168.200 | 2149.109 |
+| 2 | 2255.200 | 2304.000 |
+| 3 | 1847.050 | 2196.955 |
+| 4 | 1858.519 | 2366.955 |
+| 5 | 2005.749 | 2184.218 |
+| 6 | 1800.873 | 2030.133 |
+| 7 | 1981.413 | 2202.554 |
+
+Brave in pair 2 timed out during shutdown after saving its PNG.
+Forced cleanup returned `ESRCH` because the temporary replay driver
+had launched Brave without a separate process group. The driver's
+final cleanup killed the child, recording exit -9. The cohort failed
+the exit check. The descriptive median was 10.04% less time. Launch
+loads ranged from 31.02 to 95.09. The guard adopted seven Brave roots
+and exited 2 at 870,055,936 sampled bytes.
+
+A separate trace on that executable recorded a single full paint
+dispatch with 610 commands and 111.3 ms of leaf replay under
+instrumentation. The trace matched Vox's exact reference, verified
+LibJS and the complete listing, and exited zero. Its guard exited
+zero at 381,599,744 sampled bytes. The two full dispatches in the
+earlier trace did not recur on that launch.
+
 ## December 9 stylesheet link lookup and initial font probing
 
 Commit `009535e53` uses the indexed type selector for fallback stylesheet
