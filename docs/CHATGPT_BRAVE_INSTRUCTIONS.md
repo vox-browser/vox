@@ -69953,3 +69953,77 @@ and guard exits were zero in both modes. The normal verifier waited
 for one private bytecode helper, and the lookup-only verifier observed
 none. The memory guards sampled 1,035,272,192 and 808,566,784 bytes
 peak RSS, respectively.
+
+## Reload live signed-out ChatGPT
+
+Commit `70d7943e8` makes browser reload fetch the active document's
+URL after a History API route change. A successful reload updates the
+current history response while retaining the saved scroll position and
+forward entries. A local LibJS fixture changed the document URL with
+`history.replaceState()`, replaced the file on disk, and verified the
+reload URL, new content, scroll restoration, and forward entry.
+
+On baseline `ee8262bff`, a fresh document loaded the home page after
+Command-R on a guest conversation. An initial exploratory observation
+had mistaken the previous document's stale audit for a restored
+transcript. The following check identified the replacement document
+through its distinct arena. Its inline module was based at the home
+page. With the reload fix published in `dc6ffb790`, the new
+document's inline module instead used the active `/uc/` URL. The
+signed-out app then changed its visible route to the home page and
+showed a fresh composer. The original two replies were absent. OpenAI
+describes its [signed-out chat history behavior](https://help.openai.com/en/articles/9125172-the-chatgpt-home-page).
+
+Commit `e78f871e6` updates the live verifier to distinguish these
+outcomes. `--reload` requires a new document navigation start and
+either the ordered transcript at the same conversation URL or a fresh
+guest composer with a LibJS inline module based at the old
+conversation URL. It then submits a third prompt. The fresh-composer
+path requires the third reply to appear in a different conversation.
+The verifier checks the retired runtime's cache receipt and the
+replacement runtime's normal shutdown independently.
+
+The focused capture and scroll-restoration suites passed with V
+revision `33f185e4622076984da7036b9c0398df5969fd2e`. The builds used
+`-enable-globals -memory-limit 10G -b c -cc clang` with the prepared
+UI2 and HTTP module paths. Both ran under the 3 GiB runtime guard.
+All 48 Python verifier and archive-driver tests passed. The native
+driver compiled with warnings treated as errors.
+
+Two separate Brave controls on the built-in display reached the
+signed-out page but did not get past the cookie consent dialog to a
+verified first reply. They provide no comparison of transcript
+behavior during reload.
+
+### Published live checks
+
+The verifier ran in fresh Vox processes on the built-in display
+through the configured SOCKS route. Each passing run received
+“hello” and “goodbye” in the original conversation before reload,
+then “zebra” in a new guest conversation. All three reported zero
+uncaught script errors at the replies and exited normally. Both
+lookup-only runs used separate copies of the normal run's native
+cache. The counts below are from the replacement document.
+
+| Mode | Verified build | Native entries at third reply | Shutdown hits | Shutdown misses | Compiled bodies by shutdown | Peak sampled RSS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Normal | `14735f53f` | 1,691,724 | 6,631 | 179 | 978 | 1,156,366,336 bytes |
+| Lookup-only retry | `9fa93b7ff` | 1,679,443 | 6,683 | 170 | 0 | 1,065,254,912 bytes |
+| Lookup-only repeat | `9fa93b7ff` | 1,729,521 | 6,644 | 164 | 0 | 1,088,356,352 bytes |
+
+Both builds used 33 parallel C units and passed their managed
+headless smoke checks. Executable SHA-256 values were
+`41886f8af684757df56a4e3047f51c90b62ea909a385d2a1b3215990a0b1cd6e`
+and `09d71b9017e025083057676f53c9ebd953a365bf55d72949158181bd4c340d63`
+respectively. The three passing verifier and guard exits were zero.
+Both lookup-only shutdown receipts recorded zero pending native
+bodies, compiler invocations, and in-process native batches.
+
+The first lookup-only attempt on `14735f53f` exited 139 during
+the second reply, before the reload shortcut. Its native stack
+reported a segmentation fault in
+`layout_debug_paintable_count_with_inline_geometry` while
+`getBoundingClientRect()` updated layout from a streaming-response
+callback. The verifier and guard exited 1. Both fresh repeats on
+`9fa93b7ff` passed. The Git changes between those revisions were
+documentation-only, and the cause of the crash remains unresolved.
