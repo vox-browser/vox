@@ -269,23 +269,32 @@ pub fn (mut engine RegexEngine) test(input RegexInput, start uint) RegexVmResult
 	return engine.exec(input, start, mut pair)
 }
 
-pub fn (mut engine RegexEngine) find_all(input RegexInput, start uint, mut output []i32) i32 {
-	if engine.literal_fast_path == none {
-		return regex_find_all_with_scratch(engine.program, input, start, engine.hints, mut output, mut engine.scratch)
-	}
+pub fn (mut engine RegexEngine) find_all(input RegexInput,start uint,mut output []i32) i32 {
+	mut sink := RegexFixedMatchBuffer{data:unsafe { &i32(output.data) },capacity:output.len}
+	return engine.find_all_to_sink(input,start,mut sink,mut engine.scratch)
+}
+
+pub fn (mut engine RegexEngine) find_all_pairs(input RegexInput,start uint) ?[]RegexMatchPair {
+	return engine.find_all_pairs_with_scratch(input,start,mut engine.scratch)
+}
+
+fn (engine &RegexEngine) find_all_pairs_with_scratch(input RegexInput,start uint,mut scratch RegexVmScratch) ?[]RegexMatchPair {
+	mut sink := RegexGrowingMatchBuffer{}
+	if engine.find_all_to_sink(input,start,mut sink,mut scratch) < 0 { unsafe { sink.matches.free() }; return none }
+	return sink.matches
+}
+
+fn (engine &RegexEngine) find_all_to_sink(input RegexInput,start uint,mut sink RegexMatchSink,mut scratch RegexVmScratch) i32 {
+	path := engine.literal_fast_path or { return regex_find_all_with_sink(engine.program,input,start,engine.hints,mut sink,mut scratch) }
 	mut position := start
 	mut count := i32(0)
 	for position <= input.len() {
-		mut pair := [i32(-1), -1]
-		path := engine.literal_fast_path or { return 0 }
-		matched := engine.literal_fast_search(input,position,path,mut pair)
-		if !matched { break }
-		index := int(count) * 2
-		if index + 1 >= output.len { return -1 }
-		output[index] = pair[0]
-		output[index + 1] = pair[1]
+		mut slots := [i32(-1),-1]
+		if !engine.literal_fast_search(input,position,path,mut slots) { break }
+		pair := regex_capture_pair(slots,0) or { break }
+		if !sink.push(pair) { return -1 }
 		count++
-		position = regex_next_search_position(pair[0], pair[1])
+		position = if pair.end == pair.start { pair.end+1 } else { pair.end }
 	}
 	return count
 }

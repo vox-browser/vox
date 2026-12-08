@@ -70,11 +70,16 @@ pub fn regex_execute_anchored_into_with_scratch(program &RegexProgram, input Reg
 }
 
 pub fn regex_find_all_with_scratch(program &RegexProgram, input RegexInput, start uint, hints RegexPatternHints, mut output []i32, mut scratch RegexVmScratch) i32 {
+	mut sink := RegexFixedMatchBuffer{data:unsafe { &i32(output.data) },capacity:output.len}
+	return regex_find_all_with_sink(program,input,start,hints,mut sink,mut scratch)
+}
+
+fn regex_find_all_with_sink(program &RegexProgram,input RegexInput,start uint,hints RegexPatternHints,mut sink RegexMatchSink,mut scratch RegexVmScratch) i32 {
 	if regex_fails_trailing_literal_hint(input, hints) || regex_fails_required_literal_hint(input, start, hints) {
 		return 0
 	}
 	if scan := hints.simple_scan {
-		return regex_find_all_simple_scan(program, input, start, scan, mut output)
+		return regex_find_all_simple_scan_with_sink(program,input,start,scan,mut sink)
 	}
 	mut vm := regex_vm_state(program, input, start, mut scratch)
 	mut count := i32(0)
@@ -92,10 +97,8 @@ pub fn regex_find_all_with_scratch(program &RegexProgram, input RegexInput, star
 		result := vm.run()
 		if result == .limit_exceeded { return -2 }
 		if result == .match {
-			index := int(count) * 2
-			if index + 1 >= output.len { return -1 }
-			output[index] = scratch.registers[0]
-			output[index + 1] = scratch.registers[1]
+			pair := regex_capture_pair(scratch.registers,0) or { return -2 }
+			if !sink.push(pair) { return -1 }
 			count++
 			position = regex_next_search_position(scratch.registers[0], scratch.registers[1])
 		} else {
