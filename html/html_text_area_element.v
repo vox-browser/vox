@@ -19,7 +19,7 @@ pub fn (mut model HTMLTextAreaElementModel) set_raw_value(value string) {
 	old_raw_value := model.raw_value_
 	model.raw_value_ = value
 	// Selection offsets refer to the API value, while the concrete owner keeps
-	// the original raw text for cloning and its editing node.
+	// the original raw text for cloning; the editing node uses the API value.
 	model.text.relevant_value_ = normalize_textarea_api_newlines(value)
 	mut control := model.control
 	control.value_ = model.text.relevant_value_
@@ -66,10 +66,10 @@ pub fn (mut model HTMLTextAreaElementModel) set_relevant_value(value string) ! {
 	model.replace_value(value)
 }
 
-fn (mut model HTMLTextAreaElementModel) sync_text_node_to_raw_value() {
+fn (mut model HTMLTextAreaElementModel) sync_text_node_to_api_value() {
 	if text_node := model.text_node_ {
 		mut mutable_text_node := unsafe { text_node }
-		mutable_text_node.set_data(model.raw_value_)
+		mutable_text_node.set_data(model.api_value())
 	}
 }
 
@@ -137,7 +137,7 @@ pub fn (mut model HTMLTextAreaElementModel) reset_algorithm() {
 	model.dirty_value = false
 	model.text.dirty_value_flag = false
 	model.set_raw_value(model.default_value())
-	model.sync_text_node_to_raw_value()
+	model.sync_text_node_to_api_value()
 	model.update_placeholder_visibility()
 	model.update_validity()
 }
@@ -146,7 +146,7 @@ pub fn (mut model HTMLTextAreaElementModel) clear_algorithm() {
 	model.dirty_value = false
 	model.text.dirty_value_flag = false
 	model.set_raw_value('')
-	model.sync_text_node_to_raw_value()
+	model.sync_text_node_to_api_value()
 	model.update_placeholder_visibility()
 	model.update_validity()
 	model.dispatch_input_event('', none)
@@ -236,7 +236,7 @@ pub fn (mut model HTMLTextAreaElementModel) children_changed(metadata dom.Childr
 	element.children_changed(metadata)
 	if !model.dirty_value {
 		model.set_raw_value(model.default_value())
-		model.sync_text_node_to_raw_value()
+		model.sync_text_node_to_api_value()
 		model.update_placeholder_visibility()
 		model.update_validity()
 	}
