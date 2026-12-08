@@ -67257,5 +67257,102 @@ Managed receipts `20261208-104404-37519df5` and `20261208-110422-62190fd4`
 compiled 33 C units and passed their staged headless smoke tests. The
 worker marked both attempts superseded after the checkout inputs
 changed. The live reply and two instrumented archive captures above
-used the preceding published build. Whole-page comparison of the lexer
-change remains pending on a published build containing it.
+used the preceding published build.
+
+### Published browser validation
+
+Attempts `20261208-111157-83b6f76c` and `20261208-112305-27f0e4fc`
+also completed their 33-unit builds and staged smoke tests. The
+worker superseded them when shared checkout inputs changed.
+
+Receipt `20261208-112639-76b920a3` published revision
+`b48cd476bd28ec63fe336290f219d53c05999604` with the exact
+`16cefd9f4` lexer source and Vox 0.1.8 packaging. It used literal
+`-prod -parallel-cc` in 33 C units. The verified input SHA-256 was
+`f8daf87fce29ce514b7c675a52315dd39e2eddce80830dc13e978358edfb3cfa`.
+The published executable SHA-256 was
+`d7bc0729ec040fde480326fb35814cb373f3df982d5dabec87b926a54875eda2`.
+The build and smoke guards exited zero at 10,858,315,776 and
+67,551,232 bytes sampled peak RSS. The Vox AVIF and LibJS bulk-runner
+SHA-256 values were `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`
+and `26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+
+Live signed-out ChatGPT accepted the guest prompt and displayed “hello”
+through the configured SOCKS proxy. The execution audit selected LibJS
+with generation 4,533 and recorded 1,146,476 native entries, 9,296
+compiled bodies and zero uncaught script errors. The browser, driver and
+3 GiB guard exited zero, with 958,922,752 bytes sampled peak RSS. Core
+Graphics identified display 1 as the built-in panel and verified the
+window there.
+
+The archive trials retained original author scripts at the original
+origins. They used an unfocused 1024×768 document at 2× with a five-second
+settle and fresh private profiles and HTTP caches. OS filesystem and
+shader caches were retained. Counting starts at exclusive resource
+coalition creation. Vox ends after document PNG encoding. Brave’s
+interval brackets PNG encoding and CDP delivery. Owned exited processes
+are included. GPU and outside-coalition work are excluded. The archive
+manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+#### First Brave attempt
+
+The driver stopped after one pair because Brave exited with kernel wait
+status 512. Brave’s log reported a teardown watchdog expiration after
+blank-document navigation had completed. Vox passed capture validation
+and used 25,132,431,460 retired instructions. Brave’s saved PNG was
+byte-identical to the reference. Its sampled capture bracket was
+16,692,783,941–16,694,973,456 instructions. The abnormal exit invalidated
+the attempt. The guard exited 1, adopted nine identities and sampled
+851,787,776 bytes peak RSS.
+
+#### Separate seven-pair Brave follow-up
+
+Chromium reported `Chrome/158.0.8127.108`. Brave’s executable and framework
+SHA-256 values were `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`. Both browsers started with empty private caches.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,833,580,576 | 17,071,009,959 | 7596 |
+| 2 | 24,799,841,613 | 16,904,028,750–16,915,018,451 | 7203 |
+| 3 | 24,826,272,842 | 16,792,857,114 | 7077 |
+| 4 | 25,688,832,779 | 17,133,821,401–17,146,903,729 | 7331 |
+| 5 | 25,775,867,658 | 17,183,741,695–17,213,627,766 | 7209 |
+| 6 | 25,298,121,995 | 16,894,302,160–16,900,908,034 | 7199 |
+| 7 | 25,400,510,505 | 16,647,476,115–16,671,549,028 | 7203 |
+
+Vox’s median was **25,298,121,995** and Brave’s median lower bound was **16,904,028,750**.
+The worst ratio was **1.5483** and the 5%-below-Brave gate
+failed (2,577,586,765,800 > 1,581,510,230,925).
+All captures passed content, exact pixels, ownership, placement and exit checks.
+
+Driver and guard exited 1. The guard adopted 58
+process identities including 14 of 14 browser roots and sampled
+870,121,472 bytes peak RSS. Launch loads were 86.46–157.86
+across 18 CPUs from 08:34:56 to 08:38:05 UTC.
+
+#### Same-executable cold controls
+
+| Pair | Range checks | Lookup table | Compiled bodies, ranges / table |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,426,457,328 | 25,386,017,976 | 7082 / 7457 |
+| 2 | 25,784,137,289 | 24,725,942,707 | 8718 / 6943 |
+| 3 | 25,198,508,196 | 24,785,182,234 | 6818 / 7078 |
+| 4 | 25,278,179,021 | 24,875,730,174 | 6951 / 7072 |
+
+The median moved from 25,352,318,174.5 to 24,830,456,204.0 instructions
+(-2.06%). The lookup table used fewer instructions
+in 4 of 4 pairs. Conservative separation was -187,509,780.
+
+Driver and guard exited 0. The guard adopted 16
+process identities including 8 of 8 browser roots and sampled
+749,551,616 bytes peak RSS. Launch loads were 121.41–170.63
+across 18 CPUs from 08:31:48 to 08:34:15 UTC.
+
+The lookup table had the lower count in all four cold controls. The
+number of compiled bodies differed in every pair, including a difference
+of 1,775 in pair two. Host load was high. These observations leave the
+full-page saving attributable to the lexer unresolved, so the
+5,000,000-instruction broad-check checkpoint did not trigger.
