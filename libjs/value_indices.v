@@ -17,6 +17,8 @@ pub fn (value Value) to_integer_or_infinity(mut vm VM) !f64 {
 
 // Runtime/Value.cpp::ToLength. Match upstream's size_t limit on 32-bit hosts.
 pub fn (value Value) to_length(mut vm VM) !u64 {
+	// Lengths and indices commonly already have an exact int32 representation.
+	if value.is_int32() { return if value.as_i32() > 0 { u64(value.as_i32()) } else { 0 } }
 	length := value.to_integer_or_infinity(mut vm)!
 	if length <= 0 { return 0 }
 	limit := if sizeof(voidptr) == 4 { f64(0xffffffff) } else { f64(9007199254740991) }
