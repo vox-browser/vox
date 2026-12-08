@@ -62,6 +62,31 @@ fn test_disk_cache_rejects_legacy_missing_or_mixed_response_parts() {
 	}
 }
 
+fn test_preparing_and_discarding_a_response_leaves_the_previous_commit_readable() {
+	path := disk_test_path('staged')
+	defer { os.rmdir_all(os.dir(path)) or {} }
+	url := 'https://cache.example/staged'
+	assert store_disk_response(path, url, 'previous', disk_test_response('previous'), disk_test_limit)
+	previous_files := os.ls(os.dir(path))!.sorted()
+	mut prepared := prepare_disk_response(path, url, 'abandoned', disk_test_response('abandoned'),
+		disk_test_limit)
+	assert prepared.temporary_prefix != ''
+	assert os.ls(os.dir(path))!.len == previous_files.len + disk_response_parts.len
+	assert (read_disk_entry(path, disk_test_limit) or { panic('previous entry') }).body == 'previous'
+	prepared.dispose()
+	assert !prepared.publish()
+	assert os.ls(os.dir(path))!.sorted() == previous_files
+	assert (read_disk_entry(path, disk_test_limit) or { panic('previous entry') }).body == 'previous'
+
+	mut ready := prepare_disk_response(path, url, 'published', disk_test_response('published'),
+		disk_test_limit)
+	defer { ready.dispose() }
+	assert ready.publish()
+	assert !ready.publish()
+	assert os.ls(os.dir(path))!.sorted() == previous_files
+	assert (read_disk_entry(path, disk_test_limit) or { panic('committed entry') }).body == 'published'
+}
+
 fn test_no_store_and_failed_replacements_retire_previous_entry() {
 	path := disk_test_path('replace')
 	defer { os.rmdir_all(os.dir(path)) or {} }

@@ -150,10 +150,8 @@ fn fetch_uncredentialed_classic_script(address string, source string,
 		key := if resource_response_varies_on_accept(resource.response_headers) {
 			resource_accept_cache_key(address, 'script')
 		} else { address }
-		scope.begin_publication()!
-		cache_resource_response_headers_with_timing(key, resource.final_url, resource.body,
-			resource.response_headers, resource.status_code, resource.request_time, resource.response_time)
-		scope.end_publication()
+		cache_scoped_resource_response(key, resource.final_url, resource.body, resource.response_headers,
+			resource.status_code, resource.request_time, resource.response_time, scope)!
 	}
 	return resource, true
 }

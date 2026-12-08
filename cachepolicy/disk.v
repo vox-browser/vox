@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
+@[has_globals]
 module cachepolicy
 
 import fastsha256
 import json2
 import os
 import strconv
+import sync.stdatomic
 import time
+
+const disk_response_parts = ['', '.url', '.headers.json', '.status', '.timing.json']!
+__global disk_preparation_id stdatomic.AtomicVal[u64]
 
 // A verified snapshot of the response body and the metadata that describes it.
 // An entry is readable only after its atomic commit record has been published.
@@ -50,21 +55,6 @@ fn read_disk_part(path string, limit int) ?string {
 	return contents
 }
 
-fn write_disk_part(path string, contents string, limit int) bool {
-	if contents.len == 0 || contents.len > limit { return false }
-	os.mkdir_all(os.dir(path)) or { return false }
-	temporary := '${path}.${os.getpid()}.${time.sys_mono_now()}.tmp'
-	os.write_file(temporary, contents) or {
-		os.rm(temporary) or {}
-		return false
-	}
-	os.mv(temporary, path) or {
-		os.rm(temporary) or {}
-		return false
-	}
-	return true
-}
-
 // Invalidation removes the commit record first. Readers that already hold a
 // record still verify its exact response bytes before using them.
 pub fn discard_disk_entry(path string) {
@@ -73,27 +63,27 @@ pub fn discard_disk_entry(path string) {
 	}
 }
 
-// Store one measured response. Timing is never synthesized while reading old
-// entries. The historical companion names remain usable for diagnostics, but
-// every cache adapter reads through read_disk_entry rather than raw files.
-pub fn store_disk_response(path string, final_url string, body string, received_response Response, limit int) bool {
+// Temporary siblings allow independent responses to write in parallel. Only
+// publication needs the caller's cancellation gate. Dispose after committing
+// or abandoning a prepared response.
+pub struct PreparedDiskResponse {
+	remove_previous bool
+mut:
+	path string
+	temporary_prefix string
+}
+
+pub fn prepare_disk_response(path string, final_url string, body string, received_response Response, limit int) PreparedDiskResponse {
 	response := Response{ ...received_response, headers: storage_headers(received_response.headers) }
-	os.rm(path + '.timing.json') or {}
-	os.rm(path + '.status') or {}
 	if forbids_storage(response.headers) || has_header(received_response.headers, 'Set-Cookie') {
-		discard_disk_entry(path)
-		return false
+		return PreparedDiskResponse{path: path, remove_previous: true}
 	}
+	empty := PreparedDiskResponse{path: path}
+	if body.len == 0 || body.len > limit || final_url.len == 0 || final_url.len > limit
+		|| response.status < 100 || response.status > 599 { return empty }
+	timing := response.timing or { return empty }
 	encoded_headers := json2.encode(response.headers, escape_unicode: true)
-	body_written := write_disk_part(path, body, limit)
-	url_written := write_disk_part(path + '.url', final_url, limit)
-	headers_written := write_disk_part(path + '.headers.json', encoded_headers, limit)
-	if !body_written || !url_written || !headers_written || response.status < 100 || response.status > 599 {
-		return false
-	}
-	timing := response.timing or { return false }
 	status := response.status.str()
-	if !write_disk_part(path + '.status', status, limit) { return false }
 	// Decimal strings preserve exact millisecond timestamps in every JSON
 	// decoder and avoid generic struct decoding's mutable field metadata.
 	record := DiskTimingRecord{
@@ -101,7 +91,58 @@ pub fn store_disk_response(path string, final_url string, body string, received_
 		request_time:  timing.request_time.str()
 		response_time: timing.response_time.str()
 	}
-	return write_disk_part(path + '.timing.json', json2.encode(record), limit)
+	parts := [body, final_url, encoded_headers, status, json2.encode(record)]!
+	if parts.any(it.len == 0 || it.len > limit) { return empty }
+	os.mkdir_all(os.dir(path)) or { return empty }
+	id := disk_preparation_id.add(1)
+	mut prepared := PreparedDiskResponse{
+		path: path
+		temporary_prefix: '${path}.${os.getpid()}.${time.sys_mono_now()}.${id}.tmp'
+	}
+	for index, part in parts {
+		os.write_file(prepared.temporary_prefix + disk_response_parts[index], part) or {
+			prepared.dispose()
+			return empty
+		}
+	}
+	return prepared
+}
+
+pub fn (mut prepared PreparedDiskResponse) dispose() {
+	prepared.path = ''
+	if prepared.temporary_prefix == '' { return }
+	for suffix in disk_response_parts {
+		os.rm(prepared.temporary_prefix + suffix) or {}
+	}
+	prepared.temporary_prefix = ''
+}
+
+pub fn (mut prepared PreparedDiskResponse) publish() bool {
+	path := prepared.path
+	if path == '' { return false }
+	prepared.path = ''
+	if prepared.remove_previous {
+		discard_disk_entry(path)
+		return false
+	}
+	os.rm(path + '.timing.json') or {}
+	os.rm(path + '.status') or {}
+	if prepared.temporary_prefix == '' { return false }
+	// Commit the receipt last. Concurrent writers can cause a cache miss;
+	// readers still reject any body and metadata from different responses.
+	for suffix in disk_response_parts {
+		os.mv(prepared.temporary_prefix + suffix, path + suffix, overwrite: true) or { return false }
+	}
+	prepared.temporary_prefix = ''
+	return true
+}
+
+// Keep the existing on-disk schema and companion names. Only measured
+// responses can publish a receipt.
+pub fn store_disk_response(path string, final_url string, body string, received_response Response, limit int) bool {
+	mut prepared := prepare_disk_response(path, final_url, body, received_response, limit)
+	defer { prepared.dispose() }
+	return prepared.publish()
 }
 
 fn disk_record_fields(encoded string) ?map[string]string {

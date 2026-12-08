@@ -9,6 +9,8 @@ import time
 
 const retain_rejected_cache_bodies = os.getenv('VOX_RETAIN_REJECTED_CACHE_BODIES') != ''
 const cached_resource_copy_diagnostics = os.getenv('VOX_CACHED_RESOURCE_COPY_DIAGNOSTICS') != ''
+const serial_resource_cache_publication = os.getenv('VOX_SERIAL_RESOURCE_CACHE_PUBLICATION') == '1'
+const resource_cache_publication_diagnostics = os.getenv('VOX_CACHE_PUBLICATION_DIAGNOSTICS') == '1'
 
 struct BrowserResourceCacheEntry {
 	final_url string
@@ -19,6 +21,64 @@ struct BrowserResourceCacheEntry {
 
 fn browser_resource_policy_headers(headers []adblock.ResponseHeader) []cachepolicy.Header {
 	return headers.map(cachepolicy.Header{name: it.name, value: it.value})
+}
+
+fn prepare_browser_resource_response(resource_url string, final_url string, body string,
+	headers []adblock.ResponseHeader, status_code int, request_time i64, response_time i64) cachepolicy.PreparedDiskResponse {
+	path := browser_cache_entry_path(browser_cache_root(), 'resources', resource_url)
+	return cachepolicy.prepare_disk_response(path, final_url, body, cachepolicy.Response{
+		status: u32(status_code)
+		headers: browser_resource_policy_headers(headers)
+		timing: cachepolicy.Timing{request_time: request_time, response_time: response_time}
+	}, max_disk_cache_entry_size)
+}
+
+fn cache_resource_response_headers_with_timing(resource_url string, final_url string, body string,
+	headers []adblock.ResponseHeader, status_code int, request_time i64, response_time i64) {
+	$if prealloc {
+		scratch := platform.begin_thread_scratch('resource cache publication')
+		defer { scratch.finish() }
+	}
+	mut prepared := prepare_browser_resource_response(resource_url, final_url, body, headers,
+		status_code, request_time, response_time)
+	defer { prepared.dispose() }
+	_ = prepared.publish()
+}
+
+fn resource_cache_publication_timestamp() i64 {
+	return if resource_cache_publication_diagnostics { i64(time.sys_mono_now()) } else { i64(0) }
+}
+
+fn cache_scoped_resource_response(resource_url string, final_url string, body string,
+	headers []adblock.ResponseHeader, status_code int, request_time i64, response_time i64, scope &browsernet.RequestScope) ! {
+	scope.check()!
+	$if prealloc {
+		scratch := platform.begin_thread_scratch('resource cache publication')
+		defer { scratch.finish() }
+	}
+	mut waiting_at := resource_cache_publication_timestamp()
+	mut locked_at := i64(0)
+	if serial_resource_cache_publication {
+		scope.begin_publication()!
+		locked_at = resource_cache_publication_timestamp()
+	}
+	prepare_at := resource_cache_publication_timestamp()
+	mut prepared := prepare_browser_resource_response(resource_url, final_url, body, headers,
+		status_code, request_time, response_time)
+	defer { prepared.dispose() }
+	prepared_at := resource_cache_publication_timestamp()
+	// Once cancellation returns, this request cannot commit the prepared files.
+	if !serial_resource_cache_publication {
+		waiting_at = prepared_at
+		scope.begin_publication()!
+		locked_at = resource_cache_publication_timestamp()
+	}
+	published := prepared.publish()
+	finished_at := resource_cache_publication_timestamp()
+	scope.end_publication()
+	if resource_cache_publication_diagnostics {
+		eprintln('Vox resource cache: published=${published} prepare_ns=${prepared_at - prepare_at} wait_ns=${locked_at - waiting_at} locked_ns=${finished_at - locked_at}')
+	}
 }
 
 fn browser_resource_cache_entry(path string) ?BrowserResourceCacheEntry {

@@ -1,6 +1,7 @@
 module main
 
 import adblock
+import browsernet
 import dom
 import fetch
 import http
@@ -23,6 +24,38 @@ fn resource_cache_reuse_headers(control string, date_millis i64) []adblock.Respo
 		adblock.ResponseHeader{ name: 'Cache-Control', value: control },
 		adblock.ResponseHeader{ name: 'Date', value: time.unix_milli(date_millis).http_header_string() },
 	]
+}
+
+fn test_scoped_response_publication_preserves_the_entry_on_cancellation() {
+	previous := os.getenv_opt('LADYBIRD_CACHE_DIR')
+	cache := os.join_path(os.temp_dir(), 'vox-scoped-cache-${os.getpid()}-${time.sys_mono_now()}')
+	os.setenv('LADYBIRD_CACHE_DIR', cache, true)
+	defer {
+		if value := previous { os.setenv('LADYBIRD_CACHE_DIR', value, true) }
+		else { os.unsetenv('LADYBIRD_CACHE_DIR') }
+		os.rmdir_all(cache) or {}
+	}
+	address := 'https://scoped-cache.test/script.js'
+	stamp := time.utc().unix_milli()
+	headers := resource_cache_reuse_headers('public, max-age=60', stamp)
+	no_store := resource_cache_reuse_headers('no-store', stamp)
+	path := browser_cache_entry_path(cache, 'resources', address)
+	active := browsernet.new_request_scope()
+	defer { active.release() }
+	cancelled := browsernet.new_request_scope()
+	defer { cancelled.release() }
+	cache_scoped_resource_response(address, address, 'committed', headers, 200, stamp, stamp, active)!
+	assert browser_resource_cache_entry(path)?.body == 'committed'
+	cancelled.cancel()
+	mut refused := false
+	cache_scoped_resource_response(address, address, 'forbidden replacement', no_store, 200,
+		stamp, stamp, cancelled) or { refused = true }
+	assert refused
+	assert browser_resource_cache_entry(path)?.body == 'committed'
+	cache_scoped_resource_response(address, address, 'active no-store', no_store, 200,
+		stamp, stamp, active)!
+	assert browser_resource_cache_entry(path) == none
+	assert os.ls(os.dir(path))!.len == 0
 }
 
 fn test_compact_and_fetch_disk_caches_apply_the_same_freshness_decisions() {

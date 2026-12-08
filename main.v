@@ -9,7 +9,6 @@ import browsersettings
 import browserjs
 import browserhistory
 import browserbookmarks
-import cachepolicy
 import cpuraster
 import crypto.sha256
 import css
@@ -1027,19 +1026,6 @@ fn cache_resource_response_headers_with_status(resource_url string, final_url st
 		status_code, now, now)
 }
 
-fn cache_resource_response_headers_with_timing(resource_url string, final_url string, body string, headers []adblock.ResponseHeader, status_code int, request_time i64, response_time i64) {
-	$if prealloc {
-		scratch := platform.begin_thread_scratch('resource cache publication')
-		defer { scratch.finish() }
-	}
-	path := browser_cache_entry_path(browser_cache_root(), 'resources', resource_url)
-	_ = cachepolicy.store_disk_response(path, final_url, body, cachepolicy.Response{
-		status: u32(status_code)
-		headers: browser_resource_policy_headers(headers)
-		timing: cachepolicy.Timing{request_time: request_time, response_time: response_time}
-	}, max_disk_cache_entry_size)
-}
-
 fn cached_snapshot_path(resource_url string) string {
 	return browser_cache_entry_path(browser_cache_root(), 'snapshots', resource_url)
 }
@@ -1168,12 +1154,8 @@ fn fetch_browser_resource_with_scope(reference string, base string, source_url s
 	headers := browsernet.response_headers(response)
 	if !result.is_replacement {
 		cache_key := if resource_response_varies_on_accept(headers) { resource_accept_cache_key(filtered.url, request_type) } else { filtered.url }
-		// Cancellation and publication are serialized. Once cancellation
-		// returns, this request cannot commit a response to the disk cache.
-		scope.begin_publication()!
-		cache_resource_response_headers_with_timing(cache_key, result.url, response.body, headers,
-			response.status_code, result.request_time, result.response_time)
-		scope.end_publication()
+		cache_scoped_resource_response(cache_key, result.url, response.body, headers,
+			response.status_code, result.request_time, result.response_time, scope)!
 	}
 	return PreloadedResource{url: resolved, body: response.body, source_url: owner_url, final_url: result.url, request_type: request_type, adblock_replacement: result.is_replacement, response_headers: headers, status_code: response.status_code, request_time: result.request_time, response_time: result.response_time, bytes_available_before_completion: result.bytes_available_before_completion}
 }
