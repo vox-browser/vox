@@ -170,13 +170,9 @@ fn prepare_loaded_browser_navigation_document(loaded LoadedPage, document_url do
 		&& loaded.content_type.all_before(';').trim_space().to_lower() == 'text/html' {
 		old_reddit_native_arena_reserve
 	} else { i64(0) }
-	mut document := create_browser_navigation_document_input_with_response(encoding_name, document_url,
+	document := create_browser_navigation_document_input_with_response(encoding_name, document_url,
 		initiator_origin, previous, page, loaded.monotonic_response_time_ns, scripting_enabled,
 		loaded.javascript_url_source, loaded.response_headers, loaded.response_status, loaded.content_type, reserve)
-	// The response parser can insert most of the DOM before any script or
-	// rendering client has installed the layout hook. The first build still
-	// covers the whole document, including those insertions.
-	document.set_needs_full_layout_tree_update(true)
 	return PreparedBrowserNavigationDocument{ document: document, markup: markup }
 }
 

@@ -25,12 +25,9 @@ fn test_navigation_keeps_http_response_policies_before_parsing_meta_policies() {
 	prepared := prepare_loaded_browser_navigation_document(loaded, dom.URL{value: address}, none, none, none, true)
 	mut document := prepared.document
 	defer { document.finalize() }
-	assert document.needs_full_layout_tree_update()
 	assert document.policy_container().csp_list.len == 2
 	assert document.policy_container().referrer_policy == .no_referrer
 	parse_prepared_browser_navigation_document(prepared)
-	assert document.layout_engine_handle() == unsafe { nil }
-	assert document.needs_full_layout_tree_update()
 	container := document.policy_container()
 	assert container.csp_list.len == 3
 	assert container.csp_list[0].source == .header && container.csp_list[0].disposition == .enforce

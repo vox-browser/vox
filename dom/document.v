@@ -1898,8 +1898,6 @@ pub struct DocumentLayoutUpdateHook {
 pub:
 	target   voidptr = unsafe { nil }
 	callback DocumentLayoutUpdateCallback = unsafe { nil }
-	// The initial build visits the current DOM even when no node is marked.
-	builds_initial_tree_from_scratch bool
 	style_did_update DocumentLayoutStyleUpdateCallback = unsafe { nil }
 	// Releases a native layout publisher; the argument is its concrete handle.
 	retire_native_layout DocumentLayoutRetireCallback = unsafe { nil }
@@ -8119,21 +8117,6 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 
 pub fn (mut d Document) set_layout_update_hook(hook DocumentLayoutUpdateHook) {
 	d.layout_update_hook_ = hook
-}
-
-const retain_initial_layout_invalidations = os.getenv('VOX_RETAIN_INITIAL_LAYOUT_INVALIDATIONS') == '1'
-
-// A first build recreates every box from the current DOM and computed styles.
-// Per-node flags matter as soon as the builder can reuse a retained tree.
-@[inline]
-pub fn (d &Document) needs_per_node_layout_invalidation() bool {
-	if retain_initial_layout_invalidations || d.layout_root != unsafe { nil }
-		|| d.layout_engine_handle_ != unsafe { nil } {
-		return true
-	}
-	if d.needs_full_layout_tree_update { return false }
-	hook := d.layout_update_hook_ or { return true }
-	return !hook.builds_initial_tree_from_scratch
 }
 
 pub fn (d &Document) record_relative_scroll_for_queries(element ?&Element, delta CSSPixelPoint_) {

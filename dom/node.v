@@ -2612,11 +2612,7 @@ fn (mut n Node) insert_node_snapshot(node &Node, child ?&Node, suppress_observer
 		node: node
 	})
 	run_post_connection_steps(nodes)
-	// Post-connection steps may synchronously flush the first layout. Use
-	// the state after those steps so later insertions still dirty that tree.
-	layout_document := n.document()
-	if (layout_document == unsafe { nil } || layout_document.needs_per_node_layout_invalidation())
-		&& n.is_connected() {
+	if n.is_connected() {
 		// NB: Called during DOM insertion, layout is not up to date.
 		if layout_node := n.unsafe_layout_node() {
 			if layout_node.display().is_contents() {
