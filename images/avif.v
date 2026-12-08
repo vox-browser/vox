@@ -15,6 +15,7 @@ $if linux {
 }
 
 fn C.vox_avif_available() int
+fn C.vox_avif_image_orientation(&u8, u64) int
 fn C.vox_avif_is_avif(&u8, u64) int
 fn C.vox_avif_decode_rgba(&u8, u64, int, &i32, &i32, &i32) &u8
 fn C.vox_avif_release(&u8)
@@ -52,8 +53,10 @@ fn browser_avif_libyuv_bitmap(bytes []u8) ?&dom.Bitmap_ {
 }
 
 fn browser_avif_bitmap(bytes []u8, premultiply bool) !&dom.Bitmap_ {
+	orientation := C.vox_avif_image_orientation(bytes.data, u64(bytes.len))
+	if orientation < 1 || orientation > 8 { return error('Invalid or unsupported static sRGB AVIF image') }
 	if bitmap := browser_avif_libyuv_bitmap(bytes) {
-		return bitmap
+		return browser_orient_image_bitmap(bitmap, orientation) or { return error('Invalid AVIF orientation buffer') }
 	}
 	mut width := i32(0)
 	mut height := i32(0)
@@ -64,13 +67,14 @@ fn browser_avif_bitmap(bytes []u8, premultiply bool) !&dom.Bitmap_ {
 	defer { C.vox_avif_release(decoded) }
 	mut pixels := []u8{len: int(pitch) * int(height)}
 	unsafe { vmemcpy(pixels.data, decoded, pixels.len) }
-	return &dom.Bitmap_{
+	bitmap := &dom.Bitmap_{
 		width:                    int(width)
 		height:                   int(height)
 		pitch:                    int(pitch)
 		data:                     pixels
 		native_rows_are_top_down: true
 	}
+	return browser_orient_image_bitmap(bitmap, orientation) or { return error('Invalid AVIF orientation buffer') }
 }
 
 fn (mut app BrowserApp) create_avif_resource_image(bytes []u8) !gg.Image {

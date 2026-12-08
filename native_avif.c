@@ -8,7 +8,7 @@
 #define VOX_AVIF_MAX_PIXELS (16u * 1024u * 1024u)
 #define VOX_AVIF_MAX_INPUT (64u * 1024u * 1024u)
 
-VOX_AVIF_EXPORT uint32_t vox_avif_api_version(void) { return 1; }
+VOX_AVIF_EXPORT uint32_t vox_avif_api_version(void) { return 2; }
 VOX_AVIF_EXPORT const char *vox_avif_codec_version(void) { return avifVersion(); }
 VOX_AVIF_EXPORT int vox_avif_sniff(const uint8_t *bytes, uint64_t length)
 {
@@ -17,7 +17,7 @@ VOX_AVIF_EXPORT int vox_avif_sniff(const uint8_t *bytes, uint64_t length)
     return avifPeekCompatibleFileType(&input) != AVIF_FALSE;
 }
 
-static avifDecoder *vox_avif_open(const uint8_t *bytes, uint64_t length)
+static avifDecoder *vox_avif_open(const uint8_t *bytes, uint64_t length, int decode_pixels)
 {
     if (!vox_avif_sniff(bytes, length)) return NULL;
     avifDecoder *decoder = avifDecoderCreate();
@@ -32,21 +32,39 @@ static avifDecoder *vox_avif_open(const uint8_t *bytes, uint64_t length)
         || avifDecoderParse(decoder) != AVIF_RESULT_OK || decoder->imageCount != 1)
         goto done;
     avifImage *image = decoder->image;
-    // These cases need orientation, animation or color-management integration;
+    // These cases need cropping, animation or color-management integration;
     // declining them is preferable to returning a wrongly tagged static frame.
     if (!image->width || !image->height || image->width > 16384 || image->height > 16384
         || (uint64_t)image->width * image->height > VOX_AVIF_MAX_PIXELS
-        || image->icc.size || image->transformFlags != AVIF_TRANSFORM_NONE
+        || image->icc.size || (image->transformFlags & ~(AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR))
         || (image->colorPrimaries != AVIF_COLOR_PRIMARIES_BT709
             && image->colorPrimaries != AVIF_COLOR_PRIMARIES_UNSPECIFIED)
         || (image->transferCharacteristics != AVIF_TRANSFER_CHARACTERISTICS_SRGB
             && image->transferCharacteristics != AVIF_TRANSFER_CHARACTERISTICS_UNSPECIFIED))
         goto done;
-    if (avifDecoderNextImage(decoder) != AVIF_RESULT_OK) goto done;
+    if (decode_pixels && avifDecoderNextImage(decoder) != AVIF_RESULT_OK) goto done;
     return decoder;
 done:
     avifDecoderDestroy(decoder);
     return NULL;
+}
+
+// Metadata stays in the codec service; the shared V RGBA path applies this
+// orientation after either libyuv plane conversion or libavif conversion.
+VOX_AVIF_EXPORT int vox_avif_get_orientation(const uint8_t *bytes, uint64_t length)
+{
+    avifDecoder *decoder = vox_avif_open(bytes, length, 0);
+    if (!decoder) return 0;
+    const avifImage *image = decoder->image;
+    unsigned angle = (image->transformFlags & AVIF_TRANSFORM_IROT) ? image->irot.angle % 4 : 0;
+    static const int rotated[] = {1, 8, 3, 6};
+    static const int mirrored_top_bottom[] = {4, 5, 2, 7};
+    static const int mirrored_left_right[] = {2, 7, 4, 5};
+    int orientation = rotated[angle];
+    if (image->transformFlags & AVIF_TRANSFORM_IMIR)
+        orientation = image->imir.axis == 0 ? mirrored_top_bottom[angle] : mirrored_left_right[angle];
+    avifDecoderDestroy(decoder);
+    return orientation;
 }
 
 VOX_AVIF_EXPORT uint8_t *vox_avif_decode(const uint8_t *bytes, uint64_t length,
@@ -56,7 +74,7 @@ VOX_AVIF_EXPORT uint8_t *vox_avif_decode(const uint8_t *bytes, uint64_t length,
     if (height) *height = 0;
     if (pitch) *pitch = 0;
     if (!width || !height || !pitch) return NULL;
-    avifDecoder *decoder = vox_avif_open(bytes, length);
+    avifDecoder *decoder = vox_avif_open(bytes, length, 1);
     if (!decoder) return NULL;
     avifImage *image = decoder->image;
     avifRGBImage rgb;
@@ -126,7 +144,7 @@ VOX_AVIF_EXPORT uint8_t *vox_avif_decode_planes(const uint8_t *bytes, uint64_t l
     if (layout) *layout = 0;
     if (matrix) *matrix = -1;
     if (!width || !height || !size || !layout || !matrix) return NULL;
-    avifDecoder *decoder = vox_avif_open(bytes, length);
+    avifDecoder *decoder = vox_avif_open(bytes, length, 1);
     if (!decoder) return NULL;
     avifImage *image = decoder->image;
     uint8_t *planes = NULL;
