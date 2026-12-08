@@ -62,8 +62,7 @@ const retain_post_style_background_preload = os.getenv('VOX_RETAIN_POST_STYLE_BA
 // Leave at least half the transport slots available for scripts, fonts, and
 // images requested by the document while layout runs.
 const initial_image_preload_limit = max_concurrent_resource_fetches / 2
-// Include the header, signup art and first post controls on Old Reddit.
-const initial_style_background_visit_limit = 384
+const initial_style_background_visit_limit = 128
 
 struct InitialBackgroundPreloads {
 	limit int
