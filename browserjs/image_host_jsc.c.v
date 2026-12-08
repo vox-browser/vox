@@ -195,7 +195,6 @@ const image_host_bootstrap = r'(function(decode,get,setAttribute,bind,handler){
  define(prototype,Symbol.toStringTag,{value:"HTMLImageElement",configurable:true});
  define(globalThis,"HTMLImageElement",{value:HTMLImageElement,writable:true,configurable:true});
  define(globalThis,"__ladybirdImageBind",{value:bind,configurable:true});
- define(globalThis,"__ladybirdImageGet",{value:function(receiver,name){return apply(get,receiver,[name])},configurable:true});
  define(globalThis,"__ladybirdImageSetAttribute",{value:setAttribute,configurable:true});
  return prototype;
 })'

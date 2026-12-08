@@ -44,7 +44,7 @@ if(inheritedFirstChild){
  if(!inherited||typeof inherited.get!=="function")throw new Error("Element.prototype.firstChild");
  if(first.firstChild===null||first.firstChild.nodeValue!=="one"||drawing.firstChild!==null||wrappers[3].firstChild!==null)throw new Error("inherited firstChild value");
 }
-for(const name of ["id","firstChild","parentNode","parentElement","textContent","innerHTML","className","name","hidden","disabled","checked","indeterminate","complete","sheet"]){
+for(const name of ["id","firstChild","parentNode","parentElement","textContent","innerHTML","className","name","hidden","disabled","checked","indeterminate","sheet"]){
  if(inheritedFirstChild&&name==="firstChild")continue;
  const getter=Object.getOwnPropertyDescriptor(first,name).get,setter=Object.getOwnPropertyDescriptor(first,name).set;
  for(const object of wrappers){
@@ -188,4 +188,32 @@ plain.data="expando";check(plain.data,"expando");check(plain.hasAttribute("data"
 console.log("data interface placement passed");
 '], runtime, mut messages)
 	assert messages == ['data interface placement passed'], messages.join('\n')
+}
+
+fn test_image_completion_does_not_shadow_author_methods() {
+	mut document := shared_properties_document('<!doctype html><img id="parsed-image"><x-transition></x-transition><svg></svg>')!
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		retire_shared_properties_document(mut document)
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const descriptor=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"complete");
+if(!descriptor.enumerable||!descriptor.configurable||descriptor.set!==undefined)throw Error("image descriptor");
+for(const image of [document.getElementById("parsed-image"),document.createElement("img")]){
+ if(Object.hasOwn(image,"complete")||image.complete!==true||descriptor.get.call(image)!==true)throw Error("image completion");
+}
+for(const element of [document.body,document.querySelector("svg"),document.querySelector("x-transition")]){
+ let rejected=false;
+ try{descriptor.get.call(element);}catch(error){rejected=error instanceof TypeError;}
+ if("complete" in element||!rejected)throw Error("image property leaked to another element");
+}
+class Transition extends HTMLElement {
+ complete(){return "completed";}
+ connectedCallback(){console.log(this.complete());}
+}
+customElements.define("x-transition",Transition);
+'], runtime, mut messages)
+	assert messages == ['completed'], messages.join('\n')
 }

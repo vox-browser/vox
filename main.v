@@ -1879,7 +1879,6 @@ fn javascript_bootstrap() string {
 		'const __bindElementWheel = globalThis.__ladybirdElementWheelBind;',
 		'const __bindScriptElement = globalThis.__ladybirdScriptElementBind;',
 		'globalThis.__ladybirdFlushPendingScriptMutations=function(){__compactFlushDOMMutations();};',
-		'const __nativeImageGet = globalThis.__ladybirdImageGet;',
 		'const __listeners = Object.create(null);',
 		browserjs.compact_attribute_bootstrap(),
 		browserjs.media_element_reflection_bootstrap(),
