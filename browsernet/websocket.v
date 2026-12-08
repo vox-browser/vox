@@ -8,7 +8,7 @@ import net
 import net.http
 import net.ssl
 import platform
-import rand
+import crypto.rand as crypto_rand
 import strings
 import sync
 import time
@@ -71,6 +71,9 @@ mut:
 	close_requested bool
 	close_code u16
 	close_reason string
+	// Only the connection thread consumes masking keys.
+	masking_key_pool []u8
+	masking_key_pool_offset int = 1024
 }
 
 // Starts connecting to a ws: or wss: URL. `notify` runs on the connection
@@ -257,7 +260,7 @@ fn (connection &WebSocketConnection) dial(target WebSocketTarget) !WebSocketStre
 // Opening handshake (RFC 6455 section 4). Returns the selected subprotocol and
 // any bytes the server sent after its response headers.
 fn (connection &WebSocketConnection) handshake(mut stream WebSocketStream, target WebSocketTarget) !(string, []u8) {
-	key := base64.encode(rand.bytes(16)!)
+	key := base64.encode(crypto_rand.bytes(16)!)
 	mut request := strings.new_builder(512)
 	request.write_string('GET ${target.resource} HTTP/1.1\r\nHost: ${target.host_line}\r\n')
 	request.write_string('Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\n')
@@ -337,7 +340,13 @@ fn websocket_parse_handshake_response(head string, key string, offered_protocols
 }
 
 // Client frames are always final and masked.
-fn websocket_frame(opcode u8, payload []u8) []u8 {
+fn websocket_frame(opcode u8, payload []u8) ![]u8 {
+	key := crypto_rand.bytes(4)!
+	defer { unsafe { key.free() } }
+	return websocket_frame_with_mask(opcode,payload,[key[0],key[1],key[2],key[3]]!)
+}
+
+fn websocket_frame_with_mask(opcode u8, payload []u8, mask [4]u8) []u8 {
 	mut frame := []u8{cap: payload.len + 14}
 	frame << (0x80 | opcode)
 	if payload.len < 126 {
@@ -352,12 +361,44 @@ fn websocket_frame(opcode u8, payload []u8) []u8 {
 			frame << u8(u64(payload.len) >> u64(shift))
 		}
 	}
-	mask := rand.bytes(4) or { [u8(0x5a), 0xa5, 0x3c, 0xc3] }
-	frame << mask
-	for index, value in payload {
-		frame << (value ^ mask[index & 3])
+	frame << mask[..]
+	start := frame.len
+	frame << payload
+	// memcpy allows unaligned payload starts on every supported architecture.
+	repeated := [mask[0],mask[1],mask[2],mask[3],mask[0],mask[1],mask[2],mask[3]]!
+	mut wide_key := u64(0)
+	unsafe { C.memcpy(&wide_key,&repeated[0],8) }
+	mut position := start
+	for position + 8 <= frame.len {
+		mut word := u64(0)
+		unsafe { C.memcpy(&word,&frame[position],8) }
+		word ^= wide_key
+		unsafe { C.memcpy(&frame[position],&word,8) }
+		position += 8
+	}
+	for position < frame.len {
+		frame[position] ^= mask[(position-start)&3]
+		position++
 	}
 	return frame
+}
+
+fn (mut connection WebSocketConnection) next_masking_key() ![4]u8 {
+	if connection.masking_key_pool_offset == 1024 {
+		if connection.masking_key_pool.len == 0 { connection.masking_key_pool = []u8{len:1024} }
+		crypto_rand.read(mut connection.masking_key_pool)!
+		connection.masking_key_pool_offset = 0
+	}
+	offset := connection.masking_key_pool_offset
+	connection.masking_key_pool_offset += 4
+	return [connection.masking_key_pool[offset],connection.masking_key_pool[offset+1],connection.masking_key_pool[offset+2],connection.masking_key_pool[offset+3]]!
+}
+
+fn (mut connection WebSocketConnection) write_frame(mut stream WebSocketStream, opcode u8, payload []u8) ! {
+	key := connection.next_masking_key()!
+	frame := websocket_frame_with_mask(opcode,payload,key)
+	defer { unsafe { frame.free() } }
+	stream.write_all(frame)!
 }
 
 struct WebSocketFrame {
@@ -424,6 +465,8 @@ fn (mut connection WebSocketConnection) run() {
 	defer {
 		connection.mu.lock()
 		connection.finished = true
+		unsafe { connection.masking_key_pool.free() }
+		connection.masking_key_pool = []u8{}
 		C.vox_websocket_wake_close(connection.wake)
 		connection.wake = unsafe { nil }
 		connection.outgoing = []WebSocketOutgoing{}
@@ -469,7 +512,7 @@ fn (mut connection WebSocketConnection) exchange(mut stream WebSocketStream, ini
 			frame, used := websocket_parse_frame_with_message_size(buffer, message.len) or {
 				if err.msg() == 'incomplete' { break }
 				code := if err.code() == 1009 { u16(1009) } else { u16(1002) }
-				stream.write_all(websocket_frame(8, websocket_close_payload(code, ''))) or {}
+				connection.write_frame(mut stream, 8, websocket_close_payload(code, '')) or {}
 				connection.fail()
 				return
 			}
@@ -511,7 +554,7 @@ fn (mut connection WebSocketConnection) exchange(mut stream WebSocketStream, ini
 						// RFC 6455 requires UTF-8, which excludes surrogate code points.
 						if !utf8.validate_str(reason) {
 							if !close_sent {
-								stream.write_all(websocket_frame(8, websocket_close_payload(1007, ''))) or {}
+								connection.write_frame(mut stream, 8, websocket_close_payload(1007, '')) or {}
 							}
 							connection.fail()
 							return
@@ -519,7 +562,7 @@ fn (mut connection WebSocketConnection) exchange(mut stream WebSocketStream, ini
 					}
 					if !close_sent {
 						echo := if frame.payload.len >= 2 { frame.payload[..2].clone() } else { []u8{} }
-						stream.write_all(websocket_frame(8, echo)) or {}
+						connection.write_frame(mut stream, 8, echo) or {}
 					}
 					connection.emit(WebSocketEvent{ kind: .close, code: code, reason: reason, was_clean: true })
 					return
@@ -527,7 +570,7 @@ fn (mut connection WebSocketConnection) exchange(mut stream WebSocketStream, ini
 				9 {
 					// Stop answering pings once our closing handshake has started.
 					if !close_sent {
-						stream.write_all(websocket_frame(10, frame.payload)) or {
+						connection.write_frame(mut stream, 10, frame.payload) or {
 							connection.fail()
 							return
 						}
@@ -550,7 +593,7 @@ fn (mut connection WebSocketConnection) exchange(mut stream WebSocketStream, ini
 		connection.mu.unlock()
 		for item in outgoing {
 			if close_sent { break }
-			stream.write_all(websocket_frame(item.opcode, item.payload)) or {
+			connection.write_frame(mut stream, item.opcode, item.payload) or {
 				connection.fail()
 				return
 			}
@@ -558,7 +601,7 @@ fn (mut connection WebSocketConnection) exchange(mut stream WebSocketStream, ini
 		if close_requested && !close_sent {
 			close_sent = true
 			close_deadline = time.sys_mono_now() + i64(websocket_close_wait_ms) * 1_000_000
-			stream.write_all(websocket_frame(8, websocket_close_payload(close_code, close_reason))) or {
+			connection.write_frame(mut stream, 8, websocket_close_payload(close_code, close_reason)) or {
 				connection.fail()
 				return
 			}
