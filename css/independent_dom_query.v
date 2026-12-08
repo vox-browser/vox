@@ -48,14 +48,16 @@ fn independent_query_matches(element &dom.Element, compounds []CompoundSelector,
 	return false
 }
 
-// A selector list can skip a branch only if every alternative requires a tag.
-// The walk still handles namespaces and case using the exact matcher.
-fn independent_query_tag_bits(compounds ?[]CompoundSelector) u64 {
-	list := compounds or { return 0 }
+// A selector list can skip a branch only if every subject requires a tag.
+// Tags on the ancestor or sibling side of a combinator need not occur in
+// that branch. The walk still uses exact matching for namespaces and case.
+fn query_subject_tag_bits(selectors SelectorList) u64 {
 	mut combined := u64(0)
-	for compound in list {
+	for selector in selectors.selectors {
+		compounds := selector.compound_selectors()
+		if compounds.len == 0 { return 0 }
 		mut required := u64(0)
-		for simple in compound.simple_selectors {
+		for simple in compounds[compounds.len - 1].simple_selectors {
 			if simple.type_ != .tag_name { continue }
 			name := simple.qualified_name().name
 			if !name.name.is_ascii() { return 0 }

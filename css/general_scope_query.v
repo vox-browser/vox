@@ -4,6 +4,7 @@ module css
 import dom
 import os
 import platform
+import processmetrics
 
 // General scope queries. querySelector() and querySelectorAll() with a
 // selector list that is not made of independent compounds (a combinator,
@@ -18,6 +19,7 @@ import platform
 // ID, one of its attributes or its tag name, or requires none of them; the
 // list is bucketed by that requirement the first time a plan is walked.
 const retain_general_scope_walk = os.getenv('VOX_RETAIN_GENERAL_SCOPE_WALK') != ''
+const retain_unpruned_general_tag_queries = os.getenv('VOX_RETAIN_UNPRUNED_GENERAL_TAG_QUERY_WALK') == '1'
 
 __global general_scope_query_counts [2]u64
 
@@ -104,7 +106,8 @@ struct GeneralScopeWalk {
 	bucketed bool
 	first    bool
 mut:
-	nodes []&dom.Node
+	nodes    []&dom.Node
+	tag_bits u64
 }
 
 fn (walk &GeneralScopeWalk) any_matches(element &dom.Element, indexes []int) bool {
@@ -162,6 +165,7 @@ fn (walk &GeneralScopeWalk) element_matches(element &dom.Element) bool {
 // Descendants in tree order; true once a first-match walk has its element.
 fn (mut walk GeneralScopeWalk) visit(node &dom.Node) bool {
 	for child in node.children {
+		if !child.subtree_may_match_tag_query(walk.tag_bits) { continue }
 		if element := child.as_element() {
 			if walk.element_matches(element) {
 				walk.nodes << child
@@ -184,7 +188,7 @@ fn general_query_first(root &dom.Node, plan &DocumentQueryPlan) ?&dom.Element {
 		bucketed: true
 		first:    true
 	}
-	if walk.visit(root) { return walk.nodes[0].as_element() }
+	if walk.visit_query(root) { return walk.nodes[0].as_element() }
 	return none
 }
 
@@ -205,9 +209,20 @@ fn general_scope_query(plan &DocumentQueryPlan, root &dom.ParentNode, first bool
 		bucketed: bucketed
 		first:    first
 	}
-	walk.visit(node)
+	walk.visit_query(node)
 	scratch.leave()
 	owned := walk.nodes.clone()
 	scratch.finish()
 	return owned
+}
+
+fn (mut walk GeneralScopeWalk) visit_query(root &dom.Node) bool {
+	if !dom.retain_unpruned_tag_queries && !retain_unpruned_general_tag_queries {
+		walk.tag_bits = walk.plan.subject_tag_bits
+	}
+	stage := if walk.plan.subject_tag_bits != 0 {
+		processmetrics.begin_thread_instruction_substage('dom_general_tag_query')
+	} else { processmetrics.ThreadInstructionSubstage{} }
+	defer { stage.finish() }
+	return walk.visit(root)
 }

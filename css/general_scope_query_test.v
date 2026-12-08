@@ -120,6 +120,22 @@ fn test_direct_first_query_matches_the_unbucketed_walk() {
 	}
 }
 
+fn test_general_query_tag_summary_uses_each_selector_subject() {
+	mut fixture := general_scope_fixture(false)
+	defer { fixture.document.finalize() }
+	selector := 'main > section p, ul:has(.selected) li, section foreignObject'
+	plan := document_query_plan(fixture.document, selector) or { panic(selector) }
+	expected_bits := dom.tag_query_bit('p') | dom.tag_query_bit('li')
+		| dom.tag_query_bit('foreignobject')
+	assert plan.subject_tag_bits == expected_bits
+	assert general_scope_compare(mut fixture, selector) > 0
+	for unprunable in ['main p, footer .note', 'main > :is(p, a)', 'main K'] {
+		fallback := document_query_plan(fixture.document, unprunable) or { panic(unprunable) }
+		assert fallback.subject_tag_bits == 0
+		_ = general_scope_compare(mut fixture, unprunable)
+	}
+}
+
 // An observer-style list of many selectors tries, for each element, only
 // those whose subject the element can satisfy.
 fn test_long_selector_lists_are_bucketed_by_subject() {
