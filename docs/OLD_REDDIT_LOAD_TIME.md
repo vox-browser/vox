@@ -3,6 +3,210 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 Old Reddit DASH initialization
+
+A diagnostic replay delayed the reviewed video bundle's Browserify DASH
+entry until first access to `dashjs`. It left the site's video lifecycle
+manager and player constructor in their original startup positions. The
+diagnostic modified the video response and marked access in the DOM.
+It kept the original listing, the other four author scripts, and the
+exact Vox reference pixels. Every deferred capture reached the endpoint
+with DASH still uninitialized.
+
+| Pair | Deferred entry (ms) | Original entry (ms) |
+| ---: | ---: | ---: |
+| 1 | 1557.929 | 1522.239 |
+| 2 | 1482.677 | 1510.411 |
+| 3 | 1389.679 | 1400.302 |
+| 4 | 1488.605 | 1525.899 |
+| 5 | 1752.165 | 1944.396 |
+| 6 | 1502.703 | 1642.662 |
+| 7 | 1453.888 | 1529.425 |
+
+The prototype won six of seven alternating pairs with a median paired
+saving of 37.293 ms. Launch loads were 11.81–16.97. All exits were
+zero and the guard sampled 732,217,344 bytes. This experiment used
+different video response bytes and does not qualify against Brave.
+A separate LibJS diagnostic first accessed DASH from `DOMContentLoaded`,
+created a player, and checked the callable `initialize()` method and
+stable object identity. Both captures matched the reference. Its guard
+exited zero at 735,215,616 bytes. The replay contains no DASH manifests
+or video segments, so these checks cover initialization and player
+creation.
+
+Commit `f3602a024` applies the policy to the exact reviewed bundle on
+HTTPS subreddit listings with LibJS and adblocking. The network response and
+HTTP cache keep the original bytes. A preload worker can prepare the
+modified source, and the runtime reconstructs identical text when the
+worker's syntax is unavailable. Existing globals use the eager entry.
+Scripts with integrity, a nonce, or a content security policy keep
+their original source. `VOX_DISABLE_OLD_REDDIT_LAZY_DASH=1` selects
+the original entry on the same executable.
+The focused tests passed with V `5efa06d`, `-enable-globals` and
+`-memory-limit 10G`, under default GC, `-gc none` and
+`-prealloc -gc none`. They cover first access, an existing global, an
+assignment before first access, and the fallbacks for other sources.
+
+The verification executable was the 33-unit parallel production build
+from receipt `20261208-142209-d79a64b3`, with the DASH code in the
+checkout at verified head `c17606e2d`. It had SHA-256
+`10d9f906dc46ef848dbb52418b4f82ae6e841375a8898945e9be92adb386efac`.
+The build and smoke guards exited zero at 6,773,473,280 and 94,437,376
+sampled bytes. The native libraries, worker, and Brave inputs matched
+the preceding cohort.
+
+On the original script responses, LibJS used the worker's 588,006-byte
+prepared source. The control used the 587,640-byte original. The video
+script's scoped main-thread instructions fell from 280,014,749 to
+16,556,712 and CPU time fell from 39.963 to 2.838 ms. Both captures
+passed. Their instrumented capture times were 1810.429 and 1573.976 ms.
+The guard exited zero at 749,633,536 bytes.
+
+A separate browser probe used the original external scripts and an
+inline first-use assertion in the markup. The enabled arm observed
+the deferred property before creating the player and the control
+observed an eager property. Both created a player with callable
+`initialize()` and matched the exact reference. The guard exited zero
+at 746,766,336 bytes. On a fresh-process revisit with the worker parse
+disabled and `/usr/bin/false` as the native compiler, LibJS loaded five
+functions from bytecode for the same 588,006-byte source. This separate
+4.25-second-settle diagnostic passed both captures and exited zero at
+767,606,784 guarded bytes.
+
+| Pair | Deferred entry (ms) | Original entry (ms) | Updated Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1394.932 | 1381.474 | 1378.496 | 1671.431 |
+| 2 | 1423.699 | 1372.465 | 1319.635 | 1547.563 |
+| 3 | 1325.318 | 1326.493 | 1334.082 | 1548.618 |
+| 4 | 1330.180 | 1363.129 | 1380.612 | 1586.071 |
+| 5 | 1358.777 | 1334.011 | 1327.764 | 1555.652 |
+| 6 | 1349.695 | 1406.135 | 1366.775 | 1640.887 |
+| 7 | 1328.342 | 1455.571 | 1315.328 | 1567.999 |
+
+The full-page control cohort started with the original entry and the
+Brave cohort started with Vox. Both alternated launch order and used the
+unchanged 148-response replay and 750 ms settle from launch through the
+completed document PNG. All captures matched the exact per-browser RGBA
+references, 25 ordered posts, and five author-script response hashes.
+Vox executed LibJS with JavaScriptCore uninitialized. All browser and
+guard exits were zero. The deferred entry won four control pairs and
+saved 1.175 ms at the paired median. Launch loads were 11.86–14.20
+and the guard sampled 749,142,016 bytes at peak.
+
+The same-executable repeat started with the deferred entry. Its
+deferred/original times were 1328.413/1348.368, 1369.984/1330.206,
+1492.589/1475.989, 1477.095/1466.433, 1463.314/1468.289,
+1581.403/1661.487, and 1562.511/1559.816 ms. The deferred entry won
+three pairs and took 2.694 ms longer at the paired median. Every
+capture and exit passed. Launch loads were 13.17–14.09 and the guard
+sampled 729,088,000 bytes at peak. The two cohorts leave the full-page
+elapsed gain unresolved.
+
+Vox won all seven Brave pairs. Its median paired elapsed ratio was
+0.85272, or 14.73% less time, with a median paired lead of 227.928 ms.
+The median shortfall against the 30% target was 236.341 ms. The slowest
+Vox capture divided by the fastest Brave capture was 0.89212. Launch
+loads were 11.93–15.14. The 3 GiB guard adopted all seven Brave roots
+and sampled 1,121,517,568 bytes at peak.
+
+## December 8 pseudo-element style preflight
+
+The baseline reused the pinned 148-response archive with fresh browser
+processes, private profiles and caches, and a 1024×768 document viewport
+at 1×. OS caches stayed in place. The timed interval ran from launch
+through the completed document PNG, including the 750 ms settle.
+The 33-unit parallel Vox build verified at `e999c3290` had executable
+SHA-256 `0739dd610555ff175dd88adbbaa46dec7932128c5558a100392deeac023a71a0`.
+
+| Pair | Baseline Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1654.136 | 2119.732 |
+| 2 | 1568.452 | 1786.047 |
+| 3 | 1569.661 | 1741.160 |
+| 4 | 1489.059 | 1758.790 |
+| 5 | 1553.870 | 1841.735 |
+| 6 | 1489.081 | 2144.416 |
+| 7 | 1495.033 | 1934.385 |
+
+The alternating cohort started with Brave. Its sixth Brave capture
+differed from the exact reference by 2,537 pixels in the thumbnail at
+(69, 364)–(138, 402). All browser exits were zero. The 3 GiB guard
+adopted all seven Brave roots and exited 2 at 1,102,888,960 sampled
+bytes. Launch loads were 32.71–59.58 on the 18-CPU host. The failed
+reference invalidates the cohort.
+
+Two instrumented baseline pairs toggled early image and background image
+completions. All four captures passed and used three successful worker
+parses for the same 280,793-, 587,640-, and 598,332-byte scripts. The
+default runs consumed 14 and 12 buffered image responses, plus six
+buffered background responses each. Default/control capture times were
+3095.305/1945.608 and 1825.479/1792.886 ms. The longer default trace spent
+1,469.6 ms of elapsed time in document installation with 366.0 ms of
+main-thread CPU there. The 3 GiB diagnostic guard exited zero at
+754,548,736 bytes. Early completion behavior was retained.
+
+Commit `0aa1e4fe5` resolves the rule scope once for a pseudo-element
+batch and skips empty state writes when no rule or existing record can
+affect the pseudo. The focused regression deletes a rule that produced
+`::before` and checks that its style and custom properties clear while
+`::after` survives. The indexed pseudo suite passed under default GC,
+`-gc none`, and `-prealloc -gc none`. The preallocated control
+`VOX_RETAIN_REPEATED_PSEUDO_CANDIDATE_PREFLIGHT=1` passed too. The default-GC
+generated-content and rule-deletion suites passed. All used V `5efa06d`,
+`-cc clang`, `-enable-globals`, and `-memory-limit 10G` with zero guard exits.
+
+Both policy arms used the production executable recorded in receipt
+`20261208-141234-134ba0e6` with SHA-256
+`09a631f75efe4c479b7d0ff33cb13c574994893ed61069fdc801b0ac9878b11b`.
+The staged build used 33 parallel C units and includes the separate
+LibJS cache checksum change `03c278879`. The build and smoke guards
+exited zero at 9,181,364,224 and 40,304,640 sampled bytes. The native
+libraries, worker, and Brave framework matched the baseline cohort.
+
+Two instrumented pairs measured 102,691,543 and 102,995,020 main-thread
+instructions in the optimized pseudo scope, compared with 104,372,299
+and 104,848,352 in the control. The respective thread CPU durations were
+13.923/14.677 and 14.868/15.147 ms, with 1,551/1,550 and 1,553/1,552
+scopes. The capture times were 1668.106/1631.975 and 1575.566/1608.123 ms.
+All four captures passed. The diagnostic guard exited zero at
+757,809,152 bytes.
+
+| Pair | Shared scope (ms) | Repeated scope (ms) | Shared scope, repeat (ms) | Repeated scope, repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1424.528 | 1526.357 | 1393.998 | 1352.819 |
+| 2 | 1421.215 | 1423.434 | 1442.885 | 1354.049 |
+| 3 | 1471.822 | 1417.658 | 1411.517 | 1459.547 |
+| 4 | 1499.875 | 1439.945 | 1421.914 | 1433.475 |
+| 5 | 1474.450 | 1392.145 | 1380.468 | 1392.915 |
+| 6 | 1552.373 | 1428.617 | 1351.611 | 1352.248 |
+| 7 | 1417.000 | 1424.678 | 1370.105 | 1377.120 |
+
+The alternating cohorts started with the repeated scope and then with
+the shared scope. The first cohort had a 54.164 ms median paired delay
+and the second saved 7.016 ms at the paired median. Every capture
+and exit passed. Launch loads ranged from 12.24 to 13.68 and the
+3 GiB guards sampled 730,300,416 and 730,218,496 bytes at peak. The
+whole-load timings did not show a repeatable gain.
+
+| Pair | Updated Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1508.049 | 1868.501 |
+| 2 | 1483.080 | 1767.791 |
+| 3 | 1509.232 | 1666.819 |
+| 4 | 1616.958 | 1665.508 |
+| 5 | 1605.208 | 1753.361 |
+| 6 | 1537.773 | 1687.786 |
+| 7 | 1435.717 | 1791.882 |
+
+This alternating Brave cohort started with Vox. The final Brave capture
+differed from the reference by 1,834 pixels within the thumbnail at
+(69, 261)–(138, 313). All seven Vox captures passed the exact RGBA,
+post order, author-script hash, and LibJS runtime checks. All browser
+exits were zero. The 3 GiB guard adopted all seven Brave roots and
+exited 2 at 1,104,658,432 bytes. Launch loads were 12.21–13.04. The
+failed pixel check invalidates the cohort. The last qualifying comparison
+remains the 17.15% reduction reported below.
+
 ## December 8 DOM tag queries
 
 Commit `ecae45d1d` skips light-tree branches that cannot match the tag

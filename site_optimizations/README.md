@@ -20,6 +20,14 @@ after the exact reviewed core script executes on an Old Reddit subreddit
 listing. It uses the original script and its existing preload and compile
 caches. See [the archived verification](../docs/OLD_REDDIT_LOAD_TIME.md#selective-telemetry-suppression).
 
+`old_reddit_video.v` delays DASH initialization for the reviewed video bundle
+on Old Reddit listings running LibJS with adblocking enabled. The site's
+player and lifecycle manager still register during startup. The browser
+keeps the fetched response bytes, and LibJS uses the same prepared source
+for a preload worker or a cache revisit. The control is
+`VOX_DISABLE_OLD_REDDIT_LAZY_DASH=1`.
+See [the replay and first-use checks](../docs/OLD_REDDIT_LOAD_TIME.md#december-8-old-reddit-dash-initialization).
+
 Regenerate and verify the bundled policies from the canonical checkout:
 
 ```sh
