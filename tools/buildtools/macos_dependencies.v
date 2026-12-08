@@ -4,6 +4,10 @@ import os
 
 fn macos_dependency_present(prefix string, formula string) bool {
 	match formula {
+		'icu4c' {
+			return os.is_file(join(prefix, 'include/unicode/usearch.h'))
+				&& os.is_file(join(prefix, 'lib/libicui18n.dylib'))
+		}
 		'libavif' {
 			return os.is_file(join(prefix, 'include/avif/avif.h'))
 				&& os.is_file(join(prefix, 'lib/libavif.dylib'))
@@ -25,7 +29,7 @@ fn macos_dependency_present(prefix string, formula string) bool {
 }
 
 fn macos_dependency_prefix(formula string) !string {
-	if formula !in ['libavif', 'ffmpeg'] { return error('Unsupported macOS dependency: ${formula}') }
+	if formula !in ['libavif', 'ffmpeg', 'icu4c'] { return error('Unsupported macOS dependency: ${formula}') }
 	// Query Homebrew for custom installations; standard prefixes also work when
 	// brew is absent from PATH. Prefer the host architecture when both exist.
 	mut candidates := []string{}

@@ -84,7 +84,12 @@ fn development_command(a Args) ! {
 	mut selected := real(a.get('--compiler', compiler()))
 	if !os.is_file(selected) { return error('V compiler does not exist: ${selected}') }
 	if os.user_os() == 'linux' { selected = prepare_match(selected)! }
-	if os.user_os() == 'macos' { build_harfbuzz()! }
+	if os.user_os() == 'macos' {
+		build_harfbuzz()!
+		icu := macos_dependency_prefix('icu4c')!
+		prior := os.getenv('PKG_CONFIG_PATH')
+		os.setenv('PKG_CONFIG_PATH', join(icu, 'lib/pkgconfig') + if prior.len > 0 { ':' + prior } else { '' }, true)
+	}
 	if os.user_os() == 'windows' {
 		windows_mesa_environment(join(root_dir(), 'Build/deps/windows'))!
 	}
@@ -109,7 +114,7 @@ fn development_command(a Args) ! {
 		'V_BIN':  selected
 		'VFLAGS': shell_join(flags)
 	}
-	if os.user_os() == 'windows' {
+	if os.user_os() in ['windows', 'macos'] {
 		values['PKG_CONFIG_PATH'] = os.getenv('PKG_CONFIG_PATH')
 	}
 	if a.get('--shell', if os.user_os() == 'windows' { 'powershell' } else { 'sh' }) == 'powershell' {

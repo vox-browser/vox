@@ -210,6 +210,10 @@ fi
 # Helper libraries (AVIF, JPEG XL, the optional V8 bridge) are installed
 # beside the executable and resolve through @executable_path.
 extra_ldflags="-Wl,-dead_strip,-dead_strip_dylibs -Wl,-rpath,@executable_path"
+# ICU provides Unicode collation and grapheme boundaries for rendered-text search.
+icu_root=$(v_tool macos_dependency_prefix icu4c)
+PKG_CONFIG_PATH="$icu_root/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export PKG_CONFIG_PATH
 # Native dependencies come from Homebrew (see README.md). AVIF and FFmpeg are
 # optional: without them the bundle omits AVIF decoding and video playback.
 avif_library=""
