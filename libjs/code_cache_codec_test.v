@@ -240,6 +240,36 @@ fn test_sized_executable_rolls_back_an_unregistered_initializer() {
 	assert writer.bytes == [u8(42)]
 }
 
+fn test_executable_name_tables_match_individual_writes() {
+	empty := Utf16String{}
+	raw := utf16_string_from_code_units([u16(0), 0xd800, 0x03bb])
+	for names in [[empty, empty, empty, empty], [empty, empty, raw, utf16_string('tail')]] {
+		for split in 0 .. names.len + 1 {
+			identifiers := names[..split]
+			locals := names[split..]
+			for prefix in [0, 1, 3] {
+				mut scalar := CodeWriter{bytes: []u8{len: prefix, init: 0xee}}
+				for table in [identifiers, locals] {
+					scalar.u32(u32(table.len))
+					for name in table { scalar.units(name) }
+				}
+				for capacity in [prefix, scalar.bytes.len] {
+					backing := []u8{len: scalar.bytes.len, init: 0xee}
+					mut packed := CodeWriter{bytes: array{
+						data: backing.data
+						len: prefix
+						cap: capacity
+						element_size: 1
+						flags: .nofree
+					}}
+					packed.executable_name_tables(identifiers, locals)
+					assert packed.bytes == scalar.bytes
+				}
+			}
+		}
+	}
+}
+
 fn test_executable_fields_clear_borrowed_padding_and_keep_the_record_layout() {
 	for alignment in [4, 8] {
 		for prefix in 0 .. alignment {

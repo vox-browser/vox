@@ -21,6 +21,7 @@ const code_cache_pack_utf16 = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_UTF16') != '0
 const code_cache_direct_constants = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_CONSTANTS') != '0'
 const code_cache_pack_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_FUNCTION_RECORDS') != '0'
 const code_cache_pack_executable_fields = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_EXECUTABLE_FIELDS') != '0'
+const code_cache_pack_name_tables = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_NAME_TABLES') != '0'
 const code_cache_read_spans = os.getenv('VOX_LIBJS_CODE_CACHE_READ_SPANS') != '0'
 const code_cache_instruction_padding = 30
 const code_cache_register_binding_fields = 26
@@ -157,6 +158,50 @@ fn (mut w CodeWriter) packed_units(text Utf16String) {
 		C.memcpy(destination, &count, 4)
 		if padding != 0 { destination[4] = 0 }
 		C.memcpy(destination + 4 + padding, text.units, uint(unit_bytes))
+	}
+}
+
+fn (mut w CodeWriter) executable_name_tables(identifiers []Utf16String, locals []Utf16String) {
+	tables := [identifiers, locals]!
+	$if little_endian {
+		if code_cache_pack_name_tables && code_cache_pack_utf16 && code_cache_direct_spans
+			&& !code_cache_generic_scalar_writer && identifiers.len + locals.len >= 4 {
+			mut units := 0
+			for names in tables {
+				for name in names { units += name.count }
+			}
+			// Length words and UTF-16 spans occupy an even number of bytes.
+			// Only the first nonempty name can need alignment padding.
+			mut padding := if units == 0 { 0 } else { w.bytes.len & 1 }
+			size := 4 * (2 + identifiers.len + locals.len) + 2 * units + padding
+			mut output := w.reserve_bytes(size)
+			unsafe {
+				for names in tables {
+					count := u32(names.len)
+					C.memcpy(output, &count, 4)
+					output += 4
+					for name in names {
+						length := u32(name.count)
+						C.memcpy(output, &length, 4)
+						output += 4
+						if length == 0 { continue }
+						if padding != 0 {
+							*output = 0
+							output++
+							padding = 0
+						}
+						bytes := name.count * 2
+						C.memcpy(output, name.units, uint(bytes))
+						output += bytes
+					}
+				}
+			}
+			return
+		}
+	}
+	for names in tables {
+		w.u32(u32(names.len))
+		for name in names { w.units(name) }
 	}
 }
 
@@ -638,10 +683,7 @@ fn (mut w CodeWriter) executable(executable &Executable, synthesized map[voidptr
 	w.u32(executable.registers_and_locals_count)
 	w.u32(u32(executable.constants.len))
 	for constant in executable.constants { w.value(constant)! }
-	w.u32(u32(executable.identifier_table.len))
-	for name in executable.identifier_table { w.units(name) }
-	w.u32(u32(executable.local_variable_names.len))
-	for name in executable.local_variable_names { w.units(name) }
+	w.executable_name_tables(executable.identifier_table, executable.local_variable_names)
 	w.u32(executable.local_index_base)
 	w.u32(u32(executable.exception_handlers.len))
 	for handler in executable.exception_handlers {
