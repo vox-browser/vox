@@ -64863,3 +64863,196 @@ lower-load cold controls leave the launch effect unresolved.
 The focused 32-argument result supports keeping the span clearing
 enabled. No page saving is credited, and the 5,000,000-instruction
 broad-check checkpoint remains open.
+
+## LibJS shared string property positions
+
+Small ordinary objects share insertion order and key metadata in their
+shape. The new index packs sixteen positions and a collision mask into
+the shape. An occupied bucket yields a candidate that must match all
+UTF-16 code units. A colliding different name falls back to the ordered
+scan. Dictionary storage keeps its per-object hints. The comparison
+uses `VOX_LIBJS_INDEX_SHAPED_STRING_LOOKUPS=0` for the previous lookup
+and `=1` for the shared index. The default enables the index.
+
+### Scoped lookup measurements
+
+A production-mode LibJS fixture ran seven alternating pairs in each
+mode, measuring current-thread retired instructions around 600,000
+property lookups or the construction and lookup of 16,000 repeated
+shapes. The own-hit workload reads the last of twelve properties.
+The miss shares the occupied filter bucket of a different key.
+The collision fixture queries the older of two names with the same
+bucket. The dictionary has 32 properties. The process starts fresh
+in each trial. All matched runs returned the same expected results.
+
+Fixture source SHA-256 was `d83a53cc178b2ee7e33b434322a11bee2e3d882abdd8db57514e0f4e605b302f`.
+Fixture executable SHA-256 was
+`65eddd1019d5e7ed7e45bedf0bcffa6f362b536370a2e8efe0542018b3781d00`.
+
+| Workload | Previous median | Shared index median | Change | Shared index used fewer |
+| --- | ---: | ---: | ---: | ---: |
+| Own property hit | 192,431,115 | 130,955,969 | -31.95% | 7/7 |
+| Occupied-bucket miss | 294,865,572 | 133,397,274 | -54.76% | 7/7 |
+| Earlier colliding property | 177,360,561 | 168,144,195 | -5.20% | 7/7 |
+| Dictionary control | 201,027,909 | 201,265,587 | +0.12% | 2/7 |
+| Repeated shape construction | 181,127,774 | 150,784,232 | -16.75% | 7/7 |
+
+- Own property hit exact pairs (previous / shared index). 192286927/130955969, 192674359/130856069, 192696625/131076158, 192257410/130832703, 192740815/131186100, 192431115/130966018, 192318186/130928241.
+- Occupied-bucket miss exact pairs (previous / shared index). 295314232/134214238, 294064620/133529490, 295050315/133216481, 294811782/133265519, 295588154/133397274, 294865572/133705691, 294065567/133208211.
+- Earlier colliding property exact pairs (previous / shared index). 177229356/168144195, 177019358/168861755, 177122592/168657862, 177475976/168744064, 178176095/168072427, 177598504/168060089, 177360561/168104936.
+- Dictionary control exact pairs (previous / shared index). 201362793/200999902, 200877244/201236027, 201027909/201692661, 200655705/200907686, 200738875/201265587, 201457536/201347842, 201399750/201427779.
+- Repeated shape construction exact pairs (previous / shared index). 180961274/151466502, 180806498/150867917, 181942076/150899717, 180473600/150280850, 181555000/150784232, 181636812/150335842, 181127774/150701560.
+
+The 18-CPU host’s one-minute load ranged from 59.92 to 60.52.
+Both guards exited zero. The runtime guard sampled 63,635,456 bytes
+peak RSS. Separate diagnostics resolved 600,000 own hits, 600,000
+occupied-bucket misses and 16,000 post-construction lookups through
+the index. The collision fallback, dictionary control and disabled
+runs recorded zero indexed results.
+
+### Focused verification and production build
+
+Commit `35923110a` passed the property shape, property lookup and
+native property read suites with the index enabled and disabled in
+default GC, GC-none and poisoned production preallocation. All 18
+suite runs (186 test-function executions) passed.
+The compiler commands used `-enable-globals -memory-limit 10G -cc clang`,
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap` in
+the production configuration. Its runtime set `VOX_ARENA_POISON=1`
+and `VOX_JS_HEAP_POISON_RETIRED=1`. The AST corpus exited 1 at 99/100
+on the existing exact-output mismatch in `classes.js`.
+
+Managed receipt `20261208-050354-7e6b8182` published the C production bundle
+in 33 C units. Executable SHA-256 was
+`f96baed825aa7f01a4b52edf6267e71cf171a78aedc712a6d651e7cd89002af5`. The build exited 0.
+Compiler SHA-256 was `42ede0a0685ea5285ca4ec84d79007735b2c761cde4c54b1a0a1471a0341f2f4`.
+Build input seal was `6d00eaf0c75250c78b5524b0adf21a548f323e2bfe5a32f86fbb7ca60ba6fa56`.
+The build and headless smoke guards exited 0 and 0,
+at 10,836,082,688 and 85,082,112 bytes peak sampled RSS.
+
+### Live signed-out conversation
+
+- Baseline (`11dbc7a66`, executable SHA-256 `8fbbcf77b2e8d33dcc951985460fb7ad99097165b3f60aab4110165c1e7b60bf`). Browser exit 0, guard exit 0.
+  On the built-in display, the fresh signed-out process submitted through the configured SOCKS route and
+  displayed “hello” with 1,142,575 LibJS native entries, 9,148 compiled bodies
+  and 0 native script errors. JavaScriptCore remained uninitialized.
+  Peak sampled RSS was 947,142,656 bytes.
+- Shared index (`35923110a`, executable SHA-256 `f96baed825aa7f01a4b52edf6267e71cf171a78aedc712a6d651e7cd89002af5`). Browser exit 0, guard exit 0.
+  On the built-in display, the fresh signed-out process submitted through the configured SOCKS route and
+  displayed “hello” with 1,087,875 LibJS native entries, 9,366 compiled bodies
+  and 0 native script errors. JavaScriptCore remained uninitialized.
+  Peak sampled RSS was 928,595,968 bytes.
+  The shared index resolved 366,674 lookups in the live audit.
+
+### Archived ChatGPT
+
+The canonical ChatGPT instruction driver replayed original author
+scripts with a fresh HTTP cache and profile, a five-second settle,
+and an unfocused 1024×768 viewport at 2× backing scale. The separate
+reopen runs retained only the native code cache between visits.
+OS filesystem and shader caches were retained. Every test window
+was checked against the built-in display by process ID. The launch
+interval begins at exclusive coalition creation and includes owned
+exited work through PNG encoding in Vox. The Brave interval brackets
+PNG encoding and CDP delivery. GPU and outside-coalition work are
+outside the count. The driver pinned the browsers, libraries, tools,
+and fixture inputs, and shared its PID registry with the memory guard.
+
+Sealed manifest SHA-256 was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Pixel reference SHA-256 was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Pixel comparator SHA-256 was `4d90baddc7f789da0f380ace82e12df1fed21d7a2b99ec25756052b4e3d06c9b`.
+
+The launcher pilot used the published baseline. Its single pair passed content, exact pixels,
+placement, ownership and browser exit gates. Vox counted **25,564,992,260** instructions,
+with a Brave interval of **17,059,310,582–17,073,653,077**. The pilot was a separate diagnostic.
+The pilot driver and guard exited 0. The guard adopted 2/2 browser roots and 7 identities overall,
+with 866,533,376 bytes peak sampled RSS. UTC launch-to-exit interval 01:55:23–01:56:01.
+One-minute host load at launch ranged from 54.31 to 56.15.
+
+The first four candidate replay commands exited 1 before launching a
+browser because the local hash check omitted its Python import. The
+corrected commands repeated the planned cohorts on the same bundle.
+
+#### Shared index eligibility
+
+- Disabled recorded 0 indexed resolutions and 24,930,191,562 instructions.
+  Browser check exit 0. These timings are instrumented diagnostics.
+- Enabled recorded 110,645 indexed resolutions and 25,616,902,970 instructions.
+  Browser check exit 0. These timings are instrumented diagnostics.
+
+The diagnostic driver and guard exited 0. The guard adopted 2/2 browser roots and 4 identities overall,
+with 745,603,072 bytes peak sampled RSS. UTC launch-to-exit interval 02:08:30–02:08:59.
+One-minute host load at launch ranged from 79.43 to 83.56.
+
+#### Cold launch comparison with Brave
+
+Brave Browser Framework SHA-256 was `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Brave Browser SHA-256 was `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+libVoxAVIF.dylib SHA-256 was `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+libjs-bulk-runner-296cd2627bebf4645bf890a07f6503aefc2f492c218431c4bca2ebdbcac3d697.dylib SHA-256 was `26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+Brave version was `158.1.100.62` with Chromium identifier `Chrome/158.0.8127.108`.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,544,890,153 | 17,005,190,314–17,005,284,207 | 7,079 |
+| 2 | 25,795,097,964 | 17,003,920,932 | 7,455 |
+| 3 | 25,539,871,612 | 16,978,225,806–16,984,767,652 | 6,817 |
+| 4 | 24,719,080,220 | 16,866,326,291–16,880,219,817 | 7,461 |
+| 5 | 25,410,041,283 | 16,856,075,791–16,862,287,639 | 7,200 |
+| 6 | 25,513,080,817 | 16,776,270,341–16,817,514,432 | 7,074 |
+| 7 | 25,684,057,478 | 16,692,110,442–16,699,442,407 | 6,696 |
+
+Vox’s observed median was **25,539,871,612** instructions and Brave’s median
+lower bound was **16,866,326,291**. The worst count ratio was **1.5453**.
+All fourteen captures passed content, exact pixels, ownership, window placement, and browser exit checks.
+The 5%-below-Brave target remains open.
+The Brave comparison driver and guard exited 1. The guard adopted 14/14 browser roots and 53 identities overall,
+with 868,073,472 bytes peak sampled RSS. UTC launch-to-exit interval 02:09:08–02:12:03.
+One-minute host load at launch ranged from 23.69 to 75.62.
+
+#### Cold shared-index controls
+
+Both settings used the same Vox executable and new private profiles.
+
+| Pair | Previous instructions | Shared index instructions | Compiled bodies, previous / index |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,443,425,783 | 24,797,926,603 | 6,947 / 6,822 |
+| 2 | 25,524,394,258 | 25,626,472,254 | 7,457 / 7,074 |
+| 3 | 25,467,611,610 | 24,610,874,567 | 7,201 / 7,078 |
+| 4 | 25,373,311,004 | 25,599,645,080 | 6,685 / 7,198 |
+
+The median changed from **25,455,518,696.5** to **25,198,785,841.5** (-1.01%).
+The shared index used fewer instructions in 2 of 4 pairs.
+The same-executable comparison driver and guard exited 0. The guard adopted 8/8 browser roots and 16 identities overall,
+with 751,501,312 bytes peak sampled RSS. UTC launch-to-exit interval 02:12:12–02:14:10.
+One-minute host load at launch ranged from 18.88 to 38.45.
+
+#### Fresh-process cache reopen
+
+Four fresh visits trained the cache with compilation available. For
+the later visits, the compiler was set to `/usr/bin/false`. Both the
+capture and shutdown audits were checked for positive reuse and
+execution, no JavaScriptCore initialization, and zero cache misses,
+invalid entries, new compilations, pending bodies and compiler calls.
+
+- Pair 1, index disabled. 3,718 cache hits, 688 misses,
+  2,841 new compilations, 331,737 native entries, and check exit 0.
+- Pair 1, index enabled. 0 cache hits, 4,411 misses,
+  6,695 new compilations, 28,496 native entries, and check exit 0.
+- Pair 2, index disabled. 4,404 cache hits, 0 misses,
+  0 new compilations, 391,799 native entries, and check exit 0.
+- Pair 2, index enabled. 4,403 cache hits, 0 misses,
+  0 new compilations, 391,797 native entries, and check exit 0.
+- Compiler-disabled revisit, index disabled. 4,403 cache hits, 0 misses,
+  0 new compilations, 391,795 native entries, and check exit 0.
+- Compiler-disabled revisit, index enabled. 4,395 cache hits, 0 misses,
+  0 new compilations, 391,779 native entries, and check exit 0.
+
+The reopen driver and guard exited 0. The guard adopted 6/6 browser roots and 12 identities overall,
+with 773,963,776 bytes peak sampled RSS. UTC launch-to-exit interval 02:14:25–02:15:49.
+One-minute host load at launch ranged from 43.29 to 46.39.
+
+The scoped lookup savings support keeping the shared index enabled.
+The cold whole-page controls split two pairs each way and compiled
+different numbers of bodies. The page effect is unresolved, and the
+5,000,000-instruction broad verification checkpoint remains open.
