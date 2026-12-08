@@ -69669,3 +69669,148 @@ The bytecode and native seed hashes stayed fixed during the
 compiler-disabled and recovery pairs. The two seed comparisons
 establish native reuse on the published candidate. They leave complete
 coverage across archived visits unresolved.
+
+## Replay LibJS native caches with compilation disabled
+
+`VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY=1` keeps the LibJS cache enabled
+and executes verified native hits. The VM interprets misses and skips
+the native compilation queues, template preparation and compiler
+processes. Frontend bytecode caching and the verified lookup index
+can still be saved. An invalid native receipt still appears as a
+cache error, and the VM can interpret that body. With
+`VOX_LIBJS_NATIVE_DIAGNOSTICS=1`, the capture and shutdown audits
+include the first 16 distinct missed keys and their source identities.
+No JavaScript source text is copied into the miss list.
+
+`tools/libjs_browser_diagnostic.py --native-cache-lookup-only` requires
+the browser to report lookup-only mode, zero queued or compiled
+native work and no cache error at capture and shutdown. `--require-native-reuse` still
+independently requires complete native reuse with zero misses.
+
+### Previous-build diagnostic
+
+The published build at `afd96ca26` trained a private cache from the
+unchanged ChatGPT archive. An early copy supplied identical partial
+caches to two new processes with `/usr/bin/false` as the compiler and
+abandoned work retained for diagnosis. The first recorded 2,933 hits,
+1,472 misses and 1,468 pending bodies at shutdown. The second recorded
+2,937 hits, 1,476 misses and 1,473 pending bodies. Both reported the
+stub's exit 1. The pending entries included functions from the
+application presentation runtime, Octane signals engine and
+conversation history modules. Both rendered the expected pixels and
+content with LibJS on the laptop's built-in display. Browser, driver
+and guard exits were zero. The guard adopted 13 processes and sampled
+767,590,400 bytes peak RSS. Four reopens of the fully trained baseline
+seed happened to record zero misses under the strict verifier.
+
+### Focused verification
+
+The regression seeded a real native cache, then exercised a native
+hit, an uncached thrown-and-caught exception, and an invalid native
+library in lookup-only mode. It verified that the compiler probe
+never ran and tested the miss sample's bounds and deduplication.
+Classic, module and cached-module template preparation queued no
+work. The document regression also exercised fallback updating DOM
+text after a native cache hit.
+
+The focused suites were `libjs/native_cache_diagnostics_test.v`,
+`libjs/native_code_cache_test.v`, `libjs/module_native_templates_test.v`,
+`libjs/native_site_warmup_test.v`, `browserjs/native_code_cache_test.v`
+and `browserjs/native_dynamic_module_templates_test.v`. Builds used
+`v -enable-globals -memory-limit 10G -skip-running -o BINARY SUITE`,
+with `-gc none` or `-prod -prealloc -gc none -parallel-cc` in the
+alternate modes. Compilation used a 12 GiB guard and focused
+executables used 3 GiB guards. All 18 focused runtime exits were
+zero. The first two modes used V revision
+`33f185e4622076984da7036b9c0398df5969fd2e`. The production-preallocation
+compiler SHA-256 was
+`811cf724b09527741a6d374360940ca9184792e1e65b6b0431461e674513a6e0`.
+The exact AST corpus command was
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`.
+It returned 99 passes and the existing `classes.js` mismatch.
+`python3 -m unittest discover -s tools -p libjs_browser_diagnostic_test.py`
+passed all 13 tests.
+
+### Production replays
+
+The runtime change is committed as `9a8f720ec`. Its native-cache ABI
+changed. Production replays train a new seed and reopen private
+copies under the same executable. The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and the reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The archive driver checks author behavior, exact content and pixels
+at 1024×768 CSS pixels with a 2× backing scale, process ownership and
+actual built-in display placement. Replays used the existing pixel
+comparison executable at `/Volumes/VoxKeyDigest/pixel_diff`.
+
+The managed production bundle passed its headless smoke test with
+33 parallel C units. Its executable SHA-256 was
+`522504809b1c0990377fe35170f9a70a86d243a28f530b6b0cc383bd5427c2a4`.
+The first live signed-out check displayed “hello” on the built-in
+display through the configured SOCKS route. LibJS recorded 1,212,260
+native entries and 11,846 compiled bodies with zero script errors.
+Browser, verifier and guard exits were zero.
+
+The live verifier initially printed queued revision `f3fc18aac`.
+The shared worker coalesced the request and verified source
+revision `9a8f720ec`. The live and archive executable hashes agree.
+The verifier now checks the running executable's SHA-256 against
+the successful receipt and reports its verified revision. Its five
+Python tests passed, including a receipt with different queued and
+verified revisions.
+
+The production cache ABI was
+`2574264a2e302f11ee8e5d3c385633e5842192ce95cc51f86a8509b543652a93`.
+Four archive training visits passed. The first produced 100 batch
+receipts and 158 bytecode files. The completed seed contained
+101 batch receipts and 164 bytecode files. The guard adopted eight
+processes and sampled 747,094,016 bytes peak RSS.
+
+The first two lookup-only replays of the early seed each reopened
+4,395 native bodies with zero misses. Both passed content and pixel
+checks. This attempt returned exit 1 from the driver and guard because
+the intended fallback case did not run. The two replays of the
+completed seed reopened 4,403 and 4,404 native bodies with zero
+misses, pending bodies, native compiler invocations or in-process
+batches, both at capture and shutdown. Their browsers, verifier and
+guard exited zero. The guard adopted four processes and sampled
+599,146,496 bytes peak RSS.
+
+For an explicit fallback fixture, a separate copy of the early seed
+omitted 20 of the 100 ordered native batch receipts and the learned
+lookup index. It kept all 158 stored bytecode files. Two fresh
+lookup-only processes recorded the following at both capture and
+shutdown.
+
+| Launch | Native hits | Native misses | Native entries | Distinct miss samples |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 3,878 | 519 | 353,513 | 16 |
+| 2 | 3,876 | 519 | 353,453 | 16 |
+
+Both used the exact reference pixels and content and ran on the
+built-in display with successful ownership checks. There were zero
+invalid records, pending bodies, native compiler invocations,
+in-process batches or new compiled bodies. The executable compiler
+probe never ran. The private seed hashes remained fixed. Browser,
+driver and guard exited zero. The guard adopted five processes and
+sampled 634,716,160 bytes peak RSS.
+
+### Lookup-only live visit
+
+A second signed-out live visit reused a private copy of the default
+visit's native cache through the configured SOCKS route. The input
+verifier reported the corrected verified build revision, and both
+live visits used the same published binary. The lookup-only visit
+displayed “hello” on the built-in display with zero script errors.
+Its capture audit recorded 6,802 native hits, two interpreted misses
+in `turnstile-RenVD2gK.js` and 1,713,114 native entries.
+It recorded zero pending bodies, compiler invocations, in-process
+batches or newly compiled native bodies, and the compiler probe
+never ran.
+
+The guest input driver's quit command calls `exit(0)` directly. The
+browser and guest verifier exited zero, and the outer live audit
+wrapper returned 1 because no shutdown audit was written. The archive
+replays verify capture and shutdown together. These are functional
+checks and do not establish a performance result against Brave.
