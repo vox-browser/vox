@@ -12,6 +12,7 @@ const disable_initial_script_layout_wait = os.getenv('VOX_DISABLE_INITIAL_SCRIPT
 const disable_old_reddit_readiness_layout_wait = os.getenv('VOX_DISABLE_OLD_REDDIT_READINESS_LAYOUT_WAIT') == '1'
 const retain_initial_image_layout_order = os.getenv('VOX_RETAIN_INITIAL_IMAGE_LAYOUT_ORDER') == '1'
 const retain_readiness_background_preload_order = os.getenv('VOX_RETAIN_READINESS_BACKGROUND_PRELOAD_ORDER') == '1'
+const retain_initial_readiness_deadline = os.getenv('VOX_RETAIN_INITIAL_READINESS_DEADLINE') == '1'
 const initial_readiness_layout_diagnostics = os.getenv('VOX_FRAME_TIMELINE_DIAGNOSTICS') != ''
 const initial_script_layout_budget = 16 * time.millisecond
 
@@ -72,8 +73,8 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 		if wait_for_readiness || (os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1'
 			&& !disable_initial_script_layout_wait && app.document.has_pending_parsing_blocking_script()
 			&& !app.document.has_a_style_sheet_that_is_blocking_scripts()) {
-			app.initial_script_layout_deadline_ns = time.sys_mono_now() + initial_script_layout_budget
-			C.native_wake_browser_after(int(initial_script_layout_budget / time.millisecond))
+			app.initial_readiness_wait_starts_on_frame = wait_for_readiness && !retain_initial_readiness_deadline
+			app.arm_initial_script_layout_deadline(time.sys_mono_now())
 		}
 	}
 	if app.initial_script_layout_deadline_ns == 0 {
@@ -95,9 +96,31 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 	if app.frame_preparation_depth == 0 { request_browser_frame() }
 }
 
+fn (mut app BrowserApp) arm_initial_script_layout_deadline(now i64) {
+	app.initial_script_layout_deadline_ns = now + initial_script_layout_budget
+	$if macos { C.native_wake_browser_after(int(initial_script_layout_budget / time.millisecond)) }
+}
+
+// Navigation work defers page timers. Give readiness a frame interval once
+// the native frame that installed the document has returned to the run loop.
+fn (mut app BrowserApp) start_initial_readiness_wait_for_frame(now i64) {
+	if !app.initial_readiness_wait_starts_on_frame { return }
+	app.initial_readiness_wait_starts_on_frame = false
+	if app.initial_layout_pending && app.old_reddit_initial_readiness_needs_layout()
+		&& app.document.layout_root == unsafe { nil } {
+		app.arm_initial_script_layout_deadline(now)
+		if initial_readiness_layout_diagnostics {
+			eprintln('VOX_INITIAL_READINESS_WINDOW started_on_frame=1')
+		}
+	}
+}
+
 fn (app &BrowserApp) initial_layout_waits_for_script(now i64) bool {
-	return app.initial_layout_pending && now < app.initial_script_layout_deadline_ns
-		&& app.document != unsafe { nil } && app.document.layout_root == unsafe { nil }
+	if !app.initial_layout_pending || app.document == unsafe { nil } || app.document.layout_root != unsafe { nil } {
+		return false
+	}
+	if app.initial_readiness_wait_starts_on_frame && app.old_reddit_initial_readiness_needs_layout() { return true }
+	return now < app.initial_script_layout_deadline_ns
 		&& (app.document.has_pending_parsing_blocking_script() || app.old_reddit_initial_readiness_needs_layout())
 }
 

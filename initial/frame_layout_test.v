@@ -190,7 +190,7 @@ fn test_document_capture_waits_briefly_for_the_initial_parser_blocking_script() 
 
 fn test_old_reddit_readiness_wait_preserves_forced_geometry_and_deadline() {
 	$if !macos { return }
-	for completion in ['geometry', 'readiness', 'deadline'] {
+	for completion in ['geometry', 'readiness', 'readiness_before_frame', 'deadline'] {
 		address := dom.URL{value: 'https://old.reddit.com/r/voxtest/'}
 		mut document := html.parse_document_with_url('<!doctype html><p id="probe" style="width:70px">Initial layout</p>', address)
 		defer { document.finalize() }
@@ -235,11 +235,29 @@ fn test_old_reddit_readiness_wait_preserves_forced_geometry_and_deadline() {
 		assert deadline >= before + initial_script_layout_budget
 		assert deadline <= time.sys_mono_now() + initial_script_layout_budget
 		assert app.initial_layout_waits_for_script(deadline - 1)
-		assert !app.initial_layout_waits_for_script(deadline)
 		assert document.layout_root == unsafe { nil }
 		styles_after := document.style_invalidation_counters().element_style_recomputations
 		assert (styles_after > styles_before) == (!retain_readiness_background_preload_order
 			&& !disable_initial_background_preload)
+		// Installation and its image callbacks can take longer than one frame.
+		first_frame := deadline + initial_script_layout_budget
+		assert app.initial_layout_waits_for_script(first_frame) == !retain_initial_readiness_deadline
+		if completion == 'readiness_before_frame' {
+			assert document.claim_readiness_event('DOMContentLoaded')
+			app.start_initial_readiness_wait_for_frame(first_frame)
+			assert app.initial_script_layout_deadline_ns == deadline
+			app.finish_frame_preparation()
+			assert document.layout_root != unsafe { nil }
+			continue
+		}
+		app.start_initial_readiness_wait_for_frame(first_frame)
+		if !retain_initial_readiness_deadline {
+			assert app.initial_script_layout_deadline_ns == first_frame + initial_script_layout_budget
+			assert app.initial_layout_waits_for_script(first_frame)
+			assert !app.initial_layout_waits_for_script(app.initial_script_layout_deadline_ns)
+		} else {
+			assert app.initial_script_layout_deadline_ns == deadline
+		}
 		app.initial_script_layout_deadline_ns = time.sys_mono_now() + time.second
 		app.finish_frame_preparation()
 		assert app.initial_layout_pending

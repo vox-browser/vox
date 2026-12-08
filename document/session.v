@@ -67,6 +67,7 @@ mut:
 	hovered_link           string
 	initial_layout_pending bool
 	initial_script_layout_deadline_ns i64
+	initial_readiness_wait_starts_on_frame bool
 	document_presented     bool
 
 	// Adopted geometry and the exact recording lease belong to the session.
