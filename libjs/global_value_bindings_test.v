@@ -5,13 +5,17 @@ import math
 fn test_default_global_property_order_follows_upstream_function_then_value_installation() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
-	// GlobalObject.cpp::set_default_global_bindings, omitting the eval function
-	// and other constructor/prototype entries, which are pending.
+	// Check the complete current default-global installation order, including
+	// constructors and namespaces added since the original value-only port.
 	assert vm.get_global_object().own_property_keys().map(it.str()) == ['isFinite', 'isNaN',
 		'parseFloat', 'parseInt', 'decodeURI', 'decodeURIComponent', 'encodeURI', 'encodeURIComponent',
-		'globalThis', 'Infinity', 'NaN', 'undefined', 'Array', 'ArrayBuffer', 'Boolean', 'DataView',
-		'Error', 'EvalError', 'InternalError', 'Map', 'Number', 'Object', 'RangeError', 'ReferenceError', 'RegExp',
-		'Set', 'SharedArrayBuffer', 'String', 'Symbol', 'SyntaxError', 'TypeError', 'URIError', 'WeakMap', 'WeakSet', 'Date', 'Promise', 'JSON', 'Math', 'Reflect', 'escape', 'unescape']
+		'globalThis', 'Infinity', 'NaN', 'undefined', 'Function', 'Array', 'ArrayBuffer', 'Boolean',
+		'BigInt', 'BigInt64Array', 'BigUint64Array', 'Float16Array', 'Float32Array', 'Float64Array',
+		'Int8Array', 'Int16Array', 'Int32Array', 'Uint8Array', 'Uint16Array', 'Uint32Array',
+		'Uint8ClampedArray', 'DataView', 'Error', 'EvalError', 'InternalError', 'Map', 'Object',
+		'Number', 'RangeError', 'ReferenceError', 'RegExp', 'Set', 'SharedArrayBuffer', 'String',
+		'Symbol', 'SyntaxError', 'TypeError', 'URIError', 'WeakMap', 'WeakSet', 'WeakRef', 'Date',
+		'Promise', 'JSON', 'Intl', 'Math', 'Proxy', 'Reflect', 'escape', 'unescape']
 }
 
 fn test_default_global_value_bindings_have_standard_descriptors() {
