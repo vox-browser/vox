@@ -4889,7 +4889,7 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 						// step D below, so appending here too would duplicate the label.
 						if target == .name {
 							if aria_label := referenced_element.get_attribute('aria-label') {
-								if aria_label.trim_space().len > 0 {
+								if aria_label.trim('\t\n\x0c\r ').len > 0 {
 									accumulated_text.write_string(' ')
 									accumulated_text.write_string(aria_label)
 								}
@@ -4902,9 +4902,9 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 					accumulated_text.write_string(result)
 				}
 				accumulated_name := accumulated_text.str()
-				if accumulated_name.trim_space().len == 0 && target == .name {
+				if accumulated_name.trim('\t\n\x0c\r ').len == 0 && target == .name {
 					if aria_label := element.get_attribute('aria-label') {
-						if aria_label.trim_space().len > 0 {
+						if aria_label.trim('\t\n\x0c\r ').len > 0 {
 							return aria_label
 						}
 					}
@@ -4917,7 +4917,7 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 		//    the empty string, nor, when trimmed of whitespace, is not the empty string:
 		if target == .name {
 			if aria_label := element.get_attribute('aria-label') {
-				if aria_label.trim_space().len > 0 && element.local_name() != 'slot' {
+				if aria_label.trim('\t\n\x0c\r ').len > 0 && element.local_name() != 'slot' {
 					return aria_label
 				}
 			}
