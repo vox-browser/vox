@@ -952,6 +952,7 @@ pub fn paint_box_shadow(bordered_content_rect Rect, borderless_content_rect Rect
 	corner_radii := border_radii.as_corners(converter)
 	for source_index := layers.len - 1; source_index >= 0; source_index-- {
 		layer := layers[source_index]
+		if layer.color.a == 0 { continue }
 		offset :=
 			IntPoint{converter.rounded_device_pixels(layer.offset_x), converter.rounded_device_pixels(layer.offset_y)}
 		blur := converter.rounded_device_pixels(layer.blur_radius)
@@ -960,6 +961,7 @@ pub fn paint_box_shadow(bordered_content_rect Rect, borderless_content_rect Rect
 			device_content := converter.rounded_device_rect(bordered_content_rect)
 			shadow_rect :=
 				device_content.inflated(spread, spread, spread, spread).translated(offset)
+			if shadow_rect.width <= 0 || shadow_rect.height <= 0 { continue }
 			mut shadow_corners := corner_radii
 			shadow_corners.adjust_for_spread_distance(spread)
 			resolved << ResolvedShadow{
