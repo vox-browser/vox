@@ -61,6 +61,34 @@ fn test_validated_operand_slots_match_checked_slots() {
 	}
 }
 
+fn test_native_operand_slots_match_checked_values_and_errors() {
+	for registers in [u32(7), u32(0xffffffff)] {
+		executable := &Executable{
+			registers_and_locals_count: registers
+			local_index_base:           6
+			local_variable_names:       [utf16_string('a'), utf16_string('b')]
+			constants:                  [Value.from_i32(41), Value.from_i32(42)]
+		}
+		for operand in [
+			Operand.register(6), Operand.register(7), Operand.register(0x1fffffff),
+			Operand.local(0), Operand.local(1), Operand.local(2),
+			Operand.constant(0), Operand.constant(1), Operand.constant(2),
+			Operand.argument(0), Operand{raw: u32(4) << 29}, Operand{},
+		] {
+			if expected := operand.slot(executable, 0, false) {
+				assert native_slot(operand, executable)! == expected
+			} else {
+				message := err.msg()
+				if _ := native_slot(operand, executable) {
+					assert false, 'Expected ${message}'
+				} else {
+					assert err.msg() == message
+				}
+			}
+		}
+	}
+}
+
 // The dispatch loop's per-opcode tables agree with the definitions for every
 // opcode in declaration order.
 fn test_opcode_operand_tables_match_instruction_definitions() {

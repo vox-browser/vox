@@ -629,8 +629,25 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 	return next
 }
 
+const direct_native_operand_slots = os.getenv('VOX_LIBJS_DIRECT_NATIVE_OPERAND_SLOTS') != '0'
+
+@[inline]
 fn native_slot(operand Operand, executable &Executable) !u32 {
-	// Only GetArgument has a runtime bounds check for the argument area.
+	if direct_native_operand_slots {
+		raw := operand.raw
+		tag := raw >> 29
+		if tag == u32(OperandType.register) && raw < executable.registers_and_locals_count {
+			return raw
+		}
+		if tag == u32(OperandType.constant) {
+			index := raw & 0x1fffffff
+			if index < u32(executable.constants.len) {
+				return executable.registers_and_locals_count + index
+			}
+		}
+	}
+	// Only GetArgument has a runtime check for the argument area. Use the
+	// general resolver for locals and to preserve the exact operand errors.
 	return operand.slot(executable, 0, false)
 }
 
