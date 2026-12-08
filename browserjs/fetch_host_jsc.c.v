@@ -41,8 +41,9 @@ pub fn (mut host FetchHost) install(mut runtime Runtime) ! {
 	host.json_serialize = runtime.evaluate_host_value(r'JSON.stringify')!
 	handle := voidptr(&host)
 	operate := runtime.make_value_host_function(fn [handle] (_ voidptr, args []voidptr) !voidptr {
-		mut host := unsafe { &FetchHost(handle) }
-		name := host.runtime.binding_dom_string(host.argument(args, 0))!
+		source := unsafe { &FetchHost(handle) }
+		name := source.runtime.binding_dom_string(source.argument(args, 0))!
+		mut host := source.receiver_owner(name, source.argument(args, 1))
 		return host.operate(name, args) or {
 			reason := host.runtime.binding_exception_value(err)
 			if name == 'fetch' || name.starts_with('body.') && name !in ['body.body', 'body.bodyUsed', 'body.textStream'] {
@@ -76,12 +77,33 @@ pub fn (mut host FetchHost) install(mut runtime Runtime) ! {
 		host.prototypes[kind] = runtime.retain_javascript_value(runtime.binding_property(installed, name)!)!
 	}
 	host.header_pairs = runtime.retain_javascript_value(runtime.binding_property(installed, 'pairs')!)!
+	host.form_data_parse = runtime.retain_javascript_value(runtime.binding_property(installed, 'parseFormData')!)!
 	register_runtime_binding(mut fetch_bindings_, owner, &host)
 	runtime.add_close_handler(fn [handle, owner] () {
 		mut host := unsafe { &FetchHost(handle) }
 		host.close()
 		unregister_runtime_binding(mut fetch_bindings_, owner)
 	})
+}
+
+// Instance methods use the native receiver's owner, including borrowed methods
+// whose function was created in another same-agent Window realm.
+fn (host &FetchHost) receiver_owner(name string, receiver voidptr) &FetchHost {
+	if name != 'fetch' && !name.starts_with('body.') && !name.starts_with('request.') && !name.starts_with('response.') {
+		return unsafe { &FetchHost(host) }
+	}
+	if receiver in host.by_wrapper { return unsafe { &FetchHost(host) } }
+	group := C.JSContextGetGroup(host.runtime.context)
+	for _, candidate in fetch_bindings_ {
+		if candidate.closed || candidate.runtime.closed || candidate.runtime.context == unsafe { nil }
+			|| C.JSContextGetGroup(candidate.runtime.context) != group { continue }
+		if name == 'fetch' {
+			if C.JSValueIsStrictEqual(host.runtime.context, receiver, C.JSContextGetGlobalObject(candidate.runtime.context)) {
+				return candidate
+			}
+		} else if receiver in candidate.by_wrapper { return candidate }
+	}
+	return unsafe { &FetchHost(host) }
 }
 
 fn (host &FetchHost) argument(args []voidptr, index int) voidptr {
@@ -575,6 +597,10 @@ fn (mut host FetchHost) body_result(method string, bytes []u8, mime string) !voi
 			return host.runtime.actual_webidl_value(host.runtime.source_uint8_array(host.runtime.source_array_buffer(bytes)!)!)
 		}
 		'blob' { return host.runtime.javascript_blob(fileapi.Blob.create(bytes, mime)) }
+		'formData' {
+			view := host.runtime.actual_webidl_value(host.runtime.source_uint8_array(host.runtime.source_array_buffer(bytes)!)!)!
+			return host.runtime.call_javascript_function(host.form_data_parse, C.vox_jsc_JSValueMakeUndefined(host.runtime.context), [view,host.runtime.binding_string(mime)])
+		}
 		'text', 'json' {
 			work := platform.begin_thread_scratch('Fetch UTF-8 body result')
 			defer { work.finish() }
@@ -855,18 +881,14 @@ const fetch_native_factory = r'(function(operate,byteString,global){
   throw new typeError("Body is not form data");
  }
  for(const [target,kind] of [[request,"request"],[response,"response"]]){
-  property(target,"formData",({formData(){
-   const type=String(operate(kind+".headers",this).get("Content-Type")||"");
-   return operate("body.bytes",this).then(bytes=>parseFormData(bytes,type));
-  }}).formData);
   property(target,"clone",({clone(){return operate(kind+".clone",this)}}).clone);
   for(const name of ["body","bodyUsed"])getter(target,name,"body."+name);
-  for(const name of ["text","json","arrayBuffer","bytes","blob","textStream"]){const method=({[name](){return operate("body."+name,this)}})[name];property(target,name,method)}
+  for(const name of ["text","json","arrayBuffer","bytes","blob","formData","textStream"]){const method=({[name](){return operate("body."+name,this)}})[name];property(target,name,method)}
  }
  property(Response,"error",({error(){return operate("response.error")}}).error);
  property(Response,"redirect",({redirect(url){if(!arguments.length)throw new typeError("URL is required");return operate("response.redirect",undefined,url,arguments[1])}}).redirect);
  property(Response,"json",({json(data){if(!arguments.length)throw new typeError("Data is required");return operate("response.json",undefined,data,arguments[1])}}).json);
- const fetch=({fetch(input){return operate("fetch",undefined,input,arguments[1],arguments.length)}}).fetch;
+ const fetch=({fetch(input){return operate("fetch",this,input,arguments[1],arguments.length)}}).fetch;
  for(const [name,value] of [["Headers",Headers],["Request",Request],["Response",Response],["fetch",fetch]])property(global,name,value);
- return {headers,request,response,pairs};
+ return {headers,request,response,pairs,parseFormData};
 })'
