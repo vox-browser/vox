@@ -3,6 +3,97 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 8 selector invalidation match sets
+
+Four headless traces on verified head `9b0499f64` each entered the
+style rule-cache scope three times and measured 115.81–116.30 million
+exclusive main-thread instructions there. The executable SHA-256 was
+`e3cf53abf90daad2ff3a3388e91c6e60050ce0bae8f9415cf5b27c34feab278b`.
+All captures passed and the guard exited zero at 765,657,088 sampled bytes.
+
+Commit `5d047baa8` builds one invalidation property set for a compound
+without nested selectors. The descendant and sibling plans can read that
+same set. Compounds with selector arguments still build the subject set
+with the existing exclusions for `:not()` and collect dependencies for
+`:has()`. `VOX_RETAIN_SEPARATE_INVALIDATION_SUBJECT_SET=1` restores the
+previous two passes for the same-build control.
+
+The selector workspace tests passed in default GC, `-gc none` and
+`-prealloc -gc none` in both modes with arena poisoning enabled. The
+rule-cache extension suite passed in default GC and in both preallocation
+modes. The repeated-storage suite passed in both preallocation modes with
+the workspace test file included through `-file-list`. A standalone
+compile of that suite exited 1 because its helper lives in the workspace
+test file. The compiled tests used clang, `-enable-globals` and
+`-memory-limit 10G`. Default and no-GC runs used V `7ffce10`,
+SHA-256 `ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`.
+Preallocation used the production compiler.
+
+Receipt `20261208-222448-b769a091` verified the published build at
+`5d047baa8` with a dirty source inventory and 33 parallel C `-prod`
+units. The executable and compiler SHA-256 values were
+`7bf24498a2b4646802c5a384b50738707a12a6da3b4b5ef03d06a85aab6cbe64`
+and `abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+The build and smoke guards exited zero at 11,458,789,376 and
+95,780,864 sampled bytes. The browser measurements pinned the
+executable, native libraries, and worker under one lease.
+
+In three instrumented pairs, exclusive main-thread rule-cache counts
+with one or two sets were 109,427,616/116,160,493,
+108,851,547/116,247,565, and 108,929,227/115,764,041 instructions.
+The paired median reduction was 6,834,814 instructions. The corresponding
+launch-to-PNG pairs with zero added settle were 911.597/730.628,
+718.869/710.856, and 657.652/643.257 ms. The first candidate made two
+flow layout passes and the other five launches made one. Launch loads
+ranged from 23.58 to 24.16. The diagnostic guard exited zero at
+796,344,320 sampled bytes.
+
+| Pair | Shared set Vox (ms) | Repeated sets Vox (ms) | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1394.159 | 1361.972 | 1280.126 | 1393.817 | 540.573 | 787.967 |
+| 2 | 1396.230 | 1401.802 | 1273.421 | 1395.670 | 522.913 | 684.191 |
+| 3 | 1372.344 | 1417.164 | 1315.286 | 1454.009 | 487.893 | 699.530 |
+| 4 | 1410.786 | 1462.778 | 1325.855 | 1450.829 | 487.216 | 638.681 |
+| 5 | 1406.187 | 1408.854 | 1302.204 | 1419.332 | 505.588 | 678.157 |
+| 6 | 1335.857 | 1343.135 | 1328.021 | 1472.947 | 496.799 | 672.628 |
+| 7 | 1294.137 | 1311.053 | 1320.766 | 1417.389 | 434.321 | 634.304 |
+
+The unprofiled same-build cohort used the 750 ms settle. Sharing won six
+of seven pairs with a 7.279 ms paired median lead and a ratio of 0.99458.
+Launch loads ranged from 22.50 to 24.88, and the guard exited zero at
+745,406,464 sampled bytes. Individual variation exceeded the median gain.
+
+Both Brave cohorts used headless 1024×768 at 1× and the 148-response
+original-origin replay. The manifest SHA-256 was
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+Every launch had a fresh process, private profile and HTTP cache.
+OS caches stayed in place. Timing ended at completed document PNG,
+including its CDP delivery for Brave. Brave reported Chromium
+`158.0.8127.108` and executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+Every capture passed the exact per-browser pixels, 25 ordered posts
+and five script hashes. Vox executed LibJS with JavaScriptCore
+uninitialized. Every browser and guard exited zero.
+
+Vox won all seven pairs in each cohort. The paired median ratios were
+0.91386 with 750 ms settle and 0.73859 without added settle, or 8.61%
+and 26.14% less elapsed time. Its paired median leads were 122.249 and
+175.829 ms. The gaps to 30% were 304.453 and 25.960 ms. The slowest Vox
+divided by the fastest Brave was 0.95279 and 0.85223 respectively. Launch
+loads on 18 CPUs were 19.45–21.58 and 18.61–19.69. The guards each
+adopted eight Brave roots and peaked at 1,208,696,832 and 1,205,043,200
+bytes. A direct signed-out live request redirected to login with HTTP 403.
+
+The wider preallocation CSS checks passed for style invalidation,
+relational selector settling, and unchanged relational dependencies.
+The standard headless screenshot smoke passed seven cases exactly and
+`canvas-text` within its existing sparse tolerance. Three cases exceeded
+their references in both lookup modes. The corresponding 480,000-pixel
+RGBA captures were identical between the current and previous paths for
+each case. The differing-pixel counts against the upstream references
+were 6,106 for `inline-node`, 2,345 for `ordered-list`, and 9,976 for
+`text-decorations`. The full and focused screenshot guards exited 1.
+
 ## December 8 parser stylesheet link discovery
 
 The parser host used to query the full document for external stylesheet
