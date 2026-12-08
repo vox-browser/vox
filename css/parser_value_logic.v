@@ -15479,7 +15479,9 @@ fn (mut parser Parser) parse_color_stop_list(mut tokens ComponentValueStream, an
 		}
 		elements << parsed.element
 	}
-	if elements.len < 2 {
+	// A color with two positions supplies two stops, even when it is the
+	// only color written in the gradient.
+	if elements.len == 1 && elements[0].color_stop.second_position == none {
 		return none
 	}
 	return elements
