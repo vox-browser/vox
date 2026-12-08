@@ -53,11 +53,11 @@ fn grid_content_baseline_from_low(state &LayoutState, container &Node, item &Nod
 	styled := item.as_node_with_style() or { return CSSPixels.new(0) }
 	used := state.get(styled)
 	item_horizontal := item.computed_values().writing_mode() == .horizontal_tb
-	if horizontal && !item_horizontal && !item.has_size_containment() {
+	if horizontal && !item_horizontal && !item.has_size_containment() && !item.has_layout_containment() {
 		if baseline := used.derived_vertical_baseline(set) { return used.margin_box_left().plus(baseline) }
 	}
 	if !horizontal && item_horizontal { return layout_box_baseline_in_context(state,item,set,true,false) }
-	if horizontal && !item_horizontal && !item.has_size_containment() && depth < 64 {
+	if horizontal && !item_horizontal && !item.has_size_containment() && !item.has_layout_containment() && depth < 64 {
 		if used.line_boxes.len > 0 {
 			for i in 0 .. used.line_boxes.len {
 				index := if set == .first { i } else { used.line_boxes.len-1-i }
