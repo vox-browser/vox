@@ -370,8 +370,19 @@ def verify_release_inputs(checkout, build, commit, expected):
         if (frozen.get('source_inputs') != inputs
                 or frozen.get('source_inputs_at_sealing', inputs) != compiled
                 or current.get('head') != commit or current.get('dirty') is not False
-                or current.get('build_inputs_sha256') != expected
-                or not matches_release_checkout(checkout, frozen, inputs, current)):
+                or current.get('build_inputs_sha256') != expected):
+            raise RuntimeError(failure)
+        if any(key in frozen for key in ('exact_source_manifest', 'source_inventory',
+                                         'source_inputs_at_sealing', 'repository_at_sealing')):
+            checkout_matches = matches_release_checkout(checkout, frozen, inputs, current)
+        else:
+            # Without parsed-buffer receipts, the supervisor checks the complete
+            # repository before sealing and again after compiling the sealed C.
+            checkout_matches = (build.get('exit') == 0 and inputs.get('dirty') is False
+                                and build.get('repository_after_build') == inputs
+                                and bool(inputs.get('repository_sha256'))
+                                and current.get('repository_sha256') == inputs['repository_sha256'])
+        if not checkout_matches:
             raise RuntimeError(failure)
 
 
