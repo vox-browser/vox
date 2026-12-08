@@ -1,7 +1,10 @@
 module html
 
 import encoding.utf8
+import os
 import strings
+
+const disable_quoted_attribute_runs = os.getenv('VOX_DISABLE_QUOTED_ATTRIBUTE_RUNS') != ''
 
 // Translation of Libraries/LibWeb/HTML/Parser/HTMLTokenizer.{h,cpp}.
 //
@@ -357,6 +360,46 @@ fn (mut t HTMLTokenizer) skip(count int) {
 		}
 		t.current_offset++
 	}
+}
+
+// Quoted values often contain long literal URLs or application data. Within
+// a literal run only LF affects positions. The normal tokenizer handles the
+// quote, references, NUL and newline normalization, including across chunks.
+fn (mut t HTMLTokenizer) consume_quoted_attribute_run(quote rune, stop StopAtInsertionPoint) {
+	start := t.current_offset
+	mut limit := t.decoded_input.len
+	if stop == .yes {
+		if insertion_point := t.insertion_point {
+			if insertion_point < limit { limit = insertion_point }
+		}
+	}
+	mut end := start
+	for end < limit {
+		code_point := t.decoded_input[end]
+		if code_point == quote || code_point == `&` || code_point == 0 || code_point == `\r` { break }
+		end++
+	}
+	if end == start { return }
+	run := unsafe { t.decoded_input[start..end] }
+	t.current_builder << run
+	// Keep the scalar path's full position history, including when a token is
+	// suspended and the next chunk resumes it through a character reference.
+	position_count := t.source_positions.len
+	if position_count > 0 {
+		mut position := t.source_positions[position_count - 1]
+		unsafe { t.source_positions.grow_len(run.len) }
+		for index, code_point in run {
+			if code_point == `\n` {
+				position.line++
+				position.column = 0
+			} else {
+				position.column++
+			}
+			unsafe { t.source_positions[position_count + index] = position }
+		}
+	}
+	t.prev_offset = end - 1
+	t.current_offset = end
 }
 
 fn (mut t HTMLTokenizer) next_code_point(stop StopAtInsertionPoint) ?rune {
@@ -1557,9 +1600,11 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 							continue
 						} else if c == `"` {
 							t.state = .attribute_value_double_quoted
+							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`"`, stop) }
 							continue
 						} else if c == `'` {
 							t.state = .attribute_value_single_quoted
+							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`'`, stop) }
 							continue
 						} else if c == `>` {
 							return t.switch_to_and_emit_current_token(.data)
@@ -1589,6 +1634,7 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 							continue
 						} else {
 							t.current_builder << c
+							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`"`, stop) }
 							continue
 						}
 					}
@@ -1610,6 +1656,7 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 							continue
 						} else {
 							t.current_builder << c
+							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`'`, stop) }
 							continue
 						}
 					}

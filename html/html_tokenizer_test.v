@@ -110,6 +110,40 @@ fn test_open_stream_can_pause_in_named_character_reference() {
 	assert tokenizer.next_token()?.type_ == .end_of_file
 }
 
+fn test_quoted_attribute_run_preserves_scalar_positions_and_stops_at_insertion_point() {
+	text := 'ascii 日本語😀\n'.repeat(900)
+	source := text + 'suffix&amp;'
+	mut actual := HTMLTokenizer.new(source)
+	mut scalar := HTMLTokenizer.new(source)
+	actual.insertion_point = text.runes().len
+	scalar.skip(text.runes().len)
+	actual.consume_quoted_attribute_run(`"`, .yes)
+	assert actual.current_offset == scalar.current_offset
+	assert actual.prev_offset == scalar.prev_offset
+	assert actual.source_positions == scalar.source_positions
+	assert runes_to_string(actual.current_builder) == text
+	actual.undefine_insertion_point()
+	actual.consume_quoted_attribute_run(`"`, .yes)
+	assert runes_to_string(actual.current_builder) == text + 'suffix'
+	assert actual.peek_code_point(0, .yes)? == rune(`&`)
+}
+
+fn test_quoted_attribute_runs_keep_token_payload_and_spans_across_stream_chunks() {
+	chunks := ['<i a="first日本語\r', '\nsecond&not', 'in;\u0000😀" ', "b='plain\n<not-a-tag> &amp; last'>"]
+	mut complete := HTMLTokenizer.new(chunks.join(''))
+	expected := complete.next_token() or { panic('missing whole-input tag') }
+	mut streamed := HTMLTokenizer.create()
+	for chunk in chunks[..3] {
+		streamed.append_to_input_stream(chunk)
+		assert streamed.next_token() == none
+	}
+	streamed.append_to_input_stream(chunks[3])
+	actual := streamed.next_token() or { panic('missing streamed tag') }
+	assert actual == expected
+	assert actual.attribute('a')? == 'first日本語\nsecond∉�😀'
+	assert actual.attribute('b')? == 'plain\n<not-a-tag> & last'
+}
+
 fn test_open_stream_can_pause_during_fixed_lookahead() {
 	mut tokenizer := HTMLTokenizer.create()
 	tokenizer.append_to_input_stream('<!DOC')
