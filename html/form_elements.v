@@ -130,7 +130,7 @@ pub fn (mut model HTMLTextAreaElementModel) set_default_value(value string) {
 	node.string_replace_all(value)
 	if !model.dirty_value {
 		model.set_raw_value(value)
-		model.sync_text_node_to_raw_value()
+		model.sync_text_node_to_api_value()
 	}
 }
 
@@ -153,7 +153,7 @@ fn (mut model HTMLTextAreaElementModel) replace_value(value string) bool {
 	model.dirty_value = true
 	model.value_user_edited = false
 	changed := model.value() != old_value
-	if changed { model.sync_text_node_to_raw_value() }
+	if changed { model.sync_text_node_to_api_value() }
 	model.update_placeholder_visibility()
 	model.update_validity()
 	return changed
