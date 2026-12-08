@@ -70302,3 +70302,50 @@ timeout after three setup POSTs completed with HTTP 200 and libcurl result
 zero. The compatible verifier recorded `document_fetch: null`, removed its
 raw logs, and confirmed installation of the fault recorder. The browser
 exited zero, and the verifier and guard exited 1.
+
+### Check the Fetch trace on the published browser
+
+Replacing the deprecated `usize` spellings with `uint` in the JPEG worker
+code and its tests unblocked the managed build. The JPEG work subsequently
+landed in `4421a36fb` with those spellings. All five
+focused JPEG tests passed with the staged preallocation compiler, `-gc none`,
+`-d vox_js_heap` and arena poisoning. The production browser also passed its
+headless smoke test. The 33-unit managed receipt verifies `f8b5b24f7` with
+local changes, including the JPEG work. The executable SHA-256 was
+`652e00ea3d196cccc5e4d8555f5da53fc8ed11866aa587d64ada1f390c1faf04`.
+
+Two fresh live visits on the built-in display timed out. The document Fetch
+trace recorded successful responses for all three setup requests in each
+visit, and curl recorded HTTP 200 and result zero for each. Requirements
+finalization responded 3.41 and 3.13 seconds after Enter. Neither trace
+recorded a conversation update in document Fetch or curl, or a request
+rejection with an unaddressed Fetch input. The page reported the
+entry-transport diagnostic on both visits, with zero uncaught script
+errors. Both browsers exited zero. Both verifiers and guards exited 1.
+The fault recorders installed and the verifiers removed the temporary logs.
+
+A third fresh visit waited eight seconds after the verifier found the
+focused composer before it typed the same prompt. On the same executable
+and SOCKS route, the signed-out page displayed “hello” through LibJS with
+zero uncaught script errors. After Enter, requirements finalization
+responded at 1.88 seconds and the document called Fetch for the conversation
+update at 1.89 seconds. Fetch received HTTP 200 at 2.57 seconds. Curl
+completed at 3.88 seconds with result zero. The page still reported the
+entry-transport diagnostic. The built-in display and fault recorder checks
+passed, the raw logs were removed, and the browser, verifier and guard
+exited zero.
+
+Repeating the eight-second pause on the same executable timed out. The
+three setup requests returned HTTP 200 with curl result zero. Requirements
+finalization responded 2.14 seconds after Enter, with no conversation update
+in either trace. There were zero unaddressed Fetch rejections and zero
+uncaught script errors. The built-in display and fault recorder checks passed
+and the raw logs were removed. The browser exited zero, and the verifier and
+guard exited 1.
+
+The three timeout audits agree on 297 evaluated modules with fulfilled
+evaluation promises. The audit of the successful reply includes those
+modules plus 27 additional fulfilled evaluations. All four audits were
+taken after the reply or its deadline. The traces establish that failed turns
+did not reach document Fetch for the update route. The reason the page
+omitted that call remains unresolved.
