@@ -65272,3 +65272,189 @@ The direct path used fewer instructions in each scoped rewrite pair.
 The same-executable cold trials split two pairs each way and compiled
 different numbers of bodies. The page-level effect remains unresolved.
 The 5,000,000-instruction broad verification checkpoint remains open.
+
+## Fixed-width scans for two-unit LibJS binding names
+
+Commit `69581ee81` compares two UTF-16 units with unaligned-safe word
+loads. It loads the query once and checks current binding slots in
+order, skipping deleted entries. Set
+`VOX_LIBJS_LEAF_TWO_UNIT_BINDING_SCAN=0` for the general scan in the
+same executable.
+
+### Callback samples
+
+Two cold archive launches reached declarative binding scans during
+JavaScript callbacks. The two main-thread samples contained nine
+and six leaves in the general binding scan. The original scripts,
+content and reference pixels passed on the built-in display.
+These are wall-stack observations.
+
+Baseline executable SHA-256 was `f230ff5f1c0387e77ef752b421808ab4a3449c3670439c0796eab7101f6b09cc`.
+
+- baseline launch 1 sample. 886 main-thread observations and 0 in the two-unit leaf.
+  Sampler exit 0, SHA-256 `f1ad8a261c826e1012174cbf0c1b977ade8f39ac75e7b3247827f8a6bc75bfa5`.
+- baseline launch 2 sample. 854 main-thread observations and 0 in the two-unit leaf.
+  Sampler exit 0, SHA-256 `7be7a770d6072f1631c4daf44608b65e442f442736e5393cb788267e70b2aa0a`.
+
+The baseline sampler driver and guard exited 0, with
+2/2 browser roots and 4 identities adopted overall.
+Peak sampled RSS was 1,488,928,768 bytes. The trial interval was
+02:36:25–02:36:50 UTC. One-minute launch load was 20.31–21.77.
+
+### Focused instruction measurements
+
+Each workload ran seven alternating fresh-process pairs. Lookup
+fixtures made 1.6 million searches each. The interpreted fixture
+ran 12,000 Promise callbacks, checked captured bindings through
+their final sum, and measured the calling thread. Both settings
+produced identical observable results.
+Fixture SHA-256 was `135ff1a72adbf94f510f6837f59545a82da9a8745ec84f2cea5cd68a06e79553`.
+Executable SHA-256 was `06190d1eb8bfae9f00f851471e17d31347b70fc8927c9da6ecdfc7a19a6b299f`.
+
+| Workload | General median | Fixed-width median | Change |
+| --- | ---: | ---: | ---: |
+| One-unit control | 232,825,674 | 232,913,272 | +0.038% |
+| Two-unit hits | 317,655,022 | 239,232,209 | -24.688% |
+| Two-unit hit/miss mix | 326,439,925 | 243,362,652 | -25.449% |
+| Four-unit control | 615,416,296 | 615,411,624 | -0.001% |
+| Interpreted Promise jobs | 289,533,823 | 289,304,779 | -0.079% |
+
+- One-unit control general/fixed-width pairs. 232888726/233164935, 232819456/232821233, 232818745/232820212, 232985385/232872512, 232965855/232922433, 232816801/232914170, 232825674/232913272.
+- Two-unit hits general/fixed-width pairs. 317638527/239234694, 317678263/239240547, 317827638/239232209, 317655022/239218601, 317643650/239218783, 317702383/239227002, 317621001/239414916.
+- Two-unit hit/miss mix general/fixed-width pairs. 326422823/243440429, 326481230/243263726, 326470510/243233979, 326420944/243276470, 326465178/243362652, 326439925/243500802, 326432691/243409393.
+- Four-unit control general/fixed-width pairs. 615316015/615408388, 615511723/615401738, 616057174/615494919, 615326164/615333565, 615416296/615481994, 615426945/615411624, 615313969/615549068.
+- Interpreted Promise jobs general/fixed-width pairs. 289619022/289166628, 289122420/288271917, 288946506/289675636, 289663396/289320280, 289533823/289720125, 290177831/289304779, 289084897/289298260.
+
+All 70 trials passed. The runtime guard exited 0 at
+34,160,640 bytes peak sampled RSS. Initial versions
+either reloaded the query word in every iteration or added work
+to the single-unit dispatch. The final scan loads the query word
+before the loop and checks the one-unit path first. The initial
+fixture build needed a Result annotation. The first unaligned test
+build needed an explicit unsafe address read. Both were corrected.
+
+The binding lookup, Promise-budget, and native binding suites
+passed all 18 runs in default GC, GC-none and poisoned production
+preallocation. The regression covers a word-unaligned view,
+embedded NUL, an unpaired surrogate, deletion and live name edits.
+V 0.5.3 `8f00b73` used `-enable-globals -memory-limit 10G -cc clang`.
+Production added `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The exact AST corpus passed 99/100 with the existing `classes.js` mismatch.
+
+### Managed production and live ChatGPT
+
+The managed build used 33 parallel C units.
+Executable SHA-256 was `e2fbd3293faefff6115d566ee5ce2bffde50fb2c62647722b0ebbecf8468593a`.
+Build input seal was `55e0304bc98d964f5fb8bfd1e1566785ec41b42a0704272c537335be776c3500`.
+Staged compiler SHA-256 was `42ede0a0685ea5285ca4ec84d79007735b2c761cde4c54b1a0a1471a0341f2f4`.
+Receipt `20261208-054647-14e9ed95` recorded build and smoke exits
+0 and 0 at 10,835,787,776 and 56,344,576 sampled bytes.
+
+The fresh signed-out process submitted the prompt through the
+configured SOCKS route and displayed “hello” on the built-in display.
+LibJS ran 859,783 native entries, compiled 8,972 bodies,
+and reported 0 uncaught script errors. JavaScriptCore stayed uninitialized.
+Browser and guard exits were 0 and 0. Peak sampled RSS was 995,213,312 bytes.
+
+### Archived launch validation
+
+`tools/chatgpt_browser_instructions.py` replayed the original scripts with
+fresh profiles and HTTP caches, an unfocused 1024×768 viewport
+at 2×, and a five-second settle. OS filesystem and shader caches
+were retained. Core Graphics verified built-in display placement.
+Archive manifest SHA-256 was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Pixel comparator SHA-256 was `4d90baddc7f789da0f380ace82e12df1fed21d7a2b99ec25756052b4e3d06c9b`.
+
+- fixed-width sample. 1,038 main-thread observations and 7 in the two-unit leaf.
+  Sampler exit 0, SHA-256 `52fc7e60cab0720c62d098550f793377d12767f3a82cd7c77054a626f234f5ad`.
+- general sample. 1,024 main-thread observations and 0 in the two-unit leaf.
+  Sampler exit 0, SHA-256 `ec4c95502c1033bd2e3b0af449c77b9f6e6b3eb3ac54e6e27422d4ac09df9a67`.
+
+The eligibility sampler driver and guard exited 0, with
+2/2 browser roots and 4 identities adopted overall.
+Peak sampled RSS was 1,258,766,336 bytes. The trial interval was
+02:48:56–02:49:16 UTC. One-minute launch load was 17.10–18.67.
+
+#### Cold launch comparison with Brave
+
+Counts begin at exclusive coalition creation and include owned
+exited work. Vox marks completion of native PNG encoding. Brave
+brackets PNG encoding and CDP delivery. GPU and outside-
+coalition work are outside the interval. The driver pinned
+bundle and fixture hashes and shared its PID registry with the guard.
+Brave version was `158.1.100.62`.
+Brave Browser Framework SHA-256 was `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Brave Browser SHA-256 was `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+libVoxAVIF.dylib SHA-256 was `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+libjs-bulk-runner-296cd2627bebf4645bf890a07f6503aefc2f492c218431c4bca2ebdbcac3d697.dylib SHA-256 was `26aa37287c0fc369537916ed79ac4c9e96a09fbc4a3283a972fef3a134dbf1c3`.
+
+| Pair | Vox instructions | Brave instruction interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,421,018,599 | 16,665,627,070–16,673,042,916 | 5,158 |
+| 2 | 24,184,190,741 | 16,635,830,982–16,667,699,667 | 4,647 |
+| 3 | 24,467,141,571 | 16,680,347,245–16,694,452,018 | 5,028 |
+| 4 | 24,191,075,608 | 16,704,534,687–16,705,505,878 | 5,026 |
+| 5 | 24,234,109,664 | 16,643,530,767–16,662,078,039 | 4,772 |
+| 6 | 24,016,479,564 | 16,731,284,829–16,743,329,289 | 6,047 |
+| 7 | 24,482,481,598 | 16,605,264,778–16,620,302,135 | 6,433 |
+
+Observed medians were **24,234,109,664** for Vox and **16,665,627,070**
+for Brave’s lower bound. The worst count ratio was **1.4744**.
+All fourteen browsers passed content, exact-pixel, ownership, built-in
+display and exit checks.
+The 5%-below-Brave target remains open.
+
+The Brave comparison driver and guard exited 1, with
+14/14 browser roots and 55 identities adopted overall.
+Peak sampled RSS was 873,005,056 bytes. The trial interval was
+02:49:23–02:51:41 UTC. One-minute launch load was 9.42–14.87.
+
+#### Same-executable cold controls
+
+| Pair | General instructions | Fixed-width instructions | Compiled bodies, general / fixed-width |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,386,215,787 | 24,543,338,884 | 5,787 / 6,554 |
+| 2 | 24,855,530,319 | 24,465,053,848 | 6,694 / 6,430 |
+| 3 | 24,302,903,026 | 24,303,068,452 | 6,943 / 6,313 |
+| 4 | 24,586,579,534 | 24,651,602,830 | 6,693 / 6,821 |
+
+The median changed from 24,486,397,660.5 to 24,504,196,366.0
+(+0.07%). The new scan used fewer instructions in
+1 of 4 pairs. Compilation varied through capture.
+
+The same-executable comparison driver and guard exited 0, with
+8/8 browser roots and 16 identities adopted overall.
+Peak sampled RSS was 760,545,280 bytes. The trial interval was
+02:51:48–02:53:24 UTC. One-minute launch load was 10.73–13.56.
+
+#### Compiler-disabled cache revisits
+
+Four fresh visits trained the cache. Two visits then ran with `/usr/bin/false`
+as compiler. Capture and shutdown audits checked native execution,
+cache reuse, misses, pending work, invalid entries and compiler calls.
+
+- Pair 1, fixed-width. 0 hits, 4,418 misses,
+  6,695 new bodies, 21,579 native entries and check exit 0.
+- Pair 1, general. 3,433 hits, 961 misses,
+  2,497 new bodies, 296,496 native entries and check exit 0.
+- Pair 2, general. 4,400 hits, 3 misses,
+  3 new bodies, 391,792 native entries and check exit 0.
+- Pair 2, fixed-width. 4,397 hits, 0 misses,
+  0 new bodies, 391,852 native entries and check exit 0.
+- Pair 3, fixed-width. 4,405 hits, 0 misses,
+  0 new bodies, 391,868 native entries and check exit 0.
+- Pair 3, general. 4,395 hits, 0 misses,
+  0 new bodies, 391,777 native entries and check exit 0.
+
+Both compiler-disabled visits also recorded zero misses, invalid entries,
+pending bodies and compiler calls at shutdown.
+
+The cache-reopen driver and guard exited 0, with
+6/6 browser roots and 12 identities adopted overall.
+Peak sampled RSS was 750,796,800 bytes. The trial interval was
+02:53:31–02:54:32 UTC. One-minute launch load was 12.99–14.72.
+
+The scoped two-unit lookup savings support keeping the scanner
+enabled. The Promise fixture showed no clear reduction. The whole-page
+effect and the 5,000,000-instruction broad verification checkpoint remain open.
