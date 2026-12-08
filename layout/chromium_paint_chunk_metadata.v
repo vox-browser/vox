@@ -63,13 +63,16 @@ pub fn chromium_raster_cull_changed(document &dom.Document, viewport LayoutRect,
 }
 
 fn chromium_root_paint_contents(result &DocumentLayoutResult, viewport LayoutRect) LayoutRect {
+	viewport_at_origin := LayoutRect{0, 0, viewport.width, viewport.height}
 	if contents := result.paint_tree.scrollable_overflow {
-		if contents.width > 0 && contents.height > 0 { return contents }
+		// A root can suppress scrolling without clipping descendants to the
+		// reported overflow extent. Its raster still covers the visible view.
+		return chromium_layer_bounds_union(viewport_at_origin, contents)
 	}
 	// Absolutely positioned contents need not give the root a used block size.
 	// In the absence of a scrolling extent, its visible viewport is still a
 	// finite interest rect for independently scrolling descendants.
-	return LayoutRect{0, 0, viewport.width, viewport.height}
+	return viewport_at_origin
 }
 
 // The root paint cull and the contents it was derived from, for diagnostics.
