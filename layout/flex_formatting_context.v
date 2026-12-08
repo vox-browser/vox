@@ -1738,6 +1738,8 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 			item := current_line.items[item_index]
 			styled := item.as_node_with_style() or { continue }
 			mut item_state := state.mutable_internal_box_values(styled)
+			main_start_margin := item_state.margin_left
+			main_end_margin := item_state.margin_right
 			alignment := effective_flex_cross_alignment(container, item)
 			top_margin_auto := property_is_auto(item.computed_values(), .margin_top)
 			bottom_margin_auto := property_is_auto(item.computed_values(), .margin_bottom)
@@ -1761,6 +1763,14 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 						none
 					}, current_line.targets[item_index], stretched)
 				}
+			}
+			// Cross-size relayout resolves computed auto margins to zero. The
+			// flex algorithm has already assigned their used main-axis values.
+			if property_is_auto(item.computed_values(), .margin_left) {
+				item_state.margin_left = main_start_margin
+			}
+			if property_is_auto(item.computed_values(), .margin_right) {
+				item_state.margin_right = main_end_margin
 			}
 			cross_free_space := cross_size.minus(item_state.margin_box_height())
 			mut cross_delta := CSSPixels.new(0)
@@ -1787,22 +1797,6 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 			}
 			item_state.set_content_y(line_cross_start.plus(cross_delta).plus(item_state.margin_box_top()))
 			cursor = cursor.plus(item_state.margin_box_width())
-			// The flex algorithm consumes resolved main-axis auto margins while
-			// positioning, then the item's normal inside-layout pass exposes the
-			// computed auto margins as zero in UsedValues. Keep the consumed space
-			// in the cursor but mirror that final upstream state in the dump.
-			if property_is_auto(item.computed_values(), .margin_left) {
-				item_state.margin_left = CSSPixels.new(0)
-			}
-			if property_is_auto(item.computed_values(), .margin_right) {
-				item_state.margin_right = CSSPixels.new(0)
-			}
-			if property_is_auto(item.computed_values(), .margin_top) {
-				item_state.margin_top = CSSPixels.new(0)
-			}
-			if property_is_auto(item.computed_values(), .margin_bottom) {
-				item_state.margin_bottom = CSSPixels.new(0)
-			}
 			if visual_index + 1 < indexes.len {
 				cursor = cursor.plus(column_gap).plus(distributed_gap)
 				if !absorbed_main_space {
@@ -2062,18 +2056,6 @@ fn run_column_flex_formatting_context(mut state LayoutState, container &Node, mu
 		item_state.set_content_x(cross_delta.plus(item_state.margin_box_left()))
 		item_state.set_content_y(cursor.plus(item_state.margin_box_top()))
 		cursor = cursor.plus(item_state.margin_box_height())
-		if property_is_auto(item.computed_values(), .margin_top) {
-			item_state.margin_top = CSSPixels.new(0)
-		}
-		if property_is_auto(item.computed_values(), .margin_bottom) {
-			item_state.margin_bottom = CSSPixels.new(0)
-		}
-		if property_is_auto(item.computed_values(), .margin_left) {
-			item_state.margin_left = CSSPixels.new(0)
-		}
-		if property_is_auto(item.computed_values(), .margin_right) {
-			item_state.margin_right = CSSPixels.new(0)
-		}
 		if visual_index + 1 < indexes.len {
 			cursor = cursor.plus(row_gap).plus(distributed_gap)
 			if !absorbed_main_space {
@@ -2269,6 +2251,8 @@ fn run_wrapping_column_flex_formatting_context(mut state LayoutState, container 
 			item := current_line.items[item_index]
 			styled := item.as_node_with_style() or { continue }
 			mut item_state := state.mutable_internal_box_values(styled)
+			main_start_margin := item_state.margin_top
+			main_end_margin := item_state.margin_bottom
 			alignment := effective_flex_cross_alignment(container, item)
 			left_margin_auto := property_is_auto(item.computed_values(), .margin_left)
 			right_margin_auto := property_is_auto(item.computed_values(), .margin_right)
@@ -2282,6 +2266,14 @@ fn run_wrapping_column_flex_formatting_context(mut state LayoutState, container 
 					clamp_layout_content_size(item, stretch_fit_content_size(item, item_state, cross_size, true), cross_size, item_state, true)
 				} else { clamp_layout_content_size(item, cross_size.minus(flex_or_grid_item_outer_inline_edges(item_state)), container_width, item_state, true) }
 				item_state = layout_independent_child(mut state, item, mut container_state, container_width, main_size, stretched_width, current_line.targets[item_index])
+			}
+			// Cross-size relayout resolves computed auto margins to zero. The
+			// flex algorithm has already assigned their used main-axis values.
+			if property_is_auto(item.computed_values(), .margin_top) {
+				item_state.margin_top = main_start_margin
+			}
+			if property_is_auto(item.computed_values(), .margin_bottom) {
+				item_state.margin_bottom = main_end_margin
 			}
 			cross_free_space := cross_size.minus(item_state.margin_box_width())
 			mut cross_delta := CSSPixels.new(0)
@@ -2306,18 +2298,6 @@ fn run_wrapping_column_flex_formatting_context(mut state LayoutState, container 
 			item_state.set_content_x(line_cross_start.plus(cross_delta).plus(item_state.margin_box_left()))
 			item_state.set_content_y(main_cursor.plus(item_state.margin_box_top()))
 			main_cursor = main_cursor.plus(item_state.margin_box_height())
-			if property_is_auto(item.computed_values(), .margin_top) {
-				item_state.margin_top = CSSPixels.new(0)
-			}
-			if property_is_auto(item.computed_values(), .margin_bottom) {
-				item_state.margin_bottom = CSSPixels.new(0)
-			}
-			if property_is_auto(item.computed_values(), .margin_left) {
-				item_state.margin_left = CSSPixels.new(0)
-			}
-			if property_is_auto(item.computed_values(), .margin_right) {
-				item_state.margin_right = CSSPixels.new(0)
-			}
 			if visual_item_index + 1 < item_indexes.len {
 				main_cursor = main_cursor.plus(row_gap).plus(distributed_main)
 				if !absorbed_main_space {

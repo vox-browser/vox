@@ -726,9 +726,9 @@ fn test_row_flex_auto_margins_absorb_main_and_cross_axis_space() {
 	assert one.offset.y().to_double() == 80
 	assert two.offset.x().to_double() == 250
 	assert two.offset.y().to_double() == 40
-	assert two.margin_left.to_double() == 0
-	assert two.margin_top.to_double() == 0
-	assert two.margin_bottom.to_double() == 0
+	assert two.margin_left.to_double() == 200
+	assert two.margin_top.to_double() == 40
+	assert two.margin_bottom.to_double() == 40
 }
 
 fn test_column_flex_auto_margins_absorb_main_and_cross_axis_space() {
@@ -744,9 +744,9 @@ fn test_column_flex_auto_margins_absorb_main_and_cross_axis_space() {
 	assert one.offset.y().to_double() == 0
 	assert two.offset.x().to_double() == 80
 	assert two.offset.y().to_double() == 250
-	assert two.margin_top.to_double() == 0
-	assert two.margin_left.to_double() == 0
-	assert two.margin_right.to_double() == 0
+	assert two.margin_top.to_double() == 200
+	assert two.margin_left.to_double() == 80
+	assert two.margin_right.to_double() == 80
 }
 
 fn test_row_reverse_places_flex_start_at_reversed_main_edge() {
