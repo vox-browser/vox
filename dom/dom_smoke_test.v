@@ -73,7 +73,7 @@ fn test_collection_queries() {
 
 	all := collect_elements_for_scope(root_node, .descendants, fn (e &Element) bool {
 		return true
-	})
+	}, 0)
 	assert all.len == 3
 }
 

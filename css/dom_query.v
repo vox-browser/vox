@@ -15,6 +15,7 @@ __global document_query_plan_reported bool
 struct DocumentQueryPlan {
 	selectors SelectorList
 	independent ?[]CompoundSelector
+	independent_tag_bits u64
 	named_namespace bool
 	matches_every_element bool
 	storage &platform.RetainedArena = unsafe { nil }
@@ -123,6 +124,7 @@ fn (mut state DocumentSelectorQueryState) query_plan(text string) ?&DocumentQuer
 	plan := &DocumentQueryPlan{
 		selectors: selectors
 		independent: independent
+		independent_tag_bits: independent_query_tag_bits(independent)
 		storage: state.storage
 		named_namespace: selector_list_contains_named_namespace(selectors)
 		matches_every_element: selector_list_matches_every_element(selectors)
@@ -303,13 +305,14 @@ fn dom_selector_scope_query(target voidptr, selector_text string, root &dom.Pare
 	}
 	mut context := MatchContext{has_result_cache: unsafe { nil }}
 	mut nodes := []&dom.Node{}
+	tag_bits := plan.independent_tag_bits
 	if first {
-		if element := independent_query_first_in(root.as_node(), compounds, mut context) {
+		if element := independent_query_first_in(root.as_node(), compounds, tag_bits, mut context) {
 			nodes << element.as_node()
 		}
 	} else {
 		mut elements := []&dom.Element{}
-		independent_query_all_in(root.as_node(), compounds, mut context, mut elements)
+		independent_query_all_in(root.as_node(), compounds, tag_bits, mut context, mut elements)
 		for element in elements { nodes << element.as_node() }
 	}
 	scratch.leave()
@@ -477,7 +480,7 @@ pub fn query_selector(root &dom.Node, selector_text string) ?&dom.Element {
 			return none
 		}
 		mut context := MatchContext{has_result_cache: unsafe { nil }}
-		found := independent_query_first_in(root, compounds, mut context)
+		found := independent_query_first_in(root, compounds, plan.independent_tag_bits, mut context)
 		scratch.finish()
 		return found
 	}
@@ -509,7 +512,7 @@ pub fn query_selector_all(root &dom.Node, selector_text string) []&dom.Element {
 		}
 		mut context := MatchContext{has_result_cache: unsafe { nil }}
 		mut results := []&dom.Element{}
-		independent_query_all_in(root, compounds, mut context, mut results)
+		independent_query_all_in(root, compounds, plan.independent_tag_bits, mut context, mut results)
 		scratch.leave()
 		owned := results.clone()
 		scratch.finish()

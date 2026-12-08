@@ -236,10 +236,11 @@ fn collect_nodes_for_scope(root &Node, scope CollectionScope, filter fn(&Node) b
 	return nodes
 }
 
-fn collect_elements_for_scope(root &Node, scope CollectionScope, filter fn(&Element) bool) []&Element {
+fn collect_elements_for_scope(root &Node, scope CollectionScope, filter fn(&Element) bool,
+	tag_query_bits u64) []&Element {
 	mut elements := []&Element{}
 	if use_direct_collection_walk() {
-		append_collection_elements(root, scope, filter, mut elements)
+		append_collection_elements(root, scope, filter, tag_query_bits, mut elements)
 		return elements
 	}
 	elements_ptr := &elements
@@ -280,6 +281,10 @@ pub fn (n &Node) next_in_pre_order(root ?&Node) ?&Node {
 	if first := n.first_child() {
 		return first
 	}
+	return n.next_after_pre_order_subtree(root)
+}
+
+fn (n &Node) next_after_pre_order_subtree(root ?&Node) ?&Node {
 	mut current := unsafe { &Node(n) }
 	for {
 		if root_node := root {
@@ -462,17 +467,19 @@ pub fn (s &StaticNodeList) item(index int) ?&Node {
 
 // --- HTMLCollection ---
 pub fn HTMLCollection.create(root &ParentNode, scope HTMLCollectionScope, filter fn(&Element) bool, sort fn(&Element, &Element) bool) &HTMLCollection {
-	collection := HTMLCollection.create_without_cache(root, scope, filter, sort)
+	collection := HTMLCollection.create_without_cache(root, scope, filter, sort, 0)
 	collection.update_cache_if_needed()
 	return collection
 }
 
-fn HTMLCollection.create_without_cache(root &ParentNode, scope HTMLCollectionScope, filter fn(&Element) bool, sort fn(&Element, &Element) bool) &HTMLCollection {
+fn HTMLCollection.create_without_cache(root &ParentNode, scope HTMLCollectionScope,
+	filter fn(&Element) bool, sort fn(&Element, &Element) bool, tag_query_bits u64) &HTMLCollection {
 	return &HTMLCollection{
 		root: root
 		scope: scope
 		filter: filter
 		sort: sort
+		descendant_tag_query_bits: tag_query_bits
 	}
 }
 
@@ -587,7 +594,7 @@ pub fn (c &HTMLCollection) update_cache_if_needed() {
 	} else {
 		CollectionScope.children
 	}
-	mut elements := collect_elements_for_scope(root_node, collection_scope, c.filter)
+	mut elements := collect_elements_for_scope(root_node, collection_scope, c.filter, c.descendant_tag_query_bits)
 	sort_elements_with_comparator(mut elements, c.sort)
 
 	mut mutable_collection := unsafe { &HTMLCollection(c) }
@@ -628,6 +635,10 @@ pub fn (c &HTMLCollection) item(index int) ?&Element {
 		root := c.root.as_node()
 		mut node := root.first_child() or { return none }
 		for {
+			if !node.subtree_may_match_tag_query(c.descendant_tag_query_bits) {
+				node = node.next_after_pre_order_subtree(root) or { return none }
+				continue
+			}
 			if element := node.as_element() {
 				if c.filter(element) {
 					return element
@@ -718,7 +729,7 @@ pub fn (collection &HTMLAllCollection) collect_matching_elements() []&Element {
 	} else {
 		CollectionScope.children
 	}
-	return collect_elements_for_scope(collection.root.as_node(), scope, collection.filter)
+	return collect_elements_for_scope(collection.root.as_node(), scope, collection.filter, 0)
 }
 
 pub fn (collection &HTMLAllCollection) length() int {
@@ -1989,12 +2000,18 @@ pub fn (mut p ParentNode) get_elements_by_tag_name(qualified_name string) &HTMLC
 	// 1. If qualifiedName is "*" (U+002A), return a HTMLCollection rooted at root, whose filter matches only descendant elements.
 	if qualified_name == '*' {
 		return HTMLCollection.create_without_cache(&p, .descendants, always_accept_element,
-			never_sort_elements)
+			never_sort_elements, 0)
 	}
 	root_node := p.as_node()
+	qualified_name_in_ascii_lowercase := to_ascii_lowercase(qualified_name)
+	// A prefix is part of qualifiedName, while the subtree index records
+	// local names. Use the ordinary walk for qualified names with a colon.
+	tag_query_bits := if !retain_unpruned_tag_queries && qualified_name.is_ascii()
+		&& !qualified_name.contains(':') {
+		tag_query_bit(qualified_name_in_ascii_lowercase)
+	} else { u64(0) }
 	// 2. Otherwise, if root's node document is an HTML document, return a HTMLCollection rooted at root, whose filter matches the following descendant elements:
 	if root_node.document().document_type() == .html {
-		qualified_name_in_ascii_lowercase := to_ascii_lowercase(qualified_name)
 		return HTMLCollection.create_without_cache(&p, .descendants, fn [qualified_name, qualified_name_in_ascii_lowercase] (element &Element) bool {
 			// - Whose namespace is the HTML namespace and whose qualified name is qualifiedName, in ASCII lowercase.
 			if element.namespace_uri() or { '' } == namespace_html_uri {
@@ -2002,12 +2019,12 @@ pub fn (mut p ParentNode) get_elements_by_tag_name(qualified_name string) &HTMLC
 			}
 			// - Whose namespace is not the HTML namespace and whose qualified name is qualifiedName.
 			return element.qualified_name_str() == qualified_name
-		}, never_sort_elements)
+		}, never_sort_elements, tag_query_bits)
 	}
 	// 3. Otherwise, return a HTMLCollection rooted at root, whose filter matches descendant elements whose qualified name is qualifiedName.
 	return HTMLCollection.create_without_cache(&p, .descendants, fn [qualified_name] (element &Element) bool {
 		return element.qualified_name_str() == qualified_name
-	}, never_sort_elements)
+	}, never_sort_elements, tag_query_bits)
 }
 
 // https://dom.spec.whatwg.org/#concept-getelementsbytagnamens

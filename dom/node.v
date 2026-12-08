@@ -4717,6 +4717,7 @@ pub fn (mut n Node) append_child_impl(node &Node) {
 	mutable_node.index_in_parent_ = n.children.len
 	n.children << node
 	if node.may_have_css_animations_in_subtree_ { n.note_css_animation_in_subtree() }
+	n.note_child_tag_query_bits(mut mutable_node)
 	n.note_element_membership_change(node)
 }
 
@@ -4731,6 +4732,7 @@ pub fn (mut n Node) insert_before_impl(node &Node, child ?&Node) {
 	mutable_node.parent_ = n
 	n.children.insert(index, node)
 	if node.may_have_css_animations_in_subtree_ { n.note_css_animation_in_subtree() }
+	n.note_child_tag_query_bits(mut mutable_node)
 	n.note_element_membership_change(node)
 	for child_index := index; child_index < n.children.len; child_index++ {
 		mut current := unsafe { &Node(n.children[child_index]) }
@@ -4761,6 +4763,38 @@ fn (n &Node) note_element_membership_change(child &Node) {
 	if document != unsafe { nil } {
 		mut owner := unsafe { &Document(document) }
 		owner.bump_light_dom_element_version()
+	}
+}
+
+pub const retain_unpruned_tag_queries = os.getenv('VOX_RETAIN_UNPRUNED_TAG_QUERY_WALK') == '1'
+
+// A possible match, including the node itself. Hash collisions and removed
+// tags can leave extra bits, so callers still run their exact selector matcher.
+@[inline]
+pub fn (n &Node) subtree_may_match_tag_query(bits u64) bool {
+	return bits == 0 || n.subtree_tag_query_bits & bits != 0
+}
+
+pub fn tag_query_bit(lowercase_name string) u64 {
+	hash := u64(lowercase_name.hash())
+	return u64(1) << ((hash ^ (hash >> 16)) & 63)
+}
+
+fn (mut n Node) note_child_tag_query_bits(mut child Node) {
+	if retain_unpruned_tag_queries { return }
+	if element := child.as_element() {
+		child.subtree_tag_query_bits |= tag_query_bit(element.lowercased_local_name())
+	}
+	mut pending := child.subtree_tag_query_bits
+	mut ancestor := &n
+	for pending != 0 {
+		pending &= ~ancestor.subtree_tag_query_bits
+		if pending == 0 { break }
+		ancestor.subtree_tag_query_bits |= pending
+		// Selector descendants follow the light tree. A shadow root is a
+		// separate query root and its bits stay off the host's subtree.
+		parent := ancestor.parent() or { break }
+		ancestor = unsafe { &Node(parent) }
 	}
 }
 

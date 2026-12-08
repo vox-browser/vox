@@ -3,6 +3,7 @@ module css
 
 import dom
 import os
+import processmetrics
 
 const retain_leaf_query_recursion = os.getenv('VOX_RETAIN_LEAF_QUERY_RECURSION') != ''
 const leaf_query_diagnostics = os.getenv('VOX_LEAF_QUERY_DIAGNOSTICS') != ''
@@ -45,6 +46,26 @@ fn independent_query_matches(element &dom.Element, compounds []CompoundSelector,
 		}
 	}
 	return false
+}
+
+// A selector list can skip a branch only if every alternative requires a tag.
+// The walk still handles namespaces and case using the exact matcher.
+fn independent_query_tag_bits(compounds ?[]CompoundSelector) u64 {
+	list := compounds or { return 0 }
+	mut combined := u64(0)
+	for compound in list {
+		mut required := u64(0)
+		for simple in compound.simple_selectors {
+			if simple.type_ != .tag_name { continue }
+			name := simple.qualified_name().name
+			if !name.name.is_ascii() { return 0 }
+			required = dom.tag_query_bit(name.lowercase_name)
+			break
+		}
+		if required == 0 { return 0 }
+		combined |= required
+	}
+	return combined
 }
 
 // Same-binary control: use the document's name history for document roots only.
@@ -95,29 +116,51 @@ fn independent_query_may_match_document(root &dom.Node, compounds []CompoundSele
 	return false
 }
 
-fn independent_query_first_in(root &dom.Node, compounds []CompoundSelector,
+fn independent_query_first_in(root &dom.Node, compounds []CompoundSelector, tag_bits u64,
+	mut context MatchContext) ?&dom.Element {
+	stage := if tag_bits != 0 {
+		processmetrics.begin_thread_instruction_substage('dom_independent_tag_query')
+	} else { processmetrics.ThreadInstructionSubstage{} }
+	defer { stage.finish() }
+	return independent_query_first_walk(root, compounds,
+		if dom.retain_unpruned_tag_queries { u64(0) } else { tag_bits }, mut context)
+}
+
+fn independent_query_first_walk(root &dom.Node, compounds []CompoundSelector, tag_bits u64,
 	mut context MatchContext) ?&dom.Element {
 	for child in root.children {
+		if !child.subtree_may_match_tag_query(tag_bits) { continue }
 		if element := child.as_element() {
 			if independent_query_matches(element, compounds, mut context) { return element }
 		}
 		// Matching above reads this child even when it has no descendants.
 		// Avoid a recursive frame whose loop would immediately be empty.
 		if retain_leaf_query_recursion || child.children.len > 0 {
-			if found := independent_query_first_in(child, compounds, mut context) { return found }
+			if found := independent_query_first_walk(child, compounds, tag_bits, mut context) { return found }
 		} else if leaf_query_diagnostics { report_leaf_query_skip(1) }
 	}
 	return none
 }
 
-fn independent_query_all_in(root &dom.Node, compounds []CompoundSelector,
+fn independent_query_all_in(root &dom.Node, compounds []CompoundSelector, tag_bits u64,
+	mut context MatchContext, mut result []&dom.Element) {
+	stage := if tag_bits != 0 {
+		processmetrics.begin_thread_instruction_substage('dom_independent_tag_query')
+	} else { processmetrics.ThreadInstructionSubstage{} }
+	defer { stage.finish() }
+	independent_query_all_walk(root, compounds,
+		if dom.retain_unpruned_tag_queries { u64(0) } else { tag_bits }, mut context, mut result)
+}
+
+fn independent_query_all_walk(root &dom.Node, compounds []CompoundSelector, tag_bits u64,
 	mut context MatchContext, mut result []&dom.Element) {
 	for child in root.children {
+		if !child.subtree_may_match_tag_query(tag_bits) { continue }
 		if element := child.as_element() {
 			if independent_query_matches(element, compounds, mut context) { result << element }
 		}
 		if retain_leaf_query_recursion || child.children.len > 0 {
-			independent_query_all_in(child, compounds, mut context, mut result)
+			independent_query_all_walk(child, compounds, tag_bits, mut context, mut result)
 		} else if leaf_query_diagnostics { report_leaf_query_skip(2) }
 	}
 }

@@ -537,6 +537,7 @@ pub mut:
 
 	unique_id_                UniqueNodeID
 mut:
+	subtree_tag_query_bits u64
 	hooks_ &NodeHooks = unsafe { nil }
 	cold_data_ &NodeColdData = unsafe { nil }
 }
@@ -2734,6 +2735,8 @@ pub mut:
 	cached_document_identity voidptr
 	cache_generation        u64
 	cache_initialized       bool
+mut:
+	descendant_tag_query_bits u64
 }
 
 pub enum HTMLAllCollectionScope {
