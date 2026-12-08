@@ -3,10 +3,11 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from test_chatgpt_libjs_guest import (
     PROMPT, close_browser, focused_editor, verified_browser_revision, verify_shutdown_cache, visible_turn,
+    wait_for_code_cache_helpers,
 )
 
 
@@ -135,6 +136,36 @@ class GuestAuditTest(unittest.TestCase):
         shutdown['native']['compiled_executables'] = 1
         with self.assertRaises(RuntimeError):
             verify_shutdown_cache(capture, shutdown, lookup_only=True)
+
+    def test_wait_for_the_private_cache_helper_across_reexec(self):
+        executable = Path('/path with spaces/Vox')
+        profile = Path('/private test profile')
+        directory = profile / 'libjs-native-code' / 'compiled-js'
+        command = f'{executable} --vox-complete-code-cache-v1 {directory}'
+        birth = 'Tue Dec 8 20:00:00 2026'
+        unrelated = f'15 206 R {birth} {command}\n'
+        snapshots = [
+            unrelated + f'12 204 R {birth} {command} --inherited-lock\n',
+            unrelated + f'12 204 R {birth} (Vox)\n',
+            unrelated + f'12 204 R Tue Dec 8 20:00:01 2026 (different-process)\n',
+            unrelated,
+        ]
+        with patch('test_chatgpt_libjs_guest.os.getpgrp', return_value=204), \
+                patch('test_chatgpt_libjs_guest.subprocess.check_output', side_effect=snapshots) as ps, \
+                patch('test_chatgpt_libjs_guest.time.sleep'):
+            self.assertEqual(wait_for_code_cache_helpers(executable, profile), 1)
+        self.assertEqual(ps.call_count, 4)
+
+    def test_cache_helper_timeout_is_reported(self):
+        executable = Path('/Vox')
+        profile = Path('/profile')
+        line = '12 204 R Tue Dec 8 20:00:00 2026 /Vox --vox-complete-code-cache-v1 /profile/libjs-native-code/compiled-js\n'
+        with patch('test_chatgpt_libjs_guest.os.getpgrp', return_value=204), \
+                patch('test_chatgpt_libjs_guest.subprocess.check_output', return_value=line), \
+                patch('test_chatgpt_libjs_guest.time.sleep'), \
+                patch('test_chatgpt_libjs_guest.time.monotonic', side_effect=[0, 0.01, 0.1]):
+            with self.assertRaisesRegex(RuntimeError, 'bytecode helper did not finish'):
+                wait_for_code_cache_helpers(executable, profile, timeout=0.05)
 
 
 if __name__ == '__main__':

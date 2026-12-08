@@ -218,6 +218,35 @@ def verify_shutdown_cache(capture, shutdown, lookup_only):
         raise RuntimeError('Live reply and shutdown did not verify native reuse without compilation')
 
 
+def wait_for_code_cache_helpers(executable, profile, timeout=8):
+    # Document cleanup can hand partial bytecode back to the helper. The
+    # helper can re-exec itself without the inherited-lock argument.
+    directory = profile / 'libjs-native-code' / 'compiled-js'
+    command = f'{executable} --vox-complete-code-cache-v1 {directory}'
+    expected = {command, command + ' --inherited-lock'}
+    group = str(os.getpgrp())
+    observed = set()
+    deadline = time.monotonic() + timeout
+    quiet = False
+    while time.monotonic() < deadline:
+        snapshot = subprocess.check_output(['/bin/ps', '-ww', '-axo',
+                                            'pid=,pgid=,stat=,lstart=,command='], text=True, timeout=2)
+        active = set()
+        for line in snapshot.splitlines():
+            fields = line.split(None, 8)
+            if len(fields) != 9 or fields[1] != group or fields[2].startswith('Z'):
+                continue
+            identity = (fields[0], *fields[3:8])
+            if fields[8] in expected or identity in observed:
+                active.add(identity)
+        if not active and quiet:
+            return len(observed)
+        quiet = not active
+        observed.update(active)
+        time.sleep(0.05)
+    raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
+
+
 def check(output, laptop, lookup_seed=None):
     output.mkdir(parents=True)
     control = output / 'control'
@@ -307,7 +336,8 @@ def check(output, laptop, lookup_seed=None):
                     result['native_cache_shutdown'] = dict(abi=native['abi'], lookup_only=native['lookup_only'],
                         native_entries=shutdown['native_execution']['entries'], cache_hits=native['cache_hits'],
                         cache_misses=native['cache_misses'], compiled_bodies=native['compiled_executables'])
-                except (OSError, RuntimeError, ValueError) as error:
+                    result['code_cache_helpers_drained'] = wait_for_code_cache_helpers(executable, profile)
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                     result['shutdown_error'] = str(error)
         if pins != fingerprint(files):
             result['error'] = 'The browser or driver changed during verification'
