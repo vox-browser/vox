@@ -3,6 +3,128 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 common quoted character references
+
+Commit `7856f2fb3` directly decodes `&quot;`, `&amp;`, `&apos;`, `&lt;`,
+`&gt;`, and `&nbsp;` in quoted HTML attributes. It advances source positions
+through the encoded spelling and resumes the existing literal-value scan.
+Other spellings and unfinished input use the normal matcher. The
+same-executable control sets `VOX_RETAIN_QUOTED_REFERENCE_MATCHER=1`.
+
+The tokenizer suite passed both policies in default GC, `-gc none`, and
+`-prealloc -gc none` with arena poisoning. The new regression compares
+complete token values and source positions against streamed input and
+checks both sides of a script insertion boundary. Existing cases cover
+legacy ambiguity, numeric references, incomplete inputs and CRLF. Builds
+used V `7ffce10` and the prepared compiler recorded in the stylesheet
+cache section, clang, `-enable-globals`, and `-memory-limit 10G`. The
+compile guards exited zero at 2,750,382,080, 2,749,595,648, and
+2,786,017,280 sampled bytes. All six runtime guards exited zero.
+
+The original archived HTML body matched SHA-256
+`bb2c53652ab3c0b500490568ba1f2e60824d8eb485954d842bd457bb5fc0c65e`.
+Recapture recovered all 148 responses and used the preceding fixture's
+guest cookie, clock, banner and scroll anchoring settings. Its independent
+manifest SHA-256 was
+`0bc9ac2eafb9e1aa1dc50d6cbb247bacd2a18f0a7dbb77a593c06597bbcd9e91`.
+The archive guard exited zero at 68,976,640 sampled bytes.
+
+The standalone C `-prod -prealloc -gc none` probe tokenized the original
+archive HTML with a fresh scratch arena for each of 20 scans per launch.
+Both policies found 1,542 start tags, 3,457 attributes, and 247,980 bytes
+of decoded attribute values. The attribute-name and value stream matched
+exactly, with SHA-256
+`18ce8943311b8ae56546707efa3fd3b18b07b4703d42cd29c18bd0ebd69c60eb`.
+
+| Pair | Direct decoding (ms) | General matcher (ms) |
+| ---: | ---: | ---: |
+| 1 | 3.523 | 4.785 |
+| 2 | 3.558 | 4.588 |
+| 3 | 3.749 | 5.157 |
+| 4 | 3.716 | 4.885 |
+| 5 | 3.609 | 4.693 |
+| 6 | 3.583 | 4.824 |
+| 7 | 3.710 | 4.649 |
+
+The paired median dropped by 1.170 ms. The paired median ratio of 0.76059
+corresponds to a 23.94% reduction in this tokenizer scope. One-minute
+launch load was 41.77. The compile and runtime guards exited zero at
+4,486,217,728 and 113,115,136 sampled bytes.
+
+Managed receipt `20261209-012113-41d24d14` verified `7856f2fb3` in 33
+parallel C `-prod` units with a dirty source inventory. The executable
+SHA-256 was `09524c30c2506df2dd3ff67d51c08de4ef0f76cf0a6871d8d61a346c14d7ec1c`.
+The build and startup smoke guards exited zero at 11,502,878,720 and
+58,834,944 sampled bytes.
+
+Three diagnostic pairs with browser timing logs passed the existing
+exact replay references. The first document parse timings were 102/99,
+108/108, and 99/116 ms with direct decoding and the general matcher.
+The launch-to-PNG times were 1088.716/878.758, 959.288/920.804, and
+894.368/1046.474 ms. These parse timings include script and document
+installation work. One-minute launch loads were 39.11–41.43, and the
+guard exited zero at 741,900,288 sampled bytes.
+
+| Pair | Settled direct (ms) | Settled control (ms) | Ready direct (ms) | Ready control (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1718.180 | 1782.284 | 1064.615 | 1232.082 |
+| 2 | 1694.391 | 1738.259 | 1132.757 | 1056.120 |
+| 3 | 1617.235 | 1483.161 | 1051.166 | 1108.442 |
+| 4 | 1466.129 | 1507.295 | 1101.470 | 1037.496 |
+| 5 | 1398.157 | 1412.261 | 1030.079 | 1029.684 |
+| 6 | 1827.211 | 1513.887 | 1018.792 | 1097.838 |
+| 7 | 1771.684 | 1862.865 | 1078.812 | 1135.816 |
+
+The same-build direct decoder won five settled pairs and four ready
+pairs, saving 41.167 and 57.004 ms by paired median. Both arms passed
+their pixel, content and LibJS audits and exited zero. The 3 GiB guards
+exited zero at 773,488,640 and 766,033,920 sampled bytes. Launch loads
+were 41.15–42.51 and 42.23–45.53. The differences between whole-page
+samples were larger than the isolated tokenizer saving.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Ready Vox (ms) | Ready Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1842.572 | 1903.615 | 948.240 | 1126.053 |
+| 2 | 1773.039 | 1867.008 | 1349.085 | 1627.620 |
+| 3 | 1733.508 | 1881.176 | 1185.286 | 1497.974 |
+| 4 | 1691.915 | 1882.483 | 1202.881 | 1473.583* |
+| 5 | 1802.365 | 1938.744 | 805.893 | 1345.268 |
+| 6 | 1892.015 | 1878.388 | 882.444 | 1038.651 |
+| 7 | 1850.019 | 1830.607 | 871.269 | 1135.269 |
+
+Both headless comparisons used fresh processes, private profiles and HTTP
+caches, the 1024×768 viewport at 1×, and retained OS caches. Launch-to-PNG
+includes CDP delivery. Vox won five settled pairs and used 5.03% less
+time at the paired median with the shared 750 ms settle. Its median lead
+was 93.969 ms and it fell 466.133 ms short of the 30% threshold at the
+paired median. The slowest Vox divided by the fastest Brave was 1.03355.
+Every capture in both cohorts matched its existing pixel reference,
+25 ordered posts and five script hashes. Vox executed LibJS with
+JavaScriptCore uninitialized. Brave exceeded the 12-second shutdown
+deadline in ready pair four (*) and was killed with exit -9. All other
+browser exits were zero. The ready cohort failed validation despite an
+observed paired median ratio of 0.81630 across the captured attempts.
+The guards adopted eight Brave roots each and exited zero and 2 at
+1,133,461,504 and 1,137,180,672 sampled bytes. Launch loads were
+40.29–44.21 and 38.59–59.98, respectively.
+
+The headless screenshot smoke set passed eight cases. `inline-node`,
+`ordered-list`, and `text-decorations` reproduced the existing upstream
+differences, with identical RGBA from both decoder policies. The smoke and
+control guards exited 1 at 159,285,248 and 156,418,048 bytes. The
+`svg-image-source-switch-same-size` reftest was pixel-exact and its guard
+exited zero at 157,777,920 sampled bytes.
+
+In two further diagnostic pairs, all ten stylesheet fetch workers logged
+completion before the first native canvas update. Those first updates
+arrived 191.290/207.309 and 159.268/197.407 ms after the last stylesheet
+completion. The approximate starts of document installation, derived from
+log receipt and the parse checkpoint, followed the first update by
+2.334/11.160 and 2.455/4.546 ms. These spans include startup work and log
+delivery. All four captures matched the exact references, with timings of
+837.752/934.220 and 886.749/827.100 ms and launch loads of 39.60–40.18.
+All exits were zero and the guard sampled 749,944,832 bytes.
+
 ## December 9 skipping unused values during resource discovery
 
 Commit `dab5ae96d` skips decoding quoted `data-*` values during the
