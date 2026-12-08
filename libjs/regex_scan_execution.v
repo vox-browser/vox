@@ -12,14 +12,14 @@ pub fn regex_execute_simple_scan_into(program RegexProgram, input RegexInput, st
 	}
 	mut pos := start
 	for pos < input.len() {
-		point := regex_decode_code_point(program.unicode, input, pos)
+		point,length := regex_code_point_and_len(program.unicode,input,pos)
 		if regex_match_simple_scan(scan, point) {
-			end := regex_code_point_len(program.unicode, input, pos) + pos
+			end := length + pos
 			output[0] = i32(pos)
 			output[1] = i32(end)
 			return true
 		}
-		pos += regex_code_point_len(program.unicode, input, pos)
+		pos += length
 	}
 	return false
 }
@@ -27,7 +27,7 @@ pub fn regex_execute_simple_scan_into(program RegexProgram, input RegexInput, st
 pub fn regex_execute_simple_greedy_scan_into(program RegexProgram, input RegexInput, start uint, matcher RegexSimpleMatch, minimum u32, maximum ?u32, mut output []i32) bool {
 	mut pos := start
 	for pos < input.len() {
-		point := regex_decode_code_point(program.unicode, input, pos)
+		point,length := regex_code_point_and_len(program.unicode,input,pos)
 		if regex_match_simple_match(matcher, point) {
 			match_start := pos
 			mut count := u32(0)
@@ -37,10 +37,10 @@ pub fn regex_execute_simple_greedy_scan_into(program RegexProgram, input RegexIn
 					if count >= limit { break
 					 }
 				}
-				candidate := regex_decode_code_point(program.unicode, input, end)
+				candidate,candidate_length := regex_code_point_and_len(program.unicode,input,end)
 				if !regex_match_simple_match(matcher, candidate) { break
 				 }
-				end += regex_code_point_len(program.unicode, input, end)
+				end += candidate_length
 				count++
 			}
 			if count >= minimum {
@@ -50,7 +50,7 @@ pub fn regex_execute_simple_greedy_scan_into(program RegexProgram, input RegexIn
 			}
 			pos = end
 		} else {
-			pos += regex_code_point_len(program.unicode, input, pos)
+			pos += length
 		}
 	}
 	return false

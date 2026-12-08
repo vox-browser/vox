@@ -5,6 +5,7 @@
 module libjs
 
 pub fn (mut vm RegexVm) run() RegexVmResult {
+	fast := !vm.program.unicode && !vm.backward
 	for {
 		vm.steps++
 		if vm.steps >= regex_match_limit { return .limit_exceeded }
@@ -91,19 +92,23 @@ pub fn (mut vm RegexVm) run() RegexVmResult {
 				vm.push_backtrack(instruction.other, vm.pos)
 				vm.pc = instruction.prefer
 			}
-			RegexSave {
-				mut register := instruction.reg
-				if vm.backward && register < (vm.program.capture_count + 1) * 2 { register ^= 1 }
-				if uint(register) < uint(vm.scratch.registers.len) {
-					vm.scratch.registers[int(register)] = i32(vm.pos)
+			RegexSave, RegexClearRegister {
+				// Consecutive capture writes share one dispatch in forward code-unit
+				// mode. General and lookbehind matching retain one step per write.
+				for int(vm.pc) < vm.program.instructions.len {
+					write := vm.program.instructions[int(vm.pc)]
+					match write {
+						RegexSave {
+							mut register := write.reg
+							if vm.backward && register < (vm.program.capture_count+1)*2 { register ^= 1 }
+							if int(register) < vm.scratch.registers.len { vm.scratch.registers[int(register)] = i32(vm.pos) }
+						}
+						RegexClearRegister { if int(write.reg) < vm.scratch.registers.len { vm.scratch.registers[int(write.reg)] = -1 } }
+						else { break }
+					}
+					vm.pc++
+					if !fast { break }
 				}
-				vm.pc++
-			}
-			RegexClearRegister {
-				if uint(instruction.reg) < uint(vm.scratch.registers.len) {
-					vm.scratch.registers[int(instruction.reg)] = -1
-				}
-				vm.pc++
 			}
 			RegexAssertStart {
 				if result := vm.handle_assert_start(instruction.multiline) { return result }

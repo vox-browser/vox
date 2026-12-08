@@ -52,55 +52,26 @@ pub fn (mut vm RegexVm) match_backref(index u32) bool {
 
 // Compare code points. A backwards reference first walks back by the capture's
 // code-point count, then compares forwards using the same decoder on each side.
-pub fn (mut vm RegexVm) match_backref_unicode(cap_start uint, cap_end uint) bool {
-	mut cap_pos := cap_start
-	mut input_pos := vm.pos
+pub fn (mut vm RegexVm) match_backref_unicode(cap_start uint,cap_end uint) bool {
+	mut match_start := vm.pos
+	match_limit := if vm.backward { vm.pos } else { vm.input_len() }
 	if vm.backward {
-		mut count := 0
-		mut pos := cap_start
-		for pos < cap_end {
-			pos += regex_code_point_len(true, vm.input, pos)
-			count++
-		}
-		mut check_pos := vm.pos
-		for _ in 0 .. count {
-			if check_pos == 0 { return false }
-			check_pos--
-			if check_pos > 0 && is_utf16_low_surrogate(vm.input_code_unit(check_pos))
-				&& is_utf16_high_surrogate(vm.input_code_unit(check_pos - 1)) {
-				check_pos--
-			}
-		}
-		mut a := cap_start
-		mut b := check_pos
-		for a < cap_end {
-			point_a := regex_decode_code_point(true, vm.input, a)
-			if b >= vm.pos { return false }
-			point_b := regex_decode_code_point(true, vm.input, b)
-			if vm.modifiers.ignore_case {
-				if !regex_case_fold_eq(point_a, point_b, true) { return false }
-			} else if point_a != point_b {
-				return false
-			}
-			a += regex_code_point_len(true, vm.input, a)
-			b += regex_code_point_len(true, vm.input, b)
-		}
-		vm.pos = check_pos
-	} else {
-		for cap_pos < cap_end {
-			if input_pos >= vm.input_len() { return false }
-			captured := regex_decode_code_point(true, vm.input, cap_pos)
-			current := regex_decode_code_point(true, vm.input, input_pos)
-			if vm.modifiers.ignore_case {
-				if !regex_case_fold_eq(captured, current, true) { return false }
-			} else if captured != current {
-				return false
-			}
-			cap_pos += regex_code_point_len(true, vm.input, cap_pos)
-			input_pos += regex_code_point_len(true, vm.input, input_pos)
-		}
-		vm.pos = input_pos
+		mut capture_length := u32(0)
+		for position := cap_start; position < cap_end; capture_length++ { position += regex_code_point_len(true,vm.input,position) }
+		match_start = vm.retreat_n_chars(vm.pos,capture_length) or { return false }
 	}
+	mut captured_position := cap_start
+	mut input_position := match_start
+	for captured_position < cap_end {
+		if input_position >= match_limit { return false }
+		captured,captured_length := regex_code_point_and_len(true,vm.input,captured_position)
+		current,current_length := regex_code_point_and_len(true,vm.input,input_position)
+		equal := if vm.modifiers.ignore_case { regex_case_fold_eq(captured,current,true) } else { captured == current }
+		if !equal { return false }
+		captured_position += captured_length
+		input_position += current_length
+	}
+	vm.pos = if vm.backward { match_start } else { input_position }
 	return true
 }
 
