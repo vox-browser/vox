@@ -1034,6 +1034,22 @@ static void native_when_document_work_idle(dispatch_block_t capture) {
 
 // AppKit only schedules display passes for ordered windows. Use the same
 // canvas update on the main queue for a hidden screenshot host.
+// AppKit's display pass skips a window without a window-server device, which
+// the hidden capture host defers. Its canvas can then keep a stale
+// needsDisplay over a current frame, and capture falls back to re-rendering
+// the view tree. Run the update that display pass would, as the queued
+// offscreen frame does.
+static void native_layer_display_offscreen_if_needed(NSView *view) {
+    if (!native_layer_updates_offscreen || !view) return;
+    if (!native_layer_is_browser_view(view)) {
+        for (NSView *child in view.subviews) native_layer_display_offscreen_if_needed(child);
+        return;
+    }
+    if (!view.needsDisplay || !view.window) return;
+    view.needsDisplay = NO;
+    native_layer_update(view, @selector(updateLayer));
+}
+
 static void native_layer_queue_offscreen_frame(NSView *view) {
     if (!native_layer_is_browser_view(view)) {
         for (NSView *child in view.subviews) native_layer_queue_offscreen_frame(child);

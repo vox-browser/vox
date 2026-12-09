@@ -114,6 +114,18 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         // for either coordinate orientation and capture density.
         compare_region(canvas, canvas, canvas.bounds, scale); ++comparisons;
         compare_region(canvas, canvas, NSMakeRect(3,5,19,11), scale); ++comparisons;
+        // A window without a window-server device gets no display pass, so the
+        // canvas can keep a stale needsDisplay over its current frame. Only the
+        // offscreen host runs the update that pass would.
+        canvas.needsDisplay = YES;
+        assert(!native_presented_capture_bitmap(canvas, canvas.bounds, 32 * scale, 24 * scale));
+        native_layer_display_offscreen_if_needed(canvas);
+        assert(canvas.needsDisplay);
+        native_layer_updates_offscreen = YES;
+        native_layer_display_offscreen_if_needed(canvas);
+        native_layer_updates_offscreen = NO;
+        assert(!canvas.needsDisplay);
+        compare_region(canvas, canvas, canvas.bounds, scale); ++comparisons;
         NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0,0,40,32)];
         window.contentView = root;
         canvas.frame = NSMakeRect(4,3,32,24); [root addSubview:canvas];
