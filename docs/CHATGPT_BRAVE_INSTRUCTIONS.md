@@ -72493,3 +72493,29 @@ workload. For repeat-visit totals, the fully warm seed gives about
 profile. That Brave figure does not reuse V8's code cache or an HTTP
 cache, so the two counts do not share a cache scope. On first visits the
 completion helpers still spend about 6–8 billion background instructions.
+
+### Launch before the first frame (2026-12-09)
+
+Checkpoint `1bcf1e4ff` splits document installation. Its timing showed
+that ChatGPT's first `frame_prepared` arrives at about 1.75 billion
+cumulative instructions, but the main resource is ready at 0.29 billion.
+Stages inside that window cover only 0.43 billion: background resource
+completion (0.32 billion) and native window initialization (0.11 billion). The
+remaining 1.04 billion runs between `main_resource_cache` and the first
+`native_frame_presentation`, during `sapp_run`'s AppKit startup.
+
+A launch of `data:text/html,<p>hi` (no network, offscreen capture)
+spent the same 1.03 billion between `startup_navigation` (0.26 billion)
+and `prepare_document` (1.29 billion). This is app launch cost on this
+machine, not page work. Three launches were stack-sampled from
+process start, using an injected constructor that sleeps so that
+`sample` could attach. `-[NSApplication sharedApplication]`
+(inside `native_prepare_test_window_host`) mostly waited in
+`mach_msg`. LaunchServices bundle lookups (`_LSBundle*`) took 56 of
+238 busy `run_browser` samples. `lsregister -dump` listed 513
+Vox/Ladybird `.app` registrations, 508 of them for deleted bundles
+(about 300 in November). As recorded on 2026-11-04, AppKit compares
+the app's bundle node against each same-named record. That
+environmental cost is in every Vox launch on this machine and absent
+from Brave. Removing the dead registrations would change the
+benchmark environment, so it is left to the machine's owner.
