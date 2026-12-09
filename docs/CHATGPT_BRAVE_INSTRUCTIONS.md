@@ -72747,3 +72747,59 @@ The profile's `focus()` call (226 million instructions) and two
 style and layout. `focus()` checks focusability and scrolls the element
 into view, which needs layout here as in Blink. Their cost is layout
 speed, not binding overhead.
+
+### Head metadata styles (2026-12-09)
+
+A thread-stage profile of a complete repeat visit (seeded with three
+chained warm visits; no completion helpers) put `libjs_promise_job` at
+3.6 billion and `libjs_queued_microtask` at 2.9 billion exclusive
+instructions, style stages at about 4 billion (instrumented) and
+`absolute_positioned_layout` at 1.4 billion. `VOX_DIAGNOSTIC_STYLE_REASONS`
+counted 907 full-document, 1,111 dirty-element and 155 custom-property
+style recomputes. Of the dirty ones, 237 were `link` elements in the
+`display: none` head: ChatGPT inserts modulepreload links there.
+
+Deferred hidden-subtree styling covered only ordinary content elements,
+so a head with `link`, `script`, `meta`, `style` or `title` children never
+qualified. `2d64ce5bb` adds those names (and `head`). CSSOM queries still
+materialize the styles, and `head:has(link.late) ~ body` still restyles
+the body after a later insertion (`css/deferred_hidden_styles_test.v`).
+`VOX_RETAIN_EAGER_HEAD_STYLES=1` restores eager styling.
+
+Afterwards the same diagnostic counted 4 full-document, 1,649
+dirty-element and 155 custom-property recomputes (1,808 against 2,173).
+A seven-pair windowed repeat-visit cohort on the built-in display used
+the same `2d64ce5bb` bundle for both sides, with the control set in the
+control env (host load 4–5):
+
+| Pair | Control (eager) | Candidate (deferred) |
+| ---: | ---: | ---: |
+| 1 | 19,030,265,691 | 18,958,893,617 |
+| 2 | 19,025,457,217 | 18,759,172,767 |
+| 3 | 19,035,924,354 | 18,830,212,605 |
+| 4 | 18,891,298,317 | 18,804,121,189 |
+| 5 | 19,070,849,029 | 18,995,517,124 |
+| 6 | 19,096,153,289 | 18,981,342,210 |
+| 7 | 19,073,121,070 | 19,056,943,043 |
+
+The candidate median is 0.40% lower and lower in all seven pairs. Every
+run matched the reference pixels and content exactly. The ranges overlap,
+so the conservative bound does not separate the sides.
+
+Two other levers measured worse or were rejected:
+
+- LibJS heap collection trigger (`VOX_JS_HEAP_TASK_BYTES`): 32 MiB was
+  2.0% slower than the default (7/7); 8 MiB was 7.9% slower. The default
+  stays.
+- The code cache's mmapped function payloads dominate wall-clock samples
+  under JavaScript, but a probe that touched every 16 KiB page of the 164
+  cache files (55.7 MB) measured about 13,700 instructions per soft fault,
+  at most about 48 million per visit. `madvise(MADV_WILLNEED)` was the
+  same and reading the files cost more (18,000 per page).
+
+Full relayouts after hydration come from changes under `body` (a parser
+whitespace insertion and a script `body.append`), which have no
+independent formatting context to relayout from. `e67f795ab` adds
+`VOX_RELAYOUT_ORIGIN_BACKTRACE=TAG` and reports of boxes without
+committed values; within those full passes the same boxes are laid out
+up to 12 times through nested intrinsic measurements.
