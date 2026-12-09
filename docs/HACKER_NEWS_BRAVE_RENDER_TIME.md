@@ -271,3 +271,53 @@ or, when the 16 ms script wait expires, lays the page out before the script
 and again after it (20 ms). The early classic-script preload is limited to
 cross-site, uncredentialed scripts and documents without a CSP.
 
+
+## December 9 second round
+
+The goal of this round was another 10% on the same launch-to-PNG interval.
+Main-thread samples of bundle `9a065d28e`'s successors (sampler overhead
+included) showed three avoidable costs: a second layout for the logo, an
+idle wait for `hn.js` followed by 24 ms of JavaScript runtime set-up, and a
+RunningBoard App Nap call during start-up. Each commit keeps the previous
+behavior behind a same-executable switch:
+
+| Commit | Change | Control |
+| --- | --- | --- |
+| `9b4d0e544` | When capture resolves the deferred first geometry, buffered background results (the logo, an `<img>` SVG requested at installation) are adopted before it is built, instead of completing afterwards and laying the page out again (6-8 ms). | `VOX_RETAIN_INITIAL_BACKGROUND_COMPLETION_ORDER=1` |
+| `928edd9ea` | While capture withholds the first geometry for a parser-blocking script whose response has not arrived, the document's script runtime is created, after the same resource and stylesheet installation as the first script. The parser has not moved, so the runtime sees the document the script will; the script wait's deadline moves by the set-up time. | `VOX_RETAIN_SCRIPT_RUNTIME_AT_FIRST_SCRIPT=1` |
+| `661a5bb1c` | `libVoxLaunch.dylib` interposes `rbs_acquire_appnap_assertion()`, which CoreFoundation resolves with `dlsym()` and calls on the main queue when the run loop starts. The synchronous XPC to runningboardd took 6-13 ms for Vox (0.6 ms in a minimal application); the caller only logs a nonzero status, so the copied 64-byte policy is applied in order on a serial queue. | `VOX_RETAIN_SYNC_APP_NAP_ASSERTION=1` |
+
+`928edd9ea` and `661a5bb1c` were each measured alone against their control
+on their own bundles, with eight alternating pairs (one-minute load 6-8):
+
+| Commit | Control median | Default median | Paired median saving | Paired wins |
+| --- | ---: | ---: | ---: | ---: |
+| `928edd9ea` | 250.1 ms | 235.2 ms | 10.7 ms | 7 of 8 |
+| `661a5bb1c` | 189.2 ms | 183.1 ms | 5.4 ms | 6 of 8 |
+
+The `928edd9ea` cohort includes its first launch after the rebuild (654.5 ms
+against a 386.7 ms control).
+
+### All three changes
+
+Bundle `661a5bb1c` (executable `98318d65…`) passed its build smoke test.
+Twelve alternating pairs on that executable, with all three switches set in
+the control, measured:
+
+| Control median | Default median | Change | Paired median saving | Paired wins | Main-thread CPU |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 202.8 ms | 180.5 ms | −11.0% | 21.5 ms | 12 of 12 | 145.1 → 140.5 ms |
+
+One-minute load was 5-7. All 24 captures matched PNG SHA-256 `a72f7c96…`
+with the same six replayed requests. The control keeps every earlier change,
+so this is the saving of the second round alone. The launch-interposer test
+(`tools/test_native_launch_interpose.py`) checks that the queued App Nap
+policies are accepted and that the control queues none.
+
+The remaining main-thread time is mostly engine work: JavaScript runtime
+set-up spread across many bindings, style (about a quarter of it building
+the rule cache, including parsing the 41 KB adblock user sheet), layout,
+glyph rasterization (already batched across workers) and GG Metal pipeline
+creation with its first read-back. `gg.canvas` requires a GPU context to be
+used on the thread that created it, so that set-up was not moved to a
+worker.
