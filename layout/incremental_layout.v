@@ -619,6 +619,16 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 // the inner layout and keeps them. Apply only what the recorded inner layout
 // changed from its recorded inputs; the matched inputs make the rest equal.
 fn apply_recorded_inner_layout(mut values UsedValues, before &UsedValues, after &UsedValues) {
+	coordinates := values.table_cell_coordinates()
+	defer {
+		if current := coordinates {
+			if recorded := values.table_cell_coordinates() {
+				if recorded != current { values.set_table_cell_coordinates(current) }
+			} else {
+				values.set_table_cell_coordinates(current)
+			}
+		}
+	}
 	if after.content_width_ != before.content_width_ {
 		values.content_width_ = after.content_width_
 	}
@@ -799,6 +809,13 @@ fn subtree_height_is_not_an_input(a &UsedValues, b &UsedValues) bool {
 
 const empty_subtree_layout_inputs = &UsedValuesRareData{}
 
+// A cell's grid coordinates only tell painting where the cell sits (collapsed
+// borders are compared as override borders); its inner layout never reads
+// them. A row hidden above a cell moves it in the grid without changing its
+// content, so the coordinates are not compared, and a replayed inner layout
+// keeps the ones this pass assigned. Same-binary control: compare them.
+const table_cell_coordinates_are_layout_inputs = os.getenv('VOX_TABLE_CELL_COORDINATES_AS_LAYOUT_INPUT') != ''
+
 // The values a parent sets before FormattingContext::layout_inside() that the
 // inner layout reads. Offsets and margins only place the box.
 fn subtree_layout_inputs_match(a &UsedValues, b &UsedValues) bool {
@@ -821,7 +838,8 @@ fn subtree_layout_inputs_match(a &UsedValues, b &UsedValues) bool {
 		&& subtree_optional_pixels_equal(x.box_model_percentage_basis_, y.box_model_percentage_basis_)
 		&& subtree_optional_pixels_equal(x.collapsed_flow_margin_bottom_, y.collapsed_flow_margin_bottom_)
 		&& x.abspos_containing_block_rect_ == y.abspos_containing_block_rect_
-		&& x.table_cell_coordinates_ == y.table_cell_coordinates_
+		&& (!table_cell_coordinates_are_layout_inputs
+		|| x.table_cell_coordinates_ == y.table_cell_coordinates_)
 		&& x.uses_collapsing_borders_model_ == y.uses_collapsing_borders_model_
 		&& x.is_collapsed_borders_table_box_ == y.is_collapsed_borders_table_box_
 		&& x.hidden_by_collapsed_columns_ == y.hidden_by_collapsed_columns_
@@ -856,7 +874,9 @@ fn subtree_layout_inputs_difference(a &UsedValues, b &UsedValues) string {
 		return 'collapsed-margin'
 	}
 	if x.abspos_containing_block_rect_ != y.abspos_containing_block_rect_ { return 'abspos-rect' }
-	if x.table_cell_coordinates_ != y.table_cell_coordinates_ { return 'table-cell' }
+	if table_cell_coordinates_are_layout_inputs && x.table_cell_coordinates_ != y.table_cell_coordinates_ {
+		return 'table-cell'
+	}
 	if subtree_layout_inputs_match(a, b) { return '' }
 	return 'other-rare'
 }

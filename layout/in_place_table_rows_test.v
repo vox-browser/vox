@@ -24,6 +24,16 @@ fn in_place_rows_matches_full_rebuild(mut document dom.Document, label string) {
 	assert (document.record_display_list() or { panic('full paint') }).dump() == before, label
 }
 
+// The grid row of a cell's box in the committed layout.
+fn in_place_rows_cell_row(document &dom.Document, id string) int {
+	result := document_layout_result(document) or { panic('layout') }
+	box := unsafe { &Node(in_place_rows_handle(document, id)) }
+	styled := box.as_node_with_style() or { panic('styled ${id}') }
+	used := result.used_values_for(styled) or { panic('used ${id}') }
+	coordinates := used.table_cell_coordinates() or { panic('coordinates ${id}') }
+	return coordinates.row_index
+}
+
 fn in_place_rows_set_class(mut document dom.Document, id string, class string) {
 	mut element := document.get_element_by_id(id) or { panic(id) }
 	element.set_attribute_value('class', class)
@@ -62,6 +72,7 @@ fn test_row_group_rows_update_in_place() {
 		kept_row := in_place_rows_handle(document, 'r5')
 		kept_tail := in_place_rows_handle(document, 'tail')
 		updated_before, declined_before := in_place_tree_update_statistics()
+		reused_before := incremental_layout_reused_subtree_count()
 		match step {
 			'collapse' {
 				in_place_rows_set_class(mut document, 't0', 'comment noshow')
@@ -94,10 +105,19 @@ fn test_row_group_rows_update_in_place() {
 		if step == 'collapse' {
 			assert !in_place_rows_have_box(document, 'r2'), step
 			assert !in_place_rows_have_box(document, 't0'), step
+			// The rows below the hidden ones moved up in the grid; their cells'
+			// content is restored, with the cells' new grid rows.
+			assert in_place_rows_cell_row(document, 'c4') == 1, step
+			assert in_place_rows_cell_row(document, 'c5') == 2, step
+			if enabled && os.getenv('VOX_TABLE_CELL_COORDINATES_AS_LAYOUT_INPUT') == ''
+				&& os.getenv('VOX_DISABLE_INCREMENTAL_LAYOUT') == '' {
+				assert incremental_layout_reused_subtree_count() >= reused_before + 2, step
+			}
 		}
 		if step == 'expand' {
 			assert in_place_rows_have_box(document, 'r2'), step
 			assert in_place_rows_have_box(document, 't0'), step
+			assert in_place_rows_cell_row(document, 'c5') == 5, step
 		}
 		in_place_rows_matches_full_rebuild(mut document, step)
 	}
