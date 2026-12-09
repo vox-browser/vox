@@ -51,6 +51,11 @@ static BOOL native_test_window_keep_accessory(id application, SEL selector,
     return YES;
 }
 
+static BOOL native_test_window_retains(const char *name) {
+    const char *value = getenv(name);
+    return value && strcmp(value, "1") == 0;
+}
+
 static void native_test_window_order(NSWindow *window, SEL selector, id sender) {
     (void)selector;
     if (native_test_window_start_hidden) {
@@ -73,6 +78,14 @@ static void native_prepare_test_window_host(void (*start_hidden)(NSWindow *)) {
     [NSApplication sharedApplication];
     native_test_window_hidden_host = nil;
     native_test_window_start_hidden = start_hidden;
+    // -[NSApplication finishLaunching] treats arguments it does not recognize,
+    // such as the page URL, as documents to open, and activates the
+    // application to open them. The browser reads its own arguments, and a
+    // test launch must not take the user's focus. Activating also cost the
+    // hidden capture 6-9 ms of window-server round trips.
+    if (!native_test_window_retains("VOX_RETAIN_APPKIT_ARGUMENT_OPEN")) {
+        [[NSUserDefaults standardUserDefaults] registerDefaults:@{@"NSTreatUnknownArgumentsAsOpen": @"NO"}];
+    }
     if (start_hidden) {
         NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
         native_test_window_original_policy = method_setImplementation(

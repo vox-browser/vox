@@ -57,6 +57,13 @@ int main(void) {
             native_prepare_test_window_host(start_hidden_capture);
         }
         native_prepare_test_window(); // Repeated preparation keeps the installed mode and saved IMPs.
+        // finishLaunching must not open the page URL as a document, which activates the application.
+        id argument_open = [NSUserDefaults.standardUserDefaults objectForKey:@"NSTreatUnknownArgumentsAsOpen"];
+        if (native_test_window_retains("VOX_RETAIN_APPKIT_ARGUMENT_OPEN")) {
+            assert(argument_open == nil);
+        } else {
+            assert([argument_open isEqual:@"NO"]);
+        }
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
         [NSApp activateIgnoringOtherApps:YES]; // Sokol startup sequence
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600)
@@ -97,7 +104,7 @@ int main(void) {
         assert(NSMinX(window.frame) == NSMinX(left.visibleFrame));
         [window close];
         [window release];
-        printf("PASS display selection, viewport placement, inactive capture and startup-hook restoration (%lu live displays)\n",
+        printf("PASS display selection, viewport placement, inactive capture, argument policy and startup-hook restoration (%lu live displays)\n",
             (unsigned long)NSScreen.screens.count);
         [primary release];
         [left release];
