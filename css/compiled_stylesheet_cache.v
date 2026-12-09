@@ -118,7 +118,7 @@ fn (mut cache CompiledStylesheetCache) open(params ParsingParams, text string) &
 		if !os.is_file(path) { return &CompiledStylesheet{ key: key } }
 		header := cache.map_file(path, key)
 		if header == unsafe { nil } { return &CompiledStylesheet{ key: key } }
-		now := int(time.now().unix())
+		now := int(time.utc().unix())
 		os.utime(path, now, now) or {}
 	}
 	header := cache.files[key] or { return unsafe { nil } }
