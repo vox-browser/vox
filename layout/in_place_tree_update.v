@@ -426,7 +426,9 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 	mut added := []&Node{}
 	mut unrendered := []&dom.Element{}
 	mut kept := map[u64]bool{}
-	for child in node.children {
+	mut child_nodes := []&dom.Node{cap: node.children.len}
+	if !update.collect_child_list_nodes(node, false, existing, mut child_nodes) { return false }
+	for child in child_nodes {
 		key := u64(voidptr(child))
 		if child.is_text() {
 			// A flagged text node (its text became or stopped being white
@@ -548,6 +550,61 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 		wrappers:   wrappers
 		added:      added
 		unrendered: unrendered
+	}
+	return true
+}
+
+// Same-binary control: a display: contents child declines the update.
+const disable_in_place_contents_children = os.getenv('VOX_DISABLE_IN_PLACE_CONTENTS_CHILDREN') != ''
+
+// The DOM nodes whose boxes make up `node`'s box's child list, in order. A
+// display: contents element generates no box: as in the complete builder, its
+// children take its place. `forced`: they are inside a flagged contents
+// element, which their parent's list builds again.
+fn (mut update InPlaceTreeUpdate) collect_child_list_nodes(node &dom.Node, forced bool,
+	existing map[u64]&Node, mut out []&dom.Node) bool {
+	for child in node.children {
+		element := child.as_element() or {
+			out << child
+			continue
+		}
+		key := u64(voidptr(child))
+		if forced { update.forced[key] = true }
+		if element.rendered_in_top_layer() {
+			out << child
+			continue
+		}
+		computed := css.computed_properties_for_element(element) or {
+			out << child
+			continue
+		}
+		if !computed.display().is_contents() {
+			out << child
+			continue
+		}
+		// The builder wraps a contents element's visible text in an anonymous
+		// inline and places its generated boxes, counters and shadow or slot
+		// content in the parent's list; a box it had before must be dropped.
+		if disable_in_place_contents_children || !element.is_html_element()
+			|| element.local_name() in in_place_special_parents || element.shadow_root() != none
+			|| key in existing || in_place_box_of(child) != none
+			|| retained_flow_element_has_generated_pseudo_style(element)
+			|| (update.counter_content && (computed.counter_data(.counter_reset).len != 0
+			|| computed.counter_data(.counter_increment).len != 0
+			|| computed.counter_data(.counter_set).len != 0)) {
+			return update.decline('contents-child')
+		}
+		for grandchild in child.children {
+			if !grandchild.is_text() { continue }
+			data := grandchild.as_character_data() or { continue }
+			if !string_is_ascii_whitespace(data.data()) || computed.white_space_collapse() != .collapse {
+				return update.decline('contents-text')
+			}
+		}
+		if !update.collect_child_list_nodes(child, forced || child.needs_layout_tree_update_(),
+			existing, mut out) {
+			return false
+		}
 	}
 	return true
 }
