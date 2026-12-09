@@ -585,3 +585,60 @@ fn test_cached_shape_groups_match_uncached_whole_tile_draws() {
 	assert draw_shapes_region(lone.data, leaf_pitch, leaf, 1, shapes.data, 1) == 1
 	assert leaf_cache_hits() == hits + 2
 }
+
+fn test_identical_whole_svg_image_draws_reuse_their_result() {
+	context() or {
+		eprintln('skipping: ${err}')
+		return
+	}
+	C.vox_leaf_cache_clear()
+	path := leaf_path(leaf_segments)
+	parent := [f32(1), 0, 0.25, 0, 1, 0.5, 0, 0, 1]!
+	viewport := [f32(0), 0, f32(tile_width), f32(tile_height)]!
+	flags := i32(1 | 2 | 4)
+	mut hits := leaf_cache_hits()
+	mut first := tile_backdrop()
+	assert draw_svg_image(first.data, tile_width, tile_height, tile_width * 4, flags, &path, 1,
+		&parent[0], &viewport[0], unsafe { nil }) == 1
+	assert leaf_cache_hits() == hits
+	// The same image at the same sub-pixel offset over the same backdrop.
+	copied := leaf_segments.clone()
+	same_path := leaf_path(copied)
+	mut second := tile_backdrop()
+	assert draw_svg_image(second.data, tile_width, tile_height, tile_width * 4, flags, &same_path,
+		1, &parent[0], &viewport[0], unsafe { nil }) == 1
+	assert leaf_cache_hits() == hits + 1
+	assert second == first
+	assert second != tile_backdrop()
+	hits++
+	// Another sub-pixel offset, backdrop byte, flag set or region kind is another draw.
+	shifted := [f32(1), 0, 0.5, 0, 1, 0.5, 0, 0, 1]!
+	mut moved := tile_backdrop()
+	assert draw_svg_image(moved.data, tile_width, tile_height, tile_width * 4, flags, &path, 1,
+		&shifted[0], &viewport[0], unsafe { nil }) == 1
+	assert moved != first
+	mut other_backdrop := tile_backdrop()
+	other_backdrop[tile_width * 4 * 20 + 81] ^= 0x10
+	assert draw_svg_image(other_backdrop.data, tile_width, tile_height, tile_width * 4, flags, &path,
+		1, &parent[0], &viewport[0], unsafe { nil }) == 1
+	mut single_sampled := tile_backdrop()
+	assert draw_svg_image(single_sampled.data, tile_width, tile_height, tile_width * 4, 1 | 4, &path,
+		1, &parent[0], &viewport[0], unsafe { nil }) == 1
+	whole := SurfaceRegion{
+		surface_width:  tile_width
+		surface_height: tile_height
+		width:          tile_width
+		height:         tile_height
+	}
+	mut region := tile_backdrop()
+	assert draw_svg_image_region(region.data, tile_width * 4, whole, flags, &path, 1, &parent[0],
+		&viewport[0], unsafe { nil }) == 1
+	assert region == first
+	assert leaf_cache_hits() == hits
+	// Stored rows equal a fresh GPU draw.
+	C.vox_leaf_cache_clear()
+	mut fresh := tile_backdrop()
+	assert draw_svg_image(fresh.data, tile_width, tile_height, tile_width * 4, flags, &path, 1,
+		&parent[0], &viewport[0], unsafe { nil }) == 1
+	assert fresh == first
+}

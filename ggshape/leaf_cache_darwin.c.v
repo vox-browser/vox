@@ -19,6 +19,9 @@ const retain_raw_leaf_cache = os.getenv('VOX_RETAIN_RAW_LEAF_RASTER_CACHE') != '
 const retain_padded_leaf_packing = os.getenv('VOX_RETAIN_PADDED_LEAF_PACKING') != ''
 const retain_uncacheable_leaf_keys = os.getenv('VOX_RETAIN_UNCACHEABLE_LEAF_KEYS') != ''
 const leaf_key_diagnostics = os.getenv('VOX_LEAF_RASTER_KEY_DIAGNOSTICS') != ''
+// Draw every whole-surface SVG image on the GPU, as before those draws used
+// the cache, for matched comparisons.
+const retain_uncached_whole_svg_images = os.getenv('VOX_RETAIN_UNCACHED_SVG_IMAGE_DRAWS') != ''
 // VOX_LEAF_RASTER_CACHE_DIAGNOSTICS=1 reports the cache's counters after
 // every 256 lookups.
 const leaf_cache_diagnostics = os.getenv('VOX_LEAF_RASTER_CACHE_DIAGNOSTICS') != ''
@@ -29,6 +32,7 @@ const leaf_cache_shapes = u8(3)
 const leaf_cache_svg_image = u8(4)
 const leaf_cache_whole_shape = u8(5)
 const leaf_cache_tile_shape = u8(6)
+const leaf_cache_whole_svg_image = u8(7)
 // Keep the combined key and result within VOX_LEAF_CACHE_MAX_ENTRY_BYTES.
 const leaf_cache_max_entry_bytes = 512 * 1024
 const leaf_cache_header_bytes = 2 + 7 * int(sizeof(i32))

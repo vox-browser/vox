@@ -68,6 +68,28 @@ fn draw_svg_image_pixels(pixels &u8, width i32, height i32, pitch i32, flags i32
 			return 0
 		}
 	}
+	// Repeated icons, such as a list's vote arrows, reach here with the same
+	// size, backdrop, descriptors and sub-pixel matrix. Each GPU draw then
+	// blocks on its own read-back; an identical earlier draw supplies the rows.
+	region := SurfaceRegion{
+		surface_width:  int(width)
+		surface_height: int(height)
+		width:          int(width)
+		height:         int(height)
+	}
+	mut key := if retain_uncached_whole_svg_images {
+		LeafCacheKey{}
+	} else {
+		new_leaf_cache_key(leaf_cache_whole_svg_image, flags, pixels, pitch, region, flags & svg_backdrop != 0)
+	}
+	key.add_i32(count)
+	for index in 0 .. int(count) {
+		key.add_path(unsafe { &paths[index] })
+	}
+	key.add_floats(parent, 9)
+	key.add_floats(viewport, 4)
+	key.add_floats(rounded_clip, 12)
+	if key.fetch(pixels, pitch, region) { return 1 }
 	mut ctx := context() or { return 0 }
 	mut target := ctx.new_document_leaf_surface(int(width), int(height), 1) or { return 0 }
 	defer {
@@ -80,6 +102,7 @@ fn draw_svg_image_pixels(pixels &u8, width i32, height i32, pitch i32, flags i32
 	}
 	record_svg_image(mut target, flags, paths, count, parent, viewport, rounded_clip) or { return 0 }
 	target.read_pixels(pixels, int(pitch)) or { return 0 }
+	key.store(pixels, pitch, region)
 	return 1
 }
 
