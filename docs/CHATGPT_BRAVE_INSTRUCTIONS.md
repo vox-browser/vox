@@ -73789,3 +73789,39 @@ launch (22.5 billion) is retained as measured. The highest Vox count
 (14,649,856,367) is 13.04% below Brave's lowest (16,845,237,997):
 `10 * 14,649,856,367 = 146,498,563,670 <= 9 * 16,845,237,997 =
 151,607,141,973`. All fourteen captures matched.
+
+### Generated pseudo-elements of SVG icons (2026-12-10)
+
+`VOX_DIAGNOSTIC_STYLE_REASONS` on a seeded repeat visit showed about 1,650
+element restyles marked dirty (mostly newly inserted elements; 640 of them
+SVG `path`, `symbol`, `svg`, `use` and `g` icon parts) and 155
+custom-property recomputations, against 7,108 `style_construction` scopes:
+the remainder are pseudo-element computations. Of 3,520 `::before`/`::after`
+creations, the content-candidate preflight skipped 2,000; it applied only to
+HTML elements. `5e29a7981` applies it to SVG and other foreign elements as
+well (its proof reads only the rules): 2,662 skipped. With thread stages,
+`style_update` fell from 4,523,380,587 to 4,410,877,308 inclusive and the
+pseudo-element loop from 1,437,475,088 to 1,333,586,073 (stage counts include
+tracing overhead).
+
+Same-bundle cohort (bundle `5e29a7981`, control
+`VOX_GENERATED_PSEUDO_HTML_ONLY=1`, load 9–12): candidate median
+14,131,145,031 against control 14,167,484,772 (−0.26%, lower in three of
+seven pairs), within noise.
+
+Matched cohort against Brave on `5e29a7981` (load 9–11): Vox median upper
+count 14,267,960,597 against Brave median lower count 16,918,475,881
+(−15.67%), Vox lower in all seven pairs; highest Vox 14,310,813,184 against
+lowest Brave 16,836,044,482 (−15.00%; `10 * 14,310,813,184 =
+143,108,131,840 <= 9 * 16,836,044,482 = 151,524,400,338`). All fourteen
+captures matched.
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 14,274,245,250 | 17,295,774,894 |
+| 2 | 14,303,550,891 | 16,950,837,508 |
+| 3 | 14,254,163,549 | 16,918,475,881 |
+| 4 | 14,124,339,265 | 17,099,777,157 |
+| 5 | 14,267,960,597 | 16,865,085,908 |
+| 6 | 14,215,880,934 | 16,836,044,482 |
+| 7 | 14,310,813,184 | 16,879,027,921 |
