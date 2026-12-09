@@ -2,9 +2,12 @@
 module libjs
 
 import os
+import processmetrics
 
 const collect_indexed_module_export_names = os.getenv('VOX_LIBJS_COLLECT_INDEXED_EXPORT_NAMES') != '0'
 const defer_module_export_resolve_path = os.getenv('VOX_LIBJS_DEFER_EXPORT_RESOLVE_PATH') != '0'
+const index_module_namespace_properties = os.getenv('VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES') != '0'
+const module_namespace_index_minimum = 16
 
 struct ModuleExportResolve {
 	target &SourceTextModule
@@ -152,16 +155,55 @@ struct ModuleNamespaceProperty {
 	getter Value
 }
 
+@[inline]
+fn (property ModuleNamespaceProperty) descriptor() PropertyDescriptor {
+	return PropertyDescriptor{getter: property.getter, setter: js_undefined(), enumerable: true, configurable: false}
+}
+
 @[heap]
-struct ModuleNamespaceProperties { properties []ModuleNamespaceProperty }
+struct ModuleNamespaceProperties {
+	properties []ModuleNamespaceProperty
+mut:
+	positions PositionTable
+}
+
+fn (mut properties ModuleNamespaceProperties) index_properties() {
+	if !index_module_namespace_properties || properties.properties.len < module_namespace_index_minimum
+		|| properties.properties.len > module_export_index_limit {
+		return
+	}
+	properties.positions.reset_for_entries(properties.properties.len)
+	for index, property in properties.properties {
+		properties.positions.set(property_lookup_hash(property.key), index)
+	}
+}
 
 fn (properties &ModuleNamespaceProperties) own_property_keys() []PropertyName {
 	return properties.properties.map(it.key)
 }
 
 fn (properties &ModuleNamespaceProperties) get_own_property(key PropertyName) ?PropertyDescriptor {
+	if properties.properties.len >= module_namespace_index_minimum && processmetrics.load_stages_enabled() {
+		stage := processmetrics.begin_thread_instruction_substage('libjs_module_namespace_lookup')
+		defer { stage.finish() }
+		return properties.lookup_property_descriptor(key)
+	}
+	return properties.lookup_property_descriptor(key)
+}
+
+fn (properties &ModuleNamespaceProperties) lookup_property_descriptor(key PropertyName) ?PropertyDescriptor {
+	if key.is_symbol() { return none }
+	if properties.positions.count != 0 {
+		index := properties.positions.get(property_lookup_hash(key)) or { return none }
+		if properties.properties[index].key.equals(key) {
+			return properties.properties[index].descriptor()
+		}
+		// A hash collision still requires exact property-key comparison.
+	}
 	for property in properties.properties {
-		if property.key.equals(key) { return PropertyDescriptor{getter:property.getter,setter:js_undefined(),enumerable:true,configurable:false} }
+		if property.key.equals(key) {
+			return property.descriptor()
+		}
 	}
 	return none
 }
@@ -198,7 +240,9 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 			fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) },0,key,'get')
 		properties << ModuleNamespaceProperty{key,Value.from_object(getter.object)}
 	}
-	object.mut_exotic_slots().host_properties=&ModuleNamespaceProperties{properties:properties}
+	mut namespace_properties := &ModuleNamespaceProperties{properties: properties}
+	namespace_properties.index_properties()
+	object.mut_exotic_slots().host_properties = namespace_properties
 	object.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()),Value.from_string(vm.create_string_from_str('Module')),0)
 	object.internal_prevent_extensions()
 	return object

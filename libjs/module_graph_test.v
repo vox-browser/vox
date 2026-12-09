@@ -240,6 +240,62 @@ fn test_module_graph_namespace_reads_are_live_readonly_and_have_stable_identity(
 	assert call(mut fixture.vm, entry.export_value(mut fixture.vm, utf16_string('ownsExports'))!, js_undefined(), [])!.as_bool()
 }
 
+fn test_large_module_namespace_indexes_live_exports_by_exact_property_key() {
+	mut source := 'export let live=1; export function change(){live++}' +
+		'export {live as "10",live as "2",live as "02",live as "é"};'
+	for index in 0 .. 24 {
+		source += 'export const item${index}=${index};'
+	}
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut entry := SourceTextModule.parse(source, vm.realm(), 'namespace.js', unsafe { nil })!
+	entry.link(mut vm)!
+	mut namespace := entry.get_module_namespace(mut vm)!
+	owner := namespace.exotic_object_slots().host_properties?
+	if owner is ModuleNamespaceProperties {
+		assert (owner.positions.count > 0) == index_module_namespace_properties
+	} else {
+		assert false
+	}
+	key := PropertyName.from_number(2)
+	if _ := namespace.get(mut vm, key) {
+		assert false, 'A namespace getter must observe the TDZ'
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
+	}
+	evaluation := entry.evaluate(mut vm)!
+	assert evaluation.promise.state == .fulfilled
+	keys := namespace.own_property_keys()
+	assert keys[0].equals(PropertyName.from_str('02'))
+	assert keys[1].equals(PropertyName.from_number(10))
+	assert keys[2].equals(key)
+	assert namespace.get(mut vm, PropertyName.from_str('item23'))!.as_double() == 23
+	assert !namespace.has_own_property(PropertyName.from_str('item24'))
+	tag := PropertyName.from_symbol(vm.well_known_symbol_to_string_tag())
+	assert namespace.get(mut vm, tag)!.as_string().str() == 'Module'
+	change := namespace.get(mut vm, PropertyName.from_str('change'))!
+	call(mut vm, change, js_undefined(), [])!
+	for name in [key, PropertyName.from_str('02'), PropertyName.from_str('é')] {
+		assert namespace.get(mut vm, name)!.as_double() == 2
+	}
+}
+
+fn test_module_namespace_lookup_handles_a_colliding_position() {
+	key := PropertyName.from_str('present')
+	alias := PropertyName.from_str('other')
+	mut properties := &ModuleNamespaceProperties{properties: [
+		ModuleNamespaceProperty{key, Value.from_i32(1)},
+		ModuleNamespaceProperty{alias, Value.from_i32(2)},
+	]}
+	// Model a hash shared by two keys by retaining the other key's row.
+	properties.positions.set(property_lookup_hash(key), 1)
+	descriptor := properties.get_own_property(key)?
+	assert descriptor.getter?.as_double() == 1
+	missing := PropertyName.from_str('missing')
+	properties.positions.set(property_lookup_hash(missing), 1)
+	assert properties.get_own_property(missing) == none
+}
+
 fn test_module_graph_ambiguous_stars_are_omitted_and_named_imports_fail_before_evaluation() {
 	for source in ['import {x} from "./barrel.js";', 'export {x} from "./barrel.js";'] {
 		mut fixture := new_module_graph_fixture({
