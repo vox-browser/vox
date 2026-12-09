@@ -10,6 +10,7 @@ static IMP native_test_window_original_activate;
 static IMP native_test_window_original_order;
 static IMP native_test_window_original_policy;
 static IMP native_test_window_original_main_menu;
+static IMP native_test_window_original_window_init;
 static NSWindow *native_test_window_hidden_host;
 static void (*native_test_window_start_hidden)(NSWindow *);
 
@@ -60,6 +61,18 @@ static void native_test_window_omit_main_menu(id application, SEL selector, NSMe
     (void)menu;
 }
 
+typedef id (*native_test_window_initializer)(id, SEL, NSRect, NSWindowStyleMask, NSBackingStoreType, BOOL);
+
+// The hidden host is never ordered in, so the window server never needs its
+// window. AppKit creates a deferred window's device when it first goes on
+// screen; layer updates and view snapshots do not need it.
+static id native_test_window_defer_device(id window, SEL selector, NSRect rect,
+    NSWindowStyleMask style, NSBackingStoreType backing, BOOL deferred) {
+    (void)deferred;
+    return ((native_test_window_initializer)native_test_window_original_window_init)(window, selector,
+        rect, style, backing, YES);
+}
+
 static BOOL native_test_window_retains(const char *name) {
     const char *value = getenv(name);
     return value && strcmp(value, "1") == 0;
@@ -106,6 +119,13 @@ static void native_prepare_test_window_host(void (*start_hidden)(NSWindow *)) {
             native_test_window_original_main_menu = method_setImplementation(
                 class_getInstanceMethod(NSApplication.class, @selector(setMainMenu:)),
                 (IMP)native_test_window_omit_main_menu);
+        }
+        // Creating the server window and AppKit's one-time window-server
+        // notification registration took about 13 ms of the hidden capture.
+        if (!native_test_window_retains("VOX_RETAIN_HIDDEN_CAPTURE_WINDOW_DEVICE")) {
+            native_test_window_original_window_init = method_setImplementation(
+                class_getInstanceMethod(NSWindow.class, @selector(initWithContentRect:styleMask:backing:defer:)),
+                (IMP)native_test_window_defer_device);
         }
     } else {
         native_test_window_screen = native_test_window_other_screen(NSScreen.screens,
@@ -163,6 +183,11 @@ void native_finish_test_window(void) {
         method_setImplementation(class_getInstanceMethod(NSApplication.class,
             @selector(setMainMenu:)), native_test_window_original_main_menu);
         native_test_window_original_main_menu = NULL;
+    }
+    if (native_test_window_original_window_init) {
+        method_setImplementation(class_getInstanceMethod(NSWindow.class,
+            @selector(initWithContentRect:styleMask:backing:defer:)), native_test_window_original_window_init);
+        native_test_window_original_window_init = NULL;
     }
     native_test_window_original_activate = NULL;
     native_test_window_original_order = NULL;

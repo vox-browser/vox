@@ -58,6 +58,8 @@ int main(void) {
             @selector(setActivationPolicy:)));
         IMP main_menu = method_getImplementation(class_getInstanceMethod(NSApplication.class,
             @selector(setMainMenu:)));
+        IMP window_init = method_getImplementation(class_getInstanceMethod(NSWindow.class,
+            @selector(initWithContentRect:styleMask:backing:defer:)));
         NSScreen *expected = native_test_window_other_screen(NSScreen.screens,
             NSEvent.mouseLocation, NSScreen.mainScreen);
         const char *show = getenv("VOX_SHOW_TEST_WINDOW");
@@ -85,7 +87,11 @@ int main(void) {
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         window.releasedWhenClosed = NO;
+        // The hidden host's window has no window-server device until it goes on screen.
+        BOOL device_deferred = !windowed && !native_test_window_retains("VOX_RETAIN_HIDDEN_CAPTURE_WINDOW_DEVICE");
+        assert((window.windowNumber <= 0) == device_deferred);
         [window makeKeyAndOrderFront:nil];
+        assert((window.windowNumber <= 0) == device_deferred);
         assert(window.visible == windowed);
         if (!windowed) {
             assert(started_host == window && native_test_window_hidden_host == window);
@@ -115,6 +121,12 @@ int main(void) {
             @selector(setActivationPolicy:))) == policy);
         assert(method_getImplementation(class_getInstanceMethod(NSApplication.class,
             @selector(setMainMenu:))) == main_menu);
+        assert(method_getImplementation(class_getInstanceMethod(NSWindow.class,
+            @selector(initWithContentRect:styleMask:backing:defer:))) == window_init);
+        NSWindow *later = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100)
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        assert(later.windowNumber > 0);
+        [later release];
         NSApp.mainMenu = menu;
         assert(NSApp.mainMenu == menu);
         NSApp.mainMenu = nil;
@@ -126,7 +138,7 @@ int main(void) {
         assert(NSMinX(window.frame) == NSMinX(left.visibleFrame));
         [window close];
         [window release];
-        printf("PASS display selection, viewport placement, inactive capture, argument and menu policy, early connection and startup-hook restoration (%lu live displays)\n",
+        printf("PASS display selection, viewport placement, inactive capture, argument, menu and window-device policy, early connection and startup-hook restoration (%lu live displays)\n",
             (unsigned long)NSScreen.screens.count);
         [primary release];
         [left release];
