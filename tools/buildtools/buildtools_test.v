@@ -622,3 +622,38 @@ fn test_removal_finds_app_bundles_to_unregister() ! {
 	retire(join(root, 'outside'), false)!
 	assert !exists(join(root, 'outside'))
 }
+
+fn test_launchservices_sweep_selects_missing_vox_records() {
+	separator := '-'.repeat(80)
+	listing_text := [
+		'BundleClass table',
+		separator,
+		'bundle id:                  Vox (0x277d4)',
+		'path:                       /gone/Build/.production-output-1/Vox.app (0x287c0)',
+		'name:                       Vox',
+		'identifier:                 org.ladybirdbrowser.vox',
+		separator,
+		'bundle id:                  Vox (0x277d5)',
+		'path:                       /live/Build/v/Vox.app (0x287c1)',
+		'identifier:                 org.ladybirdbrowser.vox',
+		separator,
+		'bundle id:                  Other (0x277d6)',
+		'path:                       /gone/Other (1).app (0x287c2)',
+		'identifier:                 com.example.other',
+		separator,
+		'bundle id:                  Vox (0x277d7)',
+		'path:                       /gone/Build/.production-output-1/Vox.app (0x287c0)',
+		'identifier:                 org.ladybirdbrowser.vox',
+		separator,
+		'bundle id:                  Vox (0x277d8)',
+		'path:                       /gone/with (0xparen)/Vox.app (0x287c3)',
+		'identifier:                 org.ladybirdbrowser.vox',
+	].join('\n')
+	assert registered_bundles(listing_text)[2] == ['/gone/Other (1).app', 'com.example.other']
+	present := fn (path string) bool { return path.starts_with('/live/') }
+	// Only missing records with Vox's identifier are swept, each path once.
+	assert stale_bundle_paths(listing_text, vox_bundle_identifier, present) == [
+		'/gone/Build/.production-output-1/Vox.app',
+		'/gone/with (0xparen)/Vox.app',
+	]
+}

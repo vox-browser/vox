@@ -45,7 +45,9 @@ def main(argv=None):
     parser.add_argument('--identifier', help='limit to one bundle identifier, e.g. org.ladybirdbrowser.vox')
     parser.add_argument('--json', action='store_true', help='print the records as JSON')
     args = parser.parse_args(argv)
-    dump = subprocess.run([LSREGISTER, '-dump'], capture_output=True, text=True, errors='replace', check=True).stdout
+    # The bundle table holds every app record and dumps in ~2 s; the full
+    # database takes ~30 s.
+    dump = subprocess.run([LSREGISTER, '-dump', 'Bundle'], capture_output=True, text=True, errors='replace', check=True).stdout
     stale = [r for r in stale_records(dump) if not args.identifier or r['identifier'] == args.identifier]
     failures = []
     if args.apply:
