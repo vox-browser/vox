@@ -603,3 +603,22 @@ fn test_response_adapter_replaces_the_streaming_brotli_decoder() ! {
 		assert false
 	}
 }
+
+fn test_removal_finds_app_bundles_to_unregister() ! {
+	root := real(temporary(os.temp_dir(), 'vox-bundle-unregister-test-')!)
+	defer { remove(root) or {} }
+	stage := join(root, 'stage')
+	write_changed(join(stage, 'Vox.app/Contents/Frameworks/Helper.app/Contents/Info.plist'), 'helper')!
+	write_changed(join(stage, 'nested/Other.app/Contents/Info.plist'), 'other')!
+	write_changed(join(stage, 'smoke-profile/state.json'), '{}')!
+	write_changed(join(root, 'outside/Linked.app/Contents/Info.plist'), 'linked')!
+	os.symlink(join(root, 'outside'), join(stage, 'link'))!
+	// A bundle's own nested apps go with it; symlinked trees are not ours.
+	assert app_bundles(stage) == [join(stage, 'Vox.app'), join(stage, 'nested/Other.app')]
+	assert app_bundles(join(stage, 'missing')) == []string{}
+	remove_unregistering(stage, remove)!
+	assert !exists(stage)
+	assert exists(join(root, 'outside/Linked.app/Contents/Info.plist'))
+	retire(join(root, 'outside'), false)!
+	assert !exists(join(root, 'outside'))
+}

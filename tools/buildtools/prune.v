@@ -44,8 +44,47 @@ fn prune_remove(path string) ! {
 	}
 }
 
+const lsregister = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
+
+// app_bundles lists the .app directories at or below path without descending
+// into a bundle or following a symlink.
+fn app_bundles(path string) []string {
+	if !os.is_dir(path) || os.is_link(path) { return []string{} }
+	if path.ends_with('.app') { return [path] }
+	mut bundles := []string{}
+	for entry in listing(path) or { return bundles } {
+		bundles << app_bundles(entry)
+	}
+	return bundles
+}
+
+// Deleting a bundle leaves its LaunchServices record behind. AppKit's launch-time
+// lookups of Vox's own bundle compare every same-identifier record; ~300 deleted
+// staging copies added ~240M instructions to each launch. Unregister bundles
+// once they are gone; paths that still exist keep their records.
+fn unregister_deleted_bundles(bundles []string) {
+	$if macos {
+		for bundle in bundles {
+			if exists(bundle) { continue }
+			execute(['sh', '-c', 'exec "$@" >/dev/null 2>&1', 'sh', lsregister, '-u', bundle])
+		}
+	}
+}
+
+// remove_unregistering deletes path and the LaunchServices records of the app
+// bundles it contained.
+fn remove_unregistering(path string, removal fn (string) !) ! {
+	bundles := app_bundles(path)
+	defer { unregister_deleted_bundles(bundles) }
+	removal(path)!
+}
+
 fn retire(path string, dry bool) ! {
 	if dry { return }
+	remove_unregistering(path, retire_files)!
+}
+
+fn retire_files(path string) ! {
 	prune_remove(path) or {
 		$if macos {
 			// App Management can reject deletion even after immutable flags have

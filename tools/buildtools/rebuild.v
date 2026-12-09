@@ -176,7 +176,8 @@ fn remove_staged_browser(stage string, receipt string) ! {
 	// publication attempt and before we decide to supersede this build.
 	mut artifact := acquire(join(receipt, 'artifact.lock'), false)!
 	defer { artifact.release() }
-	remove(stage)!
+	// The smoke launch registers the staged bundle with LaunchServices.
+	remove_unregistering(stage, remove)!
 }
 
 fn build_attempt_environment(request Record) map[string]string {
