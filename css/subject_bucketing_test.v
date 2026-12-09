@@ -117,8 +117,28 @@ fn test_is_where_arguments_in_ancestor_compounds_supply_ancestor_hashes() {
 	assert subject_bucketing_hashes(':is(.banner + .visual) > *') == subject_bucketing_hashes('.visual > *')
 	assert subject_bucketing_hashes(':is(.banner, .visual) > *').len == 0
 	assert subject_bucketing_hashes(':not(.banner .visual) > *').len == 0
-	assert subject_bucketing_hashes(':is(.banner .visual)').len == 0
+	// On the subject, the argument still requires its ancestor `.banner`.
+	assert subject_bucketing_hashes(':is(.banner .visual)') == if retain_subject_is_where_ancestor_walks {
+		[]u32{}
+	} else {
+		subject_bucketing_hashes('.banner *')
+	}
 	assert subject_bucketing_hashes(':is(:is(.banner) .visual) > *') == inline
+}
+
+// A single :is()/:where() argument on the subject compound requires the
+// ancestors its argument reaches; its own subject compound is the subject.
+fn test_is_where_arguments_on_the_subject_supply_ancestor_hashes() {
+	ancestor := subject_bucketing_hashes('.banner *')
+	assert ancestor.len == 1
+	expected := if retain_subject_is_where_ancestor_walks { []u32{} } else { ancestor }
+	assert subject_bucketing_hashes('.item:where(.banner *)') == expected
+	assert subject_bucketing_hashes('.item.x:where(.banner:where(*) *)') == expected
+	assert subject_bucketing_hashes('.item:is(.banner > *)') == expected
+	assert subject_bucketing_hashes('.item:where(.banner)').len == 0
+	assert subject_bucketing_hashes('.item:where(.banner *, .other *)').len == 0
+	assert subject_bucketing_hashes('.item:where(.banner + *)').len == 0
+	assert subject_bucketing_hashes('.item:not(.banner *)').len == 0
 }
 
 // With the ancestors pushed, the filter rejects the rule exactly where the

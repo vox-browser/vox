@@ -3314,6 +3314,16 @@ fn selector_ancestor_hashes_with_name_case(selector Selector, fold_id_and_class_
 	}
 
 	mut next_hash_index := 0
+	// The subject's own :is()/:where() arguments can require ancestors too.
+	if !retain_subject_is_where_ancestor_walks {
+		subject := append_ancestor_hashes_from_subject_is_where(compound_selectors[compound_selectors.len - 1],
+			ancestor_hashes, next_hash_index, fold_id_and_class_name_case)
+		ancestor_hashes = subject.ancestor_hashes
+		next_hash_index = subject.next_hash_index
+		if subject.is_full {
+			return ancestor_hashes, next_hash_index > 0
+		}
+	}
 	mut combinator_to_right := compound_selectors[compound_selectors.len - 1].combinator
 
 	for i := compound_selectors.len - 2; i >= 0; i-- {
@@ -3430,6 +3440,43 @@ fn append_hashes_from_is_where_argument(simple_selector SimpleSelector, result A
 		combinator_to_right = compounds[i].combinator
 	}
 	return current
+}
+
+// Same-binary control: subject compounds contribute no ancestor hashes.
+const retain_subject_is_where_ancestor_walks = os.getenv('VOX_RETAIN_SUBJECT_IS_WHERE_ANCESTOR_WALKS') != ''
+
+// A single :is() or :where() argument on the subject compound must match the
+// subject itself, so its own subject compound describes the subject, not an
+// ancestor. The compounds it reaches through descendant or child combinators
+// are ancestors of the subject (`.a:where(.b *)` requires an ancestor `.b`).
+fn append_ancestor_hashes_from_subject_is_where(subject CompoundSelector, ancestor_hashes [8]u32, next_hash_index int, fold_id_and_class_name_case bool) AppendHashResult {
+	mut result := AppendHashResult{
+		ancestor_hashes: ancestor_hashes
+		next_hash_index: next_hash_index
+	}
+	if disable_is_where_ancestor_hashes { return result }
+	for simple_selector in subject.simple_selectors {
+		if simple_selector.type_ != .pseudo_class { continue }
+		pseudo_class := simple_selector.pseudo_class()
+		if pseudo_class.type_ !in [.is_, .where] || pseudo_class.argument_selector_list.selectors.len != 1 {
+			continue
+		}
+		compounds := pseudo_class.argument_selector_list.selectors[0].compound_selectors()
+		if compounds.len < 2 { continue }
+		mut combinator_to_right := compounds[compounds.len - 1].combinator
+		for i := compounds.len - 2; i >= 0; i-- {
+			match combinator_to_right {
+				.descendant, .immediate_child {
+					result = append_hashes_from_compound(compounds[i], result.ancestor_hashes, result.next_hash_index, fold_id_and_class_name_case)
+					if result.is_full { return result }
+				}
+				.next_sibling, .subsequent_sibling {}
+				.column, .no_combinator { break }
+			}
+			combinator_to_right = compounds[i].combinator
+		}
+	}
+	return result
 }
 
 fn append_unique_hash(hash u32, ancestor_hashes [8]u32, next_hash_index int) AppendHashResult {
