@@ -73168,3 +73168,39 @@ costs to LibJS promise jobs (3.6 billion), queued microtasks (2.9 billion),
 LibJS heap collection (0.9 billion), module graph loading (0.7 billion) and
 style computation. Layout's absolute-descendant phase is now about 0.34
 billion.
+
+### String search and the cohort noise floor (2026-12-09)
+
+A native-function profile of the repeat visit (sampled every 16th call,
+inclusive of callees) estimated 143 million instructions in 9,685
+`includes()` calls. The largest other entries are `Function.prototype.call`
+and `apply` (inclusive of their callees), the `href` getter (46,624 calls)
+and the first `Intl.DateTimeFormat` use. A standalone first use costs about
+35 million instructions to decode `core.dat` plus about 30 million for
+locale data.
+
+`33e8d9661` scans for the needle's first code unit instead of building two
+slice headers and calling the generic equality helper at every position.
+A missing three-unit needle in a 100-unit string costs about 1,800 instead
+of 9,700 instructions per `includes()` call. The same helper serves
+`indexOf`, `lastIndexOf`, `split`, `replace` and `replaceAll`. Control:
+`VOX_LIBJS_NAIVE_STRING_SEARCH=1`, which is outside the code-cache identity.
+
+Same-bundle cohort (`33e8d9661`, load 10–14, both sides with 3,488–3,492
+native cache hits):
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 17,069,613,898 | 17,749,672,100 |
+| 2 | 17,863,183,173 | 17,323,740,980 |
+| 3 | 17,752,020,600 | 16,994,199,812 |
+| 4 | 17,397,029,897 | 17,778,339,592 |
+| 5 | 17,309,375,200 | 17,262,132,721 |
+| 6 | 17,251,439,514 | 17,744,447,039 |
+| 7 | 17,624,406,738 | 17,600,814,026 |
+
+The candidate median is 1.17% higher, lower in four of seven pairs. Pairs
+move by up to 0.7 billion instructions in either direction, so a change
+worth about 0.1 billion cannot be resolved by seven pairs. This cohort
+neither confirms nor rejects the change. Its standalone reduction stands
+on the microbenchmark and the unchanged pixels and content.
