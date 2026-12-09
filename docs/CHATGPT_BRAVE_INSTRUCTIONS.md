@@ -72519,3 +72519,32 @@ the app's bundle node against each same-named record. That
 environmental cost is in every Vox launch on this machine and absent
 from Brave. Removing the dead registrations would change the
 benchmark environment, so it is left to the machine's owner.
+
+### Stylesheet parsing with a compiled-stylesheet hit (2026-12-09)
+
+On a fully warm repeat visit, `css_parsing` still recorded 0.53 billion
+instructions. A temporary component harness inside the `css` module was
+not committed. It ran `parse_css_stylesheet_in_workspace` under
+`-prod -prealloc -gc none` on the two archived ChatGPT sheets. Each row
+is a fresh process, and the counts are calling-thread instructions.
+
+| Sheet | No cache | First parse, writing the file | Compiled hit | Tokenization | Raw rule parse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `stylex-remaining-modern` (509,654 B) | 258,671,052 | 312,080,340 | 235,062,931 / 233,286,314 | 94,919,616 / 94,963,653 | 24,321,788 / 24,357,396 |
+| `stylex-initial-modern` (127,104 B) | 69,916,494 | 89,242,393 | 58,126,285 / 60,271,526 | 19,149,418 / 19,286,808 | 5,961,975 / 5,917,618 |
+
+The compiled file supplies selector graphs and declaration sources. On a
+hit it saves about 10% (26 million instructions on the large sheet), and
+every parse still tokenizes about 186 instructions per byte. Stack samples
+of 400 tokenizations and 300 compiled-hit parses spread the cost widely:
+
+- Component-value construction: 18%.
+- Identifier scanning: 16%.
+- Token dispatch: 16%.
+- UTF-8 code-point decoding: 9%.
+- Declaration text, rule conversion, `memmove` and array growth: 3–6% each.
+
+No single change covers a large share. Skipping tokenization and
+conversion on a repeat visit would require storing complete converted
+rules in the mapped file. That would save at most about 0.2–0.4 billion
+instructions per ChatGPT repeat visit.
