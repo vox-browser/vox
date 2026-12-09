@@ -101,8 +101,8 @@ fn align_grid_baseline_subjects(mut state LayoutState, container &Node, column_s
 		mut shared := map[int]CSSPixels{}
 		for placement in if horizontal { column_subjects } else { row_subjects } {
 			item := placement.item
-			words := grid_alignment_text(container,item,horizontal).split(' ')
-			if words.len == 0 || words.last() != 'baseline' { continue }
+			alignment := grid_alignment_text(container,item,horizontal)
+			if alignment.all_after_last(' ') != 'baseline' { continue }
    if grid_baseline_size_is_cyclic(state,container,item,horizontal,if horizontal { columns } else { rows },if horizontal { placement.column } else { placement.row },if horizontal { placement.column_span } else { placement.row_span }) { continue }
 			computed := item.computed_values()
 			if property_is_auto(computed,if horizontal { css.PropertyID.margin_left } else { css.PropertyID.margin_top })
@@ -118,7 +118,7 @@ fn align_grid_baseline_subjects(mut state LayoutState, container &Node, column_s
 				used.margin_top = css_px(computed.length_percentage_to_px(.margin_top,area_width.to_double()) or { 0.0 })
 				used.margin_bottom = css_px(computed.length_percentage_to_px(.margin_bottom,area_width.to_double()) or { 0.0 })
 			}
-			last := words[0] == 'last'
+			last := alignment.all_before(' ') == 'last'
 			reversed := grid_baseline_group_reversed(container,item,horizontal)
 			opposite := grid_axis_reversed(container,horizontal) != reversed
 			logical_end := last != opposite
@@ -189,15 +189,17 @@ fn publish_grid_content_baselines(mut state LayoutState, container &Node, mut co
 	// non-participating item which happens to occur earlier in grid order.
 	mut first_has_preferred,mut last_has_preferred := false,false
 	for placement in placements {
-		words := grid_alignment_text(container,placement.item,vertical).split(' ')
-		if words.len == 0 || words.last() != 'baseline' { continue }
-		if grid_baseline_track(placement,vertical,false) == grid_baseline_track(first,vertical,false) && (!first_has_preferred || words[0] != 'last') {
+		text := grid_alignment_text(container,placement.item,vertical)
+		if text.all_after_last(' ') != 'baseline' { continue }
+		// The first word, as split(' ')[0] gives it.
+		first_word := text.all_before(' ')
+		if grid_baseline_track(placement,vertical,false) == grid_baseline_track(first,vertical,false) && (!first_has_preferred || first_word != 'last') {
 			first = placement
-			first_has_preferred = words[0] != 'last'
+			first_has_preferred = first_word != 'last'
 		}
-		if grid_baseline_track(placement,vertical,true) == grid_baseline_track(last,vertical,true) && (!last_has_preferred || words[0] == 'last') {
+		if grid_baseline_track(placement,vertical,true) == grid_baseline_track(last,vertical,true) && (!last_has_preferred || first_word == 'last') {
 			last = placement
-			last_has_preferred = words[0] == 'last'
+			last_has_preferred = first_word == 'last'
 		}
 	}
 	mut first_baseline := ?CSSPixels(none)
@@ -205,9 +207,9 @@ fn publish_grid_content_baselines(mut state LayoutState, container &Node, mut co
 	for index,placement in [first,last] {
 		styled := placement.item.as_node_with_style() or { continue }
 		used := state.get(styled)
-		words := grid_alignment_text(container,placement.item,vertical).split(' ')
-		preference := if words.len > 0 && words.last() == 'baseline' {
-			if words[0] == 'last' { BaselineSet.last } else { BaselineSet.first }
+		text := grid_alignment_text(container,placement.item,vertical)
+		preference := if text.all_after_last(' ') == 'baseline' {
+			if text.all_before(' ') == 'last' { BaselineSet.last } else { BaselineSet.first }
 		} else if index == 0 { BaselineSet.first } else { BaselineSet.last }
 		baseline := grid_baseline_from_low(state,container,placement.item,vertical,preference,0)
 		value := if vertical { used.offset.x().plus(baseline).minus(used.margin_box_left()) } else { used.offset.y().plus(baseline).minus(used.margin_box_top()) }

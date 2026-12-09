@@ -5,7 +5,7 @@ import css
 fn grid_lanes_columns(node &Node) bool {
 	style := node.computed_values()
 	direction := if value := style.property(.grid_lanes_direction, .yes) {
-		value.css_text.split(' ')[0]
+		value.css_text.all_before(' ')
 	} else {
 		'normal'
 	}

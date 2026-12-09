@@ -34,8 +34,8 @@ fn grid_vertical_baseline_column_shims(mut state LayoutState, container &Node, c
  mut descents := map[int]CSSPixels{}
  for placement in placements {
   item := placement.item
-  words := grid_alignment_text(container,item,true).split(' ')
-  if words.len == 0 || words.last() != 'baseline' { continue }
+  alignment := grid_alignment_text(container,item,true)
+  if alignment.all_after_last(' ') != 'baseline' { continue }
   if grid_baseline_size_is_cyclic(state,container,item,true,tracks,placement.column,placement.column_span) { continue }
   computed := item.computed_values()
   if property_is_auto(computed,.margin_left) || property_is_auto(computed,.margin_right) { continue }
@@ -55,7 +55,7 @@ fn grid_vertical_baseline_column_shims(mut state LayoutState, container &Node, c
   mut values := layout_independent_child(mut measure,item,mut parent,parent.content_width(),height,width,none)
   values.margin_left = css_px(computed.length_percentage_to_px(.margin_left,parent.content_width().to_double()) or { 0.0 })
   values.margin_right = css_px(computed.length_percentage_to_px(.margin_right,parent.content_width().to_double()) or { 0.0 })
-  last := words[0] == 'last'
+  last := alignment.all_before(' ') == 'last'
   reversed := grid_baseline_group_reversed(container,item,true)
   opposite := grid_axis_reversed(container,true) != reversed
   logical_end := last != opposite
@@ -84,14 +84,14 @@ fn grid_row_baseline_shims(mut state LayoutState,container &Node,placements []Gr
  mut descents := map[int]CSSPixels{}
  for placement in placements {
   item := placement.item
-  words := grid_alignment_text(container,item,false).split(' ')
-  if words.len==0 || words.last()!='baseline' { continue }
+  alignment := grid_alignment_text(container,item,false)
+  if alignment.all_after_last(' ') != 'baseline' { continue }
   if grid_baseline_size_is_cyclic(state,container,item,false,tracks,placement.row,placement.row_span) { continue }
   computed := item.computed_values()
   if property_is_auto(computed,.margin_top) || property_is_auto(computed,.margin_bottom) { continue }
   styled := item.as_node_with_style() or { continue }
   values := state.get(styled)
-  last := words[0]=='last'
+  last := alignment.all_before(' ') == 'last'
   reversed := grid_baseline_group_reversed(container,item,false)
   opposite := grid_axis_reversed(container,false)!=reversed
   logical_end := last != opposite
