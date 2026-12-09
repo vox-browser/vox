@@ -1,6 +1,44 @@
 module svg
 
+import os
 import strconv
+
+// Same-binary control: every number goes through strconv.atof64.
+const use_strconv_svg_numbers = os.getenv('VOX_SVG_STRCONV_NUMBERS') != ''
+
+// Exact powers of ten for the decimal fast path below.
+const decimal_fast_path_powers = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12,
+	1e13, 1e14, 1e15]!
+
+// Clinger's fast path: a decimal of at most 15 digits without an exponent has
+// an exact integer mantissa below 2^53 and an exact power-of-ten divisor, so
+// one IEEE division gives the correctly rounded value, which atof64 returns.
+@[direct_array_access]
+fn parse_short_decimal(source string, start int, end int) ?f64 {
+	mut index := start
+	negative := source[index] == `-`
+	if source[index] == `-` || source[index] == `+` { index++ }
+	mut mantissa := u64(0)
+	mut digits := 0
+	mut fraction_digits := 0
+	mut in_fraction := false
+	for index < end {
+		character := source[index]
+		if character == `.` {
+			in_fraction = true
+		} else if character >= `0` && character <= `9` {
+			mantissa = mantissa * 10 + u64(character - `0`)
+			digits++
+			if in_fraction { fraction_digits++ }
+		} else {
+			return none
+		}
+		index++
+	}
+	if digits > 15 { return none }
+	value := f64(mantissa) / decimal_fast_path_powers[fraction_digits]
+	return if negative { -value } else { value }
+}
 
 struct Scanner {
 	source string
@@ -73,6 +111,9 @@ fn (mut scanner Scanner) number() !f64 {
 		if exponent_digits == 0 {
 			scanner.index = exponent_start
 		}
+	}
+	if !use_strconv_svg_numbers {
+		if value := parse_short_decimal(scanner.source, start, scanner.index) { return value }
 	}
 	// The numeric parser consumes this span synchronously. Ordinary string
 	// slicing copies every coordinate under current V, even for a cache hit.

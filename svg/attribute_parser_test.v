@@ -1,6 +1,7 @@
 module svg
 
 import math
+import strconv
 
 fn test_numeric_attribute_parsing() {
 	assert parse_coordinate('  -1.25e2 ') or { 0 } == -125
@@ -61,4 +62,39 @@ fn test_canonical_name_coverage() {
 	assert tag_names().len == 49
 	assert 'xlink:href' in attribute_names()
 	assert 'feTurbulence' in tag_names()
+}
+
+fn short_decimal_matches_atof(text string) {
+	expected := strconv.atof64(text) or { panic(text) }
+	mut scanner := Scanner{source: text}
+	actual := scanner.number() or { panic(text) }
+	assert scanner.done(), text
+	assert math.f64_bits(actual) == math.f64_bits(expected), text
+}
+
+// The decimal fast path returns exactly what strconv.atof64 returns.
+fn test_short_decimals_match_atof_bit_for_bit() {
+	for text in ['0', '-0', '+0', '-0.0', '5.', '.5', '+.5', '-.25', '0.1', '0.2', '0.3', '1.1',
+		'24', '12.5', '-3.25', '19.2499', '0.000000000000001', '123456789012345',
+		'99999999999999.9', '9.99999999999999', '1234567890.12345', '3.141592653589793',
+		'1e3', '2.5E-3', '0.1234567890123456', '1234567890123456', '-1.5e+2'] {
+		short_decimal_matches_atof(text)
+	}
+	mut seed := u64(0x9e3779b97f4a7c15)
+	for _ in 0 .. 200000 {
+		seed ^= seed << 13
+		seed ^= seed >> 7
+		seed ^= seed << 17
+		digits := int(seed % 16) + 1
+		mut text := if seed & 0x10000 != 0 { '-' } else { '' }
+		point := int((seed >> 20) % u64(digits + 1))
+		mut value := seed >> 24
+		for index in 0 .. digits {
+			if index == point && index > 0 { text += '.' }
+			text += (value % 10).str()
+			value /= 10
+			if value == 0 { value = seed >> 3 }
+		}
+		short_decimal_matches_atof(text)
+	}
 }
