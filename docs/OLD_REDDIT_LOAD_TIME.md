@@ -3,6 +3,127 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 ASCII text chunk slicing
+
+Commit `91cf13a70` takes the rendered text's existing ASCII flag when
+constructing a chunk iterator. Slicing a chunk uses the flag captured
+with that iterator's text and UTF-16 units. Older iterators keep their
+original inputs after the text node is changed. The same-executable
+control `VOX_RETAIN_REPEATED_CHUNK_ASCII_CHECKS=1` restores the repeated
+full-string checks.
+
+The UTF-16 reuse suite passed in both modes with default GC, `-gc none`,
+and `-prealloc -gc none`. It covers old iterators across ASCII and
+non-ASCII text edits, surrogate offsets, and generated text ranges.
+The inline chunk workspace suite passed in both preallocated modes.
+Preallocated tests used arena poisoning. Compilation used V `7ffce10`
+or the prepared compiler described below, clang, `-enable-globals`
+and `-memory-limit 10G`. All focused guards exited zero. Maximum
+sampled compile and runtime RSS were 3,301,031,936 and 37,847,040 bytes.
+
+The 148-response archive was recaptured with manifest SHA-256
+`9331c73a52f2ba03eb30452a7d857ef53ed55d5fce1baf6289ca4f1df794bdcc`
+and the unchanged patched listing SHA-256
+`13cce7942f063bdad065cdf595d10bd22a0e455b02dea84b1937f758cee0a24f`.
+All responses returned HTTP 200. The archive guard exited zero at
+75,022,336 sampled bytes. Two baseline captures on `9141973f8`,
+executable SHA-256
+`26355464fdbb9afeeaf5184e2e7e809f97cc509eedf3dbb07fbc8a981e312164`,
+matched the exact Vox reference, 25 ordered posts and five unchanged
+script responses. LibJS executed with JavaScriptCore uninitialized.
+The baseline guard exited zero at 398,082,048 sampled bytes.
+
+Managed receipt `20261209-032504-e407a0c2` used 33 parallel C `-prod`
+units and the prepared compiler with SHA-256
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+The initial inventory recorded `6e7c4a4ca` with pending source edits,
+and the verified inventory recorded `91cf13a70` with the chunk change.
+Executable SHA-256 was
+`24bf76a639feea1dec975d3f665eee5fa4952c9851bccc0abfd5d90772f016e4`.
+The build and headless smoke guards exited zero at 11,512,512,512
+and 58,163,200 sampled bytes.
+
+Two instrumented headless pairs measured 84,874,934/87,069,446 and
+84,525,778/87,089,996 main-thread instructions in text chunk collection
+with the cached flag and the control. The first pair made 627 and 630
+collection calls. The second made 627 calls in each arm and returned
+1,788 ASCII chunks in each. The second pair saved 2,564,218 instructions
+in the measured scope. All four captures passed the exact pixel, content
+and runtime checks. The guard exited zero at 460,603,392 sampled bytes.
+
+A separate headless diagnostic used a 29,183-byte ASCII paragraph.
+Each of the four captures returned 9,215 chunks and produced identical
+1024×768 RGBA. The two candidate/control pairs used 42,868,219/4,891,630,663
+and 43,134,937/4,892,237,569 main-thread instructions in chunk collection.
+The guard exited zero at 166,985,728 sampled bytes. This isolates the
+repeated scans on long text.
+
+The fourteen unprofiled Vox captures alternated both settings on the
+same executable, with fresh headless processes, private profiles and
+HTTP caches, retained OS caches, and a 1024×768 viewport at 1×. The timer
+included the 750 ms settle and stopped at the saved document PNG. All
+captures passed the exact pixel, content and runtime checks.
+
+| Pair | Cached ASCII flag (ms) | Repeated ASCII checks (ms) |
+| ---: | ---: | ---: |
+| 1 | 1685.913 | 1469.864 |
+| 2 | 1738.451 | 1561.958 |
+| 3 | 1494.002 | 1492.119 |
+| 4 | 1610.277 | 1720.142 |
+| 5 | 1460.100 | 1759.455 |
+| 6 | 1486.476 | 1725.443 |
+| 7 | 1489.861 | 1479.173 |
+
+The cached flag won three pairs and took 1.883 ms longer at the paired
+median (0.13% more elapsed time). Launch loads were 33.40–48.08 on
+18 CPUs. The guard exited zero at 423,903,232 sampled bytes. The
+whole-load comparison did not show an elapsed improvement.
+
+The separate Brave cohorts used the same production build and replay.
+Brave reported Chromium `158.0.8127.108` and kept the executable and
+framework hashes from the preceding cohort. All browser exits were
+zero. Every capture verified the 25 ordered posts and the five original
+script responses. Vox ran LibJS with JavaScriptCore uninitialized.
+Both cohorts alternated browser order and timed launch through the
+completed PNG, including CDP delivery in Brave.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Zero-settle Vox (ms) | Zero-settle Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1420.339 | 4709.608 | 993.233 | 1211.523 |
+| 2 | 1492.110 | 1656.368 | 1157.122 | 1658.444 |
+| 3 | 1576.739 | 1887.801 | 1058.174 | 1348.026 (pixel mismatch) |
+| 4 | 2145.230 | 1856.837 | 1028.568 | 1255.296 |
+| 5 | 2084.030 | 2054.065 | 1197.646 | 1747.854 |
+| 6 | 1699.632 | 1699.745 | 1331.785 | 1609.730 |
+| 7 | 1632.017 | 1789.725 | 1294.117 | 1397.372 |
+
+With the shared 750 ms settle, every capture passed the per-engine
+exact RGBA check. Vox won five pairs and took 8.81% less time by the
+paired median. The median lead was 157.709 ms and the median shortfall
+against 30% was 379.209 ms. The slowest Vox time divided by the fastest
+Brave time was 1.29514. Launch loads were 28.23–31.45. The guard adopted
+seven Brave roots and exited zero at 847,609,856 sampled bytes.
+
+The third zero-settle Brave capture differed by 768 RGBA pixels within
+the thumbnail at (69, 672)–(138, 741). Of these, 753 had a maximum
+channel error of 1, fourteen had 2 and one had 3. The diagnostic paired
+median was 18.06% less elapsed time. The slowest-Vox to fastest-Brave
+ratio was 1.09927. The pixel difference invalidates the cohort. Launch
+loads were 29.94–39.60. The guard adopted seven Brave roots and exited 2
+at 822,804,480 sampled bytes.
+
+The broad headless screenshot suite passed eight of eleven cases on
+the same executable against Ladybird revision `963d46a829f`. The three
+known upstream differences in `inline-node`, `ordered-list` and
+`text-decorations` produced identical RGBA with either setting. The
+broad and control guards exited 1 at 220,217,344 and 217,186,304
+sampled bytes.
+
+A fresh signed-out headless Vox launch on the same executable reached
+Reddit's login page. The browser and guard exited zero, with a guard
+peak of 229,556,224 sampled bytes. The listing timings remain limited
+to the archived replay.
+
 ## December 9 inherited flow for logical CSS properties
 
 Commit `ca8ae5af7` uses an HTML element's inherited writing mode and
