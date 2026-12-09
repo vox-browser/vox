@@ -4,6 +4,7 @@ module libjs
 import os
 
 const collect_indexed_module_export_names = os.getenv('VOX_LIBJS_COLLECT_INDEXED_EXPORT_NAMES') != '0'
+const defer_module_export_resolve_path = os.getenv('VOX_LIBJS_DEFER_EXPORT_RESOLVE_PATH') != '0'
 
 struct ModuleExportResolve {
 	target &SourceTextModule
@@ -15,6 +16,12 @@ struct ResolvedModuleExport {
 	name Utf16String
 	namespace bool
 	ambiguous bool
+}
+
+fn extend_module_export_resolve_path(visited []ModuleExportResolve, module_record &SourceTextModule, name Utf16String) []ModuleExportResolve {
+	mut seen := visited.clone()
+	seen << ModuleExportResolve{module_record, name}
+	return seen
 }
 
 fn (module_record &SourceTextModule) find_imported_source_module(request ModuleRequest) ?&SourceTextModule {
@@ -29,7 +36,11 @@ fn (module_record &SourceTextModule) find_imported_source_module(request ModuleR
 fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visited []ModuleExportResolve) ?ResolvedModuleExport {
 	if visited.len>=4096 || StackInfo.new().size_free()<512*1024 { return none }
 	if visited.any(voidptr(it.target)==voidptr(module_record) && it.name==name) { return none }
-	mut seen := visited.clone();seen << ModuleExportResolve{module_record,name}
+	// Only a dependency needs the current module in its ancestor list.
+	mut seen := ?[]ModuleExportResolve(none)
+	if !defer_module_export_resolve_path {
+		seen = extend_module_export_resolve_path(visited, module_record, name)
+	}
 	summary := module_record.module_summary() or { return none }
 	for export in summary.statements {
 		if export.is_import { continue }
@@ -39,12 +50,17 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 		if request := export.module_request {
 			target := module_record.find_imported_source_module(request) or { return none }
 			if entry.kind==.module_request_all { return ResolvedModuleExport{target:target,namespace:true} }
-			return target.resolve_module_export(entry.local_or_import_name or { return none },seen)
+			original := entry.local_or_import_name or { return none }
+			path := seen or { extend_module_export_resolve_path(visited, module_record, name) }
+			return target.resolve_module_export(original, path)
 		}
 		local := entry.local_or_import_name or { return none }
 		if binding := summary.find_local_import(local) {
 			target := module_record.find_imported_source_module(binding.request) or { return none }
-			if original := binding.import_name { return target.resolve_module_export(original,seen) }
+			if original := binding.import_name {
+				path := seen or { extend_module_export_resolve_path(visited, module_record, name) }
+				return target.resolve_module_export(original, path)
+			}
 			return ResolvedModuleExport{target:target,namespace:true}
 		}
 		return ResolvedModuleExport{target:module_record,name:local}
@@ -55,7 +71,12 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 		if export.is_import { continue }
 		if !export.exports.any(it.kind==.module_request_all_but_default) { continue }
 		target := module_record.find_imported_source_module(export.module_request or { continue }) or { continue }
-		resolution := target.resolve_module_export(name,seen) or { continue }
+		path := seen or {
+			extended := extend_module_export_resolve_path(visited, module_record, name)
+			seen = extended
+			extended
+		}
+		resolution := target.resolve_module_export(name,path) or { continue }
 		if resolution.ambiguous { return resolution }
 		if prior := star {
 			if voidptr(prior.target)!=voidptr(resolution.target) || prior.name!=resolution.name || prior.namespace!=resolution.namespace {

@@ -266,6 +266,26 @@ fn test_module_graph_ambiguous_stars_are_omitted_and_named_imports_fail_before_e
 	assert root.export_value(mut fixture.vm,utf16_string('default'))!.is_undefined()
 }
 
+fn test_module_export_resolution_continues_after_a_cyclic_star_branch() {
+	mut fixture := new_module_graph_fixture({
+		'/entry.js': 'import {value as local} from "./relay.js"; export {local as value};'
+		'/relay.js': 'import "./leaf.js"; export * from "./cycle.js"; export * from "./leaf.js";'
+		'/cycle.js': 'export * from "./relay.js";'
+		'/leaf.js': 'export let value=41; export function increment(){value++}'
+	})!
+	mut entry := fixture.load_and_link('/entry.js')!
+	evaluation := entry.evaluate(mut fixture.vm)!
+	assert evaluation.promise.state == .fulfilled
+	before := entry.export_value(mut fixture.vm, utf16_string('value'))!
+	assert before.as_double() == 41
+	leaf := fixture.modules['/leaf.js']!
+	increment := leaf.export_value(mut fixture.vm, utf16_string('increment'))!
+	call(mut fixture.vm, increment, js_undefined(), [])!
+	after := entry.export_value(mut fixture.vm, utf16_string('value'))!
+	assert after.as_double() == 42
+	assert entry.resolve_module_export(utf16_string('missing'), []) == none
+}
+
 fn test_module_graph_loading_can_complete_asynchronously_and_rejects_once() {
 	mut fixture := new_module_graph_fixture({
 		'/a.js':'import "./b.js";import "./c.js";'
