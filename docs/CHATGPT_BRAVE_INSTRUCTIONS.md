@@ -71694,3 +71694,200 @@ requested sign-in before it returned a reply. The browser exited
 zero, the verifier drained one bytecode helper, and the verifier
 and guard returned 1 for the sign-in prompt. Peak sampled RSS was
 834,895,872 bytes.
+
+### Skip completed module graphs during later loads (2026-12-09)
+
+LibJS now records the source module's NEW-to-UNLINKED loading
+transition after all dependency requests in the graph finish.
+Later loads can skip that module's already loaded dependency
+graph. A regression with deferred host callbacks fails a
+transitive load, adds the missing dependency, and verifies
+successful retry and a live re-export from a second root.
+
+#### Shared-dependency component
+
+A 96-module synthetic dependency graph had six tiers of 16
+modules. Each module past the first tier imported eight modules
+from the preceding tier. The test first loaded the graph through
+one root and then loaded 128 fresh roots, each importing eight
+modules from the last tier. Every run checked the identity and
+order of 1,024 direct dependencies of the later roots. The same
+production-preallocation executable alternated
+`VOX_LIBJS_SKIP_LOADED_MODULE_GRAPHS=0` and `1` across seven
+fresh-process pairs. Both retained the dependency list introduced
+by `2991e86a8`. No author code ran inside this component.
+
+| Pair | First load, traverse / skip | Later loads, traverse / skip |
+| ---: | ---: | ---: |
+| 1 | 3,004,193 / 2,705,114 | 73,767,721 / 3,900,133 |
+| 2 | 2,812,921 / 2,691,231 | 74,147,066 / 3,921,801 |
+| 3 | 2,688,599 / 2,713,415 | 73,959,245 / 3,906,349 |
+| 4 | 2,693,523 / 2,729,243 | 73,941,032 / 3,946,703 |
+| 5 | 2,737,104 / 2,694,688 | 74,046,228 / 3,926,401 |
+| 6 | 2,848,031 / 2,813,608 | 73,817,109 / 3,894,964 |
+| 7 | 2,694,582 / 2,695,694 | 74,287,167 / 3,885,495 |
+
+The later-load median fell from 73,959,245 to 3,906,349 retired
+thread instructions (94.72%). First-load medians were 2,737,104
+and 2,705,114. The runtime guard exited zero and sampled
+27,869,184 bytes peak RSS.
+
+The guarded module graph, bytecode cache, and dynamic import
+suites passed under both settings in default GC, `-gc none`,
+and managed `-prod -prealloc -gc none -d vox_js_heap`. The
+ordinary compiler was V 0.5.3 `7ffce10`. The preallocation
+compiler SHA-256 was
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+Compiles used Clang and `-enable-globals -memory-limit 10G`.
+The exact upstream AST command,
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`,
+returned 1 with 99 passes and the existing `classes.js` mismatch.
+
+#### Production archive controls
+
+Commit `bf9c30905` was built in 33 managed production C units.
+Receipt `20261209-024556-8ce52828` passed headless smoke. The source
+seal was `c914707b3128f03c932e9e92fe36ff8fea98f3ba188657f529f4b485786cca8f`
+and the Vox executable SHA-256 was
+`b1ababffe9c985d6f2e09653e68243f5292c04a511ad467b09f92d0f8952e5be`.
+The receipt's verified input head `f917f9735` included a separate
+documentation commit. The archive manifest and pixel reference
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+The same Vox executable ran both policies on the original archive
+and script bytes at their original origins. Each cold run used an
+empty private profile and HTTP cache, an unfocused 1024×768
+CSS-pixel viewport at 2× scale, and a five-second settle. OS file
+and shader caches were retained. Core Graphics checked actual
+window bounds on the built-in display. The launch endpoint runs
+from exclusive coalition creation through encoded document PNG.
+
+| Cold pair | Traverse instructions | Skip instructions | Native bodies compiled, traverse / skip |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,419,661,046 | 24,251,951,231 | 6,822 / 7,074 |
+| 2 | 23,496,917,179 | 23,351,414,030 | 5,800 / 6,816 |
+| 3 | 23,739,909,492 | 24,340,889,325 | 6,309 / 6,817 |
+| 4 | 23,795,464,475 | 23,387,267,687 | 6,692 / 6,824 |
+
+The cold controls split two pairs each way. The median rose
+from 23,618,413,335.5 to 23,819,609,459 instructions (0.85%).
+Native compilation varied. All eight captures passed unchanged
+pixel, content, coalition ownership, and display checks. The
+driver and guard exited zero. The guard adopted 16 processes
+and sampled 746,897,408 bytes peak RSS. One-minute load at launch
+ranged from 30.57 to 47.78 on 18 CPUs.
+
+Two separate instrumented pairs recorded main-thread scopes at each
+entry to the graph-loading continuation. Nested intervals were
+merged before summing so recursive calls were counted once.
+Those scopes include synchronous host work and diagnostic logging.
+
+| Instrumented pair | Graph calls, traverse / skip | Main-thread instructions, traverse / skip |
+| ---: | ---: | ---: |
+| 1 | 2,540 / 1,006 | 659,190,846 / 470,686,621 |
+| 2 | 2,540 / 1,005 | 659,421,057 / 455,496,655 |
+
+The scope median fell from 659,305,951.5 to 463,091,638
+instructions (29.76%). All four captures passed the same gates.
+The guard adopted eight processes, sampled 843,710,464 bytes
+peak RSS and exited zero.
+
+#### Seven cold pairs against Brave
+
+The same published Vox build used the default skip policy. Brave
+158.1.100.62 reported Chromium 158.0.8127.108 and V8 15.8.62.84.
+Brave's launcher SHA-256 was
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and its framework SHA-256 was
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The driver pinned both bundles and their native dependencies
+throughout the cohort. The launch policy matched the cold Vox
+controls. Vox read instructions at the native PNG marker. Brave's
+interval brackets completion of CDP screenshot delivery, including
+its blank-window and target setup. Both counters include exited
+tasks in their audited browser coalitions. GPU and outside-service
+work is excluded.
+
+| Pair | Vox launch instructions | Brave launch interval | Vox native bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,181,805,496 | 17,096,611,713–17,105,123,606 | 6,439 |
+| 2 | 23,812,422,924 | 16,855,119,489–16,855,236,611 | 6,697 |
+| 3 | 23,431,755,934 | 17,040,448,540–17,045,318,429 | 6,693 |
+| 4 | 23,808,971,380 | 17,123,381,011–17,123,887,028 | 6,562 |
+| 5 | 23,534,621,919 | 16,952,271,146–16,962,211,395 | 6,816 |
+| 6 | 24,581,492,402 | 16,946,118,459–16,961,380,557 | 6,693 |
+| 7 | 24,364,205,990 | 17,009,828,832–17,012,991,662 | 7,329 |
+
+Vox's median was 23,808,971,380. Brave's median lower bound
+was 17,009,828,832. The highest Vox count divided by the lowest
+Brave lower bound was 1.45840. This failed both the driver's
+95% gate and the repository's 90% default target. Every browser
+exited zero and all 14 captures passed unchanged pixel,
+content, ownership, and built-in display checks. The driver
+and guard returned 1 for the performance gate. The guard
+adopted 57 processes and sampled 876,904,448 bytes peak RSS.
+One-minute load at launch ranged from 22.62 to 33.69 on 18 CPUs.
+
+#### Compiled-cache revisit and live ChatGPT
+
+A fresh process reopened a private copy of the first cold skip
+trial's native cache with the compiler set to `/usr/bin/false`
+and lookup-only mode enabled. The completed archived document
+ran under LibJS with zero reported script errors. Capture and
+shutdown both recorded 3,932 native cache hits, 471 misses,
+350,438 native entries and zero compiler invocations. The
+browser and guard exited zero. Peak sampled RSS was 587,268,096
+bytes.
+
+Live ChatGPT loaded and submitted the signed-out prompt using
+the same executable on the built-in display. The document was
+complete under LibJS and reported zero script errors. The site
+requested sign-in before returning a reply. The browser exited
+zero and the verifier drained one bytecode helper. The verifier
+and guard returned 1 for the sign-in prompt. Peak sampled RSS
+was 820,002,816 bytes.
+
+#### Matched compiler-disabled controls
+
+Each fresh process received a private copy of the same first cold
+skip trial's trained native cache. Both policies used lookup-only
+mode and `/usr/bin/false`. HTTP caches and profiles were empty.
+The original viewport, settle time, replay policy and launch
+endpoint matched the cold controls.
+
+| Warm pair | Traverse launch instructions | Skip launch instructions | Native cache hits, traverse / skip | Misses, traverse / skip |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 21,101,700,591 | 21,170,639,486 | 3,924 / 3,926 | 471 / 471 |
+| 2 | 21,683,613,197 | 21,783,143,779 | 3,934 / 3,932 | 472 / 471 |
+| 3 | 21,071,087,487 | 21,853,510,784 | 3,926 / 3,932 | 472 / 471 |
+| 4 | 20,877,575,201 | 21,763,858,455 | 3,927 / 3,934 | 472 / 473 |
+
+The median rose from 21,086,394,039 to 21,773,501,117
+instructions (3.26%). The skip setting used more launch
+instructions in every pair. Each process reported zero compiler
+invocations, and every capture passed unchanged pixel, content,
+ownership and built-in display checks. The driver and guard
+exited zero. The guard adopted 16 processes and sampled
+597,245,952 bytes peak RSS. One-minute load at launch ranged
+from 31.19 to 43.52 on 18 CPUs.
+
+The matched warm regression led to commit `0ea717a94`, which
+restored traversal as the default and kept skipping available
+with `VOX_LIBJS_SKIP_LOADED_MODULE_GRAPHS=1`. The focused graph
+suite passed with the environment variable absent and with it set
+to `1` in all three memory modes.
+
+Receipt `20261209-025816-d08d4f96` published the restored
+default in 33 parallel production C units and passed headless
+smoke. Its verified input head was `01402dd34` and executable
+SHA-256 was
+`fc7e27f440e379d272267c539898d9572e00ccd768d31676a666fbec00504dcb`.
+The live verifier opened a fresh built-in-display window on
+that executable. ChatGPT loaded completely under LibJS with
+zero reported script errors, accepted the prompt submission,
+and requested sign-in before a reply. The browser exited zero,
+the verifier drained one bytecode helper, and the verifier and
+guard returned 1 for sign-in. Peak sampled RSS was 822,509,568
+bytes.
