@@ -73257,3 +73257,55 @@ lower count (16,910,602,128), and Vox was lower in five of seven pairs.
 The ranges overlap: the highest Vox count is above the lowest Brave count.
 This is parity on the repeat visit, not a robust win. All fourteen captures
 matched.
+
+### Tokenized preloads for the homepage (2026-12-09)
+
+Navigation resource discovery tokenizes the response instead of parsing a
+throwaway document. The homepage still took the full parser: its head has
+`<noscript><link rel="stylesheet">` and an `origin-trial` pragma, and its
+body has 65 inline `<svg>`, a `<select>` and two `<template>`s. Each sent
+discovery to a full parse of the 465 KB response, including the computed
+styles used to classify resources, before the page's own parse.
+
+`8a4ca1edc` follows these contexts as the parser reads them with scripting
+enabled. It ignores pragmas that have no processing state. The tokenized
+discovery of the archived homepage equals the full parser's URLs and types.
+Control: `VOX_RETAIN_TOKENIZED_PRELOAD_CONTEXT_REJECTIONS=1`.
+
+Same-bundle cohort (`8a4ca1edc`, load 11–13):
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 16,546,921,594 | 16,325,725,171 |
+| 2 | 16,961,156,120 | 16,301,499,741 |
+| 3 | 16,987,808,849 | 16,350,359,237 |
+| 4 | 16,967,098,161 | 16,023,948,529 |
+| 5 | 16,929,624,633 | 16,134,789,894 |
+| 6 | 16,999,613,195 | 16,037,466,636 |
+| 7 | 16,982,666,378 | 16,359,177,676 |
+
+The candidate median (16,301,499,741) is 3.92% lower, lower in all seven
+pairs, and the highest candidate count is below the lowest control count.
+Every capture matched the reference pixels and content.
+
+Matched cohort against Brave on the same bundle and seeds, with the
+compiled-stylesheet cache seeded (load 9–13):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 15,626,711,228 | 17,264,032,842 |
+| 2 | 15,826,079,666 | 16,840,434,285 |
+| 3 | 15,812,081,741 | 16,858,739,638 |
+| 4 | 16,017,678,952 | 16,848,793,711 |
+| 5 | 15,827,710,243 | 16,868,122,961 |
+| 6 | 15,814,718,066 | 17,004,715,039 |
+| 7 | 15,812,975,848 | 16,959,606,269 |
+
+Vox's median upper count (15,814,718,066) is 6.24% below Brave's median
+lower count (16,868,122,961). Vox was lower in all seven pairs, and its
+highest count (16,017,678,952) is below Brave's lowest (16,840,434,285), a
+4.9% conservative margin. The repository's default 10% gate
+(`10 * max(Vox) <= 9 * min(Brave)`) is not met. All fourteen captures
+matched. The result holds for the frozen archive replayed as a repeat
+visit with seeded native and stylesheet caches. It does not cover the
+cold first visit (about 19.5 billion) or the live site.
