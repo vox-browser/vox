@@ -218,15 +218,16 @@ if avif_root=$(v_tool macos_dependency_prefix libavif 2>/dev/null); then
     v_tool build_native_avif --sdk-root "$avif_root" --output "$avif_library"
 fi
 # AppKit's -[NSApplication init] blocks on a TCC launch-disclosure check that
-# took 45-60 ms for this bundle identifier. native/launch_interpose_darwin.c
-# makes that call on a background queue. dyld applies interposing only from
+# took 45-60 ms for this bundle identifier, and the run loop's first App Nap
+# policy update on 6-13 ms of RunningBoard XPC. native/launch_interpose_darwin.c
+# makes those calls on background queues. dyld applies interposing only from
 # libraries loaded at launch, so the executable links this one as needed. The
 # load is weak: the build runs the executable before the bundle holds the
-# library, and without it the call stays synchronous.
+# library, and without it the calls stay synchronous.
 launch_library="$build_dir/libVoxLaunch.dylib"
 clang -std=c11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -dynamiclib \
     "$repo_dir/native/launch_interpose_darwin.c" \
-    -Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded \
+    -Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded -Wl,-U,_rbs_acquire_appnap_assertion \
     -Wl,-install_name,@rpath/libVoxLaunch.dylib -o "$launch_library"
 extra_ldflags="$extra_ldflags -L$build_dir -Wl,-needed-lVoxLaunch -Wl,-weak-lVoxLaunch"
 # FFmpeg's libraries load on first use (native/include/native_ffmpeg_darwin.h),

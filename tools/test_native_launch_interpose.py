@@ -1,4 +1,4 @@
-"""Check libVoxLaunch.dylib's deferral of AppKit's TCC launch-disclosure call."""
+"""Check libVoxLaunch.dylib's deferral of AppKit's TCC and App Nap launch calls."""
 import os
 from pathlib import Path
 import plistlib
@@ -26,7 +26,7 @@ class LaunchInterposeTests(unittest.TestCase):
         subprocess.run(['clang', '-std=c11', '-O2', '-fPIC', '-fvisibility=hidden', '-Wall', '-Wextra',
                         '-Werror', '-dynamiclib', str(cls.root / 'native/launch_interpose_darwin.c'),
                         '-Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded',
-                        '-Wl,-install_name,@rpath/libVoxLaunch.dylib', '-o', str(cls.library)],
+                        '-Wl,-U,_rbs_acquire_appnap_assertion', '-Wl,-install_name,@rpath/libVoxLaunch.dylib', '-o', str(cls.library)],
                        check=True)
         cls.binary = cls.output / 'probe'
         subprocess.run(['clang', '-O2', '-fobjc-arc', '-Wall', '-Wextra', '-Werror',
@@ -61,7 +61,7 @@ class LaunchInterposeTests(unittest.TestCase):
                            check=True, capture_output=True)
         subprocess.run(['codesign', '--force', '--sign', '-', str(app)], check=True, capture_output=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith('DYLD_')
-               and k != 'VOX_RETAIN_SYNC_TCC_LAUNCH_DISCLOSURE'}
+               and k not in ('VOX_RETAIN_SYNC_TCC_LAUNCH_DISCLOSURE', 'VOX_RETAIN_SYNC_APP_NAP_ASSERTION')}
         env.update(environment)
         completed = subprocess.run([str(macos / 'probe')], env=env, capture_output=True, text=True,
                                    timeout=30)
@@ -69,27 +69,32 @@ class LaunchInterposeTests(unittest.TestCase):
         return completed.stdout.strip()
 
     def test_appkit_defers_the_disclosure_call_and_tcc_still_answers_it(self):
-        self.assertEqual(self.launch(), 'deferred=1 completed=1')
+        self.assertEqual(self.launch(), 'deferred=1 completed=1 app_nap=deferred')
 
     def test_the_control_keeps_the_synchronous_call(self):
-        self.assertEqual(self.launch(VOX_RETAIN_SYNC_TCC_LAUNCH_DISCLOSURE='1'), 'deferred=0 completed=0')
+        self.assertEqual(self.launch(VOX_RETAIN_SYNC_TCC_LAUNCH_DISCLOSURE='1'),
+                         'deferred=0 completed=0 app_nap=deferred')
+
+    def test_the_app_nap_control_keeps_the_synchronous_policy_update(self):
+        self.assertEqual(self.launch(VOX_RETAIN_SYNC_APP_NAP_ASSERTION='1'),
+                         'deferred=1 completed=1 app_nap=synchronous')
 
     def test_an_executable_without_the_library_still_launches(self):
         self.assertEqual(self.launch(library=False), 'library=missing')
 
-    def test_the_library_stays_linked_and_its_tcc_import_is_optional(self):
+    def test_the_library_stays_linked_and_its_system_imports_are_optional(self):
         commands = subprocess.run(['otool', '-l', str(self.binary)], capture_output=True,
                                   text=True, check=True).stdout
         self.assertRegex(commands, r'cmd LC_LOAD_WEAK_DYLIB\s+cmdsize \d+\s+name @rpath/libVoxLaunch\.dylib')
         symbols = subprocess.run(['nm', '-m', str(self.library)], capture_output=True, text=True,
                                  check=True).stdout
-        self.assertRegex(symbols, r'\(undefined\) weak external _TCCAccessLaunchDisclosurePromptIfNeeded'
-                                  r' \(dynamically looked up\)')
+        for symbol in ('_TCCAccessLaunchDisclosurePromptIfNeeded', '_rbs_acquire_appnap_assertion'):
+            self.assertRegex(symbols, r'\(undefined\) weak external ' + symbol + r' \(dynamically looked up\)')
         # The linker moves the section to __DATA_CONST; dyld reads it there.
         load_commands = subprocess.run(['otool', '-l', str(self.library)], capture_output=True,
                                        text=True, check=True).stdout
         self.assertRegex(load_commands, r'sectname __interpose\s+segname __DATA')
-        for flag in ('-Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded',
+        for flag in ('-Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded', '-Wl,-U,_rbs_acquire_appnap_assertion',
                      '-Wl,-needed-lVoxLaunch -Wl,-weak-lVoxLaunch',
                      '@rpath/libVoxLaunch.dylib', 'codesign --force --sign - "$binary_dir/libVoxLaunch.dylib"'):
             self.assertIn(flag, self.script)

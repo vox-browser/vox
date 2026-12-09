@@ -17,18 +17,33 @@
  * background queue and lets AppKit continue. VOX_RETAIN_SYNC_TCC_LAUNCH_
  * DISCLOSURE=1 calls it synchronously as before.
  *
- * The TCC symbol is weak and resolved by dynamic lookup: where macOS lacks
- * it, the replacee is null and dyld ignores the tuple. Calls from this image
- * are never interposed, so the deferred call reaches TCC. */
+ * Both symbols are weak and resolved by dynamic lookup: where macOS lacks
+ * one, its replacee is null and dyld ignores that tuple. Calls from this
+ * image are never interposed, so the deferred calls reach the system.
+ *
+ * When the run loop starts, CoreFoundation applies the process's App Nap
+ * policy with rbs_acquire_appnap_assertion(), a synchronous XPC to
+ * runningboardd that it looks up with dlsym() (dyld interposes that lookup
+ * too). For Vox the first call took 6-13 ms of the main thread before the
+ * first window, against 0.6 ms in a minimal application; later calls with an
+ * unchanged policy return without a round trip. The caller only logs a
+ * nonzero status, and RunningBoardServices keeps the assertion itself. The
+ * browser copies the 64-byte policy and applies each one in order on a
+ * serial queue. VOX_RETAIN_SYNC_APP_NAP_ASSERTION=1 applies it synchronously. */
 #include <dispatch/dispatch.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 extern void TCCAccessLaunchDisclosurePromptIfNeeded(void) __attribute__((weak_import));
+extern int rbs_acquire_appnap_assertion(int task, int kind, const void *policy, int words)
+    __attribute__((weak_import));
 
 static atomic_int vox_launch_disclosures_deferred;
 static atomic_int vox_launch_disclosures_completed;
+static atomic_int vox_launch_app_nap_policies_deferred;
+static atomic_int vox_launch_app_nap_policies_applied;
 
 static void vox_launch_disclosure_prompt_if_needed(void)
 {
@@ -44,12 +59,40 @@ static void vox_launch_disclosure_prompt_if_needed(void)
     });
 }
 
+// RunningBoardServices accepts this kind and size: 16 words of policy.
+enum { vox_app_nap_policy_kind = 3, vox_app_nap_policy_words = 16 };
+
+static int vox_launch_acquire_app_nap_assertion(int task, int kind, const void *policy, int words)
+{
+    const char *retain = getenv("VOX_RETAIN_SYNC_APP_NAP_ASSERTION");
+    if ((retain && strcmp(retain, "1") == 0) || kind != vox_app_nap_policy_kind
+        || words != vox_app_nap_policy_words || !policy) {
+        return rbs_acquire_appnap_assertion(task, kind, policy, words);
+    }
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("org.ladybirdbrowser.vox.app-nap-policy",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    struct { uint32_t words[vox_app_nap_policy_words]; } copy;
+    memcpy(&copy, policy, sizeof copy);
+    atomic_fetch_add(&vox_launch_app_nap_policies_deferred, 1);
+    dispatch_async(queue, ^{
+        if (rbs_acquire_appnap_assertion(task, kind, &copy, words) == 0)
+            atomic_fetch_add(&vox_launch_app_nap_policies_applied, 1);
+    });
+    return 0;
+}
+
 __attribute__((used)) static struct {
     const void *replacement;
     const void *replacee;
 } vox_launch_interposers[] __attribute__((section("__DATA,__interpose"))) = {
     {(const void *)vox_launch_disclosure_prompt_if_needed,
         (const void *)TCCAccessLaunchDisclosurePromptIfNeeded},
+    {(const void *)vox_launch_acquire_app_nap_assertion,
+        (const void *)rbs_acquire_appnap_assertion},
 };
 
 /* Diagnostics for tests: AppKit calls answered on a background queue, and
@@ -62,4 +105,15 @@ __attribute__((visibility("default"))) int vox_launch_deferred_disclosures(void)
 __attribute__((visibility("default"))) int vox_launch_completed_disclosures(void)
 {
     return atomic_load(&vox_launch_disclosures_completed);
+}
+
+/* App Nap policies queued for RunningBoardServices, and how many it accepted. */
+__attribute__((visibility("default"))) int vox_launch_deferred_app_nap_policies(void)
+{
+    return atomic_load(&vox_launch_app_nap_policies_deferred);
+}
+
+__attribute__((visibility("default"))) int vox_launch_applied_app_nap_policies(void)
+{
+    return atomic_load(&vox_launch_app_nap_policies_applied);
 }
