@@ -230,6 +230,19 @@ clang -std=c11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -dynamiclib \
     -Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded -Wl,-U,_rbs_acquire_appnap_assertion \
     -Wl,-install_name,@rpath/libVoxLaunch.dylib -o "$launch_library"
 extra_ldflags="$extra_ldflags -L$build_dir -Wl,-needed-lVoxLaunch -Wl,-weak-lVoxLaunch"
+# Opaque document snapshots compress through libVoxSnapshotDeflate.dylib
+# (native/snapshot_deflate_darwin.cpp with the pinned static libdeflate). The
+# capture encoder loads it beside the executable on its first snapshot; without
+# it, snapshots use the parallel zlib bands, which cost about six times the
+# instructions on a typical page capture.
+snapshot_deflate_library=""
+if snapshot_deflate_root=$(python3 "$repo_dir/tools/build_snapshot_deflate.py"); then
+    snapshot_deflate_library="$build_dir/libVoxSnapshotDeflate.dylib"
+    clang++ -std=c++20 -O3 -fno-rtti -fno-exceptions -fPIC -dynamiclib -fvisibility=hidden \
+        -I"$snapshot_deflate_root/libdeflate-1.24" "$repo_dir/native/snapshot_deflate_darwin.cpp" \
+        "$snapshot_deflate_root/snapshot-build/libdeflate.a" "-Wl,-unexported_symbol,_libdeflate_*" \
+        -Wl,-install_name,@rpath/libVoxSnapshotDeflate.dylib -o "$snapshot_deflate_library"
+fi
 # FFmpeg's libraries load on first use (native/include/native_ffmpeg_darwin.h),
 # at the major versions of these headers; only the headers are needed here.
 if ffmpeg_root=$(v_tool macos_dependency_prefix ffmpeg 2>/dev/null); then
@@ -554,6 +567,19 @@ else
     rm -f "$binary_dir/libVoxAVIF.dylib"
 fi
 
+if [ -n "$snapshot_deflate_library" ]; then
+    snapshot_deflate_tmp=$(mktemp "$binary_dir/.snapshot-deflate.XXXXXX")
+    cp "$snapshot_deflate_library" "$snapshot_deflate_tmp"
+    chmod 755 "$snapshot_deflate_tmp"
+    mv -f "$snapshot_deflate_tmp" "$binary_dir/libVoxSnapshotDeflate.dylib"
+    if command -v codesign >/dev/null 2>&1; then
+        codesign --force --sign - "$binary_dir/libVoxSnapshotDeflate.dylib" >/dev/null
+    fi
+    cp "$snapshot_deflate_root/libdeflate-1.24/COPYING" "$resources_dir/libdeflate-LICENSE.txt"
+else
+    rm -f "$binary_dir/libVoxSnapshotDeflate.dylib" "$resources_dir/libdeflate-LICENSE.txt"
+fi
+
 launch_resource_tmp=$(mktemp "$binary_dir/.launch.XXXXXX")
 cp "$launch_library" "$launch_resource_tmp"
 chmod 755 "$launch_resource_tmp"
@@ -564,7 +590,7 @@ fi
 
 # Earlier bundles shipped Skia bridges; Vox no longer builds or loads them.
 rm -f "$binary_dir/libLadybirdVSkiaText.dylib" "$binary_dir/libVoxGraphite.dylib" \
-    "$binary_dir/libVoxGraphiteDawn.dylib" "$resources_dir/libdeflate-LICENSE.txt"
+    "$binary_dir/libVoxGraphiteDawn.dylib"
 
 if [ -n "$v8_library" ]; then
     v8_resource_tmp=$(mktemp "$binary_dir/.v8-backend.XXXXXX")
