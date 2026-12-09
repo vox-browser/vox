@@ -7,6 +7,9 @@ const recheck_register_parameter_names = os.getenv('VOX_LIBJS_RECHECK_REGISTER_P
 const direct_compiler_parameter_lookup = os.getenv('VOX_LIBJS_DIRECT_COMPILER_PARAMETER_LOOKUP') != '0'
 const index_function_var_names = os.getenv('VOX_LIBJS_INDEX_FUNCTION_VAR_NAMES') != '0'
 const function_var_index_minimum = 16
+// VOX_LIBJS_ARGUMENTS_VAR_REGISTERS=0 keeps the vars of functions with an
+// observable arguments object in their environment.
+const arguments_var_registers = os.getenv('VOX_LIBJS_ARGUMENTS_VAR_REGISTERS') != '0'
 
 // Parser scope analysis marks uncaptured bindings that cannot be observed by
 // eval or with. Complex parameter lists stay on their existing environment
@@ -25,6 +28,10 @@ struct FunctionRegisterBinding {
 $if test {
 	__global register_bindings_disabled_for_test bool
 	__global register_bindings_legacy_scope_for_test bool
+	__global arguments_var_registers_disabled_for_test bool
+	pub fn set_arguments_var_registers_for_testing(enabled bool) {
+		arguments_var_registers_disabled_for_test = !enabled
+	}
 	pub fn set_register_bindings_for_testing(enabled bool) {
 		register_bindings_disabled_for_test = !enabled
 	}
@@ -37,6 +44,12 @@ $if test {
 		data := scope.function_scope_data or { return false }
 		return data.functions_to_initialize.len > 0 || scope.annexb_function_names.len > 0
 	}
+}
+
+@[inline]
+fn arguments_var_registers_disabled_for_testing() bool {
+	$if test { return arguments_var_registers_disabled_for_test }
+	return false
 }
 
 fn (function &ECMAScriptFunction) prepare_register_bindings(mut generator BytecodeGenerator, exclusions LexicalRegisterExclusions) {
@@ -56,10 +69,16 @@ fn (function &ECMAScriptFunction) prepare_register_bindings(mut generator Byteco
 		}
 	}
 	scope := function.data.body.kind.scope() or { return }
-	// Complex parameter lists and observable arguments keep parameters and vars
-	// in the environment; the body's own let/const bindings can still be slots.
-	if function.data.simple_parameters() && function.arguments_are_unobservable(scope) {
-		function.prepare_parameter_and_var_registers(scope, mut generator.register_bindings)
+	// Complex parameter lists keep parameters and vars in the environment;
+	// the body's own let/const bindings can still be slots. An observable
+	// arguments object maps or copies the parameters from the environment, so
+	// only its vars move to registers, as upstream LibJS does.
+	if function.data.simple_parameters() {
+		if function.arguments_are_unobservable(scope) {
+			function.prepare_parameter_and_var_registers(scope, mut generator.register_bindings, true)
+		} else if arguments_var_registers && !arguments_var_registers_disabled_for_testing() {
+			function.prepare_parameter_and_var_registers(scope, mut generator.register_bindings, false)
+		}
 	}
 	call_binding_count := generator.register_bindings.len
 	generator.add_lexical_registers(&function.data.body, scope, exclusions)
@@ -87,7 +106,7 @@ fn (function &ECMAScriptFunction) prepare_register_bindings(mut generator Byteco
 	generator.executable.registers_and_locals_count += u32(generator.register_bindings.len)
 }
 
-fn (function &ECMAScriptFunction) prepare_parameter_and_var_registers(scope &ScopeData, mut bindings []FunctionRegisterBinding) {
+fn (function &ECMAScriptFunction) prepare_parameter_and_var_registers(scope &ScopeData, mut bindings []FunctionRegisterBinding, with_parameters bool) {
 	data := scope.function_scope_data or { return }
 	// Arrow functions and functions with nested declarations keep their
 	// uncaptured parameters and vars in registers, as upstream LibJS does. A
@@ -116,6 +135,12 @@ fn (function &ECMAScriptFunction) prepare_parameter_and_var_registers(scope &Sco
 		return
 	}
 	for index, parameter in function.data.parameters {
+		if !with_parameters {
+			// Environment parameters and the arguments binding keep their
+			// names; a var spelled the same way shares that binding.
+			if parameter.binding is IdentifierBinding { hoisted << parameter.binding.identifier.name }
+			continue
+		}
 		if parameter.binding is IdentifierBinding {
 			identifier := parameter.binding.identifier
 			if identifier.local_type != 1 || identifier.is_inside_scope_with_eval { continue }
@@ -129,6 +154,7 @@ fn (function &ECMAScriptFunction) prepare_parameter_and_var_registers(scope &Sco
 			}
 		}
 	}
+	if !with_parameters { hoisted << arguments_binding_name }
 	mut var_names := PositionTable{}
 	mut scratch := platform.ThreadScratchScope{}
 	if index_function_var_names && data.vars_to_initialize.len >= function_var_index_minimum
