@@ -4,7 +4,7 @@
 //
 // Polls the window server's on-screen list (owner PID, layer and bounds need
 // no screen-recording permission) about every 2 ms and prints one JSON line
-// per change: {"t":NANOSECONDS,"windows":[[pid,x,y,width,height],...]}. Only
+// per change: {"t":NANOSECONDS,"origin":UPTIME_NS,"windows":[[pid,x,y,width,height],...]}. Only
 // ordinary (layer 0) windows with a visible alpha are reported, in front-to-
 // back order. Used to verify that switching tab processes never leaves the
 // browser window absent from the screen.
@@ -59,7 +59,8 @@ int main(int argc, char **argv) {
         if (windows) CFRelease(windows);
         snprintf(current + used, sizeof current - used, "]");
         if (strcmp(current, previous) != 0) {
-            printf("{\"t\":%llu,\"windows\":%s}\n", (unsigned long long)(now - start), current);
+            printf("{\"t\":%llu,\"origin\":%llu,\"windows\":%s}\n", (unsigned long long)(now - start),
+                   (unsigned long long)start, current);
             fflush(stdout);
             strcpy(previous, current);
         }

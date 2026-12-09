@@ -3,6 +3,10 @@
 
 Run through tools/run_memory_bounded.py on macOS. Retains logs and snapshots in
 --output; browser windows use the display away from the pointer.
+
+--spare-tabs enables the spare new-tab process (off by default in test
+windows) and requires Command-T to show the ready spare within
+--spare-latency-ms of the key event, measured on the window server.
 """
 import argparse
 import hashlib
@@ -19,6 +23,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=repo / 'Build/v/Vox.app/Contents/MacOS/Vox')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--spare-tabs', action='store_true')
+    parser.add_argument('--spare-latency-ms', type=float, default=150)
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -47,8 +53,12 @@ def main():
     env = dict(os.environ, VOX_TEST_WINDOW='1', VOX_PROFILE_DIR=str(output / 'profile'),
                LADYBIRD_CACHE_DIR=str(output / 'cache'), VOX_TAB_PROBE_DIR=str(output),
                DYLD_INSERT_LIBRARIES=str(library))
-    for name in ('VOX_TAB_GROUP', 'VOX_TAB_ID', 'VOX_PROFILE_SCROLL', 'VOX_PROFILE_INSTRUCTIONS'):
+    for name in ('VOX_TAB_GROUP', 'VOX_TAB_ID', 'VOX_PROFILE_SCROLL', 'VOX_PROFILE_INSTRUCTIONS',
+                 'VOX_SPARE_TAB'):
         env.pop(name, None)
+    if args.spare_tabs:
+        env['VOX_SPARE_TAB'] = '1'
+    spare_checks = []
     log = (output / 'browser.log').open('w')
     root = subprocess.Popen([str(binary), '--window-width=800', '--window-height=684', str(page)],
                             env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -75,6 +85,8 @@ def main():
         try:
             data = json.loads((folder / 'state.json').read_text())
             known.update(tab['pid'] for tab in data['tabs'])
+            if spare_pid(data):
+                known.add(spare_pid(data))
             return data
         except (OSError, ValueError):
             return None
@@ -104,6 +116,9 @@ def main():
         temporary = output / f'{pid}.command.tmp'
         temporary.write_text(json.dumps(dict(action=action, **values)))
         temporary.replace(output / f'{pid}.command.json')
+
+    def spare_pid(data):
+        return (data.get('spare') or {}).get('pid') or 0
 
     def selected(data):
         return next(tab['pid'] for tab in data['tabs'] if tab['id'] == data['selected'])
@@ -170,12 +185,42 @@ def main():
         assert Path(report(root.pid)['first_image']).resolve() == library, 'probe did not become dyld image zero'
         first_frame = report(root.pid)['frame']
         first_title = report(root.pid)['title']
-        command(root.pid, 'command-new')
-        data = wait('Command-T opens a ready tab from the document', lambda s: len(s['tabs']) == 2 and
-                    selected(s) != root.pid and report(selected(s)).get('visible') and
-                    report(selected(s)).get('painted') and report(selected(s)).get('address_focused') and
+        def opened_new_tab(s):
+            return (len(s['tabs']) == 2 and selected(s) != root.pid and
+                    report(selected(s)).get('visible') and report(selected(s)).get('painted') and
+                    report(selected(s)).get('address_focused') and
                     report(selected(s)).get('title', '').startswith('New Tab') and
                     not report(root.pid).get('visible'))
+
+        if args.spare_tabs:
+            was_active = report(root.pid).get('active')
+            data = wait('a hidden spare presents its first frame', lambda s: len(s['tabs']) == 1 and
+                        (s.get('spare') or {}).get('ready') and report(spare_pid(s)).get('painted') and
+                        not report(spare_pid(s)).get('visible'))
+            spare = spare_pid(data)
+            assert spare not in (root.pid, 0) and all(tab['pid'] != spare for tab in data['tabs'])
+            # Starting the spare must not take activation from the shown tab.
+            time.sleep(.5)
+            assert not was_active or report(root.pid).get('active'), 'the spare took activation'
+            assert report(spare).get('policy') == 1, report(spare)
+            without_blank('Command-T shows the ready spare', root.pid, spare, [root.pid, spare],
+                          lambda: command(root.pid, 'command-new'),
+                          lambda s: opened_new_tab(s) and selected(s) == spare)
+            samples = [json.loads(line) for line in
+                       (output / f'switch-{len(switches) - 1}.jsonl').read_text().splitlines()]
+            pressed = int((output / f'{root.pid}.command-time').read_text())
+            shown = next(sample['origin'] + sample['t'] for sample in samples
+                         if sample['windows'] and sample['windows'][0][0] == spare)
+            latency = (shown - pressed) / 1e6
+            spare_checks.append({'check': 'Command-T shows the ready spare', 'spare': spare,
+                                 'latency_ms': latency})
+            assert 0 <= latency <= args.spare_latency_ms, f'spare shown {latency:.1f} ms after Command-T'
+            data = wait('the shown spare starts a replacement spare', lambda s: spare_pid(s) not in (0, spare)
+                        and (s.get('spare') or {}).get('ready'))
+            assert data['tabs'][1]['pid'] == spare and spare_pid(data) not in (root.pid, spare)
+        else:
+            command(root.pid, 'command-new')
+            data = wait('Command-T opens a ready tab from the document', opened_new_tab)
         second = selected(data)
         assert second != root.pid
         wait('hidden original leaves the application switcher', lambda s:
@@ -252,6 +297,18 @@ def main():
             time.sleep(.05)
         assert not folder.exists(), 'closing the visible window did not end the group'
         snapshots.append({'check': 'closing the window ends the group', 'pid': replacement})
+        if args.spare_tabs:
+            for pid in known - {root.pid}:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(.05)
+                else:
+                    raise AssertionError(f'tab or spare process {pid} outlived its window')
+            print(f"PASS spare new tab: shown {spare_checks[0]['latency_ms']:.1f} ms after Command-T")
         print('PASS native tab processes: unique PIDs, selection, navigation, reopen, one switcher entry, switches and closes without a blank screen, crashes, parent exit, last-tab replacement, window close')
     finally:
         state()
@@ -268,7 +325,7 @@ def main():
         log.close()
         (output / 'results.json').write_text(json.dumps(dict(binary=str(binary),
              sha256=identities[str(binary)], identities=identities,
-             pids=sorted(known), checks=snapshots, switches=switches), indent=2))
+             pids=sorted(known), checks=snapshots, switches=switches, spare=spare_checks), indent=2))
         if folder and folder.exists():
             import shutil
             shutil.rmtree(folder)

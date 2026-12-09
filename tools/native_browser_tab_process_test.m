@@ -67,6 +67,10 @@ static void poll(void) {
                 // A publisher can unlink the mapped executable while the
                 // original launch path still points to a working bundle.
                 executable_image_removed = [command[@"executable_image_removed"] boolValue];
+                // CLOCK_UPTIME_RAW, the tab-switch sampler's clock.
+                [@(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)).stringValue
+                    writeToFile:[prefix stringByAppendingString:@".command-time"] atomically:YES
+                    encoding:NSUTF8StringEncoding error:nil];
                 command_new_tab(window);
             }
             else if([action isEqual:@"select"]) {
