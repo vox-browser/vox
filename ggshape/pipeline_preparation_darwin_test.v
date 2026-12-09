@@ -19,8 +19,15 @@ fn test_document_pipeline_preparation_joins_at_first_gg_use() {
 	shape.alpha = 255
 	shape.red = 255
 	mut first := []u8{len: 16 * 16 * 4}
+	// A context prepared ahead of the first draw is the one that draw uses.
+	unprepared := gpu.ctx == unsafe { nil }
+	assert prepare_shared_context() == unprepared
+	prepared := gpu.ctx
+	assert prepared != unsafe { nil }
+	assert !prepare_shared_context()
 	mut scratch := platform.begin_thread_scratch('first document pipeline')
 	ctx := context() or { panic(err) }
+	assert voidptr(ctx) == voidptr(prepared)
 	first_drawn := draw(first.data, 16, 16, 16 * 4, 0, &shape)
 	scratch.finish()
 	assert first_drawn == 1

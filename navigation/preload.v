@@ -237,6 +237,7 @@ fn (mut app BrowserApp) poll_page_preload() {
 	}
 	if pending.remaining > 0 {
 		app.pending_page_preload = pending
+		$if macos { app.prepare_gg_context_while_preload_waits() }
 		return
 	}
 	mut navigation_work := app.begin_navigation_work()

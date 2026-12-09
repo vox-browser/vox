@@ -118,6 +118,19 @@ pub fn finish_document_pipelines() {
 	}
 }
 
+// prepare_shared_context creates the shared context, its pipelines and its
+// queue warm-up ahead of the first draw, which then reuses them. The browser
+// calls it on the drawing thread while that thread would otherwise wait,
+// such as for a page's render-blocking resources. Returns whether it created
+// the context now.
+pub fn prepare_shared_context() bool {
+	if C.pthread_main_np() == 0 { return false }
+	mut state := unsafe { gpu }
+	if state.ctx != unsafe { nil } { return false }
+	state.initialize() or { return false }
+	return true
+}
+
 fn context() !&canvas.GpuContext {
 	mut state := unsafe { gpu }
 	if state.ctx == unsafe { nil } {
