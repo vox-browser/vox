@@ -243,9 +243,27 @@ pipeline creation 16 ms, paint 34-41 ms and PNG encoding 9 ms.
 The TCC call is a synchronous XPC to tccd, which forwards it to the system
 tccd. For this bundle identifier the system tccd performs a LaunchServices
 application lookup that takes about 42 ms; a fresh identifier with the same
-Info.plist answers in 2 ms. A diagnostic probe that made the same TCC call on
-a background queue lowered seven-pair medians from 361.2 to 331.8 ms. It is
-not part of the browser: deferring a privacy check needs an explicit decision.
+Info.plist answers in 2 ms. The call returns nothing and tccd presents any
+prompt itself. With the user's approval, `f5167589f` and `9a065d28e` add
+`libVoxLaunch.dylib`, which the executable loads weakly at launch; its
+`__interpose` tuple makes AppKit's call on a background queue
+(`VOX_RETAIN_SYNC_TCC_LAUNCH_DISCLOSURE=1` keeps it synchronous). Tuples in
+the executable and `dyld_dynamic_interpose()` do not reach calls inside the
+shared cache. A main-thread sample shows the 56 ms TCC phase only with the
+control.
+
+### All seven changes
+
+Bundle `9a065d28e` (executable `1c43ec88…`) passed its build smoke test and
+strict signature verification. Twelve alternating pairs on that executable,
+with all seven switches set in the control, measured:
+
+| Control median | Default median | Change | Paired median saving | Paired wins | Main-thread CPU |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 369.6 ms | 282.9 ms | −23.5% | 68.4 ms | 12 of 12 | 242.6 → 209.3 ms |
+
+One-minute load was 23-29. All 24 captures matched PNG SHA-256
+`a72f7c96…` with the same six replayed requests.
 
 `hn.js` is requested only when the main thread installs the document,
 120-170 ms after the stylesheet. The main thread then idles 7-9 ms for it,
