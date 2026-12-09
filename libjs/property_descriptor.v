@@ -1,5 +1,11 @@
 module libjs
 
+import os
+
+// VOX_LIBJS_GENERIC_DESCRIPTOR_OBJECTS=1 builds descriptor objects through
+// CreateDataPropertyOrThrow.
+const generic_descriptor_objects = os.getenv('VOX_LIBJS_GENERIC_DESCRIPTOR_OBJECTS') == '1'
+
 const descriptor_enumerable_key = PropertyName.from_str('enumerable')
 const descriptor_configurable_key = PropertyName.from_str('configurable')
 const descriptor_value_key = PropertyName.from_str('value')
@@ -60,9 +66,39 @@ pub fn (descriptor PropertyDescriptor) attributes() u8 {
 
 // Runtime/PropertyDescriptor.cpp::FromPropertyDescriptor. The embedding supplies
 // %Object.prototype% explicitly while the realm Intrinsics graph is pending.
+$if test {
+	__global generic_descriptor_objects_for_test bool
+}
+
+@[inline]
+fn generic_descriptor_objects_for_testing() bool {
+	$if test { return generic_descriptor_objects_for_test }
+	return false
+}
+
 pub fn from_property_descriptor(mut vm VM, descriptor ?PropertyDescriptor, prototype ?&Object) Value {
 	current := descriptor or { return js_undefined() }
 	mut object := Object.create(vm.realm(), prototype)
+	if !generic_descriptor_objects && !generic_descriptor_objects_for_testing() {
+		// The object is new, ordinary and extensible, and its keys are
+		// distinct, so each CreateDataPropertyOrThrow adds a default data
+		// property. Append them directly, in the same order.
+		object.reserve_properties(4)
+		fields := attribute_writable | attribute_enumerable | attribute_configurable
+		if value := current.value { object.append_own_property(own_property_record(descriptor_value_key, value, fields)) }
+		if writable := current.writable {
+			object.append_own_property(own_property_record(descriptor_writable_key, Value.from_bool(writable), fields))
+		}
+		if getter := current.getter { object.append_own_property(own_property_record(descriptor_get_key, getter, fields)) }
+		if setter := current.setter { object.append_own_property(own_property_record(descriptor_set_key, setter, fields)) }
+		if enumerable := current.enumerable {
+			object.append_own_property(own_property_record(descriptor_enumerable_key, Value.from_bool(enumerable), fields))
+		}
+		if configurable := current.configurable {
+			object.append_own_property(own_property_record(descriptor_configurable_key, Value.from_bool(configurable), fields))
+		}
+		return Value.from_object(object)
+	}
 	if value := current.value {
 		_ = object.create_data_property_or_throw(mut vm, descriptor_value_key, value) or {
 			panic(err)
