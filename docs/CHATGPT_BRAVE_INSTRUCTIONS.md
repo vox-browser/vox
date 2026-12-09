@@ -72997,3 +72997,24 @@ pairs, and the highest candidate count is below the lowest control count.
 Every run matched the reference pixels and content exactly. Against Brave's
 earlier median of about 17.0 billion the repeat visit is about 2.6% higher;
 that is not a matched cohort.
+
+### Native code coverage on the repeat visit (2026-12-09)
+
+A cold visit at `37fd9b949` compiled about 3,500 executables natively but left
+about 3,400 pending at exit. Seeding visits run lookup-only with the native
+compiler disabled, so the measured repeat visit found native code for about
+2,390 of 4,411 executables. To check whether that understates a returning
+user, three seeding visits ran with the compiler enabled (2,246, then 613,
+then 0 new executables), after which a lookup-only visit found all 4,395. Two
+such visits measured 17,497,652,959 and 17,508,431,277 instructions (with the
+other side of each pair 17,491,955,777 and 17,519,236,692), against about 17.40
+billion with the standard seeds in the same session. Complete native coverage
+does not lower the repeat visit: the executables the cold visit leaves
+uncompiled are not hot. This is a diagnostic of the protocol, not an engine
+change.
+
+`37fd9b949` also derives ancestor-filter hashes from a single
+`:is()`/`:where()` argument on the subject compound (stylex
+`.a.b:where(.c:where(*) *)` rules): a full style pass of the fixture fell
+about 0.8% with identical computed-style digests on the fixture and the 347
+Brave inputs.
