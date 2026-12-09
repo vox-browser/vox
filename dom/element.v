@@ -7145,16 +7145,7 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 	e.exit_fullscreen_on_element_removal()
 	e.discard_native_computed_properties()
 	if e.is_svg_element() {
-		mut old_ancestor_described_paint_resource := false
-		if old_ancestor_node := old_ancestor {
-			if old_ancestor_element := old_ancestor_node.as_element() {
-				old_ancestor_described_paint_resource = old_ancestor_element.describes_svg_paint_resource()
-			}
-		}
-		if e.describes_svg_paint_resource() || old_ancestor_described_paint_resource {
-			mut document := unsafe { &Document(e.document()) }
-			document.note_svg_paint_resources_changed()
-		}
+		e.note_svg_paint_resource_tree_change(old_ancestor)
 		old_root_is_use_shadow_tree := svg_root_is_use_element_shadow_root(old_root)
 		current_root_is_use_shadow_tree := svg_root_is_use_element_shadow_root(e.as_node().root())
 		if !old_root_is_use_shadow_tree && !current_root_is_use_shadow_tree {
@@ -7226,16 +7217,7 @@ pub fn (mut e Element) moved_from_with_context(is_subtree_root NodeIsSubtreeRoot
 		}
 	}
 	if e.is_svg_element() {
-		mut old_ancestor_described_paint_resource := false
-		if old_ancestor_node := old_ancestor {
-			if old_ancestor_element := old_ancestor_node.as_element() {
-				old_ancestor_described_paint_resource = old_ancestor_element.describes_svg_paint_resource()
-			}
-		}
-		if e.describes_svg_paint_resource() || old_ancestor_described_paint_resource {
-			mut document := unsafe { &Document(e.document()) }
-			document.note_svg_paint_resources_changed()
-		}
+		e.note_svg_paint_resource_tree_change(old_ancestor)
 	}
 
 	// HTMLStyleElement::moved_from() and SVGStyleElement::moved_from().
@@ -8048,19 +8030,69 @@ pub fn (e &Element) note_svg_paint_resource_description_may_have_changed() {
 	mut mutable_resource := unsafe { &Element(resource) }
 	mutable_resource.mark_svg_paint_resource_referencing_elements_for_repaint()
 	mut document := unsafe { &Document(e.document()) }
-	document.note_svg_paint_resources_changed()
+	document.note_svg_paint_resource_kinds_changed('description', resource.local_name(), '')
 }
 
+// An element entered or left an SVG paint resource. `old_ancestor` is the
+// parent it had before being removed or moved.
+fn (e &Element) note_svg_paint_resource_tree_change(old_ancestor ?&Node) {
+	mut old_kind := ''
+	if old_ancestor_node := old_ancestor {
+		if old_ancestor_element := old_ancestor_node.as_element() {
+			if resource := old_ancestor_element.svg_paint_resource_element() {
+				old_kind = resource.local_name()
+			}
+		}
+	}
+	kind := if resource := e.svg_paint_resource_element() { resource.local_name() } else { '' }
+	if kind == '' && old_kind == '' { return }
+	mut document := unsafe { &Document(e.document()) }
+	document.note_svg_paint_resource_kinds_changed('tree', kind, old_kind)
+}
+
+const disable_paint_only_svg_resource_refresh = os.getenv('VOX_DISABLE_PAINT_ONLY_SVG_RESOURCE_REFRESH') != ''
+
+// Gradients and filters are resolved only while projecting the paint tree.
+// Masks and patterns (like clip paths) also instantiate layout boxes under
+// each referencing box, so their changes rebuild the layout tree.
+fn svg_paint_resource_kind_is_paint_only(kind string) bool {
+	return kind in ['linearGradient', 'radialGradient', 'filter']
+}
+
+// A change whose resource kind is unknown, such as a referenced id moving.
 pub fn (mut d Document) note_svg_paint_resources_changed() {
+	d.note_svg_paint_resource_kinds_changed('id', '', '')
+}
+
+// `kind` and `old_kind` are the local names of the affected resources; an
+// empty name is no resource, unless both are empty (unknown kind).
+fn (mut d Document) note_svg_paint_resource_kinds_changed(source string, kind string, old_kind string) {
 	// Before the first committed layout there is no retained resource
 	// description or display list to invalidate.
-	if d.layout_engine_handle() != unsafe { nil } {
+	if d.layout_engine_handle() == unsafe { nil } { return }
+	paint_only := (kind != '' || old_kind != '')
+		&& (kind == '' || svg_paint_resource_kind_is_paint_only(kind))
+		&& (old_kind == '' || svg_paint_resource_kind_is_paint_only(old_kind))
+	if paint_only && !disable_paint_only_svg_resource_refresh {
 		// Ladybird republishes the resource descriptions in its visual-context
-		// arena. V embeds those descriptions in the renderer paint tree, so
-		// rebuild that transport from the retained DOM/layout state.
-		d.request_full_layout_tree_update('svg-paint-resources')
-		d.set_needs_repaint()
+		// arena. V embeds them in the renderer paint tree: refresh that
+		// transport from the retained layout tree and geometry.
+		if hook := d.layout_update_hook_ {
+			if hook.svg_paint_resources_changed != unsafe { nil }
+				&& hook.svg_paint_resources_changed(hook.target, d) {
+				if document_layout_diagnostics {
+					eprintln('VOX_SVG_PAINT_RESOURCES paint-only source=${source} kind=${kind} old_kind=${old_kind}')
+				}
+				d.set_needs_repaint()
+				return
+			}
+		}
 	}
+	if document_layout_diagnostics && !d.needs_full_layout_tree_update {
+		eprintln('VOX_SVG_PAINT_RESOURCES full-tree source=${source} kind=${kind} old_kind=${old_kind}')
+	}
+	d.request_full_layout_tree_update('svg-paint-resources')
+	d.set_needs_repaint()
 }
 
 // https://svgwg.org/svg2-draft/types.html#__svg__SVGElement__ownerSVGElement

@@ -790,6 +790,7 @@ fn install_document_layout_hook_with_callback(document &dom.Document,
 		commit_position_options: commit_document_position_try_options
 		snapshot_scroll_state_queries: snapshot_document_scroll_state_queries
 		record_relative_scroll: record_document_relative_scroll
+		svg_paint_resources_changed: refresh_document_svg_paint_resources
 	})
 }
 

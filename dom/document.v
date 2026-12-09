@@ -1892,6 +1892,8 @@ pub type DocumentRelativeScrollCallback = fn (voidptr, &Document, ?&Element, CSS
 
 pub type DocumentLayoutRetireCallback = fn (voidptr)
 
+pub type DocumentPaintResourcesCallback = fn (voidptr, &Document) bool
+
 pub type DocumentRenderedTextCallback = fn (voidptr, &Document, &Element) string
 
 pub struct DocumentLayoutUpdateHook {
@@ -1904,6 +1906,9 @@ pub:
 	commit_position_options DocumentLayoutStyleUpdateCallback = unsafe { nil }
 	snapshot_scroll_state_queries DocumentScrollStateSnapshotCallback = unsafe { nil }
 	record_relative_scroll DocumentRelativeScrollCallback = unsafe { nil }
+	// Refreshes the committed renderer snapshot after an SVG gradient or
+	// filter changed; false when there is none to refresh.
+	svg_paint_resources_changed DocumentPaintResourcesCallback = unsafe { nil }
 }
 
 pub struct DocumentRenderedTextHook {
