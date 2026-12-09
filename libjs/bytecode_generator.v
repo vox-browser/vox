@@ -1049,12 +1049,13 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 		}
 		.empty, .debugger_stmt {}
 		.expression_stmt {
-			value := generator.expression(mut vm, kind.expression() or {
-				return error('Missing expression')
-			})!
+			expression := kind.expression() or { return error('Missing expression') }
 			// A function's completion value is unobservable; its End names
 			// undefined or a returned operand, never the accumulator.
-			if !generator.drops_completions() {
+			if generator.drops_completions() {
+				generator.discarded_expression(mut vm, expression)!
+			} else {
+				value := generator.expression(mut vm, expression)!
 				generator.emit(Instruction{
 					op:  .mov
 					dst: Operand.register(register_accumulator)
@@ -1166,7 +1167,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 			generator.statement(mut vm, kind.body() or { return error('Missing loop body') })!
 			continue_target := u32(generator.executable.instructions.len)
 			generator.copy_for_iteration_bindings(per_iteration)
-			if update := kind.update() { generator.expression(mut vm, update)! }
+			if update := kind.update() { generator.discarded_expression(mut vm, update)! }
 			if kind.tag == .do_while {
 				value := generator.immediate_value(mut vm, kind.expression() or {
 					return error('Missing do-while test')

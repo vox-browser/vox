@@ -118,3 +118,45 @@ fn (generator &BytecodeGenerator) is_expression_temporary(operand Operand) bool 
 	kind := operand.operand_type() or { return false }
 	return kind == .register && operand.index() >= reserved_register_count
 }
+
+// VOX_LIBJS_IN_PLACE_DISCARDED_UPDATES=0 compiles every ++/-- through a
+// numeric copy of the old value.
+const in_place_discarded_updates = os.getenv('VOX_LIBJS_IN_PLACE_DISCARDED_UPDATES') != '0'
+
+$if test {
+	__global in_place_discarded_updates_disabled_for_test bool
+}
+
+@[inline]
+fn updates_discarded_locals_in_place() bool {
+	$if test { if in_place_discarded_updates_disabled_for_test { return false } }
+	return in_place_discarded_updates
+}
+
+// An expression evaluated only for its effects. `x++`, `++x`, `x--` and
+// `--x` on a writable register local then update it in place: increment and
+// decrement apply ToNumeric themselves, and no old value is needed.
+fn (mut generator BytecodeGenerator) discarded_expression(mut vm VM, expression &Expression) !Operand {
+	if updates_discarded_locals_in_place() && expression.kind.tag == .update {
+		if operand := expression.kind.argument() {
+			if identifier := operand.kind.identifier() {
+				if !identifier.is_inside_with && generator.in_place_register(operand) != none {
+					// A constant or uninitialized lexical is rejected here and
+					// the function compiles again with it in the environment.
+					if local := generator.identifier_register_access(identifier, true) {
+						previous_range := generator.range
+						generator.range = expression.range
+						defer { generator.range = previous_range }
+						generator.emit(Instruction{
+							op:  if expression.kind.update_op == .increment { OpCode.increment } else { OpCode.decrement }
+							dst: local
+							lhs: local
+						})
+						return local
+					}
+				}
+			}
+		}
+	}
+	return generator.expression(mut vm, expression)
+}
