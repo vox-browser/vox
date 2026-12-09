@@ -3962,6 +3962,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	prepared_document := prepare_loaded_browser_navigation_document(loaded, document_url,
 		initiator_origin, previous_document, unsafe { &dom.Page(app.page_model) }, scripting_enabled,
 		explicit_libjs: app.js_engine == .libjs && !app.warm_libjs)
+	checkpoint = debug_timing_checkpoint('prepare_document', checkpoint)
 	incoming.activate(prepared_document.document)
 	// Preparation synchronously notifies outgoing inactivity observers. Keep
 	// their owner published until the replacement document is ready to attach.
@@ -3987,6 +3988,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	// has already dropped its replay views and remains intact in the cache.
 	if !back_forward_cached { outgoing.retire() }
 	app.enforce_back_forward_cache_limits()
+	checkpoint = debug_timing_checkpoint('retire_previous_document', checkpoint)
 	$if vox_document_retention_diagnostics ? {
 	if replaced := previous_document {
 		if !replaced.has_been_destroyed() && voidptr(replaced) != voidptr(app.document)
@@ -4038,8 +4040,11 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 		parser_host = host
 		if preloads := loaded.classic_script_preloads { script_loader.adopt_classic_script_preloads(preloads) }
 	}
+	checkpoint = debug_timing_checkpoint('parser_script_host', checkpoint)
 	parse_prepared_browser_navigation_document(prepared_document)
+	checkpoint = debug_timing_checkpoint('parse_html', checkpoint)
 	prepare_site_document_stylesheets(app.document)
+	checkpoint = debug_timing_checkpoint('site_document_stylesheets', checkpoint)
 	install_browser_adblock_styles_with_tokens(app.document, '', mut app.adblock_tokens) or { app.js_messages << 'Adblock styles: ${err.msg()}' }
 
 	app.animation_epoch_ns = u64(app.document.load_timing_info.navigation_start_time * 1_000_000.0)
