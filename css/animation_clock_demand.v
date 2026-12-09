@@ -32,6 +32,15 @@ pub fn set_document_animation_clock_demand_filter(document &dom.Document, callba
 	computer.animation_clock_demand_filter_ = callback
 }
 
+// A scroll-driven animation whose scroll source still gives the time of its
+// last sample cannot change when only the document clock advances. A scroll
+// or layout change moves that time and makes the animation demand a sample.
+pub fn (animation &CSSAnimation) scroll_sample_is_current(time_ms f64) bool {
+	if retain_scroll_timeline_wakeups { return false }
+	timeline := animation.timeline_ or { return false }
+	return timeline.kind == .scroll && !animation.needs_style_sample_from_clock(time_ms)
+}
+
 // Does advancing the document clock require another sample? Scroll timelines
 // use the current scroll source, and completed document effects retain their
 // final value. A seek or rewind into the active interval remains eligible.

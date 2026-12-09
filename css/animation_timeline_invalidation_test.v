@@ -194,3 +194,35 @@ fn test_initially_hidden_running_animation_does_not_schedule_rendering() {
 	assert !document_has_running_css_animations(document)
 	assert !document.needs_animated_style_update && observation.frames == 0
 }
+
+// A scroll-driven animation takes its time from the scroll source. Once
+// sampled there, document clock ticks neither dirty style nor ask the host
+// for another display callback; a time-based animation still does both.
+fn test_sampled_scroll_timeline_animation_does_not_request_clock_frames() {
+	mut document, mut computer, mut observation, _, target := animation_demand_fixture('#target{animation:pulse auto linear both;animation-timeline:scroll(root)}')!
+	defer { document.finalize() }
+	animation := computer.css_animation_for(dom.AbstractElement.new(target, none), 'pulse')?
+	assert animation.play_state() == .running
+	assert document_has_running_css_animations(document)
+	document.update_animations_and_send_events(125)
+	document.update_style()
+	document.needs_animated_style_update = false
+	observation.frames = 0
+	document.update_animations_and_send_events(250)
+	assert document_has_running_css_animations(document)
+	assert document_has_clock_driven_css_animations(document) == retain_scroll_timeline_wakeups
+	assert document.needs_animated_style_update == retain_scroll_timeline_wakeups
+	assert observation.frames == if retain_scroll_timeline_wakeups { 1 } else { 0 }
+}
+
+fn test_time_based_animation_still_requests_clock_frames() {
+	mut document, mut computer, mut observation, _, _ := animation_demand_fixture('')!
+	defer { document.finalize() }
+	document.update_animations_and_send_events(125)
+	document.update_style()
+	document.needs_animated_style_update = false
+	observation.frames = 0
+	computer.set_animation_time_ms(250)
+	assert document_has_clock_driven_css_animations(document)
+	assert document.needs_animated_style_update && observation.frames == 1
+}

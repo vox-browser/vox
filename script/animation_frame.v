@@ -49,7 +49,7 @@ fn (mut app BrowserApp) advance_document_animations(window_width int, content_vi
 	// Keep the next display grant even when HTML owns sampling. Its rendering
 	// task runs through the event loop, independently of native paint preparation.
 	$if macos {
-		if css.document_has_running_css_animations(document) {
+		if css.document_has_clock_driven_css_animations(document) {
 			delay := app.site_animation_wakeup_delay_for_frame()
 			if delay >= 0 { C.native_wake_browser_after(delay) }
 		}

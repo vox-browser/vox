@@ -16688,7 +16688,8 @@ pub fn (mut s StyleComputer) set_animation_time_ms(time_ms f64) {
 		mut has_targets := false
 		if s.css_animation_storage_ != unsafe { nil } {
 			for entry in s.css_animation_storage_.entries {
-				if s.animation_target_needs_rendering(entry.abstract_element) {
+				if s.animation_target_needs_rendering(entry.abstract_element)
+					&& !entry.animation.scroll_sample_is_current(s.animation_time_ms_) {
 					has_targets = true
 					break
 				}

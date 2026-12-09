@@ -1409,9 +1409,21 @@ pub fn document_css_animation_cancel(document &dom.Document, handle voidptr) boo
 	return false
 }
 
+// Whether a running CSS animation or transition can advance with wall time
+// alone. A scroll-driven animation takes its time from the scroll source; once
+// sampled at the current scroll position it needs no display callback until a
+// scroll or layout change moves that time.
+pub fn document_has_clock_driven_css_animations(document &dom.Document) bool {
+	return document_has_running_css_animations_filtered(document, true)
+}
+
 // Whether the browser host needs to schedule another rendering update for a
 // running CSS animation or transition owned by this document.
 pub fn document_has_running_css_animations(document &dom.Document) bool {
+	return document_has_running_css_animations_filtered(document, false)
+}
+
+fn document_has_running_css_animations_filtered(document &dom.Document, skip_scroll_timelines bool) bool {
 	dom_style_computer := document.style_computer
 	if dom_style_computer == unsafe { nil } || dom_style_computer.css_handle == unsafe { nil } {
 		return false
@@ -1419,6 +1431,9 @@ pub fn document_has_running_css_animations(document &dom.Document) bool {
 	style_computer := unsafe { &StyleComputer(dom_style_computer.css_handle) }
 	if style_computer.css_animation_storage_ != unsafe { nil } {
 		for entry in style_computer.css_animation_storage_.entries {
+			if skip_scroll_timelines && entry.animation.scroll_sample_is_current(style_computer.animation_time_ms_) {
+				continue
+			}
 			if entry.animation.play_state() == .running
 				&& style_computer.animation_target_needs_rendering(entry.abstract_element) {
 				return true
