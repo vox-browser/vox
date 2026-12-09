@@ -3,6 +3,129 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 inherited flow for logical CSS properties
+
+Commit `ca8ae5af7` uses an HTML element's inherited writing mode and
+direction when logical aliases need a mapping and the matched
+declarations leave both properties inherited. The preflight uses the
+existing declaration index for those properties and `all`. The full
+preliminary cascade still handles local declarations, SVG and other
+namespaces, and position-try overrides. The control
+`VOX_RETAIN_PRELIMINARY_FLOW_CASCADE=1` restores the preliminary
+cascade whenever a logical mapping is needed.
+
+The logical-context suite passed with both settings under default GC,
+`-gc none` and `-prealloc -gc none`. It covers inheritance, the
+`all:initial` writing-mode reset, and a later cascade origin setting
+flow after a logical property in an earlier origin. The flow-declaration
+index suite also passed with both settings under preallocation. The
+preallocated runs used arena poisoning. Compilation used V
+`7ffce10` or the prepared compiler with SHA-256
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`,
+clang, `-enable-globals` and `-memory-limit 10G`. Every guard exited
+zero. Compile and runtime guards sampled peaks of 2,115,223,552 and
+10,485,760 bytes.
+
+The recaptured 148-response archive used patched listing SHA-256
+`13cce7942f063bdad065cdf595d10bd22a0e455b02dea84b1937f758cee0a24f`
+and manifest SHA-256
+`bc6b5012b671ebbfbfa659f08e19397b58cba5a8d74f2bfd79d4553e2a9c57f1`.
+All responses returned HTTP 200. The archive guard exited zero at
+75,677,696 sampled bytes.
+
+Two baseline headless traces on `0ea717a94` measured 41,998,945 and
+42,426,149 main-thread instructions for logical mapping across 1,582
+calls each. The spans include instrumentation. Executable SHA-256 was
+`fc7e27f440e379d272267c539898d9572e00ccd768d31676a666fbec00504dcb`.
+Both captures matched Vox's exact RGBA reference, the 25 ordered posts
+and five unchanged script responses. LibJS executed with JavaScriptCore
+uninitialized. The trace guard exited zero at 404,979,712 sampled bytes.
+
+Managed receipt `20261209-030556-7aaf056a` built 33 parallel C
+`-prod` units. Its initial inventory recorded `3120d7b77` with
+pending source edits, and its verified inventory recorded
+`5dd0091ba` with the flow change. The executable contained the
+control and exercised the new branch. Its SHA-256 was
+`4392edb5f4a53dd5b6d0da63170534724654a45d3cc93f944893e1b727c5db40`.
+The production build and headless smoke guards exited zero at
+11,460,313,088 and 89,030,656 sampled bytes.
+
+Two same-executable diagnostic pairs skipped 133 preliminary cascades
+per capture. Across 1,582 logical-mapping calls, the direct inherited
+path measured 35,385,696 and 35,654,175 main-thread instructions. The
+preliminary-cascade control measured 41,566,145 and 41,754,238. The
+savings were 6,180,449 and 6,100,063 instructions in the instrumented
+spans. All four captures passed the exact pixel, runtime and content
+checks. The guard exited zero at 468,402,176 sampled bytes.
+
+The unprofiled comparison alternated both settings on the same
+executable, with fresh headless processes, private profiles and HTTP
+caches, retained OS caches, a 1024×768 viewport at 1× and 750 ms of
+settling. The timer ran from fresh launch through the saved document
+PNG. All trials passed the exact pixel, runtime and content audits.
+
+| Pair | Inherited flow (ms) | Preliminary cascade (ms) |
+| ---: | ---: | ---: |
+| 1 | 1945.110 | 1948.992 |
+| 2 | 1828.369 | 1961.369 |
+| 3 | 1824.684 | 1910.954 |
+| 4 | 2044.901 | 2037.193 |
+| 5 | 1970.165 | 2098.580 |
+| 6 | 1880.292 | 2006.558 |
+| 7 | 1946.497 | 1975.549 |
+
+Inherited flow won six pairs with a median paired saving of 86.270 ms
+(4.51% less elapsed time). The guard exited zero at 421,724,160 sampled
+bytes. One-minute launch loads were 54.19–63.39 on 18 CPUs. The
+spread across trials and host contention limit attribution of the
+whole-load difference.
+
+Brave used Chromium `158.0.8127.108`. Its executable and framework
+kept the SHA-256 identities from the Metal comparison below. It
+started from a blank target, applied the same viewport metrics,
+navigated and delivered the PNG through CDP. Both comparisons
+alternated browser order over seven headless pairs. The settled
+cohort matched both browsers' exact RGBA references, verified all
+25 ordered posts and five unchanged script responses, and exited
+cleanly on every trial. Vox executed LibJS with JavaScriptCore
+uninitialized. The zero-settle cohort had the same pixel and document
+results, including an independent RGBA check on the saved PNG from
+the first Brave trial, which failed the shutdown check.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Zero-settle Vox (ms) | Zero-settle Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2115.501 | 6995.703 | 1315.937 | 2130.963 (exit -9) |
+| 2 | 1876.319 | 2734.618 | 1112.473 | 1661.969 |
+| 3 | 1839.096 | 2409.232 | 1291.915 | 2648.217 |
+| 4 | 2061.963 | 2335.497 | 1035.826 | 1947.419 |
+| 5 | 1925.994 | 2287.026 | 1062.364 | 1564.343 |
+| 6 | 1996.900 | 2285.926 | 1038.020 | 1299.933 |
+| 7 | 2108.939 | 2462.554 | 1067.634 | 1296.314 |
+
+With the shared 750 ms settle Vox won seven pairs and took 15.79%
+less elapsed time by the paired median. The median lead was 361.032 ms,
+and the median shortfall against 30% was 325.076 ms. The slowest-Vox
+to fastest-Brave ratio was 0.92545. The 6,995.703 ms Brave launch
+passed all checks and remains in the cohort.
+
+The zero-settle timings had an observed paired median of 33.06% less
+elapsed time and a slowest-Vox to fastest-Brave ratio of 1.01514.
+The first Brave trial saved the correct PNG and returned to a blank
+document, then exceeded the 30-second graceful shutdown timeout.
+It was killed after 33.218 seconds and exited -9. Shutdown is outside
+the timer, and its failure invalidates the cohort for the 30% target.
+Every attempt is included above. Launch loads were 44.97–56.65 in
+the settled cohort and 56.86–100.88 in the zero-settle cohort on
+18 CPUs. The guards adopted all seven Brave roots in each cohort,
+and exited 0 and 2 at 864,894,976 and 866,549,760 sampled bytes.
+
+The broad headless suite passed eight of eleven cases on the same
+executable against Ladybird revision `963d46a829f`. `inline-node`,
+`ordered-list` and `text-decorations` reproduced the known upstream
+differences. Each of those three produced identical RGBA with the
+preliminary-cascade control. The broad and control guards exited 1
+at 224,706,560 and 219,627,520 sampled bytes.
+
 ## December 9 computed longhand inputs
 
 Commit `a19f208f4` skips a second computed-style cache check when the
