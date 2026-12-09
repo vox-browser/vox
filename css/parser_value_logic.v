@@ -1,6 +1,7 @@
 @[has_globals]
 module css
 
+import os
 import dom
 import platform
 import math
@@ -15992,6 +15993,29 @@ fn typed_style_value_logic_from_dom(value &dom.StyleValue) ?StyleValue {
 		return unsafe { (&TypedStyleValueBox(value.css_value_handle)).value }
 	}
 	return none
+}
+
+// Same-binary control: layout-built style values stay text-only, so every
+// read parses their text again.
+const text_only_layout_style_values = os.getenv('VOX_TEXT_ONLY_LAYOUT_STYLE_VALUES') != ''
+
+// A style value given as text, carrying the typed value that
+// style_value_logic_from_dom() would parse from that text on every read.
+// Text that does not parse stays text-only, as before.
+pub fn dom_style_value_from_text(property_id PropertyID, text string) &dom.StyleValue {
+	if !text_only_layout_style_values {
+		if parsed := parse_css_value_logic(property_id, text) {
+			return &dom.StyleValue{
+				css_text:         text
+				css_value_handle: voidptr(&TypedStyleValueBox{
+					value: parsed
+				})
+			}
+		}
+	}
+	return &dom.StyleValue{
+		css_text: text
+	}
 }
 
 fn style_value_logic_from_dom(property_id PropertyID, value &dom.StyleValue) ?StyleValue {

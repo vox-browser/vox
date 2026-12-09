@@ -1696,8 +1696,9 @@ fn build_details_internal_layout_children(document &dom.Document, element &dom.E
 			slot_style.set_property_without_modifying_flags(property, value)
 		}
 	}
-	slot_style.set_property_without_modifying_flags(.display, &dom.StyleValue{css_text:'block'})
-	slot_style.set_property_without_modifying_flags(.content_visibility, &dom.StyleValue{css_text:if element.has_attribute('open') { 'visible' } else { 'hidden' }})
+	slot_style.set_property_without_modifying_flags(.display, css.dom_style_value_from_text(.display, 'block'))
+	slot_style.set_property_without_modifying_flags(.content_visibility, css.dom_style_value_from_text(.content_visibility,
+		if element.has_attribute('open') { 'visible' } else { 'hidden' }))
 	mut slot := unsafe {
 		&Node(BlockContainer.new(document, slot_element.as_node(), slot_style))
 	}
@@ -1991,9 +1992,8 @@ fn materialize_svg_use_shadow_trees(document &dom.Document) {
 fn computed_style_with_overrides(base &css.ComputedProperties, overrides map[css.PropertyID]string) &css.ComputedProperties {
 	mut computed := base.clone_for_anonymous_block()
 	for property_id, value in overrides {
-		computed.set_property_without_modifying_flags(property_id, &dom.StyleValue{
-			css_text: value
-		})
+		computed.set_property_without_modifying_flags(property_id, css.dom_style_value_from_text(property_id,
+			value))
 	}
 	return computed
 }
