@@ -98,6 +98,7 @@ pub fn report_diagnostic_instruction_scopes() {
 	}
 	report_attribute_value_invalidation()
 	report_generated_pseudo_content_diagnostics()
+	report_pseudo_candidate_type_skips()
 	if diagnostic_style_reasons_enabled {
 		for index, count in diagnostic_font_guard_rejections {
 			if count > 0 { eprintln('Vox runtime font guard: ${index} ${count}') }

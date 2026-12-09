@@ -175,6 +175,7 @@ fn test_combined_pseudo_candidates_follow_layer_edits_and_keep_manually_added_la
 	mut author := scope.author_rule_caches()?
 	author.by_layer['manual'] = layer_cache
 	after := dom.AbstractElement.new(element, dom.PseudoElement.after)
+	assert !scope.prepare_pseudo_candidate_rules().available
 	assert scope.has_indexed_candidate_rule_for_pseudo_element(after, .after)
 	assert !scope.generated_pseudo_has_no_content_candidates(after, computer)
 }

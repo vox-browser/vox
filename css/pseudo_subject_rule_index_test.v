@@ -65,6 +65,7 @@ fn test_pseudo_subject_index_preserves_matches_candidate_presence_and_order() {
 
 fn test_pseudo_subject_index_leaves_manual_caches_and_scope_crossing_rules_available() {
 	mut cache := RuleCache.new()
+	assert cache.pseudo_candidate_types() == 0
 	selector := selector_from_text('.card::before')
 	rule := &MatchingRule{
 		selector:                selector
@@ -73,6 +74,7 @@ fn test_pseudo_subject_index_leaves_manual_caches_and_scope_crossing_rules_avail
 	}
 	cache.add_rule(rule, PseudoElement.before, false)
 	assert !cache.pseudo_subject_index_ready_
+	assert cache.pseudo_candidate_types() & pseudo_candidate_type_bit(.before) != 0
 	assert voidptr(pseudo_subject_rule_cache_for_type(cache, .before) or { panic('fallback') }) == voidptr(cache)
 	for slotted in [true, false] {
 		crossing := &MatchingRule{
@@ -88,6 +90,43 @@ fn test_pseudo_subject_index_leaves_manual_caches_and_scope_crossing_rules_avail
 	assert cache.slotted_rules.len == 1
 	assert cache.part_rules.len == 1
 	assert cache.pseudo_subject_index_ == unsafe { nil }
+}
+
+fn test_scope_pseudo_candidate_types_follow_layer_append_and_removal() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	document.set_browsing_context(&dom.BrowsingContext{})
+	element := document.create_element('div')!
+	computer := css_style_computer_for(document)
+	scope := css_style_scope_for_document(document)
+	mut ordinary := dom.AbstractElement.new(element, none)
+	first_line := dom.AbstractElement.new(element, .first_line)
+	first_line_bit := pseudo_candidate_type_bit(.first_line)
+	mut changed := false
+
+	add_document_author_style_sheet(document, '@layer base { div { color: black } }')
+	_, _ = computer.recompute_style_with_invalidation(mut ordinary, &changed)
+	assert first_line.computed_properties() == none
+	if !disable_pseudo_subject_rule_index && !disable_pseudo_candidate_index_lookup {
+		prepared := scope.prepare_pseudo_candidate_rules()
+		if prepared.available { assert prepared.types & first_line_bit == 0 }
+	}
+
+	add_document_author_style_sheet(document, '@layer notes { div::first-line { color: red } }')
+	_, _ = computer.recompute_style_with_invalidation(mut ordinary, &changed)
+	assert first_line.computed_properties() != none
+	prepared := scope.prepare_pseudo_candidate_rules()
+	if prepared.available { assert prepared.types & first_line_bit != 0 }
+
+	mut sheet := scope.stylesheets_for_cascade_origin(.author)[1]
+	sheet.delete_rule(0)!
+	_, _ = computer.recompute_style_with_invalidation(mut ordinary, &changed)
+	assert first_line.computed_properties() == none
+	if !disable_pseudo_subject_rule_index && !disable_pseudo_candidate_index_lookup {
+		updated := scope.prepare_pseudo_candidate_rules()
+		if updated.available { assert updated.types & first_line_bit == 0 }
+	}
 }
 
 // The style pass's indexed query answers as the scan of every bucket does for
