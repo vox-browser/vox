@@ -11,6 +11,29 @@ mut:
 	count     int
 	data      voidptr
 	revision  u64
+	// revision + 1 when array_index_free records the current keys; 0 unknown.
+	index_free_revision u64
+	index_free          bool
+}
+
+// Whether no own key of `object` is an array index, remembered under the same
+// revision, count and storage checks that protect cached prototype lookups.
+fn (owner &IndexedProperties) keys_have_no_array_index(object &Object) bool {
+	mut index := unsafe { &IndexedProperties(owner) }
+	current := index.count == object.properties.len && index.data == object.properties.data
+	if current && index.index_free_revision == index.revision + 1 { return index.index_free }
+	mut free := true
+	for position in 0 .. object.properties.len {
+		if is_array_index_key(object.own_key_at(position)) {
+			free = false
+			break
+		}
+	}
+	if current {
+		index.index_free = free
+		index.index_free_revision = index.revision + 1
+	}
+	return free
 }
 
 pub struct IndexedPropertyActivity {

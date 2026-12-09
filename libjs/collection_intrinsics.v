@@ -1,6 +1,7 @@
 module libjs
 
 import math
+import os
 
 // Intrinsics.cpp / ArrayConstructor.cpp: install the ordinary collection
 // graph once per realm. The individual String algorithms retain their source
@@ -201,9 +202,64 @@ fn array_prototype_push(mut vm VM) !Value {
 	mut object, length := array_receiver(mut vm)!
 	count := u64(vm.argument_count())
 	if length + count > 9007199254740991 { return vm.throw_error(.type_error, 'Array-like length exceeds maximum safe integer') }
+	if new_length := object.push_dense_array_elements(mut vm, length) {
+		return Value.from_f64(f64(new_length))
+	}
 	for index in 0 .. vm.argument_count() { object.set(mut vm, array_index_key(length + index), vm.argument(index), .yes)! }
 	object.set(mut vm, vm.length_key(), Value.from_f64(f64(length + count)), .yes)!
 	return Value.from_f64(f64(length + count))
+}
+
+// Same-binary control: every push takes the specification's Set calls.
+const generic_array_push = os.getenv('VOX_LIBJS_GENERIC_ARRAY_PUSH') == '1'
+
+// Array.prototype.push on an extensible array whose own keys are exactly
+// 0 .. length-1 with default attributes, with a writable length, and whose
+// prototype chain is ordinary and has no array-index property: each Set(O,
+// length + i, value, true) then finds no own or inherited property and
+// creates a default data property, and the final Set of "length" only stores
+// the new length. Appending to the packed values is observably the same.
+fn (mut object Object) push_dense_array_elements(mut vm VM, length u64) ?u64 {
+	if generic_array_push { return none }
+	count := vm.argument_count()
+	mut array := object.array_object or { return none }
+	if count == 0 || length != u64(array.length) || !array.length_writable || !object.extensible
+		|| !object.has_dense_array_properties() || u64(object.properties.len) != length
+		|| voidptr(object.exotic_slots) != voidptr(empty_exotic_object_slots)
+		|| length + u64(count) > u64(0xffffffff)
+		|| !prototype_chain_has_no_array_index_properties(object) {
+		return none
+	}
+	for index in 0 .. count {
+		key := PropertyName.from_number(u32(length) + u32(index))
+		object.append_own_property(own_property_record(key, vm.argument(index), dense_array_attributes))
+	}
+	array.length = u32(length) + u32(count)
+	return u64(array.length)
+}
+
+// No prototype is exotic or holds an array-index key, so inherited lookups
+// of any index find nothing. An array prototype keeps its index keys below
+// its length; others are scanned.
+fn prototype_chain_has_no_array_index_properties(object &Object) bool {
+	mut current := object.prototype
+	for _ in 0 .. 32 {
+		prototype := current or { return true }
+		// slots.indexed_properties is a key-position index of a dictionary,
+		// not element storage; the key scan below covers its keys.
+		if voidptr(prototype.exotic_slots) != voidptr(empty_exotic_object_slots) { return false }
+		if array := prototype.array_object {
+			if array.length != 0 { return false }
+		} else if index := prototype.slots.indexed_properties {
+			if !index.keys_have_no_array_index(prototype) { return false }
+		} else {
+			for index in 0 .. prototype.properties.len {
+				if is_array_index_key(prototype.own_key_at(index)) { return false }
+			}
+		}
+		current = prototype.prototype
+	}
+	return false
 }
 
 fn array_prototype_pop(mut vm VM) !Value {
