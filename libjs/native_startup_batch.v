@@ -137,7 +137,7 @@ fn native_packaged_arm64_batches_enabled(arm64_runner string, compiler string) b
 	$if macos && arm64 {
 		return arm64_runner != '' && native_arm64_jit_enabled && native_compiler_arm64_object
 			&& use_native_arm64_batch_tables()
-			&& (os.find_abs_path_of_executable(compiler) or { '' }) == '/usr/bin/clang'
+			&& resolved_native_compiler_path(compiler) == '/usr/bin/clang'
 	} $else {
 		return false
 	}

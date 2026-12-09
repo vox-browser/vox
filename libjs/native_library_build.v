@@ -62,7 +62,7 @@ fn prepare_native_library_inputs(selected []&Executable, directory string, compi
 	mut optimization := if fast_compile { NativeLibraryOptimization.unoptimized } else { .optimized }
 	$if macos && arm64 {
 		if fast_compile {
-			resolved := os.find_abs_path_of_executable(compiler) or { '' }
+			resolved := resolved_native_compiler_path(compiler)
 			if resolved == '/usr/bin/clang' {
 				// Apple Clang defaults to GlobalISel at -O0 on arm64. FastISel
 				// spends less time selecting instructions for the bulk cache jobs.
