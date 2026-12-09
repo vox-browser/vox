@@ -72548,3 +72548,32 @@ No single change covers a large share. Skipping tokenization and
 conversion on a repeat visit would require storing complete converted
 rules in the mapped file. That would save at most about 0.2–0.4 billion
 instructions per ChatGPT repeat visit.
+
+### Repeat-visit seeds and mapped bytecode faults (2026-12-09)
+
+A seed copied from a warm visit with no pending jobs was still
+incomplete. Its 53 MB `compiled-js` caused seven completion helpers
+(`--vox-complete-code-cache-v1`, 6.06 billion instructions) on the next
+visit. A chain of repeat visits showed that completion continues for
+more than one visit:
+
+| Step | Seed `compiled-js` | Completion helpers | Launch medians (control / candidate) |
+| --- | ---: | ---: | ---: |
+| 1 | 53 MB | 7, 6,062,936,437 instructions | 29,319,241,768.5 / 28,804,709,916 |
+| 2 | 102 MB | 0 | 20,611,583,720.5 / 20,638,253,389.5 |
+| 3 | 102 MB | 0 | 20,635,458,580.5 / 20,648,843,875.5 |
+
+Once the cache was complete, no visit spawned a helper. With compiled CSS
+added, repeat visits measured 20.6–21.1 billion. A seed counts as complete
+only when a visit spawns no helpers; an empty jobs directory does not
+show it.
+
+Stack samples of two complete repeat visits put 11% of the samples under
+`VM.run_executable` in `code_cache_read_u64_le` and
+`code_cache_checksum`. Those are the first reads of each mapped
+executable payload. Five alternating pairs read the cloned seed into
+the page cache (`cat`) before the candidate launch. Medians were
+20,245,433,138 (control) and 20,678,844,121 (pre-read), and the
+candidate was lower in 3 of 5. The faults cost wall time but not
+measurable instructions. For instruction attribution, these wall-clock
+samples overstate fault and I/O stalls.
