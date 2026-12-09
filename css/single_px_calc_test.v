@@ -2,16 +2,24 @@ module css
 
 import dom
 
+struct SinglePxCalcCase {
+	property PropertyID
+	text     string
+}
+
 // A calc() of one px value resolves without the general evaluator, to the
 // same clamped value; other trees keep the general path.
 fn test_single_px_calculations_match_the_general_resolution() {
-	for property, text in {
-		PropertyID.margin_top: 'calc(-6px)'
-		.width:                 'calc(-6px)'
-		.width:                 'calc(44.25px)'
-		.top:                   'calc(1e30px)'
-		.padding_left:          'calc(0.109371px)'
-	} {
+	for case in [
+		SinglePxCalcCase{.margin_top, 'calc(-6px)'},
+		SinglePxCalcCase{.width, 'calc(-6px)'},
+		SinglePxCalcCase{.width, 'calc(44.25px)'},
+		SinglePxCalcCase{.top, 'calc(1e30px)'},
+		SinglePxCalcCase{.top, 'calc(-1e39px)'},
+		SinglePxCalcCase{.padding_left, 'calc(0.109371px)'},
+	] {
+		property := case.property
+		text := case.text
 		parsed := parse_css_value_logic(property, text) or { continue }
 		if parsed !is CalculatedStyleValue { continue }
 		calculated := parsed as CalculatedStyleValue

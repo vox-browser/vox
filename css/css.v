@@ -3046,7 +3046,18 @@ fn (c &CalculatedStyleValue) single_px_length() ?f64 {
 			return none
 		}
 		pixels := Length.new(node.value, .px).absolute_length_to_px_without_rounding()
-		return c.clamp_top_level_value(pixels, node.type_)
+		// clamp_top_level_value() for a type that matches only <length>: NaN
+		// censoring and the context's accepted length range.
+		mut value := if math.is_nan(pixels) { 0.0 } else { pixels }
+		range := c.calculation_context.accepted_type_ranges[ValueType.length] or {
+			AcceptedTypeRange{
+				min: -math.max_f32
+				max: math.max_f32
+			}
+		}
+		if value < range.min { value = range.min }
+		if value > range.max { value = range.max }
+		return value
 	}
 	return none
 }
