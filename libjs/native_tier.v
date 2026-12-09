@@ -418,9 +418,13 @@ enum NativeSlowHandler as u8 {
 	function_body_entry
 	binding_creation
 	binding_reference
+	property_name_iteration
 }
 
 const use_native_slow_handler_table = os.getenv('VOX_LIBJS_NATIVE_SLOW_HANDLER_TABLE') != '0'
+// VOX_LIBJS_DIRECT_PROPERTY_NAME_ITERATION=0 sends for-in steps from native
+// code through execute_instruction.
+const direct_property_name_iteration = os.getenv('VOX_LIBJS_DIRECT_PROPERTY_NAME_ITERATION') != '0'
 // Only compact compiler-owned invocations can use shaped stores, literal
 // definitions and membership checks. Checked operands keep generic dispatch.
 const native_slow_handlers_with_slots = build_native_slow_handlers(true)
@@ -469,6 +473,9 @@ fn classify_native_slow_handler(op OpCode, has_slots bool) NativeSlowHandler {
 		}
 		.enter_function_body {
 			if !checked_interpreter_operands && direct_function_body_entry { NativeSlowHandler.function_body_entry } else { .generic }
+		}
+		.property_name_iterator_next {
+			if !checked_interpreter_operands && direct_property_name_iteration { NativeSlowHandler.property_name_iteration } else { .generic }
 		}
 		.call, .construct, .super_construct, .get_property, .get_binding,
 		.typeof_binding, .get_callee_and_this {
@@ -602,6 +609,16 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		else if handler == .binding_creation {
 			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_binding_creation_steps++ }
 			vm.execute_binding_creation(frame, instruction, invocation.executable)
+		}
+		else if handler == .property_name_iteration {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_iterator_advance_steps++ }
+			input, destination := if has_slots {
+				slots := unsafe { &invocation.operand_slots[pc] }
+				u32(slots.lhs), u32(slots.dst)
+			} else {
+				instruction.lhs.validated_slot(invocation.executable), instruction.dst.validated_slot(invocation.executable)
+			}
+			vm.execute_property_name_iterator_next(mut frame, instruction, input, destination)
 		}
 		else if handler == .binding_reference {
 			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_binding_reference_steps++ }

@@ -228,3 +228,20 @@ fn (mut iterator PropertyNameIterator) next(mut vm VM) !IteratorStepValue {
 	}
 	return IteratorStepValue{done: true, value: js_undefined()}
 }
+
+// PropertyNameIteratorNext for a native slow step, as execute_instruction
+// performs it: an exhausted iterator jumps to the loop exit, otherwise the
+// key reaches the destination register.
+fn (mut vm VM) execute_property_name_iterator_next(mut frame ExecutionContext, instruction &Instruction, input u32, destination u32) !u32 {
+	value := frame.checked_dispatch_value(input)!
+	if value.is_special_empty_value() {
+		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	}
+	if value.tag() != .property_name_iterator { return vm.throw_error(.internal_error, 'Invalid property-name iterator') }
+	next := frame.program_counter + 1
+	mut iterator := unsafe { &PropertyNameIterator(value.cell()) }
+	step := iterator.next(mut vm)!
+	if step.done { return instruction.target }
+	frame.store_dispatch_value(destination, step.value)!
+	return next
+}
