@@ -1015,7 +1015,7 @@ fn (mut update InPlaceTreeUpdate) tree_state_is_current(node &Node) bool {
 		if owner := node.dom_node() {
 			if element := owner.as_element() {
 				if element.is_html_element() && element.local_name() in in_place_control_names {
-					if element.local_name() != 'input' {
+					if element.local_name() !in ['input', 'textarea'] {
 						return update.rebuild_stale(node, 'control-state')
 					}
 					// A materialized model renders through its shadow tree, whose

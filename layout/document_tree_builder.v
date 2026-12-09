@@ -2606,6 +2606,8 @@ fn build_select_internal_layout_children(document &dom.Document, element &dom.El
 }
 
 fn build_textarea_internal_layout_children(document &dom.Document, element &dom.Element, host_computed &css.ComputedProperties) []&Node {
+	// After the build: it can compute the placeholder style the signature reads.
+	defer { note_input_tree_signature(element) }
 	value := element.as_node().child_text_content()
 	placeholder := element.get_attribute_value('placeholder')
 	placeholder_is_visible := value.len == 0 && placeholder.len > 0

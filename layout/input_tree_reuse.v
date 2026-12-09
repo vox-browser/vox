@@ -18,15 +18,17 @@ import platform
 
 // Same-binary control: any input keeps the complete builder.
 const retain_input_tree_rebuilds = os.getenv('VOX_RETAIN_INPUT_TREE_REBUILDS') != ''
+// Same-binary control: every textarea keeps the complete builder.
+const retain_textarea_tree_rebuilds = os.getenv('VOX_RETAIN_TEXTAREA_TREE_REBUILDS') != ''
 
 // Inputs whose internal boxes were last built, by element, with the
 // signature of what they were built from.
 __global input_tree_signatures map[u64]u64
 
 fn input_tree_signature(element &dom.Element) ?u64 {
-	if !element.is_html_element() || element.local_name() != 'input' || element.shadow_root() != none {
-		return none
-	}
+	if !element.is_html_element() || element.shadow_root() != none { return none }
+	if element.local_name() == 'textarea' { return textarea_tree_signature(element) }
+	if element.local_name() != 'input' { return none }
 	type_ := element.get_attribute_value('type').trim_space().to_lower()
 	state := html.html_input_element_parse_type_attribute(type_)
 	if state !in [.text, .search, .telephone, .url, .email, .password, .date, .month, .week, .time,
@@ -41,6 +43,24 @@ fn input_tree_signature(element &dom.Element) ?u64 {
 		signature = (signature ^ fnv1a.sum64_string(element.get_attribute_value(name))) * 0x100000001b3
 	}
 	signature = (signature ^ u64(voidptr(computed))) * 0x100000001b3
+	signature = (signature ^ u64(int(element.document().font_rendering_policy()))) * 0x100000001b3
+	return signature
+}
+
+// build_textarea_internal_layout_children() reads the child text, the
+// placeholder attribute, the host's and the placeholder's computed styles and
+// the font policy. A restyle replaces the style objects.
+fn textarea_tree_signature(element &dom.Element) ?u64 {
+	if retain_textarea_tree_rebuilds { return none }
+	computed := css.computed_properties_for_element(element) or { return none }
+	mut signature := fnv1a.sum64_string('textarea')
+	signature = (signature ^ fnv1a.sum64_string(element.as_node().child_text_content())) * 0x100000001b3
+	present := element.has_attribute('placeholder')
+	signature = (signature ^ u64(if present { 1 } else { 2 })) * 0x100000001b3
+	signature = (signature ^ fnv1a.sum64_string(element.get_attribute_value('placeholder'))) * 0x100000001b3
+	signature = (signature ^ u64(voidptr(computed))) * 0x100000001b3
+	placeholder := css.computed_properties_for_pseudo_element(element, .placeholder) or { unsafe { nil } }
+	signature = (signature ^ u64(voidptr(placeholder))) * 0x100000001b3
 	signature = (signature ^ u64(int(element.document().font_rendering_policy()))) * 0x100000001b3
 	return signature
 }
