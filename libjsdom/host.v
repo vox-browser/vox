@@ -56,6 +56,8 @@ mut:
 	collection_prototype &libjs.Object = unsafe { nil }
 	collection_wrappers map[voidptr]&libjs.Object
 	class_query_cache map[u64]ClassQueryCacheEntry
+	element_href_strings map[voidptr]ElementHrefString
+	element_href_string_bytes int
 	inline_handlers []InlineHandler
 	screen_prototype &libjs.Object = unsafe { nil }
 	screens map[voidptr]&css.Screen

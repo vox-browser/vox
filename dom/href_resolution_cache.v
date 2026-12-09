@@ -40,11 +40,7 @@ mut:
 pub fn (mut d Document) encoding_parse_and_serialize_href(input string) ?string {
 	encoding := d.encoding_or_default()
 	base := d.base_url()
-	if !href_resolution_cache_enabled || serialize_via_url_record
-		|| encoding !in ['UTF-8', 'utf-8']
-		|| input.len > href_resolution_cache_input_limit || base.value.len > href_resolution_cache_input_limit
-		|| !has_http_url_prefix(base.value)
-		|| !(input.starts_with('/') || input.starts_with('?') || input.starts_with('#') || has_http_url_prefix(input)) {
+	if !href_resolution_cache_enabled || !href_resolution_is_stable(input, base.value, encoding) {
 		return parse_and_serialize_document_url(input, base, encoding)
 	}
 	mut cache := d.href_resolution_cache_
@@ -70,6 +66,15 @@ pub fn (mut d Document) encoding_parse_and_serialize_href(input string) ?string 
 		}
 	}
 	return value
+}
+
+// Whether resolving `input` against `base` in a document with `encoding`
+// depends on nothing else, so a resolution can be reused while all three match.
+pub fn href_resolution_is_stable(input string, base string, encoding string) bool {
+	return !serialize_via_url_record && encoding in ['UTF-8', 'utf-8']
+		&& input.len <= href_resolution_cache_input_limit && base.len <= href_resolution_cache_input_limit
+		&& has_http_url_prefix(base)
+		&& (input.starts_with('/') || input.starts_with('?') || input.starts_with('#') || has_http_url_prefix(input))
 }
 
 fn has_http_url_prefix(input string) bool {

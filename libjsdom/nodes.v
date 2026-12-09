@@ -200,11 +200,10 @@ fn (mut host Host) install_nodes() ! {
 				'className' { actual.get_attribute_value('class') }
 				'href' {
 					if href := actual.get_attribute('href') {
-						mut document := actual.as_node().document()
-						document.encoding_parse_and_serialize_href(href) or { document.url.serialize() }
-					} else {
-						''
+						mut owner := unsafe { &Host(host) }
+						return owner.element_href_value(mut vm, actual, href)
 					}
+					''
 				}
 				'innerHTML' { actual.inner_html()! }
 				'outerHTML' { actual.outer_html()! }
