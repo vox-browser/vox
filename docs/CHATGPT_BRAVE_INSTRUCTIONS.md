@@ -73474,3 +73474,58 @@ highest count (15,519,599,062) is 8.73% below Brave's lowest
 (17,003,827,755). The default 10% gate, `10 * max(Vox) <= 9 * min(Brave)`,
 is not met: 155,195,990,620 against 153,034,449,795. All fourteen captures
 matched the reference pixels and content. The host load was high throughout.
+
+### Cosmetic filters in the profile and an on-demand filter worker (2026-12-09)
+
+`bcdc4ce48` also keeps cosmetic filter lookups in the profile file and marks
+the document's origin; the worker's startup warm-up is skipped for a known
+origin. Its same-bundle cohort against `VOX_WARM_KNOWN_FILTER_ORIGINS=1`
+moved the median by −0.10% (lower in five of seven pairs): no measurable
+change. With the cosmetic lookups cached, the restored worker sat idle
+until its 5-second idle release, which could exit during the page load.
+In the matched cohort one Vox capture failed the ownership audit ("No stable
+owned Vox task set matches the native PNG endpoint") at such an exit, which
+invalidates that cohort.
+
+`adfde73c1` starts the worker with the first check the profile cannot answer
+when the profile already knows the origin, as the transport already does
+after an idle release. A revisit with an uncached check pays the restore at
+that check instead of in parallel with startup.
+`VOX_PREPARE_KNOWN_FILTER_ORIGINS=1` keeps preparing it at launch.
+
+Same-bundle cohort (bundle `9905c1e07`, which contains `adfde73c1` and
+other sessions' commits; load 21–32):
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 15,349,789,263 | 15,132,581,954 |
+| 2 | 15,250,746,126 | 15,108,704,352 |
+| 3 | 15,358,070,814 | 15,158,060,728 |
+| 4 | 15,279,872,771 | 15,089,258,883 |
+| 5 | 14,942,596,466 | 15,116,036,106 |
+| 6 | 14,942,738,234 | 15,045,321,957 |
+| 7 | 15,207,768,206 | 14,888,132,901 |
+
+The candidate median is 0.93% lower, lower in five of seven pairs. Every
+candidate visit ran without the worker (2 coalition tasks, no instructions
+outside the browser process); every control worker used 160–166 million.
+
+Matched cohort against Brave on the same bundle and seeds (load 17–32):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 14,695,742,864 | 17,452,945,489 |
+| 2 | 14,821,756,503 | 16,841,795,916 |
+| 3 | 15,064,998,542 | 16,847,837,752 |
+| 4 | 15,172,922,365 | 16,877,438,127 |
+| 5 | 14,912,843,349 | 16,839,242,915 |
+| 6 | 15,296,250,605 | 16,919,223,431 |
+| 7 | 15,299,736,964 | 16,751,543,886 |
+
+Vox's median upper count (15,064,998,542) is 10.58% below Brave's median
+lower count (16,847,837,752), lower in all seven pairs, and its highest count
+is 8.67% below Brave's lowest. The 10% gate is not met: 152,997,369,640
+against 150,763,894,974. In pairs 6 and 7 a check missed the seeded
+decisions and started the worker (about 180 million). The seed holds only
+the last seeding visit's decisions; requests that appear in only some visits
+miss it, where a returning user's profile accumulates them over visits.
