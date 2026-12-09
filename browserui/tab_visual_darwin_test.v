@@ -27,11 +27,18 @@ fn test_mounted_tabs_keep_the_classic_shoulders_overlap_outline_and_active_seam(
 		path := os.getenv_opt('VOX_TAB_STYLE_CAPTURE') or { os.join_path(os.temp_dir(), 'vox-ui2-classic-tabs.png') }
 		assert C.ui2_test_tabs_capture(toolbar, path.str) == 1
 		// Empty shoulder, filled body and the outline of the old silhouette.
-		assert C.ui2_test_tabs_pixel(toolbar, 64, 7) == u32(0xdbdbdb)
-		assert C.ui2_test_tabs_pixel(toolbar, 66, 15) == u32(0xdbdbdb)
+		assert C.ui2_test_tabs_pixel(toolbar, 64, 7) == u32(0xd8d8d8)
+		assert C.ui2_test_tabs_pixel(toolbar, 66, 15) == u32(0xd8d8d8)
 		assert C.ui2_test_tabs_pixel(toolbar, 251, 27) == u32(0xf7f7f7)
 		assert C.ui2_test_tabs_pixel(toolbar, 150, 25) == u32(0xf7f7f7)
-		assert C.ui2_test_tabs_pixel(toolbar, 320, 25) == u32(0xd4d4d4)
+		assert C.ui2_test_tabs_pixel(toolbar, 320, 25) == u32(0xe4e4e4)
+		// The selected tab keeps the strip's edge color; inactive tops are softer.
+		assert C.ui2_test_tabs_pixel(toolbar, 150, 5) == u32(0xadadad)
+		assert C.ui2_test_tabs_pixel(toolbar, 320, 5) == u32(0xbababa)
+		// Vector close cross, new-tab plus and the blank-page fallback icon.
+		assert C.ui2_test_tabs_pixel(toolbar, 238, 17) == u32(0x666666)
+		assert C.ui2_test_tabs_pixel(toolbar, 456, 17) == u32(0x666666)
+		assert C.ui2_test_tabs_pixel(toolbar, 84, 17) == u32(0xfbfbfb)
 		// The selected foot merges into the toolbar; an inactive tab keeps its edge.
 		assert C.ui2_test_tabs_pixel(toolbar, 150, 28) == u32(0xf7f7f7)
 		assert C.ui2_test_tabs_pixel(toolbar, 320, 28) == u32(0xadadad)

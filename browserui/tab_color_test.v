@@ -41,7 +41,7 @@ fn test_tab_palette_has_named_choices_default_and_one_selected_row() {
 fn test_tab_color_context_action_is_opt_in_and_coloring_preserves_tab_controls() {
 	plain := tab_strip(800, [Tab{ title: 'Plain', width: 184 }], 258).children[3]
 	assert plain.menu.len == 0
-	assert plain.vector.fill == u32(0xd4d4d4)
+	assert plain.vector.fill == u32(0xe4e4e4)
 	for selected in [true, false] {
 		tab := tab_strip(800, [Tab{ index: 2, title: 'Colored', width: 184,
 			selected: selected, color: .blue, color_action: 'tab-color-menu:owner' }], 258).children[3]

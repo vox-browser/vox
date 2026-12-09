@@ -21,6 +21,19 @@ pub:
 	rename_action string
 }
 
+// Inactive tabs sit slightly lighter than the strip so each silhouette reads as
+// a tab, with a softer outline; the selected tab matches the toolbar below it.
+const tab_strip_bg = u32(0xd8d8d8)
+const tab_strip_edge = u32(0xadadad)
+const tab_inactive_edge = u32(0xbababa)
+const tab_selected_text = u32(0x1f1f1f)
+const tab_inactive_text = u32(0x555555)
+const tab_glyph = u32(0x666666)
+// Favicons, the loading arc and fallback icons share one slot, centered on the
+// title's line with room before the text.
+const tab_icon_x = 14.0
+const tab_title_x = 36.0
+
 fn tab_loading_icon_id(index int) string {
 	return 'tab-icon-${index}'
 }
@@ -44,7 +57,7 @@ fn tab_loading_vector(frame int) ui2.VectorPath {
 // The same rotating arc occupies the favicon slot on every UI2 backend.
 pub fn tab_loading_icon(index int, frame int) ui2.Element {
 	return ui2.Element{
-		...ui2.view(tab_loading_icon_id(index), ui2.rect(12, 4, 16, 16), ui2.BoxStyle{ transparent: true }, [])
+		...ui2.view(tab_loading_icon_id(index), ui2.rect(tab_icon_x, 4, 16, 16), ui2.BoxStyle{ transparent: true }, [])
 		vector: tab_loading_vector(frame)
 		accessibility_label: 'Loading'
 	}
@@ -86,7 +99,7 @@ pub fn tab_fill(color browsertabs.TabColor, selected bool) u32 {
 		}
 	}
 	return match color {
-		.none { u32(0xd4d4d4) }
+		.none { u32(0xe4e4e4) }
 		.red { u32(0xe9b3b3) }
 		.orange { u32(0xe9c49e) }
 		.yellow { u32(0xe6d793) }
@@ -133,6 +146,24 @@ fn classic_tab_outline(width f64) []ui2.VectorPoint {
 	return points
 }
 
+// A plus of two bars, `size` long and `thickness` wide, centered on (cx, cy)
+// and turned by `angle` radians; a quarter turn gives the close cross. One
+// filled contour keeps the glyph crisp on both UI2 backends, unlike a font's
+// × or + whose weight and baseline vary.
+fn tab_cross_glyph(cx f64, cy f64, size f64, thickness f64, angle f64) []ui2.VectorPoint {
+	h := size / 2
+	t := thickness / 2
+	corners := [[-t, -h], [t, -h], [t, -t], [h, -t], [h, t], [t, t], [t, h], [-t, h], [-t, t],
+		[-h, t], [-h, -t], [-t, -t]]
+	cos := math.cos(angle)
+	sin := math.sin(angle)
+	mut points := []ui2.VectorPoint{cap: corners.len}
+	for corner in corners {
+		points << ui2.VectorPoint{ x: cx + corner[0] * cos - corner[1] * sin, y: cy + corner[0] * sin + corner[1] * cos }
+	}
+	return points
+}
+
 fn tab_fallback_icon(tab Tab) ui2.Element {
 	if tab.title == 'Apps' {
 		mut squares := []ui2.Element{}
@@ -147,15 +178,17 @@ fn tab_fallback_icon(tab Tab) ui2.Element {
 				}, [])
 			}
 		}
-		return ui2.view('tab-icon-${tab.index}', ui2.rect(12, 4, 16, 16), ui2.BoxStyle{ transparent: true }, squares)
+		return ui2.view('tab-icon-${tab.index}', ui2.rect(tab_icon_x, 4, 16, 16), ui2.BoxStyle{ transparent: true }, squares)
 	}
+	// A blank page with a clipped corner stands in for a missing favicon.
 	return ui2.Element{
-		...ui2.view('tab-icon-${tab.index}', ui2.rect(14, 7, 9, 11), ui2.BoxStyle{ transparent: true }, [])
+		...ui2.view('tab-icon-${tab.index}', ui2.rect(tab_icon_x, 4, 16, 16), ui2.BoxStyle{ transparent: true }, [])
 		vector: ui2.VectorPath{
-			points:       [ui2.VectorPoint{ x: 0.5, y: 0.5 }, ui2.VectorPoint{ x: 8.5, y: 0.5 },
-				ui2.VectorPoint{ x: 8.5, y: 10.5 }, ui2.VectorPoint{ x: 0.5, y: 10.5 }]
-			fill_enabled: false
-			stroke:       0x808080
+			points:       [ui2.VectorPoint{ x: 3.5, y: 1.5 }, ui2.VectorPoint{ x: 9.5, y: 1.5 },
+				ui2.VectorPoint{ x: 12.5, y: 4.5 }, ui2.VectorPoint{ x: 12.5, y: 14.5 },
+				ui2.VectorPoint{ x: 3.5, y: 14.5 }]
+			fill:         0xfbfbfb
+			stroke:       0x8a8a8a
 			stroke_width: 1
 		}
 	}
@@ -180,25 +213,35 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64) ui2.Element {
 		content << if tab.loading {
 			tab_loading_icon(tab.index, tab.loading_frame)
 		} else if tab.icon != '' {
-			ui2.image('tab-icon-${tab.index}', tab.icon, ui2.rect(12, 4, 16, 16))
+			ui2.image('tab-icon-${tab.index}', tab.icon, ui2.rect(tab_icon_x, 4, 16, 16))
 		} else {
 			tab_fallback_icon(tab)
 		}
-		content << ui2.label('tab-title-${tab.index}', tab.title, ui2.rect(30, 3, paint_width - 56, 18), ui2.TextStyle{ size: 11, color: 0x383838, valign: .top })
+		// The title, icon and close cross share the 16px band centered in the tab.
+		content << ui2.label('tab-title-${tab.index}', tab.title, ui2.rect(tab_title_x, 4, math.max(0.0, tab.width - 20 - tab_title_x), 16),
+			ui2.TextStyle{ size: 12, color: if tab.selected { tab_selected_text } else { tab_inactive_text } })
 		content << ui2.Element{
-			...ui2.button('tab-close:${tab.index}', '×', ui2.rect(tab.width - 16, 3, 16, 16), ui2.BoxStyle{ transparent: true }, ui2.TextStyle{ size: 11, color: 0x666666 })
+			...ui2.button('tab-close:${tab.index}', '', ui2.rect(tab.width - 16, 4, 16, 16), ui2.BoxStyle{ transparent: true }, ui2.TextStyle{})
+			vector:              ui2.VectorPath{
+				points: tab_cross_glyph(8, 8, 10, 1.25, math.pi / 4)
+				fill:   tab_glyph
+			}
 			tooltip:             'Close ${tab.title}'
 			accessibility_label: 'Close ${tab.title}'
 		}
-		if tab.selected {
-			content << ui2.view('tab-seam-${tab.index}', ui2.rect(1, 23, paint_width - 2, 1), ui2.BoxStyle{ bg: tab_fill(tab.color, true) }, [])
+		// The selected tab opens into the toolbar. An inactive tab's lighter
+		// outline gives way to the strip's edge along its foot.
+		content << if tab.selected {
+			ui2.view('tab-seam-${tab.index}', ui2.rect(1, 23, paint_width - 2, 1), ui2.BoxStyle{ bg: tab_fill(tab.color, true) }, [])
+		} else {
+			ui2.view('tab-foot-${tab.index}', ui2.rect(0, 23, paint_width, 1), ui2.BoxStyle{ bg: tab_strip_edge }, [])
 		}
 		element := ui2.Element{
 			...ui2.view('tab-${tab.index}', ui2.rect(tab.x, 5, paint_width, 24), ui2.BoxStyle{ transparent: true }, content)
 			vector:              ui2.VectorPath{
 				points:       classic_tab_outline(paint_width)
 				fill:         tab_fill(tab.color, tab.selected)
-				stroke:       0xadadad
+				stroke:       if tab.selected { tab_strip_edge } else { tab_inactive_edge }
 				stroke_width: 1
 			}
 			key:                 'tab-${tab.index}'
@@ -225,19 +268,16 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64) ui2.Element {
 	children << selected
 	children << dragged
 	children << ui2.Element{
-		...ui2.button('tab-new', '', ui2.rect(new_x, 11, 28, 14), ui2.BoxStyle{ transparent: true }, ui2.TextStyle{})
+		...ui2.button('tab-new', '', ui2.rect(new_x, 5, 28, 24), ui2.BoxStyle{ transparent: true }, ui2.TextStyle{})
 		vector:              ui2.VectorPath{
-			points:       [ui2.VectorPoint{ x: 4.5, y: 0.5 }, ui2.VectorPoint{ x: 19.5, y: 0.5 },
-				ui2.VectorPoint{ x: 26.5, y: 13.5 }, ui2.VectorPoint{ x: 0.5, y: 13.5 }]
-			fill:         0xd4d4d4
-			stroke:       0xadadad
-			stroke_width: 1
+			points: tab_cross_glyph(14, 12, 11, 1.4, 0)
+			fill:   tab_glyph
 		}
 		tooltip:             'New tab'
 		accessibility_label: 'New tab'
 	}
 	return ui2.Element{
-		...ui2.view('tab-strip', ui2.rect(0, 0, width, 29), ui2.BoxStyle{ bg: 0xdbdbdb, border_bottom: 1, border_color: 0xadadad }, children)
+		...ui2.view('tab-strip', ui2.rect(0, 0, width, 29), ui2.BoxStyle{ bg: tab_strip_bg, border_bottom: 1, border_color: tab_strip_edge }, children)
 		accessibility_role: 'tab_list'
 		action_id:          'window-drag'
 		clickable:          true

@@ -20,8 +20,11 @@ an element in the page and Cmd+Option+J (Ctrl+Shift+J) opens the console. Browse
 Native field editing, selection, clipboard and IME stay with UI2's backend.
 
 Tabs retain the classic sloped shoulders, overlapping edges, thin outline and
-active-tab seam into the toolbar. Their contour and stacking are declared in
-`browserui/tabs.v`, including the small slanted new-tab button. UI2's embedding
+active-tab seam into the toolbar. Inactive tabs are filled slightly lighter than
+the strip with a softer outline, and the strip's edge continues under them. The
+favicon, title and close cross share one centered band. Their contour, stacking,
+palette and the vector close cross and new-tab plus are declared in
+`browserui/tabs.v`. UI2's embedding
 adapter supplies a generic `VectorPath` decoration for native and custom
 renderers; it contains no tab-specific drawing code. Packed UI2 colors use sRGB
 on both backends.

@@ -26,7 +26,7 @@ fn test_loading_replaces_favicons_and_fallbacks_in_selected_and_background_tabs(
 				}], 258).children[3]
 				icon := loading.children[0]
 				assert icon.id == 'tab-icon-2' && icon.image_path == ''
-				assert icon.frame == ui2.rect(12, 4, 16, 16)
+				assert icon.frame == ui2.rect(14, 4, 16, 16)
 				assert !icon.vector.closed && !icon.vector.fill_enabled
 				assert icon.vector.stroke_width == 2 && icon.accessibility_label == 'Loading'
 				assert loading.action_id == 'tabdrag-2' && loading.children[2].id == 'tab-close:2'

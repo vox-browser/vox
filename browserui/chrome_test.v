@@ -90,13 +90,21 @@ fn test_classic_tabs_overlap_with_the_active_tab_above_its_neighbors() {
 		Tab{ index: 0, title: 'First', x: 62, width: 184, selected: true },
 		Tab{ index: 1, title: 'Second', x: 246, width: 184 },
 	], 442)
-	assert strip.children[3].id == 'tab-1'
+	inactive := strip.children[3]
+	assert inactive.id == 'tab-1'
+	assert inactive.vector.stroke == 0xbababa && inactive.vector.fill == 0xe4e4e4
+	// The strip's edge continues beneath an inactive tab's softer outline.
+	assert inactive.children.last().id == 'tab-foot-1' && inactive.children.last().box.bg == 0xadadad
 	active := strip.children[4]
 	assert active.id == 'tab-0' && active.frame.width == 194
 	assert active.box.transparent && active.box.radius == 0
 	assert active.vector.stroke_width == 1 && active.vector.stroke == 0xadadad
 	assert active.vector.points[0].x == 0.5 && active.vector.points[0].y == 23.5
 	assert active.children.last().id == 'tab-seam-0'
-	assert strip.children.last().frame.height == 14 && strip.children.last().text == ''
-	assert strip.children.last().vector.points.len == 4
+	// Title, icon and close cross share one centered band; the glyphs are vectors.
+	assert active.children[0].frame.y == 4 && active.children[1].frame.y == 4 && active.children[2].frame.y == 4
+	assert active.children[1].text_style.valign == .middle && active.children[2].text == ''
+	assert active.children[2].vector.points.len == 12
+	new_tab := strip.children.last()
+	assert new_tab.frame.height == 24 && new_tab.text == '' && new_tab.vector.points.len == 12
 }
