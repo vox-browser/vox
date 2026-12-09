@@ -1,11 +1,36 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+// VOX_LIBJS_GENERIC_LEGACY_INDEXED_READS=1 reads supported indices through
+// [[GetOwnProperty]].
+const generic_legacy_indexed_reads = os.getenv('VOX_LIBJS_GENERIC_LEGACY_INDEXED_READS') == '1'
+
+$if test {
+	__global generic_legacy_indexed_reads_for_test bool
+	pub fn set_generic_legacy_indexed_reads_for_testing(enabled bool) {
+		generic_legacy_indexed_reads_for_test = enabled
+	}
+}
+
+@[inline]
+fn reads_legacy_indices_generically() bool {
+	$if test { if generic_legacy_indexed_reads_for_test { return true } }
+	return generic_legacy_indexed_reads
+}
+
 // WebIDL legacy platform objects retain their native indexed owner. These
 // hooks are separate from HostProperties: module namespaces and other native
 // property providers must keep their own object semantics.
 pub interface LegacyIndexedProperties {
 	is_supported_property_index(u32) bool
+}
+
+// [[Get]] of a supported index returns its value without building the
+// descriptor [[GetOwnProperty]] would; none falls back to the full path.
+pub interface LegacyIndexedValues {
+	indexed_property_value(u32) ?Value
 }
 
 pub interface LegacyIndexedPropertySetter {
@@ -31,6 +56,7 @@ pub interface LegacyNamedPropertyDeleter {
 pub struct LegacyPlatformObject {
 pub:
 	indexed_properties ?LegacyIndexedProperties
+	indexed_values ?LegacyIndexedValues
 	indexed_setter ?LegacyIndexedPropertySetter
 	named_properties ?LegacyNamedProperties
 	named_setter ?LegacyNamedPropertySetter

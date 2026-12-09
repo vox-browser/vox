@@ -722,6 +722,15 @@ pub fn (object &Object) internal_get(mut vm VM, key PropertyName, receiver Value
 	if array := object.exotic_object_slots().typed_array {
 		if index := typed_array_property_index(key) { return typed_array_get_element(array, index) }
 	}
+	// A legacy platform object's supported index is an own data property
+	// whose value is the indexed getter's result.
+	if key.is_number() && !reads_legacy_indices_generically() {
+		if legacy := object.exotic_object_slots().legacy_platform_object {
+			if values := legacy.indexed_values {
+				if value := values.indexed_property_value(key.number) { return value }
+			}
+		}
+	}
 	// Ordinary reads need only a value. Avoid constructing a complete optional
 	// descriptor on this path; exotic providers and accessor caching stay below.
 	if object.reads_key_directly(key) {

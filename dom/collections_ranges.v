@@ -609,6 +609,30 @@ pub fn (c &HTMLCollection) update_cache_if_needed() {
 	mutable_collection.cache_initialized = true
 }
 
+// Whether the element cache reflects the current tree and attributes, so
+// readers can use it without building it.
+pub fn (c &HTMLCollection) element_cache_is_current() bool {
+	if !c.cache_initialized || c.root == unsafe { nil } { return false }
+	document := c.root.as_node().document()
+	return document != unsafe { nil } && c.cached_document_identity == voidptr(document)
+		&& c.cached_dom_tree_version == document.dom_tree_version()
+		&& c.cached_attribute_version == document.attribute_version()
+}
+
+// Answers item(index) only from a current element cache: the first result
+// says whether the cache answered, the second is the element or nil past the
+// end.
+pub fn (c &HTMLCollection) cached_item(index int) (bool, &Element) {
+	if index < 0 || !c.element_cache_is_current() { return false, unsafe { nil } }
+	if index >= c.cached_elements.len { return true, unsafe { nil } }
+	return true, c.cached_elements[index]
+}
+
+// The length from a current element cache, or -1.
+pub fn (c &HTMLCollection) cached_length() int {
+	return if c.element_cache_is_current() { c.cached_elements.len } else { -1 }
+}
+
 pub fn (c &HTMLCollection) cache_generation_for_testing() u64 {
 	return c.cache_generation
 }
