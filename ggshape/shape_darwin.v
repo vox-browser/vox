@@ -13,9 +13,11 @@ import platform
 // diagnostics (VOX_GG_DIAGNOSTICS=1) prints one line per descriptor offered
 // to gg.canvas with whether it was drawn, for coverage counts from captures.
 const diagnostics = os.getenv('VOX_GG_DIAGNOSTICS') == '1'
-// The context reserves cache storage for pipelines built on first use.
-// Explicit Metal batch settings still precompile the full set.
-const eager_document_pipelines = os.getenv('VOX_LAZY_GG_METAL_PIPELINES') != '1'
+// The context reserves cache storage for pipelines built on first use. The
+// archived Hacker News launch draws a few of the 42 solid variants and used
+// about 29M fewer instructions this way. VOX_EAGER_GG_METAL_PIPELINES=1, or
+// an explicit Metal batch setting, precompiles the full set again.
+const eager_document_pipelines = os.getenv('VOX_EAGER_GG_METAL_PIPELINES') == '1'
 	|| os.getenv('VOX_PARALLEL_GG_METAL_PIPELINES') == '1'
 	|| os.getenv('VOX_PARALLEL_GG_METAL_SHADER_LIBRARIES') == '1'
 const prepare_document_pipelines_early = os.getenv('VOX_EARLY_GG_METAL_PIPELINES') == '1'
