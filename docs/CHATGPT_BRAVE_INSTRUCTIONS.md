@@ -72685,3 +72685,24 @@ pair favored the packed push, and the highest candidate
 (18,935,355,812) is below the lowest control (19,031,766,038). All 14
 captures passed exact pixel, content, ownership and display checks,
 and the guard exited zero.
+
+### Packed Array.prototype.includes (2026-12-09)
+
+`1f812eb28` makes `includes` read a packed array's own data elements
+directly, as `indexOf` already did. It still charges one budget step per
+element and returns to `Get` at the first slot that is not that index's
+own data value. Focused tests passed with and without
+`VOX_LIBJS_GENERIC_ARRAY_INCLUDES=1` and in `-gc none`. They add NaN and
+±0 in packed arrays, a `fromIndex` whose `valueOf` shrinks the array, an
+accessor element, and an inherited value past the stored elements.
+In the interpreter component, 100,000 calls on an 8-element
+array fell from 381,737,498 to 300,557,879 instructions (about 3,370 to
+2,550 per call). On a 2-element array they fell from 245,936,421 to
+227,546,479.
+
+Seven repeat-visit pairs (executable `8f85e58486648b52839f49dd672cef2682396a0ccee828e661f01ef7182c4d24`, load 5–7) had medians
+of 18,944,537,921 (general loop) and 18,976,419,622 (packed scan), +0.17%.
+The packed scan was lower in four pairs. Two candidate visits measured
+19.84 and 19.86 billion, about 0.9 billion above the rest. The native
+profile's 9,685 `includes` calls may include `String.prototype.includes`,
+which has the same name. This establishes no page gain.
