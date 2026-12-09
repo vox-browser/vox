@@ -454,7 +454,7 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 		child_style := css.computed_properties_for_element(child_element) or {
 			return update.decline('unstyled-child')
 		}
-		if child_style.display().is_contents() { return update.decline('contents-child') }
+		if child_style.display().is_contents() { return update.decline('contents-unflattened') }
 		if child_style.display().is_none() {
 			if key in existing { unrendered << child_element }
 			continue
@@ -519,7 +519,7 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 			platform.leave_persistent(persistent)
 		}
 		if update.builder.hoisted_pseudo_element_boxes.len != 0 { return update.decline('hoisted') }
-		if built.display().is_contents() { return update.decline('contents-child') }
+		if built.display().is_contents() { return update.decline('contents-built') }
 		if built.is_inline() && !built.is_atomic_inline() && in_place_inline_contains_blocks(built) {
 			return update.decline('block-in-inline')
 		}
@@ -588,14 +588,21 @@ fn (mut update InPlaceTreeUpdate) collect_child_list_nodes(node &dom.Node, force
 		// The builder wraps a contents element's visible text in an anonymous
 		// inline and places its generated boxes, counters and shadow or slot
 		// content in the parent's list; a box it had before must be dropped.
-		if disable_in_place_contents_children || !element.is_html_element()
-			|| element.local_name() in in_place_special_parents || element.shadow_root() != none
-			|| key in existing || in_place_box_of(child) != none
-			|| retained_flow_element_has_generated_pseudo_style(element)
-			|| (update.counter_content && (computed.counter_data(.counter_reset).len != 0
+		if disable_in_place_contents_children { return update.decline('contents-child') }
+		if !element.is_html_element() || element.local_name() in in_place_special_parents
+			|| element.shadow_root() != none {
+			return update.decline('contents-element')
+		}
+		if key in existing || in_place_box_of(child) != none {
+			return update.decline('contents-previous-box')
+		}
+		if retained_flow_element_has_generated_pseudo_style(element) {
+			return update.decline('contents-generated')
+		}
+		if update.counter_content && (computed.counter_data(.counter_reset).len != 0
 			|| computed.counter_data(.counter_increment).len != 0
-			|| computed.counter_data(.counter_set).len != 0)) {
-			return update.decline('contents-child')
+			|| computed.counter_data(.counter_set).len != 0) {
+			return update.decline('contents-counter')
 		}
 		for grandchild in child.children {
 			if !grandchild.is_text() { continue }
