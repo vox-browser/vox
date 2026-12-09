@@ -72577,3 +72577,58 @@ the page cache (`cat`) before the candidate launch. Medians were
 candidate was lower in 3 of 5. The faults cost wall time but not
 measurable instructions. For instruction attribution, these wall-clock
 samples overstate fault and I/O stalls.
+
+### Native function profile and the href cache limit (2026-12-09)
+
+`fda0d1b0f` adds `VOX_LIBJS_NATIVE_FUNCTION_PROFILE=1`. It counts the
+calls of every LibJS native function, builtins and DOM bindings alike.
+It samples calling-thread instructions around every 16th call of each
+function and reports estimated totals when the runtime closes. Nested
+calls overlap, and the counter read adds about 2,000 instructions to
+each sample (`charCodeAt` reported a mean of 2,120). Two repeat visits
+gave nearly identical tables. The largest leaf estimates were:
+
+| Native function | Calls | Mean sampled instructions | Estimate |
+| --- | ---: | ---: | ---: |
+| `Element.href` getter | 46,619 | 16,246 | 757,372,274 |
+| `Array.prototype.push` | 39,320 | 7,111 | 279,604,520 |
+| `Intl.DateTimeFormat` | 2 | 106,858,696 (1 sample) | 213,717,392 |
+| `includes` | 9,685 | 19,742 | 191,201,270 |
+| `charCodeAt` | 60,989 | 2,120 | 129,296,680 |
+| `querySelector` | 118 | 617,322 | 72,843,996 |
+| `localStorage` getter | 73 | 860,361 | 62,806,353 |
+
+`focus` (222 million instructions in 1 call) and `getClientRects` (2 calls)
+also appeared; both include forced style and layout.
+
+The href getter's document cache (`dom/href_resolution_cache.v`) held
+128 entries. The archived HTML alone has 124 distinct cacheable href
+values, and script adds more. With `VOX_LIBJS_NATIVE_DIAGNOSTICS=1`,
+the capture audit counted 29,471 hits, and stack samples still showed
+URL parsing under the getter. `b338ef778` raises the limit to 1,024
+entries and 512 KiB per document. `VOX_LIBJS_HREF_CACHE_ENTRIES=128` is
+the same-binary control.
+
+The repeat visits used a complete bytecode cache (seed chained until no
+completion helper ran) and compiled CSS. The windows were on the
+built-in display, and one-minute load was 6–8. The executable SHA-256 was
+`141fb865a85075ed9302312506323716401b3310918c7042cdbded7c75ba9574`.
+
+| Pair | 128 entries | 1,024 entries |
+| ---: | ---: | ---: |
+| 1 | 19,456,473,395 | 19,058,986,318 |
+| 2 | 19,493,713,545 | 18,943,884,455 |
+| 3 | 19,502,838,335 | 18,811,636,402 |
+| 4 | 19,495,322,820 | 18,931,652,538 |
+| 5 | 19,475,724,979 | 18,944,105,045 |
+| 6 | 19,562,809,437 | 18,855,229,271 |
+| 7 | 19,626,064,030 | 18,809,360,136 |
+
+The median fell from 19,495,322,820 to 18,931,652,538 instructions
+(−2.89%). Every pair favored the larger cache, and the highest
+candidate (19,058,986,318) is below the lowest control
+(19,456,473,395). All 14 captures passed exact pixel, content,
+ownership and built-in display checks, and the guard exited zero.
+Live ChatGPT loaded under LibJS on the built-in display with zero
+reported script errors and submitted the prompt. ChatGPT then
+requested sign-in; the verifier returns 1 for that, as before.
