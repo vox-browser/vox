@@ -13,6 +13,11 @@ struct TokenizedNavigationPreloads {
 	urls []string
 	types map[string]string
 	classic_scripts []string
+	// The serialized document URL and the sorted adblock cosmetic tokens
+	// (`#id`, `.class`) of the elements the parser inserts before its first
+	// parser-blocking script, as browser_adblock_tokens() surveys them then.
+	document_url    string
+	cosmetic_tokens []string
 }
 
 @[params]
@@ -39,11 +44,15 @@ fn tokenized_navigation_preloads(loaded LoadedPage, options NavigationPreloadOpt
 	mut urls := []string{cap:result.urls.len}
 	mut types := map[string]string{}
 	mut classic_scripts := []string{cap:result.classic_scripts.len}
+	mut cosmetic_tokens := []string{cap:result.cosmetic_tokens.len}
 	for resource_address in result.urls { urls << resource_address.clone() }
 	for resource_address, kind in result.types { types[resource_address.clone()] = kind.clone() }
 	for resource_address in result.classic_scripts { classic_scripts << resource_address.clone() }
+	for token in result.cosmetic_tokens { cosmetic_tokens << token.clone() }
+	document_url := result.document_url.clone()
 	work.finish()
-	return TokenizedNavigationPreloads{urls:urls, types:types, classic_scripts:classic_scripts}
+	return TokenizedNavigationPreloads{urls:urls, types:types, classic_scripts:classic_scripts,
+		document_url:document_url, cosmetic_tokens:cosmetic_tokens}
 }
 
 fn collect_tokenized_navigation_preloads(markup string, base_url string, document_encoding string, options NavigationPreloadOptions) ?TokenizedNavigationPreloads {
@@ -58,6 +67,9 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 	mut classic_scripts := []string{}
 	mut images := []string{}
 	mut stylesheet_set_title := ''
+	mut cosmetic := map[string]bool{}
+	mut class_values := map[string]bool{}
+	mut cosmetic_open := true
 	mut saw_html := false
 	mut saw_head := false
 	mut saw_body := false
@@ -75,6 +87,14 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 		// A base that repeats the response URL resolves exactly as the fallback
 		// base, even when document policy rejects the element.
 		if name == 'base' && (token.attribute('href') or { '' }) != base_url { return none }
+		if cosmetic_open {
+			collect_tokenized_cosmetic_tokens(&token, mut cosmetic, mut class_values)
+			// The install survey runs while the parser waits at this element.
+			if name == 'script' && token.has_attribute('src') && !token.has_attribute('async')
+				&& !token.has_attribute('defer') && plain_classic_script_type(token.attribute('type') or { '' }) {
+				cosmetic_open = false
+			}
+		}
 		if name == 'html' { saw_html = true }
 		if name == 'head' {
 			if !saw_html || saw_body { return none }
@@ -156,7 +176,8 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 	for group_index, group in [styles, scripts, images] {
 		for address in group {
 			if group_index == 2 && urls.len >= max_preloaded_resources {
-				return TokenizedNavigationPreloads{urls:urls, types:types, classic_scripts:classic_scripts}
+				return TokenizedNavigationPreloads{urls:urls, types:types, classic_scripts:classic_scripts,
+					document_url:base_url, cosmetic_tokens:sorted_cosmetic_tokens(cosmetic)}
 			}
 			if !address.starts_with('http://') && !address.starts_with('https://') { continue }
 			if address in seen { continue }
@@ -164,7 +185,25 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 			urls << address
 		}
 	}
-	return TokenizedNavigationPreloads{urls:urls, types:types, classic_scripts:classic_scripts}
+	return TokenizedNavigationPreloads{urls:urls, types:types, classic_scripts:classic_scripts,
+		document_url:base_url, cosmetic_tokens:sorted_cosmetic_tokens(cosmetic)}
+}
+
+// The same tokens as collect_browser_adblock_tokens() for this element.
+fn collect_tokenized_cosmetic_tokens(token &html.HTMLToken, mut tokens map[string]bool, mut class_values map[string]bool) {
+	id := token.attribute('id') or { '' }
+	if id != '' { tokens['#${id}'] = true }
+	classes := token.attribute('class') or { '' }
+	if classes != '' && classes !in class_values {
+		class_values[classes] = true
+		for name in classes.fields() { tokens['.${name}'] = true }
+	}
+}
+
+fn sorted_cosmetic_tokens(tokens map[string]bool) []string {
+	mut result := tokens.keys()
+	result.sort()
+	return result
 }
 
 fn (mut app BrowserApp) start_tokenized_page_preload(loaded LoadedPage, add_history bool,
@@ -179,6 +218,7 @@ fn (mut app BrowserApp) start_tokenized_page_preload(loaded LoadedPage, add_hist
 	}
 	initial_urls := discovery.urls.filter((discovery.types[it] or { 'image' }) == 'stylesheet')
 	queue_navigation_preloads(mut pending, initial_urls, discovery.types, app.resource_cache)
+	if pending.remaining > 0 { prefetch_navigation_document_filters(discovery) }
 	app.pending_page_preload = pending
 	if pending.remaining == 0 { request_browser_frame() }
 }

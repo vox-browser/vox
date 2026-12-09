@@ -163,3 +163,14 @@ fn test_delayed_initial_async_script_does_not_block_tokenized_or_full_navigation
 		document.finalize()
 	}
 }
+
+fn test_tokenized_cosmetic_tokens_match_the_survey_at_the_first_blocking_script() {
+	loaded := LoadedPage{url:'https://preload.test/page', markup:'<html class="root"><head><link rel="stylesheet" href="/a.css"><script src="/async.js" async class="later"></script></head><body id="top" class=" b  a b "><table id=t><tr><td class="a c">x</td></tr></table><div class="a b"></div><script src="/blocking.js" id="blocker"></script><p id="after" class="after"></p></body></html>', content_type:'text/html;charset=utf-8'}
+	found := tokenized_navigation_preloads(loaded) or { panic('eligible preload input rejected') }
+	assert found.document_url == 'https://preload.test/page'
+	assert found.cosmetic_tokens == ['#blocker', '#t', '#top', '.a', '.b', '.c', '.later', '.root']
+	// The live parser waits at the blocking script with the same light DOM.
+	document := parse_page_preload_document(LoadedPage{...loaded, markup:loaded.markup.all_before('<p id="after"')}, true)
+	assert browser_adblock_tokens(document) == found.cosmetic_tokens
+	retire_native_preload_document(document)
+}
