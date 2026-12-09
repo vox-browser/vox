@@ -72803,3 +72803,38 @@ independent formatting context to relayout from. `e67f795ab` adds
 `VOX_RELAYOUT_ORIGIN_BACKTRACE=TAG` and reports of boxes without
 committed values; within those full passes the same boxes are laid out
 up to 12 times through nested intrinsic measurements.
+
+### Layout component fixture (2026-12-09)
+
+`1881bf810` adds `VOX_CAPTURE_DOCUMENT_HTML_PATH`, which writes the captured
+document's markup. With the archive's two stylesheets inlined and scripts
+removed, `tools/benchmark_layout_passes.v` (`-prod -prealloc -gc none`) lays
+out the hydrated document (1,039 elements) in about 180 million instructions
+for a complete pass, 599 million for the first style and layout, at scale 1
+and 2 alike. About 90% of a complete pass is intrinsic sizing below the page's
+grid, inside an absolutely positioned box.
+
+Findings from the fixture:
+
+- Every in-place layout tree update rebuilt each `textarea` as stale control
+  state, which dirtied the composer's ancestor chain; the next pass laid it out
+  again through a dozen nested min-content measurements. `02bc4969b` records a
+  textarea's build inputs as text inputs already do. On the server-rendered
+  document a `body` append relayout fell from about 90 to 13 million
+  instructions (`VOX_RETAIN_TEXTAREA_TREE_REBUILDS=1` restores the rebuild).
+  In the browser the composer textarea gains a UA shadow root when its model is
+  materialized and was kept from then on, so per-pass costs were identical and
+  a seven-pair cohort was inconclusive (median -0.54%, 3/7 lower).
+- `4b4ec7319` parses short SVG decimals with Clinger's fast path (bit-identical
+  to `atof64` over 200,000 generated values): a complete pass fell from 199 to
+  193 million. `62f9fcff8` reads four grid layout controls once instead of on
+  every grid layout.
+- A `will-change` property-ID lookup showed no measurable change and was not
+  kept.
+
+`Vox instructions cumulative` checkpoints and load stages read the process
+counter. A repeat visit's thread counters put the main thread at 18.0 of 20.3
+billion process instructions, so the other threads cannot explain the browser's
+285–335 million per absolute-positioning phase against the fixture's 180
+million per complete pass. Fonts, images, rules inserted through the CSSOM and
+intermediate hydration states remain to be compared.
