@@ -72903,3 +72903,29 @@ No browser cohort has measured this yet. The built-in display went offline
 during the first attempt, and an offscreen diagnostic attempt ran at host load
 30–106 with repeat visits inflated to about 50 billion instructions, so it was
 stopped and is not reported as a result.
+
+### SVG layout transforms (2026-12-09)
+
+Each SVG graphics element's layout formatted its resolved CSS transform
+matrix and any `<use>` offsets as attribute text in a new element model and
+parsed that text back. `e4af17559` composes the transform from the resolved
+numbers. A complete pass of the hydrated fixture fell from 125.4 to 121.3
+million instructions (`VOX_FORMAT_SVG_LAYOUT_TRANSFORMS=1` restores the text
+path). `VOX_VERIFY_SVG_LAYOUT_TRANSFORMS=1` found no difference on the 347
+Brave parity inputs, both fixtures or the 67 SVG layout test files; five of
+those files fail identically with and without the change.
+
+Within one complete pass the composer `form` grid and its descendants are laid
+out about 232 times, all with the same inputs (definite width 718 px,
+indefinite height), 210 of them inside intrinsic-size probes. The within-pass
+grid measurement cache rejects that subtree, and the rejection propagates to
+every ancestor, because of the textarea's UA-internal boxes, its empty editable
+text node, absolutely positioned `::before`/`::after` overlays with `calc()`
+insets, `<svg><use>` icons, a relatively positioned `div`, a size container
+and an absolutely positioned `label`. Admitting only the first two in a
+measurement-only experiment reduced a complete pass from 125 to 117 million
+instructions. Each needs its own validation argument, so none was changed.
+
+Browser cohorts remain pending: the built-in display was offline. Offscreen
+visits in this harness cost about 58 billion instructions even at host load
+8, so offscreen runs are not usable as evidence.
