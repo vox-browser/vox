@@ -72448,3 +72448,48 @@ Untraced stack samples of the main thread, three windowed loads with
 Per-thread counters near capture attributed 19.4 of the process's
 21.5 billion instructions to the main thread, and 0.69 billion went
 to the helper process.
+
+### Warm protocol seeded an incomplete bytecode cache (2026-12-09)
+
+The "warm" cohorts in this report copy one cold visit's
+`libjs-native-code` directory, which includes `compiled-js`, and disable
+the native compiler. The cold visit stores only the functions it
+compiled. Completion helpers (`browserjs/code_cache_process.v`) finish
+the cache files afterwards, but the copied seed (41 MB, no pending jobs)
+held the incomplete files. Every warm visit therefore queued completion
+jobs again. A process watcher (`proc_pid_rusage` on coalition children,
+3 ms polling) recorded nine short-lived `Vox` helper processes in one
+warm visit, together about 6.3 billion instructions, plus 0.71 billion
+for `VoxAdblockWorker`. They completed the cache to 90 MB with no jobs
+left. These helpers race the capture endpoint, so warm launch counts
+rose with host load:
+
+- Plain warm visits: 22.3 billion at load 6–11, but 29.1–30.8 billion
+  at load 31–35.
+- At load 31–35, the coalition endpoint remainder (outside the browser
+  process) was 4.45 billion higher than at load 10.
+
+A real repeat visit finds complete files and spawns no helper. Two
+corrected seeds used the cache of a warm visit after completion
+finished. Each row alternated two identical default launches, at load
+21–32:
+
+| Seed | Launch instructions (6 visits) | Median |
+| --- | --- | ---: |
+| Complete bytecode cache | 21,212,532,047, 20,535,427,494, 21,227,392,927, 20,998,529,833, 21,169,276,078, 21,226,748,117 | 21,190,904,062.5 |
+| Complete bytecode cache and compiled CSS (`VOX_CSS_CACHE`, 6.8 MB) | 20,961,468,748, 20,096,796,377, 20,096,517,916, 19,771,313,995, 19,643,243,759, 19,873,733,220 | 19,985,125,606 |
+
+No helper process ran with the complete seed. All captures passed pixel,
+content, ownership and built-in display checks, and the guards exited
+zero. The executable SHA-256 was
+`e9385e06b2fd2f499d46d2dda87776d894c2f32a2013452a8643d934174dc265`
+(managed head `a83e53e8c`).
+
+The earlier warm cohorts stand as recorded. Their absolute counts
+include completion work, which grows with host wall time. Their
+same-session control/candidate comparisons still measure the same
+workload. For repeat-visit totals, the fully warm seed gives about
+20.0 billion instructions, compared with Brave's 17.0 billion median from a fresh
+profile. That Brave figure does not reuse V8's code cache or an HTTP
+cache, so the two counts do not share a cache scope. On first visits the
+completion helpers still spend about 6–8 billion background instructions.
