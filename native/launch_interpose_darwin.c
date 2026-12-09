@@ -2,9 +2,10 @@
  *
  * dyld applies an image's __interpose tuples only when the image is loaded at
  * launch, so this library sits beside the executable, which links it with
- * -needed-l (it exports nothing the browser calls). Tuples in the executable
- * itself and dyld_dynamic_interpose() do not reach calls made inside the
- * shared cache, such as AppKit's.
+ * -needed-l (it exports nothing the browser calls) as a weak dylib (the build
+ * runs the executable before the bundle holds the library). Tuples in the
+ * executable itself and dyld_dynamic_interpose() do not reach calls made
+ * inside the shared cache, such as AppKit's.
  *
  * -[NSApplication init] calls TCCAccessLaunchDisclosurePromptIfNeeded(), a
  * synchronous XPC to tccd, which forwards a disclosure check for the bundle

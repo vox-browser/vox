@@ -32,7 +32,8 @@ class LaunchInterposeTests(unittest.TestCase):
         subprocess.run(['clang', '-O2', '-fobjc-arc', '-Wall', '-Wextra', '-Werror',
                         str(cls.root / 'tools/native_launch_interpose_test.m'), '-framework', 'AppKit',
                         '-Wl,-dead_strip,-dead_strip_dylibs', '-Wl,-rpath,@executable_path',
-                        '-L' + str(cls.output), '-Wl,-needed-lVoxLaunch', '-o', str(cls.binary)],
+                        '-L' + str(cls.output), '-Wl,-needed-lVoxLaunch', '-Wl,-weak-lVoxLaunch',
+                        '-o', str(cls.binary)],
                        check=True)
         cls.apps = []
 
@@ -42,7 +43,7 @@ class LaunchInterposeTests(unittest.TestCase):
             subprocess.run([LSREGISTER, '-u', str(app)], capture_output=True)
         cls.temporary.cleanup()
 
-    def launch(self, **environment):
+    def launch(self, library=True, **environment):
         identity = uuid.uuid4().hex
         app = self.output / (identity + '.app')
         self.apps.append(app)
@@ -50,12 +51,14 @@ class LaunchInterposeTests(unittest.TestCase):
         macos.mkdir(parents=True)
         (macos / 'probe').write_bytes(self.binary.read_bytes())
         (macos / 'probe').chmod(0o755)
-        (macos / 'libVoxLaunch.dylib').write_bytes(self.library.read_bytes())
+        if library:
+            (macos / 'libVoxLaunch.dylib').write_bytes(self.library.read_bytes())
         (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({
             'CFBundleExecutable': 'probe', 'CFBundleIdentifier': 'org.vox.launch-interpose-test.' + identity,
             'CFBundlePackageType': 'APPL', 'NSPrincipalClass': 'NSApplication'}))
-        subprocess.run(['codesign', '--force', '--sign', '-', str(macos / 'libVoxLaunch.dylib')],
-                       check=True, capture_output=True)
+        if library:
+            subprocess.run(['codesign', '--force', '--sign', '-', str(macos / 'libVoxLaunch.dylib')],
+                           check=True, capture_output=True)
         subprocess.run(['codesign', '--force', '--sign', '-', str(app)], check=True, capture_output=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith('DYLD_')
                and k != 'VOX_RETAIN_SYNC_TCC_LAUNCH_DISCLOSURE'}
@@ -71,10 +74,13 @@ class LaunchInterposeTests(unittest.TestCase):
     def test_the_control_keeps_the_synchronous_call(self):
         self.assertEqual(self.launch(VOX_RETAIN_SYNC_TCC_LAUNCH_DISCLOSURE='1'), 'deferred=0 completed=0')
 
+    def test_an_executable_without_the_library_still_launches(self):
+        self.assertEqual(self.launch(library=False), 'library=missing')
+
     def test_the_library_stays_linked_and_its_tcc_import_is_optional(self):
-        self.assertIn('@rpath/libVoxLaunch.dylib',
-                      subprocess.run(['otool', '-L', str(self.binary)], capture_output=True,
-                                     text=True, check=True).stdout)
+        commands = subprocess.run(['otool', '-l', str(self.binary)], capture_output=True,
+                                  text=True, check=True).stdout
+        self.assertRegex(commands, r'cmd LC_LOAD_WEAK_DYLIB\s+cmdsize \d+\s+name @rpath/libVoxLaunch\.dylib')
         symbols = subprocess.run(['nm', '-m', str(self.library)], capture_output=True, text=True,
                                  check=True).stdout
         self.assertRegex(symbols, r'\(undefined\) weak external _TCCAccessLaunchDisclosurePromptIfNeeded'
@@ -83,7 +89,8 @@ class LaunchInterposeTests(unittest.TestCase):
         load_commands = subprocess.run(['otool', '-l', str(self.library)], capture_output=True,
                                        text=True, check=True).stdout
         self.assertRegex(load_commands, r'sectname __interpose\s+segname __DATA')
-        for flag in ('-Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded', '-Wl,-needed-lVoxLaunch',
+        for flag in ('-Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded',
+                     '-Wl,-needed-lVoxLaunch -Wl,-weak-lVoxLaunch',
                      '@rpath/libVoxLaunch.dylib', 'codesign --force --sign - "$binary_dir/libVoxLaunch.dylib"'):
             self.assertIn(flag, self.script)
         self.assertTrue(re.search(r'native/launch_interpose_darwin\.c', self.script))

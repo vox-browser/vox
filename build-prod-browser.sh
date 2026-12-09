@@ -220,13 +220,15 @@ fi
 # AppKit's -[NSApplication init] blocks on a TCC launch-disclosure check that
 # took 45-60 ms for this bundle identifier. native/launch_interpose_darwin.c
 # makes that call on a background queue. dyld applies interposing only from
-# libraries loaded at launch, so the executable links this one as needed.
+# libraries loaded at launch, so the executable links this one as needed. The
+# load is weak: the build runs the executable before the bundle holds the
+# library, and without it the call stays synchronous.
 launch_library="$build_dir/libVoxLaunch.dylib"
 clang -std=c11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -dynamiclib \
     "$repo_dir/native/launch_interpose_darwin.c" \
     -Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded \
     -Wl,-install_name,@rpath/libVoxLaunch.dylib -o "$launch_library"
-extra_ldflags="$extra_ldflags -L$build_dir -Wl,-needed-lVoxLaunch"
+extra_ldflags="$extra_ldflags -L$build_dir -Wl,-needed-lVoxLaunch -Wl,-weak-lVoxLaunch"
 # FFmpeg's libraries load on first use (native/include/native_ffmpeg_darwin.h),
 # at the major versions of these headers; only the headers are needed here.
 if ffmpeg_root=$(v_tool macos_dependency_prefix ffmpeg 2>/dev/null); then

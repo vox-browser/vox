@@ -13,8 +13,9 @@ int main(void)
         int (*deferred)(void) = dlsym(RTLD_DEFAULT, "vox_launch_deferred_disclosures");
         int (*completed)(void) = dlsym(RTLD_DEFAULT, "vox_launch_completed_disclosures");
         if (!deferred || !completed) {
+            // A weak load: the application still starts without the library.
             puts("library=missing");
-            return 1;
+            return 0;
         }
         // The deferred call is an XPC round trip to tccd.
         for (int attempt = 0; attempt < 500 && completed() < deferred(); ++attempt) usleep(10000);
