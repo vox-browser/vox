@@ -72319,3 +72319,80 @@ and submitted the signed-out prompt. ChatGPT requested sign-in
 before returning a reply. The browser exited zero and the verifier
 drained one bytecode helper. The verifier and guard returned 1 for
 sign-in. Peak sampled RSS was 797,442,048 bytes.
+
+### Complete layout tree rebuilds after hydration (2026-12-09)
+
+A windowed archived load of `afee838ac` ran five geometry passes.
+Four of them used a new layout tree, so incremental layout reused no
+geometry. Each `absolute_positioned_layout` scope retired 354–429
+million instructions. `VOX_DOCUMENT_LAYOUT_DIAGNOSTICS` attributed
+three of the rebuilds to SVG paint resources. All three came from
+ids that rendering had resolved, mainly `<use href="#…">` sprite
+references. The fourth came from an in-place update that declined a
+`display: contents` child.
+
+Four commits remove these complete rebuilds:
+
+- `e7120e6b7`: changes to gradients and filters refresh only the
+  renderer paint tree. Masks, patterns and id changes keep the
+  rebuild. Kill switch: `VOX_DISABLE_PAINT_ONLY_SVG_RESOURCE_REFRESH=1`.
+- `c013f5d6a`: `<use>` target lookups no longer record ids for a
+  complete rebuild. Changes to a target replace the use's shadow
+  clone in DOM, and those mutations set their own tree flags. The
+  in-place update rebuilds an SVG viewport containing `<use>` in its
+  parent's list. Kill switches: `VOX_RECORD_SVG_USE_RENDERING_IDS=1`
+  and `VOX_DISABLE_IN_PLACE_SVG_USE=1`.
+- `b44891ee7` and `e77b64370`: in-place child lists flatten
+  `display: contents` children, as the complete builder does. This
+  includes a child whose display just changed to `contents`.
+  Kill switches: `VOX_DISABLE_IN_PLACE_CONTENTS_CHILDREN=1` and
+  `VOX_DISABLE_IN_PLACE_UNBOXED_CONTENTS=1`.
+- `6dc137eed` adds separate decline reasons for diagnostics.
+
+Focused tests reproduce each case against a complete-rebuild display
+list: `layout/rendering_id_references_test.v`,
+`layout/in_place_contents_test.v` and
+`layout/in_place_svg_use_test.v`. The kill switches restore the
+previous paths. These tests passed in default GC and `-gc none`,
+together with the in-place, table, tree-order, `<use>` lifecycle and
+hidden paint-server suites. `typed_paint_adapter_test.v` reported the
+same 11 failures before and after the `<use>` change. Each failing
+test performs a single static layout.
+
+#### Measurements, offscreen only
+
+The laptop lid was closed for these runs, so only the external
+display was active. Windowed runs on the built-in display were not
+possible. All of the following used offscreen hidden capture, a
+different protocol from the windowed acceptance cohorts above. Managed
+receipt head `e77b64370` produced executable SHA-256
+`2750b938bf74b174ae7aaeffdce3756b84640621f9e675c800fb87db8f51c7eb`.
+
+- After hydration, every layout tree update ran in place
+  (`same_tree=true`). With all kill switches set on the same
+  executable, the last update still rebuilt the tree. The two PNGs
+  were byte-identical.
+- In the offscreen order of events, the control rebuilt for no
+  referenced id. That differs from the windowed diagnostic.
+- Instrumented stage totals were unchanged. Across two control and
+  two candidate visits, `absolute_positioned_layout` retired
+  1.375–1.378 billion exclusive instructions in five calls. Layout
+  tree construction stayed at 57–60 million. Keeping the tree does
+  not reduce geometry work here. Incremental relayout rejected each
+  in-place pass with `no-root`: two origins were `body`, whose parent
+  is the root element, and one had no relayout record on any
+  ancestor.
+- Five cold offscreen pairs had median launch counts of 36.53 billion
+  (control) and 37.08 billion (candidate). Native compilation varied
+  from 4,767 to 6,816 bodies, and the candidate was lower in three
+  pairs. Seven warm pairs, compiler-disabled with 3,548–3,553 cache
+  hits and zero compiler invocations, had medians of 31.76 billion
+  and 31.52 billion (−0.77%). The candidate was lower in four pairs,
+  and one-minute load was 65–131 on 18 CPUs. Every capture matched
+  pixels and content against the reference. The guards exited zero.
+  Neither cohort establishes a gain.
+
+Windowed acceptance on the built-in display remains open. The next
+layout lever is relayout roots: let body-level and
+recordless origins relay out a bounded subtree instead of the whole
+geometry pass.
