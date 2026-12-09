@@ -8850,7 +8850,7 @@ fn run_browser(arguments []string) {
 	defer_remote_navigation := markup == '' && !options.headless_smoke && !options.headless_layout_tree
 	$if macos {
 		if defer_remote_navigation && (initial_url.starts_with('https://') || initial_url.starts_with('http://')) {
-			spawn prepare_initial_navigation_filter_worker()
+			spawn prepare_initial_navigation_filter_worker(initial_url)
 			if options.js_engine == .javascriptcore
 				&& browser_scripting_enabled(initial_url, options.script_policy) {
 				start_javascript_bootstrap_warmup()
