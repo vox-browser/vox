@@ -194,11 +194,11 @@ const snapshot = encodeSnapshot(serializer.deserialize(selfie), { lazyCosmetics:
 defaultsSource = snapshot.source;
 await fs.writeFile(path.join(auxiliaryDir, 'generated-defaults.js'), defaultsSource);
 await fs.writeFile(path.join(outputDir, 'engine.snapshot.bin'), encodeNativeSnapshot(snapshot.binary));
-await fs.writeFile(path.join(outputDir, 'engine.snapshot.json.gz'), gzipSync(snapshot.metadata, {level: 9, mtime: 0}));
+await fs.writeFile(path.join(outputDir, 'engine.snapshot.json.gz'), gzipSync(snapshot.metadata, {level: 0, mtime: 0}));
 await fs.writeFile(path.join(auxiliaryDir, 'snapshot-layout.json'), JSON.stringify(snapshot.layout, null, 2) + '\n');
 lazyParser = true;
 const output = await build(options);
 await fs.writeFile(path.join(auxiliaryDir, 'bundle-inputs.json'), JSON.stringify(Object.keys(output.metafile.inputs).sort(), null, 2) + '\n');
 const code = await fs.readFile(path.join(outputDir, 'engine.js'));
-await fs.writeFile(path.join(outputDir, 'engine.js.gz'), gzipSync(code, {level: 9, mtime: 0}));
+await fs.writeFile(path.join(outputDir, 'engine.js.gz'), gzipSync(code, {level: 0, mtime: 0}));
 console.log(`Built ${outputDir}/engine.js using full uBlock Origin ${manifest.engine.version} and ${lists.length} lists.`);

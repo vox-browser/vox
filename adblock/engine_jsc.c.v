@@ -2,7 +2,6 @@
 module adblock
 
 import compress.deflate
-import hash.crc32
 import json2
 import os
 $if prealloc {
@@ -22,10 +21,12 @@ $if linux {
 #include "@DIR/../browserjs/jsc_abi.h"
 #include "@DIR/runtime.h"
 #include "@DIR/direct_call.h"
+#include "@DIR/../native/include/native_crc32.h"
 
 fn C.vox_adblock_call_with_json_arguments(context voidptr, name &char, arguments voidptr) voidptr
 
 fn C.vox_adblock_utf8_string(&u8, uint) voidptr
+fn C.vox_crc32(initial u32, bytes &u8, length uint) u32
 
 fn C.JSGlobalContextCreate(voidptr) voidptr
 fn C.JSGlobalContextRelease(voidptr)
@@ -312,29 +313,82 @@ fn script_string(source string) voidptr {
  return C.JSStringCreateWithCharacters(characters.data, uint(characters.len))
 }
 
-// The bundled asset is one gzip member produced by tools/build_adblock.mjs.
-// vlib's V inflater validates its CRC and exact sizes before we evaluate it.
+// The bundled asset is one gzip member produced by tools/adblock/build.mjs.
+// Its CRC and exact sizes are checked before we evaluate it.
 fn decompress_engine_source(data []u8) !string {
- output := gunzip_single_member(data)!
- return output.bytestr()
+	output := gunzip_single_member(data)!
+	return output.bytestr()
 }
+
+// Same-binary control: inflate stored members with vlib's inflater as well.
+const inflate_stored_gzip_members = os.getenv('VOX_INFLATE_STORED_ADBLOCK_GZIP') != ''
 
 // Decodes exactly one gzip member that fills `data`, checking its CRC-32 and
 // declared size. Shared by the engine source and the snapshot metadata.
+// tools/adblock/build.mjs stores both without compression: copying their
+// stored blocks and the native CRC-32 take about 0.3M worker instructions,
+// where vlib's inflater and CRC-32 took about 35M for the 768 KB engine and
+// its metadata. Compressed members, as in older or diagnostic asset
+// directories, still inflate in V.
 fn gunzip_single_member(data []u8) ![]u8 {
- if data.len < 18 { return error('Truncated gzip source') }
- n := data.len
- size := u32(data[n-4]) | (u32(data[n-3]) << 8) | (u32(data[n-2]) << 16) | (u32(data[n-1]) << 24)
- if size > u32(max_int) { return error('Bundled source exceeds string capacity') }
- header := deflate.validate_gzip_header(data) or { return error('Invalid gzip source (${err})') }
- body := deflate.decompress_raw_with_consumed(data[header.payload_start..n - 8]) or {
-  return error('Invalid gzip source (${err})')
- }
- if body.consumed != n - 8 - header.payload_start || u32(body.decoded.len) != size {
-  return error('Invalid gzip source (size mismatch)')
- }
- if crc32.sum(body.decoded) != (u32(data[n-8]) | (u32(data[n-7]) << 8) | (u32(data[n-6]) << 16) | (u32(data[n-5]) << 24)) {
-  return error('Invalid gzip source (crc32 mismatch)')
- }
- return body.decoded
+	if data.len < 18 { return error('Truncated gzip source') }
+	n := data.len
+	size := u32(data[n-4]) | (u32(data[n-3]) << 8) | (u32(data[n-2]) << 16) | (u32(data[n-1]) << 24)
+	if size > u32(max_int) { return error('Bundled source exceeds string capacity') }
+	header := deflate.validate_gzip_header(data) or { return error('Invalid gzip source (${err})') }
+	raw := data[header.payload_start..n - 8]
+	decoded := if stored := copy_stored_deflate_blocks(raw, int(size)) {
+		stored
+	} else {
+		body := deflate.decompress_raw_with_consumed(raw) or {
+			return error('Invalid gzip source (${err})')
+		}
+		if body.consumed != raw.len || u32(body.decoded.len) != size {
+			return error('Invalid gzip source (size mismatch)')
+		}
+		body.decoded
+	}
+	expected := u32(data[n-8]) | (u32(data[n-7]) << 8) | (u32(data[n-6]) << 16) | (u32(data[n-5]) << 24)
+	if C.vox_crc32(0, decoded.data, uint(decoded.len)) != expected {
+		return error('Invalid gzip source (crc32 mismatch)')
+	}
+	return decoded
+}
+
+// Returns the output of a raw deflate stream made only of stored blocks that
+// fills `raw` and decodes to exactly `size` bytes. Anything else, including a
+// stored block whose length check fails, returns none for vlib's inflater to
+// decode or reject.
+fn copy_stored_deflate_blocks(raw []u8, size int) ?[]u8 {
+	if inflate_stored_gzip_members { return none }
+	// Validate every block header before allocating the output.
+	mut position := 0
+	mut total := 0
+	for {
+		if raw.len - position < 5 { return none }
+		block := raw[position]
+		// BTYPE 00 is a stored block. Its header's remaining bits pad to a
+		// byte boundary, where the 16-bit length and its complement follow.
+		if (block >> 1) & 3 != 0 { return none }
+		length := int(raw[position + 1]) | (int(raw[position + 2]) << 8)
+		complement := int(raw[position + 3]) | (int(raw[position + 4]) << 8)
+		if length != (~complement & 0xffff) || raw.len - position - 5 < length { return none }
+		position += 5 + length
+		total += length
+		if total > size { return none }
+		if block & 1 != 0 { break }
+	}
+	if position != raw.len || total != size { return none }
+	mut output := []u8{len: size}
+	position = 0
+	mut offset := 0
+	for offset < size || position < raw.len {
+		length := int(raw[position + 1]) | (int(raw[position + 2]) << 8)
+		if length > 0 {
+			unsafe { vmemcpy(&output[offset], &raw[position + 5], length) }
+		}
+		offset += length
+		position += 5 + length
+	}
+	return output
 }
