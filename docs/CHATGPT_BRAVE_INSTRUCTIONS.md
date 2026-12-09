@@ -73204,3 +73204,56 @@ move by up to 0.7 billion instructions in either direction, so a change
 worth about 0.1 billion cannot be resolved by seven pairs. This cohort
 neither confirms nor rejects the change. Its standalone reduction stands
 on the microbenchmark and the unchanged pixels and content.
+
+### Idle frames from a scroll-driven animation (2026-12-09)
+
+Each repeat visit rendered 500–570 frames, about 450 of them after the page
+had loaded, at roughly 1.1 million instructions each: about 0.5 billion
+instructions per visit while the capture settles. Brave rendered 15–20
+frames. The page has one running CSS animation, on the footer wrapper:
+`animation-timeline: scroll(root)` stepping a custom property
+(`@keyframes x1h6732p-B`). Its time comes from the scroll position, but
+Vox counted it as an animation that advances with wall time. Every clock
+tick dirtied animated style and the host kept a display callback for every
+vsync.
+
+`dae0729c7` stops both while the animation's scroll source still gives the
+time of its last sample. A scroll or layout change moves that time and
+demands a sample as before. Control:
+`VOX_RETAIN_SCROLL_TIMELINE_WAKEUPS=1`.
+
+Same-bundle cohort (`dae0729c7`, load 7–8):
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 17,719,037,798 | 16,646,260,017 |
+| 2 | 17,701,268,256 | 17,003,301,322 |
+| 3 | 17,793,832,177 | 17,149,917,662 |
+| 4 | 17,826,571,206 | 16,951,857,812 |
+| 5 | 17,771,756,585 | 17,096,242,730 |
+| 6 | 17,702,602,753 | 16,542,386,837 |
+| 7 | 17,700,177,342 | 16,965,710,229 |
+
+The candidate median (16,965,710,229) is 4.25% lower, lower in all seven
+pairs, and the highest candidate count is below the lowest control count.
+Control visits rendered 553–572 frames; candidate visits rendered 15–20.
+Every capture matched the reference pixels and content.
+
+A matched cohort against Brave followed on the same bundle and seeds, with
+the compiled-stylesheet cache seeded (load 6–9):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 17,193,402,215 | 17,283,340,005 |
+| 2 | 17,176,492,470 | 16,870,351,826 |
+| 3 | 16,724,422,412 | 16,847,604,378 |
+| 4 | 16,658,396,695 | 16,883,794,705 |
+| 5 | 16,848,265,105 | 16,966,071,376 |
+| 6 | 17,208,033,286 | 16,910,602,128 |
+| 7 | 16,717,274,500 | 16,987,366,195 |
+
+Vox's median upper count (16,848,265,105) is 0.37% below Brave's median
+lower count (16,910,602,128), and Vox was lower in five of seven pairs.
+The ranges overlap: the highest Vox count is above the lowest Brave count.
+This is parity on the repeat visit, not a robust win. All fourteen captures
+matched.
