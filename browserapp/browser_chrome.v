@@ -1,5 +1,6 @@
 module main
 
+import os
 import processmetrics
 
 import gg
@@ -48,6 +49,36 @@ fn browser_chrome_requires_update(previous BrowserChromeState, next BrowserChrom
 		return previous != BrowserChromeState{ ...next, status: previous.status }
 	}
 	return previous != next
+}
+
+// VOX_BROWSER_CHROME_DIAGNOSTICS: one line per chrome rebuild naming the
+// state fields that changed.
+const browser_chrome_diagnostics = os.getenv('VOX_BROWSER_CHROME_DIAGNOSTICS') != ''
+
+fn browser_chrome_changed_fields(previous BrowserChromeState, next BrowserChromeState) string {
+	mut fields := []string{}
+	if previous.width != next.width || previous.height != next.height { fields << 'size' }
+	if previous.address != next.address { fields << 'address' }
+	if previous.status != next.status { fields << 'status' }
+	if previous.footer != next.footer { fields << 'footer' }
+	if (previous.javascript_compilation or { -1 }) != (next.javascript_compilation or { -1 }) {
+		fields << 'javascript_compilation'
+	}
+	if previous.back != next.back || previous.forward != next.forward || previous.reload != next.reload {
+		fields << 'navigation'
+	}
+	if previous.tab_titles != next.tab_titles { fields << 'tab_titles' }
+	if previous.tab_favicons != next.tab_favicons { fields << 'tab_favicons' }
+	if previous.tab_loading != next.tab_loading { fields << 'tab_loading' }
+	if previous.selected_tab != next.selected_tab { fields << 'selected_tab' }
+	if previous.memory != next.memory { fields << 'memory' }
+	if previous.ui_version != next.ui_version { fields << 'ui_version' }
+	if previous.devtools != next.devtools { fields << 'devtools' }
+	if previous.bookmarks_version != next.bookmarks_version || previous.bookmark_favicons != next.bookmark_favicons {
+		fields << 'bookmarks'
+	}
+	if fields.len == 0 { fields << 'other' }
+	return fields.join(',')
 }
 
 fn browser_toolbar_height(debug bool) f64 {
@@ -258,6 +289,9 @@ fn (mut app BrowserApp) update_browser_chrome(width int, height int) {
 		if !app.native_address_bar { return }
 		chrome := app.browser_chrome_state(width, height)
 		changed := browser_chrome_requires_update(app.browser_chrome, chrome)
+		if changed && browser_chrome_diagnostics {
+			eprintln('VOX_BROWSER_CHROME update changed=${browser_chrome_changed_fields(app.browser_chrome, chrome)}')
+		}
 		app.browser_chrome = chrome
 		app.sync_browser_tab_loading_animation(chrome)
 		if !changed { return }
