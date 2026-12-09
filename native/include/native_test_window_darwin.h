@@ -161,6 +161,7 @@ static void native_prepare_test_window_host(void (*start_hidden)(NSWindow *)) {
 }
 
 static atomic_int native_test_window_early_connections;
+static atomic_int native_test_window_early_metal_devices;
 
 // -[NSApplication init] first creates the process's window-server connection.
 // That took about 12 ms of the hidden capture, 80% of it waiting for the
@@ -170,12 +171,27 @@ static atomic_int native_test_window_early_connections;
 // The hidden host never receives user input, so the early connection is
 // limited to it. VOX_RETAIN_MAIN_THREAD_WINDOW_SERVER_CONNECTION=1 leaves
 // the connection to AppKit. Returns whether a worker was started.
+//
+// Sokol's launch handler then created the system default Metal device, about
+// 8 ms of display-state queries to the window server on the main thread.
+// Metal caches that device, so the worker creates it after the connection
+// and Sokol receives the same one (VOX_RETAIN_MAIN_THREAD_METAL_DEVICE=1
+// leaves it to Sokol).
 bool native_start_hidden_capture_connection(void) {
     if (native_test_window_retains("VOX_RETAIN_MAIN_THREAD_WINDOW_SERVER_CONNECTION")) return false;
     int (*connection)(void) = (int (*)(void))dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
     if (!connection) return false;
+    void *(*create_device)(void) = native_test_window_retains("VOX_RETAIN_MAIN_THREAD_METAL_DEVICE") ? NULL
+        : (void *(*)(void))dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         if (connection() != 0) atomic_fetch_add(&native_test_window_early_connections, 1);
+        if (create_device) {
+            void *device = create_device();
+            if (device) {
+                CFRelease(device);
+                atomic_fetch_add(&native_test_window_early_metal_devices, 1);
+            }
+        }
     });
     return true;
 }

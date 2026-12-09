@@ -28,9 +28,20 @@ int main(void) {
         // connection comes from a worker, and NSApplication reuses it.
         BOOL main_thread_connection = native_test_window_retains("VOX_RETAIN_MAIN_THREAD_WINDOW_SERVER_CONNECTION");
         assert(native_start_hidden_capture_connection() == !main_thread_connection);
+        // Metal's default device is created after the connection where Metal is loaded.
+        void *(*create_device)(void) = (void *(*)(void))dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
+        BOOL early_device = create_device && !main_thread_connection
+            && !native_test_window_retains("VOX_RETAIN_MAIN_THREAD_METAL_DEVICE");
         for (int attempt = 0; attempt < 500 && !main_thread_connection
-             && atomic_load(&native_test_window_early_connections) == 0; ++attempt) usleep(10000);
+             && (atomic_load(&native_test_window_early_connections) == 0
+                 || atomic_load(&native_test_window_early_metal_devices) != (early_device ? 1 : 0)); ++attempt) usleep(10000);
         assert(atomic_load(&native_test_window_early_connections) == (main_thread_connection ? 0 : 1));
+        assert(atomic_load(&native_test_window_early_metal_devices) == (early_device ? 1 : 0));
+        if (early_device) {
+            void *first = create_device(), *second = create_device();
+            assert(first && first == second);
+            CFRelease(first); CFRelease(second);
+        }
         int (*connection)(void) = (int (*)(void))dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
         int early_connection = main_thread_connection ? 0 : connection();
         NSScreen *primary = display(0, 0, 1920, 1080);
