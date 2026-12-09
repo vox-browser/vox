@@ -23,6 +23,7 @@ typedef struct {
     __typeof__(curl_easy_getinfo)* easy_getinfo;
     __typeof__(curl_slist_append)* slist_append;
     __typeof__(curl_slist_free_all)* slist_free_all;
+    __typeof__(curl_multi_timeout)* multi_timeout;
 } VoxCurlApi;
 #ifdef __APPLE__
 #include <dlfcn.h>
@@ -60,6 +61,7 @@ static void vox_curl_load_api(void) {
     VOX_CURL_RESOLVE(easy_getinfo, curl_easy_getinfo)
     VOX_CURL_RESOLVE(slist_append, curl_slist_append)
     VOX_CURL_RESOLVE(slist_free_all, curl_slist_free_all)
+    VOX_CURL_RESOLVE(multi_timeout, curl_multi_timeout)
 #undef VOX_CURL_RESOLVE
 }
 static const VoxCurlApi* vox_curl_api(void) {
@@ -74,7 +76,7 @@ static const VoxCurlApi vox_curl_linked_api = {
     curl_multi_perform, curl_multi_wait,
     curl_multi_add_handle, curl_multi_remove_handle, curl_multi_setopt, curl_multi_info_read,
     curl_easy_init, curl_easy_cleanup, curl_easy_pause, curl_easy_setopt, curl_easy_getinfo,
-    curl_slist_append, curl_slist_free_all,
+    curl_slist_append, curl_slist_free_all, curl_multi_timeout,
 };
 static const VoxCurlApi* vox_curl_api(void) { return &vox_curl_linked_api; }
 static int vox_curl_library_loaded(void) { return 1; }

@@ -56,6 +56,13 @@ static int vox_resource_curl_debug(CURL *easy, curl_infotype type, char *data,
     return 0;
 }
 
+// VOX_RETAIN_COARSE_RESOURCE_CURL_WAIT=1 waits 10 ms whenever libcurl has
+// no descriptor, as before, instead of until its next timer.
+static bool vox_resource_retains_coarse_wait(void) {
+    const char *value = getenv("VOX_RETAIN_COARSE_RESOURCE_CURL_WAIT");
+    return value && strcmp(value, "1") == 0;
+}
+
 // A worker reuses its multi handle's connection cache for its subsequent jobs.
 // Windows pthread destructors run under the DLL loader lock. curl cleanup can
 // join a resolver thread, whose DLL initialization needs that lock, so Windows
@@ -171,8 +178,16 @@ static int vox_resource_curl_fetch(const char *url, const char *proxy,
         int ready = 0;
         if (api->multi_wait(multi, NULL, 0, 25, &ready) != CURLM_OK) { result = CURLE_RECV_ERROR; break; }
         // Some resolver/backoff states have no descriptor. multi_wait then
-        // returns immediately; wait on cancellation instead of busy-spinning.
-        if (!ready) vox_resource_scope_wait(scope, 10000000LL);
+        // returns immediately; wait on cancellation instead of busy-spinning,
+        // but only until libcurl's next timer. A whole 10 ms here delayed the
+        // connect phase of every request (SOCKS proxy connects took 11 ms
+        // against 0.2 ms in the curl tool).
+        if (!ready) {
+            long next = -1;
+            if (api->multi_timeout(multi, &next) != CURLM_OK || next < 0 || next > 10) next = 10;
+            if (vox_resource_retains_coarse_wait()) next = 10;
+            if (next > 0) vox_resource_scope_wait(scope, next * 1000000LL);
+        }
     }
 done:
     {
