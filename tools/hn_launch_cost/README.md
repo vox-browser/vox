@@ -85,3 +85,27 @@ for the earlier cost map and accepted 1.8B result.
 Compile with the CoreGraphics command. Nested API totals overlap, and totals
 include startup/chrome calls as well as document rendering. Do not add them to
 each other.
+
+## Main-thread wall-clock timeline
+
+`mainsample.c` is an injected sampler: a constructor starts a thread that
+suspends the main thread every 200 µs (`PROBE_INTERVAL_US`), records its
+frame-pointer stack, run state and CPU time with a timestamp from process
+start, and writes `PROBE_OUT.PID` at exit or after `PROBE_SECONDS`. Unlike
+`/usr/bin/sample` it covers the launch from its first milliseconds and shows
+where the main thread waits (TCC, worker replies, GPU read-backs). Suspending
+the thread costs time: use it for attribution, never for timings.
+
+```sh
+mkdir -p Build/hn-timeline-UNIQUE
+clang -dynamiclib -O2 tools/hn_launch_cost/mainsample.c -o Build/hn-timeline-UNIQUE/mainsample.dylib
+env -u ALL_PROXY -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u http_proxy -u https_proxy \
+  sh tools/run_v_tool.sh run_memory_bounded --limit-gib 3 \
+    --lock Build/hn-timeline-UNIQUE.lock --report Build/hn-timeline-UNIQUE-guard.json -- \
+  python3 tools/measure_load_parallelism.py --archive Tests/Browser/Brave/hn-home-instructions \
+    --output Build/hn-timeline-UNIQUE/run --repeat 3 --screenshot-scale 2 \
+    --env DYLD_INSERT_LIBRARIES=$PWD/Build/hn-timeline-UNIQUE/mainsample.dylib \
+    --env PROBE_OUT=$PWD/Build/hn-timeline-UNIQUE/ms --env PROBE_SECONDS=3
+python3 tools/hn_launch_cost/timeline.py Build/hn-timeline-UNIQUE/ms.PID Build/v/Vox.app/Contents/MacOS/Vox
+python3 tools/hn_launch_cost/timeline.py Build/hn-timeline-UNIQUE/ms.PID Build/v/Vox.app/Contents/MacOS/Vox --inclusive 300 400
+```
