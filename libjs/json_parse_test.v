@@ -196,3 +196,38 @@ fn test_json_string_scan_preserves_budget_exhaustion_and_syntax_error_order() {
 		}
 	}
 }
+
+// Plain integers of up to 15 digits skip the string conversion; every other
+// number keeps it. Both give the bits of the general StringToNumber.
+fn test_json_parse_integer_fast_path_matches_string_to_number() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	for text in ['0', '-0', '7', '-7', '100', '123456789012345', '-123456789012345', '999999999999999',
+		'1234567890123456', '9007199254740993', '-9007199254740993', '12.5', '-0.0', '1e3', '1E-3',
+		'0.1', '5e-324', '1.7976931348623157e308'] {
+		parsed := parse_json_text(mut vm, text, js_undefined())!.as_double()
+		expected := string_to_number(utf16_string(text))
+		assert math.f64_bits(parsed) == math.f64_bits(expected), text
+	}
+}
+
+// Small objects decode their names directly; larger ones start the key cache
+// after the first names. Both keep every name, value and order, including
+// repeated names across nested objects.
+fn test_json_parse_round_trips_objects_around_the_key_cache_threshold() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	for count in [1, 15, 16, 17, 40] {
+		mut fields := []string{}
+		for index in 0 .. count {
+			fields << '"key${index % 23}_${index}":{"key${index % 5}":${index},"name":"v${index}"}'
+		}
+		text := '{' + fields.join(',') + '}'
+		value := json_parse_eval(mut vm, 'JSON.stringify(JSON.parse(${json_quote_test_text(text)}))')!
+		assert value.as_string().str() == text, '${count}'
+	}
+}
+
+fn json_quote_test_text(text string) string {
+	return "'" + text + "'"
+}

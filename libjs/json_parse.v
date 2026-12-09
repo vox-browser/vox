@@ -6,6 +6,12 @@ import os
 const bulk_json_string_scans = os.getenv('VOX_LIBJS_BULK_JSON_STRING_SCANS') != '0'
 const skip_unused_json_source_records = os.getenv('VOX_LIBJS_SKIP_UNUSED_JSON_SOURCE_RECORDS') != '0'
 const direct_json_data_properties = os.getenv('VOX_LIBJS_DIRECT_JSON_DATA_PROPERTIES') != '0'
+// Restores the per-value reviver maps, the eager key cache and string-built
+// integers of JSON.parse.
+const retain_json_parse_allocations = os.getenv('VOX_LIBJS_RETAIN_JSON_PARSE_ALLOCATIONS') != ''
+// Property names decoded before the key cache is allocated: a small object
+// gains nothing from a 128-entry cache.
+const json_uncached_property_names = 16
 
 // Runtime/JSONObject.cpp::parse/parse_json/InternalizeJSONProperty. The native
 // simdjson dependency is replaced by a strict UTF-16 JSON grammar; JavaScript
@@ -26,6 +32,12 @@ struct JSONParseRecord {
 	start    int
 	end_     int
 	children map[string]&JSONParseRecord
+}
+
+@[heap]
+struct JSONChildRecords {
+mut:
+	items map[string]&JSONParseRecord
 }
 
 struct JSONParsedValue {
@@ -50,6 +62,7 @@ struct JSONTextParser {
 	stack         StackInfo
 mut:
 	position      int
+	property_names int
 	plain_string_units u64
 	values_without_source_records u64
 	direct_data_properties u64
@@ -194,8 +207,13 @@ fn (mut parser JSONTextParser) property_name(mut vm VM) !PropertyName {
 	// keys avoid another decode on a hit without allocating lookup strings.
 	mut hash := u64(raw.len) * 31
 	if raw.len > 0 { hash += u64(raw[0]) * 17 + u64(raw.last()) }
-	// Scalar and array-only JSON parses never need a property cache.
+	// Scalar and array-only JSON parses never need a property cache, and
+	// a small object decodes its few names directly.
 	if parser.property_keys == unsafe { nil } {
+		if !retain_json_parse_allocations && parser.property_names < json_uncached_property_names {
+			parser.property_names++
+			return PropertyName.from_utf16(parser.decode_string(token))
+		}
 		parser.property_keys = &JSONPropertyKeyCache{}
 	}
 	slot := int(hash % 128)
@@ -234,6 +252,28 @@ fn (mut parser JSONTextParser) number_value(mut vm VM) !Value {
 		if parser.at(`+`) || parser.at(`-`) { parser.take(mut vm)! }
 		parser.digits(mut vm)!
 	}
+	// A plain integer of at most 15 digits is exact as an f64.
+	if !retain_json_parse_allocations {
+		negative := parser.text[start] == `-`
+		first := if negative { start + 1 } else { start }
+		count := parser.position - first
+		if count > 0 && count <= 15 {
+			mut integer := i64(0)
+			mut plain := true
+			for index in first .. parser.position {
+				unit := parser.text[index]
+				if unit < `0` || unit > `9` {
+					plain = false
+					break
+				}
+				integer = integer * 10 + i64(unit - `0`)
+			}
+			if plain {
+				// -0 stays a negative zero.
+				return Value.from_f64(if negative { -f64(integer) } else { f64(integer) })
+			}
+		}
+	}
 	return Value.from_f64(string_to_number(utf16_string_from_code_units(parser.text[start..parser.position])))
 }
 
@@ -245,7 +285,10 @@ fn (mut parser JSONTextParser) value(mut vm VM, depth int) !JSONParsedValue {
 	parser.whitespace(mut vm)!
 	start := parser.position
 	mut result := js_undefined()
-	mut children := map[string]&JSONParseRecord{}
+	// Only a reviver reads source records and their child maps.
+	keep_children := parser.record_source || retain_json_parse_allocations
+		|| !skip_unused_json_source_records
+	mut children := if keep_children { &JSONChildRecords{} } else { unsafe { &JSONChildRecords(nil) } }
 	if parser.at(`"`) {
 		result = Value.from_string(vm.create_string(parser.string_value(mut vm)!))
 	} else if parser.at(`{`) || parser.at(`[`) {
@@ -282,7 +325,7 @@ fn (mut parser JSONTextParser) value(mut vm VM, depth int) !JSONParsedValue {
 					object.create_data_property_or_throw(mut vm, key, child.value)!
 				}
 				if parser.record_source {
-					children[key.str()] = child.source or { panic('Missing JSON reviver source record') }
+					children.items[key.str()] = child.source or { panic('Missing JSON reviver source record') }
 				}
 				index++
 				parser.whitespace(mut vm)!
@@ -318,7 +361,7 @@ fn (mut parser JSONTextParser) value(mut vm VM, depth int) !JSONParsedValue {
 	}
 	return JSONParsedValue{
 		value: result
-		source: &JSONParseRecord{value: result, start: start, end_: parser.position, children: children}
+		source: &JSONParseRecord{value: result, start: start, end_: parser.position, children: children.items}
 	}
 }
 
