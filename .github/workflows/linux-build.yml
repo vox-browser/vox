@@ -32,6 +32,9 @@ jobs:
       V_REVISION: e56410795a17252decb76e8f253ff5b1431569d6
       # Bootstrap generated from V d0940cc240fda395317af1bdb9e54235521ab61b.
       VC_REVISION: 35748fb7a452583e69efef0f86e60d0ba1618acf
+      # UI2 HEAD can change the adapter sources that tools/buildtools patches;
+      # pin the last revision known to build Vox (d602412, 2026-11-28).
+      UI2_REVISION: d6024121947e7f805be9a0f4f02619f79c7cd40d
       JOBS: '2'
       VJOBS: '2'
       LADYBIRD_V_GC: ${{ matrix.gc }}
@@ -152,10 +155,10 @@ jobs:
           "$RUNNER_TEMP/v/v-collector" version
           git init "$RUNNER_TEMP/ui2"
           git -C "$RUNNER_TEMP/ui2" remote add origin https://github.com/vlang/ui2.git
-          git -C "$RUNNER_TEMP/ui2" fetch --depth 1 origin HEAD
+          git -C "$RUNNER_TEMP/ui2" fetch --depth 1 origin "$UI2_REVISION"
           git -C "$RUNNER_TEMP/ui2" checkout --detach FETCH_HEAD
-          # UI2 intentionally follows upstream HEAD; preserve the exact inputs
-          # alongside the results so this run can be reproduced.
+          # Preserve the exact inputs alongside the results so this run can be
+          # reproduced, including the UI2 revision the adapter patches expect.
           git -C "$RUNNER_TEMP/ui2" rev-parse HEAD > "$RUNNER_TEMP/vox-ui2-revision.txt"
           printf 'V_BIN=%s/v-collector\nUI2_SOURCE_DIR=%s\n' \
             "$RUNNER_TEMP/v" "$RUNNER_TEMP/ui2" >> "$GITHUB_ENV"
