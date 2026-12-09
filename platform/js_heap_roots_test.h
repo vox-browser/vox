@@ -1,5 +1,7 @@
 #include <dlfcn.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -21,6 +23,21 @@ static int vox_js_heap_roots_test_load(void) {
     return 0;
 #endif
 }
+
+#ifdef __APPLE__
+int vox_js_heap_image_has_roots(const struct mach_header *header);
+
+/* Whether this program's image and libSystem's (from the shared cache) are
+ * classified as having and lacking collector roots: 1 when both are. */
+static int vox_js_heap_roots_test_classifies_images(void) {
+    Dl_info info;
+    if (!dladdr((void *)&malloc, &info) || !info.dli_fbase) return 0;
+    return vox_js_heap_image_has_roots(_dyld_get_image_header(0)) == 1
+        && vox_js_heap_image_has_roots((const struct mach_header *)info.dli_fbase) == 0;
+}
+#else
+static int vox_js_heap_roots_test_classifies_images(void) { return 1; }
+#endif
 
 static void *vox_js_heap_roots_test_value;
 static void vox_js_heap_roots_test_keep(void *value) { vox_js_heap_roots_test_value = value; }

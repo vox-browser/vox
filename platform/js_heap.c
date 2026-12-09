@@ -12,6 +12,12 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <mach-o/loader.h>
+#endif
 #include "js_heap.h"
 
 __thread int vox_js_heap_depth;
@@ -202,6 +208,65 @@ static int GC_CALLBACK vox_js_heap_has_roots(const char *name, void *start, size
     return 1;
 }
 
+#ifdef __APPLE__
+/* libgc's own dyld hook formats and looks up 70 section names in every image
+ * and finds each image's name with a scan of all loaded images, before
+ * vox_js_heap_has_roots() declines the system libraries: about 10 ms of
+ * start-up for the hundreds of shared-cache images AppKit brings, and more as
+ * it loads others on demand. With dynamic-library registration off, this hook
+ * declines shared-cache images from their header flag and registers the
+ * other images' static data sections that libgc would register.
+ * VOX_RETAIN_LIBGC_IMAGE_ROOTS=1 keeps libgc's registration. */
+static const char *const vox_js_heap_image_sections[] = {
+    SECT_DATA, "__static_data", SECT_BSS, SECT_COMMON, "__zobj_data", "__zobj_bss"};
+static const char *const vox_js_heap_image_bss_prefixes[] = {"__bss", "__pu_bss", "__zo_bss", "__zo_pu_bss"};
+
+int vox_js_heap_image_has_roots(const struct mach_header *header) {
+    if (!header) return 0;
+    if (header->flags & MH_DYLIB_IN_CACHE) return 0;
+    Dl_info info;
+    return vox_js_heap_has_roots(dladdr(header, &info) ? info.dli_fname : NULL, NULL, 0);
+}
+
+static void vox_js_heap_image_section(const struct mach_header *header, const char *name, int add) {
+    unsigned long size = 0;
+    char *start = (char *)getsectiondata((const struct mach_header_64 *)header, SEG_DATA, name, &size);
+    if (!start || size < sizeof(void *)) return;
+    if (add) GC_add_roots(start, start + size);
+    else GC_remove_roots(start, start + size);
+}
+
+static void vox_js_heap_image_roots(const struct mach_header *header, int add) {
+    if (!vox_js_heap_image_has_roots(header)) return;
+    for (size_t index = 0; index < sizeof(vox_js_heap_image_sections) / sizeof(*vox_js_heap_image_sections); index++) {
+        vox_js_heap_image_section(header, vox_js_heap_image_sections[index], add);
+    }
+    /* libgc's manufactured aligned BSS sections, up to 2^15 alignment. */
+    for (size_t prefix = 0; prefix < sizeof(vox_js_heap_image_bss_prefixes) / sizeof(*vox_js_heap_image_bss_prefixes); prefix++) {
+        for (int alignment = 0; alignment <= 15; alignment++) {
+            char name[32];
+            snprintf(name, sizeof(name), "%s%d", vox_js_heap_image_bss_prefixes[prefix], alignment);
+            vox_js_heap_image_section(header, name, add);
+        }
+    }
+}
+
+static void vox_js_heap_image_added(const struct mach_header *header, intptr_t slide) {
+    (void)slide;
+    vox_js_heap_image_roots(header, 1);
+}
+
+static void vox_js_heap_image_removed(const struct mach_header *header, intptr_t slide) {
+    (void)slide;
+    vox_js_heap_image_roots(header, 0);
+}
+
+static int vox_js_heap_selective_image_roots(void) {
+    const char *setting = getenv("VOX_RETAIN_LIBGC_IMAGE_ROOTS");
+    return !setting || strcmp(setting, "1") != 0;
+}
+#endif
+
 static void vox_js_heap_override_trigger(VoxHeapCollectionTrigger *trigger, const char *setting) {
     if (setting && *setting) {
         trigger->bytes = strtoll(setting, NULL, 10);
@@ -220,7 +285,23 @@ static int vox_js_heap_ready(void) {
         GC_set_pages_executable(0);
         GC_set_all_interior_pointers(1);
         GC_register_has_static_roots_callback(vox_js_heap_has_roots);
+#ifdef __APPLE__
+        int selective_image_roots = vox_js_heap_selective_image_roots();
+        if (selective_image_roots) {
+            GC_set_no_dls(1);
+            /* A first collection only seeds the black list, which
+             * NO_BLACK_LISTING leaves out, and the heap is still empty. */
+            GC_set_dont_precollect(1);
+        }
+#endif
         GC_INIT();
+#ifdef __APPLE__
+        /* dyld reports every image already loaded before these return. */
+        if (selective_image_roots) {
+            _dyld_register_func_for_add_image(vox_js_heap_image_added);
+            _dyld_register_func_for_remove_image(vox_js_heap_image_removed);
+        }
+#endif
         /* Use the growth and idle triggers for manual collections. */
         GC_disable();
         vox_js_heap_previous_push = GC_get_push_other_roots();

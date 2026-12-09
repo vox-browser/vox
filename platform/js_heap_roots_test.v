@@ -7,6 +7,7 @@ $if vox_js_heap ? {
 	fn C.vox_js_heap_roots_test_load() int
 	fn C.vox_js_heap_roots_test_keep(value voidptr)
 	fn C.vox_js_heap_roots_test_kept() voidptr
+	fn C.vox_js_heap_roots_test_classifies_images() int
 }
 
 // libgc aborts at 2048 ranges of static data. A browser process has about a
@@ -23,6 +24,17 @@ fn test_system_libraries_do_not_fill_the_root_table() {
 			assert C.vox_js_heap_root_ranges() - before < 40
 		}
 		assert js_heap_collect() >= 0
+	}
+}
+
+// Shared-cache images are declined from their header without a name lookup;
+// this program's own image still registers its static data.
+fn test_image_roots_come_from_images_outside_the_shared_cache() {
+	$if vox_js_heap ? {
+		if js_heap_enter() != 0 { js_heap_leave(1) }
+		if !js_heap_enabled() { return }
+		assert C.vox_js_heap_roots_test_classifies_images() == 1
+		assert C.vox_js_heap_root_ranges() > 0
 	}
 }
 
