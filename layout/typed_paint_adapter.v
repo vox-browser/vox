@@ -5031,7 +5031,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					if container.document().font_rendering_policy() == .chromium
 						&& owner_computed.has_noninitial_border_radii() {
 						if !paint_parent_pieces_ready {
-							paint_parent_pieces = compute_inline_box_pieces(container, used, state)
+							paint_parent_pieces = container_inline_box_pieces(container, used, state)
 							paint_parent_pieces_ready = true
 						}
 						for piece in paint_parent_pieces {
@@ -5060,7 +5060,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					if parent_used := state.try_get(parent_style) {
 						if chromium_inline_needs_paint_box(inline_parent, parent_used) {
 							if !paint_parent_pieces_ready {
-								paint_parent_pieces = compute_inline_box_pieces(container, used, state)
+								paint_parent_pieces = container_inline_box_pieces(container, used, state)
 								paint_parent_pieces_ready = true
 								}
 							for piece in paint_parent_pieces {
@@ -5196,7 +5196,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 			}
 			if nested_owners.len > 0 {
 				if !paint_parent_pieces_ready {
-					paint_parent_pieces = compute_inline_box_pieces(container, used, state)
+					paint_parent_pieces = container_inline_box_pieces(container, used, state)
 					paint_parent_pieces_ready = true
 				}
 				mut owner_ids := map[i64]bool{}
@@ -5230,7 +5230,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 			line_y = fragments[0].y
 		}
   if !paint_parent_pieces_ready {
-   paint_parent_pieces = compute_inline_box_pieces(container,used,state)
+   paint_parent_pieces = container_inline_box_pieces(container, used, state)
    paint_parent_pieces_ready = true
   }
   inline_hits := inline_hit_regions_for_line(container,used,state,paint_parent_pieces,line_index,container_position)

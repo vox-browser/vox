@@ -56,7 +56,13 @@ pub fn attach_layout_nodes_with_state(root_box &Node, state &LayoutState) &dom.L
 fn attach_dom_layout_tree(root &Node, state ?&LayoutState, collect_text_chunks bool,
 	retain_live_nodes bool, provider &dom.LayoutVisualLinesProvider) &dom.LayoutNode {
 	mut workspace := DOMLayoutAttachmentWorkspace.new(root)
-	defer { workspace.finish() }
+	defer {
+		// A committed attachment's inline pieces serve the following projection.
+		if committed := state {
+			if root.is_viewport() { workspace.hand_off_inline_pieces(committed) }
+		}
+		workspace.finish()
+	}
 	mut parent_element := ?&dom.Element(none)
 	mut parent_select := css.UserSelect.text
 	if parent := root.parent() {

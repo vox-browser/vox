@@ -687,6 +687,8 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 	// synchronous pass too, including its retained paint-tree projection.
 	mut font_policy := platform.begin_layout_font_policy_scope()
 	defer { font_policy.finish() }
+	// The attachment's inline pieces serve only this pass's projection.
+	defer { release_attached_inline_pieces() }
 	if needs_layout_tree_rebuild && build_paint_tree {
 		if mut previous := document_layout_result(document) {
 			if previous.reuse_native_equal_text(viewport_width, viewport_height) {
