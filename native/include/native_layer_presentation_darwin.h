@@ -796,8 +796,18 @@ static BOOL native_layer_frame_matches_input(NSView *view, CGFloat scale) {
         && CGImageGetHeight(image) == ceil(view.bounds.size.height * scale);
 }
 
+// AppKit never displays a window without a window-server device, which the
+// hidden capture host defers, and setting needsDisplay to NO does not clear
+// the bit of these layer-backed views; only a display pass does. Every canvas
+// invalidation advances the redraw generation, and bounds or backing changes
+// do too, so such a window's frame is current when it matches that input.
+static BOOL native_layer_display_bit_applies(NSView *view) {
+    return !native_layer_updates_offscreen || view.window.windowNumber > 0;
+}
+
 static BOOL native_layer_frame_is_current(NSView *view, CGFloat scale) {
-    return !view.needsDisplay && native_layer_frame_matches_input(view, scale);
+    return (!view.needsDisplay || !native_layer_display_bit_applies(view))
+        && native_layer_frame_matches_input(view, scale);
 }
 
 static void native_layer_draw(id self, SEL command, NSRect rect) {
@@ -1034,30 +1044,6 @@ static void native_when_document_work_idle(dispatch_block_t capture) {
 
 // AppKit only schedules display passes for ordered windows. Use the same
 // canvas update on the main queue for a hidden screenshot host.
-// AppKit's display pass skips a window without a window-server device, which
-// the hidden capture host defers. Its canvas can then keep a stale
-// needsDisplay over a current frame, and capture falls back to re-rendering
-// the view tree. Run the update that display pass would, as the queued
-// offscreen frame does.
-static void native_layer_display_offscreen_if_needed(NSView *view) {
-    if (!native_layer_updates_offscreen || !view) return;
-    if (!native_layer_is_browser_view(view)) {
-        for (NSView *child in view.subviews) native_layer_display_offscreen_if_needed(child);
-        return;
-    }
-    if (!view.needsDisplay || !view.window) return;
-    view.needsDisplay = NO;
-    native_layer_update(view, @selector(updateLayer));
-    // Like AppKit's pass, clear the bit after the update too: a request made
-    // during replay can dirty the canvas again, and the update re-delivers any
-    // newer input its frame did not cover. A frame behind the input stays dirty.
-    BOOL redirtied = view.needsDisplay;
-    BOOL current = native_layer_frame_matches_input(view, native_layer_effective_scale(view));
-    if (current) view.needsDisplay = NO;
-    if (getenv("VOX_PROFILE_INSTRUCTIONS"))
-        fprintf(stderr, "Vox capture offscreen display: redirtied=%d current=%d\n", redirtied, current);
-}
-
 static void native_layer_queue_offscreen_frame(NSView *view) {
     if (!native_layer_is_browser_view(view)) {
         for (NSView *child in view.subviews) native_layer_queue_offscreen_frame(child);

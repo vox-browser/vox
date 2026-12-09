@@ -7280,7 +7280,6 @@ static void native_schedule_screenshot(string output_path, BOOL document_only,
 		native_capture_instruction_checkpoint("capture_started");
 		NSView *view = native_browser_view();
 		[view displayIfNeeded];
-		native_layer_display_offscreen_if_needed(view);
 		NSRect bounds = [view bounds];
 		if (document_only) {
 			// The caller supplies logical document dimensions and an inset measured

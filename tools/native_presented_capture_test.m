@@ -114,24 +114,31 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         // for either coordinate orientation and capture density.
         compare_region(canvas, canvas, canvas.bounds, scale); ++comparisons;
         compare_region(canvas, canvas, NSMakeRect(3,5,19,11), scale); ++comparisons;
-        // A window without a window-server device gets no display pass, so the
-        // canvas can keep a stale needsDisplay over its current frame. Only the
-        // offscreen host runs the update that pass would.
+        // AppKit never displays a window without a window-server device, so an
+        // offscreen host's deferred window keeps a set display bit. Its frame is
+        // current when it matches the input; elsewhere the bit still applies.
+        NSWindow *deferred = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,40,32)
+            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        deferred.releasedWhenClosed = NO;
+        deferred.contentView = canvas;
+        assert(deferred.windowNumber <= 0);
+        native_layer_present_frame(canvas, scale, native_layer_original_draw);
         canvas.needsDisplay = YES;
         assert(!native_presented_capture_bitmap(canvas, canvas.bounds, 32 * scale, 24 * scale));
-        native_layer_display_offscreen_if_needed(canvas);
-        assert(canvas.needsDisplay);
         native_layer_updates_offscreen = YES;
-        native_layer_display_offscreen_if_needed(canvas);
-        assert(!canvas.needsDisplay);
         compare_region(canvas, canvas, canvas.bounds, scale); ++comparisons;
-        // A newer input is drawn by the update before capture copies it.
+        // A newer input is drawn before capture copies it.
         ++native_layer_redraw_generation;
-        canvas.needsDisplay = YES;
-        native_layer_display_offscreen_if_needed(canvas);
-        native_layer_updates_offscreen = NO;
-        assert(!canvas.needsDisplay);
         compare_region(canvas, canvas, canvas.bounds, scale); ++comparisons;
+        window.contentView = canvas;
+        native_layer_present_frame(canvas, scale, native_layer_original_draw);
+        canvas.needsDisplay = YES;
+        if (canvas.needsDisplay) assert(!native_presented_capture_bitmap(canvas, canvas.bounds, 32 * scale, 24 * scale));
+        native_layer_updates_offscreen = NO;
+        [deferred close];
+#if !__has_feature(objc_arc)
+        [deferred release];
+#endif
         NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0,0,40,32)];
         window.contentView = root;
         canvas.frame = NSMakeRect(4,3,32,24); [root addSubview:canvas];
