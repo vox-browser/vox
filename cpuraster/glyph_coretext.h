@@ -396,16 +396,70 @@ static void* cpuraster_ct_exact_copy(void* base_ref, double text_size) {
     return (void*)font;
 }
 
+// Text shaping reads native advances for every run. Opening the face and
+// creating its exact copy for each read took about 2 ms of a Hacker News
+// load. A registered key never changes its descriptor, so keep recent copies
+// by key, face index and size; a plain file path is reopened, since its file
+// can change. VOX_DISABLE_EXACT_STRIKE_CACHE=1 creates a copy for each read.
+typedef struct {
+    char* key;
+    int index;
+    float size;
+    CTFontRef font;
+} cpuraster_ct_exact_strike;
+
+#define CPURASTER_CT_EXACT_STRIKE_SLOTS 16
+VOX_NATIVE_STATE pthread_mutex_t cpuraster_ct_exact_strike_lock VOX_NATIVE_STATE_INIT(PTHREAD_MUTEX_INITIALIZER);
+VOX_NATIVE_STATE cpuraster_ct_exact_strike cpuraster_ct_exact_strikes[CPURASTER_CT_EXACT_STRIKE_SLOTS];
+VOX_NATIVE_STATE int cpuraster_ct_exact_strike_next;
+
+// A retained exact copy of the face at size, or NULL.
+static CTFontRef cpuraster_ct_exact_strike_for_face(const char* path, int index, float size) {
+    const char* disabled = getenv("VOX_DISABLE_EXACT_STRIKE_CACHE");
+    int reuse = !disabled || !*disabled;
+    if (reuse) {
+        pthread_mutex_lock(&cpuraster_ct_exact_strike_lock);
+        for (int i = 0; i < CPURASTER_CT_EXACT_STRIKE_SLOTS; ++i) {
+            cpuraster_ct_exact_strike* strike = &cpuraster_ct_exact_strikes[i];
+            if (strike->font && strike->index == index && strike->size == size
+                && strcmp(strike->key, path) == 0) {
+                CTFontRef found = (CTFontRef)CFRetain(strike->font);
+                pthread_mutex_unlock(&cpuraster_ct_exact_strike_lock);
+                return found;
+            }
+        }
+        pthread_mutex_unlock(&cpuraster_ct_exact_strike_lock);
+    }
+    int flags = 0;
+    CTFontRef base = (CTFontRef)cpuraster_ct_font_for_face(path, index, &flags);
+    if (!base) return NULL;
+    CTFontRef font = (CTFontRef)cpuraster_ct_exact_copy(base, size);
+    CFRelease(base);
+    if (!font || !reuse) return font;
+    CTFontDescriptorRef registered = cpuraster_ct_registered_descriptor(path, NULL);
+    if (!registered) return font;
+    CFRelease(registered);
+    char* key = strdup(path);
+    if (!key) return font;
+    pthread_mutex_lock(&cpuraster_ct_exact_strike_lock);
+    cpuraster_ct_exact_strike* slot = &cpuraster_ct_exact_strikes[cpuraster_ct_exact_strike_next];
+    cpuraster_ct_exact_strike_next = (cpuraster_ct_exact_strike_next + 1) % CPURASTER_CT_EXACT_STRIKE_SLOTS;
+    CTFontRef replaced = slot->font;
+    char* replaced_key = slot->key;
+    *slot = (cpuraster_ct_exact_strike){.key = key, .index = index, .size = size,
+        .font = (CTFontRef)CFRetain(font)};
+    pthread_mutex_unlock(&cpuraster_ct_exact_strike_lock);
+    if (replaced) CFRelease(replaced);
+    free(replaced_key);
+    return font;
+}
+
 // Native strike advances before HarfBuzz's 16.16 positioning conversion.
 // The exact copy disables AAT tracking, which HarfBuzz applies separately.
 static int cpuraster_ct_advances(const char* path, int index, float size,
     const uint16_t* glyphs, int count, float* widths) {
-    if (!glyphs || !widths || count <= 0 || !(size > 0)) return 0;
-    int flags = 0;
-    CTFontRef base = (CTFontRef)cpuraster_ct_font_for_face(path, index, &flags);
-    if (!base) return 0;
-    CTFontRef font = (CTFontRef)cpuraster_ct_exact_copy(base, size);
-    CFRelease(base);
+    if (!glyphs || !widths || count <= 0 || !(size > 0) || !path) return 0;
+    CTFontRef font = cpuraster_ct_exact_strike_for_face(path, index, size);
     if (!font) return 0;
     for (int i = 0; i < count; ++i) {
         CGSize advance;
