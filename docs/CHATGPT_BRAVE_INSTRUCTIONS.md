@@ -72963,3 +72963,37 @@ exactly. The same bundle's cold visits measured about 20.6 billion and the
 complete repeat visit about 17.5–17.8 billion instructions, against Brave's
 17.0 billion; the bundle also contains other sessions' launch changes.
 `fb9713bf1` is not in this bundle.
+
+### Combined cohort after the layout round (2026-12-09)
+
+`fb9713bf1` (box-model px calc edges), `076efa314` (length-only clamp),
+`1bb3ed640` (typed layout-built style values: complete pass 106.7 to 103.5
+million, identical display lists on all 350 pages), `c1323c154` (transform
+metadata table) and `a5112fc27` (grid baseline words) brought a complete pass
+of the hydrated fixture to about 102 million instructions, from about 180
+million at the start of the round.
+
+A seven-pair windowed repeat-visit cohort on the built-in display used the
+`a5112fc27` bundle for both sides. The control environment set every
+same-binary control of the day's changes: `VOX_LAYOUT_SPLIT_FLEX_GRID_INTRINSIC_HEIGHTS`,
+`VOX_FORMAT_SVG_LAYOUT_TRANSFORMS`, `VOX_GENERAL_CALC_LENGTHS`,
+`VOX_TEXT_ONLY_LAYOUT_STYLE_VALUES`, `VOX_SVG_STRCONV_NUMBERS`,
+`VOX_RETAIN_TEXTAREA_TREE_REBUILDS` and `VOX_RETAIN_EAGER_HEAD_STYLES`
+(host load 4–7). The transform metadata, alignment-word and getenv changes
+have no control and are in both sides.
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 18,124,001,941 | 17,392,160,482 |
+| 2 | 17,992,661,021 | 17,449,177,157 |
+| 3 | 18,131,655,487 | 17,416,649,798 |
+| 4 | 18,121,073,132 | 17,400,012,134 |
+| 5 | 18,101,583,243 | 17,446,375,235 |
+| 6 | 18,117,892,116 | 17,446,381,424 |
+| 7 | 18,116,284,003 | 17,439,269,665 |
+
+The candidate median (17,439,269,665) is 3.75% lower, lower in all seven
+pairs, and the highest candidate count is below the lowest control count.
+Every run matched the reference pixels and content exactly. Against Brave's
+earlier median of about 17.0 billion the repeat visit is about 2.6% higher;
+that is not a matched cohort.
