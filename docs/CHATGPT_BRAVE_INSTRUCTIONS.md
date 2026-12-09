@@ -73309,3 +73309,57 @@ highest count (16,017,678,952) is below Brave's lowest (16,840,434,285), a
 matched. The result holds for the frozen archive replayed as a repeat
 visit with seeded native and stylesheet caches. It does not cover the
 cold first visit (about 19.5 billion) or the live site.
+
+### :has() descendant memo and a repeated Brave cohort (2026-12-09)
+
+The stylex rules include `.a:where(.b:has(.c:where(*)) *)` and
+`.a:where(.b:has(button[name=composer-expanded][aria-expanded=true]) *)`
+on common atomic classes. Every anchor searched its whole subtree, and the
+`:where(*)` that stylex adds for specificity kept most of these compounds
+off the static descendant path. `cad278b12` memoizes "this node has a
+matching descendant" per compound in the style pass's `:has` cache, and
+treats `:is()`/`:where()` with single static compounds as static. The
+hydrated fixture's full style pass fell from 207.2 to 201.0 million
+instructions with an identical computed-style digest, and the digests
+matched for all 347 Brave parity inputs.
+
+Same-bundle cohort (`cad278b12`, load 6–8, control
+`VOX_RETAIN_STATIC_HAS_DESCENDANT_WALKS=1` and
+`VOX_RETAIN_DYNAMIC_HAS_WHERE_ARGUMENTS=1`):
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 16,312,937,239 | 16,256,483,477 |
+| 2 | 16,346,432,860 | 16,121,383,228 |
+| 3 | 16,323,608,374 | 16,122,806,713 |
+| 4 | 16,289,681,440 | 16,252,399,366 |
+| 5 | 16,352,581,592 | 16,302,080,675 |
+| 6 | 16,176,637,722 | 16,287,498,367 |
+| 7 | 16,336,801,318 | 16,259,149,400 |
+
+The candidate median is 0.41% lower, lower in six of seven pairs, with
+overlapping ranges: consistent with a small saving, not an acceptance result.
+
+A matched cohort against Brave on the same bundle and seeds, with the
+compiled-stylesheet cache seeded (load 6–7):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 15,984,103,605 | 17,296,327,195 |
+| 2 | 16,374,752,897 | 16,901,245,461 |
+| 3 | 16,682,976,588 | 17,048,728,413 |
+| 4 | 16,362,347,821 | 16,939,982,319 |
+| 5 | 16,001,357,669 | 16,920,843,257 |
+| 6 | 16,667,877,245 | 16,976,434,253 |
+| 7 | 16,490,717,236 | 16,856,318,016 |
+
+Vox's median upper count (16,374,752,897) is 3.34% below Brave's median
+lower count (16,939,982,319), lower in all seven pairs, and the highest Vox
+count is below the lowest Brave count (1.0% conservative margin). Vox
+measured 15.81 billion in the `8a4ca1edc` cohort; the only code change
+since is `cad278b12`, whose own same-bundle cohort points the other way.
+Seeds were rebuilt, and Vox visits rendered 14–17 frames against 13–16
+before. Repeat-visit totals can move by about half a billion instructions
+between cohorts, as Brave's did earlier (16.06 versus 17.01 billion).
+Across the two matched cohorts after `8a4ca1edc`, Vox was lower in all
+fourteen pairs. The 10% gate is not met.
