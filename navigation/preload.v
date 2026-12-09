@@ -274,6 +274,7 @@ fn (mut app BrowserApp) poll_page_preload() {
 	} else {
 		start_initial_classic_script_preloads(pending.classic_script_urls, pending.loaded.url, pending.requests, false)
 	}
+	$if macos { app.start_gg_queue_before_install() }
 	app.commit_preloaded_page(LoadedPage{ ...pending.loaded, classic_script_preloads: classic_scripts },
 		pending.add_history)
 }

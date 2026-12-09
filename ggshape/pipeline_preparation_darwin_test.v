@@ -19,11 +19,20 @@ fn test_document_pipeline_preparation_joins_at_first_gg_use() {
 	shape.alpha = 255
 	shape.red = 255
 	mut first := []u8{len: 16 * 16 * 4}
+	if !prepare_document_pipelines_early {
+		// The queue can start ahead of the first draw, which prepares pipelines.
+		assert start_shared_queue()
+		assert gpu.ctx != unsafe { nil }
+		assert gpu.pipelines_deferred == eager_document_pipelines
+		assert !start_shared_queue()
+	}
 	// A context prepared ahead of the first draw is the one that draw uses.
-	unprepared := gpu.ctx == unsafe { nil }
+	started := gpu.ctx
+	unprepared := gpu.ctx == unsafe { nil } || gpu.pipelines_deferred
 	assert prepare_shared_context() == unprepared
 	prepared := gpu.ctx
-	assert prepared != unsafe { nil }
+	assert prepared != unsafe { nil } && !gpu.pipelines_deferred
+	assert started == unsafe { nil } || voidptr(started) == voidptr(prepared)
 	assert !prepare_shared_context()
 	mut scratch := platform.begin_thread_scratch('first document pipeline')
 	ctx := context() or { panic(err) }

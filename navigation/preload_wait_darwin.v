@@ -18,3 +18,14 @@ fn (app &BrowserApp) prepare_gg_context_while_preload_waits() {
 	}
 	ggshape.prepare_shared_context()
 }
+
+// The first draw of a shared GG Metal context waited 4-6 ms for its cold
+// command queue's warm-up pass. When a page is about to install, create the
+// context and start that pass, leaving pipelines to the first draw. A page
+// that never draws GG shapes pays only for the context.
+fn (app &BrowserApp) start_gg_queue_before_install() {
+	if retain_first_use_gg_context || app.ctx == unsafe { nil } || !app.ctx.native_rendering {
+		return
+	}
+	ggshape.start_shared_queue()
+}

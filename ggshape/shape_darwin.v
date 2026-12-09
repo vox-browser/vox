@@ -66,13 +66,20 @@ struct GpuState {
 mut:
 	ctx &canvas.GpuContext = unsafe { nil }
 	pipelines_pending bool
+	// The context exists; its eager pipelines are left to the first draw.
+	pipelines_deferred bool
 }
 
 const gpu = &GpuState{}
 
+fn (mut state GpuState) initialize() ! {
+	state.create_context()!
+	state.prepare_pipelines()
+}
+
 // The shared context, Sokol pools and pipelines outlive the paint scope of
 // the first draw. Allocate them in the persistent arena.
-fn (mut state GpuState) initialize() ! {
+fn (mut state GpuState) create_context() ! {
 	persistent := platform.enter_persistent()
 	defer {
 		platform.leave_persistent(persistent)
@@ -82,30 +89,43 @@ fn (mut state GpuState) initialize() ! {
 	// A worker encodes the queue's first render pass while this thread
 	// compiles pipelines, so the first leaf read-back does not wait for it.
 	C.vox_gg_metal_warm_command_queue()
-	if eager_document_pipelines {
-		batched_shaders := canvas.submit_document_shader_libraries()
-		state.pipelines_pending = C.vox_gg_metal_begin_pipeline_batch()
-		ctx.precompile()
-		if batched_shaders {
-			canvas.finish_document_shader_libraries()
-		}
-		if state.pipelines_pending {
-			C.vox_gg_metal_close_pipeline_submissions()
-		}
-	}
 	state.ctx = ctx
+	state.pipelines_deferred = eager_document_pipelines
+}
+
+fn (mut state GpuState) prepare_pipelines() {
+	if !state.pipelines_deferred { return }
+	state.pipelines_deferred = false
+	persistent := platform.enter_persistent()
+	defer {
+		platform.leave_persistent(persistent)
+	}
+	mut ctx := state.ctx
+	batched_shaders := canvas.submit_document_shader_libraries()
+	state.pipelines_pending = C.vox_gg_metal_begin_pipeline_batch()
+	ctx.precompile()
+	if batched_shaders {
+		canvas.finish_document_shader_libraries()
+	}
+	if state.pipelines_pending {
+		C.vox_gg_metal_close_pipeline_submissions()
+	}
 }
 
 // The browser calls these on the drawing thread while preparing a frame
 // with a visible GPU gradient. Jobs hold native pipeline descriptors only.
 pub fn document_pipelines_need_preparation() bool {
-	return prepare_document_pipelines_early && gpu.ctx == unsafe { nil }
+	return prepare_document_pipelines_early && (gpu.ctx == unsafe { nil } || gpu.pipelines_deferred)
 }
 
 pub fn submit_document_pipelines() bool {
 	if !document_pipelines_need_preparation() || C.pthread_main_np() == 0 { return false }
 	mut state := unsafe { gpu }
-	state.initialize() or { return false }
+	if state.ctx == unsafe { nil } {
+		state.initialize() or { return false }
+	} else {
+		state.prepare_pipelines()
+	}
 	return state.pipelines_pending
 }
 
@@ -118,16 +138,32 @@ pub fn finish_document_pipelines() {
 	}
 }
 
-// prepare_shared_context creates the shared context, its pipelines and its
-// queue warm-up ahead of the first draw, which then reuses them. The browser
-// calls it on the drawing thread while that thread would otherwise wait,
-// such as for a page's render-blocking resources. Returns whether it created
-// the context now.
-pub fn prepare_shared_context() bool {
+// start_shared_queue creates the shared context and starts its command
+// queue's warm-up pass, leaving pipelines to the first draw. A cold queue's
+// first read-back otherwise waited 4-6 ms for the warm-up started just
+// before it. Returns whether it created the context now.
+pub fn start_shared_queue() bool {
 	if C.pthread_main_np() == 0 { return false }
 	mut state := unsafe { gpu }
 	if state.ctx != unsafe { nil } { return false }
-	state.initialize() or { return false }
+	state.create_context() or { return false }
+	return true
+}
+
+// prepare_shared_context creates the shared context, its pipelines and its
+// queue warm-up ahead of the first draw, which then reuses them. The browser
+// calls it on the drawing thread while that thread would otherwise wait,
+// such as for a page's render-blocking resources. Returns whether it did
+// any of that work now.
+pub fn prepare_shared_context() bool {
+	if C.pthread_main_np() == 0 { return false }
+	mut state := unsafe { gpu }
+	if state.ctx == unsafe { nil } {
+		state.initialize() or { return false }
+		return true
+	}
+	if !state.pipelines_deferred { return false }
+	state.prepare_pipelines()
 	return true
 }
 
@@ -135,6 +171,8 @@ fn context() !&canvas.GpuContext {
 	mut state := unsafe { gpu }
 	if state.ctx == unsafe { nil } {
 		state.initialize()!
+	} else {
+		state.prepare_pipelines()
 	}
 	finish_document_pipelines()
 	return state.ctx
