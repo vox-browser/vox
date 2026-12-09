@@ -81,6 +81,30 @@ fn test_rendered_unit_cache_rebuilds_after_first_letter_source_range_changes() {
 	assert first.code_units == [u16(0xd83d), u16(0xde00)]
 }
 
+fn test_chunk_slicing_uses_the_iterator_text_after_an_ascii_transition() {
+	document := dom.Document.create(dom.url_about_blank())
+	mut text := reusable_units_test_node(document, 'one two', '')
+	ascii_iterator := TextNodeChunkIterator.new(text, true, true)
+	text.source_text_ = 'A😀B'
+	text.invalidate_text_for_rendering()
+	unicode_iterator := TextNodeChunkIterator.new(text, true, true)
+	text.source_text_ = 'other text'
+	text.invalidate_text_for_rendering()
+	assert text.text_for_rendering() == 'other text'
+	assert ascii_iterator.view_is_ascii
+	assert !unicode_iterator.view_is_ascii
+	mut iterators := [ascii_iterator, unicode_iterator]
+	for mut iterator in iterators {
+		mut recovered := ''
+		for {
+			chunk := iterator.next() or { break }
+			assert chunk.view == utf16_substring_for_line_box(iterator.view, chunk.start, chunk.length)
+			recovered += chunk.view
+		}
+		assert recovered == iterator.view
+	}
+}
+
 fn test_line_fragments_read_cached_and_uncached_rendered_units_with_utf16_offsets() {
 	mut document := dom.Document.create(dom.url_about_blank())
 	defer { document.finalize() }
