@@ -14,6 +14,10 @@ import processmetrics
 // resumed async and generator frames, are not counted.
 const function_body_profile_enabled = os.getenv('VOX_LIBJS_FUNCTION_PROFILE') != ''
 const function_body_profile_stride = u64(16)
+// VOX_LIBJS_FUNCTION_PROFILE=self measures every entry and also attributes
+// each body's exclusive instructions: its own minus those of profiled bodies
+// it entered. Recursive bodies are then not counted once per level.
+const function_body_profile_exclusive = os.getenv('VOX_LIBJS_FUNCTION_PROFILE') == 'self'
 
 struct FunctionBodyProfile {
 mut:
@@ -21,9 +25,12 @@ mut:
 	calls                  u64
 	samples                u64
 	inclusive_instructions u64
+	exclusive_instructions u64
 }
 
 __global function_body_profiles map[voidptr]&FunctionBodyProfile
+// Instructions of profiled bodies entered from each open profiled body.
+__global function_body_profile_children []u64
 
 struct FunctionBodyProfileSample {
 	profile &FunctionBodyProfile = unsafe { nil }
@@ -56,18 +63,38 @@ fn begin_function_body_profile(executable &Executable) FunctionBodyProfileSample
 		created
 	}
 	profile.calls++
-	if (profile.calls - 1) % function_body_profile_stride != 0 { return FunctionBodyProfileSample{} }
+	if !function_body_profile_exclusive && (profile.calls - 1) % function_body_profile_stride != 0 {
+		return FunctionBodyProfileSample{}
+	}
+	if function_body_profile_exclusive {
+		persistent := platform.enter_persistent()
+		function_body_profile_children << u64(0)
+		platform.leave_persistent(persistent)
+	}
 	return FunctionBodyProfileSample{ profile: profile, start: processmetrics.thread_instruction_snapshot() }
 }
 
 @[noinline]
 fn finish_function_body_profile(sample FunctionBodyProfileSample) {
-	if sample.profile == unsafe { nil } || !sample.start.available { return }
+	if sample.profile == unsafe { nil } { return }
+	children := if function_body_profile_exclusive && function_body_profile_children.len > 0 {
+		function_body_profile_children.pop()
+	} else {
+		u64(0)
+	}
+	if !sample.start.available { return }
 	end := processmetrics.thread_instruction_snapshot()
 	if end.available && end.instructions >= sample.start.instructions {
+		elapsed := end.instructions - sample.start.instructions
 		mut profile := unsafe { sample.profile }
 		profile.samples++
-		profile.inclusive_instructions += end.instructions - sample.start.instructions
+		profile.inclusive_instructions += elapsed
+		if function_body_profile_exclusive {
+			profile.exclusive_instructions += if elapsed > children { elapsed - children } else { 0 }
+			if function_body_profile_children.len > 0 {
+				function_body_profile_children[function_body_profile_children.len - 1] += elapsed
+			}
+		}
 	}
 }
 
@@ -85,11 +112,12 @@ pub fn report_function_body_profile(label string) {
 	for index, row in rows {
 		if index >= 400 { break }
 		mean := if row.samples == 0 { u64(0) } else { row.inclusive_instructions / row.samples }
-		eprintln('VOX_LIBJS_FUNCTION_PROFILE ${label} calls=${row.calls} samples=${row.samples} mean=${mean} estimate=${function_body_profile_estimate(row)} name=${row.name}')
+		eprintln('VOX_LIBJS_FUNCTION_PROFILE ${label} calls=${row.calls} samples=${row.samples} mean=${mean} estimate=${function_body_profile_estimate(row)} exclusive=${row.exclusive_instructions} name=${row.name}')
 	}
 }
 
 fn function_body_profile_estimate(row &FunctionBodyProfile) u64 {
+	if function_body_profile_exclusive { return row.exclusive_instructions }
 	if row.samples == 0 { return 0 }
 	return row.inclusive_instructions / row.samples * row.calls
 }
