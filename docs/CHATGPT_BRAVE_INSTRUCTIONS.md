@@ -73726,3 +73726,66 @@ count (14,597,178,681) is 13.12% below Brave's lowest (16,800,626,564):
 `bc1c1a347` (14,470,025,980); the bundle also carries other sessions'
 commits since then, so the same-bundle cohorts above are the measure of
 this round's changes.
+
+### Collection reads, href hits and in-place updates (2026-12-10)
+
+A fresh function-body profile on `0e8089a4b` (seeded repeat visit) still
+ranked the Vite preload helper first (334 million exclusive, from 415
+million), then `styleq` (310 million, from 407 million) and the deep-freeze
+helper (123 million, from 131 million). A whole-process `sample` of two
+unprofiled repeat visits put about half of the busy main thread in
+JavaScript, almost all of it in the native tier's bulk runner, with the
+remainder spread thinly. Thread stages of a seeded repeat visit and a cold
+visit attribute nearly the same exclusive instructions to promise jobs and
+queued microtasks (3.44 and 2.79 billion warm against 3.35 and 2.65 billion
+cold): the repeat visit saves bytecode preparation, CSS parsing, code-cache
+writes and collection work, not JavaScript execution.
+
+Commits from the temporary link-scan and operation probes (`-prod -prealloc
+-gc none`, interpreter, calling-thread instructions over 150 links):
+
+- `1378c9c48`: an element href string entry is checked before the URL
+  stability test, which now runs only on a miss: 4,227 → 3,915 per link.
+- `47045e81d`: legacy platform objects return a supported index's value
+  to [[Get]] without a descriptor, HTMLCollection item and length reads use
+  a current element cache without entering the persistent arena scope, and
+  a named own-property probe such as `length` no longer enters it: `e[n]`
+  1,826 → 1,476 per element, `length` 2,767 → 2,391, the Vite-style scan
+  4,008 → 3,658 per link.
+- `6e90067d6` and `b3565e913`: a discarded `++`/`--` or compound
+  assignment on a writable register local updates it in place, as upstream
+  LibJS does, instead of copying through a temporary: an empty `for` loop
+  374 → 292 instructions per iteration; a loop adding a property read into
+  a local 942 → 822.
+
+A direct-mapped cache in front of the host's node/wrapper maps was tried
+and dropped: it saved under 100 instructions per link. Those lookups cost
+memory latency, not instructions.
+
+Same-bundle cohort for `47045e81d` and `6e90067d6` (bundle `6e90067d6`,
+control `VOX_LIBJS_IN_PLACE_DISCARDED_UPDATES=0 VOX_COLLECTION_CACHED_READS=0
+VOX_LIBJS_GENERIC_LEGACY_INDEXED_READS=1`; both arms' native caches merged
+into each seed; filter decisions seeded; load 10–21): candidate median
+14,462,043,110 against control 14,368,420,718 (+0.65%, lower in three of
+seven pairs). The probe reductions did not show above this cohort's noise;
+the in-place control changes the bytecode cache identity, so the arms also
+run different native code.
+
+Matched cohort against Brave on `6e90067d6` (same protocol; load 10–21):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 14,310,452,241 | 22,525,120,788 |
+| 2 | 14,238,950,747 | 17,072,167,099 |
+| 3 | 14,324,973,239 | 16,909,257,233 |
+| 4 | 14,384,435,016 | 16,929,608,603 |
+| 5 | 14,422,042,765 | 16,845,237,997 |
+| 6 | 14,577,949,388 | 16,886,475,542 |
+| 7 | 14,649,856,367 | 16,913,045,083 |
+
+Vox's median upper count (14,384,435,016) is 14.95% below Brave's median
+lower count (16,913,045,083), lower in all seven pairs. Brave's first
+launch (22.5 billion) is retained as measured. The highest Vox count
+(14,649,856,367) is 13.04% below Brave's lowest (16,845,237,997):
+`10 * 14,649,856,367 = 146,498,563,670 <= 9 * 16,845,237,997 =
+151,607,141,973`. All fourteen captures matched.
