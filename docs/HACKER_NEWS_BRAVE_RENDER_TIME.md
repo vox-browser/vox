@@ -1,7 +1,9 @@
 # Hacker News homepage render time against Brave
 
 The [December 2 follow-up](#december-2-first-complete-frame) measures further
-work on both Vox engines against same-executable controls.
+work on both Vox engines against same-executable controls. The
+[December 9 follow-up](#december-9-main-thread-waits-and-start-up) removes
+main-thread waits and repeated work from the JavaScriptCore launch.
 
 The December 1 production build completed the archived Hacker News homepage
 capture in a median of **632.577 ms with JavaScriptCore** and **571.746 ms with
@@ -193,3 +195,61 @@ The three December 1 reference failures recurred with the same differing
 pixel counts. Disabling all three December 2 changes reproduced the actual
 PNGs byte for byte. Both screenshot guards reported exit 1 for those
 reference failures.
+
+## December 9 main-thread waits and start-up
+
+A main-thread stack sampler with wall-clock timestamps (diagnostic only)
+showed where a 2x JavaScriptCore launch of the archived homepage spent its
+time. Six commits remove main-thread waits and repeated work. Each keeps the
+previous behavior behind a same-executable switch:
+
+| Commit | Change | Control |
+| --- | --- | --- |
+| `34d1fc262` | Attribute-bucket selector summaries recorded with the rule cache. The adblock cosmetic sheet puts 844 `[href…]` rules in one bucket; style matching walked each selector again for every link (19 of 69 ms of style). | `VOX_RETAIN_LIVE_ATTRIBUTE_BUCKET_SELECTORS=1` |
+| `f639aeaf9` | Identical whole-surface SVG image draws (the vote arrows) reuse the leaf raster cache instead of one GPU read-back each (11-15 read-backs, 22-27 ms waiting). | `VOX_RETAIN_UNCACHED_SVG_IMAGE_DRAWS=1` |
+| `4c62657a6` | The LibJS heap registers static roots only for images outside the shared cache, skipping libgc's per-image section scan at start-up (9-11 ms). | `VOX_RETAIN_LIBGC_IMAGE_ROOTS=1` |
+| `45386a996` | A worker encodes the GG Metal queue's first render pass, so the first leaf read-back no longer waits 8-23 ms for queue start-up. | `VOX_RETAIN_COLD_GG_METAL_QUEUE=1` |
+| `480d66b2d` | A worker parses the 547 KB JavaScriptCore host bootstrap into the main thread's agent group while AppKit starts; the runtime reuses the parsed program and factory body. | `VOX_RETAIN_COLD_JAVASCRIPT_BOOTSTRAP=1` |
+| `619f9d738` | The startup filter thread warms the worker's request and cosmetic paths, removing the 9-10 ms wait for the document's cosmetic CSS. | `VOX_RETAIN_COLD_FILTER_WORKER=1` |
+
+### Matched timing
+
+`tools/measure_load_parallelism.py` launched the executable directly with
+fresh profiles and HTTP caches, original-origin replay of the archive
+(manifest `e1425162…`), a 1024×768 viewport at 2× and no added settle. The
+interval runs from process launch to the completed document PNG. Controls set
+all six switches on the same executable; rounds alternate the order.
+
+| Cohort | Bundle | Pairs | Control median | Default median | Change | Paired wins | Main-thread CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | `480d66b2d` (first five) | 10 | 406.0 ms | 365.8 ms | −9.9% | 9 | 264.7 → 248.9 ms |
+| 2 | `619f9d738`, executable `79a52a45…` | 12 | 765.4 ms | 678.9 ms | −11.3% | 11 | 347.6 → 310.7 ms |
+
+The 18-CPU host's one-minute load was 13-16 during the first cohort and
+44-63 during the second, which inflates both arms; the median paired saving
+in the second cohort was 104 ms. All 44 captures matched PNG SHA-256
+`a72f7c96…` and replayed the same six requests. These are launch-to-capture
+timings on a frozen page with retained OS caches.
+
+### Remaining main-thread time
+
+Samples of the default build (sampler overhead included) put the launch at
+about 460 ms: start-up 27 ms, `-[NSApplication init]` 45 ms plus 50 ms
+blocked in `TCCAccessLaunchDisclosurePromptIfNeeded`, window creation and
+finish-launching 44 ms, document install 20-30 ms, JavaScript set-up 50 ms,
+style 47-52 ms, layout 75-89 ms (table min-content measurement 25 ms), GG
+pipeline creation 16 ms, paint 34-41 ms and PNG encoding 9 ms.
+
+The TCC call is a synchronous XPC to tccd, which forwards it to the system
+tccd. For this bundle identifier the system tccd performs a LaunchServices
+application lookup that takes about 42 ms; a fresh identifier with the same
+Info.plist answers in 2 ms. A diagnostic probe that made the same TCC call on
+a background queue lowered seven-pair medians from 361.2 to 331.8 ms. It is
+not part of the browser: deferring a privacy check needs an explicit decision.
+
+`hn.js` is requested only when the main thread installs the document,
+120-170 ms after the stylesheet. The main thread then idles 7-9 ms for it,
+or, when the 16 ms script wait expires, lays the page out before the script
+and again after it (20 ms). The early classic-script preload is limited to
+cross-site, uncredentialed scripts and documents without a CSP.
+
