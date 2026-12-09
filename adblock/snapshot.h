@@ -142,8 +142,8 @@ static JSValueRef vox_adblock_clone_snapshot_view(JSContextRef context,
         vox_adblock_release_snapshot, owner, exception);
 }
 
-static int vox_adblock_install_snapshot(JSGlobalContextRef context,
-        const unsigned char *snapshot, size_t snapshot_size) {
+static int vox_adblock_install_snapshot_checked(JSGlobalContextRef context,
+        const unsigned char *snapshot, size_t snapshot_size, int verify_crc) {
     if (!context || !snapshot || snapshot_size < 16) return 1;
     if (memcmp(snapshot, "VOXSNAP1", 8)) return 2;
     const unsigned char *size_bytes = snapshot + 8;
@@ -154,7 +154,7 @@ static int vox_adblock_install_snapshot(JSGlobalContextRef context,
     uint32_t expected_crc = (uint32_t)crc_bytes[0] | ((uint32_t)crc_bytes[1] << 8) |
         ((uint32_t)crc_bytes[2] << 16) | ((uint32_t)crc_bytes[3] << 24);
     const unsigned char *payload = snapshot + 16;
-    if (vox_crc32(0, payload, size) != expected_crc) return 4;
+    if (verify_crc && vox_crc32(0, payload, size) != expected_crc) return 4;
     void *owner = NULL;
     void *bytes = vox_adblock_copy_snapshot(payload, size, &owner);
     if (!bytes) return 3;
@@ -215,7 +215,12 @@ static int vox_adblock_install_snapshot(JSGlobalContextRef context,
     return exception ? 6 : 0;
 }
 
-static int vox_adblock_install_snapshot_file(JSGlobalContextRef context, const char *path) {
+static int vox_adblock_install_snapshot(JSGlobalContextRef context,
+        const unsigned char *snapshot, size_t snapshot_size) {
+    return vox_adblock_install_snapshot_checked(context, snapshot, snapshot_size, 1);
+}
+
+static int vox_adblock_install_snapshot_file_checked(JSGlobalContextRef context, const char *path, int verify_crc) {
     if (!context || !path) return 1;
 #ifdef _WIN32
     // The installed ArrayBuffer owns a private copy, as with the mapped path.
@@ -234,7 +239,7 @@ static int vox_adblock_install_snapshot_file(JSGlobalContextRef context, const c
     size_t read_size = fread(bytes, 1, (size_t)size, file);
     fclose(file);
     int result = read_size == (size_t)size
-        ? vox_adblock_install_snapshot(context, bytes, (size_t)size) : 3;
+        ? vox_adblock_install_snapshot_checked(context, bytes, (size_t)size, verify_crc) : 3;
     free(bytes);
     return result;
 #else
@@ -249,11 +254,27 @@ static int vox_adblock_install_snapshot_file(JSGlobalContextRef context, const c
     void *bytes = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (bytes == MAP_FAILED) return 3;
-    int result = vox_adblock_install_snapshot(context, bytes, size);
+    int result = vox_adblock_install_snapshot_checked(context, bytes, size, verify_crc);
     // The installed private mapping owns its pages independently of this view.
     munmap(bytes, size);
     return result;
 #endif
+}
+
+static int vox_adblock_install_snapshot_file(JSGlobalContextRef context, const char *path) {
+    return vox_adblock_install_snapshot_file_checked(context, path, 1);
+}
+
+// The app bundle's own snapshot. The production build installs it only as a
+// byte-identical copy of adblock/engine.snapshot.bin, whose CRC-32 the
+// adblock tests check, and the code signature seals it with the bundle.
+// Recomputing the CRC on every worker launch read all 30 MB: about 30M
+// instructions, mostly faulting in pages a launch never otherwise touches.
+// The header, declared size and the engine's own trie checksums still apply.
+// VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT=1 checks the CRC-32 here as well.
+static int vox_adblock_install_bundled_snapshot_file(JSGlobalContextRef context, const char *path) {
+    return vox_adblock_install_snapshot_file_checked(context, path,
+        getenv("VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT") != NULL);
 }
 // The callable owns immutable JSON text in its own context. Each invocation
 // parses fresh objects, so default/custom/default reinitialization never shares

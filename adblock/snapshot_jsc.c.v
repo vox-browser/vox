@@ -7,6 +7,7 @@ import os
 
 fn C.vox_adblock_install_snapshot(voidptr, &u8, uint) int
 fn C.vox_adblock_install_snapshot_file(voidptr, &char) int
+fn C.vox_adblock_install_bundled_snapshot_file(voidptr, &char) int
 fn C.vox_adblock_install_snapshot_metadata(voidptr, &u8, uint) int
 
 $if !vox_packaged_adblock_assets ? {
@@ -66,7 +67,12 @@ fn install_snapshot(context voidptr) ! {
 	// Standalone tools/tests retain the same validated embedded fallback.
 	mut status := 0
 	if path := snapshot_asset_path('engine.snapshot.bin') {
-		status = C.vox_adblock_install_snapshot_file(context, path.str)
+		// A diagnostic asset directory keeps the full CRC-32 check.
+		status = if snapshot_asset_directory() == none {
+			C.vox_adblock_install_bundled_snapshot_file(context, &char(path.str))
+		} else {
+			C.vox_adblock_install_snapshot_file(context, &char(path.str))
+		}
 	} else {
 		$if vox_packaged_adblock_assets ? {
 			return error('Cannot locate bundled adblock snapshot')
