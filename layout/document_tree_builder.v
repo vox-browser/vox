@@ -1953,12 +1953,12 @@ fn materialize_svg_use_shadow_trees(document &dom.Document) {
 		}
 		mut target := ?&dom.Element(none)
 		if href.starts_with('#') && href.len > 1 {
-			target = document.rendering_element_by_id(url.percent_decode(href[1..]).bytestr())
+			target = document.svg_use_element_by_id(url.percent_decode(href[1..]).bytestr())
 		} else if fragment_offset := href.index('#') {
 			if fragment_offset + 1 < href.len {
 				external_reference := href[..fragment_offset]
 				if external_document := svg_image_document_for_source(document, external_reference) {
-					target = external_document.rendering_element_by_id(url.percent_decode(href[fragment_offset + 1..]).bytestr())
+					target = external_document.svg_use_element_by_id(url.percent_decode(href[fragment_offset + 1..]).bytestr())
 				}
 			}
 		}

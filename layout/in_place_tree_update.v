@@ -225,6 +225,9 @@ fn (mut update InPlaceTreeUpdate) plan_branch(node &dom.Node) InPlacePlan {
 	if !node.child_needs_layout_tree_update_() { return .planned }
 	if element := node.as_element() {
 		if element.shadow_root() != none {
+			// A changed <use> instance: the SVG viewport around it is built
+			// again by its parent's list (in_place_svg_is_closed).
+			if element.is_svg_element() && !disable_in_place_svg_use { return .escalate }
 			update.decline('shadow-host')
 			return .declined
 		}
@@ -1022,9 +1025,15 @@ fn (mut update InPlaceTreeUpdate) note_counter_content_in(node &Node) {
 	}
 }
 
+// Same-binary control: SVG viewports containing <use> instances keep the
+// complete builder.
+const disable_in_place_svg_use = os.getenv('VOX_DISABLE_IN_PLACE_SVG_USE') != ''
+
 // An SVG viewport whose subtree is made of plain shapes with no references
 // (no href, no url() attribute or paint, clip or mask), so nothing outside it
-// instantiates or depends on its content.
+// instantiates or depends on its content. A <use> element's href is allowed:
+// the use clones its target into its own shadow tree, whose boxes are part of
+// this subtree, and changes of the target replace that clone in DOM.
 fn in_place_svg_is_closed(node &Node) bool {
 	if is_svg_resource_box(node) { return false }
 	if node.is_text_node() {
@@ -1034,13 +1043,17 @@ fn in_place_svg_is_closed(node &Node) bool {
 	owner := node.dom_node() or { return false }
 	element := owner.as_element() or { return false }
 	if !element.is_svg_element() || element.local_name() !in ['svg', 'g', 'path', 'rect', 'circle',
-		'ellipse', 'line', 'polyline', 'polygon'] {
+		'ellipse', 'line', 'polyline', 'polygon', 'use', 'symbol'] {
 		return false
 	}
+	is_use := element.local_name() == 'use'
+	if is_use && disable_in_place_svg_use { return false }
 	if list := element.attribute_list() {
 		for index in 0 .. list.length() {
 			attribute := list.item(index) or { return false }
-			if attribute.local_name() == 'href' || attribute.value().contains('url(') { return false }
+			if (attribute.local_name() == 'href' && !is_use) || attribute.value().contains('url(') {
+				return false
+			}
 		}
 	}
 	if !retained_simple_svg_style_is_closed(node) { return false }

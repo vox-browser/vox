@@ -14886,6 +14886,9 @@ pub fn (d &Document) rendering_references_id(id string) bool {
 fn (mut d Document) note_rendering_id_changed(id ?string) {
 	value := id or { return }
 	if rebuild_layout_for_every_id_change || value in d.rendering_referenced_ids_ {
+		if document_layout_diagnostics && !d.needs_full_layout_tree_update {
+			eprintln('VOX_RENDERING_ID_CHANGED id=${value}')
+		}
 		d.note_svg_paint_resources_changed()
 	}
 }
