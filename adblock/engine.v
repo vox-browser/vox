@@ -137,8 +137,13 @@ fn evaluate_filter_decision(source string) !string {
 	if result := retained_filter_decision(source) {
 		return result
 	}
+	if result := persistent_filter_decision(source) {
+		retain_filter_decision(source, result)
+		return result
+	}
 	result := evaluate_engine(source)!
 	retain_filter_decision(source, result)
+	persist_filter_decision(source, result)
 	return result
 }
 

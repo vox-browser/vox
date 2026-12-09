@@ -8794,6 +8794,7 @@ fn run_browser(arguments []string) {
 		exit(1)
 	}
 	css.enable_compiled_stylesheets(os.join_path(os.dir(browsersettings.default_path()), 'compiled-css'))
+	adblock.enable_persistent_decisions(os.join_path(os.dir(browsersettings.default_path()), 'adblock-decisions'))
 	browsercookies.initialize(os.join_path(os.dir(browsersettings.default_path()), 'cookies.json')) or {
 		eprintln('Vox: could not load cookies: ${err.msg()}')
 		exit(1)
