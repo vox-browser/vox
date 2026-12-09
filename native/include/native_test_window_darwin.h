@@ -7,6 +7,7 @@ static NSScreen *native_test_window_screen;
 static IMP native_test_window_original_activate;
 static IMP native_test_window_original_order;
 static IMP native_test_window_original_policy;
+static IMP native_test_window_original_main_menu;
 static NSWindow *native_test_window_hidden_host;
 static void (*native_test_window_start_hidden)(NSWindow *);
 
@@ -51,6 +52,12 @@ static BOOL native_test_window_keep_accessory(id application, SEL selector,
     return YES;
 }
 
+static void native_test_window_omit_main_menu(id application, SEL selector, NSMenu *menu) {
+    (void)application;
+    (void)selector;
+    (void)menu;
+}
+
 static BOOL native_test_window_retains(const char *name) {
     const char *value = getenv(name);
     return value && strcmp(value, "1") == 0;
@@ -91,6 +98,13 @@ static void native_prepare_test_window_host(void (*start_hidden)(NSWindow *)) {
         native_test_window_original_policy = method_setImplementation(
             class_getInstanceMethod(NSApplication.class, @selector(setActivationPolicy:)),
             (IMP)native_test_window_keep_accessory);
+        // An accessory application has no menu bar. Publishing Sokol's Quit
+        // menu to the menu bar agent still took 4-10 ms of the hidden capture.
+        if (!native_test_window_retains("VOX_RETAIN_HIDDEN_CAPTURE_MAIN_MENU")) {
+            native_test_window_original_main_menu = method_setImplementation(
+                class_getInstanceMethod(NSApplication.class, @selector(setMainMenu:)),
+                (IMP)native_test_window_omit_main_menu);
+        }
     } else {
         native_test_window_screen = native_test_window_other_screen(NSScreen.screens,
             NSEvent.mouseLocation, NSScreen.mainScreen);
@@ -122,6 +136,11 @@ void native_finish_test_window(void) {
         method_setImplementation(class_getInstanceMethod(NSApplication.class,
             @selector(setActivationPolicy:)), native_test_window_original_policy);
         native_test_window_original_policy = NULL;
+    }
+    if (native_test_window_original_main_menu) {
+        method_setImplementation(class_getInstanceMethod(NSApplication.class,
+            @selector(setMainMenu:)), native_test_window_original_main_menu);
+        native_test_window_original_main_menu = NULL;
     }
     native_test_window_original_activate = NULL;
     native_test_window_original_order = NULL;

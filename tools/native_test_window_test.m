@@ -46,6 +46,8 @@ int main(void) {
             @selector(makeKeyAndOrderFront:)));
         IMP policy = method_getImplementation(class_getInstanceMethod(NSApplication.class,
             @selector(setActivationPolicy:)));
+        IMP main_menu = method_getImplementation(class_getInstanceMethod(NSApplication.class,
+            @selector(setMainMenu:)));
         NSScreen *expected = native_test_window_other_screen(NSScreen.screens,
             NSEvent.mouseLocation, NSScreen.mainScreen);
         const char *show = getenv("VOX_SHOW_TEST_WINDOW");
@@ -64,6 +66,10 @@ int main(void) {
         } else {
             assert([argument_open isEqual:@"NO"]);
         }
+        // The hidden accessory host has no menu bar; Sokol's Quit menu is not published.
+        NSMenu *menu = [[NSMenu alloc] init];
+        NSApp.mainMenu = menu;
+        assert((NSApp.mainMenu == menu) == (windowed || native_test_window_retains("VOX_RETAIN_HIDDEN_CAPTURE_MAIN_MENU")));
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
         [NSApp activateIgnoringOtherApps:YES]; // Sokol startup sequence
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600)
@@ -97,6 +103,12 @@ int main(void) {
             @selector(makeKeyAndOrderFront:))) == order);
         assert(method_getImplementation(class_getInstanceMethod(NSApplication.class,
             @selector(setActivationPolicy:))) == policy);
+        assert(method_getImplementation(class_getInstanceMethod(NSApplication.class,
+            @selector(setMainMenu:))) == main_menu);
+        NSApp.mainMenu = menu;
+        assert(NSApp.mainMenu == menu);
+        NSApp.mainMenu = nil;
+        [menu release];
         // Positioning preserves an oversized viewport instead of resizing it.
         [window setContentSize:NSMakeSize(2200, 600)];
         native_test_window_position(window, left);
@@ -104,7 +116,7 @@ int main(void) {
         assert(NSMinX(window.frame) == NSMinX(left.visibleFrame));
         [window close];
         [window release];
-        printf("PASS display selection, viewport placement, inactive capture, argument policy and startup-hook restoration (%lu live displays)\n",
+        printf("PASS display selection, viewport placement, inactive capture, argument and menu policy and startup-hook restoration (%lu live displays)\n",
             (unsigned long)NSScreen.screens.count);
         [primary release];
         [left release];
