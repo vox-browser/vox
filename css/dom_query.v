@@ -3,6 +3,7 @@ module css
 
 import dom
 import os
+import processmetrics
 import platform
 
 const recompute_document_query_plans = os.getenv('VOX_RECOMPUTE_DOCUMENT_QUERY_PLANS') != ''
@@ -463,6 +464,21 @@ fn query_selector_all_with_plan(node &dom.Node, plan &DocumentQueryPlan, mut res
 // https://dom.spec.whatwg.org/#dom-parentnode-queryselector
 // Returns the first descendant element of `root` (in tree order) that matches the selector.
 pub fn query_selector(root &dom.Node, selector_text string) ?&dom.Element {
+	if query_selector_trace {
+		start := processmetrics.thread_instruction_snapshot()
+		found := query_selector_untraced(root, selector_text)
+		end := processmetrics.thread_instruction_snapshot()
+		eprintln('VOX_QUERY_SELECTOR root=${if root.is_document() { 'document' } else { 'element' }} found=${found != none} instructions=${end.instructions - start.instructions} selector=${selector_text}')
+		return found
+	}
+	return query_selector_untraced(root, selector_text)
+}
+
+// VOX_QUERY_SELECTOR_TRACE: one line per querySelector with its selector,
+// receiver kind, result and calling-thread instructions.
+const query_selector_trace = os.getenv('VOX_QUERY_SELECTOR_TRACE') != ''
+
+fn query_selector_untraced(root &dom.Node, selector_text string) ?&dom.Element {
 	document := root.document()
 	plan := document_query_plan(document, selector_text) or { return none }
 	if plan.matches_every_element { return first_descendant_element(root) }
