@@ -7,6 +7,14 @@ import os
 import platform
 
 const disable_tokenized_navigation_preloads = os.getenv('VOX_DISABLE_TOKENIZED_NAVIGATION_PRELOADS') != ''
+const retain_tokenized_preload_context_rejections = os.getenv('VOX_RETAIN_TOKENIZED_PRELOAD_CONTEXT_REJECTIONS') != ''
+// Start tags that leave the tokenizer's data state or foreign content.
+const tokenized_foreign_content_exits = ['script', 'style', 'title', 'textarea', 'xmp', 'noembed',
+	'noframes', 'noscript', 'plaintext', 'iframe', 'template', 'foreignobject', 'desc',
+	'annotation-xml', 'mi', 'mo', 'mn', 'ms', 'mtext', 'b', 'big', 'blockquote', 'body', 'br',
+	'center', 'code', 'dd', 'div', 'dl', 'dt', 'em', 'embed', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+	'head', 'hr', 'i', 'img', 'li', 'listing', 'menu', 'meta', 'nobr', 'ol', 'p', 'pre', 'ruby',
+	's', 'small', 'span', 'strong', 'strike', 'sub', 'sup', 'table', 'tt', 'u', 'ul', 'var', 'font']
 const retain_navigation_data_attribute_values = os.getenv('VOX_RETAIN_NAVIGATION_DATA_ATTRIBUTE_VALUES') == '1'
 
 struct TokenizedNavigationPreloads {
@@ -27,8 +35,10 @@ struct NavigationPreloadOptions {
 }
 
 // Only the scripting-enabled path discards discovery without computed styles.
-// Preserve the full parser for foreign/template/selection contexts, base URL
-// changes, stylesheet set selection and document policy/encoding changes.
+// Template, noscript, select and SVG/MathML contents are followed as the
+// parser reads them; constructs whose tokenization depends on the tree
+// builder, base URL changes, stylesheet set selection and document
+// policy/encoding changes keep the full parser.
 fn tokenized_navigation_preloads(loaded LoadedPage, options NavigationPreloadOptions) ?TokenizedNavigationPreloads {
 	mut work := platform.begin_thread_scratch('tokenized navigation preloads')
 	markup, document_encoding := loaded_browser_navigation_input(loaded)
@@ -74,16 +84,82 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 	mut saw_head := false
 	mut saw_body := false
 	mut steps := 0
+	mut template_depth := 0
+	mut foreign_depth := 0
+	mut in_select := false
 	for {
 		steps++
 		if steps % 128 == 0 { platform.cooperative_work_checkpoint() }
 		if tokenizer.skip_resource_discovery_text_run() { continue }
 		token := tokenizer.next_token() or { break }
 		if token.is_end_of_file() { break }
+		if retain_tokenized_preload_context_rejections {
+			if !token.is_start_tag() { continue }
+			if token.tag_name in ['noscript', 'template', 'svg', 'math', 'select'] { return none }
+		}
+		if token.is_end_tag() {
+			match token.tag_name {
+				'template' { if template_depth > 0 && foreign_depth == 0 && !in_select { template_depth-- } }
+				'svg', 'math' { if foreign_depth > 0 { foreign_depth-- } }
+				'select' { in_select = false }
+				// These end tags leave foreign content in the tree builder.
+				'p', 'br' { if foreign_depth > 0 { return none } }
+				else {}
+			}
+			continue
+		}
+		// A CDATA section is text only inside foreign content; this tokenizer
+		// cannot tell, so its contents could be misread as markup.
+		if token.is_comment() && token.comment().starts_with('[CDATA[') { return none }
 		if !token.is_start_tag() { continue }
 		name := token.tag_name
-		if token.had_duplicate_attribute() || name in ['noscript','template','svg','math',
-			'select','frameset','frame','iframe','object','plaintext','image','feimage'] { return none }
+		if token.had_duplicate_attribute() || name in ['frameset','frame','iframe','object',
+			'plaintext','image','feimage'] { return none }
+		// Template contents are inert: tokenized like the document, but neither
+		// fetched nor part of the light DOM the cosmetic survey inspects.
+		inert := template_depth > 0
+		if foreign_depth > 0 {
+			// SVG/MathML children keep the tokenizer in its data state. Raw text
+			// elements, HTML integration points and tags that break out of
+			// foreign content change that; keep them on the full parser.
+			if name in tokenized_foreign_content_exits { return none }
+			if name in ['svg', 'math'] && !token.is_self_closing() { foreign_depth++ }
+			if cosmetic_open && !inert { collect_tokenized_cosmetic_tokens(&token, mut cosmetic, mut class_values) }
+			continue
+		}
+		if in_select {
+			// Only these keep the select open without changing tokenization.
+			if name !in ['option', 'optgroup', 'hr'] { return none }
+			if cosmetic_open && !inert { collect_tokenized_cosmetic_tokens(&token, mut cosmetic, mut class_values) }
+			continue
+		}
+		match name {
+			'svg', 'math', 'select', 'template', 'noscript' {
+				if cosmetic_open && !inert { collect_tokenized_cosmetic_tokens(&token, mut cosmetic, mut class_values) }
+				if name == 'template' {
+					template_depth++
+				} else if name == 'select' {
+					in_select = true
+				} else if name == 'noscript' {
+					// Discovery runs only with scripting enabled, where the parser
+					// reads noscript contents as raw text in head and body.
+					tokenizer.switch_to(.rawtext)
+				} else if !token.is_self_closing() {
+					foreign_depth++
+				}
+				continue
+			}
+			else {}
+		}
+		if inert {
+			match name {
+				'script' { tokenizer.switch_to(.script_data) }
+				'style', 'xmp', 'noembed', 'noframes' { tokenizer.switch_to(.rawtext) }
+				'title', 'textarea' { tokenizer.switch_to(.rcdata) }
+				else {}
+			}
+			continue
+		}
 		// A base that repeats the response URL resolves exactly as the fallback
 		// base, even when document policy rejects the element.
 		if name == 'base' && (token.attribute('href') or { '' }) != base_url { return none }
@@ -105,7 +181,10 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 			saw_body = true
 		}
 		if name == 'meta' {
-			if pragma := token.attribute('http-equiv') {
+			// Pragmas without a processing state (origin-trial, for example) have
+			// no effect on the document; the recognized ones keep the checks.
+			pragma := token.attribute('http-equiv') or { '' }
+			if token.has_attribute('http-equiv') && dom.meta_http_equiv_state(pragma) != none {
 				if pragma.to_lower() != 'content-type' || document_encoding.to_lower() != 'utf-8'
 					|| token.has_attribute('charset') { return none }
 				mime := mimesniff.MimeType.parse(token.attribute('content') or { '' }) or { return none }

@@ -27,12 +27,52 @@ fn test_tokenized_navigation_preloads_match_full_discovery_with_raw_text_and_url
 	}
 }
 
+// Template contents are inert, noscript is raw text with scripting enabled,
+// and select/SVG/MathML contents tokenize as data. Discovery follows them as
+// the parser does and agrees with the full document classifier.
+fn test_tokenized_navigation_preloads_follow_template_noscript_select_and_foreign_content() {
+	if retain_tokenized_preload_context_rejections { return }
+	for markup in [
+		'<html><head><noscript><link rel="stylesheet" href="hidden.css"></noscript><link rel="stylesheet" href="/a.css"></head><body><img src="/b.png"></body></html>',
+		'<html><head></head><body><template><img src="hidden.png"><link rel="stylesheet" href="t.css"><style><img src="raw.png"></style><template><img src="nested.png"></template></template><img src="/after.png"></body></html>',
+		'<html><head></head><body><svg width="1" height="1"><symbol id="i"><path d="M0 0"/></symbol><use href="#i"/><svg/></svg><svg/><math><mrow></mrow></math><img src="/after.png"></body></html>',
+		'<html><head></head><body><select><option value="1" selected>One</option><optgroup label="g"><option>Two</option></optgroup><hr></select><script src="/late.js"></script><img src="/after.png"></body></html>',
+	] {
+		loaded := LoadedPage{url:'https://preload.test/root/page', markup:markup, content_type:'text/html;charset=utf-8'}
+		found := tokenized_navigation_preloads(loaded) or { panic('eligible preload input rejected: ${markup}') }
+		document := parse_page_preload_document(loaded, true)
+		base := document.base_url().serialize()
+		assert found.urls == document_preload_resource_urls(document, base), markup
+		full_types := document_preload_resource_types(document, base)
+		for address in found.urls { assert (found.types[address] or { 'image' }) == (full_types[address] or { 'image' }) }
+		assert found.cosmetic_tokens == browser_adblock_tokens(document), markup
+		retire_native_preload_document(document)
+	}
+}
+
+// The archived ChatGPT homepage has a noscript stylesheet, inline SVG icons,
+// a select and templates. Its tokenized discovery equals the full parser's.
+fn test_tokenized_navigation_preloads_match_full_discovery_on_the_archived_chatgpt_page() {
+	if retain_tokenized_preload_context_rejections { return }
+	markup := $embed_file('@VMODROOT/Tests/Browser/Brave/archives/chatgpt-home-20261104-v2/archive/bodies/446498cdb6bca7b8d06c58bb9245168b5790315ca9ff69f64cf1318491092808').to_string()
+	loaded := LoadedPage{url:'https://chatgpt.com/', markup:markup, content_type:'text/html; charset=utf-8'}
+	found := tokenized_navigation_preloads(loaded) or { panic('archived ChatGPT page rejected') }
+	document := parse_page_preload_document(loaded, true)
+	base := document.base_url().serialize()
+	assert found.urls == document_preload_resource_urls(document, base)
+	full_types := document_preload_resource_types(document, base)
+	for address in found.urls { assert (found.types[address] or { 'image' }) == (full_types[address] or { 'image' }) }
+	retire_native_preload_document(document)
+}
+
 fn test_tokenized_navigation_preloads_keep_sensitive_contexts_on_the_full_parser() {
 	for content in [
-		'<base href="/other/">', '<template><img src="hidden.png"></template>',
-		'<noscript><link rel="stylesheet" href="hidden.css"></noscript>',
-		'<svg><image href="graphic.svg"/></svg>', '<math></math>',
+		'<base href="/other/">', '<svg><image href="graphic.svg"/></svg>',
 		'<select><img src="ignored.png"></select>', '<meta http-equiv="default-style" content="Other">',
+		'<svg><style>b{}</style></svg>', '<svg><foreignObject><p>html</p></foreignObject></svg>',
+		'<svg><![CDATA[<img src="hidden.png">]]></svg>', '<svg><p>breaks out</p></svg>',
+		'<svg></p></svg>', '<math><mi>x</mi></math>', '<select><input></select>',
+		'<svg><template></template></svg>',
 		'<meta http-equiv="content-type" content="text/html; charset=windows-1252">',
 		'<link rel="stylesheet" title="Set" href="set.css"><link rel="stylesheet" title="set" href="other.css">',
 		'<link rel="stylesheet" type="application/json" href="unused.css">',
