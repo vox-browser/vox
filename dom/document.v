@@ -8008,6 +8008,8 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 	document_node := unsafe { &Node(&d) }
 	// VOX_DOCUMENT_LAYOUT_DIAGNOSTICS=1: one line per call that ran layout.
 	diag_started := if document_layout_diagnostics { vtime.sys_mono_now() } else { u64(0) }
+	// Main-thread instructions, which unlike wall time do not grow with host load.
+	diag_instructions := if document_layout_diagnostics { processmetrics.thread_instruction_snapshot() } else { processmetrics.InstructionSnapshot{} }
 	mut diag_style_ns := u64(0)
 	mut diag_passes := 0
 	mut diag_rebuilds := 0
@@ -8019,7 +8021,9 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 			mut summary := []string{}
 			for entry in dirty#[..8] { summary << '${entry.key}=${entry.count}' }
 			d.layout_dirty_reasons_.clear()
-			eprintln('VOX_DOCUMENT_LAYOUT reason=${reason} us=${(vtime.sys_mono_now() - diag_started) / 1000} style_us=${diag_style_ns / 1000} passes=${diag_passes} rebuilds=${diag_rebuilds} dirty=${summary.join(',')}')
+			instructions_now := processmetrics.thread_instruction_snapshot()
+			instructions := if diag_instructions.available && instructions_now.available { '${(instructions_now.instructions - diag_instructions.instructions) / 1000000}' } else { '-' }
+			eprintln('VOX_DOCUMENT_LAYOUT reason=${reason} us=${(vtime.sys_mono_now() - diag_started) / 1000} minstr=${instructions} style_us=${diag_style_ns / 1000} passes=${diag_passes} rebuilds=${diag_rebuilds} dirty=${summary.join(',')}')
 		}
 	}
 	// A size-query dependency points from a descendant to an ancestor, so one
