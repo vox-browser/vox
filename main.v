@@ -8851,6 +8851,10 @@ fn run_browser(arguments []string) {
 	$if macos {
 		if defer_remote_navigation && (initial_url.starts_with('https://') || initial_url.starts_with('http://')) {
 			spawn prepare_initial_navigation_filter_worker()
+			if options.js_engine == .javascriptcore
+				&& browser_scripting_enabled(initial_url, options.script_policy) {
+				start_javascript_bootstrap_warmup()
+			}
 		}
 	}
 	mut page_model := page.Page.create(1.0) or { panic(err) }

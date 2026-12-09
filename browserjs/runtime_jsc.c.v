@@ -45,6 +45,9 @@ fn C.JSStringGetMaximumUTF8CStringSize(value voidptr) uint
 fn C.JSStringGetUTF8CString(value voidptr, buffer &char, buffer_size uint) uint
 fn C.vox_browserjs_source_utf8_string(bytes &u8, length uint) voidptr
 fn C.vox_browserjs_create_agent_context(worker_global i32) voidptr
+fn C.vox_browserjs_retain_agent_group() voidptr
+fn C.vox_browserjs_warm_agent_group(group voidptr, script voidptr) int
+fn C.JSContextGroupRelease(group voidptr)
 
 fn js_string_to_v(context voidptr, value voidptr) !string {
 	mut exception := unsafe { nil }
@@ -100,6 +103,27 @@ fn create_javascript_core_context(worker_global bool) voidptr {
 	context := C.vox_browserjs_create_agent_context(i32(worker_global))
 	enable_jsc_sampling_profile(context)
 	return context
+}
+
+// retain_agent_group creates the calling thread's JavaScriptCore agent group,
+// which that thread's runtimes share, and returns it retained for
+// warm_agent_group() on another thread. Call it on the thread that will run
+// the runtimes: the group's deferred work belongs to that thread's run loop.
+pub fn retain_agent_group() voidptr {
+	return C.vox_browserjs_retain_agent_group()
+}
+
+// warm_agent_group parses a host factory's constant source into the group's
+// code cache from any thread, then releases the retained group. A runtime of
+// the owning thread that evaluates the same text through evaluate_host_value()
+// reuses the parsed program and the factory's compiled body.
+pub fn warm_agent_group(group voidptr, source string) bool {
+	if group == unsafe { nil } { return false }
+	defer { C.JSContextGroupRelease(group) }
+	script := js_source_string(source)
+	if script == unsafe { nil } { return false }
+	defer { C.JSStringRelease(script) }
+	return C.vox_browserjs_warm_agent_group(group, script) != 0
 }
 
 fn create_javascript_core_shared_context() voidptr {
