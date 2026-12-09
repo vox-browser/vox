@@ -73421,3 +73421,56 @@ tasks instead of 3: a `VoxAdblockWorker` process and macOS's
 The protocol counts the outlier, so the ranges overlap and the cohort is not
 separated. It also shows that an OS shader-cache miss alone can add more
 than a quarter to a visit. All fourteen captures matched.
+
+### Filter decisions kept in the profile (2026-12-09)
+
+Every visit runs the filter worker as a separate process in the measured
+coalition. A visit spent about 0.75 billion instructions outside the
+browser process. With `VOX_ADBLOCK_WORKER_DIAGNOSTICS` the worker
+accounted for about 436 million: 165 million to restore the engine, 178
+million for 280 request checks (about 640K each), 52 million for the
+navigation's batched warm-up and 42 million for seven cosmetic lookups.
+The browser memoizes decisions within a process, but each visit is a new
+process.
+
+`f88c032f3` also writes each decision to
+`<profile>/adblock-decisions/decisions.txt`, keyed by a 128-bit hash of the
+check text under a header for the executable's identity. URLs are not
+stored. A returning user's profile has the file, like the compiled-stylesheet
+and native caches, so the repeat-visit protocol now seeds it from the last
+seeding visit (281 lines here) in `fullcache` visits. The control is
+`VOX_ADBLOCK_DECISION_CACHE=0`.
+
+Same-bundle cohort (`f88c032f3`, all caches seeded, load 13–24):
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 15,596,022,001 | 15,321,096,224 |
+| 2 | 15,878,980,742 | 15,380,356,298 |
+| 3 | 15,509,871,908 | 15,261,379,288 |
+| 4 | 15,668,761,319 | 15,103,932,331 |
+| 5 | 15,676,716,061 | 15,234,996,764 |
+| 6 | 15,597,866,644 | 15,436,746,866 |
+| 7 | 15,953,751,184 | 15,389,433,323 |
+
+The candidate median (15,321,096,224) is 2.22% lower, lower in all seven
+pairs, and the highest candidate count is below the lowest control count.
+
+Matched cohort against Brave on the same bundle and seeds (load 18–28):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 15,415,294,649 | 17,528,798,137 |
+| 2 | 15,127,038,991 | 17,257,744,829 |
+| 3 | 15,160,133,957 | 17,080,382,924 |
+| 4 | 15,213,359,693 | 17,016,814,967 |
+| 5 | 15,409,765,430 | 17,036,578,918 |
+| 6 | 15,519,599,062 | 17,126,408,628 |
+| 7 | 15,420,236,252 | 17,003,827,755 |
+
+Vox's median upper count (15,409,765,430) is 9.78% below Brave's median
+lower count (17,080,382,924). Vox was lower in all seven pairs, and its
+highest count (15,519,599,062) is 8.73% below Brave's lowest
+(17,003,827,755). The default 10% gate, `10 * max(Vox) <= 9 * min(Brave)`,
+is not met: 155,195,990,620 against 153,034,449,795. All fourteen captures
+matched the reference pixels and content. The host load was high throughout.
