@@ -26,6 +26,11 @@ mut:
 	polling_process         bool
 	close_after_replacement bool
 	closing_process         bool
+	spare_enabled           bool
+	spare_wanted_since      i64
+	spare_retry_at          i64
+	spare_checked_at        i64
+	spare_executable        string
 	process_icon_id         int = -1
 	process_icon            string
 	pages                   []&BrowserApp

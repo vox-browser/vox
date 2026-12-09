@@ -81,7 +81,8 @@ pub fn join(folder string, id string) !&Session {
 	fd := session.lock()!
 	defer { C.vox_tabs_unlock(fd) }
 	state := session.load()!
-	if !state.tabs.any(it.id == id && it.pid == os.getpid()) {
+	if !state.tabs.any(it.id == id && it.pid == os.getpid())
+		&& !(state.spare.id == id && state.spare.pid == os.getpid()) {
 		return error('tab process is no longer in its session')
 	}
 	session.remember(state)
@@ -223,9 +224,9 @@ pub fn (mut session Session) poll_loading(title string, address string, favicon 
 // including for crashed children which cannot publish their own removal.
 pub fn (mut session Session) poll_loading_if_due(title string, address string, favicon string, ready bool, loading bool) ! {
 	index := session.index()
-	if index >= 0 && !session.poll_invalidated && session.last_poll_ns > 0
-		&& time.sys_mono_now() < session.last_poll_ns + 100_000_000 {
-		tab := session.state.tabs[index]
+	if !session.poll_invalidated && session.last_poll_ns > 0
+		&& time.sys_mono_now() < session.last_poll_ns + 100_000_000 && (index >= 0 || session.is_spare()) {
+		tab := if index >= 0 { session.state.tabs[index] } else { session.state.spare }
 		if tab.title == title && tab.url == address && tab.favicon == favicon
 			&& tab.loading == loading && (tab.ready || !ready) { return }
 	}
@@ -247,9 +248,11 @@ fn (mut session Session) poll_state(title string, address string, favicon string
 	for tab in state.tabs.clone() {
 		if C.vox_tabs_alive(i32(tab.pid)) == 0 { state.remove(tab.id) }
 	}
+	if state.spare.id != '' && C.vox_tabs_alive(i32(state.spare.pid)) == 0 { state.spare = Tab{} }
 	index := tab_index(state.tabs, session.id)
-	if index >= 0 {
-		mut tab := state.tabs[index]
+	if index >= 0 || state.spare.id == session.id {
+		// A spare keeps its own record current so adoption shows it as is.
+		mut tab := if index >= 0 { state.tabs[index] } else { state.spare }
 		tab.title = title
 		tab.url = address
 		tab.favicon = favicon
@@ -259,7 +262,7 @@ fn (mut session Session) poll_state(title string, address string, favicon string
 			if tab.activate { state.selected = tab.id }
 			tab.activate = false
 		}
-		state.tabs[index] = tab
+		if index >= 0 { state.tabs[index] = tab } else { state.spare = tab }
 	}
 	if encode_session_state(state) != before { session.save(state)! }
 	session.remember(state)
@@ -277,6 +280,29 @@ pub fn (mut session Session) open_after(executable string, arguments []string, b
 	fd := session.lock()!
 	defer { C.vox_tabs_unlock(fd) }
 	mut state := session.load()!
+	id, pid := session.spawn(executable, arguments)!
+	if !background {
+		for mut tab in state.tabs { tab.activate = false }
+	}
+	tab := Tab{ id: id, pid: pid, activate: !background, loading: true }
+	opener := if opener_id == '' { -1 } else { tab_index(state.tabs, opener_id) }
+	if opener >= 0 {
+		state.tabs.insert(opener + 1, tab)
+	} else {
+		state.tabs << tab
+	}
+	state.frame = frame
+	session.save(state) or {
+		C.vox_tabs_terminate(i32(pid))
+		return err
+	}
+	session.remember(state)
+	return pid
+}
+
+// The caller holds the session lock, so the child cannot join before the
+// caller publishes its id.
+fn (mut session Session) spawn(executable string, arguments []string) !(string, int) {
 	id := rand.uuid_v4()
 	mut environment := os.environ()
 	environment['VOX_TAB_GROUP'] = session.folder
@@ -292,26 +318,66 @@ pub fn (mut session Session) open_after(executable string, arguments []string, b
 	envp << unsafe { &char(nil) }
 	pid := int(C.vox_tabs_spawn(&char(executable.str), argv.data, envp.data))
 	if pid <= 0 { return error('could not start tab process') }
-	if !background {
-		for mut tab in state.tabs { tab.activate = false }
-	}
-	tab := Tab{ id: id, pid: pid, activate: !background, loading: true }
-	opener := if opener_id == '' { -1 } else { tab_index(state.tabs, opener_id) }
-	if opener >= 0 {
-		state.tabs.insert(opener + 1, tab)
-	} else {
-		state.tabs << tab
-	}
-	state.frame = frame
 	// Retain ownership even if publishing the new tab fails: the terminated
 	// child still needs to be reaped by the next poll.
 	session.children << pid
+	return id, pid
+}
+
+// A spare is a started, hidden new-tab process outside the tab strip. A new
+// tab adopts it instead of waiting for a fresh process to start and present
+// its first frame. A group keeps at most one spare.
+pub fn (session &Session) is_spare() bool {
+	return session.state.spare.id != '' && session.state.spare.id == session.id
+}
+
+pub fn (session &Session) has_spare() bool { return session.state.spare.id != '' }
+
+pub fn (mut session Session) open_spare(executable string, arguments []string) !bool {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	fd := session.lock()!
+	defer { C.vox_tabs_unlock(fd) }
+	mut state := session.load()!
+	if state.spare.id != '' || state.tabs.len == 0 {
+		session.remember(state)
+		return false
+	}
+	id, pid := session.spawn(executable, arguments)!
+	state.spare = Tab{ id: id, pid: pid, loading: true }
 	session.save(state) or {
 		C.vox_tabs_terminate(i32(pid))
 		return err
 	}
 	session.remember(state)
-	return pid
+	return true
+}
+
+// adopt_spare appends the spare as a selected tab. A spare that has already
+// presented its first frame is shown at once; one still starting is shown
+// when it becomes ready, as a freshly opened tab would be.
+pub fn (mut session Session) adopt_spare(frame Frame) !bool {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	fd := session.lock()!
+	defer { C.vox_tabs_unlock(fd) }
+	mut state := session.load()!
+	mut spare := state.spare
+	if spare.id == '' || C.vox_tabs_alive(i32(spare.pid)) == 0 {
+		state.spare = Tab{}
+		session.save(state)!
+		session.remember(state)
+		return false
+	}
+	state.spare = Tab{}
+	for mut tab in state.tabs { tab.activate = false }
+	spare.activate = !spare.ready
+	if spare.ready { state.selected = spare.id }
+	state.tabs << spare
+	state.frame = frame
+	session.save(state)!
+	session.remember(state)
+	return true
 }
 
 pub fn (mut session Session) select(index int, frame Frame) ! {
@@ -396,6 +462,12 @@ pub fn (mut session Session) leave() ! {
 	defer { C.vox_tabs_unlock(fd) }
 	mut state := session.load()!
 	state.remove(session.id)
+	if state.spare.id == session.id { state.spare = Tab{} }
+	if state.tabs.len == 0 && state.spare.id != '' {
+		// A spare outlives no window: end it with the group's last tab.
+		C.vox_tabs_terminate(i32(state.spare.pid))
+		state.spare = Tab{}
+	}
 	session.save(state)!
 	session.remember(state)
 	if state.tabs.len == 0 { os.rmdir_all(session.folder)! }
@@ -427,6 +499,9 @@ pub fn (mut session Session) shutdown() ! {
 	session.save(State{})!
 	for tab in state.tabs {
 		if tab.id != session.id { C.vox_tabs_terminate(i32(tab.pid)) }
+	}
+	if state.spare.id != '' && state.spare.id != session.id {
+		C.vox_tabs_terminate(i32(state.spare.pid))
 	}
 	os.rmdir_all(session.folder)!
 }

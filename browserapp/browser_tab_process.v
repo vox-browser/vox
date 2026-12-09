@@ -115,6 +115,7 @@ fn (mut app BrowserApp) start_process_tabs() {
 		app.tabs.session.set_custom_title(app.tabs.session.id, app.browser_ui().custom_tab_title) or { eprintln(err) }
 	}
 	app.tabs.process_visible = folder == ''
+	app.tabs.spare_enabled = spare_process_tabs_enabled()
 	app.watch_process_tabs()
 	if folder != '' {
 		app.tabs.process_initializing = true
@@ -180,7 +181,7 @@ fn browser_tab_executable() !string {
 	return adblock.current_executable_path()
 }
 
-fn (mut app BrowserApp) open_process_tab(address string, background bool) {
+fn (app &BrowserApp) process_tab_arguments(address string) []string {
 	mut call_arguments := ['--window-width=${app.viewport_width}',
 		'--window-height=${app.viewport_height + app.chrome_height()}', '--js-engine=${app.js_engine}']
 	if app.warm_libjs { call_arguments << '--warm-libjs' }
@@ -188,6 +189,11 @@ fn (mut app BrowserApp) open_process_tab(address string, background bool) {
 	if app.script_policy == .disabled { call_arguments << '--disable-javascript' }
 	if app.auto_open_devtools { call_arguments << '--auto-open-devtools-for-tabs' }
 	call_arguments << address
+	return call_arguments
+}
+
+fn (mut app BrowserApp) open_process_tab(address string, background bool) {
+	call_arguments := app.process_tab_arguments(address)
 	executable := browser_tab_executable() or {
 		eprintln('Vox: cannot locate the new-tab executable: ${err}')
 		return
@@ -207,7 +213,7 @@ fn (mut app BrowserApp) activate_process_tab(action string) {
 	selected := session.selected_index()
 	frame := process_tab_window_frame()
 	match action {
-		'tab-new' { app.open_process_tab(browser_new_tab_url, false) }
+		'tab-new' { app.open_process_new_tab() }
 		'tab-next' { session.select((selected + 1) % count, frame) or { eprintln(err) } }
 		'tab-previous' {
 			session.select((selected + count - 1) % count, frame) or { eprintln(err) }
@@ -239,11 +245,88 @@ fn (mut app BrowserApp) close_process_tab(index int) {
 	if index < 0 || index >= app.tabs.session.state.tabs.len { return }
 	if app.tabs.session.state.tabs.len == 1 {
 		// Keep the last document alive until its replacement has started.
-		app.open_process_tab(browser_new_tab_url, false)
+		app.open_process_new_tab()
 		if app.tabs.session.state.tabs.len > 1 { app.tabs.close_after_replacement = true }
 		return
 	}
 	app.tabs.session.close(index, process_tab_window_frame()) or { eprintln(err) }
+}
+
+// A new tab shows the group's spare at once when one has started. Starting a
+// process and presenting its first window frame otherwise takes ~400 ms.
+fn (mut app BrowserApp) open_process_new_tab() {
+	mut session := app.tabs.session
+	adopted := session.adopt_spare(process_tab_window_frame()) or {
+		eprintln('Vox: ${err}')
+		false
+	}
+	if adopted {
+		// The replacement spare starts once the new tab has been shown.
+		app.tabs.spare_wanted_since = 0
+		request_browser_frame()
+		return
+	}
+	app.open_process_tab(browser_new_tab_url, false)
+}
+
+// `VOX_SPARE_TAB=0` disables spare new-tab processes and `1` forces them on.
+// Test windows default to off: an unrequested process starting during a
+// measurement would add its startup work to the host.
+fn spare_process_tabs_enabled() bool {
+	setting := os.getenv('VOX_SPARE_TAB')
+	if setting != '' { return setting != '0' }
+	return os.getenv('VOX_TEST_WINDOW') == ''
+}
+
+const spare_tab_settle_ns = i64(500_000_000)
+const spare_tab_loading_limit_ns = i64(5_000_000_000)
+const spare_tab_retry_ns = i64(10_000_000_000)
+
+// The shown tab keeps one spare started for the next new tab. It waits until
+// its own page has been presented and finished loading (or a bounded period
+// has passed), so the spare does not compete with the page the user sees.
+fn (mut app BrowserApp) maintain_spare_process_tab() {
+	session := app.tabs.session
+	if !app.tabs.spare_enabled || !app.tabs.process_visible || !session.visible()
+		|| session.has_spare() || !app.initial_window_frame_presented {
+		app.tabs.spare_wanted_since = 0
+		return
+	}
+	now := time.sys_mono_now()
+	if app.tabs.spare_wanted_since == 0 { app.tabs.spare_wanted_since = now }
+	waited := now - app.tabs.spare_wanted_since
+	if now < app.tabs.spare_retry_at || waited < spare_tab_settle_ns
+		|| (app.browser_document_loading() && waited < spare_tab_loading_limit_ns) {
+		return
+	}
+	// A spare that exits early is replaced after a delay, never in a loop.
+	app.tabs.spare_retry_at = now + spare_tab_retry_ns
+	app.tabs.spare_wanted_since = 0
+	executable := browser_tab_executable() or { return }
+	app.tabs.session.open_spare(executable, app.process_tab_arguments(browser_new_tab_url)) or {
+		eprintln('Vox: cannot start a spare tab: ${err}')
+	}
+}
+
+fn browser_tab_executable_stamp() string {
+	path := browser_tab_executable() or { return '' }
+	info := os.stat(path) or { return '' }
+	return '${info.inode}:${info.size}:${info.mtime}'
+}
+
+// A rebuilt bundle replaces the executable while the spare waits. Exit so a
+// new tab runs the installed build, as a freshly started tab process would.
+fn (mut app BrowserApp) spare_process_tab_outdated() bool {
+	now := time.sys_mono_now()
+	if now < app.tabs.spare_checked_at { return false }
+	app.tabs.spare_checked_at = now + 1_000_000_000
+	stamp := browser_tab_executable_stamp()
+	if app.tabs.spare_executable == '' {
+		// poll_process_tabs runs in the persistent scope.
+		app.tabs.spare_executable = stamp.clone()
+		return false
+	}
+	return stamp != app.tabs.spare_executable
 }
 
 fn process_tab_icon_data_url(bytes []u8) string {
@@ -285,12 +368,17 @@ fn (mut app BrowserApp) poll_process_tabs() {
 		return
 	}
 	index := session.index()
-	if index < 0 {
+	spare := index < 0 && session.is_spare()
+	if spare && (session.state.tabs.len == 0 || app.spare_process_tab_outdated()) {
+		app.quit_process_tab()
+		return
+	}
+	if index < 0 && !spare {
 		if app.holds_replaced_tab_window() { return }
 		app.quit_process_tab()
 		return
 	}
-	if session.state.tabs[index].detach {
+	if index >= 0 && session.state.tabs[index].detach {
 		mut frame := process_tab_window_frame()
 		frame.x += 40
 		frame.y -= 40
@@ -329,6 +417,7 @@ fn (mut app BrowserApp) poll_process_tabs() {
 		}
 	}
 	if !visible { app.poll_background_browser_tab() }
+	app.maintain_spare_process_tab()
 	if session.take_reopen_request() {
 		$if vox_ui2 ? { ui2.embedded_host_action('show') }
 	}
