@@ -57,7 +57,9 @@ fn (mut app BrowserApp) scroll_element_for_wheel_target(target page.InputTarget,
 			current = layout_node.containing_block()
 			continue
 		}
-		for paintable in layout_node.paintables() {
+		// Read the node's list in place: paintables() clones it, and under
+		// -prealloc that copy leaked per ancestor for every wheel event.
+		for paintable in layout_node.paintables_ {
 			if paintable.is_paintable_box() {
 				mut box := unsafe { &dom.PaintableBox(paintable) }
 				if box.handle_mousewheel(delta_x / app.page_zoom, delta_y / app.page_zoom) {
