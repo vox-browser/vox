@@ -71891,3 +71891,137 @@ and requested sign-in before a reply. The browser exited zero,
 the verifier drained one bytecode helper, and the verifier and
 guard returned 1 for sign-in. Peak sampled RSS was 822,509,568
 bytes.
+
+### Defer export-resolution path copies (2026-12-09)
+
+LibJS checks the current resolution for a cycle, then adds the
+module to the ancestor path when it follows a re-export or an
+imported alias. Star branches share that ancestor path and build
+their own descendant paths. A focused graph fixture follows a
+cyclic star branch before resolving a live binding from a sibling
+branch. The fixture loads that sibling first so its executable is
+available when link validation reaches the cycle.
+
+#### Local export component
+
+The same managed production-preallocation test parsed the eight
+archived scripts with the largest named-export lists found by
+a source-text search. It built their summaries before the timed
+interval. Each process resolved 290,250 names that terminate in
+a local binding and checked the exact target and binding name.
+Seven fresh-process pairs alternated
+`VOX_LIBJS_DEFER_EXPORT_RESOLVE_PATH=0` and `1`.
+
+| Pair | Eager retired instructions | Deferred retired instructions |
+| ---: | ---: | ---: |
+| 1 | 774,332,789 | 686,514,500 |
+| 2 | 775,783,281 | 687,524,119 |
+| 3 | 773,609,001 | 686,947,848 |
+| 4 | 775,406,956 | 686,177,003 |
+| 5 | 774,022,299 | 687,438,041 |
+| 6 | 775,425,056 | 686,902,796 |
+| 7 | 774,002,861 | 688,755,546 |
+
+The median fell from 774,332,789 to 686,947,848 retired
+calling-thread instructions (11.29%). Both the driver and the
+guard exited zero. Peak sampled RSS was 124,190,720 bytes.
+
+The guarded module graph and bytecode cache suites passed under
+both settings with V 0.5.3 `7ffce10` in default GC and `-gc none`.
+The same suites and the dynamic import suite passed with the
+managed `-prod -prealloc -gc none -d vox_js_heap` compiler,
+SHA-256 `abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+Compiler invocations used Clang and `-enable-globals -memory-limit 10G`.
+The exact upstream AST command,
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`,
+returned 1 with 99 passes and the existing `classes.js` mismatch.
+
+#### Production archive replay
+
+Receipt `20261209-030556-7aaf056a` published the 33-unit
+parallel production build with verified input head `5dd0091ba`
+and passed headless smoke. It used input seal
+`781d6db72237822865a3a16b7e538339d64714b2f463ef4e21d6298f67802bdc`
+and Vox executable SHA-256
+`4392edb5f4a53dd5b6d0da63170534724654a45d3cc93f944893e1b727c5db40`.
+Both policies ran in fresh processes from that executable.
+
+The original archived resources and author scripts were replayed
+at their original origins. Both settings used an unfocused
+1024×768 CSS-pixel document at 2× scale, empty HTTP caches, and
+a five-second settle. OS file and shader caches were retained.
+Core Graphics checked the actual window bounds on the laptop's
+built-in display. Launch counts run from exclusive coalition
+creation through encoded document PNG. The archive manifest and
+pixel reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Cold pair | Eager launch instructions | Deferred launch instructions | Native bodies compiled, eager / deferred |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,566,833,005 | 24,461,623,264 | 6,696 / 6,954 |
+| 2 | 24,427,164,977 | 24,424,787,278 | 6,564 / 6,567 |
+| 3 | 23,884,089,299 | 25,305,184,042 | 6,694 / 9,264 |
+| 4 | 25,526,370,278 | 23,868,937,364 | 9,276 / 6,692 |
+
+The cold median fell from 24,496,998,991 to
+24,443,205,271 instructions (0.22%). The largest launch
+differences coincided with different amounts of native
+compilation before capture. Every browser, driver, and guard
+exited zero. All eight captures passed the unchanged pixel,
+content, coalition ownership, and built-in display checks.
+The guard adopted 16 processes and sampled 748,617,728 bytes
+peak RSS. One-minute load at launch ranged from 44.97 to
+63.39 on 18 CPUs.
+
+#### Matched compiler-disabled controls
+
+Every warm run opened a private copy of the third cold deferred
+trial's trained native cache. Each verified lookup-only mode and
+zero compiler invocations at capture and shutdown with the
+compiler path set to `/usr/bin/false`. Profiles and HTTP caches
+were empty. Launch and capture boundaries matched the cold
+cohort.
+
+| Warm pair | Eager launch instructions | Deferred launch instructions | Cache hits, eager / deferred | Misses, eager / deferred |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 22,998,588,240 | 22,139,558,344 | 4,405 / 4,396 | 0 / 1 |
+| 2 | 22,219,806,247 | 22,864,363,640 | 4,396 / 4,404 | 1 / 0 |
+| 3 | 22,090,179,352 | 22,767,451,747 | 4,398 / 4,406 | 1 / 0 |
+| 4 | 22,691,104,915 | 22,127,645,911 | 4,406 / 4,405 | 0 / 1 |
+
+The warm median changed from 22,455,455,581 to 22,453,505,045.5
+instructions (-0.009%). The policies split two pairs each way.
+Capture and shutdown counts agreed. All browsers, the driver, and
+the guard exited zero. All eight captures passed the reference
+pixel, content, ownership, and built-in display checks. The guard
+adopted 18 processes and sampled 633,044,992 bytes peak RSS.
+One-minute load at launch ranged from 78.40 to 100.88 on 18 CPUs.
+The cold and warm controls leave the full-page effect uncertain.
+
+#### Browser export validation
+
+Two separate instrumented pairs used the main-thread export
+validation marker. Every browser completed 263 scopes. These
+sums include the work inside validation, including its local and
+recursive export resolution calls.
+
+| Instrumented pair | Eager validation instructions | Deferred validation instructions |
+| ---: | ---: | ---: |
+| 1 | 28,565,140 | 27,622,657 |
+| 2 | 28,642,884 | 27,499,227 |
+
+The median fell from 28,604,012 to 27,560,942 instructions
+(3.65%). All captures passed the same pixel, content, ownership,
+and built-in display checks. The guard adopted eight processes,
+sampled 817,299,456 bytes peak RSS, and exited zero.
+
+#### Live ChatGPT
+
+A fresh process of the measured executable loaded live ChatGPT
+under LibJS on the built-in display with zero reported script
+errors. The verifier submitted the signed-out prompt. ChatGPT
+requested sign-in before returning a reply. The browser exited
+zero and the verifier drained one bytecode helper. The verifier
+and guard returned 1 for the sign-in prompt. The guard sampled
+846,069,760 bytes peak RSS.
