@@ -31,6 +31,9 @@ pub mut:
 mut:
 	observed_arguments_ map[u64]ObservedHasAnchor
 	rechecking_arguments_ bool
+	// Per static descendant compound: whether each walked node has a matching
+	// descendant (has_static_matching_descendant).
+	static_descendants_ map[u64]&StaticHasDescendantMemo
 }
 
 pub struct MatchContext {
