@@ -7,6 +7,11 @@ import platform
 
 const disable_deferred_hidden_styles = os.getenv('VOX_DISABLE_DEFERRED_HIDDEN_STYLES') != ''
 const deferred_hidden_style_diagnostics = os.getenv('VOX_DEFERRED_HIDDEN_STYLE_DIAGNOSTICS') != ''
+// Document metadata under the hidden head: pages insert hundreds of preload
+// links and scripts there, and nothing renders them. CSSOM queries still
+// materialize their styles. VOX_RETAIN_EAGER_HEAD_STYLES=1 restores eager styling.
+const retain_eager_head_styles = os.getenv('VOX_RETAIN_EAGER_HEAD_STYLES') != ''
+const hidden_head_content_names = ['head', 'link', 'meta', 'script', 'style', 'title', 'base', 'noscript']
 
 __global (
 	deferred_hidden_style_reported bool
@@ -20,9 +25,10 @@ fn plain_hidden_style_subtree(node &dom.Node) bool {
 		if !element.is_html_element() || element.shadow_root() != none
 			|| element.rendered_in_top_layer() || element.has_attribute('popover')
 			|| node.assigned_slot_internal() != none
-			|| element.local_name() !in ['div','section','article','aside','header','footer',
+			|| (element.local_name() !in ['div','section','article','aside','header','footer',
 				'main','nav','p','span','a','strong','b','em','i','s','del','small','code','pre',
-				'blockquote','h1','h2','h3','h4','h5','h6','ul','ol','li','time','br'] {
+				'blockquote','h1','h2','h3','h4','h5','h6','ul','ol','li','time','br']
+				&& (retain_eager_head_styles || element.local_name() !in hidden_head_content_names)) {
 			return false
 		}
 	}
