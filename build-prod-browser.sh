@@ -217,6 +217,16 @@ if avif_root=$(v_tool macos_dependency_prefix libavif 2>/dev/null); then
     avif_library="$build_dir/libVoxAVIF.dylib"
     v_tool build_native_avif --sdk-root "$avif_root" --output "$avif_library"
 fi
+# AppKit's -[NSApplication init] blocks on a TCC launch-disclosure check that
+# took 45-60 ms for this bundle identifier. native/launch_interpose_darwin.c
+# makes that call on a background queue. dyld applies interposing only from
+# libraries loaded at launch, so the executable links this one as needed.
+launch_library="$build_dir/libVoxLaunch.dylib"
+clang -std=c11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -dynamiclib \
+    "$repo_dir/native/launch_interpose_darwin.c" \
+    -Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded \
+    -Wl,-install_name,@rpath/libVoxLaunch.dylib -o "$launch_library"
+extra_ldflags="$extra_ldflags -L$build_dir -Wl,-needed-lVoxLaunch"
 # FFmpeg's libraries load on first use (native/include/native_ffmpeg_darwin.h),
 # at the major versions of these headers; only the headers are needed here.
 if ffmpeg_root=$(v_tool macos_dependency_prefix ffmpeg 2>/dev/null); then
@@ -539,6 +549,14 @@ if [ -n "$avif_library" ]; then
     fi
 else
     rm -f "$binary_dir/libVoxAVIF.dylib"
+fi
+
+launch_resource_tmp=$(mktemp "$binary_dir/.launch.XXXXXX")
+cp "$launch_library" "$launch_resource_tmp"
+chmod 755 "$launch_resource_tmp"
+mv -f "$launch_resource_tmp" "$binary_dir/libVoxLaunch.dylib"
+if command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$binary_dir/libVoxLaunch.dylib" >/dev/null
 fi
 
 # Earlier bundles shipped Skia bridges; Vox no longer builds or loads them.
