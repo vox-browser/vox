@@ -6,8 +6,17 @@ import platform
 
 const href_resolution_cache_enabled = os.getenv('VOX_LIBJS_HREF_CACHE') != '0'
 const href_resolution_diagnostics = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
-const href_resolution_cache_entries = 128
-const href_resolution_cache_bytes = 64 * 1024
+// A signed-out ChatGPT document alone has 124 distinct link and resource
+// hrefs before script adds more; at 128 entries most later reads reparsed.
+const href_resolution_cache_entries = href_resolution_cache_entry_limit()
+const href_resolution_cache_bytes = 512 * 1024
+
+// VOX_LIBJS_HREF_CACHE_ENTRIES overrides the entry limit (128 was the
+// previous default).
+fn href_resolution_cache_entry_limit() int {
+	value := os.getenv('VOX_LIBJS_HREF_CACHE_ENTRIES')
+	return if value.len > 0 && value.int() > 0 { value.int() } else { 1024 }
+}
 const href_resolution_cache_input_limit = 2048
 const href_resolution_cache_output_limit = 4096
 

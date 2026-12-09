@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module dom
 
+import os
 import platform
 import url as liburl
 
@@ -44,4 +45,10 @@ fn test_href_cache_owns_admitted_text_and_limits_storage() {
 	assert document.encoding_parse_and_serialize_href('/cloned')? == 'https://cache.example/cloned'
 	document.release_native_storage()
 	assert document.href_resolution_cache_ == unsafe { nil }
+}
+
+fn test_href_cache_holds_the_links_of_a_large_page() {
+	if os.getenv('VOX_LIBJS_HREF_CACHE_ENTRIES') != '' { return }
+	assert href_resolution_cache_entries == 1024
+	assert href_resolution_cache_bytes == 512 * 1024
 }
