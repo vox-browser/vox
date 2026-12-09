@@ -73571,3 +73571,55 @@ and content, and no run failed.
 Scope: this is the frozen homepage as a repeat visit whose profile caches
 are seeded; Brave runs fresh. The cold first visit still takes about
 18.9 billion instructions, more than Brave. The live site was not measured.
+
+### Compiled stylesheets keep the converted rule tree (2026-12-09)
+
+The compiled-stylesheet file now also stores the sheet's converted rule
+tree. A hit builds the CSSOM rules from it without tokenizing or
+converting the text:
+
+- Style rules and nested declarations take their selector graphs and
+  declaration sources from the file.
+- `@media` and `@supports` keep the text their converter parses. Equal
+  `@supports` conditions in a sheet share one parsed expression.
+- `@layer` blocks, `@container` and `@scope` convert only their prelude.
+  `@keyframes` keep each key prelude and its declaration sources.
+- Other at-rules (`@font-face`, `@property`, `@page`, ...) convert their own
+  source. On the first parse, each such rule is converted again from that
+  source and must serialize identically, or the file gets no rule tree.
+- Texts that need tokens are joined into one text, which a hit tokenizes
+  once. On the first parse, every record's tokens are checked against its own
+  text.
+
+Sheets with `@namespace` rules, and sheets with only source-converted
+at-rules, get no rule tree and parse as before. A hit also stamps the
+file's access time with `time.utc()`. The first `time.now()` loaded the
+local time zone, about 1 million instructions.
+
+The same temporary harness as above was used: `parse_css_stylesheet_in_workspace`,
+`-prod -prealloc -gc none`, a fresh process per row, calling-thread
+instructions, and the old and new binaries alternating.
+
+| Sheet | Binary | No cache | First parse, writing the file | Compiled hit (3 runs) |
+| --- | --- | ---: | ---: | ---: |
+| `stylex-remaining-modern` (509,654 B) | before | 331,061,316 | 392,771,286 | 273,393,806 / 278,800,771 / 272,156,213 |
+| | after | 329,459,003 | 459,870,726 | 58,405,626 / 58,407,634 / 58,354,465 |
+| `stylex-initial-modern` (127,104 B) | before | 92,450,699 | 113,092,727 | 69,931,820 / 69,608,771 / 70,660,527 |
+| | after | 91,802,431 | 129,279,594 | 15,507,289 / 15,579,315 / 15,841,989 |
+
+The checks and the rule records cost the first parse about 67 million
+instructions on the large sheet, once per sheet text and profile. Stack
+samples of 400 hits on the large sheet split the remaining 58 million:
+
+- Eager `@keyframes` declaration parsing: about 25%.
+- 86 distinct media queries: about 16%.
+- 200 `@property` rules converted from source: about 12%.
+- CSSOM rule objects, their owners and the sheet: most of the rest.
+- Hashing the 510 KB text for the file name: about 4%.
+
+All 50 archived CSS bodies of at least 8 KB gave byte-identical `cssText`
+for every top-level rule in all three modes: without the cache, on the
+first parse and on a hit. Both deferred and eager declaration modes
+were checked. All 42 files with a rule tree were built from it; the
+other 8 contain only `@font-face` rules. These are harness counts; no browser cohort was run. The
+browser's `css_parsing` stage also includes the sheet's other parse work.
