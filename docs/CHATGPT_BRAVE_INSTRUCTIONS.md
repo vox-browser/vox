@@ -73109,3 +73109,31 @@ to this change is the absolute-descendant layout phase. Per visit it fell
 from 341–438 million to about 231 million instructions in the examined pairs
 (−110 to −208 million, about 0.6–1.2%). Every run matched the reference pixels
 and content.
+
+### Matched repeat visit against Brave (2026-12-09)
+
+Earlier sections compare Vox's repeat visit with Brave's earlier median of
+about 17.0 billion. This cohort measured both browsers alternately on the
+same host and display. Vox ran the production bundle at `d063e6454`
+(contains `cfdaedd99`) as a lookup-only repeat visit from a freshly seeded
+chain: a cold visit, then three seeding visits. Brave ran fresh through the
+canonical `tools/chatgpt_browser_instructions.py` capture. Both used the
+built-in display with the window-placement check, the same archive and
+the same reference gates. Host load was 8–12.
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 17,181,950,932 | 16,345,669,015 |
+| 2 | 17,743,400,649 | 15,989,311,258 |
+| 3 | 17,681,474,679 | 16,058,851,010 |
+| 4 | 17,708,061,931 | 15,974,795,408 |
+| 5 | 17,348,709,053 | 16,085,509,143 |
+| 6 | 17,269,176,708 | 16,137,537,096 |
+| 7 | 17,594,088,069 | 15,990,813,182 |
+
+Vox's median upper count (17,594,088,069) is 9.56% above Brave's median
+lower count (16,058,851,010), and Brave was lower in every pair. All
+fourteen captures matched the reference pixels and content. Brave measured
+lower than the earlier 17.0 billion figure on this host. The goal of beating
+Brave on the repeat visit remains open, with a gap of about 1.5 billion
+instructions.
