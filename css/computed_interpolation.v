@@ -14497,54 +14497,85 @@ pub fn (s &StyleComputer) build_matching_rule_set(abstract_element dom.AbstractE
 	return style_computer_build_matching_rule_set_impl(s, abstract_element, mut attempted_pseudo_class_matches, did_match_any_pseudo_element_rules, mode, scope)
 }
 
-// The preliminary writing-mode/direction cascade is needed only when a declaration
-// may map logical longhands. The complete cascade still computes both properties.
-// HTML presentational hints use physical longhands; other namespaces stay conservative.
-fn declaration_may_have_logical_aliases(declaration &CSSStyleProperties) bool {
-	return typed_declaration_properties(declaration).may_have_logical_aliases
+const retain_preliminary_flow_cascade = os.getenv('VOX_RETAIN_PRELIMINARY_FLOW_CASCADE') == '1'
+const inherited_flow_diagnostics = os.getenv('VOX_INHERITED_FLOW_DIAGNOSTICS') == '1'
+
+__global (
+	inherited_flow_cascades_skipped u64
+	inherited_flow_cascades_reported u64
+)
+
+struct LogicalMappingInputs {
+mut:
+	has_logical_aliases bool
+	needs_flow_cascade bool
 }
 
-fn matching_rules_may_have_logical_aliases(rules []ScopedMatchingRule) bool {
+fn (mut inputs LogicalMappingInputs) add_declaration(declaration &CSSStyleProperties) {
+	cache := typed_declaration_properties(declaration)
+	inputs.has_logical_aliases = inputs.has_logical_aliases || cache.may_have_logical_aliases
+	inputs.needs_flow_cascade = inputs.needs_flow_cascade || cache.flow_context_properties.len != 0
+}
+
+fn (mut inputs LogicalMappingInputs) add_rules(rules []ScopedMatchingRule) {
 	for scoped_rule in rules {
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := rule.style() or { continue }
-		if declaration_may_have_logical_aliases(declaration) {
-			return true
+		inputs.add_declaration(declaration)
+		if inputs.has_logical_aliases && inputs.needs_flow_cascade {
+			break
 		}
 	}
-	return false
 }
 
-fn cascade_may_have_logical_aliases(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) bool {
+fn cascade_logical_mapping_inputs(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) LogicalMappingInputs {
+	// Other namespaces can contribute writing-mode and direction through
+	// presentational hints. HTML's directionality rules are stylesheet rules.
 	if !abstract_element.element().is_html_element() {
-		return true
+		return LogicalMappingInputs{has_logical_aliases: true, needs_flow_cascade: true}
 	}
-	if matching_rules_may_have_logical_aliases(matching_rule_set.user_agent_rules)
-		|| matching_rules_may_have_logical_aliases(matching_rule_set.user_rules) {
-		return true
+	mut inputs := LogicalMappingInputs{needs_flow_cascade: retain_preliminary_flow_cascade}
+	inputs.add_rules(matching_rule_set.user_agent_rules)
+	if inputs.has_logical_aliases && inputs.needs_flow_cascade {
+		return inputs
+	}
+	inputs.add_rules(matching_rule_set.user_rules)
+	if inputs.has_logical_aliases && inputs.needs_flow_cascade {
+		return inputs
 	}
 	for layer in matching_rule_set.author_rules {
-		if matching_rules_may_have_logical_aliases(layer.rules) {
-			return true
+		inputs.add_rules(layer.rules)
+		if inputs.has_logical_aliases && inputs.needs_flow_cascade {
+			return inputs
 		}
 	}
 	if abstract_element.pseudo_element() == none {
 		if inline_declaration := inline_style_for_abstract_element(abstract_element) {
-			if declaration_may_have_logical_aliases(inline_declaration) {
-				return true
-			}
+			inputs.add_declaration(inline_declaration)
 		}
 	}
-	return false
+	return inputs
 }
 
 fn (s &StyleComputer) logical_alias_context_for_cascade(abstract_element dom.AbstractElement, mode ComputeStyleMode, matching_rule_set MatchingRuleSet) LogicalAliasMappingContext {
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_logical_mapping')
 	defer { load_instruction_stage.finish() }
-	if cascade_may_have_logical_aliases(abstract_element, matching_rule_set) {
+	inputs := cascade_logical_mapping_inputs(abstract_element, matching_rule_set)
+	if !inputs.has_logical_aliases {
+		// The complete cascade still computes both properties.
+		return LogicalAliasMappingContext{}
+	}
+	if inputs.needs_flow_cascade || s.position_try_override_ != none {
 		return s.compute_logical_alias_mapping_context(abstract_element, mode, matching_rule_set)
 	}
-	// This context will not be consumed: the cascade has no logical aliases.
+	// Neither flow property has a local declaration. Read the parent's
+	// effective values, including any animation, as the cascade would.
+	if inherited_flow_diagnostics {
+		inherited_flow_cascades_skipped++
+	}
+	if parent := parent_computed_properties(abstract_element) {
+		return LogicalAliasMappingContext{writing_mode: parent.writing_mode(), direction: parent.direction()}
+	}
 	return LogicalAliasMappingContext{}
 }
 
