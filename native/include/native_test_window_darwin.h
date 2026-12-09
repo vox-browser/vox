@@ -12,6 +12,7 @@ static IMP native_test_window_original_policy;
 static IMP native_test_window_original_main_menu;
 static IMP native_test_window_original_window_init;
 static IMP native_test_window_original_post_event;
+static IMP native_test_window_original_title;
 static NSWindow *native_test_window_hidden_host;
 static void (*native_test_window_start_hidden)(NSWindow *);
 
@@ -84,6 +85,12 @@ static void native_test_window_post_event(id application, SEL selector, NSEvent 
         event, at_start);
 }
 
+static void native_test_window_omit_title(id window, SEL selector, NSString *title) {
+    (void)window;
+    (void)selector;
+    (void)title;
+}
+
 static BOOL native_test_window_retains(const char *name) {
     const char *value = getenv(name);
     return value && strcmp(value, "1") == 0;
@@ -137,6 +144,16 @@ static void native_prepare_test_window_host(void (*start_hidden)(NSWindow *)) {
             native_test_window_original_window_init = method_setImplementation(
                 class_getInstanceMethod(NSWindow.class, @selector(initWithContentRect:styleMask:backing:defer:)),
                 (IMP)native_test_window_defer_device);
+        }
+        // Nothing shows or reads the hidden host's title, but each update
+        // relaid out AppKit's title cell: about 1.9 ms of Hacker News
+        // captures, during Sokol's launch and the document installation.
+        // This replacement stays for the hidden host's whole lifetime.
+        if (!native_test_window_original_title
+            && !native_test_window_retains("VOX_RETAIN_HIDDEN_CAPTURE_WINDOW_TITLE")) {
+            native_test_window_original_title = method_setImplementation(
+                class_getInstanceMethod(NSWindow.class, @selector(setTitle:)),
+                (IMP)native_test_window_omit_title);
         }
         if (!native_test_window_retains("VOX_RETAIN_HIDDEN_CAPTURE_ACTIVATION_EVENT")) {
             native_test_window_original_post_event = method_setImplementation(

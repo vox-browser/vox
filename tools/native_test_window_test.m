@@ -73,6 +73,7 @@ int main(void) {
             @selector(initWithContentRect:styleMask:backing:defer:)));
         IMP post_event = method_getImplementation(class_getInstanceMethod(NSApplication.class,
             @selector(postEvent:atStart:)));
+        IMP set_title = method_getImplementation(class_getInstanceMethod(NSWindow.class, @selector(setTitle:)));
         NSScreen *expected = native_test_window_other_screen(NSScreen.screens,
             NSEvent.mouseLocation, NSScreen.mainScreen);
         const char *show = getenv("VOX_SHOW_TEST_WINDOW");
@@ -121,6 +122,10 @@ int main(void) {
         assert((window.windowNumber <= 0) == device_deferred);
         [window makeKeyAndOrderFront:nil];
         assert((window.windowNumber <= 0) == device_deferred);
+        // The hidden host never shows a title, so it never sets one.
+        BOOL omits_title = !windowed && !native_test_window_retains("VOX_RETAIN_HIDDEN_CAPTURE_WINDOW_TITLE");
+        window.title = @"Vox title";
+        assert([window.title isEqualToString:@"Vox title"] == !omits_title);
         assert(window.visible == windowed);
         if (!windowed) {
             assert(started_host == window && native_test_window_hidden_host == window);
@@ -154,6 +159,9 @@ int main(void) {
             @selector(initWithContentRect:styleMask:backing:defer:))) == window_init);
         assert(method_getImplementation(class_getInstanceMethod(NSApplication.class,
             @selector(postEvent:atStart:))) == post_event);
+        // Title updates stay omitted after startup in the hidden host.
+        assert((method_getImplementation(class_getInstanceMethod(NSWindow.class, @selector(setTitle:)))
+            == set_title) == !omits_title);
         NSWindow *later = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         assert(later.windowNumber > 0);
@@ -169,7 +177,7 @@ int main(void) {
         assert(NSMinX(window.frame) == NSMinX(left.visibleFrame));
         [window close];
         [window release];
-        printf("PASS display selection, viewport placement, inactive capture, argument, activation, menu and window-device policy, early connection and startup-hook restoration (%lu live displays)\n",
+        printf("PASS display selection, viewport placement, inactive capture, argument, activation, menu, title and window-device policy, early connection and startup-hook restoration (%lu live displays)\n",
             (unsigned long)NSScreen.screens.count);
         [primary release];
         [left release];
