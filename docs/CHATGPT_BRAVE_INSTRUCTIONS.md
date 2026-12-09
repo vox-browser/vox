@@ -72520,6 +72520,37 @@ environmental cost is in every Vox launch on this machine and absent
 from Brave. Removing the dead registrations would change the
 benchmark environment, so it is left to the machine's owner.
 
+With the owner's approval, the 511 missing `org.ladybirdbrowser.vox`
+records were unregistered later that day. 422 came from production
+staging directories, which the smoke launch registers; builds now
+unregister them, and the `Build/` janitor sweeps every missing Vox
+record (`021529024`, `bef271d3a`). A same-binary cohort then measured
+the cost (executable `102d64b4c21e`, managed head `bef271d3a`,
+`data:text/html,<p>hi`, offscreen 800x684 capture, settle delay 0,
+direct spawn, fresh private profiles). Nine alternating pairs compared
+the clean database with 511 recreated dead records: stub bundles that
+carry Vox's `Info.plist`, registered and then deleted. They reproduce
+the earlier state, with `prepare_document` at 1.28 billion compared
+with 1.29 billion before the cleanup.
+
+| Process-cumulative instructions | Clean (median, range) | 511 dead records (median, range) |
+| --- | ---: | ---: |
+| `startup_navigation` → `prepare_document` (AppKit start) | 460.6M (458.5–468.3M) | 1,011.6M (998.4–1,015.9M) |
+| Launch to `capture_encoded` | 1,105.4M (1,072.5–1,120.9M) | 1,660.9M (1,628.1–1,697.5M) |
+| Wall time, spawn to exit | 0.270 s (0.255–0.369 s) | 0.349 s (0.288–0.405 s) |
+
+Every pair favored the clean database by 533–592 million
+instructions (median 557 million, 33.5% of the launch). The highest
+clean count is below the lowest dead-record count. The wall-time
+saving was 12–126 ms per pair (median 40 ms); the host's one-minute
+load stayed at 10.5–22.6 on 18 CPUs, so the time figures are noisy.
+All 18 launches exited 0 with an unchanged executable and record
+count. Their document viewports were pixel-identical; only a 58x12 px
+toolbar readout at the top right differed between runs, in both
+conditions.
+Vox launches measured before this cleanup on this machine include the
+extra cost; it is environmental and earns no engine credit.
+
 ### Stylesheet parsing with a compiled-stylesheet hit (2026-12-09)
 
 On a fully warm repeat visit, `css_parsing` still recorded 0.53 billion
