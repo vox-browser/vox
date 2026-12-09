@@ -1048,6 +1048,14 @@ static void native_layer_display_offscreen_if_needed(NSView *view) {
     if (!view.needsDisplay || !view.window) return;
     view.needsDisplay = NO;
     native_layer_update(view, @selector(updateLayer));
+    // Like AppKit's pass, clear the bit after the update too: a request made
+    // during replay can dirty the canvas again, and the update re-delivers any
+    // newer input its frame did not cover. A frame behind the input stays dirty.
+    BOOL redirtied = view.needsDisplay;
+    BOOL current = native_layer_frame_matches_input(view, native_layer_effective_scale(view));
+    if (current) view.needsDisplay = NO;
+    if (getenv("VOX_PROFILE_INSTRUCTIONS"))
+        fprintf(stderr, "Vox capture offscreen display: redirtied=%d current=%d\n", redirtied, current);
 }
 
 static void native_layer_queue_offscreen_frame(NSView *view) {

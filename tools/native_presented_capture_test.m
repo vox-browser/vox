@@ -123,6 +123,12 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         assert(canvas.needsDisplay);
         native_layer_updates_offscreen = YES;
         native_layer_display_offscreen_if_needed(canvas);
+        assert(!canvas.needsDisplay);
+        compare_region(canvas, canvas, canvas.bounds, scale); ++comparisons;
+        // A newer input is drawn by the update before capture copies it.
+        ++native_layer_redraw_generation;
+        canvas.needsDisplay = YES;
+        native_layer_display_offscreen_if_needed(canvas);
         native_layer_updates_offscreen = NO;
         assert(!canvas.needsDisplay);
         compare_region(canvas, canvas, canvas.bounds, scale); ++comparisons;
