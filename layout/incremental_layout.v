@@ -574,7 +574,10 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 	styled := box.as_node_with_style() or { return none }
 	lookup := committed_values_lookup(previous, styled)
 	if lookup.values == unsafe { nil } {
-		if incremental_layout_diagnostics { incremental_layout_fresh_counts[2]++ }
+		if incremental_layout_diagnostics {
+			incremental_layout_fresh_counts[2]++
+			report_uncommitted_subtree(previous, box, styled, lookup.conflict)
+		}
 		return none
 	}
 	committed := lookup.values
