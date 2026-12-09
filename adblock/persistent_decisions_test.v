@@ -109,3 +109,34 @@ fn test_decision_cache_can_be_disabled() {
 	}).error == ''
 	assert !os.exists(directory)
 }
+
+// A document's cosmetic filters are kept like request decisions, and its
+// origin becomes known to the profile, so a revisit skips the worker warm-up.
+fn test_document_filters_persist_and_mark_their_origin() {
+	directory := persistent_decision_test_directory()
+	defer {
+		persistent_decision_test_disable()
+		os.rmdir_all(directory) or {}
+	}
+	previous := os.getenv('VOX_ADBLOCK_DECISION_CACHE')
+	os.unsetenv('VOX_ADBLOCK_DECISION_CACHE')
+	defer { os.setenv('VOX_ADBLOCK_DECISION_CACHE', previous, true) }
+	persistent_decision_test_new_process(directory)
+	document_url := 'https://www.theverge.com/persistent-${time.sys_mono_now()}'
+	assert !has_persistent_origin(document_url)
+	tokens := ['.ad-slot', '#top']
+	first := document_filters(document_url, tokens)!
+	assert has_persistent_origin(document_url)
+	assert has_persistent_origin('https://www.theverge.com/another-page')
+	assert !has_persistent_origin('https://www.example.com/')
+	// A new process reads the stored result instead of asking the engine.
+	document_filter_memo_mutex_.@lock()
+	document_filter_memo_.clear()
+	document_filter_memo_bytes_ = 0
+	document_filter_memo_mutex_.unlock()
+	persistent_decision_test_new_process(directory)
+	again := document_filters(document_url, tokens)!
+	assert again.css == first.css && again.filters == first.filters && again.procedural == first.procedural
+	source := 'JSON.stringify(voxDocumentFilters(${encode_transport_json(document_url)}, ${encode_transport_json(tokens)}))'
+	assert persistent_document_filters(source) != none
+}

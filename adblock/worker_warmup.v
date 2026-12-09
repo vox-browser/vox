@@ -6,6 +6,8 @@ import os
 // Leave the filter engine's request and cosmetic paths cold until a page
 // needs them (VOX_RETAIN_COLD_FILTER_WORKER=1).
 const retain_cold_filter_worker = os.getenv('VOX_RETAIN_COLD_FILTER_WORKER') != ''
+// Warm the worker even for an origin the profile already knows.
+const warm_known_filter_origins = os.getenv('VOX_WARM_KNOWN_FILTER_ORIGINS') != ''
 
 // warm_default_worker exercises the engine's first request check of each
 // common subresource type and its cosmetic lookup for `document_url`, as a
@@ -18,6 +20,9 @@ const retain_cold_filter_worker = os.getenv('VOX_RETAIN_COLD_FILTER_WORKER') != 
 pub fn warm_default_worker(document_url string) {
 	if retain_cold_filter_worker || !is_enabled() { return }
 	if !document_url.starts_with('https://') && !document_url.starts_with('http://') { return }
+	// A revisited origin's decisions and cosmetic filters come from the
+	// profile; a later miss compiles its own path on first use.
+	if !warm_known_filter_origins && has_persistent_origin(document_url) { return }
 	parsed := urllib.parse(document_url) or { return }
 	if parsed.host == '' { return }
 	probe := '${parsed.scheme}://${parsed.host}/vox-filter-warmup'

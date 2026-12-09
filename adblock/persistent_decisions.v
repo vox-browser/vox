@@ -2,6 +2,7 @@
 module adblock
 
 import hash
+import net.urllib
 import os
 import platform
 import strings
@@ -126,4 +127,30 @@ fn persist_filter_decision(source string, result string) {
 	// One write per line: concurrent browser processes append whole lines.
 	file.write(line) or { persistent_decisions_.failed = true }
 	file.flush()
+}
+
+// The scheme and host of a document whose cosmetic filters the profile holds.
+fn persistent_origin_marker(document_url string) ?string {
+	parsed := urllib.parse(document_url) or { return none }
+	if parsed.host == '' { return none }
+	return 'vox-origin:${parsed.scheme}://${parsed.host}'
+}
+
+// Whether an earlier process stored decisions for this document's origin.
+pub fn has_persistent_origin(document_url string) bool {
+	marker := persistent_origin_marker(document_url) or { return false }
+	return persistent_filter_decision(marker) != none
+}
+
+// Cosmetic filters for a document are kept like request decisions, and mark
+// the document's origin as known to the profile.
+fn persistent_document_filters(source string) ?string {
+	return persistent_filter_decision(source)
+}
+
+fn persist_document_filters(document_url string, source string, result string) {
+	persist_filter_decision(source, result)
+	if marker := persistent_origin_marker(document_url) {
+		persist_filter_decision(marker, '1')
+	}
 }
