@@ -306,7 +306,7 @@ fn run_grid_formatting_context_internal(mut state LayoutState, container &Node,
 		opacity_measurement: opacity_measurement
 		absolute_measurement: absolute_measurement
 		text_control: measurement_inputs_have_text_controls(owned_inputs)
-		external_heights_independent: grid_measurement_external_heights_are_unused(owned_inputs)
+		external_heights_independent: grid_measurement_external_heights_are_unused(owned_inputs, true)
 		inputs: owned_inputs
 		values: snapshots
 		columns: used.grid_template_columns().clone()

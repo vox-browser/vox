@@ -455,7 +455,8 @@ fn test_committed_grid_misses_preserve_cache_and_validate_inputs_and_consumed_ba
 fn test_committed_grid_preserves_outer_heights_for_dependent_subtrees() {
 	for contents in ['<p style="height:25%">Percentage height.</p>',
 		'<p style="min-height:25%">Percentage minimum.</p>', '<p style="max-height:25%">Percentage maximum.</p>',
-		'<div style="display:grid;grid-template-rows:1fr"><p>Explicit rows.</p></div>',
+		'<div style="display:grid;grid-template-rows:25% 1fr"><p>Percentage rows.</p></div>',
+		'<div style="display:grid;grid-template-rows:repeat(2,minmax(10%,1fr))"><p>Repeated percentage rows.</p></div>',
 		'<div style="display:grid;row-gap:10%"><p>Percentage gap.</p></div>',
 		'<div style="display:flex;flex-direction:column"><p style="flex-basis:50%">Percentage basis.</p></div>',
 		'<div style="display:flex"><p style="aspect-ratio:2">Flex aspect ratio.</p></div>'] {
@@ -467,7 +468,7 @@ fn test_committed_grid_preserves_outer_heights_for_dependent_subtrees() {
 		mut inputs := []RetainedInlineInput{}
 		mut rejected := map[u64]bool{}
 		assert collect_grid_measurement_inputs(root, mut inputs, mut rejected)
-		assert !grid_measurement_external_heights_are_unused(inputs)
+		assert !grid_measurement_external_heights_are_unused(inputs, true)
 		mut source := LayoutState.new()
 		source.enable_measurement_chunk_pool()
 		space := AvailableSpace.new(AvailableSize.make_definite(CSSPixels.new(180)), AvailableSize.make_indefinite())
@@ -478,7 +479,48 @@ fn test_committed_grid_preserves_outer_heights_for_dependent_subtrees() {
 		entries := source.measurement_chunk_pool_.grid_measurements_[u64(voidptr(root))] or { []&GridMeasurementLayout{} }
 		mut used := committed_grid_test_prepare(mut source, root, 400)
 		actual := run_grid_formatting_context_internal(mut source, root, mut used, .normal, space, false)
-		if !disable_grid_measurement_reuse { assert !committed_grid_test_reused(source, entries[0]) }
+		if !disable_grid_measurement_reuse { assert !committed_grid_test_reused(source, entries[0]), contents }
+		mut oracle := LayoutState.new_for_subtree(styled)
+		mut expected := committed_grid_test_prepare(mut oracle, root, 400)
+		assert actual == run_uncached_grid_formatting_context_internal(mut oracle, root, mut expected, .normal, space, false)
+		assert grid_measurement_test_geometry(source, root) == grid_measurement_test_geometry(oracle, root)
+		oracle.release_measurement()
+		source.release_measurement_chunk_pool()
+	}
+}
+
+// Explicit non-percentage rows size against the grid's own block size, and an
+// absolute descendant with internal containing blocks reads only heights the
+// proof covers. Committed reuse across external heights must match the oracle.
+fn test_committed_grid_ignores_outer_heights_for_explicit_rows_and_internal_absolutes() {
+	for contents in ['<div style="display:grid;grid-template-rows:1fr"><p>Explicit rows.</p></div>',
+		'<div style="display:grid;grid-template-rows:auto minmax(0,1fr) repeat(2,40px)"><p>Mixed rows.</p></div>',
+		'<div style="position:relative;padding:4px"><span style="position:absolute;top:calc(5px);bottom:calc(5px);left:0">Absolute.</span>Host text.</div>'] {
+		mut document := html.parse_document('<!doctype html><main><section id="grid" style="display:grid;grid-template-columns:1fr 2fr">${contents}<p>Other content.</p></section></main>')
+		defer { document.finalize() }
+		_ = layout_document_typed_in_viewport(document, 500, 400)
+		root := grid_measurement_test_node(document, 'grid')
+		styled := root.as_node_with_style()?
+		mut inputs := []RetainedInlineInput{}
+		mut rejected := map[u64]bool{}
+		assert collect_grid_measurement_inputs(root, mut inputs, mut rejected)
+		absolute := contents.contains('position:absolute')
+		assert grid_measurement_external_heights_are_unused(inputs, true) == if absolute {
+			!retain_absolute_measurement_height_rejections
+		} else {
+			!retain_explicit_grid_row_height_rejections
+		}
+		// The automatic-height seed keeps implicit auto rows only.
+		if !absolute { assert !grid_measurement_external_heights_are_unused(inputs, false) }
+		mut source := LayoutState.new()
+		source.enable_measurement_chunk_pool()
+		space := AvailableSpace.new(AvailableSize.make_definite(CSSPixels.new(180)), AvailableSize.make_indefinite())
+		mut producer := source.new_measurement_for_subtree(styled)
+		mut measured := committed_grid_test_prepare(mut producer, root, 0)
+		_ = run_grid_formatting_context_internal(mut producer, root, mut measured, .normal, space, false)
+		producer.release_measurement()
+		mut used := committed_grid_test_prepare(mut source, root, 400)
+		actual := run_grid_formatting_context_internal(mut source, root, mut used, .normal, space, false)
 		mut oracle := LayoutState.new_for_subtree(styled)
 		mut expected := committed_grid_test_prepare(mut oracle, root, 400)
 		assert actual == run_uncached_grid_formatting_context_internal(mut oracle, root, mut expected, .normal, space, false)
@@ -593,7 +635,7 @@ fn test_grid_measurement_reuses_indefinite_stored_heights_but_preserves_definite
 
 fn test_grid_measurement_preserves_unused_height_proof_rejections() {
 	for rules in ['height:50%', 'min-height:20%', 'max-height:60%',
-		'row-gap:5%', 'display:grid;grid-template-rows:1fr 1fr',
+		'row-gap:5%', 'display:grid;grid-template-rows:25% 1fr', 'display:grid;grid-template-rows:1fr 1fr',
 		'position:absolute;top:10%'] {
 		mut document := html.parse_document('<!doctype html><section id="grid" style="display:grid;position:relative;grid-template-columns:1fr 2fr"><div style="${rules}"><p>Wrapping words alpha beta gamma.</p></div><p>Caption.</p></section>')
 		defer { document.finalize() }
@@ -602,7 +644,10 @@ fn test_grid_measurement_preserves_unused_height_proof_rejections() {
 		mut source := LayoutState.new()
 		source.enable_measurement_chunk_pool()
 		assert !grid_measurement_test_compare(mut source, root, 180, 0, 500)
-		assert !grid_measurement_test_compare(mut source, root, 180, -123, 500), rules
+		// Explicit non-percentage rows size against the grid's own height.
+		explicit_rows := rules == 'display:grid;grid-template-rows:1fr 1fr'
+		assert grid_measurement_test_compare(mut source, root, 180, -123, 500) == (explicit_rows && !retain_explicit_grid_row_height_rejections
+			&& !disable_unused_measurement_heights && !disable_grid_measurement_reuse), rules
 		source.release_measurement_chunk_pool()
 	}
 }

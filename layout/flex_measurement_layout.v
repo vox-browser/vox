@@ -200,7 +200,7 @@ fn run_flex_formatting_context_with_mode(mut state LayoutState, container &Node,
 				external_bases: key.geometry.external_bases.clone()
 			}
 		}
-		external_heights_independent: grid_measurement_external_heights_are_unused(owned_inputs)
+		external_heights_independent: grid_measurement_external_heights_are_unused(owned_inputs, true)
 		inputs: owned_inputs
 		values: snapshots
 		font_generation: font_generation
