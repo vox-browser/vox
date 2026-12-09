@@ -3789,6 +3789,8 @@ fn focus_compact_browser_navigable(document &dom.Document) {
 }
 
 fn (mut app BrowserApp) relayout(window_width int, window_height int) {
+	// The enclosing relayout builds the first geometry after this adoption.
+	if app.adopting_initial_background_results { return }
 	load_instruction_stage := processmetrics.begin_instruction_stage('viewport_relayout')
 	defer { load_instruction_stage.finish() }
 	if app.initial_script_layout_deadline_ns != 0 {
@@ -3810,10 +3812,14 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 		app.paint_commands_pending = true
 		return
 	}
+	resolves_deferred_initial_layout := app.initial_layout_pending
 	app.initial_layout_pending = false
 	app.defer_initial_rendering_opportunity(false)
 	if app.document == unsafe { nil } {
 		return
+	}
+	if resolves_deferred_initial_layout {
+		app.adopt_ready_background_results_before_initial_geometry()
 	}
 	app.sync_layout_coordinate_scale()
 	mut heap_scope := platform.begin_browser_activity_heap_scope_for_scripting(app.document_scripting_enabled_for_heap())

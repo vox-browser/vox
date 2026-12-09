@@ -66,6 +66,9 @@ mut:
 	pending_editing_scroll ?&dom.InputEventsTarget
 	hovered_link           string
 	initial_layout_pending bool
+	// initial/image_completions.v: background results are being adopted
+	// for the first geometry, which relayout() is about to build.
+	adopting_initial_background_results bool
 	initial_script_layout_deadline_ns i64
 	document_presented     bool
 
