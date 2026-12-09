@@ -36,6 +36,22 @@ fn test_await_observes_thenable_jobs_and_bypasses_replaced_promise_then_and_spec
 	assert async_eval(mut vm, 'thenGets===0&&constructorGets===1&&result===42')!.as_bool()
 }
 
+fn test_primitive_await_preserves_reaction_order_and_values() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	synchronous := async_eval(mut vm, 'var trace="",result=false,symbol=Symbol("value");
+		var pending=(async()=>{trace+="a";let first=await symbol;trace+="b";
+			let second=await 42n;trace+="c";return first===symbol&&second===42n})();
+		Promise.resolve().then(()=>trace+="m");
+		pending.then(value=>{trace+="r";result=value});
+		trace==="a"')!
+	assert synchronous.as_bool()
+	complete := async_eval(mut vm, 'trace==="abmcr"&&result')!
+	assert complete.as_bool()
+	assert vm.interpreter_stack().depth() == 0
+	assert vm.take_promise_job_errors().len == 0
+}
+
 fn test_await_rejection_enters_original_catch_scope_and_parameter_throws_reject_instead_of_escaping() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -95,6 +111,8 @@ fn test_async_await_continuations_execute_persisted_native_code_with_compiler_di
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
+		assert activity.primitive_await_direct_jobs ==
+			if direct_primitive_await && !eager_promise_resolving_functions && reuse_promise_property_reads { u64(1) } else { u64(0) }
 		if visit == 0 { expected = stats.compiled_executables; assert expected >= 3 }
 		else { assert stats.cache_hits == expected && stats.compiler_invocations == 0 && activity.entries >= u64(expected+2) }
 		vm.close_native_code()!

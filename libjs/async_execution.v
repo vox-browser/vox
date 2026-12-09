@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const direct_primitive_await = os.getenv('VOX_LIBJS_DIRECT_PRIMITIVE_AWAIT') != '0'
+
 // AsyncFunctionStart/Await, using this port's instruction-index execution
 // contexts. Suspended frames live outside the bounded interpreter stack and
 // rejoin it with the saved scopes after a stack space check.
@@ -48,11 +52,23 @@ fn (mut execution AsyncExecution) complete(mut vm VM, value Value, rejected bool
 }
 
 fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext, value Value) ! {
-	promise_value := promise_resolve(mut vm, Value.from_object(execution.realm.promise_constructor_record()), value)!
-	mut promise := promise_value.as_object().exotic_object_slots().promise_record or { return error('Await PromiseResolve did not produce a Promise') }
-	if vm.host_link_traced_promise != unsafe { nil } {
-		vm.link_traced_capability(promise, execution.capability, .async_result)
-		PromiseReactionTraceJob{promise_id: execution.capability.trace_id()}.emit(vm, false, .async_suspended)
+	constructor := execution.realm.promise_constructor_record()
+	mut direct := false
+	if direct_primitive_await && !value.is_object() && !value.is_special_empty_value()
+		&& !eager_promise_resolving_functions && reuse_promise_property_reads
+		&& vm.host_link_traced_promise == unsafe { nil } && vm.host_trace_promise_reaction == unsafe { nil } {
+		if intrinsic := vm.realm().promise_constructor {
+			direct = voidptr(intrinsic) == voidptr(constructor) && constructor.intrinsic_promise_prototype() != none
+		}
+	}
+	mut promise := unsafe { &Promise(nil) }
+	if !direct {
+		promise_value := promise_resolve(mut vm, Value.from_object(constructor), value)!
+		promise = promise_value.as_object().exotic_object_slots().promise_record or { return error('Await PromiseResolve did not produce a Promise') }
+		if vm.host_link_traced_promise != unsafe { nil } {
+			vm.link_traced_capability(promise, execution.capability, .async_result)
+			PromiseReactionTraceJob{promise_id: execution.capability.trace_id()}.emit(vm, false, .async_suspended)
+		}
 	}
 	frame.frame_initialized = true
 	frame.yield_is_await = true
@@ -76,7 +92,17 @@ fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext,
 			return execution.resume(mut vm, vm.argument(0), true)
 		}, 1, PropertyName.from_str(''), none).object)
 	}
-	perform_promise_then(mut vm, mut promise, execution.fulfilled, execution.rejected, unsafe { nil })
+	if direct {
+		// Intrinsic PromiseResolve would synchronously fulfill a private wrapper.
+		// Queue its fulfillment through the same host callbacks and job budget.
+		pair := promise_reaction_pair(mut vm, execution.fulfilled, execution.rejected, unsafe { nil })
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.primitive_await_direct_jobs++ }
+		}
+		enqueue_promise_reaction(mut vm, pair.select(false), value, unsafe { nil })
+	} else {
+		perform_promise_then(mut vm, mut promise, execution.fulfilled, execution.rejected, unsafe { nil })
+	}
 }
 
 fn (mut execution AsyncExecution) resume(mut vm VM, value Value, rejected bool) !Value {

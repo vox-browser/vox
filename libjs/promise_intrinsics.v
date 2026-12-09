@@ -416,13 +416,18 @@ pub fn observe_module_promise(mut vm VM, promise &Promise, fulfilled Value, reje
 	perform_promise_then(mut vm, mut record, fulfilled, rejected, unsafe { nil })
 }
 
+@[inline]
+fn promise_reaction_pair(mut vm VM, fulfilled Value, rejected Value, capability &JSPromiseCapability) PromiseReactionPair {
+	on_fulfilled := if fulfilled.is_function() { vm.host_make_job_callback(fulfilled.as_function()) } else { unsafe { nil } }
+	on_rejected := if rejected.is_function() { vm.host_make_job_callback(rejected.as_function()) } else { unsafe { nil } }
+	return PromiseReactionPair{fulfilled: on_fulfilled, rejected: on_rejected, capability: capability}
+}
+
 // PerformPromiseThen permits an absent result capability for await's internal
 // reactions. It never reads user-replaced then or @@species properties.
 fn perform_promise_then(mut vm VM, mut promise Promise, fulfilled Value, rejected Value, capability &JSPromiseCapability) {
 	if promise.reaction_trace_id != 0 { vm.link_traced_capability(&promise, capability, .then_result) }
-	on_fulfilled := if fulfilled.is_function() { vm.host_make_job_callback(fulfilled.as_function()) } else { unsafe { nil } }
-	on_rejected := if rejected.is_function() { vm.host_make_job_callback(rejected.as_function()) } else { unsafe { nil } }
-	pair := PromiseReactionPair{fulfilled: on_fulfilled, rejected: on_rejected, capability: capability}
+	pair := promise_reaction_pair(mut vm, fulfilled, rejected, capability)
 	match promise.state {
 		.pending { promise.append_pending_reaction(mut vm, pair) }
 		.fulfilled { enqueue_promise_reaction(mut vm, pair.select(false), promise.result, &promise) }
@@ -435,7 +440,7 @@ fn perform_promise_then(mut vm VM, mut promise Promise, fulfilled Value, rejecte
 }
 
 fn enqueue_promise_reaction(mut vm VM, reaction PromiseReaction, value Value, source &Promise) {
-	trace_id := source.reaction_trace_id
+	trace_id := if source != unsafe { nil } { source.reaction_trace_id } else { u32(0) }
 	if trace_id != 0 { vm.link_traced_capability(source, reaction.capability, .then_result) }
 	owner := &vm
 	realm := if reaction.handler != unsafe { nil } { reaction.handler.callback.realm() } else { none }
