@@ -126,6 +126,20 @@ differences. Each of those three produced identical RGBA with the
 preliminary-cascade control. The broad and control guards exited 1
 at 224,706,560 and 219,627,520 sampled bytes.
 
+Four additional headless loads profiled the same production executable
+with `/usr/bin/sample` for two seconds at a 1 ms interval. These used a
+2.5-second settle to keep the process alive for sampling. All four
+samplers and browsers exited zero. All captures matched Vox's exact
+pixel reference, the ordered posts and the author-script hashes. The
+guard exited zero at 498,794,496 sampled bytes. Launch loads were
+33.74–35.64.
+Across 2,146 main-thread samples after excluding known wait leaves,
+the LibJS interpreter was on 573 stacks, the document layout callback
+on 382 and paint-command dispatch on 227. The counts are inclusive
+and can overlap. The JavaScript heap arena marker accounted for 63
+samples in its own function. These samples identify remaining work
+and were collected separately from the elapsed-time cohorts.
+
 ## December 9 computed longhand inputs
 
 Commit `a19f208f4` skips a second computed-style cache check when the
