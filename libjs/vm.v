@@ -252,6 +252,7 @@ mut:
 	generated_string_cache []?&PrimitiveString
 	native_type_names []&PrimitiveString
 	global_binding_hints []GlobalBindingHint
+	global_read_sites []GlobalReadSite
 	string_to_atom_cache       []StringToAtomCacheEntry
 	fly_string_cache           []?&PrimitiveString
 	// Sources whose syntax release_idle_syntax() may release (syntax_release.v).

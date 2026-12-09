@@ -118,7 +118,20 @@ fn native_binding_read_at(mut vm VM, executable &Executable, frame &ExecutionCon
 	scope := unsafe { (&Instruction(executable.instructions.data))[pc].target }
 	if scope == global_binding_scope && use_native_scoped_binding_reads() {
 		global := vm.running_global_environment() or { return 0 }
+		if uses_global_read_sites() {
+			if global is GlobalEnvironment {
+				if cached := vm.cached_global_read(plan, executable, name, global) {
+					vm.record_native_binding_read(false, false)
+					if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.native_global_binding_steps++ } }
+					unsafe { *(&Value(output)) = cached }
+					return 1
+				}
+			}
+		}
 		value := vm.own_global_data_binding(global, *name) or { return 0 }
+		if uses_global_read_sites() {
+			if global is GlobalEnvironment { vm.remember_global_read(plan, executable, name, global) }
+		}
 		if value.is_special_empty_value() { return 0 }
 		vm.record_native_binding_read(false, false)
 		if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.native_global_binding_steps++ } }
