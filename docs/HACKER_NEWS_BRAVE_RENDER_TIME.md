@@ -321,3 +321,59 @@ glyph rasterization (already batched across workers) and GG Metal pipeline
 creation with its first read-back. `gg.canvas` requires a GPU context to be
 used on the thread that created it, so that set-up was not moved to a
 worker.
+
+## December 9 third round
+
+The goal of this round was another 15% on the same interval. Main-thread
+samples showed the hidden capture host doing foreground-application work it
+never needs, window-server round trips that could start earlier or not at
+all, a 10 ms sleep in every resource fetch's connect phase, and per-run work
+in GG, adblock and text shaping. Each change keeps its previous behavior
+behind a same-executable switch:
+
+| Commit | Change | Control |
+| --- | --- | --- |
+| `d7cfb9f45` | Test and capture launches register `NSTreatUnknownArgumentsAsOpen=NO`, so `finishLaunching` no longer opens the URL argument as a document and activates the application. | `VOX_RETAIN_APPKIT_ARGUMENT_OPEN=1` |
+| `1e9843bc8` | The hidden (accessory) host skips Sokol's main menu, which it never shows (4-10 ms in the menu bar agent). | `VOX_RETAIN_HIDDEN_CAPTURE_MAIN_MENU=1` |
+| `1f74e62e2` | Once the options select the hidden host, a worker creates the window-server connection that `NSApplication` would otherwise create. | `VOX_RETAIN_MAIN_THREAD_WINDOW_SERVER_CONNECTION=1` |
+| `16f1e7caf` | The same worker creates the cached default Metal device, about 8 ms of display-state queries in Sokol's launch handler. | `VOX_RETAIN_MAIN_THREAD_METAL_DEVICE=1` |
+| `a2f6cf6fe`, `66f960657` | The hidden window defers its window-server device (window creation fell from about 20 to 10 ms), and a deferred offscreen window's frame is current when it matches the redraw generation, so capture still copies the presented frame. | `VOX_RETAIN_HIDDEN_CAPTURE_WINDOW_DEVICE=1` |
+| `61b373424` | The hidden host drops Sokol's synthetic application-activated event, which ran AppKit's did-become-active work (4.5-13 ms). | `VOX_RETAIN_HIDDEN_CAPTURE_ACTIVATION_EVENT=1` |
+| `85a7d5aee`, `c8acff1a4` | The shared GG Metal context is created during an idle page-preload wait, and its command queue and warm-up pass start before the page installs; pipelines still compile at the first draw. | `VOX_RETAIN_FIRST_USE_GG_CONTEXT=1` |
+| `be11e5543` | The cancellable resource transport waits only until libcurl's next timer when no descriptor is ready, instead of 10 ms: curl's connect time through the replay proxy fell from 11 ms to 0.1-0.35 ms, and each fetch from 14-16 ms to 3.4-4.9 ms. | `VOX_RETAIN_COARSE_RESOURCE_CURL_WAIT=1` |
+| `8c6d286c6` | The tokenized preload collects the `#id`/`.class` tokens up to the first parser-blocking script, and a worker asks the filter worker for that cosmetic CSS and the URL's scriptlets while the stylesheets load; installation and script setup hit the memo. | `VOX_RETAIN_SYNC_DOCUMENT_FILTERS=1` |
+| `c94d99978` | The hidden host omits window title updates, which laid out AppKit's title cell (about 1.9 ms). | `VOX_RETAIN_HIDDEN_CAPTURE_WINDOW_TITLE=1` |
+| `d063e6454` | Native advances reuse the last 16 exact CoreText copies of registered faces instead of creating one per shaped run (about 2 ms). | `VOX_DISABLE_EXACT_STRIKE_CACHE=1` |
+
+`358c5ddad` and `383f8028e` tried to clear the deferred canvas's display bit
+before capture; setting `needsDisplay` to NO does not clear a layer-backed
+view's bit once its superview is dirty, and `66f960657` replaced them.
+`605603999` warmed CoreText family lookups on a background queue, but the
+drawing thread's first lookups stayed at 0.14-0.37 ms each because the cache
+does not carry across threads; `1ddd55ad0` reverted it.
+
+### All eleven changes
+
+Bundle `d063e6454` (executable `35b68384…`) and its successors with
+unrelated commits passed their build smoke tests. Every cohort alternated
+the order of the two variants on one executable, with all eleven switches set
+in the control:
+
+| Cohort | Pairs | Control median | Default median | Change | Median per-pair change | Paired wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 16 | 307.1 ms | 271.7 ms | −11.5% | | 14 of 16 |
+| 2 | 24 | 410.9 ms | 348.1 ms | −15.3% | −16.3% | 23 of 24 |
+| 3 | 12 | 331.1 ms | 284.9 ms | −13.9% | −16.5% | 12 of 12 |
+
+All 104 captures matched PNG SHA-256 `a72f7c96…` with the same six replayed
+requests. The host was contended throughout: one-minute load stayed at 8-14
+with two browser content processes using 100-250% CPU, and both arms ran far
+above the 160-180 ms seen in quiet two-trial probes. Several of these changes
+remove window-server waits, which grow with contention, so the percentage
+under quiet conditions is likely at the lower end of this range. Earlier
+cohorts with the first nine changes measured −13.5% and −14.6% at loads
+of 7-10.
+
+The remaining main-thread time is mostly engine work: JavaScript runtime set-up
+(about 25 ms), style (about 21 ms), layout (28-35 ms) and paint (about 24 ms,
+including the first GG draw's pipeline compilation and read-back).
