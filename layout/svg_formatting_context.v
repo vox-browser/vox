@@ -8,6 +8,7 @@ import css
 import dom
 import html
 import math
+import os
 import platform
 import svg
 
@@ -364,7 +365,7 @@ fn (mut context SVGFormattingContext) layout_graphics_element(graphics_box &Node
 	mut graphics_state := context.state.get_mutable(styled)
 	element := svg_element_for_layout_node(graphics_box) or { return }
 	parent_svg_transform := context.parent_svg_transform(graphics_box)
-	local_transform := svg.element_transform(svg_transform_element_model(graphics_box, element, context.viewport_size))
+	local_transform := svg_layout_local_transform(graphics_box, element, context.viewport_size)
 	svg_transform := parent_svg_transform.multiply(local_transform)
 	graphics_state.set_computed_svg_transforms(context.current_viewbox_transform, local_transform, svg_transform)
 
@@ -1419,6 +1420,49 @@ fn visible_svg_stroke_width(graphics_box &Node, viewport_size CSSPixelSize) f64 
 	scaled_viewport_size := (viewport_size.width().to_double() + viewport_size.height().to_double()) * 0.5
 	return svg_used_stroke_width(computed, scaled_viewport_size,
 		graphics_box.document().font_rendering_policy() == .chromium)
+}
+
+// Same-binary control and check for svg_layout_local_transform().
+const format_svg_layout_transforms = os.getenv('VOX_FORMAT_SVG_LAYOUT_TRANSFORMS') != ''
+const verify_svg_layout_transforms = os.getenv('VOX_VERIFY_SVG_LAYOUT_TRANSFORMS') != ''
+
+// svg.element_transform(svg_transform_element_model()) without formatting the
+// resolved matrix and <use> offsets as attribute text and parsing them back.
+// The shortest decimal of an f64 parses to the same value, so the result is
+// the same matrix composed the same way.
+fn svg_layout_local_transform(graphics_box &Node, element &dom.Element, viewport_size CSSPixelSize) svg.AffineTransform {
+	if format_svg_layout_transforms {
+		return svg.element_transform(svg_transform_element_model(graphics_box, element, viewport_size))
+	}
+	computed := graphics_box.computed_values()
+	mut result := svg.AffineTransform{}
+	if element.has_attribute('transform') && !computed_transform_is_none(computed)
+		&& graphics_box.is_transformable() {
+		if m := css.resolve_computed_transform_2d_matrix(computed, viewport_size.width().to_double(), viewport_size.height().to_double()) {
+			for value in m {
+				// The attribute text of a non-finite value does not parse.
+				if math.is_nan(value) || math.is_inf(value, 0) {
+					return svg.element_transform(svg_transform_element_model(graphics_box, element, viewport_size))
+				}
+			}
+			result = svg.matrix_transform(m[0], m[1], m[2], m[3], m[4], m[5])
+		}
+	}
+	if element.local_name() == 'use' {
+		x := computed.length_percentage_to_px(.x, viewport_size.width().to_double()) or { 0.0 }
+		y := computed.length_percentage_to_px(.y, viewport_size.height().to_double()) or { 0.0 }
+		if math.is_nan(x) || math.is_inf(x, 0) || math.is_nan(y) || math.is_inf(y, 0) {
+			return svg.element_transform(svg_transform_element_model(graphics_box, element, viewport_size))
+		}
+		result = result.multiply(svg.AffineTransform{e: x, f: y})
+	}
+	if verify_svg_layout_transforms {
+		formatted := svg.element_transform(svg_transform_element_model(graphics_box, element, viewport_size))
+		if formatted != result {
+			eprintln('Vox SVG layout transform mismatch: ${element.local_name()} direct=${result} formatted=${formatted}')
+		}
+	}
+	return result
 }
 
 fn svg_transform_element_model(graphics_box &Node, element &dom.Element, viewport_size CSSPixelSize) svg.Element {

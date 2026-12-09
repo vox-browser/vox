@@ -319,6 +319,15 @@ fn rect_path(attributes map[string]string, viewport_width f64, viewport_height f
 	}
 }
 
+// The transform element_transform() derives from a `matrix(a b c d e f)`
+// transform attribute: the identity composed with that matrix.
+pub fn matrix_transform(a f64, b f64, c f64, d f64, e f64, f f64) AffineTransform {
+	return compose_transforms([Transform{
+		kind: .matrix
+		values: [a, b, c, d, e, f]!
+	}])
+}
+
 pub fn element_transform(element Element) AffineTransform {
 	transforms := parse_transform(element.attributes['transform'] or { '' }) or { []Transform{} }
 	mut result := compose_transforms(transforms)
