@@ -72632,3 +72632,56 @@ ownership and built-in display checks, and the guard exited zero.
 Live ChatGPT loaded under LibJS on the built-in display with zero
 reported script errors and submitted the prompt. ChatGPT then
 requested sign-in; the verifier returns 1 for that, as before.
+
+### Packed Array.prototype.push (2026-12-09)
+
+`Array.prototype.push` ran `Set` and `DefineOwnProperty` for every new
+element (the native profile above: 39,320 calls, about 5,000 sampled
+instructions each). `5d12958b4` appends directly to the packed values
+when all of the following hold:
+
+- The array is extensible.
+- Its own keys are exactly `0 .. length-1` with default attributes.
+- Its length is writable.
+- No exotic object or array-index key is on its prototype chain.
+
+Under those conditions each specification `Set` creates the next element
+and then stores the new length, so the result is unchanged. An array
+prototype can hold index keys only below its length. A dictionary
+prototype such as `Object.prototype` remembers that it has no index key,
+keyed by its key-index revision, count and storage. Focused tests passed
+with and without `VOX_LIBJS_GENERIC_ARRAY_PUSH=1`, in default GC and
+`-gc none`. They cover multiple arguments, holes, frozen arrays, a
+non-writable length, inherited index setters added before and after
+remembered pushes, and a Proxy prototype, plus the array, key-index,
+prototype-lookup and collection suites.
+
+An interpreter component (`-prod -prealloc -gc none`) pushed 100,000
+values. Total instructions fell from 354,386,195 to 189,531,430, and a
+loop without push measured 45,052,976. That is about 3,090
+instructions per push before and 1,440 after.
+
+The first page cohort was invalid. `VOX_LIBJS_GENERIC_ARRAY_PUSH` was not
+in the bytecode cache's implementation-control list, so every control
+visit missed the cache (27–29 billion instructions). `1f9b3ba00`
+adds the variable to that list.
+
+Seven alternating repeat-visit pairs used a complete bytecode cache
+and compiled CSS on the built-in display, at load 6–7. The executable
+SHA-256 was `3e5fbff50046ddb6d525cae8240d06ffdcf21b4dcebe36a907c4ba55fcb2734a`.
+
+| Pair | General push | Packed push |
+| ---: | ---: | ---: |
+| 1 | 19,084,021,658 | 18,935,355,812 |
+| 2 | 19,039,074,585 | 18,933,191,913 |
+| 3 | 19,031,766,038 | 18,865,750,468 |
+| 4 | 19,080,728,313 | 18,886,187,476 |
+| 5 | 19,091,465,692 | 18,916,094,092 |
+| 6 | 19,079,322,011 | 18,919,483,830 |
+| 7 | 19,159,511,727 | 18,933,925,957 |
+
+The median fell from 19,080,728,313 to 18,919,483,830 (−0.85%). Every
+pair favored the packed push, and the highest candidate
+(18,935,355,812) is below the lowest control (19,031,766,038). All 14
+captures passed exact pixel, content, ownership and display checks,
+and the guard exited zero.
