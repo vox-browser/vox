@@ -1,5 +1,11 @@
 module libjs
 
+import os
+
+// VOX_LIBJS_KEEP_GLOBAL_HINT_LOOKUP_KEYS=1 stores the lookup key in global
+// binding hints instead of the object's own key.
+const keep_global_hint_lookup_keys = os.getenv('VOX_LIBJS_KEEP_GLOBAL_HINT_LOOKUP_KEYS') == '1'
+
 // Successful own-data reads only. The ordered live property array remains
 // authoritative; neither a value nor absence is cached. A borrowed name address
 // selects a slot but is never dereferenced after the call: owned UTF-16 content
@@ -58,7 +64,10 @@ fn (mut vm VM) live_global_data_binding(object &Object, name Utf16String) ?Value
 			vm.global_binding_hints = []GlobalBindingHint{len: global_binding_hint_slots}
 		}
 		owner := vm.create_fly_string(name)
-		vm.global_binding_hints[slot] = GlobalBindingHint{object: object, owner: owner, key: key, index: index}
+		// Keep the object's own key: a later hit then compares it with
+		// itself by identity instead of by content.
+		stored := if keep_global_hint_lookup_keys { key } else { object.own_key_at(index) }
+		vm.global_binding_hints[slot] = GlobalBindingHint{object: object, owner: owner, key: stored, index: index}
 	}
 	return value
 }
