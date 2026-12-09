@@ -73825,3 +73825,37 @@ captures matched.
 | 5 | 14,267,960,597 | 16,865,085,908 |
 | 6 | 14,215,880,934 | 16,836,044,482 |
 | 7 | 14,310,813,184 | 16,879,027,921 |
+
+### Native engine steps: global reads and for-in (2026-12-10)
+
+Probes of natively compiled loops (`-prod -prealloc -gc none`, calling-thread
+instructions) measured built-in calls at about 1,000 instructions, global
+reads at about 350, closure reads at about 206 and for-in at about 790 per
+key. Three commits followed:
+
+- `003a0c666`: global binding hints keep the global object's own key, so a
+  hit compares it by identity (`Array.isArray` loop 1,665 → 1,630).
+- `aefa9ec18`: a table keyed by each native read site remembers where the
+  global object held the binding, checked against the global object, its
+  lexical declaration count and the stored key's identity and content (three
+  global reads per iteration 1,230 → 891).
+- `6387611b0`: native for-in steps get their own slow-step handler instead
+  of `execute_instruction` (five-key loop 4,772 → 4,018; thirteen keys with
+  a value read 20,230 → 18,458).
+
+Native diagnostics on a seeded repeat visit counted 10.5 million fast native
+steps, 2.66 million slow steps, 1.15 million binding reads through the
+callback (620,000 module, 84,000 global), 389,000 function body entries and
+577,000 planned calls; generic fallbacks were about 60,000 steps.
+
+Same-bundle cohort (bundle `6387611b0`, control
+`VOX_LIBJS_KEEP_GLOBAL_HINT_LOOKUP_KEYS=1 VOX_LIBJS_GLOBAL_READ_SITES=0
+VOX_LIBJS_DIRECT_PROPERTY_NAME_ITERATION=0`, load 7–9): candidate median
+14,347,540,736 against control 14,375,773,907 (−0.20%, lower in three of
+seven pairs), within noise.
+
+Matched cohort against Brave on `6387611b0` (load 7–12): Vox median upper
+count 14,377,270,618 against Brave median lower count 16,963,613,725
+(−15.25%), Vox lower in all seven pairs; highest Vox 14,532,138,305 against
+lowest Brave 16,901,019,572 (−14.02%; `10 * 14,532,138,305 = 145,321,383,050
+<= 9 * 16,901,019,572 = 152,109,176,148`). All fourteen captures matched.
