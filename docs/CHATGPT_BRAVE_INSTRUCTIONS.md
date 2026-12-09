@@ -73698,3 +73698,31 @@ already favored the candidate: −0.67% cold, then −0.51%, −1.04% and −0.8
 Only eight archived scripts mention `arguments` (29 times), so `styleq`
 alone would explain about half; which other calls account for the rest
 was not established.
+
+Same-bundle cohort for `8c3873bd8` and `35692d471` (bundle `b9d16672c`,
+control `VOX_LIBJS_GENERIC_DESCRIPTOR_OBJECTS=1
+VOX_LIBJS_CLOSURE_DEFAULT_SORT_COMPARE=1`, filter decisions seeded, load
+12–19): candidate median 14,410,111,881 against control 14,451,417,645
+(−0.29%, lower in four of seven pairs), within noise.
+
+Matched cohort against Brave on `b9d16672c` (same protocol as the gate
+cohort above; load 11–12):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 14,396,851,402 | 17,314,131,200 |
+| 2 | 14,449,015,181 | 16,800,626,564 |
+| 3 | 14,593,129,392 | 16,963,181,196 |
+| 4 | 14,496,329,870 | 17,071,306,529 |
+| 5 | 14,597,178,681 | 17,139,448,429 |
+| 6 | 14,310,886,810 | 16,980,938,707 |
+| 7 | 14,585,121,627 | 17,105,873,284 |
+
+Vox's median upper count (14,496,329,870) is 15.08% below Brave's median
+lower count (17,071,306,529), lower in all seven pairs. The highest Vox
+count (14,597,178,681) is 13.12% below Brave's lowest (16,800,626,564):
+`10 * 14,597,178,681 = 145,971,786,810 <= 9 * 16,800,626,564 =
+151,205,639,076`. All fourteen captures matched. The median is level with
+`bc1c1a347` (14,470,025,980); the bundle also carries other sessions'
+commits since then, so the same-bundle cohorts above are the measure of
+this round's changes.
