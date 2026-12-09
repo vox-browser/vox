@@ -73137,3 +73137,34 @@ fourteen captures matched the reference pixels and content. Brave measured
 lower than the earlier 17.0 billion figure on this host. The goal of beating
 Brave on the repeat visit remains open, with a gap of about 1.5 billion
 instructions.
+
+A second matched cohort on the same bundle (`4456d45aa`, load 7–9) also
+seeded Vox's compiled-stylesheet cache. The browser writes it to the profile
+by default, so a returning user has it; the earlier repeat-visit cohorts
+seeded only the JavaScript native cache. The visits wrote no new stylesheet
+entries, so they reused the seed.
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 17,038,956,026 | 17,292,254,210 |
+| 2 | 17,517,507,507 | 17,013,145,871 |
+| 3 | 17,531,704,640 | 16,883,454,340 |
+| 4 | 17,543,956,644 | 17,027,550,276 |
+| 5 | 17,486,304,177 | 16,754,722,856 |
+| 6 | 17,548,878,027 | 16,958,778,366 |
+| 7 | 17,145,472,795 | 17,012,489,764 |
+
+Vox's median upper count (17,517,507,507) is 2.97% above Brave's median
+lower count (17,012,489,764). Vox was lower in one pair, and all captures
+matched. Brave's median moved from 16.06 to 17.01 billion between two
+cohorts on the same host about fifteen minutes apart, a larger shift than
+the stylesheet cache (about 80 million instructions in HTML parsing) or any
+engine change in this section. A single cohort therefore cannot place Vox
+against Brave more precisely than within roughly 3–10%.
+
+An instrumented visit with per-thread load stages (instruction counts
+inflated to 22.8 billion by counter reads) attributes the largest exclusive
+costs to LibJS promise jobs (3.6 billion), queued microtasks (2.9 billion),
+LibJS heap collection (0.9 billion), module graph loading (0.7 billion) and
+style computation. Layout's absolute-descendant phase is now about 0.34
+billion.
