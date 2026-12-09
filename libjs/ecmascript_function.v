@@ -416,6 +416,8 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 fn (mut function ECMAScriptFunction) execute_body[T](mut vm VM, this_value Value, arguments []Value, options T) !Value {
 	// compile() returns an existing body before considering a new compilation.
 	executable := if function.executable != unsafe { nil } { function.executable } else { function.compile(mut vm)! }
+	profile_sample := if function_body_profile_enabled { begin_function_body_profile(executable) } else { FunctionBodyProfileSample{} }
+	defer { if function_body_profile_enabled { finish_function_body_profile(profile_sample) } }
 	call_plan := function.call_plan(mut vm, executable)
 	simple_parameters := call_plan.simple_parameters
 	mut stack := vm.interpreter_stack()
