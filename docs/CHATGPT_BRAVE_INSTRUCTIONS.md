@@ -72929,3 +72929,37 @@ instructions. Each needs its own validation argument, so none was changed.
 Browser cohorts remain pending: the built-in display was offline. Offscreen
 visits in this harness cost about 58 billion instructions even at host load
 8, so offscreen runs are not usable as evidence.
+
+### Layout changes in the browser (2026-12-09)
+
+`64087fb78` resolves a `calc()` of one px value (18,694 resolutions per
+complete pass on the fixture, 17,612 of them `calc(-6px)` and `calc(44px)`)
+without the general evaluator: a complete pass fell from 122.9 to 115.3
+million instructions. `fb9713bf1` does the same for box-model edges before
+building the element's length context: 115.2 to 109.7 million. Verification
+(`VOX_VERIFY_SINGLE_PX_CALC_LENGTHS=1`) found no difference on the 347 Brave
+inputs, both fixtures and 126 calc, length, flex, grid and intrinsic test
+files, which fail identically with `VOX_GENERAL_CALC_LENGTHS=1`.
+
+With the built-in display back, a seven-pair windowed repeat-visit cohort
+used the `64087fb78` bundle for both sides. The control environment set
+`VOX_LAYOUT_SPLIT_FLEX_GRID_INTRINSIC_HEIGHTS=1`,
+`VOX_FORMAT_SVG_LAYOUT_TRANSFORMS=1` and `VOX_GENERAL_CALC_LENGTHS=1`
+(host load 8–15):
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 18,285,133,540 | 17,665,894,075 |
+| 2 | 18,967,620,253 | 17,839,417,242 |
+| 3 | 18,411,011,568 | 18,328,593,830 |
+| 4 | 18,310,312,124 | 17,855,767,538 |
+| 5 | 18,272,168,785 | 17,567,530,208 |
+| 6 | 18,355,997,477 | 17,602,816,454 |
+| 7 | 18,183,982,053 | 18,184,156,084 |
+
+The candidate median is 2.57% lower and lower in six pairs (the seventh
+differs by 0.001%). Every run matched the reference pixels and content
+exactly. The same bundle's cold visits measured about 20.6 billion and the
+complete repeat visit about 17.5–17.8 billion instructions, against Brave's
+17.0 billion; the bundle also contains other sessions' launch changes.
+`fb9713bf1` is not in this bundle.
