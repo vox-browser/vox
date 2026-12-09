@@ -1,6 +1,7 @@
 module libjs
 
 import os
+import processmetrics
 import platform
 
 // RegExpObject.cpp / RegExpPrototype.cpp: ordinary builtin execution over the
@@ -253,7 +254,22 @@ fn regexp_exec(mut vm VM, object &Object, text &PrimitiveString) !Value {
 	return regexp_exec_with_result(mut vm, object, text, .full)
 }
 
+// VOX_LIBJS_REGEXP_DIAGNOSTIC_TRACE: one line per match attempt with the
+// pattern, flags, input length, result and calling-thread instructions.
+const regexp_diagnostic_trace = os.getenv('VOX_LIBJS_REGEXP_DIAGNOSTIC_TRACE') != ''
+
 fn (regex &RegExpObject) match_into_slots(mut vm VM, text &PrimitiveString, mut slots []i32) !bool {
+	if regexp_diagnostic_trace {
+		start := processmetrics.thread_instruction_snapshot()
+		matched := regex.match_into_slots_untraced(mut vm, text, mut slots)!
+		end := processmetrics.thread_instruction_snapshot()
+		eprintln('VOX_LIBJS_REGEXP instructions=${end.instructions - start.instructions} length=${text.utf16.len()} matched=${matched} flags=${regex.flags_text.str()} pattern=${regex.pattern.str().limit(160)}')
+		return matched
+	}
+	return regex.match_into_slots_untraced(mut vm, text, mut slots)
+}
+
+fn (regex &RegExpObject) match_into_slots_untraced(mut vm VM, text &PrimitiveString, mut slots []i32) !bool {
 	vm.consume_execution_budget()!
 	mut object := regex.object
 	mut start := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
