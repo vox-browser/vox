@@ -22,6 +22,12 @@ import platform
 // as an origin of the incremental relayout. Any branch outside that subset
 // keeps the complete builder for the whole update.
 //
+// A table row group (tbody, thead, tfoot) whose children are rows updates its
+// row list the same way, so a row that changes display (collapsed comment
+// threads) does not rebuild the whole table; the table keeps no anonymous
+// missing cells and no row spans, so every row keeps the cells it had. A
+// table cell's child list updates like a block container's.
+//
 // New boxes take layout indexes past those of the committed tree, so the
 // committed values and relayout records of kept boxes stay under their
 // indexes. Counters and quotes are resolved by the builder in tree order; an
@@ -43,6 +49,9 @@ const disable_in_place_stale_rebuilds = os.getenv('VOX_DISABLE_IN_PLACE_STALE_RE
 // Same-binary control: an element built again gets new boxes for all of its
 // descendants.
 const disable_in_place_descendant_reuse = os.getenv('VOX_DISABLE_IN_PLACE_DESCENDANT_REUSE') != ''
+// Same-binary control: table row groups and table cells do not update their
+// child lists in place (their changes escalate to a block ancestor).
+const disable_in_place_table_lists = os.getenv('VOX_DISABLE_IN_PLACE_TABLE_LISTS') != ''
 
 __global in_place_tree_update_counts [2]u64
 // VOX_IN_PLACE_TREE_UPDATE_DIAGNOSTICS: boxes built by in-place updates, by
@@ -90,6 +99,8 @@ mut:
 	forced map[u64]bool
 	// Elements whose kept boxes were built from state that has changed.
 	stale []&dom.Node
+	// Tables one of whose row groups has a planned row list.
+	row_tables map[u64]bool
 }
 
 enum InPlacePlan {
@@ -107,6 +118,8 @@ struct InPlaceListParent {
 	computed &css.ComputedProperties = unsafe { nil }
 	box      &Node                   = unsafe { nil }
 	reason   string
+	// A table row group, whose children are rows.
+	rows bool
 }
 
 // Reasons local to the element's own box: its parent's list can rebuild it.
@@ -222,7 +235,7 @@ fn (mut update InPlaceTreeUpdate) plan_branch(node &dom.Node) InPlacePlan {
 		if !disable_in_place_escalation && target.reason in in_place_escalatable_reasons {
 			return .escalate
 		}
-		return if update.plan_child_list(node) { .planned } else { .declined }
+		return update.plan_list_or_escalate(node, target)
 	}
 	if !node.child_needs_layout_tree_update_() { return .planned }
 	if element := node.as_element() {
@@ -249,12 +262,33 @@ fn (mut update InPlaceTreeUpdate) plan_branch(node &dom.Node) InPlacePlan {
 					update.forced[u64(voidptr(child))] = true
 					target := update.child_list_parent(node)
 					if target.reason in in_place_escalatable_reasons { return .escalate }
-					return if update.plan_child_list(node) { .planned } else { .declined }
+					return update.plan_list_or_escalate(node, target)
 				}
 			}
 		}
 	}
 	return .planned
+}
+
+// Plan `node`'s child list. A row group whose rows cannot be updated in place
+// (missing cells, other content) is rebuilt by its table's parent list as
+// before row groups had lists of their own.
+fn (mut update InPlaceTreeUpdate) plan_list_or_escalate(node &dom.Node, target InPlaceListParent) InPlacePlan {
+	if !target.rows {
+		return if update.plan_child_list(node) { .planned } else { .declined }
+	}
+	mark := update.lists.len
+	kept_mark := update.builder.in_place_kept.len
+	if update.plan_child_list(node) { return .planned }
+	if disable_in_place_escalation { return .declined }
+	if in_place_tree_update_diagnostics {
+		eprintln('VOX_IN_PLACE_TREE_UPDATE row-group-escalated=${update.reason}')
+	}
+	update.lists.trim(mark)
+	update.restore_kept_boxes(kept_mark)
+	update.reason = ''
+	update.planning = unsafe { nil }
+	return .escalate
 }
 
 fn (update &InPlaceTreeUpdate) child_list_parent(node &dom.Node) InPlaceListParent {
@@ -266,6 +300,10 @@ fn (update &InPlaceTreeUpdate) child_list_parent(node &dom.Node) InPlaceListPare
 	if element.rendered_in_top_layer() { return InPlaceListParent{ element: element, reason: 'top-layer' } }
 	computed := css.computed_properties_for_element(element) or {
 		return InPlaceListParent{ element: element, reason: 'unstyled' }
+	}
+	if in_place_display_is_row_group(computed.display()) && !disable_in_place_tables
+		&& !disable_in_place_table_lists {
+		return update.row_group_list_parent(node, element, computed)
 	}
 	if !in_place_parent_display_is_supported(computed.display()) {
 		return InPlaceListParent{ element: element, reason: 'parent-display' }
@@ -289,6 +327,81 @@ fn (update &InPlaceTreeUpdate) child_list_parent(node &dom.Node) InPlaceListPare
 	return InPlaceListParent{ element: element, computed: computed, box: parent }
 }
 
+fn in_place_display_is_row_group(display css.Display) bool {
+	return display.is_table_row_group() || display.is_table_header_group()
+		|| display.is_table_footer_group()
+}
+
+// A row group's box in a table box, with no generated content of its own.
+fn (update &InPlaceTreeUpdate) row_group_list_parent(node &dom.Node, element &dom.Element,
+	computed &css.ComputedProperties) InPlaceListParent {
+	parent := in_place_box_of(node) or { return InPlaceListParent{ element: element, reason: 'parent-box' } }
+	if parent.is_anonymous() || parent.is_generated_for_pseudo_element()
+		|| !in_place_display_is_row_group(parent.display())
+		|| voidptr(parent.document()) != voidptr(update.document) {
+		return InPlaceListParent{ element: element, reason: 'parent-kind' }
+	}
+	table := parent.parent() or { return InPlaceListParent{ element: element, reason: 'parent-kind' } }
+	if !table.display().is_table_inside() {
+		return InPlaceListParent{ element: element, reason: 'parent-kind' }
+	}
+	if retained_flow_element_has_generated_pseudo_style(element) {
+		return InPlaceListParent{ element: element, reason: 'row-group-generated' }
+	}
+	if voidptr(parent.root()) != voidptr(update.root) {
+		return InPlaceListParent{ element: element, reason: 'detached-parent' }
+	}
+	return InPlaceListParent{ element: element, computed: computed, box: parent, rows: true }
+}
+
+// The cells of a row: none of them a missing cell made by the table fixup or
+// spanning rows. Returns the number of columns the row covers, or -1.
+fn in_place_row_columns(row &Node) int {
+	mut columns := 0
+	for cell in row.children() {
+		if !cell.display().is_table_cell() { continue }
+		if cell.is_missing_table_cell() || table_span(cell, 'rowspan') != 1 { return -1 }
+		columns += table_span(cell, 'colspan')
+	}
+	return columns
+}
+
+// Whether the table holding `group` stays without missing cells when the
+// group's rows become `rows`: the complete builder would then add none, as
+// the kept rows have none. Without row spans each row covers its own columns,
+// so every row has to cover the same number.
+fn (mut update InPlaceTreeUpdate) row_list_keeps_table_complete(group &Node, rows []&Node) bool {
+	table := group.parent() or { return update.decline('row-group-table') }
+	key := u64(voidptr(table))
+	// Two lists of one table would each be checked against the other's old rows.
+	if update.row_tables[key] { return update.decline('row-group-shared-table') }
+	update.row_tables[key] = true
+	mut columns := -2
+	for child in table.children() {
+		display := child.display()
+		mut table_rows := []&Node{}
+		if voidptr(child) == voidptr(group) {
+			table_rows = rows.clone()
+		} else if in_place_display_is_row_group(display) {
+			table_rows = child.children().filter(it.display().is_table_row())
+		} else if display.is_table_row() {
+			table_rows << child
+		} else {
+			continue
+		}
+		for row in table_rows {
+			row_columns := in_place_row_columns(row)
+			if row_columns < 0 { return update.decline('row-group-cells') }
+			if columns == -2 {
+				columns = row_columns
+			} else if row_columns != columns {
+				return update.decline('row-group-columns')
+			}
+		}
+	}
+	return true
+}
+
 fn in_place_element_is_unrendered(element &dom.Element) bool {
 	if in_place_box_of(element.as_node()) != none { return false }
 	if element.as_node().unsafe_layout_node() != none { return false }
@@ -305,7 +418,14 @@ fn in_place_box_of(node &dom.Node) ?&Node {
 }
 
 fn in_place_parent_display_is_supported(display css.Display) bool {
-	if display.is_none() || display.is_contents() || display.is_list_item() || !display.is_block_outside() {
+	if display.is_none() || display.is_contents() || display.is_list_item() {
+		return false
+	}
+	// A table cell's box is a block container of its own content.
+	if display.is_table_cell() {
+		return !disable_in_place_tables && !disable_in_place_table_lists
+	}
+	if !display.is_block_outside() {
 		return false
 	}
 	return display.is_flow_inside() || display.is_flow_root_inside() || display.is_flex_inside()
@@ -393,7 +513,17 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 	mut texts := map[u64]&Node{}
 	mut wrappers := []&Node{}
 	mut current := []&Node{}
+	rows := target.rows
 	for child in parent.children() {
+		// A row group holds the boxes of its row elements and nothing else.
+		if rows {
+			if child.is_anonymous() || child.is_generated_for_pseudo_element()
+				|| !child.display().is_table_row() {
+				return update.decline('row-group-child')
+			}
+			current << child
+			continue
+		}
 		// A table element's box sits in an anonymous wrapper, which stands for
 		// the table in the child list.
 		if child.is_table_wrapper() {
@@ -442,6 +572,13 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 	for child in child_nodes {
 		key := u64(voidptr(child))
 		if child.is_text() {
+			// The table fixup drops white space between rows; other text
+			// would need anonymous rows and cells.
+			if rows {
+				data := child.as_character_data() or { continue }
+				if !string_is_ascii_whitespace(data.data()) { return update.decline('row-group-text') }
+				continue
+			}
 			// A flagged text node (its text became or stopped being white
 			// space) gets a new box.
 			if old := texts[key] {
@@ -463,6 +600,9 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 			return update.decline('unstyled-child')
 		}
 		if child_style.display().is_contents() { return update.decline('contents-unflattened') }
+		if rows && !child_style.display().is_none() && !child_style.display().is_table_row() {
+			return update.decline('row-group-child')
+		}
 		if child_style.display().is_none() {
 			if key in existing || (key in reparented && in_place_box_of(child) != none) {
 				unrendered << child_element
@@ -534,8 +674,12 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 			return update.decline('block-in-inline')
 		}
 		// Table parts outside a table join their siblings in one anonymous
-		// table.
-		if in_place_display_is_table_part(built.display()) { return update.decline('table-part') }
+		// table. A row group's own rows are its child list.
+		if rows {
+			if !built.display().is_table_row() || built.is_anonymous() { return update.decline('row-group-child') }
+		} else if in_place_display_is_table_part(built.display()) {
+			return update.decline('table-part')
+		}
 		new_box := update.fix_new_tables(built)
 		if !update.subtree_is_self_contained(new_box) { return false }
 		children << new_box
@@ -545,7 +689,7 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 	mut removed := []&Node{}
 	for key, old in existing {
 		if !kept[key] {
-			if !old.is_table_wrapper() && in_place_display_is_table_part(old.display()) {
+			if !rows && !old.is_table_wrapper() && in_place_display_is_table_part(old.display()) {
 				return update.decline('table-part')
 			}
 			if !update.subtree_is_self_contained(old) { return false }
@@ -555,6 +699,7 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 	for key, old in texts {
 		if !kept[key] { removed << old }
 	}
+	if rows && !update.row_list_keeps_table_complete(parent, children) { return false }
 	update.lists << InPlaceChildList{
 		parent:     parent
 		computed:   computed
