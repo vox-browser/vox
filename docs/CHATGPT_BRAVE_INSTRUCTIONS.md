@@ -73388,3 +73388,36 @@ from 192 to 234 MB, and the heap after the last collection from 179 to
 198 MB. This trades memory for instructions, so the defaults are unchanged.
 Neither collection above is deferred past the capture: that would only move
 work out of the measured interval.
+
+### Matched cohort after the JSON.parse change (2026-12-09)
+
+`0d924ed69` stops JSON.parse from allocating its 5 KB key cache before the
+first 16 property names, builds reviver child maps only for a reviver, and
+reads plain integers of up to 15 digits directly. A standalone parse of
+`{"a":1,"b":[1,2]}` fell from 18.6K to 8.1K instructions and from 7.2 KB to
+768 bytes allocated. Control: `VOX_LIBJS_RETAIN_JSON_PARSE_ALLOCATIONS=1`.
+The page makes about 130 calls, so the browser gain is below cohort
+resolution and was not measured separately.
+
+Matched cohort against Brave on `0d924ed69`, with the compiled-stylesheet
+cache seeded (load 9–12):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 15,903,457,323 | 17,348,542,645 |
+| 2 | 15,919,985,640 | 17,176,102,377 |
+| 3 | 15,926,211,588 | 17,115,883,695 |
+| 4 | 20,729,067,860 | 16,971,622,960 |
+| 5 | 15,761,514,909 | 16,925,555,565 |
+| 6 | 15,752,296,731 | 16,926,292,286 |
+| 7 | 15,805,808,338 | 17,092,660,141 |
+
+Vox's median upper count (15,903,457,323) is 6.96% below Brave's median
+lower count (17,092,660,141), and Vox was lower in six of seven pairs. Pair 4
+is an outlier outside the browser. Its Vox process reached 14.87 billion at
+the last marker, below pair 3's 15.24 billion, but the coalition started 5
+tasks instead of 3: a `VoxAdblockWorker` process and macOS's
+`MTLCompilerService` (Metal shader compilation) added about 5.9 billion.
+The protocol counts the outlier, so the ranges overlap and the cohort is not
+separated. It also shows that an OS shader-cache miss alone can add more
+than a quarter to a visit. All fourteen captures matched.
