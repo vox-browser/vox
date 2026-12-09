@@ -2,6 +2,7 @@
 module css
 
 import math
+import os
 import strings
 import dom
 
@@ -3033,7 +3034,43 @@ pub fn (c CalculatedStyleValue) resolve_raw_length(context CalculationResolution
 	return none
 }
 
+// Computed lengths frequently keep a calc() of one absolute px value, such as
+// calc(44px). Resolve it with the general path's arithmetic, clamping and type
+// check, without building a resolution context or walking the tree.
+fn (c &CalculatedStyleValue) single_px_length() ?f64 {
+	if use_general_calc_lengths || c.node.len != 1 { return none }
+	node := c.node[0]
+	if node is CalcNumeric {
+		if node.kind != .length || node.unit != 'px'
+			|| !node.type_.matches_length(c.calculation_context.percentages_resolve_as) {
+			return none
+		}
+		pixels := Length.new(node.value, .px).absolute_length_to_px_without_rounding()
+		return c.clamp_top_level_value(pixels, node.type_)
+	}
+	return none
+}
+
+// Same-binary control and check for single_px_length().
+const use_general_calc_lengths = os.getenv('VOX_GENERAL_CALC_LENGTHS') != ''
+const verify_single_px_calc_lengths = os.getenv('VOX_VERIFY_SINGLE_PX_CALC_LENGTHS') != ''
+
+fn (c CalculatedStyleValue) verify_single_px_length(px f64, context CalculationResolutionContext) {
+	general := c.resolve_general_length(context)
+	if general == none || (general or { Length{} }) != Length.make_px(px) {
+		eprintln('Vox single px calc mismatch: ${c.serialization} fast=${px} general=${general}')
+	}
+}
+
 pub fn (c CalculatedStyleValue) resolve_length(context CalculationResolutionContext) ?Length {
+	if px := c.single_px_length() {
+		if verify_single_px_calc_lengths { c.verify_single_px_length(px, context) }
+		return Length.make_px(px)
+	}
+	return c.resolve_general_length(context)
+}
+
+fn (c CalculatedStyleValue) resolve_general_length(context CalculationResolutionContext) ?Length {
 	result := c.resolve_value(context) or { return none }
 	resolved_type := result.type_ or { return none }
 	if resolved_type.matches_length(c.calculation_context.percentages_resolve_as) {
@@ -3099,6 +3136,9 @@ pub fn LengthOrAuto.from_style_value(style_value &dom.StyleValue, percentage_bas
 }
 
 pub fn Length.resolve_calculated(calculated CalculatedStyleValue, context LengthResolutionContext, reference_value Length) Length {
+	if !verify_single_px_calc_lengths {
+		if px := calculated.single_px_length() { return Length.make_px(px) }
+	}
 	resolution_context := CalculationResolutionContext{
 		percentage_basis: reference_value
 		length_resolution_context: context
