@@ -480,6 +480,7 @@ pub fn (mut runtime Runtime) close() {
 	if runtime.closed {
 		return
 	}
+	libjs.report_native_function_profile('runtime_close')
 	if mut warmup := runtime.site_native_warmup_ { warmup.release_compilation() }
 	runtime.site_native_warmup_ = none
 	runtime.stop_document_native_cache_timer()

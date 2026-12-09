@@ -191,6 +191,7 @@ fn (mut function NativeFunction) invoke_behaviour(mut vm VM, internal_behaviour 
 	$if test {
 		if builtin_profile_enabled { return invoke_profiled_builtin(&function, mut vm, behaviour) }
 	}
+	if native_function_profile_enabled { return invoke_profiled_native_function(&function, mut vm, behaviour) }
 	return behaviour(mut vm)
 }
 
