@@ -6,6 +6,7 @@ import browsernet
 import browsersettings
 import dom
 import encoding.base64
+import gg
 import html
 import net
 import page
@@ -243,6 +244,106 @@ fn test_external_classic_script_resumes_before_later_markup_and_runs_once() {
 	mut messages := []string{}
 	host.flush(mut messages)
 	assert messages == []
+}
+
+const blocked_parser_script = r'globalThis.runs=(globalThis.runs||0)+1;globalThis.stage=[document.getElementById("before")!==null,document.getElementById("after")===null,document.currentScript.id,document.readyState,typeof early];document.body.appendChild(document.createElement("b")).id="inserted";'
+
+fn test_runtime_created_while_the_parser_waits_runs_the_blocking_script_once() {
+	$if !darwin && !linux { return }
+	for engine in [browserjs.Engine.javascriptcore, .libjs] {
+		mut host := parser_lifecycle_fixture_with_resources('https://parser-lifecycle.example/page', engine, {})
+		parser_lifecycle_parse(host, '<!doctype html><body><p id=before>before</p><script id=blocking src=blocking.js></script><p id=after>after</p>')
+		assert host.runtime == unsafe { nil }
+		assert host.initialize_for_blocked_parser()
+		runtime := host.runtime
+		assert host.initialized
+		// The parser has not moved: the runtime sees the document the script will.
+		assert host.runtime.evaluate_host('[document.getElementById("before")!==null,document.getElementById("after")===null,document.readyState].join("|")')! == 'true|true|loading'
+		host.runtime.evaluate_host('globalThis.early=1')!
+		assert host.document.get_element_by_id('after') == none
+		assert !host.initialize_for_blocked_parser()
+		parser_lifecycle_respond(mut host, 'blocking.js', blocked_parser_script, '')
+		assert voidptr(host.runtime) == voidptr(runtime)
+		assert host.runtime.evaluate_host('stage.join("|")')! == 'true|true|blocking|loading|number'
+		assert host.runtime.evaluate_host('runs')! == '1'
+		assert host.document.get_element_by_id('inserted') != none
+		assert host.document.get_element_by_id('after') != none
+		assert host.document.ready_state() == 'complete'
+		// Nothing is blocked any more.
+		assert !host.initialize_for_blocked_parser()
+		mut messages := []string{}
+		host.flush(mut messages)
+		assert messages == []
+		parser_lifecycle_close(host)
+	}
+}
+
+fn blocked_parser_capture(host &BrowserParserScriptHost, deadline i64) BrowserApp {
+	return BrowserApp{
+		document: host.document
+		ctx: &gg.Context{native_rendering: true}
+		screenshot_path: 'unused-capture.png'
+		script_request_loader: host.scripts
+		initial_layout_pending: true
+		initial_script_layout_deadline_ns: deadline
+	}
+}
+
+fn test_capture_creates_the_runtime_while_its_first_geometry_waits_for_a_script() {
+	$if !macos { return }
+	markup := '<!doctype html><body><p id=before>before</p><script id=blocking src=blocking.js></script><p id=after>after</p>'
+	mut host := parser_lifecycle_fixture()
+	parser_lifecycle_parse(host, markup)
+	deadline := time.sys_mono_now() + time.second
+	mut app := blocked_parser_capture(host, deadline)
+	// Within another frame's preparation the frame is not yet withheld.
+	app.frame_preparation_depth = 1
+	app.initialize_script_runtime_while_parser_waits()
+	assert !host.initialization_attempted
+	app.frame_preparation_depth = 0
+	before := time.sys_mono_now()
+	app.initialize_script_runtime_while_parser_waits()
+	elapsed := time.sys_mono_now() - before
+	assert host.initialized
+	// Runtime creation does not count against the script's own wait.
+	assert app.initial_script_layout_deadline_ns > deadline
+	assert app.initial_script_layout_deadline_ns <= deadline + elapsed
+	assert app.initial_layout_waits_for_script(time.sys_mono_now())
+	assert host.document.layout_root == unsafe { nil }
+	extended := app.initial_script_layout_deadline_ns
+	app.initialize_script_runtime_while_parser_waits()
+	assert app.initial_script_layout_deadline_ns == extended
+	parser_lifecycle_respond(mut host, 'blocking.js', blocked_parser_script, '')
+	assert host.runtime.evaluate_host('stage.join("|")+"|"+runs')! == 'true|true|blocking|loading|undefined|1'
+	assert host.document.ready_state() == 'complete'
+	parser_lifecycle_close(host)
+
+	// A response that has arrived resumes the parser, which creates the runtime.
+	mut responded := parser_lifecycle_fixture()
+	parser_lifecycle_parse(responded, markup)
+	mut responded_app := blocked_parser_capture(responded, deadline)
+	responded.scripts.results <- PreloadedResource{
+		url: 'https://parser-lifecycle.example/blocking.js'
+		source_url: responded.document.url.serialize()
+		request_type: 'script'
+		body: blocked_parser_script
+	}
+	responded_app.initialize_script_runtime_while_parser_waits()
+	assert !responded.initialization_attempted
+	assert responded_app.initial_script_layout_deadline_ns == deadline
+	responded.scripts.poll(responded.runtime, mut responded.messages)
+	parser_lifecycle_run_tasks()
+	assert responded.initialized
+	assert responded.document.ready_state() == 'complete'
+	parser_lifecycle_close(responded)
+
+	// An expired wait builds geometry instead of starting the runtime.
+	mut expired := parser_lifecycle_fixture()
+	parser_lifecycle_parse(expired, markup)
+	mut expired_app := blocked_parser_capture(expired, 1)
+	expired_app.initialize_script_runtime_while_parser_waits()
+	assert !expired.initialization_attempted
+	parser_lifecycle_close(expired)
 }
 
 fn test_libjs_preparse_queues_only_external_modules() {

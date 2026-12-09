@@ -4,6 +4,7 @@ import browserextensions
 import browserjs
 import dom
 import html
+import platform
 
 type BrowserParserRuntimeCreated = fn (&browserjs.Runtime)
 
@@ -123,6 +124,25 @@ fn (mut host BrowserParserScriptHost) initialize() bool {
 		binding.closed = true
 	})
 	return host.initialized
+}
+
+// Creates the runtime that the parser's pending blocking script would create
+// once its response arrives, with run_script()'s resource and stylesheet
+// installation first. The parser stays at the same position until then, so
+// the runtime observes the document that script will.
+fn (mut host BrowserParserScriptHost) initialize_for_blocked_parser() bool {
+	if host.initialization_attempted || host.closed || host.document.has_been_destroyed()
+		|| !host.document.has_pending_parsing_blocking_script() {
+		return false
+	}
+	// Script execution enters the document's storage; this runs from a frame.
+	mut storage := host.document.native_storage()
+	mut allocations := if storage != unsafe { nil } { storage.enter_nested() } else { platform.RetainedArenaScope{} }
+	defer { allocations.finish() }
+	install_parser_document_resources(host.document, host.images, host.media_loader)
+	host.messages << host.stylesheet_links.install(host.document,
+		host.document.base_url().serialize(), host.initial_resources)
+	return host.initialize()
 }
 
 fn (mut host BrowserParserScriptHost) execute(script &dom.HTMLScriptElement,
