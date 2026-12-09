@@ -8861,8 +8861,6 @@ fn run_browser(arguments []string) {
 	$if macos {
 		if defer_remote_navigation && (initial_url.starts_with('https://') || initial_url.starts_with('http://')) {
 			spawn prepare_initial_navigation_filter_worker(initial_url)
-			// The user agent sheet's generic families resolve for every page.
-			platform.warm_system_font_families(['serif', 'sansserif', 'monospace'])
 			if options.js_engine == .javascriptcore
 				&& browser_scripting_enabled(initial_url, options.script_policy) {
 				start_javascript_bootstrap_warmup()

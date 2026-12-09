@@ -2,7 +2,6 @@ module main
 
 import ggshape
 import os
-import platform
 
 // Create the shared GG Metal context at its first draw instead.
 const retain_first_use_gg_context = os.getenv('VOX_RETAIN_FIRST_USE_GG_CONTEXT') != ''
@@ -29,16 +28,4 @@ fn (app &BrowserApp) start_gg_queue_before_install() {
 		return
 	}
 	ggshape.start_shared_queue()
-}
-
-// Style asks CoreText for each font family its sheets name. When a page's
-// render-blocking stylesheets have loaded, resolve those families in the
-// background while the page installs and its scripts start.
-fn warm_preloaded_font_families(resources map[string]PreloadedResource) {
-	mut families := []string{}
-	for _, resource in resources {
-		if resource.request_type != 'stylesheet' || resource.error != '' { continue }
-		stylesheet_font_families(resource.body, mut families)
-	}
-	if families.len > 0 { platform.warm_system_font_families(families) }
 }
