@@ -72706,3 +72706,44 @@ The packed scan was lower in four pairs. Two candidate visits measured
 19.84 and 19.86 billion, about 0.9 billion above the rest. The native
 profile's 9,685 `includes` calls may include `String.prototype.includes`,
 which has the same name. This establishes no page gain.
+
+### querySelector attribute buckets (2026-12-09)
+
+`f03c93929` adds `VOX_QUERY_SELECTOR_TRACE`. A repeat visit made 229
+`querySelector` calls. The costliest were attribute-presence selectors
+matched across the whole document, at 0.8–2 million calling-thread
+instructions per call:
+
+- `[data-mobile-composer]`: 16 calls, 13.4 million instructions.
+- `#web-mobile-root [data-app-shell][data-temporary-chat]`: 8 calls,
+  10.1 million.
+- Six `[data-mobile-composer] [name=…]` selectors: 4 calls each,
+  6.3 million each.
+
+On the general matcher path, the walk looked up every attribute name of
+every element in a hashed bucket map. `967cf64ef` compares names
+directly when there are at most four attribute buckets, rejecting most
+by length. `VOX_RETAIN_HASHED_ATTRIBUTE_BUCKETS=1` restores the map. A
+component benchmark ran `css.query_selector` 50 times on the archived
+server-rendered document (`-prod -prealloc -gc none`). Mean instructions
+per query:
+
+| Selector | Hashed buckets | Direct names |
+| --- | ---: | ---: |
+| `#web-mobile-root [data-app-shell][data-temporary-chat]` | 417,928 | 174,296 |
+| `[data-mobile-composer] [name="thinkingHint"]` | 447,775 | 201,940 |
+| `[data-mobile-composer]` (independent-compound path) | 241,360 | 244,147 |
+| `[data-octane-conversation-recovery-template="failed"][data-octane-recovery-deferred]` (independent path) | 542,293 | 542,170 |
+
+The general-scope, DOM query, independent query and attribute-map suites
+passed with and without the control. The fixture now includes a
+mixed-case SVG `viewBox`, several attribute buckets, and a five-bucket
+list that keeps the map. The page saving is estimated at about 25–40
+million instructions, below the resolution of a seven-pair cohort. No
+page measurement was taken.
+
+The profile's `focus()` call (226 million instructions) and two
+`getClientRects()` calls (124 million together) pay for forced
+style and layout. `focus()` checks focusability and scrolls the element
+into view, which needs layout here as in Blink. Their cost is layout
+speed, not binding overhead.
