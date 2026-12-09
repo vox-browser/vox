@@ -89,3 +89,55 @@ fn test_string_search_conversion_order_and_last_index_nan_rule_precede_impossibl
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
+
+fn string_search_reference(text []u16, search []u16, from int, last bool) int {
+	if last {
+		for index := from; index >= 0; index-- {
+			if index + search.len <= text.len && text[index..index + search.len] == search { return index }
+		}
+		return -1
+	}
+	for index in from .. text.len - search.len + 1 {
+		if text[index..index + search.len] == search { return index }
+	}
+	return -1
+}
+
+// The first-unit scan must agree with a plain comparison at every start,
+// including repeated prefixes, lone surrogates and needles at both ends.
+fn test_string_search_first_unit_scan_matches_a_plain_comparison() {
+	alphabet := [u16(`a`), `b`, 0xd83d, 0xde00, 0xdc00, `a`]
+	mut seed := u32(12345)
+	for _ in 0 .. 400 {
+		seed = seed * 1103515245 + 12345
+		text_length := int(seed >> 16) % 24
+		mut text := []u16{cap: text_length}
+		for _ in 0 .. text_length {
+			seed = seed * 1103515245 + 12345
+			text << alphabet[int(seed >> 16) % alphabet.len]
+		}
+		for search_length in 1 .. 5 {
+			for start in 0 .. text_length + 1 {
+				if search_length > text_length { continue }
+				mut search := []u16{}
+				if start + search_length <= text_length && start % 2 == 0 {
+					search = text[start..start + search_length].clone()
+				} else {
+					for _ in 0 .. search_length {
+						seed = seed * 1103515245 + 12345
+						search << alphabet[int(seed >> 16) % alphabet.len]
+					}
+				}
+				haystack := Utf16String.from_units(text)
+				needle := Utf16String.from_units(search)
+				expected := if start > text_length - search_length { -1 } else { string_search_reference(text, search, start, false) }
+				actual := if found := string_index_of(haystack, needle, uint(start)) { int(found) } else { -1 }
+				assert actual == expected
+				if start <= text_length - search_length {
+					last := if found := string_last_index_of(haystack, needle, uint(start)) { int(found) } else { -1 }
+					assert last == string_search_reference(text, search, start, true)
+				}
+			}
+		}
+	}
+}

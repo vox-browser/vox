@@ -1,6 +1,9 @@
 module libjs
 
 import math
+import os
+
+const naive_string_search = os.getenv('VOX_LIBJS_NAIVE_STRING_SEARCH') != ''
 
 // Runtime/StringPrototype.cpp::StringIndexOf and AK/Utf16View.h's code-unit
 // substring search. The flattened V storage uses the same ordered comparisons.
@@ -9,16 +12,44 @@ pub fn string_index_of(text Utf16String, search Utf16String, from_index uint) ?u
 	search_length := uint(search.len())
 	if search_length == 0 && from_index <= length { return from_index }
 	if search_length > length || from_index > length - search_length { return none }
-	for index in int(from_index) .. int(length - search_length) + 1 {
-		if utf16_equals(text.as_slice()[index..index + search.len()], search.as_slice()) { return uint(index) }
+	if naive_string_search {
+		for index in int(from_index) .. int(length - search_length) + 1 {
+			if utf16_equals(text.as_slice()[index..index + search.len()], search.as_slice()) { return uint(index) }
+		}
+		return none
+	}
+	// Scan for the first code unit, then compare the remainder in place.
+	units := text.units
+	needle := search.units
+	first := unsafe { needle[0] }
+	rest := search.len() - 1
+	last := int(length - search_length)
+	for index in int(from_index) .. last + 1 {
+		if unsafe { units[index] } == first
+			&& (rest == 0 || unsafe { utf16_spans_equal(units + index + 1, needle + 1, rest) }) {
+			return uint(index)
+		}
 	}
 	return none
 }
 
 pub fn string_last_index_of(text Utf16String, search Utf16String, from_index uint) ?uint {
 	assert from_index <= uint(text.len()) && uint(search.len()) <= uint(text.len()) - from_index
+	if naive_string_search || search.len() == 0 {
+		for index := int(from_index); index >= 0; index-- {
+			if utf16_equals(text.as_slice()[index..index + search.len()], search.as_slice()) { return uint(index) }
+		}
+		return none
+	}
+	units := text.units
+	needle := search.units
+	first := unsafe { needle[0] }
+	rest := search.len() - 1
 	for index := int(from_index); index >= 0; index-- {
-		if utf16_equals(text.as_slice()[index..index + search.len()], search.as_slice()) { return uint(index) }
+		if unsafe { units[index] } == first
+			&& (rest == 0 || unsafe { utf16_spans_equal(units + index + 1, needle + 1, rest) }) {
+			return uint(index)
+		}
 	}
 	return none
 }
