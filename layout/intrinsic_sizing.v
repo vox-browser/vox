@@ -1162,6 +1162,18 @@ fn calculate_min_content_height(mut state LayoutState, box &Box, width CSSPixels
 	if cached := cache.cached_content_height(true, key) {
 		return cached
 	}
+	// shared_intrinsic_heights.v: row flex and grid containers whose items
+	// all have equal intrinsic block sizes.
+	if flex_grid_shares_intrinsic_heights(node, box) {
+		height := calculate_max_content_height(mut state, box, width)
+		if verify_flex_grid_intrinsic_heights {
+			control := calculate_content_height_with_constraint(mut state, box, width, .min_content)
+			if control != height {
+				eprintln('Vox flex/grid intrinsic height mismatch: ${layout_debug_tag(node)} display=${node.display().to_string()} width=${width.raw_value()} shared=${height.raw_value()} separate=${control.raw_value()}')
+			}
+		}
+		return height
+	}
 	result := calculate_content_height_with_constraint(mut state, box, width, .min_content)
 	cache = mutable_box.cached_intrinsic_sizes()
 	cache.cache_content_height(true, key, result)
