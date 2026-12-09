@@ -73623,3 +73623,78 @@ first parse and on a hit. Both deferred and eager declaration modes
 were checked. All 42 files with a rule tree were built from it; the
 other 8 contain only `@font-face` rules. These are harness counts; no browser cohort was run. The
 browser's `css_parsing` stage also includes the sheet's other parse work.
+
+### Script hot spots from the function body profile (2026-12-09)
+
+`VOX_LIBJS_FUNCTION_PROFILE=self` on a seeded repeat visit ranked two
+anonymous functions first by exclusive instructions:
+
+- Vite's preload helper (`a-CxiQ9aJq.js:1:4393`): 367 calls, 415 million.
+  Each call walks `document.getElementsByTagName("link")` from the end and
+  compares `link.href` (and `rel`) with the requested URL.
+- stylex's `styleq` (`octane-shell-shared-E0Rom1b6.js:1:57021`): 902 calls,
+  407 million. It copies `arguments` into an array and merges cached
+  class-name lists.
+
+A temporary interpreter probe (`-prod -prealloc -gc none`, calling-thread
+instructions, not committed) reproduced both, and a third: the signals
+engine's deep-freeze helper (`octane-signals-engine-B5VWQaSx.js:1:5434`,
+3,267 calls, 131 million), which walks each value with
+`Reflect.ownKeys`, `Object.getOwnPropertyDescriptor`, `sort`,
+`Object.defineProperty` and `Object.freeze`. Six commits followed:
+
+- `911e411af`: reading `length` or `item` of an HTMLCollection first asked
+  the collection whether an element had that id or name, which scans every
+  element, before the prototype could hide the name. Names an ordinary
+  prototype defines now skip the scan; exotic holders keep the full order.
+  `length` of a 150-link collection: 35,843 → 2,781 instructions per read.
+- `089c73fb0`: each `href` read resolved the URL through the document's
+  string-keyed cache and widened it into a new JavaScript string; more than
+  128 distinct links thrashed the short-string cache. The host keeps each
+  element's last href string with the attribute value, document and base
+  URL it came from. The probe's href comparison loop over 150 links:
+  5,280 → 4,227 instructions per link; with both changes, 5,374 → 4,093.
+- `5d81700cc`: a function that reads `arguments` kept all its vars in the
+  environment. The arguments object only maps or copies parameters, so its
+  other uncaptured vars now use registers, as upstream LibJS does. `styleq`
+  gets 20 register locals; a cached call with four style objects went from
+  129,330 to 91,004 instructions.
+- `70679740b`: a sloppy arguments object that aliases no parameter no
+  longer attaches an empty parameter map or keeps its call environment
+  alive: 91,190 → 88,084 instructions per cached `styleq` call.
+- `8c3873bd8`: `Object.getOwnPropertyDescriptor` built its result through
+  CreateDataPropertyOrThrow for each field. The object is new and its keys
+  distinct, so the fields are appended directly: the deep-freeze helper on
+  a five-key seed with a nested array and object, 302,481 → 280,278.
+- `35692d471`: `sort()` without a comparator no longer allocates a closure
+  per call: 280,518 → 278,668 for the same helper.
+
+Same-bundle cohort for the first two (bundle `089c73fb0`, control
+`VOX_LIBJS_LEGACY_NAMED_FULL_ORDER=1 VOX_ELEMENT_HREF_STRINGS=0`, seven
+pairs, load 12–41 from concurrent test compiles): candidate median
+14,508,306,929 against control 14,551,286,083 (−0.30%, lower in four of
+seven pairs). That is within this cohort's noise.
+
+Same-bundle cohort for the arguments changes (bundle `70679740b`, control
+`VOX_LIBJS_ARGUMENTS_VAR_REGISTERS=0 VOX_LIBJS_MAP_EMPTY_ARGUMENTS=1`). The
+register control changes the bytecode cache identity, so each seeding step
+merged both arms' native caches into the next seed. The chain did not seed
+the filter-decision file, so both arms ran with the filter worker and above
+the 14.5 billion of the seeded-decision visit. Load 12–24:
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 15,097,980,192 | 14,853,027,281 |
+| 2 | 15,230,422,213 | 14,973,007,990 |
+| 3 | 14,969,717,801 | 14,869,240,007 |
+| 4 | 14,911,154,771 | 14,876,314,054 |
+| 5 | 15,269,432,984 | 14,877,205,498 |
+| 6 | 15,157,280,267 | 14,856,758,710 |
+| 7 | 15,046,434,162 | 15,125,975,778 |
+
+Candidate median 14,876,314,054 against control 15,097,980,192 (−1.47%,
+lower in six of seven pairs). All captures matched. The seeding visits
+already favored the candidate: −0.67% cold, then −0.51%, −1.04% and −0.87%.
+Only eight archived scripts mention `arguments` (29 times), so `styleq`
+alone would explain about half; which other calls account for the rest
+was not established.
