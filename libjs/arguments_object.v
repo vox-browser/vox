@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
 // Runtime/ArgumentsObject.cpp and AbstractOperations.cpp. Parameter bindings
 // have stable indices in this port's declarative environment. Keep the actual
 // environment alive when an arguments object escapes its call frame.
 const arguments_binding_name = utf16_string('arguments')
 const arguments_callee_key = PropertyName.from_str('callee')
+// VOX_LIBJS_MAP_EMPTY_ARGUMENTS=1 restores the previous construction: no
+// reserved property storage, and a parameter map that keeps the call
+// environment alive even when no argument aliases a parameter.
+const map_empty_arguments = os.getenv('VOX_LIBJS_MAP_EMPTY_ARGUMENTS') == '1'
 
 @[heap]
 struct ArgumentsObject {
@@ -54,12 +60,23 @@ fn (mut arguments ArgumentsObject) define_own_property(mut object Object, key Pr
 	return true
 }
 
+$if test {
+	__global map_empty_arguments_for_test bool
+}
+
+@[inline]
+fn maps_empty_arguments() bool {
+	$if test { if map_empty_arguments_for_test { return true } }
+	return map_empty_arguments
+}
+
 fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment &FunctionEnvironment, values []Value) !&Object {
 	$if test { if argument_allocation_diagnostic_for_test { argument_objects_created_for_test++ } }
 	realm := function.realm_
 	mut object := Object.create(realm, realm.object_prototype)
 	object.class_name = 'Arguments'
 	object.is_arguments_object = true
+	if !maps_empty_arguments() { object.reserve_properties(u32(values.len) + 3) }
 	object.define_direct_property(vm.length_key(), Value.from_i32(values.len),
 		attribute_writable | attribute_configurable)
 	for index, value in values {
@@ -74,10 +91,18 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 		object.define_direct_property(arguments_callee_key,
 			Value.from_accessor(Accessor.create(thrower, thrower, none)), 0)
 	} else {
-		// Mapped arguments can outlive the frame and refer to its binding slots.
-		expose_function_environment(environment)
 		parameters := function.data.parameter_list()
 		mapped := if values.len < parameters.len { values.len } else { parameters.len }
+		if mapped == 0 && !maps_empty_arguments() {
+			// No argument aliases a parameter, so the parameter map stays empty
+			// and the object behaves as an ordinary one. It need not keep the
+			// frame's environment alive.
+			object.define_direct_property(arguments_callee_key, Value.from_object(function.object),
+				attribute_writable | attribute_configurable)
+			return object
+		}
+		// Mapped arguments can outlive the frame and refer to its binding slots.
+		expose_function_environment(environment)
 		mut argument_values := &ArgumentsObject{
 			environment:        environment
 			parameter_bindings: []int{len: mapped, init: -1}
