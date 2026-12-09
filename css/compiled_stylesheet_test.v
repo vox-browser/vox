@@ -119,7 +119,7 @@ fn test_a_mapped_file_provides_equal_graphs_and_sources() {
 	address := compiled_stylesheet_address('graphs')
 	entries := compiled_test_entries()
 	lists := compiled_test_sources()
-	bytes := compiled_test_map(folder, 'a', encode_compiled_stylesheet(entries, lists, 7, address), address)
+	bytes := compiled_test_map(folder, 'a', encode_compiled_stylesheet(entries, lists, none, '', 7, address), address)
 	assert bytes.len > 0
 	header := unsafe { &CompiledStylesheetHeader(bytes.data) }
 	assert header.is_valid(bytes, 7)
@@ -186,7 +186,7 @@ fn test_compiled_stylesheet_stores_identical_declaration_lists_once() {
 	duplicate := [pack_deferred_property_source('color', 'red', .no)]
 	reordered := [lists[2][1], lists[2][0], lists[2][2]]
 	bytes := compiled_test_map(folder, 'a', encode_compiled_stylesheet([],
-		[lists[0], lists[1], duplicate, lists[2], reordered], 7, address), address)
+		[lists[0], lists[1], duplicate, lists[2], reordered], none, '', 7, address), address)
 	assert bytes.len > 0
 	defer { platform.unmap_file(bytes) }
 	header := unsafe { &CompiledStylesheetHeader(bytes.data) }
@@ -246,7 +246,7 @@ fn test_using_mapped_vectors_leaves_the_file_unchanged() {
 	lists := compiled_test_sources()
 	entries := compiled_test_entries()
 	path := os.join_path(folder, 'a')
-	os.write_file_array(path, encode_compiled_stylesheet(entries, lists, 7, address)) or { panic(err) }
+	os.write_file_array(path, encode_compiled_stylesheet(entries, lists, none, '', 7, address)) or { panic(err) }
 	// Writable, so that a stray write is reported by the hash here.
 	for writable in [true, false] {
 		bytes := platform.map_file_at(path, address, writable)
@@ -278,7 +278,7 @@ fn test_an_expanded_target_points_into_its_stored_payload() {
 		})]
 	}])
 	entries := [CompiledStylesheetEntry{ text: 'expanded', slot: 0, selector: source }]
-	bytes := compiled_test_map(folder, 'a', encode_compiled_stylesheet(entries, [], 7, address), address)
+	bytes := compiled_test_map(folder, 'a', encode_compiled_stylesheet(entries, [], none, '', 7, address), address)
 	header := unsafe { &CompiledStylesheetHeader(bytes.data) }
 	assert header.is_valid(bytes, 7)
 	selector := header.selector('expanded', 0) or { panic('missing') }
@@ -309,7 +309,7 @@ fn test_a_file_has_no_outside_pointers() {
 				pseudo_element: PseudoElementSelector{ type_: .slotted, compound_selector: child, ident_list: ['one', 'two'] }
 			})]
 		}]) }
-		images << encode_compiled_stylesheet(entries, compiled_test_sources(), 7, 0x2000_0000_0000)
+		images << encode_compiled_stylesheet(entries, compiled_test_sources(), none, '', 7, 0x2000_0000_0000)
 		scope.finish()
 		images[images.len - 1] = images.last().clone()
 	}
@@ -322,8 +322,8 @@ fn test_a_file_has_no_outside_pointers() {
 		assert word < code - 0x800_0000 || word > code + 0x800_0000, 'pointer at ${offset}: ${word:x}'
 	}
 	// Only internal pointers depend on the address.
-	moved := encode_compiled_stylesheet(compiled_test_entries(), [], 7, 0x2100_0000_0000)
-	placed := encode_compiled_stylesheet(compiled_test_entries(), [], 7, 0x2000_0000_0000)
+	moved := encode_compiled_stylesheet(compiled_test_entries(), [], none, '', 7, 0x2100_0000_0000)
+	placed := encode_compiled_stylesheet(compiled_test_entries(), [], none, '', 7, 0x2000_0000_0000)
 	assert moved.len == placed.len
 	mut pointers := 0
 	for offset := int(sizeof(CompiledStylesheetHeader)); offset + 8 <= moved.len; offset += 8 {
@@ -342,7 +342,7 @@ fn test_damaged_foreign_and_misplaced_files_are_rejected() {
 	folder := compiled_test_folder('damaged')
 	defer { os.rmdir_all(folder) or {} }
 	address := compiled_stylesheet_address('damaged')
-	image := encode_compiled_stylesheet(compiled_test_entries(), compiled_test_sources(), 7, address)
+	image := encode_compiled_stylesheet(compiled_test_entries(), compiled_test_sources(), none, '', 7, address)
 	good := compiled_test_map(folder, 'good', image, address)
 	header := unsafe { &CompiledStylesheetHeader(good.data) }
 	assert header.is_valid(good, 7)
@@ -415,6 +415,7 @@ fn compiled_test_reset(directory string) {
 		if header != unsafe { nil } { platform.unmap_file(unsafe { (&u8(header)).vbytes(int(header.size)) }) }
 	}
 	compiled_stylesheets_.files.clear()
+	compiled_stylesheets_.syntax_ids.clear()
 	platform.leave_persistent(persistent)
 }
 
@@ -472,8 +473,7 @@ fn test_a_second_parse_takes_selectors_and_declarations_from_the_file() {
 			}
 		}
 	}
-	// Two of the three sheets come from the file. Selectors of nested rules are
-	// rebuilt around their parent.
+	// Two of the three sheets come from the file.
 	assert mapped_selectors >= 2 * 5
 	assert mapped_sources >= 2 * 6
 	for sheet in [first, second, third] {
@@ -603,4 +603,188 @@ fn test_the_directory_is_bounded() {
 	assert !os.exists(os.join_path(folder, '00', '0'.repeat(32) + '.vcss'))
 	assert os.exists(os.join_path(folder, '33', '3'.repeat(32) + '.vcss'))
 	assert os.exists(os.join_path(folder, '00', 'notes.vcss'))
+}
+
+// Every kind of rule, nested where a sheet can nest it.
+const compiled_rule_tree_sheet = '/*' + 'padding'.repeat(2500) + '*/' + '@import url("x.css") layer(base) supports(display: grid) screen;
+@layer base, theme;
+.a, .b > c { color: red; width: 1/**/px !important; }
+.empty {}
+.outer { color: green; & .inner, &:hover { color: blue; } margin: 0; @media (min-width: 10px) { color: tan; .deep { top: 0 } } }
+@media screen and (min-width: 100px) { .m { color: red } @supports (display: grid) { .g { display: grid } } }
+@media screen and (min-width: 100px) { .m2 { color: red } }
+@supports (display: grid) { .s { color: red } }
+@supports not (display: nope) { .s2 { color: red } }
+@layer { .anon { color: red } @layer { .anon2 { color: blue } } }
+@layer theme { .t { color: red } }
+@container card (min-width: 400px) { .c { color: red } }
+@scope (.card) to (.content) { img { border: 0 } }
+@scope { .implicit { color: red } }
+@keyframes spin { from { transform: rotate(0deg) } 50% { opacity: .5 !important; color: red } to { transform: rotate(360deg) } }
+@-webkit-keyframes "quoted" { 0%, 100% { opacity: 0 } }
+@font-face { font-family: "X"; src: url(x.woff2) format("woff2"); unicode-range: U+0-FF; }
+@property --size { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@counter-style thumbs { system: cyclic; symbols: "*"; suffix: " "; }
+@page :first { margin: 1in; @top-left { content: "x" } }
+@font-feature-values Font One { @styleset { nice-style: 12; } }
+@position-try --flip { top: anchor(bottom); }
+@function --double(--x) { result: calc(var(--x) * 2); }
+@unknown-rule foo { bar: baz }
+.after-all:hover::before { content: "\\2014 \\00A0"; }
+@media print { @font-face { font-family: "Y"; src: local(Y); } .p { color: red } }'
+
+fn compiled_test_parse_deferred(text string, deferred bool) (&dom.Document, &CSSStyleSheet) {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	mut owner := document.enter_native_storage()
+	sheet := parse_css_stylesheet_in_workspace(ParsingParams{ document: document }, text, 'https://compiled.test/a.css', none, deferred)
+	owner.finish()
+	return document, sheet
+}
+
+fn compiled_test_assert_parents(rules []&CSSRule, parent ?&CSSRule) {
+	for rule in rules {
+		actual := rule.parent_rule or { unsafe { &CSSRule(nil) } }
+		expected := parent or { unsafe { &CSSRule(nil) } }
+		assert voidptr(actual) == voidptr(expected), rule.css_text()
+		if children := rule.rules { compiled_test_assert_parents(children.rules, rule) }
+	}
+}
+
+fn compiled_test_assert_equal_sheets(actual &CSSStyleSheet, expected &CSSStyleSheet) {
+	left, right := compiled_test_flat(actual), compiled_test_flat(expected)
+	assert left.len == right.len
+	for index, rule in right {
+		assert left[index].type_ == rule.type_
+		assert left[index].css_text() == rule.css_text()
+	}
+}
+
+fn test_a_second_parse_builds_every_rule_from_the_file() {
+	$if windows { return }
+	$if !prealloc { return }
+	folder := compiled_test_folder('rules')
+	defer {
+		compiled_test_reset('')
+		os.rmdir_all(folder) or {}
+	}
+	for deferred in [true, false] {
+		compiled_test_reset('')
+		mut documents := []&dom.Document{}
+		plain_document, plain := compiled_test_parse_deferred(compiled_rule_tree_sheet, deferred)
+		documents << plain_document
+		os.rmdir_all(folder) or {}
+		compiled_test_reset(folder)
+		first_document, first := compiled_test_parse_deferred(compiled_rule_tree_sheet, deferred)
+		documents << first_document
+		assert compiled_test_files(folder).len == 1
+		release_unused_stylesheet_rule_syntax()
+		second_document, second := compiled_test_parse_deferred(compiled_rule_tree_sheet, deferred)
+		documents << second_document
+		third_document, third := compiled_test_parse_deferred(compiled_rule_tree_sheet, deferred)
+		documents << third_document
+		header := compiled_stylesheets_.files.values()[0]
+		assert header != unsafe { nil }
+		assert header.has_rules == 1
+		types := compiled_test_flat(plain).map(it.type_)
+		for kind in [CSSRuleType.import_rule, .layer_statement, .style, .nested_declarations, .media, .supports,
+			.layer_block, .container_rule, .scope, .keyframes, .keyframe, .font_face, .property, .counter_style,
+			.page, .margin, .font_feature_values, .position_try, .function_rule] {
+			assert kind in types, '${kind}'
+		}
+		// Replayed style rules take their graphs and deferred sources from the file.
+		start, end := u64(voidptr(header)), u64(voidptr(header)) + header.size
+		mut mapped_selectors, mut mapped_sources := 0, 0
+		for rule in compiled_test_flat(second) {
+			for selector in rule.selectors.selectors {
+				address := u64(voidptr(selector.data_))
+				if address >= start && address < end { mapped_selectors++ }
+			}
+			deferred_input := compiled_rule_deferred_input(rule)
+			if deferred_input != unsafe { nil } && deferred_input.source_declarations.len > 0 {
+				address := u64(deferred_input.source_declarations.data)
+				if address >= start && address < end { mapped_sources++ }
+			}
+		}
+		assert mapped_selectors >= 20
+		assert (mapped_sources > 10) == deferred
+		for sheet in [first, second, third] {
+			compiled_test_assert_equal_sheets(sheet, plain)
+			compiled_test_assert_parents(sheet.css_rules().rules, none)
+		}
+		// Anonymous layers are distinct in every sheet.
+		mut anonymous := []string{}
+		for sheet in [plain, second, third] {
+			for rule in compiled_test_flat(sheet) {
+				if rule.type_ == .layer_block && rule.layer_block_name() == '' {
+					anonymous << rule.layer_block_internal_name()
+				}
+			}
+		}
+		assert anonymous.len == 6
+		for index, name in anonymous { assert name !in anonymous[index + 1..] }
+		// Replayed copies are interchangeable duplicates of each other.
+		assert second.source_syntax_id_ != 0 && second.source_syntax_id_ == third.source_syntax_id_
+		if first.source_syntax_id_ != 0 { assert first.source_syntax_id_ == second.source_syntax_id_ }
+		// Materializing declarations left the file's pages as they were.
+		for rule in compiled_test_flat(third) {
+			if declaration := rule.declaration() { _ = declaration.length() }
+		}
+		compiled_test_assert_equal_sheets(third, plain)
+		assert header.is_valid(unsafe { (&u8(header)).vbytes(int(header.size)) }, 11)
+		compiled_test_close(documents)
+	}
+}
+
+fn test_sheets_without_a_rule_tree_parse_as_before() {
+	$if windows { return }
+	$if !prealloc { return }
+	folder := compiled_test_folder('no-tree')
+	defer {
+		compiled_test_reset('')
+		os.rmdir_all(folder) or {}
+	}
+	padding := '/*' + 'padding'.repeat(2500) + '*/'
+	// Namespace prefixes change how later selectors parse.
+	namespaced := padding + '@namespace svg url(http://www.w3.org/2000/svg); svg|a, .b { color: red } .c { color: blue }'
+	// Converting only at-rules from their sources would save nothing.
+	fonts := padding + '@font-face { font-family: "X"; src: local(X); } @font-face { font-family: "Y"; src: local(Y); }'
+	for text in [namespaced, fonts] {
+		compiled_test_reset('')
+		mut documents := []&dom.Document{}
+		plain_document, plain := compiled_test_parse(text)
+		documents << plain_document
+		os.rmdir_all(folder) or {}
+		compiled_test_reset(folder)
+		first_document, _ := compiled_test_parse(text)
+		documents << first_document
+		release_unused_stylesheet_rule_syntax()
+		second_document, second := compiled_test_parse(text)
+		documents << second_document
+		compiled_test_assert_equal_sheets(second, plain)
+		if text == fonts {
+			assert compiled_test_files(folder).len == 0
+		} else {
+			header := compiled_stylesheets_.files.values()[0]
+			assert header != unsafe { nil } && header.has_rules == 0
+		}
+		compiled_test_close(documents)
+	}
+}
+
+fn test_the_token_text_keeps_adjacent_texts_apart() {
+	mut rules := [
+		CompiledRuleInput{ kind: .keyframe, text: 'from' },
+		CompiledRuleInput{ kind: .keyframe, text: 'to' },
+		CompiledRuleInput{ kind: .media, text: 'screen', children: [CompiledRuleInput{ kind: .source, text: '@font-face{src:url(a)}' }] },
+		CompiledRuleInput{ kind: .prelude, text: ' (.a) to (.b) ', children: [CompiledRuleInput{ kind: .keyframe, text: '0%,50%' }] },
+	]
+	text := compiled_token_text(mut rules) or { panic('no token text') }
+	assert text == 'from/**/to/**/@font-face{src:url(a)}/**/0%,50%/**/ (.a) to (.b) '
+	assert rules[0].value_count == 1 && rules[1].value_count == 1
+	assert rules[2].children[0].value_count == 2
+	assert rules[3].children[0].value_count == 3 && rules[3].value_count == 7
+	// A text that ends inside a token cannot be separated.
+	mut unterminated := [CompiledRuleInput{ kind: .source, text: '@x "a' }, CompiledRuleInput{ kind: .source, text: 'b";' }]
+	if _ := compiled_token_text(mut unterminated) { assert false }
 }

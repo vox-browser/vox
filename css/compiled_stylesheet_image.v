@@ -3,11 +3,12 @@ module css
 import hash
 import os
 
-// A compiled stylesheet is a file of validated selector graphs and deferred
-// declaration sources in the layout the engine uses. Its records point to
-// each other: it is only valid at the address it was written for, in the
-// executable that wrote it. Nothing in it points outside the file.
-const compiled_stylesheet_magic = u64(0x31305353_43584f56) // 'VOXCSS01'
+// A compiled stylesheet is a file of validated selector graphs, deferred
+// declaration sources and the converted rule tree, in the layout the engine
+// uses. Its records point to each other: it is only valid at the address it
+// was written for, in the executable that wrote it. Nothing in it points
+// outside the file.
+const compiled_stylesheet_magic = u64(0x32305353_43584f56) // 'VOXCSS02'
 const compiled_stylesheet_maximum_bytes = 64 << 20
 const compiled_stylesheet_hash_seed = u64(0x435353)
 
@@ -25,6 +26,11 @@ struct CompiledStylesheetHeader {
 	list_count     u64
 	list_table     &u32 = unsafe { nil }
 	list_slots     u64
+	// The sheet's converted rules, when has_rules is 1.
+	rules          &CompiledRule = unsafe { nil }
+	rule_count     u64
+	has_rules      u64
+	token_text     string
 }
 
 struct CompiledSelector {
@@ -152,6 +158,12 @@ mut:
 	text_locations  map[u64]CompiledTextLocation
 	graphs          map[voidptr]u64
 	pseudo_elements map[voidptr]u64
+	source_lists    map[u64][]CompiledWrittenSources
+}
+
+struct CompiledWrittenSources {
+	sources []DeferredPropertySource
+	address u64
 }
 
 // A mapped buffer has none of the header that V's own buffers keep before their
@@ -421,7 +433,37 @@ fn index_compiled_source_lists(lists [][]DeferredPropertySource) ([]CompiledSour
 	return distinct, table
 }
 
-fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]DeferredPropertySource, abi u64, address u64) []u8 {
+// Each distinct declaration list is written once, for the lookup table and
+// for every rule that has it.
+fn (mut w CompiledStylesheetWriter) sources(list []DeferredPropertySource, value u64) u64 {
+	if list.len == 0 { return 0 }
+	candidates := w.source_lists[value] or { []CompiledWrittenSources{} }
+	for candidate in candidates {
+		if candidate.sources.len == list.len
+			&& compiled_source_list_matches(list, unsafe { &DeferredPropertySource(candidate.sources.data) }) {
+			return candidate.address
+		}
+	}
+	address := w.reserve(list.len * int(sizeof(DeferredPropertySource)))
+	for index in 0 .. list.len {
+		source := unsafe { &list[index] }
+		spelling := w.text(unsafe { tos(source.spelling, source.name_length + source.text_length + 1) })
+		written := DeferredPropertySource{
+			spelling:    spelling.str
+			name_length: source.name_length
+			text_length: source.text_length
+			important:   source.important
+		}
+		w.store(address + u64(index) * u64(sizeof(DeferredPropertySource)), &written, int(sizeof(DeferredPropertySource)))
+	}
+	mut known := w.source_lists[value] or { []CompiledWrittenSources{} }
+	known << CompiledWrittenSources{sources: list, address: address}
+	w.source_lists[value] = known
+	return address
+}
+
+fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]DeferredPropertySource, rules ?[]CompiledRuleInput,
+	token_text string, abi u64, address u64) []u8 {
 	mut w := CompiledStylesheetWriter{ address: address }
 	w.reserve(int(sizeof(CompiledStylesheetHeader)))
 	mut hashes := []u64{cap: entries.len}
@@ -441,21 +483,9 @@ fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]Defer
 	records := w.reserve(distinct_lists.len * int(sizeof(CompiledDeclarationSources)))
 	for index, entry in distinct_lists {
 		list := entry.sources
-		sources := w.reserve(list.len * int(sizeof(DeferredPropertySource)))
-		for source_index in 0 .. list.len {
-			source := unsafe { &list[source_index] }
-			spelling := w.text(unsafe { tos(source.spelling, source.name_length + source.text_length + 1) })
-			written := DeferredPropertySource{
-				spelling:    spelling.str
-				name_length: source.name_length
-				text_length: source.text_length
-				important:   source.important
-			}
-			w.store(sources + u64(source_index) * u64(sizeof(DeferredPropertySource)), &written, int(sizeof(DeferredPropertySource)))
-		}
 		record := CompiledDeclarationSources{
 			hash:    entry.hash
-			sources: unsafe { &DeferredPropertySource(voidptr(sources)) }
+			sources: unsafe { &DeferredPropertySource(voidptr(w.sources(list, entry.hash))) }
 			count:   u64(list.len)
 		}
 		w.store(records + u64(index) * u64(sizeof(CompiledDeclarationSources)), &record, int(sizeof(CompiledDeclarationSources)))
@@ -463,6 +493,13 @@ fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]Defer
 	table_size := source_table.len * int(sizeof(u32))
 	list_table := w.reserve(table_size)
 	w.store(list_table, source_table.data, table_size)
+	mut rule_records, mut rule_count, mut has_rules := u64(0), u64(0), u64(0)
+	written_token_text := w.text(token_text)
+	if converted := rules {
+		rule_records = w.rules(converted)
+		rule_count = u64(converted.len)
+		has_rules = 1
+	}
 	header := CompiledStylesheetHeader{
 		magic:          compiled_stylesheet_magic
 		abi:            abi
@@ -477,6 +514,10 @@ fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]Defer
 		list_count:     u64(distinct_lists.len)
 		list_table:     unsafe { &u32(voidptr(list_table)) }
 		list_slots:     u64(source_table.len)
+		rules:          unsafe { &CompiledRule(voidptr(rule_records)) }
+		rule_count:     rule_count
+		has_rules:      has_rules
+		token_text:     written_token_text
 	}
 	w.store(address, &header, int(sizeof(CompiledStylesheetHeader)))
 	return w.bytes

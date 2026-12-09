@@ -87,6 +87,9 @@ mut:
 	shared_deferred_sources &SharedDeferredStylesheetSources = unsafe { nil }
 	reused_deferred_source_lists int
 	compiled_stylesheet &CompiledStylesheet = unsafe { nil }
+	compiled_supports_memo map[string]&Supports
+	compiled_values        []ComponentValue
+	compiled_value_index   int
 }
 
 pub fn RuleSelectorParser.create(params ParsingParams, input string, encoding string) RuleSelectorParser {
@@ -1231,6 +1234,14 @@ fn parser_consume_a_function(mut input RawTokenStream) Function {
 }
 
 fn (mut parser RuleSelectorParser) convert_to_rule(rule Rule, nested ParserNested, declaration_rule_kind NestedDeclarationRuleKind) ?&CSSRule {
+	converted := parser.convert_to_rule_unrecorded(rule, nested, declaration_rule_kind) or { return none }
+	if parser.compiled_stylesheet != unsafe { nil } {
+		parser.note_compiled_rule(rule, converted, nested, declaration_rule_kind)
+	}
+	return converted
+}
+
+fn (mut parser RuleSelectorParser) convert_to_rule_unrecorded(rule Rule, nested ParserNested, declaration_rule_kind NestedDeclarationRuleKind) ?&CSSRule {
 	if parser.component_input_transient {
 		return parser.convert_to_rule_impl(own_transient_rule_prelude(rule), nested, declaration_rule_kind)
 	}
@@ -1406,6 +1417,9 @@ fn (mut parser RuleSelectorParser) convert_to_style_rule(qualified_rule Qualifie
 			DeclarationList {
 				mut rule := CSSRule.create(.nested_declarations)
 				rule.set_declaration_input(parser.declaration_for_style_rule(child.declarations))
+				if parser.compiled_stylesheet != unsafe { nil } {
+					parser.note_compiled_declarations(rule, child.declarations)
+				}
 				child_rules << rule
 			}
 		}
@@ -1414,6 +1428,9 @@ fn (mut parser RuleSelectorParser) convert_to_style_rule(qualified_rule Qualifie
 	children := if child_rules.len == 0 { ?&CSSRuleList(none) } else { CSSRuleList.from_converted_rules(child_rules) }
 	mut rule := CSSRule.create_style_with_children(selectors, children)
 	rule.set_declaration_input(declaration)
+	if parser.compiled_stylesheet != unsafe { nil } {
+		parser.note_compiled_declarations(rule, qualified_rule.declarations)
+	}
 	return rule
 }
 
@@ -1844,7 +1861,11 @@ fn (mut parser RuleSelectorParser) convert_to_keyframe_rule(qualified_rule Quali
 	// Important declarations are invalid in a keyframe declaration list.
 	declarations := qualified_rule.declarations.filter(it.important == .no)
 	style := parser.convert_to_style_declaration(declarations)
-	return CSSRule.create_keyframe_with_keys(selectors, style)
+	rule := CSSRule.create_keyframe_with_keys(selectors, style)
+	if parser.compiled_stylesheet != unsafe { nil } {
+		parser.note_compiled_keyframe(rule, qualified_rule.prelude, declarations)
+	}
+	return rule
 }
 
 fn (mut parser RuleSelectorParser) parse_keyframe_selector_list(prelude []ComponentValue) []Percentage {
@@ -2546,7 +2567,11 @@ fn (mut parser RuleSelectorParser) convert_child_rule_list(children []RuleOrList
 				if declaration_rule_kind == .function_rule {
 					child_rules << parser.convert_to_function_declarations(child.declarations)
 				} else {
-					child_rules << CSSRule.create_nested_declarations(parser.convert_to_style_declaration(child.declarations))
+					rule := CSSRule.create_nested_declarations(parser.convert_to_style_declaration(child.declarations))
+					if parser.compiled_stylesheet != unsafe { nil } {
+						parser.note_compiled_declarations(rule, child.declarations)
+					}
+					child_rules << rule
 				}
 			}
 		}

@@ -8,14 +8,15 @@ import processmetrics
 import time
 
 // Persistent compiled stylesheets. The first parse of a large author
-// stylesheet writes the selector graphs and declaration sources it made to a
-// file named by the stylesheet's text. A later parse of the same text, usually
-// in another visit, maps that file and takes them from it instead of building
-// them: clean pages of a mapped file cost a process no memory.
+// stylesheet writes the selector graphs, declaration sources and converted
+// rule tree it made to a file named by the stylesheet's text. A later parse of
+// the same text, usually in another visit, maps that file and builds the
+// sheet's rules from it without tokenizing or converting the text: clean pages
+// of a mapped file cost a process no memory.
 //
-// Rules, declarations and everything that depends on a document are made as
-// before. Every lookup compares the spelling it looks up, so a file can only
-// provide what parsing that spelling would have made.
+// CSSOM objects and everything that depends on a document are made for each
+// parse. Without a rule tree, every lookup compares the spelling it looks up,
+// so a file can only provide what parsing that spelling would have made.
 //
 // VOX_CSS_CACHE=0 disables the cache, another value names its directory, and
 // VOX_CSS_CACHE_LIMIT_MB bounds it, oldest use first.
@@ -41,6 +42,9 @@ mut:
 	// deleting its file leaves it intact. nil means the file cannot be used.
 	files           map[string]&CompiledStylesheetHeader
 	directory_bytes i64 = -1
+	// Duplicate-sheet identities of replayed sheets, as the syntax cache gives.
+	syntax_ids      map[string]u64
+	next_syntax_id  u64 = u64(1) << 62
 }
 
 __global compiled_stylesheets_ = CompiledStylesheetCache{}
@@ -55,6 +59,13 @@ mut:
 	lists     [][]DeferredPropertySource
 	selectors int
 	sources   int
+	// The converted rules (see compiled_stylesheet_rules.v).
+	notes      map[voidptr]CompiledRuleNote
+	rules      []CompiledRuleInput
+	has_rules  bool
+	rules_done bool
+	syntax_id  u64
+	token_text string
 }
 
 // Settings that change what the selector parser makes.
@@ -190,6 +201,16 @@ fn own_deferred_property_sources(sources []DeferredPropertySource) []DeferredPro
 	return result
 }
 
+// The duplicate-sheet identity of a sheet built from its file.
+fn (mut cache CompiledStylesheetCache) syntax_id(key string) u64 {
+	if id := cache.syntax_ids[key] { return id }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	cache.next_syntax_id++
+	cache.syntax_ids[key.clone()] = cache.next_syntax_id
+	return cache.next_syntax_id
+}
+
 // After the parse: write what a file will hold for the next one.
 fn (mut cache CompiledStylesheetCache) finish(sheet &CompiledStylesheet) {
 	if sheet.header != unsafe { nil } {
@@ -198,7 +219,12 @@ fn (mut cache CompiledStylesheetCache) finish(sheet &CompiledStylesheet) {
 		}
 		return
 	}
-	if sheet.entries.len == 0 && sheet.lists.len == 0 { return }
+	if sheet.syntax_id != 0 && sheet.has_rules {
+		persistent := platform.enter_persistent()
+		cache.syntax_ids[sheet.key.clone()] = sheet.syntax_id
+		platform.leave_persistent(persistent)
+	}
+	if sheet.entries.len == 0 && sheet.lists.len == 0 && !sheet.has_rules { return }
 	cache.write(sheet) or {
 		if compiled_stylesheet_diagnostics { eprintln('VOX_CSS_CACHE not written: ${err.msg()}') }
 		return
@@ -209,7 +235,9 @@ fn (mut cache CompiledStylesheetCache) write(sheet &CompiledStylesheet) ! {
 	scratch := platform.begin_thread_scratch('compiled stylesheet')
 	defer { scratch.finish() }
 	encode_stage := processmetrics.begin_thread_instruction_substage('compiled_stylesheet_encode')
-	bytes := encode_compiled_stylesheet(sheet.entries, sheet.lists, cache.abi, compiled_stylesheet_address(sheet.key))
+	rules := if sheet.has_rules { ?[]CompiledRuleInput(sheet.rules) } else { ?[]CompiledRuleInput(none) }
+	bytes := encode_compiled_stylesheet(sheet.entries, sheet.lists, rules, sheet.token_text, cache.abi,
+		compiled_stylesheet_address(sheet.key))
 	encode_stage.finish()
 	if bytes.len > compiled_stylesheet_maximum_bytes { return error('too large') }
 	path := cache.path(sheet.key)
@@ -222,7 +250,7 @@ fn (mut cache CompiledStylesheetCache) write(sheet &CompiledStylesheet) ! {
 	}
 	if compiled_stylesheet_diagnostics {
 		header := unsafe { &CompiledStylesheetHeader(bytes.data) }
-		eprintln('VOX_CSS_CACHE wrote key=${sheet.key} bytes=${bytes.len} selectors=${sheet.entries.len} declarations=${header.list_count} input_declarations=${sheet.lists.len}')
+		eprintln('VOX_CSS_CACHE wrote key=${sheet.key} bytes=${bytes.len} selectors=${sheet.entries.len} declarations=${header.list_count} input_declarations=${sheet.lists.len} rules=${sheet.has_rules}')
 	}
 	limit := compiled_stylesheet_limit_bytes()
 	cache.directory_bytes += if cache.directory_bytes < 0 { i64(0) } else { i64(bytes.len) }

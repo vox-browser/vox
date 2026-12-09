@@ -21,7 +21,12 @@ fn (mut parser RuleSelectorParser) media_list_for_rule(prelude []ComponentValue)
 	empty := text.trim_space() == ''
 	scratch.leave()
 	defer { scratch.finish() }
+	return parser.media_list_for_rule_text(text, empty, true)
+}
 
+// `text` is a rule's serialized prelude. A transient text is copied before
+// the memo or the parsed queries keep it.
+fn (mut parser RuleSelectorParser) media_list_for_rule_text(text string, empty bool, transient bool) &MediaList {
 	// Each rule still invalidates the sheet's media evaluation candidates.
 	invalidate_media_evaluation_candidates()
 	if empty { return MediaList.create_empty() }
@@ -30,7 +35,7 @@ fn (mut parser RuleSelectorParser) media_list_for_rule(prelude []ComponentValue)
 		return MediaList.create(entries.clone())
 	}
 
-	owned_text := text.clone()
+	owned_text := if transient { text.clone() } else { text }
 	entries := media_query_entries_from_queries(parse_css_media_query_list_value_logic(owned_text))
 	if parser.media_rule_query_memo.len < max_stylesheet_media_query_memo_entries
 		&& text.len <= max_stylesheet_media_query_memo_text {

@@ -25,6 +25,11 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 	}
 	mut compiled := compiled_stylesheets_.open(params, text)
 	defer { if compiled != unsafe { nil } { compiled_stylesheets_.finish(compiled) } }
+	if compiled != unsafe { nil } && compiled.header != unsafe { nil } && compiled.header.has_rules == 1 {
+		if sheet := replay_compiled_stylesheet(params, compiled, location, media_list, deferred) {
+			return sheet
+		}
+	}
 	if cache_rules {
 		if mut entry := stylesheet_rule_cache_.lookup(text) {
 			defer { entry.release() }
@@ -104,10 +109,7 @@ struct TransientStylesheetOptions {
 	compiled &CompiledStylesheet = unsafe { nil }
 }
 
-// Raw syntax can belong to a scratch arena, a retained cache or a worker.
-// Conversion owns every span that survives the input's lifetime.
-fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, location ?string,
-	media_list ?&MediaList, options TransientStylesheetOptions) &CSSStyleSheet {
+fn transient_stylesheet_parser(params ParsingParams, options TransientStylesheetOptions) RuleSelectorParser {
 	mut parser := RuleSelectorParser{
 		document: params.document
 		mode: params.mode
@@ -124,7 +126,35 @@ fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, lo
 		compiled_stylesheet: options.compiled
 	}
 	parser.share_empty_deferred_style_params()
-	rules := CSSRuleList.from_converted_rules(parser.convert_rules(raw_rules))
+	return parser
+}
+
+// A sheet built from the rule tree of its compiled file, or none when a
+// record no longer converts and the text must be parsed.
+fn replay_compiled_stylesheet(params ParsingParams, compiled &CompiledStylesheet, location ?string,
+	media_list ?&MediaList, deferred bool) ?&CSSStyleSheet {
+	mut parser := transient_stylesheet_parser(params, deferred: deferred, compiled: compiled)
+	rules := parser.replay_compiled_stylesheet(compiled.header) or {
+		if compiled_stylesheet_diagnostics { eprintln('VOX_CSS_CACHE replay failed key=${compiled.key}') }
+		return none
+	}
+	if compiled_stylesheet_diagnostics {
+		eprintln('VOX_CSS_CACHE replayed key=${compiled.key} rules=${rules.len}')
+	}
+	media := media_list or { MediaList.create_empty() }
+	mut sheet := CSSStyleSheet.create(CSSRuleList.from_converted_rules(rules), media, location)
+	sheet.source_syntax_id_ = compiled_stylesheets_.syntax_id(compiled.key)
+	return sheet
+}
+
+// Raw syntax can belong to a scratch arena, a retained cache or a worker.
+// Conversion owns every span that survives the input's lifetime.
+fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, location ?string,
+	media_list ?&MediaList, options TransientStylesheetOptions) &CSSStyleSheet {
+	mut parser := transient_stylesheet_parser(params, options)
+	converted := parser.convert_rules(raw_rules)
+	parser.capture_compiled_rules(converted, options.syntax_id)
+	rules := CSSRuleList.from_converted_rules(converted)
 	if stylesheet_parse_diagnostics && parser.reused_media_rule_queries > 0 {
 		eprintln('VOX_CSS_MEDIA_QUERIES distinct=${parser.media_rule_query_memo.len} reused=${parser.reused_media_rule_queries}')
 	}
