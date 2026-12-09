@@ -73363,3 +73363,28 @@ before. Repeat-visit totals can move by about half a billion instructions
 between cohorts, as Brave's did earlier (16.06 versus 17.01 billion).
 Across the two matched cohorts after `8a4ca1edc`, Vox was lower in all
 fourteen pairs. The 10% gate is not met.
+
+### LibJS heap collections on the repeat visit (2026-12-09)
+
+`GC_PRINT_STATS=1` on the repeat visit (`527ab0809`) shows six full
+collections of the LibJS heap with world-stopped marking of 3, 6, 17, 17, 35
+and 46 ms (about 124 ms). The heap reaches about 190 MB. Marking time
+follows the live heap, which every collection marks in full. Two
+collections free little:
+
+- the second of a back-to-back pair (17 ms, 4.5 MB freed). A collection that
+  retires a scope repeats itself to release objects that only the retired
+  scope still reached;
+- the idle cleanup once the page completes (44–46 ms, 0.2–4 MB freed). It
+  runs when the heap has grown 32 MB since the last collection, most of
+  which is live data on this page.
+
+Raising the task and allocation triggers (`VOX_JS_HEAP_TASK_BYTES=134217728`,
+`VOX_JS_HEAP_ALLOC_BYTES=268435456`) in a same-bundle cohort of seven pairs
+lowered the median from 16,808,151,682 to 16,572,627,704 (−1.40%, lower in
+all seven pairs, ranges touching). The same visit then collected four times
+instead of six with about the same total marking time. The peak heap rose
+from 192 to 234 MB, and the heap after the last collection from 179 to
+198 MB. This trades memory for instructions, so the defaults are unchanged.
+Neither collection above is deferred past the capture: that would only move
+work out of the measured interval.
