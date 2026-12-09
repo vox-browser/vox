@@ -37,6 +37,26 @@ mut:
 	by_attribute map[string][]int
 	by_tag       map[string][]int
 	other        []int
+	// The by_attribute names when there are only a few: an element's
+	// attribute names are compared with them directly, rejecting most by
+	// length, instead of hashing each name for a map lookup.
+	attribute_names   []string
+	attribute_indexes [][]int
+}
+
+// Same-binary control: attribute buckets are always looked up by hash.
+const retain_hashed_attribute_buckets = os.getenv('VOX_RETAIN_HASHED_ATTRIBUTE_BUCKETS') != ''
+const direct_attribute_bucket_limit = 4
+
+// `bucket` is a lower-case bucket name; query_bucket_name(name) == bucket.
+fn attribute_name_is_bucket(name string, bucket string) bool {
+	if name.len != bucket.len { return false }
+	for index in 0 .. name.len {
+		mut character := name[index]
+		if character >= `A` && character <= `Z` { character += 32 }
+		if character != bucket[index] { return false }
+	}
+	return true
 }
 
 // Names of HTML elements and their attributes are already lower case.
@@ -82,6 +102,12 @@ fn query_subject_buckets(selectors SelectorList) &QuerySubjectBuckets {
 			buckets.by_tag[tag.clone()] << index
 		} else {
 			buckets.other << index
+		}
+	}
+	if !retain_hashed_attribute_buckets && buckets.by_attribute.len <= direct_attribute_bucket_limit {
+		for name, indexes in buckets.by_attribute {
+			buckets.attribute_names << name
+			buckets.attribute_indexes << indexes
 		}
 	}
 	return buckets
@@ -145,7 +171,18 @@ fn (walk &GeneralScopeWalk) element_matches(element &dom.Element) bool {
 			}
 		}
 	}
-	if buckets.by_attribute.len > 0 {
+	if buckets.attribute_names.len > 0 {
+		if attributes := element.attributes_ {
+			for attribute in attributes.attrs {
+				for position, name in buckets.attribute_names {
+					if attribute_name_is_bucket(attribute.local_name_, name)
+						&& walk.any_matches(element, buckets.attribute_indexes[position]) {
+						return true
+					}
+				}
+			}
+		}
+	} else if buckets.by_attribute.len > 0 {
 		if attributes := element.attributes_ {
 			for attribute in attributes.attrs {
 				if indexes := buckets.by_attribute[query_bucket_name(attribute.local_name_)] {

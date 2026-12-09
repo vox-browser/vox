@@ -76,8 +76,10 @@ fn normalize_attribute_namespace(namespace_ ?string) ?string {
 
 fn (n &NamedNodeMap) attribute_index_by_name(qualified_name string) ?int {
 	effective_qualified_name := n.effective_attribute_name(qualified_name)
+	length := effective_qualified_name.len
 	for index, attribute in n.attrs {
-		if attribute.name_ == effective_qualified_name {
+		// Most names differ in length; skip the comparison call for them.
+		if attribute.name_.len == length && attribute.name_ == effective_qualified_name {
 			return index
 		}
 	}

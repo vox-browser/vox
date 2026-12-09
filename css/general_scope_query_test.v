@@ -39,7 +39,7 @@ fn general_scope_fixture(quirks bool) GeneralScopeFixture {
 	_ = general_scope_child(document, list, 'li', {'class': 'item one'})
 	_ = general_scope_child(document, list, 'li', {'class': 'item two selected'})
 	_ = general_scope_child(document, list, 'li', {'class': 'item'})
-	svg := general_scope_child(document, second, 'svg', {})
+	svg := general_scope_child(document, second, 'svg', {'viewBox': '0 0 1 1'})
 	foreign := general_scope_child(document, svg, 'foreignObject', {})
 	_ = general_scope_child(document, foreign, 'div', {'class': 'inner'})
 	footer := general_scope_child(document, body, 'footer', {'id': 'foot'})
@@ -81,7 +81,9 @@ const general_scope_selectors = ['.pane .text', 'section > p.first, .missing .x'
 	'#main .item.selected, #nope .item', ':not(.a) > .item', 'main :is(h2, .link)', '.page > *  > section',
 	'.PANE .TEXT', '#MAIN .item', 'html body main section ul li.item.one', 'main [HREF], .b [data-STATE] li, section[data-state] svg *',
 	'.pane [href^="#"], main [class~=two]', '.note, .pane .title, .wide li',
-	'main:not(#main) p', ':root .note', 'li:first-child, li:last-child', 'p:nth-child(2n of .text) ~ a']
+	'main:not(#main) p', ':root .note', 'li:first-child, li:last-child', 'p:nth-child(2n of .text) ~ a',
+	'[data-state], [href]', 'section [viewBox], [VIEWBOX], [viewbox]', '#main [data-state] [viewBox]',
+	'[a1], [a2], [a3], [a4], [href], [data-state]', '[data-STATE] svg, [HREF]']
 
 // Every general selector list, from the document and from elements, in
 // standards and quirks mode.
