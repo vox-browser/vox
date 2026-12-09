@@ -68,6 +68,8 @@ struct InPlaceChildList {
 	added    []&Node
 	// Elements in the child list without a box now.
 	unrendered []&dom.Element
+	// Elements that became display: contents, whose own box was dropped.
+	unboxed []&dom.Element
 }
 
 struct InPlaceTreeUpdate {
@@ -430,7 +432,13 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 	mut unrendered := []&dom.Element{}
 	mut kept := map[u64]bool{}
 	mut child_nodes := []&dom.Node{cap: node.children.len}
-	if !update.collect_child_list_nodes(node, false, existing, mut child_nodes) { return false }
+	mut unboxed := []&dom.Element{}
+	// Children of a newly unboxed contents element, whose boxes were inside its box.
+	mut reparented := map[u64]bool{}
+	if !update.collect_child_list_nodes(node, false, existing, mut child_nodes, mut unboxed,
+		mut reparented) {
+		return false
+	}
 	for child in child_nodes {
 		key := u64(voidptr(child))
 		if child.is_text() {
@@ -456,7 +464,9 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 		}
 		if child_style.display().is_contents() { return update.decline('contents-unflattened') }
 		if child_style.display().is_none() {
-			if key in existing { unrendered << child_element }
+			if key in existing || (key in reparented && in_place_box_of(child) != none) {
+				unrendered << child_element
+			}
 			continue
 		}
 		if old := existing[key] {
@@ -553,19 +563,26 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 		wrappers:   wrappers
 		added:      added
 		unrendered: unrendered
+		unboxed:    unboxed
 	}
 	return true
 }
 
 // Same-binary control: a display: contents child declines the update.
 const disable_in_place_contents_children = os.getenv('VOX_DISABLE_IN_PLACE_CONTENTS_CHILDREN') != ''
+// Same-binary control: a child that became display: contents declines it.
+const disable_in_place_unboxed_contents = os.getenv('VOX_DISABLE_IN_PLACE_UNBOXED_CONTENTS') != ''
 
 // The DOM nodes whose boxes make up `node`'s box's child list, in order. A
 // display: contents element generates no box: as in the complete builder, its
 // children take its place. `forced`: they are inside a flagged contents
 // element, which their parent's list builds again.
+// A contents element that had a box of its own (its display changed) is
+// `unboxed`: its box leaves the list and its children, whose boxes were inside
+// it, are `reparented` and built again.
 fn (mut update InPlaceTreeUpdate) collect_child_list_nodes(node &dom.Node, forced bool,
-	existing map[u64]&Node, mut out []&dom.Node) bool {
+	existing map[u64]&Node, mut out []&dom.Node, mut unboxed []&dom.Element,
+	mut reparented map[u64]bool) bool {
 	for child in node.children {
 		element := child.as_element() or {
 			out << child
@@ -593,8 +610,14 @@ fn (mut update InPlaceTreeUpdate) collect_child_list_nodes(node &dom.Node, force
 			|| element.shadow_root() != none {
 			return update.decline('contents-element')
 		}
-		if key in existing || in_place_box_of(child) != none {
-			return update.decline('contents-previous-box')
+		boxed := key in existing || in_place_box_of(child) != none
+		if boxed {
+			// Only a box of this list can be dropped with it.
+			if key !in existing || disable_in_place_unboxed_contents {
+				return update.decline('contents-previous-box')
+			}
+			unboxed << element
+			for grandchild in child.children { reparented[u64(voidptr(grandchild))] = true }
 		}
 		if retained_flow_element_has_generated_pseudo_style(element) {
 			return update.decline('contents-generated')
@@ -612,7 +635,7 @@ fn (mut update InPlaceTreeUpdate) collect_child_list_nodes(node &dom.Node, force
 			}
 		}
 		if !update.collect_child_list_nodes(child, forced || child.needs_layout_tree_update_(),
-			existing, mut out) {
+			existing, mut out, mut unboxed, mut reparented) {
 			return false
 		}
 	}
@@ -878,6 +901,11 @@ fn (mut update InPlaceTreeUpdate) apply(previous &DocumentLayoutResult) {
 					next_index++
 				}
 			}
+		}
+		// As the complete builder does for display: contents.
+		for element in list.unboxed {
+			mut element_node := unsafe { &dom.Node(element.as_node()) }
+			element_node.clear_layout_node_and_paintable()
 		}
 		for element in list.unrendered {
 			element.as_node().for_each_shadow_including_inclusive_descendant(fn (node &dom.Node) dom.TraversalDecision {

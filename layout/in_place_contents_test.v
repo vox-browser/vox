@@ -26,6 +26,7 @@ fn contents_document(group string) &dom.Document {
 		.flex{display:flex;gap:3px}
 		.group{display:contents}
 		.marked::before{content:"*"}
+		.group .gone{display:none}
 	</style><body>
 		<div id="app">
 			<div id="a" class="box">a</div>
@@ -42,14 +43,15 @@ fn test_contents_children_keep_the_committed_tree() {
 	mut document := contents_document('<div id="group" class="group">
 				<div id="x" class="box">x</div>
 				<div id="y" class="box">y</div>
-			</div>')
+			</div>
+			<div id="wrap"><div id="w1" class="box">w1</div> <div id="w2" class="box gone">w2</div></div>')
 	defer { document.finalize() }
 	_ = layout_document_typed_in_viewport(document, 400, 300)
 	enabled := os.getenv('VOX_DISABLE_IN_PLACE_TREE_UPDATE') == ''
 		&& os.getenv('VOX_DISABLE_IN_PLACE_CONTENTS_CHILDREN') == ''
 	mut app := document.get_element_by_id('app') or { panic('app') }
 	mut app_node := app.as_node()
-	for step in ['append-parent', 'append-group', 'restyle', 'remove', 'flex-group'] {
+	for step in ['append-parent', 'append-group', 'restyle', 'remove', 'unbox', 'flex-group'] {
 		kept_app := contents_handle(document, 'app')
 		kept_tail := contents_handle(document, 'tail')
 		updated_before, _ := in_place_tree_update_statistics()
@@ -77,6 +79,12 @@ fn test_contents_children_keep_the_committed_tree() {
 				mut x := document.get_element_by_id('x') or { panic('x') }
 				x.as_node().remove(false)
 			}
+			'unbox' {
+				// #wrap had a box: its children now join #app's list, and
+				// #w2 stops being rendered.
+				mut wrap := document.get_element_by_id('wrap') or { panic('wrap') }
+				wrap.set_attribute_value('class', 'group')
+			}
 			else {
 				app.set_attribute_value('class', 'flex')
 			}
@@ -87,6 +95,12 @@ fn test_contents_children_keep_the_committed_tree() {
 			assert updated_after == updated_before + 1, step
 			assert contents_handle(document, 'app') == kept_app, step
 			assert contents_handle(document, 'tail') == kept_tail, step
+		}
+		if step == 'unbox' {
+			for id in ['wrap', 'w2'] {
+				element := document.get_element_by_id(id) or { panic(id) }
+				assert element.as_node().unsafe_layout_node() == none, id
+			}
 		}
 		contents_matches_full_rebuild(mut document, step)
 	}
