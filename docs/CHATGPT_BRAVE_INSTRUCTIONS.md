@@ -72181,3 +72181,141 @@ ChatGPT again requested sign-in before returning a reply.
 The browser exited zero and the verifier drained one bytecode
 helper. The verifier and guard returned 1 for sign-in. Peak
 sampled RSS was 825,393,152 bytes.
+
+### Queue primitive await without a temporary Promise (2026-12-09)
+
+A fresh archived startup trace recorded 4,266,387,305 exclusive
+main-thread instructions under 519 LibJS Promise jobs and
+2,914,244,399 under 42 queued microtasks. Those scopes include
+instrumentation overhead and other work performed inside the
+callbacks. The stack sample included Promise reactions and
+async continuation resume. The diagnostic inherited its launcher
+coalition, so the process and main-thread observations supply
+the investigation lead. The traced and untraced diagnostic
+processes both completed 263 modules under LibJS and reported zero
+script errors. Their PNGs matched each other and differed from the
+benchmark reference by 411,936 pixels in the composer region. The
+diagnostic observations serve as a profile only. Both browsers and
+guards exited zero. They used executable SHA-256
+`b680b74c6c0a8c10cee7f21b62585cd659e14f32f8fb4189c0786ca324975446`.
+
+On a primitive `await`, when the current realm has the same
+intrinsic Promise constructor and synchronous fulfillment is
+proven, LibJS snapshots the frame and queues the normal
+fulfillment job directly. The same host callbacks and execution
+budgets govern the continuation. The focused regression checks
+FIFO ordering and preserves a Symbol and BigInt across suspension.
+A native-cache test exercises the primitive path after reopening
+its compiled async body with the compiler disabled.
+
+#### Interpreter component
+
+Each process prepared an async function, then awaited 2,000
+values and verified the resulting sum. The primitive loop uses
+the numeric index. The settled-Promise loop explicitly wraps
+each index in `Promise.resolve` and provides a comparison for
+the eligibility check. Seven fresh-process pairs alternated
+`VOX_LIBJS_DIRECT_PRIMITIVE_AWAIT=0` and `1` per workload on
+one production-preallocation executable.
+
+| Pair | Primitive wrapper / direct instructions | Settled Promise wrapper / direct instructions |
+| ---: | ---: | ---: |
+| 1 | 15,286,174 / 12,578,617 | 19,087,398 / 18,765,481 |
+| 2 | 14,989,944 / 12,678,720 | 18,829,075 / 18,836,076 |
+| 3 | 14,915,359 / 12,669,856 | 18,792,693 / 18,762,236 |
+| 4 | 15,213,092 / 12,508,442 | 18,782,545 / 18,700,039 |
+| 5 | 14,904,523 / 12,883,684 | 19,039,766 / 18,745,464 |
+| 6 | 14,990,344 / 12,627,935 | 18,614,732 / 18,838,315 |
+| 7 | 14,827,166 / 12,818,850 | 19,149,933 / 18,956,631 |
+
+The primitive median fell from 14,989,944 to 12,669,856
+retired calling-thread instructions (15.48%). The settled
+Promise median changed from 18,829,075 to 18,765,481 (0.34%
+lower). Both the driver and guard exited zero. Peak sampled RSS
+was 37,355,520 bytes.
+
+The async execution, Promise, and bytecode cache suites passed
+in default GC, `-gc none`, and managed
+`-prod -prealloc -gc none -d vox_js_heap`. The module graph
+suite also passed in preallocation. All 20 executions covered
+both settings. The ordinary compiler was V 0.5.3 `7ffce10`.
+The managed compiler SHA-256 was
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+All compiles used Clang and `-enable-globals -memory-limit 10G`.
+The exact AST corpus command, `v -enable-globals -memory-limit 10G
+run tools/libjs_ast_corpus.v --all`, returned 1 with 99 passes
+and the existing `classes.js` mismatch.
+
+#### Published browser replay
+
+Managed receipt `20261209-034851-6ceba554` passed headless smoke
+after building 33 parallel production C units. It verified input
+head `e266fb716`, which includes implementation `3b17a5605`.
+The input seal was
+`c461074d4c0c18a934ade2407c58263aff09b49a00b2a976c5415365c6ae78a8`
+and executable SHA-256 was
+`3fb7dfef85dc65301083b23a84558480e2b359a898b33065f96fd1560435a0e4`.
+
+Fresh processes from that executable replayed the original
+archived resources and author scripts at their original origins.
+The window used an unfocused 1024×768 CSS-pixel viewport at 2×
+scale. HTTP caches were empty, the settle interval was five
+seconds, and OS file and shader caches were retained. Core
+Graphics verified actual window bounds on the laptop's built-in
+display. Unprofiled launch counts run from exclusive coalition
+creation through encoded document PNG. The archive manifest and
+pixel reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Two separate instrumented pairs passed reference pixel, content,
+coalition ownership and display checks. All four browser audits
+reported zero direct primitive-await jobs. The Promise-job marker
+recorded 524 / 520 and 523 / 520 completed scopes with the
+wrapper/direct settings. Their inclusive scope instruction totals
+were 6,232,341,882 / 6,174,865,848 and 6,288,255,678 / 6,247,168,234.
+The scopes include work beyond await and instrumentation overhead.
+The counts establish no eligible primitive awaits in these runs.
+The driver and guard exited zero. The guard adopted eight
+processes and sampled 854,048,768 bytes peak RSS.
+
+Two cold pairs alternated the wrapper and direct settings with
+empty native caches. All four captures passed pixel, content,
+ownership and built-in display checks.
+
+| Pair | Wrapper instructions | Direct instructions | Compiled executables |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,829,361,418 | 23,495,763,227 | 7,331 / 7,070 |
+| 2 | 24,511,574,761 | 23,610,754,643 | 7,206 / 6,428 |
+
+The cold median fell 2.55%, but compilation counts differed by
+up to 778 executables, and the instrumented runs found no
+eligible awaits. The difference therefore does not establish a
+gain. The driver and guard exited zero; peak sampled RSS was
+741,851,136 bytes. One-minute load ranged from 27.03 to 34.83.
+
+Two warm pairs reopened the native cache of the cold direct run
+with the most compiled executables, with compilation disabled.
+Each run recorded about 4,047 cache hits, 357–366 misses and zero
+compiler invocations at capture and shutdown.
+
+| Pair | Wrapper instructions | Direct instructions |
+| ---: | ---: | ---: |
+| 1 | 21,167,544,200 | 21,266,370,109 |
+| 2 | 21,099,061,750 | 21,776,619,637 |
+
+The warm median rose 1.84%. All four captures passed. The driver
+exited zero; its guard report is empty because the supervising
+session ended before the guard wrote it. Since ChatGPT never
+reaches the direct path, both cohorts measure run-to-run variation
+rather than this change. The direct path remains the default
+(`VOX_LIBJS_DIRECT_PRIMITIVE_AWAIT=0` disables it) because it
+changes no work on this page and saves 15.48% in the isolated
+primitive-await fixture.
+
+A fresh process from the same executable loaded live ChatGPT on
+the built-in display under LibJS with zero reported script errors
+and submitted the signed-out prompt. ChatGPT requested sign-in
+before returning a reply. The browser exited zero and the verifier
+drained one bytecode helper. The verifier and guard returned 1 for
+sign-in. Peak sampled RSS was 797,442,048 bytes.
