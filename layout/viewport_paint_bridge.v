@@ -4209,22 +4209,54 @@ mut:
 // per CSS pixel, including clip rejection.
 const disable_hit_point_memo = os.getenv('VOX_DISABLE_HIT_POINT_MEMO') != ''
 
+// Entries live in storage shared by every main-thread query, stamped with the
+// query's generation (`generation << 1 | rejected`). Allocating tree-sized
+// vectors per query leaked about 33 KB per wheel event on a 1,000-comment
+// page under -prealloc, which never frees them. A unique generation per memo
+// keeps nested or interleaved queries independent: an entry another query
+// overwrote no longer carries this one's stamp and is resolved again.
+struct HitPointMemoStorage {
+mut:
+	generation u64
+	stamps     []u64
+	points     []painting.Point
+}
+
+__global hit_point_memo_main_storage &HitPointMemoStorage
+
 struct CompatibilityHitPointMemo {
 	tree     &painting.AccumulatedVisualContextTree = unsafe { nil }
 	snapshot painting.ScrollStateSnapshot
 	point    painting.Point
 mut:
-	// 0 unresolved, 1 mapped, 2 rejected by a clip or singular transform.
-	states []u8
-	points []painting.Point
+	storage    &HitPointMemoStorage = unsafe { nil }
+	generation u64
+	on_main    bool
 }
 
 fn new_compatibility_hit_point_memo(tree &painting.AccumulatedVisualContextTree,
 	snapshot painting.ScrollStateSnapshot, x f64, y f64) CompatibilityHitPointMemo {
+	on_main := platform.is_main_thread()
+	mut storage := &HitPointMemoStorage(unsafe { nil })
+	if on_main {
+		if isnil(hit_point_memo_main_storage) {
+			persistent := platform.enter_persistent()
+			hit_point_memo_main_storage = &HitPointMemoStorage{}
+			platform.leave_persistent(persistent)
+		}
+		storage = hit_point_memo_main_storage
+	} else {
+		// Worker queries keep private storage in their own allocation scope.
+		storage = &HitPointMemoStorage{}
+	}
+	storage.generation++
 	return CompatibilityHitPointMemo{
-		tree:     unsafe { tree }
-		snapshot: snapshot
-		point:    painting.Point{x, y}
+		tree:       unsafe { tree }
+		snapshot:   snapshot
+		point:      painting.Point{x, y}
+		storage:    storage
+		generation: storage.generation
+		on_main:    on_main
 	}
 }
 
@@ -4235,25 +4267,33 @@ fn (mut memo CompatibilityHitPointMemo) local(index int) ?painting.Point {
 	if index < 0 || index >= memo.tree.nodes.len {
 		return none
 	}
-	if memo.states.len != memo.tree.nodes.len {
-		memo.states = []u8{len: memo.tree.nodes.len}
-		memo.points = []painting.Point{len: memo.tree.nodes.len}
+	mut storage := memo.storage
+	if storage.stamps.len < memo.tree.nodes.len {
+		// Grow geometrically to the largest tree seen. Fresh zero stamps
+		// match no live query, so other memos only resolve entries again.
+		length := memo.tree.nodes.len + memo.tree.nodes.len / 2
+		persistent := platform.enter_persistent_if(memo.on_main)
+		storage.stamps = []u64{len: length}
+		storage.points = []painting.Point{len: length}
+		platform.leave_persistent(persistent)
 	}
 	if !disable_hit_point_memo {
-		match memo.states[index] {
-			1 { return memo.points[index] }
-			2 { return none }
-			else {}
+		stamp := storage.stamps[index]
+		if stamp >> 1 == memo.generation {
+			if stamp & 1 == 1 {
+				return none
+			}
+			return storage.points[index]
 		}
 	}
 	device_position := paintable_box_point_to_device_pixels(memo.point, 1.0)
 	mapped := memo.tree.transform_point_for_hit_test(index, device_position, memo.snapshot) or {
-		memo.states[index] = 2
+		storage.stamps[index] = memo.generation << 1 | 1
 		return none
 	}
 	local := paintable_box_point_to_css_pixels(mapped, 1.0)
-	memo.states[index] = 1
-	memo.points[index] = local
+	storage.stamps[index] = memo.generation << 1
+	storage.points[index] = local
 	return local
 }
 
