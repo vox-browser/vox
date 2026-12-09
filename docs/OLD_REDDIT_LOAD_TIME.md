@@ -3,6 +3,140 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## December 9 pseudo-element rule-cache lookups
+
+Commit `b3d94d2b9` selects the rule caches for a batch of pseudo-element
+checks once per element. The scope-built indexes record which
+pseudo-element types exist. The lookup skips missing types and avoids
+querying an origin's cache when only another origin has the type.
+Deleting the last rule clears the existing pseudo-element style. Layered scopes without a combined index and parts use the
+ordinary lookup. The plan refreshes after computing a pseudo style,
+which can yield to the browser. The same-executable control
+`VOX_RETAIN_PSEUDO_CANDIDATE_TYPE_QUERIES=1` restores per-type cache
+selection.
+
+The pseudo-subject suite passed in both modes with default GC,
+`-gc none` and `-prealloc -gc none`. It covers a layered first-line
+rule appearing and then being deleted, including clearing its old
+computed style. Sparse indexing and the per-layer fallback also passed
+under preallocation. The generated-content suite passed with both
+policies and exercises a manually added layer. All preallocated
+runs enabled arena poisoning. The compilers were V `7ffce10`,
+SHA-256 `ae7265e91dcd9852d35da41bdf08fe7f1eb95223bd87b472990bae8944a72b69`,
+and the prepared production compiler. Compiles used clang,
+`-enable-globals` and `-memory-limit 10G`. The focused compile and
+runtime guards all exited zero at peaks of 2,105,098,240 and
+26,099,712 sampled bytes.
+
+The 148-response archive kept the patched listing SHA-256
+`13cce7942f063bdad065cdf595d10bd22a0e455b02dea84b1937f758cee0a24f`.
+The recaptured manifest SHA-256 was
+`9afeb9faea39f77d948a75003de005eaad7541a1e108c546e7ca7022da9506a5`.
+All responses returned HTTP 200. The archive guard exited zero at
+76,021,760 sampled bytes.
+
+Two headless baseline captures used `91cf13a70`, executable SHA-256
+`24bf76a639feea1dec975d3f665eee5fa4952c9851bccc0abfd5d90772f016e4`.
+Both matched the original Vox RGBA reference, all 25 ordered posts
+and all five unmodified author-script responses. LibJS executed and
+JavaScriptCore stayed uninitialized. The pseudo recomputation scope
+used 101,722,432 and 100,488,277 inclusive main-thread instructions
+across 1,552 calls each. The guard exited zero at 405,405,696 sampled
+bytes.
+
+An initial implementation bypassed 3,132 lookups per capture but
+still selected the origin cache for each remaining lookup. Two pairs
+used 60,759,885/61,122,260 and 61,067,777/60,963,528 exclusive
+instructions in the pseudo recomputation scope. All four audited
+captures passed. That draft ran in a dirty production build verified
+at `f9f59a17f`, executable SHA-256
+`b680b74c6c0a8c10cee7f21b62585cd659e14f32f8fb4189c0786ca324975446`.
+Its guard exited zero at 448,626,688 sampled bytes.
+
+The shared worker superseded receipt `20261209-034257-236a76d8`
+after its source inventory changed. Receipt `20261209-034502-65e249c7`
+verified `b3d94d2b9` with a dirty source inventory and 33 parallel
+C `-prod` units. The prepared compiler SHA-256 was
+`abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+The executable used for the comparison had SHA-256
+`fa18347ff7440ff2975c0af2975f52b2e21afc9c45f3af0a799a87e0a9c688ac`.
+The build and headless smoke guards exited zero at 11,516,362,752
+and 76,677,120 sampled bytes.
+
+Both instrumented production pairs skipped 3,132 type lookups per
+candidate capture. Exclusive main-thread instructions for pseudo
+recomputation were 60,777,722/62,077,608 and 60,831,095/62,118,137
+for the prepared lookup and the repeated lookup, respectively.
+The first pair recorded 1,564 and 1,552 scope calls. The second
+recorded 1,564 in both arms and saved 1,287,042 instructions.
+All four headless captures passed the exact pixel, script, runtime
+and listing checks. The guard exited zero at 444,956,672 sampled
+bytes. Launch loads were 57.95–58.04 on 18 CPUs.
+
+The unprofiled same-executable comparison alternated seven pairs with
+fresh headless processes, private profiles and HTTP caches, retained
+OS caches, and a 1024×768 viewport at 1×. The launch-to-PNG interval
+included a 750 ms settle. Every capture matched Vox's reference pixels
+and passed the script, runtime and listing checks.
+
+| Pair | Prepared lookup (ms) | Repeated lookup (ms) |
+| ---: | ---: | ---: |
+| 1 | 1986.573 | 1758.883 |
+| 2 | 1705.364 | 1685.958 |
+| 3 | 1795.812 | 1806.997 |
+| 4 | 1523.519 | 1762.402 |
+| 5 | 1632.422 | 1662.294 |
+| 6 | 1574.280 | 1627.362 |
+| 7 | 1469.277 | 1524.845 |
+
+The prepared lookup won five pairs and saved 29.871 ms at the paired
+median (1.80% less time). Individual timing differences were larger
+than the measured saving. Launch loads were 51.64–58.51. The guard
+exited zero at 406,929,408 sampled bytes.
+
+The Brave cohorts used the same production Vox executable and archive.
+Brave reported Chromium `158.0.8127.108` and kept the executable and
+framework hashes from the preceding cohort. It started at a blank target,
+applied the 1024×768 viewport settings, navigated and delivered the PNG
+through CDP. Both browsers launched headlessly. Fresh processes and private
+profiles were used in alternating order. All captures passed their exact
+RGBA references, the 25 ordered posts and five unmodified script hashes.
+Vox ran LibJS with JavaScriptCore uninitialized. All browser exits were zero.
+
+| Pair | Settled Vox (ms) | Settled Brave (ms) | Zero-settle Vox (ms) | Zero-settle Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1562.173 | 4455.155 | 633.494 | 978.464 |
+| 2 | 1712.562 | 1819.498 | 813.251 | 1028.314 |
+| 3 | 1681.019 | 1847.326 | 743.104 | 976.671 |
+| 4 | 1670.449 | 1806.565 | 931.455 | 954.345 |
+| 5 | 1549.134 | 1796.558 | 812.864 | 980.570 |
+| 6 | 1467.581 | 1788.691 | 894.892 | 1005.684 |
+| 7 | 1397.837 | 1677.580 | 842.252 | 1013.924 |
+
+With the shared 750 ms settle, Vox won seven pairs and took 13.77%
+less elapsed time by the paired median. The median lead was 247.424 ms
+and the median shortfall against 30% was 291.543 ms. The slowest Vox time
+divided by the fastest Brave time was 1.02085. Launch loads were
+43.50–50.23. The 4,455.155 ms first Brave capture passed every audit
+and remains in the cohort. The guard adopted seven Brave roots and
+exited zero at 847,609,856 sampled bytes.
+
+Without an added settle, Vox won all seven pairs and took 17.10% less
+elapsed time by the paired median. The median lead was 171.671 ms and
+the median shortfall against 30% was 126.465 ms. The slowest Vox time
+divided by the fastest Brave time was 0.97602. Launch loads were
+41.95–43.48. The guard adopted seven Brave roots and exited zero at
+870,203,392 sampled bytes.
+
+The broad headless screenshot suite passed eight of eleven cases against
+Ladybird revision `963d46a829f`. The three known upstream differences
+in `inline-node`, `ordered-list` and `text-decorations` produced identical
+RGBA with both policies. The broad and repeated-lookup guards exited 1
+at 217,939,968 and 218,202,112 sampled bytes. The two targeted headless
+reftests, `first-letter-trailing-exclusions` and
+`modify-nodeValue-of-first-letter-styled-text`, matched their references
+pixel for pixel. Their guard exited zero at 215,711,744 sampled bytes.
+
 ## December 9 ASCII text chunk slicing
 
 Commit `91cf13a70` takes the rendered text's existing ASCII flag when
