@@ -51,11 +51,21 @@ static VoxPlatformFunctionRegistry *vox_platform_function_registry(void *source)
     // here would keep its global object alive for the lifetime of the agent.
     JSGlobalContextRef context = JSGlobalContextCreateInGroup(group, NULL);
     if (!context) return NULL;
+    // add(value, text) records a function's source text. add(value, name,
+    // true) records only its initial name: lookup then formats the text on
+    // first use, with this realm's intrinsics, exactly as an eager caller
+    // would have before page scripts ran. The first record for a function wins.
     JSStringRef source_text = JSStringCreateWithUTF8CString(
-        "(()=>{'use strict';const sources=new WeakMap(),originals=new WeakMap(),"
-        "set=WeakMap.prototype.set,get=WeakMap.prototype.get,has=WeakMap.prototype.has,apply=Reflect.apply;return["
-        "(value,text)=>{if(!apply(has,sources,[value]))apply(set,sources,[value,text]);},"
-        "value=>apply(get,sources,[value]),"
+        "(()=>{'use strict';const sources=new WeakMap(),names=new WeakMap(),originals=new WeakMap(),"
+        "set=WeakMap.prototype.set,get=WeakMap.prototype.get,has=WeakMap.prototype.has,apply=Reflect.apply,"
+        "sourceText=Function.prototype.toString,includes=String.prototype.includes,replace=String.prototype.replace,"
+        "nativeTemplate=apply(sourceText,Object.prototype.hasOwnProperty,[]);return["
+        "(value,text,lazy)=>{if(apply(has,sources,[value])||apply(has,names,[value]))return;"
+        "apply(set,lazy===true?names:sources,[value,text]);},"
+        "value=>{let text=apply(get,sources,[value]);if(text!==undefined||!apply(has,names,[value]))return text;"
+        "text=apply(sourceText,value,[]);if(!apply(includes,text,['[native code]']))"
+        "text=apply(replace,nativeTemplate,['hasOwnProperty',apply(get,names,[value])]);"
+        "apply(set,sources,[value,text]);return text;},"
         "(value,original,error)=>apply(set,originals,[value,[original,error]]),"
         "value=>apply(get,originals,[value])];})()");
     JSValueRef exception = NULL;
