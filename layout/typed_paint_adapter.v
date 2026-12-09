@@ -4884,6 +4884,13 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 	mut lines := []TextLine{cap: used.line_boxes.len}
 	mut paint_parent_pieces := []InlineBoxPiece{}
 	mut paint_parent_pieces_ready := false
+	// A text node's fragments on every line resolve colors against the same
+	// node and inline owner; resolve each context once per run of fragments.
+	mut context_node := unsafe { &Node(nil) }
+	mut context := css.ColorResolutionContext{}
+	mut selection_node := unsafe { &Node(nil) }
+	mut selection := TextSelectionStyle{}
+	mut selection_memo := SelectionStyleMemo{}
 	for line_index in 0 .. used.line_boxes.len {
 		line_box := unsafe { &used.line_boxes[line_index] }
 		// Reserve only text-bearing fragments. Growing these wide paint records
@@ -4946,11 +4953,9 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 			mut inline_shadow := ?BoxShadow(none)
 			mut inline_shadows := []BoxShadow{}
 			mut inline_node_id := i64(0)
-			mut color_context := color_resolution_context_for_typed_node(fragment.layout_node_, color)
 			// PaintableWithLines::compute_render_spans() uses the resolved
 			// -webkit-text-fill-color, not color, for ordinary glyph spans.
 			color = computed.webkit_text_fill_color()
-			color_context.current_color = color
 			decoration_color = computed.text_decoration_color()
 			decoration_style = computed_text_decoration_style(computed)
 			decoration_thickness = computed_text_decoration_thickness(computed, computed.font_size().to_double())
@@ -4970,10 +4975,30 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 			if !fragment.is_block_ellipsis() {
 				if inline_owner := inline_paint_owner(fragment.layout_node_) {
 					owner_computed := inline_owner.computed_values()
+					// Only an inline owner's background resolves against the
+					// fragment's context, and an absolute or transparent color
+					// (most inline owners) does not read it.
+					background_value_ignores_context := if value := owner_computed.typed_property_value(.background_color) {
+						value.color_ignores_resolution_context()
+					} else {
+						true
+					}
+					mut color_context := css.ColorResolutionContext{}
+					if !background_value_ignores_context {
+						if voidptr(context_node) != voidptr(fragment.layout_node_) {
+							context = color_resolution_context_for_typed_node(fragment.layout_node_, color)
+							context_node = fragment.layout_node_
+						}
+						color_context = context
+					}
+					color_context.current_color = color
 					background = computed_paint_color(owner_computed, .background_color, color_context, background)
 					background_color_clip = background_box_name(owner_computed.background_color_clip())
 					if owner := painted_owner_element(inline_owner) {
-						mut owner_color_context := color_resolution_context_for_typed_node(inline_owner, owner_computed.color())
+						// As for a box's own layers: only images that resolve colors or
+						// calculations need the owner's full context.
+						mut owner_color_context := paint_color_context_for_box(inline_owner, owner_computed,
+							owner_computed.color())
 						owner_color_context.current_color = owner_computed.color()
 						background_images = computed_background_image_layers(inline_owner, owner, owner_computed, owner_color_context)
 						inline_node_id = i64(owner.as_node().unique_id())
@@ -5151,7 +5176,13 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					has_trailing_whitespace: fragment.has_trailing_whitespace()
 				}
 				text_shadows: computed_chromium_text_shadows(fragment.layout_node_, computed)
-				selection_style: selection_style(fragment.layout_node_)
+				selection_style: if voidptr(selection_node) == voidptr(fragment.layout_node_) {
+					selection
+				} else {
+					selection_node = fragment.layout_node_
+					selection = selection_style_with_memo(fragment.layout_node_, mut selection_memo)
+					selection
+				}
 			}
 		}
 		mut box_decorations := []TextFragment{}
@@ -5271,22 +5302,57 @@ fn selection_style_has_styling(style TextSelectionStyle) bool {
 
 // A descendant without a matching ::selection rule has no cached pseudo
 // style of its own. Its highlight still inherits the nearest styled parent.
-fn selection_computed_properties(element &dom.Element) ?&css.ComputedProperties {
+fn selection_computed_properties(element &dom.Element, mut memo SelectionStyleMemo) ?&css.ComputedProperties {
+	mut visited := [selection_style_memo_size]u64{}
+	mut visited_count := 0
 	mut current := dom.AbstractElement.new(element, none)
 	for {
+		key := u64(voidptr(current.element()))
+		if memo.is_absent(key) { break }
 		if computed := css.computed_properties_for_pseudo_element(current.element(), .selection) {
 			return computed
 		}
-		current = current.element_to_inherit_style_from() or { return none }
+		if visited_count < selection_style_memo_size {
+			visited[visited_count] = key
+			visited_count++
+		}
+		current = current.element_to_inherit_style_from() or { break }
 	}
+	for index in 0 .. visited_count { memo.note_absent(visited[index]) }
 	return none
+}
+
+const selection_style_memo_size = 32
+
+// Elements whose highlight tree up to the root has no ::selection style, so
+// the fragments of one container stop at the first ancestor another fragment
+// already walked. Pages rarely style selections; without this every fragment
+// walked to the root.
+struct SelectionStyleMemo {
+mut:
+	absent [selection_style_memo_size]u64
+	count  int
+	next   int
+}
+
+fn (memo &SelectionStyleMemo) is_absent(element u64) bool {
+	for index in 0 .. memo.count {
+		if memo.absent[index] == element { return true }
+	}
+	return false
+}
+
+fn (mut memo SelectionStyleMemo) note_absent(element u64) {
+	memo.absent[memo.next] = element
+	memo.next = (memo.next + 1) % selection_style_memo_size
+	if memo.count < selection_style_memo_size { memo.count++ }
 }
 
 // Highlight colors and decorations inherit through the highlight tree. A
 // currentColor text color leaves the underlying fragment's color visible.
-fn selection_style_from_element(element &dom.Element) ?TextSelectionStyle {
+fn selection_style_from_element(element &dom.Element, mut memo SelectionStyleMemo) ?TextSelectionStyle {
 	element_layout := element.as_node().unsafe_layout_node() or { return none }
-	computed := selection_computed_properties(element) or { return none }
+	computed := selection_computed_properties(element, mut memo) or { return none }
 	context := css.color_resolution_context_for_layout_node(element_layout)
 	mut style := TextSelectionStyle{
 		colors_authored: computed.highlight_colors_authored()
@@ -5341,6 +5407,11 @@ fn selection_style_with_defaults(style TextSelectionStyle, defaults TextSelectio
 // Direct translation of Paintable::selection_style(), including the UA shadow
 // host fallback used by input controls.
 fn selection_style(node &Node) TextSelectionStyle {
+	mut memo := SelectionStyleMemo{}
+	return selection_style_with_memo(node, mut memo)
+}
+
+fn selection_style_with_memo(node &Node, mut memo SelectionStyleMemo) TextSelectionStyle {
 	default_style := TextSelectionStyle{
 		background_color: css.SystemColor.highlight(node.computed_values().color_scheme())
 	}
@@ -5348,13 +5419,13 @@ fn selection_style(node &Node) TextSelectionStyle {
 	mut element := dom_node.as_element() or {
 		dom_node.parent_element() or { return default_style }
 	}
-	if style := selection_style_from_element(element) {
+	if style := selection_style_from_element(element, mut memo) {
 		return selection_style_with_defaults(style, default_style)
 	}
 	if shadow_root := element.as_node().containing_shadow_root() {
 		if shadow_root.is_user_agent_internal() {
 			if host := shadow_root.host() {
-				if style := selection_style_from_element(host) {
+				if style := selection_style_from_element(host, mut memo) {
 					return selection_style_with_defaults(style, default_style)
 				}
 			}

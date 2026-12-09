@@ -9125,6 +9125,17 @@ pub fn (style_value StyleValue) absolutized(context ComputationContext) StyleVal
 	}
 }
 
+// Whether to_color() returns the same color for every resolution context:
+// absolute colors, `transparent` included. Callers can then skip building a
+// context, which resolves the element's color scheme and font metrics.
+pub fn (style_value &StyleValue) color_ignores_resolution_context() bool {
+	return match style_value {
+		ColorStyleValue { true }
+		RGBColorStyleValue { style_value.relative_origin_.len == 0 }
+		else { false }
+	}
+}
+
 pub fn (style_value &StyleValue) to_color(color_resolution_context ColorResolutionContext) ?Color {
 	return match style_value {
 		ColorFunctionStyleValue { style_value.to_color(color_resolution_context) }
