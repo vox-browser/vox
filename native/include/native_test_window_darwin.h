@@ -11,6 +11,7 @@ static IMP native_test_window_original_order;
 static IMP native_test_window_original_policy;
 static IMP native_test_window_original_main_menu;
 static IMP native_test_window_original_window_init;
+static IMP native_test_window_original_post_event;
 static NSWindow *native_test_window_hidden_host;
 static void (*native_test_window_start_hidden)(NSWindow *);
 
@@ -73,6 +74,16 @@ static id native_test_window_defer_device(id window, SEL selector, NSRect rect,
         rect, style, backing, YES);
 }
 
+// Sokol posts a synthetic application-activated event after creating its
+// window, a workaround for focus during a long init callback. AppKit then
+// runs its did-become-active work although the window server never
+// activated the application: 4.5-13 ms of the hidden capture.
+static void native_test_window_post_event(id application, SEL selector, NSEvent *event, BOOL at_start) {
+    if (event.type == NSEventTypeAppKitDefined && event.subtype == NSEventSubtypeApplicationActivated) return;
+    ((void (*)(id, SEL, NSEvent *, BOOL))native_test_window_original_post_event)(application, selector,
+        event, at_start);
+}
+
 static BOOL native_test_window_retains(const char *name) {
     const char *value = getenv(name);
     return value && strcmp(value, "1") == 0;
@@ -126,6 +137,11 @@ static void native_prepare_test_window_host(void (*start_hidden)(NSWindow *)) {
             native_test_window_original_window_init = method_setImplementation(
                 class_getInstanceMethod(NSWindow.class, @selector(initWithContentRect:styleMask:backing:defer:)),
                 (IMP)native_test_window_defer_device);
+        }
+        if (!native_test_window_retains("VOX_RETAIN_HIDDEN_CAPTURE_ACTIVATION_EVENT")) {
+            native_test_window_original_post_event = method_setImplementation(
+                class_getInstanceMethod(NSApplication.class, @selector(postEvent:atStart:)),
+                (IMP)native_test_window_post_event);
         }
     } else {
         native_test_window_screen = native_test_window_other_screen(NSScreen.screens,
@@ -188,6 +204,11 @@ void native_finish_test_window(void) {
         method_setImplementation(class_getInstanceMethod(NSWindow.class,
             @selector(initWithContentRect:styleMask:backing:defer:)), native_test_window_original_window_init);
         native_test_window_original_window_init = NULL;
+    }
+    if (native_test_window_original_post_event) {
+        method_setImplementation(class_getInstanceMethod(NSApplication.class,
+            @selector(postEvent:atStart:)), native_test_window_original_post_event);
+        native_test_window_original_post_event = NULL;
     }
     native_test_window_original_activate = NULL;
     native_test_window_original_order = NULL;

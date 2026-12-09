@@ -60,6 +60,8 @@ int main(void) {
             @selector(setMainMenu:)));
         IMP window_init = method_getImplementation(class_getInstanceMethod(NSWindow.class,
             @selector(initWithContentRect:styleMask:backing:defer:)));
+        IMP post_event = method_getImplementation(class_getInstanceMethod(NSApplication.class,
+            @selector(postEvent:atStart:)));
         NSScreen *expected = native_test_window_other_screen(NSScreen.screens,
             NSEvent.mouseLocation, NSScreen.mainScreen);
         const char *show = getenv("VOX_SHOW_TEST_WINDOW");
@@ -78,6 +80,22 @@ int main(void) {
         } else {
             assert([argument_open isEqual:@"NO"]);
         }
+        // The hidden host drops Sokol's synthetic activation event; other events still post.
+        BOOL drops_activation = !windowed && !native_test_window_retains("VOX_RETAIN_HIDDEN_CAPTURE_ACTIVATION_EVENT");
+        NSEvent *activation = [NSEvent otherEventWithType:NSEventTypeAppKitDefined location:NSZeroPoint
+            modifierFlags:0x40 timestamp:0 windowNumber:0 context:nil
+            subtype:NSEventSubtypeApplicationActivated data1:0 data2:0];
+        NSEvent *defined = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+            modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:7 data1:0 data2:0];
+        [NSApp postEvent:activation atStart:YES];
+        [NSApp postEvent:defined atStart:NO];
+        BOOL saw_activation = NO, saw_defined = NO;
+        for (NSEvent *event; (event = [NSApp nextEventMatchingMask:NSEventMaskAppKitDefined | NSEventMaskApplicationDefined
+                                  untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES]);) {
+            saw_activation |= event.type == NSEventTypeAppKitDefined && event.subtype == NSEventSubtypeApplicationActivated;
+            saw_defined |= event.type == NSEventTypeApplicationDefined && event.subtype == 7;
+        }
+        assert(saw_defined && saw_activation == !drops_activation);
         // The hidden accessory host has no menu bar; Sokol's Quit menu is not published.
         NSMenu *menu = [[NSMenu alloc] init];
         NSApp.mainMenu = menu;
@@ -123,6 +141,8 @@ int main(void) {
             @selector(setMainMenu:))) == main_menu);
         assert(method_getImplementation(class_getInstanceMethod(NSWindow.class,
             @selector(initWithContentRect:styleMask:backing:defer:))) == window_init);
+        assert(method_getImplementation(class_getInstanceMethod(NSApplication.class,
+            @selector(postEvent:atStart:))) == post_event);
         NSWindow *later = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         assert(later.windowNumber > 0);
@@ -138,7 +158,7 @@ int main(void) {
         assert(NSMinX(window.frame) == NSMinX(left.visibleFrame));
         [window close];
         [window release];
-        printf("PASS display selection, viewport placement, inactive capture, argument, menu and window-device policy, early connection and startup-hook restoration (%lu live displays)\n",
+        printf("PASS display selection, viewport placement, inactive capture, argument, activation, menu and window-device policy, early connection and startup-hook restoration (%lu live displays)\n",
             (unsigned long)NSScreen.screens.count);
         [primary release];
         [left release];
