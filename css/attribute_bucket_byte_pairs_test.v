@@ -249,3 +249,105 @@ fn test_attribute_pair_collection_prunes_only_proven_false_rules_and_preserves_s
 	assert original.len == 10 && filtered.len == 10
 	for i, rule in original { assert voidptr(filtered[i].rule) == voidptr(rule.rule) }
 }
+
+fn test_recorded_attribute_bucket_summaries_answer_like_the_live_selector_walk() {
+	selectors := ['[data-x*=absent]', '[data-x^=Alpha]', '[data-x$=US]', '[data-x="Alpha two"]',
+		'[data-x~=two]', '[data-x|=en]', '[data-x*=ALPHA i]', '[data-x*=ab]', '[data-x*=a]',
+		'[data-x=""]', '[data-x]', 'div[data-x*=absent]', 'div.c#i[data-x*=absent]',
+		'*[data-x*=tent][data-x*=absent]', '[data-x*=absent][data-other*=absent]',
+		'[data-x*=absent]:hover', '[data-x*=absent]:is(div)', 'main [data-x*=absent]',
+		'[*|data-x*=absent]', '[DATA-X*=absent]', '[data-x*=absent]::before']
+	values := ['', 'a', 'ab', 'content', 'Alpha two en-US', 'absent', 'ABSENT', 'x'.repeat(40)]
+	for text in selectors {
+		for name in ['data-x', 'DATA-X'] {
+			for kind in 0 .. 6 {
+				mut rule := pair_bucket_rule(1, text)
+				match kind {
+					0 {}
+					1 { rule.scope_rule = &CSSRule{} }
+					2 { rule.container_rule = &CSSRule{} }
+					3 { rule.slotted = true }
+					4 { rule.contains_part_pseudo_element = true }
+					else { rule.contains_pseudo_element = true }
+				}
+				summary := attribute_bucket_summary(rule, name)
+				assert summary.describes(rule), text
+				for value in values {
+					mut live_pairs := AttributeBucketBytePairs{}
+					mut summary_pairs := AttributeBucketBytePairs{}
+					assert summary.rule_is_impossible(rule, value, mut summary_pairs) == attribute_bucket_rule_is_impossible(rule,
+						name, value, mut live_pairs), '${text} ${name} ${kind} ${value}'
+				}
+			}
+		}
+	}
+}
+
+fn test_recorded_attribute_bucket_summaries_follow_their_rule_and_selector_storage() {
+	mut rule := pair_bucket_rule(1, '[data-x*=absent]')
+	summary := attribute_bucket_summary(rule, 'data-x')
+	assert summary.describes(rule)
+	assert !summary.describes(pair_bucket_rule(1, '[data-x*=absent]'))
+	rule.selector = selector_from_text('[data-x*=tent]')
+	assert !summary.describes(rule)
+}
+
+fn attribute_bucket_collected_indexes(computer &StyleComputer, scope &StyleScope, element &dom.Element) []uint {
+	mut attempted := PseudoClassBitmap{}
+	mut indexes := style_computer_collect_matching_rules_in_scope(computer, dom.AbstractElement.new(element,
+		none), .author, mut attempted, none, scope).map(it.rule.rule_index)
+	indexes.sort()
+	return indexes
+}
+
+fn attribute_bucket_oracle_indexes(element &dom.Element, rules []&MatchingRule) []uint {
+	mut indexes := []uint{}
+	for rule in rules {
+		mut context := MatchContext{collect_per_element_selector_involvement_metadata: true}
+		if matches(rule.selector, element, none, mut context, none, none, .normal, none) {
+			indexes << rule.rule_index
+		}
+	}
+	indexes.sort()
+	return indexes
+}
+
+fn test_attribute_buckets_built_by_the_rule_cache_collect_like_the_full_matcher() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut target := document.create_element('a')!
+	mut scope := css_style_scope_for_document(document)
+	scope.populate_new_rule_cache()
+	mut cache := scope.rule_cache_for_cascade_origin(.author, none) or { panic('no cache') }
+	mut rules := []&MatchingRule{}
+	for i, text in ['[href^="https://ads.example/"]', '[href*="/afu.php"]', '[href^="item?id="]',
+		'[href$=".pdf"]', '[href="from?site=example.com"]', '[href*=ITEM i]', '[href]', '[href*=x]',
+		'[href^="https://news.example/"]:hover', 'div [href*=item]', '[href^="//look.example/offer"]',
+		'[href*=tem][href*=absent]', '[href~=two]', '[href|=en]'] {
+		rule := pair_bucket_rule(uint(i), text)
+		rules << rule
+		cache.add_rule(rule, none, false)
+	}
+	bucket := cache.rules_by_attribute_name['href'] or { panic('no href bucket') }
+	assert bucket.len >= 8
+	assert cache.attribute_bucket_summaries_['href'] or { panic('no summaries') }.len == bucket.len
+	computer := StyleComputer.new(document)
+	values := ['item?id=46242321', 'https://ads.example/x', 'https://ADS.example/', 'from?site=example.com',
+		'/afu.php?x', 'doc.pdf', 'en-US', 'one two three', '', 'x'.repeat(600)]
+	for value in values {
+		target.set_attribute_value('href', value)
+		assert attribute_bucket_collected_indexes(computer, scope, target) == attribute_bucket_oracle_indexes(target,
+			rules), value
+	}
+	// A replaced selector no longer matches its recorded summary.
+	rules[1].selector = selector_from_text('[href*=tem]')
+	rules[2].selector = selector_from_text('[href^="absent"]')
+	for value in values {
+		target.set_attribute_value('href', value)
+		assert attribute_bucket_collected_indexes(computer, scope, target) == attribute_bucket_oracle_indexes(target,
+			rules), value
+	}
+	target.remove_attribute('href')
+	assert attribute_bucket_collected_indexes(computer, scope, target) == attribute_bucket_oracle_indexes(target,
+		rules)
+}

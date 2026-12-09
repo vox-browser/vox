@@ -11372,6 +11372,9 @@ pub mut:
 	rules_by_animation_keyframes map[string]&KeyFrameSet
 	pseudo_subject_index_ready_ bool
 	pseudo_subject_index_ &PseudoSubjectRuleIndex = unsafe { nil }
+	// attribute_bucket_byte_pairs.v: selector summaries parallel to the
+	// rules_by_attribute_name buckets, recorded as rules are added.
+	attribute_bucket_summaries_ map[string][]AttributeBucketSummary
 }
 
 @[heap]

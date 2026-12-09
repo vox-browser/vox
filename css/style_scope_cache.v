@@ -203,7 +203,7 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 	}
 	last_compound_selector := compound_selectors[compound_selectors.len - 1]
 	if attribute_name := style_scope_attribute_before_tag_bucket(last_compound_selector) {
-		style_scope_push_rule(mut cache.rules_by_attribute_name, attribute_name, matching_rule)
+		cache.push_attribute_bucket_rule(attribute_name, matching_rule)
 		record_attribute_before_tag_bucket(matching_rule.selector)
 		return
 	}
@@ -258,7 +258,7 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 		}
 	}
 	if required_attribute != '' {
-		style_scope_push_rule(mut cache.rules_by_attribute_name, required_attribute, matching_rule)
+		cache.push_attribute_bucket_rule(required_attribute, matching_rule)
 		return
 	}
 
@@ -284,7 +284,7 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 		for i in 0 .. last_compound_selector.simple_selectors.len {
 			simple_selector := &last_compound_selector.simple_selectors[i]
 			if simple_selector.type_ == .attribute {
-				style_scope_push_rule(mut cache.rules_by_attribute_name, simple_selector.attribute().qualified_name.name.lowercase_name, matching_rule)
+				cache.push_attribute_bucket_rule(simple_selector.attribute().qualified_name.name.lowercase_name, matching_rule)
 				return
 			}
 		}
@@ -2722,7 +2722,7 @@ fn style_scope_add_subject_rules_to_run(style_computer &StyleComputer, abstract_
 			for attribute in attrs.attrs {
 				name := rule_cache_attribute_bucket_name(attribute.name())
 				if bucket := borrowed_string_rule_bucket(cache.rules_by_attribute_name, name) {
-					style_scope_add_attribute_bucket_rules_to_run(style_computer, abstract_element, name, bucket, rule_root, shadow_root, element_shadow_root, mut rules_to_run)
+					style_scope_add_summarized_attribute_bucket_rules_to_run(style_computer, abstract_element, name, bucket, cache.attribute_bucket_summaries(name), rule_root, shadow_root, element_shadow_root, mut rules_to_run)
 				}
 			}
 		}
