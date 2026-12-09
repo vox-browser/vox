@@ -73066,3 +73066,46 @@ this bundle measures about 17.60 billion, against about 17.44 billion for the
 `a5112fc27` cohort above. The bundle includes other sessions' commits since
 then and the seeds were rebuilt, so the two are not a matched comparison.
 Brave's earlier median was about 17.0 billion.
+
+### Outer heights in measurement keys (2026-12-09)
+
+After `27a1de94b`, the composer's buttons, links and grid wrappers were still
+recorded about 34 times per pass with few hits. Their keys differed only in
+the stored heights of distant ancestors (for example 740×0, 740×52 and
+740×168 for the same button). The existing proof that lets an entry ignore
+those heights rejected two input kinds. `cfdaedd99` admits them:
+
+- an absolutely positioned descendant whose containing and static-position
+  blocks are inside the captured subtree (the root itself stays rejected);
+- a grid whose explicit row tracks contain no percentage. Its rows size
+  against its own block size, which is keyed for the root and produced
+  inside the subtree otherwise. The automatic-height seed keeps implicit
+  auto rows only.
+
+A complete pass of the hydrated fixture fell from 68.7 to 51.7 million
+instructions. Display lists matched for both ChatGPT fixtures and all 347
+Brave parity inputs. Controls:
+`VOX_RETAIN_ABSOLUTE_MEASUREMENT_HEIGHT_REJECTIONS` and
+`VOX_RETAIN_EXPLICIT_GRID_ROW_HEIGHT_REJECTIONS`.
+
+Same-bundle cohort on the built-in display (`cfdaedd99`, same protocol as
+above, host load 7–14):
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 17,912,160,717 | 17,537,324,374 |
+| 2 | 17,714,686,462 | 16,885,135,970 |
+| 3 | 17,547,180,656 | 16,870,078,590 |
+| 4 | 17,070,898,052 | 17,200,073,994 |
+| 5 | 17,859,795,851 | 16,955,279,288 |
+| 6 | 17,508,580,715 | 16,894,799,825 |
+| 7 | 17,884,775,951 | 17,333,383,950 |
+
+The candidate median (16,955,279,288) is 4.29% lower, lower in six of seven
+pairs. The ranges overlap, so this is not an acceptance result. Most of the
+difference lies in script intervals between frame markers, which move by more
+than a billion instructions either way between pairs. The part attributable
+to this change is the absolute-descendant layout phase. Per visit it fell
+from 341–438 million to about 231 million instructions in the examined pairs
+(−110 to −208 million, about 0.6–1.2%). Every run matched the reference pixels
+and content.
