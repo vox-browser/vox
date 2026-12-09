@@ -73018,3 +73018,51 @@ change.
 `.a.b:where(.c:where(*) *)` rules): a full style pass of the fixture fell
 about 0.8% with identical computed-style digests on the fixture and the 347
 Brave inputs.
+
+### Composer measurement snapshots (2026-12-09)
+
+The composer form was laid out about 230 times per complete layout pass
+because every grid/flex measurement snapshot containing it was rejected. A
+throwaway build that admitted every rejected kind in measurement snapshots
+lowered a complete pass of the hydrated fixture from 101.5 to 62.5 million
+instructions. No single kind helped by itself; removing any one of five kinds
+undid the gain. `27a1de94b` admits those kinds with their inputs validated:
+
+- a textarea's or text input's UA editor tree and its empty-editable text.
+  Only disposable probes consume these snapshots, because committed layout of
+  a text control records the inner layout that typing relayout reuses;
+- same-document `<use>` icons, validated by the identities and attributes of
+  the clone in the use's shadow root. This applies to within-pass measurement
+  snapshots only, not to SVG trees retained across passes;
+- absolute insets that are a `calc()` of a single px length (`calc(5px)`);
+- relative insets that are each `auto` or a zero length (`left:0;right:0`).
+
+A complete fixture pass fell from 102.1 to 68.1 million instructions. Display
+lists matched with and without the change for both ChatGPT fixtures and all
+347 Brave parity inputs.
+
+Same-bundle cohort on the built-in display (`16f1e7caf`, which contains
+`27a1de94b`): a cold visit plus three chained seeding visits, then seven
+alternating pairs measured lookup-only from the final seed. The control
+sets `VOX_RETAIN_TEXT_CONTROL_MEASUREMENT_REJECTIONS`,
+`VOX_DISABLE_MEASUREMENT_SVG_USE`,
+`VOX_RETAIN_CALCULATED_ABSOLUTE_MEASUREMENT_INSETS` and
+`VOX_RETAIN_ZERO_RELATIVE_INSET_REJECTIONS`.
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 17,946,542,719 | 17,591,793,664 |
+| 2 | 17,944,342,184 | 17,620,242,287 |
+| 3 | 17,742,354,519 | 17,587,008,600 |
+| 4 | 17,989,264,702 | 17,571,039,289 |
+| 5 | 17,961,604,440 | 17,608,408,661 |
+| 6 | 18,117,528,886 | 17,602,366,897 |
+| 7 | 17,970,467,848 | 17,614,732,126 |
+
+The candidate median (17,602,366,897) is 2.00% lower. It was lower in all
+seven pairs, and the highest candidate count is below the lowest control
+count. Every run matched the reference pixels and content. The repeat visit on
+this bundle measures about 17.60 billion, against about 17.44 billion for the
+`a5112fc27` cohort above. The bundle includes other sessions' commits since
+then and the seeds were rebuilt, so the two are not a matched comparison.
+Brave's earlier median was about 17.0 billion.
