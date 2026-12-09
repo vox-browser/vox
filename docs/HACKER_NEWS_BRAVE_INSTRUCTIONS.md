@@ -1,5 +1,72 @@
 # Hacker News instructions against Brave, 2026-11-01
 
+## 2026-12-09 (evening): toward 1.9B
+
+Goal: launch through PNG at or below 1.9B coalition instructions. Not reached:
+the acceptance cohort below has a Vox median of 2,033,282,468.
+
+**Cohort.** The canonical seven-pair command, launch scope, on shared bundle
+`bc1c1a347` (Vox SHA-256 `709d02e3…`, VoxAdblockWorker `9b16ec01…`; built
+from a dirty tree that included other sessions' uncommitted CSS and paint
+edits) against Brave 1.100.62. Host: 18 CPUs, load 10.6/14.1/18.7. OS file and
+shader caches were retained. All 14 launches matched the reference pixels and
+all 30 stories and exited zero; the guard exited zero.
+
+| Pair | Vox | Brave (lower bound) |
+| ---: | ---: | ---: |
+| 1 | 2,033,282,468 | 7,935,833,049 |
+| 2 | 2,034,673,075 | 7,658,912,733 |
+| 3 | 2,021,552,900 | 7,592,022,498 |
+| 4 | 2,042,753,629 | 7,730,067,247 |
+| 5 | 2,023,706,471 | 7,699,883,575 |
+| 6 | 2,014,461,783 | 7,582,302,544 |
+| 7 | 2,048,852,795 | 7,673,617,226 |
+
+Medians 2,033,282,468 and 7,673,617,226; the conservative ratio is 0.270
+(2,048,852,795 / 7,582,302,544), so the 10% gate passes. The morning cohort's
+median was 2,382,094,957.
+
+**Changes and same-binary controls** (Vox-only launches through
+`hacker_news_browser_instructions.run_browser`, exact pixels throughout):
+
+| Commit | Change | Paired effect |
+| --- | --- | ---: |
+| `673ae0d8a` | Restore the libdeflate/pixel-run snapshot PNG compressor | about −200M (Vox-only pilots, 2.38B → 2.14–2.19B) |
+| `90c4d9d92` | Metal document pipelines on first use (`VOX_EAGER_GG_METAL_PIPELINES=1`) | −17 to −29M |
+| `ba66e7f87` | Stored (level 0) adblock engine and metadata gzip members, copied instead of inflated (`VOX_INFLATE_STORED_ADBLOCK_GZIP=1`) | −11 to −21M; −35M against the compressed assets (harness) |
+| `3caa1efdc` | Platform function `toString` text formatted on first use (`VOX_EAGER_PLATFORM_FUNCTION_SOURCE=1`) | −1 to −4M |
+| `bca791561` | No payload CRC for the app bundle's adblock snapshot (`VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT=1`) | −22.0M (6/6) |
+| `bc1c1a347` | Direct WeakMap calls in the platform function registry | −7.2M in `javascript_document_bindings` |
+
+All four controls together added a paired median of 90.1M on `bc1c1a347`.
+
+**Where it goes now** (main-thread samples and per-process counts): Vox about
+1.85B and its adblock worker about 0.2B. On the main thread: layout ~20%,
+JavaScript runtime setup ~17%, final frame ~11% (CoreGraphics glyph raster
+for parity), style ~11%, AppKit launch ~11%. The platform-function marking
+walk still costs about 38M (`VOX_PLAIN_BRIDGE_FUNCTION_SOURCE=1` removes it
+and its toString behavior); its time is reflection over every platform
+object, not the text. The final-frame stage of `bc1c1a347` was about 30M
+above `aecd9a348`'s, with only documentation and these JavaScript/adblock
+commits in between; the dirty tree's in-progress paint edits are the likely
+cause.
+
+Measured and rejected: one JSC GC marker and a 32 MB small-heap minimum (no
+reliable change), a cold filter worker (no change), and caching CoreText
+family queries (14 queries, 16M, mostly one-time registry warm-up). A Mini VM
+heap growth factor of 2 instead of 1.10 saved 17.7M (5/5) but trades the
+compact-heap RAM policy from `72c486f9c`, so it is not applied. JSC bytecode
+caching through `JSScript` is unavailable: it requires a system data-vault
+cache directory. Disabling the FTL or DFG tier saved roughly 25M each; the
+compiled functions are the marking walk's.
+
+**Cold launches.** The 8.23B first launch in the morning cohort was
+`MTLCompilerService` compiling Vox's Metal shaders and pipelines after a miss
+in the per-app shader cache, inside Vox's coalition; the Vox process itself
+counted its usual ~2.17B. It recurred in about 2 of 35 launches and did not
+track bundle publication. Pipelines created on first use leave the cold path
+fewer pipelines to compile; that effect was not measured.
+
 ## 2026-12-09: instructions and RAM against Brave
 
 Measured on shared production bundle `cbe38f7dd` (Vox SHA-256 `622e5f63…`)
