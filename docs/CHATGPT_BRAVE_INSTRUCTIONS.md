@@ -72396,3 +72396,55 @@ Windowed acceptance on the built-in display remains open. The next
 layout lever is relayout roots: let body-level and
 recordless origins relay out a bounded subtree instead of the whole
 geometry pass.
+
+#### Windowed results on the built-in display (2026-12-09)
+
+This used managed head `9e445218e`, executable SHA-256
+`efd764f7b38f34b9e42616768eee968c952ebf8c026bd931374244e82ac9fe62`.
+The control set every kill switch from the commits above and
+`VOX_LIBJS_NATIVE_COMPILER_PATH_UNCACHED=1` (`7b6cb254f`, which resolves
+the native compiler's PATH entry once per process instead of once per
+batch). The candidate used the defaults. All 28 captures passed pixel,
+content, ownership and built-in display checks. Both guards exited
+zero, with peak sampled RSS of 780,779,520 and 655,572,992 bytes. One-minute load was 6–11.
+
+| Cohort | Control median | Candidate median | Change | Candidate lower |
+| --- | ---: | ---: | ---: | ---: |
+| Cold, 7 pairs | 23,101,885,491 | 22,859,889,698 | −1.05% | 5 / 7 |
+| Warm (compiler-disabled cache, 4,394–4,401 hits), 7 pairs | 22,313,780,853 | 22,400,192,421 | +0.39% | 3 / 7 |
+
+Two cold visits compiled about twice as many native bodies as the
+rest (9,097 and 9,323). The warm cohort removes that variable and
+shows no change. The commits stay enabled: they remove complete
+layout tree rebuilds and keep exact pixels, but they give no
+measurable launch gain.
+
+A windowed diagnostic confirmed the offscreen picture. Every
+post-hydration update ran in place, yet incremental relayout still
+rejected each pass with `no-root`. Relayout records exist only for
+boxes that establish independent formatting contexts. The changes
+sit in `body`'s block flow, or under a rebuilt grid with no record.
+
+`VOX_BROWSER_CHROME_DIAGNOSTICS` (`9e445218e`) showed about 42 UI2
+chrome rebuilds per load, 39 of them from the compilation-progress
+percentage. The roughly 250K instructions per frame of
+`browser_chrome` go into assembling and comparing the chrome state,
+not into rebuilds.
+
+Untraced stack samples of the main thread, three windowed loads with
+2,002 busy samples in total:
+
+- Benchmark checkpoint `eprintln` writes, blocking on the harness's
+  stderr pipe: about 17%.
+- Synchronous bytecode-cache publication (`writev`, `close`,
+  `rename`, `open`, `mkdir`) on first visits: about 16%.
+- LibJS execution: 13%.
+- Painting: 10%.
+- GC: 6%.
+- Style: 2.4%. The instrumented `style_*` stage totals are dominated by
+  counter-read overhead (about 25,000 nested substage boundaries per
+  load).
+
+Per-thread counters near capture attributed 19.4 of the process's
+21.5 billion instructions to the main thread, and 0.69 billion went
+to the helper process.
