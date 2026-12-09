@@ -179,3 +179,35 @@ fn test_combined_pseudo_candidates_follow_layer_edits_and_keep_manually_added_la
 	assert scope.has_indexed_candidate_rule_for_pseudo_element(after, .after)
 	assert !scope.generated_pseudo_has_no_content_candidates(after, computer)
 }
+
+// SVG elements take the same preflight: without a rule that can set content
+// their ::before is not matched, and a content rule still creates it.
+fn test_content_candidate_preflight_covers_svg_elements() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.set_document_type(.html)
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut root := document.create_element('html')!
+	mut svg := document.create_element_ns('http://www.w3.org/2000/svg', 'svg')!
+	mut path := document.create_element_ns('http://www.w3.org/2000/svg', 'path')!
+	path.set_attribute_value('class', 'icon')
+	mut document_node := document.as_node()
+	document_node.append_child(root.as_node())!
+	mut root_node := root.as_node()
+	root_node.append_child(svg.as_node())!
+	mut svg_node := svg.as_node()
+	svg_node.append_child(path.as_node())!
+	add_document_author_style_sheet(document, '*,:before,:after{box-sizing:border-box}svg ::before{color:red}.icon::after{content:"x"}')
+	computer := css_style_computer_for(document)
+	scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	before := dom.AbstractElement.new(path, dom.PseudoElement.before)
+	assert scope.generated_pseudo_has_no_content_candidates(before, computer)
+	assert computer.compute_style_impl(before, .create_pseudo_element_style_if_needed, none, scope) == none
+	// An ordinary query still matches the color rule.
+	assert computer.compute_style(before).property(.color, .no)?.css_text != ''
+	after := dom.AbstractElement.new(path, dom.PseudoElement.after)
+	assert !scope.generated_pseudo_has_no_content_candidates(after, computer)
+	created := computer.compute_style_impl(after, .create_pseudo_element_style_if_needed, none, scope) or { panic('svg content') }
+	assert created.property(.content, .no)?.css_text.contains('x')
+}

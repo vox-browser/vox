@@ -6,6 +6,9 @@ import os
 
 const disable_generated_pseudo_content_candidates = os.getenv('VOX_DISABLE_GENERATED_PSEUDO_CONTENT_CANDIDATES') != ''
 const generated_pseudo_content_diagnostics = os.getenv('VOX_GENERATED_PSEUDO_CONTENT_DIAGNOSTICS') != ''
+// VOX_GENERATED_PSEUDO_HTML_ONLY=1 matches ::before and ::after of foreign
+// elements without the content-candidate preflight.
+const generated_pseudo_html_only = os.getenv('VOX_GENERATED_PSEUDO_HTML_ONLY') == '1'
 
 __global generated_pseudo_content_candidates_reported bool
 __global generated_pseudo_content_attempts u64
@@ -106,7 +109,9 @@ fn (scope &StyleScope) generated_pseudo_has_no_content_candidates(element dom.Ab
 		if element.computed_properties() != none { generated_pseudo_content_published++ }
 	}
 	node := element.element().as_node()
-	if !element.element().is_html_element() || node.root().is_shadow_root()
+	// The proof reads only the rules, so it holds for SVG and other foreign
+	// elements as for HTML ones.
+	if (generated_pseudo_html_only && !element.element().is_html_element()) || node.root().is_shadow_root()
 		|| element.element().shadow_root() != none || node.assigned_slot_internal() != none {
 		return false
 	}
