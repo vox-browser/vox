@@ -73529,3 +73529,45 @@ against 150,763,894,974. In pairs 6 and 7 a check missed the seeded
 decisions and started the worker (about 180 million). The seed holds only
 the last seeding visit's decisions; requests that appear in only some visits
 miss it, where a returning user's profile accumulates them over visits.
+
+### Repeat visit below Brave with the 10% gate (2026-12-09)
+
+The seed chain now carries the filter-decision file through its seeding
+visits as it carries the native cache, so a measured visit starts from the
+decisions a returning profile accumulated (289 lines here, unchanged after
+the first seeding visit). Bundle `bc1c1a347` also contains other sessions'
+commits since `adfde73c1`: `bca791561` (adblock snapshot CRC at launch) and
+`bc1c1a347` (platform WeakMap calls).
+
+Same-bundle cohort for `adfde73c1` (control
+`VOX_PREPARE_KNOWN_FILTER_ORIGINS=1`, load 10–14): candidate median
+14,466,469,431 against control 14,631,138,666 (−1.13%, lower in five of
+seven pairs).
+
+Matched cohort against Brave on `bc1c1a347` (launch through encoded document
+PNG; frozen archive; LibJS; repeat visit with the native, compiled-stylesheet
+and filter-decision caches seeded; Brave fresh; built-in display; load
+11–14, 34 during the last Brave launch):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 14,454,255,365 | 16,927,328,730 |
+| 2 | 14,673,697,720 | 17,092,767,965 |
+| 3 | 14,483,359,454 | 17,011,227,101 |
+| 4 | 14,432,976,856 | 16,845,226,841 |
+| 5 | 14,366,760,010 | 17,093,001,469 |
+| 6 | 14,470,025,980 | 17,051,220,942 |
+| 7 | 14,549,299,614 | 17,189,203,494 |
+
+Vox's median upper count (14,470,025,980) is **15.14%** below Brave's median
+lower count (17,051,220,942). Vox was lower in all seven pairs. Its highest
+count (14,673,697,720) is **12.89%** below Brave's lowest (16,845,226,841),
+and the default 10% gate holds: `10 * 14,673,697,720 = 146,736,977,200 <=
+9 * 16,845,226,841 = 151,607,041,569`. Every Vox visit ran without the filter
+worker (2 coalition tasks, no instructions outside the browser process) and
+rendered 13–16 frames. All fourteen captures matched the reference pixels
+and content, and no run failed.
+
+Scope: this is the frozen homepage as a repeat visit whose profile caches
+are seeded; Brave runs fresh. The cold first visit still takes about
+18.9 billion instructions, more than Brave. The live site was not measured.

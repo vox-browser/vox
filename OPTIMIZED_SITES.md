@@ -359,6 +359,7 @@ See the
 | CNN homepage (provisional) | 2026-11-01 | 7 | Median | 21,805,542,771 | 32,665,051,523 | **33.25%** | 1,234.0 | 1,031.5 | 33.1–35.9 live | 29.3–35.5 live (no canvas frames) | — | [Comparison](docs/CNN_INSTRUCTIONS.md), [receipts](docs/benchmark-results/cnn-home-thirty-percent-2026-11-01.json), [2026-11-05 FPS](docs/OPTIMIZED_SITES_SCROLL_FPS.md#current-build-2026-11-05) |
 | Wikipedia portal (www.wikipedia.org) | 2026-11-01 | 7 | Median | 6,686,475,010 | 9,702,898,348 | **31.09%** | 515.1 | 614.2 | 59.2–59.8 live | 59.5–59.7 live | 59.57–59.79 frozen | [Audit](docs/OPTIMIZED_SITES_AUDIT.md), [comparison](docs/WIKIPEDIA_BRAVE_INSTRUCTIONS.md), [2026-11-05 FPS](docs/OPTIMIZED_SITES_SCROLL_FPS.md#current-build-2026-11-05) (frozen-fixture Vox 3.1–3.6 FPS on 2026-11-01) |
 | vlang.io (CLI protocol) | 2026-11-01 | 7 | Mean | 8.630 billion | 10.500 billion | **17.81%** | 709.6 | 668.9 | 52.3–54.5 live | 54.8–55.7 live | 59.49–59.79 frozen | [Audit](docs/OPTIMIZED_SITES_AUDIT.md), [comparison](docs/VLANG_RENDERING_INSTRUCTIONS.md), [2026-11-05 FPS](docs/OPTIMIZED_SITES_SCROLL_FPS.md#current-build-2026-11-05), [GPU canvas](docs/VLANG_GPU_PASS.md) (frozen-fixture Vox 0.8–0.9 FPS on 2026-11-01) |
+| ChatGPT homepage (frozen, scripted, LibJS, repeat visit) | 2026-12-09 | 7 | Median | 14,470,025,980 | 17,051,220,942 | **15.14%** | — | — | — | — | — | Launch through document PNG; Vox native, stylesheet and filter-decision caches seeded, Brave fresh; highest Vox 12.89% below lowest Brave; first visit not below Brave. Shared build `bc1c1a347`. [Comparison](docs/CHATGPT_BRAVE_INSTRUCTIONS.md#repeat-visit-below-brave-with-the-10-gate-2026-12-09) |
 | GitHub /vlang/v (frozen, script-free) | 2026-11-08 | 7 | Max Vox / min Brave | 8,516,462,391 | 10,718,007,194 | **20.54%** | — | — | — | — | — | [Comparison](docs/GITHUB_BRAVE_INSTRUCTIONS.md), c35 pinned executable `f30a1422`; launch through document PNG (Vox teardown included), observed process-tree lower bounds; native and deferred regressions pass; c35 optimizations are now in newer shared build `23d3335d`, whose instruction cohort has not been rerun |
 
 **Hacker News render time (2026-12-01).** Seven fresh launches per mode
@@ -780,12 +781,18 @@ Stack Overflow's
 [Linux optimization](docs/STACKOVERFLOW_LINUX_PERFORMANCE.md) compares two Vox
 versions using Cachegrind instruction references, rather than Vox against Brave.
 
-[ChatGPT](docs/CHATGPT_BRAVE_INSTRUCTIONS.md) (chatgpt.com) has not established
-lower instruction counts than Brave. The latest complete seven-pair cohort on the
-frozen homepage records median observed counts of **30,006,382,557 for Vox** and
-**16,334,249,687 for Brave** (lower bound): the conservative ratio is **1.8651×**
-and the 5% advantage target fails. All fourteen captures match the retained
-document PNG exactly. The current target is 20B instructions; see the
+[ChatGPT](docs/CHATGPT_BRAVE_INSTRUCTIONS.md#repeat-visit-below-brave-with-the-10-gate-2026-12-09)
+(chatgpt.com, frozen homepage, LibJS) uses fewer instructions than Brave on a
+repeat visit. On shared build `bc1c1a347`, seven alternating pairs from launch
+through the encoded document PNG record median counts of **14,470,025,980 for
+Vox** (upper bound) and **17,051,220,942 for Brave** (lower bound): **15.14%**
+fewer. The highest Vox count is 12.89% below the lowest Brave count, so the
+default 10% gate holds. Vox's native, compiled-stylesheet and filter-decision
+caches are seeded from earlier visits, as a returning profile has them; Brave
+runs fresh. The first visit (about 18.9 billion) still uses more instructions
+than Brave, and the live site was not measured. All fourteen captures match the
+reference pixels and content. The November 5 cold cohort (30.0 billion against
+16.3 billion) is retained in the
 [sealed-profile receipt](docs/performance/chatgpt-sealed-profile-20261105.json).
 
 ## Forum/news rendering coverage
