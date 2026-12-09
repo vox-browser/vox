@@ -17,6 +17,14 @@ fn test_collection_prototype_names_hide_native_names_without_override_builtins()
 	assert stream_eval(mut vm, 'var p=document.createElement("div"),a=document.createElement("span"),b=document.createElement("span");a.id="length";b.id="item";p.append(a,b);var c=p.children;c.length===2&&typeof c.item==="function"&&c.namedItem("length")===a&&c.namedItem("item")===b&&Object.getOwnPropertyDescriptor(c,"length")===undefined&&!Reflect.ownKeys(c).includes("length")&&!Reflect.defineProperty(c,"length",{value:9})')!.as_bool()
 }
 
+// The shortcut for names an ordinary prototype defines leaves exotic holders
+// to the full order: a Proxy prototype still sees the lookup.
+fn test_collection_prototype_name_shortcut_keeps_proxy_and_plain_holder_order() {
+	mut host, mut vm := text_encoding_fixture()!
+	defer { host.close() }
+	assert stream_eval(mut vm, 'var p=document.createElement("div"),a=document.createElement("span"),b=document.createElement("span");a.id="length";b.id="foo";p.append(a,b);var c=p.children,seen=[];Object.setPrototypeOf(c,new Proxy(HTMLCollection.prototype,{getOwnPropertyDescriptor(t,k){seen.push(k);return Reflect.getOwnPropertyDescriptor(t,k)}}));var viaProxy=c.length===2&&seen.includes("length");var mid=Object.create(HTMLCollection.prototype);mid.foo=5;Object.setPrototypeOf(c,mid);var shadowed=c.foo===5&&c.length===2&&c.namedItem("foo")===b;delete mid.foo;viaProxy&&shadowed&&c.foo===b')!.as_bool()
+}
+
 fn test_collection_owned_expandos_hide_later_native_names_until_deleted() {
 	mut host, mut vm := text_encoding_fixture()!
 	defer { host.close() }

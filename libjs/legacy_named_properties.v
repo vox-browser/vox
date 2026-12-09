@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
 fn legacy_property_name(key PropertyName) Utf16String {
 	return if key.is_number() { utf16_string(key.number.str()) } else { key.as_string() }
 }
@@ -11,6 +13,10 @@ fn (object &Object) legacy_named_property_exposed(mut vm VM, key PropertyName) !
 	if key.is_symbol() { return false }
 	legacy := object.exotic_object_slots().legacy_platform_object or { return false }
 	native := legacy.named_properties or { return false }
+	// A name that an ordinary prototype defines, such as a collection's
+	// `length`, is never exposed. Find it before asking the native object,
+	// which may scan all its elements. Exotic holders keep the full order.
+	if !legacy.legacy_override_builtins && legacy_prototype_defines(object, key) { return false }
 	if !native.is_supported_property_name(legacy_property_name(key)) { return false }
 	if object.find_own_property(key) >= 0 { return false }
 	if legacy.legacy_override_builtins { return true }
@@ -23,6 +29,25 @@ fn (object &Object) legacy_named_property_exposed(mut vm VM, key PropertyName) !
 		prototype = holder.get_prototype_of_checked(mut vm)!.prototype
 	}
 	return true
+}
+
+const legacy_named_prototype_precheck = os.getenv('VOX_LIBJS_LEGACY_NAMED_FULL_ORDER') == ''
+
+// Whether a prototype before any exotic holder has `key` as an ordinary own
+// property. Such holders have no observable [[GetOwnProperty]] or
+// [[GetPrototypeOf]], so the answer does not depend on when they are asked.
+fn legacy_prototype_defines(object &Object, key PropertyName) bool {
+	if !legacy_named_prototype_precheck { return false }
+	mut prototype := object.prototype
+	for {
+		holder := prototype or { return false }
+		if voidptr(holder.exotic_slots) != voidptr(empty_exotic_object_slots) || holder.array_object != none {
+			return false
+		}
+		if holder.find_own_property(key) >= 0 { return true }
+		prototype = holder.prototype
+	}
+	return false
 }
 
 fn (object &Object) legacy_get_own_property_checked(mut vm VM, key PropertyName) !OwnPropertyResult {
