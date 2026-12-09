@@ -172,5 +172,16 @@ fn report_missing_relayout_root(previous &LayoutState, origin &Node) {
 // A box that the committed pass has no values for cannot restore its subtree.
 fn report_uncommitted_subtree(previous &LayoutState, box &Node, styled &NodeWithStyle, conflict bool) {
 	same_order := previous.layout_tree_order_ != unsafe { nil } && previous.layout_tree_order_ == voidptr(box.tree_order_)
-	eprintln('VOX_INCREMENTAL_LAYOUT uncommitted tag=${relayout_census_tag(box)} conflict=${conflict} same_order=${same_order} ${index_conflict_detail(previous, box, styled)} chain=${relayout_census_chain(previous, box)}')
+	// Where, if anywhere, the committed pass keeps values for this box.
+	mut found := 'none'
+	for page_index, page in previous.used_values_store.pages {
+		if page == unsafe { nil } { continue }
+		for slot, entry in page.entries {
+			if entry == unsafe { nil } { continue }
+			if voidptr(unsafe { &UsedValues(entry) }.node_) == voidptr(styled) {
+				found = '${(u32(page_index) << layout_state_page_bits) | u32(slot)}'
+			}
+		}
+	}
+	eprintln('VOX_INCREMENTAL_LAYOUT uncommitted tag=${relayout_census_tag(box)} conflict=${conflict} same_order=${same_order} found=${found} pass=${previous.pass_serial_} ${index_conflict_detail(previous, box, styled)} chain=${relayout_census_chain(previous, box)}')
 }
