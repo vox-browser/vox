@@ -28,6 +28,7 @@ fn C.pthread_main_np() i32
 fn C.vox_gg_metal_begin_pipeline_batch() bool
 fn C.vox_gg_metal_close_pipeline_submissions()
 fn C.vox_gg_metal_end_pipeline_batch()
+fn C.vox_gg_metal_warm_command_queue() bool
 
 @[typedef]
 pub struct C.VoxGraphiteShape {
@@ -78,6 +79,9 @@ fn (mut state GpuState) initialize() ! {
 	}
 	canvas.prepare_document_shader_resources()
 	mut ctx := canvas.new_gpu_context()!
+	// A worker encodes the queue's first render pass while this thread
+	// compiles pipelines, so the first leaf read-back does not wait for it.
+	C.vox_gg_metal_warm_command_queue()
 	if eager_document_pipelines {
 		batched_shaders := canvas.submit_document_shader_libraries()
 		state.pipelines_pending = C.vox_gg_metal_begin_pipeline_batch()

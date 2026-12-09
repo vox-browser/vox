@@ -477,6 +477,42 @@ static void exercise_discard_attachments(id<MTLDevice> device) {
 #endif
 }
 
+static void exercise_warm_command_queue(id<MTLDevice> device) {
+    sg_setup(&(sg_desc){.environment.metal.device = (__bridge const void*)device});
+    assert(sg_isvalid());
+    setenv("VOX_RETAIN_COLD_GG_METAL_QUEUE", "1", 1);
+    assert(!vox_gg_metal_warm_command_queue());
+    unsetenv("VOX_RETAIN_COLD_GG_METAL_QUEUE");
+    // The worker's pass and the drawing thread's passes share the queue.
+    assert(vox_gg_metal_warm_command_queue());
+    const int side = 19, pitch = side * 4 + 8;
+    sg_image image = sg_make_image(&(sg_image_desc){
+        .render_target = true, .width = side, .height = side,
+        .pixel_format = SG_PIXELFORMAT_BGRA8, .sample_count = 1,
+    });
+    sg_attachments attachments = sg_make_attachments(&(sg_attachments_desc){.colors[0].image = image});
+    assert(sg_query_attachments_state(attachments) == SG_RESOURCESTATE_VALID);
+    for (int frame = 0; frame < 3; ++frame) {
+        if (frame == 1) assert(vox_gg_metal_warm_command_queue());
+        sg_begin_pass(&(sg_pass){.action = {.colors[0] = {.load_action = SG_LOADACTION_CLEAR,
+            .clear_value = {0.f, 1.f, frame / 2.f, 1.f}}}, .attachments = attachments});
+        sg_end_pass();
+        uint8_t pixels[pitch * side];
+        memset(pixels, 0xa7, sizeof(pixels));
+        assert(sg_v_read_image(image, 0, 0, side, side, pixels, pitch));
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                const uint8_t *pixel = pixels + y * pitch + x * 4;
+                assert(pixel[0] == (frame == 0 ? 0 : frame == 1 ? 128 : 255) || (frame == 1 && pixel[0] == 127));
+                assert(pixel[1] == 255 && pixel[2] == 0 && pixel[3] == 255);
+            }
+            for (int x = side * 4; x < pitch; ++x) assert(pixels[y * pitch + x] == 0xa7);
+        }
+        sg_commit();
+    }
+    sg_shutdown();
+}
+
 int main(void) { @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice(); assert(device);
     setenv("VOX_GG_PRIVATE_TRANSFERS", "1", 1);
@@ -494,4 +530,6 @@ int main(void) { @autoreleasepool {
     puts("Shared render targets preserve pixels across pending passes, commits and padded transfers");
     exercise_discard_attachments(device);
     puts("Memoryless multisample color and depth/stencil attachments preserve resolved pixels");
+    exercise_warm_command_queue(device);
+    puts("A worker warms the command queue without changing later passes");
 } }
