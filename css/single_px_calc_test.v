@@ -1,5 +1,7 @@
 module css
 
+import dom
+
 // A calc() of one px value resolves without the general evaluator, to the
 // same clamped value; other trees keep the general path.
 fn test_single_px_calculations_match_the_general_resolution() {
@@ -32,5 +34,43 @@ fn test_single_px_calculations_match_the_general_resolution() {
 	inches := parse_css_value_logic(.width, 'calc(1in)') or { panic('calc(1in)') }
 	if inches is CalculatedStyleValue {
 		assert inches.resolve_length(CalculationResolutionContext{}) or { panic('1in') } == Length.make_px(96)
+	}
+}
+
+fn single_px_calc_element(document &dom.Document, parent &dom.Node, id string) &dom.Element {
+	mut element := document.create_element_ns(dom.namespace_html_uri, 'div') or { panic(err) }
+	element.set_attribute_value('id', id)
+	mut owner := unsafe { &dom.Node(parent) }
+	owner.append_child(element.as_node()) or { panic(err) }
+	return element
+}
+
+// Box-model edges given as a calc() of one px value resolve to what the
+// general path with the element's length context gives, including the
+// Chromium policy's single-precision rounding.
+fn test_single_px_box_model_lengths_match_the_general_resolution() {
+	for chromium in [false, true] {
+		mut document := dom.Document.create(dom.url_about_blank())
+		defer { document.finalize() }
+		document.set_document_type(.html)
+		document.set_browsing_context(&dom.BrowsingContext{})
+		if chromium { document.set_font_rendering_policy(.chromium) }
+		root := single_px_calc_element(document, document.as_node(), 'root')
+		target := single_px_calc_element(document, root.as_node(), 'target')
+		add_document_author_style_sheet(document, '#target{padding:calc(10.123456789px) calc(-0.109371px) calc(44px) calc(1in);margin:calc(-6px) calc(7.000001px)}')
+		css_style_computer_for(document)
+		document.update_style()
+		properties := computed_properties_for_element(target) or { panic('style') }
+		values := unsafe { &ComputedValues(properties) }
+		cache := values.computed_layout_cache()
+		for edge in [cache.computed_values_padding_.left(), cache.computed_values_padding_.right(),
+			cache.computed_values_padding_.top(), cache.computed_values_padding_.bottom(),
+			cache.computed_values_margin_.left(), cache.computed_values_margin_.top()] {
+			resolved := edge.length_percentage_ or { continue }
+			for basis in [CSSPixels.new(0), CSSPixels.new(333)] {
+				general := resolved.to_px(properties.length_resolution_context(), basis)
+				assert values.resolve_box_model_length(edge, basis) == general, '${resolved.serialize(.normal)} chromium=${chromium}'
+			}
+		}
 	}
 }

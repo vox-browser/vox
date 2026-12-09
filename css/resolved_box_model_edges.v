@@ -70,6 +70,25 @@ fn (values &ComputedValues) resolve_box_model_length(value LengthPercentageOrAut
 		if length.is_absolute() { return properties.absolute_layout_length_to_px(length) }
 	} else if resolved.is_percentage() {
 		return resolved.to_px(LengthResolutionContext{}, basis)
+	} else if resolved.is_calculated() {
+		// LengthPercentage.to_px() of a calc() of one px value, without
+		// building the font, viewport and query-container context it ignores.
+		calculated := resolved.calculated()
+		if px := calculated.single_px_length() {
+			pixels := Length.make_px(px).absolute_length_to_px_without_rounding()
+			fast := CSSPixels.truncated_value_for(if properties.length_context_uses_chromium_geometry() {
+				f64(f32(pixels))
+			} else {
+				pixels
+			})
+			if verify_single_px_calc_lengths {
+				general := resolved.to_px(properties.length_resolution_context(), basis)
+				if general != fast {
+					eprintln('Vox single px calc mismatch: box model ${calculated.serialization} fast=${fast.raw_value()} general=${general.raw_value()}')
+				}
+			}
+			return fast
+		}
 	}
 	// Relative units and calculations keep their live font, viewport and query
 	// container context, exactly as the individual property accessor does.
