@@ -2,6 +2,8 @@
 #define VOX_NATIVE_TEST_WINDOW_DARWIN_H
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
+#include <stdatomic.h>
 
 static NSScreen *native_test_window_screen;
 static IMP native_test_window_original_activate;
@@ -120,6 +122,26 @@ static void native_prepare_test_window_host(void (*start_hidden)(NSWindow *)) {
     native_test_window_original_order = method_setImplementation(
         class_getInstanceMethod(NSWindow.class, @selector(makeKeyAndOrderFront:)),
         (IMP)native_test_window_order);
+}
+
+static atomic_int native_test_window_early_connections;
+
+// -[NSApplication init] first creates the process's window-server connection.
+// That took about 12 ms of the hidden capture, 80% of it waiting for the
+// window server, LaunchServices check-in and TCC. Starting it on a worker as
+// soon as the browser knows it will use the hidden host overlaps the wait
+// with the rest of its start-up; AppKit then reuses the same connection.
+// The hidden host never receives user input, so the early connection is
+// limited to it. VOX_RETAIN_MAIN_THREAD_WINDOW_SERVER_CONNECTION=1 leaves
+// the connection to AppKit. Returns whether a worker was started.
+bool native_start_hidden_capture_connection(void) {
+    if (native_test_window_retains("VOX_RETAIN_MAIN_THREAD_WINDOW_SERVER_CONNECTION")) return false;
+    int (*connection)(void) = (int (*)(void))dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+    if (!connection) return false;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        if (connection() != 0) atomic_fetch_add(&native_test_window_early_connections, 1);
+    });
+    return true;
 }
 
 void native_prepare_test_window(void) {

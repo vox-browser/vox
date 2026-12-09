@@ -24,6 +24,15 @@ static void start_hidden_capture(NSWindow *window) {
 
 int main(void) {
     @autoreleasepool {
+        // Before anything else uses AppKit: the hidden host's window-server
+        // connection comes from a worker, and NSApplication reuses it.
+        BOOL main_thread_connection = native_test_window_retains("VOX_RETAIN_MAIN_THREAD_WINDOW_SERVER_CONNECTION");
+        assert(native_start_hidden_capture_connection() == !main_thread_connection);
+        for (int attempt = 0; attempt < 500 && !main_thread_connection
+             && atomic_load(&native_test_window_early_connections) == 0; ++attempt) usleep(10000);
+        assert(atomic_load(&native_test_window_early_connections) == (main_thread_connection ? 0 : 1));
+        int (*connection)(void) = (int (*)(void))dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+        int early_connection = main_thread_connection ? 0 : connection();
         NSScreen *primary = display(0, 0, 1920, 1080);
         NSScreen *left = display(-1440, 0, 1440, 900);
         NSScreen *above = display(0, 1080, 1920, 1080);
@@ -38,6 +47,7 @@ int main(void) {
         assert(native_test_window_other_screen(@[primary, left], NSMakePoint(4000, 4000), left) == primary);
 
         [NSApplication sharedApplication];
+        assert(connection() != 0 && (main_thread_connection || connection() == early_connection));
         pid_t foreground = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
         assert(foreground != getpid());
         IMP activate = method_getImplementation(class_getInstanceMethod(NSApplication.class,
@@ -116,7 +126,7 @@ int main(void) {
         assert(NSMinX(window.frame) == NSMinX(left.visibleFrame));
         [window close];
         [window release];
-        printf("PASS display selection, viewport placement, inactive capture, argument and menu policy and startup-hook restoration (%lu live displays)\n",
+        printf("PASS display selection, viewport placement, inactive capture, argument and menu policy, early connection and startup-hook restoration (%lu live displays)\n",
             (unsigned long)NSScreen.screens.count);
         [primary release];
         [left release];

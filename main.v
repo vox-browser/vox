@@ -109,6 +109,7 @@ fn C.native_position_window_top_right()
 
 fn C.native_prepare_test_window()
 fn C.native_prepare_hidden_capture()
+fn C.native_start_hidden_capture_connection() bool
 
 fn C.native_finish_test_window()
 
@@ -8827,6 +8828,9 @@ fn run_browser(arguments []string) {
 	}
 	needs_native_font_replay := !options.headless_smoke && !options.headless_layout_tree
 	$if macos {
+		if options.uses_hidden_screenshot_host(os.getenv('VOX_SHOW_TEST_WINDOW') == '1') {
+			C.native_start_hidden_capture_connection()
+		}
 		if needs_native_font_replay {
 			C.native_prevent_app_nap()
 		}
