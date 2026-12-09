@@ -72869,3 +72869,37 @@ billion process instructions, so the other threads cannot explain the browser's
 285–335 million per absolute-positioning phase against the fixture's 180
 million per complete pass. Fonts, images, rules inserted through the CSSOM and
 intermediate hydration states remain to be compared.
+
+### Shared intrinsic heights for row flex and grid (2026-12-09)
+
+On the hydrated fixture two thirds of a complete layout pass was grid row
+sizing: `grid_item_outer_block_content_contribution` measured each flex or
+grid item's max-content and min-content heights with two complete subtree
+layouts. Block containers and column flex containers already answered the
+min-content request from the max-content measurement. `6fa4c631b` extends
+that to single-line row flex containers and to grids with at most one
+flexible row (Vox sizes a fixed-minimum flexible row under a min-content
+constraint from its items' heights), when every in-flow item is a block
+container, table, replaced box with a natural height or ratio, or such a flex
+or grid container, and no item has a percentage block size.
+
+| Fixture (`benchmark_layout_passes`, `-prod -prealloc -gc none`) | Split | Shared |
+| --- | ---: | ---: |
+| Hydrated document, complete pass | 179,625,637 | 126,533,141 |
+| Hydrated document, first style and layout | 594,120,866 | 548,803,336 |
+| Server-rendered document, complete pass | 193,802,562 | 136,225,165 |
+
+`VOX_LAYOUT_VERIFY_FLEX_GRID_INTRINSIC_HEIGHTS=1` measured both heights for
+every shared request. It found no difference on the 347 Brave parity inputs,
+both fixtures, or 98 flex, grid and intrinsic-sizing layout test files. An
+earlier rule without the percentage exclusion differed on
+`grid_measurement_layout_test.v`'s `min-height: 20%` item, which led to that
+exclusion. The 98 files fail identically with
+`VOX_LAYOUT_SPLIT_FLEX_GRID_INTRINSIC_HEIGHTS=1` (14 files, all failing before
+the change). `9a461c08d` also reads grid item alignment words without
+splitting the alignment text.
+
+No browser cohort has measured this yet. The built-in display went offline
+during the first attempt, and an offscreen diagnostic attempt ran at host load
+30–106 with repeat visits inflated to about 50 billion instructions, so it was
+stopped and is not reported as a result.
