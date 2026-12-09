@@ -31,6 +31,7 @@ struct FlexMeasurementLayout {
 	key FlexMeasurementQuestion
 	opacity_measurement bool
 	absolute_measurement bool
+	text_control bool
 	external_heights_independent bool
 	inputs []RetainedInlineInput
 	values []RetainedBlockValues
@@ -93,7 +94,7 @@ fn run_flex_formatting_context_with_mode(mut state LayoutState, container &Node,
 		unused_heights := !keys_match && !disable_unused_measurement_heights
 			&& cached.external_heights_independent
 			&& flex_measurement_keys_match_with_height_policy(&cached.key, &key, true)
-		if (!keys_match && !unused_heights)
+		if (!keys_match && !unused_heights) || (committed && cached.text_control)
 			|| cached.font_generation != font_generation
 			|| cached.font_policy != container.document().font_rendering_policy()
 			|| cached.style_environment != style_environment { continue }
@@ -191,6 +192,7 @@ fn run_flex_formatting_context_with_mode(mut state LayoutState, container &Node,
 	cached := &FlexMeasurementLayout{
 		opacity_measurement: opacity_measurement
 		absolute_measurement: absolute_measurement
+		text_control: measurement_inputs_have_text_controls(owned_inputs)
 		key: FlexMeasurementQuestion{
 			...key
 			geometry: GridMeasurementKey{

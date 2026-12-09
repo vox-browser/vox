@@ -102,7 +102,7 @@ fn collect_retained_block_inputs_in_svg(node &Node, in_simple_svg bool, measurem
 		&& (node.is_absolutely_positioned() || image == none) {
 		measurement_image_snapshot(node)
 	} else { none }
-	simple_svg := retained_simple_svg_input(node)
+	simple_svg := retained_simple_svg_input_with_use(node, measurement_only && !disable_measurement_svg_use)
 	inside_svg := in_simple_svg || simple_svg != none
 	if inside_svg && !retained_simple_svg_style_is_closed(node) {
 		if measurement_only { report_measurement_rejection(node, computed, 'svg-style') }
@@ -110,7 +110,8 @@ fn collect_retained_block_inputs_in_svg(node &Node, in_simple_svg bool, measurem
 	}
 	if ((node.is_generated_for_pseudo_element() || node.is_generated_text_node())
 		&& (!measurement_only || !static_generated_measurement_input(node)))
-		|| node.is_in_ua_internal_shadow_tree() || (node.is_svg_box() && !inside_svg)
+		|| (node.is_in_ua_internal_shadow_tree() && !(measurement_only && measurement_text_control_internal(node)))
+		|| (node.is_svg_box() && !inside_svg)
 		|| (node.is_replaced_box() && image == none && simple_svg == none && measurement_image == none)
 		|| node.is_floating() || (!retained_layout_position_is_unshifted(node)
 			&& !(measurement_image != none && node.is_absolutely_positioned() && !node.is_fixed_position())
@@ -145,7 +146,8 @@ fn collect_retained_block_inputs_in_svg(node &Node, in_simple_svg bool, measurem
 	mut text := ''
 	if value := node.as_text_node() {
 		if value.first_letter_ != none || value.source_range_length_ != none
-			|| value.is_empty_editable_ || value.produces_line_box_fragment_when_empty_ {
+			|| ((value.is_empty_editable_ || value.produces_line_box_fragment_when_empty_)
+			&& !(measurement_only && measurement_text_control_internal(node))) {
 			if measurement_only { report_measurement_rejection(node, computed, 'text-state') }
 			return false
 		}

@@ -227,6 +227,9 @@ fn test_flex_measurement_keeps_unpooled_and_specialized_layout_uncached() {
 		'<svg width="20" height="20"><text>Unsupported text</text></svg>',
 		'<p style="max-lines:1;continue:collapse">Clamped content.</p>', '<input value="Control">',
 		'<img width="20" height="20">', '<p>Plain content.</p>'] {
+		// Text-control editors are admitted to probe-only snapshots; see
+		// measurement_absolute_pseudo_test.v for their geometry oracle.
+		if contents == '<input value="Control">' && !retain_text_control_measurement_rejections { continue }
 		mut document := html.parse_document('<!doctype html><main><section id="flex" style="display:flex">${contents}<p>Other content.</p></section></main>')
 		defer { document.finalize() }
 		_ = layout_document_typed_in_viewport(document, 500, 400)

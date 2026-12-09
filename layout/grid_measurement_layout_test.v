@@ -256,7 +256,10 @@ fn test_grid_measurement_keeps_external_effects_and_specialized_layout_uncached(
 		root := grid_measurement_test_node(document, 'grid')
 		mut inputs := []RetainedInlineInput{}
 		mut rejected := map[u64]bool{}
-		assert !collect_grid_measurement_inputs(root, mut inputs, mut rejected)
+		// Text-control editors are admitted to probe-only snapshots; see
+		// measurement_absolute_pseudo_test.v for their geometry oracle.
+		assert collect_grid_measurement_inputs(root, mut inputs, mut rejected) == (contents == '<input value="Control">'
+			&& !retain_text_control_measurement_rejections)
 	}
 }
 

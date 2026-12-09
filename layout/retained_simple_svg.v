@@ -6,6 +6,7 @@ import dom
 import os
 
 const disable_retained_simple_svg = os.getenv('VOX_DISABLE_RETAINED_SIMPLE_SVG') != ''
+const disable_measurement_svg_use = os.getenv('VOX_DISABLE_MEASUREMENT_SVG_USE') != ''
 const retained_simple_svg_diagnostics = os.getenv('VOX_RETAINED_SIMPLE_SVG_DIAGNOSTICS') != ''
 
 __global retained_simple_svg_reported bool
@@ -34,14 +35,35 @@ mut:
 	bytes int = 65536
 }
 
-fn collect_simple_svg_dom_inputs(element &dom.Element, mut result []RetainedSVGElement, mut budget RetainedSVGInputBudget) bool {
+// A materialized <use> lays out the clone in its shadow root (or, before a
+// shadow root exists, in its light children). Changing the referenced element
+// replaces that clone, so the clone's identities and attributes are its input.
+fn simple_svg_layout_child_parent(element &dom.Element) &dom.Node {
+	if element.local_name() == 'use' {
+		if shadow_root := element.shadow_root() { return unsafe { &dom.Node(shadow_root) } }
+	}
+	return element.as_node()
+}
+
+fn simple_svg_use_reference_is_local(element &dom.Element, attribute &dom.Attr_) bool {
+	return element.local_name() == 'use' && attribute.local_name() == 'href'
+		&& attribute.value().trim_space().starts_with('#')
+}
+
+fn collect_simple_svg_dom_inputs(element &dom.Element, mut result []RetainedSVGElement, mut budget RetainedSVGInputBudget, allow_use bool) bool {
 	// These shapes have no external geometry, text shaping, resource instances
 	// or animation elements. SVG paths/transforms already live in UsedValues.
-	if !element.is_svg_element() || element.local_name() !in ['svg', 'g', 'path',
-		'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'] || result.len >= 128
-		|| element.attribute_list_size() > 256 || element.as_node().children.len > 256 {
+	// Within-pass measurement snapshots also admit same-document <use> clones
+	// of these shapes; retained trees across passes keep their full builder.
+	local_name := element.local_name()
+	if !element.is_svg_element() || (local_name !in ['svg', 'g', 'path',
+		'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']
+		&& !(allow_use && local_name in ['use', 'symbol'])) || result.len >= 128
+		|| element.attribute_list_size() > 256 {
 		return false
 	}
+	child_parent := simple_svg_layout_child_parent(element)
+	if child_parent.children.len > 256 { return false }
 	mut attributes := []RetainedSVGAttribute{cap: element.attribute_list_size()}
 	if list := element.attribute_list() {
 		for index in 0 .. list.length() {
@@ -49,7 +71,9 @@ fn collect_simple_svg_dom_inputs(element &dom.Element, mut result []RetainedSVGE
 			bytes := attribute.name().len + attribute.value().len
 			if bytes > budget.bytes { return false }
 			budget.bytes -= bytes
-			if attribute.local_name() == 'href' || attribute.value().contains('url(') {
+			if (attribute.local_name() == 'href' && !(allow_use
+				&& simple_svg_use_reference_is_local(element, attribute)))
+				|| attribute.value().contains('url(') {
 				return false
 			}
 			// Attribute strings are immutable and owned by the document; a
@@ -64,12 +88,12 @@ fn collect_simple_svg_dom_inputs(element &dom.Element, mut result []RetainedSVGE
 			}
 		}
 	}
-	mut children := []u64{cap: element.as_node().children.len}
-	for child in element.as_node().children { children << u64(child.unique_id()) }
+	mut children := []u64{cap: child_parent.children.len}
+	for child in child_parent.children { children << u64(child.unique_id()) }
 	result << RetainedSVGElement{ element: element, attributes: attributes, children: children }
-	for child in element.as_node().children {
+	for child in child_parent.children {
 		if value := child.as_element() {
-			if !collect_simple_svg_dom_inputs(value, mut result, mut budget) { return false }
+			if !collect_simple_svg_dom_inputs(value, mut result, mut budget, allow_use) { return false }
 		} else if !child.is_text() || (child.text_content() or { '' }).trim_space() != '' {
 			return false
 		}
@@ -78,6 +102,10 @@ fn collect_simple_svg_dom_inputs(element &dom.Element, mut result []RetainedSVGE
 }
 
 fn retained_simple_svg_input(node &Node) ?&RetainedSimpleSVGInput {
+	return retained_simple_svg_input_with_use(node, false)
+}
+
+fn retained_simple_svg_input_with_use(node &Node, allow_use bool) ?&RetainedSimpleSVGInput {
 	if disable_retained_simple_svg || !node.is_svg_svg_box()
 		|| node.document().is_svg_image_document() { return none }
 	owner := node.dom_node() or { return none }
@@ -86,15 +114,16 @@ fn retained_simple_svg_input(node &Node) ?&RetainedSimpleSVGInput {
 	defer { allocations.finish() }
 	mut elements := []RetainedSVGElement{}
 	mut budget := RetainedSVGInputBudget{}
-	if !collect_simple_svg_dom_inputs(element, mut elements, mut budget) { return none }
+	if !collect_simple_svg_dom_inputs(element, mut elements, mut budget, allow_use) { return none }
 	return &RetainedSimpleSVGInput{ elements: elements }
 }
 
 fn retained_simple_svg_input_is_current(input &RetainedSimpleSVGInput) bool {
 	for saved in input.elements {
 		element := saved.element
+		child_parent := simple_svg_layout_child_parent(element)
 		if element.attribute_list_size() != saved.attributes.len
-			|| element.as_node().children.len != saved.children.len { return false }
+			|| child_parent.children.len != saved.children.len { return false }
 		if list := element.attribute_list() {
 			for index, previous in saved.attributes {
 				current := list.item(index) or { return false }
@@ -105,7 +134,7 @@ fn retained_simple_svg_input_is_current(input &RetainedSimpleSVGInput) bool {
 				}
 			}
 		}
-		for index, child in element.as_node().children {
+		for index, child in child_parent.children {
 			if u64(child.unique_id()) != saved.children[index] { return false }
 		}
 	}

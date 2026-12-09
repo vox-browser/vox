@@ -3034,6 +3034,12 @@ pub fn (c CalculatedStyleValue) resolve_raw_length(context CalculationResolution
 	return none
 }
 
+// The px value of a calc() whose only term is an absolute px length, after
+// the same clamping as the general resolver; none for anything else.
+pub fn (c &CalculatedStyleValue) absolute_px_length() ?f64 {
+	return c.single_px_length()
+}
+
 // Computed lengths frequently keep a calc() of one absolute px value, such as
 // calc(44px). Resolve it with the general path's arithmetic, clamping and type
 // check, without building a resolution context or walking the tree.

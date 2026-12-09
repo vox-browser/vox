@@ -135,11 +135,34 @@ fn test_svg_snapshot_bounds_and_css_resource_dependencies_keep_the_full_path() {
 		defer { document.finalize() }
 		mut values := []RetainedSVGElement{}
 		mut budget := RetainedSVGInputBudget{}
-		assert !collect_simple_svg_dom_inputs(document.get_element_by_id('icon')?, mut values, mut budget)
+		assert !collect_simple_svg_dom_inputs(document.get_element_by_id('icon')?, mut values, mut budget, false)
 	}
 	mut document := html.parse_document('<!doctype html><style>#path{fill:url(#outside)}</style><section id="stable" style="display:grid;width:200px"><svg width="24" height="24"><path id="path" d="M0 0H10V10Z"/></svg></section>')
 	defer { document.finalize() }
 	_ = layout_document_typed_in_viewport(document, 400, 300)
 	root := simple_svg_test_node(document, 'stable')
 	assert u64(voidptr(root)) !in (document_layout_result(document) or { panic('missing layout') }).state.block_layouts_
+}
+
+fn test_measurement_svg_input_admits_local_use_clones_and_tracks_their_identity() {
+	mut document := html.parse_document('<!doctype html><svg style="display:none"><symbol id="glyph" viewBox="0 0 24 24"><g transform="translate(1 0)"><path id="glyph-path" d="M4 4H20V20H4Z" fill="currentColor"/></g></symbol><symbol id="other" viewBox="0 0 24 24"><rect width="8" height="8"/></symbol></svg><section id="stable" style="display:grid;width:200px;grid-template-columns:auto 1fr;gap:5px"><svg id="icon" width="20" height="20" viewBox="0 0 24 24"><use id="use" href="#glyph"/></svg><div>Text beside a referenced icon.</div></section>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	icon := simple_svg_test_node(document, 'icon')
+	// Retained trees across passes keep the full builder for <use>.
+	assert retained_simple_svg_input(icon) == none
+	saved := retained_simple_svg_input_with_use(icon, true) or { panic('use clone was not admitted') }
+	assert saved.elements.any(it.element.local_name() == 'use')
+	assert saved.elements.any(it.element.local_name() == 'path')
+	assert retained_simple_svg_input_is_current(saved)
+	simple_svg_test_full_layout(mut document)
+	mut use := document.get_element_by_id('use')?
+	use.set_attribute_value('href', '#other')
+	assert !retained_simple_svg_input_is_current(saved)
+	for contents in ['<use href="other.svg#glyph"/>', '<use href="#glyph" fill="url(#paint)"/>'] {
+		mut other := html.parse_document('<!doctype html><svg style="display:none"><symbol id="glyph"><path d="M0 0H4V4Z"/></symbol></svg><section style="display:grid;width:200px"><svg id="icon" width="20" height="20">${contents}</svg></section>')
+		defer { other.finalize() }
+		_ = layout_document_typed_in_viewport(other, 400, 300)
+		assert retained_simple_svg_input_with_use(simple_svg_test_node(other, 'icon'), true) == none
+	}
 }

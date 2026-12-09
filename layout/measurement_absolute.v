@@ -5,6 +5,7 @@ import css
 import os
 
 const retain_absolute_measurement_layout = os.getenv('VOX_RETAIN_ABSOLUTE_MEASUREMENT_LAYOUT') != ''
+const retain_calculated_absolute_measurement_insets = os.getenv('VOX_RETAIN_CALCULATED_ABSOLUTE_MEASUREMENT_INSETS') != ''
 const absolute_measurement_diagnostics = os.getenv('VOX_ABSOLUTE_MEASUREMENT_DIAGNOSTICS') != ''
 const retain_absolute_root_measurements = os.getenv('VOX_RETAIN_ABSOLUTE_ROOT_MEASUREMENTS') != ''
 const absolute_root_measurement_diagnostics = os.getenv('VOX_ABSOLUTE_ROOT_MEASUREMENT_DIAGNOSTICS') != ''
@@ -39,7 +40,11 @@ fn measurement_absolute_descendant_is_reusable(node &Node) bool {
 	if computed.position_anchor() != none { return false }
 	for property in [css.PropertyID.top, .right, .bottom, .left] {
 		if value := unsafe { &css.ComputedProperties(computed) }.typed_property_value(property) {
-			if value is css.AnchorStyleValue || value is css.CalculatedStyleValue { return false }
+			if value is css.AnchorStyleValue { return false }
+			// A calc() of one absolute px length is that length; other
+			// calculations can depend on state outside the measured subtree.
+			if value is css.CalculatedStyleValue && (retain_calculated_absolute_measurement_insets
+				|| value.absolute_px_length() == none) { return false }
 		}
 	}
 	return true
