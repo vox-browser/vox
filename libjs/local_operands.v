@@ -158,5 +158,28 @@ fn (mut generator BytecodeGenerator) discarded_expression(mut vm VM, expression 
 			}
 		}
 	}
+	if updates_discarded_locals_in_place() && expression.kind.tag == .assignment
+		&& expression.kind.assignment_op !in [.assignment, .and_assignment, .or_assignment, .nullish_assignment] {
+		// `x op= y` on a writable register local reads x when the operation
+		// runs; with no assignment inside y that is the value read before y,
+		// as the copying form already assumes.
+		if target := expression.kind.lhs() {
+			if identifier := target.kind.identifier() {
+				if rhs := expression.kind.rhs() {
+					if !identifier.is_inside_with && !might_contain_assignment(rhs)
+						&& generator.in_place_register(target) != none {
+						if local := generator.identifier_register_access(identifier, true) {
+							previous_range := generator.range
+							generator.range = expression.range
+							defer { generator.range = previous_range }
+							right := generator.immediate_value(mut vm, rhs)!
+							generator.emit(Instruction{ op: compound_assignment_opcode(expression.kind.assignment_op)!, dst: local, lhs: local, rhs: right })
+							return local
+						}
+					}
+				}
+			}
+		}
+	}
 	return generator.expression(mut vm, expression)
 }
