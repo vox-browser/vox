@@ -661,6 +661,23 @@ fn transform_parameter(type_ TransformFunctionParameterType, required bool) Tran
 	}
 }
 
+// Every function's metadata, built once: transform matrix resolution reads
+// a parameter's type for each argument of each transform on each layout.
+const transform_function_metadata_table = build_transform_function_metadata_table()
+
+fn build_transform_function_metadata_table() []TransformFunctionMetadata {
+	mut table := []TransformFunctionMetadata{cap: int(TransformFunction.skew_y) + 1}
+	for index in 0 .. int(TransformFunction.skew_y) + 1 {
+		table << transform_function_metadata(unsafe { TransformFunction(index) })
+	}
+	return table
+}
+
+// The shared metadata of `function`. Callers must not modify it.
+fn cached_transform_function_metadata(function TransformFunction) TransformFunctionMetadata {
+	return transform_function_metadata_table[int(function)]
+}
+
 pub fn transform_function_metadata(function TransformFunction) TransformFunctionMetadata {
 	return TransformFunctionMetadata{
 		parameters: match function {
@@ -2327,7 +2344,7 @@ pub fn (style_value TransformationStyleValue) transform_function() TransformFunc
 
 // TransformationStyleValue::can_be_converted_to_matrix_without_reference_box()
 pub fn (style_value TransformationStyleValue) can_be_converted_to_matrix_without_reference_box() bool {
-	metadata := transform_function_metadata(style_value.transform_function_)
+	metadata := cached_transform_function_metadata(style_value.transform_function_)
 	for index, value in style_value.values_ {
 		if value is LengthStyleValue && !value.length().is_absolute() {
 			return false
@@ -2539,7 +2556,7 @@ fn (style_value TransformationStyleValue) length_to_px(length Length, paintable_
 
 fn (style_value TransformationStyleValue) get_value(argument_index int, reference_length ?CSSPixels, paintable_box ?TransformPaintableBox) !f64 {
 	transformation_value := style_value.values_[argument_index]
-	function_metadata := transform_function_metadata(style_value.transform_function_)
+	function_metadata := cached_transform_function_metadata(style_value.transform_function_)
 	mut context := CalculationResolutionContext{}
 	if box := paintable_box {
 		context.length_resolution_context = box.length_resolution_context
