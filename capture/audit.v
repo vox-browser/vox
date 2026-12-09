@@ -405,6 +405,7 @@ fn capture_audit_document_arena_scope(document &dom.Document) u64 {
 }
 
 fn (app &BrowserApp) write_capture_audit_if_requested() {
+	app.write_capture_document_html_if_requested()
 	path := os.getenv('VOX_CAPTURE_AUDIT_PATH')
 	if path == '' { return }
 	block_dump := os.getenv('VOX_CAPTURE_ARENA_BLOCKS_PATH')
@@ -441,4 +442,18 @@ fn (app &BrowserApp) write_capture_audit_if_requested() {
 	if app.js_runtime != unsafe { nil } {
 		app.js_runtime.report_host_callback_diagnostics('capture_audit')
 	}
+}
+
+// Diagnostic: VOX_CAPTURE_DOCUMENT_HTML_PATH=PATH writes the captured
+// document's serialized markup, so layout can be studied on the scripted DOM
+// outside the browser. Stylesheets inserted through the CSSOM are not included.
+fn (app &BrowserApp) write_capture_document_html_if_requested() {
+	path := os.getenv('VOX_CAPTURE_DOCUMENT_HTML_PATH')
+	if path == '' || app.document == unsafe { nil } { return }
+	root := app.document.document_element() or { return }
+	markup := root.outer_html() or {
+		eprintln('Vox capture document HTML: ${err.msg()}')
+		return
+	}
+	os.write_file(path, '<!doctype html>' + markup) or { eprintln('Vox capture document HTML: ${err.msg()}') }
 }
