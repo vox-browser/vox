@@ -2719,19 +2719,26 @@ fn measure_grid_intrinsic_width(mut state LayoutState, container &Node,
 	if container.has_size_containment() {
 		return container.explicit_intrinsic_inner_width() or { CSSPixels.new(0) }
 	}
-	width_only := os.getenv('VOX_DISABLE_GRID_WIDTH_ONLY') != '1' && !(container.display().is_grid_lanes_inside() && !grid_lanes_axis_is_horizontal(container)) && !grid_has_orthogonal_children(container)
-	if width_only && os.getenv('VOX_GRID_WIDTH_ONLY_DIAGNOSTICS') == '1' {
+	width_only := !disable_grid_width_only && !(container.display().is_grid_lanes_inside() && !grid_lanes_axis_is_horizontal(container)) && !grid_has_orthogonal_children(container)
+	if width_only && grid_width_only_diagnostics {
 		eprintln('Vox grid intrinsic width: columns only')
 	}
 	return run_grid_formatting_context_internal(mut state, container, mut container_state,
 		.normal, available_space, width_only).automatic_content_width
 }
 
+// Read once: every grid layout, including each intrinsic measurement, used to
+// look these up in the process environment.
+const grid_block_reuse_diagnostics = os.getenv('VOX_GRID_BLOCK_REUSE_DIAGNOSTICS') == '1'
+const disable_grid_block_reuse = os.getenv('VOX_DISABLE_GRID_BLOCK_REUSE') == '1'
+const disable_grid_width_only = os.getenv('VOX_DISABLE_GRID_WIDTH_ONLY') == '1'
+const grid_width_only_diagnostics = os.getenv('VOX_GRID_WIDTH_ONLY_DIAGNOSTICS') == '1'
+
 fn run_uncached_grid_formatting_context_internal(mut state LayoutState, container &Node, mut container_state UsedValues, layout_mode LayoutMode, available_space AvailableSpace, width_only bool) FormattingContextResult {
 	container_state.set_derived_baselines(none,none)
 	container_state.set_derived_vertical_baselines(none,none)
-	diagnose_block_reuse := os.getenv('VOX_GRID_BLOCK_REUSE_DIAGNOSTICS') == '1'
-	enable_block_reuse := os.getenv('VOX_DISABLE_GRID_BLOCK_REUSE') != '1'
+	diagnose_block_reuse := grid_block_reuse_diagnostics
+	enable_block_reuse := !disable_grid_block_reuse
 	// A resolved block size can be reused during intrinsic measurement. An
 	// indefinite one still needs row sizing: a nested grid's auto height is
 	// part of its block parent's contribution to an ancestor grid row.
