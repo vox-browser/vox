@@ -72025,3 +72025,159 @@ requested sign-in before returning a reply. The browser exited
 zero and the verifier drained one bytecode helper. The verifier
 and guard returned 1 for the sign-in prompt. The guard sampled
 846,069,760 bytes peak RSS.
+
+### Index large module namespace property lists (2026-12-09)
+
+With indexing enabled, LibJS builds a property-key index for
+module namespaces with 16 to 4,096 exports. The original property rows provide both
+enumeration order and exact equality on a hash collision. Tests
+cover distinct numeric and string keys, ordered enumeration,
+symbol lookup, missing names, the temporal dead zone, updates
+to live bindings, and a simulated collision. Both settings use
+the same bytecode cache identity.
+
+#### Namespace lookup component
+
+The component extracted exported names from eight unmodified
+archived ChatGPT modules selected by their named-export lists.
+It used those names to build namespace property records, then
+checked 47,120 descriptor lookups per process. Half were hits
+with verified getter identity, and half were misses. The timed
+lookup interval omits author execution and getter calls. A
+separate interval covers building the indexes. Seven
+fresh-process pairs alternated
+`VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES=0` and `1` on one
+production-preallocation executable.
+
+| Pair | Scan instructions | Indexed instructions | Index setup instructions |
+| ---: | ---: | ---: | ---: |
+| 1 | 624,710,744 | 10,970,696 | 158,305 |
+| 2 | 624,860,497 | 11,176,714 | 163,600 |
+| 3 | 625,114,047 | 11,003,887 | 158,459 |
+| 4 | 624,587,343 | 10,999,252 | 169,031 |
+| 5 | 625,495,680 | 10,949,280 | 158,305 |
+| 6 | 624,954,877 | 10,949,280 | 158,297 |
+| 7 | 625,161,774 | 10,950,317 | 158,305 |
+
+The lookup median fell from 624,954,877 to 10,970,696
+instructions (98.24%). Setup medians were 1,806 and 158,305.
+The driver and guard exited zero and sampled 121,913,344 bytes
+peak RSS. A preliminary, longer component exceeded the 3 GiB
+guard. After reducing the iteration count and passing descriptor
+rows by value, the final comparison ran within the same limit.
+The initial attempt is excluded from the comparisons above.
+
+The module graph and bytecode cache suites passed in default GC,
+`-gc none`, and managed `-prod -prealloc -gc none -d vox_js_heap`.
+The focused dynamic import suite also passed in production
+preallocation. All 14 runs covered both settings. The ordinary
+compiler was V 0.5.3 `7ffce10`. The preallocation compiler was
+SHA-256 `abc4acfa7c3a614e8ba23669a2a5dcf8521f6194b0ede82c7304d885a028d905`.
+All compiles used Clang and `-enable-globals -memory-limit 10G`.
+The exact upstream AST comparison,
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`,
+returned 1 with 99 passes and the existing `classes.js` mismatch.
+
+#### Production archive replay
+
+Managed receipt `20261209-032504-e407a0c2` passed headless smoke
+after building 33 parallel production C units. The verified input
+head `91cf13a70` includes `6e7c4a4ca`. The input seal was
+`e4406e0b5621d0da78146eb253fb00750a38554314a17e162fe63bd6f4382461`
+and executable SHA-256 was
+`24bf76a639feea1dec975d3f665eee5fa4952c9851bccc0abfd5d90772f016e4`.
+
+The same executable launched a fresh process for each setting.
+The replay served original resources and author scripts at their
+original origins. Captures used an unfocused 1024×768 CSS-pixel
+viewport at 2× scale, empty HTTP caches and a five-second settle.
+OS file and shader caches were retained. Core Graphics verified
+actual window placement on the built-in display. Launch counts
+run from exclusive coalition creation through encoded document
+PNG. Archive manifest and pixel reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Two separate instrumented pairs recorded 37 lookups per capture
+in namespaces with at least 16 exports. The instruction scopes
+include diagnostic logging. The counts establish that this path
+runs infrequently on the archived homepage. The scope totals
+split one pair each way.
+
+| Instrumented pair | Scan lookup instructions | Indexed lookup instructions |
+| ---: | ---: | ---: |
+| 1 | 2,286,425 | 2,329,061 |
+| 2 | 2,478,419 | 2,276,290 |
+
+All four captures passed the pixel, content, coalition ownership,
+and built-in display checks. The guard adopted eight processes,
+sampled 837,959,680 bytes peak RSS, and exited zero.
+
+| Cold pair | Scan launch instructions | Indexed launch instructions | Native bodies compiled, scan / index |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,957,676,601 | 24,412,331,212 | 7,074 / 7,207 |
+| 2 | 23,467,177,647 | 23,959,193,523 | 6,947 / 6,443 |
+| 3 | 23,851,656,256 | 24,049,506,311 | 6,440 / 7,072 |
+| 4 | 24,539,538,012 | 24,574,577,251 | 7,076 / 6,954 |
+
+The cold median rose from 23,904,666,428.5 to 24,230,918,761.5
+instructions (1.36%). The index used more launch instructions
+in every pair. Native compilation varied. All eight captures
+passed unchanged pixel, content, ownership, and built-in
+display checks. All browsers, the driver, and the guard exited
+zero. The guard adopted 16 processes and sampled 745,291,776
+bytes peak RSS. One-minute load at launch ranged from 29.94 to
+41.19 on 18 CPUs.
+
+#### Matched compiler-disabled controls
+
+Every warm process opened a private copy of the first cold
+indexed trial's trained native cache. Both settings verified
+lookup-only mode and zero compiler invocations at capture and
+shutdown with the compiler set to `/usr/bin/false`. Profiles
+and HTTP caches were empty.
+
+| Warm pair | Scan launch instructions | Indexed launch instructions | Cache hits, scan / index | Misses, scan / index |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 21,238,591,084 | 21,839,351,275 | 3,834 / 3,841 | 563 / 565 |
+| 2 | 22,105,319,383 | 21,299,789,905 | 3,841 / 3,834 | 566 / 563 |
+| 3 | 21,951,488,487 | 21,429,178,420 | 3,841 / 3,838 | 564 / 564 |
+| 4 | 21,359,337,680 | 22,109,036,745 | 3,834 / 3,839 | 564 / 565 |
+
+The warm median fell from 21,655,413,083.5 to
+21,634,264,847.5 instructions (0.10%). The policies split two
+pairs each way. All eight captures passed pixel, content,
+ownership, and built-in display checks. Capture and shutdown
+cache counts agreed. All browser, driver, and guard exits
+were zero. The guard adopted 17 processes and sampled
+600,145,920 bytes peak RSS. One-minute load ranged from
+29.59 to 37.07 on 18 CPUs.
+
+#### Default policy and live ChatGPT
+
+The cold measurements and low frequency of large-namespace
+lookups led to commit `f9f59a17f`, which restored scanning as the
+default and kept indexing available with
+`VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES=1`. The focused
+module graph suite passed with the variable absent and with it
+set to `1` in all three memory modes.
+
+The indexed executable loaded live ChatGPT and submitted the
+signed-out prompt on the laptop's built-in display. The page
+completed under LibJS with zero reported script errors. ChatGPT
+requested sign-in before returning a reply. The browser exited
+zero and the verifier drained one bytecode helper. The verifier
+and guard returned 1 for the sign-in prompt. Peak sampled RSS
+was 847,937,536 bytes.
+
+Receipt `20261209-033625-08e3c50e` published the restored
+default in 33 parallel production C units and passed headless
+smoke. Its verified input head was `f9f59a17f` and its
+executable SHA-256 was
+`b680b74c6c0a8c10cee7f21b62585cd659e14f32f8fb4189c0786ca324975446`.
+A fresh process on the built-in display loaded live ChatGPT
+under LibJS, reported zero script errors and submitted the prompt.
+ChatGPT again requested sign-in before returning a reply.
+The browser exited zero and the verifier drained one bytecode
+helper. The verifier and guard returned 1 for sign-in. Peak
+sampled RSS was 825,393,152 bytes.
