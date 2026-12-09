@@ -1,5 +1,42 @@
 # Hacker News instructions against Brave, 2026-11-01
 
+## 2026-12-09: instructions and RAM against Brave
+
+Measured on shared production bundle `cbe38f7dd` (Vox SHA-256 `622e5f63…`)
+against Brave 1.100.62 (Chromium 158.0.8127.108), with one-minute host load
+6–9 and other user browsers active. Both runs replayed the archived homepage
+at 1024×768 and 2×; every capture matched the reference PNG.
+
+**Instructions.** `tools/hacker_news_browser_instructions.py
+--instruction-scope launch --repeat 7`, launch through the saved PNG, exclusive
+resource coalitions:
+
+| | Median | Range |
+| --- | ---: | ---: |
+| Vox | 2,382,094,957 | 2,374,454,582 – 8,231,522,263 |
+| Brave (lower bound) | 7,673,784,944 | 7,638,852,649 – 7,747,150,103 |
+
+The Vox median is 69.0% below Brave's. All 14 launches passed pixels, content,
+ownership and exits, but the conservative gate fails at 1.078 (maximum Vox
+upper bound over minimum Brave lower bound): the first Vox launch after the
+bundle was published counted 8,231,522,263, and the other six counted
+2,374,454,582–2,384,168,457. The Vox median rose from 1,918,074,453 on
+2026-11-04 with a month of other changes; Brave's fell from 8,056,201,640.
+
+**RAM.** `tools/optimized_sites_memory.py --site hacker-news --repeat 4`,
+separate runs with the external footprint observer (median observed peak
+simultaneous process-tree physical footprint):
+
+| | Median | Runs |
+| --- | ---: | --- |
+| Vox | 279.2 MiB (292,734,848 B) | 290,506,648 – 296,699,824 B |
+| Brave | 549.6 MiB (576,290,352 B) | 574,316,056 – 593,207,120 B |
+
+Vox used 49.2% less. The 2026-11-02 measurement in
+[the optimized-site RAM report](OPTIMIZED_SITES_MEMORY.md) recorded 559.7 MiB
+for Vox and 639.2 MiB for Brave. All eight runs matched the reference pixels
+and content and exited normally.
+
 ## 2026-11-04: toward 1.8B
 
 The 1,800,000,000 target is **not met**. A complete seven-pair cohort on shared
