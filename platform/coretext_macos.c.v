@@ -1,5 +1,7 @@
 module platform
 
+import os
+
 #flag darwin -framework CoreText
 #flag darwin -framework CoreFoundation
 #include "coretext_macos.h"
@@ -75,6 +77,29 @@ fn coretext_match_family(family string, weight int, italic bool, size f32) ?Syst
 	}
 	work.leave()
 	return system_font_face_from_native(&native)
+}
+
+fn C.vox_ct_warm_families(names &char)
+
+// Resolve families on a background queue before style asks for them. CSS
+// generic names use the families they select. VOX_RETAIN_FIRST_USE_FONT_FAMILIES=1
+// leaves every lookup to its first use.
+pub fn warm_system_font_families(families []string) {
+	if os.getenv('VOX_RETAIN_FIRST_USE_FONT_FAMILIES') == '1' || !system_font_matching_supported()
+		|| layout_test_font_is_configured() {
+		return
+	}
+	mut work := begin_thread_scratch('CoreText family warm-up')
+	defer { work.finish() }
+	mut names := []string{}
+	for family in families {
+		name := system_font_matching_family(family)
+		if name == '' || name == 'system-ui' || name.starts_with('.') || name.contains('\n') || name in names {
+			continue
+		}
+		names << name
+	}
+	if names.len > 0 { C.vox_ct_warm_families(&char(names.join('\n').str)) }
 }
 
 fn coretext_family_available(family string) bool {

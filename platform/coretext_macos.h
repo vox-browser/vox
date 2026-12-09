@@ -30,6 +30,7 @@ typedef struct {
 #include <string.h>
 #include <strings.h>
 #include <os/lock.h>
+#include <dispatch/dispatch.h>
 #include "native_state.h"
 
 
@@ -561,6 +562,28 @@ static CFArrayRef vox_ct_family_members(const char *family) {
 		return NULL;
 	}
 	return members;
+}
+
+static void vox_ct_warm_family_list(void *context) {
+	char *names = context;
+	char *state = NULL;
+	for (char *name = strtok_r(names, "\n", &state); name; name = strtok_r(NULL, "\n", &state)) {
+		CFArrayRef members = vox_ct_family_members(name);
+		if (members)
+			CFRelease(members);
+	}
+	free(names);
+}
+
+// CoreText caches each family's matching descriptors. The first lookup of a
+// family took 0.2-0.6 ms of the drawing thread during style; later ones about
+// 10 us. Resolve these newline-separated families on a background queue.
+static void vox_ct_warm_families(const char *names) {
+	if (!names || !*names)
+		return;
+	char *copy = strdup(names);
+	if (copy)
+		dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), copy, vox_ct_warm_family_list);
 }
 
 static int vox_ct_family_available(const char *family) {
