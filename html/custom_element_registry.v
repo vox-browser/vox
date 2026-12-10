@@ -65,6 +65,10 @@ mut:
 	is_scoped_                    bool
 	scoped_documents_             []&dom.Document
 	definitions_                  []&CustomElementRegistration
+	// Indexes of definitions_: pages define hundreds of elements, and every
+	// element creation looks its name up.
+	definitions_by_name_          map[string]&CustomElementRegistration
+	definitions_by_constructor_   map[u64]&CustomElementRegistration
 	when_defined_promise_map_     map[string]&dom.Promise
 	element_definition_is_running bool
 }
@@ -143,21 +147,11 @@ pub fn (mut registry CustomElementRegistry) append_scoped_document(document &dom
 }
 
 fn (registry &CustomElementRegistry) registration_with_name(name string) ?&CustomElementRegistration {
-	for registration in registry.definitions_ {
-		if registration.definition.name() == name {
-			return registration
-		}
-	}
-	return none
+	return registry.definitions_by_name_[name] or { return none }
 }
 
 fn (registry &CustomElementRegistry) registration_with_constructor(constructor_id u64) ?&CustomElementRegistration {
-	for registration in registry.definitions_ {
-		if registration.constructor_id == constructor_id {
-			return registration
-		}
-	}
-	return none
+	return registry.definitions_by_constructor_[constructor_id] or { return none }
 }
 
 fn candidate_matches_custom_definition(element &dom.Element, registration &CustomElementRegistration) bool {
@@ -284,6 +278,8 @@ pub fn (mut registry CustomElementRegistry) define_with_metadata(name string, id
 		lifecycle_callbacks: lifecycle_callbacks
 	}
 	registry.definitions_ << registration
+	registry.definitions_by_name_[name] = registration
+	registry.definitions_by_constructor_[identity.id] = registration
 	if registry.is_scoped_ {
 		for document in registry.scoped_documents_ {
 			enqueue_upgrade_candidates(unsafe { &dom.Node(document) }, registry, registration)
@@ -385,12 +381,9 @@ pub fn (mut registry CustomElementRegistry) initialize(root &dom.Node) ! {
 }
 
 pub fn (registry &CustomElementRegistry) get_definition_with_name_and_local_name(name string, local_name string) ?&dom.CustomElementDefinition {
-	for registration in registry.definitions_ {
-		if registration.definition.name() == name && registration.definition.local_name() == local_name {
-			return registration.definition
-		}
-	}
-	return none
+	registration := registry.registration_with_name(name) or { return none }
+	if registration.definition.local_name() != local_name { return none }
+	return registration.definition
 }
 
 pub fn (registry &CustomElementRegistry) get_definition_from_new_target(new_target u64) ?&dom.CustomElementDefinition {

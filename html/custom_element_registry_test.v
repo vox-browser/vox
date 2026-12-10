@@ -160,3 +160,41 @@ struct CustomElementDefinitionGuardObservation {
 mut:
 	rejected bool
 }
+
+// Lookups by name, constructor and local name go through the registry's
+// indexes; they must agree with the definitions in order of definition.
+fn test_custom_element_registry_indexes_many_definitions() {
+	mut document := parse_document('<x-item-7></x-item-7><p is="x-para"></p>')
+	mut registry := unsafe { &CustomElementRegistry(document.custom_element_registry()) }
+	for index in 0 .. 300 {
+		registry.define('x-item-${index}', CustomElementConstructor{ id: u64(1000 + index) },
+			ElementDefinitionOptions{})!
+	}
+	registry.define('x-para', CustomElementConstructor{ id: 7 }, ElementDefinitionOptions{
+		extends: 'p'
+	})!
+	assert registry.definition_count() == 301
+	for index in [0, 1, 150, 299] {
+		name := 'x-item-${index}'
+		assert registry.get(name)? == u64(1000 + index)
+		assert registry.get_name(u64(1000 + index))? == name
+		assert registry.get_definition_from_new_target(u64(1000 + index))?.name() == name
+		assert registry.get_definition_with_name_and_local_name(name, name)?.local_name() == name
+		assert registry.get_definition_with_name_and_local_name(name, 'p') == none
+	}
+	assert registry.get('x-item-300') == none
+	assert registry.get_name(999) == none
+	assert registry.get_definition_with_name_and_local_name('x-para', 'p')?.constructor() == 7
+	assert registry.get_definition_with_name_and_local_name('x-para', 'x-para') == none
+	if _ := registry.define('x-item-5', CustomElementConstructor{ id: 5000 }, ElementDefinitionOptions{}) {
+		assert false, 'a name is defined once'
+	}
+	if _ := registry.define('x-other', CustomElementConstructor{ id: 1003 }, ElementDefinitionOptions{}) {
+		assert false, 'a constructor is defined once'
+	}
+	assert registry.definition_count() == 301
+	item := custom_registry_find(unsafe { &dom.Node(document) }, 'x-item-7')?
+	assert item.ensure_custom_element_reaction_queue().len == 1
+	para := custom_registry_find(unsafe { &dom.Node(document) }, 'p')?
+	assert para.ensure_custom_element_reaction_queue().len == 1
+}
