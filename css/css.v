@@ -5,6 +5,7 @@ import math
 import os
 import strings
 import dom
+import infra
 
 // --- Style invalidation ---
 pub enum StyleInvalidationReason {
@@ -900,66 +901,11 @@ pub fn serialize_a_number(value f64) string {
 }
 
 pub fn serialize_an_identifier(ident string) string {
-	// Ordinary ASCII identifiers need no escaping. Retain the immutable
-	// input instead of constructing a rune array and copying it to a builder.
-	if identifier_serializes_verbatim(ident) {
-		return ident
-	}
-	mut builder := strings.new_builder(ident.len)
-	runes := ident.runes()
-	first_character := if runes.len == 0 { rune(0) } else { runes[0] }
-	for index, character in runes {
-		code_point := u32(character)
-		if code_point == 0 {
-			builder.write_rune(rune(0xfffd))
-			continue
-		}
-		if (code_point >= 0x0001 && code_point <= 0x001f) || code_point == 0x007f {
-			builder.write_string('\\${code_point:x} ')
-			continue
-		}
-		if index == 0 && character >= `0` && character <= `9` {
-			builder.write_string('\\${code_point:x} ')
-			continue
-		}
-		if index == 1 && first_character == `-` && character >= `0` && character <= `9` {
-			builder.write_string('\\${code_point:x} ')
-			continue
-		}
-		if index == 0 && character == `-` && runes.len == 1 {
-			builder.write_u8(`\\`)
-			builder.write_rune(character)
-			continue
-		}
-		if code_point >= 0x0080 || character == `-` || character == `_` || (character >= `0` && character <= `9`) || (character >= `A` && character <= `Z`) || (character >= `a` && character <= `z`) {
-			builder.write_rune(character)
-			continue
-		}
-		builder.write_u8(`\\`)
-		builder.write_rune(character)
-	}
-	return builder.str()
+	return infra.serialize_css_identifier(ident)
 }
 
 fn identifier_serializes_verbatim(ident string) bool {
-	if ident.len == 0 {
-		return true
-	}
-	first := ident[0]
-	if first >= `0` && first <= `9` {
-		return false
-	}
-	if first == `-` && (ident.len == 1 || (ident[1] >= `0` && ident[1] <= `9`)) {
-		return false
-	}
-	for character in ident {
-		if character != `-` && character != `_` && !(character >= `0` && character <= `9`)
-			&& !(character >= `A` && character <= `Z`)
-			&& !(character >= `a` && character <= `z`) {
-			return false
-		}
-	}
-	return true
+	return infra.css_identifier_serializes_verbatim(ident)
 }
 
 pub fn serialize_a_string(value string) string {
