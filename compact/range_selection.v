@@ -3,6 +3,7 @@ module main
 import browserjs
 import css
 import dom
+import strings
 import x.json2
 
 // https://dom.spec.whatwg.org/#interface-range
@@ -107,6 +108,25 @@ fn (mut binding CompactElementQueryBinding) structure_refresh() json2.Any {
 fn (mut binding CompactElementQueryBinding) element_attribute_refresh(element &dom.Element) json2.Any {
 	binding.note_node_tree_mutation()
 	return binding.element_attribute_snapshot(element)
+}
+
+// element_attribute_snapshot(element) wrapped as `{"refresh":...}`, written
+// directly with json2's byte encoding. setAttribute replies with it, and
+// encoding the json2.Any tree was about a third of each call.
+fn (binding &CompactElementQueryBinding) element_attribute_snapshot_reply_json(element &dom.Element) string {
+	mut out := strings.new_builder(256)
+	out.write_string('{"refresh":[')
+	if key := binding.keys[voidptr(element)] {
+		out.write_string('{"attributeRecords":')
+		browserjs.write_compact_attribute_records_json(mut out, element)
+		out.write_string(',"attributes":')
+		browserjs.write_compact_attributes_json(mut out, element)
+		out.write_string(',"key":')
+		browserjs.write_compact_json_string(mut out, key)
+		out.write_u8(`}`)
+	}
+	out.write_string(']}')
+	return out.str()
 }
 
 fn (binding &CompactElementQueryBinding) element_attribute_snapshot(element &dom.Element) json2.Any {

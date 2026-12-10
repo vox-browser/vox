@@ -1,6 +1,7 @@
 module browserjs
 
 import dom
+import strings
 import x.json2
 
 // The compact facade's qualified-name view retains the first matching Attr;
@@ -26,6 +27,88 @@ pub fn compact_attribute_state(element &dom.Element) ([]json2.Any, map[string]js
 		}
 	}
 	return records, attributes
+}
+
+// Writes `value` exactly as json2.encode(value) does. Plain ASCII without
+// quotes, backslashes or control characters is copied; everything else uses
+// json2's own escaping.
+pub fn write_compact_json_string(mut out strings.Builder, value string) {
+	for index in 0 .. value.len {
+		character := unsafe { value.str[index] }
+		if character < 0x20 || character == `"` || character == `\\` || character >= 0x80 {
+			out.write_string(json2.encode(value))
+			return
+		}
+	}
+	out.write_u8(`"`)
+	out.write_string(value)
+	out.write_u8(`"`)
+}
+
+fn write_compact_json_optional_string(mut out strings.Builder, value ?string) {
+	if text := value {
+		write_compact_json_string(mut out, text)
+	} else {
+		out.write_string('null')
+	}
+}
+
+// The `attributeRecords` array of compact_attribute_state, as json2 encodes
+// it: records in attribute order, each with its keys sorted.
+pub fn write_compact_attribute_records_json(mut out strings.Builder, element &dom.Element) {
+	out.write_u8(`[`)
+	if list := element.attribute_list() {
+		for index, attribute in list.attrs {
+			if index > 0 { out.write_u8(`,`) }
+			out.write_string('{"localName":')
+			write_compact_json_string(mut out, attribute.local_name())
+			out.write_string(',"name":')
+			write_compact_json_string(mut out, attribute.name())
+			out.write_string(',"namespaceURI":')
+			write_compact_json_optional_string(mut out, attribute.namespace_uri())
+			out.write_string(',"prefix":')
+			write_compact_json_optional_string(mut out, attribute.prefix())
+			out.write_string(',"value":')
+			write_compact_json_string(mut out, attribute.value())
+			out.write_u8(`}`)
+		}
+	}
+	out.write_u8(`]`)
+}
+
+// The `attributes` object of compact_attribute_state, as json2 encodes it:
+// the first value of each qualified name, keys sorted bytewise.
+pub fn write_compact_attributes_json(mut out strings.Builder, element &dom.Element) {
+	mut names := []string{}
+	mut values := []string{}
+	if list := element.attribute_list() {
+		for attribute in list.attrs {
+			name := attribute.name()
+			if name in names { continue }
+			names << name
+			values << attribute.value()
+		}
+	}
+	// Attribute lists are short: an insertion sort of indexes, bytewise like
+	// json2's key order.
+	mut order := []int{len: names.len, init: index}
+	for position in 1 .. order.len {
+		current := order[position]
+		mut slot := position
+		for slot > 0 && names[order[slot - 1]] > names[current] {
+			order[slot] = order[slot - 1]
+			slot--
+		}
+		order[slot] = current
+	}
+	out.write_u8(`{`)
+	for position, index in order {
+		if position > 0 { out.write_u8(`,`) }
+		write_compact_json_string(mut out, names[index])
+		out.write_u8(`:`)
+		write_compact_json_string(mut out, values[index])
+	}
+	out.write_u8(`}`)
 }
 
 // Main owns the explicit public-mutation journal. Native reflection updates

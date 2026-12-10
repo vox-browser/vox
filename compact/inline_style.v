@@ -4,6 +4,7 @@ import browserjs
 import css
 import dom
 import platform
+import strings
 import x.json2
 
 struct CompactInlineStyleQuery {
@@ -75,13 +76,24 @@ fn (mut binding CompactElementQueryBinding) inline_style_query(root &dom.Node, s
 		}
 	}
 	defer { reply.leave() }
-	records, attributes := browserjs.compact_attribute_state(element)
-	return json2.encode({
-		'value':            result
-		'styleText':        json2.Any(element.get_attribute_value('style'))
-		'attributeRecords': json2.Any(records)
-		'attributes':       json2.Any(attributes)
-	})
+	return compact_inline_style_reply_json(element, result)
+}
+
+// The inline style reply, written with json2's byte encoding (sorted keys).
+// Each style write answered with the element's whole attribute state, and
+// encoding it through json2.Any maps dominated `element.style.x = value`.
+fn compact_inline_style_reply_json(element &dom.Element, result json2.Any) string {
+	mut out := strings.new_builder(256)
+	out.write_string('{"attributeRecords":')
+	browserjs.write_compact_attribute_records_json(mut out, element)
+	out.write_string(',"attributes":')
+	browserjs.write_compact_attributes_json(mut out, element)
+	out.write_string(',"styleText":')
+	browserjs.write_compact_json_string(mut out, element.get_attribute_value('style'))
+	out.write_string(',"value":')
+	out.write_string(json2.encode(result))
+	out.write_u8(`}`)
+	return out.str()
 }
 
 fn compact_inline_style_bootstrap() string {

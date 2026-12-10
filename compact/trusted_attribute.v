@@ -16,9 +16,7 @@ fn (mut binding CompactElementQueryBinding) set_trusted_attribute(key string, na
 		platform.ThreadScratchScope{}
 	}
 	defer { workspace.leave() }
-	value := compact_replay_json_result(json2.encode({
-		'refresh': binding.element_attribute_snapshot(element)
-	}))
+	value := compact_replay_json_result(binding.element_attribute_snapshot_reply_json(element))
 	return browserjs.HostFunctionReply{value: value, workspace: workspace}
 }
 
