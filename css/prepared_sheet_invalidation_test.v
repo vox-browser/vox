@@ -62,12 +62,15 @@ fn prepared_invalidation_snapshot(document &dom.Document) map[string]&Invalidati
 // data the main thread builds selector by selector.
 fn test_worker_built_sheet_invalidation_matches_the_serial_build() {
 	text := prepared_invalidation_sheet(2400)
+	small_sheet := '.small { color: blue } .card-3 .other { color: blue } #item-1 ~ b { color: blue } section:has(.badge-4) { color: blue }'
 	previous := prepared_rule_invalidation_minimum_rules
 	defer { prepared_rule_invalidation_minimum_rules = previous }
 	prepared_rule_invalidation_minimum_rules = 1000
 	mut prepared_document, prepared_head := prepared_invalidation_document()
 	defer { prepared_document.finalize() }
-	prepared_invalidation_add_sheet(prepared_document, prepared_head, '.small { color: blue }')
+	// An earlier sheet shares some of the large sheet's dependencies, which
+	// merge rather than adopt the worker's plans.
+	prepared_invalidation_add_sheet(prepared_document, prepared_head, small_sheet)
 	prepared_invalidation_add_sheet(prepared_document, prepared_head, text)
 	sheets := css_style_scope_for_document(prepared_document).stylesheets_for_cascade_origin(.author)
 	large := sheets.filter(it.rules != unsafe { nil } && it.rules.length() > 1000)
@@ -84,7 +87,7 @@ fn test_worker_built_sheet_invalidation_matches_the_serial_build() {
 	prepared_rule_invalidation_minimum_rules = 1 << 30
 	mut serial_document, serial_head := prepared_invalidation_document()
 	defer { serial_document.finalize() }
-	prepared_invalidation_add_sheet(serial_document, serial_head, '.small { color: blue }')
+	prepared_invalidation_add_sheet(serial_document, serial_head, small_sheet)
 	prepared_invalidation_add_sheet(serial_document, serial_head, text)
 	serial := prepared_invalidation_snapshot(serial_document)
 
@@ -136,12 +139,16 @@ fn test_worker_built_invalidation_publishes_into_an_extended_rule_cache() {
 		scope.build_rule_cache_if_needed()
 		extensions := rule_cache_extension_count()
 		prepared_invalidation_add_sheet(document, head, text)
-		snapshot := prepared_invalidation_snapshot(document)
+		prepared_invalidation_snapshot(document)
 		assert rule_cache_extension_count() == extensions + 1
 		// Ordinary allocations still work after the publication.
 		mut probe := []string{}
 		for index in 0 .. 1000 { probe << 'probe-${index}' }
 		assert probe[999] == 'probe-999'
+		// A later sheet extends the plans the scope adopted from the worker.
+		prepared_invalidation_add_sheet(document, head, '.card-5 .later > i { color: blue } .row-2 ~ .later { color: blue }')
+		snapshot := prepared_invalidation_snapshot(document)
+		assert rule_cache_extension_count() == extensions + 2
 		documents << document
 		snapshots << snapshot
 	}

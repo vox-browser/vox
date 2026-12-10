@@ -13,8 +13,10 @@ import platform
 // of every load. When such a sheet joins a document, the main thread records
 // the selectors of its effective style rules and a worker builds their
 // invalidation data in a detached scratch scope, while the main thread runs
-// scripts. The next build publishes that data once into the document's and
-// skips the per-selector analysis for the recorded rules.
+// scripts. The next build adopts the worker's plans into the document's data,
+// merging only dependencies that earlier sheets already have, and skips the
+// per-selector analysis for the recorded rules. The worker's scope then lives
+// until the document releases its storage.
 //
 // Invalidation data only selects elements to restyle, so a superset is
 // correct: rules added afterwards are analyzed as before, and recorded rules
@@ -38,6 +40,8 @@ mut:
 	done      chan bool = chan bool{cap: 1}
 	joined    bool
 	consumed  bool
+	// The scope's invalidation data refers to the worker's plans.
+	adopted bool
 }
 
 struct PreparedSheetRuleCollector {
@@ -124,12 +128,39 @@ fn (mut sheet CSSStyleSheet) publish_prepared_invalidation(mut data StyleInvalid
 	if prepared == unsafe { nil } || prepared.consumed { return unsafe { nil } }
 	prepared.join()
 	if prepared.data == unsafe { nil } { return unsafe { nil } }
+	worker := prepared.data
+	// Dependencies the scope does not have yet adopt the worker's plans: the
+	// worker's scope then lives as long as the document (see the cleanup in
+	// start_prepared_invalidation). Copying them cost about as much as the
+	// analysis they replace. Shared dependencies merge as any other sheet's.
+	mut conflicts := []string{}
+	for key, plan in worker.invalidation_plans {
+		if key in data.invalidation_plans {
+			conflicts << key
+			continue
+		}
+		data.invalidation_plans[key] = plan
+		data.invalidation_plan_properties[key] = worker.invalidation_plan_properties[key]
+	}
 	scratch := platform.begin_thread_scratch('prepared sheet invalidation publication')
-	publish_owned_selector_invalidation(mut data, prepared.data, scratch)
+	mut merged := StyleInvalidationData{
+		ids_used_in_has_selectors: worker.ids_used_in_has_selectors
+		class_names_used_in_has_selectors: worker.class_names_used_in_has_selectors
+		attribute_names_used_in_has_selectors: worker.attribute_names_used_in_has_selectors
+		tag_names_used_in_has_selectors: worker.tag_names_used_in_has_selectors
+		pseudo_classes_used_in_has_selectors: worker.pseudo_classes_used_in_has_selectors
+		has_selectors_sensitive_to_featureless_subtree_changes: worker.has_selectors_sensitive_to_featureless_subtree_changes
+	}
+	for key in conflicts {
+		merged.invalidation_plans[key] = worker.invalidation_plans[key] or { continue }
+		merged.invalidation_plan_properties[key] = worker.invalidation_plan_properties[key]
+	}
+	publish_owned_selector_invalidation(mut data, &merged, scratch)
 	scratch.finish()
 	prepared.consumed = true
+	prepared.adopted = true
 	if prepared_rule_invalidation_diagnostics {
-		eprintln('VOX_PREPARED_RULE_INVALIDATION published selectors=${prepared.selectors.len} plans=${prepared.data.invalidation_plans.len}')
+		eprintln('VOX_PREPARED_RULE_INVALIDATION published selectors=${prepared.selectors.len} plans=${worker.invalidation_plans.len} merged=${conflicts.len}')
 	}
 	return voidptr(prepared)
 }
@@ -139,7 +170,7 @@ fn (mut sheet CSSStyleSheet) publish_prepared_invalidation(mut data StyleInvalid
 fn (mut sheet CSSStyleSheet) finish_prepared_invalidation(published voidptr) {
 	if published == unsafe { nil } { return }
 	mut prepared := unsafe { &PreparedSheetInvalidation(published) }
-	prepared.discard()
+	if !prepared.adopted { prepared.discard() }
 	prepared.selectors = []
 	sheet.prepared_invalidation_ = unsafe { nil }
 }
