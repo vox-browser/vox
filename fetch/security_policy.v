@@ -137,26 +137,32 @@ fn request_csp_global(mut request Request) &csp.GlobalContext {
 	return global
 }
 
-fn report_request_csp(mut global csp.GlobalContext, request &Request) {
-	$if prealloc {
-		work := platform.begin_thread_scratch('Fetch request CSP check')
-		projected := csp_request(request)
-		violates := projected.has_request_policy_violation(.report)
-		work.finish()
-		if !violates { return }
-	}
+// The CSP global context is created only once a check finds a violation.
+// Creating it captures the running script's source location, which for a
+// policy-carrying page resolves the position against a parse of the whole
+// active script: YouTube's font requests during layout parsed its 11 MB
+// application bundle that way. A violation object takes the location of the
+// script executing when it is created, which is unchanged here because both
+// checks run synchronously within the same fetch step.
+fn report_request_csp(mut request Request) {
+	// The scratch scope releases the temporary projections (prealloc only).
+	work := platform.begin_thread_scratch('Fetch request CSP check')
+	violates := csp_request(request).has_request_policy_violation(.report)
+	work.finish()
+	if !violates { return }
+	mut global := request_csp_global(mut request)
 	csp.report_content_security_policy_violations_for_request(mut global, csp_request(request))
 }
 
-fn request_blocked_by_enforced_csp_or_integrity(mut global csp.GlobalContext, request &Request) bool {
-	$if prealloc {
-		work := platform.begin_thread_scratch('Fetch request CSP check')
-		projected := csp_request(request)
-		violates := projected.has_request_policy_violation(.enforce)
-		integrity_blocked := !violates && csp.should_request_be_blocked_by_integrity_policy(projected) == .blocked
-		work.finish()
-		if !violates { return integrity_blocked }
-	}
+fn request_blocked_by_enforced_csp_or_integrity(mut request Request) bool {
+	work := platform.begin_thread_scratch('Fetch request CSP check')
+	projected_check := csp_request(request)
+	violates := projected_check.has_request_policy_violation(.enforce)
+	integrity_blocked := !violates
+		&& csp.should_request_be_blocked_by_integrity_policy(projected_check) == .blocked
+	work.finish()
+	if !violates { return integrity_blocked }
+	mut global := request_csp_global(mut request)
 	projected := csp_request(request)
 	return csp.should_request_be_blocked_by_content_security_policy(mut global, projected) == .blocked
 		|| csp.should_request_be_blocked_by_integrity_policy(projected) == .blocked
@@ -171,8 +177,12 @@ fn apply_request_security_policies(mut request Request) bool {
 	if request.client_is_svg_image && request.current_url().scheme() != 'data' {
 		return true
 	}
-	mut global := request_csp_global(mut request)
-	report_request_csp(mut global, request)
+	if request.client == none {
+		// Without a client the context records only the request URL. Take it
+		// before the mixed-content upgrade below can rewrite that URL.
+		request_csp_global(mut request)
+	}
+	report_request_csp(mut request)
 	context := request_security_context(request)
 	destination := if value := request.destination {
 		?string(request_destination_to_string(value))
@@ -184,7 +194,7 @@ fn apply_request_security_policies(mut request Request) bool {
 	}) == .image_set, context)
 	return block_bad_port(request) == .blocked
 		|| mixedcontentcore.should_request_be_blocked(request.current_url(), destination, context)
-		|| request_blocked_by_enforced_csp_or_integrity(mut global, request)
+		|| request_blocked_by_enforced_csp_or_integrity(mut request)
 }
 
 // Fetching.cpp main-fetch step 20. This uses the internal response URL and
