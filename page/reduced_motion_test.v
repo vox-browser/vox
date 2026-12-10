@@ -85,3 +85,30 @@ fn test_reduced_motion_preference_changes_invalidate_attached_styles_once_and_re
 		assert target.get_bounding_client_rect().width == if expected { 20 } else { 10 }
 	}
 }
+
+__global deferred_media_preference_reads int
+
+// The system settings are read once, when a preference is first needed, and
+// change the defaults only when enabled. An explicit preference still wins.
+fn test_deferred_media_preferences_resolve_once_on_first_use() {
+	mut model := Page.create(1)!
+	deferred_media_preference_reads = 0
+	model.defer_media_preferences(fn () (bool, bool) {
+		deferred_media_preference_reads++
+		return true, false
+	})
+	assert deferred_media_preference_reads == 0
+	assert model.prefers_reduced_motion()
+	assert !model.prefers_reduced_transparency()
+	assert model.client().preferred_motion() == 'reduce'
+	assert deferred_media_preference_reads == 1
+	model.set_prefers_reduced_motion(false)
+	assert !model.prefers_reduced_motion()
+	assert deferred_media_preference_reads == 1
+
+	mut unset := Page.create(1)!
+	unset.defer_media_preferences(fn () (bool, bool) { return false, false })
+	assert unset.client().preferred_motion() == 'auto'
+	unset.set_prefers_reduced_transparency(true)
+	assert unset.prefers_reduced_transparency()
+}

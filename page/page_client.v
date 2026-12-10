@@ -42,6 +42,9 @@ pub mut:
 	preferred_contrast_                 string = 'auto'
 	preferred_motion_                   string = 'auto'
 	prefers_reduced_transparency_        bool
+	// Reads the system's reduced motion and transparency settings when one is
+	// first needed (Page.defer_media_preferences).
+	media_preferences_reader_           ?fn () (bool, bool)
 	palette_is_dark_                    bool
 	zoom_level_                         f64 = 1
 	screen_rect_                        PixelRect
@@ -102,7 +105,10 @@ pub fn PageClient.create() &PageClient { return &PageClient{} }
 pub fn (client &PageClient) palette_is_dark() bool { return client.palette_is_dark_ }
 pub fn (client &PageClient) preferred_color_scheme() string { return client.preferred_color_scheme_ }
 pub fn (client &PageClient) preferred_contrast() string { return client.preferred_contrast_ }
-pub fn (client &PageClient) preferred_motion() string { return client.preferred_motion_ }
+pub fn (client &PageClient) preferred_motion() string {
+	client.resolve_media_preferences()
+	return client.preferred_motion_
+}
 pub fn (client &PageClient) zoom_level() f64 { return client.zoom_level_ }
 pub fn (client &PageClient) screen_rect() PixelRect { return client.screen_rect_ }
 
