@@ -39,13 +39,24 @@ pub struct JavaScriptCorePreparseKey {
 	url    u64
 }
 
+// One full pass over the text: the main thread computes the key when a
+// script arrives and again when it runs (two passes took ~5 ms per load on
+// YouTube's 11 MB bundle). The second word mixes a stride sample.
 fn javascript_core_preparse_key(code string, url string) JavaScriptCorePreparseKey {
 	return JavaScriptCorePreparseKey{
 		h1:     hash.sum64_string(code, javascript_core_preparse_seed)
-		h2:     hash.sum64_string(code, ~javascript_core_preparse_seed)
+		h2:     javascript_core_preparse_sample_hash(code)
 		length: u64(code.len)
 		url:    hash.sum64_string(url, javascript_core_preparse_seed)
 	}
+}
+
+fn javascript_core_preparse_sample_hash(code string) u64 {
+	mut value := u64(0xcbf29ce484222325)
+	for index := 0; index < code.len; index += 61 {
+		value = (value ^ u64(unsafe { code.str[index] })) * u64(0x100000001b3)
+	}
+	return value ^ u64(code.len)
 }
 
 // The key of an external classic script whose evaluation a worker may have
