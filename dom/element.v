@@ -671,6 +671,7 @@ pub mut:
 	is_none_               bool
 	is_list_item_          bool
 	is_contents_           bool
+	is_internal_           bool
 	is_inline_outside_     bool
 	is_flow_inside_        bool
 	is_flow_root_inside_   bool
@@ -692,6 +693,10 @@ pub mut:
 
 pub fn (d CSSDisplay_) is_none() bool {
 	return d.is_none_
+}
+
+pub fn (d CSSDisplay_) is_internal() bool {
+	return d.is_internal_
 }
 
 pub fn (d CSSDisplay_) is_list_item() bool {
