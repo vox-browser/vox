@@ -80,6 +80,7 @@ fn C.vox_gl_resume_transform_feedback()
 fn C.vox_gl_transform_feedback_varyings(u32,int,voidptr,u32)
 fn C.vox_gl_bind_buffer_base(u32,u32,u32)
 fn C.vox_gl_bind_buffer_range(u32,u32,u32,i64,i64)
+fn C.vox_gl_indexed_parameter(u32,u32) i64
 fn C.vox_gl_bind_buffer(u32, u32)
 fn C.vox_gl_buffer_data(u32, i64, voidptr, u32)
 fn C.vox_gl_buffer_sub_data(u32, i64, i64, voidptr)

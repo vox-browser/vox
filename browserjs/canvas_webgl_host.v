@@ -665,6 +665,9 @@ fn (mut host CanvasWebGLHost) dispatch(request map[string]json2.Any) !json2.Any 
 			}
 			return json2.Any(json2.Null{})
 		}
+		'getIndexedParameter' {
+			return host.parameter(context, context.get_indexed_parameter(wg_u32(wg_arg(args, 0)), wg_u32(wg_arg(args, 1))))
+		}
 		'isQuery' {
 			host.validate_resource(wg_arg(args, 0), 'query', true)!
 			return json2.Any(context.is_query(host.queries[wg_handle(wg_arg(args, 0))] or { none }))

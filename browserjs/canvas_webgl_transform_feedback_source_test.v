@@ -12,7 +12,7 @@ fn public_transform_feedback_source_owner() {
 	assert selected == [i32(1), 2, 3, 4]!
 }
 
-fn test_public_transform_feedback_preserves_source_unassigned_slot_and_body_order() {
+fn test_public_transform_feedback_retains_accepted_bindings_and_body_order() {
 	$if !darwin {
 		return
 	}
@@ -27,13 +27,14 @@ fn test_public_transform_feedback_preserves_source_unassigned_slot_and_body_orde
 	mut context := host.contexts['__created_transform_feedback_source'] or { panic('TF context') }
 	mut other := host.contexts['__created_transform_feedback_other'] or { panic('other TF context') }
 	other.native.make_current()
-	assert runtime.evaluate_host(r'tfSourceGL.bindTransformFeedback(tfSourceGL.TRANSFORM_FEEDBACK,ownedTF);tfSourceGL.getParameter(tfSourceGL.TRANSFORM_FEEDBACK_BINDING)===null')! == 'true'
+	assert runtime.evaluate_host(r'tfSourceGL.bindTransformFeedback(tfSourceGL.TRANSFORM_FEEDBACK,ownedTF);tfSourceGL.getParameter(tfSourceGL.TRANSFORM_FEEDBACK_BINDING)===ownedTF')! == 'true'
 	public_transform_feedback_source_owner()
 	mut native_binding := i32(0)
 	C.vox_gl_int_parameter(webgl.transform_feedback_binding, &native_binding)
 	assert native_binding != 0
 	assert C.vox_gl_is_object(8,u32(native_binding)) == 1
 	assert context.get_error() == webgl.no_error
+	mut deleted := false
 	for pair in [
 		['bindTransformFeedback(0xbad,ownedTF)', '1280'],
 		['bindTransformFeedback(0xbad,foreignTF)', '1282'],
@@ -49,7 +50,9 @@ fn test_public_transform_feedback_preserves_source_unassigned_slot_and_body_orde
 		runtime.evaluate_host('tfSourceGL.${pair[0]};')!
 		public_transform_feedback_source_owner()
 		assert runtime.evaluate_host('tfSourceGL.getError()')! == pair[1]
-		assert runtime.evaluate_host('tfSourceGL.getParameter(tfSourceGL.TRANSFORM_FEEDBACK_BINDING)===null')! == 'true'
+		if pair[0] == 'deleteTransformFeedback(ownedTF)' { deleted = true }
+		expected_binding := if deleted { 'null' } else { 'ownedTF' }
+		assert runtime.evaluate_host('tfSourceGL.getParameter(tfSourceGL.TRANSFORM_FEEDBACK_BINDING)===${expected_binding}')! == 'true'
 	}
 	C.vox_gl_int_parameter(webgl.transform_feedback_binding, &native_binding)
 	assert native_binding == 0

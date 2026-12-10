@@ -254,6 +254,10 @@ pub fn (sync &WebGLSync) native_pointer() voidptr {
 pub struct WebGLTransformFeedback {
 pub mut:
 	object WebGLObject
+mut:
+	buffer_bindings map[GLuint]&WebGLBuffer
+	active_         bool
+	paused_         bool
 }
 
 @[heap]

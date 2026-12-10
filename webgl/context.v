@@ -43,6 +43,8 @@ mut:
 	vertex_arrays_oes                   map[GLuint]&WebGLVertexArrayObjectOES
 	bound_buffers                       map[GLenum]GLuint
 	bound_buffer_objects                map[GLenum]&WebGLBuffer
+	uniform_buffer_bindings              map[GLuint]&WebGLBuffer
+	default_feedback_buffer_bindings     map[GLuint]&WebGLBuffer
 	bound_framebuffer                   GLuint
 	bound_framebuffer_object            ?&WebGLFramebuffer
 	bound_renderbuffer                  GLuint
@@ -289,6 +291,8 @@ pub fn (mut context WebGLRenderingContext) reset_client_side_webgl_state() {
 	context.current_program = none
 	context.current_queries.clear()
 	context.current_transform_feedback = none
+	context.uniform_buffer_bindings.clear()
+	context.default_feedback_buffer_bindings.clear()
 	context.current_vertex_array = none
 	context.current_vertex_array_oes = none
 	context.current_vertex_array_binding_ = none
@@ -483,6 +487,7 @@ pub fn (mut context WebGLRenderingContext) delete_buffer(buffer ?&WebGLBuffer) {
 		context.buffers.delete(handle)
 		context.native.dispatch('delete_buffer', handle)
 		C.vox_gl_delete_object(0, value.object.native_handle_)
+		context.unbind_deleted_indexed_buffer(value)
 	}
 }
 
