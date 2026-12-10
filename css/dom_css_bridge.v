@@ -42,6 +42,7 @@ fn computed_properties_to_dom(computed &ComputedProperties) &dom.CSSComputedProp
 			is_none_: display.is_none()
 			is_list_item_: display.is_list_item()
 			is_contents_: display.is_contents()
+			is_internal_: display.is_internal()
 			is_inline_outside_: display.is_inline_outside()
 			is_flow_inside_: display.is_flow_inside()
 			is_flow_root_inside_: display.is_flow_root_inside()

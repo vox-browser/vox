@@ -65,3 +65,59 @@ fn test_area_focusability_follows_its_rendered_associated_image() {
 	image.set_attribute_value('style', 'display: none')
 	assert !area.is_focusable()
 }
+
+fn test_content_visibility_hidden_skips_focusable_descendants_only_where_it_applies() {
+	for display in ['block', 'flow-root', 'inline-block', 'flex', 'grid', 'table-cell'] {
+		document := focusable_area_test_document()
+		defer { document.finalize() }
+		html := focusable_area_test_append(document, unsafe { &dom.Node(document) }, 'html', {})
+		parent := focusable_area_test_append(document, html.as_node(), 'div', {
+			'style': 'display:${display};content-visibility:hidden'
+			'tabindex': '0'
+		})
+		child := focusable_area_test_append(document, parent.as_node(), 'button', {})
+		assert parent.is_focusable(), display
+		assert !child.is_focusable(), display
+	}
+	for display in ['inline', 'contents', 'table-row', 'table-row-group', 'ruby-base'] {
+		document := focusable_area_test_document()
+		defer { document.finalize() }
+		html := focusable_area_test_append(document, unsafe { &dom.Node(document) }, 'html', {})
+		parent := focusable_area_test_append(document, html.as_node(), 'div', {
+			'style': 'display:${display};content-visibility:hidden'
+		})
+		child := focusable_area_test_append(document, parent.as_node(), 'button', {})
+		assert child.is_focusable(), display
+	}
+}
+
+fn test_content_visibility_focus_check_refreshes_style_and_crosses_shadow_roots() {
+	document := focusable_area_test_document()
+	defer { document.finalize() }
+	html := focusable_area_test_append(document, unsafe { &dom.Node(document) }, 'html', {})
+	mut host := focusable_area_test_append(document, html.as_node(), 'div', {
+		'style': 'content-visibility:hidden'
+	})
+	shadow := host.attach_shadow(dom.ShadowRootInit{ mode: .open }) or { panic(err) }
+	child := focusable_area_test_append(document, unsafe { &dom.Node(shadow) }, 'button', {})
+	assert !child.is_focusable()
+	host.set_attribute_value('style', 'content-visibility:visible')
+	assert child.is_focusable()
+	host.set_attribute_value('style', 'content-visibility:hidden')
+	assert !child.is_focusable()
+}
+
+fn test_focusability_requires_visible_box_but_allows_visibility_override() {
+	document := focusable_area_test_document()
+	defer { document.finalize() }
+	html := focusable_area_test_append(document, unsafe { &dom.Node(document) }, 'html', {})
+	parent := focusable_area_test_append(document, html.as_node(), 'div', {
+		'style': 'visibility:hidden'
+	})
+	hidden := focusable_area_test_append(document, parent.as_node(), 'button', {})
+	visible := focusable_area_test_append(document, parent.as_node(), 'button', {
+		'style': 'visibility:visible'
+	})
+	assert !hidden.is_focusable()
+	assert visible.is_focusable()
+}
