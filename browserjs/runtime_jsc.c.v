@@ -171,24 +171,29 @@ fn evaluate_javascript_core_text(context voidptr, source ScriptSource, stringify
 	positioned_syntax_errors bool, temporary bool, owner &Runtime) !TemporaryText {
 	load_instruction_stage := processmetrics.begin_javascript_instruction_stage()
 	defer { load_instruction_stage.finish() }
-	// Both engines must consume the entire same UTF-16 input, including NULs.
-	script := js_source_string(source.code)
-	if script == unsafe { nil } {
-		return error('JavaScriptCore source-string creation failed')
-	}
-	defer {
+	mut exception := unsafe { nil }
+	mut value := unsafe { nil }
+	// A fetch worker may already have decoded and parsed this external script
+	// into the same VM (javascript_core_preparse.h).
+	preparsed := if temporary { unsafe { nil } } else { take_javascript_core_preparse(context, source) }
+	if preparsed != unsafe { nil } {
+		value = evaluate_javascript_core_preparse(context, preparsed, &exception)
+	} else {
+		// Both engines must consume the entire same UTF-16 input, including NULs.
+		script := js_source_string(source.code)
+		if script == unsafe { nil } {
+			return error('JavaScriptCore source-string creation failed')
+		}
+		source_url := js_source_string(source.url)
+		if source_url == unsafe { nil } {
+			C.JSStringRelease(script)
+			return error('JavaScriptCore source-URL creation failed')
+		}
+		value = C.vox_jsc_JSEvaluateScript(context, script, unsafe { nil }, source_url, source.starting_line,
+			&exception)
+		C.JSStringRelease(source_url)
 		C.JSStringRelease(script)
 	}
-	source_url := js_source_string(source.url)
-	if source_url == unsafe { nil } {
-		return error('JavaScriptCore source-URL creation failed')
-	}
-	defer {
-		C.JSStringRelease(source_url)
-	}
-	mut exception := unsafe { nil }
-	value := C.vox_jsc_JSEvaluateScript(context, script, unsafe { nil }, source_url, source.starting_line,
-		&exception)
 	if exception != unsafe { nil } {
 		message := js_exception_message(context, exception)
 		// Evaluation validates the entire program before running any statement.

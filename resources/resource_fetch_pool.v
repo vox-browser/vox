@@ -1,6 +1,7 @@
 module main
 
 import platform
+import browserjs
 import browsernet
 import css
 import os
@@ -73,10 +74,13 @@ fn fetch_resource_jobs(jobs []ResourceFetchJob, source_url string, wake bool, re
 fn fetch_resource_jobs_with_scope(jobs []ResourceFetchJob, source_url string, wake bool,
 	results chan PreloadedResource, scope &browsernet.RequestScope) {
 	platform.retain_thread_allocations()
+	mut scripts := []PreloadedResource{}
+	defer { preparse_delivered_scripts(scripts, scope) }
 	for index, job in jobs {
 		scope.check() or { return }
 		resource := fetch_resource_job(job, source_url, scope)
 		if !publish_resource_result(resource, results, scope) { return }
+		if job.request_type == 'script' && resource.error == '' { scripts << resource }
 		if wake {
 			$if macos {
 				C.native_wake_browser()
@@ -88,6 +92,16 @@ fn fetch_resource_jobs_with_scope(jobs []ResourceFetchJob, source_url string, wa
 			&& resource.error == '' && !scope.is_cancelled() {
 			prepare_delivered_stylesheet(resource, source_url)
 		}
+	}
+}
+
+// Parse delivered classic scripts into the main thread's JavaScriptCore VM
+// (browserjs/javascript_core_preparse.h), after this worker's batch so no
+// queued request waits for them.
+fn preparse_delivered_scripts(scripts []PreloadedResource, scope &browsernet.RequestScope) {
+	for resource in scripts {
+		if scope.is_cancelled() { return }
+		browserjs.preparse_javascript_core_script(resource.body, resource.url)
 	}
 }
 

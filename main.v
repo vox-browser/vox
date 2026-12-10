@@ -1192,7 +1192,11 @@ fn fetch_resource_for_results_with_scope(resource_url string, source_url string,
 	platform.retain_thread_allocations()
 	resource := fetch_resource_job(ResourceFetchJob{url: resource_url, request_type: request_type},
 		source_url, scope)
-	publish_resource_result(resource, results, scope)
+	if !publish_resource_result(resource, results, scope) { return }
+	if request_type == 'script' && resource.error == '' {
+		$if macos { C.native_wake_browser() }
+		preparse_delivered_scripts([resource], scope)
+	}
 }
 
 // A URL may be requested as both a script and an image. A replacement or a
@@ -2878,6 +2882,9 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	}
 	ensure_compact_browser_navigable(document) or { return false }
 	if !compact_document_can_run_script(document) { return false }
+	// Later navigations, and launches without a remote page, enable the
+	// workers' script parsing with the first runtime of this thread.
+	if runtime.engine == .javascriptcore { browserjs.enable_javascript_core_preparse() }
 	install_browser_input_image_fetch_hooks(document)
 	if runtime.engine == .libjs {
 		mut mutable_runtime := unsafe { &browserjs.Runtime(runtime) }
@@ -8875,6 +8882,7 @@ fn run_browser(arguments []string) {
 			if options.js_engine == .javascriptcore
 				&& browser_scripting_enabled(initial_url, options.script_policy) {
 				start_javascript_bootstrap_warmup()
+				browserjs.enable_javascript_core_preparse()
 			}
 		}
 	}
