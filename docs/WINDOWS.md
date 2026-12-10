@@ -15,10 +15,29 @@ continues to use D3D11. No ANGLE headers, libraries or vendor calls are required
 This backend's current validation is recorded in
 [the Windows WebGL report](WINDOWS_WEBGL_GLES.md).
 
-The native `build_browser.vsh`/`x.imp` browser flow and portable ZIP packaging remain
-release scaffolding. Use the dedicated helper below for this compilation path.
+The native `build_browser.vsh`/`x.imp` browser flow remains release scaffolding.
+Use the dedicated helper below for this compilation path.
 There is no Windows installer or update feed yet; the shared release version
 remains in `packaging/version.txt`.
+
+## Release ZIP
+
+Pushing a version tag (`0.1.9` or `v0.1.9`, including the tag that
+`deploy.vsh` creates with its GitHub release) runs
+`.github/workflows/windows-release-package.yml`. The tag must match
+`packaging/version.txt`. The workflow builds the tagged commit natively in
+MSYS2 with the Linux release's pinned V, vc and V UI revisions
+(`tools/build_linux_release_ci.py`) and runs `build_windows_browser` with the
+pinned Playwright WebKit JavaScriptCore (`tools/windows_webkit.json`, checked by
+archive and DLL SHA-256). `tools/package_windows_release.py` then writes
+`Vox-VERSION-windows-x64.zip` containing `Vox.exe`, Mesa's EGL/GLES/WGL runtime,
+JavaScriptCore with its ICU and MSVC runtime, and every MinGW DLL they import.
+Mesa takes precedence over WebKit's ANGLE `libEGL`/`libGLESv2`, and an import
+that is neither packaged nor a Windows system library fails the package.
+`--headless-smoke` must pass from the extracted ZIP with only the Windows
+system directories on `PATH` before the ZIP is attached to the tag's release.
+A manual dispatch rebuilds an existing tag; it publishes only when requested.
+Tags only run the workflow if their commit contains it.
 
 ## Checkout limitation
 
