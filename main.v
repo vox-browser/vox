@@ -76,6 +76,7 @@ fn C.schedule_native_document_screenshot(path string, top f64, width f64, height
 // measured PNG endpoint, while the owning browser is still alive.
 fn native_document_capture_audit(owner voidptr) {
 	app := unsafe { &BrowserApp(owner) }
+	browserjs.report_javascript_core_preparse('capture')
 	app.write_capture_audit_if_requested()
 }
 
