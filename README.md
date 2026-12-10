@@ -95,7 +95,7 @@ compiler tools on `PATH`. Install:
 ```sh
 pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-pkgconf \
     mingw-w64-x86_64-icu mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-freetype \
-    mingw-w64-x86_64-openssl mingw-w64-x86_64-curl mingw-w64-x86_64-7zip
+    mingw-w64-x86_64-openssl mingw-w64-x86_64-curl p7zip
 ```
 
 Supply a Windows x86-64 `JavaScriptCore.dll` and its matching WebKit DLLs;

@@ -69,7 +69,7 @@ pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-pkgconf \
   mingw-w64-x86_64-icu \
   mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-freetype \
   mingw-w64-x86_64-openssl \
-  mingw-w64-x86_64-7zip mingw-w64-x86_64-curl
+  mingw-w64-x86_64-curl p7zip
 ```
 
 Provide a Windows `JavaScriptCore.dll` and its runtime dependencies. The
