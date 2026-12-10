@@ -13,7 +13,7 @@ $if darwin {
 
 fn C.vox_jsc_preparse_enable(group voidptr) int
 fn C.vox_jsc_preparse_enabled() int
-fn C.vox_jsc_preparse_offer(bytes &u8, length usize, url &u8, url_length usize, h1 u64, h2 u64, url_hash u64) int
+fn C.vox_jsc_preparse_offer(bytes &u8, length u64, url &u8, url_length u64, h1 u64, h2 u64, url_hash u64) int
 fn C.vox_jsc_preparse_take(group voidptr, h1 u64, h2 u64, length u64, url_hash u64, wait_ms int) voidptr
 fn C.vox_jsc_preparse_evaluate_script(context voidptr, script voidptr, exception &voidptr) voidptr
 fn C.vox_jsc_preparse_release_script(script voidptr)
@@ -66,7 +66,7 @@ pub fn preparse_javascript_core_script(code string, url string) bool {
 		$if !vox_v8 ? {
 			if C.vox_jsc_preparse_enabled() == 0 { return false }
 			key := javascript_core_preparse_key(code, url)
-			return C.vox_jsc_preparse_offer(code.str, usize(code.len), url.str, usize(url.len),
+			return C.vox_jsc_preparse_offer(code.str, u64(code.len), url.str, u64(url.len),
 				key.h1, key.h2, key.url) != 0
 		}
 	}
