@@ -37,7 +37,7 @@ pub:
 // Response-header filters run before response bytes enter a consumer or cache.
 // In particular, RU AdList identifies Pikabu ad payloads by a custom header.
 pub fn check_response(request Request, headers []ResponseHeader) Decision {
-	if !is_enabled() { return Decision{} }
+	if !is_enabled() || request_is_on_ad_free_site(request) { return Decision{} }
 	if !(request.url.starts_with('http://') || request.url.starts_with('https://')
 		|| request.url.starts_with('ws://') || request.url.starts_with('wss://')) {
 		return Decision{}

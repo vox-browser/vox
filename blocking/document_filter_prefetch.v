@@ -15,7 +15,8 @@ const retain_sync_document_filters = os.getenv('VOX_RETAIN_SYNC_DOCUMENT_FILTERS
 // discovery pass, so those calls usually find the answers. Different tokens
 // only miss the memo, and the drawing thread queries as before.
 fn prefetch_navigation_document_filters(discovery TokenizedNavigationPreloads) {
-	if retain_sync_document_filters || !adblock.is_enabled() || discovery.document_url == '' {
+	if retain_sync_document_filters || discovery.document_url == ''
+		|| !adblock.is_enabled_for_document(discovery.document_url) {
 		return
 	}
 	persistent := platform.enter_persistent()

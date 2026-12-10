@@ -78,10 +78,19 @@ fn (mut cache BrowserAdblockTokenCache) survey(document &dom.Document) []string 
 	return cache.tokens
 }
 
+// A listed ad-free site has no cosmetic filters, so its document's IDs and
+// classes need no survey and its scripts no procedural filter calls.
+fn browser_document_is_ad_free(document &dom.Document) bool {
+	work := platform.begin_thread_scratch('ad-free site check')
+	defer { work.finish() }
+	return adblock.is_ad_free_site(document.url.serialize())
+}
+
 // The bundled filter set is immutable. Keep its CSS alongside the exact token
 // survey so an unchanged document need not serialize every token just to hit
 // the filter bridge's string-keyed memo. Procedural actions still run live.
 fn (mut cache BrowserAdblockTokenCache) document_css(document &dom.Document) !string {
+	if browser_document_is_ad_free(document) { return '' }
 	tokens := cache.survey(document)
 	work := platform.begin_thread_scratch('adblock CSS lookup')
 	defer { work.finish() }

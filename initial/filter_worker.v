@@ -14,7 +14,9 @@ const prepare_known_filter_origins = os.getenv('VOX_PREPARE_KNOWN_FILTER_ORIGINS
 // while the main thread starts AppKit. A revisited origin's decisions and
 // cosmetic filters come from the profile: the helper starts on the first
 // check the profile cannot answer, instead of restoring an unused engine.
+// A listed ad-free site never asks the helper.
 fn prepare_initial_navigation_filter_worker(url string) {
+	if adblock.is_ad_free_site(url) { return }
 	if !prepare_known_filter_origins && adblock.has_persistent_origin(url) { return }
 	started := time.sys_mono_now()
 	if adblock.prepare_default_worker() or { return } {

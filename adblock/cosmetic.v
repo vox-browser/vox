@@ -13,7 +13,7 @@ pub:
 // Tokens are the live document's IDs and classes, prefixed with # and . as in
 // uBO's content surveyor. Domain-specific and high-generic rules need no token.
 pub fn document_filters(document_url string, tokens []string) !DocumentFilters {
-	if !is_enabled() || (!document_url.starts_with('https://')
+	if !is_enabled_for_document(document_url) || (!document_url.starts_with('https://')
 		&& !document_url.starts_with('http://')) {
 		return DocumentFilters{}
 	}
@@ -25,7 +25,7 @@ pub fn document_filters(document_url string, tokens []string) !DocumentFilters {
 // Stylesheet refreshes need only CSS. Reusing its immutable memo avoids
 // decoding and copying the scriptlets and rule lists on every DOM refresh.
 pub fn document_css(document_url string, tokens []string) !string {
-	if !is_enabled() || (!document_url.starts_with('https://')
+	if !is_enabled_for_document(document_url) || (!document_url.starts_with('https://')
 		&& !document_url.starts_with('http://')) {
 		return ''
 	}
