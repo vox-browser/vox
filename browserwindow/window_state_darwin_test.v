@@ -8,6 +8,7 @@ import os
 
 struct WindowOperations {
 mut:
+	minimizations int
 	zooms       int
 	fullscreens int
 	events      int
@@ -15,6 +16,11 @@ mut:
 }
 
 const window_operations = &WindowOperations{}
+
+fn counting_miniaturize(_self voidptr, _cmd voidptr, _sender voidptr) {
+	mut operations := unsafe { window_operations }
+	operations.minimizations++
+}
 
 fn counting_zoom(_self voidptr, _cmd voidptr, _sender voidptr) {
 	mut operations := unsafe { window_operations }
@@ -31,13 +37,14 @@ fn operation_test_window() macos.Id {
 	mut cls := macos.Id(lookup_class(name))
 	if is_nil(cls) {
 		cls = macos.allocate_class_pair(macos.get_class('NSWindow'), name)
+		macos.add_method(cls, 'miniaturize:', voidptr(counting_miniaturize), 'v@:@')
 		macos.add_method(cls, 'zoom:', voidptr(counting_zoom), 'v@:@')
 		macos.add_method(cls, 'toggleFullScreen:', voidptr(counting_toggle_fullscreen), 'v@:@')
 		macos.register_class_pair(cls)
 	}
 	window := macos.msg_id_rect_u64_u64_bool(macos.msg_id(cls, 'alloc'),
 		'initWithContentRect:styleMask:backing:defer:', macos.rect(0, 0, 800, 600),
-		ns_window_style_titled | ns_window_style_closable | ns_window_style_resizable, 2, false)
+		ns_window_style_closable | ns_window_style_miniaturizable | ns_window_style_resizable, 2, false)
 	macos.msg_void_bool(window, 'setReleasedWhenClosed:', false)
 	return window
 }
@@ -83,8 +90,11 @@ fn test_window_operations_snapshot_and_notifications() {
 	defer { macos.msg_void(window, 'close') }
 	assert screen_frames().len > 0
 	assert screen_index(window) >= 0
+	assert is_nil(standard_window_button(window, 1))
+	minimize(window)
 	zoom(window)
 	toggle_fullscreen(window)
+	assert window_operations.minimizations == 1
 	assert window_operations.zooms == 1 && window_operations.fullscreens == 1
 	set_frame(window, Frame{ x: 100, y: 100, width: 820, height: 640 })
 	current := snapshot(window)

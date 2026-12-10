@@ -45,6 +45,13 @@ fn test_mounted_tabs_deliver_normalized_pointer_actions_and_typed_shortcuts() {
 			)!,
 		]
 		ui2.mount_embedded_browser(C.native_test_address_parent(window), elements, record_mounted_ui_event)!
+		for action in ['window-close', 'window-minimize', 'window-fullscreen'] {
+			control := ui2.embedded_browser_control(action)
+			assert control != unsafe { nil }
+			C.native_test_tabs_click(control)
+			assert log.events.last() == action
+		}
+		log.events.clear()
 		assert C.native_test_tabs_accessibility(ui2.embedded_browser_control('tab-0')) == 1
 		C.native_test_tabs_drag(ui2.embedded_browser_control('tab-0'), 200, 0)
 		assert log.events.len == 3
