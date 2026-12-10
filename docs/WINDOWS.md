@@ -69,7 +69,7 @@ pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-pkgconf \
   mingw-w64-x86_64-icu \
   mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-freetype \
   mingw-w64-x86_64-openssl \
-  mingw-w64-x86_64-curl p7zip
+  mingw-w64-x86_64-curl
 ```
 
 Provide a Windows `JavaScriptCore.dll` and its runtime dependencies. The
@@ -91,7 +91,9 @@ from `mesa-dist-win`, pinned by version and SHA-256 in `tools/windows_mesa.json`
 It verifies both archives and prepares a separate `vox-mesa-egl.pc`; it never
 uses ANGLE's import libraries. MSYS2's standard Mesa package disables EGL/GLES
 and cannot replace this dependency. `curl` and `7zz` or `7z` must be on `PATH`.
-`SEVENZIP` can select a different archive tool.
+`SEVENZIP` can select a different archive tool. On Windows, use 7-Zip's native
+`7z.exe`: the helper starts it directly, and MSYS2's `p7zip` `7z` is a shell
+script that Windows cannot start that way.
 
 Install `libEGL.dll`, `libGLESv2.dll`, `libgallium_wgl.dll`, `opengl32.dll` and their matching
 runtime dependencies from `Build/deps/windows/mesa/release-mingw/x64` beside
