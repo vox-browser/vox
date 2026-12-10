@@ -35,7 +35,14 @@ pub fn rasterize_portable_shadow(command PaintCommand, pixel_scale f64) !Portabl
 }
 
 pub fn rasterize_portable_shadow_with_coverage(command PaintCommand, pixel_scale f64, chromium bool) !PortableShadowBitmap {
-	return rasterize_portable_shadow_in_bounds(command, pixel_scale, chromium, none)
+	return rasterize_portable_shadow_in_bounds_cached(command, pixel_scale, chromium, none, false)
+}
+
+// The UI thread's box-shadow replay. Repaints of an unchanged shadow reuse its
+// raster (portable_shadow_cache.v). The returned pixels may be a cache slot's
+// buffer: copy them before rasterizing another shadow.
+pub fn rasterize_portable_shadow_for_replay(command PaintCommand, pixel_scale f64, chromium bool) !PortableShadowBitmap {
+	return rasterize_portable_shadow_in_bounds_cached(command, pixel_scale, chromium, none, true)
 }
 
 // viewport is in device pixels in the transformed document coordinate space.
@@ -48,6 +55,10 @@ pub fn rasterize_portable_text(command PaintCommand, pixel_scale f64, viewport p
 }
 
 fn rasterize_portable_shadow_in_bounds(command PaintCommand, pixel_scale f64, chromium bool, viewport ?painting.IntRect) !PortableShadowBitmap {
+	return rasterize_portable_shadow_in_bounds_cached(command, pixel_scale, chromium, viewport, false)
+}
+
+fn rasterize_portable_shadow_in_bounds_cached(command PaintCommand, pixel_scale f64, chromium bool, viewport ?painting.IntRect, cached bool) !PortableShadowBitmap {
 	if command.kind !in ['paint_outer_box_shadow', 'paint_inner_box_shadow', 'draw_text_shadow'] {
 		return error('Unsupported shadow command')
 	}
@@ -180,6 +191,6 @@ fn rasterize_portable_shadow_in_bounds(command PaintCommand, pixel_scale f64, ch
 		y: f32(top / pixel_scale)
 		width: width
 		height: height
-		pixels: cpuraster.rasterize_shadow(width, height, native)!
+		pixels: rasterize_shadow_cached(width, height, native, cached)!
 	}
 }

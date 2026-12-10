@@ -1329,7 +1329,7 @@ fn document_preload_resource_urls(document &dom.Document, base_url string) []str
 	}
 	if preload_remote_images {
 		for image in css.query_selector_all(root, 'img[src]') {
-			resource_url := resolve_document_reference(image.get_attribute_value('src'), base_url)
+			resource_url := image_source_request_url(image, base_url) or { continue }
 			if (resource_url.starts_with('http://') || resource_url.starts_with('https://')) && resource_url !in seen {
 				seen[resource_url] = true
 				urls << resource_url
