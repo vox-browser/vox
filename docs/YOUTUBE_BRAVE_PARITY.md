@@ -522,3 +522,26 @@ its instrumented timeline had 67 ms of gaps, 49 of them before the first
 stage. Within JavaScript execution, JavaScriptCore's sampling profiler
 attributes 65% of samples to Vox's native host functions, the DOM bridge
 and the style and layout it triggers, rather than to the page's code.
+
+### Bridge overhead and data: URL fetches
+
+Across three sampled warm visits, half of the main thread's samples were
+inside native host functions called from JavaScript. Of those, 45% ran
+nested JavaScript (custom element reactions during insertion: Polymer
+code that runs in every browser), 34% did DOM, style, layout or HTML
+work, and 21% was the bridge itself. That bridge share, about 10% of the
+main thread, is spread over some 40 operations: JSON query decoding,
+reply encoding, `fetch()` and attribute calls each take 1–2%.
+
+YouTube fetches its initial data from 82 and 350 KB `data:` URLs, and each
+fetch's CSP checks parsed the complete URL six times. A `data:` URL has no
+host and an opaque origin, so only its scheme can match a source, and
+reports keep only the scheme. `defa60c1e` gives it a payload-free record
+(`VOX_RETAIN_FULL_DATA_URL_CSP_RECORDS=1` restores the full parse). Main-thread
+samples in `fetch()`'s main path fell from 29–33 to 4–13 per load, those in
+CSP URL parsing from 14–17 to none.
+
+Lower JavaScriptCore JIT thresholds
+(`JSC_thresholdForJITAfterWarmUp=100`, `=30`, and with earlier DFG
+thresholds) did not change warm loads consistently in alternating pairs;
+they raised process CPU by 20–30%.
