@@ -18,6 +18,8 @@ import url
 const disable_retained_viewport_paint_refresh = os.getenv('VOX_DISABLE_RETAINED_VIEWPORT_PAINT_REFRESH') != ''
 const viewport_paint_refresh_diagnostics = os.getenv('VOX_VIEWPORT_PAINT_REFRESH_DIAGNOSTICS') != ''
 const retain_initial_font_walk = os.getenv('VOX_RETAIN_INITIAL_FONT_WALK') == '1'
+// Read once: every layout pass checked the environment several times.
+const layout_debug_timing = os.getenv('LADYBIRD_DEBUG_TIMING') != ''
 
 enum SVGReferencedResourceKind {
 	mask
@@ -432,7 +434,7 @@ fn materialize_text_control_model(document &dom.Document, element &dom.Element) 
 fn layout_timing_checkpoint(label string, previous u64) u64 {
 	processmetrics.instruction_checkpoint(label)
 	now := time.sys_mono_now()
-	if os.getenv('LADYBIRD_DEBUG_TIMING') != '' {
+	if layout_debug_timing {
 		eprintln('Ladybird V timing: ${label} ${(now - previous) / 1_000_000} ms')
 	}
 	return now
@@ -1094,7 +1096,7 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 	state.subtree_reuse_source_ = unsafe { nil }
 	state.block_layout_rejections_ = map[u64]bool{}
 	timing_checkpoint = layout_timing_checkpoint('      scrollable_overflow', timing_checkpoint)
-	if os.getenv('LADYBIRD_DEBUG_TIMING') != '' {
+	if layout_debug_timing {
 		eprintln('Ladybird V timing:     geometry ${(timing_checkpoint - geometry_started) / 1_000_000} ms')
 	}
 	return state, timing_checkpoint

@@ -2893,7 +2893,7 @@ pub fn layout_document_typed_in_viewport(document &dom.Document, viewport_width 
 		return BlockBox{}
 	}
 	layout_completed := time.sys_mono_now()
-	if os.getenv('LADYBIRD_DEBUG_TIMING') != '' {
+	if layout_debug_timing {
 		eprintln('Ladybird V timing:     typed_pipeline ${(layout_completed - adapter_checkpoint) / 1_000_000} ms')
 	}
 	return result.paint_tree
@@ -2992,7 +2992,7 @@ fn renderer_box_from_document_layout_result(result &DocumentLayoutResult, viewpo
 			root_box.overlay = retained_box_paint_payload(compatibility_overlay_data(result.root, viewport_styled.computed_values(), viewport_used))
 		}
 	}
-	if os.getenv('LADYBIRD_DEBUG_TIMING') != '' {
+	if layout_debug_timing {
 		eprintln('Ladybird V timing:     renderer_adapter ${(time.sys_mono_now() - layout_completed) / 1_000_000} ms')
 	}
 	return root_box
