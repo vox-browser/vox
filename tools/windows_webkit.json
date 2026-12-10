@@ -1,0 +1,11 @@
+{
+  "comment": "Playwright's Windows WebKit build supplies JavaScriptCore.dll and its ICU/MSVC runtime for Windows releases.",
+  "revision": "2405",
+  "archive": "webkit-win64.zip",
+  "mirrors": [
+    "https://cdn.playwright.dev/dbazure/download/playwright",
+    "https://cdn.playwright.dev"
+  ],
+  "sha256": "d4f97bfb285b8290faa189164e3a20932383faeb2c641c89e98c3b1d8e84755f",
+  "javascriptcore_sha256": "167b5ac91cbb57b07e73ceb9e03ed7b956ba93ed349ff1fe8aef1cffe53da076"
+}

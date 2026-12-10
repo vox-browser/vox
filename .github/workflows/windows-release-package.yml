@@ -1,0 +1,230 @@
+name: Windows x64 release package
+
+# Version tags (created by deploy.vsh's GitHub release or pushed directly)
+# build the portable Windows ZIP and attach it to the tag's release.
+# Dispatch rebuilds an existing tag; it publishes only when requested.
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+*'
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to build
+        required: true
+      publish:
+        description: Attach the ZIP to the tag's GitHub release
+        type: boolean
+        default: false
+      replace_asset:
+        description: Replace an existing Windows ZIP on that release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+    steps:
+      # Archived pixel_tests/ fixture names are invalid on NTFS; they are not
+      # production sources.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: tooling
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/pixel_tests/
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          path: source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/pixel_tests/
+
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf mingw-w64-x86_64-icu
+            mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-freetype mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-curl mingw-w64-x86_64-7zip mingw-w64-x86_64-python
+            make git
+
+      - name: Check the tag against the packaged version
+        id: version
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          version=$(tr -d '[:space:]' < source/packaging/version.txt)
+          if [[ "${RELEASE_TAG#v}" != "$version" ]]; then
+            echo "Tag $RELEASE_TAG does not match packaging/version.txt ($version)" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build the pinned V toolchain
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          logs="$temp/vox-release-logs"
+          mkdir -p "$logs"
+          gcc -municode -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -Werror \
+            tooling/tools/windows_runtime_guard.c -o "$temp/guard.exe"
+          # Use the Linux release's V, vc and V UI so every platform in a
+          # release builds with the same toolchain.
+          read -r v_revision vc_revision ui_revision < <(cd tooling/tools && python -c \
+            'import build_linux_release_ci as c; print(c.V_REVISION, c.VC_REVISION, c.UI_REVISION)' \
+            | tr -d '\r')
+          fetch() {
+            git init -q "$3"
+            git -C "$3" fetch -q --depth 1 "$1" "$2"
+            git -C "$3" checkout -q --detach FETCH_HEAD
+          }
+          fetch https://github.com/vlang/v.git "$v_revision" "$temp/v"
+          fetch https://github.com/vlang/vc.git "$vc_revision" "$temp/v/vc"
+          fetch https://github.com/vlang/ui.git "$ui_revision" "$temp/ui"
+          (cd tooling/tools && python - "$(cygpath -m "$temp/v/vlib/json2/decode.v")") <<'PY'
+          import sys
+          from pathlib import Path
+          from build_linux_release_ci import typed_json2_fields
+          decoder = Path(sys.argv[1])
+          # Byte I/O keeps LF endings; Windows text mode would write CRLF.
+          decoder.write_bytes(typed_json2_fields(decoder.read_bytes().decode()).encode())
+          PY
+          make -C "$temp/v" latest_tcc
+          status=0
+          "$temp/guard.exe" 1200000 12288 "$(cygpath -w "$logs/v-build.out")" \
+            "$(cygpath -w "$logs/v-build.err")" "$(cygpath -w "$(command -v make)")" \
+            -C "$(cygpath -w "$temp/v")" -j2 local=1 "VFLAGS=-memory-limit 10G" \
+            > "$logs/v-build.json" || status=$?
+          cat "$logs/v-build.json" "$logs/v-build.out" "$logs/v-build.err"
+          [[ $status -eq 0 ]]
+          "$temp/v/v.exe" version
+          printf '{"v_revision":"%s","vc_revision":"%s","ui_revision":"%s"}\n' \
+            "$v_revision" "$vc_revision" "$ui_revision" > "$logs/toolchain.json"
+          echo "V_BIN=$(cygpath -m "$temp/v/v.exe")" >> "$GITHUB_ENV"
+          echo "UI2_SOURCE_DIR=$(cygpath -m "$temp/ui")" >> "$GITHUB_ENV"
+
+      - name: Prepare the pinned Windows JavaScriptCore
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python tooling/tools/package_windows_release.py webkit \
+            --output "$(cygpath -m "$RUNNER_TEMP")/vox-webkit/webkit"
+
+      - name: Build Vox.exe
+        shell: msys2 {0}
+        working-directory: source
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          logs="$temp/vox-release-logs"
+          mkdir -p Build/windows-release
+          status=0
+          "$temp/guard.exe" 7200000 12288 "$(cygpath -w "$logs/browser.out")" \
+            "$(cygpath -w "$logs/browser.err")" "$(cygpath -w "$(command -v sh)")" \
+            tools/run_v_tool.sh build_windows_browser \
+            --javascriptcore-dll "$(cygpath -m "$temp/vox-webkit/webkit/JavaScriptCore.dll")" \
+            --output "$(cygpath -m "$PWD/Build/windows-release/Vox.exe")" \
+            > "$logs/browser.json" || status=$?
+          cat "$logs/browser.json"
+          tail -n 200 "$logs/browser.out" "$logs/browser.err"
+          [[ $status -eq 0 ]]
+
+      - name: Package the portable ZIP
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python tooling/tools/package_windows_release.py package \
+            --executable source/Build/windows-release/Vox.exe \
+            --version '${{ steps.version.outputs.version }}' \
+            --webkit "$(cygpath -m "$RUNNER_TEMP")/vox-webkit/webkit" \
+            --mesa source/Build/deps/windows/mesa/release-mingw/x64 \
+            --search-dir "$(cygpath -m "$MINGW_PREFIX/bin")" \
+            --output-dir release
+
+      - name: Run the headless smoke check from the extracted ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ steps.version.outputs.version }}'
+          $root = Join-Path $env:RUNNER_TEMP 'vox-smoke'
+          Expand-Archive "release/Vox-$version-windows-x64.zip" -DestinationPath $root
+          $vox = Join-Path $root "Vox-$version-windows-x64/Vox.exe"
+          # Only Windows itself is on PATH, so a missing packaged DLL fails here.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:APPDATA = Join-Path $root 'appdata'
+          $env:LOCALAPPDATA = Join-Path $root 'localappdata'
+          New-Item -ItemType Directory -Force (Join-Path $env:APPDATA 'vox') | Out-Null
+          New-Item -ItemType File -Force (Join-Path $env:APPDATA 'vox/no-update-check') | Out-Null
+          $logs = Join-Path $env:RUNNER_TEMP 'vox-release-logs'
+          & (Join-Path $env:RUNNER_TEMP 'guard.exe') 300000 3072 "$logs/smoke.out" "$logs/smoke.err" `
+            $vox --headless-smoke | Tee-Object "$logs/smoke.json"
+          $status = $LASTEXITCODE
+          Get-Content "$logs/smoke.out", "$logs/smoke.err" -ErrorAction SilentlyContinue
+          if ($status -ne 0) { throw "Vox --headless-smoke exited $status" }
+
+      - name: Preserve the package and build logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vox-windows-x64-${{ env.RELEASE_TAG }}
+          path: |
+            release/
+            ${{ runner.temp }}/vox-release-logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Attach the ZIP to the GitHub release
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLACE_ASSET: ${{ inputs.replace_asset }}
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_COMMIT: ${{ steps.version.outputs.commit }}
+        run: |
+          set -euo pipefail
+          archive="release/Vox-$VERSION-windows-x64.zip"
+          name=$(basename "$archive")
+          digest=$(sha256sum "$archive" | cut -d' ' -f1)
+          line="SHA-256 of $name (Windows 10 or later, x86-64): \`$digest\`"
+          replace=()
+          if [[ "$REPLACE_ASSET" == true ]]; then replace=(--clobber); fi
+          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json tagName > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$archive" -R "$GITHUB_REPOSITORY" "${replace[@]}"
+            body=$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body)
+            if [[ "$body" != *"$name"* ]]; then
+              gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --notes "$body"$'\n\n'"$line"
+            fi
+          else
+            gh release create "$RELEASE_TAG" "$archive" -R "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$RELEASE_TAG" --notes "Vox $VERSION built from $RELEASE_COMMIT."$'\n\n'"$line"
+          fi
+          uploaded=$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json assets \
+            --jq ".assets[] | select(.name == \"$name\") | .digest")
+          if [[ "$uploaded" != "sha256:$digest" ]]; then
+            echo "Release $RELEASE_TAG carries $name with digest '$uploaded', expected sha256:$digest" >&2
+            exit 1
+          fi

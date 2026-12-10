@@ -58,6 +58,7 @@ jobs:
           python3 tools/release_macos_test.py
           python3 tools/rebuild_browser_test.py
           python3 tools/prepare_http_compat_test.py
+          python3 tools/package_windows_release_test.py
           python3 tools/prepare_ui2_test.py
           python3 tools/ci_stackoverflow_instructions_test.py
           python3 tools/prepare_linux_modules_test.py
