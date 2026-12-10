@@ -76,8 +76,26 @@ const __compactTokenLists=(function(){
  const values=Array.prototype.values,keys=Array.prototype.keys,entries=Array.prototype.entries,forEach=Array.prototype.forEach;
  const string=value=>{if(typeof value==="symbol")throw new T("Cannot convert a Symbol to a string");return S(value);};
  const owner=receiver=>{const own=apply(get,records,[receiver]);if(!own)throw new T("Illegal DOMTokenList receiver");return own;};
+ // A snapshot is the ordered set parsed from the attribute value. When the
+ // native attribute is directly readable (the same conditions as
+ // the direct getAttribute read), parse it here instead of asking the native
+ // token list through the JSON transport: contains(), length and item() were
+ // about 12 us each that way.
+ const direct=typeof globalThis.__ladybirdAttributeValue==="function"?globalThis.__ladybirdAttributeValue:null;
+ const whitespace=/[\t\n\f\r ]+/,split=String.prototype.split,includes=Array.prototype.includes,push=Array.prototype.push;
+ function localSnapshot(own){
+  const state=own.state;
+  if(direct===null||state.created||typeof state.bridgeKey!=="string"||__compactHasPendingDOMState())return null;
+  const value=direct(state.bridgeKey,own.attribute);
+  if(value===undefined)return null;
+  const text=value===null?"":value,parts=apply(split,text,[whitespace]),tokens=[];
+  for(let index=0;index<parts.length;++index){const token=parts[index];if(token!==""&&!apply(includes,tokens,[token]))apply(push,tokens,[token]);}
+  return {tokens,value:text,result:null};
+ }
  function call(receiver,op,fields){
-  const own=owner(receiver),state=own.state,request=assign({op,attribute:own.attribute,state:state.created?state:undefined},fields);
+  const own=owner(receiver),state=own.state;
+  if(op==="snapshot"&&fields===undefined){const local=localSnapshot(own);if(local!==null)return local;}
+  const request=assign({op,attribute:own.attribute,state:state.created?state:undefined},fields);
   let result;
   try{result=__queryElements(state.bridgeKey,"tokenList",stringify(request),true);}
   catch(error){const match=/^(SyntaxError|InvalidCharacterError):\s*(.*)/.exec(error&&error.message);if(match)throw new D(match[2],match[1]);if(/^TypeError:/.test(error&&error.message))throw new T(error.message.slice(10).trimStart());throw error;}
