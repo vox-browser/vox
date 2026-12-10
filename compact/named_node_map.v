@@ -20,6 +20,15 @@ const __compactAttributeNodes=(function(){
  }
  function own(receiver){const key=nodes.get(receiver);if(!key)throw new TypeError("Illegal Attr receiver");return key;}
  function info(receiver){return native.call(null,"attribute",{attribute:own(receiver)});}
+ // String fields and indexed Attrs come from native reads without the JSON
+ // transport while no facade edits are pending (__ladybirdAttrField/At).
+ const directField=typeof globalThis.__ladybirdAttrField==="function"?globalThis.__ladybirdAttrField:null;
+ const directAt=typeof globalThis.__ladybirdAttrAt==="function"?globalThis.__ladybirdAttrAt:null;
+ function field(receiver,name){
+  const key=own(receiver);
+  if(directField!==null&&!__compactHasPendingDOMState()){const value=directField(key,name);if(value!==undefined)return value;}
+  return native.call(null,"attribute",{attribute:key})[name];
+ }
  function wrap(value){
   if(value===null)return null;
   let object=wrappers.get(value.key);
@@ -27,11 +36,11 @@ const __compactAttributeNodes=(function(){
   return object;
  }
  function accessor(name,get,set){Object.defineProperty(Attr.prototype,name,{get,set,enumerable:true,configurable:true});}
- for(const name of ["namespaceURI","prefix","localName","name"]){accessor(name,function(){return info(this)[name];});}
- accessor("nodeName",function(){return info(this).name;});
+ for(const name of ["namespaceURI","prefix","localName","name"]){accessor(name,function(){return field(this,name);});}
+ accessor("nodeName",function(){return field(this,"name");});
  accessor("nodeType",function(){own(this);return 2;});
  for(const name of ["value","nodeValue"]){
-  accessor(name,function(){return info(this).value;},function(value){
+  accessor(name,function(){return field(this,"value");},function(value){
    const key=own(this),converted=name!=="value"&&value===null?"":string(value);
    const result=native.call(null,"setValue",{attribute:key,value:converted});
    if(result.ownerElement){const element=__queryElement(result.ownerElement);__compactCustomElementFlush(native.state(element));}
@@ -46,7 +55,13 @@ const __compactAttributeNodes=(function(){
  function nullable(value){return value===null||value===undefined?null:string(value);}
  function byName(state,name){return wrap(native.call(state,"getNode",{name}));}
  function byNamespace(state,namespace,name){return wrap(native.call(state,"getNodeNS",{namespace,name}));}
- function at(state,index){return wrap(native.call(state,"item",{index}));}
+ function at(state,index){
+  if(directAt!==null&&!state.created&&typeof state.bridgeKey==="string"&&!__compactHasPendingDOMState()){
+   const key=directAt(state.bridgeKey,String(index));
+   if(key!==undefined)return key===null?null:wrap({key});
+  }
+  return wrap(native.call(state,"item",{index}));
+ }
  function length(state){return native.call(state,"length");}
  function names(state){return native.call(state,"supportedNames");}
  function mutate(state,op,fields){const result=native.call(state,op,fields);__compactCustomElementFlush(state);return wrap(result);}

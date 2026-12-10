@@ -83,19 +83,24 @@ fn (change CompactNativeAttributeChange) finish(element &dom.Element) {
 	}
 }
 
-fn (mut binding CompactElementQueryBinding) native_attribute_state(attribute &dom.Attr_, fallback &dom.Document) json2.Any {
-	mut key := binding.attribute_keys[voidptr(attribute)] or { '' }
+// The opaque key of a native Attr, registered on first use.
+fn (mut binding CompactElementQueryBinding) native_attribute_key(attribute &dom.Attr_, fallback &dom.Document) string {
+	if key := binding.attribute_keys[voidptr(attribute)] { return key }
 	document := if attribute.document() != unsafe { nil } { attribute.document() } else { fallback }
-	if key == '' {
-		binding.next_attribute_key++
-		key = '__attribute_${binding.next_attribute_key}'
-		binding.attribute_keys[voidptr(attribute)] = key
-		binding.attribute_handles[key] = CompactNativeAttribute{ attribute: attribute, document: document }
-		// The realm's registry can keep a detached Attr after its original
-		// document retires. Share its existing balanced allocation lifetime.
-		mut realm_document := unsafe { &dom.Document(binding.document) }
-		realm_document.share_native_storage_lifetime(attribute.storage_owner())
-	}
+	binding.next_attribute_key++
+	key := '__attribute_${binding.next_attribute_key}'
+	binding.attribute_keys[voidptr(attribute)] = key
+	binding.attribute_handles[key] = CompactNativeAttribute{ attribute: attribute, document: document }
+	// The realm's registry can keep a detached Attr after its original
+	// document retires. Share its existing balanced allocation lifetime.
+	mut realm_document := unsafe { &dom.Document(binding.document) }
+	realm_document.share_native_storage_lifetime(attribute.storage_owner())
+	return key
+}
+
+fn (mut binding CompactElementQueryBinding) native_attribute_state(attribute &dom.Attr_, fallback &dom.Document) json2.Any {
+	key := binding.native_attribute_key(attribute, fallback)
+	document := if attribute.document() != unsafe { nil } { attribute.document() } else { fallback }
 	return json2.Any({
 		'key':           json2.Any(key)
 		'name':          json2.Any(attribute.name())
