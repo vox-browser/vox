@@ -5,7 +5,7 @@ module browserjs
 import html
 
 fn test_public_indexed_queries_preserve_wrapper_identity_and_feedback_scope() {
-	$if !darwin { return }
+	$if !darwin && !linux { return }
 	mut document := html.parse_document('<canvas></canvas>')
 	mut host := CanvasWebGLHost.create(document)
 	mut runtime := Runtime.create()

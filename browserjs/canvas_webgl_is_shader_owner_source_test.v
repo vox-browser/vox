@@ -6,7 +6,7 @@ import html
 import webgl
 
 fn test_public_is_shader_source_optional_gate_preserves_other_owner_and_actual_native_names() {
-	$if !darwin {
+	$if !darwin && !linux {
 		return
 	}
 	for kind in ['webgl', 'webgl2'] {

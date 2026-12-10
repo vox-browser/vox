@@ -5,7 +5,7 @@ module browserjs
 import html
 
 fn test_actual_buffer_binding_preserves_source_owner_target_and_retained_state_order() {
-	$if !darwin {
+	$if !darwin && !linux {
 		return
 	}
 	mut document := html.parse_document('<canvas></canvas>')
