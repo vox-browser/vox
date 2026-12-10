@@ -2,7 +2,7 @@ module browserui
 
 import crypto.sha256
 import os
-import ui2
+import ui
 import gg
 
 pub enum NavigationAction {
@@ -85,22 +85,22 @@ pub fn prepare_navigation_images(mut context gg.Context, mut images map[string]i
 	}
 }
 
-pub fn navigation_button(action NavigationAction, frame ui2.Rect, enabled bool) ui2.Element {
+pub fn navigation_button(action NavigationAction, frame ui.Rect, enabled bool) ui.Element {
 	id := action.str()
 	label := match action {
 		.back { 'Back' }
 		.forward { 'Forward' }
 		.reload { 'Reload' }
 	}
-	$if windows && !ui2_custom_rendering ? {
+	$if windows && !ui_custom_rendering ? {
 		// The native Win32 UI2 image backend currently accepts BMP only.
-		return ui2.Element{
-			...ui2.button(id, match action {
+		return ui.Element{
+			...ui.button(id, match action {
 				.back { '‹' }
 				.forward { '›' }
 				.reload { '↻' }
 			},
-				frame, ui2.BoxStyle{ transparent: true }, ui2.TextStyle{ size: 17, color: 0x7d7d7d })
+				frame, ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 17, color: 0x7d7d7d })
 			action_id:           id
 			enabled:             enabled
 			tooltip:             label
@@ -108,17 +108,17 @@ pub fn navigation_button(action NavigationAction, frame ui2.Rect, enabled bool) 
 		}
 	}
 	path := navigation_icon_path(action, enabled)
-	return ui2.Element{
-		...ui2.button(id, if path == '' { label } else { '' }, frame,
-			ui2.BoxStyle{ transparent: true }, ui2.TextStyle{})
+	return ui.Element{
+		...ui.button(id, if path == '' { label } else { '' }, frame,
+			ui.BoxStyle{ transparent: true }, ui.TextStyle{})
 		action_id:           id
 		enabled:             enabled
 		tooltip:             label
 		accessibility_label: label
 		children:            if path == '' {
-			[]ui2.Element{}
+			[]ui.Element{}
 		} else {
-			[ui2.image(id + '-icon', path, ui2.rect((frame.width - 18) / 2, (frame.height - 18) / 2, 18, 18))]
+			[ui.image(id + '-icon', path, ui.rect((frame.width - 18) / 2, (frame.height - 18) / 2, 18, 18))]
 		}
 	}
 }

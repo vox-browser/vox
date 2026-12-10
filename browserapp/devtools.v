@@ -7,7 +7,7 @@ import dom
 import gg
 import platform
 import time
-import ui2
+import ui
 
 // The docked Elements panel. Its state and UI live in devtools/; this file
 // connects them to the tab's document, input, chrome and viewport.
@@ -103,9 +103,9 @@ fn (mut app BrowserApp) close_devtools() {
 	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	focused := ui2.focused_id()
+	focused := ui.focused_id()
 	if focused.starts_with('devtools-') {
-		ui2.blur_embedded_textbox()
+		ui.blur_embedded_textbox()
 	}
 	tools.open = false
 	tools.picking = false
@@ -299,14 +299,14 @@ fn (mut app BrowserApp) finish_devtools_render() {
 	app.sync_devtools()
 	if tools.console_reveal && tools.panel == .console {
 		bottom := tools.console_content_height(f64(app.browser_chrome.width))
-		ui2.scroll_to_rect(devtools.console_list_id, 0, bottom - 1, 1, 1)
+		ui.scroll_to_rect(devtools.console_list_id, 0, bottom - 1, 1, 1)
 		tools.console_reveal = false
 	}
 	if tools.reveal && tools.panel == .elements {
 		index := tools.row_index(tools.selected)
 		if index >= 0 {
 			row := tools.rows[index]
-			ui2.scroll_to_rect(devtools.tree_id, f64(row.depth) * devtools.indent_width,
+			ui.scroll_to_rect(devtools.tree_id, f64(row.depth) * devtools.indent_width,
 				tools.row_top(index) - devtools.row_height, 240, tools.row_extent(row) +
 				devtools.row_height * 2)
 		}
@@ -314,8 +314,8 @@ fn (mut app BrowserApp) finish_devtools_render() {
 	}
 	mut state := app.browser_ui()
 	if state.devtools_focus != '' {
-		ui2.focus(state.devtools_focus)
-		if ui2.focused_id() == state.devtools_focus {
+		ui.focus(state.devtools_focus)
+		if ui.focused_id() == state.devtools_focus {
 			state.devtools_focus = ''
 		}
 	}
@@ -421,15 +421,15 @@ fn (app &BrowserApp) refresh_devtools_styles() {
 	tools.styles = snapshot
 }
 
-fn (app &BrowserApp) devtools_elements(width int, height int) []ui2.Element {
+fn (app &BrowserApp) devtools_elements(width int, height int) []ui.Element {
 	if !app.devtools_open() {
-		return []ui2.Element{}
+		return []ui.Element{}
 	}
 	app.sync_devtools()
 	app.refresh_devtools_styles()
-	tools := app.devtools_panel() or { return []ui2.Element{} }
+	tools := app.devtools_panel() or { return []ui.Element{} }
 	pane_height := f64(app.devtools_height())
-	return [tools.elements(ui2.rect(0, f64(height) - status_bar_height - pane_height, f64(width),
+	return [tools.elements(ui.rect(0, f64(height) - status_bar_height - pane_height, f64(width),
 		pane_height))]
 }
 
@@ -466,8 +466,8 @@ fn (mut app BrowserApp) devtools_action(value string) {
 		}
 		'select' {
 			app.blur_address_bar()
-			if ui2.focused_id() != '' {
-				ui2.blur_embedded_textbox()
+			if ui.focused_id() != '' {
+				ui.blur_embedded_textbox()
 			}
 			tools.focused = true
 			double := tools.click(id, time.sys_mono_now())
@@ -499,7 +499,7 @@ fn (mut app BrowserApp) devtools_action(value string) {
 			}
 		}
 		'editor-apply' {
-			app.apply_devtools_editor(ui2.text(devtools.editor_id))
+			app.apply_devtools_editor(ui.text(devtools.editor_id))
 			return
 		}
 		'editor-cancel' {
@@ -511,7 +511,7 @@ fn (mut app BrowserApp) devtools_action(value string) {
 		}
 		'copy' {
 			if node := tools.node(id) {
-				ui2.copy_embedded_text(devtools.copy_text(node))
+				ui.copy_embedded_text(devtools.copy_text(node))
 			}
 		}
 		'add-attribute' {
@@ -523,7 +523,7 @@ fn (mut app BrowserApp) devtools_action(value string) {
 			element := node.as_element() or { return }
 			index := devtools.attributes(element).map(it.name).index(action.arg)
 			if index >= 0 {
-				app.set_devtools_attribute(id, action.arg, ui2.text(devtools.attribute_value_id(id,
+				app.set_devtools_attribute(id, action.arg, ui.text(devtools.attribute_value_id(id,
 					index)))
 			}
 			return
@@ -543,8 +543,8 @@ fn (mut app BrowserApp) devtools_action(value string) {
 			app.update_devtools_highlight()
 		}
 		'console-run' {
-			source := ui2.text(devtools.console_input_id)
-			ui2.set_text(devtools.console_input_id, '')
+			source := ui.text(devtools.console_input_id)
+			ui.set_text(devtools.console_input_id, '')
 			app.run_devtools_console(source)
 			app.focus_devtools_control(devtools.console_input_id)
 			app.finish_devtools_render()
@@ -555,7 +555,7 @@ fn (mut app BrowserApp) devtools_action(value string) {
 			return
 		}
 		'search' {
-			app.search_devtools(ui2.text(devtools.search_id))
+			app.search_devtools(ui.text(devtools.search_id))
 			return
 		}
 		'search-next', 'search-previous' {
@@ -564,8 +564,8 @@ fn (mut app BrowserApp) devtools_action(value string) {
 		'search-close' {
 			tools.close_search()
 			tools.focused = true
-			if ui2.focused_id() == devtools.search_id {
-				ui2.blur_embedded_textbox()
+			if ui.focused_id() == devtools.search_id {
+				ui.blur_embedded_textbox()
 			}
 		}
 		'sidebar' {
@@ -578,30 +578,30 @@ fn (mut app BrowserApp) devtools_action(value string) {
 			tools.version++
 		}
 		'computed-filter' {
-			tools.computed_filter = ui2.text(devtools.computed_filter_id).clone()
+			tools.computed_filter = ui.text(devtools.computed_filter_id).clone()
 			tools.version++
 		}
 		'style-set', 'style-remove' {
 			rule_index := action.arg.all_before(':').int()
 			name := action.arg.all_after(':')
 			field, _ := app.devtools_style_field(id, rule_index, name) or { return }
-			text := if action.verb == 'style-set' { ui2.text(field) } else { '' }
+			text := if action.verb == 'style-set' { ui.text(field) } else { '' }
 			app.set_devtools_style(id, rule_index, name, text)
 			// The CSSOM ignores invalid values; show what applies.
 			if action.verb == 'style-set' {
 				if current_field, current := app.devtools_style_field(id, rule_index, name) {
-					ui2.set_text(current_field, current)
+					ui.set_text(current_field, current)
 				}
 			}
 			return
 		}
 		'style-add' {
 			name_id := devtools.new_style_name_id(id)
-			name := ui2.text(name_id)
+			name := ui.text(name_id)
 			if name.trim_space() != '' && app.set_devtools_style(id, 0, name,
-				ui2.text(devtools.new_style_value_id(id))) {
-				ui2.set_text(name_id, '')
-				ui2.set_text(devtools.new_style_value_id(id), '')
+				ui.text(devtools.new_style_value_id(id))) {
+				ui.set_text(name_id, '')
+				ui.set_text(devtools.new_style_value_id(id), '')
 			}
 			app.focus_devtools_control(name_id)
 			app.finish_devtools_render()
@@ -609,11 +609,11 @@ fn (mut app BrowserApp) devtools_action(value string) {
 		}
 		'attr-add' {
 			name_id := devtools.new_attribute_name_id(id)
-			name := ui2.text(name_id)
+			name := ui.text(name_id)
 			if name.trim_space() != '' && app.set_devtools_attribute(id, name,
-				ui2.text(devtools.new_attribute_value_id(id))) {
-				ui2.set_text(name_id, '')
-				ui2.set_text(devtools.new_attribute_value_id(id), '')
+				ui.text(devtools.new_attribute_value_id(id))) {
+				ui.set_text(name_id, '')
+				ui.set_text(devtools.new_attribute_value_id(id), '')
 			}
 			app.focus_devtools_control(name_id)
 			app.finish_devtools_render()
@@ -769,19 +769,19 @@ fn (mut app BrowserApp) resize_devtools(y f64) {
 
 // handle_devtools_key runs before browser shortcuts. Navigation keys reach the
 // tree only after it was clicked and while no text control has focus.
-fn (mut app BrowserApp) handle_devtools_key(event ui2.KeyEvent) bool {
+fn (mut app BrowserApp) handle_devtools_key(event ui.KeyEvent) bool {
 	mut tools := app.devtools_panel() or { return false }
 	if !tools.open {
 		return false
 	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	focused := ui2.focused_id()
+	focused := ui.focused_id()
 	command := $if macos { event.cmd } $else { event.ctrl }
 	if focused == devtools.editor_id {
 		if event.code == .escape {
 			tools.cancel_edit()
-			ui2.blur_embedded_textbox()
+			ui.blur_embedded_textbox()
 			app.refresh_devtools()
 			return true
 		}
@@ -794,12 +794,12 @@ fn (mut app BrowserApp) handle_devtools_key(event ui2.KeyEvent) bool {
 	if focused == devtools.console_input_id {
 		if event.code in [.up, .down] && !event.shift && !event.alt && !command {
 			if text := tools.history_step(event.code == .up) {
-				ui2.set_text(devtools.console_input_id, text)
+				ui.set_text(devtools.console_input_id, text)
 			}
 			return true
 		}
 		if event.code == .escape {
-			ui2.blur_embedded_textbox()
+			ui.blur_embedded_textbox()
 			return true
 		}
 	}
@@ -836,7 +836,7 @@ fn (mut app BrowserApp) handle_devtools_key(event ui2.KeyEvent) bool {
 	if focused.starts_with('devtools-attr-') || focused.starts_with('devtools-style-')
 		|| focused == devtools.computed_filter_id {
 		if event.code == .escape {
-			ui2.blur_embedded_textbox()
+			ui.blur_embedded_textbox()
 			tools.version++
 			app.refresh_devtools()
 			return true
@@ -973,7 +973,7 @@ fn (mut app BrowserApp) hover_devtools_tree(x f64, y f64) {
 	mut hovered := i64(0)
 	if tools.panel == .elements && x >= 0 && x < l.tree_width && y >= devtools.toolbar_height
 		&& y < devtools.toolbar_height + l.tree_height {
-		index := tools.row_at(y - devtools.toolbar_height + ui2.scroll_offset(devtools.tree_id))
+		index := tools.row_at(y - devtools.toolbar_height + ui.scroll_offset(devtools.tree_id))
 		if index >= 0 && tools.rows[index].kind != .editor {
 			hovered = tools.rows[index].node
 		}

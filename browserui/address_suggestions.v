@@ -1,7 +1,7 @@
 module browserui
 
 import math
-import ui2
+import ui
 
 // Address-bar autocomplete. The browser supplies history and bookmark entries
 // as candidates; this component ranks them, chooses the inline completion and
@@ -538,12 +538,12 @@ pub fn (row AddressSuggestion) row_labels() (string, string) {
 
 // elements floats the dropdown below the address field at x/y with its width.
 // Rows that do not fit in max_height are omitted.
-pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f64) []ui2.Element {
+pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f64) []ui.Element {
 	visible := math.min(dropdown.suggestions.len,
 		int((max_height - 2 * address_suggestion_padding) / address_suggestion_row_height))
-	if visible <= 0 || width < 80 { return []ui2.Element{} }
+	if visible <= 0 || width < 80 { return []ui.Element{} }
 	inner := width - 2 * address_suggestion_padding
-	mut rows := []ui2.Element{}
+	mut rows := []ui.Element{}
 	for index in 0 .. visible {
 		row := dropdown.suggestions[index]
 		primary, detail := row.row_labels()
@@ -552,24 +552,24 @@ pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f
 		primary_width := math.min(inner * 0.62, math.max(48.0, f64(primary.runes().len) * 7.2 + 8))
 		detail_text := if detail == '' { '' } else { '— ${detail}' }
 		description := if detail == '' { primary } else { '${primary} ${detail_text}' }
-		rows << ui2.view('address-suggestion-${index}', ui2.rect(address_suggestion_padding,
+		rows << ui.view('address-suggestion-${index}', ui.rect(address_suggestion_padding,
 			address_suggestion_padding + f64(index) * address_suggestion_row_height, inner,
-			address_suggestion_row_height), ui2.BoxStyle{
+			address_suggestion_row_height), ui.BoxStyle{
 			bg:     if active { u32(0xdbeafe) } else { u32(0xffffff) }
 			radius: 4
 		}, [
-			ui2.label('address-suggestion-text-${index}', primary, ui2.rect(10, 0, primary_width,
-				address_suggestion_row_height), ui2.TextStyle{
+			ui.label('address-suggestion-text-${index}', primary, ui.rect(10, 0, primary_width,
+				address_suggestion_row_height), ui.TextStyle{
 				size:  12
 				color: if row.kind == .visit { u32(0x1a56b8) } else { u32(0x222222) }
 			}),
-			ui2.label('address-suggestion-detail-${index}', detail_text, ui2.rect(16 + primary_width,
+			ui.label('address-suggestion-detail-${index}', detail_text, ui.rect(16 + primary_width,
 				0, math.max(0.0, inner - primary_width - 26), address_suggestion_row_height),
-				ui2.TextStyle{ size: 12, color: 0x6b6b6b }),
+				ui.TextStyle{ size: 12, color: 0x6b6b6b }),
 			// The transparent row button sits above both labels and receives the click.
-			ui2.Element{
-				...ui2.button('address-suggestion-row-${index}', '', ui2.rect(0, 0, inner, address_suggestion_row_height),
-					ui2.BoxStyle{ transparent: true }, ui2.TextStyle{ size: 12 })
+			ui.Element{
+				...ui.button('address-suggestion-row-${index}', '', ui.rect(0, 0, inner, address_suggestion_row_height),
+					ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 12 })
 				action_id:           dropdown.action(index)
 				accessibility_role:  'menu_item'
 				accessibility_label: description
@@ -577,9 +577,9 @@ pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f
 			},
 		])
 	}
-	return [ui2.Element{
-		...ui2.view('address-suggestions', ui2.rect(x, y, width, f64(visible) * address_suggestion_row_height +
-			2 * address_suggestion_padding), ui2.BoxStyle{
+	return [ui.Element{
+		...ui.view('address-suggestions', ui.rect(x, y, width, f64(visible) * address_suggestion_row_height +
+			2 * address_suggestion_padding), ui.BoxStyle{
 			bg:            0xffffff
 			radius:        6
 			border_color:  0xc4c4c4

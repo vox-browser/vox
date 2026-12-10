@@ -1,6 +1,6 @@
 module main
 
-import ui2
+import ui
 
 $if vox_ui2 ? {
 	import macos
@@ -61,9 +61,9 @@ fn (mut app BrowserApp) unmount_address_bar() {
 		mut tab := app.active_browser_tab()
 		tab.dismiss_browser_popup()
 		close_browser_settings()
-		ui2.remove_embedded_panel('settings')
+		ui.remove_embedded_panel('settings')
 		$if macos { browserwindow.restore_chrome_window() }
-		ui2.unmount_embedded_browser()
+		ui.unmount_embedded_browser()
 		mut owner := unsafe { address_bar_owner }
 		owner.app = unsafe { nil }
 		app.native_address_bar = false
@@ -83,12 +83,12 @@ fn (mut app BrowserApp) resize_address_bar(width int) {
 fn (app &BrowserApp) sync_address_bar() {
 	// The field now shows an address the user did not type.
 	app.close_address_suggestions()
-	$if linux || ui2_custom_rendering ? {
-		if app.is_active_browser_tab() { ui2.set_text('address', app.address) }
+	$if linux || ui_custom_rendering ? {
+		if app.is_active_browser_tab() { ui.set_text('address', app.address) }
 	}
 	$if vox_ui2 ? {
 		if app.native_address_bar && app.is_active_browser_tab() {
-			ui2.set_text('address', app.address)
+			ui.set_text('address', app.address)
 		}
 	}
 }
@@ -97,23 +97,23 @@ fn (mut app BrowserApp) focus_address_bar() {
 	app.address_active = true
 	app.address_select = true
 	app.address_cursor = app.address.runes().len
-	$if linux || ui2_custom_rendering ? {
-		ui2.select_embedded_textbox('address')
+	$if linux || ui_custom_rendering ? {
+		ui.select_embedded_textbox('address')
 	}
 	$if vox_ui2 ? {
-		if app.native_address_bar { ui2.select_embedded_textbox('address') }
+		if app.native_address_bar { ui.select_embedded_textbox('address') }
 	}
 }
 
 fn (mut app BrowserApp) blur_address_bar() {
-	$if linux || ui2_custom_rendering ? {
-		ui2.blur_embedded_textbox()
+	$if linux || ui_custom_rendering ? {
+		ui.blur_embedded_textbox()
 	}
 	app.address_active = false
 	app.address_select = false
 	app.close_address_suggestions()
 	$if vox_ui2 ? {
-		if app.native_address_bar { ui2.blur_embedded_textbox() }
+		if app.native_address_bar { ui.blur_embedded_textbox() }
 	}
 	// Remove a closed dropdown now rather than at the next frame.
 	if app.browser_ui_ != unsafe { nil } && app.browser_chrome.ui_version != app.browser_ui_.version
@@ -124,10 +124,10 @@ fn (mut app BrowserApp) blur_address_bar() {
 
 fn (mut app BrowserApp) submit_address_bar() {
 	$if vox_ui2 ? {
-		if app.native_address_bar { app.address = ui2.text('address') }
+		if app.native_address_bar { app.address = ui.text('address') }
 	}
-	$if linux || ui2_custom_rendering ? {
-		app.address = ui2.text('address')
+	$if linux || ui_custom_rendering ? {
+		app.address = ui.text('address')
 	}
 	destination := app.address.trim_space()
 	if destination == '' { return }

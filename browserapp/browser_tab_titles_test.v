@@ -5,7 +5,7 @@ import browsertabs
 import gg
 import os
 import time
-import ui2
+import ui
 
 $if vox_ui2 ? {
 	#include "@VMODROOT/native/include/native_browser_tab_titles_test_darwin.h"
@@ -36,23 +36,23 @@ fn test_mounted_tab_rename_targets_owner_survives_navigation_and_can_reset_or_ca
 		}
 		first_id := app.browser_tab_identity(0)
 		second_id := app.browser_tab_identity(1)
-		assert C.native_test_tab_rename(ui2.embedded_browser_control('tab-1')) == 0
+		assert C.native_test_tab_rename(ui.embedded_browser_control('tab-1')) == 0
 		app.activate_browser_chrome('tab-rename:${second_id}')
 		assert app.browser_ui().tab_title_editor == none
 		browsersettings.save(browsersettings.Proxy{ enable_custom_tab_titles: true, enable_tab_coloring: true })!
 		app.refresh_browser_ui()
-		assert C.native_test_tab_rename(ui2.embedded_browser_control('tab-1')) == 1
+		assert C.native_test_tab_rename(ui.embedded_browser_control('tab-1')) == 1
 		editor := app.browser_ui().tab_title_editor or { panic('missing rename editor') }
-		assert ui2.focused_id() == editor.input_id()
-		assert ui2.text(editor.input_id()) == 'https://second.test/'
+		assert ui.focused_id() == editor.input_id()
+		assert ui.text(editor.input_id()) == 'https://second.test/'
 		if capture := os.getenv_opt('VOX_TAB_TITLE_CAPTURE') {
-			assert C.ui2_test_tabs_capture(ui2.embedded_browser_control('tab-title-overlay-${editor.token}'), capture.str) == 1
+			assert C.ui2_test_tabs_capture(ui.embedded_browser_control('tab-title-overlay-${editor.token}'), capture.str) == 1
 		}
-		ui2.set_text(editor.input_id(), '  Research — 資料\n2026  ')
+		ui.set_text(editor.input_id(), '  Research — 資料\n2026  ')
 		// Keep the active tab at index zero while moving the target's owner.
 		app.tabs.pages = [app, &BrowserApp{ ctx: app.ctx, tabs: app.tabs }, second]
 		app.snapshot_cached = true
-		C.native_test_chrome_click(ui2.embedded_browser_control('tab-title-save'))
+		C.native_test_chrome_click(ui.embedded_browser_control('tab-title-save'))
 		assert second.browser_ui().custom_tab_title == 'Research — 資料 2026'
 		assert app.browser_ui().custom_tab_title == ''
 		assert app.browser_chrome_state(800, 600).tab_titles[2] == 'Research — 資料 2026'
@@ -63,19 +63,19 @@ fn test_mounted_tab_rename_targets_owner_survives_navigation_and_can_reset_or_ca
 		assert app.browser_chrome_state(800, 600).tab_titles[2] == 'Research — 資料 2026'
 		app.activate_browser_chrome('tab-rename:${second_id}')
 		cancelled := app.browser_ui().tab_title_editor or { panic('missing editor') }
-		ui2.set_text(cancelled.input_id(), 'Discarded')
-		assert C.native_test_address_shortcut(ui2.embedded_browser_control(cancelled.input_id()), app, address_bar_shortcut, 53, 0) != 0
+		ui.set_text(cancelled.input_id(), 'Discarded')
+		assert C.native_test_address_shortcut(ui.embedded_browser_control(cancelled.input_id()), app, address_bar_shortcut, 53, 0) != 0
 		assert app.browser_ui().tab_title_editor == none
 		assert second.browser_ui().custom_tab_title == 'Research — 資料 2026'
 		app.activate_browser_chrome('tab-rename:${first_id}')
 		current := app.browser_ui().tab_title_editor or { panic('missing editor') }
-		ui2.set_text(current.input_id(), 'First custom')
+		ui.set_text(current.input_id(), 'First custom')
 		app.activate_browser_chrome(cancelled.action('save'))
 		assert app.browser_ui().custom_tab_title == ''
-		C.native_test_address_submit(ui2.embedded_browser_control(current.input_id()))
+		C.native_test_address_submit(ui.embedded_browser_control(current.input_id()))
 		assert app.browser_ui().custom_tab_title == 'First custom'
 		app.activate_browser_chrome('tab-rename:${first_id}')
-		C.native_test_chrome_click(ui2.embedded_browser_control('tab-title-reset'))
+		C.native_test_chrome_click(ui.embedded_browser_control('tab-title-reset'))
 		assert app.browser_ui().custom_tab_title == ''
 		app.activate_browser_chrome('tab-rename:${first_id}')
 		browser_ui_event('settings-open')
@@ -85,20 +85,20 @@ fn test_mounted_tab_rename_targets_owner_survives_navigation_and_can_reset_or_ca
 		browsersettings.save(browsersettings.Proxy{ enable_tab_coloring: true })!
 		app.refresh_browser_ui()
 		assert app.browser_chrome.tab_titles[2] == second.address
-		C.native_test_chrome_click(ui2.embedded_browser_control('tab-title-save'))
+		C.native_test_chrome_click(ui.embedded_browser_control('tab-title-save'))
 		assert second.browser_ui().custom_tab_title == 'Research — 資料 2026'
 		assert app.browser_ui().tab_title_editor == none
 		browsersettings.save(browsersettings.Proxy{ enable_custom_tab_titles: true })!
 		app.activate_browser_chrome('tab-rename:${second_id}')
 		app.tabs.pages.delete(2)
-		C.native_test_chrome_click(ui2.embedded_browser_control('tab-title-save'))
+		C.native_test_chrome_click(ui.embedded_browser_control('tab-title-save'))
 		assert app.browser_ui().custom_tab_title == ''
 		assert app.browser_ui().tab_title_editor == none
 		app.tabs.pages << second
 		assert app.browser_chrome_state(800, 600).tab_titles[2] == 'Research — 資料 2026'
 		app.activate_browser_chrome('tab-rename:${second_id}')
 		blank := app.browser_ui().tab_title_editor or { panic('missing editor') }
-		ui2.set_text(blank.input_id(), '   ')
+		ui.set_text(blank.input_id(), '   ')
 		app.activate_browser_chrome(blank.action('save'))
 		assert second.browser_ui().custom_tab_title == ''
 	}

@@ -160,9 +160,9 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          vox_ui2_dir="$(cygpath -u "$RUNNER_TEMP")/ui2"
-          git clone --depth 1 https://github.com/vlang/ui2.git "$vox_ui2_dir"
-          export UI2_SOURCE_DIR="$(cygpath -m "$vox_ui2_dir")"
+          vox_ui_dir="$(cygpath -u "$RUNNER_TEMP")/ui"
+          git clone --depth 1 https://github.com/vlang/ui.git "$vox_ui_dir"
+          export UI2_SOURCE_DIR="$(cygpath -m "$vox_ui_dir")"
           vox_modules=$(sh tools/run_v_tool.sh prepare_ui2 "$V_BIN")
           vox_repo=$(cygpath -m "$PWD")
           vox_mesa="$vox_repo/Build/deps/windows/mesa/release-mingw/x64"

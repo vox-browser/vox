@@ -1,7 +1,7 @@
 # Developer tools
 
 Vox has Chrome-style Elements and Console panels docked below the
-document. They are declared in V/UI2 like the rest of the browser chrome and
+document. They are declared in V UI like the rest of the browser chrome and
 work on the document of the tab that opens them.
 
 | Action | macOS | Linux |
@@ -56,7 +56,7 @@ work on the document of the tab that opens them.
 
 ## Structure
 
-`devtools/` holds the model, DOM edits and UI2 declarations. Rows refer to
+`devtools/` holds the model, DOM edits and V UI declarations. Rows refer to
 nodes by unique ID and are rebuilt from the live document, so a navigation
 never leaves the panel holding another document's nodes.
 `devtools/cssinspect` reads matched rules and resolved values from the CSS
@@ -76,7 +76,7 @@ VOX_CHROME_TEST_FILE=browserapp/devtools_test.v sh tools/test_address_bar.sh \
 ```
 
 Run both through `tools/run_memory_bounded.vsh` as described in
-[the UI2 adapter guide](../tools/ui2/README.md). The custom-renderer path
+[the V UI adapter guide](../tools/ui2/README.md). The custom-renderer path
 shares these declarations but has not been exercised in a Linux window.
 
 ## Not yet implemented

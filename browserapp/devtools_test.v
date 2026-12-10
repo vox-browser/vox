@@ -4,7 +4,7 @@ import devtools
 import dom
 import gg
 import page
-import ui2
+import ui
 
 fn devtools_test_app() &BrowserApp {
 	return devtools_test_app_with('<!doctype html><style>body{margin:0}div,section{display:block;width:300px;height:40px}</style><body><main id="app" class="shell"><div id="target" title="Target">Target text</div><div id="other">Other</div></main><!-- end --></body>')
@@ -129,7 +129,7 @@ fn test_picker_highlights_and_selects_without_activating_the_page() {
 	app.start_devtools_picker()
 	assert !tools.picking && tools.open
 	app.start_devtools_picker()
-	assert app.handle_devtools_key(ui2.KeyEvent{ code: .escape })
+	assert app.handle_devtools_key(ui.KeyEvent{ code: .escape })
 	assert !tools.picking
 }
 
@@ -162,20 +162,20 @@ fn test_devtools_edits_change_the_rendered_document() {
 	// Tree keys apply once a row has been clicked and no field has focus.
 	app.devtools_action(devtools.action('select', tools.selected, ''))
 	assert tools.focused
-	assert app.handle_devtools_key(ui2.KeyEvent{ code: .up })
+	assert app.handle_devtools_key(ui.KeyEvent{ code: .up })
 	assert tools.selected == devtools_test_id(app, 'app')
-	assert app.handle_devtools_key(ui2.KeyEvent{ code: .left })
+	assert app.handle_devtools_key(ui.KeyEvent{ code: .left })
 	assert !(tools.expanded[tools.selected] or { false })
-	assert app.handle_devtools_key(ui2.KeyEvent{ code: .down })
+	assert app.handle_devtools_key(ui.KeyEvent{ code: .down })
 	assert tools.rows[tools.row_index(tools.selected)].kind == .comment
-	assert app.handle_devtools_key(ui2.KeyEvent{ code: .backspace })
+	assert app.handle_devtools_key(ui.KeyEvent{ code: .backspace })
 	assert app.document.body() or { panic('missing body') }.as_node().children.all(!it.is_comment())
 	// Clicking the page returns keys to it.
 	x, y := devtools_test_point(app, 'other')
 	app.handle_event(&gg.Event{ typ: .mouse_down, mouse_button: .left, mouse_x: x, mouse_y: y })
 	app.handle_event(&gg.Event{ typ: .mouse_up, mouse_button: .left, mouse_x: x, mouse_y: y })
 	assert !tools.focused
-	assert !app.handle_devtools_key(ui2.KeyEvent{ code: .up })
+	assert !app.handle_devtools_key(ui.KeyEvent{ code: .up })
 }
 
 fn test_navigation_resets_the_inspected_document() {
@@ -268,15 +268,15 @@ fn test_styles_tab_lists_and_edits_matched_rules() {
 	assert names[..standard.len] == standard
 }
 
-fn devtools_test_undo_key(shift bool) ui2.KeyEvent {
+fn devtools_test_undo_key(shift bool) ui.KeyEvent {
 	$if macos {
-		return ui2.KeyEvent{
+		return ui.KeyEvent{
 			code:  .z
 			cmd:   true
 			shift: shift
 		}
 	} $else {
-		return ui2.KeyEvent{
+		return ui.KeyEvent{
 			code:  .z
 			ctrl:  true
 			shift: shift
@@ -371,14 +371,14 @@ fn test_console_reports_disabled_javascript() {
 	assert devtools_test_console(tools) == ['input: 1', 'error: JavaScript is disabled for this page.']
 }
 
-fn devtools_test_command_key(code ui2.KeyCode) ui2.KeyEvent {
+fn devtools_test_command_key(code ui.KeyCode) ui.KeyEvent {
 	$if macos {
-		return ui2.KeyEvent{
+		return ui.KeyEvent{
 			code: code
 			cmd:  true
 		}
 	} $else {
-		return ui2.KeyEvent{
+		return ui.KeyEvent{
 			code: code
 			ctrl: true
 		}

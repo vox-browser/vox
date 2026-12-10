@@ -15,7 +15,7 @@ set -eu
 #
 # Environment overrides:
 #   V_BIN                     V compiler executable
-#   UI2_SOURCE_DIR            UI2 checkout (defaults to ~/.vmodules/ui2)
+#   UI2_SOURCE_DIR            V UI checkout (defaults to ~/.vmodules/ui)
 #   LADYBIRD_V_GC            default: prealloc on macOS, boehm on Linux
 #                            accepts boehm, boehm_full, prealloc, or none
 #   LADYBIRD_V_PROFILE       V profiling report path (unset for normal builds)

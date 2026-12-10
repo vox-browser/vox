@@ -5,7 +5,7 @@ import crypto.sha256
 import os
 import platform
 import stbi
-import ui2
+import ui
 
 fn (app &BrowserApp) browser_bookmark_ui_state(chrome BrowserChromeState) bookmarkui.State {
 	if !chrome.bookmarks_visible { return bookmarkui.State{} }
@@ -55,7 +55,7 @@ fn (app &BrowserApp) browser_ui_icon_path(image_id int, bytes []u8) string {
 	return cache.bookmark_icon_paths[image_id]
 }
 
-fn (app &BrowserApp) browser_chrome_ui_elements(chrome BrowserChromeState) []ui2.Element {
+fn (app &BrowserApp) browser_chrome_ui_elements(chrome BrowserChromeState) []ui.Element {
 	tab_strip := app.browser_tab_strip(chrome)
 	bookmarks := bookmarkui.elements(app.browser_bookmark_ui_state(chrome))
 	mut elements := browser_chrome_elements(chrome, tab_strip, bookmarks)

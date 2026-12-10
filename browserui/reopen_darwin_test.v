@@ -1,7 +1,7 @@
 module browserui
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 	#include "@DIR/../tools/ui2/embedded_reopen_test_darwin.h"
 	fn C.native_test_address_window() voidptr
 	fn C.native_test_address_parent(voidptr) voidptr
@@ -26,13 +26,13 @@ fn test_appkit_reopen_reaches_ui2_and_show_restores_the_host_window() {
 		window := C.native_test_address_window()
 		C.ui2_test_reopen_begin()
 		defer {
-			ui2.unmount_embedded_browser()
+			ui.unmount_embedded_browser()
 			C.ui2_test_reopen_end()
 			C.native_test_address_close(window)
 		}
 		mut events := unsafe { reopen_events }
 		events.count = 0
-		ui2.mount_embedded_browser(C.native_test_address_parent(window), [], fn (event string) {
+		ui.mount_embedded_browser(C.native_test_address_parent(window), [], fn (event string) {
 			assert event == 'host-reopen'
 			mut log := unsafe { reopen_events }
 			log.count++
@@ -42,12 +42,12 @@ fn test_appkit_reopen_reaches_ui2_and_show_restores_the_host_window() {
 		assert events.count == 2
 		C.ui2_test_reopen_hide(window)
 		assert C.ui2_test_reopen_visible(window) == 0
-		ui2.embedded_host_action('show')
+		ui.embedded_host_action('show')
 		assert C.ui2_test_reopen_visible(window) == 1
 		assert C.ui2_test_reopen_minimize(window) == 1
-		ui2.embedded_host_action('show')
+		ui.embedded_host_action('show')
 		assert C.ui2_test_reopen_visible(window) == 1
-		ui2.unmount_embedded_browser()
+		ui.unmount_embedded_browser()
 		assert C.ui2_test_reopen(0) == 1
 		assert events.count == 2
 	}

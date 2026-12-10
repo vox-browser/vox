@@ -4,7 +4,7 @@ import browserhistory
 import browserui
 import platform
 import time
-import ui2
+import ui
 import url
 
 // The address bar's search engine. resolve_url sends text that does not name
@@ -104,7 +104,7 @@ fn (app &BrowserApp) close_address_suggestions() {
 
 fn (app &BrowserApp) address_field_composing() bool {
 	$if vox_ui2 ? {
-		if app.native_address_bar { return ui2.embedded_text_composing('address') }
+		if app.native_address_bar { return ui.embedded_text_composing('address') }
 	}
 	return false
 }
@@ -115,24 +115,24 @@ fn (mut app BrowserApp) show_address_field_text(text string, start int, end int)
 	app.address = text
 	app.address_cursor = end
 	app.address_select = false
-	$if linux || ui2_custom_rendering ? {
-		ui2.set_text('address', text)
-		ui2.select_embedded_text_range('address', start, end)
+	$if linux || ui_custom_rendering ? {
+		ui.set_text('address', text)
+		ui.select_embedded_text_range('address', start, end)
 	}
 	$if vox_ui2 ? {
 		if app.native_address_bar {
-			ui2.set_text('address', text)
-			ui2.select_embedded_text_range('address', start, end)
+			ui.set_text('address', text)
+			ui.select_embedded_text_range('address', start, end)
 		}
 	}
 }
 
 // Record whether the next edit of the focused address field may be completed
 // inline. Deleting, cutting, pasting and undoing leave the text as edited.
-fn (mut app BrowserApp) note_address_key(event ui2.KeyEvent) {
-	if ui2.focused_id() != 'address' { return }
+fn (mut app BrowserApp) note_address_key(event ui.KeyEvent) {
+	if ui.focused_id() != 'address' { return }
 	$if vox_ui2 ? {
-		if ui2.embedded_key_panel() != '' { return }
+		if ui.embedded_key_panel() != '' { return }
 	}
 	mut state := app.browser_ui()
 	command := event.cmd || event.ctrl
@@ -143,10 +143,10 @@ fn (mut app BrowserApp) note_address_key(event ui2.KeyEvent) {
 // Up and Down move through the rows, showing each in the field. Escape on a
 // moved selection returns to the typed text; otherwise it keeps its ordinary
 // meaning and restores the page's address.
-fn (mut app BrowserApp) handle_address_suggestion_key(event ui2.KeyEvent) bool {
-	if event.cmd || event.ctrl || event.alt || ui2.focused_id() != 'address' { return false }
+fn (mut app BrowserApp) handle_address_suggestion_key(event ui.KeyEvent) bool {
+	if event.cmd || event.ctrl || event.alt || ui.focused_id() != 'address' { return false }
 	$if vox_ui2 ? {
-		if ui2.embedded_key_panel() != '' { return false }
+		if ui.embedded_key_panel() != '' { return false }
 	}
 	mut state := app.browser_ui()
 	mut dropdown := state.address_dropdown or { return false }
@@ -191,9 +191,9 @@ fn (mut app BrowserApp) activate_address_suggestion(action string) {
 	request_browser_frame()
 }
 
-fn (app &BrowserApp) address_suggestion_elements(chrome BrowserChromeState) []ui2.Element {
-	if app.browser_ui_ == unsafe { nil } { return []ui2.Element{} }
-	dropdown := app.browser_ui_.address_dropdown or { return []ui2.Element{} }
+fn (app &BrowserApp) address_suggestion_elements(chrome BrowserChromeState) []ui.Element {
+	if app.browser_ui_ == unsafe { nil } { return []ui.Element{} }
+	dropdown := app.browser_ui_.address_dropdown or { return []ui.Element{} }
 	top := tab_strip_height + address_field_top + address_field_height + 2
 	return dropdown.elements(address_field_left, top, browser_address_field_width(chrome.width),
 		f64(chrome.height) - status_bar_height - top - 4)

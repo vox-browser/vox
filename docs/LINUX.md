@@ -24,24 +24,24 @@ sudo apt-get install build-essential clang ninja-build generate-ninja pkg-config
 ```
 
 You also need current [V](https://github.com/vlang/v) and
-[UI2](https://github.com/vlang/ui2) checkouts. Python 3.12 or newer is needed only for optional tests and
+[V UI](https://github.com/vlang/ui) checkouts. Python 3.12 or newer is needed only for optional tests and
 benchmarks. For a fresh setup, run these commands from the Vox checkout:
 
 ```sh
 git clone --depth 1 https://github.com/vlang/v.git ../v
 make -C ../v
-git clone --depth 1 https://github.com/vlang/ui2.git ../ui2
+git clone --depth 1 https://github.com/vlang/ui.git ../ui
 export V_BIN="$(cd ../v && pwd)/v"
-export UI2_SOURCE_DIR="$(cd ../ui2 && pwd)"
+export UI2_SOURCE_DIR="$(cd ../ui && pwd)"
 ```
 
 For existing checkouts, set `V_BIN` if V is outside `PATH` and `~/code/v/v`,
-and set `UI2_SOURCE_DIR` if UI2 is outside `~/.vmodules/ui2` (or `$VMODULES/ui2`).
-Use the latest UI2: run `v up ui2` for an installed module, or
+and set `UI2_SOURCE_DIR` if V UI is outside `~/.vmodules/ui` (or `$VMODULES/ui`).
+Use the latest V UI: run `v up ui` for an installed module, or
 `git -C "$UI2_SOURCE_DIR" pull --ff-only` for a separate checkout. The build links
 that live checkout directly without copying or pinning it. CI fetches upstream
-HEAD on every run and records the resolved V and UI2 commit IDs in its receipt
-artifacts. See the [UI2 adapter guide](../tools/ui2/README.md) for focused checks.
+HEAD on every run and records the resolved V and V UI commit IDs in its receipt
+artifacts. See the [V UI adapter guide](../tools/ui2/README.md) for focused checks.
 Regex and JPEG XL decoding are implemented in V; the build requires no Rust
 compiler or Cargo.
 On Linux, `V_BIN` accepts a command on `PATH` (for example, `V_BIN=v`), an
@@ -101,7 +101,7 @@ CC=gcc sh build-prod-browser.sh
 
 ## Arch Linux packages
 
-On Arch Linux x86-64, install the build dependencies, then configure V and UI2
+On Arch Linux x86-64, install the build dependencies, then configure V and V UI
 as described above:
 
 ```sh
@@ -139,7 +139,7 @@ Arch releases leave the macOS website version pointer unchanged.
 
 The **Arch Linux x86_64 release package** workflow accepts a source commit/tag
 containing Arch deployment support. It builds in an Arch container on an x86-64
-runner with pinned V/UI2 revisions and the existing memory limits, installs the
+runner with pinned V and V UI revisions and the existing memory limits, installs the
 package using `pacman -U`, verifies the installed executable hash, and runs
 `tools/test_linux_browser.py`, including the Xvfb rendering and input checks.
 It preserves the package and validation receipts as workflow artifacts; it does
@@ -246,7 +246,7 @@ that oracle and is not needed to build or run the browser.
 
 The [Linux build workflow](../.github/workflows/linux-build.yml) installs the
 system dependencies on Ubuntu 24.04 and builds pinned V sources with
-current upstream UI2 on pushes to `master` and on pull requests. Independent
+current upstream V UI on pushes to `master` and on pull requests. Independent
 Boehm and prealloc jobs each build the full browser through the normal
 supervisor, run its headless smoke, and exercise its actual X11 window under Xvfb.
 The prealloc job uses

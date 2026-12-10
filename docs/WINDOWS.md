@@ -1,7 +1,7 @@
 # Windows build and runtime
 
 Vox can be compiled for Windows x86-64 with current V and MinGW-w64. The build
-uses the shared V/UI2 chrome, GG/Sokol window host, V raster services,
+uses the shared V UI chrome, GG/Sokol window host, V raster services,
 HarfBuzz, ICU, native Mesa WGL/GLES, OpenSSL, libcurl and JavaScriptCore's C API. The Windows
 window host uses Direct3D 11, with WARP software rendering when hardware device
 creation fails. The fallback lives in Vox's graphics adapter; the shared V and
@@ -40,9 +40,9 @@ installation and the one-time environment setup followed by `v .`.
 
 ## Dependencies and native build
 
-Install current V, the latest upstream UI2 and the MinGW development
-packages. Use `v install ui2` for a new installation and `v up ui2` to update it.
-The [UI2 adapter guide](../tools/ui2/README.md) also covers separate checkouts.
+Install current V, the latest upstream V UI and the MinGW development
+packages. Use `v install ui` for a new installation and `v up ui` to update it.
+The [V UI adapter guide](../tools/ui2/README.md) also covers separate checkouts.
 In an MSYS2 MinGW64 shell, the native packages are:
 
 ```sh
@@ -87,8 +87,8 @@ hardware drivers or software rendering; set `GALLIUM_DRIVER=llvmpipe` for the
 focused software-rendering check.
 
 Set `V_BIN`, `UI2_SOURCE_DIR`, `CC`, `CXX`, `AR`, `OBJDUMP` or `DLLTOOL` to
-override tool discovery. UI2 is linked directly from the current checkout.
-UI2 and compiler compatibility modules need permission to create symlinks;
+override tool discovery. V UI is linked directly from the current checkout.
+V UI and compiler compatibility modules need permission to create symlinks;
 Windows Developer Mode supplies this for ordinary user accounts. Keep the native
 dependency DLL directories on PATH, or install their
 DLLs beside Vox.
@@ -138,13 +138,13 @@ sh tools/run_v_tool.sh run_memory_bounded \
 
 Remove the job's guard lock and report when it completes. Native archives and
 the import library remain under `Build/deps/windows`. The helper prepares
-native bridges and UI2, then runs the equivalent of:
+native bridges and V UI, then runs the equivalent of:
 
 ```sh
 ui2_modules=$(sh tools/run_v_tool.sh prepare_ui2)
 v -b c -memory-limit 10G -prod -no-prod-options -enable-globals -gc none \
   -os windows -arch amd64 -cc x86_64-w64-mingw32-gcc \
-  -d ui2_custom_rendering -d sokol_d3d11 -d vox_gg_svg \
+  -d ui_custom_rendering -d sokol_d3d11 -d vox_gg_svg \
   -path "$PWD|$ui2_modules|@vmodules|@vlib" -o /tmp/Vox.exe .
 ```
 

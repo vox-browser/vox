@@ -1,8 +1,8 @@
 module browserui
 
-$if vox_ui2 ?&& !ui2_custom_rendering ? {
+$if vox_ui2 ?&& !ui_custom_rendering ? {
 	import macos
-	import ui2
+	import ui
 
 	// UI2's dropdown owns its trigger and accepts only strings. The embedding
 	// adapter can present the same menu rows from a trigger owned by the host.
@@ -20,7 +20,7 @@ $if vox_ui2 ?&& !ui2_custom_rendering ? {
 	// anchor is a top-level UI2 element in the embedding view. Popup coordinates
 	// are top-left relative to that view, as they are for Popup.elements.
 	pub fn native_popup_host(anchor string) voidptr {
-		return voidptr(macos.msg_id(ui2.embedded_browser_control(anchor), 'superview'))
+		return voidptr(macos.msg_id(ui.embedded_browser_control(anchor), 'superview'))
 	}
 
 	fn native_popup_choose(_ macos.Id, _ macos.Sel, item macos.Id) {

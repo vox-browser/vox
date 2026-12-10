@@ -6,7 +6,7 @@ import html
 import platform
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 	#include "@VMODROOT/native/include/native_address_bar_test_darwin.h"
 	fn C.native_test_address_window() voidptr
 	fn C.native_test_address_parent(voidptr) voidptr
@@ -111,13 +111,13 @@ fn test_loading_animation_timer_refreshes_icons_and_stops_on_completion_and_unmo
 		app.mount_ui2_chrome(C.native_test_address_parent(window), 800, 600)!
 		timer := app.browser_ui().tab_loading_timer
 		assert timer != unsafe { nil } && timer.is_active()
-		address := ui2.embedded_browser_control('address')
+		address := ui.embedded_browser_control('address')
 		paint_count := app.paint_commands.len
 		timer.fire()
 		assert app.browser_ui().tab_loading_frame == 1
-		assert ui2.embedded_browser_control('address') == address
+		assert ui.embedded_browser_control('address') == address
 		assert app.paint_commands.len == paint_count
-		$if macos && prealloc && !ui2_custom_rendering ? {
+		$if macos && prealloc && !ui_custom_rendering ? {
 			used := platform.thread_arena_usage().used
 			for _ in 0 .. 600 {
 				timer.fire()
@@ -125,7 +125,7 @@ fn test_loading_animation_timer_refreshes_icons_and_stops_on_completion_and_unmo
 			retained := platform.thread_arena_usage().used - used
 			println('loading timer: ${retained} bytes retained by 600 ticks')
 			assert retained < 4096
-			assert ui2.embedded_browser_control('address') == address
+			assert ui.embedded_browser_control('address') == address
 			assert app.paint_commands.len == paint_count
 		}
 		app.document.update_readiness(.complete)

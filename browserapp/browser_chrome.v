@@ -8,7 +8,7 @@ import browsertabs
 import browserui
 import browsersettings
 import platform
-import ui2
+import ui
 
 $if macos {
 	import browserwindow
@@ -179,14 +179,14 @@ fn (app &BrowserApp) browser_chrome_state(width int, height int) BrowserChromeSt
 	}
 }
 
-fn chrome_navigation_button(id string, title string, x f64, enabled bool) ui2.Element {
+fn chrome_navigation_button(id string, title string, x f64, enabled bool) ui.Element {
 	if id in ['back', 'forward', 'reload'] {
 		action := match id { 'back' { browserui.NavigationAction.back } 'forward' { browserui.NavigationAction.forward } else { browserui.NavigationAction.reload } }
-		return browserui.navigation_button(action, ui2.rect(x, tab_strip_height + 4, 22, 22), enabled)
+		return browserui.navigation_button(action, ui.rect(x, tab_strip_height + 4, 22, 22), enabled)
 	}
-	return ui2.Element{
-		...ui2.button(id, title, ui2.rect(x, tab_strip_height + 4, 22, 22),
-			ui2.BoxStyle{ transparent: true }, ui2.TextStyle{ size: 17, color: 0x7d7d7d })
+	return ui.Element{
+		...ui.button(id, title, ui.rect(x, tab_strip_height + 4, 22, 22),
+			ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 17, color: 0x7d7d7d })
 		enabled:             enabled
 		tooltip:             title
 		accessibility_label: title
@@ -197,11 +197,11 @@ fn chrome_navigation_button(id string, title string, x f64, enabled bool) ui2.El
 // fallback cascade, which is built on first use. Keep the toolbar's symbols on
 // faces that contain them: the history clock names Menlo, the face that cascade
 // selects, and browserui draws the native information mark (see its comment).
-fn chrome_history_text_style() ui2.TextStyle {
+fn chrome_history_text_style() ui.TextStyle {
 	$if macos {
-		return ui2.TextStyle{ size: 17, color: 0x7d7d7d, font_family: 'Menlo' }
+		return ui.TextStyle{ size: 17, color: 0x7d7d7d, font_family: 'Menlo' }
 	} $else {
-		return ui2.TextStyle{ size: 17, color: 0x7d7d7d }
+		return ui.TextStyle{ size: 17, color: 0x7d7d7d }
 	}
 }
 
@@ -215,27 +215,27 @@ fn browser_address_field_width(window_width int) f64 {
 	return if width > 162 { width - 138 } else { 24.0 }
 }
 
-fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui2.Element, bookmarks []ui2.Element) []ui2.Element {
+fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, bookmarks []ui.Element) []ui.Element {
 	width := f64(chrome.width)
 	address_width := browser_address_field_width(chrome.width)
-	memory := if chrome.memory != '' { chrome.memory } else { ui2.text('memory') }
+	memory := if chrome.memory != '' { chrome.memory } else { ui.text('memory') }
 	// The toolbar owns its children from construction, including the tab strip
 	// and optional bookmark bar. UI2 Element records are large to copy.
-	mut children := []ui2.Element{cap: 9}
-	children << browserui.address_info_mark('address-info', ui2.rect(78, tab_strip_height + 6, 18, 20), 0x888888)
-	children << ui2.Element{ ...chrome_navigation_button('back', '‹', 5, chrome.back), tooltip: 'Back', accessibility_label: 'Back' }
-	children << ui2.Element{ ...chrome_navigation_button('forward', '›', 27, chrome.forward), tooltip: 'Forward', accessibility_label: 'Forward' }
-	children << ui2.Element{ ...chrome_navigation_button('reload', '↻', 49, chrome.reload), tooltip: 'Reload', accessibility_label: 'Reload' }
-	children << browserui.address_field(ui2.rect(address_field_left, tab_strip_height + address_field_top,
+	mut children := []ui.Element{cap: 9}
+	children << browserui.address_info_mark('address-info', ui.rect(78, tab_strip_height + 6, 18, 20), 0x888888)
+	children << ui.Element{ ...chrome_navigation_button('back', '‹', 5, chrome.back), tooltip: 'Back', accessibility_label: 'Back' }
+	children << ui.Element{ ...chrome_navigation_button('forward', '›', 27, chrome.forward), tooltip: 'Forward', accessibility_label: 'Forward' }
+	children << ui.Element{ ...chrome_navigation_button('reload', '↻', 49, chrome.reload), tooltip: 'Reload', accessibility_label: 'Reload' }
+	children << browserui.address_field(ui.rect(address_field_left, tab_strip_height + address_field_top,
 		address_width, address_field_height), chrome.address)
-	children << ui2.Element{
+	children << ui.Element{
 		...chrome_navigation_button('history', '◷', width - 32, true)
 		text_style:          chrome_history_text_style()
 		tooltip:             'History'
 		accessibility_label: 'History'
 	}
-	children << ui2.Element{
-		...ui2.label('load-status', chrome.status, ui2.rect(12, tab_strip_height + toolbar_height, width - 24, debug_status_height), ui2.TextStyle{ color: 0x555555, size: 12 })
+	children << ui.Element{
+		...ui.label('load-status', chrome.status, ui.rect(12, tab_strip_height + toolbar_height, width - 24, debug_status_height), ui.TextStyle{ color: 0x555555, size: 12 })
 		hidden: !chrome.debug
 	}
 	children << tab_strip
@@ -246,8 +246,8 @@ fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui2.Element, boo
 		0.0
 	}
 	return [
-		ui2.view('toolbar', ui2.rect(0, 0, width, height), ui2.BoxStyle{ bg: 0xf7f7f7 }, children),
-		browserui.status_bar(ui2.rect(0, f64(chrome.height) - status_bar_height, width,
+		ui.view('toolbar', ui.rect(0, 0, width, height), ui.BoxStyle{ bg: 0xf7f7f7 }, children),
+		browserui.status_bar(ui.rect(0, f64(chrome.height) - status_bar_height, width,
 			status_bar_height), chrome.footer, memory, javascript_compilation: chrome.javascript_compilation),
 	]
 }
@@ -260,25 +260,25 @@ $if vox_ui2 ? {
 		owner.app = app
 		$if macos { browserwindow.prepare_chrome_window(parent) }
 		chrome := app.browser_chrome_state(width, height)
-		ui2.mount_embedded_browser(parent, app.browser_chrome_ui_elements(chrome), address_bar_event)!
+		ui.mount_embedded_browser(parent, app.browser_chrome_ui_elements(chrome), address_bar_event)!
 		app.browser_chrome = chrome
 		app.native_address_bar = true
-		ui2.install_embedded_keys(browser_ui_key)
-		ui2.install_embedded_wheel(browser_ui_scroll)
-		ui2.install_embedded_menus('Vox', [ui2.Menu{
+		ui.install_embedded_keys(browser_ui_key)
+		ui.install_embedded_wheel(browser_ui_scroll)
+		ui.install_embedded_menus('Vox', [ui.Menu{
 			title: 'Browser'
 			items: [
-				ui2.menu_item_with_shortcut('settings-open', 'Settings…', 'cmd+,'),
-				ui2.menu_item('extensions-open', 'Extensions…'),
-				ui2.menu_item_with_shortcut('history', 'History', 'cmd+y'),
-				ui2.menu_item_with_shortcut('devtools-toggle', 'Developer Tools', 'cmd+alt+i'),
-				ui2.menu_item_with_shortcut('devtools-inspect', 'Inspect Element', 'cmd+shift+c'),
-				ui2.menu_item_with_shortcut('devtools-console', 'JavaScript Console', 'cmd+alt+j'),
+				ui.menu_item_with_shortcut('settings-open', 'Settings…', 'cmd+,'),
+				ui.menu_item('extensions-open', 'Extensions…'),
+				ui.menu_item_with_shortcut('history', 'History', 'cmd+y'),
+				ui.menu_item_with_shortcut('devtools-toggle', 'Developer Tools', 'cmd+alt+i'),
+				ui.menu_item_with_shortcut('devtools-inspect', 'Inspect Element', 'cmd+shift+c'),
+				ui.menu_item_with_shortcut('devtools-console', 'JavaScript Console', 'cmd+alt+j'),
 			]
 		}])
 		app.start_browser_memory_chrome()
 		app.sync_browser_tab_loading_animation(chrome)
-		return ui2.embedded_browser_control('address')
+		return ui.embedded_browser_control('address')
 	}
 }
 
@@ -298,7 +298,7 @@ fn (mut app BrowserApp) update_browser_chrome(width int, height int) {
 		// UI2 retains action IDs and menu keys after the frame scratch expires.
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		ui2.update_embedded_browser(app.browser_chrome_ui_elements(chrome))
+		ui.update_embedded_browser(app.browser_chrome_ui_elements(chrome))
 	}
 }
 

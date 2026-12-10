@@ -119,7 +119,7 @@ jobs:
           sudo mkswap "$RUNNER_TEMP/vox.swap"
           sudo swapon "$RUNNER_TEMP/vox.swap"
 
-      - name: Build pinned V and fetch UI2
+      - name: Build pinned V and fetch V UI
         id: toolchain
         if: ${{ !cancelled() && steps.system_dependencies.outcome == 'success' }}
         timeout-minutes: 25
@@ -150,15 +150,15 @@ jobs:
               -o "$RUNNER_TEMP/v/v-collector" "$RUNNER_TEMP/v/cmd/v"
           ldd "$RUNNER_TEMP/v/v-collector" | grep 'libgc\.so'
           "$RUNNER_TEMP/v/v-collector" version
-          git init "$RUNNER_TEMP/ui2"
-          git -C "$RUNNER_TEMP/ui2" remote add origin https://github.com/vlang/ui2.git
-          git -C "$RUNNER_TEMP/ui2" fetch --depth 1 origin HEAD
-          git -C "$RUNNER_TEMP/ui2" checkout --detach FETCH_HEAD
-          # UI2 intentionally follows upstream HEAD; preserve the exact inputs
+          git init "$RUNNER_TEMP/ui"
+          git -C "$RUNNER_TEMP/ui" remote add origin https://github.com/vlang/ui.git
+          git -C "$RUNNER_TEMP/ui" fetch --depth 1 origin HEAD
+          git -C "$RUNNER_TEMP/ui" checkout --detach FETCH_HEAD
+          # V UI intentionally follows upstream HEAD; preserve the exact inputs
           # alongside the results so this run can be reproduced.
-          git -C "$RUNNER_TEMP/ui2" rev-parse HEAD > "$RUNNER_TEMP/vox-ui2-revision.txt"
+          git -C "$RUNNER_TEMP/ui" rev-parse HEAD > "$RUNNER_TEMP/vox-ui-revision.txt"
           printf 'V_BIN=%s/v-collector\nUI2_SOURCE_DIR=%s\n' \
-            "$RUNNER_TEMP/v" "$RUNNER_TEMP/ui2" >> "$GITHUB_ENV"
+            "$RUNNER_TEMP/v" "$RUNNER_TEMP/ui" >> "$GITHUB_ENV"
 
       - name: Check native GLES without ANGLE
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.gc == 'boehm' }}

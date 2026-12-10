@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use the current upstream UI2 checkout and prepare compiler compatibility modules."""
+"""Use the current upstream V UI checkout and prepare compiler compatibility modules."""
 
 import argparse
 import os
@@ -180,12 +180,12 @@ def stage_document_surface(canvas, windows=True):
 
 
 def prepare_ui2_source(source, target):
-    """Link the installed UI2 checkout directly, without pinning or copying it."""
+    """Link the installed V UI checkout directly, without pinning or copying it."""
     source = Path(source).resolve()
-    if not all((source / name).is_file() for name in ('v.mod', 'ui/ui.v', 'ui/embedding.v')):
-        raise RuntimeError('UI2 is missing its embedding API. Install or update the latest '
-                           'UI2 with v install ui2 / v up ui2, or set UI2_SOURCE_DIR '
-                           'to your current UI2 checkout.')
+    if not all((source / name).is_file() for name in ('v.mod', 'core/ui.v', 'core/embedding.v')):
+        raise RuntimeError('The V UI module is missing its embedding API. Install or update '
+                           'the latest V UI with v install ui / v up ui, or set UI2_SOURCE_DIR '
+                           'to your current V UI checkout.')
     target.parent.mkdir(parents=True, exist_ok=True)
     link_to(target, source)
 
@@ -196,11 +196,11 @@ def main():
     args = parser.parse_args()
     repo = Path(__file__).resolve().parent.parent
     modules = Path(os.environ.get('VMODULES', str(Path.home() / '.vmodules')))
-    source = Path(os.environ.get('UI2_SOURCE_DIR', str(modules / 'ui2'))).resolve()
+    source = Path(os.environ.get('UI2_SOURCE_DIR', str(modules / 'ui'))).resolve()
     platform_dir = 'linux' if sys.platform.startswith('linux') else 'windows' if os.name == 'nt' else 'v'
     target = repo / 'Build' / platform_dir / 'modules'
     target.mkdir(parents=True, exist_ok=True)
-    prepare_ui2_source(source, target / 'ui2')
+    prepare_ui2_source(source, target / 'ui')
     compiler_name = args.compiler or os.environ.get(
         'V_BIN', shutil.which('v') or str(Path.home() / 'code/v/v'))
     compiler = Path(compiler_name).resolve()
@@ -211,7 +211,7 @@ def main():
         prepare_sokol_metal(target, vlib, d3d11=True)
         macos_source = vlib / 'macos'
         if not (macos_source / 'objc_bridge.h').is_file():
-            raise SystemExit('UI2 requires a current V checkout with vlib/macos.')
+            raise SystemExit('V UI requires a current V checkout with vlib/macos.')
         macos = target / 'macos'
         if macos.is_dir() and not macos.is_symlink():
             shutil.rmtree(macos)

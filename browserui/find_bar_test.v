@@ -1,11 +1,11 @@
 module browserui
 
-import ui2
+import ui
 
 fn test_find_shortcuts() {
-	assert shortcut(ui2.KeyEvent{ code: .f, cmd: true }, false, true) == 'find-open'
-	assert shortcut(ui2.KeyEvent{ code: .g, cmd: true }, false, true) == 'find-next'
-	assert shortcut(ui2.KeyEvent{ code: .g, cmd: true, shift: true }, false, true) == 'find-previous'
+	assert shortcut(ui.KeyEvent{ code: .f, cmd: true }, false, true) == 'find-open'
+	assert shortcut(ui.KeyEvent{ code: .g, cmd: true }, false, true) == 'find-next'
+	assert shortcut(ui.KeyEvent{ code: .g, cmd: true, shift: true }, false, true) == 'find-previous'
 }
 
 fn test_find_bar_status_and_actions() {

@@ -8,7 +8,7 @@ import os
 import platform
 import sokol.sapp
 import time
-import ui2
+import ui
 
 $if macos {
 	import browserwindow
@@ -32,7 +32,7 @@ fn (mut app BrowserApp) request_browser_reopen() {
 	if app.process_tabs() {
 		app.tabs.session.request_reopen() or { eprintln('Vox: cannot reopen window: ${err}') }
 	} else {
-		$if vox_ui2 ? { ui2.embedded_host_action('show') }
+		$if vox_ui2 ? { ui.embedded_host_action('show') }
 	}
 	request_browser_frame()
 }
@@ -419,7 +419,7 @@ fn (mut app BrowserApp) poll_process_tabs() {
 	if !visible { app.poll_background_browser_tab() }
 	app.maintain_spare_process_tab()
 	if session.take_reopen_request() {
-		$if vox_ui2 ? { ui2.embedded_host_action('show') }
+		$if vox_ui2 ? { ui.embedded_host_action('show') }
 	}
 	if time.sys_mono_now() >= app.tabs.profile_refresh_at {
 		app.tabs.profile_refresh_at = time.sys_mono_now() + 1_000_000_000

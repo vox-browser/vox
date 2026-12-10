@@ -1,12 +1,12 @@
 module browserui
 
-import ui2
+import ui
 
-pub fn address_field(frame ui2.Rect, address string) ui2.Element {
+pub fn address_field(frame ui.Rect, address string) ui.Element {
 	// Native rounded clipping contains AppKit's focus ring. Keep the custom
 	// renderer's outline square so its trailing edge stays inside the field.
-	radius := $if macos && !ui2_custom_rendering ? { 4.0 } $else { 0.0 }
-	return ui2.text_input(
+	radius := $if macos && !ui_custom_rendering ? { 4.0 } $else { 0.0 }
+	return ui.text_input(
 		id:           'address'
 		action_id:    'address-change'
 		submit_id:    'address-submit'
@@ -18,7 +18,7 @@ pub fn address_field(frame ui2.Rect, address string) ui2.Element {
 		padding_left: 4
 		// Explicit edges replace AppKit's bezel. Matching the fill also covers
 		// the custom renderer's two-pixel focus outline.
-		box:          ui2.BoxStyle{
+		box:          ui.BoxStyle{
 			bg:            0xffffff
 			radius:        radius
 			border_color:  0xffffff
@@ -27,6 +27,6 @@ pub fn address_field(frame ui2.Rect, address string) ui2.Element {
 			border_right:  2
 			border_bottom: 2
 		}
-		text_style:   ui2.TextStyle{ size: 12 }
+		text_style:   ui.TextStyle{ size: 12 }
 	) or { panic(err) }
 }

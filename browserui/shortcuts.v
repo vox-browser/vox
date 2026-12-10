@@ -1,9 +1,9 @@
 module browserui
 
-import ui2
+import ui
 
 // UI2 normalizes physical keys and modifiers before application policy runs.
-pub fn shortcut(event ui2.KeyEvent, editing bool, macos bool) string {
+pub fn shortcut(event ui.KeyEvent, editing bool, macos bool) string {
 	devtools := devtools_shortcut(event, macos)
 	if devtools != '' { return devtools }
 	if event.alt { return '' }
@@ -34,7 +34,7 @@ pub fn shortcut(event ui2.KeyEvent, editing bool, macos bool) string {
 				.w { return 'tab-close' }
 				.comma { return 'settings-open' }
 				._1, ._2, ._3, ._4, ._5, ._6, ._7, ._8 {
-					return 'tab-select:${int(event.code) - int(ui2.KeyCode._1)}'
+					return 'tab-select:${int(event.code) - int(ui.KeyCode._1)}'
 				}
 				._9 { return 'tab-last' }
 				else {}
@@ -49,7 +49,7 @@ pub fn shortcut(event ui2.KeyEvent, editing bool, macos bool) string {
 // F12 toggles the panel, Cmd+Shift+C or Cmd+Option+C (Ctrl+Shift+C) starts
 // picking an element in the page, and Cmd+Option+J (Ctrl+Shift+J) opens the
 // console.
-pub fn devtools_shortcut(event ui2.KeyEvent, macos bool) string {
+pub fn devtools_shortcut(event ui.KeyEvent, macos bool) string {
 	if event.code == .f12 && !event.cmd && !event.ctrl && !event.alt && !event.shift {
 		return 'devtools-toggle'
 	}

@@ -1,8 +1,8 @@
 module browserui
 
-$if vox_ui2 ?&& !ui2_custom_rendering ? {
+$if vox_ui2 ?&& !ui_custom_rendering ? {
 	import macos
-	import ui2
+	import ui
 
 	#include "@DIR/../native/include/native_address_bar_test_darwin.h"
 	#include "@DIR/../native/include/native_popup_test_darwin.h"
@@ -14,13 +14,13 @@ $if vox_ui2 ?&& !ui2_custom_rendering ? {
 }
 
 fn test_native_popup_preserves_row_state_and_uses_appkit_keyboard_tracking() {
-	$if vox_ui2 ?&& !ui2_custom_rendering ? {
+	$if vox_ui2 ?&& !ui_custom_rendering ? {
 		window := C.native_test_address_window()
 		defer { C.native_test_address_close(window) }
 		parent := C.native_test_address_parent(window)
-		ui2.mount_embedded_browser(parent, [ui2.view('anchor', ui2.rect(0, 0, 800, 30),
-			ui2.BoxStyle{}, [])], fn (_ string) {})!
-		defer { ui2.unmount_embedded_browser() }
+		ui.mount_embedded_browser(parent, [ui.view('anchor', ui.rect(0, 0, 800, 30),
+			ui.BoxStyle{}, [])], fn (_ string) {})!
+		defer { ui.unmount_embedded_browser() }
 		host := native_popup_host('anchor')
 		assert host == parent
 		popup := Popup{

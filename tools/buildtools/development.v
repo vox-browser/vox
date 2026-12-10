@@ -71,7 +71,7 @@ fn build_windows(a Args) ! {
 	if a.has('--console') { flags << ['-subsystem', 'console'] }
 	if !a.has('--opengl') { flags << ['-d', 'sokol_d3d11'] }
 	checked([selected, '-memory-limit', '10G', ...flags, '-enable-globals', '-gc', 'none', '-os',
-		'windows', '-arch', 'amd64', '-cc', os.getenv('CC'), '-d', 'ui2_custom_rendering',
+		'windows', '-arch', 'amd64', '-cc', os.getenv('CC'), '-d', 'ui_custom_rendering',
 		'-path', '${root_dir()}|${modules}|@vmodules|@vlib', '-o', output, root_dir()])!
 	if !read(output)!.starts_with('MZ') {
 		return error('Compiler did not produce a Windows executable')
@@ -102,7 +102,7 @@ fn development_command(a Args) ! {
 			'-cflags', '-D_GNU_SOURCE=1', '-o', join(root_dir(), 'Build/linux/vox')]
 	}
 	if os.user_os() == 'windows' {
-		flags << ['-gc', 'none', '-d', 'ui2_custom_rendering', '-d', 'sokol_d3d11', '-d', 'vox_gg_svg', '-prod',
+		flags << ['-gc', 'none', '-d', 'ui_custom_rendering', '-d', 'sokol_d3d11', '-d', 'vox_gg_svg', '-prod',
 			'-no-prod-options']
 	}
 	mut values := {

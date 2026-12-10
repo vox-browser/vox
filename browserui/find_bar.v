@@ -1,7 +1,7 @@
 module browserui
 
 import math
-import ui2
+import ui
 
 pub struct FindBar {
 pub:
@@ -29,22 +29,22 @@ pub fn (bar FindBar) status() string {
 }
 
 // elements floats a compact panel at the document's top-right corner.
-pub fn (bar FindBar) elements(width f64, top f64) []ui2.Element {
+pub fn (bar FindBar) elements(width f64, top f64) []ui.Element {
 	panel_width := math.min(360.0, math.max(0.0, width - 16))
 	x := math.max(0.0, width - panel_width - 8)
 	status_color := if bar.searched && bar.total == 0 && bar.query != '' { u32(0xb42318) } else { u32(0x555555) }
-	return [ui2.Element{
-		...ui2.view('find-bar', ui2.rect(x, top + 6, panel_width, 36), ui2.BoxStyle{ bg: 0xf7f7f7, radius: 8, border_left: 1, border_top: 1, border_right: 1, border_bottom: 1, border_color: 0xadadad }, [
-			ui2.Element{
-				...ui2.text_input(id: bar.input_id(), action_id: bar.action('change'), submit_id: bar.action('next'),
+	return [ui.Element{
+		...ui.view('find-bar', ui.rect(x, top + 6, panel_width, 36), ui.BoxStyle{ bg: 0xf7f7f7, radius: 8, border_left: 1, border_top: 1, border_right: 1, border_bottom: 1, border_color: 0xadadad }, [
+			ui.Element{
+				...ui.text_input(id: bar.input_id(), action_id: bar.action('change'), submit_id: bar.action('next'),
 					text: bar.query, hint_text: 'Find in page', multiline: false, autocorrect: false,
-					frame: ui2.rect(8, 5, panel_width - 164, 26), text_style: ui2.TextStyle{ size: 13 }) or { panic(err) }
+					frame: ui.rect(8, 5, panel_width - 164, 26), text_style: ui.TextStyle{ size: 13 }) or { panic(err) }
 				accessibility_label: 'Find in page'
 			},
-			ui2.label('find-status', bar.status(), ui2.rect(panel_width - 150, 9, 64, 18), ui2.TextStyle{ size: 11, color: status_color }),
-			ui2.with_action(ui2.button('find-previous', '‹', ui2.rect(panel_width - 82, 5, 26, 26), ui2.BoxStyle{ bg: 0xe4e4e4, radius: 4 }, ui2.TextStyle{ size: 14 }), bar.action('previous')),
-			ui2.with_action(ui2.button('find-next', '›', ui2.rect(panel_width - 54, 5, 26, 26), ui2.BoxStyle{ bg: 0xe4e4e4, radius: 4 }, ui2.TextStyle{ size: 14 }), bar.action('next')),
-			ui2.with_action(ui2.button('find-close', '×', ui2.rect(panel_width - 26, 5, 22, 26), ui2.BoxStyle{ transparent: true }, ui2.TextStyle{ size: 14 }), bar.action('close')),
+			ui.label('find-status', bar.status(), ui.rect(panel_width - 150, 9, 64, 18), ui.TextStyle{ size: 11, color: status_color }),
+			ui.with_action(ui.button('find-previous', '‹', ui.rect(panel_width - 82, 5, 26, 26), ui.BoxStyle{ bg: 0xe4e4e4, radius: 4 }, ui.TextStyle{ size: 14 }), bar.action('previous')),
+			ui.with_action(ui.button('find-next', '›', ui.rect(panel_width - 54, 5, 26, 26), ui.BoxStyle{ bg: 0xe4e4e4, radius: 4 }, ui.TextStyle{ size: 14 }), bar.action('next')),
+			ui.with_action(ui.button('find-close', '×', ui.rect(panel_width - 26, 5, 22, 26), ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 14 }), bar.action('close')),
 		])
 		accessibility_role: 'search'
 		accessibility_label: 'Find in page'

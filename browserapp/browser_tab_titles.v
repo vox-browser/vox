@@ -5,7 +5,7 @@ import browsertabs
 import browserui
 import platform
 import time
-import ui2
+import ui
 
 fn (app &BrowserApp) browser_display_tab_title(index int, custom_titles bool) string {
 	if app.process_tabs() {
@@ -42,8 +42,8 @@ fn (app &BrowserApp) focus_browser_tab_title_editor() {
 	mut state := app.browser_ui()
 	if !state.tab_title_focus_pending { return }
 	editor := state.tab_title_editor or { return }
-	ui2.focus(editor.input_id())
-	if ui2.focused_id() == editor.input_id() { state.tab_title_focus_pending = false }
+	ui.focus(editor.input_id())
+	if ui.focused_id() == editor.input_id() { state.tab_title_focus_pending = false }
 }
 
 fn (mut app BrowserApp) browser_tab_title_editor_action(action string) {
@@ -66,7 +66,7 @@ fn (mut app BrowserApp) browser_tab_title_editor_action(action string) {
 		app.refresh_browser_ui()
 		return
 	}
-	editor.title = ui2.text(editor.input_id()).clone()
+	editor.title = ui.text(editor.input_id()).clone()
 	state.tab_title_editor = editor
 	if name == 'change' { return }
 	title := if name == 'reset' { '' } else { browsertabs.normalize_custom_title(editor.title) }

@@ -1,6 +1,6 @@
 module browserui
 
-import ui2
+import ui
 
 $if macos && vox_ui2 ? {
 	import os
@@ -20,7 +20,7 @@ fn test_build_time_uses_utc_with_unpadded_day_and_padded_clock() {
 
 fn test_status_bar_keeps_build_time_before_ram_and_clear_of_footer_on_resize() {
 	for width in [320.0, 800.0, 1000.0] {
-		frame := ui2.rect(0, 600, width, 24)
+		frame := ui.rect(0, 600, width, 24)
 		bar := status_bar(frame, 'https://example.test/a/long/hovered/link', 'RAM: unavailable')
 		assert bar.id == 'status-bar' && bar.frame == frame
 		footer := bar.children[0]
@@ -43,29 +43,29 @@ fn test_mounted_status_bar_keeps_build_time_during_memory_refresh() {
 	$if macos && vox_ui2 ? {
 		window := C.native_test_address_window()
 		defer {
-			ui2.unmount_embedded_browser()
+			ui.unmount_embedded_browser()
 			C.native_test_address_close(window)
 		}
-		bar := status_bar(ui2.rect(0, 576, 800, 24), 'https://example.test/', 'RAM: 123.5 MB')
-		ui2.mount_embedded_browser(C.native_test_address_parent(window), [bar], fn (_ string) {})!
-		assert ui2.text('build-time') == build_time_label
-		assert ui2.embedded_browser_control('build-time') != unsafe { nil }
-		ui2.set_text('memory', 'RAM: 1.5 GB')
-		assert ui2.text('memory') == 'RAM: 1.5 GB'
-		assert ui2.text('build-time') == build_time_label
+		bar := status_bar(ui.rect(0, 576, 800, 24), 'https://example.test/', 'RAM: 123.5 MB')
+		ui.mount_embedded_browser(C.native_test_address_parent(window), [bar], fn (_ string) {})!
+		assert ui.text('build-time') == build_time_label
+		assert ui.embedded_browser_control('build-time') != unsafe { nil }
+		ui.set_text('memory', 'RAM: 1.5 GB')
+		assert ui.text('memory') == 'RAM: 1.5 GB'
+		assert ui.text('build-time') == build_time_label
 		if capture := os.getenv_opt('VOX_STATUS_BAR_CAPTURE') {
-			assert C.ui2_test_tabs_capture(ui2.embedded_browser_control('status-bar'), capture.str) == 1
+			assert C.ui2_test_tabs_capture(ui.embedded_browser_control('status-bar'), capture.str) == 1
 		}
 		active := status_bar(bar.frame, 'https://example.test/', 'RAM: 1.5 GB', javascript_compilation: 50)
-		ui2.update_embedded_browser([active])
-		assert ui2.embedded_browser_control('js-compilation-progress') != unsafe { nil }
-		ui2.update_embedded_browser([bar])
-		assert ui2.embedded_browser_control('js-compilation-progress') == unsafe { nil }
+		ui.update_embedded_browser([active])
+		assert ui.embedded_browser_control('js-compilation-progress') != unsafe { nil }
+		ui.update_embedded_browser([bar])
+		assert ui.embedded_browser_control('js-compilation-progress') == unsafe { nil }
 	}
 }
 
 fn test_status_bar_shows_compiler_batches_and_restores_the_footer_afterward() {
-	frame := ui2.rect(0, 576, 800, 24)
+	frame := ui.rect(0, 576, 800, 24)
 	footer := 'https://example.test/'
 	memory := 'RAM: 500 MB'
 	bar := status_bar(frame, footer, memory, javascript_compilation: 25)
@@ -75,7 +75,7 @@ fn test_status_bar_shows_compiler_batches_and_restores_the_footer_afterward() {
 	progress := bar.children[3]
 	label := bar.children[4]
 	assert progress.id == 'js-compilation-progress'
-	assert progress.frame == ui2.rect(0, 0, 800, 3)
+	assert progress.frame == ui.rect(0, 0, 800, 3)
 	assert progress.children[0].children[0].frame.width == 200
 	assert progress.accessibility_role == 'progressbar'
 	assert progress.accessibility_label == 'Compiling JavaScript'
@@ -84,7 +84,7 @@ fn test_status_bar_shows_compiler_batches_and_restores_the_footer_afterward() {
 	assert bar.children[0].frame.x + bar.children[0].frame.width == label.frame.x
 	assert label.frame.x + label.frame.width < bar.children[1].frame.x
 
-	narrow := status_bar(ui2.rect(0, 576, 320, 24), footer, memory, javascript_compilation: 0)
+	narrow := status_bar(ui.rect(0, 576, 320, 24), footer, memory, javascript_compilation: 0)
 	assert narrow.children.len == 4
 	assert narrow.children[3].accessibility_value == ''
 	assert narrow.children[3].children[0].children[0].frame.width == 320.0 * 0.35

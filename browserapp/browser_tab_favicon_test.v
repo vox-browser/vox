@@ -8,7 +8,7 @@ import os
 import platform
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 }
 
 const tab_favicon_test_png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -201,12 +201,12 @@ $if vox_ui2 ? {
 			app.document.finalize()
 			C.native_test_address_close(window)
 		}
-		assert C.native_test_tabs_has_icon(ui2.embedded_browser_control('tab-0')) == 1
-		assert C.native_test_tabs_icon_pixel(ui2.embedded_browser_control('tab-0'), 20, 12) == u32(0x000000ff)
+		assert C.native_test_tabs_has_icon(ui.embedded_browser_control('tab-0')) == 1
+		assert C.native_test_tabs_icon_pixel(ui.embedded_browser_control('tab-0'), 20, 12) == u32(0x000000ff)
 		mut link := unsafe { &dom.Element(app.document.get_element_by_id('icon')?) }
 		link.set_attribute_value('rel', 'stylesheet')
 		app.document.set_url(dom.url_about_blank())
 		app.update_browser_chrome(800, 600)
-		assert C.native_test_tabs_has_icon(ui2.embedded_browser_control('tab-0')) == 0
+		assert C.native_test_tabs_has_icon(ui.embedded_browser_control('tab-0')) == 0
 	}
 }

@@ -397,10 +397,10 @@ fn prepare_sokol(modules string, vlib string) !string {
 fn prepare_ui2_native_owners(source string) !string {
 	guard := '#if !defined(V_PARALLEL_CC) || defined(V_PARALLEL_CC_OUT_0)\n'
 	mut overrides := map[string]string{}
-	audio := 'ui/audio_apple.h'
+	audio := 'core/audio_apple.h'
 	if os.is_file(join(source, audio)) {
 		overrides[audio] = guard + read(join(source, audio))! + '\n#endif\n'
-		audio_binding := 'ui/audio_apple.c.v'
+		audio_binding := 'core/audio_apple.c.v'
 		overrides[audio_binding] = read(join(source, audio_binding))!
 	}
 	geometry := 'appkit/ui_macos_geometry_darwin.h'
@@ -420,18 +420,18 @@ fn prepare_ui2_native_owners(source string) !string {
 	cache := os.getenv_opt('VOX_BUILD_TOOLS_CACHE_ROOT') or {
 		os.getenv_opt('XDG_CACHE_HOME') or { join(os.home_dir(), '.cache') }
 	}
-	root := join(cache, 'vox/ui2-native', hash(source + json.encode(overrides)))
+	root := join(cache, 'vox/ui-native', hash(source + json.encode(overrides)))
 	mut held := acquire(root + '.lock', false)!
 	defer { held.release() }
 	if !exists(root) {
-		staged := temporary(os.dir(root), 'ui2-')!
+		staged := temporary(os.dir(root), 'ui-')!
 		defer { remove(staged) or {} }
 		stage_source_overlay(source, staged, overrides.keys())!
 		for name, contents in overrides { write_changed(join(staged, name), contents)! }
 		os.rename(staged, root)!
 	}
 	for name, contents in overrides {
-		if read(join(root, name))! != contents { return error('Modified staged UI2 source: ${name}') }
+		if read(join(root, name))! != contents { return error('Modified staged UI source: ${name}') }
 	}
 	os.utime(root, time.now().unix(), time.now().unix())!
 	return root
@@ -439,18 +439,18 @@ fn prepare_ui2_native_owners(source string) !string {
 
 fn prepare_ui(selected string) !string {
 	modules := os.getenv_opt('VMODULES') or { join(os.home_dir(), '.vmodules') }
-	source := real(os.getenv_opt('UI2_SOURCE_DIR') or { join(modules, 'ui2') })
-	for name in ['v.mod', 'ui/ui.v', 'ui/embedding.v'] {
+	source := real(os.getenv_opt('UI2_SOURCE_DIR') or { join(modules, 'ui') })
+	for name in ['v.mod', 'core/ui.v', 'core/embedding.v'] {
 		if !os.is_file(join(source, name)) {
-			return error('UI2 is missing its embedding API. Update UI2 with v install ui2 / v up ui2, or set UI2_SOURCE_DIR.')
+			return error('The V UI module is missing its embedding API. Update it with v install ui / v up ui, or set UI2_SOURCE_DIR.')
 		}
 	}
 	target := build_cache(platform(), 'modules')
 	mkdir(target)!
 	$if macos {
-		link_to(join(target, 'ui2'), prepare_ui2_native_owners(source)!)!
+		link_to(join(target, 'ui'), prepare_ui2_native_owners(source)!)!
 	} $else {
-		link_to(join(target, 'ui2'), source)!
+		link_to(join(target, 'ui'), source)!
 	}
 	vlib := real(join(os.dir(real(selected)), 'vlib'))
 	prepare_gg_gradient(target, vlib)!
@@ -458,7 +458,7 @@ fn prepare_ui(selected string) !string {
 	$if macos {
 		macos := join(vlib, 'macos')
 		if !os.is_file(join(macos, 'objc_bridge.h')) {
-			return error('UI2 requires current V with vlib/macos')
+			return error('V UI requires current V with vlib/macos')
 		}
 		cached := join(target, 'macos')
 		if os.is_dir(cached) && !os.is_link(cached) { remove(cached)! }

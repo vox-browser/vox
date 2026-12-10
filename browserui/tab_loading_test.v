@@ -2,7 +2,7 @@ module browserui
 
 import math
 import platform
-import ui2
+import ui
 
 $if vox_ui2 ? {
 	#include "@DIR/tab_visual_test_darwin.h"
@@ -26,7 +26,7 @@ fn test_loading_replaces_favicons_and_fallbacks_in_selected_and_background_tabs(
 				}], 258).children[3]
 				icon := loading.children[0]
 				assert icon.id == 'tab-icon-2' && icon.image_path == ''
-				assert icon.frame == ui2.rect(14, 4, 16, 16)
+				assert icon.frame == ui.rect(14, 4, 16, 16)
 				assert !icon.vector.closed && !icon.vector.fill_enabled
 				assert icon.vector.stroke_width == 2 && icon.accessibility_label == 'Loading'
 				assert loading.action_id == 'tabdrag-2' && loading.children[2].id == 'tab-close:2'
@@ -65,17 +65,17 @@ fn test_mounted_loading_arc_changes_pixels_and_restores_the_fallback_on_completi
 	$if vox_ui2 ? {
 		window := C.native_test_address_window()
 		defer {
-			ui2.unmount_embedded_browser()
+			ui.unmount_embedded_browser()
 			C.native_test_address_close(window)
 		}
-		ui2.mount_embedded_browser(C.native_test_address_parent(window), [tab_strip(800, [
+		ui.mount_embedded_browser(C.native_test_address_parent(window), [tab_strip(800, [
 			Tab{ x: 62, width: 184, selected: true, loading: true },
 		], 258)], fn (_ string) {})!
-		icon := ui2.embedded_browser_control('tab-icon-0')
+		icon := ui.embedded_browser_control('tab-icon-0')
 		// Frame zero has a gap in the upper-left quadrant; a quarter turn fills it.
 		before := C.ui2_test_tabs_pixel(icon, 4, 4)
 		refresh_tab_loading_icon(0, 15)
-		assert ui2.embedded_browser_control('tab-icon-0') == icon
+		assert ui.embedded_browser_control('tab-icon-0') == icon
 		assert C.ui2_test_tabs_pixel(icon, 4, 4) != before
 		$if prealloc {
 			used := platform.thread_arena_usage().used
@@ -86,7 +86,7 @@ fn test_mounted_loading_arc_changes_pixels_and_restores_the_fallback_on_completi
 			println('loading icon: ${retained} bytes retained by 600 frames')
 			assert retained < 4096
 		}
-		ui2.update_embedded_browser([tab_strip(800, [Tab{ x: 62, width: 184, selected: true }], 258)])
-		assert C.ui2_test_tabs_pixel(ui2.embedded_browser_control('tab-icon-0'), 4, 4) != u32(0x1a73e8)
+		ui.update_embedded_browser([tab_strip(800, [Tab{ x: 62, width: 184, selected: true }], 258)])
+		assert C.ui2_test_tabs_pixel(ui.embedded_browser_control('tab-icon-0'), 4, 4) != u32(0x1a73e8)
 	}
 }

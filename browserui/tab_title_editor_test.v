@@ -1,8 +1,8 @@
 module browserui
 
-import ui2
+import ui
 
-$if ui2_custom_rendering ? {
+$if ui_custom_rendering ? {
 	import gg
 	import gg.render
 }
@@ -23,7 +23,7 @@ fn test_tab_rename_and_color_menu_options_are_independent() {
 	plain := tab_strip(800, [Tab{ title: 'Page', width: 184 }], 258).children[3]
 	assert plain.menu.len == 0
 	rename := tab_strip(800, [Tab{ title: 'Page', width: 184, rename_action: 'tab-rename:owner' }], 258).children[3]
-	assert rename.menu == [ui2.MenuEntry{ id: 'tab-rename:owner', title: 'Rename Tab…' }]
+	assert rename.menu == [ui.MenuEntry{ id: 'tab-rename:owner', title: 'Rename Tab…' }]
 	both := tab_strip(800, [Tab{ title: 'Research', width: 184, rename_action: 'tab-rename:owner', color_action: 'tab-color-menu:owner' }], 258).children[3]
 	assert both.menu.len == 2
 	assert both.menu[0].id == 'tab-color-menu:owner' && both.menu[1].id == 'tab-rename:owner'
@@ -48,23 +48,23 @@ fn test_title_editor_shares_accessible_input_submit_reset_cancel_and_outside_dis
 }
 
 fn test_custom_renderer_edits_title_submits_enter_and_dismisses_outside() {
-	$if ui2_custom_rendering ? {
+	$if ui_custom_rendering ? {
 		mut ctx := gg.new_context(native_rendering: true, width: 800, height: 600)
 		ctx.r = render.new_context(max_vertices: 4096, max_commands: 256)
 		mut log := unsafe { title_editor_events }
 		log.events.clear()
 		editor := TabTitleEditor{ token: 72, title: 'Research' }
-		ui2.draw_embedded_elements(ctx, editor.elements(800, 600), map[string]int{}, record_title_editor_event)
-		ui2.focus(editor.input_id())
-		assert ui2.focused_id() == editor.input_id()
-		assert ui2.embedded_elements_event(&gg.Event{ typ: .char, char_code: u32(`!`) })
-		assert ui2.text(editor.input_id()) == 'Research!'
+		ui.draw_embedded_elements(ctx, editor.elements(800, 600), map[string]int{}, record_title_editor_event)
+		ui.focus(editor.input_id())
+		assert ui.focused_id() == editor.input_id()
+		assert ui.embedded_elements_event(&gg.Event{ typ: .char, char_code: u32(`!`) })
+		assert ui.text(editor.input_id()) == 'Research!'
 		assert log.events.last() == editor.action('change')
-		assert ui2.embedded_elements_event(&gg.Event{ typ: .key_down, key_code: .enter })
+		assert ui.embedded_elements_event(&gg.Event{ typ: .key_down, key_code: .enter })
 		assert log.events.last() == editor.action('save')
-		assert ui2.embedded_elements_event(&gg.Event{ typ: .mouse_down, mouse_button: .left, mouse_x: 4, mouse_y: 4 })
-		assert ui2.embedded_elements_event(&gg.Event{ typ: .mouse_up, mouse_button: .left, mouse_x: 4, mouse_y: 4 })
+		assert ui.embedded_elements_event(&gg.Event{ typ: .mouse_down, mouse_button: .left, mouse_x: 4, mouse_y: 4 })
+		assert ui.embedded_elements_event(&gg.Event{ typ: .mouse_up, mouse_button: .left, mouse_x: 4, mouse_y: 4 })
 		assert log.events.last() == editor.action('cancel')
-		ui2.draw_embedded_elements(ctx, [], map[string]int{}, record_title_editor_event)
+		ui.draw_embedded_elements(ctx, [], map[string]int{}, record_title_editor_event)
 	}
 }

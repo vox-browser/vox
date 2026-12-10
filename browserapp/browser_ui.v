@@ -5,7 +5,7 @@ import browsertabs
 import devtools
 import dom
 import platform
-import ui2
+import ui
 import gg
 import sokol.sapp
 import math
@@ -62,28 +62,28 @@ fn (mut app BrowserApp) refresh_browser_ui() {
 	request_browser_frame()
 }
 
-fn (app &BrowserApp) browser_popup_elements(width int, height int) []ui2.Element {
+fn (app &BrowserApp) browser_popup_elements(width int, height int) []ui.Element {
 	state := app.browser_ui()
 	if editor := state.tab_title_editor { return editor.elements(f64(width), f64(height)) }
 	if popup := state.popup {
-		if state.select_popup_timer != unsafe { nil } { return []ui2.Element{} }
+		if state.select_popup_timer != unsafe { nil } { return []ui.Element{} }
 		return popup.elements(f64(width), f64(height))
 	}
 	if bar := state.find_bar { return bar.elements(f64(width), f64(app.page_top())) }
-	return []ui2.Element{}
+	return []ui.Element{}
 }
 
 fn (mut app BrowserApp) dismiss_browser_popup() {
 	if app.browser_ui_ == unsafe { nil } { return }
 	mut state := app.browser_ui()
 	if editor := state.tab_title_editor {
-		if ui2.focused_id() == editor.input_id() { ui2.blur_embedded_textbox() }
+		if ui.focused_id() == editor.input_id() { ui.blur_embedded_textbox() }
 	}
 	if state.select_node != unsafe { nil } && app.document != unsafe { nil }
 		&& state.select_document == app.document.unique_id() {
 		app.close_browser_select_picker(state.select_node)
 	}
-	$if macos && vox_ui2 ? && !ui2_custom_rendering ? {
+	$if macos && vox_ui2 ? && !ui_custom_rendering ? {
 		if state.select_popup_timer != unsafe { nil } {
 			state.select_popup_timer.stop()
 			state.select_popup_timer = unsafe { nil }
@@ -132,10 +132,10 @@ fn (mut app BrowserApp) browser_popup_action(action string) {
 	if id == 'link-open' { app.activate_tab_chrome('tab-open-background:${link}') }
 	if id == 'link-copy' {
 		$if vox_ui2 ? {
-			ui2.copy_embedded_text(link)
+			ui.copy_embedded_text(link)
 		}
-		$if linux || ui2_custom_rendering ? {
-			ui2.copy_embedded_text(link)
+		$if linux || ui_custom_rendering ? {
+			ui.copy_embedded_text(link)
 		}
 	}
 }
@@ -152,7 +152,7 @@ fn (mut app BrowserApp) handle_browser_popup_key(key string) bool {
 		app.browser_popup_action(action)
 	} else {
 		app.refresh_browser_ui()
-		ui2.scroll_to_rect('browser-menu-list', 0, f64(popup.active) * 28, popup.width, 28)
+		ui.scroll_to_rect('browser-menu-list', 0, f64(popup.active) * 28, popup.width, 28)
 	}
 	return true
 }
@@ -200,7 +200,7 @@ fn browser_ui_event(event string) {
 			if parts[2] == 'window-drag' && parts[1] == 'down' {
 				mut state := app.browser_ui()
 				double_click := state.window_clicks.press(time.sys_mono_now(), parts[3].f64(), parts[4].f64())
-				ui2.embedded_host_action(if double_click { 'zoom' } else { 'drag' })
+				ui.embedded_host_action(if double_click { 'zoom' } else { 'drag' })
 			}
 		}
 		return
@@ -211,50 +211,50 @@ fn browser_ui_event(event string) {
 	}
 	if event.starts_with('window-') {
 		$if vox_ui2 ?|| linux {
-			ui2.embedded_host_action(event.all_after('window-'))
+			ui.embedded_host_action(event.all_after('window-'))
 		}
 		return
 	}
 	if event == 'address-change' {
-		app.update_address_suggestions(ui2.text('address'))
+		app.update_address_suggestions(ui.text('address'))
 		return
 	}
 	app.activate_browser_chrome(event)
 }
 
-fn browser_ui_key(event ui2.KeyEvent) {
+fn browser_ui_key(event ui.KeyEvent) {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	if address_bar_owner.app == unsafe { nil } { return }
 	mut app := address_bar_owner.app.active_browser_tab()
 	mut update_keys := browser_update_ui.notice.open
 	$if vox_ui2 ? {
-		update_keys = update_keys && ui2.embedded_key_panel() == 'update'
+		update_keys = update_keys && ui.embedded_key_panel() == 'update'
 	}
 	if update_keys {
 		action := browser_update_ui.notice.key_action(event.code.name(), event.cmd || event.ctrl)
 		if action != '' {
 			browser_update_event(action)
-			ui2.consume_key()
+			ui.consume_key()
 		}
 		// Keep focus traversal and focused-button activation with UI2.
 		$if !vox_ui2 ? {
-			if event.code !in [.tab, .space] { ui2.consume_key() }
+			if event.code !in [.tab, .space] { ui.consume_key() }
 		}
 		return
 	}
 	mut settings_keys := browser_settings_visible()
 	$if vox_ui2 ? {
-		settings_keys = settings_keys && ui2.embedded_key_panel() == 'settings'
+		settings_keys = settings_keys && ui.embedded_key_panel() == 'settings'
 	}
 	if settings_keys {
 		if event.code == .escape || (event.code == .w && (event.cmd || event.ctrl)) {
 			close_browser_settings()
-			ui2.consume_key()
+			ui.consume_key()
 		} else if event.code == .tab && event.ctrl {
-			if next := ui2.tab_bar_key(browser_settings_sidebar(browser_settings_ui.section), event) {
-				browser_settings_event(ui2.tab_bar_tab_action(browser_settings_sidebar_id, next.state.selected))
-				ui2.consume_key()
+			if next := ui.tab_bar_key(browser_settings_sidebar(browser_settings_ui.section), event) {
+				browser_settings_event(ui.tab_bar_tab_action(browser_settings_sidebar_id, next.state.selected))
+				ui.consume_key()
 			}
 		}
 		return
@@ -263,50 +263,50 @@ fn browser_ui_key(event ui2.KeyEvent) {
 		if event.code == .escape || (event.code == .w && (event.cmd || event.ctrl)) {
 			app.dismiss_browser_popup()
 			app.refresh_browser_ui()
-			ui2.consume_key()
+			ui.consume_key()
 		} else if event.code == .enter {
 			editor := app.browser_ui().tab_title_editor or { return }
 			app.browser_tab_title_editor_action(editor.action('save'))
-			ui2.consume_key()
+			ui.consume_key()
 		}
 		return
 	}
 	if bar := app.browser_ui().find_bar {
 		if event.code == .escape && !event.cmd && !event.ctrl {
 			app.close_browser_find_bar()
-			ui2.consume_key()
+			ui.consume_key()
 			return
 		}
-		if event.code in [.enter, .kp_enter] && ui2.focused_id() == bar.input_id() {
+		if event.code in [.enter, .kp_enter] && ui.focused_id() == bar.input_id() {
 			app.browser_find_bar_action(bar.action(if event.shift { 'previous' } else { 'next' }))
-			ui2.consume_key()
+			ui.consume_key()
 			return
 		}
 	}
 	if app.handle_browser_popup_key(event.code.name()) {
-		ui2.consume_key()
+		ui.consume_key()
 		return
 	}
 	app.note_address_key(event)
 	if app.handle_address_suggestion_key(event) {
-		ui2.consume_key()
+		ui.consume_key()
 		return
 	}
 	if app.handle_devtools_key(event) {
-		ui2.consume_key()
+		ui.consume_key()
 		return
 	}
-	editing := app.address_active || ui2.focused_id() == 'address'
+	editing := app.address_active || ui.focused_id() == 'address'
 	action := browserui.shortcut(event, editing, $if macos { true } $else { false })
 	if action == '' { return }
 	$if vox_ui2 ? {
-		if ui2.embedded_key_repeat() && action in ['bookmarks-toggle', 'bookmark-add', 'debug-toggle',
+		if ui.embedded_key_repeat() && action in ['bookmarks-toggle', 'bookmark-add', 'debug-toggle',
 			'tab-new', 'tab-close', 'devtools-toggle', 'devtools-inspect', 'devtools-console'] {
-			ui2.consume_key()
+			ui.consume_key()
 			return
 		}
 	}
-	ui2.consume_key()
+	ui.consume_key()
 	match action {
 		'address-focus' { app.focus_address_bar() }
 		'address-cancel' { app.cancel_address_bar() }

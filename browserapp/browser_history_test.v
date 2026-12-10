@@ -8,7 +8,7 @@ import html
 import page
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 	#include "@VMODROOT/native/include/native_address_bar_test_darwin.h"
 	fn C.native_test_address_window() voidptr
 	fn C.native_test_address_parent(window voidptr) voidptr
@@ -37,7 +37,7 @@ $if vox_ui2 ? {
 		assert app.active_browser_tab().is_browser_history_document()
 		assert app.tabs.pages.len == 2
 		app.activate_tab_chrome('tab-select:0')
-		C.native_test_chrome_click(ui2.embedded_browser_control('history'))
+		C.native_test_chrome_click(ui.embedded_browser_control('history'))
 		assert app.active_browser_tab().is_browser_history_document()
 		assert app.tabs.pages.len == 2
 	}

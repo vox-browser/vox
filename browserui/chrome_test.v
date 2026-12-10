@@ -1,6 +1,6 @@
 module browserui
 
-import ui2
+import ui
 
 fn test_tabs_share_controls_actions_and_accessibility() {
 	strip := tab_strip(800, [Tab{ index: 2, title: 'Saved', x: 62, width: 184, selected: true, icon: '/icon.png' }], 258)
@@ -16,48 +16,48 @@ fn test_tabs_share_controls_actions_and_accessibility() {
 }
 
 fn test_shortcuts_share_platform_policy_and_preserve_editing_commands() {
-	assert shortcut(ui2.KeyEvent{ code: .d, cmd: true }, true, true) == 'bookmark-add'
-	assert shortcut(ui2.KeyEvent{ code: .d, ctrl: true }, true, false) == 'bookmark-add'
-	assert shortcut(ui2.KeyEvent{ code: .d, cmd: true, shift: true }, false, true) == 'debug-toggle'
-	assert shortcut(ui2.KeyEvent{ code: .tab, ctrl: true, shift: true }, false, true) == 'tab-previous'
-	assert shortcut(ui2.KeyEvent{ code: ._8, cmd: true }, false, true) == 'tab-select:7'
-	assert shortcut(ui2.KeyEvent{ code: .escape }, true, true) == 'address-cancel'
-	assert shortcut(ui2.KeyEvent{ code: .left, cmd: true }, true, true) == ''
-	assert shortcut(ui2.KeyEvent{ code: .kp_add, cmd: true }, true, true) == 'zoom-in'
-	assert shortcut(ui2.KeyEvent{ code: .kp_subtract, cmd: true }, true, true) == 'zoom-out'
-	assert shortcut(ui2.KeyEvent{ code: .kp_0, cmd: true }, true, true) == 'zoom-reset'
-	assert shortcut(ui2.KeyEvent{ code: .c, cmd: true }, true, true) == ''
-	assert shortcut(ui2.KeyEvent{ code: .comma, ctrl: true }, false, false) == 'settings-open'
-	assert shortcut(ui2.KeyEvent{ code: .d, cmd: true, alt: true }, false, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .d, cmd: true }, true, true) == 'bookmark-add'
+	assert shortcut(ui.KeyEvent{ code: .d, ctrl: true }, true, false) == 'bookmark-add'
+	assert shortcut(ui.KeyEvent{ code: .d, cmd: true, shift: true }, false, true) == 'debug-toggle'
+	assert shortcut(ui.KeyEvent{ code: .tab, ctrl: true, shift: true }, false, true) == 'tab-previous'
+	assert shortcut(ui.KeyEvent{ code: ._8, cmd: true }, false, true) == 'tab-select:7'
+	assert shortcut(ui.KeyEvent{ code: .escape }, true, true) == 'address-cancel'
+	assert shortcut(ui.KeyEvent{ code: .left, cmd: true }, true, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .kp_add, cmd: true }, true, true) == 'zoom-in'
+	assert shortcut(ui.KeyEvent{ code: .kp_subtract, cmd: true }, true, true) == 'zoom-out'
+	assert shortcut(ui.KeyEvent{ code: .kp_0, cmd: true }, true, true) == 'zoom-reset'
+	assert shortcut(ui.KeyEvent{ code: .c, cmd: true }, true, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .comma, ctrl: true }, false, false) == 'settings-open'
+	assert shortcut(ui.KeyEvent{ code: .d, cmd: true, alt: true }, false, true) == ''
 }
 
 fn test_command_brackets_traverse_history_and_shifted_brackets_switch_tabs() {
-	assert shortcut(ui2.KeyEvent{ code: .left_bracket, cmd: true }, false, true) == 'back'
-	assert shortcut(ui2.KeyEvent{ code: .right_bracket, cmd: true }, true, true) == 'forward'
-	assert shortcut(ui2.KeyEvent{ code: .left_bracket, cmd: true, shift: true }, false, true) == 'tab-previous'
-	assert shortcut(ui2.KeyEvent{ code: .right_bracket, cmd: true, shift: true }, false, true) == 'tab-next'
-	assert shortcut(ui2.KeyEvent{ code: .left_bracket }, false, true) == ''
-	assert shortcut(ui2.KeyEvent{ code: .right_bracket, cmd: true, alt: true }, false, true) == ''
-	assert shortcut(ui2.KeyEvent{ code: .left_bracket, cmd: true, ctrl: true }, false, true) == ''
-	assert shortcut(ui2.KeyEvent{ code: .left_bracket, ctrl: true }, false, false) == ''
+	assert shortcut(ui.KeyEvent{ code: .left_bracket, cmd: true }, false, true) == 'back'
+	assert shortcut(ui.KeyEvent{ code: .right_bracket, cmd: true }, true, true) == 'forward'
+	assert shortcut(ui.KeyEvent{ code: .left_bracket, cmd: true, shift: true }, false, true) == 'tab-previous'
+	assert shortcut(ui.KeyEvent{ code: .right_bracket, cmd: true, shift: true }, false, true) == 'tab-next'
+	assert shortcut(ui.KeyEvent{ code: .left_bracket }, false, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .right_bracket, cmd: true, alt: true }, false, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .left_bracket, cmd: true, ctrl: true }, false, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .left_bracket, ctrl: true }, false, false) == ''
 }
 
 fn test_devtools_shortcuts_follow_chrome() {
-	assert shortcut(ui2.KeyEvent{ code: .i, cmd: true, alt: true }, false, true) == 'devtools-toggle'
-	assert shortcut(ui2.KeyEvent{ code: .i, cmd: true, alt: true }, true, true) == 'devtools-toggle'
-	assert shortcut(ui2.KeyEvent{ code: .c, cmd: true, shift: true }, false, true) == 'devtools-inspect'
-	assert shortcut(ui2.KeyEvent{ code: .c, cmd: true, alt: true }, false, true) == 'devtools-inspect'
-	assert shortcut(ui2.KeyEvent{ code: .f12 }, false, true) == 'devtools-toggle'
-	assert shortcut(ui2.KeyEvent{ code: .i, ctrl: true, shift: true }, false, false) == 'devtools-toggle'
-	assert shortcut(ui2.KeyEvent{ code: .c, ctrl: true, shift: true }, false, false) == 'devtools-inspect'
-	assert shortcut(ui2.KeyEvent{ code: .i, ctrl: true, shift: true }, false, true) == ''
-	assert shortcut(ui2.KeyEvent{ code: .c, cmd: true }, true, true) == ''
-	assert shortcut(ui2.KeyEvent{ code: .f12, shift: true }, false, true) == ''
-	assert shortcut(ui2.KeyEvent{ code: .j, cmd: true, alt: true }, false, true) == 'devtools-console'
-	assert shortcut(ui2.KeyEvent{ code: .j, ctrl: true, shift: true }, false, false) == 'devtools-console'
+	assert shortcut(ui.KeyEvent{ code: .i, cmd: true, alt: true }, false, true) == 'devtools-toggle'
+	assert shortcut(ui.KeyEvent{ code: .i, cmd: true, alt: true }, true, true) == 'devtools-toggle'
+	assert shortcut(ui.KeyEvent{ code: .c, cmd: true, shift: true }, false, true) == 'devtools-inspect'
+	assert shortcut(ui.KeyEvent{ code: .c, cmd: true, alt: true }, false, true) == 'devtools-inspect'
+	assert shortcut(ui.KeyEvent{ code: .f12 }, false, true) == 'devtools-toggle'
+	assert shortcut(ui.KeyEvent{ code: .i, ctrl: true, shift: true }, false, false) == 'devtools-toggle'
+	assert shortcut(ui.KeyEvent{ code: .c, ctrl: true, shift: true }, false, false) == 'devtools-inspect'
+	assert shortcut(ui.KeyEvent{ code: .i, ctrl: true, shift: true }, false, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .c, cmd: true }, true, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .f12, shift: true }, false, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .j, cmd: true, alt: true }, false, true) == 'devtools-console'
+	assert shortcut(ui.KeyEvent{ code: .j, ctrl: true, shift: true }, false, false) == 'devtools-console'
 }
 
-fn vector_area(points []ui2.VectorPoint) f64 {
+fn vector_area(points []ui.VectorPoint) f64 {
 	mut area := 0.0
 	for i, p in points {
 		q := points[(i + 1) % points.len]
@@ -67,11 +67,11 @@ fn vector_area(points []ui2.VectorPoint) f64 {
 }
 
 fn test_vector_tessellation_keeps_concave_cutouts_in_both_windings() {
-	points := [ui2.VectorPoint{ x: 0, y: 0 }, ui2.VectorPoint{ x: 10, y: 0 },
-		ui2.VectorPoint{ x: 10, y: 4 }, ui2.VectorPoint{ x: 4, y: 4 }, ui2.VectorPoint{ x: 4, y: 10 },
-		ui2.VectorPoint{ x: 0, y: 10 }]
+	points := [ui.VectorPoint{ x: 0, y: 0 }, ui.VectorPoint{ x: 10, y: 0 },
+		ui.VectorPoint{ x: 10, y: 4 }, ui.VectorPoint{ x: 4, y: 4 }, ui.VectorPoint{ x: 4, y: 10 },
+		ui.VectorPoint{ x: 0, y: 10 }]
 	for contour in [points, points.reverse(), classic_tab_outline(194), classic_tab_outline(82)] {
-		path := ui2.VectorPath{ points: contour }
+		path := ui.VectorPath{ points: contour }
 		triangles := path.triangles()
 		assert triangles.len == (contour.len - 2) * 3
 		mut filled := 0.0
@@ -82,7 +82,7 @@ fn test_vector_tessellation_keeps_concave_cutouts_in_both_windings() {
 		delta := filled - vector_area(contour)
 		assert delta > -0.00001 && delta < 0.00001
 	}
-	assert ui2.VectorPath{ points: points, closed: false }.triangles() == []
+	assert ui.VectorPath{ points: points, closed: false }.triangles() == []
 }
 
 fn test_classic_tabs_overlap_with_the_active_tab_above_its_neighbors() {

@@ -3,7 +3,7 @@ module main
 import browsersettings
 import gg
 import platform
-import ui2
+import ui
 
 enum BrowserSettingsSection {
 	tabs
@@ -43,21 +43,21 @@ fn (section BrowserSettingsSection) title() string {
 	}
 }
 
-fn browser_settings_sidebar(section BrowserSettingsSection) ui2.TabBarConfig {
-	return ui2.TabBarConfig{
+fn browser_settings_sidebar(section BrowserSettingsSection) ui.TabBarConfig {
+	return ui.TabBarConfig{
 		id: browser_settings_sidebar_id
-		frame: ui2.rect(10, 16, browser_settings_sidebar_width - 20, browser_settings_height - 32)
+		frame: ui.rect(10, 16, browser_settings_sidebar_width - 20, browser_settings_height - 32)
 		items: [
-			ui2.TabBarItem{ id: 'tabs', label: 'Tabs', icon: 'square.stack.3d.up' },
-			ui2.TabBarItem{ id: 'extensions', label: 'Extensions', icon: 'rectangle.grid.2x2' },
-			ui2.TabBarItem{ id: 'proxy', label: 'Proxy', icon: 'globe' },
-			ui2.TabBarItem{ id: 'advanced', label: 'Advanced', icon: 'slider.horizontal.3' },
+			ui.TabBarItem{ id: 'tabs', label: 'Tabs', icon: 'square.stack.3d.up' },
+			ui.TabBarItem{ id: 'extensions', label: 'Extensions', icon: 'rectangle.grid.2x2' },
+			ui.TabBarItem{ id: 'proxy', label: 'Proxy', icon: 'globe' },
+			ui.TabBarItem{ id: 'advanced', label: 'Advanced', icon: 'slider.horizontal.3' },
 		]
-		state: ui2.TabBarState{ selected: section.str() }
+		state: ui.TabBarState{ selected: section.str() }
 		position: .left
 		variant: .pill
 		animate: false
-		theme: ui2.ComponentTheme{
+		theme: ui.ComponentTheme{
 			background: 0xf3f4f6
 			muted_foreground: 0x343a44
 			primary: 0x2168d6
@@ -66,14 +66,14 @@ fn browser_settings_sidebar(section BrowserSettingsSection) ui2.TabBarConfig {
 	}
 }
 
-fn browser_settings_button(id string, title string, x f64, y f64, width f64) ui2.Element {
-	return ui2.with_native_style(ui2.button(id, title, ui2.rect(x, y, width, 28),
-		ui2.BoxStyle{}, ui2.TextStyle{ size: 13 }))
+fn browser_settings_button(id string, title string, x f64, y f64, width f64) ui.Element {
+	return ui.with_native_style(ui.button(id, title, ui.rect(x, y, width, 28),
+		ui.BoxStyle{}, ui.TextStyle{ size: 13 }))
 }
 
-fn browser_settings_input(id string, value string, hint string, label string, frame ui2.Rect, enabled bool) ui2.Element {
-	return ui2.Element{
-		...ui2.text_input(
+fn browser_settings_input(id string, value string, hint string, label string, frame ui.Rect, enabled bool) ui.Element {
+	return ui.Element{
+		...ui.text_input(
 			id:          id
 			action_id:   'settings-proxy-edit'
 			submit_id:   'settings-proxy-save'
@@ -82,66 +82,66 @@ fn browser_settings_input(id string, value string, hint string, label string, fr
 			multiline:   false
 			autocorrect: false
 			frame:       frame
-			text_style:  ui2.TextStyle{ size: 13 }
+			text_style:  ui.TextStyle{ size: 13 }
 		) or { panic(err) }
 		enabled:             enabled
 		accessibility_label: label
 	}
 }
 
-fn browser_settings_card(id string, height f64, children []ui2.Element) ui2.Element {
-	return ui2.view(id, ui2.rect(24, 64, 500, height), ui2.BoxStyle{ bg: 0xf5f6f8, radius: 10 }, children)
+fn browser_settings_card(id string, height f64, children []ui.Element) ui.Element {
+	return ui.view(id, ui.rect(24, 64, 500, height), ui.BoxStyle{ bg: 0xf5f6f8, radius: 10 }, children)
 }
 
-fn browser_settings_tabs_elements(draft browsersettings.Proxy) []ui2.Element {
-	style := ui2.TextStyle{ size: 13 }
+fn browser_settings_tabs_elements(draft browsersettings.Proxy) []ui.Element {
+	style := ui.TextStyle{ size: 13 }
 	return [
 		browser_settings_card('settings-tabs-card', 90, [
-			ui2.checkbox('settings-tab-coloring', 'Enable tab coloring', draft.enable_tab_coloring, ui2.rect(14, 11, 472, 26), style),
-			ui2.view('settings-tabs-divider', ui2.rect(14, 44, 472, 1), ui2.BoxStyle{ bg: 0xe1e3e7 }, []),
-			ui2.checkbox('settings-custom-tab-titles', 'Enable custom tab titles', draft.enable_custom_tab_titles, ui2.rect(14, 53, 472, 26), style),
+			ui.checkbox('settings-tab-coloring', 'Enable tab coloring', draft.enable_tab_coloring, ui.rect(14, 11, 472, 26), style),
+			ui.view('settings-tabs-divider', ui.rect(14, 44, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
+			ui.checkbox('settings-custom-tab-titles', 'Enable custom tab titles', draft.enable_custom_tab_titles, ui.rect(14, 53, 472, 26), style),
 		]),
 	]
 }
 
-fn browser_settings_proxy_elements(draft browsersettings.Proxy) []ui2.Element {
-	style := ui2.TextStyle{ size: 13 }
-	help := ui2.TextStyle{ size: 12, color: 0x525a66 }
+fn browser_settings_proxy_elements(draft browsersettings.Proxy) []ui.Element {
+	style := ui.TextStyle{ size: 13 }
+	help := ui.TextStyle{ size: 12, color: 0x525a66 }
 	return [
 		browser_settings_card('settings-proxy-card', 190, [
-			ui2.checkbox('settings-enabled', 'Use SOCKS5 proxy', draft.enabled, ui2.rect(14, 11, 472, 26), style),
-			ui2.label('settings-host-label', 'Host', ui2.rect(14, 51, 342, 20), style),
-			ui2.label('settings-port-label', 'Port', ui2.rect(370, 51, 116, 20), style),
-			browser_settings_input('settings-host', draft.host, '127.0.0.1', 'SOCKS5 proxy host', ui2.rect(14, 73, 342, 26), draft.enabled),
-			browser_settings_input('settings-port', draft.port, '1080', 'SOCKS5 proxy port', ui2.rect(370, 73, 116, 26), draft.enabled),
-			ui2.label('settings-sites-label', 'Only for these sites', ui2.rect(14, 119, 472, 20), style),
-			browser_settings_input('settings-sites', draft.sites, 'example.com, another.org', 'Only use SOCKS5 proxy for these sites. Leave empty for all sites.', ui2.rect(14, 141, 472, 26), draft.enabled),
+			ui.checkbox('settings-enabled', 'Use SOCKS5 proxy', draft.enabled, ui.rect(14, 11, 472, 26), style),
+			ui.label('settings-host-label', 'Host', ui.rect(14, 51, 342, 20), style),
+			ui.label('settings-port-label', 'Port', ui.rect(370, 51, 116, 20), style),
+			browser_settings_input('settings-host', draft.host, '127.0.0.1', 'SOCKS5 proxy host', ui.rect(14, 73, 342, 26), draft.enabled),
+			browser_settings_input('settings-port', draft.port, '1080', 'SOCKS5 proxy port', ui.rect(370, 73, 116, 26), draft.enabled),
+			ui.label('settings-sites-label', 'Only for these sites', ui.rect(14, 119, 472, 20), style),
+			browser_settings_input('settings-sites', draft.sites, 'example.com, another.org', 'Only use SOCKS5 proxy for these sites. Leave empty for all sites.', ui.rect(14, 141, 472, 26), draft.enabled),
 		]),
-		ui2.label('settings-sites-help', 'Includes subdomains. Separate with commas or leave empty for all sites.', ui2.rect(24, 269, 500, 20), help),
-		ui2.label('settings-help', 'Other sites connect directly. Proxied DNS uses SOCKS5.', ui2.rect(24, 289, 500, 20), help),
-		ui2.label('settings-request-help', 'Proxy details save when you leave this section and apply to new requests.', ui2.rect(24, 309, 500, 20), help),
+		ui.label('settings-sites-help', 'Includes subdomains. Separate with commas or leave empty for all sites.', ui.rect(24, 269, 500, 20), help),
+		ui.label('settings-help', 'Other sites connect directly. Proxied DNS uses SOCKS5.', ui.rect(24, 289, 500, 20), help),
+		ui.label('settings-request-help', 'Proxy details save when you leave this section and apply to new requests.', ui.rect(24, 309, 500, 20), help),
 	]
 }
 
-fn browser_settings_advanced_elements(draft browsersettings.Proxy) []ui2.Element {
-	style := ui2.TextStyle{ size: 13 }
-	help := ui2.TextStyle{ size: 12, color: 0x525a66 }
+fn browser_settings_advanced_elements(draft browsersettings.Proxy) []ui.Element {
+	style := ui.TextStyle{ size: 13 }
+	help := ui.TextStyle{ size: 12, color: 0x525a66 }
 	return [
 		browser_settings_card('settings-advanced-card', 197, [
-			ui2.checkbox('settings-gpu-canvas', 'GPU-accelerated scrolling', !draft.disable_gpu_canvas, ui2.rect(14, 10, 472, 24), style),
-			ui2.label('settings-gpu-canvas-help', 'Turn off if scrolled pages show drawing errors.', ui2.rect(34, 36, 452, 20), help),
-			ui2.view('settings-advanced-divider', ui2.rect(14, 65, 472, 1), ui2.BoxStyle{ bg: 0xe1e3e7 }, []),
-			ui2.checkbox('settings-libjs', 'Use LibJS after background compilation (experimental)', draft.javascript_engine == 'libjs', ui2.rect(14, 75, 472, 24), style),
-			ui2.label('settings-libjs-help', 'Restart Vox to apply. JavaScriptCore is the default.', ui2.rect(34, 101, 452, 20), help),
-			ui2.view('settings-appearance-divider', ui2.rect(14, 130, 472, 1), ui2.BoxStyle{ bg: 0xe1e3e7 }, []),
-			ui2.checkbox('settings-force-dark', 'Force dark mode', draft.force_dark_enabled, ui2.rect(14, 140, 472, 24), style),
-			ui2.label('settings-force-dark-help', 'For pages without a dark theme.', ui2.rect(34, 166, 452, 20), help),
+			ui.checkbox('settings-gpu-canvas', 'GPU-accelerated scrolling', !draft.disable_gpu_canvas, ui.rect(14, 10, 472, 24), style),
+			ui.label('settings-gpu-canvas-help', 'Turn off if scrolled pages show drawing errors.', ui.rect(34, 36, 452, 20), help),
+			ui.view('settings-advanced-divider', ui.rect(14, 65, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
+			ui.checkbox('settings-libjs', 'Use LibJS after background compilation (experimental)', draft.javascript_engine == 'libjs', ui.rect(14, 75, 472, 24), style),
+			ui.label('settings-libjs-help', 'Restart Vox to apply. JavaScriptCore is the default.', ui.rect(34, 101, 452, 20), help),
+			ui.view('settings-appearance-divider', ui.rect(14, 130, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
+			ui.checkbox('settings-force-dark', 'Force dark mode', draft.force_dark_enabled, ui.rect(14, 140, 472, 24), style),
+			ui.label('settings-force-dark-help', 'For pages without a dark theme.', ui.rect(34, 166, 452, 20), help),
 		]),
 	]
 }
 
-fn (state &BrowserSettingsUI) elements() ui2.Element {
-	sidebar := ui2.tab_bar(browser_settings_sidebar(state.section)) or { panic(err) }
+fn (state &BrowserSettingsUI) elements() ui.Element {
+	sidebar := ui.tab_bar(browser_settings_sidebar(state.section)) or { panic(err) }
 	pane := match state.section {
 		.tabs { browser_settings_tabs_elements(browsersettings.current()) }
 		.extensions { state.extensions.elements() }
@@ -150,37 +150,37 @@ fn (state &BrowserSettingsUI) elements() ui2.Element {
 	}
 	message := if state.section == .proxy { state.proxy_error } else { state.error }
 	mut content := [
-		ui2.Element{
-			...ui2.label('settings-heading', state.section.title(), ui2.rect(24, 18, 500, 30), ui2.TextStyle{ size: 20, bold: true })
+		ui.Element{
+			...ui.label('settings-heading', state.section.title(), ui.rect(24, 18, 500, 30), ui.TextStyle{ size: 20, bold: true })
 			accessibility_role: 'heading'
 		},
 		// Pane controls at the same positions have distinct native identities.
-		ui2.Element{
-			...ui2.view('settings-pane', ui2.rect(0, 0, browser_settings_content_width, 338), ui2.BoxStyle{ transparent: true }, pane)
+		ui.Element{
+			...ui.view('settings-pane', ui.rect(0, 0, browser_settings_content_width, 338), ui.BoxStyle{ transparent: true }, pane)
 			key: state.section.str()
 		},
-		ui2.with_tooltip(ui2.label('settings-error', message, ui2.rect(24, 339, 500, 24), ui2.TextStyle{ size: 12, color: 0xb42318 }), message),
+		ui.with_tooltip(ui.label('settings-error', message, ui.rect(24, 339, 500, 24), ui.TextStyle{ size: 12, color: 0xb42318 }), message),
 	]
 	$if !vox_ui2 ? {
-		content << ui2.Element{
+		content << ui.Element{
 			...browser_settings_button('settings-close', '×', 496, 19, 28)
 			accessibility_label: 'Close Settings'
 			tooltip: 'Close Settings'
 		}
 	}
-	return ui2.view('settings-root', ui2.rect(0, 0, browser_settings_width, browser_settings_height), ui2.BoxStyle{}, [
-		ui2.view('settings-sidebar', ui2.rect(0, 0, browser_settings_sidebar_width, browser_settings_height), ui2.BoxStyle{
+	return ui.view('settings-root', ui.rect(0, 0, browser_settings_width, browser_settings_height), ui.BoxStyle{}, [
+		ui.view('settings-sidebar', ui.rect(0, 0, browser_settings_sidebar_width, browser_settings_height), ui.BoxStyle{
 			bg: 0xf3f4f6
 			border_right: 1
 			border_color: 0xe1e3e7
 		}, [sidebar]),
-		ui2.view('settings-content', ui2.rect(browser_settings_sidebar_width, 0, browser_settings_content_width, browser_settings_height), ui2.BoxStyle{}, content),
+		ui.view('settings-content', ui.rect(browser_settings_sidebar_width, 0, browser_settings_content_width, browser_settings_height), ui.BoxStyle{}, content),
 	])
 }
 
 fn browser_settings_visible() bool {
 	$if vox_ui2 ? {
-		return ui2.embedded_panel_visible('settings')
+		return ui.embedded_panel_visible('settings')
 	}
 	return browser_settings_ui.open
 }
@@ -218,13 +218,13 @@ fn show_browser_settings_section(section BrowserSettingsSection) {
 	}
 	refresh_browser_settings()
 	if section == .extensions {
-		ui2.set_text('extensions-path', '')
+		ui.set_text('extensions-path', '')
 	}
 }
 
 fn refresh_browser_settings() {
 	$if vox_ui2 ? {
-		ui2.show_embedded_panel('settings', 'Vox Settings', browser_settings_width, browser_settings_height, browser_settings_ui.elements())
+		ui.show_embedded_panel('settings', 'Vox Settings', browser_settings_width, browser_settings_height, browser_settings_ui.elements())
 	}
 	if address_bar_owner.app != unsafe { nil } {
 		mut app := address_bar_owner.app.active_browser_tab()
@@ -244,7 +244,7 @@ fn close_browser_settings() {
 	}
 	state.open = false
 	$if vox_ui2 ? {
-		ui2.hide_embedded_panel('settings')
+		ui.hide_embedded_panel('settings')
 	}
 	if address_bar_owner.app != unsafe { nil } {
 		mut app := address_bar_owner.app.active_browser_tab()
@@ -257,10 +257,10 @@ fn close_browser_settings() {
 fn (state &BrowserSettingsUI) read_proxy_controls() browsersettings.Proxy {
 	return browsersettings.Proxy{
 		...state.proxy_baseline
-		enabled: ui2.control_checked('settings-enabled')
-		host: ui2.text('settings-host').clone()
-		port: ui2.text('settings-port').clone()
-		sites: ui2.text('settings-sites').clone()
+		enabled: ui.control_checked('settings-enabled')
+		host: ui.text('settings-host').clone()
+		port: ui.text('settings-port').clone()
+		sites: ui.text('settings-sites').clone()
 	}
 }
 
@@ -296,7 +296,7 @@ fn (mut state BrowserSettingsUI) select_section(section BrowserSettingsSection) 
 	if state.section == section { return }
 	match state.section {
 		.proxy { state.save_proxy() }
-		.extensions { state.extensions.folder = ui2.text('extensions-path').clone() }
+		.extensions { state.extensions.folder = ui.text('extensions-path').clone() }
 		else {}
 	}
 	state.section = section
@@ -317,7 +317,7 @@ fn browser_settings_event(event string) {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut state := unsafe { browser_settings_ui }
-	if next := ui2.tab_bar_update(browser_settings_sidebar(state.section), event) {
+	if next := ui.tab_bar_update(browser_settings_sidebar(state.section), event) {
 		section := BrowserSettingsSection.from(next.state.selected) or { return }
 		state.select_section(section)
 		refresh_browser_settings()
@@ -349,7 +349,7 @@ fn browser_settings_event(event string) {
 
 fn (mut state BrowserSettingsUI) save_checkbox(event string) {
 	previous := browsersettings.current()
-	checked := ui2.control_checked(event)
+	checked := ui.control_checked(event)
 	next := match event {
 		'settings-tab-coloring' { browsersettings.Proxy{ ...previous, enable_tab_coloring: checked } }
 		'settings-custom-tab-titles' { browsersettings.Proxy{ ...previous, enable_custom_tab_titles: checked } }
@@ -362,7 +362,7 @@ fn (mut state BrowserSettingsUI) save_checkbox(event string) {
 	if next == previous { return }
 	browsersettings.save(next) or {
 		state.error = err.msg()
-		ui2.set_control_checked(event, !checked)
+		ui.set_control_checked(event, !checked)
 		return
 	}
 	if previous.force_dark_enabled != next.force_dark_enabled {
@@ -375,14 +375,14 @@ fn (mut state BrowserSettingsUI) save_checkbox(event string) {
 	}
 }
 
-fn (app &BrowserApp) browser_settings_overlay(width int, height int) []ui2.Element {
+fn (app &BrowserApp) browser_settings_overlay(width int, height int) []ui.Element {
 	$if vox_ui2 ? {
-		return []ui2.Element{}
+		return []ui.Element{}
 	}
-	if !browser_settings_ui.open { return []ui2.Element{} }
-	return [ui2.view('settings-overlay', ui2.rect(0, 0, width, height), ui2.BoxStyle{ transparent: true }, [
-		ui2.with_action(ui2.button('settings-dismiss', '', ui2.rect(0, 0, width, height), ui2.BoxStyle{ transparent: true }, ui2.TextStyle{}), 'settings-close'),
-		ui2.scroll_with_mode('settings-panel', ui2.rect(if width > browser_settings_width {
+	if !browser_settings_ui.open { return []ui.Element{} }
+	return [ui.view('settings-overlay', ui.rect(0, 0, width, height), ui.BoxStyle{ transparent: true }, [
+		ui.with_action(ui.button('settings-dismiss', '', ui.rect(0, 0, width, height), ui.BoxStyle{ transparent: true }, ui.TextStyle{}), 'settings-close'),
+		ui.scroll_with_mode('settings-panel', ui.rect(if width > browser_settings_width {
 			f64(width - browser_settings_width) / 2
 		} else {
 			0
