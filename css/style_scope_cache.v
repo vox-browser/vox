@@ -798,6 +798,9 @@ mut:
 	definitions_only bool
 	rule_index uint
 	prepared_invalidation_selectors int
+	// A worker's invalidation data for this sheet, already published; its
+	// rules skip the per-selector analysis (prepared_sheet_invalidation.v).
+	prepared_invalidation voidptr
 }
 
 @[params]
@@ -875,7 +878,10 @@ fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 	absolutized_selectors := style_scope_absolutized_selectors_for_rule(rule)
 	if style_invalidation_data := context.invalidation_data {
 		mut mutable_invalidation_data := unsafe { &StyleInvalidationData(style_invalidation_data) }
+		prepared := context.prepared_invalidation != unsafe { nil }
+			&& rule.prepared_invalidation_ == context.prepared_invalidation
 		for selector in absolutized_selectors.selectors {
+			if prepared { break }
 			if user_agent_syntax_diagnostics && selector.has_invalidation_projection() {
 				context.prepared_invalidation_selectors++
 			}
@@ -1046,7 +1052,18 @@ fn (mut scope StyleScope) cache_rules_of_sheets(cascade_origin CascadeOrigin, in
 				scope.rule_cache_duplicate_groups_[identity] = context.duplicate_group
 			}
 		}
+		if !context.definitions_only && cascade_origin == .author {
+			if target := invalidation_data {
+				mut mutable_target := unsafe { &StyleInvalidationData(target) }
+				mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
+				context.prepared_invalidation = mutable_sheet.publish_prepared_invalidation(mut mutable_target, options)
+			}
+		}
 		sheet.for_each_effective_rule_with_context(.preorder, voidptr(&context), style_scope_cache_rule)
+		if context.prepared_invalidation != unsafe { nil } {
+			mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
+			mutable_sheet.finish_prepared_invalidation(context.prepared_invalidation)
+		}
 		if context.prepared_invalidation_selectors > 0 {
 			eprintln('VOX_UA_SELECTOR_INVALIDATION selectors=${context.prepared_invalidation_selectors}')
 		}

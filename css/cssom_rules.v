@@ -655,6 +655,9 @@ mut:
 	declaration_ ?&CSSStyleProperties
 	deferred_declaration_ &DeferredStyleDeclaration = unsafe { nil }
 	storage_owner_ &platform.RetainedArena = unsafe { nil }
+	// The worker record that analyzed this rule's selectors, if any
+	// (prepared_sheet_invalidation.v).
+	prepared_invalidation_ voidptr
 }
 
 pub fn CSSRule.create(type_ CSSRuleType) &CSSRule {
@@ -1909,6 +1912,8 @@ mut:
 	duplicate_contents_     u8
 	// The process-lifetime default sheet holds its startup worker's selector graphs.
 	user_agent_selector_storage_ &platform.RetainedArena = unsafe { nil }
+	// prepared_sheet_invalidation.v: a worker's invalidation data for this sheet.
+	prepared_invalidation_ &PreparedSheetInvalidation = unsafe { nil }
 }
 
 fn (rule &CSSRule) has_process_lifetime_sheet() bool {
@@ -3038,6 +3043,11 @@ fn (mut list StyleSheetList) add_sheet(sheet &CSSStyleSheet) {
 	}
 
 	invalidate_css_style_scope_for_appended_sheet(list.document_or_shadow_root)
+	if !list.document_or_shadow_root.is_shadow_root() {
+		if document := list.document_or_shadow_root.as_document() {
+			mutable_sheet.start_prepared_invalidation(document)
+		}
+	}
 	marked_before := style_sheet_change_marked_elements
 	if !list.document_or_shadow_root.is_shadow_root()
 		&& (list.document_or_shadow_root.entire_subtree_needs_style_update()
