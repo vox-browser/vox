@@ -42,8 +42,15 @@ fn (app &BrowserApp) browser_tab_count() int {
 	return if app.tabs != unsafe { nil } { app.tabs.pages.len } else { 1 }
 }
 
+// The tab strip highlights this process's own tab. Its window is on screen
+// only while that tab is the shown one, so a switch never shows another
+// selection: the previous window keeps its highlight until the newly selected
+// tab's window covers it, and a hidden window is already current when shown.
 fn (app &BrowserApp) browser_selected_tab() int {
-	if app.process_tabs() { return app.tabs.session.selected_index() }
+	if app.process_tabs() {
+		own := app.tabs.session.index()
+		return if own >= 0 { own } else { app.tabs.session.selected_index() }
+	}
 	return if app.tabs != unsafe { nil } { app.tabs.selected } else { 0 }
 }
 
@@ -397,9 +404,17 @@ fn (mut app BrowserApp) poll_process_tabs() {
 		return
 	}
 	visible := session.visible() || app.holds_replaced_tab_window()
-	if (visible != app.tabs.process_visible || app.tabs.process_focus_retry_at != 0
-		|| (app.tabs.process_initializing && app.initial_window_frame_presented))
-		&& app.update_process_tab_window(visible, session.state.frame) {
+	transition := visible != app.tabs.process_visible || app.tabs.process_focus_retry_at != 0
+		|| (app.tabs.process_initializing && app.initial_window_frame_presented)
+	if transition && visible {
+		// A hidden window still shows the chrome of its last frame, for
+		// example an adopted spare's strip without its own tab. Bring it up
+		// to date before the window is ordered in, not in a frame after.
+		app.sync_address_bar()
+		app.update_window_title()
+		app.update_browser_chrome(app.browser_chrome.width, app.browser_chrome.height)
+	}
+	if transition && app.update_process_tab_window(visible, session.state.frame) {
 		app.tabs.process_initializing = false
 		app.tabs.process_visible = visible
 		if !visible { app.blur_address_bar() }
@@ -410,10 +425,8 @@ fn (mut app BrowserApp) poll_process_tabs() {
 			app.document.update_the_visibility_state(if visible { .visible } else { .hidden })
 			app.document.set_embedder_window_active(visible)
 		}
-		if visible {
-			app.sync_address_bar()
-			app.update_window_title()
-			if app.address == '' || app.address == browser_new_tab_url { app.focus_address_bar() }
+		if visible && (app.address == '' || app.address == browser_new_tab_url) {
+			app.focus_address_bar()
 		}
 	}
 	if !visible { app.poll_background_browser_tab() }
