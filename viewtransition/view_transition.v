@@ -5,6 +5,7 @@
 module viewtransition
 
 import webidl
+import infra
 
 pub enum Phase as u8 {
 	pending_capture
@@ -410,6 +411,8 @@ pub fn (mut transition ViewTransition) setup_transition_pseudo_elements() {
 	document.show_view_transition_tree = true
 	transition.pseudo_elements.clear()
 	for name, capture in transition.named_elements {
+		serialized_name := infra.serialize_css_identifier(name)
+		serialized_keyframes_name := infra.serialize_css_identifier('-ua-view-transition-group-anim-${name}')
 		group_index := transition.pseudo_elements.len
 		transition.pseudo_elements << PseudoElement{
 			type_:                .group
@@ -438,20 +441,20 @@ pub fn (mut transition ViewTransition) setup_transition_pseudo_elements() {
 		}
 		mut mutable_capture := unsafe { &CapturedElement(capture) }
 		if capture.old_image == none {
-			rule := ':root::view-transition-new(${name}) { animation-name: -ua-view-transition-fade-in; }'
+			rule := ':root::view-transition-new(${serialized_name}) { animation-name: -ua-view-transition-fade-in; }'
 			mutable_capture.image_animation_name_rule = rule
 			mutable_capture.image_animation_name_rule_handle =
 				mutable_capture.append_owned_rule(mut document, rule)
 		} else if capture.new_element == none {
-			rule := ':root::view-transition-old(${name}) { animation-name: -ua-view-transition-fade-out; }'
+			rule := ':root::view-transition-old(${serialized_name}) { animation-name: -ua-view-transition-fade-out; }'
 			mutable_capture.image_animation_name_rule = rule
 			mutable_capture.image_animation_name_rule_handle =
 				mutable_capture.append_owned_rule(mut document, rule)
 		} else {
-			keyframes := '@keyframes -ua-view-transition-group-anim-${name} { from { transform: transform; width: ${capture.old_width}px; height: ${capture.old_height}px; backdrop-filter: backdrop_filter; } }'
-			group_animation := ':root::view-transition-group(${name}) { animation-name: -ua-view-transition-group-anim-${name}; }'
-			isolation := ':root::view-transition-image-pair(${name}) { isolation: isolate; }'
-			image_animation := ':root { &::view-transition-old(${name}) { animation-name: -ua-view-transition-fade-out, -ua-mix-blend-mode-plus-lighter; } &::view-transition-new(${name}) { animation-name: -ua-view-transition-fade-in, -ua-mix-blend-mode-plus-lighter; } }'
+			keyframes := '@keyframes ${serialized_keyframes_name} { from { transform: transform; width: ${capture.old_width}px; height: ${capture.old_height}px; backdrop-filter: backdrop_filter; } }'
+			group_animation := ':root::view-transition-group(${serialized_name}) { animation-name: ${serialized_keyframes_name}; }'
+			isolation := ':root::view-transition-image-pair(${serialized_name}) { isolation: isolate; }'
+			image_animation := ':root { &::view-transition-old(${serialized_name}) { animation-name: -ua-view-transition-fade-out, -ua-mix-blend-mode-plus-lighter; } &::view-transition-new(${serialized_name}) { animation-name: -ua-view-transition-fade-in, -ua-mix-blend-mode-plus-lighter; } }'
 			mutable_capture.group_keyframes = keyframes
 			mutable_capture.group_animation_name_rule = group_animation
 			mutable_capture.image_pair_isolation_rule = isolation
@@ -487,7 +490,7 @@ pub fn (mut transition ViewTransition) update_pseudo_element_styles() ! {
 		}
 		// The current C++ keeps these CSSOM serialization operands as literal
 		// placeholders while width and height are serialized values.
-		selector_text := ':root::view-transition-group(${name})'
+		selector_text := ':root::view-transition-group(${infra.serialize_css_identifier(name)})'
 		mut mutable_capture := unsafe { &CapturedElement(capture) }
 		if old_rule := capture.group_styles_rule {
 			// ViewTransition.cpp: update_pseudo_element_styles, step 4. The current
