@@ -1,5 +1,28 @@
 # Hacker News instructions against Brave, 2026-11-01
 
+## 2026-12-10: ad-free site list (Vox-only diagnostic)
+
+`5296bda13` lists `news.ycombinator.com` as an ad-free site (see
+[Ad blocking](ADBLOCK.md#ad-free-sites)): its pages skip the filter engine,
+and a launch onto it does not start the filter worker. The sealed fixture is
+replayed from `127.0.0.1`, so the canonical command above still filters it and
+its results do not include this change. To measure the policy the live site
+receives, a Vox-only wrapper around `tools/hacker_news_browser_instructions.py`
+ran five alternating pairs on bundle `b399ea73e` (Vox SHA-256 `35448036…`),
+the control without and the candidate with `VOX_AD_FREE_SITES=127.0.0.1`.
+The launch-scope coalition counts were:
+
+| Variant | Median | Range | Filter worker in coalition |
+| --- | ---: | --- | --- |
+| Filtered (control) | 1,859,392,095 | 1,857,003,477 – 1,910,235,710 | 5 of 5 |
+| Ad-free | 1,677,409,153 | 1,669,310,152 – 1,680,752,838 | 0 of 5 |
+
+The median falls by 182M (9.8%). All ten captures exited zero, matched the
+reference pixels exactly with the same PNG hash, and found all 30 stories; the
+guard exited zero with 15 adopted processes. Host load was 7.6/11.8/12.4 at the
+start, 18 CPUs. This is a diagnostic of fewer than seven pairs without Brave,
+not an acceptance cohort.
+
 ## 2026-12-10: 1.905B
 
 Two seven-pair cohorts with the canonical launch-scope command. Every launch
