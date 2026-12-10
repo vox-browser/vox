@@ -294,7 +294,27 @@ static int vox_js_heap_ready(void) {
             GC_set_dont_precollect(1);
         }
 #endif
+        /* js_heap_gc.c builds the collector with PARALLEL_MARK and atomic
+         * mark bits, and the arena root scan counts with atomics, but this
+         * libgc configured a single marker unless GC_MARKERS is set (neither
+         * its CPU count nor GC_set_markers_count() changed that), so every
+         * collection marked on the main thread alone: about 4% of a YouTube
+         * load. GC_MARKERS is read during GC_INIT(), which runs before other
+         * threads exist; set it only for that call, so child processes do
+         * not inherit it. Up to four markers; a caller's GC_MARKERS wins and
+         * VOX_JS_HEAP_PARALLEL_MARK=0 is the same-binary control. */
+        const char *parallel = getenv("VOX_JS_HEAP_PARALLEL_MARK");
+        int parallel_mark = !parallel || strcmp(parallel, "0") != 0;
+        int set_markers = parallel_mark && !getenv("GC_MARKERS");
+        if (set_markers) {
+            long processors = sysconf(_SC_NPROCESSORS_ONLN);
+            char markers[8];
+            snprintf(markers, sizeof(markers), "%ld", processors > 4 ? 4L : (processors > 1 ? processors : 1L));
+            setenv("GC_MARKERS", markers, 0);
+        }
         GC_INIT();
+        if (set_markers) unsetenv("GC_MARKERS");
+        if (parallel_mark) GC_start_mark_threads();
 #ifdef __APPLE__
         /* dyld reports every image already loaded before these return. */
         if (selective_image_roots) {

@@ -1,6 +1,13 @@
 module platform
 
+import os
+
 $if vox_js_heap ? {
+	#include <gc/gc.h>
+	#include <unistd.h>
+
+	fn C.GC_get_parallel() int
+	fn C.sysconf(int) i64
 	#include "@VMODROOT/platform/js_heap_roots_test.h"
 
 	fn C.vox_js_heap_root_ranges() i64
@@ -125,5 +132,21 @@ fn test_interior_heap_pointers_survive_across_arena_root_scan_boundaries() {
 			assert object != unsafe { nil }
 			assert unsafe { *(&u64(&u8(object) - (index % 2) * 3)) } == 392 + u64(index)
 		}
+	}
+}
+
+// The heap marks with helper threads: libgc configured a single marker unless
+// GC_MARKERS was set, so every collection marked on the main thread alone.
+fn test_collections_mark_with_helper_threads() {
+	$if vox_js_heap ? {
+		if js_heap_enter() != 0 { js_heap_leave(1) }
+		// A caller's own GC_MARKERS (or the control setting) chooses the markers.
+		if !js_heap_enabled() || os.getenv('GC_MARKERS') != '' { return }
+		$if macos || linux {
+			if os.getenv('VOX_JS_HEAP_PARALLEL_MARK') != '0' && C.sysconf(C._SC_NPROCESSORS_ONLN) > 1 {
+				assert C.GC_get_parallel() != 0
+			}
+		}
+		assert js_heap_collect() >= 0
 	}
 }
