@@ -589,6 +589,7 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 				}
 			}
 			data := child.as_character_data() or { continue }
+			if is_ignored_mathml_white_space(child, data.data()) { continue }
 			text := unsafe { &Node(TextNode.new(update.document, child, data.data())) }
 			children << text
 			added << text

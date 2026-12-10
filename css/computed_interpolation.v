@@ -16572,8 +16572,13 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 			new_display = Display.from_internal(.table_row)
 		} else if name == 'mtd' {
 			new_display = Display.from_internal(.table_cell)
+		} else {
+			new_display = approximate_mathml_display(abstract_element.element(), name, display)
 		}
 	}
+	// Box type transformations start from the box a math display maps to.
+	stored_display := display
+	display = new_display
 
 	// https://www.w3.org/TR/CSS2/visuren.html#dis-pos-flo
 	// If 'position' has the value 'absolute' or 'fixed', [...] 'float' is set to 'none'.
@@ -16584,11 +16589,10 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 	match required_box_type_transformation(computed_properties, abstract_element) {
 		.none_ {}
 		.blockify {
+			// A block-level box keeps its display; a mapped math display is still applied below.
 			if display.is_block_outside() {
-				return
-			}
-			// If a layout-internal box is blockified, its inner display type converts to flow so that it becomes a block container.
-			if display.is_internal() {
+			} else if display.is_internal() {
+				// If a layout-internal box is blockified, its inner display type converts to flow so that it becomes a block container.
 				new_display = Display.from_short(.block)
 			} else {
 				assert display.is_outside_and_inside()
@@ -16609,9 +16613,7 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 				if display.is_flow_inside() {
 					eprintln('FIXME: Inlinify inline box children recursively')
 				}
-				return
-			}
-			if display.is_internal() {
+			} else if display.is_internal() {
 				// Inlinification has no effect on layout-internal boxes. (However, placement in such an inline context will typically cause them
 				// to be wrapped in an appropriately-typed anonymous inline-level box.)
 			} else {
@@ -16627,8 +16629,34 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 		}
 	}
 
-	if new_display != display {
+	if new_display != stored_display {
 		computed_properties.set_property_without_modifying_flags(.display, dom_style_value_from_value_logic(StyleValue(DisplayStyleValue.create(new_display))))
+	}
+}
+
+// VOX DEVIATION: like upstream, Vox has no MathML layout, and a box with
+// display: block math or inline math was laid out as block flow, stacking
+// every <mi> and <mo> of a formula vertically. Until MathML Core layout
+// exists, the math display types map to CSS layouts that approximate it:
+// <math> becomes an inline-block (or a block for display="block"), rows,
+// tokens, scripts and radicals flow inline, and fractions and
+// under/overscripts stack as column flex containers. The MathML user agent
+// sheet carries the matching fraction bar, script and radical rules.
+fn approximate_mathml_display(element &dom.Element, name string, display Display) Display {
+	if name == 'math' {
+		return Display.from_outside_inside(display.outside(), .flow_root)
+	}
+	// A MathML element outside a MathML parent keeps its outer display.
+	mut outside := display.outside()
+	if parent := element.as_node().parent_element() {
+		if (parent.namespace_uri() or { '' }) == 'http://www.w3.org/1998/Math/MathML' {
+			outside = .inline_
+		}
+	}
+	return match name {
+		'mfrac', 'munder', 'mover', 'munderover' { Display.from_outside_inside(outside, .flex) }
+		'mspace' { Display.from_outside_inside(outside, .flow_root) }
+		else { Display.from_outside_inside(outside, .flow) }
 	}
 }
 

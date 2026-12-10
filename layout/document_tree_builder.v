@@ -1452,6 +1452,7 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 			}
 		} else if child_node.is_text() {
 			if character_data := child_node.as_character_data() {
+				if is_ignored_mathml_white_space(child_node, character_data.data()) { continue }
 				text_node := unsafe { &Node(TextNode.new(document, child_node, character_data.data())) }
 				// A display:contents style parent supplies inherited text style even
 				// though it has no principal box. Preserve that style with the same

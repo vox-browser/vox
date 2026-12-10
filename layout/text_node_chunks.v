@@ -791,3 +791,17 @@ fn code_point_before_utf16(units []u16, index int) u32 {
 	}
 	return code_point_at_utf16(units, previous)
 }
+
+// MathML ignores white space between the children of a non-token element
+// (https://w3c.github.io/mathml-core/#dfn-space-like). Rows and scripts lay
+// out inline in Vox, where it would otherwise render as spaces.
+fn is_ignored_mathml_white_space(text_node &dom.Node, text string) bool {
+	parent := text_node.parent_element() or { return false }
+	if (parent.namespace_uri() or { '' }) != 'http://www.w3.org/1998/Math/MathML' {
+		return false
+	}
+	if parent.local_name() in ['mi', 'mn', 'mo', 'ms', 'mtext', 'annotation', 'annotation-xml'] {
+		return false
+	}
+	return text == '' || string_is_ascii_whitespace(text)
+}

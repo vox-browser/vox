@@ -129,3 +129,60 @@ munderover[accent="true" i] > :first-child {
 mmultiscripts > mprescripts ~ :nth-child(even) {
   math-shift: inherit;
 }
+
+/* VOX DEVIATION: Vox has no MathML layout. The math display types compute to
+ * CSS layouts (approximate_mathml_display in css/computed_interpolation.v);
+ * these rules approximate MathML Core's fraction, script, radical and
+ * under/over layouts on top of them. */
+math {
+  white-space: nowrap;
+}
+math[display="block" i] {
+  text-align: center;
+}
+mfrac, munder, mover, munderover {
+  flex-direction: column;
+  vertical-align: middle;
+  text-align: center;
+}
+mfrac {
+  align-items: stretch;
+}
+munder, mover, munderover {
+  align-items: center;
+}
+mfrac > :first-child {
+  border-bottom: 0.06em solid;
+  padding-bottom: 0.1em;
+}
+mfrac > :nth-child(2) {
+  padding-top: 0.1em;
+}
+mfrac[linethickness="0" i] > :first-child,
+mfrac[linethickness="0px" i] > :first-child {
+  border-bottom: none;
+}
+mover > :nth-child(2),
+munderover > :nth-child(3) {
+  order: -1;
+}
+msup > :nth-child(2),
+msubsup > :nth-child(3) {
+  vertical-align: super;
+}
+msub > :nth-child(2),
+msubsup > :nth-child(2) {
+  vertical-align: sub;
+}
+msqrt::before,
+mroot::before {
+  content: "\221A";
+}
+msqrt,
+mroot > :first-child {
+  border-top: 0.06em solid;
+  padding-top: 0.1em;
+}
+mroot > :nth-child(2) {
+  vertical-align: super;
+}
