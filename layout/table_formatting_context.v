@@ -97,6 +97,10 @@ struct TableGridIntrinsicWidths {
 	percentage_offsets        []CSSPixels
 	has_originating_cells     []bool
 	collapsed_columns         []bool
+	// The cells' min-content widths were not measured. grid_min, the column
+	// min widths and each cell's outer_min_width are lower bounds until
+	// ensure_table_grid_min_widths() measures them.
+	min_deferred bool
 }
 
 enum TableBorderSide {
@@ -1679,6 +1683,15 @@ fn table_uses_fixed_mode_layout(table &Node) bool {
 }
 
 fn table_cell_intrinsic_width_measures(mut state LayoutState, cell &Node, collapsed bool, column_is_constrained bool, fixed_mode bool, percentage_basis CSSPixels) TableCellIntrinsicWidthMeasures {
+	return table_cell_intrinsic_width_measures_deferring(mut state, cell, collapsed, column_is_constrained,
+		fixed_mode, percentage_basis, false)
+}
+
+// With defer_min, an unconstrained cell without a max-width measures only its
+// max-content width. Its outer max-content width does not depend on the
+// min-content width, which never exceeds it, and its outer_min_width holds
+// only the specified min-width and edges.
+fn table_cell_intrinsic_width_measures_deferring(mut state LayoutState, cell &Node, collapsed bool, column_is_constrained bool, fixed_mode bool, percentage_basis CSSPixels, defer_min bool) TableCellIntrinsicWidthMeasures {
 	box := cell.as_box() or { return TableCellIntrinsicWidthMeasures{} }
 	// Anonymous table cells are created after their descendants have already
 	// participated in table fixup. Measure their current subtree directly so a
@@ -1738,6 +1751,8 @@ fn table_cell_intrinsic_width_measures(mut state LayoutState, cell &Node, collap
 	}
 	min_content_width := if fixed_mode {
 		width
+	} else if defer_min && !column_is_constrained {
+		CSSPixels.new(0)
 	} else {
 		calculate_min_content_width(mut state, box)
 	}
@@ -1749,6 +1764,12 @@ fn table_cell_intrinsic_width_measures(mut state LayoutState, cell &Node, collap
 		CSSPixels.new(0)
 	} else {
 		calculate_max_content_width(mut state, box)
+	}
+	if defer_min && table_min_content_audit && !fixed_mode && !column_is_constrained {
+		measured := calculate_min_content_width(mut state, box)
+		if measured.raw_value() > max_content_width.raw_value() {
+			eprintln('VOX_TABLE_MIN_CONTENT_AUDIT min_content=${measured.to_double()} max_content=${max_content_width.to_double()}')
+		}
 	}
 	width_is_specified_length_or_percentage := computed.size_value(.width).is_length() || computed.size_value(.width).is_percentage()
 	mut outer_min_width := CSSPixels.new(0)
@@ -2007,6 +2028,46 @@ fn calculate_table_grid_intrinsic_widths(mut state LayoutState, table &Node, per
 			cached.column_definitions, cached.column_count)
 		return cached
 	}
+	return compute_table_grid_intrinsic_widths(mut state, table, percentage_basis, !eager_table_min_content)
+}
+
+// VOX_EAGER_TABLE_MIN_CONTENT=1 measures every cell's min-content width up
+// front. VOX_TABLE_MIN_CONTENT_AUDIT=1 also measures deferred cells and
+// reports one whose min-content exceeds its max-content width.
+const eager_table_min_content = os.getenv('VOX_EAGER_TABLE_MIN_CONTENT') != ''
+const table_min_content_audit = os.getenv('VOX_TABLE_MIN_CONTENT_AUDIT') != ''
+
+// An automatic table whose max-content width fits its used width takes every
+// column's max-content width; the min-content widths only matter when it does
+// not. A min-content layout of a cell breaks at every opportunity and costs
+// several times its max-content layout: on the archived Hacker News page it
+// was most of the nested tables' layout. Defer it for tables whose column
+// widths provably come from max-content widths alone in that case: automatic
+// layout in Chromium mode, no column elements, and no percentage width or
+// max-width on a cell. Constrained cells and spanning cells are measured in
+// full; ensure_table_grid_min_widths() measures the rest when a consumer
+// needs a min-content width.
+fn table_min_content_can_be_deferred(table &Node, placements []TableCellPlacement, column_definitions []TableColumnDefinition, fixed_mode bool) bool {
+	if fixed_mode || column_definitions.len > 0 || table.document().font_rendering_policy() != .chromium
+		|| table.computed_values().writing_mode() != .horizontal_tb {
+		return false
+	}
+	for placement in placements {
+		computed := placement.cell.computed_values()
+		if computed.size_value(.width).contains_percentage() || !computed.size_value(.max_width).is_none() {
+			return false
+		}
+	}
+	return true
+}
+
+// The widths with measured min-content widths; `widths` itself when they were.
+fn ensure_table_grid_min_widths(mut state LayoutState, table &Node, widths &TableGridIntrinsicWidths) &TableGridIntrinsicWidths {
+	if !widths.min_deferred { return widths }
+	return compute_table_grid_intrinsic_widths(mut state, table, widths.percentage_basis, false)
+}
+
+fn compute_table_grid_intrinsic_widths(mut state LayoutState, table &Node, percentage_basis CSSPixels, allow_defer bool) &TableGridIntrinsicWidths {
 	intrinsic_timing_start := time.sys_mono_now()
 	defer {
 		if os.getenv('LADYBIRD_DEBUG_TIMING') != '' {
@@ -2106,9 +2167,35 @@ fn calculate_table_grid_intrinsic_widths(mut state LayoutState, table &Node, per
 			constrained_columns[placement.column] = true
 		}
 	}
+	defer_min := allow_defer && table_min_content_can_be_deferred(table, placements, column_definitions, fixed_mode)
 	mut cell_measures := []TableCellIntrinsicWidthMeasures{cap: placements.len}
 	for placement in placements {
-		cell_measures << table_cell_intrinsic_width_measures(mut state, placement.cell, computed.border_collapse() == .collapse, constrained_columns[placement.column], fixed_mode, percentage_basis)
+		cell_measures << table_cell_intrinsic_width_measures_deferring(mut state, placement.cell, computed.border_collapse() == .collapse, constrained_columns[placement.column], fixed_mode, percentage_basis,
+			defer_min && placement.column_span == 1)
+	}
+	if defer_min {
+		// Spanning cells take part in the column measures through the column
+		// min widths. One that adds nothing to either measure beyond its inner
+		// border spacing, as compute_chromium_spanning_table_column_measures()
+		// counts it, leaves them unchanged whatever those widths are.
+		mut originating := []bool{len: column_count}
+		for placement in placements {
+			if placement.column < column_count { originating[placement.column] = true }
+		}
+		for placement_index, placement in placements {
+			if placement.column_span <= 1 { continue }
+			mut inner_spacing := CSSPixels.new(0)
+			mut first := true
+			for column in placement.column .. math.min(placement.column + placement.column_span, column_count) {
+				if !originating[column] { continue }
+				if first { first = false } else { inner_spacing = inner_spacing.plus(spacing) }
+			}
+			measures := cell_measures[placement_index]
+			if measures.outer_min_width.raw_value() > inner_spacing.raw_value()
+				|| measures.outer_max_width.raw_value() > inner_spacing.raw_value() {
+				return compute_table_grid_intrinsic_widths(mut state, table, percentage_basis, false)
+			}
+		}
 	}
 	for placement_index, placement in placements {
 		if placement.column_span != 1 || (fixed_mode && placement.row != 0) {
@@ -2184,11 +2271,12 @@ fn calculate_table_grid_intrinsic_widths(mut state LayoutState, table &Node, per
 		percentage_offsets: percentage_offsets
 		has_originating_cells: has_originating_cells
 		collapsed_columns: collapsed_columns
+		min_deferred: defer_min
 	}
 	if table_box := table.as_box() {
 		mut mutable_table_box := unsafe { &Box(table_box) }
 		mut cache := mutable_table_box.cached_intrinsic_sizes()
-		cache.min_content_width = grid_min
+		cache.min_content_width = if defer_min { ?CSSPixels(none) } else { ?CSSPixels(grid_min) }
 		cache.max_content_width = grid_max
 		cache.table_grid_width_measures = retain_intrinsic_table_widths(widths)
 		return cache.table_grid_width_measures or { widths }
@@ -2221,7 +2309,10 @@ fn retain_intrinsic_table_widths(widths &TableGridIntrinsicWidths) &TableGridInt
 
 fn calculate_table_grid_intrinsic_width(mut state LayoutState, table &Node, percentage_basis CSSPixels, constraint SizeConstraint) CSSPixels {
 	widths := calculate_table_grid_intrinsic_widths(mut state, table, percentage_basis)
-	return if constraint == .min_content { widths.grid_min } else { widths.grid_max }
+	if constraint == .min_content {
+		return ensure_table_grid_min_widths(mut state, table, widths).grid_min
+	}
+	return widths.grid_max
 }
 
 fn compute_table_wrapper_content_width(mut state LayoutState, wrapper &Node, mut wrapper_state UsedValues, containing_width CSSPixels) CSSPixels {
@@ -2248,7 +2339,11 @@ fn compute_table_wrapper_content_width(mut state LayoutState, wrapper &Node, mut
 	table_state.set_containing_block_used_values(wrapper_state)
 	resolve_box_model_edges(table_styled.computed_values(), mut table_state, containing_width.to_double())
 	table_width := table_styled.computed_values().size_value(.width)
-	intrinsic_widths := calculate_table_grid_intrinsic_widths(mut state, table_node, containing_width)
+	mut intrinsic_widths := calculate_table_grid_intrinsic_widths(mut state, table_node, containing_width)
+	if intrinsic_widths.min_deferred && table_wrapper_width_needs_min_content(wrapper_state, table_node,
+		table_state, intrinsic_widths.grid_max, containing_width) {
+		intrinsic_widths = ensure_table_grid_min_widths(mut state, table_node, intrinsic_widths)
+	}
 	grid_min := intrinsic_widths.grid_min
 	grid_max := intrinsic_widths.grid_max
 	resolve_width_constraint := fn [table_node, table_state, containing_width, grid_min, grid_max] (constraint css.Size) CSSPixels {
@@ -2294,6 +2389,32 @@ fn compute_table_wrapper_content_width(mut state LayoutState, wrapper &Node, mut
 	// min-width wins when it conflicts with max-width.
 	table_content_width = css_pixels_max(table_content_width, used_min_width)
 	return table_content_width.plus(table_state.border_box_left()).plus(table_state.border_box_right())
+}
+
+// Whether compute_table_wrapper_content_width() reads grid_min. Without a
+// min-width or max-width, it does not when the table width is its max-content
+// width, or a definite or available width no smaller than that: the min-content
+// width, at most the max-content width, cannot raise it.
+fn table_wrapper_width_needs_min_content(wrapper_state &UsedValues, table &Node, table_state &UsedValues, grid_max CSSPixels, containing_width CSSPixels) bool {
+	computed := table.computed_values()
+	table_width := computed.size_value(.width)
+	if wrapper_state.width_constraint == .min_content || !computed.size_value(.min_width).is_auto()
+		|| !computed.size_value(.max_width).is_none() {
+		return true
+	}
+	if wrapper_state.width_constraint == .max_content || table_width.is_max_content() {
+		return false
+	}
+	if table_width.is_auto() {
+		available := containing_width.minus(wrapper_state.margin_box_left()).minus(wrapper_state.margin_box_right())
+			.minus(table_state.border_box_left()).minus(table_state.border_box_right())
+		return grid_max.raw_value() > available.raw_value()
+	}
+	if table_width.is_intrinsic_sizing_constraint() {
+		return true
+	}
+	resolved := resolve_layout_content_size(table, table_width, containing_width, table_state, true) or { return true }
+	return resolved.raw_value() < grid_max.raw_value()
 }
 
 fn layout_table_captions(mut state LayoutState, table &Node, mut table_state UsedValues, side css.CaptionSide, start_y CSSPixels, caption_available_height AvailableSize) CSSPixels {
@@ -2386,7 +2507,7 @@ fn run_table_formatting_context(mut state LayoutState, table &Node, mut table_st
 	} else {
 		CSSPixels.new(0)
 	}
-	intrinsic_widths := calculate_table_grid_intrinsic_widths(mut state, table, table_width_percentage_basis)
+	mut intrinsic_widths := calculate_table_grid_intrinsic_widths(mut state, table, table_width_percentage_basis)
 	rows := intrinsic_widths.rows
 	placements := intrinsic_widths.placements
 	column_definitions := intrinsic_widths.column_definitions
@@ -2448,6 +2569,12 @@ fn run_table_formatting_context(mut state LayoutState, table &Node, mut table_st
 		computed.border_spacing_vertical().to_px(layout_length_resolution_context(table))
 	}
 	fixed_mode := table_uses_fixed_mode_layout(table)
+	// Columns at least as wide as their max-content widths do not depend on
+	// the min-content widths (table_min_content_can_be_deferred).
+	if intrinsic_widths.min_deferred
+		&& intrinsic_widths.grid_max.raw_value() > table_state.content_width().raw_value() {
+		intrinsic_widths = ensure_table_grid_min_widths(mut state, table, intrinsic_widths)
+	}
 	if intrinsic_widths.grid_min.raw_value() > table_state.content_width().raw_value() {
 		table_state.set_content_width(intrinsic_widths.grid_min)
 	}
