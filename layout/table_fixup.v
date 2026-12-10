@@ -339,11 +339,12 @@ fn append_missing_table_cells(mut table Node, document &dom.Document) {
 	defer { scratch.finish() }
 	for row_index, row in rows {
 		mut mutable_row := unsafe { &Node(row) }
+		mut template := ?&Node(none)
 		if coverage.len != 0 {
 			offset := row_index * column_count
 			for column in 0 .. column_count {
 				if !coverage[offset + column] {
-					append_missing_table_cell(mut mutable_row, document)
+					template = append_missing_table_cell(mut mutable_row, document, template)
 				}
 			}
 			continue
@@ -360,20 +361,37 @@ fn append_missing_table_cells(mut table Node, document &dom.Document) {
 			if occupied[column] {
 				continue
 			}
-			append_missing_table_cell(mut mutable_row, document)
+			template = append_missing_table_cell(mut mutable_row, document, template)
 		}
 	}
 }
 
-fn append_missing_table_cell(mut row Node, document &dom.Document) {
-	mut cell := anonymous_table_box(document, row, css.Display.from_internal(.table_cell), .cell)
+// Returns the appended cell. The missing cells of one row have the same
+// anonymous style; a later one shares the resolved values of `template`, the
+// row's first, instead of resolving that style again. Hacker News's spacer
+// rows each need three, which cost about 150K instructions apiece to resolve.
+fn append_missing_table_cell(mut row Node, document &dom.Document, template ?&Node) &Node {
+	mut shared_values := unsafe { &css.ComputedValues(nil) }
+	if first := template {
+		if styled := first.as_node_with_style() { shared_values = styled.computed_values_ }
+	}
+	mut cell := if shared_values != unsafe { nil } {
+		mut shared := unsafe { &Node(BlockContainer.with_resolved_values(document, none, shared_values)) }
+		shared.anonymous_ = true
+		shared
+	} else {
+		anonymous_table_box(document, row, css.Display.from_internal(.table_cell), .cell)
+	}
 	cell.set_is_missing_table_cell(true)
-	// Upstream centers a zero-height missing cell in its row.
-	if styled := cell.as_node_with_style() {
-		mut computed := unsafe { &css.MutableComputedValues(styled.computed_values()) }
-		computed.set_vertical_align(.middle)
+	if shared_values == unsafe { nil } {
+		// Upstream centers a zero-height missing cell in its row.
+		if styled := cell.as_node_with_style() {
+			mut computed := unsafe { &css.MutableComputedValues(styled.computed_values()) }
+			computed.set_vertical_align(.middle)
+		}
 	}
 	row.append_child(cell)
+	return cell
 }
 
 fn fix_missing_cells_in_tables(mut node Node, document &dom.Document) {
