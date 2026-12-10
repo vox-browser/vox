@@ -375,3 +375,44 @@ tree at 2,589 ms. Most of the remaining gap is that Brave spreads that work
 across cores. The memory cost of the ordinary policy is about 70–120 MiB of
 peak RSS on YouTube. On GitHub, the compact mode had saved about 56 MB of
 settled footprint (see [GitHub JS engines](GITHUB_VLANG_JS_ENGINES.md)).
+
+### Main-thread restyles
+
+With CPU at parity, the wall time follows the main thread, which is busy for
+about 90% of a load. A style-pass diagnostic (`VOX_STYLE_PASS_DIAGNOSTICS=1`)
+showed eight consecutive passes in one rendering task. Each pass recomputed
+the same ~670 elements in the hidden consent dialog, about 11.5 ms each.
+Iron-fit refits the dialog with one inline style write and one forced layout
+per step. Every inline write invalidated the element's whole subtree.
+`b399ea73e` now recomputes only the element. The style walk still passes
+inherited values, `inherit`, font- and root-relative lengths, display,
+direction and custom properties to the descendants that depend on them. Its
+test checks each case against a complete style pass. Full recomputations in
+a load fell from 8,090 to about 3,350. The repeated dialog passes are gone.
+
+YouTube inserts its onepick and player stylesheets, and two Google Fonts
+sheets, after the first layout. When one of them completed before the
+capture, the browser restyled the whole document and tore down its boxes:
+two full passes over about 2,160 elements (38 and 69 ms). `bd2815c34` gives
+YouTube the path GitHub already used: the sheet's own invalidation selects
+the affected elements, and broad rules still ask for a full pass. One full
+pass remained in such runs. `VOX_DISABLE_YOUTUBE_STYLESHEET_LAYOUT_REUSE=1`
+is the same-binary control. In five alternating pairs, the medians matched
+(1,523 and 1,526 ms), because the sheets arrived before the capture in only
+two of the ten loads. The two captures that included them differ by at most
+2 levels per channel, on the dialog's backdrop scrim. All other captures
+were identical.
+
+`f37781155` indexes custom element definitions by name and constructor.
+Element creation and `define()` had scanned all of YouTube's definitions,
+about 1% of the main thread's samples.
+
+Five alternating cold rounds then measured Vox at a median of 1,495 ms
+(slowest 1,838 ms) and Brave at 818 ms (fastest 793 ms), a 1.83× ratio, on a
+less loaded host than the previous comparison. Vox used 1,835 ms of process
+CPU and Brave's process tree 1,777 ms. In a main-thread sample, Vox's own
+code took 42% and JavaScriptCore 32%, with no hot spot left in either. The
+JavaScript bridge calls that take longest (`appendNode`, `insertNode`,
+`geometry`) spend most of their time in a few calls, which run custom element
+callbacks and forced layouts. Repeat visits with a warm cache measured
+1.43–1.77 s, close to cold loads.
