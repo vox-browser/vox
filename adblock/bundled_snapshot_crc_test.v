@@ -44,8 +44,9 @@ fn test_bundled_snapshot_file_skips_only_the_payload_crc() {
 }
 
 // Restoration passes each trie's expected checksum. A view of the trusted
-// bundled snapshot returns it unhashed; any other array, or the bundled file
-// with VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT=1, is hashed as before.
+// bundled snapshot, or a clone of one, returns it unhashed; any other array,
+// or the bundled file with VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT=1, is hashed
+// as before.
 fn test_bundled_snapshot_trie_views_take_the_expected_checksum() {
 	$if !macos {
 		return
@@ -69,8 +70,12 @@ fn test_bundled_snapshot_trie_views_take_the_expected_checksum() {
 		expected := evaluate_context(context, 'String(voxAdblockTrieChecksum(${view}, 12345))')!
 		hashed := evaluate_context(context, 'String(voxAdblockTrieChecksum(${view}))')!
 		fresh := evaluate_context(context, 'String(voxAdblockTrieChecksum(new Uint32Array(8), 12345))')!
+		// The engine restores its tables from clones of the snapshot's views.
+		cloned := evaluate_context(context, 'String(voxAdblockTrieChecksum(voxAdblockCloneSnapshotView(${view}), 12345))')!
+		cloned_fresh := evaluate_context(context, 'String(voxAdblockTrieChecksum(voxAdblockCloneSnapshotView(new Uint32Array(8)), 12345))')!
 		assert (expected == '12345') == !verify, 'verify=${verify}: ${expected}'
-		assert hashed != '12345' && fresh != '12345'
+		assert (cloned == '12345') == !verify, 'verify=${verify}: ${cloned}'
+		assert hashed != '12345' && fresh != '12345' && cloned_fresh != '12345'
 		if verify { assert expected == hashed }
 		C.JSGlobalContextRelease(context)
 	}
