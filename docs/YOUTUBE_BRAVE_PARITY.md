@@ -447,3 +447,42 @@ With these changes, warm visits extended the rule cache 12–13 times with no
 complete build. When the player sheet arrived before the capture, its pass
 recomputed about 1,450 elements in 38–42 ms, instead of a 32 ms rebuild plus
 a 64 ms full pass.
+
+### Parsing scripts on fetch workers
+
+With CPU at parity, the main thread carries most of the remaining gap. Its
+style, layout and DOM work lives in arenas owned by that thread; JavaScript
+parsing does not. JavaScriptCore parsed every script on the main thread when
+it first evaluated it, about 11% of the main thread's samples. `119cc5631`
+parses large classic scripts on the fetch worker that delivered them. The
+worker decodes the text and creates a `JSScript` (JavaScriptCore SPI,
+resolved at run time) in the main thread's agent group, under the VM's API
+lock. The parser records each function's extent in a cache that belongs to
+that script's source provider. Evaluating the same `JSScript` on the main
+thread then skips the function bodies already scanned. In isolation, the
+11 MB bundle's main-thread evaluation fell from about 190 to 130 ms and the
+3.4 MB player script's from 37 to 12 ms.
+
+Entries are keyed by the exact text and URL at line 1. The main thread waits
+for a parse in progress, and marks a text it evaluated first so that a late
+worker skips it. `VOX_DISABLE_JSC_PREPARSE=1` is the same-binary control, and
+`VOX_JSC_PREPARSE_DIAGNOSTICS=1` prints the counts at each capture. In
+YouTube loads the workers parsed 4–5 scripts, and the main thread used all of
+them; it waited for a parse in progress once or twice per load.
+
+In a CPU sample, the main thread's parser samples fell from 208 to 143, and
+a fetch worker took 72. Its UTF-8 decoding fell from 32 samples to 4, and its
+total from 1,708 samples to 1,517. What remains is JavaScriptCore compiling
+each function on its first call, which the API cannot start ahead of
+execution. Alternating pairs on a loaded host (load average 10–13) measured:
+
+| Visits (7 pairs) | Capture, with / without | Main-thread CPU, with / without |
+| --- | ---: | ---: |
+| Cold | 2,299 / 2,423 ms | 1,859 / 2,074 ms |
+| Warm (after one visit each) | 1,974 / 2,007 ms | 1,627 / 1,702 ms |
+
+The captures were identical in both arms. The larger remaining main-thread
+items are not parallel today: JavaScript execution (29%), the DOM bridge
+(18%), style (16%), layout and DOM (10%). Moving style, layout or raster to
+other threads needs the arena model to allow worker-built document objects;
+GPU readback waits (4%) and raster (5%) would move with a raster thread.
