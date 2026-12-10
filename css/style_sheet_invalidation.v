@@ -9,6 +9,10 @@ import dom
 import os
 import platform
 
+// Same-binary control: pseudo-class-only rightmost compounds (YouTube's
+// player sheet has `.x :not(:first-child)`) invalidate the whole document.
+const retain_broad_filter_compound_invalidation = os.getenv('VOX_RETAIN_BROAD_FILTER_COMPOUND_INVALIDATION') != ''
+
 struct StyleSheetPseudoElementInvalidationRule {
 	anchor_set           InvalidationSet
 	anchor_selector      ?Selector
@@ -171,6 +175,18 @@ fn style_sheet_compound_is_universal_only(compound CompoundSelector) bool {
 	return compound.simple_selectors.all(it.type_ == .universal)
 }
 
+// A rightmost compound of pseudo-class filters without a targetable feature,
+// such as `:not(:first-child)`, selects a subset of what a universal compound
+// selects there. Invalidating every element the combinator reaches from the
+// anchor covers it. :host and pseudo-elements keep the broader paths.
+fn style_sheet_compound_is_filter_only(compound CompoundSelector) bool {
+	if compound.simple_selectors.len == 0 || retain_broad_filter_compound_invalidation {
+		return false
+	}
+	return compound.simple_selectors.all(it.type_ == .universal
+		|| (it.type_ == .pseudo_class && it.pseudo_class().type_ != .host))
+}
+
 fn style_sheet_compound_is_pseudo_element_only(compound CompoundSelector) bool {
 	if compound.simple_selectors.len == 0 {
 		return false
@@ -193,13 +209,17 @@ fn rightmost_set_has_targetable_features(rightmost_set InvalidationSet) bool {
 // Dependency plans built while projecting a compound are unused by stylesheet
 // insertion. Keep those plans and selector adapters out of the document arena;
 // only the final match properties must survive the projection.
+// The features an element must have to match `compound`. Features inside
+// :not() are ones a match lacks, so they cannot select candidates: with them,
+// `.a ~ :not(.b)` targeted only elements with class b.
 fn style_sheet_compound_invalidation_set(compound CompoundSelector) InvalidationSet {
 	mut scratch := platform.begin_thread_scratch('stylesheet match projection')
 	mut throwaway_data := StyleInvalidationData{}
 	mut temporary := InvalidationSet{}
+	exclude_not := if retain_broad_filter_compound_invalidation { ExcludePropertiesNestedInNotPseudoClass.no } else { ExcludePropertiesNestedInNotPseudoClass.yes }
 	for simple_index in 0 .. compound.simple_selectors.len {
 		simple := unsafe { &compound.simple_selectors[simple_index] }
-		build_invalidation_sets_for_simple_selector(simple_selector_for_invalidation(simple), mut temporary, .no, mut throwaway_data, .no)
+		build_invalidation_sets_for_simple_selector(simple_selector_for_invalidation(simple), mut temporary, exclude_not, mut throwaway_data, .no)
 	}
 	scratch.leave()
 	result := own_invalidation_match_set(&temporary)
@@ -278,7 +298,7 @@ fn extend_style_sheet_invalidation_set_with_style_rule(mut result StyleSheetInva
 				continue
 			}
 		}
-		if style_sheet_compound_is_universal_only(rightmost) {
+		if style_sheet_compound_is_universal_only(rightmost) || style_sheet_compound_is_filter_only(rightmost) {
 			if anchor := try_build_style_sheet_anchor_for_leading_compounds(compounds, style_rule.parent_style_sheet) {
 				result.trailing_universal_rules << StyleSheetTrailingUniversalInvalidationRule{
 					anchor_set: anchor.anchor_set
