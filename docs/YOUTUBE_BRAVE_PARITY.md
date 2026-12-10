@@ -262,3 +262,43 @@ The remaining gap comes from the following structural costs:
 - The early preload scan stops at 512 KB of markup, while YouTube's HTML is
   1 MB. As a result, the 11 MB application bundle is requested only when the
   parser reaches it, at 0.75–1.3 s instead of Brave's 0.22 s.
+
+### Using more cores
+
+The next round, `32a26d84c` through `b448eb9e3`, moves the cold stylesheet
+parse off the main thread. Fetch workers now stage every stylesheet larger
+than 32 KB, up to 8 MB. Before, only Old Reddit did this, and only up to
+512 KB. YouTube's 3.8 MB sheet is staged on its worker with a 256 MB
+arena. The main thread adopts the worker's 19,088 prepared selectors.
+Main-thread `css_parsing` fell from 2.65B to 0.86B instructions in a cold
+load, and sampled peak RSS did not grow (803 MiB vs 851–902 MiB).
+Several JavaScript-to-native replies now skip `json2`'s generic encoder,
+while keeping its bytes. Short ASCII strings reach JavaScriptCore without a
+CFString. `setAttribute` fell from about 13.3 to 8.8–10.2 µs.
+
+A five-round cold cohort on a private build of `b448eb9e3` measured Vox
+4.82–6.91 s (median 5.40 s) against Brave 2.07–3.92 s (median 2.16 s), a
+2.50× ratio at host load 25–30. An alternating four-pair old/new Vox A/B on
+the same host could not resolve the wall-time change (medians 5.97 vs 5.81
+s, ±30% within each build). Average busy cores rose from 1.21 to 1.31.
+
+The remaining main-thread work has no off-thread path in the current design:
+
+- The system JavaScriptCore only reads or writes bytecode caches in a
+  "data vault" directory. `JSScript` reports `Cache directory … is not a
+  data vault`, and creating one needs an Apple-restricted entitlement. A
+  background VM therefore cannot compile scripts for the page's VM. Disabling
+  concurrent GC (`JSC_useConcurrentGC=false`) to avoid the GC handoff waits
+  inside host callbacks did not help.
+- JavaScriptCore drops its lock for every C-API host callback, so each JSC
+  call that Vox's binding code makes re-takes the lock and heap access. In
+  DOM-heavy loops, 12–16% of samples wait for the collector to hand access
+  back.
+- Style, layout, DOM and CSSOM objects live in single-thread `platform`
+  arenas, as described in [load parallelism](LOAD_PARALLELISM.md). Workers can
+  only stage results that the main thread adopts, as the stylesheet path
+  does.
+- A forced layout after a style change costs about 6.5M instructions even on
+  a three-element page. Each element style costs ~400K instructions, spread
+  over ~400 longhands' computation, hashing, interning and copying, with no
+  single hotspot.
