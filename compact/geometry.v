@@ -3,6 +3,7 @@ module main
 import dom
 import html
 import math
+import strings
 import x.json2
 
 fn (mut binding CompactElementQueryBinding) client_rects_query(key string, source string) !string {
@@ -30,6 +31,50 @@ fn compact_image_dimension(image &dom.HTMLImageElement, width bool) u32 {
 
 // Use the translated CSSOM View algorithms after the shared query boundary has
 // flushed pending DOM and style mutations. Menu positioning must see live boxes.
+// Writes a number exactly as json2.encode(value) would. Layout geometry is
+// usually integral, which json2 prints without a fraction ("2.0" becomes "2");
+// writing those directly avoids encoding a map through json2, which was about
+// 70% of getBoundingClientRect(). Fractions, -0, huge and non-finite values
+// keep json2's own formatting.
+fn compact_write_json_number(mut out strings.Builder, value f64) {
+	if value == math.trunc(value) && math.abs(value) < 9007199254740992.0
+		&& !(value == 0 && math.signbit(value)) {
+		out.write_decimal(i64(value))
+		return
+	}
+	out.write_string(json2.encode(value))
+}
+
+fn compact_write_json_field(mut out strings.Builder, prefix string, value f64) {
+	out.write_string(prefix)
+	compact_write_json_number(mut out, value)
+}
+
+// The DOMRect fields getBoundingClientRect() replies with, in the sorted key
+// order json2 writes a map in.
+fn compact_dom_rect_json(x f64, y f64, width f64, height f64) string {
+	mut out := strings.new_builder(160)
+	compact_write_json_field(mut out, '{"bottom":', y + height)
+	compact_write_json_field(mut out, ',"height":', height)
+	compact_write_json_field(mut out, ',"left":', x)
+	compact_write_json_field(mut out, ',"right":', x + width)
+	compact_write_json_field(mut out, ',"top":', y)
+	compact_write_json_field(mut out, ',"width":', width)
+	compact_write_json_field(mut out, ',"x":', x)
+	compact_write_json_field(mut out, ',"y":', y)
+	out.write_u8(`}`)
+	return out.str()
+}
+
+// One getClientRects() entry, in json2's sorted key order.
+fn compact_client_rect_json(mut out strings.Builder, x f64, y f64, width f64, height f64) {
+	compact_write_json_field(mut out, '{"height":', height)
+	compact_write_json_field(mut out, ',"width":', width)
+	compact_write_json_field(mut out, ',"x":', x)
+	compact_write_json_field(mut out, ',"y":', y)
+	out.write_u8(`}`)
+}
+
 fn compact_element_geometry_query(root &dom.Node, name string) !string {
 	if name in ['scrollX', 'scrollY'] {
 		document := root.document()
@@ -55,23 +100,17 @@ fn compact_element_geometry_query(root &dom.Node, name string) !string {
 	}
 	if name == 'rect' {
 		rect := element.get_bounding_client_rect()
-		return json2.encode({
-			'x':      rect.x
-			'y':      rect.y
-			'width':  rect.width
-			'height': rect.height
-			'top':    rect.y
-			'left':   rect.x
-			'right':  rect.x + rect.width
-			'bottom': rect.y + rect.height
-		})
+		return compact_dom_rect_json(rect.x, rect.y, rect.width, rect.height)
 	}
 	if name == 'clientRects' {
-		mut result := []map[string]f64{}
-		for rect in element.get_client_rects_for_bindings() {
-			result << {'x': rect.x_, 'y': rect.y_, 'width': rect.width_, 'height': rect.height_}
+		mut out := strings.new_builder(128)
+		out.write_u8(`[`)
+		for index, rect in element.get_client_rects_for_bindings() {
+			if index > 0 { out.write_u8(`,`) }
+			compact_client_rect_json(mut out, rect.x_, rect.y_, rect.width_, rect.height_)
 		}
-		return json2.encode(result)
+		out.write_u8(`]`)
+		return out.str()
 	}
 	if name == 'clientTop' { return element.client_top().str() }
 	if name == 'clientLeft' { return element.client_left().str() }
