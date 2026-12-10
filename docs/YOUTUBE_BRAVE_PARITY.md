@@ -416,3 +416,34 @@ JavaScript bridge calls that take longest (`appendNode`, `insertNode`,
 `geometry`) spend most of their time in a few calls, which run custom element
 callbacks and forced layouts. Repeat visits with a warm cache measured
 1.43–1.77 s, close to cold loads.
+
+### Stylesheets that arrive during the load
+
+YouTube adds about 15 small sheets to its head after the first style pass,
+followed by two Google Fonts sheets and, in some loads, the 3,511-rule player
+sheet. Each addition can extend the rule cache rather than rebuild it, but
+three conditions forced complete builds or full passes:
+
+- Inserted sheets take an index inside the gap between two kept sheets,
+  halving it. The 4096 stride lasted 12 insertions at one place. The Google
+  Fonts sheets found no index space on every load and rebuilt every rule
+  cache, including the 3.8 MB main sheet's (about 30 ms). `f0758d62c` uses a
+  2^20 stride (`VOX_RULE_CACHE_SHEET_INDEX_STRIDE=4096` restores the old
+  one).
+- An inserted sheet with `@keyframes` or `@function` was refused extension
+  whenever a later sheet had rules. Only a name that a later sheet also
+  defines depends on processing order. `ac3c8bd1c` refuses only on such a
+  name; the player sheet now extends the cache
+  (`VOX_RETAIN_ORDER_DEPENDENT_EXTENSION_REFUSAL=1` restores the refusal).
+- One player rule, `.ytp-ad-grid-card-text__metadata__description
+  :not(:first-child)`, has a subject with no feature to target, so the sheet
+  restyled the whole document (64 ms). `391d4e806` invalidates what the
+  combinator reaches from its anchor, as for a trailing `*`. It also stops
+  taking candidates from inside `:not()`: inserting `.a ~ :not(.b)` used to
+  target only elements with class `b` and left matching siblings stale
+  (`VOX_RETAIN_BROAD_FILTER_COMPOUND_INVALIDATION=1` restores both).
+
+With these changes, warm visits extended the rule cache 12–13 times with no
+complete build. When the player sheet arrived before the capture, its pass
+recomputed about 1,450 elements in 38–42 ms, instead of a 32 ms rebuild plus
+a 64 ms full pass.
