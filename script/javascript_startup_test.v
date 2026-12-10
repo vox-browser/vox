@@ -43,7 +43,7 @@ fn test_startup_warmup_preserves_explicit_engine_options() {
 	}
 }
 
-fn test_browser_javascript_heap_defaults_to_mini_vm_without_overriding_policy() {
+fn test_browser_javascript_heap_keeps_the_ordinary_policy_unless_mini_vm_is_requested() {
 	$if macos {
 		previous := os.environ()
 		defer {
@@ -51,10 +51,21 @@ fn test_browser_javascript_heap_defaults_to_mini_vm_without_overriding_policy() 
 				if value := previous[option] { os.setenv(option, value, true) }
 				else { os.unsetenv(option) }
 			}
+			if value := previous['VOX_JSC_MINI_VM_GROWTH'] { os.setenv('VOX_JSC_MINI_VM_GROWTH', value, true) }
+			else { os.unsetenv('VOX_JSC_MINI_VM_GROWTH') }
 		}
 		for option in jsc_heap_policy_overrides {
 			os.unsetenv(option)
 		}
+		// The ordinary generational policy is the default, and 0 keeps it.
+		for growth in ['', '0'] {
+			os.setenv('VOX_JSC_MINI_VM_GROWTH', growth, true)
+			configure_browser_javascript_heap()
+			assert os.getenv_opt('JSC_forceMiniVMMode') == none
+			assert os.getenv_opt('JSC_miniVMHeapGrowthFactor') == none
+		}
+		// A requested compact heap uses that growth factor.
+		os.setenv('VOX_JSC_MINI_VM_GROWTH', '1.10', true)
 		configure_browser_javascript_heap()
 		assert os.getenv_opt('JSC_forceMiniVMMode')? == 'true'
 		assert os.getenv_opt('JSC_miniVMHeapGrowthFactor')? == '1.10'
