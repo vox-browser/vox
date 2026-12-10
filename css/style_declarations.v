@@ -2246,8 +2246,15 @@ pub fn (properties &CSSStyleProperties) get_property_priority(property_name stri
 fn (properties &CSSStyleProperties) invalidate_owners(reason StyleInvalidationReason) {
 	mapped_reason := css_style_declarations_to_dom_invalidation_reason(reason)
 	if owner_node := properties.owner_node {
+		// Inline declarations feed no selector (the `style` attribute's own
+		// change carries `[style]` plans), so only their element recomputes.
+		// The style walk takes inherited values, display, writing direction
+		// and custom properties to the descendants that depend on them. A
+		// whole-subtree pass made each inline write during a refit (YouTube's
+		// consent dialog) cascade its ~650 descendants again.
 		mut node := unsafe { &dom.Node(owner_node.element()) }
-		node.invalidate_style(mapped_reason)
+		node.invalidate_style_with_properties(mapped_reason, []dom.InvalidationProperty{},
+			dom.StyleInvalidationOptions{ invalidate_self: true })
 	}
 	if parent_rule := properties.parent_rule {
 		if parent_style_sheet := parent_rule.parent_style_sheet {
