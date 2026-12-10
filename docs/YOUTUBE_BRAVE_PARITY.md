@@ -486,3 +486,24 @@ items are not parallel today: JavaScript execution (29%), the DOM bridge
 (18%), style (16%), layout and DOM (10%). Moving style, layout or raster to
 other threads needs the arena model to allow worker-built document objects;
 GPU readback waits (4%) and raster (5%) would move with a raster thread.
+
+### Holding scripts while their worker parse runs
+
+Even with parsing on workers, the main thread reached the 11 MB bundle while
+its worker was still parsing it, and waited in the evaluation once or twice
+per load. `42b95f0b8` has workers reserve a script's parse before they publish
+its response. The script loader treats a parser-inserted classic script whose
+parse is in progress as still downloading. The parser stays paused, the main
+thread keeps running tasks and frames, and the worker wakes it when the parse
+ends; a hold lasts at most a second. The resource pool now parses each script
+on its own thread as soon as it arrives, rather than after the rest of its
+batch. `VOX_DISABLE_SCRIPT_PREPARSE_HOLD=1` is the same-binary control.
+
+With the hold, the main thread no longer waited in any evaluation (`waited=0`
+against 1 without it). Eight alternating warm pairs (the first visit of each
+arm discarded, load average 8–9) measured a median capture of 1,603 ms against
+1,806 ms, and 1,330 against 1,488 ms of main-thread CPU. Captures differed
+only where the consent dialog's backdrop fade was caught at a different
+moment, in both arms. Five alternating cold rounds against Brave on the same
+host then measured Vox at 1,709–2,106 ms (median 1,882) and Brave at
+968–1,175 ms (median 1,081): 1.74×, with process CPU at 2,314 and 2,335 ms.
