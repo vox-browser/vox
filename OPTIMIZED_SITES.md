@@ -359,7 +359,7 @@ See the
 | CNN homepage (provisional) | 2026-11-01 | 7 | Median | 21,805,542,771 | 32,665,051,523 | **33.25%** | 1,234.0 | 1,031.5 | 33.1–35.9 live | 29.3–35.5 live (no canvas frames) | — | [Comparison](docs/CNN_INSTRUCTIONS.md), [receipts](docs/benchmark-results/cnn-home-thirty-percent-2026-11-01.json), [2026-11-05 FPS](docs/OPTIMIZED_SITES_SCROLL_FPS.md#current-build-2026-11-05) |
 | Wikipedia portal (www.wikipedia.org) | 2026-11-01 | 7 | Median | 6,686,475,010 | 9,702,898,348 | **31.09%** | 515.1 | 614.2 | 59.2–59.8 live | 59.5–59.7 live | 59.57–59.79 frozen | [Audit](docs/OPTIMIZED_SITES_AUDIT.md), [comparison](docs/WIKIPEDIA_BRAVE_INSTRUCTIONS.md), [2026-11-05 FPS](docs/OPTIMIZED_SITES_SCROLL_FPS.md#current-build-2026-11-05) (frozen-fixture Vox 3.1–3.6 FPS on 2026-11-01) |
 | vlang.io (CLI protocol) | 2026-11-01 | 7 | Mean | 8.630 billion | 10.500 billion | **17.81%** | 709.6 | 668.9 | 52.3–54.5 live | 54.8–55.7 live | 59.49–59.79 frozen | [Audit](docs/OPTIMIZED_SITES_AUDIT.md), [comparison](docs/VLANG_RENDERING_INSTRUCTIONS.md), [2026-11-05 FPS](docs/OPTIMIZED_SITES_SCROLL_FPS.md#current-build-2026-11-05), [GPU canvas](docs/VLANG_GPU_PASS.md) (frozen-fixture Vox 0.8–0.9 FPS on 2026-11-01) |
-| ChatGPT homepage (frozen, scripted, LibJS, repeat visit) | 2026-12-10 | 7 | Median | 14,267,960,597 | 16,918,475,881 | **15.67%** | — | — | — | — | — | Launch through document PNG; Vox native, stylesheet and filter-decision caches seeded, Brave fresh; highest Vox 15.00% below lowest Brave; first visit not below Brave. Shared build `5e29a7981` (first passed 2026-12-09 on `bc1c1a347`, 15.14%). [Comparison](docs/CHATGPT_BRAVE_INSTRUCTIONS.md#generated-pseudo-elements-of-svg-icons-2026-12-10) |
+| ChatGPT homepage (frozen, scripted, LibJS, repeat visit) | 2026-12-10 | 7 | Median | 14,340,635,788 | 17,070,260,811 | **15.99%** | — | — | — | — | — | Launch through document PNG; Vox native, stylesheet and filter-decision caches seeded, Brave fresh; highest Vox 14.06% below lowest Brave; first visit not below Brave. Shared build `e1753ba0e` (first passed 2026-12-09 on `bc1c1a347`, 15.14%). [Comparison](docs/CHATGPT_BRAVE_INSTRUCTIONS.md#tcc-launch-disclosure-deferral-and-a-matched-cohort-on-e1753ba0e-2026-12-10) |
 | GitHub /vlang/v (frozen, script-free) | 2026-11-08 | 7 | Max Vox / min Brave | 8,516,462,391 | 10,718,007,194 | **20.54%** | — | — | — | — | — | [Comparison](docs/GITHUB_BRAVE_INSTRUCTIONS.md), c35 pinned executable `f30a1422`; launch through document PNG (Vox teardown included), observed process-tree lower bounds; native and deferred regressions pass; c35 optimizations are now in newer shared build `23d3335d`, whose instruction cohort has not been rerun |
 
 **Hacker News render time (2026-12-01).** Seven fresh launches per mode
@@ -781,12 +781,12 @@ Stack Overflow's
 [Linux optimization](docs/STACKOVERFLOW_LINUX_PERFORMANCE.md) compares two Vox
 versions using Cachegrind instruction references, rather than Vox against Brave.
 
-[ChatGPT](docs/CHATGPT_BRAVE_INSTRUCTIONS.md#generated-pseudo-elements-of-svg-icons-2026-12-10)
+[ChatGPT](docs/CHATGPT_BRAVE_INSTRUCTIONS.md#tcc-launch-disclosure-deferral-and-a-matched-cohort-on-e1753ba0e-2026-12-10)
 (chatgpt.com, frozen homepage, LibJS) uses fewer instructions than Brave on a
-repeat visit. On shared build `5e29a7981`, seven alternating pairs from launch
-through the encoded document PNG record median counts of **14,267,960,597 for
-Vox** (upper bound) and **16,918,475,881 for Brave** (lower bound): **15.67%**
-fewer. The highest Vox count is 15.00% below the lowest Brave count, so the
+repeat visit. On shared build `e1753ba0e`, seven alternating pairs from launch
+through the encoded document PNG record median counts of **14,340,635,788 for
+Vox** (upper bound) and **17,070,260,811 for Brave** (lower bound): **15.99%**
+fewer. The highest Vox count is 14.06% below the lowest Brave count, so the
 default 10% gate holds. The gate first passed on `bc1c1a347` (14,470,025,980
 against 17,051,220,942, 15.14%;
 [cohort](docs/CHATGPT_BRAVE_INSTRUCTIONS.md#repeat-visit-below-brave-with-the-10-gate-2026-12-09)). Vox's native, compiled-stylesheet and filter-decision

@@ -73886,3 +73886,34 @@ never disabled the cache, so their results include it.
 | 5 | 15,148,754,343 | 14,396,537,907 |
 | 6 | 14,896,306,297 | 14,180,879,908 |
 | 7 | 15,178,696,821 | 14,336,420,984 |
+
+### TCC launch-disclosure deferral and a matched cohort on e1753ba0e (2026-12-10)
+
+`f5167589f` answers AppKit's TCC launch-disclosure check off the main
+thread; its saving is launch wall-clock time spent waiting for tccd, not
+browser instructions. Same-bundle cohort (bundle `e1753ba0e`, control
+`VOX_RETAIN_SYNC_TCC_LAUNCH_DISCLOSURE=1`, seeds made on this bundle for both
+arms, load 11–13): candidate median 14,179,160,860 against control
+14,231,613,881 (−0.37%, lower in five of seven pairs), within noise. A first
+attempt reused seeds from `2a395777e` after the bundle had moved; its visits
+missed the native cache (about 23.5 billion each) and were discarded.
+
+Matched cohort against Brave on `e1753ba0e` (includes the MathML layout
+commits `a0f071ba0` and `e1753ba0e`; load 10–23):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 14,375,751,708 | 19,834,304,410 |
+| 2 | 14,148,775,099 | 16,982,985,554 |
+| 3 | 14,340,635,788 | 16,864,514,543 |
+| 4 | 14,252,169,944 | 17,148,351,623 |
+| 5 | 14,492,401,026 | 17,090,527,945 |
+| 6 | 14,290,981,592 | 17,070,260,811 |
+| 7 | 14,402,270,809 | 17,028,792,697 |
+
+Vox's median upper count (14,340,635,788) is 15.99% below Brave's median
+lower count (17,070,260,811), lower in all seven pairs. Brave's first launch
+(19.8 billion) is retained as measured. The highest Vox count
+(14,492,401,026) is 14.06% below Brave's lowest (16,864,514,543):
+`10 * 14,492,401,026 = 144,924,010,260 <= 9 * 16,864,514,543 =
+151,780,630,887`. All fourteen captures matched.
