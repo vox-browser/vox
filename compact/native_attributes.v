@@ -1,5 +1,6 @@
 module main
 
+import browserjs
 import dom
 import html
 import platform
@@ -159,7 +160,7 @@ fn (mut binding CompactElementQueryBinding) native_attribute_query(key string, s
 				attribute.value_ = value.clone()
 			}
 		}
-		return json2.encode(binding.native_attribute_state(attribute, handle.document))
+		return browserjs.encode_compact_json(binding.native_attribute_state(attribute, handle.document))
 	}
 	mut node := binding.equality_node(key, json2.Any(query.state))!
 	mut element := node.as_element() or { return error('TypeError: Illegal Element receiver') }
@@ -171,9 +172,9 @@ fn (mut binding CompactElementQueryBinding) native_attribute_query(key string, s
 	}
 	defer { scope.finish() }
 	match query.op {
-		'get' { return json2.encode(compact_optional_json(element.get_attribute(query.name))) }
+		'get' { return browserjs.encode_compact_json(compact_optional_json(element.get_attribute(query.name))) }
 		'getNS' {
-			return json2.encode(compact_optional_json(element.get_attribute_ns(query.namespace, query.name)))
+			return browserjs.encode_compact_json(compact_optional_json(element.get_attribute_ns(query.namespace, query.name)))
 		}
 		'has' { return json2.encode(element.has_attribute(query.name)) }
 		'hasNS' { return json2.encode(element.has_attribute_ns(query.namespace, query.name)) }
@@ -198,7 +199,7 @@ fn (mut binding CompactElementQueryBinding) native_attribute_query(key string, s
 				}
 			}
 			attribute := candidate or { return 'null' }
-			return json2.encode(binding.native_attribute_state(attribute, element.document()))
+			return browserjs.encode_compact_json(binding.native_attribute_state(attribute, element.document()))
 		}
 		'remove', 'removeNS', 'removeNamed', 'removeNamedNS', 'removeNode' {
 			mut candidate := ?&dom.Attr_(none)
@@ -220,7 +221,7 @@ fn (mut binding CompactElementQueryBinding) native_attribute_query(key string, s
 			removed := element.remove_attribute_node(attribute)!
 			change.finish(element)
 			binding.note_node_tree_mutation()
-			return json2.encode(binding.native_attribute_state(removed, element.document()))
+			return browserjs.encode_compact_json(binding.native_attribute_state(removed, element.document()))
 		}
 		'setNode' {
 			handle := binding.attribute_handles[query.attribute] or { return error('TypeError: Expected an Attr') }
@@ -230,13 +231,13 @@ fn (mut binding CompactElementQueryBinding) native_attribute_query(key string, s
 			result := attributes.set_attribute_with_result(attribute)!
 			if previous := result.previous {
 				if voidptr(previous) == voidptr(attribute) {
-					return json2.encode(binding.native_attribute_state(previous, element.document()))
+					return browserjs.encode_compact_json(binding.native_attribute_state(previous, element.document()))
 				}
 			}
 			change.finish(element)
 			binding.note_node_tree_mutation()
 			if old := result.previous {
-				return json2.encode(binding.native_attribute_state(old, element.document()))
+				return browserjs.encode_compact_json(binding.native_attribute_state(old, element.document()))
 			}
 			return 'null'
 		}

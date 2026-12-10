@@ -100,7 +100,7 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 			if limit > 0 && nodes.len >= limit { break }
 			nodes << binding.node_state(child)
 		}
-		return json2.encode(nodes)
+		return browserjs.encode_compact_json(json2.Any(nodes))
 	}
 	if action == 'nodeText' { return json2.encode(root.text_content() or { '' }) }
 	connected := root.is_connected()

@@ -53,7 +53,7 @@ fn install_compact_document_binding(binding &CompactElementQueryBinding, mut run
 	// wrapper of the same native node.
 	runtime.install_foreign_node_lookup(fn [binding] (node &dom.Node) string {
 		mut owner := unsafe { &CompactElementQueryBinding(binding) }
-		return json2.encode(owner.node_state(node))
+		return browserjs.encode_compact_json(owner.node_state(node))
 	})!
 	runtime.install_css_event_wrappers() or {}
 	runtime.add_close_handler(fn [binding] () {

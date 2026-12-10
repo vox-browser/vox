@@ -1,5 +1,6 @@
 module main
 
+import browserjs
 import dom
 import platform
 import x.json2
@@ -61,7 +62,7 @@ fn (mut binding CompactElementQueryBinding) token_list_query(key string, source 
 	if request.op !in ['snapshot', 'supports'] {
 		response['refresh'] = binding.element_attribute_refresh(element)
 	}
-	return json2.encode(response)
+	return browserjs.encode_compact_json_object(response)
 }
 
 fn compact_native_token_list_bootstrap() string {
