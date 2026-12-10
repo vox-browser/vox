@@ -1619,14 +1619,7 @@ fn (mut p Parser) parse_import_statement() Statement {
 						}
 					}
 				} else if p.match_token(.string_literal) {
-					token := p.consume()
-					name, _ := p.parse_string_value(token)
-					if name.len() > 0 {
-						last := name.as_slice()[name.len() - 1]
-						if last >= 0xD800 && last <= 0xDBFF {
-							p.syntax_error('StringValue ending with unpaired high surrogate')
-						}
-					}
+					name, _ := p.parse_module_export_name()
 
 					if !p.match_as() {
 						p.expected("'as'")
@@ -1925,11 +1918,10 @@ fn (mut p Parser) parse_module_export_name() (Utf16String, bool) {
 	} else if p.match_token(.string_literal) {
 		token := p.consume()
 		value, _ := p.parse_string_value(token)
-		if value.len() > 0 {
-			last := value.as_slice()[value.len() - 1]
-			if last >= 0xD800 && last <= 0xDBFF {
-				p.syntax_error('StringValue ending with unpaired high surrogate')
-			}
+		// ModuleExportName requires a well-formed decoded UTF-16 string,
+		// including escaped surrogates inside the name.
+		if !value.is_well_formed() {
+			p.syntax_error('Module export name is not well-formed')
 		}
 		return value, true
 	} else {
