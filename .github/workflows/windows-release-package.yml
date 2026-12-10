@@ -131,6 +131,11 @@ jobs:
                   raise SystemExit('Unexpected zstd Windows version defines')
               source = source.replace(old, b'#define ' + name + b' 0x0A00')
           zstd.write_bytes(source)
+          # MSYS2's MINGW64 headers default to Windows 7 (0x601). Tags before
+          # Vox declared its Windows 10 target need the same floor here.
+          builtin = v / 'vlib/builtin/builtin_windows.c.v'
+          builtin.write_bytes(builtin.read_bytes()
+                              + b'\n#flag windows -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00\n')
           PY
           make -C "$temp/v" latest_tcc
           status=0
