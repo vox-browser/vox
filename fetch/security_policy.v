@@ -5,6 +5,7 @@ module fetch
 import contentsecuritypolicy as csp
 import dom
 import mixedcontentcore
+import os
 import platform
 import url
 
@@ -22,6 +23,9 @@ interface RequestCSPReportingClient {
 	fetch_request_client_csp_reporting_context(&csp.PolicyList) &csp.GlobalContext
 }
 
+// Same-binary control: parse a data: URL's whole payload for CSP checks.
+const retain_full_data_url_csp_records = os.getenv('VOX_RETAIN_FULL_DATA_URL_CSP_RECORDS') != ''
+
 fn request_security_context(request &Request) mixedcontentcore.EnvironmentSettings {
 	if client := request.client {
 		if client is RequestSecurityClient {
@@ -34,8 +38,16 @@ fn request_security_context(request &Request) mixedcontentcore.EnvironmentSettin
 fn csp_url_record(address dom.URL) url.URL {
 	// HTTP(S) records already have the precise serialized URL components.
 	// Keep parser-only projections for other schemes, including Blob URLs.
-	if address.scheme() in ['http', 'https'] {
+	scheme := address.scheme()
+	if scheme in ['http', 'https'] {
 		return address.parsed() or { panic('invalid Fetch request URL') }
+	}
+	// A data: URL has no host and an opaque origin, so no host source,
+	// 'self' or path part can match it, and reports keep only its scheme.
+	// YouTube fetches 82 and 350 KB data: URLs; each request and response
+	// check parsed the whole payload, six times per fetch.
+	if scheme == 'data' && !retain_full_data_url_csp_records {
+		return url.parse('data:,') or { panic('invalid data URL record') }
 	}
 	return url.parse(address.serialize()) or { panic('invalid Fetch request URL') }
 }
