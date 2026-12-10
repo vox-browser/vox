@@ -545,3 +545,24 @@ Lower JavaScriptCore JIT thresholds
 (`JSC_thresholdForJITAfterWarmUp=100`, `=30`, and with earlier DFG
 thresholds) did not change warm loads consistently in alternating pairs;
 they raised process CPU by 20–30%.
+
+### Attr reads without the JSON bridge
+
+The largest bridge operation by total time was `nativeAttribute`: 8,782
+calls per warm load, 38 ms with the query diagnostics on. Most were Attr
+reads from Polymer's template stamping, which walks `element.attributes`
+and reads each Attr's `name` and `value`. Every read was a JSON query that
+replied with the Attr's whole state, including its owner element.
+`b52c7b43f` answers Attr string fields (`__ladybirdAttrField`) and indexed
+attributes (`__ladybirdAttrAt`) natively while no facade edits are pending,
+as `__ladybirdAttributeValue` already did for `getAttribute`. JSON
+`nativeAttribute` calls fell to 4,426 per load (18 ms). In three sampled
+warm visits, bridge overhead was 7% of the main thread's samples, against
+10% before this and the `data:` URL change.
+`VOX_RETAIN_ATTRIBUTE_NODE_JSON_READS=1` is the same-binary control. Ten
+alternating warm pairs could not resolve the change (median 1,431 against
+1,442 ms; faster in 4 of 9 pairs). Five cold rounds against Brave then
+measured Vox at 1,453–1,797 ms (median 1,593) and Brave at 861–920 ms
+(median 880): 1.81×, with process CPU at 2,012 and 1,901 ms. The remaining
+gap is the page's JavaScript and the DOM, style and layout work it drives,
+all on the main thread.
