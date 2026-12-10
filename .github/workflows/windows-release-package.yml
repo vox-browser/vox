@@ -66,7 +66,7 @@ jobs:
           install: >-
             mingw-w64-x86_64-gcc mingw-w64-x86_64-pkgconf mingw-w64-x86_64-icu
             mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-freetype mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-curl mingw-w64-x86_64-python p7zip
+            mingw-w64-x86_64-curl mingw-w64-x86_64-python
             make git
 
       - name: Check the tag against the packaged version
@@ -141,6 +141,12 @@ jobs:
           temp=$(cygpath -u "$RUNNER_TEMP")
           logs="$temp/vox-release-logs"
           mkdir -p Build/windows-release
+          # V starts the Mesa extractor with CreateProcess, which cannot run
+          # MSYS2's p7zip shell wrapper. Use the runner's native 7-Zip from a
+          # path without spaces.
+          mkdir -p "$temp/7zip"
+          cp "/c/Program Files/7-Zip/7z.exe" "/c/Program Files/7-Zip/7z.dll" "$temp/7zip/"
+          export SEVENZIP="$(cygpath -m "$temp/7zip/7z.exe")"
           status=0
           "$temp/guard.exe" 7200000 12288 "$(cygpath -w "$logs/browser.out")" \
             "$(cygpath -w "$logs/browser.err")" "$(cygpath -w "$(command -v sh)")" \
