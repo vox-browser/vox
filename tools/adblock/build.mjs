@@ -95,11 +95,16 @@ const options = {
         // Preserve the pinned vendor sources while using the host's exact
         // integer checksum backend for cold trie validation. Node/build hosts
         // without this callback retain uBO's original JavaScript checksum.
+        // Restoration also hands the host the checksum it expects: the host
+        // may return it for trie views of a snapshot it trusts.
         b.onLoad({filter: /\/(biditrie|hntrie)\.js$/}, async args => {
             const source = await fs.readFile(args.path, 'utf8');
             const anchor = 'const i32Checksum = (buf32) => {\n';
-            if (source.split(anchor).length !== 2) throw new Error(`Unexpected uBO checksum source: ${args.path}`);
-            let contents = source.replace(anchor, anchor + '    if (typeof globalThis.voxAdblockTrieChecksum === \'function\') return globalThis.voxAdblockTrieChecksum(buf32);\n');
+            const validation = 'selfie.checksum !== i32Checksum(selfie.buf32)';
+            if (source.split(anchor).length !== 2 || source.split(validation).length !== 2)
+                throw new Error(`Unexpected uBO checksum source: ${args.path}`);
+            let contents = source.replace(anchor, 'const i32Checksum = (buf32, expected) => {\n    if (typeof globalThis.voxAdblockTrieChecksum === \'function\') return globalThis.voxAdblockTrieChecksum(buf32, expected);\n')
+                .replace(validation, 'selfie.checksum !== i32Checksum(selfie.buf32, selfie.checksum)');
             if (args.path.endsWith('/biditrie.js')) {
                 const copy = '        this.reallocateBuf(byteLength);\n        this.buf32.set(selfie.buf32);\n';
                 if (contents.split(copy).length !== 2) throw new Error('Unexpected uBO trie restoration');

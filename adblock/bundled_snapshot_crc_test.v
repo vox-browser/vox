@@ -42,3 +42,36 @@ fn test_bundled_snapshot_file_skips_only_the_payload_crc() {
 	assert C.vox_adblock_install_bundled_snapshot_file(context, &char(path.str)) == 2
 	C.JSGlobalContextRelease(context)
 }
+
+// Restoration passes each trie's expected checksum. A view of the trusted
+// bundled snapshot returns it unhashed; any other array, or the bundled file
+// with VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT=1, is hashed as before.
+fn test_bundled_snapshot_trie_views_take_the_expected_checksum() {
+	$if !macos {
+		return
+	}
+	directory := os.join_path(os.temp_dir(), 'vox-bundled-snapshot-trie-${os.getpid()}')
+	os.mkdir_all(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	path := os.join_path(directory, 'adblock.snapshot.bin')
+	os.write_file_array(path, os.read_bytes(os.join_path(@DIR, 'engine.snapshot.bin'))!)!
+	previous := os.getenv_opt('VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT')
+	defer {
+		if value := previous { os.setenv('VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT', value, true) }
+		else { os.unsetenv('VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT') }
+	}
+	for verify in [false, true] {
+		if verify { os.setenv('VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT', '1', true) }
+		else { os.unsetenv('VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT') }
+		context := C.JSGlobalContextCreate(unsafe { nil })
+		assert C.vox_adblock_install_bundled_snapshot_file(context, &char(path.str)) == 0
+		view := 'new Uint32Array(voxAdblockSnapshotBytes.buffer, voxAdblockSnapshotBytes.byteOffset, 8)'
+		expected := evaluate_context(context, 'String(voxAdblockTrieChecksum(${view}, 12345))')!
+		hashed := evaluate_context(context, 'String(voxAdblockTrieChecksum(${view}))')!
+		fresh := evaluate_context(context, 'String(voxAdblockTrieChecksum(new Uint32Array(8), 12345))')!
+		assert (expected == '12345') == !verify, 'verify=${verify}: ${expected}'
+		assert hashed != '12345' && fresh != '12345'
+		if verify { assert expected == hashed }
+		C.JSGlobalContextRelease(context)
+	}
+}

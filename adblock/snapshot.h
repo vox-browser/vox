@@ -31,13 +31,21 @@ static JSValueRef vox_adblock_snapshot_error(JSContextRef context,
 
 #include "snapshot_packed.h"
 
+// The private copy of the app bundle's snapshot, which the worker trusts
+// without checking its payload (vox_adblock_install_bundled_snapshot_file).
+VOX_NATIVE_STATE const unsigned char *vox_adblock_trusted_snapshot VOX_NATIVE_STATE_INIT(NULL);
+VOX_NATIVE_STATE size_t vox_adblock_trusted_snapshot_size VOX_NATIVE_STATE_INIT(0);
+
 // Same signed 32-bit djb2/xor hash as uBO's i32Checksum. The original
 // JS fallback remains in the bundle; this host callback validates every word.
+// Restoration passes the checksum it expects as a second argument. For a trie
+// view of the trusted bundled snapshot that is the answer, as for its
+// unchecked payload: hashing the bundled tries read 10.5 MB at every launch.
 static JSValueRef vox_adblock_trie_checksum(JSContextRef context,
         JSObjectRef function, JSObjectRef self, size_t count,
         const JSValueRef arguments[], JSValueRef *exception) {
     (void)function; (void)self;
-    if (count != 1 || JSValueGetTypedArrayType(context, arguments[0], exception)
+    if (count < 1 || count > 2 || JSValueGetTypedArrayType(context, arguments[0], exception)
             != kJSTypedArrayTypeUint32Array) {
         return vox_adblock_snapshot_error(context, "Expected a Uint32Array trie", exception);
     }
@@ -50,6 +58,13 @@ static JSValueRef vox_adblock_trie_checksum(JSContextRef context,
     if (exception && *exception) return JSValueMakeUndefined(context);
     if (length && !base) return vox_adblock_snapshot_error(context, "Missing Uint32Array trie bytes", exception);
     const uint32_t *words = length ? (const uint32_t *)(base + offset) : NULL;
+    if (count == 2 && words && vox_adblock_trusted_snapshot && JSValueIsNumber(context, arguments[1])) {
+        const unsigned char *first = (const unsigned char *)words;
+        if (first >= vox_adblock_trusted_snapshot && length <= SIZE_MAX / 4
+            && (size_t)(first - vox_adblock_trusted_snapshot) <= vox_adblock_trusted_snapshot_size
+            && length * 4 <= vox_adblock_trusted_snapshot_size - (size_t)(first - vox_adblock_trusted_snapshot))
+            return arguments[1];
+    }
     uint32_t hash = 177573u ^ (uint32_t)length;
     // The recurrence is serial; unrolling only removes per-word loop overhead
     // and lets the compiler pair the loads (5 -> 3 instructions per word).
@@ -68,6 +83,10 @@ static JSValueRef vox_adblock_trie_checksum(JSContextRef context,
 // The ArrayBuffer owns this private mapping or malloc allocation until its last
 // JS view dies. A non-null owner records the rounded mapping length.
 static void vox_adblock_release_snapshot(void *bytes, void *context) {
+    if (bytes == (void *)vox_adblock_trusted_snapshot) {
+        vox_adblock_trusted_snapshot = NULL;
+        vox_adblock_trusted_snapshot_size = 0;
+    }
     if (context) {
 #ifdef __APPLE__
         mach_vm_address_t base = (mach_vm_address_t)(uintptr_t)bytes
@@ -158,6 +177,10 @@ static int vox_adblock_install_snapshot_checked(JSGlobalContextRef context,
     void *owner = NULL;
     void *bytes = vox_adblock_copy_snapshot(payload, size, &owner);
     if (!bytes) return 3;
+    if (!verify_crc) {
+        vox_adblock_trusted_snapshot = (const unsigned char *)bytes;
+        vox_adblock_trusted_snapshot_size = size;
+    }
     JSValueRef exception = NULL;
     JSStringRef checksum_key = JSStringCreateWithUTF8CString("voxAdblockTrieChecksum");
     JSObjectRef checksum = JSObjectMakeFunctionWithCallback(context, checksum_key,
