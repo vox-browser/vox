@@ -186,3 +186,79 @@ confirmed Graphite and GPU rasterization, and the traced screenshot matched
 the untraced reduction byte for byte. The full-page comparison keeps the
 original GPU settings and reference. The highest remaining errors in that
 comparison are on the outline of the consent dialog's sign-in button.
+
+## Load time against Brave
+
+`tools/measure_load_against_brave.py` replays the same archive in both
+browsers. Each run uses a fresh profile and cache. The runs use 1200×800 at
+scale 1, take no settle period, and are ready once
+`ytd-feed-nudge-renderer` matches. Both final captures showed the feed and
+the consent dialog. The selector `ytd-masthead` is unsuitable because the
+masthead skeleton matches it before scripts run.
+
+```sh
+sh tools/run_v_tool.sh run_memory_bounded --limit-gib 6 \
+  --lock Build/yt-load-UNIQUE.lock --report Build/yt-load-UNIQUE-guard.json -- \
+  python3 tools/measure_load_against_brave.py \
+    --archive Tests/Browser/Brave/archives/youtube-home-20261208/archive \
+    --output Build/yt-load-UNIQUE --repeat 5 --width 1200 --height 800 \
+    --screenshot-scale 1 --ready-selector ytd-feed-nudge-renderer
+```
+
+On 2026-12-10, a private build of `55a969d6b` (executable
+`11cd0e2ad9df3fe1…`, parallel C, `-prod`) ran five alternating rounds against
+Brave 158.1.100.62 (Chrome/158.0.8127.108). The host load average was 22–50.
+Vox took 3.35–6.21 s from launch to PNG (median 4.83 s), and Brave took
+1.54–2.37 s (median 1.69 s). No round was faster in Vox. The median Vox
+process used 5.1 s of CPU, while Brave's process tree used 3.4 s, spread over
+several processes. Before these changes, the shared bundle from `9f6f81e39`
+measured 7.75 s against Brave's 2.63 s in three rounds at load 100–110.
+Those load conditions differ, so the two cohorts are not a matched A/B.
+
+Main-thread stage counters (`VOX_PROFILE_INSTRUCTIONS=1
+VOX_DIAGNOSTIC_LOAD_STAGES=1 VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1`,
+`tools/summarize_thread_load_stages.py`) changed as follows over two cold
+runs per build:
+
+| Stage | Before | After |
+| --- | ---: | ---: |
+| Box-shadow raster (`paint_leaf_shadow`) | 1.10B, 1.09B | 0.40B, 0.39B |
+| Layout text chunking (`layout_text_chunks`) | 0.83B, 0.82B | 0.11B, 0.16B |
+| Requests for the homepage URL | 2 | 1 |
+
+The first row is `44b035215`, which reuses a search-field inset shadow that
+was rasterized six times. The text-chunking stage had included a LibJS parse
+of the 11 MB application bundle, made for a CSP source location on web-font
+requests; `f28ed7237` removed it. `5f827e991` stopped `<img src="">`
+requests for the document itself. Whole-load totals vary from 25B to 32B
+instructions between runs of the same build, because YouTube's own work
+differs from run to run.
+
+A loop of small DOM operations in a 3-element page, run several thousand
+times, showed where the time goes. Before these changes,
+`classList.contains` took 11.7 µs per call; `55a969d6b` reduces it to about
+2 µs. Other per-call costs were `createElement` about 40 µs, `setAttribute`
+17 µs, `style.width =` 33 µs, and `getBoundingClientRect` on a clean layout
+30–45 µs. An `offsetWidth` read after a style change took about 500 µs, and
+one YouTube load makes about 106 such geometry reads (≈0.74 s). Wall times
+were noisy at this host load. Chromium completes these operations in well
+under a microsecond, except the forced layout, which takes a few
+microseconds. The remaining main-thread work in a cold load is about 11–14B
+instructions of JavaScript and bindings, ~5B for style, 2.6B for parsing the
+3.8 MB stylesheet (0.3B on a repeat visit), 0.8–1.1B for collecting the V
+JavaScript heap, and 0.5–0.9B for absolutely positioned layout.
+
+The remaining gap comes from the following structural costs:
+
+- One load makes about 79,000 JavaScript-to-native calls. Element queries
+  send requests and replies as JSON through `__queryElements`. Each style or
+  attribute write also returns the element's whole attribute state.
+- Recomputing one element's style takes about 400K instructions. A forced
+  layout restyles and lays out more than the change requires.
+- JavaScriptCore re-parses the 11 MB application bundle on every visit. Classic
+  scripts do not use a bytecode cache.
+- Brave runs parsing, raster and compositing on other threads. Vox runs on
+  about one core.
+- The early preload scan stops at 512 KB of markup, while YouTube's HTML is
+  1 MB. As a result, the 11 MB application bundle is requested only when the
+  parser reaches it, at 0.75–1.3 s instead of Brave's 0.22 s.
