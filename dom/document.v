@@ -2140,12 +2140,15 @@ pub type DocumentBackgroundImageRenderingCallback = fn (voidptr, &Element) Image
 
 pub type DocumentBackgroundColorCallback = fn (voidptr, &Element) Color
 
+pub type DocumentBackgroundContainmentCallback = fn (voidptr, &Element) bool
+
 pub struct DocumentBackgroundStyleHook {
 pub:
 	target                     voidptr = unsafe { nil }
 	background_color           DocumentBackgroundColorCallback = unsafe { nil }
 	background_layers          DocumentBackgroundLayersCallback = unsafe { nil }
 	background_image_rendering DocumentBackgroundImageRenderingCallback = unsafe { nil }
+	prevents_body_style_propagation DocumentBackgroundContainmentCallback = unsafe { nil }
 }
 
 // The CSS module owns the typed scroll-margin values. DOM consumes their used
@@ -7177,11 +7180,19 @@ pub fn (d &Document) background_color() Color {
 			if color.a != 0 {
 				return color
 			}
+			if hook.prevents_body_style_propagation != unsafe { nil }
+				&& hook.prevents_body_style_propagation(hook.target, element) {
+				return color_transparent
+			}
 		}
 	}
 	if body := d.body() {
 		element := html_element_as_element(body)
 		if element.as_node().unsafe_layout_node() != none {
+			if hook.prevents_body_style_propagation != unsafe { nil }
+				&& hook.prevents_body_style_propagation(hook.target, element) {
+				return color_transparent
+			}
 			return hook.background_color(hook.target, element)
 		}
 	}

@@ -363,7 +363,8 @@ fn is_canvas_background_source(node &Node) bool {
 		if current.is_root_element() {
 			root_computed := current.computed_values()
 			body_computed := node.computed_values()
-			return root_computed.contain().is_empty() && body_computed.contain().is_empty()
+			return !root_computed.prevents_body_style_propagation()
+				&& !body_computed.prevents_body_style_propagation()
 				&& root_computed.background_layers().len == 0
 				&& root_computed.background_color().a == 0
 		}
@@ -2926,7 +2927,8 @@ fn paintable_box_paint_background(mut root_box BlockBox, root_layout_node &Node,
 	if body_layout_node := direct_body_layout_node(root_layout_node) {
 		root_computed := root_layout_node.computed_values()
 		body_computed := body_layout_node.computed_values()
-		should_use_body := root_computed.contain().is_empty() && body_computed.contain().is_empty()
+		should_use_body := !root_computed.prevents_body_style_propagation()
+			&& !body_computed.prevents_body_style_propagation()
 			&& root_computed.background_layers().len == 0 && root_box.background_color.a == 0
 		if should_use_body {
 			if body_dom_node := body_layout_node.dom_node() {
