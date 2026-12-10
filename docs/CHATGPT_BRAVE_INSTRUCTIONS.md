@@ -73917,3 +73917,62 @@ lower count (17,070,260,811), lower in all seven pairs. Brave's first launch
 (14,492,401,026) is 14.06% below Brave's lowest (16,864,514,543):
 `10 * 14,492,401,026 = 144,924,010,260 <= 9 * 16,864,514,543 =
 151,780,630,887`. All fourteen captures matched.
+
+### Fetch responses in the disk cache (2026-12-10)
+
+The archive replay answers every response with `Connection: close`, so each
+visit opened about 265 connections, one TLS handshake each. A standalone
+libcurl client against the same kind of server spent about 3.5 million
+client instructions per TLS 1.3 handshake on the system LibreSSL (no
+HelloRetryRequest; LibreSSL 3.3.6 cannot resume TLS 1.3 sessions) and about
+0.4 million on a plain request. Vox's disk cache already served public,
+fresh, immutable scripts to Fetch, but only the native resource loader wrote
+entries (35 per visit). ChatGPT's ~250 module chunks load through Fetch and
+were downloaded again on every visit, although 297 of the archive's 311
+responses are `public, max-age=31536000, immutable`.
+
+`86c5b5686` stores Fetch responses that the existing reader would reuse
+(same policy, destination, Accept key and immutability rules;
+`VOX_FETCH_DISK_CACHE_WRITES=0` disables it). Until a bundle with the writer
+is published (production builds fail since 09:34 on the `ui` module rename),
+the repeat visit was measured on bundle `9f6f81e39`, whose reader is
+unchanged: the candidate's private HTTP cache held the previous visit's
+native-loader entries plus disk entries, in the reader's format, for the 249
+cacheable URLs that visit fetched through Fetch. The control's HTTP cache
+started empty, as before. Native, stylesheet and filter-decision seeds were
+remade on this bundle for both arms (load 35–90).
+
+| Pair | Control (empty HTTP cache) | Candidate (returning HTTP cache) |
+| ---: | ---: | ---: |
+| 1 | 15,611,005,187 | 14,686,482,353 |
+| 2 | 15,011,212,184 | 14,301,858,226 |
+| 3 | 15,350,481,298 | 14,232,773,198 |
+| 4 | 15,077,474,005 | 14,329,613,817 |
+| 5 | 15,245,058,139 | 14,199,121,158 |
+| 6 | 15,095,129,857 | 14,300,645,439 |
+| 7 | 15,389,479,339 | 14,665,500,790 |
+
+Candidate median 14,301,858,226 against 15,245,058,139 (−6.19%), lower in
+all seven pairs; the ranges do not overlap. The candidate visits made about
+9 replay requests each instead of about 265.
+
+Matched cohort against Brave with the returning HTTP cache (same seeds and
+bundle, load 35–58):
+
+| Pair | Vox (upper) | Brave (lower) |
+| ---: | ---: | ---: |
+| 1 | 14,257,168,066 | 17,839,599,512 |
+| 2 | 14,481,329,118 | 17,366,819,303 |
+| 3 | 14,350,300,735 | 17,742,008,179 |
+| 4 | 14,447,224,891 | 16,999,840,874 |
+| 5 | 14,456,803,434 | 17,455,684,047 |
+| 6 | 14,194,071,589 | 16,814,179,425 |
+| 7 | 14,336,095,761 | 17,626,061,297 |
+
+Vox's median upper count (14,350,300,735) is 17.79% below Brave's median
+lower count (17,455,684,047), lower in all seven pairs; the highest Vox count
+(14,481,329,118) is 13.87% below Brave's lowest (16,814,179,425). The 10%
+gate holds (`10 * 14,481,329,118 = 144,813,291,180 <= 9 * 16,814,179,425 =
+151,327,614,825`); the requested 20% gate does not
+(`144,813,291,180 > 8 * 16,814,179,425 = 134,513,435,400`). Brave still starts
+with a fresh profile and HTTP cache. All fourteen captures matched.
