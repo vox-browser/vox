@@ -108,6 +108,12 @@ fn (mut context WebGLRenderingContext) allocate_object_id() GLuint {
 }
 
 pub fn (mut context WebGLRenderingContext) set_error(error_value GLenum) {
+	// Loss records its one CONTEXT_LOST_WEBGL directly. Later validation
+	// failures must not produce new errors while commands are being ignored.
+	// Upstream: 2fc6e43fe0709215934d954cd450bee9ea0cb7a9.
+	if context.context_lost_ {
+		return
+	}
 	if context.error_ == no_error {
 		context.error_ = error_value
 	}
