@@ -326,3 +326,43 @@ fn test_fetch_responses_are_stored_only_when_the_script_reader_would_reuse_them(
 	assert browser_script_response_cache_key(request, 200, varied, now, now) == none
 	assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers('public, max-age=600', []), now, now)? == address
 }
+
+// Fetch stores web fonts for the font reader, under HTTP freshness without
+// an immutable declaration, as fonts.gstatic.com serves them.
+fn test_fetch_stores_web_fonts_for_the_font_reader() {
+	previous := os.getenv_opt('LADYBIRD_CACHE_DIR')
+	cache := os.join_path(os.temp_dir(), 'vox-fetch-font-writer-${os.getpid()}-${time.sys_mono_now()}')
+	os.setenv('LADYBIRD_CACHE_DIR', cache, true)
+	defer {
+		if value := previous { os.setenv('LADYBIRD_CACHE_DIR', value, true) } else { os.unsetenv('LADYBIRD_CACHE_DIR') }
+		os.rmdir_all(cache) or {}
+	}
+	address := 'https://fonts.gstatic.com/s/roboto/v51/test.woff2'
+	mut request := fetch.Request.create()
+	request.url_list = [dom.URL{value: address}]
+	request.destination = .font
+	request.mode = .cors
+	request.credentials_mode = .same_origin
+	now := time.now().unix_milli()
+	yearly := fetch_writer_test_headers('public, max-age=31536000', [http.Header{name: 'Access-Control-Allow-Origin', value: '*'}])
+	assert browser_cached_font_response(request) == none
+	if retain_uncached_fetch_fonts {
+		assert browser_script_response_cache_key(request, 200, yearly, now, now) == none
+		return
+	}
+	key := browser_script_response_cache_key(request, 200, yearly, now, now) or { panic('eligible font') }
+	assert key == address
+	body := [u8(0x77), 0x4f, 0x46, 0x32, 0, 1, 0xff, 0x80]
+	store_browser_script_response(key, request, 200, yearly, body, now, now)
+	response := browser_cached_font_response(request) or { panic('stored font is reused') }
+	assert response.body?.bytes() == body
+	assert response.header_list.get('Access-Control-Allow-Origin')? == '*'
+	// The script and ordinary Fetch reader does not answer font requests.
+	assert browser_cached_script_response(request) == none
+	for control in ['private, max-age=31536000', 'public, no-store, max-age=31536000', 'no-cache'] {
+		assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers(control, []), now, now) == none
+	}
+	assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers('public, max-age=31536000', [http.Header{name: 'Vary', value: 'Origin'}]), now, now) == none
+	request.destination = .image
+	assert browser_script_response_cache_key(request, 200, yearly, now, now) == none
+}

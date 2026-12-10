@@ -4,6 +4,7 @@ import adblock
 import cachepolicy
 import fetch
 import http
+import os
 import platform
 import requestserver
 import time
@@ -28,10 +29,10 @@ fn browser_script_response_cache_key(request &fetch.Request, status u16, headers
 	request_time i64, response_time i64) ?string {
 	if status != 200 || request.method != 'GET' { return none }
 	script := request.destination_is_script_like()
-	if (!script && request.destination != none)
-		|| request.current_url().scheme() !in ['http', 'https'] { return none }
-	accept_key := browser_script_response_admission(request, script, status, headers, request_time,
-		response_time)?
+	require_immutable := fetch_disk_cache_requires_immutable(request)?
+	if request.current_url().scheme() !in ['http', 'https'] { return none }
+	accept_key := browser_script_response_admission(request, script, require_immutable, status, headers,
+		request_time, response_time)?
 	address := request.current_url().serialize()
 	if accept_key {
 		return resource_accept_cache_key_for_header(address, request.header_list.get('Accept') or { '*/*' })
@@ -41,8 +42,8 @@ fn browser_script_response_cache_key(request &fetch.Request, status u16, headers
 
 // Whether the response is reusable from disk, and then whether its key must
 // include the request's Accept field. Policy work stays in scratch storage.
-fn browser_script_response_admission(request &fetch.Request, script bool, status u16, headers &http.HeaderList,
-	request_time i64, response_time i64) ?bool {
+fn browser_script_response_admission(request &fetch.Request, script bool, require_immutable bool, status u16,
+	headers &http.HeaderList, request_time i64, response_time i64) ?bool {
 	scratch := platform.begin_thread_scratch('script resource cache admission')
 	defer { scratch.finish() }
 	fields := browser_fetch_response_headers(headers)
@@ -50,7 +51,7 @@ fn browser_script_response_admission(request &fetch.Request, script bool, status
 		status:  u32(status)
 		headers: browser_resource_policy_headers(fields)
 		timing:  cachepolicy.Timing{request_time: request_time, response_time: response_time}
-	}, cachepolicy.ReuseOptions{storage: .disk, require_immutable: !script && request.credentials_mode != .omit},
+	}, cachepolicy.ReuseOptions{storage: .disk, require_immutable: require_immutable},
 		time.now().unix_milli())
 	if !decision.can_reuse() { return none }
 	if !resource_response_varies_on_accept(fields) { return false }
@@ -67,16 +68,33 @@ fn store_browser_script_response(key string, request &fetch.Request, status u16,
 		browser_fetch_response_headers(headers), int(status), request_time, response_time)
 }
 
-// Reuse explicitly public, fresh responses. Scripts follow HTTP freshness as
-// the classic script loader does; credentialed ordinary Fetch entries also
-// require an immutable declaration. Credential-specific variants and
-// revalidation modes keep their network path.
+// Same-binary control: Fetch does not store web fonts in the disk cache.
+const retain_uncached_fetch_fonts = os.getenv('VOX_RETAIN_UNCACHED_FETCH_FONTS') != ''
+
+// Whether a disk entry for this Fetch request needs an immutable declaration,
+// or none when Fetch never stores its destination. Scripts and web fonts
+// follow HTTP freshness, as the classic resource loader does; credentialed
+// ordinary Fetch entries also require an immutable declaration.
+fn fetch_disk_cache_requires_immutable(request &fetch.Request) ?bool {
+	if request.destination_is_script_like() { return false }
+	if destination := request.destination {
+		// browser_cached_font_response reads font entries, but Fetch stored
+		// none: YouTube's web fonts were fetched again on every visit, 100-200
+		// ms after layout first needed them, holding its load event.
+		if destination == .font && !retain_uncached_fetch_fonts { return false }
+		return none
+	}
+	return request.credentials_mode != .omit
+}
+
+// Reuse explicitly public, fresh responses. Credential-specific variants and
+// revalidation modes keep their network path. Fonts have their own reader
+// (browser_cached_font_response).
 fn browser_cached_script_response(request &fetch.Request) ?&fetch.Response {
 	script := request.destination_is_script_like()
-	ordinary_fetch := request.destination == none
-	require_immutable := !script && request.credentials_mode != .omit
-	if (!script && !ordinary_fetch)
-		|| request.current_url().scheme() !in ['http', 'https'] { return none }
+	if !script && request.destination != none { return none }
+	require_immutable := fetch_disk_cache_requires_immutable(request) or { return none }
+	if request.current_url().scheme() !in ['http', 'https'] { return none }
 	address := request.current_url().serialize()
 	accept := request.header_list.get('Accept') or { '*/*' }
 	keys := if script { [resource_accept_cache_key_for_header(address, accept), address] } else { [address] }
