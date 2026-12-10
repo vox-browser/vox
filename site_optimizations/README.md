@@ -70,6 +70,8 @@ retaining the last owner and the original layer order. `stylesheet_layout.v`
 keeps CSSOM's targeted invalidation in charge after an asynchronous sheet
 completes. It preserves broad invalidation for layer changes and other rules
 that require it, without forcing unrelated elements through another style pass.
+YouTube's home page uses the same path for its late onepick and player sheets
+(`VOX_DISABLE_YOUTUBE_STYLESHEET_LAYOUT_REUSE=1` restores the full restyle).
 
 `animation_wakeups.v` avoids redundant animation-only display grants after
 finite CSS effects complete and for scroll timelines driven by input.
