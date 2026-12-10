@@ -288,3 +288,31 @@ fn test_lazy_script_inserted_images_wait_for_the_viewport_through_the_image_load
 	assert loader.transfers.jobs.len == 1 && loader.deferred_lazy_images.len == 1
 	assert app.script_image_requests.len == 0
 }
+
+// YouTube inserts placeholder images with an empty src. An empty or
+// whitespace-only src selects no source, so neither the script-image scan nor
+// the pre-layout read may request the document's own URL as an image.
+fn test_script_inserted_images_with_an_empty_src_request_nothing() {
+	address := dom.URL{value: 'https://script-images.test/feed'}
+	mut document := html.parse_navigation_document('<!doctype html><html><body><div id="feed"></div></body></html>',
+		address, address.origin(), none) or { panic(err) }
+	document.set_scripting_enabled_by_embedder(false)
+	document.set_viewport_rect(dom.Rect{width: 1024, height: 768})
+	defer { document.finalize() }
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close() }
+	mut app := BrowserApp{
+		document:                    document
+		js_runtime:                  runtime
+		background_resource_results: chan PreloadedResource{cap: 2}
+	}
+	mut feed := document.get_element_by_id('feed') or { panic('missing feed') }
+	feed.set_inner_html('<img id="empty" src=""><img id="blank" src=" \n\t">')!
+	empty := document.get_element_by_id('empty') or { panic('missing empty image') }
+	assert image_source_request_url(empty, address.serialize()) == none
+	assert app.request_unsized_script_inserted_images().len == 0
+	assert app.request_script_inserted_images().len == 0
+	assert app.script_image_requests.len == 0
+	assert app.background_resource_pending.len == 0
+	assert address.serialize() !in app.resource_cache
+}
