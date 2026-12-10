@@ -18,6 +18,10 @@ fn C.vox_jsc_preparse_take(group voidptr, h1 u64, h2 u64, length u64, url_hash u
 fn C.vox_jsc_preparse_evaluate_script(context voidptr, script voidptr, exception &voidptr) voidptr
 fn C.vox_jsc_preparse_release_script(script voidptr)
 fn C.vox_jsc_preparse_count(index int) u64
+fn C.vox_jsc_preparse_parsing(h1 u64, h2 u64, length u64, url_hash u64) int
+fn C.vox_jsc_preparse_reserve(length u64, h1 u64, h2 u64, url_hash u64) int
+fn C.vox_jsc_preparse_parse(reservation int, bytes &u8, length u64, url &u8, url_length u64) int
+fn C.vox_jsc_preparse_cancel(reservation int)
 
 const disable_javascript_core_preparse = os.getenv('VOX_DISABLE_JSC_PREPARSE') != ''
 const javascript_core_preparse_diagnostics = os.getenv('VOX_JSC_PREPARSE_DIAGNOSTICS') != ''
@@ -28,7 +32,7 @@ const javascript_core_preparse_minimum_bytes = 32 * 1024
 const javascript_core_preparse_wait_ms = 750
 const javascript_core_preparse_seed = u64(0x9e3779b97f4a7c15)
 
-struct JavaScriptCorePreparseKey {
+pub struct JavaScriptCorePreparseKey {
 	h1     u64
 	h2     u64
 	length u64
@@ -44,6 +48,29 @@ fn javascript_core_preparse_key(code string, url string) JavaScriptCorePreparseK
 	}
 }
 
+// The key of an external classic script whose evaluation a worker may have
+// parsed, or none for scripts the main thread always parses itself.
+pub fn javascript_core_preparse_key_for(code string, url string) ?JavaScriptCorePreparseKey {
+	if code.len < javascript_core_preparse_minimum_bytes || url == '' { return none }
+	$if darwin {
+		$if !vox_v8 ? {
+			if C.vox_jsc_preparse_enabled() == 0 { return none }
+			return javascript_core_preparse_key(code, url)
+		}
+	}
+	return none
+}
+
+// Whether a worker is still parsing the text with this key.
+pub fn (key JavaScriptCorePreparseKey) parsing() bool {
+	$if darwin {
+		$if !vox_v8 ? {
+			return C.vox_jsc_preparse_parsing(key.h1, key.h2, key.length, key.url) != 0
+		}
+	}
+	return false
+}
+
 // Lets fetch workers parse scripts into the calling thread's agent group.
 // Call it on the thread that runs the document runtimes.
 pub fn enable_javascript_core_preparse() bool {
@@ -56,6 +83,43 @@ pub fn enable_javascript_core_preparse() bool {
 		}
 	}
 	return false
+}
+
+// A worker's claim on parsing one text, taken before it publishes the
+// response so the main thread sees the parse in progress.
+pub struct JavaScriptCorePreparseReservation {
+	slot int
+}
+
+// Reserves the parse of `code` from `url`, or none when it is small, parsed,
+// being parsed or already evaluated. Complete or cancel a reservation.
+pub fn reserve_javascript_core_preparse(code string, url string) ?JavaScriptCorePreparseReservation {
+	key := javascript_core_preparse_key_for(code, url) or { return none }
+	$if darwin {
+		$if !vox_v8 ? {
+			slot := C.vox_jsc_preparse_reserve(key.length, key.h1, key.h2, key.url)
+			if slot > 0 { return JavaScriptCorePreparseReservation{slot} }
+		}
+	}
+	return none
+}
+
+// Parses the reserved text on the calling thread. Returns whether the main
+// thread can use the result.
+pub fn (reservation JavaScriptCorePreparseReservation) parse(code string, url string) bool {
+	$if darwin {
+		$if !vox_v8 ? {
+			return C.vox_jsc_preparse_parse(reservation.slot, code.str, u64(code.len), url.str,
+				u64(url.len)) != 0
+		}
+	}
+	return false
+}
+
+pub fn (reservation JavaScriptCorePreparseReservation) cancel() {
+	$if darwin {
+		$if !vox_v8 ? { C.vox_jsc_preparse_cancel(reservation.slot) }
+	}
 }
 
 // Parses a fetched classic script on the calling worker for a later

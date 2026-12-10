@@ -74,13 +74,20 @@ fn fetch_resource_jobs(jobs []ResourceFetchJob, source_url string, wake bool, re
 fn fetch_resource_jobs_with_scope(jobs []ResourceFetchJob, source_url string, wake bool,
 	results chan PreloadedResource, scope &browsernet.RequestScope) {
 	platform.retain_thread_allocations()
-	mut scripts := []PreloadedResource{}
-	defer { preparse_delivered_scripts(scripts, scope) }
 	for index, job in jobs {
 		scope.check() or { return }
 		resource := fetch_resource_job(job, source_url, scope)
-		if !publish_resource_result(resource, results, scope) { return }
-		if job.request_type == 'script' && resource.error == '' { scripts << resource }
+		reservation := reserve_delivered_script_preparse(job.request_type, resource)
+		if !publish_resource_result(resource, results, scope) {
+			if claim := reservation { claim.cancel() }
+			return
+		}
+		// Parse on a thread of its own: this worker's queued requests continue,
+		// and the parser can run the script as soon as possible.
+		if claim := reservation {
+			scope.retain()
+			spawn preparse_delivered_script(claim, resource, scope)
+		}
 		if wake {
 			$if macos {
 				C.native_wake_browser()
@@ -95,14 +102,26 @@ fn fetch_resource_jobs_with_scope(jobs []ResourceFetchJob, source_url string, wa
 	}
 }
 
-// Parse delivered classic scripts into the main thread's JavaScriptCore VM
-// (browserjs/javascript_core_preparse.h), after this worker's batch so no
-// queued request waits for them.
-fn preparse_delivered_scripts(scripts []PreloadedResource, scope &browsernet.RequestScope) {
-	for resource in scripts {
-		if scope.is_cancelled() { return }
-		browserjs.preparse_javascript_core_script(resource.body, resource.url)
+// Claim the parse of a fetched classic script before its response is
+// published, so the script loader sees it in progress
+// (browserjs/javascript_core_preparse.h).
+fn reserve_delivered_script_preparse(request_type string, resource PreloadedResource) ?browserjs.JavaScriptCorePreparseReservation {
+	if request_type != 'script' || resource.error != '' { return none }
+	return browserjs.reserve_javascript_core_preparse(resource.body, resource.url)
+}
+
+// Parse a delivered classic script into the main thread's JavaScriptCore VM.
+// The script loader holds the script back while this runs; wake the browser
+// so it can run it.
+fn preparse_delivered_script(reservation browserjs.JavaScriptCorePreparseReservation,
+	resource PreloadedResource, scope &browsernet.RequestScope) {
+	defer { scope.release() }
+	if scope.is_cancelled() {
+		reservation.cancel()
+	} else {
+		reservation.parse(resource.body, resource.url)
 	}
+	$if macos { C.native_wake_browser() }
 }
 
 fn prepare_delivered_stylesheet(resource PreloadedResource, source_url string) {

@@ -108,3 +108,32 @@ fn test_a_text_evaluated_first_is_not_parsed_again_by_a_late_worker() {
 	// Small scripts stay on the main thread's ordinary path.
 	assert !worker_preparse('1+1', 'https://example.test/small.js')
 }
+
+// Workers reserve before publishing a response; the loader sees the parse
+// in progress until the reservation is parsed or cancelled.
+fn test_reservations_report_parsing_until_parsed_or_cancelled() {
+	$if !darwin { return }
+	$if vox_v8 ? { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	if !enable_javascript_core_preparse() { return }
+	code := preparse_test_script('zeta')
+	url := 'https://example.test/zeta.js'
+	key := javascript_core_preparse_key_for(code, url) or { panic('no key') }
+	assert !key.parsing()
+	claim := reserve_javascript_core_preparse(code, url) or { panic('no reservation') }
+	assert key.parsing()
+	assert reserve_javascript_core_preparse(code, url) == none
+	worker := spawn claim.parse(code, url)
+	assert worker.wait()
+	assert !key.parsing()
+	assert evaluate_with_javascript_core(runtime, ScriptSource{ code: code, url: url, starting_line: 1 },
+		true, true)! == preparse_test_expected('zeta')
+	cancelled_code := preparse_test_script('eta')
+	cancelled := reserve_javascript_core_preparse(cancelled_code, 'https://example.test/eta.js') or { panic('no reservation') }
+	cancelled.cancel()
+	assert !(javascript_core_preparse_key_for(cancelled_code, 'https://example.test/eta.js') or { panic('no key') }).parsing()
+	// A cancelled reservation leaves the text free for a later parse.
+	assert worker_preparse(cancelled_code, 'https://example.test/eta.js')
+	assert javascript_core_preparse_key_for('1+1', url) == none
+}

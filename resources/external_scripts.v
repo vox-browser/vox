@@ -8,6 +8,7 @@ import mimesniff
 import os
 import platform
 import browsernet
+import time
 
 const max_browser_script_fetches = 8
 const defer_script_responses_until_rendering = os.getenv('VOX_DEFER_SCRIPT_RESPONSES_UNTIL_RENDERING') == '1'
@@ -29,6 +30,37 @@ mut:
 	resource  PreloadedResource
 	delayer   dom.DocumentLoadEventDelayer
 	waits_for_preload bool
+	// A fetch worker is parsing this classic script for the main thread
+	// (browserjs/javascript_core_preparse.h). Hold it back, as if still
+	// downloading, until the parse ends or the deadline passes.
+	preparse          ?browserjs.JavaScriptCorePreparseKey
+	preparse_deadline u64
+}
+
+// Same-binary control: evaluate such a script at once and wait inside the
+// evaluation, as before.
+const disable_script_preparse_hold = os.getenv('VOX_DISABLE_SCRIPT_PREPARSE_HOLD') != ''
+
+// Longer than a worker needs for the largest scripts on a loaded host.
+const script_preparse_hold_ns = u64(1000) * 1000 * 1000
+
+fn (mut request BrowserScriptRequest) hold_for_worker_parse(code string) {
+	if disable_script_preparse_hold { return }
+	if model := request.parser_model {
+		if model.script_type() == .module { return }
+	}
+	key := browserjs.javascript_core_preparse_key_for(code, request.url) or { return }
+	if !key.parsing() { return }
+	request.preparse = key
+	request.preparse_deadline = time.sys_mono_now() + script_preparse_hold_ns
+}
+
+// Whether the request still waits for its worker parse.
+fn (mut request BrowserScriptRequest) waits_for_worker_parse() bool {
+	key := request.preparse or { return false }
+	if key.parsing() && time.sys_mono_now() < request.preparse_deadline { return true }
+	request.preparse = none
+	return false
 }
 
 // Own requests by element, rather than by URL: two elements fetching the same
@@ -94,6 +126,24 @@ fn (mut loader BrowserScriptRequestLoader) request_parser_script(model &html.HTM
 	}
 	if resource := preloaded {
 		filtered := filter_preloaded_resource_with_scope(resource, loader.document.url.serialize(), 'script', scope)!
+		if kind != .module && !disable_script_preparse_hold {
+			if key := browserjs.javascript_core_preparse_key_for(filtered.body, resource_url) {
+				if key.parsing() {
+					persistent := platform.enter_persistent()
+					defer { platform.leave_persistent(persistent) }
+					loader.requests << &BrowserScriptRequest{
+						element: element
+						url: resource_url.clone()
+						parser_model: model
+						ready: true
+						resource: resource
+						preparse: key
+						preparse_deadline: time.sys_mono_now() + script_preparse_hold_ns
+					}
+					return
+				}
+			}
+		}
 		if kind == .module {
 			if host := loader.parser_host {
 				host.runtime.preparse_libjs_document_module(resource_url, filtered.body)
@@ -274,6 +324,7 @@ fn (mut loader BrowserScriptRequestLoader) poll(runtime &browserjs.Runtime, mut 
 					if request.url == resource.url && !request.ready && !request.waits_for_preload {
 						request.resource = resource
 						request.ready = true
+						request.hold_for_worker_parse(resource.body)
 					}
 				}
 				// Async scripts execute in completion order, even when several
@@ -304,7 +355,7 @@ fn (mut loader BrowserScriptRequestLoader) execute_ready(runtime &browserjs.Runt
 		mut request := loader.requests[index]
 		if request.completed { continue }
 		if request.ordered && ordered_waiting { continue }
-		if !request.ready {
+		if !request.ready || request.waits_for_worker_parse() {
 			if request.ordered { ordered_waiting = true }
 			continue
 		}

@@ -1193,10 +1193,14 @@ fn fetch_resource_for_results_with_scope(resource_url string, source_url string,
 	platform.retain_thread_allocations()
 	resource := fetch_resource_job(ResourceFetchJob{url: resource_url, request_type: request_type},
 		source_url, scope)
-	if !publish_resource_result(resource, results, scope) { return }
-	if request_type == 'script' && resource.error == '' {
-		$if macos { C.native_wake_browser() }
-		preparse_delivered_scripts([resource], scope)
+	reservation := reserve_delivered_script_preparse(request_type, resource)
+	if !publish_resource_result(resource, results, scope) {
+		if claim := reservation { claim.cancel() }
+		return
+	}
+	if claim := reservation {
+		scope.retain()
+		preparse_delivered_script(claim, resource, scope)
 	}
 }
 

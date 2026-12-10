@@ -170,14 +170,14 @@ static void vox_jsc_preparse_release_all(VoxJSScriptRef *released, int count)
         vox_jsc_preparse_release(released[index]);
 }
 
-// Parses `bytes` (UTF-8) for the main thread unless the same text and URL are
-// already parsed, being parsed or evaluated. Runs on a fetch worker. Returns
-// 1 when this call parsed it.
-static int vox_jsc_preparse_offer(const unsigned char *bytes, size_t length, const char *url,
-    size_t url_length, uint64_t h1, uint64_t h2, uint64_t url_hash)
+// Reserves the parse of a text, unless the same text and URL are already
+// parsed, being parsed or evaluated. Workers reserve before they publish the
+// response, so the main thread sees the parse in progress. Returns the slot
+// number plus one, or 0.
+static int vox_jsc_preparse_reserve(size_t length, uint64_t h1, uint64_t h2, uint64_t url_hash)
 {
 #ifdef __APPLE__
-    if (!vox_jsc_preparse_enabled() || !bytes || length == 0)
+    if (!vox_jsc_preparse_enabled() || length == 0)
         return 0;
     VoxJSScriptRef released[VOX_JSC_PREPARSE_SLOTS + 1];
     int released_count = 0;
@@ -199,12 +199,47 @@ static int vox_jsc_preparse_offer(const unsigned char *bytes, size_t length, con
     }
     pthread_mutex_unlock(&vox_jsc_preparse_mutex);
     vox_jsc_preparse_release_all(released, released_count);
-    if (!slot)
+    return slot ? (int)(slot - vox_jsc_preparse_slots) + 1 : 0;
+#else
+    (void)length; (void)h1; (void)h2; (void)url_hash;
+    return 0;
+#endif
+}
+
+static void vox_jsc_preparse_finish_slot(VoxJSCPreparseSlot *slot, VoxJSScriptRef script, int counted)
+{
+    pthread_mutex_lock(&vox_jsc_preparse_mutex);
+    // A syntax error, an undecodable text or a cancelled reservation frees the
+    // slot: the main thread then evaluates normally and reports any error.
+    slot->script = script;
+    slot->state = script ? VOX_JSC_PREPARSE_READY : VOX_JSC_PREPARSE_FREE;
+    if (counted)
+        vox_jsc_preparse_counts[script ? 0 : 1]++;
+    pthread_cond_broadcast(&vox_jsc_preparse_cond);
+    pthread_mutex_unlock(&vox_jsc_preparse_mutex);
+}
+
+// Releases a reservation that will not be parsed.
+static void vox_jsc_preparse_cancel(int reservation)
+{
+    if (reservation < 1 || reservation > VOX_JSC_PREPARSE_SLOTS)
+        return;
+    vox_jsc_preparse_finish_slot(&vox_jsc_preparse_slots[reservation - 1], NULL, 0);
+}
+
+// Parses a reserved text (UTF-8) on the calling thread. Returns 1 when the
+// main thread can use the result.
+static int vox_jsc_preparse_parse(int reservation, const unsigned char *bytes, size_t length,
+    const char *url, size_t url_length)
+{
+#ifdef __APPLE__
+    if (reservation < 1 || reservation > VOX_JSC_PREPARSE_SLOTS)
         return 0;
+    VoxJSCPreparseSlot *slot = &vox_jsc_preparse_slots[reservation - 1];
     VoxJSScriptRef script = NULL;
     // The main thread decodes source text with the same function, so both
     // sides see identical characters.
-    JSStringRef source = vox_browserjs_source_utf8_string(bytes, length);
+    JSStringRef source = bytes && length ? vox_browserjs_source_utf8_string(bytes, length) : NULL;
     char *terminated = (char *)malloc(url_length + 1);
     if (source && terminated) {
         memcpy(terminated, url, url_length);
@@ -221,19 +256,33 @@ static int vox_jsc_preparse_offer(const unsigned char *bytes, size_t length, con
         free(terminated);
     if (source)
         JSStringRelease(source);
-    pthread_mutex_lock(&vox_jsc_preparse_mutex);
-    // A syntax error or an undecodable text frees the slot: the main thread
-    // then evaluates normally and reports the error itself.
-    slot->script = script;
-    slot->state = script ? VOX_JSC_PREPARSE_READY : VOX_JSC_PREPARSE_FREE;
-    vox_jsc_preparse_counts[script ? 0 : 1]++;
-    pthread_cond_broadcast(&vox_jsc_preparse_cond);
-    pthread_mutex_unlock(&vox_jsc_preparse_mutex);
+    vox_jsc_preparse_finish_slot(slot, script, 1);
     return script != NULL;
 #else
-    (void)bytes; (void)length; (void)url; (void)url_length; (void)h1; (void)h2; (void)url_hash;
+    (void)reservation; (void)bytes; (void)length; (void)url; (void)url_length;
     return 0;
 #endif
+}
+
+// Reserves and parses on the calling worker. Returns 1 when it parsed.
+static int vox_jsc_preparse_offer(const unsigned char *bytes, size_t length, const char *url,
+    size_t url_length, uint64_t h1, uint64_t h2, uint64_t url_hash)
+{
+    int reservation = vox_jsc_preparse_reserve(length, h1, h2, url_hash);
+    return reservation ? vox_jsc_preparse_parse(reservation, bytes, length, url, url_length) : 0;
+}
+
+// Whether a worker is parsing this text now. The script loader holds such a
+// script back, as if still downloading, instead of waiting in evaluation.
+static int vox_jsc_preparse_parsing(uint64_t h1, uint64_t h2, uint64_t length, uint64_t url_hash)
+{
+    if (!vox_jsc_preparse_enabled())
+        return 0;
+    pthread_mutex_lock(&vox_jsc_preparse_mutex);
+    VoxJSCPreparseSlot *slot = vox_jsc_preparse_find(h1, h2, length, url_hash);
+    int parsing = slot && slot->state == VOX_JSC_PREPARSE_PARSING;
+    pthread_mutex_unlock(&vox_jsc_preparse_mutex);
+    return parsing;
 }
 
 // The main thread's lookup before it evaluates a text. Waits up to `wait_ms`
