@@ -21,6 +21,8 @@ for(const name of ["isQuery","isSampler","isTransformFeedback"]){
  if(gl[name](null)!==false)return "null";
  try{gl[name]({});return "brand";}catch(error){if(!(error instanceof TypeError))return "error";}
 }
+const other=__webglContext({bridgeKey:"__created_webgl2_queries_other",width:2,height:2},"webgl2");
+if(gl.isQuery(other.createQuery())||gl.isSampler(other.createSampler())||gl.isTransformFeedback(other.createTransformFeedback())||gl.getError()!==gl.NO_ERROR)return "foreign objects";
 const query=gl.createQuery(),sampler=gl.createSampler(),feedback=gl.createTransformFeedback();
 if(gl.isQuery(query)||!gl.isSampler(sampler)||gl.isTransformFeedback(feedback))return "generated names";
 gl.beginQuery(gl.ANY_SAMPLES_PASSED,query);

@@ -39,7 +39,7 @@ fn test_public_is_shader_source_optional_gate_preserves_other_owner_and_actual_n
 		assert runtime.evaluate_host('gl.isShader(foreign)===false')! == 'true'
 		C.vox_gl_int_parameter(webgl.viewport, &selected[0])
 		assert selected == [i32(9), 10, 11, 12]!
-		assert runtime.evaluate_host('gl.getError()===gl.INVALID_OPERATION')! == 'true'
+		assert runtime.evaluate_host('gl.getError()===gl.NO_ERROR')! == 'true'
 		other.native.make_current()
 		assert runtime.evaluate_host('(function(){try{gl.isShader(Object.create(WebGLShader.prototype));return false}catch(error){return error instanceof TypeError}})()')! == 'true'
 		C.vox_gl_int_parameter(webgl.viewport, &selected[0])
@@ -60,7 +60,7 @@ fn test_public_is_shader_source_optional_gate_preserves_other_owner_and_actual_n
 		assert runtime.evaluate_host('gl.isShader(foreign)===false')! == 'true'
 		C.vox_gl_int_parameter(webgl.viewport, &selected[0])
 		assert selected == [i32(9), 10, 11, 12]!
-		assert runtime.evaluate_host('gl.getError()===gl.INVALID_OPERATION')! == 'true'
+		assert runtime.evaluate_host('gl.getError()===gl.NO_ERROR')! == 'true'
 		owner.native.make_current()
 		for native in reserved[1..] { C.vox_gl_delete_shader(native) }
 		assert runtime.evaluate_host('gl.getError()===gl.NO_ERROR')! == 'true'

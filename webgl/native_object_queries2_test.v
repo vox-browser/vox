@@ -34,11 +34,11 @@ fn test_webgl2_object_queries_reject_foreign_owners_before_native_dispatch() {
 	sampler := other.create_sampler()
 	feedback := other.create_transform_feedback()
 	assert !context.is_query(query)
-	assert context.get_error() == invalid_operation
+	assert context.get_error() == no_error
 	assert !context.is_sampler(sampler)
-	assert context.get_error() == invalid_operation
+	assert context.get_error() == no_error
 	assert !context.is_transform_feedback(feedback)
-	assert context.get_error() == invalid_operation
+	assert context.get_error() == no_error
 	assert other.get_error() == no_error
 }
 

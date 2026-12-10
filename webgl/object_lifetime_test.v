@@ -76,7 +76,7 @@ fn test_object_deletion_is_idempotent_but_foreign_context_is_an_error() {
 	foreign_context.delete_buffer(buffer)
 	assert foreign_context.get_error() == invalid_operation
 	assert !foreign_context.is_buffer(context.create_buffer())
-	assert foreign_context.get_error() == invalid_operation
+	assert foreign_context.get_error() == no_error
 }
 
 fn test_sync_deletion_uses_generation_aware_sync_handle() {
