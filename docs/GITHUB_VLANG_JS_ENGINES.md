@@ -1696,7 +1696,11 @@ trial and the 1.4 pair crossed 500 MB live. The first production
 change used the engine's default Mini VM factor of 1.20.
 
 `7abae9a6b` sets the macOS browser's compact heap default after
-dispatching self-helper process roles. Existing explicit heap-policy
+dispatching self-helper process roles. `7242f790d` later restored the
+ordinary policy by default, because each Mini VM collection is a full one
+and YouTube loads used about 40% more CPU. `VOX_JSC_MINI_VM_GROWTH=1.10`
+selects the compact heap again; see
+[YouTube against Brave](YOUTUBE_BRAVE_PARITY.md#javascriptcore-heap-policy). Existing explicit heap-policy
 settings take precedence. JavaScriptCore defines the remaining JIT and
 heap options, and child processes may inherit the environment.
 The startup test verified overrides and exercised script execution,

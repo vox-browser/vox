@@ -346,3 +346,32 @@ Overflow and Hacker News produced pixel-identical captures in both settings.
 The remaining main-thread waits in a load are JavaScriptCore's GC handoff
 (about 4%) and synchronous GPU readbacks while painting rounded rectangles
 (about 1.4%). Each rectangle is drawn on the GPU and read back on its own.
+
+### JavaScriptCore heap policy
+
+From `7abae9a6b`, the browser forced JavaScriptCore's Mini VM mode with a
+1.10 heap growth factor to lower memory use. Every Mini VM collection is a
+full one. A cold YouTube load ran 26–35 full collections, each re-marking a
+~105 MB heap to free less than 1 MB. `7242f790d` restores the engine's
+ordinary generational policy, which uses 8 mostly eden collections.
+`VOX_JSC_MINI_VM_GROWTH=1.10` brings back the compact heap. Setting `JSC_*`
+variables in the launch environment does not reproduce the startup path,
+because the browser's VM then kept the ordinary eden budgets.
+
+Each Mini VM factor in the table below was set through the browser's own
+startup path. All runs used the same binary.
+
+| Policy | Collections | Process CPU (2 runs) | Peak RSS (2 runs) |
+| --- | --- | ---: | ---: |
+| Mini VM 1.10 (former default) | 26–29 full | 6,194 / 3,884 ms | 820 / 971 MiB |
+| Mini VM 1.5 | 16–18 full | 6,556 / 3,513 ms | 914 / 963 MiB |
+| Mini VM 2.0 | 15 full | 4,959 / 3,493 ms | 955 / 1,038 MiB |
+| Ordinary (new default) | 8, mostly eden | 2,768 / 3,345 ms | 1,062 / 1,035 MiB |
+
+Five alternating cold rounds against Brave then measured Vox at 2.02–3.28 s
+(median 2.19 s) and Brave at 1.18–1.38 s (median 1.23 s), a 1.77× ratio.
+Vox used a median of 2,630 ms of process CPU, close to Brave's process
+tree at 2,589 ms. Most of the remaining gap is that Brave spreads that work
+across cores. The memory cost of the ordinary policy is about 70–120 MiB of
+peak RSS on YouTube. On GitHub, the compact mode had saved about 56 MB of
+settled footprint (see [GitHub JS engines](GITHUB_VLANG_JS_ENGINES.md)).
