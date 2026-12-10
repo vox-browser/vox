@@ -73859,3 +73859,30 @@ count 14,377,270,618 against Brave median lower count 16,963,613,725
 (−15.25%), Vox lower in all seven pairs; highest Vox 14,532,138,305 against
 lowest Brave 16,901,019,572 (−14.02%; `10 * 14,532,138,305 = 145,321,383,050
 <= 9 * 16,901,019,572 = 152,109,176,148`). All fourteen captures matched.
+
+### Compiled stylesheets in the browser (2026-12-10)
+
+`9876944f4` keeps the converted rule tree in compiled stylesheet files.
+With `VOX_CSS_CACHE_DIAGNOSTICS=1`, a seeded repeat visit replays both of
+ChatGPT's compiled sheets (163 and 1,067 rules) without tokenizing them. A
+whole-process sample of a repeat visit put the remaining stylesheet work at
+about 1% of the busy main thread: opening the file (its content hash covers
+about 8 MB of images, mostly first-touch page faults) and replaying rules.
+
+Same-bundle cohort (bundle `2a395777e`, control `VOX_CSS_CACHE=0`, native and
+filter-decision caches seeded for both arms, load 10–14): candidate median
+14,396,537,907 against control 15,060,819,589 (−4.41%, lower in all seven
+pairs). The job harness first overrode the control's `VOX_CSS_CACHE=0` with
+the seeded cache directory in its full-cache mode; that cohort (+0.20%)
+compared two cached arms and was discarded. Earlier repeat-visit cohorts
+never disabled the cache, so their results include it.
+
+| Pair | Control (no compiled stylesheets) | Candidate |
+| ---: | ---: | ---: |
+| 1 | 15,032,519,418 | 14,527,788,982 |
+| 2 | 15,060,819,589 | 14,502,937,908 |
+| 3 | 15,027,166,688 | 14,259,021,748 |
+| 4 | 15,180,276,740 | 14,495,249,029 |
+| 5 | 15,148,754,343 | 14,396,537,907 |
+| 6 | 14,896,306,297 | 14,180,879,908 |
+| 7 | 15,178,696,821 | 14,336,420,984 |
