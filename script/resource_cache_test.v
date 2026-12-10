@@ -15,7 +15,7 @@ fn script_cache_test_headers() []adblock.ResponseHeader {
 		adblock.ResponseHeader{name:'Date',value:time.utc().http_header_string()}]
 }
 
-fn test_cached_scripts_require_public_fresh_immutable_response_and_actual_provenance() {
+fn test_cached_scripts_require_public_fresh_response_and_actual_provenance() {
 	previous := os.getenv_opt('LADYBIRD_CACHE_DIR')
 	cache := os.join_path(os.temp_dir(), 'vox-script-cache-${os.getpid()}-${time.sys_mono_now()}')
 	os.setenv('LADYBIRD_CACHE_DIR', cache, true)
@@ -53,12 +53,18 @@ fn test_cached_scripts_require_public_fresh_immutable_response_and_actual_proven
 		assert browser_cached_script_response(request) == none
 		request.header_list = http.HeaderList.create()
 	}
-	for control in ['private, max-age=31536000, immutable','public, max-age=31536000','public, max-age=31536000, immutable, no-cache','public, immutable, max-age=0','public, immutable, max-age=9223372036854775807'] {
+	for control in ['private, max-age=31536000, immutable','public, max-age=31536000, immutable, no-cache','public, immutable, max-age=0','public, immutable, max-age=9223372036854775807'] {
 		mut changed := headers.clone()
 		changed[1] = adblock.ResponseHeader{name:'Cache-Control',value:control}
 		cache_resource_response_headers_with_status(address,address,'module',changed,200)
 		assert browser_cached_script_response(request) == none
 	}
+	// A public, fresh script needs no immutable declaration, as in the classic
+	// script loader.
+	mut mutable_policy := headers.clone()
+	mutable_policy[1] = adblock.ResponseHeader{name:'Cache-Control',value:'public, max-age=31536000'}
+	cache_resource_response_headers_with_status(address,address,'module',mutable_policy,200)
+	assert browser_cached_script_response(request) != none
 	for extra in [adblock.ResponseHeader{name:'Vary',value:'Cookie'},adblock.ResponseHeader{name:'Set-Cookie',value:'key=value'},adblock.ResponseHeader{name:'Age',value:'31536000'}] {
 		mut changed := headers.clone()
 		changed << extra
@@ -290,7 +296,8 @@ fn test_fetch_responses_are_stored_only_when_the_script_reader_would_reuse_them(
 	assert response.body?.bytes().bytestr() == 'export const chunk=7;'
 	assert response.header_list.get('Cache-Control')? == 'public, max-age=31536000, immutable'
 	// Responses the reader would refuse are never admitted.
-	for control in ['public, max-age=31536000', 'private, max-age=31536000, immutable',
+	assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers('public, max-age=31536000', []), now, now) != none
+	for control in ['private, max-age=31536000, immutable',
 		'public, max-age=31536000, immutable, no-store', 'no-cache'] {
 		assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers(control, []), now, now) == none
 	}

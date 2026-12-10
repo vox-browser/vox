@@ -50,7 +50,7 @@ fn browser_script_response_admission(request &fetch.Request, script bool, status
 		status:  u32(status)
 		headers: browser_resource_policy_headers(fields)
 		timing:  cachepolicy.Timing{request_time: request_time, response_time: response_time}
-	}, cachepolicy.ReuseOptions{storage: .disk, require_immutable: script || request.credentials_mode != .omit},
+	}, cachepolicy.ReuseOptions{storage: .disk, require_immutable: !script && request.credentials_mode != .omit},
 		time.now().unix_milli())
 	if !decision.can_reuse() { return none }
 	if !resource_response_varies_on_accept(fields) { return false }
@@ -67,13 +67,14 @@ fn store_browser_script_response(key string, request &fetch.Request, status u16,
 		browser_fetch_response_headers(headers), int(status), request_time, response_time)
 }
 
-// Reuse explicitly public, fresh responses. Scripts additionally require an
-// immutable declaration; credentialed Fetch entries require one as well.
-// Credential-specific variants and revalidation modes keep their network path.
+// Reuse explicitly public, fresh responses. Scripts follow HTTP freshness as
+// the classic script loader does; credentialed ordinary Fetch entries also
+// require an immutable declaration. Credential-specific variants and
+// revalidation modes keep their network path.
 fn browser_cached_script_response(request &fetch.Request) ?&fetch.Response {
 	script := request.destination_is_script_like()
 	ordinary_fetch := request.destination == none
-	require_immutable := script || request.credentials_mode != .omit
+	require_immutable := !script && request.credentials_mode != .omit
 	if (!script && !ordinary_fetch)
 		|| request.current_url().scheme() !in ['http', 'https'] { return none }
 	address := request.current_url().serialize()

@@ -118,6 +118,10 @@ fn adapt_browser_resource_cache_entry(entry cachepolicy.DiskEntry, own bool) Bro
 	}
 }
 
+// Classic scripts follow the same freshness rules as other subresources: a
+// public, fresh response is reused without `immutable`, as HTTP caching and
+// Chromium do. Requiring `immutable` made every visit download YouTube's
+// 11 MB application script again, although it is public for a year.
 fn cached_browser_resource_candidate(path string, resolved string, filtered_url string,
 	owner_url string, request_type string, generic_key bool) !PreloadedResource {
 	// Keep the verified body in this lookup until it can satisfy the request.
@@ -149,7 +153,7 @@ fn cached_browser_resource_candidate(path string, resolved string, filtered_url 
 	filter_browser_response_headers(final_request, entry.headers)!
 	if generic_key && resource_response_varies_on_accept(entry.headers) { return PreloadedResource{} }
 	decision := cachepolicy.evaluate(cachepolicy.Request{}, entry.metadata,
-		cachepolicy.ReuseOptions{storage: .disk, require_immutable: request_type == 'script'},
+		cachepolicy.ReuseOptions{storage: .disk},
 		time.now().unix_milli())
 	if !decision.can_reuse() { return PreloadedResource{} }
 	timing := entry.metadata.timing or { return PreloadedResource{} }
@@ -180,7 +184,7 @@ fn reusable_browser_resource(resource PreloadedResource, request_type string) bo
 		status: u32(resource.status_code)
 		headers: browser_resource_policy_headers(resource.response_headers)
 		timing: cachepolicy.Timing{request_time: resource.request_time, response_time: resource.response_time}
-	}, cachepolicy.ReuseOptions{storage: .disk, require_immutable: request_type == 'script'},
+	}, cachepolicy.ReuseOptions{storage: .disk},
 		time.now().unix_milli()).can_reuse()
 }
 

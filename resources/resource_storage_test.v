@@ -113,18 +113,18 @@ fn test_ineligible_cache_body_retires_with_lookup_and_accepted_snapshot_survives
 	body := 'window.cacheOwner = 1;\n'.repeat(32768) + '\x00end'
 	cache_resource_response_headers_with_status(address, address, body, [
 		adblock.ResponseHeader{ name: 'Cache-Control', value: 'public, max-age=60' },
+		adblock.ResponseHeader{ name: 'Vary', value: 'Origin' },
 		adblock.ResponseHeader{ name: 'Date', value: time.utc().http_header_string() },
 	], 200)
-	// A fresh response without immutable is usable by the image path. The
-	// script path must reject it before handing a body to its caller.
-	assert cached_browser_resource_response(address, address, address, 'image')!.body == body
+	// The disk keys do not contain Origin: a response that varies on it must
+	// be rejected before its body reaches the caller.
 	before := platform.thread_arena_usage().used
 	for _ in 0 .. 8 {
 		cached_browser_resource_response(address, address, address, 'script') or {
 			assert err.code() == browser_cache_miss_code
 			continue
 		}
-		panic('non-immutable script escaped its lookup')
+		panic('Origin-varying script escaped its lookup')
 	}
 	$if prealloc {
 		growth := platform.thread_arena_usage().used - before
@@ -140,4 +140,33 @@ fn test_ineligible_cache_body_retires_with_lookup_and_accepted_snapshot_survives
 	assert response.body == body
 	assert response.final_url == address
 	assert response.response_headers.any(it.value == 'public, max-age=60, immutable')
+}
+
+// A public, fresh script is reused from disk without `immutable`, like other
+// subresources. YouTube's application script is public for a year.
+fn test_fresh_public_scripts_are_reused_without_immutable() {
+	previous := os.getenv_opt('LADYBIRD_CACHE_DIR')
+	cache := os.join_path(os.temp_dir(), 'vox-cache-fresh-script-${os.getpid()}-${time.sys_mono_now()}')
+	os.setenv('LADYBIRD_CACHE_DIR', cache, true)
+	defer {
+		if value := previous { os.setenv('LADYBIRD_CACHE_DIR', value, true) }
+		else { os.unsetenv('LADYBIRD_CACHE_DIR') }
+		os.rmdir_all(cache) or {}
+	}
+	address := 'https://cache.example/app.js'
+	cache_resource_response_headers_with_status(address, address, 'window.app = 1;', [
+		adblock.ResponseHeader{ name: 'Cache-Control', value: 'public, max-age=31536000' },
+		adblock.ResponseHeader{ name: 'Vary', value: 'Accept-Encoding' },
+		adblock.ResponseHeader{ name: 'Date', value: time.utc().http_header_string() },
+	], 200)
+	assert cached_browser_resource_response(address, address, address, 'script')!.body == 'window.app = 1;'
+	assert disk_cached_browser_resource(address, address, 'script')?.body == 'window.app = 1;'
+	// Private, stale and no-cache responses keep their network path.
+	for control in ['private, max-age=60', 'public, max-age=0', 'public, max-age=60, no-cache'] {
+		cache_resource_response_headers_with_status(address, address, 'window.app = 2;', [
+			adblock.ResponseHeader{ name: 'Cache-Control', value: control },
+			adblock.ResponseHeader{ name: 'Date', value: time.utc().http_header_string() },
+		], 200)
+		assert disk_cached_browser_resource(address, address, 'script') == none, control
+	}
 }
