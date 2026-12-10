@@ -8,6 +8,8 @@
 module weblocks
 
 import dom
+import storageapi
+import url as liburl
 
 pub enum LockMode {
 	shared
@@ -54,7 +56,7 @@ pub fn fulfilled_callback_result(value string) LockCallbackResult {
 
 pub fn rejected_callback_result(reason string) LockCallbackResult {
 	return LockCallbackResult{
-		state: .rejected
+		state:  .rejected
 		reason: reason
 	}
 }
@@ -80,7 +82,7 @@ fn LockPromise.pending() &LockPromise {
 
 fn LockPromise.rejected(reason string) &LockPromise {
 	return &LockPromise{
-		state_: .rejected
+		state_:  .rejected
 		reason_: reason
 	}
 }
@@ -152,7 +154,7 @@ fn LockQueryPromise.pending() &LockQueryPromise {
 
 fn LockQueryPromise.rejected(reason string) &LockQueryPromise {
 	return &LockQueryPromise{
-		state_: .rejected
+		state_:  .rejected
 		reason_: reason
 	}
 }
@@ -172,7 +174,11 @@ pub fn (promise &LockQueryPromise) reason() string {
 @[heap]
 pub struct LockEnvironment {
 pub:
-	client_id string
+	client_id           string
+	storage_environment ?storageapi.StorageEnvironment
+	// Embeddings share a create_lock_agent() id across a worker's environments.
+	// Zero creates a distinct agent for this standalone environment model.
+	agent_id u64
 pub mut:
 	fully_active bool = true
 mut:
@@ -182,6 +188,7 @@ mut:
 @[heap]
 pub struct LockData {
 pub:
+	id_              u64
 	client_id        string
 	manager          &LockManager
 	mode_            LockMode
@@ -233,6 +240,7 @@ pub fn (lock_data &LockData) waiting_promise() &LockPromise {
 @[heap]
 pub struct LockRequest {
 pub:
+	id_          u64
 	client_id_   string
 	manager_     &LockManager
 	name_        string
@@ -282,6 +290,13 @@ pub fn (mut request LockRequest) set_abort_algorithm_id(id ?u64) {
 	request.abort_algorithm_id_ = id
 }
 
+fn (mut request LockRequest) remove_abort_algorithm() {
+	if mut signal := request.signal_ {
+		if id := request.abort_algorithm_id_ { signal.remove_abort_algorithm(id) }
+	}
+	request.abort_algorithm_id_ = none
+}
+
 enum WebLocksTaskKind {
 	request_lock
 	invoke_callback
@@ -292,8 +307,8 @@ enum WebLocksTaskKind {
 
 struct WebLocksTask {
 	kind          WebLocksTaskKind
-	request       &LockRequest = unsafe { nil }
-	lock_data     &LockData = unsafe { nil }
+	request       &LockRequest      = unsafe { nil }
+	lock_data     &LockData         = unsafe { nil }
 	query_promise &LockQueryPromise = unsafe { nil }
 	null_lock     bool
 }
@@ -301,18 +316,46 @@ struct WebLocksTask {
 @[heap]
 pub struct LockManager {
 pub:
-	environment &LockEnvironment
+	environment  &LockEnvironment
+	owner_id_    u64
+	agent_id_    u64
+	storage_key_ ?string
 mut:
-	held_lock_set_          []&LockData
-	lock_request_queue_map_ map[string][]&LockRequest
-	lock_tasks              []WebLocksTask
-	callback_tasks          []WebLocksTask
+	held_lock_set_ []&LockData
+	requests_      map[u64]&LockRequest
+	lock_tasks     []WebLocksTask
+	callback_tasks []WebLocksTask
 }
 
 pub fn LockManager.create(environment &LockEnvironment) &LockManager {
+	owner_id, agent_id := register_lock_owner(environment.agent_id)
 	return &LockManager{
-		environment: environment
+		environment:  environment
+		owner_id_:    owner_id
+		agent_id_:    agent_id
+		storage_key_: storage_key_for_locks(environment)
 	}
+}
+
+fn storage_key_for_locks(environment &LockEnvironment) ?string {
+	storage_environment := environment.storage_environment or { return none }
+	key := storageapi.obtain_a_storage_key(storage_environment) or { return none }
+	origin := key.origin
+	if origin is liburl.OriginTuple {
+		// Match typed same-origin equality (including host variants and an
+		// absent scheme); an ASCII origin serialization alone loses those.
+		scheme := origin.scheme or { '' }
+		host_kind := match origin.host {
+			liburl.Ipv4Host { 'ipv4' }
+			liburl.Ipv6Host { 'ipv6' }
+			liburl.OpaqueHost { 'opaque' }
+			string { 'domain' }
+		}
+		host := origin.host.serialize()
+		port := if value := origin.port { value.str() } else { 'none' }
+		return '${origin.scheme != none}/${scheme.len}:${scheme}/${host_kind}/${host.len}:${host}/${port}'
+	}
+	return none
 }
 
 // https://w3c.github.io/web-locks/#obtain-a-lock-manager
@@ -334,11 +377,50 @@ pub fn (manager &LockManager) held_lock_set() []&LockData {
 }
 
 pub fn (manager &LockManager) lock_request_queue_map() map[string][]&LockRequest {
-	return manager.lock_request_queue_map_.clone()
+	mut queues := map[string][]&LockRequest{}
+	for _, request in manager.requests_ {
+		mut queue := queues[request.name_] or { []&LockRequest{} }
+		queue << request
+		queues[request.name_] = queue
+	}
+	return queues
 }
 
 pub fn (manager &LockManager) pending_lock_count(name string) int {
-	return (manager.lock_request_queue_map_[name] or { []&LockRequest{} }).len
+	key := manager.storage_key_ or { return 0 }
+	return shared_lock_pending_count(key, name)
+}
+
+pub fn (manager &LockManager) agent_id() u64 {
+	return manager.agent_id_
+}
+
+// The embedding calls this during document unload or worker shutdown. A worker
+// owner can instead call terminate_lock_agent() without touching this heap.
+pub fn (mut manager LockManager) terminate_remaining_locks_and_requests() {
+	if manager.environment.agent_id == 0 {
+		terminate_lock_agent(manager.agent_id_)
+	} else {
+		terminate_lock_owner(manager.owner_id_)
+	}
+	manager.forget_local_lock_objects()
+}
+
+fn (mut manager LockManager) forget_local_lock_objects() {
+	for _, request in manager.requests_ {
+		mut mutable_request := unsafe { &LockRequest(request) }
+		mutable_request.remove_abort_algorithm()
+	}
+	for task in manager.callback_tasks {
+		if !isnil(task.request) {
+			mut request := unsafe { &LockRequest(task.request) }
+			request.remove_abort_algorithm()
+		}
+	}
+	manager.requests_.clear()
+	manager.held_lock_set_.clear()
+	manager.lock_tasks.clear()
+	manager.callback_tasks.clear()
 }
 
 pub fn (manager &LockManager) relevant_realm() &LockEnvironment {
@@ -364,9 +446,18 @@ pub fn (mut manager LockManager) queue_web_locks_task_on_relevant_event_loop(tas
 
 pub fn (manager &LockManager) has_queued_tasks() bool {
 	return manager.lock_tasks.len > 0 || manager.callback_tasks.len > 0
+		|| lock_owner_has_notices(manager.owner_id_)
 }
 
 pub fn (mut manager LockManager) run_next_task() bool {
+	if !lock_owner_active(manager.owner_id_) {
+		manager.forget_local_lock_objects()
+		return false
+	}
+	if kind, id := take_lock_notice(manager.owner_id_) {
+		manager.act_on_lock_notice(kind, id)
+		return true
+	}
 	if manager.lock_tasks.len > 0 {
 		task := manager.lock_tasks[0]
 		manager.lock_tasks.delete(0)
@@ -414,6 +505,9 @@ pub fn (mut manager LockManager) request(name string, options LockOptions, callb
 	if !manager.environment.fully_active {
 		return LockPromise.rejected('InvalidStateError: Document is not fully active')
 	}
+	if manager.storage_key_ == none {
+		return LockPromise.rejected('SecurityError: This environment has no storage key for locks')
+	}
 	if name.starts_with('-') {
 		return LockPromise.rejected("NotSupportedError: Lock names starting with '-' are reserved")
 	}
@@ -445,9 +539,12 @@ pub fn (mut manager LockManager) query() &LockQueryPromise {
 	if !manager.environment.fully_active {
 		return LockQueryPromise.rejected('InvalidStateError: Document is not fully active')
 	}
+	if manager.storage_key_ == none {
+		return LockQueryPromise.rejected('SecurityError: This environment has no storage key for locks')
+	}
 	promise := LockQueryPromise.pending()
 	manager.queue_web_locks_task(WebLocksTask{
-		kind: .snapshot_lock_state
+		kind:          .snapshot_lock_state
 		query_promise: promise
 	})
 	return promise
@@ -456,15 +553,16 @@ pub fn (mut manager LockManager) query() &LockQueryPromise {
 // https://w3c.github.io/web-locks/#request-a-lock
 pub fn (mut manager LockManager) request_lock(promise &LockPromise, callback LockGrantedCallback, name string, mode LockMode, if_available bool, steal bool, signal ?&dom.AbortSignal) &LockRequest {
 	mut request := &LockRequest{
-		client_id_: manager.environment.client_id
-		manager_: manager
-		name_: name
-		mode_: mode
-		callback_: callback
-		promise_: promise
-		signal_: signal
+		id_:          next_lock_entry_id()
+		client_id_:   manager.environment.client_id
+		manager_:     manager
+		name_:        name
+		mode_:        mode
+		callback_:    callback
+		promise_:     promise
+		signal_:      signal
 		if_available: if_available
-		steal: steal
+		steal:        steal
 	}
 	if mut abort_signal := signal {
 		request_pointer := request
@@ -475,75 +573,76 @@ pub fn (mut manager LockManager) request_lock(promise &LockPromise, callback Loc
 		})
 		request.set_abort_algorithm_id(algorithm_id)
 	}
+	manager.requests_[request.id_] = request
 	manager.queue_web_locks_task(WebLocksTask{
-		kind: .request_lock
+		kind:    .request_lock
 		request: request
 	})
 	return request
 }
 
 fn (mut manager LockManager) run_request_lock(request &LockRequest) {
-	mut queue := get_lock_request_queue(manager.lock_request_queue_map_, request.name_)
-	if request.steal {
-		mut retained := []&LockData{}
-		for held_lock in manager.held_lock_set_ {
-			if held_lock.name_ == request.name_ {
-				mut released := unsafe { &LockPromise(held_lock.released_promise) }
-				released.reject('AbortError: Lock was stolen')
-			} else {
-				retained << held_lock
-			}
-		}
-		manager.held_lock_set_ = retained
-		queue.prepend(request)
-	} else {
-		if request.if_available && !request.is_grantable(queue) {
+	key := manager.storage_key_ or { return }
+	match request_shared_lock(key, request, manager.owner_id_) {
+		.enqueued {}
+		.not_grantable {
+			manager.requests_.delete(request.id_)
 			manager.queue_web_locks_task_on_relevant_event_loop(WebLocksTask{
-				kind: .invoke_callback
-				request: request
+				kind:      .invoke_callback
+				request:   request
 				null_lock: true
 			})
-			return
 		}
-		queue << request
+		.agent_ended { manager.requests_.delete(request.id_) }
 	}
-	manager.lock_request_queue_map_[request.name_] = queue
-	manager.process_lock_request_queue(request.name_)
 }
 
 // https://w3c.github.io/web-locks/#process-the-lock-request-queue
 pub fn (mut manager LockManager) process_lock_request_queue(name string) {
-	mut queue := get_lock_request_queue(manager.lock_request_queue_map_, name)
-	for queue.len > 0 {
-		request := queue[0]
-		if !request.is_grantable(queue) {
-			break
+	key := manager.storage_key_ or { return }
+	process_shared_lock_queue(key, name)
+}
+
+fn (mut manager LockManager) act_on_lock_notice(kind LockNoticeKind, id u64) {
+	if kind == .steal {
+		for held_lock in manager.held_lock_set_ {
+			if held_lock.id_ == id {
+				mut released := unsafe { &LockPromise(held_lock.released_promise) }
+				released.reject('AbortError: Lock was stolen')
+				manager.held_lock_set_ = manager.held_lock_set_.filter(it.id_ != id)
+				return
+			}
 		}
-		queue.delete(0)
-		waiting := LockPromise.pending()
-		lock_data := &LockData{
-			client_id: request.client_id_
-			manager: manager
-			mode_: request.mode_
-			name_: request.name_
-			released_promise: request.promise_
-			waiting_promise: waiting
-		}
-		manager.held_lock_set_ << lock_data
-		manager.queue_web_locks_task_on_relevant_event_loop(WebLocksTask{
-			kind: .invoke_callback
-			request: request
-			lock_data: lock_data
-		})
+		return
 	}
-	manager.lock_request_queue_map_[name] = queue
+	request := manager.requests_[id] or {
+		release_shared_lock(id, manager.owner_id_)
+		return
+	}
+	manager.requests_.delete(id)
+	waiting := LockPromise.pending()
+	lock_data := &LockData{
+		id_:              id
+		client_id:        request.client_id_
+		manager:          manager
+		mode_:            request.mode_
+		name_:            request.name_
+		released_promise: request.promise_
+		waiting_promise:  waiting
+	}
+	manager.held_lock_set_ << lock_data
+	manager.queue_web_locks_task_on_relevant_event_loop(WebLocksTask{
+		kind:      .invoke_callback
+		request:   request
+		lock_data: lock_data
+	})
 }
 
 fn (mut manager LockManager) invoke_callback(request &LockRequest, lock_data &LockData, null_lock bool) {
 	mut released := unsafe { &LockPromise(request.promise_) }
-	released.callback_invocations_++
-	released.last_callback_had_lock_ = !null_lock
 	if null_lock {
+		released.callback_invocations_++
+		released.last_callback_had_lock_ = false
 		result := request.callback_(none)
 		manager.apply_callback_result(mut released, result, unsafe { nil })
 		return
@@ -551,16 +650,16 @@ fn (mut manager LockManager) invoke_callback(request &LockRequest, lock_data &Lo
 	if signal := request.signal_ {
 		if signal.aborted() {
 			manager.queue_web_locks_task(WebLocksTask{
-				kind: .release_lock
+				kind:      .release_lock
 				lock_data: lock_data
 			})
 			return
 		}
-		if algorithm_id := request.abort_algorithm_id_ {
-			mut mutable_signal := unsafe { &dom.AbortSignal(signal) }
-			mutable_signal.remove_abort_algorithm(algorithm_id)
-		}
+		mut mutable_request := unsafe { &LockRequest(request) }
+		mutable_request.remove_abort_algorithm()
 	}
+	released.callback_invocations_++
+	released.last_callback_had_lock_ = true
 	result := request.callback_(Lock.create(lock_data))
 	mut waiting := unsafe { &LockPromise(lock_data.waiting_promise) }
 	manager.apply_callback_result(mut waiting, result, lock_data)
@@ -575,7 +674,7 @@ fn (mut manager LockManager) apply_callback_result(mut promise LockPromise, resu
 			promise.resolve(result.value)
 			if !isnil(lock_data) {
 				manager.queue_web_locks_task(WebLocksTask{
-					kind: .release_lock
+					kind:      .release_lock
 					lock_data: lock_data
 				})
 			}
@@ -584,7 +683,7 @@ fn (mut manager LockManager) apply_callback_result(mut promise LockPromise, resu
 			promise.reject(result.reason)
 			if !isnil(lock_data) {
 				manager.queue_web_locks_task(WebLocksTask{
-					kind: .release_lock
+					kind:      .release_lock
 					lock_data: lock_data
 				})
 			}
@@ -595,7 +694,7 @@ fn (mut manager LockManager) apply_callback_result(mut promise LockPromise, resu
 // Settles the promise returned by a callback that previously reported pending.
 pub fn (mut manager LockManager) settle_callback_result(released_promise &LockPromise, result LockCallbackResult) bool {
 	for held_lock in manager.held_lock_set_ {
-		if held_lock.released_promise == released_promise {
+		if voidptr(held_lock.released_promise) == voidptr(released_promise) {
 			mut waiting := unsafe { &LockPromise(held_lock.waiting_promise) }
 			if !waiting.awaiting_callback_result_ {
 				return false
@@ -615,7 +714,8 @@ pub fn (mut manager LockManager) settle_callback_result(released_promise &LockPr
 // https://w3c.github.io/web-locks/#release-the-lock
 pub fn (lock_data &LockData) release_lock() {
 	mut manager := unsafe { &LockManager(lock_data.manager) }
-	manager.held_lock_set_ = manager.held_lock_set_.filter(it != lock_data)
+	manager.held_lock_set_ = manager.held_lock_set_.filter(it.id_ != lock_data.id_)
+	release_shared_lock(lock_data.id_, manager.owner_id_)
 	mut released := unsafe { &LockPromise(lock_data.released_promise) }
 	waiting := lock_data.waiting_promise
 	if waiting.state_ == .fulfilled {
@@ -623,23 +723,21 @@ pub fn (lock_data &LockData) release_lock() {
 	} else if waiting.state_ == .rejected {
 		released.reject(waiting.reason_)
 	}
-	manager.process_lock_request_queue(lock_data.name_)
 }
 
 // https://w3c.github.io/web-locks/#abort-the-request
 pub fn (mut request LockRequest) abort_request() {
 	mut manager := unsafe { &LockManager(request.manager_) }
-	mut queue := get_lock_request_queue(manager.lock_request_queue_map_, request.name_)
-	queue = queue.filter(it != request)
-	manager.lock_request_queue_map_[request.name_] = queue
-	manager.process_lock_request_queue(request.name_)
+	if abort_shared_lock(request.id_, manager.owner_id_) {
+		manager.requests_.delete(request.id_)
+	}
 }
 
 // https://w3c.github.io/web-locks/#signal-to-abort-the-request
 pub fn (mut request LockRequest) signal_to_abort_request(signal &dom.AbortSignal) {
 	mut manager := unsafe { &LockManager(request.manager_) }
 	manager.queue_web_locks_task(WebLocksTask{
-		kind: .abort_request
+		kind:    .abort_request
 		request: request
 	})
 	mut promise := unsafe { &LockPromise(request.promise_) }
@@ -648,40 +746,15 @@ pub fn (mut request LockRequest) signal_to_abort_request(signal &dom.AbortSignal
 
 // https://w3c.github.io/web-locks/#grantable
 pub fn (request &LockRequest) is_grantable(queue []&LockRequest) bool {
-	if queue.len > 0 && queue[0] != request {
-		return false
-	}
-	held := request.manager_.held_lock_set_
-	if request.mode_ == .exclusive {
-		return !held.any(it.name_ == request.name_)
-	}
-	return !held.any(it.name_ == request.name_ && it.mode_ == .exclusive)
+	if queue.len > 0 && voidptr(queue[0]) != voidptr(request) { return false }
+	key := request.manager_.storage_key_ or { return false }
+	return shared_lock_is_grantable(key, request.name_, request.id_, request.mode_, request.manager_.owner_id_)
 }
 
 // https://w3c.github.io/web-locks/#snapshot-the-lock-state
 pub fn (manager &LockManager) snapshot_lock_state(mut promise LockQueryPromise) {
-	mut pending := []LockInfo{}
-	for _, queue in manager.lock_request_queue_map_ {
-		for request in queue {
-			pending << LockInfo{
-				name: request.name_
-				mode: request.mode_
-				client_id: request.client_id_
-			}
-		}
-	}
-	mut held := []LockInfo{}
-	for lock_data in manager.held_lock_set_ {
-		held << LockInfo{
-			name: lock_data.name_
-			mode: lock_data.mode_
-			client_id: lock_data.client_id
-		}
-	}
-	promise.snapshot_ = LockManagerSnapshot{
-		held: held
-		pending: pending
-	}
+	key := manager.storage_key_ or { return }
+	promise.snapshot_ = snapshot_shared_locks(key)
 	promise.state_ = .fulfilled
 }
 
