@@ -566,3 +566,40 @@ measured Vox at 1,453–1,797 ms (median 1,593) and Brave at 861–920 ms
 (median 880): 1.81×, with process CPU at 2,012 and 1,901 ms. The remaining
 gap is the page's JavaScript and the DOM, style and layout work it drives,
 all on the main thread.
+
+### Web fonts in the disk cache
+
+The capture waited for the load event after its ready selector matched: in a
+warm visit, about 330 ms, held by web fonts fetched again from
+fonts.gstatic.com. Fetch stored only scripts and ordinary `fetch()` responses,
+so `browser_cached_font_response` never found a font. `77b360f8b` stores
+public, fresh font responses for it (`VOX_RETAIN_UNCACHED_FETCH_FONTS=1` keeps
+them out). In a following visit the YouTube Sans and one Roboto face came
+from the cache. A face that finishes just before the capture can still miss
+the store, because the benchmark process exits at the capture.
+
+### How much style and layout could gain from threads
+
+Blink, Brave's engine, also runs style and layout on its main thread, so
+this is not the source of Brave's lead here. Measured on warm visits with
+`VOX_STYLE_PASS_DIAGNOSTICS=1` (instrumented, so inflated about 2×):
+
+| Style passes per load | Count | Time |
+| --- | ---: | ---: |
+| Under 50 elements | 36–37 | 112–134 ms |
+| 50–300 elements | 8 | 63–66 ms |
+| 300–1,000 elements | 2 | 31–42 ms |
+| 1,000 or more elements | 4 | 98–101 ms |
+
+Perfect six-thread scaling of the passes of 300 or more elements would save
+108–119 ms of those instrumented times, about 4% of an ordinary load. Most
+small-pass time is one pass that first builds the 19,845-rule cache of
+YouTube's main sheet (about 20 ms ordinarily; selector invalidation data is
+two-thirds of it). Style was 14.8% and layout 5.8% of the main thread's
+samples. Running per-element style on workers needs a document-owned
+allocation scope per worker, which V's prealloc scopes can provide
+(`prealloc_scope_leave`, then `prealloc_scope_free_after` from the owner).
+It also needs every piece of shared state that the computation writes to be
+made per-thread or locked: the StyleComputer's page interner and arena,
+scratch pools, the reuse caches, the font computer, and the animation and
+transition storage, besides 151 globals in the css module.
