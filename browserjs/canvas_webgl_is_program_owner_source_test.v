@@ -56,7 +56,7 @@ precision mediump float;out vec4 color;void main(){color=vec4(1);}'
 		C.vox_gl_int_parameter(webgl.viewport, &selected[0])
 		assert selected == [i32(9), 10, 11, 12]!
 		assert C.vox_gl_get_error() == webgl.invalid_value
-		assert runtime.evaluate_host('gl.getError()===gl.INVALID_OPERATION')! == 'true'
+		assert runtime.evaluate_host('gl.getError()===gl.NO_ERROR')! == 'true'
 		other.native.make_current()
 		assert runtime.evaluate_host('(function(){try{gl.isProgram(Object.create(WebGLProgram.prototype));return false}catch(error){return error instanceof TypeError}})()')! == 'true'
 		C.vox_gl_int_parameter(webgl.viewport, &selected[0])
@@ -76,7 +76,7 @@ precision mediump float;out vec4 color;void main(){color=vec4(1);}'
 		assert runtime.evaluate_host('gl.isProgram(foreign)===false')! == 'true'
 		C.vox_gl_int_parameter(webgl.viewport, &selected[0])
 		assert selected == [i32(9), 10, 11, 12]!
-		assert runtime.evaluate_host('gl.getError()===gl.INVALID_OPERATION')! == 'true'
+		assert runtime.evaluate_host('gl.getError()===gl.NO_ERROR')! == 'true'
 		owner.native.make_current()
 		C.vox_gl_use_program(0)
 		assert C.vox_gl_is_object(10, name) == 0

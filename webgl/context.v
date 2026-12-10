@@ -406,8 +406,10 @@ pub fn (context &WebGLRenderingContext) owns(object &WebGLObject) bool {
 }
 
 fn (mut context WebGLRenderingContext) object_handle_for_query(object &WebGLObject) ?GLuint {
+	// An is* query answers false for a foreign context without producing an
+	// error. Mutating operations still reject foreign objects.
+	// Upstream: 3c16ef112d77ea33249bb764e41820ec6f6be6cb.
 	handle_result := object.handle_for_query(context.identity(), context.context_generation_) or {
-		context.set_error(invalid_operation)
 		return none
 	}
 	if !handle_result.has_value {
