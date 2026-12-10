@@ -1493,6 +1493,11 @@ fn document_background_image_rendering_callback(_ voidptr, element &dom.Element)
 	}
 }
 
+fn document_background_containment_callback(_ voidptr, element &dom.Element) bool {
+	computed := computed_properties_for_element(element) or { return false }
+	return computed.prevents_body_style_propagation()
+}
+
 fn install_document_background_style_hook(document &dom.Document) {
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.set_background_style_hook(dom.DocumentBackgroundStyleHook{
@@ -1500,6 +1505,7 @@ fn install_document_background_style_hook(document &dom.Document) {
 		background_color: document_background_color_callback
 		background_layers: document_background_layers_callback
 		background_image_rendering: document_background_image_rendering_callback
+		prevents_body_style_propagation: document_background_containment_callback
 	})
 }
 

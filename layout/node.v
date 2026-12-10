@@ -1401,8 +1401,8 @@ fn (n &NodeWithStyle) body_background_is_propagated_to_root() bool {
 	}
 	html_node := unsafe { &Node(html_layout_node.real_layout_handle()) }
 	html_styled := html_node.as_node_with_style() or { return false }
-	return html_styled.computed_values().contain().is_empty()
-		&& n.computed_values().contain().is_empty()
+	return !html_styled.computed_values().prevents_body_style_propagation()
+		&& !n.computed_values().prevents_body_style_propagation()
 		&& html_styled.computed_values().background_layers().len == 0
 		&& html_styled.computed_values().background_color().a == 0
 }

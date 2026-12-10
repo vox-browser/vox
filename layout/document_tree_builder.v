@@ -541,8 +541,8 @@ fn propagate_root_styles_to_viewport(root &Node, mut viewport Node) {
 	// A display:contents body still supplies the principal writing mode, but
 	// its missing box cannot supply viewport overflow (CSS Overflow 3).
 	body_is_rendered := has_styled_body && !body_computed.display().is_none()
-	body_propagation_is_disabled := !root_computed.contain().is_empty()
-		|| (has_styled_body && !body_computed.contain().is_empty())
+	body_propagation_is_disabled := root_computed.prevents_body_style_propagation()
+		|| (has_styled_body && body_computed.prevents_body_style_propagation())
 	root_is_html := root_element.is_html_element() && root_element.local_name() == 'html'
 	writing_mode_origin := if root_is_html && body_is_rendered && !body_propagation_is_disabled {
 		body_computed
