@@ -11178,8 +11178,10 @@ pub fn (mut f CountingBloomFilter) clear() {
 	f.ancestor_visits.clear()
 	f.ancestor_hashes.clear()
 	f.record_ancestor_hashes = false
-	for i in 0 .. f.buckets.len {
-		f.buckets[i] = 0
+	// Every style update resets the 16K counters; a bounds-checked byte loop
+	// cost about 130K instructions per update.
+	if f.buckets.len > 0 {
+		unsafe { vmemset(f.buckets.data, 0, f.buckets.len) }
 	}
 }
 
