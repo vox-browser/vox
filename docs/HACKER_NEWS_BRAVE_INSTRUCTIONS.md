@@ -1,5 +1,60 @@
 # Hacker News instructions against Brave, 2026-11-01
 
+## 2026-12-10: 1.905B
+
+Two seven-pair cohorts with the canonical launch-scope command. Every launch
+matched the reference pixels and all 30 stories and exited zero; both guards
+exited zero. OS file and shader caches were retained.
+
+| Cohort | Bundle (Vox / worker SHA-256) | Host load | Vox median (range) | Brave median | Ratio |
+| --- | --- | --- | ---: | ---: | ---: |
+| A | `da72a06b1` (`a8e8300d…`) | 5.6/8.3/11.8 | 1,916,547,725 (1,905,733,151 – 1,936,398,032) | 7,741,192,548 | 0.256 |
+| B | `a72295c4f` (`9a2c3645…` / `60052e90…`) | 8.7/9.9/10.0 | 1,904,792,774 (1,891,134,411 – 1,912,007,483) | 7,725,249,415 | 0.250 |
+
+Cohort B's pairs (Vox, Brave lower bound): 1,912,007,483 / 8,216,459,238;
+1,906,172,680 / 7,748,886,553; 1,891,134,411 / 7,768,331,976;
+1,905,146,882 / 7,649,097,171; 1,901,570,360 / 7,725,249,415;
+1,904,792,774 / 7,676,871,853; 1,899,347,219 / 7,704,604,554. The 1.9B goal
+is within run-to-run variation (same-binary controls moved by up to 25M
+between batches) but the median is 4.8M above it.
+
+**Changes since 2,033M** (same-binary controls, five or six alternating rounds):
+
+| Commit | Change | Paired effect |
+| --- | --- | ---: |
+| `843ea715f`, `3204edc85` | Table cells' min-content widths measured only when the table's width depends on them (`VOX_EAGER_TABLE_MIN_CONTENT=1`) | −73.0M, −75.3M |
+| `866992fd1` | Indexed loops in the platform-function marking walk | about −1/5 of the walk in a harness |
+| `da72a06b1` | A table row's missing cells share one resolved anonymous style | ~−9M (sampled) |
+| `3c11b075a`, `b55f80424` | Bundled snapshot's trie checksums not rehashed (`VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT=1` restores them with the CRC) | worker startup ~107M → ~94M |
+| `5247246b0` | Reduced motion/transparency settings read on first use | ~−3.5M (sampled) |
+
+The table change dominates. Hacker News nests its story table in `#hnmain`
+(`width:85%`, `min-width:796px`); measuring the outer table's cells measured
+every story cell's min-content width, which breaks at every word. A layout of
+the archived page fell from about 412M to 342M instructions in a scratch
+harness. With deferral, a table whose max-content width fits its used width
+never measures them; any consumer that could depend on them measures them
+first. Rendering 140 pages (upstream table layout tests and the Brave table
+fixtures) with and without `VOX_EAGER_TABLE_MIN_CONTENT=1` gave no stable
+difference: the few differing captures also varied between repeats of one
+mode. `VOX_TABLE_MIN_CONTENT_AUDIT=1` reported no deferred cell whose
+min-content width exceeded its max-content width.
+
+**Measurement note.** The driver runs Vox with `VOX_PROFILE_INSTRUCTIONS=1`,
+so every stage checkpoint writes an unbuffered stderr line inside the measured
+interval: about 6 main-thread samples per launch (~5M). Brave carries no such
+instrumentation. The numbers above include it.
+
+**Remaining costs** (main-thread samples): JavaScript runtime setup ~19% (the
+bootstrap factory ~87 samples, the marking walk ~27, about 40 host installs
+of a few each), layout ~18% (max-content cell measurement ~49 samples, tree
+build ~101 of which anonymous boxes and computed-value resolution dominate),
+style ~14% (CoreText family queries ~28M, mostly first-use registry work),
+final frame ~12% (CoreGraphics glyph rasterization for parity), AppKit
+launch ~11%. Measured without effect: a larger JSC small-heap minimum, one
+GC marker, the main process's JIT threshold in the worker, and a cold filter
+worker.
+
 ## 2026-12-09 (evening): toward 1.9B
 
 Goal: launch through PNG at or below 1.9B coalition instructions. Not reached:
