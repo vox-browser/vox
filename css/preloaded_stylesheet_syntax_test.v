@@ -201,10 +201,13 @@ fn test_large_preloaded_syntax_keeps_a_separate_slot_and_converts_after_worker_e
 		if value := previous { os.setenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX', value, true) }
 		else { os.unsetenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX') }
 	}
+	// Every site stages a large sheet; the setting 0 disables it.
 	os.unsetenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX')
 	ordinary_worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source)
 	ordinary_worker.wait()
-	assert preloaded_stylesheet_syntax_.take(source) == none
+	mut ordinary := preloaded_stylesheet_syntax_.take(source) or { panic('missing ordinary large stylesheet') }
+	assert ordinary.rules.len == 4096
+	ordinary.discard()
 	os.setenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX', '0', true)
 	disabled_worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source, prefer_worker_selectors: true)
 	disabled_worker.wait()

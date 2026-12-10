@@ -13,8 +13,11 @@ const preloaded_stylesheet_storage_setting = os.getenv('VOX_REUSE_PRELOADED_STYL
 const disable_progressive_preloaded_stylesheet_syntax = os.getenv('VOX_PROGRESSIVE_PRELOADED_STYLESHEET_SYNTAX') == '0'
 const small_preloaded_stylesheet_source_bytes = 32 * 1024
 const small_preloaded_stylesheet_arena_bytes = 4 * 1024 * 1024
-const large_preloaded_stylesheet_source_bytes = 512 * 1024
-const large_preloaded_stylesheet_arena_bytes = 64 * 1024 * 1024
+// YouTube's application stylesheet is 3.8 MB; its staging arena is several
+// times larger than the source. A worker that exceeds the arena bound discards
+// its result and the document parses the sheet as before.
+const large_preloaded_stylesheet_source_bytes = 8 * 1024 * 1024
+const large_preloaded_stylesheet_arena_bytes = 384 * 1024 * 1024
 const preloaded_stylesheet_syntax_slots = 8
 const preloaded_stylesheet_small_budget = 4 * small_preloaded_stylesheet_arena_bytes
 const retain_four_preloaded_stylesheet_slots = os.getenv('VOX_RETAIN_FOUR_PRELOADED_STYLESHEET_SLOTS') == '1'
@@ -81,8 +84,14 @@ fn preloaded_stylesheet_syntax_eligible(text string) bool {
 pub fn prepare_preloaded_stylesheet_syntax(text string, options PreloadedStylesheetSyntaxOptions) {
 	if !preloaded_stylesheet_syntax_eligible(text) || platform.is_main_thread() { return }
 	large := text.len > small_preloaded_stylesheet_source_bytes
+	// A large sheet is parsed on its fetch worker for every site: the document
+	// otherwise parses it on the main thread, often long after it arrived
+	// (YouTube's 3.8 MB sheet 0.5 s later, for 0.54 s). The document never
+	// waits for the worker; an unfinished preparation only costs the worker.
+	// VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX=0 is the same-binary control.
+	prefer_worker := options.prefer_worker_selectors || large
 	if large && (!use_preloaded_stylesheet_option(os.getenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX'),
-		options.prefer_worker_selectors) || !preloaded_stylesheet_syntax_.begin_large_preparation(text)) { return }
+		prefer_worker) || !preloaded_stylesheet_syntax_.begin_large_preparation(text)) { return }
 	defer { if large { preloaded_stylesheet_syntax_.end_large_preparation() } }
 	scratch := platform.begin_thread_scratch(preloaded_stylesheet_syntax_label)
 	input := text.clone()
@@ -91,9 +100,9 @@ pub fn prepare_preloaded_stylesheet_syntax(text string, options PreloadedStylesh
 	}
 	rules := parser.parse_a_stylesheet(none).rules
 	reuse_storage := use_preloaded_stylesheet_option(preloaded_stylesheet_storage_setting,
-		options.prefer_worker_selectors)
+		prefer_worker)
 	prepare_selectors := use_preloaded_stylesheet_option(preloaded_stylesheet_selector_setting,
-		options.prefer_worker_selectors) && !rule_selector_reuse_diagnostics
+		prefer_worker) && !rule_selector_reuse_diagnostics
 		&& !borrowed_selector_span_diagnostics && !retained_selector_construction_diagnostics
 	thread_id := if preloaded_stylesheet_syntax_diagnostics { platform.native_thread_identity() } else { u64(0) }
 	if large && reuse_storage && !disable_progressive_preloaded_stylesheet_syntax {
