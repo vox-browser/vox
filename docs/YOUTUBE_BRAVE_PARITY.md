@@ -507,3 +507,18 @@ only where the consent dialog's backdrop fade was caught at a different
 moment, in both arms. Five alternating cold rounds against Brave on the same
 host then measured Vox at 1,709–2,106 ms (median 1,882) and Brave at
 968–1,175 ms (median 1,081): 1.74×, with process CPU at 2,314 and 2,335 ms.
+
+A worker parse holds the VM's API lock for its whole duration (about 60 ms
+for the bundle), and main-thread JavaScript waits for it. On warm visits
+the bundle can arrive from the cache while the main thread installs the
+document runtime's host functions. In one of two sampled visits that cost the
+main thread 54 ms of lock waiting; in the other, 1 sample. The main thread's
+parsing still fell from 152–174 to 123–126 samples per load. Nine
+alternating warm pairs on one pinned bundle (`ee4cd246d`, load average 8–10)
+measured a median capture of 1,567 ms against 1,639 ms with
+`VOX_DISABLE_JSC_PREPARSE=1`, and 1,309 against 1,415 ms of main-thread CPU,
+winning 7 of 9 pairs. The main thread is otherwise busy for the whole load:
+its instrumented timeline had 67 ms of gaps, 49 of them before the first
+stage. Within JavaScript execution, JavaScriptCore's sampling profiler
+attributes 65% of samples to Vox's native host functions, the DOM bridge
+and the style and layout it triggers, rather than to the page's code.
