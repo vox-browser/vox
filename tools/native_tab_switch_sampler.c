@@ -38,26 +38,47 @@ int main(int argc, char **argv) {
         size_t used = (size_t)snprintf(current, sizeof current, "[");
         CFIndex total = windows ? CFArrayGetCount(windows) : 0;
         int first = 1;
-        for (CFIndex i = 0; i < total; i++) {
-            CFDictionaryRef window = CFArrayGetValueAtIndex(windows, i);
-            double pid = 0, layer = -1, alpha = 0;
-            if (!number(window, kCGWindowOwnerPID, &pid) || !number(window, kCGWindowLayer, &layer)) continue;
-            number(window, kCGWindowAlpha, &alpha);
-            if (layer != 0 || alpha <= 0) continue;
-            int known = 0;
-            for (int p = 0; p < count; p++) known |= pids[p] == (int)pid;
-            if (!known) continue;
-            CGRect bounds = CGRectZero;
-            CFDictionaryRef rect = CFDictionaryGetValue(window, kCGWindowBounds);
-            if (rect) CGRectMakeWithDictionaryRepresentation(rect, &bounds);
-            if (used < sizeof current - 128)
-                used += (size_t)snprintf(current + used, sizeof current - used, "%s[%d,%.0f,%.0f,%.0f,%.0f]",
-                    first ? "" : ",", (int)pid, bounds.origin.x, bounds.origin.y,
-                    bounds.size.width, bounds.size.height);
-            first = 0;
+        // Other applications' windows in front of the group's frontmost
+        // window and overlapping it: an activation handed to another app can
+        // raise its windows over the browser without removing any tab window.
+        char over[2048] = "";
+        size_t over_used = 0;
+        CGRect front = CGRectNull;
+        int reached = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            for (CFIndex i = 0; i < total; i++) {
+                CFDictionaryRef window = CFArrayGetValueAtIndex(windows, i);
+                double pid = 0, layer = -1, alpha = 0;
+                if (!number(window, kCGWindowOwnerPID, &pid) || !number(window, kCGWindowLayer, &layer)) continue;
+                number(window, kCGWindowAlpha, &alpha);
+                if (layer != 0 || alpha <= 0) continue;
+                int known = 0;
+                for (int p = 0; p < count; p++) known |= pids[p] == (int)pid;
+                CGRect bounds = CGRectZero;
+                CFDictionaryRef rect = CFDictionaryGetValue(window, kCGWindowBounds);
+                if (rect) CGRectMakeWithDictionaryRepresentation(rect, &bounds);
+                if (pass == 0) {
+                    if (known && CGRectIsNull(front)) front = bounds;
+                    continue;
+                }
+                if (!known) {
+                    // Only foreign windows above the group's front window count.
+                    if (reached || CGRectIsNull(front)) continue;
+                    if (over_used < sizeof over - 64 && CGRectIntersectsRect(bounds, front))
+                        over_used += (size_t)snprintf(over + over_used, sizeof over - over_used, "%s%d",
+                            over_used ? "," : "", (int)pid);
+                    continue;
+                }
+                reached = 1;
+                if (used < sizeof current - 128)
+                    used += (size_t)snprintf(current + used, sizeof current - used, "%s[%d,%.0f,%.0f,%.0f,%.0f]",
+                        first ? "" : ",", (int)pid, bounds.origin.x, bounds.origin.y,
+                        bounds.size.width, bounds.size.height);
+                first = 0;
+            }
         }
         if (windows) CFRelease(windows);
-        snprintf(current + used, sizeof current - used, "]");
+        used += (size_t)snprintf(current + used, sizeof current - used, "],\"over\":[%s]", over);
         if (strcmp(current, previous) != 0) {
             printf("{\"t\":%llu,\"origin\":%llu,\"windows\":%s}\n", (unsigned long long)(now - start),
                    (unsigned long long)start, current);

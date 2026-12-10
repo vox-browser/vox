@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <libproc.h>
 #include <mach-o/dyld.h>
+#include <objc/runtime.h>
 
 // Injected into every tab, including children. Drive the actual native tab
 // controls and address editor; the test host never edits session state.
@@ -114,7 +115,65 @@ static void poll(void) {
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,50*NSEC_PER_MSEC),dispatch_get_main_queue(),^{poll();});
 }
+// The strip's highlighted tab, from UI2's accessibility value, or -1.
+static NSInteger highlighted_tab(NSWindow *window) {
+    NSView *strip = find_id(window.contentView, @"tab-strip");
+    for (NSInteger i = 0; strip && i < 64; i++) {
+        NSView *tab = find_id(strip, [NSString stringWithFormat:@"tab-%ld", (long)i]);
+        if (!tab) break;
+        if ([[tab accessibilityValue] isEqual:@"selected"]) return i;
+    }
+    return -1;
+}
+// What the strip highlights at the moment a tab window is ordered in or out:
+// a window must never appear with, or keep showing, another tab's selection.
+static IMP original_order_front, original_order_out;
+static void record_order(NSWindow *window, NSString *kind) {
+    if (!find_id(window.contentView, @"tab-strip")) return;
+    NSString *path = [[@(getenv("VOX_TAB_PROBE_DIR")) stringByAppendingPathComponent:@(getpid()).stringValue]
+        stringByAppendingString:@".orders"];
+    FILE *file = fopen(path.fileSystemRepresentation, "a");
+    if (!file) return;
+    fprintf(file, "%llu %s %ld\n", (unsigned long long)clock_gettime_nsec_np(CLOCK_UPTIME_RAW), kind.UTF8String,
+        (long)highlighted_tab(window));
+    fclose(file);
+}
+static void probe_order_front(NSWindow *self, SEL command, id sender) {
+    record_order(self, @"front");
+    ((void (*)(id, SEL, id))original_order_front)(self, command, sender);
+}
+static void probe_order_out(NSWindow *self, SEL command, id sender) {
+    if (self.visible) record_order(self, @"out");
+    ((void (*)(id, SEL, id))original_order_out)(self, command, sender);
+}
+
+// Record activation and key-window changes with CLOCK_UPTIME_RAW times (the
+// tab-switch sampler's clock), so a switch can be checked for an interval in
+// which no tab process is the active application.
+static void record_event(NSString *event) {
+    NSString *directory = @(getenv("VOX_TAB_PROBE_DIR"));
+    NSString *path = [[directory stringByAppendingPathComponent:@(getpid()).stringValue]
+        stringByAppendingString:@".events"];
+    FILE *file = fopen(path.fileSystemRepresentation, "a");
+    if (!file) return;
+    fprintf(file, "%llu %s\n", (unsigned long long)clock_gettime_nsec_np(CLOCK_UPTIME_RAW), event.UTF8String);
+    fclose(file);
+}
 __attribute__((constructor)) static void install(void) {
     if(!getenv("VOX_TAB_PROBE_DIR"))return;
-    dispatch_async(dispatch_get_main_queue(),^{poll();});
+    original_order_front = method_setImplementation(class_getInstanceMethod(NSWindow.class,
+        @selector(makeKeyAndOrderFront:)), (IMP)probe_order_front);
+    original_order_out = method_setImplementation(class_getInstanceMethod(NSWindow.class,
+        @selector(orderOut:)), (IMP)probe_order_out);
+    dispatch_async(dispatch_get_main_queue(),^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        for (NSString *name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,
+                                 NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification]) {
+            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                (void)note;
+                record_event(name);
+            }];
+        }
+        poll();
+    });
 }

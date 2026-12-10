@@ -146,6 +146,15 @@ def main():
                                             for pid in pids})
 
     switches = []
+    highlights = []
+
+    def window_orders(pid):
+        # (CLOCK_UPTIME_RAW ns, front|out, highlighted tab index) from the probe.
+        try:
+            lines = (output / f'{pid}.orders').read_text().splitlines()
+        except OSError:
+            return []
+        return [(int(time_ns), kind, int(index)) for time_ns, kind, index in map(str.split, lines)]
 
     def without_blank(description, source, target, pids, act, done, settle=.3):
         # Every tab owns its own window. A switch or close must never leave the
@@ -154,8 +163,9 @@ def main():
         sampling = subprocess.Popen([str(sampler), '30000', *map(str, pids)],
                                     stdout=subprocess.PIPE, text=True)
         time.sleep(.3)
+        started = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
         act()
-        wait(description, done)
+        data = wait(description, done)
         time.sleep(settle)
         sampling.terminate()
         lines = sampling.communicate(timeout=10)[0].splitlines()
@@ -172,6 +182,17 @@ def main():
                          'samples': len(samples), 'blank_ns': blank})
         assert not blank, f'no tab window on screen (ns intervals): {blank}; {samples}'
         assert {window[0] for window in samples[-1]['windows']} == {target}, samples[-1]
+        # The strip must already highlight the shown tab when its window is
+        # ordered in, and the replaced window must keep its own highlight
+        # until it is ordered out: otherwise the selection visibly flips.
+        positions = {tab['pid']: index for index, tab in enumerate(data['tabs'])}
+        shown = [order for order in window_orders(target) if order[0] >= started and order[1] == 'front']
+        assert shown and shown[-1][2] == positions[target], \
+            f'{description}: window ordered in highlighting tab {shown}, expected {positions[target]}'
+        hidden = [order for order in window_orders(source) if order[0] >= started and order[1] == 'out']
+        assert source not in positions or (hidden and hidden[-1][2] == positions[source]), \
+            f'{description}: replaced window highlighted {hidden} when ordered out, expected {positions.get(source)}'
+        highlights.append({'check': description, 'shown': shown, 'hidden': hidden})
 
     def switch_without_blank(source, index, target, pids):
         without_blank(f'switch from {source} to {target} completes', source, target, pids,
@@ -325,7 +346,7 @@ def main():
         log.close()
         (output / 'results.json').write_text(json.dumps(dict(binary=str(binary),
              sha256=identities[str(binary)], identities=identities,
-             pids=sorted(known), checks=snapshots, switches=switches, spare=spare_checks), indent=2))
+             pids=sorted(known), checks=snapshots, switches=switches, highlights=highlights, spare=spare_checks), indent=2))
         if folder and folder.exists():
             import shutil
             shutil.rmtree(folder)
