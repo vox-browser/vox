@@ -394,6 +394,19 @@ fn prepare_sokol(modules string, vlib string) !string {
 	return root
 }
 
+// V UI's manifest marks it `value_semantics`, which only matters for
+// -ownership builds; the browser is not one. A compiler whose vmod parser
+// predates the key rejects the whole manifest, and without it cannot find
+// `ui`, whose sources are in `subdirs`. The parallel C compiler is built from
+// the sources beside the selected V binary, which can be older than the binary
+// (12-10: every production build failed with `cannot import module "ui"`).
+fn ui_manifest_without_ownership_keys(manifest string) ?string {
+	lines := manifest.split_into_lines()
+	kept := lines.filter(!it.trim_space().starts_with('value_semantics:'))
+	if kept.len == lines.len { return none }
+	return kept.join('\n') + '\n'
+}
+
 fn prepare_ui2_native_owners(source string) !string {
 	guard := '#if !defined(V_PARALLEL_CC) || defined(V_PARALLEL_CC_OUT_0)\n'
 	mut overrides := map[string]string{}
@@ -415,6 +428,9 @@ fn prepare_ui2_native_owners(source string) !string {
 		overrides[geometry] = header
 		geometry_binding := 'appkit/ui_macos_darwin.v'
 		overrides[geometry_binding] = read(join(source, geometry_binding))!
+	}
+	if manifest := ui_manifest_without_ownership_keys(read(join(source, 'v.mod'))!) {
+		overrides['v.mod'] = manifest
 	}
 	if overrides.len == 0 { return source }
 	cache := os.getenv_opt('VOX_BUILD_TOOLS_CACHE_ROOT') or {
