@@ -186,3 +186,13 @@ mroot > :first-child {
 mroot > :nth-child(2) {
   vertical-align: super;
 }
+/* Operator spacing without the operator dictionary: an infix operator gets
+ * medium space on both sides; prefix and postfix operators (first and last
+ * in a row) and fences get none, and separators only space after. */
+:is(math, mrow, msqrt, mstyle, mpadded, mphantom, menclose, merror, mtd)
+  > mo:not(:first-child, :last-child, [stretchy="false" i], [fence="true" i], [separator="true" i], [lspace="0em"]) {
+  padding-inline: 0.2222em;
+}
+mo[separator="true" i] {
+  padding-inline-end: 0.1667em;
+}

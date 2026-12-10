@@ -6227,6 +6227,9 @@ fn platform_generic_font_name_boundary(generic_family string, policy platform.Fo
 		'serif', 'ui-serif' { 'Serif' }
 		'fantasy' { 'Fantasy' }
 		'cursive' { 'Cursive' }
+		// Chromium's math family on macOS; an uninstalled family falls through
+		// to the next family or the default font.
+		'math' { 'STIX Two Math' }
 		'ui-rounded' { 'UiRounded' }
 		'ui-sans-serif' {
 			// Chromium on macOS leaves this family unavailable. Keep looking

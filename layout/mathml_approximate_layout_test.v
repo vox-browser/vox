@@ -75,3 +75,16 @@ fn test_mathml_fraction_stacks_numerator_over_denominator() {
 	stacked := numerator.border_box_height().to_double() + denominator.border_box_height().to_double()
 	assert mathml_test_used(result, 'frac').content_height().to_double() >= stacked
 }
+
+fn test_mathml_infix_operators_are_spaced_but_fences_are_not() {
+	document := html.parse_document('<!doctype html><style>body { margin:0; font:16px/20px Arial }</style>
+	<div><math id="infix"><mi>x</mi><mo>=</mo><mn>1</mn></math></div>
+	<div><math id="fence"><mi>x</mi><mo stretchy="false">=</mo><mn>1</mn></math></div>
+	<div><math id="prefix"><mo>=</mo><mi>x</mi><mn>1</mn></math></div>')
+	result := run_document_layout(document, 800, 600) or { panic('layout failed') }
+	infix := mathml_test_used(result, 'infix').content_width().to_double()
+	fence := mathml_test_used(result, 'fence').content_width().to_double()
+	prefix := mathml_test_used(result, 'prefix').content_width().to_double()
+	assert infix > fence + 5
+	assert prefix == fence
+}
