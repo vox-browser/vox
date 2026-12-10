@@ -37,6 +37,23 @@ fn test_fitting_table_does_not_measure_cell_min_content() {
 	assert widths.min_deferred
 }
 
+// A definite min-width, or a max-width no smaller than the max-content width,
+// does not need them either. A smaller max-width does.
+fn test_definite_min_and_max_widths_keep_min_content_deferred() {
+	for style, deferred in {
+		'width:85%;min-width:300px': true
+		'max-width:700px':           true
+		'max-width:40px':            false
+	} {
+		mut document, result := deferral_layout('<!doctype html><table id="t" style="${style}"><tr><td id="a">alpha beta gamma</td><td>delta</td></tr></table>',
+			800)
+		cell := deferral_find(result.root, 'a') or { panic('cell') }
+		mut box := cell.as_box() or { panic('box') }
+		assert (box.cached_intrinsic_sizes().min_content_width == none) == deferred, style
+		document.finalize()
+	}
+}
+
 // A table wider than its container still measures them, and the deferred
 // measures agree with the eager ones in every max-content field.
 fn test_deferred_measures_match_eager_measures() {

@@ -2391,16 +2391,25 @@ fn compute_table_wrapper_content_width(mut state LayoutState, wrapper &Node, mut
 	return table_content_width.plus(table_state.border_box_left()).plus(table_state.border_box_right())
 }
 
-// Whether compute_table_wrapper_content_width() reads grid_min. Without a
-// min-width or max-width, it does not when the table width is its max-content
-// width, or a definite or available width no smaller than that: the min-content
-// width, at most the max-content width, cannot raise it.
+// Whether compute_table_wrapper_content_width() reads grid_min. It does not
+// when the table width is its max-content width, or a definite or available
+// width no smaller than that, and no definite max-width is smaller: the
+// min-content width, at most the max-content width, cannot raise it. A
+// definite min-width only raises it further.
 fn table_wrapper_width_needs_min_content(wrapper_state &UsedValues, table &Node, table_state &UsedValues, grid_max CSSPixels, containing_width CSSPixels) bool {
 	computed := table.computed_values()
 	table_width := computed.size_value(.width)
-	if wrapper_state.width_constraint == .min_content || !computed.size_value(.min_width).is_auto()
-		|| !computed.size_value(.max_width).is_none() {
+	minimum := computed.size_value(.min_width)
+	maximum := computed.size_value(.max_width)
+	if wrapper_state.width_constraint == .min_content
+		|| (!minimum.is_auto() && minimum.is_intrinsic_sizing_constraint()) {
 		return true
+	}
+	if !maximum.is_none() {
+		if maximum.is_intrinsic_sizing_constraint() { return true }
+		resolved_maximum := resolve_layout_content_size(table, maximum, containing_width, table_state,
+			true) or { return true }
+		if resolved_maximum.raw_value() < grid_max.raw_value() { return true }
 	}
 	if wrapper_state.width_constraint == .max_content || table_width.is_max_content() {
 		return false
