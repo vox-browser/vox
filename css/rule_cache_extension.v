@@ -17,14 +17,17 @@ import platform
 // the order of the sheet indexes. Complete builds number the author sheets
 // with a stride; sheets inserted between kept ones take indexes in the gap.
 // Keyframes and function definitions instead depend on processing order, so
-// an inserted sheet defining them before a kept sheet with rules keeps the
-// complete build. The adding invalidation still clears the scope's caches,
+// an inserted sheet defining a name that a later kept sheet also defines keeps
+// the complete build. (YouTube's player sheet has keyframes of its own.) The adding invalidation still clears the scope's caches,
 // so readers that consult them without building see none in between, and
 // keeps the published cache aside. The next build extends it when the kept
 // author sheets are all still present in the same order and no other
 // invalidation happened since; otherwise it builds everything again.
 const disable_rule_cache_extension = os.getenv('VOX_DISABLE_RULE_CACHE_EXTENSION') != ''
 const rule_cache_extension_diagnostics = os.getenv('VOX_RULE_CACHE_EXTENSION_DIAGNOSTICS') != ''
+// Same-binary control: refuse an inserted sheet with keyframes or functions
+// before any kept sheet with rules, whatever names they define.
+const retain_order_dependent_extension_refusal = os.getenv('VOX_RETAIN_ORDER_DEPENDENT_EXTENSION_REFUSAL') != ''
 
 __global rule_cache_extensions u64
 
@@ -95,12 +98,22 @@ mut:
 	imports              bool
 	order_dependent_defs bool
 	layer_blocks         bool
+	// Keyframes ('k' + name) and function ('f' + name) definitions, in or out
+	// of conditional rules.
+	definition_names map[string]bool
 }
 
 fn rule_cache_scan_rules(rules &CSSRuleList, mut contents RuleCacheSheetContents) {
 	for rule in rules.rules {
 		if rule.type_ == .import_rule { contents.imports = true }
-		if rule.type_ in [.keyframes, .function_rule] { contents.order_dependent_defs = true }
+		if rule.type_ == .keyframes {
+			contents.order_dependent_defs = true
+			contents.definition_names['k' + rule.keyframes_name()] = true
+		}
+		if rule.type_ == .function_rule {
+			contents.order_dependent_defs = true
+			contents.definition_names['f' + rule.kind_data().function_name] = true
+		}
 		if rule.type_ == .layer_block { contents.layer_blocks = true }
 		if children := rule.rules {
 			rule_cache_scan_rules(children, mut contents)
@@ -151,17 +164,28 @@ fn (scope &StyleScope) extension_sheets(saved &ExtendableRuleCache) !RuleCacheEx
 			(i64(saved.sheet_indexes[kept]) - low) / i64(run.len + 1)
 		}
 		if step < 1 { return error('no index space') }
-		mut order_dependent_after := false
-		if !at_end {
-			for later in saved.author_sheets[kept..] {
-				if !rule_cache_sheet_is_empty(later) { order_dependent_after = true; break }
-			}
-		}
+		mut later_definitions := ?RuleCacheSheetContents(none)
 		for offset, sheet in run {
 			mut contents := RuleCacheSheetContents{}
 			rule_cache_scan_rules(sheet.rules, mut contents)
 			if contents.imports { return error('import') }
-			if contents.order_dependent_defs && order_dependent_after { return error('keyframes or function') }
+			if contents.order_dependent_defs && !at_end {
+				if later_definitions == none {
+					mut later := RuleCacheSheetContents{}
+					for later_sheet in saved.author_sheets[kept..] {
+						if retain_order_dependent_extension_refusal && !rule_cache_sheet_is_empty(later_sheet) {
+							later.definition_names['*'] = true
+						}
+						rule_cache_scan_rules(later_sheet.rules, mut later)
+					}
+					later_definitions = later
+				}
+				later := later_definitions or { RuleCacheSheetContents{} }
+				if '*' in later.definition_names { return error('keyframes or function') }
+				for name, _ in contents.definition_names {
+					if name in later.definition_names { return error('keyframes or function') }
+				}
+			}
 			if contents.layer_blocks && saved.cache.author_rule_cache.all == unsafe { nil } {
 				return error('first layered stylesheet')
 			}

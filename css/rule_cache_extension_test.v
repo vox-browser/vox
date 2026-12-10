@@ -287,26 +287,48 @@ fn test_layered_and_inserted_sheets_extend_and_other_invalidations_build_complet
 	assert rule_cache_extension_count() == before + 3
 	assert extension_snapshot(scope) == extension_complete_build(mut scope)
 
-	// Keyframes inserted before a kept sheet with rules depend on processing order.
+	// Keyframes inserted before kept sheets extend unless a later sheet
+	// defines the same name, which processing order would then decide.
+	mut extensions := before + 3
 	keyframes := extension_style(document, '@keyframes k{from{opacity:0}}')
 	head_node.insert_before(keyframes.as_node(), first.as_node(), false)
 	scope.build_rule_cache_if_needed()
-	assert rule_cache_extension_count() == before + 3
+	if !retain_order_dependent_extension_refusal { extensions++ }
+	assert rule_cache_extension_count() == extensions
+	assert extension_keyframe_opacity(scope, 'k') == '0'
+	assert extension_snapshot(scope) == extension_complete_build(mut scope)
+	extension_add_sheet(document, head, '@keyframes shared{from{opacity:0.3}}')
+	scope.build_rule_cache_if_needed()
+	extensions++
+	assert rule_cache_extension_count() == extensions
+	shadowed := extension_style(document, '@media all{@keyframes shared{from{opacity:0.6}}} @keyframes other{from{opacity:0.1}}')
+	head_node.insert_before(shadowed.as_node(), first.as_node(), false)
+	scope.build_rule_cache_if_needed()
+	assert rule_cache_extension_count() == extensions
+	assert extension_keyframe_opacity(scope, 'shared') == '0.3'
+	assert extension_keyframe_opacity(scope, 'other') == '0.1'
 	assert extension_snapshot(scope) == extension_complete_build(mut scope)
 
 	// Any other invalidation after an append discards the kept cache.
 	extension_add_sheet(document, head, '.z{color:red}')
 	scope.invalidate_rule_cache()
 	scope.build_rule_cache_if_needed()
-	assert rule_cache_extension_count() == before + 3
+	assert rule_cache_extension_count() == extensions
 	assert extension_snapshot(scope) == extension_complete_build(mut scope)
 
 	// Two appends before the next build extend once.
 	extension_add_sheet(document, head, '.y{color:red}')
 	extension_add_sheet(document, head, '.x{color:red}')
 	scope.build_rule_cache_if_needed()
-	assert rule_cache_extension_count() == before + 4
+	assert rule_cache_extension_count() == extensions + 1
 	assert extension_snapshot(scope) == extension_complete_build(mut scope)
+}
+
+fn extension_keyframe_opacity(scope &StyleScope, name string) string {
+	cache := scope.rule_cache or { panic('missing rule cache') }
+	set := cache.author_rule_cache.main.rules_by_animation_keyframes[name] or { panic('missing keyframes ${name}') }
+	start := set.keyframes_by_key[0] or { panic('missing start keyframe') }
+	return (start.properties[.opacity] or { panic('missing opacity') }).css_text
 }
 
 fn test_first_layer_addition_indexes_both_previous_and_new_rules() {
