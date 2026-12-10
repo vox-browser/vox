@@ -11,6 +11,10 @@ import sokol.sapp
 import math
 import time
 
+$if macos && vox_ui2 ? {
+	import browserwindow
+}
+
 @[heap]
 struct BrowserUIState {
 mut:
@@ -211,7 +215,21 @@ fn browser_ui_event(event string) {
 	}
 	if event.starts_with('window-') {
 		$if vox_ui2 ?|| linux {
-			ui2.embedded_host_action(event.all_after('window-'))
+			action := event.all_after('window-')
+			$if macos {
+				match action {
+					'minimize' {
+						browserwindow.minimize(sapp.macos_get_window())
+						return
+					}
+					'fullscreen' {
+						browserwindow.toggle_fullscreen(sapp.macos_get_window())
+						return
+					}
+					else {}
+				}
+			}
+			ui2.embedded_host_action(action)
 		}
 		return
 	}

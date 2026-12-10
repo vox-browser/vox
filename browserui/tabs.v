@@ -161,16 +161,35 @@ fn tab_fallback_icon(tab Tab) ui2.Element {
 	}
 }
 
-pub fn tab_strip(width f64, tabs []Tab, new_x f64) ui2.Element {
-	mut children := []ui2.Element{}
-	for index, action in ['close', 'minimize', 'zoom'] {
-		children << ui2.Element{
-			...ui2.button('window-${action}', '', ui2.rect(10 + f64(index) * 16, 8, 12, 12),
-				ui2.BoxStyle{ bg: [u32(0xff5f57), 0xffbd2e, 0x28c840][index], radius: 6 }, ui2.TextStyle{})
-			tooltip:             '${action} window'
-			accessibility_label: '${action} window'
+fn window_buttons() []ui2.Element {
+	colors := [u32(0xff5f57), 0xffbd2e, 0x28c840]!
+	mut buttons := []ui2.Element{cap: 3}
+	$if macos {
+		for index, action in ['close', 'minimize', 'fullscreen'] {
+			label := ['Close window', 'Minimize window', 'Toggle Full Screen'][index]
+			buttons << ui2.Element{
+				...ui2.button('window-${action}', ['×', '−', '⤢'][index],
+					ui2.rect(8 + f64(index) * 18, 7.5, 14, 14),
+					ui2.BoxStyle{ bg: colors[index], radius: 7 }, ui2.TextStyle{ size: 11, color: 0x252525, bold: true })
+				tooltip:             label
+				accessibility_label: label
+			}
+		}
+	} $else {
+		for index, action in ['close', 'minimize', 'zoom'] {
+			buttons << ui2.Element{
+				...ui2.button('window-${action}', '', ui2.rect(10 + f64(index) * 16, 8, 12, 12),
+					ui2.BoxStyle{ bg: colors[index], radius: 6 }, ui2.TextStyle{})
+				tooltip:             '${action} window'
+				accessibility_label: '${action} window'
+			}
 		}
 	}
+	return buttons
+}
+
+pub fn tab_strip(width f64, tabs []Tab, new_x f64) ui2.Element {
+	mut children := window_buttons()
 	mut inactive := []ui2.Element{}
 	mut selected := []ui2.Element{}
 	mut dragged := []ui2.Element{}

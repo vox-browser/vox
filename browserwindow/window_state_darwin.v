@@ -59,6 +59,16 @@ pub fn set_frame(window voidptr, frame Frame) {
 	msg_void_rect_bool(macos.Id(window), 'setFrame:display:', rect_of(frame), false)
 }
 
+pub fn minimize(window voidptr) {
+	handle := macos.Id(window)
+	style := macos.msg_u64(handle, 'styleMask')
+	if style & ns_window_style_miniaturizable != 0 && style & ns_window_style_fullscreen == 0 {
+		// performMiniaturize: simulates a standard button click. The borderless
+		// browser host has no AppKit title-bar buttons.
+		macos.msg_void1(handle, 'miniaturize:', nil_id())
+	}
+}
+
 pub fn zoom(window voidptr) {
 	macos.msg_void1(macos.Id(window), 'zoom:', nil_id())
 }
