@@ -183,8 +183,8 @@ fn test_get_parameter_exposes_webgl2_bindings_and_transform_feedback_state() {
 	assert context.get_parameter(pixel_pack_buffer_binding).object == pack_buffer.object.handle_
 	assert context.get_parameter(uniform_buffer_binding).object == uniform_buffer_object.object.handle_
 	assert context.get_parameter(transform_feedback_buffer_binding).object == feedback_buffer.object.handle_
-	// The source declares this retained slot but never fills it on bind.
-	assert context.get_parameter(transform_feedback_binding).kind == .none
+	// The query returns the same transform feedback object that GL accepted.
+	assert context.get_parameter(transform_feedback_binding).object == feedback.object.handle_
 	mut native_feedback := i32(0)
 	C.vox_gl_int_parameter(transform_feedback_binding, &native_feedback)
 	assert GLuint(native_feedback) == feedback.object.native_handle_

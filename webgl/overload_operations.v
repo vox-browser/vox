@@ -179,25 +179,34 @@ pub fn (mut context WebGLRenderingContext) uniform_matrix4fv(location ?&WebGLUni
 fn (mut context WebGLRenderingContext) indexed_buffer_handle(target GLenum, buffer ?&WebGLBuffer) ?GLuint {
     value := buffer or { return GLuint(0) }
     if !context.owns(&value.object) { context.set_error(invalid_operation); return none }
-    mut mutable_value := unsafe { &WebGLBuffer(value) }
-    if !mutable_value.is_compatible_with(target) { context.set_error(invalid_operation); return none }
+    if original := value.target_ {
+        if (original == element_array_buffer && target !in [element_array_buffer, copy_read_buffer, copy_write_buffer])
+            || (original != element_array_buffer && target == element_array_buffer) {
+            context.set_error(invalid_operation)
+            return none
+        }
+    }
     return value.object.native_handle_
 }
 
 pub fn (mut context WebGLRenderingContext) bind_buffer_base(target GLenum, index GLuint, buffer ?&WebGLBuffer) {
     context.native.make_current()
     if !context.require_webgl2() { return }
+    if !context.native.current_ { return }
     native_handle := context.indexed_buffer_handle(target,buffer) or { return }
     context.command('bind_buffer_base',target,index,if value := buffer { value.object.handle_ } else { 0 })
     C.vox_gl_bind_buffer_base(target,index,native_handle)
+    context.note_indexed_buffer_binding(target, index, buffer, 0, 0, false)
 }
 
 pub fn (mut context WebGLRenderingContext) bind_buffer_range(target GLenum, index GLuint, buffer ?&WebGLBuffer, offset i64, size i64) {
     context.native.make_current()
     if !context.require_webgl2() { return }
+    if !context.native.current_ { return }
     native_handle := context.indexed_buffer_handle(target,buffer) or { return }
     context.webgl2_command('bind_buffer_range',target,index,if value := buffer { value.object.handle_ } else { 0 },offset,size)
     C.vox_gl_bind_buffer_range(target,index,native_handle,offset,size)
+    context.note_indexed_buffer_binding(target, index, buffer, offset, size, true)
 }
 
 pub fn (mut context WebGLRenderingContext) blit_framebuffer(source_x0 int, source_y0 int, source_x1 int, source_y1 int, destination_x0 int, destination_y0 int, destination_x1 int, destination_y1 int, mask GLenum, filter GLenum) {
@@ -259,7 +268,12 @@ pub fn (mut context WebGLRenderingContext) compressed_tex_sub_image3d(target GLe
 
 pub fn (mut context WebGLRenderingContext) delete_transform_feedback(feedback ?&WebGLTransformFeedback) {
 	context.native.make_current()
+	if !context.native.current_ { return }
 	if value := feedback {
+		if context.owns(&value.object) && value.active_ {
+			context.set_error(invalid_operation)
+			return
+		}
 		mut mutable_value := unsafe { &WebGLTransformFeedback(value) }
 		handle_result := mutable_value.object.handle_for_deletion(context.identity(), context.context_generation_) or {
 			context.set_error(invalid_operation)
@@ -272,6 +286,11 @@ pub fn (mut context WebGLRenderingContext) delete_transform_feedback(feedback ?&
 		context.transform_feedbacks.delete(handle)
 		context.webgl2_command('delete_transform_feedback', handle)
 		C.vox_gl_delete_object(8,value.object.native_handle_)
+		if current := context.current_transform_feedback {
+			if voidptr(current) == voidptr(value) {
+				context.current_transform_feedback = none
+			}
+		}
 	}
 }
 

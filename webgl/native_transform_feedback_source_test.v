@@ -9,7 +9,7 @@ fn transform_feedback_source_owner() {
 	assert selected == [i32(1), 2, 3, 4]!
 }
 
-fn test_source_transform_feedback_never_assigns_the_declared_retained_slot() {
+fn test_source_transform_feedback_retains_the_object_accepted_by_the_driver() {
 	mut context := WebGLRenderingContext.new(.webgl2, WebGLContextAttributes{}, [])
 	mut other := WebGLRenderingContext.new(.webgl2, WebGLContextAttributes{}, [])
 	context.viewport(1, 2, 3, 4)
@@ -23,8 +23,8 @@ fn test_source_transform_feedback_never_assigns_the_declared_retained_slot() {
 	C.vox_gl_int_parameter(transform_feedback_binding, &actual)
 	assert GLuint(actual) == feedback.object.native_handle_
 	assert C.vox_gl_is_object(8,feedback.object.native_handle_) == 1
-	assert context.current_transform_feedback == none
-	assert context.get_parameter(transform_feedback_binding).kind == .none
+	assert voidptr(context.current_transform_feedback or { panic('bound feedback') }) == voidptr(feedback)
+	assert context.get_parameter(transform_feedback_binding).object == feedback.object.handle_
 	assert context.get_error() == no_error
 	C.vox_gl_bind_transform_feedback(0xbad, feedback.object.native_handle_)
 	expected := C.vox_gl_get_error()
