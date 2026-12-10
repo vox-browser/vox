@@ -1052,11 +1052,13 @@ fn (mut scope StyleScope) cache_rules_of_sheets(cascade_origin CascadeOrigin, in
 				scope.rule_cache_duplicate_groups_[identity] = context.duplicate_group
 			}
 		}
-		if !context.definitions_only && cascade_origin == .author {
-			if target := invalidation_data {
-				mut mutable_target := unsafe { &StyleInvalidationData(target) }
+		if !context.definitions_only && cascade_origin == .author && invalidation_data != none {
+			// Publish into the scope's data directly: an appended-sheet build
+			// would otherwise copy the worker's data into its staged data and
+			// then copy that again.
+			if mut target := scope.style_invalidation_data {
 				mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
-				context.prepared_invalidation = mutable_sheet.publish_prepared_invalidation(mut mutable_target, options)
+				context.prepared_invalidation = mutable_sheet.publish_prepared_invalidation(mut target)
 			}
 		}
 		sheet.for_each_effective_rule_with_context(.preorder, voidptr(&context), style_scope_cache_rule)
