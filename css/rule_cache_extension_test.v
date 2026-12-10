@@ -1,6 +1,7 @@
 module css
 
 import dom
+import os
 
 fn extension_document() (&dom.Document, &dom.Element) {
 	mut document := dom.Document.create(dom.url_about_blank())
@@ -354,4 +355,30 @@ fn test_first_layer_addition_indexes_both_previous_and_new_rules() {
 	unlayered := scope.rule_cache_for_cascade_origin(.author, none) or { panic('missing main rule cache') }
 	assert 'first' in unlayered.rules_by_class
 	assert 'second' !in unlayered.rules_by_class
+}
+
+// Pages insert sheets at one place in their head, each before the same
+// kept sheet: every insertion halves the remaining index gap.
+fn test_repeated_insertions_at_one_place_keep_extending() {
+	mut document, head := extension_document()
+	defer { document.finalize() }
+	fixed := extension_add_sheet(document, head, '.fixed{color:red}')
+	mut scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	before := rule_cache_extension_count()
+	mut previous := fixed
+	for index in 0 .. 18 {
+		inserted := extension_style(document, '.inserted-${index}{color:blue} .fixed{color:green}')
+		mut head_node := head.as_node()
+		head_node.insert_before(inserted.as_node(), fixed.as_node(), false)
+		previous = inserted
+		scope.build_rule_cache_if_needed()
+	}
+	assert voidptr(previous) != voidptr(fixed)
+	if os.getenv('VOX_RULE_CACHE_SHEET_INDEX_STRIDE') == '' {
+		assert rule_cache_extension_count() == before + 18
+	}
+	assert extension_snapshot(scope) == extension_complete_build(mut scope)
+	assert rule_cache_index_stride(3) == rule_cache_sheet_index_stride
+	assert u64(rule_cache_index_stride(100000)) * 100001 <= u64(max_u32)
 }

@@ -32,7 +32,22 @@ const retain_order_dependent_extension_refusal = os.getenv('VOX_RETAIN_ORDER_DEP
 __global rule_cache_extensions u64
 
 // The sheet index distance between consecutive sheets of a complete build.
-const rule_cache_sheet_index_stride = uint(4096)
+// Each insertion between two kept sheets halves their gap at most, so a gap
+// takes 20 insertions. YouTube inserts about 15 sheets at one place in its
+// head; the former 4096 ran out on every load and rebuilt every rule cache.
+// VOX_RULE_CACHE_SHEET_INDEX_STRIDE overrides it (the former value is 4096).
+const rule_cache_sheet_index_stride = rule_cache_configured_index_stride()
+
+fn rule_cache_configured_index_stride() uint {
+	value := os.getenv('VOX_RULE_CACHE_SHEET_INDEX_STRIDE').u32()
+	return if value > 0 { value } else { uint(1) << 20 }
+}
+
+// The stride for `count` sheets, smaller when the indexes would overflow.
+fn rule_cache_index_stride(count int) uint {
+	limit := u64(max_u32) / u64(count + 2)
+	return uint(if u64(rule_cache_sheet_index_stride) < limit { u64(rule_cache_sheet_index_stride) } else if limit > 0 { limit } else { u64(1) })
+}
 
 @[heap]
 struct ExtendableRuleCache {
@@ -50,7 +65,8 @@ fn rule_cache_sheet_is_empty(sheet &CSSStyleSheet) bool {
 
 // Starts at one stride, leaving room before the first sheet as well.
 fn rule_cache_strided_indexes(count int) []uint {
-	return []uint{len: count, init: uint(index + 1) * rule_cache_sheet_index_stride}
+	stride := rule_cache_index_stride(count)
+	return []uint{len: count, init: uint(index + 1) * stride}
 }
 
 // Rule caches extended with appended sheets in this process (tests and diagnostics).
@@ -159,7 +175,7 @@ fn (scope &StyleScope) extension_sheets(saved &ExtendableRuleCache) !RuleCacheEx
 		low := if kept > 0 { i64(saved.sheet_indexes[kept - 1]) } else { i64(-1) }
 		at_end := kept >= saved.author_sheets.len
 		step := if at_end {
-			i64(rule_cache_sheet_index_stride)
+			i64(rule_cache_index_stride(sheets.len))
 		} else {
 			(i64(saved.sheet_indexes[kept]) - low) / i64(run.len + 1)
 		}
