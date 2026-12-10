@@ -38,6 +38,11 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
     steps:
+      # Keep LF sources: V misparses some CRLF code, such as a struct literal
+      # whose brace starts the next line ("unknown module `atform`").
+      - name: Check out with LF line endings
+        run: git config --global core.autocrlf false
+
       # Archived pixel_tests/ fixture names are invalid on NTFS; they are not
       # production sources.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
