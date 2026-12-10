@@ -112,13 +112,25 @@ jobs:
           fetch https://github.com/vlang/v.git "$v_revision" "$temp/v"
           fetch https://github.com/vlang/vc.git "$vc_revision" "$temp/v/vc"
           fetch https://github.com/vlang/ui.git "$ui_revision" "$temp/ui"
-          PYTHONPATH="$release_tools" python - "$(cygpath -m "$temp/v/vlib/json2/decode.v")" <<'PY'
+          PYTHONPATH="$release_tools" python - "$(cygpath -m "$temp/v")" <<'PY'
           import sys
           from pathlib import Path
           from build_linux_release_ci import typed_json2_fields
-          decoder = Path(sys.argv[1])
+          v = Path(sys.argv[1])
           # Byte I/O keeps LF endings; Windows text mode would write CRLF.
+          decoder = v / 'vlib/json2/decode.v'
           decoder.write_bytes(typed_json2_fields(decoder.read_bytes().decode()).encode())
+          # zstd.c forces Vista (0x0600) for the whole C unit, which hides
+          # Windows 8+ APIs such as GetCurrentThreadStackLimits from Vox.
+          # The release targets Windows 10, so raise the floor it sets.
+          zstd = v / 'thirdparty/zstd/zstd.c'
+          source = zstd.read_bytes()
+          for name in (b'WINVER      ', b'_WIN32_WINNT'):
+              old = b'#define ' + name + b' 0x0600'
+              if source.count(old) > 1:
+                  raise SystemExit('Unexpected zstd Windows version defines')
+              source = source.replace(old, b'#define ' + name + b' 0x0A00')
+          zstd.write_bytes(source)
           PY
           make -C "$temp/v" latest_tcc
           status=0
@@ -155,8 +167,10 @@ jobs:
           mkdir -p "$temp/7zip"
           cp "/c/Program Files/7-Zip/7z.exe" "/c/Program Files/7-Zip/7z.dll" "$temp/7zip/"
           export SEVENZIP="$(cygpath -m "$temp/7zip/7z.exe")"
+          # V plus GCC's single C unit reached 11.6 GB committed; the 16 GB
+          # runner's pagefile backs the extra headroom.
           status=0
-          "$temp/guard.exe" 7200000 12288 "$(cygpath -w "$logs/browser.out")" \
+          "$temp/guard.exe" 7200000 14336 "$(cygpath -w "$logs/browser.out")" \
             "$(cygpath -w "$logs/browser.err")" "$(cygpath -w "$(command -v sh)")" \
             tools/run_v_tool.sh build_windows_browser \
             --javascriptcore-dll "$(cygpath -m "$temp/vox-webkit/webkit/JavaScriptCore.dll")" \
