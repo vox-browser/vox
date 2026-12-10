@@ -1,5 +1,6 @@
 module main
 
+import adblock
 import cachepolicy
 import fetch
 import http
@@ -9,6 +10,61 @@ import time
 
 fn install_browser_script_resource_cache() {
 	requestserver.install_native_response_cache_provider(browser_cached_script_response)
+	requestserver.install_native_response_cache_writer(requestserver.NativeResponseCacheWriter{
+		key:   browser_script_response_cache_key
+		store: store_browser_script_response
+	})
+}
+
+fn browser_fetch_response_headers(headers &http.HeaderList) []adblock.ResponseHeader {
+	return headers.headers().map(adblock.ResponseHeader{name: it.name, value: it.value})
+}
+
+// The disk key for a Fetch response that browser_cached_script_response would
+// reuse immediately after it is stored, or none. Responses outside that policy
+// (private, stale, mutable scripts, Set-Cookie, Vary other than Accept, other
+// destinations or cache modes) never enter the disk cache from Fetch.
+fn browser_script_response_cache_key(request &fetch.Request, status u16, headers &http.HeaderList,
+	request_time i64, response_time i64) ?string {
+	if status != 200 || request.method != 'GET' { return none }
+	script := request.destination_is_script_like()
+	if (!script && request.destination != none)
+		|| request.current_url().scheme() !in ['http', 'https'] { return none }
+	accept_key := browser_script_response_admission(request, script, status, headers, request_time,
+		response_time)?
+	address := request.current_url().serialize()
+	if accept_key {
+		return resource_accept_cache_key_for_header(address, request.header_list.get('Accept') or { '*/*' })
+	}
+	return address
+}
+
+// Whether the response is reusable from disk, and then whether its key must
+// include the request's Accept field. Policy work stays in scratch storage.
+fn browser_script_response_admission(request &fetch.Request, script bool, status u16, headers &http.HeaderList,
+	request_time i64, response_time i64) ?bool {
+	scratch := platform.begin_thread_scratch('script resource cache admission')
+	defer { scratch.finish() }
+	fields := browser_fetch_response_headers(headers)
+	decision := cachepolicy.evaluate(request.cache_policy_request(), cachepolicy.Response{
+		status:  u32(status)
+		headers: browser_resource_policy_headers(fields)
+		timing:  cachepolicy.Timing{request_time: request_time, response_time: response_time}
+	}, cachepolicy.ReuseOptions{storage: .disk, require_immutable: script || request.credentials_mode != .omit},
+		time.now().unix_milli())
+	if !decision.can_reuse() { return none }
+	if !resource_response_varies_on_accept(fields) { return false }
+	// Only script lookups try an Accept-specific key.
+	return if script { true } else { none }
+}
+
+fn store_browser_script_response(key string, request &fetch.Request, status u16, headers &http.HeaderList,
+	body []u8, request_time i64, response_time i64) {
+	scratch := platform.begin_thread_scratch('script resource cache store')
+	defer { scratch.finish() }
+	text := unsafe { tos(body.data, body.len) }
+	cache_resource_response_headers_with_timing(key, request.current_url().serialize(), text,
+		browser_fetch_response_headers(headers), int(status), request_time, response_time)
 }
 
 // Reuse explicitly public, fresh responses. Scripts additionally require an

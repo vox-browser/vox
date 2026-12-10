@@ -52,6 +52,10 @@ fn initialize_post_lifecycle_trace() {
 }
 
 const disable_curl_pipewait = os.getenv('VOX_DISABLE_CURL_PIPEWAIT') != ''
+// Persist eligible completed Fetch responses through the embedder's writer.
+// VOX_FETCH_DISK_CACHE_WRITES=0 keeps Fetch responses out of the disk cache.
+const fetch_disk_cache_writes = os.getenv('VOX_FETCH_DISK_CACHE_WRITES') != '0'
+const fetch_disk_cache_body_limit = 16 * 1024 * 1024
 const trace_skipped_response_cookies = os.getenv('VOX_RESPONSE_COOKIE_DIAGNOSTICS') == '1'
 
 @[heap]
@@ -85,6 +89,14 @@ mut:
 	// Lease on the native storage holding request_, params_ and their
 	// policy records; released when the transfer stops or finishes.
 	storage_lease_ voidptr
+	request_time_ms_ i64
+	response_time_ms_ i64
+	// A response the embedder may persist: its key and the body received so
+	// far, in malloc storage so no arena retains it after the transfer.
+	cache_key_ string
+	cache_body_ &u8 = unsafe { nil }
+	cache_body_len_ int
+	cache_body_cap_ int
 }
 
 pub fn (mut connection CurlConnection) fetch_host() &fetch.FetchHost {
@@ -170,6 +182,7 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 		id_: connection.next_id_
 		easy_: C.vox_curl_easy_init()
 		started_us_: if curl_transfer_log_path != '' { time.now().unix_micro() } else { 0 }
+		request_time_ms_: time.now().unix_milli()
 	}
 	connection.next_id_++
 	if native.easy_ == unsafe { nil } {
@@ -332,14 +345,59 @@ fn curl_data_received(buffer voidptr, size uint, count uint, owner voidptr) uint
 	// The receiver copies the borrowed buffer into pending delivery storage
 	// and any sniff/cache buffers before returning to libcurl.
 	bytes := unsafe { (&u8(buffer)).vbytes(int(length)) }
+	if request.cache_key_ != '' { request.retain_cache_body(unsafe { &u8(buffer) }, int(length)) }
 	request.receiver_.handle_network_data(fetch.NetworkResponseData{bytes: bytes}, .ongoing)
 	return length
+}
+
+fn (mut request CurlRequest) retain_cache_body(data &u8, length int) {
+	needed := request.cache_body_len_ + length
+	if needed > fetch_disk_cache_body_limit {
+		request.drop_cache_body()
+		return
+	}
+	if needed > request.cache_body_cap_ {
+		mut capacity := if request.cache_body_cap_ == 0 { 64 * 1024 } else { request.cache_body_cap_ * 2 }
+		for capacity < needed { capacity *= 2 }
+		grown := unsafe { &u8(C.realloc(request.cache_body_, uint(capacity))) }
+		if grown == unsafe { nil } {
+			request.drop_cache_body()
+			return
+		}
+		request.cache_body_ = grown
+		request.cache_body_cap_ = capacity
+	}
+	unsafe { vmemcpy(request.cache_body_ + request.cache_body_len_, data, length) }
+	request.cache_body_len_ = needed
+}
+
+fn (mut request CurlRequest) drop_cache_body() {
+	request.cache_key_ = ''
+	if request.cache_body_ != unsafe { nil } { unsafe { C.free(request.cache_body_) } }
+	request.cache_body_ = unsafe { nil }
+	request.cache_body_len_ = 0
+	request.cache_body_cap_ = 0
+}
+
+// Hand a complete body to the embedder's writer, then release it.
+fn (mut request CurlRequest) store_cached_response() {
+	key := request.cache_key_
+	if key == '' { return }
+	if writer := native_response_cache_writer_ {
+		if request.cache_body_len_ > 0 {
+			body := unsafe { request.cache_body_.vbytes(request.cache_body_len_) }
+			writer.store(key, request.request_, u16(C.vox_curl_status(request.easy_)),
+				request.response_headers_, body, request.request_time_ms_, request.response_time_ms_)
+		}
+	}
+	request.drop_cache_body()
 }
 
 fn (mut request CurlRequest) transfer_headers_to_client_if_needed() bool {
 	if request.sent_headers_ { return !request.adblock_blocked_ }
 	request.sent_headers_ = true
 	if curl_transfer_log_path != '' { request.headers_us_ = time.now().unix_micro() }
+	request.response_time_ms_ = time.now().unix_milli()
 	mut response := fetch.Response.create()
 	response.status = u16(C.vox_curl_status(request.easy_))
 	response.status_message = request.reason_phrase_ or { '' }
@@ -365,6 +423,14 @@ fn (mut request CurlRequest) transfer_headers_to_client_if_needed() bool {
 					&& !request.request_.target_is_nested_navigable, request.request_.method, values)
 		} else if trace_skipped_response_cookies {
 			eprintln('Vox response cookies: no fields')
+		}
+	}
+	if fetch_disk_cache_writes && request.request_.method == 'GET' {
+		if writer := native_response_cache_writer_ {
+			if key := writer.key(request.request_, response.status, request.response_headers_,
+				request.request_time_ms_, request.response_time_ms_) {
+				request.cache_key_ = key
+			}
 		}
 	}
 	response.set_request_server_request(request.request_handle())
@@ -429,6 +495,7 @@ fn (mut request CurlRequest) notify_fetch_complete(result int) {
 		mut timing := request.params_.timing_info
 		timing.update_final_timings(request.acquire_timing_info(), request.params_.cross_origin_isolated)
 		request.receiver_.handle_network_data(fetch.NetworkResponseData.from_bytes([]), .complete)
+		request.store_cached_response()
 	} else {
 		description := curl_network_error_description(result)
 		mut stream := request.body_.stream()
@@ -478,6 +545,7 @@ fn (mut request CurlRequest) free_curl_structs() {
 		request.log_post_lifecycle(.cancelled, -1)
 	}
 	request.receiver_.stop_caching_incomplete_response()
+	request.drop_cache_body()
 	if request.in_multi_ {
 		check_curl_result(C.vox_curl_multi_remove_handle(request.connection_.multi_, request.easy_), C.CURLM_OK)
 		request.in_multi_ = false

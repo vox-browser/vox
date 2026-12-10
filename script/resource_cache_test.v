@@ -257,3 +257,65 @@ fn test_cached_script_completion_after_connection_close_is_a_network_error() {
 	loop.spin_until(fn [pending,deadline] () bool { return pending.is_resolved() || time.sys_mono_now() >= deadline })
 	assert pending.response()?.is_network_error()
 }
+
+fn fetch_writer_test_headers(control string, extra []http.Header) &http.HeaderList {
+	mut headers := http.HeaderList.create()
+	headers.append(http.Header{name: 'Content-Type', value: 'text/javascript'})
+	headers.append(http.Header{name: 'Cache-Control', value: control})
+	headers.append(http.Header{name: 'Date', value: time.utc().http_header_string()})
+	for header in extra { headers.append(header) }
+	return headers
+}
+
+fn test_fetch_responses_are_stored_only_when_the_script_reader_would_reuse_them() {
+	previous := os.getenv_opt('LADYBIRD_CACHE_DIR')
+	cache := os.join_path(os.temp_dir(), 'vox-fetch-writer-${os.getpid()}-${time.sys_mono_now()}')
+	os.setenv('LADYBIRD_CACHE_DIR', cache, true)
+	defer {
+		if value := previous { os.setenv('LADYBIRD_CACHE_DIR', value, true) } else { os.unsetenv('LADYBIRD_CACHE_DIR') }
+		os.rmdir_all(cache) or {}
+	}
+	address := 'https://fetch-writer.example/chunk.js'
+	mut request := fetch.Request.create()
+	request.url_list = [dom.URL{value: address}]
+	request.destination = .script
+	request.credentials_mode = .same_origin
+	now := time.now().unix_milli()
+	immutable := fetch_writer_test_headers('public, max-age=31536000, immutable', [])
+	assert browser_cached_script_response(request) == none
+	key := browser_script_response_cache_key(request, 200, immutable, now, now) or { panic('eligible module') }
+	assert key == address
+	store_browser_script_response(key, request, 200, immutable, 'export const chunk=7;'.bytes(), now, now)
+	response := browser_cached_script_response(request) or { panic('stored module is reused') }
+	assert response.body?.bytes().bytestr() == 'export const chunk=7;'
+	assert response.header_list.get('Cache-Control')? == 'public, max-age=31536000, immutable'
+	// Responses the reader would refuse are never admitted.
+	for control in ['public, max-age=31536000', 'private, max-age=31536000, immutable',
+		'public, max-age=31536000, immutable, no-store', 'no-cache'] {
+		assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers(control, []), now, now) == none
+	}
+	for extra in [http.Header{name: 'Set-Cookie', value: 'a=b'}, http.Header{name: 'Vary', value: 'Cookie'}] {
+		assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers('public, max-age=31536000, immutable', [extra]), now, now) == none
+	}
+	assert browser_script_response_cache_key(request, 404, immutable, now, now) == none
+	request.method = 'POST'
+	assert browser_script_response_cache_key(request, 200, immutable, now, now) == none
+	request.method = 'GET'
+	request.destination = .image
+	assert browser_script_response_cache_key(request, 200, immutable, now, now) == none
+	request.destination = .script
+	request.cache_mode = .no_store
+	assert browser_script_response_cache_key(request, 200, immutable, now, now) == none
+	request.cache_mode = .default
+	// A script varying on Accept is keyed by the request's Accept field, which
+	// the reader tries first.
+	request.header_list.append(http.Header{name: 'Accept', value: 'application/javascript'})
+	varied := fetch_writer_test_headers('public, max-age=31536000, immutable', [http.Header{name: 'Vary', value: 'Accept'}])
+	varied_key := browser_script_response_cache_key(request, 200, varied, now, now) or { panic('varied module') }
+	assert varied_key == resource_accept_cache_key_for_header(address, 'application/javascript')
+	// An ordinary credentialless fetch must not use an Accept-specific key.
+	request.destination = none
+	request.credentials_mode = .omit
+	assert browser_script_response_cache_key(request, 200, varied, now, now) == none
+	assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers('public, max-age=600', []), now, now)? == address
+}
