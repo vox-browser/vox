@@ -13,7 +13,7 @@ fn public_transform_feedback_source_owner() {
 }
 
 fn test_public_transform_feedback_retains_accepted_bindings_and_body_order() {
-	$if !darwin {
+	$if !darwin && !linux {
 		return
 	}
 	mut document := html.parse_document('<canvas></canvas>')

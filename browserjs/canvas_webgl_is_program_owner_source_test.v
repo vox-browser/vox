@@ -7,7 +7,7 @@ import json2
 import webgl
 
 fn test_public_is_program_optional_gate_preserves_other_owner_and_native_identity() {
-	$if !darwin {
+	$if !darwin && !linux {
 		return
 	}
 	for kind in ['webgl', 'webgl2'] {
