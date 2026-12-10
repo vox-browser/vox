@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module webgl
 
-fn test_source_buffer_binding_checks_owner_and_mutates_compatibility_before_target_table() {
+fn test_source_buffer_binding_checks_owner_before_target_and_classifies_only_valid_binds() {
 	for version in [WebGLVersion.webgl1, .webgl2] {
 		mut owner := WebGLRenderingContext.new(version, WebGLContextAttributes{}, [])
 		mut other := WebGLRenderingContext.new(version, WebGLContextAttributes{}, [])
@@ -12,12 +12,12 @@ fn test_source_buffer_binding_checks_owner_and_mutates_compatibility_before_targ
 		buffer := owner.create_buffer()
 		owner.bind_buffer(GLenum(0xbad), buffer)
 		assert owner.get_error() == invalid_enum
-		assert buffer.target_ or { panic('source target mutation') } == GLenum(0xbad)
+		assert buffer.target_ == none
 		owner.bind_buffer(element_array_buffer, buffer)
-		assert owner.get_error() == invalid_operation
-		owner.bind_buffer(array_buffer, buffer)
 		assert owner.get_error() == no_error
-		assert owner.get_parameter(array_buffer_binding).object == buffer.object.handle_
+		owner.bind_buffer(array_buffer, buffer)
+		assert owner.get_error() == invalid_operation
+		assert owner.get_parameter(element_array_buffer_binding).object == buffer.object.handle_
 		assert owner.is_buffer(buffer)
 	}
 }

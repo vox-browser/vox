@@ -179,13 +179,7 @@ pub fn (mut context WebGLRenderingContext) uniform_matrix4fv(location ?&WebGLUni
 fn (mut context WebGLRenderingContext) indexed_buffer_handle(target GLenum, buffer ?&WebGLBuffer) ?GLuint {
     value := buffer or { return GLuint(0) }
     if !context.owns(&value.object) { context.set_error(invalid_operation); return none }
-    if original := value.target_ {
-        if (original == element_array_buffer && target !in [element_array_buffer, copy_read_buffer, copy_write_buffer])
-            || (original != element_array_buffer && target == element_array_buffer) {
-            context.set_error(invalid_operation)
-            return none
-        }
-    }
+    if !value.kind_allows_binding_to(target) { context.set_error(invalid_operation); return none }
     return value.object.native_handle_
 }
 

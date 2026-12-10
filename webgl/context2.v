@@ -19,7 +19,14 @@ fn (mut context WebGLRenderingContext) require_webgl2() bool {
 }
 
 pub fn (mut context WebGLRenderingContext) copy_buffer_sub_data(read_target GLenum, write_target GLenum, read_offset i64, write_offset i64, size i64) {
+    context.native.make_current()
     if !context.require_webgl2() { return }
+    if !context.native.current_ { return }
+    if read_kind := context.kind_of_buffer_at(read_target) {
+        if write_kind := context.kind_of_buffer_at(write_target) {
+            if read_kind != write_kind { context.set_error(invalid_operation); return }
+        }
+    }
     context.native.dispatch('copy_buffer_sub_data', read_target, write_target, read_offset, write_offset, size)
     C.vox_gl_copy_buffer_sub_data(read_target, write_target, read_offset, write_offset, size)
 }

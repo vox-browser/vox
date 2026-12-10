@@ -20,8 +20,8 @@ fn test_actual_buffer_binding_preserves_source_owner_target_and_retained_state_o
  const gl=__webglContext({bridgeKey:key,width:2,height:2},kind,null),other=__webglContext({bridgeKey:key+"_other",width:2,height:2},kind,null),foreign=other.createBuffer(),buffer=gl.createBuffer();
  gl.bindBuffer(0xbad,foreign);if(gl.getError()!==gl.INVALID_OPERATION)return false;
  gl.bindBuffer(0xbad,buffer);if(gl.getError()!==gl.INVALID_ENUM)return false;
- gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,buffer);if(gl.getError()!==gl.INVALID_OPERATION)return false;
- gl.bindBuffer(gl.ARRAY_BUFFER,buffer);if(gl.getError()!==gl.NO_ERROR||gl.getParameter(gl.ARRAY_BUFFER_BINDING)!==buffer||!gl.isBuffer(buffer))return false;
+ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,buffer);if(gl.getError()!==gl.NO_ERROR)return false;
+ gl.bindBuffer(gl.ARRAY_BUFFER,buffer);if(gl.getError()!==gl.INVALID_OPERATION||gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)!==buffer||!gl.isBuffer(buffer))return false;
  globalThis.bindingGL=gl;globalThis.bindingNext=gl.createBuffer();
  }return true})()
  ')!
