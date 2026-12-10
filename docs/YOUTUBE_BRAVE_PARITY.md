@@ -302,3 +302,31 @@ The remaining main-thread work has no off-thread path in the current design:
   a three-element page. Each element style costs ~400K instructions, spread
   over ~400 longhands' computation, hashing, interning and copying, with no
   single hotspot.
+
+### Repeat visits and style work
+
+`e6fd4ef1b` fixes repeat visits. The disk cache reused a script only when its
+response declared `immutable`. YouTube's scripts are `public,
+max-age=31536000` without that directive, so a second visit downloaded 16.4 MB
+again, including the 11 MB application script and the 3.4 MB player. A second
+visit now transfers 1.46 MB, most of it the `no-cache` HTML. A few scripts that
+send `Vary: Origin` (about 0.3 MB) still miss, because the disk keys do not
+include Origin. The replay cannot show the network time this saves, because
+it serves responses locally.
+
+`8526433d3` repairs production builds. They had failed since the V UI rename
+because the parallel C compiler is built from V sources older than its binary,
+and those sources could not read V UI's `value_semantics` manifest key. The
+staged module's manifest now omits that key.
+
+On a quiet host (load average 7), five cold rounds on a private build of
+`e6fd4ef1b` measured Vox at 2.25–3.60 s (median 2.52 s) and Brave at 1.02–1.36 s
+(median 1.20 s), a ratio of 2.10.
+
+YouTube styles about 8,600 elements per load. Counting recomputations by
+element address found 2,223 addresses, matching Brave's final DOM of 2,205
+elements. The addresses that recurred belong to Polymer template clones that
+are created by `innerHTML` and inserted without a computed style. That
+pattern fits new elements reusing freed addresses rather than a redundant
+restyle of one element. The cost per element, about 400K instructions spread
+across the longhand machinery, remains the style lever.
