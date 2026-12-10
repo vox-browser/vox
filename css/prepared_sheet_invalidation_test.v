@@ -119,3 +119,35 @@ fn test_rules_inserted_after_preparation_still_reach_the_invalidation_data() {
 	plans := prepared_invalidation_snapshot(document)
 	assert 'class:inserted-after-preparation' in plans || plans.keys().any(it.contains('inserted-after-preparation'))
 }
+
+// A sheet that joins after the first build extends the rule cache, which
+// stages its invalidation data in an arena of its own (prealloc builds).
+fn test_worker_built_invalidation_publishes_into_an_extended_rule_cache() {
+	text := prepared_invalidation_sheet(1500)
+	previous := prepared_rule_invalidation_minimum_rules
+	defer { prepared_rule_invalidation_minimum_rules = previous }
+	mut documents := []&dom.Document{}
+	mut snapshots := []map[string]&InvalidationPlan{}
+	for minimum in [1000, 1 << 30] {
+		prepared_rule_invalidation_minimum_rules = minimum
+		mut document, head := prepared_invalidation_document()
+		prepared_invalidation_add_sheet(document, head, '.first { color: blue }')
+		mut scope := css_style_scope_for_document(document)
+		scope.build_rule_cache_if_needed()
+		extensions := rule_cache_extension_count()
+		prepared_invalidation_add_sheet(document, head, text)
+		snapshot := prepared_invalidation_snapshot(document)
+		assert rule_cache_extension_count() == extensions + 1
+		// Ordinary allocations still work after the publication.
+		mut probe := []string{}
+		for index in 0 .. 1000 { probe << 'probe-${index}' }
+		assert probe[999] == 'probe-999'
+		documents << document
+		snapshots << snapshot
+	}
+	defer { for mut document in documents { document.finalize() } }
+	assert snapshots[0].len == snapshots[1].len
+	for key, plan in snapshots[1] {
+		assert invalidation_plans_equal(plan, snapshots[0][key] or { panic('missing plan ${key}') }), key
+	}
+}

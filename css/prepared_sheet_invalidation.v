@@ -123,18 +123,16 @@ fn (mut sheet CSSStyleSheet) publish_prepared_invalidation(mut data StyleInvalid
 	if prepared == unsafe { nil } || prepared.consumed { return unsafe { nil } }
 	prepared.join()
 	if prepared.data == unsafe { nil } { return unsafe { nil } }
+	// An appended-sheet build stages its data in its own arena. Enter it
+	// before the scratch scope, whose leave() restores the allocation target
+	// that was current when it began.
+	mut storage := unsafe { &platform.Arena(build.storage) }
+	entry := if build.storage != unsafe { nil } { storage.enter() } else { platform.ArenaEntry{} }
 	scratch := platform.begin_thread_scratch('prepared sheet invalidation publication')
-	if build.storage == unsafe { nil } {
-		publish_owned_selector_invalidation(mut data, prepared.data, scratch,
-			unpublished: build.unpublished)
-	} else {
-		mut storage := unsafe { &platform.Arena(build.storage) }
-		entry := storage.enter()
-		publish_owned_selector_invalidation(mut data, prepared.data, scratch,
-			unpublished: build.unpublished)
-		storage.leave(entry)
-	}
+	publish_owned_selector_invalidation(mut data, prepared.data, scratch,
+		unpublished: build.unpublished)
 	scratch.finish()
+	if build.storage != unsafe { nil } { storage.leave(entry) }
 	prepared.consumed = true
 	if prepared_rule_invalidation_diagnostics {
 		eprintln('VOX_PREPARED_RULE_INVALIDATION published selectors=${prepared.selectors.len} plans=${prepared.data.invalidation_plans.len}')
