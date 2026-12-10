@@ -93,8 +93,11 @@ jobs:
             tooling/tools/windows_runtime_guard.c -o "$temp/guard.exe"
           # Use the Linux release's V, vc and V UI so every platform in a
           # release builds with the same toolchain.
-          read -r v_revision vc_revision ui_revision < <(cd tooling/tools && python -c \
-            'import build_linux_release_ci as c; print(c.V_REVISION, c.VC_REVISION, c.UI_REVISION)' \
+          # The tagged commit's pins win: older tags need the V UI (then UI2)
+          # revision they were released with.
+          release_tools="$(cygpath -m "$PWD/source/tools");$(cygpath -m "$PWD/tooling/tools")"
+          read -r v_revision vc_revision ui_revision < <(PYTHONPATH="$release_tools" python -c \
+            'import build_linux_release_ci as c; print(c.V_REVISION, c.VC_REVISION, getattr(c, "UI_REVISION", None) or c.UI2_REVISION)' \
             | tr -d '\r')
           fetch() {
             git init -q "$3"
@@ -104,7 +107,7 @@ jobs:
           fetch https://github.com/vlang/v.git "$v_revision" "$temp/v"
           fetch https://github.com/vlang/vc.git "$vc_revision" "$temp/v/vc"
           fetch https://github.com/vlang/ui.git "$ui_revision" "$temp/ui"
-          (cd tooling/tools && python - "$(cygpath -m "$temp/v/vlib/json2/decode.v")") <<'PY'
+          PYTHONPATH="$release_tools" python - "$(cygpath -m "$temp/v/vlib/json2/decode.v")" <<'PY'
           import sys
           from pathlib import Path
           from build_linux_release_ci import typed_json2_fields
