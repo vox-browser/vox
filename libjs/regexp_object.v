@@ -48,14 +48,29 @@ fn regexp_pattern_points(pattern Utf16String) []rune {
 	return points
 }
 
+// The code points the regex parser reads. Like upstream's ParsePattern
+// preprocessing (parse_regex_pattern), a pattern with non-ASCII code units
+// spells each one as a \u escape first: a lone surrogate, which a
+// non-Unicode pattern may contain (KaTeX's lexer builds [\uD800-\uDBFF]
+// from a string), is not a scalar value the parser accepts literally.
+fn regexp_engine_points(pattern Utf16String, flags RegExpFlags) ![]rune {
+	for unit in pattern.as_slice() {
+		if unit > 0x7f {
+			normalized := parse_regex_pattern(pattern, flags.has(.unicode), flags.has(.unicode_sets))!
+			return regexp_pattern_points(normalized)
+		}
+	}
+	return regexp_pattern_points(pattern)
+}
+
 fn compile_regexp_engine(pattern Utf16String, text Utf16String) !&RegexEngine {
 	flags := validate_regexp_flags(text)!
-	return RegexEngine.compile(regexp_pattern_points(pattern), regexp_ast_flags(flags))
+	return RegexEngine.compile(regexp_engine_points(pattern, flags)!, regexp_ast_flags(flags))
 }
 
 fn check_regex_literal_syntax(pattern Utf16String, text Utf16String) ! {
 	flags := validate_regexp_flags(text)!
-	parse_regex_ast_chars(regexp_pattern_points(pattern), regexp_ast_flags(flags))!
+	parse_regex_ast_chars(regexp_engine_points(pattern, flags)!, regexp_ast_flags(flags))!
 }
 
 fn regexp_ast_flags(flags RegExpFlags) RegexAstFlags {
