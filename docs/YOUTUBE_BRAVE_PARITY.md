@@ -330,3 +330,19 @@ are created by `innerHTML` and inserted without a computed style. That
 pattern fits new elements reusing freed addresses rather than a redundant
 restyle of one element. The cost per element, about 400K instructions spread
 across the longhand machinery, remains the style lever.
+
+### Parallel marking of the collected JavaScript heap
+
+Collections of the V JavaScript heap marked on the main thread alone, about
+4% of the main-thread samples in a YouTube load. The heap's libgc is built for
+parallel marking, but it configured a single marker unless `GC_MARKERS` was
+set. `76661b76e` sets that variable only while the collector initializes and
+starts up to four markers. `VOX_JS_HEAP_PARALLEL_MARK=0` restores the single
+marker in the same binary. In three cold loads with each setting, collections
+took 12–31 ms on the main thread (about 70–90M instructions each), against
+32–68 ms (about 230M) with the single marker. CNN, Guardian, The Verge, Stack
+Overflow and Hacker News produced pixel-identical captures in both settings.
+
+The remaining main-thread waits in a load are JavaScriptCore's GC handoff
+(about 4%) and synchronous GPU readbacks while painting rounded rectangles
+(about 1.4%). Each rectangle is drawn on the GPU and read back on its own.
