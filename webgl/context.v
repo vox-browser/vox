@@ -431,8 +431,7 @@ fn (mut context WebGLRenderingContext) object_handle_for_query(object &WebGLObje
 pub fn (mut context WebGLRenderingContext) bind_buffer(target GLenum, buffer ?&WebGLBuffer) {
     context.native.make_current()
     if value := buffer {
-        mut mutable_value := unsafe { &WebGLBuffer(value) }
-        if !context.owns(&value.object) || !mutable_value.is_compatible_with(target) {
+        if !context.owns(&value.object) || !value.kind_allows_binding_to(target) {
             context.set_error(invalid_operation)
             return
         }
@@ -444,6 +443,8 @@ pub fn (mut context WebGLRenderingContext) bind_buffer(target GLenum, buffer ?&W
         return
     }
     if value := buffer {
+        mut mutable_value := unsafe { &WebGLBuffer(value) }
+        mutable_value.is_compatible_with(target)
         context.bound_buffers[target] = value.object.handle_
         unsafe { context.bound_buffer_objects[target] = value }
     } else {

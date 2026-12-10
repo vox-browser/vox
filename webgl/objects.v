@@ -119,13 +119,11 @@ mut:
 }
 
 pub fn (mut buffer WebGLBuffer) is_compatible_with(target GLenum) bool {
-	if original := buffer.target_ {
-		if target == element_array_buffer {
-			return original == element_array_buffer
-		}
-		return original != element_array_buffer
+	if !buffer.kind_allows_binding_to(target) { return false }
+	if buffer.target_ == none && target in [array_buffer, element_array_buffer, copy_read_buffer,
+		copy_write_buffer, pixel_pack_buffer, pixel_unpack_buffer, transform_feedback_buffer, uniform_buffer] {
+		buffer.target_ = target
 	}
-	buffer.target_ = target
 	return true
 }
 
