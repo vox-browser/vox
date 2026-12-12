@@ -114,6 +114,7 @@ fn (mut tier NativeTier) remember_native_entry(executable &Executable, entry Nat
 }
 
 fn (mut tier NativeTier) set_native_entry(executable &Executable, entry NativeEntry) {
+	tier.renew_memo_epoch()
 	tier.entries[voidptr(executable)] = entry
 	tier.remember_native_entry(executable, entry)
 }
@@ -121,6 +122,7 @@ fn (mut tier NativeTier) set_native_entry(executable &Executable, entry NativeEn
 // Bulk publication refreshes a cached miss for this exact executable.
 // Populate other slots when those executables are called, to keep hot slots.
 fn (mut tier NativeTier) install_native_entry(executable &Executable, entry NativeEntry) {
+	tier.renew_memo_epoch()
 	tier.entries[voidptr(executable)] = entry
 	if tier.entry_cache.len == 0 { return }
 	index := tier.native_entry_cache_slot(executable)
@@ -171,6 +173,7 @@ fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Execu
 				return none
 			}
 			if tier.diagnostics { tier.activity.entry_cache_hits++ }
+			tier.memoize_native_entry(executable, slot.entry, vm.has_compiler_validation(executable, 0))
 			return slot.entry
 		}
 		if tier.diagnostics && slot.executable != unsafe { nil } { tier.activity.entry_cache_collisions++ }
@@ -194,6 +197,7 @@ fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Execu
 	if !tier.enabled { return none }
 	if entry := tier.entries[voidptr(executable)] {
 		tier.remember_native_entry(executable, entry)
+		tier.memoize_native_entry(executable, entry, vm.has_compiler_validation(executable, 0))
 		return entry
 	}
 	// Only cache a miss after the persistent cache recorded the executable.

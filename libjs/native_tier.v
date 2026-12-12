@@ -14,6 +14,9 @@ type NativeEntry = fn (voidptr, voidptr, &u64, u8, &u32, fn (voidptr, u32) u32, 
 @[heap]
 struct NativeTier {
 mut:
+	// Unique across tiers; renewed whenever an entry, the entry table or the
+	// enabled state changes, invalidating every executable's memoized entry.
+	memo_epoch  u64 = next_native_memo_epoch()
 	profiling   bool = true
 	enabled     bool
 	observed    []&Executable
@@ -341,6 +344,7 @@ pub fn (mut vm VM) compile_native_code(directory string, compiler string, minimu
 	tier.handle = compiled.handle
 	tier.stats = NativeCodeStats{...compiled.stats, observed_executables: tier.observed.len}
 	tier.enabled = true
+	tier.renew_memo_epoch()
 	return tier.stats
 }
 
@@ -386,6 +390,7 @@ pub fn (mut vm VM) use_native_code(enabled bool) ! {
 	mut tier := vm.native_tier or { return error('Native tier is not initialized') }
 	if enabled && tier.handle == unsafe { nil } && tier.persistent == none { return error('No native code loaded') }
 	tier.enabled = enabled
+	tier.renew_memo_epoch()
 }
 
 pub fn (mut vm VM) close_native_code() ! {
@@ -395,6 +400,7 @@ pub fn (mut vm VM) close_native_code() ! {
 	vm.cancel_native_template_bytecode()
 	if mut tier := vm.native_tier {
 		tier.enabled = false
+		tier.renew_memo_epoch()
 		if tier.handle != unsafe { nil } { dl.close(tier.handle) }
 		if mut cache := tier.persistent {
 			cache.release_background_batch()

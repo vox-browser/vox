@@ -546,7 +546,12 @@ fn (mut function ECMAScriptFunction) execute_body[T](mut vm VM, this_value Value
 			}
 		}
 	}
-	returned := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
+	direct_entry := vm.direct_native_body(executable, frame)
+	returned := if direct_entry != unsafe { nil } {
+		vm.run_native_body(mut frame, executable, direct_entry)!
+	} else {
+		vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
+	}
 	if frame.yield_is_await { return js_special_empty_value() }
 	if derived_constructor {
 		if returned.is_object() { return returned }

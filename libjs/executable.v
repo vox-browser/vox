@@ -157,6 +157,10 @@ mut:
 	argument_operands []Operand
 	// The bytecode buffers are views of a mapped code-cache file.
 	mapped bool
+	// The native entry last resolved for this body, valid while its tier's
+	// memo epoch is unchanged (native_entry_memo.v). Appended last.
+	native_entry_epoch u64
+	native_entry_memo  voidptr
 }
 
 pub fn (executable &Executable) get_identifier(index u32) Utf16String {
