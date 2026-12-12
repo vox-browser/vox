@@ -109,3 +109,19 @@ fn test_bounded_realloc_keeps_the_copy_indentation_v_uses() ! {
 	}
 	assert false
 }
+
+// Closure contexts must stay reachable from the scanned closure metadata arena.
+fn test_closure_bookkeeping_stays_in_the_metadata_arena() ! {
+	current := 'module closure\n\n@[inline]\nfn closure_allocator_begin() voidptr {\n\t\$if prealloc {\n\t\treturn unsafe { prealloc_heap_begin() }\n\t} \$else \$if !no_builtin_arena ? {\n\t\treturn unsafe { v_arena_suspend() }\n\t}\n\treturn unsafe { nil }\n}\n\n@[inline]\nfn closure_allocator_end(previous voidptr) {\n\t\$if prealloc {\n\t\tunsafe { prealloc_heap_end(previous) }\n\t} \$else \$if !no_builtin_arena ? {\n\t\tunsafe { v_arena_resume(previous) }\n\t}\n}\n'
+	patched := closure_bookkeeping_in_metadata_arena(current)!
+	assert !patched.contains('prealloc_heap_')
+	assert patched.count('\$if !prealloc && !no_builtin_arena ? {') == 2
+	assert patched.contains('v_arena_suspend()') && patched.contains('v_arena_resume(previous)')
+	// Older runtimes and already staged copies are unchanged.
+	assert closure_bookkeeping_in_metadata_arena(patched)! == patched
+	closure_bookkeeping_in_metadata_arena(current.replace('return unsafe { prealloc_heap_begin() }', 'x := unsafe { prealloc_heap_begin() }\n\t\treturn x')) or {
+		assert err.msg().contains('closure allocator heap scope')
+		return
+	}
+	assert false
+}

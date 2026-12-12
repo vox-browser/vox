@@ -27,6 +27,24 @@ fn wrap_function(source string, signature string, before string, after string) !
 	return source[..start] + signature + ' {\n' + before + body + after + '}\n' + source[end..]
 }
 
+// V bfc44fbd85 moved the closure runtime's bookkeeping, including the live
+// map that holds every closure's captured context, to the C heap under
+// -prealloc. Vox's JS heap collector scans arena blocks, not the C heap, so
+// contexts it allocated became unreachable and were collected while their
+// closures were still callable (YouTube crashed reading performance.timing).
+// Keep that bookkeeping in the registered closure metadata arena, as before.
+fn closure_bookkeeping_in_metadata_arena(source string) !string {
+	heap_begin := '\$if prealloc {\n\t\treturn unsafe { prealloc_heap_begin() }\n\t} \$else \$if !no_builtin_arena ? {'
+	heap_end := '\$if prealloc {\n\t\tunsafe { prealloc_heap_end(previous) }\n\t} \$else \$if !no_builtin_arena ? {'
+	arena_only := '\$if !prealloc && !no_builtin_arena ? {'
+	if !source.contains('prealloc_heap_') { return source }
+	if source.count(heap_begin) != 1 || source.count(heap_end) != 1
+		|| source.count('prealloc_heap_') != 2 {
+		return error('Unsupported adapter source: closure allocator heap scope')
+	}
+	return source.replace(heap_begin, arena_only).replace(heap_end, arena_only)
+}
+
 fn glyph_index_initializer(source string) !string {
 	start, end := function_span(source, 'pub fn (mut tf TTF_File) init()')!
 	original := source[start..end].all_after('{').trim_string_right('}')
@@ -317,6 +335,8 @@ fn prepare_prealloc(selected string, output_root string) !string {
 		} else if os.file_name(name) in ['closure_nix.c.v', 'closure_windows.c.v'] {
 			text = wrap_function(text, 'fn closure_mtx_lock_platform()', '', '\tclosure_metadata_enter()\n')!
 			text = wrap_function(text, 'fn closure_mtx_unlock_platform()', '\tclosure_metadata_leave()\n', '')!
+		} else if os.file_name(name) == 'closure_allocator.c.v' {
+			text = closure_bookkeeping_in_metadata_arena(text)!
 		}
 		owned[name] = text
 	}
