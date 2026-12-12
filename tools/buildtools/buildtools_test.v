@@ -95,6 +95,12 @@ fn test_frozen_flags_reject_unsealed_inputs() ! {
 	parts := parse_flags(['-I', 'source.c', '-DVALUE=1', '-Wl,-rpath,@executable_path'], os.getwd())!
 	assert parts.len == 3
 	assert parts[0].kind == 'option'
+	// The browser links libVoxLaunch as a needed, weak library.
+	libraries := parse_flags(['-Wl,-needed-lVoxLaunch', '-Wl,-weak-lVoxLaunch'], os.getwd())!
+	assert libraries.len == 2
+	mut rejected := false
+	parse_flags(['-Wl,-needed-lVoxLaunch,-dylib_file'], os.getwd()) or { rejected = true }
+	assert rejected
 }
 
 fn test_bounded_guard_completes_and_stops_timeout_and_children() ! {

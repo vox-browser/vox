@@ -33,7 +33,9 @@ fn parse_flags(flags []string, cwd string) ![]FlagPart {
 		token := flags[i]
 		if token.starts_with('-Wl,') {
 			linker := token.split(',')[1..]
-			if !(linker.len == 2 && linker[0] in ['-rpath', '-stack_size']) && !linker.all(it in [
+			// build-prod-browser.sh links libVoxLaunch as needed and weak.
+			library := linker.len == 1 && ['-needed-l', '-weak-l'].any(linker[0].starts_with(it))
+			if !library && !(linker.len == 2 && linker[0] in ['-rpath', '-stack_size']) && !linker.all(it in [
 				'-dead_strip',
 				'-dead_strip_dylibs',
 				'-search_paths_first',
