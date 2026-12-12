@@ -33,7 +33,7 @@ import threading
 import time
 
 from page_archive import Replay, load_archive
-from process_instruction_counts import RusageInfoV4
+from process_instruction_counts import CounterSampler, MacCounters, ProcessTreeCounter, RusageInfoV4
 
 ROOT = Path(__file__).resolve().parents[1]
 PNG_END_CHUNK = b'\x00\x00\x00\x00IEND\xaeB`\x82'
@@ -200,6 +200,10 @@ def run_trial(args, counters, index, label, extra_environment):
         launched, launched_unix = time.monotonic(), time.time()
         process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, start_new_session=True)
+        # Retired instructions of the browser's process tree, sampled every
+        # 20 ms so the reading before the PNG survives the browser's exit.
+        instruction_tree = ProcessTreeCounter(MacCounters(), process.pid)
+        instruction_sampler = CounterSampler(instruction_tree).__enter__()
 
         def read_log():
             with (folder / 'browser.log').open('wb') as log:
@@ -211,6 +215,7 @@ def run_trial(args, counters, index, label, extra_environment):
         reader.start()
         main = None
         png_at = None
+        png_instructions = None
         deadline = launched + args.timeout
         while process.poll() is None:
             now = time.monotonic()
@@ -229,11 +234,14 @@ def run_trial(args, counters, index, label, extra_environment):
                 samples.append((now - launched, total, threads))
             if png_at is None and png_complete(png):
                 png_at = now - launched
+                png_instructions = instruction_tree.report(snapshot=instruction_tree.snapshot_before(now))
             time.sleep(args.sample_interval)
         row['exit'] = process.wait()
         row['exit_ms'] = (time.monotonic() - launched) * 1000
         reader.join(timeout=5)
     finally:
+        if 'instruction_sampler' in locals():
+            instruction_sampler.__exit__(None, None, None)
         if process is not None and process.poll() is None:
             process.kill()
             process.wait()
@@ -252,7 +260,9 @@ def run_trial(args, counters, index, label, extra_environment):
             timings.setdefault(name, dict(reported_ms=int(value), log_received_ms=seconds * 1000))
     row.update(png_ms=png_at * 1000, png_sha256=digest(png), replayed_requests=len(requests),
                unarchived_requests=len(missing), native_timings=timings,
-               launch_to_png=summarize_samples(samples, main, 0, png_at))
+               launch_to_png=summarize_samples(samples, main, 0, png_at),
+               launch_to_png_instructions={key: value for key, value in png_instructions.items()
+                                           if key != 'processes'})
     submission = timings.get('navigation_to_first_native_layer_submission')
     if submission:
         row['launch_to_first_submission'] = summarize_samples(

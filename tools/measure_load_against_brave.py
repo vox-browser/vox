@@ -50,6 +50,7 @@ from hacker_news_browser_instructions import test_display
 from measure_browser_instructions import CDP, chrome_debugger_endpoint, stop_process
 from measure_load_parallelism import ThreadCounters, clean_environment, digest, run_trial
 from page_archive import Replay, load_archive
+from process_instruction_counts import CounterSampler, MacCounters, ProcessTreeCounter
 
 ROOT = Path(__file__).resolve().parents[1]
 BRAVE = Path('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
@@ -206,6 +207,8 @@ def run_brave(args, tree, folder, url, outer_height, capture=True):
             launched = time.monotonic()
             process = subprocess.Popen(command, cwd=folder, env=clean_environment(), stdout=log,
                                        stderr=subprocess.STDOUT, start_new_session=True)
+            instruction_tree = ProcessTreeCounter(MacCounters(), process.pid)
+            instruction_sampler = CounterSampler(instruction_tree).__enter__()
             deadline = launched + args.timeout
             while (endpoint := chrome_debugger_endpoint(profile / 'DevToolsActivePort')) is None:
                 if process.poll() is not None or time.monotonic() > deadline:
@@ -226,7 +229,11 @@ def run_brave(args, tree, folder, url, outer_height, capture=True):
                 data = base64.b64decode(client.call('Page.captureScreenshot', dict(
                     format='png', captureBeyondViewport=False))['data'])
                 png.write_bytes(data)
-                row['png_ms'] = (time.monotonic() - launched) * 1000
+                captured = time.monotonic()
+                row['png_ms'] = (captured - launched) * 1000
+                report = instruction_tree.report(snapshot=instruction_tree.snapshot_before(captured))
+                row['launch_to_png_instructions'] = {key: value for key, value in report.items()
+                                                     if key != 'processes'}
                 cpu, processes = tree.cpu_ns(process.pid)
                 row.update(process_tree_cpu_ms=cpu / 1e6, processes=processes, png_size=png_size(data),
                            png_sha256=digest(png))
@@ -240,6 +247,8 @@ def run_brave(args, tree, folder, url, outer_height, capture=True):
             except subprocess.TimeoutExpired:
                 row['exit'] = 'stopped'
     finally:
+        if 'instruction_sampler' in locals():
+            instruction_sampler.__exit__(None, None, None)
         if client is not None:
             client.sock.close()
         if process is not None:
@@ -318,21 +327,33 @@ def main():
             if browser == 'vox':
                 row = run_trial(args, counters, index, 'vox', args.env
                                 + (['VOX_CAPTURE_SETTLE_ANIMATIONS=1'] if args.settle_animations else []))
-                row.update(browser='vox', cpu_ms=row['launch_to_png']['process_cpu_ms'])
+                row.update(browser='vox', cpu_ms=row['launch_to_png']['process_cpu_ms'],
+                           instructions=row['launch_to_png_instructions']['instructions'])
             else:
                 row = run_brave(args, tree, args.output / f'brave-{index}', args.url, outer_height)
                 check_viewport(row['page'], tuple(row['png_size']), args.width, args.height,
                                args.screenshot_scale)
-                row.update(browser='brave', trial=index, cpu_ms=row['process_tree_cpu_ms'])
+                row.update(browser='brave', trial=index, cpu_ms=row['process_tree_cpu_ms'],
+                           instructions=row['launch_to_png_instructions']['instructions'])
             rows.append(row)
             if digest(args.vox) != identity['vox_sha256'] or digest(args.brave) != identity['brave_sha256']:
                 raise RuntimeError('A measured executable changed during the cohort')
             print(json.dumps(dict(browser=browser, trial=index, png_ms=round(row['png_ms']),
-                                  cpu_ms=round(row['cpu_ms']), requests=row['replayed_requests'])), flush=True)
+                                  cpu_ms=round(row['cpu_ms']), instructions=row['instructions'],
+                                  requests=row['replayed_requests'])), flush=True)
     by = {browser: [row for row in rows if row['browser'] == browser] for browser in ['vox', 'brave']}
     summary = compare([row['png_ms'] for row in by['vox']], [row['png_ms'] for row in by['brave']])
     summary.update(
         vox_cpu_ms=statistics.median(row['cpu_ms'] for row in by['vox']),
+        # Retired CPU instructions of each browser's observed process tree
+        # from launch to its PNG: lower bounds, excluding GPU and WindowServer.
+        vox_instructions=[row['instructions'] for row in by['vox']],
+        brave_instructions=[row['instructions'] for row in by['brave']],
+        vox_instructions_median=statistics.median(row['instructions'] for row in by['vox']),
+        brave_instructions_median=statistics.median(row['instructions'] for row in by['brave']),
+        vox_to_brave_instructions=statistics.median(row['instructions'] for row in by['vox'])
+            / statistics.median(row['instructions'] for row in by['brave']),
+        instruction_counter='proc_pid_rusage/RUSAGE_INFO_V4/ri_instructions, observed process tree, lower bound',
         brave_process_tree_cpu_ms=statistics.median(row['cpu_ms'] for row in by['brave']),
         vox_replayed_requests=sorted({row['replayed_requests'] for row in by['vox']}),
         brave_replayed_requests=sorted({row['replayed_requests'] for row in by['brave']}),
