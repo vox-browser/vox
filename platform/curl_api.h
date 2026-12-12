@@ -25,6 +25,9 @@ typedef struct {
     __typeof__(curl_slist_append)* slist_append;
     __typeof__(curl_slist_free_all)* slist_free_all;
     __typeof__(curl_multi_timeout)* multi_timeout;
+    // Optional (libcurl 7.68): the main-thread pools' network thread.
+    __typeof__(curl_multi_poll)* multi_poll;
+    __typeof__(curl_multi_wakeup)* multi_wakeup;
 } VoxCurlApi;
 #ifdef __APPLE__
 #include <dlfcn.h>
@@ -65,6 +68,8 @@ static void vox_curl_load_api(void) {
     VOX_CURL_RESOLVE(slist_free_all, curl_slist_free_all)
     VOX_CURL_RESOLVE(multi_timeout, curl_multi_timeout)
 #undef VOX_CURL_RESOLVE
+    *(void**)&vox_curl_loaded_api.multi_poll = dlsym(library, "curl_multi_poll");
+    *(void**)&vox_curl_loaded_api.multi_wakeup = dlsym(library, "curl_multi_wakeup");
 }
 static const VoxCurlApi* vox_curl_api(void) {
     pthread_once(&vox_curl_load_once, vox_curl_load_api);
@@ -79,6 +84,7 @@ static const VoxCurlApi vox_curl_linked_api = {
     curl_multi_add_handle, curl_multi_remove_handle, curl_multi_setopt, curl_multi_info_read,
     curl_easy_init, curl_easy_cleanup, curl_easy_pause, curl_easy_setopt, curl_easy_getinfo,
     curl_slist_append, curl_slist_free_all, curl_multi_timeout,
+    curl_multi_poll, curl_multi_wakeup,
 };
 static const VoxCurlApi* vox_curl_api(void) { return &vox_curl_linked_api; }
 static int vox_curl_library_loaded(void) { return 1; }

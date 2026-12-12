@@ -50,7 +50,16 @@ mut:
 	// A pooled client owns no multi handle while it can route transfers to a
 	// shared one; it stops only its own transfers when it closes.
 	pooled_ bool
+	// A shared pool's transfers run on a network thread (curl_net_thread.h)
+	// instead of the main run loop; net_ is its engine once created.
+	net_thread_ bool
+	net_        voidptr
 }
+
+// The main thread's curl transfers otherwise advance only between its tasks:
+// on YouTube, requests waited 5-270 ms for the run loop while scripts ran.
+// VOX_MAIN_THREAD_CURL=1 keeps the shared pools on the main run loop.
+const main_thread_curl = os.getenv('VOX_MAIN_THREAD_CURL') != ''
 
 pub fn CurlConnection.create() !&CurlConnection {
 	entry := platform.enter_persistent()
@@ -102,7 +111,8 @@ fn shared_curl_connection(request &fetch.Request) ?&CurlConnection {
 			}
 		}
 	}
-	pool := CurlConnection.create() or { return none }
+	mut pool := CurlConnection.create() or { return none }
+	$if macos { pool.net_thread_ = !main_thread_curl }
 	curl_connection_pools_[key] = pool
 	return pool
 }
@@ -111,9 +121,17 @@ fn shared_curl_connection(request &fetch.Request) ?&CurlConnection {
 // libraries. Script hosts create connections for every scripted document, but
 // most make no curl transfer, so the multi handle is created with the first.
 fn (mut connection CurlConnection) ensure_multi() ! {
-	if connection.multi_ != unsafe { nil } { return }
+	if connection.multi_ != unsafe { nil } || connection.net_ != unsafe { nil } { return }
 	if C.vox_curl_global_init(C.CURL_GLOBAL_ALL) != C.CURLE_OK {
 		return error('Failed to initialize libcurl')
+	}
+	$if macos {
+		if connection.net_thread_ {
+			// Falls back to the run loop when libcurl lacks curl_multi_poll.
+			connection.net_ = C.vox_net_engine_create(&connection, curl_net_deliver,
+				curl_max_total_connections, curl_max_host_connections)
+			if connection.net_ != unsafe { nil } { return }
+		}
 	}
 	multi := C.vox_curl_multi_init()
 	if multi == unsafe { nil } {
@@ -232,6 +250,13 @@ pub fn (mut connection CurlConnection) close() {
 			}
 		}
 	}
+	$if macos {
+		// Every transfer was removed above; the thread frees them, then stops.
+		if connection.net_ != unsafe { nil } {
+			C.vox_net_engine_close(connection.net_)
+			connection.net_ = unsafe { nil }
+		}
+	}
 	$if darwin || linux {
 		for _, descriptor in connection.sockets_ { C.vox_curl_socket_destroy(descriptor) }
 	}
@@ -239,5 +264,48 @@ pub fn (mut connection CurlConnection) close() {
 	if connection.multi_ != unsafe { nil } {
 		check_curl_result(C.vox_curl_multi_cleanup(connection.multi_), C.CURLM_OK)
 		connection.multi_ = unsafe { nil }
+	}
+}
+
+// Runs on the main run loop when the network thread queued events: the same
+// header, body and completion steps the curl callbacks perform on this thread.
+fn curl_net_deliver(owner voidptr) {
+	entry := platform.enter_persistent()
+	defer { platform.leave_persistent(entry) }
+	js_heap := platform.js_heap_enter()
+	defer { platform.js_heap_leave(js_heap) }
+	mut connection := unsafe { &CurlConnection(owner) }
+	// Pool eviction must not close this pool while it delivers.
+	connection.in_curl_call_ = true
+	defer { connection.in_curl_call_ = false }
+	$if macos {
+		for connection.net_ != unsafe { nil } {
+			mut events := voidptr(0)
+			mut native := voidptr(0)
+			if C.vox_net_next_ready(connection.net_, &events, &native) == unsafe { nil } { break }
+			mut request := unsafe { &CurlRequest(native) }
+			mut event := events
+			for event != unsafe { nil } {
+				next := C.vox_net_event_next(event)
+				if !request.finished_ && !request.stop_requested_ {
+					request.status_ = C.vox_net_event_status(event)
+					bytes := unsafe { &u8(C.vox_net_event_bytes(event)) }
+					length := int(C.vox_net_event_length(event))
+					match C.vox_net_event_kind(event) {
+						1 {
+							if !request.handle_header_line(unsafe { tos(bytes, length) }) { request.stop() }
+						}
+						2 {
+							if !request.handle_body_bytes(bytes, length) { request.stop() }
+						}
+						else {
+							request.notify_fetch_complete(C.vox_net_event_result(event))
+						}
+					}
+				}
+				C.vox_net_event_free(event)
+				event = next
+			}
+		}
 	}
 }
