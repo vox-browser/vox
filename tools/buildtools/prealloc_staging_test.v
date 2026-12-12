@@ -93,3 +93,19 @@ fn test_fixed_index_functions_are_replaced_only_when_unchanged() {
 	assert without_fixed_index_functions(changed) == none
 	assert without_fixed_index_functions(source.replace('@[inline; markused]\nfn v_fixed_index_u64', 'fn v_fixed_index_u64')) == none
 }
+
+// V bfc44fbd85 moved the heap fallback copy into a nested block.
+fn test_bounded_realloc_keeps_the_copy_indentation_v_uses() ! {
+	for indent in ['\t\t\t', '\t\t\t\t'] {
+		allocation := 'module builtin\npub fn v_realloc(b &u8, n int) &u8 {\n\tunsafe {\n${indent}new_ptr = malloc(n)\n${indent}C.memcpy(new_ptr, b, n)\n\t}\n\treturn new_ptr\n}\n'
+		patched, prealloc := patch_allocator(allocation, 'module builtin\nfn prealloc_realloc() {}\n')!
+		assert patched.contains('${indent}copy_size := prealloc_realloc_copy_size(b, n)\n${indent}new_ptr = malloc(n)\n${indent}if copy_size > 0 { C.memcpy(new_ptr, b, copy_size) }')
+		assert !patched.contains('C.memcpy(new_ptr, b, n)')
+		assert prealloc.contains('fn prealloc_realloc_copy_size(')
+	}
+	patch_allocator('module builtin\npub fn v_realloc(b &u8, n int) &u8 {\n\treturn nil\n}\n', 'fn prealloc_realloc() {}') or {
+		assert err.msg().contains('expected one')
+		return
+	}
+	assert false
+}

@@ -123,7 +123,20 @@ fn patch_allocator(allocation string, prealloc string) !(string, string) {
 		return error('Unsupported V allocator: bounded v_realloc cannot be staged')
 	}
 	start, end := function_span(allocation, 'pub fn v_realloc(b &u8, n int) &u8')!
-	body := replace_once(allocation[start..end], 'new_ptr = malloc(n)\n\t\t\tC.memcpy(new_ptr, b, n)', 'copy_size := prealloc_realloc_copy_size(b, n)\n\t\t\tnew_ptr = malloc(n)\n\t\t\tif copy_size > 0 { C.memcpy(new_ptr, b, copy_size) }')!
+	// Keep the indentation V uses: bfc44fbd85 nested the copy one level deeper.
+	function := allocation[start..end]
+	allocate := 'new_ptr = malloc(n)'
+	copy := 'C.memcpy(new_ptr, b, n)'
+	at := function.index(allocate) or { -1 }
+	copy_at := function.index(copy) or { -1 }
+	if at < 0 || copy_at < at || function.count(allocate) != 1 || function.count(copy) != 1
+		|| function[at + allocate.len..copy_at].trim_space() != '' {
+		return error('Unsupported adapter source: expected one ${allocate}')
+	}
+	indent := function[..at].all_after_last('\n')
+	between := function[at + allocate.len..copy_at]
+	body := function[..at] + 'copy_size := prealloc_realloc_copy_size(b, n)\n' + indent + allocate + between +
+		'if copy_size > 0 { C.memcpy(new_ptr, b, copy_size) }' + function[copy_at + copy.len..]
 	helper := read(join(root_dir(), 'tools/prealloc_runtime/bounded_realloc.c.v'))!
 	return allocation[..start] + body + allocation[end..], prealloc + '\n' + helper.all_after('module builtin\n')
 }
