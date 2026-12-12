@@ -85,6 +85,7 @@ class Milestones:
         self.prompt = prompt
         self.times = {}
         self.submit = None
+        self.submit_unix = None
         self.last = None
 
     def note(self, t, state):
@@ -138,6 +139,8 @@ def run_vox(args, output, profile, start_milestones):
                        VOX_CAPTURE_AUDIT_PATH=str(audit),
                        VOX_NATIVE_OBSERVATION_INTERVAL_MS=str(int(args.interval * 1000)),
                        VOX_JS_DRIVER_DIR=str(control), VOX_JS_DRIVER_ORIGIN=URL)
+    # Diagnostic variables; '{output}' expands to this trial's directory.
+    environment.update({k: v.replace('{output}', str(output)) for k, v in json.loads(args.vox_env).items()})
     # Inject the driver into Vox only, not into the memory guard's interpreter.
     command = guarded(output, ['/usr/bin/env', 'DYLD_INSERT_LIBRARIES=' + str(args.driver),
                                str(executable), '--enable-javascript', '--js-engine=libjs',
@@ -187,6 +190,7 @@ def run_vox(args, output, profile, start_milestones):
         driver.request('type', args.prompt, timeout=30)
         wait_until(poll, 0.02, 15, lambda s: s['composer'].strip() == args.prompt, 'the typed prompt')
         milestones.submit = time.monotonic() - started
+        milestones.submit_unix = time.time()
         driver.request('type', '\r')
         wait_until(poll, 0.02, args.answer_timeout, lambda s: 'Rome' in answer_text(s) and not s['stop'],
                    'a complete answer naming Rome')
@@ -258,14 +262,30 @@ def run_brave(args, output, profile, milestones):
         cdp.call('Runtime.evaluate', {'expression': "(() => { const e = document.querySelector('#prompt-textarea, "
                  "#mobile-composer-prompt, textarea[name=prompt-textarea]'); if (!e) return 0; e.focus();"
                  " if (e.select) e.select(); else document.execCommand('selectAll'); return 1 })()"})
+        # ChatGPT restores an unsent draft after focus; clear it with real keys.
+        time.sleep(0.5)
+        for kind in ('keyDown', 'keyUp'):
+            cdp.call('Input.dispatchKeyEvent', {'type': kind, 'key': 'a', 'code': 'KeyA', 'modifiers': 4,
+                                                'windowsVirtualKeyCode': 65, 'commands': ['selectAll'] if kind == 'keyDown' else []})
+        for kind in ('keyDown', 'keyUp'):
+            cdp.call('Input.dispatchKeyEvent', {'type': kind, 'key': 'Backspace', 'code': 'Backspace',
+                                                'windowsVirtualKeyCode': 8})
         cdp.call('Input.insertText', {'text': args.prompt})
         wait_until(poll, 0.01, 15, lambda s: s['composer'].strip() == args.prompt, 'the typed prompt')
-        button = cdp.call('Runtime.evaluate', {'returnByValue': True, 'expression': "(() => { const b = "
+        button_expression = ("(() => { const b = "
                           "document.querySelector('[data-testid=send-button], #composer-submit-button, "
                           "button[aria-label=\\'Send message\\'], button[aria-label=\\'Send prompt\\']'); if (!b || b.disabled) return null; const r = "
-                          "b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()"})
+                          "b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()")
+        button = cdp.call('Runtime.evaluate', {'returnByValue': True, 'expression': button_expression})
         point = button.get('result', {}).get('value')
+        # The send button can be disabled until the app accepts the input.
+        enable_deadline = time.monotonic() + 5
+        while point is None and time.monotonic() < enable_deadline:
+            time.sleep(0.1)
+            button = cdp.call('Runtime.evaluate', {'returnByValue': True, 'expression': button_expression})
+            point = button.get('result', {}).get('value')
         milestones.submit = time.monotonic() - started
+        milestones.submit_unix = time.time()
         if point:
             # A trusted click on the send button, as a user would.
             for kind in ('mousePressed', 'mouseReleased'):
@@ -312,7 +332,7 @@ def trial(args, browser, index):
     if error and milestones.last:
         row['last_state'] = {k: (v[:400] if isinstance(v, str) else v) for k, v in milestones.last.items()}
     row.update(failure=f'{type(error).__name__}: {error}' if error else None, times=milestones.times,
-               submit=milestones.submit, load_after=os.getloadavg())
+               submit=milestones.submit, submit_unix=milestones.submit_unix, load_after=os.getloadavg())
     if milestones.submit is not None:
         row['after_submit'] = {name: round(milestones.times[name] - milestones.submit, 3)
                                for name in ('user_message', 'assistant_text', 'rome', 'complete')
@@ -349,6 +369,8 @@ def main():
     parser.add_argument('--load-timeout', type=float, default=90)
     parser.add_argument('--answer-timeout', type=float, default=90)
     parser.add_argument('--laptop-display', action='store_true')
+    parser.add_argument('--vox-env', default='{}',
+                        help="JSON object of extra Vox variables; '{output}' names the trial directory")
     parser.add_argument('--vox-executable', type=Path,
                         help='Vox executable to measure (default: the published production bundle)')
     args = parser.parse_args()
