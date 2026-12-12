@@ -253,10 +253,20 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 // clears the entry, so a reused record address never inherits options.
 pub fn (mut host ModuleHost) remember_classic_script(record &libjs.Script, element ?&dom.Element) {
 	key := voidptr(record)
-	el := element or {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	options := classic_script_fetch_options(element) or {
 		host.classic_script_options.delete(key)
 		return
 	}
+	module_host_trace('classic-script', ptr_str(key), 'nonce=${options.cryptographic_nonce != ''}')
+	host.classic_script_options[key] = options
+}
+
+// The fetch options HTML gives a classic script element (nonce, credentials,
+// referrer policy), or none when they equal the defaults.
+fn classic_script_fetch_options(element ?&dom.Element) ?html.ScriptFetchOptions {
+	el := element or { return none }
 	nonce := el.cryptographic_nonce()
 	referrer_policy := el.get_attribute_ns(none, 'referrerpolicy') or { '' }
 	credentials := if (el.get_attribute_ns(none, 'crossorigin') or { '' }).to_lower() == 'use-credentials' {
@@ -264,14 +274,8 @@ pub fn (mut host ModuleHost) remember_classic_script(record &libjs.Script, eleme
 	} else {
 		fetch.CredentialsMode.same_origin
 	}
-	if nonce == '' && referrer_policy == '' && credentials == .same_origin {
-		host.classic_script_options.delete(key)
-		return
-	}
-	module_host_trace('classic-script', ptr_str(key), 'nonce=${nonce != ''}')
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
-	host.classic_script_options[key] = html.ScriptFetchOptions{
+	if nonce == '' && referrer_policy == '' && credentials == .same_origin { return none }
+	return html.ScriptFetchOptions{
 		cryptographic_nonce: nonce.clone()
 		referrer_policy:     referrer_policy.clone()
 		credentials_mode:    credentials

@@ -249,7 +249,22 @@ fn (mut host ModuleHost) transform_classic(source ScriptSource) !ScriptSource {
 	if !source.code.contains('import') { return source }
 	if classic_source_can_skip_import_lexer(source.code) { return source }
 	base := if source.url == '' { host.settings.api_base_url().serialize() } else { source.url }
-	return ScriptSource{ ...source, code: host.rewrite(source.code, base, base, false)! }
+	// The rewritten import() calls name `key` as their referencing script. A
+	// script with its own fetch options (a CSP nonce) gets a key of its own
+	// whose source entry carries them, so its imports inherit the nonce.
+	mut key := base
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	if options := classic_script_fetch_options(source.element) {
+		host.next_inline++
+		key = base.all_before('#') + '#vox-classic-${host.next_inline}'
+		host.sources[key] = BrowserModuleSource{
+			base:     base
+			options:  options
+			referrer: fetch.Referrer{ url: dom.URL{ value: base } }
+		}
+	}
+	return ScriptSource{ ...source, code: host.rewrite(source.code, base, key, false)! }
 }
 
 fn (mut host ModuleHost) execute(source ScriptSource, stringify_result bool) !string {

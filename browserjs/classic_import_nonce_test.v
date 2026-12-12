@@ -58,38 +58,48 @@ fn nonce_until(host &ModuleHost, runtime &Runtime, expression string) {
 	assert runtime.evaluate_host(expression) or { 'false' } == 'true', expression
 }
 
-fn test_classic_script_import_carries_its_nonce_and_a_later_nonce_retries_a_blocked_module() {
+fn test_classic_script_import_carries_its_nonce_and_a_later_nonce_retries_a_blocked_module() ! {
+	classic_import_nonce_check(.libjs, true)!
+}
+
+fn test_javascriptcore_classic_script_import_carries_its_nonce() ! {
+	$if !darwin { return }
+	classic_import_nonce_check(.javascriptcore, false)!
+}
+
+fn classic_import_nonce_check(engine Engine, check_retry bool) ! {
 	previous_cache := os.getenv_opt('VOX_LIBJS_NATIVE_CACHE')
 	os.setenv('VOX_LIBJS_NATIVE_CACHE', '0', true)
 	defer {
 		if previous := previous_cache { os.setenv('VOX_LIBJS_NATIVE_CACHE', previous, true) }
 		else { os.unsetenv('VOX_LIBJS_NATIVE_CACHE') }
 	}
-	// VOX_MODULE_HOST_TRACE is read at startup; run with it set to inspect.
 	url := dom.URL{ value: 'https://classic-import-nonce.test/page' }
 	mut document := html.create_navigation_document(url, url.origin(), none)!
-	mut runtime := Runtime.create_with_engine(.libjs)
+	mut runtime := Runtime.create_with_engine(engine)
 	defer {
 		runtime.close()
 		document.finalize()
 	}
 	settings := unsafe { &html.EnvironmentSettingsObject(document.relevant_settings_object()) }
 	runtime.bind_scripting_environment(settings)!
-	runtime.install_libjs_document(document)!
+	if engine == .libjs { runtime.install_libjs_document(document)! }
 	seen := &NonceModuleRequests{}
 	mut host := ModuleHost.create(settings, nonce_module_transport(seen))
 	host.install(mut runtime)!
-	// A classic script without a nonce: its import is refused.
-	assert runtime.run_document_scripts_collect_errors([ScriptSource{
-		url: url.serialize()
-		code: 'import("./bootstrap.mjs").then(m => { globalThis.unsigned = m.ready }, e => { globalThis.unsigned = "refused" });'
-		element: nonce_script_element(mut document, '')
-	}]) == []
-	nonce_until(host, runtime, 'globalThis.unsigned === "refused"')
-	assert seen.nonces['https://classic-import-nonce.test/bootstrap.mjs'] == ['']
-	// A nonce-carrying classic script imports a module that re-exports the same
-	// bootstrap: both requests carry the script's nonce, including the retry of
-	// the module first requested without one.
+	if check_retry {
+		// A classic script without a nonce: its import is refused.
+		assert runtime.run_document_scripts_collect_errors([ScriptSource{
+			url: url.serialize()
+			code: 'import("./bootstrap.mjs").then(m => { globalThis.unsigned = m.ready }, e => { globalThis.unsigned = "refused" });'
+			element: nonce_script_element(mut document, '')
+		}]) == []
+		nonce_until(host, runtime, 'globalThis.unsigned === "refused"')
+		assert seen.nonces['https://classic-import-nonce.test/bootstrap.mjs'] == ['']
+	}
+	// A nonce-carrying classic script imports a module that re-exports the
+	// bootstrap: both requests carry the script's nonce, including (with
+	// check_retry) the retry of the module first requested without one.
 	assert runtime.run_document_scripts_collect_errors([ScriptSource{
 		url: url.serialize()
 		code: '(function () { const load = specifier => import(specifier); load("./client.mjs").then(m => { globalThis.signed = m.ready }, e => { globalThis.signed = "refused: " + e.message }); })();'
@@ -99,5 +109,6 @@ fn test_classic_script_import_carries_its_nonce_and_a_later_nonce_retries_a_bloc
 	signed := runtime.evaluate_host('globalThis.signed')!
 	assert signed == 'booted', '${signed} ${seen.nonces}'
 	assert seen.nonces['https://classic-import-nonce.test/client.mjs'] == ['page-nonce']
-	assert seen.nonces['https://classic-import-nonce.test/bootstrap.mjs'] == ['', 'page-nonce']
+	expected := if check_retry { ['', 'page-nonce'] } else { ['page-nonce'] }
+	assert seen.nonces['https://classic-import-nonce.test/bootstrap.mjs'] == expected
 }
