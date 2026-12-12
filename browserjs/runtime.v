@@ -357,6 +357,10 @@ fn (runtime &Runtime) execute_prepared(script &PreparedScript, stringify_result 
 			parsed:         script.frontend
 			is_strict_mode: script.frontend.is_strict_mode
 		}
+		if module_host := runtime.module_host_ {
+			mut host := unsafe { &ModuleHost(module_host) }
+			host.remember_classic_script(record, script.source.element)
+		}
 		if !stringify_result && runtime.scripting_settings_ != none {
 			mut owner := unsafe { &Runtime(runtime) }
 			owner.queue_native_script_templates(record)

@@ -152,6 +152,12 @@ pub fn (mut host ModuleHost) close() {
 }
 
 fn (mut host ModuleHost) resolve(specifier string, base string, parent string) !string {
+	return host.resolve_for_referrer(specifier, base, parent, none)
+}
+
+// resolve() with the referencing script's own fetch options when it is a
+// classic script, which has no module source entry.
+fn (mut host ModuleHost) resolve_for_referrer(specifier string, base string, parent string, referrer_options ?html.ScriptFetchOptions) !string {
 	import_map := host.settings.universal_global_scope().import_map()
 	resolution := if retain_duplicate_module_normalization {
 		resolved := html.resolve_module_specifier(import_map, dom.URL{ value: base }, specifier)!
@@ -172,12 +178,23 @@ fn (mut host ModuleHost) resolve(specifier string, base string, parent string) !
 		host.normalization_reported = true
 		eprintln('Vox module resolution: reused normalized URL metadata')
 	}
-	if key !in host.sources {
-		options := if source := host.sources[parent] {
-			html.get_descendant_script_fetch_options(source.options, resolved, host.settings)
-		} else {
-			html.default_script_fetch_options()
+	options := if referrer := referrer_options {
+		html.get_descendant_script_fetch_options(referrer, resolved, host.settings)
+	} else if source := host.sources[parent] {
+		html.get_descendant_script_fetch_options(source.options, resolved, host.settings)
+	} else {
+		html.default_script_fetch_options()
+	}
+	if existing := host.sources[key] {
+		// A module first requested without a nonce (and blocked by a nonce
+		// policy) is fetched again with the nonce of a later importer.
+		if existing.options.cryptographic_nonce == '' && options.cryptographic_nonce != '' {
+			host.sources[key] = BrowserModuleSource{
+				...existing
+				options: options
+			}
 		}
+	} else {
 		host.sources[key] = BrowserModuleSource{
 			base:     key
 			options:  options
@@ -401,6 +418,7 @@ fn (mut host ModuleHost) finish_script(mut execution BrowserModuleExecution, mes
 }
 
 fn (mut host ModuleHost) reject(mut operation BrowserModuleOperation, message string) {
+	module_host_trace('reject', operation.key, message)
 	if operation.finished || host.closed { return }
 	operation.finished = true
 	if host.runtime.engine == .libjs { host.reject_libjs_import(operation,message); return }
@@ -494,6 +512,7 @@ fn (mut host ModuleHost) consume_script(mut operation BrowserModuleOperation, sc
 }
 
 fn (mut host ModuleHost) fail_load(operation &BrowserModuleOperation, message string) {
+	module_host_trace('fail-load', operation.key, message)
 	if operation.preload {
 		// A failed preload leaves the module map empty, as if it never ran:
 		// the imports that joined it fetch the module themselves.
@@ -580,6 +599,7 @@ fn (mut host ModuleHost) fetch_module(mut operation BrowserModuleOperation) {
 	}
 	runtime.own_closure(voidptr(callback))
 	if host.settings.module_map().get(url, 'javascript-or-wasm') != none {
+		module_host_trace('fetch-from-module-map', key, 'preload=${operation.preload}')
 		html.fetch_single_module_script(host.settings.realm(), url, host.settings, .script, entry.options,
 			host.settings.realm(), entry.referrer, none, entry.top_level, none, callback)
 		return
@@ -606,6 +626,7 @@ fn (mut host ModuleHost) fetch_module(mut operation BrowserModuleOperation) {
 		host.complete_module_fetch(operation, fetched, callback)
 	}
 	runtime.own_closure(voidptr(consume))
+	module_host_trace('fetch', key, 'preload=${operation.preload}')
 	operation.controller = fetch.fetch(request, fetch.FetchAlgorithms.create(fetch.FetchAlgorithmsInput{
 		process_response_consume_body: consume
 		consume_body_directly: true

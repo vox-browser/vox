@@ -68,8 +68,24 @@ fn (mut host ModuleHost) load_libjs_import(imported LibJSModuleImport) ! {
 	base := if source := host.sources[parent] { source.base } else {
 		if parent == '' || parent == '<script>' { host.settings.api_base_url().serialize() } else { parent }
 	}
-	key := host.resolve(imported.request.module_specifier.str(),base,parent)!
+	// https://html.spec.whatwg.org/multipage/webappapis.html#hostloadimportedmodule
+	// A classic referencing script supplies its own fetch options; a module
+	// referrer's options are found by its key.
+	mut referrer_options := ?html.ScriptFetchOptions(none)
+	if imported.referrer.kind == .script {
+		if script := imported.referrer.script {
+			if options := host.classic_script_options[voidptr(script)] { referrer_options = options }
+			module_host_trace('classic-referrer', ptr_str(voidptr(script)), 'options=${referrer_options != none}')
+		}
+	}
+	key := host.resolve_for_referrer(imported.request.module_specifier.str(),base,parent,referrer_options) or {
+		module_host_trace('resolve-failed', imported.request.module_specifier.str(), '${parent}: ${err.msg()}')
+		return err
+	}
 	mut runtime := unsafe { &Runtime(host.runtime) }
+	if module_host_trace_path != '' {
+		module_host_trace('import', key, '${imported.request.module_specifier.str()} from ${parent} cached=${key in runtime.libjs_modules_} in_flight=${key in host.in_flight}')
+	}
 	if cached := runtime.libjs_modules_[key] {
 		if imported.payload.kind==.promise_capability { runtime.queue_native_module_templates(cached) }
 		libjs.finish_loading_imported_module(imported.referrer,imported.request,imported.payload,
@@ -104,6 +120,9 @@ fn (mut host ModuleHost) consume_libjs_script(operation &BrowserModuleOperation,
 	defer { host.runtime.clean_up_html_script() }
 	mut waiters := host.in_flight[operation.key] or { []&BrowserModuleOperation{} }
 	host.in_flight.delete(operation.key)
+	if module_host_trace_path != '' {
+		module_host_trace('fetched', operation.key, 'script=${script != none} waiters=${waiters.len} preload=${operation.preload}')
+	}
 	// A preload only populates HTML's module map. It need not retain an AST
 	// until an import actually requests the module.
 	if waiters.len==0 { return }
@@ -116,6 +135,7 @@ fn (mut host ModuleHost) consume_libjs_script(operation &BrowserModuleOperation,
 			base := (module_script.base_url or { dom.URL{value:operation.key} }).serialize()
 			host.sources[operation.key]=BrowserModuleSource{...operation.source,base:base}
 			module_record := host.parse_libjs_module(operation.key,module_script.source,1) or {
+				module_host_trace('parse-failed', operation.key, err.msg())
 				for mut waiter in waiters { host.reject(mut waiter,'${operation.key}: ${err.msg()}') }
 				return
 			}
@@ -226,6 +246,36 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 	}
 	host.libjs_background_parses++
 	return true
+}
+
+// Record the fetch options of a classic script about to run, as HTML's script
+// element preparation does for its script record. Every execution replaces or
+// clears the entry, so a reused record address never inherits options.
+pub fn (mut host ModuleHost) remember_classic_script(record &libjs.Script, element ?&dom.Element) {
+	key := voidptr(record)
+	el := element or {
+		host.classic_script_options.delete(key)
+		return
+	}
+	nonce := el.cryptographic_nonce()
+	referrer_policy := el.get_attribute_ns(none, 'referrerpolicy') or { '' }
+	credentials := if (el.get_attribute_ns(none, 'crossorigin') or { '' }).to_lower() == 'use-credentials' {
+		fetch.CredentialsMode.include
+	} else {
+		fetch.CredentialsMode.same_origin
+	}
+	if nonce == '' && referrer_policy == '' && credentials == .same_origin {
+		host.classic_script_options.delete(key)
+		return
+	}
+	module_host_trace('classic-script', ptr_str(key), 'nonce=${nonce != ''}')
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	host.classic_script_options[key] = html.ScriptFetchOptions{
+		cryptographic_nonce: nonce.clone()
+		referrer_policy:     referrer_policy.clone()
+		credentials_mode:    credentials
+	}
 }
 
 fn (mut host ModuleHost) execute_libjs(source ScriptSource,stringify_result bool) !string {
