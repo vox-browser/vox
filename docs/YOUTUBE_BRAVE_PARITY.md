@@ -691,3 +691,30 @@ inflated about 2×):
 
 The remaining wait is the delivery of a finished response to a busy main
 thread. The ratio against Brave needs a quiet host.
+
+### Correction: worker fonts waited for frames
+
+`a70a49d0f` resolved worker font responses only when the frame loop polled
+for background results. During YouTube's script-heavy offscreen load frames
+were rare, so finished fonts waited, the load event stayed delayed, and the
+capture also waited for stylesheets that YouTube inserts after load. Cold
+runs against Brave on `c4ef9bc94` (four rounds each, host load average
+16–26): Vox 3.2–3.8 s by default against 2.2–2.5 s with
+`VOX_MAIN_THREAD_FONT_FETCHES=1`, and 4.27 s against 3.32 s of CPU; the
+network-thread and scroll-offset controls alone did not change the result.
+`ba2c09771` queues each delivery on the main dispatch queue, which the run
+loop services between tasks. On `ba2c09771` the default and the control are
+equal (3.7–4.4 s and 3.6–4.2 s, CPU 4.30 s and 4.21 s, on a host whose load
+average rose to 217 during the runs, so neither is comparable with the
+earlier figures).
+
+### Element scroll offsets without layout
+
+`f30a122b6` answers `scrollTop`/`scrollLeft` of an element that is not a
+scroll container from its computed overflow, without laying out the
+document (the root, body and form controls keep the layout path;
+`VOX_RETAIN_SCROLL_OFFSET_LAYOUT=1` is the control). Three alternating warm
+pairs on `c4ef9bc94`: these getters took 79–101 main-thread samples with the
+control and 23–39 without; geometry queries as a whole fell from 173–246 to
+101–154 samples. Some of the deferred layout happens later in the frame, so
+the document layout total falls less.
