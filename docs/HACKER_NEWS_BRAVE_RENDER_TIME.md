@@ -377,3 +377,59 @@ of 7-10.
 The remaining main-thread time is mostly engine work: JavaScript runtime set-up
 (about 25 ms), style (about 21 ms), layout (28-35 ms) and paint (about 24 ms,
 including the first GG draw's pipeline compilation and read-back).
+
+## December 12 offscreen document capture
+
+Vox took **10.15% and 10.60% less median time** to launch and save the archived
+home page in two separate cohorts. The new host finished first in 39 of 40
+pairs. The median of individual paired reductions was 11.19% (24.63 ms median
+saving). Pooling the two cohorts before computing each arm's median gives a
+slightly smaller 9.96% reduction, from 229.92 to 207.02 ms. The data support
+roughly 10% on this workload. Visible windows still use the regular AppKit
+host. These measurements cover neither live navigation nor isolated layout.
+
+Commit `35a703ac5` kept a deferred window but removed the unused MetalKit
+parent and interactive launch work. That saved only 6.41% in the first
+cohort. Commit `9e121195f` instead runs the native document view with its
+own layer on the main run loop, without creating a window. The same canvas
+callbacks initialize, render and clean up. Captures requiring chrome, a
+visible window or dimensions outside the direct copy limits retain the
+ordinary host. A separate diagnostic pair on each build verified the host
+selection and reuse of the presented raster.
+
+| Build | Pairs | Control ms | Default ms | Wins | Main-thread CPU ms | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Deferred window | 16 | 357.304 | 334.394 | 9 | 231.94 → 223.52 | 153–166 |
+| Detached canvas | 16 | 226.077 | 203.120 | 15 | 178.88 → 158.32 | 31–42 |
+| Detached canvas confirmation | 24 | 232.787 | 208.101 | 24 | 184.15 → 159.46 | 15–20 |
+
+Each row compares alternating variants on one production executable. Host
+contention varied greatly on this 18-CPU Mac, so compare within rows.
+The control set `VOX_RETAIN_SOKOL_CAPTURE_HOST=1`. Both builds used parallel
+C production compilation with 33 units. Their SHA-256 identities were
+`d6ebce7b6dd76b1c43353302fafcff396cceda7f82380b7f86495284186b1f06`
+and `3e78d6f06c4cde1693bb47bacaa766c8ba207fd58951e6eb53303065d6b32479`.
+The shared checkout had concurrent DOM work. Executable, helper, bundled
+libraries, harness, reference and archive hashes were checked around each
+trial.
+
+The driver used `tools/measure_load_parallelism.py` with
+`--archive Tests/Browser/Brave/hn-home-instructions --screenshot-scale 2
+--ready-selector tr.athing --sample-interval .001 --timeout 20` and the
+control environment above. A wrapper supplied per-run capture audit paths
+and checked the ordered IDs with `hacker_news_browser_instructions.check_content`.
+Times use the driver's `png_ms` from just before process creation through
+complete PNG availability, before teardown. Each launch had a private
+profile and empty HTTP cache, retained OS caches, original-origin replay,
+zero added settle time and a 1024×768 document viewport. JavaScriptCore
+initialized in both arms. All 112 timed launches replayed six requests and
+passed URL, readiness, viewport and 30-story checks. Each produced SHA-256
+`2d11943df165339aa9508d7f14501fc0c5e842d7351b20db0ac4add7085f9e94`,
+verified against all 3,145,728 pixels of the unchanged Brave reference with
+zero differences. All timed browsers, drivers and 3 GiB guards exited zero.
+
+The staged Sokol host, window placement and ARC/MRC layer pool tests passed.
+At 1×, the two hosts produced byte-identical files for inline-node,
+ordered-list, canvas-text and a timer-driven DOM update. An initial attempt
+to pass inline-node as literal HTML hit an about:srcdoc origin panic before
+host setup. The checks used local files in private profiles instead.
