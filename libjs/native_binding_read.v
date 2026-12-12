@@ -95,8 +95,26 @@ fn native_owned_binding_read(opaque voidptr, opaque_plan voidptr, values voidptr
 	mut vm := invocation.vm
 	frame := vm.current_context()
 	if frame.exposed || frame.values.data != values { return 0 }
-	return native_binding_read_at(mut vm, invocation.executable, frame,
-		unsafe { &u32(opaque_plan) }, output)
+	plan := unsafe { &u32(opaque_plan) }
+	executable := invocation.executable
+	// Diagnostics invocations carry an activity record and count every read
+	// on the general path. Keep the general path's large frame out of the
+	// lean read.
+	if invocation.activity == unsafe { nil } {
+		pc := unsafe { plan[0] }
+		scope := unsafe { (&Instruction(executable.instructions.data))[pc].target }
+		if scope == static_binding_scope {
+			if native_lean_binding_read(executable, frame, pc, plan, output) { return 1 }
+		} else if scope == global_binding_scope {
+			if native_lean_global_read(vm, executable, frame, plan, output) { return 1 }
+		}
+	}
+	return native_general_binding_read(mut vm, executable, frame, plan, output)
+}
+
+@[noinline]
+fn native_general_binding_read(mut vm VM, executable &Executable, frame &ExecutionContext, plan &u32, output voidptr) u8 {
+	return native_binding_read_at(mut vm, executable, frame, plan, output)
 }
 
 fn native_owned_binding_read_diagnostics(opaque voidptr, opaque_plan voidptr, values voidptr, output voidptr) u8 {
