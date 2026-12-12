@@ -2,6 +2,7 @@ module browsernet
 
 import net.http
 import browsercookies
+import dom
 
 pub fn request_accept_header(request_type string) string {
 	if request_type in ['main_frame', 'sub_frame'] {
@@ -26,8 +27,17 @@ pub fn request_accept_header(request_type string) string {
 
 fn resource_request_headers(resource_url string, source_url string, request_type string) http.Header {
 	mut headers := http.new_header()
-	cookie := browsercookies.request_header(resource_url, source_url, request_type == 'main_frame', 'GET')
-	if cookie != '' { headers.add(.cookie, cookie) }
+	// Web fonts are CORS requests whose credentials mode is "same-origin":
+	// a cross-origin font carries the requesting origin and no cookies.
+	cross_origin_font := request_type == 'font' && source_url != ''
+		&& !dom.URL{value: resource_url}.origin().is_same_origin(dom.URL{value: source_url}.origin())
+	if cross_origin_font {
+		origin := dom.URL{value: source_url}.origin()
+		if !origin.is_opaque() { headers.add(.origin, origin.serialize()) }
+	} else {
+		cookie := browsercookies.request_header(resource_url, source_url, request_type == 'main_frame', 'GET')
+		if cookie != '' { headers.add(.cookie, cookie) }
+	}
 	headers.add(.accept, request_accept_header(request_type))
 	// The staged net.http uses vlib's pure V Brotli decoder on both HTTP/1
 	// and HTTP/2. These codings need no installed native codec libraries.

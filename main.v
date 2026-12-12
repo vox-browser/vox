@@ -4298,6 +4298,7 @@ fn (mut app BrowserApp) poll_navigation_and_background_resources() {
 	defer { load_instruction_stage.finish() }
 	// Connection threads wake the frame loop; queue their events as tasks.
 	browserjs.poll_websocket_hosts()
+	poll_worker_font_fetches()
 	document_before_navigation := voidptr(app.document)
 	app.poll_navigation()
 	if voidptr(app.document) == document_before_navigation {
