@@ -301,9 +301,23 @@ fn test_fetch_responses_are_stored_only_when_the_script_reader_would_reuse_them(
 		'public, max-age=31536000, immutable, no-store', 'no-cache'] {
 		assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers(control, []), now, now) == none
 	}
-	for extra in [http.Header{name: 'Set-Cookie', value: 'a=b'}, http.Header{name: 'Vary', value: 'Cookie'}] {
-		assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers('public, max-age=31536000, immutable', [extra]), now, now) == none
-	}
+	assert browser_script_response_cache_key(request, 200, fetch_writer_test_headers('public, max-age=31536000, immutable', [http.Header{name: 'Vary', value: 'Cookie'}]), now, now) == none
+	// A CDN cookie on an immutable response is dropped from the entry, which
+	// is then reused without setting the cookie again.
+	cookie_address := 'https://fetch-writer.example/pack.json'
+	mut cookie_request := fetch.Request.create()
+	cookie_request.url_list = [dom.URL{value: cookie_address}]
+	cookie_request.credentials_mode = .omit
+	with_cookie := fetch_writer_test_headers('public, max-age=31536000, immutable',
+		[http.Header{name: 'Set-Cookie', value: '__cf_bm=a; Secure'}, http.Header{name: 'set-cookie2', value: 'b=c'}])
+	cookie_key := browser_script_response_cache_key(cookie_request, 200, with_cookie, now, now) or { panic('cookie response') }
+	assert cookie_key == cookie_address
+	store_browser_script_response(cookie_key, cookie_request, 200, with_cookie, '{"pack":1}'.bytes(), now, now)
+	reused := browser_cached_script_response(cookie_request) or { panic('cookie response is reused') }
+	assert reused.body?.bytes().bytestr() == '{"pack":1}'
+	assert reused.header_list.get('Set-Cookie') == none
+	assert reused.header_list.get('Set-Cookie2') == none
+	assert reused.header_list.get('Cache-Control')? == 'public, max-age=31536000, immutable'
 	assert browser_script_response_cache_key(request, 404, immutable, now, now) == none
 	request.method = 'POST'
 	assert browser_script_response_cache_key(request, 200, immutable, now, now) == none

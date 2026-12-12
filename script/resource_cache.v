@@ -21,10 +21,30 @@ fn browser_fetch_response_headers(headers &http.HeaderList) []adblock.ResponseHe
 	return headers.headers().map(adblock.ResponseHeader{name: it.name, value: it.value})
 }
 
+// Same-binary control: refuse Fetch responses that set cookies, as before.
+const retain_fetch_cookie_cache_rejection = os.getenv('VOX_RETAIN_FETCH_COOKIE_CACHE_REJECTION') != ''
+
+// The headers a Fetch disk entry keeps. Like Chromium's HTTP cache, the entry
+// omits Set-Cookie: the live response already delivered its cookies to the
+// jar (or ignored them for an uncredentialed request), and a reused response
+// must not set them again. CDNs attach a bot-management cookie to every
+// uncredentialed response, which otherwise kept such assets out of the cache.
+fn browser_fetch_storable_headers(headers &http.HeaderList) []adblock.ResponseHeader {
+	if retain_fetch_cookie_cache_rejection { return browser_fetch_response_headers(headers) }
+	mut fields := []adblock.ResponseHeader{cap: headers.headers().len}
+	for header in headers.headers() {
+		name := header.name.to_lower()
+		if name == 'set-cookie' || name == 'set-cookie2' { continue }
+		fields << adblock.ResponseHeader{name: header.name, value: header.value}
+	}
+	return fields
+}
+
 // The disk key for a Fetch response that browser_cached_script_response would
 // reuse immediately after it is stored, or none. Responses outside that policy
-// (private, stale, mutable scripts, Set-Cookie, Vary other than Accept, other
-// destinations or cache modes) never enter the disk cache from Fetch.
+// (private, stale, mutable scripts, Vary other than Accept, other destinations
+// or cache modes) never enter the disk cache from Fetch. Set-Cookie fields are
+// dropped from the entry (browser_fetch_storable_headers).
 fn browser_script_response_cache_key(request &fetch.Request, status u16, headers &http.HeaderList,
 	request_time i64, response_time i64) ?string {
 	if status != 200 || request.method != 'GET' { return none }
@@ -46,7 +66,7 @@ fn browser_script_response_admission(request &fetch.Request, script bool, requir
 	headers &http.HeaderList, request_time i64, response_time i64) ?bool {
 	scratch := platform.begin_thread_scratch('script resource cache admission')
 	defer { scratch.finish() }
-	fields := browser_fetch_response_headers(headers)
+	fields := browser_fetch_storable_headers(headers)
 	decision := cachepolicy.evaluate(request.cache_policy_request(), cachepolicy.Response{
 		status:  u32(status)
 		headers: browser_resource_policy_headers(fields)
@@ -65,7 +85,7 @@ fn store_browser_script_response(key string, request &fetch.Request, status u16,
 	defer { scratch.finish() }
 	text := unsafe { tos(body.data, body.len) }
 	cache_resource_response_headers_with_timing(key, request.current_url().serialize(), text,
-		browser_fetch_response_headers(headers), int(status), request_time, response_time)
+		browser_fetch_storable_headers(headers), int(status), request_time, response_time)
 }
 
 // Same-binary control: Fetch does not store web fonts in the disk cache.
