@@ -73976,3 +73976,53 @@ gate holds (`10 * 14,481,329,118 = 144,813,291,180 <= 9 * 16,814,179,425 =
 151,327,614,825`); the requested 20% gate does not
 (`144,813,291,180 > 8 * 16,814,179,425 = 134,513,435,400`). Brave still starts
 with a fresh profile and HTTP cache. All fourteen captures matched.
+
+### Compiled-to-compiled calls and binding reads (2026-12-12)
+
+A focused probe (non-test `-prealloc -gc none -prod` build of the libjs
+module, optimized per-function native code, retired instructions per loop
+iteration minus the empty loop) measured the native tier's calls and reads:
+
+| Operation | HEAD before | After |
+| --- | ---: | ---: |
+| Empty compiled-to-compiled call | 1,811 | 1,440 |
+| Call with one argument | 1,982 | 1,613 |
+| Closure-variable read | 178 | 132 |
+| Global read (site cache) | 203 | 199 |
+
+`71950bbc6` indexes the parked-frame table without V's out-of-line
+fixed-array bounds checks. `477095b9c` memoizes each executable's native
+entry against a tier epoch and enters nested compiled bodies through
+`run_native_body()` (controls `VOX_LIBJS_NATIVE_ENTRY_MEMO=0`,
+`VOX_LIBJS_DIRECT_NATIVE_BODY_ENTRY=0`). `fc641b739` reads hinted closure,
+module and import bindings without the general lookup
+(`VOX_LIBJS_LEAN_BINDING_READS=0`).
+
+Same-bundle A/B on the repeat visit (bundle `a70a49d0f`, both arms with the
+returning HTTP cache and seeds made on this bundle; control
+`VOX_LIBJS_NATIVE_ENTRY_MEMO=0` and `VOX_LIBJS_LEAN_BINDING_READS=0`; the
+parked-frame change has no control and is in both arms; host load 151–173):
+
+| Pair | Control | Candidate |
+| ---: | ---: | ---: |
+| 1 | 13,176,982,470 | 13,014,069,781 |
+| 2 | 13,242,062,942 | 13,001,819,580 |
+| 3 | 13,237,354,240 | 13,001,426,397 |
+| 4 | 13,321,591,996 | 13,171,301,587 |
+| 5 | 13,705,292,537 | 13,152,292,322 |
+| 6 | 13,157,547,210 | 12,989,410,156 |
+| 7 | 13,242,528,850 | 12,982,196,093 |
+
+Candidate median 13,001,819,580 against 13,242,062,942 (−1.81%), lower in
+all seven pairs. All captures matched. The seeding visits' own disk caches
+held 256 entries, confirming that Fetch now writes the module chunks.
+
+An instruction-stepped warm empty call (1,318 instructions after these
+changes) splits into `execute_body` 297, `invoke_native_entry` 189, the
+caller's slow step 154, `clear_for_reuse` 127, `run_native_body` 106,
+`allocate_body_frame` 86, `recycle_context` 74, `dispatch_short_call` 71,
+`initialize_reused_values` 70, `push_prepared_call_context` 49,
+`obtain_call_environment` 39 and the callee's compiled body 21. Skipping the
+whole-record context and environment resets saves only 47; the rest is the
+execution context and function environment each call creates and releases.
+Removing that needs a lighter calling convention for compiled leaf calls.
