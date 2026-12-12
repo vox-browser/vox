@@ -78,3 +78,42 @@ fn test_persistent_allocations_escape_nested_thread_scratch() {
 	worker := spawn scratch_persistent_worker()
 	assert worker.wait() == 74
 }
+
+// A worker analyzes many items in one rewound scratch, publishing each result
+// into its enclosing scope between rewinds, as css prepared invalidation does.
+fn rewound_scratch_worker() bool {
+	outer := begin_thread_scratch('rewind enclosing results')
+	mut results := []string{}
+	work := begin_thread_scratch('rewound item scratch')
+	mut capacity := u64(0)
+	for item_number in 0 .. 200 {
+		if item_number > 0 && !work.rewind() { return false }
+		fill := u8(item_number)
+		temporary := []u8{len: 64 * 1024, init: fill}
+		item := 'item-${item_number}-${temporary.last()}'
+		work.leave()
+		// The enclosing scope grows while the item scratch is left.
+		results << item.clone()
+		results << []u8{len: 4096, init: 7}.bytestr()
+		$if prealloc {
+			size := u64(unsafe { prealloc_scope_allocated_size(work.lease.scope) })
+			if item_number == 1 { capacity = size }
+			// Later items reuse the scratch's blocks instead of adding more.
+			if item_number > 1 && size > capacity { return false }
+		}
+	}
+	work.finish()
+	ok := results.len == 400 && results[0] == 'item-0-0' && results[398] == 'item-199-199'
+		&& results[399].len == 4096
+	outer.finish()
+	return ok
+}
+
+fn test_rewound_scratch_reuses_its_blocks_while_the_enclosing_scope_grows() {
+	mut workers := []thread bool{}
+	for _ in 0 .. 3 { workers << spawn rewound_scratch_worker() }
+	for worker in workers {
+		ok := worker.wait()
+		assert ok
+	}
+}

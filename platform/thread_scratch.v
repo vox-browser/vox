@@ -112,6 +112,29 @@ pub fn (scratch ThreadScratchScope) resume() {
 	}
 }
 
+// rewind discards everything allocated in the scope and enters it again with
+// the blocks it already has. A worker that handles many items one at a time
+// reuses that memory instead of creating and freeing an arena block per item:
+// each block is registered under a process-wide lock, which several such
+// workers otherwise contend for, with each other and with the main thread.
+// Returns false when the scope cannot be reused (poisoned, suspended or not
+// active); the caller then finishes it and begins another.
+pub fn (scratch ThreadScratchScope) rewind() bool {
+	$if prealloc {
+		mut lease := scratch.lease
+		if lease == unsafe { nil } || lease.active == 0 || lease.generation != scratch.generation
+			|| lease.poison != 0 || lease.suspended != unsafe { nil } {
+			return false
+		}
+		scratch.leave()
+		remember_current_arena_tail()
+		keep := unsafe { prealloc_scope_allocated_size(lease.scope) }
+		if !unsafe { prealloc_scope_reenter(lease.scope, int(keep)) } { return false }
+		lease.entered = 1
+	}
+	return true
+}
+
 pub fn (scratch ThreadScratchScope) finish() {
 	$if prealloc {
 		mut lease := scratch.lease
