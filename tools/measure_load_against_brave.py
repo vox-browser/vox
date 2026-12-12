@@ -61,16 +61,36 @@ CALIBRATION_OUTER_HEIGHT = 900
 BRAVE_LOCAL_STATE = {'brave': {'p3a': {'notice_acknowledged': True}}}
 
 
-def readiness_expression(url, selector):
+# --settle-animations: after the readiness conditions, run two animation
+# frames and wait for running animations and transitions with a finite end
+# (Web Animations, which include CSS transitions), at most 3 s. Vox applies the
+# same rule natively (VOX_CAPTURE_SETTLE_ANIMATIONS=1).
+SETTLE_ANIMATIONS_SCRIPT = '''async () => {
+  const frame = () => new Promise(next => requestAnimationFrame(() => next()));
+  const limit = performance.now() + 3000;
+  await frame(); await frame();
+  while (performance.now() < limit) {
+    const finite = document.getAnimations().filter(animation =>
+      animation.playState === 'running'
+      && Number.isFinite(animation.effect?.getComputedTiming().endTime));
+    if (!finite.length) return;
+    await Promise.race([Promise.all(finite.map(animation => animation.finished.catch(() => {}))),
+      new Promise(next => setTimeout(next, Math.max(0, limit - performance.now())))]);
+  }
+}'''
+
+
+def readiness_expression(url, selector, settle_animations=False):
     """A promise for the loaded page's identity, resolved by the page itself."""
     parts = urlsplit(url)
     origin = f'{parts.scheme}://{parts.netloc}/' if parts.netloc else url
+    settle = SETTLE_ANIMATIONS_SCRIPT if settle_animations else 'async () => {}'
     return '''new Promise(resolve => {
-  const origin = %s, selector = %s;
+  const origin = %s, selector = %s, settle = %s;
   const check = () => {
     if (location.href.startsWith(origin) && document.readyState === 'complete'
         && (!selector || document.querySelector(selector))) {
-      document.fonts.ready.then(() => resolve(JSON.stringify({
+      document.fonts.ready.then(settle).then(() => resolve(JSON.stringify({
         url: location.href, title: document.title, width: innerWidth, height: innerHeight,
         scale: devicePixelRatio, images: document.images.length,
         incomplete_images: [...document.images].filter(image => !image.complete).length,
@@ -81,7 +101,7 @@ def readiness_expression(url, selector):
     }
   };
   check();
-})''' % (json.dumps(origin), json.dumps(selector))
+})''' % (json.dumps(origin), json.dumps(selector), settle)
 
 
 def png_size(data):
@@ -196,9 +216,9 @@ def run_brave(args, tree, folder, url, outer_height, capture=True):
             client = CDP(page_target(opener, endpoint[0], deadline, process))
             client.sock.settimeout(args.timeout)
             row['attached_ms'] = (time.monotonic() - launched) * 1000
-            page = evaluate_when_ready(client, readiness_expression(args.url if capture else url,
-                                                                    args.ready_selector if capture else None),
-                                       deadline)
+            page = evaluate_when_ready(client, readiness_expression(
+                args.url if capture else url, args.ready_selector if capture else None,
+                args.settle_animations and capture), deadline)
             row['ready_ms'] = (time.monotonic() - launched) * 1000
             if args.settle_seconds and capture:
                 time.sleep(args.settle_seconds)
@@ -269,6 +289,9 @@ def main():
     parser.add_argument('--height', type=int, default=768)
     parser.add_argument('--screenshot-scale', type=int, default=2, choices=[1, 2])
     parser.add_argument('--settle-seconds', type=float, default=0)
+    parser.add_argument('--settle-animations', action='store_true',
+                        help='Both browsers capture after two further animation frames and once '
+                        'running finite animations and transitions have finished (at most 3 s).')
     parser.add_argument('--sample-interval', type=float, default=.002)
     parser.add_argument('--timeout', type=float, default=120)
     parser.add_argument('--windowed', action='store_true', help='Show both browsers on the desktop.')
@@ -293,7 +316,8 @@ def main():
     for index in range(1, args.repeat + 1):
         for browser in (['vox', 'brave'] if index % 2 else ['brave', 'vox']):
             if browser == 'vox':
-                row = run_trial(args, counters, index, 'vox', args.env)
+                row = run_trial(args, counters, index, 'vox', args.env
+                                + (['VOX_CAPTURE_SETTLE_ANIMATIONS=1'] if args.settle_animations else []))
                 row.update(browser='vox', cpu_ms=row['launch_to_png']['process_cpu_ms'])
             else:
                 row = run_brave(args, tree, args.output / f'brave-{index}', args.url, outer_height)
@@ -319,7 +343,8 @@ def main():
         brave_attached_ms=[row['attached_ms'] for row in by['brave']])
     result = dict(scope=__doc__, url=args.url, viewport=[args.width, args.height],
                   screenshot_scale=args.screenshot_scale, ready_selector=args.ready_selector,
-                  settle_seconds=args.settle_seconds, js_engine=args.js_engine, vox_environment=args.env,
+                  settle_seconds=args.settle_seconds, settle_animations=args.settle_animations,
+                  js_engine=args.js_engine, vox_environment=args.env,
                   display=display, windowed=args.windowed, **identity, summary=summary, trials=rows)
     (args.output / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(summary, indent=2))

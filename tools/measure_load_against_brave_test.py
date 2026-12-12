@@ -30,6 +30,15 @@ class LoadAgainstBraveTests(unittest.TestCase):
         # The calibration page has no host: its whole URL is the prefix.
         self.assertIn('origin = "about:blank"', readiness_expression('about:blank', None))
 
+    def test_settling_animations_waits_for_frames_and_finite_animations(self):
+        plain = readiness_expression('https://www.youtube.com/', 'ytd-app')
+        self.assertIn('settle = async () => {}', plain)
+        settled = readiness_expression('https://www.youtube.com/', 'ytd-app', True)
+        self.assertIn('document.fonts.ready.then(settle)', settled)
+        self.assertIn('requestAnimationFrame', settled)
+        self.assertIn('Number.isFinite(animation.effect?.getComputedTiming().endTime)', settled)
+        self.assertIn('performance.now() + 3000', settled)
+
     def test_png_size_reads_the_header(self):
         self.assertEqual(png_size(png(2048, 1536)), (2048, 1536))
         with self.assertRaisesRegex(ValueError, 'Not a PNG'):
