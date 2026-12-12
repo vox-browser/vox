@@ -2,9 +2,13 @@ module css
 
 import encoding as text_encoding
 import math
+import os
 import strconv
 import strings
 import platform
+
+const retain_css_token_cursor_steps = os.getenv('VOX_RETAIN_CSS_TOKEN_CURSOR_STEPS') == '1'
+const css_token_cursor_diagnostics = os.getenv('VOX_CSS_TOKEN_CURSOR_DIAGNOSTICS') == '1'
 
 const replacement_character = u32(0xfffd)
 const tokenizer_eof = u32(0xffffffff)
@@ -1443,6 +1447,21 @@ fn (mut tokenizer Tokenizer) consume_an_ident_sequence_with_escape_flag() (strin
 		if !is_ident_code_point(code_point) { break }
 		prefix_end++
 	}
+	// The scalar loop consumes the delimiter and immediately reconsumes it.
+	// Publish that cursor directly. EOF leaves the previous character intact,
+	// and a backslash still needs the escape and newline checks below.
+	if !retain_css_token_cursor_steps && prefix_end < tokenizer.input_arena.len
+		&& unsafe { tokenizer.input_arena.code_points[prefix_end] } != `\\` {
+		tokenizer.index = prefix_end
+		tokenizer.position.column += uint(prefix_end - prefix_start)
+		tokenizer.prev_index = prefix_end
+		tokenizer.prev_position = tokenizer.position
+		if css_token_cursor_diagnostics && tokenizer.decoded_input.len > 100000
+			&& prefix_start < 128 {
+			eprintln('Vox CSS identifier boundary at ${prefix_end}')
+		}
+		return tokenizer.input_since(start_byte_offset), false
+	}
 	if prefix_end > prefix_start {
 		tokenizer.prev_index = prefix_end - 1
 		tokenizer.index = prefix_end
@@ -1891,6 +1910,17 @@ fn (mut tokenizer Tokenizer) consume_comments() {
 
 // https://www.w3.org/TR/css-syntax-3/#consume-token
 fn (mut tokenizer Tokenizer) consume_a_token() Token {
+	// These two cases always reconsume their first character. Enter the
+	// scanner at that character, before updating either cursor.
+	first := tokenizer.peek_code_point(0)
+	if !retain_css_token_cursor_steps {
+		if is_ident_start_code_point(first) { return tokenizer.consume_an_ident_like_token() }
+		if is_digit(first) { return tokenizer.consume_a_numeric_token() }
+	}
+	return tokenizer.consume_token_with_lookahead(first)
+}
+
+fn (mut tokenizer Tokenizer) consume_token_with_lookahead(first u32) Token {
 	// This section describes how to consume a token from a stream of code points.
 	// It will return a single token of any type.
 
@@ -1898,7 +1928,7 @@ fn (mut tokenizer Tokenizer) consume_a_token() Token {
 
 	// A comment always consumes its two opening code points. Keep comments as
 	// whitespace for custom-property serialization, and leave other tokens alone.
-	if tokenizer.peek_code_point(0) == `/` && tokenizer.peek_code_point(1) == `*` {
+	if first == `/` && tokenizer.peek_code_point(1) == `*` {
 		tokenizer.consume_comments()
 		return Token.create_whitespace(tokenizer.input_since(start_byte_offset))
 	}
