@@ -654,3 +654,21 @@ alternating pairs: the serial build took 52–57 main-thread samples, the
 workers' 23–25 (5–7 publishing, 1–3 waiting); the workers took 8–23 ms each.
 Cold visits against Brave, five rounds: Vox 2,417 ms median, Brave 1,476 ms
 (1.64×), with CPU at parity (Vox 3.09 s, Brave's process tree 3.14 s).
+
+### Web fonts on a worker
+
+On warm and cold visits alike, the capture waited about 330 ms with one
+load-event delayer: a web font request. Main-thread curl transfers advance
+only between the main thread's tasks, and the request that gated the load
+event (the replay's missing Roboto subset, answered with 404) took 420 ms
+from start to headers, of which curl itself needed 129–148 ms. Other
+main-thread requests waited 5–70 ms the same way. `a70a49d0f` performs
+network font requests on a worker through the browser's resource path
+(blocking, disk cache, redirects; cross-origin fonts carry `Origin` and no
+cookies) and resolves Fetch's pending response in the frame loop
+(`VOX_MAIN_THREAD_FONT_FETCHES=1` is the control). On `032477e2d`, three
+alternating warm pairs on a host at a load average of 160–230: that
+request took 1,290–1,440 ms on the main run loop and 11–32 ms on the
+worker. The whole-load times (3.9–6.1 s on that host) need a quiet host to
+compare. Other main-thread fetches (`fetch()`, XHR, module scripts) still
+use the main run loop's curl connection.
