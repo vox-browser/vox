@@ -741,3 +741,16 @@ the main thread), asynchronous content-blocking decisions for main-thread
 Fetch, and pre-parses that do not hold the JSC API lock while the main
 thread runs other scripts. The page's own script execution is half of the
 main thread, as in Brave's renderer.
+
+### GPU shape readbacks
+
+A warm YouTube visit draws 111 document shapes through the GPU path
+(`VOX_GG_DIAGNOSTICS=1`; 76 of them single-tile leaves), each with its own
+command buffer and readback wait, about 0.5 ms apiece on a loaded host.
+Repeated sizes (12 avatars at 36×36, 12 thumbnails at 353×200) sit at
+different positions over different pixels. A cache of results keyed by the
+shape, its placement and its backdrop (`2cecf4e54`) hit almost never: the
+readback samples stayed at 54–65 against 53–54 without it, and its hashing
+added 7–9, so `e71e2109e` reverted it. Avoiding these waits needs the
+paint pass to continue past a shape whose GPU work is in flight until a
+later command overlaps it, or rasterization off the main thread.
