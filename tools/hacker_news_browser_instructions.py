@@ -64,14 +64,16 @@ METAL_COMPILER = Path('/System/Library/Frameworks/Metal.framework/Versions/A/'
                       'XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService')
 SET_STORE_UPDATER = Path('/System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/'
                          'XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService')
-COALITION_SERVICES = (METAL_COMPILER, SET_STORE_UPDATER)
+VIDEO_DECODER = Path('/System/Library/Frameworks/VideoToolbox.framework/Versions/A/'
+                     'XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService')
+COALITION_SERVICES = (METAL_COMPILER, SET_STORE_UPDATER, VIDEO_DECODER)
 SCOPE = ('Navigation request to encoded document PNG availability, fresh process/profile/cache, '
          '1024x768 CSS pixels, recorded device scale, cached fixture replayed over loopback HTTP. Vox native markers '
          'exclude PNG file write; Brave CDP response includes base64/IPC delivery and readiness '
          'polling. Vox requests its initial navigation before presenting its first native window frame; '
          'Brave creates and resizes an about:blank window before the measured navigation request. '
-         'Both browsers use inactive native windows on the display away from the pointer. Exclusive resource coalitions '
-         'include exited helpers and coalition-owned Metal compiler and CascadeSets update services; GPU execution '
+         'Vox uses offscreen capture and Brave targets the display away from the pointer. Exclusive resource coalitions '
+         'include exited helpers and coalition-owned Metal compiler, video decoder and CascadeSets update services; GPU execution '
          'and services outside the coalition are excluded. '
          'Full story/comment-row identity is checked after the measured PNG endpoint. '
          'The asymmetric window setup makes this interval diagnostic only. '
@@ -131,8 +133,12 @@ def test_display():
     cf.CFRelease(event)
     displays = (ctypes.c_uint32 * 16)()
     count = ctypes.c_uint32()
-    require(cg.CGGetActiveDisplayList(16, displays, ctypes.byref(count)) == 0 and count.value,
+    require(cg.CGGetActiveDisplayList(16, displays, ctypes.byref(count)) == 0,
             'Cannot enumerate test displays')
+    # Sleeping displays remain online and retain their desktop coordinates.
+    if not count.value:
+        require(cg.CGGetOnlineDisplayList(16, displays, ctypes.byref(count)) == 0 and count.value,
+                'No online test displays')
     bounds = [cg.CGDisplayBounds(displays[index]) for index in range(count.value)]
     away = [b for b in bounds if not (b.origin.x <= pointer.x < b.origin.x + b.size.width
                                     and b.origin.y <= pointer.y < b.origin.y + b.size.height)]
