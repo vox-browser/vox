@@ -1,6 +1,6 @@
 --- a/vlib/v/driver/driver.v
 +++ b/vlib/v/driver/driver.v
-@@ -3252,6 +3252,10 @@
+@@ -4145,6 +4145,10 @@ const v3_parallel_cc_units_per_job = 4
  const v3_parallel_cc_monolithic_define = 'v3_parallel_cc_monolithic'
  const v3_parallel_cc_monolithic_exit_code = 125
  const v3_parallel_cc_monolithic_message = 'v3 parallel C source requires monolithic regeneration'
@@ -11,7 +11,7 @@
  const v3_parallel_cc_cache_format = 'v3-parallel-cc-cache-v1'
  
  struct V3ParallelCCompileTask {
-@@ -3382,12 +3386,17 @@
+@@ -4276,14 +4280,19 @@ fn v3_parallel_c_unit_source(header_path string, body string, owner bool, is_sha
  	if header_path.len > 0 {
  		source.writeln('#include "${header_path}"')
  	}
@@ -22,66 +22,73 @@
 +	source.write_string(v3_parallel_c_lifecycle_prototypes(is_shared))
  	source.write_string(body)
  	return source.str()
-+}
-+
+ }
+ 
 +// v3_parallel_c_lifecycle_prototypes declares the program lifecycle functions,
 +// which are emitted in the generated body rather than its declaration prefix, so
 +// body code compiled in another unit, or after the prefix, needs the prototypes.
 +fn v3_parallel_c_lifecycle_prototypes(is_shared bool) string {
 +	vinit := if is_shared { 'void _vinit(int, void*);' } else { 'void _vinit(void);' }
 +	return '${vinit}\nvoid _vcleanup(void);\n'
++}
++
+ fn write_v3_parallel_c_source(path string, header_name string, body string, owner bool, is_shared bool) ! {
+ 	os.write_file(path, v3_parallel_c_unit_source(header_name, body, owner, is_shared))!
+ }
+@@ -4306,13 +4315,15 @@ fn v3_include_directive_argument(line string) ?string {
+ 	return directive_text['include'.len..].trim_left(' \t')
  }
  
- fn write_v3_parallel_c_source(path string, header_name string, body string, owner bool, is_shared bool) ! {
-@@ -3415,9 +3424,11 @@
 -// Only generated C is inspected here. Includes stay with the C compiler; a
 -// quoted native header may own state and therefore keeps the build in one unit.
--fn v3_parallel_c_declaration_header(prefix string, vroot string) (string, bool) {
+-// An empty reason means that the declaration header can be shared across units.
+-fn v3_parallel_c_declaration_header(prefix string, vroot string) (string, string) {
 +// v3_parallel_c_declaration_header returns the header that every unit after the
-+// first includes, whether the generated native directive text is safe to repeat
-+// in each unit, and the quoted native headers those directives include. Quoted
-+// headers are checked after preprocessing, see v3_parallel_c_check_native_code.
-+fn v3_parallel_c_declaration_header(prefix string, vroot string) (string, bool, []string) {
++// first includes, a reason when the generated native directive text is unsafe to
++// repeat in each unit (empty when it is safe), and the quoted native headers those
++// directives include. Quoted headers are checked after preprocessing, see
++// v3_parallel_c_check_native_code.
++fn v3_parallel_c_declaration_header(prefix string, vroot string) (string, string, []string) {
  	mut native_directives := strings.new_builder(1024)
  	mut in_native_directives := false
--	mut safe := true
+-	mut reason := ''
 +	mut quoted_includes := []string{}
  	for line in prefix.split_into_lines() {
  		trimmed := line.trim_space()
  		if trimmed == '/* V3CACHE_NATIVE_DIRECTIVES_BEGIN */' {
-@@ -3430,25 +3441,22 @@
- 		}
- 		if !in_native_directives { continue }
- 		if argument := v3_include_directive_argument(line) {
--			// These compiler-owned interfaces have no mutable static storage.
--			// Their contracts are explicit; their bodies are never inspected here.
-+			// This compiler-owned guard has no declarations or storage. Its
-+			// contract is fixed; its body is never opened or inspected here.
- 			guard := '"' + c_include_path(os.join_path(vroot, 'vlib', 'builtin', 'track_heap_checks.h')) + '"'
+@@ -4331,22 +4342,20 @@ fn v3_parallel_c_declaration_header(prefix string, vroot string) (string, string
  			poll_interface := '"' + c_include_path(os.join_path(vroot, 'vlib', 'os', 'fd_poll.h')) + '"'
--			// A Windows path can name them with `\` as well (`D:\v\vlib\os/fd_poll.h`).
+ 			// A Windows path can name them with `\` as well (`D:\v\vlib\os/fd_poll.h`).
  			normalized := argument.replace('\\', '/')
- 			if !argument.starts_with('<') && normalized != guard && normalized != poll_interface {
--				safe = false
+-			if reason.len == 0 && !argument.starts_with('<') && normalized != guard
+-				&& normalized != poll_interface {
+-				reason = 'native include ${argument} may contain shared state'
++			if !argument.starts_with('<') && normalized != guard && normalized != poll_interface {
 +				quoted_includes << argument
  			}
  		}
  		native_directives.writeln(line)
  	}
- 	native_source := native_directives.str()
- 	variables, complete := modulecache.c_source_static_variable_identifiers(native_source)
--	if !complete || modulecache.c_source_replicated_function_has_static_storage(native_source)
--		|| variables.keys().any(!it.starts_with('_v3_lit_') && !it.starts_with('_str_')) {
--		safe = false
--	}
--	return modulecache.declaration_header(prefix), safe
-+	safe := complete && !modulecache.c_source_replicated_function_has_static_storage(native_source)
-+		&& !variables.keys().any(!it.starts_with('_v3_lit_') && !it.starts_with('_str_'))
-+	return modulecache.declaration_header(prefix), safe, quoted_includes
+-	if reason.len == 0 {
+-		native_source := native_directives.str()
+-		variables, complete := modulecache.c_source_static_variable_identifiers(native_source)
+-		if !complete || modulecache.c_source_replicated_function_has_static_storage(native_source)
+-			|| variables.keys().any(!it.starts_with('_v3_lit_') && !it.starts_with('_str_')) {
+-			reason = 'native C declarations may contain shared state'
+-		}
++	native_source := native_directives.str()
++	variables, complete := modulecache.c_source_static_variable_identifiers(native_source)
++	mut reason := ''
++	if !complete || modulecache.c_source_replicated_function_has_static_storage(native_source)
++		|| variables.keys().any(!it.starts_with('_v3_lit_') && !it.starts_with('_str_')) {
++		reason = 'native C declarations may contain shared state'
+ 	}
+-	return modulecache.declaration_header(prefix), reason
++	return modulecache.declaration_header(prefix), reason, quoted_includes
  }
  
  fn merge_v3_parallel_c_units(parts []string, max_units int) []string {
-@@ -3485,6 +3493,13 @@
+@@ -4383,6 +4392,13 @@ fn merge_v3_parallel_c_units(parts []string, max_units int) []string {
  }
  
  fn split_v3_parallel_c_source(source string, max_units int) !(string, []string) {
@@ -95,7 +102,7 @@
  	split := modulecache.split_generated_c(source)!
  	body_begin := '/* V3CACHE_BODY_BEGIN */\n'
  	begin := source.index(body_begin) or { return error('missing v3 parallel C body marker') }
-@@ -3517,7 +3532,7 @@
+@@ -4415,7 +4431,7 @@ fn split_v3_parallel_c_source(source string, max_units int) !(string, []string)
  	if units.len == 0 {
  		return error('missing v3 parallel C unit markers')
  	}
@@ -104,7 +111,7 @@
  }
  
  fn v3_linux_cross_link_flags(flags []string) []string {
-@@ -3669,7 +3684,7 @@
+@@ -4567,7 +4583,7 @@ fn compile_v3_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
  			output:    'failed to read generated C source ${source_path}: ${err.msg()}'
  		}
  	}
@@ -113,26 +120,24 @@
  		return os.Result{
  			exit_code: 1
  			output:    'failed to split generated C source: ${err.msg()}'
-@@ -3677,8 +3692,13 @@
+@@ -4575,9 +4591,11 @@ fn compile_v3_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
  	}
  	header_name := 'v3_parallel_cc_${tempname.unique_token()}.h'
  	header_path := os.join_path_single(build_dir, header_name)
--	header, header_is_safe := v3_parallel_c_declaration_header(prefix, vroot)
-+	header, header_is_safe, quoted_includes := v3_parallel_c_declaration_header(prefix, vroot)
+-	header, reason := v3_parallel_c_declaration_header(prefix, vroot)
++	header, reason, quoted_includes := v3_parallel_c_declaration_header(prefix, vroot)
 +	trace := show_command || os.getenv('V3_PARALLEL_CC_TRACE') != ''
 +		|| os.getenv(v3_parallel_cc_require_split_env) != ''
- 	if !header_is_safe {
-+		if trace {
-+			eprintln('parallel C: the native directives own static storage; compiling one C unit')
-+		}
+ 	if reason.len > 0 {
+-		if !silent {
++		if !silent || trace {
+ 			eprintln('warning: -parallel-cc is falling back to a single C compilation unit: ${reason}')
+ 		}
  		return os.Result{
- 			exit_code: v3_parallel_cc_monolithic_exit_code
- 			output:    v3_parallel_cc_monolithic_message
-@@ -3689,5 +3709,52 @@
- 			exit_code: 1
+@@ -4591,6 +4609,53 @@ fn compile_v3_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
  			output:    'failed to write parallel C header ${header_path}: ${err.msg()}'
  		}
-+	}
+ 	}
 +	mut small_compile_flags := c_object_compile_flags(c_flag_plan.before_inputs)
 +	small_compile_flags << c_object_compile_flags(c_flag_plan.after_inputs)
 +	// The workers mostly wait for C compiler processes, so the scoped -prealloc stage
@@ -179,9 +184,11 @@
 +	if trace {
 +		owner_size := owner_body.len - prefix.len
 +		eprintln('parallel C: ${bodies.len + 1} units; the first also compiles the functions of ${owner_parts.len} of ${parts.len} body parts (${owner_size} bytes) that use names only its native sources declare')
- 	}
++	}
  	cache_root := v3_parallel_c_cache_root()
-@@ -3709,14 +3776,12 @@
+ 	mut use_object_cache := cache_objects && v3_native_compiler_cacheable_in_root(c_compiler, vroot)
+ 	mut cached_header_path := ''
+@@ -4610,14 +4675,12 @@ fn compile_v3_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
  	}
  	mut tasks := []&V3ParallelCCompileTask{cap: bodies.len + 1}
  	mut objects := []string{cap: bodies.len + 1}
@@ -197,7 +204,7 @@
  		owner := unit_index == 0
  		mut unit_path := os.join_path_single(build_dir, source_name)
  		mut rendered_source := ''
-@@ -3775,7 +3840,6 @@
+@@ -4676,7 +4739,6 @@ fn compile_v3_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
  		task.args << ['-c', '-o', object_name, unit_path]
  		tasks << task
  	}
@@ -205,7 +212,7 @@
  	mut dependency_work := []workers.Task{cap: tasks.len}
  	for task in tasks {
  		if task.cacheable {
-@@ -17025,6 +17089,10 @@
+@@ -19636,6 +19698,10 @@ pub fn run(args []string) {
  			if result.exit_code == v3_parallel_cc_monolithic_exit_code
  				&& result.output == v3_parallel_cc_monolithic_message {
  				cleanup_c_build_dir(cc_dir)
@@ -1244,7 +1251,7 @@
 +}
 --- a/vlib/v/gen/c/struct.v
 +++ b/vlib/v/gen/c/struct.v
-@@ -407,13 +407,15 @@
+@@ -407,13 +407,15 @@ fn (g &FlatGen) embed_payload_node_indexes() []i32 {
  // they are bounded the same way and linked to one another when one is not enough.
  //
  // The objects are `static`: a parallel C build repeats this prefix in each unit,
@@ -1263,7 +1270,7 @@
  	for i in g.embed_payload_node_indexes() {
  		node := unsafe { &g.a.nodes[i] }
  		if node.kind != .string_literal || !node.is_embed_payload() {
-@@ -436,13 +438,33 @@
+@@ -436,13 +438,33 @@ fn (mut g FlatGen) gen_embed_file_blobs() {
  			defined++
  			continue
  		}
@@ -1298,7 +1305,7 @@
  		// The joined buffer has external linkage: a parallel C build repeats this
  		// prefix per unit, and a `static` pointer would leave every unit but the
  		// one that runs `_vinit` holding its own null copy. gen_embed_blob_joined
-@@ -595,8 +617,9 @@
+@@ -595,8 +617,9 @@ fn (mut g FlatGen) gen_embed_blob_joins() {
  
  // write_embed_blob_chunks emits `payload` as byte objects of an acceptable size,
  // followed by the tables that list them. Table `n` is named with the suffix `_tn`,
@@ -1310,7 +1317,7 @@
  	parts := embed_blob_part_count(payload.len)
  	for part in 0 .. parts {
  		offset := part * c_max_object_size
-@@ -618,7 +641,8 @@
+@@ -618,7 +641,8 @@ fn (mut g FlatGen) write_embed_blob_chunks(sym string, payload string) {
  		if listed > per_table {
  			listed = per_table
  		}
@@ -1322,7 +1329,7 @@
  		g.sb.write_decimal(i64(listed + 1))
 --- a/vlib/v/gen/c/cleanc.v
 +++ b/vlib/v/gen/c/cleanc.v
-@@ -1368,6 +1368,7 @@
+@@ -1376,6 +1376,7 @@ mut:
  	embed_incbin               bool
  	embed_incbin_syms          map[string]bool
  	embed_incbin_syms_ready    bool
@@ -1330,7 +1337,7 @@
  	cache_native_input_paths   map[string]bool
  	program_body_only          bool
  	cached_program_cleanup     bool
-@@ -4794,6 +4795,10 @@
+@@ -4909,6 +4910,10 @@ pub fn (mut g FlatGen) gen_with_used_options(a &flat.FlatAst, used_fns map[strin
  	unsafe { const_code.free() }
  	if g.cache_split {
  		g.writeln('/* V3CACHE_BODY_BEGIN */')
@@ -1343,7 +1350,7 @@
  		// `_vinit` and interface stubs depend on the complete entry program, but
 --- a/vlib/v/workers/worker_pool.c.v
 +++ b/vlib/v/workers/worker_pool.c.v
-@@ -230,6 +230,17 @@
+@@ -230,6 +230,17 @@ pub fn new(size int) &Pool {
  	if v3_pool_size_limit > 0 && wanted > v3_pool_size_limit {
  		wanted = v3_pool_size_limit
  	}
@@ -1363,7 +1370,7 @@
  	// batch: otherwise Pool.run has to wait for early completions while it is
 --- a/vlib/sokol/c/declaration.c.v
 +++ b/vlib/sokol/c/declaration.c.v
-@@ -166,4 +166,4 @@
+@@ -167,4 +167,4 @@ $if windows && sharedlive ? {
  }
  
  #include "@DIR/sokol_v_post.h"
