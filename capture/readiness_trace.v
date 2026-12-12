@@ -31,10 +31,12 @@ fn (app &BrowserApp) capture_readiness_blocker(paint_document bool) string {
 		}
 	}
 	if app.has_resumable_lazy_image_requests() { return 'resumable lazy image requests' }
-	if app.document.number_of_things_delaying_the_load_event > 0 {
-		return 'load event delayed: ${app.document.number_of_things_delaying_the_load_event} delayers'
+	if app.capture_waits_for_load_event_delayers() {
+		if app.document.number_of_things_delaying_the_load_event > 0 {
+			return 'load event delayed: ${app.document.number_of_things_delaying_the_load_event} delayers'
+		}
+		return 'load event delayed by a child navigable'
 	}
-	if app.document.anything_is_delaying_the_load_event() { return 'load event delayed by a child navigable' }
 	if !app.document.layout_is_up_to_date() { return 'layout not up to date' }
 	if app.document.needs_style_update_after_layout() { return 'style update after layout' }
 	if !app.font_resources_ready_for_capture() { return 'font resources: ${app.font_capture_status()}' }

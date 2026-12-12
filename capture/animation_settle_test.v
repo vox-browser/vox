@@ -64,3 +64,21 @@ fn test_settle_waits_for_two_rendering_updates_and_is_capped() {
 	capture_animation_settle.started_ns -= capture_settle_limit_ns
 	assert capture_animation_settle_reason(document) == ''
 }
+
+// A link inserted after the load event counts as a load-event delayer but no
+// longer delays the event; the matched-endpoint capture does not wait for it.
+fn test_settling_capture_ignores_delayers_after_the_load_event() {
+	previous := capture_settle_animations
+	defer { capture_settle_animations = previous }
+	mut document := html.parse_document_with_url('<!doctype html><body>settle</body>', dom.URL{value: 'https://settle.example/'})
+	mut app := BrowserApp{document: document}
+	document.increment_number_of_things_delaying_the_load_event()
+	capture_settle_animations = true
+	assert app.capture_waits_for_load_event_delayers()
+	document.completely_finish_loading()
+	assert app.capture_waits_for_load_event_delayers() == false
+	capture_settle_animations = false
+	assert app.capture_waits_for_load_event_delayers()
+	document.decrement_number_of_things_delaying_the_load_event()
+	assert !app.capture_waits_for_load_event_delayers()
+}

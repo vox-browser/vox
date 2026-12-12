@@ -204,8 +204,18 @@ fn (app &BrowserApp) font_resources_ready_for_capture() bool {
 	if owner.font_face_set_record() == unsafe { nil } { return true }
 	fonts := unsafe { &css.FontFaceSet(owner.font_face_set_record()) }
 	return fonts.status() == .loaded && fonts.ready_promise.state == .fulfilled
-		&& !app.document.anything_is_delaying_the_load_event()
+		&& !app.capture_waits_for_load_event_delayers()
 		&& app.document.layout_is_up_to_date() && !app.document.needs_style_update_after_layout()
+}
+
+// The matched-endpoint capture (VOX_CAPTURE_SETTLE_ANIMATIONS=1) ends where
+// Brave's does, whose readiness checks readyState once. A link that a script
+// inserts after the load event fired counts as a load-event delayer here, but
+// it can no longer delay that event; YouTube's player sheet held Vox's
+// capture this way while the page settled.
+fn (app &BrowserApp) capture_waits_for_load_event_delayers() bool {
+	if capture_settle_animations && app.document.is_completely_loaded() { return false }
+	return app.document.anything_is_delaying_the_load_event()
 }
 
 fn (app &BrowserApp) document_resources_ready_for_capture() bool {
