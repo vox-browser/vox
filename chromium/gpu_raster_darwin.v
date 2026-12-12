@@ -567,21 +567,6 @@ fn draw_document_shape_pixels(pixels &u8, width i32, height i32, pitch i32, back
 	// All raster work is synchronous; only the caller-owned pixels survive.
 	work := platform.begin_thread_scratch('native raster callback')
 	defer { work.finish() }
-	key := shape_result_key(pixels, width, height, pitch, backdrop, first_x, first_y, shape)
-	length := int(pitch) * int(height)
-	if cache_key := key {
-		if result := shape_result_cache_lookup(cache_key, pixels, length) { return result }
-	}
-	result := draw_document_shape_pixels_uncached(pixels, width, height, pitch, backdrop,
-		first_x, first_y, shape)
-	if cache_key := key {
-		if result != 0 { shape_result_cache_store(cache_key, pixels, length, result) }
-	}
-	return result
-}
-
-fn draw_document_shape_pixels_uncached(pixels &u8, width i32, height i32, pitch i32, backdrop i32,
-	first_x i32, first_y i32, shape &C.VoxGraphiteShape) i32 {
 	swap_document_raster_channels(pixels, width, height, pitch)
 	draw := document_p3_shape(*shape)
 	if draw_bounded_compositor_phase_shape(pixels, width, height, pitch, first_x, first_y, &draw) {
