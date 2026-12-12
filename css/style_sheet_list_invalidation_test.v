@@ -350,8 +350,8 @@ fn test_shadow_sheet_invalidation_distinguishes_host_subtree_and_sibling_reach()
 	assert document.style_invalidation_counters().full_style_invalidations == 0
 }
 
-// `.player svg` must not mark every svg in the document: the whole selector
-// decides, while a lone type selector and a pseudo-element rule keep marking
+// `.player svg` must not mark every svg in the document, nor `.missing
+// :first-child` every first child: the whole selector decides, while a lone type selector and a pseudo-element rule keep marking
 // by type.
 fn test_type_only_rightmost_compound_marks_only_matching_elements() {
 	mut document := dom.Document.create(dom.url_about_blank())
@@ -381,13 +381,15 @@ fn test_type_only_rightmost_compound_marks_only_matching_elements() {
 		card_heading.as_node()]
 
 	mut list := StyleSheetList.create(document_node)
-	sheet := parse_css_stylesheet_with_parser('.player svg { fill: red } .player > a:not(.x) { color: red } .missing h2 { color: red }',
+	sheet := parse_css_stylesheet_with_parser('.player svg { fill: red } .player > a:not(.x) { color: red } .missing h2 { color: red } .missing :first-child { color: red } .missing a:link { color: red }',
 		none)
 	clear_style_sheet_list_invalidation_flags(...nodes)
 	document.set_needs_full_style_update(false)
 	list.add_sheet(sheet)
 	assert player_icon.needs_style_update()
 	assert player_link.needs_style_update()
+	assert !player.needs_style_update()
+	assert !card.needs_style_update()
 	assert !card_icon.needs_style_update()
 	assert !card_link.needs_style_update()
 	assert !card_heading.needs_style_update()
