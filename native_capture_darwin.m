@@ -155,7 +155,13 @@ static void native_start_hidden_capture_host(NSWindow *window) {
 	native_layer_queue_offscreen_frame(window.contentView);
 }
 
-void native_prepare_hidden_capture(void) {
+static bool native_document_host;
+bool vox_document_capture_host(void) {
+	return native_document_host;
+}
+
+void native_prepare_hidden_capture(bool document_only) {
+	native_document_host = document_only;
 	native_layer_updates_offscreen = YES;
 	native_prepare_test_window_host(native_start_hidden_capture_host);
 }

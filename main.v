@@ -111,7 +111,7 @@ fn C.native_prevent_app_nap()
 fn C.native_position_window_top_right()
 
 fn C.native_prepare_test_window()
-fn C.native_prepare_hidden_capture()
+fn C.native_prepare_hidden_capture(document_only bool)
 fn C.native_start_hidden_capture_connection() bool
 
 fn C.native_finish_test_window()
@@ -9081,7 +9081,8 @@ fn run_browser(arguments []string) {
 	disable_native_ui_intelligence()
 	$if macos {
 		if hidden_screenshot_host {
-			C.native_prepare_hidden_capture()
+			C.native_prepare_hidden_capture(omit_capture_chrome
+				&& os.getenv('VOX_RETAIN_SOKOL_CAPTURE_HOST') != '1')
 		} else if options.screenshot != '' || os.getenv('VOX_TEST_WINDOW') == '1' {
 			C.native_prepare_test_window()
 		}

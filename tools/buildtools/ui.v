@@ -327,6 +327,11 @@ fn patch_sokol_metal_pipelines(text string, helper string) !string {
 	return patched
 }
 
+fn patch_sokol_capture_host(source string, helper string) !string {
+	anchor := '  NSApp.delegate = _sapp.macos.app_dlg;'
+	return replace_once(source, anchor, anchor + '\n#include ' + json.encode(real(helper)))
+}
+
 fn prepare_sokol(modules string, vlib string) !string {
 	d3d11_helper := join(root_dir(), 'native/include/native_gg_d3d11_transfer.h')
 	source := join(os.dir(vlib), 'thirdparty/sokol/sokol_gfx.h')
@@ -335,7 +340,11 @@ fn prepare_sokol(modules string, vlib string) !string {
 	if original.count(include) != 1 { return error('Unsupported Sokol native include') }
 	mut header := read(source)!
 	mut helpers := [d3d11_helper]
+	mut app_header := ''
 	$if macos {
+		capture_helper := join(root_dir(), 'native/include/native_sokol_capture_darwin.h')
+		app_header = patch_sokol_capture_host(read(join(os.dir(source), 'sokol_app.h'))!, capture_helper)!
+		helpers << capture_helper
 		metal_helper := join(root_dir(), 'native/include/native_gg_metal_transfer.h')
 		host_helper := join(root_dir(), 'native/include/native_gg_metal_host_transfer.h')
 		shader_helper := join(root_dir(), 'native/include/native_gg_metal_shaders.h')
@@ -360,16 +369,21 @@ fn prepare_sokol(modules string, vlib string) !string {
 	for helper in helpers {
 		helper_hashes[helper] = json.Any(digest(helper)!)
 	}
-	sha := hash(read(@FILE)! + real(vlib) + header + json.encode(helper_hashes) + original)
+	sha := hash(read(@FILE)! + real(vlib) + header + app_header + json.encode(helper_hashes) + original)
 	root := build_cache('v/native-gg-runtime', sha)
 	mkdir(os.dir(root))!
 	mut held := acquire(root + '.lock', false)!
 	defer { held.release() }
-	staged_text := original.replace(include, '#include ' + json.encode(join(root, 'sokol_gfx.h')))
-	outputs := {
+	mut staged_text := original.replace(include, '#include ' + json.encode(join(root, 'sokol_gfx.h')))
+	if app_header != '' {
+		staged_text = replace_once(staged_text, '#include "sokol_app.h"',
+			'#include ' + json.encode(join(root, 'sokol_app.h')))!
+	}
+	mut outputs := {
 		'sokol_gfx.h':     header
 		'declaration.c.v': staged_text
 	}
+	if app_header != '' { outputs['sokol_app.h'] = app_header }
 	if exists(root) {
 		for name, value in outputs {
 			if !os.is_file(join(root, name)) || read(join(root, name))! != value {
