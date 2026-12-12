@@ -802,3 +802,23 @@ endpoint needs a protocol change (for example, both browsers waiting for
 pending animation frames and finite transitions); per the measurement
 rules it would need the earlier cohorts kept and the corrected protocol
 rerun.
+
+### Retired instructions with settled animations
+
+Wall time on this host stayed unusable (load average 75–130), so the
+corrected protocol was measured in retired CPU instructions
+(`measure_load_against_brave.py --settle-animations`, seven alternating
+cold rounds, Vox executable `637d84d84b78`, process-tree lower bounds from
+launch to each browser's PNG, excluding GPU and WindowServer):
+
+| Browser | Instructions (B) | Median |
+| --- | --- | ---: |
+| Vox | 31.22, 31.14, 36.17, 33.14, 31.64, 31.08, 31.36 | 31.36 B |
+| Brave | 20.18, 19.52, 19.88, 19.61, 20.67, 20.01, 20.06 | 20.01 B |
+
+Vox retires 1.57× Brave's instructions. Every Vox capture now shows the
+consent backdrop (two variants differ only in which icons had loaded;
+Brave's three variants differ the same way). Brave's counts omit the final
+readings of 1–6 short-lived helper processes per run, so its true total is
+somewhat higher. The earlier wall-clock cohorts in this document used the
+unsettled endpoint and stay as recorded.
