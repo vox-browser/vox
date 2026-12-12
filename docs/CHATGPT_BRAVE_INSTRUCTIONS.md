@@ -74060,3 +74060,18 @@ alternating pairs, host load 115–218):
 Brave answers about 0.7 s sooner. Most of the difference is before the user
 message appears (about 1 s in Vox, 0.1–0.3 s in Brave, except Brave's first
 measured visit at 1.5 s); the remaining open work is that submit path.
+
+The user message waited for an i18n pack that ChatGPT fetches with
+`credentials: "omit"`; Cloudflare attaches a `Set-Cookie` to every
+uncredentialed response and the Fetch disk cache refused such responses, so
+the pack was downloaded on every visit (0.54 s to first byte through the
+proxy, on the path to the user message). `0132c502e` stores Fetch responses
+without their `Set-Cookie` fields, as Chromium's cache does. On the published
+bundle the warm-up visit made 335 GET requests and each returning visit 0–3,
+none for the pack. A repeat cohort against Brave (load 98–170) was not
+usable: ChatGPT stopped answering the automated Brave sessions within 90 s
+and Vox answers took up to 21 s, after many anonymous automated prompts from
+this connection. A main-thread sample of the remaining Vox submit window shows
+it about 76% busy, two thirds in JavaScript (promise jobs and timer tasks,
+almost all native-tier code), the rest GC, layout, style and paint, with no
+single dominant function.
