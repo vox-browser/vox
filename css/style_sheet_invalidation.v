@@ -12,6 +12,19 @@ import platform
 // Same-binary control: pseudo-class-only rightmost compounds (YouTube's
 // player sheet has `.x :not(:first-child)`) invalidate the whole document.
 const retain_broad_filter_compound_invalidation = os.getenv('VOX_RETAIN_BROAD_FILTER_COMPOUND_INVALIDATION') != ''
+// Same-binary control: a rightmost compound whose only feature is its type
+// selector (`.ytp-button svg`) marks every element of that type.
+const retain_tag_compound_style_sheet_invalidation = os.getenv('VOX_RETAIN_TAG_COMPOUND_STYLE_SHEET_INVALIDATION') != ''
+
+// A selector whose rightmost compound selects only by type. YouTube's late
+// player sheet has hundreds (`.ytp-x svg`, `.iv-card a`, `.caption-window h2`)
+// whose ancestors do not exist on the home page; marking every svg, path, a
+// and h2 for them restyled 1,591 elements. These elements are matched against
+// the whole selector first.
+struct StyleSheetTagInvalidationRule {
+	selector             Selector
+	style_sheet_for_rule ?&CSSStyleSheet
+}
 
 struct StyleSheetPseudoElementInvalidationRule {
 	anchor_set           InvalidationSet
@@ -34,6 +47,8 @@ mut:
 	may_match_light_dom_outside_shadow_host bool
 	pseudo_element_rules                    []StyleSheetPseudoElementInvalidationRule
 	trailing_universal_rules                []StyleSheetTrailingUniversalInvalidationRule
+	// Keyed by the local name of the rightmost type selector.
+	tag_rules map[string][]StyleSheetTagInvalidationRule
 }
 
 struct StyleSheetAnchorInvalidationRule {
@@ -265,6 +280,15 @@ fn extend_style_sheet_invalidation_set_with_style_rule(mut result StyleSheetInva
 		rightmost := compounds[compounds.len - 1]
 		rightmost_set := style_sheet_compound_invalidation_set(rightmost)
 		if rightmost_set_has_targetable_features(rightmost_set) {
+			if tag := style_sheet_matched_tag_rule_tag(rightmost_set, compounds.len, selector, style_rule) {
+				mut rules := result.tag_rules[tag] or { []StyleSheetTagInvalidationRule{} }
+				rules << StyleSheetTagInvalidationRule{
+					selector: selector
+					style_sheet_for_rule: style_rule.parent_style_sheet
+				}
+				result.tag_rules[tag] = rules
+				continue
+			}
 			result.invalidation_set.include_all_from(rightmost_set)
 			continue
 		}
@@ -312,6 +336,44 @@ fn extend_style_sheet_invalidation_set_with_style_rule(mut result StyleSheetInva
 		result.invalidation_set.set_needs_invalidate_whole_subtree()
 		return
 	}
+}
+
+// The type a rule's elements must have when matching its whole selector is
+// the cheaper and exact test. A lone type selector matches every such element
+// anyway. Pseudo-elements, :has(), :host and @scope need context these probes
+// do not supply; those rules keep marking by feature.
+fn style_sheet_matched_tag_rule_tag(rightmost_set InvalidationSet, compound_count int, selector Selector, style_rule &CSSRule) ?string {
+	if retain_tag_compound_style_sheet_invalidation || compound_count < 2 { return none }
+	properties := rightmost_set.properties()
+	if properties.len != 1 || properties[0].type_ != .tag_name || properties[0].value == '' {
+		return none
+	}
+	if _ := selector.pseudo_element() { return none }
+	if selector.contains_pseudo_class(.has) || selector.contains_pseudo_class(.host)
+		|| selector.contains_pseudo_class(.scope) {
+		return none
+	}
+	if _ := style_rule.parent_scope_rule() { return none }
+	return properties[0].value
+}
+
+fn style_sheet_element_matches_tag_rules(element &dom.Element, result &StyleSheetInvalidationSet, shadow_host ?&dom.Element, rule_shadow_root ?&dom.ShadowRoot) bool {
+	rules := result.tag_rules[element.local_name()] or { return false }
+	scratch := platform.begin_thread_scratch('stylesheet type rule match')
+	defer { scratch.finish() }
+	for rule in rules {
+		mut context := MatchContext{}
+		if sheet := rule.style_sheet_for_rule {
+			context.style_sheet_for_rule = unsafe { &CSSStyleSheet(sheet) }
+		}
+		if root := rule_shadow_root {
+			context.rule_shadow_root = unsafe { &dom.ShadowRoot(root) }
+		}
+		if matches(rule.selector, element, shadow_host, mut context, none, none, .normal, none) {
+			return true
+		}
+	}
+	return false
 }
 
 // VOX_STYLE_SHEET_CHANGE_DIAGNOSTICS=1: one line per style sheet added to or
@@ -405,7 +467,7 @@ fn apply_style_sheet_trailing_universal_combinator(combinator Combinator, anchor
 fn invalidate_elements_matching_style_sheet_invalidation(root &dom.Node, result &StyleSheetInvalidationSet, shadow_host ?&dom.Element, rule_shadow_root ?&dom.ShadowRoot) {
 	has_primary_set := result.invalidation_set.has_properties()
 	has_anchor_rules := result.pseudo_element_rules.len > 0
-		|| result.trailing_universal_rules.len > 0
+		|| result.trailing_universal_rules.len > 0 || result.tag_rules.len > 0
 	if !has_primary_set && !has_anchor_rules {
 		return
 	}
@@ -428,6 +490,10 @@ fn invalidate_matching_style_sheet_subtree(node &dom.Node, result &StyleSheetInv
 	if element := node.as_element() {
 		if has_primary_set && !element.needs_style_update()
 			&& element.includes_properties_from_invalidation_set(primary_dom_set) {
+			mark_style_sheet_invalidation_element(element)
+		}
+		if result.tag_rules.len != 0 && !element.needs_style_update()
+			&& style_sheet_element_matches_tag_rules(element, result, shadow_host, rule_shadow_root) {
 			mark_style_sheet_invalidation_element(element)
 		}
 		if !element.needs_style_update() {
@@ -539,6 +605,7 @@ fn invalidate_root_for_style_sheet_change(root &dom.Node, result &StyleSheetInva
 				invalidate_elements_matching_style_sheet_invalidation(host.as_node(), result, host, value)
 			} else if result.may_match_shadow_host {
 				mut host_or_shadow_tree_needs_update := host.includes_properties_from_invalidation_set(invalidation_set_to_dom(result.invalidation_set))
+					|| (result.tag_rules.len != 0 && style_sheet_element_matches_tag_rules(host, result, host, value))
 				for rule in result.pseudo_element_rules {
 					if style_sheet_element_matches_anchor_rule(host, rule.anchor_set, rule.anchor_selector, rule.style_sheet_for_rule, host, value) {
 						host_or_shadow_tree_needs_update = true

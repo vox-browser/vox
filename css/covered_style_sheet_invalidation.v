@@ -18,7 +18,8 @@ fn style_sheet_primary_invalidation_is_covered(root &dom.Node, result &StyleShee
 		return false
 	}
 	if retain_covered_style_sheet_anchor_walks
-		&& (result.pseudo_element_rules.len != 0 || result.trailing_universal_rules.len != 0) {
+		&& (result.pseudo_element_rules.len != 0 || result.trailing_universal_rules.len != 0
+		|| result.tag_rules.len != 0) {
 		return false
 	}
 	// A pending full cascade recomputes every connected element and its pseudo
@@ -36,7 +37,8 @@ fn style_sheet_primary_invalidation_is_covered(root &dom.Node, result &StyleShee
 
 fn report_covered_style_sheet_invalidation(result &StyleSheetInvalidationSet) {
 	if covered_style_sheet_anchor_diagnostics && !covered_style_sheet_anchor_reported
-		&& (result.pseudo_element_rules.len != 0 || result.trailing_universal_rules.len != 0) {
+		&& (result.pseudo_element_rules.len != 0 || result.trailing_universal_rules.len != 0
+		|| result.tag_rules.len != 0) {
 		covered_style_sheet_anchor_reported = true
 		eprintln('Vox stylesheet invalidation: pending full cascade covers anchor walks (render requested)')
 	}
