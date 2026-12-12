@@ -50,3 +50,33 @@ fn test_anchor_positioning_blocks_only_subtrees_with_anchored_boxes() {
 	assert tip.get_bounding_client_rect().y == 65
 	anchor_reuse_matches_full_rebuild(mut document, 'anchor moved back')
 }
+
+// An incremental pass lays out again only its relayout roots. The anchor
+// moves inside a fixed-size root while the box anchored to it lies outside:
+// the pass positions that box again against the anchor's new geometry.
+fn test_incremental_relayout_repositions_boxes_anchored_into_a_root() {
+	mut document := html.parse_document('<!doctype html><style>body{margin:0;font:16px/20px sans-serif}#tips{height:40px}#tip{position:absolute;position-anchor:--a;top:anchor(bottom);left:anchor(right);width:30px;height:10px}#side{height:100px;display:flow-root}#anchor{anchor-name:--a;width:20px;height:20px;margin-left:50px}</style><body><div id="tips"><div id="tip"></div></div><div id="side"><div id="spacer" style="height:10px"></div><div id="anchor"></div></div><p>after</p></body>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 800, 600)
+	_ = layout_document_typed_in_viewport(document, 800, 600)
+	mut tip := document.get_element_by_id('tip') or { panic('tip') }
+	assert tip.get_bounding_client_rect().y == 70
+	mut spacer := document.get_element_by_id('spacer') or { panic('spacer') }
+	passes_before := incremental_layout_pass_count()
+	repositions_before := incremental_anchored_repositions
+	spacer.set_attribute_value('style', 'height:35px')
+	document.update_layout(.debugging)
+	moved := tip.get_bounding_client_rect()
+	assert moved.x == 70
+	assert moved.y == 95, 'anchored box kept its committed position: ${moved.y}'
+	if os.getenv('VOX_DISABLE_INCREMENTAL_LAYOUT') == ''
+		&& os.getenv('VOX_RETAIN_ANCHOR_INCREMENTAL_REJECTION') == '' {
+		assert incremental_layout_pass_count() > passes_before
+		assert incremental_anchored_repositions > repositions_before
+	}
+	anchor_reuse_matches_full_rebuild(mut document, 'anchor moved inside a root')
+	spacer.set_attribute_value('style', 'height:5px')
+	document.update_layout(.debugging)
+	assert tip.get_bounding_client_rect().y == 65
+	anchor_reuse_matches_full_rebuild(mut document, 'anchor moved back inside a root')
+}

@@ -17,7 +17,7 @@ fn (mut state LayoutState) enable_native_layout_pass_storage(document &dom.Docum
 			state.relayout_records_ = map[u32]RelayoutRecord{}
 			state.first_relayout_records_ = map[u32]RelayoutRecord{}
 			state.text_control_layouts_ = map[u32]TextControlInnerLayout{}
-			state.anchor_dependent_boxes_ = map[u64]bool{}
+			state.anchor_dependent_boxes_ = map[u64]u8{}
 			arena.leave(entry)
 		}
 	}

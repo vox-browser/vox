@@ -91,6 +91,7 @@ fn resolve_named_anchor_rect(state &LayoutState, box &Node, containing_state &Us
 		return none
 	}
 	anchor_layout_node := unsafe { &Node(dom_anchor_layout_node.real_layout_handle()) }
+	anchored_state.note_anchor_target(anchor_layout_node)
 	if inline := anchor_layout_node.as_inline_node() {
 		mut mutable_state := unsafe { &LayoutState(state) }
 		rect := compute_inline_containing_block_rect(mut mutable_state,inline,containing_block) or { return none }

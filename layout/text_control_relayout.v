@@ -217,11 +217,7 @@ fn relayout_dirty_text_controls(document &dom.Document, _root &Node, previous &L
 	state.inline_layouts_ = previous.inline_layouts_.clone()
 	state.copy_relayout_records(previous, false)
 	state.resolved_anchor_positions_ = previous.resolved_anchor_positions_
-	if previous.anchor_dependent_boxes_.len > 0 {
-		mut anchor_allocations := state.enter_relayout_record_allocations()
-		state.anchor_dependent_boxes_ = previous.anchor_dependent_boxes_.clone()
-		anchor_allocations.finish()
-	}
+	state.carry_anchor_dependencies(previous, unsafe { nil }, map[u32]bool{})
 	state.subgrid_storage_ = previous.subgrid_storage_
 	state.begin_retained_block_backoff_pass(previous.block_layout_backoff_)
 	state.previous_state_ = unsafe { &LayoutState(previous) }

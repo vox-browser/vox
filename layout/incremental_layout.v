@@ -283,7 +283,8 @@ fn relayout_incrementally(document &dom.Document, root &Node, previous &LayoutSt
 		incremental_layout_reject('too-many-changes')
 		return none
 	}
-	if previous.resolved_anchor_positions_ {
+	if previous.resolved_anchor_positions_
+		&& (retain_anchor_incremental_rejection || previous.anchor_inside_anchored_box_) {
 		incremental_layout_reject('anchor-positioning')
 		return none
 	}
@@ -368,6 +369,7 @@ fn try_incremental_relayout(document &dom.Document, root &Node, previous &Layout
 	state.inline_layouts_ = inline_layouts_outside_relayout_roots(previous.inline_layouts_, root,
 		roots, skipped)
 	state.copy_relayout_records(previous, true)
+	state.carry_anchor_dependencies(previous, root, skipped)
 	state.pass_serial_ = next_layout_pass_serial()
 	state.layout_tree_order_ = voidptr(root.tree_order_)
 	state.subgrid_storage_ = previous.subgrid_storage_
@@ -424,6 +426,18 @@ fn try_incremental_relayout(document &dom.Document, root &Node, previous &Layout
 	for relayout_root in roots {
 		for child in relayout_root.children() {
 			resolve_relative_insets(mut state, child)
+		}
+	}
+	if state.anchored_boxes_.len > 0 {
+		reposition_anchored_boxes_outside_roots(mut state, root, skipped)
+		if state.anchor_inside_anchored_box_ {
+			// The positions depend on an order this pass did not repeat.
+			incremental_layout_reject('anchor-inside-anchored-box')
+			geometry_scratch.finish()
+			state.previous_state_ = unsafe { nil }
+			state.subtree_reuse_source_ = unsafe { nil }
+			state.release_native_layout_pass_storage()
+			return IncrementalRelayoutAttempt{}
 		}
 	}
 	// A root's visible overflow reaches its ancestors' scrollable overflow.
@@ -906,15 +920,42 @@ fn anchor_positions_allow_subtree_reuse(previous &LayoutState) bool {
 // current geometry. Measurement states are discarded and record nothing.
 fn (mut state LayoutState) note_anchor_dependent_box(box &Node) {
 	if state.subtree_root != none { return }
-	if state.anchor_dependent_boxes_[u64(voidptr(box))] { return }
+	key := u64(voidptr(box))
+	flags := state.anchor_dependent_boxes_[key] or { u8(0) }
+	if flags & anchored_box_flag != 0 { return }
 	mut allocations := state.enter_relayout_record_allocations()
 	defer { allocations.finish() }
-	mut current := ?&Node(box)
+	state.anchored_boxes_ << unsafe { &Node(box) }
+	state.anchor_dependent_boxes_[key] = flags | anchored_box_flag | anchor_dependent_flag
+	mut current := box.parent()
 	for current != none {
 		node := current or { break }
-		key := u64(voidptr(node))
-		if state.anchor_dependent_boxes_[key] { break }
-		state.anchor_dependent_boxes_[key] = true
+		ancestor := u64(voidptr(node))
+		existing := state.anchor_dependent_boxes_[ancestor] or { u8(0) }
+		if existing & anchor_dependent_flag != 0 { break }
+		state.anchor_dependent_boxes_[ancestor] = existing | anchor_dependent_flag
+		current = node.parent()
+	}
+}
+
+const anchor_dependent_flag = u8(1)
+const anchored_box_flag = u8(2)
+
+// An anchor inside an anchored box moves when that box is positioned again,
+// so the boxes positioned against it depend on the order of those layouts.
+// An incremental pass does not repeat that order (try_incremental_relayout()).
+fn (mut state LayoutState) note_anchor_target(anchor &Node) {
+	if state.subtree_root != none || state.anchor_inside_anchored_box_ || state.anchored_boxes_.len == 0 {
+		return
+	}
+	mut current := ?&Node(anchor)
+	for current != none {
+		node := current or { break }
+		flags := state.anchor_dependent_boxes_[u64(voidptr(node))] or { u8(0) }
+		if flags & anchored_box_flag != 0 {
+			state.anchor_inside_anchored_box_ = true
+			return
+		}
 		current = node.parent()
 	}
 }
@@ -923,7 +964,64 @@ fn (mut state LayoutState) note_anchor_dependent_box(box &Node) {
 // against an anchor (note_anchor_dependent_box()).
 @[inline]
 fn anchor_dependent_subtree(previous &LayoutState, box &Node) bool {
-	return previous.anchor_dependent_boxes_.len > 0 && previous.anchor_dependent_boxes_[u64(voidptr(box))]
+	if previous.anchor_dependent_boxes_.len == 0 { return false }
+	flags := previous.anchor_dependent_boxes_[u64(voidptr(box))] or { u8(0) }
+	return flags != 0
+}
+
+// A pass that restores committed values keeps the anchor dependencies of
+// the restored boxes. With `root`, anchored boxes that left that layout tree
+// or lie inside `skipped` (laid out again, and recorded again if still
+// anchored) are dropped from the ordered list; the ancestor flags stay as a
+// conservative superset.
+fn (mut state LayoutState) carry_anchor_dependencies(previous &LayoutState, root &Node, skipped map[u32]bool) {
+	state.resolved_anchor_positions_ = previous.resolved_anchor_positions_
+	state.anchor_inside_anchored_box_ = previous.anchor_inside_anchored_box_
+	if previous.anchor_dependent_boxes_.len == 0 { return }
+	mut allocations := state.enter_relayout_record_allocations()
+	defer { allocations.finish() }
+	state.anchor_dependent_boxes_ = previous.anchor_dependent_boxes_.clone()
+	for box in previous.anchored_boxes_ {
+		if root != unsafe { nil } {
+			if !anchored_box_restored(box, root, skipped) {
+				key := u64(voidptr(box))
+				flags := state.anchor_dependent_boxes_[key] or { u8(0) }
+				state.anchor_dependent_boxes_[key] = flags & ~anchored_box_flag
+				continue
+			}
+		}
+		state.anchored_boxes_ << box
+	}
+}
+
+// Same-binary control: reject incremental relayout in any document whose
+// last pass resolved an anchor reference.
+const retain_anchor_incremental_rejection = os.getenv('VOX_RETAIN_ANCHOR_INCREMENTAL_REJECTION') != ''
+
+// An incremental pass restores every box outside its roots, including
+// anchored boxes whose anchors lie inside a root and may have moved. Position
+// each such box again, in the order the committed pass positioned them, against
+// the current geometry; its inner layout restores its committed subtree when
+// nothing in it changed.
+fn reposition_anchored_boxes_outside_roots(mut state LayoutState, root &Node, skipped map[u32]bool) {
+	boxes := state.anchored_boxes_.clone()
+	for box in boxes {
+		if !anchored_box_restored(box, root, skipped) { continue }
+		if !box.is_absolutely_positioned() && !box.is_fixed_position() { continue }
+		layout_absolutely_positioned_subtree(mut state, box)
+		resolve_relative_insets(mut state, box)
+		incremental_anchored_repositions++
+	}
+}
+
+__global incremental_anchored_repositions u64
+
+// Whether an incremental pass of `root` restored `box`: it is still in that
+// layout tree and outside every relayout root's subtree.
+fn anchored_box_restored(box &Node, root &Node, skipped map[u32]bool) bool {
+	if voidptr(box.root()) != voidptr(root) { return false }
+	styled := box.as_node_with_style() or { return false }
+	return styled.layout_index() !in skipped
 }
 
 // align_block_contents() would move the box's children after layout.
