@@ -53,6 +53,13 @@ fn install_browser_font_resource_cache() {
 // resource path, with its blocking, disk cache and CORS request headers,
 // and the frame loop resolves Fetch's pending response in the document
 // storage that was current when the request started.
+$if macos {
+	#include <dispatch/dispatch.h>
+}
+
+fn C.dispatch_get_main_queue() voidptr
+fn C.dispatch_async_f(queue voidptr, context voidptr, work voidptr)
+
 struct WorkerFontFetch {
 	pending &fetch.PendingResponse = unsafe { nil }
 	request &fetch.Request = unsafe { nil }
@@ -111,7 +118,17 @@ fn fetch_font_on_worker(id u64, address string, source string, scope &browsernet
 	platform.retain_thread_allocations()
 	resource := fetch_resource_job(ResourceFetchJob{url: address, request_type: 'font'}, source, scope)
 	worker_font_results_ <- WorkerFontResult{id: id, resource: resource}
-	$if macos { C.native_wake_browser() }
+	// The main run loop services its dispatch queue between tasks; the frame
+	// loop's poll alone left results waiting while no frame was due.
+	$if macos {
+		C.dispatch_async_f(C.dispatch_get_main_queue(), unsafe { nil }, voidptr(deliver_worker_font_fetches))
+	}
+}
+
+fn deliver_worker_font_fetches(_ voidptr) {
+	entry := platform.enter_persistent()
+	defer { platform.leave_persistent(entry) }
+	poll_worker_font_fetches()
 }
 
 // Resolves the pending responses of finished worker font fetches.
