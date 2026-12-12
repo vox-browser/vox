@@ -70,3 +70,20 @@ fn test_document_capture_keeps_the_ico_fallback_off_the_critical_path() {
 	assert jobs.len == 1
 	assert !app.document_pixels_ready_for_frame()
 }
+
+fn test_capture_javascript_startup_preserves_interactive_and_explicit_settings() {
+	previous := os.getenv_opt('JSC_numberOfGCMarkers')
+	defer {
+		if value := previous { os.setenv('JSC_numberOfGCMarkers', value, true) }
+		else { os.unsetenv('JSC_numberOfGCMarkers') }
+	}
+	os.unsetenv('JSC_numberOfGCMarkers')
+	assert !configure_capture_javascript_startup(false, false)
+	assert !configure_capture_javascript_startup(true, true)
+	assert os.getenv_opt('JSC_numberOfGCMarkers') == none
+	assert configure_capture_javascript_startup(true, false)
+	assert os.getenv('JSC_numberOfGCMarkers') == '1'
+	os.setenv('JSC_numberOfGCMarkers', '4', true)
+	assert configure_capture_javascript_startup(true, false)
+	assert os.getenv('JSC_numberOfGCMarkers') == '4'
+}

@@ -8851,9 +8851,12 @@ fn run_browser(arguments []string) {
 		options.width = restored_tab.width
 		options.height = restored_tab.height
 	}
+	hidden_screenshot_host := options.uses_hidden_screenshot_host(os.getenv('VOX_SHOW_TEST_WINDOW') == '1')
+	omit_capture_chrome := options.omits_capture_chrome(hidden_screenshot_host,
+		os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1') && os.getenv('VOX_RETAIN_HEADLESS_CAPTURE_CHROME') != '1'
 	needs_native_font_replay := !options.headless_smoke && !options.headless_layout_tree
 	$if macos {
-		if options.uses_hidden_screenshot_host(os.getenv('VOX_SHOW_TEST_WINDOW') == '1') {
+		if hidden_screenshot_host {
 			C.native_start_hidden_capture_connection()
 		}
 		if needs_native_font_replay {
@@ -8888,7 +8891,14 @@ fn run_browser(arguments []string) {
 			spawn prepare_initial_navigation_filter_worker(initial_url)
 			if options.js_engine == .javascriptcore
 				&& browser_scripting_enabled(initial_url, options.script_policy) {
-				start_javascript_bootstrap_warmup()
+				if configure_capture_javascript_startup(omit_capture_chrome,
+					os.getenv('VOX_RETAIN_CAPTURE_WARMUP') == '1') {
+					if script_discovery_diagnostics {
+						eprintln('Vox document capture: on-demand JavaScript bootstrap')
+					}
+				} else {
+					start_javascript_bootstrap_warmup()
+				}
 				browserjs.enable_javascript_core_preparse()
 			}
 		}
@@ -9027,9 +9037,6 @@ fn run_browser(arguments []string) {
 	}
 
 	app.initialize_browser_tabs()
-	hidden_screenshot_host := options.uses_hidden_screenshot_host(os.getenv('VOX_SHOW_TEST_WINDOW') == '1')
-	omit_capture_chrome := options.omits_capture_chrome(hidden_screenshot_host,
-		os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1') && os.getenv('VOX_RETAIN_HEADLESS_CAPTURE_CHROME') != '1'
 	app.ctx = gg.new_context(
 		width: options.width
 		height: options.height

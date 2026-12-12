@@ -24,3 +24,12 @@ fn start_javascript_bootstrap_warmup() {
 fn warm_javascript_bootstrap(group voidptr) {
 	browserjs.warm_agent_group(group, javascript_bootstrap())
 }
+
+// A one-shot document capture has no interactive window launch to hide the
+// cost of a scratch realm. Parse once in the document realm and use a single
+// marker for the short-lived VM. Leave caller-supplied GC settings intact.
+fn configure_capture_javascript_startup(document_only bool, retain_warmup bool) bool {
+	if !document_only || retain_warmup { return false }
+	os.setenv('JSC_numberOfGCMarkers', '1', false)
+	return true
+}
