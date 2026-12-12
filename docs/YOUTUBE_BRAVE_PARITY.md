@@ -784,5 +784,10 @@ VOX_RETAIN_SCROLL_OFFSET_LAYOUT=1 VOX_SERIAL_RULE_INVALIDATION=1`.
 
 Brave's times varied with the host between the runs, so the ratios are the
 comparison; Vox's CPU fell 16% with the changes. Vox produced two capture
-variants across the rounds (`b0d4ce0b…` as before and `bda4807e…`); compare
-them before treating the second as a regression.
+variants: six rounds (`b0d4ce0b…`, the usual capture since 12-10) show the
+consent dialog without its grey page backdrop, and round 5 (`bda4807e…`,
+2,463 ms, within the usual range) shows the backdrop, as Brave's captures
+do. The backdrop most likely fades in and Vox usually captures before the
+fade is applied, so the usual Vox endpoint is not the state Brave captures:
+investigate the backdrop's animation and the capture readiness check before
+relying on these ratios for parity.
