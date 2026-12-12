@@ -594,10 +594,17 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 		}
 		return none
 	}
-	if block_contents_need_alignment(box) || subtree_reuse_blocked_with(previous, box, box, !retain_escaping_absolute_blocking) {
+	if block_contents_need_alignment(box) || anchor_dependent_subtree(previous, box)
+		|| subtree_reuse_blocked_with(previous, box, box, !retain_escaping_absolute_blocking) {
 		if incremental_layout_diagnostics {
 			incremental_layout_fresh_counts[5]++
-			reason := if block_contents_need_alignment(box) { 'alignment' } else { subtree_reuse_block_reason(previous, box, box) }
+			reason := if block_contents_need_alignment(box) {
+				'alignment'
+			} else if anchor_dependent_subtree(previous, box) {
+				'anchor'
+			} else {
+				subtree_reuse_block_reason(previous, box, box)
+			}
 			eprintln('VOX_INCREMENTAL_LAYOUT reuse=blocked tag=${layout_debug_tag(box)} reason=${reason}')
 		}
 		return none
@@ -879,6 +886,44 @@ fn subtree_layout_inputs_difference(a &UsedValues, b &UsedValues) string {
 	}
 	if subtree_layout_inputs_match(a, b) { return '' }
 	return 'other-rare'
+}
+
+// Same-binary control: a layout pass that resolved any anchor reference
+// restores no committed subtree in the next pass.
+const retain_anchor_reuse_blocking = os.getenv('VOX_RETAIN_ANCHOR_REUSE_BLOCKING') != ''
+
+// Whether the next pass may restore committed subtrees of `previous`. Anchor
+// positioning blocks only the subtrees that contain an anchored box
+// (anchor_dependent_subtree()).
+fn anchor_positions_allow_subtree_reuse(previous &LayoutState) bool {
+	return !retain_anchor_reuse_blocking || !previous.resolved_anchor_positions_
+}
+
+// Records `box`, positioned or sized against an anchor, and its ancestors.
+// An anchor can lie anywhere in the document, so no committed layout of a
+// subtree containing the box is current once the anchor moves: those boxes
+// are laid out again, and the anchored box resolves against the anchor's
+// current geometry. Measurement states are discarded and record nothing.
+fn (mut state LayoutState) note_anchor_dependent_box(box &Node) {
+	if state.subtree_root != none { return }
+	if state.anchor_dependent_boxes_[u64(voidptr(box))] { return }
+	mut allocations := state.enter_relayout_record_allocations()
+	defer { allocations.finish() }
+	mut current := ?&Node(box)
+	for current != none {
+		node := current or { break }
+		key := u64(voidptr(node))
+		if state.anchor_dependent_boxes_[key] { break }
+		state.anchor_dependent_boxes_[key] = true
+		current = node.parent()
+	}
+}
+
+// Whether the committed subtree of `box` contains a box positioned or sized
+// against an anchor (note_anchor_dependent_box()).
+@[inline]
+fn anchor_dependent_subtree(previous &LayoutState, box &Node) bool {
+	return previous.anchor_dependent_boxes_.len > 0 && previous.anchor_dependent_boxes_[u64(voidptr(box))]
 }
 
 // align_block_contents() would move the box's children after layout.

@@ -1479,6 +1479,9 @@ mut:
 	layout_invalidation_origins_ []&Node
 	layout_invalidation_unbounded_ bool
 	resolved_anchor_positions_ bool
+	// Each box this pass positioned or sized against an anchor, with its
+	// ancestors (incremental_layout.v keeps them out of subtree reuse).
+	anchor_dependent_boxes_ map[u64]bool
 	// The committed state whose clean subtrees this pass may reuse, and how
 	// each independent formatting context of this pass was laid out.
 	subtree_reuse_source_ &LayoutState = unsafe { nil }

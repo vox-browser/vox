@@ -1,0 +1,52 @@
+module layout
+
+import dom
+import html
+import os
+
+fn anchor_reuse_matches_full_rebuild(mut document dom.Document, label string) {
+	before := (document.record_display_list() or { panic('paint') }).dump()
+	document.set_needs_full_layout_tree_update(true)
+	document.update_layout(.debugging)
+	assert (document.record_display_list() or { panic('full paint') }).dump() == before, label
+}
+
+fn anchor_reuse_document() &dom.Document {
+	mut rows := []string{}
+	for index in 0 .. 20 {
+		rows << '<p>unrelated row ${index}</p>'
+	}
+	// The anchored box precedes its anchor, and its containing block is the
+	// initial containing block, so moving the anchor moves nothing else above.
+	return html.parse_document('<!doctype html><style>body{margin:0;font:16px/20px sans-serif}#tips{height:40px}#tip{position:absolute;position-anchor:--a;top:anchor(bottom);left:anchor(right);width:30px;height:10px}#rows{display:flow-root}#anchor{anchor-name:--a;width:20px;height:20px;margin-left:50px}</style><body><div id="tips"><div id="tip"></div></div><div id="side"><div id="spacer" style="height:10px"></div><div id="anchor"></div></div><div id="rows">${rows.join('')}</div></body>')
+}
+
+// A pass that resolved an anchor reference keeps the clean subtrees that hold
+// no anchored box: the unrelated rows are restored, while the anchored box's
+// containing block is laid out again and follows the moved anchor.
+fn test_anchor_positioning_blocks_only_subtrees_with_anchored_boxes() {
+	mut document := anchor_reuse_document()
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 800, 600)
+	_ = layout_document_typed_in_viewport(document, 800, 600)
+	mut tip := document.get_element_by_id('tip') or { panic('tip') }
+	first := tip.get_bounding_client_rect()
+	assert first.x == 70
+	assert first.y == 70
+	mut spacer := document.get_element_by_id('spacer') or { panic('spacer') }
+	reused_before := incremental_layout_reused_subtrees
+	spacer.set_attribute_value('style', 'height:35px')
+	document.update_layout(.debugging)
+	moved := tip.get_bounding_client_rect()
+	assert moved.x == 70
+	assert moved.y == 95, 'anchored box kept its committed position: ${moved.y}'
+	if os.getenv('VOX_DISABLE_INCREMENTAL_LAYOUT') == '' && os.getenv('VOX_RETAIN_ANCHOR_REUSE_BLOCKING') == '' {
+		assert incremental_layout_reused_subtrees > reused_before
+	}
+	anchor_reuse_matches_full_rebuild(mut document, 'anchor moved')
+	// Moving it back after a pass with reuse still resolves the current anchor.
+	spacer.set_attribute_value('style', 'height:5px')
+	document.update_layout(.debugging)
+	assert tip.get_bounding_client_rect().y == 65
+	anchor_reuse_matches_full_rebuild(mut document, 'anchor moved back')
+}

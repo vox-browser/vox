@@ -71,6 +71,7 @@ fn resolve_named_anchor_rect(state &LayoutState, box &Node, containing_state &Us
 	// bounded by one subtree's relayout (incremental_layout.v).
 	mut anchored_state := unsafe { &LayoutState(state) }
 	anchored_state.resolved_anchor_positions_ = true
+	anchored_state.note_anchor_dependent_box(box)
 	if saved := position_try_saved_anchor(box,name) { return saved }
 	element := anchor_query_element(box) or { return none }
 	containing_block := box.containing_block() or { return none }

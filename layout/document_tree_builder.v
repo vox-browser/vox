@@ -1053,7 +1053,7 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 		}
 		previous_backoff = previous.state.block_layout_backoff_
 		state.previous_state_ = unsafe { &LayoutState(previous.state) }
-		if reuse && !disable_incremental_layout && !previous.state.resolved_anchor_positions_ {
+		if reuse && !disable_incremental_layout && anchor_positions_allow_subtree_reuse(previous.state) {
 			state.subtree_reuse_source_ = unsafe { &LayoutState(previous.state) }
 		}
 	}

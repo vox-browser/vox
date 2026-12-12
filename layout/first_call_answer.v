@@ -59,7 +59,7 @@ fn answer_first_call_from_first_record(mut state LayoutState, box &Node, mut box
 		|| !subtree_layout_inputs_match(&first.before, box_state) {
 		return none
 	}
-	if block_contents_need_alignment(box)
+	if block_contents_need_alignment(box) || anchor_dependent_subtree(previous, box)
 		|| subtree_reuse_blocked_with(previous, box, box, !retain_escaping_absolute_blocking) {
 		return none
 	}

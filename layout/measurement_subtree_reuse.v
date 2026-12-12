@@ -133,7 +133,8 @@ fn reuse_committed_subtree_layout_in_measurement(mut state LayoutState, box &Nod
 		record = first
 		from_first = true
 	}
-	if block_contents_need_alignment(box) || subtree_reuse_blocked(previous, box, box) {
+	if block_contents_need_alignment(box) || anchor_dependent_subtree(previous, box)
+		|| subtree_reuse_blocked(previous, box, box) {
 		return none
 	}
 	apply_recorded_inner_layout(mut box_state, &record.before, &record.after)
