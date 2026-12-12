@@ -640,9 +640,17 @@ control itself rose to 40–49 samples. A quiet host is needed for figures
 comparable with the rows above.
 
 The `a94a16263` row comes from a bundle built with the V compiler of
-2026-12-12 (bfc44fbd85 and later), compiled as one C unit because the
-parallel C patch no longer applies to that V. That bundle crashes later in
-the YouTube load in both modes, inside the `performance.timing` closure in
-`html/performance_global_binding.v` (its captured context reads as zeros),
-so its rows cover the rule cache build only and are not comparable with the
-earlier bundles' numbers.
+2026-12-12 (bfc44fbd85 and later), which crashed later in the YouTube load
+in both modes: V had moved its closure bookkeeping, including the live map
+that holds each closure's captured context, to the C heap under -prealloc,
+where Vox's JS heap collector does not look, so it reclaimed the context of
+the `performance.timing` provider while the closure was still callable.
+`767d42148` keeps that bookkeeping in Vox's registered closure metadata
+arena again, and `b6af7e327` rebases the parallel C patch, so production
+builds split into C units again.
+
+On `767d42148` (parallel C, host load average 12–38), warm visits, four
+alternating pairs: the serial build took 52–57 main-thread samples, the
+workers' 23–25 (5–7 publishing, 1–3 waiting); the workers took 8–23 ms each.
+Cold visits against Brave, five rounds: Vox 2,417 ms median, Brave 1,476 ms
+(1.64×), with CPU at parity (Vox 3.09 s, Brave's process tree 3.14 s).
