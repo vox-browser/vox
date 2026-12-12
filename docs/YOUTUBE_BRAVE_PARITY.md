@@ -787,7 +787,18 @@ comparison; Vox's CPU fell 16% with the changes. Vox produced two capture
 variants: six rounds (`b0d4ce0b…`, the usual capture since 12-10) show the
 consent dialog without its grey page backdrop, and round 5 (`bda4807e…`,
 2,463 ms, within the usual range) shows the backdrop, as Brave's captures
-do. The backdrop most likely fades in and Vox usually captures before the
-fade is applied, so the usual Vox endpoint is not the state Brave captures:
-investigate the backdrop's animation and the capture readiness check before
-relying on these ratios for parity.
+do. The backdrop is `tp-yt-iron-overlay-backdrop`: it starts at
+`opacity:0`, its `opened` class (opacity 0.3) is set from an animation-frame
+callback (`__openedRaf`), and it fades in over `transition: opacity .2s`.
+Vox's capture readiness (`capture/ready_selector.v` and
+`document_resources_ready_for_capture`) waits for the complete document,
+fonts, clean layout and the ready selector, but not for pending
+animation-frame callbacks or running finite transitions, so it usually
+captures before the backdrop shows; with a one-second settle delay every
+Vox capture has it (and the icons). Brave's endpoint, after the load event
+and `document.fonts.ready`, already includes it. The Vox endpoint is
+therefore slightly earlier than Brave's for this page. An equivalent
+endpoint needs a protocol change (for example, both browsers waiting for
+pending animation frames and finite transitions); per the measurement
+rules it would need the earlier cohorts kept and the corrected protocol
+rerun.
