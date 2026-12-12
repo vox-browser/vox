@@ -74026,3 +74026,37 @@ caller's slow step 154, `clear_for_reuse` 127, `run_native_body` 106,
 whole-record context and environment resets saves only 47; the rest is the
 execution context and function environment each call creates and releases.
 Removing that needs a lighter calling convention for compiled leaf calls.
+
+### Live ChatGPT: CSP-blocked bootstrap and prompt latency against Brave (2026-12-12)
+
+Live chatgpt.com did not boot in Vox (LibJS or JavaScriptCore) on the
+12-12 bundles: the server-rendered page appeared, but the composer never took
+focus and a prompt could not be sent. The live page now inserts ~120
+`modulepreload` links and loads its signal bootstrap with `import()` from an
+inline classic script carrying the page's nonce under `script-src 'nonce-…'`.
+The LibJS module host fetched that import with default options, CSP blocked
+it, and the home client's static import of the same module reused the
+nonce-less options, so the whole graph failed to load. `2f3a58da2` gives a
+classic script's `import()` its fetch options (nonce, credentials, referrer
+policy) and lets a later nonce-carrying importer retry the module;
+`VOX_MODULE_HOST_TRACE=PATH` records module-host steps. The JavaScriptCore
+module host rewrites classic `import()` calls keyed by the document URL and
+still lacks per-script options.
+
+Live latency after the fix (`tools/measure_chatgpt_live_vs_brave.py`, private
+build of `2f3a58da2`, LibJS; private logged-out profiles warmed by one
+unmeasured visit, both through the user's SOCKS proxy; Vox observed through
+its capture audit and Brave through CDP, both every 150 ms; Vox types with
+native key events and Brave with CDP input and a send-button click; five
+alternating pairs, host load 115–218):
+
+| Median of 5 | Vox | Brave |
+| --- | ---: | ---: |
+| Launch to composer ready | 1.86 s | 2.31 s |
+| Submit to the user message | 1.26 s | 0.24 s |
+| Submit to "Rome" | 3.42 s | 2.75 s |
+| Submit to the complete answer | 4.39 s | 3.07 s |
+
+Brave answers about 0.7 s sooner. Most of the difference is before the user
+message appears (about 1 s in Vox, 0.1–0.3 s in Brave, except Brave's first
+measured visit at 1.5 s); the remaining open work is that submit path.
