@@ -767,3 +767,22 @@ macOS data vault (`Cache directory … is not a data vault`), which only
 Apple-entitled processes can create; the framework offers no option
 around it. Repeat-visit compilation can only shrink through the existing
 fetch-worker pre-parse or through LibJS's own native cache.
+
+### Against Brave on 443c7d169
+
+Cold visits on `443c7d169` (Vox executable `ddde5d392904`), host load
+average 12–30 (another session compiling V in bursts):
+
+| Run | Vox median | Brave median | Ratio | Vox CPU | Brave CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 7 rounds, defaults | 2,253 ms | 1,278 ms | 1.76× | 2.92 s | 2.69 s |
+| 4 rounds, this round's changes off¹ | 3,024 ms | 1,622 ms | 1.86× | 3.75 s | 3.20 s |
+| 4 rounds, defaults | 2,436 ms | 1,474 ms | 1.65× | 3.14 s | 3.19 s |
+
+¹ `VOX_MAIN_THREAD_CURL=1 VOX_MAIN_THREAD_FONT_FETCHES=1
+VOX_RETAIN_SCROLL_OFFSET_LAYOUT=1 VOX_SERIAL_RULE_INVALIDATION=1`.
+
+Brave's times varied with the host between the runs, so the ratios are the
+comparison; Vox's CPU fell 16% with the changes. Vox produced two capture
+variants across the rounds (`b0d4ce0b…` as before and `bda4807e…`); compare
+them before treating the second as a regression.
