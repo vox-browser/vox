@@ -16,6 +16,13 @@ fn build_owned_selector_invalidation(mut destination StyleInvalidationData, sele
 	boundary bool, options InvalidationMergeOptions) {
 	scratch := platform.begin_thread_scratch('selector invalidation')
 	defer { scratch.finish() }
+	build_selector_invalidation_in_scratch(mut destination, selector, boundary, options, scratch)
+}
+
+// The same, in an entered scratch scope that the caller rewinds or finishes:
+// the scope is left (or still entered) on return.
+fn build_selector_invalidation_in_scratch(mut destination StyleInvalidationData, selector Selector,
+	boundary bool, options InvalidationMergeOptions, scratch platform.ThreadScratchScope) {
 	groups := selector_groups_for_invalidation(selector)
 	if groups.len == 0 { return }
 	mut temporary := StyleInvalidationData{}

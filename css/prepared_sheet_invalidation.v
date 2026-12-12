@@ -135,8 +135,27 @@ fn build_prepared_sheet_invalidation(prepared &PreparedSheetInvalidation, index 
 	scratch := platform.begin_thread_scratch('prepared sheet invalidation')
 	watch := time.new_stopwatch()
 	mut data := StyleInvalidationData.new()
-	for selector in owner.selectors[owner.parts[index].start..owner.parts[index].end] {
-		data.build_selector_dependencies(selector, false, true)
+	selectors := owner.selectors[owner.parts[index].start..owner.parts[index].end]
+	$if prealloc {
+		// One rewound scratch for every selector's temporary graph, rather
+		// than a new scope (and arena block) per selector as the main thread's
+		// build uses: block creation takes a process-wide lock, which three
+		// workers otherwise contend for with each other and the main thread.
+		mut work := platform.begin_thread_scratch('prepared selector invalidation')
+		for position, selector in selectors {
+			if position > 0 && !work.rewind() {
+				work.finish()
+				work = platform.begin_thread_scratch('prepared selector invalidation')
+			}
+			build_selector_invalidation_in_scratch(mut data, selector, false, InvalidationMergeOptions{
+				unpublished: true
+			}, work)
+		}
+		work.finish()
+	} $else {
+		for selector in selectors {
+			data.build_selector_dependencies(selector, false, true)
+		}
 	}
 	owner.parts[index].worker_time = watch.elapsed()
 	owner.parts[index].data = data
