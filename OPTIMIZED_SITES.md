@@ -362,6 +362,14 @@ See the
 | ChatGPT homepage (frozen, scripted, LibJS, repeat visit) | 2026-12-10 | 7 | Median | 14,340,635,788 | 17,070,260,811 | **15.99%** | — | — | — | — | — | Launch through document PNG; Vox native, stylesheet and filter-decision caches seeded, Brave fresh; highest Vox 14.06% below lowest Brave; first visit not below Brave. Shared build `e1753ba0e` (first passed 2026-12-09 on `bc1c1a347`, 15.14%). [Comparison](docs/CHATGPT_BRAVE_INSTRUCTIONS.md#tcc-launch-disclosure-deferral-and-a-matched-cohort-on-e1753ba0e-2026-12-10) |
 | GitHub /vlang/v (frozen, script-free) | 2026-11-08 | 7 | Max Vox / min Brave | 8,516,462,391 | 10,718,007,194 | **20.54%** | — | — | — | — | — | [Comparison](docs/GITHUB_BRAVE_INSTRUCTIONS.md), c35 pinned executable `f30a1422`; launch through document PNG (Vox teardown included), observed process-tree lower bounds; native and deferred regressions pass; c35 optimizations are now in newer shared build `23d3335d`, whose instruction cohort has not been rerun |
 
+**Hacker News homepage (2026-12-12).** Seven alternating fresh launches
+through completed document PNG capture on the frozen homepage at 1024×768
+and 2× scale gave median counts of 1,725,927,459 for offscreen Vox and
+7,719,494,829 for Brave's lower bound (77.64% fewer). Both matched the
+reference. Firefox's lower bound was 38,072,010,197 with different pixels.
+See the [counts, capture limits and same-build control](docs/HACKER_NEWS_LAUNCH_2026_12_12.md).
+The table above retains the historical measurement.
+
 **Hacker News render time (2026-12-01).** Seven fresh launches per mode
 completed the archived homepage capture in **632.577 ms with JavaScriptCore**
 and **571.746 ms with LibJS**, compared with **910.542 ms in Brave** by median.
