@@ -187,6 +187,10 @@ def run_vox(args, output, profile, start_milestones):
                 state = vox_state(latest[0])
         if state['composer'].strip():
             raise RuntimeError('The composer restored a draft: %r' % state['composer'][:80])
+        if args.no_submit:
+            # A load-only baseline for diagnostics that report per visit.
+            time.sleep(args.settle)
+            return started, process, log, driver, None
         driver.request('type', args.prompt, timeout=30)
         wait_until(poll, 0.02, 15, lambda s: s['composer'].strip() == args.prompt, 'the typed prompt')
         milestones.submit = time.monotonic() - started
@@ -200,10 +204,16 @@ def run_vox(args, output, profile, start_milestones):
 
 
 def stop_vox(process, log, driver):
+    # Close the window so the runtime shuts down normally (per-visit
+    # diagnostics report at close); quit directly only if it does not exit.
     try:
-        driver.request('quit', timeout=5)
+        driver.request('close', timeout=5)
+        process.wait(timeout=20)
     except Exception:
-        pass
+        try:
+            driver.request('quit', timeout=5)
+        except Exception:
+            pass
     try:
         process.wait(timeout=20)
     except subprocess.TimeoutExpired:
@@ -369,6 +379,10 @@ def main():
     parser.add_argument('--load-timeout', type=float, default=90)
     parser.add_argument('--answer-timeout', type=float, default=90)
     parser.add_argument('--laptop-display', action='store_true')
+    parser.add_argument('--browsers', default='vox,brave', help='Comma-separated subset of vox,brave')
+    parser.add_argument('--no-submit', action='store_true',
+                        help='Vox only: load and focus the composer, wait --settle seconds and quit')
+    parser.add_argument('--settle', type=float, default=8)
     parser.add_argument('--vox-env', default='{}',
                         help="JSON object of extra Vox variables; '{output}' names the trial directory")
     parser.add_argument('--vox-executable', type=Path,
@@ -381,13 +395,14 @@ def main():
     rows = []
     with use_laptop_display(args.laptop_display):
         # One unmeasured visit per browser makes every measured trial a return visit.
-        for browser in ('vox', 'brave'):
+        browsers = [b for b in ('vox', 'brave') if b in args.browsers.split(',')]
+        for browser in browsers:
             row = trial(args, browser, 0)
             row['warmup'] = True
             rows.append(row)
             print(json.dumps(row), flush=True)
         for pair in range(args.pairs):
-            order = ('vox', 'brave') if pair % 2 == 0 else ('brave', 'vox')
+            order = browsers if pair % 2 == 0 else list(reversed(browsers))
             for browser in order:
                 row = trial(args, browser, 1 + 2 * pair + order.index(browser))
                 rows.append(row)
