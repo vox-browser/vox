@@ -603,3 +603,41 @@ It also needs every piece of shared state that the computation writes to be
 made per-thread or locked: the StyleComputer's page interner and arena,
 scratch pools, the reuse caches, the font computer, and the animation and
 transition storage, besides 151 globals in the css module.
+
+### Selector invalidation data on workers
+
+The contained first step: when a stylesheet of 2,000 or more rules joins a
+document, workers build its selector invalidation data while the main thread
+runs scripts, and the first rule cache build uses it instead of analyzing
+YouTube's 21,870 selectors itself (`css/prepared_sheet_invalidation.v`;
+`VOX_SERIAL_RULE_INVALIDATION=1` is the same-binary control,
+`VOX_PREPARED_RULE_INVALIDATION_DIAGNOSTICS=1` prints plan, merge, worker and
+wait figures). Main-thread samples (1 ms) in `css__StyleScope__build_rule_cache`,
+warm visits of the replay:
+
+| Bundle | Serial | Workers | Remaining cost |
+| --- | ---: | ---: | --- |
+| `a53984544`, one worker, publication copies 10,452 plans | 29–32 | 24–25 | copy 15–16 |
+| `262225b60`, one worker, plans adopted | 32–34 | 22–25 | waiting for the worker 11 |
+| `a94a16263`, three workers | 21–25 | 10–12 | waiting 4–6 ms, lock contention |
+
+`262225b60` adopts the workers' plans instead of copying them (only 111
+dependencies that earlier sheets share are merged), and keeps the workers'
+scopes until the document releases its storage. The worker then needed
+17–18 ms but started only about 7 ms before the first build, so the main
+thread waited about 11 ms. `a94a16263` splits a large sheet into up to three
+contiguous parts; parts of a component-ordered sheet share few dependencies
+(972 merged of 11,313 plans). Each worker then took 21–23 ms for a third of
+the selectors, because every selector's analysis opened and closed its own
+scratch scope, and every arena block is registered under one process-wide
+lock; the main thread also waited 1–4 ms on that lock. `89467f01f` lets each
+worker rewind one scratch scope between selectors (`ThreadScratchScope.rewind`,
+through V's `prealloc_scope_reenter`) and is not measured in the browser yet.
+
+The `a94a16263` row comes from a bundle built with the V compiler of
+2026-12-12 (bfc44fbd85 and later), compiled as one C unit because the
+parallel C patch no longer applies to that V. That bundle crashes later in
+the YouTube load in both modes, inside the `performance.timing` closure in
+`html/performance_global_binding.v` (its captured context reads as zeros),
+so its rows cover the rule cache build only and are not comparable with the
+earlier bundles' numbers.
