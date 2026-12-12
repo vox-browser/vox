@@ -5,6 +5,7 @@ import dom
 import os
 import platform
 import sync
+import time
 
 const serial_preloaded_stylesheet_syntax = os.getenv('VOX_SERIAL_PRELOADED_STYLESHEET_SYNTAX') == '1'
 const preloaded_stylesheet_syntax_diagnostics = os.getenv('VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS') == '1'
@@ -23,6 +24,17 @@ const preloaded_stylesheet_small_budget = 4 * small_preloaded_stylesheet_arena_b
 const retain_four_preloaded_stylesheet_slots = os.getenv('VOX_RETAIN_FOUR_PRELOADED_STYLESHEET_SLOTS') == '1'
 const preloaded_stylesheet_syntax_label = 'preloaded stylesheet syntax'
 const preloaded_stylesheet_selector_label = 'preloaded stylesheet selectors'
+// A document that reaches a large sheet while its fetch worker is still
+// parsing the same text waits for the worker's raw syntax instead of parsing
+// all of it again: on a cold YouTube load the main thread parsed the 3.8 MB
+// sheet itself (about 2.5 B instructions, 0.38 s) while the worker, which had
+// started when the sheet arrived, finished the identical parse just after.
+// The worker publishes the raw rules before its optional refinements, so the
+// wait is shorter than the parse it replaces. A worker that gives up ends the
+// wait; the bound covers a stalled one.
+// VOX_RETAIN_UNAWAITED_STYLESHEET_PREPARATION=1 is the same-binary control.
+const retain_unawaited_stylesheet_preparation = os.getenv('VOX_RETAIN_UNAWAITED_STYLESHEET_PREPARATION') == '1'
+const preloaded_stylesheet_wait_limit = 2 * time.second
 
 struct PreloadedStylesheetSyntax {
 	input string
@@ -54,6 +66,8 @@ mut:
 	small_bytes i64
 	large PreloadedStylesheetSyntax
 	preparing_large bool
+	// The text a worker is parsing, valid while preparing_large.
+	preparing_input string
 }
 
 __global preloaded_stylesheet_syntax_ = PreloadedStylesheetSyntaxCache{}
@@ -258,13 +272,35 @@ fn (mut cache PreloadedStylesheetSyntaxCache) begin_large_preparation(text strin
 	defer { cache.mutex.unlock() }
 	if cache.preparing_large || cache.large.input == text { return false }
 	cache.preparing_large = true
+	cache.preparing_input = text
 	return true
 }
 
 fn (mut cache PreloadedStylesheetSyntaxCache) end_large_preparation() {
 	cache.mutex.lock()
 	cache.preparing_large = false
+	cache.preparing_input = ''
 	cache.mutex.unlock()
+}
+
+// Waits while a worker parses this large text and has not published its raw
+// syntax yet. Returns whether it waited.
+fn (mut cache PreloadedStylesheetSyntaxCache) wait_for_large_preparation(text string) bool {
+	if retain_unawaited_stylesheet_preparation || text.len <= small_preloaded_stylesheet_source_bytes {
+		return false
+	}
+	deadline := time.sys_mono_now() + u64(preloaded_stylesheet_wait_limit)
+	mut waited := false
+	for {
+		cache.mutex.lock()
+		pending := cache.preparing_large && cache.large.input != text
+			&& cache.preparing_input.len == text.len && cache.preparing_input == text
+		cache.mutex.unlock()
+		if !pending || time.sys_mono_now() >= deadline { return waited }
+		waited = true
+		time.sleep(500 * time.microsecond)
+	}
+	return waited
 }
 
 fn (mut cache PreloadedStylesheetSyntaxCache) large_is_pending(lease &PreloadedStylesheetRawLease) bool {
@@ -344,6 +380,10 @@ fn (mut cache PreloadedStylesheetSyntaxCache) remove_small_entries(index int, co
 // ordinary syntax caches or parse their own inputs.
 fn (mut cache PreloadedStylesheetSyntaxCache) take(text string) ?PreloadedStylesheetSyntax {
 	if !preloaded_stylesheet_syntax_eligible(text) { return none }
+	waited := cache.wait_for_large_preparation(text)
+	if waited && preloaded_stylesheet_syntax_diagnostics {
+		eprintln('VOX_PRELOADED_LARGE_STYLESHEET_WAITED bytes=${text.len}')
+	}
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
 	if text.len > small_preloaded_stylesheet_source_bytes {

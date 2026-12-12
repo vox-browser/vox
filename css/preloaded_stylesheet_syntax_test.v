@@ -278,3 +278,28 @@ fn test_large_preloaded_syntax_can_be_consumed_before_optional_refinement() {
 	assert actual.rules.rules[0].css_text() == '.item { color: red; }'
 	assert preloaded_stylesheet_syntax_.take(source) == none
 }
+
+// A document that reaches a large sheet while its worker is still parsing it
+// waits for the worker's syntax instead of parsing the same text again.
+fn test_document_waits_for_a_large_preparation_in_progress() {
+	release_unused_stylesheet_syntax()
+	defer { release_unused_stylesheet_syntax() }
+	mut builder := strings.new_builder(400 * 1024)
+	for index in 0 .. 6000 {
+		builder.write_string('.wait-${index} > .child-${index % 97}:hover { color: rgb(${index % 255}, 1, 2); margin: ${index % 13}px }\n')
+	}
+	source := builder.str()
+	if !preloaded_stylesheet_syntax_eligible(source) || retain_unawaited_stylesheet_preparation { return }
+	worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source, PreloadedStylesheetSyntaxOptions{})
+	for {
+		preloaded_stylesheet_syntax_.mutex.lock()
+		started := preloaded_stylesheet_syntax_.preparing_large || preloaded_stylesheet_syntax_.large.input == source
+		preloaded_stylesheet_syntax_.mutex.unlock()
+		if started { break }
+	}
+	mut staged := preloaded_stylesheet_syntax_.take(source) or { panic('the document parsed the sheet again') }
+	assert staged.input == source
+	assert staged.rules.len == 6000
+	staged.discard()
+	worker.wait()
+}
