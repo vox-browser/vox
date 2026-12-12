@@ -74040,8 +74040,10 @@ nonce-less options, so the whole graph failed to load. `2f3a58da2` gives a
 classic script's `import()` its fetch options (nonce, credentials, referrer
 policy) and lets a later nonce-carrying importer retry the module;
 `VOX_MODULE_HOST_TRACE=PATH` records module-host steps. The JavaScriptCore
-module host rewrites classic `import()` calls keyed by the document URL and
-still lacks per-script options.
+module host rewrote classic `import()` calls keyed by the document URL, without
+per-script options; `145365e0b` gives such a script its own key carrying its
+options. On the published bundle live ChatGPT boots under both engines
+(composer focused, `data-octane-home-behavior-ready="1"`).
 
 Live latency after the fix (`tools/measure_chatgpt_live_vs_brave.py`, private
 build of `2f3a58da2`, LibJS; private logged-out profiles warmed by one
