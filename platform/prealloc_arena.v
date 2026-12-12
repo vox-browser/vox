@@ -46,11 +46,12 @@ mut:
 	previous       &PreallocBlockView = unsafe { nil }
 	next           &PreallocBlockView = unsafe { nil }
 	scope          voidptr
-	min_block_size int
-	is_scope       bool
-	mmap_allocated bool
-	id             int
-	mallocs        int
+	min_block_size   int
+	heap_scope_depth int
+	is_scope         bool
+	mmap_allocated   bool
+	id               int
+	mallocs          int
 }
 
 struct PreallocScopeView {
