@@ -74077,3 +74077,32 @@ this connection. A main-thread sample of the remaining Vox submit window shows
 it about 76% busy, two thirds in JavaScript (promise jobs and timer tasks,
 almost all native-tier code), the rest GC, layout, style and paint, with no
 single dominant function.
+
+### Subtree reuse after anchor positioning
+
+ChatGPT's composer uses CSS anchor positioning. A layout pass that resolved any
+anchor reference disabled every committed subtree for the next pass, so the
+forced layouts after sending a prompt (`getBoundingClientRect`,
+`getClientRects`) were complete passes of about 500 boxes each without any
+reuse. `6dc970a60` records the boxes positioned or sized against an anchor,
+with their ancestors, and lays out again only those subtrees. On live ChatGPT
+the submit-window passes then restored 83–127 subtrees each, with only the
+`div` holding the anchored box blocked. `VOX_VERIFY_INCREMENTAL_LAYOUT=1`
+compared 44 live passes over two visits with complete passes: no mismatches.
+Incremental relayout roots still reject anchored documents.
+
+Same-binary A/B on the published bundle `f6b902ef3` (LibJS, live site through
+the user's proxy, `LADYBIRD_DEBUG_TIMING=1` in both arms, control
+`VOX_RETAIN_ANCHOR_REUSE_BLOCKING=1`; three alternating rounds, each a fresh
+private profile with one unmeasured visit and one measured visit; host load
+138–170). Diagnostic, not an acceptance cohort:
+
+| Measured visit | Control | Candidate |
+| --- | --- | --- |
+| Layout geometry, whole visit | 314, 388, 336 ms | 193, 256, 241 ms |
+| Submit to the user message | 2.67, 3.22, 3.16 s | 2.82, 2.48, 2.70 s |
+| Submit to "Rome" | 5.43, 6.45, 6.44 s | 4.95, 5.36, 4.88 s |
+
+The warm-up visits moved the same way (geometry 474–586 ms to 326–368 ms).
+Submit latencies at this host load are about twice the earlier cohort's; the
+comparison holds only within the run.
