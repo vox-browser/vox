@@ -283,6 +283,9 @@ fn (mut app BrowserApp) request_script_inserted_stylesheets() bool {
 		owned_url := resolved_url.clone()
 		owned_source := source_url.clone()
 		app.background_resource_pending[owned_url] = true
+		if capture_settle_animations && app.document.is_completely_loaded() {
+			app.post_load_stylesheet_requests[owned_url] = true
+		}
 		app.background_resource_jobs++
 		scope := app.resource_request_scope()
 		scope.retain()

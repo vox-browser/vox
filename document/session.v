@@ -48,6 +48,9 @@ mut:
 	resource_cache                  map[string]PreloadedResource
 	background_resource_jobs        int
 	background_resource_pending     map[string]bool
+	// Script-inserted stylesheets requested after the load event, which
+	// a matched-endpoint capture does not wait for (capture/ready_selector.v).
+	post_load_stylesheet_requests map[string]bool
 	script_stylesheet_requests      map[string]bool
 	script_stylesheet_links         map[dom.UniqueNodeID]string
 	script_stylesheet_responses     map[string]PreloadedResource

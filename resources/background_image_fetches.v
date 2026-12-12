@@ -42,6 +42,9 @@ fn (mut app BrowserApp) enqueue_background_resource(image_url string, mut jobs [
 
 fn (app &BrowserApp) has_capture_blocking_background_resources() bool {
 	if app.background_resource_pending.len == 0 { return false }
+	if app.post_load_stylesheet_requests.len != 0 {
+		return app.has_capture_blocking_resources_before_load()
+	}
 	$if macos {
 		if os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1' {
 			for _, document_resource in app.background_resource_pending {
@@ -51,6 +54,22 @@ fn (app &BrowserApp) has_capture_blocking_background_resources() bool {
 		}
 	}
 	return true
+}
+
+// A matched-endpoint capture (VOX_CAPTURE_SETTLE_ANIMATIONS=1) ends where
+// Brave's does: after the load event, fonts and settled frames. A stylesheet
+// that a script inserts after the load event delays neither the event nor
+// document.fonts.ready there. YouTube requests its player sheet while the
+// capture settles; waiting for it and installing it added a whole-document
+// style update and 0.3-0.5 s of work to Vox's capture only.
+fn (app &BrowserApp) has_capture_blocking_resources_before_load() bool {
+	mut document_only := false
+	$if macos { document_only = os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1' }
+	for url, document_resource in app.background_resource_pending {
+		if url in app.post_load_stylesheet_requests { continue }
+		if document_resource || !document_only { return true }
+	}
+	return false
 }
 
 // A discovery pass shares the existing fetch pool, including cancellation and

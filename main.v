@@ -5338,6 +5338,7 @@ fn (mut app BrowserApp) poll_background_resources() {
 				if app.background_resource_jobs > 0 { app.background_resource_jobs-- }
 				document_resource := app.background_resource_pending[resource.url] or { true }
 				app.background_resource_pending.delete(resource.url)
+				app.post_load_stylesheet_requests.delete(resource.url)
 				if resource.url in app.nonrendered_image_preloads {
 					app.nonrendered_image_preloads.delete(resource.url)
 					completed_nonrendered_images << resource.url
