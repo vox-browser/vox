@@ -46,6 +46,26 @@ fn parked_frame_slot(executable voidptr) int {
 	return int(((key >> 4) ^ (key >> 12)) & u64(parked_frame_slots - 1))
 }
 
+// parked_frame_slot() masks every slot below parked_frame_slots, so the call
+// paths index the fixed tables without a bounds-check call.
+@[inline]
+fn (parked &ParkedFrames) frame_at(slot int) voidptr {
+	return unsafe { (&voidptr(&parked.frames[0]))[slot] }
+}
+
+@[inline]
+fn (parked &ParkedFrames) owner_at(slot int) voidptr {
+	return unsafe { (&voidptr(&parked.owners[0]))[slot] }
+}
+
+@[inline]
+fn (mut parked ParkedFrames) set_slot(slot int, frame voidptr, owner voidptr) {
+	unsafe {
+		(&voidptr(&parked.frames[0]))[slot] = frame
+		(&voidptr(&parked.owners[0]))[slot] = owner
+	}
+}
+
 pub struct ContextReuseActivity {
 pub:
 	reused    u64
@@ -273,15 +293,14 @@ fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, argu
 	if use_parked_frames() && stack.parked != unsafe { nil } {
 		mut parked := stack.parked
 		parked_slot := parked_frame_slot(executable)
-		if parked.owners[parked_slot] == voidptr(executable) {
-			mut context := unsafe { &ExecutionContext(parked.frames[parked_slot]) }
+		if parked.owner_at(parked_slot) == voidptr(executable) {
+			mut context := unsafe { &ExecutionContext(parked.frame_at(parked_slot)) }
 			count := u64(registers) + u64(executable.constants.len) + arguments
 			capacity := u64(context.values.cap)
 			new_top := stack.top_ + frame_size_in_bytes(count)
 			// The pool's best-fit bound: at most a quarter spare.
 			if capacity >= count && capacity < count + count / 4 + 1 && new_top <= stack.limit {
-				parked.frames[parked_slot] = unsafe { nil }
-				parked.owners[parked_slot] = unsafe { nil }
+				parked.set_slot(parked_slot, unsafe { nil }, unsafe { nil })
 				$if test { parked_frame_hits_for_test++ }
 				// allocate_reusable()'s reuse of a cleared record. The body's
 				// constants are normally still held in place from its last call.
@@ -417,10 +436,9 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 			// the slot moves to the pool.
 			mut parked := stack.parked
 			slot := parked_frame_slot(owner)
-			displaced := parked.frames[slot]
+			displaced := parked.frame_at(slot)
 			context.clear_for_reuse(recyclable_environment)
-			parked.frames[slot] = voidptr(&context)
-			parked.owners[slot] = voidptr(owner)
+			parked.set_slot(slot, voidptr(&context), voidptr(owner))
 			if displaced != unsafe { nil } {
 				mut previous := unsafe { &ExecutionContext(displaced) }
 				stack.pool_cleared_context(mut previous, previous.recycled_context_bytes())
