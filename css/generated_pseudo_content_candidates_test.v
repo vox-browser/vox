@@ -211,3 +211,34 @@ fn test_content_candidate_preflight_covers_svg_elements() {
 	created := computer.compute_style_impl(after, .create_pseudo_element_style_if_needed, none, scope) or { panic('svg content') }
 	assert created.property(.content, .no)?.css_text.contains('x')
 }
+
+fn test_generated_content_checks_live_subject_attributes_before_matching() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.set_document_type(.html)
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut link := document.create_element('a')!
+	add_document_author_style_sheet(document,
+		'a[href$="/spoiler" i][title]::before{content:"hidden"}' +
+			'a[href="#s"]::before{content:"short"}' +
+			'a:not([href="#s"])::after{content:"ordinary"}')
+	computer := css_style_computer_for(document)
+	scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	mut target := dom.AbstractElement.new(link, none)
+	before := dom.AbstractElement.new(link, dom.PseudoElement.before)
+	after := dom.AbstractElement.new(link, dom.PseudoElement.after)
+	mut changed := false
+	link.set_attribute_value('title', 'story')
+	for href in ['article', 'post/SPOILER', '#s', 'other'] {
+		link.set_attribute_value('href', href)
+		expected := href in ['post/SPOILER', '#s']
+		assert scope.generated_pseudo_has_no_content_candidates(before, computer) == !expected
+		_, _ = computer.recompute_style_with_invalidation(mut target, &changed)
+		assert (before.computed_properties() != none) == expected
+		assert (after.computed_properties() != none) == (href != '#s')
+	}
+	link.remove_attribute('title')
+	link.set_attribute_value('href', 'post/spoiler')
+	assert scope.generated_pseudo_has_no_content_candidates(before, computer)
+}

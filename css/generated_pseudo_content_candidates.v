@@ -4,6 +4,7 @@ module css
 import dom
 import os
 
+const retain_generated_pseudo_attribute_candidates = os.getenv('VOX_RETAIN_GENERATED_PSEUDO_ATTRIBUTE_CANDIDATES') == '1'
 const disable_generated_pseudo_content_candidates = os.getenv('VOX_DISABLE_GENERATED_PSEUDO_CONTENT_CANDIDATES') != ''
 const generated_pseudo_content_diagnostics = os.getenv('VOX_GENERATED_PSEUDO_CONTENT_DIAGNOSTICS') != ''
 // VOX_GENERATED_PSEUDO_HTML_ONLY=1 matches ::before and ::after of foreign
@@ -50,6 +51,23 @@ fn (deferred &DeferredStyleDeclaration) may_set_content() bool {
 	return false
 }
 
+// Attribute buckets only establish that the name exists. A direct attribute
+// in the subject compound must also match its current value. Leave ancestor
+// compounds and alternatives inside :is(), :not(), etc. to the full matcher.
+fn generated_pseudo_subject_attributes_match(candidate &MatchingRule, element &dom.Element) bool {
+	compounds := candidate.selector.compound_selectors()
+	if compounds.len == 0 { return true }
+	subject := &compounds[compounds.len - 1]
+	for i in 0 .. subject.simple_selectors.len {
+		simple := &subject.simple_selectors[i]
+		if simple.type_ == .pseudo_element { break }
+		if simple.type_ == .attribute && !matches_attribute(simple.attribute(), candidate.sheet, element) {
+			return false
+		}
+	}
+	return true
+}
+
 fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElement,
 	pseudo PseudoElement, computer &StyleComputer) bool {
 	selected := pseudo_subject_rule_cache_for_type(cache, pseudo) or { return false }
@@ -65,6 +83,10 @@ fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElemen
 			// involvement metadata rules for potentially matching selectors.
 			if candidate.selector.can_use_ancestor_filter()
 				&& computer.should_reject_with_ancestor_filter(candidate.selector) {
+				continue
+			}
+			if !retain_generated_pseudo_attribute_candidates
+				&& !generated_pseudo_subject_attributes_match(candidate, element.element()) {
 				continue
 			}
 			rule := candidate.rule or { return true }
