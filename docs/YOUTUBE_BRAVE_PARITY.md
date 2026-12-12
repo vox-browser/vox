@@ -632,7 +632,12 @@ the selectors, because every selector's analysis opened and closed its own
 scratch scope, and every arena block is registered under one process-wide
 lock; the main thread also waited 1–4 ms on that lock. `89467f01f` lets each
 worker rewind one scratch scope between selectors (`ThreadScratchScope.rewind`,
-through V's `prealloc_scope_reenter`) and is not measured in the browser yet.
+through V's `prealloc_scope_reenter`). On `3986c7335`, with other builds
+keeping the host at a load average of 10–20, the quietest run's three
+workers took 7–8 ms each and the main thread did not wait; the other runs
+ranged from 6 to 48 ms per worker and 5–32 ms of waiting, and the serial
+control itself rose to 40–49 samples. A quiet host is needed for figures
+comparable with the rows above.
 
 The `a94a16263` row comes from a bundle built with the V compiler of
 2026-12-12 (bfc44fbd85 and later), compiled as one C unit because the
