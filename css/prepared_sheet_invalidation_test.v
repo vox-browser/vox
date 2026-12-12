@@ -64,8 +64,15 @@ fn test_worker_built_sheet_invalidation_matches_the_serial_build() {
 	text := prepared_invalidation_sheet(2400)
 	small_sheet := '.small { color: blue } .card-3 .other { color: blue } #item-1 ~ b { color: blue } section:has(.badge-4) { color: blue }'
 	previous := prepared_rule_invalidation_minimum_rules
-	defer { prepared_rule_invalidation_minimum_rules = previous }
+	previous_per_worker := prepared_rule_invalidation_selectors_per_worker
+	defer {
+		prepared_rule_invalidation_minimum_rules = previous
+		prepared_rule_invalidation_selectors_per_worker = previous_per_worker
+	}
 	prepared_rule_invalidation_minimum_rules = 1000
+	// Three workers (on hosts with four or more cores), whose parts share some
+	// dependencies with each other and with the earlier sheet.
+	prepared_rule_invalidation_selectors_per_worker = 800
 	mut prepared_document, prepared_head := prepared_invalidation_document()
 	defer { prepared_document.finalize() }
 	// An earlier sheet shares some of the large sheet's dependencies, which
@@ -79,6 +86,7 @@ fn test_worker_built_sheet_invalidation_matches_the_serial_build() {
 		assert large[0].prepared_invalidation_ == unsafe { nil }
 	} else {
 		assert large[0].prepared_invalidation_ != unsafe { nil }
+		assert large[0].prepared_invalidation_.parts.len == prepared_invalidation_worker_count(2400)
 	}
 	prepared := prepared_invalidation_snapshot(prepared_document)
 	// Consumed by the build, which later builds do not repeat.
@@ -128,7 +136,12 @@ fn test_rules_inserted_after_preparation_still_reach_the_invalidation_data() {
 fn test_worker_built_invalidation_publishes_into_an_extended_rule_cache() {
 	text := prepared_invalidation_sheet(1500)
 	previous := prepared_rule_invalidation_minimum_rules
-	defer { prepared_rule_invalidation_minimum_rules = previous }
+	previous_per_worker := prepared_rule_invalidation_selectors_per_worker
+	defer {
+		prepared_rule_invalidation_minimum_rules = previous
+		prepared_rule_invalidation_selectors_per_worker = previous_per_worker
+	}
+	prepared_rule_invalidation_selectors_per_worker = 700
 	mut documents := []&dom.Document{}
 	mut snapshots := []map[string]&InvalidationPlan{}
 	for minimum in [1000, 1 << 30] {
