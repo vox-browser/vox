@@ -672,3 +672,22 @@ request took 1,290–1,440 ms on the main run loop and 11–32 ms on the
 worker. The whole-load times (3.9–6.1 s on that host) need a quiet host to
 compare. Other main-thread fetches (`fetch()`, XHR, module scripts) still
 use the main run loop's curl connection.
+
+### A network thread for the main thread's requests
+
+`fc15c503f` moves the transfers of the main thread's shared curl pools
+(`fetch()`, XHR, module scripts, fonts outside the worker path) to one
+network thread per pool on macOS (`requestserver/curl_net_thread.h`). That
+thread drives curl with `curl_multi_poll`; its callbacks only queue bytes,
+and the main thread applies headers, bodies and completions from a run-loop
+source (`VOX_MAIN_THREAD_CURL=1` is the control). Three alternating cold
+pairs on `fc15c503f`, host load average 130–230 (so absolute times are
+inflated about 2×):
+
+| Mode | Capture ready | Requests' wait for the main thread (sum / max) |
+| --- | ---: | ---: |
+| Main run loop | 5,329, 4,707, 5,060 ms | 1,400/110, 995/109, 121/35 ms |
+| Network thread | 4,073, 3,855, 4,121 ms | 170/42, 124/36, 157/48 ms |
+
+The remaining wait is the delivery of a finished response to a busy main
+thread. The ratio against Brave needs a quiet host.
