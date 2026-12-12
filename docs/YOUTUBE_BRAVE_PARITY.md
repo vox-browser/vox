@@ -754,3 +754,16 @@ readback samples stayed at 54–65 against 53–54 without it, and its hashing
 added 7–9, so `e71e2109e` reverted it. Avoiding these waits needs the
 paint pass to continue past a shape whose GPU work is in flight until a
 later command overlaps it, or rasterization off the main thread.
+
+### JavaScriptCore bytecode cache: unavailable
+
+In a slow warm visit, compiling page scripts on the main thread took
+`prepareForExecution` 184 and function bytecode generation 157 of 2,052
+samples, plus 124 waiting for the JSC lock that fetch-worker pre-parses
+hold (a faster visit showed 43, 35 and 4 of 1,181). A persistent bytecode
+cache would remove most of it on repeat visits, but the system
+JavaScriptCore's `JSScript` refuses a cache directory that is not a
+macOS data vault (`Cache directory … is not a data vault`), which only
+Apple-entitled processes can create; the framework offers no option
+around it. Repeat-visit compilation can only shrink through the existing
+fetch-worker pre-parse or through LibJS's own native cache.
