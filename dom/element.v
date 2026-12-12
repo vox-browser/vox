@@ -4011,6 +4011,27 @@ pub fn (e &Element) is_scroll_container() bool {
 	return overflow_value_makes_box_a_scroll_container(computed_properties.overflow_x()) || overflow_value_makes_box_a_scroll_container(computed_properties.overflow_y())
 }
 
+// Same-binary control: element scrollTop/scrollLeft always lay out first.
+const retain_scroll_offset_layout = os.getenv('VOX_RETAIN_SCROLL_OFFSET_LAYOUT') != ''
+
+// Whether scrollTop/scrollLeft is zero once style alone is current. A box
+// that is not a scroll container has no scrolled offset (step 8 of both
+// getters), and its overflow is a computed value: YouTube read these on
+// non-scrolling elements after mutations, each forcing a document layout.
+// The root, body and form controls (which scroll their text) keep layout.
+fn (e &Element) scroll_offset_is_zero_after_style(mut document Document) bool {
+	if retain_scroll_offset_layout || e.is_document_element() || e.is_document_body_element(document) {
+		return false
+	}
+	if e.is_html_element() && e.local_name() in ['input', 'textarea', 'select'] {
+		return false
+	}
+	document.update_style()
+	computed := e.el_computed_properties() or { return false }
+	return !overflow_value_makes_box_a_scroll_container(computed.overflow_x())
+		&& !overflow_value_makes_box_a_scroll_container(computed.overflow_y())
+}
+
 // https://drafts.csswg.org/cssom-view/#dom-element-scrolltop
 pub fn (e &Element) scroll_top() f64 {
 	// 1. Let document be the element's node document.
@@ -4032,6 +4053,7 @@ pub fn (e &Element) scroll_top() f64 {
 
 	// NOTE: Ensure that layout is up-to-date before looking at metrics.
 	mut document := unsafe { &Document(doc) }
+	if e.scroll_offset_is_zero_after_style(mut document) { return 0.0 }
 	document.update_layout(.element_scroll_top)
 
 	// 6. If the element is the root element return the value of scrollY on window.
@@ -4077,6 +4099,7 @@ pub fn (e &Element) scroll_left() f64 {
 
 	// NOTE: Ensure that layout is up-to-date before looking at metrics.
 	mut document := unsafe { &Document(doc) }
+	if e.scroll_offset_is_zero_after_style(mut document) { return 0.0 }
 	document.update_layout(.element_scroll_left)
 
 	// 6. If the element is the root element return the value of scrollX on window.
