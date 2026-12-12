@@ -40,7 +40,10 @@ fn capture_retry_needs_frame(target voidptr) int {
 		|| app.has_resumable_lazy_image_requests() {
 		return 1
 	}
-	return if app.document_resources_ready_for_capture() && app.capture_page_wait_reason() == '' { 1 } else { 0 }
+	if !app.document_resources_ready_for_capture() { return 0 }
+	// Settling animation frames and transitions needs rendering updates.
+	reason := app.capture_page_wait_reason()
+	return if reason == '' || reason.starts_with('settling ') { 1 } else { 0 }
 }
 
 fn install_browser_font_resource_cache() {
