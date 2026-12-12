@@ -718,3 +718,26 @@ pairs on `c4ef9bc94`: these getters took 79–101 main-thread samples with the
 control and 23–39 without; geometry queries as a whole fell from 173–246 to
 101–154 samples. Some of the deferred layout happens later in the frame, so
 the document layout total falls less.
+
+### Main-thread profile after the network thread
+
+Self time of the main thread over two warm visits on `ba2c09771` (5,280
+samples; host load average above 100, so only the shares are meaningful):
+
+| Share | Where |
+| ---: | --- |
+| 49.4% | JavaScriptCore executing page scripts (interpreter, JIT code, runtime) |
+| 9.2% | style |
+| 9.1% | JS→DOM bridge (compact queries, bindings) |
+| 6.1% | DOM operations |
+| 4.8% | waits: Metal readbacks of GPU-drawn rounded rectangles and SVG paths during frame paint (125 samples), the JSC API lock and heap access held by fetch-worker script pre-parses (119) |
+| 4.5% | layout |
+| 3.8% | frame and paint |
+| 3.0% | content blocking: synchronous `fetch()` checks in the filter worker process, cosmetic-filter refreshes |
+
+What can still move off the main thread: rasterization (Brave rasterizes on
+worker threads and the GPU process; Vox paints and reads back GPU shapes on
+the main thread), asynchronous content-blocking decisions for main-thread
+Fetch, and pre-parses that do not hold the JSC API lock while the main
+thread runs other scripts. The page's own script execution is half of the
+main thread, as in Brave's renderer.
