@@ -1,32 +1,24 @@
-// Included in _sapp_macos_run after the application delegate is installed.
-// Only Vox's hidden document host supplies this entry point. Other Sokol
-// consumers of the staged module keep the ordinary launch path.
+// Included immediately before _sapp_macos_run. Keep builds that use the
+// stock Sokol header on the normal hidden-window path.
 #if defined(SOKOL_METAL)
+bool vox_has_document_canvas(void) { return true; }
 extern bool vox_document_capture_host(void) __attribute__((weak_import));
-if (_sapp.__v_native_render && _sapp.window_width > 0 && _sapp.window_height > 0
-    && vox_document_capture_host && vox_document_capture_host()) {
-    // The native canvas drives init and frame callbacks itself. The hidden
-    // window never presents a drawable, tracks input or receives a menu.
+extern void vox_run_document_canvas(NSView *) __attribute__((weak_import));
+
+static bool vox_sokol_run_document_canvas(void) {
+    if (!_sapp.__v_native_render || _sapp.window_width <= 0 || _sapp.window_height <= 0
+        || !vox_document_capture_host || !vox_run_document_canvas || !vox_document_capture_host())
+        return false;
+    // MyView2 drives the same init and native frame callbacks without a
+    // window. Leave sapp_isvalid false so window-only services stay idle.
     NSRect bounds = NSMakeRect(0, 0, _sapp.window_width, _sapp.window_height);
-    _sapp.macos.window = [[_sapp_macos_window alloc] initWithContentRect:bounds
-        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
-    _sapp.macos.window.releasedWhenClosed = NO;
-    _sapp.macos.mtl_device = MTLCreateSystemDefaultDevice();
     g_view = [[MyView2 alloc] initWithFrame:bounds];
-    g_view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [_sapp.macos.window.contentView addSubview:g_view];
-    _sapp.dpi_scale = _sapp.desc.high_dpi ? _sapp.macos.window.backingScaleFactor : 1;
+    _sapp.dpi_scale = _sapp.desc.high_dpi ? NSScreen.mainScreen.backingScaleFactor : 1;
     _sapp_macos_mtl_update_framebuffer_dimensions(bounds);
-    _sapp.valid = true;
-    if (getenv("VOX_PROFILE_INSTRUCTIONS"))
-        fprintf(stderr, "Vox capture host: native document canvas\n");
-    // The hidden host intercepts this call and queues the first canvas
-    // update. Its timers and subsequent frames run on the main queue.
-    [_sapp.macos.window makeKeyAndOrderFront:nil];
-    for (;;) {
-        @autoreleasepool {
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 60, true);
-        }
-    }
+    vox_run_document_canvas(g_view);
+    _sapp_call_cleanup();
+    _sapp_macos_discard_state();
+    _sapp_discard_state();
+    return true;
 }
 #endif

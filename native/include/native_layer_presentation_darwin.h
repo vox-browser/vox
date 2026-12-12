@@ -32,6 +32,7 @@ static BOOL native_layer_presenting;
 static BOOL native_layer_document_work_active;
 static BOOL native_layer_copying_capture;
 static BOOL native_layer_updates_offscreen;
+static NSView *native_document_canvas;
 // Main-thread redraw deliveries, distinct from merely servicing the run loop.
 static uint64_t native_layer_redraw_generation;
 static uint64_t native_layer_paint_generation;
@@ -897,6 +898,14 @@ static void native_layer_update(id self, SEL command) {
     }
 }
 
+static void native_layer_configure_canvas(NSView *view) {
+    view.wantsLayer = YES;
+    view.layer.opaque = YES;
+    view.layer.contentsGravity = kCAGravityResize;
+    view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+    view.needsDisplay = YES;
+}
+
 static void native_layer_moved_to_window(id self, SEL command) {
     native_frame_publication_cancel(self);
     if (native_layer_original_move)
@@ -906,11 +915,7 @@ static void native_layer_moved_to_window(id self, SEL command) {
     // window server color-match on the GPU; otherwise Core Animation converts
     // every complete frame to the display's space on the CPU before commit.
     if (view.window) view.window.colorSpace = NSColorSpace.sRGBColorSpace;
-    view.wantsLayer = YES;
-    view.layer.opaque = YES;
-    view.layer.contentsGravity = kCAGravityResize;
-    view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
-    view.needsDisplay = YES;
+    native_layer_configure_canvas(view);
 }
 
 static void native_layer_backing_changed(id self, SEL command) {
@@ -1055,7 +1060,7 @@ static void native_layer_queue_offscreen_frame(NSView *view) {
     dispatch_async(dispatch_get_main_queue(), ^{
         native_when_document_work_idle(^{
             queued = NO;
-            if (!view.window) return;
+            if (!view.window && view != native_document_canvas) return;
             view.needsDisplay = NO;
             native_layer_update(view, @selector(updateLayer));
         });

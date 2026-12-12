@@ -3,7 +3,7 @@
 #define SOKOL_METAL
 #define SOKOL_NO_ENTRY
 #include "sokol_app.h"
-#include "../native/include/native_test_window_darwin.h"
+#include <unistd.h>
 #include <assert.h>
 
 bool vox_document_capture_host(void) { return true; }
@@ -16,30 +16,27 @@ static void verify_cleanup(void) {
 }
 
 static void draw(void) {
-    assert(sapp_isvalid());
+    assert(!sapp_isvalid());
     frames++;
 }
 
-static void start(NSWindow *window) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        native_finish_test_window();
-        assert(!window.visible && window.windowNumber <= 0);
-        assert(_sapp.macos.view == nil);
-        assert(g_view.window == window);
-        assert(g_view.bounds.size.width == 800 && g_view.bounds.size.height == 600);
-        assert(sapp_width() == 800 && sapp_height() == 600);
-        [g_view drawRect:g_view.bounds];
-        [g_view drawRect:g_view.bounds];
-        [NSApp terminate:nil];
-    });
+void vox_run_document_canvas(NSView *view) {
+    assert(vox_has_document_canvas());
+    assert(_sapp.macos.view == nil && view.window == nil);
+    assert(view.bounds.size.width == 800 && view.bounds.size.height == 600);
+    assert(sapp_width() == 800 && sapp_height() == 600);
+    view.layer = [CALayer layer];
+    view.wantsLayer = YES;
+    assert(view.layer);
+    [view drawRect:view.bounds];
+    [view drawRect:view.bounds];
 }
 
 int main(void) {
     @autoreleasepool {
         alarm(10);
-        native_prepare_test_window_host(start);
         sapp_run(&(sapp_desc){.width=800, .height=600, .__v_native_render=true,
                               .frame_cb=draw, .cleanup_cb=verify_cleanup});
     }
-    return 1;
+    return 0;
 }

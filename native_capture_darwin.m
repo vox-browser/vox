@@ -122,6 +122,7 @@ static void native_consider_largest_view(NSView *view, NSView **largest_view, CG
 }
 
 static NSView *native_browser_view(void) {
+	if (native_document_canvas) return native_document_canvas;
 	// Native field editors and app switching can make an auxiliary window key
 	// or main. Keep using the drawable's owning window while it is attached.
 	NSWindow *window = native_test_window_hidden_host ?: [native_cached_browser_view window];
@@ -160,10 +161,44 @@ bool vox_document_capture_host(void) {
 	return native_document_host;
 }
 
-void native_prepare_hidden_capture(bool document_only) {
-	native_document_host = document_only;
+static CGFloat native_screenshot_scale(void);
+
+void native_prepare_hidden_capture(bool document_only, int width, int height) {
+	extern bool vox_has_document_canvas(void) __attribute__((weak_import));
+	// Keep the window for exports outside the direct frame copy limits.
+	CGFloat scale = native_screenshot_scale();
+	native_document_host = document_only && vox_has_document_canvas && vox_has_document_canvas()
+		&& getenv("LADYBIRD_SCREENSHOT_DELAY_SECONDS") && !getenv("VOX_DISABLE_PRESENTED_CAPTURE")
+		&& floor(scale) == scale && width > 0 && height > 0
+		&& width * scale <= 16384 && height * scale <= 16384
+		&& width * scale * height * scale <= 16 * 1024 * 1024;
 	native_layer_updates_offscreen = YES;
-	native_prepare_test_window_host(native_start_hidden_capture_host);
+	if (!native_document_host) native_prepare_test_window_host(native_start_hidden_capture_host);
+}
+
+static bool native_document_capture_done;
+
+static void native_finish_capture(void) {
+	if (native_document_canvas) native_document_capture_done = true;
+	else [NSApp terminate:nil];
+}
+
+void vox_run_document_canvas(NSView *view) {
+	native_document_canvas = view;
+	native_document_capture_done = false;
+	// A detached view gets no viewDidMoveToWindow notification. Supply the
+	// same layer configuration before the first queued update.
+	view.layer = [CALayer layer];
+	native_layer_configure_canvas(view);
+	if (getenv("VOX_PROFILE_INSTRUCTIONS"))
+		fprintf(stderr, "Vox capture host: detached document canvas\n");
+	native_layer_queue_offscreen_frame(view);
+	while (!native_document_capture_done) {
+		@autoreleasepool {
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 60, true);
+		}
+	}
+	native_document_canvas = nil;
 }
 
 // Sokol keeps a MetalKit parent behind its native Cocoa drawing child. The
@@ -320,6 +355,10 @@ static void native_trace_browser_redraw(const char *point) {
 }
 
 static void native_mark_browser_redraw(void) {
+	if (native_document_canvas) {
+		native_layer_queue_offscreen_frame(native_document_canvas);
+		return;
+	}
 	if (native_frame_timeline_enabled())
 		fprintf(stderr, "VOX_TIMELINE mark t=%.6f\n", native_frame_timeline_now());
 	// An asynchronous resource can complete while the application has no main
@@ -7298,7 +7337,7 @@ static void native_schedule_screenshot(string output_path, BOOL document_only,
 			    || height > bounds.size.height - top) {
 				fprintf(stderr, "Ladybird V: invalid document screenshot bounds top=%g %gx%g in %gx%g\n",
 				        top, width, height, bounds.size.width, bounds.size.height);
-				[NSApp terminate:nil];
+				native_finish_capture();
 				return;
 			}
 			bounds.origin.y += [view isFlipped] ? top : bounds.size.height - top - height;
@@ -7309,7 +7348,7 @@ static void native_schedule_screenshot(string output_path, BOOL document_only,
 			    || scaled_width >= (double)NSIntegerMax / 4.0
 			    || scaled_height >= (double)NSIntegerMax) {
 				fprintf(stderr, "Ladybird V: document screenshot dimensions overflow\n");
-				[NSApp terminate:nil];
+				native_finish_capture();
 				return;
 			}
 		}
@@ -7321,7 +7360,7 @@ static void native_schedule_screenshot(string output_path, BOOL document_only,
 		if (pixels_wide <= 0 || pixels_high <= 0) {
 			fprintf(stderr, "Ladybird V: invalid screenshot dimensions %.0fx%.0f\n",
 			        bounds.size.width, bounds.size.height);
-			[NSApp terminate:nil];
+			native_finish_capture();
 			return;
 		}
 		NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc]
@@ -7338,7 +7377,7 @@ static void native_schedule_screenshot(string output_path, BOOL document_only,
 		[bitmap setSize:bounds.size];
 		if (bitmap == nil) {
 			fprintf(stderr, "Ladybird V: could not allocate a bitmap for the window screenshot\n");
-			[NSApp terminate:nil];
+			native_finish_capture();
 			return;
 		}
 		NSBitmapImageRep *presented = native_presented_capture_bitmap(view, bounds, pixels_wide, pixels_high);
@@ -7367,7 +7406,7 @@ static void native_schedule_screenshot(string output_path, BOOL document_only,
 		if (!document_only) native_capture_instruction_checkpoint("capture_encoded");
 		if (png == nil) {
 			fprintf(stderr, "Ladybird V: could not encode the window screenshot as PNG\n");
-			[NSApp terminate:nil];
+			native_finish_capture();
 			return;
 		}
 		if (document_only) {
@@ -7394,7 +7433,7 @@ static void native_schedule_screenshot(string output_path, BOOL document_only,
 			        [path fileSystemRepresentation],
 			        write_error == nil ? "unknown error" : [[write_error localizedDescription] UTF8String]);
 		}
-		[NSApp terminate:nil];
+		native_finish_capture();
 		});
 	});
 }

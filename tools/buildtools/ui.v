@@ -328,8 +328,10 @@ fn patch_sokol_metal_pipelines(text string, helper string) !string {
 }
 
 fn patch_sokol_capture_host(source string, helper string) !string {
-	anchor := '  NSApp.delegate = _sapp.macos.app_dlg;'
-	return replace_once(source, anchor, anchor + '\n#include ' + json.encode(real(helper)))
+	anchor := '_SOKOL_PRIVATE void _sapp_macos_run(const sapp_desc *desc) {'
+	init := '  _sapp_macos_init_keytable();'
+	header := replace_once(source, anchor, '#include ' + json.encode(real(helper)) + '\n' + anchor)!
+	return replace_once(header, init, init + '\n#if defined(SOKOL_METAL)\n  if (vox_sokol_run_document_canvas()) return;\n#endif')
 }
 
 fn prepare_sokol(modules string, vlib string) !string {
