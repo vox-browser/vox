@@ -74172,3 +74172,18 @@ when it changes. `:valid`/`:invalid` still never match. On the published
 bundle `de2afb18c` a full visit (load, typing, submit and answer) ran 5
 whole-document style passes; submit to the user message 0.92 s, to "Rome"
 2.99 s.
+
+### Sentinel string loops
+
+The Turnstile payload decode (`s`, an XOR loop appending
+`String.fromCharCode(a.charCodeAt(i) ^ b.charCodeAt(j))`) and the proof-of-work
+hash (`T`, FNV-1a over `charCodeAt`) cost roughly 1 billion instructions per
+submit. In LibJS each `charCodeAt` went through a full native call frame,
+about 1,000 instructions; appending to the string is amortized, not
+quadratic. `54fff7b20` and `fed7f4785` compute single-argument `charCodeAt`
+on primitive strings and `fromCharCode` with an int32 directly in
+`NativeFunction.call_in_frame()`. Standalone 60,000-character loop: the
+decode fell from 5,218 to 4,101 instructions per character interpreted
+(6,188 to 5,070 compiled). Live, `T` cost 2.31M instructions per call against
+2.72M with `VOX_LIBJS_DIRECT_STRING_BUILTINS=0`. What remains per character
+is the interpreter loop and property reads on primitive strings.
