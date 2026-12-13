@@ -7808,7 +7808,6 @@ fn (mut app BrowserApp) draw() {
 	app.prepare_frame_page_input()
 	app.poll_browser_history_page()
 	app.poll_browser_new_tab_page()
-	app.poll_youtube_player()
 	// Profile wheels enter like physical input, outside the frame's navigation
 	// work scope; inside it they would be deferred to the next frame untimed.
 	app.begin_scroll_profile_frame()
@@ -7827,6 +7826,7 @@ fn (mut app BrowserApp) draw() {
 	app.scroll_profile_mark('tasks')
 	app.poll_navigation_and_background_resources()
 	app.poll_media_playback()
+	app.poll_youtube_player()
 	report_first_paint := debug_timing_enabled() && app.document != unsafe { nil }
 		&& !app.document_presented
 	mut paint_checkpoint := time.sys_mono_now()

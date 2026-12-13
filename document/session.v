@@ -25,6 +25,8 @@ struct DocumentSession {
 	BrowserMediaOwner
 mut:
 	youtube ?&YouTubePage
+	youtube_player YouTubePlayback
+	youtube_thumbnails map[string]YouTubeThumbnail
 	state                 DocumentSessionState
 	document              &dom.Document      = unsafe { nil }
 	js_runtime            &browserjs.Runtime = unsafe { nil }
@@ -209,6 +211,7 @@ fn (mut session DocumentSession) retire() {
 	session.unbind_runtime()
 	if session.js_runtime != unsafe { nil } { session.js_runtime.close() }
 	session.close_media_playback()
+	session.youtube_player.close()
 	session.retire_background_resources()
 	session.adblock_tokens.release()
 	if session.document != unsafe { nil } {

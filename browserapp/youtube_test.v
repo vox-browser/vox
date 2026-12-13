@@ -1,6 +1,10 @@
 module main
 
 import browsersettings
+import encoding.base64
+import gg
+import html
+import platform
 import os
 import page
 import time
@@ -48,10 +52,10 @@ $if vox_ui2 ? {
 			os.rmdir_all(dir) or {}
 		}
 		os.setenv('PATH', dir + ':' + path, true)
-		os.write_file(dir + '/yt-dlp', '#!/bin/sh\nfor arg do last="$arg"; done\ncase "$last" in\nytsearch*) echo "$last" > "${dir}/query"; echo \'{"id":"jNQXAC9IVRw","title":"Example"}\' ;;\n*) echo "$last" ;;\nesac\n')!
-		os.write_file(dir + '/ffplay', '#!/bin/sh\ncat > "${dir}/played"\n')!
+		movie := os.join_path(@VMODROOT, 'Tests', 'Browser', 'Native', 'portable-video.mp4')
+		os.write_file(dir + '/yt-dlp', '#!/bin/sh\nfor arg do last="$arg"; done\ncase "$last" in\nytsearch*) echo "$last" > "${dir}/query"; echo \'{"id":"jNQXAC9IVRw","title":"Example"}\' ;;\n*) echo "$last" > "${dir}/played"; cp "${movie}" "$2/movie.mp4" ;;\nesac\n')!
 		os.write_file(dir + '/ffmpeg', '#!/bin/sh\nexit 0\n')!
-		for name in ['yt-dlp', 'ffplay', 'ffmpeg'] { os.chmod(dir + '/' + name, 0o755)! }
+		for name in ['yt-dlp', 'ffmpeg'] { os.chmod(dir + '/' + name, 0o755)! }
 		settings := dir + '/settings.json'
 		browsersettings.initialize(settings)!
 		home := 'https://www.youtube.com/'
@@ -80,19 +84,53 @@ $if vox_ui2 ? {
 		app.update_browser_chrome(800, 700)
 		assert os.read_file(dir + '/query')!.trim_space() == 'ytsearch20:' + query
 		assert ui.text('youtube-title-0') == 'Example'
+		thumb := 'https://i.ytimg.com/vi/jNQXAC9IVRw/mqdefault.jpg'
+		app.resource_cache[thumb] = PreloadedResource{ url: thumb, body: base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=').bytestr(), request_type: 'image' }
+		app.ctx = gg.new_context(native_rendering: true, width: 800, height: 700)
+		app.poll_youtube_player()
+		app.update_browser_chrome(800, 700)
+		assert ui.embedded_browser_control('youtube-thumbnail-0') != unsafe { nil }
+		assert os.is_file(app.youtube_thumbnails['jNQXAC9IVRw'].path)
 		play := ui.embedded_browser_control('youtube-play-jNQXAC9IVRw')
 		assert play != unsafe { nil }
 		C.native_test_chrome_click(play)
-		result := app.youtube or { panic('missing results') }
-		assert result.player != none
-		for _ in 0 .. 200 {
+		directory := app.youtube_player.directory
+		assert directory != ''
+		settings_object := unsafe { &html.EnvironmentSettingsObject(app.document.relevant_settings_object()) }
+		mut event_loop := settings_object.responsible_event_loop()
+		deadline := time.sys_mono_now() + u64(15) * time.second
+		assert app.media_players.len == 1
+		player := app.media_players[0]
+		for time.sys_mono_now() < deadline {
 			app.poll_youtube_player()
-			if result.player == none { break }
-			time.sleep(10 * time.millisecond)
+			platform.pump_native_events(0.01)
+			app.poll_media_playback()
+			event_loop.process()
+			if player.frame != none && player.media.current_time() > 0.1 { break }
 		}
-		assert result.player == none
-		assert result.message == ''
+		assert app.youtube_player.playing, app.youtube_player.message
+		frame := player.frame or { panic('no decoded frame') }
+		assert frame.width == 48 && frame.height == 32
+		assert player.media.current_time() > 0.1
+		app.relayout(800, 700)
+		assert app.paint_commands.any(it.kind == 'draw_video' && it.video_frame_source != none && it.height > 0)
+		assert app.youtube_elements(app.youtube or { panic('missing results') }, 800, 100, 700).frame.y == 400
 		assert os.read_file(dir + '/played')!.trim_space() == home + 'watch?v=jNQXAC9IVRw'
+		app.update_browser_chrome(800, 700)
+		C.native_test_chrome_click(ui.embedded_browser_control('youtube-toggle'))
+		assert player.media.paused()
+		C.native_test_chrome_click(ui.embedded_browser_control('youtube-mute'))
+		assert player.media.muted()
+		C.native_test_chrome_click(ui.embedded_browser_control('youtube-close'))
+		assert player.handle == unsafe { nil }
+		assert !os.exists(directory)
+		C.native_test_chrome_click(ui.embedded_browser_control('youtube-play-jNQXAC9IVRw'))
+		pending := app.youtube_player.directory
+		assert pending != ''
+		C.native_test_chrome_click(ui.embedded_browser_control('youtube-close'))
+		assert !os.exists(pending)
+		assert app.youtube_player.process == none
+		app.ctx = unsafe { nil }
 		app.history_go(-1)
 		assert app.address == home
 		app.history_go(1)

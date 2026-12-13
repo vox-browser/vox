@@ -19,7 +19,6 @@ mut:
 	query   string
 	videos  []YouTubeVideo
 	message string
-	player  ?chan bool
 }
 
 fn youtube_video_id(id string) bool {
@@ -73,7 +72,7 @@ fn youtube_navigation(address string) ?LoadedPage {
 	return LoadedPage{
 		url:          address
 		youtube:      page
-		markup:       '<!doctype html><title>YouTube</title>'
+		markup:       '<!doctype html><title>YouTube</title><style>body{margin:0;background:black}video{display:block;width:100%;height:50vh;object-fit:contain}</style><video id="youtube-video" playsinline></video>'
 		content_type: 'text/html'
 		status:       'YouTube'
 	}
@@ -88,7 +87,7 @@ fn youtube_tool(name string) !string {
 		path := os.join_path(dir, name)
 		if os.is_file(path) && os.is_executable(path) { return path }
 	}
-	return error('Install yt-dlp and FFmpeg with ffplay to use the faster YouTube client.')
+	return error('Install yt-dlp and FFmpeg to use the faster YouTube client.')
 }
 
 fn youtube_downloader() ![]string {
@@ -122,29 +121,4 @@ fn youtube_search(query string) ![]YouTubeVideo {
 		return error('Search failed. Check your connection and update yt-dlp.')
 	}
 	return videos
-}
-
-fn youtube_player_command(id string) ![]string {
-	if !youtube_video_id(id) { return error('Invalid YouTube video.') }
-	mut args := youtube_downloader()!
-	// Ask for API formats that do not need the website's player script.
-	// yt-dlp muxes separate tracks with FFmpeg directly into the pipe.
-	args << ['--no-playlist', '--quiet', '--ffmpeg-location', youtube_tool('ffmpeg')!,
-		'--downloader-args', 'ffmpeg:-loglevel error -nostats', '--extractor-args',
-		'youtube:player_skip=js;player_client=visionos', '-f', 'b/bv[height<=720]+ba', '-o', '-',
-		'--', 'https://www.youtube.com/watch?v=${id}']
-	// The shell only connects the pipe. Pass every variable as an argv
-	// entry, including paths that may contain spaces or quotes.
-	return ['/bin/sh', '-c',
-		r'"$@" | "$0" -loglevel error -nostats -autoexit -window_title "YouTube · Vox" -i pipe:0',
-		youtube_tool('ffplay')!, ...args]
-}
-
-fn run_youtube_player(command []string, done chan bool) {
-	result := os.exec(command)
-	// ffplay can return zero even if extraction failed and the pipe was empty.
-	done <- result.exit_code == 0 && !result.output.contains('ERROR:') && !result.output.contains('pipe:0:')
-	$if macos {
-		C.native_wake_browser()
-	}
 }

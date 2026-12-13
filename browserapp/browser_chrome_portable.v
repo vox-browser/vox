@@ -34,6 +34,9 @@ $if !vox_ui2 ? {
 			app.sync_browser_tab_loading_animation(chrome)
 			mut images := map[string]int{}
 			for path, id in ui_state.navigation_images { images[path] = id }
+			for _, thumbnail in app.youtube_thumbnails {
+				if thumbnail.path != '' { images[thumbnail.path] = thumbnail.image }
+			}
 			for index, icon in chrome.bookmark_favicons {
 				if icon < 0 { continue }
 				items := app.bookmarks.items

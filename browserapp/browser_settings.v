@@ -138,7 +138,7 @@ fn browser_settings_advanced_elements(draft browsersettings.Proxy) []ui.Element 
 			ui.label('settings-force-dark-help', 'For pages without a dark theme.', ui.rect(34, 166, 452, 20), help),
 			ui.view('settings-youtube-divider', ui.rect(14, 195, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
 			ui.checkbox('settings-youtube', 'Faster YouTube client', draft.faster_youtube, ui.rect(14, 205, 472, 24), style),
-			ui.label('settings-youtube-help', 'Reload YouTube to search with yt-dlp and play in FFmpeg’s ffplay.', ui.rect(34, 231, 452, 20), help),
+			ui.label('settings-youtube-help', 'Search and play videos in this tab using yt-dlp and FFmpeg.', ui.rect(34, 231, 452, 20), help),
 		]),
 	]
 }
