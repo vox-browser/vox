@@ -7,7 +7,8 @@ fn test_automatic_script_policy_matches_only_wikipedia_http_hosts() {
 		assert !browser_scripting_enabled(address, .automatic), address
 		assert browser_scripting_enabled(address, .enabled), address
 	}
-	for address in ['https://chatgpt.com/', 'https://github.com/vlang/v',
+	for address in ['https://fa.wikipedia.org/', 'https://FA.WIKIPEDIA.ORG./wiki/صفحهٔ_اصلی',
+		'https://chatgpt.com/', 'https://github.com/vlang/v',
 		'https://notwikipedia.org/', 'https://wikipedia.org.example/',
 		'https://wikipedia.org@other.example/', 'https://example.org/wikipedia.org',
 		'https://example.org/?site=https://wikipedia.org', 'file:///wikipedia.org/page.html',
