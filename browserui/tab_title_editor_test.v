@@ -50,6 +50,7 @@ fn test_title_editor_shares_accessible_input_submit_reset_cancel_and_outside_dis
 fn test_custom_renderer_edits_title_submits_enter_and_dismisses_outside() {
 	$if ui_custom_rendering ? {
 		mut ctx := gg.new_context(native_rendering: true, width: 800, height: 600)
+		ctx.pipeline = &gg.PipelineContainer{}
 		ctx.r = render.new_context(max_vertices: 4096, max_commands: 256)
 		mut log := unsafe { title_editor_events }
 		log.events.clear()

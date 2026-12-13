@@ -21,6 +21,7 @@ import fileapi
 import geolocation
 import geometry
 import gg
+import browserwindow
 import highresolutiontime
 import html
 import http
@@ -351,6 +352,7 @@ fn request_browser_frame() {
 	C.native_wake_browser()
 }
 
+const browser_min_width = 640
 const initial_width = 1024
 const initial_height = 768
 const toolbar_height = 31.0
@@ -668,6 +670,9 @@ fn (mut app BrowserApp) initialize_native_window(omit_capture_chrome bool) {
 		// Loading and navigation can skip a draw while still servicing events.
 		// Preserve the last completed frame on X11 until the next submission.
 		C.sapp_set_present_on_demand(true)
+	}
+	$if windows {
+		if !omit_capture_chrome { browserwindow.install_frame(browser_min_width) }
 	}
 	$if windows && sokol_d3d11 ? {
 		configure_windows_browser_renderer(app.ctx)
@@ -9055,7 +9060,7 @@ fn run_browser(arguments []string) {
 	app.ctx = gg.new_context(
 		width: options.width
 		height: options.height
-		min_width: 640
+		min_width: browser_min_width
 		min_height: 480
 		window_title: browser_window_title('')
 		bg_color: gg.rgb(232, 237, 243)

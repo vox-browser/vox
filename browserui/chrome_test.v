@@ -108,3 +108,27 @@ fn test_classic_tabs_overlap_with_the_active_tab_above_its_neighbors() {
 	new_tab := strip.children.last()
 	assert new_tab.frame.height == 24 && new_tab.text == '' && new_tab.vector.points.len == 12
 }
+
+fn test_windows_tab_row_shares_caption_space_and_preserves_tab_actions() {
+	tabs := [Tab{ x: 8, width: 184, selected: true, color: .blue },
+		Tab{ index: 1, x: 192, width: 184 }]
+	strip := tab_strip(800, tabs, 388, windows_style: true, maximized: false)
+	assert strip.frame.height == windows_strip_height
+	assert strip.children[0].frame == ui.rect(754, 0, 46, 36)
+	assert strip.children[1].children[0].accessibility_label == 'Maximize'
+	assert strip.children[2].children[0].id == 'window-minimize'
+	drag := windows_drag_area(800, 388)
+	assert drag.x == strip.children.last().frame.x + strip.children.last().frame.width
+	assert drag.x + drag.width == strip.children[2].frame.x
+	inactive := strip.children[3]
+	assert !inactive.vector.fill_enabled
+	selected := strip.children[4]
+	assert selected.frame == ui.rect(8, 6, 184, 30)
+	assert selected.vector.fill == tab_fill(.blue, true)
+	assert selected.vector.triangles().len > 0
+	assert selected.action_id == 'tabdrag-0'
+	assert selected.children[0].frame.y == 7
+	zoom := tab_strip(800, tabs, 388, windows_style: true, maximized: true).children[1]
+	assert zoom.children[0].id == 'window-zoom' && zoom.children[0].accessibility_label == 'Restore'
+	assert zoom.children[1].vector.points.len > strip.children[1].children[1].vector.points.len
+}

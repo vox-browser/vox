@@ -3,6 +3,7 @@ module browserui
 $if ui_custom_rendering ? {
 	import gg
 	import gg.render
+	import sokol.sapp
 	import ui
 }
 
@@ -77,5 +78,25 @@ fn test_custom_ui2_unmount_discards_canceled_edits_before_remount() {
 		assert ui.text('settings-host') == ''
 		ui.draw_embedded_elements(ctx, [field], map[string]int{}, fn (_ string) {})
 		assert ui.text('settings-host') == 'saved.example'
+	}
+}
+
+fn test_windows_caption_and_tab_targets_on_custom_renderer() {
+	$if ui_custom_rendering ? {
+		mut ctx := gg.new_context(native_rendering: true, width: 800, height: 600)
+		ctx.pipeline = &gg.PipelineContainer{}
+		ctx.r = render.new_context(max_vertices: 4096, max_commands: 256)
+		mut log := unsafe { custom_ui_events }
+		strip := tab_strip(800, [Tab{ x: 8, width: 184, selected: true }], 204, windows_style: true, maximized: false)
+		ui.draw_embedded_elements(ctx, [strip], map[string]int{}, record_custom_ui_event)
+		for x, id in {175: 'tab-close:0', 218: 'tab-new', 685: 'window-minimize', 731: 'window-zoom', 777: 'window-close'} {
+			assert ui.embedded_elements_event(&gg.Event{ typ: .mouse_move, mouse_x: f32(x), mouse_y: 19 })
+			ui.draw_embedded_elements(ctx, [strip], map[string]int{}, record_custom_ui_event)
+			log.events.clear()
+			for kind in [sapp.EventType.mouse_down, .mouse_up] {
+				assert ui.embedded_elements_event(&gg.Event{ typ: kind, mouse_button: .left, mouse_x: f32(x), mouse_y: 19 })
+			}
+			assert log.events.contains(id)
+		}
 	}
 }

@@ -176,6 +176,15 @@ static int wait_pixel(HANDLE process, int x, int y, COLORREF expected) {
   return 0;
 }
 
+static int frame_hit(int x, int y, LRESULT expected) {
+  POINT p = {x, y};
+  DWORD_PTR hit;
+  return ClientToScreen(browser_window, &p) &&
+         SendMessageTimeoutW(browser_window, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y),
+                             SMTO_ABORTIFHUNG, 2000, &hit) &&
+         (LRESULT)hit == expected;
+}
+
 static int gradient_text_pixels(void) {
   POINT origin = {448, 190};
   if (!ClientToScreen(browser_window, &origin)) return 0;
@@ -362,6 +371,18 @@ int wmain(int argc, wchar_t **argv) {
   puts("PASS: native startup and rendered pixels");
   fflush(stdout);
 
+  phase = "integrated-caption";
+  RECT outer, client;
+  POINT origin = {0, 0};
+  if (!GetWindowRect(browser_window, &outer) ||
+      !GetClientRect(browser_window, &client) ||
+      !ClientToScreen(browser_window, &origin) || origin.y != outer.top ||
+      !frame_hit(400, 1, HTTOP) || !frame_hit(400, 18, HTCAPTION) ||
+      !frame_hit(100, 18, HTCLIENT) || !frame_hit(218, 18, HTCLIENT) ||
+      !frame_hit(client.right - 23, 18, HTCLIENT))
+    goto finished;
+  puts("PASS: integrated caption, resize edge and client controls");
+
   phase = "svg-pixels";
   if (!wait_pixel(browser.hProcess, 36, 300, RGB(237, 70, 38)) ||
       !wait_pixel(browser.hProcess, 88, 300, RGB(44, 160, 90)) ||
@@ -396,13 +417,10 @@ int wmain(int argc, wchar_t **argv) {
   fflush(stdout);
 
   phase = "resize";
-  RECT target = {0, 0, 960, 720};
-  if (!AdjustWindowRectEx(
-          &target, (DWORD)GetWindowLongPtrW(browser_window, GWL_STYLE), FALSE,
-          (DWORD)GetWindowLongPtrW(browser_window, GWL_EXSTYLE)) ||
-      !SetWindowPos(browser_window, HWND_TOPMOST, 20, 20,
-                    target.right - target.left, target.bottom - target.top,
-                    0) ||
+  // AdjustWindowRectEx would add a standard caption that the host removes.
+  if (!SetWindowPos(browser_window, HWND_TOPMOST, 20, 20,
+                    960 + outer.right - outer.left - client.right,
+                    720 + outer.bottom - outer.top - client.bottom, 0) ||
       !wait_pixel(browser.hProcess, 900, 620, RGB(173, 57, 76)))
     goto finished;
   RECT actual;

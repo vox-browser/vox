@@ -1,6 +1,7 @@
 module main
 
 import browsertabs
+import browserui
 import gg
 import math
 import os
@@ -8,8 +9,10 @@ import page
 import platform
 import processmetrics
 
-const tab_strip_height = 29.0
-const tab_strip_leading_width = 62.0
+const tab_strip_height = $if windows { browserui.windows_strip_height } $else { 29.0 }
+const tab_strip_leading_width = $if windows { 8.0 } $else { 62.0 }
+// Include space to drag the window even with a full row of tabs.
+const tab_strip_trailing_width = $if windows { browserui.windows_caption_width + 72.0 } $else { 44.0 }
 
 // GUI tabs own separate processes; only tab-strip metadata is shared. The
 // page list also supports non-windowed fixtures with stable callback owners.
@@ -94,13 +97,13 @@ fn (app &BrowserApp) browser_tab_title() string {
 }
 
 fn browser_tab_width(width int, count int) f64 {
-	return math.min(184.0, math.max(72.0, (f64(width) - tab_strip_leading_width - 44) / f64(math.max(1, count))))
+	return math.min(184.0, math.max(72.0, (f64(width) - tab_strip_leading_width - tab_strip_trailing_width) / f64(math.max(1, count))))
 }
 
 // At high tab counts show a sliding range containing the active tab. The
 // new-tab control remains reachable; keyboard cycling reaches every tab.
 fn browser_visible_tabs(width int, count int, selected int) (int, int) {
-	capacity := math.max(1, int((f64(width) - tab_strip_leading_width - 44) / 72))
+	capacity := math.max(1, int((f64(width) - tab_strip_leading_width - tab_strip_trailing_width) / 72))
 	visible := math.min(count, capacity)
 	first := math.max(0, selected - visible + 1)
 	return first, math.min(count, first + visible)

@@ -194,7 +194,7 @@ fn tab_fallback_icon(tab Tab) ui.Element {
 	}
 }
 
-pub fn tab_strip(width f64, tabs []Tab, new_x f64) ui.Element {
+fn classic_caption_buttons() []ui.Element {
 	mut children := []ui.Element{}
 	for index, action in ['close', 'minimize', 'zoom'] {
 		children << ui.Element{
@@ -204,46 +204,73 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64) ui.Element {
 			accessibility_label: '${action} window'
 		}
 	}
+	return children
+}
+
+@[params]
+pub struct TabStripOptions {
+pub:
+	windows_style bool
+	maximized     bool
+}
+
+pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.Element {
+	windows_style := options.windows_style
+	mut children := if windows_style {
+		windows_caption_buttons(width, options.maximized)
+	} else {
+		classic_caption_buttons()
+	}
+	height := if windows_style { windows_strip_height } else { 29.0 }
+	top := if windows_style { 6.0 } else { 5.0 }
+	band := (height - top - 16) / 2
 	mut inactive := []ui.Element{}
 	mut selected := []ui.Element{}
 	mut dragged := []ui.Element{}
 	for tab in tabs {
-		paint_width := tab.width + 10
+		paint_width := if windows_style { tab.width } else { tab.width + 10 }
 		mut content := []ui.Element{}
-		content << if tab.loading {
+		icon := if tab.loading {
 			tab_loading_icon(tab.index, tab.loading_frame)
 		} else if tab.icon != '' {
 			ui.image('tab-icon-${tab.index}', tab.icon, ui.rect(tab_icon_x, 4, 16, 16))
 		} else {
 			tab_fallback_icon(tab)
 		}
+		content << ui.Element{ ...icon, frame: ui.rect(tab_icon_x, band, 16, 16) }
 		// The title, icon and close cross share the 16px band centered in the tab.
-		content << ui.label('tab-title-${tab.index}', tab.title, ui.rect(tab_title_x, 4, math.max(0.0, tab.width - 20 - tab_title_x), 16),
+		content << ui.label('tab-title-${tab.index}', tab.title, ui.rect(tab_title_x, band, math.max(0.0, paint_width - 30 - tab_title_x), 16),
 			ui.TextStyle{ size: 12, color: if tab.selected { tab_selected_text } else { tab_inactive_text } })
-		content << ui.Element{
-			...ui.button('tab-close:${tab.index}', '', ui.rect(tab.width - 16, 4, 16, 16), ui.BoxStyle{ transparent: true }, ui.TextStyle{})
+		close := ui.Element{
+			...ui.button('tab-close:${tab.index}', '', ui.rect(paint_width - 26, band, 16, 16), ui.BoxStyle{ transparent: true, bg: 0xd5d9df, radius: 4 }, ui.TextStyle{})
 			vector:              ui.VectorPath{
-				points: tab_cross_glyph(8, 8, 10, 1.25, math.pi / 4)
+				points: tab_cross_glyph(8, 8, if windows_style { 12 } else { 10 }, 1.25, math.pi / 4)
 				fill:   tab_glyph
 			}
 			tooltip:             'Close ${tab.title}'
 			accessibility_label: 'Close ${tab.title}'
 		}
+		content << if windows_style { windows_glyph_button(close) } else { close }
 		// The selected tab opens into the toolbar. An inactive tab's lighter
 		// outline gives way to the strip's edge along its foot.
-		content << if tab.selected {
-			ui.view('tab-seam-${tab.index}', ui.rect(1, 23, paint_width - 2, 1), ui.BoxStyle{ bg: tab_fill(tab.color, true) }, [])
+		surface := if windows_style {
+			windows_tab_surface(tab)
 		} else {
-			ui.view('tab-foot-${tab.index}', ui.rect(0, 23, paint_width, 1), ui.BoxStyle{ bg: tab_strip_edge }, [])
-		}
-		element := ui.Element{
-			...ui.view('tab-${tab.index}', ui.rect(tab.x, 5, paint_width, 24), ui.BoxStyle{ transparent: true }, content)
-			vector:              ui.VectorPath{
+			content << if tab.selected {
+				ui.view('tab-seam-${tab.index}', ui.rect(1, 23, paint_width - 2, 1), ui.BoxStyle{ bg: tab_fill(tab.color, true) }, [])
+			} else {
+				ui.view('tab-foot-${tab.index}', ui.rect(0, 23, paint_width, 1), ui.BoxStyle{ bg: tab_strip_edge }, [])
+			}
+			ui.VectorPath{
 				points:       classic_tab_outline(paint_width)
 				fill:         tab_fill(tab.color, tab.selected)
 				stroke:       if tab.selected { tab_strip_edge } else { tab_inactive_edge }
 				stroke_width: 1
 			}
+		}
+		element := ui.Element{
+			...ui.view('tab-${tab.index}', ui.rect(tab.x, top, paint_width, height - top), ui.BoxStyle{ transparent: true }, content)
+			vector:              surface
 			key:                 'tab-${tab.index}'
 			action_id:           'tabdrag-${tab.index}'
 			clickable:           true
@@ -267,17 +294,23 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64) ui.Element {
 	children << inactive.reverse()
 	children << selected
 	children << dragged
-	children << ui.Element{
-		...ui.button('tab-new', '', ui.rect(new_x, 5, 28, 24), ui.BoxStyle{ transparent: true }, ui.TextStyle{})
+	new_button := ui.Element{
+		...ui.button('tab-new', '', ui.rect(new_x, top, 28, height - top), ui.BoxStyle{ transparent: true, bg: 0xd5dbe3, radius: 5 }, ui.TextStyle{})
 		vector:              ui.VectorPath{
-			points: tab_cross_glyph(14, 12, 11, 1.4, 0)
+			points: tab_cross_glyph(14, band + 8, if windows_style { 14 } else { 11 }, 1.4, 0)
 			fill:   tab_glyph
 		}
 		tooltip:             'New tab'
 		accessibility_label: 'New tab'
 	}
+	children << if windows_style { windows_glyph_button(new_button) } else { new_button }
+	background := if windows_style {
+		ui.BoxStyle{ bg: windows_strip_bg }
+	} else {
+		ui.BoxStyle{ bg: tab_strip_bg, border_bottom: 1, border_color: tab_strip_edge }
+	}
 	return ui.Element{
-		...ui.view('tab-strip', ui.rect(0, 0, width, 29), ui.BoxStyle{ bg: tab_strip_bg, border_bottom: 1, border_color: tab_strip_edge }, children)
+		...ui.view('tab-strip', ui.rect(0, 0, width, height), background, children)
 		accessibility_role: 'tab_list'
 		action_id:          'window-drag'
 		clickable:          true

@@ -33,7 +33,8 @@ fn (mut app BrowserApp) handle_browser_tab_drag_target(event &gg.Event, width in
 		if index < first || index >= end { return false }
 		left := tab_strip_leading_width + f64(index - first) * tab_width
 		// Leave the close button's existing click action alone.
-		if pressed_index < 0 && event.mouse_x >= left + tab_width - 16 { return false }
+		close_inset := $if windows { 26.0 } $else { 16.0 }
+		if pressed_index < 0 && event.mouse_x >= left + tab_width - close_inset { return false }
 		app.tabs.drag = BrowserTabDrag{
 			process_id: if app.process_tabs() {
 				app.tabs.session.state.tabs[index].id.clone()

@@ -214,7 +214,7 @@ fn browser_ui_event(event string) {
 		return
 	}
 	if event.starts_with('window-') {
-		$if vox_ui2 ?|| linux {
+		$if vox_ui2 ? || linux || (windows && ui_custom_rendering ?) {
 			ui.embedded_host_action(event.all_after('window-'))
 		}
 		return

@@ -16,7 +16,7 @@ fn test_shared_tab_declaration_reflects_selection_and_drag_without_moving_owners
 	app.tabs.drag = BrowserTabDrag{ page: app, first: 0, end: 2, width: 184, offset: 35, x: 220, target: 1, moving: true }
 	preview := app.browser_tab_strip(app.browser_chrome_state(800, 600))
 	assert preview.children[3].id == 'tab-1'
-	assert preview.children[3].frame.x == 62
+	assert preview.children[3].frame.x == tab_strip_leading_width
 	assert preview.children[4].id == 'tab-0'
 	assert preview.children[4].frame.x == 185
 	assert voidptr(app.tabs.pages[0]) == voidptr(app)

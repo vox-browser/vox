@@ -167,7 +167,7 @@ fn test_tab_drag_threshold_close_button_and_cancellation() {
 	assert !app.tabs.drag?.moving
 	assert browser_tabs_test_pointer(mut app, .mouse_up, 102, 15)
 	assert app.tabs.selected == 0
-	assert !browser_tabs_test_pointer(mut app, .mouse_down, 236, 15) // Restored 16px close button.
+	assert !browser_tabs_test_pointer(mut app, .mouse_down, f32(tab_strip_leading_width + 170), 15) // Restored 16px close button.
 	assert !browser_tabs_test_pointer(mut app, .mouse_down, 455, 15) // New tab.
 	assert !browser_tabs_test_pointer(mut app, .mouse_down, 100, 100)
 	assert browser_tabs_test_pointer(mut app, .mouse_down, 100, 15)
@@ -394,7 +394,7 @@ fn test_tab_shortcuts_and_overflow_keep_all_tabs_reachable() {
 	for selected in 0 .. 50 {
 		first, end := browser_visible_tabs(640, 50, selected)
 		assert selected >= first && selected < end
-		assert tab_strip_leading_width + 12 + (end - first) * browser_tab_width(640, end - first) + 28 <= 640
+		assert tab_strip_leading_width + (end - first) * browser_tab_width(640, end - first) + tab_strip_trailing_width <= 640.001
 	}
 	mut app := browser_tabs_test_app()
 	defer { browser_tabs_test_cleanup(mut app) }

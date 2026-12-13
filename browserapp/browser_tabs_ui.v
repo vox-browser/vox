@@ -1,6 +1,7 @@
 module main
 
 import browserui
+import browserwindow
 import browsertabs
 import math
 import ui
@@ -53,7 +54,13 @@ fn (app &BrowserApp) browser_tab_strip(chrome BrowserChromeState) ui.Element {
 		if moving { dragged << item } else { tabs << item }
 	}
 	tabs << dragged
-	return browserui.tab_strip(f64(chrome.width), tabs, tab_strip_leading_width + 12 + f64(end - first) * width)
+	new_x := tab_strip_leading_width + 12 + f64(end - first) * width
+	$if windows {
+		area := browserui.windows_drag_area(chrome.width, new_x)
+		maximized := browserwindow.update_frame(area.x, area.x + area.width, area.height, chrome.width)
+		return browserui.tab_strip(chrome.width, tabs, new_x, windows_style: true, maximized: maximized)
+	}
+	return browserui.tab_strip(f64(chrome.width), tabs, new_x)
 }
 
 fn (app &BrowserApp) browser_tab_icon_path(index int, chrome BrowserChromeState) string {
