@@ -5,7 +5,7 @@ import browserupdate
 import os
 import platform
 import sokol.sapp
-import ui2
+import ui
 
 struct BrowserUpdateUI {
 mut:
@@ -55,7 +55,7 @@ fn poll_browser_update_check() {
 
 fn refresh_browser_update_notice() {
 	$if vox_ui2 ? {
-		ui2.show_embedded_panel('update', 'Vox Update', browserui.update_notice_width, browserui.update_notice_height,
+		ui.show_embedded_panel('update', 'Vox Update', browserui.update_notice_width, browserui.update_notice_height,
 			browser_update_ui.notice.elements(browserupdate.current_version()))
 	}
 	refresh_browser_update_overlay()
@@ -75,7 +75,7 @@ fn browser_update_event(event string) {
 	if event in ['update-later', 'panel-close:update'] {
 		state.notice.open = false
 		$if vox_ui2 ? {
-			ui2.hide_embedded_panel('update')
+			ui.hide_embedded_panel('update')
 		}
 		refresh_browser_update_overlay()
 	} else if event == 'update-ok' {
@@ -96,21 +96,21 @@ fn stop_browser_update_check() {
 	}
 	state.notice.open = false
 	$if vox_ui2 ? {
-		ui2.remove_embedded_panel('update')
+		ui.remove_embedded_panel('update')
 	}
 }
 
-fn (app &BrowserApp) browser_update_overlay(width int, height int) []ui2.Element {
+fn (app &BrowserApp) browser_update_overlay(width int, height int) []ui.Element {
 	$if vox_ui2 ? {
-		return []ui2.Element{}
+		return []ui.Element{}
 	}
-	if !browser_update_ui.notice.open { return []ui2.Element{} }
+	if !browser_update_ui.notice.open { return []ui.Element{} }
 	panel := browser_update_ui.notice.elements(browserupdate.current_version())
-	return [ui2.view('update-overlay', ui2.rect(0, 0, width, height), ui2.BoxStyle{ transparent: true }, [
-		ui2.with_action(ui2.button('update-dismiss', '', ui2.rect(0, 0, width, height), ui2.BoxStyle{ transparent: true }, ui2.TextStyle{}), 'update-later'),
-		ui2.Element{
+	return [ui.view('update-overlay', ui.rect(0, 0, width, height), ui.BoxStyle{ transparent: true }, [
+		ui.with_action(ui.button('update-dismiss', '', ui.rect(0, 0, width, height), ui.BoxStyle{ transparent: true }, ui.TextStyle{}), 'update-later'),
+		ui.Element{
 			...panel
-			frame: ui2.rect(f64(width - browserui.update_notice_width) / 2,
+			frame: ui.rect(f64(width - browserui.update_notice_width) / 2,
 				f64(height - browserui.update_notice_height) / 2, browserui.update_notice_width, browserui.update_notice_height)
 		},
 	])]

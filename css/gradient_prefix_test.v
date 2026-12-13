@@ -15,6 +15,20 @@ fn test_linear_gradient_absolutizes_angles_and_preserves_side_directions() {
 	}
 }
 
+fn test_a_single_gradient_color_with_two_positions_supplies_two_stops() {
+	for function_name in ['linear-gradient', '-webkit-linear-gradient'] {
+		value := parse_css_value_logic(.background_image, '${function_name}(white 0 0)') or {
+			panic('two-position gradient')
+		}
+		images := value as StyleValueList
+		gradient := images.value_at(0, false) as LinearGradientStyleValue
+		assert gradient.color_stop_list_.len == 1
+		assert gradient.color_stop_list_[0].color_stop.second_position != none
+		assert parse_css_value_logic(.background_image, '${function_name}(white 0)') == none
+	}
+	assert parse_css_value_logic(.mask, '-webkit-linear-gradient(white 0 0) content-box, -webkit-linear-gradient(white 0 0)') != none
+}
+
 // Validates parsing + serialization of radial/conic gradient prefixes
 // (`[<shape> || <size>]? [at <position>]?` for radial, `[from <angle>]? [at
 // <position>]?` for conic) and that the serialized css_text re-parses to the

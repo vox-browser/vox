@@ -22,6 +22,8 @@ fn native_generated_code_identity(executable &Executable) !string {
 }
 
 fn native_generated_code_identity_in_workspace(executable &Executable) !string {
-	source, _ := native_source([executable])!
+	// Both compiler modes implement the same entry semantics. Keep one
+	// canonical form for equivalent-code cache lookups across batch modes.
+	source, _ := native_source([executable], false)!
 	return native_cache_digest_string('native-generated-function-v1:' + source)
 }

@@ -9,19 +9,19 @@ import stbi
 #flag darwin -L/opt/homebrew/lib -I/opt/homebrew/include -lwebpdecoder
 #include <webp/decode.h>
 
-fn C.WebPGetInfo(&u8, usize, &i32, &i32) i32
-fn C.WebPDecodeYUVInto(&u8, usize, &u8, usize, i32, &u8, usize, i32, &u8, usize, i32) &u8
+fn C.WebPGetInfo(&u8, uint, &i32, &i32) i32
+fn C.WebPDecodeYUVInto(&u8, uint, &u8, uint, i32, &u8, uint, i32, &u8, uint, i32) &u8
 
 fn test_lossy_webp_plane_sampling_matches_unchanged_brave_pixels() {
 	for fixture in ['webp-yuv', 'webp-yuv-scaled'] {
 		html := os.read_file(os.join_path(@VMODROOT, 'Tests/Browser/Brave/input', fixture + '.html'))!
 		encoded := base64.decode(html.all_after('src="data:image/webp;base64,').all_before('"'))
 		mut w, mut h := i32(0), i32(0)
-		assert C.WebPGetInfo(encoded.data, usize(encoded.len), &w, &h) != 0
+		assert C.WebPGetInfo(encoded.data, uint(encoded.len), &w, &h) != 0
 		mut planes := []u8{len: int(w) * int(h) * 3 / 2}
 		ys, cs := int(w) * int(h), int(w) * int(h) / 4
-		assert C.WebPDecodeYUVInto(encoded.data, usize(encoded.len), planes.data, usize(ys), w,
-			unsafe { &planes[ys] }, usize(cs), w / 2, unsafe { &planes[ys + cs] }, usize(cs), w / 2) != unsafe { nil }
+		assert C.WebPDecodeYUVInto(encoded.data, uint(encoded.len), planes.data, uint(ys), w,
+			unsafe { &planes[ys] }, uint(cs), w / 2, unsafe { &planes[ys + cs] }, uint(cs), w / 2) != unsafe { nil }
 		dw := if fixture == 'webp-yuv' { int(w) } else { int(w) / 2 }
 		dh := if fixture == 'webp-yuv' { int(h) } else { int(h) / 2 }
 		reference := os.read_bytes(os.join_path(@VMODROOT, 'Tests/Browser/Brave/expected', fixture + '.png'))!

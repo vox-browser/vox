@@ -72,6 +72,16 @@ pub fn (body &Body) bytes() []u8 {
 	return body.source_bytes_.clone()
 }
 
+// Decode the captured response source directly. The result owns its text,
+// and reading this snapshot leaves the response stream undisturbed.
+pub fn (body &Body) decode_source_text(encoding_label string) !string {
+	if encoding_label == 'utf-8' {
+		return encoding.decode_source_utf8_whole_to_utf8(body.source_bytes_, true, false)
+	}
+	decoder := encoding.TextDecoder.construct(encoding_label, encoding.TextDecoderOptions{})!
+	return decoder.decode(body.source_bytes_, encoding.TextDecodeOptions{})
+}
+
 pub fn (mut body Body) set_source(source []u8, length ?u64) {
 	body.source_kind = .bytes
 	body.source_bytes_ = source.clone()
@@ -221,7 +231,8 @@ fn (mut request IncrementalReadLoopReadRequest) read_next_chunk() {
 		request.process_error('TypeError: Reader has no associated stream')
 		return
 	}
-	streams.readable_stream_default_reader_read_request(mut reader, mut request)
+	// This adapter either copies the chunk or invokes a synchronous sink.
+	streams.readable_stream_default_reader_read_request(mut reader, mut request, borrows_native_bytes: true)
 }
 
 pub fn (request &IncrementalReadLoopReadRequest) read_request_identity() voidptr {

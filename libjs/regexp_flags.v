@@ -44,9 +44,7 @@ fn regexp_flag_error(kind ErrorType, unit u16) RegExpFlagError {
 	// Both source templates end in '{}': insert the unit between the quotes.
 	message.insert(message.len - 1, unit)
 	return RegExpFlagError{
-		message: Utf16String{
-			data: message
-		}
+		message: Utf16String.from_units(message)
 	}
 }
 
@@ -55,7 +53,7 @@ fn regexp_flag_error(kind ErrorType, unit u16) RegExpFlagError {
 pub fn validate_regexp_flags(flags Utf16String) !RegExpFlags {
 	mut seen := [128]bool{}
 	mut bits := unsafe { RegExpFlags(0) }
-	for unit in flags.data {
+	for unit in flags.as_slice() {
 		flag := regexp_flag_for_code_unit(unit) or {
 			return regexp_flag_error(.reg_exp_object_bad_flag, unit)
 		}
@@ -75,7 +73,7 @@ pub fn validate_regexp_flags(flags Utf16String) !RegExpFlags {
 // a separate initialization step. Unknown characters and repeats are ignored.
 pub fn regexp_to_flag_bits(flags Utf16String) RegExpFlags {
 	mut bits := unsafe { RegExpFlags(0) }
-	for unit in flags.data {
+	for unit in flags.as_slice() {
 		if flag := regexp_flag_for_code_unit(unit) { bits |= flag }
 	}
 	return bits

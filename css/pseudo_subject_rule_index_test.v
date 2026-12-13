@@ -16,7 +16,7 @@ fn test_pseudo_subject_index_preserves_matches_candidate_presence_and_order() {
 		'.active:hover::before', '.absent::marker', '.card::before::marker'] {
 		selector := selector_from_text(text)
 		mut pseudo := ?PseudoElement(none)
-		if terminal := selector.data_.pseudo_element { pseudo = terminal.type_ }
+		if terminal := selector.pseudo_element() { pseudo = terminal.type_ }
 		// Chained pseudo rules record the first target for the coarse existence
 		// query, while selector matching uses the terminal pseudo-element.
 		if text == '.card::before::marker' { pseudo = PseudoElement.before }
@@ -29,6 +29,14 @@ fn test_pseudo_subject_index_preserves_matches_candidate_presence_and_order() {
 		}
 		cache.add_rule(rule, pseudo, false)
 		cache.index_pseudo_subject_rule(rule, pseudo, false)
+	}
+	if !disable_pseudo_subject_rule_index {
+		before := cache.indexed_pseudo_subject_target(.before)
+		after := cache.indexed_pseudo_subject_target(.after)
+		assert before != unsafe { nil }
+		assert after != unsafe { nil }
+		assert voidptr(before) != voidptr(after)
+		assert cache.indexed_pseudo_subject_target(.backdrop) == unsafe { nil }
 	}
 	computer := StyleComputer.new(document)
 	for class_name in ['card active', 'absent', 'other'] {
@@ -57,6 +65,7 @@ fn test_pseudo_subject_index_preserves_matches_candidate_presence_and_order() {
 
 fn test_pseudo_subject_index_leaves_manual_caches_and_scope_crossing_rules_available() {
 	mut cache := RuleCache.new()
+	assert cache.pseudo_candidate_types() == 0
 	selector := selector_from_text('.card::before')
 	rule := &MatchingRule{
 		selector:                selector
@@ -65,6 +74,7 @@ fn test_pseudo_subject_index_leaves_manual_caches_and_scope_crossing_rules_avail
 	}
 	cache.add_rule(rule, PseudoElement.before, false)
 	assert !cache.pseudo_subject_index_ready_
+	assert cache.pseudo_candidate_types() & pseudo_candidate_type_bit(.before) != 0
 	assert voidptr(pseudo_subject_rule_cache_for_type(cache, .before) or { panic('fallback') }) == voidptr(cache)
 	for slotted in [true, false] {
 		crossing := &MatchingRule{
@@ -79,7 +89,44 @@ fn test_pseudo_subject_index_leaves_manual_caches_and_scope_crossing_rules_avail
 	}
 	assert cache.slotted_rules.len == 1
 	assert cache.part_rules.len == 1
-	assert cache.pseudo_subject_rules_.len == 0
+	assert cache.pseudo_subject_index_ == unsafe { nil }
+}
+
+fn test_scope_pseudo_candidate_types_follow_layer_append_and_removal() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	document.set_browsing_context(&dom.BrowsingContext{})
+	element := document.create_element('div')!
+	computer := css_style_computer_for(document)
+	scope := css_style_scope_for_document(document)
+	mut ordinary := dom.AbstractElement.new(element, none)
+	first_line := dom.AbstractElement.new(element, .first_line)
+	first_line_bit := pseudo_candidate_type_bit(.first_line)
+	mut changed := false
+
+	add_document_author_style_sheet(document, '@layer base { div { color: black } }')
+	_, _ = computer.recompute_style_with_invalidation(mut ordinary, &changed)
+	assert first_line.computed_properties() == none
+	if !disable_pseudo_subject_rule_index && !disable_pseudo_candidate_index_lookup {
+		prepared := scope.prepare_pseudo_candidate_rules()
+		if prepared.available { assert prepared.types & first_line_bit == 0 }
+	}
+
+	add_document_author_style_sheet(document, '@layer notes { div::first-line { color: red } }')
+	_, _ = computer.recompute_style_with_invalidation(mut ordinary, &changed)
+	assert first_line.computed_properties() != none
+	prepared := scope.prepare_pseudo_candidate_rules()
+	if prepared.available { assert prepared.types & first_line_bit != 0 }
+
+	mut sheet := scope.stylesheets_for_cascade_origin(.author)[1]
+	sheet.delete_rule(0)!
+	_, _ = computer.recompute_style_with_invalidation(mut ordinary, &changed)
+	assert first_line.computed_properties() == none
+	if !disable_pseudo_subject_rule_index && !disable_pseudo_candidate_index_lookup {
+		updated := scope.prepare_pseudo_candidate_rules()
+		if updated.available { assert updated.types & first_line_bit == 0 }
+	}
 }
 
 // The style pass's indexed query answers as the scan of every bucket does for
@@ -120,4 +167,33 @@ fn test_indexed_pseudo_candidate_query_matches_bucket_scan_for_scope_caches() {
 		}
 	}
 	assert positives > elements.len
+}
+
+fn test_pseudo_style_recompute_clears_state_after_candidate_rule_removal() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	document.set_browsing_context(&dom.BrowsingContext{})
+	element := document.create_element('div')!
+	add_document_author_style_sheet(document,
+		'div::before { --label: "first"; content: var(--label) } div::after { content: "last" }')
+	computer := css_style_computer_for(document)
+	mut target := dom.AbstractElement.new(element, none)
+	before := dom.AbstractElement.new(element, .before)
+	after := dom.AbstractElement.new(element, .after)
+	mut changed := false
+	_, _ = computer.recompute_style_with_invalidation(mut target, &changed)
+	assert before.computed_properties() != none
+	assert before.custom_property_data() != none
+	assert after.computed_properties() != none
+	assert element.get_pseudo_element(int(dom.PseudoElement.first_line)) == none
+
+	scope := css_style_scope_for_document(document)
+	mut sheet := scope.stylesheets_for_cascade_origin(.author)[0]
+	sheet.delete_rule(0)!
+	invalidated, _ := computer.recompute_style_with_invalidation(mut target, &changed)
+	assert invalidated.needs_layout_tree_rebuild()
+	assert before.computed_properties() == none
+	assert before.custom_property_data() == none
+	assert after.computed_properties() != none
 }

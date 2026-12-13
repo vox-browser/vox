@@ -661,6 +661,23 @@ fn transform_parameter(type_ TransformFunctionParameterType, required bool) Tran
 	}
 }
 
+// Every function's metadata, built once: transform matrix resolution reads
+// a parameter's type for each argument of each transform on each layout.
+const transform_function_metadata_table = build_transform_function_metadata_table()
+
+fn build_transform_function_metadata_table() []TransformFunctionMetadata {
+	mut table := []TransformFunctionMetadata{cap: int(TransformFunction.skew_y) + 1}
+	for index in 0 .. int(TransformFunction.skew_y) + 1 {
+		table << transform_function_metadata(unsafe { TransformFunction(index) })
+	}
+	return table
+}
+
+// The shared metadata of `function`. Callers must not modify it.
+fn cached_transform_function_metadata(function TransformFunction) TransformFunctionMetadata {
+	return transform_function_metadata_table[int(function)]
+}
+
 pub fn transform_function_metadata(function TransformFunction) TransformFunctionMetadata {
 	return TransformFunctionMetadata{
 		parameters: match function {
@@ -2327,26 +2344,28 @@ pub fn (style_value TransformationStyleValue) transform_function() TransformFunc
 
 // TransformationStyleValue::can_be_converted_to_matrix_without_reference_box()
 pub fn (style_value TransformationStyleValue) can_be_converted_to_matrix_without_reference_box() bool {
-	metadata := transform_function_metadata(style_value.transform_function_)
+	metadata := cached_transform_function_metadata(style_value.transform_function_)
 	for index, value in style_value.values_ {
 		if value is LengthStyleValue && !value.length().is_absolute() {
 			return false
 		}
-		// NB: The only calculated values that cannot be fully simplified contain relative
-		//     lengths or length-percentage mixes, both of which are disallowed.
-		if value is CalculatedStyleValue && (value.node.len != 1 || value.node[0] !is CalcNumeric) {
+		if value is CalculatedStyleValue && !value.is_fully_simplified() {
 			return false
 		}
-		if index < metadata.parameters.len && metadata.parameters[index].type_ == .length_percentage {
+		if index >= metadata.parameters.len {
+			return false
+		}
+		value_type := metadata.parameters[index].type_
+		if value_type == .length_percentage {
 			if value is PercentageStyleValue {
 				return false
 			}
-			if value is CalculatedStyleValue && value.node.len == 1 && value.node[0] is CalcNumeric {
-				leaf := value.node[0] as CalcNumeric
-				if leaf.kind == .percentage {
-					return false
-				}
+			if value is CalculatedStyleValue && value.contains_percentage() {
+				return false
 			}
+		}
+		if value_type in [.number, .number_percentage] && value is TreeCountingFunctionStyleValue {
+			return false
 		}
 	}
 	return true
@@ -2494,13 +2513,13 @@ pub fn TransformationStyleValue.identity_transformation(transform_function Trans
 		.perspective {
 			[StyleValue(CustomIdentStyleValue.create('none'))]
 		}
-		.rotate, .rotate_x, .rotate_y, .rotate_z {
+		.rotate, .rotate_x, .rotate_y, .rotate_z, .skew, .skew_x, .skew_y {
 			[zero_angle]
 		}
 		.rotate3d {
 			[number_one, number_one, number_one, zero_angle]
 		}
-		.skew, .skew_x, .skew_y, .translate, .translate_x, .translate_y, .translate_z {
+		.translate, .translate_x, .translate_y, .translate_z {
 			[zero_length]
 		}
 		.translate3d {
@@ -2537,7 +2556,7 @@ fn (style_value TransformationStyleValue) length_to_px(length Length, paintable_
 
 fn (style_value TransformationStyleValue) get_value(argument_index int, reference_length ?CSSPixels, paintable_box ?TransformPaintableBox) !f64 {
 	transformation_value := style_value.values_[argument_index]
-	function_metadata := transform_function_metadata(style_value.transform_function_)
+	function_metadata := cached_transform_function_metadata(style_value.transform_function_)
 	mut context := CalculationResolutionContext{}
 	if box := paintable_box {
 		context.length_resolution_context = box.length_resolution_context
@@ -2986,6 +3005,9 @@ pub fn (style_value TransformationStyleValue) reify_a_transform_function() !CSST
 		//    1. Return a new CSSMatrixComponent object, whose matrix internal slot is set to a 4x4 matrix representing the
 		//       same information as func, and whose is2D internal slot is true if func is matrix(), and false otherwise.
 		.matrix, .matrix3d {
+			if !style_value.can_be_converted_to_matrix_without_reference_box() {
+				return error('Transform requires a reference box or computation context')
+			}
 			transform_as_matrix := style_value.to_matrix(none)!
 			mut matrix := DOMMatrix.create()
 			matrix.set_m11(transform_as_matrix.at(0, 0))

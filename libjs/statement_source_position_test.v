@@ -16,3 +16,14 @@ fn test_assignment_source_positions_preserve_calls_and_utf16_columns() {
 	assert parse_source('target.setAttribute("style", "");', .script).assignment_target_start_at(1, 7) == none
 	assert parse_source('let invalid = ;', .script).assignment_target_start_at(1, 5) == none
 }
+
+fn test_assignment_source_positions_use_exclusive_offsets_across_line_endings() {
+	assert sizeof(SourceRange) == sizeof(Position) + sizeof(u32)
+	for line_break in ['\n', '\r', '\r\n', '\u2028', '\u2029'] {
+		source := parse_source('"😀";' + line_break + '  target' + line_break + '  .field = 1;', .script)
+		line, column := source.assignment_target_start_at(3, 3)?
+		assert line == 2 && column == 3
+		assert source.assignment_target_start_at(3, 10) == none
+		assert source.assignment_target_start_at(1, 3) == none
+	}
+}

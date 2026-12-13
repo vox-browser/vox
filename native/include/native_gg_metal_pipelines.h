@@ -141,3 +141,42 @@ void vox_gg_metal_end_pipeline_batch(void) {
             count, off_thread, valid, ready, depth_off_thread);
     }
 }
+
+// The first render pass encoded on a new command queue costs about 5 ms of
+// encoder setup on the encoding thread and 8-14 ms until its command buffer
+// completes, even for an empty clear. The first document leaf then waits for
+// all of it in its read-back. Encoding one cleared 8x8 pass on a worker as
+// soon as the queue exists takes both off the drawing thread: later passes
+// on the same queue, including multisampled ones, complete in about 1 ms.
+// VOX_RETAIN_COLD_GG_METAL_QUEUE=1 leaves the queue cold. Returns whether a
+// warm-up was dispatched.
+bool vox_gg_metal_warm_command_queue(void) {
+    if (!_sg.valid || !_sg.mtl.device || !_sg.mtl.cmd_queue) return false;
+    const char *retain = getenv("VOX_RETAIN_COLD_GG_METAL_QUEUE");
+    if (retain && strcmp(retain, "1") == 0) return false;
+    // The copied block retains both objects until it has run.
+    id<MTLDevice> device = _sg.mtl.device;
+    id<MTLCommandQueue> queue = _sg.mtl.cmd_queue;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            MTLTextureDescriptor *descriptor =
+                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                    width:8 height:8 mipmapped:NO];
+            descriptor.usage = MTLTextureUsageRenderTarget;
+            descriptor.storageMode = MTLStorageModePrivate;
+            id<MTLTexture> target = [device newTextureWithDescriptor:descriptor];
+            if (target) {
+                MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                pass.colorAttachments[0].texture = target;
+                pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+                pass.colorAttachments[0].storeAction = MTLStoreActionDontCare;
+                id<MTLCommandBuffer> commands = [queue commandBuffer];
+                id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
+                [encoder endEncoding];
+                [commands commit];
+                _SG_OBJC_RELEASE(target);
+            }
+        }
+    });
+    return true;
+}

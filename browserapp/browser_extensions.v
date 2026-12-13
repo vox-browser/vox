@@ -2,7 +2,7 @@ module main
 
 import browserextensions
 import platform
-import ui2
+import ui
 
 struct BrowserExtensionRow {
 	id      string
@@ -20,44 +20,44 @@ mut:
 	failed  bool
 }
 
-fn (state &BrowserExtensionsUI) elements() []ui2.Element {
-	mut rows := []ui2.Element{}
+fn (state &BrowserExtensionsUI) elements() []ui.Element {
+	mut rows := []ui.Element{}
 	if state.rows.len == 0 {
-		rows << ui2.label('extensions-empty', 'No extensions loaded', ui2.rect(14, 10, 472, 24), ui2.TextStyle{ size: 13 })
+		rows << ui.label('extensions-empty', 'No extensions loaded', ui.rect(14, 10, 472, 24), ui.TextStyle{ size: 13 })
 	}
 	for index, extension in state.rows {
 		y := f64(index * 58)
 		action := if extension.enabled { 'disable' } else { 'enable' }
 		title := if extension.enabled { 'Disable' } else { 'Enable' }
-		rows << ui2.Element{
-			...ui2.view('', ui2.rect(0, y, 500, 58), ui2.BoxStyle{ transparent: true }, [
-				ui2.label('extensions-name:${extension.id}', '${extension.name}  ${extension.version}', ui2.rect(14, 4, 282, 21), ui2.TextStyle{ size: 13 }),
-				ui2.with_tooltip(ui2.label('extensions-sites:${extension.id}', extension.sites, ui2.rect(14, 27, 282, 18), ui2.TextStyle{ size: 11, color: 0x525a66 }), extension.sites),
-				ui2.with_action(browser_settings_button('extensions-toggle:${extension.id}', title, 310, 9, 76), 'extensions-${action}:${extension.id}'),
+		rows << ui.Element{
+			...ui.view('', ui.rect(0, y, 500, 58), ui.BoxStyle{ transparent: true }, [
+				ui.label('extensions-name:${extension.id}', '${extension.name}  ${extension.version}', ui.rect(14, 4, 282, 21), ui.TextStyle{ size: 13 }),
+				ui.with_tooltip(ui.label('extensions-sites:${extension.id}', extension.sites, ui.rect(14, 27, 282, 18), ui.TextStyle{ size: 11, color: 0x525a66 }), extension.sites),
+				ui.with_action(browser_settings_button('extensions-toggle:${extension.id}', title, 310, 9, 76), 'extensions-${action}:${extension.id}'),
 				browser_settings_button('extensions-remove:${extension.id}', 'Remove', 394, 9, 82),
 			])
 			key: extension.id
 		}
 	}
-	browse := ui2.file_dialog_supported()
-	folder := ui2.text_input(
+	browse := ui.file_dialog_supported()
+	folder := ui.text_input(
 		id:          'extensions-path'
 		submit_id:   'extensions-install'
 		text:        state.folder
 		hint_text:   'Folder containing manifest.json'
-		frame:       ui2.rect(24, 64, if browse { 300 } else { 378 }, 28)
+		frame:       ui.rect(24, 64, if browse { 300 } else { 378 }, 28)
 		multiline:   false
 		autocorrect: false
-		text_style:  ui2.TextStyle{ size: 13 }
+		text_style:  ui.TextStyle{ size: 13 }
 	) or { panic(err) }
-	help := ui2.TextStyle{ size: 12, color: 0x525a66 }
+	help := ui.TextStyle{ size: 12, color: 0x525a66 }
 	mut elements := [
-		ui2.Element{ ...folder, accessibility_label: 'Unpacked extension folder' },
+		ui.Element{ ...folder, accessibility_label: 'Unpacked extension folder' },
 		browser_settings_button('extensions-install', 'Load unpacked', 410, 64, 114),
-		ui2.label('extensions-help', 'Use a trusted Manifest V3 folder.', ui2.rect(24, 101, 500, 20), help),
-		ui2.label('extensions-apply-help', 'Extension changes are saved immediately and take effect on new page loads.', ui2.rect(24, 121, 500, 20), help),
-		ui2.scroll('extensions-list', ui2.rect(24, 152, 500, 150), 0xf5f6f8, rows),
-		ui2.with_tooltip(ui2.label('extensions-status', state.message, ui2.rect(24, 307, 500, 26), ui2.TextStyle{
+		ui.label('extensions-help', 'Use a trusted Manifest V3 folder.', ui.rect(24, 101, 500, 20), help),
+		ui.label('extensions-apply-help', 'Extension changes are saved immediately and take effect on new page loads.', ui.rect(24, 121, 500, 20), help),
+		ui.scroll('extensions-list', ui.rect(24, 152, 500, 150), 0xf5f6f8, rows),
+		ui.with_tooltip(ui.label('extensions-status', state.message, ui.rect(24, 307, 500, 26), ui.TextStyle{
 			size: 12
 			color: if state.failed { u32(0xb42318) } else { u32(0x343a44) }
 		}), state.message),
@@ -90,11 +90,11 @@ fn (mut state BrowserExtensionsUI) load_rows() {
 
 fn (mut state BrowserExtensionsUI) handle_event(event string) {
 	if event == 'extensions-browse' {
-		directories := ui2.open_folder_dialog(title: 'Choose an unpacked extension')
-		if directories.len > 0 { ui2.set_text('extensions-path', directories[0]) }
+		directories := ui.open_folder_dialog(title: 'Choose an unpacked extension')
+		if directories.len > 0 { ui.set_text('extensions-path', directories[0]) }
 		return
 	}
-	state.folder = ui2.text('extensions-path').clone()
+	state.folder = ui.text('extensions-path').clone()
 	state.message = update_browser_extension(event, state.folder) or {
 		state.failed = true
 		state.message = err.msg().clone()
@@ -105,7 +105,7 @@ fn (mut state BrowserExtensionsUI) handle_event(event string) {
 	state.load_rows()
 	if event == 'extensions-install' {
 		state.folder = ''
-		ui2.set_text('extensions-path', '')
+		ui.set_text('extensions-path', '')
 	}
 	refresh_browser_settings()
 }

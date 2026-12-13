@@ -6,9 +6,9 @@ fn test_string_trim_exact_whitespace_set_retains_inner_and_non_whitespace_utf16_
 	for unit in string_trim_whitespace {
 		text := Value.from_string(vm.create_string(Utf16String.from_slice([unit, unit, u16(`A`),
 			unit, u16(`B`), unit])))
-		assert trim_string(mut vm, text, .both)!.data == [u16(`A`), unit, u16(`B`)]
-		assert trim_string(mut vm, text, .start)!.data == [u16(`A`), unit, u16(`B`), unit]
-		assert trim_string(mut vm, text, .end)!.data == [unit, unit, u16(`A`), unit, u16(`B`)]
+		assert trim_string(mut vm, text, .both)!.as_slice() == [u16(`A`), unit, u16(`B`)]
+		assert trim_string(mut vm, text, .start)!.as_slice() == [u16(`A`), unit, u16(`B`), unit]
+		assert trim_string(mut vm, text, .end)!.as_slice() == [unit, unit, u16(`A`), unit, u16(`B`)]
 		assert trim_string(mut vm, Value.from_string(vm.create_string(Utf16String.from_slice([
 			unit,
 			unit,

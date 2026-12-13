@@ -48,7 +48,7 @@ fn test_empty_fields_reuse_persisted_native_entries_in_a_fresh_vm() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert empty_fields_eval(mut vm, 'class C{value;static kind;constructor(v){this.value=v}read(){return this.value}}new C(42).read()')!.number == 42
+		assert empty_fields_eval(mut vm, 'class C{value;static kind;constructor(v){this.value=v}read(){return this.value}}new C(42).read()')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 3 && stats.compiler_invocations == 0 && activity.entries >= 3 }

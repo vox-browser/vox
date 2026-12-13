@@ -90,7 +90,8 @@ fn test_compact_inline_style_retains_native_declarations_after_request_scratch_i
 	host := document.get_element_by_id('host') or { panic('missing style owner') }
 	input := platform.begin_thread_scratch('inline style request')
 	source := '{"op":"replace","value":"width:37px;--Theme:retained; background-image:url(\\\"data:image/svg+xml;a;b\\\")"}'.clone()
-	response := compact_inline_style_query(host.as_node(), source, unsafe { nil })!
+	mut binding := CompactElementQueryBinding{document: document, runtime: unsafe { nil }}
+	response := binding.inline_style_query(host.as_node(), source)!
 	$if prealloc {
 		assert !document.native_storage().arena.contains(voidptr(response.str))
 	}
@@ -103,6 +104,40 @@ fn test_compact_inline_style_retains_native_declarations_after_request_scratch_i
 	assert declaration.get_property_value('width') == '37px'
 	assert declaration.get_property_value('--Theme') == 'retained'
 	assert declaration.get_property_value('background-image').contains(';a;b')
+}
+
+fn test_compact_inline_style_retires_attribute_reply_graphs_after_host_copies() {
+	$if !prealloc {
+		return
+	}
+	mut document := html.parse_document('<!doctype html><div id="host" style="width:37px"></div>')
+	document.enable_native_storage()
+	defer {
+		document.finalize()
+		document.release_native_storage()
+	}
+	mut host := document.get_element_by_id('host') or { panic('missing style owner') }
+	mut owner := document.enter_native_storage()
+	defer { owner.finish() }
+	payload := 'long attribute value '.repeat(256)
+	host.set_attribute_value('data-payload', payload)
+	mut binding := CompactElementQueryBinding{document: document, runtime: unsafe { nil }}
+	request := '{"op":"value","name":"width"}'
+	// Warm the declaration before measuring reads with the same contents.
+	assert binding.inline_style_query(host.as_node(), request)!.contains('37px')
+	arena := document.native_storage().arena
+	before_control := arena.usage().used
+	expected := binding.inline_style_query(host.as_node(), request)!
+	control_growth := arena.usage().used - before_control
+	binding.temporary_reply_enabled = true
+	before_temporary := arena.usage().used
+	actual := binding.inline_style_query(host.as_node(), request)!
+	assert actual == expected
+	assert !arena.contains(voidptr(actual.str))
+	assert (arena.usage().used - before_temporary) * 4 < control_growth
+	binding.reply_workspace.finish()
+	assert css.element_style(host).get_property_value('width') == '37px'
+	assert host.get_attribute_value('data-payload') == payload
 }
 
 fn test_compact_inline_style_query_flushed_timer_changes_reach_final_paint() {

@@ -73,7 +73,7 @@ fn test_cached_target_type_filter_observes_retained_cache_edits_and_gc_ownership
  computer := StyleComputer.new(document)
  selector := pseudo_value_selector('div::before')
  mut data := selector.data_
- data.pseudo_element = PseudoElementSelector{type_:.selection name:'retained β' ident_list:['label','中😀'] value_kind:.ident_list}
+ data.pseudo_element = &PseudoElementSelector{type_:.selection name:'retained β' ident_list:['label','中😀'] value_kind:.ident_list}
  for _ in 0 .. 3 {
   gc_collect()
   assert pseudo_value_single_result(computer,selector,element,.before).len == 0
@@ -81,7 +81,7 @@ fn test_cached_target_type_filter_observes_retained_cache_edits_and_gc_ownership
   target := selector.target_pseudo_element() or {panic('retained target absent')}
   assert target.name == 'retained β' && target.ident_list == ['label','中😀']
  }
- data.pseudo_element = none
+ data.pseudo_element = unsafe { nil }
  assert pseudo_value_single_result(computer,selector,element,.selection).len == 0
  assert selector.target_pseudo_element() == none
 }

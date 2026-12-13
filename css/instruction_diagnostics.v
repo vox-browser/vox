@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import processmetrics
@@ -87,7 +88,17 @@ fn record_diagnostic_longhand_rejection(id PropertyID, value &dom.StyleValue) {
 }
 
 pub fn report_diagnostic_instruction_scopes() {
+	if inherited_flow_diagnostics && inherited_flow_cascades_reported != inherited_flow_cascades_skipped {
+		inherited_flow_cascades_reported = inherited_flow_cascades_skipped
+		eprintln('Vox inherited flow cascade: skipped=${inherited_flow_cascades_skipped}')
+	}
+	if longhand_input_check_diagnostics && longhand_reported_input_checks != longhand_reused_input_checks {
+		longhand_reported_input_checks = longhand_reused_input_checks
+		eprintln('Vox longhand restore checks: skipped=${longhand_reused_input_checks}')
+	}
 	report_attribute_value_invalidation()
+	report_generated_pseudo_content_diagnostics()
+	report_pseudo_candidate_type_skips()
 	if diagnostic_style_reasons_enabled {
 		for index, count in diagnostic_font_guard_rejections {
 			if count > 0 { eprintln('Vox runtime font guard: ${index} ${count}') }

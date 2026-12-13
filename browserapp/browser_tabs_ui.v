@@ -3,9 +3,9 @@ module main
 import browserui
 import browsertabs
 import math
-import ui2
+import ui
 
-fn (app &BrowserApp) browser_tab_strip(chrome BrowserChromeState) ui2.Element {
+fn (app &BrowserApp) browser_tab_strip(chrome BrowserChromeState) ui.Element {
 	mut first, mut end := browser_visible_tabs(chrome.width, chrome.tab_titles.len, chrome.selected_tab)
 	mut width := browser_tab_width(chrome.width, end - first)
 	if app.tabs != unsafe { nil } {

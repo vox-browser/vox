@@ -1,6 +1,7 @@
 module page
 
 import compositor
+import dom
 import platform
 
 fn test_page_client_identity_focus_and_allocation_defaults() {
@@ -76,4 +77,15 @@ fn test_page_client_event_log_owns_payloads_after_document_work_retires() {
 	client.did_finish_rendering_update()
 	assert client.events.len == 3
 	assert client.events[0].text == 'retained event text'
+}
+
+fn test_page_client_focus_is_visible_through_the_dom_bridge() {
+	model := Page.create(1)!
+	dom_page := unsafe { &dom.Page(model) }
+	mut client := unsafe { &PageClient(model.client()) }
+	assert dom_page.client_has_focus()
+	client.set_has_focus(false)
+	assert !dom_page.client_has_focus()
+	client.set_has_focus(true)
+	assert dom_page.client_has_focus()
 }

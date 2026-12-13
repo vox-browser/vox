@@ -59,7 +59,7 @@ fn configured_proxy(resource_url string, environment map[string]string) !string 
 	return checked.str()
 }
 
-fn request_proxy(resource_url string) !string {
+pub fn request_proxy(resource_url string) !string {
 	if proxy := browsersettings.proxy_override(resource_url) {
 		return configured_proxy(resource_url, { 'VOX_PROXY': proxy })
 	}

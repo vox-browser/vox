@@ -54,7 +54,9 @@ fn test_cors_safelisted_request_header() {
 }
 
 fn test_header_name_predicates() {
-	assert is_cors_non_wildcard_request_header_name('authorization') == true
+	// Ladybird's documented deviation: a wildcard can also cover Authorization.
+	// Preflight and cache matching still exclude credentialed requests.
+	assert is_cors_non_wildcard_request_header_name('authorization') == false
 	assert is_cors_non_wildcard_request_header_name('X-Auth') == false
 	assert is_privileged_no_cors_request_header_name('Range') == true
 	assert is_no_cors_safelisted_request_header_name('Accept-Language') == true

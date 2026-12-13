@@ -2,11 +2,13 @@ module css
 
 import dom
 $if prealloc {
+	import os
 	import platform
+	const keep_idle_css_arena_tails = os.getenv('VOX_KEEP_IDLE_LAYOUT_ARENA_TAILS') != ''
 }
 
-// Scratch pools retain capacity for the next style pass. Their reset scopes
-// have no readers, so idle can discard physical pages without losing capacity.
+// Keep live cache entries and reusable capacity for the next style pass.
+// Between arena entries the unused suffix can drop its physical pages.
 pub fn trim_unused_computation_pages(document &dom.Document) {
 	$if prealloc {
 		if !platform.arena_thread_is_current() || document.style_computer == unsafe { nil }
@@ -20,7 +22,11 @@ pub fn trim_unused_computation_pages(document &dom.Document) {
 		}
 		if computer.computed_property_page_arena_ != unsafe { nil }
 			&& computer.computed_property_page_batch_depth_ == 0 {
-			computer.computed_property_page_arena_.trim_empty_pages()
+			if keep_idle_css_arena_tails {
+				computer.computed_property_page_arena_.trim_empty_pages()
+			} else {
+				computer.computed_property_page_arena_.trim_unused_pages()
+			}
 		}
 		fonts := computer.font_computer_
 		if fonts != unsafe { nil } {

@@ -505,11 +505,11 @@ fn (mut runtime Runtime) indexed_db_operation(mut binding IndexedDBBinding, args
 					.count { C.vox_jsc_JSValueMakeNumber(runtime.context, f64(request.count)) }
 					.database { runtime.indexed_db_database(mut binding, request.database)! }
 					.value { runtime.indexed_db_output(request.value)! }
-					.values { runtime.indexed_db_output(indexeddb.array_value(request.values))! }
+					.values { runtime.indexed_db_output(indexeddb.Value{kind: .array, items: request.values})! }
 					.keys {
 						mut values := []indexeddb.Value{cap: request.keys.len}
 						for key in request.keys { values << indexeddb.key_to_value(key)! }
-						runtime.indexed_db_output(indexeddb.array_value(values))!
+						runtime.indexed_db_output(indexeddb.Value{kind: .array, items: values})!
 					}
 					.records { runtime.indexed_db_records(mut binding, request.records)! }
 					.key {
@@ -679,7 +679,7 @@ fn (mut runtime Runtime) indexed_db_operation(mut binding IndexedDBBinding, args
 					none
 				}
 				value := runtime.indexed_db_input(args[2])!
-				request := store.put_async(value, key, method == 'add')!
+				request := store.put_owned_async(value, key, method == 'add')!
 				return runtime.indexed_db_request(mut binding, request, none, receiver)
 			}
 		}

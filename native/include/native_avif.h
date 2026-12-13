@@ -17,6 +17,7 @@ typedef struct {
     uint8_t *(*decode)(const uint8_t *, uint64_t, int, int32_t *, int32_t *, int32_t *);
     uint8_t *(*decode_planes)(const uint8_t *, uint64_t, int32_t *, int32_t *, int32_t *, int32_t *, int32_t *);
     void (*release)(uint8_t *);
+    int (*orientation)(const uint8_t *, uint64_t);
 } VoxAVIFAPI;
 VOX_NATIVE_STATE VoxAVIFAPI vox_avif_api;
 VOX_NATIVE_STATE pthread_once_t vox_avif_load_once VOX_NATIVE_STATE_INIT(PTHREAD_ONCE_INIT);
@@ -43,7 +44,8 @@ static void vox_avif_load(void)
         api.release = (void (*)(uint8_t *))dlsym(library, "vox_avif_free");
         api.decode_planes = (uint8_t *(*)(const uint8_t *, uint64_t, int32_t *, int32_t *, int32_t *, int32_t *,
             int32_t *))dlsym(library, "vox_avif_decode_planes");
-        if (version && version() == 1 && api.sniff && api.decode && api.release) {
+        api.orientation = (int (*)(const uint8_t *, uint64_t))dlsym(library, "vox_avif_get_orientation");
+        if (version && version() == 2 && api.sniff && api.decode && api.release && api.orientation) {
             vox_avif_api = api;
             return;
         }
@@ -57,6 +59,8 @@ static int vox_avif_available(void)
 }
 static int vox_avif_is_avif(const uint8_t *bytes, uint64_t length)
 { return vox_avif_available() && vox_avif_api.sniff(bytes, length); }
+static int vox_avif_image_orientation(const uint8_t *bytes, uint64_t length)
+{ return vox_avif_available() ? vox_avif_api.orientation(bytes, length) : 0; }
 static uint8_t *vox_avif_decode_rgba(const uint8_t *bytes, uint64_t length, int premultiply,
     int32_t *width, int32_t *height, int32_t *pitch)
 {
@@ -82,6 +86,8 @@ static uint8_t *vox_avif_decode_planes(const uint8_t *bytes, uint64_t length,
 }
 #else
 static int vox_avif_available(void) { return 0; }
+static int vox_avif_image_orientation(const uint8_t *bytes, uint64_t length)
+{ (void)bytes; (void)length; return 0; }
 static int vox_avif_is_avif(const uint8_t *bytes, uint64_t length) { (void)bytes; (void)length; return 0; }
 static uint8_t *vox_avif_decode_rgba(const uint8_t *bytes, uint64_t length, int premultiply,
     int32_t *width, int32_t *height, int32_t *pitch)

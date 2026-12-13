@@ -45,8 +45,31 @@ fn test_persistent_verification_survives_a_new_jar_without_persisting_session_co
 	assert profile_read(mut reopened, 'http://www.google.com/', .http, Context{}) == ''
 	assert profile_read(mut reopened, 'https://notgoogle.com/', .http, Context{}) == ''
 	assert profile_read(mut reopened, 'https://www.google.com/', .http, Context{same_site: false}) == ''
-	assert !os.read_file(path)!.contains('temporary')
+	assert profile_read(mut reopened, 'https://www.google.com/', .http, Context{
+		same_site: false
+		top_level: true
+	}) == 'verification=saved'
+	profile := os.read_file(path)!
+	assert profile.contains('"same_site":"lax"')
+	assert !profile.contains('temporary')
 	$if !windows { assert os.stat(path)!.mode & 0o777 == 0o600 }
+}
+
+fn test_profile_loads_existing_same_site_values() {
+	directory := cookie_profile_directory()
+	defer { os.rmdir_all(directory) or {} }
+	path := os.join_path(directory, 'cookies.json')
+	os.write_file(path, '[
+		{"name":"strict","value":"saved","domain":"google.com","path":"/","expires":2000,"same_site":"strict","order":1},
+		{"name":"lax","value":"saved","domain":"google.com","path":"/","expires":2000,"same_site":"lax","order":2},
+		{"name":"none","value":"saved","domain":"google.com","path":"/","expires":2000,"same_site":"none","secure":true,"order":3},
+		{"name":"default","value":"saved","domain":"google.com","path":"/","expires":2000,"same_site":"default_","order":4}
+	]')!
+	mut jar := &Jar{path: path}
+	address := 'https://www.google.com/'
+	assert profile_read(mut jar, address, .http, Context{}) == 'strict=saved; lax=saved; none=saved; default=saved'
+	assert profile_read(mut jar, address, .http, Context{same_site: false}) == 'none=saved'
+	assert profile_read(mut jar, address, .http, Context{same_site: false, top_level: true}) == 'lax=saved; none=saved; default=saved'
 }
 
 fn test_sibling_jars_merge_updates_and_observe_replacements_and_deletions() {
@@ -65,6 +88,30 @@ fn test_sibling_jars_merge_updates_and_observe_replacements_and_deletions() {
 	// Removing a profile also invalidates the cached persistent snapshot.
 	os.rm(path)!
 	assert profile_read(mut first, 'https://www.google.com/', .http, Context{}) == ''
+}
+
+fn test_profile_snapshot_tracks_atomic_replacements_and_missing_files() {
+	directory := cookie_profile_directory()
+	defer { os.rmdir_all(directory) or {} }
+	path := os.join_path(directory, 'cookies.json')
+	address := 'https://www.google.com/'
+	mut reader := &Jar{path: path}
+	mut writer := &Jar{path: path}
+	profile_put(mut reader, 'session', 'local', none)
+	os.rm(path)!
+	assert profile_read(mut reader, address, .http, Context{}) == 'session=local'
+	assert reader.profile_snapshot_is_current() == !lock_cookie_profile_reads
+	profile_put(mut writer, 'saved', 'first', i64(2000))
+	assert !reader.profile_snapshot_is_current()
+	assert profile_read(mut reader, address, .http, Context{}).contains('saved=first')
+	assert reader.profile_snapshot_is_current() == !lock_cookie_profile_reads
+	profile_put(mut writer, 'saved', 'other', i64(2000))
+	assert !reader.profile_snapshot_is_current()
+	header := profile_read(mut reader, address, .http, Context{})
+	assert header.contains('saved=other') && header.contains('session=local')
+	os.rm(path)!
+	assert !reader.profile_snapshot_is_current()
+	assert profile_read(mut reader, address, .http, Context{}) == 'session=local'
 }
 
 fn test_expired_profile_cookies_are_not_restored_and_profiles_are_isolated() {

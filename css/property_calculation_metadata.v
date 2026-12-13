@@ -3889,7 +3889,7 @@ pub fn property_initial_value_string(property_id PropertyID) string {
 		.border_right_color { 'currentcolor' }
 		.border_right_style { 'none' }
 		.border_right_width { 'medium' }
-		.border_spacing { '0' }
+		.border_spacing { '0px 0px' }
 		.border_start_end_radius { '0' }
 		.border_start_start_radius { '0' }
 		.border_style { 'none' }
@@ -4451,6 +4451,8 @@ pub fn property_requires_computation_with_initial_value(property_id PropertyID) 
 
 pub fn property_requires_computation_with_cascaded_value(property_id PropertyID) bool {
 	return match property_id {
+		.touch_action { true }
+		.contain { true }
 		.text_emphasis_style { true }
 		.hyphenate_limit_lines { true }
 		.hyphenate_limit_chars { true }
@@ -4500,10 +4502,10 @@ pub fn property_maximum_value_count(property_id PropertyID) uint {
 		.background_position, .border_image_outset, .border_image_width, .grid_template_columns, .grid_template_rows {
 			4
 		}
-		.background_repeat, .background_size, .border_bottom_left_radius, .border_bottom_right_radius, .border_image_repeat, .border_spacing, .border_top_left_radius, .border_top_right_radius, .mask_repeat, .mask_size, .touch_action {
+		.background_repeat, .background_size, .border_bottom_left_radius, .border_bottom_right_radius, .border_image_repeat, .border_spacing, .border_top_left_radius, .border_top_right_radius, .mask_repeat, .mask_size {
 			2
 		}
-		.display, .transform_origin {
+		.display, .transform_origin, .touch_action {
 			3
 		}
 		else { 1 }
@@ -4512,6 +4514,13 @@ pub fn property_maximum_value_count(property_id PropertyID) uint {
 
 pub fn resolve_legacy_value_alias(property_id PropertyID, keyword Keyword) ?Keyword {
 	return match property_id {
+		.webkit_box_orient {
+			match keyword {
+				.block_axis { Keyword.vertical }
+				.inline_axis { Keyword.horizontal }
+				else { none }
+			}
+		}
 		.overflow {
 			match keyword {
 				.overlay { Keyword.auto }
@@ -4834,7 +4843,7 @@ fn property_accepts_keyword_string(property_id PropertyID, value string) bool {
 			lowercase_value == 'none'
 		}
 		.webkit_box_orient {
-			lowercase_value in ['horizontal', 'vertical']
+			lowercase_value in ['horizontal', 'vertical', 'block-axis', 'inline-axis']
 		}
 		.webkit_font_smoothing {
 			lowercase_value in ['auto', 'none', 'antialiased', 'subpixel-antialiased']
@@ -5228,7 +5237,7 @@ fn property_accepts_keyword_string(property_id PropertyID, value string) bool {
 		}
 		.touch_action {
 			lowercase_value in ['auto', 'manipulation', 'none', 'pan-down', 'pan-left', 'pan-right',
-				'pan-up', 'pan-x', 'pan-y']
+				'pan-up', 'pan-x', 'pan-y', 'pinch-zoom']
 		}
 		.transform_box {
 			lowercase_value in ['content-box', 'border-box', 'fill-box', 'stroke-box', 'view-box']
@@ -5263,7 +5272,7 @@ fn property_accepts_keyword_string(property_id PropertyID, value string) bool {
 			lowercase_value in ['normal', 'pre', 'pre-line', 'pre-wrap']
 		}
 		.white_space_collapse {
-			lowercase_value in ['collapse', 'discard', 'preserve', 'preserve-breaks',
+			lowercase_value in ['collapse', 'preserve', 'preserve-breaks',
 				'preserve-spaces', 'break-spaces']
 		}
 		.white_space_trim {
@@ -5424,7 +5433,12 @@ pub fn property_accepted_type_ranges(property_id PropertyID) map[ValueType]Accep
 				max: math.max_f32
 			}
 		}
-		.line_height, .stroke_dashoffset, .stroke_width {
+		.stroke_dashoffset {
+			ranges[.length] = AcceptedTypeRange{ min: -math.max_f32, max: math.max_f32 }
+			ranges[.number] = AcceptedTypeRange{ min: -math.max_f32, max: math.max_f32 }
+			ranges[.percentage] = AcceptedTypeRange{ min: -math.max_f32, max: math.max_f32 }
+		}
+		.line_height, .stroke_width {
 			ranges[.length] = AcceptedTypeRange{
 				min: 0
 				max: math.max_f32
@@ -5496,6 +5510,7 @@ pub fn property_accepts_integer(property_id PropertyID, value i64) bool {
 
 pub fn property_accepts_length(property_id PropertyID, value Length) bool {
 	return match property_id {
+		.stroke_dashoffset { true }
 		.fit_tolerance { value.raw_value() >= 0 }
 
 		.baseline_shift { true }
@@ -5512,7 +5527,7 @@ pub fn property_accepts_length(property_id PropertyID, value Length) bool {
 		.background_position_x, .background_position_y, .bottom, .cx, .cy, .inset, .inset_block, .inset_block_end, .inset_block_start, .inset_inline, .inset_inline_end, .inset_inline_start, .left, .letter_spacing, .margin, .margin_block, .margin_block_end, .margin_block_start, .margin_bottom, .margin_inline, .margin_inline_end, .margin_inline_start, .margin_left, .margin_right, .margin_top, .outline_offset, .right, .text_decoration_thickness, .text_indent, .text_underline_offset, .top, .transform_origin, .translate, .vertical_align, .word_spacing, .x, .y {
 			true
 		}
-		.background_size, .block_size, .border_block_end_width, .border_block_start_width, .border_block_width, .border_bottom_left_radius, .border_bottom_right_radius, .border_bottom_width, .border_end_end_radius, .border_end_start_radius, .border_image_outset, .border_image_width, .border_inline_end_width, .border_inline_start_width, .border_inline_width, .border_left_width, .border_radius, .border_right_width, .border_spacing, .border_start_end_radius, .border_start_start_radius, .border_top_left_radius, .border_top_right_radius, .border_top_width, .border_width, .column_gap, .column_height, .column_rule_width, .column_width, .flex_basis, .font_size, .gap, .grid, .grid_auto_columns, .grid_auto_rows, .grid_template, .grid_template_columns, .grid_template_rows, .height, .inline_size, .line_height, .mask_size, .max_block_size, .max_height, .max_inline_size, .max_width, .min_block_size, .min_height, .min_inline_size, .min_width, .outline_width, .overflow_clip_margin, .overflow_clip_margin_block, .overflow_clip_margin_block_end, .overflow_clip_margin_block_start, .overflow_clip_margin_bottom, .overflow_clip_margin_inline, .overflow_clip_margin_inline_end, .overflow_clip_margin_inline_start, .overflow_clip_margin_left, .overflow_clip_margin_right, .overflow_clip_margin_top, .padding, .padding_block, .padding_block_end, .padding_block_start, .padding_bottom, .padding_inline, .padding_inline_end, .padding_inline_start, .padding_left, .padding_right, .padding_top, .perspective, .r, .row_gap, .rx, .ry, .shape_margin, .stroke_dashoffset, .stroke_width, .tab_size, .width {
+		.background_size, .block_size, .border_block_end_width, .border_block_start_width, .border_block_width, .border_bottom_left_radius, .border_bottom_right_radius, .border_bottom_width, .border_end_end_radius, .border_end_start_radius, .border_image_outset, .border_image_width, .border_inline_end_width, .border_inline_start_width, .border_inline_width, .border_left_width, .border_radius, .border_right_width, .border_spacing, .border_start_end_radius, .border_start_start_radius, .border_top_left_radius, .border_top_right_radius, .border_top_width, .border_width, .column_gap, .column_height, .column_rule_width, .column_width, .flex_basis, .font_size, .gap, .grid, .grid_auto_columns, .grid_auto_rows, .grid_template, .grid_template_columns, .grid_template_rows, .height, .inline_size, .line_height, .mask_size, .max_block_size, .max_height, .max_inline_size, .max_width, .min_block_size, .min_height, .min_inline_size, .min_width, .outline_width, .overflow_clip_margin, .overflow_clip_margin_block, .overflow_clip_margin_block_end, .overflow_clip_margin_block_start, .overflow_clip_margin_bottom, .overflow_clip_margin_inline, .overflow_clip_margin_inline_end, .overflow_clip_margin_inline_start, .overflow_clip_margin_left, .overflow_clip_margin_right, .overflow_clip_margin_top, .padding, .padding_block, .padding_block_end, .padding_block_start, .padding_bottom, .padding_inline, .padding_inline_end, .padding_inline_start, .padding_left, .padding_right, .padding_top, .perspective, .r, .row_gap, .rx, .ry, .shape_margin, .stroke_width, .tab_size, .width {
 			value.raw_value() >= 0
 		}
 		else { false }
@@ -5521,10 +5536,11 @@ pub fn property_accepts_length(property_id PropertyID, value Length) bool {
 
 pub fn property_accepts_number(property_id PropertyID, value f64) bool {
 	return match property_id {
+		.stroke_dashoffset { true }
 		.font_size_adjust {
 			value >= 0
 		}
-		.animation_iteration_count, .border_image_outset, .border_image_slice, .border_image_width, .flex_grow, .flex_shrink, .line_height, .stroke_dashoffset, .stroke_miterlimit, .stroke_width, .tab_size {
+		.animation_iteration_count, .border_image_outset, .border_image_slice, .border_image_width, .flex_grow, .flex_shrink, .line_height, .stroke_miterlimit, .stroke_width, .tab_size {
 			value >= 0
 		}
 		.cursor, .font_variation_settings {
@@ -5539,6 +5555,7 @@ pub fn property_accepts_number(property_id PropertyID, value f64) bool {
 
 pub fn property_accepts_percentage(property_id PropertyID, value Percentage) bool {
 	return match property_id {
+		.stroke_dashoffset { true }
 		.fit_tolerance { value.value() >= 0 }
 
 		.baseline_shift { true }
@@ -5552,7 +5569,7 @@ pub fn property_accepts_percentage(property_id PropertyID, value Percentage) boo
 		.background_position_x, .background_position_y, .bottom, .cx, .cy, .inset, .inset_block, .inset_block_end, .inset_block_start, .inset_inline, .inset_inline_end, .inset_inline_start, .left, .letter_spacing, .margin, .margin_block, .margin_block_end, .margin_block_start, .margin_bottom, .margin_inline, .margin_inline_end, .margin_inline_start, .margin_left, .margin_right, .margin_top, .right, .text_decoration_thickness, .text_indent, .text_underline_offset, .top, .transform_origin, .translate, .vertical_align, .word_spacing, .x, .y {
 			true
 		}
-		.background_size, .block_size, .border_bottom_left_radius, .border_bottom_right_radius, .border_end_end_radius, .border_end_start_radius, .border_image_slice, .border_image_width, .border_radius, .border_start_end_radius, .border_start_start_radius, .border_top_left_radius, .border_top_right_radius, .column_gap, .flex_basis, .font_size, .font_width, .gap, .grid, .grid_auto_columns, .grid_auto_rows, .grid_template, .grid_template_columns, .grid_template_rows, .height, .inline_size, .line_height, .mask_size, .max_block_size, .max_height, .max_inline_size, .max_width, .min_block_size, .min_height, .min_inline_size, .min_width, .padding, .padding_block, .padding_block_end, .padding_block_start, .padding_bottom, .padding_inline, .padding_inline_end, .padding_inline_start, .padding_left, .padding_right, .padding_top, .r, .row_gap, .rx, .ry, .shape_margin, .stroke_dashoffset, .stroke_width, .width {
+		.background_size, .block_size, .border_bottom_left_radius, .border_bottom_right_radius, .border_end_end_radius, .border_end_start_radius, .border_image_slice, .border_image_width, .border_radius, .border_start_end_radius, .border_start_start_radius, .border_top_left_radius, .border_top_right_radius, .column_gap, .flex_basis, .font_size, .font_width, .gap, .grid, .grid_auto_columns, .grid_auto_rows, .grid_template, .grid_template_columns, .grid_template_rows, .height, .inline_size, .line_height, .mask_size, .max_block_size, .max_height, .max_inline_size, .max_width, .min_block_size, .min_height, .min_inline_size, .min_width, .padding, .padding_block, .padding_block_end, .padding_block_start, .padding_bottom, .padding_inline, .padding_inline_end, .padding_inline_start, .padding_left, .padding_right, .padding_top, .r, .row_gap, .rx, .ry, .shape_margin, .stroke_width, .width {
 			value.value() >= 0
 		}
 		else { false }

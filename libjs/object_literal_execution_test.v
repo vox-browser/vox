@@ -23,7 +23,7 @@ fn test_object_literal_computed_keys_convert_before_value_and_only_once() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	assert literal_eval(mut vm, 'var order="";var key={toString:function(){order+="k";return "answer"}};var o={[key]:(order+="v",42)};order+":"+o.answer')!.as_string().str() == 'kv:42'
-	assert literal_eval(mut vm, 'var hit=0;try{var fail={[{toString:function(){throw 17}}]:hit++}}catch(e){hit+=e};hit')!.number == 17
+	assert literal_eval(mut vm, 'var hit=0;try{var fail={[{toString:function(){throw 17}}]:hit++}}catch(e){hit+=e};hit')!.as_double() == 17
 	assert literal_eval(mut vm, 'var symbol=Symbol("key");var value={[symbol]:42};value[symbol]+":"+(Object.getOwnPropertySymbols(value)[0]===symbol)')!.as_string().str() == '42:true'
 }
 

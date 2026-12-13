@@ -65,11 +65,11 @@ fn test_delete_preserves_symbol_keys_and_prototype_properties() {
 	}
 	assert execute_delete_source(mut vm, 'delete host[key];')!.as_bool()
 	assert !host.has_own_property(PropertyName.from_symbol(symbol))
-	assert host.get(mut vm, PropertyName.from_str('answer'))!.number == 42
+	assert host.get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 	assert execute_delete_source(mut vm, 'delete host.answer;')!.as_bool()
 	assert !host.has_own_property(PropertyName.from_str('answer'))
-	assert host.prototype?.get(mut vm, PropertyName.from_str('answer'))!.number == 17
-	assert execute_delete_source(mut vm, 'host.answer;')!.number == 17
+	assert host.prototype?.get(mut vm, PropertyName.from_str('answer'))!.as_double() == 17
+	assert execute_delete_source(mut vm, 'host.answer;')!.as_double() == 17
 }
 
 fn test_delete_errors_keep_the_original_throw_and_restore_execution_state() {
@@ -95,8 +95,8 @@ fn test_delete_errors_keep_the_original_throw_and_restore_execution_state() {
 	} else {
 		assert thrown_value(err).as_object().error_kind()? == .reference_error
 	}
-	assert host.get(mut vm, PropertyName.from_str('fixed'))!.number == 2
-	assert execute_delete_source(mut vm, 'host.answer;')!.number == 42
+	assert host.get(mut vm, PropertyName.from_str('fixed'))!.as_double() == 2
+	assert execute_delete_source(mut vm, 'host.answer;')!.as_double() == 42
 }
 
 fn test_delete_rejects_nullish_bases_before_computed_key_coercion() {
@@ -122,7 +122,7 @@ fn test_delete_rejects_nullish_bases_before_computed_key_coercion() {
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == .type_error
 			}
-			assert host.get(mut vm, PropertyName.from_str('answer'))!.number == 42
+			assert host.get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 		}
 	}
 	// A valid base still converts the key and preserves its original exception.
@@ -131,7 +131,7 @@ fn test_delete_rejects_nullish_bases_before_computed_key_coercion() {
 	} else {
 		assert thrown_value(err).as_i32() == 23
 	}
-	assert host.get(mut vm, PropertyName.from_str('answer'))!.number == 17
+	assert host.get(mut vm, PropertyName.from_str('answer'))!.as_double() == 17
 	assert vm.execution_context_stack().len == 1
 	assert vm.interpreter_stack().depth() == 0
 }

@@ -25,23 +25,42 @@
 // DEALINGS IN THE SOFTWARE.
 module encoding
 
+import os
+
+const source_utf8_word_scan = os.getenv('VOX_SOURCE_UTF8_WORD_SCAN') != '0'
+
 // Source lib.rs::in_inclusive_range8 uses wrapping_sub, including for inputs
 // below the lower bound. Keep its actual unsigned-byte classification.
 fn utf8_in_inclusive_range8(value u8, start u8, end u8) bool {
 	return u8(value - start) <= end - start
 }
 
-// Scalar encoding_rs utf_8.rs::utf8_valid_up_to. Source's manually inlined
+// encoding_rs utf_8.rs::utf8_valid_up_to. Source's manually inlined
 // next-lead continuations return to this loop; break 'outer returns read.
-// Its ASCII acceleration is lowered to the same scalar prefix scan, while
-// the exact Source mask predicates and four-byte/tail branch order remain.
+// The ASCII scan skips whole words before the existing scalar UTF-8 checks.
 fn source_utf8_valid_up_to(input []u8) int {
 	mut read := 0
+	bytes := unsafe { &u8(input.data) }
 	for {
 		// ascii.rs::validate_ascii: stop at the first non-ASCII byte or
 		// report the complete remaining ASCII input as valid.
-		for read < input.len && input[read] < 0x80 {
-			read++
+		if source_utf8_word_scan {
+			if read < input.len && unsafe { bytes[read] } < 0x80 {
+				for read <= input.len - 8 {
+					mut word := u64(0)
+					// The input may be an unaligned subview after a UTF-8 BOM.
+					unsafe { C.memcpy(&word, bytes + read, sizeof(word)) }
+					if word & u64(0x8080808080808080) != 0 { break }
+					read += 8
+				}
+				for read < input.len && unsafe { bytes[read] } < 0x80 {
+					read++
+				}
+			}
+		} else {
+			for read < input.len && input[read] < 0x80 {
+				read++
+			}
 		}
 		if read == input.len {
 			return input.len

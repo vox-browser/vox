@@ -50,7 +50,7 @@ fn test_typed_array_fill_all_kinds_shared_and_chunked_paths_preserve_offsets_and
 					else { -257.0 }
 				}
 
-				assert element.number == expected
+				assert element.as_double() == expected
 			}
 			assert buffer.read_bytes(0, uint(size)) == []u8{len: size, init: 0x77}
 			assert buffer.read_bytes(uint(size * 301), uint(size)) == []u8{len: size, init: 0x77}
@@ -69,7 +69,7 @@ fn test_typed_array_fill_float_signed_zero_clamping_relative_limits_and_empty_ra
 		typed_fill_call(mut vm, receiver, [Value.from_f64(2.5),
 			Value.from_i32(-3), Value.from_i32(-1)])!
 		for index in [1, 2] {
-			assert typed_array_get_element(array, CanonicalIndex.create(.index, u32(index))).number == if kind == .uint8_clamped {
+			assert typed_array_get_element(array, CanonicalIndex.create(.index, u32(index))).as_double() == if kind == .uint8_clamped {
 				2.0
 			} else {
 				2.5
@@ -83,14 +83,14 @@ fn test_typed_array_fill_float_signed_zero_clamping_relative_limits_and_empty_ra
 			Value.from_f64(math.inf(-1)), Value.from_f64(math.inf(1))])!
 		for index in 0 .. 4 {
 			value := typed_array_get_element(array, CanonicalIndex.create(.index, u32(index)))
-			assert value.number == 0
-			assert math.signbit(value.number) == (kind != .uint8_clamped)
+			assert value.as_double() == 0
+			assert math.signbit(value.as_double()) == (kind != .uint8_clamped)
 		}
 		typed_fill_call(mut vm, receiver, []Value{})!
 		assert if kind == .uint8_clamped {
-			typed_array_get_element(array, CanonicalIndex.create(.index, 0)).number == 0
+			typed_array_get_element(array, CanonicalIndex.create(.index, 0)).as_double() == 0
 		} else {
-			math.is_nan(typed_array_get_element(array, CanonicalIndex.create(.index, 0)).number)
+			math.is_nan(typed_array_get_element(array, CanonicalIndex.create(.index, 0)).as_double())
 		}
 	}
 }
@@ -147,7 +147,7 @@ fn test_typed_array_fill_coercion_order_and_fresh_bounds_even_for_an_empty_range
 		} else {
 			assert mode !in ['shrink', 'grow']
 			if mode.ends_with('throw') {
-				assert thrown_value(err).number == 99
+				assert thrown_value(err).as_double() == 99
 			} else {
 				assert thrown_value(err).as_object().error_message()?.str().contains('bounds')
 			}

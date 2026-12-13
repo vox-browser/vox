@@ -78,7 +78,7 @@ fn (mut copy ParsedSelectorCopy) prepare_pseudo_class(source PseudoClassSelector
 }
 
 fn (mut copy ParsedSelectorCopy) prepare_pseudo_element(source PseudoElementSelector) {
-	if selector := source.compound_selector { copy.prepare(selector) }
+	if selector := source.argument_selector() { copy.prepare(selector) }
 }
 
 fn (mut copy ParsedSelectorCopy) prepare_simple(source &SimpleSelector) {
@@ -118,27 +118,21 @@ fn own_parsed_selector_strings(source []string) []string {
 fn (mut copy ParsedSelectorCopy) pseudo_class(source PseudoClassSelector) PseudoClassSelector {
 	mut selectors := []Selector{cap: source.argument_selector_list.selectors.len}
 	for selector in source.argument_selector_list.selectors { selectors << copy.selector(selector) }
-	mut ident := ?PseudoClassIdent(none)
-	if value := source.ident {
-		ident = PseudoClassIdent{ ...value, string_value: value.string_value.clone() }
-	}
 	return PseudoClassSelector{
 		...source
 		argument_selector_list: SelectorList{ selectors: selectors }
 		languages:              own_parsed_selector_strings(source.languages)
-		ident:                  ident
+		ident:                  PseudoClassIdent{ ...source.ident, string_value: source.ident.string_value.clone() }
 		levels:                 source.levels.clone()
 	}
 }
 
 fn (mut copy ParsedSelectorCopy) pseudo_element(source PseudoElementSelector) PseudoElementSelector {
-	mut compound := ?Selector(none)
-	if value := source.compound_selector { compound = copy.selector(value) }
 	return PseudoElementSelector{
 		...source
 		name:              source.name.clone()
 		pt_name_selector:  PseudoElementPTNameSelector{ ...source.pt_name_selector, value: source.pt_name_selector.value.clone() }
-		compound_selector: compound
+		compound_selector: copy.selector(source.compound_selector)
 		ident_list:        own_parsed_selector_strings(source.ident_list)
 	}
 }
@@ -194,9 +188,7 @@ fn (mut copy ParsedSelectorCopy) selector(source Selector) Selector {
 	}
 	// Recompute the derived pseudo-element snapshot from the owned graph, so its
 	// nested selector/ident vectors cannot point back into construction storage.
-	mut result := create_selector(source.data_.text.clone(), compounds)
-	result.data_.specificity = source.data_.specificity
-	result.data_.sibling_invalidation_distance = source.data_.sibling_invalidation_distance
+	result := create_selector(source.data_.text.clone(), compounds)
 	entry.data = result.data_
 	return result
 }

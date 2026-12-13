@@ -22,7 +22,9 @@ fn test_position_try_rule_lookup_uses_layers_and_ancestor_tree_scopes() {
 	shadow.as_node().append_child(inside.as_node())!
 	add_shadow_root_author_style_sheet(shadow,'@position-try --shadow{left:400px}')
 	mut computed_inside := dom.AbstractElement.new(inside,none)
-	computer.recompute_style(mut computed_inside)
+	style := computer.recompute_style(mut computed_inside)
+	assert (style.position_try_reference_scope_ != none) == retain_eager_position_try_reference_scope
+	assert position_try_rule_for_element(computed_inside,'--shadow')?.style()?.get_property_value('left') == '400px'
 	assert position_try_rule_for_element(computed_inside,'--doc')?.style()?.get_property_value('left') == '200px'
 	assert position_try_rule_for_element(abstract,'--shadow') == none
 }
@@ -78,6 +80,7 @@ fn test_position_try_part_rule_keeps_the_exposing_document_scope() {
 	mut element := dom.AbstractElement.new(part,none)
 	computed := computer.recompute_style(mut element)
 	assert computed.property(.position_try_fallbacks,.yes)?.css_text == '--a'
+	assert voidptr(computed.position_try_reference_scope_?) == voidptr(css_style_scope_for_document(document))
 	rule := position_try_rule_for_element(element,'--a') or { panic('a') }
 	assert rule.style()?.get_property_value('left') == '1px'
 }

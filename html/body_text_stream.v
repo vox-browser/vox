@@ -15,8 +15,8 @@ fn create_utf8_text_decoder_transform(realm streams.StreamRealm) !&streams.Trans
 		transform: fn [mut decoder, realm] (chunk streams.Value) ![]streams.Value {
 			bytes := if chunk.kind == .bytes { chunk.bytes_ } else {
 				value := chunk.runtime_value_ or { return error('TypeError: Expected a Uint8Array chunk') }
-				copy := realm.uint8_array_bytes or { return error('TypeError: Missing byte realm') }
-				actual := copy(value)!
+				copied := realm.uint8_array_bytes or { return error('TypeError: Missing byte realm') }
+				actual := copied(value)!
 				actual.bytes or { return error('TypeError: Expected a Uint8Array chunk') }
 			}
 			text := decoder.decode_chunk(bytes)!

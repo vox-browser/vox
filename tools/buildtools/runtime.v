@@ -27,6 +27,24 @@ fn wrap_function(source string, signature string, before string, after string) !
 	return source[..start] + signature + ' {\n' + before + body + after + '}\n' + source[end..]
 }
 
+// V bfc44fbd85 moved the closure runtime's bookkeeping, including the live
+// map that holds every closure's captured context, to the C heap under
+// -prealloc. Vox's JS heap collector scans arena blocks, not the C heap, so
+// contexts it allocated became unreachable and were collected while their
+// closures were still callable (YouTube crashed reading performance.timing).
+// Keep that bookkeeping in the registered closure metadata arena, as before.
+fn closure_bookkeeping_in_metadata_arena(source string) !string {
+	heap_begin := '\$if prealloc {\n\t\treturn unsafe { prealloc_heap_begin() }\n\t} \$else \$if !no_builtin_arena ? {'
+	heap_end := '\$if prealloc {\n\t\tunsafe { prealloc_heap_end(previous) }\n\t} \$else \$if !no_builtin_arena ? {'
+	arena_only := '\$if !prealloc && !no_builtin_arena ? {'
+	if !source.contains('prealloc_heap_') { return source }
+	if source.count(heap_begin) != 1 || source.count(heap_end) != 1
+		|| source.count('prealloc_heap_') != 2 {
+		return error('Unsupported adapter source: closure allocator heap scope')
+	}
+	return source.replace(heap_begin, arena_only).replace(heap_end, arena_only)
+}
+
 fn glyph_index_initializer(source string) !string {
 	start, end := function_span(source, 'pub fn (mut tf TTF_File) init()')!
 	original := source[start..end].all_after('{').trim_string_right('}')
@@ -123,10 +141,119 @@ fn patch_allocator(allocation string, prealloc string) !(string, string) {
 		return error('Unsupported V allocator: bounded v_realloc cannot be staged')
 	}
 	start, end := function_span(allocation, 'pub fn v_realloc(b &u8, n int) &u8')!
-	body := replace_once(allocation[start..end], 'new_ptr = malloc(n)\n\t\t\tC.memcpy(new_ptr, b, n)', 'copy_size := prealloc_realloc_copy_size(b, n)\n\t\t\tnew_ptr = malloc(n)\n\t\t\tif copy_size > 0 { C.memcpy(new_ptr, b, copy_size) }')!
+	// Keep the indentation V uses: bfc44fbd85 nested the copy one level deeper.
+	function := allocation[start..end]
+	allocate := 'new_ptr = malloc(n)'
+	copy_call := 'C.memcpy(new_ptr, b, n)'
+	at := function.index(allocate) or { -1 }
+	copy_at := function.index(copy_call) or { -1 }
+	if at < 0 || copy_at < at || function.count(allocate) != 1 || function.count(copy_call) != 1
+		|| function[at + allocate.len..copy_at].trim_space() != '' {
+		return error('Unsupported adapter source: expected one ${allocate}')
+	}
+	indent := function[..at].all_after_last('\n')
+	between := function[at + allocate.len..copy_at]
+	body := function[..at] + 'copy_size := prealloc_realloc_copy_size(b, n)\n' + indent + allocate + between +
+		'if copy_size > 0 { C.memcpy(new_ptr, b, copy_size) }' + function[copy_at + copy_call.len..]
 	helper := read(join(root_dir(), 'tools/prealloc_runtime/bounded_realloc.c.v'))!
 	return allocation[..start] + body + allocation[end..], prealloc + '\n' + helper.all_after('module builtin\n')
 }
+
+// Diagnostic builds (`-d prealloc_alloc_hook`, VOX_PREALLOC_SAMPLER=1) report
+// every bump allocation to tools/prealloc_allocation_sampler.c, which samples
+// those from a thread's base arena.
+fn add_allocation_hook(prealloc string) !string {
+	if prealloc.contains('v_prealloc_base_alloc_hook') { return prealloc }
+	start, end := function_span(prealloc, 'fn vmemory_block_malloc_aligned(n int, align int) &u8') or {
+		return error('Unsupported V allocator: the allocation hook cannot be staged')
+	}
+	body := replace_once(prealloc[start..end], '\t\treturn res\n',
+		'\t\t\$if prealloc_alloc_hook ? {\n\t\t\t// Scoped allocations pass a negative size and their scope: the sampler\n\t\t\t// counts the never-reset base arena unless asked for one scope.\n\t\t\tC.v_prealloc_base_alloc_hook(res, if mb.is_scope { -i64(n) } else { i64(n) }, if mb.is_scope { voidptr(mb.scope) } else { nil })\n\t\t}\n\t\treturn res\n')!
+	return prealloc[..start] + body + prealloc[end..] + '\n\$if prealloc_alloc_hook ? {\n\t#include "@DIR/prealloc_alloc_hook.h"\n}\n\nfn C.v_prealloc_base_alloc_hook(pointer voidptr, size i64, scope voidptr)\n'
+}
+
+// `-d vox_js_heap` (platform/js_heap.c): main-thread base-arena allocations
+// made while LibJS executes come from a collected heap, and every arena block
+// is registered so the collector can scan arena memory as roots.
+fn add_js_heap_routing(prealloc string) !string {
+	if prealloc.contains('vox_js_heap_routing') {
+		if prealloc.contains('C.vox_js_heap_routes_allocation(') { return prealloc }
+		routed := replace_once(prealloc, 'C.vox_js_heap_routes_scope(voidptr(mb.scope))',
+			'C.vox_js_heap_routes_allocation(voidptr(mb.scope), i64(n))')!
+		return replace_once(routed, 'fn C.vox_js_heap_routes_scope(scope voidptr) int',
+			'fn C.vox_js_heap_routes_allocation(scope voidptr, bytes i64) int')!
+	}
+	mut result := prealloc
+	malloc_start, malloc_end := function_span(result, 'fn vmemory_block_malloc_aligned(n int, align int) &u8') or {
+		return error('Unsupported V allocator: the JavaScript heap cannot be staged')
+	}
+	routed := replace_once(result[malloc_start..malloc_end], '\t\tmut mb := vmemory_block_current_or_new()\n',
+		'\t\tmut mb := vmemory_block_current_or_new()\n\t\t\$if vox_js_heap ? {\n\t\t\tif !mb.is_scope && align <= 16 && C.vox_js_heap_routing() != 0 {\n\t\t\t\trouted := &u8(C.vox_js_heap_malloc(i64(n)))\n\t\t\t\t\$if prealloc_alloc_hook ? {\n\t\t\t\t\tC.v_prealloc_base_alloc_hook(routed, i64(n), nil)\n\t\t\t\t}\n\t\t\t\treturn routed\n\t\t\t}\n\t\t\tif mb.is_scope && align <= 16 && C.vox_js_heap_routes_allocation(voidptr(mb.scope), i64(n)) != 0 {\n\t\t\t\tcollected := &u8(C.vox_js_heap_malloc_untracked(i64(n)))\n\t\t\t\t\$if prealloc_alloc_hook ? {\n\t\t\t\t\tC.v_prealloc_base_alloc_hook(collected, -i64(n), voidptr(mb.scope))\n\t\t\t\t}\n\t\t\t\treturn collected\n\t\t\t}\n\t\t}\n')!
+	result = result[..malloc_start] + routed + result[malloc_end..]
+	new_start, new_end := function_span(result, 'fn vmemory_block_new_sized(prev &VMemoryBlock, at_least int, align int, min_block_size int) &VMemoryBlock') or {
+		return error('Unsupported V allocator: arena blocks cannot be registered')
+	}
+	registered := replace_once(result[new_start..new_end], '\treturn v\n}',
+		'\t\$if vox_js_heap ? {\n\t\tC.vox_js_heap_add_block(v)\n\t}\n\treturn v\n}')!
+	result = result[..new_start] + registered + result[new_end..]
+	free_signature := 'fn vmemory_block_free(mb &VMemoryBlock) {\n'
+	if result.count(free_signature) != 1 {
+		return error('Unsupported V allocator: arena blocks cannot be unregistered')
+	}
+	result = result.replace(free_signature, free_signature + '\t\$if vox_js_heap ? {\n\t\tC.vox_js_heap_remove_block(mb)\n\t}\n')
+	vinit_start, vinit_end := function_span(result, 'fn prealloc_vinit() {') or {
+		return error('Unsupported V allocator: the JavaScript heap cannot start')
+	}
+	started := replace_once(result[vinit_start..vinit_end], '\t\tat_exit(prealloc_vcleanup) or {}\n',
+		'\t\tat_exit(prealloc_vcleanup) or {}\n\t\t\$if vox_js_heap ? {\n\t\t\tC.vox_js_heap_start()\n\t\t}\n')!
+	result = result[..vinit_start] + started + result[vinit_end..]
+	thread_start, thread_end := function_span(result, 'fn vmemory_block_init_thread() &VMemoryBlock {') or {
+		return error('Unsupported V allocator: threads cannot register with the JavaScript heap')
+	}
+	thread_registered := replace_once(result[thread_start..thread_end], '\t\tg_memory_block = mb\n',
+		'\t\tg_memory_block = mb\n\t\t\$if vox_js_heap ? {\n\t\t\tC.vox_js_heap_register_thread()\n\t\t}\n')!
+	result = result[..thread_start] + thread_registered + result[thread_end..]
+	finish_start, finish_end := function_span(result, 'fn prealloc_scope_finish_if_ready(scope &VPreallocScope) {') or {
+		return error('Unsupported V allocator: freed scopes cannot be reported')
+	}
+	forgotten := replace_once(result[finish_start..finish_end], '\t\tC.free(scope.ranges)\n',
+		'\t\t\$if vox_js_heap ? {\n\t\t\tC.vox_js_heap_forget_scope(scope)\n\t\t}\n\t\tC.free(scope.ranges)\n')!
+	result = result[..finish_start] + forgotten + result[finish_end..]
+	return result + '\n\$if vox_js_heap ? {\n\t#include "@DIR/vox_js_heap.h"\n}\n\nfn C.vox_js_heap_start()\nfn C.vox_js_heap_forget_scope(scope voidptr)\nfn C.vox_js_heap_register_thread()\nfn C.vox_js_heap_routing() int\nfn C.vox_js_heap_routes_allocation(scope voidptr, bytes i64) int\nfn C.vox_js_heap_malloc_untracked(size i64) voidptr\nfn C.vox_js_heap_malloc(size i64) voidptr\nfn C.vox_js_heap_add_block(block voidptr)\nfn C.vox_js_heap_remove_block(block voidptr)\nfn C.vox_js_heap_available(pointer voidptr) i64\n'
+}
+
+// Preserve the pointer-free contract of malloc_noscan (including V string
+// buffers) when the staged allocator routes the buffer to the collected heap.
+fn add_js_heap_noscan(allocation string, prealloc string) !(string, string) {
+	if prealloc.contains('fn vmemory_block_malloc_with_scan(') { return allocation, prealloc }
+	noscan := 'pub fn malloc_noscan(n int) &u8'
+	start, end := function_span(allocation, noscan)!
+	buffer := replace_once(allocation[start..end], 'return unsafe { prealloc_malloc(n) }',
+		'\$if vox_js_heap ? {\n\t\t\treturn unsafe { vmemory_block_malloc_with_scan(n, vmemory_effective_align(0), false) }\n\t\t}\n\t\treturn unsafe { prealloc_malloc(n) }')!
+	mut alloc := allocation[..start] + buffer + allocation[end..]
+	// Older V versions allocate string buffers through malloc_noscan directly.
+	if alloc.contains('fn malloc_string_buffer(n int) &u8') {
+		string_start, string_end := function_span(alloc, 'fn malloc_string_buffer(n int) &u8')!
+		string_buffer := replace_once(alloc[string_start..string_end],
+			'return unsafe { vmemory_block_malloc_aligned(n, 1) }',
+			'\$if vox_js_heap ? {\n\t\t\treturn unsafe { vmemory_block_malloc_with_scan(n, 1, false) }\n\t\t}\n\t\treturn unsafe { vmemory_block_malloc_aligned(n, 1) }')!
+		alloc = alloc[..string_start] + string_buffer + alloc[string_end..]
+	}
+	signature := 'fn vmemory_block_malloc_aligned(n int, align int) &u8'
+	malloc_start, malloc_end := function_span(prealloc, signature)!
+	mut routed := replace_once(prealloc[malloc_start..malloc_end], signature,
+		signature + ' {\n\treturn unsafe { vmemory_block_malloc_with_scan(n, align, true) }\n}\n\n@[inline; unsafe]\nfn vmemory_block_malloc_with_scan(n int, align int, scan bool) &u8')!
+	routed = replace_once(routed, 'routed := &u8(C.vox_js_heap_malloc(i64(n)))',
+		'routed := &u8(if scan { C.vox_js_heap_malloc(i64(n)) } else { C.vox_js_heap_malloc_atomic(i64(n)) })')!
+	routed = replace_once(routed, 'collected := &u8(C.vox_js_heap_malloc_untracked(i64(n)))',
+		'collected := &u8(if scan { C.vox_js_heap_malloc_untracked(i64(n)) } else { C.vox_js_heap_malloc_untracked_atomic(i64(n)) })')!
+	staged := prealloc[..malloc_start] + routed + prealloc[malloc_end..] +
+		'\nfn C.vox_js_heap_malloc_atomic(size i64) voidptr\nfn C.vox_js_heap_malloc_untracked_atomic(size i64) voidptr\n'
+	return alloc, staged
+}
+
+// V declares no C prototype for the hook; the sampler defines it.
+const prealloc_alloc_hook_header = '#include <stdint.h>\nvoid v_prealloc_base_alloc_hook(void *pointer, int64_t size, void *scope);\n'
 
 // The bounds checks V emits for fixed-array indexes, as V defines them in
 // builtin.c.v. When every one is found unchanged they are replaced by
@@ -168,7 +295,9 @@ fn prepare_prealloc(selected string, output_root string) !string {
 	defer { remove(tmp) or {} }
 	vlib := compiler_vlib(resolved, tmp)!
 	builtin := join(vlib, 'builtin')
-	allocation, prealloc := patch_allocator(read(join(builtin, 'allocation.c.v'))!, read(join(builtin, 'prealloc.c.v'))!)!
+	bounded_allocation, bounded_prealloc := patch_allocator(read(join(builtin, 'allocation.c.v'))!, read(join(builtin, 'prealloc.c.v'))!)!
+	routed := add_js_heap_routing(add_allocation_hook(bounded_prealloc)!)!
+	allocation, prealloc := add_js_heap_noscan(bounded_allocation, routed)!
 	mut inputs := map[string]string{}
 	mut owned := map[string]string{}
 	for path in listing(builtin)! {
@@ -182,6 +311,8 @@ fn prepare_prealloc(selected string, output_root string) !string {
 	}
 	owned['builtin/allocation.c.v'] = allocation
 	owned['builtin/prealloc.c.v'] = prealloc
+	owned['builtin/prealloc_alloc_hook.h'] = prealloc_alloc_hook_header
+	owned['builtin/vox_js_heap.h'] = read(join(root_dir(), 'platform/js_heap.h'))!
 	owned['builtin/closure/closure_prealloc_metadata.c.v'] = read(join(root_dir(), 'tools/prealloc_runtime/closure_prealloc_metadata.c.v'))!
 	builtin_c_path := join(builtin, 'builtin.c.v')
 	if os.is_file(builtin_c_path) {
@@ -204,6 +335,8 @@ fn prepare_prealloc(selected string, output_root string) !string {
 		} else if os.file_name(name) in ['closure_nix.c.v', 'closure_windows.c.v'] {
 			text = wrap_function(text, 'fn closure_mtx_lock_platform()', '', '\tclosure_metadata_enter()\n')!
 			text = wrap_function(text, 'fn closure_mtx_unlock_platform()', '\tclosure_metadata_leave()\n', '')!
+		} else if os.file_name(name) == 'closure_allocator.c.v' {
+			text = closure_bookkeeping_in_metadata_arena(text)!
 		}
 		owned[name] = text
 	}

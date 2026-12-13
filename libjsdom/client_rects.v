@@ -63,7 +63,7 @@ fn (list &ClientRectList) own_property_keys() []libjs.PropertyName {
 fn (host &Host) client_rect_list_receiver(mut vm libjs.VM) !&geometry.DOMRectList {
 	host.require_open(mut vm)!
 	if vm.this_value().is_object() {
-		if provider := vm.this_value().as_object().host_properties {
+		if provider := vm.this_value().as_object().exotic_object_slots().host_properties {
 			if provider is ClientRectList {
 				if voidptr(provider.host) == voidptr(host) { return provider.native }
 			}
@@ -78,8 +78,8 @@ fn (mut host Host) wrap_client_rect_list(rects []&geometry.DOMRect) libjs.Value 
 	mut object := libjs.Object.create(host.realm, host.client_rect_list_prototype)
 	object.class_name = 'DOMRectList'
 	provider := &ClientRectList{ host: &host, native: geometry.DOMRectList.create(rects) }
-	object.host_properties = libjs.HostProperties(provider)
-	object.legacy_platform_object = &libjs.LegacyPlatformObject{ indexed_properties: libjs.LegacyIndexedProperties(provider) }
+	object.mut_exotic_slots().host_properties = libjs.HostProperties(provider)
+	object.mut_exotic_slots().legacy_platform_object = &libjs.LegacyPlatformObject{ indexed_properties: libjs.LegacyIndexedProperties(provider) }
 	return libjs.Value.from_object(object)
 }
 
@@ -119,7 +119,7 @@ fn (mut host Host) install_client_rects() ! {
 			return libjs.Value.from_f64(rect_coordinate(host.dom_rect_receiver(mut vm)!.as_read_only(), name))
 		}, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			mut native := host.dom_rect_receiver(mut vm)!
-			value := vm.argument(0).to_number(mut vm)!.number
+			value := vm.argument(0).to_number(mut vm)!.as_double()
 			match name {
 				'x' { native.set_x(value) }
 				'y' { native.set_y(value) }

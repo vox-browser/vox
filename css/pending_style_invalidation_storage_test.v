@@ -58,6 +58,7 @@ fn test_pending_native_style_plans_survive_descendant_and_sibling_dispatch() {
 				panic('missing descendant invalidation')
 			}
 			assert pending.len > 0
+			assert !document.native_storage().arena.contains(pending.data)
 			match_properties := pending[0].rule.match_set.properties
 			assert match_properties.len > 0
 			assert !document.native_storage().arena.contains(match_properties.data)

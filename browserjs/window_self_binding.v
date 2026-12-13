@@ -30,3 +30,22 @@ fn window_self_binding_factory() string {
  };
 })()'
 }
+
+// YouTube's ShadyDOM saves EventTarget methods on the prototype and later
+// retrieves them through window. JSC's ordinary global cannot inherit from
+// Window.prototype, so forward the polyfill's window event methods explicitly.
+fn youtube_window_event_compatibility_factory() string {
+	return r'(function(window){
+ const prototype=window.Window.prototype,define=Object.defineProperty;
+ for(const prefix of ["__shady_native_","__shady_"]){
+  for(const method of ["addEventListener","removeEventListener","dispatchEvent"]){
+   const name=prefix+method;
+   define(window,name,{
+    get(){return prototype[name]},
+    set(value){define(window,name,{value,writable:true,configurable:true,enumerable:true})},
+    configurable:true
+   });
+  }
+ }
+})'
+}

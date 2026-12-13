@@ -34,8 +34,20 @@ fn test_ascii_punctuators_preserve_token_and_eof_positions() {
 		';': TokenType.semicolon
 		'=': TokenType.equals
 		'=>': TokenType.arrow
+		'==': TokenType.equals_equals
 		'===': TokenType.equals_equals_equals
+		'!=': TokenType.exclamation_mark_equals
+		'!==': TokenType.exclamation_mark_equals_equals
+		'>>': TokenType.shift_right
+		'>>=': TokenType.shift_right_equals
+		'>>>': TokenType.unsigned_shift_right
 		'>>>=': TokenType.unsigned_shift_right_equals
+		'<<=': TokenType.shift_left_equals
+		'...': TokenType.triple_dot
+		'**=': TokenType.double_asterisk_equals
+		'&&=': TokenType.double_ampersand_equals
+		'||=': TokenType.double_pipe_equals
+		'??=': TokenType.double_question_mark_equals
 	} {
 		mut lexer := Lexer.new(utf16(spelling), 1, 0)
 		token := lexer.next()
@@ -47,6 +59,21 @@ fn test_ascii_punctuators_preserve_token_and_eof_positions() {
 		assert eof.value_start == u32(spelling.len)
 		assert eof.line_column == u32(spelling.len + 1)
 	}
+}
+
+fn test_optional_chain_punctuator_leaves_decimal_literals_and_unicode_properties_intact() {
+	mut decimal := Lexer.new(utf16('?.3'), 1, 0)
+	assert decimal.next().token_type == .question_mark
+	literal := decimal.next()
+	assert literal.token_type == .numeric_literal
+	assert literal.value_start == 1
+	assert literal.value_len == 2
+
+	mut property := Lexer.new(utf16('?.λ'), 1, 0)
+	assert property.next().token_type == .question_mark_period
+	identifier := property.next()
+	assert identifier.token_type == .identifier
+	assert identifier.value_start == 2
 }
 
 fn test_ascii_punctuator_keeps_crlf_trivia_and_the_following_unicode_unit() {
@@ -63,6 +90,33 @@ fn test_ascii_punctuator_keeps_crlf_trivia_and_the_following_unicode_unit() {
 	assert identifier.line_number == 2
 	assert identifier.line_column == 5
 	assert identifier.value_start == 7
+}
+
+fn test_trivia_line_flag_distinguishes_space_from_comment_line_breaks() {
+	for text, has_line in {
+		'a \t/* ordinary */ b': false
+		'a \u00a0\ufeff b': false
+		'a /* comment\r\n */ b': true
+		'a /* 🙂\u2028 */ b': true
+		'a // line comment\r\nb': true
+		'a \t\r': true
+		'a // line comment\u2028': true
+		'a /* unterminated\u2029': true
+		'a \t': false
+	} {
+		mut lexer := Lexer.new(utf16(text), 1, 0)
+		assert lexer.next().token_type == .identifier
+		assert lexer.peek().trivia_has_line_terminator == has_line, text
+		assert lexer.next().trivia_has_line_terminator == has_line, text
+	}
+
+	// A lexer may restart at the LF whose preceding CR is outside the slice.
+	mut restarted := Lexer.new_at_offset(utf16('a\r\nb'), 2, 2, 1)
+	token := restarted.next()
+	assert token.token_type == .identifier
+	assert token.line_number == 2
+	assert token.trivia_has_line_terminator
+	assert token.trivia_len == 1
 }
 
 fn test_string_spans_keep_unicode_lines_and_lookahead_positions() {

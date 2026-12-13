@@ -107,7 +107,7 @@ fn (mut host Host) install_custom_elements() ! {
 				result := owner.registry_operation(mut vm, name, capability) or {
 					exception := owner.dom_error(mut vm, err)
 					if !libjs.is_throw_completion(exception) { return exception }
-					libjs.call(mut vm, capability.reject, libjs.js_undefined(), [libjs.thrown_value(exception)])!
+					capability.settle(mut vm, true, libjs.thrown_value(exception))!
 					return capability.promise
 				}
 				return result
@@ -156,7 +156,7 @@ fn (mut host Host) registry_operation(mut vm libjs.VM, name string, capability ?
 		if !html.is_valid_custom_element_name(key) { return error('SyntaxError: Invalid custom element name') }
 		if id := binding.native.get(key) {
 			constructor := binding.constructors[id] or { return vm.throw_error(.type_error, 'Constructor belongs to another realm') }
-			libjs.call(mut vm, pending.resolve, libjs.js_undefined(), [constructor])!
+			pending.settle(mut vm, false, constructor)!
 			return pending.promise
 		}
 		if existing := binding.pending[key] { return existing.promise }
@@ -182,7 +182,7 @@ fn (mut host Host) registry_operation(mut vm libjs.VM, name string, capability ?
 	binding.metadata[id] = captured
 	if pending := binding.pending[key] {
 		binding.pending.delete(key)
-		libjs.call(mut vm, pending.resolve, libjs.js_undefined(), [constructor])!
+		pending.settle(mut vm, false, constructor)!
 	}
 	host.drain_custom_elements()
 	return libjs.js_undefined()

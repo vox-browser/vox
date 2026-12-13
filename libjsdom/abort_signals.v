@@ -66,7 +66,7 @@ fn (mut host Host) install_abort_signals() ! {
 	mut signal_prototype := libjs.Object.create(host.realm, host.event_target_prototype)
 	host.abort_controller_prototype, host.abort_signal_prototype = controller_prototype, signal_prototype
 	for name, prototype in {'AbortController': controller_prototype, 'AbortSignal': signal_prototype} {
-		mut object := prototype
+		mut object := unsafe { prototype }
 		object.define_direct_property(libjs.PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()), libjs.Value.from_string(vm.create_string_from_str(name)), libjs.attribute_configurable)
 	}
 	construct := fn [host] (mut vm libjs.VM, new_target &libjs.Object) !&libjs.Object {
@@ -86,7 +86,7 @@ fn (mut host Host) install_abort_signals() ! {
 		fn (mut vm libjs.VM) !libjs.Value { return vm.throw_error(.type_error, 'Illegal AbortSignal constructor') },
 		fn (mut vm libjs.VM, _ &libjs.Object) !&libjs.Object { return vm.throw_error(.type_error, 'Illegal AbortSignal constructor') }, 0, libjs.PropertyName.from_str('AbortSignal')).object
 	for name, constructor in {'AbortController': controller, 'AbortSignal': signal} {
-		mut function := constructor
+		mut function := unsafe { constructor }
 		mut prototype := if name == 'AbortController' { controller_prototype } else { signal_prototype }
 		function.define_direct_property(libjs.PropertyName.from_str('prototype'), libjs.Value.from_object(prototype), 0)
 		prototype.define_direct_property(libjs.PropertyName.from_str('constructor'), libjs.Value.from_object(constructor), libjs.attribute_writable | libjs.attribute_configurable)
@@ -144,7 +144,7 @@ fn (mut host Host) install_abort_signals() ! {
 	host.method_attributes(mut signal, 'timeout', 1, fn [host] (mut vm libjs.VM) !libjs.Value {
 		host.require_open(mut vm)!
 		if vm.argument_count() == 0 { return vm.throw_error(.type_error, 'AbortSignal.timeout requires milliseconds') }
-		number := vm.argument(0).to_number(mut vm)!.number
+		number := vm.argument(0).to_number(mut vm)!.as_double()
 		milliseconds := webidl.convert_to_int(webidl.number_value(number), 64, false, .yes, .no) or { return vm.throw_error(.type_error, err.msg()) }
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }

@@ -256,11 +256,12 @@ fn scroll_target_rect_into_view(document &Document, first_ancestor ?&Node, initi
 		} else if scrolling_box.is_document() {
 			// FIXME: The pinned caller has not wired root-element association;
 			// the existing Navigable viewport operation owns that source boundary.
-			navigable := scrolling_box.document().navigable() or { panic('VERIFY(viewport navigable)') }
-			scroll := navigable.perform_a_scroll_of_the_viewport_with_options(position, behavior,
-				ScrollSnapSelectionStrategy_{})
-			ancestor_promises << scroll.webidl_promise() or {
-				panic('VERIFY(owning viewport scroll capability)')
+			if navigable := scrolling_box.document().navigable() {
+				scroll := navigable.perform_a_scroll_of_the_viewport_with_options(position, behavior,
+					ScrollSnapSelectionStrategy_{})
+				ancestor_promises << scroll.webidl_promise() or {
+					panic('VERIFY(owning viewport scroll capability)')
+				}
 			}
 		}
 		if stop_at := container {

@@ -212,7 +212,7 @@ fn test_websocket_frames_and_targets() {
 	}
 	// RFC 6455 section 1.3 example key.
 	assert websocket_accept_value('dGhlIHNhbXBsZSBub25jZQ==') == 's3pPLMBiTxaQ9kYGzzhZRbK+xOo='
-	frame := websocket_frame(1, 'Hello'.bytes())
+	frame := websocket_frame(1, 'Hello'.bytes())!
 	assert frame[0] == 0x81 && frame[1] == 0x85 && frame.len == 2 + 4 + 5
 	mask := frame[2..6]
 	assert [frame[6] ^ mask[0], frame[7] ^ mask[1], frame[8] ^ mask[2], frame[9] ^ mask[3], frame[10] ^ mask[0]].bytestr() == 'Hello'

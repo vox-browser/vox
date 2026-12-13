@@ -1,4 +1,5 @@
 import ctypes
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -8,9 +9,9 @@ from threading import Barrier
 import unittest
 from unittest.mock import patch
 
-from libjs_capture_native_compiler import C_FLAGS, capture_compile
-from libjs_pack_native_cache import (compile_captured_batch, digest, libraries_from_trace,
-                                    link_group, pack_cache, pack_from_benchmark)
+from libjs_capture_native_compiler import BULK_C_FLAGS, C_FLAGS, capture_compile
+from libjs_pack_native_cache import (BATCH_RECEIPT_HEADER, compile_captured_batch, digest,
+                                    libraries_from_trace, link_group, pack_cache, pack_from_benchmark)
 
 
 class CacheTraceTests(unittest.TestCase):
@@ -90,6 +91,22 @@ class PackNativeCacheTests(unittest.TestCase):
     def pack(self):
         return pack_cache(self.cache, self.abi, self.objects, self.receipt, self.selected, self.output)
 
+    def test_grouping_leaves_mapped_artifacts_and_their_records_intact(self):
+        key = "c" * 64
+        artifact = self.directory / ("d" * 64 + ".voxjit")
+        artifact.write_bytes(b"mapped operands")
+        batch = self.directory / "batches-v1"
+        batch.mkdir()
+        data = f"{BATCH_RECEIPT_HEADER}\n{self.abi}\n{artifact.name}\n{digest(artifact)}\n{key}\n".encode()
+        (batch / (hashlib.sha256(data).hexdigest() + ".batch")).write_bytes(data)
+        report = self.pack()
+        output = self.output / self.abi
+        self.assertEqual(report["libraries"], 3)
+        self.assertEqual((output / artifact.name).read_bytes(), artifact.read_bytes())
+        record = json.loads((output / (key + ".json")).read_text())
+        self.assertEqual((record["library"], record["library_sha256"], record["symbol"]),
+                         (artifact.name, digest(artifact), 0))
+
     def test_reopens_all_entries_with_preserved_keys_and_digests(self):
         initial = {file.name: digest(file) for file in self.directory.iterdir()}
         report = self.pack()
@@ -111,6 +128,22 @@ class PackNativeCacheTests(unittest.TestCase):
         self.assertEqual((output / f"{3:064x}.json").read_bytes(),
                          (self.directory / f"{3:064x}.json").read_bytes())
         self.assertEqual({file.name: digest(file) for file in self.directory.iterdir()}, initial)
+
+    def test_groups_cache_with_a_batch_receipt_and_legacy_records(self):
+        path = self.directory / f"{1:064x}.json"
+        row = json.loads(path.read_bytes())
+        receipt = ("\n".join((BATCH_RECEIPT_HEADER, row["abi"], row["library"],
+                              row["library_sha256"], row["key"])) + "\n").encode()
+        batches = self.directory / "batches-v1"
+        batches.mkdir()
+        batch = batches / (hashlib.sha256(receipt).hexdigest() + ".batch")
+        batch.write_bytes(receipt)
+        path.unlink()
+        report = self.pack()
+        self.assertEqual((report["records"], report["grouped_records"]), (3, 2))
+        grouped = json.loads((self.output / self.abi / path.name).read_bytes())
+        self.assertEqual(grouped, dict(row, library=report["library"], library_sha256=report["group_sha256"]))
+        self.assertEqual(batch.read_bytes(), receipt)
 
     def test_rejects_changed_object_and_leaves_no_output(self):
         self.rows[0]["object_sha256"] = "0" * 64
@@ -173,13 +206,16 @@ class PackNativeCacheTests(unittest.TestCase):
             pack_cache(self.cache, self.abi, self.objects, self.receipt, None, self.output, trace=trace)
         self.assertFalse(self.output.exists())
 
-    def build_captured_library(self, value):
+    def build_captured_library(self, value, flags=C_FLAGS):
         staging = self.root / f"batch-{value}"
         staging.mkdir()
         source, output = staging / "code.c", staging / "code.dylib"
-        source.write_text(f"int vox_native_0(void) {{ return {value}; }}\n")
+        source.write_text(
+            "#ifdef __OPTIMIZE__\n#define OPTIMIZED 1\n#else\n#define OPTIMIZED 0\n#endif\n"
+            f"int vox_native_0(void) {{ return OPTIMIZED == {int(flags == C_FLAGS)} ? {value} : -1; }}\n"
+        )
         captures = self.root / "captures"
-        capture_compile([*C_FLAGS, "-dynamiclib", str(source), "-o", str(output)], captures)
+        capture_compile([*flags, "-dynamiclib", str(source), "-o", str(output)], captures)
         sha = digest(output)
         saved = captures / sha / "code.c"
         self.assertEqual(saved.read_bytes(), source.read_bytes())
@@ -190,8 +226,8 @@ class PackNativeCacheTests(unittest.TestCase):
         (self.directory / (key + ".json")).write_text(json.dumps(record))
         return library.name, saved
 
-    def test_captured_batches_reopen_with_distinct_symbols(self):
-        selected = [self.build_captured_library(value)[0] for value in (4, 5)]
+    def test_captured_batches_reopen_with_distinct_symbols_and_original_flags(self):
+        selected = [self.build_captured_library(4)[0], self.build_captured_library(5, BULK_C_FLAGS)[0]]
         both_started = Barrier(2, timeout=5)
 
         def compile_together(*batch):
@@ -219,11 +255,11 @@ class PackNativeCacheTests(unittest.TestCase):
         selected = [self.build_captured_library(value)[0] for value in (4, 5)]
         both_started = Barrier(2, timeout=5)
 
-        def fail_one(input_c, mapping, name):
+        def fail_one(input_c, mapping, name, flags):
             both_started.wait()
             if name == selected[0]:
                 raise subprocess.CalledProcessError(1, ["clang", str(input_c)])
-            return compile_captured_batch(input_c, mapping, name)
+            return compile_captured_batch(input_c, mapping, name, flags)
 
         with patch("libjs_pack_native_cache.compile_captured_batch", side_effect=fail_one):
             with self.assertRaises(subprocess.CalledProcessError):
@@ -236,10 +272,10 @@ class PackNativeCacheTests(unittest.TestCase):
         selected = sorted(self.build_captured_library(value)[0] for value in (4, 5))
         checkpoint = self.root / "checkpoint"
 
-        def interrupted(input_c, mapping, name):
+        def interrupted(input_c, mapping, name, flags):
             if name == selected[1]:
                 raise subprocess.CalledProcessError(1, ["clang", str(input_c)])
-            return compile_captured_batch(input_c, mapping, name)
+            return compile_captured_batch(input_c, mapping, name, flags)
 
         with patch("libjs_pack_native_cache.compile_captured_batch", side_effect=interrupted):
             with self.assertRaises(subprocess.CalledProcessError):
@@ -254,7 +290,7 @@ class PackNativeCacheTests(unittest.TestCase):
             report = pack_cache(self.cache, self.abi, None, None, selected, self.output,
                                 captures=self.root / "captures", jobs=2, object_checkpoint=checkpoint)
         compile_batch.assert_called_once()
-        self.assertEqual(compile_batch.call_args.args[-1], selected[1])
+        self.assertEqual(compile_batch.call_args.args[2], selected[1])
         self.assertEqual((report["compiled_objects"], report["reused_objects"]), (1, 1))
 
         with (checkpoint / saved[selected[0]]["object"]).open("ab") as obj:
@@ -264,6 +300,21 @@ class PackNativeCacheTests(unittest.TestCase):
             pack_cache(self.cache, self.abi, None, None, selected, another_output,
                        captures=self.root / "captures", object_checkpoint=checkpoint)
         self.assertFalse(another_output.exists())
+
+    def test_checkpoint_rejects_changed_compiler_flags(self):
+        selected = [self.build_captured_library(value)[0] for value in (4, 5)]
+        checkpoint = self.root / "checkpoint"
+        captures = self.root / "captures"
+        pack_cache(self.cache, self.abi, None, None, selected, self.output,
+                   captures=captures, object_checkpoint=checkpoint)
+        record = captures / digest(self.directory / selected[0]) / "receipt.json"
+        metadata = json.loads(record.read_bytes())
+        record.write_text(json.dumps(dict(metadata, c_flags=list(BULK_C_FLAGS))))
+        other = self.root / "other-output"
+        with self.assertRaisesRegex(ValueError, "Checkpoint object inputs changed"):
+            pack_cache(self.cache, self.abi, None, None, selected, other, captures=captures,
+                       object_checkpoint=checkpoint)
+        self.assertFalse(other.exists())
 
     def test_rejects_mutated_captured_source(self):
         first, source = self.build_captured_library(4)

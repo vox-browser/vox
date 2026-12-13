@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const compact_lexical_candidates = os.getenv('VOX_LIBJS_COMPACT_LEXICAL_CANDIDATES') != '0'
+
 // Uncaptured let/const bindings live in registers, as upstream LibJS keeps
 // them in locals. Upstream checks the temporal dead zone at run time with
 // ThrowIfTDZ on an empty local; this port has no empty-local operand, so the
@@ -72,6 +76,13 @@ fn binding_entry_identifier(entry BindingEntry) ?&Identifier {
 	return none
 }
 
+@[inline]
+fn note_lexical_register_candidate(identifier &Identifier, constant bool, mut candidates []LexicalRegisterCandidate) {
+	if identifier.local_type == 2 && !identifier.is_inside_scope_with_eval {
+		candidates << LexicalRegisterCandidate{identifier.local_index, constant}
+	}
+}
+
 // Let/const declarations of one function whose every initialization the
 // generator emits through store_declared_binding. Nested functions have their
 // own locals and are not visited.
@@ -79,7 +90,7 @@ fn collect_lexical_register_candidates(statement &Statement, mut candidates []Le
 	kind := statement.kind
 	match kind.tag {
 		.block, .function_body {
-			scope := kind.scope or { return }
+			scope := kind.scope() or { return }
 			child_items := scope.children
 			for child_index in 0 .. child_items.len {
 				child := unsafe { &child_items[child_index] }
@@ -88,31 +99,35 @@ fn collect_lexical_register_candidates(statement &Statement, mut candidates []Le
 		}
 		.variable_declaration {
 			if kind.decl_kind == .var_kind { return }
-			for declaration in kind.declarations {
+			constant := kind.decl_kind == .const_kind
+			for declaration in kind.declarations() {
+				target := declaration.target
+				if compact_lexical_candidates && target is IdentifierVarTarget {
+					note_lexical_register_candidate(target.identifier, constant, mut candidates)
+					continue
+				}
 				mut identifiers := []&Identifier{}
-				collect_declarator_identifiers(declaration.target, mut identifiers)
+				collect_declarator_identifiers(target, mut identifiers)
 				for identifier in identifiers {
-					if identifier.local_type == 2 && !identifier.is_inside_scope_with_eval {
-						candidates << LexicalRegisterCandidate{identifier.local_index, kind.decl_kind == .const_kind}
-					}
+					note_lexical_register_candidate(identifier, constant, mut candidates)
 				}
 			}
 		}
 		.if_stmt {
-			if consequent := kind.consequent { collect_lexical_register_candidates(consequent, mut candidates) }
-			if alternate := kind.alternate { collect_lexical_register_candidates(alternate, mut candidates) }
+			if consequent := kind.consequent() { collect_lexical_register_candidates(consequent, mut candidates) }
+			if alternate := kind.alternate() { collect_lexical_register_candidates(alternate, mut candidates) }
 		}
 		.while_stmt, .do_while, .for_stmt, .for_in_of {
-			if init := kind.for_init {
+			if init := kind.for_init() {
 				if init is ForInitDeclaration { collect_lexical_register_candidates(init.statement, mut candidates) }
 			}
-			if lhs := kind.for_in_of_lhs {
+			if lhs := kind.for_in_of_lhs() {
 				if lhs is ForInOfLhsDeclaration { collect_lexical_register_candidates(lhs.statement, mut candidates) }
 			}
-			if body := kind.body { collect_lexical_register_candidates(body, mut candidates) }
+			if body := kind.body() { collect_lexical_register_candidates(body, mut candidates) }
 		}
 		.switch_stmt {
-			data := kind.switch_data or { return }
+			data := kind.switch_data() or { return }
 			for clause in data.cases {
 				child_items := clause.scope.children
 				for child_index in 0 .. child_items.len {
@@ -122,13 +137,13 @@ fn collect_lexical_register_candidates(statement &Statement, mut candidates []Le
 			}
 		}
 		.try_stmt {
-			data := kind.try_data or { return }
+			data := kind.try_data() or { return }
 			collect_lexical_register_candidates(&data.block, mut candidates)
 			if handler := data.handler { collect_lexical_register_candidates(&handler.body, mut candidates) }
 			if finalizer := data.finalizer { collect_lexical_register_candidates(&finalizer, mut candidates) }
 		}
 		.labelled {
-			if item := kind.labelled_item { collect_lexical_register_candidates(item, mut candidates) }
+			if item := kind.labelled_item() { collect_lexical_register_candidates(item, mut candidates) }
 		}
 		else {}
 	}
@@ -141,25 +156,60 @@ fn (mut generator BytecodeGenerator) add_lexical_registers(body &Statement, scop
 	$if test {
 		if lexical_registers_disabled_for_test { return }
 	}
-	if exclusions.all { return }
+	// Only a parser-local let/const can become a lexical register. In a
+	// function without one, walking its statement tree cannot add a binding.
+	if exclusions.all || !scope.local_variables.any(it.kind == .let_or_const) { return }
 	mut candidates := []LexicalRegisterCandidate{}
 	collect_lexical_register_candidates(body, mut candidates)
-	mut added := map[int]bool{}
+	if !compact_lexical_candidates {
+		mut added := map[int]bool{}
+		for candidate in candidates {
+			index := int(candidate.local_index)
+			if !eligible_lexical_candidate(candidate, scope, exclusions) || index in added { continue }
+			added[index] = true
+			generator.append_lexical_register(scope, candidate)
+		}
+		return
+	}
+	mut first_word := u64(0)
+	mut remaining_words := []u64{}
 	for candidate in candidates {
+		if !eligible_lexical_candidate(candidate, scope, exclusions) { continue }
 		index := int(candidate.local_index)
-		if index >= scope.local_variables.len || scope.local_variables[index].kind != .let_or_const
-			|| exclusions.excludes(candidate.local_index) || index in added {
-			continue
+		// The parser gives each local an index in this function's table.
+		// One word covers small bodies without allocating a set.
+		bit := u64(1) << (index & 63)
+		if index < 64 {
+			if first_word & bit != 0 { continue }
+			first_word |= bit
+		} else {
+			word := (index >> 6) - 1
+			if remaining_words.len == 0 {
+				remaining_words = []u64{len: (scope.local_variables.len - 1) >> 6}
+			}
+			if remaining_words[word] & bit != 0 { continue }
+			remaining_words[word] |= bit
 		}
-		added[index] = true
-		generator.register_bindings << FunctionRegisterBinding{
-			name:        scope.local_variables[index].name
-			slot:        u32(generator.register_bindings.len)
-			local_type:  2
-			local_index: candidate.local_index
-			lexical:     true
-			constant:    candidate.constant
-		}
+		generator.append_lexical_register(scope, candidate)
+	}
+}
+
+@[inline]
+fn eligible_lexical_candidate(candidate LexicalRegisterCandidate, scope &ScopeData, exclusions LexicalRegisterExclusions) bool {
+	index := int(candidate.local_index)
+	return index < scope.local_variables.len && scope.local_variables[index].kind == .let_or_const
+		&& !exclusions.excludes(candidate.local_index)
+}
+
+@[inline]
+fn (mut generator BytecodeGenerator) append_lexical_register(scope &ScopeData, candidate LexicalRegisterCandidate) {
+	generator.register_bindings << FunctionRegisterBinding{
+		name:        scope.local_variables[candidate.local_index].name
+		slot:        u32(generator.register_bindings.len)
+		local_type:  2
+		local_index: candidate.local_index
+		lexical:     true
+		constant:    candidate.constant
 	}
 }
 
@@ -171,11 +221,31 @@ fn (generator &BytecodeGenerator) lexical_register_position(identifier &Identifi
 
 // Whether every binding of a let/const declaration statement is a register.
 fn (generator &BytecodeGenerator) declaration_in_registers(declaration &Statement) bool {
-	for declarator in declaration.kind.declarations {
+	for declarator in declaration.kind.declarations() {
+		target := declarator.target
+		if scan_block_bindings_once {
+			in_registers := match target {
+				IdentifierVarTarget { generator.lexical_register_position(target.identifier) != none }
+				BindingPatternVarTarget { generator.binding_pattern_in_registers(target.pattern) }
+			}
+			if !in_registers { return false }
+			continue
+		}
 		mut identifiers := []&Identifier{}
-		collect_declarator_identifiers(declarator.target, mut identifiers)
+		collect_declarator_identifiers(target, mut identifiers)
 		for identifier in identifiers {
 			if generator.lexical_register_position(identifier) == none { return false }
+		}
+	}
+	return true
+}
+
+fn (generator &BytecodeGenerator) binding_pattern_in_registers(pattern BindingPattern) bool {
+	for entry in pattern.entries {
+		if identifier := binding_entry_identifier(entry) {
+			if generator.lexical_register_position(identifier) == none { return false }
+		} else if nested := entry.alias.binding_pattern {
+			if !generator.binding_pattern_in_registers(nested) { return false }
 		}
 	}
 	return true

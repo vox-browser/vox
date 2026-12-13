@@ -21,7 +21,7 @@ fn test_boolean_prototype_retains_false_data_and_native_method_descriptors() {
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		method := descriptor.value?.as_object()
 		assert method.internal_get_prototype_of()? == realm.function_prototype_record()
-		assert method.get(mut vm, PropertyName.from_str('length'))!.number == 0
+		assert method.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
 	}
 	assert !boolean_test_method(mut vm, prototype.object, 'valueOf', Value.from_object(prototype.object))!.as_bool()
@@ -45,7 +45,7 @@ fn test_boolean_methods_accept_primitives_and_boxed_values_and_preserve_conversi
 		}
 		value := Value.from_object(boxed.object)
 		assert value.to_boolean()
-		assert value.to_number(mut vm)!.number == if boolean { 1 } else { 0 }
+		assert value.to_number(mut vm)!.as_double() == if boolean { 1 } else { 0 }
 		assert value.to_primitive_with_hint(mut vm, .number)! == Value.from_bool(boolean)
 		text := value.to_primitive_string(mut vm)!
 		assert text.str() == boolean.str()

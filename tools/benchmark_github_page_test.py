@@ -144,7 +144,8 @@ class NativeCacheReceiptTests(unittest.TestCase):
 
     def test_records_verified_captures_for_all_cache_libraries(self):
         self.assertEqual(self.verify(), dict(directory=str(self.captures), abi=self.abi, records=1,
-            batches={self.library.name: dict(library_sha256=self.sha, source_sha256=benchmark.digest(self.code))}))
+            batches={self.library.name: dict(library_sha256=self.sha,
+                source_sha256=benchmark.digest(self.code), c_flags=list(C_FLAGS))}))
 
     def test_missing_or_changed_cannot_supply_a_capture_receipt(self):
         self.code.write_text('void vox_native_0(void) { int changed = 1; }\n')
@@ -179,6 +180,14 @@ class NativeCacheReceiptTests(unittest.TestCase):
         stats['native']['pending_executables'] = 1
         self.assertIn('shutdown: cache preparation incomplete',
                       benchmark.cache_errors(stats, stats, preparing=True, diagnostics=False, resuming=True))
+
+    def test_mapped_batches_count_as_compilation(self):
+        stats = dict(engine='libjs', native_context_initialized=False, native=dict(
+            abi=self.abi, identity_kind='generated-code', cache_hits=5, invalid_entries=0, last_error='',
+            pending_executables=0, compiler_invocations=0, compiled_executables=4, mapped_batches=1))
+        self.assertEqual(benchmark.cache_errors(stats, stats, preparing=True, diagnostics=False), [])
+        self.assertIn('shutdown: mapped_batches must be zero',
+                      benchmark.cache_errors(stats, stats, preparing=False, diagnostics=False))
 
 
 if __name__ == '__main__':

@@ -1,3 +1,4 @@
+@[has_globals]
 module layout
 
 import dom
@@ -37,9 +38,10 @@ fn layout_text_first_letter_owner(handle voidptr) ?&dom.Element {
 // Lazy read-only caret providers bind that exact committed LayoutState, so a
 // copied projection cannot silently switch to a later geometry pass.
 
-fn attachment_parent_user_select(root &Node) css.UserSelect {
- if parent := root.parent() { return parent.user_select_used_value() }
- return .text
+fn attachment_dom_element(box &Node, dom_node ?&dom.Node) ?&dom.Element {
+	if box.is_generated_for_pseudo_element() { return none }
+	node := dom_node or { return none }
+	return node.as_element()
 }
 
 // Attach populated LayoutNode placeholders onto the DOM for the laid-out tree rooted at `root_box`.
@@ -54,8 +56,20 @@ pub fn attach_layout_nodes_with_state(root_box &Node, state &LayoutState) &dom.L
 fn attach_dom_layout_tree(root &Node, state ?&LayoutState, collect_text_chunks bool,
 	retain_live_nodes bool, provider &dom.LayoutVisualLinesProvider) &dom.LayoutNode {
 	mut workspace := DOMLayoutAttachmentWorkspace.new(root)
-	defer { workspace.finish() }
-	return attach_layout_node_recursive(root, none, state, attachment_parent_user_select(root),
+	defer {
+		// A committed attachment's inline pieces serve the following projection.
+		if committed := state {
+			if root.is_viewport() { workspace.hand_off_inline_pieces(committed) }
+		}
+		workspace.finish()
+	}
+	mut parent_element := ?&dom.Element(none)
+	mut parent_select := css.UserSelect.text
+	if parent := root.parent() {
+		parent_element = attachment_dom_element(parent, parent.dom_node())
+		parent_select = parent.user_select_used_value()
+	}
+	return attach_layout_node_recursive(root, none, state, parent_element, parent_select,
 		collect_text_chunks, mut workspace, retain_live_nodes, provider)
 }
 
@@ -103,20 +117,19 @@ fn commit_dom_layout_attachment(root_box &Node, state &LayoutState, prepared Pre
 }
 
 struct VisualLineGeometry {
-	node  &NodeWithStyle
-	lines []LineBox
+	owner_paintable u32
+	lines           []LineBox
 }
 
 fn (state &LayoutState) visual_line_geometry(node &NodeWithStyle) ?VisualLineGeometry {
+	index := node.layout_index()
 	if used := state.try_get(node) {
 		if voidptr(used.node_) == voidptr(node) {
-			return VisualLineGeometry{node: node, lines: used.line_boxes}
+			return VisualLineGeometry{owner_paintable: index, lines: used.line_boxes}
 		}
 		return none
 	}
-	geometry := state.retired_visual_line_geometry_[node.layout_index()] or { return none }
-	if voidptr(geometry.node) != voidptr(node) { return none }
-	return geometry
+	return state.retired_visual_line_geometry_[u64(voidptr(node))] or { return none }
 }
 
 fn collect_dom_text_visual_lines(box &Node, state &LayoutState) []dom.VisualLine {
@@ -242,6 +255,10 @@ fn visual_caret_coordinate_at(stops []dom.VisualCaretStop, offset int) ?f64 {
 // layout engine keeps the equivalent committed LineBox data, so materialize a
 // cycle-safe copy on the DOM layout placeholder while that state is current.
 fn collect_dom_visual_lines(box &Node, state &LayoutState) []dom.VisualLine {
+	if state.retired_visual_line_geometry_.len != 0 {
+		// The old line geometry still has its committed owner indexes.
+		return collect_uncached_dom_visual_lines(box, state)
+	}
 	containing_block := box.containing_block() or { return []dom.VisualLine{} }
 	if mut cached := state.inline_layouts_[u64(voidptr(containing_block))] {
 		owner := containing_block.layout_index()
@@ -322,7 +339,7 @@ fn collect_uncached_dom_visual_lines(box &Node, state &LayoutState) []dom.Visual
 					start_offset: empty_line_offset
 					end_offset: empty_line_offset
 					end_offset_with_trailing_whitespace: empty_line_offset
-					owner_paintable: containing_styled.layout_index()
+					owner_paintable: geometry.owner_paintable
 					line_index: u32(physical_line_index)
 					physical_line_index: physical_line_index
 					has_forced_break: line.has_forced_break_
@@ -360,7 +377,7 @@ fn collect_uncached_dom_visual_lines(box &Node, state &LayoutState) []dom.Visual
 			end_offset: end_offset
 			end_offset_with_trailing_whitespace: end_offset
 			has_fragments: true
-			owner_paintable: containing_styled.layout_index()
+			owner_paintable: geometry.owner_paintable
 			line_index: u32(physical_line_index)
 			caret_stops: caret_stops
 			physical_line_index: physical_line_index
@@ -408,12 +425,13 @@ fn collect_uncached_dom_visual_lines(box &Node, state &LayoutState) []dom.Visual
 }
 
 fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, state ?&LayoutState,
-	parent_user_select css.UserSelect, collect_text_chunks bool, mut workspace DOMLayoutAttachmentWorkspace,
+	parent_element ?&dom.Element, parent_user_select css.UserSelect, collect_text_chunks bool, mut workspace DOMLayoutAttachmentWorkspace,
 	retain_live_nodes bool, visual_lines_provider &dom.LayoutVisualLinesProvider) &dom.LayoutNode {
 	mut visibility := dom.CSSVisibility_.visible
 	mut content_visibility := dom.CSSContentVisibility_.visible
 	mut overflow_x := dom.CSSOverflow_.visible
-	user_select := box.user_select_used_value_with_parent(parent_user_select)
+	box_dom_node := box.dom_node()
+	user_select := box.user_select_used_value_with_parent(box_dom_node, parent_element, parent_user_select)
 	if styled := box.as_node_with_style() {
 		visibility = visibility_to_dom_for_layout(styled.computed_values().visibility())
 		content_visibility = content_visibility_to_dom_for_layout(styled.computed_values().content_visibility())
@@ -442,7 +460,7 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 			paintables_: retained_paintables
 		}
 	}
-	placeholder.dom_node_ = box.dom_node()
+	placeholder.dom_node_ = box_dom_node
 	placeholder.parent_ = parent_placeholder
 	placeholder.is_anonymous_ = box.is_anonymous()
 	placeholder.is_text_node_ = box.is_text_node()
@@ -460,6 +478,11 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 	placeholder.is_fixed_position_ = box.is_fixed_position()
 	placeholder.is_scroll_container_ = box.is_scroll_container()
 	placeholder.establishes_fixed_positioning_containing_block_ = box.establishes_a_fixed_positioning_containing_block()
+	// Reuse the common containment and transform checks from the fixed case.
+	placeholder.establishes_absolute_positioning_containing_block_ =
+		placeholder.establishes_fixed_positioning_containing_block_ || (box.is_box()
+		&& (placeholder.is_viewport_ || placeholder.is_positioned_
+		|| box.computed_values().will_change().has_property(.position)))
 	placeholder.overflow_x_ = overflow_x
 	placeholder.visibility_ = visibility
 	placeholder.content_visibility_ = content_visibility
@@ -527,6 +550,14 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 					width: geometry.border_rect.width.to_double()
 					height: geometry.border_rect.height.to_double()
 				}
+				if geometry.fragment_border_rects.len != 0 {
+					mut fragment_rects := []dom.Rect{cap: geometry.fragment_border_rects.len}
+					for rect in geometry.fragment_border_rects {
+						fragment_rects << dom.Rect{x: rect.x.to_double(), y: rect.y.to_double(),
+							width: rect.width.to_double(), height: rect.height.to_double()}
+					}
+					placeholder.set_inline_fragment_rects(fragment_rects)
+				}
 				placeholder.content_width_ = geometry.content_rect.width.to_double()
 				placeholder.content_height_ = geometry.content_rect.height.to_double()
 				if node_with_style := box.as_node_with_style() {
@@ -557,7 +588,7 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 			parent.children_ << placeholder
 		}
 	}
-	if dom_node := box.dom_node() {
+	if dom_node := box_dom_node {
 		// A DOM element has one primary layout node. Inline continuations carry
 		// the same DOM node but point back to that primary node.
 		is_continuation := if metrics := box.as_node_with_style_and_box_model_metrics() {
@@ -590,9 +621,13 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 			}
 		}
 	}
-	for child in box.children() {
-		attach_layout_node_recursive(child, placeholder, state, user_select, collect_text_chunks,
-			mut workspace, retain_live_nodes, visual_lines_provider)
+	children := box.children()
+	if children.len != 0 {
+		element := attachment_dom_element(box, box_dom_node)
+		for child in children {
+			attach_layout_node_recursive(child, placeholder, state, element, user_select, collect_text_chunks,
+				mut workspace, retain_live_nodes, visual_lines_provider)
+		}
 	}
 	return placeholder
 }
@@ -950,6 +985,7 @@ fn layout_node_display(box &Node) dom.CSSDisplay_ {
 		is_none_: display.is_none()
 		is_list_item_: display.is_list_item()
 		is_contents_: display.is_contents()
+		is_internal_: display.is_internal()
 		is_inline_outside_: display.is_inline_outside()
 		is_flow_inside_: display.is_flow_inside()
 		is_flex_inside_: display.is_flex_inside()

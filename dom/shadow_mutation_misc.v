@@ -25,10 +25,12 @@
 // - Libraries/LibWeb/DOM/Utils.cpp/.h
 // - Libraries/LibWeb/DOM/XMLDocument.cpp/.h
 
+@[has_globals]
 module dom
 
 import encoding as textencoding
 import mimesniff
+import platform
 import strings
 
 pub const mutation_type_attributes = 'attributes'
@@ -1128,8 +1130,16 @@ pub fn assign_slottables(slot &HTMLSlotElement) {
 		signal_a_slot_change(slot)
 	}
 
-	// Clear any previously assigned slottables before installing the new assignment list.
+	// Clear departures only while they still belong to this slot. A previous
+	// tree-wide assignment may already have moved them to a different slot.
 	for old_slottable in slot.assigned_nodes_internal() {
+		assigned_slot := old_slottable.assigned_slot_internal() or { continue }
+		if voidptr(assigned_slot) != voidptr(slot) {
+			continue
+		}
+		if slottables.any(voidptr(it) == voidptr(old_slottable)) {
+			continue
+		}
 		mut old_node := unsafe { &Node(old_slottable) }
 		old_node.set_assigned_slot(none)
 		if element := old_slottable.as_element() {
@@ -1141,6 +1151,11 @@ pub fn assign_slottables(slot &HTMLSlotElement) {
 	// 4. For each slottable in slottables, set slottable's assigned slot to slot.
 	for slottable in slottables {
 		mut node := unsafe { &Node(slottable) }
+		if old_slot := node.assigned_slot_internal() {
+			if voidptr(old_slot) == voidptr(slot) {
+				continue
+			}
+		}
 		node.set_assigned_slot(slot)
 		if element := slottable.as_element() {
 			mut mutable_element := unsafe { &Element(element) }
@@ -1327,6 +1342,10 @@ fn (mut invalidator StyleInvalidator) add_pending_invalidation(node &Node, reaso
 		return
 	}
 	key := node.unique_id()
+	// These per-node arrays expire with their plans once the queue drains.
+	// Keep the map's reusable buckets in the caller's allocation scope.
+	mut storage := invalidator.pending_plan_arena
+	entry := if storage != unsafe { nil } { storage.enter() } else { platform.ArenaEntry{} }
 	mut pending := invalidator.pending_invalidations[key]
 	for descendant_rule in plan.descendant_rules {
 		invalidation := PendingDescendantInvalidation{
@@ -1337,6 +1356,7 @@ fn (mut invalidator StyleInvalidator) add_pending_invalidation(node &Node, reaso
 			pending << invalidation
 		}
 	}
+	if storage != unsafe { nil } { storage.leave(entry) }
 	invalidator.pending_invalidations[key] = pending
 }
 
@@ -3302,27 +3322,23 @@ fn run_encoding_sniffing_algorithm(document &Document, data ByteBuffer, mime mim
 	return 'UTF-8'
 }
 
-// TextCodec::Decoder::validate(): whether the bytes are valid in the decoder's encoding. Only the UTF-8
-// decoder overrides this to actually validate; other encodings' decoders can't fail, so accept them.
-fn text_decoder_validate(data ByteBuffer, content_encoding ?string) bool {
-	encoding := content_encoding or { 'utf-8' }
-	if encoding.to_lower() == 'utf-8' {
-		return is_valid_utf8(data)
-	}
-	return true
-}
-
-fn text_decoder_to_utf8(data ByteBuffer, content_encoding ?string) !string {
+// XML must reject malformed bytes in every supported encoding. Let the decode
+// operation validate its input so no replacement characters enter the parser.
+fn decode_xml_document_bytes(data ByteBuffer, content_encoding ?string) !string {
 	label := content_encoding or { 'utf-8' }
-	decoder := textencoding.TextDecoder.construct(label, textencoding.TextDecoderOptions{})!
+	decoder := textencoding.TextDecoder.construct(label, textencoding.TextDecoderOptions{fatal: true})!
 	return decoder.decode(data, textencoding.TextDecodeOptions{})!
 }
 
-fn xml_decoder_label(document &Document, data ByteBuffer, mime mimesniff.MimeType, content_encoding ?string) string {
-	if encoding := content_encoding {
-		return encoding
+fn xml_decoder_label(data ByteBuffer, content_encoding ?string) string {
+	if label := content_encoding {
+		if encoding := textencoding.get_an_encoding(label) {
+			return encoding
+		}
 	}
-	return run_encoding_sniffing_algorithm(document, data, mime)
+	// XML without a supported transport encoding uses its BOM or UTF-8.
+	// HTML's heuristic sniffing must not reinterpret unlabelled XML bytes.
+	return run_bom_sniff(data) or { 'UTF-8' }
 }
 
 fn mime_type_parameter(mime mimesniff.MimeType, name string) ?string {
@@ -3454,20 +3470,22 @@ pub fn convert_to_xml_error_document(mut document Document, error_string string)
 	document.remove_all_children(true)
 	mut document_node := unsafe { &Node(&document) }
 	document_node.append_child(html_element.as_node()) or {}
+	if document.document_ready_for_post_load_tasks() {
+		return
+	}
+	if !document.is_completely_loaded() {
+		document.completely_finish_loading()
+	}
+	document.set_ready_for_post_load_tasks(true)
 }
 
 pub fn build_xml_document(mut document Document, data ByteBuffer, content_encoding ?string) bool {
 	// The actual HTTP headers and other metadata, not the headers as mutated or implied by the algorithms given in this specification,
 	// are the ones that must be used when determining the character encoding according to the rules given in the above specifications.
-	encoding := xml_decoder_label(&document, data, mime_type_from_essence('application/xml'),
-		content_encoding)
-	if !text_decoder_validate(data, encoding) {
+	encoding := xml_decoder_label(data, content_encoding)
+	source := decode_xml_document_bytes(data, encoding) or {
 		convert_to_xml_error_document(mut document,
 			'XML Document contains improperly-encoded characters')
-		return false
-	}
-	source := text_decoder_to_utf8(data, encoding) or {
-		convert_to_xml_error_document(mut document, 'Failed to decode XML document: ${err}')
 		return false
 	}
 	document.source = source
@@ -3513,20 +3531,10 @@ fn load_xml_document(navigation_params &NavigationParams, type_ mimesniff.MimeTy
 
 	// FIXME: Actually follow the spec! This is just the ad-hoc code we had before, modified somewhat.
 	content_encoding := mime_type_parameter(type_, 'charset')
-	encoding := xml_decoder_label(document, navigation_params.response_body, type_,
-		content_encoding)
-	if !text_decoder_validate(navigation_params.response_body, encoding) {
+	encoding := xml_decoder_label(navigation_params.response_body, content_encoding)
+	source := decode_xml_document_bytes(navigation_params.response_body, encoding) or {
 		convert_to_xml_error_document(mut document,
 			'XML Document contains improperly-encoded characters')
-		// NB: This ensures that the `load` event gets fired for the frame loading this document.
-		document.completely_finish_loading()
-		return document
-	}
-
-	source := text_decoder_to_utf8(navigation_params.response_body, encoding) or {
-		convert_to_xml_error_document(mut document, 'Failed to decode XML document: ${err}')
-		// NB: This ensures that the `load` event gets fired for the frame loading this document.
-		document.completely_finish_loading()
 		return document
 	}
 
@@ -3615,7 +3623,8 @@ fn load_media_document(navigation_params &NavigationParams, type_ mimesniff.Mime
 		img_element.set_inline_style(image_style)
 		img_element.set_attribute_value('src', url_string)
 		host_element = img_element
-	} else if type_.type_() == 'video' {
+	} else if type_.type_() == 'video' || type_.essence() == 'application/ogg' {
+		// application/ogg can contain both audio and video.
 		mut video_element := create_element(document, 'video', namespace_html_, none, none, false)!
 		video_element.set_attribute_value('src', url_string)
 		video_element.set_attribute_value('autoplay', '')
@@ -3628,8 +3637,6 @@ fn load_media_document(navigation_params &NavigationParams, type_ mimesniff.Mime
 		audio_element.set_attribute_value('controls', '')
 		host_element = audio_element
 	} else {
-		// FIXME: According to https://mimesniff.spec.whatwg.org/#audio-or-video-mime-type we might have to deal with
-		//        "application/ogg" and figure out whether it's audio or video.
 		panic('VERIFY_NOT_REACHED')
 	}
 	if media_element := host_element {
@@ -4263,6 +4270,14 @@ pub:
 	last_play_state_callback CSSAnimationLastPlayStateCallback = unsafe { nil }
 }
 
+// Keep each CSS animation occurrence: one keyframes name may occur more than
+// once in animation-name. The callback handles retain the concrete identity.
+pub struct CSSDefinedAnimationEntry {
+pub:
+	name string
+	animation &CSSAnimation_ = unsafe { nil }
+}
+
 // Either an Element or a PseudoElement.
 //
 // Its methods take it by value, and read `element_` into a local before
@@ -4491,7 +4506,16 @@ pub fn (abstract_element AbstractElement) set_counters_set(counters_set ?&CSSCou
 	element.set_counters_set(counters_set)
 }
 
+// Compatibility lookup for callers interested in a single name. The ordered
+// list remains authoritative; repeated names map to their last occurrence.
 pub fn (abstract_element AbstractElement) css_defined_animations() ?map[string]&CSSAnimation_ {
+	entries := abstract_element.css_defined_animation_entries() or { return none }
+	mut result := map[string]&CSSAnimation_{}
+	for entry in entries { result[entry.name] = entry.animation }
+	return result
+}
+
+pub fn (abstract_element AbstractElement) css_defined_animation_entries() ?[]CSSDefinedAnimationEntry {
 	element := abstract_element.element_
 	key := if pseudo := abstract_element.pseudo_element_ { int(pseudo) } else { -1 }
 	if element.has_css_defined_animations_flag
@@ -4508,29 +4532,38 @@ pub fn (mut abstract_element AbstractElement) set_has_css_defined_animations() {
 	element.has_css_defined_animations_flag = true
 }
 
-pub fn (mut abstract_element AbstractElement) set_css_defined_animation(name string, animation &CSSAnimation_) {
+pub fn (mut abstract_element AbstractElement) set_css_defined_animations(animations []CSSDefinedAnimationEntry) {
 	mut element := unsafe { &Element(abstract_element.element_) }
-	mut data := element.ensure_rare_style_data()
 	key := if pseudo := abstract_element.pseudo_element_ { int(pseudo) } else { -1 }
-	mut animations := (data.css_defined_animations[key] or { map[string]&CSSAnimation_{} }).clone()
-	animations[name] = animation
-	data.css_defined_animations[key] = animations
+	if animations.len == 0 {
+		if element.rare_data_ != unsafe { nil } && element.rare_data_.style_data_ != unsafe { nil } {
+			element.rare_data_.style_data_.css_defined_animations.delete(key)
+		}
+		return
+	}
+	mut data := element.ensure_rare_style_data()
+	data.css_defined_animations[key] = animations.clone()
 	element.has_css_defined_animations_flag = true
+	mut node := element.as_node()
+	node.note_css_animation_in_subtree()
+}
+
+pub fn (mut abstract_element AbstractElement) set_css_defined_animation(name string, animation &CSSAnimation_) {
+	mut entries := (abstract_element.css_defined_animation_entries() or { []CSSDefinedAnimationEntry{} }).clone()
+	for index, entry in entries {
+		if entry.name == name {
+			entries[index] = CSSDefinedAnimationEntry{name: name, animation: animation}
+			abstract_element.set_css_defined_animations(entries)
+			return
+		}
+	}
+	entries << CSSDefinedAnimationEntry{name: name, animation: animation}
+	abstract_element.set_css_defined_animations(entries)
 }
 
 pub fn (mut abstract_element AbstractElement) remove_css_defined_animation(name string) {
-	mut element := unsafe { &Element(abstract_element.element_) }
-	if element.rare_data_ == unsafe { nil }
-		|| element.rare_data_.style_data_ == unsafe { nil } { return }
-	mut data := element.rare_data_.style_data_
-	key := if pseudo := abstract_element.pseudo_element_ { int(pseudo) } else { -1 }
-	mut animations := (data.css_defined_animations[key] or { return }).clone()
-	animations.delete(name)
-	if animations.len == 0 {
-		data.css_defined_animations.delete(key)
-	} else {
-		data.css_defined_animations[key] = animations.clone()
-	}
+	entries := abstract_element.css_defined_animation_entries() or { return }
+	abstract_element.set_css_defined_animations(entries.filter(it.name != name))
 }
 
 pub fn (abstract_element AbstractElement) visit(mut visitor CellVisitor) {
@@ -4588,6 +4621,10 @@ pub fn pseudo_element_name(pseudo PseudoElement) string {
 		.highlight { 'highlight' }
 		.color_swatch { 'color-swatch' }
 		.webkit_color_swatch_wrapper { '-webkit-color-swatch-wrapper' }
+		.target_text { 'target-text' }
+		.spelling_error { 'spelling-error' }
+		.grammar_error { 'grammar-error' }
+		.search_text { 'search-text' }
 		.known_pseudo_element_count, .unknown_webkit { '' }
 	}
 }

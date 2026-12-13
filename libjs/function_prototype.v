@@ -11,12 +11,11 @@ pub:
 }
 
 pub fn FunctionPrototype.create(mut vm VM, realm &Realm, object_prototype ?&Object) &FunctionPrototype {
-	mut object := Object.create(realm, object_prototype)
-	object.class_name = 'Function'
+	mut object := Object.create_callable(realm, object_prototype, false)
 	prototype := &FunctionPrototype{
 		object: object
 	}
-	object.callable = FunctionObject(prototype)
+	object.set_callable(FunctionObject(prototype))
 	for name, behaviour in {
 		'apply':    NativeFunctionPointer(function_prototype_apply)
 		'bind':     NativeFunctionPointer(function_prototype_bind)
@@ -38,6 +37,10 @@ pub fn FunctionPrototype.create(mut vm VM, realm &Realm, object_prototype ?&Obje
 	has_instance := NativeFunction.create_raw(mut vm, realm, object,
 		function_prototype_has_instance, 1, key, none)
 	object.define_direct_property(key, Value.from_object(has_instance.object), 0)
+	unsafe {
+		mut owner := &Realm(realm)
+		owner.function_prototype_has_instance = voidptr(has_instance.object)
+	}
 	object.set_function_length(0)
 	object.set_function_name(mut vm, PropertyName.from_str(''), none)
 	return prototype
@@ -109,9 +112,9 @@ fn function_prototype_bind(mut vm VM) !Value {
 	if target.as_object().has_own_property_checked(mut vm, PropertyName.from_str('length'))! {
 		target_length := target.as_object().get(mut vm, PropertyName.from_str('length'))!
 		if target_length.is_number() {
-			if math.is_inf(target_length.number, 1) {
-				length = target_length.number
-			} else if !math.is_inf(target_length.number, -1) {
+			if math.is_inf(target_length.as_double(), 1) {
+				length = target_length.as_double()
+			} else if !math.is_inf(target_length.as_double(), -1) {
 				length = math.max(target_length.to_integer_or_infinity(mut vm)! - call_arguments.len, 0)
 			}
 		}
@@ -132,8 +135,8 @@ fn function_prototype_to_string(mut vm VM) !Value {
 	if source := object.source_text() {
 		return Value.from_string(vm.create_string(source))
 	}
-	if object.native_callable {
-		name := if initial := object.native_initial_name { *initial } else { value.as_function().name_for_call_stack() }
+	if object.function_slots.native_callable {
+		name := if initial := object.function_slots.native_initial_name { *initial } else { value.as_function().name_for_call_stack() }
 		return Value.from_string(vm.create_string(utf16_concat([
 			utf16_string('function '),
 			name,

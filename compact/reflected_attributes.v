@@ -106,6 +106,22 @@ fn compact_reflected_attributes_bootstrap() string {
   else throw new DOMException("The value must be true, false, plaintext-only or inherit","SyntaxError");
  });
  if(typeof HTMLStyleElement==="function")for(const attribute of ["media","type"])plainString(HTMLStyleElement.prototype,attribute,attribute);
+ // srcset is USVString reflection: preserve paired surrogates and replace
+ // lone units before the value reaches image selection or leaves the getter.
+ if(typeof HTMLImageElement==="function"){
+  const wellFormed=String.prototype.toWellFormed;
+  function imageState(receiver){
+   const state=__elementApply(__elementRecordGet,__elementRecords,[receiver]);
+   if(!state||state.namespaceURI!=="http://www.w3.org/1999/xhtml"||String(state.tagName).split(":").pop()!=="img")throw new TypeError("Illegal HTMLImageElement receiver");
+   return state;
+  }
+  define(HTMLImageElement.prototype,"srcset",function(){
+   return __elementApply(wellFormed,__compactNativeAttributes.read(imageState(this),"srcset",true)||"",[]);
+  },function(value){
+   const state=imageState(this);
+   __compactNativeAttributes.write(state,"srcset",__elementApply(wellFormed,string(value),[]),true);
+  });
+ }
  // Form controls: https://html.spec.whatwg.org/multipage/input.html#the-input-element
  const integer=/^[\t\n\f\r ]*([+-]?[0-9]+)/;
  // long limited to only non-negative numbers, -1 when missing or invalid.

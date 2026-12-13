@@ -30,6 +30,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class VToolLauncherTest(unittest.TestCase):
+    def test_compiles_dispatcher_once_for_multiple_invocations(self):
+        with tempfile.TemporaryDirectory(prefix='vox-v-dispatcher-test-') as directory:
+            scratch = Path(directory)
+            driver = scratch / 'v'
+            output = scratch / 'tools with spaces'
+            calls = scratch / 'calls'
+            driver.write_text('''#!/bin/sh
+set -eu
+test "$1 $2 $3 $4 $5" = '-skip-running -b c -memory-limit 10G'
+test "$6" = -o
+test "$#" -eq 8
+test "${8##*/}" = build_tools.vsh
+test -z "${VFLAGS:-}"
+test -z "${V_MACOS_V3_SOURCE_MANIFEST+x}"
+test -z "${V_MACOS_V3_C_ERROR_DIR+x}"
+printf 'compile\\n' >> "$TEST_COMPILER_CALLS"
+printf '#!/bin/sh\\nprintf "%%s\\\\n" "$@"\\n' > "$7"
+chmod +x "$7"
+touch "$7.c"
+''')
+            driver.chmod(0o755)
+            env = dict(os.environ, V_BIN=str(driver), VFLAGS='-b js', TEST_COMPILER_CALLS=str(calls),
+                       V_MACOS_V3_SOURCE_MANIFEST='1', V_MACOS_V3_C_ERROR_DIR=str(scratch/'manifest'))
+            subprocess.run(['sh', str(ROOT/'tools/run_v_tool.sh'), '--compile-dispatcher', str(output)],
+                           env=env, check=True)
+            self.assertFalse(Path(str(output) + '.c').exists())
+            for arguments in (['browser_backend', 'space arg'], ['prepare_ui2']):
+                self.assertEqual(subprocess.check_output([output, *arguments], text=True).splitlines(), arguments)
+            self.assertEqual(calls.read_text().splitlines(), ['compile'])
+
     def test_releases_generated_c_before_starting_tool(self):
         with tempfile.TemporaryDirectory(prefix='vox-v-launcher-test-') as directory:
             scratch = Path(directory)
@@ -135,6 +165,7 @@ class VBuildMigrationTest(unittest.TestCase):
         if os.uname().sysname == 'Darwin':
             header = metal.patch_header(header, ROOT / 'native/include/native_gg_metal_transfer.h')
             header = metal.patch_shader_compilation(header, ROOT / 'native/include/native_gg_metal_shaders.h')
+            header = metal.patch_host_transfers(header, ROOT / 'native/include/native_gg_metal_host_transfer.h')
             header = metal.patch_pipeline_compilation(header, ROOT / 'native/include/native_gg_metal_pipelines.h')
         actual_header = (modules / 'sokol/c/declaration.c.v').resolve().with_name('sokol_gfx.h')
         self.assertEqual(actual_header.read_text(), metal.patch_d3d11_transfers(
@@ -152,7 +183,8 @@ class VBuildMigrationTest(unittest.TestCase):
         expected.mkdir()
         patches = json.loads((ROOT / 'tools/buildtools/gg_patches.json').read_text())
         gpu_groups = ('prepare_gg_windows_canvas', 'prepare_gg_d3d11_canvas',
-                      'prepare_gg_gl_msaa_resolve', 'prepare_gg_gl_image')
+                      'prepare_gg_gl_msaa_resolve', 'prepare_gg_gl_image',
+                      'prepare_gg_discard_attachments')
         groups = (*gpu_groups, 'prepare_gg_document_gradient_hole', 'prepare_gg_conical_gradient')
         for name in {operation['file'] for group in groups for operation in patches[group]}:
             target = expected / name
@@ -165,7 +197,7 @@ class VBuildMigrationTest(unittest.TestCase):
                 with self.subTest(group=group, file=name):
                     self.assertIn(operation['new'], (expected / name).read_text())
                     self.assertIn(operation['new'], (canvas / name).read_text())
-        for name in ('vox_d3d11_canvas_windows.v', 'vox_d3d11_canvas_rrect_windows.v'):
+        for name in ('d3d11_canvas_windows.v', 'd3d11_canvas_rrect_windows.v'):
             self.assertEqual((canvas / name).read_bytes(), (expected / name).read_bytes())
         self.assertEqual(modules, Path(self.run_tool('prepare_ui2', self.compiler)))
 
@@ -269,6 +301,7 @@ exit 1
         from parallel_browser_compile_test import FAKE_COMPILER
         for mode, supported, expected_mode, expected_code in [
                 ('split', True, 'parallel', 0), ('refuse', True, 'single', 0),
+                ('unsplit', True, 'single', 0),
                 ('split', False, 'single', 0), ('fail', True, 'failed', 1),
                 ('silent', True, 'failed', 1)]:
             with self.subTest(mode=mode, supported=supported):

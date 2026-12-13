@@ -26,6 +26,11 @@ mut:
 	polling_process         bool
 	close_after_replacement bool
 	closing_process         bool
+	spare_enabled           bool
+	spare_wanted_since      i64
+	spare_retry_at          i64
+	spare_checked_at        i64
+	spare_executable        string
 	process_icon_id         int = -1
 	process_icon            string
 	pages                   []&BrowserApp
@@ -123,10 +128,16 @@ fn (mut app BrowserApp) activate_tab_chrome(action string) {
 	mut current := app.active_browser_tab()
 	if action.starts_with('tab-open:') || action.starts_with('tab-open-background:') {
 		previous := app.tabs.selected
+		previous_count := app.tabs.pages.len
 		app.activate_tab_chrome('tab-new')
+		if app.tabs.pages.len == previous_count { return }
+		address := action.all_after(':')
+		if address !in ['', 'about:blank', browser_new_tab_url] {
+			app.move_browser_tab(app.tabs.selected, previous + 1)
+		}
 		mut opened := app.active_browser_tab()
 		opened.blur_address_bar()
-		opened.navigate(action.all_after(':'), true)
+		opened.navigate(address, true)
 		if action.starts_with('tab-open-background:') { app.select_browser_tab(previous) }
 		return
 	}
@@ -238,7 +249,7 @@ fn (mut app BrowserApp) select_browser_tab(index int) {
 	app.note_browser_tab_activity(index)
 	mut previous := app.active_browser_tab()
 	previous.stop_browser_tab_loading_animation()
-	$if linux || ui2_custom_rendering ? { previous.stop_browser_memory_chrome() }
+	$if linux || ui_custom_rendering ? { previous.stop_browser_memory_chrome() }
 	previous.dismiss_browser_popup()
 	previous.blur_address_bar()
 	previous.hovered_link = ''
@@ -291,7 +302,7 @@ fn (mut app BrowserApp) close_browser_tab(index int) {
 
 fn (mut app BrowserApp) dispose_browser_tab() {
 	app.stop_browser_tab_loading_animation()
-	$if linux || ui2_custom_rendering ? { app.stop_browser_memory_chrome() }
+	$if linux || ui_custom_rendering ? { app.stop_browser_memory_chrome() }
 	app.dismiss_browser_popup()
 	app.release_native_replay_scratch()
 	unsafe { free(app.portable_web_font_scroll_textures) }

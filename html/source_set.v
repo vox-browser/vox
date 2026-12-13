@@ -8,7 +8,11 @@ module html
 
 import css
 import dom
+import os
 import strconv
+
+const parse_all_image_source_sizes = os.getenv('VOX_PARSE_ALL_IMAGE_SOURCE_SIZES') != ''
+const image_source_set_diagnostics = os.getenv('VOX_IMAGE_SOURCE_SET_DIAGNOSTICS') != ''
 
 pub struct PixelDensityDescriptorValue {
 pub:
@@ -76,6 +80,10 @@ pub fn display_device_pixel_ratio() f64 {
 
 // https://html.spec.whatwg.org/multipage/images.html#select-an-image-source-from-a-source-set
 pub fn (source_set &SourceSet) select_an_image_source(device_pixel_ratio f64) ImageSourceAndPixelDensity {
+	if !parse_all_image_source_sizes && source_set.sources.len == 1 {
+		source := source_set.sources[0]
+		return ImageSourceAndPixelDensity{source, image_source_pixel_density(source)}
+	}
 	mut unique_sources := []ImageSource{}
 	for source in source_set.sources {
 		density := image_source_pixel_density(source)
@@ -394,6 +402,24 @@ pub fn parse_a_sizes_attribute(element &dom.Element, sizes string, image ?&dom.H
 }
 
 pub fn SourceSet.create(element &dom.Element, default_source string, srcset string, sizes string, image ?&dom.HTMLImageElement) SourceSet {
+	if !parse_all_image_source_sizes && srcset == '' && sizes == '' {
+		// A plain src contributes one 1x candidate. Keep the default CSS
+		// source size without parsing an empty list or resolving a viewport.
+		if image_source_set_diagnostics {
+			eprintln('VOX_SIMPLE_IMAGE_SOURCE_SET has_src=${default_source != ""}')
+		}
+		return SourceSet{
+			sources: if default_source == '' {
+				[]ImageSource{}
+			} else {
+				[ImageSource{
+					url: default_source
+					descriptor: PixelDensityDescriptorValue{1}
+				}]
+			}
+			source_size: css.StyleValue(css.LengthStyleValue.create(css.Length.new(100, .vw)))
+		}
+	}
 	source_size := parse_a_sizes_attribute_style_value(element, sizes, image)
 	mut source_set := if srcset == '' { SourceSet{} } else { parse_a_srcset_attribute(srcset) }
 	source_set.source_size = source_size

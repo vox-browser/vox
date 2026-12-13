@@ -39,7 +39,7 @@ fn test_number_constructor_initialization_preserves_metadata_constants_alias_ide
 		&& constructor.class_name == 'NumberConstructor'
 	assert voidptr(constructor.internal_get_prototype_of()?) == voidptr(realm.function_prototype_record())
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'Number'
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert voidptr(prototype.get(mut vm, PropertyName.from_str('constructor'))!.as_object()) == voidptr(constructor)
 	for name in ['parseInt', 'parseFloat'] {
 		method := constructor.get(mut vm, PropertyName.from_str(name))!
@@ -55,7 +55,7 @@ fn test_number_constructor_initialization_preserves_metadata_constants_alias_ide
 	}
 	for name in ['isFinite', 'isInteger', 'isNaN', 'isSafeInteger'] {
 		method := constructor.get(mut vm, PropertyName.from_str(name))!.as_object()
-		assert method.get(mut vm, PropertyName.from_str('length'))!.number == 1
+		assert method.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
 	}
 	for name, expected in {
@@ -92,7 +92,7 @@ fn test_number_constructor_call_distinguishes_missing_argument_and_rounds_bigint
 	} {
 		assert call(mut vm, constructor, js_null(), [
 			Value.from_string(vm.create_string_from_str(argument)),
-		])!.number == expected
+		])!.as_double() == expected
 	}
 	mut log := &NumberConstructorLog{}
 	for source, expected in {
@@ -109,7 +109,7 @@ fn test_number_constructor_call_distinguishes_missing_argument_and_rounds_bigint
 		}, 1, PropertyName.from_str('coerce'), none)
 		object.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_primitive()),
 			Value.from_object(coercion.object), 7)
-		assert call(mut vm, constructor, js_null(), [Value.from_object(object)])!.number == expected
+		assert call(mut vm, constructor, js_null(), [Value.from_object(object)])!.as_double() == expected
 		assert log.events == ['number']
 		log.events.clear()
 	}
@@ -168,7 +168,7 @@ fn test_number_construction_converts_before_prototype_lookup_and_preserves_bound
 	if _ := construct(mut vm, constructor, [Value.from_object(argument)], target) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert log.events.len == 0
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0

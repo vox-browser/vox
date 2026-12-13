@@ -494,12 +494,18 @@ pub fn (script &ModuleScript) is_module_script() bool {
 pub struct JavaScriptModuleScript {
 	ModuleScript
 pub:
-	source           string
 	compiled_program ?CompiledProgram
 pub mut:
+	source            string
 	evaluator         ?ScriptEvaluationHook
 	requested_modules []ModuleRequest
 	linked            bool
+}
+
+// The engine keeps the same text in storage that outlives the script, such as a
+// mapped code-cache file: use it, so that the decoded response can be freed.
+pub fn (mut script JavaScriptModuleScript) share_source(text string) {
+	if script.source.str != text.str && script.source == text { script.source = text }
 }
 
 pub fn JavaScriptModuleScript.create(filename string, source string, realm &ScriptingRealm, base_url dom.URL) &JavaScriptModuleScript {

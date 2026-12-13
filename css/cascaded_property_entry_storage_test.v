@@ -2,7 +2,9 @@ module css
 
 import dom
 
-// Exact previous vector-backed implementation for differential cascade checks.
+// Vector-backed reference implementation for differential cascade checks. A
+// replacement becomes the last entry of its property; entries of different
+// shadow roots stay separate.
 @[heap]
 struct LegacyCascadedPropertyEntries {
 mut:
@@ -75,7 +77,13 @@ fn (mut c LegacyCascadedPropertyEntries) set_property(property_id PropertyID, va
 	mut entries := c.properties_[property_id]
 	for index := entries.len - 1; index >= 0; index-- {
 		mut entry := entries[index]
-		if entry.origin == origin && option_string_equal(entry.layer_name, layer_name) {
+		same_shadow_context := if existing := entry.source_shadow_root {
+			if incoming := source_shadow_root { voidptr(existing) == voidptr(incoming) } else { false }
+		} else {
+			source_shadow_root == none
+		}
+		if entry.origin == origin && option_string_equal(entry.layer_name, layer_name)
+			&& same_shadow_context {
 			if entry.property.important == .yes && important == .no {
 				return
 			}
@@ -86,7 +94,8 @@ fn (mut c LegacyCascadedPropertyEntries) set_property(property_id PropertyID, va
 			}
 			entry.source = source
 			entry.source_shadow_root = source_shadow_root
-			entries[index] = entry
+			entries.delete(index)
+			entries << entry
 			c.properties_[property_id] = entries
 			return
 		}
@@ -266,8 +275,11 @@ fn test_entry_chain_reverts_preserve_important_origin_layer_and_shadow_source() 
  chain.revert_property(.width,.no,.author)
  chain_probe_assert_equivalent(baseline,chain)
  gc_collect()
- assert chain.property(.width)?==first
- assert entry_storage_snapshot(chain,.width).last().source_shadow_root?==shadow
+ // The important author declaration outside the shadow root is its own entry,
+ // which the normal author revert leaves as the winner.
+ assert chain.property(.width)?==second
+ assert entry_storage_snapshot(chain,.width).last().source_shadow_root==none
+ assert entry_storage_snapshot(chain,.width).last().property.important==.yes
 }
 
 fn test_entry_chain_recycles_removed_slots_without_retaining_values_or_mutating_snapshots() {

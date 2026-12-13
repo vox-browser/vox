@@ -9,7 +9,9 @@ import webidl
 
 fn (host &Host) form_control_receiver(mut vm libjs.VM, tag string) !&dom.Element {
 	element := host.element(mut vm)!
-	if !element.is_html_element() || element.local_name() != tag { return vm.throw_error(.type_error, 'Expected an HTML ${tag} element') }
+	if !element.is_html_element() || (tag != '' && element.local_name() != tag) {
+		return vm.throw_error(.type_error, if tag == '' { 'Expected an HTMLElement' } else { 'Expected an HTML ${tag} element' })
+	}
 	return element
 }
 
@@ -96,7 +98,7 @@ fn set_form_control_state(mut vm libjs.VM, mut element dom.Element, tag string, 
 		html.html_option_element_set_selected(prepare_libjs_option(&element), value.to_boolean()); return
 	}
 	if member == 'selectedIndex' {
-		number := value.to_number(mut vm)!.number
+		number := value.to_number(mut vm)!.as_double()
 		index := i32(webidl.convert_to_int(webidl.number_value(number), 32, true, .no, .no)!)
 		_ := prepare_libjs_select(&element)
 		html.set_html_select_element_selected_index(unsafe { &dom.HTMLSelectElement(&element) }, index); return

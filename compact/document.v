@@ -5,6 +5,7 @@ import browserjs.querywire
 import css
 import dom
 import html
+import platform
 import x.json2
 
 // Detached documents belong to this realm but have their own native tree,
@@ -52,7 +53,7 @@ fn install_compact_document_binding(binding &CompactElementQueryBinding, mut run
 	// wrapper of the same native node.
 	runtime.install_foreign_node_lookup(fn [binding] (node &dom.Node) string {
 		mut owner := unsafe { &CompactElementQueryBinding(binding) }
-		return json2.encode(owner.node_state(node))
+		return browserjs.encode_compact_json(owner.node_state(node))
 	})!
 	runtime.install_css_event_wrappers() or {}
 	runtime.add_close_handler(fn [binding] () {
@@ -78,7 +79,9 @@ fn (mut binding CompactElementQueryBinding) encode_document_state(document &dom.
 }
 
 fn (mut binding CompactElementQueryBinding) document_state(document &dom.Document) json2.Any {
+	mut retained := platform.enter_retained_allocations()
 	key := binding.document_key(document)
+	retained.finish()
 	return json2.Any({
 		'bridgeKey': json2.Any(key)
 		'nodeType':  json2.Any(9)
@@ -109,6 +112,16 @@ fn (mut binding CompactElementQueryBinding) document_query(root &dom.Node, actio
 		return if script := document.current_script() {
 			binding.encode_element_state(unsafe { &dom.Element(script) })
 		} else { 'null' }
+	}
+	if action == 'importNode' {
+		request := json2.decode[map[string]json2.Any](value)!
+		key := json_string_property(request, 'key') or { return error('TypeError: Expected a Node') }
+		source := binding.equality_node(key, request['state'] or { json2.Any(json2.Null{}) })!
+		copied := document.import_node(source, json_bool_property(request, 'deep'))!
+		copy_compact_script_started_state(source, copied)
+		// Import reactions must run before callers inspect the detached copy.
+		document.invoke_custom_element_reactions()
+		return binding.encode_node_state(copied)
 	}
 	if action == 'createHTMLDocument' {
 		request := json2.decode[map[string]json2.Any](value)!
@@ -298,6 +311,14 @@ function __compactDocumentRequest(receiver,action,request){
  try{return __queryElements(__compactDocumentState(receiver).bridgeKey,action,typeof request==="string"?request:JSON.stringify(request));}
  catch(error){const match=/^(InvalidCharacterError|NamespaceError|NotSupportedError|HierarchyRequestError):\s*(.*)/.exec(String(error.message));if(match)throw new DOMException(match[2],match[1]);throw error;}
 }
+Object.defineProperty(Document.prototype,"importNode",{value:function importNode(node){
+ "use strict";
+ __compactDocumentState(this);
+ const state=__compactNodeState(node),options=arguments[1];
+ const request={key:state.bridgeKey,deep:!!options};
+ if(state.created)request.state=state;
+ return __compactDocumentRequest(this,"importNode",request);
+},writable:true,enumerable:true,configurable:true});
 Object.defineProperty(DOMImplementation.prototype,"createDocument",{value:function createDocument(namespace,qualifiedName){
  const owner=__elementApply(__compactNodeGet,__compactImplementationOwners,[this]);if(!owner)throw new TypeError("Illegal DOMImplementation receiver");
  if(arguments.length<2)throw new TypeError("createDocument requires a namespace and a qualified name");
@@ -382,7 +403,7 @@ for(const name of ["documentElement","head","body"])delete document[name];
 for(const name of ["documentElement","head","body","doctype","activeElement"]){Object.defineProperty(Document.prototype,name,{get:function(){return __queryElements(__compactDocumentState(this).bridgeKey,"documentNode",name);},enumerable:true,configurable:true});}
 for(const name of ["title","URL","documentURI","baseURI","contentType","compatMode","characterSet","charset","inputEncoding","readyState","referrer","hidden","visibilityState"]){Object.defineProperty(Document.prototype,name,{get:function(){return __queryElements(__compactDocumentState(this).bridgeKey,"documentValue",name);},set:name==="title"?function(value){const state=__compactDocumentState(this);__queryElements(state.bridgeKey,"setDocumentTitle",__compactDocumentString(value));for(const title of __queryElements(state.bridgeKey,"querySelectorAll","title"))__compactInvalidateContent(__compactNodeState(title));}:undefined,enumerable:true,configurable:true});}
 Object.defineProperty(Document.prototype,"currentScript",{get:function(){return __queryElements(__compactDocumentState(this).bridgeKey,"documentCurrentScript","");},enumerable:true,configurable:true});
-for(const [name,value] of [["nodeType",9],["nodeName","#document"],["ownerDocument",null],["parentNode",null],["parentElement",null],["nodeValue",null],["textContent",null],["defaultView",null],["location",null]])Object.defineProperty(Document.prototype,name,{get:function(){__compactDocumentState(this);return value;},enumerable:true,configurable:true});
+for(const [name,value] of [["nodeType",9],["nodeName","#document"],["ownerDocument",null],["parentNode",null],["parentElement",null],["nodeValue",null],["defaultView",null],["location",null]])Object.defineProperty(Document.prototype,name,{get:function(){__compactDocumentState(this);return value;},enumerable:true,configurable:true});
 Object.defineProperty(Document.prototype,"childNodes",{get:function(){return __compactChildNodes(this,__compactDocumentState(this));},enumerable:true,configurable:true});
 for(const name of ["firstChild","lastChild"])Object.defineProperty(Document.prototype,name,{get:function(){return __queryElements(__compactDocumentState(this).bridgeKey,name,"");},enumerable:true,configurable:true});
 for(const name of ["querySelector","querySelectorAll","getElementById","getElementsByTagName","getElementsByClassName"]){Object.defineProperty(Document.prototype,name,{value:function(value){const state=__compactDocumentState(this);if(!arguments.length)throw new TypeError(name+" requires an argument");value=__compactDocumentString(value);return name==="getElementsByTagName"?__tagCollection(state.bridgeKey,value):__queryElements(state.bridgeKey,name==="getElementById"?"documentElementById":name,value);},writable:true,enumerable:true,configurable:true});}
@@ -396,5 +417,5 @@ function __compactDocumentElementBindings(object,state){
  object.appendChild=function appendChild(child){return __compactInsertNode(this,child,null,false);};
  object.insertBefore=function insertBefore(child,reference){return __compactInsertNode(this,child,reference,true);};
 }
-' + compact_url_pattern_bootstrap() + compact_web_animations_bootstrap() + compact_document_owner_bootstrap() + compact_tree_walker_bootstrap() + compact_node_iterator_bootstrap() + compact_register_property_bootstrap() + compact_event_interfaces_bootstrap() + compact_xpath_bootstrap() + compact_text_selection_bootstrap() + compact_range_selection_bootstrap() + compact_document_write_bootstrap() + compact_outer_html_bootstrap() + compact_inner_text_bootstrap() + compact_element_members_bootstrap() + compact_reflected_attributes_bootstrap() + compact_dom_token_list_bootstrap() + compact_element_reflection_bootstrap() + compact_form_validation_bootstrap() + compact_input_number_bootstrap() + compact_origin_bootstrap() + compact_dom_matrix_bootstrap() + compact_svg_geometry_bootstrap() + compact_dialog_bootstrap() + compact_adopted_style_sheets_bootstrap() + compact_document_name_collection_bootstrap() + compact_highlights_bootstrap()
+' + compact_document_all_bootstrap() + compact_url_pattern_bootstrap() + compact_web_animations_bootstrap() + compact_document_owner_bootstrap() + compact_tree_walker_bootstrap() + compact_node_iterator_bootstrap() + compact_register_property_bootstrap() + compact_event_interfaces_bootstrap() + compact_xpath_bootstrap() + compact_text_selection_bootstrap() + compact_range_selection_bootstrap() + compact_document_write_bootstrap() + compact_outer_html_bootstrap() + compact_inner_text_bootstrap() + compact_element_members_bootstrap() + compact_reflected_attributes_bootstrap() + compact_dom_token_list_bootstrap() + compact_element_reflection_bootstrap() + compact_form_validation_bootstrap() + compact_input_number_bootstrap() + compact_origin_bootstrap() + compact_dom_matrix_bootstrap() + compact_svg_geometry_bootstrap() + compact_dialog_bootstrap() + compact_adopted_style_sheets_bootstrap() + compact_document_name_collection_bootstrap() + compact_highlights_bootstrap()
 }

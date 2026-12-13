@@ -3,7 +3,12 @@ module layout
 import dom
 import css
 $if prealloc {
+	import os
 	import platform
+}
+
+$if prealloc {
+	const keep_idle_layout_arena_tails = os.getenv('VOX_KEEP_IDLE_LAYOUT_ARENA_TAILS') != ''
 }
 
 // The published vector owns every command needed to replay the current frame.
@@ -58,6 +63,25 @@ fn trim_spare_paint_pages(result &DocumentLayoutResult) {
 			tree.arena.trim_empty_pages()
 		}
 	}
+	$if prealloc {
+		if !keep_idle_layout_arena_tails {
+			owner := result.document.native_storage()
+			if owner != unsafe { nil } { owner.arena.trim_unused_pages() }
+			if result.box_index_arena != unsafe { nil } { result.box_index_arena.trim_unused_pages() }
+			if result.record_scratch.plan_storage != unsafe { nil } {
+				result.record_scratch.plan_storage.trim_unused_pages()
+			}
+			if result.state != unsafe { nil } {
+				pass := result.state.used_values_store.layout_pass_arena
+				if pass != unsafe { nil } { pass.trim_unused_pages() }
+				snapshots := result.state.block_snapshot_storage_
+				if snapshots != unsafe { nil } { snapshots.arena.trim_unused_pages() }
+				for storage in result.state.block_snapshot_dependencies_ {
+					storage.arena.trim_unused_pages()
+				}
+			}
+		}
+	}
 }
 
 fn trim_layout_pages_in_list(display_list &dom.DisplayList, mut visited map[u64]bool) {
@@ -66,10 +90,20 @@ fn trim_layout_pages_in_list(display_list &dom.DisplayList, mut visited map[u64]
 	if visited[identity] { return }
 	visited[identity] = true
 	trim_spare_paint_pages(result)
-	css.trim_unused_computation_pages(result.root.document())
+	document := result.document
+	css.trim_unused_computation_pages(document)
 	if viewport := result.root.as_viewport() {
 		for _, image in viewport.svg_image_documents_ {
 			if list := image.document.cached_display_list() { trim_layout_pages_in_list(list, mut visited) }
+		}
+		$if prealloc {
+			if !keep_idle_layout_arena_tails {
+				for _, resource in viewport.static_svg_backgrounds_ {
+					if image := resource.fallback_document {
+						if list := image.cached_display_list() { trim_layout_pages_in_list(list, mut visited) }
+					}
+				}
+			}
 		}
 	}
 }
@@ -84,6 +118,7 @@ fn release_idle_display_list_caches(display_list &dom.DisplayList, mut visited m
 	visited[identity] = true
 	// The replay plan holds pointers into phase buckets. Drop the complete
 	// scratch generation together; clear() would retain scanned backing storage.
+	result.record_scratch.retire_plan_storage()
 	result.record_scratch = CompatibilityRecordScratch{}
 	clear_phase_command_storage(mut result.paint_phase_commands)
 	result.paint_phase_commands = [][]PaintCommand{}
@@ -93,8 +128,7 @@ fn release_idle_display_list_caches(display_list &dom.DisplayList, mut visited m
 	// UsedValues and the published paint tree own their committed geometry.
 	// These snapshots only accelerate a later layout or tree projection.
 	mut state := unsafe { &LayoutState(result.state) }
-	state.block_layouts_ = map[u64]&RetainedBlockLayout{}
-	state.block_paint_owners_ = map[u64]&RetainedBlockLayout{}
+	state.release_block_snapshot_storage()
 	state.inline_layouts_ = map[u64]&RetainedInlineLayout{}
 	result.root.for_each_in_inclusive_subtree(release_idle_node_projection)
 	mut styles := []&css.ComputedProperties{}

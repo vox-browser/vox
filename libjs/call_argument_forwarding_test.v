@@ -28,11 +28,11 @@ fn test_array_like_apply_keeps_independent_arguments_for_custom_callees() {
 	create_simple_execution_context(mut vm)
 	mut keeper := &ForwardingKeeper{}
 	mut object := Object.create(vm.realm(), vm.realm().function_prototype)
-	object.callable = FunctionObject(keeper)
+	object.set_callable(FunctionObject(keeper))
 	mut global := vm.global_object()
 	global.define_direct_property(PropertyName.from_str('keeper'), Value.from_object(object), 7)
-	assert forwarding_eval(mut vm, 'keeper.apply(null,[42]);Reflect.apply(function(x){return x},null,[99])')!.number == 99
-	assert keeper.retained.len == 1 && keeper.retained[0].number == 42
+	assert forwarding_eval(mut vm, 'keeper.apply(null,[42]);Reflect.apply(function(x){return x},null,[99])')!.as_double() == 99
+	assert keeper.retained.len == 1 && keeper.retained[0].as_double() == 42
 }
 
 fn test_forwarded_call_arguments_keep_custom_retention_and_native_views_independent() {
@@ -43,7 +43,7 @@ fn test_forwarded_call_arguments_keep_custom_retention_and_native_views_independ
 		vm.profile_native_code()!
 		mut keeper := &ForwardingKeeper{}
 		mut object := Object.create(vm.realm(), vm.realm().function_prototype)
-		object.callable = FunctionObject(keeper)
+		object.set_callable(FunctionObject(keeper))
 		mut views := &ForwardingViews{}
 		capture := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mut views] (mut vm VM) !Value {
 			views.views << vm.running_execution_context().arguments()
@@ -53,10 +53,10 @@ fn test_forwarded_call_arguments_keep_custom_retention_and_native_views_independ
 		global.define_direct_property(PropertyName.from_str('keeper'), Value.from_object(object), 7)
 		global.define_direct_property(PropertyName.from_str('capture'), Value.from_object(capture.object), 7)
 		vm.diagnose_native_code(true)!
-		assert forwarding_eval(mut vm, 'keeper.call(null,42);capture.call(null,17);capture.call(null,99)')!.number == 99
+		assert forwarding_eval(mut vm, 'keeper.call(null,42);capture.call(null,17);capture.call(null,99)')!.as_double() == 99
 		assert (vm.diagnose_native_code(false)!.forwarded_call_slices > 0) == enabled
-		assert keeper.retained.len == 1 && keeper.retained[0].number == 42
-		assert views.views.len == 2 && views.views[0][0].number == 17 && views.views[1][0].number == 99
+		assert keeper.retained.len == 1 && keeper.retained[0].as_double() == 42
+		assert views.views.len == 2 && views.views[0][0].as_double() == 17 && views.views[1][0].as_double() == 99
 		assert vm.interpreter_stack().depth() == 0
 	}
 	set_call_argument_forwarding_for_testing(true)

@@ -1277,14 +1277,11 @@ fn test_document_display_list_retains_one_stacking_plan_and_command_store() {
 	assert result.stacking_context_tree_is_valid
 	assert result.paint_order.len > 0
 	assert result.paint_steps.len > result.paint_order.len
-	assert result.hit_test_order.len == result.paint_order.len
+	assert result.hit_test_steps.len > 0
 	assert result.paint_phase_cache_valid
 	assert result.paint_phase_commands.len == result.paint_order.len * compatibility_paint_phase_count
 	assert result.paint_phase_entry_valid.len == result.paint_order.len
 	assert result.paint_phase_entry_valid.all(it)
-	for index, entry in result.paint_order {
-		assert result.hit_test_order[index] == entry.box
-	}
 
 	first_commands := display_list_commands(display_list)
 	second_commands := display_list_commands(display_list)
@@ -1419,7 +1416,7 @@ fn test_paint_only_style_change_keeps_hit_test_display_list() {
 	assert result.hit_test_display_list_is_valid
 }
 
-fn test_document_hit_testing_reuses_paint_order_and_maps_transforms_to_local_space() {
+fn test_document_hit_testing_retains_its_plan_and_maps_transforms_to_local_space() {
 	document := html.parse_document('<!doctype html><style>
 		html, body { margin: 0 }
 		#under { position: absolute; left: 0; top: 0; z-index: 1; width: 20px; height: 20px; transform: translateX(100px); transform-origin: 0 0 }
@@ -1429,22 +1426,22 @@ fn test_document_hit_testing_reuses_paint_order_and_maps_transforms_to_local_spa
 	_ = layout_document_typed_in_viewport(document, 320, 200)
 	under := document.get_element_by_id('under') or { panic('missing under') }
 	result := document_layout_result(document) or { panic('missing layout result') }
-	assert result.hit_test_order.len == 0
+	assert result.hit_test_steps.len == 0
 
 	mut mutable_document := unsafe { &dom.Document(document) }
 	hit := mutable_document.element_from_point(105, 10) or { panic('missing transformed hit') }
 	assert hit.as_node().unique_id() == under.as_node().unique_id()
-	assert result.hit_test_order.len > 0
-	retained_count := result.hit_test_order.len
+	assert result.hit_test_steps.len > 0
+	retained_count := result.hit_test_steps.len
 	second_hit := mutable_document.element_from_point(105, 10) or { panic('missing repeated hit') }
 	assert second_hit.as_node().unique_id() == under.as_node().unique_id()
-	assert result.hit_test_order.len == retained_count
+	assert result.hit_test_steps.len == retained_count
 
 	mutable_document.invalidate_stacking_context_tree()
-	assert result.hit_test_order.len == 0
+	assert result.hit_test_steps.len == 0
 	rebuilt_hit := mutable_document.element_from_point(105, 10) or { panic('missing rebuilt hit') }
 	assert rebuilt_hit.as_node().unique_id() == under.as_node().unique_id()
-	assert result.hit_test_order.len == retained_count
+	assert result.hit_test_steps.len == retained_count
 }
 
 fn test_stacking_context_hit_test_keeps_zero_opacity_and_skips_noninvertible_contexts() {
@@ -2662,17 +2659,18 @@ fn test_svg_radial_gradient_paints_retain_two_circle_linked_resource_algorithms(
 	assert serialized.contains('paint-order="stroke fill"')
 }
 
-fn test_svg_radial_gradient_object_bounding_box_defaults_match_cpp_width_resolution() {
+fn test_svg_radial_gradient_object_bounding_box_defaults_keep_unit_space() {
 	document := html.parse_document('<!doctype html><style>html, body { margin: 0 }</style><svg width="100" height="100"><defs><radialGradient id="spot"><stop stop-color="white"/><stop offset="100%" stop-color="black"/></radialGradient></defs><rect x="10" y="5" width="80" height="40" fill="url(#spot) red"/></svg>')
 	root := layout_document_typed_in_viewport(document, 120, 120)
 	paths := root.paint_commands().filter(it.kind == 'draw_svg_path')
 	assert paths.len == 1
 	gradient := paths[0].fill_radial_gradient() or { panic('missing default radial gradient') }
-	assert gradient.start_center == painting.Point{50, 25}
-	assert gradient.end_center == painting.Point{50, 25}
+	assert gradient.start_center == painting.Point{0.5, 0.5}
+	assert gradient.end_center == painting.Point{0.5, 0.5}
 	assert gradient.start_radius == 0
-	// SVGRadialGradientElement.cpp resolves object-box radii against width.
-	assert gradient.end_radius == 40
+	assert gradient.end_radius == 0.5
+	transform := gradient.gradient.gradient_transform or { panic('missing box transform') }
+	assert transform.a == 80 && transform.d == 40 && transform.e == 10 && transform.f == 5
 }
 
 fn test_svg_pattern_paints_retain_linked_tile_display_list() {

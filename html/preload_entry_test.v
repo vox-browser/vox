@@ -5,8 +5,8 @@ import dom
 
 __global consumed_preload_responses []LinkResourceResponse
 
-fn record_consumed_preload_response(response LinkResourceResponse) {
-	consumed_preload_responses << response
+fn record_consumed_preload_response(response ?LinkResourceResponse) {
+	if value := response { consumed_preload_responses << value }
 }
 
 fn preload_entry_test_fetch(_ dom.URL, kind LinkResourceKind, _ CORSSettingAttribute) !LinkResourceResponse {

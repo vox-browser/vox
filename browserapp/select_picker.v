@@ -61,7 +61,7 @@ fn (mut app BrowserApp) show_browser_select_picker(node &dom.Node) {
 		rows:   rows
 	}
 	state.popup = popup
-	$if macos && vox_ui2 ? && !ui2_custom_rendering ? {
+	$if macos && vox_ui2 ? && !ui_custom_rendering ? {
 		if app.native_address_bar && browserui.native_popup_host('toolbar') != unsafe { nil } {
 			// Let mouse-up dispatch and its document allocation scope unwind before
 			// AppKit starts the native menu's tracking loop.
@@ -77,7 +77,7 @@ fn (mut app BrowserApp) show_browser_select_picker(node &dom.Node) {
 	app.refresh_browser_ui()
 }
 
-$if macos && vox_ui2 ? && !ui2_custom_rendering ? {
+$if macos && vox_ui2 ? && !ui_custom_rendering ? {
 	fn (mut app BrowserApp) present_native_select_picker(token u64) {
 		popup := app.browser_ui().popup or { return }
 		if popup.token != token { return }

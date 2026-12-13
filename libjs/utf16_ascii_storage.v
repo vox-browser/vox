@@ -14,10 +14,7 @@ pub fn utf16_string_from_ascii_without_validation(input []u8) Utf16String {
 		// V char uses the same native C char signedness as this Source ABI.
 		units << u16(char(byte))
 	}
-	return Utf16String{
-		data:           units
-		storage_: &Utf16Storage{bytes: bytes, raw_ascii: true, ascii: true}
-	}
+	return Utf16String{...Utf16String.from_units(units), storage_: &Utf16Storage{bytes: bytes, raw_ascii: true, ascii: true}}
 }
 
 // Existing standalone package code can edit code-unit storage internally.
@@ -25,9 +22,10 @@ pub fn utf16_string_from_ascii_without_validation(input []u8) Utf16String {
 fn (text Utf16String) retained_ascii_bytes() ?[]u8 {
 	if text.storage_ != unsafe { nil } && text.storage_.raw_ascii {
 		bytes := text.storage_.bytes
-		if bytes.len != text.data.len { return none }
+		units := text.as_slice()
+		if bytes.len != units.len { return none }
 		for index, byte in bytes {
-			if text.data[index] != u16(char(byte)) { return none }
+			if units[index] != u16(char(byte)) { return none }
 		}
 		return bytes
 	}

@@ -168,7 +168,7 @@ fn (mut host Host) wrap_style(element &dom.Element) libjs.Value {
 	defer { platform.leave_persistent(persistent) }
 	mut object := libjs.Object.create(host.realm, host.style_prototype)
 	object.class_name = 'CSSStyleProperties'
-	object.host_properties = libjs.HostProperties(&StyleIndices{ host: host, element: element })
+	object.mut_exotic_slots().host_properties = libjs.HostProperties(&StyleIndices{ host: host, element: element })
 	host.style_wrappers[element.unique_id()] = object
 	host.style_elements[voidptr(object)] = element
 	return libjs.Value.from_object(object)

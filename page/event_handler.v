@@ -257,11 +257,15 @@ pub fn (mut handler EventHandler) stop_updating_selection() {
 }
 
 pub fn (mut handler EventHandler) clear_mousedown_tracking() {
+	if pressed := handler.mousedown_node_ {
+		set_node_and_ancestors_being_activated(mut handler, InputTarget.from_node(pressed), false)
+	}
 	handler.mousedown_target_ = ''
 	handler.mousedown_node_ = none
 	handler.mousedown_visual_viewport_position_ = none
 	handler.mousedown_click_count = 0
 	handler.mousedown_target_is_drag_candidate_ = false
+	handler.mousedown_preserved_selection_ = false
 }
 
 fn (handler &EventHandler) should_ignore_device_input_event() bool {
@@ -317,8 +321,10 @@ pub fn (mut handler EventHandler) handle_mousedown_with_button(target ?InputTarg
 }
 
 pub fn (mut handler EventHandler) handle_mousedown_with_button_and_modifiers(target ?InputTarget, position PixelPoint, button u32, modifiers u32, click_count int, enable_autoscroll bool) EventResult {
-	if button == 0 {
-		handler.clear_mousedown_tracking()
+	if button == 0 && !handler.should_ignore_device_input_event() {
+		// Vox dispatches nested documents through this shared handler. A new
+		// primary interaction must also end stale selection and autoscroll.
+		handler.reset_mouse_input_tracking()
 	}
 	handler.platform_mouse_button_ = button
 	handler.platform_mouse_position_ = position
@@ -335,6 +341,7 @@ pub fn (mut handler EventHandler) handle_mousedown_with_button_and_modifiers(tar
 	}
 	if !is_context_menu_trigger {
 		handler.mousedown_target_is_drag_candidate_ = button == 0
+			&& modifiers & dom.modifier_ctrl == 0
 	}
 	if handler.middle_button_scroll_handler_ != none {
 		handler.clear_middle_button_scroll_handler()
@@ -376,8 +383,11 @@ pub fn (mut handler EventHandler) handle_mouseup_with_button(target ?InputTarget
 	}
 	if handler.drag_and_drop.has_ongoing_drag_and_drop_operation()
 		&& handler.mousedown_target_is_drag_candidate_ {
-		if !handler.active_document || !handler.paint_root_available {
+		if !handler.active_document {
 			return .dropped
+		}
+		if !handler.paint_root_available || target == none {
+			return handler.cancel_drag_and_drop_event()
 		}
 		return handler.drag_and_drop.handle_drag_end(false, false, .none)
 	}
@@ -410,7 +420,10 @@ pub fn (mut handler EventHandler) handle_mouseup_with_button(target ?InputTarget
 	value := target
 	if !input_target_is_enabled(value) { return .dropped }
 	if value.node != none {
-		_ = handler.dispatch_a_pointer_event_for_a_device_that_supports_hover('pointerup', value)
+		pressed_node := handler.mousedown_node_
+		dispatch_result := handler.dispatch_a_pointer_event_for_a_device_that_supports_hover('pointerup', value)
+		handler.finish_preserved_selection_after_mouseup(pressed_node, value.node, button,
+			dispatch_result)
 		if !middle_button_autoscrolled {
 			if click_target := handler.click_target_for_mouseup(value) {
 				mut click_document := (click_target.node or { return .handled }).document()
@@ -508,7 +521,7 @@ fn input_target_to_drag_target(target ?InputTarget) ?DragTarget {
 pub fn (mut handler EventHandler) handle_mouseleave() EventResult {
 	if handler.drag_and_drop.has_ongoing_drag_and_drop_operation()
 		&& handler.mousedown_target_is_drag_candidate_ {
-		return handler.drag_and_drop.handle_drag_end(true, false, .none)
+		return handler.cancel_drag_and_drop_event()
 	}
 	if handler.should_ignore_device_input_event() || !handler.paint_root_available {
 		return .dropped
@@ -558,6 +571,10 @@ pub fn (mut handler EventHandler) handle_mousewheel(target ?InputTarget) EventRe
 pub fn (mut handler EventHandler) handle_keydown(key int, code_point u32, modifiers u32, repeat bool, cancelled bool) EventResult {
 	if !handler.active_document {
 		return .dropped
+	}
+	if key == 27 && handler.drag_and_drop.has_ongoing_drag_and_drop_operation()
+		&& handler.mousedown_target_is_drag_candidate_ {
+		return handler.cancel_drag_and_drop_event()
 	}
 	target := handler.focused_target()
 	handler.log('keydown', target)
@@ -642,7 +659,7 @@ pub fn (mut handler EventHandler) handle_keydown(key int, code_point u32, modifi
 		}
 	}
 	// Without an editing target these keys perform viewport scrolling.
-	if key in [35, 36] || (key in [33, 34, 37, 38, 39, 40] && modifiers == 0) {
+	if key in [35, 36] || (key in [33, 34, 37, 38, 39, 40] && modifiers & ~dom.modifier_keypad == 0) {
 		return .handled
 	}
 	return .accepted

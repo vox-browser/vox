@@ -49,7 +49,7 @@ fn test_base_class_module_exports_and_persisted_native_execution() {
 		mut record := SourceTextModule.parse('export class Box{constructor(v){this.v=v}read(){return this.v}}export const answer=new Box(42).read()', vm.realm(), 'class-export.mjs', unsafe { nil })!
 		record.link(mut vm)!
 		assert record.evaluate(mut vm)!.promise.state == .fulfilled
-		assert record.export_value(mut vm, utf16_string('answer'))!.number == 42
+		assert record.export_value(mut vm, utf16_string('answer'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits >= 3 && stats.compiler_invocations == 0 && activity.entries >= 4 }
@@ -57,14 +57,11 @@ fn test_base_class_module_exports_and_persisted_native_execution() {
 	}
 }
 
-fn test_untranslated_class_slices_fail_before_executing_author_effects() {
-	for source in ['class Static{static{effect=1}}'] {
-		mut vm := VM.create()
-		create_simple_execution_context(mut vm)
-		class_eval(mut vm, 'var effect=0')!
-		if _ := class_eval(mut vm, 'effect=42;'+source) { assert false } else { assert err.msg().contains('is not translated yet') }
-		assert class_eval(mut vm, 'effect')!.number == 0
-	}
+fn test_class_static_initialization_observes_earlier_author_effects() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	value := class_eval(mut vm, 'var effect=0;effect=42;class Static{static{effect++}}effect')!
+	assert value.as_double() == 43
 }
 
 fn test_class_bytecode_rejects_invalid_source_records_and_method_kinds() {

@@ -55,7 +55,7 @@ fn (mut parser Parser) parse_conditional_tail(lhs Expression, forbidden Forbidde
 		branches.alternate = alternate
 		alternate = parser.expression(tail.start, ExpressionKind{
 			tag:              .conditional
-			conditional_data: branches
+			conditional_payload: branches
 		})
 	}
 	return alternate
@@ -72,7 +72,7 @@ fn (mut generator BytecodeGenerator) conditional_tail(mut vm VM, expression &Exp
 	mut ends := []u32{}
 	for current.kind.tag == .conditional {
 		generator.range = current.range
-		branches := current.kind.conditional_data or { return error('Missing conditional branches') }
+		branches := current.kind.conditional_data() or { return error('Missing conditional branches') }
 		test := generator.immediate_value(mut vm, &branches.test)!
 		otherwise := generator.emit(Instruction{op: .jump_if_false, lhs: test})
 		value := generator.immediate_value(mut vm, &branches.consequent)!

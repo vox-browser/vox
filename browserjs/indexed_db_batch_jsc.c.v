@@ -40,7 +40,7 @@ fn (runtime &Runtime) indexed_db_batch_property(value voidptr, name string) !voi
 
 fn (mut runtime Runtime) indexed_db_batch_options(binding &IndexedDBBinding, entry &IndexedDBBindingEntry, method string, args []voidptr) !indexeddb.IDBGetAllOptions {
 	input := runtime.ui_event_argument(args, 2)
-	mut query := input
+	mut query := unsafe { input }
 	mut count := u32(0)
 	mut direction := indexeddb.IDBCursorDirection.next
 	if method == 'getAllRecords' {

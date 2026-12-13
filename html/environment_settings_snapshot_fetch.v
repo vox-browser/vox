@@ -83,8 +83,13 @@ pub fn (snapshot &EnvironmentSettingsSnapshot) fetch_request_client_mixed_securi
 }
 
 pub fn (snapshot &EnvironmentSettingsSnapshot) fetch_request_client_csp_global() &csp.GlobalContext {
+	policies := fetch_csp_policy_list(snapshot.policy_container().csp_list)
+	return snapshot.fetch_request_client_csp_reporting_context(policies)
+}
+
+pub fn (snapshot &EnvironmentSettingsSnapshot) fetch_request_client_csp_reporting_context(policies &csp.PolicyList) &csp.GlobalContext {
 	return &csp.GlobalContext{
 		url: liburl.parse(snapshot.creation_url.serialize()) or { panic('invalid snapshot CSP URL') }
-		policy_list: fetch_csp_policy_list(snapshot.policy_container().csp_list)
+		policy_list: policies
 	}
 }

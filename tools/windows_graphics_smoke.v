@@ -29,6 +29,7 @@ fn main() {
 		check_canvas_analytic_clips() or { panic(err) }
 		check_canvas_analytic_rrects() or { panic(err) }
 		check_canvas_layers() or { panic(err) }
+		check_canvas_filtered_images() or { panic(err) }
 		check_canvas_solid_strokes() or { panic(err) }
 		check_canvas_linear_gradients() or { panic(err) }
 		check_canvas_radial_gradients() or { panic(err) }
@@ -64,6 +65,7 @@ $if windows {
 				check_canvas_analytic_clips() or { panic(err) }
 				check_canvas_analytic_rrects() or { panic(err) }
 				check_canvas_layers() or { panic(err) }
+				check_canvas_filtered_images() or { panic(err) }
 				check_canvas_solid_strokes() or { panic(err) }
 				check_canvas_linear_gradients() or { panic(err) }
 				check_canvas_radial_gradients() or { panic(err) }
@@ -421,24 +423,103 @@ fn check_canvas_layers() ! {
 	expect_canvas_pixel(pixels, pitch, 7, 5, [u8(0), 0, 64, 64]!)!
 	expect_canvas_pixel(pixels, pitch, 8, 5, clear)!
 	expect_canvas_pixel(pixels, pitch, 14, 5, red)!
+	println('GG Canvas saved layers, nested blending and restore clips passed on ${gfx.query_backend()}')
+}
+
+// Filter weights and channel rounding can differ by one level across GPUs.
+fn expect_filtered_image_pixel(pixels []u8, pitch int, x int, y int, color [4]u8) ! {
+	offset := y * pitch + x * 4
+	actual := pixels[offset..offset + 4]
+	for channel, value in color {
+		delta := int(actual[channel]) - int(value)
+		if delta < -1 || delta > 1 {
+			return error('Canvas filtered pixel (${x}, ${y}) is ${actual}, expected ${color} within one level')
+		}
+	}
+}
+
+fn check_canvas_filtered_images() ! {
+	width, height := 32, 24
+	pitch := width * 4
+	pixels := []u8{len: pitch * height}
+	mut ctx := canvas.new_gpu_context()!
+	defer { ctx.free() }
+	mut target := ctx.new_surface(width: width, height: height)!
+	defer { target.free() }
+	red := [u8(0), 0, 255, 255]!
+	green := [u8(0), 255, 0, 255]!
+	clear := [u8(0), 0, 0, 0]!
+	source := [u8(255), 0, 0, 255, 0, 0, 128, 128,
+		0, 255, 0, 255, 255, 255, 255, 255]
+
+	// Bind a filtered image and a nearest layer in the same pass.
+	target.clear(canvas.Color4f{})
+	target.draw_document_scaled_rgba([source], 2, 2, 2, 2, 2, 3, 4, 4)!
+	white := [u8(255), 255, 255, 255]
+	target.draw_document_scaled_rgba([white], 1, 1, 1, 1, 7.25, 3, 4, 4)!
+	target.save_layer(canvas.Rect.ltrb(12, 3, 21, 7))!
+	target.draw_rect(canvas.Rect.ltrb(12, 3, 21, 7), canvas.Paint.rgba8(0, 255, 0, 255))!
+	target.restore()
+	target.read_pixels(pixels.data, pitch)!
+	expect_canvas_pixel(pixels, pitch, 1, 3, clear)!
+	expect_canvas_pixel(pixels, pitch, 2, 3, red)!
+	expect_canvas_pixel(pixels, pitch, 3, 3, [u8(32), 0, 191, 223]!)!
+	expect_canvas_pixel(pixels, pitch, 2, 6, green)!
+	expect_canvas_pixel(pixels, pitch, 7, 4, [u8(191), 191, 191, 191]!)!
+	expect_canvas_pixel(pixels, pitch, 13, 4, green)!
+
+	target.clear(canvas.Color4f{})
+	row := [u8(252), 0, 0, 255, 0, 0, 252, 255]
+	target.draw_document_repeated_rgba(row, 2, 1, 0.25, 2,
+		canvas.Rect.ltrb(1, 2, 11, 6))!
+	target.read_pixels(pixels.data, pitch)!
+	expect_canvas_pixel(pixels, pitch, 1, 2, [u8(189), 0, 63, 255]!)!
+	expect_canvas_pixel(pixels, pitch, 2, 2, [u8(63), 0, 189, 255]!)!
+	expect_canvas_pixel(pixels, pitch, 8, 2, [u8(63), 0, 189, 255]!)!
+
+	target.clear(canvas.Color4f{})
+	mut levels := [][]u8{}
+	for level, size in [16, 8, 4] {
+		mut mip := []u8{len: size * size * 4}
+		for texel in 0 .. size * size {
+			mip[texel * 4 + level] = 255
+			mip[texel * 4 + 3] = 255
+		}
+		levels << mip
+	}
+	target.draw_document_scaled_rgba(levels, 16, 16, 16, 16, 2, 3, 4, 4)!
+	target.read_pixels(pixels.data, pitch)!
+	// At 4x minification the Graphite LOD bias blends levels 1 and 2.
+	expect_filtered_image_pixel(pixels, pitch, 3, 4, [u8(134), 121, 0, 255]!)!
+
+	target.clear(canvas.Color4f{})
+	target.save()
+	radius := canvas.Point{4, 4}
+	target.clip_rrect(canvas.RRect.rect_radii(canvas.Rect.ltrb(2, 2, 10, 10), [radius, radius,
+		radius, radius]!), .intersect, true)!
+	target.draw_document_color_rgba([source], 2, 2, 2, 2, 2, 2, 8, 8,
+		canvas.DocumentImageColorTransform{image_quad_coords: true}, true)!
+	target.restore()
+	target.read_pixels(pixels.data, pitch)!
+	expect_canvas_pixel(pixels, pitch, 2, 2, clear)!
+	expect_filtered_image_pixel(pixels, pitch, 4, 4, [u8(18), 32, 199, 241]!)!
 
 	$if windows && sokol_d3d11 ? {
-		// The saved-layer sampler has no document image filtering or mip selection.
 		target.clear(canvas.Color4f.from_rgba8(0, 255, 0, 255))
 		target.flush()!
-		source := []u8{len: 2 * 2 * 4, init: 255}
-		target.draw_document_scaled_rgba([source], 2, 2, 2, 2, 2, 2, 16, 16)!
+		target.draw_document_color_rgba([source], 2, 2, 2, 2, 2, 2, 16, 16,
+			canvas.DocumentImageColorTransform{gamma: 2.2}, false)!
 		mut rejected := false
 		target.flush() or { rejected = err.msg().contains('unsupported D3D11 render step') }
 		if !rejected {
-			return error('D3D11 Canvas must reject unsupported image sampling before drawing')
+			return error('D3D11 Canvas must reject unsupported image color conversion before drawing')
 		}
-		target.draw_rect(canvas.Rect.ltrb(1, 1, 6, 6), blue_paint)!
+		target.draw_rect(canvas.Rect.ltrb(1, 1, 6, 6), canvas.Paint.rgba8(255, 0, 0, 255))!
 		target.read_pixels(pixels.data, pitch)!
-		expect_canvas_pixel(pixels, pitch, 4, 4, blue)!
+		expect_canvas_pixel(pixels, pitch, 4, 4, red)!
 		expect_canvas_pixel(pixels, pitch, 10, 10, green)!
 	}
-	println('GG Canvas saved layers, nested blending and restore clips passed on ${gfx.query_backend()}')
+	println('GG Canvas bilinear and mip filtering, repeated images and rounded image clips passed on ${gfx.query_backend()}')
 }
 
 fn check_canvas_analytic_rrects() ! {

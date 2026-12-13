@@ -14,9 +14,8 @@ struct FormElementProperties {
 
 fn (properties &FormElementProperties) native() &html.HTMLFormElementModel {
 	mut native := html.HTMLFormElementModel.create(unsafe { &dom.HTMLFormElement(properties.element) })
-	// Model creation and owner association are lazy. Discover untouched controls
-	// before observing the form's supported names or indexed view.
-	native.elements().length()
+	mut controls := native.elements()
+	controls.refresh_named_property_controls()
 	return native
 }
 
@@ -63,6 +62,6 @@ fn (properties &FormElementProperties) supported_property_names() []libjs.Utf16S
 
 fn (host &Host) attach_form_properties(mut object libjs.Object, element &dom.Element) {
 	provider := &FormElementProperties{host: host, element: element}
-	object.host_properties = libjs.HostProperties(provider)
-	object.legacy_platform_object = &libjs.LegacyPlatformObject{indexed_properties: libjs.LegacyIndexedProperties(provider), named_properties: libjs.LegacyNamedProperties(provider), legacy_override_builtins: true, legacy_unenumerable_named_properties: true}
+	object.mut_exotic_slots().host_properties = libjs.HostProperties(provider)
+	object.mut_exotic_slots().legacy_platform_object = &libjs.LegacyPlatformObject{indexed_properties: libjs.LegacyIndexedProperties(provider), named_properties: libjs.LegacyNamedProperties(provider), legacy_override_builtins: true, legacy_unenumerable_named_properties: true}
 }

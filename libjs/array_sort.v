@@ -1,6 +1,7 @@
 module libjs
 
 import math
+import os
 
 pub enum ArrayHoles {
 	skip_holes
@@ -8,6 +9,25 @@ pub enum ArrayHoles {
 }
 
 pub type ArraySortCompare = fn (mut vm VM, x Value, y Value) !f64
+
+// VOX_LIBJS_CLOSURE_DEFAULT_SORT_COMPARE=1 wraps the default order in a
+// capturing closure like a user comparator.
+const closure_default_sort_compare = os.getenv('VOX_LIBJS_CLOSURE_DEFAULT_SORT_COMPARE') == '1'
+
+$if test {
+	__global closure_default_sort_compare_for_test bool
+}
+
+@[inline]
+fn closes_default_sort_compare() bool {
+	$if test { if closure_default_sort_compare_for_test { return true } }
+	return closure_default_sort_compare
+}
+
+fn compare_array_elements_by_default(mut vm VM, x Value, y Value) !f64 {
+	vm.consume_execution_budget()!
+	return compare_array_elements(mut vm, x, y, none)
+}
 
 // Runtime/Array.cpp::SortIndexedProperties. Gather indexed values before
 // comparing any of them; inherited properties participate in skip-holes mode.
@@ -85,7 +105,7 @@ pub fn compare_array_elements(mut vm VM, x Value, y Value, compare_function ?&Ob
 	if function := compare_function {
 		value := call(mut vm, Value.from_object(function), js_undefined(), [x, y])!
 		number := value.to_number(mut vm)!
-		return if math.is_nan(number.number) { 0 } else { number.number }
+		return if math.is_nan(number.as_double()) { 0 } else { number.as_double() }
 	}
 	x_string := x.to_primitive_string(mut vm)!
 	y_string := y.to_primitive_string(mut vm)!

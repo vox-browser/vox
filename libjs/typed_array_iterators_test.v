@@ -45,7 +45,7 @@ fn test_typed_array_iterator_methods_yield_exact_all_kind_values_keys_and_real_e
 			for name in ['entries', 'keys', 'values'] {
 				result := typed_iterator_call(mut vm, name, Value.from_object(array.object),
 					prototype.object)!
-				iterator := result.as_object().array_iterator?
+				iterator := result.as_object().exotic_slots.array_iterator?
 				assert voidptr(result.as_object().prototype?) == voidptr(prototype.object)
 				assert voidptr(iterator.array.as_object()) == voidptr(array.object)
 					&& iterator.index == 0
@@ -54,14 +54,14 @@ fn test_typed_array_iterator_methods_yield_exact_all_kind_values_keys_and_real_e
 				assert values.len == 2 && record.done && iterator.array.is_undefined()
 				for index, value in values {
 					if name == 'keys' {
-						assert value.number == f64(index)
+						assert value.as_double() == f64(index)
 						continue
 					}
 					element := if name == 'entries' {
 						pair := value.as_object()
 						assert pair.array_object?.length == 2
 							&& voidptr(pair.prototype?) == voidptr(parent)
-						assert pair.get(mut vm, PropertyName.from_number(0))!.number == f64(index)
+						assert pair.get(mut vm, PropertyName.from_number(0))!.as_double() == f64(index)
 						pair.get(mut vm, PropertyName.from_number(1))!
 					} else {
 						value
@@ -69,7 +69,7 @@ fn test_typed_array_iterator_methods_yield_exact_all_kind_values_keys_and_real_e
 					assert if kind.is_bigint() {
 						element.as_bigint().big_integer.str() == [42, 17][index].str()
 					} else {
-						element.number == [42, 17][index]
+						element.as_double() == [42, 17][index]
 					}
 				}
 			}
@@ -131,7 +131,7 @@ fn test_typed_array_iterators_see_live_growth_recover_from_bounds_errors_and_rem
 		initialize_typed_array_from_array_buffer(mut vm, mut array, buffer, Value.from_i32(1),
 			js_undefined())!
 		result := typed_iterator_call(mut vm, name, Value.from_object(array.object), parent)!
-		mut iterator := result.as_object().array_iterator?
+		mut iterator := result.as_object().exotic_slots.array_iterator?
 		first := iterator.next(mut vm, parent)!
 		assert !first.done && iterator.index == 1
 		assert buffer.try_resize(0, true)
@@ -150,9 +150,9 @@ fn test_typed_array_iterators_see_live_growth_recover_from_bounds_errors_and_rem
 			Value.from_i32(43))!
 		next := iterator.next(mut vm, parent)!
 		assert !next.done && iterator.index == 2
-		if name == 'keys' { assert next.value.number == 1
+		if name == 'keys' { assert next.value.as_double() == 1
 		 }
-		if name == 'values' { assert next.value.number == 43
+		if name == 'values' { assert next.value.as_double() == 43
 		 }
 		if name == 'entries' { assert create_list_from_array_like(mut vm, next.value, unsafe { nil })! == [
 				Value.from_i32(1),

@@ -1,5 +1,29 @@
 module libjs
 
+fn test_mixed_declarations_keep_binding_order_and_captured_values() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('
+		var α = 20, {left: [β]} = {left: [2]}, α;
+		let γ = 3;
+		const {part: ζ} = {part: 4}, δ = 5;
+		function closure(seed) {
+			var base = seed, {extra} = {extra: 2};
+			{
+				let x = 1;
+				const [tail] = [δ];
+				return () => base + extra + x + tail;
+			}
+		}
+		α + β + γ + ζ + δ + closure(0)();
+	', vm.realm(), 'mixed-declarations.js', unsafe { nil })!
+	executable := script.compile(mut vm)!
+	assert executable.global_bindings.map(it.name.str()) == ['α', 'β', 'closure', 'γ', 'ζ', 'δ']
+	assert executable.global_bindings.filter(it.is_lexical).map(it.name.str()) == ['γ', 'ζ', 'δ']
+	assert executable.global_bindings.filter(it.is_constant).map(it.name.str()) == ['ζ', 'δ']
+	assert vm.run(mut script)!.as_i32() == 42
+}
+
 fn test_destructured_bound_names_and_uses_retain_declaration_kinds() {
 	for keyword in ['var', 'let', 'const'] {
 		parsed := parse_source('function f() { ${keyword} {outer: [zebra, {inner: alpha}], ...rest} = value; return zebra + alpha + rest; }',

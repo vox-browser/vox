@@ -21,11 +21,11 @@ mut:
 }
 
 fn (mut context PrintContext) out(text string) {
-	context.output << utf16_string(text).data
+	context.output << utf16_string(text).as_slice()
 }
 
 fn (mut context PrintContext) out_utf16(text Utf16String) {
-	context.output << text.data
+	context.output << text.as_slice()
 }
 
 fn (mut context PrintContext) ansi(code string) {
@@ -44,7 +44,7 @@ fn (mut context PrintContext) print_type(name Utf16String) {
 // the upstream helper does not escape (including tabs, quotes and surrogates).
 fn print_escape_string_literal(text Utf16String) Utf16String {
 	mut output := []u16{}
-	for unit in text.data {
+	for unit in text.as_slice() {
 		escaped := match unit {
 			u16(`\r`) { '\\r' }
 			u16(`\v`) { '\\v' }
@@ -54,7 +54,7 @@ fn print_escape_string_literal(text Utf16String) Utf16String {
 			u16(`\\`) { '\\\\' }
 			else { '' }
 		}
-		if escaped.len > 0 { output << utf16_string(escaped).data } else { output << unit }
+		if escaped.len > 0 { output << utf16_string(escaped).as_slice() } else { output << unit }
 	}
 	return Utf16String.from_slice(output)
 }
@@ -65,8 +65,8 @@ pub fn (value Value) to_utf16_string_without_side_effects() Utf16String {
 	if value.is_string() { return value.as_string().utf16 }
 	if value.is_symbol() { return value.as_symbol().descriptive_string() }
 	if value.is_bigint() { return value.as_bigint().to_utf16_string() }
-	if value.is_number() { return utf16_string(format_f64_value(value.number)) }
-	return utf16_string(match value.tag {
+	if value.is_number() { return utf16_string(format_f64_value(value.as_double())) }
+	return utf16_string(match value.tag() {
 		.empty { '<empty>' }
 		.undefined { 'undefined' }
 		.null { 'null' }
@@ -75,6 +75,7 @@ pub fn (value Value) to_utf16_string_without_side_effects() Utf16String {
 		}
 		.object { '[object ${value.as_object().class_name}]' }
 		.accessor { '<accessor>' }
+		.binding_reference, .super_reference, .iterator_record, .property_name_iterator { value.str() }
 		else { panic('Unexpected Value tag') }
 	})
 }
@@ -225,9 +226,9 @@ fn (mut context PrintContext) print_value(value Value) ! {
 		if array := object.array_object { return context.print_array(array) }
 		if value.is_function() {
 			context.print_type(utf16_string(object.class_name))
-			if object.native_callable {
+			if object.function_slots.native_callable {
 				context.out(' ')
-				context.out_utf16(if name := object.native_initial_name { *name } else { Utf16String.new() })
+				context.out_utf16(if name := object.function_slots.native_initial_name { *name } else { Utf16String.new() })
 			}
 			return
 		}
@@ -246,8 +247,8 @@ fn (mut context PrintContext) print_value(value Value) ! {
 			return
 		}
 		if view := object.slots.data_view { return context.print_data_view(view) }
-		if buffer := object.array_buffer { return context.print_array_buffer(buffer) }
-		if array := object.typed_array { return context.print_typed_array(array) }
+		if buffer := object.exotic_object_slots().array_buffer { return context.print_array_buffer(buffer) }
+		if array := object.exotic_object_slots().typed_array { return context.print_typed_array(array) }
 		if wrapper := object.slots.boolean_object {
 			context.print_type(utf16_string('Boolean'))
 			context.out(' ')
@@ -258,7 +259,7 @@ fn (mut context PrintContext) print_value(value Value) ! {
 			context.out(' ')
 			return context.print_value(Value.from_f64(wrapper.value))
 		}
-		if wrapper := object.string_object {
+		if wrapper := object.exotic_slots.string_object {
 			context.print_type(utf16_string('String'))
 			context.out(' ')
 			return context.print_value(Value.from_string(wrapper.value))
@@ -276,7 +277,7 @@ fn (mut context PrintContext) print_value(value Value) ! {
 	}
 	if value.is_string() && !context.options.raw_strings {
 		context.out('"')
-	} else if value.is_number() && value.number == 0 && math.signbit(value.number) {
+	} else if value.is_number() && value.as_double() == 0 && math.signbit(value.as_double()) {
 		context.out('-')
 	}
 	contents := value.to_utf16_string_without_side_effects()

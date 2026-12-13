@@ -175,7 +175,7 @@ fn test_canvas_font_uses_detached_document_resolution_context() {
 	context.fill_text('a', 0, 50, none)
 	context.stroke_text('a', 0, 50, none)
 	metrics := context.measure_text('aa')
-	run := canvas_text_run(context.drawing_state, 'aa', 0)
+	run := canvas_text_run_for_canvas_state(&context.CanvasState, 'aa', 0)
 	assert metrics.width() == f64(run.width())
 	assert metrics.width() > 0
 }

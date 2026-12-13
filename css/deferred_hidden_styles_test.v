@@ -139,3 +139,62 @@ fn test_svg_controls_and_popover_content_keep_eager_style_computation() {
 		assert css_style_computer_for(document).deferred_hidden_styles_.len == 0
 	}
 }
+
+fn hidden_head_fixture() (&dom.Document, &dom.Element, &dom.Element, &dom.Element) {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.set_document_type(.html)
+	document.set_browsing_context(&dom.BrowsingContext{})
+	root := hidden_style_element(document, document.as_node(), 'html', '')
+	head := hidden_style_element(document, root.as_node(), 'head', '')
+	for tag in ['meta', 'title', 'style', 'script', 'base', 'noscript'] {
+		hidden_style_element(document, head.as_node(), tag, '')
+	}
+	link := hidden_style_element(document, head.as_node(), 'link', 'preload')
+	body := hidden_style_element(document, root.as_node(), 'body', '')
+	add_document_author_style_sheet(document, 'head{display:none;color:red}link{width:7px}head:has(link.late) ~ body{color:green}body{color:blue}')
+	css_style_computer_for(document)
+	document.update_style()
+	return document, head, link, body
+}
+
+fn test_head_metadata_styles_are_deferred_until_queried() {
+	mut document, head, link, body := hidden_head_fixture()
+	defer { document.finalize() }
+	assert head.el_computed_properties() != none
+	assert body.el_computed_properties() != none
+	assert link.el_computed_properties() == none
+	assert css_style_computer_for(document).deferred_hidden_styles_.len == 1
+	assert computed_value_for(link, .color)? == 'rgb(255, 0, 0)'
+	assert computed_value_for(link, .width)? == '7px'
+	assert computed_value_for(link, .display)? == 'none'
+}
+
+fn test_links_inserted_into_the_head_stay_unstyled_and_still_invalidate_has() {
+	mut document, head, _, body := hidden_head_fixture()
+	defer { document.finalize() }
+	assert computed_value_for(body, .color)? == 'rgb(0, 0, 255)'
+	mut late := hidden_style_element(document, head.as_node(), 'link', 'late')
+	late.set_attribute_value('class', 'late')
+	document.update_style()
+	assert late.el_computed_properties() == none
+	assert computed_value_for(body, .color)? == 'rgb(0, 128, 0)'
+	assert computed_value_for(late, .width)? == '7px'
+}
+
+fn test_head_with_other_content_keeps_eager_style_computation() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	document.set_browsing_context(&dom.BrowsingContext{})
+	root := hidden_style_element(document, document.as_node(), 'html', '')
+	head := hidden_style_element(document, root.as_node(), 'head', '')
+	link := hidden_style_element(document, head.as_node(), 'link', '')
+	mut svg := document.create_element_ns('http://www.w3.org/2000/svg', 'svg') or { panic(err) }
+	mut owner := head.as_node()
+	owner.append_child(svg.as_node()) or { panic(err) }
+	add_document_author_style_sheet(document, 'head{display:none}')
+	css_style_computer_for(document)
+	document.update_style()
+	assert link.el_computed_properties() != none
+	assert svg.el_computed_properties() != none
+}

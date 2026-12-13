@@ -5,7 +5,7 @@ import gg
 import page
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 }
 
 fn bookmark_test_app() &BrowserApp {
@@ -138,27 +138,27 @@ $if vox_ui2 ? {
 		assert !app.chrome_debug
 		assert C.native_test_address_selection(field) == selection
 		assert C.native_test_address_shortcut(field, app, address_bar_shortcut, 11, 1) == 1
-		assert C.native_test_bookmark_bar_geometry(ui2.embedded_browser_control('bookmarks-bar'), 800, 60) == 1
-		assert ui2.focused_id() == 'address'
+		assert C.native_test_bookmark_bar_geometry(ui.embedded_browser_control('bookmarks-bar'), 800, 60) == 1
+		assert ui.focused_id() == 'address'
 		assert C.native_test_address_selection(field) == selection
 		app.update_browser_chrome(640, 480)
-		assert C.native_test_bookmark_bar_geometry(ui2.embedded_browser_control('bookmarks-bar'), 640, 60) == 1
-		C.native_test_chrome_click(ui2.embedded_browser_control('bookmark-open:0'))
+		assert C.native_test_bookmark_bar_geometry(ui.embedded_browser_control('bookmarks-bar'), 640, 60) == 1
+		C.native_test_chrome_click(ui.embedded_browser_control('bookmark-open:0'))
 		assert app.document.url_string() == 'about:blank'
 		assert !app.address_active
 		for index in 0 .. 12 {
 			app.bookmarks.add('https://example.com/bookmark/${index}', 'Overflow bookmark ${index}')!
 		}
 		app.update_browser_chrome(640, 480)
-		assert ui2.embedded_browser_control('bookmarks-more') != unsafe { nil }
-		C.native_test_chrome_click(ui2.embedded_browser_control('bookmarks-more'))
-		assert ui2.embedded_browser_control('bookmarks-overflow') != unsafe { nil }
+		assert ui.embedded_browser_control('bookmarks-more') != unsafe { nil }
+		C.native_test_chrome_click(ui.embedded_browser_control('bookmarks-more'))
+		assert ui.embedded_browser_control('bookmarks-overflow') != unsafe { nil }
 		count := app.bookmarks.items.len
-		C.native_test_chrome_click(ui2.embedded_browser_control('bookmark-remove:${count - 1}'))
+		C.native_test_chrome_click(ui.embedded_browser_control('bookmark-remove:${count - 1}'))
 		assert app.bookmarks.items.len == count - 1
 		assert C.native_test_address_shortcut(field, app, address_bar_shortcut, 11, 1) == 1
 		assert !app.bookmark_bar_visible()
-		assert ui2.embedded_browser_control('bookmarks-bar') == unsafe { nil }
-		assert ui2.embedded_browser_control('bookmarks-overflow') == unsafe { nil }
+		assert ui.embedded_browser_control('bookmarks-bar') == unsafe { nil }
+		assert ui.embedded_browser_control('bookmarks-overflow') == unsafe { nil }
 	}
 }

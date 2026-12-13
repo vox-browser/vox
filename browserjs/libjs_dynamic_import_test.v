@@ -45,7 +45,7 @@ fn test_libjs_dynamic_import_uses_document_transport_import_map_and_native_micro
 	mut vm := runtime.agent_vm
 	complete := libjs.NativeFunction.create(mut vm, runtime.realm, runtime.realm.function_prototype, fn [seen] (mut vm libjs.VM) !libjs.Value {
 		mut state := unsafe { &LibJSDynamicImportObservation(seen) }
-		state.answer = int(vm.argument(0).number)
+		state.answer = int(vm.argument(0).as_double())
 		state.current_script_null = vm.argument(1).as_bool()
 		state.same_namespace = vm.argument(2).as_bool()
 		state.finished = true

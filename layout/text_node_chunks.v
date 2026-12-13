@@ -6,8 +6,11 @@ module layout
 
 import css
 import dom
+import os
 import platform
 import math
+
+const retain_repeated_chunk_ascii_checks = os.getenv('VOX_RETAIN_REPEATED_CHUNK_ASCII_CHECKS') == '1'
 
 // TextNode::Chunk and TextNode::ChunkIterator split rendered text at font,
 // bidi, whitespace, preserved-break and soft-wrap boundaries. Offsets and
@@ -49,6 +52,7 @@ pub struct TextNodeChunkIterator {
 	// line starts in non-wrapping text too, which needs separate space items.
 	splits_unwrapped_spaces_ bool
 	view                   string
+	view_is_ascii          bool
 	code_units             []u16
 	grapheme_boundaries    []int
 	line_boundaries        []bool
@@ -122,6 +126,7 @@ pub fn TextNodeChunkIterator.new(text_node &TextNode, should_wrap_lines bool, sh
 
 fn TextNodeChunkIterator.new_with_direction(text_node &TextNode, should_wrap_lines bool, should_respect_linebreaks bool, text_direction_mode TextDirectionMode) &TextNodeChunkIterator {
 	view := text_node.text_for_rendering()
+	view_is_ascii := text_node.rendered_text_is_ascii_
 	mut mutable_text_node := unsafe { &TextNode(text_node) }
 	// Rendered-text invalidation clears this cache. Chunk iterators and line
 	// fragments only read its units, so repeated iterators can share them.
@@ -138,7 +143,7 @@ fn TextNodeChunkIterator.new_with_direction(text_node &TextNode, should_wrap_lin
 		units
 	}
 	mut line_boundaries := if should_wrap_lines {
-		text_line_boundaries_from_segmenter(text_node.line_segmenter(), code_units.len)
+		text_line_boundaries_from_segmenter(text_node.line_segmenter_for_current_text(), code_units.len)
 	} else {
 		[]bool{}
 	}
@@ -174,6 +179,7 @@ fn TextNodeChunkIterator.new_with_direction(text_node &TextNode, should_wrap_lin
 		splits_unwrapped_spaces_: !should_wrap_lines
 			&& text_node.Node.document().font_rendering_policy() == .chromium
 		view: view
+		view_is_ascii: view_is_ascii
 		code_units: code_units
 		grapheme_boundaries: text_node.grapheme_boundaries_for_rendered_text()
 		// No-wrap consumers still need grapheme, font and preserved-break
@@ -599,8 +605,12 @@ fn (mut iterator TextNodeChunkIterator) try_commit_chunk(start int, end int, has
 	if length <= 0 {
 		return none
 	}
-	view := if iterator.view.is_ascii() {
+	// The view and its ASCII flag belong to this iterator, even when the
+	// source node later invalidates its rendered-text cache.
+	view := if retain_repeated_chunk_ascii_checks && iterator.view.is_ascii() {
 		utf16_substring_for_line_box(iterator.view, start, length)
+	} else if iterator.view_is_ascii {
+		ascii_substring_for_line_box(iterator.view, start, length)
 	} else {
 		utf16_substring_from_code_units_for_line_box(iterator.code_units, start, length)
 	}
@@ -780,4 +790,18 @@ fn code_point_before_utf16(units []u16, index int) u32 {
 		previous--
 	}
 	return code_point_at_utf16(units, previous)
+}
+
+// MathML ignores white space between the children of a non-token element
+// (https://w3c.github.io/mathml-core/#dfn-space-like). Rows and scripts lay
+// out inline in Vox, where it would otherwise render as spaces.
+fn is_ignored_mathml_white_space(text_node &dom.Node, text string) bool {
+	parent := text_node.parent_element() or { return false }
+	if (parent.namespace_uri() or { '' }) != 'http://www.w3.org/1998/Math/MathML' {
+		return false
+	}
+	if parent.local_name() in ['mi', 'mn', 'mo', 'ms', 'mtext', 'annotation', 'annotation-xml'] {
+		return false
+	}
+	return text == '' || string_is_ascii_whitespace(text)
 }

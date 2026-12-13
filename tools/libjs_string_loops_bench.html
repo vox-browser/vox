@@ -1,0 +1,15 @@
+<!doctype html><title>bench</title><div id="result">pending</div>
+<script>
+var src = ""; for (var i = 0; i < 60000; i++) src += String.fromCharCode(32 + (i * 7) % 90);
+function codes(e, t) { let r = 0; for (let s = 0; s < e.length; s++) r += e.charCodeAt(s) ^ t.charCodeAt(s % t.length); return r; }
+function decode(e, t) { let r = ""; for (let s = 0; s < e.length; s++) r += String.fromCharCode(e.charCodeAt(s) ^ t.charCodeAt(s % t.length)); return r; }
+var a = [], b = [], round = 0;
+function step() {
+  var t0 = performance.now(); codes(src, "0123456789abcdef"); var t1 = performance.now(); decode(src, "0123456789abcdef"); var t2 = performance.now();
+  a.push(t1 - t0); b.push(t2 - t1); round++;
+  if (round < 80) setTimeout(step, 40);
+  else { a.sort((x, y) => x - y); b.sort((x, y) => x - y);
+    document.getElementById("result").textContent = "done codes " + a.slice(0, 5).map(x => x.toFixed(2)).join(" ") + " decode " + b.slice(0, 5).map(x => x.toFixed(2)).join(" "); }
+}
+setTimeout(step, 200);
+</script>

@@ -21,7 +21,7 @@ fn test_empty_scope_elision_preserves_lexical_shadowing_catch_finally_and_closur
 		] {
 			mut vm := VM.create()
 			create_simple_execution_context(mut vm)
-			assert empty_scope_eval(mut vm, source)!.number == 42, source
+			assert empty_scope_eval(mut vm, source)!.as_double() == 42, source
 			assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
 		}
 	}
@@ -36,7 +36,7 @@ fn test_empty_blocks_emit_native_noops_but_lexical_blocks_retain_environments() 
 	executable := script.compile(mut vm)!
 	assert executable.instructions.any(it.op == .nop)
 	assert executable.instructions.any(it.op == .enter_scope)
-	assert vm.run(mut script)!.number == 1
+	assert vm.run(mut script)!.as_double() == 1
 	activity := diagnose_empty_scopes_for_testing(false)
 	assert activity.elided > 0 && activity.retained > 0
 }
@@ -51,7 +51,7 @@ fn test_empty_scope_noops_preserve_loop_instruction_budget_and_cleanup() {
 			create_simple_execution_context(mut vm)
 			mut script := Script.parse('var n=0;while(n<3){n++}n', vm.realm(), 'scope-budget.js', unsafe { nil })!
 			if value := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: u64(budget) }) {
-				assert value.number == 3
+				assert value.as_double() == 3
 				completed << true
 			} else {
 				assert is_throw_completion(err)
@@ -62,4 +62,23 @@ fn test_empty_scope_noops_preserve_loop_instruction_budget_and_cleanup() {
 		}
 		assert completed[0] == completed[1], 'budget ${budget}'
 	}
+}
+
+fn test_block_scope_scan_handles_mixed_local_and_environment_bindings() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert empty_scope_eval(mut vm, 'function f(){var value=0;
+		{let plain=1;const [item]=[2];value+=plain+item}
+		{let plain=4;const read=()=>plain;value+=read()}
+		{class Reader{read(){return 35}}value+=new Reader().read()}
+		return value}f()')!.as_i32() == 42
+	assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
+
+	parsed := parse_source('{label: function read(){}}', .script)
+	assert !parsed.has_errors()
+	program := parsed.program.kind.program_data() or { panic('Missing program') }
+	generator := BytecodeGenerator{executable: &Executable{}}
+	block := program.scope.children[0].kind.scope() or { panic('Missing block') }
+	assert !generator.elide_empty_block(block)
+	assert !generator.elide_empty_block(&ScopeData{contains_direct_call_to_eval: true})
 }

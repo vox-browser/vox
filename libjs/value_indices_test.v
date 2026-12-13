@@ -40,7 +40,7 @@ fn test_index_conversions_run_object_coercion_once_and_preserve_its_errors() {
 	method := NativeFunction.create(mut vm, vm.realm(), none, fn (mut vm VM) !Value {
 		assert vm.argument(0).as_string().str() == 'number'
 		mut receiver := vm.this_value().as_object()
-		calls := receiver.get(mut vm, PropertyName.from_str('calls'))!.number
+		calls := receiver.get(mut vm, PropertyName.from_str('calls'))!.as_double()
 		receiver.set(mut vm, PropertyName.from_str('calls'), Value.from_f64(calls + 1), .yes)!
 		return Value.from_f64(42.9)
 	}, 1, PropertyName.from_str('primitive'), none)
@@ -51,7 +51,7 @@ fn test_index_conversions_run_object_coercion_once_and_preserve_its_errors() {
 	assert value.to_integer_or_infinity(mut vm)! == 42
 	assert value.to_length(mut vm)! == 42
 	assert value.to_index(mut vm)! == 42
-	assert object.get(mut vm, PropertyName.from_str('calls'))!.number == 3
+	assert object.get(mut vm, PropertyName.from_str('calls'))!.as_double() == 3
 	for primitive in [Value.from_symbol(Symbol.create_private()),
 		Value.from_bigint(string_to_bigint(utf16_string('42')) or { panic('invalid BigInt literal') })] {
 		if _ := primitive.to_length(mut vm) {
@@ -68,7 +68,7 @@ fn test_index_conversions_run_object_coercion_once_and_preserve_its_errors() {
 	if _ := value.to_index(mut vm) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

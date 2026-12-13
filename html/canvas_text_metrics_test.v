@@ -63,7 +63,7 @@ fn test_canvas_measure_text_and_drawing_use_the_same_em_square_baselines() {
 			.ideographic { assert math.abs(metrics.ideographic_baseline()) < 0.0001 }
 			.alphabetic { assert metrics.alphabetic_baseline() == 0 }
 		}
-		run := canvas_text_run(context.drawing_state, 'Hello', 0)
+		run := canvas_text_run_for_canvas_state(&context.CanvasState, 'Hello', 0)
 		transform := canvas_text_transform(context.drawing_state, run.font(), metrics.width(), none)
 		assert math.abs(transform.f + metrics.alphabetic_baseline()) < 0.0001
 	}

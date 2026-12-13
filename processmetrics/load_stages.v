@@ -1,3 +1,4 @@
+@[has_globals]
 module processmetrics
 
 import os
@@ -127,5 +128,17 @@ pub fn begin_native_instruction_stage(label &char) u64 {
 
 pub fn finish_native_instruction_stage(token u64) {
 	stage := InstructionStage{id: token >> 1, previous_is_javascript: (token & 1) != 0}
+	stage.finish()
+}
+
+// The heap can collect from inside an allocation. Use a literal label and
+// the thread-only counter so these callbacks never allocate through V.
+pub fn begin_js_heap_collection_stage() u64 {
+	stage := begin_thread_instruction_substage('libjs_heap_collection')
+	return (stage.id << 1) | u64(stage.previous_is_javascript)
+}
+
+pub fn finish_js_heap_collection_stage(token u64) {
+	stage := ThreadInstructionSubstage{id: token >> 1, previous_is_javascript: (token & 1) != 0}
 	stage.finish()
 }

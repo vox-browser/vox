@@ -123,6 +123,12 @@ fn creates_block_formatting_context(box &NodeWithStyle) bool {
 	if display.is_table_inside() || display.is_flex_inside() || display.is_grid_inside() {
 		return false
 	}
+	// An inline flow box that owns its children's containing block is atomic
+	// on its parent's line and lays out its contents in an independent context.
+	if display.is_inline_outside() && display.is_flow_inside()
+		&& node.forms_containing_block_for_children() {
+		return true
+	}
 	if node.is_root_element() || node.is_floating() || node.is_absolutely_positioned()
 		|| display.is_inline_block() || display.is_table_cell() || display.is_table_caption() {
 		return true
@@ -284,8 +290,12 @@ fn margins_collapse_through(box &NodeWithStyle, state &LayoutState) bool {
 	if creates_block_formatting_context(box) {
 		return false
 	}
-	display := box.computed_values().display()
-	if display.is_flex_inside() || display.is_grid_inside() {
+	// Margins do not collapse across any independent formatting context,
+	// including replaced, table, SVG, and math boxes.
+	box_node := unsafe { &Node(box) }
+	display := box_node.display()
+	if display.is_flex_inside() || display.is_grid_inside() || display.is_table_inside()
+		|| display.is_math_inside() || box_node.is_replaced_box() || box_node.is_svg_svg_box() {
 		return false
 	}
 	box_state := state.try_get(box) or { return false }
@@ -302,7 +312,6 @@ fn margins_collapse_through(box &NodeWithStyle, state &LayoutState) bool {
 			return false
 		}
 	}
-	box_node := unsafe { &Node(box) }
 	for child in box_node.children() {
 		if !child.is_box() || child.is_out_of_flow() {
 			continue
@@ -783,13 +792,8 @@ fn (mut bfc BlockFormattingContext) layout_block_level_box(mut state LayoutState
 				none
 			}
 			measuring_state.populate_node_from(mut state, box)
-			mut ancestor := box_as_node.containing_block()
-			for ancestor != none {
-				ancestor_node := ancestor or { break }
-				ancestor_styled := unsafe { &Node(ancestor_node) }.as_node_with_style() or { break }
-				measuring_state.populate_node_from(mut state, ancestor_styled)
-				ancestor = unsafe { &Node(ancestor_node) }.containing_block()
-			}
+			// A surrounding measurement can stop before the root of the containing-block chain.
+			populate_intrinsic_containing_block_chain(mut measuring_state, mut state, box_as_node)
 			mut measuring_values := measuring_state.get_mutable(box)
 			measured := layout_inside_independent_formatting_context_with_mode(mut measuring_state, box_as_node, mut measuring_values, bfc.layout_mode, AvailableSpace.new(AvailableSize.make_definite(css_px(content_width)), AvailableSize.make_indefinite()))
 			minimum := clamp_content_height_for_node(mut measuring_state, box, measuring_values, CSSPixels.new(0), containing_block_height)
