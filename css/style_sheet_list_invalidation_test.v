@@ -350,8 +350,9 @@ fn test_shadow_sheet_invalidation_distinguishes_host_subtree_and_sibling_reach()
 	assert document.style_invalidation_counters().full_style_invalidations == 0
 }
 
-// `.player svg` must not mark every svg in the document, nor `.missing
-// :first-child` every first child: the whole selector decides, while a lone type selector and a pseudo-element rule keep marking
+// `.player svg` must not mark every svg in the document, `.missing
+// :first-child` every first child, nor `.badge[aria-hidden=true]` every
+// aria-hidden element: the whole selector decides, while a lone type selector and a pseudo-element rule keep marking
 // by type.
 fn test_type_only_rightmost_compound_marks_only_matching_elements() {
 	mut document := dom.Document.create(dom.url_about_blank())
@@ -365,6 +366,10 @@ fn test_type_only_rightmost_compound_marks_only_matching_elements() {
 	mut card_icon := style_sheet_list_invalidation_element(document, 'svg')
 	mut card_link := style_sheet_list_invalidation_element(document, 'a')
 	mut card_heading := style_sheet_list_invalidation_element(document, 'h2')
+	card_heading.set_attribute_value('aria-hidden', 'true')
+	mut badge := style_sheet_list_invalidation_element(document, 'span')
+	badge.set_attribute_value('class', 'badge')
+	badge.set_attribute_value('aria-hidden', 'true')
 	document_node.append_child(root.as_node()) or { panic(err) }
 	mut root_node := root.as_node()
 	root_node.append_child(player.as_node()) or { panic(err) }
@@ -376,12 +381,13 @@ fn test_type_only_rightmost_compound_marks_only_matching_elements() {
 	card_node.append_child(card_icon.as_node()) or { panic(err) }
 	card_node.append_child(card_link.as_node()) or { panic(err) }
 	card_node.append_child(card_heading.as_node()) or { panic(err) }
+	card_node.append_child(badge.as_node()) or { panic(err) }
 	nodes := [document_node, root.as_node(), player.as_node(), player_icon.as_node(),
 		player_link.as_node(), card.as_node(), card_icon.as_node(), card_link.as_node(),
-		card_heading.as_node()]
+		card_heading.as_node(), badge.as_node()]
 
 	mut list := StyleSheetList.create(document_node)
-	sheet := parse_css_stylesheet_with_parser('.player svg { fill: red } .player > a:not(.x) { color: red } .missing h2 { color: red } .missing :first-child { color: red } .missing a:link { color: red }',
+	sheet := parse_css_stylesheet_with_parser('.player svg { fill: red } .player > a:not(.x) { color: red } .missing h2 { color: red } .missing :first-child { color: red } .missing a:link { color: red } .badge[aria-hidden=true] { color: red }',
 		none)
 	clear_style_sheet_list_invalidation_flags(...nodes)
 	document.set_needs_full_style_update(false)
@@ -393,6 +399,7 @@ fn test_type_only_rightmost_compound_marks_only_matching_elements() {
 	assert !card_icon.needs_style_update()
 	assert !card_link.needs_style_update()
 	assert !card_heading.needs_style_update()
+	assert badge.needs_style_update()
 	assert !document.needs_full_style_update()
 
 	clear_style_sheet_list_invalidation_flags(...nodes)

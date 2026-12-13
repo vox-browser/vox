@@ -287,6 +287,10 @@ fn extend_style_sheet_invalidation_set_with_style_rule(mut result StyleSheetInva
 			if result.add_matched_rule(rightmost_set, compounds.len, selector, style_rule) {
 				continue
 			}
+			if key := style_sheet_compound_key_set(rightmost) {
+				result.invalidation_set.include_all_from(key)
+				continue
+			}
 			result.invalidation_set.include_all_from(rightmost_set)
 			continue
 		}
@@ -340,6 +344,42 @@ fn extend_style_sheet_invalidation_set_with_style_rule(mut result StyleSheetInva
 		result.invalidation_set.set_needs_invalidate_whole_subtree()
 		return
 	}
+}
+
+// Every top-level id, class and attribute selector of a compound must match,
+// so any one of them selects a superset of its subjects. The union of all of
+// them marks elements that have any one: for YouTube's player sheet,
+// `.ytp-chrome-bottom[aria-hidden=true]` marked every aria-hidden icon on
+// the home page. The key is an id, else a class, else an attribute.
+// Pseudo-elements (::slotted() and ::part() select other elements), :host
+// and :has() keep the union.
+fn style_sheet_compound_key_set(compound CompoundSelector) ?InvalidationSet {
+	if retain_tag_compound_style_sheet_invalidation { return none }
+	mut best := -1
+	mut best_rank := 0
+	for index, simple in compound.simple_selectors {
+		if simple.type_ == .pseudo_element { return none }
+		if simple.type_ == .pseudo_class && simple.pseudo_class().type_ in [.host, .has] {
+			return none
+		}
+		rank := match simple.type_ {
+			.id { 3 }
+			.class { 2 }
+			.attribute { 1 }
+			else { 0 }
+		}
+		if rank > best_rank {
+			best_rank = rank
+			best = index
+		}
+	}
+	if best < 0 { return none }
+	key := style_sheet_compound_invalidation_set(CompoundSelector{
+		combinator: compound.combinator
+		simple_selectors: [compound.simple_selectors[best]]
+	})
+	if !key.has_properties() || key.needs_invalidate_whole_subtree() { return none }
+	return key
 }
 
 // A rightmost compound without a class, id or attribute selects by its type
