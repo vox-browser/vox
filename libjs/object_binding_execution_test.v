@@ -8,7 +8,7 @@ fn object_binding_eval(mut vm VM, source string) !Value {
 fn test_object_bindings_run_aliases_nested_defaults_and_rest_in_source_order() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
-	assert object_binding_eval(mut vm, 'let {a:x,b:{c:y=2},d=x+1,...rest}={a:20,b:{},keep:19};x+y+d+rest.keep')!.number == 62
+	assert object_binding_eval(mut vm, 'let {a:x,b:{c:y=2},d=x+1,...rest}={a:20,b:{},keep:19};x+y+d+rest.keep')!.as_double() == 62
 	assert object_binding_eval(mut vm, 'const {missing=42,present=99}={present:null};missing+":"+(present===null)')!.as_string().str() == '42:true'
 	assert object_binding_eval(mut vm, 'let calls=0;let key={toString:function(){calls++;return "a"}};let {[key]:a,...others}={a:40,b:2};calls+":"+(a+others.b)+":"+("a" in others)')!.as_string().str() == '1:42:false'
 	assert object_binding_eval(mut vm, 'let {0:first,...tail}="ab";first+tail[1]')!.as_string().str() == 'ab'
@@ -20,8 +20,8 @@ fn test_object_bindings_preserve_hoisting_lexical_tdz_and_const_assignment_error
 	create_simple_execution_context(mut vm)
 	assert object_binding_eval(mut vm, 'function f(){var before=typeof n;var {n=42}={};return before+":"+n}f()')!.as_string().str() == 'undefined:42'
 	assert object_binding_eval(mut vm, 'try{let {later=before,before=1}={}}catch(e){e.message}')!.as_string().str().contains('before')
-	assert object_binding_eval(mut vm, 'let outside=40;{let {outside:inner=2}={};outside+=inner}outside')!.number == 42
-	assert object_binding_eval(mut vm, 'let caught=0;try{const {fixed}={fixed:1};fixed=2}catch(e){caught=42}caught')!.number == 42
+	assert object_binding_eval(mut vm, 'let outside=40;{let {outside:inner=2}={};outside+=inner}outside')!.as_double() == 42
+	assert object_binding_eval(mut vm, 'let caught=0;try{const {fixed}={fixed:1};fixed=2}catch(e){caught=42}caught')!.as_double() == 42
 	for source in ['let {}=null;', 'var {x}=undefined;'] {
 		object_binding_eval(mut vm, source) or {
 			assert thrown_value(err).as_object().error_kind()? == .type_error
@@ -55,9 +55,9 @@ fn test_module_object_binding_exports_are_initialized_in_the_module_environment(
 	mut record := SourceTextModule.parse('export const {a:x,b:y=22}={a:20};export default x+y;', vm.realm(), 'bindings.mjs', unsafe { nil })!
 	record.link(mut vm)!
 	assert record.evaluate(mut vm)!.promise.state == .fulfilled
-	assert record.export_value(mut vm, utf16_string('x'))!.number == 20
-	assert record.export_value(mut vm, utf16_string('y'))!.number == 22
-	assert record.export_value(mut vm, utf16_string('default'))!.number == 42
+	assert record.export_value(mut vm, utf16_string('x'))!.as_double() == 20
+	assert record.export_value(mut vm, utf16_string('y'))!.as_double() == 22
+	assert record.export_value(mut vm, utf16_string('default'))!.as_double() == 42
 }
 
 @[heap]
@@ -112,7 +112,7 @@ fn test_object_rest_consumes_the_callers_instruction_budget_and_recovers_after_e
 	mut script := Script.parse('var {...partial}=mass;', vm.realm(), 'rest-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 20 }) or {
 		assert thrown_value(err).as_object().error_message()?.contains('instruction budget')
-		assert object_binding_eval(mut vm, '6*7')!.number == 42
+		assert object_binding_eval(mut vm, '6*7')!.as_double() == 42
 		return
 	}
 	assert false, 'Object rest must not bypass the outer execution budget'

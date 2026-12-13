@@ -18,3 +18,17 @@ fn test_octal_strings_in_the_same_strict_directive_prologue_remain_errors() {
 		assert parser.errors.any(it.message.contains('Octal escape sequence')), source
 	}
 }
+
+fn test_only_bare_string_expression_statements_enable_strict_mode() {
+	for prefix in ['"use strict" + "";', '"use strict", "";', '"use strict".trim();',
+		'"use strict"();', '"use strict"\n[0];', '("use strict");', '"use\\x20strict";',
+		'"other" + ""; "use strict";', '"use strict" + ""; "use strict";'] {
+		assert !parse_source(prefix + ' with ({}) {}', .script).has_errors(), prefix
+		assert !parse_source('function f(x = 1) { ' + prefix + ' with ({}) {} }', .script).has_errors(), prefix
+	}
+	for prefix in ['"use strict";', '"use strict"\n', '"other"; "use strict";'] {
+		assert parse_source(prefix + ' with ({}) {}', .script).has_errors(), prefix
+		assert parse_source('function f() { ' + prefix + ' with ({}) {} }', .script).has_errors(), prefix
+	}
+	assert parse_source('function f(x = 1) { "use strict"; }', .script).has_errors()
+}

@@ -20,6 +20,126 @@ fn test_map_bucket_collisions_preserve_distinct_keys_and_iterator_order() {
 	')!.as_bool()
 }
 
+fn test_keyed_collection_builds_its_index_from_live_entries() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	mut collection := &KeyedCollection{object: Object.create(vm.realm(), none), is_map: true}
+	tiny := Value.from_f64(5e-324)
+	collection.put(mut vm, js_undefined(), Value.from_i32(1))
+	collection.put(mut vm, tiny, Value.from_i32(2))
+	collection.put(mut vm, Value.from_i32(3), Value.from_i32(3))
+	assert collection.remove(Value.from_i32(3))
+	for i in 3 .. keyed_collection_index_threshold - 1 {
+		collection.put(mut vm, Value.from_i32(i32(i + 1)), Value.from_i32(i32(i)))
+	}
+	assert collection.entries.len == keyed_collection_index_threshold - 1
+	assert (collection.bucket_head(keyed_collection_hash(js_undefined())) == 0) == defer_keyed_collection_index
+	assert collection.find(js_undefined()) == 0 && collection.find(tiny) == 1
+	assert collection.find(Value.from_i32(3)) == -1
+	collection.put(mut vm, Value.from_i32(10), Value.from_i32(12))
+	assert collection.bucket_head(keyed_collection_hash(js_undefined())) > 0
+	assert collection.find(js_undefined()) == 0 && collection.find(tiny) == 1
+	assert collection.remove(tiny) && collection.find(js_undefined()) == 0
+	assert collection.find(Value.from_i32(3)) == -1
+	activity := vm.diagnose_native_code(false)!
+	assert activity.linear_keyed_collection_puts == if defer_keyed_collection_index { u64(keyed_collection_index_threshold) } else { u64(0) }
+	assert activity.keyed_collection_index_builds == if defer_keyed_collection_index { u64(1) } else { u64(0) }
+	assert activity.compact_keyed_collection_indexes == if use_compact_keyed_collection_index { u64(1) } else { u64(0) }
+}
+
+fn test_set_iterator_spans_clear_and_index_creation() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert map_eval(mut vm, '
+		var s=new Set([NaN,-0,2]), iterator=s.values();
+		var started=Number.isNaN(iterator.next().value);
+		s.clear();
+		for (var i=3;i<=10;i++) s.add(i);
+		s.add(4);
+		var removed=s.delete(8), seen=[];
+		for (var value of iterator) seen.push(value);
+		started && removed && s.size===7 && !s.has(NaN) && !s.has(0)
+			&& seen.join(",")==="3,4,5,6,7,9,10";
+	')!.as_bool()
+}
+
+fn test_map_string_hints_check_live_entries_and_preserve_string_equality() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut collection := &KeyedCollection{object: Object.create(vm.realm(), none), is_map: true}
+	name := 'a long Map key, including Vöx'
+	key := Value.from_string(&PrimitiveString{utf16: utf16_string(name)})
+	equal := Value.from_string(&PrimitiveString{utf16: utf16_string(name)})
+	other := Value.from_string(&PrimitiveString{utf16: utf16_string('another long Map key')})
+	assert key.bits != equal.bits
+	collection.put(mut vm, key, Value.from_i32(1))
+	if use_keyed_string_hints {
+		assert collection.string_hints.links[keyed_string_hint_slot(key)] == 1
+	}
+	collection.put(mut vm, other, Value.from_i32(2))
+	if use_keyed_string_hints {
+		collection.string_hints.links[keyed_string_hint_slot(key)] = 2
+	}
+	assert collection.find(key) == 0
+	assert collection.find(equal) == 0
+	assert collection.remove(key)
+	if use_keyed_string_hints {
+		collection.string_hints.links[keyed_string_hint_slot(key)] = 1
+	}
+	assert collection.find(key) == -1
+	collection.put(mut vm, equal, Value.from_i32(3))
+	assert collection.find(key) == 2
+	assert collection.find(other) == 1
+	collection.clear()
+	assert collection.find(equal) == -1
+	assert collection.find(other) == -1
+}
+
+fn test_map_reuses_a_matching_string_query_until_its_entry_is_removed() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut collection := &KeyedCollection{object: Object.create(vm.realm(), none), is_map: true}
+	mut units := utf16('a long Map query')
+	units << [u16(0), u16(0xd800)]
+	key := Value.from_string(&PrimitiveString{utf16: utf16_string_from_code_units(units)})
+	query := Value.from_string(&PrimitiveString{utf16: utf16_string_from_code_units(units)})
+	units[units.len - 1] = 0xd801
+	missing := Value.from_string(&PrimitiveString{utf16: utf16_string_from_code_units(units)})
+	assert key.bits != query.bits
+	for index in 0 .. keyed_collection_index_threshold {
+		collection.put(mut vm, Value.from_i32(i32(index)), js_undefined())
+	}
+	collection.put(mut vm, key, Value.from_i32(7))
+	assert collection.find(query) == keyed_collection_index_threshold
+	assert collection.find(query) == keyed_collection_index_threshold
+	if use_keyed_string_hints && use_keyed_string_query_cache {
+		assert voidptr(collection.string_hints.last_query) == voidptr(query.as_string())
+		assert collection.string_hints.last_query_link == keyed_collection_index_threshold + 1
+	}
+	assert collection.find(missing) == -1
+	assert collection.find(missing) == -1
+	if use_keyed_string_hints && use_keyed_string_query_cache {
+		assert voidptr(collection.string_hints.last_query) == voidptr(query.as_string())
+		assert collection.string_hints.last_query_link == keyed_collection_index_threshold + 1
+	}
+	collection.put(mut vm, query, Value.from_i32(9))
+	assert collection.entries[collection.find(query)].value.as_i32() == 9
+	assert collection.remove(query)
+	if use_keyed_string_hints {
+		assert collection.string_hints.last_query == unsafe { nil }
+	}
+	assert collection.find(query) == -1
+	collection.put(mut vm, key, Value.from_i32(8))
+	assert collection.find(query) == keyed_collection_index_threshold + 1
+	collection.clear()
+	if use_keyed_string_hints {
+		assert collection.string_hints.last_query == unsafe { nil }
+	}
+	assert collection.find(query) == -1
+}
+
 fn test_keyed_iterator_steps_keep_the_captured_method_and_receiver_brand() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -81,7 +201,8 @@ fn test_map_iterable_constructor_closes_for_bad_entries_getters_and_adder_errors
 }
 
 fn test_collections_execute_through_persisted_native_code_in_a_fresh_realm() {
-	directory := os.join_path(os.temp_dir(), 'vox-collections-' + rand.uuid_v4())
+	temporary := os.getenv_opt('TMPDIR') or { os.temp_dir() }
+	directory := os.join_path(temporary, 'vox-collections-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	source := 'var total=0;var keys=new Set([1,2,2,3]);var values=new Map();keys.forEach(function(key){values.set(key,key*2)});values.forEach(function(v,k){total+=v+k});total'
 	for visit in 0 .. 2 {
@@ -89,7 +210,7 @@ fn test_collections_execute_through_persisted_native_code_in_a_fresh_realm() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert map_eval(mut vm, source)!.number == 18
+		assert map_eval(mut vm, source)!.as_double() == 18
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 {

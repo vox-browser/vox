@@ -148,6 +148,7 @@ pub fn AnimationEffect.parse_easing_string(value string) ?css.EasingFunction {
 }
 
 pub fn (effect &AnimationEffect) get_timing() EffectTiming {
+	effect.update_style_if_needed()
 	return EffectTiming{
 		delay:           effect.specified_start_delay_
 		end_delay:       effect.specified_end_delay_
@@ -161,6 +162,7 @@ pub fn (effect &AnimationEffect) get_timing() EffectTiming {
 }
 
 pub fn (effect &AnimationEffect) get_computed_timing() ComputedEffectTiming {
+	effect.update_style_if_needed()
 	fill := if effect.fill_mode_ == .auto_ { FillMode.none_ } else { effect.fill_mode_ }
 	local := effect.local_time()
 	return ComputedEffectTiming{

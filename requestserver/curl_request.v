@@ -4,6 +4,7 @@
 // timing and detach/free; Fetching.cpp: ResourceLoader callback projection.
 // This in-process adapter is not the unported RequestServer IPC/cache/DNS state
 // machine. It uses the OS/libcurl resolver and system certificate verification.
+@[has_globals]
 module requestserver
 
 import browsersettings
@@ -28,7 +29,34 @@ pub fn transfers_in_flight() int {
 // Diagnostic JSON lines for completed transfers: new connections, handshake
 // and first-byte times, and wall-clock start/header/finish timestamps.
 const curl_transfer_log_path = os.getenv('VOX_CURL_TRANSFER_LOG')
+// POST lifecycle receipts include curl admission and explicit stops. Keep the
+// completion-only timing log unchanged for existing consumers.
+const curl_post_lifecycle_log_path = os.getenv('VOX_CURL_POST_LIFECYCLE_LOG')
+__global curl_post_lifecycle_id_ u64
+__global curl_post_lifecycle_enabled_ u64
+
+enum CurlPostLifecycleEvent {
+	queued
+	started
+	completed
+	cancelled
+}
+
+fn initialize_post_lifecycle_trace() {
+	if curl_post_lifecycle_log_path == '' || !stdatomic.compare_and_swap_u64(&curl_post_lifecycle_enabled_, 0, 1) {
+		return
+	}
+	mut file := os.open_append(curl_post_lifecycle_log_path) or { return }
+	defer { file.close() }
+	file.write_string('{"event":"enabled"}\n') or {}
+}
+
 const disable_curl_pipewait = os.getenv('VOX_DISABLE_CURL_PIPEWAIT') != ''
+// Persist eligible completed Fetch responses through the embedder's writer.
+// VOX_FETCH_DISK_CACHE_WRITES=0 keeps Fetch responses out of the disk cache.
+const fetch_disk_cache_writes = os.getenv('VOX_FETCH_DISK_CACHE_WRITES') != '0'
+const fetch_disk_cache_body_limit = 16 * 1024 * 1024
+const trace_skipped_response_cookies = os.getenv('VOX_RESPONSE_COOKIE_DIAGNOSTICS') == '1'
 
 @[heap]
 pub struct CurlRequest {
@@ -45,6 +73,10 @@ mut:
 	id_ u64
 	easy_ voidptr
 	headers_ voidptr
+	// The network thread's transfer (curl_net_thread.h), which owns easy_
+	// and headers_, and the response status it recorded with each event.
+	net_ voidptr
+	status_ i64
 	in_multi_ bool
 	sent_headers_ bool
 	adblock_blocked_ bool
@@ -55,9 +87,20 @@ mut:
 	request_body_ []u8
 	started_us_ i64
 	headers_us_ i64
+	lifecycle_id_ u64
+	lifecycle_url_ string
+	lifecycle_completed_ bool
 	// Lease on the native storage holding request_, params_ and their
 	// policy records; released when the transfer stops or finishes.
 	storage_lease_ voidptr
+	request_time_ms_ i64
+	response_time_ms_ i64
+	// A response the embedder may persist: its key and the body received so
+	// far, in malloc storage so no arena retains it after the transfer.
+	cache_key_ string
+	cache_body_ &u8 = unsafe { nil }
+	cache_body_len_ int
+	cache_body_cap_ int
 }
 
 pub fn (mut connection CurlConnection) fetch_host() &fetch.FetchHost {
@@ -143,6 +186,7 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 		id_: connection.next_id_
 		easy_: C.vox_curl_easy_init()
 		started_us_: if curl_transfer_log_path != '' { time.now().unix_micro() } else { 0 }
+		request_time_ms_: time.now().unix_milli()
 	}
 	connection.next_id_++
 	if native.easy_ == unsafe { nil } {
@@ -158,8 +202,12 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_ACCEPT_ENCODING, c''), C.CURLE_OK)
 	// Fetch authorizes credentials explicitly. curl must not synthesize an
 	// Authorization header from the URL regardless of the credentials mode.
-	transport_url := request.current_url().with_username('').with_password('')
-	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_URL, transport_url.serialize().str), C.CURLE_OK)
+	transport_url := request.current_url().serialize_without_credentials()
+	if curl_post_lifecycle_log_path != '' && request.method == 'POST' {
+		native.lifecycle_id_ = stdatomic.add_u64(&curl_post_lifecycle_id_, 1)
+		native.lifecycle_url_ = transport_url.all_before('?').all_before('#').clone()
+	}
+	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_URL, transport_url.str), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_DISALLOW_USERNAME_IN_URL, 1), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_PROTOCOLS, i64(C.CURLPROTO_HTTP | C.CURLPROTO_HTTPS)), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_REDIR_PROTOCOLS, i64(C.CURLPROTO_HTTP | C.CURLPROTO_HTTPS)), C.CURLE_OK)
@@ -188,7 +236,9 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 	check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_FOLLOWLOCATION, 0), C.CURLE_OK)
 	if request.method in ['POST', 'PUT', 'PATCH', 'DELETE'] {
 		check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_POSTFIELDSIZE, native.request_body_.len), C.CURLE_OK)
-		check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_POSTFIELDS, native.request_body_.data), C.CURLE_OK)
+		// The network thread may still send the body after this request stops.
+		body_option := if connection.net_ != unsafe { nil } { C.CURLOPT_COPYPOSTFIELDS } else { C.CURLOPT_POSTFIELDS }
+		check_curl_result(C.vox_curl_setopt_pointer(native.easy_, body_option, native.request_body_.data), C.CURLE_OK)
 		if !request.header_list.contains('Content-Type') { native.append_curl_header('Content-Type:') }
 	} else if request.method == 'HEAD' {
 		check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_NOBODY, 1), C.CURLE_OK)
@@ -210,8 +260,15 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_HEADERDATA, native), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_write(native.easy_, C.CURLOPT_WRITEFUNCTION, curl_data_received), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_WRITEDATA, native), C.CURLE_OK)
+	$if macos {
+		if connection.net_ != unsafe { nil } {
+			native.net_ = C.vox_net_transfer_create(connection.net_, native.easy_, native.headers_, native)
+			native.headers_ = unsafe { nil }
+		}
+	}
 	connection.requests_[native.id_] = native
 	stdatomic.add_u64(&curl_transfers_in_flight_, 1)
+	if native.lifecycle_id_ != 0 { native.log_post_lifecycle(.queued, -1) }
 	handle := native.request_handle()
 	native.receiver_.set_network_request(handle)
 	mut controller := params.controller
@@ -222,8 +279,13 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 	mut plugin := connection.deferred_
 	plugin.deferred_invoke(fn [mut native] () {
 		if native.finished_ || native.stop_requested_ { return }
-		check_curl_result(C.vox_curl_multi_add_handle(native.connection_.multi_, native.easy_), C.CURLM_OK)
+		if native.net_ != unsafe { nil } {
+			$if macos { C.vox_net_transfer_add(native.net_) }
+		} else {
+			check_curl_result(C.vox_curl_multi_add_handle(native.connection_.multi_, native.easy_), C.CURLM_OK)
+		}
 		native.in_multi_ = true
+		if native.lifecycle_id_ != 0 { native.log_post_lifecycle(.started, -1) }
 	})
 	return pending
 }
@@ -239,10 +301,19 @@ fn (request &CurlRequest) request_handle() fetch.RequestServerRequest {
 		stop: fn [request] () { mut native := unsafe { &CurlRequest(request) }; native.stop() }
 		set_body_delivery_paused: fn [request] (paused bool) {
 			if request.finished_ { return }
+			if request.net_ != unsafe { nil } {
+				$if macos { C.vox_net_transfer_pause(request.net_, if paused { 1 } else { 0 }) }
+				return
+			}
 			check_curl_result(C.vox_curl_easy_pause(request.easy_, if paused { C.CURLPAUSE_RECV } else { C.CURLPAUSE_CONT }), C.CURLE_OK)
 		}
 		resume_body_delivery: fn [request] () {
-			if !request.finished_ { check_curl_result(C.vox_curl_easy_pause(request.easy_, C.CURLPAUSE_CONT), C.CURLE_OK) }
+			if request.finished_ { return }
+			if request.net_ != unsafe { nil } {
+				$if macos { C.vox_net_transfer_pause(request.net_, 0) }
+				return
+			}
+			check_curl_result(C.vox_curl_easy_pause(request.easy_, C.CURLPAUSE_CONT), C.CURLE_OK)
 		}
 	}
 }
@@ -252,55 +323,126 @@ fn curl_header_received(buffer voidptr, size uint, count uint, owner voidptr) ui
 	defer { platform.leave_persistent(entry) }
 	mut request := unsafe { &CurlRequest(owner) }
 	length := size * count
-	line := unsafe { (&u8(buffer)).vbytes(int(length)).bytestr() }
+	// Libcurl owns the length-delimited line until the callback returns.
+	line := if length == 0 { '' } else { unsafe { tos(&u8(buffer), int(length)) } }
+	if !request.handle_header_line(line) { return 0 }
+	return length
+}
+
+// One response header line; false aborts the transfer. The line is borrowed.
+fn (mut request CurlRequest) handle_header_line(line string) bool {
 	if line.starts_with('HTTP/') {
 		// An informational response has its own header block. Its fields must
 		// not become response-header conditions on the final response.
 		request.response_headers_ = http.HeaderList.create()
 		request.reason_phrase_ = none
-		first := line.index(' ') or { return length }
-		if second := line[first + 1..].index(' ') {
-			reason := http.normalize_header_value(line[first + 2 + second..])
+		first := line.index(' ') or { return true }
+		if second := line.index_after(' ', first + 1) {
+			reason := copy_curl_header_field(line, second + 1, line.len)
 			if reason != '' {
 				// TextCodec's exact ISO-8859-1 decoder maps every byte to that
 				// code point; Encoding's web label would instead select CP1252.
 				request.reason_phrase_ = reason.bytes().map(rune(it)).string()
-				return length
+				return true
 			}
 		}
-		return length
+		return true
 	}
-	if line.trim_space() == '' && C.vox_curl_status(request.easy_) >= 200 {
-		if !request.transfer_headers_to_client_if_needed() { return 0 }
+	if line.trim_space() == '' && request.curl_status() >= 200 {
+		if !request.transfer_headers_to_client_if_needed() { return false }
 	}
 	if colon := line.index(':') {
 		request.response_headers_.append(http.Header{
-			name: http.normalize_header_value(line[..colon])
-			value: http.normalize_header_value(line[colon + 1..])
+			name: copy_curl_header_field(line, 0, colon)
+			value: copy_curl_header_field(line, colon + 1, line.len)
 		})
 	}
-	return length
+	return true
+}
+
+fn copy_curl_header_field(line string, start int, end int) string {
+	field := unsafe { tos(line.str + start, end - start) }
+	left, right := field.trim_indexes('\n\r\t ')
+	if left == right { return '' }
+	return unsafe { tos(field.str + left, right - left) }.clone()
 }
 
 fn curl_data_received(buffer voidptr, size uint, count uint, owner voidptr) uint {
 	entry := platform.enter_persistent()
 	defer { platform.leave_persistent(entry) }
 	mut request := unsafe { &CurlRequest(owner) }
-	if !request.transfer_headers_to_client_if_needed() { return 0 }
 	length := size * count
-	// The receiver copies the borrowed buffer into pending delivery storage
-	// and any sniff/cache buffers before returning to libcurl.
-	bytes := unsafe { (&u8(buffer)).vbytes(int(length)) }
-	request.receiver_.handle_network_data(fetch.NetworkResponseData{bytes: bytes}, .ongoing)
+	if !request.handle_body_bytes(unsafe { &u8(buffer) }, int(length)) { return 0 }
 	return length
+}
+
+// Borrowed response body bytes; false aborts the transfer.
+fn (mut request CurlRequest) handle_body_bytes(buffer &u8, length int) bool {
+	if !request.transfer_headers_to_client_if_needed() { return false }
+	// The receiver copies the borrowed buffer into pending delivery storage
+	// and any sniff/cache buffers before returning.
+	bytes := unsafe { buffer.vbytes(length) }
+	if request.cache_key_ != '' { request.retain_cache_body(buffer, length) }
+	request.receiver_.handle_network_data(fetch.NetworkResponseData{bytes: bytes}, .ongoing)
+	return true
+}
+
+// The response status: the network thread records it with each event.
+fn (request &CurlRequest) curl_status() i64 {
+	if request.net_ != unsafe { nil } { return request.status_ }
+	return C.vox_curl_status(request.easy_)
+}
+
+fn (mut request CurlRequest) retain_cache_body(data &u8, length int) {
+	needed := request.cache_body_len_ + length
+	if needed > fetch_disk_cache_body_limit {
+		request.drop_cache_body()
+		return
+	}
+	if needed > request.cache_body_cap_ {
+		mut capacity := if request.cache_body_cap_ == 0 { 64 * 1024 } else { request.cache_body_cap_ * 2 }
+		for capacity < needed { capacity *= 2 }
+		grown := unsafe { &u8(C.realloc(request.cache_body_, uint(capacity))) }
+		if grown == unsafe { nil } {
+			request.drop_cache_body()
+			return
+		}
+		request.cache_body_ = grown
+		request.cache_body_cap_ = capacity
+	}
+	unsafe { vmemcpy(request.cache_body_ + request.cache_body_len_, data, length) }
+	request.cache_body_len_ = needed
+}
+
+fn (mut request CurlRequest) drop_cache_body() {
+	request.cache_key_ = ''
+	if request.cache_body_ != unsafe { nil } { unsafe { C.free(request.cache_body_) } }
+	request.cache_body_ = unsafe { nil }
+	request.cache_body_len_ = 0
+	request.cache_body_cap_ = 0
+}
+
+// Hand a complete body to the embedder's writer, then release it.
+fn (mut request CurlRequest) store_cached_response() {
+	key := request.cache_key_
+	if key == '' { return }
+	if writer := native_response_cache_writer_ {
+		if request.cache_body_len_ > 0 {
+			body := unsafe { request.cache_body_.vbytes(request.cache_body_len_) }
+			writer.store(key, request.request_, u16(request.curl_status()),
+				request.response_headers_, body, request.request_time_ms_, request.response_time_ms_)
+		}
+	}
+	request.drop_cache_body()
 }
 
 fn (mut request CurlRequest) transfer_headers_to_client_if_needed() bool {
 	if request.sent_headers_ { return !request.adblock_blocked_ }
 	request.sent_headers_ = true
 	if curl_transfer_log_path != '' { request.headers_us_ = time.now().unix_micro() }
+	request.response_time_ms_ = time.now().unix_milli()
 	mut response := fetch.Response.create()
-	response.status = u16(C.vox_curl_status(request.easy_))
+	response.status = u16(request.curl_status())
 	response.status_message = request.reason_phrase_ or { '' }
 	response.header_list = request.response_headers_
 	response.url_list = request.request_.url_list.clone()
@@ -313,10 +455,26 @@ fn (mut request CurlRequest) transfer_headers_to_client_if_needed() bool {
 	}
 	if request.request_.includes_credentials() {
 		// HeaderList retains repeated Set-Cookie fields, including redirects.
-		values := request.response_headers_.headers().filter(it.name.to_lower() == 'set-cookie').map(it.value)
-		browsercookies.store_response_cookies(request.request_.current_url().serialize(),
-			request.request_.serialize_origin(), request.request_.mode == .navigate
-				&& !request.request_.target_is_nested_navigable, request.request_.method, values)
+		values := if browsercookies.direct_response_cookie_work {
+			request.response_headers_.response_cookie_values()
+		} else {
+			request.response_headers_.headers().filter(it.name.to_lower() == 'set-cookie').map(it.value)
+		}
+		if values.len != 0 || !browsercookies.direct_response_cookie_work {
+			browsercookies.store_response_cookies(request.request_.current_url().serialize(),
+				request.request_.serialize_origin(), request.request_.mode == .navigate
+					&& !request.request_.target_is_nested_navigable, request.request_.method, values)
+		} else if trace_skipped_response_cookies {
+			eprintln('Vox response cookies: no fields')
+		}
+	}
+	if fetch_disk_cache_writes && request.request_.method == 'GET' {
+		if writer := native_response_cache_writer_ {
+			if key := writer.key(request.request_, response.status, request.response_headers_,
+				request.request_time_ms_, request.response_time_ms_) {
+				request.cache_key_ = key
+			}
+		}
 	}
 	response.set_request_server_request(request.request_handle())
 	request.receiver_.set_response(response)
@@ -325,21 +483,37 @@ fn (mut request CurlRequest) transfer_headers_to_client_if_needed() bool {
 	return true
 }
 
+// The completed transfer's status, protocol and phase times in microseconds.
+fn (request &CurlRequest) transfer_times() C.VoxNetTimes {
+	if request.net_ != unsafe { nil } {
+		$if macos { return *C.vox_net_transfer_times(request.net_) }
+	}
+	easy := request.easy_
+	return C.VoxNetTimes{
+		status:        C.vox_curl_status(easy)
+		version:       C.vox_curl_version(easy)
+		connects:      C.vox_curl_num_connects(easy)
+		queue:         C.vox_curl_queue_time(easy)
+		lookup:        C.vox_curl_time(easy, C.CURLINFO_NAMELOOKUP_TIME_T)
+		connect:       C.vox_curl_time(easy, C.CURLINFO_CONNECT_TIME_T)
+		secure:        C.vox_curl_time(easy, C.CURLINFO_APPCONNECT_TIME_T)
+		pretransfer:   C.vox_curl_time(easy, C.CURLINFO_PRETRANSFER_TIME_T)
+		starttransfer: C.vox_curl_time(easy, C.CURLINFO_STARTTRANSFER_TIME_T)
+		total:         C.vox_curl_time(easy, C.CURLINFO_TOTAL_TIME_T)
+	}
+}
+
 fn (request &CurlRequest) acquire_timing_info() fetch.RequestTimingInfo {
-	queue := C.vox_curl_queue_time(request.easy_)
-	lookup := C.vox_curl_time(request.easy_, C.CURLINFO_NAMELOOKUP_TIME_T)
-	connect := C.vox_curl_time(request.easy_, C.CURLINFO_CONNECT_TIME_T)
-	secure := C.vox_curl_time(request.easy_, C.CURLINFO_APPCONNECT_TIME_T)
-	version := C.vox_curl_version(request.easy_)
+	times := request.transfer_times()
 	return fetch.RequestTimingInfo{
-		domain_lookup_start_microseconds: queue
-		domain_lookup_end_microseconds: lookup
-		connect_start_microseconds: lookup
-		connect_end_microseconds: if secure != 0 { secure } else { connect }
-		secure_connect_start_microseconds: if secure != 0 { connect } else { 0 }
-		request_start_microseconds: C.vox_curl_time(request.easy_, C.CURLINFO_PRETRANSFER_TIME_T)
-		response_start_microseconds: C.vox_curl_time(request.easy_, C.CURLINFO_STARTTRANSFER_TIME_T)
-		http_version_alpn_identifier: match version {
+		domain_lookup_start_microseconds: times.queue
+		domain_lookup_end_microseconds: times.lookup
+		connect_start_microseconds: times.lookup
+		connect_end_microseconds: if times.secure != 0 { times.secure } else { times.connect }
+		secure_connect_start_microseconds: if times.secure != 0 { times.connect } else { 0 }
+		request_start_microseconds: times.pretransfer
+		response_start_microseconds: times.starttransfer
+		http_version_alpn_identifier: match times.version {
 			C.CURL_HTTP_VERSION_1_0 { 'http/1.0' }
 			C.CURL_HTTP_VERSION_1_1 { 'http/1.1' }
 			C.CURL_HTTP_VERSION_2_0 { 'h2' }
@@ -353,18 +527,36 @@ fn (request &CurlRequest) log_transfer(result int) {
 	mut file := os.open_append(curl_transfer_log_path) or { return }
 	defer { file.close() }
 	address := request.request_.current_url().serialize().replace('\\', '\\\\').replace('"', '\\"')
-	file.writeln('{"url":"${address}","method":"${request.request_.method}","pool":"${ptr_str(request.connection_)}","owner":"${ptr_str(request.owner_)}","result":${result},"status":${C.vox_curl_status(request.easy_)},"version":${C.vox_curl_version(request.easy_)},"connects":${C.vox_curl_num_connects(request.easy_)},"started_us":${request.started_us_},"headers_us":${request.headers_us_},"finished_us":${time.now().unix_micro()},"queue_us":${C.vox_curl_queue_time(request.easy_)},"connect_us":${C.vox_curl_time(request.easy_, C.CURLINFO_CONNECT_TIME_T)},"tls_us":${C.vox_curl_time(request.easy_, C.CURLINFO_APPCONNECT_TIME_T)},"pretransfer_us":${C.vox_curl_time(request.easy_, C.CURLINFO_PRETRANSFER_TIME_T)},"first_byte_us":${C.vox_curl_time(request.easy_, C.CURLINFO_STARTTRANSFER_TIME_T)},"total_us":${C.vox_curl_time(request.easy_, C.CURLINFO_TOTAL_TIME_T)}}') or {}
+	times := request.transfer_times()
+	transfer_thread := if request.net_ != unsafe { nil } { 'network' } else { 'main' }
+	file.writeln('{"url":"${address}","method":"${request.request_.method}","pool":"${ptr_str(request.connection_)}","owner":"${ptr_str(request.owner_)}","thread":"${transfer_thread}","result":${result},"status":${times.status},"version":${times.version},"connects":${times.connects},"started_us":${request.started_us_},"headers_us":${request.headers_us_},"finished_us":${time.now().unix_micro()},"queue_us":${times.queue},"connect_us":${times.connect},"tls_us":${times.secure},"pretransfer_us":${times.pretransfer},"first_byte_us":${times.starttransfer},"total_us":${times.total}}') or {}
+}
+
+fn (request &CurlRequest) log_post_lifecycle(event CurlPostLifecycleEvent, result int) {
+	scratch := platform.begin_thread_scratch('curl POST lifecycle receipt')
+	defer { scratch.finish() }
+	mut file := os.open_append(curl_post_lifecycle_log_path) or { return }
+	defer { file.close() }
+	address := request.lifecycle_url_.replace('\\', '\\\\').replace('"', '\\"')
+	at_us := time.now().unix_micro()
+	status := int(request.curl_status())
+	file.write_string('{"id":${request.lifecycle_id_},"url":"${address}","event":"${event}","at_us":${at_us},"status":${status},"curl_result":${result}}\n') or {}
 }
 
 fn (mut request CurlRequest) notify_fetch_complete(result int) {
 	if request.finished_ { return }
 	if curl_transfer_log_path != '' { request.log_transfer(result) }
+	if request.lifecycle_id_ != 0 && !request.stop_requested_ && !request.lifecycle_completed_ {
+		request.lifecycle_completed_ = true
+		request.log_post_lifecycle(.completed, result)
+	}
 	if request.adblock_blocked_ { request.stop(); return }
 	if result == C.CURLE_OK {
 		if !request.transfer_headers_to_client_if_needed() { request.stop(); return }
 		mut timing := request.params_.timing_info
 		timing.update_final_timings(request.acquire_timing_info(), request.params_.cross_origin_isolated)
 		request.receiver_.handle_network_data(fetch.NetworkResponseData.from_bytes([]), .complete)
+		request.store_cached_response()
 	} else {
 		description := curl_network_error_description(result)
 		mut stream := request.body_.stream()
@@ -410,12 +602,22 @@ fn (mut request CurlRequest) release_request_storage() {
 fn (mut request CurlRequest) free_curl_structs() {
 	if request.finished_ { return }
 	request.finished_ = true
+	if request.lifecycle_id_ != 0 && !request.lifecycle_completed_ {
+		request.log_post_lifecycle(.cancelled, -1)
+	}
 	request.receiver_.stop_caching_incomplete_response()
-	if request.in_multi_ {
+	request.drop_cache_body()
+	if request.net_ != unsafe { nil } {
+		// The network thread removes and frees the handle and header list.
+		$if macos { C.vox_net_transfer_remove(request.net_) }
+		request.net_ = unsafe { nil }
+		request.easy_ = unsafe { nil }
+		request.in_multi_ = false
+	} else if request.in_multi_ {
 		check_curl_result(C.vox_curl_multi_remove_handle(request.connection_.multi_, request.easy_), C.CURLM_OK)
 		request.in_multi_ = false
 	}
-	C.vox_curl_easy_cleanup(request.easy_)
+	if request.easy_ != unsafe { nil } { C.vox_curl_easy_cleanup(request.easy_) }
 	request.easy_ = unsafe { nil }
 	if request.headers_ != unsafe { nil } { C.vox_curl_slist_free_all(request.headers_); request.headers_ = unsafe { nil } }
 	mut owner := unsafe { &CurlConnection(request.connection_) }

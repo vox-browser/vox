@@ -47,12 +47,12 @@ fn (mut parser Parser) parse_calc_size_value(property_id PropertyID, mut tokens 
 
 // <calc-size()> = calc-size( <calc-size-basis>, <calc-sum> )
 fn (mut parser Parser) parse_calc_size_function(property_id PropertyID, function Function) ?StyleValue {
-	arguments := parse_a_comma_separated_list_of_component_values_for_value_logic(function.value)
-	if arguments.len != 2 {
+	argument_values := parse_a_comma_separated_list_of_component_values_for_value_logic(function.value)
+	if argument_values.len != 2 {
 		return none
 	}
-	basis_values := trim_calc_size_argument(arguments[0])
-	calculation_values := trim_calc_size_argument(arguments[1])
+	basis_values := trim_calc_size_argument(argument_values[0])
+	calculation_values := trim_calc_size_argument(argument_values[1])
 	if basis_values.len == 0 || calculation_values.len == 0 {
 		return none
 	}
@@ -70,16 +70,16 @@ fn (mut parser Parser) parse_calc_size_function(property_id PropertyID, function
 // Serialization and the arguments ignore it; absolutization keeps it in step.
 fn calc_size_function_value(basis StyleValue, calculation StyleValue) StyleValue {
 	mut values := [basis, calculation]
-	arguments := StyleValue(FunctionStyleValue.create(calc_size_function_name, StyleValue(StyleValueList.create(values.clone(),
+	argument_values := StyleValue(FunctionStyleValue.create(calc_size_function_name, StyleValue(StyleValueList.create(values.clone(),
 		.comma, .no))))
-	if calc_size_basis_keyword(arguments) == none {
-		if equivalent := calc_size_equivalent_calculation(arguments) {
+	if calc_size_basis_keyword(argument_values) == none {
+		if equivalent := calc_size_equivalent_calculation(argument_values) {
 			values << StyleValue(equivalent)
 			return StyleValue(FunctionStyleValue.create(calc_size_function_name, StyleValue(StyleValueList.create(values,
 				.comma, .no))))
 		}
 	}
-	return arguments
+	return argument_values
 }
 
 // The retained calculation a calc-size() with a <calc-sum> or any basis acts as.

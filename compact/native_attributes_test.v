@@ -305,3 +305,23 @@ fn test_namespaced_srcset_writes_leave_the_html_image_selection_unchanged() {
 	assert model.current_src() == 'https://image-attributes.test/red.png'
 	assert model.current_image_frame()?.bitmap().data[..4] == [u8(255), 0, 0, 255]
 }
+
+fn test_single_line_input_clamps_line_height_only_at_auto_height() {
+	$if !darwin {
+		return
+	}
+	mut document := parse_browser_navigation_document('<!doctype html><input id="automatic" style="font:16px/1px Arial"><input id="fixed" style="font:16px/1px Arial;height:20px">',
+		dom.URL{value: 'https://example.test/'}, none)
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const automatic = getComputedStyle(document.getElementById("automatic"));
+const fixed = getComputedStyle(document.getElementById("fixed"));
+console.log(String(automatic.lineHeight !== "1px") + " " + fixed.lineHeight);
+'], runtime, mut messages)
+	assert messages == ['true 1px']
+}

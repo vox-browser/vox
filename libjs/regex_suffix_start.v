@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 // Bound the consumed prefix before a mandatory end-anchored character run.
 // An unbounded repetition contributes zero only when a literal required by
 // every iteration is absent from the whole input. Otherwise the ordinary
@@ -124,13 +126,23 @@ fn regex_suffix_width_term(term RegexTerm) ?RegexConditionalWidth {
 			return RegexConditionalWidth{ maximum: regex_width_multiply(part.maximum, maximum), absent_literals: part.absent_literals }
 		}
 		if regex_compiler_atom_zero_width(term.atom) { return RegexConditionalWidth{} }
-		analysis := regex_required_atom(term.atom, RegexAstFlags{})
-		mut longest := []u16{}
-		for literal in analysis.runs { if literal.len > longest.len { longest = literal.clone() } }
-		if longest.len == 0 { return none }
-		return RegexConditionalWidth{ absent_literals: [RegexRequiredLiteralHint{ literal: longest }] }
+		hint := regex_required_suffix_guard(term.atom)?
+		return RegexConditionalWidth{ absent_literals: [hint] }
 	}
 	return regex_suffix_width_atom(term.atom)
+}
+
+fn regex_required_suffix_guard(atom RegexAtom) ?RegexRequiredLiteralHint {
+	scratch := platform.begin_thread_scratch('LibJS RegExp required literal')
+	defer { scratch.finish() }
+	analysis := regex_required_atom(atom, RegexAstFlags{})
+	mut longest := []u16{}
+	for literal in analysis.runs {
+		if literal.len > longest.len { unsafe { longest = literal } }
+	}
+	if longest.len == 0 { return none }
+	scratch.leave()
+	return RegexRequiredLiteralHint{ literal: longest.clone() }
 }
 
 fn regex_suffix_is_anchor(term RegexTerm, anchor RegexAssertionKind) bool {
@@ -165,7 +177,7 @@ fn regex_engine_suffix_start_plan(pattern RegexPatternAst, flags RegexAstFlags) 
 		quantifier := tail.quantifier or { RegexQuantifier{ min: 1, max: u32(1), greedy: true } }
 		if quantifier.min == 0 { return none }
 		matcher := compiler.simple(tail.atom) or { return none }
-		prefix := regex_suffix_width_alternative(RegexAlternative{ terms: terms[..terms.len - 2] }) or { return none }
+		prefix := regex_suffix_width_alternative(RegexAlternative{ terms: unsafe { terms[..terms.len - 2] } }) or { return none }
 		alternatives << RegexSuffixStartAlternative{ tail: regex_resolve_simple(matcher), minimum: quantifier.min, maximum: quantifier.max, prefix: prefix }
 		has_suffix = true
 	}

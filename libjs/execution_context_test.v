@@ -1,5 +1,22 @@
 module libjs
 
+fn test_frame_initialization_preserves_forward_copy_for_aliased_constants() {
+	defer { set_direct_context_initialization_for_testing(true) }
+	for direct in [false, true] {
+		set_direct_context_initialization_for_testing(direct)
+		values := []Value{len: 9, init: Value.from_i32(i32(index + 1))}
+		constants := unsafe {
+			array{data: &Value(values.data) + 4, len: 2, cap: 2,
+				element_size: int(sizeof(Value)), flags: .nofree | .nogrow}
+		}
+		mut frame := ExecutionContext{}
+		frame.initialize_values(5, constants, 2, values)
+		for index in 0 .. 7 { assert frame.values[index].is_special_empty_value() }
+		assert frame.argument(0).as_i32() == 8
+		assert frame.argument(1).as_i32() == 9
+	}
+}
+
 fn test_execution_contexts_lay_out_registers_locals_constants_and_arguments() {
 	constants := [Value.from_i32(7), Value.from_bool(true)]
 	mut context := ExecutionContext.create(6, constants, 2)
@@ -36,10 +53,46 @@ fn test_execution_contexts_lay_out_registers_locals_constants_and_arguments() {
 	assert duplicate.argument(1).as_i32() == 3
 	assert duplicate.program_counter == 4
 	assert voidptr(duplicate.executable?) == voidptr(executable)
+	assert duplicate.values.data != context.values.data
+	context.values[5] = Value.from_i32(29)
+	context.set_argument(1, Value.from_i32(7))
+	assert duplicate.values[5].as_i32() == 11
+	assert duplicate.argument(1).as_i32() == 3
 	context.frame_initialized = false
 	partial := context.copy()
 	assert partial.values[5].is_undefined()
-	assert partial.argument(1).as_i32() == 3
+	assert partial.argument(1).as_i32() == 7
+}
+
+fn test_suspended_frame_rejoins_at_the_exact_stack_limit_with_its_values() {
+	executable := &Executable{
+		registers_and_locals_count: 6
+		constants: [Value.from_i32(7)]
+	}
+	mut stack := InterpreterStack.new()
+	mut original := stack.allocate(6, executable.constants, 2)?
+	original.executable = executable
+	original.frame_initialized = true
+	original.program_counter = 4
+	original.values[5] = Value.from_i32(11)
+	original.set_argument(1, Value.from_i32(42))
+	mut saved := original.copy()
+	saved_id := saved.frame_id
+	size := stack.top()
+	stack.limit = size
+	assert !stack.attach_suspended_frame(mut saved, executable)
+	assert !saved.stack_allocated && saved.frame_id == saved_id
+	assert stack.depth() == 1 && stack.top() == size
+	stack.deallocate(0)
+
+	assert stack.attach_suspended_frame(mut saved, executable)
+	assert stack.is_exhausted() && stack.depth() == 1
+	assert voidptr(stack.contexts[0]) == voidptr(saved)
+	assert saved.frame_id != saved_id && saved.program_counter == 4
+	assert saved.values[5].as_i32() == 11 && saved.values[6].as_i32() == 7
+	assert saved.argument(1).as_i32() == 42
+	stack.deallocate(0)
+	assert !saved.stack_allocated && stack.depth() == 0 && stack.top() == 0
 }
 
 fn test_execution_context_roots_depend_on_frame_initialization() {
@@ -171,8 +224,8 @@ fn test_interpreter_stack_releases_nested_frames_and_clears_tail_slots() {
 	assert stack.depth() == 1 && stack.top() == mark
 	assert first.stack_allocated && !second.stack_allocated && !third.stack_allocated
 	assert stack.recycled.len == 2
-	assert voidptr(stack.recycled[0]) == voidptr(third)
-	assert voidptr(stack.recycled[1]) == voidptr(second)
+	assert voidptr(stack.recycled[0].context) == voidptr(third)
+	assert voidptr(stack.recycled[1].context) == voidptr(second)
 	unsafe {
 		slots := &voidptr(stack.contexts.data)
 		assert slots[0] == voidptr(first)

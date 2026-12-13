@@ -1,3 +1,4 @@
+@[has_globals]
 module layout
 
 import css
@@ -175,7 +176,7 @@ fn clear_subtree_scrollable_overflow(mut state LayoutState, node &Node) {
 
 // The geometry half of a text-control pass. Returns none when a complete pass
 // is required; nothing outside the returned state has been modified then.
-fn relayout_dirty_text_controls(document &dom.Document, root &Node, previous &LayoutState,
+fn relayout_dirty_text_controls(document &dom.Document, _root &Node, previous &LayoutState,
 	pass CommittedLayoutPass) ?&LayoutState {
 	if disable_text_control_relayout { return none }
 	if previous.general_layout_invalidation_ {
@@ -216,6 +217,7 @@ fn relayout_dirty_text_controls(document &dom.Document, root &Node, previous &La
 	state.inline_layouts_ = previous.inline_layouts_.clone()
 	state.copy_relayout_records(previous, false)
 	state.resolved_anchor_positions_ = previous.resolved_anchor_positions_
+	state.carry_anchor_dependencies(previous, unsafe { nil }, map[u32]bool{})
 	state.subgrid_storage_ = previous.subgrid_storage_
 	state.begin_retained_block_backoff_pass(previous.block_layout_backoff_)
 	state.previous_state_ = unsafe { &LayoutState(previous) }

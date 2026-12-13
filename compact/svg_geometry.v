@@ -8,11 +8,14 @@ fn (mut binding CompactElementQueryBinding) svg_geometry_query(key string, input
 	request := json2.decode[map[string]json2.Any](input)!
 	node := binding.equality_node(key,request['state'] or { json2.Any(json2.Null{}) })!
 	element := node.as_element() or { return error('TypeError: Expected SVG geometry element') }
+	op := json_string_property(request,'op') or { return error('Invalid SVG geometry operation') }
+	if element.is_svg_element() && element.local_name() == 'svg' && op == 'getBBox' {
+		return json2.encode(compact_rect_value(layout.svg_dom_viewport_bounds(element)))
+	}
 	if !element.is_svg_element() || element.local_name() !in ['path','rect','circle','ellipse','line','polyline','polygon'] {
 		return error('TypeError: Expected SVG geometry element')
 	}
 	geometry := layout.svg_dom_geometry(element)
-	op := json_string_property(request,'op') or { return error('Invalid SVG geometry operation') }
 	match op {
 		'getTotalLength' { return json2.encode(geometry.path.length()) }
 		'getPointAtLength' {
@@ -43,9 +46,9 @@ fn compact_svg_geometry_bootstrap() string {
  const get=WeakMap.prototype.get,apply=Reflect.apply,stringify=JSON.stringify;
  const Point=globalThis.DOMPoint,Rect=globalThis.DOMRect;
  const geometryNames=new Set(["path","rect","circle","ellipse","line","polyline","polygon"]);
- function own(receiver){
+ function own(receiver,allowViewport){
   const state=apply(get,__elementRecords,[receiver]);
-  if(!state||state.namespaceURI!=="http://www.w3.org/2000/svg"||!geometryNames.has(stringLocal(state.tagName)))throw new TypeError("Illegal SVGGeometryElement receiver");
+  if(!state||state.namespaceURI!=="http://www.w3.org/2000/svg"||(!geometryNames.has(stringLocal(state.tagName))&&!(allowViewport&&stringLocal(state.tagName)==="svg")))throw new TypeError("Illegal SVGGeometryElement receiver");
   return state;
  }
  function stringLocal(name){return String(name).split(":").pop();}
@@ -57,7 +60,7 @@ fn compact_svg_geometry_bootstrap() string {
  method("getTotalLength",function(){return call(own(this),"getTotalLength",{});},0);
  method("getPointAtLength",function(distance){const state=own(this);if(arguments.length<1)throw new TypeError("getPointAtLength requires distance");const result=call(state,"getPointAtLength",{distance:finite(distance)});return new Point(result.x,result.y);},1);
  for(const name of ["isPointInFill","isPointInStroke"]){method(name,function(point){const state=own(this);if(point!==undefined&&point!==null&&typeof point!=="object"&&typeof point!=="function")throw new TypeError("Expected point dictionary");const memberX=point==null?undefined:point.x,memberY=point==null?undefined:point.y;const x=memberX===undefined?0:+memberX,y=memberY===undefined?0:+memberY;if(!Number.isFinite(x)||!Number.isFinite(y))return false;return call(state,name,{x,y});},0);}
- Object.defineProperty(SVGGraphicsElement.prototype,"getBBox",{value:function getBBox(){const state=own(this),result=call(state,"getBBox",{});return new Rect(result.x,result.y,result.width,result.height);},writable:true,enumerable:true,configurable:true});
+ Object.defineProperty(SVGGraphicsElement.prototype,"getBBox",{value:function getBBox(){const state=own(this,true),result=call(state,"getBBox",{});return new Rect(result.x,result.y,result.width,result.height);},writable:true,enumerable:true,configurable:true});
 
  function viewport(receiver){const state=apply(get,__elementRecords,[receiver]);if(!state||state.namespaceURI!=="http://www.w3.org/2000/svg"||stringLocal(state.tagName)!=="svg")throw new TypeError("Illegal SVGSVGElement receiver");return state;}
  function rectangle(rect){if(!rect||typeof rect!=="object")throw new TypeError("Expected SVG rectangle");return {x:finite(rect.x),y:finite(rect.y),width:finite(rect.width),height:finite(rect.height)};}

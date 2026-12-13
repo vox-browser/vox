@@ -12,6 +12,10 @@ const single_ascii_shape_cache_size = 128
 const max_shape_cache_fonts = 64
 const max_shaping_font_keys = 32
 const max_shape_cache_texts_per_font = 16_384
+const max_context_metrics_texts_per_font = 65_536
+// Evictions cannot return memory to a bump arena, so bound its bytes as well
+// as its entry counts: a store into a larger arena starts the cache over.
+const max_shape_cache_storage_bytes = i64(64) * 1024 * 1024
 
 struct ShapeParams {
 	text_type           GlyphRunTextType
@@ -59,6 +63,15 @@ mut:
 	shapes         []ShapeForParams
 }
 
+// Width-only probes of a line's text keep only its measurement. Retaining the
+// glyphs and break index of every candidate line substring took ~200 MB on a
+// 1,000-comment Hacker News thread, where few line texts repeat.
+struct ContextMetricsForParams {
+	params  ShapeParams
+	valid   bool
+	metrics ShapedTextContextMetrics
+}
+
 struct FontShapeCache {
 	font_key string
 mut:
@@ -67,6 +80,7 @@ mut:
 	single_ascii_present       []bool
 	shapes_by_text             []ShapesForText
 	text_indices               map[string]int
+	context_metrics            map[string][]ContextMetricsForParams
 }
 
 fn new_font_shape_cache(font_key string, tick u64) FontShapeCache {
@@ -202,19 +216,12 @@ fn clone_cached_shape(shape CachedShape) CachedShape {
 fn (mut cache ShapingCache) store(font_key string, text string, params ShapeParams, shape CachedShape) {
 	// The cache outlives any arena entered by the caller; store() copies the
 	// shape and keys into it.
+	cache.restart_if_storage_exceeds(max_shape_cache_storage_bytes)
 	allocation_entry := if cache.storage != unsafe { nil } { cache.storage.enter() } else { enter_persistent() }
 	defer {
 		if cache.storage != unsafe { nil } { cache.storage.leave(allocation_entry) } else { leave_persistent(allocation_entry) }
 	}
-	mut font_index := cache.font_index(font_key)
-	if font_index < 0 {
-		if cache.fonts.len >= max_shape_cache_fonts {
-			cache.evict_least_recently_used_font()
-		}
-		cache.fonts << new_font_shape_cache(font_key.clone(), cache.tick)
-		font_index = cache.fonts.len - 1
-	}
-	cache.fonts[font_index].last_used_tick = cache.tick
+	font_index := cache.font_index_for_store(font_key)
 
 	ascii_index := single_ascii_cache_index(text, params)
 	if ascii_index >= 0 {
@@ -245,6 +252,72 @@ fn (mut cache ShapingCache) store(font_key string, text string, params ShapePara
 		params: params
 		shape: clone_cached_shape(shape)
 	}
+}
+
+// Call inside the cache's allocation scope.
+fn (mut cache ShapingCache) font_index_for_store(font_key string) int {
+	mut font_index := cache.font_index(font_key)
+	if font_index < 0 {
+		if cache.fonts.len >= max_shape_cache_fonts {
+			cache.evict_least_recently_used_font()
+		}
+		cache.fonts << new_font_shape_cache(font_key.clone(), cache.tick)
+		font_index = cache.fonts.len - 1
+	}
+	cache.fonts[font_index].last_used_tick = cache.tick
+	return font_index
+}
+
+// Lookups return views into the arena, used before the next store; retained
+// SafeBreakWidthCache views are revalidated through the generation.
+fn (mut cache ShapingCache) restart_if_storage_exceeds(limit i64) {
+	$if prealloc {
+		if cache.storage == unsafe { nil } || cache.storage.usage().used < limit {
+			return
+		}
+		platform_safe_break_cache_generation++
+		cache.fonts = []FontShapeCache{}
+		cache.storage.reset()
+		cache.storage.trim_empty_pages()
+	}
+}
+
+fn (mut cache ShapingCache) lookup_context_metrics(font_key string, text string,
+	params ShapeParams) ?ContextMetricsForParams {
+	font_index := cache.font_index(font_key)
+	if font_index < 0 {
+		return none
+	}
+	entries := cache.fonts[font_index].context_metrics[text] or { return none }
+	for entry in entries {
+		if entry.params.matches(params) {
+			return entry
+		}
+	}
+	return none
+}
+
+fn (mut cache ShapingCache) store_context_metrics(font_key string, text string, params ShapeParams,
+	metrics ?ShapedTextContextMetrics) {
+	cache.restart_if_storage_exceeds(max_shape_cache_storage_bytes)
+	allocation_entry := if cache.storage != unsafe { nil } { cache.storage.enter() } else { enter_persistent() }
+	defer {
+		if cache.storage != unsafe { nil } { cache.storage.leave(allocation_entry) } else { leave_persistent(allocation_entry) }
+	}
+	font_index := cache.font_index_for_store(font_key)
+	entry := ContextMetricsForParams{
+		params:  params
+		valid:   metrics != none
+		metrics: metrics or { ShapedTextContextMetrics{} }
+	}
+	if text in cache.fonts[font_index].context_metrics {
+		cache.fonts[font_index].context_metrics[text] << entry
+		return
+	}
+	if cache.fonts[font_index].context_metrics.len >= max_context_metrics_texts_per_font {
+		cache.fonts[font_index].context_metrics.clear()
+	}
+	cache.fonts[font_index].context_metrics[text.clone()] = [entry]
 }
 
 // Retain complete keys together with the immutable inputs that produced them.
@@ -538,9 +611,22 @@ pub fn shaped_text_context_metrics(letter_spacing f32, word_spacing f32, text st
 	if shape := cache.lookup(font_key, text, params) {
 		return cached_shape_context_metrics(shape)
 	}
+	if entry := cache.lookup_context_metrics(font_key, text, params) {
+		if entry.valid {
+			return entry.metrics
+		}
+		return none
+	}
 	scratch := begin_thread_scratch('context-width text shaping')
 	defer { scratch.finish() }
-	return cached_shape_context_metrics(cache.shape_metrics_cache_miss(font_key, text, font, params))
+	if job := take_ascii_shape_job(font_key, text, params) {
+		return cached_shape_context_metrics(cache.publish_ascii_shape_job(job, font_key, text, font,
+			params))
+	}
+	shaped := shape_text_uncached(0, letter_spacing, word_spacing, text, font, params.text_type)
+	metrics := measure_cached_shape_context_metrics(cached_shape_from(shaped))
+	cache.store_context_metrics(font_key, text, params, metrics)
+	return metrics
 }
 
 // Width-only callers share the exact cache used by full glyph-run callers.

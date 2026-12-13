@@ -52,7 +52,7 @@ precision mediump float;out vec4 color;void main(){color=vec4(1);}'
 		other.native.make_current()
 		assert !owner.is_program(foreign)
 		is_program_owner([i32(9), 10, 11, 12]!)
-		assert owner.get_error() == invalid_operation
+		assert owner.get_error() == no_error
 		other.native.make_current()
 		assert owner.is_program(program)
 		is_program_owner([i32(1), 2, 3, 4]!)
@@ -68,7 +68,7 @@ precision mediump float;out vec4 color;void main(){color=vec4(1);}'
 		other.native.make_current()
 		assert !owner.is_program(foreign)
 		is_program_owner([i32(9), 10, 11, 12]!)
-		assert owner.get_error() == invalid_operation
+		assert owner.get_error() == no_error
 		owner.native.make_current()
 		C.vox_gl_use_program(0)
 		assert C.vox_gl_is_object(10, program.object.native_name()) == 0

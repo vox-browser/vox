@@ -235,19 +235,19 @@ class LinuxCompilerSelectionTest(unittest.TestCase):
                          [['rebuild_browser', '--build']])
         self.assertEqual(helpers[0]['v_bin'], str(compiler))
 
-    def test_current_ui2_precedes_a_stale_linux_module(self):
+    def test_current_ui_precedes_a_stale_linux_module(self):
         compiler = self.compiler(self.helpers / 'v')
         staged = self.compiler(Path(self.environment['VOX_BUILD_TEST_PREALLOC_MODULES']) / 'compiler/v')
-        current = self.root / 'current-ui2'
+        current = self.root / 'current-ui'
         current.mkdir()
-        (current / 'ui.v').write_text('current UI2')
+        (current / 'ui.v').write_text('current UI')
         modules = Path(self.environment['VOX_BUILD_TEST_MODULES'])
         modules.mkdir()
-        (modules / 'ui2').symlink_to(current, target_is_directory=True)
-        selected = modules / 'ui2/ui.v'
-        stale = Path(self.environment['VOX_BUILD_TEST_LINUX_MODULES']) / 'ui2/ui.v'
+        (modules / 'ui').symlink_to(current, target_is_directory=True)
+        selected = modules / 'ui/ui.v'
+        stale = Path(self.environment['VOX_BUILD_TEST_LINUX_MODULES']) / 'ui/ui.v'
         stale.parent.mkdir(parents=True)
-        stale.write_text('obsolete UI2')
+        stale.write_text('obsolete UI')
         for gc in ('boehm', 'prealloc'):
             with self.subTest(gc=gc):
                 self.helper_log.unlink(missing_ok=True)
@@ -258,11 +258,11 @@ class LinuxCompilerSelectionTest(unittest.TestCase):
                     self.assert_compiler_selected(result, compiler)
                 arguments = json.loads(self.compiler_log.read_text())['argv']
                 paths = arguments[arguments.index('-path') + 1].split('|')
-                resolved = next(Path(path) / 'ui2/ui.v' for path in paths
-                                if (Path(path) / 'ui2/ui.v').is_file())
+                resolved = next(Path(path) / 'ui/ui.v' for path in paths
+                                if (Path(path) / 'ui/ui.v').is_file())
                 self.assertEqual(resolved, selected)
-                (current / 'ui.v').write_text(f'updated UI2 for {gc}')
-                self.assertEqual(resolved.read_text(), f'updated UI2 for {gc}')
+                (current / 'ui.v').write_text(f'updated UI for {gc}')
+                self.assertEqual(resolved.read_text(), f'updated UI for {gc}')
 
     def test_unsupervised_relative_compiler_survives_supervisor_directory_change(self):
         compiler = self.compiler(self.caller / 'toolchain/v')

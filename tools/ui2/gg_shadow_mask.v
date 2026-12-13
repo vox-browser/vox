@@ -1,46 +1,8 @@
 module canvas
 
-import sokol.gfx
+import os
 
-$if macos {
-	// Metal samples the R32Float coverage as (r, r, r, r). Sokol keeps the
-	// borrowed texture alive through the queued draw and surface readback.
-	pub fn (mut s GpuSurface) draw_float_alpha_mask_texture(texture voidptr, width int, height int, paint Paint) ! {
-		if texture == unsafe { nil } || width <= 0 || height <= 0 || width > 4096
-			|| height > 4096 || width * height > 4 * 1024 * 1024 {
-			return error('gg.canvas: invalid floating alpha mask texture')
-		}
-		if s.layer != unsafe { nil } {
-			mut top := s.layer
-			top.draw_float_alpha_mask_texture(texture, width, height, paint)!
-			return
-		}
-		mut desc := gfx.ImageDesc{
-			width:        width
-			height:       height
-			pixel_format: .r32f
-		}
-		desc.mtl_textures[0] = texture
-		image := gfx.make_image(&desc)
-		if gfx.query_image_state(image) != .valid {
-			gfx.destroy_image(image)
-			return error('gg.canvas: failed to wrap floating alpha mask texture')
-		}
-		s.retired << &GpuSurface{ ctx: s.ctx, color: image }
-		s.draw_shape(ShapeGeometry{
-			kind: .rect
-			rect: Rect.ltrb(0, 0, f32(width), f32(height))
-		}, Paint{
-			anti_alias:  paint.anti_alias
-			layer_image: LayerImage{
-				image:          image
-				texture_width:  width
-				texture_height: height
-				mask_color:     paint.color.premul()
-			}
-		})!
-	}
-}
+const packed_alpha_mask_upload = os.getenv('VOX_GG_PACKED_ALPHA_MASK_UPLOAD') != '0'
 
 // draw_alpha_mask shades an A8 coverage mask with the paint's floating-point
 // color, then applies the surface clip. Keep color multiplication in the GPU
@@ -94,13 +56,7 @@ fn (mut s GpuSurface) draw_alpha_mask_image(mask []u8, width int, height int, pa
 	}
 	mut image := s.ctx.new_surface(width: width, height: height)!
 	s.retired << image
-	mut pixels := []u8{len: mask.len * 4}
-	for i, a in mask {
-		pixels[i * 4] = a
-		pixels[i * 4 + 1] = a
-		pixels[i * 4 + 2] = a
-		pixels[i * 4 + 3] = a
-	}
+	pixels := alpha_mask_upload_pixels(mask, packed_alpha_mask_upload)
 	image.write_pixels(pixels.data, width * 4)!
 	s.draw_shape(ShapeGeometry{
 		kind: .rect
@@ -115,6 +71,29 @@ fn (mut s GpuSurface) draw_alpha_mask_image(mask []u8, width int, height int, pa
 			document_linear_filter: linear
 		}
 	})!
+}
+
+fn alpha_mask_upload_pixels(mask []u8, packed bool) []u8 {
+	mut pixels := []u8{len: mask.len * 4}
+	if packed {
+		// The upload buffer owns aligned storage for one word per mask byte.
+		// All four bytes are equal, so the word works in either byte order.
+		unsafe {
+			words := &u32(pixels.data)
+			coverage := &u8(mask.data)
+			for i in 0 .. mask.len {
+				words[i] = u32(coverage[i]) * 0x01010101
+			}
+		}
+	} else {
+		for i, a in mask {
+			pixels[i * 4] = a
+			pixels[i * 4 + 1] = a
+			pixels[i * 4 + 2] = a
+			pixels[i * 4 + 3] = a
+		}
+	}
+	return pixels
 }
 
 // Graphite image-filter devices use the same approximate backing allocation

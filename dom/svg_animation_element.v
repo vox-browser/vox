@@ -20,12 +20,12 @@ pub fn (element &SVGAnimationElement) set_onend(value ?&CallbackType) {
 
 // https://svgwg.org/specs/animations/#__svg__SVGAnimationElement__onend
 pub fn (element &SVGAnimationElement) onend() ?&CallbackType {
-	return unsafe { &EventTarget(element) }.event_handler_attribute('error')
+	return unsafe { &EventTarget(element) }.event_handler_attribute('end')
 }
 
 // https://svgwg.org/specs/animations/#__svg__SVGAnimationElement__onrepeat
 pub fn (element &SVGAnimationElement) set_onrepeat(value ?&CallbackType) {
-	unsafe { &EventTarget(element) }.set_event_handler_attribute('end', value)
+	unsafe { &EventTarget(element) }.set_event_handler_attribute('repeat', value)
 }
 
 // https://svgwg.org/specs/animations/#__svg__SVGAnimationElement__onrepeat

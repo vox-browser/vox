@@ -1,6 +1,6 @@
+@[has_globals]
 module css
 
-import dom
 import os
 
 const disable_simple_declaration_value_reuse = os.getenv('VOX_DISABLE_SIMPLE_DECLARATION_VALUE_REUSE') != ''
@@ -32,20 +32,19 @@ fn simple_declaration_spelling(text string) bool {
 	return true
 }
 
-fn parse_simple_source_declaration(params ParsingParams, source DeferredPropertySource) ?&dom.StyleValue {
-	if disable_simple_declaration_value_reuse || !css_parsed_value_cache_enabled
+fn parse_simple_source_declaration(params ParsingParams, name string, text string) ?StyleValue {
+	if disable_simple_declaration_value_reuse || !parsed_value_cache_available()
 		|| params.document == unsafe { nil } || params.document.in_quirks_mode()
 		|| params.mode != .normal || params.is_ua_style_sheet != .no
 		|| params.value_context.len != 0 || params.declared_namespaces.len != 0
-		|| is_a_custom_property_name_string(source.name) || !simple_declaration_spelling(source.text) { return none }
-	property := PropertyNameAndID.from_name(source.name) or { return none }
+		|| is_a_custom_property_name_string(name) || !simple_declaration_spelling(text) { return none }
+	property := PropertyNameAndID.from_name(name) or { return none }
 	id := property.id() or { return none }
 	if simple_declaration_value_diagnostics && !simple_declaration_value_reported {
-		if _ := css_parsed_value_cache[int(id)][source.text] {
+		if _ := css_parsed_value_cache[int(id)][text] {
 			simple_declaration_value_reported = true
 			eprintln('Vox declaration values: reused validated literal/var grammar before tokenization')
 		}
 	}
-	value := parse_css_value_logic(id, source.text) or { return none }
-	return dom_style_value_from_value_logic(value)
+	return parse_css_value_logic(id, text)
 }

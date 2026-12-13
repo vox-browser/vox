@@ -25,6 +25,7 @@ pub enum ReferenceBaseType as u8 {
 }
 
 pub struct Reference {
+	value_tag ValueTag = .binding_reference
 pub:
 	base_type              ReferenceBaseType = .unresolvable
 	name                   PropertyName // [[ReferencedName]]
@@ -199,7 +200,7 @@ pub fn (reference Reference) get_value(mut vm VM) !Value {
 		// Primitive wrappers have no other own properties. Keep the primitive
 		// receiver while querying its current-realm prototype, as GetV does.
 		// Explicit receiver overrides retain the general Reference path.
-		if reference.base_value.tag in [.boolean, .int32, .double, .string, .symbol, .bigint]
+		if reference.base_value.tag() in [.boolean, .int32, .double, .string, .symbol, .bigint]
 			&& reference.this_value == none
 			&& direct_primitive_read() {
 			return reference.base_value.get_with_prototypes(mut vm, reference.name, realm_primitive_prototypes())
@@ -242,13 +243,13 @@ pub fn (reference Reference) put_value(mut vm VM, value Value) ! {
 			// slot without constructing descriptors or deleting elements.
 			// Coercion, shrinking and alternate receivers use the checked Set.
 			if reference.this_value == none && value.is_number() && array.length_writable
-				&& value.number >= f64(array.length) && value.number <= f64(0xffffffff)
-				&& reference.name.is_length_property() && base_obj.proxy_object == none
-				&& base_obj.host_properties == none && base_obj.legacy_platform_object == none
-				&& base_obj.arguments_object == none && base_obj.typed_array == none
+				&& value.as_double() >= f64(array.length) && value.as_double() <= f64(0xffffffff)
+				&& reference.name.is_length_property() && base_obj.exotic_slots.proxy_object == none
+				&& base_obj.exotic_object_slots().host_properties == none && base_obj.exotic_object_slots().legacy_platform_object == none
+				&& base_obj.exotic_slots.arguments_object == none && base_obj.exotic_object_slots().typed_array == none
 				&& !vm.did_reach_stack_space_limit() {
-				length := u32(value.number)
-				if f64(length) == value.number {
+				length := u32(value.as_double())
+				if f64(length) == value.as_double() {
 					array.length = length
 					return
 				}

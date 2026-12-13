@@ -74,14 +74,14 @@ fn intl_relative_time_parts(mut vm VM, formatter &IntlRelativeTimeFormat, number
 
 fn intl_relative_format(mut vm VM) !Value {
 	formatter := intl_relative_time_this(mut vm)!
-	number := vm.argument(0).to_number(mut vm)!.number
+	number := vm.argument(0).to_number(mut vm)!.as_double()
 	unit := vm.argument(1).to_primitive_string(mut vm)!.str()
 	return intl_number_parts_string(mut vm, intl_relative_time_parts(mut vm, formatter, number, unit)!)
 }
 
 fn intl_relative_format_to_parts(mut vm VM) !Value {
 	formatter := intl_relative_time_this(mut vm)!
-	number := vm.argument(0).to_number(mut vm)!.number
+	number := vm.argument(0).to_number(mut vm)!.as_double()
 	unit := vm.argument(1).to_primitive_string(mut vm)!.str()
 	return intl_number_parts_array(mut vm, intl_relative_time_parts(mut vm, formatter, number, unit)!)
 }

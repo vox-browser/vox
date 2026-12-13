@@ -6,17 +6,19 @@ fn window_screen_binding_factory() string {
  const define=Object.defineProperty,descriptor=Object.getOwnPropertyDescriptor,TypeError=global.TypeError,Promise=global.Promise;
  function Screen(){throw new TypeError("Illegal constructor")}
  function ScreenOrientation(){throw new TypeError("Illegal constructor")}
+ Object.setPrototypeOf(Screen,EventTarget);
+ Object.setPrototypeOf(Screen.prototype,EventTarget.prototype);
  Object.setPrototypeOf(ScreenOrientation,EventTarget);
  Object.setPrototypeOf(ScreenOrientation.prototype,EventTarget.prototype);
  const screen=Object.create(Screen.prototype),orientation=Object.create(ScreenOrientation.prototype);
  function check(value,expected){if(value!==expected)throw new TypeError("Illegal Screen receiver")}
  function getter(prototype,name,object,read){const get=descriptor({get [name](){check(this,object);return read()}},name).get;define(prototype,name,{get,enumerable:true,configurable:true})}
- for(const name of ["availWidth","availHeight","width","height","colorDepth","pixelDepth"])
+ for(const name of ["availWidth","availHeight","availLeft","availTop","width","height","colorDepth","pixelDepth"])
   getter(Screen.prototype,name,screen,()=>operate(name));
  getter(Screen.prototype,"orientation",screen,()=>orientation);
- if(secure)getter(Screen.prototype,"isExtended",screen,()=>operate("isExtended"));
+ // Window Management is experimental: do not expose its unsupported members.
  for(const name of ["type","angle"])getter(ScreenOrientation.prototype,name,orientation,()=>operate(name));
- for(const object of secure?[screen,orientation]:[orientation]){
+ for(const object of [orientation]){
   const prototype=Object.getPrototypeOf(object);
   const attribute=descriptor({get onchange(){check(this,object);return operate("getHandler",this)},set onchange(value){check(this,object);operate("setHandler",this,value)}},"onchange");
   define(prototype,"onchange",{...attribute,enumerable:true,configurable:true});

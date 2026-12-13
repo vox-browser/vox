@@ -3,7 +3,7 @@ module httpcookie
 import url
 
 fn cookie_test_url(input string) url.URL {
-	return url.parse(input) or { panic(err) }
+	return url.parse(input) or { panic('Invalid cookie test URL: ${input}') }
 }
 
 fn test_parse_cookie_translates_name_value_and_attributes() {

@@ -13,13 +13,12 @@ These prealloc builds optimize C directly; they do not pass V's literal
 `-prod` option. Since November 6, `sh build-prod-browser.sh --prod` requests
 literal V `-prod`, one C unit, and no custom C `-O3` or inlining options.
 The allocator and native rendering backends retain their usual settings.
-Its receipt records `c_compile.v_prod: true`. Automatic commit requests retain
-this explicit selection; `sh build-prod-browser.sh` explicitly restores the
-default build configuration. This additional mode changes V generation as
-well as C compilation, so the historical table below does not measure it.
-`sh build-prod-browser.sh --prod --parallel-cc` selects literal V
-`-prod -parallel-cc`: V's per-unit optimization defaults and no LTO. The
-literal-mode scrolling comparison is recorded at the end of this document.
+Its receipt records `c_compile.v_prod: true`. Automatic commit builds on macOS
+and manual builds with `sh build-prod-browser.sh --prod --parallel-cc` request
+literal V `-prod -parallel-cc`, with V's per-unit optimization defaults and
+no LTO. Vox falls back to one C unit when the compiler cannot split its native
+headers. The historical table below covers the custom C optimization flags,
+and the literal-mode scrolling comparison is at the end of this document.
 
 The main Vox process's own retired instructions at `capture_document_encoded`
 (fresh launch through encoded document PNG), median of 7 alternating pairs:
@@ -83,6 +82,99 @@ parallel). Evidence:
 [instruction counts per process](performance/parallel-cc-build-instructions-20261105.json).
 
 ## Build time
+
+### Literal production builds with the native-header patch
+
+The current V driver keeps programs with quoted application headers in one C unit.
+Vox's cached V build carries the native-header checks from V commits
+`4835527753`, `4032303d32`, and `57cb0da449`, ported to V source revision
+`edda834b92`. The checks preprocess the owner and shared units, reject
+replicated mutable state, and keep functions using owner-only definitions in
+the owner unit. Vox shares timer, tab watcher, and Wasm stack state across the
+units. The staged UI2 audio implementation and path caches stay in the owner.
+
+The timing uses the macOS production recipe in private stages, with
+`VOX_BUILD_SUPERVISED=1`, `VOX_BUILD_BACKEND=c`, `VOX_BUILD_V_PROD=1`, and
+`VOX_BUILD_C_MODE=parallel` or `single`. Both use the same prepared V binary,
+Apple Clang 21.0.0, and the default preallocation runtime. The guard measures
+`sh build-prod-browser.sh` through bundle signing, including dependency and
+ad-block worker preparation. Each build has the usual 12 GiB guard. Each
+startup smoke check launches a fresh process and profile under the 3 GiB guard.
+
+The parallel build starts at 09:08:07 on the 18-core host. It compiles and
+links 33 browser C units in 129.88 s and completes the guarded build in
+388.98 s with a peak of 10.23 GiB. Build, signature verification, and startup
+smoke all exit 0. The cold compiler preparation is outside that timing and
+takes 148.98 s in a separate guarded run.
+
+The first single-unit control exits 1 after generation because the private
+harness omitted its supervisor receipt. The corrected control verifies the
+same source fingerprints and reaches LTO. Its 900 s benchmark timeout stops
+the link, with guard exit 125 and child exit 137. The host's one-minute load
+rises above 150 during that link. The parallel build's one-minute load is
+53.37 at entry and 79.18 at exit. These are observed wall times on a shared
+host with variable contention. The parallel run finishes in less than 44% of
+the time the corrected single-unit run has already spent at its timeout.
+
+The single-unit objects are retained before the timeout and linked again with
+the same linker arguments under the production 2700 s timeout. The restarted
+link takes 605.25 s with one-minute load of 150.85 at entry and 154.83 at exit.
+The link, packaging, signature verification, and fresh startup smoke all exit
+0. The single-unit executable SHA-256 is
+`3be2d3fe3165ff20c29481b849a3b3cff39aadecdf46295e28ea35bbc8555f79`.
+Both bundles contain the same AVIF library (SHA-256
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`).
+The restarted link verifies the control output after the timeout.
+
+The timed checkout's production input hash is
+`1ed4e987674f34d2e6eecf51e891e8040d17dbf8d0e357ef083152888215caa0`.
+The prepared compiler SHA-256 is
+`fa043e9626c5bfa8c98bfdb1e4701719e52b91da9dce3a129db48fd50551fb8a`,
+and the signed parallel executable SHA-256 is
+`ee3f880f31ffc36e9273d5b128308031587dc86e70a3ff55f38cd4f48e90bda9`.
+
+### Literal production builds and Hacker News first render
+
+Measured on 2026-11-30 on the shared 18-core macOS host. Each mode ran the
+full supervised `sh build-prod-browser.sh` recipe in a private staging directory,
+with the C backend, literal `-prod`, preallocation, and a warm compiler cache.
+Build wall time runs through bundle signing. The production input fingerprint
+was `7fbd6e42a0c808f2ee83b1f4640647d2e573b5d809e4ec533d99e3dab537ffb3`
+at `453a7ef2e` plus working-tree changes. Both builds used the same prepared V
+binary, Apple Clang 21.0.0, AVIF library, and ad-block worker.
+
+| Mode | Full production build | HN navigation to first native layer submission, median (range) | HN document install to submission, median (range) |
+| --- | ---: | ---: | ---: |
+| `-prod`, 1 C unit | 1,160.58 s | 919 ms (620–1,074 ms) | 513 ms (378–559 ms) |
+| `-prod -parallel-cc`, 33 C units | 749.28 s | 761 ms (671–1,034 ms) | 477 ms (386–609 ms) |
+
+The parallel build took 35.4% less wall time in this pair. One-minute load
+went from 99.78 to 134.36 for parallel and from 140.85 to 54.09 for single.
+Build guard, signature, and fresh startup smoke checks all exited 0. Build
+peak sampled RSS was 7.36 GiB for parallel and 6.13 GiB for single.
+
+Seven pairs of fresh browser processes alternated which build went first.
+Both modes replayed the archived Hacker News home page over loopback HTTP
+with JavaScriptCore, author scripts enabled, private empty profiles and
+HTTP caches, and a 1024×768 CSS viewport at 2× scale. OS filesystem and shader
+caches were retained. `VOX_MEASURE_NATIVE_SUBMISSION=1` and
+`VOX_PROFILE_INSTRUCTIONS=1` enabled the native submission timer. It stops
+when Cocoa submits the first document image to its layer, before the separate
+screenshot check. That check used the unchanged reference, a 2 s settling
+delay, and an audit of all 30 story IDs. All 14 captures matched the reference
+pixel for pixel and all browser and guard exits were 0.
+
+Navigation timings by pair in milliseconds were 974, 680, 924, 919, 620,
+1,074, and 685 for single, and 925, 671, 1,034, 734, 680, 1,027, and 761
+for parallel. The parallel result was lower in four pairs, with a median
+paired difference of −9 ms. With overlapping ranges and one-minute load
+from 45.40 to 54.00, the trials show no consistent render-time advantage.
+The executable SHA-256 values were
+`bf98340fc15f02c9291c6625f4ce56a303b52bc104612166103e6a2071d1072b`
+for single and `0c210aa7f58ca8ab6c51ab254837f6eb6343d6da9ab7983c7c97685730eb1a8f`
+for parallel.
+
+### Earlier custom C optimization builds
 
 The same stages timed, alternating on the shared 18-core host (load 93–170):
 

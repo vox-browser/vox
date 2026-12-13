@@ -28,4 +28,6 @@ fn (mut document Document) reset_html_parser_stream() {
 	document.load_timing_info.dom_content_loaded_event_end_time = 0
 	document.load_timing_info.load_event_start_time = 0
 	document.load_timing_info.load_event_end_time = 0
+	// Reopened contents get their own pageshow when they finish loading.
+	document.set_page_showing(false)
 }

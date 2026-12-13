@@ -35,7 +35,7 @@ fn (mut host Host) install_element_scrolling() {
 			return libjs.Value.from_f64(if name == 'scrollLeft' { element.scroll_left() } else { element.scroll_top() })
 		}, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			mut element := host.element(mut vm)!
-			value := vm.argument(0).to_number(mut vm)!.number
+			value := vm.argument(0).to_number(mut vm)!.as_double()
 			persistent := platform.enter_persistent()
 			defer { platform.leave_persistent(persistent) }
 			if name == 'scrollLeft' {

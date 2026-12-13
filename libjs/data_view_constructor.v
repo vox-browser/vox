@@ -32,7 +32,7 @@ fn data_view_constructor_construct(mut vm VM, new_target &Object) !&Object {
 	// zero-padded hexadecimal address, rather than the original argument.
 	invalid_buffer := '0x' + '0'.repeat(int(2 * sizeof(voidptr)))
 	buffer := if argument.is_object() {
-		argument.as_object().array_buffer or {
+		argument.as_object().exotic_object_slots().array_buffer or {
 			return vm.throw_error_type(.type_error, .is_not_an, invalid_buffer, 'ArrayBuffer')
 		}
 	} else {

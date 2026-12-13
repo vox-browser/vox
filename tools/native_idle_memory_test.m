@@ -107,13 +107,16 @@ int main(void) {
         assert(managed_deliveries == 2);
         assert(pool_discards == 0 && pressure_reliefs == 0);
 
-        // Idle cleanup coalesces requests, runs once after its delay and does
-        // not keep polling afterwards.
+        // A newer frame restarts the idle interval. The original deadline
+        // neither clears paint scratch during a burst nor starts a second poll.
         native_schedule_idle_graphics_cleanup();
         native_schedule_idle_graphics_cleanup();
         pump(0.50);
         assert(pool_discards == 0);
+        native_schedule_idle_graphics_cleanup();
         pump(0.60);
+        assert(pool_discards == 0);
+        pump(0.50);
         assert(pool_discards == 1);
         assert(pressure_reliefs == 0);
         pump(1.10);

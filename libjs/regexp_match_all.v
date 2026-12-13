@@ -36,15 +36,15 @@ fn regexp_symbol_match_all(mut vm VM) !Value {
 	constructor := species_constructor(mut vm, object, vm.realm().regexp_constructor or { panic('Missing RegExp constructor') })!
 	flags := object.get(mut vm, PropertyName.from_str('flags'))!.to_primitive_string(mut vm)!
 	matcher := construct(mut vm, Value.from_object(constructor), [Value.from_object(object), Value.from_string(flags)], none)!
-	last_index := object.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
-	mut writable := matcher
-	writable.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(last_index)), .yes)!
+	last_index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
+	mut writable := unsafe { matcher }
+	writable.set(mut vm, regexp_last_index_key, Value.from_f64(f64(last_index)), .yes)!
 	mut iterator := Object.create(vm.realm(), vm.realm().regexp_string_iterator_prototype)
 	iterator.mut_slots().regexp_string_iterator = &RegExpStringIterator{
 		regexp: matcher
 		text: text
-		global: flags.utf16.data.contains(u16(`g`))
-		unicode: flags.utf16.data.contains(u16(`u`)) || flags.utf16.data.contains(u16(`v`))
+		global: flags.utf16.as_slice().contains(u16(`g`))
+		unicode: flags.utf16.as_slice().contains(u16(`u`)) || flags.utf16.as_slice().contains(u16(`v`))
 	}
 	return Value.from_object(iterator)
 }
@@ -72,9 +72,9 @@ fn regexp_string_iterator_step(mut vm VM) !IteratorStepValue {
 		matched := match_.as_object().get(mut vm, PropertyName.from_number(0))!.to_primitive_string(mut vm)!
 		if matched.is_empty() {
 			mut regexp := iterator.regexp
-			index := regexp.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+			index := regexp.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 			next := if iterator.unicode && index < u64(iterator.text.utf16.len()) { index + u64(string_code_point_at(iterator.text.utf16, int(index)).code_unit_count) } else { index + 1 }
-			regexp.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(next)), .yes)!
+			regexp.set(mut vm, regexp_last_index_key, Value.from_f64(f64(next)), .yes)!
 		}
 	}
 	return IteratorStepValue{value: match_}
@@ -89,7 +89,7 @@ fn string_prototype_match_all(mut vm VM) !Value {
 		object := pattern.as_object()
 		if pattern.is_regexp(mut vm)! {
 			flags := require_object_coercible(mut vm, object.get(mut vm, PropertyName.from_str('flags'))!)!
-			if !flags.to_primitive_string(mut vm)!.utf16.data.contains(u16(`g`)) { return vm.throw_error(.type_error, 'String.matchAll requires a global regular expression') }
+			if !flags.to_primitive_string(mut vm)!.utf16.as_slice().contains(u16(`g`)) { return vm.throw_error(.type_error, 'String.matchAll requires a global regular expression') }
 		}
 		method := object.get_method(mut vm, PropertyName.from_symbol(vm.well_known_symbol_match_all()))!
 		if !method.is_undefined() { return call(mut vm, method, pattern, [receiver]) }

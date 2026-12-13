@@ -18,12 +18,13 @@ struct ProxyOperands {
 }
 
 pub fn ProxyObject.create(realm &Realm, target &Object, handler &Object) &ProxyObject {
-	mut object := Object.create(realm, none)
+	callable := target.callable() != none
+	mut object := if callable { Object.create_callable(realm, none, false) } else { Object.create(realm, none) }
 	object.class_name = 'Proxy'
 	proxy := &ProxyObject{object: object, target: target, handler: handler}
-	object.proxy_object = proxy
-	if target.callable != none { object.callable = FunctionObject(proxy) }
-	if Value.from_object(target).is_constructor() { object.constructor = ConstructorFunction(proxy) }
+	object.mut_exotic_slots().proxy_object = proxy
+	if callable { object.set_callable(FunctionObject(proxy)) }
+	if Value.from_object(target).is_constructor() { object.mut_function_slots().constructor = ConstructorFunction(proxy) }
 	return proxy
 }
 

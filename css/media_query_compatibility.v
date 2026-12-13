@@ -35,7 +35,7 @@ fn flatten_media_rules_for_document(rules []&CSSRule, document &dom.Document) []
 	for rule in rules {
 		if rule.type_ == .media {
 			if media_condition_matches_document(rule.condition_text(), document) {
-				if child_list := rule.css_rules() {
+				if child_list := rule.rules {
 					result << flatten_media_rules_for_document(child_list.rules, document)
 				}
 			}

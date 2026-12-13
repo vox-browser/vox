@@ -2,6 +2,45 @@ module layout
 
 import dom
 import html
+import platform
+
+fn test_native_viewport_culling_buffers_belong_to_the_document() {
+	$if prealloc {
+		mut document := html.parse_document('<!doctype html><style>p{height:30px;background-image:url(https://example.test/tile.png)}</style>'
+			+ '<p>image and text</p>'.repeat(80))
+		document.enable_native_storage()
+		enable_native_paint_tree_storage(document)
+		_ = layout_document_typed_in_viewport(document, 320, 120)
+		mut result := document_layout_result(document)?
+		defer {
+			document.finalize()
+			retire_native_document_layout(voidptr(result))
+			document.release_native_storage()
+		}
+		viewport_build_stacking_context_tree(voidptr(result))
+		mut foreign := platform.new_arena('test viewport ink caller')
+		entry := foreign.enter()
+		refresh_viewport_culling_cache(mut result)
+		foreign.leave(entry)
+		foreign.release()
+
+		cache := &result.record_scratch.viewport_ink_cache
+		assert cache.valid && cache.entries.len > 80 && cache.rects.len >= 80
+		urls := document_background_image_urls(document)
+		assert urls == ['https://example.test/tile.png']
+		owner := document.native_storage()
+		expected := !keep_viewport_ink_cache_in_base
+		assert owner.arena.contains(cache.entries.data) == expected
+		assert owner.arena.contains(cache.rects.data) == expected
+		assert owner.arena.contains(urls.data) == expected
+		assert owner.arena.contains(urls[0].str) == expected
+		if !disable_viewport_entry_blocks {
+			assert cache.blocks_valid && cache.blocks.len > 0
+			assert owner.arena.contains(cache.blocks.data) == expected
+			assert owner.arena.contains(cache.testable.data) == expected
+		}
+	}
+}
 
 fn assert_cached_viewport_ink_matches_replay(result &DocumentLayoutResult) {
 	cache := &result.record_scratch.viewport_ink_cache

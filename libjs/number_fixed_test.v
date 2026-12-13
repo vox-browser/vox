@@ -62,7 +62,7 @@ fn test_number_fixed_brand_and_digit_conversion_precede_range_and_nonfinite_fast
 		{
 			assert false
 		} else {
-			assert thrown_value(err).number == 77
+			assert thrown_value(err).as_double() == 77
 		}
 		for digits in [f64(-1), f64(101), math.inf(1), math.inf(-1)] {
 			if _ := number_fixed_call(mut vm, Value.from_f64(number), [

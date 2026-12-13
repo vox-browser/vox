@@ -110,6 +110,90 @@ fn test_open_stream_can_pause_in_named_character_reference() {
 	assert tokenizer.next_token()?.type_ == .end_of_file
 }
 
+fn test_quoted_attribute_run_preserves_scalar_positions_and_stops_at_insertion_point() {
+	text := 'ascii 日本語😀\n'.repeat(900)
+	source := text + 'suffix&amp;'
+	mut actual := HTMLTokenizer.new(source)
+	mut scalar := HTMLTokenizer.new(source)
+	actual.insertion_point = text.runes().len
+	scalar.skip(text.runes().len)
+	actual.consume_quoted_attribute_run(`"`, .yes)
+	assert actual.current_offset == scalar.current_offset
+	assert actual.prev_offset == scalar.prev_offset
+	assert actual.source_positions == scalar.source_positions
+	assert runes_to_string(actual.current_builder) == text
+	actual.undefine_insertion_point()
+	actual.consume_quoted_attribute_run(`"`, .yes)
+	assert runes_to_string(actual.current_builder) == text + 'suffix'
+	assert actual.peek_code_point(0, .yes)? == rune(`&`)
+}
+
+fn test_quoted_attribute_runs_keep_token_payload_and_spans_across_stream_chunks() {
+	chunks := ['<i a="first日本語\r', '\nsecond&not', 'in;\u0000😀" ', "b='plain\n<not-a-tag> &amp; last'>"]
+	mut complete := HTMLTokenizer.new(chunks.join(''))
+	expected := complete.next_token() or { panic('missing whole-input tag') }
+	mut streamed := HTMLTokenizer.create()
+	for chunk in chunks[..3] {
+		streamed.append_to_input_stream(chunk)
+		assert streamed.next_token() == none
+	}
+	streamed.append_to_input_stream(chunks[3])
+	actual := streamed.next_token() or { panic('missing streamed tag') }
+	assert actual == expected
+	assert actual.attribute('a')? == 'first日本語\nsecond∉�😀'
+	assert actual.attribute('b')? == 'plain\n<not-a-tag> & last'
+}
+
+fn test_common_quoted_references_match_streamed_attributes_and_positions() {
+	input := '<i a="&quot;&lt;&gt;&amp;&apos;&nbsp;&amp;lt;&AMP;&notit;&amp=x&#38;\r\n😀" b=\'&apos;&quot;&amp;\'><i c="&quot'
+	mut closed := HTMLTokenizer.new(input)
+	mut streamed := HTMLTokenizer.create()
+	streamed.append_to_input_stream(input)
+	first := closed.next_token()?
+	assert first == streamed.next_token()?
+	assert first.attribute('a')? == '"<>&\'\u00a0&lt;&&notit;&amp=x&\n😀'
+	assert first.attribute('b')? == '\'"&'
+	assert streamed.next_token() == none
+	streamed.close_input_stream()
+	assert closed.next_token()? == streamed.next_token()?
+
+	mut tokenizer := HTMLTokenizer.new('quot;rest')
+	tokenizer.insertion_point = 4
+	assert !tokenizer.consume_common_quoted_reference(.yes)
+	assert tokenizer.current_offset == 0 && tokenizer.current_builder.len == 0
+	tokenizer.insertion_point = 5
+	assert tokenizer.consume_common_quoted_reference(.yes)
+	assert tokenizer.current_offset == 5
+	assert runes_to_string(tokenizer.current_builder) == '"'
+	assert tokenizer.nth_last_position(0) == Position{0, 5}
+}
+
+fn test_closed_quoted_attribute_run_compacts_only_committed_positions() {
+	prefix := '日本語😀\n'.repeat(500) + 'end'
+	mut tokenizer := HTMLTokenizer.new(prefix + '&notit;"')
+	tokenizer.consume_quoted_attribute_run(`"`, .no)
+	assert tokenizer.nth_last_position(0) == Position{500, 3}
+	assert tokenizer.peek_code_point(0, .no)? == rune(`&`)
+	if !retain_quoted_attribute_positions {
+		assert tokenizer.source_positions.len == 1
+	}
+
+	source := '<i a="' + prefix + '&notit;&&#xZ&notin;&#13;\r\n😀" b=second c=\'last\'>x</i>'
+	mut closed := HTMLTokenizer.new(source)
+	mut streamed := HTMLTokenizer.create()
+	streamed.append_to_input_stream(source)
+	first := closed.next_token()?
+	assert first == streamed.next_token()?
+	assert first.attribute('a')? == prefix + '&notit;&&#xZ∉\r\n😀'
+	assert first.attribute('b')? == 'second'
+	assert first.attribute('c')? == 'last'
+	assert closed.next_token()? == streamed.next_token()?
+	assert closed.next_token()? == streamed.next_token()?
+	assert streamed.next_token() == none
+	streamed.close_input_stream()
+	assert closed.next_token()? == streamed.next_token()?
+}
+
 fn test_open_stream_can_pause_during_fixed_lookahead() {
 	mut tokenizer := HTMLTokenizer.create()
 	tokenizer.append_to_input_stream('<!DOC')
@@ -341,4 +425,31 @@ fn test_duplicate_attributes_are_normalized() {
 	assert tokens[0].attribute_count() == 1
 	assert (tokens[0].raw_attribute('a') or { panic('a') }).value == '1'
 	assert tokens[0].had_duplicate_attribute
+}
+
+fn test_navigation_resource_scan_ignores_only_quoted_data_values() {
+	input := '<img DATA-CACHEDHTML="&quot;<link href=wrong.css>\r\n한\x00" data-cachedhtml=duplicate data-other=unquoted data-single=\'<img src=wrong.png>&apos;\' src="real.png?a&amp;b"><link rel=stylesheet href=real.css>'
+	mut plain := HTMLTokenizer.new(input)
+	mut discovery := HTMLTokenizer.new_for_navigation_resource_discovery(input)
+	full := plain.next_token()?
+	filtered := discovery.next_token()?
+	assert full.attribute('data-cachedhtml')? == '"<link href=wrong.css>\n한\ufffd'
+	assert full.attribute('data-single')? == "<img src=wrong.png>'"
+	assert filtered.had_duplicate_attribute()
+	assert filtered.tag_attributes().map(it.local_name) == full.tag_attributes().map(it.local_name)
+	assert filtered.attribute('data-cachedhtml')? == ''
+	assert filtered.attribute('data-single')? == ''
+	assert filtered.attribute('data-other')? == 'unquoted'
+	assert filtered.attribute('src')? == 'real.png?a&b'
+	assert filtered.tag_attributes().last() == full.tag_attributes().last()
+	assert discovery.next_token()?.attribute('href')? == 'real.css'
+
+	mut incomplete := HTMLTokenizer.new_for_navigation_resource_discovery('<img data-template="&quot;<img src=wrong.png>')
+	assert incomplete.next_token()?.is_end_of_file()
+}
+
+fn test_tokenizer_replaces_each_wtf8_surrogate_and_preserves_scalar_input() {
+	source := '\ufeff한' + [u8(0xed), 0xa0, 0x80, 0xed, 0xb0, 0x80].bytestr() + '😀'
+	tokenizer := HTMLTokenizer.new(source)
+	assert tokenizer.decoded_input.string() == '\ufeff한\ufffd\ufffd😀'
 }

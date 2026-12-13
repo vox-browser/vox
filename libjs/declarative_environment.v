@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // Translated from LibJS/Runtime/DeclarativeEnvironment.{h,cpp}. The upstream
 // environment-shape cache and parallel binding vectors are folded into one
 // binding list; deleted bindings keep their slot so indices stay stable.
@@ -53,15 +55,64 @@ $if test {
 	pub fn set_binding_scan_prefilter_for_testing(enabled bool) { binding_scan_prefilter_disabled = !enabled }
 }
 
-@[direct_array_access]
+const leaf_single_unit_binding_scan = os.getenv('VOX_LIBJS_LEAF_SINGLE_UNIT_BINDING_SCAN') != '0'
+const leaf_two_unit_binding_scan = os.getenv('VOX_LIBJS_LEAF_TWO_UNIT_BINDING_SCAN') != '0'
+
+// Keep the one-unit scan in a leaf function. It compares the whole name
+// without saving the registers used by the general scan's memcmp call.
+@[noinline]
+fn (environment &DeclarativeEnvironment) find_single_unit_binding_index(unit u16) int {
+	bindings := unsafe { &DeclarativeBinding(environment.bindings.data) }
+	for index in 0 .. environment.bindings.len {
+		binding := unsafe { &bindings[index] }
+		if !binding.deleted && binding.name.count == 1 && unsafe { binding.name.units[0] } == unit {
+			return index
+		}
+	}
+	return -1
+}
+
+// Both names cover exactly four bytes. A fixed-size comparison also
+// works for an unaligned view into mapped bytecode.
+@[noinline]
+fn (environment &DeclarativeEnvironment) find_two_unit_binding_index(word u32) int {
+	bindings := unsafe { &DeclarativeBinding(environment.bindings.data) }
+	for index in 0 .. environment.bindings.len {
+		binding := unsafe { &bindings[index] }
+		if !binding.deleted && binding.name.count == 2 {
+			mut candidate := u32(0)
+			unsafe { C.memcpy(&candidate, binding.name.units, sizeof(candidate)) }
+			if candidate == word { return index }
+		}
+	}
+	return -1
+}
+
+@[inline]
 fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16String) int {
-	if name.data.len == 1 {
+	if name.count == 1 && leaf_single_unit_binding_scan {
+		return environment.find_single_unit_binding_index(unsafe { name.units[0] })
+	}
+	if name.count == 2 && leaf_two_unit_binding_scan {
+		mut word := u32(0)
+		unsafe { C.memcpy(&word, name.units, sizeof(word)) }
+		return environment.find_two_unit_binding_index(word)
+	}
+	return environment.find_binding_index_linear_general(name)
+}
+
+@[noinline]
+@[direct_array_access]
+fn (environment &DeclarativeEnvironment) find_binding_index_linear_general(name Utf16String) int {
+	length := name.count
+	units := name.units
+	if length == 1 {
 		// A single UTF-16 unit identifies the whole name, including lone
 		// surrogate units. Check the live slot before reading its unit.
-		unit := name.data[0]
+		unit := unsafe { units[0] }
 		for index in 0 .. environment.bindings.len {
 			binding := &environment.bindings[index]
-			if !binding.deleted && binding.name.data.len == 1 && binding.name.data[0] == unit {
+			if !binding.deleted && binding.name.count == 1 && unsafe { binding.name.units[0] } == unit {
 				return index
 			}
 		}
@@ -79,25 +130,28 @@ fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16Str
 	}
 	// Most bindings differ in length or in their first or last unit; reject them
 	// without a call. Equal candidates compare all code units, as == does.
-	length := name.data.len
 	if length == 0 {
 		for index in 0 .. environment.bindings.len {
 			binding := &environment.bindings[index]
-			if !binding.deleted && binding.name.data.len == 0 { return index }
+			if !binding.deleted && binding.name.count == 0 { return index }
 		}
 		return -1
 	}
-	first := name.data[0]
-	last := name.data[length - 1]
+	first := unsafe { units[0] }
+	last := unsafe { units[length - 1] }
 	for index in 0 .. environment.bindings.len {
 		binding := &environment.bindings[index]
-		candidate := binding.name.data
-		if candidate.len != length || candidate[0] != first || candidate[length - 1] != last
-			|| binding.deleted {
+		if binding.deleted || binding.name.count != length {
 			continue
 		}
-		if candidate.data == name.data.data
-			|| unsafe { vmemcmp(candidate.data, name.data.data, length * int(sizeof(u16))) } == 0 {
+		candidate := binding.name.units
+		if voidptr(candidate) == voidptr(units) {
+			return index
+		}
+		if unsafe {
+			candidate[0] == first && candidate[length - 1] == last
+				&& vmemcmp(candidate, units, length * int(sizeof(u16))) == 0
+		} {
 			return index
 		}
 	}
@@ -169,6 +223,19 @@ pub fn (mut environment DeclarativeEnvironment) create_mutable_binding(mut vm VM
 	// 3. Return unused.
 }
 
+// The caller has established that the name is absent and that the value
+// can initialize a binding. The intermediate uninitialized slot is private.
+@[inline]
+fn (mut environment DeclarativeEnvironment) append_initialized_mutable_binding(name Utf16String, value Value) {
+	push_within_capacity(mut environment.bindings, DeclarativeBinding{
+		name: name
+		value: value
+		mutable_: true
+		initialized: true
+	})
+	environment.serial_number++
+}
+
 // 9.1.1.1.3 CreateImmutableBinding ( N, S ), https://tc39.es/ecma262/#sec-declarative-environment-records-createimmutablebinding-n-s
 pub fn (mut environment DeclarativeEnvironment) create_immutable_binding(mut vm VM, name Utf16String, strict bool) ! {
 	// 2. Create an immutable binding in envRec for N and record that it is uninitialized.
@@ -190,10 +257,29 @@ pub fn (mut environment DeclarativeEnvironment) initialize_binding(mut vm VM, na
 	return environment.initialize_binding_direct(mut vm, index, value, hint)
 }
 
+@[inline]
+fn (environment &DeclarativeEnvironment) binding_slot(index int) &DeclarativeBinding {
+	if u64(index) >= u64(environment.bindings.len) {
+		panic('Declarative binding index is outside the environment')
+	}
+	return unsafe { &DeclarativeBinding(environment.bindings.data) + index }
+}
+
+@[noinline]
+fn binding_not_initialized_error(mut vm VM, name Utf16String) IError {
+	return vm.throw_error_type(.reference_error, .binding_not_initialized, name.str())
+}
+
+@[noinline]
+fn binding_immutable_error(mut vm VM) IError {
+	return vm.throw_error_type(.type_error, .invalid_assign_to_const)
+}
+
 pub fn (mut environment DeclarativeEnvironment) initialize_binding_direct(mut vm VM, index int, value Value, hint InitializeBindingHint) ! {
 	// 1. Assert: envRec must have an uninitialized binding for N.
-	if environment.bindings[index].initialized {
-		panic('InitializeBinding: binding ${environment.bindings[index].name.str()} is already initialized')
+	mut binding := environment.binding_slot(index)
+	if binding.initialized {
+		panic('InitializeBinding: binding ${binding.name.str()} is already initialized')
 	}
 	if value.is_special_empty_value() {
 		panic('InitializeBinding: the special empty value cannot initialize a binding')
@@ -203,8 +289,8 @@ pub fn (mut environment DeclarativeEnvironment) initialize_binding_direct(mut vm
 		return vm.throw_error(.internal_error, 'Disposable bindings require the explicit resource management translation')
 	}
 	// 3. Set the bound value for N in envRec to V.
-	environment.bindings[index].value = value
-	environment.bindings[index].initialized = true
+	binding.value = value
+	binding.initialized = true
 	// 5. Return unused.
 }
 
@@ -230,22 +316,17 @@ pub fn (mut environment DeclarativeEnvironment) set_mutable_binding(mut vm VM, n
 }
 
 pub fn (mut environment DeclarativeEnvironment) set_mutable_binding_direct(mut vm VM, index int, value Value, strict_argument bool) ! {
-	mut strict := strict_argument
-	binding := environment.bindings[index]
-	// 2. If the binding for N in envRec is a strict binding, set S to true.
-	if binding.strict {
-		strict = true
-	}
+	mut binding := environment.binding_slot(index)
 	// 3. If the binding for N in envRec has not yet been initialized, throw a ReferenceError exception.
 	if !binding.initialized {
-		return vm.throw_error_type(.reference_error, .binding_not_initialized, binding.name.str())
+		return binding_not_initialized_error(mut vm, binding.name)
 	}
 	// 4. Else if the binding for N in envRec is a mutable binding, change its bound value to V.
 	if binding.mutable_ {
-		environment.bindings[index].value = value
-	} else if strict {
-		// 5. Else, if S is true, throw a TypeError exception.
-		return vm.throw_error_type(.type_error, .invalid_assign_to_const)
+		binding.value = value
+	} else if strict_argument || binding.strict {
+		// 2, 5. The binding's strictness also makes this assignment throw.
+		return binding_immutable_error(mut vm)
 	}
 }
 
@@ -261,10 +342,10 @@ pub fn (mut environment DeclarativeEnvironment) get_binding_value(mut vm VM, nam
 }
 
 pub fn (environment &DeclarativeEnvironment) get_binding_value_direct(mut vm VM, index int) !Value {
-	binding := unsafe { &environment.bindings[index] }
+	binding := environment.binding_slot(index)
 	// 2. If the binding for N in envRec is an uninitialized binding, throw a ReferenceError exception.
 	if !binding.initialized {
-		return vm.throw_error_type(.reference_error, .binding_not_initialized, binding.name.str())
+		return binding_not_initialized_error(mut vm, binding.name)
 	}
 	// 3. Return the value currently bound to N in envRec.
 	return binding.value

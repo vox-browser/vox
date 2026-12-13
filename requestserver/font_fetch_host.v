@@ -30,6 +30,28 @@ pub fn install_native_font_response_cache_provider(provider ?NativeFontResponseC
 	native_font_response_cache_provider_ = provider
 }
 
+// The main thread's curl transfers advance only between its tasks: while
+// YouTube ran scripts, a font request that gated the load event waited
+// about 270 ms of its 420 ms for the main run loop. The browser can perform
+// a network font request on a worker instead; the provider then resolves
+// `pending` on the main thread. VOX_MAIN_THREAD_FONT_FETCHES=1 keeps every
+// font transfer on the main run loop.
+pub type NativeFontNetworkProvider = fn (&fetch.Request, &fetch.PendingResponse)
+
+__global native_font_network_provider_ ?NativeFontNetworkProvider = ?NativeFontNetworkProvider(none)
+
+const main_thread_font_fetches = os.getenv('VOX_MAIN_THREAD_FONT_FETCHES') != ''
+
+pub fn install_native_font_network_provider(provider ?NativeFontNetworkProvider) {
+	native_font_network_provider_ = provider
+}
+
+fn worker_font_fetch_applies(request &fetch.Request) bool {
+	if main_thread_font_fetches || !platform.is_main_thread() || request.method != 'GET' { return false }
+	destination := request.destination or { return false }
+	return destination == .font && request.current_url().scheme() in ['http', 'https']
+}
+
 pub fn NativeFontFetchTransport.create() !&NativeFontFetchTransport {
 	entry := platform.enter_persistent()
 	defer { platform.leave_persistent(entry) }
@@ -81,6 +103,13 @@ pub fn (transport &NativeFontFetchTransport) fetch_host() &fetch.FetchHost {
 				mut network_request := unsafe { &fetch.Request(request) }
 				if transport.closed && transport.connection == none {
 					return owner.deferred_network_error(mut network_request, 'RequestServer is currently unavailable')
+				}
+				if !transport.closed && worker_font_fetch_applies(request) {
+					if provider := native_font_network_provider_ {
+						pending := fetch.PendingResponse.create(mut network_request, none)
+						provider(request, pending)
+						return pending
+					}
 				}
 				mut connection := owner.ensure_connection() or {
 					return owner.deferred_network_error(mut network_request, 'RequestServer is currently unavailable: ${err.msg()}')

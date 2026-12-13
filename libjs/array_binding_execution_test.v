@@ -9,9 +9,9 @@ fn array_binding_eval(mut vm VM, source string) !Value {
 fn test_array_binding_defaults_holes_rest_and_nested_object_array_patterns() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
-	assert array_binding_eval(mut vm, 'let [a,,b=2,...rest]=[20,99,undefined,3,4];a+b+rest[0]+rest[1]')!.number == 29
-	assert array_binding_eval(mut vm, 'const [first,{x:second},[third=2]]=[20,{x:20},[]];first+second+third')!.number == 42
-	assert array_binding_eval(mut vm, 'let {values:[left,right=22]}={values:[20]};left+right')!.number == 42
+	assert array_binding_eval(mut vm, 'let [a,,b=2,...rest]=[20,99,undefined,3,4];a+b+rest[0]+rest[1]')!.as_double() == 29
+	assert array_binding_eval(mut vm, 'const [first,{x:second},[third=2]]=[20,{x:20},[]];first+second+third')!.as_double() == 42
+	assert array_binding_eval(mut vm, 'let {values:[left,right=22]}={values:[20]};left+right')!.as_double() == 42
 	assert array_binding_eval(mut vm, 'var [letter,...characters]="A😀B";letter+characters[0]+characters[1]+":"+characters.length')!.as_string().str() == 'A😀B:2'
 	assert array_binding_eval(mut vm, 'let [nothing=42,present=99]=[undefined,null];nothing===42&&present===null')!.as_bool()
 	assert array_binding_eval(mut vm, 'let [fn=function(){return 42}]=[];fn.name+":"+fn()')!.as_string().str() == 'fn:42'
@@ -23,8 +23,8 @@ fn test_array_binding_lexical_tdz_hoisting_constants_and_for_of_patterns() {
 	assert array_binding_eval(mut vm, 'function f(){var before=typeof n;var [n=42]=[];return before+":"+n};f()')!.as_string().str() == 'undefined:42'
 	assert array_binding_eval(mut vm, 'var tdz=false;try{let [early=later,later=1]=[]}catch(e){tdz=e instanceof ReferenceError};tdz')!.as_bool()
 	assert array_binding_eval(mut vm, 'var immutable=false;try{const [fixed]=[1];fixed=2}catch(e){immutable=e instanceof TypeError};immutable')!.as_bool()
-	assert array_binding_eval(mut vm, 'var sum=0;for(const [a,b=2] of [[20,20],[0]]){sum+=a+b};sum')!.number == 42
-	assert array_binding_eval(mut vm, 'var result=0;for(const {pair:[a,b]} of [{pair:[20,22]}]){result=a+b};result')!.number == 42
+	assert array_binding_eval(mut vm, 'var sum=0;for(const [a,b=2] of [[20,20],[0]]){sum+=a+b};sum')!.as_double() == 42
+	assert array_binding_eval(mut vm, 'var result=0;for(const {pair:[a,b]} of [{pair:[20,22]}]){result=a+b};result')!.as_double() == 42
 }
 
 fn test_array_binding_elisions_do_not_read_value_and_exhaustion_does_not_repeat_next() {
@@ -49,12 +49,12 @@ fn test_array_binding_module_live_exports_and_rest_budget() {
 	mut record := SourceTextModule.parse('export const [a,b=22]=[20];export default a+b', vm.realm(), 'array-binding.mjs', unsafe { nil })!
 	record.link(mut vm)!
 	assert record.evaluate(mut vm)!.promise.state == .fulfilled
-	assert record.export_value(mut vm, utf16_string('default'))!.number == 42
+	assert record.export_value(mut vm, utf16_string('default'))!.as_double() == 42
 	array_binding_eval(mut vm, 'var infinite={};infinite[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}}}}')!
 	mut script := Script.parse('let [...all]=infinite;', vm.realm(), 'rest-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100 }) or {
 		assert thrown_value(err).as_object().error_message()?.contains('instruction budget')
-		assert array_binding_eval(mut vm, '6*7')!.number == 42
+		assert array_binding_eval(mut vm, '6*7')!.as_double() == 42
 		return
 	}
 	assert false, 'Array rest must share the caller instruction budget'

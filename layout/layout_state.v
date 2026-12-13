@@ -46,6 +46,7 @@ mut:
 struct UsedValuesSvgGeometry {
 mut:
 	path               ?svg.Path
+	path_is_document_owned bool
 	text_paint_origin  ?SVGTextPaintOrigin
 	has_transforms     bool
 	viewbox_transform  svg.AffineTransform
@@ -96,9 +97,9 @@ fn (rare &UsedValuesRareData) can_share_for_measurement() bool {
 fn (rare &UsedValuesRareData) clone() &UsedValuesRareData {
 	mut retained_scope := retain_geometry_allocations()
 	defer { retained_scope.finish() }
-	mut copy := &UsedValuesRareData{...*rare}
+	mut copied := &UsedValuesRareData{...*rare}
 	if grid := rare.grid_geometry_ {
-		copy.grid_geometry_ = &UsedValuesGridGeometry{
+		copied.grid_geometry_ = &UsedValuesGridGeometry{
 			columns: grid.columns.clone()
 			rows: grid.rows.clone()
 			column_line_names: grid.column_line_names.clone()
@@ -106,9 +107,9 @@ fn (rare &UsedValuesRareData) clone() &UsedValuesRareData {
 		}
 	}
 	if geometry := rare.svg_geometry_ {
-		copy.svg_geometry_ = &UsedValuesSvgGeometry{...*geometry}
+		copied.svg_geometry_ = &UsedValuesSvgGeometry{...*geometry}
 	}
-	return copy
+	return copied
 }
 
 @[heap]
@@ -473,18 +474,24 @@ fn (mut u UsedValues) set_node(node &NodeWithStyle, containing_block_used_values
 	if width := resolve_definite_size(node, computed, computed.size_value(.width), containing_block_used_values, true, u) {
 		// Constraints clamp a resolved axis; an indefinite axis has no size to
 		// clamp until its formatting context resolves it later.
-		min_width := resolve_definite_size(node, computed, computed.size_value(.min_width), containing_block_used_values, true, u)
+		minimum_width := computed.size_value(.min_width)
+		min_width := if minimum_width.is_auto() && !size_has_keyword_calc_size(minimum_width) {
+			?CSSPixels(none)
+		} else {
+			resolve_definite_size(node, computed, minimum_width, containing_block_used_values, true, u)
+		}
 		max_width := resolve_definite_size(node, computed, computed.size_value(.max_width), containing_block_used_values, true, u)
 		u.content_width_ = clamp_to_max_dimension_value(width)
 		u.has_definite_width_ = true
-		if minimum := min_width {
-			if u.content_width_.raw_value() < minimum.raw_value() {
-				u.content_width_ = clamp_to_max_dimension_value(minimum)
-			}
-		}
+		// The minimum wins when it is greater than the maximum.
 		if maximum := max_width {
 			if u.content_width_.raw_value() > maximum.raw_value() {
 				u.content_width_ = clamp_to_max_dimension_value(maximum)
+			}
+		}
+		if minimum := min_width {
+			if u.content_width_.raw_value() < minimum.raw_value() {
+				u.content_width_ = clamp_to_max_dimension_value(minimum)
 			}
 		}
 	}
@@ -493,14 +500,15 @@ fn (mut u UsedValues) set_node(node &NodeWithStyle, containing_block_used_values
 		max_height := resolve_definite_size(node, computed, computed.size_value(.max_height), containing_block_used_values, false, u)
 		u.content_height_ = clamp_to_max_dimension_value(height)
 		u.has_definite_height_ = true
-		if minimum := min_height {
-			if u.content_height_.raw_value() < minimum.raw_value() {
-				u.content_height_ = clamp_to_max_dimension_value(minimum)
-			}
-		}
+		// The minimum wins when it is greater than the maximum.
 		if maximum := max_height {
 			if u.content_height_.raw_value() > maximum.raw_value() {
 				u.content_height_ = clamp_to_max_dimension_value(maximum)
+			}
+		}
+		if minimum := min_height {
+			if u.content_height_.raw_value() < minimum.raw_value() {
+				u.content_height_ = clamp_to_max_dimension_value(minimum)
 			}
 		}
 	}
@@ -530,8 +538,14 @@ fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, 
 	}
 
 	if size.is_auto() {
-		parent := unsafe { &Node(node) }.parent() or { return none }
-		if width && !unsafe { &Node(node) }.is_floating() && !unsafe { &Node(node) }.is_absolutely_positioned() && computed.display().is_block_outside() && !parent.is_floating() && (parent.display().is_flow_root_inside() || parent.display().is_flow_inside()) {
+		box_node := unsafe { &Node(node) }
+		parent := box_node.parent() or { return none }
+		// Stretch-fit makes only non-replaced block widths definite before
+		// layout. A replaced box's automatic width remains content-based.
+		if width && !box_node.is_replaced_box() && !box_node.is_floating()
+			&& !box_node.is_absolutely_positioned() && computed.display().is_block_outside()
+			&& !parent.is_floating()
+			&& (parent.display().is_flow_root_inside() || parent.display().is_flow_inside()) {
 			if containing_block := containing_block_used_values {
 				if containing_block_has_definite_size {
 					available_width := containing_block.content_width().to_double()
@@ -780,9 +794,7 @@ pub fn (mut u UsedValues) set_inline_end_static_position_rect(position StaticPos
 		u.inline_end_static_position_snapshot_ = arena.allocate_inline_end_snapshot(position)
 	} else {
 		u.inline_end_static_position_snapshot_ = &StaticPositionRect{
-			rect: position.rect
-			horizontal_alignment: position.horizontal_alignment
-			vertical_alignment: position.vertical_alignment
+			...position
 		}
 	}
 }
@@ -834,6 +846,13 @@ fn (mut u UsedValues) ensure_svg_geometry() &UsedValuesSvgGeometry {
 pub fn (mut u UsedValues) set_computed_svg_path(path svg.Path) {
 	mut geometry := u.ensure_svg_geometry()
 	geometry.path = path
+	geometry.path_is_document_owned = false
+}
+
+fn (mut u UsedValues) set_cached_svg_path(cached &CachedSVGPathGeometry) {
+	mut geometry := u.ensure_svg_geometry()
+	geometry.path = cached.path
+	geometry.path_is_document_owned = cached.has_stable_storage
 }
 
 pub fn (u &UsedValues) computed_svg_path() ?svg.Path {
@@ -1109,6 +1128,9 @@ mut:
 	intrinsic_seed_order_ &LayoutTreeOrder = unsafe { nil }
 	intrinsic_seed_stamps_ []u32
 	intrinsic_seed_epoch_ u32
+	intrinsic_seed_tree_revision_ u64
+	intrinsic_seed_paths_ map[u32][]&NodeWithStyle
+	intrinsic_seed_path_cost_ int
 	inline_measurements_ map[u64][]&InlineMeasurementLayout
 	previous_inline_measurements_ map[u64]&RetainedInlineLayout
 	grid_measurements_ map[u64][]&GridMeasurementLayout
@@ -1153,6 +1175,7 @@ fn (mut pool MeasurementUsedValuesChunkPool) release() {
 	$if !prealloc { unsafe { pool.intrinsic_seed_stamps_.free() } }
 	pool.intrinsic_seed_stamps_ = []u32{}
 	pool.intrinsic_seed_order_ = unsafe { nil }
+	pool.intrinsic_seed_paths_ = map[u32][]&NodeWithStyle{}
 	pool.inline_measurements_ = map[u64][]&InlineMeasurementLayout{}
 	pool.previous_inline_measurements_ = map[u64]&RetainedInlineLayout{}
 	pool.grid_measurements_ = map[u64][]&GridMeasurementLayout{}
@@ -1428,6 +1451,8 @@ mut:
 	measurement_chunk_pool_ &MeasurementUsedValuesChunkPool = unsafe { nil }
 	block_layouts_ map[u64]&RetainedBlockLayout
 	previous_block_layouts_ map[u64]&RetainedBlockLayout
+	block_snapshot_storage_ &platform.RetainedArena = unsafe { nil }
+	block_snapshot_dependencies_ []&platform.RetainedArena
 	block_layout_rejections_ map[u64]bool
 	block_layout_backoff_ &RetainedBlockBackoffTable = unsafe { nil }
 	// The committed state of the previous document pass, while this pass runs
@@ -1436,7 +1461,7 @@ mut:
 	block_paint_owners_ map[u64]&RetainedBlockLayout
 	inline_layouts_ map[u64]&RetainedInlineLayout
 	previous_inline_layouts_ map[u64]&RetainedInlineLayout
-	retired_visual_line_geometry_ map[u32]VisualLineGeometry
+	retired_visual_line_geometry_ map[u64]VisualLineGeometry
 	paint_coordinates_ &PaintCoordinateSession = unsafe { nil }
 	measurement_scratch_ MeasurementScratchScope
 	// Text-control relayout (text_control_relayout.v): the final inner layout
@@ -1454,6 +1479,16 @@ mut:
 	layout_invalidation_origins_ []&Node
 	layout_invalidation_unbounded_ bool
 	resolved_anchor_positions_ bool
+	// Each box this pass positioned or sized against an anchor, with its
+	// ancestors (incremental_layout.v keeps them out of subtree reuse), the
+	// anchored boxes in the order they were positioned, and whether an
+	// anchor lay inside an anchored box.
+	anchor_dependent_boxes_ map[u64]u8
+	anchored_boxes_ []&Node
+	anchor_inside_anchored_box_ bool
+	// During an incremental pass's positioning, the layout indices of the
+	// relayout roots' descendants (a map[u32]bool); every other box is final.
+	incremental_relaid_indices_ voidptr
 	// The committed state whose clean subtrees this pass may reuse, and how
 	// each independent formatting context of this pass was laid out.
 	subtree_reuse_source_ &LayoutState = unsafe { nil }
@@ -1576,19 +1611,14 @@ fn (mut state LayoutState) restore_retained_values(node &NodeWithStyle,
 }
 
 fn (mut state LayoutState) restore_layout_values(node &NodeWithStyle,
-	snapshot &UsedValues, containing ?&UsedValues, previous_layout bool) &UsedValues {
+	snapshot &UsedValues, containing ?&UsedValues, share_document_geometry bool) &UsedValues {
 	mut retained_scope := retain_geometry_allocations()
 	defer { retained_scope.finish() }
-	mut values := state.used_values_store.get(node.layout_index()) or {
-		state.used_values_store.allocate(node.layout_index())
-	}
-	unsafe { *values = *snapshot }
-	values.containing_block_used_values_ = containing
-	values.borrow_retained_line_boxes(snapshot.line_boxes)
+	mut values := state.restore_layout_record(node, snapshot, containing)
 	if rare := snapshot.rare_ {
-		if previous_layout && rare.can_share_for_measurement() && snapshot.computed_svg_path() == none {
-			// Both committed nodes belong to the document. Each detaches
-			// before mutating the common scalar geometry.
+		if share_document_geometry && rare.can_share_for_measurement() && !rare.has_transient_svg_path() {
+			// Both records belong to the document. Geometry setters detach
+			// their record, and an immutable cached path is safe to share.
 			mut source := unsafe { &UsedValues(snapshot) }
 			source.rare_is_shared_ = true
 			values.rare_is_shared_ = true
@@ -1599,6 +1629,19 @@ fn (mut state LayoutState) restore_layout_values(node &NodeWithStyle,
 		values.rare_ = restored
 		values.rare_is_shared_ = false
 	}
+	return values
+}
+
+// Restore the slot and its line-buffer alias. The caller finishes ownership of
+// the rare geometry before publishing the record.
+fn (mut state LayoutState) restore_layout_record(node &NodeWithStyle,
+	snapshot &UsedValues, containing ?&UsedValues) &UsedValues {
+	mut values := state.used_values_store.get(node.layout_index()) or {
+		state.used_values_store.allocate(node.layout_index())
+	}
+	unsafe { *values = *snapshot }
+	values.containing_block_used_values_ = containing
+	values.borrow_retained_line_boxes(snapshot.line_boxes)
 	return values
 }
 
@@ -1621,8 +1664,15 @@ fn (state &LayoutState) cached_definite_height_dependency(index u32) ?bool {
 }
 
 fn (mut state LayoutState) cache_definite_height_dependency(index u32, depends bool) {
-	mut retained_scope := retain_geometry_allocations()
-	defer { retained_scope.finish() }
+	// This memo contains only pass-local answers. Probes without a pass
+	// arena still use their own measurement workspace.
+	owner := if retain_document_height_dependencies {
+		unsafe { &platform.Arena(nil) }
+	} else {
+		state.used_values_store.layout_pass_arena
+	}
+	mut allocations := enter_layout_pass_allocations(owner)
+	defer { allocations.finish() }
 	if state.height_dependency_storage_ == unsafe { nil } {
 		state.height_dependency_storage_ = &LayoutStateHeightDependencyStorage{}
 	}

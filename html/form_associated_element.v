@@ -7,6 +7,7 @@
 module html
 
 import dom
+import os
 import editing
 
 pub enum SelectionDirection {
@@ -62,31 +63,22 @@ fn form_element_nearest_ancestor(element &dom.Element, local_name string) ?&dom.
 	return none
 }
 
-fn form_element_find_first_html_element_by_id(root &dom.Node, id string) ?&dom.Element {
+fn form_element_find_first_element_by_id(root &dom.Node, id string) ?&dom.Element {
 	if candidate := root.as_element() {
-		if candidate.is_html_element() {
-			if candidate_id := candidate.id() {
-				if candidate_id == id {
-					return candidate
-				}
-			}
+		if candidate_id := candidate.id() {
+			if candidate_id == id { return candidate }
 		}
 	}
 	for child in root.children {
-		if element := form_element_find_first_html_element_by_id(child, id) {
-			return element
-		}
+		if element := form_element_find_first_element_by_id(child, id) { return element }
 	}
 	return none
 }
 
 fn form_element_find_form_by_id(root &dom.Node, id string) ?&dom.HTMLFormElement {
-	// FormAssociatedElement::reset_form_owner(), step 4: stop at the first
-	// matching HTML element even when that element cannot own a form control.
-	element := form_element_find_first_html_element_by_id(root, id) or { return none }
-	if element.local_name() != 'form' {
-		return none
-	}
+	// The first matching element wins even when a non-HTML element owns the ID.
+	element := form_element_find_first_element_by_id(root, id) or { return none }
+	if !element.is_html_element() || element.local_name() != 'form' { return none }
 	return unsafe { &dom.HTMLFormElement(element) }
 }
 
@@ -207,12 +199,17 @@ pub fn (mut control FormAssociatedElement) set_form(form ?&dom.HTMLFormElement) 
 		if target := form { if voidptr(current) == voidptr(target) { return } }
 	} else if form == none { return }
 	if old_form := control.form_ {
-		if mut model := html_form_element_model_for(old_form) { model.forget_past_names_for_element(control.element) }
+		if mut model := html_form_element_model_for(old_form) {
+			model.forget_past_names_for_element(control.element)
+			model.controls_ = model.controls_.filter(voidptr(it) != voidptr(&control))
+		}
 		remove_associated_element_from_form(old_form, control.element)
 	}
 	control.form_ = form
 	if new_form := form {
 		add_associated_element_to_form(new_form, control.element)
+		mut model := HTMLFormElementModel.create(new_form)
+		if !model.controls_.any(voidptr(it) == voidptr(&control)) { model.controls_ << &control }
 	}
 	// Form controls collections are live and their membership can change even
 	// when the DOM tree itself does not. Invalidate the document's collection
@@ -325,26 +322,16 @@ pub fn computed_listed_element_form_owner(element &dom.Element) ?&dom.HTMLFormEl
 
 pub fn (mut control FormAssociatedElement) reset_form_owner() {
 	control.parser_inserted = false
-	if current_form := control.form_ {
-		if !control.is_listed() || !control.element.has_attribute('form') {
-			if ancestor := form_element_nearest_ancestor(control.element, 'form') {
-				if voidptr(ancestor) == voidptr(current_form) {
-					return
-				}
-			}
-		}
-	}
-	control.set_form(none)
+	mut new_form := ?&dom.HTMLFormElement(none)
 	if control.is_listed() && control.element.is_connected() && control.element.has_attribute('form') {
-		form_id := control.element.get_attribute('form') or { return }
-		if form := form_element_find_form_by_id(control.element.as_node().root(), form_id) {
-			control.set_form(form)
-		}
-		return
+		form_id := control.element.get_attribute('form') or { '' }
+		new_form = form_element_find_form_by_id(control.element.as_node().root(), form_id)
+	} else if ancestor := form_element_nearest_ancestor(control.element, 'form') {
+		new_form = unsafe { &dom.HTMLFormElement(ancestor) }
 	}
-	if ancestor := form_element_nearest_ancestor(control.element, 'form') {
-		control.set_form(unsafe { &dom.HTMLFormElement(ancestor) })
-	}
+	// set_form returns without detaching when the owner is unchanged, preserving
+	// the form's past names for this control.
+	control.set_form(new_form)
 }
 
 pub fn (mut control FormAssociatedElement) reset_algorithm() {
@@ -659,7 +646,9 @@ fn form_utf16_to_string(units []u16) string {
 // The C++ base calls these virtual owner operations during range replacement.
 // Traced records preserve that dispatch without an escaping V callback.
 pub interface TextControlValueOwner {
+	value_was_last_changed_by_user_edit() bool
 mut:
+	set_value_was_last_changed_by_user_edit(bool)
 	set_dirty_value_flag(bool)
 	set_relevant_value(string) !
 }
@@ -989,8 +978,14 @@ pub fn (mut text FormAssociatedTextControlElement) set_range_text_with_source(re
 	result << replacement_units
 	result << value_units[actual_end..]
 	value := form_utf16_to_string(result)
-	if mut owner := text.value_owner_ { owner.set_relevant_value(value)! }
-	else { text.set_relevant_value(value) }
+	if mut owner := text.value_owner_ {
+		was_user_edit := owner.value_was_last_changed_by_user_edit()
+		owner.set_relevant_value(value)!
+		// A no-op replacement does not change who last changed the value.
+		owner.set_value_was_last_changed_by_user_edit(if value_units[actual_start..actual_end] != replacement_units {
+			source != .dom
+		} else { was_user_edit })
+	} else { text.set_relevant_value(value) }
 	new_end := actual_start + replacement_units.len
 	mut selection_start := old_selection_start
 	mut selection_end := old_selection_end
@@ -1078,6 +1073,62 @@ pub fn (text &FormAssociatedTextControlElement) selected_text_for_stringifier() 
 	return form_utf16_to_string(units[start..end])
 }
 
+// Same-binary control: an edit invalidates the style of the editor's text
+// node, which schedules a :has() walk from inside the user-agent shadow tree.
+const retain_text_node_edit_invalidation = os.getenv('VOX_RETAIN_TEXT_NODE_EDIT_INVALIDATION') != ''
+
+// The host states that selectors outside the control can observe and that
+// an edit of its value can change.
+struct TextControlValueStates {
+	placeholder_shown bool
+	satisfies_constraints bool
+	underflow bool
+	overflow bool
+}
+
+fn (text &FormAssociatedTextControlElement) value_states() TextControlValueStates {
+	return TextControlValueStates{
+		placeholder_shown: text.control.element.matches_placeholder_shown_pseudo_class()
+		satisfies_constraints: text.control.satisfies_its_constraints()
+		underflow: text.control.suffering_from_an_underflow()
+		overflow: text.control.suffering_from_an_overflow()
+	}
+}
+
+fn text_control_pseudo_class(name string) dom.InvalidationProperty {
+	return dom.InvalidationProperty{ type_: .pseudo_class, pseudo_class_name: name }
+}
+
+// An edit changes the text of the control's user-agent shadow tree, which no
+// selector outside that tree can match, :has() arguments included. Outside
+// selectors see only the host's value-dependent states; invalidate those
+// that changed. Invalidating the text node instead walked every :has() anchor
+// above the host on each keystroke, restyling whole pages such as ChatGPT's.
+fn (text &FormAssociatedTextControlElement) invalidate_value_dependent_style(text_node &dom.Text, before TextControlValueStates) {
+	if retain_text_node_edit_invalidation {
+		mut node := text_node.as_node()
+		node.invalidate_style(.style_change)
+		return
+	}
+	after := text.value_states()
+	mut properties := []dom.InvalidationProperty{}
+	if after.placeholder_shown != before.placeholder_shown {
+		properties << text_control_pseudo_class('placeholder-shown')
+	}
+	if after.satisfies_constraints != before.satisfies_constraints {
+		for name in ['valid', 'invalid', 'user-valid', 'user-invalid'] {
+			properties << text_control_pseudo_class(name)
+		}
+	}
+	if after.underflow != before.underflow || after.overflow != before.overflow {
+		properties << text_control_pseudo_class('in-range')
+		properties << text_control_pseudo_class('out-of-range')
+	}
+	if properties.len == 0 { return }
+	mut host := text.control.element.as_node()
+	host.invalidate_style_with_properties(.style_change, properties, dom.StyleInvalidationOptions{})
+}
+
 pub fn (mut text FormAssociatedTextControlElement) handle_insert(input_type string, data string) ! {
 	if !text.control.is_mutable() || text.control.element.is_actually_disabled()
 		|| text.control.element.has_attribute('readonly') {
@@ -1119,6 +1170,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_insert(input_type stri
 		int(selection_end)
 	}
 	removed_data := form_utf16_to_string(old_units[clamped_start..clamped_end])
+	states_before := text.value_states()
 	history.begin_proxy_mutation()
 	text.set_range_text_with_source(data_for_insertion, selection_start, selection_end, .end, .value_change) or {
 		history.end_proxy_mutation()
@@ -1137,8 +1189,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_insert(input_type stri
 		}
 	}
 	history.end_recording()
-	mut node := text_node.as_node()
-	node.invalidate_style(.style_change)
+	text.invalidate_value_dependent_style(text_node, states_before)
 	input_data := if input_type in [dom.input_type_insert_text,
 		dom.input_type_insert_composition_text, dom.input_type_insert_from_paste] {
 		?string(data_for_insertion)
@@ -1183,6 +1234,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_delete(input_type stri
 	clamped_start := if int(start) > old_units.len { old_units.len } else { int(start) }
 	clamped_end := if int(end) > old_units.len { old_units.len } else { int(end) }
 	removed_data := form_utf16_to_string(old_units[clamped_start..clamped_end])
+	states_before := text.value_states()
 	history.begin_proxy_mutation()
 	text.set_range_text_with_source('', start, end, .end, .value_change) or {
 		history.end_proxy_mutation()
@@ -1198,8 +1250,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_delete(input_type stri
 		}
 	}
 	history.end_recording()
-	mut node := text_node.as_node()
-	node.invalidate_style(.style_change)
+	text.invalidate_value_dependent_style(text_node, states_before)
 	text.did_edit_text_node(input_type, none)
 	text.scroll_cursor_into_view()
 }

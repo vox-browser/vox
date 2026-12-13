@@ -3,7 +3,7 @@ module main
 import browserui
 import os
 import platform
-import ui2
+import ui
 
 $if vox_ui2 ? {
 	#include "@VMODROOT/native/include/native_browser_settings_test_darwin.h"
@@ -31,7 +31,7 @@ fn test_ui2_update_notification_receives_background_result_and_dismisses_without
 		poll_browser_update_check()
 		assert state.timer == unsafe { nil }
 		assert !state.notice.open
-		assert !ui2.embedded_panel_visible('update')
+		assert !ui.embedded_panel_visible('update')
 		// Re-entering startup never queues another request in this process.
 		app.start_browser_update_check()
 		assert state.timer == unsafe { nil }
@@ -40,15 +40,15 @@ fn test_ui2_update_notification_receives_background_result_and_dismisses_without
 		poll_browser_update_check()
 		assert state.timer == unsafe { nil }
 		assert state.notice.open
-		assert ui2.embedded_panel_visible('update')
-		assert ui2.text('update-version').contains('0.2.0')
+		assert ui.embedded_panel_visible('update')
+		assert ui.text('update-version').contains('0.2.0')
 		// Toolbar reconciliation retains the independent UI2 panel controls.
 		app.update_browser_chrome(900, 600)
-		assert ui2.embedded_control_attached('update-ok')
+		assert ui.embedded_control_attached('update-ok')
 		// An opener failure keeps the old browser and the retry action alive.
 		previous_opener := os.getenv_opt('VOPEN_URI_CMD')
 		os.setenv('VOPEN_URI_CMD', '/usr/bin/false', true)
-		C.native_test_chrome_click(ui2.embedded_browser_control('update-ok'))
+		C.native_test_chrome_click(ui.embedded_browser_control('update-ok'))
 		if previous := previous_opener {
 			os.setenv('VOPEN_URI_CMD', previous, true)
 		} else {
@@ -56,14 +56,14 @@ fn test_ui2_update_notification_receives_background_result_and_dismisses_without
 		}
 		assert state.notice.open
 		assert state.notice.open_failed
-		assert ui2.text('update-error').contains('Try OK again')
-		C.native_test_chrome_click(ui2.embedded_browser_control('update-later'))
+		assert ui.text('update-error').contains('Try OK again')
+		C.native_test_chrome_click(ui.embedded_browser_control('update-later'))
 		assert !state.notice.open
-		assert !ui2.embedded_panel_visible('update')
+		assert !ui.embedded_panel_visible('update')
 		state.notice = browserui.UpdateNotice{ latest: '0.2.0', open: true }
 		refresh_browser_update_notice()
 		browser_update_event('panel-close:update')
 		assert !state.notice.open
-		assert !ui2.embedded_panel_visible('update')
+		assert !ui.embedded_panel_visible('update')
 	}
 }

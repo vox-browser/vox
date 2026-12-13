@@ -262,6 +262,10 @@ pub fn (mut e Event) initialize() {
 
 pub fn (mut e Event) visit_edges(mut visitor CellVisitor) {
 	// Base::visit_edges(visitor);
+	if e.css_event_members_ != unsafe { nil } {
+		visitor.visit(e.css_event_members_)
+		if animation := e.css_event_members_.animation { visitor.visit(animation) }
+	}
 	if target := e.target_ {
 		visitor.visit(target)
 	}
@@ -1104,6 +1108,20 @@ pub fn (et &EventTarget) remove_event_listener(type_ string, callback ?&IDLEvent
 
 pub fn (et &EventTarget) remove_event_listener_without_options(type_ string, callback &IDLEventListener) {
 	et.remove_event_listener(type_, callback, EventListenerOptions{})
+}
+
+// The binding can compare the incoming JavaScript object directly with the
+// registered callback identity, including its capture phase.
+pub fn (et &EventTarget) remove_event_listener_by_callback_identity(type_ string, value voidptr, capture bool) {
+	if value == unsafe { nil } { return }
+	for listener in et.data.event_listener_list {
+		if listener.type_ != type_ || listener.capture != capture { continue }
+		registration := listener.callback or { continue }
+		if registration.callback().callback_identity_ == value {
+			et.remove_an_event_listener(listener)
+			return
+		}
+	}
 }
 
 // https://dom.spec.whatwg.org/#remove-an-event-listener

@@ -227,6 +227,9 @@ fn test_flex_measurement_keeps_unpooled_and_specialized_layout_uncached() {
 		'<svg width="20" height="20"><text>Unsupported text</text></svg>',
 		'<p style="max-lines:1;continue:collapse">Clamped content.</p>', '<input value="Control">',
 		'<img width="20" height="20">', '<p>Plain content.</p>'] {
+		// Text-control editors are admitted to probe-only snapshots; see
+		// measurement_absolute_pseudo_test.v for their geometry oracle.
+		if contents == '<input value="Control">' && !retain_text_control_measurement_rejections { continue }
 		mut document := html.parse_document('<!doctype html><main><section id="flex" style="display:flex">${contents}<p>Other content.</p></section></main>')
 		defer { document.finalize() }
 		_ = layout_document_typed_in_viewport(document, 500, 400)
@@ -624,7 +627,7 @@ fn test_flex_measurement_reuses_unused_root_and_immediate_containing_heights() {
 
 fn test_flex_measurement_preserves_unused_height_proof_rejections() {
 	for rules in ['height:50%', 'min-height:20%', 'max-height:60%',
-		'row-gap:5%', 'display:grid;grid-template-rows:1fr 1fr',
+		'row-gap:5%', 'display:grid;grid-template-rows:25% 1fr', 'display:grid;grid-template-rows:1fr 1fr',
 		'position:absolute;top:10%'] {
 		mut document := html.parse_document('<!doctype html><section id="flex" style="display:flex;position:relative"><div style="${rules}"><p>Wrapping words alpha beta gamma.</p></div><p>Caption.</p></section>')
 		defer { document.finalize() }
@@ -633,7 +636,10 @@ fn test_flex_measurement_preserves_unused_height_proof_rejections() {
 		mut source := LayoutState.new()
 		source.enable_measurement_chunk_pool()
 		assert !flex_measurement_test_compare(mut source, root, 180, 0, .normal, '')
-		assert !flex_measurement_test_compare(mut source, root, 180, -123, .normal, ''), rules
+		// Explicit non-percentage rows size against the grid's own height.
+		explicit_rows := rules == 'display:grid;grid-template-rows:1fr 1fr'
+		assert flex_measurement_test_compare(mut source, root, 180, -123, .normal, '') == (explicit_rows && !retain_explicit_grid_row_height_rejections
+			&& !disable_unused_measurement_heights && !disable_flex_measurement_reuse), rules
 		source.release_measurement_chunk_pool()
 	}
 }

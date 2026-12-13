@@ -63,8 +63,8 @@ fn (mut runtime Runtime) install_error_event_binding() ! {
  define(prototype,Symbol.toStringTag,{value:"ErrorEvent",configurable:true});define(global,"ErrorEvent",{value:ErrorEvent,writable:true,configurable:true});return prototype;
 })')!
 	defer { runtime.release_javascript_value(factory) }
-	mut arguments := [binding.event_constructor, C.JSContextGetGlobalObject(runtime.context)]
-	arguments << functions
+	mut argument_values := [binding.event_constructor, C.JSContextGetGlobalObject(runtime.context)]
+	argument_values << functions
 	binding.error_event_prototype = runtime.retain_javascript_value(runtime.call_javascript_function(factory,
-		C.vox_jsc_JSValueMakeUndefined(runtime.context), arguments)!)!
+		C.vox_jsc_JSValueMakeUndefined(runtime.context), argument_values)!)!
 }

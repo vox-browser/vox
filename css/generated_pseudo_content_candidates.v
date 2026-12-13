@@ -1,15 +1,26 @@
+@[has_globals]
 module css
 
 import dom
 import os
 
+const retain_generated_pseudo_attribute_candidates = os.getenv('VOX_RETAIN_GENERATED_PSEUDO_ATTRIBUTE_CANDIDATES') == '1'
 const disable_generated_pseudo_content_candidates = os.getenv('VOX_DISABLE_GENERATED_PSEUDO_CONTENT_CANDIDATES') != ''
 const generated_pseudo_content_diagnostics = os.getenv('VOX_GENERATED_PSEUDO_CONTENT_DIAGNOSTICS') != ''
+// VOX_GENERATED_PSEUDO_HTML_ONLY=1 matches ::before and ::after of foreign
+// elements without the content-candidate preflight.
+const generated_pseudo_html_only = os.getenv('VOX_GENERATED_PSEUDO_HTML_ONLY') == '1'
 
 __global generated_pseudo_content_candidates_reported bool
 __global generated_pseudo_content_attempts u64
 __global generated_pseudo_content_published u64
 __global generated_pseudo_content_skips u64
+__global combined_pseudo_candidate_lookups u64
+
+@[inline]
+fn record_combined_pseudo_candidate_lookup() {
+	if generated_pseudo_content_diagnostics { combined_pseudo_candidate_lookups++ }
+}
 
 fn declaration_name_may_set_content(name string) bool {
 	return equals_ignoring_ascii_case(name, 'content') || equals_ignoring_ascii_case(name, 'all')
@@ -19,19 +30,42 @@ fn declaration_name_may_set_content(name string) bool {
 // values stay conservative candidates; custom properties are not content.
 fn declaration_may_set_content_without_parsing(declaration &CSSStyleProperties) bool {
 	if deferred := declaration.deferred_declarations_ {
-		for source in deferred.source_declarations {
-			if declaration_name_may_set_content(source.name) { return true }
-		}
-		for source in deferred.declarations {
-			if declaration_name_may_set_content(source.name) { return true }
-		}
-		return false
+		return deferred.may_set_content()
 	}
-	if declaration.typed_properties_cache_ != none { return declaration.typed_may_set_content_ }
+	if declaration.typed_properties_cache_ != unsafe { nil } {
+		return declaration.typed_properties_cache_.may_set_content
+	}
 	for property in declaration.properties {
 		if declaration_name_may_set_content(property.name) { return true }
 	}
 	return false
+}
+
+fn (deferred &DeferredStyleDeclaration) may_set_content() bool {
+	for source in deferred.source_declarations {
+		if declaration_name_may_set_content(source.name()) { return true }
+	}
+	for source in deferred.declarations {
+		if declaration_name_may_set_content(source.name) { return true }
+	}
+	return false
+}
+
+// Attribute buckets only establish that the name exists. A direct attribute
+// in the subject compound must also match its current value. Leave ancestor
+// compounds and alternatives inside :is(), :not(), etc. to the full matcher.
+fn generated_pseudo_subject_attributes_match(candidate &MatchingRule, element &dom.Element) bool {
+	compounds := candidate.selector.compound_selectors()
+	if compounds.len == 0 { return true }
+	subject := &compounds[compounds.len - 1]
+	for i in 0 .. subject.simple_selectors.len {
+		simple := &subject.simple_selectors[i]
+		if simple.type_ == .pseudo_element { break }
+		if simple.type_ == .attribute && !matches_attribute(simple.attribute(), candidate.sheet, element) {
+			return false
+		}
+	}
+	return true
 }
 
 fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElement,
@@ -51,9 +85,17 @@ fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElemen
 				&& computer.should_reject_with_ancestor_filter(candidate.selector) {
 				continue
 			}
+			if !retain_generated_pseudo_attribute_candidates
+				&& !generated_pseudo_subject_attributes_match(candidate, element.element()) {
+				continue
+			}
 			rule := candidate.rule or { return true }
-			declaration := rule.declaration or { return true }
-			if declaration_may_set_content_without_parsing(declaration) { return true }
+			if rule.deferred_declaration_ != unsafe { nil } {
+				if rule.deferred_declaration_.may_set_content() { return true }
+			} else {
+				declaration := rule.declaration_ or { return true }
+				if declaration_may_set_content_without_parsing(declaration) { return true }
+			}
 		}
 	}
 	return false
@@ -61,6 +103,10 @@ fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElemen
 
 fn (caches &RuleCaches) has_generated_content_candidate(element dom.AbstractElement,
 	pseudo PseudoElement, computer &StyleComputer) bool {
+	if combined := caches.combined_pseudo_candidate_index() {
+		record_combined_pseudo_candidate_lookup()
+		return combined.has_generated_content_candidate(element, pseudo, computer)
+	}
 	if caches.main == unsafe { nil }
 		|| caches.main.has_generated_content_candidate(element, pseudo, computer) {
 		return true
@@ -85,7 +131,9 @@ fn (scope &StyleScope) generated_pseudo_has_no_content_candidates(element dom.Ab
 		if element.computed_properties() != none { generated_pseudo_content_published++ }
 	}
 	node := element.element().as_node()
-	if !element.element().is_html_element() || node.root().is_shadow_root()
+	// The proof reads only the rules, so it holds for SVG and other foreign
+	// elements as for HTML ones.
+	if (generated_pseudo_html_only && !element.element().is_html_element()) || node.root().is_shadow_root()
 		|| element.element().shadow_root() != none || node.assigned_slot_internal() != none {
 		return false
 	}
@@ -104,6 +152,6 @@ fn (scope &StyleScope) generated_pseudo_has_no_content_candidates(element dom.Ab
 
 pub fn report_generated_pseudo_content_diagnostics() {
 	if generated_pseudo_content_diagnostics {
-		eprintln('Vox generated pseudo: attempts=${generated_pseudo_content_attempts} published=${generated_pseudo_content_published} skipped=${generated_pseudo_content_skips}')
+		eprintln('Vox generated pseudo: attempts=${generated_pseudo_content_attempts} published=${generated_pseudo_content_published} skipped=${generated_pseudo_content_skips} combined_lookups=${combined_pseudo_candidate_lookups}')
 	}
 }

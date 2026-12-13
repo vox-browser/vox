@@ -4,7 +4,7 @@ module libjs
 // inputs retain its own TypeError rather than the TypedArray brand error.
 pub fn typed_array_from(mut vm VM, value Value, prototypes PrimitiveObjectPrototypes) !&TypedArray {
 	object := value.to_object_with_prototypes(mut vm, prototypes)!
-	return object.typed_array or {
+	return object.exotic_object_slots().typed_array or {
 		return vm.throw_error_type(.type_error, .not_an_object_of_type, 'TypedArray')
 	}
 }

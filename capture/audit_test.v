@@ -70,6 +70,7 @@ fn test_interval_observation_rewrites_the_active_audit() {
 
 fn test_capture_audit_reads_retained_text_attributes_counts_and_geometry() {
 	mut document := html.parse_document('<!doctype html><title>Capture</title><style>body{margin:0}.row{width:70px;height:20px}</style><div class="row" data-key="one">Первый</div><div class="row" data-key="two">Second</div>')
+	document.load_timing_info.navigation_start_time = 124.5
 	mut app := BrowserApp{document: document, js_messages: ['retained diagnostic']}
 	app.relayout(200, 232)
 	before_list := document.cached_display_list() or { panic('missing retained display list') }
@@ -81,6 +82,7 @@ fn test_capture_audit_reads_retained_text_attributes_counts_and_geometry() {
 	assert audit.visibility == document.visibility_state()
 	assert audit.fully_active == document.is_fully_active()
 	assert audit.viewport_width == 200 && audit.viewport_height == 232 - app.chrome_height()
+	assert audit.viewport_top == f64(app.page_top()) && audit.page_zoom == app.page_zoom
 	assert audit.javascript_diagnostics == ['retained diagnostic']
 	assert audit.selections.len == 2
 	assert audit.selections[0].count == 2
@@ -96,6 +98,7 @@ fn test_capture_audit_reads_retained_text_attributes_counts_and_geometry() {
 	assert voidptr(document.cached_display_list() or { panic('missing retained list') }) == voidptr(before_list)
 	decoded := json2.decode[CaptureAudit](json2.encode(audit, escape_unicode: true))!
 	assert decoded.selections[0].elements[0].text == 'Первый'
+	assert decoded.navigation_start_ms == 124.5
 }
 
 fn test_capture_audit_does_not_materialize_missing_image_or_font_state() {
@@ -153,7 +156,21 @@ fn test_capture_audit_does_not_create_a_scripting_environment_to_count_errors() 
 	app := BrowserApp{document: document}
 	audit := app.collect_capture_audit(CaptureAuditConfig{})!
 	assert audit.native_reported_error_count == 0
+	assert audit.environment_creation_url == ''
 	assert document.relevant_settings_object() == unsafe { nil }
+}
+
+fn test_capture_audit_keeps_the_environment_url_after_a_document_url_change() {
+	address := dom.URL{value: 'https://reload-audit.test/uc/thread'}
+	mut document := parse_browser_navigation_document('<!doctype html><title>Conversation</title>', address, none)
+	defer { document.finalize() }
+	document.set_url(dom.URL{value: 'https://reload-audit.test/'})
+	app := BrowserApp{document: document}
+	audit := app.collect_capture_audit(CaptureAuditConfig{})!
+	assert audit.url == 'https://reload-audit.test/'
+	assert audit.environment_creation_url == address.serialize()
+	decoded := json2.decode[CaptureAudit](json2.encode(audit, escape_unicode: true))!
+	assert decoded.environment_creation_url == address.serialize()
 }
 
 fn test_capture_audit_only_describes_native_javascript_errors_when_requested() {

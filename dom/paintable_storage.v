@@ -1,3 +1,4 @@
+@[has_globals]
 module dom
 
 // Headers are immutable after publication so by-value paintable snapshots keep

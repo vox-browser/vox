@@ -8,6 +8,8 @@
 #endif
 #include <limits.h>
 
+#define VOX_BROWSERJS_SHORT_ASCII_BYTES 1024
+
 static JSStringRef vox_browserjs_source_utf8_string(const unsigned char *bytes,
     size_t length)
 {
@@ -17,6 +19,23 @@ static JSStringRef vox_browserjs_source_utf8_string(const unsigned char *bytes,
     if (length == 0 || length > LONG_MAX
         || (length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf))
         return NULL;
+    // Short ASCII without NUL, such as most binding replies, skips the
+    // CFString that every host call otherwise created and freed (its release
+    // can madvise). JavaScriptCore stores ASCII as the same 8-bit string.
+    if (length < VOX_BROWSERJS_SHORT_ASCII_BYTES) {
+        char terminated[VOX_BROWSERJS_SHORT_ASCII_BYTES];
+        size_t index = 0;
+        for (; index < length; ++index) {
+            unsigned char byte = bytes[index];
+            if (byte == 0 || byte >= 0x80)
+                break;
+            terminated[index] = (char)byte;
+        }
+        if (index == length) {
+            terminated[length] = 0;
+            return JSStringCreateWithUTF8CString(terminated);
+        }
+    }
     // Explicit length preserves embedded NULs. CF rejects malformed UTF-8,
     // leaving its existing decoding behavior to the V fallback.
     CFStringRef text = CFStringCreateWithBytes(kCFAllocatorDefault, bytes,

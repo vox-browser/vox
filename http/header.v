@@ -105,6 +105,14 @@ pub fn (header Header) extract_header_values() ?[]string {
 		}
 		return headers
 	}
+	if lowercased_name in ['content-security-policy', 'content-security-policy-report-only'] {
+		mut policies := []string{}
+		for part in header.value.split(',') {
+			policy := part.trim('\t\n\f\r ')
+			if policy != '' { policies << policy }
+		}
+		return policies
+	}
 	// Any other header: a single value, the raw value.
 	return [header.value]
 }

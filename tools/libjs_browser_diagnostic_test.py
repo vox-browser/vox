@@ -88,6 +88,17 @@ class DiagnosticSourceTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertTrue(arguments.generated_code_cache)
 
+    def test_lookup_only_requires_libjs_with_native_cache_enabled(self):
+        args = ['--url', 'https://example.com/', '--native-cache-lookup-only']
+        result, arguments = self.invoke(args)
+        self.assertEqual(result, 0)
+        self.assertTrue(arguments.native_cache_lookup_only)
+        for conflict in [['--disable-native-cache'], ['--engine', 'javascriptcore']]:
+            with self.subTest(conflict=conflict), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    self.invoke(args + conflict)
+                self.assertEqual(error.exception.code, 2)
+
 
 class NativeReuseAuditTests(unittest.TestCase):
     def receipt(self):
@@ -102,6 +113,7 @@ class NativeReuseAuditTests(unittest.TestCase):
         for phase in [0, 1]:
             for key, value in [('cache_misses', 1), ('pending_executables', 1),
                                ('invalid_entries', 1), ('compiler_invocations', 1),
+                               ('mapped_batches', 1),
                                ('compiled_executables', 1), ('cache_hits', 0),
                                ('last_error', 'Native compiler exited 1: '), ('abi', '')]:
                 with self.subTest(phase=phase, key=key):
@@ -126,6 +138,21 @@ class NativeReuseAuditTests(unittest.TestCase):
         final['native']['abi'] = 'another-abi'
         self.assertTrue(diagnostic.native_reuse_errors(self.receipt(), final))
 
+    def test_lookup_only_allows_uncached_bodies_and_requires_both_audits(self):
+        capture = self.receipt()
+        capture['native'].update(lookup_only=True, cache_misses=2, mapped_batches=0)
+        final = copy.deepcopy(capture)
+        self.assertTrue(diagnostic.native_lookup_only_verified(capture, final))
+        self.assertTrue(diagnostic.native_reuse_errors(capture, final))
+        for key, value in [('lookup_only', False), ('mapped_batches', 1), ('abi', 'other'),
+                           ('pending_executables', 1), ('compiler_invocations', 1),
+                           ('last_error', 'Native compiler exited 1: ')]:
+            with self.subTest(key=key):
+                changed = copy.deepcopy(final)
+                changed['native'][key] = value
+                self.assertFalse(diagnostic.native_lookup_only_verified(capture, changed))
+        self.assertFalse(diagnostic.native_lookup_only_verified(capture, None))
+
 
 class HttpCacheIsolationTests(unittest.TestCase):
     def test_fresh_browser_processes_cannot_inherit_http_cache_state(self):
@@ -143,34 +170,69 @@ cache = Path(os.environ['LADYBIRD_CACHE_DIR'])
 before = sorted(p.name for p in cache.iterdir()) if cache.exists() else []
 cache.mkdir(parents=True, exist_ok=True)
 (cache / 'retained').write_text('private response')
+profile = Path(os.environ['VOX_PROFILE_DIR'])
+profile.mkdir()
+(profile / 'retained').write_text('private profile')
+(profile / 'libjs-native-code/compiled-js').mkdir(parents=True)
 (output / 'cache-launch.json').write_text(json.dumps(dict(cache=str(cache), before=before,
     imported_cookie_file=os.environ.get('VOX_COOKIE_FILE', 'unset'))))
 Path(os.environ['VOX_NATIVE_OBSERVATION_SCREENSHOT']).write_bytes(b'fixture capture')
 ''')
             binary.chmod(0o755)
+
+            def drain(executable, cache_directory):
+                self.assertEqual(executable, binary.resolve())
+                profile = cache_directory.parents[1]
+                self.assertTrue((profile.parent / 'window.png').is_file())
+                self.assertTrue((profile / 'retained').is_file())
+                if profile.parent.name == 'failed':
+                    raise RuntimeError('bytecode helper still running')
+                (cache_directory / 'completed').write_text('compiled bytecode')
+                return 1
+
             with patch.dict(os.environ, {'LADYBIRD_CACHE_DIR': str(shared),
                                         'VOX_COOKIE_FILE': str(root / 'ambient-cookies.txt')}), \
                     patch.object(diagnostic, 'canonical_bundle_lease',
                                  return_value=contextlib.nullcontext()), \
                     patch.object(diagnostic, 'runtime_input_paths', return_value=[]), \
-                    patch.object(diagnostic, 'publish_adopted_processes'):
-                for name in ['first', 'second']:
+                    patch.object(diagnostic, 'publish_adopted_processes'), \
+                    patch.object(diagnostic, 'wait_for_code_cache_helpers', side_effect=drain) as wait:
+                for name in ['first', 'second', 'failed']:
                     output = root / name
                     arguments = ['diagnostic', '--binary', str(binary), '--output', str(output),
                                  '--url', 'https://example.com/', '--observe-ms', '1',
                                  '--timeout', '10', '--memory-guard-registry', str(root / 'pids.json')]
+                    keep_scratch = name == 'second'
+                    if keep_scratch:
+                        arguments.append('--keep-scratch')
                     with patch.object(sys, 'argv', arguments), \
                             contextlib.redirect_stdout(io.StringIO()), \
                             self.assertRaises(SystemExit) as result:
                         diagnostic.main()
-                    self.assertEqual(result.exception.code, 0)
+                    failed = name == 'failed'
+                    self.assertEqual(result.exception.code, int(failed))
                     launch = json.loads((output / 'cache-launch.json').read_text())
-                    self.assertEqual(launch, dict(cache=str(output / 'http-cache'), before=[],
+                    self.assertEqual(launch, dict(cache=str(output.resolve() / 'http-cache'), before=[],
                                                   imported_cookie_file=''))
                     summary = json.loads((output / 'summary.json').read_text())
                     self.assertEqual(summary['http_cache']['initial_entries'], 0)
+                    self.assertEqual(summary['http_cache']['retained'], keep_scratch)
+                    self.assertEqual(summary['profile_retained'], keep_scratch or failed)
                     self.assertEqual(summary['imported_cookies'], 'disabled')
-                    self.assertEqual((output / 'http-cache/retained').read_text(), 'private response')
+                    if failed:
+                        self.assertEqual(summary['browser_exit'], 0)
+                        self.assertEqual(summary['code_cache_helper_error'], 'bytecode helper still running')
+                        self.assertTrue((output / 'profile/retained').is_file())
+                        self.assertFalse((output / 'http-cache').exists())
+                        continue
+                    self.assertEqual(summary['code_cache_helpers_drained'], 1)
+                    if keep_scratch:
+                        self.assertEqual((output / 'http-cache/retained').read_text(), 'private response')
+                        self.assertEqual((output / 'profile/retained').read_text(), 'private profile')
+                    else:
+                        self.assertFalse((output / 'http-cache').exists())
+                        self.assertFalse((output / 'profile').exists())
+                self.assertEqual(wait.call_count, 3)
             self.assertEqual((shared / 'retained').read_text(), 'ambient response')
             self.assertEqual(sorted(p.name for p in shared.iterdir()), ['retained'])
 
@@ -195,6 +257,7 @@ Path(os.environ['VOX_NATIVE_OBSERVATION_SCREENSHOT']).write_bytes(b'fixture capt
                 with self.assertRaisesRegex(ValueError, 'HTTP cache must be empty'):
                     diagnostic.main()
                 process.assert_not_called()
+                self.assertFalse((output / 'http-cache').exists())
 
 
 if __name__ == '__main__':

@@ -62,12 +62,14 @@ fn chromium_paintable_box_border_radii_constrained(computed &css.ComputedValues,
 	// FloatRoundedRect::ConstrainRadii applies one common float factor.
 	horizontal := f32(math.max(f32(top_left.x) + f32(top_right.x), f32(bottom_left.x) + f32(bottom_right.x)))
 	vertical := f32(math.max(f32(top_left.y) + f32(bottom_left.y), f32(top_right.y) + f32(bottom_right.y)))
+	border_width := if constraint_width > 0 { constraint_width } else { f32(0) }
+	border_height := if constraint_height > 0 { constraint_height } else { f32(0) }
 	mut factor := f32(1)
-	if horizontal > constraint_width {
-		factor = f32(math.min(constraint_width / horizontal, factor))
+	if horizontal > 0 && horizontal > border_width {
+		factor = f32(math.min(border_width / horizontal, factor))
 	}
-	if vertical > constraint_height {
-		factor = f32(math.min(constraint_height / vertical, factor))
+	if vertical > 0 && vertical > border_height {
+		factor = f32(math.min(border_height / vertical, factor))
 	}
 	return BoxRadii{
 		top_left: chromium_scale_paint_corner_radius(top_left, factor)

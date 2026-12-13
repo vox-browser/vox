@@ -50,7 +50,7 @@ fn test_fill_reuses_native_code_with_compiler_disabled_in_a_fresh_vm() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert fill_eval(mut vm, 'function f(a){return a.fill(42)[0]};f(Array(10))')!.number == 42
+		assert fill_eval(mut vm, 'function f(a){return a.fill(42)[0]};f(Array(10))')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }

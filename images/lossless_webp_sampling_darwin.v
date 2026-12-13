@@ -77,7 +77,7 @@ fn (mut app BrowserApp) draw_sampled_lossless_webp(command &layout.PaintCommand,
 	}
 	decoded := app.sampled_lossless_webp_decode(url, image, f64(destination.width),
 		f64(destination.height)) or { return false }
-	mut clipping := clip
+	mut clipping := unsafe { clip }
 	clipping[0] += f32(matrix[4])
 	clipping[1] += f32(matrix[5])
 	return C.native_draw_sampled_png(decoded.data, i32(decoded.width), i32(decoded.height),

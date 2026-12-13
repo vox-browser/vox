@@ -90,3 +90,42 @@ fn test_independent_queries_leave_relations_and_pseudo_classes_to_full_matcher()
   independent_query_compare(root.as_node(),text)
  }
 }
+
+fn test_tag_queries_follow_a_detached_branch_into_a_new_document() {
+	mut first := dom.Document.create(dom.url_about_blank())
+	defer { first.finalize() }
+	mut second := dom.Document.create(dom.url_about_blank())
+	defer { second.finalize() }
+	first.set_document_type(.html)
+	second.set_document_type(.html)
+	branch := first.create_element('section')!.as_node()
+	inner := first.create_element('div')!.as_node()
+	mut matched_image := first.create_element('img')!
+	matched_image.set_attribute_value('alt', 'preview')
+	independent_query_append(inner, matched_image.as_node())
+	independent_query_append(branch, inner)
+	assert voidptr(query_selector(branch, 'IMG[alt]')?) == voidptr(matched_image)
+	independent_query_append(first.as_node(), branch)
+
+	mut target := second.create_element('main')!.as_node()
+	mut other := second.create_element('span')!
+	other.set_attribute_value('class', 'other')
+	independent_query_append(target, other.as_node())
+	independent_query_append(second.as_node(), target)
+	if !dom.retain_unpruned_tag_queries {
+		assert !other.as_node().subtree_may_match_tag_query(dom.tag_query_bit('img'))
+	}
+	install_document_selector_query_hook(second)
+	target.pre_insert(branch, other.as_node())!
+	assert query_selector(first.as_node(), 'img') == none
+	assert voidptr(query_selector(target, 'img')?) == voidptr(matched_image)
+	for text in ['img', 'IMG[alt], video', '.other, img', '*|K, img'] {
+		independent_query_compare(second.as_node(), text)
+	}
+	list := second.query_selector_all('IMG[alt], span')!
+	assert list.length() == 2
+	assert voidptr(list.item(0)?) == voidptr(matched_image.as_node())
+	target.remove_child(branch)!
+	assert query_selector(target, 'img') == none
+	assert voidptr(query_selector(branch, 'img')?) == voidptr(matched_image)
+}

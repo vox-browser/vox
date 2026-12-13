@@ -74,14 +74,20 @@ fn grid_alignment_text(container &Node, item &Node, horizontal bool) string {
  return value.css_text
 }
 
+// Whether `text` has `word` among its space-separated words, without
+// splitting it: layout asks this for every grid item.
+fn alignment_text_has_word(text string, word string) bool {
+ return text == word || text.starts_with(word + ' ') || text.ends_with(' ' + word)
+  || text.contains(' ' + word + ' ')
+}
+
 fn grid_item_alignment_is_safe(container &Node, item &Node, horizontal bool) bool {
- return 'safe' in grid_alignment_text(container,item,horizontal).split(' ')
+ return alignment_text_has_word(grid_alignment_text(container,item,horizontal), 'safe')
 }
 
 fn grid_item_physical_alignment(container &Node, item &Node, horizontal bool) GridItemAlignment {
- words := grid_alignment_text(container,item,horizontal).split(' ')
- if words.len == 0 { return .normal }
- word := words.last()
+ // The last space-separated word, as split(' ').last() returns it.
+ word := grid_alignment_text(container,item,horizontal).all_after_last(' ')
  if word == 'normal' && container.display().is_grid_lanes_inside() && grid_lanes_axis_is_horizontal(container) != horizontal { return .start }
  return match word {
   'center' { .center }

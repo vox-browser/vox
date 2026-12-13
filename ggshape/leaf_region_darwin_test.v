@@ -1,6 +1,8 @@
 // vtest build: macos
 module ggshape
 
+import platform
+
 $if !macos {
 	$compile_error('The gg.canvas browser adapters currently require macOS')
 }
@@ -133,6 +135,83 @@ fn test_shape_regions_match_whole_tile_draws() {
 	assert_padding_kept(rows)
 }
 
+fn test_integral_rect_stroke_matches_gpu_region_pixels() {
+	for scale in [f32(1), 2] {
+		for samples in [i32(0), 1] {
+			for start_x in [f32(7.5), 14.5] {
+				shape := C.VoxGraphiteShape{
+					matrix: [scale, 0, 2, 0, scale, 1, 0, 0, 1]!
+					rect: [start_x / scale, 8.5 / scale, 37 / scale, 23 / scale, 0, 0, 0, 0, 0, 0, 0, 0]!
+					thickness: 1 / scale
+					anti_alias: 1
+					force_msaa: samples
+					red: 66
+					green: 112
+					blue: 162
+					alpha: 255
+				}
+				mut whole := tile_backdrop()
+				assert draw(whole.data, tile_width, tile_height, tile_width * 4, 1, &shape) == 1
+				mut rows := leaf_rows(tile_backdrop())
+				assert draw_integral_rect_stroke(rows.data, leaf_pitch, leaf, &shape)
+				assert rows == leaf_rows(whole), 'scale ${scale}, multisampled ${samples}, left ${start_x}'
+				assert rows != leaf_rows(tile_backdrop())
+				assert_padding_kept(rows)
+				mut actual := leaf_rows(tile_backdrop())
+				assert draw_region(actual.data, leaf_pitch, leaf, 1, &shape) == 1
+				assert actual == rows
+			}
+		}
+	}
+}
+
+fn test_integral_rect_stroke_declines_fractional_and_rounded_coverage() {
+	mut shape := C.VoxGraphiteShape{
+		matrix: [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+		rect: [f32(13.25), 14.5, 31, 21, 0, 0, 0, 0, 0, 0, 0, 0]!
+		thickness: 1
+		anti_alias: 1
+		alpha: 255
+	}
+	mut rows := leaf_rows(tile_backdrop())
+	assert !draw_integral_rect_stroke(rows.data, leaf_pitch, leaf, &shape)
+	shape.rect[0] = 13.5
+	shape.rect[4], shape.rect[5] = 1.5, 1.5
+	assert !draw_integral_rect_stroke(rows.data, leaf_pitch, leaf, &shape)
+	assert rows == leaf_rows(tile_backdrop())
+}
+
+fn test_rectangular_shadow_uses_tile_coordinates_with_partial_transfers() {
+	for radius in [f32(0), 4] {
+		for samples in [i32(0), 1] {
+			shape := C.VoxGraphiteShape{
+				matrix: [f32(1), 0, .25, 0, 1, .5, 0, 0, 1]!
+				rect: [f32(18), 9, 47, 24, 0, 0, 0, 0, 0, 0, 0, 0]!
+				underlay_rect: [f32(20), 10, 43, 22, radius, radius, radius, radius, radius, radius, radius, radius]!
+				fill: 10
+				thickness: 9
+				anti_alias: 1
+				force_msaa: samples
+				has_float_color: 1
+				float_color: [f32(.16), .28, .72, .57]!
+				has_filter_clip: 1
+				filter_clip: [f32(11), 7, 56, 40]!
+			}
+			assert rectangular_shadow_supported(&shape)
+			for backdrop in [i32(1), 0] {
+				input := if backdrop != 0 { tile_backdrop() } else { []u8{len: tile_width * tile_height * 4} }
+				mut whole := input.clone()
+				mut rows := leaf_rows(input)
+				assert draw(whole.data, tile_width, tile_height, tile_width * 4, backdrop, &shape) == 1
+				assert draw_region(rows.data, leaf_pitch, leaf, backdrop, &shape) == 1
+				assert rows == leaf_rows(whole)
+				assert rows != leaf_rows(input)
+				assert_padding_kept(rows)
+			}
+		}
+	}
+}
+
 fn test_path_regions_match_whole_tile_draws() {
 	context() or {
 		eprintln('skipping: ${err}')
@@ -263,6 +342,131 @@ fn leaf_cache_hits() u64 {
 	return C.vox_leaf_cache_counter(0)
 }
 
+fn test_leaf_cache_packed_payloads_preserve_exact_keys_and_pixels() {
+	C.vox_leaf_cache_clear()
+	defer { C.vox_leaf_cache_clear() }
+	backdrop_offset := 9
+	key := []u8{len: backdrop_offset + 16 * 1024 + 3, init: 0x82}
+	mut other_key := key.clone()
+	other_key[other_key.len - 1] = 0x83
+	mut pixels := key[backdrop_offset..].clone()
+	pixels[64] = 0x27
+	pixels[pixels.len - 1] = 0x27
+	other_pixels := []u8{len: pixels.len, init: 0xa6}
+	mut output := []u8{len: pixels.len}
+	key_bytes := u32(key.len)
+	pixel_bytes := u32(pixels.len)
+	for offset in [u32(backdrop_offset), u32(0)] {
+		C.vox_leaf_cache_clear()
+		C.vox_leaf_cache_store(7, key.data, key_bytes, pixels.data, pixel_bytes, pixel_bytes, 1, offset)
+		logical_size := C.vox_leaf_cache_size()
+		assert logical_size == u64(key.len + pixels.len)
+		if offset != 0 {
+			assert C.vox_leaf_cache_stored_size() < logical_size * 3 / 4
+		} else {
+			assert C.vox_leaf_cache_stored_size() == logical_size
+		}
+		assert C.vox_leaf_cache_fetch(7, key.data, key_bytes, output.data, pixel_bytes, pixel_bytes, 1) == 1
+		assert output == pixels
+		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes, pixel_bytes, 1) == 0
+		assert output == pixels
+		// Equal hashes and lengths still require an exact match of both keys.
+		// A result that changes the entire backdrop stays raw.
+		original_stored := C.vox_leaf_cache_stored_size()
+		C.vox_leaf_cache_store(7, other_key.data, key_bytes, other_pixels.data, pixel_bytes, pixel_bytes, 1, offset)
+		assert C.vox_leaf_cache_size() == logical_size * 2
+		assert C.vox_leaf_cache_stored_size() == original_stored + logical_size
+		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes, pixel_bytes, 1) == 1
+		assert output == other_pixels
+		C.vox_leaf_cache_store(7, key.data, key_bytes, other_pixels.data, pixel_bytes, pixel_bytes, 1, 0)
+		assert C.vox_leaf_cache_size() == logical_size * 2
+		assert C.vox_leaf_cache_stored_size() == logical_size * 2
+		assert C.vox_leaf_cache_fetch(7, key.data, key_bytes, output.data, pixel_bytes, pixel_bytes, 1) == 1
+		assert output == other_pixels
+	}
+	C.vox_leaf_cache_clear()
+	assert C.vox_leaf_cache_size() == 0
+	assert C.vox_leaf_cache_stored_size() == 0
+}
+
+fn test_leaf_cache_reads_and_writes_padded_rows_without_touching_padding() {
+	if disable_leaf_cache { return }
+	C.vox_leaf_cache_clear()
+	defer { C.vox_leaf_cache_clear() }
+	row_bytes := leaf.width * 4
+	pitch := i32(row_bytes + 12)
+	mut backdrop := []u8{len: int(pitch) * leaf.height, init: 0x25}
+	mut key := new_leaf_cache_key(leaf_cache_shape, 0, backdrop.data, pitch, leaf, true)
+	mut missed := backdrop.clone()
+	assert !key.fetch(missed.data, pitch, leaf)
+	assert missed == backdrop
+	// A changed compression block can span a row boundary.
+	mut result := backdrop.clone()
+	result[row_bytes - 1] = 0x55
+	result[pitch] = 0x56
+	for y in 0 .. leaf.height {
+		for x in row_bytes .. int(pitch) { result[y * int(pitch) + x] = 0xa5 }
+	}
+	key.store(result.data, pitch, leaf)
+	if !retain_raw_leaf_cache {
+		assert C.vox_leaf_cache_stored_size() < C.vox_leaf_cache_size()
+	}
+	mut hit := backdrop.clone()
+	assert key.fetch(hit.data, pitch, leaf)
+	mut tight := []u8{len: row_bytes * leaf.height, init: 0x25}
+	mut tight_key := new_leaf_cache_key(leaf_cache_shape, 0, tight.data, i32(row_bytes), leaf, true)
+	assert tight_key.fetch(tight.data, i32(row_bytes), leaf)
+	for y in 0 .. leaf.height {
+		start := y * int(pitch)
+		assert hit[start..start + row_bytes] == result[start..start + row_bytes]
+		assert hit[start + row_bytes..start + pitch] == backdrop[start + row_bytes..start + pitch]
+		assert tight[y * row_bytes..(y + 1) * row_bytes] == result[start..start + row_bytes]
+	}
+	$if prealloc {
+		if !leaf_cache_diagnostics {
+			before := platform.thread_arena_usage().used
+			for _ in 0 .. 128 {
+				assert key.fetch(hit.data, pitch, leaf)
+				key.store(result.data, pitch, leaf)
+			}
+			allocated := platform.thread_arena_usage().used - before
+			if retain_padded_leaf_packing {
+				assert allocated >= u64(256 * row_bytes * leaf.height)
+			} else {
+				assert allocated < 4096
+			}
+		}
+	}
+}
+
+fn test_leaf_cache_skips_keys_that_cannot_fit_with_their_results() {
+	if retain_uncacheable_leaf_keys || disable_leaf_cache { return }
+	region := SurfaceRegion{
+		surface_width: 256
+		surface_height: 256
+		width: 256
+		height: 256
+	}
+	pitch := i32(region.width * 4)
+	mut rows := []u8{len: int(pitch) * region.height}
+	// The result fits by itself. A second copy for the backdrop leaves
+	// no space for the descriptor.
+	mut cached := new_leaf_cache_key(leaf_cache_shape, 0, rows.data, pitch, region, false)
+	assert cached.enabled
+	mut large := new_leaf_cache_key(leaf_cache_shape, 0, rows.data, pitch, region, true)
+	assert !large.enabled
+	assert large.bytes.cap == 0
+	misses := C.vox_leaf_cache_counter(1)
+	assert !large.fetch(rows.data, pitch, region)
+	assert C.vox_leaf_cache_counter(1) == misses
+
+	// A descriptor can make an initially cacheable result too large.
+	cached.add(rows.data, rows.len)
+	assert !cached.enabled
+	assert !cached.fetch(rows.data, pitch, region)
+	assert C.vox_leaf_cache_counter(1) == misses
+}
+
 fn test_identical_leaf_draws_reuse_their_result() {
 	context() or {
 		eprintln('skipping: ${err}')
@@ -380,4 +584,61 @@ fn test_cached_shape_groups_match_uncached_whole_tile_draws() {
 	mut lone := leaf_rows(tile_backdrop())
 	assert draw_shapes_region(lone.data, leaf_pitch, leaf, 1, shapes.data, 1) == 1
 	assert leaf_cache_hits() == hits + 2
+}
+
+fn test_identical_whole_svg_image_draws_reuse_their_result() {
+	context() or {
+		eprintln('skipping: ${err}')
+		return
+	}
+	C.vox_leaf_cache_clear()
+	path := leaf_path(leaf_segments)
+	parent := [f32(1), 0, 0.25, 0, 1, 0.5, 0, 0, 1]!
+	viewport := [f32(0), 0, f32(tile_width), f32(tile_height)]!
+	flags := i32(1 | 2 | 4)
+	mut hits := leaf_cache_hits()
+	mut first := tile_backdrop()
+	assert draw_svg_image(first.data, tile_width, tile_height, tile_width * 4, flags, &path, 1,
+		&parent[0], &viewport[0], unsafe { nil }) == 1
+	assert leaf_cache_hits() == hits
+	// The same image at the same sub-pixel offset over the same backdrop.
+	copied := leaf_segments.clone()
+	same_path := leaf_path(copied)
+	mut second := tile_backdrop()
+	assert draw_svg_image(second.data, tile_width, tile_height, tile_width * 4, flags, &same_path,
+		1, &parent[0], &viewport[0], unsafe { nil }) == 1
+	assert leaf_cache_hits() == hits + 1
+	assert second == first
+	assert second != tile_backdrop()
+	hits++
+	// Another sub-pixel offset, backdrop byte, flag set or region kind is another draw.
+	shifted := [f32(1), 0, 0.5, 0, 1, 0.5, 0, 0, 1]!
+	mut moved := tile_backdrop()
+	assert draw_svg_image(moved.data, tile_width, tile_height, tile_width * 4, flags, &path, 1,
+		&shifted[0], &viewport[0], unsafe { nil }) == 1
+	assert moved != first
+	mut other_backdrop := tile_backdrop()
+	other_backdrop[tile_width * 4 * 20 + 81] ^= 0x10
+	assert draw_svg_image(other_backdrop.data, tile_width, tile_height, tile_width * 4, flags, &path,
+		1, &parent[0], &viewport[0], unsafe { nil }) == 1
+	mut single_sampled := tile_backdrop()
+	assert draw_svg_image(single_sampled.data, tile_width, tile_height, tile_width * 4, 1 | 4, &path,
+		1, &parent[0], &viewport[0], unsafe { nil }) == 1
+	whole := SurfaceRegion{
+		surface_width:  tile_width
+		surface_height: tile_height
+		width:          tile_width
+		height:         tile_height
+	}
+	mut region := tile_backdrop()
+	assert draw_svg_image_region(region.data, tile_width * 4, whole, flags, &path, 1, &parent[0],
+		&viewport[0], unsafe { nil }) == 1
+	assert region == first
+	assert leaf_cache_hits() == hits
+	// Stored rows equal a fresh GPU draw.
+	C.vox_leaf_cache_clear()
+	mut fresh := tile_backdrop()
+	assert draw_svg_image(fresh.data, tile_width, tile_height, tile_width * 4, flags, &path, 1,
+		&parent[0], &viewport[0], unsafe { nil }) == 1
+	assert fresh == first
 }

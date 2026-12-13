@@ -102,7 +102,7 @@ fn (mut app BrowserApp) draw_minified_webp(command &layout.PaintCommand, image &
 		platform.leave_persistent(persistent)
 		scratch.finish()
 	}
-	mut clipping := clip
+	mut clipping := unsafe { clip }
 	clipping[0] += f32(matrix[4])
 	clipping[1] += f32(matrix[5])
 	if os.getenv('VOX_DIAGNOSTIC_PNG') != '' {

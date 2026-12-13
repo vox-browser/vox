@@ -3,6 +3,8 @@ module ggshape
 import cpuraster
 import gg.canvas
 import math
+import os
+import platform
 
 #include "@DIR/blur_filter_darwin.m"
 
@@ -359,7 +361,7 @@ fn rounded_shadow_nine_patch(shape &C.VoxGraphiteShape, region SurfaceRegion) ?[
 			corner, corner, corner]!
 		thickness: sigma * 2
 	}
-	patch := shadow_filter_mask(&patch_shape, dimension, dimension, none, canvas.Point{}) or { return none }
+	patch := cached_rounded_shadow_patch(&patch_shape, dimension) or { return none }
 	left := shape.rect[0] * m[0] + m[2] - blur_radius
 	top := shape.rect[1] * m[4] + m[5] - blur_radius
 	center_x := (shape.rect[2] * m[0] + 2 * blur_radius) * f32(.5)
@@ -367,6 +369,65 @@ fn rounded_shadow_nine_patch(shape &C.VoxGraphiteShape, region SurfaceRegion) ?[
 	edge := 2 * blur_radius + radius + f32(.5)
 	return expand_rounded_shadow_patch(patch, dimension, region, left, top, center_x,
 		center_y, edge)
+}
+
+// Same-binary control: blur every rounded shadow's patch again.
+const retain_rounded_shadow_patch_raster = os.getenv('VOX_RETAIN_ROUNDED_SHADOW_PATCH_RASTER') != ''
+
+struct RoundedShadowPatchEntry {
+	sigma     f32
+	corner    f32
+	blur      f32
+	dimension int
+	patch     []u8
+}
+
+struct RoundedShadowPatchCache {
+mut:
+	entries []RoundedShadowPatchEntry
+}
+
+const rounded_shadow_patch_cache = &RoundedShadowPatchCache{}
+const rounded_shadow_patch_cache_entries = 16
+const rounded_shadow_patch_cache_bytes = 256 * 1024
+
+// A nine-patch depends only on its blur and corner radius, not on the shape's
+// size, position or color. YouTube's consent dialog drew the same shadow on
+// every frame while its backdrop faded in, each time blurring the patch on
+// the GPU with a blocking read-back and texture uploads (about 60 M
+// instructions per frame). Up to sixteen patches of at most 256 KiB are kept
+// outside the frame allocation scope.
+fn cached_rounded_shadow_patch(patch_shape &C.VoxGraphiteShape, dimension int) ?[]u8 {
+	if retain_rounded_shadow_patch_raster || C.pthread_main_np() == 0 {
+		return shadow_filter_mask(patch_shape, dimension, dimension, none, canvas.Point{}) or {
+			return none
+		}
+	}
+	sigma := patch_shape.thickness
+	corner := patch_shape.rect[4]
+	blur := patch_shape.rect[0]
+	mut cache := unsafe { rounded_shadow_patch_cache }
+	for entry in cache.entries {
+		if entry.sigma == sigma && entry.corner == corner && entry.blur == blur
+			&& entry.dimension == dimension {
+			return entry.patch
+		}
+	}
+	patch := shadow_filter_mask(patch_shape, dimension, dimension, none, canvas.Point{}) or {
+		return none
+	}
+	// Entries are never replaced: persistent memory is not reclaimed, so the
+	// cache stays within sixteen patches for the life of the process.
+	if patch.len <= rounded_shadow_patch_cache_bytes
+		&& cache.entries.len < rounded_shadow_patch_cache_entries {
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
+		if cache.entries.cap == 0 {
+			cache.entries = []RoundedShadowPatchEntry{cap: rounded_shadow_patch_cache_entries}
+		}
+		cache.entries << RoundedShadowPatchEntry{sigma, corner, blur, dimension, patch.clone()}
+	}
+	return patch
 }
 
 @[inline]

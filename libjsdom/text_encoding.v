@@ -96,7 +96,7 @@ fn (mut host Host) install_text_encoding() {
 		if vm.argument_count() < 2 { return vm.throw_error(.type_error, 'TextEncoder.encodeInto requires source and destination') }
 		source := vm.argument(0).to_primitive_string(mut vm)!.utf16.to_well_formed_utf8()
 		if !vm.argument(1).is_object() { return vm.throw_error(.type_error, 'TextEncoder destination must be a Uint8Array') }
-		array := vm.argument(1).as_object().typed_array or { return vm.throw_error(.type_error, 'TextEncoder destination must be a Uint8Array') }
+		array := vm.argument(1).as_object().exotic_object_slots().typed_array or { return vm.throw_error(.type_error, 'TextEncoder destination must be a Uint8Array') }
 		if array.kind != .uint8 { return vm.throw_error(.type_error, 'TextEncoder destination must be a Uint8Array') }
 		if !array.viewed_buffer.is_fixed_length() { return vm.throw_error(.type_error, 'TextEncoder destination must have a fixed-length buffer') }
 		record := libjs.make_typed_array_with_buffer_witness_record(array, .seq_cst)

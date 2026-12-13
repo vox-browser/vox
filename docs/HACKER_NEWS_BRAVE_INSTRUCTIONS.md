@@ -1,5 +1,187 @@
 # Hacker News instructions against Brave, 2026-11-01
 
+## 2026-12-10: ad-free site list (Vox-only diagnostic)
+
+`5296bda13` lists `news.ycombinator.com` as an ad-free site (see
+[Ad blocking](ADBLOCK.md#ad-free-sites)): its pages skip the filter engine,
+and a launch onto it does not start the filter worker. The sealed fixture is
+replayed from `127.0.0.1`, so the canonical command above still filters it and
+its results do not include this change. To measure the policy the live site
+receives, a Vox-only wrapper around `tools/hacker_news_browser_instructions.py`
+ran five alternating pairs on bundle `b399ea73e` (Vox SHA-256 `35448036…`),
+the control without and the candidate with `VOX_AD_FREE_SITES=127.0.0.1`.
+The launch-scope coalition counts were:
+
+| Variant | Median | Range | Filter worker in coalition |
+| --- | ---: | --- | --- |
+| Filtered (control) | 1,859,392,095 | 1,857,003,477 – 1,910,235,710 | 5 of 5 |
+| Ad-free | 1,677,409,153 | 1,669,310,152 – 1,680,752,838 | 0 of 5 |
+
+The median falls by 182M (9.8%). All ten captures exited zero, matched the
+reference pixels exactly with the same PNG hash, and found all 30 stories; the
+guard exited zero with 15 adopted processes. Host load was 7.6/11.8/12.4 at the
+start, 18 CPUs. This is a diagnostic of fewer than seven pairs without Brave,
+not an acceptance cohort.
+
+## 2026-12-10: 1.905B
+
+Two seven-pair cohorts with the canonical launch-scope command. Every launch
+matched the reference pixels and all 30 stories and exited zero; both guards
+exited zero. OS file and shader caches were retained.
+
+| Cohort | Bundle (Vox / worker SHA-256) | Host load | Vox median (range) | Brave median | Ratio |
+| --- | --- | --- | ---: | ---: | ---: |
+| A | `da72a06b1` (`a8e8300d…`) | 5.6/8.3/11.8 | 1,916,547,725 (1,905,733,151 – 1,936,398,032) | 7,741,192,548 | 0.256 |
+| B | `a72295c4f` (`9a2c3645…` / `60052e90…`) | 8.7/9.9/10.0 | 1,904,792,774 (1,891,134,411 – 1,912,007,483) | 7,725,249,415 | 0.250 |
+
+Cohort B's pairs (Vox, Brave lower bound): 1,912,007,483 / 8,216,459,238;
+1,906,172,680 / 7,748,886,553; 1,891,134,411 / 7,768,331,976;
+1,905,146,882 / 7,649,097,171; 1,901,570,360 / 7,725,249,415;
+1,904,792,774 / 7,676,871,853; 1,899,347,219 / 7,704,604,554. The 1.9B goal
+is within run-to-run variation (same-binary controls moved by up to 25M
+between batches) but the median is 4.8M above it.
+
+**Changes since 2,033M** (same-binary controls, five or six alternating rounds):
+
+| Commit | Change | Paired effect |
+| --- | --- | ---: |
+| `843ea715f`, `3204edc85` | Table cells' min-content widths measured only when the table's width depends on them (`VOX_EAGER_TABLE_MIN_CONTENT=1`) | −73.0M, −75.3M |
+| `866992fd1` | Indexed loops in the platform-function marking walk | about −1/5 of the walk in a harness |
+| `da72a06b1` | A table row's missing cells share one resolved anonymous style | ~−9M (sampled) |
+| `3c11b075a`, `b55f80424` | Bundled snapshot's trie checksums not rehashed (`VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT=1` restores them with the CRC) | worker startup ~107M → ~94M |
+| `5247246b0` | Reduced motion/transparency settings read on first use | ~−3.5M (sampled) |
+
+The table change dominates. Hacker News nests its story table in `#hnmain`
+(`width:85%`, `min-width:796px`); measuring the outer table's cells measured
+every story cell's min-content width, which breaks at every word. A layout of
+the archived page fell from about 412M to 342M instructions in a scratch
+harness. With deferral, a table whose max-content width fits its used width
+never measures them; any consumer that could depend on them measures them
+first. Rendering 140 pages (upstream table layout tests and the Brave table
+fixtures) with and without `VOX_EAGER_TABLE_MIN_CONTENT=1` gave no stable
+difference: the few differing captures also varied between repeats of one
+mode. `VOX_TABLE_MIN_CONTENT_AUDIT=1` reported no deferred cell whose
+min-content width exceeded its max-content width.
+
+**Measurement note.** The driver runs Vox with `VOX_PROFILE_INSTRUCTIONS=1`,
+so every stage checkpoint writes an unbuffered stderr line inside the measured
+interval: about 6 main-thread samples per launch (~5M). Brave carries no such
+instrumentation. The numbers above include it.
+
+**Remaining costs** (main-thread samples): JavaScript runtime setup ~19% (the
+bootstrap factory ~87 samples, the marking walk ~27, about 40 host installs
+of a few each), layout ~18% (max-content cell measurement ~49 samples, tree
+build ~101 of which anonymous boxes and computed-value resolution dominate),
+style ~14% (CoreText family queries ~28M, mostly first-use registry work),
+final frame ~12% (CoreGraphics glyph rasterization for parity), AppKit
+launch ~11%. Measured without effect: a larger JSC small-heap minimum, one
+GC marker, the main process's JIT threshold in the worker, and a cold filter
+worker.
+
+## 2026-12-09 (evening): toward 1.9B
+
+Goal: launch through PNG at or below 1.9B coalition instructions. Not reached:
+the acceptance cohort below has a Vox median of 2,033,282,468.
+
+**Cohort.** The canonical seven-pair command, launch scope, on shared bundle
+`bc1c1a347` (Vox SHA-256 `709d02e3…`, VoxAdblockWorker `9b16ec01…`; built
+from a dirty tree that included other sessions' uncommitted CSS and paint
+edits) against Brave 1.100.62. Host: 18 CPUs, load 10.6/14.1/18.7. OS file and
+shader caches were retained. All 14 launches matched the reference pixels and
+all 30 stories and exited zero; the guard exited zero.
+
+| Pair | Vox | Brave (lower bound) |
+| ---: | ---: | ---: |
+| 1 | 2,033,282,468 | 7,935,833,049 |
+| 2 | 2,034,673,075 | 7,658,912,733 |
+| 3 | 2,021,552,900 | 7,592,022,498 |
+| 4 | 2,042,753,629 | 7,730,067,247 |
+| 5 | 2,023,706,471 | 7,699,883,575 |
+| 6 | 2,014,461,783 | 7,582,302,544 |
+| 7 | 2,048,852,795 | 7,673,617,226 |
+
+Medians 2,033,282,468 and 7,673,617,226; the conservative ratio is 0.270
+(2,048,852,795 / 7,582,302,544), so the 10% gate passes. The morning cohort's
+median was 2,382,094,957.
+
+**Changes and same-binary controls** (Vox-only launches through
+`hacker_news_browser_instructions.run_browser`, exact pixels throughout):
+
+| Commit | Change | Paired effect |
+| --- | --- | ---: |
+| `673ae0d8a` | Restore the libdeflate/pixel-run snapshot PNG compressor | about −200M (Vox-only pilots, 2.38B → 2.14–2.19B) |
+| `90c4d9d92` | Metal document pipelines on first use (`VOX_EAGER_GG_METAL_PIPELINES=1`) | −17 to −29M |
+| `ba66e7f87` | Stored (level 0) adblock engine and metadata gzip members, copied instead of inflated (`VOX_INFLATE_STORED_ADBLOCK_GZIP=1`) | −11 to −21M; −35M against the compressed assets (harness) |
+| `3caa1efdc` | Platform function `toString` text formatted on first use (`VOX_EAGER_PLATFORM_FUNCTION_SOURCE=1`) | −1 to −4M |
+| `bca791561` | No payload CRC for the app bundle's adblock snapshot (`VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT=1`) | −22.0M (6/6) |
+| `bc1c1a347` | Direct WeakMap calls in the platform function registry | −7.2M in `javascript_document_bindings` |
+
+All four controls together added a paired median of 90.1M on `bc1c1a347`.
+
+**Where it goes now** (main-thread samples and per-process counts): Vox about
+1.85B and its adblock worker about 0.2B. On the main thread: layout ~20%,
+JavaScript runtime setup ~17%, final frame ~11% (CoreGraphics glyph raster
+for parity), style ~11%, AppKit launch ~11%. The platform-function marking
+walk still costs about 38M (`VOX_PLAIN_BRIDGE_FUNCTION_SOURCE=1` removes it
+and its toString behavior); its time is reflection over every platform
+object, not the text. The final-frame stage of `bc1c1a347` was about 30M
+above `aecd9a348`'s, with only documentation and these JavaScript/adblock
+commits in between; the dirty tree's in-progress paint edits are the likely
+cause.
+
+Measured and rejected: one JSC GC marker and a 32 MB small-heap minimum (no
+reliable change), a cold filter worker (no change), and caching CoreText
+family queries (14 queries, 16M, mostly one-time registry warm-up). A Mini VM
+heap growth factor of 2 instead of 1.10 saved 17.7M (5/5) but trades the
+compact-heap RAM policy from `72c486f9c`, so it is not applied. JSC bytecode
+caching through `JSScript` is unavailable: it requires a system data-vault
+cache directory. Disabling the FTL or DFG tier saved roughly 25M each; the
+compiled functions are the marking walk's.
+
+**Cold launches.** The 8.23B first launch in the morning cohort was
+`MTLCompilerService` compiling Vox's Metal shaders and pipelines after a miss
+in the per-app shader cache, inside Vox's coalition; the Vox process itself
+counted its usual ~2.17B. It recurred in about 2 of 35 launches and did not
+track bundle publication. Pipelines created on first use leave the cold path
+fewer pipelines to compile; that effect was not measured.
+
+## 2026-12-09: instructions and RAM against Brave
+
+Measured on shared production bundle `cbe38f7dd` (Vox SHA-256 `622e5f63…`)
+against Brave 1.100.62 (Chromium 158.0.8127.108), with one-minute host load
+6–9 and other user browsers active. Both runs replayed the archived homepage
+at 1024×768 and 2×; every capture matched the reference PNG.
+
+**Instructions.** `tools/hacker_news_browser_instructions.py
+--instruction-scope launch --repeat 7`, launch through the saved PNG, exclusive
+resource coalitions:
+
+| | Median | Range |
+| --- | ---: | ---: |
+| Vox | 2,382,094,957 | 2,374,454,582 – 8,231,522,263 |
+| Brave (lower bound) | 7,673,784,944 | 7,638,852,649 – 7,747,150,103 |
+
+The Vox median is 69.0% below Brave's. All 14 launches passed pixels, content,
+ownership and exits, but the conservative gate fails at 1.078 (maximum Vox
+upper bound over minimum Brave lower bound): the first Vox launch after the
+bundle was published counted 8,231,522,263, and the other six counted
+2,374,454,582–2,384,168,457. The Vox median rose from 1,918,074,453 on
+2026-11-04 with a month of other changes; Brave's fell from 8,056,201,640.
+
+**RAM.** `tools/optimized_sites_memory.py --site hacker-news --repeat 4`,
+separate runs with the external footprint observer (median observed peak
+simultaneous process-tree physical footprint):
+
+| | Median | Runs |
+| --- | ---: | --- |
+| Vox | 279.2 MiB (292,734,848 B) | 290,506,648 – 296,699,824 B |
+| Brave | 549.6 MiB (576,290,352 B) | 574,316,056 – 593,207,120 B |
+
+Vox used 49.2% less. The 2026-11-02 measurement in
+[the optimized-site RAM report](OPTIMIZED_SITES_MEMORY.md) recorded 559.7 MiB
+for Vox and 639.2 MiB for Brave. All eight runs matched the reference pixels
+and content and exited normally.
+
 ## 2026-11-04: toward 1.8B
 
 The 1,800,000,000 target is **not met**. A complete seven-pair cohort on shared

@@ -6,14 +6,30 @@ import platform
 // storage. Parsing and rendering payloads have this explicitly opted-in owner.
 // General DOM APIs retain their existing allocation and snapshot lifetimes.
 pub fn (mut d Document) enable_native_storage() {
+	d.enable_native_storage_with_reserve(0)
+}
+
+pub fn (mut d Document) enable_native_storage_with_reserve(reserve i64) {
+	d.enable_native_storage_owner(true, reserve)
+}
+
+// For a document whose storage need not be collected while it lives, because it
+// is short-lived or small. Releasing an ordinary arena frees everything at
+// once, and the collected heap has few arenas, which are for pages.
+pub fn (mut d Document) enable_transient_native_storage() {
+	d.enable_native_storage_owner(false, 0)
+}
+
+fn (mut d Document) enable_native_storage_owner(collected bool, reserve i64) {
 	$if prealloc {
 		if d.native_storage_ == unsafe { nil } {
 			persistent := platform.enter_persistent()
 			defer { platform.leave_persistent(persistent) }
 			mut storage := platform.new_retained_arena('native document')
+			if collected { platform.js_heap_collect_arena_with_reserve(storage.arena, reserve) }
 			d.native_storage_ = storage
-			storage.add_cleanup(fn [storage] () {
-				retire_ranges_in_native_storage(storage)
+			storage.add_cleanup(fn [storage, reserve] () {
+				retire_ranges_in_native_storage(storage, reserve > 0)
 			})
 		} else if d.native_storage_borrowed_ {
 			// An embedder can explicitly keep an inert template owner separately.
@@ -29,19 +45,30 @@ pub fn (mut d Document) enable_native_storage() {
 // with another document. A range's current node document therefore need not
 // be the document that owns the nodes' allocation. Prune these weak registry
 // entries at the last storage lease, while every member's payload is readable.
-fn retire_ranges_in_native_storage(storage &platform.RetainedArena) {
+fn retire_ranges_in_native_storage(storage &platform.RetainedArena, retains_prefix bool) {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
+	// The containing document identifies collected nodes. An arena with a
+	// reserve can also own ordinary nodes, including ones adopted elsewhere.
+	collected := platform.js_heap_routes(storage.arena)
 	for key in dom_live_ranges.keys() {
 		range := dom_live_ranges[key] or { continue }
-		if storage.arena.contains(voidptr(range.start_container()))
-			|| storage.arena.contains(voidptr(range.end_container())) {
-			dom_live_ranges.delete(key)
-		}
+		start := range.start_container()
+		end := range.end_container()
+		owned := (collected && (range_container_storage(start) == voidptr(storage)
+			|| range_container_storage(end) == voidptr(storage)))
+			|| ((!collected || retains_prefix) && (storage.arena.contains(voidptr(start))
+			|| storage.arena.contains(voidptr(end))))
+		if owned { dom_live_ranges.delete(key) }
 	}
 }
 
 pub fn (d &Document) native_storage() &platform.RetainedArena { return d.native_storage_ }
+
+fn range_container_storage(node &Node) voidptr {
+	if node == unsafe { nil } { return unsafe { nil } }
+	return voidptr(node.document().native_storage_)
+}
 
 // Inert parser documents have their own DOM identity, but their nodes belong
 // to the containing document's allocation lifetime and return to it on adoption.
@@ -73,7 +100,7 @@ pub fn (mut d Document) share_native_storage_lifetime(storage &platform.Retained
 		return
 	}
 	if d.native_storage_ == unsafe { nil } {
-		d.enable_native_storage()
+		d.enable_transient_native_storage()
 		// General DOM documents have no shell calling release_native_storage.
 		// Finalization owns the matching release unless an embedder later
 		// explicitly enables native storage and takes over that responsibility.
@@ -121,6 +148,10 @@ pub fn (mut d Document) release_native_storage() {
 	d.retire_native_layout()
 	d.release_pending_style_invalidation_storage()
 	d.rule_selector_memo_handle_ = unsafe { nil }
+	d.href_resolution_cache_ = unsafe { nil }
+	if hook := d.selector_query_hook_ {
+		if hook.uses_native_storage { d.selector_query_hook_ = none }
+	}
 	mut storage := d.native_storage_
 	d.native_storage_ = unsafe { nil }
 	borrowed := d.native_storage_borrowed_

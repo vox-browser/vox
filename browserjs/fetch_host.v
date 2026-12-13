@@ -58,6 +58,7 @@ mut:
 	to_string      voidptr
 	json_parse     voidptr
 	json_serialize voidptr
+	form_data_parse voidptr
 	closed         bool
 }
 

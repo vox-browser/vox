@@ -8,7 +8,7 @@ import os
 import platform
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 }
 
 const tab_favicon_test_png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -79,6 +79,46 @@ fn test_tab_favicon_background_completion_updates_chrome_and_preserves_old_state
 	assert browser_chrome_requires_update(before, after)
 	assert before.tab_favicons == [-1]
 	assert !browser_chrome_requires_update(after, app.browser_chrome_state(800, 600))
+}
+
+fn test_tab_favicon_shares_the_active_document_image_fetch() {
+	page := 'https://site.example/page'
+	for succeeds in [true, false] {
+		address := 'https://site.example/shared.png'
+		mut app := tab_favicon_test_app(page, '<link rel="icon" href="${address}"><img src="${address}">')
+		defer { app.document.finalize() }
+		mut loader := new_browser_image_request_loader(app.document, map[string]PreloadedResource{})
+		key := page + '\n' + address
+		loader.pending[key] = []html.HTMLImageFetchCompletion{}
+		if refill_image_queue_on_main {
+			loader.transfers.active = 1
+		}
+		app.image_request_loader = loader
+
+		mut jobs := []ResourceFetchJob{}
+		app.enqueue_initial_tab_favicon(mut jobs)
+		assert jobs.len == 0
+		assert app.browser_tab_favicon_id() == -1
+		assert app.background_resource_pending.len == 0
+		assert !app.browser_text_cache().favicon_complete
+
+		loader.results <- PreloadedResource{
+			url: address
+			source_url: page
+			request_type: 'image'
+			body: if succeeds { base64.decode(tab_favicon_test_png).bytestr() } else { '' }
+			error: if succeeds { '' } else { 'image fetch failed' }
+		}
+		app.poll_browser_image_requests()
+		assert key !in loader.pending
+		if succeeds {
+			assert app.browser_tab_favicon_id() >= 0
+			assert app.background_resource_pending.len == 0
+		} else {
+			app.enqueue_initial_tab_favicon(mut jobs)
+			assert jobs.len == 1 && jobs[0].url == address
+		}
+	}
 }
 
 fn test_tab_favicons_follow_page_owners_and_clear_after_navigation() {
@@ -161,12 +201,12 @@ $if vox_ui2 ? {
 			app.document.finalize()
 			C.native_test_address_close(window)
 		}
-		assert C.native_test_tabs_has_icon(ui2.embedded_browser_control('tab-0')) == 1
-		assert C.native_test_tabs_icon_pixel(ui2.embedded_browser_control('tab-0'), 20, 12) == u32(0x000000ff)
+		assert C.native_test_tabs_has_icon(ui.embedded_browser_control('tab-0')) == 1
+		assert C.native_test_tabs_icon_pixel(ui.embedded_browser_control('tab-0'), 20, 12) == u32(0x000000ff)
 		mut link := unsafe { &dom.Element(app.document.get_element_by_id('icon')?) }
 		link.set_attribute_value('rel', 'stylesheet')
 		app.document.set_url(dom.url_about_blank())
 		app.update_browser_chrome(800, 600)
-		assert C.native_test_tabs_has_icon(ui2.embedded_browser_control('tab-0')) == 0
+		assert C.native_test_tabs_has_icon(ui.embedded_browser_control('tab-0')) == 0
 	}
 }

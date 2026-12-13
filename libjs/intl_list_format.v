@@ -68,10 +68,10 @@ fn intl_string_list_from_iterable(mut vm VM, value Value) ![]Utf16String {
 // UTS #35 list-pattern contextual alternations. Inspect only the prefix needed
 // for the condition; author strings otherwise retain every UTF-16 code unit.
 fn intl_contextual_list_template(formatter &IntlListFormat, pattern string, last Utf16String, position string) string {
-	if position !in ['2', 'end'] || last.data.len == 0 { return pattern }
+	if position !in ['2', 'end'] || last.len() == 0 { return pattern }
 	language := formatter.locale.all_before('-')
 	mut prefix := ''
-	for unit in last.data[..if last.data.len < 32 { last.data.len } else { 32 }] {
+	for unit in last.as_slice()[..if last.len() < 32 { last.len() } else { 32 }] {
 		if unit > 0x7f { break }
 		prefix += u8(unit).ascii_str().to_lower()
 	}
@@ -87,7 +87,7 @@ fn intl_contextual_list_template(formatter &IntlListFormat, pattern string, last
 			if prefix.starts_with('o') || prefix.starts_with('ho') || prefix.starts_with('8') || eleven { return pattern.replace(' o ', ' u ') }
 		}
 	} else if language == 'he' && formatter.type_ == 'conjunction' {
-		point := u32(last.data[0])
+		point := u32(last.as_slice()[0])
 		hebrew := vunicode.has_script(point, vunicode.script_id('Hebrew') or { return pattern }) && vunicode.has_property(point, vunicode.property_id('Alphabetic') or { return pattern })
 		if !hebrew { return pattern.replace('ו{1}', 'ו-{1}') }
 	}
@@ -95,7 +95,7 @@ fn intl_contextual_list_template(formatter &IntlListFormat, pattern string, last
 }
 
 fn intl_list_template_emissions(mut vm VM, text string, prefix int, element int) ![]IntlListEmission {
-	units := utf16_string(text).data
+	units := utf16_string(text).as_slice()
 	mut result := []IntlListEmission{}
 	mut start := 0
 	mut index := 0
@@ -124,7 +124,7 @@ fn intl_partition_list(mut vm VM, formatter &IntlListFormat, values []Utf16Strin
 		emission := stack.pop()
 		if text := emission.literal {
 			checked_js_string_length_sum(mut vm, uint(literal.len), uint(text.len()), .string_size_must_not_overflow)!
-			literal << text.data
+			literal << text.as_slice()
 			continue
 		}
 		if emission.element >= 0 || emission.prefix == 1 {
@@ -149,9 +149,9 @@ fn intl_list_format(mut vm VM) !Value {
 	mut output := []u16{}
 	for part in parts {
 		checked_js_string_length_sum(mut vm, uint(output.len), uint(part.value.len()), .string_size_must_not_overflow)!
-		output << part.value.data
+		output << part.value.as_slice()
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_slice(output)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(output)))
 }
 
 fn intl_list_format_to_parts(mut vm VM) !Value {

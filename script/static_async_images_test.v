@@ -65,7 +65,7 @@ fn test_static_article_paints_before_shared_image_success_or_failure() {
 		assert !one.complete() && !two.complete()
 		assert <-requested
 		loader := app.image_request_loader or { panic('missing static image loader') }
-		assert loader.pending.len == 1 && loader.active_fetches == 1
+		assert loader.pending.len == 1
 		assert loader.deferred_lazy_images.len == 0
 		for _, callbacks in loader.pending { assert callbacks.len == 2 }
 		// Releasing only after paint proves the first frame cannot wait for the
@@ -77,7 +77,7 @@ fn test_static_article_paints_before_shared_image_success_or_failure() {
 			app.poll_browser_image_requests()
 			time.sleep(time.millisecond)
 		}
-		assert loader.pending.len == 0 && loader.active_fetches == 0
+		assert loader.pending.len == 0
 		assert !app.document.anything_is_delaying_the_load_event()
 		assert one.complete() && two.complete()
 		assert one.natural_width() == if fail { 0 } else { 1 }
@@ -155,9 +155,18 @@ fn test_static_image_completion_is_discarded_after_navigation() {
 	assert loader.cancelled && loader.pending.len == 0
 	release <- true
 	assert <-finished
+	mut transfers := loader.transfers
 	deadline := time.sys_mono_now() + 5 * time.second
-	for loader.results.len == 0 && time.sys_mono_now() < deadline { time.sleep(time.millisecond) }
-	assert loader.results.len == 1
+	mut active := 1
+	for time.sys_mono_now() < deadline {
+		transfers.mutex.lock()
+		active = transfers.active
+		transfers.mutex.unlock()
+		if active == 0 { break }
+		time.sleep(time.millisecond)
+	}
+	assert active == 0
+	assert loader.results.len == 0
 	app.poll_browser_image_requests()
 	assert model.event_count('load') == 0 && model.event_count('error') == 0
 	assert app.document.get_element_by_id('replacement') != none

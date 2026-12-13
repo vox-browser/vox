@@ -34,6 +34,7 @@ mut:
 	records        map[string]NativeLookupRecord
 	libraries      map[string]NativeLookupLibrary
 	source_digests map[voidptr]string
+	filename_digests map[voidptr]NativeFilenameDigest
 	dirty          bool
 	stats          NativeLookupStats
 }
@@ -60,6 +61,8 @@ pub mut:
 	identity_libraries  u64
 	rehashed_libraries  u64
 	persisted_records   u64
+	filename_digests    int
+	encoded_keys        u64
 	last_error          string
 }
 
@@ -76,6 +79,7 @@ $if test {
 // visits that verify their cache inputs are unchanged.
 const native_lookup_index_env_disabled = os.getenv('VOX_LIBJS_NATIVE_LOOKUP_INDEX') == '0'
 const native_lookup_index_env_readonly = os.getenv('VOX_LIBJS_NATIVE_LOOKUP_INDEX') == 'readonly'
+const rehash_learned_native_lookup_keys = os.getenv('VOX_LIBJS_REHASH_LEARNED_LOOKUP_KEYS') == '1'
 
 fn native_lookup_index_learns() bool {
 	$if test { if native_lookup_index_readonly_for_test { return false } }
@@ -90,6 +94,8 @@ fn use_native_lookup_index() bool {
 #include "@VMODROOT/libjs/native_lookup_identity.h"
 
 fn C.vox_libjs_native_file_identity(path &char, out &u64) int
+fn C.vox_libjs_native_record_exists(directory &char, directory_length uint, key &char, key_length uint) int
+fn C.vox_libjs_native_directory_has_records(path &char) int
 fn C.vox_libjs_native_executable_identity(out &u64) int
 
 // File identity for the verified-digest shortcut; '' when unavailable, which
@@ -183,15 +189,12 @@ fn (mut index NativeLookupIndex) retain_rows(rows [][]string, abi string) {
 }
 
 fn native_lookup_library_name(name string) bool {
+	$if macos && arm64 {
+		if name.ends_with(native_arm64_image_extension) {
+			return valid_native_digest(name.all_before_last(native_arm64_image_extension))
+		}
+	}
 	return name.ends_with(dl.dl_ext) && valid_native_digest(name.all_before_last(dl.dl_ext))
-}
-
-@[direct_array_access]
-fn native_lookup_put_u32(mut bytes []u8, value u32) {
-	bytes << u8(value)
-	bytes << u8(value >> 8)
-	bytes << u8(value >> 16)
-	bytes << u8(value >> 24)
 }
 
 // The source digest, filename and function role identify the executable within
@@ -201,78 +204,67 @@ fn native_lookup_put_u32(mut bytes []u8, value u32) {
 fn (mut index NativeLookupIndex) key(cache &NativeCodeCache, executable &Executable) string {
 	parsed := executable.parsed_source
 	if parsed == unsafe { nil } || executable.native_cache_scope == '' { return '' }
+	index.stats.encoded_keys++
 	source := index.source_digests[voidptr(parsed)] or {
 		digest := native_cache_digest_string(parsed.source_text)
 		index.source_digests[voidptr(parsed)] = digest
 		digest
 	}
+	filename_digest := cached_native_filename_digest(executable.source_code, mut index.filename_digests)
 	prefix := '${native_lookup_index_header}:${index.build}:${cache.abi}:${cache.generated_code_identity}:${source}:'
 	$if prealloc {
 		scope := unsafe { prealloc_scope_begin() }
 		defer { unsafe { prealloc_scope_free_after(scope) } }
-		key := native_lookup_key_in_workspace(prefix, executable)
+		key := native_lookup_key_in_workspace(prefix, filename_digest, executable)
 		unsafe { prealloc_scope_leave(scope) }
 		return key.clone()
 	}
-	return native_lookup_key_in_workspace(prefix, executable)
+	return native_lookup_key_in_workspace(prefix, filename_digest, executable)
 }
 
-fn native_lookup_key_in_workspace(prefix string, executable &Executable) string {
-	mut bytes := []u8{cap: 32 + executable.instructions.len * 44}
-	for value in [executable.registers_and_locals_count, executable.local_index_base,
+fn native_lookup_key_in_workspace(prefix string, filename_digest string, executable &Executable) string {
+	text := '${prefix}${filename_digest}:${executable.native_cache_scope}:'
+	header := [executable.registers_and_locals_count, executable.local_index_base,
 		u32(executable.constants.len), u32(executable.local_variable_names.len),
-		u32(executable.identifier_table.len), executable.bytecode_length, u32(executable.instructions.len)] {
-		native_lookup_put_u32(mut bytes, value)
+		u32(executable.identifier_table.len), executable.bytecode_length, u32(executable.instructions.len)]!
+	mut bytes := []u8{cap: text.len + 4 * (header.len + 10 * executable.instructions.len
+		+ executable.argument_operands.len)}
+	unsafe {
+		bytes.push_many(text.str, text.len)
 	}
-	for instruction in executable.instructions {
-		for value in [u32(instruction.op), instruction.dst.raw, instruction.lhs.raw,
-			instruction.rhs.raw, instruction.src.raw, instruction.identifier, instruction.target,
-			u32(instruction.strict), u32(instruction.annex_b), u32(instruction.arguments.len)] {
-			native_lookup_put_u32(mut bytes, value)
-		}
-		for argument in instruction.arguments { native_lookup_put_u32(mut bytes, argument.raw) }
-	}
-	filename := if code := executable.source_code {
-		code.filename.str().all_before('#vox-libjs-inline-')
-	} else {
-		''
-	}
-	mut builder := strings.new_builder(bytes.len + prefix.len + executable.native_cache_scope.len + 96)
-	builder.write_string(prefix)
-	builder.write_string(native_cache_digest_string(filename))
-	builder.write_string(':${executable.native_cache_scope}:')
-	builder.write(bytes) or {}
-	return native_cache_digest_string(builder.str())
+	native_key_words(mut bytes, &header[0], header.len)
+	append_native_instruction_keys(mut bytes, executable)
+	return native_cache_digest_bytes(bytes)
 }
 
 // Open a learned record. A failure drops it; the caller then uses the
 // ordinary path, which verifies and (when valid) relearns the record.
 fn (mut index NativeLookupIndex) open(mut cache NativeCodeCache, record NativeLookupRecord) !NativeEntry {
-	mut handle := unsafe { nil }
 	if loaded := cache.libraries[record.library] {
 		if loaded.digest != record.digest { return error('Native lookup library identity changed') }
-		handle = loaded.handle
-	} else {
-		path := os.join_path(cache.directory, record.library)
-		identity := native_lookup_file_identity(path)
-		known := index.libraries[record.library] or { NativeLookupLibrary{} }
-		if identity == '' || known.digest != record.digest || known.identity != identity {
-			if native_library_digest(path)! != record.digest {
-				return error('Native lookup library digest mismatch')
-			}
-			index.stats.rehashed_libraries++
-			if identity != '' {
-				index.libraries[record.library] = NativeLookupLibrary{digest: record.digest, identity: identity}
-				index.dirty = true
-			}
-		} else {
-			index.stats.identity_libraries++
-		}
-		handle = dl.open_opt(path, dl.rtld_now | dl.rtld_local)!
-		cache.libraries[record.library] = NativeCachedLibrary{ handle: handle, digest: record.digest }
+		return loaded.entry(record.symbol)
 	}
-	symbol := dl.sym_opt(handle, 'vox_native_${record.symbol}')!
-	return unsafe { NativeEntry(symbol) }
+	path := os.join_path(cache.directory, record.library)
+	identity := native_lookup_file_identity(path)
+	known := index.libraries[record.library] or { NativeLookupLibrary{} }
+	verify := record.library.ends_with(native_arm64_image_extension) || identity == ''
+		|| known.digest != record.digest || known.identity != identity
+	library := cache.open_native_cache_library(record.library, record.digest, verify)!
+	entry := library.entry(record.symbol) or {
+		library.close()
+		return err
+	}
+	if verify {
+		index.stats.rehashed_libraries++
+		if identity != '' && !record.library.ends_with(native_arm64_image_extension) {
+			index.libraries[record.library] = NativeLookupLibrary{digest: record.digest, identity: identity}
+			index.dirty = true
+		}
+	} else {
+		index.stats.identity_libraries++
+	}
+	cache.libraries[record.library] = library
+	return entry
 }
 
 enum NativeLookupOutcome {
@@ -283,19 +275,28 @@ enum NativeLookupOutcome {
 
 // Consult the index for an executable that has never been resolved in this
 // cache. The caller has already missed the tier's entry-cache slot.
-fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCache, executable &Executable) NativeLookupOutcome {
+fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCache, executable &Executable) (NativeLookupOutcome, string) {
 	address := voidptr(executable)
-	if address in cache.keys { return .skipped }
-	if !tier.enabled { return .skipped }
-	if _ := tier.entries[address] { return .skipped }
+	if address in cache.keys { return .skipped, '' }
+	if !tier.enabled { return .skipped, '' }
+	if _ := tier.entries[address] { return .skipped, '' }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	mut index := vm.native_lookup_index_for(cache) or { return .skipped }
+	mut index := vm.native_lookup_index_for(cache) or { return .skipped, '' }
+	// An empty index cannot match any executable. Leave source and bytecode
+	// hashing to the ordinary record lookup, which can still teach the index.
+	if index.records.len == 0 {
+		if executable.parsed_source == unsafe { nil } || executable.native_cache_scope == '' {
+			return .skipped, ''
+		}
+		index.stats.misses++
+		return .missed, ''
+	}
 	key := index.key(cache, executable)
-	if key == '' { return .skipped }
+	if key == '' { return .skipped, '' }
 	record := index.records[key] or {
 		index.stats.misses++
-		return .missed
+		return .missed, key
 	}
 	started := time.sys_mono_now()
 	entry := index.open(mut cache, record) or {
@@ -303,7 +304,7 @@ fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCach
 		index.dirty = true
 		index.stats.dropped++
 		index.stats.last_error = err.msg()
-		return .missed
+		return .missed, key
 	}
 	cache.stats.load_ms += f64(time.sys_mono_now() - started) / 1e6
 	// Like the record path, count each record once, not each executable that
@@ -313,77 +314,53 @@ fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCach
 	// used as keys, exactly as the ordinary record path does.
 	cache.checked << executable
 	cache.keys[address] = record.key
-	cache.entries[record.key] = entry
+	cache.entries[record.key] = NativeCachedEntry{
+		entry: entry
+		library: record.library
+		digest: record.digest
+		symbol: record.symbol
+	}
 	tier.set_native_entry(executable, entry)
 	index.stats.hits++
-	return .hit
+	return .hit, ''
 }
 
-// After the ordinary path resolved a stored record for this executable, learn
-// it. Pending (not yet compiled) and failed lookups are not learned.
-fn (mut vm VM) learn_native_lookup_entry(tier &NativeTier, executable &Executable) {
+// Learn the verified entry that the cache actually bound to the executable.
+// The on-disk receipt may already have been replaced by another compiler.
+fn (mut vm VM) learn_native_lookup_entry(tier &NativeTier, executable &Executable, attempted_lookup string) {
 	if !native_lookup_index_learns() { return }
 	cache := tier.persistent or { return }
 	mut index := vm.native_lookup_index or { return }
 	key := cache.keys[voidptr(executable)] or { return }
-	if key !in cache.entries { return }
+	stored := cache.entries[key] or { return }
 	if index.records.len >= native_lookup_index_limit { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	lookup := index.key(cache, executable)
+	// The record fallback runs synchronously and leaves this executable's
+	// layout intact. Only an empty index can miss without encoding a key.
+	lookup := if attempted_lookup != '' && !rehash_learned_native_lookup_keys { attempted_lookup }
+		else { index.key(cache, executable) }
 	if lookup == '' || lookup in index.records { return }
-	stored := native_lookup_stored_record(os.join_path(cache.directory, key + '.json')) or { return }
-	if stored.key != key || stored.abi != cache.abi || !native_lookup_library_name(stored.library)
-		|| !valid_native_digest(stored.library_sha256) || stored.symbol < 0 || stored.symbol > 1000000 {
-		return
-	}
-	loaded := cache.libraries[stored.library] or { return }
-	if loaded.digest != stored.library_sha256 { return }
 	if stored.library !in index.libraries {
 		identity := native_lookup_file_identity(os.join_path(cache.directory, stored.library))
 		if identity != '' {
-			index.libraries[stored.library] = NativeLookupLibrary{digest: stored.library_sha256, identity: identity}
+			index.libraries[stored.library] = NativeLookupLibrary{digest: stored.digest, identity: identity}
 		}
 	}
 	index.records[lookup] = NativeLookupRecord{
 		key: key
 		library: stored.library
-		digest: stored.library_sha256
+		digest: stored.digest
 		symbol: stored.symbol
 	}
 	index.dirty = true
 	index.stats.learned++
 }
 
-// Decode a record in a temporary workspace and return owned fields.
-fn native_lookup_stored_record(path string) ?NativeCacheRecord {
-	$if prealloc {
-		scope := unsafe { prealloc_scope_begin() }
-		defer { unsafe { prealloc_scope_free_after(scope) } }
-		record := native_lookup_decode_record(path) or {
-			unsafe { prealloc_scope_leave(scope) }
-			return none
-		}
-		unsafe { prealloc_scope_leave(scope) }
-		return NativeCacheRecord{
-			key: record.key.clone()
-			abi: record.abi.clone()
-			library: record.library.clone()
-			library_sha256: record.library_sha256.clone()
-			symbol: record.symbol
-		}
-	}
-	return native_lookup_decode_record(path)
-}
-
-fn native_lookup_decode_record(path string) ?NativeCacheRecord {
-	text := os.read_file(path) or { return none }
-	if text.len > 16384 { return none }
-	return decode_native_cache_record(text) or { return none }
-}
-
 pub fn (vm &VM) native_lookup_stats() NativeLookupStats {
-	if index := vm.native_lookup_index { return index.stats }
+	if index := vm.native_lookup_index {
+		return NativeLookupStats{...index.stats, filename_digests: index.filename_digests.len}
+	}
 	return NativeLookupStats{}
 }
 

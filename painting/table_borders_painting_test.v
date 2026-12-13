@@ -237,7 +237,7 @@ fn test_separate_table_borders_retain_rounded_cell_clip() {
 	}
 }
 
-fn test_collapsed_table_borders_repaint_radiused_cells_after_collected_edges() {
+fn test_collapsed_table_borders_ignore_cell_radii() {
 	red := Color{255, 0, 0, 255}
 	converter := new_device_pixel_converter(1) or { panic(err) }
 	commands := paint_table_borders([
@@ -250,18 +250,13 @@ fn test_collapsed_table_borders_repaint_radiused_cells_after_collected_edges() {
 			}
 		},
 	], true, converter)
-	// Four collected outside edges, followed by paint_all_borders()'s exact
-	// same-color joined path for the radiused cell.
-	assert commands.len == 5
-	assert commands[4] is FillPath
-	command := DisplayListCommand(commands[4])
-	match command {
-		FillPath {
-			assert command.path.segments.any(it.kind == .elliptical_arc_to
-				&& it.radii == Size{5, 5})
-		}
-		else {
-			assert false
+	// border-radius does not apply to the collapsing border model: only the
+	// four collected edges are painted, without a rounded repaint of the cell.
+	assert commands.len == 4
+	for item in commands {
+		command := DisplayListCommand(item)
+		if command is FillPath {
+			assert !command.path.segments.any(it.kind == .elliptical_arc_to)
 		}
 	}
 }

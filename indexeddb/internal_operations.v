@@ -255,6 +255,10 @@ pub fn (mut store ObjectStoreData) store_a_record(record ObjectStoreRecord) ! {
 	if mut log := store.mutation_log_ {
 		log.note_record_stored(record.key)
 	}
+	if store.records.len == 0 || compare_two_keys(store.records.last().key, record.key)! <= 0 {
+		store.records << record
+		return
+	}
 	position := first_record_index_with_key_at_or_after(store.records, record.key, false)
 	store.records.insert(position, ObjectStoreRecord{
 		key:   record.key
@@ -391,7 +395,7 @@ pub fn (mut index IndexData) set_name(name string) {
 }
 
 pub fn (index &IndexData) has_record_with_key(key Key) bool {
-	return index.records.any(keys_equal(it.key, key))
+	return find_record(index.records, key) >= 0
 }
 
 pub fn (index &IndexData) referenced_value(record IndexRecord, store &ObjectStoreData) ?Value {
@@ -458,16 +462,20 @@ pub fn (mut index IndexData) store_a_record(record IndexRecord) ! {
 			log.note_index_record_stored(index, record)
 		}
 	}
-	index.records << record
-	sort_index_records(mut index.records)
+	if index.records.len == 0 || compare_index_records(index.records.last(), record) <= 0 {
+		index.records << record
+		return
+	}
+	position := first_index_record_at_or_after(index.records, record)
+	index.records.insert(position, record)
 }
 
 pub fn (mut index IndexData) remove_record(record IndexRecord) {
-	for i, existing in index.records {
-		if keys_equal(existing.key, record.key) && keys_equal(existing.primary_key, record.primary_key) {
-			index.records.delete(i)
-			return
-		}
+	position := first_index_record_at_or_after(index.records, record)
+	if position < index.records.len
+		&& keys_equal(index.records[position].key, record.key)
+		&& keys_equal(index.records[position].primary_key, record.primary_key) {
+		index.records.delete(position)
 	}
 }
 

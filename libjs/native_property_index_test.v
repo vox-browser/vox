@@ -11,13 +11,15 @@ fn index_native_run(mut vm VM, source string) !Value {
 
 fn test_native_indices_read_live_data_and_fall_back_for_holes_coercion_and_exotics() {
 	defer { set_native_indices_for_testing(true) }
-	cache := os.join_path(os.temp_dir(), 'vox-native-index-' + rand.uuid_v4())
+	tmp := os.getenv('TMPDIR')
+	cache := os.join_path(if tmp == '' { os.temp_dir() } else { tmp }, 'vox-native-index-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }
 	mut counts := []NativeCodeActivity{}
 	for enabled in [false, true] {
 		set_native_indices_for_testing(enabled)
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
+		vm.use_immutable_compiler_executables(true)!
 		vm.profile_native_code()!
 		index_native_run(mut vm, 'function at(o,k){return o[k]}function zero(o){return o[0]}function safe(o,k){try{return at(o,k)}catch(e){return e}}at([1],0);zero([1]);safe([1],0)')!
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
@@ -36,6 +38,8 @@ fn test_native_indices_read_live_data_and_fall_back_for_holes_coercion_and_exoti
 		] { assert index_native_run(mut vm, source)!.to_boolean(), source }
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.native_index_steps > 0) == enabled
+		assert (activity.native_packed_index_hits > 0) == (enabled && native_packed_index_reads
+			&& !keep_dictionary_arrays && !check_native_property_plans && !checked_interpreter_operands)
 		counts << activity
 		assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
 		vm.close_native_code()!
@@ -47,16 +51,18 @@ fn test_native_indices_read_live_data_and_fall_back_for_holes_coercion_and_exoti
 
 fn test_native_indices_keep_exact_budgets_and_compiler_free_fresh_vm_reuse() {
 	defer { set_native_indices_for_testing(true) }
-	cache := os.join_path(os.temp_dir(), 'vox-index-budget-' + rand.uuid_v4())
+	tmp := os.getenv('TMPDIR')
+	cache := os.join_path(if tmp == '' { os.temp_dir() } else { tmp }, 'vox-index-budget-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }
 	mut results := [][]string{}
 	for mode in 0 .. 3 {
 		set_native_indices_for_testing(true)
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
+		vm.use_immutable_compiler_executables(true)!
 		vm.profile_native_code()!
 		mut script := Script.parse('function at(o,k){return o[k]}function use(){try{return at([42],0)}finally{}}use()', vm.realm(), 'index-budget.js', unsafe { nil })!
-		assert vm.run(mut script)!.number == 42
+		assert vm.run(mut script)!.as_double() == 42
 		stats := vm.compile_native_code(cache, if mode == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }, 1)!
 		assert stats.cache_hit == (mode != 0)
 		set_native_indices_for_testing(mode == 2)
@@ -99,7 +105,7 @@ fn test_native_index_guard_uses_owned_values_without_allocation_and_rejects_chan
 	before := platform.thread_arena_usage().used
 	for _ in 0 .. 10000 {
 		assert native_index_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 1
-		assert result.number == 42
+		assert result.as_double() == 42
 	}
 	$if prealloc { assert platform.thread_arena_usage().used - before < 4096 }
 	frame.values[8] = Value.from_f64(0.5)
@@ -113,5 +119,5 @@ fn test_native_index_guard_uses_owned_values_without_allocation_and_rejects_chan
 	assert native_index_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 0
 	frame.values = []Value{len: 4}
 	assert native_index_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 0
-	assert result.number == 42
+	assert result.as_double() == 42
 }

@@ -130,9 +130,9 @@ class Run:
         candidate = os.environ.get("VOX_CI_CANDIDATE_SHA", "")
         runner_bytes = (ROOT / SCRIPT).read_bytes()
         self.select(baseline, runner_bytes)
-        # Resolve UI2's current upstream HEAD for each run, then reuse that
+        # Resolve V UI's current upstream HEAD for each run, then reuse that
         # checkout for both variants and record its actual revision as evidence.
-        dependencies = dict(PINS, ui2=("vlang/ui2", "HEAD"))
+        dependencies = dict(PINS, ui=("vlang/ui", "HEAD"))
         if candidate:
             if not re.fullmatch(r"[0-9a-f]{40}", candidate) or candidate == baseline:
                 raise ValueError("A candidate must be a distinct full SHA")
@@ -156,10 +156,10 @@ class Run:
         ):
             self.command(name, command, bounded=False)
         deps = ROOT / "Build/ci-dependencies"
-        ui2_source = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / (
-            "vox-ui2-" + self.output.name)
+        ui_source = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / (
+            "vox-ui-" + self.output.name)
         for relative, (repository, sha) in dependencies.items():
-            path = ui2_source if relative == "ui2" else deps / relative
+            path = ui_source if relative == "ui" else deps / relative
             if path.exists():
                 raise RuntimeError(f"Fresh dependency checkout required: {path}")
             path.mkdir(parents=True)
@@ -177,7 +177,7 @@ class Run:
             state["dependencies"][relative] = (repository, actual)
             save(self.output / "state.json", state)
         env = dict(os.environ, CC="clang", CXX="clang++", LADYBIRD_V_GC="boehm",
-                   VOX_CI_REAL_V=str(deps / "v/v"), UI2_SOURCE_DIR=str(ui2_source),
+                   VOX_CI_REAL_V=str(deps / "v/v"), UI2_SOURCE_DIR=str(ui_source),
                    VOX_LINUX_CFLAGS="-O2 -gline-tables-only")
         self.command("build-v", ["make", "-j1", "local=1", "VFLAGS=-memory-limit 10G"],
                      cwd=deps / "v", env=env)

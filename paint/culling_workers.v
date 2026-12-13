@@ -28,6 +28,7 @@ struct PaintCanvasBoundsWork {
 	glyph_geometry &layout.RetainedGlyphReplayGeometry = unsafe { nil }
 	screen_geometry &PaintCommandScreenGeometry = unsafe { nil }
 	gradient_stops PaintGradientStopsBatch
+	svg_background_tiles &SVGBackgroundTiles = unsafe { nil }
 	classify_transparent_gradients bool
 	glyph_positions []f32
 	threads        &u64
@@ -80,6 +81,9 @@ fn prepare_paint_canvas_bounds_range(context voidptr, first i32, end i32) {
 				prepared.prepare(command)
 			}
 		}
+		if work.svg_background_tiles != unsafe { nil } && result != .outside && kind == 'draw_background_image' {
+			unsafe { work.svg_background_tiles[index] = static_svg_background_tiles(command) }
+		}
 		if work.glyph_geometry != unsafe { nil } && kind == 'draw_text' {
 			mut geometry := unsafe { &work.glyph_geometry[index] }
 			if glyph_count == 0 {
@@ -101,6 +105,7 @@ struct PaintCanvasBoundsBatch {
 	bounds         []u8
 	glyph_geometry []layout.RetainedGlyphReplayGeometry
 	screen_geometry []PaintCommandScreenGeometry
+	svg_background_tiles []SVGBackgroundTiles
 	threads        []u64
 	lanes          int
 mut:
@@ -124,6 +129,7 @@ struct PaintCanvasBoundsInputs {
 	recorded_ink []layout.RecordedCanvasInk
 	recorded_glyphs []layout.RetainedGlyphReplayGeometry
 	prepare_gradient_stops bool
+	prepare_svg_background_tiles bool
 	classify_transparent_gradients bool
 }
 
@@ -133,6 +139,7 @@ fn (app &BrowserApp) new_document_canvas_bounds_batch(lanes int, page_y f64, wid
 		recorded_ink: layout.display_list_canvas_ink(app.paint_display_list, app.paint_commands),
 		recorded_glyphs: layout.display_list_glyph_geometry(app.paint_display_list, app.paint_commands),
 		prepare_gradient_stops: parallel_gradient_stops && app.ctx.native_rendering,
+		prepare_svg_background_tiles: parallel_svg_background_tiles && app.ctx.native_rendering,
 		classify_transparent_gradients: skip_transparent_background_gradients && app.ctx.native_rendering)
 }
 
@@ -151,10 +158,14 @@ fn new_paint_canvas_bounds_batch(commands []layout.PaintCommand, lanes int, page
 	gradient_stops := if inputs.prepare_gradient_stops && lanes >= 2 {
 		reserve_paint_gradient_stops(commands)
 	} else { PaintGradientStopsBatch{} }
+	svg_background_tiles := if inputs.prepare_svg_background_tiles && lanes >= 2
+		&& commands.len <= svg_background_tiles_command_limit {
+		[]SVGBackgroundTiles{len: commands.len}
+	} else { []SVGBackgroundTiles{} }
 	mut threads := []u64{}
 	if paint_canvas_bounds_worker_diagnostics || retained_glyph_geometry_diagnostics
 		|| paint_screen_geometry_diagnostics || paint_gradient_stops_diagnostics
-		|| transparent_background_gradient_diagnostics {
+		|| transparent_background_gradient_diagnostics || svg_background_tiles_diagnostics {
 		threads = []u64{len: commands.len}
 	}
 	recorded_ink := if inputs.recorded_ink.len == commands.len {
@@ -171,6 +182,7 @@ fn new_paint_canvas_bounds_batch(commands []layout.PaintCommand, lanes int, page
 		bounds: bounds
 		glyph_geometry: geometry
 		screen_geometry: screen_geometry
+		svg_background_tiles: svg_background_tiles
 		threads: threads
 		lanes: lanes
 		work: &PaintCanvasBoundsWork{
@@ -181,6 +193,7 @@ fn new_paint_canvas_bounds_batch(commands []layout.PaintCommand, lanes int, page
 			glyph_geometry: unsafe { if geometry.len > 0 { &layout.RetainedGlyphReplayGeometry(geometry.data) } else { nil } }
 			screen_geometry: unsafe { if screen_geometry.len > 0 { &PaintCommandScreenGeometry(screen_geometry.data) } else { nil } }
 			gradient_stops: gradient_stops
+			svg_background_tiles: unsafe { if svg_background_tiles.len > 0 { &SVGBackgroundTiles(svg_background_tiles.data) } else { nil } }
 			classify_transparent_gradients: inputs.classify_transparent_gradients
 			glyph_positions: glyph_positions
 			threads: unsafe { if threads.len > 0 { &u64(threads.data) } else { &u64(nil) } }
@@ -324,6 +337,17 @@ fn (mut batch PaintCanvasBoundsBatch) finish(use_bounds bool) []u8 {
 		}
 		eprintln('VOX_TRANSPARENT_BACKGROUND_GRADIENT_BATCH classified=${classified} off_thread=${off_thread}')
 	}
+	if svg_background_tiles_diagnostics && batch.svg_background_tiles.len > 0 {
+		caller := platform.native_thread_identity()
+		mut prepared := 0
+		mut off_thread := 0
+		for index, tiles in batch.svg_background_tiles {
+			if !tiles.ready { continue }
+			prepared++
+			if batch.threads[index] != caller { off_thread++ }
+		}
+		eprintln('VOX_SVG_BACKGROUND_TILES_BATCH prepared=${prepared} off_thread=${off_thread}')
+	}
 	return batch.bounds
 }
 
@@ -336,4 +360,11 @@ fn (batch &PaintCanvasBoundsBatch) screen_geometry_at(index int) &PaintCommandSc
 
 fn (batch &PaintCanvasBoundsBatch) gradient_stops_at(index int) &PaintGradientStops {
 	return batch.work.gradient_stops.at(index)
+}
+
+fn (batch &PaintCanvasBoundsBatch) svg_background_tiles_at(index int) &SVGBackgroundTiles {
+	if index < batch.svg_background_tiles.len && batch.svg_background_tiles[index].ready {
+		return unsafe { &batch.svg_background_tiles[index] }
+	}
+	return unsafe { nil }
 }

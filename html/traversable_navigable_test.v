@@ -1,3 +1,4 @@
+@[has_globals]
 module html
 
 import dom
@@ -404,4 +405,26 @@ fn test_traverse_history_step_rejects_a_sandboxed_or_incomplete_initiator() {
 	}
 	assert allowed.completed
 	assert allowed.result == .applied
+}
+
+fn test_synchronous_history_update_leaves_pending_reload_untouched() {
+	mut traversable := TraversableNavigable.create_a_fresh_top_level_traversable(dom.URL{
+		value: 'https://example.test/current'
+	}, EmptyDocumentResource{})!
+	entry := traversable.active_session_history_entry() or { panic('missing current entry') }
+	document := traversable.active_document() or { panic('missing current document') }
+	mut document_state := unsafe { &DocumentState(entry.document_state?) }
+	document_state.reload_pending = true
+	defer { document_state.reload_pending = false }
+	mut completion := &HistoryStepObservation{}
+	traversable.apply_the_push_or_replace_history_step(traversable.current_session_history_step(),
+		.replace, .none_, .yes, fn [mut completion] (result HistoryStepResult) {
+		completion.complete(result)
+	})
+	process_traversable_events_until_complete(fn [completion] () bool { return completion.completed })
+	assert completion.result == .applied
+	assert document_state.reload_pending
+	assert voidptr(traversable.active_session_history_entry()?) == voidptr(entry)
+	assert voidptr(entry.document()?) == voidptr(document)
+	assert voidptr(traversable.active_document()?) == voidptr(document)
 }

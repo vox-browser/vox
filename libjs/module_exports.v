@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+import processmetrics
+
+const collect_indexed_module_export_names = os.getenv('VOX_LIBJS_COLLECT_INDEXED_EXPORT_NAMES') != '0'
+const defer_module_export_resolve_path = os.getenv('VOX_LIBJS_DEFER_EXPORT_RESOLVE_PATH') != '0'
+const index_module_namespace_properties = os.getenv('VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES') == '1'
+const module_namespace_index_minimum = 16
+
 struct ModuleExportResolve {
 	target &SourceTextModule
 	name Utf16String
@@ -11,6 +19,12 @@ struct ResolvedModuleExport {
 	name Utf16String
 	namespace bool
 	ambiguous bool
+}
+
+fn extend_module_export_resolve_path(visited []ModuleExportResolve, module_record &SourceTextModule, name Utf16String) []ModuleExportResolve {
+	mut seen := visited.clone()
+	seen << ModuleExportResolve{module_record, name}
+	return seen
 }
 
 fn (module_record &SourceTextModule) find_imported_source_module(request ModuleRequest) ?&SourceTextModule {
@@ -25,40 +39,47 @@ fn (module_record &SourceTextModule) find_imported_source_module(request ModuleR
 fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visited []ModuleExportResolve) ?ResolvedModuleExport {
 	if visited.len>=4096 || StackInfo.new().size_free()<512*1024 { return none }
 	if visited.any(voidptr(it.target)==voidptr(module_record) && it.name==name) { return none }
-	mut seen := visited.clone();seen << ModuleExportResolve{module_record,name}
-	program := module_record.parsed.program.kind.program_data or { return none }
-	for statement in program.scope.children {
-		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data or { continue }
-		for entry in export.entries {
-			if (entry.export_name or { continue })!=name { continue }
-			if request := export.module_request {
-				target := module_record.find_imported_source_module(request) or { return none }
-				if entry.kind==.module_request_all { return ResolvedModuleExport{target:target,namespace:true} }
-				return target.resolve_module_export(entry.local_or_import_name or { return none },seen)
-			}
-			local := entry.local_or_import_name or { return none }
-			for imported in program.scope.children {
-				if imported.kind.tag!=.import_stmt { continue }
-				data := imported.kind.import_data or { continue }
-				for binding in data.entries {
-					if binding.local_name!=local { continue }
-					target := module_record.find_imported_source_module(data.module_request) or { return none }
-					if original := binding.import_name { return target.resolve_module_export(original,seen) }
-					return ResolvedModuleExport{target:target,namespace:true}
-				}
-			}
-			return ResolvedModuleExport{target:module_record,name:local}
+	// Only a dependency needs the current module in its ancestor list.
+	mut seen := ?[]ModuleExportResolve(none)
+	if !defer_module_export_resolve_path {
+		seen = extend_module_export_resolve_path(visited, module_record, name)
+	}
+	summary := module_record.module_summary() or { return none }
+	for export in summary.statements {
+		if export.is_import { continue }
+		index := export.named_export_position(name)
+		if index < 0 { continue }
+		entry := export.exports[index]
+		if request := export.module_request {
+			target := module_record.find_imported_source_module(request) or { return none }
+			if entry.kind==.module_request_all { return ResolvedModuleExport{target:target,namespace:true} }
+			original := entry.local_or_import_name or { return none }
+			path := seen or { extend_module_export_resolve_path(visited, module_record, name) }
+			return target.resolve_module_export(original, path)
 		}
+		local := entry.local_or_import_name or { return none }
+		if binding := summary.find_local_import(local) {
+			target := module_record.find_imported_source_module(binding.request) or { return none }
+			if original := binding.import_name {
+				path := seen or { extend_module_export_resolve_path(visited, module_record, name) }
+				return target.resolve_module_export(original, path)
+			}
+			return ResolvedModuleExport{target:target,namespace:true}
+		}
+		return ResolvedModuleExport{target:module_record,name:local}
 	}
 	if name==utf16_string('default') { return none }
 	mut star := ?ResolvedModuleExport(none)
-	for statement in program.scope.children {
-		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data or { continue }
-		if !export.entries.any(it.kind==.module_request_all_but_default) { continue }
+	for export in summary.statements {
+		if export.is_import { continue }
+		if !export.exports.any(it.kind==.module_request_all_but_default) { continue }
 		target := module_record.find_imported_source_module(export.module_request or { continue }) or { continue }
-		resolution := target.resolve_module_export(name,seen) or { continue }
+		path := seen or {
+			extended := extend_module_export_resolve_path(visited, module_record, name)
+			seen = extended
+			extended
+		}
+		resolution := target.resolve_module_export(name,path) or { continue }
 		if resolution.ambiguous { return resolution }
 		if prior := star {
 			if voidptr(prior.target)!=voidptr(resolution.target) || prior.name!=resolution.name || prior.namespace!=resolution.namespace {
@@ -69,16 +90,40 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	return star
 }
 
+fn (summary &ModuleSummary) indexed_export_names() ?[]Utf16String {
+	mut entries := []ExportEntry{}
+	for statement in summary.statements {
+		if statement.is_import || statement.exports.len == 0 { continue }
+		if entries.len > 0 || statement.export_positions == unsafe { nil }
+			|| statement.export_positions.count != statement.exports.len {
+			return none
+		}
+		entries = statement.exports
+	}
+	if entries.len == 0 { return none }
+	// One list with a table entry for every row has distinct names.
+	// Star exports still require walking the other modules.
+	mut names := []Utf16String{cap: entries.len}
+	for entry in entries {
+		if entry.kind == .module_request_all_but_default { return none }
+		names << (entry.export_name or { return none })
+	}
+	return names
+}
+
 fn (module_record &SourceTextModule) module_export_names(visited []voidptr) []Utf16String {
 	if visited.len>=4096 || StackInfo.new().size_free()<512*1024 { return [] }
 	if visited.contains(voidptr(module_record)) { return [] }
+	summary := module_record.module_summary() or { return [] }
+	if collect_indexed_module_export_names {
+		if names := summary.indexed_export_names() { return names }
+	}
 	mut seen := visited.clone();seen << voidptr(module_record)
 	mut names := []Utf16String{}
-	program := module_record.parsed.program.kind.program_data or { return names }
-	for statement in program.scope.children {
-		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data or { continue }
-		for entry in export.entries {
+	for export in summary.statements {
+		if export.is_import { continue }
+		for entry in export.exports {
+			// The summary owns these names; namespace keys share them.
 			if name := entry.export_name { if !names.contains(name) { names << name } }
 			if entry.kind!=.module_request_all_but_default { continue }
 			target := module_record.find_imported_source_module(export.module_request or { continue }) or { continue }
@@ -110,24 +155,63 @@ struct ModuleNamespaceProperty {
 	getter Value
 }
 
+@[inline]
+fn (property ModuleNamespaceProperty) descriptor() PropertyDescriptor {
+	return PropertyDescriptor{getter: property.getter, setter: js_undefined(), enumerable: true, configurable: false}
+}
+
 @[heap]
-struct ModuleNamespaceProperties { properties []ModuleNamespaceProperty }
+struct ModuleNamespaceProperties {
+	properties []ModuleNamespaceProperty
+mut:
+	positions PositionTable
+}
+
+fn (mut properties ModuleNamespaceProperties) index_properties() {
+	if !index_module_namespace_properties || properties.properties.len < module_namespace_index_minimum
+		|| properties.properties.len > module_export_index_limit {
+		return
+	}
+	properties.positions.reset_for_entries(properties.properties.len)
+	for index, property in properties.properties {
+		properties.positions.set(property_lookup_hash(property.key), index)
+	}
+}
 
 fn (properties &ModuleNamespaceProperties) own_property_keys() []PropertyName {
 	return properties.properties.map(it.key)
 }
 
 fn (properties &ModuleNamespaceProperties) get_own_property(key PropertyName) ?PropertyDescriptor {
+	if properties.properties.len >= module_namespace_index_minimum && processmetrics.load_stages_enabled() {
+		stage := processmetrics.begin_thread_instruction_substage('libjs_module_namespace_lookup')
+		defer { stage.finish() }
+		return properties.lookup_property_descriptor(key)
+	}
+	return properties.lookup_property_descriptor(key)
+}
+
+fn (properties &ModuleNamespaceProperties) lookup_property_descriptor(key PropertyName) ?PropertyDescriptor {
+	if key.is_symbol() { return none }
+	if properties.positions.count != 0 {
+		index := properties.positions.get(property_lookup_hash(key)) or { return none }
+		if properties.properties[index].key.equals(key) {
+			return properties.properties[index].descriptor()
+		}
+		// A hash collision still requires exact property-key comparison.
+	}
 	for property in properties.properties {
-		if property.key.equals(key) { return PropertyDescriptor{getter:property.getter,setter:js_undefined(),enumerable:true,configurable:false} }
+		if property.key.equals(key) {
+			return property.descriptor()
+		}
 	}
 	return none
 }
 
 fn module_name_less(a Utf16String,b Utf16String) bool {
-	bound := if a.data.len<b.data.len { a.data.len } else { b.data.len }
-	for index in 0 .. bound { if a.data[index]!=b.data[index] { return a.data[index]<b.data[index] } }
-	return a.data.len<b.data.len
+	bound := if a.len()<b.len() { a.len() } else { b.len() }
+	for index in 0 .. bound { if a.as_slice()[index]!=b.as_slice()[index] { return a.as_slice()[index]<b.as_slice()[index] } }
+	return a.len()<b.len()
 }
 
 pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Object {
@@ -145,7 +229,9 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 	module_record.module_namespace_=object
 	mut properties := []ModuleNamespaceProperty{}
 	for name in names {
-		resolved := module_record.resolve_module_export(name,[]) or { continue }
+		found := module_record.resolve_module_export(name,[]) or { continue }
+		// The getter outlives release_syntax(); own the binding name.
+		resolved := ResolvedModuleExport{...found, name: found.name.clone()}
 		if resolved.ambiguous { continue }
 		key := PropertyName.from_utf16(name)
 		// Namespace creation fixes the target binding. Read its current value
@@ -154,7 +240,9 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 			fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) },0,key,'get')
 		properties << ModuleNamespaceProperty{key,Value.from_object(getter.object)}
 	}
-	object.host_properties=&ModuleNamespaceProperties{properties:properties}
+	mut namespace_properties := &ModuleNamespaceProperties{properties: properties}
+	namespace_properties.index_properties()
+	object.mut_exotic_slots().host_properties = namespace_properties
 	object.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()),Value.from_string(vm.create_string_from_str('Module')),0)
 	object.internal_prevent_extensions()
 	return object

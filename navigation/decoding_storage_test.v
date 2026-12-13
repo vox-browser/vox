@@ -9,10 +9,12 @@ fn test_navigation_decoding_workspace_preserves_sniffing_boms_and_replacement() 
 		['<meta charset="utf-8"><p>日本語😀</p>', 'text/html'],
 		['<p>plain</p>', 'text/html; charset=utf-8'],
 		[[u8(0xef), 0xbb, 0xbf].bytestr() + '<p>BOM</p>', 'text/html; charset=windows-1252'],
+		[[u8(0xef), 0xbb, 0xbf, 0xef, 0xbb, 0xbf, 0].bytestr() + '<p>第二个😀</p>', 'text/html'],
 		[[u8(0xff), 0xfe, 0x41, 0, 0x3d, 0xd8, 0, 0xde].bytestr(), 'text/html; charset=utf-8'],
 		[[u8(0xfe), 0xff, 0, 0x41].bytestr(), 'text/html'],
 		['<meta charset="windows-1252">' + [u8(0x80), 0xe9].bytestr(), 'text/html'],
 		[[u8(0x61), 0xc0, 0xaf, 0xff, 0x62].bytestr(), 'text/html; charset=utf-8'],
+		[[u8(0xef), 0xbb, 0xbf, 0xed, 0xa0, 0x80, 0xe1, 0x80, `A`, 0xf0, 0x9f].bytestr(), 'text/html'],
 		['', 'text/html'],
 	] {
 		transport := if sample[1].contains('charset=') { ?string(sample[1].all_after('charset=')) } else { none }
@@ -28,7 +30,7 @@ fn test_navigation_decoding_workspace_preserves_sniffing_boms_and_replacement() 
 	}
 }
 
-fn test_navigation_text_keeps_only_owned_output_after_utf16_decoder_work() {
+fn test_navigation_text_keeps_only_owned_output_after_decoding() {
 	body := '<meta charset="utf-8">' + '<p>日本語😀 retained text</p>'.repeat(4096)
 	before := platform.thread_arena_usage().used
 	markup, encoding_name := decode_browser_navigation_response(body, 'text/html')

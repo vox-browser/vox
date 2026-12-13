@@ -23,7 +23,7 @@ fn (mut host Host) install_document_state() {
 		mut owner := unsafe { &Host(host) }
 		return owner.wrap_node_list(native.get_elements_by_name(name))
 	},libjs.attribute_writable|libjs.attribute_enumerable|libjs.attribute_configurable)
-	for name in ['documentURI','contentType','characterSet','charset','inputEncoding','title','cookie','domain','hidden','visibilityState','activeElement','defaultView','location'] {
+	for name in ['documentURI','contentType','characterSet','charset','inputEncoding','compatMode','doctype','title','cookie','domain','hidden','visibilityState','activeElement','defaultView','location'] {
 		host.accessor(mut prototype, name, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			mut native := host.document_receiver(mut vm)!
 			persistent := platform.enter_persistent()
@@ -31,6 +31,7 @@ fn (mut host Host) install_document_state() {
 			mut owner := unsafe { &Host(host) }
 			if name == 'hidden' { return libjs.Value.from_bool(native.hidden()) }
 			if name == 'activeElement' { return if element := native.active_element() { owner.wrap_node(element.as_node()) } else { libjs.js_null() } }
+			if name == 'doctype' { return if doctype := native.doctype() { owner.wrap_node(doctype.as_node()) } else { libjs.js_null() } }
 			if name in ['defaultView','location'] {
 				if voidptr(native) != voidptr(host.document) || native.default_view() == none { return libjs.js_null() }
 				if name == 'defaultView' { return libjs.Value.from_object(host.realm.global_object_record()) }
@@ -40,6 +41,7 @@ fn (mut host Host) install_document_state() {
 				'documentURI' { native.url.serialize() }
 				'contentType' { native.get_content_type() }
 				'characterSet','charset','inputEncoding' { native.character_set() }
+				'compatMode' { native.compat_mode() }
 				'title' { native.title() }
 				'cookie' { native.cookie() or { return owner.dom_error(mut vm, err) } }
 				'domain' { native.domain() }

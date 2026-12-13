@@ -42,6 +42,6 @@ fn test_closing_document_host_discards_owned_microtasks_before_releasing_native_
 	host.close()
 	assert host.microtasks.len == 0
 	drain_native_microtasks()
-	assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.number == 0
+	assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.as_double() == 0
 	assert errors.values.len == 0
 }

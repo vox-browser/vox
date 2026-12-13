@@ -101,6 +101,6 @@ fn test_column_rule_computed_values_resolve_width_style_and_current_color() {
 fn test_column_rule_longhands_reassemble_as_shorthand() {
 	rules := parse_css_stylesheet_contents_with_parser('a { column-rule-width: 2px; column-rule-style: solid; column-rule-color: rgb(1 2 3); }', map[string]bool{})
 	assert rules.len == 1
-	declaration := rules[0].declaration or { panic('missing declaration') }
+	declaration := rules[0].declaration() or { panic('missing declaration') }
 	assert declaration.serialized() == 'column-rule: 2px solid rgb(1, 2, 3);'
 }

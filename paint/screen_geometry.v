@@ -23,6 +23,7 @@ struct PaintCommandReplayOptions {
 	glyph_geometry  &layout.RetainedGlyphReplayGeometry = unsafe { nil }
 	screen_geometry &PaintCommandScreenGeometry = unsafe { nil }
 	gradient_stops  &PaintGradientStops = unsafe { nil }
+	svg_background_tiles &SVGBackgroundTiles = unsafe { nil }
 	skip_transparent_gradient bool
 }
 

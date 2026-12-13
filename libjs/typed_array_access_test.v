@@ -47,9 +47,9 @@ fn test_typed_array_accessors_follow_live_fixed_tracking_shared_and_detached_wit
 				} else {
 					[2, 2, 2, 2, 0, 2][position]
 				}
-				assert typed_access_call(mut vm, 'length', receiver, []Value{})!.number == f64(length)
-				assert typed_access_call(mut vm, 'byteLength', receiver, []Value{})!.number == f64(length * 2)
-				assert typed_access_call(mut vm, 'byteOffset', receiver, []Value{})!.number == f64(offset)
+				assert typed_access_call(mut vm, 'length', receiver, []Value{})!.as_double() == f64(length)
+				assert typed_access_call(mut vm, 'byteLength', receiver, []Value{})!.as_double() == f64(length * 2)
+				assert typed_access_call(mut vm, 'byteOffset', receiver, []Value{})!.as_double() == f64(offset)
 				assert voidptr(typed_access_call(mut vm, 'buffer', receiver, []Value{})!.as_object()) == voidptr(buffer.object)
 			}
 		}
@@ -58,7 +58,7 @@ fn test_typed_array_accessors_follow_live_fixed_tracking_shared_and_detached_wit
 			for array in [fixed, tracking] {
 				receiver := Value.from_object(array.object)
 				for name in ['length', 'byteLength', 'byteOffset'] {
-					assert typed_access_call(mut vm, name, receiver, []Value{})!.number == 0
+					assert typed_access_call(mut vm, name, receiver, []Value{})!.as_double() == 0
 				}
 				assert voidptr(typed_access_call(mut vm, 'buffer', receiver, []Value{})!.as_object()) == voidptr(buffer.object)
 			}
@@ -117,7 +117,7 @@ fn test_typed_array_at_resolves_relative_indices_and_preserves_bigint_elements()
 	array := TypedArray.create(vm.realm(), .uint8, 3, buffer, parent)
 	receiver := Value.from_object(array.object)
 	for position, index in [0.0, 1.9, -1.0, -3.0, -2.9] {
-		assert typed_access_call(mut vm, 'at', receiver, [Value.from_f64(index)])!.number == [
+		assert typed_access_call(mut vm, 'at', receiver, [Value.from_f64(index)])!.as_double() == [
 			42,
 			17,
 			43,
@@ -128,8 +128,8 @@ fn test_typed_array_at_resolves_relative_indices_and_preserves_bigint_elements()
 	for index in [3.0, -4.0, math.inf(1), math.inf(-1)] {
 		assert typed_access_call(mut vm, 'at', receiver, [Value.from_f64(index)])!.is_undefined()
 	}
-	assert typed_access_call(mut vm, 'at', receiver, []Value{})!.number == 42
-	assert typed_access_call(mut vm, 'at', receiver, [Value.from_f64(math.nan())])!.number == 42
+	assert typed_access_call(mut vm, 'at', receiver, []Value{})!.as_double() == 42
+	assert typed_access_call(mut vm, 'at', receiver, [Value.from_f64(math.nan())])!.as_double() == 42
 	mut big := TypedArray.create(vm.realm(), .big_int64, 0, buffer, parent)
 	initialize_typed_array_from_list(mut vm, mut big, [Value.from_bigint(string_to_bigint(utf16_string('-42')) or { panic('invalid BigInt literal') })])!
 	assert typed_access_call(mut vm, 'at', Value.from_object(big.object), [Value.from_i32(-1)])!.as_bigint().big_integer.str() == '-42'
@@ -170,13 +170,13 @@ fn test_typed_array_at_snapshots_length_before_index_coercion_and_reads_current_
 		if result := typed_access_call(mut vm, 'at', Value.from_object(array.object), [Value.from_object(index)]) {
 			assert mode in ['shrink', 'grow', 'detach']
 			if mode == 'grow' {
-				assert result.number == 43
+				assert result.as_double() == 43
 			} else {
 				assert result.is_undefined()
 			}
 		} else {
 			if mode == 'throw' {
-				assert thrown_value(err).number == 99
+				assert thrown_value(err).as_double() == 99
 			} else {
 				assert mode == 'initially detached' && thrown_value(err).as_object().error_kind()? == .type_error
 			}

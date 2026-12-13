@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import processmetrics
@@ -5,6 +6,7 @@ import processmetrics
 
 import math
 import dom
+import infra
 import os
 import platform
 import strconv
@@ -25,6 +27,7 @@ import time
 pub const computed_properties_normal_line_height_scale = 1.15
 
 const computed_property_flag_byte_count = (number_of_longhand_properties + 7) / 8
+const retain_eager_position_try_reference_scope = os.getenv('VOX_RETAIN_EAGER_POSITION_TRY_REFERENCE_SCOPE') == '1'
 
 // --- Small support records for layout/rendering and DOM integration adapters ---
 pub struct ComputedColor {
@@ -1327,6 +1330,7 @@ pub mut:
 	fill_mode       AnimationFillMode
 	composition     AnimationComposition
 	name            string
+	name_index      int
 	timeline        ?&AnimationTimeline
 }
 
@@ -1536,6 +1540,7 @@ fn ensure_computed_interpolation_inherited_cache() {
 			if id := property_id_from_longhand_index(index) {
 				if is_inherited_property(id) {
 					computed_interpolation_inherited_cache[index] = 1
+					computed_interpolation_inherited_indices << index
 				}
 			}
 		}
@@ -1545,6 +1550,7 @@ fn ensure_computed_interpolation_inherited_cache() {
 
 __global (
 	computed_interpolation_inherited_cache             = []u8{}
+	computed_interpolation_inherited_indices           = []int{}
 	computed_interpolation_inherited_cache_initialized bool
 )
 
@@ -1638,6 +1644,31 @@ fn font_size_value_depends_on_inherited_font_size(value StyleValue) bool {
 		|| value.to_keyword() in [.larger, .smaller, .math]
 }
 
+fn line_height_value_depends_on_computed_font_size(value StyleValue) bool {
+	return value is PercentageStyleValue
+		|| (value is CalculatedStyleValue && value.contains_percentage())
+}
+
+fn specified_scalar_depends_on_inherited_info(property_id PropertyID, value StyleValue) bool {
+	return match property_id {
+		.font_weight { value.to_keyword() in [.bolder, .lighter] }
+		.font_size { font_size_value_depends_on_inherited_font_size(value) }
+		.line_height { line_height_value_depends_on_computed_font_size(value) }
+		else { false }
+	}
+}
+
+fn specified_value_depends_on_inherited_info(property_id PropertyID, value &dom.StyleValue, requires_computation bool) bool {
+	if !requires_computation {
+		if length := computed_interpolation_length_from_dom_style_value(value) {
+			return length.is_font_relative() || length.is_container_relative()
+		}
+	}
+	if property_id !in [.font_weight, .font_size, .line_height] { return false }
+	typed := style_value_logic_from_dom(property_id, value) or { return false }
+	return specified_scalar_depends_on_inherited_info(property_id, typed)
+}
+
 
 // --- ComputedProperties ---
 pub enum ComputedPropertyInheritance as u8 {
@@ -1680,6 +1711,8 @@ pub mut:
 	raw_cascaded_font_size_                  ?&dom.StyleValue
 	depends_on_viewport_metrics_             bool
 	font_metrics_depend_on_viewport_metrics_ bool
+	// Retained hidden styles are not a before-change style for transitions.
+	in_display_none_subtree_ bool
 	font_input_refresh_safe_ bool
 	font_input_depends_on_font_size_ bool
 	font_input_parent_font_size_ ?&dom.StyleValue
@@ -1787,6 +1820,7 @@ fn computed_properties_with_initial_values() &ComputedProperties {
 				computed_interpolation_default_work_cache[index] = 1
 			}
 		}
+		initialize_computed_property_schedule(computed_interpolation_property_computation_order())
 		computed_interpolation_initial_values_complete = true
 	}
 	note_computed_values_created()
@@ -1825,10 +1859,7 @@ pub fn (c &ComputedProperties) clone_for_anonymous_block() &ComputedProperties {
 	clone.subject_element_ = c.subject_element_
 	clone.subject_is_pseudo_ = c.subject_is_pseudo_
 	ensure_computed_interpolation_inherited_cache()
-	for index, inherited in computed_interpolation_inherited_cache {
-		if inherited == 0 {
-			continue
-		}
+	for index in computed_interpolation_inherited_indices {
 		value := c.raw_property_at_index(index)
 		if value != unsafe { nil } {
 			clone.set_raw_property_at_index(index, value)
@@ -1913,7 +1944,7 @@ pub fn (c &ComputedProperties) clone_for_button_content_box(display Display) &Co
 // positioned independently. Flex layout and alignment apply to this anonymous
 // content wrapper instead.
 pub fn (mut c ComputedProperties) take_properties_for_fieldset_content_box() &ComputedProperties {
-	display := if c.display().is_flex_inside() {
+	display := if c.display().is_flex_inside() && !c.display().is_webkit_box_inside() {
 		Display.from_outside_inside(.block, .flex)
 	} else {
 		Display.from_short(.flow_root)
@@ -1950,7 +1981,7 @@ pub fn (mut c ComputedProperties) take_properties_for_table_wrapper() &ComputedP
 	for property_id in [PropertyID.position, .position_anchor, .top, .right, .bottom, .left, .float_,
 		.clear, .grid_column_end, .grid_column_start, .grid_row_end, .grid_row_start,
 		.align_self, .justify_self, .baseline_source, .order, .margin_top, .margin_right, .margin_bottom,
-		.margin_left, .z_index] {
+		.margin_left, .z_index, .vertical_align] {
 		if value := c.property(property_id, .no) {
 			wrapper.set_property_without_modifying_flags(property_id, value)
 		}
@@ -2490,13 +2521,13 @@ pub fn (c &ComputedProperties) assemble_coordinated_value_list(base_property_id 
 }
 
 pub fn (c &ComputedProperties) color_interpolation() ColorInterpolation {
-	value := c.property(.color_interpolation, .yes) or { return .auto_ }
-	keyword := computed_interpolation_style_value_keyword(value) or { return .auto_ }
+	value := c.property(.color_interpolation, .yes) or { return .srgb }
+	keyword := computed_interpolation_style_value_keyword(value) or { return .srgb }
 	return match keyword {
 		.auto { ColorInterpolation.auto_ }
 		.srgb { ColorInterpolation.srgb }
 		.linearrgb { ColorInterpolation.srgb_linear }
-		else { ColorInterpolation.auto_ }
+		else { ColorInterpolation.srgb }
 	}
 }
 
@@ -3032,6 +3063,23 @@ pub fn (c &ComputedProperties) webkit_box_orient() WebkitBoxOrient {
 	return if keyword == .vertical { .vertical } else { .horizontal }
 }
 
+// Literal strings and quotes share a shaping run. Counters and images keep
+// their own item boundaries and counter-style dependencies.
+fn append_generated_content_text(mut items []ContentItem, text string, merge_with_previous bool) {
+	if merge_with_previous && items.len > 0 {
+		previous := items[items.len - 1]
+		items[items.len - 1] = ContentItem{
+			...previous
+			value: previous.value + text
+		}
+	} else {
+		items << ContentItem{
+			type_: .text
+			value: text
+		}
+	}
+}
+
 pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, initial_quote_nesting_level u32, registered_counter_styles map[string]CounterStyle) ContentDataAndQuoteNestingLevel {
 	value := c.property(.content, .yes) or {
 		return ContentDataAndQuoteNestingLevel{
@@ -3066,18 +3114,18 @@ pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, in
 	mut nesting := initial_quote_nesting_level
 	mut text := ''
 	mut items := []ContentItem{}
+	mut merge_adjacent_text := false
 	mut counter_style_dependencies := []?CounterStyle{}
 	for item in content_value.content().values() {
 		if item is StringStyleValue {
 			string_item := item.string_value()
 			text += string_item
-			items << ContentItem{
-				type_: .text
-				value: string_item
-			}
+			append_generated_content_text(mut items, string_item, merge_adjacent_text)
+			merge_adjacent_text = true
 			continue
 		}
 		if item is ImageStyleValue {
+			merge_adjacent_text = false
 			items << ContentItem{
 				type_: .image
 				value: item.url_.url()
@@ -3088,6 +3136,7 @@ pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, in
 		// https://drafts.csswg.org/css-images-4/#typedef-image
 		// <content-list> accepts <image>, and image-set() is an <image>.
 		if item is ImageSetStyleValue {
+			merge_adjacent_text = false
 			device_pixels_per_css_pixel := abstract_element.element().document().device_pixels_per_css_pixel()
 			if index := item.select_image_index(device_pixels_per_css_pixel) {
 				option := item.options_[index]
@@ -3102,6 +3151,7 @@ pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, in
 			continue
 		}
 		if item is CounterStyleValue {
+			merge_adjacent_text = false
 			counter_style_dependencies << item.counter_style().resolve_counter_style(registered_counter_styles)
 			counter_text := item.resolve_for_abstract_element(abstract_element, registered_counter_styles)
 			text += counter_text
@@ -3133,13 +3183,9 @@ pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, in
 			} else {
 				quote_text = if depth == 0 { '”' } else { '’' }
 			}
-			if quote_text.len > 0 {
-				text += quote_text
-				items << ContentItem{
-					type_: .text
-					value: quote_text
-				}
-			}
+			text += quote_text
+			append_generated_content_text(mut items, quote_text, merge_adjacent_text)
+			merge_adjacent_text = true
 			if is_open {
 				nesting++
 			}
@@ -4700,6 +4746,9 @@ pub fn (c &ComputedProperties) touch_action() TouchActionData {
 					.pan_down {
 						touch_action_data.allow_down = true
 					}
+					.pinch_zoom {
+						touch_action_data.allow_pinch_zoom = true
+					}
 					else {}
 				}
 			}
@@ -5027,6 +5076,7 @@ pub fn (c &ComputedProperties) animations(abstract_element &dom.AbstractElement)
 			fill_mode: computed_interpolation_animation_fill_mode_from_style_value(fill_mode_values[i])
 			composition: computed_interpolation_animation_composition_from_style_value(composition_values[i])
 			name: computed_interpolation_animation_name_from_style_value(name_values[i])
+			name_index: i
 			timeline: computed_interpolation_animation_timeline_from_style_value(timeline_values[i], abstract_element)
 		}
 	}
@@ -6441,6 +6491,7 @@ pub enum InterpolableValueType as u8 {
 	percentage
 	number
 	integer
+	flex
 }
 
 pub struct InterpolationCalculationContext {
@@ -6464,6 +6515,7 @@ pub fn InterpolationCalculationContext.for_property(property PropertyID) Interpo
 			.percentage { InterpolableValueType.percentage }
 			.number { InterpolableValueType.number }
 			.integer { InterpolableValueType.integer }
+			.flex { InterpolableValueType.flex }
 			else { continue }
 		}
 		accepted_type_ranges[key] = accepted_range
@@ -6538,6 +6590,10 @@ pub fn interpolate_discrete(from &dom.StyleValue, to &dom.StyleValue, delta f64,
 }
 
 pub fn interpolate_property(element &dom.Element, property_id PropertyID, a_from &dom.StyleValue, a_to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
+	return interpolate_property_with_color_context(element, property_id, a_from, a_to, delta, allow_discrete, none)
+}
+
+fn interpolate_property_with_color_context(element &dom.Element, property_id PropertyID, a_from &dom.StyleValue, a_to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete, color_context ?ColorResolutionContext) ?&dom.StyleValue {
 	from := with_keyword_values_resolved_boundary(element, property_id, a_from)
 	to := with_keyword_values_resolved_boundary(element, property_id, a_to)
 	if property_id == .font_palette {
@@ -6577,7 +6633,8 @@ pub fn interpolate_property(element &dom.Element, property_id PropertyID, a_from
 			return value
 		}
 	}
-	calculation_context := InterpolationCalculationContext.for_property(property_id)
+	mut calculation_context := InterpolationCalculationContext.for_property(property_id)
+	calculation_context.color_resolution = color_context
 
 	match animation_type_from_longhand_property(property_id) {
 		.by_computed_value {
@@ -6609,7 +6666,7 @@ pub fn interpolate_property(element &dom.Element, property_id PropertyID, a_from
 				return interpolate_discrete(from, to, delta, allow_discrete)
 			}
 			if property_id == .scale {
-				return interpolate_scale_property(calculation_context, from, to, delta, allow_discrete)
+				return interpolate_scale_property(from, to, delta, allow_discrete)
 			}
 			if property_id == .translate {
 				return interpolate_translate_property(calculation_context, from, to, delta, allow_discrete)
@@ -6699,6 +6756,9 @@ pub fn interpolate_property(element &dom.Element, property_id PropertyID, a_from
 				from_is_hidden := from_content_visibility == .hidden
 				to_is_hidden := to_content_visibility == .hidden
 				if from_is_hidden || to_is_hidden {
+					if allow_discrete == .no {
+						return none
+					}
 					non_hidden_value := if from_is_hidden { to } else { from }
 					if delta <= 0 {
 						return unsafe { from }
@@ -6732,6 +6792,9 @@ pub fn interpolate_property(element &dom.Element, property_id PropertyID, a_from
 					from_is_none := from_display.is_none()
 					to_is_none := to_display.is_none()
 					if from_is_none || to_is_none {
+						if allow_discrete == .no {
+							return none
+						}
 						non_none_value := if from_is_none { to } else { from }
 						if delta <= 0 {
 							return unsafe { from }
@@ -7149,21 +7212,25 @@ fn interpolate_basic_shape_ellipse(calculation_context InterpolationCalculationC
 }
 
 fn interpolate_style_value_impl(calculation_context InterpolationCalculationContext, from StyleValue, to StyleValue, delta f64, allow_discrete AllowDiscrete) ?StyleValue {
-	if from.type_() != to.type_() || from.is_calculated() || to.is_calculated() {
-		// Handle mixed percentages and dimensions by constructing the same weighted
-		// calculation tree represented by the C++ Sum/Product calculation nodes.
-		return interpolate_mixed_style_value(calculation_context, from, to, delta)
-	}
-
-	if from.type_() == .color {
-		// The element-aware entry points install the layout color context used during style interpolation.
+	// currentColor is a keyword, but combines with other colors before the
+	// general mixed-type path. During style computation the caller supplies
+	// the style being sampled, which need not have a layout node yet.
+	if from.has_color() && to.has_color() {
 		color_resolution_context := calculation_context.color_resolution or {
 			ColorResolutionContext{}
 		}
 		if interpolated := interpolate_style_values_color(from, to, delta, none, color_resolution_context) {
 			return interpolated
 		}
-		return StyleValue(ColorStyleValue.create_from_color(Color.black(), .modern, none))
+		if from.type_() == .color && to.type_() == .color {
+			return StyleValue(ColorStyleValue.create_from_color(Color.black(), .modern, none))
+		}
+	}
+
+	if from.type_() != to.type_() || from.is_calculated() || to.is_calculated() {
+		// Handle mixed percentages and dimensions by constructing the same weighted
+		// calculation tree represented by the C++ Sum/Product calculation nodes.
+		return interpolate_mixed_style_value(calculation_context, from, to, delta)
 	}
 
 	return match from {
@@ -7342,7 +7409,8 @@ fn interpolate_style_value_impl(calculation_context InterpolationCalculationCont
 		}
 		FlexStyleValue {
 			if to is FlexStyleValue {
-				StyleValue(FlexStyleValue.create(Flex.new(interpolate_raw(from.raw_value(), to.raw_value(), delta, none), from.flex().unit())))
+				range := interpolation_accepted_type_range(calculation_context, .flex)
+				StyleValue(FlexStyleValue.create(Flex.new(interpolate_raw(from.raw_value(), to.raw_value(), delta, range), from.flex().unit())))
 			} else {
 				none
 			}
@@ -7667,8 +7735,10 @@ pub fn interpolate_repeatable_style_value_list(calculation_context Interpolation
 
 pub fn interpolate_value(element &dom.Element, calculation_context InterpolationCalculationContext, from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
 	mut context := calculation_context
-	if layout_node := element.as_node().unsafe_layout_node() {
-		context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+	if context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 	from_value := style_value_logic_from_dom(calculation_context.property, from) or {
 		return interpolate_discrete(from, to, delta, allow_discrete)
@@ -7684,8 +7754,10 @@ pub fn interpolate_value(element &dom.Element, calculation_context Interpolation
 
 pub fn interpolate_repeatable_list(element &dom.Element, calculation_context InterpolationCalculationContext, from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
 	mut context := calculation_context
-	if layout_node := element.as_node().unsafe_layout_node() {
-		context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+	if context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 	from_value := style_value_logic_from_dom(calculation_context.property, from) or {
 		return interpolate_discrete(from, to, delta, allow_discrete)
@@ -7741,7 +7813,12 @@ fn interpolation_transform_or_identity(property_id PropertyID, value &dom.StyleV
 	return none
 }
 
-fn interpolate_scale_property(calculation_context InterpolationCalculationContext, from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
+fn interpolate_scale_component(from StyleValue, to StyleValue, delta f64) StyleValue {
+	return StyleValue(NumberStyleValue.create(interpolate_raw(number_from_style_value(from, 1.0),
+		number_from_style_value(to, 1.0), delta, none)))
+}
+
+fn interpolate_scale_property(from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
 	if from.css_text.trim_space().to_lower() == 'none' && to.css_text.trim_space().to_lower() == 'none' {
 		return unsafe { from }
 	}
@@ -7759,19 +7836,13 @@ fn interpolate_scale_property(calculation_context InterpolationCalculationContex
 	to_x := to_values[0]
 	from_y := if from_values.len > 1 { from_values[1] } else { from_x }
 	to_y := if to_values.len > 1 { to_values[1] } else { to_x }
-	x := interpolate_style_value(calculation_context, from_x, to_x, delta, allow_discrete) or {
-		return none
-	}
-	y := interpolate_style_value(calculation_context, from_y, to_y, delta, allow_discrete) or {
-		return none
-	}
+	x := interpolate_scale_component(from_x, to_x, delta)
+	y := interpolate_scale_component(from_y, to_y, delta)
 	mut values := [x, y]
 	if from_values.len == 3 || to_values.len == 3 {
 		from_z := if from_values.len == 3 { from_values[2] } else { one }
 		to_z := if to_values.len == 3 { to_values[2] } else { one }
-		z := interpolate_style_value(calculation_context, from_z, to_z, delta, allow_discrete) or {
-			return none
-		}
+		z := interpolate_scale_component(from_z, to_z, delta)
 		values << z
 	}
 	result := TransformationStyleValue.create(.scale, if values.len == 3 {
@@ -8179,6 +8250,10 @@ fn interpolate_transform_matrix_suffix(from []TransformationStyleValue, to []Tra
 	mut from_matrix := FloatMatrix4x4.identity()
 	mut to_matrix := FloatMatrix4x4.identity()
 	for index in start_index .. from.len {
+		if !from[index].can_be_converted_to_matrix_without_reference_box()
+			|| !to[index].can_be_converted_to_matrix_without_reference_box() {
+			return none
+		}
 		from_component := from[index].to_matrix(none) or { return none }
 		to_component := to[index].to_matrix(none) or { return none }
 		from_matrix = cssom_multiply_transform_matrices(from_matrix, from_component)
@@ -8421,9 +8496,9 @@ fn interpolate_filter_function(calculation_context InterpolationCalculationConte
 				from_radius := from.radius or { zero }
 				to_radius := to.radius or { zero }
 				interpolated_radius := interpolate_style_value(calculation_context, from_radius, to_radius, delta, allow_discrete) or { return none }
-				transparent := StyleValue(ColorStyleValue.create(Color.rgba(0, 0, 0, 0)))
-				from_color_value := from.color or { transparent }
-				to_color_value := to.color or { transparent }
+				current_color := StyleValue(KeywordStyleValue.create(.currentcolor))
+				from_color_value := from.color or { current_color }
+				to_color_value := to.color or { current_color }
 				interpolated_color_value := interpolate_style_values_color(from_color_value, to_color_value, delta, none, color_context) or {
 					StyleValue(ColorStyleValue.create_from_color(Color.black(), .modern, none))
 				}
@@ -8463,9 +8538,11 @@ fn interpolate_filter_value_list(element &dom.Element, calculation_context Inter
 	for i := to_list.len; i < from_list.len; i++ {
 		to_list << (interpolation_filter_initial_value(from_list[i]) or { return none })
 	}
-	mut color_context := ColorResolutionContext{}
-	if layout_node := element.as_node().unsafe_layout_node() {
-		color_context = color_resolution_context_for_layout_node(layout_node)
+	mut color_context := calculation_context.color_resolution or { ColorResolutionContext{} }
+	if calculation_context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			color_context = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 	mut result := []FilterStyleValue{cap: from_list.len}
 	for i in 0 .. from_list.len {
@@ -8491,9 +8568,11 @@ pub fn interpolate_box_shadow(element &dom.Element, calculation_context Interpol
 	interpolation_extend_shadow_list(mut from_shadows, to_shadows)
 	interpolation_extend_shadow_list(mut to_shadows, from_shadows)
 
-	mut color_context := ColorResolutionContext{}
-	if layout_node := element.as_node().unsafe_layout_node() {
-		color_context = color_resolution_context_for_layout_node(layout_node)
+	mut color_context := calculation_context.color_resolution or { ColorResolutionContext{} }
+	if calculation_context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			color_context = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 
 	mut blur_context := calculation_context
@@ -8906,6 +8985,7 @@ fn filter_style_value_initial_value_for_accumulation(value FilterStyleValue) ?Fi
 				offset_x: filter_style_value_zero_length()
 				offset_y: filter_style_value_zero_length()
 				radius: filter_style_value_zero_length()
+				color: StyleValue(ColorStyleValue.create(Color.rgba(0, 0, 0, 0)))
 			})
 		}
 		FilterOperationHueRotate {
@@ -8953,15 +9033,16 @@ fn filter_style_value_add_optional_lengths(a ?StyleValue, b ?StyleValue) ?StyleV
 	return StyleValue(LengthStyleValue.create(Length.make_px(a_value + b_value)))
 }
 
-fn filter_style_value_accumulate_colors(underlying ?StyleValue, animated ?StyleValue) ?StyleValue {
-	underlying_value := underlying or { return animated }
-	animated_value := animated or { return underlying }
+fn filter_style_value_accumulate_colors(underlying ?StyleValue, animated ?StyleValue, context ColorResolutionContext) ?StyleValue {
+	current_color := StyleValue(KeywordStyleValue.create(.currentcolor))
+	underlying_value := underlying or { current_color }
+	animated_value := animated or { current_color }
 	// Keep out-of-gamut endpoints until the sampled color is interpolated.
 	// Adding quantized channels here both clamps too early and ignores alpha.
-	return composite_colors(underlying_value, animated_value, ColorResolutionContext{}) or { return animated }
+	return composite_colors(underlying_value, animated_value, context)
 }
 
-fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated FilterStyleValue) ?FilterStyleValue {
+fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated FilterStyleValue, context ColorResolutionContext) ?FilterStyleValue {
 	return match underlying {
 		FilterOperationBlur {
 			if animated is FilterOperationBlur {
@@ -9007,7 +9088,7 @@ fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated Fi
 		}
 		FilterOperationDropShadow {
 			if animated is FilterOperationDropShadow {
-				accumulated_color := filter_style_value_accumulate_colors(underlying.color, animated.color)
+				accumulated_color := filter_style_value_accumulate_colors(underlying.color, animated.color, context)
 				FilterStyleValue(FilterOperationDropShadow{
 					offset_x: filter_style_value_add_lengths(underlying.offset_x, animated.offset_x)
 					offset_y: filter_style_value_add_lengths(underlying.offset_y, animated.offset_y)
@@ -9025,6 +9106,10 @@ fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated Fi
 }
 
 pub fn accumulate_filter_function(underlying_list []FilterStyleValue, animated_list []FilterStyleValue) []FilterStyleValue {
+	return accumulate_filter_function_with_color_context(underlying_list, animated_list, ColorResolutionContext{})
+}
+
+fn accumulate_filter_function_with_color_context(underlying_list []FilterStyleValue, animated_list []FilterStyleValue, context ColorResolutionContext) []FilterStyleValue {
 	// https://drafts.csswg.org/filter-effects/#accumulation
 	// Accumulation of <filter-value-list>s follows the same matching and extending rules as interpolation, falling
 	// back to replace behavior if the lists do not match. Instead of interpolating matching <filter-function> pairs,
@@ -9056,18 +9141,28 @@ pub fn accumulate_filter_function(underlying_list []FilterStyleValue, animated_l
 
 	mut result := []FilterStyleValue{cap: max_size}
 	for i in 0 .. max_size {
-		accumulated := filter_style_value_accumulate_filter(extended_underlying[i], extended_animated[i]) or { return []FilterStyleValue{} }
+		accumulated := filter_style_value_accumulate_filter(extended_underlying[i], extended_animated[i], context) or { return []FilterStyleValue{} }
 		result << accumulated
 	}
 	return result
 }
 
 pub fn composite_value(property_id PropertyID, underlying_value &dom.StyleValue, animated_value &dom.StyleValue, composite_operation CompositeOperation) ?&dom.StyleValue {
+	return composite_value_with_color_context(property_id, underlying_value, animated_value, composite_operation, ColorResolutionContext{})
+}
+
+fn composite_value_with_color_context(property_id PropertyID, underlying_value &dom.StyleValue, animated_value &dom.StyleValue, composite_operation CompositeOperation, context ColorResolutionContext) ?&dom.StyleValue {
 	if composite_operation == .replace {
 		return none
 	}
 	underlying := style_value_logic_from_dom(property_id, underlying_value) or { return none }
 	animated := style_value_logic_from_dom(property_id, animated_value) or { return none }
+	if property_id in [.filter, .backdrop_filter] && composite_operation == .accumulate
+		&& underlying is FilterValueListStyleValue && animated is FilterValueListStyleValue {
+		filters := accumulate_filter_function_with_color_context(underlying.filter_value_list(), animated.filter_value_list(), context)
+		if filters.len == 0 { return none }
+		return dom_style_value_from_value_logic(StyleValue(FilterValueListStyleValue.create(filters)))
+	}
 	if property_id == .transform {
 		result := composite_transform_lists(underlying, animated, composite_operation) or {
 			return none
@@ -9655,7 +9750,7 @@ fn is_stacking_context_creating_value_boundary(property_id PropertyID, value ?&d
 
 fn property_rebuilds_accumulated_visual_contexts(property_id PropertyID) bool {
 	return match property_id {
-		.backface_visibility, .background_attachment, .clip, .filter, .mask_image, .mix_blend_mode,
+		.backdrop_filter, .backface_visibility, .background_attachment, .clip, .filter, .mask_image, .mix_blend_mode,
 		.opacity, .overflow_x, .overflow_y, .perspective, .perspective_origin, .rotate, .scale, .transform,
 		.transform_origin, .transform_style, .translate {
 			true
@@ -9794,11 +9889,19 @@ fn compute_property_invalidation_of_change(property_id PropertyID, old_value ?&d
 		return RequiredInvalidationAfterStyleChange.rebuild_layout_tree_from(.self)
 	}
 
+	// Marker boxes and their text are generated in the list item's own layout
+	// subtree, so updating their style requires rebuilding that subtree.
+	if property_id in [.list_style_type, .list_style_image, .list_style_position] {
+		return RequiredInvalidationAfterStyleChange.rebuild_layout_tree_from(.self)
+	}
+
 	if property_requires_full_invalidation(property_id) {
 		return required_invalidation_after_style_change_full()
 	}
 
-	if property_id in [.container_name, .container_type] {
+	if property_id in [.container_name, .container_type, .direction, .writing_mode] {
+		// Logical properties are mapped during the cascade, so inherited writing
+		// mode or direction changes require descendants to repeat that mapping.
 		invalidation.recompute_descendant_styles = true
 	}
 	// overflow:clip expands the existing visual clip by these margins. Layout
@@ -9960,6 +10063,10 @@ pub enum CSSPseudoClass as u8 {
 	seeking
 	buffering
 	stalled
+	valid
+	invalid
+	user_valid
+	user_invalid
 	other
 }
 
@@ -10006,6 +10113,10 @@ pub fn pseudo_class_name(pseudo_class CSSPseudoClass) string {
 		.seeking { 'seeking' }
 		.buffering { 'buffering' }
 		.stalled { 'stalled' }
+		.valid { 'valid' }
+		.invalid { 'invalid' }
+		.user_valid { 'user-valid' }
+		.user_invalid { 'user-invalid' }
 		.other { 'other' }
 	}
 }
@@ -10053,6 +10164,10 @@ fn pseudo_class_from_name(name string) CSSPseudoClass {
 		'seeking' { .seeking }
 		'buffering' { .buffering }
 		'stalled' { .stalled }
+		'valid' { .valid }
+		'invalid' { .invalid }
+		'user-valid' { .user_valid }
+		'user-invalid' { .user_invalid }
 		else { .other }
 	}
 }
@@ -10566,6 +10681,10 @@ fn css_pseudo_class_from_selector_pseudo_class(pseudo_class PseudoClass) CSSPseu
 		.seeking { .seeking }
 		.buffering { .buffering }
 		.stalled { .stalled }
+		.valid { .valid }
+		.invalid_state { .invalid }
+		.user_valid { .user_valid }
+		.user_invalid { .user_invalid }
 		// Boundary: the local invalidation property enum only contains pseudo
 		// classes that StyleInvalidationData.cpp uses for invalidation tracking.
 		else { .other }
@@ -10625,7 +10744,7 @@ fn simple_selector_for_invalidation(simple_selector &SimpleSelector) Invalidatio
 		.pseudo_element {
 			mut nested_selectors := []Selector{}
 			if simple_selector.pseudo_element().type_ == .slotted {
-				if argument_selector := simple_selector.pseudo_element().compound_selector {
+				if argument_selector := simple_selector.pseudo_element().argument_selector() {
 					nested_selectors << argument_selector
 				}
 			}
@@ -10868,7 +10987,8 @@ fn build_invalidation_sets_for_simple_selector_impl(selector InvalidationSimpleS
 				}
 				.link, .any_link, .local_link, .required, .optional, .read_only, .read_write, .hover, .focus,
 				.focus_visible, .focus_within, .active, .target, .host, .root,
-				.paused, .playing, .muted, .seeking, .buffering, .stalled {
+				.paused, .playing, .muted, .seeking, .buffering, .stalled, .valid, .invalid, .user_valid,
+				.user_invalid {
 					invalidation_set.set_needs_invalidate_pseudo_class(pseudo_class)
 				}
 				else {}
@@ -10933,7 +11053,7 @@ fn selector_contains_pseudo_class(selector Selector, pseudo_class CSSPseudoClass
 				}
 			} else if simple_selector.type_ == .pseudo_element
 				&& simple_selector.pseudo_element().type_ == .slotted {
-				if argument_selector := simple_selector.pseudo_element().compound_selector {
+				if argument_selector := simple_selector.pseudo_element().argument_selector() {
 					if selector_contains_pseudo_class(argument_selector, pseudo_class) {
 						return true
 					}
@@ -10978,8 +11098,17 @@ fn add_invalidation_sets_to_cover_scope_leakage_of_relative_selector_in_has_pseu
 	}
 }
 
+const retain_separate_invalidation_subject_set = os.getenv('VOX_RETAIN_SEPARATE_INVALIDATION_SUBJECT_SET') == '1'
+
 fn build_invalidation_sets_for_selector_impl(mut style_invalidation_data StyleInvalidationData, selector Selector, inside_nth_child_pseudo_class InsideNthChildPseudoClass, root_invalidation_plan &InvalidationPlan) InvalidationSet {
 	groups := selector_groups_for_invalidation(selector)
+	return build_invalidation_sets_for_selector_groups(mut style_invalidation_data, groups,
+		inside_nth_child_pseudo_class, root_invalidation_plan)
+}
+
+fn build_invalidation_sets_for_selector_groups(mut style_invalidation_data StyleInvalidationData,
+	groups []InvalidationSimpleSelectorGroup, inside_nth_child_pseudo_class InsideNthChildPseudoClass,
+	root_invalidation_plan &InvalidationPlan) InvalidationSet {
 	if groups.len == 0 {
 		return InvalidationSet{}
 	}
@@ -10990,13 +11119,24 @@ fn build_invalidation_sets_for_selector_impl(mut style_invalidation_data StyleIn
 
 	for index, group in groups {
 		is_rightmost := index == 0
+		mut needs_separate_subject_set := retain_separate_invalidation_subject_set
 		for simple_selector in group.simple_selectors {
-			in_has := simple_selector.type_ == .pseudo_class && simple_selector.pseudo_class == .has
-			collect_properties_used_in_has(simple_selector, mut style_invalidation_data, in_has)
+			if retain_separate_invalidation_subject_set || simple_selector.nested_selectors.len > 0 {
+				needs_separate_subject_set = true
+				in_has := simple_selector.type_ == .pseudo_class && simple_selector.pseudo_class == .has
+				collect_properties_used_in_has(simple_selector, mut style_invalidation_data, in_has)
+			}
 		}
 
 		invalidation_properties := build_invalidation_set_for_simple_selectors(group.simple_selectors, .no, mut style_invalidation_data, inside_nth_child_pseudo_class, root_invalidation_plan)
-		mut subject_match_set := build_invalidation_set_for_simple_selectors(group.simple_selectors, .yes, mut style_invalidation_data, inside_nth_child_pseudo_class, root_invalidation_plan)
+		// Only selector arguments can introduce properties that the subject
+		// match excludes (inside :not()). Ordinary compounds share the set.
+		subject_match_set := if needs_separate_subject_set {
+			build_invalidation_set_for_simple_selectors(group.simple_selectors, .yes,
+				mut style_invalidation_data, inside_nth_child_pseudo_class, root_invalidation_plan)
+		} else {
+			invalidation_properties
+		}
 		subject_matches_any := subject_match_set.is_empty() && simple_selector_group_matches_any(group.simple_selectors)
 
 		if is_rightmost {
@@ -11055,8 +11195,10 @@ pub fn (mut f CountingBloomFilter) clear() {
 	f.ancestor_visits.clear()
 	f.ancestor_hashes.clear()
 	f.record_ancestor_hashes = false
-	for i in 0 .. f.buckets.len {
-		f.buckets[i] = 0
+	// Every style update resets the 16K counters; a bounds-checked byte loop
+	// cost about 130K instructions per update.
+	if f.buckets.len > 0 {
+		unsafe { vmemset(f.buckets.data, 0, f.buckets.len) }
 	}
 }
 
@@ -11100,6 +11242,8 @@ pub struct MatchingRule {
 pub mut:
 	rule                         ?&CSSRule
 	sheet                        ?&CSSStyleSheet
+	// Namespace constraint of the target compound, including explicit prefixes.
+	// Retain the public field name for callers constructing matching rules.
 	default_namespace            ?string
 	selector                     Selector
 	style_sheet_index            uint
@@ -11247,11 +11391,16 @@ pub mut:
 	disjunctive_subject_masks_trusted_ bool
 	rules_by_animation_keyframes map[string]&KeyFrameSet
 	pseudo_subject_index_ready_ bool
-	pseudo_subject_rules_ map[PseudoElement]&RuleCache
+	pseudo_subject_index_ &PseudoSubjectRuleIndex = unsafe { nil }
+	// attribute_bucket_byte_pairs.v: selector summaries parallel to the
+	// rules_by_attribute_name buckets, recorded as rules are added.
+	attribute_bucket_summaries_ map[string][]AttributeBucketSummary
 }
 
 @[heap]
 pub struct StyleComputer {
+mut:
+	style_update_visitor_ StyleUpdateVisitor
 pub mut:
 	scroll_state_query_containers_ map[voidptr]&ScrollStateQueryContainer
 	relative_scroll_query_directions_ map[u64]u8
@@ -11388,10 +11537,6 @@ pub mut:
 }
 
 pub fn StyleComputer.get_animated_inherit_value(property_id PropertyID, abstract_element dom.AbstractElement) ?AnimatedInheritValue {
-	// This lookup runs once for every inherited property on every descendant.
-	// The public accessor returns an owning copy for API callers; style
-	// computation only needs one entry and must not clone the entire animation
-	// map (usually empty) dozens of times per element.
 	return animated_inherit_value_from_parent(property_id, parent_computed_properties(abstract_element))
 }
 
@@ -11410,6 +11555,7 @@ pub fn (mut s StyleComputer) reset_ancestor_filter() {
 pub fn (mut s StyleComputer) reset_has_result_cache() {
 	s.has_result_cache_.results.clear()
 	s.has_result_cache_.attempted_pseudo_classes.clear()
+	s.has_result_cache_.static_descendants_.clear()
 }
 
 
@@ -11651,7 +11797,7 @@ fn compute_text_align(mut properties ComputedProperties, abstract_element dom.Ab
 		if parent := abstract_element.element_to_inherit_style_from() {
 			if dom_computed := parent.computed_properties() {
 				if parent_computed := computed_properties_from_dom(dom_computed) {
-					parent_value := parent_computed.property(.text_align, .no) or { return }
+					parent_value := parent_computed.property(.text_align, .yes) or { return }
 					parent_keyword := computed_interpolation_style_value_keyword(parent_value) or {
 						return
 					}
@@ -11687,7 +11833,7 @@ fn compute_text_align(mut properties ComputedProperties, abstract_element dom.Ab
 		if parent := abstract_element.element_to_inherit_style_from() {
 			if dom_computed := parent.computed_properties() {
 				if parent_computed := computed_properties_from_dom(dom_computed) {
-					if parent_value := parent_computed.property(.text_align, .no) {
+					if parent_value := parent_computed.property(.text_align, .yes) {
 						parent_keyword := computed_interpolation_style_value_keyword(parent_value) or {
 							Keyword.start
 						}
@@ -11843,8 +11989,7 @@ fn (s &StyleComputer) compute_animated_custom_property_value(abstract_element do
 					value = resolve_computed_custom_property_keyword(abstract_element, name, resolved_keyword).materialize()
 				}
 			} else {
-				value = dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_with_presence(result,
-					SubstitutionFunctionsPresence{}, none)))
+				value = dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_after_substitution(result)))
 			}
 		}
 	}
@@ -11936,104 +12081,99 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 		samples.leave()
 		s.clear_computation_context_caches()
 	}
+	// Keep the sampled position fractional even though stored offsets use
+	// integer keys. Quantization otherwise changes intermediate CSS values.
+	progress := math.max(-9223372036854775808.0, math.min(9223372036854775807.0,
+		output_progress * 100.0 * animation_key_frame_key_scale_factor))
+	if key_frame_set.keyframes_by_key.len == 2 {
+		mut first_key := max_int
+		mut last_key := min_int
+		for key, _ in key_frame_set.keyframes_by_key {
+			if key < first_key { first_key = key }
+			if key > last_key { last_key = key }
+		}
+		first := key_frame_set.keyframes_by_key[first_key] or { return }
+		last := key_frame_set.keyframes_by_key[last_key] or { return }
+		if s.sample_two_animation_keyframes(abstract_element, effect, first, last,
+			first_key, last_key, progress, mut computed_properties, mut samples) {
+			return
+		}
+	}
 	mut keys := key_frame_set.keyframes_by_key.keys()
 	keys.sort()
-	progress := math.round(output_progress * 100.0 * animation_key_frame_key_scale_factor)
-	mut start_index := 0
-	if output_progress > 0 {
-		for i, key in keys {
-			if f64(key) <= progress {
-				start_index = i
+	mut frames := []ResolvedKeyFrame{cap: keys.len}
+	mut property_keyframes := map[PropertyID][]int{}
+	mut custom_property_keyframes := map[string][]int{}
+	mapping_context := LogicalAliasMappingContext{
+		writing_mode: computed_properties.writing_mode()
+		direction: computed_properties.direction()
+	}
+	for index, key in keys {
+		frame := key_frame_set.keyframes_by_key[key] or { return }
+		frames << frame
+		for property in keyframe_property_ids(frame) {
+			physical := map_logical_alias_to_physical_property(property, mapping_context)
+			if specifying := property_keyframes[physical] {
+				if specifying.last() != index { property_keyframes[physical] << index }
 			} else {
-				break
+				property_keyframes[physical] = [index]
 			}
 		}
-		if start_index >= keys.len - 1 {
-			start_index = keys.len - 2
+		for name, _ in frame.custom_properties { custom_property_keyframes[name] << index }
+		for name, _ in frame.use_initial_custom_properties {
+			if name !in frame.custom_properties { custom_property_keyframes[name] << index }
 		}
 	}
-	start_key := keys[start_index]
-	end_key := keys[start_index + 1]
-	start_keyframe := key_frame_set.keyframes_by_key[start_key] or { return }
-	end_keyframe := key_frame_set.keyframes_by_key[end_key] or { return }
-	mut interval_progress := (progress - f64(start_key)) / f64(end_key - start_key)
-	mut keyframe_easing := effect.default_easing
-	if easing := start_keyframe.easing {
-		match easing {
-			EasingFunction { keyframe_easing = easing }
-			UnresolvedKeyframeEasing {
-				if resolved_easing := resolve_keyframe_easing(easing.value, abstract_element) {
-					keyframe_easing = resolved_easing
-				}
-			}
-		}
-	}
-	interval_progress = keyframe_easing.evaluate_at(interval_progress, false)
 
-	start_values := s.compute_keyframe_values(abstract_element, start_keyframe, computed_properties)
-	end_values := s.compute_keyframe_values(abstract_element, end_keyframe, computed_properties)
-	mut final_values := map[PropertyID]&dom.StyleValue{}
-	if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
-		final_keyframe := key_frame_set.keyframes_by_key[keys.last()] or { end_keyframe }
-		final_values = s.compute_keyframe_values(abstract_element, final_keyframe, computed_properties)
+	// Compute each needed endpoint once before installing any samples. A
+	// frame that only declares an unrelated property cannot split an interval.
+	mut needed_frames := map[int]bool{}
+	for _, specifying in property_keyframes {
+		if specifying.len < 2 { continue }
+		start, end := animation_property_keyframe_interval(keys, specifying, progress)
+		needed_frames[start] = true
+		needed_frames[end] = true
+		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
+			needed_frames[specifying.last()] = true
+		}
+	}
+	mut keyframe_values := map[int]&map[PropertyID]&dom.StyleValue{}
+	for index, _ in needed_frames {
+		values := s.compute_keyframe_values(abstract_element, frames[index], computed_properties)
+		keyframe_values[index] = &values
 	}
 	s.clear_computation_context_caches()
-	for property_id, initial_start in start_values {
-		mut start := unsafe { initial_start }
-		mut end := unsafe { initial_start }
-		if end_value := end_values[property_id] {
-			end = unsafe { end_value }
+	color_context := ColorResolutionContext.for_computed_properties(computed_properties, abstract_element.document())
+	for property_id, specifying in property_keyframes {
+		if specifying.len < 2 { continue }
+		start_index, end_index := animation_property_keyframe_interval(keys, specifying, progress)
+		start_keyframe := frames[start_index]
+		end_keyframe := frames[end_index]
+		interval_progress := animation_keyframe_interval_progress(effect, start_keyframe,
+			keys[start_index], keys[end_index], progress, abstract_element)
+		start_values := keyframe_values[start_index] or { continue }
+		end_values := keyframe_values[end_index] or { continue }
+		start_value := if value := (*start_values)[property_id] { ?&dom.StyleValue(value) } else { none }
+		end_value := if value := (*end_values)[property_id] { ?&dom.StyleValue(value) } else { none }
+		mut final_value := ?&dom.StyleValue(none)
+		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
+			if final_values := keyframe_values[specifying.last()] {
+				if value := (*final_values)[property_id] { final_value = value }
+			}
 		}
-		if !effect.is_css_transition && computed_properties.is_property_important(property_id) {
-			continue
-		}
-		// Rust css/animation.rs::apply_animation_batch keeps each sampled result
-		// as the underlying value for the next effect in composite order.
-		underlying := computed_properties.property(property_id, .yes) or { continue }
-		start_operation := if property_id in start_keyframe.use_initial_properties { CompositeOperation.replace } else { start_keyframe.composite or { effect.composite } }
-		end_operation := if property_id in end_keyframe.use_initial_properties { CompositeOperation.replace } else { end_keyframe.composite or { effect.composite } }
-		if composited := composite_value(property_id, underlying, start, start_operation) {
-			start = composited
-		}
-		if composited := composite_value(property_id, underlying, end, end_operation) {
-			end = composited
-		}
-		if final_value := final_values[property_id] {
-			start = accumulate_animation_iterations(property_id, start, final_value, effect.current_iteration)
-			end = accumulate_animation_iterations(property_id, end, final_value, effect.current_iteration)
-		}
-		if interpolated := interpolate_property(abstract_element.element(), property_id, start, end, interval_progress, .yes) {
-			installed := samples.adopt(interpolated)
-			persistent := platform.enter_persistent()
-			computed_properties.set_animated_property(property_id, installed, if effect.is_css_transition {
-				AnimatedPropertyResultOfTransition.yes
-			} else {
-				AnimatedPropertyResultOfTransition.no
-			}, .no)
-			platform.leave_persistent(persistent)
-		} else {
-			hidden := dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.hidden)))
-			persistent := platform.enter_persistent()
-			computed_properties.set_animated_property(.visibility, hidden, .no, .no)
-			platform.leave_persistent(persistent)
-		}
+		apply_animation_property_interval(abstract_element, effect, property_id, &start_keyframe,
+			&end_keyframe, start_value, end_value, final_value, interval_progress, mapping_context,
+			color_context, mut computed_properties, mut samples)
 	}
 
-	mut custom_property_names := map[string]bool{}
-	for name, _ in start_keyframe.custom_properties {
-		custom_property_names[name] = true
-	}
-	for name, _ in start_keyframe.use_initial_custom_properties {
-		custom_property_names[name] = true
-	}
-	for name, _ in end_keyframe.custom_properties {
-		custom_property_names[name] = true
-	}
-	for name, _ in end_keyframe.use_initial_custom_properties {
-		custom_property_names[name] = true
-	}
 	base := custom_property_animation_base(abstract_element)
-	for name, _ in custom_property_names {
+	for name, specifying in custom_property_keyframes {
+		if specifying.len < 2 { continue }
+		start_index, end_index := animation_property_keyframe_interval(keys, specifying, progress)
+		start_keyframe := frames[start_index]
+		end_keyframe := frames[end_index]
+		interval_progress := animation_keyframe_interval_progress(effect, start_keyframe,
+			keys[start_index], keys[end_index], progress, abstract_element)
 		if !effect.is_css_transition {
 			if base_data := base {
 				if property := base_data.get_property(name) {
@@ -12064,7 +12204,7 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 			end = composited
 		}
 		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
-			last_keyframe := key_frame_set.keyframes_by_key[keys.last()] or { end_keyframe }
+			last_keyframe := frames[specifying.last()]
 			last_specified := last_keyframe.custom_properties[name] or { base_underlying }
 			last := s.compute_animated_custom_property_value(abstract_element, computed_properties, name, last_specified)
 			start = accumulate_custom_property_iterations(start, last, effect.current_iteration)
@@ -12168,7 +12308,12 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 	properties.root_font_metrics_depend_on_viewport_metrics_ = s.root_element_font_metrics_depend_on_viewport_metrics
 	properties.subject_element_ = abstract_element.element()
 	properties.subject_is_pseudo_ = abstract_element.pseudo_element() != none
-	properties.position_try_reference_scope_ = position_try_reference_scope(abstract_element,cascaded_properties)
+	// Only a declared fallback can reference a different tree's scope. For
+	// other styles, the lookup can use the subject's own scope on demand.
+	if retain_eager_position_try_reference_scope
+		|| cascaded_properties.winning_entry_index(.position_try_fallbacks) >= 0 {
+		properties.position_try_reference_scope_ = position_try_reference_scope(abstract_element, cascaded_properties)
+	}
 	properties.position_try_was_rendered_ = position_try_target_has_geometry(abstract_element)
 	if old_dom := abstract_element.computed_properties() {
 		if old := computed_properties_from_dom(old_dom) {
@@ -12218,19 +12363,32 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 	record_diagnostic_instruction_scope(14, key_scope_start)
 	if !reused_longhands {
 		loop_scope_start := begin_diagnostic_instruction_scope()
-		for property_id in computed_interpolation_property_computation_order() {
+		// The cascade reads the parent's animation store while updating the child.
+		// An ordinary parent has no animated longhands to inherit.
+		check_animated_inheritance := if parent := inherited_computed {
+			retain_repeated_inherited_parent || parent.has_animated_properties()
+		} else { false }
+		order := computed_interpolation_property_computation_order()
+		schedule := computed_property_schedule(cascaded_properties)
+		for offset := schedule.next_offset(0); offset < order.len; offset = schedule.next_offset(offset + 1) {
+			property_id := order[offset]
 			property_index := int(property_id) - int(first_longhand_property_id())
 			has_cascaded_property := cascaded_properties.contained_properties_cache_[int(property_id)] != 0
 			if !has_cascaded_property
 				&& computed_interpolation_default_work_cache[property_index] == 0 {
 				continue
 			}
-			property_is_inherited := computed_interpolation_is_inherited_property(property_id)
+			computation_flags := if use_computed_property_order_flags {
+				unsafe { computed_property_order_flags[offset] }
+			} else { u8(0) }
+			property_is_inherited := if use_computed_property_order_flags {
+				computation_flags & computation_inherited_property != 0
+			} else { computed_interpolation_is_inherited_property(property_id) }
 			// A non-inherited property's default is computed from the same generated
 			// initial value on every element. Cache that typed result after the first
 			// element; inherited defaults remain element-dependent through their parent.
 			can_reuse_default_computed_value := !has_cascaded_property && !property_is_inherited
-				&& property_requires_computation_with_initial_value(property_id)
+				&& property_requires_initial_computation(property_id, computation_flags)
 			if can_reuse_default_computed_value {
 				cached_default := computed_interpolation_default_computed_value_cache[property_index]
 				if cached_default != unsafe { nil } {
@@ -12252,7 +12410,9 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 					properties.set_property_important(property_id, .yes)
 				}
 				value = active_cascaded_property.value
-				requires_computation = property_requires_computation_with_cascaded_value(property_id)
+				requires_computation = if use_computed_property_order_flags {
+					computation_flags & computation_with_cascaded_value != 0
+				} else { property_requires_computation_with_cascaded_value(property_id) }
 				if property_id == .font_size {
 					properties.set_raw_cascaded_font_size(active_cascaded_property.value)
 				}
@@ -12283,36 +12443,42 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 						properties.set_font_metrics_depend_on_viewport_metrics()
 					}
 				}
-				requires_computation = property_requires_computation_with_inherited_value(property_id)
-				if animated_inherit := StyleComputer.get_animated_inherit_value(property_id, abstract_element) {
-					properties.set_animated_property(property_id, animated_inherit.value, animated_inherit.is_result_of_transition, .yes)
+				requires_computation = if use_computed_property_order_flags {
+					computation_flags & computation_with_inherited_value != 0
+				} else { property_requires_computation_with_inherited_value(property_id) }
+				if check_animated_inheritance {
+					animated_inherit := if retain_repeated_inherited_parent {
+						StyleComputer.get_animated_inherit_value(property_id, abstract_element)
+					} else {
+						animated_inherit_value_from_parent(property_id, inherited_computed)
+					}
+					if animation := animated_inherit {
+						properties.set_animated_property(property_id, animation.value,
+							animation.is_result_of_transition, .yes)
+					}
 				}
 			}
 
+			mut uses_specified_value := has_cascaded_property && !should_inherit
 			if style_value := value {
 				// Inheritance may have replaced the value; classify that result afresh.
 				keyword := computed_interpolation_style_value_keyword(style_value) or { Keyword.invalid }
 				if keyword == .initial || keyword == .unset || (should_inherit && !inherited_source_available) {
 					value = computed_interpolation_property_initial_value(property_id)
-					requires_computation = property_requires_computation_with_initial_value(property_id)
+					requires_computation = property_requires_initial_computation(property_id, computation_flags)
+					uses_specified_value = false
 				}
 			} else {
 				value = computed_interpolation_property_initial_value(property_id)
-				requires_computation = property_requires_computation_with_initial_value(property_id)
+				requires_computation = property_requires_initial_computation(property_id, computation_flags)
+				uses_specified_value = false
 			}
 
 			style_value := value or { continue }
-			mut depends_on_inherited_info := false
-			if property_id == .font_weight || property_id == .font_size {
-				keyword := computed_interpolation_style_value_keyword(style_value) or { Keyword.invalid }
-				depends_on_inherited_info = (property_id == .font_weight
-					&& keyword in [.bolder, .lighter])
-					|| (property_id == .font_size && keyword in [.larger, .smaller])
-			}
-			if length := computed_interpolation_length_from_dom_style_value(style_value) {
-				depends_on_inherited_info = depends_on_inherited_info || length.is_font_relative()
-			}
-			if depends_on_inherited_info {
+			// Scalar font dependencies may take a fast path outside length
+			// resolution. Initial and inherited values have separate paths.
+			retained_dependency := uses_specified_value && specified_value_depends_on_inherited_info(property_id, style_value, requires_computation)
+			if retained_dependency {
 				properties.add_inheritance_dependent_specified_value(property_id, style_value)
 			}
 			mut computed_value := unsafe { style_value }
@@ -12340,6 +12506,10 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 				context_scope_start := begin_diagnostic_instruction_scope()
 				mut computation_context := s.get_computation_context_for_property(property_id, properties, abstract_element)
 				computation_context.reset_viewport_metric_dependency_tracking()
+				track_relative_lengths := uses_specified_value && !retained_dependency
+				container_length_resolutions := if track_relative_lengths {
+					computation_context.length_resolution_context.container_length_resolution_count()
+				} else { u32(0) }
 				record_diagnostic_instruction_scope(16, context_scope_start)
 				value_scope_start := begin_diagnostic_instruction_scope()
 				if can_reuse_default_computed_value {
@@ -12354,6 +12524,13 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 						computation_context, 1.0)
 				}
 				record_diagnostic_instruction_scope(17, value_scope_start)
+				// Length resolution records the dependencies of compound values
+				// while computing them, including relative terms inside calc().
+				if track_relative_lengths
+					&& (computation_context.did_resolve_font_relative_length
+						|| computation_context.length_resolution_context.container_length_resolution_count() != container_length_resolutions) {
+					properties.add_inheritance_dependent_specified_value(property_id, style_value)
+				}
 				if computation_context.did_resolve_font_relative_length {
 					properties.font_input_depends_on_font_size_ = true
 				}
@@ -12448,17 +12625,27 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 	}
 	adjust_chromium_input_placeholder_style(mut properties, abstract_element)
 
+	parent_style_in_display_none_subtree := if parent_style := inherited_computed {
+		parent_style.in_display_none_subtree_
+	} else {
+		false
+	}
 	if s.css_transition_storage_ != unsafe { nil } {
 		mut transition_storage := s.css_transition_storage_
 		compute_transitioned_properties(properties, abstract_element, mut transition_storage)
 		if old_dom_style := abstract_element.computed_properties() {
 			if old_style := computed_properties_from_dom(old_dom_style) {
 				initial_fallback := s.position_try_override_ != none && !properties.position_try_was_rendered_
-				if !initial_fallback { s.start_needed_transitions(old_style, mut properties, abstract_element) }
+				if !initial_fallback && !old_style.in_display_none_subtree_
+					&& !parent_style_in_display_none_subtree {
+					s.start_needed_transitions(old_style, mut properties, abstract_element)
+				}
 			}
 		}
 		restore_cancelled_transition_samples(mut properties,abstract_element,transition_storage,underlying_transition_samples)
 	}
+	properties.in_display_none_subtree_ = parent_style_in_display_none_subtree
+		|| properties.display().is_none()
 
 	return properties
 }
@@ -12760,7 +12947,13 @@ fn html_input_element_adjust_computed_style(mut properties ComputedProperties, e
 	// For web compatibility, these are the one-line plain-text controls used by
 	// HTMLInputElement::is_single_line(). URL is intentionally not in this set.
 	if type_ in ['text', 'search', 'password', 'email', 'tel', 'number'] {
+		height := properties.property(.height, .yes) or { return }
+		if computed_interpolation_style_value_keyword(height) or { Keyword.invalid } != .auto {
+			return
+		}
 		current_line_height := properties.line_height().to_double()
+		// Keep the existing compatibility threshold for auto-height controls.
+		// The normal keyword still resolves to the selected face's metrics.
 		minimum_line_height := properties.font_size().to_double() * computed_properties_normal_line_height_scale
 		if current_line_height < minimum_line_height {
 			if parsed := parse_css_value_logic(.line_height, 'normal') {
@@ -12823,19 +13016,52 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 		}
 		return
 	}
-	mut defined_names := map[string]bool{}
-	for animation_properties in animation_definitions {
-		defined_names[animation_properties.name] = true
-		if existing := storage.animation(abstract_element, animation_properties.name) {
-			mut animation := unsafe { existing }
-			mut effect := unsafe { &KeyframeEffect(animation.effect_) }
-			effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
-			animation.apply_css_properties(animation_properties)
+	mut existing_animations := storage.animations_for(abstract_element)
+	mut new_animations := []&CSSAnimation{cap: animation_definitions.len}
+	mut in_display_none_subtree := ?bool(none)
+	// Match from the end, consuming the last matching old occurrence once.
+	// Thus changing "a" to "a, a" keeps the old animation in the second slot.
+	for index := animation_definitions.len - 1; index >= 0; index-- {
+		animation_properties := animation_definitions[index]
+		mut matching_index := -1
+		for old_index := existing_animations.len - 1; old_index >= 0; old_index-- {
+			if existing_animations[old_index].animation_name() == animation_properties.name {
+				matching_index = old_index
+				break
+			}
+		}
+		if matching_index >= 0 {
+			mut animation := existing_animations[matching_index]
+			existing_animations.delete(matching_index)
+			if animation.effect_ != unsafe { nil } {
+				mut effect := animation.effect_
+				effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
+				animation.apply_css_properties(animation_properties)
+			}
+			animation.set_animation_name_index(animation_properties.name_index)
+			new_animations << animation
+			continue
+		}
+
+		// Only new animations need this ancestry walk. Use the style being
+		// computed for the target, since its stored style still belongs to the
+		// previous change event, and follow flat-tree inheritance for parents.
+		if in_display_none_subtree == none {
+			mut hidden := computed_properties.display().is_none()
+			if !hidden {
+				if parent := abstract_element.element_to_inherit_style_from() {
+					hidden = parent.element().as_node().has_inclusive_ancestor_with_display_none_ignoring_animations()
+				}
+			}
+			in_display_none_subtree = hidden
+		}
+		if in_display_none_subtree or { false } {
 			continue
 		}
 
 		mut animation := CSSAnimation.create()
 		animation.set_animation_name(animation_properties.name)
+		animation.set_animation_name_index(animation_properties.name_index)
 		animation.set_owning_element(abstract_element)
 		animation.start_time_ = s.animation_time_ms_
 		mut effect := KeyframeEffect.create()
@@ -12844,9 +13070,11 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 
 		effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
 		effect.set_target(abstract_element)
-		storage.set(abstract_element, animation_properties.name, animation)
+		new_animations << animation
 	}
-	storage.remove_animations_not_named(abstract_element, defined_names)
+	for mut animation in existing_animations { animation.cancel() }
+	new_animations.reverse_in_place()
+	storage.set_animations(abstract_element, new_animations)
 }
 
 pub fn (s &StyleComputer) should_reject_with_ancestor_filter(selector Selector) bool {
@@ -12887,8 +13115,7 @@ fn (value ComputedCustomPropertyValue) materialize() &dom.StyleValue {
 	return match value.kind {
 		.existing { value.existing_value }
 		.substituted {
-			mut result := dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_with_presence(
-				value.tokens, SubstitutionFunctionsPresence{}, none)))
+			mut result := dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_after_substitution(value.tokens)))
 			result.base_url = value.base_url
 			result
 		}
@@ -13052,6 +13279,18 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 	}
 
 	return match property_id {
+		.touch_action {
+			// Only the computed value collapses the complete pan/pinch set.
+			if typed_absolutized_value is StyleValueList
+				&& typed_absolutized_value.size() == 3
+				&& typed_absolutized_value.value_at(0, false).to_keyword() == .pan_x
+				&& typed_absolutized_value.value_at(1, false).to_keyword() == .pan_y
+				&& typed_absolutized_value.value_at(2, false).to_keyword() == .pinch_zoom {
+				dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.manipulation)))
+			} else {
+				absolutized_value
+			}
+		}
 		.shape_outside { dom_style_value_from_value_logic(shape_outside_without_default_box(typed_absolutized_value)) }
 		.text_emphasis_style { compute_text_emphasis_style(absolutized_value, property_source.get(.writing_mode)) }
 		.animation_range_start, .animation_range_end { compute_animation_range_endpoint(absolutized_value, property_id == .animation_range_start) }
@@ -13076,6 +13315,22 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 		.border_inline_end_width, .border_inline_start_width, .border_left_width,
 		.border_right_width, .border_top_width, .column_rule_width, .outline_width {
 			StyleComputer.compute_border_or_outline_width(absolutized_value, device_pixels_per_css_pixel, computation_context)
+		}
+		.border_spacing {
+			if typed_absolutized_value is StyleValueList {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(StyleValue(StyleValueList.create(
+					[typed_absolutized_value, typed_absolutized_value], .space, .yes)))
+			}
+		}
+		.contain {
+			collapsed := collapse_computed_containment_list(typed_absolutized_value)
+			if collapsed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(collapsed)
+			}
 		}
 		.corner_bottom_left_shape, .corner_bottom_right_shape, .corner_end_end_shape,
 		.corner_end_start_shape, .corner_start_end_shape, .corner_start_start_shape,
@@ -13149,13 +13404,111 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 		.position_area {
 			StyleComputer.compute_position_area(absolutized_value)
 		}
-		.scrollbar_color, .tab_size, .transform_origin, .vertical_align {
+		.stroke_dashoffset, .stroke_width {
+			computed := compute_svg_number_as_length(typed_absolutized_value)
+			if computed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(computed)
+			}
+		}
+		.stroke_dasharray {
+			computed := compute_svg_dasharray_numbers_as_lengths(typed_absolutized_value)
+			if computed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(computed)
+			}
+		}
+		.transform_origin {
+			computed := compute_transform_origin_keywords(typed_absolutized_value)
+			if computed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(computed)
+			}
+		}
+		.scrollbar_color, .tab_size, .vertical_align {
 			StyleComputer.compute_absolutized_value(property_id, absolutized_value, computation_context)
 		}
 		else {
 			absolutized_value
 		}
 	}
+}
+
+// https://drafts.csswg.org/css-transforms/#transform-origin-property
+fn compute_transform_origin_keywords(value StyleValue) StyleValue {
+	if value !is StyleValueList {
+		return value
+	}
+	list := value as StyleValueList
+	if !list.values_.any(it.to_keyword() in [.left, .top, .center, .right, .bottom]) {
+		return value
+	}
+	mut offsets := []StyleValue{cap: list.values_.len}
+	for offset in list.values_ {
+		keyword := offset.to_keyword()
+		if keyword in [.left, .top, .center, .right, .bottom] {
+			percentage := match keyword {
+				.left, .top { 0.0 }
+				.center { 50.0 }
+				else { 100.0 }
+			}
+			offsets << StyleValue(PercentageStyleValue.create(Percentage.new(percentage)))
+		} else {
+			offsets << offset
+		}
+	}
+	return StyleValue(StyleValueList.create(offsets, list.separator_, list.collapsible_))
+}
+
+// https://drafts.csswg.org/css-contain-2/#contain-property
+fn collapse_computed_containment_list(value StyleValue) StyleValue {
+	if value !is StyleValueList {
+		return value
+	}
+	list := value as StyleValueList
+	mut contains_size := false
+	mut contains_layout := false
+	mut contains_style := false
+	mut contains_paint := false
+	for containment in list.values_ {
+		match containment.to_keyword() {
+			.size { contains_size = true }
+			.layout { contains_layout = true }
+			.style { contains_style = true }
+			.paint { contains_paint = true }
+			else { return value }
+		}
+	}
+	if !contains_layout || !contains_style || !contains_paint {
+		return value
+	}
+	return StyleValue(KeywordStyleValue.create(if contains_size { Keyword.strict } else { Keyword.content }))
+}
+
+// SVG numbers measure user units and compute to absolute CSS pixel lengths.
+fn compute_svg_number_as_length(value StyleValue) StyleValue {
+	if value is NumberStyleValue {
+		return StyleValue(LengthStyleValue.create(Length.make_px(value.number())))
+	}
+	return value
+}
+
+fn compute_svg_dasharray_numbers_as_lengths(value StyleValue) StyleValue {
+	if value !is StyleValueList {
+		return value
+	}
+	list := value as StyleValueList
+	if !list.values_.any(it is NumberStyleValue) {
+		return value
+	}
+	mut dashes := []StyleValue{cap: list.values_.len}
+	for dash in list.values_ {
+		dashes << compute_svg_number_as_length(dash)
+	}
+	return StyleValue(StyleValueList.create(dashes, list.separator_, list.collapsible_))
 }
 
 fn style_computation_inheritance_parent(computation_context ComputationContext) ?dom.AbstractElement {
@@ -13542,14 +13895,14 @@ pub fn StyleComputer.compute_math_depth(absolutized_value &dom.StyleValue, inher
 	// - If the specified value of math-depth is auto-add and the inherited value of math-style is compact
 	//   then the computed value of math-depth of the element is its inherited value plus one.
 	if parsed_value.to_keyword() == .auto_add && inherited_math_style == .compact {
-		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(i64(inherited_math_depth + 1))))
+		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(saturating_math_depth_add(i64(inherited_math_depth), 1))))
 	}
 
 	// - If the specified value of math-depth is of the form add(<integer>) then the computed value of
 	//   math-depth of the element is its inherited value plus the specified integer.
 	if parsed_value is FunctionStyleValue {
-		depth := inherited_math_depth + int(int_from_style_value(parsed_value.value()))
-		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(i64(depth))))
+		depth := saturating_math_depth_add(i64(inherited_math_depth), int_from_style_value(parsed_value.value()))
+		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(depth)))
 	}
 
 	// - If the specified value of math-depth is of the form <integer> then the computed value of math-depth
@@ -14168,55 +14521,85 @@ pub fn (s &StyleComputer) build_matching_rule_set(abstract_element dom.AbstractE
 	return style_computer_build_matching_rule_set_impl(s, abstract_element, mut attempted_pseudo_class_matches, did_match_any_pseudo_element_rules, mode, scope)
 }
 
-// The preliminary writing-mode/direction cascade is needed only when a declaration
-// may map logical longhands. The complete cascade still computes both properties.
-// HTML presentational hints use physical longhands; other namespaces stay conservative.
-fn declaration_may_have_logical_aliases(declaration &CSSStyleProperties) bool {
-	_ = declaration_style_properties(declaration)
-	return declaration.typed_may_have_logical_aliases_
+const retain_preliminary_flow_cascade = os.getenv('VOX_RETAIN_PRELIMINARY_FLOW_CASCADE') == '1'
+const inherited_flow_diagnostics = os.getenv('VOX_INHERITED_FLOW_DIAGNOSTICS') == '1'
+
+__global (
+	inherited_flow_cascades_skipped u64
+	inherited_flow_cascades_reported u64
+)
+
+struct LogicalMappingInputs {
+mut:
+	has_logical_aliases bool
+	needs_flow_cascade bool
 }
 
-fn matching_rules_may_have_logical_aliases(rules []ScopedMatchingRule) bool {
+fn (mut inputs LogicalMappingInputs) add_declaration(declaration &CSSStyleProperties) {
+	cache := typed_declaration_properties(declaration)
+	inputs.has_logical_aliases = inputs.has_logical_aliases || cache.may_have_logical_aliases
+	inputs.needs_flow_cascade = inputs.needs_flow_cascade || cache.flow_context_properties.len != 0
+}
+
+fn (mut inputs LogicalMappingInputs) add_rules(rules []ScopedMatchingRule) {
 	for scoped_rule in rules {
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := rule.style() or { continue }
-		if declaration_may_have_logical_aliases(declaration) {
-			return true
+		inputs.add_declaration(declaration)
+		if inputs.has_logical_aliases && inputs.needs_flow_cascade {
+			break
 		}
 	}
-	return false
 }
 
-fn cascade_may_have_logical_aliases(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) bool {
+fn cascade_logical_mapping_inputs(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) LogicalMappingInputs {
+	// Other namespaces can contribute writing-mode and direction through
+	// presentational hints. HTML's directionality rules are stylesheet rules.
 	if !abstract_element.element().is_html_element() {
-		return true
+		return LogicalMappingInputs{has_logical_aliases: true, needs_flow_cascade: true}
 	}
-	if matching_rules_may_have_logical_aliases(matching_rule_set.user_agent_rules)
-		|| matching_rules_may_have_logical_aliases(matching_rule_set.user_rules) {
-		return true
+	mut inputs := LogicalMappingInputs{needs_flow_cascade: retain_preliminary_flow_cascade}
+	inputs.add_rules(matching_rule_set.user_agent_rules)
+	if inputs.has_logical_aliases && inputs.needs_flow_cascade {
+		return inputs
+	}
+	inputs.add_rules(matching_rule_set.user_rules)
+	if inputs.has_logical_aliases && inputs.needs_flow_cascade {
+		return inputs
 	}
 	for layer in matching_rule_set.author_rules {
-		if matching_rules_may_have_logical_aliases(layer.rules) {
-			return true
+		inputs.add_rules(layer.rules)
+		if inputs.has_logical_aliases && inputs.needs_flow_cascade {
+			return inputs
 		}
 	}
 	if abstract_element.pseudo_element() == none {
 		if inline_declaration := inline_style_for_abstract_element(abstract_element) {
-			if declaration_may_have_logical_aliases(inline_declaration) {
-				return true
-			}
+			inputs.add_declaration(inline_declaration)
 		}
 	}
-	return false
+	return inputs
 }
 
 fn (s &StyleComputer) logical_alias_context_for_cascade(abstract_element dom.AbstractElement, mode ComputeStyleMode, matching_rule_set MatchingRuleSet) LogicalAliasMappingContext {
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_logical_mapping')
 	defer { load_instruction_stage.finish() }
-	if cascade_may_have_logical_aliases(abstract_element, matching_rule_set) {
+	inputs := cascade_logical_mapping_inputs(abstract_element, matching_rule_set)
+	if !inputs.has_logical_aliases {
+		// The complete cascade still computes both properties.
+		return LogicalAliasMappingContext{}
+	}
+	if inputs.needs_flow_cascade || s.position_try_override_ != none {
 		return s.compute_logical_alias_mapping_context(abstract_element, mode, matching_rule_set)
 	}
-	// This context will not be consumed: the cascade has no logical aliases.
+	// Neither flow property has a local declaration. Read the parent's
+	// effective values, including any animation, as the cascade would.
+	if inherited_flow_diagnostics {
+		inherited_flow_cascades_skipped++
+	}
+	if parent := parent_computed_properties(abstract_element) {
+		return LogicalAliasMappingContext{writing_mode: parent.writing_mode(), direction: parent.direction()}
+	}
 	return LogicalAliasMappingContext{}
 }
 
@@ -14276,16 +14659,16 @@ fn custom_property_from_style_property(property StyleProperty) dom.CSSCustomProp
 	}
 }
 
-fn cascade_custom_properties_from_declaration(declaration &CSSStyleProperties, mut values map[string]dom.CSSCustomProperty_, mut important_values map[string]dom.CSSCustomProperty_) {
-	for name, style_property in declaration.custom_properties {
-		typed := typed_style_value_logic_from_dom(style_property.value)
+fn cascade_custom_properties_from_declaration(declaration &CSSStyleProperties, mut values map[string]StyleProperty,
+	mut important_values map[string]StyleProperty) {
+	for name, property in declaration.custom_properties {
+		typed := typed_style_value_logic_from_dom(property.value)
 		if value := typed {
 			if value.to_keyword() == .revert_layer {
 				continue
 			}
 		}
-		property := custom_property_from_style_property(style_property)
-		if property.important {
+		if property.important == .yes {
 			important_values[name] = property
 		}
 		values[name] = property
@@ -14397,8 +14780,9 @@ fn custom_cascade_inline_declaration(element dom.AbstractElement) ?&CSSStyleProp
 	return inline_style_for_abstract_element(element)
 }
 
-fn cascade_custom_properties(abstract_element dom.AbstractElement, rules []ScopedMatchingRule, mut values map[string]dom.CSSCustomProperty_) {
-	mut important_values := map[string]dom.CSSCustomProperty_{}
+fn cascade_custom_properties(abstract_element dom.AbstractElement, rules []ScopedMatchingRule,
+	mut values map[string]StyleProperty) {
+	mut important_values := map[string]StyleProperty{}
 	for scoped_rule in rules {
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := custom_cascade_rule_declaration(rule) or { continue }
@@ -14530,7 +14914,9 @@ fn has_cascaded_custom_property_declarations(abstract_element dom.AbstractElemen
 	return false
 }
 
-fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) {
+const retain_unchanged_custom_property_publication = os.getenv('VOX_RETAIN_UNCHANGED_CUSTOM_PROPERTY_PUBLICATION') == '1'
+
+fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) ?&dom.CSSCustomPropertyData_ {
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_custom_properties')
 	defer { load_instruction_stage.finish() }
 	diagnostic_scope_start := begin_diagnostic_instruction_scope()
@@ -14550,9 +14936,11 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 		if parent := abstract_element.element_to_inherit_style_from() {
 			inherited = inheritable_custom_property_data(parent)
 		}
-		mut mutable_element := abstract_element
-		mutable_element.set_custom_property_data(inherited)
-		return
+		if retain_unchanged_custom_property_publication
+			|| !optional_custom_property_data_identity_equal(previous_data, inherited) {
+			abstract_element.set_custom_property_data(inherited)
+		}
+		return previous_data
 	}
 	// Resolve inheritance before entering temporary storage: inheritable() can
 	// publish a generation-checked cache on the parent's environment.
@@ -14566,59 +14954,61 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 		platform.ThreadScratchScope{}
 	}
 	defer { scratch.finish() }
-	mut had_animation_overlay := false
-	mut animated_values := map[string]dom.CSSCustomProperty_{}
-	if existing := abstract_element.custom_property_data() {
-		if existing.is_animation_overlay() {
-			had_animation_overlay = true
-			animated_values = existing.own_values
-		}
-	}
-	mut cascaded_all := map[string]dom.CSSCustomProperty_{}
+	mut cascaded_all := map[string]StyleProperty{}
 	for layer in matching_rule_set.author_rules {
 		cascade_custom_properties(abstract_element, layer.rules, mut cascaded_all)
 	}
 
-	// Build own_values with only declarations whose retained StyleValue differs
-	// from the parent's, matching the pointer-identity check in C++.
+	// Create DOM bridges only for cascade winners with their own retained value.
+	// The temporary maps hold declaration values directly while resolving order.
 	mut cascaded_own := map[string]dom.CSSCustomProperty_{}
 	for name, property in cascaded_all {
 		if parent := parent_data {
 			if parent_property := parent.get_property(name) {
-				if custom_property_bridge_values_identical(parent_property.value, property.value) {
+				parent_value := parent_property.value.css_value_handle
+				if parent_value != unsafe { nil } && parent_value == voidptr(property.value) {
 					continue
 				}
 			}
 		}
-		cascaded_own[name] = property
+		cascaded_own[name] = custom_property_from_style_property(property)
 	}
 
 	// create() copies the winning map, including keys, into the element owner.
 	// Intermediate cascade maps can retire after publication.
 	mut retained := platform.enter_retained_allocations()
 	defer { retained.finish() }
-	mut mutable_abstract_element := abstract_element
-	if cascaded_own.len == 0 {
-		if parent := parent_data {
-			mutable_abstract_element.set_custom_property_data(parent)
-		} else {
-			mutable_abstract_element.set_custom_property_data(none)
-		}
+	base := if cascaded_own.len == 0 {
+		parent_data
 	} else {
-		mutable_abstract_element.set_custom_property_data(dom.CSSCustomPropertyData_.create(cascaded_own, parent_data))
+		?&dom.CSSCustomPropertyData_(dom.CSSCustomPropertyData_.create(cascaded_own, parent_data))
 	}
-	if had_animation_overlay {
-		base := mutable_abstract_element.custom_property_data()
-		mutable_abstract_element.set_custom_property_data(dom.CSSCustomPropertyData_.create_animation_overlay(animated_values,
-			base))
+	if previous := previous_data {
+		if has_overlay {
+			abstract_element.set_custom_property_data(dom.CSSCustomPropertyData_.create_animation_overlay(previous.own_values,
+				base))
+			return previous_data
+		}
 	}
+	if retain_unchanged_custom_property_publication
+		|| !optional_custom_property_data_identity_equal(previous_data, base) {
+		abstract_element.set_custom_property_data(base)
+	}
+	return previous_data
 }
 
 pub fn (s &StyleComputer) compute_style_impl(abstract_element dom.AbstractElement, mode ComputeStyleMode, did_change_custom_properties ?&bool, scope &StyleScope) ?&ComputedProperties {
 	s.begin_computed_property_page_batch()
 	defer { s.end_computed_property_page_batch() }
 	computed := s.compute_style_impl_with_animated_custom_property_recompute(abstract_element, mode,
-		did_change_custom_properties, scope, true) or { return none }
+		did_change_custom_properties, scope, true) or {
+		if mode == .create_pseudo_element_style_if_needed {
+			// No generated pseudo style owns the previous custom-property data.
+			// This also covers native candidate and content preflight shortcuts.
+			abstract_element.set_custom_property_data(none)
+		}
+		return none
+	}
 	s.publish_computed_property_pages(computed)
 	return computed
 }
@@ -14718,8 +15108,7 @@ fn (s &StyleComputer) compute_style_impl_with_animated_custom_property_recompute
 		}
 	}
 
-	old_custom_property_data := abstract_element.custom_property_data()
-	install_custom_property_data_for_style(abstract_element, matching_rule_set)
+	old_custom_property_data := install_custom_property_data_for_style(abstract_element, matching_rule_set)
 	next_custom_checkpoint, custom_elapsed := css_style_profile_checkpoint(profile_checkpoint)
 	profile_checkpoint = next_custom_checkpoint
 	css_style_profile_custom_ns += custom_elapsed
@@ -14757,7 +15146,8 @@ fn (s &StyleComputer) compute_style_impl_with_animated_custom_property_recompute
 	} else {
 		false
 	}
-	new_has_animation_overlay := if new_data := abstract_element.custom_property_data() {
+	current_custom_property_data := abstract_element.custom_property_data()
+	new_has_animation_overlay := if new_data := current_custom_property_data {
 		new_data.is_animation_overlay()
 	} else {
 		false
@@ -14781,12 +15171,17 @@ fn (s &StyleComputer) compute_style_impl_with_animated_custom_property_recompute
 	// Keep unchanged resolved environments shared with inherited descendants.
 	// Replacing an equal root record would otherwise force every descendant to
 	// compare the root's complete custom-property map during the same style pass.
-	mut mutable_abstract_element := abstract_element
-	mutable_abstract_element.set_custom_property_data(reuse_unchanged_custom_property_environment(
-		old_custom_property_data, abstract_element.custom_property_data()))
+	mut published_custom_property_data := current_custom_property_data
+	if retain_unchanged_custom_property_publication || old_custom_property_data != none {
+		published_custom_property_data = reuse_unchanged_custom_property_environment(
+			old_custom_property_data, current_custom_property_data)
+		if retain_unchanged_custom_property_publication || !optional_custom_property_data_identity_equal(
+			current_custom_property_data, published_custom_property_data) {
+			abstract_element.set_custom_property_data(published_custom_property_data)
+		}
+	}
 	if did_change := did_change_custom_properties {
-		new_custom_property_data := abstract_element.custom_property_data()
-		if report_custom_property_change(old_custom_property_data, new_custom_property_data) {
+		if report_custom_property_change(old_custom_property_data, published_custom_property_data) {
 			unsafe { set_custom_properties_changed(did_change) }
 		}
 	}
@@ -14849,6 +15244,17 @@ fn (s &StyleComputer) cascade_presentational_hints(abstract_element dom.Abstract
 		collect_html_presentational_hints(mut hints, abstract_element.element(), properties_to_cascade)
 	} else if abstract_element.element().is_svg_element() {
 		collect_svg_presentational_hints_with(mut hints, abstract_element.element(), properties_to_cascade, s)
+	}
+	// Element-attached declarations have equal cascade priority. Publish only
+	// the last hint for each property, preserving the surviving source order.
+	mut seen_properties := map[PropertyID]bool{}
+	for i := hints.len - 1; i >= 0; i-- {
+		property_id := hints[i].property_id
+		if property_id in seen_properties {
+			hints.delete(i)
+		} else {
+			seen_properties[property_id] = true
+		}
 	}
 	return hints
 }
@@ -15127,7 +15533,7 @@ fn html_body_margin_source(element &dom.Element, first_attribute string, second_
 	return container.get_attribute(container_attribute)
 }
 
-fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cascade ComputedInterpolationPropertyIDs, style_keyword string, width string, color string) {
+fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cascade ComputedInterpolationPropertyIDs, style_keyword string, width string, color ?string) {
 	for side in ['top', 'right', 'bottom', 'left'] {
 		style_property := property_id_from_string('border-${side}-style') or { continue }
 		width_property := property_id_from_string('border-${side}-width') or { continue }
@@ -15138,8 +15544,10 @@ fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cas
 		if value := parse_css_value_logic(width_property, width) {
 			set_html_presentational_hint(mut properties, properties_to_cascade, width_property, value)
 		}
-		if value := parse_css_value_logic(color_property, color) {
-			set_html_presentational_hint(mut properties, properties_to_cascade, color_property, value)
+		if border_color := color {
+			if value := parse_css_value_logic(color_property, border_color) {
+				set_html_presentational_hint(mut properties, properties_to_cascade, color_property, value)
+			}
 		}
 	}
 }
@@ -15158,9 +15566,11 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			}
 		}
 		if background := element.get_attribute('background') {
-			if parsed_url := element.document().encoding_parse_url(background) {
-				if value := parse_css_value_logic(.background_image, 'url("${parsed_url.serialize()}")') {
-					set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .background_image, value)
+			if background.len > 0 {
+				if parsed_url := element.document().encoding_parse_url(background) {
+					if value := parse_css_value_logic(.background_image, 'url("${parsed_url.serialize()}")') {
+						set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .background_image, value)
+					}
 				}
 			}
 		}
@@ -15281,13 +15691,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if tag_name == 'embed' {
 		if align := element.get_attribute('align') {
-			keyword := match align.to_lower() {
-				'center' { Keyword.center }
-				'middle' { Keyword.middle }
-				else { Keyword.invalid }
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+			if align.to_lower() in ['center', 'middle'] {
+				// Legacy embedded alignment applies to the replaced box itself.
+				// FIXME: Match the legacy baseline-middle alignment value.
+				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, StyleValue(KeywordStyleValue.create(.middle)))
 			}
 		}
 		for attribute, properties in {
@@ -15315,6 +15722,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 				}
 			}
 		}
+	}
+	if tag_name == 'textarea' && element.get_attribute_value('wrap').to_lower() == 'off' {
+		set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .white_space_collapse, StyleValue(KeywordStyleValue.create(.preserve)))
+		set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_wrap_mode, StyleValue(KeywordStyleValue.create(.nowrap)))
 	}
 	if tag_name in ['pre', 'listing', 'xmp'] && element.has_attribute('wrap') {
 		set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_wrap_mode, StyleValue(KeywordStyleValue.create(.wrap)))
@@ -15415,13 +15826,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if input_accepts_dimensions {
 		if align := element.get_attribute('align') {
-			keyword := match align.to_lower() {
-				'center' { Keyword.center }
-				'middle' { Keyword.middle }
-				else { Keyword.invalid }
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+			if align.to_lower() in ['center', 'middle'] {
+				// Legacy embedded alignment applies to the replaced box itself.
+				// FIXME: Match the legacy baseline-middle alignment value.
+				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, StyleValue(KeywordStyleValue.create(.middle)))
 			}
 		}
 		if border := element.get_attribute('border') {
@@ -15481,13 +15889,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if tag_name == 'object' {
 		if align := element.get_attribute('align') {
-			keyword := match align.to_lower() {
-				'center' { Keyword.center }
-				'middle' { Keyword.middle }
-				else { Keyword.invalid }
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+			if align.to_lower() in ['center', 'middle'] {
+				// Legacy embedded alignment applies to the replaced box itself.
+				// FIXME: Match the legacy baseline-middle alignment value.
+				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, StyleValue(KeywordStyleValue.create(.middle)))
 			}
 		}
 		for attribute, properties in {
@@ -15543,14 +15948,15 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			}
 		}
 		if cellspacing := element.get_attribute('cellspacing') {
-			if value := html_dimension_presentational_hint(cellspacing, .border_spacing, false) {
+			if spacing := infra.parse_non_negative_integer(cellspacing) {
+				value := StyleValue(LengthStyleValue.create(Length.make_px(f64(spacing))))
 				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .border_spacing, value)
 			}
 		}
 		if border := element.get_attribute('border') {
 			if width := legacy_unsigned_integer(border) {
 				if width > 0 {
-					set_html_table_border_hints(mut cascaded_properties, properties_to_cascade, 'outset', '${width}px', 'rgb(128 128 128)')
+					set_html_table_border_hints(mut cascaded_properties, properties_to_cascade, 'outset', '${width}px', none)
 				}
 			}
 		}
@@ -15570,9 +15976,11 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			}
 		}
 		if background := element.get_attribute('background') {
-			if parsed_url := element.document().encoding_parse_url(background) {
-				if value := parse_css_value_logic(.background_image, 'url("${parsed_url.serialize()}")') {
-					set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .background_image, value)
+			if background.len > 0 {
+				if parsed_url := element.document().encoding_parse_url(background) {
+					if value := parse_css_value_logic(.background_image, 'url("${parsed_url.serialize()}")') {
+						set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .background_image, value)
+					}
 				}
 			}
 		}
@@ -15588,7 +15996,7 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_wrap_mode, StyleValue(KeywordStyleValue.create(.nowrap)))
 		}
 	}
-	if tag_name in ['td', 'th', 'tr'] {
+	if tag_name in ['td', 'th', 'tr', 'thead', 'tbody', 'tfoot'] {
 		if valign := element.get_attribute('valign') {
 			if value := parse_css_value_logic(.vertical_align, valign) {
 				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, value)
@@ -15727,7 +16135,7 @@ pub fn html_table_row_element_apply_presentational_hints(element &dom.HTMLTableR
 }
 
 pub fn html_table_section_element_is_presentational_hint(_ &dom.HTMLTableSectionElement, name string) bool {
-	return name in ['align', 'background', 'bgcolor', 'height']
+	return name in ['align', 'background', 'bgcolor', 'height', 'valign']
 }
 
 pub fn html_table_section_element_apply_presentational_hints(element &dom.HTMLTableSectionElement, mut properties CascadedProperties) {
@@ -16133,7 +16541,8 @@ fn required_box_type_transformation(style &ComputedProperties, abstract_element 
 		if dom_parent_style := current.computed_properties() {
 			if parent_style := computed_properties_from_dom(dom_parent_style) {
 				parent_display := parent_style.display()
-				if parent_display.is_grid_inside() || parent_display.is_flex_inside() {
+				if parent_display.is_grid_inside() || (parent_display.is_flex_inside()
+					&& !parent_display.is_webkit_box_inside()) {
 					return .blockify
 				}
 			}
@@ -16193,8 +16602,13 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 			new_display = Display.from_internal(.table_row)
 		} else if name == 'mtd' {
 			new_display = Display.from_internal(.table_cell)
+		} else {
+			new_display = approximate_mathml_display(abstract_element.element(), name, display)
 		}
 	}
+	// Box type transformations start from the box a math display maps to.
+	stored_display := display
+	display = new_display
 
 	// https://www.w3.org/TR/CSS2/visuren.html#dis-pos-flo
 	// If 'position' has the value 'absolute' or 'fixed', [...] 'float' is set to 'none'.
@@ -16205,11 +16619,10 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 	match required_box_type_transformation(computed_properties, abstract_element) {
 		.none_ {}
 		.blockify {
+			// A block-level box keeps its display; a mapped math display is still applied below.
 			if display.is_block_outside() {
-				return
-			}
-			// If a layout-internal box is blockified, its inner display type converts to flow so that it becomes a block container.
-			if display.is_internal() {
+			} else if display.is_internal() {
+				// If a layout-internal box is blockified, its inner display type converts to flow so that it becomes a block container.
 				new_display = Display.from_short(.block)
 			} else {
 				assert display.is_outside_and_inside()
@@ -16230,9 +16643,7 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 				if display.is_flow_inside() {
 					eprintln('FIXME: Inlinify inline box children recursively')
 				}
-				return
-			}
-			if display.is_internal() {
+			} else if display.is_internal() {
 				// Inlinification has no effect on layout-internal boxes. (However, placement in such an inline context will typically cause them
 				// to be wrapped in an appropriately-typed anonymous inline-level box.)
 			} else {
@@ -16248,8 +16659,34 @@ pub fn (s &StyleComputer) transform_box_type_if_needed(mut computed_properties C
 		}
 	}
 
-	if new_display != display {
+	if new_display != stored_display {
 		computed_properties.set_property_without_modifying_flags(.display, dom_style_value_from_value_logic(StyleValue(DisplayStyleValue.create(new_display))))
+	}
+}
+
+// VOX DEVIATION: like upstream, Vox has no MathML layout, and a box with
+// display: block math or inline math was laid out as block flow, stacking
+// every <mi> and <mo> of a formula vertically. Until MathML Core layout
+// exists, the math display types map to CSS layouts that approximate it:
+// <math> becomes an inline-block (or a block for display="block"), rows,
+// tokens, scripts and radicals flow inline, and fractions and
+// under/overscripts stack as column flex containers. The MathML user agent
+// sheet carries the matching fraction bar, script and radical rules.
+fn approximate_mathml_display(element &dom.Element, name string, display Display) Display {
+	if name == 'math' {
+		return Display.from_outside_inside(display.outside(), .flow_root)
+	}
+	// A MathML element outside a MathML parent keeps its outer display.
+	mut outside := display.outside()
+	if parent := element.as_node().parent_element() {
+		if (parent.namespace_uri() or { '' }) == 'http://www.w3.org/1998/Math/MathML' {
+			outside = .inline_
+		}
+	}
+	return match name {
+		'mfrac', 'munder', 'mover', 'munderover' { Display.from_outside_inside(outside, .flex) }
+		'mspace' { Display.from_outside_inside(outside, .flow_root) }
+		else { Display.from_outside_inside(outside, .flow) }
 	}
 }
 
@@ -16310,7 +16747,8 @@ pub fn (mut s StyleComputer) set_animation_time_ms(time_ms f64) {
 		mut has_targets := false
 		if s.css_animation_storage_ != unsafe { nil } {
 			for entry in s.css_animation_storage_.entries {
-				if s.animation_target_needs_rendering(entry.abstract_element) {
+				if s.animation_target_needs_rendering(entry.abstract_element)
+					&& !entry.animation.scroll_sample_is_current(s.animation_time_ms_) {
 					has_targets = true
 					break
 				}
@@ -16353,22 +16791,46 @@ pub fn (s &StyleComputer) computation_context_cache_is_empty() bool {
 	return s.cached_font_computation_context == none && s.cached_line_height_computation_context == none && s.cached_generic_computation_context == none
 }
 
-pub fn (s &StyleComputer) get_computation_context_for_property(property_id PropertyID, computed_properties &ComputedProperties, abstract_element ?dom.AbstractElement) ComputationContext {
+fn property_uses_font_computation_context(property_id PropertyID) bool {
 	// writing-mode precedes font computation. Use the inherited font context
 	// here so it cannot populate the generic cache before font metrics are ready.
-	font_computation_property := property_id in [.color_scheme, .font_family, .font_feature_settings,
+	return property_id in [.color_scheme, .font_family, .font_feature_settings,
 		.font_kerning, .font_optical_sizing, .font_size, .font_style, .font_variant_alternates,
 		.font_variant_caps, .font_variant_east_asian, .font_variant_emoji, .font_variant_ligatures,
 		.font_variant_numeric, .font_variant_position, .font_variation_settings, .font_weight,
 		.font_width, .math_depth, .text_rendering, .writing_mode]
-	if font_computation_property {
-		if cached := s.cached_font_computation_context {
-			// The target writing mode may have been computed since this cache
-			// was populated. Refresh its axis without changing inherited metrics.
-			mut context := cached
-			context.length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
-			return context
-		}
+}
+
+pub fn (s &StyleComputer) get_computation_context_for_property(property_id PropertyID, computed_properties &ComputedProperties, abstract_element ?dom.AbstractElement) ComputationContext {
+	font_context := property_uses_font_computation_context(property_id)
+	cached_context := if font_context {
+		s.cached_font_computation_context
+	} else if property_id == .line_height {
+		s.cached_line_height_computation_context
+	} else {
+		s.cached_generic_computation_context
+	}
+	if cached := cached_context {
+		// The target writing mode may have been computed since this cache
+		// was populated. Refresh its axis without changing inherited metrics.
+		mut context := cached
+		context.length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
+		return context
+	}
+	context := s.make_computation_context_for_property(property_id, computed_properties, abstract_element)
+	mut mutable_s := unsafe { &StyleComputer(s) }
+	if font_context {
+		mutable_s.cached_font_computation_context = context
+	} else if property_id == .line_height {
+		mutable_s.cached_line_height_computation_context = context
+	} else {
+		mutable_s.cached_generic_computation_context = context
+	}
+	return context
+}
+
+fn (s &StyleComputer) make_computation_context_for_property(property_id PropertyID, computed_properties &ComputedProperties, abstract_element ?dom.AbstractElement) ComputationContext {
+	if property_uses_font_computation_context(property_id) {
 		// StyleComputer::get_computation_context_for_property() deliberately
 		// resolves font-relative units against the inheritance parent. The
 		// partially built current style may contain the temporary 13px value used
@@ -16421,22 +16883,9 @@ pub fn (s &StyleComputer) get_computation_context_for_property(property_id Prope
 			length_resolution_context: length_resolution_context
 			abstract_element: abstract_element
 		}
-		mut mutable_s := unsafe { &StyleComputer(s) }
-		mutable_s.cached_font_computation_context = context
 		return context
 	}
 
-	if property_id == .line_height {
-		if cached := s.cached_line_height_computation_context {
-			mut context := cached
-			context.length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
-			return context
-		}
-	} else if cached := s.cached_generic_computation_context {
-		mut context := cached
-		context.length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
-		return context
-	}
 	is_document_element := if current := abstract_element {
 		current.pseudo_element() == none && current.element().is_document_element()
 	} else {
@@ -16499,12 +16948,6 @@ pub fn (s &StyleComputer) get_computation_context_for_property(property_id Prope
 		}
 		color_scheme: computed_properties.color_scheme(preferred_color_scheme_from_string(s.document_.preferred_color_scheme()),s.document_.supported_color_schemes())
 		abstract_element: abstract_element
-	}
-	mut mutable_s := unsafe { &StyleComputer(s) }
-	if property_id == .line_height {
-		mutable_s.cached_line_height_computation_context = context
-	} else {
-		mutable_s.cached_generic_computation_context = context
 	}
 	return context
 }

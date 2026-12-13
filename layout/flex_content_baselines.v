@@ -25,7 +25,7 @@ fn publish_flex_content_baselines(mut state LayoutState, container &Node, mut va
  mut results := [?CSSPixels(none),?CSSPixels(none)]
  for side,index in selected {
   mut candidate := ?&Node(none)
-  low_edge := (side == 0) != (reversed_block && row_axis)
+  low_edge := (side == 0) != grid_axis_reversed(container, row_axis)
   mut edge := if low_edge { CSSPixels.max() } else { CSSPixels.min() }
   mut has_aligned := false
   for item in lines[index].items {
@@ -34,8 +34,7 @@ fn publish_flex_content_baselines(mut state LayoutState, container &Node, mut va
    aligned := flex_item_participates_in_baseline_alignment(container,item)
    if has_aligned && !aligned { continue }
    start := if row_axis { used.offset.x().minus(used.margin_box_left()) } else { used.offset.y().minus(used.margin_box_top()) }
-   extent := if row_axis { used.margin_box_width() } else { used.margin_box_height() }
-   coordinate := if low_edge { start } else { start.plus(extent) }
+   coordinate := start
    if candidate == none || (aligned && !has_aligned) || (if low_edge { coordinate.raw_value() < edge.raw_value() } else { coordinate.raw_value() >= edge.raw_value() }) {
     candidate = item; edge = coordinate; has_aligned = aligned
    }

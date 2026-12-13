@@ -1,5 +1,7 @@
 module main
 
+import css
+import html
 import json2
 import os
 import platform
@@ -21,7 +23,7 @@ struct CaptureAuditStorageColdSample {
 }
 
 fn test_capture_audit_first_encoding_does_not_publish_retired_struct_metadata() {
-	path := os.join_path(os.temp_dir(), 'vox-audit-cold-storage-${os.getpid()}.json')
+	path := os.join_path(os.vtmp_dir(), 'vox-audit-cold-storage-${os.getpid()}.json')
 	defer { os.rm(path) or {} }
 	leaf := CaptureAuditStorageColdLeaf{ label: '日本語😀', count: 17 }
 	sample := CaptureAuditStorageColdSample{ leaf: leaf, items: [leaf] }
@@ -37,7 +39,7 @@ fn test_capture_audit_first_encoding_does_not_publish_retired_struct_metadata() 
 }
 
 fn test_capture_audit_encoding_retires_buffers_and_preserves_snapshot_and_output() {
-	path := os.join_path(os.temp_dir(), 'vox-audit-storage-${os.getpid()}.json')
+	path := os.join_path(os.vtmp_dir(), 'vox-audit-storage-${os.getpid()}.json')
 	defer { os.rm(path) or {} }
 	sample := CaptureAuditStorageSample{
 		text:       '日本語😀 retained audit text'.repeat(4096)
@@ -66,7 +68,7 @@ fn test_capture_audit_encoding_retires_buffers_and_preserves_snapshot_and_output
 }
 
 fn test_capture_audit_encoding_owns_write_error_after_workspace_retirement() {
-	missing := os.join_path(os.temp_dir(), 'vox-audit-missing-${os.getpid()}', 'audit.json')
+	missing := os.join_path(os.vtmp_dir(), 'vox-audit-missing-${os.getpid()}', 'audit.json')
 	assert !os.exists(os.dir(missing))
 	sample := CaptureAuditStorageSample{ text: 'unwritten audit' }
 	mut failed := false
@@ -82,4 +84,40 @@ fn test_capture_audit_encoding_owns_write_error_after_workspace_retirement() {
 		assert err.code() == expected_code
 	}
 	assert failed, 'writing under a missing directory succeeded'
+}
+
+fn test_repeated_capture_audits_retire_snapshot_data() {
+	path := os.join_path(os.vtmp_dir(), 'vox-audit-snapshot-${os.getpid()}.json')
+	config_path := path + '.config'
+	previous_path := os.getenv_opt('VOX_CAPTURE_AUDIT_PATH')
+	previous_config := os.getenv_opt('VOX_CAPTURE_AUDIT_CONFIG')
+	defer {
+		os.rm(path) or {}
+		os.rm(config_path) or {}
+		if previous := previous_path { os.setenv('VOX_CAPTURE_AUDIT_PATH', previous, true) }
+		else { os.unsetenv('VOX_CAPTURE_AUDIT_PATH') }
+		if previous := previous_config { os.setenv('VOX_CAPTURE_AUDIT_CONFIG', previous, true) }
+		else { os.unsetenv('VOX_CAPTURE_AUDIT_CONFIG') }
+	}
+	os.write_file(config_path, '{"selectors":[{"name":"patch","selector":"#content","limit":1}]}')!
+	os.setenv('VOX_CAPTURE_AUDIT_PATH', path, true)
+	os.setenv('VOX_CAPTURE_AUDIT_CONFIG', config_path, true)
+	text := '日本語 retained audit text '.repeat(2048)
+	mut document := html.parse_document('<title>Capture</title><p id="content">${text}</p>')
+	defer { document.finalize() }
+	css.install_document_selector_query_hook(document)
+	app := BrowserApp{document: document}
+	// The first observation populates selector caches. Later snapshots must
+	// leave the same data readable while recycling their working copies.
+	app.write_capture_audit_if_requested()
+	before := platform.thread_arena_usage().used
+	for _ in 0 .. 8 { app.write_capture_audit_if_requested() }
+	after := platform.thread_arena_usage().used
+	$if prealloc {
+		assert after - before < text.len * 2
+	}
+	report := json2.decode[CaptureAudit](os.read_file(path)!)!
+	assert report.title == 'Capture'
+	assert report.selections[0].count == 1
+	assert report.selections[0].elements[0].text == text
 }

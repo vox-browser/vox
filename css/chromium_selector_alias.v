@@ -9,7 +9,7 @@ fn chromium_selector_has_mozilla_alias(selector Selector) bool {
 			if simple.type_ == .pseudo_element {
 				pseudo := simple.pseudo_element()
 				if pseudo.name.starts_with('-moz-') { return true }
-				if child := pseudo.compound_selector {
+				if child := pseudo.argument_selector() {
 					if chromium_selector_has_mozilla_alias(child) { return true }
 				}
 			} else if simple.type_ == .pseudo_class {
@@ -33,21 +33,21 @@ fn chromium_selector_without_mozilla_aliases(selector Selector) ?Selector {
 			if simple.type_ == .pseudo_element {
 				mut pseudo := simple.pseudo_element()
 				if pseudo.name.starts_with('-moz-') { return none }
-				if child := pseudo.compound_selector {
+				if child := pseudo.argument_selector() {
 					pseudo.compound_selector = chromium_selector_without_mozilla_aliases(child) or { return none }
 					replacement = SimpleSelector.with_pseudo_element(simple.type_, pseudo)
 				}
 			} else if simple.type_ == .pseudo_class {
 				mut pseudo := simple.pseudo_class()
-				mut arguments := []Selector{}
+				mut argument_values := []Selector{}
 				for child in pseudo.argument_selector_list.selectors {
 					if supported := chromium_selector_without_mozilla_aliases(child) {
-						arguments << supported
+						argument_values << supported
 					} else if !pseudo.is_forgiving {
 						return none
 					}
 				}
-				pseudo.argument_selector_list = SelectorList{selectors: arguments}
+				pseudo.argument_selector_list = SelectorList{selectors: argument_values}
 				replacement = SimpleSelector.with_pseudo_class(simple.type_, pseudo)
 			}
 			simples << replacement

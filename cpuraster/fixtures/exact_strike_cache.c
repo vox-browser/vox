@@ -1,0 +1,94 @@
+#include <CoreText/CoreText.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Count exact strike copies made by the cache under test.
+static atomic_int exact_copies;
+static CTFontRef counted_copy(CTFontRef font, CGFloat size, const CGAffineTransform* matrix,
+    CTFontDescriptorRef attributes) {
+    atomic_fetch_add(&exact_copies, 1);
+    return CTFontCreateCopyWithAttributes(font, size, matrix, attributes);
+}
+#define CTFontCreateCopyWithAttributes counted_copy
+#include "../glyph_coretext.h"
+#undef CTFontCreateCopyWithAttributes
+
+#define CHECK(test) do { if (!(test)) { fprintf(stderr, "line %d: %s\n", __LINE__, #test); return 1; } } while (0)
+
+static int expected_width(const char* path, float size, CGGlyph glyph, float* width) {
+    int flags = 0;
+    CTFontRef base = (CTFontRef)cpuraster_ct_font_for_face(path, 0, &flags);
+    if (!base) return 0;
+    CTFontRef copy = (CTFontRef)cpuraster_ct_exact_copy(base, size);
+    CFRelease(base);
+    if (!copy) return 0;
+    CGSize advance;
+    CTFontGetAdvancesForGlyphs(copy, kCTFontOrientationHorizontal, &glyph, &advance, 1);
+    CFRelease(copy);
+    *width = (float)advance.width;
+    return 1;
+}
+
+int main(int argc, char** argv) {
+    CHECK(argc == 2);
+    const char* path = argv[1];
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8*)path, (CFIndex)strlen(path), false);
+    CFArrayRef descriptors = url ? CTFontManagerCreateFontDescriptorsFromURL(url) : NULL;
+    CHECK(descriptors && CFArrayGetCount(descriptors) > 0);
+    CTFontDescriptorRef descriptor = CFArrayGetValueAtIndex(descriptors, 0);
+    CFStringRef name = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute);
+    char postscript[256];
+    CHECK(name && CFStringGetCString(name, postscript, sizeof(postscript), kCFStringEncodingUTF8));
+    const char* key = "exact-strike-cache-test";
+    CHECK(cpuraster_ct_register_face(key, path, postscript, NULL, NULL, 0));
+    CTFontRef probe = CTFontCreateWithFontDescriptor(descriptor, 16, NULL);
+    UniChar letter = 'A';
+    CGGlyph glyph = 0;
+    CHECK(probe && CTFontGetGlyphsForCharacters(probe, &letter, &glyph, 1) && glyph);
+    uint16_t glyphs[1] = {glyph};
+
+    // A registered face reuses its exact copy for the same size.
+    int before = atomic_load(&exact_copies);
+    float first = 0, second = 0, larger = 0, expected = 0;
+    CHECK(cpuraster_ct_advances(key, 0, 16, glyphs, 1, &first));
+    CHECK(atomic_load(&exact_copies) == before + 1);
+    CHECK(cpuraster_ct_advances(key, 0, 16, glyphs, 1, &second));
+    CHECK(atomic_load(&exact_copies) == before + 1);
+    CHECK(first == second && first > 0);
+    CHECK(expected_width(key, 16, glyph, &expected) && expected == first);
+    CHECK(cpuraster_ct_advances(key, 0, 24, glyphs, 1, &larger));
+    CHECK(expected_width(key, 24, glyph, &expected) && expected == larger && larger > first);
+
+    // A plain file path can change on disk, so it is reopened for each read.
+    before = atomic_load(&exact_copies);
+    float file_width = 0;
+    CHECK(cpuraster_ct_advances(path, 0, 16, glyphs, 1, &file_width));
+    CHECK(cpuraster_ct_advances(path, 0, 16, glyphs, 1, &file_width));
+    CHECK(atomic_load(&exact_copies) == before + 2 && file_width == first);
+
+    // The switch restores a copy for each read.
+    setenv("VOX_DISABLE_EXACT_STRIKE_CACHE", "1", 1);
+    before = atomic_load(&exact_copies);
+    CHECK(cpuraster_ct_advances(key, 0, 16, glyphs, 1, &second));
+    CHECK(cpuraster_ct_advances(key, 0, 16, glyphs, 1, &second));
+    CHECK(atomic_load(&exact_copies) == before + 2 && second == first);
+    unsetenv("VOX_DISABLE_EXACT_STRIKE_CACHE");
+
+    // More sizes than slots evict the oldest copy but keep widths exact.
+    for (int size = 30; size < 30 + 2 * CPURASTER_CT_EXACT_STRIKE_SLOTS; ++size) {
+        float width = 0;
+        CHECK(cpuraster_ct_advances(key, 0, (float)size, glyphs, 1, &width));
+        CHECK(expected_width(key, (float)size, glyph, &expected) && expected == width);
+    }
+    before = atomic_load(&exact_copies);
+    CHECK(cpuraster_ct_advances(key, 0, 16, glyphs, 1, &second) && second == first);
+    CHECK(atomic_load(&exact_copies) == before + 1);
+    CFRelease(probe);
+    CFRelease(name);
+    CFRelease(descriptors);
+    CFRelease(url);
+    printf("PASS exact strike reuse for registered faces\n");
+    return 0;
+}

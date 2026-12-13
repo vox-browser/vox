@@ -38,16 +38,20 @@ pub fn regex_contains_ascii_case_insensitive_u16_from(input RegexInput, start ui
 	needle_len := uint(needle.len)
 	if start > input.len() || needle_len > input.len() - start { return false }
 	folded_first := regex_fold_ascii_for_compare(needle[0])
+	first_has_one_case := needle[0] <= 127 && !regex_ascii_letter(needle[0])
 	mut pos := start
 	end := input.len() - needle_len + 1
 	for pos < end {
-		for pos < end {
-			unit := input.code_unit(pos)
-			if unit <= 0x7f && regex_fold_ascii_for_compare(unit) == folded_first { break
-			 }
-			pos++
+		if first_has_one_case {
+			pos = input.find_code_unit(pos,end,needle[0]) or { return false }
+		} else {
+			for pos < end {
+				unit := input.code_unit(pos)
+				if unit <= 127 && regex_fold_ascii_for_compare(unit) == folded_first { break }
+				pos++
+			}
+			if pos >= end { return false }
 		}
-		if pos >= end { return false }
 		if regex_matches_ascii_case_insensitive_u16_at(input, pos, needle) { return true }
 		pos++
 	}

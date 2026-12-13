@@ -77,5 +77,5 @@ pub fn number_constructor_call(mut vm VM) !Value {
 pub fn number_constructor_construct(mut vm VM, new_target &Object, intrinsic_prototype IntrinsicPrototypeGetter) !&Object {
 	number := number_constructor_argument(mut vm)!
 	prototype := get_prototype_from_constructor(mut vm, new_target, intrinsic_prototype)!
-	return NumberObject.create(vm.realm(), number.number, prototype).object
+	return NumberObject.create(vm.realm(), number.as_double(), prototype).object
 }

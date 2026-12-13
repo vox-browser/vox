@@ -25,9 +25,8 @@ fn (mut declaration CSSStyleProperties) filter_position_try_descriptors() {
 pub fn CSSRule.create_position_try(name string, declaration &CSSStyleProperties) &CSSRule {
 	mut rule := CSSRule.create(.position_try)
 	rule.kind_data_ = &CSSRuleKindData{position_try_name:name}
-	rule.declaration = declaration
+	rule.set_declaration(declaration)
 	mut properties := unsafe { &CSSStyleProperties(declaration) }
-	properties.set_parent_rule(rule)
 	properties.filter_position_try_descriptors()
 	return rule
 }
@@ -37,7 +36,7 @@ pub fn (rule &CSSRule) position_try_name() string {
 }
 
 fn (rule &CSSRule) serialized_position_try_rule() string {
-	text := if declaration := rule.declaration { declaration.serialized() } else { '' }
+	text := if declaration := rule.declaration_ { declaration.serialized() } else { '' }
 	return '@position-try ${rule.position_try_name()} { ${text}${if text == "" { "" } else { " " }}}'
 }
 

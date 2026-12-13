@@ -63,7 +63,7 @@ fn browser_deferred_png_bitmap(bytes []u8, share_encoded_bytes bool) ?&dom.Bitma
 	// with the eventual pixel decoder. Other callers pass temporary input.
 	encoded := if share_encoded_bytes { bytes } else { bytes.clone() }
 	mut bitmap := dom.Bitmap_.create_deferred(width, height, fn [encoded, storage] (mut target dom.Bitmap_) {
-		mut owner := storage
+		mut owner := unsafe { storage }
 		persistent := platform.enter_persistent_if(owner == unsafe { nil })
 		defer { platform.leave_persistent(persistent) }
 		mut allocations := if owner != unsafe { nil } {

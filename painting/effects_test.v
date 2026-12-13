@@ -422,3 +422,16 @@ fn test_box_shadow_uses_source_border_and_padding_geometry() {
 	assert outer.shadow_rect == IntRect{9, 20, 104, 54}
 	assert outer.shadow_corner_radii.bottom_left == CornerRadius{42, 22}
 }
+
+fn test_degenerate_repeating_gradient_uses_premultiplied_average() {
+	stops := [
+		ColorStop{color: Color{r: 255, a: 255}, position: 0.5},
+		ColorStop{color: Color{b: 255, a: 0}, position: 0.5},
+	]
+	expanded := expand_repeat_length(stops, 0)
+	assert expanded.len == 2
+	assert expanded[0].position == 0
+	assert expanded[1].position == 1
+	assert expanded[0].color == Color{r: 255, a: 128}
+	assert expanded[1].color == expanded[0].color
+}

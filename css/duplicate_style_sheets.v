@@ -37,7 +37,7 @@ fn duplicate_rules_are_copy_independent(rules &CSSRuleList) bool {
 	for rule in rules.rules {
 		if rule.type_ in [.import_rule, .scope] { return false }
 		if rule.type_ == .layer_block && rule.layer_block_name() == '' { return false }
-		if children := rule.css_rules() {
+		if children := rule.rules {
 			if !duplicate_rules_are_copy_independent(children) { return false }
 		}
 	}

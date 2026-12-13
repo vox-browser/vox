@@ -30,6 +30,7 @@ fn test_repeated_failed_stylesheet_completions_keep_the_document_usable() {
 		app.poll_background_resources()
 	}
 	gc_collect()
+	// A failed load leaves the link with an empty style sheet.
 	$if vox_failed_stylesheet_probe ? {
 		start := processmetrics.instruction_snapshot()
 		for _ in 0 .. 32 {
@@ -38,13 +39,13 @@ fn test_repeated_failed_stylesheet_completions_keep_the_document_usable() {
 		}
 		instructions := processmetrics.instruction_snapshot().since(start) or { panic('instruction counter unavailable') }
 		assert model.event_count('error') == initial_errors + 40
-		assert css.style_sheet_for_owner_node(document, link) == none
+		assert (css.style_sheet_for_owner_node(document, link) or { panic('missing link sheet') }).css_rules().length() == 0
 		assert document.layout_root != unsafe { nil }
 		assert app.resource_cache[resource_url].error == 'HTTP 404'
 		eprintln('VOX_FAILED_STYLESHEET instructions=${instructions} completions=32 errors=40')
 	} $else {
 		assert model.event_count('error') == initial_errors + 8
-		assert css.style_sheet_for_owner_node(document, link) == none
+		assert (css.style_sheet_for_owner_node(document, link) or { panic('missing link sheet') }).css_rules().length() == 0
 		assert document.layout_root != unsafe { nil }
 		assert app.script_stylesheet_responses[resource_url].error == 'HTTP 404'
 	}

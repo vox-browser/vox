@@ -14,11 +14,15 @@ fn lookup_index_visit(directory string, compiler string) !(f64, NativeCacheStats
 	mut script := Script.parse(lookup_index_source, vm.realm(), 'https://github.githubassets.com/assets/lookup-index.js', unsafe { nil })!
 	result := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!
 	activity := vm.diagnose_native_code(false)!
+	if vm.native_code_cache_stats().cache_hits == 0 {
+		index := vm.native_lookup_index or { panic('native lookup index was not initialized') }
+		assert index.source_digests.len == 0
+	}
 	stats := vm.flush_native_code_cache()!
 	vm.persist_native_lookup_index()!
 	lookup := vm.native_lookup_stats()
 	vm.close_native_code()!
-	return result.number, stats, lookup, activity
+	return result.as_double(), stats, lookup, activity
 }
 
 fn lookup_index_path(directory string) string {
@@ -32,17 +36,19 @@ fn lookup_index_path(directory string) string {
 fn test_index_resolves_learned_records_without_rehashing_libraries() {
 	directory := os.join_path(os.temp_dir(), 'vox-lookup-index-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
-	value, first, first_lookup, _ := lookup_index_visit(directory, '/usr/bin/clang')!
+	value, first, first_lookup, first_activity := lookup_index_visit(directory, '/usr/bin/clang')!
 	assert value == 40
 	assert first.cache_misses == 3 && first.compiler_invocations == 1
 	// Compiled entries are recorded at flush; nothing was resolved from disk yet.
 	assert first_lookup.learned == 0 && first_lookup.hits == 0
+	assert first_activity.entry_cache_misses_reused > 0 && first_activity.entries == 0
 	assert lookup_index_path(directory) == ''
 
 	value2, second, second_lookup, second_activity := lookup_index_visit(directory, '/usr/bin/false')!
 	assert value2 == 40
 	assert second.cache_hits == 3 && second.cache_misses == 0 && second.compiler_invocations == 0
 	assert second_lookup.misses == 3 && second_lookup.learned == 3 && second_lookup.hits == 0
+	assert second_lookup.encoded_keys == if rehash_learned_native_lookup_keys { 5 } else { 3 }
 	assert second_lookup.persisted_records == 3
 	assert second_activity.entries > 3
 	index_path := lookup_index_path(directory)
@@ -54,6 +60,7 @@ fn test_index_resolves_learned_records_without_rehashing_libraries() {
 	// Cache hits count distinct records on both paths.
 	assert third.cache_hits == second.cache_hits && third.cache_misses == 0 && third.compiler_invocations == 0
 	assert third_lookup.loaded_records == 3 && third_lookup.hits == 3 && third_lookup.misses == 0
+	assert third_lookup.encoded_keys == 3
 	assert third_lookup.learned == 0 && third_lookup.dropped == 0
 	// The library digest was verified when learned; its identity is unchanged.
 	$if macos {
@@ -158,6 +165,65 @@ fn test_index_keys_encode_bytecode_in_a_temporary_workspace() {
 	assert lookup_index.key(cache, other) != expected
 }
 
+fn test_lookup_key_preserves_the_persisted_frame_and_operand_encoding() {
+	defer { set_native_key_encoding_for_testing(true) }
+	executable := &Executable{
+		registers_and_locals_count: 9
+		local_index_base: 8
+		constants: [Value.from_i32(42)]
+		local_variable_names: [utf16_string('local')]
+		identifier_table: [utf16_string('property')]
+		instructions: [
+			Instruction{
+				op: .call
+				dst: Operand.register(6)
+				lhs: Operand.local(0)
+				rhs: Operand.register(5)
+				src: Operand.argument(8)
+				identifier: 0x1234
+				target: 0x01020304
+				strict: true
+				annex_b: true
+				arguments: InstructionArguments{offset: 1, len: 2}
+			},
+			Instruction{op: .end, lhs: Operand.register(6)},
+		]
+		argument_operands: [Operand.register(8), Operand.constant(0), Operand.argument(2)]
+		bytecode_length: 2
+		source_code: SourceCode.create(utf16_string('https://example.test/bundle.js#vox-libjs-inline-123'),
+			Utf16String{})
+		native_cache_scope: 'native-key-test'
+	}
+	mut filenames := map[voidptr]NativeFilenameDigest{}
+	filename_digest := cached_native_filename_digest(executable.source_code, mut filenames)
+	for enabled in [false, true] {
+		set_native_key_encoding_for_testing(enabled)
+		assert native_lookup_key_in_workspace('example-prefix:', filename_digest, executable) ==
+			'a11f113e01ce12cd91470a199b904a256306bf3f5fb98d8fa7d159430701b4ba'
+	}
+}
+
+fn test_native_cache_keys_memoize_the_exact_source_filename() {
+	parsed := &ParsedSource{source_text: 'shared parsed source'}
+	body := &Executable{parsed_source: parsed, native_cache_scope: 'function'}
+	first := &Executable{...*body, source_code: SourceCode.create(utf16_string('https://example.test/☃.js#vox-libjs-inline-1'), Utf16String{})}
+	second := &Executable{...*body, source_code: SourceCode.create(utf16_string('https://example.test/☃.js#vox-libjs-inline-2'), Utf16String{})}
+	different := &Executable{...*body, source_code: SourceCode.create(utf16_string('https://example.test/other.js'), Utf16String{})}
+	mut cache := NativeCodeCache{abi: 'same-abi'}
+	mut lookup := NativeLookupIndex{build: 'same-build'}
+	cold := cache.key(first)
+	warm := lookup.key(cache, first)
+	scratch := platform.begin_thread_scratch('retire native filename temporary storage')
+	_ := []u8{len: 256 * 1024, init: 0xa5}
+	scratch.finish()
+	assert cache.key(first) == cold && lookup.key(cache, first) == warm
+	assert cache.filename_digests.len == 1 && lookup.filename_digests.len == 1
+	assert cache.key(second) == cold && lookup.key(cache, second) == warm
+	assert cache.key(different) != cold && lookup.key(cache, different) != warm
+	assert cache.key(body) != cold && lookup.key(cache, body) != warm
+	assert cache.filename_digests.len == 3 && lookup.filename_digests.len == 3
+}
+
 fn test_index_counts_shared_generated_records_once() {
 	directory := os.join_path(os.temp_dir(), 'vox-lookup-index-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
@@ -170,7 +236,7 @@ fn test_index_counts_shared_generated_records_once() {
 		vm.enable_native_code_cache_with_options(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' },
 			NativeCodeCacheOptions{ generated_code_identity: true })!
 		mut script := Script.parse(source, vm.realm(), 'https://example.test/shared.js', unsafe { nil })!
-		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.number == 5
+		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.as_double() == 5
 		stats := vm.flush_native_code_cache()!
 		vm.persist_native_lookup_index()!
 		hits << stats.cache_hits

@@ -107,7 +107,7 @@ fn svg_pattern_filter_crop(filter &layout.PaintSVGMaskFilter, width int, height 
 fn apply_svg_pattern_color_filter(mut layer PortableSVGMaskLayer, pitch int, clip cpuraster.IRect,
 	effect painting.SVGSourceColorFilter) bool {
 	start := clip.top * pitch + clip.left * 4
-	mut pixels := layer.pixels[start..]
+	mut pixels := unsafe { layer.pixels[start..] }
 	width := clip.right - clip.left
 	height := clip.bottom - clip.top
 	return match effect {

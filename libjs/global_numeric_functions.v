@@ -7,13 +7,13 @@ import math
 fn global_is_finite(mut vm VM) !Value {
 	// 19.2.2 isFinite ( number ).
 	number := vm.argument(0).to_number(mut vm)!
-	return Value.from_bool(!math.is_nan(number.number) && !math.is_inf(number.number, 0))
+	return Value.from_bool(!math.is_nan(number.as_double()) && !math.is_inf(number.as_double(), 0))
 }
 
 fn global_is_nan(mut vm VM) !Value {
 	// 19.2.3 isNaN ( number ).
 	number := vm.argument(0).to_number(mut vm)!
-	return Value.from_bool(math.is_nan(number.number))
+	return Value.from_bool(math.is_nan(number.as_double()))
 }
 
 // AK::parse_first_number<double>'s decimal prefix path delegates to fast_float
@@ -58,21 +58,21 @@ fn global_parse_float(mut vm VM) !Value {
 	// 19.2.4 parseFloat ( string ).
 	argument := vm.argument(0)
 	if argument.is_number() {
-		if argument.number == 0 && math.signbit(argument.number) { return Value.from_i32(0) }
+		if argument.as_double() == 0 && math.signbit(argument.as_double()) { return Value.from_i32(0) }
 		return argument
 	}
 	input := argument.to_primitive_string(mut vm)!
 	mut start := 0
-	for start < input.utf16.data.len && is_number_whitespace(input.utf16.data[start]) {
+	for start < input.utf16.len() && is_number_whitespace(input.utf16.as_slice()[start]) {
 		start++
 	}
-	units := input.utf16.data[start..]
+	units := input.utf16.as_slice()[start..]
 	if units.len == 0 { return Value.from_f64(math.nan()) }
 	if number := parse_first_decimal(units) { return Value.from_f64(number) }
 	first := units[0]
 	infinity_start := if first in [u16(`+`), u16(`-`)] { 1 } else { 0 }
 	if units.len - infinity_start >= 8
-		&& units[infinity_start..infinity_start + 8] == utf16_string('Infinity').data {
+		&& units[infinity_start..infinity_start + 8] == utf16_string('Infinity').as_slice() {
 		return Value.from_f64(math.inf(if first == u16(`-`) { -1 } else { 1 }))
 	}
 	return Value.from_f64(math.nan())
@@ -113,7 +113,7 @@ fn power_of_two_radix_digits_to_f64(units []u16, radix int, bits_per_digit int) 
 fn global_parse_int(mut vm VM) !Value {
 	// 19.2.5 parseInt ( string, radix ).
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	units := input.utf16.data
+	units := input.utf16.as_slice()
 	mut start := 0
 	for start < units.len && is_number_whitespace(units[start]) {
 		start++

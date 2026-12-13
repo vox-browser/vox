@@ -1,9 +1,18 @@
 module fetch
 
+import contentsecuritypolicy as csp
 import dom
+import mixedcontentcore
 
 struct PolicyContainerTestClient {
 	referrer_policy string
+	policies &csp.PolicyList = unsafe { nil }
+	contexts &ReportingContextCount = unsafe { nil }
+}
+
+struct ReportingContextCount {
+mut:
+	created int
 }
 
 fn (_ &PolicyContainerTestClient) fetch_request_client_api_base_url() dom.URL {
@@ -13,7 +22,24 @@ fn (_ &PolicyContainerTestClient) fetch_request_client_api_base_url() dom.URL {
 fn (client &PolicyContainerTestClient) fetch_request_client_policy_container() RequestPolicyContainer {
 	return RequestPolicyContainer{
 		referrer_policy: client.referrer_policy
+		csp_list: client.policies
 	}
+}
+
+fn (_ &PolicyContainerTestClient) fetch_request_client_mixed_security_context() mixedcontentcore.EnvironmentSettings {
+	return mixedcontentcore.EnvironmentSettings{}
+}
+
+fn (_ &PolicyContainerTestClient) fetch_request_client_csp_global() &csp.GlobalContext {
+	panic('The request already has a policy snapshot')
+}
+
+fn (client &PolicyContainerTestClient) fetch_request_client_csp_reporting_context(policies &csp.PolicyList) &csp.GlobalContext {
+	if client.contexts != unsafe { nil } {
+		mut count := unsafe { client.contexts }
+		count.created++
+	}
+	return &csp.GlobalContext{ policy_list: policies }
 }
 
 fn (_ &PolicyContainerTestClient) fetch_request_client_is_window() bool {
@@ -88,4 +114,40 @@ fn test_a_request_without_a_client_gets_a_new_policy_container() {
 	populate_request_from_client(mut request)
 	resolved := request.resolved_policy_container or { panic('policy container was not resolved') }
 	assert resolved.referrer_policy == 'strict-origin-when-cross-origin'
+}
+
+fn test_request_reporting_context_shares_its_resolved_policy_snapshot() {
+	policies := csp.PolicyList.create([csp.parse_a_serialized_csp("default-src 'none'", .header, .enforce)])
+	mut request := Request.create()
+	request.set_client(&PolicyContainerTestClient{ policies: policies })
+	request.set_url(dom.URL{value: 'https://client.test/resource'})
+	populate_request_from_client(mut request)
+	global := request_csp_global(mut request)
+	assert voidptr(global.policy_list) == voidptr(policies)
+	assert voidptr(request_csp_global(mut request)) == voidptr(global)
+}
+
+// Creating the reporting context captures the running script's source
+// location, which can parse the whole active script. A request the policy
+// allows must not create it; a blocked one creates it for its violation.
+fn test_allowed_requests_create_no_csp_reporting_context() {
+	policies := csp.PolicyList.create([csp.parse_a_serialized_csp("img-src https://client.test", .header, .enforce)])
+	mut count := &ReportingContextCount{}
+	mut allowed := Request.create()
+	allowed.set_client(&PolicyContainerTestClient{ policies: policies, contexts: count })
+	allowed.set_url(dom.URL{value: 'https://client.test/font.png'})
+	allowed.destination = .image
+	populate_request_from_client(mut allowed)
+	assert !apply_request_security_policies(mut allowed)
+	assert count.created == 0
+	assert allowed.csp_global == none
+
+	mut blocked := Request.create()
+	blocked.set_client(&PolicyContainerTestClient{ policies: policies, contexts: count })
+	blocked.set_url(dom.URL{value: 'https://elsewhere.test/font.png'})
+	blocked.destination = .image
+	populate_request_from_client(mut blocked)
+	assert apply_request_security_policies(mut blocked)
+	assert count.created == 1
+	assert blocked.csp_global != none
 }

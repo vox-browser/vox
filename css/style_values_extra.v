@@ -310,6 +310,8 @@ fn style_values_extra_normalize_border_radii(border_radius StyleValue, context L
 		bottom_left: style_values_extra_resolve_border_radius(border_radius_rect.bottom_left(), context, reference_box)
 	}
 
+	border_width := if inset_rect.width.raw_value() > 0 { inset_rect.width } else { CSSPixels.new(0) }
+	border_height := if inset_rect.height.raw_value() > 0 { inset_rect.height } else { CSSPixels.new(0) }
 	// Two passes are intentional. Upstream uses iterative refinement because a
 	// single fixed-point scaling pass can leave a one-unit overflow.
 	for _ in 0 .. 2 {
@@ -319,17 +321,17 @@ fn style_values_extra_normalize_border_radii(border_radius StyleValue, context L
 		s_left := radii.bottom_left.vertical.plus(radii.top_left.vertical)
 
 		mut factor := 1.0
-		if s_top.compare(inset_rect.width) > 0 {
-			factor = math.min(factor, inset_rect.width.to_double() / s_top.to_double())
+		if s_top.raw_value() > 0 && s_top.compare(border_width) > 0 {
+			factor = math.min(factor, border_width.to_double() / s_top.to_double())
 		}
-		if s_right.compare(inset_rect.height) > 0 {
-			factor = math.min(factor, inset_rect.height.to_double() / s_right.to_double())
+		if s_right.raw_value() > 0 && s_right.compare(border_height) > 0 {
+			factor = math.min(factor, border_height.to_double() / s_right.to_double())
 		}
-		if s_bottom.compare(inset_rect.width) > 0 {
-			factor = math.min(factor, inset_rect.width.to_double() / s_bottom.to_double())
+		if s_bottom.raw_value() > 0 && s_bottom.compare(border_width) > 0 {
+			factor = math.min(factor, border_width.to_double() / s_bottom.to_double())
 		}
-		if s_left.compare(inset_rect.height) > 0 {
-			factor = math.min(factor, inset_rect.height.to_double() / s_left.to_double())
+		if s_left.raw_value() > 0 && s_left.compare(border_height) > 0 {
+			factor = math.min(factor, border_height.to_double() / s_left.to_double())
 		}
 		if factor >= 1.0 {
 			break

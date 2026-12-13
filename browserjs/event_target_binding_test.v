@@ -69,6 +69,27 @@ fn test_native_event_listener_object_original_throw_and_owner_callback_context()
 	assert runtime.take_document_state_dirty()
 }
 
+fn test_native_listener_removal_uses_identity_without_protecting_new_values() {
+	$if !darwin && !linux { return }
+	mut runtime, _ := native_event_binding_fixture()
+	defer { runtime.close() }
+	before := runtime.event_binding()!.callbacks.len
+	assert runtime.evaluate_host(r'
+ const target=new EventTarget(),marker={};let invoked=0,reads=0;
+ const listener={handleEvent(){invoked++}};
+ target.addEventListener("event",listener,true);
+ for(let i=0;i<128;i++) target.removeEventListener("event",{}, {get capture(){reads++;return true}});
+ target.removeEventListener("event",listener,false);
+ target.dispatchEvent(new Event("event"));
+ let same=false;try{target.removeEventListener("event",listener,{get capture(){throw marker}})}catch(e){same=e===marker}
+ target.dispatchEvent(new Event("event"));
+ target.removeEventListener("event",listener,{capture:true});
+ target.dispatchEvent(new Event("event"));
+ reads===128&&same&&invoked===2;
+ ')! == 'true'
+	assert runtime.event_binding()!.callbacks.len == before + 1
+}
+
 fn test_native_handler_attribute_false_cancellation_and_closed_runtime_callbacks() {
 	$if !darwin && !linux { return }
 	mut runtime, _ := native_event_binding_fixture()

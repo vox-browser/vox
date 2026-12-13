@@ -7,16 +7,19 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // Translated from Libraries/LibWeb/DOM/Node.cpp
+@[has_globals]
 module dom
 
 import platform
 import math
+import os
 import strings
 import encoding.utf8
 
 pub type UniqueNodeID = i64
 
 const namespace_xlink_uri = 'http://www.w3.org/1999/xlink'
+const allocate_single_node_insertion_snapshots = os.getenv('VOX_ALLOCATE_SINGLE_NODE_INSERTION_SNAPSHOTS') == '1'
 
 pub fn (id UniqueNodeID) value() i64 {
 	return i64(id)
@@ -44,6 +47,7 @@ pub enum ShouldComputeRole {
 
 pub enum SetNeedsLayoutReason {
 	character_data_replace_data
+	default_preferred_size_attribute_change
 	editable_state_change
 	finalize_a_cross_document_navigation
 	generated_content_image_finished_loading
@@ -67,6 +71,7 @@ pub enum SetNeedsLayoutReason {
 pub fn set_needs_layout_reason_to_string(reason SetNeedsLayoutReason) string {
 	return match reason {
 		.character_data_replace_data { 'CharacterDataReplaceData' }
+		.default_preferred_size_attribute_change { 'DefaultPreferredSizeAttributeChange' }
 		.editable_state_change { 'EditableStateChange' }
 		.finalize_a_cross_document_navigation { 'FinalizeACrossDocumentNavigation' }
 		.generated_content_image_finished_loading { 'GeneratedContentImageFinishedLoading' }
@@ -1555,17 +1560,10 @@ fn schedule_has_walk_for_parent(mutated_node &Node, style_scope &StyleScope, par
 		&& style_scope.pending_has_invalidation_covers_all_child_list_mutation_features(parent) {
 		return
 	}
-	if is_child_list_mutation && style_scope.has_featureless_sensitive_has_selectors() {
-		mut mutable_style_scope := unsafe { &StyleScope(style_scope) }
-		mutable_style_scope.record_conservative_pending_has_invalidation(parent, true)
-		if has_sibling_combinator_has_selectors {
-			invalidate_children_affected_by_has_sibling_combinators(parent)
-		}
-		return
-	}
-
 	// Sibling-combinator :has() selectors are sensitive to featureless insertions/removals because a plain node can
-	// still change adjacency and following-sibling relationships.
+	// still change adjacency and following-sibling relationships. Featureless
+	// arguments schedule the mutation through the subtree filter, while the
+	// per-selector filter keeps rules with concrete features targeted.
 	may_affect_has_match := mutated_node.is_character_data()
 		|| style_scope.subtree_may_affect_has_selectors(mutated_node)
 		|| has_sibling_combinator_has_selectors
@@ -1764,9 +1762,11 @@ pub fn (mut n Node) invalidate_style(reason StyleInvalidationReason) {
 	style_scope := n.style_scope()
 	if reason == .node_remove || reason == .node_insert_before {
 		if parent := n.parent_or_shadow_host() {
+			trace_has_walk_source(&n, reason, 'child-list', [])
 			schedule_has_walk_for_parent_scopes(unsafe { &Node(n) }, parent, reason)
 		}
 	} else if style_scope.may_have_has_selectors() && reason_may_affect_has_selectors(reason) {
+		trace_has_walk_source(&n, reason, 'conservative', [])
 		mut mutable_style_scope := unsafe { &StyleScope(style_scope) }
 		mutable_style_scope.record_pending_has_invalidation_mutation_features(unsafe { &Node(n) },
 			unsafe { &Node(n) }, false)
@@ -2102,6 +2102,17 @@ pub fn (mut n Node) invalidate_style_with_properties(reason StyleInvalidationRea
 	if n.is_character_data() {
 		return
 	}
+	// Detached property changes cannot affect connected selectors. Keep the
+	// detached root dirty so CSSOM reads refresh its cached computed style.
+	if !n.is_connected() {
+		mut root := unsafe { &Node(n) }
+		for parent := root.parent_or_shadow_host(); parent != none; {
+			root = parent or { break }
+			parent = root.parent_or_shadow_host()
+		}
+		root.set_entire_subtree_needs_style_update(true)
+		return
+	}
 	doc := n.document()
 	if doc == unsafe { nil } {
 		return
@@ -2125,6 +2136,7 @@ pub fn (mut n Node) invalidate_style_with_properties(reason StyleInvalidationRea
 		}
 	}
 	if properties_used_in_has_selectors {
+		trace_has_walk_source(&n, reason, 'properties', properties)
 		mut mutable_style_scope := unsafe { &StyleScope(style_scope) }
 		mutable_style_scope.record_pending_has_invalidation_mutation_properties(unsafe { &Node(n) },
 			properties)
@@ -2214,9 +2226,12 @@ pub fn (n &Node) is_closed_shadow_hidden_from(b &Node) bool {
 
 // https://dom.spec.whatwg.org/#connected
 pub fn (n &Node) is_connected() bool {
-	// Documents created through direct V struct literals predate the cached flag,
-	// but a Document is always its own connected shadow-including root.
-	return n.is_connected_ || n.is_document()
+	if document := n.as_document() {
+		// Keep ordinary documents created through direct struct literals
+		// connected, while fragment parser staging documents stay detached.
+		return !document.is_temporary_document_for_fragment_parsing()
+	}
+	return n.is_connected_
 }
 
 pub fn (mut n Node) set_is_connected(is_connected bool) {
@@ -2233,85 +2248,76 @@ pub fn (n &Node) is_browsing_context_connected() bool {
 // https://dom.spec.whatwg.org/#concept-node-ensure-pre-insertion-validity
 pub fn (n &Node) ensure_pre_insertion_validity(realm voidptr, node &Node, child ?&Node) ! {
 	_ = realm
-	// 1. If parent is not a Document, DocumentFragment, or Element node, then throw a "HierarchyRequestError" DOMException.
+	n.ensure_pre_insert_validity(node, child, .none_)!
+}
+
+enum ChildrenToExclude {
+	none_
+	child
+	all_children
+}
+
+fn (n &Node) ensure_pre_insert_validity(node &Node, child ?&Node, excluded ChildrenToExclude) ! {
 	if !n.is_document() && !n.is_document_fragment() && !n.is_element() {
 		return error('HierarchyRequestError: Can only insert into a document, document fragment or element')
 	}
-	// 2. If node is a host-including inclusive ancestor of parent, then throw a "HierarchyRequestError" DOMException.
 	if node.is_host_including_inclusive_ancestor_of(n) {
 		return error('HierarchyRequestError: New node is an ancestor of this node')
 	}
-	// 3. If child is non-null and its parent is not parent, then throw a "NotFoundError" DOMException.
 	if child_node := child {
-		if child_node.parent_ != n {
+		if voidptr(child_node.parent_) != voidptr(n) {
 			return error('NotFoundError: This node is not the parent of the given child')
 		}
 	}
-	// FIXME: All the following "Invalid node type for insertion" messages could be more descriptive.
-	if !(node.is_document_fragment() || node.is_document_type() || node.is_element() || node.is_text() || node.is_comment() || node.node_type == .processing_instruction_node || node.is_cdata_section()) {
+	if !(node.is_document_fragment() || node.is_document_type() || node.is_element()
+		|| node.is_character_data()) {
 		return error('HierarchyRequestError: Invalid node type for insertion')
 	}
-	if (node.is_text() && n.is_document()) || (node.is_document_type() && !n.is_document()) {
+	if !n.is_document() {
+		if node.is_document_type() {
+			return error('HierarchyRequestError: Invalid node type for insertion')
+		}
+		return
+	}
+	if node.is_text() {
 		return error('HierarchyRequestError: Invalid node type for insertion')
+	}
+	if node.is_character_data() { return }
+	if node.is_document_fragment() {
+		count := node_child_element_count(node)
+		if count > 1 || node_has_child_text(node) {
+			return error('HierarchyRequestError: Invalid node type for insertion')
+		}
+		if count == 0 { return }
 	}
 
-	// 6. If parent is a document, and any of the statements below, switched on the interface node implements, are true, then throw a "HierarchyRequestError" DOMException.
-	if n.is_document() {
-		if node.is_document_fragment() {
-			node_element_child_count := node_child_element_count(node)
-			if node_element_child_count > 1 || node_has_child_text(node) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-			if node_element_child_count == 1 && (node_has_child_element(n) || node_child_is_document_type(child) || node_has_following_doctype(child)) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_element() {
-			if node_has_child_element(n) || node_child_is_document_type(child) || node_has_following_doctype(child) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_document_type() {
-			if node_has_child_document_type(n) || node_has_preceding_element(child) || (child == none && node_has_child_element(n)) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
+	// Replaced children must not participate in document uniqueness checks.
+	mut has_element := false
+	mut has_doctype := false
+	for existing in n.children {
+		if excluded == .all_children { continue }
+		if excluded == .child {
+			if replaced := child {
+				if voidptr(existing) == voidptr(replaced) { continue }
 			}
 		}
+		has_element = has_element || existing.is_element()
+		has_doctype = has_doctype || existing.is_document_type()
+	}
+	if node.is_document_fragment() || node.is_element() {
+		if has_element || node_has_following_doctype(child)
+			|| (excluded == .none_ && node_child_is_document_type(child)) {
+			return error('HierarchyRequestError: Invalid node type for insertion')
+		}
+		return
+	}
+	if has_doctype || node_has_preceding_element(child) || (child == none && has_element) {
+		return error('HierarchyRequestError: Invalid node type for insertion')
 	}
 }
 
 fn (n &Node) ensure_replacement_validity(node &Node, child &Node) ! {
-	if !n.is_document() && !n.is_document_fragment() && !n.is_element() {
-		return error('HierarchyRequestError: Can only insert into a document, document fragment or element')
-	}
-	if node.is_host_including_inclusive_ancestor_of(n) {
-		return error('HierarchyRequestError: New node is an ancestor of this node')
-	}
-	if child.parent_ != n {
-		return error('NotFoundError: This node is not the parent of the given child')
-	}
-	if !(node.is_document_fragment() || node.is_document_type() || node.is_element() || node.is_text() || node.is_comment() || node.node_type == .processing_instruction_node || node.is_cdata_section()) {
-		return error('HierarchyRequestError: Invalid node type for insertion')
-	}
-	if (node.is_text() && n.is_document()) || (node.is_document_type() && !n.is_document()) {
-		return error('HierarchyRequestError: Invalid node type for insertion')
-	}
-	if n.is_document() {
-		if node.is_document_fragment() {
-			node_element_child_count := node_child_element_count(node)
-			if node_element_child_count > 1 || node_has_child_text(node) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-			if node_element_child_count == 1 && (node_first_child_element_is_not(n, child) || node_has_following_doctype(child)) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_element() {
-			if node_first_child_element_is_not(n, child) || node_has_following_doctype(child) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_document_type() {
-			if node_first_child_document_type_is_not(n, child) || node_has_preceding_element(child) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		}
-	}
+	n.ensure_pre_insert_validity(node, child, .child)!
 }
 
 fn node_child_element_count(node &Node) int {
@@ -2448,6 +2454,17 @@ fn collect_nodes_for_post_connection(node &Node, mut nodes []&Node) {
 }
 
 fn run_post_connection_steps(nodes []&Node) {
+	if !allocate_single_node_insertion_snapshots && nodes.len == 1 {
+		mut node := unsafe { &Node(nodes[0]) }
+		if !node.is_connected() { return }
+		if node.children.len == 0 {
+			has_shadow_root := if element := node.as_element() { element.shadow_root() != none } else { false }
+			if !has_shadow_root {
+				node.post_connection()
+				return
+			}
+		}
+	}
 	mut has_connected_root := false
 	for node in nodes {
 		if node.is_connected() { has_connected_root = true; break }
@@ -2506,10 +2523,25 @@ pub fn (mut n Node) insert_before(node &Node, child ?&Node, suppress_observers b
 	if n.document() != unsafe { nil } {
 		n.document().notify_editing_history_dom_mutation()
 	}
-	// 1. Let nodes be node's children, if node is a DocumentFragment node; otherwise << node >>.
+	is_fragment := node.is_document_fragment()
+	if !is_fragment && !allocate_single_node_insertion_snapshots {
+		single_node := [node]!
+		// Observer records copy the pointer list before retaining it.
+		nodes := []&Node(unsafe {
+			array{
+				data:         &single_node[0]
+				len:          1
+				cap:          1
+				element_size: int(sizeof(voidptr))
+			}
+		})
+		n.insert_node_snapshot(node, child, suppress_observers, nodes, false)
+		return
+	}
+	// A fragment insertion needs a snapshot of its children before removing them.
 	scratch := platform.begin_thread_scratch('insertion snapshot')
 	mut nodes := []&Node{}
-	if node.is_document_fragment() {
+	if is_fragment {
 		nodes = node.children_as_vector()
 	} else {
 		nodes << node
@@ -2518,6 +2550,11 @@ pub fn (mut n Node) insert_before(node &Node, child ?&Node, suppress_observers b
 	// adoption, observer records, and reentrant callbacks publish their data.
 	scratch.leave()
 	defer { scratch.finish() }
+	n.insert_node_snapshot(node, child, suppress_observers, nodes, is_fragment)
+}
+
+fn (mut n Node) insert_node_snapshot(node &Node, child ?&Node, suppress_observers bool,
+	nodes []&Node, is_fragment bool) {
 	// 2. Let count be nodes's size.
 	count := nodes.len
 	// 3. If count is 0, then return.
@@ -2525,7 +2562,7 @@ pub fn (mut n Node) insert_before(node &Node, child ?&Node, suppress_observers b
 		return
 	}
 	// 4. If node is a DocumentFragment node, then remove its children and queue a mutation record.
-	if node.is_document_fragment() {
+	if is_fragment {
 		mut fragment := unsafe { &Node(node) }
 		fragment.remove_all_children(true)
 		fragment.queue_tree_mutation_record([], nodes, unsafe { nil }, unsafe { nil })
@@ -3328,6 +3365,14 @@ pub fn (mut n Node) clear_layout_node_and_paintable() {
 	n.paintable_ = unsafe { nil }
 }
 
+fn (mut n Node) clear_removed_layout_state() {
+	if mut layout_node := n.unsafe_layout_node() {
+		layout_node.paintables_ = []&Paintable{}
+	}
+	// Also releases the element's styled layout wrapper and image observers.
+	n.clear_layout_node_and_paintable()
+}
+
 pub fn (n &Node) get_parent(event &Event) ?&EventTarget {
 	_ = event
 	// A node's get the parent algorithm, given an event, returns the node's assigned slot, if node is assigned;
@@ -3618,8 +3663,7 @@ pub fn (mut n Node) removed_from_with_context(is_subtree_root NodeIsSubtreeRoot,
 		return
 	}
 	n.in_editable_subtree_ = false
-	n.layout_node_ = unsafe { nil }
-	n.paintable_ = unsafe { nil }
+	n.clear_removed_layout_state()
 	n.run_removed_from_lifecycle_hook(is_subtree_root, old_ancestor, old_root)
 }
 
@@ -4675,6 +4719,8 @@ pub fn (mut n Node) append_child_impl(node &Node) {
 	mutable_node.parent_ = n
 	mutable_node.index_in_parent_ = n.children.len
 	n.children << node
+	if node.may_have_css_animations_in_subtree_ { n.note_css_animation_in_subtree() }
+	n.note_child_tag_query_bits(mut mutable_node)
 	n.note_element_membership_change(node)
 }
 
@@ -4688,6 +4734,8 @@ pub fn (mut n Node) insert_before_impl(node &Node, child ?&Node) {
 	mut mutable_node := unsafe { &Node(node) }
 	mutable_node.parent_ = n
 	n.children.insert(index, node)
+	if node.may_have_css_animations_in_subtree_ { n.note_css_animation_in_subtree() }
+	n.note_child_tag_query_bits(mut mutable_node)
 	n.note_element_membership_change(node)
 	for child_index := index; child_index < n.children.len; child_index++ {
 		mut current := unsafe { &Node(n.children[child_index]) }
@@ -4718,6 +4766,42 @@ fn (n &Node) note_element_membership_change(child &Node) {
 	if document != unsafe { nil } {
 		mut owner := unsafe { &Document(document) }
 		owner.bump_light_dom_element_version()
+		if retain_unpruned_tag_queries || child.subtree_may_match_tag_query(link_tag_query_bit) {
+			owner.light_dom_link_version_++
+		}
+	}
+}
+
+pub const retain_unpruned_tag_queries = os.getenv('VOX_RETAIN_UNPRUNED_TAG_QUERY_WALK') == '1'
+const link_tag_query_bit = tag_query_bit('link')
+
+// A possible match, including the node itself. Hash collisions and removed
+// tags can leave extra bits, so callers still run their exact selector matcher.
+@[inline]
+pub fn (n &Node) subtree_may_match_tag_query(bits u64) bool {
+	return bits == 0 || n.subtree_tag_query_bits & bits != 0
+}
+
+pub fn tag_query_bit(lowercase_name string) u64 {
+	hash := u64(lowercase_name.hash())
+	return u64(1) << ((hash ^ (hash >> 16)) & 63)
+}
+
+fn (mut n Node) note_child_tag_query_bits(mut child Node) {
+	if retain_unpruned_tag_queries { return }
+	if element := child.as_element() {
+		child.subtree_tag_query_bits |= tag_query_bit(element.lowercased_local_name())
+	}
+	mut pending := child.subtree_tag_query_bits
+	mut ancestor := &n
+	for pending != 0 {
+		pending &= ~ancestor.subtree_tag_query_bits
+		if pending == 0 { break }
+		ancestor.subtree_tag_query_bits |= pending
+		// Selector descendants follow the light tree. A shadow root is a
+		// separate query root and its bits stay off the host's subtree.
+		parent := ancestor.parent() or { break }
+		ancestor = unsafe { &Node(parent) }
 	}
 }
 
@@ -4810,13 +4894,19 @@ pub fn (n &Node) build_accessibility_tree(mut parent AccessibilityTreeNode) {
 	}
 }
 
+struct AccessibleNameSource {
+mut:
+	used_title bool
+}
+
 // https://www.w3.org/TR/accname-1.2/#mapping_additional_nd_te
 pub fn (n &Node) name_or_description(target NameOrDescription, document &Document, mut visited_nodes map[UniqueNodeID]bool, is_descendant IsDescendant, should_compute_role ShouldComputeRole) !string {
 	ownership := accessible_name_ownership(n, document)
-	return n.name_or_description_with_ownership(target, document, mut visited_nodes, is_descendant, should_compute_role, &ownership)
+	mut source := AccessibleNameSource{}
+	return n.name_or_description_with_ownership(target, document, mut visited_nodes, is_descendant, should_compute_role, &ownership, mut source)
 }
 
-fn (n &Node) name_or_description_with_ownership(target NameOrDescription, document &Document, mut visited_nodes map[UniqueNodeID]bool, is_descendant IsDescendant, should_compute_role ShouldComputeRole, ownership &AccessibleNameOwnership) !string {
+fn (n &Node) name_or_description_with_ownership(target NameOrDescription, document &Document, mut visited_nodes map[UniqueNodeID]bool, is_descendant IsDescendant, should_compute_role ShouldComputeRole, ownership &AccessibleNameOwnership, mut source AccessibleNameSource) !string {
 	_ = should_compute_role
 	// The text alternative for a given element is computed as follows:
 	// 1. Set the root node to the given element, the current node to the root node, and the total accumulated text to the
@@ -4836,11 +4926,10 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 		//   one valid IDREF, and the current node is not already part of an aria-describedby traversal, process its IDREFs
 		//   in the order they occur:
 		reference_attribute := if target == .name { 'aria-labelledby' } else { 'aria-describedby' }
-		if idrefs := element.get_attribute(reference_attribute) {
-			if Node.first_valid_id(idrefs, document) != none {
+		if references := element.aria_associated_elements(reference_attribute) {
+			if references.len > 0 {
 				mut accumulated_text := strings.new_builder(0)
-				for id_ref in idrefs.fields() {
-					referenced_element := document.get_element_by_id(id_ref) or { continue }
+				for referenced_element in references {
 					referenced_node := referenced_element.as_node()
 					if visited_nodes[referenced_node.unique_id()] {
 						// A self-reference may contribute its aria-label even though
@@ -4848,7 +4937,7 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 						// step D below, so appending here too would duplicate the label.
 						if target == .name {
 							if aria_label := referenced_element.get_attribute('aria-label') {
-								if aria_label.trim_space().len > 0 {
+								if aria_label.trim('\t\n\x0c\r ').len > 0 {
 									accumulated_text.write_string(' ')
 									accumulated_text.write_string(aria_label)
 								}
@@ -4856,14 +4945,15 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 						}
 						continue
 					}
-					result := referenced_node.name_or_description_with_ownership(target, document, mut visited_nodes, .yes, .yes, ownership)!
+					mut referenced_source := AccessibleNameSource{}
+					result := referenced_node.name_or_description_with_ownership(target, document, mut visited_nodes, .yes, .yes, ownership, mut referenced_source)!
 					accumulated_text.write_string(' ')
 					accumulated_text.write_string(result)
 				}
 				accumulated_name := accumulated_text.str()
-				if accumulated_name.trim_space().len == 0 && target == .name {
+				if accumulated_name.trim('\t\n\x0c\r ').len == 0 && target == .name {
 					if aria_label := element.get_attribute('aria-label') {
-						if aria_label.trim_space().len > 0 {
+						if aria_label.trim('\t\n\x0c\r ').len > 0 {
 							return aria_label
 						}
 					}
@@ -4876,7 +4966,7 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 		//    the empty string, nor, when trimmed of whitespace, is not the empty string:
 		if target == .name {
 			if aria_label := element.get_attribute('aria-label') {
-				if aria_label.trim_space().len > 0 && element.local_name() != 'slot' {
+				if aria_label.trim('\t\n\x0c\r ').len > 0 && element.local_name() != 'slot' {
 					return aria_label
 				}
 			}
@@ -4966,10 +5056,10 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 				}
 			}
 			if slot := node_as_html_slot_element(n) {
-				if text := element.as_node().text_content() {
-					accumulated_text.write_string(text)
+				assigned_nodes := slot.assigned_nodes()
+				if assigned_nodes.len > 0 {
+					child_nodes = assigned_nodes.clone()
 				}
-				child_nodes = slot.assigned_nodes()
 			}
 			for child_node in ownership.child_nodes(n, child_nodes) {
 				if !child_node.is_element() && !child_node.is_text() {
@@ -4987,7 +5077,8 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 				if visited_nodes[child_node.unique_id()] {
 					continue
 				}
-				result := child_node.name_or_description_with_ownership(target, document, mut visited_nodes, .yes, should_compute_role, ownership)!
+				mut child_source := AccessibleNameSource{}
+				result := child_node.name_or_description_with_ownership(target, document, mut visited_nodes, .yes, should_compute_role, ownership, mut child_source)!
 				if should_add_space {
 					accumulated_text.write_string(' ')
 					accumulated_text.write_string(result)
@@ -5022,6 +5113,7 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 		}
 		if title := element.get_attribute('title') {
 			if title.len > 0 {
+				source.used_title = true
 				return title
 			}
 		}
@@ -5046,11 +5138,25 @@ pub fn (n &Node) accessible_description(document &Document) !string {
 		return ''
 	}
 	element := n.as_element() or { return '' }
-	described_by := element.get_attribute('aria-describedby') or { return '' }
+	described_by := element.aria_associated_elements('aria-describedby') or { []&Element{} }
+	if described_by.len == 0 {
+		if description := element.get_attribute('aria-description') {
+			return strip_and_collapse_ascii_whitespace(description)
+		}
+		if element.is_html_element() && element.local_name() == 'button' {
+			if title := element.get_attribute('title') {
+				mut visited := map[UniqueNodeID]bool{}
+				ownership := accessible_name_ownership(n, document)
+				mut source := AccessibleNameSource{}
+				n.name_or_description_with_ownership(.name, document, mut visited, .no, .yes, &ownership, mut source)!
+				if !source.used_title { return strip_and_collapse_ascii_whitespace(title) }
+			}
+		}
+		return ''
+	}
 	mut visited_nodes := map[UniqueNodeID]bool{}
 	mut builder := strings.new_builder(0)
-	for id in described_by.fields() {
-		description_element := document.get_element_by_id(id) or { continue }
+	for description_element in described_by {
 		description := description_element.as_node().name_or_description(.name, document, mut visited_nodes, .yes, .yes)!
 		append_accessible_text(mut builder, description)
 	}
@@ -5642,6 +5748,9 @@ pub mut:
 pub fn (mut si StyleInvalidator) enqueue_invalidation_plan(node &Node, reason StyleInvalidationReason, plan InvalidationPlan) bool {
 	if invalidation_plan_is_empty(plan) {
 		return false
+	}
+	if trace_invalidation_plans {
+		trace_invalidation_plan(node, reason, plan)
 	}
 	if plan.invalidate_whole_subtree {
 		mut mutable_node := unsafe { &Node(node) }

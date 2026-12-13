@@ -85,7 +85,7 @@ fn test_typed_array_list_initialization_allocates_before_conversions_and_keeps_p
 		if _ := initialize_typed_array_from_list(mut vm, mut array, values) {
 			assert mode != 'throw'
 		} else {
-			assert mode == 'throw' && thrown_value(err).number == 17
+			assert mode == 'throw' && thrown_value(err).as_double() == 17
 		}
 		assert log.events == if mode == 'throw' {
 			['convert 0', 'convert 1']
@@ -136,7 +136,7 @@ fn test_typed_array_array_like_reads_snapshot_length_and_interleaves_live_getter
 	initialize_typed_array_from_array_like(mut vm, mut array, source)!
 	assert log.events == ['length', 'get 0', 'convert 0']
 	assert array.viewed_buffer.read_bytes(0, 3) == [u8(42), 43, 44]
-	assert source.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert source.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 }
 
 fn test_typed_array_array_like_length_errors_precede_indexed_getters_and_getter_errors_keep_partial_state() {
@@ -167,7 +167,7 @@ fn test_typed_array_array_like_length_errors_precede_indexed_getters_and_getter_
 			if mode == 'excessive' {
 				assert thrown_value(err).as_object().error_kind()? == .range_error
 			} else {
-				assert thrown_value(err).number == if mode == 'length throws' {
+				assert thrown_value(err).as_double() == if mode == 'length throws' {
 					17
 				} else {
 					42
@@ -178,7 +178,7 @@ fn test_typed_array_array_like_length_errors_precede_indexed_getters_and_getter_
 			assert log.events.len == 0 && voidptr(array.viewed_buffer) == voidptr(empty)
 		} else {
 			assert log.events == ['get 0', 'get 1'] && array.array_length.length() == 3
-			assert typed_array_get_element(array, CanonicalIndex.create(.index, 0)).number == 17
+			assert typed_array_get_element(array, CanonicalIndex.create(.index, 0)).as_double() == 17
 			if mode == 'sparse' { assert typed_array_get_element(array, CanonicalIndex.create(.index, 2)).str() == 'NaN'
 			 }
 		}

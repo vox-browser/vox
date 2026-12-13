@@ -76,7 +76,7 @@ def main():
             flags += ['-d', 'sokol_d3d11']
         run([compiler, '-memory-limit', '10G', *flags, '-enable-globals', '-gc', 'none',
              '-os', 'windows', '-arch', 'amd64', '-cc', environment['CC'],
-             '-d', 'ui2_custom_rendering',
+             '-d', 'ui_custom_rendering',
              '-path', f'{repo}|{modules}|@vmodules|@vlib', '-o', output, '.'])
     if output.read_bytes()[:2] != b'MZ':
         raise SystemExit('Compiler did not produce a Windows executable')

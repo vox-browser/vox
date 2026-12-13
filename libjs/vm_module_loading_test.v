@@ -83,6 +83,38 @@ fn loader_test_directory(name string) string {
 	return directory
 }
 
+fn test_copied_execution_context_roots_its_selected_script_or_module() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	script := Script.parse('', realm, 'defining-script.js', unsafe { nil })!
+	module_record := Module(&LoaderTestModule{name: 'defining-module.js', module_realm: realm})
+	mut context := ExecutionContext.create(0, [], 0)
+	assert context.script_or_module.is_empty()
+	assert context.script_or_module.script() == none
+	assert context.script_or_module.module_record() == none
+
+	context.script_or_module = ScriptOrModule.from_script(script)
+	script_frame := context.copy()
+	context.script_or_module = ScriptOrModule.from_module(module_record)
+	module_frame := context.copy()
+	context.script_or_module = ScriptOrModule{}
+
+	assert script_frame.script_or_module.filename() == 'defining-script.js'
+	assert voidptr(script_frame.script_or_module.script()?) == voidptr(script)
+	assert script_frame.script_or_module.module_record() == none
+	assert module_frame.script_or_module.filename() == 'defining-module.js'
+	assert module_frame.script_or_module.script() == none
+	assert same_module(module_frame.script_or_module.module_record()?, module_record)
+
+	mut roots := HeapRoots{}
+	script_frame.visit_roots(mut roots)
+	assert roots.contains(voidptr(script))
+	assert !roots.contains(module_identity(module_record))
+	module_frame.visit_roots(mut roots)
+	assert roots.contains(module_identity(module_record))
+}
+
 fn test_lexical_paths_and_module_filename_resolution() {
 	assert lexical_canonicalized_path('/a/./b/../c') == '/a/c'
 	assert lexical_canonicalized_path('a//b/') == 'a/b'
@@ -320,7 +352,7 @@ fn test_source_text_modules_execute_local_exports_and_import_meta_is_memoized() 
 	assert load_capability.promise.state == .fulfilled
 	module_record.link(mut vm)!
 	assert module_record.evaluate(mut vm)!.promise.state == .fulfilled
-	assert source_module.local_export_value(mut vm, 'value')!.number == 1
+	assert source_module.local_export_value(mut vm, 'value')!.as_double() == 1
 	SourceTextModule.parse('export let ;', realm, 'bad.js', unsafe { nil }) or {
 		assert err is ModuleParseError
 	}

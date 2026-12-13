@@ -22,7 +22,11 @@ fn test_native_source_strings_match_the_existing_decoder_and_empty_string_identi
 	sources := ['', 'ASCII source', '日本語 Ελληνικά 😀 é', '\xef\xbb\xbfBOM',
 		[u8(`A`), 0, `B`].bytestr(), [u8(0x80)].bytestr(), [u8(0xe2), 0x82].bytestr(),
 		[u8(0xed), 0xa0, 0x80].bytestr(), [u8(0xed), 0xbf, 0xbf].bytestr(),
-		[u8(0xf4), 0x90, 0x80, 0x80].bytestr(), '😀 café '.repeat(10000)]
+		[u8(0xf4), 0x90, 0x80, 0x80].bytestr(), '😀 café '.repeat(10000),
+		// Short ASCII takes a direct path below 1024 bytes; check its edges and
+		// a slice whose next byte is not a terminator.
+		'a'.repeat(1023), 'b'.repeat(1024), 'c'.repeat(1022) + 'é', 'ASCII source and more'[..5],
+		'x'.repeat(1022) + [u8(0)].bytestr()]
 	for source in sources {
 		units := libjs.utf16(source)
 		expected := C.JSStringCreateWithCharacters(units.data, uint(units.len))
@@ -43,7 +47,7 @@ fn test_native_source_strings_match_the_existing_decoder_and_empty_string_identi
 }
 
 fn test_native_source_strings_own_their_storage_after_the_input_is_released() {
-	for input in ['日本語 😀 source', [u8(`A`), 0, `B`].bytestr(), '\xef\xbb\xbfsource',
+	for input in ['ascii source', '日本語 😀 source', [u8(`A`), 0, `B`].bytestr(), '\xef\xbb\xbfsource',
 		[u8(0xed), 0xa0, 0x80].bytestr()] {
 		mut source := input.clone()
 		expected := libjs.utf16(source)

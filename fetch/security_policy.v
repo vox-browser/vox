@@ -3,7 +3,10 @@
 module fetch
 
 import contentsecuritypolicy as csp
+import dom
 import mixedcontentcore
+import os
+import platform
 import url
 
 // EnvironmentSettingsObject implements this independently of the general
@@ -14,6 +17,15 @@ pub interface RequestSecurityClient {
 	fetch_request_client_csp_global() &csp.GlobalContext
 }
 
+// Ordinary Fetch uses its resolved policy snapshot for checks. Its reporting
+// context only needs to retain the source location and dispatch target.
+interface RequestCSPReportingClient {
+	fetch_request_client_csp_reporting_context(&csp.PolicyList) &csp.GlobalContext
+}
+
+// Same-binary control: parse a data: URL's whole payload for CSP checks.
+const retain_full_data_url_csp_records = os.getenv('VOX_RETAIN_FULL_DATA_URL_CSP_RECORDS') != ''
+
 fn request_security_context(request &Request) mixedcontentcore.EnvironmentSettings {
 	if client := request.client {
 		if client is RequestSecurityClient {
@@ -23,12 +35,27 @@ fn request_security_context(request &Request) mixedcontentcore.EnvironmentSettin
 	return mixedcontentcore.EnvironmentSettings{}
 }
 
+fn csp_url_record(address dom.URL) url.URL {
+	// HTTP(S) records already have the precise serialized URL components.
+	// Keep parser-only projections for other schemes, including Blob URLs.
+	scheme := address.scheme()
+	if scheme in ['http', 'https'] {
+		return address.parsed() or { panic('invalid Fetch request URL') }
+	}
+	// A data: URL has no host and an opaque origin, so no host source,
+	// 'self' or path part can match it, and reports keep only its scheme.
+	// YouTube fetches 82 and 350 KB data: URLs; each request and response
+	// check parsed the whole payload, six times per fetch.
+	if scheme == 'data' && !retain_full_data_url_csp_records {
+		return url.parse('data:,') or { panic('invalid data URL record') }
+	}
+	return url.parse(address.serialize()) or { panic('invalid Fetch request URL') }
+}
+
 fn csp_request(request &Request) csp.Request {
 	container := request.resolved_policy_container or { RequestPolicyContainer{} }
-	initial := url.parse(request.url().serialize()) or { panic('invalid Fetch request URL') }
-	current := url.parse(request.current_url().serialize()) or {
-		panic('invalid Fetch request URL')
-	}
+	initial := csp_url_record(request.url())
+	current := csp_url_record(request.current_url())
 	mut destination := ?csp.RequestDestination(none)
 	if value := request.destination {
 		destination = match value {
@@ -102,21 +129,55 @@ pub fn csp_response(response &Response) csp.Response {
 
 fn request_csp_global(mut request Request) &csp.GlobalContext {
 	if global := request.csp_global { return global }
+	policies := (request.resolved_policy_container or { RequestPolicyContainer{} }).csp_list
 	if client := request.client {
 		if client is RequestSecurityClient {
-			global := client.fetch_request_client_csp_global()
+			global := if client is RequestCSPReportingClient {
+				client.fetch_request_client_csp_reporting_context(policies)
+			} else {
+				client.fetch_request_client_csp_global()
+			}
 			request.csp_global = global
 			return global
 		}
 	}
 	global := &csp.GlobalContext{
-		url:         url.parse((request.client_creation_url or { request.url() }).serialize()) or {
-			panic('invalid global URL')
-		}
-		policy_list: (request.resolved_policy_container or { RequestPolicyContainer{} }).csp_list
+		url:         csp_url_record(request.client_creation_url or { request.url() })
+		policy_list: policies
 	}
 	request.csp_global = global
 	return global
+}
+
+// The CSP global context is created only once a check finds a violation.
+// Creating it captures the running script's source location, which for a
+// policy-carrying page resolves the position against a parse of the whole
+// active script: YouTube's font requests during layout parsed its 11 MB
+// application bundle that way. A violation object takes the location of the
+// script executing when it is created, which is unchanged here because both
+// checks run synchronously within the same fetch step.
+fn report_request_csp(mut request Request) {
+	// The scratch scope releases the temporary projections (prealloc only).
+	work := platform.begin_thread_scratch('Fetch request CSP check')
+	violates := csp_request(request).has_request_policy_violation(.report)
+	work.finish()
+	if !violates { return }
+	mut global := request_csp_global(mut request)
+	csp.report_content_security_policy_violations_for_request(mut global, csp_request(request))
+}
+
+fn request_blocked_by_enforced_csp_or_integrity(mut request Request) bool {
+	work := platform.begin_thread_scratch('Fetch request CSP check')
+	projected_check := csp_request(request)
+	violates := projected_check.has_request_policy_violation(.enforce)
+	integrity_blocked := !violates
+		&& csp.should_request_be_blocked_by_integrity_policy(projected_check) == .blocked
+	work.finish()
+	if !violates { return integrity_blocked }
+	mut global := request_csp_global(mut request)
+	projected := csp_request(request)
+	return csp.should_request_be_blocked_by_content_security_policy(mut global, projected) == .blocked
+		|| csp.should_request_be_blocked_by_integrity_policy(projected) == .blocked
 }
 
 // Fetching.cpp main-fetch steps 4, 6 and 7, retaining the required order:
@@ -128,9 +189,12 @@ fn apply_request_security_policies(mut request Request) bool {
 	if request.client_is_svg_image && request.current_url().scheme() != 'data' {
 		return true
 	}
-	mut global := request_csp_global(mut request)
-	before_upgrade := csp_request(request)
-	csp.report_content_security_policy_violations_for_request(mut global, before_upgrade)
+	if request.client == none {
+		// Without a client the context records only the request URL. Take it
+		// before the mixed-content upgrade below can rewrite that URL.
+		request_csp_global(mut request)
+	}
+	report_request_csp(mut request)
 	context := request_security_context(request)
 	destination := if value := request.destination {
 		?string(request_destination_to_string(value))
@@ -140,11 +204,9 @@ fn apply_request_security_policies(mut request Request) bool {
 	request.url_list[request.url_list.len - 1] = mixedcontentcore.upgraded_request_url(request.current_url(), destination, (request.initiator or {
 		Initiator.download
 	}) == .image_set, context)
-	policy_request := csp_request(request)
 	return block_bad_port(request) == .blocked
 		|| mixedcontentcore.should_request_be_blocked(request.current_url(), destination, context)
-		|| csp.should_request_be_blocked_by_content_security_policy(mut global, policy_request) == .blocked
-		|| csp.should_request_be_blocked_by_integrity_policy(policy_request) == .blocked
+		|| request_blocked_by_enforced_csp_or_integrity(mut request)
 }
 
 // Fetching.cpp main-fetch step 20. This uses the internal response URL and
@@ -158,6 +220,15 @@ fn response_blocked_by_security_policy(mut request Request, response &Response) 
 	}
 	if mixedcontentcore.should_response_be_blocked(response.url(), destination, context) {
 		return true
+	}
+	$if prealloc {
+		// Only a violation can publish reports or tasks. Successful checks
+		// release their temporary URL projections and source matching storage.
+		work := platform.begin_thread_scratch('Fetch response CSP check')
+		projected := csp_request(request)
+		violates := projected.has_response_policy_violation(csp_response(response))
+		work.finish()
+		if !violates { return false }
 	}
 	mut global := request_csp_global(mut request)
 	return csp.should_response_to_request_be_blocked_by_content_security_policy(mut global,

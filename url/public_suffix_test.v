@@ -20,3 +20,32 @@ fn test_host_public_suffix_and_registrable_domain() {
 	assert Host.from_string('www.example.co.uk.').public_suffix()? == 'co.uk.'
 	assert Host.from_string('www.example.co.uk.').registrable_domain()? == 'example.co.uk.'
 }
+
+fn test_public_suffix_wildcard_exception_and_canonical_labels() {
+	assert get_public_suffix('WWW.Example.CK.')? == 'example.ck.'
+	assert get_registrable_domain('WWW.Example.CK.')? == 'www.example.ck.'
+	assert get_public_suffix('WWW.CK')? == 'ck'
+	assert get_registrable_domain('WWW.CK')? == 'www.ck'
+	assert is_public_suffix('XN--55QX5D.CN')
+	assert get_public_suffix('www.xn--55qx5d.cn')? == 'xn--55qx5d.cn'
+	assert get_public_suffix('127.0.0.1') == none
+}
+
+fn test_host_registrable_domain_preserves_rule_and_fallback_boundaries() {
+	for row in [
+		['a.b.ck', 'a.b.ck'],
+		['www.ck.', 'www.ck.'],
+		['cdn.user.github.io', 'user.github.io'],
+		['www.xn--55qx5d.cn.', 'www.xn--55qx5d.cn.'],
+		['x.y.vox-unknown.', 'y.vox-unknown.'],
+		['.label.vox-unknown', 'label.vox-unknown'],
+		['COM', 'COM'],
+	] {
+		assert Host.from_string(row[0]).registrable_domain()? == row[1]
+	}
+	for host in ['com.', 'b.ck', 'github.io', 'xn--55qx5d.cn', 'vox-unknown', '.'] {
+		assert Host.from_string(host).registrable_domain() == none
+	}
+	assert Host.ipv4(0x7f000001).registrable_domain() == none
+	assert Host.opaque('a.example.com').registrable_domain() == none
+}

@@ -1,10 +1,15 @@
+@[has_globals]
 module css
 
 import platform
 import dom
 import os
 import mimesniff
+import processmetrics
 import url as liburl
+
+const keep_style_root_walks = os.getenv('VOX_KEEP_STYLE_ROOT_WALKS') == '1'
+const retain_universal_fallback_stylesheet_query = os.getenv('VOX_RETAIN_UNIVERSAL_FALLBACK_STYLESHEET_QUERY') == '1'
 
 // dom <-> css bridge
 // ==================
@@ -39,6 +44,7 @@ fn computed_properties_to_dom(computed &ComputedProperties) &dom.CSSComputedProp
 			is_none_: display.is_none()
 			is_list_item_: display.is_list_item()
 			is_contents_: display.is_contents()
+			is_internal_: display.is_internal()
 			is_inline_outside_: display.is_inline_outside()
 			is_flow_inside_: display.is_flow_inside()
 			is_flow_root_inside_: display.is_flow_root_inside()
@@ -67,6 +73,7 @@ fn computed_properties_to_dom(computed &ComputedProperties) &dom.CSSComputedProp
 		content_visibility_: content_visibility_to_dom(computed.content_visibility())
 		opacity_: computed.opacity()
 		visibility_: visibility_to_dom(computed.visibility())
+		user_select_: user_select_to_dom(computed.user_select())
 		font_weight_: computed.font_weight()
 		math_depth_: computed.math_depth()
 		math_style_: math_style_to_dom(computed.math_style())
@@ -113,6 +120,16 @@ fn attempted_pseudo_class_matches_to_dom(computed &ComputedProperties) u8 {
 }
 
 // css -> dom enum translations for the layout-facing computed fields mirrored above.
+
+fn user_select_to_dom(value UserSelect) dom.CSSUserSelect {
+	return match value {
+		.auto_ { .auto_ }
+		.text { .text }
+		.none_ { .none_ }
+		.contain { .contain }
+		.all { .all }
+	}
+}
 
 fn overflow_to_dom(overflow Overflow) dom.CSSOverflow_ {
 	return match overflow {
@@ -832,6 +849,7 @@ fn style_sheet_state_loading_state(sheet voidptr) dom.CSSStyleSheetLoadingState 
 }
 
 fn init() {
+	dom.install_svg_use_dimension_validator(svg_use_dimension_is_valid_for_dom)
 	dom.install_document_font_face_set_factory(document_font_face_set_for_dom)
 	dom.install_document_visual_viewport_factory(document_visual_viewport_for_dom)
 	dom.install_style_sheet_scope_hooks(dom.StyleSheetScopeHooks{
@@ -877,7 +895,7 @@ pub fn sync_document_style_elements(document &dom.Document) {
 	root := unsafe { &dom.Node(document) }
 	base_url := document.base_url().to_string()
 	mut link_sources := []DocumentStyleSource{}
-	for element in query_selector_all(root, '*') {
+	for element in fallback_stylesheet_link_candidates(root) {
 		if element.local_name() != 'link' {
 			continue
 		}
@@ -938,6 +956,12 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		}
 	}
 	evaluate_media_rules_for_document(document)
+}
+
+fn fallback_stylesheet_link_candidates(root &dom.Node) []&dom.Element {
+	stage := processmetrics.begin_thread_instruction_substage('fallback_stylesheet_link_query')
+	defer { stage.finish() }
+	return query_selector_all(root, if retain_universal_fallback_stylesheet_query { '*' } else { 'link' })
 }
 
 // Return the live CSSOM sheet owned by a document <style> or <link> element.
@@ -1162,7 +1186,7 @@ pub fn set_document_user_style_sheet(document &dom.Document, css_text string) {
 	}
 	change := prepare_targeted_user_style_change(document, mut scope, css_text)
 	scope.user_style_source = css_text
-	scope.invalidate_rule_cache()
+	scope.invalidate_user_style_sheet()
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.bump_style_environment_version()
 	if targeted := change {
@@ -1387,9 +1411,21 @@ pub fn document_css_animation_cancel(document &dom.Document, handle voidptr) boo
 	return false
 }
 
+// Whether a running CSS animation or transition can advance with wall time
+// alone. A scroll-driven animation takes its time from the scroll source; once
+// sampled at the current scroll position it needs no display callback until a
+// scroll or layout change moves that time.
+pub fn document_has_clock_driven_css_animations(document &dom.Document) bool {
+	return document_has_running_css_animations_filtered(document, true)
+}
+
 // Whether the browser host needs to schedule another rendering update for a
 // running CSS animation or transition owned by this document.
 pub fn document_has_running_css_animations(document &dom.Document) bool {
+	return document_has_running_css_animations_filtered(document, false)
+}
+
+fn document_has_running_css_animations_filtered(document &dom.Document, skip_scroll_timelines bool) bool {
 	dom_style_computer := document.style_computer
 	if dom_style_computer == unsafe { nil } || dom_style_computer.css_handle == unsafe { nil } {
 		return false
@@ -1397,6 +1433,9 @@ pub fn document_has_running_css_animations(document &dom.Document) bool {
 	style_computer := unsafe { &StyleComputer(dom_style_computer.css_handle) }
 	if style_computer.css_animation_storage_ != unsafe { nil } {
 		for entry in style_computer.css_animation_storage_.entries {
+			if skip_scroll_timelines && entry.animation.scroll_sample_is_current(style_computer.animation_time_ms_) {
+				continue
+			}
 			if entry.animation.play_state() == .running
 				&& style_computer.animation_target_needs_rendering(entry.abstract_element) {
 				return true
@@ -1454,6 +1493,11 @@ fn document_background_image_rendering_callback(_ voidptr, element &dom.Element)
 	}
 }
 
+fn document_background_containment_callback(_ voidptr, element &dom.Element) bool {
+	computed := computed_properties_for_element(element) or { return false }
+	return computed.prevents_body_style_propagation()
+}
+
 fn install_document_background_style_hook(document &dom.Document) {
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.set_background_style_hook(dom.DocumentBackgroundStyleHook{
@@ -1461,6 +1505,7 @@ fn install_document_background_style_hook(document &dom.Document) {
 		background_color: document_background_color_callback
 		background_layers: document_background_layers_callback
 		background_image_rendering: document_background_image_rendering_callback
+		prevents_body_style_propagation: document_background_containment_callback
 	})
 }
 
@@ -1755,14 +1800,7 @@ fn css_style_scope_from_dom(mut dom_scope dom.StyleScope, node &dom.Node) &Style
 // cached on the DOM-side dom.StyleScope placeholder via its handle, so repeated style computations share
 // one scope (and its rule cache), as in Ladybird where the scope is owned by the Document/ShadowRoot.
 fn css_style_scope_for(abstract_element dom.AbstractElement) &StyleScope {
-	mut dom_scope := abstract_element.style_scope()
-	root := abstract_element.element().as_node().root()
-	if shadow_root := root.as_shadow_root() {
-		if !shadow_root.uses_document_style_sheets() {
-			return css_style_scope_from_dom(mut dom_scope, root)
-		}
-	}
-	return css_style_scope_from_dom(mut dom_scope, unsafe { &dom.Node(root.document()) })
+	return css_style_scope_for_node(abstract_element.element().as_node())
 }
 
 pub fn style_scope_for_abstract_element(abstract_element dom.AbstractElement) &StyleScope {
@@ -1784,6 +1822,11 @@ fn css_style_scope_for_shadow_root(shadow_root &dom.ShadowRoot) &StyleScope {
 
 fn css_style_scope_for_node(node &dom.Node) &StyleScope {
 	mut dom_scope := node.style_scope()
+	// DOM selected the owner for the node's current tree. Its bound CSS scope
+	// already retains that owner, so only initialization needs a root lookup.
+	if !keep_style_root_walks && dom_scope.css_handle != unsafe { nil } {
+		return unsafe { &StyleScope(dom_scope.css_handle) }
+	}
 	root := node.root()
 	if shadow_root := root.as_shadow_root() {
 		if !shadow_root.uses_document_style_sheets() {
