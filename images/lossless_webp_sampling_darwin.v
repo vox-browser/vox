@@ -37,12 +37,11 @@ fn (mut app BrowserApp) sampled_lossless_webp_decode(url string, image &gg.Image
 		return image
 	}
 	dw, dh := imageraster.decode_size(image.width, image.height, width, height) or { return none }
-	// Uniform near-native minification retains the decoder's premultiplied
-	// rows. The image shader can sample their mip chain without multiplying
-	// alpha again. Keep other reductions on the existing opaque resize path.
+	// A full-size decode already contains premultiplied rows. Independent
+	// rounding of CSS width and height can change the aspect ratio or leave
+	// one axis unscaled. The sampler handles both axes without resizing here.
 	if dw == image.width && dh == image.height
-		&& width < image.width && height < image.height
-		&& width * image.height == height * image.width { return image }
+		&& width <= image.width && height <= image.height { return image }
 	if !opaque_lossless_webp_sampling_supported(bytes) { return none }
 	key := '\x00sampled-lossless-webp:${u64(voidptr(app.document))}:${app.navigation_generation}:${png_decode_scope.scope}:${url}:${fastsha256.sum(bytes).hex()}'
 	if id := app.background_image_ids[key] {

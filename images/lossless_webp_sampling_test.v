@@ -78,7 +78,13 @@ fn test_lossless_webp_alpha_upload_preserves_existing_premultiplication() {
 			near_native := app.sampled_lossless_webp_decode(address, &image, 3, 1.5) or { panic('alpha mip upload') }
 			assert near_native.id == image.id && voidptr(near_native.data) == voidptr(image.data)
 			assert unsafe { (&u8(near_native.data)).vbytes(32) } == before
-			assert app.sampled_lossless_webp_decode(address, &image, 3, 2) == none
+			for extent in [[3.0, 2.0], [4.0, 1.9], [3.8, 1.9], [3.5, 1.6]] {
+				scaled := app.sampled_lossless_webp_decode(address, &image, extent[0], extent[1]) or {
+					panic('missing near-native alpha upload')
+				}
+				assert voidptr(scaled.data) == voidptr(image.data)
+				assert unsafe { (&u8(scaled.data)).vbytes(32) } == before
+			}
 			assert app.sampled_lossless_webp_decode(address, &image, 2, 1) == none
 			assert app.sampled_lossless_webp_decode(address, &image, 4097, 40) == none
 		}
