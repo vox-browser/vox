@@ -305,6 +305,16 @@ class LinuxCompilerSelectionTest(unittest.TestCase):
                 self.assertEqual(arguments.count('-prod'), 1)
                 self.assertEqual(arguments[arguments.index('-gc') + 1], gc_mode)
 
+    def test_xml_cursor_is_opt_in_for_toolchains_with_string_input(self):
+        self.compiler(self.helpers / 'v')
+        for enabled in ('0', '1'):
+            result = self.run_build(overrides={'VOX_XML_CURSOR': enabled})
+            self.assertEqual(result.returncode, 0, result.stdout)
+            arguments = json.loads(self.compiler_log.read_text())['argv']
+            self.assertEqual('vox_xml_cursor' in arguments, enabled == '1')
+            if enabled == '1':
+                self.assertEqual(arguments[arguments.index('vox_xml_cursor') - 1], '-d')
+
     def test_release_receipt_records_actual_prod_flags_and_backend(self):
         self.compiler(self.helpers / 'v')
         receipt = self.root / 'receipt'

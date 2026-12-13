@@ -93,6 +93,9 @@ set -- -b "$v_backend" -memory-limit 10G -enable-globals -cc "${CC:-clang}" \
     -d vox_production -d use_openssl -d vox_gg_svg \
     -exclude '@vlib/time/zoneinfo.native.v' \
     -path "$module_paths"
+if [ "${VOX_XML_CURSOR:-0}" = 1 ]; then
+    set -- "$@" -d vox_xml_cursor
+fi
 if [ "$v_backend" = fastc ]; then
     # Sokol's native implementation headers define symbols once per C unit.
     set -- "$@" -no-parallel

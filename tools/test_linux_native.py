@@ -110,6 +110,8 @@ def main():
                        "-cc", c_compiler, "-cstrict", "-cflags", c_flags,
                        "-gc", "none" if args.gc == "prealloc" else args.gc, "-d", "use_openssl",
                        "-exclude", "@vlib/time/zoneinfo.native.v", "-path", paths]
+            if environment.get("VOX_XML_CURSOR") == "1":
+                command += ["-d", "vox_xml_cursor"]
             if args.gc == "prealloc":
                 command += ["-prealloc"]
             elif args.gc == "boehm":

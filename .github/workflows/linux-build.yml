@@ -30,6 +30,9 @@ jobs:
       # Keep the compiler and its generated C bootstrap on the same revision.
       V_REVISION: 082337f6c9adde9e3532a5c9d1fcbc4104f7d445
       VC_REVISION: 34d104d0be4f1ae28bb3b307c036de1449c24f54
+      # This V includes the encoding.xml string cursor. Use the same parser
+      # in the browser, native tests and all three benchmark builds.
+      VOX_XML_CURSOR: '1'
       JOBS: '2'
       VJOBS: '2'
       LADYBIRD_V_GC: ${{ matrix.gc }}
@@ -204,6 +207,10 @@ jobs:
             --lock "$RUNNER_TEMP/vox-xml-compat-nogc.lock" \
             --report "$RUNNER_TEMP/vox-xml-compat-nogc.json" --limit-gib 3 --timeout 300 -- \
             "$V_BIN" -b c -memory-limit 10G -gc none test xmlcompat
+          python3 tools/run_memory_bounded.py \
+            --lock "$RUNNER_TEMP/vox-xml-cursor.lock" \
+            --report "$RUNNER_TEMP/vox-xml-cursor.json" --limit-gib 3 --timeout 300 -- \
+            "$V_BIN" -b c -memory-limit 10G -d vox_xml_cursor test xmlcompat
 
       - name: Check resource cache and cancellation contracts
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.gc == 'boehm' }}

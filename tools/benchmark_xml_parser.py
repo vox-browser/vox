@@ -370,6 +370,8 @@ class Comparison:
                    "-gc", "none" if self.args.gc == "prealloc" else "boehm", "-d", "use_openssl",
                    "-exclude", "@vlib/time/zoneinfo.native.v", "-path", "|".join([*paths, "@vmodules", "@vlib"])]
         command += ["-prealloc"] if self.args.gc == "prealloc" else ["-d", "dynamic_boehm"]
+        if self.environment.get("VOX_XML_CURSOR") == "1":
+            command += ["-d", "vox_xml_cursor"]
         self.state["effective_compiler"] = {"path": compiler, "sha256": digest(compiler)}
         self.state["preparation_sha256"] = {str(path.relative_to(ROOT)): digest(path)
                                            for path in (SCRIPT, ROOT / "tools/test_linux_native.py",
