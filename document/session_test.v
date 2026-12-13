@@ -453,6 +453,7 @@ fn test_replacement_preparation_never_publishes_a_session_without_its_document()
 	app.install_loaded_page(document_session_test_page('prepare-outgoing'), false)
 	first := app.DocumentSessionRef
 	mut outgoing_document := app.document
+	assert outgoing_document.is_fully_active()
 	probe := &SessionPreparationObserverProbe{}
 	mut observer := dom.DocumentObserver.create(mut outgoing_document)
 	observer.set_document_became_inactive(fn [app, first, probe] () {
@@ -467,6 +468,7 @@ fn test_replacement_preparation_never_publishes_a_session_without_its_document()
 	assert probe.calls == 1
 	assert probe.had_document
 	assert probe.outgoing_owner_visible
+	assert app.document.is_fully_active()
 	assert voidptr(app.DocumentSessionRef) != voidptr(first)
 	assert app.document.url_string() == 'https://document-session.example/prepare-incoming'
 	assert first.state == .retired

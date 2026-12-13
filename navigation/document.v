@@ -262,9 +262,10 @@ fn create_browser_navigation_document_input_with_response(document_encoding ?str
 		document.set_content_type((response_mime or { panic('missing XML MIME') }).essence())
 	}
 	document.set_allow_declarative_shadow_roots(!is_xml)
-	// This compact embedder creates the active navigation document directly,
-	// rather than committing it through session-history traversal. Grant the
-	// source document's script readiness before parser-inserted import maps run.
+	// Direct navigation bypasses history traversal. Complete activation here
+	// so observers see the next deactivation when this document is replaced.
+	document.make_active()
+	// Grant script readiness before parser-inserted import maps run.
 	document.set_ready_to_run_scripts()
 	return document
 }
