@@ -627,6 +627,30 @@ static int vox_ct_match_family(const char *family, int weight, int italic, doubl
 // Character fallback through CoreText's language-aware cascade. The base font
 // determines the cascade list; a result naming the base face means CoreText
 // found no better face for the text.
+// CoreText can suppress the line gap on a fallback face (e.g. SF Arabic).
+// Recover the horizontal metrics only when its ascent and descent match
+// the selected instance, so variation-specific metrics still take priority.
+static int vox_ct_fill_fallback(CTFontRef font, vox_ct_face *face) {
+	if (!vox_ct_fill(font, face))
+		return 0;
+	unsigned units = CTFontGetUnitsPerEm(font);
+	if (face->leading != 0 || !units)
+		return 1;
+	CFDataRef table = CTFontCopyTable(font, kCTFontTableHhea, kCTFontTableOptionNoOptions);
+	if (table) {
+		if (CFDataGetLength(table) >= 10) {
+			const UInt8 *bytes = CFDataGetBytePtr(table);
+			double scale = CTFontGetSize(font) / units;
+			int gap = (int16_t)vox_ct_be16(bytes + 8);
+			if (gap > 0 && face->ascent == scale * (int16_t)vox_ct_be16(bytes + 4)
+				&& face->descent == -scale * (int16_t)vox_ct_be16(bytes + 6))
+				face->leading = scale * gap;
+		}
+		CFRelease(table);
+	}
+	return 1;
+}
+
 static int vox_ct_fallback(const unsigned short *text, int length, const char *language,
 	const char *base_family, int weight, int italic, double size, vox_ct_face *face) {
 	memset(face, 0, sizeof(*face));
@@ -678,12 +702,12 @@ static int vox_ct_fallback(const unsigned short *text, int length, const char *l
 		if (!same && desired && glyphs) {
 			CTFontRef styled = CTFontCreateCopyWithSymbolicTraits(font, size, NULL, desired, desired);
 			if (styled && CTFontGetGlyphsForCharacters(styled, (const UniChar *)text, glyphs, length))
-				ok = vox_ct_fill(styled, face);
+				ok = vox_ct_fill_fallback(styled, face);
 			if (styled)
 				CFRelease(styled);
 		}
 		if (!ok && !same && glyphs && CTFontGetGlyphsForCharacters(font, (const UniChar *)text, glyphs, length))
-			ok = vox_ct_fill(font, face);
+			ok = vox_ct_fill_fallback(font, face);
 		free(glyphs);
 		CFRelease(font);
 	}
