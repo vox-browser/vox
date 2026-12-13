@@ -28,6 +28,7 @@ SOURCES = (
     "browsernet/cancellable_http2_test.v",
     "browsernet/fixtures/http2_server.mjs",
     "platform/curl_api.h",
+    "platform/curl_tls.h",
     "platform/native_state.h",
 )
 
@@ -76,8 +77,14 @@ def main():
         scratch.mkdir()
         environment = dict(os.environ, TMPDIR=str(scratch), V_C_ERROR_BUG_REPORT_DISABLED="1",
                            V_MACOS_V3_NO_FALLBACK="1")
+        flags = "-Werror=incompatible-pointer-types"
+        if "clang" in subprocess.check_output([args.cc, "--version"], text=True).lower():
+            # Match test_linux_native.py. Clang includes generated vlib const
+            # conversions in the pointer group, unlike GCC.
+            flags += " -Wno-error=incompatible-pointer-types-discards-qualifiers"
+            flags += " -Werror=incompatible-function-pointer-types"
         command = [compiler, "-memory-limit", "10G", "-enable-globals", "-cc", args.cc,
-                   "-cstrict", "-cflags", "-Werror=incompatible-pointer-types"]
+                   "-cstrict", "-cflags", flags]
         if args.prealloc:
             command += ["-prealloc", "-gc", "none"]
         elif args.gc_none:
