@@ -795,9 +795,9 @@ pub fn (mut destination AudioDestinationNode) set_channel_count(count u32) ! {
 		return
 	}
 	if destination.offline {
-		return error('InvalidStateError: Cannot change channel count in an OfflineAudioContext')
+		return error('NotSupportedError: Cannot change channel count in an OfflineAudioContext')
 	}
-	if count < 1 || count > destination.max_channel_count {
+	if count > destination.max_channel_count {
 		return error('IndexSizeError: Channel index is out of range')
 	}
 	destination.AudioNode.set_channel_count(count)!

@@ -13,7 +13,7 @@ fn legacy_context_prefix(mut context ExecutionContext, registers u32, constants 
 fn assert_context_values_equal(left []Value, right []Value) {
 	assert left.len == right.len
 	for index, value in left {
-		assert value.tag == right[index].tag
+		assert value.tag() == right[index].tag()
 		if !value.is_special_empty_value() { assert same_value(value, right[index]) }
 	}
 }
@@ -37,7 +37,7 @@ fn test_direct_context_initialization_matches_reserved_constants_and_argument_bo
 	mut short := ExecutionContext{values: [Value.from_i32(1), Value.from_i32(2)]}
 	assert !short.initialize_reused_values(3, []Value{})
 	assert !short.initialize_reused_values(2, [Value.from_i32(3)])
-	assert short.values[0].number == 1 && short.values[1].number == 2
+	assert short.values[0].as_double() == 1 && short.values[1].as_double() == 2
 }
 
 fn test_direct_context_initialization_preserves_forward_copy_for_aliasing_constants() {
@@ -65,7 +65,7 @@ fn test_direct_context_initialization_keeps_reuse_counts_and_retains_no_per_call
 		before := platform.thread_arena_usage().used
 		for _ in 0 .. 10000 {
 			frame := stack.allocate_reusable(6, constants, 2) or { panic('reuse') }
-			assert frame.values[0].is_special_empty_value() && frame.values[6].number == 42
+			assert frame.values[0].is_special_empty_value() && frame.values[6].as_double() == 42
 			assert frame.values[5].is_undefined() && frame.argument(0).is_undefined()
 			stack.deallocate(0)
 		}
@@ -87,7 +87,7 @@ fn test_direct_context_initialization_keeps_native_and_interpreted_budget_unwind
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
 		mut script := Script.parse('function compute(x){var text="owned";if(x)return x+1;throw text}function use(){try{return compute(41)}finally{}}use()', vm.realm(), 'context-init-budget.js', unsafe { nil })!
-		assert vm.run(mut script)!.number == 42
+		assert vm.run(mut script)!.as_double() == 42
 		stats := vm.compile_native_code(cache, if mode == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }, 1)!
 		assert stats.cache_hit == (mode != 0)
 		vm.use_native_code(mode != 0)!

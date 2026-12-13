@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const bulk_json_string_scans = os.getenv('VOX_LIBJS_BULK_JSON_STRING_SCANS') != '0'
+const skip_unused_json_source_records = os.getenv('VOX_LIBJS_SKIP_UNUSED_JSON_SOURCE_RECORDS') != '0'
+const direct_json_data_properties = os.getenv('VOX_LIBJS_DIRECT_JSON_DATA_PROPERTIES') != '0'
+// Restores the per-value reviver maps, the eager key cache and string-built
+// integers of JSON.parse.
+const retain_json_parse_allocations = os.getenv('VOX_LIBJS_RETAIN_JSON_PARSE_ALLOCATIONS') != ''
+// Property names decoded before the key cache is allocated: a small object
+// gains nothing from a 128-entry cache.
+const json_uncached_property_names = 16
+
 // Runtime/JSONObject.cpp::parse/parse_json/InternalizeJSONProperty. The native
 // simdjson dependency is replaced by a strict UTF-16 JSON grammar; JavaScript
 // conversion, ordinary property creation and reviver semantics stay in the VM.
@@ -22,6 +34,17 @@ struct JSONParseRecord {
 	children map[string]&JSONParseRecord
 }
 
+@[heap]
+struct JSONChildRecords {
+mut:
+	items map[string]&JSONParseRecord
+}
+
+struct JSONParsedValue {
+	value  Value
+	source ?&JSONParseRecord
+}
+
 struct JSONPropertyKeyCacheEntry {
 	start int
 	end_  int
@@ -39,6 +62,10 @@ struct JSONTextParser {
 	stack         StackInfo
 mut:
 	position      int
+	property_names int
+	plain_string_units u64
+	values_without_source_records u64
+	direct_data_properties u64
 	property_keys &JSONPropertyKeyCache = unsafe { nil }
 }
 
@@ -75,12 +102,35 @@ fn json_hex_digit(character u16) int {
 	return -1
 }
 
+// Scan only the ordinary characters the caller could consume one at a time.
+// The next take() still handles quotes, escapes, controls, EOF and exhaustion.
+fn (mut parser JSONTextParser) skip_plain_string_units(mut vm VM) {
+	start := parser.position
+	mut end := parser.text.len
+	limited := vm.instruction_budget_active
+	if limited && vm.instruction_budget < u64(end - start) {
+		end = start + int(vm.instruction_budget)
+	}
+	units := unsafe { &u16(parser.text.data) }
+	mut position := start
+	for position < end {
+		unit := unsafe { units[position] }
+		if unit < 0x20 || unit == `"` || unit == `\\` { break }
+		position++
+	}
+	count := u64(position - start)
+	if limited { vm.instruction_budget -= count }
+	parser.position = position
+	parser.plain_string_units += count
+}
+
 // Validate each source code unit once, retaining its range rather than growing
 // a temporary UTF-16 array for the common unescaped string case.
 fn (mut parser JSONTextParser) string_token(mut vm VM) !JSONStringToken {
 	if parser.take(mut vm)! != `"` { return vm.throw_error_type(.syntax_error, .json_malformed) }
 	start := parser.position
 	mut has_escapes := false
+	if bulk_json_string_scans { parser.skip_plain_string_units(mut vm) }
 	for {
 		character := parser.take(mut vm)!
 		if character == `"` {
@@ -100,6 +150,7 @@ fn (mut parser JSONTextParser) string_token(mut vm VM) !JSONStringToken {
 			}
 			else { return vm.throw_error_type(.syntax_error, .json_malformed) }
 		}
+		if bulk_json_string_scans { parser.skip_plain_string_units(mut vm) }
 	}
 	return error('Unreachable JSON string parser')
 }
@@ -156,8 +207,13 @@ fn (mut parser JSONTextParser) property_name(mut vm VM) !PropertyName {
 	// keys avoid another decode on a hit without allocating lookup strings.
 	mut hash := u64(raw.len) * 31
 	if raw.len > 0 { hash += u64(raw[0]) * 17 + u64(raw.last()) }
-	// Scalar and array-only JSON parses never need a property cache.
+	// Scalar and array-only JSON parses never need a property cache, and
+	// a small object decodes its few names directly.
 	if parser.property_keys == unsafe { nil } {
+		if !retain_json_parse_allocations && parser.property_names < json_uncached_property_names {
+			parser.property_names++
+			return PropertyName.from_utf16(parser.decode_string(token))
+		}
 		parser.property_keys = &JSONPropertyKeyCache{}
 	}
 	slot := int(hash % 128)
@@ -196,10 +252,32 @@ fn (mut parser JSONTextParser) number_value(mut vm VM) !Value {
 		if parser.at(`+`) || parser.at(`-`) { parser.take(mut vm)! }
 		parser.digits(mut vm)!
 	}
+	// A plain integer of at most 15 digits is exact as an f64.
+	if !retain_json_parse_allocations {
+		negative := parser.text[start] == `-`
+		first := if negative { start + 1 } else { start }
+		count := parser.position - first
+		if count > 0 && count <= 15 {
+			mut integer := i64(0)
+			mut plain := true
+			for index in first .. parser.position {
+				unit := parser.text[index]
+				if unit < `0` || unit > `9` {
+					plain = false
+					break
+				}
+				integer = integer * 10 + i64(unit - `0`)
+			}
+			if plain {
+				// -0 stays a negative zero.
+				return Value.from_f64(if negative { -f64(integer) } else { f64(integer) })
+			}
+		}
+	}
 	return Value.from_f64(string_to_number(utf16_string_from_code_units(parser.text[start..parser.position])))
 }
 
-fn (mut parser JSONTextParser) value(mut vm VM, depth int) !&JSONParseRecord {
+fn (mut parser JSONTextParser) value(mut vm VM, depth int) !JSONParsedValue {
 	vm.consume_execution_budget()!
 	if depth > 512 || parser.stack.size_free() < 512 * 1024 {
 		return vm.throw_error(.range_error, 'JSON nesting limit exceeded')
@@ -207,7 +285,10 @@ fn (mut parser JSONTextParser) value(mut vm VM, depth int) !&JSONParseRecord {
 	parser.whitespace(mut vm)!
 	start := parser.position
 	mut result := js_undefined()
-	mut children := map[string]&JSONParseRecord{}
+	// Only a reviver reads source records and their child maps.
+	keep_children := parser.record_source || retain_json_parse_allocations
+		|| !skip_unused_json_source_records
+	mut children := if keep_children { &JSONChildRecords{} } else { unsafe { &JSONChildRecords(nil) } }
 	if parser.at(`"`) {
 		result = Value.from_string(vm.create_string(parser.string_value(mut vm)!))
 	} else if parser.at(`{`) || parser.at(`[`) {
@@ -234,8 +315,18 @@ fn (mut parser JSONTextParser) value(mut vm VM, depth int) !&JSONParseRecord {
 					name
 				}
 				child := parser.value(mut vm, depth + 1)!
-				object.create_data_property_or_throw(mut vm, key, child.value)!
-				if parser.record_source { children[key.str()] = child }
+				if direct_json_data_properties {
+					// The parser still owns this new object. It only adds
+					// ordinary data keys or sequential array elements.
+					object.define_direct_property(key, child.value,
+						attribute_writable | attribute_enumerable | attribute_configurable)
+					parser.direct_data_properties++
+				} else {
+					object.create_data_property_or_throw(mut vm, key, child.value)!
+				}
+				if parser.record_source {
+					children.items[key.str()] = child.source or { panic('Missing JSON reviver source record') }
+				}
 				index++
 				parser.whitespace(mut vm)!
 				if parser.at(close) { break }
@@ -264,7 +355,14 @@ fn (mut parser JSONTextParser) value(mut vm VM, depth int) !&JSONParseRecord {
 	} else {
 		result = parser.number_value(mut vm)!
 	}
-	return &JSONParseRecord{ value: result, start: start, end_: parser.position, children: children }
+	if skip_unused_json_source_records && !parser.record_source {
+		parser.values_without_source_records++
+		return JSONParsedValue{value: result}
+	}
+	return JSONParsedValue{
+		value: result
+		source: &JSONParseRecord{value: result, start: start, end_: parser.position, children: children.items}
+	}
 }
 
 fn json_parse(mut vm VM) !Value {
@@ -272,6 +370,15 @@ fn json_parse(mut vm VM) !Value {
 	reviver := vm.argument(1)
 	stack := StackInfo.new()
 	mut parser := JSONTextParser{ text: text.as_slice(), record_source: reviver.is_function(), stack: stack }
+	defer {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics {
+				tier.activity.json_plain_string_units += parser.plain_string_units
+				tier.activity.json_values_without_source_records += parser.values_without_source_records
+				tier.activity.json_direct_data_properties += parser.direct_data_properties
+			}
+		}
+	}
 	record := parser.value(mut vm, 0)!
 	parser.whitespace(mut vm)!
 	if parser.position != parser.text.len {
@@ -281,7 +388,7 @@ fn json_parse(mut vm VM) !Value {
 	mut root := Object.create(vm.realm(), vm.realm().object_prototype)
 	key := PropertyName.from_str('')
 	root.create_data_property_or_throw(mut vm, key, record.value)!
-	return internalize_json_property(mut vm, root, key, reviver, record, text, stack, 0)
+	return internalize_json_property(mut vm, root, key, reviver, record.source, text, stack, 0)
 }
 
 fn internalize_json_property(mut vm VM, holder &Object, key PropertyName, reviver Value, record ?&JSONParseRecord, text Utf16String, stack StackInfo, depth int) !Value {
@@ -297,7 +404,7 @@ fn internalize_json_property(mut vm VM, holder &Object, key PropertyName, revive
 			children = original.children
 			if !value.is_object() {
 				context.create_data_property_or_throw(mut vm, PropertyName.from_str('source'),
-					Value.from_string(vm.create_string(utf16_string_from_code_units(text.as_slice()[original.start..original.end_]))))!
+					Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.as_slice()[original.start..original.end_]))))!
 			}
 		}
 	}

@@ -32,7 +32,7 @@ fn (mut generator BytecodeGenerator) array_binding_pattern(mut vm VM, pattern Bi
 				initial = generator.temporary()
 				generator.emit(Instruction{ op: .new_function_with_name, dst: initial, identifier: initializer.kind.function_id.id, lhs: generator.constant(Value.from_string(vm.create_string(name))) })
 			} else {
-				initial = generator.expression(mut vm, &initializer)!
+				initial = generator.expression(mut vm, initializer)!
 			}
 			generator.emit(Instruction{ op: .mov, dst: item, lhs: initial })
 			generator.patch(skip)

@@ -505,11 +505,29 @@ pub fn (n &Node) is_replaced_element() bool {
 }
 
 pub fn (n &Node) is_atomic_inline() bool {
-	if n.is_replaced_element() {
+	if n.is_replaced_element() || n.is_list_item_marker_box() {
 		return true
 	}
 	display := n.display()
-	return display.is_inline_outside() && !display.is_flow_inside()
+	return display.is_inline_outside()
+		&& (!display.is_flow_inside() || n.forms_containing_block_for_children())
+}
+
+pub fn (n &Node) is_fragmented_inline() bool {
+	return n.is_inline_node() || (n.is_list_item_box() && n.display().is_inline_outside()
+		&& n.display().is_flow_inside())
+}
+
+// Inline layout and containing-block assignment must agree about whether a
+// box owns the layout of its in-flow descendants. Some element-specific box
+// kinds remain block containers even when their outer display is inline.
+fn (n &Node) forms_containing_block_for_children() bool {
+	if n.is_block_container() && !n.is_fragmented_inline() {
+		return true
+	}
+	display := n.display()
+	return display.is_flex_inside() || display.is_grid_inside()
+		|| n.is_replaced_box_with_children()
 }
 
 pub fn (n &Node) is_floating() bool {
@@ -547,20 +565,50 @@ pub fn (n &Node) is_sticky_position() bool {
 // the transform-list shorthand itself is empty.
 pub fn (n &Node) has_css_transform() bool {
 	computed := n.computed_values()
-	return computed.transformations().len > 0 || computed.rotate() != none
-		|| computed.translate() != none || computed.scale() != none
+	return (computed.transformations().len > 0 || computed.rotate() != none
+		|| computed.translate() != none || computed.scale() != none) && n.is_transformable()
 }
 
 // https://drafts.csswg.org/css-transforms-1/#transformable-element
 pub fn (n &Node) is_transformable() bool {
-	if n.is_svg_box() || n.is_svg_svg_box() || n.is_svg_foreign_object_box() {
-		return (n.is_svg_graphics_box() && !n.is_svg_mask_box()) || n.is_svg_svg_box()
-			|| n.is_svg_foreign_object_box()
+	mut is_element := false
+	if dom_node := n.dom_node() {
+		if element := dom_node.as_element() {
+			is_element = true
+			if element.is_svg_element() {
+				// Paint servers and clipPath are transformable even though their
+				// resource boxes are not ordinary rendered graphics boxes.
+				if element.local_name() in ['linearGradient', 'radialGradient', 'pattern', 'clipPath'] {
+					return true
+				}
+				if !((n.is_svg_graphics_box() && !n.is_svg_mask_box())
+					|| n.is_svg_svg_box() || n.is_svg_foreign_object_box()) {
+					return false
+				}
+				mut ancestor := n.parent()
+				for ancestor != none {
+					current := ancestor or { break }
+					// Referenced resource trees are attached to their consuming box.
+					// Its text ancestry does not belong to the resource's contents.
+					if current.is_svg_mask_box() || current.is_svg_clip_box()
+						|| current.is_svg_pattern_box() {
+						break
+					}
+					if ancestor_dom_node := current.dom_node() {
+						if ancestor_element := ancestor_dom_node.as_element() {
+							if ancestor_element.is_svg_element()
+								&& ancestor_element.local_name() in ['text', 'textPath', 'tspan'] {
+								return false
+							}
+						}
+					}
+					ancestor = current.parent()
+				}
+				return true
+			}
+		}
 	}
-	dom_node := n.dom_node() or {
-		return n.is_generated_for_pseudo_element() && n.is_box()
-	}
-	if dom_node.as_element() == none || !n.is_box() {
+	if (!is_element && !n.is_generated_for_pseudo_element()) || !n.is_box() {
 		return false
 	}
 	display := n.display()
@@ -570,9 +618,20 @@ pub fn (n &Node) is_transformable() bool {
 	return !n.is_inline() || n.is_atomic_inline()
 }
 
+// Grouping properties flatten descendants before their effects are applied.
+// Preserve the computed value for CSSOM and use the flattened value when
+// deciding which boxes share a 3D rendering context.
+pub fn (n &Node) used_transform_style() css.TransformStyle {
+	computed := n.computed_values()
+	if computed.transform_style() == .flat
+		|| computed.has_transform_style_grouping_property() || n.has_paint_containment() {
+		return .flat
+	}
+	return .preserve_3d
+}
+
 pub fn (n &Node) establishes_or_extends_a_3d_rendering_context() bool {
-	// FIXME: Use the used transform-style value after grouping properties flatten it.
-	return n.is_transformable() && n.computed_values().transform_style() == .preserve_3d
+	return n.is_transformable() && n.used_transform_style() == .preserve_3d
 }
 
 // https://drafts.csswg.org/css-transforms-2/#3d-rendering-contexts
@@ -670,6 +729,10 @@ pub fn (n &Node) has_layout_containment() bool {
 	if display.is_internal_table() && !display.is_table_cell() {
 		return false
 	}
+	// Non-atomic inline boxes cannot establish layout containment.
+	if display.is_inline_outside() && !n.is_atomic_inline() {
+		return false
+	}
 	computed := n.computed_values()
 	return computed.contain().layout_containment || computed.content_visibility() in [.auto_, .hidden]
 }
@@ -686,29 +749,23 @@ pub fn (n &Node) has_paint_containment() bool {
 	if display.is_internal_table() && !display.is_table_cell() {
 		return false
 	}
-	computed := n.computed_values()
-	return computed.contain().paint_containment || computed.content_visibility() in [.auto_, .hidden]
-}
-
-fn layout_input_type_allows_readonly(element &dom.Element) bool {
-	return element.get_attribute_value('type').trim_space().to_lower() in ['', 'text', 'search',
-		'tel', 'url', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number']
-}
-
-fn layout_form_text_control_is_mutable(element &dom.Element) bool {
-	local_name := element.local_name()
-	if (local_name != 'input' && local_name != 'textarea') || element.is_actually_disabled() {
+	// Non-atomic inline boxes cannot establish paint containment.
+	if display.is_inline_outside() && !n.is_atomic_inline() {
 		return false
 	}
-	if local_name == 'textarea' {
-		return !element.has_attribute('readonly')
-	}
-	return !element.has_attribute('readonly') || !layout_input_type_allows_readonly(element)
+	computed := n.computed_values()
+	return computed.contain().paint_containment || computed.content_visibility() in [.auto_, .hidden]
 }
 
 // https://drafts.csswg.org/css-ui/#propdef-user-select
 // Node::user_select_used_value().
 pub fn (n &Node) user_select_used_value() css.UserSelect {
+	if !n.has_style_or_parent_with_style() { return .none_ }
+	if !n.is_generated_for_pseudo_element() {
+		if node := n.dom_node() {
+			return user_select_from_dom(node.user_select_used_value())
+		}
+	}
 	if value := n.user_select_local_used_value() { return value }
 	if parent := n.parent() {
 		return inherited_user_select_used_value(parent.user_select_used_value())
@@ -718,7 +775,18 @@ pub fn (n &Node) user_select_used_value() css.UserSelect {
 
 // Preorder attachment already resolved the parent's value. Reuse that result
 // rather than rechecking editing hosts and form controls along every ancestor.
-fn (n &Node) user_select_used_value_with_parent(parent_used css.UserSelect) css.UserSelect {
+fn (n &Node) user_select_used_value_with_parent(dom_node ?&dom.Node, parent_element ?&dom.Element,
+	parent_used css.UserSelect) css.UserSelect {
+	if !n.is_generated_for_pseudo_element() {
+		if node := dom_node {
+			if element := parent_element {
+				return user_select_from_dom(node.user_select_used_value_with_parent(
+					element, user_select_to_dom(parent_used)))
+			}
+			return user_select_from_dom(node.user_select_used_value())
+		}
+	}
+	if !n.has_style_or_parent_with_style() { return .none_ }
 	if value := n.user_select_local_used_value() { return value }
 	return inherited_user_select_used_value(parent_used)
 }
@@ -727,18 +795,28 @@ fn inherited_user_select_used_value(parent_used css.UserSelect) css.UserSelect {
 	return if parent_used == .all || parent_used == .none_ { parent_used } else { .text }
 }
 
+fn user_select_from_dom(value dom.CSSUserSelect) css.UserSelect {
+	return match value {
+		.auto_ { .auto_ }
+		.text { .text }
+		.none_ { .none_ }
+		.contain { .contain }
+		.all { .all }
+	}
+}
+
+fn user_select_to_dom(value css.UserSelect) dom.CSSUserSelect {
+	return match value {
+		.auto_ { .auto_ }
+		.text { .text }
+		.none_ { .none_ }
+		.contain { .contain }
+		.all { .all }
+	}
+}
+
 fn (n &Node) user_select_local_used_value() ?css.UserSelect {
 	computed_value := n.computed_values().user_select()
-	if dom_node := n.dom_node() {
-		if dom_node.is_editing_host() {
-			return .contain
-		}
-		if element := dom_node.as_element() {
-			if layout_form_text_control_is_mutable(element) {
-				return .contain
-			}
-		}
-	}
 	if computed_value != .auto_ {
 		return computed_value
 	}
@@ -784,10 +862,11 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	if position == .fixed || position == .sticky || will_change.has_property(.position) {
 		return true
 	}
-	if computed.transformations().len > 0 || will_change.has_property(.transform)
+	if (computed.transformations().len > 0
+		|| will_change.has_property(.transform)
 		|| computed.translate() != none || will_change.has_property(.translate)
 		|| computed.rotate() != none || will_change.has_property(.rotate)
-		|| computed.scale() != none || will_change.has_property(.scale) {
+		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
 		return true
 	}
 	if parent := n.parent() {
@@ -819,10 +898,12 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	if computed.view_transition_name() != none || will_change.has_property(.view_transition_name) {
 		return true
 	}
-	if computed.perspective() != none || will_change.has_property(.perspective) {
+	if (computed.perspective() != none || will_change.has_property(.perspective))
+		&& n.is_transformable() {
 		return true
 	}
-	if computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style) {
+	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.backface_visibility() == .hidden
@@ -840,19 +921,15 @@ pub fn (n &Node) computed_values_establish_absolute_positioning_containing_block
 	if computed.position() != .static_ || will_change.has_property(.position) {
 		return true
 	}
-	if computed.transformations().len > 0 || will_change.has_property(.transform) {
+	if (computed.transformations().len > 0
+		|| will_change.has_property(.transform)
+		|| computed.translate() != none || will_change.has_property(.translate)
+		|| computed.rotate() != none || will_change.has_property(.rotate)
+		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
 		return true
 	}
-	if computed.translate() != none || will_change.has_property(.translate) {
-		return true
-	}
-	if computed.rotate() != none || will_change.has_property(.rotate) {
-		return true
-	}
-	if computed.scale() != none || will_change.has_property(.scale) {
-		return true
-	}
-	if computed.perspective() != none || will_change.has_property(.perspective) {
+	if (computed.perspective() != none || will_change.has_property(.perspective))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.filter().has_filters() || will_change.has_property(.filter))
@@ -867,8 +944,8 @@ pub fn (n &Node) computed_values_establish_absolute_positioning_containing_block
 		|| will_change.has_property(.contain) {
 		return true
 	}
-	if computed.transform_style() == .preserve_3d
-		|| will_change.has_property(.transform_style) {
+	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.backface_visibility() == .hidden
@@ -903,19 +980,15 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 	}
 	computed := n.computed_values()
 	will_change := computed.will_change()
-	if computed.transformations().len > 0 || will_change.has_property(.transform) {
+	if (computed.transformations().len > 0
+		|| will_change.has_property(.transform)
+		|| computed.translate() != none || will_change.has_property(.translate)
+		|| computed.rotate() != none || will_change.has_property(.rotate)
+		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
 		return true
 	}
-	if computed.translate() != none || will_change.has_property(.translate) {
-		return true
-	}
-	if computed.rotate() != none || will_change.has_property(.rotate) {
-		return true
-	}
-	if computed.scale() != none || will_change.has_property(.scale) {
-		return true
-	}
-	if computed.perspective() != none || will_change.has_property(.perspective) {
+	if (computed.perspective() != none || will_change.has_property(.perspective))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.filter().has_filters() || will_change.has_property(.filter))
@@ -930,8 +1003,8 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 		|| will_change.has_property(.contain) {
 		return true
 	}
-	if computed.transform_style() == .preserve_3d
-		|| will_change.has_property(.transform_style) {
+	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.backface_visibility() == .hidden
@@ -946,8 +1019,7 @@ fn nearest_ancestor_capable_of_forming_a_containing_block(node &Node) ?&Box {
 	mut ancestor := node.parent()
 	for {
 		candidate := ancestor or { return none }
-		if candidate.is_block_container() || candidate.display().is_flex_inside()
-			|| candidate.display().is_grid_inside() || candidate.is_replaced_box_with_children() {
+		if candidate.forms_containing_block_for_children() {
 			return candidate.as_box() or { panic('containing-block candidate must be a Box') }
 		}
 		ancestor = candidate.parent()
@@ -1053,6 +1125,7 @@ fn (mut n Node) recompute_inline_abspos_containing_block(lookup &InlineContainin
 
 // Node::recompute_containing_block().
 pub fn (mut n Node) recompute_containing_block() {
+	n.note_containing_block_change()
 	n.recompute_containing_block_with_inline_lookup(unsafe { nil })
 }
 
@@ -1116,6 +1189,7 @@ pub fn (n &Node) non_anonymous_containing_block() ?&Box {
 }
 
 pub fn recompute_containing_blocks(root &Node) {
+	root.note_containing_block_change()
 	// DOM-side layout handles are attached after geometry is computed, so
 	// upstream's direct DOM-to-inline lookup is not available during a rebuild.
 	// Index the current tree once instead of searching it for every ancestor.
@@ -1140,8 +1214,7 @@ fn recompute_containing_blocks_preorder(root &Node, lookup &InlineContainingBloc
 		mutable_root.recompute_containing_block_with_inline_lookup(lookup)
 	}
 	mut child_nearest := nearest
-	if root.is_block_container() || root.display().is_flex_inside()
-		|| root.display().is_grid_inside() || root.is_replaced_box_with_children() {
+	if root.forms_containing_block_for_children() {
 		child_nearest = root.as_box() or { panic('containing-block candidate must be a Box') }
 	}
 	for child in root.children() {
@@ -1328,8 +1401,8 @@ fn (n &NodeWithStyle) body_background_is_propagated_to_root() bool {
 	}
 	html_node := unsafe { &Node(html_layout_node.real_layout_handle()) }
 	html_styled := html_node.as_node_with_style() or { return false }
-	return html_styled.computed_values().contain().is_empty()
-		&& n.computed_values().contain().is_empty()
+	return !html_styled.computed_values().prevents_body_style_propagation()
+		&& !n.computed_values().prevents_body_style_propagation()
 		&& html_styled.computed_values().background_layers().len == 0
 		&& html_styled.computed_values().background_color().a == 0
 }
@@ -1429,6 +1502,15 @@ fn (mut n NodeWithStyle) propagate_style_to_anonymous_wrappers() {
 	for child in node.children() {
 		if !child.is_anonymous() || child.is_table_wrapper() {
 			continue
+		}
+		// Only the pseudo's principal box owns independent computed style.
+		// Its generated content children still inherit when that box changes.
+		if pseudo := child.generated_for_pseudo_element() {
+			if generator := child.pseudo_element_generator() {
+				if is_primary_generated_pseudo_layout_node(child, pseudo, generator) {
+					continue
+				}
+			}
 		}
 		child_styled := child.as_node_with_style() or { continue }
 		mut mutable_child := unsafe { &NodeWithStyle(child_styled) }
@@ -1698,6 +1780,7 @@ pub mut:
 	table_grid_width_measures ?&TableGridIntrinsicWidths
 mut:
 	font_generation_ u64
+	width_depends_on_height_ ?bool
 	min_content_height_ &IntrinsicHeightCache = unsafe { nil }
 	max_content_height_ &IntrinsicHeightCache = unsafe { nil }
 }
@@ -2197,6 +2280,7 @@ pub struct TextNode {
 mut:
 	cached_grapheme_boundaries_ []int
 	cached_inline_bidi_processing_ ?bool
+	text_for_rendering_cache_key_ ?TextForRenderingCacheKey
 pub mut:
 	source_text_                  string
 	text_for_rendering_           string
@@ -2238,6 +2322,11 @@ pub fn (n &TextNode) font_for_rendering() &platform.Font {
 }
 
 pub fn (n &TextNode) line_segmenter() &dom.Segmenter {
+	n.ensure_text_dependent_cache()
+	return n.line_segmenter_for_current_text()
+}
+
+fn (n &TextNode) line_segmenter_for_current_text() &dom.Segmenter {
 	mut mutable_node := unsafe { &TextNode(n) }
 	if mutable_node.line_segmenter_ != unsafe { nil }
 		&& !mutable_node.line_segmenter_.is_ascii_line_fast_path()
@@ -2248,7 +2337,7 @@ pub fn (n &TextNode) line_segmenter() &dom.Segmenter {
 	if mutable_node.line_segmenter_ == unsafe { nil } {
 		persistent := platform.enter_persistent_if(platform.transient_arena_entered())
 		defer { platform.leave_persistent(persistent) }
-		text := n.text_for_rendering()
+		text := n.text_for_rendering_
 		if ascii_segmenter := dom.Segmenter.try_create_for_ascii_line(text) {
 			mutable_node.line_segmenter_ = ascii_segmenter
 		} else {
@@ -2336,15 +2425,13 @@ pub fn TextNode.new_generated(document &dom.Document, source_text string) &TextN
 
 // Layout::TextNode::text_for_rendering().
 pub fn (n &TextNode) text_for_rendering() string {
-	mut mutable_node := unsafe { &TextNode(n) }
-	if !mutable_node.text_for_rendering_valid_ {
-		mutable_node.compute_text_for_rendering()
-	}
-	return mutable_node.text_for_rendering_
+	n.ensure_text_dependent_cache()
+	return n.text_for_rendering_
 }
 
 pub fn (mut n TextNode) invalidate_text_for_rendering() {
 	n.text_for_rendering_valid_ = false
+	n.text_for_rendering_cache_key_ = none
 	n.text_for_rendering_ = ''
 	n.rendered_text_is_ascii_ = false
 	n.rendered_utf16_length_ = 0
@@ -2504,10 +2591,7 @@ fn (mut n TextNode) compute_text_for_rendering() {
 // Keep its UTF-16 length with that text rather than decoding the complete node
 // for each source/rendered offset. Invalidation refreshes both together.
 fn (n &TextNode) rendered_utf16_length() int {
-	if !n.text_for_rendering_valid_ {
-		mut mutable_node := unsafe { &TextNode(n) }
-		mutable_node.compute_text_for_rendering()
-	}
+	n.ensure_text_dependent_cache()
 	return n.rendered_utf16_length_
 }
 

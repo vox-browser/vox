@@ -35,26 +35,26 @@ fn (mut collection WeakMapObject) prepare() {
 fn (mut collection WeakMapObject) get(key Value) ?Value {
 	collection.prepare()
 	if !can_be_held_weakly(key) { return none }
-	entry := collection.entries[~u64(key.cell)] or { return none }
-	if entry.key.cell() != key.cell { return none }
+	entry := collection.entries[~u64(key.cell())] or { return none }
+	if entry.key.cell() != key.cell() { return none }
 	return entry.value
 }
 
 fn (mut collection WeakMapObject) put(key Value, value Value) ! {
 	collection.prepare()
-	encoded := ~u64(key.cell)
+	encoded := ~u64(key.cell())
 	if entry := collection.entries[encoded] {
-		if entry.key.cell() == key.cell {
+		if entry.key.cell() == key.cell() {
 			collection.entries[encoded] = WeakMapEntry{ key: entry.key, value: value }
 			return
 		}
 	}
-	collection.entries[encoded] = WeakMapEntry{ key: WeakCellReference.create(key.cell)!, value: value }
+	collection.entries[encoded] = WeakMapEntry{ key: WeakCellReference.create(key.cell())!, value: value }
 }
 
 fn (mut collection WeakMapObject) remove(key Value) bool {
 	if _ := collection.get(key) {
-		collection.entries.delete(~u64(key.cell))
+		collection.entries.delete(~u64(key.cell()))
 		return true
 	}
 	return false

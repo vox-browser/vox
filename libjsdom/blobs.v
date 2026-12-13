@@ -18,7 +18,7 @@ fn (host &Host) blob_part(mut vm libjs.VM, value libjs.Value) !BlobBindingPart {
 	if value.is_object() {
 		object := value.as_object()
 		if blob := host.blobs[voidptr(object)] { return BlobBindingPart{blob: blob} }
-		if object.array_buffer != none || object.typed_array != none || object.slots.data_view != none {
+		if object.exotic_object_slots().array_buffer != none || object.exotic_object_slots().typed_array != none || object.slots.data_view != none {
 			return BlobBindingPart{buffer: native_buffer_source(mut vm, value, false)!}
 		}
 	}
@@ -97,7 +97,7 @@ fn (host &Host) blob_receiver(mut vm libjs.VM) !&fileapi.Blob {
 fn blob_slice_position(mut vm libjs.VM, value libjs.Value) !i64 {
 	// ToNumber runs on the actual JS value once; the existing WebIDL helper
 	// supplies signed 64-bit Clamp, including NaN, infinities and ties to even.
-	number := value.to_number(mut vm)!.number
+	number := value.to_number(mut vm)!.as_double()
 	return i64(webidl.convert_to_int(webidl.number_value(number), 64, true, .no, .yes)!)
 }
 
@@ -167,12 +167,12 @@ fn (mut host Host) install_blobs() {
 			defer { platform.leave_persistent(persistent) }
 			capability := libjs.new_promise_capability(mut vm, libjs.Value.from_object(host.realm.promise_constructor_record()))!
 			native := host.blob_receiver(mut vm) or {
-				libjs.call(mut vm, capability.reject, libjs.js_undefined(), [libjs.thrown_value(err)])!
+				capability.settle(mut vm, true, libjs.thrown_value(err))!
 				return capability.promise
 			}
 			mut owner := unsafe { &Host(host) }
 			owner.queue_blob_read(mut vm, native, method, capability) or {
-				libjs.call(mut vm, capability.reject, libjs.js_undefined(), [host.fetch_error_value(mut vm, err)])!
+				capability.settle(mut vm, true, host.fetch_error_value(mut vm, err))!
 			}
 			return capability.promise
 		}, attributes)

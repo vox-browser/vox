@@ -47,4 +47,6 @@ pub mut:
 	shown  string
 	frame  Frame
 	reopen u64
+	// A started, hidden new-tab process that is not in `tabs`; see adopt_spare.
+	spare Tab
 }

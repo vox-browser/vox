@@ -12,6 +12,84 @@ import chatgpt_browser_instructions as comparison
 
 
 class ChatGPTInstructionsTests(unittest.TestCase):
+    def test_libjs_compiler_ownership_requires_a_live_parent_and_private_job(self):
+        profile = Path('/fixture/session/profile')
+        clang = Path('/fixture/tools/clang')
+        root = dict(pid=101, parent=1, executable='/fixture/Vox', accepted=True)
+        job = profile.resolve() / 'libjs-native-code' / ('a' * 64) / ('.compile-' + 'b' * 32)
+        command = f'{clang} -O2 -std=c11 -fno-strict-aliasing -dynamiclib {job}/code.c -o {job}/code.dylib'
+        driver = dict(pid=102, parent=101, executable=str(clang), command=command)
+        frontend = dict(pid=103, parent=102, executable=str(clang), command=f'{clang} -cc1 -x c {job}/code.c')
+        verify = comparison.libjs_compiler_helpers(profile, clang)
+        self.assertEqual(verify([root, driver, frontend], 101), {102, 103})
+        bulk_driver = dict(driver, command=command.replace(' -O2 ', ' -O1 -fno-inline-functions '))
+        self.assertEqual(verify([root, bulk_driver, frontend], 101), {102, 103})
+        fast_driver = dict(driver, command=command.replace(' -O2 ', ' -O0 '))
+        self.assertEqual(verify([root, fast_driver, frontend], 101), {102, 103})
+        fast_isel = dict(driver, command=command.replace(' -O2 ', ' -O0 -mllvm -global-isel=0 -mllvm -fast-isel=1 '))
+        self.assertEqual(verify([root, fast_isel, frontend], 101), {102, 103})
+        integrated = dict(fast_isel, command=fast_isel['command'].replace(' -O0 ', ' -fintegrated-cc1 -O0 '))
+        self.assertEqual(verify([root, integrated], 101), {102})
+        integrated_optimized = dict(driver, command=command.replace(' -O2 ', ' -fintegrated-cc1 -O2 '))
+        self.assertEqual(verify([root, integrated_optimized], 101), set())
+        incomplete_isel = dict(fast_isel, command=fast_isel['command'].replace(' -mllvm -fast-isel=1', ''))
+        self.assertEqual(verify([root, incomplete_isel, frontend], 101), set())
+        self.assertEqual(verify([root, dict(driver, command=command.replace(' -O2 ', ' -O0 -g ')), frontend], 101), set())
+        self.assertEqual(verify([root, dict(driver, command=command.replace(' -O2 ', ' -O1 ')), frontend], 101), set())
+        self.assertEqual(verify([root, frontend], 101), set())
+        self.assertEqual(verify([root, dict(driver, parent=1), frontend], 101), set())
+        self.assertEqual(verify([root, dict(driver, command=command.replace('/session/', '/unowned/'))], 101), set())
+        self.assertEqual(verify([root, driver, dict(frontend, command=frontend['command'] + '.tmp')], 101), {102})
+
+        preamble = job.parent / ('preamble-' + 'c' * 64)
+        fast_flags = fast_isel['command'].split(' -dynamiclib ')[0]
+        header = preamble.with_suffix('.h')
+        build_header = dict(driver, command=f'{fast_flags} -x c-header {header} -o {job}/preamble.pch')
+        header_frontend = dict(frontend, command=f'{clang} -cc1 -emit-pch {header}')
+        self.assertEqual(verify([root, build_header, header_frontend], 101), {102, 103})
+        foreign_header = dict(build_header, command=build_header['command'].replace(str(header), str(header).replace('a' * 64, 'd' * 64)))
+        self.assertEqual(verify([root, foreign_header, header_frontend], 101), set())
+        pch = preamble.with_suffix('.pch')
+        compile_body = dict(driver, command=f'{fast_flags} -dynamiclib -include-pch {pch} {job}/body.c -o {job}/code.dylib')
+        body_frontend = dict(frontend, command=f'{clang} -cc1 -include-pch {pch} {job}/body.c')
+        self.assertEqual(verify([root, compile_body, body_frontend], 101), {102, 103})
+        for process in [build_header, compile_body]:
+            integrated = dict(process, command=process['command'].replace(' -O0 ', ' -fintegrated-cc1 -O0 '))
+            self.assertEqual(verify([root, integrated], 101), {102})
+        other_output = str(job).replace('b' * 32, 'd' * 32)
+        foreign_body = dict(compile_body, command=compile_body['command'].replace(f'{job}/code.dylib', f'{other_output}/code.dylib'))
+        self.assertEqual(verify([root, foreign_body, body_frontend], 101), set())
+        runner = Path('/fixture/Vox.app/Contents/Resources') / ('libjs-bulk-runner-' + 'e' * 64 + '.o')
+        verify_runner = comparison.libjs_compiler_helpers(profile, clang, (runner,))
+        linked_body = dict(compile_body, command=compile_body['command'].replace(' -o ', f' {runner} -o '))
+        self.assertEqual(verify_runner([root, linked_body, body_frontend], 101), {102, 103})
+        self.assertEqual(verify([root, linked_body, body_frontend], 101), set())
+        foreign_runner = dict(linked_body, command=linked_body['command'].replace(str(runner), str(job / runner.name)))
+        self.assertEqual(verify_runner([root, foreign_runner, body_frontend], 101), set())
+        assembly = job / 'code.s'
+        assembly_driver = dict(driver, command=f'{clang} -dynamiclib -x assembler {assembly} -x none {runner} -o {job}/code.dylib')
+        assembler = dict(frontend, command=f'{clang} -cc1as -triple arm64 {assembly}')
+        self.assertEqual(verify_runner([root, assembly_driver, assembler], 101), {102, 103})
+        integrated_assembly = dict(assembly_driver, command=assembly_driver['command'].replace(' -dynamiclib', ' -fintegrated-cc1 -dynamiclib'))
+        self.assertEqual(verify_runner([root, integrated_assembly], 101), {102})
+        self.assertEqual(verify([root, assembly_driver, assembler], 101), set())
+        unrelated = dict(assembler, command=assembler['command'].replace(str(assembly), str(job / 'other.s')))
+        self.assertEqual(verify_runner([root, assembly_driver, unrelated], 101), {102})
+        obj = job / 'code.o'
+        linker_driver = dict(driver, command=f'{clang} -dynamiclib {obj} {runner} -o {job}/code.dylib')
+        self.assertEqual(verify_runner([root, linker_driver], 101), {102})
+        self.assertEqual(verify([root, linker_driver], 101), set())
+        for process in (linked_body, assembly_driver, linker_driver):
+            hidden = dict(process, command=process['command'].replace(
+                ' -o ', ' -Wl,-unexported_symbol,_vox_arm64_bulk_dispatch -o '))
+            self.assertEqual(verify_runner([root, hidden], 101), {102})
+            self.assertEqual(verify([root, hidden], 101), set())
+            unrelated_export = dict(hidden, command=hidden['command'].replace(
+                '_vox_arm64_bulk_dispatch', '_unrelated'))
+            self.assertEqual(verify_runner([root, unrelated_export], 101), set())
+        bad_object = dict(linker_driver, command=linker_driver['command'].replace(str(obj), str(job / 'other.o')))
+        self.assertEqual(verify_runner([root, bad_object], 101), set())
+
     def input_fixture(self, root):
         archive = root / 'archive'
         (archive / 'bodies').mkdir(parents=True)
@@ -101,7 +179,18 @@ class ChatGPTInstructionsTests(unittest.TestCase):
             self.assertEqual(settings['VOX_PROXY'], 'socks5h://replay:1')
             self.assertEqual(settings['SSL_CERT_FILE'], '/private/ca')
             self.assertEqual(settings['VOX_CAPTURE_READY_SELECTOR'],
-                             'textarea,[contenteditable=true]')
+                             'html[data-octane-home-behavior-ready="1"]')
+
+    def test_libjs_gate_requires_actual_page_execution_without_java_script_core(self):
+        runtime = dict(engine='libjs', native_context_initialized=False, libjs_execution_generation=1)
+        audit = dict(configured_javascript_engine='libjs', javascript_runtime=runtime)
+        self.assertEqual(comparison.vox_libjs_gate(audit)['libjs_execution_generation'], 1)
+        for field, value in [('engine', 'javascriptcore'), ('native_context_initialized', True),
+                             ('libjs_execution_generation', 0)]:
+            with self.assertRaisesRegex(RuntimeError, 'did not execute the page with LibJS'):
+                comparison.vox_libjs_gate(dict(audit, javascript_runtime=dict(runtime, **{field: value})))
+        with self.assertRaisesRegex(RuntimeError, 'did not execute the page with LibJS'):
+            comparison.vox_libjs_gate(dict(audit, configured_javascript_engine='javascriptcore'))
 
     def pairs(self, count=7, vox=95, brave=100):
         def row(value):
@@ -139,6 +228,19 @@ class ChatGPTInstructionsTests(unittest.TestCase):
             pairs[0]['vox'][key] = value
             with self.assertRaises(RuntimeError):
                 comparison.summarize(pairs)
+
+    def test_rejected_observation_can_continue_only_with_confirmed_clean_exit(self):
+        direct = dict(exit=1, kernel_exit_status=0)
+        cleaned = dict(exit=1, cleanup_kernel_exit_status=0)
+        self.assertTrue(comparison.browser_cleanup_confirmed(direct))
+        self.assertTrue(comparison.browser_cleanup_confirmed(cleaned))
+        for row in [dict(exit=1), dict(cleaned, cleanup_error='uncertain identity'),
+                    dict(cleaned, kernel_exit_status=15), dict(exit=1, cleanup_kernel_exit_status=15)]:
+            self.assertFalse(comparison.browser_cleanup_confirmed(row))
+        pairs = self.pairs(vox=1)
+        pairs[0]['vox'].update(cleaned)
+        with self.assertRaises(RuntimeError):
+            comparison.summarize(pairs)
 
     def state(self):
         return dict(url=capture.URL, title='ChatGPT: Chat, Work, Create & Code with AI',

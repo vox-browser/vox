@@ -681,7 +681,8 @@ fn test_navigable_fetch_redirect_policy_and_url_history_algorithms() {
 	}
 	srcdoc_params := create_navigation_params_from_a_srcdoc_resource(srcdoc_entry, model, TargetSnapshotParams{}, .none, none)!
 	assert srcdoc_params.response.fetch_response_body()?.bytes().bytestr() == '<p>srcdoc</p>'
-	assert srcdoc_params.response.header_list.get('Content-Type')? == 'text/html'
+	// The srcdoc resource is already UTF-8; encoding sniffing must not reinterpret it.
+	assert srcdoc_params.response.header_list.get('Content-Type')? == 'text/html;charset=utf-8'
 }
 
 fn test_session_history_saves_and_restores_viewport_scroll_position() {

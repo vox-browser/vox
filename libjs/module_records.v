@@ -16,15 +16,20 @@ pub:
 
 // 16.2.1.3 ModuleRequestsEqual ( left, right ), https://tc39.es/ecma262/#sec-ModuleRequestsEqual
 pub fn module_requests_equal(record LoadedModuleRequest, request ModuleRequest) bool {
+	return module_request_matches(record.specifier, record.attributes, request)
+}
+
+@[inline]
+fn module_request_matches(specifier Utf16String, attributes []ImportAttribute, request ModuleRequest) bool {
 	// 1. If left.[[Specifier]] is not right.[[Specifier]], return false.
-	if record.specifier != request.module_specifier {
+	if specifier != request.module_specifier {
 		return false
 	}
 	// 2-4. Both attribute lists must contain the same key/value pairs.
-	if record.attributes.len != request.attributes.len {
+	if attributes.len != request.attributes.len {
 		return false
 	}
-	for attribute in record.attributes {
+	for attribute in attributes {
 		mut found := false
 		for other in request.attributes {
 			if attribute.key == other.key && attribute.value == other.value {
@@ -252,8 +257,8 @@ pub fn (err ModuleParseError) msg() string {
 }
 
 // 16.2.1.7 Source Text Module Records, https://tc39.es/ecma262/#sec-source-text-module-records
-// Parsing runs through the translated frontend; synchronous dependency graphs
-// retain live bindings and a private ModuleEnvironment for each source module.
+// Dependency graphs retain live bindings and a private ModuleEnvironment for
+// each source module.
 @[heap]
 pub struct SourceTextModule {
 pub mut:
@@ -272,7 +277,18 @@ mut:
 	module_evaluation ?&PromiseCapability
 	module_dfs_index int
 	module_dfs_ancestor int
+	module_cycle_root ?&SourceTextModule
+	module_async_order ?u64
+	module_pending_async_dependencies int
+	module_async_parents []&SourceTextModule
+	module_async_body_started bool
+	module_execution_limits ExecutionLimits
 	module_namespace_ ?&Object
+	// Import and export statements (module_summary.v).
+	summary_ ?&ModuleSummary
+	graph_requests_ ?[]ModuleRequest
+	// Records the NEW to UNLINKED transition independently of link status.
+	graph_load_complete bool
 }
 
 // 16.2.1.7.1 ParseModule ( sourceText, realm, hostDefined ), https://tc39.es/ecma262/#sec-parsemodule
@@ -281,7 +297,7 @@ pub fn SourceTextModule.parse(source_text string, realm &Realm, filename string,
 }
 
 pub fn SourceTextModule.parse_with_options(source_text string, realm &Realm, filename string, host_defined voidptr, options ParseOptions) !&SourceTextModule {
-	parsed := parse_source_with_options(source_text, .module, options)
+	parsed := parse_source_releasable(source_text, .module, options)
 	if parsed.has_errors() {
 		return ModuleParseError{
 			diagnostics: parsed.diagnostics

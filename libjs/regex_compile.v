@@ -64,7 +64,7 @@ pub fn compile_regex_ast(pattern RegexPatternAst) RegexProgram {
 	compiler.disjunction(pattern.disjunction)
 	compiler.emit(RegexSave{ reg: 1 })
 	compiler.emit(RegexMatch{})
-	compiler.program.named_groups = pattern.named_groups.map(RegexNamedGroupEntry{ name: it.name, index: it.index })
+	compiler.program.named_groups = pattern.named_groups.map(RegexNamedGroupEntry{ name: it.name.clone(), index: it.index })
 	return compiler.program
 }
 
@@ -92,7 +92,7 @@ fn (mut c RegexBytecodeCompiler) choices(items []RegexCompileChoice) {
 			RegexCompileAlternative { c.alternative(item.value) }
 			RegexCompileComponent { c.component(item.value) }
 			RegexCompileOperand { c.set_operand(item.value, item.length) }
-			RegexCompileExpression { c.set_at_length(item.value, item.length) }
+			RegexCompileExpression { c.set_at_length_atomically(item.value, item.length) }
 			RegexCompileString { c.point_string(item.points) }
 		}
 		if index + 1 < items.len {
@@ -368,7 +368,7 @@ fn (mut c RegexBytecodeCompiler) atom(atom RegexAtom) {
 			reference := atom.reference
 			match reference {
 				RegexIndexedBackreference { c.emit(reference) }
-				RegexNamedBackreference { c.emit(reference) }
+				RegexNamedBackreference { c.emit(RegexNamedBackreference{ name: reference.name.clone() }) }
 			}
 		}
 		RegexLookaround {
@@ -412,7 +412,11 @@ fn regex_compiler_modifier(add bool, remove bool) ?bool {
 }
 
 fn regex_compiler_property(property RegexUnicodeProperty) RegexUnicodePropertyData {
-	return RegexUnicodePropertyData{ negated: property.negated, name: property.name, value: property.value }
+	return RegexUnicodePropertyData{
+		negated: property.negated
+		name: property.name.clone()
+		value: if value := property.value { ?string(value.clone()) } else { none }
+	}
 }
 
 fn (mut c RegexBytecodeCompiler) end_look(start u32, positive bool, forward bool) {

@@ -69,7 +69,7 @@ fn test_event_target_listener_capture_removal_passive_and_close_cleanup() {
 	host.close()
 	assert native.event_listener_list().len == 0 && host.event_targets.len == 0
 	native.dispatch_event(dom.Event.create('x', dom.EventInit{}))
-	assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.number == 1
+	assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.as_double() == 1
 }
 
 fn test_cached_event_target_dispatch_executes_in_a_fresh_vm_with_compiler_disabled() {

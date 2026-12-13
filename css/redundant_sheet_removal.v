@@ -31,8 +31,8 @@ fn redundant_sheet_rule_cannot_match(rule &CSSRule, document &dom.Document) bool
 }
 
 fn redundant_sheet_declarations_equal(left &CSSRule, right &CSSRule) bool {
-	a := left.declaration or { return right.declaration == none }
-	b := right.declaration or { return false }
+	a := left.declaration() or { return right.declaration_ == none && right.deferred_declaration_ == unsafe { nil } }
+	b := right.declaration() or { return false }
 	// Materialize deferred declarations in their normal document allocation scope.
 	if a.length() != b.length() || a.properties.len != b.properties.len
 		|| a.custom_properties.len != b.custom_properties.len { return false }

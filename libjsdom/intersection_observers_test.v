@@ -121,7 +121,7 @@ fn test_cached_intersection_callback_runs_in_fresh_vm_with_compiler_disabled() {
 		intersection_eval(mut vm, 'var count=0;var observer=new IntersectionObserver(function(records){count+=records.length});observer.observe(document.getElementById("target"))')!
 		document.run_the_update_intersection_observations_steps(100)
 		intersection_tasks()
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('count'))!.number == 1
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('count'))!.as_double() == 1
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }

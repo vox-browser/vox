@@ -15,6 +15,7 @@ import base64
 import ctypes
 from contextlib import contextmanager
 from dataclasses import asdict
+import errno
 import gzip
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,7 @@ import json
 import math
 import mimetypes
 from fractions import Fraction
+from functools import lru_cache
 import os
 from pathlib import Path
 import plistlib
@@ -30,7 +32,6 @@ import shlex
 import shutil
 import statistics
 import subprocess
-import tempfile
 import time
 import threading
 import traceback
@@ -39,7 +40,7 @@ from urllib.parse import quote, unquote, urlsplit
 from check_pixel_equality import compare
 from capture_brave_reference import resize_native_viewport
 from coalition_instruction_counts import MacCoalitionCounters, CoalitionCounter, instruction_delta
-from measure_browser_instructions import CDP, chrome_debugger_endpoint
+from measure_browser_instructions import CDP, chrome_debugger_endpoint, prepare_chrome_shutdown
 # These helpers have no GitHub-specific policy or browser side effects.
 from measure_sealed_github_instructions import (
     boundary_bracket, clean_environment, fingerprint, native_dependencies,
@@ -63,14 +64,16 @@ METAL_COMPILER = Path('/System/Library/Frameworks/Metal.framework/Versions/A/'
                       'XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService')
 SET_STORE_UPDATER = Path('/System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/'
                          'XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService')
-COALITION_SERVICES = (METAL_COMPILER, SET_STORE_UPDATER)
+VIDEO_DECODER = Path('/System/Library/Frameworks/VideoToolbox.framework/Versions/A/'
+                     'XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService')
+COALITION_SERVICES = (METAL_COMPILER, SET_STORE_UPDATER, VIDEO_DECODER)
 SCOPE = ('Navigation request to encoded document PNG availability, fresh process/profile/cache, '
          '1024x768 CSS pixels, recorded device scale, cached fixture replayed over loopback HTTP. Vox native markers '
          'exclude PNG file write; Brave CDP response includes base64/IPC delivery and readiness '
          'polling. Vox requests its initial navigation before presenting its first native window frame; '
          'Brave creates and resizes an about:blank window before the measured navigation request. '
-         'Both browsers use inactive native windows on the display away from the pointer. Exclusive resource coalitions '
-         'include exited helpers and coalition-owned Metal compiler and CascadeSets update services; GPU execution '
+         'Vox uses offscreen capture and Brave targets the display away from the pointer. Exclusive resource coalitions '
+         'include exited helpers and coalition-owned Metal compiler, video decoder and CascadeSets update services; GPU execution '
          'and services outside the coalition are excluded. '
          'Full story/comment-row identity is checked after the measured PNG endpoint. '
          'The asymmetric window setup makes this interval diagnostic only. '
@@ -130,8 +133,12 @@ def test_display():
     cf.CFRelease(event)
     displays = (ctypes.c_uint32 * 16)()
     count = ctypes.c_uint32()
-    require(cg.CGGetActiveDisplayList(16, displays, ctypes.byref(count)) == 0 and count.value,
+    require(cg.CGGetActiveDisplayList(16, displays, ctypes.byref(count)) == 0,
             'Cannot enumerate test displays')
+    # Sleeping displays remain online and retain their desktop coordinates.
+    if not count.value:
+        require(cg.CGGetOnlineDisplayList(16, displays, ctypes.byref(count)) == 0 and count.value,
+                'No online test displays')
     bounds = [cg.CGDisplayBounds(displays[index]) for index in range(count.value)]
     away = [b for b in bounds if not (b.origin.x <= pointer.x < b.origin.x + b.size.width
                                     and b.origin.y <= pointer.y < b.origin.y + b.size.height)]
@@ -311,6 +318,15 @@ def configure_brave_viewport(browser, client, target, args):
                     deviceScaleFactor=args.scale, mobile=False))
         return dict(width=WIDTH, height=HEIGHT, scale=args.scale, emulated=True)
     return resize_native_viewport(browser, client, target, WIDTH, HEIGHT, args.scale)
+
+
+def brave_screenshot_parameters(args):
+    if getattr(args, 'brave_capture_explicit_viewport', False):
+        # Chromium can clip a surface to the native viewport's dimensions.
+        # Use the emulated CSS viewport as the capture rectangle.
+        return dict(format='png', captureBeyondViewport=True,
+                    clip=dict(x=0, y=0, width=WIDTH, height=HEIGHT, scale=1))
+    return dict(format='png', captureBeyondViewport=False)
 
 
 def existing_browser_processes(app):
@@ -583,10 +599,47 @@ def await_exit(queue, deadline, while_running=None):
             while_running()
 
 
+def finish_brave_capture(client, browser, queue, deadline, result):
+    prepare_chrome_shutdown(client, result)
+    client.sock.close()
+    try:
+        browser.call('Browser.close')
+    except (EOFError, OSError):
+        # A closed connection can be the first sign of a clean exit.
+        # The process event below still records the actual status.
+        pass
+    finally:
+        browser.sock.close()
+    return await_exit(queue, deadline)
+
+
+def await_coalition_exit(api, cid, deadline):
+    def drained():
+        try:
+            snapshot = api.read(cid)
+        except OSError as error:
+            if error.errno == errno.ESRCH:
+                return True
+            raise
+        return snapshot.tasks_started == snapshot.tasks_exited
+
+    started = time.monotonic()
+    wait_until(drained, deadline, 'Vox compiler and browser helper teardown')
+    return time.monotonic() - started
+
+
 def accepted_coalition_executable(path, app):
     path = Path(path).resolve()
     return path.is_relative_to((app / 'Contents').resolve()) or any(
         path == service.resolve() for service in COALITION_SERVICES)
+
+
+@lru_cache(maxsize=1)
+def darwin_code_sign_clone_root():
+    # The kernel's per-user directory is independent of TMPDIR, which may
+    # point to a private benchmark volume.
+    directory = subprocess.check_output(['/usr/bin/getconf', 'DARWIN_USER_TEMP_DIR'], text=True)
+    return (Path(directory.strip()).parent / 'X').resolve()
 
 
 def code_sign_clone_identity(path, app, command):
@@ -599,7 +652,7 @@ def code_sign_clone_identity(path, app, command):
         return None
     path = Path(path).resolve()
     try:
-        parts = path.relative_to((Path(tempfile.gettempdir()).parent / 'X').resolve()).parts
+        parts = path.relative_to(darwin_code_sign_clone_root()).parts
     except ValueError:
         return None
     if (len(parts) != 6 or parts[0] != identifier + '.code_sign_clone'
@@ -613,7 +666,7 @@ def code_sign_clone_identity(path, app, command):
                 method='Exact macOS code_sign_clone path, private root argv, identical binary bytes')
 
 
-def exact_coalition_membership(api, process_api, cid, app, pid, deadline, attempts):
+def exact_coalition_membership(api, process_api, cid, app, pid, deadline, attempts, owned_helpers=None):
     """Identify every live task; never subtract Metal's CPU work from the counter."""
     while True:
         before = api.read(cid)
@@ -636,6 +689,11 @@ def exact_coalition_membership(api, process_api, cid, app, pid, deadline, attemp
                 if error.errno not in (2, 3):
                     raise
                 vanished.append(row['pid'])
+        if owned_helpers:
+            helper_pids = owned_helpers(members, pid)
+            for row in members:
+                if row['pid'] in helper_pids:
+                    row.update(accepted=True, verified_browser_helper=True)
         after = api.read(cid)
         scan = dict(before_snapshot=asdict(before), after_snapshot=asdict(after), members=members,
                     stable=(before.tasks_started, before.tasks_exited) == (after.tasks_started, after.tasks_exited),
@@ -677,11 +735,11 @@ def rejected_process_identities(process_api, coalition_api, rows):
     return result
 
 
-def membership(api, cid, app, pid, deadline, attempts, browser=None, existing_processes=()):
+def membership(api, cid, app, pid, deadline, attempts, browser=None, existing_processes=(), owned_helpers=None):
     limit = min(deadline, time.monotonic() + 20)
     while True:
         process_api = MacCounters()
-        scan = exact_coalition_membership(api, process_api, cid, app, pid, limit, attempts)
+        scan = exact_coalition_membership(api, process_api, cid, app, pid, limit, attempts, owned_helpers)
         app_processes = [row for row in processes()
                          if row['command'].startswith(str(app) + '/Contents/')]
         excluded = verified_preexisting_app_pids(process_api, api, cid, app_processes,
@@ -788,6 +846,8 @@ def run_browser(engine, app, folder, args):
                 VOX_CAPTURE_AUDIT_PATH=str(folder / 'audit.json'),
                 VOX_CAPTURE_DOCUMENT_ONLY='1', LADYBIRD_SCREENSHOT_DELAY_SECONDS=str(args.settle_seconds))
             environment.update(getattr(args, 'vox_environment', {}))
+            if getattr(args, 'audit_vox_capture_ownership', False):
+                environment['VOX_CAPTURE_OWNERSHIP_HOLD'] = '1'
             # An empty value still enables native controls that test getenv().
             ambient = sorted(os.environ.keys() - clean_environment().keys() - environment.keys())
             require(not ambient, 'Remove ambient measurement controls: ' + ', '.join(ambient))
@@ -831,12 +891,14 @@ def run_browser(engine, app, folder, args):
         cid = api.resource_coalition(root['pid'])
         require(cid != api.resource_coalition(os.getpid()), 'Browser inherited observer coalition')
         result['resource_coalition'] = cid
+        helper_factory = getattr(args, 'vox_coalition_helpers', None) if engine == 'vox' else None
+        owned_helpers = helper_factory(profile) if helper_factory else None
         result['membership_before'] = membership(api, cid, app, root['pid'], deadline,
-                                                 result['membership_attempts'], browser, existing)
+                                                 result['membership_attempts'], browser, existing, owned_helpers)
         if registry:
             publish_adopted_processes(registry,
                 [row['pid'] for row in result['membership_before']['members']
-                 if row['executable'].startswith(str(app) + '/Contents/')])
+                 if row['executable'].startswith(str(app) + '/Contents/') or row.get('verified_browser_helper')])
         if engine == 'brave' and getattr(args, 'brave_setup', None):
             result['brave_setup'] = args.brave_setup(browser, port, deadline)
         if engine == 'vox':
@@ -848,12 +910,13 @@ def run_browser(engine, app, folder, args):
                 try:
                     scan = membership(api, cid, app, root['pid'],
                                       min(deadline, time.monotonic() + .15),
-                                      result['membership_attempts'], existing_processes=existing)
+                                      result['membership_attempts'], existing_processes=existing,
+                                      owned_helpers=owned_helpers)
                     capture_scans.append(scan)
                     if registry:
                         publish_adopted_processes(registry,
                             [row['pid'] for row in scan['members']
-                             if row['executable'].startswith(str(app) + '/Contents/')])
+                             if row['executable'].startswith(str(app) + '/Contents/') or row.get('verified_browser_helper')])
                 except (OSError, RuntimeError) as error:
                     result.setdefault('capture_ownership_scan_errors', []).append(str(error))
             if audit_capture_ownership:
@@ -864,6 +927,11 @@ def run_browser(engine, app, folder, args):
             require(result['kernel_exit_status'] == 0, 'Vox exited unsuccessfully')
             markers = parse_native_coalitions((folder / 'browser.log').read_text(), cid)
             result['native_coalition_markers'] = markers
+            if owned_helpers:
+                # A compiler can still be finishing the current batch after
+                # Vox exits. Keep it under the guard before the next launch.
+                # The encoded-PNG counters above already fixed the endpoint.
+                result['coalition_teardown_seconds'] = await_coalition_exit(api, cid, deadline)
             if audit_capture_ownership:
                 result['capture_ownership_audit'] = capture_ownership_audit(capture_scans,
                                                                          markers['markers'][-1])
@@ -904,7 +972,8 @@ def run_browser(engine, app, folder, args):
                        returnByValue=True))['result'].get('value') is True, deadline, 'Brave document')
             finish_capture_readiness(client, args)
             time.sleep(args.settle_seconds)
-            image = client.call('Page.captureScreenshot', dict(format='png', captureBeyondViewport=False))
+            result['screenshot_parameters'] = brave_screenshot_parameters(args)
+            image = client.call('Page.captureScreenshot', result['screenshot_parameters'])
             endpoint_at = time.monotonic()
             counter.sample()
             sampler.__exit__(None, None, None)
@@ -936,13 +1005,12 @@ def run_browser(engine, app, folder, args):
                 publish_adopted_processes(registry,
                     [row['pid'] for row in result['membership_after']['members']
                      if row['executable'].startswith(str(app) + '/Contents/')])
-            browser.call('Browser.close')
-            result['kernel_exit_status'] = await_exit(queue, deadline)
+            result['kernel_exit_status'] = finish_brave_capture(client, browser, queue, deadline, result)
             require(result['kernel_exit_status'] == 0, 'Brave exited unsuccessfully')
         result['launch_instruction_interval'] = launch_instruction_interval(engine, result)
         result['navigation_scope'] = SCOPE
         result['launch_scope'] = LAUNCH_SCOPE
-        validator = getattr(args, 'content_validator', None)
+        validator = getattr(args, engine + '_content_validator', None) or getattr(args, 'content_validator', None)
         if validator:
             result['content_audit'] = validator(audit)
         else:

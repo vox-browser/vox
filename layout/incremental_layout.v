@@ -1,3 +1,4 @@
+@[has_globals]
 module layout
 
 import css
@@ -95,6 +96,7 @@ fn relayout_root_candidate(box &Node) bool {
 const empty_relayout_record = RelayoutRecord{}
 
 __global relayout_shared_scalar_snapshots u64
+__global relayout_shared_scalar_replays u64
 
 fn layout_record_snapshot(values &UsedValues, share_scalar_geometry bool) UsedValues {
 	mut snapshot_rare := values.rare_
@@ -281,7 +283,8 @@ fn relayout_incrementally(document &dom.Document, root &Node, previous &LayoutSt
 		incremental_layout_reject('too-many-changes')
 		return none
 	}
-	if previous.resolved_anchor_positions_ {
+	if previous.resolved_anchor_positions_
+		&& (retain_anchor_incremental_rejection || previous.anchor_inside_anchored_box_) {
 		incremental_layout_reject('anchor-positioning')
 		return none
 	}
@@ -355,6 +358,10 @@ fn try_incremental_relayout(document &dom.Document, root &Node, previous &Layout
 	for relayout_root in roots {
 		collect_layout_subtree_indices(relayout_root, mut skipped)
 	}
+	if verify_incremental_layout {
+		verify_relayout_roots = map[u64]bool{}
+		for relayout_root in roots { verify_relayout_roots[u64(voidptr(relayout_root))] = true }
+	}
 	mut state := LayoutState.new()
 	state.enable_native_layout_pass_storage(document)
 	unsafe {
@@ -366,6 +373,7 @@ fn try_incremental_relayout(document &dom.Document, root &Node, previous &Layout
 	state.inline_layouts_ = inline_layouts_outside_relayout_roots(previous.inline_layouts_, root,
 		roots, skipped)
 	state.copy_relayout_records(previous, true)
+	state.carry_anchor_dependencies(previous, root, skipped)
 	state.pass_serial_ = next_layout_pass_serial()
 	state.layout_tree_order_ = voidptr(root.tree_order_)
 	state.subgrid_storage_ = previous.subgrid_storage_
@@ -413,6 +421,11 @@ fn try_incremental_relayout(document &dom.Document, root &Node, previous &Layout
 	// both inside the roots, whose descendants are fresh; restored boxes
 	// already carry theirs.
 	state.absolute_layout_status.clear()
+	relaid_indices := IncrementalRelaidIndices{
+		indices: skipped
+	}
+	state.incremental_relaid_indices_ = voidptr(&relaid_indices)
+	defer { state.incremental_relaid_indices_ = unsafe { nil } }
 	for relayout_root in roots {
 		align_block_contents(mut state, relayout_root)
 		for child in relayout_root.children() {
@@ -424,11 +437,27 @@ fn try_incremental_relayout(document &dom.Document, root &Node, previous &Layout
 			resolve_relative_insets(mut state, child)
 		}
 	}
+	if state.anchored_boxes_.len > 0 {
+		reposition_anchored_boxes_outside_roots(mut state, root, skipped)
+		if state.anchor_inside_anchored_box_ {
+			// The positions depend on an order this pass did not repeat.
+			incremental_layout_reject('anchor-inside-anchored-box')
+			geometry_scratch.finish()
+			state.previous_state_ = unsafe { nil }
+			state.subtree_reuse_source_ = unsafe { nil }
+			state.release_native_layout_pass_storage()
+			return IncrementalRelayoutAttempt{}
+		}
+	}
 	// A root's visible overflow reaches its ancestors' scrollable overflow.
 	coordinates := begin_paint_coordinate_session(state)
 	clear_scrollable_overflow_in_state(mut state)
 	measure_document_scrollable_overflow(mut state, root)
 	coordinates.finish()
+	if verify_incremental_layout {
+		verify_relayout_decisions = state.subtree_layout_decisions_.clone()
+		verify_committed_state = unsafe { &LayoutState(previous) }
+	}
 	state.subtree_layout_decisions_ = map[u64]SubtreeLayoutDecision{}
 	geometry_scratch.finish()
 	state.previous_inline_layouts_ = map[u64]&RetainedInlineLayout{}
@@ -538,8 +567,9 @@ struct CommittedValuesLookup {
 
 fn committed_values_lookup(previous &LayoutState, styled &NodeWithStyle) CommittedValuesLookup {
 	mut conflict := false
-	for index in [styled.layout_index(), styled.previous_layout_index_] {
-		values := previous.used_values_store.get(index) or { continue }
+	for index in [styled.layout_index(), styled.previous_layout_index_]! {
+		values := previous.used_values_store.find(index)
+		if values == unsafe { nil } { continue }
 		if voidptr(values.node_) == voidptr(styled) {
 			return CommittedValuesLookup{
 				values: values
@@ -571,7 +601,10 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 	styled := box.as_node_with_style() or { return none }
 	lookup := committed_values_lookup(previous, styled)
 	if lookup.values == unsafe { nil } {
-		if incremental_layout_diagnostics { incremental_layout_fresh_counts[2]++ }
+		if incremental_layout_diagnostics {
+			incremental_layout_fresh_counts[2]++
+			report_uncommitted_subtree(previous, box, styled, lookup.conflict)
+		}
 		return none
 	}
 	committed := lookup.values
@@ -588,10 +621,17 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 		}
 		return none
 	}
-	if block_contents_need_alignment(box) || subtree_reuse_blocked_with(previous, box, box, !retain_escaping_absolute_blocking) {
+	if block_contents_need_alignment(box) || anchor_dependent_subtree(previous, box)
+		|| subtree_reuse_blocked_with(previous, box, box, !retain_escaping_absolute_blocking) {
 		if incremental_layout_diagnostics {
 			incremental_layout_fresh_counts[5]++
-			reason := if block_contents_need_alignment(box) { 'alignment' } else { subtree_reuse_block_reason(previous, box, box) }
+			reason := if block_contents_need_alignment(box) {
+				'alignment'
+			} else if anchor_dependent_subtree(previous, box) {
+				'anchor'
+			} else {
+				subtree_reuse_block_reason(previous, box, box)
+			}
 			eprintln('VOX_INCREMENTAL_LAYOUT reuse=blocked tag=${layout_debug_tag(box)} reason=${reason}')
 		}
 		return none
@@ -613,6 +653,16 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 // the inner layout and keeps them. Apply only what the recorded inner layout
 // changed from its recorded inputs; the matched inputs make the rest equal.
 fn apply_recorded_inner_layout(mut values UsedValues, before &UsedValues, after &UsedValues) {
+	coordinates := values.table_cell_coordinates()
+	defer {
+		if current := coordinates {
+			if recorded := values.table_cell_coordinates() {
+				if recorded != current { values.set_table_cell_coordinates(current) }
+			} else {
+				values.set_table_cell_coordinates(current)
+			}
+		}
+	}
 	if after.content_width_ != before.content_width_ {
 		values.content_width_ = after.content_width_
 	}
@@ -661,6 +711,14 @@ fn apply_recorded_inner_layout(mut values UsedValues, before &UsedValues, after 
 		values.inline_end_snapshot_arena_ = after.inline_end_snapshot_arena_
 	}
 	// Parent-set rare inputs matched; take the rest from the inner layout.
+	if after.rare_is_shared_ {
+		// The scalar snapshot already shares document-owned storage. A later
+		// write to these used values detaches it through the existing COW path.
+		values.rare_ = after.rare_
+		values.rare_is_shared_ = true
+		if incremental_layout_diagnostics { relayout_shared_scalar_replays++ }
+		return
+	}
 	if rare := after.rare_ {
 		values.rare_ = rare.clone()
 	} else {
@@ -681,7 +739,7 @@ fn report_incremental_layout_pass(same_tree bool) {
 	report_automatic_height_answers()
 	report_inline_layout_outcomes()
 	if !incremental_layout_diagnostics { return }
-	eprintln('VOX_INCREMENTAL_LAYOUT pass same_tree=${same_tree} reused=${incremental_layout_reused_subtrees} no_source=${incremental_layout_fresh_counts[0]} dirty=${incremental_layout_fresh_counts[1]} uncommitted=${incremental_layout_fresh_counts[2]} unrecorded=${incremental_layout_fresh_counts[3]} changed_inputs=${incremental_layout_fresh_counts[4]} blocked=${incremental_layout_fresh_counts[5]} shared_scalar_snapshots=${relayout_shared_scalar_snapshots}')
+	eprintln('VOX_INCREMENTAL_LAYOUT pass same_tree=${same_tree} reused=${incremental_layout_reused_subtrees} no_source=${incremental_layout_fresh_counts[0]} dirty=${incremental_layout_fresh_counts[1]} uncommitted=${incremental_layout_fresh_counts[2]} unrecorded=${incremental_layout_fresh_counts[3]} changed_inputs=${incremental_layout_fresh_counts[4]} blocked=${incremental_layout_fresh_counts[5]} shared_scalar_snapshots=${relayout_shared_scalar_snapshots} shared_scalar_replays=${relayout_shared_scalar_replays}')
 }
 
 // Reused subtree roots in this process (tests and diagnostics).
@@ -785,6 +843,13 @@ fn subtree_height_is_not_an_input(a &UsedValues, b &UsedValues) bool {
 
 const empty_subtree_layout_inputs = &UsedValuesRareData{}
 
+// A cell's grid coordinates only tell painting where the cell sits (collapsed
+// borders are compared as override borders); its inner layout never reads
+// them. A row hidden above a cell moves it in the grid without changing its
+// content, so the coordinates are not compared, and a replayed inner layout
+// keeps the ones this pass assigned. Same-binary control: compare them.
+const table_cell_coordinates_are_layout_inputs = os.getenv('VOX_TABLE_CELL_COORDINATES_AS_LAYOUT_INPUT') != ''
+
 // The values a parent sets before FormattingContext::layout_inside() that the
 // inner layout reads. Offsets and margins only place the box.
 fn subtree_layout_inputs_match(a &UsedValues, b &UsedValues) bool {
@@ -807,7 +872,8 @@ fn subtree_layout_inputs_match(a &UsedValues, b &UsedValues) bool {
 		&& subtree_optional_pixels_equal(x.box_model_percentage_basis_, y.box_model_percentage_basis_)
 		&& subtree_optional_pixels_equal(x.collapsed_flow_margin_bottom_, y.collapsed_flow_margin_bottom_)
 		&& x.abspos_containing_block_rect_ == y.abspos_containing_block_rect_
-		&& x.table_cell_coordinates_ == y.table_cell_coordinates_
+		&& (!table_cell_coordinates_are_layout_inputs
+		|| x.table_cell_coordinates_ == y.table_cell_coordinates_)
 		&& x.uses_collapsing_borders_model_ == y.uses_collapsing_borders_model_
 		&& x.is_collapsed_borders_table_box_ == y.is_collapsed_borders_table_box_
 		&& x.hidden_by_collapsed_columns_ == y.hidden_by_collapsed_columns_
@@ -842,23 +908,160 @@ fn subtree_layout_inputs_difference(a &UsedValues, b &UsedValues) string {
 		return 'collapsed-margin'
 	}
 	if x.abspos_containing_block_rect_ != y.abspos_containing_block_rect_ { return 'abspos-rect' }
-	if x.table_cell_coordinates_ != y.table_cell_coordinates_ { return 'table-cell' }
+	if table_cell_coordinates_are_layout_inputs && x.table_cell_coordinates_ != y.table_cell_coordinates_ {
+		return 'table-cell'
+	}
 	if subtree_layout_inputs_match(a, b) { return '' }
 	return 'other-rare'
 }
 
+// Same-binary control: a layout pass that resolved any anchor reference
+// restores no committed subtree in the next pass.
+const retain_anchor_reuse_blocking = os.getenv('VOX_RETAIN_ANCHOR_REUSE_BLOCKING') != ''
+
+// Whether the next pass may restore committed subtrees of `previous`. Anchor
+// positioning blocks only the subtrees that contain an anchored box
+// (anchor_dependent_subtree()).
+fn anchor_positions_allow_subtree_reuse(previous &LayoutState) bool {
+	return !retain_anchor_reuse_blocking || !previous.resolved_anchor_positions_
+}
+
+// Records `box`, positioned or sized against an anchor, and its ancestors.
+// An anchor can lie anywhere in the document, so no committed layout of a
+// subtree containing the box is current once the anchor moves: those boxes
+// are laid out again, and the anchored box resolves against the anchor's
+// current geometry. Measurement states are discarded and record nothing.
+fn (mut state LayoutState) note_anchor_dependent_box(box &Node) {
+	if state.subtree_root != none { return }
+	key := u64(voidptr(box))
+	flags := state.anchor_dependent_boxes_[key] or { u8(0) }
+	if flags & anchored_box_flag != 0 { return }
+	mut allocations := state.enter_relayout_record_allocations()
+	defer { allocations.finish() }
+	state.anchored_boxes_ << unsafe { &Node(box) }
+	state.anchor_dependent_boxes_[key] = flags | anchored_box_flag | anchor_dependent_flag
+	mut current := box.parent()
+	for current != none {
+		node := current or { break }
+		ancestor := u64(voidptr(node))
+		existing := state.anchor_dependent_boxes_[ancestor] or { u8(0) }
+		if existing & anchor_dependent_flag != 0 { break }
+		state.anchor_dependent_boxes_[ancestor] = existing | anchor_dependent_flag
+		current = node.parent()
+	}
+}
+
+const anchor_dependent_flag = u8(1)
+const anchored_box_flag = u8(2)
+
+// An anchor inside an anchored box moves when that box is positioned again,
+// so the boxes positioned against it depend on the order of those layouts.
+// An incremental pass does not repeat that order (try_incremental_relayout()).
+fn (mut state LayoutState) note_anchor_target(anchor &Node) {
+	if state.subtree_root != none || state.anchor_inside_anchored_box_ || state.anchored_boxes_.len == 0 {
+		return
+	}
+	mut current := ?&Node(anchor)
+	for current != none {
+		node := current or { break }
+		flags := state.anchor_dependent_boxes_[u64(voidptr(node))] or { u8(0) }
+		if flags & anchored_box_flag != 0 {
+			state.anchor_inside_anchored_box_ = true
+			return
+		}
+		current = node.parent()
+	}
+}
+
+// Whether the committed subtree of `box` contains a box positioned or sized
+// against an anchor (note_anchor_dependent_box()).
+@[inline]
+fn anchor_dependent_subtree(previous &LayoutState, box &Node) bool {
+	if previous.anchor_dependent_boxes_.len == 0 { return false }
+	flags := previous.anchor_dependent_boxes_[u64(voidptr(box))] or { u8(0) }
+	return flags != 0
+}
+
+// A pass that restores committed values keeps the anchor dependencies of
+// the restored boxes. With `root`, anchored boxes that left that layout tree
+// or lie inside `skipped` (laid out again, and recorded again if still
+// anchored) are dropped from the ordered list; the ancestor flags stay as a
+// conservative superset.
+fn (mut state LayoutState) carry_anchor_dependencies(previous &LayoutState, root &Node, skipped map[u32]bool) {
+	state.resolved_anchor_positions_ = previous.resolved_anchor_positions_
+	state.anchor_inside_anchored_box_ = previous.anchor_inside_anchored_box_
+	if previous.anchor_dependent_boxes_.len == 0 { return }
+	mut allocations := state.enter_relayout_record_allocations()
+	defer { allocations.finish() }
+	state.anchor_dependent_boxes_ = previous.anchor_dependent_boxes_.clone()
+	for box in previous.anchored_boxes_ {
+		if root != unsafe { nil } {
+			if !anchored_box_restored(box, root, skipped) {
+				key := u64(voidptr(box))
+				flags := state.anchor_dependent_boxes_[key] or { u8(0) }
+				state.anchor_dependent_boxes_[key] = flags & ~anchored_box_flag
+				continue
+			}
+		}
+		state.anchored_boxes_ << box
+	}
+}
+
+// Same-binary control: reject incremental relayout in any document whose
+// last pass resolved an anchor reference.
+const retain_anchor_incremental_rejection = os.getenv('VOX_RETAIN_ANCHOR_INCREMENTAL_REJECTION') != ''
+
+// An incremental pass restores every box outside its roots, including
+// anchored boxes whose anchors lie inside a root and may have moved. Position
+// each such box again, in the order the committed pass positioned them, against
+// the current geometry; its inner layout restores its committed subtree when
+// nothing in it changed.
+fn reposition_anchored_boxes_outside_roots(mut state LayoutState, root &Node, skipped map[u32]bool) {
+	boxes := state.anchored_boxes_.clone()
+	for box in boxes {
+		if !anchored_box_restored(box, root, skipped) { continue }
+		if !box.is_absolutely_positioned() && !box.is_fixed_position() { continue }
+		layout_absolutely_positioned_subtree(mut state, box)
+		resolve_relative_insets(mut state, box)
+		incremental_anchored_repositions++
+	}
+}
+
+__global incremental_anchored_repositions u64
+// Positioned ancestors of an anchor that an incremental pass laid out on demand.
+__global incremental_anchor_ancestor_layouts u64
+
+// An incremental pass restored every box outside its relayout roots and laid
+// out the roots themselves; only the roots' descendants are positioned by
+// its walks. An anchor lookup must not lay out a final positioned ancestor of
+// the anchor again: that inner layout would discard the positions of its
+// absolute descendants, which no later walk repeats.
+fn (state &LayoutState) positioned_box_is_final(node &Node) bool {
+	if state.incremental_relaid_indices_ == unsafe { nil } || retain_incremental_anchor_ancestor_layout { return false }
+	styled := node.as_node_with_style() or { return false }
+	relaid := unsafe { &IncrementalRelaidIndices(state.incremental_relaid_indices_) }
+	return styled.layout_index() !in relaid.indices
+}
+
+struct IncrementalRelaidIndices {
+	indices map[u32]bool
+}
+
+// Same-binary control: let anchor lookups in an incremental pass lay out
+// final positioned ancestors again.
+const retain_incremental_anchor_ancestor_layout = os.getenv('VOX_RETAIN_INCREMENTAL_ANCHOR_ANCESTOR_LAYOUT') != ''
+
+// Whether an incremental pass of `root` restored `box`: it is still in that
+// layout tree and outside every relayout root's subtree.
+fn anchored_box_restored(box &Node, root &Node, skipped map[u32]bool) bool {
+	if voidptr(box.root()) != voidptr(root) { return false }
+	styled := box.as_node_with_style() or { return false }
+	return styled.layout_index() !in skipped
+}
+
 // align_block_contents() would move the box's children after layout.
 fn block_contents_need_alignment(node &Node) bool {
-	if !node.is_block_container()
-		|| (!node.display().is_flow_inside() && !node.display().is_flow_root_inside() && !node.display().is_table_caption())
-		|| node.is_replaced_box() || node.is_viewport() || node.is_table_wrapper()
-		|| node.computed_values().writing_mode() != .horizontal_tb
-		|| node.computed_values().establishes_multi_column_container() {
-		return false
-	}
-	text := block_content_alignment_text(node)
-	align := if text == 'last baseline' { 'end' } else { text.split(' ').last() }
-	return align in ['center', 'end', 'flex-end', 'flow-end', 'space-around', 'space-evenly']
+	return block_content_alignment(node) != none
 }
 
 // Same-binary control: treat every list item and generated box as dependent
@@ -1035,6 +1238,50 @@ fn verify_incremental_layout_geometry_for(document &dom.Document, pass Committed
 	verify_incremental_layout_geometry(fast, full)
 }
 
+// The ancestors of a mismatched box, marking relayout roots of the verified
+// pass [R], anchored boxes [A], their ancestors [a] and positioned boxes.
+fn verify_mismatch_chain(fast &LayoutState, node &Node) string {
+	mut parts := []string{}
+	mut current := ?&Node(node)
+	for current != none && parts.len < 40 {
+		item := current or { break }
+		mut part := relayout_census_tag(item)
+		if u64(voidptr(item)) in verify_relayout_roots { part += '[R]' }
+		flags := fast.anchor_dependent_boxes_[u64(voidptr(item))] or { u8(0) }
+		if flags & anchored_box_flag != 0 { part += '[A]' } else if flags != 0 { part += '[a]' }
+		if item.is_absolutely_positioned() { part += '[abs]' }
+		if item.is_fixed_position() { part += '[fixed]' }
+		if decision := verify_relayout_decisions[u64(voidptr(item))] {
+			part += if decision == .reused { '[reused]' } else { '[fresh]' }
+		}
+		if item.is_absolutely_positioned() || item.is_fixed_position() {
+			if containing := item.containing_block() {
+				part += '[cb=${relayout_census_tag(unsafe { &Node(containing) })}]'
+			}
+		}
+		if verify_committed_state != unsafe { nil } {
+			if styled := item.as_node_with_style() {
+				lookup := committed_values_lookup(verify_committed_state, styled)
+				if lookup.values == unsafe { nil } { part += if lookup.conflict { '[conflict]' } else { '[uncommitted]' } }
+			}
+		}
+		if item.needs_layout_update() { part += '[dirty]' }
+		if item.descendant_needs_layout_update_ { part += '[desc-dirty]' }
+		if styled := item.as_node_with_style() {
+			if values := fast.try_get(styled) {
+				part += '{${values.content_width().to_double()}x${values.content_height().to_double()}}'
+			}
+		}
+		parts << part
+		current = item.parent()
+	}
+	return parts.join(' < ')
+}
+
+__global verify_relayout_roots map[u64]bool
+__global verify_relayout_decisions map[u64]SubtreeLayoutDecision
+__global verify_committed_state &LayoutState
+
 // VOX_VERIFY_INCREMENTAL_LAYOUT: compare the accepted state with a complete
 // pass over the same inputs.
 fn verify_incremental_layout_geometry(fast &LayoutState, full &LayoutState) {
@@ -1066,6 +1313,7 @@ fn verify_incremental_layout_geometry(fast &LayoutState, full &LayoutState) {
 				line := 'VOX_INCREMENTAL_LAYOUT_VERIFY differs ${layout_debug_class_name(unsafe { &Node(node) })} <${layout_debug_tag(unsafe { &Node(node) })}> index=${node.layout_index()} fields=${fields}'
 				if mismatches <= 4 {
 					eprintln(line)
+					eprintln('VOX_INCREMENTAL_LAYOUT_VERIFY chain ${verify_mismatch_chain(fast, unsafe { &Node(node) })}')
 				} else {
 					last << line
 					if last.len > 8 { last.delete(0) }

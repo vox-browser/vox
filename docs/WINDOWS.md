@@ -1,7 +1,7 @@
 # Windows build and runtime
 
 Vox can be compiled for Windows x86-64 with current V and MinGW-w64. The build
-uses the shared V/UI2 chrome, GG/Sokol window host, V raster services,
+uses the shared V UI chrome, GG/Sokol window host, V raster services,
 HarfBuzz, ICU, native Mesa WGL/GLES, OpenSSL, libcurl and JavaScriptCore's C API. The Windows
 window host uses Direct3D 11, with WARP software rendering when hardware device
 creation fails. The fallback lives in Vox's graphics adapter; the shared V and
@@ -15,10 +15,29 @@ continues to use D3D11. No ANGLE headers, libraries or vendor calls are required
 This backend's current validation is recorded in
 [the Windows WebGL report](WINDOWS_WEBGL_GLES.md).
 
-The native `build_browser.vsh`/`x.imp` browser flow and portable ZIP packaging remain
-release scaffolding. Use the dedicated helper below for this compilation path.
+The native `build_browser.vsh`/`x.imp` browser flow remains release scaffolding.
+Use the dedicated helper below for this compilation path.
 There is no Windows installer or update feed yet; the shared release version
 remains in `packaging/version.txt`.
+
+## Release ZIP
+
+Pushing a version tag (`0.1.9` or `v0.1.9`, including the tag that
+`deploy.vsh` creates with its GitHub release) runs
+`.github/workflows/windows-release-package.yml`. The tag must match
+`packaging/version.txt`. The workflow builds the tagged commit natively in
+MSYS2 with the Linux release's pinned V, vc and V UI revisions
+(`tools/build_linux_release_ci.py`) and runs `build_windows_browser` with the
+pinned Playwright WebKit JavaScriptCore (`tools/windows_webkit.json`, checked by
+archive and DLL SHA-256). `tools/package_windows_release.py` then writes
+`Vox-VERSION-windows-x64.zip` containing `Vox.exe`, Mesa's EGL/GLES/WGL runtime,
+JavaScriptCore with its ICU and MSVC runtime, and every MinGW DLL they import.
+Mesa takes precedence over WebKit's ANGLE `libEGL`/`libGLESv2`, and an import
+that is neither packaged nor a Windows system library fails the package.
+`--headless-smoke` must pass from the extracted ZIP with only the Windows
+system directories on `PATH` before the ZIP is attached to the tag's release.
+A manual dispatch rebuilds an existing tag; it publishes only when requested.
+Tags only run the workflow if their commit contains it.
 
 ## Checkout limitation
 
@@ -40,9 +59,9 @@ installation and the one-time environment setup followed by `v .`.
 
 ## Dependencies and native build
 
-Install current V, the latest upstream UI2 and the MinGW development
-packages. Use `v install ui2` for a new installation and `v up ui2` to update it.
-The [UI2 adapter guide](../tools/ui2/README.md) also covers separate checkouts.
+Install current V, the latest upstream V UI and the MinGW development
+packages. Use `v install ui` for a new installation and `v up ui` to update it.
+The [V UI adapter guide](../tools/ui2/README.md) also covers separate checkouts.
 In an MSYS2 MinGW64 shell, the native packages are:
 
 ```sh
@@ -50,7 +69,7 @@ pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-pkgconf \
   mingw-w64-x86_64-icu \
   mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-freetype \
   mingw-w64-x86_64-openssl \
-  mingw-w64-x86_64-7zip mingw-w64-x86_64-curl
+  mingw-w64-x86_64-curl
 ```
 
 Provide a Windows `JavaScriptCore.dll` and its runtime dependencies. The
@@ -72,7 +91,9 @@ from `mesa-dist-win`, pinned by version and SHA-256 in `tools/windows_mesa.json`
 It verifies both archives and prepares a separate `vox-mesa-egl.pc`; it never
 uses ANGLE's import libraries. MSYS2's standard Mesa package disables EGL/GLES
 and cannot replace this dependency. `curl` and `7zz` or `7z` must be on `PATH`.
-`SEVENZIP` can select a different archive tool.
+`SEVENZIP` can select a different archive tool. On Windows, use 7-Zip's native
+`7z.exe`: the helper starts it directly, and MSYS2's `p7zip` `7z` is a shell
+script that Windows cannot start that way.
 
 Install `libEGL.dll`, `libGLESv2.dll`, `libgallium_wgl.dll`, `opengl32.dll` and their matching
 runtime dependencies from `Build/deps/windows/mesa/release-mingw/x64` beside
@@ -87,8 +108,8 @@ hardware drivers or software rendering; set `GALLIUM_DRIVER=llvmpipe` for the
 focused software-rendering check.
 
 Set `V_BIN`, `UI2_SOURCE_DIR`, `CC`, `CXX`, `AR`, `OBJDUMP` or `DLLTOOL` to
-override tool discovery. UI2 is linked directly from the current checkout.
-UI2 and compiler compatibility modules need permission to create symlinks;
+override tool discovery. V UI is linked directly from the current checkout.
+V UI and compiler compatibility modules need permission to create symlinks;
 Windows Developer Mode supplies this for ordinary user accounts. Keep the native
 dependency DLL directories on PATH, or install their
 DLLs beside Vox.
@@ -138,13 +159,13 @@ sh tools/run_v_tool.sh run_memory_bounded \
 
 Remove the job's guard lock and report when it completes. Native archives and
 the import library remain under `Build/deps/windows`. The helper prepares
-native bridges and UI2, then runs the equivalent of:
+native bridges and V UI, then runs the equivalent of:
 
 ```sh
 ui2_modules=$(sh tools/run_v_tool.sh prepare_ui2)
 v -b c -memory-limit 10G -prod -no-prod-options -enable-globals -gc none \
   -os windows -arch amd64 -cc x86_64-w64-mingw32-gcc \
-  -d ui2_custom_rendering -d sokol_d3d11 -d vox_gg_svg \
+  -d ui_custom_rendering -d sokol_d3d11 -d vox_gg_svg \
   -path "$PWD|$ui2_modules|@vmodules|@vlib" -o /tmp/Vox.exe .
 ```
 
@@ -290,7 +311,8 @@ opacity, a contained focal circle and a repeating tangent point focus.
 The saved-layer checks cover translated nested layers, premultiplied
 blending, fractional and rounded intersect clips, and a fractional
 difference clip. The test also checks recovery after a rejected document
-image with unsupported sampling.
+image color conversion. Filtered image checks compare pixels after
+bilinear scaling, mip blending, repeat sampling and rounded clipping.
 
 For the OpenGL variant, prepare the current Canvas adapter before building
 the same smoke tool. This opens a GL 4.3 window, checks the shared solid

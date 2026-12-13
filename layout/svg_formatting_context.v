@@ -8,6 +8,7 @@ import css
 import dom
 import html
 import math
+import os
 import platform
 import svg
 
@@ -155,15 +156,15 @@ fn (mut context SVGFormattingContext) run(mut svg_box_state UsedValues) {
 		}
 	}
 	// SVGSVGElement::update_fallback_view_box_for_svg_as_image(): when an SVG
-	// image has no authored viewBox but does have absolute intrinsic dimensions,
+	// image has no authored viewBox but does have length-valued dimensions,
 	// those dimensions establish its user coordinate system. The destination
-	// ImageBox viewport can then scale that coordinate system normally.
+	// ImageBox viewport can then scale that coordinate system normally. Resolve
+	// against the document, independently of possibly dirty element layout.
 	if active_view_box == none && context.context_box.is_svg_svg_box()
 		&& context.context_box.document().is_svg_image_document() {
-		if root_box := context.context_box.as_box() {
-			natural_size := root_box.natural_size()
-			if natural_width := natural_size.width {
-				if natural_height := natural_size.height {
+		if natural_width := svg_natural_attribute_length(element, .width, true) {
+			if natural_height := svg_natural_attribute_length(element, .height, true) {
+				if natural_width.to_double() > 0 && natural_height.to_double() > 0 {
 					active_view_box = svg.ViewBox{
 						width: natural_width.to_double()
 						height: natural_height.to_double()
@@ -364,7 +365,7 @@ fn (mut context SVGFormattingContext) layout_graphics_element(graphics_box &Node
 	mut graphics_state := context.state.get_mutable(styled)
 	element := svg_element_for_layout_node(graphics_box) or { return }
 	parent_svg_transform := context.parent_svg_transform(graphics_box)
-	local_transform := svg.element_transform(svg_transform_element_model(graphics_box, element, context.viewport_size))
+	local_transform := svg_layout_local_transform(graphics_box, element, context.viewport_size)
 	svg_transform := parent_svg_transform.multiply(local_transform)
 	graphics_state.set_computed_svg_transforms(context.current_viewbox_transform, local_transform, svg_transform)
 
@@ -414,7 +415,7 @@ fn (mut context SVGFormattingContext) layout_path_like_element(graphics_box &Nod
 			geometry := cached_svg_path_geometry(graphics_box)
 			stroke_width := visible_svg_stroke_width(graphics_box, context.viewport_size)
 			set_used_values_rect(mut graphics_state, inflate_svg_rect(quantize_svg_rect(geometry.bounds), stroke_width))
-			graphics_state.set_computed_svg_path(geometry.path)
+			graphics_state.set_cached_svg_path(geometry)
 			graphics_state.set_has_definite_width(true)
 			graphics_state.set_has_definite_height(true)
 			return
@@ -473,6 +474,7 @@ fn cached_svg_path_geometry(graphics_box &Node) &CachedSVGPathGeometry {
 		instructions: owned_instructions
 		path: path
 		bounds: svg_path_bounds(path) or { svg.Rect{} }
+		has_stable_storage: !platform.transient_arena_entered()
 	}
 	geometry_box.cached_path_geometry = geometry
 	return geometry
@@ -673,6 +675,18 @@ fn svg_text_box_starts_text_chunk(text_box &Node) bool {
 		|| first_svg_text_position(element.get_attribute_value('y'), CSSPixels.new(1), text_box.computed_values().length_resolution_context()) != none
 }
 
+// Map start/end anchors to physical chunk edges using the direction of the
+// first rendered character's element (SVG 2 text layout algorithm).
+fn svg_text_anchor_in_direction(style &css.ComputedValues) css.TextAnchor {
+	anchor := style.text_anchor()
+	if style.direction() != .rtl { return anchor }
+	return match anchor {
+		.start { css.TextAnchor.end_ }
+		.end_ { css.TextAnchor.start }
+		else { anchor }
+	}
+}
+
 fn measure_svg_text_chunk_subtree(node &Node, chunk_start &Node, viewport_width CSSPixels,
 	mut measurement SVGTextChunkMeasurement) {
 	if measurement.finished || node.is_svg_text_path_box() {
@@ -690,7 +704,7 @@ fn measure_svg_text_chunk_subtree(node &Node, chunk_start &Node, viewport_width 
 				text := svg_direct_text_contents(element)
 				if text.len > 0 {
 					if !measurement.found_rendered_text {
-						measurement.anchor = node.computed_values().text_anchor()
+						measurement.anchor = svg_text_anchor_in_direction(node.computed_values())
 						measurement.found_rendered_text = true
 					}
 					shaped := svg_shape_text(node, text)
@@ -1364,7 +1378,11 @@ fn (mut context SVGFormattingContext) layout_container_element(container &Node) 
 			width: child_state.content_width().to_double()
 			height: child_state.content_height().to_double()
 		}
-		if child_element := svg_element_for_layout_node(child) {
+		if child_state.has_computed_svg_transforms() {
+			// Keep the viewport-resolved <use> x/y values from child layout.
+			// Re-parsing attributes here would lose percentage coordinates.
+			child_rect = child_state.svg_local_transform().map_rect(child_rect)
+		} else if child_element := svg_element_for_layout_node(child) {
 			child_rect = svg_element_attribute_transform(child_element).map_rect(child_rect)
 		}
 		bounds = if current := bounds { union_svg_rect(current, child_rect) } else { child_rect }
@@ -1416,12 +1434,56 @@ fn visible_svg_stroke_width(graphics_box &Node, viewport_size CSSPixelSize) f64 
 		graphics_box.document().font_rendering_policy() == .chromium)
 }
 
+// Same-binary control and check for svg_layout_local_transform().
+const format_svg_layout_transforms = os.getenv('VOX_FORMAT_SVG_LAYOUT_TRANSFORMS') != ''
+const verify_svg_layout_transforms = os.getenv('VOX_VERIFY_SVG_LAYOUT_TRANSFORMS') != ''
+
+// svg.element_transform(svg_transform_element_model()) without formatting the
+// resolved matrix and <use> offsets as attribute text and parsing them back.
+// The shortest decimal of an f64 parses to the same value, so the result is
+// the same matrix composed the same way.
+fn svg_layout_local_transform(graphics_box &Node, element &dom.Element, viewport_size CSSPixelSize) svg.AffineTransform {
+	if format_svg_layout_transforms {
+		return svg.element_transform(svg_transform_element_model(graphics_box, element, viewport_size))
+	}
+	computed := graphics_box.computed_values()
+	mut result := svg.AffineTransform{}
+	if element.has_attribute('transform') && !computed_transform_is_none(computed)
+		&& graphics_box.is_transformable() {
+		if m := css.resolve_computed_transform_2d_matrix(computed, viewport_size.width().to_double(), viewport_size.height().to_double()) {
+			for value in m {
+				// The attribute text of a non-finite value does not parse.
+				if math.is_nan(value) || math.is_inf(value, 0) {
+					return svg.element_transform(svg_transform_element_model(graphics_box, element, viewport_size))
+				}
+			}
+			result = svg.matrix_transform(m[0], m[1], m[2], m[3], m[4], m[5])
+		}
+	}
+	if element.local_name() == 'use' {
+		x := computed.length_percentage_to_px(.x, viewport_size.width().to_double()) or { 0.0 }
+		y := computed.length_percentage_to_px(.y, viewport_size.height().to_double()) or { 0.0 }
+		if math.is_nan(x) || math.is_inf(x, 0) || math.is_nan(y) || math.is_inf(y, 0) {
+			return svg.element_transform(svg_transform_element_model(graphics_box, element, viewport_size))
+		}
+		result = result.multiply(svg.AffineTransform{e: x, f: y})
+	}
+	if verify_svg_layout_transforms {
+		formatted := svg.element_transform(svg_transform_element_model(graphics_box, element, viewport_size))
+		if formatted != result {
+			eprintln('Vox SVG layout transform mismatch: ${element.local_name()} direct=${result} formatted=${formatted}')
+		}
+	}
+	return result
+}
+
 fn svg_transform_element_model(graphics_box &Node, element &dom.Element, viewport_size CSSPixelSize) svg.Element {
 	// element_transform reads only transform and <use> offsets. Descendants,
 	// filter styles and the remaining attributes have no role in this query.
 	mut model := svg.Element{tag:element.local_name(), attributes:map[string]string{}}
 	computed := graphics_box.computed_values()
-	if !element.has_attribute('transform') || computed_transform_is_none(computed) {
+	if !element.has_attribute('transform') || computed_transform_is_none(computed)
+		|| !graphics_box.is_transformable() {
 		model.attributes.delete('transform')
 	} else if matrix := css.resolve_computed_transform_2d_matrix(computed, viewport_size.width().to_double(), viewport_size.height().to_double()) {
 		model.attributes['transform'] = 'matrix(${matrix[0]} ${matrix[1]} ${matrix[2]} ${matrix[3]} ${matrix[4]} ${matrix[5]})'

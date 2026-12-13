@@ -13,7 +13,8 @@ fn (mut host CryptoHost) install_wrapping_operations() ! {
 	mut runtime := unsafe { &Runtime(host.runtime) }
 	handle := voidptr(&host)
 	operate := runtime.make_value_host_function(fn [handle] (_ voidptr, args []voidptr) !voidptr {
-		mut host := unsafe { &CryptoHost(handle) }
+		source := unsafe { &CryptoHost(handle) }
+		mut host := source.receiver_owner(source.argument(args, 1))
 		native := host.wrapping_operation(args) or { return host.rejected_crypto_promise(err) }
 		return host.crypto_promise(native)
 	})!

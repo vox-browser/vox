@@ -19,9 +19,13 @@ fn test_async_store_clones_at_call_and_executes_requests_in_order_before_commit(
 	mut store := transaction.object_store('items')!
 	mut value := object_value({
 		'name': string_value('before')
+		'nested': array_value([binary_value([u8(17), 23])])
 	})
 	mut put := store.put_async(value, string_key('key'), false)!
 	value.fields['name'] = string_value('after')
+	mut nested := value.fields['nested']
+	nested.items[0].bytes[0] = 42
+	assert value.fields['nested'].items[0].bytes[0] == 42
 	mut get := store.get_async(IDBKeyRange.only(string_key('key'))!)!
 	assert put.ready_state == .pending && get.ready_state == .pending
 	assert connection.data.stores['items'].records.len == 0
@@ -32,10 +36,32 @@ fn test_async_store_clones_at_call_and_executes_requests_in_order_before_commit(
 	assert put.key or { panic('missing key') }.text == 'key'
 	assert run_next_database_task()
 	assert get.value.fields['name'].text == 'before'
+	assert get.value.fields['nested'].items[0].bytes == [u8(17), 23]
 	assert transaction.state == .committing
 	assert run_next_database_task()
 	assert transaction.state == .finished
 	assert transaction.request_list_.is_empty()
+}
+
+fn test_async_store_transfers_the_private_clone_to_its_record() {
+	mut connection := async_store_connection('owned-input')!
+	defer { connection.close() }
+	mut transaction := connection.transaction(['items'], .readwrite, IDBTransactionOptions{})!
+	mut store := transaction.object_store('items')!
+	payload := binary_value([u8(31), 37])
+	bytes := payload.bytes.data
+	value := Value{kind: .object, fields: {
+		'payload': Value{kind: .array, items: [payload]}
+	}}
+	put := store.put_owned_async(value, string_key('key'), false)!
+	assert put.ready_state == .pending
+	transaction.commit()!
+	run_database_tasks()
+	assert put.error_message == ''
+	data := connection.data.stores['items'] or { panic('missing items store') }
+	record := data.records[0]
+	assert record.value.fields['payload'].items[0].bytes == [u8(31), 37]
+	assert record.value.fields['payload'].items[0].bytes.data == bytes
 }
 
 fn test_async_store_validation_is_synchronous_and_request_failure_aborts_mutations() {
@@ -163,4 +189,43 @@ fn test_auto_increment_rejects_present_invalid_inline_keys_before_queuing_a_writ
 	opening.finish_upgrade()!
 	run_database_tasks()
 	opening.connection.close()
+}
+
+fn test_auto_increment_updates_the_owned_nested_record_after_validation() {
+	mut factory := IDBFactory.create('https://async-store.test/generated-nested-key')!
+	mut opening := factory.open('items', u64(1))!
+	run_database_tasks()
+	mut tx := opening.upgrade_transaction
+	mut store := opening.connection.create_object_store(mut tx, 'items', IDBObjectStoreParameters{
+		auto_increment: true
+		key_path: KeyPath('meta.generated.id')
+	})!
+	defer { opening.connection.close() }
+	invalid := object_value({'meta': number_value(7)})
+	assert !check_that_a_key_could_be_injected_into_a_value(invalid, 'meta.generated.id')
+	if _ := store.put_owned_async(invalid, none, false) {
+		assert false
+	} else {
+		assert err.msg().starts_with('DataError:')
+		assert tx.request_list_.is_empty()
+	}
+	payload := binary_value([u8(11), 13])
+	bytes := payload.bytes.data
+	value := Value{kind: .object, fields: {
+		'meta': Value{kind: .object, fields: {'bytes': payload}}
+	}}
+	assert check_that_a_key_could_be_injected_into_a_value(value, 'meta.generated.id')
+	assert evaluate_key_path(value, 'meta.generated.id') == none
+	mut checked := evaluate_key_path_on_a_value(value, KeyPath('meta.bytes')) or { panic('missing bytes') }
+	checked.bytes[0] = 101
+	assert value.fields['meta'].fields['bytes'].bytes[0] == 11
+	request := store.put_owned_async(value, none, false)!
+	opening.finish_upgrade()!
+	run_database_tasks()
+	assert (request.key or { panic('missing generated key') }).number == 1
+	connection := opening.connection
+	items := connection.data.stores['items'] or { panic('missing items store') }
+	stored := items.records[0].value
+	assert (evaluate_key_path(stored, 'meta.generated.id') or { panic('missing stored key') }).number == 1
+	assert stored.fields['meta'].fields['bytes'].bytes.data == bytes
 }

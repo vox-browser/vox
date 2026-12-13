@@ -59,9 +59,45 @@ fn presence_validation_legacy_optional(values []ComponentValue) bool {
 	return !tokens.has_next_token()
 }
 
+// Independent oracle for the parse-time name rules: var() takes exactly one
+// <custom-property-name>; env() takes a <custom-ident> followed by
+// non-negative integer indices. Whitespace around them is ignored.
+fn presence_validation_name_is_valid(kind ArbitrarySubstitutionFunction, values []ComponentValue) bool {
+	significant := values.filter(!it.is(.whitespace))
+	if significant.len == 0 || !significant[0].is(.ident) {
+		return false
+	}
+	name := significant[0].token().ident()
+	if kind == .var_ {
+		return significant.len == 1 && name.len > 2 && name.starts_with('--')
+	}
+	if name.to_lower() in ['initial', 'inherit', 'unset', 'revert', 'revert-layer', 'default'] {
+		return false
+	}
+	for index in significant[1..] {
+		if !index.is(.number) {
+			return false
+		}
+		number := index.token().number()
+		if !number.is_integer() || number.integer_value() < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 fn presence_validation_assert_grammar(kind ArbitrarySubstitutionFunction, values []ComponentValue) {
 	expected := presence_validation_legacy_grammar(kind, values)
-	assert arbitrary_substitution_arguments_are_valid(kind, values) == (expected != none)
+	mut names_valid := true
+	if arguments := expected {
+		if kind in [.var_, .env] {
+			if arguments is DeclarationValueList {
+				names_valid = presence_validation_name_is_valid(kind, arguments.values[0])
+			}
+		}
+	}
+	assert arbitrary_substitution_arguments_are_valid(kind, values) == (expected != none
+		&& names_valid)
 	if arguments := expected {
 		actual := parse_according_to_argument_grammar(kind, values) or {
 			panic('owning grammar rejected a legacy-valid argument list')
@@ -111,11 +147,13 @@ fn presence_validation_legacy_collect(values []ComponentValue, mut presence Subs
 	}
 }
 
-fn test_presence_validation_matches_prechange_argument_grammar() {
+fn test_presence_validation_matches_argument_grammar_and_name_rules() {
 	for source in ['', ' ', '--value', ' --value ', '--value,', ' --value , red ', '--value,red,blue',
 		',red', ' ,red', '!bad', '--value;red', '--value !bad', '--value,red;bad', '--value,red !bad',
 		'var(--name), outer([a], {b:c;!})', 'a', 'a:', 'a:b', 'a:;', 'a:b;', 'a:b;c:d', 'a:b;c:d;',
-		'a:b;;', 'a;b:c', ':b', ' :b', 'a:!bad', 'a:b;!bad', 'a:b;c'] {
+		'a:b;;', 'a;b:c', ':b', ' :b', 'a:!bad', 'a:b;!bad', 'a:b;c', '--', '--value 1',
+		'--value red, blue', 'name 0 1', 'name 0 1, red', 'name -1', 'name 1.5', 'name px',
+		'initial', 'Default, red', '1px, red'] {
 		values := parse_component_values_for_value_logic(source)
 		for kind in [ArbitrarySubstitutionFunction.attr, .env, .inherit, .var_, .if_] {
 			presence_validation_assert_grammar(kind, values)

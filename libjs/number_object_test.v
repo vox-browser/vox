@@ -14,7 +14,7 @@ fn test_number_wrapper_preserves_numeric_payload_brand_and_explicit_prototype() 
 		assert voidptr(wrapper.object.slots.number_object?) == voidptr(wrapper)
 		assert wrapper.object.class_name == 'NumberObject' && wrapper.object.properties.len == 0
 		assert voidptr(wrapper.object.prototype?) == voidptr(parent)
-		assert wrapper.object.get(mut vm, PropertyName.from_str('inherited'))!.number == 42
+		assert wrapper.object.get(mut vm, PropertyName.from_str('inherited'))!.as_double() == 42
 		assert wrapper.object.slots.boolean_object == none && wrapper.object.slots.bigint_object == none
 	}
 }

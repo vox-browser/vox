@@ -59,7 +59,7 @@ fn test_native_loops_share_budgets_with_recursive_calls_and_restore_the_vm() {
 	defer { vm.close_native_code() or {} }
 	native_test_run(mut vm, 'function loop(n){var x=0;while(n>0){x=x+n;n--}return x} function recurse(n){if(n===0)return 0;return recurse(n-1)+1} loop(5);recurse(5)')!
 	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
-	assert native_test_run(mut vm, 'loop(10)+recurse(10)')!.number == 65
+	assert native_test_run(mut vm, 'loop(10)+recurse(10)')!.as_double() == 65
 	for source in ['loop(10000)', 'recurse(1000)'] {
 		mut script := native_test_script(mut vm, source)!
 		if _ := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100 }) {
@@ -71,7 +71,7 @@ fn test_native_loops_share_budgets_with_recursive_calls_and_restore_the_vm() {
 		assert vm.execution_context_stack().len == 1
 		assert vm.interpreter_stack().depth() == 0
 		assert !vm.instruction_budget_active
-		assert native_test_run(mut vm, 'loop(3)')!.number == 6
+		assert native_test_run(mut vm, 'loop(3)')!.as_double() == 6
 	}
 }
 
@@ -109,11 +109,11 @@ fn test_failed_native_compilation_keeps_interpreter_execution_available() {
 	create_simple_execution_context(mut vm)
 	vm.profile_native_code()!
 	mut script := native_test_script(mut vm, '6*7')!
-	assert vm.run(mut script)!.number == 42
+	assert vm.run(mut script)!.as_double() == 42
 	if _ := vm.compile_native_code(cache, '/usr/bin/false', 1) {
 		assert false
 	}
-	assert vm.run(mut script)!.number == 42
+	assert vm.run(mut script)!.as_double() == 42
 	vm.close_native_code()!
 }
 
@@ -125,14 +125,14 @@ fn test_native_and_interpreted_paths_exhaust_exactly_the_same_instruction_budget
 	vm.profile_native_code()!
 	defer { vm.close_native_code() or {} }
 	mut script := native_test_script(mut vm, 'var n=3;while(n>0){n--} n')!
-	assert vm.run(mut script)!.number == 0
+	assert vm.run(mut script)!.as_double() == 0
 	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
 	for budget in 1 .. 65 {
 		mut completed := []bool{}
 		for enabled in [false, true] {
 			vm.use_native_code(enabled)!
 			if result := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: u64(budget) }) {
-				assert result.number == 0
+				assert result.as_double() == 0
 				completed << true
 			} else {
 				assert is_throw_completion(err)

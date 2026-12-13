@@ -3,6 +3,28 @@ module main
 import dom
 import html
 import layout
+import platform
+
+fn test_svg_dependency_checks_keep_temporary_urls_out_of_caller_storage() {
+	mut document := html.parse_document_with_url(
+		'<!doctype html><base href="https://svg-cache.example.test/assets/">',
+		dom.URL{ value: 'https://elsewhere.example.test/page.html' })
+	defer { document.finalize() }
+	changed := { 'https://svg-cache.example.test/assets/shared.svg?version=2': true }
+	mut caller := platform.new_arena('SVG resource matching caller')
+	defer { caller.release() }
+	entry := caller.enter()
+	defer { caller.leave(entry) }
+	before := caller.usage().used
+	for _ in 0 .. 16 {
+		assert browser_svg_source_changed(document, './icons/../shared.svg?version=2#marker', changed)
+		assert !browser_svg_source_changed(document, 'shared.svg?version=3', changed)
+		assert !browser_svg_source_changed(document, 'https://[', changed)
+		assert browser_svg_srcset_changed(document, 'first.png 1x, shared.svg?version=2#view 2x', changed)
+		assert !browser_svg_srcset_changed(document, 'first.png 1x, second.png 2x', changed)
+	}
+	assert caller.usage().used == before
+}
 
 fn test_completed_background_svg_refreshes_paint_without_rebuilding_geometry() {
 	address := 'https://svg-cache.example.test/sprite.svg?version=1'

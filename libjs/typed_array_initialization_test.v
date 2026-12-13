@@ -66,11 +66,11 @@ fn test_typed_array_buffer_initialization_rejects_alignment_before_lengths_and_c
 		} else {
 			assert thrown_value(err).as_object().error_kind()? == .range_error
 			message := thrown_value(err).as_object().error_message()?.str()
-			if item[0].number == 1 { assert message == 'Invalid byte offset for Uint16Array: must be a multiple of 2, got 1'
+			if item[0].as_double() == 1 { assert message == 'Invalid byte offset for Uint16Array: must be a multiple of 2, got 1'
 			 }
-			if item[0].number == 6 { assert message == 'Invalid buffer length for Uint16Array: must be a multiple of 2, got 5'
+			if item[0].as_double() == 6 { assert message == 'Invalid buffer length for Uint16Array: must be a multiple of 2, got 5'
 			 }
-			if item[0].number == 2 { assert message == 'Typed array range 2:6 is out of range for buffer with length 5'
+			if item[0].as_double() == 2 { assert message == 'Typed array range 2:6 is out of range for buffer with length 5'
 			 }
 		}
 	}
@@ -126,7 +126,7 @@ fn test_typed_array_buffer_initialization_orders_offset_length_coercions_before_
 			assert false
 		} else {
 			if mode == 'throw' {
-				assert thrown_value(err).number == 42
+				assert thrown_value(err).as_double() == 42
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == if mode == 'detach' {
 					ErrorKind.type_error

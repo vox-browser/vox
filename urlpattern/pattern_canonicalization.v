@@ -4,6 +4,7 @@
 // Translation of LibURL/Pattern/Canonicalization.cpp.
 module urlpattern
 
+import strconv
 import url as liburl
 
 fn dummy_pattern_url() liburl.URL {
@@ -59,19 +60,27 @@ fn canonicalize_pattern_ipv6_hostname(value string) !string {
 }
 
 fn canonicalize_pattern_port(value string, protocol ?string) !string {
+	if value == '' {
+		return ''
+	}
 	for character in value.bytes() {
 		if character < `0` || character > `9` {
 			return error('TypeError: failed to canonicalize port string')
 		}
 	}
-	scheme := protocol or { 'https' }
-	parsed := liburl.parse('${scheme}://dummy.invalid:${value}/') or {
+	// Match the URL parser's port state without assigning a dummy scheme:
+	// an unconstrained pattern must retain ports such as 443 and 80.
+	port := strconv.parse_uint(value, 10, 16) or {
 		return error('TypeError: failed to canonicalize port string')
 	}
-	if port := parsed.port {
-		return port.str()
+	if scheme := protocol {
+		if default_port := liburl.default_port_for_scheme(scheme) {
+			if port == u64(default_port) {
+				return ''
+			}
+		}
 	}
-	return ''
+	return port.str()
 }
 
 fn canonicalize_pattern_pathname(value string) !string {

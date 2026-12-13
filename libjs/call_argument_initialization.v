@@ -12,6 +12,7 @@ fn use_direct_call_arguments() bool {
 }
 
 fn (mut context ExecutionContext) copy_call_arguments(arguments []Value) {
+	if fast_call_argument_access && arguments.len == 0 { return }
 	if use_direct_call_arguments() && context.initialize_call_arguments(arguments) {
 		$if test {
 			if context_reuse_diagnostic_for_test { directly_copied_argument_values += u64(arguments.len) }
@@ -34,7 +35,9 @@ fn (mut context ExecutionContext) initialize_call_arguments(arguments []Value) b
 		mut target := &(&Value(context.values.data))[context.values.len - int(context.argument_count)]
 		source := &Value(arguments.data)
 		bytes := uint(arguments.len) * uint(sizeof(Value))
-		if arguments.len <= 4 {
+		if fast_call_argument_access && arguments.len == 1 {
+			target[0] = source[0]
+		} else if arguments.len <= 4 {
 			for index in 0 .. arguments.len { target[index] = source[index] }
 		} else if uint(source) + bytes <= uint(target) || uint(target) + bytes <= uint(source) {
 			vmemcpy(target, source, int(bytes))

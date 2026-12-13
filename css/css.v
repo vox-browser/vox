@@ -2,8 +2,10 @@
 module css
 
 import math
+import os
 import strings
 import dom
+import infra
 
 // --- Style invalidation ---
 pub enum StyleInvalidationReason {
@@ -66,6 +68,7 @@ pub enum SpecialContext {
 	steps_intervals_jump_none
 	steps_intervals_normal
 	translate_z_argument
+	on_screen_canvas_context_font_value
 }
 
 pub type ValueParsingContext = DescriptorContext
@@ -898,66 +901,11 @@ pub fn serialize_a_number(value f64) string {
 }
 
 pub fn serialize_an_identifier(ident string) string {
-	// Ordinary ASCII identifiers need no escaping. Retain the immutable
-	// input instead of constructing a rune array and copying it to a builder.
-	if identifier_serializes_verbatim(ident) {
-		return ident
-	}
-	mut builder := strings.new_builder(ident.len)
-	runes := ident.runes()
-	first_character := if runes.len == 0 { rune(0) } else { runes[0] }
-	for index, character in runes {
-		code_point := u32(character)
-		if code_point == 0 {
-			builder.write_rune(rune(0xfffd))
-			continue
-		}
-		if (code_point >= 0x0001 && code_point <= 0x001f) || code_point == 0x007f {
-			builder.write_string('\\${code_point:x} ')
-			continue
-		}
-		if index == 0 && character >= `0` && character <= `9` {
-			builder.write_string('\\${code_point:x} ')
-			continue
-		}
-		if index == 1 && first_character == `-` && character >= `0` && character <= `9` {
-			builder.write_string('\\${code_point:x} ')
-			continue
-		}
-		if index == 0 && character == `-` && runes.len == 1 {
-			builder.write_u8(`\\`)
-			builder.write_rune(character)
-			continue
-		}
-		if code_point >= 0x0080 || character == `-` || character == `_` || (character >= `0` && character <= `9`) || (character >= `A` && character <= `Z`) || (character >= `a` && character <= `z`) {
-			builder.write_rune(character)
-			continue
-		}
-		builder.write_u8(`\\`)
-		builder.write_rune(character)
-	}
-	return builder.str()
+	return infra.serialize_css_identifier(ident)
 }
 
 fn identifier_serializes_verbatim(ident string) bool {
-	if ident.len == 0 {
-		return true
-	}
-	first := ident[0]
-	if first >= `0` && first <= `9` {
-		return false
-	}
-	if first == `-` && (ident.len == 1 || (ident[1] >= `0` && ident[1] <= `9`)) {
-		return false
-	}
-	for character in ident {
-		if character != `-` && character != `_` && !(character >= `0` && character <= `9`)
-			&& !(character >= `A` && character <= `Z`)
-			&& !(character >= `a` && character <= `z`) {
-			return false
-		}
-	}
-	return true
+	return infra.css_identifier_serializes_verbatim(ident)
 }
 
 pub fn serialize_a_string(value string) string {
@@ -2206,6 +2154,7 @@ pub struct LengthQueryContainerCache {
 pub mut:
 	width_was_computed  bool
 	height_was_computed bool
+	length_resolutions  u32
 	width_container     ?&dom.Element
 	height_container    ?&dom.Element
 }
@@ -2239,6 +2188,11 @@ pub fn (mut context LengthResolutionContext) set_did_resolve_font_relative_lengt
 
 pub fn (mut context LengthResolutionContext) set_did_resolve_font_face_relative_length(flag &bool) {
 	unsafe { context.did_resolve_font_face_relative_length = flag }
+}
+
+fn (context &LengthResolutionContext) container_length_resolution_count() u32 {
+	if cache := context.query_container_cache { return cache.length_resolutions }
+	return 0
 }
 
 pub fn (context LengthResolutionContext) viewport_metric_dependency_flag() ?&bool {
@@ -2597,6 +2551,10 @@ fn container_relative_basis_length(context LengthResolutionContext, physical_axi
 }
 
 pub fn (l Length) container_relative_length_to_px_without_rounding(context LengthResolutionContext) f64 {
+	if cache := context.query_container_cache {
+		mut mutable_cache := unsafe { &LengthQueryContainerCache(cache) }
+		mutable_cache.length_resolutions++
+	}
 	physical_width := logical_axis_to_physical_axis(context.subject_inline_axis_is_horizontal, .width)
 	physical_height := logical_axis_to_physical_axis(context.subject_inline_axis_is_horizontal, .height)
 	return match l.unit_ {
@@ -2830,21 +2788,22 @@ pub fn (c CalculatedStyleValue) serialize(mode SerializationMode) string {
 }
 
 pub fn (c CalculatedStyleValue) absolutized(computation_context ComputationContext) StyleValue {
-	mut calculation_nodes := c.node.clone()
-	if calculation_nodes.len != 1 {
+	root := if c.node.len == 1 {
+		c.node[0]
+	} else {
 		mut parser := Parser.from_css_text(c.serialization)
 		mut tokens := ComponentValueStream.new(parser.component_values)
-		if parsed := parser.parse_calculated_value_with_context(mut tokens, c.calculation_context, true) {
-			if parsed is CalculatedStyleValue {
-				calculation_nodes = parsed.node.clone()
-			}
+		parsed := parser.parse_calculated_value_with_context(mut tokens, c.calculation_context, true) or {
+			return StyleValue(c)
+		}
+		if parsed is CalculatedStyleValue && parsed.node.len == 1 {
+			parsed.node[0]
+		} else {
+			return StyleValue(c)
 		}
 	}
-	if calculation_nodes.len != 1 {
-		return StyleValue(c)
-	}
 
-	simplified := simplify_calc_with_resolution(calculation_nodes[0], c.calculation_context, CalculationResolutionContext.from_computation_context(computation_context, none))
+	simplified := simplify_calc_with_resolution(root, c.calculation_context, CalculationResolutionContext.from_computation_context(computation_context, none))
 
 	// CSS Values 4 combine-mixed: a percentage/dimension sum whose canonical
 	// dimension component is zero computes to the percentage alone.
@@ -3021,7 +2980,60 @@ pub fn (c CalculatedStyleValue) resolve_raw_length(context CalculationResolution
 	return none
 }
 
+// The px value of a calc() whose only term is an absolute px length, after
+// the same clamping as the general resolver; none for anything else.
+pub fn (c &CalculatedStyleValue) absolute_px_length() ?f64 {
+	return c.single_px_length()
+}
+
+// Computed lengths frequently keep a calc() of one absolute px value, such as
+// calc(44px). Resolve it with the general path's arithmetic, clamping and type
+// check, without building a resolution context or walking the tree.
+fn (c &CalculatedStyleValue) single_px_length() ?f64 {
+	if use_general_calc_lengths || c.node.len != 1 { return none }
+	node := c.node[0]
+	if node is CalcNumeric {
+		if node.kind != .length || node.unit != 'px'
+			|| !node.type_.matches_length(c.calculation_context.percentages_resolve_as) {
+			return none
+		}
+		pixels := Length.new(node.value, .px).absolute_length_to_px_without_rounding()
+		// clamp_top_level_value() for a type that matches only <length>: NaN
+		// censoring and the context's accepted length range.
+		mut value := if math.is_nan(pixels) { 0.0 } else { pixels }
+		range := c.calculation_context.accepted_type_ranges[ValueType.length] or {
+			AcceptedTypeRange{
+				min: -math.max_f32
+				max: math.max_f32
+			}
+		}
+		if value < range.min { value = range.min }
+		if value > range.max { value = range.max }
+		return value
+	}
+	return none
+}
+
+// Same-binary control and check for single_px_length().
+const use_general_calc_lengths = os.getenv('VOX_GENERAL_CALC_LENGTHS') != ''
+const verify_single_px_calc_lengths = os.getenv('VOX_VERIFY_SINGLE_PX_CALC_LENGTHS') != ''
+
+fn (c CalculatedStyleValue) verify_single_px_length(px f64, context CalculationResolutionContext) {
+	general := c.resolve_general_length(context)
+	if general == none || (general or { Length{} }) != Length.make_px(px) {
+		eprintln('Vox single px calc mismatch: ${c.serialization} fast=${px} general=${general}')
+	}
+}
+
 pub fn (c CalculatedStyleValue) resolve_length(context CalculationResolutionContext) ?Length {
+	if px := c.single_px_length() {
+		if verify_single_px_calc_lengths { c.verify_single_px_length(px, context) }
+		return Length.make_px(px)
+	}
+	return c.resolve_general_length(context)
+}
+
+fn (c CalculatedStyleValue) resolve_general_length(context CalculationResolutionContext) ?Length {
 	result := c.resolve_value(context) or { return none }
 	resolved_type := result.type_ or { return none }
 	if resolved_type.matches_length(c.calculation_context.percentages_resolve_as) {
@@ -3087,6 +3099,9 @@ pub fn LengthOrAuto.from_style_value(style_value &dom.StyleValue, percentage_bas
 }
 
 pub fn Length.resolve_calculated(calculated CalculatedStyleValue, context LengthResolutionContext, reference_value Length) Length {
+	if !verify_single_px_calc_lengths {
+		if px := calculated.single_px_length() { return Length.make_px(px) }
+	}
 	resolution_context := CalculationResolutionContext{
 		percentage_basis: reference_value
 		length_resolution_context: context

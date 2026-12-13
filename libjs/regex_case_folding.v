@@ -3,15 +3,6 @@ module libjs
 import vunicode
 
 pub fn regex_canonicalize(code_point u32, unicode_mode bool) u32 {
-	if unicode_mode { return vunicode.simple_fold(code_point) }
-	if code_point > 0x10ffff { panic('Regex canonicalization requires a Unicode code point') }
-	upper := vunicode.full_upper(code_point)
-	if upper.len != 1 || (code_point >= 128 && upper[0] < 128) { return code_point }
-	return upper[0]
-}
-
-// LibRegex/Rust/src/vm.rs::{case_fold,case_fold_eq}.
-pub fn regex_case_fold(code_point u32, unicode_mode bool) u32 {
 	if code_point < 128 {
 		if unicode_mode {
 			if code_point >= 0x41 && code_point <= 0x5a { return code_point + 32 }
@@ -20,6 +11,14 @@ pub fn regex_case_fold(code_point u32, unicode_mode bool) u32 {
 		}
 		return code_point
 	}
+	if unicode_mode { return vunicode.simple_fold(code_point) }
+	if code_point > 0x10ffff { panic('Regex canonicalization requires a Unicode code point') }
+	upper := vunicode.single_full_upper(code_point) or { return code_point }
+	return if upper < 128 { code_point } else { upper }
+}
+
+// LibRegex/Rust/src/vm.rs::{case_fold,case_fold_eq}.
+pub fn regex_case_fold(code_point u32, unicode_mode bool) u32 {
 	return regex_canonicalize(code_point, unicode_mode)
 }
 

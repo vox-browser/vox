@@ -40,7 +40,7 @@ fn (mut app BrowserApp) raster_svg_mask_image(mut layer PortableSVGMaskLayer, wi
 	clip := replay.clip
 	visible := clip.intersection(dest)
 	if visible.is_empty() { return true }
-	mut transform := matrix
+	mut transform := unsafe { matrix }
 	transform[5] -= f32(layer.rows.top)
 	mut clips := []cpuraster.Path{}
 	if visible != dest {

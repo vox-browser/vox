@@ -2,12 +2,16 @@ module browserjs
 
 import dom
 import html
-import libjs
 import libjsdom
 
 // The opt-in backend binds translated values directly to native DOM owners.
 // It never initializes the compact JavaScriptCore bootstrap or a JSC context.
 pub fn (mut runtime Runtime) install_libjs_document(document &dom.Document) ! {
+	runtime.install_libjs_document_with_media_loader(document, none)!
+}
+
+pub fn (mut runtime Runtime) install_libjs_document_with_media_loader(document &dom.Document,
+	media_loader ?MediaElementCreatedHook) ! {
 	if runtime.closed { return error('JavaScript runtime is closed') }
 	if runtime.engine != .libjs {
 		return error('Native LibJS DOM bindings require the LibJS backend')
@@ -16,7 +20,10 @@ pub fn (mut runtime Runtime) install_libjs_document(document &dom.Document) ! {
 	runtime.initialize_document_native_cache()
 	owner := voidptr(&runtime)
 	host := libjsdom.Host.create(runtime.agent_vm, runtime.realm, document, libjsdom.Hooks{
-		execution_limits: libjs.ExecutionLimits{max_instructions:libjs_document_instruction_limit}
+		execution_limits: libjs_document_execution_limits(document)
+		prepare_media: fn [media_loader] (element &dom.Element) {
+			if prepare := media_loader { prepare(element) }
+		}
 		can_run_callback: fn [owner] () bool {
 			runtime := unsafe { &Runtime(owner) }
 			if runtime.closed { return false }

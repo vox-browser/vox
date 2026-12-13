@@ -24,8 +24,8 @@ fn test_regexp_source_escaping_handles_all_line_terminators_and_preserves_raw_un
 	// Unlike ParsePattern, source escaping preserves literal non-ASCII text,
 	// including lone surrogates, and iterates supplementary pairs as code points.
 	units := [u16(0), 0x80, 0xe9, 0xd800, 0x61, 0xdc00, 0xd83d, 0xde00, 0xffff]
-	assert escape_regexp_pattern(Utf16String.from_slice(units)).data == units
+	assert escape_regexp_pattern(Utf16String.from_slice(units)).as_slice() == units
 	mut escaped_units := [u16(`\\`)]
 	escaped_units << units
-	assert escape_regexp_pattern(Utf16String.from_slice(escaped_units)).data == escaped_units
+	assert escape_regexp_pattern(Utf16String.from_slice(escaped_units)).as_slice() == escaped_units
 }

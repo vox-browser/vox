@@ -47,8 +47,8 @@ fn test_keyframes_kind_mutation_preserves_by_value_snapshots() {
 	assert rule.keyframes_name() == 'after'
 	assert voidptr(rule.kind_data()) != original_payload
 	assert voidptr(rule.css_rules() or { panic('missing children') }) == voidptr(children)
-	assert snapshot.css_text().contains('@keyframes "before"')
-	assert rule.css_text().contains('@keyframes "after"')
+	assert snapshot.css_text().contains('@keyframes before {')
+	assert rule.css_text().contains('@keyframes after {')
 	payload := voidptr(rule.kind_data())
 	rule.set_keyframes_name('after')
 	assert voidptr(rule.kind_data()) == payload

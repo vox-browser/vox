@@ -1,5 +1,10 @@
 module libjs
 
+import os
+
+const fast_call_argument_access = os.getenv('VOX_LIBJS_FAST_CALL_ARGUMENT_ACCESS') != '0'
+const bulk_initialized_frame_copy = os.getenv('VOX_LIBJS_BULK_INITIALIZED_FRAME_COPY') != '0'
+
 // Translated from LibJS/Runtime/ExecutionContext.{h,cpp}. Upstream places the
 // value tail directly after the record in memory; here `values` holds the same
 // [registers | locals | constants | arguments] layout.
@@ -10,25 +15,37 @@ pub enum ScriptOrModuleKind {
 	module
 }
 
-// ScriptOrModule = Variant<Empty, GC::Ref<Script>, GC::Ref<Module>>
+union ScriptOrModulePayload {
+	// A voidptr permits an all-zero empty payload without an explicit
+	// reference default overwriting the module member during initialization.
+	script voidptr
+	module_record Module
+}
+
+// ScriptOrModule = Variant<Empty, GC::Ref<Script>, GC::Ref<Module>>.
+// Frames and closures carry this by value. Only the selected reference is live.
 pub struct ScriptOrModule {
+	payload ScriptOrModulePayload
 pub:
-	kind   ScriptOrModuleKind = .empty
-	script ?&Script
-	module_record ?Module
+	kind ScriptOrModuleKind = .empty
 }
 
 pub fn ScriptOrModule.from_script(script &Script) ScriptOrModule {
-	return ScriptOrModule{
-		kind:   .script
-		script: script
+	// A union literal must also initialize the interface member. Write the
+	// script reference into the zero payload of the record instead.
+	mut result := ScriptOrModule{
+		kind: .script
 	}
+	unsafe {
+		*(&voidptr(&result.payload)) = voidptr(script)
+	}
+	return result
 }
 
 pub fn ScriptOrModule.from_module(module_record Module) ScriptOrModule {
 	return ScriptOrModule{
-		kind:   .module
-		module_record: module_record
+		kind: .module
+		payload: ScriptOrModulePayload{module_record: module_record}
 	}
 }
 
@@ -36,11 +53,25 @@ pub fn (script_or_module ScriptOrModule) is_empty() bool {
 	return script_or_module.kind == .empty
 }
 
+pub fn (script_or_module ScriptOrModule) script() ?&Script {
+	if script_or_module.kind != .script { return none }
+	script := unsafe { &Script(script_or_module.payload.script) }
+	if script == unsafe { nil } { return none }
+	return script
+}
+
+pub fn (script_or_module ScriptOrModule) module_record() ?Module {
+	if script_or_module.kind != .module { return none }
+	module_record := unsafe { script_or_module.payload.module_record }
+	if module_identity(module_record) == unsafe { nil } { return none }
+	return module_record
+}
+
 pub fn (script_or_module ScriptOrModule) filename() string {
 	return match script_or_module.kind {
 		.empty { '' }
-		.script { (script_or_module.script or { panic('script record missing') }).filename }
-		.module { (script_or_module.module_record or { panic('module record missing') }).filename() }
+		.script { (script_or_module.script() or { panic('script record missing') }).filename }
+		.module { (script_or_module.module_record() or { panic('module record missing') }).filename() }
 	}
 }
 
@@ -134,11 +165,23 @@ fn (mut context ExecutionContext) leave_lexical_scope() ! {
 }
 
 pub fn ExecutionContext.create(registers_and_locals_count u32, constants []Value, arguments_count u32) &ExecutionContext {
+	mut context := &ExecutionContext{}
+	context.initialize_values(registers_and_locals_count, constants, arguments_count, [])
+	return context
+}
+
+// A fresh record and an empty record from the pool start with the same
+// defaults. Only the value buffer, argument count and constant span vary.
+fn (mut context ExecutionContext) initialize_values(registers_and_locals_count u32, constants []Value, arguments_count u32, recycled []Value) {
 	total := u64(registers_and_locals_count) + u64(constants.len) + u64(arguments_count)
 	if total > u64(0xFFFFFFFF) {
 		panic('ExecutionContext.create: value tail overflows u32')
 	}
-	mut values := []Value{len: int(total), cap: context_value_capacity(int(total))}
+	// A recycled buffer is reused in place.
+	mut values := unsafe { recycled }
+	if recycled.data == unsafe { nil } {
+		values = []Value{len: int(total), cap: context_value_capacity(int(total))}
+	}
 	// NB: Enter initializes the remaining registers and locals; the reserved
 	//     registers start out as the special empty value.
 	reserved := if registers_and_locals_count < reserved_register_count {
@@ -146,21 +189,27 @@ pub fn ExecutionContext.create(registers_and_locals_count u32, constants []Value
 	} else {
 		reserved_register_count
 	}
-	for index in 0 .. int(reserved) {
-		values[index] = js_special_empty_value()
-	}
-	for index, constant in constants {
-		values[int(registers_and_locals_count) + index] = constant
-	}
-	return &ExecutionContext{
-		values:         values
-		argument_count: arguments_count
-		held:           HeldConstants{
-			constants: constants.data
-			start:     registers_and_locals_count
-			count:     u32(constants.len)
-			storage:   values.data
+	empty := js_special_empty_value()
+	if use_direct_context_initialization() && reserved > 0 && u64(values.len) >= total {
+		// Preserve the ordinary first write's array storage check before
+		// using the already bounded register and constant spans.
+		values[0] = empty
+		unsafe {
+			mut data := &Value(values.data)
+			for index in 1 .. int(reserved) { data[index] = empty }
 		}
+		copy_frame_constants(values, registers_and_locals_count, constants)
+	} else {
+		for index in 0 .. int(reserved) { values[index] = empty }
+		for index, constant in constants { values[int(registers_and_locals_count) + index] = constant }
+	}
+	context.values = values
+	context.argument_count = arguments_count
+	context.held = HeldConstants{
+		constants: constants.data
+		start:     registers_and_locals_count
+		count:     u32(constants.len)
+		storage:   values.data
 	}
 }
 
@@ -172,7 +221,11 @@ pub fn (context &ExecutionContext) argument(index u32) Value {
 	if index >= context.argument_count {
 		return js_undefined()
 	}
-	return context.values[context.arguments_offset() + int(index)]
+	slot := context.arguments_offset() + int(index)
+	if fast_call_argument_access && slot >= 0 && slot < context.values.len {
+		return unsafe { (&Value(context.values.data))[slot] }
+	}
+	return context.values[slot]
 }
 
 fn (context &ExecutionContext) arguments_offset() int {
@@ -198,11 +251,30 @@ pub fn (context &ExecutionContext) local_variables() []Value {
 	return context.values[start..start + executable.local_variable_names.len]
 }
 
+@[inline]
+fn (context &ExecutionContext) uses_bulk_copy() bool {
+	return bulk_initialized_frame_copy && context.frame_initialized
+		&& u64(context.values.len) <= u64(0xFFFFFFFF)
+		&& u64(context.argument_count) <= u64(context.values.len)
+}
+
 pub fn (context &ExecutionContext) copy() &ExecutionContext {
 	expose_call_environment(context)
 	// NB: The entire non-argument count is passed as registers_and_locals_count with 0 constants.
 	non_argument_count := u32(context.values.len) - context.argument_count
-	mut duplicate := ExecutionContext.create(non_argument_count, []Value{}, context.argument_count)
+	bulk_copy := context.uses_bulk_copy()
+	mut duplicate := if bulk_copy {
+		// Copy only the live values. The source can be an active frame backed
+		// by a reusable buffer with spare capacity.
+		count := context.values.len
+		values := []Value{len: count, cap: context_value_capacity(count)}
+		if count > 0 {
+			unsafe { vmemcpy(values.data, context.values.data, count * int(sizeof(Value))) }
+		}
+		&ExecutionContext{values: values, argument_count: context.argument_count}
+	} else {
+		ExecutionContext.create(non_argument_count, []Value{}, context.argument_count)
+	}
 	duplicate.function = context.function
 	duplicate.realm = context.realm
 	duplicate.script_or_module = context.script_or_module
@@ -228,14 +300,15 @@ pub fn (context &ExecutionContext) copy() &ExecutionContext {
 	duplicate.this_value = context.this_value
 	duplicate.executable = context.executable
 	duplicate.passed_argument_count = context.passed_argument_count
-	for index in 0 .. context.values.len {
-		if !context.frame_initialized && index >= int(reserved_register_count)
-			&& index < int(non_argument_count) {
-			continue
+	if !bulk_copy {
+		for index in 0 .. context.values.len {
+			if !context.frame_initialized && index >= int(reserved_register_count)
+				&& index < int(non_argument_count) {
+				continue
+			}
+			duplicate.values[index] = context.values[index]
 		}
-		duplicate.values[index] = context.values[index]
 	}
-	duplicate.argument_count = context.argument_count
 	return duplicate
 }
 
@@ -288,17 +361,10 @@ pub fn (context &ExecutionContext) visit_roots(mut roots HeapRoots) {
 			roots.add_value(context.argument(index))
 		}
 	}
-	match context.script_or_module.kind {
-		.script {
-			if script := context.script_or_module.script {
-				roots.add(voidptr(script))
-			}
-		}
-		.module {
-			if module_record := context.script_or_module.module_record {
-				roots.add(module_identity(module_record))
-			}
-		}
-		.empty {}
+	if script := context.script_or_module.script() {
+		roots.add(voidptr(script))
+	}
+	if module_record := context.script_or_module.module_record() {
+		roots.add(module_identity(module_record))
 	}
 }

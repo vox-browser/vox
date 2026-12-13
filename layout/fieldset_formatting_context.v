@@ -32,9 +32,6 @@ fn run_fieldset_formatting_context(mut state LayoutState, fieldset &FieldSetBox,
 		none
 	})
 	mut legend_state := state.get_mutable(legend_styled)
-	if property_is_auto(legend.computed_values(), .width) {
-		legend_state.set_content_width(calculate_fit_content_width(mut state, unsafe { &Box(legend) }, available_space.width))
-	}
 	effective_border := css_pixels_max(fieldset_state.border_top, legend_state.margin_box_height())
 	extra_top := effective_border.minus(fieldset_state.border_top)
 	context.margin_state.reset()

@@ -35,7 +35,7 @@ fn test_pending_sink_start_writes_and_close_preserve_in_flight_requests_and_back
 	mut first := webidl.create_promise_for(realm.promise_context())
 	mut second := webidl.create_promise_for(realm.promise_context())
 	mut close := webidl.create_promise_for(realm.promise_context())
-	mut stream := WritableStream.create(realm, UnderlyingSink{
+	mut stream := WritableStream.create_for_constructor(realm, UnderlyingSink{
 		start_promise: fn [start] () !&webidl.Promise { return start }
 		write_promise: fn [mut jobs, first, second] (chunk Value) !&webidl.Promise {
 			jobs.writes << chunk.text
@@ -67,6 +67,7 @@ fn test_pending_sink_start_writes_and_close_preserve_in_flight_requests_and_back
 	assert write2.state() == .fulfilled
 	assert writer.ready().state() == .fulfilled
 	assert stream.queue_total_size() == 0
+	assert stream.written_values().len == if keep_completed_stream_writes { 2 } else { 0 }
 	closed := writer.close()
 	assert closed.state() == .pending
 	assert stream.state() == .writable

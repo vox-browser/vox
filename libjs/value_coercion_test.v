@@ -28,7 +28,7 @@ fn test_ordinary_coercion_uses_hint_order_receiver_and_fallback() {
 	object.define_direct_property(PropertyName.from_str('log'),
 		Value.from_string(vm.empty_string()), 7)
 	value := Value.from_object(object)
-	assert value.to_number(mut vm)!.number == 42
+	assert value.to_number(mut vm)!.as_double() == 42
 	assert object.get(mut vm, PropertyName.from_str('log'))!.as_string().str() == 'vt'
 	object.define_direct_property(PropertyName.from_str('log'),
 		Value.from_string(vm.empty_string()), 7)
@@ -37,7 +37,7 @@ fn test_ordinary_coercion_uses_hint_order_receiver_and_fallback() {
 	assert object.get(mut vm, PropertyName.from_str('log'))!.as_string().str() == 't'
 	// Non-callable ordinary methods are skipped; their presence does not throw.
 	object.define_direct_property(PropertyName.from_str('valueOf'), Value.from_i32(7), 7)
-	assert value.to_number(mut vm)!.number == 42
+	assert value.to_number(mut vm)!.as_double() == 42
 	assert is_loosely_equal(mut vm, value, Value.from_i32(42))!
 	assert compare_primitive_values(mut vm, value, Value.from_i32(43))! == .less
 }
@@ -58,7 +58,7 @@ fn test_exotic_coercion_receives_default_number_and_string_hints() {
 	value := Value.from_object(object)
 	assert add(mut vm, value, Value.from_i32(1))!.as_string().str() == '171'
 	assert object.get(mut vm, PropertyName.from_str('hint'))!.as_string().str() == 'default'
-	assert value.to_number(mut vm)!.number == 17
+	assert value.to_number(mut vm)!.as_double() == 17
 	assert object.get(mut vm, PropertyName.from_str('hint'))!.as_string().str() == 'number'
 	assert value.to_bigint(mut vm)!.big_integer.str() == '17'
 	assert object.get(mut vm, PropertyName.from_str('hint'))!.as_string().str() == 'number'
@@ -96,12 +96,12 @@ fn test_coercion_preserves_left_to_right_order_and_live_method_replacement() {
 			return Value.from_i32(i + 1)
 		})
 	}
-	assert add(mut vm, Value.from_object(left), Value.from_object(right))!.number == 3
+	assert add(mut vm, Value.from_object(left), Value.from_object(right))!.as_double() == 3
 	assert log.get(mut vm, PropertyName.from_str('text'))!.as_string().str() == '01'
 	define_coercion_method(mut vm, mut left, PropertyName.from_str('valueOf'), fn (mut vm VM) !Value {
 		return Value.from_i32(40)
 	})
-	assert add(mut vm, Value.from_object(left), Value.from_object(right))!.number == 42
+	assert add(mut vm, Value.from_object(left), Value.from_object(right))!.as_double() == 42
 	assert log.get(mut vm, PropertyName.from_str('text'))!.as_string().str() == '011'
 }
 
@@ -137,7 +137,7 @@ fn test_exotic_and_ordinary_coercion_errors_preserve_completion_and_frames() {
 	if _ := value.to_number(mut vm) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 7
+		assert thrown_value(err).as_double() == 7
 	}
 	assert vm.running_execution_context() == base
 	assert vm.execution_context_stack().len == 1

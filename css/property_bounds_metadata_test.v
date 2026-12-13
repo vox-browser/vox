@@ -122,7 +122,7 @@ fn test_generated_property_behavior_metadata_matches_property_id_generator() {
 
 	assert property_maximum_value_count(.border_image_width) == 4
 	assert property_maximum_value_count(.transform_origin) == 3
-	assert property_maximum_value_count(.touch_action) == 2
+	assert property_maximum_value_count(.touch_action) == 3
 	assert property_maximum_value_count(.width) == 1
 
 	assert property_affects_layout(.width)
@@ -153,6 +153,15 @@ fn test_generated_property_behavior_metadata_matches_property_id_generator() {
 	assert property_is_positional_value_list_shorthand(.margin)
 	assert property_is_positional_value_list_shorthand(.border_block_color)
 	assert !property_is_positional_value_list_shorthand(.background)
+}
+
+fn test_touch_action_canonicalizes_pinch_and_pan_keywords() {
+	value := parse_css_value_logic(.touch_action, 'PINCH-ZOOM pan-y pan-x') or {
+		panic('touch-action pan and pinch keywords did not parse')
+	}
+	assert value.serialize(.normal) == 'pan-x pan-y pinch-zoom'
+	assert parse_css_value_logic(.touch_action, 'pan-x pinch-zoom pinch-zoom') == none
+	assert parse_css_value_logic(.touch_action, 'pan-x pan-left pinch-zoom') == none
 }
 
 fn test_legacy_value_aliases_use_generated_property_specific_metadata() {

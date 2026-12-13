@@ -8,6 +8,7 @@
 module html
 
 import dom
+import platform
 
 pub enum AgentType {
 	similar_origin_window
@@ -56,6 +57,8 @@ pub mut:
 }
 
 pub fn (mut stack CustomElementReactionsStack) push_element_queue() {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
 	stack.element_queue_stack << []&dom.Element{}
 }
 
@@ -111,6 +114,8 @@ __global html_relevant_similar_origin_window_agent &SimilarOriginWindowAgent
 // main-thread realm, so this is its relevant agent.
 pub fn relevant_similar_origin_window_agent() &SimilarOriginWindowAgent {
 	if html_relevant_similar_origin_window_agent == unsafe { nil } {
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
 		html_relevant_similar_origin_window_agent = SimilarOriginWindowAgent.create()
 	}
 	return html_relevant_similar_origin_window_agent
@@ -118,4 +123,11 @@ pub fn relevant_similar_origin_window_agent() &SimilarOriginWindowAgent {
 
 pub fn relevant_agent() &Agent {
 	return unsafe { &Agent(relevant_similar_origin_window_agent()) }
+}
+
+pub fn enqueue_in_active_custom_element_reaction_scope(element &dom.Element) bool {
+	mut agent := relevant_similar_origin_window_agent()
+	if agent.custom_element_reactions_stack.element_queue_stack.len == 0 { return false }
+	agent.custom_element_reactions_stack.enqueue_in_current_element_queue(element) or { return false }
+	return true
 }

@@ -2,8 +2,11 @@ module main
 
 import dom
 import gg
+import yuv
 
 fn C.native_decode_jpeg_yuv(bytes &u8, length uint, width &int, height &int, size &int, chroma_subsampling &int) &u8
+fn C.native_decode_jpeg_rgba_with_owner(bytes &u8, length uint, width &i32, height &i32, pitch &i32, cached &i32) &u8
+fn C.native_prepare_paint_jpeg(pixels &u8, size uint) i32
 
 // Decode JPEG pixels with libjpeg-turbo's default islow IDCT and fancy chroma
 // upsampling, as Chromium and upstream LibWeb do. Color-managed, CMYK and
@@ -25,17 +28,53 @@ fn native_jpeg_bitmap(bytes []u8) ?&dom.Bitmap_ {
 		}
 		mut pixels := []u8{len: pitch * height}
 		unsafe { vmemcpy(pixels.data, decoded, pixels.len) }
-		return &dom.Bitmap_{
+		bitmap := &dom.Bitmap_{
 			width:                    width
 			height:                   height
 			pitch:                    pitch
 			data:                     pixels
 			native_rows_are_top_down: true
 		}
+		return browser_orient_image_bitmap(bitmap, yuv.jpeg_exif_orientation(bytes) or { 1 })
 	} $else {
 		_ = bytes
 		return none
 	}
+}
+
+fn native_jpeg_paint_image(bytes []u8) ?gg.Image {
+	$if macos {
+		if (yuv.jpeg_exif_orientation(bytes) or { 1 }) != 1 {
+			bitmap := native_jpeg_bitmap(bytes)?
+			return gg.Image{width: bitmap.width, height: bitmap.height, nr_channels: 6,
+				ok: true, data: bitmap.data.data}
+		}
+		mut width, mut height, mut pitch, mut cached := i32(0), i32(0), i32(0), i32(0)
+		decoded := C.native_decode_jpeg_rgba_with_owner(bytes.data, uint(bytes.len), &width,
+			&height, &pitch, &cached)
+		if decoded == unsafe { nil } { return none }
+		mut pixels := unsafe { decoded }
+		if cached == 0 {
+			copied := []u8{len: int(pitch) * int(height)}
+			unsafe { vmemcpy(copied.data, decoded, copied.len) }
+			C.native_free_jpeg_pixels(decoded)
+			pixels = copied.data
+		}
+		return gg.Image{width: int(width), height: int(height), nr_channels: 6,
+			ok: true, data: pixels}
+	} $else {
+		_ = bytes
+		return none
+	}
+}
+
+fn prepare_background_image_pixels(image &gg.Image, native_rendering bool) bool {
+	$if macos {
+		if native_rendering && image.nr_channels == 6 && image.path == '' {
+			return C.native_prepare_paint_jpeg(image.data, uint(image.width) * uint(image.height) * 4) != 0
+		}
+	}
+	return true
 }
 
 // Chromium-policy documents hand 4:2:0 and 4:4:4 JPEG planes to the GPU as
@@ -43,6 +82,7 @@ fn native_jpeg_bitmap(bytes []u8) ?&dom.Bitmap_ {
 // bilinearly. Markers 9 (4:2:0) and 10 (4:4:4) identify the packed planes.
 fn (mut app BrowserApp) chromium_jpeg_yuv_image(bytes []u8) ?gg.Image {
 	$if macos {
+		if !yuv.jpeg_plane_orientation_supported(bytes) { return none }
 		if !app.ctx.native_rendering || C.native_webp_yuv_paint_supported() == 0
 			|| app.document == unsafe { nil } || app.document.font_rendering_policy() != .chromium {
 			return none

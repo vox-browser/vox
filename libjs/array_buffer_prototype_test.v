@@ -23,8 +23,8 @@ fn test_array_buffer_prototype_metadata_getters_and_shared_brand_rejection() {
 		'Symbol(Symbol.toStringTag)']
 	mut buffer := allocate_array_buffer(mut vm, realm.array_buffer_constructor_record(), 2,
 		uint(8))!
-	assert buffer.object.get(mut vm, PropertyName.from_str('byteLength'))!.number == 2
-	assert buffer.object.get(mut vm, PropertyName.from_str('maxByteLength'))!.number == 8
+	assert buffer.object.get(mut vm, PropertyName.from_str('byteLength'))!.as_double() == 2
+	assert buffer.object.get(mut vm, PropertyName.from_str('maxByteLength'))!.as_double() == 8
 	assert buffer.object.get(mut vm, PropertyName.from_str('resizable'))!.as_bool()
 	assert !buffer.object.get(mut vm, PropertyName.from_str('detached'))!.as_bool()
 	shared_buffer := ArrayBufferObject.create_from_bytes(realm, [u8(1), 2], true, prototype)
@@ -33,7 +33,7 @@ fn test_array_buffer_prototype_metadata_getters_and_shared_brand_rejection() {
 		assert descriptor.configurable? && !descriptor.enumerable? && descriptor.setter?.is_undefined()
 		getter := descriptor.getter?.as_object()
 		assert getter.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'get ' + name
-		assert getter.get(mut vm, PropertyName.from_str('length'))!.number == 0
+		assert getter.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 		for receiver in [js_undefined(), Value.from_object(prototype),
 			Value.from_object(shared_buffer.object)] {
 			if _ := call(mut vm, Value.from_object(getter), receiver, []Value{}) {
@@ -47,7 +47,7 @@ fn test_array_buffer_prototype_metadata_getters_and_shared_brand_rejection() {
 		descriptor := prototype.internal_get_own_property(PropertyName.from_str(name))?
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		function := descriptor.value?.as_object()
-		assert function.get(mut vm, PropertyName.from_str('length'))!.number == [1, 2, 0, 0][index]
+		assert function.get(mut vm, PropertyName.from_str('length'))!.as_double() == [1, 2, 0, 0][index]
 		assert function.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
 		if _ := call(mut vm, Value.from_object(function), Value.from_i32(42), [
 			Value.from_i32(-1),
@@ -72,8 +72,8 @@ fn test_array_buffer_prototype_metadata_getters_and_shared_brand_rejection() {
 	assert tag.value?.as_string().str() == 'ArrayBuffer'
 	assert tag.configurable? && !tag.writable? && !tag.enumerable?
 	buffer.detach_buffer()
-	assert buffer.object.get(mut vm, PropertyName.from_str('byteLength'))!.number == 0
-	assert buffer.object.get(mut vm, PropertyName.from_str('maxByteLength'))!.number == 0
+	assert buffer.object.get(mut vm, PropertyName.from_str('byteLength'))!.as_double() == 0
+	assert buffer.object.get(mut vm, PropertyName.from_str('maxByteLength'))!.as_double() == 0
 	assert buffer.object.get(mut vm, PropertyName.from_str('resizable'))!.as_bool()
 	assert buffer.object.get(mut vm, PropertyName.from_str('detached'))!.as_bool()
 }
@@ -129,7 +129,7 @@ fn test_array_buffer_resize_checks_slots_coercion_detachment_and_maximum_before_
 	if _ := buffer_method(mut vm, buffer, 'resize', [Value.from_object(argument)]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 42
+		assert thrown_value(err).as_double() == 42
 	}
 	assert log.events == ['coerce']
 	log.events.clear()
@@ -149,7 +149,7 @@ fn test_array_buffer_resize_checks_slots_coercion_detachment_and_maximum_before_
 	if _ := buffer_method(mut vm, attached, 'resize', [Value.from_i32(3)]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert log.events == ['host'] && attached.byte_length() == 2
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
@@ -168,15 +168,15 @@ fn test_array_buffer_slice_clamps_relative_indices_and_returns_independent_fixed
 		[]u8{}]
 	for i, start in starts {
 		result := buffer_method(mut vm, source, 'slice', [Value.from_f64(start),
-			Value.from_f64(ends[i])])!.as_object().array_buffer?
+			Value.from_f64(ends[i])])!.as_object().exotic_object_slots().array_buffer?
 		assert result.is_fixed_length() && !result.shares_storage_with(source)
 		assert result.read_bytes(0, result.byte_length()) == expected[i]
 	}
-	whole := buffer_method(mut vm, source, 'slice', []Value{})!.as_object().array_buffer?
+	whole := buffer_method(mut vm, source, 'slice', []Value{})!.as_object().exotic_object_slots().array_buffer?
 	assert whole.read_bytes(0, whole.byte_length()) == [u8(1), 2, 3, 4, 5]
 	mut global := realm.global_object_record()
 	global.define_direct_property(PropertyName.from_str('ArrayBuffer'), js_undefined(), 7)
-	defaulted := buffer_method(mut vm, source, 'slice', [Value.from_i32(3)])!.as_object().array_buffer?
+	defaulted := buffer_method(mut vm, source, 'slice', [Value.from_i32(3)])!.as_object().exotic_object_slots().array_buffer?
 	assert defaulted.read_bytes(0, 2) == [u8(4), 5]
 }
 
@@ -208,7 +208,7 @@ fn test_array_buffer_slice_species_validation_precedes_source_detachment_and_cop
 		constructor := NativeFunction.create_constructor(mut vm, realm, realm.function_prototype, fn (mut vm VM) !Value {
 			return js_undefined()
 		}, fn [mut source, result, mode] (mut vm VM, new_target &Object) !&Object {
-			assert vm.argument(0).number == 3
+			assert vm.argument(0).as_double() == 3
 			if mode == 'shrink' { assert source.try_resize(3, true)
 			 }
 			if mode in ['detach source', 'detach source wrong type'] { source.detach_buffer() }
@@ -224,7 +224,7 @@ fn test_array_buffer_slice_species_validation_precedes_source_detachment_and_cop
 			Value.from_i32(5)])
 		{
 			assert mode in ['normal', 'shrink']
-			buffer := value.as_object().array_buffer?
+			buffer := value.as_object().exotic_object_slots().array_buffer?
 			assert voidptr(buffer) == voidptr(target)
 			assert buffer.read_bytes(0, 3) == if mode == 'normal' {
 				[u8(3), 4, 5]
@@ -275,7 +275,7 @@ fn test_array_buffer_slice_observes_start_end_constructor_and_species_in_order()
 		log.events << 'constructor'
 		return Value.from_object(holder)
 	}, unsafe { nil }, 0, realm.function_prototype)
-	assert buffer_method(mut vm, source, 'slice', arguments)!.as_object().array_buffer?.byte_length() == 2
+	assert buffer_method(mut vm, source, 'slice', arguments)!.as_object().exotic_object_slots().array_buffer?.byte_length() == 2
 	assert log.events == ['start', 'end', 'constructor', 'species']
 }
 
@@ -292,7 +292,7 @@ fn test_array_buffer_transfer_methods_ignore_species_and_observe_coercion_before
 			assert false, 'transfer must use the intrinsic constructor without species lookup'
 			return js_undefined()
 		}, unsafe { nil }, 0, realm.function_prototype)
-		result := buffer_method(mut vm, source, name, []Value{})!.as_object().array_buffer?
+		result := buffer_method(mut vm, source, name, []Value{})!.as_object().exotic_object_slots().array_buffer?
 		assert source.is_detached() && result.read_bytes(0, 2) == [u8(1), 2]
 		assert result.is_fixed_length() == (name == 'transferToFixedLength')
 		mut argument := Object.create(realm, none)
@@ -304,7 +304,7 @@ fn test_array_buffer_transfer_methods_ignore_species_and_observe_coercion_before
 		if _ := buffer_method(mut vm, source, name, [Value.from_object(argument)]) {
 			assert false
 		} else {
-			assert thrown_value(err).number == 42
+			assert thrown_value(err).as_double() == 42
 		}
 		mut live := allocate_array_buffer(mut vm, realm.array_buffer_constructor_record(), 2, none)!
 		detach := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [mut live] (mut vm VM) !Value {

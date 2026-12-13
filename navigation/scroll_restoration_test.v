@@ -146,6 +146,38 @@ fn test_reload_restores_the_scroll_position() {
 	assert app.scroll_y == 1700
 }
 
+fn test_reload_fetches_the_current_history_api_url_and_preserves_forward_history() {
+	path := os.join_path(os.temp_dir(), 'vox-reload-history-api-${os.getpid()}.html')
+	address := 'file://' + path
+	conversation := address + '?route=conversation#turn'
+	os.write_file(path, restoration_tall_markup +
+		'<script>history.replaceState(null, "", "?route=conversation#turn")</script>')!
+	defer { os.rm(path) or {} }
+	mut app := scroll_restoration_app()
+	app.js_engine = .libjs
+	defer { app.dispose_browser_tab() }
+	app.navigate(address, true)
+	first := voidptr(app.document)
+	assert app.document.url_string() == conversation
+	assert app.history[0].url == address
+	forward := HistoryEntry{ url: 'about:blank', markup: '<p>forward</p>' }
+	app.history << forward
+	height := restoration_window_height(app)
+	app.scroll_by(900, height)
+	replacement := restoration_tall_markup + '<p id=reloaded>reloaded</p>'
+	os.write_file(path, replacement)!
+
+	app.reload()
+
+	assert voidptr(app.document) != first
+	assert app.document.url_string() == conversation
+	assert app.document.get_element_by_id('reloaded') != none
+	assert app.history_index == 0 && app.history.len == 2
+	assert app.history[0].url == conversation && app.history[0].markup == replacement
+	assert app.history[1] == forward
+	assert app.scroll_y == 900
+}
+
 // history.scrollRestoration = "manual" leaves the page to position itself.
 fn test_manual_scroll_restoration_does_not_save_the_position() {
 	page_url := 'https://restore.example.test/manual'

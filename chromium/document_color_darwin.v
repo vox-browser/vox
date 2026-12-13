@@ -1,6 +1,7 @@
 // Copyright (c) 2018 Google Inc. All rights reserved.
 // SPDX-License-Identifier: BSD-3-Clause
 // Scalar skcms adaptations: see licenses/skcms-BSD.txt.
+@[has_globals]
 module main
 
 import math
@@ -139,7 +140,7 @@ fn document_color_transform(color [4]f32, gamut [9]f32) [4]f32 {
 	linear := [document_color_parametric(color[0], document_srgb_transfer),
 		document_color_parametric(color[1], document_srgb_transfer),
 		document_color_parametric(color[2], document_srgb_transfer)]!
-	mut result := color
+	mut result := unsafe { color }
 	for row in 0 .. 3 {
 		red := gamut[row] * linear[0]
 		green := gamut[3 + row] * linear[1]

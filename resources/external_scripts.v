@@ -8,9 +8,12 @@ import mimesniff
 import os
 import platform
 import browsernet
+import time
 
 const max_browser_script_fetches = 8
 const defer_script_responses_until_rendering = os.getenv('VOX_DEFER_SCRIPT_RESPONSES_UNTIL_RENDERING') == '1'
+const keep_full_dom_script_discovery = os.getenv('VOX_KEEP_FULL_DOM_SCRIPT_DISCOVERY') == '1'
+const script_discovery_diagnostics = os.getenv('VOX_SCRIPT_DISCOVERY_DIAGNOSTICS') == '1'
 
 type BrowserScriptFetch = fn (string, string, chan PreloadedResource, &browsernet.RequestScope)
 
@@ -26,6 +29,38 @@ mut:
 	completed bool
 	resource  PreloadedResource
 	delayer   dom.DocumentLoadEventDelayer
+	waits_for_preload bool
+	// A fetch worker is parsing this classic script for the main thread
+	// (browserjs/javascript_core_preparse.h). Hold it back, as if still
+	// downloading, until the parse ends or the deadline passes.
+	preparse          ?browserjs.JavaScriptCorePreparseKey
+	preparse_deadline u64
+}
+
+// Same-binary control: evaluate such a script at once and wait inside the
+// evaluation, as before.
+const disable_script_preparse_hold = os.getenv('VOX_DISABLE_SCRIPT_PREPARSE_HOLD') != ''
+
+// Longer than a worker needs for the largest scripts on a loaded host.
+const script_preparse_hold_ns = u64(1000) * 1000 * 1000
+
+fn (mut request BrowserScriptRequest) hold_for_worker_parse(code string) {
+	if disable_script_preparse_hold { return }
+	if model := request.parser_model {
+		if model.script_type() == .module { return }
+	}
+	key := browserjs.javascript_core_preparse_key_for(code, request.url) or { return }
+	if !key.parsing() { return }
+	request.preparse = key
+	request.preparse_deadline = time.sys_mono_now() + script_preparse_hold_ns
+}
+
+// Whether the request still waits for its worker parse.
+fn (mut request BrowserScriptRequest) waits_for_worker_parse() bool {
+	key := request.preparse or { return false }
+	if key.parsing() && time.sys_mono_now() < request.preparse_deadline { return true }
+	request.preparse = none
+	return false
 }
 
 // Own requests by element, rather than by URL: two elements fetching the same
@@ -48,6 +83,9 @@ mut:
 	fetch          BrowserScriptFetch = fetch_script_in_background
 	resources      map[string]PreloadedResource
 	parser_host    ?&BrowserParserScriptHost
+	classic_script_preloads ?&NavigationClassicScriptPreloads
+	classic_scripts_pending map[string]bool
+	classic_scripts_received map[string]PreloadedResource
 }
 
 fn new_browser_script_request_loader(document &dom.Document,
@@ -81,8 +119,31 @@ fn (mut loader BrowserScriptRequestLoader) request_parser_script(model &html.HTM
 		return error('Parser script belongs to another document')
 	}
 	resource_url := address.serialize()
-	if resource := loader.resources[resource_url] {
+	preloaded := if resource := loader.resources[resource_url] {
+		?PreloadedResource(resource)
+	} else {
+		loader.take_ready_classic_script_preload(resource_url, element, model)
+	}
+	if resource := preloaded {
 		filtered := filter_preloaded_resource_with_scope(resource, loader.document.url.serialize(), 'script', scope)!
+		if kind != .module && !disable_script_preparse_hold {
+			if key := browserjs.javascript_core_preparse_key_for(filtered.body, resource_url) {
+				if key.parsing() {
+					persistent := platform.enter_persistent()
+					defer { platform.leave_persistent(persistent) }
+					loader.requests << &BrowserScriptRequest{
+						element: element
+						url: resource_url.clone()
+						parser_model: model
+						ready: true
+						resource: resource
+						preparse: key
+						preparse_deadline: time.sys_mono_now() + script_preparse_hold_ns
+					}
+					return
+				}
+			}
+		}
 		if kind == .module {
 			if host := loader.parser_host {
 				host.runtime.preparse_libjs_document_module(resource_url, filtered.body)
@@ -94,16 +155,22 @@ fn (mut loader BrowserScriptRequestLoader) request_parser_script(model &html.HTM
 	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	loader.requests << &BrowserScriptRequest{
+	mut request := &BrowserScriptRequest{
 		element: element
 		url: resource_url.clone()
 		parser_model: model
 	}
-	if resource_url !in loader.fetching {
-		loader.fetching[resource_url] = true
-		loader.queued << resource_url.clone()
+	loader.requests << request
+	if !loader.use_classic_script_preload(mut request) {
+		loader.enqueue_script_fetch(request.url)
 	}
 	loader.start_fetches()
+}
+
+fn (mut loader BrowserScriptRequestLoader) enqueue_script_fetch(address string) {
+	if address in loader.fetching { return }
+	loader.fetching[address] = true
+	loader.queued << address
 }
 
 fn complete_browser_parser_script(mut model html.HTMLScriptElementModel, resource PreloadedResource) {
@@ -117,6 +184,7 @@ fn complete_browser_parser_script(mut model html.HTMLScriptElementModel, resourc
 // A paused parser may still encounter another element using an initial response.
 // Keep those bytes until it reaches EOF, rather than dropping them at commit.
 fn (mut loader BrowserScriptRequestLoader) finish_parsing() {
+	loader.cancel_classic_script_preloads()
 	loader.resources = map[string]PreloadedResource{}
 }
 
@@ -129,6 +197,7 @@ fn fetch_script_in_background(address string, source string, results chan Preloa
 fn (mut loader BrowserScriptRequestLoader) cancel() {
 	if loader.cancelled { return }
 	loader.cancelled = true
+	loader.cancel_classic_script_preloads()
 	loader.request_scope.cancel()
 	loader.request_scope.release()
 	if mut host := loader.parser_host { host.closed = true }
@@ -171,24 +240,32 @@ fn run_browser_script_fetch(fetch_resource BrowserScriptFetch, address string, s
 
 fn (mut loader BrowserScriptRequestLoader) discover() {
 	if loader.cancelled || !browser_document_can_load_scripts(loader.document) { return }
-	version := loader.document.dom_tree_version()
+	version := if keep_full_dom_script_discovery {
+		loader.document.dom_tree_version()
+	} else {
+		loader.document.script_element_tree_version()
+	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	if !loader.scanned || version != loader.scan_version {
 		loader.scanned = true
 		loader.scan_version = version
 		loader.candidates = css.query_selector_all(loader.document.as_node(), 'script')
+		if script_discovery_diagnostics {
+			eprintln('VOX_SCRIPT_DISCOVERY scan candidates=${loader.candidates.len}')
+		}
 	}
-	mut pending := []&dom.Element{}
+	mut pending_count := 0
 	for element in loader.candidates {
 		if !element.is_html_element() { continue }
 		script := unsafe { &dom.HTMLScriptElement(element) }
 		mut model := html.html_script_element_model_for_dom_element(script)
 		if model.has_already_started() || model.is_parser_inserted() { continue }
-		// Attribute changes do not advance the tree version. Retain unprepared
+		// Attribute changes do not advance the script tree version. Retain unprepared
 		// candidates so a later src/type change can prepare the existing element.
-		if !element.has_attribute('src') {
-			pending << element
+		source := element.get_attribute('src') or {
+			loader.candidates[pending_count] = element
+			pending_count++
 			continue
 		}
 		type_ := if value := element.get_attribute('type') {
@@ -200,7 +277,8 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		}
 		// Dynamic module fetching/linking is a separate, still pending path.
 		if type_ != '' && !mimesniff.is_javascript_mime_type_essence_match(type_) {
-			pending << element
+			loader.candidates[pending_count] = element
+			pending_count++
 			continue
 		}
 		model.set_already_started(true)
@@ -208,20 +286,21 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		mut document := unsafe { &dom.Document(loader.document) }
 		mut request := &BrowserScriptRequest{
 			element: element
-			url:     resolve_document_reference(element.get_attribute_value('src'), document.base_url().serialize())
+			url:     resolve_document_reference(source, document.base_url().serialize())
 			ordered: !html.html_script_element_async(script)
 			delayer: dom.DocumentLoadEventDelayer.new(mut document)
 		}
 		loader.requests << request
-		if element.get_attribute_value('src') == '' {
+		if source == '' {
 			request.ready = true
 			request.resource = PreloadedResource{ url: request.url, source_url: document.url.serialize(), request_type: 'script', error: 'Empty external script URL' }
-		} else if request.url !in loader.fetching {
-			loader.fetching[request.url] = true
-			loader.queued << request.url
+		} else {
+			loader.enqueue_script_fetch(request.url)
 		}
 	}
-	loader.candidates = pending
+	if pending_count < loader.candidates.len {
+		loader.candidates.delete_many(pending_count, loader.candidates.len - pending_count)
+	}
 	loader.start_fetches()
 }
 
@@ -235,15 +314,17 @@ fn (mut loader BrowserScriptRequestLoader) poll(runtime &browserjs.Runtime, mut 
 	defer { platform.leave_persistent(persistent) }
 	loader.discover()
 	loader.execute_ready(runtime, mut messages)
+	loader.poll_classic_script_preloads(runtime, mut messages)
 	for !loader.cancelled && loader.results.len > 0 {
 		select {
 			resource := <-loader.results {
 				loader.active_fetches--
 				loader.fetching.delete(resource.url)
 				for mut request in loader.requests {
-					if request.url == resource.url && !request.ready {
+					if request.url == resource.url && !request.ready && !request.waits_for_preload {
 						request.resource = resource
 						request.ready = true
+						request.hold_for_worker_parse(resource.body)
 					}
 				}
 				// Async scripts execute in completion order, even when several
@@ -274,7 +355,7 @@ fn (mut loader BrowserScriptRequestLoader) execute_ready(runtime &browserjs.Runt
 		mut request := loader.requests[index]
 		if request.completed { continue }
 		if request.ordered && ordered_waiting { continue }
-		if !request.ready {
+		if !request.ready || request.waits_for_worker_parse() {
 			if request.ordered { ordered_waiting = true }
 			continue
 		}
@@ -320,7 +401,17 @@ fn (mut loader BrowserScriptRequestLoader) execute_ready(runtime &browserjs.Runt
 		mut mutable_runtime := unsafe { &browserjs.Runtime(runtime) }
 		mutable_runtime.mark_document_state_dirty()
 	}
-	loader.requests = loader.requests.filter(!it.completed)
+	// Callbacks may have appended requests since the loop began. Keep those
+	// entries and compact the current buffer without allocating on idle polls.
+	mut pending_count := 0
+	for index, request in loader.requests {
+		if request.completed { continue }
+		if index != pending_count { loader.requests[pending_count] = request }
+		pending_count++
+	}
+	if pending_count < loader.requests.len {
+		loader.requests.delete_many(pending_count, loader.requests.len - pending_count)
+	}
 }
 
 fn run_compact_document_script(owner &dom.Document, source browserjs.ScriptSource, runtime &browserjs.Runtime) ! {
@@ -357,7 +448,7 @@ fn (app &BrowserApp) can_deliver_blocking_script_responses() bool {
 		return false
 	}
 	loader := app.script_request_loader or { return false }
-	if loader.results.len == 0 || loader.cancelled || loader.polling
+	if (loader.results.len == 0 && !loader.has_classic_script_preload_results()) || loader.cancelled || loader.polling
 		|| voidptr(loader.document) != voidptr(app.document) {
 		return false
 	}

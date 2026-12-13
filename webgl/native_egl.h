@@ -332,6 +332,11 @@ VOX_EGL_LINKAGE void vox_gl_resume_transform_feedback(void) { VOX_GLES_CALL; glR
 VOX_EGL_LINKAGE void vox_gl_transform_feedback_varyings(unsigned program, int count, void const* names, unsigned mode) { VOX_GLES_CALL; glTransformFeedbackVaryings(program,count,(char const* const*)names,mode); }
 VOX_EGL_LINKAGE void vox_gl_bind_buffer_base(unsigned target, unsigned index, unsigned buffer) { VOX_GLES_CALL; glBindBufferBase(target,index,buffer); }
 VOX_EGL_LINKAGE void vox_gl_bind_buffer_range(unsigned target, unsigned index, unsigned buffer, long long offset, long long size) { VOX_GLES_CALL; glBindBufferRange(target,index,buffer,(GLintptr)offset,(GLsizeiptr)size); }
+VOX_EGL_LINKAGE long long vox_gl_indexed_parameter(unsigned target, unsigned index) { VOX_GLES_CALL;
+    GLint64 value = 0;
+    glGetInteger64i_v(target, index, &value);
+    return (long long)value;
+}
 VOX_EGL_LINKAGE void vox_gl_bind_buffer(unsigned target, unsigned handle) { VOX_GLES_CALL; glBindBuffer(target, handle); }
 VOX_EGL_LINKAGE void vox_gl_buffer_data(unsigned target, long long size, void const* data, unsigned usage) { VOX_GLES_CALL; glBufferData(target, (GLsizeiptr)size, data, usage); }
 VOX_EGL_LINKAGE void vox_gl_buffer_sub_data(unsigned target, long long offset, long long size, void const* data) { VOX_GLES_CALL; glBufferSubData(target, (GLintptr)offset, (GLsizeiptr)size, data); }

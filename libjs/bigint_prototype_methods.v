@@ -29,9 +29,7 @@ fn big_integer_to_base_utf16(integer big.Integer, radix u16) Utf16String {
 		}
 		builder << u16(character)
 	}
-	return Utf16String{
-		data: builder
-	}
+	return Utf16String.from_units(builder)
 }
 
 // Runtime/BigIntPrototype.cpp::to_string.

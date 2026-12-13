@@ -1,18 +1,35 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const direct_primitive_await = os.getenv('VOX_LIBJS_DIRECT_PRIMITIVE_AWAIT') != '0'
+
 // AsyncFunctionStart/Await, using this port's instruction-index execution
-// contexts. Suspended frames live outside the bounded interpreter stack; each
-// resumption acquires a fresh checked stack frame and keeps the saved scopes.
+// contexts. Suspended frames live outside the bounded interpreter stack and
+// rejoin it with the saved scopes after a stack space check.
 @[heap]
 struct AsyncExecution {
 	capability &JSPromiseCapability
 	realm &Realm
+	limits ExecutionLimits
 mut:
 	context ?&ExecutionContext
 	fulfilled Value
 	rejected Value
 	done bool
+}
+
+fn execution_error_value(mut vm VM, realm &Realm, err IError) Value {
+	if is_throw_completion(err) { return thrown_value(err) }
+	return Value.from_object(create_error(mut vm, realm, .internal_error, utf16_string(err.msg())))
+}
+
+fn (mut generator BytecodeGenerator) emit_await(value Operand) Operand {
+	generator.emit(Instruction{op: .await_value, lhs: value})
+	result := generator.temporary()
+	generator.emit(Instruction{op: .resume_async, dst: result})
+	return result
 }
 
 fn (mut function ECMAScriptFunction) call_async(mut vm VM, this_value Value, arguments []Value) !Value {
@@ -31,15 +48,37 @@ fn (mut execution AsyncExecution) complete(mut vm VM, value Value, rejected bool
 	if execution.done { return }
 	execution.done = true
 	execution.context = none
-	call(mut vm, if rejected { execution.capability.reject } else { execution.capability.resolve }, js_undefined(), [value])!
+	execution.capability.settle(mut vm, rejected, value)!
 }
 
 fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext, value Value) ! {
-	promise_value := promise_resolve(mut vm, Value.from_object(execution.realm.promise_constructor_record()), value)!
-	mut promise := promise_value.as_object().promise_record or { return error('Await PromiseResolve did not produce a Promise') }
+	constructor := execution.realm.promise_constructor_record()
+	mut direct := false
+	if direct_primitive_await && !value.is_object() && !value.is_special_empty_value()
+		&& !eager_promise_resolving_functions && reuse_promise_property_reads
+		&& vm.host_link_traced_promise == unsafe { nil } && vm.host_trace_promise_reaction == unsafe { nil } {
+		if intrinsic := vm.realm().promise_constructor {
+			direct = voidptr(intrinsic) == voidptr(constructor) && constructor.intrinsic_promise_prototype() != none
+		}
+	}
+	mut promise := unsafe { &Promise(nil) }
+	if !direct {
+		promise_value := promise_resolve(mut vm, Value.from_object(constructor), value)!
+		promise = promise_value.as_object().exotic_object_slots().promise_record or { return error('Await PromiseResolve did not produce a Promise') }
+		if vm.host_link_traced_promise != unsafe { nil } {
+			vm.link_traced_capability(promise, execution.capability, .async_result)
+			PromiseReactionTraceJob{promise_id: execution.capability.trace_id()}.emit(vm, false, .async_suspended)
+		}
+	}
 	frame.frame_initialized = true
 	frame.yield_is_await = true
 	mut saved := frame.copy()
+	if mut tier := vm.native_tier {
+		if tier.diagnostics && frame.uses_bulk_copy() {
+			tier.activity.bulk_async_snapshots++
+			tier.activity.bulk_async_snapshot_values += u64(saved.values.len)
+		}
+	}
 	saved.program_counter = frame.program_counter + 1
 	execution.context = saved
 	if execution.fulfilled.is_undefined() {
@@ -53,14 +92,26 @@ fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext,
 			return execution.resume(mut vm, vm.argument(0), true)
 		}, 1, PropertyName.from_str(''), none).object)
 	}
-	perform_promise_then(mut vm, mut promise, execution.fulfilled, execution.rejected, unsafe { nil })
+	if direct {
+		// Intrinsic PromiseResolve would synchronously fulfill a private wrapper.
+		// Queue its fulfillment through the same host callbacks and job budget.
+		pair := promise_reaction_pair(mut vm, execution.fulfilled, execution.rejected, unsafe { nil })
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.primitive_await_direct_jobs++ }
+		}
+		enqueue_promise_reaction(mut vm, pair.select(false), value, unsafe { nil })
+	} else {
+		perform_promise_then(mut vm, mut promise, execution.fulfilled, execution.rejected, unsafe { nil })
+	}
 }
 
 fn (mut execution AsyncExecution) resume(mut vm VM, value Value, rejected bool) !Value {
 	if execution.done { return js_undefined() }
+	if vm.host_link_traced_promise != unsafe { nil } {
+		PromiseReactionTraceJob{promise_id: execution.capability.trace_id()}.emit(vm, rejected, .async_resumed)
+	}
 	returned := execution.resume_body(mut vm, value, rejected) or {
-		if !is_throw_completion(err) { return err }
-		execution.complete(mut vm, thrown_value(err), true)!
+		execution.complete(mut vm, execution_error_value(mut vm, execution.realm, err), true)!
 		return js_undefined()
 	}
 	if !returned.is_special_empty_value() { execution.complete(mut vm, returned, false)! }
@@ -68,19 +119,14 @@ fn (mut execution AsyncExecution) resume(mut vm VM, value Value, rejected bool) 
 }
 
 fn (mut execution AsyncExecution) resume_body(mut vm VM, value Value, rejected bool) !Value {
-	saved := execution.context or { return error('Async continuation has no suspended frame') }
-	executable := saved.executable or { return error('Async continuation has no executable') }
+	mut frame := execution.context or { return error('Async continuation has no suspended frame') }
+	executable := frame.executable or { return error('Async continuation has no executable') }
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()
-	mut frame := stack.allocate(executable.registers_and_locals_count, executable.constants, saved.argument_count) or {
+	if !stack.attach_suspended_frame(mut frame, executable) {
 		return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
 	}
 	defer { stack.deallocate(mark) }
-	offset, id := frame.stack_offset, frame.frame_id
-	unsafe { *frame = *saved }
-	frame.stack_offset = offset
-	frame.frame_id = id
-	frame.stack_allocated = true
 	frame.async_resuming = true
 	frame.yield_is_await = false
 	frame.async_resume_value = value
@@ -88,6 +134,6 @@ fn (mut execution AsyncExecution) resume_body(mut vm VM, value Value, rejected b
 	execution.context = none
 	vm.push_execution_context_checked(mut frame)!
 	defer { vm.pop_current_context() }
-	returned := vm.run_executable(mut frame, executable, saved.program_counter, ExecutionLimits{})!
+	returned := vm.run_executable(mut frame, executable, frame.program_counter, execution.limits)!
 	return if frame.yield_is_await { js_special_empty_value() } else { returned }
 }

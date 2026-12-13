@@ -16,11 +16,11 @@ fn regexp_symbol_search(mut vm VM) !Value {
 	if !vm.this_value().is_object() { return vm.throw_error(.type_error, 'RegExp search requires an object') }
 	mut object := vm.this_value().as_object()
 	text := vm.argument(0).to_primitive_string(mut vm)!
-	previous := object.get(mut vm, PropertyName.from_str('lastIndex'))!
-	if !same_value(previous, Value.from_i32(0)) { object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_i32(0), .yes)! }
+	previous := object.get(mut vm, regexp_last_index_key)!
+	if !same_value(previous, Value.from_i32(0)) { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
 	result := regexp_exec(mut vm, object, text)!
-	current := object.get(mut vm, PropertyName.from_str('lastIndex'))!
-	if !same_value(current, previous) { object.set(mut vm, PropertyName.from_str('lastIndex'), previous, .yes)! }
+	current := object.get(mut vm, regexp_last_index_key)!
+	if !same_value(current, previous) { object.set(mut vm, regexp_last_index_key, previous, .yes)! }
 	if result.is_null() { return Value.from_i32(-1) }
 	return result.as_object().get(mut vm, PropertyName.from_str('index'))
 }

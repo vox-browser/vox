@@ -11,7 +11,7 @@ fn test_boolean_constructor_links_intrinsics_and_defines_standard_global_descrip
 	assert constructor.internal_get_prototype_of()? == realm.function_prototype_record()
 	assert Value.from_object(constructor).is_constructor()
 	assert constructor.own_property_keys().map(it.str()) == ['prototype', 'length', 'name']
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'Boolean'
 	descriptor := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert descriptor.value?.as_object() == prototype
@@ -82,7 +82,7 @@ fn test_boolean_construction_preserves_new_target_prototype_and_foreign_fallback
 	if _ := construct(mut vm, function, []Value{}, object) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

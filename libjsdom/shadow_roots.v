@@ -72,6 +72,18 @@ fn (mut host Host) install_shadow_roots() ! {
 		mut owner := unsafe { &Host(host) }
 		return if root := native.shadow_root_for_bindings() { owner.wrap_node(unsafe { &dom.Node(root) }) } else { libjs.js_null() }
 	}, unsafe { nil })
+	host.method_attributes(mut prototype, 'setHTMLUnsafe', 1, fn [host] (mut vm libjs.VM) !libjs.Value {
+		mut root := host.shadow_root_receiver(mut vm)!
+		if vm.argument_count() == 0 { return vm.throw_error(.type_error, 'setHTMLUnsafe requires HTML') }
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
+		text := vm.argument(0).to_primitive_string(mut vm)!.str()
+		mut owner := unsafe { &Host(host) }
+		root.set_html_unsafe(text) or { return owner.dom_error(mut vm, err) }
+		owner.drain_custom_elements()
+		owner.changed()
+		return libjs.js_undefined()
+	}, libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable)
 	for name in ['mode', 'delegatesFocus', 'serializable', 'slotAssignment', 'clonable', 'host', 'innerHTML'] {
 		host.accessor(mut prototype, name, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			root := host.shadow_root_receiver(mut vm)!

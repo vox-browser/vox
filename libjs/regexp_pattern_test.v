@@ -7,10 +7,10 @@ fn test_regexp_pattern_preparation_preserves_ascii_and_normalizes_utf16_by_mode(
 	legacy := parse_regex_pattern(pattern, false, false)!
 	mut legacy_expected := prefix.clone()
 	legacy_expected << utf16('\\u0080\\u00e9\\ud800\\udc00\\udbffa\\udfff')
-	assert legacy.data == legacy_expected
+	assert legacy.as_slice() == legacy_expected
 	prefix << utf16('\\u{0080}\\u{00e9}\\u{10000}\\u{dbff}a\\u{dfff}')
-	assert parse_regex_pattern(pattern, true, false)!.data == prefix
-	assert parse_regex_pattern(pattern, false, true)!.data == prefix
+	assert parse_regex_pattern(pattern, true, false)!.as_slice() == prefix
+	assert parse_regex_pattern(pattern, false, true)!.as_slice() == prefix
 	for slashes in 0 .. 6 {
 		input := utf16_string('\\'.repeat(slashes) + 'é😀')
 		retained := '\\'.repeat(if slashes % 2 == 1 { slashes - 1 } else { slashes })
@@ -31,8 +31,8 @@ fn test_regexp_group_names_pair_only_compatible_surrogate_origins() {
 	for high_index, first in high {
 		for low_index, second in low {
 			mut units := utf16('(?<')
-			units << first.data
-			units << second.data
+			units << first.as_slice()
+			units << second.as_slice()
 			units << utf16('>a)')
 			pattern := Utf16String.from_slice(units)
 			for mode in 0 .. 3 {
@@ -110,5 +110,5 @@ fn test_regexp_pattern_vm_boundary_keeps_the_unprefixed_syntax_error() {
 		message := thrown.get(mut vm, PropertyName.from_str('message'))!
 		assert message.as_string().utf16.str() == 'invalid group name'
 	}
-	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 }

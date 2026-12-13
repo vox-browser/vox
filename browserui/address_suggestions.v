@@ -1,7 +1,7 @@
 module browserui
 
 import math
-import ui2
+import ui
 
 // Address-bar autocomplete. The browser supplies history and bookmark entries
 // as candidates; this component ranks them, chooses the inline completion and
@@ -192,10 +192,13 @@ pub fn address_dropdown(token u64, query AddressQuery, candidates []AddressCandi
 fn address_inline_completion(text string, candidates []AddressCandidate, now i64) ?AddressSuggestion {
 	if text == '' || text.contains(' ') || text != text.trim_space() { return none }
 	lowered := text.to_lower_ascii()
-	if lowered.contains('://') {
+	scheme := if lowered.contains('://') { lowered.all_before('://') + '://' } else { '' }
+	host_query := if scheme != '' { lowered[scheme.len..] } else { lowered }
+	if scheme != '' && (host_query.contains('/') || host_query.contains('?') || host_query.contains('#')) {
 		mut best := -1
 		mut best_score := 0.0
 		for index, candidate in candidates {
+			if address_has_query(candidate.url) { continue }
 			if !address_folded_prefix(candidate.url, 0, candidate.url.len, lowered) { continue }
 			score := address_frecency(candidate, now)
 			if best < 0 || score > best_score {
@@ -213,7 +216,7 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 			bookmarked: candidate.bookmarked
 		}
 	}
-	key := if lowered.starts_with('www.') { lowered['www.'.len..] } else { lowered }
+	key := if host_query.starts_with('www.') { host_query['www.'.len..] } else { host_query }
 	if key == '' { return none }
 	if key.contains('/') || key.contains('?') || key.contains('#') {
 		mut best := -1
@@ -221,6 +224,7 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 		mut best_end := 0
 		mut best_start := 0
 		for index, candidate in candidates {
+			if address_has_query(candidate.url) { continue }
 			start, end := address_display_range(candidate.url)
 			if !address_folded_prefix(candidate.url, start, end, key) { continue }
 			score := address_frecency(candidate, now)
@@ -244,6 +248,9 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 	mut hosts := map[string]AddressHost{}
 	for index, candidate in candidates {
 		host_start, authority_end := address_authority(candidate.url) or { continue }
+		// An explicit URL must keep the typed authority, including www. Host
+		// aliases are only interchangeable when completing scheme-free text.
+		if scheme != '' && !address_folded_prefix(candidate.url, 0, authority_end, lowered) { continue }
 		if !address_folded_prefix(candidate.url, host_start, authority_end, key) { continue }
 		host := candidate.url[host_start..authority_end].to_lower_ascii()
 		frecency := address_frecency(candidate, now)
@@ -289,6 +296,15 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 		title: chosen
 		fill:  text + chosen[key.len..]
 	}
+}
+
+// History and bookmarks may contain searches or transient URL parameters.
+// Keep those destinations selectable, but never append their queries inline.
+// A question mark inside a fragment is not a URL query delimiter.
+fn address_has_query(address string) bool {
+	query := address.index('?') or { return false }
+	if fragment := address.index('#') { return query < fragment }
+	return true
 }
 
 // address_authority locates an HTTP(S) address's host, skipping a leading
@@ -522,12 +538,12 @@ pub fn (row AddressSuggestion) row_labels() (string, string) {
 
 // elements floats the dropdown below the address field at x/y with its width.
 // Rows that do not fit in max_height are omitted.
-pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f64) []ui2.Element {
+pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f64) []ui.Element {
 	visible := math.min(dropdown.suggestions.len,
 		int((max_height - 2 * address_suggestion_padding) / address_suggestion_row_height))
-	if visible <= 0 || width < 80 { return []ui2.Element{} }
+	if visible <= 0 || width < 80 { return []ui.Element{} }
 	inner := width - 2 * address_suggestion_padding
-	mut rows := []ui2.Element{}
+	mut rows := []ui.Element{}
 	for index in 0 .. visible {
 		row := dropdown.suggestions[index]
 		primary, detail := row.row_labels()
@@ -536,24 +552,24 @@ pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f
 		primary_width := math.min(inner * 0.62, math.max(48.0, f64(primary.runes().len) * 7.2 + 8))
 		detail_text := if detail == '' { '' } else { '— ${detail}' }
 		description := if detail == '' { primary } else { '${primary} ${detail_text}' }
-		rows << ui2.view('address-suggestion-${index}', ui2.rect(address_suggestion_padding,
+		rows << ui.view('address-suggestion-${index}', ui.rect(address_suggestion_padding,
 			address_suggestion_padding + f64(index) * address_suggestion_row_height, inner,
-			address_suggestion_row_height), ui2.BoxStyle{
+			address_suggestion_row_height), ui.BoxStyle{
 			bg:     if active { u32(0xdbeafe) } else { u32(0xffffff) }
 			radius: 4
 		}, [
-			ui2.label('address-suggestion-text-${index}', primary, ui2.rect(10, 0, primary_width,
-				address_suggestion_row_height), ui2.TextStyle{
+			ui.label('address-suggestion-text-${index}', primary, ui.rect(10, 0, primary_width,
+				address_suggestion_row_height), ui.TextStyle{
 				size:  12
 				color: if row.kind == .visit { u32(0x1a56b8) } else { u32(0x222222) }
 			}),
-			ui2.label('address-suggestion-detail-${index}', detail_text, ui2.rect(16 + primary_width,
+			ui.label('address-suggestion-detail-${index}', detail_text, ui.rect(16 + primary_width,
 				0, math.max(0.0, inner - primary_width - 26), address_suggestion_row_height),
-				ui2.TextStyle{ size: 12, color: 0x6b6b6b }),
+				ui.TextStyle{ size: 12, color: 0x6b6b6b }),
 			// The transparent row button sits above both labels and receives the click.
-			ui2.Element{
-				...ui2.button('address-suggestion-row-${index}', '', ui2.rect(0, 0, inner, address_suggestion_row_height),
-					ui2.BoxStyle{ transparent: true }, ui2.TextStyle{ size: 12 })
+			ui.Element{
+				...ui.button('address-suggestion-row-${index}', '', ui.rect(0, 0, inner, address_suggestion_row_height),
+					ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 12 })
 				action_id:           dropdown.action(index)
 				accessibility_role:  'menu_item'
 				accessibility_label: description
@@ -561,9 +577,9 @@ pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f
 			},
 		])
 	}
-	return [ui2.Element{
-		...ui2.view('address-suggestions', ui2.rect(x, y, width, f64(visible) * address_suggestion_row_height +
-			2 * address_suggestion_padding), ui2.BoxStyle{
+	return [ui.Element{
+		...ui.view('address-suggestions', ui.rect(x, y, width, f64(visible) * address_suggestion_row_height +
+			2 * address_suggestion_padding), ui.BoxStyle{
 			bg:            0xffffff
 			radius:        6
 			border_color:  0xc4c4c4

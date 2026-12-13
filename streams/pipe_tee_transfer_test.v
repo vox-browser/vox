@@ -1,5 +1,7 @@
 module streams
 
+import platform
+
 fn pipe_uppercase_transform(value Value) ![]Value {
 	return [string_value(value.text.to_upper())]
 }
@@ -53,7 +55,8 @@ fn test_pipe_marks_source_disturbed_and_uses_a_read_request() {
 	assert result.state() == .pending
 	assert source.disturbed()
 	assert source.pending_reads_.len == 1
-	assert !isnil(source.pipe_read_request_)
+	assert source.pipe_operation_.reading_
+	assert source.pending_reads_.values()[0].read_request_identity() == voidptr(source.pipe_operation_)
 
 	mut controller := source.default_controller()!
 	controller.enqueue(string_value('requested'))!
@@ -63,6 +66,25 @@ fn test_pipe_marks_source_disturbed_and_uses_a_read_request() {
 	assert result.state() == .fulfilled
 }
 
+fn test_byte_pipe_delivers_owned_chunk_without_materializing_a_second_buffer() {
+	mut source := ReadableStream.construct_impl(UnderlyingSource{type_: .bytes}, QueuingStrategy{})!
+	mut destination := WritableStream.construct_impl(UnderlyingSink{}, QueuingStrategy{})!
+	piped := source.pipe_to(mut destination, StreamPipeOptions{})
+	mut controller := source.byte_controller()!
+	bytes := []u8{len: 1024 * 1024, init: 45}
+	before := platform.thread_arena_usage().used
+	readable_byte_stream_controller_enqueue_native_bytes(mut controller, bytes)!
+	$if prealloc {
+		assert platform.thread_arena_usage().used - before < 128 * 1024
+	}
+	assert destination.written_values_.len == 1
+	assert destination.written_values_[0].bytes_.len == bytes.len
+	assert destination.written_values_[0].bytes_.data == bytes.data
+	controller.close()!
+	assert piped.state() == .fulfilled
+	assert !source.locked() && !destination.locked()
+}
+
 fn test_pipe_rejects_and_cancels_when_destination_is_already_closed() {
 	mut source := ReadableStream.construct_impl(UnderlyingSource{}, QueuingStrategy{})!
 	mut destination := WritableStream.construct_impl(UnderlyingSink{}, QueuingStrategy{})!
@@ -70,6 +92,7 @@ fn test_pipe_rejects_and_cancels_when_destination_is_already_closed() {
 	result := source.pipe_to(mut destination, StreamPipeOptions{})
 	assert result.state() == .rejected
 	assert result.reason() == 'TypeError: Destination stream was closed during piping operation'
+	assert result.as_webidl_promise().result.simple_exception_?.type_ == .type_error
 	assert source.state() == .closed
 	assert !source.locked()
 	assert !destination.locked()
@@ -177,7 +200,7 @@ fn test_pipe_shutdown_uses_action_rejection_and_releases_pending_read() {
 	assert backward.state() == .rejected
 	assert backward.reason() == 'cancel action failed'
 	assert canceling_source.pending_reads_.len == 0
-	assert isnil(canceling_source.pipe_read_request_)
+	assert isnil(canceling_source.pipe_operation_)
 }
 
 fn test_pipe_through_returns_transform_readable() {

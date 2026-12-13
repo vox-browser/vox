@@ -115,9 +115,11 @@ fn test_native_fetch_constructors_headers_conversion_body_usage_and_brands() {
  const response=new Response(new Uint8Array([88,0,89]),{status:201,statusText:"Created",headers:{"Content-Type":"application/custom"}});
  if(response.status!==201||!response.ok||response.type!=="default"||response.bodyUsed||response.url!=="")throw "response";
  const empty=new Response();if(empty.body!==null||empty.bodyUsed)throw "empty";
+ const large="β".repeat(16384)+"⚓";
+ const malformed=new Response(new Uint8Array([0xef,0xbb,0xbf,0xe2,0x82,0x41]));
  globalThis.recordsDone=false;globalThis.recordsFailure=null;
- Promise.all([request.text(),requestCopy.text(),response.blob(),empty.text(),Response.json({ok:true}).json()]).then(values=>{
-  recordsDone=values[0]==="q=a+b"&&values[1]==="q=a+b"&&values[2] instanceof Blob&&values[2].size===3&&values[2].type==="application/custom"&&values[3]===""&&values[4].ok&&request.bodyUsed&&response.bodyUsed&&!empty.bodyUsed;
+ Promise.all([request.text(),requestCopy.text(),response.blob(),empty.text(),Response.json({large}).json(),malformed.text()]).then(values=>{
+  recordsDone=values[0]==="q=a+b"&&values[1]==="q=a+b"&&values[2] instanceof Blob&&values[2].size===3&&values[2].type==="application/custom"&&values[3]===""&&values[4].large===large&&values[5]==="\uFFFDA"&&request.bodyUsed&&response.bodyUsed&&!empty.bodyUsed;
  },reason=>recordsFailure=reason);
  const redirected=Response.redirect("../next",307);if(redirected.status!==307||redirected.headers.get("location")!=="https://fetch-records.example.test/next"||Response.error().type!=="error")throw "static";
  class Derived extends Response{};if(!(new Derived("ok") instanceof Derived))throw "subclass";

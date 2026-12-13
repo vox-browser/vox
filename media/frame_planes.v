@@ -49,9 +49,9 @@ fn (mut player BrowserMediaPlayback) update_frame_planes(pixels &u8, length int,
 		}
 		color_space: .bt601
 		yuv_data:    painting.MediaVideoYUVData{
-			y_plane:       packed[..y_size]
-			u_plane:       packed[y_size..y_size + uv_size]
-			v_plane:       packed[y_size + uv_size..y_size + uv_size * 2]
+			y_plane:       unsafe { packed[..y_size] }
+			u_plane:       unsafe { packed[y_size..y_size + uv_size] }
+			v_plane:       unsafe { packed[y_size + uv_size..y_size + uv_size * 2] }
 			a_plane:       if alpha { packed[y_size + uv_size * 2..] } else { []u8{} }
 			y_stride:      width
 			u_stride:      (width + 1) / 2

@@ -1,5 +1,54 @@
 # LibJS V translation status
 
+## Ladybird April 4–13, 2026: host exception data and parser name sharing (2026-12-02)
+
+Two focused features translate [native DOMException ErrorData](https://github.com/LadybirdBrowser/ladybird/commit/57130908b35d3a1d18fdbb1f7152d6d9bf46c568) and [shared binding/catch names](https://github.com/LadybirdBrowser/ladybird/commit/c7969858d3197b67b03327d41a24d0e1f1aa9117). Published Vox commits: [98d5cac3cbd4](https://github.com/vox-browser/vox/commit/98d5cac3cbd4d1a1beb0be64eca81dd22172bd8a) and [cea9f8901e06](https://github.com/vox-browser/vox/commit/cea9f8901e0663367d681f5b69301ef4c10b9886).
+
+Native LibJS DOMException wrappers retain shared ErrorData and a traceback while preserving their native identity, prototype accessors and `newTarget` handling. Existing slot-based Error.isError and stack access can use the error data. Side-effect-free reports read cloned native name/message snapshots. Concrete JS Error classification remains separate for Error-only native consumers and printing. **This source is partially translated**: JavaScriptCore-backed wrappers, the broader WebContent console protocol and ErrorInformation owner migration remain outside the native slice.
+
+Binding-pattern keys, aliases, bound-name records and catch parameters now share immutable UTF-16 names from the existing ParserNames interner. Scope keys, reserved-word/duplicate validation, source ranges and declaration flags remain unchanged. Ordinary variable/using declarations already intern names. Independent review traced interner growth, retained name storage, AST/scope readers and catch validation. No benchmark or runtime result is claimed.
+
+The final pinned V LibJS semantic check passed with zero errors, 12 warnings and 24 notices, taking **6.72 seconds** with **362,536,960 bytes** sampled peak process-tree RSS. The core web graph also passed. Together they cover **18/21 changed batch files**. Normal binding-graph checks remain blocked for `libjsdom/dom_exceptions.v`, `libjsdom/host.v` and `browserjs/runtime.v`, despite passed independent static review; the batch is prepared as a **draft PR**. Combined and binding-only attempts were killed or failed during compiler allocation, as recorded in the audit. No full application compilation/link or complete binding-graph pass is claimed. Exact production-blob refetch and the native staged-file artifact/whitespace gates passed. The audit, complete inventory and both status updates form a separate documentation commit.
+
+**No tests or fixtures were added, modified or run. No formatter, full application build/link, browser smoke or benchmark ran.** This does not change the browser's JavaScript backend selection or establish new runtime conformance. See the [batch audit](../docs/LADYBIRD_2026-04-04_2026-04-13.md) and [207-source inventory](../docs/LADYBIRD_2026-04-04_2026-04-13_INVENTORY.md). Next older window: **March 25–April 3, 2026**.
+
+## Ladybird April 14–23, 2026: packed and holey array shift (2026-12-02)
+
+Translated [Ladybird's packed/holey shift specialization](https://github.com/LadybirdBrowser/ladybird/commit/bfbc3352b52bfc2e509624c8cfd426e9690ca4f7) in [Vox commit 05551672daf9](https://github.com/vox-browser/vox/commit/05551672daf9fa79b360352f0fefb83287fbb8c6).
+
+Eligible native arrays now compact their ordinary property vector and decrement indexed keys directly. Writability and default data descriptors are checked first. Arrays with holes also require extensibility and an ordinary index-free prototype chain; exotic providers and other unsupported storage cases keep the generic operation. Named properties and collector-safe clearing are preserved. Execution-budget charges match the existing loop, and insufficient-budget cases keep that loop's partial mutations and failure behavior. The source's separate memmove change is deferred because native property keys require adjustment.
+
+Independent review covered indexed property ownership, prototype lookup, positive hints, indexed-prototype caches, length changes and exact budget accounting. The separate pinned V LibJS semantic check passed with zero errors; the web import graph also passed using the same compiler revision rebuilt with GC enabled. Exact replay/refetch, the native staged-file artifact gate and whitespace checks passed.
+
+The inventory records existing coverage for globalThis identity, UTF-16 sort storage/order, legacy regex class ranges, cached-binding TDZ checks, typed-array buffer access and constant-time temporary-register allocation. Complete source-map end positions and broader Rust/assembly owner migrations remain explicit follow-up work.
+
+**No tests or fixtures were added, modified or run. No full application build/link, browser smoke, formatter or benchmark ran.** No runtime conformance or measured speedup is claimed. See the [batch audit](../docs/LADYBIRD_2026-04-14_2026-04-23.md) and [352-source inventory](../docs/LADYBIRD_2026-04-14_2026-04-23_INVENTORY.md).
+
+## Ladybird April 24–May 3, 2026: arguments, array search and declaration ordering (2026-12-01)
+
+Four focused native LibJS commits translate three sources and the bytecode-emission subset of a fourth:
+
+| Native change | Ladybird source | Vox commit |
+| --- | --- | --- |
+| Preserve arguments objects referenced by shorthand properties | [e65e85cb8ca1](https://github.com/LadybirdBrowser/ladybird/commit/e65e85cb8ca171d071d99cd055bc5f03166626d9) | [736d30aba01a](https://github.com/vox-browser/vox/commit/736d30aba01a2dd60356ec4fa737785fb9aa4be8) |
+| Scan dense array storage directly in indexOf | [73812e12d2f3](https://github.com/LadybirdBrowser/ladybird/commit/73812e12d2f3f1b4ccc2187ec9f81d0c7b47cd01) | [b3d277a6bd8d](https://github.com/vox-browser/vox/commit/b3d277a6bd8d77f7950f7cd31eb95c1a2c004642) |
+| Keep variable initialization metadata in source order | [c1bc0cdfa939](https://github.com/LadybirdBrowser/ladybird/commit/c1bc0cdfa93901b9114ae6a13612162f4fb869fc) | [dd186d8f7b0d](https://github.com/vox-browser/vox/commit/dd186d8f7b0dcfda75a36ee27aebec6bfa519436) |
+| Emit surviving hoisted functions in source order | [010deec5784c](https://github.com/LadybirdBrowser/ladybird/commit/010deec5784cb1dc16bb98b52e244bb1d1d906df) | [dcc1b098680e](https://github.com/vox-browser/vox/commit/dcc1b098680ec4f79f7c25577e30c4aa5f0ef92b) |
+
+The arguments elision predicate now retains the implicit arguments object when shorthand references are visible in scope metadata but absent from parser consumption flags, preserving mapped parameter bindings. The indexOf path conservatively scans native dense property vectors after fromIndex coercion, rejects exotic providers, and resumes generic lookup at the first invalid dense slot; execution budgets and diagnostics remain intact.
+
+Variable initialization metadata retains source order instead of alphabetical sorting. Hoisted function emission uses two forward passes to emit only the final declaration per name in source order while marking every declaration initialized. **The hoisted-function source is partially translated**: global declaration instantiation still uses the existing global_bindings property-creation order, and the broader global-property/eval-owner migration remains deferred. Metadata ordering and fewer emitted superseded functions are source-level changes; no runtime ordering or performance measurement is claimed.
+
+Independent review covered scope analysis, arguments/register ownership, array property and fallback behavior, and declaration emission/body handling. The combined pinned V C-backend semantic check passed with zero errors; exact blob replay/refetch, native staged-file artifact and whitespace checks passed. **No tests or fixtures were added, modified or run. No full application build/link, browser smoke, formatter or benchmark ran.** This adds no native-backend runtime/conformance claim and does not change the browser's JavaScript backend selection. See the [batch audit](../docs/LADYBIRD_2026-04-24_2026-05-03.md) and [349-source inventory](../docs/LADYBIRD_2026-04-24_2026-05-03_INVENTORY.md).
+
+## Ladybird May 14–23, 2026: retained assignment references (2026-12-01)
+
+Two focused native LibJS commits port [dynamic binding retention](https://github.com/LadybirdBrowser/ladybird/commit/a9e54bd7457f44d91ecc5b6468ff643fd743ce0c) and [strict unresolvable-reference retention](https://github.com/LadybirdBrowser/ladybird/commit/19c1cae030c5593765103106cc96ac2092cad188). Dynamic identifier assignments and var initializers resolve their Reference before RHS evaluation; strict global-looking names retain the original unresolvable state if the RHS creates a global.
+
+The implementation reuses existing get/read/put-binding-reference bytecodes and preserves register-backed lexical locals. Forced dynamic lookup for var initializers inside `with` remains limited to that existing caller. Independent review traced scope collection, register/environment ownership, bytecode generation and interpreter/Reference behavior. Published commits: [8f9963aa8ecd](https://github.com/vox-browser/vox/commit/8f9963aa8ecdedf32ddc936f714cb9dd344b3eb5) and [d4f0346f7580](https://github.com/vox-browser/vox/commit/d4f0346f7580d030bc99ace37873cfa68ee761ee).
+
+Exact edit replay and published blob verification passed. **No tests or fixtures were added, modified or run. No compiler, parser, formatter, build or runtime validation ran; compiler/build checks remain pending and the batch PR is a draft.** This is source-level progress for native LibJS, with no new runtime/conformance or browser-backend claim. See the [batch audit](../docs/LADYBIRD_2026-05-14_2026-05-23.md) and [494-source inventory](../docs/LADYBIRD_2026-05-14_2026-05-23_INVENTORY.md) for the broader window and already-covered/deferred JS sources.
+
 ## Compilation coverage guidance — 2026-11-26
 
 The goal is to compile and correctly execute as much JavaScript as possible.
@@ -24,12 +73,111 @@ The entries below retain historical checkpoints and their original verification
 limits. Earlier statements that these implemented subsystems are wholly absent
 are not a current feature inventory; historical pass counts are not new results.
 
+## Top-level await in ECMAScript modules — 2026-12-01
+
+LibJS now suspends and resumes module bodies at `await`, including
+`await import(...)`. Static importers wait for async dependencies and use the
+cycle root's evaluation result. Rejections reach dependent modules and dynamic
+import callers with the original value. Vox releases a document's script
+readiness delay when evaluation starts and reports any later rejection.
+
+The signed-out ChatGPT homepage reproduced the original rejection on its inline
+bootstrap, both on the live site over the configured SOCKS route and with the
+retained public homepage archive. Both probes selected LibJS without a
+JavaScriptCore page context.
+
+The homepage's presentation runtime also exceeded Vox's 20 million instruction
+budget during a promise job. The browser now gives documents from the exact
+`https://chatgpt.com` origin a shared 100 million instruction budget. The
+ordinary document budget is 20 million. On the signed production C build
+`d5eda8fb1ba5d2b6e8f7ddc8811eba3a6db19f0ea567176e4ec2cd4ba0abe12e`,
+the archive and a fresh signed-out live visit reached the author bootstrap
+marker with LibJS and the native cache disabled. Both exited normally under
+the 3 GiB guard. Async generator execution then blocked the composer.
+
+## Async generator execution — 2026-12-01
+
+LibJS now queues async generator requests and preserves their order across
+suspended frames, yielded promises, and delegated async or synchronous
+iterators. Request rejections preserve the original JS value. The same
+bytecode can resume through the interpreter or native code, and the cache
+completion worker can prepare the generator body without running it.
+
+The generator and delegation regressions passed with V `675daad` in default
+GC and `-gc none`, including a fresh VM with its native compiler disabled.
+Nine selected upstream Test262 cases passed for yielded promises and delegation.
+Async iteration statements and dynamic async generator constructors remain
+separate work.
+
+## ChatGPT guest text conversation — 2026-12-01
+
+Vox loaded the signed-out homepage, accepted a prompt through native keyboard
+input, and displayed the live reply in the conversation. Explicit LibJS ran
+the page with its JavaScriptCore context uninitialized. The stylesheet gate
+opened once `HTMLLinkElement.rel` and `.sheet` exposed the real linked sheet.
+Transform and writable streams, HTML fragment setters, and DOM ranges support
+the streamed document updates. Cached function call plans own the parameter
+names that they use after syntax release.
+
+The verified macOS production executable was
+`d2899d665ecb9fada919e209f930cc98be0ac84e0d86354bdb8874da79db4779`
+from managed receipt `20261201-174613-86ca962c` using C `-prod -parallel-cc`.
+The receipt used head `4ffbcf00d` with the linked stylesheet changes present
+in the sealed inputs before commit `11a9c8482`. The live tests used fresh
+processes, private profiles and HTTP caches, and the configured SOCKS route.
+Both captures contained the submitted prompt and the visible reply `hello`.
+The warm native-cache run recorded 383 hits and 87,140 native entries with
+the compiler disabled. Browser and guard exited zero. The fresh default-cache
+run compiled 256 bodies and recorded 8,186 native entries. The browser exited
+zero and the guard returned 125 for compiler descendants still running during
+teardown. The archive replay with native caching disabled focused the composer
+and reached the author bootstrap marker. Its browser and guard exited zero.
+
+Focused production replays passed for linked CSS load and disabling, DOM
+range mutations, HTML fragment setters, language and hidden-attribute
+reflection, UTF-8 stream transforms, and abort reasons. The LibJS headless
+smoke passed. The standalone binding and HTML algorithm checks exceeded the
+10 GiB V limit or 12 GiB process-tree guard. The production replays exercised
+the new JavaScript bindings directly. Authenticated conversations and other
+ChatGPT surfaces remain unverified.
+
+V `675daad` and the matching managed preallocation compiler ran the following
+focused checks with `-memory-limit 10G` and `-enable-globals`. The first three
+commands passed in both default GC and `-gc none`. The syntax-release suite
+also passed all 12 cases with `-prealloc -gc none`. The AST corpus matched
+99 of 100 cases and reported a class-function metadata difference.
+
+```sh
+v -enable-globals -memory-limit 10G test libjs/syntax_release_test.v
+v -cc clang -enable-globals -memory-limit 10G -stats streams/pipe_tee_transfer_test.v
+v -cc clang -enable-globals -memory-limit 10G -stats dom/range_mutation_order_test.v
+v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all
+Build/v/Vox.app/Contents/MacOS/Vox --headless-smoke --js-engine=libjs
+```
+
 ## Historical translation and runtime checkpoints
 
 Audited: 2026-10-02.
 
 The opt-in browser backend and its 2026-11-14 validation are documented in
 [`docs/LIBJS_ENGINE.md`](../docs/LIBJS_ENGINE.md). JavaScriptCore remains the default.
+
+## Packed values
+
+LibJS stores each `Value` in eight bytes on its 64-bit targets. Int32 values,
+booleans, sentinels and biased IEEE-754 doubles fit in the word. Cell values retain
+their original pointers for conservative GC. Native code uses the same frame
+layout and the disk-cache ABI changes with it.
+
+## Shared property shapes
+
+Small ordinary objects and functions share realm-local shapes keyed by ordered
+property names, descriptor attributes and accessor kind. Their per-object
+storage is an array of packed values, including independent accessor cells
+and lazy function prototypes. Descriptor changes reuse matching shapes.
+Deletion, large or uncacheable layouts, and indexed and exotic storage use
+the ordered property dictionary. The bounded shape cache uses weak references
+under Boehm GC so it does not retain unused shapes or their symbol keys.
 
 The [November 17 Old Reddit fixes](../docs/LIBJS_OLD_REDDIT.md) add Annex B block
 functions, independent `for (let)` iteration bindings, native inline handlers and

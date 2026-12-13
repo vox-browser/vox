@@ -24,25 +24,25 @@ fn test_cached_accessor_values_are_shared_only_with_holder_and_direct_children()
 	holder.define_direct_cached_accessor(key, getter, none, attribute_configurable)
 	child := Object.create(vm.realm(), holder)
 	grandchild := Object.create(vm.realm(), child)
-	assert child.get(mut vm, key)!.number == 1
-	assert holder.get(mut vm, key)!.number == 1
-	assert child.get(mut vm, key)!.number == 1
-	assert grandchild.get(mut vm, key)!.number == 2
-	assert grandchild.get(mut vm, key)!.number == 3
-	assert holder.internal_get(mut vm, key, js_null())!.number == 4
-	assert holder.get(mut vm, key)!.number == 1
+	assert child.get(mut vm, key)!.as_double() == 1
+	assert holder.get(mut vm, key)!.as_double() == 1
+	assert child.get(mut vm, key)!.as_double() == 1
+	assert grandchild.get(mut vm, key)!.as_double() == 2
+	assert grandchild.get(mut vm, key)!.as_double() == 3
+	assert holder.internal_get(mut vm, key, js_null())!.as_double() == 4
+	assert holder.get(mut vm, key)!.as_double() == 1
 	assert state.calls == 4
 	assert holder.own_property_keys().len == 1
 	accessor := holder.get_without_side_effects(key).as_accessor()
 	cache_key := accessor.cached_value_key?
 	assert cache_key.is_private()
-	assert holder.get_engine_private_property(cache_key)?.value.number == 1
+	assert holder.get_engine_private_property(cache_key)?.value.as_double() == 1
 	// Private caches can be cleared even after preventing ordinary extensions.
 	assert holder.internal_prevent_extensions()
 	holder.clear_cached_accessor_value(key)
 	assert holder.get_engine_private_property(cache_key) == none
-	assert holder.get(mut vm, key)!.number == 5
-	assert holder.get(mut vm, key)!.number == 5
+	assert holder.get(mut vm, key)!.as_double() == 5
+	assert holder.get(mut vm, key)!.as_double() == 5
 	assert state.calls == 5
 }
 
@@ -85,12 +85,12 @@ fn test_getters_replacing_or_deleting_their_accessor_cannot_publish_stale_cache_
 		}, 0, key, 'get')
 		holder.define_direct_cached_accessor(key, getter.object, none, attribute_configurable)
 		old_cache_key := holder.get_without_side_effects(key).as_accessor().cached_value_key?
-		assert holder.get(mut vm, key)!.number == 17
+		assert holder.get(mut vm, key)!.as_double() == 17
 		assert holder.get_engine_private_property(old_cache_key) == none
 		if action == 'delete' {
 			assert holder.get(mut vm, key)!.is_undefined()
 		} else {
-			assert holder.get(mut vm, key)!.number == 42
+			assert holder.get(mut vm, key)!.as_double() == 42
 		}
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	}
@@ -111,7 +111,7 @@ fn test_throwing_cached_getters_retry_without_installing_a_value() {
 		if _ := holder.get(mut vm, key) {
 			assert false
 		} else {
-			assert thrown_value(err).number == 17
+			assert thrown_value(err).as_double() == 17
 		}
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	}
@@ -143,16 +143,16 @@ fn test_native_accessor_metadata_and_direct_partial_updates_follow_upstream() {
 			descriptor.setter?.as_object()
 		}
 		assert function.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == '${field} value'
-		assert function.get(mut vm, PropertyName.from_str('length'))!.number == if field == 'get' {
+		assert function.get(mut vm, PropertyName.from_str('length'))!.as_double() == if field == 'get' {
 			0
 		} else {
 			1
 		}
 		assert function.internal_get_prototype_of()? == prototype
 	}
-	assert holder.get(mut vm, key)!.number == 42
+	assert holder.get(mut vm, key)!.as_double() == 42
 	holder.set(mut vm, key, Value.from_i32(17), .yes)!
-	assert holder.get(mut vm, PropertyName.from_str('written'))!.number == 17
+	assert holder.get(mut vm, PropertyName.from_str('written'))!.as_double() == 17
 	mut state := &CachedAccessorState{}
 	other_getter := counting_cached_getter(mut vm, mut state)
 	original := holder.get_without_side_effects(key).as_accessor()
@@ -161,11 +161,11 @@ fn test_native_accessor_metadata_and_direct_partial_updates_follow_upstream() {
 	updated := holder.internal_get_own_property(key)?
 	assert same_value(updated.setter?, descriptor.setter?)
 	assert !updated.enumerable? && updated.configurable?
-	assert holder.get(mut vm, key)!.number == 1
+	assert holder.get(mut vm, key)!.as_double() == 1
 	holder.define_direct_cached_accessor(key, none, none, 0)
 	cache_key := original.cached_value_key?
-	assert holder.get(mut vm, key)!.number == 2
+	assert holder.get(mut vm, key)!.as_double() == 2
 	holder.define_direct_cached_accessor(key, none, none, 0)
 	assert original.cached_value_key? == cache_key
-	assert holder.get(mut vm, key)!.number == 3
+	assert holder.get(mut vm, key)!.as_double() == 3
 }

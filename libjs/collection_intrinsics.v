@@ -1,6 +1,7 @@
 module libjs
 
 import math
+import os
 
 // Intrinsics.cpp / ArrayConstructor.cpp: install the ordinary collection
 // graph once per realm. The individual String algorithms retain their source
@@ -10,6 +11,7 @@ fn initialize_collection_intrinsics(mut vm VM, mut realm Realm) ! {
 	realm.array_prototype = array
 	for name, behaviour in {
 		'indexOf': NativeFunctionPointer(array_prototype_index_of)
+		'lastIndexOf': array_prototype_last_index_of
 		'join': array_prototype_join
 		'push': array_prototype_push
 		'pop': array_prototype_pop
@@ -110,7 +112,7 @@ fn array_constructor_call(mut vm VM) !Value {
 fn array_constructor_with_prototype(mut vm VM, prototype &Object) !Value {
 	realm := vm.realm()
 	if vm.argument_count() == 1 && vm.argument(0).is_number() {
-		length := vm.argument(0).number
+		length := vm.argument(0).as_double()
 		if length < 0 || length > 0xffffffff || math.trunc(length) != length || math.is_nan(length) {
 			return vm.throw_error_type(.range_error, .invalid_length, 'array')
 		}
@@ -138,6 +140,23 @@ fn array_prototype_index_of(mut vm VM) !Value {
 	if length == 0 { return Value.from_i32(-1) }
 	mut index := relative_array_index(mut vm, vm.argument(1), length)!
 	search := vm.argument(0)
+	// fromIndex coercion may change the receiver, so inspect the live storage
+	// only after it finishes. Fall back at the first non-dense or accessor slot.
+	if object.can_scan_array_search_storage(length) {
+		for index < length {
+			property := object.own_property_at(int(index))
+			if !is_array_index_key(property.key) || u64(property.key.number) != index
+				|| property.value.is_accessor() {
+				break
+			}
+			// Match the generic loop's iteration and HasProperty budget charges.
+			vm.consume_execution_budget()!
+			vm.consume_execution_budget()!
+			if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.direct_array_search_reads++ } }
+			if is_strictly_equal(search, property.value) { return Value.from_f64(f64(index)) }
+			index++
+		}
+	}
 	for index < length {
 		vm.consume_execution_budget()!
 		value, present := object.read_present_array_index(mut vm, array_index_key(index))!
@@ -183,9 +202,64 @@ fn array_prototype_push(mut vm VM) !Value {
 	mut object, length := array_receiver(mut vm)!
 	count := u64(vm.argument_count())
 	if length + count > 9007199254740991 { return vm.throw_error(.type_error, 'Array-like length exceeds maximum safe integer') }
+	if new_length := object.push_dense_array_elements(mut vm, length) {
+		return Value.from_f64(f64(new_length))
+	}
 	for index in 0 .. vm.argument_count() { object.set(mut vm, array_index_key(length + index), vm.argument(index), .yes)! }
 	object.set(mut vm, vm.length_key(), Value.from_f64(f64(length + count)), .yes)!
 	return Value.from_f64(f64(length + count))
+}
+
+// Same-binary control: every push takes the specification's Set calls.
+const generic_array_push = os.getenv('VOX_LIBJS_GENERIC_ARRAY_PUSH') == '1'
+
+// Array.prototype.push on an extensible array whose own keys are exactly
+// 0 .. length-1 with default attributes, with a writable length, and whose
+// prototype chain is ordinary and has no array-index property: each Set(O,
+// length + i, value, true) then finds no own or inherited property and
+// creates a default data property, and the final Set of "length" only stores
+// the new length. Appending to the packed values is observably the same.
+fn (mut object Object) push_dense_array_elements(mut vm VM, length u64) ?u64 {
+	if generic_array_push { return none }
+	count := vm.argument_count()
+	mut array := object.array_object or { return none }
+	if count == 0 || length != u64(array.length) || !array.length_writable || !object.extensible
+		|| !object.has_dense_array_properties() || u64(object.properties.len) != length
+		|| voidptr(object.exotic_slots) != voidptr(empty_exotic_object_slots)
+		|| length + u64(count) > u64(0xffffffff)
+		|| !prototype_chain_has_no_array_index_properties(object) {
+		return none
+	}
+	for index in 0 .. count {
+		key := PropertyName.from_number(u32(length) + u32(index))
+		object.append_own_property(own_property_record(key, vm.argument(index), dense_array_attributes))
+	}
+	array.length = u32(length) + u32(count)
+	return u64(array.length)
+}
+
+// No prototype is exotic or holds an array-index key, so inherited lookups
+// of any index find nothing. An array prototype keeps its index keys below
+// its length; others are scanned.
+fn prototype_chain_has_no_array_index_properties(object &Object) bool {
+	mut current := object.prototype
+	for _ in 0 .. 32 {
+		prototype := current or { return true }
+		// slots.indexed_properties is a key-position index of a dictionary,
+		// not element storage; the key scan below covers its keys.
+		if voidptr(prototype.exotic_slots) != voidptr(empty_exotic_object_slots) { return false }
+		if array := prototype.array_object {
+			if array.length != 0 { return false }
+		} else if index := prototype.slots.indexed_properties {
+			if !index.keys_have_no_array_index(prototype) { return false }
+		} else {
+			for index in 0 .. prototype.properties.len {
+				if is_array_index_key(prototype.own_key_at(index)) { return false }
+			}
+		}
+		current = prototype.prototype
+	}
+	return false
 }
 
 fn array_prototype_pop(mut vm VM) !Value {
@@ -208,17 +282,19 @@ fn array_prototype_pop(mut vm VM) !Value {
 fn (mut object Object) pop_dense_array_element(length u64) ?Value {
 	mut array := object.array_object or { return none }
 	if length == 0 || length != u64(array.length) || !array.length_writable || array.named_properties != 0
-		|| u64(object.properties.len) != length || object.indexed_properties != none {
+		|| u64(object.properties.len) != length || object.slots.indexed_properties != none {
 		return none
 	}
 	last := object.properties.len - 1
-	property := object.properties[last]
+	property := object.own_property_at(last)
 	if !property.key.is_number() || u64(property.key.number) != length - 1 || !property.configurable
 		|| property.value.is_accessor() {
 		return none
 	}
-	object.properties[last] = OwnProperty{}
-	unsafe {
+	if object.has_dense_array_properties() {
+		object.truncate_dense_array_properties(last)
+	} else {
+		object.properties.set[OwnProperty](last, OwnProperty{})
 		object.properties.len = last
 	}
 	array.length = u32(last)

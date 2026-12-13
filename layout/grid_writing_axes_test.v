@@ -45,3 +45,35 @@ fn test_grid_non_stretched_width_transfers_a_definite_percentage_height() {
   assert r.width == 16 && r.height == 32,'${writing}: ${r.width},${r.height}'
  }
 }
+
+fn test_grid_dense_placement_keeps_all_phases_and_refreshes_authored_ranges() {
+	mut document := html.parse_document('<!doctype html><style>
+		body{margin:0}
+		#grid{display:grid;width:80px;grid-auto-flow:row dense;grid-auto-rows:10px;
+			grid-template-columns:[start] 20px [middle] 20px [third] 20px [last] 20px [end];
+			grid-template-rows:10px 10px}
+		#definite{grid-column:middle;grid-row:1}
+		#signed{grid-column:-2;grid-row:-2}
+		#locked{grid-column:span 2;grid-row:1}
+		#wide{grid-column:span 2;order:-1}
+		#partial{grid-column:3}
+	</style><div id="grid"><div id="wide"></div><div id="auto"></div>
+		<div id="definite"></div><div id="signed"></div><div id="partial"></div>
+		<div id="locked"></div></div>')
+	defer { document.finalize() }
+	mut definite := document.get_element_by_id('definite') or { panic('missing item') }
+	ids := ['definite', 'signed', 'locked', 'wide', 'auto', 'partial']
+	for stage in 0 .. 2 {
+		if stage == 1 { definite.set_attribute_value('style', 'grid-column:last') }
+		_ = layout_document_typed_in_viewport(document, 200, 100)
+		expected_x := if stage == 0 { [20, 60, 40, 0, 0, 40] } else { [60, 60, 0, 0, 40, 40] }
+		expected_y := [0, 10, 0, 10, 0, 10]
+		expected_width := [20, 20, 40, 40, 20, 20]
+		for index, id in ids {
+			item := document.get_element_by_id(id) or { panic('missing ${id}') }
+			rect := item.get_bounding_client_rect()
+			assert rect.x == expected_x[index] && rect.y == expected_y[index], '${id} in pass ${stage}: ${rect.x}, ${rect.y}'
+			assert rect.width == expected_width[index] && rect.height == 10
+		}
+	}
+}

@@ -9,7 +9,7 @@ fn record_class_static_block(mut vm VM, target Value, initializer Value) ! {
 	if mut function is BaseClassFunction {
 		if !initializer.is_function() { return vm.throw_error(.internal_error, 'Static block requires an initializer function') }
 		mut body := initializer.as_object()
-		body.home_object = function.object
+		body.mut_function_slots().home_object = function.object
 		function.static_fields << ClassFieldDefinition{key: PropertyName.from_str(''), initializer: initializer, is_static_block: true}
 		return
 	}

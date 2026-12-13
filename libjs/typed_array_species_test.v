@@ -167,9 +167,9 @@ fn test_typed_array_species_custom_constructor_validation_and_content_type_order
 			assert mode != 'valid'
 			value := thrown_value(err)
 			if mode == 'throw' {
-				assert value.number == 77
+				assert value.as_double() == 77
 			} else if mode == 'constructor throws' {
-				assert value.number == 88
+				assert value.as_double() == 88
 			} else {
 				assert value.as_object().error_kind()? == .type_error
 				if mode == 'wrong content' { assert value.as_object().error_message()?.str() == "Can't create BigInt64Array from Uint8Array"

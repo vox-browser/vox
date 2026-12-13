@@ -39,8 +39,8 @@ fn test_compact_contains_brands_both_nodes_without_author_hooks() {
 	}
 	mut messages := []string{}
 	run_document_javascript(document, 'about:blank', [r'
-const method=host.contains,descriptor=Object.getOwnPropertyDescriptor(Element.prototype,"contains");
-if(method.name!=="contains"||method.length!==1||"prototype" in method||!descriptor.writable||!descriptor.enumerable||!descriptor.configurable)throw new Error("contains descriptor");
+const method=host.contains,descriptor=Object.getOwnPropertyDescriptor(Node.prototype,"contains");
+if(method!==descriptor.value||document.contains!==method||method.name!=="contains"||method.length!==1||"prototype" in method||!descriptor.writable||!descriptor.enumerable||!descriptor.configurable)throw new Error("contains descriptor");
 function typeError(callback){let threw=false;try{callback()}catch(error){threw=error instanceof TypeError}if(!threw)throw new Error("expected TypeError");}
 let hooks=0;const fake={get __state(){hooks++;throw new Error("state")},valueOf(){hooks++;throw new Error("conversion")}},proxy=new Proxy(host,{get(){hooks++;throw new Error("proxy get")},getPrototypeOf(){hooks++;throw new Error("proxy prototype")}});
 for(const receiver of [null,undefined,{},fake,proxy,Object.create(host)])typeError(()=>method.call(receiver,null));

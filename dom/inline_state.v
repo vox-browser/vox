@@ -416,7 +416,8 @@ pub fn (mut d Document) set_current_script(script ?&Element) {
 }
 
 pub fn (mut d Document) set_needs_media_query_evaluation() {
-	d.needs_media_query_evaluation = true
+	d.needs_media_query_list_evaluation = true
+	d.needs_media_rule_evaluation = true
 }
 
 pub fn (d &Document) for_each_node_iterator(callback fn (&NodeIterator)) {
@@ -488,6 +489,9 @@ pub fn (mut d Document) set_needs_invalidation_of_elements_affected_by_has() {
 
 pub fn (mut d Document) set_needs_accumulated_visual_contexts_update(value bool) {
 	d.needs_accumulated_visual_contexts_update = value
+	if value {
+		d.set_needs_repaint_with_invalidation(.no)
+	}
 }
 
 pub fn (d &Document) document_needs_accumulated_visual_contexts_update() bool {

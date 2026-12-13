@@ -35,7 +35,7 @@ pub fn ArrayBufferPrototype.create(mut vm VM, realm &Realm, object_prototype ?&O
 fn this_array_buffer(mut vm VM) !&ArrayBufferObject {
 	value := vm.this_value()
 	if value.is_object() {
-		if buffer := value.as_object().array_buffer { return buffer }
+		if buffer := value.as_object().exotic_object_slots().array_buffer { return buffer }
 	}
 	return vm.throw_error_type(.type_error, .not_an_object_of_type, 'ArrayBuffer')
 }
@@ -124,7 +124,7 @@ fn array_buffer_slice(mut vm VM) !Value {
 	object := construct(mut vm, Value.from_object(constructor), [
 		Value.from_f64(f64(new_length)),
 	], none)!
-	mut target := object.array_buffer or {
+	mut target := object.exotic_object_slots().array_buffer or {
 		return vm.throw_error_type(.type_error, .species_constructor_did_not_create,
 			'an ArrayBuffer')
 	}

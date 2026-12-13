@@ -62,6 +62,60 @@ fn test_prepared_selector_projections_preserve_document_invalidation_plans() {
 	}
 }
 
+fn test_selector_invalidation_subject_matches_keep_positive_dependencies() {
+	mut data := StyleInvalidationData{}
+	selector := selector_from_text('.parent > .visible[open]:hover')
+	prepare_selector_invalidation_projection(selector)
+	data.build_invalidation_sets_for_selector(selector)
+
+	parent := data.plan_for_property(InvalidationProperty.class('parent'))?
+	assert parent.descendant_rules.len == 1
+	subject := parent.descendant_rules[0].match_set
+	assert subject.property_count() == 3
+	assert invalidation_set_has_stored_key(&subject, '.visible')
+	assert invalidation_set_has_stored_key(&subject, '[open]')
+	assert invalidation_set_has_stored_key(&subject, ':hover')
+	assert data.plan_for_property(InvalidationProperty.attribute('open'))?.invalidate_self
+
+	data.build_invalidation_sets_for_selector(selector_from_text('.other > .shown:not(.hidden)'))
+	other := data.plan_for_property(InvalidationProperty.class('other'))?
+	assert other.descendant_rules.len == 1
+	other_subject := other.descendant_rules[0].match_set
+	assert other_subject.property_count() == 1
+	assert invalidation_set_has_stored_key(&other_subject, '.shown')
+	assert data.plan_for_property(InvalidationProperty.class('hidden'))?.invalidate_self
+}
+
+fn test_single_compound_invalidation_flags_match_graph_publication() {
+	mut actual := StyleInvalidationData{}
+	mut reference := StyleInvalidationData{}
+	selectors := ['.root > .child', '.root + .sibling', 'DIV.root#item[DATA-KEY]:hover::before',
+		'.root', 'section.root[aria-hidden]', '*', '.outer:is(.root, .child)']
+	for index, text in selectors {
+		boundary := index == 3 || index == 4
+		parsed_reference := selector_from_text(text)
+		root := if boundary {
+			make_invalidate_whole_subtree_invalidation()
+		} else {
+			make_invalidate_self_invalidation()
+		}
+		_ = build_invalidation_sets_for_selector_impl(mut reference, parsed_reference, .no, root)
+
+		mut storage := platform.new_arena('temporary compound selector input')
+		entry := storage.enter()
+		selector := selector_from_text(text.clone())
+		if index % 2 == 0 { prepare_selector_invalidation_projection(selector) }
+		storage.leave(entry)
+		build_owned_selector_invalidation(mut actual, selector, boundary)
+		storage.release()
+		assert_owned_invalidation_matches_reference(actual, reference)
+	}
+	root := actual.plan_for_property(InvalidationProperty.class('root'))?
+	assert root.invalidate_self && root.invalidate_whole_subtree
+	assert root.descendant_rules.len == 0 && root.sibling_rules.len == 0
+	assert actual.plan_for_property(InvalidationProperty.attribute('data-key'))?.invalidate_self
+}
+
 fn test_unpublished_selector_dependencies_grow_match_sets_without_retaining_old_maps() {
 	mut selectors := []Selector{}
 	for index in 0 .. 128 {

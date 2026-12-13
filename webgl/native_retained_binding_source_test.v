@@ -8,7 +8,7 @@ fn retained_binding_native_int(pname GLenum) int {
 	return result
 }
 
-fn test_source_indexed_binds_leave_generic_retained_slots_unchanged() {
+fn test_source_indexed_binds_update_generic_retained_slots() {
 	mut context := WebGLRenderingContext.new(.webgl2, WebGLContextAttributes{}, [])
 	mut other := WebGLRenderingContext.new(.webgl2, WebGLContextAttributes{}, [])
 	context.viewport(1, 2, 3, 4)
@@ -22,22 +22,22 @@ fn test_source_indexed_binds_leave_generic_retained_slots_unchanged() {
 		original := context.create_buffer()
 		indexed := context.create_buffer()
 		context.bind_buffer_base(target, 0, indexed)
-		assert context.get_parameter(pname).kind == .none
+		assert voidptr(context.get_parameter(pname).buffer?) == voidptr(indexed)
 		assert retained_binding_native_int(pname) == int(indexed.object.native_handle_)
 		context.bind_buffer(target, original)
 		context.buffer_data_size(target, 32, 0x88e4)
 		context.bind_buffer_base(target, 0, indexed)
-		assert context.get_parameter(pname).buffer? == original
+		assert voidptr(context.get_parameter(pname).buffer?) == voidptr(indexed)
 		assert retained_binding_native_int(pname) == int(indexed.object.native_handle_)
 		context.buffer_data_size(target, 32, 0x88e4)
 		context.bind_buffer_range(target, 0, indexed, 0, 16)
-		assert context.get_parameter(pname).buffer? == original
+		assert voidptr(context.get_parameter(pname).buffer?) == voidptr(indexed)
 		assert retained_binding_native_int(pname) == int(indexed.object.native_handle_)
 		context.bind_buffer_base(target, 0, none)
-		assert context.get_parameter(pname).buffer? == original
+		assert context.get_parameter(pname).kind == .none
 		assert retained_binding_native_int(pname) == 0
 		context.bind_buffer_range(target, 0, none, 0, 16)
-		assert context.get_parameter(pname).buffer? == original
+		assert context.get_parameter(pname).kind == .none
 		assert retained_binding_native_int(pname) == 0
 		assert context.get_error() == no_error
 		foreign := other.create_buffer()

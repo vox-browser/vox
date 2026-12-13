@@ -195,6 +195,26 @@ fn test_cookie_blocker_hides_semantic_cookie_dialogs() {
 	}
 }
 
+fn test_cookie_blocker_keeps_consent_lightboxes_and_their_controls_visible() {
+	mut document := html.parse_document('<site-consent-lightbox id="lightbox">
+		<div id="dialog" role="dialog" aria-modal="true">
+			We use cookies. <button>Reject all</button>
+		</div>
+	</site-consent-lightbox>
+	<site-overlay-backdrop id="backdrop" opened></site-overlay-backdrop>
+	<div id="cookie-banner">We use cookies. <button>Reject all</button></div>')
+	defer { document.finalize() }
+
+	assert hide_cookie_banners(document) == 1
+	for id in ['lightbox', 'dialog', 'backdrop'] {
+		element := document.get_element_by_id(id) or { panic('missing lightbox element') }
+		assert !element.has_attribute('data-vox-cookie-blocked')
+		assert !element.has_attribute('style')
+	}
+	banner := document.get_element_by_id('cookie-banner') or { panic('missing banner') }
+	assert_cookie_blocker_hidden(banner)
+}
+
 fn test_cookie_blocker_uses_accessible_and_input_control_labels() {
 	mut document := html.parse_document('<aside id="cookie-banner">We use cookies.
 		<button aria-label="Reject all cookies"><span aria-hidden="true">X</span></button>

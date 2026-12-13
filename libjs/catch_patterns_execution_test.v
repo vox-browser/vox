@@ -41,3 +41,18 @@ fn test_cached_catch_patterns_run_without_compiler() {
 		vm.close_native_code()!
 	}
 }
+
+fn test_escaped_catch_binding_shares_utf16_identity_with_its_closure() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert catch_pattern_eval(mut vm, r'
+		let 𐐀 = 100;
+		let read;
+		try {
+			throw {value: 42};
+		} catch ({value: \u{10400}}) {
+			read = () => 𐐀;
+		}
+		read() === 42 && 𐐀 === 100;
+	')!.as_bool()
+}

@@ -23,6 +23,8 @@ import subprocess
 import sys
 import time
 
+from browser_bundle_lease import bundled_intl_resources
+
 REPO = Path(__file__).resolve().parents[1]
 ENDPOINT = "changed Cocoa layer contents after updateLayer; not physical scanout"
 COMPLETED_FRAME_ENDPOINT = "completed native frame installation after CA transaction; rendered-input stamp; not physical scanout"
@@ -52,6 +54,7 @@ RUNTIME_ASSETS = (
 
 def runtime_input_paths(binary, environment, checkout=REPO):
     paths = [checkout / name for name in RUNTIME_ASSETS]
+    paths.extend(bundled_intl_resources(binary))
     paths.append(binary.parent / 'VoxAdblockWorker')
     selected = environment.get('VOX_ADBLOCK_ENGINE_ASSETS')
     if selected:

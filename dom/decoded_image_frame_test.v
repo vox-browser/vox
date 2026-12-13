@@ -1,3 +1,4 @@
+@[has_globals]
 module dom
 
 fn test_decoded_image_frame_retains_bitmap_geometry_and_color_space() {

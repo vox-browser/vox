@@ -187,7 +187,7 @@ fn (mut host LibJSPerformanceHost) operation(mut vm libjs.VM, name string) !libj
 				detail = options.as_object().get(mut vm, libjs.PropertyName.from_str('detail'))!
 				value := options.as_object().get(mut vm, libjs.PropertyName.from_str('startTime'))!
 				if !value.is_undefined() {
-					number := value.to_number(mut vm)!.number
+					number := value.to_number(mut vm)!.as_double()
 					if math.is_nan(number) || math.is_inf(number, 0) {
 						return vm.throw_error(.type_error, 'Performance startTime must be finite')
 					}

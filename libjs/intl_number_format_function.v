@@ -13,9 +13,8 @@ fn intl_number_format_getter(mut vm VM) !Value {
 	if bound := formatter.bound_format { return Value.from_object(bound) }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	mut object := Object.create(vm.realm(), vm.realm().function_prototype)
-	object.class_name = 'Function'; object.native_callable = true
-	object.callable = FunctionObject(&IntlNumberFormatFunction{object: object, formatter: formatter, realm_: vm.realm()})
+	mut object := Object.create_callable(vm.realm(), vm.realm().function_prototype, true)
+	object.set_callable(FunctionObject(&IntlNumberFormatFunction{object: object, formatter: formatter, realm_: vm.realm()}))
 	object.set_function_length(1)
 	object.set_function_name(mut vm, PropertyName.from_str(''), none)
 	formatter.bound_format = object

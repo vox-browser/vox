@@ -7,6 +7,7 @@ module requestserver
 #flag windows -lpthread
 #flag darwin -framework CoreFoundation
 #include "curl_bridge.h"
+#include "curl_net_thread.h"
 
 fn C.vox_curl_global_init(flags i64) i32
 fn C.vox_curl_multi_init() voidptr
@@ -37,6 +38,36 @@ fn C.vox_curl_socket_create(owner voidptr, socket i32, callback fn (voidptr, i32
 fn C.vox_curl_socket_set_enabled(descriptor voidptr, flags i32)
 fn C.vox_curl_socket_destroy(descriptor voidptr)
 fn C.vox_curl_library_loaded() i32
+
+@[typedef]
+struct C.VoxNetTimes {
+	status        i64
+	version       i64
+	connects      i64
+	queue         i64
+	lookup        i64
+	connect       i64
+	secure        i64
+	pretransfer   i64
+	starttransfer i64
+	total         i64
+}
+
+fn C.vox_net_engine_create(owner voidptr, deliver fn (voidptr), total_connections i64, host_connections i64) voidptr
+fn C.vox_net_engine_close(engine voidptr)
+fn C.vox_net_transfer_create(engine voidptr, easy voidptr, headers voidptr, owner voidptr) voidptr
+fn C.vox_net_transfer_add(transfer voidptr)
+fn C.vox_net_transfer_pause(transfer voidptr, paused i32)
+fn C.vox_net_transfer_remove(transfer voidptr)
+fn C.vox_net_transfer_times(transfer voidptr) &C.VoxNetTimes
+fn C.vox_net_next_ready(engine voidptr, events &voidptr, owner &voidptr) voidptr
+fn C.vox_net_event_next(event voidptr) voidptr
+fn C.vox_net_event_kind(event voidptr) i32
+fn C.vox_net_event_result(event voidptr) i32
+fn C.vox_net_event_status(event voidptr) i64
+fn C.vox_net_event_bytes(event voidptr) voidptr
+fn C.vox_net_event_length(event voidptr) i64
+fn C.vox_net_event_free(event voidptr)
 
 // C++ VERIFY checks follow the native call. V removes assert expressions in
 // production, so native mutations must execute before this ordinary check.

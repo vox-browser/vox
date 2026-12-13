@@ -196,6 +196,9 @@ pub fn show_tab_window(window voidptr, visible bool, frame Frame) {
 	if frame.width > 0 && frame.height > 0 {
 		msg_void_rect_bool(handle, 'setFrame:display:', rect_of(frame), true)
 	}
+	// Draw views changed while the window was ordered out (the tab strip in
+	// particular) before it appears, so its first composited frame is current.
+	macos.msg_void(handle, 'displayIfNeeded')
 	macos.msg_void1(handle, 'makeKeyAndOrderFront:', nil_id())
 	macos.msg_void_bool(app, 'activateIgnoringOtherApps:', true)
 	// Commit the ordering now: the caller then tells the previously shown tab

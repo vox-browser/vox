@@ -33,21 +33,21 @@ fn test_parse_float_prefixes_follow_the_upstream_decimal_reader() {
 			sign := if prefix == '-' { -1 } else { 1 }
 			for suffix in ['', 'foo'] {
 				source := 'parseFloat("${prefix}${text}${suffix}");'
-				assert execute_float_global(mut vm, source)!.number == sign * expected, source
+				assert execute_float_global(mut vm, source)!.as_double() == sign * expected, source
 			}
 		}
 	}
 	for text in ['', 'foo123', 'foo+123', 'fooInfinity', 'foo+Infinity', '+', '-', '.', '++1',
 		'-+1', '.e3', 'infinity', 'NaN', '٤٢'] {
-		assert math.is_nan(execute_float_global(mut vm, 'parseFloat("${text}");')!.number), text
+		assert math.is_nan(execute_float_global(mut vm, 'parseFloat("${text}");')!.as_double()), text
 	}
-	assert execute_float_global(mut vm, 'parseFloat("\\u00a0\\ufeff  42xyz");')!.number == 42
-	assert execute_float_global(mut vm, 'parseFloat("\\n\\t\\r -1.23\\vfoo");')!.number == -1.23
-	assert execute_float_global(mut vm, 'parseFloat(42n);')!.number == 42
-	assert execute_float_global(mut vm, 'parseFloat(1.23);')!.number == 1.23
+	assert execute_float_global(mut vm, 'parseFloat("\\u00a0\\ufeff  42xyz");')!.as_double() == 42
+	assert execute_float_global(mut vm, 'parseFloat("\\n\\t\\r -1.23\\vfoo");')!.as_double() == -1.23
+	assert execute_float_global(mut vm, 'parseFloat(42n);')!.as_double() == 42
+	assert execute_float_global(mut vm, 'parseFloat(1.23);')!.as_double() == 1.23
 	for source in ['parseFloat();', 'parseFloat(true);', 'parseFloat(false);', 'parseFloat(null);',
 		'parseFloat(undefined);', 'parseFloat(NaN);'] {
-		assert math.is_nan(execute_float_global(mut vm, source)!.number), source
+		assert math.is_nan(execute_float_global(mut vm, source)!.as_double()), source
 	}
 }
 
@@ -56,15 +56,15 @@ fn test_parse_float_preserves_string_signed_zero_but_normalizes_number_negative_
 	create_simple_execution_context(mut vm)
 	for source in ['parseFloat("-0");', 'parseFloat("-0foo");', 'parseFloat("-1e-400");'] {
 		value := execute_float_global(mut vm, source)!
-		assert value.number == 0 && math.signbit(value.number), source
+		assert value.as_double() == 0 && math.signbit(value.as_double()), source
 	}
 	for source in ['parseFloat("0");', 'parseFloat("+0");', 'parseFloat(0);', 'parseFloat(+0);',
 		'parseFloat(-0);'] {
 		value := execute_float_global(mut vm, source)!
-		assert value.number == 0 && !math.signbit(value.number), source
+		assert value.as_double() == 0 && !math.signbit(value.as_double()), source
 	}
-	assert execute_float_global(mut vm, 'parseFloat("1e400");')!.number == math.inf(1)
-	assert execute_float_global(mut vm, 'parseFloat("-1e400");')!.number == math.inf(-1)
+	assert execute_float_global(mut vm, 'parseFloat("1e400");')!.as_double() == math.inf(1)
+	assert execute_float_global(mut vm, 'parseFloat("-1e400");')!.as_double() == math.inf(-1)
 }
 
 fn test_parse_float_uses_string_hint_and_restores_its_native_frame_after_errors() {
@@ -84,7 +84,7 @@ fn test_parse_float_uses_string_hint_and_restores_its_native_frame_after_errors(
 	}
 	global.create_data_property(mut vm, PropertyName.from_str('key'), Value.from_symbol(Symbol.create(none,
 		.unique))) or { panic(err) }
-	assert execute_float_global(mut vm, 'parseFloat(source);')!.number == 1.23
+	assert execute_float_global(mut vm, 'parseFloat(source);')!.as_double() == 1.23
 	if _ := execute_float_global(mut vm, 'parseFloat(key);') {
 		assert false
 	} else {
@@ -93,5 +93,5 @@ fn test_parse_float_uses_string_hint_and_restores_its_native_frame_after_errors(
 	assert vm.running_execution_context() == base
 	assert vm.interpreter_stack().depth() == 0
 	assert execute_float_global(mut vm, 'parseFloat.name;')!.as_string().str() == 'parseFloat'
-	assert execute_float_global(mut vm, 'parseFloat.length;')!.number == 1
+	assert execute_float_global(mut vm, 'parseFloat.length;')!.as_double() == 1
 }

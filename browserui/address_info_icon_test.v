@@ -1,10 +1,10 @@
 module browserui
 
 import math
-import ui2
+import ui
 
 fn test_address_info_icon_is_one_filled_ring_with_stem_and_dot_inside_its_frame() {
-	frame := ui2.rect(78, 35, 18, 20)
+	frame := ui.rect(78, 35, 18, 20)
 	icon := address_info_icon('address-info', frame, 0x888888)
 	assert icon.id == 'address-info' && icon.frame == frame && icon.text == ''
 	assert icon.accessibility_label == 'Page information'
@@ -26,8 +26,8 @@ fn test_address_info_icon_is_one_filled_ring_with_stem_and_dot_inside_its_frame(
 }
 
 fn test_address_info_mark_uses_the_vector_only_for_native_appkit() {
-	mark := address_info_mark('address-info', ui2.rect(78, 35, 18, 20), 0x888888)
-	$if macos && !ui2_custom_rendering ? {
+	mark := address_info_mark('address-info', ui.rect(78, 35, 18, 20), 0x888888)
+	$if macos && !ui_custom_rendering ? {
 		assert mark.text == '' && mark.vector.points.len > 0
 	} $else {
 		assert mark.text == 'ⓘ' && mark.vector.points.len == 0

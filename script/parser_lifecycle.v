@@ -4,6 +4,7 @@ import browserextensions
 import browserjs
 import dom
 import html
+import platform
 
 type BrowserParserRuntimeCreated = fn (&browserjs.Runtime)
 
@@ -22,6 +23,7 @@ mut:
 	site_native_warmup ?&browserjs.SiteNativeWarmup
 	runtime           &browserjs.Runtime = unsafe { nil }
 	initial_resources map[string]PreloadedResource
+	stylesheet_links  ParserStylesheetLinkDiscovery
 	svg_resources     map[string]PreloadedResource
 	messages          []string
 	initialized       bool
@@ -56,6 +58,7 @@ fn install_browser_parser_script_host(document &dom.Document, engine browserjs.E
 fn browser_parser_created(target voidptr, parser &html.HTMLParser) {
 	mut host := unsafe { &BrowserParserScriptHost(target) }
 	host.parser_generation++
+	if host.parser_generation > 1 { host.scripts.cancel_classic_script_preloads() }
 	mut owner := unsafe { &html.HTMLParser(parser) }
 	// SVG's translated element uses the synchronous fetch/execute interface.
 	// HTML elements use the asynchronous, element-aware hooks below.
@@ -123,6 +126,25 @@ fn (mut host BrowserParserScriptHost) initialize() bool {
 	return host.initialized
 }
 
+// Creates the runtime that the parser's pending blocking script would create
+// once its response arrives, with run_script()'s resource and stylesheet
+// installation first. The parser stays at the same position until then, so
+// the runtime observes the document that script will.
+fn (mut host BrowserParserScriptHost) initialize_for_blocked_parser() bool {
+	if host.initialization_attempted || host.closed || host.document.has_been_destroyed()
+		|| !host.document.has_pending_parsing_blocking_script() {
+		return false
+	}
+	// Script execution enters the document's storage; this runs from a frame.
+	mut storage := host.document.native_storage()
+	mut allocations := if storage != unsafe { nil } { storage.enter_nested() } else { platform.RetainedArenaScope{} }
+	defer { allocations.finish() }
+	install_parser_document_resources(host.document, host.images, host.media_loader)
+	host.messages << host.stylesheet_links.install(host.document,
+		host.document.base_url().serialize(), host.initial_resources)
+	return host.initialize()
+}
+
 fn (mut host BrowserParserScriptHost) execute(script &dom.HTMLScriptElement,
 	kind html.ScriptElementType, source string, address dom.URL) ! {
 	element := unsafe { &dom.Element(script) }
@@ -138,14 +160,14 @@ fn (mut host BrowserParserScriptHost) execute(script &dom.HTMLScriptElement,
 
 fn (mut host BrowserParserScriptHost) run_script(source browserjs.ScriptSource) ! {
 	install_parser_document_resources(host.document, host.images, host.media_loader)
-	host.messages << install_parser_external_styles(host.document,
+	host.messages << host.stylesheet_links.install(host.document,
 		host.document.base_url().serialize(), host.initial_resources)
 	if !host.initialize() { return error('Document script runtime is unavailable') }
 	if !compact_document_can_run_script(host.document) { return }
 	if host.engine != .libjs { host.runtime.evaluate_host('__ladybirdRefreshNamedElements()')! }
 	// The element model sets currentScript and restores it across nested writes.
 	// Each evaluation flushes mutations before the parser consumes another token.
-	host.runtime.run_document_scripts([source]) or {
+	host.execute_document_script(source) or {
 		// HTML's element model consumes evaluation failures while dispatching
 		// its error event. Retain the translated backend's diagnostic before
 		// that boundary, just as the JSC backend reports through its console.
@@ -153,6 +175,9 @@ fn (mut host BrowserParserScriptHost) run_script(source browserjs.ScriptSource) 
 			host.messages << 'JavaScript (LibJS): ${source.url}: ${err.msg()}'
 		}
 		return err
+	}
+	apply_old_reddit_listing_telemetry_policy(host.document, source, host.runtime) or {
+		host.messages << 'Old Reddit telemetry policy: ${err.msg()}'
 	}
 	if host.engine != .libjs {
 		flush_compact_dom_mutations(host.document, host.runtime)!
@@ -162,6 +187,41 @@ fn (mut host BrowserParserScriptHost) run_script(source browserjs.ScriptSource) 
 	host.scripts.discover()
 }
 
+fn (mut host BrowserParserScriptHost) execute_document_script(source browserjs.ScriptSource) ! {
+	if host.engine == .libjs && source.source_type == .script {
+		if element := source.external_element {
+			preloaded := host.scripts.take_preloaded_classic_syntax(source.url)
+			if source.url == old_reddit_video_bundle && !element.has_attribute('integrity')
+				&& !element.has_attribute('nonce') && host.document.policy_container().csp_list.len == 0
+				&& old_reddit_video_bundle_matches(host.document.url.serialize(), source.url, source.code) {
+				if syntax := preloaded {
+					if syntax.defers_old_reddit_dash {
+						if old_reddit_lazy_dash_diagnostics { eprintln('VOX_OLD_REDDIT_LAZY_DASH used worker syntax') }
+						return host.runtime.run_preparsed_classic_document_script(browserjs.ScriptSource{
+							...source
+							code: syntax.parsed.source_text
+						}, syntax.parsed)
+					}
+				}
+				// The serialized bytecode key is based on the executed source.
+				// Reuse the same source when the HTTP cache skips worker parsing.
+				if deferred := defer_old_reddit_dash_entry(source.code) {
+					if syntax := preloaded { syntax.parsed.release_syntax() }
+					if old_reddit_lazy_dash_diagnostics { eprintln('VOX_OLD_REDDIT_LAZY_DASH used runtime source') }
+					return host.runtime.run_document_scripts([browserjs.ScriptSource{...source, code: deferred}])
+				}
+			}
+			if syntax := preloaded {
+				if !syntax.defers_old_reddit_dash {
+					return host.runtime.run_preparsed_classic_document_script(source, syntax.parsed)
+				}
+				syntax.parsed.release_syntax()
+			}
+		}
+	}
+	return host.runtime.run_document_scripts([source])
+}
+
 fn (mut host BrowserParserScriptHost) did_finish_parsing() {
 	if host.closed || host.document.has_been_destroyed() { return }
 	mut document := unsafe { &dom.Document(host.document) }
@@ -169,7 +229,7 @@ fn (mut host BrowserParserScriptHost) did_finish_parsing() {
 	install_parser_document_resources(document, host.images, host.media_loader)
 	// A resumed parser can discover links after the shell's first resource scan.
 	// Install those before end-of-parsing tasks can publish document readiness.
-	host.messages << install_parser_external_styles(document, document.base_url().serialize(),
+	host.messages << host.stylesheet_links.install(document, document.base_url().serialize(),
 		host.initial_resources)
 	host.install_svg_use_resources()
 	// Raw Window handlers need bindings before the parser queues readiness tasks,
