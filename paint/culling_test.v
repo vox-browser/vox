@@ -125,6 +125,44 @@ fn test_grouped_replay_keeps_an_enclosing_resource_scope_active() {
 	assert culling.depth == 0 && culling.resource_depth == 0
 }
 
+fn test_spatial_image_filter_culling_preserves_shadow_halo_and_scope() {
+	layer := &layout.PaintVisualLayer{
+		kind: .css_filter
+		scope_id: 1
+		filter: painting.GfxFilter{
+			operations: [painting.GfxFilterOperation{kind: 'drop-shadow', second: -10, third: 3}]
+		}
+	}
+	mut commands := [
+		layout.PaintCommand{kind: 'begin_css_filter_layer', visual_layer_data: layer},
+		layout.PaintCommand{
+			kind: 'draw_replaced_image'
+			image_paintable: &painting.ImagePaintable{image_rect: painting.Rect{20, 150, 20, 20}}
+			replaced_image_bitmap: &dom.Bitmap_{}
+		},
+		layout.PaintCommand{kind: 'end_css_filter_layer', visual_layer_data: layer},
+	]
+	mut culling := PaintCanvasCulling{enabled: true}
+	assert !culling.skip_offscreen_image_filter(commands, 0, -40, 100, 100)
+	assert culling.skip_offscreen_image_filter(commands, 0, 0, 100, 100) == !replay_offscreen_image_filters
+	if !replay_offscreen_image_filters {
+		assert culling.skip(commands[1], 0, 0, 100, 100)
+		assert culling.skip(commands[2], 0, 0, 100, 100)
+		assert culling.depth == 0 && culling.resource_depth == 0 && culling.skipped_depth == 0
+	}
+	commands[1].image_paintable = &painting.ImagePaintable{
+		image_rect: painting.Rect{20, 150, 20, 20}
+		paint_offset_adjustment: painting.Point{0, -100}
+	}
+	assert !culling.skip_offscreen_image_filter(commands, 0, 0, 100, 100)
+	commands[1].image_paintable = &painting.ImagePaintable{image_rect: painting.Rect{20, 150, 20, 20}}
+	assert !culling.skip(&layout.PaintCommand{kind: 'begin_svg_mask_layer'}, 0, 0, 100, 100)
+	assert !culling.skip_offscreen_image_filter(commands, 0, 0, 100, 100)
+	assert !culling.skip(&layout.PaintCommand{kind: 'end_svg_mask_layer'}, 0, 0, 100, 100)
+	commands[1].replaced_image_bitmap = none
+	assert !culling.skip_offscreen_image_filter(commands, 0, 0, 100, 100)
+}
+
 fn test_video_canvas_culling_uses_the_final_clip_before_gpu_command_selection() {
 	mut culling := PaintCanvasCulling{enabled: true}
 	mut video := layout.PaintCommand{kind: 'draw_video', x: 0, y: 0, width: 20, height: 20,

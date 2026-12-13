@@ -70,8 +70,8 @@ struct CalcInvert {
 }
 
 // A named math function: min/max/clamp/hypot/abs/sign/sin/cos/tan/asin/acos/atan/atan2/
-// pow/sqrt/exp/log/mod/rem/round. `strategy` is the rounding strategy for round() (one of
-// nearest/up/down/to-zero), empty otherwise.
+// pow/sqrt/exp/log/mod/rem/round/progress. `strategy` is the rounding strategy for
+// round() (nearest/up/down/to-zero), or the optional no-clamp modifier for progress().
 struct CalcFunction {
 	name     string
 	strategy string
@@ -315,6 +315,9 @@ fn (mut parser Parser) parse_calc_function_node(function Function, allow_tree_co
 	if name == 'random' {
 		return parser.parse_random_function(function.value, allow_tree_counting_functions)
 	}
+	if name == 'progress' {
+		return parser.parse_progress_function(function.value, allow_tree_counting_functions)
+	}
 	if !calc_function_is_supported(name) {
 		return none
 	}
@@ -322,6 +325,23 @@ fn (mut parser Parser) parse_calc_function_node(function Function, allow_tree_co
 		return none
 	}
 	return build_calc_function(name, call_arguments, '')
+}
+
+fn (mut parser Parser) parse_progress_function(values []ComponentValue, allow_tree_counting_functions bool) ?CalcNode {
+	mut stream := ComponentValueStream.new(values)
+	stream.consume_whitespace()
+	mut strategy := ''
+	if first := stream.peek() {
+		if first.is(.ident) && equals_ignoring_ascii_case(first.token().ident(), 'no-clamp') {
+			stream.consume()
+			strategy = 'no-clamp'
+		}
+	}
+	// The modifier precedes the first calculation without a separating comma.
+	arguments := parser.parse_calc_arguments(values[stream.index..], allow_tree_counting_functions) or {
+		return none
+	}
+	return build_calc_function('progress', arguments, strategy)
 }
 
 fn calc_rounding_strategy_from_string(ident string) ?string {
@@ -892,8 +912,14 @@ fn calc_function_numeric_type(name string, children []CalcNode) ?NumericType {
 			return calc_consistent_children_type(children)
 		}
 		'progress' {
-			calc_consistent_children_type(children) or { return none }
-			return NumericType.new()
+			for child in children {
+				child_type := child.numeric_type() or { return none }
+				if !child_type.matches_dimension() && !child_type.matches_percentage() {
+					return none
+				}
+			}
+			consistent := calc_consistent_children_type(children) or { return none }
+			return NumericType.new().made_consistent_with(consistent)
 		}
 		'sign' {
 			// <number>|<dimension>|<percentage> in, <number> out.
@@ -956,7 +982,16 @@ fn (node CalcNode) serialize_top() string {
 		}
 	}
 
-	if node is CalcAnchorSize { return node.style_value.serialize(.normal) }
+	// Non-math function roots serialize directly, without an enclosing calc().
+	if node is CalcAnchor {
+		return node.style_value.serialize(.normal)
+	}
+	if node is CalcAnchorSize {
+		return node.style_value.serialize(.normal)
+	}
+	if node is CalcTreeCounting {
+		return node.style_value.serialize(.normal)
+	}
 
 	// AD-HOC: random() is serialized directly because its value-sharing argument is not a
 	//         calculation node and its step is optional.
@@ -1281,7 +1316,8 @@ fn (node CalcFunction) serialize_function() string {
 	for child in node.children {
 		parts << serialize_a_calculation_tree(child, false)
 	}
-	return node.name + '(' + parts.join(', ') + ')'
+	modifier := if node.name == 'progress' && node.strategy == 'no-clamp' { 'no-clamp ' } else { '' }
+	return node.name + '(' + modifier + parts.join(', ') + ')'
 }
 
 fn (node CalcRandom) serialize_function() string {

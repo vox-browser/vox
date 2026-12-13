@@ -33,6 +33,33 @@ fn dynamic_script_response(loader &BrowserScriptRequestLoader, name string, code
 	}
 }
 
+fn test_script_discovery_reuses_the_scan_and_observes_moved_descendants() {
+	mut document, mut runtime, mut loader, mut messages := dynamic_script_fixture(r'
+const host=document.createElement("section"),first=document.createElement("div"),second=document.createElement("div");
+const a=document.createElement("script"),b=document.createElement("script");a.async=false;b.async=false;
+first.appendChild(a);second.appendChild(b);host.appendChild(first);host.appendChild(second);document.body.appendChild(host);
+__ladybirdFlushPendingScriptMutations();
+')
+	defer { loader.cancel(); runtime.close(); document.finalize() }
+	loader.discover()
+	assert loader.requests.len == 0
+	prior_tree := document.dom_tree_version()
+	prior_scan := loader.scan_version
+	runtime.evaluate_host('document.body.appendChild(document.createElement("aside")); __ladybirdFlushPendingScriptMutations();')!
+	assert document.dom_tree_version() != prior_tree
+	loader.discover()
+	if !keep_full_dom_script_discovery { assert loader.scan_version == prior_scan }
+	runtime.evaluate_host('host.moveBefore(second,first); a.src="a.js"; b.src="b.js"; __ladybirdFlushPendingScriptMutations();')!
+	loader.discover()
+	assert loader.scan_version != prior_scan
+	assert loader.requests.map(it.url.all_after_last('/')) == ['b.js', 'a.js']
+	dynamic_script_response(loader, 'b.js', 'globalThis.order = ["b"];', '')
+	dynamic_script_response(loader, 'a.js', 'globalThis.order.push("a");', '')
+	loader.poll(runtime, mut messages)
+	assert runtime.evaluate_host('globalThis.order.join(",")')! == 'b,a'
+	assert messages == []
+}
+
 fn test_dynamic_external_scripts_execute_per_element_and_fire_trusted_load_after_exceptions() {
 	mut document, mut runtime, mut loader, mut messages := dynamic_script_fixture(r'
 globalThis.order=[];globalThis.checks=[];
@@ -74,9 +101,16 @@ s.onload=()=>order.push("load-"+id);document.head.appendChild(s);}
 	assert messages == []
 	assert loader.requests.len == 3
 	assert loader.requests[0].ordered && loader.requests[1].ordered && !loader.requests[2].ordered
+	request_buffer := loader.requests.data
+	for _ in 0 .. 16 {
+		loader.poll(runtime, mut messages)
+		assert loader.requests.data == request_buffer
+	}
 	dynamic_script_response(loader, 'two.js', 'order.push("two");', '')
 	dynamic_script_response(loader, 'three.js', 'order.push("three");', '')
 	loader.poll(runtime, mut messages)
+	assert loader.requests.data == request_buffer
+	assert loader.requests.len == 2
 	assert runtime.evaluate_host('JSON.stringify(order)')! == '["three","load-three"]'
 	assert document.anything_is_delaying_the_load_event()
 	dynamic_script_response(loader, 'one.js', 'order.push("one");', '')
@@ -186,8 +220,20 @@ globalThis.lateType=document.createElement("script");lateType.type="application/
 	}
 	assert messages == []
 	assert loader.requests.len == 0
+	assert loader.candidates.len == 2
+	candidate_storage := loader.candidates.data
+	for _ in 0 .. 128 {
+		loader.discover()
+		assert loader.candidates.len == 2
+		assert loader.candidates.data == candidate_storage
+	}
 	version := document.dom_tree_version()
-	runtime.evaluate_host('lateSource.src="source.js";lateType.type="text/javascript";__ladybirdFlushPendingScriptMutations();')!
+	runtime.evaluate_host('lateSource.src="source.js";__ladybirdFlushPendingScriptMutations();')!
+	loader.discover()
+	assert loader.requests.len == 1
+	assert loader.candidates.len == 1
+	assert loader.candidates.data == candidate_storage
+	runtime.evaluate_host('lateType.type="text/javascript";__ladybirdFlushPendingScriptMutations();')!
 	assert document.dom_tree_version() == version
 	loader.discover()
 	assert loader.requests.len == 2

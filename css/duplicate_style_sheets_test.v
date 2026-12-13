@@ -98,6 +98,28 @@ fn test_an_appended_identical_sheet_moves_the_indexed_copy_after_later_sheets() 
 	assert duplicate_winner(rules) == 'red'
 }
 
+fn test_duplicate_sheets_keep_each_function_definition_in_sheet_order() {
+	mut document, head := duplicate_document()
+	defer { document.finalize() }
+	shared := duplicate_sheet_source('.a{color:red} @function --shared(){result:shared;}')
+	first := duplicate_add_sheet(document, head, shared)
+	middle := duplicate_add_sheet(document, head, '@function --shared(){result:middle;}')
+	last := duplicate_add_sheet(document, head, shared)
+	mut scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	assert duplicate_class_rules(scope, 'a').len == 1
+	cache := scope.rule_cache or { panic('missing rule cache') }
+	definitions := cache.function_rules_by_name['--shared'] or { panic('missing function') }
+	assert definitions.len == 3
+	for index, expected_owner in [first, middle, last] {
+		sheet := definitions[index].function.parent_style_sheet or { panic('missing stylesheet') }
+		owner := sheet.base.owner_node or { panic('missing owner') }
+		assert voidptr(owner) == voidptr(expected_owner)
+	}
+	winner := scope.get_function_definition('--shared') or { panic('missing winner') }
+	assert voidptr(winner.function) == voidptr(definitions.last().function)
+}
+
 fn test_mutated_and_copy_dependent_sheets_index_every_copy() {
 	mut document, head := duplicate_document()
 	defer { document.finalize() }

@@ -4,41 +4,6 @@
 #include <stdint.h>
 #include <string.h>
 
-// Compare cache storage without leaving its address as a conservative root.
-struct VoxCSSCacheDense {
-    int key_bytes, value_bytes, cap, len;
-    uint32_t deletes;
-    unsigned char *all_deleted, *keys, *values;
-};
-struct VoxCSSCacheMapPrefix {
-    int key_bytes, value_bytes;
-    uint32_t even_index;
-    unsigned char cached_hashbits, shift;
-    struct VoxCSSCacheDense key_values;
-    uint32_t *metas;
-    uint32_t extra_metas;
-    _Bool has_string_keys;
-    void (*hash_fn)(void), (*key_eq_fn)(void), (*clone_fn)(void), (*free_fn)(void);
-    int len;
-};
-// Inferred globals are not visible to separate test files in the compatibility
-// compiler. This alias observes the actual cache without a production test API.
-#ifdef __APPLE__
-extern unsigned char vox_css_cache_map_alias[] __asm__("_css_parsed_value_cache");
-#else
-extern unsigned char vox_css_cache_map_alias[] __asm__("css_parsed_value_cache");
-#endif
-static uint64_t vox_css_cache_storage_id(void) {
-    struct VoxCSSCacheMapPrefix *map = (void *)vox_css_cache_map_alias;
-    assert(map->key_bytes == sizeof(int) && map->value_bytes == sizeof(*map));
-    return (uint64_t)(uintptr_t)map->key_values.values ^ UINT64_C(0xa581d4e37cb2906f);
-}
-
-static int vox_css_cache_length(void) {
-    struct VoxCSSCacheMapPrefix *map = (void *)vox_css_cache_map_alias;
-    assert(map->key_bytes == sizeof(int) && map->value_bytes == sizeof(*map));
-    return map->len;
-}
 static uint64_t vox_css_cache_value_id(void *raw_value) {
     uintptr_t payload;
     memcpy(&payload, raw_value, sizeof(payload));

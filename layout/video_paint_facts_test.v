@@ -64,7 +64,7 @@ fn test_same_size_poster_refreshes_only_its_retained_paint_without_layout() {
 	root := voidptr(result.root)
 	children := result.paint_tree.children.data
 	order := result.paint_order.data
-	hit_order := result.hit_test_order.data
+	hit_steps := result.hit_test_steps.data
 	phases := result.paint_phase_commands.data
 	mut target_entry := -1
 	mut unrelated_entry := -1
@@ -88,7 +88,7 @@ fn test_same_size_poster_refreshes_only_its_retained_paint_without_layout() {
 	assert probe.urls == ['https://poster.example/red.png', 'https://poster.example/blue.png']
 	assert voidptr(result.state) == state && voidptr(result.root) == root
 	assert result.paint_tree.children.data == children
-	assert result.paint_order.data == order && result.hit_test_order.data == hit_order
+	assert result.paint_order.data == order && result.hit_test_steps.data == hit_steps
 	assert result.paint_phase_commands.data == phases
 	assert result.paint_phase_entry_valid.all(it)
 	// Re-pushing identical facts does not discard a valid display list.

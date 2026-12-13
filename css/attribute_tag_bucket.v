@@ -17,7 +17,7 @@ fn style_scope_attribute_before_tag_bucket(compound CompoundSelector) ?string {
 	for index := compound.simple_selectors.len - 1; index >= 0; index-- {
 		component := &compound.simple_selectors[index]
 		if component.type_ in [.class, .id] { return none }
-		if simplified := style_scope_is_roundabout_selector_bucketable_as_something_simpler(*component) {
+		if simplified := style_scope_is_roundabout_selector_bucketable_as_something_simpler(component) {
 			if simplified.type_ in [.class, .id] { return none }
 		}
 		if component.type_ == .tag_name { has_tag = true }

@@ -19,17 +19,17 @@ pub fn trim_string(mut vm VM, value Value, where StringTrimMode) !Utf16String {
 	mut start := 0
 	mut length := text.length_in_utf16_code_units()
 	if where in [.start, .both] {
-		for length > 0 && text.utf16.data[start] in string_trim_whitespace {
+		for length > 0 && text.utf16.as_slice()[start] in string_trim_whitespace {
 			start++
 			length--
 		}
 	}
 	if where in [.end, .both] {
-		for length > 0 && text.utf16.data[start + length - 1] in string_trim_whitespace {
+		for length > 0 && text.utf16.as_slice()[start + length - 1] in string_trim_whitespace {
 			length--
 		}
 	}
-	return Utf16String.from_slice(text.utf16.data[start..start + length])
+	return Utf16String.from_slice(text.utf16.as_slice()[start..start + length])
 }
 
 pub fn string_prototype_trim(mut vm VM) !Value {

@@ -385,7 +385,9 @@ pub fn html_body_presentational_hints(attributes map[string]string, inherited_fr
 		hints.color = legacy_dom_color(attributes['text'])
 	}
 	if background := attributes['background'] {
-		hints.background_image = dom.dom_url_parse(background, base_url, 'UTF-8')
+		if background.len > 0 {
+			hints.background_image = dom.dom_url_parse(background, base_url, 'UTF-8')
+		}
 	}
 	hints.margin_top = first_body_margin(attributes, 'marginheight', 'topmargin', inherited_frame_attributes, 'marginheight')
 	hints.margin_bottom = first_body_margin(attributes, 'marginheight', 'bottommargin', inherited_frame_attributes, 'marginheight')
@@ -402,7 +404,7 @@ pub fn html_body_element_attribute_changed(body &dom.HTMLBodyElement, name strin
 	}
 	mut document := unsafe { &dom.Document(element.document()) }
 	if name in ['link', 'alink', 'vlink'] {
-		parsed := legacy_dom_color(value or { '' }) or { return }
+		parsed := legacy_dom_color(value or { '' })
 		match name {
 			'link' { document.set_normal_link_color(parsed) }
 			'alink' { document.set_active_link_color(parsed) }
@@ -411,7 +413,12 @@ pub fn html_body_element_attribute_changed(body &dom.HTMLBodyElement, name strin
 		}
 	} else if name == 'background' {
 		mut mutable_body := unsafe { &dom.HTMLBodyElement(body) }
-		mutable_body.background_url_ = document.encoding_parse_url(value or { '' })
+		mutable_body.background_url_ = none
+		if background := value {
+			if background.len > 0 {
+				mutable_body.background_url_ = document.encoding_parse_url(background)
+			}
+		}
 	}
 }
 
@@ -435,17 +442,11 @@ pub fn html_source_element_inserted_into_media(mut media HTMLMediaElement, paren
 	}
 }
 
-fn update_image_children_of_picture(picture &dom.Node) {
-	for child in picture.children_as_vector() {
-		element := child.as_element() or { continue }
-		if element.local_name() != 'img' {
-			continue
-		}
-		mut image := html_image_element_model_for_dom_element(unsafe {
-			&dom.HTMLImageElement(element)
-		})
-		image.update_the_image_data(true, false)
-	}
+fn html_picture_source_update_image(element &dom.Element) {
+	mut allocations := enter_html_document_storage(element.document())
+	defer { allocations.finish() }
+	mut image := html_image_element_model_for_dom_element(unsafe { &dom.HTMLImageElement(element) })
+	image.update_the_image_data(true, false)
 }
 
 pub fn html_source_element_inserted(source &dom.HTMLSourceElement) {
@@ -468,63 +469,21 @@ pub fn html_source_element_inserted(source &dom.HTMLSourceElement) {
 			media.select_resource() or {}
 		}
 	}
-	if parent.local_name() == 'picture' {
-		update_image_children_of_picture(parent.as_node())
-	}
 }
 
 pub fn html_source_element_moved_from(source &dom.HTMLSourceElement, old_parent ?&dom.Node) {
 	mut element := unsafe { &dom.Element(source) }
 	element.moved_from(old_parent)
-	if old_parent_node := old_parent {
-		if old_parent_element := old_parent_node.as_element() {
-			if old_parent_element.local_name() == 'picture' {
-				update_image_children_of_picture(old_parent_node)
-			}
-		}
-	}
-	if parent := element.as_node().parent_element() {
-		if parent.local_name() == 'picture' {
-			update_image_children_of_picture(parent.as_node())
-		}
-	}
 }
 
 pub fn html_source_element_removed_from(source &dom.HTMLSourceElement, old_parent ?&dom.Node, old_root &dom.Node) {
 	mut element := unsafe { &dom.Element(source) }
 	element.removed_from(old_parent, old_root)
-	if old_parent_node := old_parent {
-		if old_parent_element := old_parent_node.as_element() {
-			if old_parent_element.local_name() == 'picture' {
-				update_image_children_of_picture(old_parent_node)
-			}
-		}
-	}
 }
 
 pub fn html_source_element_attribute_changed(source &dom.HTMLSourceElement, name string, old_value ?string, value ?string, namespace_ ?string) {
 	mut element := unsafe { &dom.Element(source) }
 	element.attribute_changed(name, old_value, value, namespace_)
-	if name !in ['srcset', 'sizes', 'media', 'type', 'width', 'height'] {
-		return
-	}
-	parent := element.as_node().parent_element() or { return }
-	if parent.local_name() != 'picture' {
-		return
-	}
-	mut sibling := element.as_node().next_sibling()
-	for sibling != none {
-		current := sibling or { break }
-		if image_element := current.as_element() {
-			if image_element.local_name() == 'img' {
-				mut image := html_image_element_model_for_dom_element(unsafe {
-					&dom.HTMLImageElement(image_element)
-				})
-				image.update_the_image_data(true, false)
-			}
-		}
-		sibling = current.next_sibling()
-	}
 }
 
 fn relation_tokens(value string) []string {

@@ -1014,6 +1014,10 @@ pub fn (mut d DocumentFragment) visit_edges(mut visitor CellVisitor) {
 
 pub fn (mut d DocumentFragment) set_host(element ?&Element) {
 	d.host_ = element or { unsafe { nil } }
+	if d.host_ != unsafe { nil } && d.may_have_css_animations_in_subtree_ && d.as_node().is_shadow_root() {
+		mut host_node := unsafe { &Node(d.host_) }
+		host_node.note_css_animation_in_subtree()
+	}
 }
 
 // https://dom.spec.whatwg.org/#dom-documentfragment-documentfragment

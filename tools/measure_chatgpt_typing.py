@@ -29,7 +29,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from measure_chatgpt_engines import Driver, ORIGIN, URL  # noqa: E402
+from measure_chatgpt_engines import Driver, ORIGIN, URL, build_js_engine_driver  # noqa: E402
 
 DEFAULT_TEXT = 'the quick brown fox jumps over the lazy dog'
 
@@ -63,9 +63,7 @@ def main():
         (profile / 'settings.json').write_text(json.dumps(
             {'enabled': True, 'host': host, 'port': port, 'sites': 'chatgpt.com'}))
     driver_library = args.output / 'js-engine-driver.dylib'
-    subprocess.run(['clang', '-O2', '-Wall', '-Wextra', '-Werror', '-dynamiclib', '-fobjc-arc',
-                    str(ROOT / 'tools/js_engine_driver_darwin.m'), '-framework', 'Cocoa',
-                    '-Wl,-undefined,dynamic_lookup', '-o', str(driver_library)], check=True)
+    build_js_engine_driver(driver_library)
     environment = {k: v for k, v in os.environ.items()
                    if k.lower() not in {'all_proxy', 'http_proxy', 'https_proxy'}}
     environment.update(VOX_TEST_WINDOW='1', VOX_PROFILE_DIR=str(profile))

@@ -1,6 +1,7 @@
 import struct
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import zlib
 
 from measure_load_against_brave import (brave_command, check_viewport, compare, png_size,
@@ -28,6 +29,15 @@ class LoadAgainstBraveTests(unittest.TestCase):
         self.assertIn('selector = null', readiness_expression('https://news.ycombinator.com/', None))
         # The calibration page has no host: its whole URL is the prefix.
         self.assertIn('origin = "about:blank"', readiness_expression('about:blank', None))
+
+    def test_settling_animations_waits_for_frames_and_finite_animations(self):
+        plain = readiness_expression('https://www.youtube.com/', 'ytd-app')
+        self.assertIn('settle = async () => {}', plain)
+        settled = readiness_expression('https://www.youtube.com/', 'ytd-app', True)
+        self.assertIn('document.fonts.ready.then(settle)', settled)
+        self.assertIn('requestAnimationFrame', settled)
+        self.assertIn('Number.isFinite(animation.effect?.getComputedTiming().endTime)', settled)
+        self.assertIn('performance.now() + 3000', settled)
 
     def test_png_size_reads_the_header(self):
         self.assertEqual(png_size(png(2048, 1536)), (2048, 1536))
@@ -58,7 +68,7 @@ class LoadAgainstBraveTests(unittest.TestCase):
         measure_load_against_brave.certificate_spki = lambda ca: 'SPKI=' + ca
         try:
             args = SimpleNamespace(brave='/Applications/Brave', position=(40, 30), width=1024,
-                                   screenshot_scale=2)
+                                   screenshot_scale=2, windowed=True)
             replay = SimpleNamespace(ready=dict(proxy='socks5h://127.0.0.1:9000', ca='/tmp/ca.pem'))
             command = brave_command(args, '/tmp/profile', replay, 905, 'https://example.test/')
         finally:
@@ -71,6 +81,15 @@ class LoadAgainstBraveTests(unittest.TestCase):
             self.assertIn(flag, command)
         # No emulation and no headless mode: the page loads in a normal window.
         self.assertFalse([flag for flag in command if 'headless' in flag])
+
+    def test_brave_default_is_headless_and_does_not_need_a_desktop_position(self):
+        args = SimpleNamespace(brave='/Applications/Brave', width=1024, screenshot_scale=1)
+        replay = SimpleNamespace(ready=dict(proxy='socks5h://127.0.0.1:9000', ca='/tmp/ca.pem'))
+        with patch.object(measure_load_against_brave, 'certificate_spki', return_value='spki'):
+            command = brave_command(args, '/tmp/profile', replay, 900, 'about:blank')
+        self.assertIn('--headless', command)
+        self.assertIn('--window-size=1024,900', command)
+        self.assertFalse(any(arg.startswith('--window-position=') for arg in command))
 
 
 if __name__ == '__main__':

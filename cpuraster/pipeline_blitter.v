@@ -253,7 +253,7 @@ fn new_pipeline_blitter(mut pixels []u8, row_bytes int, rgb u32, alpha f32, mode
 // new_color_shader_blitter is Create() for SkShaders::Color(): its
 // premultiplied color, then scale_1_float by the paint alpha.
 fn new_color_shader_blitter(mut pixels []u8, row_bytes int, color [4]f32, alpha f32, mode BlendMode) PipelineBlitter {
-	mut c := color
+	mut c := unsafe { color }
 	for i in 0 .. 3 {
 		c[i] = c[i] * c[3]
 	}
@@ -265,7 +265,7 @@ fn new_color_shader_blitter(mut pixels []u8, row_bytes int, color [4]f32, alpha 
 // highp and its result becomes the constant; an opaque result turns
 // source-over into Src.
 fn new_constant_blitter(mut pixels []u8, row_bytes int, premul [4]f32, alpha f32, mode_in BlendMode) PipelineBlitter {
-	mut c := premul
+	mut c := unsafe { premul }
 	black := c[0] == 0 && c[1] == 0 && c[2] == 0 && c[3] == 1
 	white := c[0] == 1 && c[1] == 1 && c[2] == 1 && c[3] == 1
 	if black || white {

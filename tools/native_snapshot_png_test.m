@@ -134,10 +134,62 @@ static void test_parallel_deflate(void)
     puts("PASS two to eight PNG deflate bands, filter bytes, padded rows and serial fallback");
 }
 
-static void test_large_snapshot_png(const char *directory)
+// A page-like capture: a uniform background with text-like blocks. With the
+// compression backend loaded, the repeated-pixel codec encodes it straight
+// from the presented rows instead of the parallel zlib bands.
+static void test_repeated_pixel_snapshot(const char *directory)
 {
     @autoreleasepool {
-        const size_t width = 2051, height = 1541, pitch = width * 4 + 12;
+        const size_t width = 2048, height = 1536, pitch = width * 4 + 12;
+        NSMutableData *pixels = [NSMutableData dataWithLength:pitch * height];
+        for (size_t y = 0; y < height; ++y) {
+            uint8_t *row = (uint8_t *)pixels.mutableBytes + y * pitch;
+            for (size_t x = 0; x < width; ++x) {
+                BOOL ink = (y % 37) > 24 && (y % 37) < 34 && (x % 113) < 71 && ((x * 7 + y * 3) % 5) != 0;
+                row[x * 4] = ink ? (uint8_t)(x * 3 + y) : 0xf6;
+                row[x * 4 + 1] = ink ? (uint8_t)(y * 5) : 0xf6;
+                row[x * 4 + 2] = ink ? (uint8_t)(x ^ y) : 0xef;
+                row[x * 4 + 3] = 255;
+            }
+        }
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+        CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGImageRef image = CGImageCreate(width, height, 8, 32, pitch, srgb,
+            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
+            provider, NULL, true, kCGRenderingIntentDefault);
+        assert(image);
+        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
+        assert(bitmap);
+        bitmap.size = NSMakeSize(width / 2.0, height / 2.0);
+        native_presented_pixels_attach(bitmap, (NativePresentedPixels){pixels.bytes, width, height, pitch});
+        assert(setenv("VOX_DISABLE_OPAQUE_SNAPSHOT_PNG", "1", 1) == 0);
+        NSData *reference = native_encode_snapshot_png(bitmap);
+        assert(unsetenv("VOX_DISABLE_OPAQUE_SNAPSHOT_PNG") == 0);
+        assert(setenv("VOX_DISABLE_PIXEL_RUN_PNG", "1", 1) == 0);
+        NSData *bands = native_encode_snapshot_png(bitmap);
+        assert(unsetenv("VOX_DISABLE_PIXEL_RUN_PNG") == 0);
+        NSData *candidate = native_encode_snapshot_png(bitmap);
+        assert(reference && bands && candidate);
+        assert(![candidate isEqualToData:bands]);
+        NSString *output = [NSString stringWithUTF8String:directory];
+        assert([reference writeToFile:[output stringByAppendingPathComponent:@"repeated-reference.png"] atomically:YES]);
+        assert([candidate writeToFile:[output stringByAppendingPathComponent:@"repeated-candidate.png"] atomically:YES]);
+        CGImageRelease(image);
+        CGColorSpaceRelease(srgb);
+        CGDataProviderRelease(provider);
+#if !__has_feature(objc_arc)
+        [bitmap release];
+#endif
+        printf("PASS repeated-pixel snapshot encoded by the pixel-run codec (%lu bytes, zlib bands %lu)\n",
+            (unsigned long)candidate.length, (unsigned long)bands.length);
+    }
+}
+
+static void test_snapshot_png(const char *directory, size_t width, size_t height,
+    double scale, NSString *name)
+{
+    @autoreleasepool {
+        const size_t pitch = width * 4 + 12;
         NSMutableData *pixels = [NSMutableData dataWithLength:pitch * height];
         for (size_t y = 0; y < height; ++y) {
             uint8_t *row = (uint8_t *)pixels.mutableBytes + y * pitch;
@@ -156,7 +208,7 @@ static void test_large_snapshot_png(const char *directory)
         assert(image);
         NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
         assert(bitmap);
-        bitmap.size = NSMakeSize(width / 2.0, height / 2.0);
+        bitmap.size = NSMakeSize(width / scale, height / scale);
         native_presented_pixels_attach(bitmap, (NativePresentedPixels){pixels.bytes, width, height, pitch});
         NSString *output = [NSString stringWithUTF8String:directory];
         // Run before loading the optional compressor to exercise ImageIO and
@@ -166,9 +218,25 @@ static void test_large_snapshot_png(const char *directory)
         assert(unsetenv("VOX_SERIAL_SNAPSHOT_PNG") == 0);
         NSData *candidate = native_encode_snapshot_png(bitmap);
         assert(reference && candidate && ![reference isEqualToData:candidate]);
-        assert([reference writeToFile:[output stringByAppendingPathComponent:@"large-reference.png"] atomically:YES]);
-        assert([candidate writeToFile:[output stringByAppendingPathComponent:@"large-candidate.png"] atomically:YES]);
+        NSBitmapImageRep *original = [[NSBitmapImageRep alloc] initWithData:reference];
+        NSBitmapImageRep *encoded = [[NSBitmapImageRep alloc] initWithData:candidate];
+        assert(original && encoded);
+        assert(original.pixelsWide == (NSInteger)width && encoded.pixelsWide == (NSInteger)width);
+        assert(original.pixelsHigh == (NSInteger)height && encoded.pixelsHigh == (NSInteger)height);
+        assert(NSEqualSizes(original.size, encoded.size));
+        assert(CFEqual(CGImageGetColorSpace(original.CGImage),
+                       CGImageGetColorSpace(encoded.CGImage)));
+        assert(original.bitsPerPixel == 32 && encoded.bitsPerPixel == 32);
+        for (size_t y = 0; y < height; ++y)
+            assert(!memcmp(original.bitmapData + y * original.bytesPerRow,
+                           encoded.bitmapData + y * encoded.bytesPerRow, width * 4));
+        assert([reference writeToFile:[output stringByAppendingPathComponent:
+            [name stringByAppendingString:@"-reference.png"]] atomically:YES]);
+        assert([candidate writeToFile:[output stringByAppendingPathComponent:
+            [name stringByAppendingString:@"-candidate.png"]] atomically:YES]);
 #if !__has_feature(objc_arc)
+        [original release];
+        [encoded release];
         [bitmap release];
 #endif
         CGImageRelease(image);
@@ -177,13 +245,32 @@ static void test_large_snapshot_png(const char *directory)
     }
 }
 
+static void test_logical_viewport_deflate_threshold(void)
+{
+    const size_t row_bytes = 1024 * 4, pitch = row_bytes + 11, height = 768;
+    uint8_t *pixels = calloc(height, pitch);
+    assert(pixels);
+    VoxSnapshotIDAT chunks[VOX_SNAPSHOT_PNG_MAX_BANDS];
+    unsetenv("VOX_RETAIN_SNAPSHOT_PNG_BAND_THRESHOLD");
+    assert(!native_snapshot_deflate_rows(pixels, row_bytes, height - 1, pitch, chunks));
+    assert(native_snapshot_deflate_rows(pixels, row_bytes, height, pitch, chunks) == 2);
+    free(chunks[0].bytes);
+    free(chunks[1].bytes);
+    assert(setenv("VOX_RETAIN_SNAPSHOT_PNG_BAND_THRESHOLD", "1", 1) == 0);
+    assert(!native_snapshot_deflate_rows(pixels, row_bytes, height, pitch, chunks));
+    assert(unsetenv("VOX_RETAIN_SNAPSHOT_PNG_BAND_THRESHOLD") == 0);
+    free(pixels);
+}
+
 int main(int argc, const char *argv[])
 {
     assert(argc == 2 || argc == 3);
     test_opacity_scan();
     test_large_opacity_scan();
     test_parallel_deflate();
-    test_large_snapshot_png(argv[1]);
+    test_logical_viewport_deflate_threshold();
+    test_snapshot_png(argv[1], 2051, 1541, 2, @"large");
+    test_snapshot_png(argv[1], 1024, 768, 1, @"logical");
     if (argc == 3) {
         assert(dlopen(argv[2], RTLD_NOW | RTLD_GLOBAL));
         typedef size_t (*Compressor)(const void *, size_t, void *, size_t);
@@ -202,6 +289,7 @@ int main(int argc, const char *argv[])
         assert(!compress(input, 0, compressed, sizeof(compressed)));
         assert(!compress(input, 64 * 1024 * 1024 + 1, compressed, sizeof(compressed)));
         assert(!compress(input, sizeof(input), compressed, 0));
+        test_repeated_pixel_snapshot(argv[1]);
         assert(setenv("VOX_LIBDEFLATE_PNG_DIAGNOSTICS", "1", 1) == 0);
     }
     @autoreleasepool {

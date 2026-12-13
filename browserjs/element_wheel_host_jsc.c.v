@@ -64,7 +64,7 @@ pub fn (mut host ElementWheelHost) install(mut runtime Runtime) ! {
 	}, fn [handle] (registry &CanvasElementRegistry) {
 		host := unsafe { &ElementWheelHost(handle) }
 		for key, element in host.elements { registry.set(key, element) }
-	})
+	}, index_owner: handle)
 	runtime.install_event_target_wrapper_provider(EventTargetWrapperProvider{
 		owner:  handle
 		create: fn [handle] (target &dom.EventTarget) !voidptr {

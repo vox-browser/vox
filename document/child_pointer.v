@@ -14,7 +14,7 @@ struct BrowserDocumentPointerHit {
 // CSSOM hit testing stops at the container. Platform pointer input enters the
 // active child instead, preserving that child's client-coordinate space.
 fn browser_document_pointer_hit(document &dom.Document, position page.PixelPoint) BrowserDocumentPointerHit {
-	mut current := document
+	mut current := unsafe { document }
 	mut point := position
 	mut visited := []voidptr{}
 	for {

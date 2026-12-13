@@ -1,5 +1,7 @@
+@[has_globals]
 module css
 
+import os
 import dom
 import platform
 import math
@@ -138,10 +140,12 @@ fn (parser Parser) context_allows_tree_counting_functions() bool {
 }
 
 fn (parser Parser) context_allows_random_functions() bool {
-	// Rust value_parser.rs: CanvasContextGenericValue forbids random().
+	// Canvas values reject random(), including element-backed font values
+	// whose distinct context still permits tree-counting functions.
 	if parser.value_context.len > 0 {
 		first := parser.value_context[0]
-		if first is SpecialContext && first == .canvas_context_generic_value {
+		if first is SpecialContext
+			&& first in [.canvas_context_generic_value, .on_screen_canvas_context_font_value] {
 			return false
 		}
 	}
@@ -192,14 +196,6 @@ fn (parser Parser) calculation_context() CalculationContext {
 				if name in ['scale', 'scalex', 'scaley', 'scalez', 'scale3d', 'rgb', 'rgba', 'hsl',
 					'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color'] {
 					return CalculationContext{}
-				}
-				if name in ['grayscale', 'invert', 'opacity', 'sepia'] {
-					return CalculationContext{
-						accepted_type_ranges: {
-							ValueType.number:     accepted_calculation_range(0, 1)
-							ValueType.percentage: accepted_calculation_range(0, 100)
-						}
-					}
 				}
 				if name in ['brightness', 'contrast', 'saturate'] {
 					return CalculationContext{
@@ -473,7 +469,7 @@ fn (stream ComponentValueStream) has_one_token() bool {
 }
 
 fn parse_component_values_for_value_logic(text string) []ComponentValue {
-	tokens := tokenize_css(text, 'utf-8')
+	tokens := Tokenizer.tokenize_decoded(text)
 	mut state := ValueLogicTokenIndex{}
 	return consume_component_value_list_for_value_logic(tokens, mut state, .end_of_file)
 }
@@ -660,11 +656,14 @@ fn (mut parser Parser) parse_first_property_accepting_numeric_type(property_ids 
 		parser.pop_temporary_value_parsing_context()
 	}
 
-	// Angle/frequency/length/time percentages share one grammar production in
-	// Ladybird. Probe it first whenever the selected property also accepts a
-	// percentage, then fall back to the plain dimension parser.
-	if property_accepts_type(property_id, .percentage) && value_type in [.angle, .frequency, .length,
-		.time] {
+	// Probe a dimension-percentage grammar only when percentages resolve
+	// against that dimension, then fall back to the plain dimension parser.
+	percentage_dimension_matches := if dimension := property_resolves_percentages_relative_to(property_id) {
+		dimension == value_type
+	} else {
+		false
+	}
+	if percentage_dimension_matches && value_type in [.angle, .frequency, .length, .time] {
 		mut percentage_transaction := tokens.clone()
 		mut percentage_value := ?StyleValue(none)
 		match value_type {
@@ -1776,8 +1775,11 @@ fn (mut parser Parser) parse_css_value_for_property_tokens(property_id PropertyI
 		.stroke_miterlimit {
 			return parser.parse_nonnegative_number_value(mut tokens)
 		}
-		.stroke_width, .stroke_dashoffset {
+		.stroke_width {
 			return parser.parse_nonnegative_number_or_length_percentage_value(mut tokens)
+		}
+		.stroke_dashoffset {
+			return parser.parse_number_or_length_percentage_value(mut tokens)
 		}
 		.table_layout {
 			return parser.parse_table_layout_value(mut tokens)
@@ -2322,8 +2324,7 @@ fn (mut parser Parser) parse_value(type_ ValueType, mut tokens ComponentValueStr
 }
 
 pub fn (mut parser Parser) parse_as_type(type_ ValueType) ?StyleValue {
-	mut tokens := ComponentValueStream.new(parser.component_values)
-	return parser.parse_value(type_, mut tokens)
+	return parser.parse_entirely_as_type(type_)
 }
 
 pub fn (mut parser Parser) parse_entirely_as_type(type_ ValueType) ?StyleValue {
@@ -4138,6 +4139,14 @@ fn (mut parser Parser) longhand_initial_first_value(property_id PropertyID) ?Sty
 // Each comma-separated item is a `||` of longhand components. Selection is
 // delegated to the same generated property metadata as standalone values.
 fn (mut parser Parser) parse_coordinating_value_list_shorthand(mut tokens ComponentValueStream, shorthand PropertyID, longhand_ids []PropertyID, reset_only_longhand_ids []PropertyID) ?StyleValue {
+	// A custom identifier claims a keyword only after the other components
+	// have had a chance to consume it (for example, transition: 0.15s ease).
+	custom_ident_longhand := if shorthand == .animation {
+		PropertyID.animation_name
+	} else {
+		PropertyID.transition_property
+	}
+
 	mut longhand_vectors := [][]StyleValue{}
 	for _ in longhand_ids {
 		longhand_vectors << []StyleValue{}
@@ -4158,7 +4167,12 @@ fn (mut parser Parser) parse_coordinating_value_list_shorthand(mut tokens Compon
 			if next.is(.comma) {
 				break
 			}
-			property_and_value := parser.parse_css_value_for_properties(remaining_longhands, mut transaction) or { return none }
+			// The generic component parser tries custom-ident before typed
+			// easings, so probe the other longhands separately first.
+			non_ident_longhands := remaining_longhands.filter(it != custom_ident_longhand)
+			property_and_value := parser.parse_css_value_for_properties(non_ident_longhands, mut transaction) or {
+				parser.parse_css_value_for_properties(remaining_longhands, mut transaction) or { return none }
+			}
 			mut longhand_index := -1
 			for i, longhand_id in longhand_ids {
 				if longhand_id == property_and_value.property {
@@ -7007,7 +7021,7 @@ fn (mut parser Parser) parse_filter_function(name string, function_values []Comp
 			if next.is(.number) {
 				number_token := tokens.consume() or { return none }
 				number := number_token.token().number()
-				if number.is_integer() && number.integer_value() == 0 {
+				if number.value() == 0 {
 					tokens.consume_whitespace()
 					if tokens.has_more_tokens() {
 						return none
@@ -8428,7 +8442,8 @@ fn (mut parser Parser) parse_visibility_value(mut tokens ComponentValueStream) ?
 
 fn (mut parser Parser) parse_white_space_collapse_value(mut tokens ComponentValueStream) ?StyleValue {
 	_ = parser
-	return parse_property_keyword_value(mut tokens, ['collapse', 'discard', 'preserve',
+	// The unsupported discard value must not win over an earlier declaration.
+	return parse_property_keyword_value(mut tokens, ['collapse', 'preserve',
 		'preserve-breaks', 'preserve-spaces', 'break-spaces'])
 }
 
@@ -10477,20 +10492,14 @@ fn (mut parser Parser) parse_anchor_size(mut tokens ComponentValueStream) ?Style
 	if !component_value.is_function_named('anchor-size') {
 		return none
 	}
-	mut valid_property_context := false
+	mut property_context := ?PropertyID(none)
 	for value_context in parser.value_context {
-		match value_context {
-			PropertyID {
-				if !anchor_size_allowed_for_property(value_context) {
-					valid_property_context = false
-					break
-				}
-				valid_property_context = true
-			}
-			else {}
+		if value_context is PropertyID {
+			property_context = value_context
 		}
 	}
-	if !valid_property_context {
+	property_id := property_context or { return none }
+	if !anchor_size_allowed_for_property(property_id) {
 		return none
 	}
 	parser.push_temporary_value_parsing_context(ValueParsingContext(FunctionContext{
@@ -10936,7 +10945,7 @@ fn parse_touch_action_single_keyword_for_value_logic(mut tokens ComponentValueSt
 		return none
 	}
 	ident := to_ascii_lowercase(component_value.token().ident())
-	if ident !in ['pan-x', 'pan-left', 'pan-right', 'pan-y', 'pan-up', 'pan-down'] {
+	if ident !in ['pan-x', 'pan-left', 'pan-right', 'pan-y', 'pan-up', 'pan-down', 'pinch-zoom'] {
 		return none
 	}
 	keyword := keyword_from_string(ident) or { return none }
@@ -10946,60 +10955,48 @@ fn parse_touch_action_single_keyword_for_value_logic(mut tokens ComponentValueSt
 
 fn (mut parser Parser) parse_touch_action_value(mut tokens ComponentValueStream) ?StyleValue {
 	_ = parser
-	// https://www.w3.org/TR/pointerevents/#the-touch-action-css-property
-	// auto | none | [ [ pan-x | pan-left | pan-right ] || [ pan-y | pan-up | pan-down ] ] | manipulation
+	// https://compat.spec.whatwg.org/#touch-action
+	// auto | none | [ [ pan-x | pan-left | pan-right ] || [ pan-y | pan-up | pan-down ] || pinch-zoom ] | manipulation
 	if value := parse_property_keyword_value(mut tokens, ['auto', 'none', 'manipulation']) {
 		return value
 	}
 
 	mut transaction := tokens.clone()
-	mut parsed_values := []StyleValue{}
-	mut has_horizontal := false
-	mut has_vertical := false
-	mut swap_order := false
-
+	mut horizontal := ?Keyword(none)
+	mut vertical := ?Keyword(none)
+	mut pinch_zoom := false
 	for {
 		keyword := parse_touch_action_single_keyword_for_value_logic(mut transaction) or { break }
 		match keyword {
 			.pan_x, .pan_left, .pan_right {
-				if has_horizontal {
-					return none
-				}
-				if has_vertical {
-					swap_order = true
-				}
-				has_horizontal = true
+				if horizontal != none { return none }
+				horizontal = keyword
 			}
 			.pan_y, .pan_up, .pan_down {
-				if has_vertical {
-					return none
-				}
-				has_vertical = true
+				if vertical != none { return none }
+				vertical = keyword
 			}
-			else {
-				return none
+			.pinch_zoom {
+				if pinch_zoom { return none }
+				pinch_zoom = true
 			}
+			else { return none }
 		}
-
-		parsed_values << StyleValue(KeywordStyleValue.create(keyword))
 		transaction.consume_whitespace()
-		if !transaction.has_more_tokens() {
-			break
-		}
+		if !transaction.has_more_tokens() { break }
 	}
-
 	transaction.consume_whitespace()
-	if transaction.has_more_tokens() || parsed_values.len == 0 {
+	if transaction.has_more_tokens() || (horizontal == none && vertical == none && !pinch_zoom) {
 		return none
 	}
-	if swap_order && parsed_values.len == 2 {
-		first := parsed_values[0]
-		parsed_values[0] = parsed_values[1]
-		parsed_values[1] = first
-	}
 
+	// Specified values retain their list, in canonical x/y/pinch order.
+	mut values := []StyleValue{}
+	if keyword := horizontal { values << StyleValue(KeywordStyleValue.create(keyword)) }
+	if keyword := vertical { values << StyleValue(KeywordStyleValue.create(keyword)) }
+	if pinch_zoom { values << StyleValue(KeywordStyleValue.create(.pinch_zoom)) }
 	tokens = transaction
-	return StyleValue(StyleValueList.create(parsed_values, .space, .yes))
+	return StyleValue(StyleValueList.create(values, .space, .yes))
 }
 
 // https://drafts.csswg.org/css-borders-4/#typedef-corner-shape-value
@@ -11900,6 +11897,15 @@ fn (mut parser Parser) parse_auto_or_nonnegative_length_percentage_value(mut tok
 fn (mut parser Parser) parse_auto_or_length_percentage_value(mut tokens ComponentValueStream) ?StyleValue {
 	mut transaction := tokens.clone()
 	if value := parse_property_keyword_value(mut transaction, ['auto']) {
+		tokens = transaction
+		return value
+	}
+	return parser.parse_length_percentage_value(mut tokens)
+}
+
+fn (mut parser Parser) parse_number_or_length_percentage_value(mut tokens ComponentValueStream) ?StyleValue {
+	mut transaction := tokens.clone()
+	if value := parser.parse_number_value(mut transaction) {
 		tokens = transaction
 		return value
 	}
@@ -13922,6 +13928,18 @@ fn (mut parser Parser) parse_descriptor_value_tokens(at_rule_id AtRuleID, descri
 		// descriptors do not. @function result/custom descriptors explicitly opt
 		// in because their values are substituted when the function is invoked.
 		if at_rule_id != .function_rule {
+			rule_name := match at_rule_id {
+				.font_face { '@font-face' }
+				.page { '@page' }
+				.counter_style { '@counter-style' }
+				.function_rule { '@function' }
+			}
+			parser_report_error(ParsingError(InvalidPropertyError{
+				rule_name: rule_name
+				property_name: descriptor_id_to_string(descriptor_id)
+				value_string: serialize_a_series_of_component_values(descriptor_values)
+				description: 'ASFs are not supported in this descriptor'
+			}))
 			return none
 		}
 		return StyleValue(UnresolvedStyleValue.create_with_presence(descriptor_values, substitution_presence, none))
@@ -15462,7 +15480,9 @@ fn (mut parser Parser) parse_color_stop_list(mut tokens ComponentValueStream, an
 		}
 		elements << parsed.element
 	}
-	if elements.len < 2 {
+	// A color with two positions supplies two stops, even when it is the
+	// only color written in the gradient.
+	if elements.len == 1 && elements[0].color_stop.second_position == none {
 		return none
 	}
 	return elements
@@ -15762,35 +15782,78 @@ fn (mut parser Parser) parse_conic_gradient_function(function_name string, mut t
 __global (
 	css_parsed_value_cache         = map[int]map[string]StyleValue{}
 	css_parsed_value_cache_enabled bool
+	css_parsed_value_cache_storage &platform.Arena = unsafe { nil }
 )
 
 fn begin_parsed_value_cache() {
-	// map.clear() leaves values in its scanned backing storage. Detach the
-	// previous traversal's parsed values, including any retained image owners.
-	css_parsed_value_cache = map[int]map[string]StyleValue{}
+	$if prealloc {
+		if !platform.arena_thread_is_current() { return }
+		if css_parsed_value_cache_enabled { end_parsed_value_cache() }
+		if css_parsed_value_cache_storage == unsafe { nil } {
+			persistent := platform.enter_persistent()
+			css_parsed_value_cache_storage = platform.new_arena('CSS parsed value lookup')
+			platform.leave_persistent(persistent)
+		}
+		mut storage := css_parsed_value_cache_storage
+		entry := storage.enter()
+		css_parsed_value_cache = map[int]map[string]StyleValue{}
+		storage.leave(entry)
+	} $else {
+		css_parsed_value_cache = map[int]map[string]StyleValue{}
+	}
 	css_parsed_value_cache_enabled = true
 }
 
 fn end_parsed_value_cache() {
+	$if prealloc {
+		if !platform.arena_thread_is_current() { return }
+	}
+	was_enabled := css_parsed_value_cache_enabled
 	css_parsed_value_cache_enabled = false
+	// map.clear() leaves values in its scanned backing storage. Detach the
+	// previous traversal's parsed values, including any retained image owners.
 	css_parsed_value_cache = map[int]map[string]StyleValue{}
+	$if prealloc {
+		if was_enabled && css_parsed_value_cache_storage != unsafe { nil } {
+			mut storage := css_parsed_value_cache_storage
+			storage.reset()
+		}
+	}
+}
+
+fn parsed_value_cache_available() bool {
+	$if prealloc {
+		return platform.arena_thread_is_current() && css_parsed_value_cache_enabled
+	}
+	return css_parsed_value_cache_enabled
 }
 
 pub fn parse_css_value_logic(property_id PropertyID, text string) ?StyleValue {
-	if css_parsed_value_cache_enabled {
+	if parsed_value_cache_available() {
 		key := int(property_id)
 		if cached := css_parsed_value_cache[key][text] {
 			return cached
 		}
-		// The process-wide cache keeps the parsed value and its text.
+		// Returned parsed values can become part of a live style. Only the
+		// traversal's lookup tables and keys belong to the resettable storage.
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		owned_text := text.clone()
-		value := parse_css_value_in_workspace(ParsingParams{}, property_id, owned_text)?
+		owned_input := $if prealloc { text } $else { text.clone() }
+		value := parse_css_value_in_workspace(ParsingParams{}, property_id, owned_input)?
+		mut lookup := platform.ArenaEntry{}
+		$if prealloc {
+			// Parsing may service a nested style update through a checkpoint.
+			// An ended cache must stay empty after the outer parse resumes.
+			if !parsed_value_cache_available() { return value }
+			lookup = css_parsed_value_cache_storage.enter()
+		}
 		if key !in css_parsed_value_cache {
 			css_parsed_value_cache[key] = map[string]StyleValue{}
 		}
-		css_parsed_value_cache[key][owned_text] = value
+		css_parsed_value_cache[key][text] = value
+		$if prealloc {
+			css_parsed_value_cache_storage.leave(lookup)
+		}
 		return value
 	}
 	return parse_css_value_in_workspace(ParsingParams{}, property_id, text)
@@ -15839,7 +15902,7 @@ fn set_style_sheet_on_dom_style_value(value &dom.StyleValue, style_sheet ?&CSSSt
 }
 
 fn dom_style_value_from_value_logic(value StyleValue) &dom.StyleValue {
-	if entry := reusable_scalar_dom_box(&value) {
+	if entry := reusable_scalar_dom_box(value) {
 		return &dom.StyleValue{css_text: entry.value.css_text, css_value_handle: entry.value.css_value_handle}
 	}
 	return dom_style_value_from_value_logic_uncached(value)
@@ -15886,7 +15949,8 @@ fn serialize_dom_integer_length(value LengthStyleValue) ?string {
 		start--
 		buffer[start] = `-`
 	}
-	return unsafe { tos(&buffer[start], buffer.len - start).clone() }
+	// Passing the array as a buffer keeps its address local to this call.
+	return unsafe { tos(&u8(buffer) + start, buffer.len - start).clone() }
 }
 
 fn serialize_dom_style_value(value StyleValue) string {
@@ -15929,6 +15993,29 @@ fn typed_style_value_logic_from_dom(value &dom.StyleValue) ?StyleValue {
 		return unsafe { (&TypedStyleValueBox(value.css_value_handle)).value }
 	}
 	return none
+}
+
+// Same-binary control: layout-built style values stay text-only, so every
+// read parses their text again.
+const text_only_layout_style_values = os.getenv('VOX_TEXT_ONLY_LAYOUT_STYLE_VALUES') != ''
+
+// A style value given as text, carrying the typed value that
+// style_value_logic_from_dom() would parse from that text on every read.
+// Text that does not parse stays text-only, as before.
+pub fn dom_style_value_from_text(property_id PropertyID, text string) &dom.StyleValue {
+	if !text_only_layout_style_values {
+		if parsed := parse_css_value_logic(property_id, text) {
+			return &dom.StyleValue{
+				css_text:         text
+				css_value_handle: voidptr(&TypedStyleValueBox{
+					value: parsed
+				})
+			}
+		}
+	}
+	return &dom.StyleValue{
+		css_text: text
+	}
 }
 
 fn style_value_logic_from_dom(property_id PropertyID, value &dom.StyleValue) ?StyleValue {

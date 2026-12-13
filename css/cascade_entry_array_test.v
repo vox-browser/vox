@@ -48,25 +48,36 @@ fn test_cascade_entry_arrays_preserve_priority_layers_origins_and_shadow_source(
  source := &dom.StyleValue{css_text:'source'}
  mut cascaded := CascadedProperties.new()
  cascaded.set_property(.width,first,.yes,.author,'base',voidptr(source),shadow)
- cascaded.set_property(.width,second,.no,.author,'base',unsafe{nil},none)
+ // A normal declaration cannot replace an important one of its own context.
+ cascaded.set_property(.width,second,.no,.author,'base',unsafe{nil},shadow)
  assert cascaded.property(.width)? == first
  assert cascaded.property_source(.width) == voidptr(source)
  assert cascaded.property_source_shadow_root(.width)? == shadow
+ // Another shadow context keeps its own entry, even in the same origin and layer.
  cascaded.set_property(.width,second,.yes,.author,'base',unsafe{nil},none)
- assert entry_array_test_entries(cascaded,PropertyID.width).len == 1
+ assert entry_array_test_entries(cascaded,PropertyID.width).len == 2
  assert cascaded.property(.width)? == second
  assert cascaded.property_source(.width) == unsafe{nil}
  assert cascaded.property_source_shadow_root(.width) == none
+ // A replacement was applied last, so it moves to the front of the winners.
+ cascaded.set_property(.width,second,.yes,.author,'base',voidptr(source),shadow)
+ assert entry_array_test_entries(cascaded,PropertyID.width).len == 2
+ assert cascaded.property(.width)? == second
+ assert cascaded.property_source(.width) == voidptr(source)
+ assert cascaded.property_source_shadow_root(.width)? == shadow
  cascaded.set_property(.width,first,.no,.user,'base',voidptr(source),shadow)
  cascaded.set_property(.width,second,.no,.author,'other',unsafe{nil},none)
- assert entry_array_test_entries(cascaded,PropertyID.width).len == 3
+ assert entry_array_test_entries(cascaded,PropertyID.width).len == 4
  for _ in 0 .. 3 {
   gc_collect()
   entries := entry_array_test_entries(cascaded,PropertyID.width)
   assert entries[0].origin == .author && entries[0].property.important == .yes
-  assert entries[1].origin == .user && entries[1].source == voidptr(source)
+  assert entries[0].source_shadow_root == none
+  assert entries[1].origin == .author && entries[1].source == voidptr(source)
   assert entries[1].source_shadow_root? == shadow
-  assert entries[2].layer_name? == 'other'
+  assert entries[2].origin == .user && entries[2].source == voidptr(source)
+  assert entries[2].source_shadow_root? == shadow
+  assert entries[3].layer_name? == 'other'
  }
 }
 fn test_cascade_entry_arrays_handle_stored_empty_arrays_and_stale_presence_byte() {

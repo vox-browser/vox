@@ -47,7 +47,6 @@ fn patch_linux_module(package string, source string) !string {
 	}
 	if package in ['gg', 'net/openssl'] { text = pointer_casts(text)!.replace('usize(', 'uint(') }
 	if package == 'gg' {
-		text = text.replace('\tdesc := sapp.create_desc()\n', '\tmut desc := sapp.create_desc()\n\tif desc.sampler_pool_size < desc.image_pool_size {\n\t\tdesc.sampler_pool_size = desc.image_pool_size\n\t}\n')
 		text = private_helper(text, 'gg_fail_fn')!
 		text = condition_helpers(text, ['gg_poison_gfx_render_owner'], 'gg_multiwindow ? || test')!
 		recorder := ['screenshot_stdout_payload', 'emit_recorded_frame_to_stdout',
@@ -131,6 +130,7 @@ fn stage_linux_module(source string, target string, package string) ! {
 	mkdir(target)!
 	mut expected := []string{}
 	mut fontstash := false
+	image_samplers := package == 'gg' && os.is_file(join(source, 'image.c.v'))
 	for path in files(source)! {
 		if path.ends_with('_test.v') { continue }
 		name := relative(path, source)
@@ -143,6 +143,7 @@ fn stage_linux_module(source string, target string, package string) ! {
 				text = patch_fontstash(text)!
 				fontstash = true
 			}
+			if image_samplers { text = patch_gg_image_samplers(name, text)! }
 			write_changed(destination, text)!
 		} else {
 			link_to(destination, real(path))!
@@ -153,17 +154,21 @@ fn stage_linux_module(source string, target string, package string) ! {
 		write_changed(join(target, 'vox_fontstash_callbacks.h'), read(join(root_dir(), 'tools/linux_fontstash_callbacks.h'))!)!
 	}
 	if package == 'gg' {
+		if image_samplers {
+			expected << gg_image_sampler_module
+			stage_gg_image_sampler_helper(target)!
+		}
 		// The portable canvas needs clip eligibility without the Metal image
 		// upload implementation that UI2 stages for the macOS GPU backend.
-		expected << 'canvas/vox_document_clip.v'
-		write_changed(join(target, 'canvas/vox_document_clip.v'),
+		expected << 'canvas/document_clip.v'
+		write_changed(join(target, 'canvas/document_clip.v'),
 			read(join(root_dir(), 'tools/ui2/gg_document_clip.v'))!)!
 		if os.is_file(join(target, 'canvas/gpu_context.v')) {
 			gg_repair_patches(join(target, 'canvas'), 'prepare_gg_gl_msaa_resolve')!
 			gg_repair_patches(join(target, 'canvas'), 'prepare_gg_document_gradient_hole')!
 			gg_repair_patches(join(target, 'canvas'), 'prepare_gg_conical_gradient')!
-			expected << 'canvas/vox_document_surface.v'
-			write_changed(join(target, 'canvas/vox_document_surface.v'),
+			expected << 'canvas/document_surface.v'
+			write_changed(join(target, 'canvas/document_surface.v'),
 				read(join(root_dir(), 'tools/ui2/gg_document_surface.v'))!)!
 		}
 	}

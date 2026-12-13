@@ -1,3 +1,4 @@
+@[has_globals]
 module layout
 
 import os
@@ -30,7 +31,8 @@ fn grid_auto_height_seed_is_closed(root &Node) bool {
 	mut inputs := []RetainedInlineInput{}
 	mut rejected := map[u64]bool{}
 	if !collect_grid_measurement_inputs(root, mut inputs, mut rejected)
-		|| !grid_measurement_external_heights_are_unused(inputs) { return false }
+		|| measurement_inputs_have_text_controls(inputs)
+		|| !grid_measurement_external_heights_are_unused(inputs, false) { return false }
 	return true
 }
 

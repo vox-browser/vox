@@ -85,6 +85,15 @@ fn test_synchronous_send_waits_for_real_pending_fetch_and_streamed_eof() {
 	assert request.events[request.events.len - 2].loaded() == 11
 	assert request.events[request.events.len - 2].total() == 11
 	assert !request.timeout_timer_active
+
+	// Scripts can hold the first result while reusing the request.
+	first_response := request.response_text()!
+	request.open('GET', '/sync-stream-again', false, none, none)!
+	assert request.response_text()! == ''
+	request.send()!
+	assert state.requests.len == 2
+	assert request.response_text()! == first_response
+	assert request.events[request.events.len - 2].loaded() == 11
 }
 
 fn test_synchronous_send_throws_fetch_errors_without_async_progress_events() {

@@ -12,7 +12,7 @@ fn test_symbol_constructor_metadata_links_static_methods_and_well_known_symbols(
 	constructor := realm.symbol_constructor_record()
 	prototype := realm.symbol_prototype_record()
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'Symbol'
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 	assert constructor.internal_get_prototype_of()? == realm.function_prototype_record()
 	assert Value.from_object(constructor).is_constructor() // pinned upstream has_constructor()
 	mut expected_keys := ['prototype', 'for', 'keyFor']
@@ -31,7 +31,7 @@ fn test_symbol_constructor_metadata_links_static_methods_and_well_known_symbols(
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		method := descriptor.value?.as_object()
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-		assert method.get(mut vm, PropertyName.from_str('length'))!.number == 1
+		assert method.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 		assert method.internal_get_prototype_of()? == realm.function_prototype_record()
 	}
 	for index, name in well_known_symbol_names {
@@ -113,9 +113,9 @@ fn test_symbol_constructor_coercion_and_brand_errors_restore_context_and_constru
 	argument.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_primitive()),
 		Value.from_object(coercion.object), 7)
 	if _ := call(mut vm, function, js_null(), [Value.from_object(argument)]) { assert false }
-	else { assert thrown_value(err).number == 17 }
+	else { assert thrown_value(err).as_double() == 17 }
 	if _ := symbol_constructor_method(mut vm, realm, 'for', [Value.from_object(argument)]) { assert false }
-	else { assert thrown_value(err).number == 17 }
+	else { assert thrown_value(err).as_double() == 17 }
 	assert trace.calls == 2
 	if _ := construct(mut vm, function, [Value.from_object(argument)], none) { assert false }
 	else {

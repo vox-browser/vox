@@ -54,14 +54,14 @@ fn test_number_exponential_exact_upstream_rounding_shortest_forms_and_extreme_ex
 	parent := Object.create(vm.realm(), none)
 	for fixture in cases {
 		decimal := fn [fixture] (number f64) NumberDecimalExponentialForm {
-			assert number == fixture.number
+			assert number == fixture.as_double()
 			return NumberDecimalExponentialForm{
 				fraction: fixture.fraction
 				exponent: fixture.exponent
 			}
 		}
 		for negative in [false, true] {
-			number := if negative { -fixture.number } else { fixture.number }
+			number := if negative { -fixture.as_double() } else { fixture.as_double() }
 			wrapper := NumberObject.create(vm.realm(), number, parent)
 			for receiver in [Value.from_f64(number), Value.from_object(wrapper.object)] {
 				mut arguments := []Value{}
@@ -113,7 +113,7 @@ fn test_number_precision_exact_candidates_on_both_sides_of_decimal_powers() {
 	]
 	for fixture in cases {
 		decimal := fn [fixture] (number f64) NumberDecimalExponentialForm {
-			assert number == fixture.number
+			assert number == fixture.as_double()
 			return NumberDecimalExponentialForm{
 				fraction: fixture.fraction
 				exponent: fixture.exponent
@@ -121,9 +121,9 @@ fn test_number_precision_exact_candidates_on_both_sides_of_decimal_powers() {
 		}
 		for negative in [false, true] {
 			result := number_scientific_call(mut vm, false, decimal, Value.from_f64(if negative {
-				-fixture.number
+				-fixture.as_double()
 			} else {
-				fixture.number
+				fixture.as_double()
 			}), [Value.from_i32(fixture.digits)])!
 			assert result.as_string().str() == (if negative {
 				'-'
@@ -167,7 +167,7 @@ fn test_number_scientific_brand_conversion_range_order_zero_and_nonfinite_skip_d
 			{
 				assert false
 			} else {
-				assert thrown_value(err).number == 77
+				assert thrown_value(err).as_double() == 77
 			}
 			for digits in [f64(-1), f64(101), math.inf(1), math.inf(-1)] {
 				if !Value.from_f64(number).is_finite_number() {

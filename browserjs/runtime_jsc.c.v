@@ -45,6 +45,9 @@ fn C.JSStringGetMaximumUTF8CStringSize(value voidptr) uint
 fn C.JSStringGetUTF8CString(value voidptr, buffer &char, buffer_size uint) uint
 fn C.vox_browserjs_source_utf8_string(bytes &u8, length uint) voidptr
 fn C.vox_browserjs_create_agent_context(worker_global i32) voidptr
+fn C.vox_browserjs_retain_agent_group() voidptr
+fn C.vox_browserjs_warm_agent_group(group voidptr, script voidptr) int
+fn C.JSContextGroupRelease(group voidptr)
 
 fn js_string_to_v(context voidptr, value voidptr) !string {
 	mut exception := unsafe { nil }
@@ -102,6 +105,27 @@ fn create_javascript_core_context(worker_global bool) voidptr {
 	return context
 }
 
+// retain_agent_group creates the calling thread's JavaScriptCore agent group,
+// which that thread's runtimes share, and returns it retained for
+// warm_agent_group() on another thread. Call it on the thread that will run
+// the runtimes: the group's deferred work belongs to that thread's run loop.
+pub fn retain_agent_group() voidptr {
+	return C.vox_browserjs_retain_agent_group()
+}
+
+// warm_agent_group parses a host factory's constant source into the group's
+// code cache from any thread, then releases the retained group. A runtime of
+// the owning thread that evaluates the same text through evaluate_host_value()
+// reuses the parsed program and the factory's compiled body.
+pub fn warm_agent_group(group voidptr, source string) bool {
+	if group == unsafe { nil } { return false }
+	defer { C.JSContextGroupRelease(group) }
+	script := js_source_string(source)
+	if script == unsafe { nil } { return false }
+	defer { C.JSStringRelease(script) }
+	return C.vox_browserjs_warm_agent_group(group, script) != 0
+}
+
 fn create_javascript_core_shared_context() voidptr {
 	return C.vox_browserjs_create_agent_context(2)
 }
@@ -147,24 +171,29 @@ fn evaluate_javascript_core_text(context voidptr, source ScriptSource, stringify
 	positioned_syntax_errors bool, temporary bool, owner &Runtime) !TemporaryText {
 	load_instruction_stage := processmetrics.begin_javascript_instruction_stage()
 	defer { load_instruction_stage.finish() }
-	// Both engines must consume the entire same UTF-16 input, including NULs.
-	script := js_source_string(source.code)
-	if script == unsafe { nil } {
-		return error('JavaScriptCore source-string creation failed')
-	}
-	defer {
+	mut exception := unsafe { nil }
+	mut value := unsafe { nil }
+	// A fetch worker may already have decoded and parsed this external script
+	// into the same VM (javascript_core_preparse.h).
+	preparsed := if temporary { unsafe { nil } } else { take_javascript_core_preparse(context, source) }
+	if preparsed != unsafe { nil } {
+		value = evaluate_javascript_core_preparse(context, preparsed, &exception)
+	} else {
+		// Both engines must consume the entire same UTF-16 input, including NULs.
+		script := js_source_string(source.code)
+		if script == unsafe { nil } {
+			return error('JavaScriptCore source-string creation failed')
+		}
+		source_url := js_source_string(source.url)
+		if source_url == unsafe { nil } {
+			C.JSStringRelease(script)
+			return error('JavaScriptCore source-URL creation failed')
+		}
+		value = C.vox_jsc_JSEvaluateScript(context, script, unsafe { nil }, source_url, source.starting_line,
+			&exception)
+		C.JSStringRelease(source_url)
 		C.JSStringRelease(script)
 	}
-	source_url := js_source_string(source.url)
-	if source_url == unsafe { nil } {
-		return error('JavaScriptCore source-URL creation failed')
-	}
-	defer {
-		C.JSStringRelease(source_url)
-	}
-	mut exception := unsafe { nil }
-	value := C.vox_jsc_JSEvaluateScript(context, script, unsafe { nil }, source_url, source.starting_line,
-		&exception)
 	if exception != unsafe { nil } {
 		message := js_exception_message(context, exception)
 		// Evaluation validates the entire program before running any statement.

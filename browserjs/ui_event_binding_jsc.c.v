@@ -42,6 +42,36 @@ fn (mut runtime Runtime) install_ui_event_binding() ! {
 		'constructor')!)!
 }
 
+fn (mut runtime Runtime) install_focus_event_binding() ! {
+	mut binding := runtime.event_binding()!
+	owner := voidptr(&runtime)
+	construct := runtime.make_native_value_host_function('FocusEvent', 1, fn [owner] (receiver voidptr, args []voidptr) !voidptr {
+		mut runtime := unsafe { &Runtime(owner) }
+		if args.len != 2 { return runtime.event_binding_type_error('Missing internal FocusEvent constructor arguments') }
+		type_ := runtime.binding_dom_string(args[0])!
+		init := runtime.ui_event_dictionary(args[1])!
+		related := runtime.mouse_event_native_related_target(runtime.ui_event_dictionary_member(args[1], 'relatedTarget')!)!
+		event := dom.FocusEvent.construct_impl(type_, dom.FocusEventInit{
+			UIEventInit: init
+			related_target: if related != unsafe { nil } { ?&dom.EventTarget(related) } else { none }
+		})!
+		runtime.bind_constructed_ui_event(receiver, unsafe { &dom.Event(event) })!
+		return C.vox_jsc_JSValueMakeUndefined(runtime.context)
+	})!
+	related_target := runtime.make_native_value_host_accessor('relatedTarget', false, fn [owner] (receiver voidptr, _ []voidptr) !voidptr {
+		mut runtime := unsafe { &Runtime(owner) }
+		event := runtime.native_event(receiver)!
+		if event.interface_ != .focus_event { return runtime.event_binding_type_error('Illegal FocusEvent receiver') }
+		if target := event.related_target() { return runtime.javascript_event_target(target, none) }
+		return C.vox_jsc_JSValueMakeNull(runtime.context)
+	})!
+	factory := runtime.evaluate_host_value(focus_event_bootstrap())!
+	defer { runtime.release_javascript_value(factory) }
+	global := C.JSContextGetGlobalObject(runtime.context)
+	binding.focus_event_prototype = runtime.retain_javascript_value(runtime.call_javascript_function(factory,
+		global, [binding.ui_event_constructor, global, construct, related_target])!)!
+}
+
 fn (runtime &Runtime) ui_event_owning_window() !&html.WindowModel {
 	settings := runtime.scripting_settings_ or {
 		return runtime.event_binding_type_error('UIEvent view requires an owning Window')
@@ -110,6 +140,33 @@ fn (runtime &Runtime) ui_event_argument(args []voidptr, index int) voidptr {
 	return C.vox_jsc_JSValueMakeUndefined(runtime.context)
 }
 
+fn (mut runtime Runtime) ui_event_dictionary(dictionary voidptr) !dom.UIEventInit {
+	// Web IDL visits inherited dictionary members first, converting each
+	// member before it reads the next one.
+	bubbles := runtime.event_binding_bool_property(dictionary, 'bubbles', false)!
+	cancelable := runtime.event_binding_bool_property(dictionary, 'cancelable', false)!
+	composed := runtime.event_binding_bool_property(dictionary, 'composed', false)!
+	detail_value := runtime.ui_event_dictionary_member(dictionary, 'detail')!
+	detail := if C.JSValueIsUndefined(runtime.context, detail_value) { 0 } else { runtime.ui_event_long(detail_value)! }
+	view := runtime.ui_event_native_view(runtime.ui_event_dictionary_member(dictionary, 'view')!)!
+	return dom.UIEventInit{
+		EventInit: dom.EventInit{bubbles: bubbles, cancelable: cancelable, composed: composed}
+		detail: detail
+		view: view
+	}
+}
+
+fn (mut runtime Runtime) bind_constructed_ui_event(receiver voidptr, event &dom.Event) ! {
+	if settings := runtime.scripting_settings_ {
+		mut native_event := unsafe { &dom.Event(event) }
+		native_event.set_time_stamp(highresolutiontime.current_high_resolution_time(highresolutiontime.TimeOriginContext{
+			time_origin:                      settings.time_origin()
+			cross_origin_isolated_capability: settings.cross_origin_isolated_capability() == .yes
+		}))
+	}
+	runtime.bind_event(receiver, event)!
+}
+
 fn (mut runtime Runtime) ui_event_binding_call(method string, receiver voidptr, args []voidptr) !voidptr {
 	context := runtime.context
 	if method == 'construct' {
@@ -117,34 +174,8 @@ fn (mut runtime Runtime) ui_event_binding_call(method string, receiver voidptr, 
 			return runtime.event_binding_type_error('Missing internal UIEvent constructor arguments')
 		}
 		type_ := runtime.binding_dom_string(args[0])!
-		// Convert inherited dictionaries before this dictionary's members, each
-		// in lexicographic order. Author getters and coercions run exactly once.
-		bubbles := runtime.event_binding_bool_property(args[1], 'bubbles', false)!
-		cancelable := runtime.event_binding_bool_property(args[1], 'cancelable', false)!
-		composed := runtime.event_binding_bool_property(args[1], 'composed', false)!
-		detail_value := runtime.ui_event_dictionary_member(args[1], 'detail')!
-		detail := if C.JSValueIsUndefined(context, detail_value) {
-			0
-		} else {
-			runtime.ui_event_long(detail_value)!
-		}
-		view := runtime.ui_event_native_view(runtime.ui_event_dictionary_member(args[1], 'view')!)!
-		mut event := dom.UIEvent.construct_impl(type_, dom.UIEventInit{
-			EventInit: dom.EventInit{
-				bubbles:    bubbles
-				cancelable: cancelable
-				composed:   composed
-			}
-			detail:    detail
-			view:      view
-		})!
-		if settings := runtime.scripting_settings_ {
-			event.set_time_stamp(highresolutiontime.current_high_resolution_time(highresolutiontime.TimeOriginContext{
-				time_origin:                      settings.time_origin()
-				cross_origin_isolated_capability: settings.cross_origin_isolated_capability() == .yes
-			}))
-		}
-		runtime.bind_event(receiver, unsafe { &dom.Event(event) })!
+		event := dom.UIEvent.construct_impl(type_, runtime.ui_event_dictionary(args[1])!)!
+		runtime.bind_constructed_ui_event(receiver, unsafe { &dom.Event(event) })!
 		return C.vox_jsc_JSValueMakeUndefined(context)
 	}
 	// A genuine Event wrapper is insufficient: this receiver must own a UIEvent

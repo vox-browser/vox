@@ -3,6 +3,7 @@ module main
 import dom
 import platform
 import stbi
+import yuv
 
 // The decoder's inflate buffers and intermediate channel planes have no
 // readers after the final pixel copy. Under -prealloc, image.free() alone does
@@ -27,7 +28,7 @@ fn browser_decode_stb_raster_bytes(bytes []u8) !&dom.Bitmap_ {
 	unsafe {
 		vmemcpy(pixels.data, image.data, pixels.len)
 	}
-	return &dom.Bitmap_{
+	bitmap := &dom.Bitmap_{
 		width: image.width
 		height: image.height
 		pitch: image.width * 4
@@ -35,5 +36,8 @@ fn browser_decode_stb_raster_bytes(bytes []u8) !&dom.Bitmap_ {
 		// stb preserves the encoded top-to-bottom scanline order. Keep the
 		// native image bridge from reflecting those rows as Quartz storage.
 		native_rows_are_top_down: true
+	}
+	return browser_orient_image_bitmap(bitmap, yuv.jpeg_exif_orientation(bytes) or { 1 }) or {
+		return error('Invalid JPEG orientation buffer')
 	}
 }

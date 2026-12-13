@@ -266,7 +266,9 @@ pub mut:
 	text_align                                CanvasTextAlign = .start
 	text_baseline                             CanvasTextBaseline = .alphabetic
 	direction                                 CanvasDirection = .inherit
-	// CSS::Length letter_spacing (default 0px); represented as px in this port.
+	// Keep the parsed length so calc() and font-relative values can be resolved
+	// against the current drawing font each time text is prepared.
+	letter_spacing_value  ?css.StyleValue
 	letter_spacing_px     f64
 	letter_spacing_string string = '0px'
 	font_string                 string = '10px sans-serif'

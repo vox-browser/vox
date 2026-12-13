@@ -23,7 +23,7 @@ pub fn string_prototype_repeat(mut vm VM) !Value {
 	}
 	mut units := []u16{}
 	for _ in 0 .. int(count) {
-		units << text.utf16.data
+		units << text.utf16.as_slice()
 	}
-	return Value.from_string(vm.create_string(Utf16String{ data: units }))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(units)))
 }

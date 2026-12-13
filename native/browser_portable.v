@@ -5,6 +5,11 @@ import platform
 import sokol.sapp
 import time
 
+$if linux {
+	fn C.sapp_set_present_on_demand(bool) bool
+	fn C.sapp_request_present()
+}
+
 $if linux || windows {
 	#include "@VMODROOT/native/include/native_browser_portable.h"
 

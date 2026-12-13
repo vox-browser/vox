@@ -50,8 +50,8 @@ fn array_constructor_from(mut vm VM) !Value {
 
 fn array_from_create(mut vm VM, constructor Value, length ?u64) !&Object {
 	if constructor.is_constructor() {
-		arguments := if count := length { [Value.from_f64(f64(count))] } else { []Value{} }
-		return construct(mut vm, constructor, arguments, none)
+		argument_values := if count := length { [Value.from_f64(f64(count))] } else { []Value{} }
+		return construct(mut vm, constructor, argument_values, none)
 	}
 	return ArrayObject.create(mut vm, vm.realm(), length or { 0 }, vm.realm().array_prototype_record())!.object
 }

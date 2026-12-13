@@ -321,7 +321,7 @@ pub fn (mut c CanvasPath) arc(x f64, y f64, radius f64, start_angle f64, end_ang
 pub fn (mut c CanvasPath) ellipse(x f64, y f64, radius_x f64, radius_y f64, rotation f64, start_angle_in f64, end_angle_in f64, counter_clockwise_in bool) ! {
 	mut start_angle := start_angle_in
 	mut end_angle := end_angle_in
-	mut counter_clockwise := counter_clockwise_in
+	counter_clockwise := counter_clockwise_in
 	// 1. If any argument is infinite or NaN, return.
 	if !is_finite(x) || !is_finite(y) || !is_finite(radius_x) || !is_finite(radius_y)
 		|| !is_finite(rotation) || !is_finite(start_angle) || !is_finite(end_angle) {
@@ -344,18 +344,12 @@ pub fn (mut c CanvasPath) ellipse(x f64, y f64, radius_x f64, radius_y f64, rota
 		return
 	}
 	tau := math.pi * 2
-	// Full-circumference cases: whole ellipse, or a non-zero whole number of turns.
-	if (!counter_clockwise && (end_angle - start_angle) >= tau)
+	// Keep the caller's start point and winding direction for whole ellipses.
+	whole_circumference := (!counter_clockwise && (end_angle - start_angle) >= tau)
 		|| (counter_clockwise && (start_angle - end_angle) >= tau)
-		|| (start_angle != end_angle && math.fmod(start_angle - end_angle, tau) == 0) {
-		start_angle = 0
-		// FIXME: mirrors the C++ fudge to work around elliptical_arc_to near-coincident endpoints.
-		end_angle = tau * 0.9999
-		counter_clockwise = false
-	} else {
-		start_angle = math.fmod(start_angle, tau)
-		end_angle = math.fmod(end_angle, tau)
-	}
+		|| (start_angle != end_angle && math.fmod(start_angle - end_angle, tau) == 0)
+	start_angle = math.fmod(start_angle, tau)
+	end_angle = math.fmod(end_angle, tau)
 	sin_rotation := math.sin(rotation)
 	cos_rotation := math.cos(rotation)
 	resolve_point_with_angle := fn [radius_x, radius_y, sin_rotation, cos_rotation, x, y] (angle f64) FloatPoint {
@@ -378,21 +372,24 @@ pub fn (mut c CanvasPath) ellipse(x f64, y f64, radius_x f64, radius_y f64, rota
 		return FloatPoint{relative_rotated_x_position + x, relative_rotated_y_position + y}
 	}
 	start_point := resolve_point_with_angle(start_angle)
-	end_point := resolve_point_with_angle(end_angle)
-	mut delta_theta := if counter_clockwise {
-		start_angle - end_angle
-	} else {
-		end_angle - start_angle
-	}
-	if delta_theta < 0 {
-		delta_theta += math.pi * 2
-	}
 	// 3. If the path has any subpaths, add a straight line to the arc's start point.
 	if !c.path_.is_empty() {
 		c.path_.line_to(start_point)
 	} else {
 		c.path_.move_to(start_point)
 	}
+	if whole_circumference {
+		// Two half turns avoid the ambiguous coincident endpoints of a whole
+		// elliptical arc and preserve the exact closed circumference.
+		half_turn := if counter_clockwise { -math.pi } else { math.pi }
+		opposite := resolve_point_with_angle(start_angle + half_turn)
+		c.path_.elliptical_arc_to(opposite, FloatSize{radius_x, radius_y}, rotation, false, !counter_clockwise)
+		c.path_.elliptical_arc_to(start_point, FloatSize{radius_x, radius_y}, rotation, false, !counter_clockwise)
+		return
+	}
+	end_point := resolve_point_with_angle(end_angle)
+	mut delta_theta := math.fmod(if counter_clockwise { start_angle - end_angle } else { end_angle - start_angle }, tau)
+	if delta_theta < 0 { delta_theta += tau }
 	// 4. Add the arc from the start to the end point.
 	c.path_.elliptical_arc_to(end_point, FloatSize{radius_x, radius_y}, rotation,
 		delta_theta > math.pi, !counter_clockwise)

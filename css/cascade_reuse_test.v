@@ -118,3 +118,87 @@ fn test_cascade_reuse_records_only_environment_substitutions() {
 	note_cascade_substitution(abstract, UnresolvedStyleValue{substitution_functions_presence: SubstitutionFunctionsPresence{attr: true}})
 	assert owner.cascade_reuse_.blocked
 }
+
+fn test_cascade_reuse_lookup_workspace_belongs_to_its_lease() {
+	if allocate_cascade_reuse_keys { return }
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	element := document.create_element('div') or { panic(err) }
+	abstract := dom.AbstractElement.new(element, none)
+	mut computer := css_style_computer_for(document)
+	computer.begin_computed_property_page_batch()
+	defer { computer.end_computed_property_page_batch() }
+	mut outer := computer.acquire_cascade_scratch()
+	defer { outer.finish() }
+	mut cascade := outer.properties
+	key := computer.cascade_reuse_key(mut cascade, abstract, false, .normal,
+		MatchingRuleSet{}, none, []StyleProperty{}) or { panic('missing cascade key') }
+	address := voidptr(key.data)
+	stored := snapshot_cascade(cascade, key, false)
+	assert voidptr(stored.key.data) != address
+	mut nested := computer.acquire_cascade_scratch()
+	mut inner := nested.properties
+	nested_key := computer.cascade_reuse_key(mut inner, abstract, true, .normal,
+		MatchingRuleSet{}, none, []StyleProperty{}) or { panic('missing nested cascade key') }
+	assert voidptr(nested_key.data) != address
+	assert key[1] == 0
+	nested.finish()
+	refilled := computer.cascade_reuse_key(mut cascade, abstract, true, .normal,
+		MatchingRuleSet{}, none, []StyleProperty{}) or { panic('missing refilled cascade key') }
+	assert voidptr(refilled.data) == address
+	assert refilled[1] == 1
+	assert stored.key[1] == 0
+}
+
+fn test_cached_cascade_entries_are_shared_until_a_lease_writes() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	defer { document.release_native_storage() }
+	mut storage := document.enter_native_storage()
+	defer { storage.finish() }
+	computer := StyleComputer.new(document)
+	value := &dom.StyleValue{css_text: 'base'}
+	override := &dom.StyleValue{css_text: 'override'}
+
+	mut source := computer.acquire_cascade_scratch()
+	mut properties := source.properties
+	properties.set_property(.color, value, .no, .user_agent, none, unsafe { nil }, none)
+	properties.set_property(.color, override, .yes, .author, 'theme', unsafe { nil }, none)
+	properties.set_property(.width, value, .no, .author, none, unsafe { nil }, none)
+	properties.revert_property(.width, .no, .author)
+	snapshot := snapshot_cascade(properties, [], false)
+	source.finish()
+
+	mut first := computer.acquire_cascade_scratch()
+	mut first_properties := first.properties
+	replay_cascade(mut first_properties, snapshot)
+	mut second := computer.acquire_cascade_scratch()
+	mut second_properties := second.properties
+	replay_cascade(mut second_properties, snapshot)
+	if !copy_cached_cascade_entries {
+		index := first_properties.winning_entry_index(.color)
+		assert voidptr(first_properties.entry_node(index)) == voidptr(second_properties.entry_node(index))
+	}
+	second_properties.revert_layer_property(.color, .yes, 'theme')
+	second_properties.set_property(.height, value, .no, .author, none, unsafe { nil }, none)
+	assert second_properties.allocated_entry_count_ == snapshot.entry_count
+	assert voidptr(second_properties.property(.color)?) == voidptr(value)
+	assert voidptr(first_properties.property(.color)?) == voidptr(override)
+	assert first_properties.property(.height) == none
+	second.finish()
+
+	first_properties.set_property(.color, value, .yes, .author, 'theme', unsafe { nil }, none)
+	assert voidptr(first_properties.property(.color)?) == voidptr(value)
+	first.finish()
+
+	mut later := computer.acquire_cascade_scratch()
+	mut later_properties := later.properties
+	assert later_properties.property(.color) == none
+	replay_cascade(mut later_properties, snapshot)
+	assert voidptr(later_properties.property(.color)?) == voidptr(override)
+	assert later_properties.property(.width) == none
+	assert later_properties.property(.height) == none
+	later.finish()
+	assert later_properties.owned_entry_chunks_ == none
+	assert later_properties.property(.color) == none
+}

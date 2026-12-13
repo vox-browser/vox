@@ -652,15 +652,31 @@ pub fn (mut m CSSFontFeatureValuesMap) set(feature_value_name string, values []u
 	if uint(values.len) > m.max_value_count {
 		return error('InvalidAccessError: CSSFontFeatureValuesMap.set only allows a maximum of ${m.max_value_count} values for the associated feature')
 	}
+	m.map_set(feature_value_name, values)
+}
 
+pub fn (mut m CSSFontFeatureValuesMap) map_set(feature_value_name string, values []u32) {
 	if feature_value_name !in m.entries {
 		m.order << feature_value_name
 	}
 	m.entries[feature_value_name] = values.clone()
+	m.on_map_modified_from_js()
+}
 
-	if mut rule := m.parent_rule {
-		rule.clear_caches()
+pub fn (mut m CSSFontFeatureValuesMap) map_remove(feature_value_name string) bool {
+	if feature_value_name !in m.entries {
+		return false
 	}
+	m.entries.delete(feature_value_name)
+	m.order = m.order.filter(it != feature_value_name)
+	m.on_map_modified_from_js()
+	return true
+}
+
+pub fn (mut m CSSFontFeatureValuesMap) map_clear() {
+	m.entries.clear()
+	m.order.clear()
+	m.on_map_modified_from_js()
 }
 
 pub fn (mut m CSSFontFeatureValuesMap) set_single(feature_value_name string, value u32) ! {
@@ -686,6 +702,7 @@ pub fn (m &CSSFontFeatureValuesMap) to_ordered_hash_map() map[string][]u32 {
 @[heap]
 pub struct CSSFontFeatureValuesRule {
 pub mut:
+	parent_style_sheet ?&CSSStyleSheet
 	font_families_     []string
 	annotation_        &CSSFontFeatureValuesMap = unsafe { nil }
 	ornaments_         &CSSFontFeatureValuesMap = unsafe { nil }
@@ -837,10 +854,13 @@ fn add_font_feature_values_map_to_hash_map(mut target map[string][]u32, source &
 
 pub fn (mut rule CSSFontFeatureValuesRule) clear_caches() {
 	rule.cache_generation++
-	// Boundary: CSSFontFeatureValuesRule::clear_caches calls CSSRule::clear_caches(), then clears computed-font and
-	// @font-feature-values caches through the parent stylesheet's owning document in C++. This standalone rule object
-	// has no owning document link; FontComputer.add/remove_font_feature_values_rule performs the representable cache
-	// invalidation when the rule is managed directly by FontComputer.
+	sheet := rule.parent_style_sheet or { return }
+	document := sheet.owning_document() or { return }
+	mut computer := css_style_computer_for(document).font_computer()
+	for family in rule.font_families_ {
+		computer.clear_computed_font_cache(family)
+		computer.clear_font_feature_values_cache(family)
+	}
 }
 
 // --- CSS @font-face descriptors and rule ---
@@ -915,13 +935,24 @@ fn (descriptors &CSSFontFaceDescriptors) font_source_values() []FontSourceStyleV
 	return []FontSourceStyleValue{}
 }
 
-fn (descriptors &CSSFontFaceDescriptors) unicode_range_values() []UnicodeRange {
+// A parsed descriptor carries the ranges represented by its serialized value.
+// Copy the numeric entries so each published face keeps its own snapshot.
+fn (descriptors &CSSFontFaceDescriptors) read_unicode_range() (string, []UnicodeRange) {
 	for descriptor in descriptors.descriptors {
 		if descriptor.id == .unicode_range {
-			return descriptor.unicode_ranges.clone()
+			if descriptor.unicode_ranges.len > 0 {
+				if font_face_range_diagnostics {
+					eprintln('VOX_FONT_FACE_RANGE decoded ${descriptor.unicode_ranges.len}')
+				}
+				return descriptor.value, descriptor.unicode_ranges.clone()
+			}
+			// Public V callers can supply only the descriptor text.
+			if font_face_range_diagnostics { eprintln('VOX_FONT_FACE_RANGE text') }
+			return descriptor.value, parse_unicode_ranges(descriptor.value)
 		}
 	}
-	return []UnicodeRange{}
+	if font_face_range_diagnostics { eprintln('VOX_FONT_FACE_RANGE default') }
+	return default_font_face_unicode_range, [UnicodeRange{start: 0, end: 0x10ffff}]
 }
 
 fn (descriptors &CSSFontFaceDescriptors) descriptor_style_value(id FontFaceDescriptorID) ?StyleValue {
@@ -1039,6 +1070,7 @@ pub fn (mut descriptors CSSFontFaceDescriptors) set_property(property string, va
 	if mut rule := descriptors.parent_rule {
 		rule.handle_descriptor_change(property)
 	}
+	descriptors.notify_owners_after_descriptor_change()
 }
 
 pub fn (mut descriptors CSSFontFaceDescriptors) remove_property(property string) !string {
@@ -1053,8 +1085,18 @@ pub fn (mut descriptors CSSFontFaceDescriptors) remove_property(property string)
 	if mut rule := descriptors.parent_rule {
 		rule.handle_descriptor_change(property)
 	}
+	descriptors.notify_owners_after_descriptor_change()
 
 	return old_value
+}
+
+fn (descriptors &CSSFontFaceDescriptors) notify_owners_after_descriptor_change() {
+	rule := descriptors.parent_rule or { return }
+	mut sheet := rule.parent_style_sheet or { return }
+	// Descriptor declarations have their own V mutation path. Reconcile the
+	// sheet after updating an existing face, including a rule made valid now.
+	sheet.invalidate_owners(.style_change)
+	sheet.synchronize_fonts_after_rule_change()
 }
 
 fn (mut descriptors CSSFontFaceDescriptors) set_descriptor_value(new_descriptor FontFaceDescriptor) {
@@ -1234,12 +1276,14 @@ pub fn font_face_descriptor_property_name(id FontFaceDescriptorID) string {
 	}
 }
 
+const default_font_face_unicode_range = 'U+0-10FFFF'
+
 fn initial_font_face_descriptor_value(id FontFaceDescriptorID) ?string {
 	return match id {
 		.font_style { 'auto' }
 		.font_weight { 'auto' }
 		.font_width { 'auto' }
-		.unicode_range { 'U+0-10FFFF' }
+		.unicode_range { default_font_face_unicode_range }
 		.font_feature_settings { 'normal' }
 		.font_variation_settings { 'normal' }
 		.font_display { 'auto' }
@@ -1602,7 +1646,15 @@ pub fn ParsedFontFace.sources_from_style_value(style_value string) []ParsedFontF
 	return parse_font_face_sources(style_value)
 }
 
-pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) ParsedFontFace {
+struct FontMatchingDescriptors {
+	family string
+	weight ?FontWeightRange
+	slope  ?int
+	width  ?int
+}
+
+// Matching and full source resolution use the same descriptor conversions.
+fn (descriptors &CSSFontFaceDescriptors) matching_font_descriptors() FontMatchingDescriptors {
 	mut font_family := ''
 	if value := descriptors.descriptor_or_initial_value(.font_family) {
 		if parsed_family := descriptors.descriptor_style_value(.font_family) {
@@ -1623,7 +1675,7 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 				min: 400
 				max: 400
 			}
-		} else if parsed_weight := descriptors.descriptor_style_value(.font_weight) {
+		} else if parsed_weight := descriptors.computed_font_face_descriptor(.font_weight) {
 			weight = font_weight_range_from_style_value(parsed_weight)
 		} else {
 			weight = parse_font_weight_range(value)
@@ -1638,7 +1690,7 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 		//  - FIXME: For variation axis clamping, clamping does not occur
 		if value.to_lower() == 'auto' {
 			slope = 0
-		} else if parsed_style := descriptors.descriptor_style_value(.font_style) {
+		} else if parsed_style := descriptors.computed_font_face_descriptor(.font_style) {
 			if font_style := parsed_style.as_font_style() {
 				slope = font_style.to_font_slope()
 			} else {
@@ -1657,13 +1709,18 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 		//  - FIXME: For variation axis clamping, clamping does not occur
 		if value.to_lower() == 'auto' {
 			width = 100
-		} else if parsed_width := descriptors.descriptor_style_value(.font_width) {
+		} else if parsed_width := descriptors.computed_font_face_descriptor(.font_width) {
 			width = font_width_from_style_value(parsed_width)
 		} else {
 			width = compute_font_width(value)
 		}
 	}
 
+	return FontMatchingDescriptors{family: font_family, weight: weight, slope: slope, width: width}
+}
+
+pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) ParsedFontFace {
+	matching := descriptors.matching_font_descriptors()
 	mut sources := []ParsedFontFaceSource{}
 	if value := descriptors.descriptor(.src) {
 		font_source_values := descriptors.font_source_values()
@@ -1676,15 +1733,7 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 		}
 	}
 
-	mut unicode_ranges := []UnicodeRange{}
-	if value := descriptors.descriptor_or_initial_value(.unicode_range) {
-		parsed_ranges := descriptors.unicode_range_values()
-		unicode_ranges = if parsed_ranges.len > 0 {
-			parsed_ranges.clone()
-		} else {
-			parse_unicode_ranges(value)
-		}
-	}
+	_, unicode_ranges := descriptors.read_unicode_range()
 
 	mut ascent_override := ?Percentage(none)
 	if value := descriptors.descriptor_or_initial_value(.ascent_override) {
@@ -1764,10 +1813,10 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 
 	return ParsedFontFace{
 		parent_rule: descriptors.parent_rule
-		font_family_: font_family
-		weight_: weight
-		slope_: slope
-		width_: width
+		font_family_: matching.family
+		weight_: matching.weight
+		slope_: matching.slope
+		width_: matching.width
 		sources_: sources
 		unicode_ranges_: unicode_ranges
 		ascent_override_: ascent_override
@@ -1967,7 +2016,7 @@ fn construct_font_face(computer ?&FontComputer, family string, source FontFaceSo
 		font_face.reject_status_promise('FontFace constructor: Invalid font-family')
 	}
 	font_face.set_style_impl(font_face_try_parse_descriptor(mut font_face, .font_style, descriptors.style))
-	font_face.weight_ = font_face_try_parse_descriptor(mut font_face, .font_weight, descriptors.weight)
+	font_face.set_weight_impl(font_face_try_parse_descriptor(mut font_face, .font_weight, descriptors.weight))
 	stretch := font_face_try_parse_descriptor(mut font_face, .font_width, descriptors.stretch)
 	font_face.set_stretch_impl(stretch)
 	unicode_range := font_face_try_parse_descriptor(mut font_face, .unicode_range, descriptors.unicode_range)
@@ -2055,6 +2104,9 @@ fn create_connected_font_face(computer ?&FontComputer, rule &CSSFontFaceRule) &F
 	return font_face
 }
 
+const reparse_css_font_face_ranges = os.getenv('VOX_REPARSE_CSS_FONT_FACE_RANGES') != ''
+const font_face_range_diagnostics = os.getenv('VOX_FONT_FACE_RANGE_DIAGNOSTICS') != ''
+
 pub fn (mut face FontFaceObject) reparse_connected_css_font_face_rule_descriptors() {
 	rule := face.css_font_face_rule or { return }
 	descriptors := rule.descriptors()
@@ -2067,9 +2119,14 @@ pub fn (mut face FontFaceObject) reparse_connected_css_font_face_rule_descriptor
 	face.set_style_impl(descriptors.descriptor_or_initial_value(.font_style) or { 'auto' })
 	face.set_weight_impl(descriptors.descriptor_or_initial_value(.font_weight) or { 'auto' })
 	face.set_stretch_impl(descriptors.descriptor_or_initial_value(.font_width) or { 'auto' })
-	face.set_unicode_range_impl(descriptors.descriptor_or_initial_value(.unicode_range) or {
-		'U+0-10FFFF'
-	})
+	if reparse_css_font_face_ranges {
+		face.set_unicode_range_impl(descriptors.descriptor(.unicode_range) or {
+			default_font_face_unicode_range
+		})
+		if font_face_range_diagnostics { eprintln('VOX_FONT_FACE_RANGE legacy') }
+	} else {
+		face.unicode_range_, face.unicode_ranges_ = descriptors.read_unicode_range()
+	}
 	face.set_feature_settings_impl(descriptors.descriptor_or_initial_value(.font_feature_settings) or {
 		'normal'
 	})
@@ -2098,8 +2155,7 @@ pub fn (face &FontFaceObject) parsed_font_face() ParsedFontFace {
 		// Create a dummy CSSFontFaceRule so that we load relative to the document's base URL.
 		parent_rule: CSSFontFaceRule.create(CSSFontFaceDescriptors.create([]FontFaceDescriptor{}))
 		font_family_: face.family_
-		// FIXME: Actually parse this as we're supposed to.
-		weight_: parse_font_face_object_numeric_weight(face.weight_)
+		weight_: parse_font_weight_range(face.weight_)
 		slope_: face.cached_slope_
 		width_: face.cached_width_
 		sources_: face.urls.clone()
@@ -2191,25 +2247,21 @@ fn (face &FontFaceObject) font_computer() ?&FontComputer {
 	return none
 }
 
-fn (face &FontFaceObject) font_with_point_size(point_size f32, variations FontVariationSettings, shape_features ShapeFeatures) &FontCascadeList {
+fn (face &FontFaceObject) append_font_with_point_size(mut list FontCascadeList, point_size f32,
+	variations FontVariationSettings, shape_features ShapeFeatures) {
 	if face.font_display_failed_ || face.status_ == .error {
-		return unsafe { nil }
+		return
 	}
-	mut font_list := FontCascadeList.create()
 	if face.parsed_font != unsafe { nil } {
-		font_list.add(PlatformFont{
+		list.add(PlatformFont{
 			typeface:   face.parsed_font
 			point_size: point_size
 			variations: variations
 			features: shape_features
 		}, face.unicode_ranges_)
 	} else if face.has_urls() {
-		font_list.add_pending_face(face)
+		list.add_pending_face(face)
 	}
-	if font_list.is_empty() {
-		return unsafe { nil }
-	}
-	return font_list
 }
 
 // https://drafts.csswg.org/css-fonts-4/#font-display-timeline
@@ -2417,8 +2469,12 @@ pub fn (mut face FontFaceObject) set_style(value string) ! {
 }
 
 pub fn (mut face FontFaceObject) set_style_impl(value string) {
-	face.style_ = value
-	face.cached_slope_ = compute_font_style_slope(value)
+	face.style_ = if parsed := parse_font_style_descriptor(value) {
+		absolutize_font_face_descriptor(parsed, face.descriptor_computation_context()).serialize(.normal)
+	} else {
+		value
+	}
+	face.cached_slope_ = compute_font_style_slope(face.style_)
 }
 
 pub fn (mut face FontFaceObject) set_weight(value string) ! {
@@ -2445,7 +2501,11 @@ pub fn (mut face FontFaceObject) set_weight(value string) ! {
 }
 
 pub fn (mut face FontFaceObject) set_weight_impl(value string) {
-	face.weight_ = value
+	face.weight_ = if parsed := parse_font_weight_descriptor(value) {
+		absolutize_font_face_descriptor(parsed, face.descriptor_computation_context()).serialize(.normal)
+	} else {
+		value
+	}
 }
 
 pub fn (mut face FontFaceObject) set_stretch(value string) ! {
@@ -2472,9 +2532,60 @@ pub fn (mut face FontFaceObject) set_stretch(value string) ! {
 	}
 }
 
+// FontFace descriptor calculations use the connected sheet's document, or
+// the object's relevant font-loading environment when it is not connected.
+fn (descriptors &CSSFontFaceDescriptors) font_face_computation_context() ?ComputationContext {
+	rule := descriptors.parent_rule or { return none }
+	sheet := rule.parent_style_sheet or { return none }
+	document := sheet.owning_document() or { return none }
+	return ComputationContext{
+		length_resolution_context: LengthResolutionContext.for_document(document)
+	}
+}
+
+fn (face &FontFaceObject) descriptor_computation_context() ?ComputationContext {
+	if rule := face.css_font_face_rule {
+		if context := rule.descriptors().font_face_computation_context() {
+			return context
+		}
+	}
+	if computer := face.environment_font_computer_ {
+		if document := computer.document_ {
+			return ComputationContext{
+				length_resolution_context: LengthResolutionContext.for_document(document)
+			}
+		}
+	}
+	return none
+}
+
+fn absolutize_font_face_descriptor(value StyleValue, context ?ComputationContext) StyleValue {
+	if resolved_context := context {
+		return value.absolutized(resolved_context)
+	}
+	return value
+}
+
+fn (descriptors &CSSFontFaceDescriptors) computed_font_face_descriptor(id FontFaceDescriptorID) ?StyleValue {
+	parsed := descriptors.descriptor_style_value(id) or {
+		text := descriptors.descriptor_or_initial_value(id) or { return none }
+		match id {
+			.font_style { parse_font_style_descriptor(text) or { return none } }
+			.font_weight { parse_font_weight_descriptor(text) or { return none } }
+			.font_width { parse_font_width_descriptor(text) or { return none } }
+			else { return none }
+		}
+	}
+	return absolutize_font_face_descriptor(parsed, descriptors.font_face_computation_context())
+}
+
 pub fn (mut face FontFaceObject) set_stretch_impl(value string) {
-	face.stretch_ = value
-	face.cached_width_ = compute_font_width(value)
+	face.stretch_ = if parsed := parse_font_width_descriptor(value) {
+		absolutize_font_face_descriptor(parsed, face.descriptor_computation_context()).serialize(.normal)
+	} else {
+		value
+	}
+	face.cached_width_ = compute_font_width(face.stretch_)
 }
 
 pub fn (mut face FontFaceObject) set_unicode_range(value string) ! {
@@ -2859,13 +2970,13 @@ pub fn font_tech_is_supported(font_tech FontTech) bool {
 	// https://drafts.csswg.org/css-fonts-5/#font-tech-definitions
 	return match font_tech {
 		.features_opentype, .features_aat, .color_colrv0, .color_colrv1, .color_svg, .color_sbix,
-		.color_cbdt, .palettes, .avar2 {
+		.color_cbdt, .palettes, .avar2, .variations {
 			true
 		}
 
 		// The C++ implementation makes Graphite support depend on the HarfBuzz build flag. This standalone V port has
 		// no such capability check, so keep the boundary conservative.
-		.features_graphite, .variations, .incremental {
+		.features_graphite, .incremental {
 			false
 		}
 	}
@@ -3831,6 +3942,17 @@ fn (list &FontCascadeList) font_with_visibility(font &PlatformFont, invisible bo
 	if cached := mutable_list.cached_invisible_font(key) {
 		return cached
 	}
+	// A device projection can be shared by multiple styles for the life of
+	// the document. Shaping in a temporary scope must publish its cached
+	// variant in the same owner as the projection.
+	owner := platform.current_retained_arena()
+	mut retained := if list.device_layout_source_ != unsafe { nil } && owner != unsafe { nil }
+		&& owner.arena.contains(voidptr(list)) {
+		platform.enter_retained_allocations()
+	} else {
+		platform.RetainedAllocationScope{}
+	}
+	defer { retained.finish() }
 	variant := &PlatformFont{
 		typeface:     owned_platform_typeface(font.typeface)
 		point_size: font.point_size
@@ -3947,17 +4069,38 @@ pub fn (key OwnFontFaceKey) id() string {
 	return key.as_font_face_key().id()
 }
 
-fn font_face_key_for_parsed_font_face(font_face ParsedFontFace) FontFaceKey {
-	return FontFaceKey{
-		family_name: font_face.font_family()
-		weight: font_face.weight() or {
-			FontWeightRange{
-				min: 0
-				max: 0
-			}
+const retain_full_font_face_keys = os.getenv('VOX_RETAIN_FULL_FONT_FACE_KEYS') != ''
+const font_face_key_diagnostics = os.getenv('VOX_FONT_FACE_KEY_DIAGNOSTICS') != ''
+
+fn (face &FontFaceObject) matching_key() FontFaceKey {
+	if font_face_key_diagnostics {
+		eprintln('VOX_FONT_FACE_KEY full=${retain_full_font_face_keys} connected=${face.css_font_face_rule != none}')
+	}
+	if retain_full_font_face_keys {
+		parsed := face.parsed_font_face()
+		return FontFaceKey{
+			family_name: parsed.font_family()
+			weight: parsed.weight() or { FontWeightRange{} }
+			slope: parsed.slope() or { 0 }
+			width: parsed.width() or { 100 }
 		}
-		slope: font_face.slope() or { 0 }
-		width: font_face.width() or { 100 }
+	}
+	if rule := face.css_font_face_rule {
+		matching := rule.descriptors().matching_font_descriptors()
+		return FontFaceKey{
+			family_name: matching.family
+			weight: matching.weight or { FontWeightRange{} }
+			slope: matching.slope or { 0 }
+			width: matching.width or { 100 }
+		}
+	}
+	// Script-created faces already keep their matching inputs. The full
+	// ParsedFontFace supplies load-time URLs, ranges and a base-URL rule.
+	return FontFaceKey{
+		family_name: face.family_
+		weight: parse_font_weight_range(face.weight_) or { FontWeightRange{} }
+		slope: face.cached_slope_
+		width: face.cached_width_
 	}
 }
 
@@ -3978,6 +4121,9 @@ pub fn (key ComputedFontCacheKey) id() string {
 	mut builder := strings.new_builder(64)
 	builder.write_string(key.font_family.join(','))
 	builder.write_string('|${key.font_optical_sizing}|${key.font_size.raw_value()}|${key.font_slope}|${key.font_weight}|${key.font_width.value()}')
+	if key.font_feature_data.font_variant_caps != .normal {
+		builder.write_string('|caps:${key.font_feature_data.font_variant_caps}')
+	}
 	if key.font_synthesis_disabled != 0 { builder.write_string('|synthesis:${key.font_synthesis_disabled}') }
 	for name, value in key.font_variation_settings {
 		builder.write_string('|${name}:${value}')
@@ -4242,34 +4388,35 @@ struct MatchingFontCandidate {
 	is_platform_font bool
 }
 
-fn (mut candidate MatchingFontCandidate) font_with_point_size(point_size f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32) &FontCascadeList {
+fn (candidate &MatchingFontCandidate) append_font_with_point_size(mut list FontCascadeList, point_size f32,
+	variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32) bool {
 	shape_features := font_feature_data.to_shape_features(font_feature_values)
 
 	if candidate.is_platform_font {
 		if candidate.typeface == unsafe { nil } {
-			return unsafe { nil }
+			return false
 		}
-		mut font_list := FontCascadeList.create()
-		font_list.add(PlatformFont{
+		list.add(PlatformFont{
 			typeface:   candidate.typeface
 			point_size: point_size
 			variations: variations
 			features: shape_features
 		}, [])
-		return font_list
+		return true
 	}
 
-	mut font_list := FontCascadeList.create()
-	for face in candidate.font_faces {
-		face_fonts := face.font_with_point_size(point_size, variations, shape_features)
-		if face_fonts != unsafe { nil } {
-			font_list.extend(face_fonts)
-		}
+	return append_author_font_faces(mut list, candidate.font_faces, point_size, variations, shape_features)
+}
+
+// Each successful face appends directly at its final position in the list.
+// This also gives pending faces the same font indexes as a copied sub-list.
+fn append_author_font_faces(mut list FontCascadeList, faces []&FontFaceObject, point_size f32,
+	variations FontVariationSettings, shape_features ShapeFeatures) bool {
+	previous_len := list.fonts.len + list.pending_faces.len
+	for face in faces {
+		face.append_font_with_point_size(mut list, point_size, variations, shape_features)
 	}
-	if font_list.is_empty() {
-		return unsafe { nil }
-	}
-	return font_list
+	return list.fonts.len + list.pending_faces.len > previous_len
 }
 
 @[heap]
@@ -4336,21 +4483,25 @@ pub fn (computer &FontComputer) initial_font() PlatformFont {
 
 pub fn (mut computer FontComputer) clear_computed_font_cache(family_name string) {
 	computer.environment_generation_++
-	// Only clear cache entries that reference the loaded font family.
-	mut kept := map[string]&FontCascadeList{}
-	mut removed_referenced_family := false
+	if computer.computed_font_cache.len == 0 { return }
+	// Keep unaffected cascades in their existing map. Family parsing and the
+	// list of expired keys only live for this invalidation.
+	scratch := platform.begin_thread_scratch('font cache family invalidation')
+	defer { scratch.finish() }
+	mut expired_keys := []string{}
 	for key, value in computer.computed_font_cache {
 		if computed_font_cache_key_references_family(key, family_name) {
 			mut expired := unsafe { &FontCascadeList(value) }
 			expired.computed_cache_current_ = false
-			removed_referenced_family = true
-		} else {
-			kept[key] = value
+			expired_keys << key
 		}
 	}
-	computer.computed_font_cache = kept.clone()
+	scratch.leave()
+	for key in expired_keys {
+		computer.computed_font_cache.delete(key)
+	}
 
-	if removed_referenced_family {
+	if expired_keys.len > 0 {
 		if document := computer.document_ {
 			mark_font_family_inputs_changed(document, family_name)
 		}
@@ -4371,7 +4522,7 @@ fn (mut computer FontComputer) publish_loaded_font_face(face &FontFaceObject) {
 		computer.register_font_face(face)
 		return
 	}
-	key := font_face_key_for_parsed_font_face(face.parsed_font_face())
+	key := face.matching_key()
 	faces := computer.font_faces[key.id()] or { []&FontFaceObject{} }
 	if !font_face_object_array_contains(faces, face) {
 		computer.register_font_face(face)
@@ -4385,7 +4536,7 @@ fn (mut computer FontComputer) publish_loaded_font_face(face &FontFaceObject) {
 // pending face and keep their cascades. Unknown faces still use the family-wide
 // path, as do matching/descriptor changes through register_font_face.
 fn (mut computer FontComputer) invalidate_font_face_display(face &FontFaceObject) {
-	key := font_face_key_for_parsed_font_face(face.parsed_font_face())
+	key := face.matching_key()
 	faces := computer.font_faces[key.id()] or { []&FontFaceObject{} }
 	if disable_face_specific_font_display || !font_face_object_array_contains(faces, face) {
 		computer.did_load_font(face.family_)
@@ -4468,7 +4619,7 @@ pub fn (mut computer FontComputer) register_font_face(face &FontFaceObject) {
 	if !face.should_be_registered_with_font_computer() {
 		return
 	}
-	key := font_face_key_for_parsed_font_face(face.parsed_font_face())
+	key := face.matching_key()
 	mut faces := computer.font_faces[key.id()] or { []&FontFaceObject{} }
 	if !font_face_object_array_contains(faces, face) {
 		faces << face
@@ -4478,7 +4629,7 @@ pub fn (mut computer FontComputer) register_font_face(face &FontFaceObject) {
 }
 
 pub fn (mut computer FontComputer) unregister_font_face(face &FontFaceObject) {
-	key := font_face_key_for_parsed_font_face(face.parsed_font_face())
+	key := face.matching_key()
 	if faces := computer.font_faces[key.id()] {
 		kept := font_face_object_array_without(faces, face)
 		if kept.len == 0 {
@@ -4755,21 +4906,23 @@ fn (mut computer FontComputer) compute_font_for_style_values_impl(font_family []
 	mut font_list := FontCascadeList.create()
 
 	for family in font_family {
-		other_font_list := if is_generic_font_family(family) {
-			computer.find_font(platform_generic_font_name_boundary(family,
-				computer.font_rendering_policy()), weight, slope,
-				font_size_in_pt, variation, font_feature_data)
+		family_name := if is_generic_font_family(family) {
+			platform_generic_font_name_boundary(family, computer.font_rendering_policy())
 		} else {
-			computer.find_font(family, weight, slope, font_size_in_pt, variation,
-				font_feature_data)
+			family
 		}
-		if other_font_list != unsafe { nil } {
-			font_list.extend(other_font_list)
-		}
+		computer.append_family_fonts(mut font_list, family_name, weight, slope,
+			font_size_in_pt, variation, font_feature_data)
 	}
 
 	// NB: @font-feature-values can't apply to the default font since it's not loaded from CSS
 	default_font := platform_default_font_boundary(font_size_in_pt, variation, font_feature_data.to_shape_features(map[string][]u32{}))
+	if font_list.is_empty() {
+		fallback_family := platform_generic_font_name_boundary('serif',
+			computer.font_rendering_policy())
+		computer.append_family_fonts(mut font_list, fallback_family, weight, slope,
+			font_size_in_pt, variation, font_feature_data)
+	}
 	if font_list.is_empty() {
 		// This is needed to make sure we check default font before reaching to emojis.
 		font_list.add(default_font, [])
@@ -4777,11 +4930,8 @@ fn (mut computer FontComputer) compute_font_for_style_values_impl(font_family []
 
 	// Add emoji and symbol fonts
 	for font_name in platform_symbol_font_names_boundary() {
-		other_font_list := computer.find_font(font_name, weight, slope, font_size_in_pt,
+		computer.append_family_fonts(mut font_list, font_name, weight, slope, font_size_in_pt,
 			variation, font_feature_data)
-		if other_font_list != unsafe { nil } {
-			font_list.extend(other_font_list)
-		}
 	}
 
 	// The default font is already included in the font list, but we explicitly set it
@@ -4793,7 +4943,8 @@ fn (mut computer FontComputer) compute_font_for_style_values_impl(font_family []
 	return font_list
 }
 
-fn (mut computer FontComputer) find_font(family string, weight int, slope int, font_size_in_pt f32, variation FontVariationSettings, font_feature_data FontFeatureData) &FontCascadeList {
+fn (mut computer FontComputer) append_family_fonts(mut list FontCascadeList, family string,
+	weight int, slope int, font_size_in_pt f32, variation FontVariationSettings, font_feature_data FontFeatureData) bool {
 	font_feature_values := computer.font_feature_values_for_family(family)
 
 	// OPTIMIZATION: Look for an exact match in loaded fonts first.
@@ -4808,32 +4959,22 @@ fn (mut computer FontComputer) find_font(family string, weight int, slope int, f
 		width: int(variation.width)
 	}
 	if faces := computer.font_faces[key.id()] {
-		mut result := FontCascadeList.create()
 		shape_features := font_feature_data.to_shape_features(font_feature_values)
-		for face in font_faces_in_rendering_order(faces, computer.font_rendering_policy()) {
-			face_fonts := face.font_with_point_size(font_size_in_pt, variation, shape_features)
-			if face_fonts != unsafe { nil } {
-				result.extend(face_fonts)
-			}
-		}
-		if !result.is_empty() {
-			return result
+		if append_author_font_faces(mut list, font_faces_in_rendering_order(faces, computer.font_rendering_policy()),
+			font_size_in_pt, variation, shape_features) {
+			return true
 		}
 	}
 
-	found_font := computer.font_matching_algorithm(family, weight, slope, font_size_in_pt,
+	return computer.append_family_font_match(mut list, family, weight, slope, font_size_in_pt,
 		variation, font_feature_data, font_feature_values)
-	if found_font != unsafe { nil } {
-		if !found_font.is_empty() {
-			return found_font
-		}
-	}
-	return unsafe { nil }
 }
 
 // Partial implementation of the font-matching algorithm: https://www.w3.org/TR/css-fonts-4/#font-matching-algorithm
 // FIXME: This should be replaced by the full CSS font selection algorithm.
-fn (mut computer FontComputer) font_matching_algorithm(family_name string, weight int, slope int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32) &FontCascadeList {
+fn (mut computer FontComputer) append_family_font_match(mut list FontCascadeList, family_name string,
+	weight int, slope int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData,
+	font_feature_values map[string][]u32) bool {
 	// If a font family match occurs, the user agent assembles the set of font faces in that family and then
 	// narrows the set to a single face using other font properties in the order given below.
 	mut matching_family_fonts := []MatchingFontCandidate{}
@@ -4868,7 +5009,7 @@ fn (mut computer FontComputer) font_matching_algorithm(family_name string, weigh
 	}
 
 	if matching_family_fonts.len == 0 {
-		return unsafe { nil }
+		return false
 	}
 
 	// 1. font-width is tried first. If the desired width is present, discard
@@ -4912,11 +5053,10 @@ fn (mut computer FontComputer) font_matching_algorithm(family_name string, weigh
 	}
 	if matching_weight_index >= 0 {
 		for i := matching_weight_index; i < matching_family_fonts.len; i++ {
-			mut candidate := matching_family_fonts[i]
-			found_font := candidate.font_with_point_size(font_size_in_pt, variations,
-				font_feature_data, font_feature_values)
-			if found_font != unsafe { nil } {
-				return found_font
+			candidate := unsafe { &matching_family_fonts[i] }
+			if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
+				font_feature_data, font_feature_values) {
+				return true
 			}
 		}
 	}
@@ -4932,61 +5072,55 @@ fn (mut computer FontComputer) font_matching_algorithm(family_name string, weigh
 			i++
 		}
 		for ; i < matching_family_fonts.len && matching_family_fonts[i].key.weight.min <= 500; i++ {
-			mut candidate := matching_family_fonts[i]
-			found_font := candidate.font_with_point_size(font_size_in_pt, variations,
-				font_feature_data, font_feature_values)
-			if found_font != unsafe { nil } {
-				return found_font
+			candidate := unsafe { &matching_family_fonts[i] }
+			if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
+				font_feature_data, font_feature_values) {
+				return true
 			}
 		}
-		found_descending := find_matching_font_weight_descending(mut matching_family_fonts,
-			weight, font_size_in_pt, variations, font_feature_data, font_feature_values, false)
-		if found_descending != unsafe { nil } {
-			return found_descending
+		if append_matching_font_weight_descending(mut list, matching_family_fonts, weight,
+			font_size_in_pt, variations, font_feature_data, font_feature_values, false) {
+			return true
 		}
 		for ; i < matching_family_fonts.len; i++ {
-			mut candidate := matching_family_fonts[i]
-			found_font := candidate.font_with_point_size(font_size_in_pt, variations,
-				font_feature_data, font_feature_values)
-			if found_font != unsafe { nil } {
-				return found_font
+			candidate := unsafe { &matching_family_fonts[i] }
+			if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
+				font_feature_data, font_feature_values) {
+				return true
 			}
 		}
 	}
 	// - If the desired weight is less than 400, weights less than or equal to the desired weight are checked in
 	//   descending order followed by weights above the desired weight in ascending order until a match is found.
 	if weight < 400 {
-		found_descending := find_matching_font_weight_descending(mut matching_family_fonts,
-			weight, font_size_in_pt, variations, font_feature_data, font_feature_values, true)
-		if found_descending != unsafe { nil } {
-			return found_descending
+		if append_matching_font_weight_descending(mut list, matching_family_fonts, weight,
+			font_size_in_pt, variations, font_feature_data, font_feature_values, true) {
+			return true
 		}
-		found_ascending := find_matching_font_weight_ascending(mut matching_family_fonts,
-			weight, font_size_in_pt, variations, font_feature_data, font_feature_values, false)
-		if found_ascending != unsafe { nil } {
-			return found_ascending
+		if append_matching_font_weight_ascending(mut list, matching_family_fonts, weight,
+			font_size_in_pt, variations, font_feature_data, font_feature_values, false) {
+			return true
 		}
 	}
 	// - If the desired weight is greater than 500, weights greater than or equal to the desired weight are checked in
 	//   ascending order followed by weights below the desired weight in descending order until a match is found.
 	if weight > 500 {
-		found_ascending := find_matching_font_weight_ascending(mut matching_family_fonts,
-			weight, font_size_in_pt, variations, font_feature_data, font_feature_values, true)
-		if found_ascending != unsafe { nil } {
-			return found_ascending
+		if append_matching_font_weight_ascending(mut list, matching_family_fonts, weight,
+			font_size_in_pt, variations, font_feature_data, font_feature_values, true) {
+			return true
 		}
-		found_descending := find_matching_font_weight_descending(mut matching_family_fonts,
-			weight, font_size_in_pt, variations, font_feature_data, font_feature_values, false)
-		if found_descending != unsafe { nil } {
-			return found_descending
+		if append_matching_font_weight_descending(mut list, matching_family_fonts, weight,
+			font_size_in_pt, variations, font_feature_data, font_feature_values, false) {
+			return true
 		}
 	}
 
-	return unsafe { nil }
+	return false
 }
 
-fn find_matching_font_weight_ascending(mut candidates []MatchingFontCandidate, target_weight int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32, inclusive bool) &FontCascadeList {
-	for mut candidate in candidates {
+fn append_matching_font_weight_ascending(mut list FontCascadeList, candidates []MatchingFontCandidate, target_weight int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32, inclusive bool) bool {
+	for index in 0 .. candidates.len {
+		candidate := unsafe { &candidates[index] }
 		if inclusive {
 			if candidate.key.weight.min < target_weight {
 				continue
@@ -4994,18 +5128,17 @@ fn find_matching_font_weight_ascending(mut candidates []MatchingFontCandidate, t
 		} else if candidate.key.weight.min <= target_weight {
 			continue
 		}
-		found_font := candidate.font_with_point_size(font_size_in_pt, variations,
-			font_feature_data, font_feature_values)
-		if found_font != unsafe { nil } {
-			return found_font
+		if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
+			font_feature_data, font_feature_values) {
+			return true
 		}
 	}
-	return unsafe { nil }
+	return false
 }
 
-fn find_matching_font_weight_descending(mut candidates []MatchingFontCandidate, target_weight int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32, inclusive bool) &FontCascadeList {
+fn append_matching_font_weight_descending(mut list FontCascadeList, candidates []MatchingFontCandidate, target_weight int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32, inclusive bool) bool {
 	for i := candidates.len - 1; i >= 0; i-- {
-		mut candidate := candidates[i]
+		candidate := unsafe { &candidates[i] }
 		if inclusive {
 			if candidate.key.weight.max > target_weight {
 				continue
@@ -5013,13 +5146,12 @@ fn find_matching_font_weight_descending(mut candidates []MatchingFontCandidate, 
 		} else if candidate.key.weight.max >= target_weight {
 			continue
 		}
-		found_font := candidate.font_with_point_size(font_size_in_pt, variations,
-			font_feature_data, font_feature_values)
-		if found_font != unsafe { nil } {
-			return found_font
+		if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
+			font_feature_data, font_feature_values) {
+			return true
 		}
 	}
-	return unsafe { nil }
+	return false
 }
 
 fn (mut computer FontComputer) font_feature_values_for_family(family_name string) map[string][]u32 {
@@ -5659,14 +5791,6 @@ fn parse_font_weight_range(value string) ?FontWeightRange {
 	return font_weight_range_from_style_value(parsed)
 }
 
-fn parse_font_face_object_numeric_weight(value string) ?FontWeightRange {
-	weight := strconv.atoi(value.trim_space()) or { return none }
-	return FontWeightRange{
-		min: weight
-		max: weight
-	}
-}
-
 fn compute_font_style_slope(value string) int {
 	parsed := parse_font_style_descriptor(value) or { return 0 }
 	if font_style := parsed.as_font_style() {
@@ -6103,6 +6227,9 @@ fn platform_generic_font_name_boundary(generic_family string, policy platform.Fo
 		'serif', 'ui-serif' { 'Serif' }
 		'fantasy' { 'Fantasy' }
 		'cursive' { 'Cursive' }
+		// Chromium's math family on macOS; an uninstalled family falls through
+		// to the next family or the default font.
+		'math' { 'STIX Two Math' }
 		'ui-rounded' { 'UiRounded' }
 		'ui-sans-serif' {
 			// Chromium on macOS leaves this family unavailable. Keep looking

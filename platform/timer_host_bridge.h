@@ -9,6 +9,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <time.h>
+#include "native_state.h"
 #include "zero_timer_dispatch.h"
 
 static bool libweb_v_is_main_thread(void) { return pthread_main_np() != 0; }
@@ -23,14 +24,15 @@ static void libweb_v_timer_context_release(const void* context)
     free((void*)context);
 }
 
+VOX_NATIVE_STATE int libweb_v_timer_timeline VOX_NATIVE_STATE_INIT(-1);
+
 static void libweb_v_timer_callback(CFRunLoopTimerRef timer, void* context)
 {
-    static int timeline = -1;
-    if (timeline < 0) {
+    if (libweb_v_timer_timeline < 0) {
         const char* value = getenv("VOX_FRAME_TIMELINE_DIAGNOSTICS");
-        timeline = value && *value;
+        libweb_v_timer_timeline = value && *value;
     }
-    if (timeline)
+    if (libweb_v_timer_timeline)
         fprintf(stderr, "VOX_TIMELINE timer t=%.6f interval=%g context=%p\n",
             (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9, CFRunLoopTimerGetInterval(timer),
             ((LibWebVTimerContext*)context)->context);

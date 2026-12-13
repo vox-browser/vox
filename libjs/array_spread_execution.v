@@ -14,7 +14,7 @@ fn (mut generator BytecodeGenerator) array_literal_with_spread(mut vm VM, elemen
 	for element in elements {
 		if expression := element {
 			if expression.kind.tag == .spread {
-				operand := expression.kind.operand or { return error('Missing array spread operand') }
+				operand := expression.kind.operand() or { return error('Missing array spread operand') }
 				generator.append_array_expression(mut vm, array, index, one, operand, true)!
 			} else {
 				generator.append_array_expression(mut vm, array, index, one, &expression, false)!

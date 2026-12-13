@@ -2,6 +2,16 @@ module layout
 
 import html
 
+fn test_phase_recording_clears_only_the_current_staging_buffer() {
+	mut recorder := new_paint_phase_command_recorder(0)
+	// A previous publication can discard an array with a slice alias, leaving
+	// a high-water mark larger than the surviving buffer.
+	recorder.staged_length = 64
+	mut workspace := PaintPhaseCommandWorkspace{}
+	recorder.record_phases(&BlockBox{}, []PaintOrderEntry{}, []bool{}, mut workspace)
+	assert workspace.commands.len == 0
+}
+
 fn test_relayout_reuses_phase_buffers_without_changing_published_command_snapshots() {
 	mut document := html.parse_document('<!doctype html><div id="label">before</div>' + '<p>unchanged <b>text</b></p>'.repeat(16))
 	defer { document.finalize() }
@@ -14,6 +24,9 @@ fn test_relayout_reuses_phase_buffers_without_changing_published_command_snapsho
 	mut previous := document_layout_result(document)?
 	headers := previous.paint_phase_commands.data
 	buffers := previous.paint_phase_commands.map(it.data)
+	assert previous.record_scratch.phase_workspace.commands.cap > 0
+	entry_buffer := previous.record_scratch.phase_workspace.commands.data
+	counts := previous.record_scratch.phase_workspace.bucket_counts.data
 	mut label := document.get_element_by_id('label')?
 	label.set_inner_html('after')!
 	document.update_layout(.debugging)
@@ -21,8 +34,13 @@ fn test_relayout_reuses_phase_buffers_without_changing_published_command_snapsho
 	assert current.paint_phase_commands.data == headers
 	assert previous.paint_phase_commands.len == 0
 	assert !previous.paint_phase_cache_valid
+	assert previous.record_scratch.phase_workspace.commands.cap == 0
 	updated := document.record_display_list()?
 	assert current.paint_phase_commands.data == headers
+	assert current.record_scratch.phase_workspace.commands.data == entry_buffer
+	assert current.record_scratch.phase_workspace.commands.len == 0
+	assert current.record_scratch.phase_workspace.bucket_counts.data == counts
+	assert current.record_scratch.phase_workspace.bucket_counts.all(it == 0)
 	mut reused := 0
 	for index, bucket in current.paint_phase_commands {
 		if bucket.cap > 0 && bucket.data == buffers[index] { reused++ }

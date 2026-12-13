@@ -544,13 +544,13 @@ pub fn (mut port MessagePort) enable() {
 		return
 	}
 	port.enabled_ = true
-	port.read_from_transport()
+	// Received messages remain deliverable even if the peer has disconnected
+	// or a transferred endpoint no longer has a live transport.
+	port.schedule_pending_messages()
 }
 
 pub fn (mut port MessagePort) start() {
-	if port.is_entangled() {
-		port.enable()
-	}
+	port.enable()
 }
 
 pub fn (mut port MessagePort) close() {

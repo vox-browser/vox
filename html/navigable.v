@@ -823,6 +823,11 @@ pub fn (model &NavigableModel) container_document() ?&dom.Document {
 }
 
 pub fn (model &NavigableModel) is_focused() bool {
+	if page_ := model.page() {
+		if !page_.client_has_focus() {
+			return false
+		}
+	}
 	return model.focused_
 }
 
@@ -1072,9 +1077,10 @@ fn create_navigation_params_from_a_srcdoc_resource(entry &SessionHistoryEntry, n
 	mut response := fetch.Response.create()
 	srcdoc_url := dom.URL{ value: 'about:srcdoc' }
 	response.url_list = [srcdoc_url]
+	// The resource is already UTF-8; do not let encoding sniffing reinterpret it.
 	response.header_list.append(http.Header{
 		name: 'Content-Type'
-		value: 'text/html'
+		value: 'text/html;charset=utf-8'
 	})
 	response.set_body_bytes(resource.bytes())
 	creator := navigable.container_document() or { navigable.active_document() or { return error('Missing srcdoc creator') } }
@@ -1476,7 +1482,9 @@ fn parse_navigated_xml_document(document &dom.Document, source string) {
 	owner.update_readiness(.interactive)
 	owner.update_readiness(.complete)
 	owner.set_page_showing(true)
-	owner.completely_finish_loading()
+	if !owner.is_completely_loaded() {
+		owner.completely_finish_loading()
+	}
 	owner.set_ready_for_post_load_tasks(true)
 	if host := document.navigable() {
 		if navigable := navigable_model_for_host(host) {
@@ -2305,7 +2313,6 @@ pub fn (mut model NavigableModel) ready_to_paint() {
 }
 
 pub fn (mut model NavigableModel) record_display_list_and_scroll_state(_ dom.PaintConfig) {
-	model.needs_repaint_ = false
 	model.paint_count_++
 	if hook := model.paint_hook_ {
 		hook()
@@ -2316,6 +2323,7 @@ pub fn (mut model NavigableModel) paint_next_frame() {
 	if !model.is_top_level_traversable() || !model.ready_to_paint_ {
 		return
 	}
+	model.needs_repaint_ = false
 	model.record_display_list_and_scroll_state(dom.PaintConfig{})
 }
 

@@ -132,7 +132,7 @@ fn test_bigint_width_coerces_bits_before_bigint_even_for_zero_and_propagates_err
 		{
 			assert false
 		} else {
-			assert thrown_value(err).number == 77
+			assert thrown_value(err).as_double() == 77
 		}
 		assert log.events == ['bits']
 		log.events.clear()

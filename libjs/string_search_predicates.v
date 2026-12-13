@@ -35,5 +35,5 @@ fn string_boundary_search(mut vm VM, ends bool) !Value {
 	if search.len() == 0 { return Value.from_bool(true) }
 	start := if ends { boundary - search.len() } else { boundary }
 	if start < 0 || search.len() > text.len() - start { return Value.from_bool(false) }
-	return Value.from_bool(utf16_equals(text.data[start..start + search.len()], search.data))
+	return Value.from_bool(utf16_equals(text.as_slice()[start..start + search.len()], search.as_slice()))
 }

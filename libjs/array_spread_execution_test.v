@@ -38,7 +38,7 @@ fn test_array_spread_infinite_iterators_share_instruction_budget_and_restore_vm_
 	mut script := Script.parse('[...infinite]', vm.realm(), 'spread-budget.js', unsafe { nil })!
 	if _ := vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100}) { assert false }
 	else { assert thrown_value(err).as_object().error_message()?.contains('instruction budget') }
-	assert array_spread_eval(mut vm, 'var recovered=[1,...[20,21]];recovered[0]+recovered[1]+recovered[2]')!.number == 42
+	assert array_spread_eval(mut vm, 'var recovered=[1,...[20,21]];recovered[0]+recovered[1]+recovered[2]')!.as_double() == 42
 	assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
 }
 

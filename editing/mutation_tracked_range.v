@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Translation of Editing/MutationTrackedRange.{h,cpp}.
+@[has_globals]
 module editing
 
 import dom

@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import dom
@@ -16,19 +17,37 @@ import platform
 // the order of the sheet indexes. Complete builds number the author sheets
 // with a stride; sheets inserted between kept ones take indexes in the gap.
 // Keyframes and function definitions instead depend on processing order, so
-// an inserted sheet defining them before a kept sheet with rules keeps the
-// complete build. The adding invalidation still clears the scope's caches,
+// an inserted sheet defining a name that a later kept sheet also defines keeps
+// the complete build. (YouTube's player sheet has keyframes of its own.) The adding invalidation still clears the scope's caches,
 // so readers that consult them without building see none in between, and
 // keeps the published cache aside. The next build extends it when the kept
 // author sheets are all still present in the same order and no other
 // invalidation happened since; otherwise it builds everything again.
 const disable_rule_cache_extension = os.getenv('VOX_DISABLE_RULE_CACHE_EXTENSION') != ''
 const rule_cache_extension_diagnostics = os.getenv('VOX_RULE_CACHE_EXTENSION_DIAGNOSTICS') != ''
+// Same-binary control: refuse an inserted sheet with keyframes or functions
+// before any kept sheet with rules, whatever names they define.
+const retain_order_dependent_extension_refusal = os.getenv('VOX_RETAIN_ORDER_DEPENDENT_EXTENSION_REFUSAL') != ''
 
 __global rule_cache_extensions u64
 
 // The sheet index distance between consecutive sheets of a complete build.
-const rule_cache_sheet_index_stride = uint(4096)
+// Each insertion between two kept sheets halves their gap at most, so a gap
+// takes 20 insertions. YouTube inserts about 15 sheets at one place in its
+// head; the former 4096 ran out on every load and rebuilt every rule cache.
+// VOX_RULE_CACHE_SHEET_INDEX_STRIDE overrides it (the former value is 4096).
+const rule_cache_sheet_index_stride = rule_cache_configured_index_stride()
+
+fn rule_cache_configured_index_stride() uint {
+	value := os.getenv('VOX_RULE_CACHE_SHEET_INDEX_STRIDE').u32()
+	return if value > 0 { value } else { uint(1) << 20 }
+}
+
+// The stride for `count` sheets, smaller when the indexes would overflow.
+fn rule_cache_index_stride(count int) uint {
+	limit := u64(max_u32) / u64(count + 2)
+	return uint(if u64(rule_cache_sheet_index_stride) < limit { u64(rule_cache_sheet_index_stride) } else if limit > 0 { limit } else { u64(1) })
+}
 
 @[heap]
 struct ExtendableRuleCache {
@@ -46,7 +65,8 @@ fn rule_cache_sheet_is_empty(sheet &CSSStyleSheet) bool {
 
 // Starts at one stride, leaving room before the first sheet as well.
 fn rule_cache_strided_indexes(count int) []uint {
-	return []uint{len: count, init: uint(index + 1) * rule_cache_sheet_index_stride}
+	stride := rule_cache_index_stride(count)
+	return []uint{len: count, init: uint(index + 1) * stride}
 }
 
 // Rule caches extended with appended sheets in this process (tests and diagnostics).
@@ -87,19 +107,31 @@ pub fn (mut scope StyleScope) invalidate_rule_cache_for_appended_sheet() {
 
 // What an added sheet contains that the extension must handle. Imported
 // sheets load and change on their own schedule; they keep the complete build.
-// Layered rules can join: their caches are kept by layer name, and the
-// extension orders the names again from every sheet.
+// A scope with a combined index can extend it with new layered rules.
+// The first layer in an unlayered scope needs to index its existing rules too.
 struct RuleCacheSheetContents {
 mut:
 	imports              bool
 	order_dependent_defs bool
+	layer_blocks         bool
+	// Keyframes ('k' + name) and function ('f' + name) definitions, in or out
+	// of conditional rules.
+	definition_names map[string]bool
 }
 
 fn rule_cache_scan_rules(rules &CSSRuleList, mut contents RuleCacheSheetContents) {
 	for rule in rules.rules {
 		if rule.type_ == .import_rule { contents.imports = true }
-		if rule.type_ in [.keyframes, .function_rule] { contents.order_dependent_defs = true }
-		if children := rule.css_rules() {
+		if rule.type_ == .keyframes {
+			contents.order_dependent_defs = true
+			contents.definition_names['k' + rule.keyframes_name()] = true
+		}
+		if rule.type_ == .function_rule {
+			contents.order_dependent_defs = true
+			contents.definition_names['f' + rule.kind_data().function_name] = true
+		}
+		if rule.type_ == .layer_block { contents.layer_blocks = true }
+		if children := rule.rules {
 			rule_cache_scan_rules(children, mut contents)
 		}
 	}
@@ -143,22 +175,36 @@ fn (scope &StyleScope) extension_sheets(saved &ExtendableRuleCache) !RuleCacheEx
 		low := if kept > 0 { i64(saved.sheet_indexes[kept - 1]) } else { i64(-1) }
 		at_end := kept >= saved.author_sheets.len
 		step := if at_end {
-			i64(rule_cache_sheet_index_stride)
+			i64(rule_cache_index_stride(sheets.len))
 		} else {
 			(i64(saved.sheet_indexes[kept]) - low) / i64(run.len + 1)
 		}
 		if step < 1 { return error('no index space') }
-		mut order_dependent_after := false
-		if !at_end {
-			for later in saved.author_sheets[kept..] {
-				if !rule_cache_sheet_is_empty(later) { order_dependent_after = true; break }
-			}
-		}
+		mut later_definitions := ?RuleCacheSheetContents(none)
 		for offset, sheet in run {
 			mut contents := RuleCacheSheetContents{}
 			rule_cache_scan_rules(sheet.rules, mut contents)
 			if contents.imports { return error('import') }
-			if contents.order_dependent_defs && order_dependent_after { return error('keyframes or function') }
+			if contents.order_dependent_defs && !at_end {
+				if later_definitions == none {
+					mut later := RuleCacheSheetContents{}
+					for later_sheet in saved.author_sheets[kept..] {
+						if retain_order_dependent_extension_refusal && !rule_cache_sheet_is_empty(later_sheet) {
+							later.definition_names['*'] = true
+						}
+						rule_cache_scan_rules(later_sheet.rules, mut later)
+					}
+					later_definitions = later
+				}
+				later := later_definitions or { RuleCacheSheetContents{} }
+				if '*' in later.definition_names { return error('keyframes or function') }
+				for name, _ in contents.definition_names {
+					if name in later.definition_names { return error('keyframes or function') }
+				}
+			}
+			if contents.layer_blocks && saved.cache.author_rule_cache.all == unsafe { nil } {
+				return error('first layered stylesheet')
+			}
 			index := low + i64(offset + 1) * step
 			if index < 0 || index > i64(max_u32) { return error('no index space') }
 			indexes[run_start + offset] = uint(index)

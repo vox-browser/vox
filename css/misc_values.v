@@ -548,6 +548,8 @@ pub fn display_from_single_keyword_string(value string) ?Display {
 	return match value {
 		'-webkit-box' { Display.from_outside_inside(.block, .webkit_box) }
 		'-webkit-inline-box' { Display.from_outside_inside(.inline_, .webkit_box) }
+		'-webkit-flex' { Display.from_short(.flex) }
+		'-webkit-inline-flex' { Display.from_short(.inline_flex) }
 		'inline-block' { Display.from_short(.inline_block) }
 		'inline-table' { Display.from_short(.inline_table) }
 		'inline-flex' { Display.from_short(.inline_flex) }

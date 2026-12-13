@@ -20,8 +20,10 @@ from libjs_capture_native_compiler import C_FLAGS, CLANG, captured_source, diges
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
 LIBRARY = re.compile(r"[0-9a-f]{64}\.dylib")
+ARTIFACT = re.compile(r"[0-9a-f]{64}\.(?:dylib|voxjit)")
 ENTRY = re.compile(r"_vox_native_(0|[1-9][0-9]*)")
 DYLD_IMAGE = re.compile(r"dyld\[([1-9][0-9]*)\]: <[^>]+> (/.+)")
+BATCH_RECEIPT_HEADER = "vox-libjs-native-batch-v1"
 
 
 def libraries_from_trace(trace, directory, pid=None):
@@ -55,13 +57,31 @@ def read_records(directory, abi):
         row = json.loads(raw)
         name, sha, symbol = row["library"], row["library_sha256"], row["symbol"]
         if (not SHA256.fullmatch(path.stem) or row["key"] != path.stem or row["abi"] != abi
-                or not LIBRARY.fullmatch(name) or not SHA256.fullmatch(sha)
+                or not ARTIFACT.fullmatch(name) or not SHA256.fullmatch(sha)
                 or type(symbol) not in (int, float) or not 0 <= symbol <= 1_000_000
                 or symbol != int(symbol)):
             raise ValueError(f"Invalid native cache record: {path.name}")
+        records[path.name] = (raw, row)
+
+    for path in sorted((directory / "batches-v1").glob("*.batch")):
+        with path.open("rb") as handle:
+            raw = handle.read(16385)
+        if len(raw) > 16384 or hashlib.sha256(raw).hexdigest() != path.stem:
+            raise ValueError(f"Invalid native batch receipt: {path.name}")
+        lines = raw.decode("ascii").splitlines()
+        if (not 5 <= len(lines) <= 132 or lines[:2] != [BATCH_RECEIPT_HEADER, abi]
+                or not ARTIFACT.fullmatch(lines[2]) or not SHA256.fullmatch(lines[3])
+                or not all(SHA256.fullmatch(key) for key in lines[4:])):
+            raise ValueError(f"Invalid native batch receipt: {path.name}")
+        name, sha = lines[2:4]
+        for symbol, key in enumerate(lines[4:]):
+            row = dict(key=key, abi=abi, library=name, library_sha256=sha, symbol=symbol)
+            records[key + ".json"] = ((json.dumps(row, separators=(",", ":")) + "\n").encode(), row)
+
+    for _, row in records.values():
+        name, sha, symbol = row["library"], row["library_sha256"], row["symbol"]
         if libraries.setdefault(name, sha) != sha:
             raise ValueError(f"Conflicting library digests for {name}")
-        records[path.name] = (raw, row)
         symbols[name].add(int(symbol))
     return records, libraries, symbols
 
@@ -121,10 +141,10 @@ def link_group(source, objects, receipt, selected, libraries, symbols, work):
     return link_objects(work, inputs, expected)
 
 
-def compile_captured_batch(input_c, mapping, name):
+def compile_captured_batch(input_c, mapping, name, flags):
     obj = input_c.with_suffix(".o")
     defines = [f"-Dvox_native_{old}=vox_native_{new}" for old, new in mapping.items()]
-    subprocess.run([CLANG, *C_FLAGS, "-fPIC", *defines, "-c", str(input_c), "-o", str(obj)], check=True)
+    subprocess.run([CLANG, *flags, "-fPIC", *defines, "-c", str(input_c), "-o", str(obj)], check=True)
     if exports(obj) != set(mapping.values()):
         raise ValueError(f"Captured C has different exports: {name}")
     return obj
@@ -185,10 +205,11 @@ def link_captured_group(source, captures, selected, libraries, symbols, work, co
     for index, (name, original) in enumerate(exported.items()):
         if not symbols[name] <= original:
             raise ValueError(f"Capture and cache library differ: {name}")
-        captured, source_sha = captured_source(captures, libraries[name])
-        if compiler_batches is not None and compiler_batches.get(name) != dict(
-                library_sha256=libraries[name], source_sha256=source_sha):
-            raise ValueError(f"Compiler capture differs from the seed results: {name}")
+        captured, source_sha, flags = captured_source(captures, libraries[name])
+        if compiler_batches is not None:
+            expected_capture = {"c_flags": list(C_FLAGS), **compiler_batches.get(name, {})}
+            if expected_capture != dict(library_sha256=libraries[name], source_sha256=source_sha, c_flags=list(flags)):
+                raise ValueError(f"Compiler capture differs from the seed results: {name}")
         input_c = work / f"batch-{index}.c"
         mapping = {number: next_symbol + offset for offset, number in enumerate(sorted(original))}
         next_symbol += len(mapping)
@@ -199,6 +220,7 @@ def link_captured_group(source, captures, selected, libraries, symbols, work, co
         if name in saved:
             row = saved[name]
             if (row["object"] != obj.name or row["source_sha256"] != source_sha
+                    or tuple(row.get("c_flags", C_FLAGS)) != flags
                     or row["original_symbols"] != sorted(original)
                     or row["first_remapped_symbol"] != min(mapping.values())):
                 raise ValueError(f"Checkpoint object inputs changed: {name}")
@@ -211,17 +233,17 @@ def link_captured_group(source, captures, selected, libraries, symbols, work, co
             shutil.copyfile(captured, input_c)
             if digest(input_c) != source_sha:
                 raise ValueError(f"Captured C digest mismatch: {name}")
-            batches.append((input_c, mapping, name))
+            batches.append((input_c, mapping, name, flags))
         expected.update(mapping.values())
 
     def retain(batch, obj):
         if checkpoint is None:
             return
-        _, mapping, name = batch
+        _, mapping, name, flags = batch
         saved_object = checkpoint / obj.name
         shutil.copyfile(obj, saved_object)
         saved[name] = dict(object=obj.name, object_sha256=digest(saved_object),
-                           source_sha256=source_hashes[name], original_symbols=sorted(mapping),
+                           source_sha256=source_hashes[name], c_flags=list(flags), original_symbols=sorted(mapping),
                            first_remapped_symbol=min(mapping.values()))
         temporary = checkpoint / "objects.json.tmp"
         temporary.write_text(json.dumps(receipt, indent=2) + "\n")
@@ -258,6 +280,8 @@ def pack_cache(cache, abi, objects, receipt_path, libraries_to_group, output, *,
     selected = set(libraries_to_group)
     if len(selected) < 2 or len(selected) != len(libraries_to_group):
         raise ValueError("Select at least two distinct libraries")
+    if not all(LIBRARY.fullmatch(name) for name in selected):
+        raise ValueError("Only dynamic libraries can be grouped by the linker")
     records, libraries, symbols = read_records(source, abi)
     if selected - libraries.keys():
         raise ValueError(f"Selected libraries lack cache records: {sorted(selected - libraries.keys())}")

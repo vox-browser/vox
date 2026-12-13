@@ -56,11 +56,11 @@ fn simplify_calc(node CalcNode, calculation_context CalculationContext) CalcNode
 			return node
 		}
 		CalcSum {
-			mut children := []CalcNode{}
+			mut children := []CalcNode{cap: node.children.len}
 			for child in node.children {
-				children << simplify_calc(child, calculation_context)
+				append_simplified_sum_child(mut children, simplify_calc(child, calculation_context))
 			}
-			return simplify_calc_sum(children)
+			return finish_calc_sum(children)
 		}
 		CalcProduct {
 			mut children := []CalcNode{}
@@ -163,9 +163,10 @@ fn simplify_calc_with_resolution(node CalcNode, calculation_context CalculationC
 		CalcSum {
 			mut children := []CalcNode{cap: node.children.len}
 			for child in node.children {
-				children << simplify_calc_with_resolution(child, calculation_context, context)
+				append_simplified_sum_child(mut children,
+					simplify_calc_with_resolution(child, calculation_context, context))
 			}
-			return simplify_calc_sum(children)
+			return finish_calc_sum(children)
 		}
 		CalcProduct {
 			mut children := []CalcNode{cap: node.children.len}
@@ -307,49 +308,41 @@ fn make_calculation_node(result CalcResult, calculation_context CalculationConte
 	return calc_canonical_leaf(kind, result.value)
 }
 
-fn simplify_calc_sum(children []CalcNode) CalcNode {
-	// 1. Flatten nested sums.
-	mut flattened := []CalcNode{}
-	for child in children {
-		if child is CalcSum {
-			flattened << child.children
-		} else {
-			flattened << child
+// Flatten one level of an already simplified child while merging terms in
+// the same order as the source expression. Only the result vector is retained.
+fn append_simplified_sum_child(mut combined []CalcNode, child CalcNode) {
+	if child is CalcSum {
+		for term in child.children {
+			append_calc_sum_term(mut combined, term)
+		}
+		return
+	}
+	append_calc_sum_term(mut combined, child)
+}
+
+fn append_calc_sum_term(mut combined []CalcNode, child CalcNode) {
+	if child is CalcNumeric {
+		for index, existing in combined {
+			if existing is CalcNumeric && existing.kind == child.kind && existing.unit == child.unit {
+				combined[index] = CalcNode(CalcNumeric{
+					kind: child.kind
+					value: existing.value + child.value
+					unit: child.unit
+					type_: child.type_
+				})
+				return
+			}
 		}
 	}
+	combined << child
+}
 
-	// 2. Combine numeric children that share a unit.
-	mut combined := []CalcNode{}
-	for child in flattened {
-		if child is CalcNumeric {
-			mut merged := false
-			for index, existing in combined {
-				if existing is CalcNumeric {
-					if existing.kind == child.kind && existing.unit == child.unit {
-						combined[index] = CalcNode(CalcNumeric{
-							kind: child.kind
-							value: existing.value + child.value
-							unit: child.unit
-							type_: child.type_
-						})
-						merged = true
-						break
-					}
-				}
-			}
-			if !merged {
-				combined << child
-			}
-		} else {
-			combined << child
-		}
-	}
-
-	if combined.len == 1 {
-		return combined[0]
+fn finish_calc_sum(children []CalcNode) CalcNode {
+	if children.len == 1 {
+		return children[0]
 	}
 	return CalcNode(CalcSum{
-		children: combined
+		children: children
 	})
 }
 

@@ -37,6 +37,73 @@ fn (mut binding CompactElementQueryBinding) attribute_value(key string, name str
 	return browserjs.AttributeValueReply{handled: true, present: true, value: value}
 }
 
+// Same-binary control: Attr and NamedNodeMap reads use the JSON element
+// query transport, as before.
+const retain_attribute_node_json_reads = os.getenv('VOX_RETAIN_ATTRIBUTE_NODE_JSON_READS') != ''
+
+// __ladybirdAttrField(attrKey, field) and __ladybirdAttrAt(elementKey, index):
+// Polymer's template stamping walks element.attributes and reads each Attr's
+// name and value. Each read took a JSON query that replied with the Attr's
+// whole state, including its owner element (about 5 us; 5,000 reads per
+// YouTube load). These answer a string field or an Attr key directly.
+fn install_compact_attribute_node_queries(binding &CompactElementQueryBinding, mut runtime browserjs.Runtime) ! {
+	if retain_attribute_node_json_reads { return }
+	runtime.install_string_pair_query('__ladybirdAttrField', fn [binding] (key string, field string) !browserjs.AttributeValueReply {
+		mut owner := unsafe { &CompactElementQueryBinding(binding) }
+		return owner.attribute_node_field(key, field)
+	})!
+	runtime.install_string_pair_query('__ladybirdAttrAt', fn [binding] (key string, index string) !browserjs.AttributeValueReply {
+		mut owner := unsafe { &CompactElementQueryBinding(binding) }
+		return owner.attribute_node_at(key, index)
+	})!
+}
+
+fn (mut binding CompactElementQueryBinding) attribute_node_field(key string, field string) !browserjs.AttributeValueReply {
+	handle := binding.attribute_handles[key] or { return browserjs.AttributeValueReply{} }
+	mut scope := platform.RetainedArenaScope{}
+	storage := binding.document.native_storage()
+	if storage != unsafe { nil } { scope = storage.enter_nested() }
+	defer { scope.finish() }
+	mut messages := []string{}
+	settle_compact_dom_reactions(binding.document, binding.runtime, mut messages)!
+	if messages.len != 0 { return error(messages.join('\n')) }
+	attribute := handle.attribute
+	value := match field {
+		'name' { ?string(attribute.name()) }
+		'localName' { ?string(attribute.local_name()) }
+		'value' { ?string(attribute.value()) }
+		'prefix' { attribute.prefix() }
+		'namespaceURI' { attribute.namespace_uri() }
+		else { return browserjs.AttributeValueReply{} }
+	}
+	text := value or { return browserjs.AttributeValueReply{handled: true} }
+	return browserjs.AttributeValueReply{handled: true, present: true, value: text}
+}
+
+fn (mut binding CompactElementQueryBinding) attribute_node_at(key string, index string) !browserjs.AttributeValueReply {
+	node := binding.nodes[key] or {
+		element := binding.elements[key] or { return browserjs.AttributeValueReply{} }
+		element.as_node()
+	}
+	element := node.as_element() or { return browserjs.AttributeValueReply{} }
+	if voidptr(element.document()) != voidptr(binding.document) { return browserjs.AttributeValueReply{} }
+	if index.len == 0 || index.len > 10 || !index.bytes().all(it >= `0` && it <= `9`) {
+		return browserjs.AttributeValueReply{}
+	}
+	position := index.u64()
+	mut scope := platform.RetainedArenaScope{}
+	storage := binding.document.native_storage()
+	if storage != unsafe { nil } { scope = storage.enter_nested() }
+	defer { scope.finish() }
+	mut messages := []string{}
+	settle_compact_dom_reactions(binding.document, binding.runtime, mut messages)!
+	if messages.len != 0 { return error(messages.join('\n')) }
+	list := element.attribute_list() or { return browserjs.AttributeValueReply{handled: true} }
+	if position >= u64(max_int) { return browserjs.AttributeValueReply{handled: true} }
+	attribute := list.item(int(position)) or { return browserjs.AttributeValueReply{handled: true} }
+	return browserjs.AttributeValueReply{handled: true, present: true, value: binding.native_attribute_key(attribute, element.document())}
+}
+
 // Same-binary control: tree navigation always asks the native DOM.
 const retain_navigation_queries = os.getenv('VOX_RETAIN_NAVIGATION_QUERIES') != ''
 

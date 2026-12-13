@@ -18,7 +18,7 @@ fn test_shared_array_buffer_constructor_installs_metadata_species_and_intrinsic_
 	assert constructor.own_property_keys().map(it.str()) == ['prototype', 'length', 'name',
 		'Symbol(Symbol.species)']
 	assert voidptr(constructor.internal_get_prototype_of()?) == voidptr(realm.function_prototype_record())
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'SharedArrayBuffer'
 	descriptor := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert voidptr(descriptor.value?.as_object()) == voidptr(prototype)
@@ -38,9 +38,9 @@ fn test_shared_array_buffer_constructor_installs_metadata_species_and_intrinsic_
 	assert species.configurable? && !species.enumerable? && species.setter?.is_undefined()
 	getter := species.getter?.as_object()
 	assert getter.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'get [Symbol.species]'
-	assert getter.get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert getter.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 	assert constructor.internal_get(mut vm,
-		PropertyName.from_symbol(vm.well_known_symbol_species()), Value.from_i32(42))!.number == 42
+		PropertyName.from_symbol(vm.well_known_symbol_species()), Value.from_i32(42))!.as_double() == 42
 }
 
 fn test_shared_array_buffer_constructor_coercion_order_precedes_allocation_and_prototype_lookup() {
@@ -85,7 +85,7 @@ fn test_shared_array_buffer_constructor_coercion_order_precedes_allocation_and_p
 		assert thrown_value(err).as_object().error_message()?.str() == "SharedArrayBuffer constructor must be called with 'new'"
 	}
 	assert log.events.len == 0
-	buffer := construct(mut vm, function, arguments, object)!.array_buffer?
+	buffer := construct(mut vm, function, arguments, object)!.exotic_slots.array_buffer?
 	assert log.events == ['length', 'maximum', 'maximum conversion', 'prototype']
 	assert buffer.is_shared_array_buffer() && buffer.byte_length() == 3
 		&& buffer.max_byte_length() == 8
@@ -109,7 +109,7 @@ fn test_shared_array_buffer_constructor_rewrites_only_initial_length_range_error
 	function := Value.from_object(realm.shared_array_buffer_constructor_record())
 	for value in [js_undefined(), js_null(), Value.from_bool(false),
 		Value.from_f64(0.9), Value.from_string(vm.create_string_from_str('3'))] {
-		buffer := construct(mut vm, function, [value, Value.from_i32(8)], none)!.array_buffer?
+		buffer := construct(mut vm, function, [value, Value.from_i32(8)], none)!.exotic_slots.array_buffer?
 		assert buffer.byte_length() == if value.is_string() {
 			uint(3)
 		} else {

@@ -10,7 +10,7 @@ import platform
 import time
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 }
 
 const bookmark_favicon_png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -203,14 +203,14 @@ $if vox_ui2 ? {
 		app.bookmarks.seed_optimized_sites()!
 		app.mount_ui2_chrome(C.native_test_address_parent(window), 800, 600)!
 		defer { app.unmount_address_bar(); app.document.finalize(); C.native_test_address_close(window) }
-		for index in 0 .. 4 { assert C.native_test_bookmark_has_favicon(ui2.embedded_browser_control('bookmark-open:${index}')) != 0 }
-		if path := os.getenv_opt('VOX_BOOKMARK_CAPTURE') { C.native_test_bookmark_capture(ui2.embedded_browser_control('bookmarks-bar'), path.str) }
+		for index in 0 .. 4 { assert C.native_test_bookmark_has_favicon(ui.embedded_browser_control('bookmark-open:${index}')) != 0 }
+		if path := os.getenv_opt('VOX_BOOKMARK_CAPTURE') { C.native_test_bookmark_capture(ui.embedded_browser_control('bookmarks-bar'), path.str) }
 		app.navigation_work_depth = 1
-		C.native_test_chrome_click(ui2.embedded_browser_control('bookmark-open:1'))
+		C.native_test_chrome_click(ui.embedded_browser_control('bookmark-open:1'))
 		assert (app.deferred_navigation_input or { panic('missing bookmark click') }).address == 'https://old.reddit.com/r/programming/'
 		app.update_browser_chrome(140, 600)
-		C.native_test_chrome_click(ui2.embedded_browser_control('bookmarks-more'))
-		for index in 0 .. 4 { assert C.native_test_bookmark_has_favicon(ui2.embedded_browser_control('bookmark-open:${index}')) != 0 }
+		C.native_test_chrome_click(ui.embedded_browser_control('bookmarks-more'))
+		for index in 0 .. 4 { assert C.native_test_bookmark_has_favicon(ui.embedded_browser_control('bookmark-open:${index}')) != 0 }
 	}
 
 	fn test_native_remote_icon_completion_preserves_the_existing_button() {
@@ -222,11 +222,11 @@ $if vox_ui2 ? {
 		app.background_resource_pending[address] = true
 		app.mount_ui2_chrome(C.native_test_address_parent(window), 800, 600)!
 		defer { app.unmount_address_bar(); app.document.finalize(); C.native_test_address_close(window) }
-		button := ui2.embedded_browser_control('bookmark-open:0')
-		assert button != unsafe { nil } && C.native_test_bookmark_has_favicon(ui2.embedded_browser_control('bookmark-open:0')) == 0
+		button := ui.embedded_browser_control('bookmark-open:0')
+		assert button != unsafe { nil } && C.native_test_bookmark_has_favicon(ui.embedded_browser_control('bookmark-open:0')) == 0
 		app.resource_cache[address] = PreloadedResource{url: address, body: base64.decode(bookmark_favicon_png).bytestr()}
 		app.update_browser_chrome(800, 600)
-		assert C.native_test_bookmark_has_favicon(ui2.embedded_browser_control('bookmark-open:0')) != 0
-		assert ui2.embedded_browser_control('bookmark-open:0') == button
+		assert C.native_test_bookmark_has_favicon(ui.embedded_browser_control('bookmark-open:0')) != 0
+		assert ui.embedded_browser_control('bookmark-open:0') == button
 	}
 }

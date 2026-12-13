@@ -16,10 +16,16 @@ pub type AttributeValueQuery = fn (key string, name string) !AttributeValueReply
 // ordinary DOM query transport. Keys and names are borrowed only for the
 // synchronous callback; the value is copied into the returned string.
 pub fn (mut runtime Runtime) install_attribute_value_query(callback AttributeValueQuery) ! {
+	runtime.install_string_pair_query('__ladybirdAttributeValue', callback)!
+}
+
+// A global host function `name(first, second)` of two short strings, answered
+// by `callback` with a string, null, or undefined when not handled.
+pub fn (mut runtime Runtime) install_string_pair_query(name string, callback AttributeValueQuery) ! {
 	runtime.require_javascript_value_context()!
 	$if darwin || linux || windows {
 		owner := &runtime
-		runtime.define_value_host_function('__ladybirdAttributeValue', fn [owner, callback] (_ voidptr, args []voidptr) !voidptr {
+		runtime.define_value_host_function(name, fn [owner, callback] (_ voidptr, args []voidptr) !voidptr {
 			undefined := C.vox_jsc_JSValueMakeUndefined(owner.context)
 			if args.len != 2 || !C.JSValueIsString(owner.context, args[0])
 				|| !C.JSValueIsString(owner.context, args[1]) {

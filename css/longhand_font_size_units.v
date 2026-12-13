@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import dom
@@ -54,7 +55,7 @@ fn (s &StyleComputer) font_size_longhand_question_is_repeated(parent &ComputedPr
 // Root/policy changes inside one synchronous batch are uncommon. Once seen,
 // leave relative declarations on the full computation path for this batch;
 // absolute-value reuse remains available. The next outer batch starts fresh.
-fn (s &StyleComputer) font_size_longhand_environment_is_stable(key &ComputedLonghandReuseKey) bool {
+fn (s &StyleComputer) font_size_longhand_environment_is_stable(key ComputedLonghandReuseKey) bool {
 	mut arena := s.computed_property_page_index_arena()
 	allocation := arena.enter()
 	defer { arena.leave(allocation) }
@@ -79,8 +80,17 @@ fn font_size_unit_specified_ids(computed &ComputedProperties, cascaded &Cascaded
 	if computed.inheritance_specified_storage_ == unsafe { nil } { return ids }
 	for id, value in computed.inheritance_specified_storage_.values {
 		property := cascaded.style_property(id) or { return none }
-		if voidptr(value) != voidptr(property.value)
-			|| !font_size_unit_longhand_is_reusable(property.value) { return none }
+		if voidptr(value) != voidptr(property.value) { return none }
+		if !font_size_unit_longhand_is_reusable(value) {
+			// The key already checks both the parent font size and this element's
+			// specified font size. Retaining a percentage's source adds no new
+			// input to its previously cacheable computation.
+			if id !in [.font_size, .line_height] || value.css_value_handle == unsafe { nil } {
+				return none
+			}
+			typed := unsafe { &TypedStyleValueBox(value.css_value_handle) }
+			if typed.value !is PercentageStyleValue { return none }
+		}
 		ids << id
 	}
 	return ids

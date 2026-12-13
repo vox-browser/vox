@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
+@[has_globals]
 module browserjs
 
 import os

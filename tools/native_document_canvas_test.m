@@ -10,6 +10,7 @@ static int native_font_compositing_transparency_depth;
 static CGFloat test_scale;
 static CGFloat native_svg_mask_backing_scale(void) { return test_scale; }
 #define VOX_TEST_CROPPED_CSS_FILTERS
+#define VOX_TEST_EMPTY_BACKDROP_BLUR
 #include "native_document_canvas_entry_points.inc"
 
 static void pattern(CGContextRef c,int width,int height) {
@@ -264,6 +265,74 @@ static void check_shape_raster_ownership(void) {
     puts("PASS 8 exact owned-versus-copied shape rasters and missing-context cleanup");
 }
 
+enum BackdropCase {
+    backdrop_empty,
+    backdrop_nearby_ink,
+    backdrop_copy_after_snapshot,
+    backdrop_color_chain,
+};
+
+static CGImageRef render_backdrop_blur(BOOL control, BOOL bgra, enum BackdropCase scenario) {
+    const int width = 320, height = 240;
+    size_t pixels_wide = width * test_scale, pixels_high = height * test_scale;
+    CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGBitmapInfo format = bgra ? kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little
+        : kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
+    CGContextRef context = CGBitmapContextCreate(NULL, pixels_wide, pixels_high, 8,
+        pixels_wide * 4 + 32, color, format);
+    CGColorSpaceRelease(color);
+    assert(context);
+    CGContextScaleCTM(context, test_scale, test_scale);
+    NSGraphicsContext *saved = NSGraphicsContext.currentContext;
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
+    CGContextSetRGBFillColor(context, 0.8, 0.1, 0.25, 0.85);
+    // Ink in the opposite half detects scanning Core Image's rows upside down.
+    CGContextFillRect(context, CGRectMake(32, 8, 95, 36));
+    if (scenario == backdrop_nearby_ink)
+        CGContextFillRect(context, CGRectMake(39, 216, 8, 12));
+    native_begin_backdrop_filter_layer(width, height, 48.25, 10.75, 40, 26,
+        2, 3, 3, 2, 2, 2, 3, 3, 1, 0.04, 0, 1, 0, 0, 0, 0, 0, 0);
+    native_add_css_filter_operation(0, 5.0, 0, 0, (gg__Color){0});
+    if (scenario == backdrop_color_chain)
+        native_add_css_filter_operation(3, 33.0, 0, 0, (gg__Color){0});
+    if (scenario == backdrop_copy_after_snapshot) {
+        // The captured input stays transparent while the current destination
+        // gains ink. A transparent image drawn with copy clears the clip.
+        CGContextFillRect(context, CGRectMake(42, 198, 52, 40));
+        CGContextSetBlendMode(context, kCGBlendModeCopy);
+    }
+    unsigned before = native_test_empty_backdrop_blurs;
+    if (control) setenv("VOX_DISABLE_EMPTY_BACKDROP_BLUR", "1", 1);
+    native_end_backdrop_filter_layer(1.0);
+    unsetenv("VOX_DISABLE_EMPTY_BACKDROP_BLUR");
+    BOOL should_replace = scenario == backdrop_empty || scenario == backdrop_copy_after_snapshot;
+    assert(native_test_empty_backdrop_blurs == before + (!control && should_replace));
+    assert(native_css_filter_stack_depth == 0);
+    NSGraphicsContext.currentContext = saved;
+    CGImageRef image = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    return image;
+}
+
+static void check_empty_backdrop_blurs(void) {
+    for (int scale = 1; scale <= 2; ++scale) for (int bgra = 0; bgra <= 1; ++bgra)
+        for (enum BackdropCase scenario = backdrop_empty; scenario <= backdrop_color_chain;
+            ++scenario) @autoreleasepool {
+            test_scale = scale;
+            CGImageRef expected = render_backdrop_blur(YES, bgra, scenario);
+            CGImageRef actual = render_backdrop_blur(NO, bgra, scenario);
+            assert(expected && actual);
+            CFDataRef a = CGDataProviderCopyData(CGImageGetDataProvider(expected));
+            CFDataRef b = CGDataProviderCopyData(CGImageGetDataProvider(actual));
+            assert(a && b && CFEqual(a, b));
+            CFRelease(b);
+            CFRelease(a);
+            CGImageRelease(actual);
+            CGImageRelease(expected);
+        }
+    puts("PASS 16 exact backdrop blur comparisons with outside ink, halo ink, copy and filter chains");
+}
+
 int main(void) {
  @autoreleasepool {
   const CGFloat scales[] = {1, 1.25, 2};
@@ -278,5 +347,6 @@ int main(void) {
   fprintf(stderr, "PASS %d exact root/nested/CSS/SVG/backdrop/overflow/state/immutable-frame comparisons; %d guarded rejections plus NULL\n", comparisons, rejected);
   check_background_initial_clear();
   check_shape_raster_ownership();
+  check_empty_backdrop_blurs();
  }
 }

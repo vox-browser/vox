@@ -14,7 +14,7 @@ struct CanvasVertex {
 #else
     float gradientPosition : TEXCOORD0;
 #endif
-#elif defined(LAYER_IMAGE)
+#elif defined(IMAGE_PAINT)
     float2 imageCoord : TEXCOORD0;
 #else
     nointerpolation float4 color : TEXCOORD0;
@@ -66,7 +66,7 @@ CanvasVertex paintVertex(float4 position, uint base, float2 local) {
     float translationX = asfloat(paintData.Load(base + 16u));
     result.gradientPosition = dot(local, affine.xz) + translationX;
 #endif
-#elif defined(LAYER_IMAGE)
+#elif defined(IMAGE_PAINT)
     float4 affine = asfloat(paintData.Load4(base));
     float4 mapping = asfloat(paintData.Load4(base + 16u));
     result.imageCoord = (local.x * affine.xy + local.y * affine.zw + mapping.xy) * mapping.zw;
@@ -106,14 +106,14 @@ CanvasVertex vertexMain(CoverInstance input, uint vertex : SV_VertexID) {
         float denominator = dot(inverseRow, devicePixel);
         float w = dot(inverseRow, input.translation) / denominator;
         device = float3(pixel * w, w);
-#if defined(GRADIENT) || defined(LAYER_IMAGE)
+#if defined(GRADIENT) || defined(IMAGE_PAINT)
         local = float2(dot(cross(input.columnY, input.translation), devicePixel),
             dot(cross(input.translation, input.columnX), devicePixel)) / denominator;
 #endif
     }
     float4 position = clipPosition(device.xy, input.depth * device.z, device.z);
 #ifdef SHADED
-#if !defined(GRADIENT) && !defined(LAYER_IMAGE)
+#if !defined(GRADIENT) && !defined(IMAGE_PAINT)
     local = 0.0;
 #endif
     return paintVertex(position, input.paint * PAINT_STRIDE, local);
@@ -527,13 +527,17 @@ float4 fragmentMain(CanvasVertex input) : SV_Target0 {
 }
 '
 
-	const d3d11_canvas_layer_fragment = r'
-Texture2D<float4> layerImage : register(t0);
-SamplerState layerSampler : register(s0);
+	const d3d11_canvas_image_fragment = r'
+Texture2D<float4> paintImage : register(t0);
+SamplerState paintSampler : register(s0);
 
 float4 fragmentMain(CanvasVertex input) : SV_Target0 {
-    // Canvas layer render targets already contain premultiplied RGBA.
-    return finishPaint(input, layerImage.SampleLevel(layerSampler, input.imageCoord, 0));
+#ifdef FILTERED_IMAGE
+    // Match the LOD bias of the shared Graphite sampler.
+    return finishPaint(input, paintImage.SampleBias(paintSampler, input.imageCoord, -0.475));
+#else
+    return finishPaint(input, paintImage.SampleLevel(paintSampler, input.imageCoord, 0));
+#endif
 }
 '
 
@@ -697,12 +701,12 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target0 {
 			return false
 		}
 		if draw.uniforms.shading == .image {
-			// Saved layers already contain premultiplied color and have one mip level.
-			// Document images can require color conversion, tint, or different sampling.
 			image := draw.uniforms.image
-			return image.color_transform == DocumentImageColorTransform{}
-				&& image.mask_color == Color4f{1, 1, 1, 1} && !draw.texture.document_linear_filter
-				&& !draw.texture.document_repeat_filter
+			color := image.color_transform
+			// This shader samples premultiplied RGBA. Gamut conversion,
+			// YUV unpacking and tinted masks need their own paint logic.
+			return image.mask_color == Color4f{1, 1, 1, 1} && color.gamma == 0
+				&& !color.yuv_rec601_limited && !color.yuv_jpeg_full && !color.yuv420_atlas
 		}
 		return true
 	}
@@ -731,11 +735,13 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target0 {
 	}
 
 	fn d3d11_canvas_shader(step RenderStep, clipped bool, shading Shading) gfx.Shader {
-		if !d3d11_canvas_supports(step, clipped, shading) {
+		filtered := shading == .filtered_image
+		paint := if filtered { Shading.image } else { shading }
+		if !d3d11_canvas_supports(step, clipped, paint) {
 			return gfx.Shader{}
 		}
-		gradient := shading.is_gradient()
-		image := shading == .image
+		gradient := paint.is_gradient()
+		image := paint == .image
 		paint_bytes := match true {
 			gradient { gradient_uniform_size(shading) }
 			image { image_uniform_size }
@@ -743,7 +749,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target0 {
 		}
 		mut prefix := ''
 		if writes_color(step) {
-			stride := step_uniform_size(step, clipped, shading)
+			stride := step_uniform_size(step, clipped, paint)
 			transform_offset := paint_bytes + if clipped { clip_block_size } else { 0 }
 			prefix += '#define SHADED\n#define PAINT_STRIDE ${stride}u\n#define TRANSFORM_OFFSET ${transform_offset}u\n'
 		}
@@ -759,7 +765,10 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target0 {
 			prefix += '#define PER_EDGE_QUAD\n'
 		}
 		if image {
-			prefix += '#define LAYER_IMAGE\n'
+			prefix += '#define IMAGE_PAINT\n'
+		}
+		if filtered {
+			prefix += '#define FILTERED_IMAGE\n#define IMAGE_LOCAL_COORDS_OFFSET ${image_uniform_size - 4}u\n'
 		}
 		if gradient {
 			prefix += '#define GRADIENT\n#define STOP_COUNT ${shading.stops()}\n'
@@ -794,7 +803,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target0 {
 		fragment += d3d11_canvas_finish_fragment
 		fragment += match true {
 			gradient { d3d11_canvas_gradient_fragment }
-			image { d3d11_canvas_layer_fragment }
+			image { d3d11_canvas_image_fragment }
 			else { d3d11_canvas_fragment }
 		}
 		mut desc := gfx.ShaderDesc{}

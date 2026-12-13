@@ -23,6 +23,10 @@ fn clear_phase_command_storage(mut storage [][]PaintCommand) {
 
 fn clear_paint_phase_bucket(mut bucket []PaintCommand) {
 	release_paint_commands(bucket)
+	clear_paint_command_records(mut bucket)
+}
+
+fn clear_paint_command_records(mut bucket []PaintCommand) {
 	// Every record is overwritten before publication. Zero only the live
 	// prefix to release old payload roots without constructing defaults.
 	if bucket.len > 0 {
@@ -55,8 +59,6 @@ fn new_reusing_paint_phase_command_recorder(entry_count int, storage [][]PaintCo
 	clear_phase_command_storage(mut buckets)
 	return PaintPhaseCommandRecorder{
 		phase_commands: buckets
-		bucket_counts: []int{len: bucket_count}
-		touched_buckets: []int{cap: compatibility_paint_phase_count}
 	}
 }
 
@@ -75,14 +77,16 @@ fn (box &BlockBox) build_reusing_paint_phase_command_cache(entries []PaintOrderE
 }
 
 fn (box &BlockBox) build_selected_paint_phase_command_cache(entries []PaintOrderEntry, storage [][]PaintCommand, selected []bool) ([][]PaintCommand, int) {
-	return box.build_selected_paint_phase_command_cache_with_debug(entries, storage, selected, true)
+	mut workspace := PaintPhaseCommandWorkspace{}
+	return box.build_selected_paint_phase_command_cache_with_debug(entries, storage, selected, true,
+		mut workspace)
 }
 
 fn (box &BlockBox) build_selected_paint_phase_command_cache_with_debug(entries []PaintOrderEntry,
-	storage [][]PaintCommand, selected []bool, include_line_box_debug bool) ([][]PaintCommand, int) {
+	storage [][]PaintCommand, selected []bool, include_line_box_debug bool,
+	mut workspace PaintPhaseCommandWorkspace) ([][]PaintCommand, int) {
 	mut recorder := new_reusing_paint_phase_command_recorder(entries.len, storage)
 	recorder.include_line_box_debug = include_line_box_debug
-	unpublished := box.record_paint_commands_for_entries(entries, selected, mut recorder)
-	release_paint_commands(unpublished)
+	recorder.record_phases(box, entries, selected, mut workspace)
 	return recorder.phase_commands, recorder.command_count
 }

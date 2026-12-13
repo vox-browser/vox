@@ -1590,11 +1590,13 @@ pub fn (style_value FilterValueListStyleValue) absolutized(context ComputationCo
 				})
 			}
 			FilterOperationDropShadow {
+				radius := filter_value.radius or { StyleValue(LengthStyleValue.create(Length.make_px(0))) }
+				color := filter_value.color or { StyleValue(KeywordStyleValue.create(.currentcolor)) }
 				FilterStyleValue(FilterOperationDropShadow{
 					offset_x: filter_value.offset_x.absolutized(context)
 					offset_y: filter_value.offset_y.absolutized(context)
-					radius: absolutized_style_value_option(filter_value.radius, context)
-					color: absolutized_style_value_option(filter_value.color, context)
+					radius: radius.absolutized(context)
+					color: color.absolutized(context)
 				})
 			}
 			FilterOperationHueRotate {
@@ -1603,9 +1605,13 @@ pub fn (style_value FilterValueListStyleValue) absolutized(context ComputationCo
 				})
 			}
 			FilterOperationColor {
+				mut absolutized_amount := number_from_style_value(filter_value.amount.absolutized(context), 1.0)
+				if filter_value.operation in [ColorFilterType.grayscale, .invert, .opacity, .sepia] {
+					absolutized_amount = clamp_f64(absolutized_amount, 0.0, 1.0)
+				}
 				FilterStyleValue(FilterOperationColor{
 					operation: filter_value.operation
-					amount: StyleValue(NumberStyleValue.create(number_from_style_value(filter_value.amount.absolutized(context), 1.0)))
+					amount: StyleValue(NumberStyleValue.create(absolutized_amount))
 				})
 			}
 			URL {
@@ -1952,7 +1958,30 @@ pub fn (style_value RadialSizeStyleValue) to_string() string {
 }
 
 pub fn (style_value RadialSizeStyleValue) properties_equal(other RadialSizeStyleValue) bool {
-	return style_value.components_ == other.components_
+	if style_value.components_.len != other.components_.len {
+		return false
+	}
+	for index, component in style_value.components_ {
+		other_component := other.components_[index]
+		match component {
+			RadialExtentComponent {
+				if other_component !is RadialExtentComponent
+					|| component.extent != other_component.extent {
+					return false
+				}
+			}
+			StyleValue {
+				if other_component !is StyleValue {
+					return false
+				}
+				other_value := other_component as StyleValue
+				if !component.equals(&other_value) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // --- RandomValueSharingStyleValue ---
@@ -3648,7 +3677,8 @@ pub fn (style_value StyleValueList) to_string() string {
 }
 
 pub fn (style_value StyleValueList) properties_equal(other StyleValueList) bool {
-	if style_value.separator_ != other.separator_ || style_value.values_.len != other.values_.len {
+	if style_value.separator_ != other.separator_ || style_value.collapsible_ != other.collapsible_
+		|| style_value.values_.len != other.values_.len {
 		return false
 	}
 	for index, value in style_value.values_ {

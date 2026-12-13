@@ -84,7 +84,7 @@ pub fn is_cacheable_request(method string, request_headers &HeaderList) bool {
 		return false
 	}
 	if cache_control := request_headers.get('Cache-Control') {
-		if cache_ascii_lowercase(cache_control).contains('no-store') {
+		if contains_cache_control_directive(cache_control, 'no-store') {
 			return false
 		}
 	}
@@ -233,6 +233,8 @@ pub fn has_preconditions(headers &HeaderList) bool {
 
 fn parse_http_date(value ?string) ?i64 {
 	date := value or { return none }
+	// HTTP cache dates end in the literal GMT designator.
+	if !date.ends_with(' GMT') { return none }
 	parsed := time.parse_rfc2616(date) or { return none }
 	return parsed.unix_milli()
 }
@@ -311,7 +313,7 @@ pub fn cache_lifetime_status(request_headers &HeaderList, response_headers &Head
 		}
 	}
 	if value := request_cache_control {
-		if cache_ascii_lowercase(value).contains('no-cache') {
+		if contains_cache_control_directive(value, 'no-cache') {
 			return revalidation_status(response_headers, .must_revalidate)
 		}
 		if max_age := extract_cache_control_duration_directive(value, 'max-age', none) {
@@ -346,5 +348,5 @@ pub fn cache_lifetime_status(request_headers &HeaderList, response_headers &Head
 	if calculate_stale_while_revalidate_lifetime(response_headers, freshness_lifetime) > current_age {
 		return revalidation_status(response_headers, .stale_while_revalidate)
 	}
-	return .expired
+	return revalidation_status(response_headers, .must_revalidate)
 }

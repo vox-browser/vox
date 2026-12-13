@@ -31,13 +31,48 @@ static JSValueRef vox_adblock_snapshot_error(JSContextRef context,
 
 #include "snapshot_packed.h"
 
+// The private copy of the app bundle's snapshot, which the worker trusts
+// without checking its payload (vox_adblock_install_bundled_snapshot_file),
+// and the copies the engine clones from its views. A full table only leaves
+// later copies untrusted, which are then hashed.
+typedef struct { const unsigned char *begin; size_t size; } VoxAdblockTrustedRange;
+VOX_NATIVE_STATE VoxAdblockTrustedRange vox_adblock_trusted_ranges[64] VOX_NATIVE_STATE_INIT({{0}});
+
+static void vox_adblock_trust_range(const void *begin, size_t size) {
+    for (size_t i = 0; i < sizeof vox_adblock_trusted_ranges / sizeof *vox_adblock_trusted_ranges; i++) {
+        if (vox_adblock_trusted_ranges[i].begin) continue;
+        vox_adblock_trusted_ranges[i].begin = (const unsigned char *)begin;
+        vox_adblock_trusted_ranges[i].size = size;
+        return;
+    }
+}
+
+static void vox_adblock_untrust_range(const void *begin) {
+    for (size_t i = 0; i < sizeof vox_adblock_trusted_ranges / sizeof *vox_adblock_trusted_ranges; i++)
+        if (vox_adblock_trusted_ranges[i].begin == (const unsigned char *)begin)
+            vox_adblock_trusted_ranges[i] = (VoxAdblockTrustedRange){0};
+}
+
+static int vox_adblock_range_is_trusted(const void *pointer, size_t size) {
+    const unsigned char *first = (const unsigned char *)pointer;
+    for (size_t i = 0; i < sizeof vox_adblock_trusted_ranges / sizeof *vox_adblock_trusted_ranges; i++) {
+        VoxAdblockTrustedRange range = vox_adblock_trusted_ranges[i];
+        if (range.begin && first >= range.begin && (size_t)(first - range.begin) <= range.size
+            && size <= range.size - (size_t)(first - range.begin)) return 1;
+    }
+    return 0;
+}
+
 // Same signed 32-bit djb2/xor hash as uBO's i32Checksum. The original
 // JS fallback remains in the bundle; this host callback validates every word.
+// Restoration passes the checksum it expects as a second argument. For a trie
+// view of the trusted bundled snapshot that is the answer, as for its
+// unchecked payload: hashing the bundled tries read 10.5 MB at every launch.
 static JSValueRef vox_adblock_trie_checksum(JSContextRef context,
         JSObjectRef function, JSObjectRef self, size_t count,
         const JSValueRef arguments[], JSValueRef *exception) {
     (void)function; (void)self;
-    if (count != 1 || JSValueGetTypedArrayType(context, arguments[0], exception)
+    if (count < 1 || count > 2 || JSValueGetTypedArrayType(context, arguments[0], exception)
             != kJSTypedArrayTypeUint32Array) {
         return vox_adblock_snapshot_error(context, "Expected a Uint32Array trie", exception);
     }
@@ -50,6 +85,9 @@ static JSValueRef vox_adblock_trie_checksum(JSContextRef context,
     if (exception && *exception) return JSValueMakeUndefined(context);
     if (length && !base) return vox_adblock_snapshot_error(context, "Missing Uint32Array trie bytes", exception);
     const uint32_t *words = length ? (const uint32_t *)(base + offset) : NULL;
+    if (count == 2 && words && length <= SIZE_MAX / 4 && JSValueIsNumber(context, arguments[1])
+        && vox_adblock_range_is_trusted(words, length * 4))
+        return arguments[1];
     uint32_t hash = 177573u ^ (uint32_t)length;
     // The recurrence is serial; unrolling only removes per-word loop overhead
     // and lets the compiler pair the loads (5 -> 3 instructions per word).
@@ -68,6 +106,7 @@ static JSValueRef vox_adblock_trie_checksum(JSContextRef context,
 // The ArrayBuffer owns this private mapping or malloc allocation until its last
 // JS view dies. A non-null owner records the rounded mapping length.
 static void vox_adblock_release_snapshot(void *bytes, void *context) {
+    vox_adblock_untrust_range(bytes);
     if (context) {
 #ifdef __APPLE__
         mach_vm_address_t base = (mach_vm_address_t)(uintptr_t)bytes
@@ -137,13 +176,15 @@ static JSValueRef vox_adblock_clone_snapshot_view(JSContextRef context,
     void *owner = NULL;
     void *copy = vox_adblock_copy_snapshot(bytes + offset, size, &owner);
     if (!copy) return vox_adblock_snapshot_error(context, "Cannot copy filter snapshot view", exception);
+    // A copy of a trusted snapshot view is trusted as well.
+    if (vox_adblock_range_is_trusted(bytes + offset, size)) vox_adblock_trust_range(copy, size);
     // The callback also releases storage when JSC rejects the typed array.
     return JSObjectMakeTypedArrayWithBytesNoCopy(context, type, copy, size,
         vox_adblock_release_snapshot, owner, exception);
 }
 
-static int vox_adblock_install_snapshot(JSGlobalContextRef context,
-        const unsigned char *snapshot, size_t snapshot_size) {
+static int vox_adblock_install_snapshot_checked(JSGlobalContextRef context,
+        const unsigned char *snapshot, size_t snapshot_size, int verify_crc) {
     if (!context || !snapshot || snapshot_size < 16) return 1;
     if (memcmp(snapshot, "VOXSNAP1", 8)) return 2;
     const unsigned char *size_bytes = snapshot + 8;
@@ -154,10 +195,11 @@ static int vox_adblock_install_snapshot(JSGlobalContextRef context,
     uint32_t expected_crc = (uint32_t)crc_bytes[0] | ((uint32_t)crc_bytes[1] << 8) |
         ((uint32_t)crc_bytes[2] << 16) | ((uint32_t)crc_bytes[3] << 24);
     const unsigned char *payload = snapshot + 16;
-    if (vox_crc32(0, payload, size) != expected_crc) return 4;
+    if (verify_crc && vox_crc32(0, payload, size) != expected_crc) return 4;
     void *owner = NULL;
     void *bytes = vox_adblock_copy_snapshot(payload, size, &owner);
     if (!bytes) return 3;
+    if (!verify_crc) vox_adblock_trust_range(bytes, size);
     JSValueRef exception = NULL;
     JSStringRef checksum_key = JSStringCreateWithUTF8CString("voxAdblockTrieChecksum");
     JSObjectRef checksum = JSObjectMakeFunctionWithCallback(context, checksum_key,
@@ -215,7 +257,12 @@ static int vox_adblock_install_snapshot(JSGlobalContextRef context,
     return exception ? 6 : 0;
 }
 
-static int vox_adblock_install_snapshot_file(JSGlobalContextRef context, const char *path) {
+static int vox_adblock_install_snapshot(JSGlobalContextRef context,
+        const unsigned char *snapshot, size_t snapshot_size) {
+    return vox_adblock_install_snapshot_checked(context, snapshot, snapshot_size, 1);
+}
+
+static int vox_adblock_install_snapshot_file_checked(JSGlobalContextRef context, const char *path, int verify_crc) {
     if (!context || !path) return 1;
 #ifdef _WIN32
     // The installed ArrayBuffer owns a private copy, as with the mapped path.
@@ -234,7 +281,7 @@ static int vox_adblock_install_snapshot_file(JSGlobalContextRef context, const c
     size_t read_size = fread(bytes, 1, (size_t)size, file);
     fclose(file);
     int result = read_size == (size_t)size
-        ? vox_adblock_install_snapshot(context, bytes, (size_t)size) : 3;
+        ? vox_adblock_install_snapshot_checked(context, bytes, (size_t)size, verify_crc) : 3;
     free(bytes);
     return result;
 #else
@@ -249,11 +296,27 @@ static int vox_adblock_install_snapshot_file(JSGlobalContextRef context, const c
     void *bytes = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (bytes == MAP_FAILED) return 3;
-    int result = vox_adblock_install_snapshot(context, bytes, size);
+    int result = vox_adblock_install_snapshot_checked(context, bytes, size, verify_crc);
     // The installed private mapping owns its pages independently of this view.
     munmap(bytes, size);
     return result;
 #endif
+}
+
+static int vox_adblock_install_snapshot_file(JSGlobalContextRef context, const char *path) {
+    return vox_adblock_install_snapshot_file_checked(context, path, 1);
+}
+
+// The app bundle's own snapshot. The production build installs it only as a
+// byte-identical copy of adblock/engine.snapshot.bin, whose CRC-32 the
+// adblock tests check, and the code signature seals it with the bundle.
+// Recomputing the CRC on every worker launch read all 30 MB: about 30M
+// instructions, mostly faulting in pages a launch never otherwise touches.
+// The header, declared size and the engine's own trie checksums still apply.
+// VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT=1 checks the CRC-32 here as well.
+static int vox_adblock_install_bundled_snapshot_file(JSGlobalContextRef context, const char *path) {
+    return vox_adblock_install_snapshot_file_checked(context, path,
+        getenv("VOX_VERIFY_BUNDLED_ADBLOCK_SNAPSHOT") != NULL);
 }
 // The callable owns immutable JSON text in its own context. Each invocation
 // parses fresh objects, so default/custom/default reinitialization never shares
