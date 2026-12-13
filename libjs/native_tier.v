@@ -259,6 +259,9 @@ struct NativeInvocation {
 	activity &NativeCodeActivity = unsafe { nil }
 	packed_named_exotic_slots &ObjectExoticSlots = unsafe { nil }
 	packed_computed_names bool
+	// The running realm's String.prototype for packed reads on primitive
+	// strings (packed_named_step), or nil.
+	packed_string_prototype voidptr
 mut:
 	failure ?IError
 	ended   bool

@@ -26,6 +26,14 @@ struct NativePackedNamedLayout {
 	string_units u64
 	hits u64
 	computed_hits u64
+	string_prototype u64
+	metadata_key u64
+	name_kind u64
+	name_string u64
+	own_size u64
+	own_key u64
+	own_value u64
+	own_lazy u64
 }
 
 fn native_packed_named_layout() NativePackedNamedLayout {
@@ -36,6 +44,8 @@ fn native_packed_named_layout() NativePackedNamedLayout {
 	metadata := PropertyMetadata{}
 	name := Utf16String{}
 	activity := NativeCodeActivity{}
+	property_name := PropertyName{}
+	own := OwnProperty{}
 	return NativePackedNamedLayout{
 		executable: u64(&invocation.executable) - u64(&invocation)
 		property_hints_data: u64(&executable.property_hints.data) - u64(&executable)
@@ -57,6 +67,14 @@ fn native_packed_named_layout() NativePackedNamedLayout {
 		string_units: u64(&name.units) - u64(&name)
 		hits: u64(&activity.native_packed_named_hits) - u64(&activity)
 		computed_hits: u64(&activity.native_packed_computed_name_hits) - u64(&activity)
+		string_prototype: u64(&invocation.packed_string_prototype) - u64(&invocation)
+		metadata_key: u64(&metadata.key) - u64(&metadata)
+		name_kind: u64(&property_name.kind) - u64(&property_name)
+		name_string: u64(&property_name.string_value) - u64(&property_name)
+		own_size: sizeof(OwnProperty)
+		own_key: u64(&own.key) - u64(&own)
+		own_value: u64(&own.value) - u64(&own)
+		own_lazy: u64(&own.lazy_function_prototype) - u64(&own)
 	}
 }
 
@@ -78,10 +96,19 @@ static inline int packed_named_step(void *state,const uint32_t *plan,NV *values,
  NV key=values[plan[2]];
  if(computed && tag(key)!=${int(ValueTag.string)}) return 0;
  NV object=values[plan[1]];
- if(tag(object)!=${int(ValueTag.object)}) return 0;
+ /* A primitive string reads String.prototype: its own properties are length
+    and indices, which the key checks below leave to the VM. The exotic record
+    of the prototype is that of its own empty string. */
+ int string_receiver=tag(object)==${int(ValueTag.string)};
+ if(string_receiver) {
+  const void *prototype=named_pointer(state,${layout.string_prototype});
+  if(!prototype) return 0;
+  object=(NV){ (void*)prototype };
+ } else if(tag(object)!=${int(ValueTag.object)}) return 0;
  const void *shape=named_pointer(object.bits,${layout.shape});
- if(!shape || *((const uint8_t*)shape+${layout.dense_array}) ||
-    named_pointer(object.bits,${layout.exotic_slots})!=expected) return 0;
+ /* String.prototype may keep own-property records instead of a shape. */
+ if((!shape && !string_receiver) || (shape && *((const uint8_t*)shape+${layout.dense_array})) ||
+    (!string_receiver && named_pointer(object.bits,${layout.exotic_slots})!=expected)) return 0;
  const void *executable=named_pointer(state,${layout.executable});
  uint32_t pc=plan[0];
  if(pc>=(uint64_t)named_length(executable,${layout.property_hints_length})) return 0;
@@ -89,14 +116,23 @@ static inline int packed_named_step(void *state,const uint32_t *plan,NV *values,
  uint32_t position=hints[pc];
  if(position>=${inherited_property_hint}u ||
     position>=(uint64_t)named_length(object.bits,${layout.values_length}) ||
-    position>=(uint64_t)named_length(shape,${layout.metadata_length})) return 0;
- const NV *stored=named_pointer(object.bits,${layout.values_data});
- NV value=stored[position];
+    (shape && position>=(uint64_t)named_length(shape,${layout.metadata_length}))) return 0;
+ NV value;
+ const char *key_name;
+ if(shape) {
+  const NV *stored=named_pointer(object.bits,${layout.values_data});
+  value=stored[position];
+  key_name=(const char*)named_pointer(shape,${layout.metadata_data})+(size_t)position*${layout.metadata_size}+${layout.metadata_key};
+ } else {
+  const char *record=(const char*)named_pointer(object.bits,${layout.values_data})+(size_t)position*${layout.own_size};
+  if(record[${layout.own_lazy}]) return 0;
+  memcpy(&value,record+${layout.own_value},sizeof(value));
+  key_name=record+${layout.own_key};
+ }
  if(NV_IS_EMPTY(value) || (uintptr_t)value.bits==${lazy_function_prototype_bits} || tag(value)==${int(ValueTag.accessor)}) return 0;
  if(!computed && tag(key)!=${int(ValueTag.string)}) return 0;
- const char *metadata=(const char*)named_pointer(shape,${layout.metadata_data})+(size_t)position*${layout.metadata_size};
- if((uint8_t)metadata[${layout.key_kind}]!=${int(PropertyNameKind.string_key)}) return 0;
- const void *name=named_pointer(metadata,${layout.key_string});
+ if((uint8_t)key_name[${layout.name_kind}]!=${int(PropertyNameKind.string_key)}) return 0;
+ const void *name=named_pointer(key_name,${layout.name_string});
  if(!name) return 0;
  int${sizeof(int) * 8}_t n=string_length(key);
  if(n!=named_length(name,${layout.string_length})) return 0;

@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // A primitive string's own properties are `length` and its in-range integer
 // indices (StringGetOwnProperty), so any key that can be neither reads
 // String.prototype, through the site's hinted slot. Returns the special empty
@@ -49,3 +51,20 @@ fn string_prototype_hinted_value(prototype &Object, name &PrimitiveString, hint 
 	}
 	return value
 }
+
+// The running realm's String.prototype when compiled packed reads may read it
+// for primitive strings: an ordinary prototype apart from its string record.
+fn (vm &VM) packed_string_prototype() voidptr {
+	if !shaped_string_prototype_reads || !native_packed_string_reads { return unsafe { nil } }
+	prototype := vm.realm().string_prototype or { return unsafe { nil } }
+	slots := prototype.exotic_object_slots()
+	if slots.proxy_object != none || slots.host_properties != none || slots.legacy_platform_object != none
+		|| prototype.array_object != none {
+		return unsafe { nil }
+	}
+	return voidptr(prototype)
+}
+
+// Compiled packed reads of String.prototype methods on primitive strings;
+// =0 leaves them to the read callback.
+const native_packed_string_reads = os.getenv('VOX_LIBJS_NATIVE_PACKED_STRING_READS') != '0'
