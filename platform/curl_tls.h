@@ -48,8 +48,8 @@ static void vox_curl_initialize_tls_policy(void) {
         if (ssl && crypto) break;
     }
     if (!ssl || !crypto) return;
-#define VOX_TLS_SSL_SYMBOL(name) GetProcAddress(ssl, name)
-#define VOX_TLS_CRYPTO_SYMBOL(name) GetProcAddress(crypto, name)
+#define VOX_TLS_SSL_SYMBOL(name) ((void *)GetProcAddress(ssl, name))
+#define VOX_TLS_CRYPTO_SYMBOL(name) ((void *)GetProcAddress(crypto, name))
 #else
 #define VOX_TLS_SSL_SYMBOL(name) dlsym(RTLD_DEFAULT, name)
 #define VOX_TLS_CRYPTO_SYMBOL(name) dlsym(RTLD_DEFAULT, name)
