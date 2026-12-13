@@ -74133,3 +74133,37 @@ host load 18–33), measured visits:
 No measurable difference: after subtree reuse, layout takes about 170 ms of
 a visit over about 20 passes, and the submit latencies vary with the network
 and JavaScript work. No speedup is credited to the incremental passes.
+
+### Where the submit window and typing go
+
+Network timeline of a measured visit (`VOX_CURL_TRANSFER_LOG`, submit at
+0 ms): nothing goes out for the first 675 ms, then the sentinel
+`chat-requirements/finalize` (675–1031 ms) and the conversation request
+(from 1043 ms); the user message appeared at 868 ms. Before finalize the app
+awaits its proof of work (run synchronously in every browser,
+`forceSync: true`) and the Turnstile `dx` program, an opcode VM with a
+500 ms timeout. LibJS documents have no `Worker` (only the JavaScriptCore
+host defines it), but neither step uses one here.
+
+LibJS function profiles (`VOX_LIBJS_FUNCTION_PROFILE=self`) of a load-only
+visit (`--no-submit`), a typing visit (`--type-only`) and a full visit: 6.25,
+15.30 and 33.19 billion exclusive instructions. Typing the 16-character
+prompt took about 9 billion. Submit plus the streamed answer adds about 17.9
+billion spread over the app's renderer, the stream parser, Turnstile (560M)
+and the proof of work (about 440M); no single function dominates.
+
+Typing: an inline capture listener (`VOX_LIBJS_FUNCTION_PROFILE_SOURCE`
+named it) reads `getClientRects()` and `getComputedStyle()` on every
+keystroke while the cookie-consent dialog is open, as it is in Brave through
+the same proxy. Each read flushed a style pass over all 803 elements:
+editing invalidated the editor's text node and the control, scheduling
+conservative `:has()` walks over every anchor up to `<html>`, and ChatGPT
+uses `:placeholder-shown` inside `:has()`. `9958381ca` and `6fd5483e8`
+invalidate only the control's value states that changed. Live typing-only
+visits on a private build: about 508M instructions per keystroke with
+`VOX_RETAIN_TEXT_NODE_EDIT_INVALIDATION=1` and 109M without; 18 and 2
+whole-document style passes per visit.
+
+Vox's `:placeholder-shown` reads a textarea's text content and an input's
+`value` attribute rather than the current value, and `:valid`/`:invalid`
+never match; the edit invalidation follows those states as implemented.
