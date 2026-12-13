@@ -6,20 +6,25 @@ import os
 fn test_startup_policy_precedes_a_real_javascript_context() {
 	$if macos {
 		previous := os.getenv_opt('JSC_thresholdForJITAfterWarmUp')
+		previous_ftl := os.getenv_opt('JSC_thresholdForFTLOptimizeAfterWarmUp')
 		previous_mini := os.getenv_opt('JSC_forceMiniVMMode')
 		previous_growth := os.getenv_opt('JSC_miniVMHeapGrowthFactor')
 		defer {
 			if value := previous { os.setenv('JSC_thresholdForJITAfterWarmUp', value, true) }
 			else { os.unsetenv('JSC_thresholdForJITAfterWarmUp') }
+			if value := previous_ftl { os.setenv('JSC_thresholdForFTLOptimizeAfterWarmUp', value, true) }
+			else { os.unsetenv('JSC_thresholdForFTLOptimizeAfterWarmUp') }
 			if value := previous_mini { os.setenv('JSC_forceMiniVMMode', value, true) }
 			else { os.unsetenv('JSC_forceMiniVMMode') }
 			if value := previous_growth { os.setenv('JSC_miniVMHeapGrowthFactor', value, true) }
 			else { os.unsetenv('JSC_miniVMHeapGrowthFactor') }
 		}
 		os.unsetenv('JSC_thresholdForJITAfterWarmUp')
+		os.unsetenv('JSC_thresholdForFTLOptimizeAfterWarmUp')
 		configure_browser_javascript_startup()
 		configure_browser_javascript_heap()
 		assert os.getenv('JSC_thresholdForJITAfterWarmUp') == '10000'
+		assert os.getenv('JSC_thresholdForFTLOptimizeAfterWarmUp') == '1000000'
 		mut runtime := browserjs.Runtime.create()
 		defer { runtime.close() }
 		assert runtime.evaluate_host('(()=>{let n=0;for(let i=0;i<100000;i++)n+=i;return n})()')! == '4999950000'
@@ -31,14 +36,19 @@ fn test_startup_policy_precedes_a_real_javascript_context() {
 fn test_startup_warmup_preserves_explicit_engine_options() {
 	$if macos {
 		previous := os.getenv_opt('JSC_thresholdForJITAfterWarmUp')
+		previous_ftl := os.getenv_opt('JSC_thresholdForFTLOptimizeAfterWarmUp')
 		defer {
 			if value := previous { os.setenv('JSC_thresholdForJITAfterWarmUp', value, true) }
 			else { os.unsetenv('JSC_thresholdForJITAfterWarmUp') }
+			if value := previous_ftl { os.setenv('JSC_thresholdForFTLOptimizeAfterWarmUp', value, true) }
+			else { os.unsetenv('JSC_thresholdForFTLOptimizeAfterWarmUp') }
 		}
 		for value in ['500', '2000', '10000', ''] {
 			os.setenv('JSC_thresholdForJITAfterWarmUp', value, true)
+			os.setenv('JSC_thresholdForFTLOptimizeAfterWarmUp', value, true)
 			configure_browser_javascript_startup()
 			assert os.getenv_opt('JSC_thresholdForJITAfterWarmUp')? == value
+			assert os.getenv_opt('JSC_thresholdForFTLOptimizeAfterWarmUp')? == value
 		}
 	}
 }
