@@ -74106,3 +74106,30 @@ private profile with one unmeasured visit and one measured visit; host load
 The warm-up visits moved the same way (geometry 474–586 ms to 326–368 ms).
 Submit latencies at this host load are about twice the earlier cohort's; the
 comparison holds only within the run.
+
+### Incremental relayout in anchored documents
+
+`1d578576b` lets documents with anchor positioning take incremental relayout
+passes: after the relayout roots, each restored anchored box is positioned
+again against the current geometry. On live ChatGPT the
+`anchor-positioning` rejections disappeared (four or five incremental passes
+per visit). `VOX_VERIFY_INCREMENTAL_LAYOUT=1` then found two unpositioned
+`::before` boxes in the composer: the anchored popover's anchor lookup laid
+out the fixed composer footer, the relayout root, a second time after the
+pass had positioned its absolute descendants. `51566ace8` treats the roots
+and restored boxes as final for that lookup; on the published bundle 43 live
+passes over two visits matched complete passes.
+
+Same-binary A/B on the published bundle `51566ace8` (control
+`VOX_RETAIN_ANCHOR_INCREMENTAL_REJECTION=1`, otherwise as the previous A/B;
+host load 18–33), measured visits:
+
+| Measured visit | Control | Candidate |
+| --- | --- | --- |
+| Layout geometry, whole visit | 231, 175, 174 ms | 171, 148, 230 ms |
+| Submit to the user message | 1.51, 1.36, 0.91 s | 2.06, 1.39, 1.41 s |
+| Submit to "Rome" | 4.07, 10.97, 3.16 s | 4.67, 3.70, 4.22 s |
+
+No measurable difference: after subtree reuse, layout takes about 170 ms of
+a visit over about 20 passes, and the submit latencies vary with the network
+and JavaScript work. No speedup is credited to the incremental passes.
