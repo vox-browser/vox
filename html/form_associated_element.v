@@ -7,6 +7,7 @@
 module html
 
 import dom
+import os
 import editing
 
 pub enum SelectionDirection {
@@ -1072,6 +1073,31 @@ pub fn (text &FormAssociatedTextControlElement) selected_text_for_stringifier() 
 	return form_utf16_to_string(units[start..end])
 }
 
+// Same-binary control: an edit invalidates the style of the editor's text
+// node, which schedules a :has() walk from inside the user-agent shadow tree.
+const retain_text_node_edit_invalidation = os.getenv('VOX_RETAIN_TEXT_NODE_EDIT_INVALIDATION') != ''
+
+const text_control_value_pseudo_classes = ['placeholder-shown', 'valid', 'invalid', 'user-valid',
+	'user-invalid', 'in-range', 'out-of-range']
+
+// An edit changes the text of the control's user-agent shadow tree, which no
+// selector outside that tree can match, :has() arguments included. Outside
+// selectors see only the host's value-dependent states. Invalidating the text
+// node instead walked every :has() anchor above the host on each keystroke,
+// restyling whole pages such as ChatGPT's composer.
+fn (text &FormAssociatedTextControlElement) invalidate_value_dependent_style(text_node &dom.Text) {
+	if retain_text_node_edit_invalidation {
+		mut node := text_node.as_node()
+		node.invalidate_style(.style_change)
+		return
+	}
+	mut host := text.control.element.as_node()
+	host.invalidate_style_with_properties(.style_change, text_control_value_pseudo_classes.map(dom.InvalidationProperty{
+		type_: .pseudo_class
+		pseudo_class_name: it
+	}), dom.StyleInvalidationOptions{})
+}
+
 pub fn (mut text FormAssociatedTextControlElement) handle_insert(input_type string, data string) ! {
 	if !text.control.is_mutable() || text.control.element.is_actually_disabled()
 		|| text.control.element.has_attribute('readonly') {
@@ -1131,8 +1157,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_insert(input_type stri
 		}
 	}
 	history.end_recording()
-	mut node := text_node.as_node()
-	node.invalidate_style(.style_change)
+	text.invalidate_value_dependent_style(text_node)
 	input_data := if input_type in [dom.input_type_insert_text,
 		dom.input_type_insert_composition_text, dom.input_type_insert_from_paste] {
 		?string(data_for_insertion)
@@ -1192,8 +1217,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_delete(input_type stri
 		}
 	}
 	history.end_recording()
-	mut node := text_node.as_node()
-	node.invalidate_style(.style_change)
+	text.invalidate_value_dependent_style(text_node)
 	text.did_edit_text_node(input_type, none)
 	text.scroll_cursor_into_view()
 }

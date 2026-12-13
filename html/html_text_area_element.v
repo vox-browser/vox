@@ -41,7 +41,18 @@ pub fn (mut model HTMLTextAreaElementModel) set_value_was_last_changed_by_user_e
 	model.value_user_edited = value
 	model.update_validity()
 	mut node := textarea_element(&model).as_node()
-	node.invalidate_style(.style_change)
+	if retain_text_node_edit_invalidation {
+		node.invalidate_style(.style_change)
+		return
+	}
+	// Only :user-valid and :user-invalid read whether the user changed the
+	// value. Editing replaces the value (clearing the flag) and sets it again
+	// on every keystroke; a generic invalidation restyled the whole control and
+	// walked every :has() anchor above it.
+	node.invalidate_style_with_properties(.style_change, [
+		dom.InvalidationProperty{ type_: .pseudo_class, pseudo_class_name: 'user-valid' },
+		dom.InvalidationProperty{ type_: .pseudo_class, pseudo_class_name: 'user-invalid' },
+	], dom.StyleInvalidationOptions{})
 }
 
 pub fn (mut model HTMLTextAreaElementModel) set_dirty_value_flag(value bool) {
