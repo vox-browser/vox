@@ -47,3 +47,32 @@ fn test_validity_pseudo_classes_follow_the_control_models() {
 	document.update_style()
 	assert validity_color(textarea) == 'rgb(0, 0, 255)'
 }
+
+// A form matches :invalid while a control it owns is invalid and a fieldset
+// while a descendant control is; both match :valid otherwise.
+fn test_forms_and_fieldsets_match_from_their_controls() {
+	if os.getenv('VOX_RETAIN_UNMATCHED_VALIDITY_PSEUDO_CLASSES') != '' { return }
+	mut document := parse_document('<!doctype html><body><form id="f"><fieldset id="a"><textarea required></textarea></fieldset><fieldset id="b"><textarea></textarea></fieldset></form><form id="empty"></form></body>')
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	css.add_document_author_style_sheet(document, 'form,fieldset{color:black} form:valid,fieldset:valid{color:green} form:invalid,fieldset:invalid{color:red}')
+	css.css_style_computer_for(document)
+	form := document.query_selector('#f') or { panic('form') }
+	empty := document.query_selector('#empty') or { panic('empty') }
+	first := document.query_selector('#a') or { panic('a') }
+	second := document.query_selector('#b') or { panic('b') }
+	required := document.query_selector('#a textarea') or { panic('required') }
+	other := document.query_selector('#b textarea') or { panic('other') }
+	mut model := HTMLTextAreaElementModel.create(unsafe { &dom.HTMLTextAreaElement(required) })
+	model.create_shadow_tree_if_needed()
+	_ = HTMLTextAreaElementModel.create(unsafe { &dom.HTMLTextAreaElement(other) })
+	document.update_style()
+	assert validity_color(form) == 'rgb(255, 0, 0)'
+	assert validity_color(first) == 'rgb(255, 0, 0)'
+	assert validity_color(second) == 'rgb(0, 128, 0)'
+	assert validity_color(empty) == 'rgb(0, 128, 0)'
+	model.text.handle_insert('insertText', 'x')!
+	document.update_style()
+	assert validity_color(form) == 'rgb(0, 128, 0)'
+	assert validity_color(first) == 'rgb(0, 128, 0)'
+}
