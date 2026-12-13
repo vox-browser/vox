@@ -766,3 +766,134 @@ fn test_overlapping_tab_shoulders_keep_the_identity_hit_by_ui2() {
 	assert app.tabs.selected == 0
 	assert app.handle_browser_tab_drag_target(&gg.Event{typ: .mouse_up, mouse_button: .left, mouse_x: 220, mouse_y: 15}, 800, 0)
 }
+
+fn hibernation_test_app() &BrowserApp {
+	mut app := browser_tabs_test_app()
+	app.activate_tab_chrome('tab-new')
+	mut second := app.active_browser_tab()
+	second.install_loaded_page(LoadedPage{
+		url:          'https://tabs.example/second'
+		markup:       '<!doctype html><title>Second page</title><input id="editor" value="second"><script>var tabValue = 99;</script>'
+		content_type: 'text/html'
+	}, true)
+	// The non-windowed fixture has no load-event loop.
+	second.document.update_readiness(.complete)
+	app.activate_tab_chrome('tab-select:0')
+	return app
+}
+
+fn test_hibernate_background_tab_discards_live_content_and_wakes_on_select() {
+	mut app := hibernation_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	assert app.tabs.pages.len == 2
+	assert app.tabs.selected == 0
+	second := app.tabs.pages[1]
+	second_document := second.document
+	assert second_document != unsafe { nil }
+	assert !app.is_browser_tab_hibernated(1)
+
+	assert app.hibernate_browser_tab(1)
+	assert app.is_browser_tab_hibernated(1)
+	assert second.document == unsafe { nil }
+	// The tab strip keeps showing the cached title and history.
+	assert app.browser_display_tab_title(1, false) == 'Second page'
+	assert second.history.len == 2
+	assert second.address == 'https://tabs.example/second'
+	assert !app.browser_tab_is_loading(1)
+
+	// A hibernated tab keeps no live content behind.
+	assert app.active_browser_tab().browser_tab_title() == 'First page'
+
+	// Selecting the tab restores its page, restarting scripts and restoring edits.
+	app.activate_tab_chrome('tab-select:1')
+	assert !app.is_browser_tab_hibernated(1)
+	mut restored := app.active_browser_tab()
+	assert restored.document != unsafe { nil }
+	assert !restored.document.has_been_destroyed()
+	assert restored.browser_tab_title() == 'Second page'
+	assert restored.history.len == 2
+	assert restored.js_runtime.evaluate('tabValue')! == '99'
+	assert second_document.has_been_destroyed()
+}
+
+fn test_hibernate_guards_selection_navigation_and_duplicates() {
+	mut app := hibernation_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	// The selected tab always keeps its live content.
+	assert !app.hibernate_browser_tab(0)
+	assert !app.hibernate_browser_tab(-1)
+	assert !app.hibernate_browser_tab(99)
+	assert !app.is_browser_tab_hibernated(1)
+	mut second := app.tabs.pages[1]
+	second.document.update_readiness(.loading)
+	assert !app.hibernate_browser_tab(1)
+	second.document.update_readiness(.complete)
+	// Re-hibernating an already hibernated tab is a no-op.
+	assert app.hibernate_browser_tab(1)
+	assert !app.hibernate_browser_tab(1)
+	// Waking a live tab is a no-op.
+	assert !app.tabs.pages[0].wake_document()
+	assert app.tabs.pages[1].wake_document()
+	assert !app.is_browser_tab_hibernated(1)
+	assert !app.tabs.pages[1].wake_document()
+}
+
+fn test_hibernate_preserves_form_values_across_wake() {
+	mut app := hibernation_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	mut second := app.tabs.pages[1]
+	second.install_loaded_page(LoadedPage{
+		url:          'https://tabs.example/forms'
+		markup:       '<!doctype html><title>Forms</title><input id="text" value="old"><textarea id="area">old</textarea>'
+		content_type: 'text/html'
+	}, true)
+	second.document.update_readiness(.complete)
+	text_element := second.document.get_element_by_id('text') or { panic('missing text input') }
+	mut text := html.HTMLInputElementModel.create(unsafe { &dom.HTMLInputElement(text_element) })
+	text.set_value('typed-value')!
+	assert app.hibernate_browser_tab(1)
+	app.activate_tab_chrome('tab-select:1')
+	mut restored := app.active_browser_tab()
+	restored_element := restored.document.get_element_by_id('text') or { panic('missing restored input') }
+	mut restored_text := html.HTMLInputElementModel.create(unsafe { &dom.HTMLInputElement(restored_element) })
+	assert restored_text.value() == 'typed-value'
+}
+
+fn test_hibernate_action_roundtrip_through_tab_chrome() {
+	mut app := hibernation_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	id := app.browser_tab_identity(1)
+	app.activate_tab_chrome('tab-hibernate:${id}')
+	assert app.is_browser_tab_hibernated(1)
+	app.activate_tab_chrome('tab-wake:${id}')
+	assert app.tabs.selected == 1
+	assert !app.is_browser_tab_hibernated(1)
+}
+
+fn test_auto_hibernate_only_retires_long_idle_background_tabs() {
+	mut app := hibernation_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	now := tab_hibernation_timeout_ns + 10
+	app.tabs.pages[1].hidden_since = now - tab_hibernation_timeout_ns - 1
+	app.auto_hibernate_browser_tabs_at(now)
+	assert app.is_browser_tab_hibernated(1)
+	assert !app.is_browser_tab_hibernated(0)
+}
+
+fn test_auto_hibernate_skips_fresh_tabs_without_activity() {
+	mut app := hibernation_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	app.tabs.pages[1].hidden_since = 0
+	app.auto_hibernate_browser_tabs_at(i64(time.sys_mono_now()))
+	assert !app.is_browser_tab_hibernated(1)
+}
+
+fn test_close_drops_hibernation_records() {
+	mut app := hibernation_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	assert app.hibernate_browser_tab(1)
+	closing := app.tabs.pages[1]
+	app.activate_tab_chrome('tab-close:1')
+	assert app.tabs.pages.len == 1
+	assert closing.sleeping == none
+}

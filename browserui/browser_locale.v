@@ -357,6 +357,8 @@ const en_chrome_strings = {
 	'window.close':          'close window'
 	'window.minimize':       'minimize window'
 	'window.zoom':           'zoom window'
+	'tab.hibernate': 'Hibernate Tab (Reload on Return)'
+	'tab.wake': 'Wake Tab'
 	'tab.close':             'Close {title}'
 	'ctx.open-link':         'Open Link in New Tab'
 	'ctx.copy-link':         'Copy Link URL'

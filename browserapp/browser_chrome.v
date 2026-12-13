@@ -27,6 +27,7 @@ struct BrowserChromeState {
 	tab_titles             []string
 	tab_favicons           []int
 	tab_loading            []bool
+	hibernation_version    u64
 	tab_coloring           bool
 	custom_tab_titles      bool
 	tab_colors             []browsertabs.TabColor
@@ -149,6 +150,7 @@ fn (app &BrowserApp) browser_chrome_state(width int, height int) BrowserChromeSt
 		tab_titles:             titles
 		tab_favicons:           app.cached_browser_tab_favicons()
 		tab_loading:            app.browser_tab_loading_states()
+		hibernation_version:    if app.process_tabs() { app.tabs.session.revision } else if app.tabs != unsafe { nil } { app.tabs.hibernation_version } else { u64(0) }
 		tab_coloring:           tab_coloring
 		custom_tab_titles:      settings.enable_custom_tab_titles
 		tab_colors:             if tab_coloring { app.browser_tab_colors() } else { []browsertabs.TabColor{} }

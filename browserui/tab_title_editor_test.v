@@ -69,3 +69,15 @@ fn test_custom_renderer_edits_title_submits_enter_and_dismisses_outside() {
 		ui.draw_embedded_elements(ctx, [], map[string]int{}, record_title_editor_event)
 	}
 }
+
+fn test_sleeping_tab_exposes_wake_action_without_changing_the_title() {
+	tab := tab_strip(800, [Tab{
+		title: 'Background'
+		hibernated: true
+		hibernate_action: 'tab-wake:owner'
+		width: 184
+	}], 258).children[3]
+	assert tab.menu == [ui.MenuEntry{ id: 'tab-wake:owner', title: tr('tab.wake') }]
+	assert tab.accessibility_label == 'Background'
+	assert tab.children[1].text.ends_with('Background')
+}

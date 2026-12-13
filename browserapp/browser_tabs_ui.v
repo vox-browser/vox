@@ -37,12 +37,22 @@ fn (app &BrowserApp) browser_tab_strip(chrome BrowserChromeState) ui.Element {
 				}
 			}
 		}
+		loading := index < chrome.tab_loading.len && chrome.tab_loading[index]
+		sleeping := app.is_browser_tab_hibernated(index)
 		item := browserui.Tab{
 			index: index
 			title: chrome.tab_titles[index]
 			icon: app.browser_tab_icon_path(index, chrome)
-			loading: index < chrome.tab_loading.len && chrome.tab_loading[index]
+			loading: loading
 			loading_frame: app.browser_ui().tab_loading_frame
+			hibernated: sleeping
+			hibernate_action: if index == chrome.selected_tab || loading || index >= app.browser_tab_count() {
+				''
+			} else if sleeping {
+				'tab-wake:${app.browser_tab_identity(index)}'
+			} else {
+				'tab-hibernate:${app.browser_tab_identity(index)}'
+			}
 			x: x
 			width: width
 			selected: index == chrome.selected_tab

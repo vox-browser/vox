@@ -8,6 +8,7 @@ import os
 import page
 import platform
 import processmetrics
+import time
 
 const tab_strip_height = $if windows { browserui.windows_strip_height } $else { 29.0 }
 const tab_strip_leading_width = $if windows { 8.0 } $else { 62.0 }
@@ -21,6 +22,8 @@ struct BrowserTabs {
 mut:
 	session                 &browsertabs.Session = unsafe { nil }
 	process_timer           &platform.Timer      = unsafe { nil }
+	hibernation_version     u64
+	auto_hibernate          bool
 	process_visible         bool
 	process_initializing    bool
 	process_focus_retry_at  i64
@@ -66,7 +69,7 @@ fn (mut app BrowserApp) initialize_browser_tabs() {
 	app.ensure_browser_zoom_levels()
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	app.tabs = &BrowserTabs{ pages: [unsafe { &BrowserApp(app) }] }
+	app.tabs = &BrowserTabs{ auto_hibernate: os.getenv('VOX_AUTO_HIBERNATE') == '1', pages: [unsafe { &BrowserApp(app) }] }
 }
 
 fn (app &BrowserApp) active_browser_tab() &BrowserApp {
@@ -89,6 +92,7 @@ fn (app &BrowserApp) browser_tabs_busy() bool {
 }
 
 fn (app &BrowserApp) browser_tab_title() string {
+	if record := app.sleeping { return record.title }
 	if app.document != unsafe { nil } {
 		title := app.cached_browser_tab_document_title()
 		if title != '' { return title }
@@ -123,6 +127,16 @@ fn (mut app BrowserApp) activate_tab_chrome(action string) {
 		return
 	}
 	app.start_process_tabs()
+	if action.starts_with('tab-hibernate:') {
+		index := app.browser_tab_index_for_identity(action.all_after(':'))
+		if app.hibernate_browser_tab(index) { app.refresh_browser_ui() }
+		return
+	}
+	if action.starts_with('tab-wake:') {
+		index := app.browser_tab_index_for_identity(action.all_after(':'))
+		if index >= 0 { app.activate_tab_chrome('tab-select:${index}') }
+		return
+	}
 	if app.process_tabs() {
 		app.activate_process_tab(action)
 		return
@@ -242,6 +256,7 @@ fn (mut app BrowserApp) move_browser_tab(from int, to int) {
 fn (mut app BrowserApp) select_browser_tab(index int) {
 	if app.tabs == unsafe { nil } || index < 0 || index >= app.tabs.pages.len { return }
 	mut previous := app.active_browser_tab()
+	previous.hidden_since = i64(time.sys_mono_now())
 	previous.stop_browser_tab_loading_animation()
 	$if linux || ui_custom_rendering ? { previous.stop_browser_memory_chrome() }
 	previous.dismiss_browser_popup()
@@ -258,6 +273,8 @@ fn (mut app BrowserApp) select_browser_tab(index int) {
 	previous.snapshot_hold = false
 	app.tabs.selected = index
 	mut selected := app.active_browser_tab()
+	selected.hidden_since = 0
+	selected.wake_document()
 	selected.chrome_debug = previous.chrome_debug
 	selected.browser_chrome = BrowserChromeState{}
 	selected.snapshot_cached = true // Window snapshots contain a particular tab strip.
@@ -310,6 +327,7 @@ fn (mut app BrowserApp) dispose_browser_tab() {
 	session.retire()
 	// The original tab can remain the window callback owner after it closes.
 	app.page_model = unsafe { nil }
+	app.sleeping = none
 	app.history = []HistoryEntry{}
 	app.resource_cache = map[string]PreloadedResource{}
 }
@@ -343,10 +361,12 @@ fn (mut app BrowserApp) draw_browser_tabs() {
 	if app.tabs != unsafe { nil } {
 		for i in 0 .. app.tabs.pages.len {
 			mut tab := app.tabs.pages[i]
-			if voidptr(tab) != voidptr(active) { tab.poll_background_browser_tab() }
+			if tab.sleeping == none && voidptr(tab) != voidptr(active) { tab.poll_background_browser_tab() }
 		}
+		if app.tabs.auto_hibernate { app.auto_hibernate_browser_tabs_at(i64(time.sys_mono_now())) }
 	}
-	active.draw()
+	// A hidden process can still get a redraw while its document is retired.
+	if active.sleeping == none { active.draw() }
 }
 
 fn (mut app BrowserApp) poll_background_browser_tab() {
@@ -412,6 +432,6 @@ fn (app &BrowserApp) browser_tab_snapshot_key() string {
 	if app.process_tabs() { return app.tabs.session.encoded_state() }
 	if app.tabs == unsafe { nil } { return 'single:${app.browser_ui().tab_color}:${app.browser_ui().custom_tab_title}' }
 	mut parts := ['${app.tabs.selected}']
-	for tab in app.tabs.pages { parts << '${tab.address}:${tab.browser_tab_title()}:${tab.browser_ui().tab_color}:${tab.browser_ui().custom_tab_title}' }
+	for tab in app.tabs.pages { parts << '${tab.sleeping != none}:${tab.address}:${tab.browser_tab_title()}:${tab.browser_ui().tab_color}:${tab.browser_ui().custom_tab_title}' }
 	return parts.join('\n')
 }

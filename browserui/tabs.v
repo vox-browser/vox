@@ -12,6 +12,8 @@ pub:
 	icon     string
 	loading  bool
 	loading_frame int
+	hibernated bool
+	hibernate_action string
 	x        f64
 	width    f64 // distance between tab origins; shoulders overlap by 10px
 	selected bool
@@ -80,6 +82,12 @@ $if vox_ui2 ? {
 
 fn tab_context_menu(tab Tab) []ui.MenuEntry {
 	mut entries := []ui.MenuEntry{}
+	if tab.hibernate_action != '' {
+		entries << ui.MenuEntry{
+			id: tab.hibernate_action
+			title: if tab.hibernated { tr('tab.wake') } else { tr('tab.hibernate') }
+		}
+	}
 	if tab.color_action != '' { entries << ui.MenuEntry{ id: tab.color_action, title: tr('tab.color.menu') } }
 	if tab.rename_action != '' { entries << ui.MenuEntry{ id: tab.rename_action, title: tr('tab.rename.menu') } }
 	return entries
@@ -253,7 +261,7 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 		}
 		content << ui.Element{ ...icon, frame: ui.rect(tab_icon_x, band, 16, 16) }
 		// The title, icon and close cross share the 16px band centered in the tab.
-		content << ui.label('tab-title-${tab.index}', tab.title, ui.rect(tab_title_x, band, math.max(0.0, paint_width - 30 - tab_title_x), 16),
+		content << ui.label('tab-title-${tab.index}', if tab.hibernated { '💤 ${tab.title}' } else { tab.title }, ui.rect(tab_title_x, band, math.max(0.0, paint_width - 30 - tab_title_x), 16),
 			ui.TextStyle{ size: 12, color: if tab.selected { tab_selected_text } else { tab_inactive_text } })
 		close := ui.Element{
 			...ui.button('tab-close:${tab.index}', '', ui.rect(paint_width - 26, band, 16, 16), ui.BoxStyle{ transparent: true, bg: 0xd5d9df, radius: 4 }, ui.TextStyle{})

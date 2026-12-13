@@ -427,6 +427,8 @@ mut:
 	address_select                      bool
 	native_address_bar                  bool
 	tabs                                &BrowserTabs = unsafe { nil }
+	sleeping                            ?HibernatedTab
+	hidden_since                        i64
 	browsing_history                    &browserhistory.Store = unsafe { nil }
 	browsing_history_error              string
 	bookmarks                           &browserbookmarks.Store = unsafe { nil }

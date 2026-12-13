@@ -381,7 +381,8 @@ fn (mut app BrowserApp) poll_process_tabs() {
 	app.tabs.polling_process = true
 	defer { app.tabs.polling_process = false }
 	// Publish encoded icon bytes, so other processes never refetch a page's icon.
-	icon := app.browser_tab_favicon_id()
+	// A sleeping tab has no document to query. Keep its published icon.
+	icon := if app.sleeping != none { app.tabs.process_icon_id } else { app.browser_tab_favicon_id() }
 	if icon != app.tabs.process_icon_id {
 		app.tabs.process_icon_id = icon
 		app.tabs.process_icon = ''
@@ -415,6 +416,13 @@ fn (mut app BrowserApp) poll_process_tabs() {
 		if app.holds_replaced_tab_window() { return }
 		app.quit_process_tab()
 		return
+	}
+	if index >= 0 {
+		if session.visible() || session.state.tabs[index].detach || !session.is_hibernated(index) {
+			app.wake_document()
+		} else if !app.tabs.process_visible && app.sleeping == none {
+			if !app.discard_background_document() { session.wake(index) or { eprintln(err) } }
+		}
 	}
 	if index >= 0 && session.state.tabs[index].detach {
 		mut frame := process_tab_window_frame()
@@ -450,6 +458,7 @@ fn (mut app BrowserApp) poll_process_tabs() {
 	if transition && app.update_process_tab_window(visible, session.state.frame) {
 		app.tabs.process_initializing = false
 		app.tabs.process_visible = visible
+		app.hidden_since = if visible { i64(0) } else { i64(time.sys_mono_now()) }
 		if !visible { app.blur_address_bar() }
 		if visible {
 			session.mark_shown() or { eprintln('Vox: ${err}') }
@@ -462,7 +471,14 @@ fn (mut app BrowserApp) poll_process_tabs() {
 			app.focus_address_bar()
 		}
 	}
-	if !visible { app.poll_background_browser_tab() }
+	if !visible && app.sleeping == none {
+		app.poll_background_browser_tab()
+		if app.tabs.auto_hibernate && index >= 0 && app.hidden_since > 0
+			&& i64(time.sys_mono_now()) - app.hidden_since >= tab_hibernation_timeout_ns {
+			app.hidden_since = i64(time.sys_mono_now())
+			session.hibernate(index) or { eprintln(err) }
+		}
+	}
 	app.maintain_spare_process_tab()
 	if session.take_reopen_request() {
 		$if vox_ui2 ? { ui.embedded_host_action('show') }

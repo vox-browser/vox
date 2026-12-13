@@ -169,6 +169,10 @@ fn (mut app BrowserApp) restore_detached_tab(session DetachedTabSession) {
 		app.history = session.history.clone()
 		app.history_index = session.history_index
 	}
+	app.restore_tab_controls(session)
+}
+
+fn (mut app BrowserApp) restore_tab_controls(session DetachedTabSession) {
 	if app.document != unsafe { nil } {
 		// Domainless pages keep their explicitly transferred session zoom too.
 		app.set_browser_zoom(session.zoom)
@@ -207,6 +211,7 @@ fn (mut app BrowserApp) detach_browser_tab(index int) {
 	for pending in app.tabs.pending_detaches {
 		if voidptr(pending.page) == voidptr(tab) { return }
 	}
+	tab.wake_document()
 	session := tab.detached_tab_session()
 	folder := os.join_path(os.temp_dir(), 'vox-tab-${rand.uuid_v4()}')
 	os.mkdir(folder) or {

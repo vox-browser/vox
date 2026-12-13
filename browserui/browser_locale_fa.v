@@ -64,6 +64,8 @@ const fa_chrome_strings = {
 	'window.close':          'بستن پنجره'
 	'window.minimize':       'کوچک‌کردن پنجره'
 	'window.zoom':           'بزرگ‌کردن پنجره'
+	'tab.hibernate': 'به خواب بردن زبانه (بارگیری دوباره هنگام بازگشت)'
+	'tab.wake': 'بیدار کردن زبانه'
 	'tab.close':             'بستن {title}'
 	'ctx.open-link':         'باز کردن پیوند در برگهٔ جدید'
 	'ctx.copy-link':         'کپی نشانی پیوند'
