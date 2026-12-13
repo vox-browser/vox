@@ -24,9 +24,9 @@ class DependencySelectionTests(unittest.TestCase):
             'RUNNER_TEMP': str(self.root / 'runner-temp'),
         }
 
-    def test_fetches_latest_ui2_outside_build_and_records_actual_revision(self):
+    def test_fetches_latest_ui_outside_build_and_records_actual_revision(self):
         def revision(command, cwd):
-            return 'b' * 40 if cwd.name.startswith('vox-ui2-') else 'a' * 40
+            return 'b' * 40 if cwd.name.startswith('vox-ui-') else 'a' * 40
 
         class ReadyToCompile(Exception):
             pass
@@ -43,14 +43,14 @@ class DependencySelectionTests(unittest.TestCase):
             with self.assertRaises(ReadyToCompile):
                 run.build()
         calls = {call.args[0]: call for call in commands.call_args_list}
-        ui2 = calls['ui2-fetch']
-        self.assertEqual(ui2.args[1], ['git', 'fetch', '--depth', '1', 'origin', 'HEAD'])
-        self.assertTrue(ui2.kwargs['cwd'].is_relative_to(self.root / 'runner-temp'))
-        self.assertFalse(ui2.kwargs['cwd'].is_relative_to(self.repo / 'Build'))
+        ui = calls['ui-fetch']
+        self.assertEqual(ui.args[1], ['git', 'fetch', '--depth', '1', 'origin', 'HEAD'])
+        self.assertTrue(ui.kwargs['cwd'].is_relative_to(self.root / 'runner-temp'))
+        self.assertFalse(ui.kwargs['cwd'].is_relative_to(self.repo / 'Build'))
         self.assertEqual(calls['v-fetch'].args[1][-1], 'a' * 40)
-        self.assertEqual(calls['build-v'].kwargs['env']['UI2_SOURCE_DIR'], str(ui2.kwargs['cwd']))
+        self.assertEqual(calls['build-v'].kwargs['env']['UI2_SOURCE_DIR'], str(ui.kwargs['cwd']))
         state = json.loads((run.output / 'state.json').read_text())
-        self.assertEqual(state['dependencies']['ui2'], ['vlang/ui2', 'b' * 40])
+        self.assertEqual(state['dependencies']['ui'], ['vlang/ui', 'b' * 40])
 
     def test_still_rejects_a_mismatched_fixed_compiler_revision(self):
         with patch.dict(os.environ, self.environment), patch.object(ci, 'ROOT', self.repo), \

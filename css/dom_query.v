@@ -1,7 +1,9 @@
+@[has_globals]
 module css
 
 import dom
 import os
+import processmetrics
 import platform
 
 const recompute_document_query_plans = os.getenv('VOX_RECOMPUTE_DOCUMENT_QUERY_PLANS') != ''
@@ -14,8 +16,10 @@ __global document_query_plan_reported bool
 struct DocumentQueryPlan {
 	selectors SelectorList
 	independent ?[]CompoundSelector
+	subject_tag_bits u64
 	named_namespace bool
 	matches_every_element bool
+	storage &platform.RetainedArena = unsafe { nil }
 	// Every simple selector compares a name, an ID or a class. Outside quirks
 	// mode such a match allocates nothing and needs no scratch workspace.
 	scalar bool
@@ -27,6 +31,8 @@ mut:
 
 // Same-binary control: open a scratch workspace for every query, as before.
 const retain_scalar_query_scratch = os.getenv('VOX_RETAIN_SCALAR_QUERY_SCRATCH') != ''
+// Keep the original direct first-match walk available for comparisons.
+const retain_unbucketed_first_query = os.getenv('VOX_RETAIN_UNBUCKETED_FIRST_QUERY') == '1'
 
 fn independent_compounds_are_scalar(compounds ?[]CompoundSelector) bool {
 	list := compounds or { return false }
@@ -81,26 +87,51 @@ fn (plan &DocumentQueryPlan) independent_compounds() ?[]CompoundSelector {
 
 @[heap]
 struct DocumentSelectorQueryState {
+	storage &platform.RetainedArena = unsafe { nil }
 mut:
 	parsed  map[string]SelectorList
 	invalid map[string]bool
 	plans map[string]&DocumentQueryPlan
 }
 
+struct DocumentQueryStorageScope {
+	persistent platform.ArenaEntry
+mut:
+	retained platform.RetainedArenaScope
+}
+
+fn enter_document_query_storage(storage &platform.RetainedArena) DocumentQueryStorageScope {
+	if storage == unsafe { nil } {
+		return DocumentQueryStorageScope{persistent: platform.enter_persistent()}
+	}
+	mut owner := unsafe { &platform.RetainedArena(storage) }
+	return DocumentQueryStorageScope{
+		persistent: platform.enter_persistent_if(false)
+		retained: owner.enter_nested()
+	}
+}
+
+fn (mut scope DocumentQueryStorageScope) finish() {
+	scope.retained.finish()
+	platform.leave_persistent(scope.persistent)
+}
+
 fn (mut state DocumentSelectorQueryState) query_plan(text string) ?&DocumentQueryPlan {
 	if cached := state.plans[text] { return cached }
 	selectors := state.parse(text) or { return none }
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
+	mut scope := enter_document_query_storage(state.storage)
+	defer { scope.finish() }
 	independent := independent_query_compounds(selectors)
 	plan := &DocumentQueryPlan{
 		selectors: selectors
 		independent: independent
+		subject_tag_bits: query_subject_tag_bits(selectors)
+		storage: state.storage
 		named_namespace: selector_list_contains_named_namespace(selectors)
 		matches_every_element: selector_list_matches_every_element(selectors)
 		scalar: independent_compounds_are_scalar(independent)
 	}
-	state.plans[text.clone()] = plan
+	state.plans[text] = plan
 	return plan
 }
 
@@ -113,16 +144,15 @@ fn (mut state DocumentSelectorQueryState) parse(selector_text string) ?SelectorL
 	}
 	// The document keeps parsed selectors for its lifetime. The first query
 	// for a selector can come from a temporary scope, such as select sizing
-	// inside a flex item's intrinsic layout probe: parse and grow both maps
-	// outside it, from a persistent copy of the text the selector may slice.
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
-	key := selector_text.clone()
-	parsed := parse_query_selector_list(key) or {
-		state.invalid[key] = true
+	// inside a flex item's intrinsic layout probe. Use the document's owner
+	// for the index and parser output.
+	mut scope := enter_document_query_storage(state.storage)
+	defer { scope.finish() }
+	parsed := parse_owned_query_selector_list(selector_text) or {
+		state.invalid[selector_text] = true
 		return none
 	}
-	state.parsed[key] = parsed
+	state.parsed[selector_text] = parsed
 	return parsed
 }
 
@@ -192,6 +222,11 @@ fn dom_selector_query_matches(target voidptr, selector_text string, element &dom
 fn dom_selector_query_matches_checked(target voidptr, selector_text string, element &dom.Element, scoping_root &dom.ParentNode) !bool {
 	mut state := unsafe { &DocumentSelectorQueryState(target) }
 	plan := state.query_plan(selector_text) or {
+		return error('SyntaxError: Failed to parse selector')
+	}
+	// Match the shared DOM selector cache's namespace rejection without
+	// allocating an opaque DOM selector list on this cached fast path.
+	if plan.named_namespace {
 		return error('SyntaxError: Failed to parse selector')
 	}
 	return element_matches_query_plan(element, plan, scoping_root)
@@ -271,13 +306,14 @@ fn dom_selector_scope_query(target voidptr, selector_text string, root &dom.Pare
 	}
 	mut context := MatchContext{has_result_cache: unsafe { nil }}
 	mut nodes := []&dom.Node{}
+	tag_bits := plan.subject_tag_bits
 	if first {
-		if element := independent_query_first_in(root.as_node(), compounds, mut context) {
+		if element := independent_query_first_in(root.as_node(), compounds, tag_bits, mut context) {
 			nodes << element.as_node()
 		}
 	} else {
 		mut elements := []&dom.Element{}
-		independent_query_all_in(root.as_node(), compounds, mut context, mut elements)
+		independent_query_all_in(root.as_node(), compounds, tag_bits, mut context, mut elements)
 		for element in elements { nodes << element.as_node() }
 	}
 	scratch.leave()
@@ -294,16 +330,19 @@ pub fn install_document_selector_query_hook(document &dom.Document) {
 			return
 		}
 	}
-	persistent := platform.enter_persistent()
+	storage := document.native_storage()
+	mut scope := enter_document_query_storage(storage)
+	defer { scope.finish() }
 	state := &DocumentSelectorQueryState{
+		storage: storage
 		parsed:  map[string]SelectorList{}
 		invalid: map[string]bool{}
 		plans: map[string]&DocumentQueryPlan{}
 	}
-	platform.leave_persistent(persistent)
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.set_selector_query_hook(dom.DocumentSelectorQueryHook{
 		target:                   voidptr(state)
+		uses_native_storage:      storage != unsafe { nil }
 		validate:                 dom_selector_query_validate
 		matches:                  dom_selector_query_matches
 		matches_checked:          dom_selector_query_matches_checked
@@ -332,6 +371,17 @@ pub fn document_selector_absent_by_name_history(document &dom.Document, selector
 
 fn parse_query_selector_list(selector_text string) ?SelectorList {
 	return parse_selector_with_parser(selector_text, map[string]bool{})
+}
+
+fn parse_owned_query_selector_list(selector_text string) ?SelectorList {
+	$if prealloc {
+		work := platform.begin_thread_scratch('DOM selector parse')
+		defer { work.finish() }
+		parsed := parse_query_selector_list(selector_text) or { return none }
+		work.leave()
+		return own_prepared_selector_list(parsed)
+	}
+	return parse_query_selector_list(selector_text.clone())
 }
 
 // CSS-side callers and the DOM callback bridge belong to the same document.
@@ -414,11 +464,29 @@ fn query_selector_all_with_plan(node &dom.Node, plan &DocumentQueryPlan, mut res
 // https://dom.spec.whatwg.org/#dom-parentnode-queryselector
 // Returns the first descendant element of `root` (in tree order) that matches the selector.
 pub fn query_selector(root &dom.Node, selector_text string) ?&dom.Element {
-	plan := document_query_plan(root.document(), selector_text) or { return none }
+	if query_selector_trace {
+		start := processmetrics.thread_instruction_snapshot()
+		found := query_selector_untraced(root, selector_text)
+		end := processmetrics.thread_instruction_snapshot()
+		eprintln('VOX_QUERY_SELECTOR root=${if root.is_document() { 'document' } else { 'element' }} found=${found != none} instructions=${end.instructions - start.instructions} selector=${selector_text}')
+		return found
+	}
+	return query_selector_untraced(root, selector_text)
+}
+
+// VOX_QUERY_SELECTOR_TRACE: one line per querySelector with its selector,
+// receiver kind, result and calling-thread instructions.
+const query_selector_trace = os.getenv('VOX_QUERY_SELECTOR_TRACE') != ''
+
+fn query_selector_untraced(root &dom.Node, selector_text string) ?&dom.Element {
+	document := root.document()
+	plan := document_query_plan(document, selector_text) or { return none }
 	if plan.matches_every_element { return first_descendant_element(root) }
 	if !recompute_document_query_plans {
 		if compounds := plan.independent {
 			if independent_query_tags_are_absent(root, compounds) { return none }
+		} else if !retain_unbucketed_first_query && !document.in_quirks_mode() {
+			return general_query_first(root, plan)
 		}
 	}
 	scratch := platform.begin_thread_scratch('independent DOM query')
@@ -428,7 +496,7 @@ pub fn query_selector(root &dom.Node, selector_text string) ?&dom.Element {
 			return none
 		}
 		mut context := MatchContext{has_result_cache: unsafe { nil }}
-		found := independent_query_first_in(root, compounds, mut context)
+		found := independent_query_first_in(root, compounds, plan.subject_tag_bits, mut context)
 		scratch.finish()
 		return found
 	}
@@ -460,7 +528,7 @@ pub fn query_selector_all(root &dom.Node, selector_text string) []&dom.Element {
 		}
 		mut context := MatchContext{has_result_cache: unsafe { nil }}
 		mut results := []&dom.Element{}
-		independent_query_all_in(root, compounds, mut context, mut results)
+		independent_query_all_in(root, compounds, plan.subject_tag_bits, mut context, mut results)
 		scratch.leave()
 		owned := results.clone()
 		scratch.finish()

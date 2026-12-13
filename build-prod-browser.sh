@@ -15,7 +15,7 @@ set -eu
 #
 # Environment overrides:
 #   V_BIN                     V compiler executable
-#   UI2_SOURCE_DIR            UI2 checkout (defaults to ~/.vmodules/ui2)
+#   UI2_SOURCE_DIR            V UI checkout (defaults to ~/.vmodules/ui)
 #   LADYBIRD_V_GC            default: prealloc on macOS, boehm on Linux
 #                            accepts boehm, boehm_full, prealloc, or none
 #   LADYBIRD_V_PROFILE       V profiling report path (unset for normal builds)
@@ -57,8 +57,6 @@ for argument in "$@"; do
 done
 if [ -n "$v_prod_flag" ] && [ "$seen_single_option" = 0 ]; then single_c_unit_flag=--no-parallel-cc; fi
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-# V owns the build helpers; the shell only bootstraps compiler discovery.
-v_tool() { sh "$repo_dir/tools/run_v_tool.sh" "$@"; }
 if [ "${VOX_BUILD_SUPERVISED:-0}" != 1 ]; then
     exec sh "$repo_dir/tools/run_v_tool.sh" rebuild_browser --build $single_c_unit_flag $parallel_c_unit_flag $v_prod_flag
 fi
@@ -78,11 +76,25 @@ export MACOSX_DEPLOYMENT_TARGET
 # A worker already running when the build protocol changes must finish its
 # current job, then hand off before starting another compiler. The successor
 # uses the same queued request and guard; no process is interrupted.
-if [ "${VOX_BUILD_COMPILE_PROTOCOL:-}" != bundle-lease-v10-vtools ]; then
-    v_tool rebuild_browser --upgrade-worker
+if [ "${VOX_BUILD_COMPILE_PROTOCOL:-}" != bundle-lease-v11-linear-inventory ]; then
+    sh "$repo_dir/tools/run_v_tool.sh" rebuild_browser --upgrade-worker
     exit 75
 fi
 : "${VOX_BUILD_RECEIPT_DIR:?production build receipt directory is required}"
+# Build one V dispatcher for this job and invoke each helper in a fresh process.
+tool_dir=$(mktemp -d "${TMPDIR:-/tmp}/vox-production-tools.XXXXXX")
+compile_dir=
+cleanup_build() {
+    if [ -n "$compile_dir" ]; then rm -rf "$compile_dir"; fi
+    rm -rf "$tool_dir"
+}
+trap cleanup_build EXIT
+sh "$repo_dir/tools/run_v_tool.sh" --compile-dispatcher "$tool_dir/build_tools"
+v_tool() (
+    # Only the manifest helper sets these variables for the compiler it runs.
+    unset V_MACOS_V3_SOURCE_MANIFEST V_MACOS_V3_C_ERROR_DIR
+    VFLAGS= V_MACOS_V3_NO_FALLBACK=1 "$tool_dir/build_tools" "$@"
+)
 v_tool production_source_manifest begin --root "$repo_dir" \
     --inventory "$VOX_BUILD_RECEIPT_DIR/source-inventory.json"
 
@@ -117,6 +129,12 @@ fi
 if [ ! -x "$v_compiler" ]; then
     echo "V compiler not found. Set V_BIN to an executable V compiler." >&2
     exit 1
+fi
+project_v_backend=$(v_tool browser_backend "$repo_dir")
+v_backend=${VOX_BUILD_BACKEND:-$project_v_backend}
+case "$v_backend" in c|fastc) ;; *) echo "Unsupported browser backend: $v_backend" >&2; exit 2 ;; esac
+if [ "$v_backend" = c ] && [ "$c_mode" = parallel ] && [ -z "${LADYBIRD_V_PROFILE:-}" ]; then
+    v_compiler=$(v_tool prepare_parallel_v "$v_compiler")
 fi
 
 # The browser owns temporary and retained allocations through scoped arenas.
@@ -156,8 +174,6 @@ if [ -n "$input_compressor" ]; then
 fi
 mkdir -p "$compiler_output_root"
 compile_dir=$(mktemp -d "$compiler_output_root/compiler-output.XXXXXX")
-# Failed builds exit through set -e; remove their scratch as well.
-trap 'rm -rf "$compile_dir"' EXIT
 echo "Compiler outputs: $compile_dir"
 cp "$repo_dir/packaging/Info.plist" "$bundle_dir/Contents/Info.plist"
 cp "$repo_dir/packaging/Vox.icns" "$resources_dir/Vox.icns"
@@ -178,6 +194,10 @@ for adblock_asset in engine.snapshot.bin engine.snapshot.json.gz engine.js.gz; d
     fi
 done
 
+mkdir -p "$resources_dir/intl"
+cp -c "$repo_dir/libjs/intl_data/locales.dat" "$resources_dir/intl/locales.dat"
+cp -c "$repo_dir/libjs/intl_collation_data/root.dat" "$resources_dir/intl/collation-root.dat"
+
 extra_cflags=""
 if [ "$gc_mode" = boehm ] || [ "$gc_mode" = boehm_full ]; then
     # The compatibility compiler's source-built collector has only 2048
@@ -196,6 +216,32 @@ avif_library=""
 if avif_root=$(v_tool macos_dependency_prefix libavif 2>/dev/null); then
     avif_library="$build_dir/libVoxAVIF.dylib"
     v_tool build_native_avif --sdk-root "$avif_root" --output "$avif_library"
+fi
+# AppKit's -[NSApplication init] blocks on a TCC launch-disclosure check that
+# took 45-60 ms for this bundle identifier, and the run loop's first App Nap
+# policy update on 6-13 ms of RunningBoard XPC. native/launch_interpose_darwin.c
+# makes those calls on background queues. dyld applies interposing only from
+# libraries loaded at launch, so the executable links this one as needed. The
+# load is weak: the build runs the executable before the bundle holds the
+# library, and without it the calls stay synchronous.
+launch_library="$build_dir/libVoxLaunch.dylib"
+clang -std=c11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra -dynamiclib \
+    "$repo_dir/native/launch_interpose_darwin.c" \
+    -Wl,-U,_TCCAccessLaunchDisclosurePromptIfNeeded -Wl,-U,_rbs_acquire_appnap_assertion \
+    -Wl,-install_name,@rpath/libVoxLaunch.dylib -o "$launch_library"
+extra_ldflags="$extra_ldflags -L$build_dir -Wl,-needed-lVoxLaunch -Wl,-weak-lVoxLaunch"
+# Opaque document snapshots compress through libVoxSnapshotDeflate.dylib
+# (native/snapshot_deflate_darwin.cpp with the pinned static libdeflate). The
+# capture encoder loads it beside the executable on its first snapshot; without
+# it, snapshots use the parallel zlib bands, which cost about six times the
+# instructions on a typical page capture.
+snapshot_deflate_library=""
+if snapshot_deflate_root=$(python3 "$repo_dir/tools/build_snapshot_deflate.py"); then
+    snapshot_deflate_library="$build_dir/libVoxSnapshotDeflate.dylib"
+    clang++ -std=c++20 -O3 -fno-rtti -fno-exceptions -fPIC -dynamiclib -fvisibility=hidden \
+        -I"$snapshot_deflate_root/libdeflate-1.24" "$repo_dir/native/snapshot_deflate_darwin.cpp" \
+        "$snapshot_deflate_root/snapshot-build/libdeflate.a" "-Wl,-unexported_symbol,_libdeflate_*" \
+        -Wl,-install_name,@rpath/libVoxSnapshotDeflate.dylib -o "$snapshot_deflate_library"
 fi
 # FFmpeg's libraries load on first use (native/include/native_ffmpeg_darwin.h),
 # at the major versions of these headers; only the headers are needed here.
@@ -244,7 +290,7 @@ export V_MACOS_V3_NO_FALLBACK
 # graph while leaving pointer-free buffers atomic. Optimized forced-GC tests
 # cover nested token strings, CSSOM values and arena records. boehm_full
 # remains available as an ownership diagnostic.
-ui2_modules=$(sh "$repo_dir/tools/run_v_tool.sh" prepare_ui2 "$v_compiler")
+ui2_modules=$(v_tool prepare_ui2 "$v_compiler")
 http_modules=$(v_tool prepare_http_compat "$v_compiler")
 # Fetch the optimized VPM archive without Homebrew's optional Graphite2 VM.
 harfbuzz_root=$(v_tool build_harfbuzz)
@@ -261,16 +307,12 @@ fi
 # Anchor package names at the repository; see build-linux-browser.sh. Without
 # it, a checkout under `modules`, `.vmodules`, `vlib` or another v.mod compiles
 # `encoding` as `vox2.encoding` while imports still resolve to vlib's name.
-# Pin the manifest's frontend and Clang for native code and C optimization.
-# V drivers without manifest defaults need the backend passed explicitly.
-v_backend=${VOX_BUILD_BACKEND:-$(v_tool browser_backend "$repo_dir")}
-case "$v_backend" in c|fastc) ;; *) echo "Unsupported browser backend: $v_backend" >&2; exit 2 ;; esac
 if [ -n "$input_compressor" ] && { [ "$v_backend" != c ] || [ "$c_mode" != single ]; }; then
     echo 'Compact compiler inputs require the single-unit C build' >&2
     exit 1
 fi
-set -- -b "$v_backend" -cc clang -memory-limit 10G -exclude "$zoneinfo_exclude" -enable-globals -d vox_sparse_ttf \
-    -d vox_production -d vox_ui2 -d vox_packaged_adblock_assets \
+set -- -cc clang -memory-limit 10G -exclude "$zoneinfo_exclude" -enable-globals -d vox_sparse_ttf \
+    -d vox_production -d vox_ui2 -d vox_packaged_adblock_assets -d vox_packaged_intl_data \
     -path "$repo_dir|$prealloc_modules|$font_modules|$http_modules|$ui2_modules|@vmodules|@vlib"
 if [ "${VOX_KEEP_C:-0}" = 1 ]; then
     set -- "$@" -keepc
@@ -296,6 +338,12 @@ if [ "$gc_mode" = prealloc ] && [ "${VOX_PREALLOC_SAMPLER:-0}" = 1 ]; then
     sampler_object="$repo_dir/Build/v/prealloc_allocation_sampler.o"
     cc -O2 -c "$repo_dir/tools/prealloc_allocation_sampler.c" -o "$sampler_object"
     extra_ldflags="$extra_ldflags $sampler_object"
+fi
+if [ "$gc_mode" = prealloc ] && [ "${VOX_BUILD_JS_HEAP:-1}" = 1 ]; then
+    # Collect what JavaScript allocates and no longer reaches (platform/js_heap.c);
+    # arena memory stays uncollected and serves as the collector's roots.
+    # VOX_BUILD_JS_HEAP=0 builds without it; VOX_JS_HEAP=0 turns it off at run time.
+    set -- "$@" -d vox_js_heap
 fi
 if [ "$gc_mode" = prealloc ]; then
     # Thread-local bump arenas without a collector; V's free() is a no-op.
@@ -405,22 +453,26 @@ if [ "$v_backend" = fastc ]; then
         "$requested_c_mode" "$v_prod_json" > "$VOX_BUILD_RECEIPT_DIR/c-compile.json"
     v_tool production_source_manifest compile --root "$repo_dir" \
         --inventory "$VOX_BUILD_RECEIPT_DIR/source-inventory.json" \
-        --component-dir "$VOX_BUILD_RECEIPT_DIR/browser-sources" --command "$v_compiler" "$@" \
+        --component-dir "$VOX_BUILD_RECEIPT_DIR/browser-sources" --command "$v_compiler" -b fastc "$@" \
         -cflags "$extra_cflags" -ldflags "$extra_ldflags" -o "$compile_dir/Vox" "$repo_dir"
 elif [ "$c_mode" = parallel ]; then
-    # V compiles the split units itself and links them. Without native-header
-    # split support, or when native code would be duplicated in every unit, the
-    # helper leaves no executable and the sealed single-unit compile below runs.
-    if [ "$v_prod" = 1 ]; then
-        v_tool parallel_browser_compile --receipt "$VOX_BUILD_RECEIPT_DIR" \
-            --output "$compile_dir/Vox" -- "$v_compiler" "$@" \
-            -cflags "$extra_cflags" -ldflags "$extra_ldflags" "$repo_dir"
-    else
-        v_tool parallel_browser_compile --receipt "$VOX_BUILD_RECEIPT_DIR" \
-            --output "$compile_dir/Vox" -- "$v_compiler" "$@" \
-            -cflags "$extra_cflags -flto=thin" \
-            -ldflags "$extra_ldflags -flto=thin${parallel_lto_ldflags:-}" "$repo_dir"
-    fi
+    (
+        # V compiles and links the split units. If it cannot split the native
+        # headers, the helper leaves no executable and the fallback runs.
+        # Explicit -b c also retains a second copy of the generated C. Rely on
+        # the project backend when it already selects C. VOX_KEEP_C still works.
+        if [ "$project_v_backend" != c ]; then set -- -b c "$@"; fi
+        if [ "$v_prod" = 1 ]; then
+            v_tool parallel_browser_compile --receipt "$VOX_BUILD_RECEIPT_DIR" \
+                --output "$compile_dir/Vox" -- "$v_compiler" "$@" \
+                -cflags "$extra_cflags" -ldflags "$extra_ldflags" "$repo_dir"
+        else
+            v_tool parallel_browser_compile --receipt "$VOX_BUILD_RECEIPT_DIR" \
+                --output "$compile_dir/Vox" -- "$v_compiler" "$@" \
+                -cflags "$extra_cflags -flto=thin" \
+                -ldflags "$extra_ldflags -flto=thin${parallel_lto_ldflags:-}" "$repo_dir"
+        fi
+    )
 else
     v_prod_json=false
     if [ "$v_prod" = 1 ]; then v_prod_json=true; fi
@@ -440,7 +492,7 @@ if [ ! -f "$compile_dir/Vox" ]; then
     compile_browser_v() {
         v_tool production_source_manifest compile --root "$repo_dir" \
             --inventory "$VOX_BUILD_RECEIPT_DIR/source-inventory.json" \
-            --component-dir "$VOX_BUILD_RECEIPT_DIR/browser-sources" --command "$v_compiler" "$@"
+            --component-dir "$VOX_BUILD_RECEIPT_DIR/browser-sources" --command "$v_compiler" -b c "$@"
     }
     if [ -n "$extra_ldflags" ]; then
         compile_browser_v "$@" \
@@ -473,12 +525,32 @@ if [ ! -f "$compile_dir/Vox" ]; then
     v_tool freeze_browser_compile "$@"
 fi
 executable="$compile_dir/Vox"
-if [ -z "$input_compressor" ]; then
-    mv -f "$executable" "$binary_dir/Vox"
-    executable="$binary_dir/Vox"
+# Build the common native runner once with the browser's generated Value ABI.
+# Keep the object in signed resources so cold LibJS batches can link it directly.
+if [ "$(uname -m)" = arm64 ] && [ -z "$v8_library" ]; then
+    runner_source="$compile_dir/libjs-bulk-runner.c"
+    runner_object=$("$executable" --vox-emit-native-bulk-runner "$runner_source")
+    /usr/bin/clang -O2 -std=c11 -fno-strict-aliasing -c "$runner_source" \
+        -o "$resources_dir/$runner_object"
+    runner_library_name="${runner_object%.o}.dylib"
+    runner_library="$compile_dir/$runner_library_name"
+    /usr/bin/clang -dynamiclib "$resources_dir/$runner_object" \
+        -Wl,-exported_symbol,_vox_arm64_bulk_dispatch \
+        "-Wl,-install_name,@loader_path/$runner_library_name" -o "$runner_library"
+    codesign --force --sign - "$runner_library" >/dev/null
+    mv -f "$runner_library" "$binary_dir/$runner_library_name"
 fi
+rm -f "$binary_dir/libVoxLibJSBulkRunner.dylib"
+# Perform Mach-O rewrites in compiler scratch, where install_name_tool can
+# create its temporary executable even when the bundle volume is nearly full.
 v_tool localize_bundle_rpaths "$executable" "$build_dir"
 v_tool build_harfbuzz --check-executable "$executable"
+sign_in_scratch=0
+if [ -n "$input_compressor" ] || [ "$(stat -f %d "$compile_dir")" != "$(stat -f %d "$binary_dir")" ]; then
+    sign_in_scratch=1
+else
+    mv -f "$executable" "$binary_dir/Vox"
+fi
 
 # JPEG XL is decoded by the V jpegxl module; drop the former Rust helper.
 rm -f "$binary_dir/libVoxJPEGXL.dylib"
@@ -495,9 +567,30 @@ else
     rm -f "$binary_dir/libVoxAVIF.dylib"
 fi
 
+if [ -n "$snapshot_deflate_library" ]; then
+    snapshot_deflate_tmp=$(mktemp "$binary_dir/.snapshot-deflate.XXXXXX")
+    cp "$snapshot_deflate_library" "$snapshot_deflate_tmp"
+    chmod 755 "$snapshot_deflate_tmp"
+    mv -f "$snapshot_deflate_tmp" "$binary_dir/libVoxSnapshotDeflate.dylib"
+    if command -v codesign >/dev/null 2>&1; then
+        codesign --force --sign - "$binary_dir/libVoxSnapshotDeflate.dylib" >/dev/null
+    fi
+    cp "$snapshot_deflate_root/libdeflate-1.24/COPYING" "$resources_dir/libdeflate-LICENSE.txt"
+else
+    rm -f "$binary_dir/libVoxSnapshotDeflate.dylib" "$resources_dir/libdeflate-LICENSE.txt"
+fi
+
+launch_resource_tmp=$(mktemp "$binary_dir/.launch.XXXXXX")
+cp "$launch_library" "$launch_resource_tmp"
+chmod 755 "$launch_resource_tmp"
+mv -f "$launch_resource_tmp" "$binary_dir/libVoxLaunch.dylib"
+if command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$binary_dir/libVoxLaunch.dylib" >/dev/null
+fi
+
 # Earlier bundles shipped Skia bridges; Vox no longer builds or loads them.
 rm -f "$binary_dir/libLadybirdVSkiaText.dylib" "$binary_dir/libVoxGraphite.dylib" \
-    "$binary_dir/libVoxGraphiteDawn.dylib" "$resources_dir/libdeflate-LICENSE.txt"
+    "$binary_dir/libVoxGraphiteDawn.dylib"
 
 if [ -n "$v8_library" ]; then
     v8_resource_tmp=$(mktemp "$binary_dir/.v8-backend.XXXXXX")
@@ -517,10 +610,11 @@ entitlements="$repo_dir/packaging/Vox.entitlements.plist"
 if [ -n "$input_compressor" ]; then
     v_tool stage_compact_browser --input-compressor "$input_compressor" \
         --executable "$executable" --bundle "$bundle_dir" --entitlements "$entitlements"
+elif [ "$sign_in_scratch" = 1 ]; then
+    v_tool stage_compact_browser --executable "$executable" --bundle "$bundle_dir" \
+        --entitlements "$entitlements"
 elif command -v codesign >/dev/null 2>&1; then
     codesign --force --sign - --entitlements "$entitlements" "$bundle_dir" >/dev/null
 fi
-rm -rf "$compile_dir"
-
 echo "Built production Vox app: $bundle_dir"
 echo "Run: open '$bundle_dir'"

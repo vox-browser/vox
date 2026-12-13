@@ -16,14 +16,14 @@ fn test_string_exotic_properties_preserve_individual_utf16_units_and_fixed_lengt
 	assert Value.from_object(object).str() == '[object StringObject]'
 	assert object.properties.len == 1
 	length := object.internal_get_own_property(PropertyName.from_str('length'))?
-	assert length.value?.number == 5
+	assert length.value?.as_double() == 5
 	assert !length.writable? && !length.enumerable? && !length.configurable?
 	for index, unit in units {
 		key := PropertyName.from_number(u32(index))
 		descriptor := object.internal_get_own_property(key)?
-		assert descriptor.value?.as_string().utf16.data == [unit]
+		assert descriptor.value?.as_string().utf16.as_slice() == [unit]
 		assert !descriptor.writable? && descriptor.enumerable? && !descriptor.configurable?
-		assert object.get(mut vm, key)!.as_string().utf16.data == [unit]
+		assert object.get(mut vm, key)!.as_string().utf16.as_slice() == [unit]
 		assert object.has_own_property(key) && object.has_property(key)
 		assert !object.internal_delete(key)
 		assert !object.internal_set(mut vm, key, Value.from_i32(17), Value.from_object(object))!
@@ -31,10 +31,10 @@ fn test_string_exotic_properties_preserve_individual_utf16_units_and_fixed_lengt
 	for name in ['-0', '01', '1.0', '-1', '5', '4294967295', 'NaN', 'Infinity'] {
 		assert !object.has_own_property(PropertyName.from_str(name))
 	}
-	assert object.get(mut vm, PropertyName.from_number(8))!.number == 42
+	assert object.get(mut vm, PropertyName.from_number(8))!.as_double() == 42
 	assert object.properties.len == 1
 	// Upstream diagnostics use ordinary storage, bypassing virtual characters.
-	assert object.get_without_side_effects(PropertyName.from_number(0)).number == 99
+	assert object.get_without_side_effects(PropertyName.from_number(0)).as_double() == 99
 }
 
 fn test_string_virtual_descriptor_compatibility_does_not_materialize_properties() {
@@ -87,7 +87,7 @@ fn test_string_own_keys_merge_virtual_indices_with_ordinary_creation_order() {
 		'01', '4294967295', 'later', 'Symbol(first)']
 	// Ordinary storage is checked first by GetOwnProperty, as in upstream.
 	object.define_direct_property(PropertyName.from_number(0), Value.from_i32(42), 7)
-	assert object.internal_get_own_property(PropertyName.from_number(0))?.value?.number == 42
+	assert object.internal_get_own_property(PropertyName.from_number(0))?.value?.as_double() == 42
 	assert object.own_property_keys().filter(it.equals(PropertyName.from_number(0))).len == 1
 	assert !object.internal_define_own_property(mut vm, PropertyName.from_number(0), PropertyDescriptor{
 		value: Value.from_i32(42)

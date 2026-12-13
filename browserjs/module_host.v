@@ -80,6 +80,10 @@ mut:
 	// Document script keys with a worker parse in flight.
 	libjs_preparsing map[string]bool
 	libjs_background_parses u64
+	// HTML fetch options of executed classic scripts that differ from the
+	// defaults (a nonce, credentials or referrer policy), by Script record.
+	// A classic script's dynamic import() derives its options from these.
+	classic_script_options map[voidptr]html.ScriptFetchOptions
 }
 
 pub fn ModuleHost.create(settings &html.EnvironmentSettingsObject, transport &fetch.FetchHost) &ModuleHost {

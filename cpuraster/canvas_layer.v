@@ -132,7 +132,7 @@ pub fn restore_canvas_clipped_layer(mut pixels []u8, pitch int, target_height in
 	target_start := (first_row + visible.top) * pitch + visible.left * 4
 	scan := SpriteBlendScan{
 		source:       image.pixels[source_start..]
-		target:       pixels[target_start..]
+		target:       unsafe { pixels[target_start..] }
 		source_pitch: image.pitch
 		target_pitch: pitch
 		width:        visible.width()

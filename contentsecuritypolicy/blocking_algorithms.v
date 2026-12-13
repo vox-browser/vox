@@ -9,7 +9,7 @@ import url
 
 pub fn does_resource_hint_request_violate_policy(request &Request, policy &Policy) ?Directive {
 	default_directive := policy.get_directive_by_name(default_src) or { return none }
-	for directive in policy.directives() {
+	for directive in policy.directives_ {
 		if directive.pre_request_check(request, policy) == .allowed {
 			return none
 		}
@@ -22,12 +22,32 @@ pub fn does_request_violate_policy(request &Request, policy &Policy) ?Directive 
 		return does_resource_hint_request_violate_policy(request, policy)
 	}
 	mut violates := ?Directive(none)
-	for directive in policy.directives() {
+	for directive in policy.directives_ {
 		if directive.pre_request_check(request, policy) == .blocked {
 			violates = directive
 		}
 	}
 	return violates
+}
+
+pub fn (request &Request) has_request_policy_violation(disposition Disposition) bool {
+	if isnil(request.policy_list) { return false }
+	for policy in request.policy_list.policies {
+		if policy.disposition() == disposition && does_request_violate_policy(request, policy) != none {
+			return true
+		}
+	}
+	return false
+}
+
+pub fn (request &Request) has_response_policy_violation(response &Response) bool {
+	if isnil(request.policy_list) { return false }
+	for policy in request.policy_list.policies {
+		for directive in policy.directives_ {
+			if directive.post_request_check(request, response, policy) == .blocked { return true }
+		}
+	}
+	return false
 }
 
 pub fn report_content_security_policy_violations_for_request(mut global GlobalContext, request &Request) {
@@ -90,7 +110,7 @@ pub fn should_response_to_request_be_blocked_by_content_security_policy(mut glob
 	}
 	mut result := Result.allowed
 	for policy in request.policy_list.policies {
-		for directive in policy.directives() {
+		for directive in policy.directives_ {
 			if directive.post_request_check(request, response, policy) == .blocked {
 				violation := create_a_violation_object_for_request_and_policy(global, request,
 					policy)
@@ -180,13 +200,24 @@ pub fn should_navigation_response_to_navigation_request_of_type_in_target_be_blo
 	return result
 }
 
+// Report-only policies need the reporting path even when the caller may
+// proceed. This predicate only reads the projected policy and element.
+pub fn (list &PolicyList) has_inline_violation(element ElementContext, type_ InlineType, source string) bool {
+	for policy in list.policies {
+		for directive in policy.directives_ {
+			if directive.inline_check(element, type_, policy, source) == .blocked { return true }
+		}
+	}
+	return false
+}
+
 pub fn should_elements_inline_type_behavior_be_blocked_by_content_security_policy(mut global GlobalContext, element ElementContext, type_ InlineType, source string) Result {
 	if isnil(global.policy_list) {
 		return .allowed
 	}
 	mut result := Result.allowed
 	for policy in global.policy_list.policies {
-		for directive in policy.directives() {
+		for directive in policy.directives_ {
 			if directive.inline_check(element, type_, policy, source) == .blocked {
 				mut violation := create_a_violation_object_for_global_policy_and_directive(global,
 					policy, get_the_effective_directive_for_inline_checks(type_))

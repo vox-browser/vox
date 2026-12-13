@@ -5,7 +5,10 @@
 // Direct translations of writable-stream object slots and abstract operations.
 module streams
 
+import os
 import webidl
+
+const writable_stream_history_diagnostics = os.getenv('VOX_WRITABLE_STREAM_HISTORY_DIAGNOSTICS') == '1'
 
 pub fn (mut stream WritableStream) transfer_steps() !&WritableStream {
 	return stream.transfer()
@@ -558,24 +561,22 @@ pub fn writable_stream_default_controller_process_write(mut controller WritableS
 	mut stream := controller.stream_
 	writable_stream_mark_first_write_request_in_flight(mut stream)
 	mut write_result := stream.perform_write(chunk)
-	webidl.react_to_promise(mut write_result, fn [mut stream, chunk] (_ webidl.Value) !webidl.Value {
-		stream.written_values_ << chunk
-		writable_stream_finish_in_flight_write(mut stream)
-		_ = stream.queue_.dequeue_value() or {
-			mut controller := stream.controller_
-			writable_stream_default_controller_error_if_needed(mut controller, stream_value_from_webidl(webidl.exception_value(err)))
+	fulfilled := if stream.record_written_values_ {
+		webidl.ReactionSteps(fn [mut stream, chunk] (_ webidl.Value) !webidl.Value {
+			stream.written_values_ << chunk
+			stream.finish_successful_write()
 			return webidl.undefined_value()
-		}
-		if !writable_stream_close_queued_or_in_flight(stream) && stream.state_ == .writable {
-			stream.update_backpressure()
-		}
-		stream.process_queue()
-		if !isnil(stream.pipe_source_) {
-			mut source := stream.pipe_source_
-			pump_readable_pipe(mut source)
-		}
-		return webidl.undefined_value()
-	}, fn [mut stream] (reason webidl.Value) !webidl.Value {
+		})
+	} else {
+		webidl.ReactionSteps(fn [mut stream] (_ webidl.Value) !webidl.Value {
+			if writable_stream_history_diagnostics {
+				eprintln('VOX_WRITABLE_STREAM completed write without history (${stream.owner_kind_})')
+			}
+			stream.finish_successful_write()
+			return webidl.undefined_value()
+		})
+	}
+	webidl.react_to_promise(mut write_result, fulfilled, fn [mut stream] (reason webidl.Value) !webidl.Value {
 		if stream.state_ == .writable {
 			mut controller := stream.controller_
 			writable_stream_default_controller_clear_algorithms(mut controller)
@@ -583,6 +584,23 @@ pub fn writable_stream_default_controller_process_write(mut controller WritableS
 		writable_stream_finish_in_flight_write_with_error(mut stream, stream_value_from_webidl(reason))
 		return webidl.undefined_value()
 	})
+}
+
+fn (mut stream WritableStream) finish_successful_write() {
+	writable_stream_finish_in_flight_write(mut stream)
+	_ = stream.queue_.dequeue_value() or {
+		mut controller := stream.controller_
+		writable_stream_default_controller_error_if_needed(mut controller, stream_value_from_webidl(webidl.exception_value(err)))
+		return
+	}
+	if !writable_stream_close_queued_or_in_flight(stream) && stream.state_ == .writable {
+		stream.update_backpressure()
+	}
+	stream.process_queue()
+	if !isnil(stream.pipe_source_) {
+		mut source := stream.pipe_source_
+		pump_readable_pipe(mut source)
+	}
 }
 
 pub fn writable_stream_default_controller_write(mut controller WritableStreamDefaultController, chunk Value, chunk_size f64) ! {

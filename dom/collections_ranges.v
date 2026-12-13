@@ -18,9 +18,14 @@
 // - Libraries/LibWeb/DOM/StaticRange.cpp
 // - Libraries/LibWeb/DOM/Range.cpp
 // - Libraries/LibWeb/DOM/Position.cpp
+@[has_globals]
 module dom
 
+import os
 import platform
+import strings
+
+const retain_eager_class_collections = os.getenv('VOX_RETAIN_EAGER_CLASS_COLLECTIONS') == '1'
 
 __global dom_live_ranges map[u64]&Range
 
@@ -234,10 +239,11 @@ fn collect_nodes_for_scope(root &Node, scope CollectionScope, filter fn(&Node) b
 	return nodes
 }
 
-fn collect_elements_for_scope(root &Node, scope CollectionScope, filter fn(&Element) bool) []&Element {
+fn collect_elements_for_scope(root &Node, scope CollectionScope, filter fn(&Element) bool,
+	tag_query_bits u64) []&Element {
 	mut elements := []&Element{}
 	if use_direct_collection_walk() {
-		append_collection_elements(root, scope, filter, mut elements)
+		append_collection_elements(root, scope, filter, tag_query_bits, mut elements)
 		return elements
 	}
 	elements_ptr := &elements
@@ -278,6 +284,10 @@ pub fn (n &Node) next_in_pre_order(root ?&Node) ?&Node {
 	if first := n.first_child() {
 		return first
 	}
+	return n.next_after_pre_order_subtree(root)
+}
+
+pub fn (n &Node) next_after_pre_order_subtree(root ?&Node) ?&Node {
 	mut current := unsafe { &Node(n) }
 	for {
 		if root_node := root {
@@ -460,17 +470,19 @@ pub fn (s &StaticNodeList) item(index int) ?&Node {
 
 // --- HTMLCollection ---
 pub fn HTMLCollection.create(root &ParentNode, scope HTMLCollectionScope, filter fn(&Element) bool, sort fn(&Element, &Element) bool) &HTMLCollection {
-	collection := HTMLCollection.create_without_cache(root, scope, filter, sort)
+	collection := HTMLCollection.create_without_cache(root, scope, filter, sort, 0)
 	collection.update_cache_if_needed()
 	return collection
 }
 
-fn HTMLCollection.create_without_cache(root &ParentNode, scope HTMLCollectionScope, filter fn(&Element) bool, sort fn(&Element, &Element) bool) &HTMLCollection {
+fn HTMLCollection.create_without_cache(root &ParentNode, scope HTMLCollectionScope,
+	filter fn(&Element) bool, sort fn(&Element, &Element) bool, tag_query_bits u64) &HTMLCollection {
 	return &HTMLCollection{
 		root: root
 		scope: scope
 		filter: filter
 		sort: sort
+		descendant_tag_query_bits: tag_query_bits
 	}
 }
 
@@ -585,7 +597,7 @@ pub fn (c &HTMLCollection) update_cache_if_needed() {
 	} else {
 		CollectionScope.children
 	}
-	mut elements := collect_elements_for_scope(root_node, collection_scope, c.filter)
+	mut elements := collect_elements_for_scope(root_node, collection_scope, c.filter, c.descendant_tag_query_bits)
 	sort_elements_with_comparator(mut elements, c.sort)
 
 	mut mutable_collection := unsafe { &HTMLCollection(c) }
@@ -595,6 +607,30 @@ pub fn (c &HTMLCollection) update_cache_if_needed() {
 	mutable_collection.cached_document_identity = voidptr(document)
 	mutable_collection.cache_generation++
 	mutable_collection.cache_initialized = true
+}
+
+// Whether the element cache reflects the current tree and attributes, so
+// readers can use it without building it.
+pub fn (c &HTMLCollection) element_cache_is_current() bool {
+	if !c.cache_initialized || c.root == unsafe { nil } { return false }
+	document := c.root.as_node().document()
+	return document != unsafe { nil } && c.cached_document_identity == voidptr(document)
+		&& c.cached_dom_tree_version == document.dom_tree_version()
+		&& c.cached_attribute_version == document.attribute_version()
+}
+
+// Answers item(index) only from a current element cache: the first result
+// says whether the cache answered, the second is the element or nil past the
+// end.
+pub fn (c &HTMLCollection) cached_item(index int) (bool, &Element) {
+	if index < 0 || !c.element_cache_is_current() { return false, unsafe { nil } }
+	if index >= c.cached_elements.len { return true, unsafe { nil } }
+	return true, c.cached_elements[index]
+}
+
+// The length from a current element cache, or -1.
+pub fn (c &HTMLCollection) cached_length() int {
+	return if c.element_cache_is_current() { c.cached_elements.len } else { -1 }
 }
 
 pub fn (c &HTMLCollection) cache_generation_for_testing() u64 {
@@ -619,13 +655,17 @@ pub fn (c &HTMLCollection) item(index int) ?&Element {
 	if index < 0 {
 		return none
 	}
-	// Unsorted tag queries start without a cache. An index-zero read only
+	// Unsorted tag and class queries start without a cache. An index-zero read only
 	// needs the first match in tree order. Other readers can build the cache.
 	if index == 0 && !c.cache_initialized && c.root != unsafe { nil }
 		&& c.scope == .descendants && voidptr(c.sort) == voidptr(never_sort_elements) {
 		root := c.root.as_node()
 		mut node := root.first_child() or { return none }
 		for {
+			if !node.subtree_may_match_tag_query(c.descendant_tag_query_bits) {
+				node = node.next_after_pre_order_subtree(root) or { return none }
+				continue
+			}
 			if element := node.as_element() {
 				if c.filter(element) {
 					return element
@@ -716,7 +756,7 @@ pub fn (collection &HTMLAllCollection) collect_matching_elements() []&Element {
 	} else {
 		CollectionScope.children
 	}
-	return collect_elements_for_scope(collection.root.as_node(), scope, collection.filter)
+	return collect_elements_for_scope(collection.root.as_node(), scope, collection.filter, 0)
 }
 
 pub fn (collection &HTMLAllCollection) length() int {
@@ -1492,53 +1532,27 @@ pub fn (mut it NodeIterator) previous_node() ?&Node {
 }
 
 pub fn (mut it NodeIterator) run_pre_removing_steps_with_node_pointer(to_be_removed_node &Node, mut pointer NodePointer) {
-	// NOTE: This function tries to match the behavior of other engines, but not the DOM specification.
-	// Spec bug: https://github.com/whatwg/dom/issues/907
-	if !to_be_removed_node.is_descendant_of(it.root) {
-		return
-	}
-	if !to_be_removed_node.is_inclusive_ancestor_of(pointer.node) {
+	// https://dom.spec.whatwg.org/#nodeiterator-adjust
+	if !to_be_removed_node.is_inclusive_ancestor_of(pointer.node)
+		|| to_be_removed_node.is_inclusive_ancestor_of(it.root) {
 		return
 	}
 	if pointer.is_before_node {
-		if next := to_be_removed_node.next_in_pre_order(it.root) {
-			mut node := unsafe { &Node(next) }
-			for node.is_descendant_of(to_be_removed_node) {
-				node = node.next_in_pre_order(it.root) or { return }
+		mut following := to_be_removed_node.next_in_pre_order(it.root)
+		for following != none {
+			next := following or { break }
+			if !next.is_descendant_of(to_be_removed_node) {
+				pointer.node = next
+				return
 			}
-			pointer.node = node
-			return
+			following = next.next_in_pre_order(it.root)
 		}
-		if previous := to_be_removed_node.previous_in_pre_order() {
-			mut node := unsafe { &Node(previous) }
-			if to_be_removed_node.is_ancestor_of(pointer.node) {
-				for node.is_descendant_of(to_be_removed_node) {
-					node = node.previous_in_pre_order() or { return }
-				}
-			}
-			pointer.node = node
-			pointer.is_before_node = false
-		}
-		return
 	}
+	// The removed node is a proper descendant of the iterator root, so its
+	// predecessor is still inside the root even when no following node exists.
 	if previous := to_be_removed_node.previous_in_pre_order() {
-		mut node := unsafe { &Node(previous) }
-		if to_be_removed_node.is_ancestor_of(pointer.node) {
-			for node.is_descendant_of(to_be_removed_node) {
-				node = node.previous_in_pre_order() or { return }
-			}
-		}
-		pointer.node = node
-		return
-	}
-	if next := to_be_removed_node.next_in_pre_order(it.root) {
-		mut node := unsafe { &Node(next) }
-		if to_be_removed_node.is_ancestor_of(pointer.node) {
-			for node.is_descendant_of(to_be_removed_node) {
-				node = node.previous_in_pre_order() or { return }
-			}
-		}
-		pointer.node = node
+		pointer.node = previous
+		pointer.is_before_node = false
 	}
 }
 
@@ -1893,34 +1907,11 @@ fn selector_engine_matches(selector CSSSelector, element &Element, scoping_root 
 // https://dom.spec.whatwg.org/#scope-match-a-selectors-string
 fn scope_match_a_selectors_string(node &ParentNode, selector_text string, return_matches ReturnMatches) !NodeList {
 	// To scope-match a selectors string selectors against a node, run these steps:
-	document := node.as_node().document()
-	selector_text_string := selector_text
-	mut selectors := SelectorList{}
-
-	// Check the document's parsed selector cache first.
-	if selector_text_string in document.selector_query_cache {
-		// 2. If s is failure, then throw a "SyntaxError" DOMException.
-		selectors = document.selector_query_cache[selector_text_string] or {
-			return error('SyntaxError: Failed to parse selector')
-		}
-	} else {
-		// 1. Let s be the result of parse a selector selectors.
-		mut maybe_selectors := parse_selector(document, selector_text)
-
-		// "Note: Support for namespaces within selectors is not planned and will not be added."
-		if parsed_selectors := maybe_selectors {
-			if contains_named_namespace(parsed_selectors) {
-				maybe_selectors = none
-			}
-		}
-
-		mut mutable_document := unsafe { &Document(document) }
-		mutable_document.cache_query_selector_result(selector_text_string, maybe_selectors)
-
-		// 2. If s is failure, then throw a "SyntaxError" DOMException.
-		selectors = mutable_document.selector_query_cache[selector_text_string] or {
-			return error('SyntaxError: Failed to parse selector')
-		}
+	mut document := unsafe { &Document(node.as_node().document()) }
+	// 1. Parse the selector, reusing the document's most recent query or map.
+	// 2. If s is failure, then throw a "SyntaxError" DOMException.
+	selectors := document.selector_query_for(selector_text) or {
+		return error('SyntaxError: Failed to parse selector')
 	}
 
 	// 3. Return the result of match a selector against a tree with s and node's root using scoping root node.
@@ -2036,12 +2027,18 @@ pub fn (mut p ParentNode) get_elements_by_tag_name(qualified_name string) &HTMLC
 	// 1. If qualifiedName is "*" (U+002A), return a HTMLCollection rooted at root, whose filter matches only descendant elements.
 	if qualified_name == '*' {
 		return HTMLCollection.create_without_cache(&p, .descendants, always_accept_element,
-			never_sort_elements)
+			never_sort_elements, 0)
 	}
 	root_node := p.as_node()
+	qualified_name_in_ascii_lowercase := to_ascii_lowercase(qualified_name)
+	// A prefix is part of qualifiedName, while the subtree index records
+	// local names. Use the ordinary walk for qualified names with a colon.
+	tag_query_bits := if !retain_unpruned_tag_queries && qualified_name.is_ascii()
+		&& !qualified_name.contains(':') {
+		tag_query_bit(qualified_name_in_ascii_lowercase)
+	} else { u64(0) }
 	// 2. Otherwise, if root's node document is an HTML document, return a HTMLCollection rooted at root, whose filter matches the following descendant elements:
 	if root_node.document().document_type() == .html {
-		qualified_name_in_ascii_lowercase := to_ascii_lowercase(qualified_name)
 		return HTMLCollection.create_without_cache(&p, .descendants, fn [qualified_name, qualified_name_in_ascii_lowercase] (element &Element) bool {
 			// - Whose namespace is the HTML namespace and whose qualified name is qualifiedName, in ASCII lowercase.
 			if element.namespace_uri() or { '' } == namespace_html_uri {
@@ -2049,12 +2046,12 @@ pub fn (mut p ParentNode) get_elements_by_tag_name(qualified_name string) &HTMLC
 			}
 			// - Whose namespace is not the HTML namespace and whose qualified name is qualifiedName.
 			return element.qualified_name_str() == qualified_name
-		}, never_sort_elements)
+		}, never_sort_elements, tag_query_bits)
 	}
 	// 3. Otherwise, return a HTMLCollection rooted at root, whose filter matches descendant elements whose qualified name is qualifiedName.
 	return HTMLCollection.create_without_cache(&p, .descendants, fn [qualified_name] (element &Element) bool {
 		return element.qualified_name_str() == qualified_name
-	}, never_sort_elements)
+	}, never_sort_elements, tag_query_bits)
 }
 
 // https://dom.spec.whatwg.org/#concept-getelementsbytagnamens
@@ -2104,8 +2101,8 @@ pub fn (mut p ParentNode) replace_children(nodes []NodeOrString) ! {
 	// 1. Let node be the result of converting nodes into a node given nodes and this's node document.
 	mut parent_node := p.as_mut_node()
 	node := convert_nodes_to_single_node(nodes, parent_node.document())!
-	// 2. Ensure pre-insertion validity of node into this before null.
-	parent_node.ensure_pre_insertion_validity(unsafe { nil }, node, none)!
+	// 2. Validate the replacement with this parent's current children excluded.
+	parent_node.ensure_pre_insert_validity(node, none, .all_children)!
 	// 3. Replace all with node within this.
 	parent_node.replace_all(node)
 }
@@ -2133,7 +2130,7 @@ pub fn (mut p ParentNode) move_before(node &Node, child ?&Node) ! {
 pub fn (mut p ParentNode) get_elements_by_class_name(class_names string) &HTMLCollection {
 	list_of_class_names := split_on_ascii_whitespace(class_names)
 	quirks_mode := p.as_node().document().in_quirks_mode()
-	return HTMLCollection.create(&p, .descendants, fn [list_of_class_names, quirks_mode] (element &Element) bool {
+	collection := HTMLCollection.create_without_cache(&p, .descendants, fn [list_of_class_names, quirks_mode] (element &Element) bool {
 		if list_of_class_names.len == 0 {
 			return false
 		}
@@ -2147,7 +2144,9 @@ pub fn (mut p ParentNode) get_elements_by_class_name(class_names string) &HTMLCo
 			}
 		}
 		return true
-	}, never_sort_elements)
+	}, never_sort_elements, 0)
+	if retain_eager_class_collections { collection.update_cache_if_needed() }
+	return collection
 }
 
 pub fn (p &ParentNode) get_element_by_id(id string) ?&Element {
@@ -2160,6 +2159,13 @@ pub fn (p &ParentNode) get_element_by_id(id string) ?&Element {
 		}
 		if shadow_root := node.as_shadow_root() {
 			return shadow_root.element_by_id().get(id, node)
+		}
+		// The document element's inclusive subtree contains every document element.
+		document := node.document()
+		if document_element := document.document_element() {
+			if document_element.as_node().is_same_node(node) {
+				return document.element_by_id_map().get(id, unsafe { &Node(document) })
+			}
 		}
 	}
 	return get_element_by_id_in_subtree(node, id)
@@ -2347,8 +2353,23 @@ pub fn (mut r Range) visit_edges(mut visitor CellVisitor) {
 }
 
 pub fn (mut r Range) set_associated_selection(selection ?&Selection) {
+	had_selection := r.associated_selection_ != unsafe { nil }
 	r.associated_selection_ = selection or { unsafe { nil } }
-	r.update_associated_selection()
+	if r.associated_selection_ != unsafe { nil } {
+		r.update_associated_selection()
+	} else if had_selection && r.start_container_ != unsafe { nil } {
+		// The selection no longer paints through this range; remove its old
+		// highlight without letting unrelated range mutations reset selection.
+		mut document := unsafe { &Document(r.start_container_.document()) }
+		if document == unsafe { nil } {
+			return
+		}
+		if paintable := document.unsafe_paintable() {
+			paintable.reset_selection_states()
+			paintable.set_needs_repaint_with_invalidation(.paint_commands)
+		}
+		document.set_scheduled_selectionchange_event(true)
+	}
 }
 
 pub fn (mut r Range) update_associated_selection() {
@@ -2751,38 +2772,67 @@ pub fn (r &Range) compare_point(node &Node, offset int) !int {
 	return 0
 }
 
+fn range_next_after_subtree(node &Node) ?&Node {
+	mut current := unsafe { node }
+	for {
+		if sibling := current.next_sibling() {
+			return sibling
+		}
+		current = current.parent() or { return none }
+	}
+}
+
 // https://dom.spec.whatwg.org/#dom-range-stringifier
 pub fn (r &Range) to_string() string {
-	// 1. Let s be the empty string.
-	mut builder := ''
 	// 2. If this's start node is this's end node and it is a Text node, then return the substring of that Text node's data.
 	if r.start_container_ == r.end_container_ && r.start_container_.is_text_node_for_range_stringifier() {
 		if text := r.start_container_.character_data() {
 			return text.substring_data(r.start_offset_, r.end_offset_ - r.start_offset_) or { '' }
 		}
 	}
-	// 3. If this's start node is a Text node, then append the substring of that node's data from this's start offset until the end to s.
-	if r.start_container_.is_text_node_for_range_stringifier() {
-		if text := r.start_container_.character_data() {
-			builder += text.substring_data(r.start_offset_, text.length_in_utf16_code_units() - r.start_offset_) or { '' }
+
+	mut first_node := ?&Node(r.start_container_)
+	if !r.start_container_.is_character_data() {
+		if child := r.start_container_.child_at_index(r.start_offset_) {
+			first_node = child
+		} else if r.start_offset_ != 0 {
+			first_node = range_next_after_subtree(r.start_container_)
 		}
 	}
-	// 4. Append the concatenation of the data of all Text nodes that are contained in this, in tree order, to s.
-	for node in r.contained_nodes() {
+
+	mut past_last_node := ?&Node(r.end_container_)
+	if r.end_container_.is_character_data() {
+		past_last_node = range_next_after_subtree(r.end_container_)
+	} else if child := r.end_container_.child_at_index(r.end_offset_) {
+		past_last_node = child
+	} else {
+		past_last_node = range_next_after_subtree(r.end_container_)
+	}
+
+	// Perform steps 3-5 in one tree-order traversal, with no repeated boundary
+	// comparisons or intermediate contained-node vector. The builder also keeps
+	// concatenation linear in the amount of text selected.
+	mut builder := strings.new_builder(0)
+	for current := first_node; current != none; {
+		node := current or { break }
+		if past_last := past_last_node {
+			if voidptr(node) == voidptr(past_last) { break }
+		}
 		if node.is_text_node_for_range_stringifier() {
 			if text := node.character_data() {
-				builder += text.data_
+				if voidptr(node) == voidptr(r.start_container_) {
+					builder.write_string(text.substring_data(r.start_offset_, text.length_in_utf16_code_units() - r.start_offset_) or { '' })
+				} else if voidptr(node) == voidptr(r.end_container_) {
+					builder.write_string(text.substring_data(0, r.end_offset_) or { '' })
+				} else {
+					builder.write_string(text.data_)
+				}
 			}
 		}
-	}
-	// 5. If this's end node is a Text node, then append the substring of that node's data from its start until this's end offset to s.
-	if r.end_container_.is_text_node_for_range_stringifier() {
-		if text := r.end_container_.character_data() {
-			builder += text.substring_data(0, r.end_offset_) or { '' }
-		}
+		current = node.next_in_pre_order(none)
 	}
 	// 6. Return s.
-	return builder
+	return builder.str()
 }
 
 fn (n &Node) is_text_node_for_range_stringifier() bool {

@@ -462,85 +462,6 @@ fn xml_prepare_source(input string, resolve_entity EntityResolver) !XMLPreparedS
 	}
 }
 
-@[heap]
-struct XMLLiteralParseState {
-mut:
-	special_nodes []SpecialNode
-}
-
-fn (mut state XMLLiteralParseState) inline_markup(source string, start int) !vxml.XMLInlineMarkupResult {
-	if xml_has_prefix(source, start, '<!--') {
-		end := source.index_after('-->', start + 4) or { return error('unterminated XML comment') }
-		data := source.substr_unsafe(start + 4, end)
-		if data.contains('--') || data.ends_with('-') { return error('invalid XML comment') }
-		if !data.starts_with('!') {
-			return vxml.XMLInlineMarkupResult{node: vxml.XMLComment{data.clone()}, end: end + 3}
-		}
-		index := state.special_nodes.len
-		state.special_nodes << SpecialNode{ is_comment: true, data: data.clone() }
-		return vxml.XMLInlineMarkupResult{node: vxml.XMLComment{'!${index}'}, end: end + 3}
-	}
-	if xml_has_prefix(source, start, '<![CDATA[') {
-		end := source.index_after(']]>', start + 9) or { return error('unterminated CDATA') }
-		return vxml.XMLInlineMarkupResult{node: vxml.XMLCData{source[start + 9..end]}, end: end + 3}
-	}
-	if xml_has_prefix(source, start, '<?') {
-		end := source.index_after('?>', start + 2) or { return error('unterminated XML processing instruction') }
-		mut target_end := start + 2
-		for target_end < end && !xml_is_space(source[target_end]) { target_end++ }
-		target := source[start + 2..target_end]
-		check_name(target)!
-		if target.len == 3 && target.to_lower() == 'xml' {
-			return error('XML declaration is only permitted at the beginning of the document')
-		}
-		index := state.special_nodes.len
-		state.special_nodes << SpecialNode{ target: target, data: source[target_end..end].trim_space() }
-		return vxml.XMLInlineMarkupResult{node: vxml.XMLComment{'!${index}'}, end: end + 2}
-	}
-	return error('unsupported inline XML declaration')
-}
-
-// Try the standard cursor directly when the root and payload need no
-// normalization. Complex inputs use the existing compatibility scanner.
-fn xml_parse_literal_document(source string, borrow_text bool) ?Document {
-	// Large payloads already take the compatibility scanner's bulk text path.
-	if source.len > 256 * 1024 || !source.starts_with('<') || source.len < 3
-		|| source[1] in [`/`, `!`, `?`]
-		|| source.contains_u8(`&`) {
-		return none
-	}
-	mut state := ?&XMLLiteralParseState(none)
-	mut handler := ?vxml.XMLInlineMarkup(none)
-	// An inline declaration or processing instruction requires one of these
-	// bytes. Plain documents can skip allocating a callback and its state.
-	if source.contains_u8(`!`) || source.contains_u8(`?`) {
-		mut inline_state := &XMLLiteralParseState{}
-		callback := fn [mut inline_state] (input string, start int) !vxml.XMLInlineMarkupResult {
-			return inline_state.inline_markup(input, start)
-		}
-		state = inline_state
-		handler = callback
-	}
-	parsed, consumed := vxml.XMLDocument.from_string_with_consumed(source,
-		preserve_text: true
-		strict_markup: true
-		inline_markup: handler
-		borrow_text:   borrow_text
-	) or { return none }
-	if !xml_is_only_space(source.substr_unsafe(consumed, source.len)) {
-		return none
-	}
-	return Document{
-		children:      [vxml.XMLNodeContents(parsed.root)]
-		marker:        '!'
-		special_nodes: if inline_state := state {
-			inline_state.special_nodes
-		} else {
-			[]SpecialNode{}
-		}
-	}
-}
-
 // parse reads the entire XML document using vlib. The returned children retain
 // document order. Resolve marked comments through special_node and attributes
 // through attribute_value before consuming the tree. Large/verbatim payloads
@@ -555,11 +476,13 @@ pub:
 }
 
 pub fn parse(source string, resolve_entity EntityResolver, options ParseOptions) !Document {
-	if literal := xml_parse_literal_document(source, options.borrow_text) {
-		return literal
+	$if vox_xml_cursor ? {
+		if literal := xml_parse_literal_document(source, options.borrow_text) {
+			return literal
+		}
 	}
 	prepared := xml_prepare_source(source, resolve_entity)!
-	parsed, consumed := vxml.XMLDocument.from_string_with_consumed(prepared.source, preserve_text: true)!
+	parsed, consumed := xml_parse_prepared(prepared.source)!
 	if consumed != prepared.source.len {
 		return error('content after the XML document element')
 	}

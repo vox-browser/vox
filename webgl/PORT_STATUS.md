@@ -3146,6 +3146,9 @@ WebGL2 declarations below are explicitly `[FIXME]` at pinned commit
 They are upstream unavailable operations, distinct from remaining translation
 work on implemented source bodies.
 
+This is a historical table for that pin. The December 2026 continuation below
+supersedes its status for the new queries, numeric PBO uploads and 3D copying.
+
 `xr_operations.v` translates the executed `make_xr_compatible` branches in
 `WebGLRenderingContextBase.cpp:395-462`: deferred context-loss/compatibility
 selection, a separate Unspecified settlement task, source InvalidStateError,
@@ -3443,6 +3446,62 @@ exposes the same absent property/function behavior without that private flag.
 The browser continues to use JavaScriptCore. Compact wrappers and typed V
 WebIDL values do not provide the unfinished LibJS VM's Promise/builtin object
 graph or full WebIDL brand/prototype parity.
+
+## December 2026 continuation
+
+The 2026-12-10 continuation checks the interval
+`26bd20b057427042dc356ab97ae7afc38d3df887..e1d76b0627f52da37dc05a2f37067cc8b9383446`.
+The following slices are translated, including public JavaScriptCore bindings
+for the new query methods:
+
+| Upstream commit | Completed behavior |
+| --- | --- |
+| `3c9ce46772ce33835c1f08cbfda7f033d03d7145` | `isQuery`, `isSampler` and `isTransformFeedback`, using actual native object state |
+| `3c16ef112d77ea33249bb764e41820ec6f6be6cb` | Foreign objects return false from implemented `is*` predicates without recording a GL error |
+| `2fc6e43fe0709215934d954cd450bee9ea0cb7a9` | Validation errors are ignored after context loss; the loss error is still delivered once |
+| `282a929b5f2203ea68b8d3d9f575ac4c0e526606` | `getIndexedParameter` validates targets and indices, returns original buffer wrappers, and queries 64-bit native starts and sizes |
+| `de1fd7b9135f8597db896dfa6bf0b399133a95ef` | Element buffers accept copy targets; copying between element and other-data buffers fails without changing destination bytes |
+
+The indexed-query slice includes the indexed-buffer and transform-feedback
+ownership portions of `1ac2d8e109e8e46b680d5dbe3a68dfa3b69ce4e7` and the matching
+rejected-bind/deletion portions of `39f3c92fe291b399471872d0b1bbd717329af314`.
+Uniform bindings belong to their context; indexed feedback bindings belong to
+the selected feedback object or its default object. Failed binds preserve the
+retained wrapper and buffer kind. These two broader upstream commits are only
+partially translated: vertex-attribute/sampler ownership and the remaining
+refused-call program/attribute handling are still open.
+
+The eight numeric pixel-unpack-buffer texture overloads and `copyTexSubImage3D`
+are now implemented upstream but remain translation work here. Other open
+interval work includes per-VAO element bindings, separate read/draw framebuffer
+bindings, per-unit texture bindings, and the associated texture upload/binding
+validation. `getFragDataLocation`, `getSamplerParameter`, `isSync` and
+`getTransformFeedbackVarying` remain marked `[FIXME]` at this interval's endpoint.
+
+Current V `0.5.3 6d192a7`, the C backend and GCC passed 20 focused native test
+functions in each of default GC and `-gc none` on Linux with Mesa surfaceless
+software rendering (251 V assertions in each mode). The same cases can be run
+sequentially from these tracked files under `webgl/`: `native_object_queries2_test.v`
+(3), `native_foreign_object_queries_test.v` (1), `lost_context_validation_test.v`
+(1), `native_indexed_parameters_test.v` (4), `native_buffer_copy_kinds_test.v`
+(3), `native_transform_feedback_test.v` (4), `native_buffer_binding_source_test.v`
+(2), and `native_retained_binding_source_test.v` (2). Each invocation uses
+`v -b c -cc gcc -enable-globals -memory-limit 10G [ -gc none ] FILE_test.v`
+under the repository memory guard, with `EGL_PLATFORM=surfaceless` and
+`LIBGL_ALWAYS_SOFTWARE=1`.
+
+Six actual Linux JavaScriptCore wrapper functions also passed in default GC:
+the tracked `browserjs/canvas_webgl_` files ending in `object_queries2_test.v`,
+`indexed_parameters_test.v`, `buffer_binding_source_test.v`,
+`transform_feedback_source_test.v`, `is_shader_owner_source_test.v` and
+`is_program_owner_source_test.v`. All six now enable Linux execution. Compile
+these sequentially with the same V flags and `-skip-running` under the default
+12 GiB build guard, then execute each binary under a 3 GiB runtime guard.
+The temporary aggregate used for this validation contained the same test
+bodies and was removed afterward. macOS Metal and Windows execution were not
+validated by this run; the new Metal query service received syntax checking.
+These focused results do not establish full WebGL conformance or complete the
+remaining interval ports.
 
 ## Verification
 

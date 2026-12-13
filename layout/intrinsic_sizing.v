@@ -6,6 +6,10 @@
 module layout
 
 import css
+import os
+
+const share_column_flex_intrinsic_heights = os.getenv('VOX_LAYOUT_SPLIT_COLUMN_FLEX_INTRINSIC_HEIGHTS') != '1'
+const verify_column_flex_intrinsic_heights = os.getenv('VOX_LAYOUT_VERIFY_COLUMN_FLEX_INTRINSIC_HEIGHTS') == '1'
 
 enum IntrinsicSizeDimension {
 	width
@@ -243,25 +247,36 @@ fn calculate_min_content_width(mut state LayoutState, box &Box) CSSPixels {
 	node := unsafe { &Node(box) }
 	computed := box.computed_values()
 	width := computed.size_value(.width)
+	if node.is_replaced_box() && (width.contains_percentage()
+		|| computed.size_value(.max_width).contains_percentage()) {
+		// Cyclic preferred/max sizes compress replaced min-content
+		// contributions through the minimum, including calc() percentages.
+		// The minimum itself resolves percentages against zero.
+		minimum := computed.size_value(.min_width)
+		if !minimum.is_length_percentage() { return CSSPixels.new(0) }
+		styled := node.as_node_with_style() or { return CSSPixels.new(0) }
+		return calculate_inner_width(mut state, box, state.get(styled),
+			AvailableSize.make_min_content(), minimum)
+	}
 	if node.resolves_cyclic_percentages_like_replaced_box() && width.contains_percentage() {
 		styled := node.as_node_with_style() or { return CSSPixels.new(0) }
 		return resolve_layout_content_size(node, width, CSSPixels.new(0), state.get(styled), true) or {
 			CSSPixels.new(0)
 		}
 	}
-	// A cyclic percentage max-width compresses replaced boxes only. Text
-	// controls retain their normal intrinsic width for max-width:100%.
-	if node.is_replaced_box() {
-		max_width := computed.size_value(.max_width)
-		if max_width.is_percentage() {
-			return max_width.to_px(layout_length_resolution_context(node), CSSPixels.new(0))
-		}
-	}
 	if transferred_width := calculate_transferred_width_for_replaced_element(mut state, box) {
 		return transferred_width
 	}
-	if auto_width := box.auto_content_box_size().width {
+	auto_size := box.auto_content_box_size()
+	if auto_width := auto_size.width {
 		return auto_width
+	}
+	if node.is_replaced_box() && !box.has_preferred_aspect_ratio() {
+		styled := node.as_node_with_style() or { return CSSPixels.new(0) }
+		if fallback_width := max_content_size_for_replaced_element_without_natural_size(box,
+			auto_size, state.get(styled), .width, ReplacedMaxContentSizeConstraints{}) {
+			return fallback_width
+		}
 	}
 	// An outer SVG's descendants do not become its intrinsic contribution when
 	// its own height and viewBox ratio determine the missing natural width.
@@ -277,7 +292,7 @@ fn calculate_min_content_width(mut state LayoutState, box &Box) CSSPixels {
 	}
 	mut mutable_box := unsafe { &Box(box) }
 	mut cache := mutable_box.cached_intrinsic_sizes()
-	height_basis := intrinsic_width_inline_height_basis(state,box)
+	height_basis := intrinsic_width_inline_height_basis(state, box, mut cache)
 	repeat_adjustment := intrinsic_width_repeat_adjustment(state,box)
 	if cached := cache.min_content_width {
 		if cache.min_content_width_height_ == height_basis && cache.min_content_width_repeat_adjustment_==repeat_adjustment { return cached }
@@ -376,7 +391,7 @@ fn calculate_max_content_width(mut state LayoutState, box &Box) CSSPixels {
 	}
 	mut mutable_box := unsafe { &Box(box) }
 	mut cache := mutable_box.cached_intrinsic_sizes()
-	height_basis := intrinsic_width_inline_height_basis(state,box)
+	height_basis := intrinsic_width_inline_height_basis(state, box, mut cache)
 	repeat_adjustment := intrinsic_width_repeat_adjustment(state,box)
 	if cached := cache.max_content_width {
 		if cache.max_content_width_height_ == height_basis && cache.max_content_width_repeat_adjustment_==repeat_adjustment { return cached }
@@ -895,7 +910,7 @@ fn calculate_intrinsic_column_flex_width(mut state LayoutState, container &Node,
 	// A wrapped column's max-content cross size is the sum of the cross sizes
 	// of the lines produced under the definite main size. Use the largest item
 	// contribution as the available cross space while laying those lines out.
-	if constraint == .max_content && container.computed_values().flex_wrap() != .nowrap {
+	if constraint == .max_content && flex_used_wrap(container.computed_values()) != .nowrap {
 		mut largest := CSSPixels.new(0)
 		for item in items {
 			largest = css_pixels_max(largest, flex_formatting_context_calculate_cross_max_content_contribution(mut state, item, false, initial_basis, available_main_size))
@@ -944,7 +959,10 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 	if flex_physical_direction(container) in [.column, .column_reverse] {
 		return calculate_intrinsic_column_flex_width(mut state, container, items, constraint)
 	}
-	if constraint == .min_content && container.computed_values().flex_wrap() != .nowrap {
+	container_style := container.computed_values()
+	legacy_webkit_box := container_style.display().is_webkit_box_inside()
+	wraps := !legacy_webkit_box && container_style.flex_wrap() != .nowrap
+	if constraint == .min_content && wraps {
 		mut largest := CSSPixels.new(0)
 		for item in items {
 			box := item.as_box() or { continue }
@@ -971,7 +989,7 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		// items that definite cross size before their flex base is determined.
 		// This lets a content flex basis transfer the size through an intrinsic
 		// aspect ratio, exactly as the full FlexFormattingContext does in step 2.
-		if container.computed_values().flex_wrap() == .nowrap
+		if !wraps
 			&& container_state.has_definite_height()
 			&& effective_flex_cross_alignment(container, item) in [.stretch, .normal]
 			&& property_is_auto(item.computed_values(), .height)
@@ -1000,7 +1018,8 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 			if transferred := flex_formatting_context_transferred_size_suggestion(item, item_state, true) {
 				base = transferred
 			} else {
-				base = if constraint == .min_content && styled.computed_values().flex_shrink() != 0 {
+				base = if constraint == .min_content
+					&& flex_used_shrink_factor(styled.computed_values(), legacy_webkit_box) != 0 {
 					calculate_min_content_width(mut state, box)
 				} else {
 					calculate_max_content_width(mut state, box)
@@ -1020,7 +1039,7 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		outer_base := base.plus(edge)
 		mut difference := contribution.minus(outer_base)
 		grow := f64(styled.computed_values().flex_grow())
-		shrink := f64(styled.computed_values().flex_shrink())
+		shrink := f64(flex_used_shrink_factor(styled.computed_values(), legacy_webkit_box))
 		scaled_shrink := shrink * base.to_double()
 		if difference.raw_value() > 0 {
 			difference = if grow >= 1 {
@@ -1062,15 +1081,15 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		product := if chosen > 0 {
 			chosen * f64(computed.flex_grow())
 		} else if chosen < 0 {
-			chosen * f64(computed.flex_shrink()) * bases[index].to_double()
+			chosen * f64(flex_used_shrink_factor(computed, legacy_webkit_box)) * bases[index].to_double()
 		} else {
 			0.0
 		}
 		mut result := bases[index].plus(CSSPixels.nearest_value_for(product))
 		styled := item.as_node_with_style() or { continue }
 		item_state := state.get(styled)
-		minimum := flex_used_main_minimum(mut state, item, item_state, true, none, false)
-		maximum := flex_used_main_maximum(mut state, item, item_state, true, none)
+		minimum := flex_used_main_minimum(mut state, item, item_state, true, none, false, legacy_webkit_box)
+		maximum := flex_intrinsic_main_maximum(mut state, item, item_state, true, constraint)
 		result = css_pixels_max(minimum, css_pixels_min(result, maximum))
 		total = total.plus(result).plus(edges[index])
 	}
@@ -1096,10 +1115,12 @@ fn calculate_stretch_fit_width(box &Box, available_width AvailableSize) CSSPixel
 
 fn calculate_fit_content_width(mut state LayoutState, box &Box, available_width AvailableSize) CSSPixels {
 	if available_width.is_definite() {
-		minimum := calculate_min_content_width(mut state, box)
-		maximum := calculate_max_content_width(mut state, box)
 		stretch := calculate_stretch_fit_width(box, available_width)
-		return css_pixels_max(minimum, css_pixels_min(maximum, stretch))
+		maximum := calculate_max_content_width(mut state, box)
+		if maximum.compare(stretch) <= 0 {
+			return maximum
+		}
+		return css_pixels_max(calculate_min_content_width(mut state, box), stretch)
 	}
 	if available_width.is_min_content() {
 		return calculate_min_content_width(mut state, box)
@@ -1114,6 +1135,17 @@ fn calculate_min_content_height(mut state LayoutState, box &Box, width CSSPixels
 	node := unsafe { &Node(box) }
 	if (node.is_block_container() && node.computed_values().writing_mode() == .horizontal_tb) || node.display().is_table_inside() {
 		return calculate_max_content_height(mut state, box, width)
+	}
+	if share_column_flex_intrinsic_heights && column_flex_shares_intrinsic_heights(node, box) {
+		// With a definite width, the unwrapped physical column uses the same
+		// unconstrained main size and the same intrinsic layout mode for both
+		// requests. The max-content cache can answer either one.
+		height := calculate_max_content_height(mut state, box, width)
+		if verify_column_flex_intrinsic_heights {
+			control := calculate_content_height_with_constraint(mut state, box, width, .min_content)
+			eprintln('Vox column flex intrinsic height: width=${width.raw_value()} shared=${height.raw_value()} separate=${control.raw_value()}')
+		}
+		return height
 	}
 	if auto_size := box.auto_content_box_size().height {
 		if ratio := box.auto_content_box_size().aspect_ratio {
@@ -1130,10 +1162,33 @@ fn calculate_min_content_height(mut state LayoutState, box &Box, width CSSPixels
 	if cached := cache.cached_content_height(true, key) {
 		return cached
 	}
+	// shared_intrinsic_heights.v: row flex and grid containers whose items
+	// all have equal intrinsic block sizes.
+	if flex_grid_shares_intrinsic_heights(node, box) {
+		height := calculate_max_content_height(mut state, box, width)
+		if verify_flex_grid_intrinsic_heights {
+			control := calculate_content_height_with_constraint(mut state, box, width, .min_content)
+			if control != height {
+				eprintln('Vox flex/grid intrinsic height mismatch: ${layout_debug_tag(node)} display=${node.display().to_string()} width=${width.raw_value()} shared=${height.raw_value()} separate=${control.raw_value()}')
+			}
+		}
+		return height
+	}
 	result := calculate_content_height_with_constraint(mut state, box, width, .min_content)
 	cache = mutable_box.cached_intrinsic_sizes()
 	cache.cache_content_height(true, key, result)
 	return result
+}
+
+fn column_flex_shares_intrinsic_heights(node &Node, box &Box) bool {
+	display := node.display()
+	if !display.is_flex_inside() || display.is_webkit_box_inside() || node.is_replaced_box()
+		|| node.is_fieldset_box() || node.is_svg_svg_box() || box.has_preferred_aspect_ratio() {
+		return false
+	}
+	computed := node.computed_values()
+	return computed.writing_mode() == .horizontal_tb && computed.flex_wrap() == .nowrap
+		&& computed.effective_flex_direction() in [.column, .column_reverse]
 }
 
 fn calculate_max_content_height(mut state LayoutState, box &Box, width CSSPixels) CSSPixels {
@@ -1228,10 +1283,12 @@ fn calculate_fit_content_height(mut state LayoutState, box &Box, width CSSPixels
 	if available_height.is_definite() {
 		styled := unsafe { &Node(box) }.as_node_with_style() or { return CSSPixels.new(0) }
 		box_state := state.get(styled)
-		minimum := calculate_min_content_height(mut state, box, width)
-		maximum := calculate_max_content_height(mut state, box, width)
 		stretch := calculate_stretch_fit_height(box_state, available_height)
-		return css_pixels_max(minimum, css_pixels_min(maximum, stretch))
+		maximum := calculate_max_content_height(mut state, box, width)
+		if maximum.compare(stretch) <= 0 {
+			return maximum
+		}
+		return css_pixels_max(calculate_min_content_height(mut state, box, width), stretch)
 	}
 	if available_height.is_min_content() {
 		return calculate_min_content_height(mut state, box, width)
@@ -1419,14 +1476,58 @@ fn collect_inline_flow_interrupting_blocks(node &Node, mut blocks []&Node) {
 	}
 }
 
-// A vertical flow's intrinsic physical width depends on its available inline
-// height. Reusing the unconstrained width after a grid row resolves is stale.
-fn intrinsic_width_inline_height_basis(state &LayoutState,box &Box) ?CSSPixels {
- node := unsafe { &Node(box) }
- if node.computed_values().writing_mode() == .horizontal_tb { return none }
- values := state.try_get(node.as_node_with_style() or { return none }) or { return none }
- if values.has_definite_height() { return values.content_height() }
- return none
+// Most horizontal subtrees have the same intrinsic width at every assigned
+// height. Keep the height in the key when a cross-axis dependency can transfer
+// it into width, including dependencies below an otherwise horizontal root.
+fn intrinsic_width_inline_height_basis(state &LayoutState, box &Box, mut cache IntrinsicSizes) ?CSSPixels {
+	node := unsafe { &Node(box) }
+	values := state.try_get(node.as_node_with_style() or { return none }) or { return none }
+	if !values.has_definite_height() {
+		return none
+	}
+	if intrinsic_width_depends_on_height(node, mut cache) {
+		return values.content_height()
+	}
+	return none
+}
+
+fn intrinsic_width_depends_on_height(root &Node, mut cache IntrinsicSizes) bool {
+	if dependency := cache.width_depends_on_height_ {
+		return dependency
+	}
+	mut depends_on_height := false
+	mut pending := [root]
+	for pending.len > 0 {
+		node := pending.pop()
+		if !node.is_text_node() {
+			computed := node.computed_values()
+			if computed.writing_mode() != .horizontal_tb
+				|| (node.display().is_flex_inside()
+					&& computed.flex_direction() in [.column, .column_reverse]
+					&& flex_used_wrap(computed) != .nowrap) {
+				depends_on_height = true
+				break
+			}
+			if box := node.as_box() {
+				if box.has_preferred_aspect_ratio()
+					&& (computed.size_value(.height).contains_percentage()
+						|| computed.size_value(.min_height).contains_percentage()
+						|| computed.size_value(.max_height).contains_percentage()
+						|| (computed.size_value(.height).is_auto()
+							&& (node.is_flex_item() || node.is_grid_item()))) {
+					depends_on_height = true
+					break
+				}
+			}
+		}
+		for child in node.children() {
+			pending << child
+		}
+	}
+	// IntrinsicSizes is replaced by the same ancestor invalidation that clears
+	// its measurements, so the subtree dependency cannot outlive those keys.
+	cache.width_depends_on_height_ = depends_on_height
+	return depends_on_height
 }
 
 fn intrinsic_width_repeat_adjustment(state &LayoutState,box &Box) CSSPixels {

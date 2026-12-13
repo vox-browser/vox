@@ -1,4 +1,5 @@
 // Compact Element wheel listeners retain the actual owning DOM EventTarget.
+@[has_globals]
 module browserjs
 
 import css

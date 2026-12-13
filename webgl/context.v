@@ -43,6 +43,8 @@ mut:
 	vertex_arrays_oes                   map[GLuint]&WebGLVertexArrayObjectOES
 	bound_buffers                       map[GLenum]GLuint
 	bound_buffer_objects                map[GLenum]&WebGLBuffer
+	uniform_buffer_bindings              map[GLuint]&WebGLBuffer
+	default_feedback_buffer_bindings     map[GLuint]&WebGLBuffer
 	bound_framebuffer                   GLuint
 	bound_framebuffer_object            ?&WebGLFramebuffer
 	bound_renderbuffer                  GLuint
@@ -108,6 +110,12 @@ fn (mut context WebGLRenderingContext) allocate_object_id() GLuint {
 }
 
 pub fn (mut context WebGLRenderingContext) set_error(error_value GLenum) {
+	// Loss records its one CONTEXT_LOST_WEBGL directly. Later validation
+	// failures must not produce new errors while commands are being ignored.
+	// Upstream: 2fc6e43fe0709215934d954cd450bee9ea0cb7a9.
+	if context.context_lost_ {
+		return
+	}
 	if context.error_ == no_error {
 		context.error_ = error_value
 	}
@@ -283,6 +291,8 @@ pub fn (mut context WebGLRenderingContext) reset_client_side_webgl_state() {
 	context.current_program = none
 	context.current_queries.clear()
 	context.current_transform_feedback = none
+	context.uniform_buffer_bindings.clear()
+	context.default_feedback_buffer_bindings.clear()
 	context.current_vertex_array = none
 	context.current_vertex_array_oes = none
 	context.current_vertex_array_binding_ = none
@@ -406,8 +416,10 @@ pub fn (context &WebGLRenderingContext) owns(object &WebGLObject) bool {
 }
 
 fn (mut context WebGLRenderingContext) object_handle_for_query(object &WebGLObject) ?GLuint {
+	// An is* query answers false for a foreign context without producing an
+	// error. Mutating operations still reject foreign objects.
+	// Upstream: 3c16ef112d77ea33249bb764e41820ec6f6be6cb.
 	handle_result := object.handle_for_query(context.identity(), context.context_generation_) or {
-		context.set_error(invalid_operation)
 		return none
 	}
 	if !handle_result.has_value {
@@ -419,8 +431,7 @@ fn (mut context WebGLRenderingContext) object_handle_for_query(object &WebGLObje
 pub fn (mut context WebGLRenderingContext) bind_buffer(target GLenum, buffer ?&WebGLBuffer) {
     context.native.make_current()
     if value := buffer {
-        mut mutable_value := unsafe { &WebGLBuffer(value) }
-        if !context.owns(&value.object) || !mutable_value.is_compatible_with(target) {
+        if !context.owns(&value.object) || !value.kind_allows_binding_to(target) {
             context.set_error(invalid_operation)
             return
         }
@@ -432,6 +443,8 @@ pub fn (mut context WebGLRenderingContext) bind_buffer(target GLenum, buffer ?&W
         return
     }
     if value := buffer {
+        mut mutable_value := unsafe { &WebGLBuffer(value) }
+        mutable_value.is_compatible_with(target)
         context.bound_buffers[target] = value.object.handle_
         unsafe { context.bound_buffer_objects[target] = value }
     } else {
@@ -475,6 +488,7 @@ pub fn (mut context WebGLRenderingContext) delete_buffer(buffer ?&WebGLBuffer) {
 		context.buffers.delete(handle)
 		context.native.dispatch('delete_buffer', handle)
 		C.vox_gl_delete_object(0, value.object.native_handle_)
+		context.unbind_deleted_indexed_buffer(value)
 	}
 }
 

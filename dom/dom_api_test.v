@@ -316,13 +316,28 @@ fn test_url_resolution_and_fragment_mutation() {
 	}
 	assert resolved.serialize() == 'https://example.com/a/image.png?size=2#preview'
 	assert resolved.fragment() or { '' } == 'preview'
+	assert resolved.serialize_without_fragment() == 'https://example.com/a/image.png?size=2'
+	assert resolved == URL{ value: 'HTTPS://example.com:443/a/image.png?size=2#preview' }
 
 	mut changed := resolved
 	changed.set_fragment('final')
 	assert changed.serialize() == 'https://example.com/a/image.png?size=2#final'
 	changed.set_fragment(none)
 	assert changed.serialize() == 'https://example.com/a/image.png?size=2'
+	assert changed.serialize_without_fragment() == changed.serialize()
+	assert changed != resolved
 	assert dom_url_parse('http://[', base, 'UTF-8') == none
+}
+
+fn test_serialize_without_fragment_preserves_opaque_paths_and_invalid_inputs() {
+	for input, output in {
+		'data:text/plain,a%23b#fragment': 'data:text/plain,a%23b'
+		'https://example.com/a%23b?#':   'https://example.com/a%23b?'
+		'http://[#fragment':            'http://[#fragment'
+	} {
+		url := URL{ value: input }
+		assert url.serialize_without_fragment() == output
+	}
 }
 
 fn test_url_origin_preserves_tuple_and_opaque_identity() {

@@ -9,7 +9,7 @@ fn constant_keys_eval(source string) !string {
 	return value.as_string().str()
 }
 
-// String constant keys convert once per compiled body. Index-like strings,
+// String constant keys reuse the operand's string storage. Index-like strings,
 // computed and symbol keys, accessors, prototypes and literals keep their
 // ToPropertyKey results.
 fn test_constant_property_keys_match_to_property_key() {
@@ -27,4 +27,29 @@ fn test_constant_property_keys_match_to_property_key() {
 		assert constant_keys_eval(source)! == expected, source
 	}
 	assert constant_key_hits > 0
+}
+
+fn test_constant_property_keys_follow_replaced_constants() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut receiver := vm.global_object()
+	receiver.define_direct_property(PropertyName.from_str('1'), Value.from_i32(41), 0)
+	receiver.define_direct_property(PropertyName.from_str('01'), Value.from_i32(42), 0)
+	mut executable := &Executable{
+		registers_and_locals_count: 6
+		constants: [Value.from_object(receiver), js_undefined()]
+		instructions: [
+			Instruction{op: .get_property, dst: Operand.register(5), lhs: Operand.constant(0), rhs: Operand.constant(1)},
+			Instruction{op: .end, lhs: Operand.register(5)},
+		]
+		bytecode_length: 2
+	}
+	for index, key in ['1', '01'] {
+		executable.constants[1] = Value.from_string(vm.create_string_from_str(key))
+		mut frame := ExecutionContext.create(6, executable.constants, 0)
+		vm.push_execution_context_checked(mut frame)!
+		result := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
+		vm.pop_execution_context()
+		assert result.as_double() == 41 + index
+	}
 }

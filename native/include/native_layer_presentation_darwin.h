@@ -31,6 +31,8 @@ static CGFloat native_layer_capture_scale;
 static BOOL native_layer_presenting;
 static BOOL native_layer_document_work_active;
 static BOOL native_layer_copying_capture;
+static BOOL native_layer_updates_offscreen;
+static NSView *native_document_canvas;
 // Main-thread redraw deliveries, distinct from merely servicing the run loop.
 static uint64_t native_layer_redraw_generation;
 static uint64_t native_layer_paint_generation;
@@ -355,6 +357,32 @@ static void native_layer_unlock_frame_buffer(VoxLayerFrameBuffer *buffer) {
     }
 }
 
+// The main thread owns pool storage. The provider's final release can run
+// off-thread and publishes that the slot is available through busy.
+static void native_layer_discard_frame_storage(VoxLayerFrameBuffer *buffer) {
+    if (buffer->surface) CFRelease(buffer->surface);
+    else if (buffer->pixels) munmap(buffer->pixels, buffer->bytes);
+    buffer->pixels = NULL;
+    buffer->surface = NULL;
+    buffer->bytes = buffer->width = buffer->height = buffer->pitch = 0;
+}
+
+static void native_layer_discard_idle_frame_buffers(void) {
+    for (int index = 0; index < VOX_LAYER_FRAME_BUFFER_CAPACITY; ++index) {
+        VoxLayerFrameBuffer *buffer = &native_layer_frame_buffers[index];
+        if (!buffer->pixels || buffer->locked) continue;
+        int idle = 0;
+        if (!__atomic_compare_exchange_n(&buffer->busy, &idle, 1, false,
+                __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) continue;
+        // Core Animation may still be reading a surface after its CGImage
+        // releases the slot. Keep that storage until the read fence clears.
+        if (!buffer->surface || !IOSurfaceIsInUse(buffer->surface)) {
+            native_layer_discard_frame_storage(buffer);
+        }
+        __atomic_store_n(&buffer->busy, 0, __ATOMIC_RELEASE);
+    }
+}
+
 // Shared IOSurface frames grow on demand. At 120 Hz Core Animation can still
 // hold three published surfaces when the next frame starts, and a frame without
 // a pooled surface becomes a CGImage that Core Animation copies in full while
@@ -419,11 +447,7 @@ static VoxLayerFrameBuffer *native_layer_acquire_frame_buffer(size_t width, size
     int idle = 0;
     if (!spare || !__atomic_compare_exchange_n(&spare->busy, &idle, 1, false,
             __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return NULL;
-    if (spare->surface) CFRelease(spare->surface);
-    else if (spare->pixels) munmap(spare->pixels, spare->bytes);
-    spare->pixels = NULL;
-    spare->surface = NULL;
-    spare->locked = NO;
+    native_layer_discard_frame_storage(spare);
     spare->pitch = width * 4;
     if (shared) {
         NSDictionary *properties = @{
@@ -585,8 +609,13 @@ static CGImageRef native_layer_raster_frame_with_submission(NSView *view, CGFloa
             graphicsContextWithCGContext:bitmap flipped:view.isFlipped];
         ((void (*)(id, SEL, NSRect))draw)(view, @selector(drawRect:), bounds);
         if (!opaque_frame || native_layer_opaque_frame_complete) {
-            image = pooled ? native_layer_pooled_frame_image(bitmap, pooled, &pooled_owned)
-                : vox_frame_snapshot_copy(bitmap);
+            // The stationary cache can outlive the pool's idle deadline.
+            // Publish one Quartz snapshot for both owners so the pool can
+            // discard this frame's scratch surface after painting settles.
+            if (vox_frame_snapshot.completion || !pooled)
+                image = vox_frame_snapshot_copy(bitmap);
+            if (!image && pooled)
+                image = native_layer_pooled_frame_image(bitmap, pooled, &pooled_owned);
         }
         if (image && tiles && native_scroll_tile_pending && native_layer_opaque_frame_complete) {
             VoxScrollTileFrame *result = native_scroll_tile_pending;
@@ -600,6 +629,7 @@ static CGImageRef native_layer_raster_frame_with_submission(NSView *view, CGFloa
         native_scroll_tile_pending = previous_tile_pending;
         native_scroll_tile_destination = previous_tile_destination;
         native_scroll_tile_sparse = previous_tile_sparse;
+        vox_frame_snapshot_complete(image);
         vox_frame_snapshot_restore(previous_snapshot);
         native_document_submission_current = previous_submission;
         native_layer_document_bitmap = previous_bitmap;
@@ -767,8 +797,18 @@ static BOOL native_layer_frame_matches_input(NSView *view, CGFloat scale) {
         && CGImageGetHeight(image) == ceil(view.bounds.size.height * scale);
 }
 
+// AppKit never displays a window without a window-server device, which the
+// hidden capture host defers, and setting needsDisplay to NO does not clear
+// the bit of these layer-backed views; only a display pass does. Every canvas
+// invalidation advances the redraw generation, and bounds or backing changes
+// do too, so such a window's frame is current when it matches that input.
+static BOOL native_layer_display_bit_applies(NSView *view) {
+    return !native_layer_updates_offscreen || view.window.windowNumber > 0;
+}
+
 static BOOL native_layer_frame_is_current(NSView *view, CGFloat scale) {
-    return !view.needsDisplay && native_layer_frame_matches_input(view, scale);
+    return (!view.needsDisplay || !native_layer_display_bit_applies(view))
+        && native_layer_frame_matches_input(view, scale);
 }
 
 static void native_layer_draw(id self, SEL command, NSRect rect) {
@@ -797,6 +837,8 @@ static BOOL native_layer_wants_update(id self, SEL command) {
     (void)self; (void)command;
     return YES;
 }
+
+static void native_layer_queue_offscreen_frame(NSView *view);
 
 static void native_layer_update(id self, SEL command) {
     (void)command;
@@ -851,8 +893,17 @@ static void native_layer_update(id self, SEL command) {
                 return;
             }
             view.needsDisplay = YES;
+            if (native_layer_updates_offscreen) native_layer_queue_offscreen_frame(view);
         });
     }
+}
+
+static void native_layer_configure_canvas(NSView *view) {
+    view.wantsLayer = YES;
+    view.layer.opaque = YES;
+    view.layer.contentsGravity = kCAGravityResize;
+    view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+    view.needsDisplay = YES;
 }
 
 static void native_layer_moved_to_window(id self, SEL command) {
@@ -864,11 +915,7 @@ static void native_layer_moved_to_window(id self, SEL command) {
     // window server color-match on the GPU; otherwise Core Animation converts
     // every complete frame to the display's space on the CPU before commit.
     if (view.window) view.window.colorSpace = NSColorSpace.sRGBColorSpace;
-    view.wantsLayer = YES;
-    view.layer.opaque = YES;
-    view.layer.contentsGravity = kCAGravityResize;
-    view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
-    view.needsDisplay = YES;
+    native_layer_configure_canvas(view);
 }
 
 static void native_layer_backing_changed(id self, SEL command) {
@@ -998,6 +1045,26 @@ static void native_when_document_work_idle(dispatch_block_t capture) {
         return;
     }
     capture();
+}
+
+// AppKit only schedules display passes for ordered windows. Use the same
+// canvas update on the main queue for a hidden screenshot host.
+static void native_layer_queue_offscreen_frame(NSView *view) {
+    if (!native_layer_is_browser_view(view)) {
+        for (NSView *child in view.subviews) native_layer_queue_offscreen_frame(child);
+        return;
+    }
+    static BOOL queued;
+    if (queued) return;
+    queued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        native_when_document_work_idle(^{
+            queued = NO;
+            if (!view.window && view != native_document_canvas) return;
+            view.needsDisplay = NO;
+            native_layer_update(view, @selector(updateLayer));
+        });
+    });
 }
 
 // Both screenshot entry points use this scoped override. AppKit's ordinary

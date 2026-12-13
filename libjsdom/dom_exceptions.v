@@ -6,7 +6,7 @@ import webidl
 
 fn (mut host Host) wrap_dom_exception(native &webidl.DOMException, prototype &libjs.Object) libjs.Value {
 	if object := host.dom_exception_wrappers[voidptr(native)] { return libjs.Value.from_object(object) }
-	object := libjs.Object.create(host.realm, prototype)
+	object := libjs.create_host_error(host.vm, host.realm, prototype, native.name_utf16(), native.message_utf16())
 	host.dom_exceptions[voidptr(object)] = native
 	host.dom_exception_wrappers[voidptr(native)] = object
 	return libjs.Value.from_object(object)

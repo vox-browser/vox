@@ -118,3 +118,42 @@ failed=false;try{Object.getOwnPropertyDescriptor(Attr.prototype,"value").get.cal
 '], runtime, mut messages)
 	assert messages == []string{}
 }
+
+// Polymer's template stamping walks element.attributes by index and reads
+// each Attr's name and value; those reads answer natively.
+fn test_compact_attribute_walks_read_native_fields_directly() {
+	mut document := html.parse_document('<!doctype html><div id="host" class="card" data-x="1"><span on-tap="go" hidden title="é &amp; ✓"></span><svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#icon"></use></svg></div>')
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	installed := if retain_attribute_node_json_reads { 'false' } else { 'true' }
+	run_document_javascript(document, 'about:blank', ['const directAttributeReads=${installed};' + r'
+if(directAttributeReads!==(typeof __ladybirdAttrField==="function"&&typeof __ladybirdAttrAt==="function"))throw new Error("direct attribute reads installation");
+const seen=[];
+for(const element of document.querySelectorAll("*")){
+ const attributes=element.attributes;
+ for(let i=0;i<attributes.length;i++){
+  const attr=attributes[i];
+  if(attr!==attributes.item(i)||attr!==element.getAttributeNodeNS(attr.namespaceURI,attr.localName))throw new Error("identity "+attr.name);
+  if(attr.value!==element.getAttributeNS(attr.namespaceURI,attr.localName)||attr.nodeValue!==attr.value||attr.nodeName!==attr.name)throw new Error("value "+attr.name);
+  seen.push(element.localName+":"+attr.name+"="+attr.value+":"+attr.prefix+":"+attr.namespaceURI);
+ }
+ if(attributes[attributes.length]!==undefined||attributes.item(attributes.length)!==null)throw new Error("past the end");
+}
+const expected=["div:id=host:null:null","div:class=card:null:null","div:data-x=1:null:null","span:on-tap=go:null:null","span:hidden=:null:null","span:title=é & ✓:null:null","svg:xmlns:xlink=http://www.w3.org/1999/xlink:xmlns:http://www.w3.org/2000/xmlns/","use:xlink:href=#icon:xlink:http://www.w3.org/1999/xlink"];
+if(JSON.stringify(seen)!==JSON.stringify(expected))throw new Error("walk "+JSON.stringify(seen));
+// Native changes made through another API are read at once.
+const span=host.firstElementChild,title=span.attributes.title;
+host.innerHTML+="";
+if(title.value!=="é & ✓"||title.ownerElement!==null&&title.ownerElement.localName!=="span")throw new Error("after reparse");
+const fresh=host.firstElementChild.attributes.title;
+fresh.value="new";
+if(fresh.value!=="new"||host.firstElementChild.getAttribute("title")!=="new")throw new Error("write then read");
+host.firstElementChild.setAttribute("title","later");
+if(fresh.value!=="later"||host.firstElementChild.attributes[2].value!=="later")throw new Error("setAttribute then read");
+'], runtime, mut messages)
+	assert messages == []string{}
+}

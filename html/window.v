@@ -235,7 +235,8 @@ pub fn (window &WindowModel) event() ?&dom.Event {
 pub fn (mut window WindowModel) window_open_steps(url string, target string, features string) !WindowOpenResult {
 	opened := window.window_open_steps_internal(url, target, features)!
 	target_context := opened.navigable or { return WindowOpenResult{} }
-	if opened.no_opener == .yes || opened.window_type == .new_with_no_opener {
+	if opened.window_type == .new_with_no_opener
+		|| (opened.no_opener == .yes && target.to_lower() !in ['_self', '_parent', '_top']) {
 		return WindowOpenResult{}
 	}
 	return WindowOpenResult{
@@ -449,6 +450,7 @@ pub fn (window &WindowModel) query_media_feature(media_feature css.MediaFeatureI
 			})
 		}
 		.update { css.MediaFeatureValue.from_ident('fast') }
+		.webkit_transform_3d { css.MediaFeatureValue.from_integer(1) }
 		.width { css.MediaFeatureValue.from_length(css.Length.make_px(f64(inner_width))) }
 	}
 }
@@ -989,9 +991,18 @@ pub fn (window &WindowModel) document_tree_child_navigable_target_name_property_
 		if name == '' || name in names {
 			continue
 		}
-		document := child.active_document() or { continue }
-		if document.origin().is_same_origin(window.associated_document().origin()) {
-			names[name] = child
+		if document := child.active_document() {
+			if document.origin().is_same_origin(window.associated_document().origin()) {
+				names[name] = child
+				continue
+			}
+		}
+		// The embedder can name a cross-origin child, but that child cannot
+		// expose additional names by changing window.name on its own.
+		if container := child.container() {
+			if container_name := container.get_attribute_ns(none, 'name') {
+				if container_name == name { names[name] = child }
+			}
 		}
 	}
 	return names

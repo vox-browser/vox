@@ -182,8 +182,10 @@ jobs:
       - name: Checksums
         run: |
           version=$(tr -d ' \t\r\n' < packaging/version.txt)
-          sha256sum "vox-linux-x86_64-$version.tar.gz" "Vox-$version-x86_64.AppImage" > SHA256SUMS
+          sha256sum "$tarball" "Vox-$version-x86_64.AppImage" > SHA256SUMS
           cat SHA256SUMS
+          rm -rf release-staging
+          ls -la "$tarball" SHA256SUMS
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')

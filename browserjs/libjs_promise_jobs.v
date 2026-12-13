@@ -4,6 +4,7 @@ module browserjs
 import html
 import libjs
 import platform
+import processmetrics
 
 // HostEnqueuePromiseJob belongs to the owning HTML event loop. A fetch can
 // settle an import after the original JavaScript entry has returned; leaving
@@ -16,7 +17,7 @@ fn (mut runtime Runtime) install_libjs_promise_jobs(settings &html.EnvironmentSe
 		if owner.closed { return }
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		task := html.Task.create(.microtask, settings.responsible_document(), fn [owner, settings, job] () {
+		task := html.Task.create_owned(.microtask, settings.responsible_document(), fn [owner, settings, job] () {
 			mut runtime := unsafe { &Runtime(owner) }
 			if runtime.closed || html.can_run_script_for_settings(settings) != .run { return }
 			persistent := platform.enter_persistent()
@@ -29,6 +30,8 @@ fn (mut runtime Runtime) install_libjs_promise_jobs(settings &html.EnvironmentSe
 				runtime.clean_up_html_callback(settings)
 			}
 			mut vm := runtime.agent_vm
+			promise_stage := processmetrics.begin_thread_instruction_substage('libjs_promise_job')
+			defer { promise_stage.finish() }
 			vm.run_promise_job_with_limits(job, runtime.libjs_execution_limits()) or {
 				runtime.libjs_messages_ << 'JavaScript (LibJS): Promise job: ' + libjs_exception_message(err)
 				runtime.mark_document_state_dirty()

@@ -34,9 +34,9 @@ fn test_typed_array_reduce_right_visits_large_unsigned_indices() {
 		expected_accumulator := if with_initial { 99 } else { 42 }
 		callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype,
 			fn [expected_index, expected_value, expected_accumulator] (mut vm VM) !Value {
-			assert vm.argument(0).number == expected_accumulator
-			assert vm.argument(1).number == expected_value
-			assert vm.argument(2).number == f64(expected_index)
+			assert vm.argument(0).as_double() == expected_accumulator
+			assert vm.argument(1).as_double() == expected_value
+			assert vm.argument(2).as_double() == f64(expected_index)
 			// End after the first visit; the test must not walk billions of bytes.
 			return throw_completion(Value.from_i32(123))
 		}, 4, PropertyName.from_str('callback'), none)
@@ -45,7 +45,7 @@ fn test_typed_array_reduce_right_visits_large_unsigned_indices() {
 		if _ := typed_reduce_call(mut vm, 'reduceRight', Value.from_object(array.object), arguments) {
 			assert false, 'reduceRight skipped a large unsigned index'
 		} else {
-			assert thrown_value(err).number == 123
+			assert thrown_value(err).as_double() == 123
 		}
 	}
 }
@@ -60,19 +60,19 @@ fn test_typed_array_reduce_initial_value_presence_empty_singleton_and_error_orde
 	singleton := TypedArray.create(vm.realm(), .uint8, 1, bytes, parent)
 	callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm VM) !Value {
 		assert vm.this_value().is_undefined() && vm.argument_count() == 4
-		assert vm.argument(0).is_undefined() && vm.argument(1).number == 42
-			&& vm.argument(2).number == 0
+		assert vm.argument(0).is_undefined() && vm.argument(1).as_double() == 42
+			&& vm.argument(2).as_double() == 0
 		return Value.from_i32(43)
 	}, 4, PropertyName.from_str('callback'), none)
 	for name in ['reduce', 'reduceRight'] {
 		function := Value.from_object(callback.object)
 		assert typed_reduce_call(mut vm, name, Value.from_object(singleton.object), [
 			function,
-		])!.number == 42
+		])!.as_double() == 42
 		assert typed_reduce_call(mut vm, name, Value.from_object(singleton.object), [
 			function,
 			js_undefined(),
-		])!.number == 43
+		])!.as_double() == 43
 		assert typed_reduce_call(mut vm, name, Value.from_object(empty.object), [
 			function,
 			js_undefined(),
@@ -129,15 +129,15 @@ fn test_typed_array_reduce_order_and_accumulator_are_observable_with_and_without
 			callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [array, mut log] (mut vm VM) !Value {
 				assert vm.this_value().is_undefined() && vm.argument_count() == 4
 				assert voidptr(vm.argument(3).as_object()) == voidptr(array.object)
-				index := int(vm.argument(2).number)
-				assert vm.argument(1).number == index + 1
+				index := int(vm.argument(2).as_double())
+				assert vm.argument(1).as_double() == index + 1
 				log.indices << index
-				return Value.from_f64(vm.argument(0).number * 10 + vm.argument(1).number)
+				return Value.from_f64(vm.argument(0).as_double() * 10 + vm.argument(1).as_double())
 			}, 4, PropertyName.from_str('callback'), none)
 			mut arguments := [Value.from_object(callback.object)]
 			if with_initial { arguments << Value.from_i32(4) }
 			result := typed_reduce_call(mut vm, name, Value.from_object(array.object), arguments)!
-			assert result.number == if name == 'reduce' {
+			assert result.as_double() == if name == 'reduce' {
 				if with_initial {
 					4123
 				} else {
@@ -217,7 +217,7 @@ fn test_typed_array_reduce_keeps_snapshot_length_and_live_reads_through_mutation
 				js_undefined())!
 			mut log := &TypedReduceLog{}
 			callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mode, mut array, mut buffer, mut log] (mut vm VM) !Value {
-				log.indices << int(vm.argument(2).number)
+				log.indices << int(vm.argument(2).as_double())
 				log.values << vm.argument(1)
 				if log.indices.len == 1 {
 					if mode == 'mutate' {
@@ -233,7 +233,7 @@ fn test_typed_array_reduce_keeps_snapshot_length_and_live_reads_through_mutation
 				if mode == 'throw' && log.indices.len == 2 {
 					return throw_completion(Value.from_i32(99))
 				}
-				assert vm.argument(0).number == f64(log.indices.len - 1)
+				assert vm.argument(0).as_double() == f64(log.indices.len - 1)
 				return Value.from_i32(log.indices.len)
 			}, 4, PropertyName.from_str('callback'), none)
 			if result := typed_reduce_call(mut vm, name, Value.from_object(array.object), [
@@ -241,13 +241,13 @@ fn test_typed_array_reduce_keeps_snapshot_length_and_live_reads_through_mutation
 				Value.from_i32(0),
 			])
 			{
-				assert mode != 'throw' && result.number == 3
+				assert mode != 'throw' && result.as_double() == 3
 				assert log.indices == if name == 'reduce' {
 					[0, 1, 2]
 				} else {
 					[2, 1, 0]
 				}
-				assert log.values[0].number == if name == 'reduce' {
+				assert log.values[0].as_double() == if name == 'reduce' {
 					1
 				} else {
 					3
@@ -255,19 +255,19 @@ fn test_typed_array_reduce_keeps_snapshot_length_and_live_reads_through_mutation
 				if mode in ['shrink', 'detach'] {
 					assert log.values[1].is_undefined() && log.values[2].is_undefined()
 				} else {
-					assert log.values[1].number == if mode == 'mutate' {
+					assert log.values[1].as_double() == if mode == 'mutate' {
 						42
 					} else {
 						2
 					}
-					assert log.values[2].number == if name == 'reduce' {
+					assert log.values[2].as_double() == if name == 'reduce' {
 						3
 					} else {
 						1
 					}
 				}
 			} else {
-				assert mode == 'throw' && thrown_value(err).number == 99 && log.indices.len == 2
+				assert mode == 'throw' && thrown_value(err).as_double() == 99 && log.indices.len == 2
 			}
 			assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 		}

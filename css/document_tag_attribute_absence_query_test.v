@@ -85,15 +85,17 @@ fn test_tag_attribute_absence_preserves_xml_case_namespaces_and_non_ascii_names(
 	mut node := document.as_node()
 	node.append_child(host.as_node())!
 	mut hostnode := host.as_node()
-	for name in ['item', 'ITEM', 'élève'] {
+	for name in ['item', 'ITEM', 'élève', 'ÉLÈVE'] {
 		mut item := document.create_element_ns('', name)!
 		item.set_attribute_ns_for_bindings('urn:test', 'p:TITLE', 'foreign')!
 		item.set_attribute_value('title', 'plain')
 		item.set_attribute_value('donnée', 'value')
 		hostnode.append_child(item.as_node())!
 	}
+	assert document.has_seen_element_local_name('élève')
+	assert document.may_have_tag_attribute('élève', 'donnée')
 	for selector in ['item[title]', 'ITEM[TITLE]', 'item[*|TITLE]', 'item[|title]', 'item[donnée]',
-		'élève[donnée]', 'item[absent], ITEM[title]', '*[title]'] {
+		'élève[donnée]', 'ÉLÈVE[donnée]', 'item[absent], ITEM[title]', '*[title]'] {
 		tag_attribute_absence_compare(document, selector)
 	}
 	mut shadowhost := document.create_element_ns(dom.namespace_html_uri, 'div')!

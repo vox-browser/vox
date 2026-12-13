@@ -17,6 +17,7 @@ fn (mut app BrowserApp) rounded_jpeg_paint_image(image_url string) ?&gg.Image {
 		}
 		bytes := app.background_image_decode_bytes(image_url) or { return none }
 		if bytes.len < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 || bytes[2] != 0xff { return none }
+		if !yuv.jpeg_plane_orientation_supported(bytes) { return none }
 		// Retained bitmap wrappers have no cache ID. Sniff before lookup so a
 		// non-JPEG can never reuse a photographic paint variant. Content identity
 		// also invalidates this variant when a resource changes at the same URL.

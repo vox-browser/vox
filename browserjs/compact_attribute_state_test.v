@@ -1,6 +1,7 @@
 module browserjs
 
 import dom
+import strings
 import x.json2
 
 fn compact_attribute_test_state(records []json2.Any, attributes map[string]json2.Any) string {
@@ -124,4 +125,40 @@ fn test_compact_attribute_projection_and_mutation_use_captured_intrinsics_with_s
   saved.remove(Object.prototype,"controls");Object.create=saved.create;Object.defineProperty=saved.define;Object.keys=saved.keys;Reflect.deleteProperty=saved.remove;Reflect.apply=saved.apply;Array.prototype.push=saved.push;Array.prototype.splice=saved.splice;WeakMap.prototype.get=saved.get;WeakMap.prototype.set=saved.set;globalThis.Boolean=saved.boolean;
  }
 })()')! == 'true'
+}
+
+fn compact_attribute_writer_json(element &dom.Element) (string, string) {
+	mut records := strings.new_builder(128)
+	write_compact_attribute_records_json(mut records, element)
+	mut attributes := strings.new_builder(128)
+	write_compact_attributes_json(mut attributes, element)
+	return records.str(), attributes.str()
+}
+
+// The direct writers replace json2 encoding of compact_attribute_state in
+// setAttribute and inline style replies; their bytes must not change.
+fn test_compact_attribute_writers_match_the_json2_encoding() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut element := document.create_element_ns(dom.namespace_html_uri, 'div') or { panic(err) }
+	empty_records, empty_attributes := compact_attribute_writer_json(element)
+	assert empty_records == '[]' && empty_attributes == '{}'
+	raw := 'raw' + [u8(0)].bytestr() + '😀' + [u8(0xed), 0xa0, 0x80].bytestr()
+	element.set_attribute_value('zeta', 'plain')
+	element.set_attribute_value('alpha', 'quote " back \\ slash / tab \t newline \n bell \x07')
+	element.set_attribute_value('data-unicode', 'Ελληνικά é')
+	element.set_attribute_ns_for_bindings('urn:foreign-controls', 'controls', raw) or { panic(err) }
+	element.set_attribute_value('controls', 'null slot')
+	element.set_attribute_ns_for_bindings('urn:prefixed', 'q:item', 'prefixed raw') or { panic(err) }
+	element.set_attribute_value('q:item', 'literal colon raw')
+	element.set_attribute_value('Mixed', '')
+	records, attributes := compact_attribute_state(element)
+	written_records, written_attributes := compact_attribute_writer_json(element)
+	assert written_records == json2.encode(records)
+	assert written_attributes == json2.encode(attributes)
+	for value in ['', 'plain ascii', 'a"b', 'a\\b', 'tab\t', 'é', raw, [u8(0x1f)].bytestr()] {
+		mut out := strings.new_builder(16)
+		write_compact_json_string(mut out, value)
+		assert out.str() == json2.encode(value)
+	}
 }

@@ -26,7 +26,7 @@ pub fn ArrayIterator.create(realm &Realm, array Value, kind PropertyKind, protot
 	mut object := Object.create(realm, prototype)
 	object.class_name = 'ArrayIterator'
 	iterator := &ArrayIterator{object: object, array: array, iteration_kind: kind}
-	object.array_iterator = iterator
+	object.mut_exotic_slots().array_iterator = iterator
 	return iterator
 }
 
@@ -37,7 +37,10 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 	assert target.is_object()
 	array := target.as_object()
 	index := iterator.index
-	length := if typed_array := array.typed_array {
+	if direct_iterator_value_steps && iterator.iteration_kind == .value {
+		if step := iterator.step_packed_array_value(mut vm, array, false) { return step }
+	}
+	length := if typed_array := array.exotic_object_slots().typed_array {
 		record := make_typed_array_with_buffer_witness_record(typed_array, .seq_cst)
 		if is_typed_array_out_of_bounds(record) {
 			return vm.throw_error_type(.type_error, .buffer_out_of_bounds, 'TypedArray')
@@ -53,7 +56,7 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 		return IteratorStepValue{done: true, value: js_undefined()}
 	}
 	// The pinned source increments the current slot after the observable length
-// getter; it does not overwrite a change made by a reentrant next call.
+	// getter; it does not overwrite a change made by a reentrant next call.
 	iterator.index++
 	// Array-like indices can exceed INT32_MAX; keep their exact Number value.
 	index_number := Value.from_f64(f64(index))
@@ -64,11 +67,38 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 	return IteratorStepValue{value: Value.from_object(pair.object)}
 }
 
+// A dense Array's live length and contiguous own data prefix are observable
+// without creating an iterator-result object or executing author code.
+@[inline]
+fn (mut iterator ArrayIterator) step_packed_array_value(mut vm VM, array &Object, check_call_space bool) ?IteratorStepValue {
+	if !array.has_dense_array_properties() || !use_direct_array_iteration()
+		|| !use_direct_property_reads() || voidptr(array.exotic_slots) != voidptr(empty_exotic_object_slots) {
+		return none
+	}
+	actual := array.array_object or { return none }
+	index := iterator.index
+	if index >= u64(actual.length) {
+		if check_call_space && !vm.has_space_for_iterator_frame() { return none }
+		iterator.array = js_undefined()
+		return IteratorStepValue{done: true, value: js_undefined()}
+	}
+	// A hole beyond the packed prefix can still observe the prototype.
+	if index >= u64(array.properties.len) { return none }
+	value := unsafe { (&Value(array.properties.data))[index] }
+	if value.is_accessor() || value.is_special_empty_value() { return none }
+	if check_call_space && !vm.has_space_for_iterator_frame() { return none }
+	iterator.index++
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.packed_array_iterator_steps++ }
+	}
+	return IteratorStepValue{value: value}
+}
+
 // The Array record of an ordinary Array exotic object (not a Proxy, host or
 // other exotic provider), whose length and own elements are read directly.
 @[inline]
 fn (object &Object) direct_array_record() ?&ArrayObject {
-	if object.proxy_object != none || !object.reads_directly() || !use_direct_array_iteration() { return none }
+	if object.exotic_slots.proxy_object != none || !object.reads_directly() || !use_direct_array_iteration() { return none }
 	return object.array_object
 }
 
@@ -80,7 +110,7 @@ fn (object &Object) direct_array_element(index u64) ?Value {
 	_ := object.direct_array_record() or { return none }
 	position := object.array_index_position(PropertyName.from_number(u32(index)))
 	if position < 0 { return none }
-	value := object.properties[position].value
+	value := object.stored_own_value(position)
 	if value.is_accessor() { return none }
 	return value
 }

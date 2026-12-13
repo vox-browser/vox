@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import dom
@@ -1124,11 +1125,12 @@ fn media_query_entries_from_queries(queries []&MediaQuery) []MediaQueryListEntry
 	mut entries := []MediaQueryListEntry{cap: queries.len}
 	for query in queries {
 		cacheable, font_relative := literal_media_query_dependencies(query)
+		text := query.to_string()
 		entries << MediaQueryListEntry{
-			text:                      query.to_string()
+			text:                      text
 			matches:                   query.matches()
 			parsed_query_:             query
-			parsed_text_:              query.to_string()
+			parsed_text_:              text
 			has_parsed_query_:         true
 			viewport_query_cacheable_: cacheable
 			viewport_font_relative_: font_relative
@@ -1305,6 +1307,9 @@ fn parse_media_feature_range(mut parser Parser, mut tokens SupportsTokenStream) 
 	transaction.discard_whitespace()
 
 	if name := parse_media_feature_name(mut transaction, false) {
+		if !media_feature_type_is_range_name(name.name) {
+			return none
+		}
 		transaction.discard_whitespace()
 		if comparison := parse_media_feature_comparison(mut transaction) {
 			transaction.discard_whitespace()
@@ -1325,6 +1330,9 @@ fn parse_media_feature_range(mut parser Parser, mut tokens SupportsTokenStream) 
 	}
 	transaction.discard_whitespace()
 	maybe_name := find_media_feature_name_after_comparison(transaction) or { return none }
+	if !media_feature_type_is_range_name(maybe_name.name) {
+		return none
+	}
 	left_value := parse_media_feature_value_with_parser(mut parser, maybe_name.name, mut transaction) or {
 		return none
 	}
@@ -1633,10 +1641,19 @@ fn evaluate_media_feature(feature_name string, kind MediaFeatureEvalKind, value 
 	}
 }
 
+fn media_feature_scripting_enabled(document ?&dom.Document) bool {
+	if doc := document {
+		return unsafe { &dom.Node(doc) }.is_scripting_enabled()
+	}
+	// Preserve the synthetic environment used by document-less media queries.
+	return true
+}
+
 fn query_media_feature_by_name(feature_name string, document ?&dom.Document) ?MediaFeatureValueLocal {
 	viewport_width := if doc := document { doc.viewport_rect().width } else { 800.0 }
 	viewport_height := if doc := document { doc.viewport_rect().height } else { 600.0 }
 	return match feature_name {
+		'-webkit-transform-3d' { media_feature_integer_value(1) }
 		'any-hover', 'hover' {
 			media_feature_ident_value('hover')
 		}
@@ -1706,7 +1723,7 @@ fn query_media_feature_by_name(feature_name string, document ?&dom.Document) ?Me
 			media_feature_resolution_value(if doc := document { doc.display_device_pixel_ratio() } else { 1.0 })
 		}
 		'scripting' {
-			media_feature_ident_value('enabled')
+			media_feature_ident_value(if media_feature_scripting_enabled(document) { 'enabled' } else { 'none' })
 		}
 		'update' {
 			media_feature_ident_value('fast')
@@ -1896,6 +1913,7 @@ fn media_feature_comparison_to_string(comparison MediaFeatureComparison) string 
 
 fn media_feature_is_known(name string) bool {
 	return name.to_lower() in [
+		'-webkit-transform-3d',
 		'any-hover',
 		'any-pointer',
 		'aspect-ratio',
@@ -1957,7 +1975,7 @@ fn media_feature_accepts_type_name(name string, value_type MediaFeatureValueType
 	lower := name.to_lower()
 	return match value_type {
 		.boolean {
-			lower == 'grid'
+			lower in ['grid', '-webkit-transform-3d']
 		}
 		.integer {
 			lower in [

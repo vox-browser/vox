@@ -19,7 +19,7 @@ pub fn (mut model HTMLTextAreaElementModel) set_raw_value(value string) {
 	old_raw_value := model.raw_value_
 	model.raw_value_ = value
 	// Selection offsets refer to the API value, while the concrete owner keeps
-	// the original raw text for cloning and its editing node.
+	// the original raw text for cloning; the editing node uses the API value.
 	model.text.relevant_value_ = normalize_textarea_api_newlines(value)
 	mut control := model.control
 	control.value_ = model.text.relevant_value_
@@ -30,6 +30,31 @@ pub fn (mut model HTMLTextAreaElementModel) set_raw_value(value string) {
 
 pub fn (model &HTMLTextAreaElementModel) api_value() string {
 	return normalize_textarea_api_newlines(model.raw_value_)
+}
+
+pub fn (model &HTMLTextAreaElementModel) value_was_last_changed_by_user_edit() bool {
+	return model.value_user_edited
+}
+
+pub fn (mut model HTMLTextAreaElementModel) set_value_was_last_changed_by_user_edit(value bool) {
+	if model.value_user_edited == value { return }
+	model.value_user_edited = value
+	model.update_validity()
+	mut node := textarea_element(&model).as_node()
+	if retain_text_node_edit_invalidation {
+		node.invalidate_style(.style_change)
+		return
+	}
+	// Only :user-valid and :user-invalid read whether the user changed the
+	// value. Editing replaces the value (clearing the flag) and sets it again
+	// on every keystroke; a generic invalidation restyled the whole control and
+	// walked every :has() anchor above it.
+	if model.value_user_edited_styled == value { return }
+	model.value_user_edited_styled = value
+	node.invalidate_style_with_properties(.style_change, [
+		dom.InvalidationProperty{ type_: .pseudo_class, pseudo_class_name: 'user-valid' },
+		dom.InvalidationProperty{ type_: .pseudo_class, pseudo_class_name: 'user-invalid' },
+	], dom.StyleInvalidationOptions{})
 }
 
 pub fn (mut model HTMLTextAreaElementModel) set_dirty_value_flag(value bool) {
@@ -43,6 +68,7 @@ pub fn (model &HTMLTextAreaElementModel) user_validity() bool {
 
 pub fn (mut model HTMLTextAreaElementModel) set_user_validity(value bool) {
 	model.user_validity = value
+	validity_style_noted(model.control, model.user_validity, &model.validity_styled)
 }
 
 pub fn (model &HTMLTextAreaElementModel) form_associated_element_to_text_node() ?&dom.Text {
@@ -66,10 +92,10 @@ pub fn (mut model HTMLTextAreaElementModel) set_relevant_value(value string) ! {
 	model.replace_value(value)
 }
 
-fn (mut model HTMLTextAreaElementModel) sync_text_node_to_raw_value() {
+fn (mut model HTMLTextAreaElementModel) sync_text_node_to_api_value() {
 	if text_node := model.text_node_ {
 		mut mutable_text_node := unsafe { text_node }
-		mutable_text_node.set_data(model.raw_value_)
+		mutable_text_node.set_data(model.api_value())
 	}
 }
 
@@ -121,14 +147,11 @@ pub fn (mut model HTMLTextAreaElementModel) did_lose_focus() {
 		mut node := placeholder_text_node.as_node()
 		node.set_needs_repaint(.paint_commands)
 	}
-	model_pointer := voidptr(&model)
-	document := textarea_element(&model).document()
-	queue_a_task(.user_interaction, main_thread_event_loop(), document, fn [model_pointer] () {
-		mutable_model := unsafe { &HTMLTextAreaElementModel(model_pointer) }
-		change_event := dom.Event.create('change', dom.EventInit{ bubbles: true })
-		unsafe { &dom.EventTarget(textarea_element(mutable_model).as_node()) }
-		.dispatch_event(change_event)
-	})
+	// Notify script in the same stack as the committed focus change, matching
+	// the other engines and the synchronous text-edit input notifications.
+	change_event := dom.Event.create('change', dom.EventInit{ bubbles: true })
+	unsafe { &dom.EventTarget(textarea_element(&model).as_node()) }
+	.dispatch_event(change_event)
 }
 
 pub fn (model &HTMLTextAreaElementModel) default_tab_index_value() i32 {
@@ -137,19 +160,22 @@ pub fn (model &HTMLTextAreaElementModel) default_tab_index_value() i32 {
 
 pub fn (mut model HTMLTextAreaElementModel) reset_algorithm() {
 	model.user_validity = false
+	validity_style_noted(model.control, model.user_validity, &model.validity_styled)
 	model.dirty_value = false
+	model.value_user_edited = false
 	model.text.dirty_value_flag = false
 	model.set_raw_value(model.default_value())
-	model.sync_text_node_to_raw_value()
+	model.sync_text_node_to_api_value()
 	model.update_placeholder_visibility()
 	model.update_validity()
 }
 
 pub fn (mut model HTMLTextAreaElementModel) clear_algorithm() {
 	model.dirty_value = false
+	model.value_user_edited = false
 	model.text.dirty_value_flag = false
 	model.set_raw_value('')
-	model.sync_text_node_to_raw_value()
+	model.sync_text_node_to_api_value()
 	model.update_placeholder_visibility()
 	model.update_validity()
 	model.dispatch_input_event('', none)
@@ -158,6 +184,7 @@ pub fn (mut model HTMLTextAreaElementModel) clear_algorithm() {
 pub fn (model &HTMLTextAreaElementModel) cloned(mut copy HTMLTextAreaElementModel, _ bool) {
 	copy.set_raw_value(model.raw_value_)
 	copy.dirty_value = model.dirty_value
+	copy.value_user_edited = model.value_user_edited
 	copy.text.dirty_value_flag = model.text.dirty_value_flag
 }
 
@@ -225,6 +252,10 @@ fn textarea_placeholder_style_when_hidden() string {
 }
 
 pub fn (mut model HTMLTextAreaElementModel) update_placeholder_visibility() {
+	if model.text_node_ != none {
+		placeholder_shown_noted(textarea_element(&model), model.placeholder_value() != none, mut
+			model.placeholder_shown_styled)
+	}
 	mut placeholder_element := model.placeholder_element_ or { return }
 	text_node := model.text_node_ or { return }
 	if textarea_element(&model).has_attribute('placeholder') && text_node.data() == '' {
@@ -239,13 +270,13 @@ pub fn (mut model HTMLTextAreaElementModel) children_changed(metadata dom.Childr
 	element.children_changed(metadata)
 	if !model.dirty_value {
 		model.set_raw_value(model.default_value())
-		model.sync_text_node_to_raw_value()
+		model.sync_text_node_to_api_value()
 		model.update_placeholder_visibility()
 		model.update_validity()
 	}
 }
 
-pub fn (mut model HTMLTextAreaElementModel) form_associated_element_attribute_changed(name string, _ ?string, value ?string, namespace_ ?string) {
+pub fn (mut model HTMLTextAreaElementModel) form_associated_element_attribute_changed(name string, old_value ?string, value ?string, namespace_ ?string) {
 	if namespace_ != none {
 		return
 	}
@@ -258,19 +289,26 @@ pub fn (mut model HTMLTextAreaElementModel) form_associated_element_attribute_ch
 		model.update_placeholder_visibility()
 	} else if name == 'maxlength' {
 		model.handle_maxlength_attribute()
+	} else if name in ['rows', 'cols'] && old_value != value {
+		if layout_node := textarea_element(&model).as_node().unsafe_layout_node() {
+			mut mutable_layout_node := unsafe { &dom.LayoutNode(layout_node) }
+			mutable_layout_node.set_needs_layout_update(.default_preferred_size_attribute_change)
+		}
 	}
 }
 
 pub fn (mut model HTMLTextAreaElementModel) did_edit_text_node(input_type string, data ?string) {
 	text_node := model.text_node_ or { return }
+	old_value := model.api_value()
 	model.set_raw_value(text_node.data())
 	// The first edit is already dirty when listeners run. Reentrant value or
 	// defaultValue access must not replace that edit with the default text.
 	model.dirty_value = true
-	model.value_user_edited = true
+	if model.api_value() != old_value { model.set_value_was_last_changed_by_user_edit(true) }
 	model.text.dirty_value_flag = true
 	model.dispatch_input_event(input_type, data)
 	model.user_validity = true
+	validity_style_noted(model.control, model.user_validity, &model.validity_styled)
 	model.update_placeholder_visibility()
 	model.update_validity()
 }

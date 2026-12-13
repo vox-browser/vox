@@ -9,8 +9,8 @@ import x.json2
 @[heap]
 struct MutationObserverBinding {
 	document &dom.Document
-	resolve  MutationObserverNodeResolver
-	encode   MutationObserverRecordEncoder
+	resolve  MutationObserverNodeResolver @[required]
+	encode   MutationObserverRecordEncoder @[required]
 mut:
 	queue        &dom.MutationObserverDeliveryQueue = unsafe { nil }
 	notify       voidptr
@@ -111,11 +111,11 @@ fn (mut runtime Runtime) mutation_observer_operation(mut binding MutationObserve
 					runtime.clean_up_html_callback(callback_settings)
 					runtime.mark_document_state_dirty()
 				}
-				source := binding.encode(records) or {
+				source := runtime.encode_mutation_records(binding, records) or {
 					runtime.report_event_callback_exception(err)
 					return
 				}
-				values := runtime.call_javascript_function(binding.make_records, C.vox_jsc_JSValueMakeUndefined(runtime.context), [runtime.binding_string(source)]) or {
+				values := runtime.call_javascript_function(binding.make_records, C.vox_jsc_JSValueMakeUndefined(runtime.context), [source]) or {
 					runtime.report_event_callback_exception(err)
 					return
 				}
@@ -133,7 +133,7 @@ fn (mut runtime Runtime) mutation_observer_operation(mut binding MutationObserve
 		return undefined
 	}
 	if method == 'takeRecords' {
-		return runtime.binding_string(binding.encode(observer.take_records())!)
+		return runtime.encode_mutation_records(binding, observer.take_records())
 	}
 	if method == 'observe' {
 		if args.len != 4 {
@@ -171,4 +171,10 @@ fn (mut runtime Runtime) mutation_observer_operation(mut binding MutationObserve
 		return undefined
 	}
 	return error('Unknown MutationObserver operation')
+}
+
+fn (runtime &Runtime) encode_mutation_records(binding &MutationObserverBinding, records []&dom.MutationRecord) !voidptr {
+	reply := binding.encode(records)!
+	defer { reply.workspace.finish() }
+	return runtime.binding_string(reply.value)
 }

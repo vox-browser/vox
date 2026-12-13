@@ -9,8 +9,6 @@ import html
 import platform
 import painting
 
-const max_browser_image_fetches = 8
-
 // Diagnostic: VOX_TRACE_IMAGE_FAILURES=1 reports image fetches that complete
 // without decoded pixels, with their transport error, so a broken image in a
 // capture can be traced to its request.
@@ -19,6 +17,7 @@ const trace_image_failures = os.getenv('VOX_TRACE_IMAGE_FAILURES') != ''
 // shell's response cache, as before. Native replay then refetches JPEG/WebP
 // pixels and repaints the whole document when they arrive.
 const disable_image_disk_cache_retention = os.getenv('VOX_DISABLE_IMAGE_DISK_CACHE_RETENTION') != ''
+const retain_image_cache_request_filter = os.getenv('VOX_RETAIN_IMAGE_CACHE_REQUEST_FILTER') == '1'
 
 fn trace_image_failure(url string, reason string) {
 	if trace_image_failures { eprintln('Vox image request failed: ${url} ${reason}') }
@@ -26,11 +25,6 @@ fn trace_image_failure(url string, reason string) {
 
 fn (app &BrowserApp) can_load_images_asynchronously() bool {
 	return !app.layout_tree_only && app.page_model != unsafe { nil }
-}
-
-struct BrowserImageFetchJob {
-	url string
-	source_url string
 }
 
 @[heap]
@@ -42,8 +36,7 @@ mut:
 	resources map[string]PreloadedResource
 	pending map[string][]html.HTMLImageFetchCompletion
 	load_event_pending bool
-	queued []BrowserImageFetchJob
-	active_fetches int
+	transfers &BrowserImageTransferQueue = new_browser_image_transfer_queue()
 	cancelled bool
 	cors_requests map[string]&BrowserCORSImageRequest
 	cors_queued []&BrowserCORSImageRequest
@@ -89,7 +82,7 @@ fn (mut loader BrowserImageRequestLoader) cancel() {
 	}
 	loader.deferred_lazy_images = []DeferredBrowserLazyImage{}
 	loader.lazy_image_queue_revision++
-	loader.queued = []BrowserImageFetchJob{}
+	loader.transfers.cancel()
 	for _, completions in loader.pending {
 		for complete in completions { platform.release_closure(voidptr(complete)) }
 	}
@@ -106,19 +99,17 @@ fn finish_browser_image_request(complete html.HTMLImageFetchCompletion, decoded 
 }
 
 fn (mut loader BrowserImageRequestLoader) start_queued_fetches() {
-	for !loader.cancelled && loader.active_fetches < max_browser_image_fetches
-		&& (loader.queued.len > 0 || loader.cors_queued.len > 0) {
+	for !loader.cancelled {
 		if loader.cors_queued.len > 0 {
+			if !loader.transfers.claim_cors(loader.cors_queued.len == 1) { return }
 			mut request := loader.cors_queued[0]
 			loader.cors_queued.delete(0)
 			request.start()
 			continue
 		}
-		job := loader.queued[0]
-		loader.queued.delete(0)
-		loader.active_fetches++
-		spawn_resource_fetch_workers_with_scope([ResourceFetchJob{url: job.url, request_type: 'image'}],
-			job.source_url, true, loader.results, loader.requests)
+		job := loader.transfers.claim_job() or { return }
+		loader.requests.retain()
+		spawn fetch_queued_browser_images(job, mut loader.transfers, loader.results, loader.requests)
 	}
 }
 
@@ -224,7 +215,12 @@ fn (mut loader BrowserImageRequestLoader) request_now(image &dom.HTMLImageElemen
 	}
 	// This helper never performs network I/O, including for a cached redirect.
 	// Available pixels keep their natural size in the very first layout.
-	if resource := disk_cached_browser_resource(resource_url, source_url, 'image') {
+	cached := if retain_image_cache_request_filter {
+		disk_cached_browser_resource(resource_url, source_url, 'image')
+	} else {
+		disk_cached_browser_resource_after_filter(resource_url, source_url, 'image', filtered)
+	}
+	if resource := cached {
 		decoded := browser_decoded_resource_image(address, resource) or { finish_browser_image_request(complete, none); return }
 		// JPEG, WebP and color-managed PNG pixels replay from the response bytes
 		// rather than the decoded model. Without the response the first replay
@@ -238,7 +234,7 @@ fn (mut loader BrowserImageRequestLoader) request_now(image &dom.HTMLImageElemen
 		return
 	}
 	loader.pending[key] = [complete]
-	loader.queued << BrowserImageFetchJob{url: resource_url, source_url: source_url}
+	loader.transfers.enqueue(BrowserImageFetchJob{url: resource_url, source_url: source_url})
 	loader.start_queued_fetches()
 }
 
@@ -272,12 +268,20 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 		platform.leave_persistent(persistent)
 	}
 	mut completed := false
-	// Selecting builds temporary channel lists even when no response is ready.
-	// Producers buffer completions; a later frame polls anything arriving now.
-	for loader.results.len > 0 {
+	// Process the responses already buffered at entry. Overlap decoding with
+	// the next transfers without extending this frame as new responses arrive.
+	ready := loader.results.len
+	mut received := 0
+	for loader.results.len > 0 && (refill_image_queue_after_decode || received < ready) {
 		select {
 			resource := <-loader.results {
-				loader.active_fetches--
+				received++
+				if refill_image_queue_on_main {
+					loader.transfers.finish_transfer()
+					if !refill_image_queue_after_decode && loader.cors_queued.len == 0 {
+						loader.start_queued_fetches()
+					}
+				}
 				key := resource.source_url + '\n' + resource.url
 				callbacks := loader.pending[key] or { continue }
 				loader.pending.delete(key)
@@ -297,7 +301,10 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 			else { break }
 		}
 	}
-	loader.start_queued_fetches()
+	if loader.cors_queued.len > 0 || (received > 0
+		&& refill_image_queue_on_main) {
+		loader.start_queued_fetches()
+	}
 	if loader.load_event_pending && !app.document.anything_is_delaying_the_load_event()
 		&& app.js_runtime != unsafe { nil } {
 		loader.load_event_pending = false

@@ -76,14 +76,14 @@ fn test_symbol_primitive_accessors_and_symbol_keyed_mutations_keep_the_original_
 		return js_undefined()
 	}, attribute_configurable, realm.function_prototype)
 	assert execute_symbol_source(mut vm, 'var s=Symbol("key"); s.receiver === s;')!.as_bool()
-	assert execute_symbol_source(mut vm, '"use strict"; s.receiver=42;')!.number == 42
+	assert execute_symbol_source(mut vm, '"use strict"; s.receiver=42;')!.as_double() == 42
 	assert trace.receiver == execute_symbol_source(mut vm, 's;')!
-	assert trace.argument.number == 42
+	assert trace.argument.as_double() == 42
 	symbol := Symbol.create(utf16_string('boxed'), .unique)
 	mut wrapper := SymbolObject.create(realm, symbol).object
 	mut global := vm.get_global_object()
 	global.define_direct_property(PropertyName.from_str('boxed'), Value.from_object(wrapper), 7)
-	assert execute_symbol_source(mut vm, 'globalThis[boxed]=42; globalThis[boxed.valueOf()];')!.number == 42
-	assert global.get(mut vm, PropertyName.from_symbol(symbol))!.number == 42
+	assert execute_symbol_source(mut vm, 'globalThis[boxed]=42; globalThis[boxed.valueOf()];')!.as_double() == 42
+	assert global.get(mut vm, PropertyName.from_symbol(symbol))!.as_double() == 42
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

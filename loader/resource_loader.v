@@ -742,6 +742,10 @@ fn (mut resource_loader ResourceLoader) finish_network_request(protocol_request 
 	// Deletion may allocate tombstone storage or compact the map as well.
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
+	if protocol_request.id !in resource_loader.active_requests {
+		eprintln('ResourceLoader: finish_network_request() called for request ${protocol_request.id}, which is not active')
+		return
+	}
 	resource_loader.pending_loads_--
 	resource_loader.active_requests.delete(protocol_request.id)
 }

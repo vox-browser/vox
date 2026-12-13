@@ -123,6 +123,72 @@ fn test_async_send_constructs_the_source_request_and_waits_for_fetch_and_future_
 	assert !request.upload_complete // Response EOF does not invent an upload completion.
 }
 
+fn test_large_xhr_response_can_retire_its_growth_buffers() {
+	settings, owner := xhr_settings()
+	mut document := settings.responsible_document() or { panic('missing document') }
+	document.enable_native_storage()
+	defer {
+		document.finalize()
+		document.release_native_storage()
+	}
+	state := &XHRTransportObservation{}
+	mut request := XMLHttpRequest.construct_in_settings(settings, xhr_deferred_host(state))
+	request.open('GET', '/large', true, none, none)!
+	request.send()!
+	body := fetch.Body.streaming()
+	mut producer := body.stream()
+	xhr_resolve_transport(state, 0, xhr_transport_response(state.requests[0], body))
+	xhr_run_queued_work(owner)
+	chunk := 'a'.repeat(xhr_body_workspace_threshold)
+	producer.enqueue(streams.bytes_value(chunk.bytes()))!
+	xhr_run_queued_work(owner)
+	assert request.response_text()!.len == chunk.len
+	$if prealloc {
+		assert (request.received_byte_workspace_ != unsafe { nil }) == !retain_xhr_body_growth
+		workspace := request.received_byte_workspace_
+		if workspace != unsafe { nil } {
+			assert workspace.contains(request.received_bytes.data)
+		}
+	}
+	producer.enqueue(streams.bytes_value('end'.bytes()))!
+	producer.close()
+	xhr_run_queued_work(owner)
+	assert request.state == .done
+	assert request.received_byte_workspace_ == unsafe { nil }
+	assert request.response_text()!.ends_with('end')
+	assert request.received_bytes.len == chunk.len + 3
+	$if prealloc {
+		if !retain_xhr_body_growth {
+			assert request.received_bytes.cap == request.received_bytes.len
+		}
+	}
+
+	request.open('GET', '/abort', true, none, none)!
+	request.send()!
+	body2 := fetch.Body.streaming()
+	mut producer2 := body2.stream()
+	xhr_resolve_transport(state, 1, xhr_transport_response(state.requests[1], body2))
+	xhr_run_queued_work(owner)
+	producer2.enqueue(streams.bytes_value(chunk.bytes()))!
+	xhr_run_queued_work(owner)
+	request.abort()
+	assert request.received_byte_workspace_ == unsafe { nil }
+	assert request.response_text()! == ''
+
+	request.open('GET', '/pending', true, none, none)!
+	request.send()!
+	request.receive_headers(MockResponse{status: 200})!
+	request.receive_chunk(chunk.bytes())
+	request.open('GET', '/replacement', true, none, none)!
+	assert request.received_bytes.len == 0
+	assert request.received_byte_workspace_ == unsafe { nil }
+	request.send()!
+	request.receive_headers(MockResponse{status: 200})!
+	request.receive_chunk(chunk.bytes())
+	document.release_native_storage()
+	assert request.received_byte_workspace_ == unsafe { nil }
+}
+
 fn test_async_send_processes_null_bodies_and_network_errors_through_fetch() {
 	settings, owner := xhr_settings()
 	state := &XHRTransportObservation{}

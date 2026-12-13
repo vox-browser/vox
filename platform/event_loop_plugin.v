@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Translation of Platform/EventLoopPlugin.{h,cpp}.
+@[has_globals]
 module platform
 
 __global platform_event_loop_plugin &EventLoopPlugin

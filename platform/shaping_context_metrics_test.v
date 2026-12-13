@@ -44,33 +44,51 @@ fn test_context_metrics_match_cold_and_warm_shapes_without_exposing_cached_glyph
 	}
 }
 
-fn context_metrics_cache_ticks(cache &ShapingCache) []u64 {
-	mut result := [cache.tick, u64(cache.fonts.len)]
-	for font in cache.fonts {
-		result << font.last_used_tick
-		result << u64(font.shapes_by_text.len)
-		for text in font.shapes_by_text {
-			result << text.last_used_tick
-			result << u64(text.shapes.len)
-		}
-	}
-	return result
-}
-
-fn test_context_metrics_share_full_shape_cache_keys_population_and_recency() {
+// Width probes of line substrings keep only their measurement; retaining each
+// probe's glyphs and break index made the cache grow with the document's text.
+fn test_context_metrics_retain_measurements_without_glyphs() {
 	font := &Font{ family: 'SerenitySans', point_size: 16 }
-	full := &ShapingCache{}
-	metrics := &ShapingCache{}
+	mut cache := &ShapingCache{}
+	platform_shaping_cache = cache
 	for text in ['A', 'word', 'A', 'word', 'other', 'word'] {
 		for kind in [GlyphRunTextType.common, .ltr, .rtl] {
 			for spacing in [f32(0), 0.25] {
-				platform_shaping_cache = full
-				_ = shape_text_with_spacing(0, spacing, 1, text, font, kind)
-				platform_shaping_cache = metrics
 				_ = shaped_text_context_metrics(spacing, 1, text, font, kind) or { panic('metrics missing') }
-				assert context_metrics_cache_ticks(full) == context_metrics_cache_ticks(metrics)
 			}
 		}
+	}
+	assert cache.fonts.len == 1
+	assert cache.fonts[0].shapes_by_text.len == 0
+	assert cache.fonts[0].context_metrics.len == 3
+	for _, entries in cache.fonts[0].context_metrics {
+		assert entries.len == 6
+	}
+	// A full shape fills the glyph cache; later probes measure the same context.
+	full := shape_text_with_spacing(0, 0.25, 1, 'word', font, .ltr)
+	expected := cached_shape_context_metrics(cached_shape_from(full)) or { panic('full metrics missing') }
+	assert shaped_text_context_metrics(0.25, 1, 'word', font, .ltr) or { panic('warm metrics missing') } == expected
+	assert cache.fonts[0].shapes_by_text.len == 1
+}
+
+fn test_shaping_cache_restarts_when_its_storage_exceeds_the_byte_budget() {
+	$if prealloc {
+		release_unused_text_shaping()
+		font := &Font{ family: 'sans-serif', point_size: 16 }
+		text := 'Evicted entries cannot return arena memory'
+		first := shape_text_cached(0, 0, 0, text, font, .ltr)
+		mut cache := shared_shaping_cache()
+		assert cache.storage.usage().used > 0
+		generation := platform_safe_break_cache_generation
+		cache.restart_if_storage_exceeds(max_shape_cache_storage_bytes)
+		assert cache.fonts.len == 1
+		cache.restart_if_storage_exceeds(1)
+		assert cache.fonts.len == 0
+		assert cache.storage.usage().used == 0
+		assert platform_safe_break_cache_generation != generation
+		again := shape_text_cached(0, 0, 0, text, font, .ltr)
+		assert again.glyph_run.glyphs() == first.glyph_run.glyphs()
+		assert cache.fonts.len == 1
+		release_unused_text_shaping()
 	}
 }
 

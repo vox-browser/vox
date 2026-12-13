@@ -145,16 +145,25 @@ pub fn (c &ComputedProperties) length_resolution_context() LengthResolutionConte
 		font_metrics_depend_on_viewport_metrics:      c.font_metrics_depend_on_viewport_metrics()
 		root_font_metrics_depend_on_viewport_metrics: c.root_font_metrics_depend_on_viewport_metrics_
 	}
+	context.use_chromium_geometry = c.length_context_uses_chromium_geometry()
 	if subject := c.subject_element_ {
-		context.use_chromium_geometry = subject.document().font_rendering_policy() == .chromium
 		context.subject_element = subject
 		context.subject_is_pseudo = c.subject_is_pseudo_
 		context.subject_inline_axis_is_horizontal = c.writing_mode() == .horizontal_tb
 		context.query_container_cache = &LengthQueryContainerCache{}
-	} else if c.cached_first_available_computed_font_ != unsafe { nil } {
-		context.use_chromium_geometry = c.cached_first_available_computed_font_.font_rendering_policy == .chromium
 	}
 	return context
+}
+
+// The use_chromium_geometry of length_resolution_context().
+fn (c &ComputedProperties) length_context_uses_chromium_geometry() bool {
+	if subject := c.subject_element_ {
+		return subject.document().font_rendering_policy() == .chromium
+	}
+	if c.cached_first_available_computed_font_ != unsafe { nil } {
+		return c.cached_first_available_computed_font_.font_rendering_policy == .chromium
+	}
+	return false
 }
 
 // This computed style's font-size in px (already absolute in a computed style). Falls back to 16px.

@@ -27,8 +27,7 @@ def compiler_shell_environment(values, shell):
 
 
 def build_flags(root, modules, platform):
-    # Use the checked C backend: FastC can compile the browser but still
-    # miscompiles live DOM queries. v.mod's development default is opt-in here.
+    # Keep the checked C backend explicit in development shell flags.
     flags = ['-b', 'c', '-enable-globals', '-memory-limit', '10G',
              '-no-parallel', '-cc', 'gcc' if platform == 'win32' else 'clang',
              '-path', '|'.join([str(root), *map(str, modules), '@vmodules', '@vlib'])]
@@ -37,7 +36,7 @@ def build_flags(root, modules, platform):
                   '-exclude', '@vlib/time/zoneinfo.native.v', '-cflags', '-D_GNU_SOURCE=1',
                   '-o', str(root / 'Build/linux/vox')]
     elif platform == 'win32':
-        flags += ['-gc', 'none', '-d', 'ui2_custom_rendering', '-d', 'sokol_d3d11', '-d', 'vox_gg_svg',
+        flags += ['-gc', 'none', '-d', 'ui_custom_rendering', '-d', 'sokol_d3d11', '-d', 'vox_gg_svg',
                   '-prod', '-no-prod-options']
     return shlex.join(flags)
 

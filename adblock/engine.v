@@ -1,4 +1,5 @@
 // The full uBlock Origin static engine is isolated from all page scripts.
+@[has_globals]
 module adblock
 
 import os
@@ -136,15 +137,20 @@ fn evaluate_filter_decision(source string) !string {
 	if result := retained_filter_decision(source) {
 		return result
 	}
+	if result := persistent_filter_decision(source) {
+		retain_filter_decision(source, result)
+		return result
+	}
 	result := evaluate_engine(source)!
 	retain_filter_decision(source, result)
+	persist_filter_decision(source, result)
 	return result
 }
 
 // check evaluates one request. It never fetches a URL or changes the filter set.
 // VOX_ADBLOCK_LOG optionally records JSON lines for a live comparison to uBO.
 pub fn check(request Request) Decision {
-	if !is_enabled() {
+	if !is_enabled() || request_is_on_ad_free_site(request) {
 		return Decision{}
 	}
 	if !(request.url.starts_with('http://') || request.url.starts_with('https://')

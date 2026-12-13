@@ -27,7 +27,7 @@ pub fn (environment &ObjectEnvironment) is_with_environment() bool {
 // arbitrarily large names on the owning-header path rather than retaining them
 // in the 1024-entry cache. This caches names only, never binding presence/value.
 fn (mut vm VM) binding_property_key(name Utf16String) PropertyName {
-	if name.data.len <= 64 { return PropertyName.from_primitive_string(vm.create_fly_string(name)) }
+	if name.len() <= 64 { return PropertyName.from_primitive_string(vm.create_fly_string(name)) }
 	return PropertyName.from_utf16(name)
 }
 
@@ -115,7 +115,7 @@ pub fn (mut environment ObjectEnvironment) set_mutable_binding(mut vm VM, name U
 	environment.binding_object.set(mut vm, key, value, if strict { .yes } else { .no }) or {
 		// Nothing like this in the spec; upstream produces a nicer error than the
 		// generic Object::set() failure when the property is read-only.
-		if strict && environment.binding_object.proxy_object == none {
+		if strict && environment.binding_object.exotic_slots.proxy_object == none {
 			if property := environment.binding_object.get_own_property_checked(mut vm, key)!.descriptor {
 				if !(property.writable or { true }) {
 					return vm.throw_error_type(.type_error, .desc_write_non_writable, name.str())

@@ -52,7 +52,7 @@ fn test_concat_executes_with_persisted_native_code_and_compiler_disabled() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert concat_eval(mut vm, 'function f(a){return a.concat([42])[1]};f([1])')!.number == 42
+		assert concat_eval(mut vm, 'function f(a){return a.concat([42])[1]};f([1])')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }

@@ -232,6 +232,32 @@ fn test_absolutized_uses_computation_context_and_preserves_typed_tree() {
 	assert absolutized_grid.serialize(.normal) == 'calc(22px)'
 }
 
+fn test_absolutized_nested_sums_keep_source_and_serialized_fallback_equivalent() {
+	source := parse_css_value_logic(.width, 'calc((20% + 2em) + (5% + 4px))')?
+	assert source is CalculatedStyleValue
+	calculated := source as CalculatedStyleValue
+	serialization := calculated.serialize(.normal)
+	context := ComputationContext{
+		length_resolution_context: LengthResolutionContext{
+			font_metrics: LengthFontMetrics{font_size: CSSPixels.new(10)}
+		}
+	}
+	result := calculated.absolutized(context)
+	assert result is CalculatedStyleValue
+	simplified := result as CalculatedStyleValue
+	assert simplified.node[0] is CalcSum
+	assert (simplified.node[0] as CalcSum).children.len == 2
+	basis := CalculationResolutionContext{percentage_basis: CalculationPercentageBasis(Length.make_px(200))}
+	assert simplified.resolve_raw_length(basis)? == 74
+	assert calculated.serialize(.normal) == serialization
+	assert calculated.node.len == 1
+
+	serialized_only := CalculatedStyleValue{...calculated, node: []CalcNode{}}
+	assert serialized_only.absolutized(context) == StyleValue(simplified)
+	invalid := CalculatedStyleValue{...serialized_only, serialization: 'calc(2px +)'}
+	assert invalid.absolutized(context) == StyleValue(invalid)
+}
+
 fn test_grid_repeat_accepts_and_absolutizes_calculated_integer_counts() {
 	value := parse_css_value_logic(.grid_template_columns, 'repeat(calc(1 + 3 * sign(100em - 1px)), 150px)') or {
 		panic('calculated repeat count did not parse')

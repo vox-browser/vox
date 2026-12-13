@@ -145,3 +145,25 @@ fn (mut tokenizer Tokenizer) consume_ident_prefix_scalar_oracle() (string, bool)
 	}
 	return tokenizer.input_since(start_byte_offset), false
 }
+
+fn test_direct_token_entry_matches_reconsumption_across_css_boundaries() {
+	for source in ['article{color:red;margin:0.75em 2px}', 'a#foo:hover,β😀[title] {}',
+		'url(icon.png) URL("test") urlx(9%)', '10e+2px -1.2em .5% 3E-4 0',
+		'--theme:foo\\62 ar;@media/**/screen', '_x\nβ\\\ny', 'x', '1', ''] {
+		mut actual := Tokenizer.new(source)
+		defer { actual.input_arena.release() }
+		mut expected := Tokenizer.new(source)
+		defer { expected.input_arena.release() }
+		for {
+			first := expected.peek_code_point(0)
+			oracle := expected.consume_token_with_lookahead(first)
+			token := actual.consume_a_token()
+			assert token == oracle
+			assert actual.index == expected.index
+			assert actual.prev_index == expected.prev_index
+			assert actual.position == expected.position
+			assert actual.prev_position == expected.prev_position
+			if token.is(.end_of_file) { break }
+		}
+	}
+}

@@ -3,7 +3,7 @@ module main
 import processmetrics
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 	#include "@VMODROOT/native/include/native_address_bar_test_darwin.h"
 	fn C.native_test_address_window() voidptr
 	fn C.native_test_address_parent(voidptr) voidptr
@@ -49,12 +49,12 @@ fn test_ui2_memory_timer_updates_only_its_label_and_stops_on_unmount() {
 		app.mount_ui2_chrome(C.native_test_address_parent(window), 800, 600)!
 		timer := app.browser_ui().memory_timer
 		assert timer != unsafe { nil } && timer.is_active()
-		label := ui2.embedded_browser_control('memory')
+		label := ui.embedded_browser_control('memory')
 		generation := app.navigation_generation
 		paint_count := app.paint_commands.len
 		for _ in 0 .. 3 { app.sample_browser_memory_chrome() }
-		assert ui2.embedded_browser_control('memory') == label
-		assert ui2.text('memory').starts_with('RAM: ')
+		assert ui.embedded_browser_control('memory') == label
+		assert ui.text('memory').starts_with('RAM: ')
 		assert app.navigation_generation == generation && app.paint_commands.len == paint_count
 		app.unmount_address_bar()
 		assert !timer.is_active() && app.browser_ui().memory_timer == unsafe { nil }

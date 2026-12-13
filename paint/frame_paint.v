@@ -1,3 +1,4 @@
+@[has_globals]
 module main
 
 import processmetrics
@@ -102,8 +103,10 @@ fn (mut app BrowserApp) finish_frame_preparation() {
 	mut heap_scope := platform.begin_browser_activity_heap_scope_for_scripting(app.document_scripting_enabled_for_heap())
 	defer { heap_scope.finish() }
 	if app.initial_layout_pending {
-		if app.initial_layout_waits_for_fonts() {
+		if app.initial_layout_waits_for_fonts()
+			|| (app.initial_script_layout_deadline_ns != 0 && app.initial_layout_waits_for_script(time.sys_mono_now())) {
 			app.frame_preparation_depth--
+			app.initialize_script_runtime_while_parser_waits()
 			return
 		}
 		app.relayout(app.viewport_width, app.viewport_height + app.chrome_height())

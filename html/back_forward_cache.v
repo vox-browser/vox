@@ -65,9 +65,8 @@ pub fn reactivate_back_forward_cached_document(document &dom.Document, navigable
 	}
 	context.set_active_window(window)
 	mut restored := unsafe { &dom.Document(document) }
-	// Its next deactivation notifies observers (media, animated images) again
-	// and, unless it is cached again, tears down its layout.
-	restored.has_fired_document_became_inactive = false
+	// make_active() restores observer state after the cached document's
+	// deactivation. Its next deactivation tears down layout unless cached again.
 	restored.retains_layout_while_inactive = false
 	restored.make_active()
 	if window.global_scope_ != unsafe { nil } {

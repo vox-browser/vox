@@ -17,13 +17,14 @@ tests, benchmarks, and generators. See
 [build-tool commands](tools/BUILDING.md).
 
 Install a current [V compiler](https://github.com/vlang/v), put `v` on `PATH`,
-and install the shared V UI with `v install ui2` (or update it with `v up ui2`).
+and install the shared V UI with `v install ui` (or update it with `v up ui`).
 
 Install native dependencies once, then prepare the development environment once
 per terminal from the repository root. Subsequent builds use **`v .`**. The setup
-command prepares native bridges and compiler adapters and selects the checked C
-backend. Re-run setup after updating V, UI2 or the build dependencies. `V_BIN`
-and `UI2_SOURCE_DIR` can select existing checkouts.
+command prepares native bridges and compiler adapters. Vox defaults to the checked
+C backend, which reports V source errors with file, line and column. Re-run setup
+after updating V, V UI or the build dependencies. `V_BIN` and `UI2_SOURCE_DIR` can
+select existing checkouts.
 
 #### macOS
 
@@ -94,8 +95,11 @@ compiler tools on `PATH`. Install:
 ```sh
 pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-pkgconf \
     mingw-w64-x86_64-icu mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-freetype \
-    mingw-w64-x86_64-openssl mingw-w64-x86_64-curl mingw-w64-x86_64-7zip
+    mingw-w64-x86_64-openssl mingw-w64-x86_64-curl
 ```
+
+Also install [7-Zip](https://www.7-zip.org/) and put its `7z.exe` on `PATH`
+(or set `SEVENZIP` to it) for the Mesa archives.
 
 Supply a Windows x86-64 `JavaScriptCore.dll` and its matching WebKit DLLs;
 [Playwright's WebKit distribution](https://playwright.dev/docs/browsers) is one
@@ -124,7 +128,7 @@ Repository contributors run builds and tests through
 
 HTML/CSS - pure V, rendering via the V graphics module (DirectX 11, Metal, OpenGL, FreeType/stb_truetype).
 
-GUI - V UI2
+GUI - V UI
 
 JS - JavaScriptCore/V8/Vox JS engine (still WIP)
 
@@ -142,7 +146,7 @@ There's a clear room for a new fresh alternative. Having more browsers is health
 
 Developing a browser is a very difficult task because of the ever increasing complexity of the web. Companies like Opera and Microsoft gave up developing their own engines and switched to Chromium. However it's not impossible. For example, a new proprietary browser Flow now successfully works with Gmail, one of the most complicated web apps. The NetSurf browser works quite well with websites that don't rely on JavaScript for rendering.
 
-The graphics/text rendering is handled completely by V's builtin libraries, and cross platform UI is handled by V UI2.
+The graphics/text rendering is handled completely by V's builtin libraries, and cross platform UI is handled by V UI.
 
 With the V language which focuses on simple and maintainable code with fast compilation time, developing a browser will be a much easier task.  
 

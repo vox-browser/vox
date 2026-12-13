@@ -50,7 +50,9 @@ pub fn (deadline IdleDeadline) did_timeout() bool {
 // loop. Passing them explicitly preserves that boundary and makes coarsening
 // deterministic.
 pub fn (deadline IdleDeadline) time_remaining_at(now f64, event_loop_deadline f64) f64 {
-	_ = deadline
+	if deadline.did_timeout_ {
+		return 0
+	}
 	remaining := event_loop_deadline - now
 	if remaining < 0 {
 		return 0

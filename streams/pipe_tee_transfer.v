@@ -29,16 +29,12 @@ pub:
 }
 
 fn unlock_pipe(mut source ReadableStream, mut destination WritableStream) {
-	if !isnil(source.pipe_read_request_) {
-		mut request := source.pipe_read_request_
-		if request.state() == .pending {
-			source.pending_reads_.remove(request)
-			request.reject('TypeError: Pipe reader has been released')
-		}
-		source.pipe_read_request_ = unsafe { nil }
-	}
 	if !isnil(source.pipe_operation_) {
 		mut operation := source.pipe_operation_
+		if operation.reading_ {
+			source.pending_reads_.remove(operation)
+			operation.reading_ = false
+		}
 		if signal := operation.abort_signal_ {
 			if id := operation.abort_algorithm_id_ {
 				mut native := signal.dom_signal()
@@ -72,13 +68,13 @@ fn pump_readable_pipe(mut source ReadableStream) {
 
 pub fn (mut source ReadableStream) pipe_to(mut destination WritableStream, options StreamPipeOptions) &VoidPromise {
 	if source.locked() {
-		return VoidPromise.rejected_in(source.realm_, 'TypeError: Source ReadableStream is locked')
+		return VoidPromise.rejected_type_error_in(source.realm_, 'Source ReadableStream is locked')
 	}
 	if destination.locked() {
-		return VoidPromise.rejected_in(source.realm_, 'TypeError: Destination WritableStream is locked')
+		return VoidPromise.rejected_type_error_in(source.realm_, 'Destination WritableStream is locked')
 	}
 	if voidptr(&source) == voidptr(&destination) {
-		return VoidPromise.rejected_in(source.realm_, 'TypeError: A stream cannot be piped to itself')
+		return VoidPromise.rejected_type_error_in(source.realm_, 'A stream cannot be piped to itself')
 	}
 	mut reader := ReadableStreamDefaultReader.create(source.realm_, mut source) or {
 		return VoidPromise.rejected_in(source.realm_, err.msg())

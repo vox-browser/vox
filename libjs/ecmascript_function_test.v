@@ -57,7 +57,7 @@ fn test_direct_host_call_has_one_budget_and_restores_it_on_failure() {
 	assert !vm.instruction_budget_active
 	assert vm.external_budget_depth == 0
 	answer := vm.get_global_object().get(mut vm, PropertyName.from_str('answer'))!
-	assert vm.call_with_limits(answer, js_undefined(), [], ExecutionLimits{max_instructions: 100})!.number == 42
+	assert vm.call_with_limits(answer, js_undefined(), [], ExecutionLimits{max_instructions: 100})!.as_double() == 42
 	assert vm.execution_context_stack().len == 1
 	assert vm.interpreter_stack().depth() == 0
 }

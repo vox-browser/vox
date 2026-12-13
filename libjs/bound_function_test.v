@@ -1,14 +1,39 @@
 module libjs
 
+fn test_bound_calls_borrow_only_when_the_target_copies() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse('
+		function save(a, b) { return [this.value, arguments]; }
+		const receiver = {value: 7};
+		const prefix = save.bind(receiver, 1, 2);
+		const suffix = save.bind(receiver);
+		const mixed = save.bind(receiver, 3);
+		const before = prefix();
+		const after = suffix(4, 5);
+		const both = mixed(6);
+		before[1][0] = 99;
+		prefix()[1][0] === 1 && before[0] === 7 && before[1][1] === 2 &&
+			after[1][0] === 4 && after[1][1] === 5 && both[1][0] === 3 && both[1][1] === 6;
+	', vm.realm(), 'bound-arguments.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	want := if borrow_bound_call_arguments { u64(if stack_argument_snapshots_enabled { 4 } else { 3 }) } else { u64(0) }
+	assert activity.borrowed_bound_call_arguments == want
+}
+
 fn test_bound_functions_capture_arguments_receiver_and_target_prototype() {
 	mut vm := VM.create()
 	base := create_simple_execution_context(mut vm)
 	prototype := Object.create(vm.realm(), none)
 	target := NativeFunction.create(mut vm, vm.realm(), prototype, fn (mut vm VM) !Value {
-		assert vm.this_value().number == 7
+		assert vm.this_value().as_double() == 7
 		assert vm.argument_count() == 4
-		assert vm.argument(0).number == 1 && vm.argument(1).number == 2
-		assert vm.argument(2).number == 3 && vm.argument(3).number == 4
+		assert vm.argument(0).as_double() == 1 && vm.argument(1).as_double() == 2
+		assert vm.argument(2).as_double() == 3 && vm.argument(3).as_double() == 4
 		assert vm.argument(4).is_undefined()
 		return Value.from_i32(42)
 	}, 4, PropertyName.from_str('target'), none)
@@ -23,7 +48,7 @@ fn test_bound_functions_capture_arguments_receiver_and_target_prototype() {
 	assert call(mut vm, Value.from_object(bound.object), js_null(), [
 		Value.from_i32(3),
 		Value.from_i32(4),
-	])!.number == 42
+	])!.as_double() == 42
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
 
@@ -35,10 +60,10 @@ fn test_nested_bound_functions_prepend_inner_arguments_and_keep_the_first_receiv
 	vm.pop_execution_context()
 	target := NativeFunction.create(mut vm, foreign_realm, none, fn [foreign_realm] (mut vm VM) !Value {
 		assert vm.realm() == foreign_realm
-		assert vm.this_value().number == 7
+		assert vm.this_value().as_double() == 7
 		assert vm.argument_count() == 3
-		assert vm.argument(0).number == 1 && vm.argument(1).number == 2
-			&& vm.argument(2).number == 3
+		assert vm.argument(0).as_double() == 1 && vm.argument(1).as_double() == 2
+			&& vm.argument(2).as_double() == 3
 		return Value.from_i32(42)
 	}, 3, PropertyName.from_str('target'), none)
 	first := BoundFunction.create(vm.realm(), target.object, Value.from_i32(7), [
@@ -49,7 +74,7 @@ fn test_nested_bound_functions_prepend_inner_arguments_and_keep_the_first_receiv
 	])
 	assert call(mut vm, Value.from_object(second.object), Value.from_i32(100), [
 		Value.from_i32(3),
-	])!.number == 42
+	])!.as_double() == 42
 	assert vm.running_execution_context() == base && vm.realm() == base.realm?
 	assert vm.interpreter_stack().depth() == 0
 }

@@ -62,7 +62,7 @@ fn (text &SearchMappedText) dom_range(start int, end int) ?&dom.Range {
 	end_node := to.node.dom_node() or { return none }
 	start_offset := from.node.source_offset_for_rendered_text_offset(from.offset, .start)
 	end_offset := to.node.source_offset_for_rendered_text_offset(to.offset, .end)
-	if start_node.root() != end_node.root() || !start_node.is_connected() || !end_node.is_connected()
+	if voidptr(start_node.root()) != voidptr(end_node.root()) || !start_node.is_connected() || !end_node.is_connected()
 		|| start_offset > start_node.length() || end_offset > end_node.length() { return none }
 	return dom.Range.create_from_boundary_points(start_node, start_offset, end_node, end_offset)
 }

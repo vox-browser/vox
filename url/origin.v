@@ -5,12 +5,15 @@
 // Translation of the Origin type from LibURL/Origin.cpp/Origin.h — an origin is either a tuple
 // (scheme, host, port, domain) or an opaque origin (a nonce and a type). Provides serialize, is_opaque
 // (and is_opaque_file_origin), effective_domain, is_same_origin, and is_same_origin_domain. create_opaque
-// generates a random nonce upstream; here the nonce is supplied explicitly (Origin.opaque). is_same_site
-// needs the Public Suffix List and is out of scope.
+// generates a random nonce upstream; here the nonce is supplied explicitly (Origin.opaque).
 // https://html.spec.whatwg.org/multipage/browsers.html#concept-origin
 module url
 
+import os
 import rand
+
+const reuse_site_suffix = os.getenv('VOX_URL_REUSE_SITE_SUFFIX') != '0'
+const trace_site_classification = os.getenv('VOX_URL_SITE_CLASSIFICATION_DIAGNOSTICS') == '1'
 
 pub struct OriginTuple {
 pub:
@@ -211,6 +214,11 @@ pub fn (origin Origin) is_same_site(other Origin) bool {
 	second := other.as_tuple() or { return false }
 	if !opt_string_eq(first.scheme, second.scheme) {
 		return false
+	}
+	if reuse_site_suffix && first.host == second.host {
+		// Equal hosts produce the same site key. Tuple ports are immaterial.
+		if trace_site_classification { eprintln('Vox site classification: identical host') }
+		return true
 	}
 	first_site_host := if registrable := first.host.registrable_domain() {
 		Host.from_string(registrable)

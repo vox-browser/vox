@@ -103,5 +103,5 @@ pub fn uint8_array_prototype_to_hex(mut vm VM, prototypes PrimitiveObjectPrototy
 		out << u16(hex_digits[byte >> 4])
 		out << u16(hex_digits[byte & 0xf])
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_slice(out)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(out)))
 }

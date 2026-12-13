@@ -30,8 +30,8 @@ fn test_typed_array_same_type_copy_preserves_bytes_offsets_and_independent_fixed
 			&& !target.viewed_buffer.is_shared_array_buffer()
 		assert !target.viewed_buffer.shares_storage_with(buffer)
 		assert target.viewed_buffer.read_bytes(0, 16) == buffer.read_bytes(8, 16)
-		assert math.is_nan(typed_array_get_element(target, CanonicalIndex.create(.index, 0)).number)
-		assert math.signbit(typed_array_get_element(target, CanonicalIndex.create(.index, 1)).number)
+		assert math.is_nan(typed_array_get_element(target, CanonicalIndex.create(.index, 0)).as_double())
+		assert math.signbit(typed_array_get_element(target, CanonicalIndex.create(.index, 1)).as_double())
 		typed_array_set_element(mut vm, mut target, CanonicalIndex.create(.index, 0),
 			Value.from_i32(42))!
 		assert buffer.read_bytes(8, 8) == [u8(0xef), 0xbe, 0xad, 0xde, 0, 0, 0xf8, 0x7f]
@@ -100,7 +100,7 @@ fn test_typed_array_copy_checks_source_bounds_before_allocation_and_content_type
 			assert false
 		} else {
 			if mode == 'prototype throws' {
-				assert thrown_value(err).number == 17
+				assert thrown_value(err).as_double() == 17
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == .type_error
 			}

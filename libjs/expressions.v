@@ -1,9 +1,24 @@
 module libjs
 
+import os
+import platform
+
 // Expression parsing: primary, secondary (binary/postfix), unary, and
 // precedence climbing.
 //
 // Translated from expressions.rs.
+
+// Same-binary memory control for the old eager left operand and boxed names.
+const keep_boxed_secondary_expressions = os.getenv('VOX_LIBJS_KEEP_BOXED_SECONDARY_EXPRESSIONS') != ''
+const early_strict_arguments_check = os.getenv('VOX_LIBJS_EARLY_STRICT_ARGUMENTS_CHECK') != '0'
+
+fn (expression Expression) retain_secondary_operand(eager &Expression) &Expression {
+	if eager != unsafe { nil } { return eager }
+	return &Expression{
+		range: expression.range
+		kind: expression.kind
+	}
+}
 
 enum EscapeMode {
 	// Tagged template literals: invalid escapes produce `undefined` cooked value.
@@ -101,11 +116,11 @@ fn (mut p Parser) parse_expression(min_precedence int, associativity Associativi
 	p.last_primary_was_parenthesized = false
 	expression, should_continue := p.parse_primary_expression(min_precedence, forbidden)
 
-	// Check for freestanding `arguments` references after parse_primary_expression.
-	if expression.kind.tag == .identifier_expr {
-		if id := expression.kind.identifier {
-			if utf16_equals_ascii(id.name.data, 'arguments') && !p.flags.strict_mode
-				&& !p.scope_collector.has_declaration_in_current_function(id.name.data) {
+	// Only sloppy functions need to track references to mapped arguments here.
+	if (!p.flags.strict_mode || !early_strict_arguments_check) && expression.kind.tag == .identifier_expr {
+		if id := expression.kind.identifier() {
+			if utf16_equals_ascii(id.name.as_slice(), 'arguments') && !p.flags.strict_mode
+				&& !p.scope_collector.has_declaration_in_current_function(id.name.as_slice()) {
 				p.scope_collector.set_contains_access_to_arguments_object_in_non_strict_mode()
 			}
 		}
@@ -187,7 +202,7 @@ fn (mut p Parser) parse_comma_expression(start Position, expression Expression, 
 		expressions := take_scratch_list(mut p.expression_scratch, mark)
 		return p.expression(start, ExpressionKind{
 			tag:   .sequence
-			lists: &ExpressionLists{
+			sequence_payload: &SequenceExpressionData{
 				expressions: expressions
 			}
 		})
@@ -245,11 +260,9 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 				call_arguments := p.parse_arguments()
 				return p.expression(after_super, ExpressionKind{
 					tag:             .super_call
-					lists: &ExpressionLists{
-						super_call_data: &SuperCallData{
-							arguments:    call_arguments
-							is_synthetic: false
-						}
+					super_call_payload: &SuperCallData{
+						arguments:    call_arguments
+						is_synthetic: false
 					}
 				}), true
 			} else if p.match_token(.period) || p.match_token(.bracket_open) {
@@ -285,7 +298,7 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 			}
 			return p.expression(start, ExpressionKind{
 				tag:           .big_int_literal
-				lists: &ExpressionLists{
+				big_int_payload: &BigIntExpressionData{
 					big_int_value: value_utf8.bytestr()
 				}
 			}), true
@@ -312,7 +325,7 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 			}
 			return p.expression(after_string, ExpressionKind{
 				tag:          .string_literal
-				string_value: ast_text(str_value)
+				string_payload: ast_text(str_value)
 			}), true
 		}
 		.null_literal {
@@ -346,7 +359,7 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 			}
 			async_token := p.consume_and_check_identifier()
 			id := p.make_identifier(start, Utf16String.from_slice(p.token_value(async_token)))
-			p.scope_collector.register_identifier(id, id.name.data, none)
+			p.scope_collector.register_identifier(id, id.name.as_slice(), none)
 			return p.expression(start, ExpressionKind.identifier_kind(id)), true
 		}
 		.template_literal_start {
@@ -394,14 +407,12 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 				p.consume_token(.paren_close)
 				return p.expression(start, ExpressionKind{
 					tag:       .import_call
-					lists: &ExpressionLists{
-						specifier: &Expression{
-							...specifier
-						}
-						options: if has_options { &Expression{
-							...options_expr
-						} } else { none }
+					left: &Expression{
+						...specifier
 					}
+					right: if has_options { &Expression{
+						...options_expr
+					} } else { unsafe { nil } }
 				}), true
 			} else {
 				p.expected("'.' or '('")
@@ -424,9 +435,7 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 			id := p.parse_private_identifier(start)
 			return p.expression(start, ExpressionKind{
 				tag:                .private_identifier_expr
-				lists: &ExpressionLists{
-					private_identifier: id
-				}
+				private_payload: id
 			}), true
 		}
 		.regex_literal {
@@ -470,7 +479,7 @@ fn (mut p Parser) parse_primary_expression_identifier(start Position, forbidden 
 	id_token := p.consume_and_check_identifier()
 	// One shared copy and key per distinct name (parser_names.v).
 	name := p.names.intern(p.token_value(id_token))
-	id := p.make_identifier(start, name.text)
+	id := p.make_interned_identifier(start, name)
 	p.scope_collector.register_identifier_key(id, name.key, none)
 	return p.expression(start, ExpressionKind.identifier_kind(id)), true
 }
@@ -478,30 +487,42 @@ fn (mut p Parser) parse_primary_expression_identifier(start Position, forbidden 
 fn (mut p Parser) parse_regex_literal(start Position, token Token) Expression {
 	value := p.token_value(token)
 	pattern := if value.len >= 2 {
-		value[1..value.len - 1].clone()
+		Utf16String.from_slice(value[1..value.len - 1])
 	} else {
-		value.clone()
+		Utf16String.from_slice(value)
 	}
-	flags := if p.match_token(.regex_flags) {
+	mut flags := Utf16String{}
+	if p.match_token(.regex_flags) {
 		ftok := p.consume()
-		p.token_value(ftok).clone()
-	} else {
-		[]u16{}
+		flags = Utf16String.from_slice(p.token_value(ftok))
 	}
-	p.validate_regex_flags(flags)
-	_ = p.compile_regex_pattern(pattern, flags)
+	p.validate_regex_literal(pattern, flags, token)
 	return p.expression(start, ExpressionKind{
 		tag:         .regexp_literal
-		lists: &ExpressionLists{
-			regexp_data: &RegExpLiteralData{
-				pattern: Utf16String.from_slice(pattern)
-				flags:   Utf16String.from_slice(flags)
-			}
+		regexp_payload: &RegExpLiteralData{
+			pattern: pattern
+			flags:   flags
 		}
 	})
 }
 
+fn (mut p Parser) validate_regex_literal(pattern Utf16String, flags Utf16String, token Token) {
+	scratch := platform.begin_thread_scratch('RegExp literal validation')
+	defer { scratch.finish() }
+	check_regex_literal_syntax(pattern, flags) or {
+		scratch.leave()
+		p.syntax_error_at('Invalid regular expression: ' + err.msg(), token.line_number, token.line_column)
+	}
+}
+
 fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int, forbidden ForbiddenTokens, lhs_is_parenthesized bool) (Expression, ForbiddenTokens) {
+	// Calls, conditional tails and optional chains already store the left
+	// expression by value. Publish a pointer only for a branch that uses it.
+	eager_lhs := if keep_boxed_secondary_expressions {
+		lhs.retain_secondary_operand(unsafe { nil })
+	} else {
+		unsafe { nil }
+	}
 	start := p.position()
 	tt := p.current_token_type()
 
@@ -517,8 +538,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .binary
 				binary_op: op
-				lhs:       &lhs
-				rhs:       &rhs
+				left:       lhs.retain_secondary_operand(eager_lhs)
+				right:       &rhs
 			}), ForbiddenTokens{}
 		}
 		// === Logical operators ===
@@ -529,8 +550,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .and_op
-				lhs:        &lhs
-				rhs:        &rhs
+				left:        lhs.retain_secondary_operand(eager_lhs)
+				right:        &rhs
 			}), new_forbidden
 		}
 		.double_pipe {
@@ -540,8 +561,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .or_op
-				lhs:        &lhs
-				rhs:        &rhs
+				left:        lhs.retain_secondary_operand(eager_lhs)
+				right:        &rhs
 			}), new_forbidden
 		}
 		.double_question_mark {
@@ -551,8 +572,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .nullish_coalescing
-				lhs:        &lhs
-				rhs:        &rhs
+				left:        lhs.retain_secondary_operand(eager_lhs)
+				right:        &rhs
 			}), new_forbidden
 		}
 		// === Assignment ===
@@ -568,7 +589,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				if pattern := p.synthesize_binding_pattern(lhs.range.start) {
 					// Register synthesized identifiers with the scope collector.
 					for bn in p.pattern_bound_names {
-						p.scope_collector.register_identifier(bn.identifier, bn.name.data, none)
+						p.scope_collector.register_identifier(bn.identifier, bn.name.as_slice(), none)
 					}
 					p.pattern_bound_names = saved_bound_names
 					p.consume()
@@ -577,12 +598,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 						tag:                  .assignment
 						assignment_op:        op
 						lhs_is_parenthesized: lhs_is_parenthesized
-						lists:                &ExpressionLists{
-							assignment_lhs: AssignmentLhsPattern{
-								pattern: pattern
-							}
-						}
-						rhs:                  &rhs
+						binding_payload: &BindingPattern{...pattern}
+						right:                  &rhs
 					}), ForbiddenTokens{}
 				} else {
 					p.pattern_bound_names = saved_bound_names
@@ -594,8 +611,9 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				p.syntax_error('Invalid left-hand side in assignment')
 			}
 			if lhs.kind.tag == .identifier_expr {
-				if id := lhs.kind.identifier {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+				id := lhs.kind.identifier_payload
+				if id != unsafe { nil } {
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			p.consume()
@@ -604,12 +622,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				tag:                  .assignment
 				assignment_op:        op
 				lhs_is_parenthesized: lhs_is_parenthesized
-				lists:                &ExpressionLists{
-					assignment_lhs: AssignmentLhsExpression{
-						expression: &lhs
-					}
-				}
-				rhs:                  &rhs
+				left: lhs.retain_secondary_operand(eager_lhs)
+				right:                  &rhs
 			}), ForbiddenTokens{}
 		}
 		// === Ternary ===
@@ -622,27 +636,37 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			property_start := p.position()
 			if p.match_token(.private_identifier) {
 				id := p.parse_private_identifier(property_start)
-				property := p.expression(property_start, ExpressionKind{
-					tag:                .private_identifier_expr
-					lists: &ExpressionLists{
-						private_identifier: id
+				boxed := if keep_boxed_secondary_expressions {
+					&Expression{
+						range: id.range
+						kind: ExpressionKind{tag: .private_identifier_expr, private_payload: id}
 					}
-				})
+				} else {
+					unsafe { nil }
+				}
 				return p.expression(start, ExpressionKind{
-					tag:      .member
-					object:   &lhs
-					property: &property
-					computed: false
+					tag: .member
+					left: lhs.retain_secondary_operand(eager_lhs)
+					right: boxed
+					private_member: true
+					private_payload: id
 				}), ForbiddenTokens{}
 			} else if p.match_identifier_name() {
 				mem_token := p.consume()
-				property := p.expression(property_start, ExpressionKind.identifier_kind(p.make_identifier(property_start,
-					p.names.intern(p.token_value(mem_token)).text)))
+				id := p.make_interned_identifier(property_start, p.names.intern(p.token_value(mem_token)))
+				boxed := if keep_boxed_secondary_expressions {
+					&Expression{
+						range: p.range_from(property_start)
+						kind: ExpressionKind.identifier_kind(id)
+					}
+				} else {
+					unsafe { nil }
+				}
 				return p.expression(start, ExpressionKind{
-					tag:      .member
-					object:   &lhs
-					property: &property
-					computed: false
+					tag: .member
+					left: lhs.retain_secondary_operand(eager_lhs)
+					right: boxed
+					identifier_payload: id
 				}), ForbiddenTokens{}
 			} else {
 				p.expected('property name')
@@ -656,8 +680,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			p.consume_token(.bracket_close)
 			return p.expression(start, ExpressionKind{
 				tag:      .member
-				object:   &lhs
-				property: &property
+				left:   lhs.retain_secondary_operand(eager_lhs)
+				right: &property
 				computed: true
 			}), ForbiddenTokens{}
 		}
@@ -677,15 +701,16 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				p.syntax_error('Invalid left-hand side in postfix operation')
 			}
 			if lhs.kind.tag == .identifier_expr {
-				if id := lhs.kind.identifier {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+				id := lhs.kind.identifier_payload
+				if id != unsafe { nil } {
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			p.consume()
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .increment
-				argument:  &lhs
+				left:  lhs.retain_secondary_operand(eager_lhs)
 				prefixed:  false
 			}), ForbiddenTokens{}
 		}
@@ -694,15 +719,16 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				p.syntax_error('Invalid left-hand side in postfix operation')
 			}
 			if lhs.kind.tag == .identifier_expr {
-				if id := lhs.kind.identifier {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+				id := lhs.kind.identifier_payload
+				if id != unsafe { nil } {
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			p.consume()
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .decrement
-				argument:  &lhs
+				left:  lhs.retain_secondary_operand(eager_lhs)
 				prefixed:  false
 			}), ForbiddenTokens{}
 		}
@@ -728,14 +754,14 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 				p.syntax_error('Invalid left-hand side in prefix operation')
 			}
 			if expression.kind.tag == .identifier_expr {
-				if id := expression.kind.identifier {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+				if id := expression.kind.identifier() {
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .increment
-				argument:  &expression
+				left:  &expression
 				prefixed:  true
 			})
 		}
@@ -746,14 +772,14 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 				p.syntax_error('Invalid left-hand side in prefix operation')
 			}
 			if expression.kind.tag == .identifier_expr {
-				if id := expression.kind.identifier {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+				if id := expression.kind.identifier() {
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .decrement
-				argument:  &expression
+				left:  &expression
 				prefixed:  true
 			})
 		}
@@ -772,7 +798,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			return p.expression(start, ExpressionKind{
 				tag:      .unary
 				unary_op: op
-				operand:  &expression
+				left:  &expression
 			})
 		}
 		.delete_kw {
@@ -784,7 +810,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 					rhs_start.line, rhs_start.column)
 			}
 			if expression.kind.tag == .member {
-				if prop := expression.kind.property {
+				if prop := expression.member_property() {
 					if prop.kind.tag == .private_identifier_expr {
 						p.syntax_error('Private fields cannot be deleted')
 					}
@@ -793,7 +819,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			return p.expression(start, ExpressionKind{
 				tag:      .unary
 				unary_op: .delete_op
-				operand:  &expression
+				left:  &expression
 			})
 		}
 		else {
@@ -842,7 +868,7 @@ fn (mut p Parser) parse_new_expression() Expression {
 		mut base := callee
 		for {
 			if base.kind.tag == .member {
-				if object := base.kind.object { base = *object } else { break }
+				if object := base.kind.object() { base = *object } else { break }
 			} else if base.kind.tag == .tagged_template_literal {
 				if tag := base.kind.tag_expr() { base = *tag } else { break }
 			} else { break }
@@ -856,7 +882,7 @@ fn (mut p Parser) parse_new_expression() Expression {
 		call_arguments := p.parse_arguments()
 		return p.expression(start, ExpressionKind{
 			tag:       .new_expr
-			call_data: &CallExpressionData{
+			call_payload: &CallExpressionData{
 				callee:    callee
 				arguments: call_arguments
 			}
@@ -864,7 +890,7 @@ fn (mut p Parser) parse_new_expression() Expression {
 	} else {
 		return p.expression(start, ExpressionKind{
 			tag:       .new_expr
-			call_data: &CallExpressionData{
+			call_payload: &CallExpressionData{
 				callee: callee
 			}
 		})
@@ -877,8 +903,8 @@ fn (mut p Parser) parse_call_expression(callee Expression) Expression {
 	call_arguments := p.parse_arguments()
 	// Check for direct call to eval.
 	if callee.kind.tag == .identifier_expr {
-		if id := callee.kind.identifier {
-			if utf16_equals_ascii(id.name.data, 'eval') {
+		if id := callee.kind.identifier() {
+			if utf16_equals_ascii(id.name.as_slice(), 'eval') {
 				p.scope_collector.set_contains_direct_call_to_eval()
 				p.scope_collector.set_uses_this()
 			}
@@ -886,7 +912,7 @@ fn (mut p Parser) parse_call_expression(callee Expression) Expression {
 	}
 	return p.expression(start, ExpressionKind{
 		tag:       .call
-		call_data: &CallExpressionData{
+		call_payload: &CallExpressionData{
 			callee:    callee
 			arguments: call_arguments
 		}
@@ -955,8 +981,8 @@ fn (mut p Parser) parse_optional_chain(start Position, base Expression) Expressi
 						property_start := p.position()
 						mem_token := p.consume()
 						references << OptionalChainMemberRef{
-							identifier: p.make_identifier(property_start,
-								p.names.intern(p.token_value(mem_token)).text)
+							identifier: p.make_interned_identifier(property_start,
+								p.names.intern(p.token_value(mem_token)))
 							mode:       .optional
 						}
 					} else {
@@ -984,7 +1010,7 @@ fn (mut p Parser) parse_optional_chain(start Position, base Expression) Expressi
 				property_start := p.position()
 				mem_token := p.consume()
 				references << OptionalChainMemberRef{
-					identifier: p.make_identifier(property_start, p.names.intern(p.token_value(mem_token)).text)
+					identifier: p.make_interned_identifier(property_start, p.names.intern(p.token_value(mem_token)))
 					mode:       .not_optional
 				}
 			} else {
@@ -1013,11 +1039,9 @@ fn (mut p Parser) parse_optional_chain(start Position, base Expression) Expressi
 
 	return p.expression(start, ExpressionKind{
 		tag: .optional_chain
-		lists: &ExpressionLists{
-			optional_chain_data: &OptionalChainData{
-				base:       base
-				references: references
-			}
+		optional_chain_payload: &OptionalChainData{
+			base:       base
+			references: references
 		}
 	})
 }
@@ -1049,7 +1073,7 @@ fn (mut p Parser) parse_yield_expression(forbidden ForbiddenTokens) Expression {
 		argument := p.parse_expression(precedence_assignment, .right, forbidden)
 		return p.expression(start, ExpressionKind{
 			tag:           .yield_expr
-			argument:      &argument
+			left:      &argument
 			is_yield_from: is_yield_from
 		})
 	} else {
@@ -1073,7 +1097,7 @@ fn (mut p Parser) parse_await_expression() Expression {
 	p.scope_collector.set_contains_await_expression()
 	return p.expression(start, ExpressionKind{
 		tag:     .await_expr
-		operand: &argument
+		left: &argument
 	})
 }
 
@@ -1114,7 +1138,7 @@ fn (mut p Parser) parse_object_expression() Expression {
 	properties := take_scratch_list(mut p.property_scratch, mark)
 	return p.expression(start, ExpressionKind{
 		tag:   .object_expr
-		lists: &ExpressionLists{
+		object_payload: &ObjectExpressionData{
 			object_properties: properties
 		}
 	})
@@ -1239,7 +1263,7 @@ fn (mut p Parser) parse_object_property(obj_start Position) ObjectProperty {
 	if p.match_token(.equals) && is_identifier {
 		if kv := key_value {
 			id := p.make_identifier(obj_start, kv.clone())
-			p.scope_collector.register_identifier(id, id.name.data, none)
+			p.scope_collector.register_identifier(id, id.name.as_slice(), none)
 			value := p.expression(obj_start, ExpressionKind.identifier_kind(id))
 			p.consume() // consume '='
 			p.syntax_error('Invalid property in object literal')
@@ -1260,12 +1284,12 @@ fn (mut p Parser) parse_object_property(obj_start Position) ObjectProperty {
 	// Shorthand property: { x }
 	if is_identifier {
 		if kv := key_value {
-			if p.flags.strict_mode && is_strict_reserved_word(kv.data) {
-				name_str := string_from_utf16_lossy(kv.data)
+			if p.flags.strict_mode && is_strict_reserved_word(kv.as_slice()) {
+				name_str := string_from_utf16_lossy(kv.as_slice())
 				p.syntax_error("'${name_str}' is a reserved keyword")
 			}
 			id := p.make_identifier(obj_start, kv)
-			p.scope_collector.register_identifier(id, id.name.data, none)
+			p.scope_collector.register_identifier(id, id.name.as_slice(), none)
 			value := p.expression(obj_start, ExpressionKind.identifier_kind(id))
 			return ObjectProperty{
 				range:         p.range_from(obj_start)
@@ -1324,10 +1348,10 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 					p.flags.string_legacy_octal_escape_sequence_in_scope = true
 				}
 			}
-			is_proto := utf16_equals(str_value.data, proto_name)
+			is_proto := utf16_equals(str_value.as_slice(), proto_name)
 			expression := p.expression(after_string, ExpressionKind{
 				tag:          .string_literal
-				string_value: ast_text(str_value.clone())
+				string_payload: ast_text(str_value.clone())
 			})
 			return PropertyKey{
 				expression: expression
@@ -1357,7 +1381,7 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 			}
 			expression := p.expression(start, ExpressionKind{
 				tag:           .big_int_literal
-				lists: &ExpressionLists{
+				big_int_payload: &BigIntExpressionData{
 					big_int_value: value_utf8.bytestr()
 				}
 			})
@@ -1368,17 +1392,15 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 		.private_identifier {
 			pi_token := p.consume()
 			value := Utf16String.from_slice(p.token_value(pi_token))
-			if utf16_equals_ascii(value.data, '#constructor') {
+			if utf16_equals_ascii(value.as_slice(), '#constructor') {
 				p.syntax_error("Private property with name '#constructor' is not allowed")
 			}
 			key_start := start
 			expression := p.expression(key_start, ExpressionKind{
 				tag:                .private_identifier_expr
-				lists: &ExpressionLists{
-					private_identifier: &PrivateIdentifier{
-						range: p.range_from(key_start)
-						name:  value.clone()
-					}
+				private_payload: &PrivateIdentifier{
+					range: p.range_from(key_start)
+					name:  value.clone()
 				}
 			})
 			return PropertyKey{
@@ -1391,12 +1413,13 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 				is_ident := p.match_identifier()
 				id_token := p.consume_property_key_token()
 				// Object keys repeat as often as identifiers; share one copy per name.
-				value := p.names.intern(p.token_value(id_token)).text
-				is_proto := utf16_equals(value.data, proto_name)
+				name := p.names.intern(p.token_value(id_token))
+				value := *name.text
+				is_proto := utf16_equals(value.as_slice(), proto_name)
 				key_start := start
 				expression := p.expression(key_start, ExpressionKind{
 					tag:          .string_literal
-					string_value: ast_text(value)
+					string_payload: name.text
 				})
 				return PropertyKey{
 					expression:    expression
@@ -1409,7 +1432,6 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 				p.consume_property_key_token()
 				expression := p.expression(start, ExpressionKind{
 					tag:          .string_literal
-					string_value: unsafe { nil }
 				})
 				return PropertyKey{
 					expression: expression
@@ -1436,7 +1458,7 @@ fn (mut p Parser) parse_array_expression() Expression {
 			// C++ uses the array's rule_start ([ position) for SpreadExpression.
 			p.element_scratch << ?Expression(p.expression(start, ExpressionKind{
 				tag:     .spread
-				operand: &expression
+				left: &expression
 			}))
 		} else {
 			p.element_scratch << ?Expression(p.parse_assignment_expression())
@@ -1451,7 +1473,7 @@ fn (mut p Parser) parse_array_expression() Expression {
 	elements := take_scratch_list(mut p.element_scratch, mark)
 	return p.expression(start, ExpressionKind{
 		tag:   .array_expr
-		lists: &ExpressionLists{
+		array_payload: &ArrayExpressionData{
 			array_elements: elements
 		}
 	})
@@ -1464,13 +1486,11 @@ fn (mut p Parser) parse_tagged_template_literals(tag_start Position, expression_
 		template := p.parse_template_literal(true)
 		expression = p.expression(tag_start, ExpressionKind{
 			tag:                   .tagged_template_literal
-			lists: &ExpressionLists{
-				tag_expr: &Expression{
-					...expression
-				}
-				template_literal_expr: &Expression{
-					...template
-				}
+			left: &Expression{
+				...expression
+			}
+			right: &Expression{
+				...template
 			}
 		})
 	}
@@ -1491,7 +1511,6 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 		}
 		expressions << p.expression(start, ExpressionKind{
 			tag:          .string_literal
-			string_value: unsafe { nil }
 		})
 	}
 
@@ -1511,7 +1530,7 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 				if cooked_val := cooked {
 					expressions << p.expression(string_pos, ExpressionKind{
 						tag:          .string_literal
-						string_value: ast_text(cooked_val)
+						string_payload: ast_text(cooked_val)
 					})
 				} else {
 					// C++ uses rule_start (template literal start) for NullLiteral.
@@ -1526,7 +1545,7 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 				}
 				expressions << p.expression(string_pos, ExpressionKind{
 					tag:          .string_literal
-					string_value: ast_text(value)
+					string_payload: ast_text(value)
 				})
 			}
 		} else if p.match_token(.template_literal_expr_start) {
@@ -1538,7 +1557,6 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 			if !p.match_token(.template_literal_string) {
 				expressions << p.expression(start, ExpressionKind{
 					tag:          .string_literal
-					string_value: unsafe { nil }
 				})
 				if is_tagged {
 					raw_strings << Utf16String.new()
@@ -1554,11 +1572,9 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 
 	return p.expression(start, ExpressionKind{
 		tag:           .template_literal
-		lists: &ExpressionLists{
-			template_data: &TemplateLiteralData{
-				expressions: expressions
-				raw_strings: raw_strings
-			}
+		template_payload: &TemplateLiteralData{
+			expressions: expressions
+			raw_strings: raw_strings
 		}
 	})
 }
@@ -1616,10 +1632,8 @@ fn process_escape_sequences_impl(input []u16, mode EscapeMode) EscapeResult {
 		}
 	}
 
-	mut result := Utf16String{
-		data: []u16{cap: input.len}
-	}
-	result.data << input[..first_special]
+	mut result := []u16{cap: input.len}
+	result << input[..first_special]
 	mut has_legacy_octal := false
 	mut malformed_hex := false
 	mut malformed_unicode := false
@@ -1648,83 +1662,83 @@ fn process_escape_sequences_impl(input []u16, mode EscapeMode) EscapeResult {
 			i++
 			c := input[i]
 			if c == n_ch {
-				result.data << ch(`\n`)
+				result << ch(`\n`)
 			} else if c == r_ch {
-				result.data << ch(`\r`)
+				result << ch(`\r`)
 			} else if c == t_ch {
-				result.data << ch(`\t`)
+				result << ch(`\t`)
 			} else if c == b_ch {
-				result.data << u16(8)
+				result << u16(8)
 			} else if c == f_ch {
-				result.data << u16(12)
+				result << u16(12)
 			} else if c == v_ch {
-				result.data << u16(11)
+				result << u16(11)
 			} else if c == zero {
 				if mode == .tagged_template {
 					if i + 1 < input.len && (is_octal_char(input[i + 1])
 						|| input[i + 1] == eight || input[i + 1] == nine) {
 						return EscapeResult{
-							value:  result
+							value:  Utf16String.from_units(result)
 							failed: true
 						}
 					}
-					result.data << u16(0)
+					result << u16(0)
 				} else if i + 1 < input.len && is_octal_char(input[i + 1]) {
 					has_legacy_octal = true
 					val, consumed := parse_octal_escape(input, i)
-					result.data << val
+					result << val
 					i += consumed
 				} else if i + 1 < input.len && (input[i + 1] == eight || input[i + 1] == nine) {
 					has_legacy_octal = true
-					result.data << u16(0)
+					result << u16(0)
 				} else {
-					result.data << u16(0)
+					result << u16(0)
 				}
 			} else if c >= one && c <= seven {
 				if mode == .tagged_template {
 					return EscapeResult{
-						value:  result
+						value:  Utf16String.from_units(result)
 						failed: true
 					}
 				}
 				has_legacy_octal = true
 				val, consumed := parse_octal_escape(input, i)
-				result.data << val
+				result << val
 				i += consumed
 			} else if c == eight || c == nine {
 				if mode == .tagged_template {
 					return EscapeResult{
-						value:  result
+						value:  Utf16String.from_units(result)
 						failed: true
 					}
 				}
 				has_legacy_octal = true
-				result.data << input[i]
+				result << input[i]
 			} else if c == x_ch {
 				if advance, hex_ch := parse_hex_escape(input, i) {
-					result.data << hex_ch
+					result << hex_ch
 					i += advance
 				} else if mode == .tagged_template {
 					return EscapeResult{
-						value:  result
+						value:  Utf16String.from_units(result)
 						failed: true
 					}
 				} else {
 					malformed_hex = true
-					result.data << input[i]
+					result << input[i]
 				}
 			} else if c == u_ch {
 				if advance, code_point := parse_unicode_escape(input, i) {
-					push_code_point(mut result.data, code_point)
+					push_code_point(mut result, code_point)
 					i += advance
 				} else if mode == .tagged_template {
 					return EscapeResult{
-						value:  result
+						value:  Utf16String.from_units(result)
 						failed: true
 					}
 				} else {
 					malformed_unicode = true
-					result.data << input[i]
+					result << input[i]
 				}
 			} else if c == lf {
 				// line continuation
@@ -1735,21 +1749,21 @@ fn process_escape_sequences_impl(input []u16, mode EscapeMode) EscapeResult {
 			} else if c == ls || c == ps {
 				// skip LS/PS
 			} else {
-				result.data << c
+				result << c
 			}
 		} else if input[i] == ch(`\r`) {
 			// Normalize \r\n and bare \r to \n per spec (12.9.6).
-			result.data << ch(`\n`)
+			result << ch(`\n`)
 			if i + 1 < input.len && input[i + 1] == ch(`\n`) {
 				i++
 			}
 		} else {
-			result.data << input[i]
+			result << input[i]
 		}
 		i++
 	}
 	return EscapeResult{
-		value:             result
+		value:             Utf16String.from_units(result)
 		has_legacy_octal:  has_legacy_octal
 		malformed_hex:     malformed_hex
 		malformed_unicode: malformed_unicode
@@ -1854,7 +1868,7 @@ fn (mut p Parser) try_parse_arrow_function_expression_impl(expect_parens bool, i
 			&& (is_async || p.program_type == .module || p.flags.in_class_static_init_block) {
 			p.syntax_error("'await' is a reserved identifier in async functions")
 		}
-		binding := Identifier.new(p.range_from(start), name.text)
+		binding := p.make_interned_identifier(start, name)
 		parsed = ParsedParameters{
 			parameters:      [
 				FunctionParameter{
@@ -1943,13 +1957,13 @@ fn (mut p Parser) try_parse_arrow_function_expression_impl(expect_parens bool, i
 		expression := p.parse_expression(precedence_assignment, .right, forbidden)
 		return_statement := Statement.new(p.range_from(start), StatementKind{
 			tag:        .return_stmt
-			return_arg: &expression
+			expression_: &expression
 		})
 		scope := ScopeData.shared_with_children([return_statement])
 		p.scope_collector.set_scope_node(scope)
 		body := Statement.new(p.range_from(start), StatementKind{
 			tag:            .function_body
-			scope:          scope
+			scope_payload:          scope
 			in_strict_mode: p.flags.strict_mode
 		})
 
@@ -2159,22 +2173,20 @@ fn push_code_point(mut result []u16, code_point u32) {
 }
 
 fn raw_template_value(raw []u16) Utf16String {
-	mut result := Utf16String{
-		data: []u16{cap: raw.len}
-	}
+	mut result := []u16{cap: raw.len}
 	mut i := 0
 	for i < raw.len {
 		if raw[i] == ch(`\r`) {
-			result.data << ch(`\n`)
+			result << ch(`\n`)
 			if i + 1 < raw.len && raw[i + 1] == ch(`\n`) {
 				i++
 			}
 		} else {
-			result.data << raw[i]
+			result << raw[i]
 		}
 		i++
 	}
-	return result
+	return Utf16String.from_units(result)
 }
 
 fn token_to_binary_op(tt TokenType) BinaryOp {
@@ -2274,19 +2286,13 @@ fn parse_numeric_value(value []u16) f64 {
 }
 
 fn parse_integer_with_radix(digits string, radix u32) f64 {
-	mut result := f64(0)
-	for c in digits.bytes() {
-		mut d := u32(0)
-		if c >= `0` && c <= `9` {
-			d = u32(c - `0`)
-		} else if c >= `a` && c <= `f` {
-			d = u32(c - `a` + 10)
-		} else if c >= `A` && c <= `F` {
-			d = u32(c - `A` + 10)
-		} else {
-			continue
-		}
-		result = result * f64(radix) + f64(d)
+	// Keep the significant bits and a sticky remainder, then round once.
+	// Accumulating in f64 rounds each step of a long non-decimal literal.
+	bits_per_digit := match radix {
+		2 { 1 }
+		8 { 3 }
+		16 { 4 }
+		else { panic('unexpected numeric literal radix') }
 	}
-	return result
+	return power_of_two_radix_digits_to_f64(digits.bytes().map(u16(it)), int(radix), bits_per_digit)
 }

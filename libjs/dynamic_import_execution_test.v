@@ -70,14 +70,14 @@ fn test_dynamic_import_waits_for_deferred_root_and_dependency_fetch_completion()
 	fixture.deferred = true
 	dynamic_import_eval(mut fixture.vm, 'var answer=0;import("./dep.js").then(ns=>answer=ns.value)')!
 	assert fixture.pending.len == 1
-	assert dynamic_import_eval(mut fixture.vm, 'answer')!.number == 0
+	assert dynamic_import_eval(mut fixture.vm, 'answer')!.as_double() == 0
 	root := fixture.pending[0]; fixture.pending.delete(0); fixture.complete(root)
 	fixture.vm.run_queued_promise_jobs()
 	assert fixture.pending.len == 1
-	assert dynamic_import_eval(mut fixture.vm, 'answer')!.number == 0
+	assert dynamic_import_eval(mut fixture.vm, 'answer')!.as_double() == 0
 	leaf := fixture.pending[0]; fixture.pending.delete(0); fixture.complete(leaf)
 	fixture.vm.run_queued_promise_jobs()
-	assert dynamic_import_eval(mut fixture.vm, 'answer')!.number == 42
+	assert dynamic_import_eval(mut fixture.vm, 'answer')!.as_double() == 42
 	assert fixture.vm.take_promise_job_errors().len == 0
 }
 
@@ -126,7 +126,7 @@ fn test_dynamic_import_uses_intrinsic_promise_and_respects_the_default_filesyste
 	dynamic_import_eval(mut vm, 'var rejected=false;import("./never-read.js").catch(e=>rejected=true)')!
 	assert dynamic_import_eval(mut vm, 'rejected')!.as_bool()
 	assert !vm.dynamic_imports_allowed() && vm.loaded_modules.len == 0
-	assert dynamic_import_eval(mut vm, 'var changed=1;false&&import("./not-requested.js");changed')!.number == 1
+	assert dynamic_import_eval(mut vm, 'var changed=1;false&&import("./not-requested.js");changed')!.as_double() == 1
 }
 
 fn test_cached_dynamic_import_and_module_bodies_run_with_compiler_disabled() {
@@ -137,7 +137,7 @@ fn test_cached_dynamic_import_and_module_bodies_run_with_compiler_disabled() {
 		fixture.vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		fixture.vm.diagnose_native_code(true)!
 		dynamic_import_eval(mut fixture.vm, 'var answer=0;import("./dep.js").then(ns=>answer=ns.value)')!
-		assert fixture.vm.realm().global_object_record().get(mut fixture.vm, PropertyName.from_str('answer'))!.number == 42
+		assert fixture.vm.realm().global_object_record().get(mut fixture.vm, PropertyName.from_str('answer'))!.as_double() == 42
 		activity := fixture.vm.diagnose_native_code(false)!
 		stats := fixture.vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits >= 3 && stats.compiler_invocations == 0 && activity.entries >= 3 }

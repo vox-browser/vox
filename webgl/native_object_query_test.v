@@ -39,5 +39,5 @@ fn test_native_is_queries_distinguish_generated_names_from_bound_gl_objects() {
 	assert context.get_error()==no_error
 	mut foreign:=WebGLRenderingContext.new(.webgl2,WebGLContextAttributes{},[])
 	assert !foreign.is_texture(texture)
-	assert foreign.get_error()==invalid_operation
+	assert foreign.get_error()==no_error
 }

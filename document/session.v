@@ -24,6 +24,7 @@ enum DocumentSessionState {
 struct DocumentSession {
 	BrowserMediaOwner
 mut:
+	youtube ?&YouTubePage
 	state                 DocumentSessionState
 	document              &dom.Document      = unsafe { nil }
 	js_runtime            &browserjs.Runtime = unsafe { nil }
@@ -48,6 +49,9 @@ mut:
 	resource_cache                  map[string]PreloadedResource
 	background_resource_jobs        int
 	background_resource_pending     map[string]bool
+	// Script-inserted stylesheets requested after the load event, which
+	// a matched-endpoint capture does not wait for (capture/ready_selector.v).
+	post_load_stylesheet_requests map[string]bool
 	script_stylesheet_requests      map[string]bool
 	script_stylesheet_links         map[dom.UniqueNodeID]string
 	script_stylesheet_responses     map[string]PreloadedResource
@@ -66,6 +70,10 @@ mut:
 	pending_editing_scroll ?&dom.InputEventsTarget
 	hovered_link           string
 	initial_layout_pending bool
+	// initial/image_completions.v: background results are being adopted
+	// for the first geometry, which relayout() is about to build.
+	adopting_initial_background_results bool
+	initial_script_layout_deadline_ns i64
 	document_presented     bool
 
 	// Adopted geometry and the exact recording lease belong to the session.

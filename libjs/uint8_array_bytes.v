@@ -11,7 +11,7 @@ pub:
 
 pub fn validate_uint8_array(mut vm VM, prototypes PrimitiveObjectPrototypes) !&TypedArray {
 	object := vm.this_value().to_object_with_prototypes(mut vm, prototypes)!
-	array := object.typed_array or {
+	array := object.exotic_object_slots().typed_array or {
 		return vm.throw_error_type(.type_error, .not_an_object_of_type, 'Uint8Array')
 	}
 

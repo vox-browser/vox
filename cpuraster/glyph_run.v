@@ -51,7 +51,7 @@ pub:
 // Binds a successful check and its coordinate bounds to one exact view.
 // Keep the positions alive and immutable through replay.
 pub struct GlyphPositionValidation {
-	data  voidptr
+	data  voidptr = unsafe { nil }
 	count int
 	bounds Rect
 }
@@ -1205,7 +1205,7 @@ mut:
 	invertible bool
 	// The CoreText font's size when it is made on first need.
 	text_size f64
-	font      voidptr
+	font      voidptr = unsafe { nil }
 	deferred  bool
 	table     []u8
 	smoothing int = 2

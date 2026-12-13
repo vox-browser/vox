@@ -312,6 +312,11 @@ pub fn (mut handler EventHandler) fire_text_input_event(data string) EventResult
 		if focused.cancel_keyboard {
 			return .cancelled
 		}
+		if node := focused.node {
+			if !dispatch_editing_text_input(node.document(), data) {
+				return .cancelled
+			}
+		}
 	}
 	return .accepted
 }

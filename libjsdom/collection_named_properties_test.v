@@ -17,6 +17,14 @@ fn test_collection_prototype_names_hide_native_names_without_override_builtins()
 	assert stream_eval(mut vm, 'var p=document.createElement("div"),a=document.createElement("span"),b=document.createElement("span");a.id="length";b.id="item";p.append(a,b);var c=p.children;c.length===2&&typeof c.item==="function"&&c.namedItem("length")===a&&c.namedItem("item")===b&&Object.getOwnPropertyDescriptor(c,"length")===undefined&&!Reflect.ownKeys(c).includes("length")&&!Reflect.defineProperty(c,"length",{value:9})')!.as_bool()
 }
 
+// The shortcut for names an ordinary prototype defines leaves exotic holders
+// to the full order: a Proxy prototype still sees the lookup.
+fn test_collection_prototype_name_shortcut_keeps_proxy_and_plain_holder_order() {
+	mut host, mut vm := text_encoding_fixture()!
+	defer { host.close() }
+	assert stream_eval(mut vm, 'var p=document.createElement("div"),a=document.createElement("span"),b=document.createElement("span");a.id="length";b.id="foo";p.append(a,b);var c=p.children,seen=[];Object.setPrototypeOf(c,new Proxy(HTMLCollection.prototype,{getOwnPropertyDescriptor(t,k){seen.push(k);return Reflect.getOwnPropertyDescriptor(t,k)}}));var viaProxy=c.length===2&&seen.includes("length");var mid=Object.create(HTMLCollection.prototype);mid.foo=5;Object.setPrototypeOf(c,mid);var shadowed=c.foo===5&&c.length===2&&c.namedItem("foo")===b;delete mid.foo;viaProxy&&shadowed&&c.foo===b')!.as_bool()
+}
+
 fn test_collection_owned_expandos_hide_later_native_names_until_deleted() {
 	mut host, mut vm := text_encoding_fixture()!
 	defer { host.close() }
@@ -53,6 +61,12 @@ fn test_form_named_properties_override_builtins_while_setters_keep_idl_behavior(
 	assert stream_eval(mut vm, 'var f=document.createElement("form"),a=document.createElement("input"),b=document.createElement("input"),c=document.createElement("input");a.name="action";b.name="elements";c.name="submit";f.append(a,b,c);document.body.appendChild(f);var getter=Object.getOwnPropertyDescriptor(HTMLFormElement.prototype,"elements").get;f.action="/changed";f.action===a&&f.elements===b&&f.submit===c&&f.getAttribute("action")==="/changed"&&getter.call(f).length===3&&!Reflect.deleteProperty(f,"action")&&!Reflect.defineProperty(f,"action",{value:7})')!.as_bool()
 }
 
+fn test_form_named_lookup_observes_unmaterialized_associations_after_an_attribute_change() {
+	mut host, mut vm := text_encoding_fixture()!
+	defer { host.close() }
+	assert stream_eval(mut vm, 'var f=document.createElement("form"),outside=document.createElement("input");f.id="start";outside.setAttribute("name","action");outside.setAttribute("form","end");document.body.append(outside,f);var builtin=f.action;f.setAttribute("class","ready");var before=typeof builtin==="string"&&f.action===builtin;f.id="end";outside.setAttribute("type","image");var excluded=typeof f.action==="string";outside.setAttribute("type","text");before&&excluded&&f.action===outside')!.as_bool()
+}
+
 fn test_form_past_names_survive_rename_but_leave_with_the_control_owner() {
 	mut host, mut vm := text_encoding_fixture()!
 	defer { host.close() }
@@ -85,7 +99,7 @@ fn test_named_collection_records_survive_transient_arena_reset() {
 	stream_eval(mut vm, 'var f=document.createElement("form"),a=document.createElement("input");a.name="field";f.appendChild(a);document.body.appendChild(f);var c=f.elements;f.field===a&&c.field===a')!
 	arena.leave(entry)
 	for _, object in host.wrappers {
-		if metadata := object.legacy_platform_object {
+		if metadata := object.exotic_object_slots().legacy_platform_object {
 			if native := metadata.named_properties { if native is FormElementProperties { assert !arena.contains(native) } }
 		}
 	}

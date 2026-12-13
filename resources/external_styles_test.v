@@ -3,6 +3,7 @@ module main
 import css
 import dom
 import html
+import platform
 
 fn external_styles_test_document(markup string) &dom.Document {
 	address := dom.URL{ value: 'https://styles.test/board/' }
@@ -122,4 +123,51 @@ fn test_preferred_stylesheet_set_discovery_observes_late_titles_and_reordering()
 	assert preferred_style_sheet_set_name(root) == ''
 	second.set_attribute_value('title', 'Restored')
 	assert preferred_style_sheet_set_name(root) == 'Restored'
+}
+
+fn test_parser_stylesheet_link_discovery_observes_attributes_and_tree_order() {
+	mut document := external_styles_test_document('<!doctype html><head><link id="first"><link id="second"></head><body><span></span></body>')
+	document.enable_native_storage()
+	defer { document.release_native_storage() }
+	defer { document.finalize() }
+	mut discovery := ParserStylesheetLinkDiscovery{}
+	mut first := document.get_element_by_id('first') or { panic('first') }
+	second := document.get_element_by_id('second') or { panic('second') }
+	temporary := platform.begin_thread_scratch('parser stylesheet link discovery test')
+	links := discovery.links_in(document)
+	temporary.finish()
+	assert links.map(it.get_attribute_value('id')) == ['first', 'second']
+	version := document.light_dom_link_version()
+	body := document.body() or { panic('body') }
+	unrelated := document.create_element('span')!
+	mut body_node := body.as_node()
+	body_node.append_child(unrelated.as_node())!
+	if !dom.retain_unpruned_tag_queries && dom.tag_query_bit('link') != dom.tag_query_bit('span') {
+		assert document.light_dom_link_version() == version
+		assert voidptr(discovery.links_in(document).data) == voidptr(links.data)
+	}
+
+	first.set_attribute_value('href', '//cdn.styles.test/late.css')
+	first.set_attribute_value('rel', 'stylesheet')
+	assert discovery.install(document, document.base_url().serialize(),
+		external_styles_test_resources(['late'])) == []
+	assert css.style_sheet_for_owner_node(document, first) != none
+	assert css.style_sheet_for_owner_node(document, second) == none
+
+	mut head := first.as_node().parent() or { panic('head') }
+	head.append_child(first.as_node())!
+	assert discovery.links_in(document).map(it.get_attribute_value('id')) == ['second', 'first']
+	head.remove_child(second.as_node())!
+	assert discovery.links_in(document).map(it.get_attribute_value('id')) == ['first']
+
+	fragment := document.create_document_fragment()
+	mut fragment_node := fragment.as_node()
+	mut nested := document.create_element('div')!
+	mut nested_node := nested.as_node()
+	mut inserted := document.create_element('link')!
+	inserted.set_attribute_value('id', 'inserted')
+	nested_node.append_child(inserted.as_node())!
+	fragment_node.append_child(nested_node)!
+	body_node.append_child(fragment_node)!
+	assert discovery.links_in(document).map(it.get_attribute_value('id')) == ['first', 'inserted']
 }

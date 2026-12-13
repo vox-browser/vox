@@ -55,7 +55,7 @@ pub fn (mut host ImageHost) install(mut runtime Runtime) ! {
 	}, fn [host_handle] (registry &CanvasElementRegistry) {
 		host := unsafe { &ImageHost(host_handle) }
 		for key, element in host.elements { registry.set(key, element) }
-	})
+	}, index_owner: host_handle)
 	runtime.add_close_handler(fn [host_handle] () {
 		mut host := unsafe { &ImageHost(host_handle) }
 		host.closed = true
@@ -195,7 +195,6 @@ const image_host_bootstrap = r'(function(decode,get,setAttribute,bind,handler){
  define(prototype,Symbol.toStringTag,{value:"HTMLImageElement",configurable:true});
  define(globalThis,"HTMLImageElement",{value:HTMLImageElement,writable:true,configurable:true});
  define(globalThis,"__ladybirdImageBind",{value:bind,configurable:true});
- define(globalThis,"__ladybirdImageGet",{value:function(receiver,name){return apply(get,receiver,[name])},configurable:true});
  define(globalThis,"__ladybirdImageSetAttribute",{value:setAttribute,configurable:true});
  return prototype;
 })'

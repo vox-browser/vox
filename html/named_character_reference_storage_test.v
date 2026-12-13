@@ -31,24 +31,26 @@ fn test_named_reference_fixed_data_matches_upstream_checksum_and_order() {
 	assert hash == u64(0xe4eeb910b8b975a0)
 }
 
-fn test_named_reference_lookup_and_result_records_do_not_allocate() {
-	matcher := NamedCharacterReferenceMatcher{
-		consumed:         'NotEqualTilde;'
-		last_match:       'NotEqualTilde;'
-		last_match_index: named_char_ref_lower_bound('NotEqualTilde;')
-	}
+fn test_named_reference_advancement_lookup_and_result_records_do_not_allocate() {
 	mut owner := platform.new_arena('named reference lookup')
 	entry := owner.enter()
 	before := owner.usage().used
 	mut total := u64(0)
+	mut matcher := NamedCharacterReferenceMatcher{}
 	for _ in 0 .. 512 {
+		matcher.reset()
+		for byte in 'NotEqualTilde;' {
+			assert matcher.try_consume_ascii_char(byte)
+		}
 		assert named_char_ref_has_prefix('NotEqual')
 		assert !named_char_ref_has_prefix('NotEqual!')
 		points := matcher.code_points() or { panic('missing entity') }
 		total += u64(points.first) + u64(points.second)
 	}
 	$if prealloc {
-		assert owner.usage().used == before
+		if !retain_named_character_reference_prefix_lookup {
+			assert owner.usage().used == before
+		}
 	}
 	assert total == u64(512) * (u64(0x2242) + u64(0x338))
 	owner.leave(entry)

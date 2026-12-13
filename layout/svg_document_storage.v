@@ -11,7 +11,7 @@ fn create_svg_image_document(image_url dom.URL, owner &platform.RetainedArena) &
 	mut document := dom.Document.create(dom.URL{ value: image_url.serialize().clone() })
 	platform.leave_persistent(persistent)
 	$if prealloc {
-		if owner != unsafe { nil } { document.enable_native_storage() }
+		if owner != unsafe { nil } { document.enable_transient_native_storage() }
 	}
 	return document
 }

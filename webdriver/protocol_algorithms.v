@@ -5,6 +5,7 @@
 // by the typed records in this module; each adapter delegates to the same
 // validation, reference, serialization, and dispatch implementations used by
 // the public portable API.
+@[has_globals]
 module webdriver
 
 import math

@@ -82,3 +82,30 @@ fn test_pseudo_admission_keeps_origin_ancestry_and_clears_removed_styles() {
 		}
 	}
 }
+
+fn test_pseudo_recomputation_uses_ancestors_in_document_and_targeted_walks() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	document.set_browsing_context(&dom.BrowsingContext{active_document_: document})
+	document.set_navigable(&dom.Navigable{active_document_: document})
+	mut root := document.create_element('html')!
+	mut target := document.create_element('div')!
+	root.set_attribute_value('class', 'outer')
+	target.set_attribute_value('class', 'subject')
+	mut document_node := document.as_node()
+	document_node.append_child(root.as_node())!
+	mut root_node := root.as_node()
+	root_node.append_child(target.as_node())!
+	add_document_author_style_sheet(document,
+		'.outer .subject::before { content:"visible"; color:blue }')
+	mut computer := css_style_computer_for(document)
+	document.update_style()
+	assert pseudo_recompute_color(target, .before) == 'rgb(0, 0, 255)'
+	assert computer.ancestor_filter_.buckets.all(it == 0)
+	mut abstract := dom.AbstractElement.new(target, none)
+	mut changed := false
+	_, _ = computer.recompute_style_with_invalidation(mut abstract, &changed)
+	assert pseudo_recompute_color(target, .before) == 'rgb(0, 0, 255)'
+	assert computer.ancestor_filter_.buckets.all(it == 0)
+}

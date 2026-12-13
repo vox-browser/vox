@@ -74,6 +74,6 @@ fn test_container_names_propagate_into_computed_values() {
 fn test_container_longhands_reassemble_as_the_shorthand() {
 	rules := parse_css_stylesheet_contents_with_parser('a { container-name: card sidebar; container-type: size; }', map[string]bool{})
 	assert rules.len == 1
-	declaration := rules[0].declaration or { panic('missing declaration') }
+	declaration := rules[0].declaration() or { panic('missing declaration') }
 	assert declaration.serialized() == 'container: card sidebar / size;'
 }

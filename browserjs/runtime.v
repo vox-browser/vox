@@ -58,7 +58,7 @@ fn prepare_script_with_options(source ScriptSource, options libjs.ParseOptions) 
 		return error('Script starting line must be positive')
 	}
 	owned := ScriptSource{...source, code: source.code.clone(), url: source.url.clone()}
-	parsed := libjs.parse_source_with_options(owned.code, owned.source_type, options)
+	parsed := libjs.parse_source_releasable(owned.code, owned.source_type, options)
 	return finish_script_preparation(owned, parsed)
 }
 
@@ -133,11 +133,16 @@ mut:
 	libjs_modules_ map[string]&libjs.SourceTextModule
 	next_libjs_inline_module_ u64
 	libjs_native_cache_enabled_ bool
+	libjs_native_cache_lookup_only_ bool
 	libjs_native_cache_pending_ bool
+	libjs_native_cache_deadline_ u64
 	libjs_native_cache_timer_ &platform.Timer = unsafe { nil }
 	libjs_native_template_jobs_ []&NativeModulePreparationJob
 	libjs_native_template_seen_ map[voidptr]bool
 	libjs_native_template_audit_ NativeModulePreparationAudit
+	libjs_native_script_jobs_ []&NativeScriptPreparationJob
+	libjs_native_script_seen_ map[string]&libjs.ParsedSource
+	libjs_native_script_audit_ NativeScriptPreparationAudit
 	libjs_native_cache_failed_ bool
 	libjs_native_cache_partition_ string
 	libjs_frontend_cache_hits_ u64
@@ -352,6 +357,14 @@ fn (runtime &Runtime) execute_prepared(script &PreparedScript, stringify_result 
 			parsed:         script.frontend
 			is_strict_mode: script.frontend.is_strict_mode
 		}
+		if module_host := runtime.module_host_ {
+			mut host := unsafe { &ModuleHost(module_host) }
+			host.remember_classic_script(record, script.source.element)
+		}
+		if !stringify_result && runtime.scripting_settings_ != none {
+			mut owner := unsafe { &Runtime(runtime) }
+			owner.queue_native_script_templates(record)
+		}
 		value := vm.run_with_limits(mut record, runtime.libjs_execution_limits()) or {
 			return error(libjs_exception_message(err))
 		}
@@ -408,10 +421,10 @@ fn libjs_exception_message(err IError) string {
 	value := libjs.thrown_value(err)
 	if value.is_object() {
 		object := value.as_object()
-		if kind := object.error_kind() {
+		if name := object.error_name() {
 			message := object.error_message() or { '' }
 			trace := if data := object.slots.error_data { data.stack_string(false) } else { '' }
-			return '${kind.name()}: ${message}' + if trace == '' {
+			return '${name}: ${message}' + if trace == '' {
 				''
 			} else {
 				'\n' + trace.trim_right('\n')
@@ -471,6 +484,8 @@ pub fn (mut runtime Runtime) close() {
 	if runtime.closed {
 		return
 	}
+	libjs.report_native_function_profile('runtime_close')
+	libjs.report_function_body_profile('runtime_close')
 	if mut warmup := runtime.site_native_warmup_ { warmup.release_compilation() }
 	runtime.site_native_warmup_ = none
 	runtime.stop_document_native_cache_timer()
@@ -483,6 +498,8 @@ pub fn (mut runtime Runtime) close() {
 	runtime.libjs_modules_.clear()
 	runtime.libjs_native_template_jobs_.clear()
 	runtime.libjs_native_template_seen_.clear()
+	runtime.libjs_native_script_jobs_.clear()
+	runtime.libjs_native_script_seen_.clear()
 	if wakeup := runtime.document_state_wakeup_ {
 		runtime.document_state_wakeup_ = none
 		platform.release_closure(voidptr(wakeup))
@@ -524,6 +541,7 @@ pub fn (mut runtime Runtime) close() {
 	}
 	for owned in runtime.owned_closures_ { platform.release_closure(owned) }
 	for provider in runtime.canvas_element_providers_ {
+		release_element_key_index(provider.index_owner)
 		platform.release_closure(voidptr(provider.snapshot))
 		platform.release_closure(voidptr(provider.lookup))
 		platform.release_closure(voidptr(provider.identity))
@@ -544,6 +562,42 @@ pub fn (mut runtime Runtime) close() {
 	}
 	runtime.scripting_settings_ = none
 	runtime.closed = true
+	if runtime.engine == .libjs && platform.js_heap_enabled() && platform.is_main_thread() {
+		retire_closed_libjs_runtime(runtime.agent_vm, runtime.realm)
+	}
+}
+
+// The managed JavaScript heap scans the permanent VM and realm records.
+// The main thread clears closed records at idle, after a script that closed
+// its own runtime has finished unwinding.
+struct ClosedLibjsRuntime {
+	vm    &libjs.VM
+	realm &libjs.Realm
+}
+
+__global closed_libjs_runtimes_ []ClosedLibjsRuntime
+
+fn retire_closed_libjs_runtime(vm &libjs.VM, realm &libjs.Realm) {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	closed_libjs_runtimes_ << ClosedLibjsRuntime{vm: vm, realm: realm}
+}
+
+pub fn has_closed_libjs_runtimes() bool {
+	return closed_libjs_runtimes_.len > 0
+}
+
+// Call at an idle point of the main thread, before a collection.
+pub fn release_closed_libjs_runtimes() {
+	for closed in closed_libjs_runtimes_ {
+		mut vm := unsafe { &libjs.VM(closed.vm) }
+		vm.release_after_close()
+		if closed.realm != unsafe { nil } {
+			mut realm := unsafe { &libjs.Realm(closed.realm) }
+			realm.release_after_close()
+		}
+	}
+	closed_libjs_runtimes_.clear()
 }
 
 // The runtime owns the handler, a closure written at the call, and releases

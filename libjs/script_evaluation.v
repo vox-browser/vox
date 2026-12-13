@@ -45,7 +45,8 @@ pub fn (mut vm VM) run(mut script Script) !Value {
 }
 
 pub fn (mut vm VM) run_with_limits(mut script Script, limits ExecutionLimits) !Value {
-	executable := script.compile(mut vm)!
+	mut executable := vm.compile_or_load_script(mut script)!
+	executable.release_ascii_source_units()
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()
 	mut context := stack.allocate(executable.registers_and_locals_count, executable.constants, 0) or {

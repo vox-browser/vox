@@ -19,10 +19,10 @@ mut:
 }
 
 pub fn BinaryMachineArguments.from_values(values []BinaryMachineValue) BinaryMachineArguments {
-	mut arguments := BinaryMachineArguments{}
-	arguments.ensure_capacity(uint(values.len))
-	for value in values { arguments.unchecked_append(value) }
-	return arguments
+	mut argument_values := BinaryMachineArguments{}
+	argument_values.ensure_capacity(uint(values.len))
+	for value in values { argument_values.unchecked_append(value) }
+	return argument_values
 }
 
 pub fn (arguments &BinaryMachineArguments) size() uint { return arguments.size_ }

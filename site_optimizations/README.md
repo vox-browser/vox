@@ -15,6 +15,19 @@ Unknown versioned URLs fall back to the original site code. Navigation, code-vie
 repository actions, Codespaces and accessibility/theme initialization remain in
 the original factories.
 
+`old_reddit_telemetry.v` suppresses V2 analytics and cookie-name monitoring
+after the exact reviewed core script executes on an Old Reddit subreddit
+listing. It uses the original script and its existing preload and compile
+caches. See [the archived verification](../docs/OLD_REDDIT_LOAD_TIME.md#selective-telemetry-suppression).
+
+`old_reddit_video.v` delays DASH initialization for the reviewed video bundle
+on Old Reddit listings running LibJS with adblocking enabled. The site's
+player and lifecycle manager still register during startup. The browser
+keeps the fetched response bytes, and LibJS uses the same prepared source
+for a preload worker or a cache revisit. The control is
+`VOX_DISABLE_OLD_REDDIT_LAZY_DASH=1`.
+See [the replay and first-use checks](../docs/OLD_REDDIT_LOAD_TIME.md#december-8-old-reddit-dash-initialization).
+
 Regenerate and verify the bundled policies from the canonical checkout:
 
 ```sh
@@ -57,6 +70,8 @@ retaining the last owner and the original layer order. `stylesheet_layout.v`
 keeps CSSOM's targeted invalidation in charge after an asynchronous sheet
 completes. It preserves broad invalidation for layer changes and other rules
 that require it, without forcing unrelated elements through another style pass.
+YouTube's home page uses the same path for its late onepick and player sheets
+(`VOX_DISABLE_YOUTUBE_STYLESHEET_LAYOUT_REUSE=1` restores the full restyle).
 
 `animation_wakeups.v` avoids redundant animation-only display grants after
 finite CSS effects complete and for scroll timelines driven by input.

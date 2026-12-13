@@ -7,12 +7,13 @@ import platform
 // Author rules are cached per cascade layer, and matching used to collect each
 // layer separately: GitHub declares about ten layers, so every element (and
 // every pseudo-element attempt) looked up its id, class, tag and attribute
-// buckets once per layer. Each RuleCaches also indexes all of its rules in
-// one cache, in the same insertion order. One collection over that index
+// buckets once per layer. Scopes with author layers also index all author
+// rules in one cache, in the same insertion order. One collection over that index
 // finds the same rules; splitting them by the layer cache that holds them,
 // in layer order and then the unlayered rules, and sorting each part gives
 // the per-layer lists exactly: a layer's rules keep their relative order.
 const disable_combined_author_matching = os.getenv('VOX_DISABLE_COMBINED_AUTHOR_MATCHING') != ''
+const retain_combined_unlayered_rule_cache = os.getenv('VOX_RETAIN_COMBINED_UNLAYERED_RULE_CACHE') == '1'
 
 // The reserved layer name that selects RuleCaches.all. A qualified layer
 // name never starts with NUL.

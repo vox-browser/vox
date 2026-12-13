@@ -182,10 +182,12 @@ fn test_preflight_cache_matches_method_header_partition_origin_url_and_credentia
 	cache.cache_header_name(request, '*', 60 * time.second)
 	assert cache.is_a_method_cache_entry_match(request, 'DELETE')
 	assert cache.is_a_header_name_cache_entry_match(request, 'X-Other')
-	assert !cache.is_a_header_name_cache_entry_match(request, 'Authorization')
+	// Ladybird's deviation: an uncredentialed wildcard also covers Authorization.
+	assert cache.is_a_header_name_cache_entry_match(request, 'Authorization')
 
 	mut credentialed := request.clone()
 	credentialed.credentials_mode = .include
+	assert !cache.is_a_header_name_cache_entry_match(credentialed, 'Authorization')
 	assert !cache.is_a_method_cache_entry_match(credentialed, 'PATCH')
 	assert !cache.is_a_header_name_cache_entry_match(credentialed, 'X-Custom')
 	cache.clear_cache_entries(request)
@@ -252,7 +254,7 @@ fn test_main_fetch_clears_preflight_cache_after_network_error() {
 	assert cache.entries.len == 0
 }
 
-fn test_cors_preflight_rejects_malformed_allow_lists_and_authorization_wildcard() {
+fn test_cors_preflight_rejects_malformed_allow_lists_and_accepts_authorization_wildcard() {
 	mut cache := PreflightCache.the()
 	cache.entries.clear()
 	mut request := preflight_test_request()
@@ -264,11 +266,12 @@ fn test_cors_preflight_rejects_malformed_allow_lists_and_authorization_wildcard(
 
 	request.header_list = http.HeaderList.create()
 	request.header_list.append(http.Header{ name: 'Authorization', value: 'secret' })
+	// Ladybird's deviation: Access-Control-Allow-Headers: * covers Authorization
+	// for a request without credentials.
 	wildcard := cors_preflight_fetch(mut request, FetchHost{
 		perform: wildcard_preflight_cache_test_host
 	}).response()?
-	assert wildcard.is_network_error()
-	assert wildcard.network_error_message?.contains('Authorization')
+	assert !wildcard.is_network_error()
 }
 
 fn test_cors_preflight_caps_cache_max_age() {

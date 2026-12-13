@@ -19,10 +19,10 @@ fn test_string_concat_preserves_utf16_empty_identity_and_ordered_string_conversi
 	assert voidptr(call(mut vm, function, Value.from_string(vm.empty_string()), [
 		Value.from_string(text),
 	])!.as_string()) == voidptr(text)
-	mut expected := text.utf16.data.clone()
+	mut expected := text.utf16.as_slice().clone()
 	expected << utf16('42nullfalse')
 	assert call(mut vm, function, Value.from_string(text), [Value.from_i32(42),
-		js_null(), Value.from_bool(false)])!.as_string().utf16.data == expected
+		js_null(), Value.from_bool(false)])!.as_string().utf16.as_slice() == expected
 	mut log := &StringConcatLog{}
 	mut values := []Value{}
 	for index in 0 .. 4 {
@@ -40,7 +40,7 @@ fn test_string_concat_preserves_utf16_empty_identity_and_ordered_string_conversi
 	if _ := call(mut vm, function, values[0], values[1..]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert log.indices == [0, 1, 2]
 	log.indices.clear()

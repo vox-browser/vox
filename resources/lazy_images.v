@@ -70,7 +70,7 @@ struct DeferredBrowserLazyImage {
 	model &html.HTMLImageElementModel
 	request &html.ImageRequest
 	address dom.URL
-	complete html.HTMLImageFetchCompletion
+	complete html.HTMLImageFetchCompletion @[required]
 }
 
 fn (request &DeferredBrowserLazyImage) is_current_for(document &dom.Document) bool {

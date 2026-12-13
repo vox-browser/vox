@@ -71,7 +71,11 @@ fn test_saved_ancestor_buffers_reuse_capacity_and_clear_discards_retired_frames(
 	mut computer := StyleComputer.new(document)
 	computer.push_ancestor(first)
 	computer.push_ancestor(second)
+	assert computer.ancestor_filter_.buckets.any(it != 0)
 	computer.reset_ancestor_filter()
+	// The reset zeroes every counter in place.
+	assert computer.ancestor_filter_.buckets.len == counting_bloom_filter_bucket_count
+	assert computer.ancestor_filter_.buckets.all(it == 0)
 	assert computer.ancestor_filter_.ancestor_visits.len == 0
 	assert computer.ancestor_filter_.ancestor_hashes.len == 0
 	frame_backing := computer.ancestor_filter_.ancestor_visits.data

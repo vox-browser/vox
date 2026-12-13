@@ -200,11 +200,10 @@ fn test_input_radio_group_uses_live_tree_and_form_owner_boundaries() {
 	assert second.checked()
 	assert third.checked()
 
-	// This is the internal C++ primitive: group exclusivity is implemented by
-	// set_checked_binding()/set_checked_within_group(), not set_checked().
 	first.set_checked(true)
 	assert first.checked()
-	assert second.checked()
+	assert !second.checked()
+	assert third.checked()
 }
 
 fn test_input_date_time_value_as_number() {
@@ -344,9 +343,9 @@ fn test_input_validation_picker_and_legacy_activation() {
 	mut settings := window.environment_settings_.settings
 	settings.environment_.top_level_origin = dom.URL{value: 'https://cross-origin-picker.example/'}.origin()
 	mut native := file_document.get_window()?
-	native.set_last_activation_timestamp(highresolutiontime.current_high_resolution_time(highresolutiontime.TimeOriginContext{
+	native.set_last_activation_timestamp(dom.DOMHighResTimeStamp(highresolutiontime.current_high_resolution_time(highresolutiontime.TimeOriginContext{
 		time_origin: file_document.load_timing_info.navigation_start_time
-	}))
+	})))
 	file.show_picker()!
 	assert file.is_open()
 	file.did_select_files([], .replace)
@@ -374,9 +373,9 @@ fn test_input_pickers_use_the_owning_documents_page() {
 
 	color_element := document.get_element_by_id('color') or { panic('missing color input') }
 	mut color := HTMLInputElementModel.create(unsafe { &dom.HTMLInputElement(color_element) })
-	native.set_last_activation_timestamp(highresolutiontime.current_high_resolution_time(highresolutiontime.TimeOriginContext{
+	native.set_last_activation_timestamp(dom.DOMHighResTimeStamp(highresolutiontime.current_high_resolution_time(highresolutiontime.TimeOriginContext{
 		time_origin: document.load_timing_info.navigation_start_time
-	}))
+	})))
 	color.show_picker() or { panic(err) }
 	assert owner_page.client().events.last().name == 'request-color-picker'
 	assert owner_page.client().events.last().text == '#123456'
@@ -385,9 +384,9 @@ fn test_input_pickers_use_the_owning_documents_page() {
 
 	file_element := document.get_element_by_id('file') or { panic('missing file input') }
 	mut file := HTMLInputElementModel.create(unsafe { &dom.HTMLInputElement(file_element) })
-	native.set_last_activation_timestamp(highresolutiontime.current_high_resolution_time(highresolutiontime.TimeOriginContext{
+	native.set_last_activation_timestamp(dom.DOMHighResTimeStamp(highresolutiontime.current_high_resolution_time(highresolutiontime.TimeOriginContext{
 		time_origin: document.load_timing_info.navigation_start_time
-	}))
+	})))
 	file.show_picker() or { panic(err) }
 	assert owner_page.client().events.last().name == 'request-file-picker'
 	assert owner_page.client().events.last().text == '.png:true'

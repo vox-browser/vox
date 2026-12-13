@@ -25,11 +25,11 @@ fn test_date_clock_intrinsic_graph_descriptors_and_brand_checks() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	before := time.utc().unix_milli()
-	observed := date_eval(mut vm, 'Date.now()')!.number
+	observed := date_eval(mut vm, 'Date.now()')!.as_double()
 	assert observed >= before && observed <= time.utc().unix_milli()
 	assert date_eval(mut vm, 'Date.length===7 && Date.now.length===0 && Date.parse.length===1 && Date.UTC.length===7 && Date.prototype.constructor===Date && Object.getPrototypeOf(Date)===Object.getPrototypeOf(Object) && Object.getPrototypeOf(Date.prototype)===Object.prototype && Object.prototype.toString.call(new Date(0))==="[object Date]" && Object.prototype.toString.call(Date.prototype)==="[object Object]"')!.as_bool()
 	assert date_eval(mut vm, 'var descriptor=Object.getOwnPropertyDescriptor(Date.prototype,"getTime");descriptor.writable&&!descriptor.enumerable&&descriptor.configurable&&descriptor.value.name==="getTime"&&Date.prototype.toGMTString===Date.prototype.toUTCString')!.as_bool()
-	assert date_eval(mut vm, 'var brands=0;try{Date.prototype.getTime.call(Date.prototype)}catch(e){if(e instanceof TypeError)brands++};try{Date.prototype.setTime.call({valueOf:function(){throw 1}},0)}catch(e){if(e instanceof TypeError)brands++};brands')!.number == 2
+	assert date_eval(mut vm, 'var brands=0;try{Date.prototype.getTime.call(Date.prototype)}catch(e){if(e instanceof TypeError)brands++};try{Date.prototype.setTime.call({valueOf:function(){throw 1}},0)}catch(e){if(e instanceof TypeError)brands++};brands')!.as_double() == 2
 }
 
 fn test_date_numeric_construction_copy_time_clip_and_conversion_order() {
@@ -38,7 +38,7 @@ fn test_date_numeric_construction_copy_time_clip_and_conversion_order() {
 	assert date_eval(mut vm, 'new Date(-1.9).getTime()===-1 && Object.is(new Date(-0.5).getTime(),0) && new Date(null).getTime()===0 && isNaN(new Date(undefined).getTime()) && isNaN(new Date(Infinity).getTime()) && isNaN(new Date(8640000000000001).getTime())')!.as_bool()
 	assert date_eval(mut vm, 'var original=new Date(42);original.valueOf=function(){throw "must not convert"};original[Symbol.toPrimitive]=function(){throw "must not convert"};var copy=new Date(original);copy!==original&&copy.getTime()===42')!.as_bool()
 	assert date_eval(mut vm, 'var order="";var stamp=new Date({valueOf:function(){order+="v";return 123.9},toString:function(){order+="s";return "bad"}});stamp.getTime()+":"+order')!.as_string().str() == '123:v'
-	assert date_eval(mut vm, 'var count=0;Date({toString:function(){count++;throw 1}});count')!.number == 0
+	assert date_eval(mut vm, 'var count=0;Date({toString:function(){count++;throw 1}});count')!.as_double() == 0
 }
 
 fn test_date_utc_calendar_rollovers_leap_years_negative_and_extended_years() {
@@ -65,7 +65,7 @@ fn test_date_iso_parser_offsets_default_fields_invalid_inputs_and_native_roundtr
 	assert date_eval(mut vm, 'var d=new Date(946684800000);Date.parse(d.toString())===d.getTime()')!.as_bool()
 	// GMT offsets in native strings have minute precision. Historical Moscow
 	// has +02:30:17; Node also parses its GMT+0230 string 17 seconds later.
-	assert date_eval(mut vm, 'Date.parse("Thu Mar 01 1900 02:30:17 GMT+0230")')!.number == -2203891183000
+	assert date_eval(mut vm, 'Date.parse("Thu Mar 01 1900 02:30:17 GMT+0230")')!.as_double() == -2203891183000
 	assert date_eval(mut vm, 'var seen="";Date.parse({toString:function(){seen+="s";return "1970-01-01"},valueOf:function(){throw 1}});seen')!.as_string().str() == 's'
 }
 
@@ -76,7 +76,7 @@ fn test_date_setters_capture_old_time_convert_in_order_and_recover_invalid_dates
 	assert date_eval(mut vm, 'd.setUTCMonth(12);d.setUTCDate(0);d.setUTCMinutes(60);d.setUTCSeconds(-1,999);d.toISOString()')!.as_string().str() == '2000-12-31T12:59:59.999Z'
 	assert date_eval(mut vm, 'var d=new Date(0);var order="";d.setUTCHours({valueOf:function(){order+="h";d.setTime(999999);return 1}},{valueOf:function(){order+="m";return 2}});d.getTime()+":"+order')!.as_string().str() == '3720000:hm'
 	assert date_eval(mut vm, 'var d=new Date(NaN);var converted=0;d.setUTCHours(1,{valueOf:function(){converted++;return 2}});isNaN(d.getTime())&&converted===1&&d.setUTCFullYear(2000)===946684800000')!.as_bool()
-	assert date_eval(mut vm, 'var d=new Date(42);var sentinel={};try{d.setUTCMinutes(1,{valueOf:function(){throw sentinel}})}catch(e){if(e!==sentinel)throw 1};d.getTime()')!.number == 42
+	assert date_eval(mut vm, 'var d=new Date(42);var sentinel={};try{d.setUTCMinutes(1,{valueOf:function(){throw sentinel}})}catch(e){if(e!==sentinel)throw 1};d.getTime()')!.as_double() == 42
 }
 
 fn test_date_json_and_primitive_conversion_are_generic_and_preserve_exceptions() {
@@ -85,7 +85,7 @@ fn test_date_json_and_primitive_conversion_are_generic_and_preserve_exceptions()
 	assert date_eval(mut vm, 'new Date(0).toJSON()==="1970-01-01T00:00:00.000Z"&&new Date(NaN).toJSON()===null&&new Date(NaN).toString()==="Invalid Date"&&typeof Date()==="string"')!.as_bool()
 	assert date_eval(mut vm, 'var reads="";var object={valueOf:function(){reads+="v";return 1},toISOString:function(){reads+="i";return this}};Date.prototype.toJSON.call(object)===object&&reads==="vi"')!.as_bool()
 	assert date_eval(mut vm, 'var object={valueOf:function(){return 42},toString:function(){return "string"}};var convert=Date.prototype[Symbol.toPrimitive];convert.call(object,"default")==="string"&&convert.call(object,"number")===42&&new Date(0)+""===new Date(0).toString()&&+new Date(42)===42')!.as_bool()
-	assert date_eval(mut vm, 'var errors=0;try{new Date(NaN).toISOString()}catch(e){if(e instanceof RangeError)errors++};try{convert.call(object,{toString:function(){return "number"}})}catch(e){if(e instanceof TypeError)errors++};errors')!.number == 2
+	assert date_eval(mut vm, 'var errors=0;try{new Date(NaN).toISOString()}catch(e){if(e instanceof RangeError)errors++};try{convert.call(object,{toString:function(){return "number"}})}catch(e){if(e instanceof TypeError)errors++};errors')!.as_double() == 2
 }
 
 fn test_date_local_construction_getters_setters_and_dst_disambiguation() {
@@ -97,7 +97,7 @@ fn test_date_local_construction_getters_setters_and_dst_disambiguation() {
 		gap := date_eval(mut vm, 'new Date(2024,2,10,2,30).toISOString()')!.as_string().str()
 		assert gap == '2024-03-10T07:30:00.000Z'
 		assert date_eval(mut vm, 'new Date(2024,10,3,1,30).toISOString()')!.as_string().str() == '2024-11-03T05:30:00.000Z'
-		assert date_eval(mut vm, 'Date.parse("2024-03-10T02:30:00")')!.number == 1710055800000
+		assert date_eval(mut vm, 'Date.parse("2024-03-10T02:30:00")')!.as_double() == 1710055800000
 		assert date_eval(mut vm, 'new Date("2024-01-01T00:00Z").getTimezoneOffset()===300&&new Date("2024-07-01T00:00Z").getTimezoneOffset()===240')!.as_bool()
 	}
 }

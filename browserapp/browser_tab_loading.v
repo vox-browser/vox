@@ -2,7 +2,7 @@ module main
 
 import browserui
 import platform
-import ui2
+import ui
 
 fn (app &BrowserApp) browser_document_loading() bool {
 	if pending := app.pending_navigation {
@@ -89,7 +89,7 @@ fn (mut app BrowserApp) stop_browser_tab_loading_animation() {
 fn (mut app BrowserApp) animate_browser_tab_loading() {
 	if app.browser_tabs_busy() || platform.arena_entered() { return }
 	$if vox_ui2 ? {
-		if !app.native_address_bar || !ui2.embedded_control_attached('tab-strip') {
+		if !app.native_address_bar || !ui.embedded_control_attached('tab-strip') {
 			app.stop_browser_tab_loading_animation()
 			return
 		}

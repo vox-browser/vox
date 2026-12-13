@@ -66,6 +66,19 @@ pub:
 	end   ?u64
 }
 
+// Empty means omitted; an oversized decimal endpoint remains a number.
+fn range_decimal_value(digits string) ?u64 {
+	if digits == '' { return none }
+	maximum := ~u64(0)
+	mut value := u64(0)
+	for byte in digits {
+		digit := u64(byte - `0`)
+		if value > (maximum - digit) / 10 { return maximum }
+		value = value * 10 + digit
+	}
+	return value
+}
+
 // LibHTTP: parse a single range header value ("bytes=start-end").
 pub fn parse_single_range_header_value(value string, allow_whitespace bool) ?RangeHeaderValue {
 	// 1. data is the isomorphic decoding of value (identity for a V string).
@@ -117,14 +130,16 @@ pub fn parse_single_range_header_value(value string, allow_whitespace bool) ?Ran
 	if range_start.len == 0 && range_end.len == 0 {
 		return none
 	}
-	start_value := if range_start.len != 0 { ?u64(range_start.u64()) } else { ?u64(none) }
-	end_value := if range_end.len != 0 { ?u64(range_end.u64()) } else { ?u64(none) }
-	// 18. If start > end, failure.
-	if s := start_value {
-		if e := end_value {
-			if s > e {
-				return none
-			}
+	start_value := range_decimal_value(range_start)
+	end_value := range_decimal_value(range_end)
+	// Compare the original numbers: saturation must not make two oversized
+	// endpoints equal when their mathematical ordering is different.
+	if range_start != '' && range_end != '' {
+		start_digits := range_start.trim_left('0')
+		end_digits := range_end.trim_left('0')
+		if start_digits.len > end_digits.len
+			|| (start_digits.len == end_digits.len && start_digits > end_digits) {
+			return none
 		}
 	}
 	// 19. Return (start, end).
@@ -226,7 +241,13 @@ pub fn get_cors_unsafe_header_names(headers &http.HeaderList) []string {
 
 // https://fetch.spec.whatwg.org/#cors-non-wildcard-request-header-name
 pub fn is_cors_non_wildcard_request_header_name(header_name string) bool {
-	return equals_ignoring_ascii_case(header_name, 'Authorization')
+	// AD-HOC: Keep Ladybird's web-compatibility deviation from the specification:
+	// Access-Control-Allow-Headers: * can cover Authorization. Live preflight and
+	// cache matching still restrict wildcard matching to credentials mode != include.
+	// https://github.com/whatwg/fetch/issues/1278
+	// https://github.com/whatwg/fetch/issues/1919
+	_ = header_name
+	return false
 }
 
 // https://fetch.spec.whatwg.org/#privileged-no-cors-request-header-name

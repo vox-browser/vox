@@ -177,6 +177,20 @@ static int native_begin_stationary_raster(uint64_t owner, uint64_t revision,
     return native_begin_stationary_raster_snapshot(owner, revision, generation,
         scroll, page_top, zoom, scrollbar_opacity, eligible, 0);
 }
+
+static void native_stationary_raster_retain_completed_frame(CGContextRef context, CGImageRef image) {
+    VoxStationaryRaster *cache = &native_stationary_raster;
+    // A nested draw may have discarded or replaced this cache while the
+    // outer frame was still preparing its immutable image.
+    if (cache->active || cache->context != context) return;
+    cache->context = NULL;
+    if (!image) return;
+    cache->image = CGImageRetain(image);
+    cache->valid = 1;
+    if (getenv("VOX_STATIONARY_SNAPSHOT_DIAGNOSTICS"))
+        fprintf(stderr, "Vox stationary raster: shared completed frame\n");
+}
+
 static void native_end_stationary_raster(void) {
     VoxStationaryRaster *cache = &native_stationary_raster;
     if (!cache->active) return;
@@ -189,6 +203,13 @@ static void native_end_stationary_raster(void) {
     if (cache->moving) {
         cache->valid = 0;
     } else if (!cache->independent && context == NSGraphicsContext.currentContext.CGContext) {
+        // UI2 draws the chrome in other views. The layer and the cache can
+        // share one immutable snapshot of this completed bitmap.
+        if (cache->allow_snapshot && !getenv("VOX_KEEP_STATIONARY_IMAGE_COPY")
+            && vox_frame_snapshot_observe_completion(context, native_stationary_raster_retain_completed_frame)) {
+            cache->active = 0;
+            return;
+        }
         CGContextFlush(context);
         uint8_t *pixels = CGBitmapContextGetData(context);
         if (pixels) {

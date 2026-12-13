@@ -24,21 +24,12 @@ pub fn is_origin_potentially_trustworthy(origin dom.Origin) Trustworthiness {
 	if scheme == 'https' || scheme == 'wss' {
 		return .potentially_trustworthy
 	}
-	host := url.serialized_host()
-	parts := host.split('.')
-	if parts.len == 4 && parts.all(it != '' && it.bytes().all(it >= `0` && it <= `9`)
-		&& it.int() <= 255) {
-		// Preserve current Ladybird's comparison-only implementation: its
-		// mask test accepts any non-zero first IPv4 octet.
-		if parts[0].int() != 0 {
-			return .potentially_trustworthy
+	if record := url.parsed() {
+		if host := record.host {
+			if host.is_loopback_or_localhost() {
+				return .potentially_trustworthy
+			}
 		}
-	} else if host == '::1' || host == '[::1]' {
-		return .potentially_trustworthy
-	}
-	if host == 'localhost' || host == 'localhost.' || host.ends_with('.localhost')
-		|| host.ends_with('.localhost.') {
-		return .potentially_trustworthy
 	}
 	if scheme == 'file' || scheme == 'resource' {
 		return .potentially_trustworthy
