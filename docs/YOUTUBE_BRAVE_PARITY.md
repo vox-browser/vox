@@ -822,3 +822,65 @@ Brave's three variants differ the same way). Brave's counts omit the final
 readings of 1–6 short-lived helper processes per run, so its true total is
 somewhat higher. The earlier wall-clock cohorts in this document used the
 unsettled endpoint and stay as recorded.
+
+### Retired instructions after the 12-13 changes
+
+Changes since the previous cohort:
+
+- `2e2fe4c78`: the document waits for a fetch worker's in-progress parse of
+  the 3.8 MB sheet instead of parsing it again. Main-thread `css_parsing`
+  fell from 3.07 B to 1.78 B (instrumented runs).
+- `dc5276d1e`, `0500e1247`, `2ff00fd03`: a late stylesheet marks only the
+  elements its rules can match. Before, `www-player.css` marked 1,591
+  elements through rightmost compounds such as `.ytp-x svg`, `a:hover`,
+  `.x :first-child` and `.ytp-chrome-bottom[aria-hidden=true]`. That restyle
+  cost one 2.15 B style update.
+- `98eead038`: FTL starts after 1,000,000 executions instead of 100,000.
+  The JIT threads fell from about 1.9 B to 0.83 B, and the load from 29.8 B
+  to 28.5 B in each of 5 pairs, with an unchanged main thread.
+
+The capture endpoint also changed:
+
+- `da9bcc7a6` and `3c81e46b8`: a settling capture no longer waits for
+  stylesheets that a script requests after the load event, or for the
+  load-event delayers they add. Brave's endpoint, readyState plus
+  `document.fonts.ready` plus settled frames, never waited for them. YouTube
+  requests its player sheet while the page settles, so the earlier Vox counts
+  usually included fetching and applying it.
+
+These two endpoint commits are scope corrections, not engine work.
+
+With only the endpoint correction, the ready selector
+`ytd-feed-nudge-renderer` was met before YouTube rendered its icons in 3 of
+7 Vox runs. Those runs captured 18 fewer `<svg>` elements and a lighter
+backdrop (23.87–26.76 B against 28.8–29.7 B). Brave's captures always had
+the icons. That cohort (`Build/yt-cmp-032023`: Vox median 28.81 B, Brave
+19.93 B) mixed two endpoints and is kept only as a record.
+
+The corrected cohort requires the feed and a rendered consent-dialog icon in
+both browsers. It uses `--ready-selector 'html:has(ytd-feed-nudge-renderer)
+li.icon-li yt-icon svg' --settle-animations --repeat 7` on Vox `9b7e0da65`
+(executable `436a817c18bf`, literal `-prod -parallel-cc`), with guard and
+harness exits of 0 and a one-minute host load of 19–25:
+
+| Browser | Instructions (B) | Median |
+| --- | --- | ---: |
+| Vox | 29.15, 29.94, 29.21, 29.41, 28.66, 28.69, 29.16 | 29.17 B |
+| Brave | 19.68, 19.64, 19.43, 19.77, 19.70, 19.65, 19.82 | 19.68 B |
+
+Vox retires 1.48× Brave's instructions (1.57× before). Its wall-clock
+median is 2,524 ms against Brave's 1,355 ms. All seven Vox PNGs are
+identical. Brave's two variants differ in 18 pixels, and its counts remain
+lower bounds.
+
+Per-thread counts (`proc_pidinfo(PROC_PIDTHREADCOUNTS)`) for one Vox load
+of about 29.5 B:
+
+- main thread 20.4 B;
+- unnamed V workers 6.0 B, mostly the 3.8 MB sheet's fetch and parse
+  (2.15 B) and the 11 MB script preparse (1.9 B);
+- JavaScriptCore JIT 0.83 B and GC 0.45 B.
+
+Parsing the main sheet in isolation costs 1.11 B in one C unit with literal
+`-prod` and 1.22 B with `-prod -parallel-cc`. The split build, which links
+without LTO, retires about 10% more instructions on that code.
