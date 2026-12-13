@@ -77,3 +77,29 @@ fn form_control_validity_callback(element &dom.Element) ?u8 {
 		}
 	}
 }
+
+// Layout builds the boxes of textareas and selects without their HTML models,
+// which their validity pseudo-classes answer from: create the model, whose
+// validity update notes the state and invalidates those selectors. Neither
+// model attaches a shadow tree. An input's model does, so inputs keep theirs
+// lazy (script, focus and the compact bridge create them).
+pub fn ensure_form_control_model(element &dom.Element) {
+	if retain_unmatched_validity_pseudo_classes || !element.is_html_element() { return }
+	match element.local_name() {
+		'textarea' {
+			textarea := unsafe { &dom.HTMLTextAreaElement(element) }
+			if textarea.text_area_element_model_ == unsafe { nil } {
+				_ = html_text_area_element_model_for_dom_element(textarea)
+			}
+		}
+		'select' {
+			select_element := unsafe { &dom.HTMLSelectElement(element) }
+			if select_element.select_element_model_ == unsafe { nil } {
+				mut model := HTMLSelectElementModel.create(select_element)
+				install_form_control_selected_text_callback(element.document())
+				model.update_validity()
+			}
+		}
+		else {}
+	}
+}

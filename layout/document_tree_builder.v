@@ -1476,6 +1476,10 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 			}
 		}
 	}
+	if element.is_html_element() && element.local_name() in ['textarea', 'select'] {
+		// Their validity pseudo-classes answer from the model.
+		html.ensure_form_control_model(element)
+	}
 	if element.is_html_element() && element.local_name() == 'input'
 		&& element.shadow_root() == none {
 		mut internal_children := build_input_internal_layout_children(document, element, computed)
