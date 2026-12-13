@@ -83,8 +83,11 @@ fn (module_record &SourceTextModule) validate_module_exports(mut vm VM, executab
 	defer {
 		scratch.finish()
 		$if !prealloc {
-			positions.keys.free()
-			positions.positions.free()
+			// This local index owns both arrays and never escapes validation.
+			unsafe {
+				positions.keys.free()
+				positions.positions.free()
+			}
 		}
 	}
 	for name in names {
