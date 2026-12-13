@@ -2,6 +2,7 @@ module main
 
 import html
 import net
+import os
 import page
 import time
 
@@ -54,7 +55,16 @@ fn test_tokenized_navigation_preloads_follow_template_noscript_select_and_foreig
 // a select and templates. Its tokenized discovery equals the full parser's.
 fn test_tokenized_navigation_preloads_match_full_discovery_on_the_archived_chatgpt_page() {
 	if retain_tokenized_preload_context_rejections { return }
-	markup := $embed_file('@VMODROOT/Tests/Browser/Brave/archives/chatgpt-home-20261104-v2/archive/bodies/446498cdb6bca7b8d06c58bb9245168b5790315ca9ff69f64cf1318491092808').to_string()
+	// Only the frozen page is tracked. Also exercise the original response
+	// on machines with the full network archive.
+	assert_archived_chatgpt_preloads($embed_file('@VMODROOT/Tests/Browser/Brave/archives/chatgpt-home-20261104-v2/capture-watchdog/frozen-diagnostic.html').to_string())
+	body := os.join_path(@VMODROOT, 'Tests/Browser/Brave/archives/chatgpt-home-20261104-v2/archive/bodies/446498cdb6bca7b8d06c58bb9245168b5790315ca9ff69f64cf1318491092808')
+	if os.is_file(body) {
+		assert_archived_chatgpt_preloads(os.read_file(body)!)
+	}
+}
+
+fn assert_archived_chatgpt_preloads(markup string) {
 	loaded := LoadedPage{url:'https://chatgpt.com/', markup:markup, content_type:'text/html; charset=utf-8'}
 	found := tokenized_navigation_preloads(loaded) or { panic('archived ChatGPT page rejected') }
 	document := parse_page_preload_document(loaded, true)
