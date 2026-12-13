@@ -103,6 +103,11 @@ fn (mut vm VM) dispatch_short_call(instruction &Instruction, executable &Executa
 							return callable.call_ordinary_body(mut vm, right, unsafe { borrow_argument_values(argument, count) })
 						}
 					} else if mut callable is NativeFunction {
+						if count == 1 {
+							if result := vm.direct_string_builtin_call(callable, right, argument) {
+								return result
+							}
+						}
 						vm.record_concrete_short_call(count)
 						return callable.call_in_frame(mut vm, right, unsafe { borrow_argument_values(argument, count) }, unsafe { nil })
 					}
