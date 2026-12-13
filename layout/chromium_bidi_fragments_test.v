@@ -60,3 +60,23 @@ fn test_rtl_parentheses_around_inline_persian_text_shape_in_resolved_direction()
 	}
 	assert brackets == 2
 }
+
+fn test_persian_fallback_spaces_round_the_text_item_once() {
+	mut document := html.parse_document('<!doctype html><html dir="rtl" lang="fa"><body style="margin:0;font:14px sans-serif">صفحهٔ اصلی صفحهٔ اصلی</body>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout_document_typed_in_viewport(document, 500, 100)
+	mut precise := 0.0
+	mut left := 500.0
+	mut count := 0
+	for command in display_list_commands(document.record_display_list() or { panic('paint') }) {
+		if command.kind != 'draw_text' { continue }
+		run := command.glyph_run or { panic('missing text') }
+		precise += f64(run.width())
+		if command.x < left { left = command.x }
+		count++
+	}
+	assert count > 0
+	assert 500.0 - left >= precise
+	assert 500.0 - left < precise + 1.0 / 64
+}

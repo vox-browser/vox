@@ -93,7 +93,8 @@ pub fn LineBoxFragment.new(layout_node &Node, start int, length_in_code_units in
 			&& run.glyphs_.len > 0 && run.glyphs_[0].position.x == 0 {
 			fragment.precise_inline_length_ = f64(run.width())
 		}
-		if direction == .ltr && fragment.current_insert_direction == .ltr
+		if ((direction == .ltr && fragment.current_insert_direction == .ltr)
+			|| (direction == .rtl && run.text_type() == .rtl))
 			&& run.font().font_rendering_policy == .chromium
 			&& inline_length == shaped_inline_width(run, 0) {
 			fragment.chains_item_ = true
@@ -435,6 +436,13 @@ fn (mut fragment LineBoxFragment) append_glyph_run_rtl(glyph_run &platform.Glyph
 			exact_advance = true
 		} else { fragment.precise_inline_length_ = none }
 	}
+	if fragment.chains_item_ {
+		if exact_advance {
+			fragment.item_width_ += f64(glyph_run.width())
+		} else {
+			fragment.chains_item_ = false
+		}
+	}
 	run_offset := if exact_advance { glyph_run.width() } else { f32(run_width.to_double()) }
 	if fragment.current_insert_direction != run_direction {
 		if run_direction == .ltr {
@@ -467,7 +475,7 @@ fn (mut fragment LineBoxFragment) append_glyph_run_rtl(glyph_run &platform.Glyph
 		}
 	}
 	fragment.inline_length_ = if precise := fragment.precise_inline_length_ {
-		inline_advance_to_css_pixels(precise, glyph_run.font())
+		inline_advance_to_css_pixels(fragment.item_prefix_ + precise, glyph_run.font()).minus(fragment.item_offset_)
 	} else { fragment.inline_length_.plus(run_width) }
 	fragment.insert_position_ += run_offset
 }
@@ -614,7 +622,7 @@ pub fn (mut line LineBox) add_fragment_with_trailing_whitespace(layout_node &Nod
 						run.font()))
 					fragment_width = end.minus(inline_offset)
 					added_width = end.minus(line.inline_length_)
-					remainder = f32(item_prefix - item_offset.to_double())
+					if line.direction_ == .ltr { remainder = f32(item_prefix - item_offset.to_double()) }
 					if remainder != 0 && !line.intrinsic_width_only_ {
 						mut glyphs := run.glyphs().clone()
 						for mut glyph in glyphs {
@@ -657,7 +665,7 @@ pub fn (mut line LineBox) add_fragment_with_trailing_whitespace(layout_node &Nod
 // The previous fragment whose Blink text item a Chromium-policy chunk of
 // `layout_node` starting at `start` continues, if any.
 fn (line &LineBox) chained_text_item(layout_node &Node, start int, run &platform.GlyphRun) ?LineBoxFragment {
-	if line.direction_ != .ltr || line.fragments_.len == 0 || run.text_type() == .rtl
+	if line.fragments_.len == 0 || (line.direction_ == .rtl) != (run.text_type() == .rtl)
 		|| run.font().font_rendering_policy != .chromium {
 		return none
 	}
@@ -820,7 +828,7 @@ fn (fragment &LineBoxFragment) trailing_whitespace_advance(trailing TrailingWhit
 fn (fragment &LineBoxFragment) chromium_width_without_trailing_advance(advance ?f64) ?CSSPixels {
 	trimmed := advance or { return none }
 	run := fragment.glyph_run_ or { return none }
-	if run.font().font_rendering_policy != .chromium || fragment.direction_ != .ltr {
+	if run.font().font_rendering_policy != .chromium || (fragment.direction_ != .ltr && !fragment.chains_item_) {
 		return none
 	}
 	precise := fragment.precise_inline_length_ or { return none }
@@ -1012,4 +1020,31 @@ fn utf16_substring_from_code_units_for_line_box(units []u16, start int, length i
 	requested_end := safe_start + if length < 0 { 0 } else { length }
 	safe_end := if requested_end > units.len { units.len } else { requested_end }
 	return string_from_utf16_code_units_for_line_box(units[safe_start..safe_end])
+}
+
+// RTL glyph origins are measured from the item's physical left edge. The
+// precise distance to that edge is known only after breaking and trimming.
+fn (mut line LineBox) position_rtl_item_glyphs() {
+	mut remainder := 0.0
+	for i := line.fragments_.len - 1; i >= 0; i-- {
+		mut fragment := &line.fragments_[i]
+		if !fragment.chains_item_ {
+			remainder = 0
+			continue
+		}
+		if remainder != 0 {
+			if run := fragment.glyph_run_ {
+				mut shifted := run.slice_for_layout(0, run.glyphs_.len)
+				for mut glyph in shifted.glyphs_ {
+					glyph.position.translate_by(f32(remainder), 0)
+				}
+				fragment.glyph_run_ = shifted
+			}
+		}
+		if fragment.item_prefix_ == 0 {
+			remainder = 0
+		} else {
+			remainder += fragment.item_width_ - fragment.inline_length_.to_double()
+		}
+	}
 }

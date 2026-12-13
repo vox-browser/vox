@@ -839,6 +839,9 @@ fn (mut builder LineBuilder) update_last_line_geometry(finalize_positions bool) 
 	mut first_unshifted_text_baseline := ?CSSPixels(none)
 	mut aligned_subtrees := []LineRelativeAlignedSubtree{}
 	current_block_offset := builder.current_block_offset
+	if finalize_positions && line_box.direction_ == .rtl {
+		line_box.position_rtl_item_glyphs()
+	}
 	bidi_offsets := if finalize_positions { chromium_rtl_fragment_offsets(line_box) } else { []CSSPixels{} }
 	for index in 0 .. line_box.fragments_.len {
 		mut fragment := &line_box.fragments_[index]

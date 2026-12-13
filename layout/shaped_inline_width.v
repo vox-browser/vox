@@ -19,6 +19,7 @@ fn shaped_inline_width(run &platform.GlyphRun, additional f64) CSSPixels {
 
 struct ProjectedTextAdvance {
 mut:
+	rtl            bool
 	node           &Node              = unsafe { nil }
 	run            &platform.GlyphRun = unsafe { nil }
 	end            int
@@ -39,7 +40,7 @@ fn (mut projection ProjectedTextAdvance) append(item &InlineLevelItem) CSSPixels
 		projection.node = unsafe { nil }
 		return item.fitting_width()
 	}
-	if run.font().font_rendering_policy != .chromium || run.text_type() == .rtl
+	if run.font().font_rendering_policy != .chromium || projection.rtl != (run.text_type() == .rtl)
 		|| item.width != shaped_inline_width(run, 0) || run.glyphs_.len == 0
 		|| node.computed_values().text_align() == .justify {
 		projection.node = unsafe { nil }
@@ -95,12 +96,13 @@ fn (mut projection ProjectedTextAdvance) append(item &InlineLevelItem) CSSPixels
 fn (mut builder LineBuilder) projected_text_sequence_width(item &InlineLevelItem,
 	following []InlineLevelItem) CSSPixels {
 	line := builder.ensure_last_line_box()
-	mut projection := ProjectedTextAdvance{}
-	if line.direction_ == .ltr && line.fragments_.len > 0 {
+	mut projection := ProjectedTextAdvance{ rtl: line.direction_ == .rtl }
+	if line.fragments_.len > 0 {
 		last := line.fragments_.last()
 		if last.chains_item_ && last.inline_offset_.plus(last.inline_length_) == line.inline_length_ {
 			if run := last.glyph_run_ {
 				projection = ProjectedTextAdvance{
+					rtl:            line.direction_ == .rtl
 					node:           last.layout_node_
 					run:            unsafe { run }
 					end:            last.start_ + last.length_in_code_units_
