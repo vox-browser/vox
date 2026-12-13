@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <string.h>
 #include "native/include/native_browser_tab_process_linux.h"
 
 static void show_tab(Display *display, Window window, int visible) {
@@ -20,13 +21,28 @@ static int map_state(Display *display, Window window) {
     return attributes.map_state;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    // Native Wayland has a valid Sokol context without X11 handles.
+    double values[4] = {0};
+    assert(!vox_tab_x11_available(NULL, 0));
+    assert(!vox_tab_x11_available(NULL, 1));
+    vox_tab_x11_frame(NULL, 0, values);
+    assert(values[0] == 0 && values[1] == 0 && values[2] == 0 && values[3] == 0);
+    vox_tab_x11_show(NULL, 0, 1, 0, 0, 0, 0);
+    vox_tab_x11_show(NULL, 0, 0, 0, 0, 0, 0);
+    assert(!vox_tab_x11_focus(NULL, 0));
+    if (argc == 2 && strcmp(argv[1], "--no-display") == 0) return 0;
+
     Display *display = XOpenDisplay(NULL);
     assert(display);
     Window root = DefaultRootWindow(display);
     Window first = XCreateSimpleWindow(display, root, 0, 0, 200, 100, 0, 0, 0);
     Window second = XCreateSimpleWindow(display, root, 0, 0, 200, 100, 0, 0, 0);
 
+    assert(!vox_tab_x11_available(display, 0));
+    assert(vox_tab_x11_available(display, first));
+    vox_tab_x11_frame(display, first, values);
+    assert(values[2] == 200 && values[3] == 100);
     show_tab(display, first, 1);
     assert(vox_tab_x11_focus(display, first));
     assert(focused_window(display) == first);

@@ -42,7 +42,8 @@ fn text_decoder_utf16_owner_life_cycle(name string) Utf8DecoderLifeCycle {
 fn assert_text_decoder_utf16_owner_after_call(decoder &TextDecoder, step TextDecoderUtf16OwnerSourceStep, remove_bom bool) {
 	assert decoder.utf8_decoder_present_
 	assert decoder.pending_input.len == 0 && !decoder.bom_seen
-	if step.last {
+	// A flush or a failed call (Encoding spec 7d2e3e08) installs a fresh owner.
+	if step.last || !step.ok {
 		assert decoder.utf8_decoder_.life_cycle == if remove_bom {
 			Utf8DecoderLifeCycle.at_utf8_start
 		} else {
@@ -79,9 +80,12 @@ fn test_source_text_decoder_calls_actual_utf16_owner_and_projects_native_ffi_uni
 				assert !step.ok && err.msg() == 'TypeError: Decoding failed'
 			}
 			assert_text_decoder_utf16_owner_after_call(decoder, step, item.remove_bom)
+			// Later fixture steps were recorded against the retained owner a
+			// failed call used to leave behind; the reset makes them inapplicable.
+			if !step.ok { break }
 		}
 	}
-	assert observed_calls == 1876
+	assert observed_calls == 1804
 }
 
 fn test_source_text_decoder_withholds_actual_fatal_partial_utf16_callbacks() {
@@ -96,10 +100,9 @@ fn test_source_text_decoder_withholds_actual_fatal_partial_utf16_callbacks() {
 			assert err.msg() == 'TypeError: Decoding failed'
 		}
 		assert_text_decoder_utf16_owner_after_call(decoder, item, item.remove_bom)
-		// The earlier native fresh/retained witnesses establish this BOM
-		// distinction after an error. Streaming retains consumed start;
-		// flushed calls install the configured fresh owner before throwing.
-		expected := if item.last && item.remove_bom { 'C\x00' } else { '\ufeffC\x00' }
+		// Streaming and flushed failures both install the configured fresh
+		// owner before throwing, so a following BOM is removed again.
+		expected := if item.remove_bom { 'C\x00' } else { '\ufeffC\x00' }
 		assert decoder.decode([u8(0xef), 0xbb, 0xbf, `C`, 0], TextDecodeOptions{})! == expected
 	}
 }

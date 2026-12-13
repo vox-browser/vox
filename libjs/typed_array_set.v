@@ -120,7 +120,7 @@ pub fn typed_array_prototype_set(mut vm VM, prototypes PrimitiveObjectPrototypes
 		return vm.throw_error_type(.range_error, .typed_array_invalid_target_offset, 'positive')
 	}
 	if source.is_object() {
-		if array := source.as_object().typed_array {
+		if array := source.as_object().exotic_object_slots().typed_array {
 			set_typed_array_from_typed_array(mut vm, mut target, target_offset, array)!
 			return js_undefined()
 		}

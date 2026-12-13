@@ -7,9 +7,21 @@ fn reference_stylesheet_compound_match_set(compound CompoundSelector) Invalidati
 	mut result := InvalidationSet{}
 	for index in 0 .. compound.simple_selectors.len {
 		simple := unsafe { &compound.simple_selectors[index] }
-		build_invalidation_sets_for_simple_selector(simple_selector_for_invalidation(simple), mut result, .no, mut data, .no)
+		// A stylesheet's candidates are the elements that can match: what
+		// :not() names is absent from them.
+		exclude_not := if retain_broad_filter_compound_invalidation { ExcludePropertiesNestedInNotPseudoClass.no } else { ExcludePropertiesNestedInNotPseudoClass.yes }
+		build_invalidation_sets_for_simple_selector(simple_selector_for_invalidation(simple), mut result, exclude_not, mut data, .no)
 	}
 	return result
+}
+
+fn test_stylesheet_match_projection_ignores_negated_features() {
+	if retain_broad_filter_compound_invalidation { return }
+	for text in [':not(.absent)', ':not([hidden])', '.row:not(#skip)'] {
+		properties := style_sheet_compound_invalidation_set(selector_from_text(text).compound_selectors()[0]).properties()
+		assert !properties.any(it.value in ['absent', 'hidden', 'skip']), text
+		assert properties.any(it.value == 'row') == text.starts_with('.row'), text
+	}
 }
 
 fn test_stylesheet_match_projection_preserves_nested_selector_properties() {

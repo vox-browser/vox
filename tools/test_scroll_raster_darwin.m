@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #include <assert.h>
+#include <mach/mach_vm.h>
 #include "../native/include/native_scroll_raster_darwin.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
@@ -190,6 +191,26 @@ static void frame(int width, int height, int top, int scale, double scroll,
     [NSGraphicsContext restoreGraphicsState];
     CGContextRelease(actual);
     CGContextRelease(expected);
+}
+
+static void test_idle_scroll_raster_reuses_or_repaints_exact_pixels(void) {
+    native_discard_scroll_raster();
+    frame(1024, 768, 17, 2, 0, 13, 1, 1, 0, 0);
+    assert(native_scroll_raster.purgeable_pixels);
+    native_make_scroll_raster_idle();
+    assert(native_scroll_raster.idle_pixels);
+    frame(1024, 768, 17, 2, 8, 13, 1, 1, 1, 0);
+    assert(!native_scroll_raster.idle_pixels);
+
+    native_make_scroll_raster_idle();
+    assert(native_scroll_raster.idle_pixels);
+    int state = VM_PURGABLE_EMPTY;
+    assert(mach_vm_purgable_control(mach_task_self(),
+        (mach_vm_address_t)native_scroll_raster.pixels,
+        VM_PURGABLE_SET_STATE, &state) == KERN_SUCCESS);
+    frame(1024, 768, 17, 2, 16, 13, 1, 1, 0, 0);
+    frame(1024, 768, 17, 2, 20, 13, 1, 1, 1, 0);
+    native_discard_scroll_raster();
 }
 
 // A solid patch stands in for content that changed in place (a new video
@@ -489,6 +510,7 @@ int main(void) {
         for (int scale = 1; scale <= 2; ++scale)
             test_video_backdrop_composites_new_frames_exactly(scale);
         test_large_wrapped_damage_region();
+        test_idle_scroll_raster_reuses_or_repaints_exact_pixels();
         setenv("VOX_DISABLE_SCROLL_RASTER_DAMAGE_OPTIMIZATIONS", "1", 1);
         canvas_extra_width = 17;
         native_discard_scroll_raster();

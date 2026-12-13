@@ -56,9 +56,50 @@ fn form_control_input_events_target_callback(node &dom.Node) ?&dom.InputEventsTa
 	return none
 }
 
+// The :placeholder-shown state of a control that style last observed.
+enum PlaceholderShownState {
+	unknown
+	shown
+	hidden
+}
+
+// Invalidates :placeholder-shown when the control's state differs from the
+// one style last observed. The first observation also invalidates: style may
+// have matched against the element's attributes before the model existed.
+fn placeholder_shown_noted(element &dom.Element, shown bool, mut styled PlaceholderShownState) {
+	state := if shown { PlaceholderShownState.shown } else { PlaceholderShownState.hidden }
+	if styled == state { return }
+	styled = state
+	mut node := element.as_node()
+	node.invalidate_style_with_properties(.style_change, [
+		dom.InvalidationProperty{ type_: .pseudo_class, pseudo_class_name: 'placeholder-shown' },
+	], dom.StyleInvalidationOptions{})
+}
+
+// Element::matches_placeholder_shown_pseudo_class(): the model's placeholder
+// value, present while the control's current value is empty.
+fn form_control_placeholder_shown_callback(element &dom.Element) ?bool {
+	if element.local_name() == 'input' {
+		input := unsafe { &dom.HTMLInputElement(element) }
+		if input.input_element_model_ == unsafe { nil } { return none }
+		model := unsafe { &HTMLInputElementModel(input.input_element_model_) }
+		return model.placeholder_value() != none
+	}
+	if element.local_name() == 'textarea' {
+		textarea := unsafe { &dom.HTMLTextAreaElement(element) }
+		if textarea.text_area_element_model_ == unsafe { nil } { return none }
+		model := unsafe { &HTMLTextAreaElementModel(textarea.text_area_element_model_) }
+		if model.text_node_ == none { return none }
+		return model.placeholder_value() != none
+	}
+	return none
+}
+
 fn install_form_control_selected_text_callback(document &dom.Document) {
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.set_form_control_selected_text_callback(form_control_selected_text_callback)
+	mutable_document.set_form_control_placeholder_shown_callback(form_control_placeholder_shown_callback)
+	mutable_document.set_form_control_validity_callback(form_control_validity_callback)
 	mutable_document.set_form_control_input_events_target_callback(form_control_input_events_target_callback)
 }
 
@@ -73,6 +114,13 @@ pub mut:
 	dirty_value            bool
 	// Whether the value was last changed by a user edit rather than by script.
 	value_user_edited      bool
+	// The value of value_user_edited that style last observed. Editing
+	// replaces the value, clearing the flag, and sets it again.
+	value_user_edited_styled bool
+	// The :placeholder-shown state style last observed (placeholder_shown_noted).
+	placeholder_shown_styled PlaceholderShownState
+	// The validity pseudo-class state style last observed (validity_style_noted).
+	validity_styled u8
 	user_validity          bool
 	placeholder_element_   ?&dom.Element
 	placeholder_text_node_ ?&dom.Text
@@ -130,7 +178,7 @@ pub fn (mut model HTMLTextAreaElementModel) set_default_value(value string) {
 	node.string_replace_all(value)
 	if !model.dirty_value {
 		model.set_raw_value(value)
-		model.sync_text_node_to_raw_value()
+		model.sync_text_node_to_api_value()
 	}
 }
 
@@ -139,6 +187,7 @@ pub fn (model &HTMLTextAreaElementModel) value() string {
 }
 
 pub fn (mut model HTMLTextAreaElementModel) set_value(value string) {
+	model.set_value_was_last_changed_by_user_edit(false)
 	if model.replace_value(value) {
 		length := u32(form_string_to_utf16(model.value()).len)
 		model.text.set_the_selection_range(length, length, .none, .value_change)
@@ -153,7 +202,7 @@ fn (mut model HTMLTextAreaElementModel) replace_value(value string) bool {
 	model.dirty_value = true
 	model.value_user_edited = false
 	changed := model.value() != old_value
-	if changed { model.sync_text_node_to_raw_value() }
+	if changed { model.sync_text_node_to_api_value() }
 	model.update_placeholder_visibility()
 	model.update_validity()
 	return changed
@@ -240,6 +289,7 @@ pub fn (mut model HTMLTextAreaElementModel) update_validity() {
 	user_edited := model.dirty_value && model.value_user_edited
 	model.control.too_long_ = user_edited && max_length >= 0 && length > max_length
 	model.control.too_short_ = user_edited && model.value() != '' && min_length >= 0 && length < min_length
+	validity_style_noted(model.control, model.user_validity, &model.validity_styled)
 }
 
 pub fn (mut model HTMLTextAreaElementModel) reset() {
@@ -554,6 +604,11 @@ pub fn HTMLFormElementModel.create(element &dom.HTMLFormElement) &HTMLFormElemen
 	}
 	mut mutable_element := unsafe { &dom.HTMLFormElement(element) }
 	mutable_element.form_element_model_ = voidptr(model)
+	mut node := form_element.as_node()
+	node.set_lifecycle_hook(dom.NodeLifecycleHook{
+		target: model
+		removed_from: html_form_removed_from
+	})
 	return model
 }
 

@@ -5,7 +5,7 @@ import crypto.sha256
 import os
 import platform
 import stbi
-import ui2
+import ui
 
 fn (app &BrowserApp) browser_bookmark_ui_state(chrome BrowserChromeState) bookmarkui.State {
 	if !chrome.bookmarks_visible { return bookmarkui.State{} }
@@ -55,21 +55,15 @@ fn (app &BrowserApp) browser_ui_icon_path(image_id int, bytes []u8) string {
 	return cache.bookmark_icon_paths[image_id]
 }
 
-fn (app &BrowserApp) browser_chrome_ui_elements(chrome BrowserChromeState) []ui2.Element {
-	mut elements := browser_chrome_elements(chrome)
-	mut toolbar := elements[0]
-	mut toolbar_children := toolbar.children.clone()
-	toolbar_children << app.browser_tab_strip(chrome)
-	elements[0] = ui2.Element{ ...toolbar, children: toolbar_children }
-	// The bar belongs to the toolbar; the overflow floats over the document.
+fn (app &BrowserApp) browser_chrome_ui_elements(chrome BrowserChromeState) []ui.Element {
+	tab_strip := app.browser_tab_strip(chrome)
 	bookmarks := bookmarkui.elements(app.browser_bookmark_ui_state(chrome))
-	if bookmarks.len > 0 {
-		bar_toolbar := elements[0]
-		mut children := bar_toolbar.children.clone()
-		children << bookmarks[0]
-		elements[0] = ui2.Element{ ...bar_toolbar, children: children }
-		if bookmarks.len > 1 { elements << bookmarks[1..] }
+	mut elements := browser_chrome_elements(chrome, tab_strip, bookmarks)
+	if page := app.youtube {
+		elements << page.elements(chrome.width, f64(app.page_top()), f64(chrome.height) - status_bar_height - app.devtools_height(), app.has_navigation_fetch_in_flight())
 	}
+	// The bar belongs to the toolbar. Overflow floats over the document.
+	if bookmarks.len > 1 { elements << bookmarks[1..] }
 	elements << app.devtools_elements(chrome.width, chrome.height)
 	elements << app.browser_settings_overlay(chrome.width, chrome.height)
 	elements << app.address_suggestion_elements(chrome)

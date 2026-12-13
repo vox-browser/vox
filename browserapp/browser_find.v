@@ -4,7 +4,7 @@ import browserui
 import page
 import platform
 import time
-import ui2
+import ui
 
 fn (mut app BrowserApp) show_browser_find_bar() {
 	persistent := platform.enter_persistent()
@@ -24,8 +24,8 @@ fn (app &BrowserApp) focus_browser_find_bar() {
 	mut state := app.browser_ui()
 	if !state.find_focus_pending { return }
 	bar := state.find_bar or { return }
-	ui2.focus(bar.input_id())
-	if ui2.focused_id() == bar.input_id() { state.find_focus_pending = false }
+	ui.focus(bar.input_id())
+	if ui.focused_id() == bar.input_id() { state.find_focus_pending = false }
 }
 
 fn (mut app BrowserApp) close_browser_find_bar() {
@@ -40,7 +40,7 @@ fn (mut app BrowserApp) close_browser_find_bar() {
 		model.find_in_page(page.FindInPageQuery{ string_: '' })
 	}
 	state.version++
-	ui2.blur_embedded_textbox()
+	ui.blur_embedded_textbox()
 	app.refresh_browser_ui()
 	request_browser_frame()
 }
@@ -80,7 +80,7 @@ fn (mut app BrowserApp) browser_find_bar_action(action string) {
 		'close' { app.close_browser_find_bar() }
 		'next', 'previous' {
 			forward := parts[2] == 'next'
-			text := ui2.text(bar.input_id())
+			text := ui.text(bar.input_id())
 			if text != bar.query {
 				app.search_browser_find_query(text)
 			} else {
@@ -88,7 +88,7 @@ fn (mut app BrowserApp) browser_find_bar_action(action string) {
 			}
 		}
 		'change' {
-			app.search_browser_find_query(ui2.text(bar.input_id()))
+			app.search_browser_find_query(ui.text(bar.input_id()))
 		}
 		else {}
 	}

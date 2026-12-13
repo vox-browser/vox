@@ -134,9 +134,13 @@ pub fn (list SelectorList) is_empty() bool {
 }
 
 pub fn serialize_a_group_of_selectors(selectors SelectorList) string {
+	return serialize_a_group_of_selectors_with_style_sheet(selectors, none)
+}
+
+fn serialize_a_group_of_selectors_with_style_sheet(selectors SelectorList, style_sheet ?&CSSStyleSheet) string {
 	mut serialized := []string{}
 	for selector in selectors.selectors {
-		selector_text := selector.serialize().trim_space()
+		selector_text := selector.serialize_with_style_sheet(style_sheet).trim_space()
 		if selector_text.len == 0 {
 			continue
 		}
@@ -166,18 +170,9 @@ pub mut:
 	readonly                bool
 	updating                bool
 	owner_node              ?dom.AbstractElement
-	typed_properties_cache_ ?[]StyleProperty
-	// Bit 0 is present for normal declarations and bit 1 for !important ones.
-	// It is populated together with typed_properties_cache_.
-	typed_importance_mask_ u8
 mut:
 	deferred_declarations_ ?&DeferredStyleDeclaration
-	// Valid only with typed_properties_cache_; rebuilt after declaration changes.
-	typed_may_have_logical_aliases_ bool
-	// Ordered subset for the preliminary writing-mode/direction cascade. Valid
-	// only with typed_properties_cache_, and rebuilt from that same declaration.
-	typed_flow_context_properties_ []StyleProperty
-	typed_may_set_content_ bool
+	typed_properties_cache_ &TypedDeclarationProperties = unsafe { nil }
 }
 
 pub fn CSSStyleProperties.create() &CSSStyleProperties {
@@ -228,11 +223,17 @@ mut:
 }
 
 pub fn CSSRuleList.create(rules []&CSSRule) &CSSRuleList {
-	mut rule_list := &CSSRuleList{}
+	mut owned := []&CSSRule{cap: rules.len}
 	for rule in rules {
-		rule_list.rules << rule
+		owned << rule
 	}
-	return rule_list
+	return CSSRuleList.from_converted_rules(owned)
+}
+
+// Conversion has finished with this vector. CSSOM owns it and can edit it in
+// place. Callers of create() can keep using their original vector.
+fn CSSRuleList.from_converted_rules(rules []&CSSRule) &CSSRuleList {
+	return &CSSRuleList{rules: rules}
 }
 
 pub fn CSSRuleList.create_empty() &CSSRuleList {
@@ -466,7 +467,7 @@ pub fn (rule_list &CSSRuleList) for_each_effective_rule(order TraversalOrder, ca
 			.container_rule, .function_rule, .layer_block, .media, .page, .scope, .style, .supports {
 				rule.for_each_effective_rule(order, callback)
 			}
-			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .property {
+			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .position_try, .property {
 			}
 		}
 
@@ -491,7 +492,7 @@ pub fn (rule_list &CSSRuleList) for_each_effective_rule_with_context(order Trave
 			.container_rule, .function_rule, .layer_block, .media, .page, .scope, .style, .supports {
 				rule.for_each_effective_rule_with_context(order, context, callback)
 			}
-			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .property {
+			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .position_try, .property {
 			}
 		}
 
@@ -575,7 +576,7 @@ pub fn (mut rule_list CSSRuleList) evaluate_media_queries(document &dom.Document
 					}
 				}
 			}
-			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .property, .page {
+			.counter_style, .font_face, .font_feature_values, .function_declarations, .keyframe, .keyframes, .layer_statement, .margin, .namespace_rule, .nested_declarations, .position_try, .property, .page {
 			}
 		}
 	}
@@ -637,6 +638,7 @@ pub mut:
 	cached_parent_container_rule      ?&CSSRule
 	parent_container_rule_cache_valid bool
 
+	// Engine traversals read existing children here. CSSOM uses css_rules().
 	rules ?&CSSRuleList
 
 	media                ?&MediaList
@@ -646,11 +648,16 @@ pub mut:
 
 	selectors                    SelectorList
 	cached_absolutized_selectors ?SelectorList
-	declaration                  ?&CSSStyleProperties
 	style_map_cache              ?&CSSOMStylePropertyMap
 
 mut:
 	kind_data_ &CSSRuleKindData = unsafe { nil }
+	declaration_ ?&CSSStyleProperties
+	deferred_declaration_ &DeferredStyleDeclaration = unsafe { nil }
+	storage_owner_ &platform.RetainedArena = unsafe { nil }
+	// The worker record that analyzed this rule's selectors, if any
+	// (prepared_sheet_invalidation.v).
+	prepared_invalidation_ voidptr
 }
 
 pub fn CSSRule.create(type_ CSSRuleType) &CSSRule {
@@ -752,20 +759,31 @@ pub fn CSSRule.create_namespace(prefix ?string, namespace_uri string) &CSSRule {
 	}
 }
 
-pub fn CSSRule.create_style(selectors SelectorList, declaration &CSSStyleProperties, nested_rules &CSSRuleList) &CSSRule {
-	mut rule := CSSRule.create_grouping(.style, nested_rules)
+pub fn CSSRule.create_style(selectors SelectorList, declaration &CSSStyleProperties, nested_rules ?&CSSRuleList) &CSSRule {
+	mut rule := CSSRule.create_style_with_children(selectors, nested_rules)
+	rule.set_declaration(declaration)
+	return rule
+}
+
+fn CSSRule.create_style_with_children(selectors SelectorList, nested_rules ?&CSSRuleList) &CSSRule {
+	mut rule := CSSRule.create(.style)
+	if mut children := nested_rules {
+		rule.rules = children
+		children.set_owner_rule(rule)
+	} else {
+		rule.storage_owner_ = current_style_rule_storage()
+		// The rule's arena owns its eventual CSSOM list.
+		if rule.storage_owner_ == unsafe { nil } {
+			rule.rules = &CSSRuleList{owner_rule: rule}
+		}
+	}
 	rule.selectors = selectors
-	rule.declaration = declaration
-	mut mutable_declaration := unsafe { &CSSStyleProperties(declaration) }
-	mutable_declaration.set_parent_rule(rule)
 	return rule
 }
 
 pub fn CSSRule.create_nested_declarations(declaration &CSSStyleProperties) &CSSRule {
 	mut rule := CSSRule.create(.nested_declarations)
-	rule.declaration = declaration
-	mut mutable_declaration := unsafe { &CSSStyleProperties(declaration) }
-	mutable_declaration.set_parent_rule(rule)
+	rule.set_declaration(declaration)
 	return rule
 }
 
@@ -813,11 +831,13 @@ pub fn (mut rule CSSRule) set_parent_style_sheet(parent_style_sheet ?&CSSStyleSh
 	if mut font_face_rule := rule.kind_data().font_face_rule {
 		font_face_rule.set_parent_style_sheet(parent_style_sheet)
 	}
+	if mut font_feature_values_rule := rule.kind_data().font_feature_values_rule {
+		font_feature_values_rule.parent_style_sheet = parent_style_sheet
+	}
 	if mut counter_style_rule := rule.kind_data().counter_style_rule {
 		counter_style_rule.set_parent_style_sheet(parent_style_sheet)
 	}
-	if declaration := rule.declaration {
-		mut declaration_with_base := unsafe { &CSSStyleProperties(declaration) }
+	if rule.declaration_ != none || rule.deferred_declaration_ != unsafe { nil } {
 		mut base_url := ''
 		if sheet := parent_style_sheet {
 			if explicit_base_url := sheet.base_url {
@@ -826,7 +846,11 @@ pub fn (mut rule CSSRule) set_parent_style_sheet(parent_style_sheet ?&CSSStyleSh
 				base_url = location
 			}
 		}
-		declaration_with_base.set_rule_base_url(base_url)
+		if rule.deferred_declaration_ != unsafe { nil } {
+			if base_url != '' { rule.deferred_declaration_.base_url = base_url }
+		} else if mut declaration := rule.declaration_ {
+			declaration.set_rule_base_url(base_url)
+		}
 	}
 	rule.clear_own_caches()
 
@@ -836,6 +860,7 @@ pub fn (mut rule CSSRule) set_parent_style_sheet(parent_style_sheet ?&CSSStyleSh
 		}
 		if mut loaded := rule.kind_data().loaded_style_sheet {
 			if parent := parent_style_sheet {
+				loaded.set_owner_node(parent.base.owner_node)
 				for owner in parent.owning_documents_or_shadow_roots {
 					loaded.add_owning_document_or_shadow_root(owner)
 				}
@@ -855,9 +880,11 @@ pub fn (mut rule CSSRule) set_parent_style_sheet(parent_style_sheet ?&CSSStyleSh
 
 	if rule.type_ == .style {
 		// This is annoying: Style values that request resources need to know their CSSStyleSheet in order to fetch them.
-		if declaration := rule.declaration {
-			mut mutable_declaration := unsafe { &CSSStyleProperties(declaration) }
-			mutable_declaration.set_rule_resource_owner(parent_style_sheet)
+		if rule.deferred_declaration_ != unsafe { nil } {
+			rule.deferred_declaration_.resource_owner = parent_style_sheet
+			rule.deferred_declaration_.resource_owner_was_set = true
+		} else if mut declaration := rule.declaration_ {
+			declaration.set_rule_resource_owner(parent_style_sheet)
 		}
 	}
 }
@@ -1057,7 +1084,7 @@ pub fn (rule &CSSRule) serialized() string {
 			}
 		}
 		.nested_declarations {
-			if declaration := rule.declaration {
+			if declaration := rule.style() {
 				declaration.serialized()
 			} else {
 				''
@@ -1067,7 +1094,15 @@ pub fn (rule &CSSRule) serialized() string {
 }
 
 pub fn (rule &CSSRule) css_rules() ?&CSSRuleList {
-	return rule.rules
+	if children := rule.rules { return children }
+	mut owner := rule.storage_owner_
+	if rule.type_ != .style || owner == unsafe { nil } { return none }
+	mut allocations := owner.enter_nested()
+	defer { allocations.finish() }
+	mut target := unsafe { &CSSRule(rule) }
+	children := &CSSRuleList{owner_rule: rule, owner_style_sheet: rule.parent_style_sheet}
+	target.rules = children
+	return children
 }
 
 pub fn (rule &CSSRule) scope_start() ?string {
@@ -1183,25 +1218,27 @@ fn (rule &CSSRule) serialized_scope_rule() string {
 
 // https://drafts.csswg.org/cssom/#dom-cssgroupingrule-insertrule
 pub fn (mut rule CSSRule) insert_rule(rule_text string, index u32) !u32 {
-	if mut rules := rule.rules {
-		parent_sheet := rule.parent_style_sheet or {
-			return error('InvalidStateError: Grouping rule has no parent stylesheet')
+	if mut rules := rule.css_rules() {
+		declared_namespaces := if parent_sheet := rule.parent_style_sheet {
+			parent_sheet.declared_namespaces()
+		} else {
+			map[string]bool{}
 		}
 
-		// The insertRule(rule, index) method must return the result of invoking insert a CSS rule rule into the child CSS
-		// rules at index, with the nested flag set.
-		result := rules.insert_a_css_rule_from_text(rule_text, index, .yes, parent_sheet.declared_namespaces())!
+		// Detached grouping rules retain their child list and nesting context.
+		result := rules.insert_a_css_rule_from_text(rule_text, index, .yes, declared_namespaces)!
 
-		mut mutable_parent_sheet := unsafe { &CSSStyleSheet(parent_sheet) }
-		mutable_parent_sheet.invalidate_owners(.style_sheet_insert_rule)
-		mutable_parent_sheet.synchronize_fonts_after_rule_change()
+		if mut parent_sheet := rule.parent_style_sheet {
+			parent_sheet.invalidate_owners(.style_sheet_insert_rule)
+			parent_sheet.synchronize_fonts_after_rule_change()
+		}
 		return result
 	}
 	return error('InvalidStateError: Rule has no child rule list')
 }
 
 pub fn (mut rule CSSRule) delete_rule(index u32) ! {
-	if mut rules := rule.rules {
+	if mut rules := rule.css_rules() {
 		rules.remove_a_css_rule(index)!
 		if mut parent_sheet := rule.parent_style_sheet {
 			parent_sheet.invalidate_owners(.style_sheet_delete_rule)
@@ -1419,6 +1456,7 @@ pub fn (mut rule CSSRule) fetch() {
 	// 2. If rule has a <supports-condition>, and that condition is not true, return.
 	if supports := rule.supports {
 		if !supports.matches_condition() {
+			rule.set_loading_state(.loaded)
 			return
 		}
 	}
@@ -1447,6 +1485,7 @@ pub fn (mut rule CSSRule) set_style_sheet(style_sheet &CSSStyleSheet) {
 	mutable_style_sheet.set_owner_css_rule(rule)
 
 	if parent_style_sheet := rule.parent_style_sheet {
+		mutable_style_sheet.set_owner_node(parent_style_sheet.base.owner_node)
 		for owner in parent_style_sheet.owning_documents_or_shadow_roots {
 			mutable_style_sheet.add_owning_document_or_shadow_root(owner)
 		}
@@ -1558,7 +1597,7 @@ fn (rule &CSSRule) serialized_namespace_rule() string {
 
 // https://drafts.csswg.org/cssom-1/#dom-cssstylerule-style
 pub fn (rule &CSSRule) style() ?&CSSStyleProperties {
-	declaration := rule.declaration or { return none }
+	declaration := rule.declaration() or { return none }
 	declaration.ensure_declarations_parsed()
 	return declaration
 }
@@ -1579,13 +1618,13 @@ fn (rule &CSSRule) serialized_style_rule() string {
 
 	// 1. Let s initially be the result of performing serialize a group of selectors on the rule's associated selectors,
 	//    followed by the string " {", i.e., a single SPACE (U+0020), followed by LEFT CURLY BRACKET (U+007B).
-	builder.write_string(serialize_a_group_of_selectors(rule.selectors))
+	builder.write_string(serialize_a_group_of_selectors_with_style_sheet(rule.selectors, rule.parent_style_sheet))
 	builder.write_string(' {')
 
 	// 2. Let decls be the result of performing serialize a CSS declaration block on the rule's associated declarations,
 	//    or null if there are no such declarations.
 	mut decls := ?string(none)
-	if declaration := rule.declaration {
+	if declaration := rule.style() {
 		if declaration.length() > 0 {
 			decls = declaration.serialized()
 		}
@@ -1649,7 +1688,7 @@ fn (rule &CSSRule) serialized_style_rule() string {
 // https://drafts.csswg.org/cssom-1/#dom-cssstylerule-selectortext
 pub fn (rule &CSSRule) selector_text() string {
 	// The selectorText attribute, on getting, must return the result of serializing the associated group of selectors.
-	return serialize_a_group_of_selectors(rule.selectors)
+	return serialize_a_group_of_selectors_with_style_sheet(rule.selectors, rule.parent_style_sheet)
 }
 
 // https://drafts.csswg.org/cssom-1/#dom-cssstylerule-selectortext
@@ -1873,6 +1912,8 @@ mut:
 	duplicate_contents_     u8
 	// The process-lifetime default sheet holds its startup worker's selector graphs.
 	user_agent_selector_storage_ &platform.RetainedArena = unsafe { nil }
+	// prepared_sheet_invalidation.v: a worker's invalidation data for this sheet.
+	prepared_invalidation_ &PreparedSheetInvalidation = unsafe { nil }
 }
 
 fn (rule &CSSRule) has_process_lifetime_sheet() bool {
@@ -2006,6 +2047,14 @@ pub fn (sheet &CSSStyleSheet) href() ?string {
 
 pub fn (mut sheet CSSStyleSheet) set_owner_node(element ?&dom.Element) {
 	sheet.base.set_owner_node(element)
+	// Vox loads imports synchronously before the outer sheet is attached to
+	// its style/link owner. Carry that eventual owner through already loaded
+	// imports as well, so implicit @scope roots use the originating element.
+	for import_rule in sheet.import_rules {
+		if mut imported := import_rule.kind_data().loaded_style_sheet {
+			imported.set_owner_node(element)
+		}
+	}
 }
 
 pub fn (mut sheet CSSStyleSheet) set_parent_css_style_sheet(parent ?&CSSStyleSheet) {
@@ -2068,7 +2117,7 @@ pub fn (mut sheet CSSStyleSheet) insert_rule(rule string, index u32) !u32 {
 		false
 	}
 	if !sheet.constructed && owner_is_inline_style && parsed_rule.type_ == .keyframes {
-		invalidate_owners_for_inserted_keyframes_rule(mut sheet, parsed_rule)
+		invalidate_owners_for_modified_keyframes_rule(mut sheet, parsed_rule)
 	} else if !sheet.constructed && owner_is_inline_style && parsed_rule.type_ == .style {
 		invalidate_owners_for_inserted_style_rule(mut sheet, parsed_rule, .style_sheet_insert_rule)
 	} else if !sheet.constructed && owner_is_inline_style && can_target_inserted_conditional_style_rule(parsed_rule) {
@@ -2403,12 +2452,24 @@ fn apply_style_sheet_shadow_root_effects(host &dom.Element, shadow_root &dom.Sha
 
 fn (mut sheet CSSStyleSheet) invalidate_owners_with_previous_effects(reason dom.StyleInvalidationReason, previous_sheet_effects ?ShadowRootStylesheetEffects) {
 	note_style_sheet_content_mutation(sheet, reason)
+	previously_matched := sheet.did_match
 	sheet.did_match = none
 	sheet.invalidate_shared_style_cache()
 	// MediaList mutation changes which rules are effective. Refresh that state before
 	// owner invalidation inspects the new shadow-root effects or rebuilds a rule cache.
 	if document := sheet.owning_document() {
 		sheet.evaluate_media_queries(document)
+		// Clearing did_match forces evaluation after a MediaList mutation, but
+		// hides the sheet-level transition from evaluate_media_queries(). Keep
+		// CSS-connected font faces in sync when the sheet itself becomes active
+		// or inactive; nested media-rule changes synchronize during evaluation.
+		if previous_match := previously_matched {
+			if current_match := sheet.did_match {
+				if previous_match != current_match {
+					sheet.load_fonts_for_document(document)
+				}
+			}
+		}
 	}
 	invalidate_style_for_style_sheet_owners(sheet, reason, .yes, previous_sheet_effects)
 }
@@ -2487,7 +2548,7 @@ fn (sheet &CSSStyleSheet) may_have_property_rules_at(depth int) bool {
 fn rule_list_contains_property(list &CSSRuleList) bool {
 	for rule in list.rules {
 		if rule.type_ == .property { return true }
-		if children := rule.css_rules() {
+		if children := rule.rules {
 			if rule_list_contains_property(children) { return true }
 		}
 	}
@@ -2497,7 +2558,7 @@ fn rule_list_contains_property(list &CSSRuleList) bool {
 fn rule_list_contains_position_try(list &CSSRuleList) bool {
 	for rule in list.rules {
 		if rule.type_ == .position_try { return true }
-		if children := rule.css_rules() {
+		if children := rule.rules {
 			if rule_list_contains_position_try(children) { return true }
 		}
 	}
@@ -2699,7 +2760,7 @@ pub fn (mut sheet CSSStyleSheet) recalculate_rule_caches() {
 				sheet.import_rules << rule
 			}
 			.namespace_rule {
-				if rule.kind_data().namespace_uri.len != 0 && rule.kind_data().prefix.len == 0 {
+				if rule.kind_data().prefix.len == 0 {
 					sheet.default_namespace_rule = rule
 				}
 
@@ -2942,7 +3003,7 @@ fn rule_requires_broad_add_or_remove_invalidation(rule &CSSRule) bool {
 	// @keyframes only affects elements that reference its animation name; the sheet add/remove paths
 	// apply targeted invalidation for those elements after processing ordinary style rules.
 	return rule.type_ in [.property, .font_feature_values, .counter_style, .layer_block,
-		.layer_statement, .position_try]
+		.layer_statement, .function_rule, .position_try]
 }
 
 fn stylesheet_requires_broad_add_or_remove_invalidation(sheet &CSSStyleSheet) bool {
@@ -2982,6 +3043,11 @@ fn (mut list StyleSheetList) add_sheet(sheet &CSSStyleSheet) {
 	}
 
 	invalidate_css_style_scope_for_appended_sheet(list.document_or_shadow_root)
+	if !list.document_or_shadow_root.is_shadow_root() {
+		if document := list.document_or_shadow_root.as_document() {
+			mutable_sheet.start_prepared_invalidation(document)
+		}
+	}
 	marked_before := style_sheet_change_marked_elements
 	if !list.document_or_shadow_root.is_shadow_root()
 		&& (list.document_or_shadow_root.entire_subtree_needs_style_update()

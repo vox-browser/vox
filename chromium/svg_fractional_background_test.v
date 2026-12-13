@@ -1,9 +1,11 @@
 module main
 
 import dom
+import css
 import html
 import layout
 import encoding.base64
+import painting
 
 fn fractional_svg_background_test_command(svg string, size string, width string, height string) (layout.PaintCommand, &dom.Document) {
 	url := 'data:image/svg+xml;base64,' + base64.encode_str(svg)
@@ -61,4 +63,68 @@ fn test_ordinary_svg_background_paths_keep_the_parent_multisample_policy() {
 	defer { document.finalize() }
 	assert chromium_svg_fractional_background(&command) == none
 	assert chromium_svg_background_msaa_rects(command).len > 0
+}
+
+fn test_static_svg_background_tiles_match_caller_plans_and_survive_range_join() {
+	$if macos && prealloc {
+		svg := '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 12"><path d="M2 2L18 6L2 10Z" fill="black"/></svg>'
+		source := 'data:image/svg+xml;base64,' + base64.encode_str(svg)
+		mut document := html.parse_document('<style>body{margin:0}div{width:40.125px;height:24.125px;background-image:url("${source}");background-size:cover}</style><div></div>')
+		defer {
+			document.finalize()
+			document.release_native_storage()
+		}
+		document.set_font_rendering_policy(.chromium)
+		document.enable_native_storage()
+		layout.enable_native_paint_tree_storage(document)
+		layout.enable_native_static_svg_backgrounds(document)
+		mut scope := document.enter_native_storage()
+		_ = layout.layout_document_typed_in_viewport(document, 800, 600)
+		recording := layout.display_list_commands(document.record_display_list() or { panic('missing recording') })
+		scope.finish()
+		leaf := recording.filter(it.kind == 'draw_background_image').first()
+		image := leaf.image_data
+		assert image.background_static_svg_resource != none
+		background := image.background_layer_data or { panic('missing typed sizing') }
+		local := layout.PaintCommand{ ...leaf, image_scroll_offset_x: 7.75, image_scroll_offset_y: 3.5,
+			image_data: &layout.PaintImageData{ ...image, image_attachment: 'local',
+				background_layer_data: &layout.PaintBackgroundLayerData{ ...background,
+					layer: css.BackgroundLayerData{ ...background.layer, attachment: .local } } } }
+		relative := layout.PaintCommand{ ...leaf, image_data: &layout.PaintImageData{ ...image,
+			background_layer_data: &layout.PaintBackgroundLayerData{ ...background,
+				layer: css.BackgroundLayerData{ ...background.layer,
+					position_x: css.LengthPercentage.from_length(css.Length.new(1, .em)) } } } }
+		outside := layout.PaintCommand{ ...leaf, transform: [f64(1), 0, 0, 1, 0, 1000]! }
+		commands := [leaf, relative, local, outside]
+		mut batch := new_paint_canvas_bounds_batch(commands, 2, 0, 800, 600,
+			prepare_svg_background_tiles: true)
+		batch.submit(replay_ranges: true)
+		assert batch.background_lanes == 2 && batch.begin_replay(true)
+		for index, command in commands {
+			_ = batch.replay_bounds_at(index)
+			prepared := batch.svg_background_tiles_at(index)
+			if index == 1 || index == 3 {
+				assert prepared == unsafe { nil }
+				continue
+			}
+			assert prepared != unsafe { nil }
+			data := command.image_data
+			natural := svg_background_natural_metrics(data) or { panic('missing SVG dimensions') }
+			expected_background := data.background_layer_data or { panic('missing CSS layer') }
+			layer := expected_background.resolve_image(data.image_url,
+				painting.Rect{command.x, command.y, command.width, command.height}, natural) or { panic('missing layer') }
+			clip := painting.Rect{data.image_clip_x, data.image_clip_y, data.image_clip_width, data.image_clip_height}
+			plan := painting.background_tile_plan(layer,
+				painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, clip)
+			assert prepared.clip == clip
+			assert prepared.layer == layer
+			assert prepared.plan == plan
+			assert prepared.single_picture == chromium_svg_background_single_picture(plan, clip)
+		}
+		_ = batch.finish(true)
+		serial := chromium_svg_fractional_background(&leaf) or { panic('missing serial picture') }
+		worker := chromium_svg_fractional_background(&leaf, tiles: batch.svg_background_tiles_at(0)) or { panic('missing prepared picture') }
+		assert worker.tile == serial.tile && worker.clip == serial.clip
+		assert worker.commands.data == serial.commands.data
+	}
 }

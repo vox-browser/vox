@@ -10,7 +10,7 @@ v run tools/generate_navigation_icons.v
 
 The PNGs include separate disabled colors and subpixel edge coverage. Vox embeds
 them in the executable, publishes them to a content-addressed cache, and displays
-them as 18-point UI2 images inside the existing 22-point buttons. Custom renderers
+them as 18-point V UI images inside the existing 22-point buttons. Custom renderers
 preload all six images before painting and retain their texture IDs across frames.
 The native Win32 backend retains its existing glyphs while its image loader is
 limited to BMP.

@@ -64,6 +64,26 @@ fn test_query_selector_all() {
 	assert query_selector_all(root, 'ul, li').len == 4
 }
 
+fn test_type_selector_spelling_respects_html_and_foreign_case() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	html := document.create_element_ns('http://www.w3.org/1999/xhtml', 'title')!
+	svg := document.create_element_ns('http://www.w3.org/2000/svg', 'title')!
+	for selector in ['title', ':is(title)'] {
+		assert element_matches_selector(html, selector)
+		assert element_matches_selector(svg, selector)
+	}
+	for selector in ['TITLE', ':is(TITLE)'] {
+		assert element_matches_selector(html, selector)
+		assert !element_matches_selector(svg, selector)
+	}
+	document.set_document_type(.xml)
+	assert element_matches_selector(html, 'title')
+	assert !element_matches_selector(html, 'TITLE')
+	assert !element_matches_selector(html, ':is(TITLE)')
+}
+
 fn test_universal_query_lists_every_descendant_element_in_tree_order() {
 	doc := dom.Document.create(dom.url_about_blank())
 	mut root := build_tree(doc)

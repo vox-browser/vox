@@ -94,26 +94,36 @@ fn (mut operation ReadableStreamPipeTo) read_chunk() {
 	if operation.check_for_error_and_close_states() || operation.reading_ { return }
 	operation.reading_ = true
 	mut reader := operation.reader_
-	mut request := reader.read()
-	operation.source_.pipe_read_request_ = request
-	request.upon_settlement(fn [mut operation] (result ReadResult) {
-		operation.reading_ = false
-		operation.source_.pipe_read_request_ = unsafe { nil }
-		if result.done {
-			if !operation.check_for_error_and_close_states() { operation.finish(none) }
-			return
-		}
-		operation.unwritten_chunks_ << result.value
-		if operation.check_for_error_and_close_states() { return }
-		operation.enqueue_microtask(fn [mut operation] () {
-			operation.write_chunk()
-			operation.process_step()
-		})
-	}, fn [mut operation] (_ string) {
-		operation.reading_ = false
-		operation.source_.pipe_read_request_ = unsafe { nil }
-		operation.check_for_error_and_close_states()
+	// The pipe consumes typed chunks through the source's read-request queue.
+	// A public reader Promise would also materialize a copied WebIDL buffer.
+	readable_stream_default_reader_read_request(mut reader, mut operation)
+}
+
+fn (operation &ReadableStreamPipeTo) read_request_identity() voidptr {
+	return voidptr(operation)
+}
+
+fn (mut operation ReadableStreamPipeTo) on_chunk(value Value) {
+	if !operation.reading_ { return }
+	operation.reading_ = false
+	operation.unwritten_chunks_ << value
+	if operation.check_for_error_and_close_states() { return }
+	operation.enqueue_microtask(fn [mut operation] () {
+		operation.write_chunk()
+		operation.process_step()
 	})
+}
+
+fn (mut operation ReadableStreamPipeTo) on_close() {
+	if !operation.reading_ { return }
+	operation.reading_ = false
+	if !operation.check_for_error_and_close_states() { operation.finish(none) }
+}
+
+fn (mut operation ReadableStreamPipeTo) on_error(_ webidl.Value) {
+	if !operation.reading_ { return }
+	operation.reading_ = false
+	operation.check_for_error_and_close_states()
 }
 
 fn (mut operation ReadableStreamPipeTo) write_chunk() {
@@ -224,7 +234,7 @@ fn (mut operation ReadableStreamPipeTo) check_for_error_and_close_states() bool 
 		return true
 	}
 	if writable_stream_close_queued_or_in_flight(destination) || destination.state_ == .closed {
-		reason := webidl.string_value('TypeError: Destination stream was closed during piping operation')
+		reason := stream_type_error('Destination stream was closed during piping operation')
 		if options.prevent_cancel { operation.shutdown_with_action(none, reason) }
 		else { operation.shutdown_with_action(fn [mut source, reason] () &VoidPromise { return source.cancel_internal(stream_value_from_webidl(reason)) }, reason) }
 		return true

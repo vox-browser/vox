@@ -689,15 +689,6 @@ fn (mut line LineBox) calculate_or_trim_trailing_whitespace(should_remove Remove
 		}
 		fragment_index--
 		mut last_fragment := &line.fragments_[fragment_index]
-		if dom_node := last_fragment.layout_node_.dom_node() {
-			if cursor_position := dom_node.document().cursor_position() {
-				if cursor_node := cursor_position.node() {
-					if voidptr(cursor_node) == voidptr(dom_node) {
-						return whitespace_width
-					}
-				}
-			}
-		}
 		white_space_collapse := last_fragment.layout_node_.computed_values().white_space_collapse()
 		if white_space_collapse !in [.collapse, .preserve_breaks] {
 			return whitespace_width

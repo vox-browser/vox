@@ -136,9 +136,17 @@ fn test_relayout_scalar_snapshot_detaches_on_later_geometry_writes() {
 	assert voidptr(before.rare_?) != voidptr(values.rare_?)
 
 	mut after := layout_record_snapshot(&values, true)
+	mut replayed := UsedValues{}
+	apply_recorded_inner_layout(mut replayed, &before, &after)
+	assert replayed.rare_is_shared_
+	assert voidptr(replayed.rare_?) == voidptr(after.rare_?)
 	after.set_relative_inset_basis(CSSPixels.new(60), CSSPixels.new(70))
 	assert values.rare_?.relative_inset_basis_width_? == CSSPixels.new(40)
 	assert after.rare_?.relative_inset_basis_width_? == CSSPixels.new(60)
+	assert replayed.rare_?.relative_inset_basis_width_? == CSSPixels.new(40)
+	replayed.set_relative_inset_basis(CSSPixels.new(80), CSSPixels.new(90))
+	assert values.rare_?.relative_inset_basis_width_? == CSSPixels.new(40)
+	assert replayed.rare_?.relative_inset_basis_width_? == CSSPixels.new(80)
 	before.set_has_line_clamp_point(true)
 	assert !values.has_line_clamp_point()
 }
@@ -152,6 +160,13 @@ fn test_relayout_snapshot_keeps_its_grid_and_svg_records_independent() {
 	snapshot := layout_record_snapshot(&values, true)
 	assert !values.rare_is_shared_ && !snapshot.rare_is_shared_
 	assert voidptr(snapshot.rare_?) != voidptr(values.rare_?)
+	mut replayed := UsedValues{}
+	apply_recorded_inner_layout(mut replayed, &values, &snapshot)
+	assert !replayed.rare_is_shared_
+	assert voidptr(replayed.rare_?) != voidptr(snapshot.rare_?)
+	mut columns := unsafe { replayed.grid_template_columns() }
+	columns[0] = CSSPixels.new(30)
+	assert snapshot.grid_template_columns()[0] == CSSPixels.new(10)
 	values.set_grid_template_columns([CSSPixels.new(20)])
 	values.set_computed_svg_path(svg.Path{
 		instructions: [svg.PathInstruction{type_: .move, data: [f64(9), 10]}]

@@ -13,6 +13,13 @@ import platform
 // diagnostics (VOX_GG_DIAGNOSTICS=1) prints one line per descriptor offered
 // to gg.canvas with whether it was drawn, for coverage counts from captures.
 const diagnostics = os.getenv('VOX_GG_DIAGNOSTICS') == '1'
+// The context reserves cache storage for pipelines built on first use. The
+// archived Hacker News launch draws a few of the 42 solid variants and used
+// about 29M fewer instructions this way. VOX_EAGER_GG_METAL_PIPELINES=1, or
+// an explicit Metal batch setting, precompiles the full set again.
+const eager_document_pipelines = os.getenv('VOX_EAGER_GG_METAL_PIPELINES') == '1'
+	|| os.getenv('VOX_PARALLEL_GG_METAL_PIPELINES') == '1'
+	|| os.getenv('VOX_PARALLEL_GG_METAL_SHADER_LIBRARIES') == '1'
 const prepare_document_pipelines_early = os.getenv('VOX_EARLY_GG_METAL_PIPELINES') == '1'
 	&& os.getenv('VOX_PARALLEL_GG_METAL_PIPELINES') == '1'
 
@@ -23,6 +30,7 @@ fn C.pthread_main_np() i32
 fn C.vox_gg_metal_begin_pipeline_batch() bool
 fn C.vox_gg_metal_close_pipeline_submissions()
 fn C.vox_gg_metal_end_pipeline_batch()
+fn C.vox_gg_metal_warm_command_queue() bool
 
 @[typedef]
 pub struct C.VoxGraphiteShape {
@@ -60,19 +68,41 @@ struct GpuState {
 mut:
 	ctx &canvas.GpuContext = unsafe { nil }
 	pipelines_pending bool
+	// The context exists; its eager pipelines are left to the first draw.
+	pipelines_deferred bool
 }
 
 const gpu = &GpuState{}
 
+fn (mut state GpuState) initialize() ! {
+	state.create_context()!
+	state.prepare_pipelines()
+}
+
 // The shared context, Sokol pools and pipelines outlive the paint scope of
 // the first draw. Allocate them in the persistent arena.
-fn (mut state GpuState) initialize() ! {
+fn (mut state GpuState) create_context() ! {
 	persistent := platform.enter_persistent()
 	defer {
 		platform.leave_persistent(persistent)
 	}
 	canvas.prepare_document_shader_resources()
 	mut ctx := canvas.new_gpu_context()!
+	// A worker encodes the queue's first render pass while this thread
+	// compiles pipelines, so the first leaf read-back does not wait for it.
+	C.vox_gg_metal_warm_command_queue()
+	state.ctx = ctx
+	state.pipelines_deferred = eager_document_pipelines
+}
+
+fn (mut state GpuState) prepare_pipelines() {
+	if !state.pipelines_deferred { return }
+	state.pipelines_deferred = false
+	persistent := platform.enter_persistent()
+	defer {
+		platform.leave_persistent(persistent)
+	}
+	mut ctx := state.ctx
 	batched_shaders := canvas.submit_document_shader_libraries()
 	state.pipelines_pending = C.vox_gg_metal_begin_pipeline_batch()
 	ctx.precompile()
@@ -82,19 +112,22 @@ fn (mut state GpuState) initialize() ! {
 	if state.pipelines_pending {
 		C.vox_gg_metal_close_pipeline_submissions()
 	}
-	state.ctx = ctx
 }
 
 // The browser calls these on the drawing thread while preparing a frame
 // with a visible GPU gradient. Jobs hold native pipeline descriptors only.
 pub fn document_pipelines_need_preparation() bool {
-	return prepare_document_pipelines_early && gpu.ctx == unsafe { nil }
+	return prepare_document_pipelines_early && (gpu.ctx == unsafe { nil } || gpu.pipelines_deferred)
 }
 
 pub fn submit_document_pipelines() bool {
 	if !document_pipelines_need_preparation() || C.pthread_main_np() == 0 { return false }
 	mut state := unsafe { gpu }
-	state.initialize() or { return false }
+	if state.ctx == unsafe { nil } {
+		state.initialize() or { return false }
+	} else {
+		state.prepare_pipelines()
+	}
 	return state.pipelines_pending
 }
 
@@ -107,10 +140,41 @@ pub fn finish_document_pipelines() {
 	}
 }
 
+// start_shared_queue creates the shared context and starts its command
+// queue's warm-up pass, leaving pipelines to the first draw. A cold queue's
+// first read-back otherwise waited 4-6 ms for the warm-up started just
+// before it. Returns whether it created the context now.
+pub fn start_shared_queue() bool {
+	if C.pthread_main_np() == 0 { return false }
+	mut state := unsafe { gpu }
+	if state.ctx != unsafe { nil } { return false }
+	state.create_context() or { return false }
+	return true
+}
+
+// prepare_shared_context creates the shared context, its pipelines and its
+// queue warm-up ahead of the first draw, which then reuses them. The browser
+// calls it on the drawing thread while that thread would otherwise wait,
+// such as for a page's render-blocking resources. Returns whether it did
+// any of that work now.
+pub fn prepare_shared_context() bool {
+	if C.pthread_main_np() == 0 { return false }
+	mut state := unsafe { gpu }
+	if state.ctx == unsafe { nil } {
+		state.initialize() or { return false }
+		return true
+	}
+	if !state.pipelines_deferred { return false }
+	state.prepare_pipelines()
+	return true
+}
+
 fn context() !&canvas.GpuContext {
 	mut state := unsafe { gpu }
 	if state.ctx == unsafe { nil } {
 		state.initialize()!
+	} else {
+		state.prepare_pipelines()
 	}
 	finish_document_pipelines()
 	return state.ctx
@@ -665,7 +729,7 @@ pub fn draw_tile_leaf(mut rows []u8, x int, y int, width int, height int, tile_w
 		return 0
 	}
 	samples := if shape.force_msaa != 0 { 4 } else { 1 }
-	leaf := SurfaceRegion{
+	region := SurfaceRegion{
 		surface_width:  tile_width
 		surface_height: tile_height
 		x:              x
@@ -674,9 +738,9 @@ pub fn draw_tile_leaf(mut rows []u8, x int, y int, width int, height int, tile_w
 		height:         height
 	}
 	mut key := new_leaf_cache_key(leaf_cache_tile_shape, i32(samples), rows.data, i32(width * 4),
-		leaf, backdrop != 0)
+		region, backdrop != 0)
 	key.add_shape(shape)
-	if key.fetch(rows.data, i32(width * 4), leaf) { return 1 }
+	if key.fetch(rows.data, i32(width * 4), region) { return 1 }
 	mut tile := []u8{len: tile_width * tile_height * 4}
 	for row in 0 .. height {
 		unsafe {
@@ -692,6 +756,6 @@ pub fn draw_tile_leaf(mut rows []u8, x int, y int, width int, height int, tile_w
 			vmemcpy(&rows[row * width * 4], &tile[((y + row) * tile_width + x) * 4], width * 4)
 		}
 	}
-	key.store(rows.data, i32(width * 4), leaf)
+	key.store(rows.data, i32(width * 4), region)
 	return 1
 }

@@ -11,6 +11,8 @@ mut:
 	count     int
 }
 
+const position_table_initial_capacity = 16
+
 @[direct_array_access; inline]
 fn (table &PositionTable) get(key u64) ?int {
 	if table.count == 0 { return none }
@@ -47,15 +49,40 @@ fn (mut table PositionTable) set(key u64, position int) {
 }
 
 fn (mut table PositionTable) grow() {
-	capacity := if table.keys.len == 0 { 16 } else { table.keys.len * 2 }
+	capacity := if table.keys.len == 0 { position_table_initial_capacity } else { table.keys.len * 2 }
 	old_keys := table.keys
 	old_positions := table.positions
-	table.keys = []u64{len: capacity}
-	table.positions = []i32{len: capacity, init: -1}
-	table.count = 0
+	table.allocate_storage(capacity)
 	for slot, position in old_positions {
 		if position >= 0 { table.set(old_keys[slot], int(position)) }
 	}
+}
+
+fn (mut table PositionTable) allocate_storage(capacity int) {
+	table.keys = []u64{len: capacity}
+	table.positions = []i32{len: capacity, init: -1}
+	table.count = 0
+}
+
+// Reserve a complete index in one allocation per column. Keep nearby capacities
+// across rebuilds so insert/delete cycles do not repeatedly resize the table.
+fn (mut table PositionTable) reset_for_entries(entries int) {
+	if entries == 0 && table.keys.len == 0 { return }
+	mut capacity := position_table_initial_capacity
+	for entries * 4 > capacity * 3 {
+		capacity *= 2
+	}
+	if table.keys.len < capacity || table.keys.len > capacity * 2 {
+		table.allocate_storage(capacity)
+		return
+	}
+	if table.count > 0 {
+		unsafe {
+			vmemset(table.keys.data, 0, table.keys.len * int(sizeof(u64)))
+			vmemset(table.positions.data, 0xff, table.positions.len * int(sizeof(i32)))
+		}
+	}
+	table.count = 0
 }
 
 fn (mut table PositionTable) clear() {

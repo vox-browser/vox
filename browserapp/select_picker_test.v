@@ -6,9 +6,9 @@ import html
 import page
 import browserui
 
-$if macos && vox_ui2 ? && !ui2_custom_rendering ? {
+$if macos && vox_ui2 ? && !ui_custom_rendering ? {
 	import platform
-	import ui2
+	import ui
 }
 
 $if macos {
@@ -18,7 +18,7 @@ $if macos {
 	fn C.native_test_address_close(window voidptr)
 }
 
-$if macos && vox_ui2 ? && !ui2_custom_rendering ? {
+$if macos && vox_ui2 ? && !ui_custom_rendering ? {
 	#include "@VMODROOT/native/include/native_popup_test_darwin.h"
 	fn C.native_test_popup_keys(window voidptr, choose bool) voidptr
 	fn C.native_test_popup_keys_cleanup(timer voidptr)
@@ -190,7 +190,7 @@ fn test_select_menu_preserves_groups_disabled_options_separators_and_zoom_geomet
 }
 
 fn test_mounted_select_commits_native_choice_and_cancels_before_navigation() {
-	$if macos && vox_ui2 ? && !ui2_custom_rendering ? {
+	$if macos && vox_ui2 ? && !ui_custom_rendering ? {
 		window := select_ui_test_begin()
 		defer { select_ui_test_end(window) }
 		mut app := select_picker_test_app('<select id="sort"><option>A</option><option>B</option></select>')
@@ -203,7 +203,7 @@ fn test_mounted_select_commits_native_choice_and_cancels_before_navigation() {
 		assert state.popup != none
 		assert state.select_popup_timer != unsafe { nil }
 		assert state.select_popup_timer.is_active()
-		assert ui2.embedded_browser_control('browser-menu-list') == unsafe { nil }
+		assert ui.embedded_browser_control('browser-menu-list') == unsafe { nil }
 		keys := C.native_test_popup_keys(window, true)
 		platform.pump_native_events(0.3)
 		C.native_test_popup_keys_cleanup(keys)

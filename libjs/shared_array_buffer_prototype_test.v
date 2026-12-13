@@ -33,12 +33,12 @@ fn test_shared_array_buffer_prototype_metadata_and_brand_checks_match_upstream()
 			getter := descriptor.getter?.as_object()
 			assert getter.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'get ' +
 				name
-			assert getter.get(mut vm, PropertyName.from_str('length'))!.number == 0
+			assert getter.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 			value := buffer.object.get(mut vm, PropertyName.from_str(name))!
 			if name == 'growable' {
 				assert value.as_bool() == (maximum != none)
 			} else {
-				assert value.number == if name == 'byteLength' {
+				assert value.as_double() == if name == 'byteLength' {
 					2.0
 				} else {
 					f64(maximum or { uint(2) })
@@ -64,7 +64,7 @@ fn test_shared_array_buffer_prototype_metadata_and_brand_checks_match_upstream()
 			assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 			function := descriptor.value?.as_object()
 			assert function.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-			assert function.get(mut vm, PropertyName.from_str('length'))!.number == index + 1
+			assert function.get(mut vm, PropertyName.from_str('length'))!.as_double() == index + 1
 			if _ := call(mut vm, Value.from_object(function), Value.from_object(prototype), [
 				Value.from_i32(-1),
 			])
@@ -112,8 +112,8 @@ fn test_shared_array_buffer_growth_keeps_bytes_zeroes_extensions_and_updates_dat
 		assert buffer.is_shared_array_buffer() && buffer.byte_length() == uint(size)
 		assert buffer.read_bytes(0, 5) == [u8(1), 2, 3, 4, 5]
 		assert buffer.read_bytes(5, uint(size - 5)) == []u8{len: size - 5}
-		assert fixed.object.get(mut vm, PropertyName.from_str('byteLength'))!.number == 2
-		assert tracking.object.get(mut vm, PropertyName.from_str('byteLength'))!.number == size - 1
+		assert fixed.object.get(mut vm, PropertyName.from_str('byteLength'))!.as_double() == 2
+		assert tracking.object.get(mut vm, PropertyName.from_str('byteLength'))!.as_double() == size - 1
 	}
 	assert buffer.max_byte_length() == 10 && buffer.data_block().capacity() >= 10
 	setter := realm.data_view_prototype_record().get(mut vm, PropertyName.from_str('setUint8'))!
@@ -149,7 +149,7 @@ fn test_shared_array_buffer_growth_calls_host_before_equality_and_limits_and_res
 				assert size >= 0 && (mode == 'handled' || (mode == 'unhandled' && size in [2, 3]))
 			} else {
 				if mode == 'throw' && size >= 0 {
-					assert thrown_value(err).number == 42
+					assert thrown_value(err).as_double() == 42
 				} else {
 					assert thrown_value(err).as_object().error_kind()? == .range_error
 				}
@@ -225,7 +225,7 @@ fn test_shared_array_buffer_slice_uses_relative_indices_and_independent_fixed_sh
 	for index, start in starts {
 		mut target := shared_buffer_method(mut vm, source, 'slice', [
 			Value.from_f64(start),
-		])!.as_object().array_buffer?
+		])!.as_object().exotic_object_slots().array_buffer?
 		assert target.is_shared_array_buffer() && target.is_fixed_length()
 		assert !target.shares_storage_with(source)
 			&& target.read_bytes(0, target.byte_length()) == expected[index]
@@ -237,7 +237,7 @@ fn test_shared_array_buffer_slice_uses_relative_indices_and_independent_fixed_sh
 		target := shared_buffer_method(mut vm, source, 'slice', [
 			Value.from_i32(1),
 			Value.from_f64(end),
-		])!.as_object().array_buffer?
+		])!.as_object().exotic_object_slots().array_buffer?
 		assert target.byte_length() == if math.is_inf(end, -1) {
 			uint(0)
 		} else if end == -1 {
@@ -277,7 +277,7 @@ fn test_shared_array_buffer_slice_species_validation_coercion_order_and_source_g
 		constructor := NativeFunction.create_constructor(mut vm, realm, realm.function_prototype,
 			shared_array_buffer_constructor_call, fn [mut log, source, result, mode] (mut vm VM, new_target &Object) !&Object {
 			log.events << 'construct'
-			assert vm.argument(0).number == 4
+			assert vm.argument(0).as_double() == 4
 			if mode == 'grow source' { shared_buffer_method(mut vm, source, 'grow', [
 					Value.from_i32(8),
 				])! }
@@ -312,7 +312,7 @@ fn test_shared_array_buffer_slice_species_validation_coercion_order_and_source_g
 			assert target.read_bytes(0, 4) == [u8(2), 3, 4, 5]
 		} else {
 			if mode == 'throw' {
-				assert thrown_value(err).number == 42
+				assert thrown_value(err).as_double() == 42
 			} else {
 				assert thrown_value(err).as_object().error_message()?.str() == match mode {
 					'wrong type' { 'Species constructor did not create an ArrayBuffer' }
@@ -362,7 +362,7 @@ fn test_shared_array_buffer_slice_saves_length_before_start_end_and_species_coer
 		log.events << 'constructor'
 		return Value.from_object(holder)
 	}, unsafe { nil }, 0, realm.function_prototype)
-	target := shared_buffer_method(mut vm, source, 'slice', arguments)!.as_object().array_buffer?
+	target := shared_buffer_method(mut vm, source, 'slice', arguments)!.as_object().exotic_object_slots().array_buffer?
 	assert log.events == ['start', 'end', 'constructor', 'species']
 	assert source.byte_length() == 8 && target.byte_length() == 4
 	assert target.read_bytes(0, 4) == [u8(2), 3, 4, 5]

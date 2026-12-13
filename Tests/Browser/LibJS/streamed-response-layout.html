@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Streamed response layout</title>
+<style>
+    body { margin: 0; font: 16px/20px monospace; }
+    #host { display: flex; }
+    #reply { width: 144px; display: flow-root; }
+</style>
+<div id="before"></div>
+<div id="host"> <p id="reply"><span id="inline">Start</span></p> </div>
+<output id="result" data-state="pending"></output>
+<script>
+const inline = document.getElementById("inline");
+const output = document.getElementById("result");
+const geometry = [];
+let firstRect;
+
+async function applyLine(line) {
+    if (geometry.length === 1) {
+        document.getElementById("before").textContent = "A preceding block";
+        document.getElementById("host").style.display = "grid";
+    }
+    inline.firstChild.appendData(line);
+    const bounds = inline.getBoundingClientRect();
+    if (!firstRect) firstRect = bounds;
+    const count = inline.getClientRects().length;
+    if (geometry.length && count <= geometry[geometry.length - 1][1])
+        throw new Error("Appending text did not add a line");
+    geometry.push([bounds.height, count]);
+    // The server withholds the next bytes until layout for this record ran.
+    if (geometry.length < 3 && !(await fetch("/ack/" + geometry.length)).ok)
+        throw new Error("The server refused the layout acknowledgement");
+}
+
+async function readResponse() {
+    const response = await fetch("/stream");
+    if (!response.ok) throw new Error("Stream request failed");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "";
+    for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        pending += decoder.decode(chunk.value, {stream: true});
+        let newline;
+        while ((newline = pending.indexOf("\n")) !== -1) {
+            const line = pending.slice(0, newline);
+            pending = pending.slice(newline + 1);
+            await applyLine(line);
+        }
+    }
+    if (pending !== "" || geometry.length !== 3 || firstRect.height !== geometry[0][0])
+        throw new Error("Stream or saved geometry did not match the fixture");
+    output.textContent = JSON.stringify(geometry);
+    output.setAttribute("data-state", "passed");
+}
+
+readResponse().catch(error => {
+    output.textContent = String(error);
+    output.setAttribute("data-state", "failed");
+});
+</script>

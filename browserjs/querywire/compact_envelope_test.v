@@ -68,3 +68,26 @@ fn test_compact_envelope_never_accepts_partial_or_malformed_json() {
 		}
 	}
 }
+
+fn test_node_insertion_keys_borrow_canonical_fields() {
+	input := '{"child":"__element_12","reference":"__element_5"}'
+	child, reference := parse_node_insertion_keys(input) or { panic('expected canonical insertion') }
+	assert child == '__element_12' && reference == '__element_5'
+	assert voidptr(child.str) == unsafe { voidptr(input.str + '{"child":"'.len) }
+	_, end := parse_node_insertion_keys('{"child":"__element_12","reference":""}') or {
+		panic('expected append')
+	}
+	assert end == ''
+	for cut in 0 .. input.len {
+		assert parse_node_insertion_keys(input[..cut]) == none
+	}
+	for source in [
+		r'{"child":"\u0061","reference":""}',
+		'{"reference":"","child":"a"}',
+		'{"child":"a","reference":"","state":{}}',
+		'{"child":"a", "reference":""}',
+		'{"child":9,"reference":""}',
+	] {
+		assert parse_node_insertion_keys(source) == none
+	}
+}

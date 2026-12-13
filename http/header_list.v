@@ -23,7 +23,15 @@ fn ascii_lowercase(input string) string {
 }
 
 fn equals_ignoring_ascii_case(a string, b string) bool {
-	return ascii_lowercase(a) == ascii_lowercase(b)
+	if a.len != b.len { return false }
+	for index in 0 .. a.len {
+		mut left := a[index]
+		mut right := b[index]
+		if left >= `A` && left <= `Z` { left += 0x20 }
+		if right >= `A` && right <= `Z` { right += 0x20 }
+		if left != right { return false }
+	}
+	return true
 }
 
 // https://fetch.spec.whatwg.org/#concept-header
@@ -50,6 +58,22 @@ pub fn (list &HeaderList) is_empty() bool {
 
 pub fn (list &HeaderList) headers() []Header {
 	return list.headers.clone()
+}
+
+// Response cookies are individual field values. In particular, a comma
+// in Expires must not split a value or combine it with another field.
+pub fn (list &HeaderList) response_cookie_values() []string {
+	mut values := []string{}
+	for header in list.headers {
+		if equals_ignoring_ascii_case(header.name, 'set-cookie') {
+			values << header.value
+		} else if header.name.len > 'set-cookie'.len && !header.name.is_pure_ascii()
+			&& header.name.to_lower() == 'set-cookie' {
+			// Preserve the transport's existing handling of non-ASCII names.
+			values << header.value
+		}
+	}
+	return values
 }
 
 // https://fetch.spec.whatwg.org/#header-list-contains

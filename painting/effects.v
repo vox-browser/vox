@@ -557,10 +557,12 @@ fn affine_mapped_bounds(transform Affine, rect Rect) Rect {
 
 fn svg_filter_node_from_user_space(node GfxFilterNode, transform Affine) GfxFilterNode {
 	mut parameters := node.parameters.clone()
+	scale_x := math.hypot(transform.a, transform.b)
+	scale_y := math.hypot(transform.c, transform.d)
 	match node.kind {
 		'blur', 'erode', 'dilate' {
-			parameters['radius_x'] = (node.parameters['radius_x'] or { 0.0 }) * math.hypot(transform.a, transform.b)
-			parameters['radius_y'] = (node.parameters['radius_y'] or { 0.0 }) * math.hypot(transform.c, transform.d)
+			parameters['radius_x'] = (node.parameters['radius_x'] or { 0.0 }) * scale_x
+			parameters['radius_y'] = (node.parameters['radius_y'] or { 0.0 }) * scale_y
 		}
 		'offset' {
 			dx := node.parameters['dx'] or { 0.0 }
@@ -568,8 +570,24 @@ fn svg_filter_node_from_user_space(node GfxFilterNode, transform Affine) GfxFilt
 			parameters['dx'] = transform.a * dx + transform.c * dy
 			parameters['dy'] = transform.b * dx + transform.d * dy
 		}
+		'turbulence' {
+			// Frequencies are inverse lengths. Keep collapsed axes finite.
+			parameters['base_frequency_x'] = if scale_x > 0 {
+				(node.parameters['base_frequency_x'] or { 0.0 }) / scale_x
+			} else {
+				0.0
+			}
+			parameters['base_frequency_y'] = if scale_y > 0 {
+				(node.parameters['base_frequency_y'] or { 0.0 }) / scale_y
+			} else {
+				0.0
+			}
+			parameters['tile_width'] = math.round((node.parameters['tile_width'] or { 0.0 }) * scale_x)
+			parameters['tile_height'] = math.round((node.parameters['tile_height'] or { 0.0 }) * scale_y)
+		}
 		'displacement-map' {
-			parameters['scale'] = (node.parameters['scale'] or { 0.0 }) * math.sqrt(math.abs(transform.a * transform.d - transform.b * transform.c))
+			// The renderer accepts one scale; match upstream's horizontal scale.
+			parameters['scale'] = (node.parameters['scale'] or { 0.0 }) * scale_x
 		}
 		else {
 			return node
@@ -726,6 +744,26 @@ pub fn interpolate_color(first Color, second Color, amount f64) Color {
 	}
 }
 
+// Gradient samples mix premultiplied colors so transparent stops do not
+// contribute their hidden RGB channels to transition hints or repeat edges.
+fn mix_gradient_color(first Color, second Color, amount f64) Color {
+	if amount <= 0 { return first }
+	if amount >= 1 { return second }
+	if first.a == second.a || (first.r == second.r && first.g == second.g && first.b == second.b) {
+		return interpolate_color(first, second, amount)
+	}
+	first_weight := f64(first.a) * (1.0 - amount)
+	second_weight := f64(second.a) * amount
+	alpha := first_weight + second_weight
+	if alpha <= 0 { return transparent }
+	return Color{
+		r: u8(math.round(math.max(0.0, math.min(255.0, (f64(first.r) * first_weight + f64(second.r) * second_weight) / alpha))))
+		g: u8(math.round(math.max(0.0, math.min(255.0, (f64(first.g) * first_weight + f64(second.g) * second_weight) / alpha))))
+		b: u8(math.round(math.max(0.0, math.min(255.0, (f64(first.b) * first_weight + f64(second.b) * second_weight) / alpha))))
+		a: u8(math.round(alpha))
+	}
+}
+
 fn color_stop_step(first ColorStop, second ColorStop, position f64) f64 {
 	if position < first.position {
 		return 0.0
@@ -765,7 +803,7 @@ pub fn replace_transition_hints_with_normal_color_stops(stops []ColorStop) []Col
 				position := previous.position + sample * distance
 				amount := color_stop_step(previous, stop, position)
 				expanded << ColorStop{
-					color: interpolate_color(previous.color, stop.color, amount)
+					color: mix_gradient_color(previous.color, stop.color, amount)
 					position: position
 				}
 			}
@@ -781,12 +819,54 @@ pub fn replace_transition_hints_with_normal_color_stops(stops []ColorStop) []Col
 fn color_between_stops(position f64, current ColorStop, previous ColorStop) Color {
 	distance := current.position - previous.position
 	percentage := if distance == 0 { 0.0 } else { (position - previous.position) / distance }
-	return interpolate_color(previous.color, current.color, percentage)
+	return mix_gradient_color(previous.color, current.color, percentage)
+}
+
+// A zero-length repeating gradient is the average of equally-spaced stops
+// over an arbitrary nonzero interval. Average premultiplied channels so fully
+// transparent colors do not tint the result.
+fn average_degenerate_repeating_gradient_color(stops []ColorStop) Color {
+	if stops.len == 0 {
+		return transparent
+	}
+	if stops.len == 1 {
+		return stops[0].color
+	}
+	mut red := 0.0
+	mut green := 0.0
+	mut blue := 0.0
+	mut alpha := 0.0
+	endpoint_weight := 0.5 / f64(stops.len - 1)
+	for index, stop in stops {
+		weight := if index == 0 || index == stops.len - 1 {
+			endpoint_weight
+		} else {
+			2.0 * endpoint_weight
+		}
+		color_alpha := f64(stop.color.a) / 255.0
+		alpha += color_alpha * weight
+		red += f64(stop.color.r) / 255.0 * color_alpha * weight
+		green += f64(stop.color.g) / 255.0 * color_alpha * weight
+		blue += f64(stop.color.b) / 255.0 * color_alpha * weight
+	}
+	if alpha == 0 {
+		return transparent
+	}
+	return Color{
+		r: u8(math.max(0.0, math.min(255.0, math.round(red / alpha * 255.0))))
+		g: u8(math.max(0.0, math.min(255.0, math.round(green / alpha * 255.0))))
+		b: u8(math.max(0.0, math.min(255.0, math.round(blue / alpha * 255.0))))
+		a: u8(math.max(0.0, math.min(255.0, math.round(alpha * 255.0))))
+	}
 }
 
 pub fn expand_repeat_length(stops []ColorStop, repeat_length f64) []ColorStop {
-	if stops.len == 0 || repeat_length <= 0 {
+	if stops.len == 0 {
 		return stops.clone()
+	}
+	if repeat_length <= 0 || math.is_nan(repeat_length) || math.is_inf(repeat_length, 0) {
+		average := average_degenerate_repeating_gradient_color(stops)
+		return [ColorStop{color: average, position: 0}, ColorStop{color: average, position: 1}]
 	}
 	first_position := stops[0].position
 	negative_count := int(math.ceil(first_position / repeat_length))
@@ -872,6 +952,7 @@ pub fn paint_box_shadow(bordered_content_rect Rect, borderless_content_rect Rect
 	corner_radii := border_radii.as_corners(converter)
 	for source_index := layers.len - 1; source_index >= 0; source_index-- {
 		layer := layers[source_index]
+		if layer.color.a == 0 { continue }
 		offset :=
 			IntPoint{converter.rounded_device_pixels(layer.offset_x), converter.rounded_device_pixels(layer.offset_y)}
 		blur := converter.rounded_device_pixels(layer.blur_radius)
@@ -880,6 +961,7 @@ pub fn paint_box_shadow(bordered_content_rect Rect, borderless_content_rect Rect
 			device_content := converter.rounded_device_rect(bordered_content_rect)
 			shadow_rect :=
 				device_content.inflated(spread, spread, spread, spread).translated(offset)
+			if shadow_rect.width <= 0 || shadow_rect.height <= 0 { continue }
 			mut shadow_corners := corner_radii
 			shadow_corners.adjust_for_spread_distance(spread)
 			resolved << ResolvedShadow{

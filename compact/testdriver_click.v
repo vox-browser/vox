@@ -1,7 +1,6 @@
 module main
 
 import browserjs
-import dom
 import math
 import os
 import page

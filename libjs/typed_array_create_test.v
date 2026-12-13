@@ -98,12 +98,12 @@ fn test_typed_array_create_retains_requested_number_across_constructor_mutation_
 	function := NativeFunction.create_constructor(mut vm, realm, realm.function_prototype, fn (mut vm VM) !Value {
 		return js_undefined()
 	}, fn [array, mut state] (mut vm VM, target &Object) !&Object {
-		assert vm.argument(0).number == 2
+		assert vm.argument(0).as_double() == 2
 		state.arguments[0] = Value.from_i32(99)
 		return array.object
 	}, 0, PropertyName.from_str('Host'))
 	assert voidptr(typed_array_create(mut vm, function.object, state.arguments)!) == voidptr(array)
-	assert state.arguments[0].number == 99
+	assert state.arguments[0].as_double() == 99
 	throwing := NativeFunction.create_constructor(mut vm, realm, realm.function_prototype, fn (mut vm VM) !Value {
 		return js_undefined()
 	}, fn (mut vm VM, target &Object) !&Object {
@@ -112,7 +112,7 @@ fn test_typed_array_create_retains_requested_number_across_constructor_mutation_
 	if _ := typed_array_create(mut vm, throwing.object, []Value{}) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	if _ := typed_array_create(mut vm, parent, []Value{}) {
 		assert false

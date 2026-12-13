@@ -41,6 +41,35 @@ fn test_absolute_alignment_default_overflow_uses_original_containing_block() {
 	}
 }
 
+fn test_absolute_alignment_qualified_center_preserves_overflow_policy() {
+	for alignment, expected in {'safe center': 20.0, 'unsafe center': 5.0} {
+		mut document := html.parse_document('<!doctype html><style>body{margin:0}
+			#container{position:relative;width:100px;height:100px}
+			#item{position:absolute;top:20px;bottom:10px;height:100px;align-self:${alignment}}
+			</style><div id="container"><div id="item"></div></div>')
+		run_document_layout(document, 200, 200) or { panic('layout') }
+		item := document.get_element_by_id('item') or { panic('item') }
+		rect := item.get_bounding_client_rect()
+		assert rect.y == expected && rect.height == 100, '${alignment}: ${rect.y}, ${rect.height}'
+		document.finalize()
+	}
+}
+
+fn test_absolute_insets_resolve_lengths_percentages_auto_and_calc() {
+	mut document := html.parse_document('<!doctype html><style>body{margin:0}
+		#container{position:relative;width:160px;height:100px}
+		#container>div{position:absolute;width:28px;height:12px}
+		#start{left:12.5%;top:calc(20% + 3px)}
+		#end{right:14px;bottom:25%}
+		</style><div id="container"><div id="start"></div><div id="end"></div></div>')
+	defer { document.finalize() }
+	run_document_layout(document, 240, 150) or { panic('layout') }
+	start := (document.get_element_by_id('start') or { panic('start') }).get_bounding_client_rect()
+	end := (document.get_element_by_id('end') or { panic('end') }).get_bounding_client_rect()
+	assert start.x == 20 && start.y == 23 && start.width == 28 && start.height == 12
+	assert end.x == 118 && end.y == 63 && end.width == 28 && end.height == 12
+}
+
 fn test_absolute_anchor_center_uses_live_anchor_geometry_and_respects_insets() {
 	for width, expected in {100:0.0, 60:35.0, 30:50.0} {
 		mut document := html.parse_document('<!doctype html><style>body{margin:0}

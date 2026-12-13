@@ -1,5 +1,7 @@
+@[has_globals]
 module layout
 
+import os
 import platform
 
 // Why intrinsic sizing marked a box as sized by an ancestor's measurement
@@ -29,9 +31,21 @@ fn note_measurement_mark(node &Node, reason MeasurementMark) {
 	measurement_mark_reasons[u64(voidptr(node))] = reason
 }
 
+// VOX_RELAYOUT_ORIGIN_BACKTRACE=TAG prints the call stack that invalidates an
+// origin whose debug tag (or tag.class) starts with TAG, once per node and pass.
+const relayout_origin_backtrace_tag = os.getenv('VOX_RELAYOUT_ORIGIN_BACKTRACE')
+
 fn note_relayout_origin_for_census(state &LayoutState, node &Node) {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
+	if relayout_origin_backtrace_tag != '' && (relayout_origin_census_state != voidptr(state)
+		|| voidptr(node) !in relayout_origin_census) {
+		tag := relayout_census_tag(node)
+		if tag.starts_with(relayout_origin_backtrace_tag) {
+			eprintln('VOX_RELAYOUT_ORIGIN_BACKTRACE origin=${tag}')
+			print_backtrace()
+		}
+	}
 	if relayout_origin_census_state != voidptr(state) {
 		relayout_origin_census = []voidptr{}
 		relayout_origin_census_state = voidptr(state)
@@ -153,4 +167,21 @@ fn report_missing_relayout_root(previous &LayoutState, origin &Node) {
 	}
 	recorded_text := if node := recorded { '${layout_debug_tag(node)}@${recorded_depth}' } else { '-' }
 	eprintln('VOX_RELAYOUT_ROOT none origin=${layout_debug_tag(origin)} depth=${depth} measured=${flagged} outermost=${outer} recorded=${recorded_text}')
+}
+
+// A box that the committed pass has no values for cannot restore its subtree.
+fn report_uncommitted_subtree(previous &LayoutState, box &Node, styled &NodeWithStyle, conflict bool) {
+	same_order := previous.layout_tree_order_ != unsafe { nil } && previous.layout_tree_order_ == voidptr(box.tree_order_)
+	// Where, if anywhere, the committed pass keeps values for this box.
+	mut found := 'none'
+	for page_index, page in previous.used_values_store.pages {
+		if page == unsafe { nil } { continue }
+		for slot, entry in page.entries {
+			if entry == unsafe { nil } { continue }
+			if voidptr(unsafe { &UsedValues(entry) }.node_) == voidptr(styled) {
+				found = '${(u32(page_index) << layout_state_page_bits) | u32(slot)}'
+			}
+		}
+	}
+	eprintln('VOX_INCREMENTAL_LAYOUT uncommitted tag=${relayout_census_tag(box)} conflict=${conflict} same_order=${same_order} found=${found} pass=${previous.pass_serial_} ${index_conflict_detail(previous, box, styled)} chain=${relayout_census_chain(previous, box)}')
 }

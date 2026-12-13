@@ -56,10 +56,7 @@ pub fn utf16_string_from_utf8_without_validation(text string) Utf16String {
 		}
 		index += if length_valid { length } else { 1 }
 	}
-	return Utf16String{
-		data:           units
-		storage_: &Utf16Storage{ascii: ascii_storage}
-	}
+	return Utf16String{...Utf16String.from_units(units), storage_: &Utf16Storage{ascii: ascii_storage}}
 }
 
 // AK/Utf16View.cpp::to_ascii_lowercase changes ASCII code units only.

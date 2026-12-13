@@ -30,7 +30,7 @@ fn test_flat_shares_execution_budget_and_recovers_from_cyclic_infinite_depth() {
 	mut script := Script.parse('cyclic.flat(Infinity)', vm.realm(), 'flat-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100}) or {
 		assert thrown_value(err).as_object().error_message()?.contains('instruction budget')
-		assert flat_eval(mut vm, '6*7')!.number == 42
+		assert flat_eval(mut vm, '6*7')!.as_double() == 42
 		return
 	}
 	assert false, 'Recursive flattening must consume the caller execution budget'

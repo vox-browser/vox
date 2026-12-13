@@ -56,6 +56,14 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def build_js_engine_driver(output):
+    # Resolve JavaScript C API symbols against the browser under test.
+    subprocess.run(['clang', '-O2', '-Wall', '-Wextra', '-Werror', '-dynamiclib', '-fobjc-arc',
+                    str(ROOT / 'tools/js_engine_driver_darwin.m'), '-framework', 'Cocoa',
+                    '-framework', 'CoreGraphics', '-Wl,-undefined,dynamic_lookup',
+                    '-o', str(output)], check=True)
+
+
 class Driver:
     def __init__(self, directory):
         self.directory = directory
@@ -257,9 +265,7 @@ def main():
         # One driver serves both engines: it binds the JavaScript C API that
         # the browser process loaded (JavaScriptCore or libVoxJSCOnV8).
         args.driver = args.output / 'js-engine-driver.dylib'
-        subprocess.run(['clang', '-O2', '-Wall', '-Wextra', '-Werror', '-dynamiclib', '-fobjc-arc',
-                        str(ROOT / 'tools/js_engine_driver_darwin.m'), '-framework', 'Cocoa',
-                        '-Wl,-undefined,dynamic_lookup', '-o', str(args.driver)], check=True)
+        build_js_engine_driver(args.driver)
     args.driver = args.driver.resolve()
     pins = {str(p): sha256(p) for _, app in apps for p in sorted(app.rglob('*')) if p.is_file()}
     pins[str(args.driver)] = sha256(args.driver)

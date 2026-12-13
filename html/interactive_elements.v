@@ -299,6 +299,8 @@ pub fn html_dialog_element_show_a_modal_dialog(dialog &dom.HTMLDialogElement, so
 	if !element.in_top_layer() {
 		document.add_an_element_to_the_top_layer(element)
 	}
+	mut mutable_dialog := unsafe { &dom.HTMLDialogElement(dialog) }
+	mutable_dialog.previously_focused_element_ = document.focused_area()
 	hide_popovers_for_dialog(dialog)
 	html_dialog_element_run_dialog_focusing_steps(dialog)
 }

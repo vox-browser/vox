@@ -6,9 +6,17 @@ import platform
 fn all_media_feature_names() []string {
 	mut names := []string{}
 	$for value in MediaFeatureID.values {
-		names << value.name.replace('_', '-')
+		names << media_feature_test_name(value.name)
 	}
 	return names
+}
+
+fn media_feature_test_name(enum_name string) string {
+	return if enum_name == 'webkit_transform_3d' {
+		'-webkit-transform-3d'
+	} else {
+		enum_name.replace('_', '-')
+	}
 }
 
 fn assert_media_feature_lookup_matches_name_chain(name string, document ?&dom.Document) {
@@ -28,13 +36,26 @@ fn assert_media_feature_lookup_matches_name_chain(name string, document ?&dom.Do
 
 fn test_media_feature_lookup_covers_every_supported_identifier() {
 	names := all_media_feature_names()
-	assert names.len == 37
+	assert names.len == 38
 	for name in names {
 		id := media_feature_id_for_name(name) or { panic(name) }
-		assert id.str().replace('_', '-') == name
+		assert media_feature_test_name(id.str()) == name
 		assert_media_feature_lookup_matches_name_chain(name, none)
 		assert media_feature_id_for_name(name.to_upper()) == none
 		assert media_feature_id_for_name(name + 'x') == none
+	}
+}
+
+fn test_webkit_transform_3d_is_a_discrete_boolean_feature() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	for query in ['(-webkit-transform-3d)', '(-webkit-transform-3d: 1)'] {
+		assert (parse_media_query_from_text(query)?).evaluate(document), query
+	}
+	for query in ['(-webkit-transform-3d: 0)', '(-webkit-transform-3d: 2)',
+		'(-webkit-transform-3d > 0)', '(0 < -webkit-transform-3d)',
+		'(0 < -webkit-transform-3d < 2)', '(min--webkit-transform-3d: 1)'] {
+		assert !(parse_media_query_from_text(query)?).evaluate(document), query
 	}
 }
 

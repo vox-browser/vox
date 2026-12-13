@@ -20,11 +20,12 @@ pub enum RuleCacheIterationDecision {
 }
 
 pub struct RuleCaches {
+mut:
+	indexed_layer_count_ int
 pub mut:
 	main     &RuleCache = unsafe { nil }
 	by_layer map[string]&RuleCache
-	// Every rule of `main` and `by_layer` in one index, in the same insertion
-	// order (combined_author_matching.v).
+	// The combined index in a layered author scope. Unlayered scopes use main.
 	all &RuleCache = unsafe { nil }
 }
 
@@ -32,7 +33,7 @@ pub fn RuleCaches.new() &RuleCaches {
 	return &RuleCaches{
 		main: RuleCache.new()
 		by_layer: map[string]&RuleCache{}
-		all: RuleCache.new()
+		all: if retain_combined_unlayered_rule_cache { RuleCache.new() } else { unsafe { nil } }
 	}
 }
 
@@ -146,7 +147,8 @@ struct SimplifiedSelectorForBucketing {
 	name  string
 }
 
-fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_selector SimpleSelector) ?SimplifiedSelectorForBucketing {
+// The selector stays in its parsed compound during this read-only lookup.
+fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_selector &SimpleSelector) ?SimplifiedSelectorForBucketing {
 	if simple_selector.type_ != .pseudo_class {
 		return none
 	}
@@ -172,20 +174,12 @@ fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_sel
 		return subject_compound_bucket(compound_selector)
 	}
 
-	inner_simple_selector := compound_selector.simple_selectors[0]
-	if inner_simple_selector.type_ == .class || inner_simple_selector.type_ == .id {
-		return SimplifiedSelectorForBucketing{
-			type_: inner_simple_selector.type_
-			name: inner_simple_selector.name().name
-		}
+	inner := &compound_selector.simple_selectors[0]
+	return match inner.type_ {
+		.attribute { subject_attribute_bucket(inner) }
+		.pseudo_class { style_scope_is_roundabout_selector_bucketable_as_something_simpler(inner) }
+		else { subject_bucket_name(inner) }
 	}
-	if inner_simple_selector.type_ == .tag_name {
-		return SimplifiedSelectorForBucketing{
-			type_: inner_simple_selector.type_
-			name: inner_simple_selector.qualified_name().name.lowercase_name
-		}
-	}
-	return none
 }
 
 fn (cache &RuleCache) selector_name_bucket_key(name string) string {
@@ -209,7 +203,7 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 	}
 	last_compound_selector := compound_selectors[compound_selectors.len - 1]
 	if attribute_name := style_scope_attribute_before_tag_bucket(last_compound_selector) {
-		style_scope_push_rule(mut cache.rules_by_attribute_name, attribute_name, matching_rule)
+		cache.push_attribute_bucket_rule(attribute_name, matching_rule)
 		record_attribute_before_tag_bucket(matching_rule.selector)
 		return
 	}
@@ -221,7 +215,7 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 	// or ID turns up, and then preferred over the tag.
 	mut required_attribute := ''
 	for i := last_compound_selector.simple_selectors.len - 1; i >= 0; i-- {
-		simple_selector := last_compound_selector.simple_selectors[i]
+		simple_selector := &last_compound_selector.simple_selectors[i]
 		if simple_selector.type_ == .id {
 			style_scope_push_rule(mut cache.rules_by_id, cache.selector_name_bucket_key(simple_selector.name().name), matching_rule)
 			return
@@ -264,7 +258,7 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 		}
 	}
 	if required_attribute != '' {
-		style_scope_push_rule(mut cache.rules_by_attribute_name, required_attribute, matching_rule)
+		cache.push_attribute_bucket_rule(required_attribute, matching_rule)
 		return
 	}
 
@@ -287,9 +281,10 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 	} else if contains_root_pseudo_class {
 		cache.root_rules << matching_rule
 	} else {
-		for simple_selector in last_compound_selector.simple_selectors {
+		for i in 0 .. last_compound_selector.simple_selectors.len {
+			simple_selector := &last_compound_selector.simple_selectors[i]
 			if simple_selector.type_ == .attribute {
-				style_scope_push_rule(mut cache.rules_by_attribute_name, simple_selector.attribute().qualified_name.name.lowercase_name, matching_rule)
+				cache.push_attribute_bucket_rule(simple_selector.attribute().qualified_name.name.lowercase_name, matching_rule)
 				return
 			}
 		}
@@ -353,7 +348,8 @@ fn (cache &RuleCache) has_candidate_rule_for_pseudo_element(abstract_element dom
 fn (cache &RuleCache) has_indexed_candidate_rule_for_pseudo_element(abstract_element dom.AbstractElement, pseudo_element PseudoElement) bool {
 	if cache.disjunctive_subject_masks_trusted_ && cache.pseudo_subject_index_ready_
 		&& !disable_pseudo_subject_rule_index && !disable_pseudo_candidate_index_lookup {
-		index := cache.pseudo_subject_rules_[pseudo_element] or { return false }
+		index := cache.indexed_pseudo_subject_target(pseudo_element)
+		if index == unsafe { nil } { return false }
 		return index.has_pseudo_subject_candidate(abstract_element, pseudo_element)
 	}
 	return cache.has_pseudo_subject_candidate(abstract_element, pseudo_element)
@@ -438,6 +434,12 @@ fn (caches &RuleCaches) has_candidate_rule_for_pseudo_element(abstract_element d
 }
 
 fn (caches &RuleCaches) has_candidate_rule_for_pseudo_element_in(abstract_element dom.AbstractElement, pseudo_element PseudoElement, indexed bool) bool {
+	if indexed {
+		if combined := caches.combined_pseudo_candidate_index() {
+			record_combined_pseudo_candidate_lookup()
+			return combined.has_indexed_candidate_rule_for_pseudo_element(abstract_element, pseudo_element)
+		}
+	}
 	if caches.main.has_candidate_rule_for_pseudo_element_with(abstract_element, pseudo_element, indexed) {
 		return true
 	}
@@ -477,6 +479,11 @@ fn (scope &StyleScope) has_candidate_rule_for_pseudo_element_in(abstract_element
 	// that its pseudo-element has no matching rules there.
 	if abstract_element.element().has_part_names() { return true }
 	scope.build_rule_cache_if_needed()
+	return scope.has_candidate_in_built_rule_cache(abstract_element, pseudo_element, indexed)
+}
+
+fn (scope &StyleScope) has_candidate_in_built_rule_cache(abstract_element dom.AbstractElement,
+	pseudo_element PseudoElement, indexed bool) bool {
 	for caches in [scope.author_rule_cache, scope.user_rule_cache, scope.user_agent_rule_cache]! {
 		if value := caches {
 			if value.has_candidate_rule_for_pseudo_element_in(abstract_element, pseudo_element, indexed) {
@@ -539,6 +546,19 @@ fn (mut scope StyleScope) adopt_style_cache(cache &StyleCache) {
 	scope.has_size_container_queries = cache.has_size_container_queries
 }
 
+// Shared user-agent sheets and unowned user sheets must answer media queries
+// for the document whose selector cache consumes them. Run this before both
+// fresh cache construction and the template/shadow-cache adoption paths.
+fn (scope &StyleScope) evaluate_unowned_sheet_media_queries() {
+	document := scope.document() or { return }
+	for origin in [CascadeOrigin.user_agent, .user] {
+		for sheet in scope.stylesheets_for_cascade_origin(origin) {
+			mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
+			mutable_sheet.evaluate_media_queries(document)
+		}
+	}
+}
+
 pub fn (mut scope StyleScope) populate_new_rule_cache() &StyleCache {
 	if style_sheet_change_diagnostics {
 		eprintln('VOX_STYLE_SHEET_CHANGE action=rule-cache-rebuild author_sheets=${scope.stylesheets_for_cascade_origin(.author).len} shadow=${if node := scope.node { node.is_shadow_root() } else { false }}')
@@ -553,36 +573,46 @@ pub fn (mut scope StyleScope) populate_new_rule_cache() &StyleCache {
 	scope.style_invalidation_data = StyleInvalidationData.new()
 
 	scope.build_user_style_sheet_if_needed()
+	scope.evaluate_unowned_sheet_media_queries()
 
 	scope.build_qualified_layer_names_cache()
+	// The final empty entry stands for unlayered declarations. The combined
+	// index only adds information when there are also named author layers.
+	if scope.qualified_layer_names_in_order.len > 1 && !retain_combined_unlayered_rule_cache {
+		if mut caches := scope.author_rule_cache { caches.all = RuleCache.new() }
+	}
 
 	scope.pseudo_class_rule_cache = map[PseudoClass]&RuleCache{}
 	for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
 		scope.pseudo_class_rule_cache[pseudo_class] = RuleCache.new()
 	}
 
+	mut cache := &StyleCache{}
 	if insights := scope.selector_insights {
+		options := RuleCacheBuildOptions{
+			unpublished: true
+			function_cache: if retain_css_function_rule_walks { none } else { ?&StyleCache(cache) }
+		}
 		// A fresh dependency graph has no outstanding readers. Growing its
 		// match sets in place keeps each successive selector from retaining a
 		// discarded copy of all the earlier keys.
-		scope.make_rule_cache_for_origin(.author, insights, true)
-		scope.make_rule_cache_for_origin(.user, insights, true)
-		scope.make_rule_cache_for_origin(.user_agent, insights, true)
+		scope.make_rule_cache_for_origin(.author, insights, options)
+		scope.make_rule_cache_for_origin(.user, insights, options)
+		scope.make_rule_cache_for_origin(.user_agent, insights, options)
 	}
 
-	cache := &StyleCache{
-		qualified_layer_names_in_order: scope.qualified_layer_names_in_order.clone()
-		selector_insights: scope.selector_insights or { &SelectorInsights{} }
-		pseudo_class_rule_cache: scope.pseudo_class_rule_cache.clone()
-		style_invalidation_data: scope.style_invalidation_data or { StyleInvalidationData.new() }
-		author_rule_cache: scope.author_rule_cache or { RuleCaches.new() }
-		user_rule_cache: scope.user_rule_cache or { RuleCaches.new() }
-		user_agent_rule_cache: scope.user_agent_rule_cache or { RuleCaches.new() }
-		has_size_container_queries: scope.has_size_container_queries
-	}
-	mut function_cache := unsafe { &StyleCache(cache) }
-	for origin in [CascadeOrigin.author, .user, .user_agent] {
-		scope.cache_function_definitions(mut function_cache, origin)
+	cache.qualified_layer_names_in_order = scope.qualified_layer_names_in_order.clone()
+	cache.selector_insights = scope.selector_insights or { &SelectorInsights{} }
+	cache.pseudo_class_rule_cache = scope.pseudo_class_rule_cache.clone()
+	cache.style_invalidation_data = scope.style_invalidation_data or { StyleInvalidationData.new() }
+	cache.author_rule_cache = scope.author_rule_cache or { RuleCaches.new() }
+	cache.user_rule_cache = scope.user_rule_cache or { RuleCaches.new() }
+	cache.user_agent_rule_cache = scope.user_agent_rule_cache or { RuleCaches.new() }
+	cache.has_size_container_queries = scope.has_size_container_queries
+	if retain_css_function_rule_walks {
+		for origin in [CascadeOrigin.author, .user, .user_agent] {
+			scope.cache_function_definitions(mut cache, origin)
+		}
 	}
 	scope.rule_cache = cache
 	return cache
@@ -591,6 +621,7 @@ pub fn (mut scope StyleScope) populate_new_rule_cache() &StyleCache {
 pub fn (mut scope StyleScope) build_rule_cache() {
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_rule_cache')
 	defer { load_instruction_stage.finish() }
+	scope.evaluate_unowned_sheet_media_queries()
 	if scope.extend_rule_cache() { return }
 	if cache := scope.shared_user_agent_only_shadow_style_cache() {
 		scope.adopt_style_cache(cache)
@@ -634,11 +665,9 @@ pub fn (mut scope StyleScope) invalidate_rule_cache() {
 	scope.rule_cache = none
 	scope.author_rule_cache = none
 
-	// NOTE: We could be smarter about keeping the user rule cache, and style sheet.
-	//       Currently we are re-parsing the user style sheet every time we build the caches,
-	//       as it may have changed.
+	// Rule changes do not change the user CSS source. Its parsed sheet is kept
+	// until invalidate_user_style_sheet() explicitly replaces that source.
 	scope.user_rule_cache = none
-	scope.user_style_sheet = none
 
 	// NOTE: It might not be necessary to throw away the UA rule cache.
 	//       If we are sure that it's safe, we could keep it as an optimization.
@@ -762,22 +791,27 @@ struct RuleCacheBuildContext {
 	style_sheet_index uint
 	fold_id_and_class_name_case bool
 	invalidation_data ?&StyleInvalidationData
-	invalidation RuleCacheInvalidationBuild
+	options RuleCacheBuildOptions
+mut:
 	// The indexed rules of a sheet whose identical copies share them.
 	duplicate_group &DuplicateSheetGroup = unsafe { nil }
-mut:
+	definitions_only bool
 	rule_index uint
 	prepared_invalidation_selectors int
+	// A worker's invalidation data for this sheet, already published; its
+	// rules skip the per-selector analysis (prepared_sheet_invalidation.v).
+	prepared_invalidation voidptr
 }
 
 @[params]
-struct RuleCacheInvalidationBuild {
+struct RuleCacheBuildOptions {
 	unpublished bool
 	staged_data ?&StyleInvalidationData
 	storage &platform.Arena = unsafe { nil }
+	function_cache ?&StyleCache
 }
 
-fn (build RuleCacheInvalidationBuild) add_selector(mut data StyleInvalidationData,
+fn (build RuleCacheBuildOptions) add_selector(mut data StyleInvalidationData,
 	selector Selector, boundary bool) {
 	if build.storage == unsafe { nil } {
 		data.build_selector_dependencies(selector, boundary, build.unpublished)
@@ -789,11 +823,48 @@ fn (build RuleCacheInvalidationBuild) add_selector(mut data StyleInvalidationDat
 	data.build_selector_dependencies(selector, boundary, build.unpublished)
 }
 
-fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
-	if rule.type_ !in [.style, .nested_declarations] { return }
+fn style_scope_namespace_filter_for_rule(selector Selector, sheet &CSSStyleSheet, default_namespace string) ?string {
+	if selector.is_slotted() || selector.has_part_pseudo_element() {
+		return none
+	}
+	compound_selectors := selector.compound_selectors()
+	if compound_selectors.len == 0 {
+		return none
+	}
+	// Pseudo-elements are stored in their originating element's compound in V.
+	for simple_selector in compound_selectors[compound_selectors.len - 1].simple_selectors {
+		if simple_selector.type_ !in [.tag_name, .universal] {
+			continue
+		}
+		qualified_name := simple_selector.qualified_name()
+		return match qualified_name.namespace_type {
+			.default_ { ?string(default_namespace) }
+			.none { ?string('') }
+			.any { none }
+			.named { sheet.namespace_uri(qualified_name.namespace_) }
+		}
+	}
+	return default_namespace
+}
+
+fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 	mut context := unsafe { &RuleCacheBuildContext(raw_context) }
-	mut scope := unsafe { &StyleScope(context.scope) }
 	mut rule_caches := unsafe { &RuleCaches(context.rule_caches) }
+	if rule.type_ == .keyframes {
+		// Keyframe names follow sheet order, even when an identical sheet's
+		// selector rules share an index with another copy.
+		mut main_cache := rule_caches.main
+		style_scope_add_keyframes_rule_to_cache(mut main_cache, rule)
+		return
+	}
+	if rule.type_ == .function_rule {
+		if mut cache := context.options.function_cache {
+			cache.add_function_rule(rule, context.cascade_origin)
+		}
+		return
+	}
+	if context.definitions_only || (rule.type_ != .style && rule.type_ != .nested_declarations) { return }
+	mut scope := unsafe { &StyleScope(context.scope) }
 	sheet := context.sheet
 	cascade_origin := context.cascade_origin
 	mut mutable_insights := unsafe { &SelectorInsights(context.insights) }
@@ -807,23 +878,34 @@ fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
 	absolutized_selectors := style_scope_absolutized_selectors_for_rule(rule)
 	if style_invalidation_data := context.invalidation_data {
 		mut mutable_invalidation_data := unsafe { &StyleInvalidationData(style_invalidation_data) }
+		prepared := context.prepared_invalidation != unsafe { nil }
+			&& rule.prepared_invalidation_ == context.prepared_invalidation
 		for selector in absolutized_selectors.selectors {
+			if prepared { break }
 			if user_agent_syntax_diagnostics && selector.has_invalidation_projection() {
 				context.prepared_invalidation_selectors++
 			}
-			context.invalidation.add_selector(mut mutable_invalidation_data, selector, false)
+			context.options.add_selector(mut mutable_invalidation_data, selector, false)
 		}
 		if scope_rule := rule.parent_scope_rule() {
 			style_scope_collect_boundary_selector_dependencies(scope_rule, mut mutable_invalidation_data,
-				mut mutable_insights, context.invalidation)
+				mut mutable_insights, context.options)
 		}
 	}
 
+	default_namespace := sheet.default_namespace()
 	for selector in absolutized_selectors.selectors {
+		// Without a default, the selector matcher already enforces any
+		// explicit namespace. Skip building a separate filter for each rule.
+		namespace_filter := if default_uri := default_namespace {
+			style_scope_namespace_filter_for_rule(selector, sheet, default_uri)
+		} else {
+			none
+		}
 		mut matching_rule := &MatchingRule{
 			rule: style_scope_mut_css_rule(rule)
 			sheet: style_scope_mut_css_style_sheet(sheet)
-			default_namespace: sheet.default_namespace()
+			default_namespace: namespace_filter
 			selector: selector
 			style_sheet_index: style_sheet_index
 			rule_index: context.rule_index
@@ -843,10 +925,12 @@ fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
 		mut rule_cache := if qualified_layer_name.len == 0 {
 			rule_caches.main
 		} else {
-			if qualified_layer_name !in rule_caches.by_layer {
-				rule_caches.by_layer[qualified_layer_name] = RuleCache.new()
+			rule_caches.by_layer[qualified_layer_name] or {
+				layer := RuleCache.new()
+				rule_caches.by_layer[qualified_layer_name] = layer
+				rule_caches.indexed_layer_count_++
+				layer
 			}
-			rule_caches.by_layer[qualified_layer_name] or { rule_caches.main }
 		}
 
 		rule_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
@@ -883,16 +967,13 @@ fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
 		matching_rule.pseudo_element = pseudo_element
 
 		for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
+			if !selector.contains_pseudo_class(pseudo_class) { continue }
 			mut pseudo_class_cache := scope.pseudo_class_rule_cache[pseudo_class] or {
 				continue
 			}
-			if selector.contains_pseudo_class(pseudo_class) {
-				// For pseudo class rule caches we intentionally pass no
-				// pseudo-element, because we don't want to bucket pseudo
-				// class rules by pseudo-element type.
-				pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
-				pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
-			}
+			// Pseudo-class lookups ignore pseudo-element buckets.
+			pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
+			pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
 		}
 
 		rule_cache.add_rule(matching_rule, pseudo_element, contains_root_pseudo_class)
@@ -908,18 +989,12 @@ fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
 	context.rule_index++
 }
 
-fn style_scope_cache_keyframes_rule(context voidptr, rule &CSSRule) {
-	if rule.type_ != .keyframes { return }
-	mut cache := unsafe { &RuleCache(context) }
-	style_scope_add_keyframes_rule_to_cache(mut cache, rule)
-}
-
 pub fn (mut scope StyleScope) make_rule_cache_for_cascade_origin(cascade_origin CascadeOrigin, insights &SelectorInsights) {
-	scope.make_rule_cache_for_origin(cascade_origin, insights, false)
+	scope.make_rule_cache_for_origin(cascade_origin, insights)
 }
 
 fn (mut scope StyleScope) make_rule_cache_for_origin(cascade_origin CascadeOrigin, insights &SelectorInsights,
-	unpublished_invalidation bool) {
+	options RuleCacheBuildOptions) {
 	sheets := scope.stylesheets_for_cascade_origin(cascade_origin)
 	// A complete build indexes its own copies; only an extension shares the
 	// groups of the build it extends.
@@ -927,7 +1002,7 @@ fn (mut scope StyleScope) make_rule_cache_for_origin(cascade_origin CascadeOrigi
 	// Only the order of sheet indexes matters to the cascade. A stride leaves
 	// room for sheets that rule_cache_extension.v inserts between them.
 	indexes := rule_cache_strided_indexes(sheets.len)
-	scope.cache_rules_of_sheets(cascade_origin, insights, sheets, indexes, unpublished: unpublished_invalidation)
+	scope.cache_rules_of_sheets(cascade_origin, insights, sheets, indexes, options)
 	if cascade_origin == .author {
 		scope.rule_cache_author_sheets_ = sheets
 		scope.rule_cache_author_sheet_indexes_ = indexes
@@ -937,38 +1012,16 @@ fn (mut scope StyleScope) make_rule_cache_for_origin(cascade_origin CascadeOrigi
 // Adds the rules of `sheets`, whose cascade-order sheet indexes are `indexes`,
 // to the origin's caches.
 fn (mut scope StyleScope) cache_rules_of_sheets(cascade_origin CascadeOrigin, insights &SelectorInsights, sheets []&CSSStyleSheet,
-	indexes []uint, invalidation RuleCacheInvalidationBuild) {
+	indexes []uint, options RuleCacheBuildOptions) {
 	fold_id_and_class_name_case := if document := scope.document() { document.in_quirks_mode() } else { false }
 	mut mutable_insights := unsafe { &SelectorInsights(insights) }
-	invalidation_data := if staged := invalidation.staged_data { ?&StyleInvalidationData(staged) } else { scope.style_invalidation_data }
+	invalidation_data := if staged := options.staged_data { ?&StyleInvalidationData(staged) } else { scope.style_invalidation_data }
 
 	identities, last_copy := duplicate_sheet_identities(cascade_origin, sheets)
 	for position, sheet in sheets {
 		style_sheet_index := indexes[position]
 		mut rule_caches := scope.rule_caches_for_origin_mut(cascade_origin) or { continue }
 		identity := identities[position]
-		mut duplicate_group := unsafe { &DuplicateSheetGroup(nil) }
-		if identity != '' {
-			if mut group := scope.rule_cache_duplicate_groups_[identity] {
-				// An identical copy is already indexed (by an earlier build this
-				// cache extends): match its rules at the latest copy's index.
-				if style_sheet_index > group.index {
-					for mut rule in group.rules { rule.style_sheet_index = style_sheet_index }
-					group.index = style_sheet_index
-				}
-				report_duplicate_style_sheet(sheet, 'shared', group.index)
-				sheet.for_each_effective_rule_with_context(.preorder, voidptr(rule_caches.main), style_scope_cache_keyframes_rule)
-				continue
-			}
-			if last_copy[identity] != position {
-				// A later copy among these sheets is indexed instead.
-				report_duplicate_style_sheet(sheet, 'skipped', style_sheet_index)
-				sheet.for_each_effective_rule_with_context(.preorder, voidptr(rule_caches.main), style_scope_cache_keyframes_rule)
-				continue
-			}
-			duplicate_group = &DuplicateSheetGroup{ index: style_sheet_index }
-			scope.rule_cache_duplicate_groups_[identity] = duplicate_group
-		}
 		mut context := RuleCacheBuildContext{
 			scope: &scope
 			rule_caches: rule_caches
@@ -978,16 +1031,44 @@ fn (mut scope StyleScope) cache_rules_of_sheets(cascade_origin CascadeOrigin, in
 			style_sheet_index: style_sheet_index
 			fold_id_and_class_name_case: fold_id_and_class_name_case
 			invalidation_data: invalidation_data
-			invalidation: invalidation
-			duplicate_group: duplicate_group
+			options: options
 		}
-		sheet.for_each_effective_rule_with_context(.preorder, voidptr(&context), style_scope_cache_style_rule)
+		if identity != '' {
+			if mut group := scope.rule_cache_duplicate_groups_[identity] {
+				// An identical copy is already indexed (by an earlier build this
+				// cache extends): match its rules at the latest copy's index.
+				if style_sheet_index > group.index {
+					for mut rule in group.rules { rule.style_sheet_index = style_sheet_index }
+					group.index = style_sheet_index
+				}
+				report_duplicate_style_sheet(sheet, 'shared', group.index)
+				context.definitions_only = true
+			} else if last_copy[identity] != position {
+				// A later copy among these sheets is indexed instead.
+				report_duplicate_style_sheet(sheet, 'skipped', style_sheet_index)
+				context.definitions_only = true
+			} else {
+				context.duplicate_group = &DuplicateSheetGroup{ index: style_sheet_index }
+				scope.rule_cache_duplicate_groups_[identity] = context.duplicate_group
+			}
+		}
+		if !context.definitions_only && cascade_origin == .author && invalidation_data != none {
+			// Publish into the scope's data directly: an appended-sheet build
+			// would otherwise copy the worker's data into its staged data and
+			// then copy that again.
+			if mut target := scope.style_invalidation_data {
+				mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
+				context.prepared_invalidation = mutable_sheet.publish_prepared_invalidation(mut target)
+			}
+		}
+		sheet.for_each_effective_rule_with_context(.preorder, voidptr(&context), style_scope_cache_rule)
+		if context.prepared_invalidation != unsafe { nil } {
+			mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
+			mutable_sheet.finish_prepared_invalidation(context.prepared_invalidation)
+		}
 		if context.prepared_invalidation_selectors > 0 {
 			eprintln('VOX_UA_SELECTOR_INVALIDATION selectors=${context.prepared_invalidation_selectors}')
 		}
-
-		// Loosely based on https://drafts.csswg.org/css-animations-2/#keyframe-processing
-		sheet.for_each_effective_rule_with_context(.preorder, voidptr(rule_caches.main), style_scope_cache_keyframes_rule)
 	}
 }
 
@@ -997,7 +1078,7 @@ pub fn (scope &StyleScope) have_size_container_queries() bool {
 }
 
 fn style_scope_collect_boundary_selector_dependencies(scope_rule &CSSRule, mut invalidation_data StyleInvalidationData, mut insights SelectorInsights,
-	build RuleCacheInvalidationBuild) {
+	build RuleCacheBuildOptions) {
 	mut current_scope_rule := ?&CSSRule(scope_rule)
 	for {
 		current := current_scope_rule or { break }
@@ -1042,8 +1123,6 @@ fn style_scope_resolve_keyframe_set_from_rule(rule &CSSRule) &KeyFrameSet {
 		if keyframe_rule.type_ != .keyframe {
 			continue
 		}
-		keyframe_key := keyframe_rule.kind_data().keyframe_key or { continue }
-		key := int(keyframe_key.value() * animation_key_frame_key_scale_factor)
 		keyframe_style := keyframe_rule.style() or { continue }
 		mut resolved_keyframe := ResolvedKeyFrame{
 			properties: map[PropertyID]&dom.StyleValue{}
@@ -1109,23 +1188,35 @@ fn style_scope_resolve_keyframe_set_from_rule(rule &CSSRule) &KeyFrameSet {
 			resolved_keyframe.custom_properties[name] = unsafe { property.value }
 		}
 
-		if existing_keyframe := keyframe_set.keyframes_by_key[key] {
-			mut merged_keyframe := existing_keyframe
-			for property_id, value in resolved_keyframe.properties {
-				merged_keyframe.properties[property_id] = unsafe { value }
+		keys := keyframe_rule.keyframe_keys()
+		for index, keyframe_key in keys {
+			key := keyframe_key_from_scaled_offset(keyframe_key.value() * animation_key_frame_key_scale_factor)
+			if existing_keyframe := keyframe_set.keyframes_by_key[key] {
+				mut merged_keyframe := existing_keyframe
+				for property_id, value in resolved_keyframe.properties {
+					merged_keyframe.properties[property_id] = unsafe { value }
+				}
+				for name, value in resolved_keyframe.custom_properties {
+					merged_keyframe.custom_properties[name] = unsafe { value }
+				}
+				if easing := resolved_keyframe.easing {
+					merged_keyframe.easing = easing
+				}
+				if composite := resolved_keyframe.composite {
+					merged_keyframe.composite = composite
+				}
+				keyframe_set.keyframes_by_key[key] = merged_keyframe
+			} else if index == keys.len - 1 {
+				keyframe_set.keyframes_by_key[key] = resolved_keyframe
+			} else {
+				keyframe_set.keyframes_by_key[key] = ResolvedKeyFrame{
+					...resolved_keyframe
+					properties: resolved_keyframe.properties.clone()
+					custom_properties: resolved_keyframe.custom_properties.clone()
+					use_initial_properties: map[PropertyID]bool{}
+					use_initial_custom_properties: map[string]bool{}
+				}
 			}
-			for name, value in resolved_keyframe.custom_properties {
-				merged_keyframe.custom_properties[name] = unsafe { value }
-			}
-			if easing := resolved_keyframe.easing {
-				merged_keyframe.easing = easing
-			}
-			if composite := resolved_keyframe.composite {
-				merged_keyframe.composite = composite
-			}
-			keyframe_set.keyframes_by_key[key] = merged_keyframe
-		} else {
-			keyframe_set.keyframes_by_key[key] = resolved_keyframe
 		}
 	}
 
@@ -1223,7 +1314,7 @@ pub fn (scope &StyleScope) rule_cache_for_cascade_origin(cascade_origin CascadeO
 	rule_caches_by_layer := scope.rule_caches_for_origin(cascade_origin) or { return none }
 	if layer_name := qualified_layer_name {
 		if layer_name == all_layers_rule_cache_name {
-			if rule_caches_by_layer.all == unsafe { nil } { return none }
+			if rule_caches_by_layer.all == unsafe { nil } { return rule_caches_by_layer.main }
 			return rule_caches_by_layer.all
 		}
 		return rule_caches_by_layer.by_layer[layer_name] or { return none }
@@ -1269,7 +1360,7 @@ fn StyleScope.collect_selector_insights_at(selector Selector, subject bool, mut 
 				}
 			} else if simple_selector.type_ == .pseudo_element
 				&& simple_selector.pseudo_element().type_ == .slotted {
-				if argument_selector := simple_selector.pseudo_element().compound_selector {
+				if argument_selector := simple_selector.pseudo_element().argument_selector() {
 					StyleScope.collect_selector_insights_at(argument_selector, false, mut insights)
 				}
 			}
@@ -1621,7 +1712,8 @@ fn selector_may_match_pending_has_mutation_features(selector Selector, features 
 	mut saw_concrete_feature := false
 	mut concrete_feature_found := false
 	mut must_be_conservative := false
-	for compound_selector in selector.compound_selectors() {
+	compound_selectors := selector.compound_selectors()
+	for compound_index, compound_selector in compound_selectors {
 		if compound_selector.combinator in [.next_sibling, .subsequent_sibling]
 			&& features.may_affect_sibling_relationships {
 			must_be_conservative = true
@@ -1632,7 +1724,15 @@ fn selector_may_match_pending_has_mutation_features(selector Selector, features 
 		}
 		for simple_selector in compound_selector.simple_selectors {
 			match simple_selector.type_ {
-				.universal, .nesting, .invalid, .pseudo_element {
+				.universal, .nesting {
+					// For descendant and child combinators, a non-subject
+					// universal cannot change a match without a subject in
+					// the mutated subtree. Filter that subject's features.
+					if compound_index == compound_selectors.len - 1 {
+						must_be_conservative = true
+					}
+				}
+				.invalid, .pseudo_element {
 					must_be_conservative = true
 				}
 				.tag_name {
@@ -1842,10 +1942,10 @@ pub fn (mut scope StyleScope) invalidate_style_of_elements_affected_by_has() {
 	features_by_node := scope.pending_has_invalidation_features.clone()
 	scope.clear_pending_has_invalidations()
 
-	// It's ok to call have_has_selectors() instead of may_have_has_selectors()
-	// here and force rule cache build, because it's going to be built soon
-	// anyway, since we could get here only from update_style().
-	if !scope.have_has_selectors() {
+	// A conservative answer avoids building a rule cache just for this
+	// early-out. The ancestor walk still stops immediately outside :has
+	// scopes; an actual per-anchor feature check builds the cache if needed.
+	if !scope.may_have_has_selectors() {
 		return
 	}
 
@@ -1904,7 +2004,10 @@ pub fn (mut scope StyleScope) invalidate_style_of_elements_affected_by_has() {
 			}
 			if should_invalidate_element {
 				elements_already_invalidated_for_has[element_id] = true
-				if !has_argument_results_unchanged(element) {
+				recheck_stage := processmetrics.begin_instruction_stage('style_has_argument_recheck')
+				unchanged := has_argument_results_unchanged(element)
+				recheck_stage.finish()
+				if !unchanged {
 					mut mutable_element := unsafe { &dom.Element(element) }
 					mutable_element.invalidate_style_if_affected_by_has()
 				}
@@ -2213,11 +2316,8 @@ fn style_scope_shadow_root_is_none(value ?&dom.ShadowRoot) bool {
 }
 
 fn style_scope_filter_namespace_rule(element_namespace_uri ?string, rule &MatchingRule) bool {
-	if default_namespace := rule.default_namespace {
-		if element_namespace := element_namespace_uri {
-			return element_namespace == default_namespace
-		}
-		return false
+	if namespace_filter := rule.default_namespace {
+		return (element_namespace_uri or { '' }) == namespace_filter
 	}
 	return true
 }
@@ -2332,10 +2432,8 @@ fn style_scope_selector_targets_pseudo_element(selector Selector, pseudo_element
 	if selector.data_ == unsafe { nil } {
 		return false
 	}
-	if target := selector.data_.pseudo_element {
-		return target.type_ == pseudo_element
-	}
-	return false
+	target := selector.data_.pseudo_element
+	return target != unsafe { nil } && target.type_ == pseudo_element
 }
 
 fn style_scope_add_rules_to_run(style_computer &StyleComputer, abstract_element dom.AbstractElement, rules []&MatchingRule, rule_root ?&dom.ShadowRoot, shadow_root ?&dom.ShadowRoot, element_shadow_root ?&dom.ShadowRoot, mut rules_to_run []ScopedMatchingRule) {
@@ -2646,7 +2744,7 @@ fn style_scope_add_subject_rules_to_run(style_computer &StyleComputer, abstract_
 			for attribute in attrs.attrs {
 				name := rule_cache_attribute_bucket_name(attribute.name())
 				if bucket := borrowed_string_rule_bucket(cache.rules_by_attribute_name, name) {
-					style_scope_add_attribute_bucket_rules_to_run(style_computer, abstract_element, name, bucket, rule_root, shadow_root, element_shadow_root, mut rules_to_run)
+					style_scope_add_summarized_attribute_bucket_rules_to_run(style_computer, abstract_element, name, bucket, cache.attribute_bucket_summaries(name), rule_root, shadow_root, element_shadow_root, mut rules_to_run)
 				}
 			}
 		}
@@ -2666,9 +2764,11 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 
 	scope.build_rule_cache_if_needed()
 
-	root_node := abstract_element.element().as_node().root()
-	shadow_root := root_node.as_shadow_root()
-	element_shadow_root := abstract_element.element().shadow_root()
+	element := abstract_element.element()
+	subject_node := element.as_node()
+	shadow_root := subject_node.root().as_shadow_root()
+	element_shadow_root := element.shadow_root()
+	assigned_slot := subject_node.assigned_slot_internal()
 	scope_rule_root := if scope_node := scope.node {
 		scope_node.as_shadow_root()
 	} else {
@@ -2677,17 +2777,16 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 
 	mut shadow_host := ?&dom.Element(none)
 	if element_shadow_root != none {
-		shadow_host = abstract_element.element()
+		shadow_host = element
 	} else if root := shadow_root {
 		shadow_host = root.host()
 	}
 
 	primary_cache := scope.rule_cache_for_cascade_origin(cascade_origin, qualified_layer_name)
-	subject_node := abstract_element.element().as_node()
 	// In the ordinary document tree there are no host, slot or part scopes
 	// which could contribute a rule after an empty primary lookup.
 	if !disable_pseudo_subject_rule_index && shadow_root == none && element_shadow_root == none
-		&& subject_node.assigned_slot_internal() == none {
+		&& assigned_slot == none {
 		if cache := primary_cache {
 			if pseudo_subject_rule_cache(cache, abstract_element) == none { return []ScopedMatchingRule{} }
 		} else {
@@ -2700,7 +2799,7 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 		style_computer.release_matching_rule_candidates(mut candidate_buffer, rules_to_run)
 	}
 	subject_is_reslotted_slot := subject_node.is_html_slot_element()
-		&& subject_node.root().is_shadow_root()
+		&& shadow_root != none
 	if rule_cache := primary_cache {
 		style_scope_add_cached_rules_to_run(style_computer, abstract_element, rule_cache, scope_rule_root, shadow_root, element_shadow_root, mut rules_to_run)
 	}
@@ -2719,10 +2818,12 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 		}
 	}
 
-	if !subject_is_reslotted_slot {
+	if !subject_is_reslotted_slot && (retain_selector_input_lookups || assigned_slot != none) {
 		style_scope_add_slotted_rules_for_available_scopes(style_computer, abstract_element, cascade_origin, qualified_layer_name, scope, shadow_root, element_shadow_root, mut rules_to_run)
 	}
-	style_scope_add_part_rules_for_available_scopes(style_computer, abstract_element, cascade_origin, qualified_layer_name, scope, shadow_root, element_shadow_root, mut rules_to_run)
+	if retain_selector_input_lookups || shadow_root != none {
+		style_scope_add_part_rules_for_available_scopes(style_computer, abstract_element, cascade_origin, qualified_layer_name, scope, shadow_root, element_shadow_root, mut rules_to_run)
+	}
 
  record_diagnostic_instruction_scope(12, diagnostic_scope_start)
 	// No selector can match when all ordinary, host, slot and part paths
@@ -2743,6 +2844,7 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 	if disable_lazy_repeated_rule_memo {
 		repeated_rule_matches.entries = map[u64]RepeatedRuleMatch{}
 	}
+	subject_pseudo := style_scope_pseudo_element_from_abstract_element(abstract_element)
 	for scoped_rule_to_run in rules_to_run {
 		// NOTE: When matching an element that is itself a shadow host against a
 		// rule from outside its own shadow root, we must not use the element as
@@ -2761,7 +2863,8 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 			}
 		}
 		mut shadow_host_to_use := shadow_host
-		if abstract_element.element().is_shadow_host() && !style_scope_optional_shadow_root_equal(rule_root, abstract_element.element().shadow_root()) {
+		own_root := if retain_selector_input_lookups { element.shadow_root() } else { element_shadow_root }
+		if own_root != none && !style_scope_optional_shadow_root_equal(rule_root, own_root) {
 			if root := rule_root {
 				shadow_host_to_use = root.host()
 			} else {
@@ -2770,27 +2873,23 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 		}
 
 		selector := rule_to_run.selector
-		mut rule_shadow_root_for_context := ?&dom.ShadowRoot(none)
-		if root := rule_root {
-			rule_shadow_root_for_context = unsafe { &dom.ShadowRoot(root) }
-		}
 		// Matching is synchronous. Reuse the context allocation while resetting
 		// every rule's subject, shadow traversal state and attempted metadata.
 		candidate_buffer.context = MatchContext{
 			style_sheet_for_rule: rule_to_run.sheet
-			subject: abstract_element.element()
+			subject: element
 			pseudo_argument: abstract_element.pseudo_argument
-			rule_shadow_root: rule_shadow_root_for_context
+			rule_shadow_root: rule_root
 			collect_per_element_selector_involvement_metadata: true
 			has_result_cache: style_scope_has_result_cache_boundary(style_computer)
 		}
 		mut selector_scope := ?&dom.ParentNode(none)
 		mut resolved_scope_root := ?&dom.Element(none)
 		if rule_to_run.scope_rule != none {
-			scope_root := style_scope_root_for_matching_rule(rule_to_run, abstract_element.element(), shadow_host_to_use, rule_root) or { continue }
+			scope_root := style_scope_root_for_matching_rule(rule_to_run, element, shadow_host_to_use, rule_root) or { continue }
 			resolved_scope_root = unsafe { &dom.Element(scope_root) }
 			selector_scope = unsafe { &dom.ParentNode(scope_root) }
-			if style_scope_elements_equal(scope_root, abstract_element.element())
+			if style_scope_elements_equal(scope_root, element)
 				&& !selector.contains_pseudo_class(.scope)
 				&& !selector.contains_the_nesting_selector() {
 				continue
@@ -2798,9 +2897,18 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 		}
 
 		mut did_match := false
+		pseudo := if retain_selector_input_lookups {
+			style_scope_pseudo_element_from_abstract_element(abstract_element)
+		} else {
+			subject_pseudo
+		}
 		if selector.is_slotted() {
-			if abstract_element.element().as_node().assigned_slot_internal() == none
-				|| subject_is_reslotted_slot {
+			mut slot := if retain_selector_input_lookups {
+				subject_node.assigned_slot_internal()
+			} else {
+				assigned_slot
+			}
+			if slot == none || subject_is_reslotted_slot {
 				style_scope_merge_attempted_pseudo_class_matches(mut attempted_pseudo_class_matches, candidate_buffer.context)
 				continue
 			}
@@ -2811,7 +2919,6 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 			// ::slotted() argument. For nested slots, find the slot that lives in
 			// the same shadow root as the rule.
 			mut matching_slot := ?&dom.HTMLSlotElement(none)
-			mut slot := abstract_element.element().as_node().assigned_slot_internal()
 			for {
 				current_slot := slot or { break }
 				if style_scope_optional_shadow_root_equal(style_scope_slot_node(current_slot).root().as_shadow_root(), rule_root) {
@@ -2821,7 +2928,7 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 				slot = style_scope_slot_node(current_slot).assigned_slot_internal()
 			}
 			if actual_slot := matching_slot {
-				candidate_buffer.context.slotted_element = abstract_element.element()
+				candidate_buffer.context.slotted_element = element
 				matching_slot_element := style_scope_matching_slot_element(actual_slot)
 				candidate_buffer.context.subject = matching_slot_element
 
@@ -2833,11 +2940,10 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 			}
 		} else if rule_to_run.scope_rule == none && rule_root == none
 			&& shadow_host_to_use == none && !selector.has_part_pseudo_element() {
-			did_match = match_repeated_rule_selector(selector, abstract_element.element(),
-				style_scope_pseudo_element_from_abstract_element(abstract_element),
+			did_match = match_repeated_rule_selector(selector, element, pseudo,
 				mut candidate_buffer.context, mut repeated_rule_matches, storage)
 		} else {
-			did_match = matches(selector, abstract_element.element(), shadow_host_to_use, mut candidate_buffer.context, style_scope_pseudo_element_from_abstract_element(abstract_element), selector_scope, .normal, none)
+			did_match = matches(selector, element, shadow_host_to_use, mut candidate_buffer.context, pseudo, selector_scope, .normal, none)
 		}
 
 		style_scope_merge_attempted_pseudo_class_matches(mut attempted_pseudo_class_matches, candidate_buffer.context)
@@ -2849,13 +2955,8 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 				contains_size_feature := container_rule.container_rule_contains_size_feature()
 				contains_style_feature := container_rule.container_rule_contains_style_feature()
 				if contains_size_feature || contains_style_feature || container_rule.container_rule_contains_scroll_state_feature() {
-					mut subject := unsafe { &dom.Element(abstract_element.element()) }
-					if contains_size_feature {
-						subject.set_style_depends_on_size_container_query()
-					}
-					if contains_style_feature {
-						subject.set_style_depends_on_style_container_query()
-					}
+					mark_element_container_query_dependencies(abstract_element, contains_size_feature,
+						contains_style_feature)
 					if !container_rule.container_rule_matches(abstract_element) {
 						continue
 					}
@@ -2880,7 +2981,7 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 				shadow_root: style_scope_mut_shadow_root_option(rule_root)
 				resolved_scope_root: resolved_scope_root
 				scope_proximity: if root := resolved_scope_root {
-					style_scope_proximity(abstract_element.element(), root)
+					style_scope_proximity(element, root)
 				} else {
 					int(0x3fffffff)
 				}

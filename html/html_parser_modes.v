@@ -400,6 +400,7 @@ fn (mut p HTMLParser) handle_after_head(mut token HTMLToken) {
 fn (mut p HTMLParser) after_head_anything_else(mut token HTMLToken) {
 	mut synth := HTMLToken.make_start_tag('body')
 	p.insert_html_element(synth)
+	p.frameset_ok = true
 	p.insertion_mode = .in_body
 	p.process_using_the_rules_for(.in_body, mut token)
 }
@@ -524,14 +525,14 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_start_tag() && token.tag_name == 'form' {
-		if p.form_element != none && !p.stack_of_open_elements.contains_template_element() {
+		if p.form_element != none && !p.parsing_template_contents() {
 			return
 		}
 		if p.stack_of_open_elements.has_in_button_scope('p') {
 			p.close_a_p_element()
 		}
 		element := p.insert_html_element(token)
-		if !p.stack_of_open_elements.contains_template_element() {
+		if !p.parsing_template_contents() {
 			p.form_element = element
 		}
 		return
@@ -623,9 +624,7 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_end_tag() && token.tag_name in formatting_end_tags {
-		if p.run_the_adoption_agency_algorithm(token) == .run_any_other_end_tag_steps {
-			p.in_body_any_other_end_tag(mut token)
-		}
+		p.run_the_adoption_agency_algorithm(token)
 		return
 	}
 	if token.is_start_tag() && token.tag_name in ['applet', 'marquee', 'object'] {
@@ -701,7 +700,7 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_end_tag() && token.tag_name == 'form' {
-		if !p.stack_of_open_elements.contains_template_element() {
+		if !p.parsing_template_contents() {
 			form := p.form_element or { return }
 			p.form_element = none
 			if !p.stack_of_open_elements.has_in_scope_element(form) {
@@ -917,13 +916,13 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_end_tag() {
-		p.in_body_any_other_end_tag(mut token)
+		p.in_body_any_other_end_tag(token)
 		return
 	}
 }
 
 // https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody (any other end tag)
-fn (mut p HTMLParser) in_body_any_other_end_tag(mut token HTMLToken) {
+fn (mut p HTMLParser) in_body_any_other_end_tag(token &HTMLToken) {
 	for i := p.stack_of_open_elements.elements.len - 1; i >= 0; i-- {
 		node := p.stack_of_open_elements.elements[i]
 		if node.local_name() == token.tag_name {

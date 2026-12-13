@@ -15,6 +15,7 @@ import processmetrics
 import platform
 import rand
 import math
+import os
 import strings
 import time as vtime
 import highresolutiontime
@@ -24,6 +25,7 @@ import viewtransition
 import webidl
 import trustedtypes
 import webdriver
+import libjs
 
 pub type XPathCreateExpressionCallback = fn (string, ?&XPathNSResolver) !&XPathExpression
 
@@ -148,6 +150,13 @@ pub fn set_url_finish_parsing_hook(hook URLFinishParsingHook) {
 	dom_url_finish_parsing_hook = hook
 }
 
+fn finish_dom_blob_url(record liburl.URL) liburl.URL {
+	if dom_url_finish_parsing_hook != unsafe { nil } {
+		return dom_url_finish_parsing_hook(record)
+	}
+	return record
+}
+
 pub fn url_about_blank() URL {
 	return URL{value: 'about:blank'}
 }
@@ -163,16 +172,23 @@ pub fn (u URL) serialize() string {
 
 pub fn dom_url_parse(url string, base_url URL, encoding string) ?URL {
 	// The encoding applies to the query of special non-ws URLs.
-	base := base_url.parsed() or { return none }
-	mut parsed := liburl.parse_with_base_and_encoding(url, base, encoding) or { return none }
+	base := base_url.parsed_snapshot() or { return none }
+	parsed := liburl.parse_with_base_and_encoding(url, &base.record, encoding) or { return none }
 	if parsed.scheme == 'blob' && dom_url_finish_parsing_hook != unsafe { nil } {
-		parsed = dom_url_finish_parsing_hook(parsed)
+		return url_from_record(dom_url_finish_parsing_hook(parsed))
 	}
-	return url_from_record(parsed)
+	// Parsing already returns a record with independent component storage.
+	serialized := url_snapshot_source(parsed, none)
+	return URL{
+		value: serialized
+		record_: &URLRecordSnapshot{ source: serialized, record: parsed }
+	}
 }
 
 pub fn (a URL) ==(b URL) bool {
-	return a.serialize() == b.serialize()
+	left := if snapshot := a.parsed_snapshot() { snapshot.source } else { a.value }
+	right := if snapshot := b.parsed_snapshot() { snapshot.source } else { b.value }
+	return left == right
 }
 
 pub fn (u URL) fragment() ?string {
@@ -517,9 +533,11 @@ pub mut:
 	has_child_affected_by_backward_structural_changes_ bool
 	in_editable_subtree_                               bool
 	is_connected_                                      bool
+	may_have_css_animations_in_subtree_                 bool
 
 	unique_id_                UniqueNodeID
 mut:
+	subtree_tag_query_bits u64
 	hooks_ &NodeHooks = unsafe { nil }
 	cold_data_ &NodeColdData = unsafe { nil }
 }
@@ -1408,6 +1426,7 @@ pub mut:
 	is_fixed_position_                              bool
 	is_scroll_container_                            bool
 	establishes_fixed_positioning_containing_block_ bool
+	establishes_absolute_positioning_containing_block_ bool
 	overflow_x_                                     CSSOverflow_ = .visible
 	visibility_                                     CSSVisibility_ = .visible
 	content_visibility_                             CSSContentVisibility_ = .visible
@@ -1508,6 +1527,7 @@ pub:
 	assign_accumulated_visual_contexts_callback ViewportPaintableVoidCallback = unsafe { nil }
 	refresh_compositor_visual_contexts_callback ViewportPaintableVoidCallback = unsafe { nil }
 	selection_callback                          ViewportPaintableSelectionCallback = unsafe { nil }
+	reset_selection_states_callback             ViewportPaintableVoidCallback = unsafe { nil }
 	recompute_selection_states_callback         ViewportPaintableRangeCallback = unsafe { nil }
 	text_range_rects_callback                   ViewportPaintableTextRangeRectsCallback = unsafe { nil }
 	transform_client_rects_callback             ViewportPaintableTransformClientRectsCallback = unsafe { nil }
@@ -1872,6 +1892,8 @@ pub type DocumentRelativeScrollCallback = fn (voidptr, &Document, ?&Element, CSS
 
 pub type DocumentLayoutRetireCallback = fn (voidptr)
 
+pub type DocumentPaintResourcesCallback = fn (voidptr, &Document) bool
+
 pub type DocumentRenderedTextCallback = fn (voidptr, &Document, &Element) string
 
 pub struct DocumentLayoutUpdateHook {
@@ -1884,6 +1906,9 @@ pub:
 	commit_position_options DocumentLayoutStyleUpdateCallback = unsafe { nil }
 	snapshot_scroll_state_queries DocumentScrollStateSnapshotCallback = unsafe { nil }
 	record_relative_scroll DocumentRelativeScrollCallback = unsafe { nil }
+	// Refreshes the committed renderer snapshot after an SVG gradient or
+	// filter changed; false when there is none to refresh.
+	svg_paint_resources_changed DocumentPaintResourcesCallback = unsafe { nil }
 }
 
 pub struct DocumentRenderedTextHook {
@@ -2006,6 +2031,7 @@ pub type DocumentSelectorScopeQueryCallback = fn (voidptr, string, &ParentNode, 
 pub struct DocumentSelectorQueryHook {
 pub:
 	target                   voidptr = unsafe { nil }
+	uses_native_storage      bool
 	validate                 DocumentSelectorQueryValidateCallback = unsafe { nil }
 	matches                  DocumentSelectorQueryMatchCallback = unsafe { nil }
 	matches_checked          DocumentSelectorCheckedMatchCallback = unsafe { nil }
@@ -2023,6 +2049,12 @@ pub enum ParserScriptingMode {
 pub type DocumentHTMLFragmentParseCallback = fn (voidptr, &Element, string, AllowDeclarativeShadowRoots, ParserScriptingMode) ![]&Node
 
 pub type DocumentFormControlSelectedTextCallback = fn (&Element) ?string
+// Whether a form control with an HTML model presents its placeholder, or
+// none when the element has no model yet.
+pub type DocumentFormControlPlaceholderShownCallback = fn (&Element) ?bool
+// Constraint-validation flags of a form control with an HTML model
+// (html/validity_pseudo_classes.v), or none.
+pub type DocumentFormControlValidityCallback = fn (&Element) ?u8
 
 // FormAssociatedTextControlElement lives in HTML and implements DOM's
 // InputEventsTarget interface upstream. DOM cannot import HTML in V, so keep
@@ -2120,12 +2152,15 @@ pub type DocumentBackgroundImageRenderingCallback = fn (voidptr, &Element) Image
 
 pub type DocumentBackgroundColorCallback = fn (voidptr, &Element) Color
 
+pub type DocumentBackgroundContainmentCallback = fn (voidptr, &Element) bool
+
 pub struct DocumentBackgroundStyleHook {
 pub:
 	target                     voidptr = unsafe { nil }
 	background_color           DocumentBackgroundColorCallback = unsafe { nil }
 	background_layers          DocumentBackgroundLayersCallback = unsafe { nil }
 	background_image_rendering DocumentBackgroundImageRenderingCallback = unsafe { nil }
+	prevents_body_style_propagation DocumentBackgroundContainmentCallback = unsafe { nil }
 }
 
 // The CSS module owns the typed scroll-margin values. DOM consumes their used
@@ -2166,6 +2201,11 @@ pub struct SelectorList {
 pub mut:
 	selectors                []CSSSelector
 	contains_named_namespace bool
+}
+
+struct SelectorQueryCacheEntry {
+	text   string
+	result ?SelectorList
 }
 
 pub struct StyleScope {
@@ -2280,6 +2320,7 @@ pub:
 	run_callback                        HTMLParserRunCallback = unsafe { nil }
 	script_nesting_level_callback       HTMLParserNestingLevelCallback = unsafe { nil }
 	is_script_created_callback          HTMLParserBoolCallback = unsafe { nil }
+	is_input_stream_closed_callback     HTMLParserBoolCallback = unsafe { nil }
 	insertion_point_is_defined_callback HTMLParserBoolCallback = unsafe { nil }
 	update_insertion_point_callback     HTMLParserVoidCallback = unsafe { nil }
 	insert_input_callback               HTMLParserFeedCallback = unsafe { nil }
@@ -2531,10 +2572,13 @@ pub struct DocumentTimeline {}
 // without introducing a dom -> animations module cycle.
 pub type AnimationTimelineUpdateCallback = fn (voidptr, f64)
 
+pub type AnimationTimelineNeedsFrameCallback = fn (voidptr) bool
+
 pub struct AnimationTimelineHandle {
 pub:
 	target              voidptr = unsafe { nil }
 	update_current_time AnimationTimelineUpdateCallback = unsafe { nil }
+	needs_frame AnimationTimelineNeedsFrameCallback = unsafe { nil }
 }
 
 @[heap]
@@ -2566,6 +2610,8 @@ pub type DocumentAnimationEffectTargetsCallback = fn (voidptr) []AbstractElement
 
 pub type DocumentAnimationEffectsForStyleCallback = fn (voidptr, AbstractElement) []voidptr
 
+pub type DocumentHasRelevantAnimationsCallback = fn (voidptr, AbstractElement) bool
+
 pub struct DocumentAnimationsHook {
 pub:
 	target                     voidptr = unsafe { nil }
@@ -2575,6 +2621,7 @@ pub:
 	compare_animations         DocumentCompareAnimationsCallback = unsafe { nil }
 	effect_targets             DocumentAnimationEffectTargetsCallback = unsafe { nil }
 	effects_for_style          DocumentAnimationEffectsForStyleCallback = unsafe { nil }
+	has_relevant_animations    DocumentHasRelevantAnimationsCallback = unsafe { nil }
 }
 
 pub struct PaintConfig {
@@ -2702,6 +2749,8 @@ pub mut:
 	cached_document_identity voidptr
 	cache_generation        u64
 	cache_initialized       bool
+mut:
+	descendant_tag_query_bits u64
 }
 
 pub enum HTMLAllCollectionScope {
@@ -2883,6 +2932,9 @@ pub:
 	name           string
 	elapsed_time   f64
 	pseudo_element string
+	// Keep the generating animation alive even after cancellation removes it
+	// from the document's relevant-animation list.
+	animation ?&Animation
 }
 
 @[heap]
@@ -3264,6 +3316,7 @@ pub:
 	prefers_reduced_motion_callback       fn (voidptr) bool = unsafe { nil }
 	user_style_callback                  fn (voidptr) ?string = unsafe { nil }
 	request_frame_callback               fn (voidptr) = unsafe { nil }
+	has_focus_callback                   fn (voidptr) bool = unsafe { nil }
 	has_rendering_opportunity_callback   fn (voidptr) bool = unsafe { nil }
 	will_begin_rendering_update_callback fn (voidptr) = unsafe { nil }
 	did_finish_rendering_update_callback fn (voidptr) = unsafe { nil }
@@ -4135,6 +4188,13 @@ pub fn (p &HTMLParser) is_script_created() bool {
 	return p.is_script_created_callback(p.target)
 }
 
+pub fn (p &HTMLParser) is_input_stream_closed() bool {
+	if p.is_input_stream_closed_callback == unsafe { nil } {
+		return false
+	}
+	return p.is_input_stream_closed_callback(p.target)
+}
+
 pub fn (p &HTMLParser) is_insertion_point_defined() bool {
 	if p.insertion_point_is_defined_callback == unsafe { nil } {
 		return false
@@ -4318,6 +4378,12 @@ pub fn (mut vp ViewportPaintable) set_paintable_boxes_with_auto_content_visibili
 
 pub fn (vp &ViewportPaintable) paintable_boxes_with_auto_content_visibility() []&PaintableBox {
 	return vp.paintable_boxes_with_auto_content_visibility_.clone()
+}
+
+pub fn (vp &ViewportPaintable) reset_selection_states() {
+	if vp.target != unsafe { nil } && vp.reset_selection_states_callback != unsafe { nil } {
+		vp.reset_selection_states_callback(vp.target)
+	}
 }
 
 pub fn (vp &ViewportPaintable) recompute_selection_states(range &Range) {
@@ -4701,8 +4767,10 @@ pub fn (mut d Document) notify_each_document_observer_page_showing() {
 }
 
 pub fn (mut d Document) evaluate_media_rules() {
+	d.needs_media_rule_evaluation = false
 	hook := d.style_update_hook_ or { return }
 	if hook.evaluate_media_rules != unsafe { nil } {
+		d.style_invalidation_counters_.media_rule_evaluations++
 		hook.evaluate_media_rules(hook.target)
 	}
 }
@@ -4782,6 +4850,11 @@ pub fn (mut d Document) remove_element_by_id(id string, element &Element) {
 }
 
 pub fn (mut d Document) enqueue_custom_element_reaction_element(element &Element) {
+	if hook := d.custom_element_construction_hook_ {
+		if hook.enqueue_in_active_scope != unsafe { nil } && hook.enqueue_in_active_scope(element) {
+			return
+		}
+	}
 	for queued in d.custom_element_reaction_backup_queue {
 		if voidptr(queued) == voidptr(element) {
 			return
@@ -5393,7 +5466,10 @@ pub mut:
 	dom_tree_version_cell_                   &u64 = unsafe { nil }
 	light_dom_id_class_attribute_version_     u64
 	light_dom_element_version_                u64
+	light_dom_link_version_                   u64
+	script_element_tree_version_              u64
 	attribute_version_                       u64
+	form_association_attribute_version_      u64
 	// Local names are immutable. Keep a conservative history without retaining
 	// elements, so an absent tag can rule out document-wide selector walks.
 	seen_element_local_names_                map[string]u64
@@ -5441,6 +5517,7 @@ pub mut:
 	navigation_id          ?string
 	about_base_url         ?URL
 	base_url_override       ?URL
+	href_resolution_cache_  &HrefResolutionCache = unsafe { nil }
 	is_initial_about_blank bool
 	iframe_load_in_progress bool
 	mute_iframe_load       bool
@@ -5480,6 +5557,7 @@ pub mut:
 	layout_stabilization_count_tree_version_        u64
 	query_containers_needing_container_query_evaluation_after_layout []&Element
 	needs_animated_style_update                    bool
+	is_updating_animated_style_                    bool
 	// A CSS animation uses a scroll() timeline, whose progress depends on
 	// committed layout (update_layout()).
 	has_scroll_driven_animations                   bool
@@ -5502,6 +5580,7 @@ pub mut:
 	media_element_controls_attribute_changed_hook_ ?MediaElementControlsAttributeChangedHook
 	media_element_inserted_hook_                   ?MediaElementInsertedHook
 	layout_engine_handle_                         voidptr = unsafe { nil }
+	may_have_position_try_layout_state_            bool
 	// Rendering-update generations that tell the CSS animation sampler when
 	// none of its retained sample storage can be reached any longer (see
 	// css/animation_samples.v). Layout publishes the scene numbers.
@@ -5567,7 +5646,7 @@ pub mut:
 
 	// State flags
 	has_been_destroyed                         bool
-	has_fired_document_became_inactive         bool
+	observers_consider_document_fully_active   bool
 	// Set while the embedder's back/forward cache keeps this document: it
 	// keeps its layout tree when it stops being active, so it can be shown
 	// again without laying it out anew.
@@ -5592,7 +5671,8 @@ pub mut:
 	show_view_transition_tree                  bool
 	has_scheduled_selectionchange_event        bool
 	intersection_observer_task_queued          bool
-	needs_media_query_evaluation               bool
+	needs_media_query_list_evaluation          bool
+	needs_media_rule_evaluation                bool
 
 	// Scripts
 	pending_parsing_blocking_script                 &HTMLScriptElement = unsafe { nil }
@@ -5774,12 +5854,16 @@ pub mut:
 	element_shared_css_random_base_value_cache map[string]f64
 
 	// Selector query cache
-	selector_query_cache                       map[string]?SelectorList
+	selector_query_cache                       map[string]SelectorQueryCacheEntry
+	last_selector_query_text_                  ?string
+	last_selector_query_                       ?SelectorList
 	selector_query_hook_                       ?DocumentSelectorQueryHook
 	html_fragment_parsing_hook_                ?DocumentHTMLFragmentParsingHook
 	editing_command_hook_                      ?DocumentEditingCommandHook
 	editing_history_hook_                      ?DocumentEditingHistoryHook
 	form_control_selected_text_callback_       DocumentFormControlSelectedTextCallback = unsafe { nil }
+	form_control_placeholder_shown_callback_   DocumentFormControlPlaceholderShownCallback = unsafe { nil }
+	form_control_validity_callback_            DocumentFormControlValidityCallback = unsafe { nil }
 	form_control_input_events_target_callback_ DocumentFormControlInputEventsTargetCallback = unsafe { nil }
 	theme_color_hook_                          ?DocumentThemeColorHook
 	update_style_for_element_hook_             ?DocumentUpdateStyleForElementHook
@@ -5970,7 +6054,9 @@ pub fn Document.create_for_fragment_parsing() &Document {
 	doc.unique_id_ = allocate_unique_id(unsafe { &Node(doc) })
 	doc.node_type = .document_node
 	doc.document_ = doc
-	doc.is_connected_ = true
+	// Staged nodes must wait for insertion into the real document before
+	// running post-connection work such as script preparation.
+	doc.is_connected_ = false
 	doc.url = url_about_blank()
 	doc.temporary_document_for_fragment_parsing = .yes
 	doc.initialize()
@@ -6236,6 +6322,12 @@ pub fn (d &Document) attribute_version() u64 {
 	return d.attribute_version_
 }
 
+// ID and form attributes can associate an untouched control with a form
+// without changing the tree or notifying a materialized control record.
+pub fn (d &Document) form_association_attribute_version() u64 {
+	return d.form_association_attribute_version_
+}
+
 // Connected light-DOM token consumers need not rescan for unrelated
 // attributes or detached/shadow edits. Structure has its separate version.
 pub fn (d &Document) light_dom_id_class_attribute_version() u64 {
@@ -6256,6 +6348,18 @@ pub fn (mut d Document) bump_light_dom_element_version() {
 	d.light_dom_element_version_++
 }
 
+// A possible insertion, removal, or move of a link in the document's light
+// tree advances this version. Link attributes are read live by the caller.
+pub fn (d &Document) light_dom_link_version() u64 {
+	return d.light_dom_link_version_
+}
+
+// Dynamic script discovery follows the membership and tree order of script
+// elements. Changes to a candidate's attributes are checked separately.
+pub fn (d &Document) script_element_tree_version() u64 {
+	return d.script_element_tree_version_
+}
+
 pub fn (mut d Document) bump_attribute_version() {
 	d.attribute_version_++
 }
@@ -6264,8 +6368,11 @@ pub fn (mut d Document) note_element_local_name(local_name string) {
 	d.note_seen_element_local_name(local_name, u64(1))
 }
 
+const retain_repeated_tag_history_updates = os.getenv('VOX_RETAIN_REPEATED_TAG_HISTORY_UPDATES') == '1'
+
 fn (mut d Document) note_seen_element_local_name(key string, bits u64) {
 	previous := d.seen_element_local_names_[key]
+	if !retain_repeated_tag_history_updates && previous & bits == bits { return }
 	d.seen_element_local_names_[key] = previous | bits
 	if previous == 0 {
 		d.seen_element_local_name_generation_++
@@ -6308,8 +6415,27 @@ fn tag_attribute_history_mask(attribute_name string) u64 {
 }
 
 pub fn (mut d Document) note_element_attribute_name(local_name string, attribute_name string) {
-	key := local_name.to_lower()
+	key := if retain_repeated_tag_history_updates { local_name.to_lower() } else { tag_history_key(local_name) }
 	d.note_seen_element_local_name(key, u64(1) | tag_attribute_history_mask(attribute_name))
+}
+
+// A map lookup can borrow an already folded ASCII name. Non-ASCII names
+// use the same Unicode fold as the selector's negative-query buckets.
+fn tag_history_key(local_name string) string {
+	for byte in local_name {
+		if byte >= 0x80 || (byte >= `A` && byte <= `Z`) { return local_name.to_lower() }
+	}
+	return local_name
+}
+
+fn (mut d Document) note_inserted_element_tag(element &Element) {
+	mut bits := u64(1)
+	if attributes := element.attributes_ {
+		for attribute in attributes.attrs {
+			bits |= tag_attribute_history_mask(attribute.local_name_)
+		}
+	}
+	d.note_seen_element_local_name(tag_history_key(element.local_name()), bits)
 }
 
 pub fn (d &Document) may_have_tag_attribute(local_name string, attribute_name string) bool {
@@ -6443,9 +6569,22 @@ pub fn (d &Document) encoding_parse_url(url_str string) ?URL {
 
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#encoding-parsing-and-serializing-a-url
 pub fn (d &Document) encoding_parse_and_serialize_url(url string) ?string {
-	parsed := d.encoding_parse_url(url) or { return none }
-	return parsed.serialize()
+	encoding := d.encoding_or_default()
+	return parse_and_serialize_document_url(url, d.base_url(), encoding)
 }
+
+fn parse_and_serialize_document_url(url string, base_url URL, encoding string) ?string {
+	if serialize_via_url_record {
+		parsed := dom_url_parse(url, base_url, encoding) or { return none }
+		return parsed.serialize()
+	}
+	base := base_url.parsed_snapshot() or { return none }
+	return liburl.parse_and_serialize_with_base_and_encoding(url, &base.record, encoding,
+		finish_dom_blob_url)
+}
+
+// Same-binary measurement control for the previous record allocation path.
+const serialize_via_url_record = os.getenv('VOX_DOM_SERIALIZE_VIA_URL_RECORD') == '1'
 
 fn local_link_target_matches_document(target_url ?URL, document_url URL) bool {
 	target := target_url or { return false }
@@ -6712,6 +6851,9 @@ pub fn (mut d Document) set_cookie(cookie_string string) ! {
 	hook := d.cookie_client_hook_ or { return }
 	if hook.set_cookie != unsafe { nil } {
 		hook.set_cookie(hook.target, &record, parsed_cookie, httpcookie.Source.non_http)
+		// Domain cookies can change a parent-domain jar without advancing the
+		// version associated with this document's host.
+		d.reset_cookie_version()
 	}
 }
 
@@ -7066,11 +7208,19 @@ pub fn (d &Document) background_color() Color {
 			if color.a != 0 {
 				return color
 			}
+			if hook.prevents_body_style_propagation != unsafe { nil }
+				&& hook.prevents_body_style_propagation(hook.target, element) {
+				return color_transparent
+			}
 		}
 	}
 	if body := d.body() {
 		element := html_element_as_element(body)
 		if element.as_node().unsafe_layout_node() != none {
+			if hook.prevents_body_style_propagation != unsafe { nil }
+				&& hook.prevents_body_style_propagation(hook.target, element) {
+				return color_transparent
+			}
 			return hook.background_color(hook.target, element)
 		}
 	}
@@ -7081,24 +7231,48 @@ pub fn (d &Document) normal_link_color() ?Color {
 	return d.normal_link_color_
 }
 
-pub fn (mut d Document) set_normal_link_color(color Color) {
+pub fn (mut d Document) set_normal_link_color(color ?Color) {
+	if d.normal_link_color_ == color {
+		return
+	}
 	d.normal_link_color_ = color
+	d.invalidate_style_after_legacy_link_color_change()
 }
 
 pub fn (d &Document) active_link_color() ?Color {
 	return d.active_link_color_
 }
 
-pub fn (mut d Document) set_active_link_color(color Color) {
+pub fn (mut d Document) set_active_link_color(color ?Color) {
+	if d.active_link_color_ == color {
+		return
+	}
 	d.active_link_color_ = color
+	d.invalidate_style_after_legacy_link_color_change()
 }
 
 pub fn (d &Document) visited_link_color() ?Color {
 	return d.visited_link_color_
 }
 
-pub fn (mut d Document) set_visited_link_color(color Color) {
+pub fn (mut d Document) set_visited_link_color(color ?Color) {
+	if d.visited_link_color_ == color {
+		return
+	}
 	d.visited_link_color_ = color
+	d.invalidate_style_after_legacy_link_color_change()
+}
+
+fn (mut d Document) invalidate_style_after_legacy_link_color_change() {
+	d.as_node().visit_shadow_including_inclusive_descendants(fn (node &Node) TraversalDecision {
+		if element := node.as_element() {
+			if element.matches_link_pseudo_class() || element.matches_visited_pseudo_class() {
+				mut mutable_element := unsafe { &Element(element) }
+				mutable_element.set_needs_style_update(true)
+			}
+		}
+		return .@continue
+	})
 }
 
 pub fn (d &Document) fg_color() string {
@@ -7324,6 +7498,10 @@ pub fn (mut d Document) set_update_style_for_element_hook(hook DocumentUpdateSty
 
 // Document::update_style_for_element() with StyleUpdateMode::StopAtDisplayNone when stop_at_display_none is set.
 pub fn (d &Document) update_style_for_element(element &Element, stop_at_display_none bool) bool {
+	if d.needs_media_rule_evaluation {
+		mut mutable_document := unsafe { &Document(d) }
+		mutable_document.evaluate_media_rules()
+	}
 	hook := d.update_style_for_element_hook_ or {
 		// NB: Without the CSS module there is no style to compute, so treat a connected element as styled.
 		return element.as_node().is_connected()
@@ -7539,6 +7717,8 @@ pub fn (mut d Document) set_selector_query_hook(hook DocumentSelectorQueryHook) 
 	// DOM's old cache contains placeholder parses produced without the CSS parser. Do not let those
 	// survive installation of the real parser/matcher.
 	d.selector_query_cache.clear()
+	d.last_selector_query_text_ = none
+	d.last_selector_query_ = none
 }
 
 pub fn (d &Document) selector_query_hook() ?DocumentSelectorQueryHook {
@@ -7603,6 +7783,14 @@ pub fn (mut d Document) set_form_control_selected_text_callback(callback Documen
 	d.form_control_selected_text_callback_ = callback
 }
 
+pub fn (mut d Document) set_form_control_placeholder_shown_callback(callback DocumentFormControlPlaceholderShownCallback) {
+	d.form_control_placeholder_shown_callback_ = callback
+}
+
+pub fn (mut d Document) set_form_control_validity_callback(callback DocumentFormControlValidityCallback) {
+	d.form_control_validity_callback_ = callback
+}
+
 pub fn (mut d Document) set_form_control_input_events_target_callback(callback DocumentFormControlInputEventsTargetCallback) {
 	d.form_control_input_events_target_callback_ = callback
 }
@@ -7651,8 +7839,21 @@ pub fn (mut d Document) update_style() {
 		return
 	}
 
+	animated_stage := processmetrics.begin_instruction_stage('style_animated_update')
 	d.update_animated_style_if_needed()
+	animated_stage.finish()
 	d.transition_generation++
+
+	// matchMedia() registration only dirties its listeners. A changed media
+	// environment must evaluate stylesheet rules before the style fast path.
+	if d.created_for_appropriate_template_contents {
+		return
+	}
+	if d.needs_media_rule_evaluation {
+		media_stage := processmetrics.begin_instruction_stage('style_media_rules')
+		d.evaluate_media_rules()
+		media_stage.finish()
+	}
 
 	mut document_node := unsafe { &Node(&d) }
 	has_pending_invalidations := d.style_invalidator_ != unsafe { nil } && d.style_invalidator_.has_pending_invalidations()
@@ -7667,19 +7868,18 @@ pub fn (mut d Document) update_style() {
 		if d.needs_full_style_update {
 			document_node.set_entire_subtree_needs_style_update(true)
 		}
+		invalidation_stage := processmetrics.begin_instruction_stage('style_invalidation')
 		invalidator.invalidate(mut document_node)
-	}
-
-	// Documents which only host <template> contents do not participate in style.
-	if d.created_for_appropriate_template_contents {
-		return
+		invalidation_stage.finish()
 	}
 
 	hook := d.style_update_hook_ or { return }
 	if hook.callback == unsafe { nil } {
 		return
 	}
+	hook_stage := processmetrics.begin_instruction_stage('style_update_hook')
 	invalidation := hook.callback(hook.target)
+	hook_stage.finish()
 	if invalidation.repaint {
 		d.set_needs_repaint_with_invalidation(if invalidation.invalidates_hit_test_display_list {
 			.paint_commands_and_hit_test_list
@@ -7688,25 +7888,30 @@ pub fn (mut d Document) update_style() {
 		})
 	}
 	if invalidation.rebuild_accumulated_visual_contexts {
-		d.needs_accumulated_visual_contexts_update = true
+		d.set_needs_accumulated_visual_contexts_update(true)
 	}
 	if invalidation.rebuild_stacking_context_tree {
 		d.invalidate_stacking_context_tree()
 	}
 	d.needs_full_style_update = false
 	d.notify_layout_after_style_update()
+	d.update_animated_style_if_needed()
 }
 
 pub fn (mut d Document) update_animated_style_if_needed() {
-	if !d.needs_animated_style_update {
+	if !d.needs_animated_style_update || d.is_updating_animated_style_ {
 		return
 	}
+	// Consume this pass before rebuilding. Invalidations raised by the
+	// callbacks remain pending for the next pass, including nested reads.
+	d.needs_animated_style_update = false
+	d.is_updating_animated_style_ = true
+	defer { d.is_updating_animated_style_ = false }
 	did_update := d.style_computer != unsafe { nil }
 		&& d.style_computer.update_animated_style_callback != unsafe { nil }
 	if did_update {
 		d.style_computer.update_animated_style_callback(d.style_computer.css_handle)
 	}
-	d.needs_animated_style_update = false
 	if did_update {
 		d.notify_layout_after_style_update()
 	}
@@ -7768,6 +7973,7 @@ fn (mut d Document) cached_layout_stabilization_element_count() int {
 
 pub fn (d &Document) needs_style_update_after_layout() bool {
 	if d.needs_full_style_update
+		|| d.needs_media_rule_evaluation
 		|| d.query_containers_needing_container_query_evaluation_after_layout.len > 0
 		|| d.needs_animated_style_update {
 		return true
@@ -7837,6 +8043,8 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 	document_node := unsafe { &Node(&d) }
 	// VOX_DOCUMENT_LAYOUT_DIAGNOSTICS=1: one line per call that ran layout.
 	diag_started := if document_layout_diagnostics { vtime.sys_mono_now() } else { u64(0) }
+	// Main-thread instructions, which unlike wall time do not grow with host load.
+	diag_instructions := if document_layout_diagnostics { processmetrics.thread_instruction_snapshot() } else { processmetrics.InstructionSnapshot{} }
 	mut diag_style_ns := u64(0)
 	mut diag_passes := 0
 	mut diag_rebuilds := 0
@@ -7848,7 +8056,9 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 			mut summary := []string{}
 			for entry in dirty#[..8] { summary << '${entry.key}=${entry.count}' }
 			d.layout_dirty_reasons_.clear()
-			eprintln('VOX_DOCUMENT_LAYOUT reason=${reason} us=${(vtime.sys_mono_now() - diag_started) / 1000} style_us=${diag_style_ns / 1000} passes=${diag_passes} rebuilds=${diag_rebuilds} dirty=${summary.join(',')}')
+			instructions_now := processmetrics.thread_instruction_snapshot()
+			instructions := if diag_instructions.available && instructions_now.available { '${(instructions_now.instructions - diag_instructions.instructions) / 1000000}' } else { '-' }
+			eprintln('VOX_DOCUMENT_LAYOUT reason=${reason} us=${(vtime.sys_mono_now() - diag_started) / 1000} minstr=${instructions} style_us=${diag_style_ns / 1000} passes=${diag_passes} rebuilds=${diag_rebuilds} dirty=${summary.join(',')}')
 		}
 	}
 	// A size-query dependency points from a descendant to an ancestor, so one
@@ -7865,7 +8075,8 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 			if d.needs_style_update_after_layout() {
 				continue
 			}
-			return
+			if d.layout_is_up_to_date() { return }
+			continue
 		}
 
 		// move(m_svg_roots_needing_relayout)
@@ -7952,7 +8163,9 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 		if d.needs_style_update_after_layout() {
 			continue
 		}
-		return
+		// Container-query callbacks can dirty layout without requiring style.
+		// Keep flushing those invalidations within the same bounded pass loop.
+		if d.layout_is_up_to_date() { return }
 	}
 
 	assert !d.needs_style_update_after_layout() && d.layout_is_up_to_date()
@@ -7976,6 +8189,14 @@ pub fn (d &Document) snapshot_scroll_state_queries(new_containers_only bool) boo
 pub fn (d &Document) record_last_successful_position_options() {
 	hook := d.layout_update_hook_ or { return }
 	if hook.commit_position_options != unsafe { nil } { hook.commit_position_options(hook.target,d) }
+}
+
+pub fn (mut d Document) note_position_try_layout_state() {
+	d.may_have_position_try_layout_state_ = true
+}
+
+pub fn (d &Document) may_have_position_try_layout_state() bool {
+	return d.may_have_position_try_layout_state_
 }
 
 pub fn (mut d Document) set_rendered_text_hook(hook DocumentRenderedTextHook) {
@@ -8480,12 +8701,6 @@ pub fn (mut d Document) adopt_node_binding(node &Node) !&Node {
 
 	if node.is_shadow_root() {
 		return error('HierarchyRequestError: Cannot adopt a shadow root into a document')
-	}
-
-	if fragment := node.as_document_fragment() {
-		if fragment.host() != none {
-			return node
-		}
 	}
 
 	d.adopt_node(node)
@@ -9058,24 +9273,31 @@ pub fn (mut d Document) close() ! {
 		return error('InvalidStateError: throw-on-dynamic-markup-insertion-counter > 0')
 	}
 	// 3. If no script-created parser, return.
-	if d.parser == unsafe { nil } || !d.parser.is_script_created() {
+	if d.parser == unsafe { nil } || !d.parser.is_script_created()
+		|| d.parser.is_input_stream_closed() {
 		return
 	}
+	parser := d.parser
+	generation := d.html_parser_stream_generation()
 
 	// 4. Insert an explicit "EOF" character at the end of the parser's input stream.
-	d.parser.insert_eof()
+	parser.insert_eof()
 
 	// 5. If there is a pending parsing-blocking script, then return.
 	if d.has_pending_parsing_blocking_script() {
-		d.parser.finish_loading_after_parse()
+		parser.finish_loading_after_parse()
 		return
 	}
 
 	// 6. Run the tokenizer, processing resulting tokens as they are emitted, and stopping when the tokenizer reaches
 	// the explicit "EOF" character or pauses for a parser-blocking script.
-	d.parser.run()
+	parser.run()
+	// Running a script can reopen this document and replace the input stream.
+	if generation != d.html_parser_stream_generation() || voidptr(d.parser) != voidptr(parser) {
+		return
+	}
 	if d.has_pending_parsing_blocking_script() {
-		d.parser.finish_loading_after_parse()
+		parser.finish_loading_after_parse()
 		return
 	}
 
@@ -9347,6 +9569,10 @@ pub fn (d &Document) document_completely_loaded_deferred() bool {
 	return d.completely_loaded_deferred
 }
 
+pub fn (d &Document) has_claimed_dom_content_loaded() bool {
+	return d.fired_dom_content_loaded
+}
+
 // DOMContentLoaded and load fire once per input stream. The native parser owns
 // their sequencing; hosts used without a parser share these event claims.
 pub fn (mut d Document) claim_readiness_event(name string) bool {
@@ -9446,6 +9672,9 @@ pub fn (mut d Document) update_the_visibility_state(state VisibilityState) {
 
 	// 7. Fire an event named visibilitychange at document, with its bubbles attribute initialized to true.
 	d.dispatch_event_simple(event_visibilitychange_, true)
+	// Hidden documents can leave animation callbacks and layout work pending.
+	// Resume the rendering loop once the final observer-visible state is visible.
+	if d.visibility_state == .visible { d.request_frame() }
 }
 
 // https://html.spec.whatwg.org/multipage/interaction.html#set-the-initial-visibility-state
@@ -9491,33 +9720,36 @@ pub fn (mut d Document) flush_initial_visibility_state_entry() {
 
 // https://drafts.csswg.org/cssom-view/#evaluate-media-queries-and-report-changes
 pub fn (mut d Document) evaluate_media_queries_and_report_changes() {
-	if !d.needs_media_query_evaluation {
+	if !d.needs_media_query_list_evaluation && !d.needs_media_rule_evaluation {
 		return
 	}
-	d.needs_media_query_evaluation = false
+	evaluate_lists := d.needs_media_query_list_evaluation
+	d.needs_media_query_list_evaluation = false
 
-	// 1. For each MediaQueryList object target that has doc as its document,
-	//    in the order they were created, oldest first, run these substeps:
-	for mql in d.media_query_lists {
-		if mql == unsafe { nil } {
-			continue
-		}
-		did_match := mql.matches()
-		now_matches := mql.evaluate()
-		did_change_internally := mql.has_changed_state()
-		mql.set_has_changed_state(false)
-		if did_change_internally || did_match != now_matches {
-			// Fire a change event at the MediaQueryList
-			mql.dispatch_change_event(now_matches)
+	// Visit MediaQueryList objects in creation order. Clear the pending flag
+	// before callbacks so changes made during notification remain pending.
+	if evaluate_lists {
+		for mql in d.media_query_lists {
+			if mql == unsafe { nil } {
+				continue
+			}
+			did_match := mql.matches()
+			now_matches := mql.evaluate()
+			did_change_internally := mql.has_changed_state()
+			mql.set_has_changed_state(false)
+			if did_change_internally || did_match != now_matches {
+				mql.dispatch_change_event(now_matches)
+			}
 		}
 	}
-	// Also evaluate @media rules
-	d.evaluate_media_rules()
+	if d.needs_media_rule_evaluation {
+		d.evaluate_media_rules()
+	}
 }
 
 pub fn (mut d Document) add_media_query_list(mql &MediaQueryList) {
-	d.needs_media_query_evaluation = true
 	d.media_query_lists << mql
+	d.needs_media_query_list_evaluation = true
 }
 
 // --- Resize / Scroll ---
@@ -9707,6 +9939,14 @@ pub fn (d &Document) schedule_html_parser_end_check() {
 	}
 	if d.parser != unsafe { nil } && d.parser.schedule_resume_check_callback != unsafe { nil } {
 		d.parser.schedule_resume_check_callback(d.parser.target)
+	}
+	// A descendant's pending resource can be the last delay of an ancestor.
+	// Parser end states coalesce repeated wakeups through their pending flag.
+	if navigable := d.navigable() {
+		if container := navigable.container() {
+			ancestor := container.document()
+			if voidptr(ancestor) != voidptr(d) { ancestor.schedule_html_parser_end_check() }
+		}
 	}
 }
 
@@ -10037,7 +10277,7 @@ pub fn (mut d Document) for_each_active_css_style_sheet(callback fn (&CSSStyleSh
 
 // C++: String Document::referrer() const
 pub fn (d &Document) referrer() string {
-	return d.referrer
+	return libjs.utf16_string_from_utf8_without_validation(d.referrer).to_well_formed_utf8()
 }
 
 pub fn (d &Document) get_referrer() string {
@@ -10305,8 +10545,8 @@ pub fn (mut d Document) destroy() {
 	d.abort()
 
 	// Notify document observers that this document became inactive.
-	if !d.has_fired_document_became_inactive {
-		d.has_fired_document_became_inactive = true
+	if d.observers_consider_document_fully_active {
+		d.observers_consider_document_fully_active = false
 		d.notify_each_document_observer_became_inactive()
 	}
 
@@ -10358,7 +10598,9 @@ pub fn (mut d Document) destroy() {
 		d.style_sheets_ = unsafe { nil }
 		d.shadow_roots = []
 		d.potentially_named_elements = []
-		d.selector_query_cache = map[string]?SelectorList{}
+		d.selector_query_cache = map[string]SelectorQueryCacheEntry{}
+		d.last_selector_query_text_ = none
+		d.last_selector_query_ = none
 		d.list_of_available_images = unsafe { nil }
 		d.shared_resource_requests_ = map[string]&SharedResourceRequest{}
 		d.preloaded_resource_entries_ = map[string]voidptr{}
@@ -10469,8 +10711,12 @@ pub fn (mut d Document) unload_with_replacement(new_document ?&Document) {
 		if d.window != unsafe { nil } {
 			d.window.fire_a_page_transition_event(event_pagehide_, d.salvageable)
 		}
+	}
 
-		// 3. Update the visibility state of document to "hidden".
+	// Match the upstream compatibility behavior for completed initial
+	// about:blank documents, which can be ready without ever showing a page.
+	// Keep visibilitychange between pagehide (when applicable) and unload.
+	if d.ready_for_post_load_tasks {
 		d.update_the_visibility_state(.hidden)
 	}
 
@@ -10537,7 +10783,10 @@ pub fn (mut d Document) make_active() {
 	// 3. Set window's relevant settings object's execution ready flag.
 	d.set_relevant_settings_object_execution_ready()
 
-	d.notify_each_document_observer_became_active()
+	if !d.observers_consider_document_fully_active {
+		d.observers_consider_document_fully_active = true
+		d.notify_each_document_observer_became_active()
+	}
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#make-document-unsalvageable
@@ -11285,6 +11534,17 @@ pub fn (mut d Document) append_pending_animation_event(event PendingAnimationEve
 
 // https://www.w3.org/TR/web-animations-1/#update-animations-and-send-events
 pub fn (mut d Document) update_animations_and_send_events(timestamp f64) {
+	defer {
+		// Animated style flags can be set and cleared in this rendering update.
+		// Time-driven animations still need a subsequent frame on a quiet page.
+		for timeline in d.associated_animation_timelines {
+			if timeline.target != unsafe { nil } && timeline.needs_frame != unsafe { nil }
+				&& timeline.needs_frame(timeline.target) {
+				d.request_frame()
+				break
+			}
+		}
+	}
 	d.last_animation_frame_timestamp = timestamp
 	// Snapshot the set because updating a timeline can run animation logic that
 	// changes timeline association. The copy reuses one buffer every frame; a
@@ -11975,6 +12235,15 @@ pub fn (d &Document) cursor_position() ?&Position {
 	return none
 }
 
+pub fn (mut d Document) set_cursor_position_needs_repaint() {
+	if position := d.cursor_position() {
+		if node := position.node() {
+			mut mutable_node := unsafe { &Node(node) }
+			mutable_node.set_needs_repaint(.paint_commands)
+		}
+	}
+}
+
 pub fn (mut d Document) reset_cursor_blink_cycle() {
 	d.cursor_blink_state = true
 	// Would restart the cursor blink timer
@@ -12459,9 +12728,15 @@ pub fn (mut d Document) add_render_blocking_element(element &Element) {
 
 pub fn (mut d Document) remove_render_blocking_element(element &Element) {
 	d.render_blocking_elements = d.render_blocking_elements.filter(it != element)
-	if d.render_blocking_elements.len == 0 {
-		d.request_frame()
+	if d.render_blocking_elements.len != 0 { return }
+	// A parent recorded while the child was blocked has no iframe surface
+	// command. Re-record that container when the child becomes renderable.
+	if navigable := d.navigable() {
+		if mut container := navigable.container() {
+			container.set_needs_repaint(.paint_commands)
+		}
 	}
+	d.request_frame()
 }
 
 // --- CSS import rules ---
@@ -12664,21 +12939,74 @@ pub fn (mut d Document) exit_pointer_lock() {
 }
 
 // --- Selector query cache ---
-pub fn (d &Document) cached_query_selector_result(selector_text string) ?SelectorList {
-	if selector_text in d.selector_query_cache {
-		return d.selector_query_cache[selector_text] or { return none }
+fn (mut d Document) selector_query_for(selector_text string) ?SelectorList {
+	// The separate text sentinel also remembers invalid queries, whose parsed
+	// result is none. Compare the complete text before consulting the hash map.
+	if previous_text := d.last_selector_query_text_ {
+		if selector_text == previous_text {
+			return d.last_selector_query_
+		}
 	}
-	return none
+	if cached := d.selector_query_cache[selector_text] {
+		// Reuse the retained map entry's key instead of retaining caller storage
+		// or allocating another copy every time two cached queries alternate.
+		d.last_selector_query_text_ = cached.text
+		d.last_selector_query_ = cached.result
+		return cached.result
+	}
+
+	mut result := parse_selector(&d, selector_text)
+	// Support for named namespaces in selector queries is not planned.
+	if selectors := result {
+		if contains_named_namespace(selectors) {
+			result = none
+		}
+	}
+	d.cache_query_selector_result(selector_text, result)
+	return d.last_selector_query_
+}
+
+pub fn (d &Document) cached_query_selector_result(selector_text string) ?SelectorList {
+	if previous_text := d.last_selector_query_text_ {
+		if selector_text == previous_text {
+			return d.last_selector_query_
+		}
+	}
+	cached := d.selector_query_cache[selector_text] or { return none }
+	return cached.result
 }
 
 // A lazy custom-element loader cycles through a few hundred tag-name
 // selectors; a bound below that count emptied the cache on every round and
 // parsed each selector again.
 pub fn (mut d Document) cache_query_selector_result(selector_text string, result ?SelectorList) {
+	// Retain both the front-cache key and DOM's opaque selector strings with
+	// the document, even when this call originates in a temporary workspace.
+	mut owner := d.native_storage()
+	persistent := platform.enter_persistent_if(owner == unsafe { nil })
+	mut allocations := if owner != unsafe { nil } { owner.enter_nested() } else { platform.RetainedArenaScope{} }
+	defer { allocations.finish(); platform.leave_persistent(persistent) }
+	owned_text := selector_text.clone()
+	mut owned_result := ?SelectorList(none)
+	if selectors := result {
+		mut owned_selectors := []CSSSelector{cap: selectors.selectors.len}
+		for selector in selectors.selectors {
+			owned_selectors << CSSSelector{text: selector.text.clone()}
+		}
+		owned_result = SelectorList{
+			selectors: owned_selectors
+			contains_named_namespace: selectors.contains_named_namespace
+		}
+	}
 	if d.selector_query_cache.len >= 2048 {
 		d.selector_query_cache.clear()
 	}
-	d.selector_query_cache[selector_text] = result
+	d.last_selector_query_text_ = owned_text
+	d.last_selector_query_ = owned_result
+	d.selector_query_cache[owned_text] = SelectorQueryCacheEntry{
+		text: owned_text
+		result: owned_result
+	}
 }
 
 // https://html.spec.whatwg.org/multipage/parsing.html#list-of-speculative-fetch-urls
@@ -13135,8 +13463,8 @@ pub fn (mut d Document) did_stop_being_active_document_in_navigable() {
 	}
 	d.invalidate_display_list()
 	d.schedule_html_parser_end_check()
-	if !d.has_fired_document_became_inactive {
-		d.has_fired_document_became_inactive = true
+	if d.observers_consider_document_fully_active {
+		d.observers_consider_document_fully_active = false
 		d.notify_each_document_observer_became_inactive()
 	}
 }
@@ -13272,6 +13600,9 @@ pub fn invalidate_layout_tree_reason_to_string(reason InvalidateLayoutTreeReason
 		}
 		.document_pending_top_layer_removals_processed {
 			'DocumentPendingTopLayerRemovalsProcessed'
+		}
+		.navigable_active_document_changed {
+			'NavigableActiveDocumentChanged'
 		}
 	}
 }
@@ -13548,7 +13879,7 @@ pub fn (mut d Document) update_style_if_needed_for_element(element &Element) {
 // C++: bool Document::element_needs_style_update(AbstractElement const& abstract_element) const
 pub fn (d &Document) element_needs_style_update(element &Element) bool {
 	// If there are document-level reasons to update style, we can't skip.
-	if d.needs_full_style_update {
+	if d.needs_full_style_update || d.needs_media_rule_evaluation {
 		return true
 	}
 	if d.needs_animated_style_update {
@@ -14028,7 +14359,7 @@ pub fn Document.parse_html_unsafe(associated_document &Document, html string) !&
 	compliant_html := associated_document.trusted_types_compliant_html(html, 'document-parse-html-unsafe')!
 
 	// 2. Let document be a new Document, whose content type is "text/html".
-	mut doc := Document.create_for_fragment_parsing()
+	mut doc := Document.create(url_about_blank())
 	doc.set_content_type('text/html')
 	if hook := associated_document.html_fragment_parsing_hook() {
 		doc.set_html_fragment_parsing_hook(hook)
@@ -14453,6 +14784,14 @@ pub fn (p &Page) client_request_frame() {
 	}
 }
 
+pub fn (p &Page) client_has_focus() bool {
+	// PageClient's default is focused when no embedder supplies focus state.
+	if p.target == unsafe { nil } || p.has_focus_callback == unsafe { nil } {
+		return true
+	}
+	return p.has_focus_callback(p.target)
+}
+
 pub fn (p &Page) client_has_rendering_opportunity() bool {
 	if p.has_rendering_opportunity_callback == unsafe { nil } {
 		return false
@@ -14586,6 +14925,9 @@ pub fn (d &Document) rendering_references_id(id string) bool {
 fn (mut d Document) note_rendering_id_changed(id ?string) {
 	value := id or { return }
 	if rebuild_layout_for_every_id_change || value in d.rendering_referenced_ids_ {
+		if document_layout_diagnostics && !d.needs_full_layout_tree_update {
+			eprintln('VOX_RENDERING_ID_CHANGED id=${value}')
+		}
 		d.note_svg_paint_resources_changed()
 	}
 }

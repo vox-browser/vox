@@ -77,7 +77,7 @@ fn test_constructor_prototype_propagates_access_errors_before_intrinsic_fallback
 	}) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

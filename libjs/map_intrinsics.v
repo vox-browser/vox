@@ -24,7 +24,8 @@ fn initialize_map_intrinsics(mut vm VM, mut realm Realm) {
 	})
 	install_intrinsic_method(mut vm, realm, mut prototype, 'set', 2, fn (mut vm VM) !Value {
 		mut collection := keyed_collection_receiver(mut vm, true)!
-		collection.put(vm.argument(0), vm.argument(1))
+		key, value := vm.argument(0), vm.argument(1)
+		collection.put(mut vm, key, value)
 		return vm.this_value()
 	})
 	install_intrinsic_method(mut vm, realm, mut prototype, 'has', 1, fn (mut vm VM) !Value { return Value.from_bool(keyed_collection_receiver(mut vm, true)!.find(vm.argument(0)) >= 0) })

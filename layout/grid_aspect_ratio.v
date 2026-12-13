@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module layout
 
-import css
 
 fn grid_item_width_from_definite_height(item &Node, item_state &UsedValues, containing_height ?CSSPixels) ?CSSPixels {
  box := item.as_box() or { return none }

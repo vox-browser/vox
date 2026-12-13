@@ -676,7 +676,7 @@ def parse_args(argv=None):
     parser.add_argument('--control-disable-intrinsic-font-reuse', action='store_true',
                         help='Expire all intrinsic sizes after unrelated font changes in the pinned Vox control')
     parser.add_argument('--brave-app', type=Path, default=Path('/Applications/Brave Browser.app'))
-    parser.add_argument('--diff-tool', type=Path, default=REPO / 'Build/hn-home-instructions-20261031/pixel_diff')
+    parser.add_argument('--diff-tool', type=Path, default=REPO / 'Build/pixel-tools/pixel_diff')
     parser.add_argument('--expected-vox', type=Path)
     parser.add_argument('--expected-brave', type=Path)
     parser.add_argument('--capture-reference', action='store_true')

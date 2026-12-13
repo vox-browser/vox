@@ -1,6 +1,7 @@
 module css
 
 import dom
+import platform
 
 fn common_subject_test_selector(text string) Selector {
 	parsed := parse_selector_with_parser(text, map[string]bool{}) or { panic(text) }
@@ -69,13 +70,40 @@ fn test_common_subject_bucket_uses_only_positive_subject_conditions() {
 	for text in [':is(.ancestor .left,.ancestor .right)', ':where(:not(.card),:not(.card.active))',
 		':is(.left,.right)'] {
 		selector := common_subject_test_selector(text)
-		simple := selector.compound_selectors()[0].simple_selectors[0]
+		simples := selector.compound_selectors()[0].simple_selectors
+		simple := &simples[0]
 		assert style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple) == none
 	}
 	selector := common_subject_test_selector(':is(.ancestor .card.active,.other .card[title])')
-	simple := selector.compound_selectors()[0].simple_selectors[0]
+	simples := selector.compound_selectors()[0].simple_selectors
+	simple := &simples[0]
 	bucket := style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple) or { panic('common subject') }
 	assert bucket.type_ == .class && bucket.name == 'card'
+}
+
+fn test_subject_bucket_lookup_borrows_parsed_selectors() {
+	$if prealloc {
+		selector := common_subject_test_selector('div[hidden]:is(.card.active,.card[title])')
+		compounds := selector.compound_selectors()
+		subject := compounds[0]
+		mut storage := platform.new_arena('subject bucket lookup')
+		entry := storage.enter()
+		for _ in 0 .. 2048 {
+			for i in 0 .. subject.simple_selectors.len {
+				simplified := style_scope_is_roundabout_selector_bucketable_as_something_simpler(&subject.simple_selectors[i])
+				if i == subject.simple_selectors.len - 1 {
+					assert simplified?.name == 'card'
+				} else {
+					assert simplified == none
+				}
+			}
+			assert style_scope_attribute_before_tag_bucket(subject) == none
+		}
+		storage.leave(entry)
+		used := storage.usage().used
+		storage.release()
+		assert used == 0, 'subject bucket lookups allocated ${used} bytes'
+	}
 }
 
 fn test_common_subject_bucketing_keeps_is_and_where_specificity() {
@@ -91,4 +119,21 @@ fn test_common_subject_bucketing_keeps_is_and_where_specificity() {
 	style := css_style_computer_for(document).compute_style(dom.AbstractElement.new(element, none))
 	assert style.property(.color, .no)?.css_text == 'rgb(255, 0, 0)'
 	assert style.property(.padding_top, .no)?.css_text == '3px'
+}
+
+fn test_single_is_where_bucket_can_reuse_nested_required_attributes() {
+	for text in [':is([title])', ':where(:is([title]))'] {
+		selector := common_subject_test_selector(text)
+		simples := selector.compound_selectors()[0].simple_selectors
+		simple := &simples[0]
+		bucket := style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple) or {
+			panic('missing required attribute bucket')
+		}
+		assert bucket.type_ == .attribute
+		assert bucket.name == 'title'
+	}
+	selector := common_subject_test_selector(':is(:not([title]))')
+	simples := selector.compound_selectors()[0].simple_selectors
+	simple := &simples[0]
+	assert style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple) == none
 }

@@ -1,5 +1,6 @@
 module buildtools
 
+import arrays
 import os
 import time
 import json2 as json
@@ -23,7 +24,7 @@ fn production_input(name string) bool {
 fn checkout_names(root string) ![]string {
 	mut names := git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')!.split('\x00').filter(it.len > 0 && !it.ends_with('.swp') && !it.contains('.v3cc.'))
 	names.sort()
-	return unique_strings(names)
+	return arrays.uniq(names)
 }
 
 fn embedded_fixtures(root string, names []string) ![]string {

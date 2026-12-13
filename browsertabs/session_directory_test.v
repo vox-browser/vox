@@ -26,7 +26,7 @@ fn test_session_directories_remain_distinct_when_application_randomness_repeats(
 }
 
 fn test_session_directory_failure_does_not_reuse_a_parent_directory() {
-    root := create_session_directory(os.temp_dir())!
+    root := create_session_directory(session_directory_root())!
     defer { os.rmdir_all(root) or {} }
     missing := os.join_path(root, 'missing')
     if _ := create_session_directory(missing) {
@@ -35,4 +35,24 @@ fn test_session_directory_failure_does_not_reuse_a_parent_directory() {
     assert os.is_dir(root)
     assert !os.exists(missing)
     assert os.ls(root)!.len == 0
+}
+
+fn test_session_directory_uses_the_configured_temp_directory_on_macos() {
+    $if macos {
+        root := create_session_directory(session_directory_root())!
+        defer { os.rmdir_all(root) or {} }
+        previous := os.getenv_opt('TMPDIR')
+        os.setenv('TMPDIR', root, true)
+        defer {
+            if value := previous {
+                os.setenv('TMPDIR', value, true)
+            } else {
+                os.unsetenv('TMPDIR')
+            }
+        }
+        mut session := create(Frame{})!
+        defer { session.leave() or {} }
+        assert os.dir(session.folder) == root
+        assert (os.stat(session.folder)!.mode & 0o777) == 0o700
+    }
 }

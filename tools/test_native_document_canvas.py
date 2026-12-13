@@ -37,6 +37,7 @@ def entry_points(text):
         "void native_prepare_css_filter_renderer(",
         "static int native_text_raster_finish_in_space(",
         "static int native_finish_owned_document_shape_raster(",
+        "static void native_discard_empty_css_filter_surface(",
         "static void native_release_css_filter_surface(",
         "static void native_css_filter_context_released(",
         "static CGContextRef native_create_css_filter_surface_context(",

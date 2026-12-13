@@ -8,7 +8,7 @@ import stbi
 #flag darwin -L/opt/homebrew/lib -I/opt/homebrew/include -lwebpdecoder
 #include <webp/decode.h>
 
-fn C.WebPDecodeRGBAInto(&u8, usize, &u8, usize, i32) &u8
+fn C.WebPDecodeRGBAInto(&u8, uint, &u8, uint, i32) &u8
 
 fn test_profiled_half_uploads_match_independent_brave_samples() {
 	ref_bytes := $embed_file('@VMODROOT/Tests/Browser/Brave/diagnostic/profiled-webp-half-upload.png').to_bytes()
@@ -21,7 +21,7 @@ fn test_profiled_half_uploads_match_independent_brave_samples() {
 		for n, size in [[780, 438, 16, 16, 269, 151], [480, 270, 16, 190, 180, 102]] {
 			bytes := os.read_bytes(os.join_path(@VMODROOT, 'Tests/Browser/Brave/sites/cnn/bodies', hashes[n]))!
 			mut source := []u8{len: size[0] * size[1] * 4}
-			assert C.WebPDecodeRGBAInto(bytes.data, usize(bytes.len), source.data, usize(source.len), i32(size[0] * 4)) != unsafe { nil }
+			assert C.WebPDecodeRGBAInto(bytes.data, uint(bytes.len), source.data, uint(source.len), i32(size[0] * 4)) != unsafe { nil }
 			decoded := imageraster.decode_rgba(source, size[0], size[1], size[0] / 2, size[1] / 2) or { panic('half upload') }
 			assert draw_sampled_rgba_clipped(pixels.data, 400, 300, 1600, 1, decoded.pixels,
 				decoded.width, decoded.height, f32(size[2]), f32(size[3]), f32(size[4]), f32(size[5]),
@@ -39,7 +39,7 @@ fn test_profiled_half_uploads_match_independent_brave_samples() {
 fn test_profiled_native_first_upload_retains_gpu_mip_samples() {
 	bytes := $embed_file('@VMODROOT/Tests/Browser/Brave/sites/cnn/bodies/fbe3994f267a5bfabc1f8856b9adcce31ba8350b3853265605ecbeadc6a52d12').to_bytes()
 	mut source := []u8{len: 780 * 438 * 4}
-	assert C.WebPDecodeRGBAInto(bytes.data, usize(bytes.len), source.data, usize(source.len), 780 * 4) != unsafe { nil }
+	assert C.WebPDecodeRGBAInto(bytes.data, uint(bytes.len), source.data, uint(source.len), 780 * 4) != unsafe { nil }
 	ref_bytes := $embed_file('@VMODROOT/Tests/Browser/Brave/diagnostic/profiled-webp-native-first.png').to_bytes()
 	reference := stbi.load_from_memory(ref_bytes.data, ref_bytes.len, desired_channels: 4)!
 	defer { reference.free() }

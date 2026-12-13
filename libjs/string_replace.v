@@ -20,8 +20,8 @@ pub fn string_prototype_replace(mut vm VM) !Value {
 		replace_string = replace_value.to_primitive_string(mut vm)!.utf16
 	}
 	position := string_index_of(text.utf16, search.utf16, 0) or { return Value.from_string(text) }
-	preceding := text.utf16.data[..int(position)]
-	following := text.utf16.data[int(position) + search.utf16.len()..]
+	preceding := text.utf16.as_slice()[..int(position)]
+	following := text.utf16.as_slice()[int(position) + search.utf16.len()..]
 	replacement := if replace_value.is_function() {
 		result := call(mut vm, replace_value, js_undefined(), [
 			Value.from_string(search),
@@ -36,7 +36,7 @@ pub fn string_prototype_replace(mut vm VM) !Value {
 	}
 	mut builder := []u16{}
 	builder << preceding
-	builder << replacement.data
+	builder << replacement.as_slice()
 	builder << following
-	return Value.from_string(vm.create_string(Utf16String{ data: builder }))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(builder)))
 }

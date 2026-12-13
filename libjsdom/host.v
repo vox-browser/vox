@@ -23,8 +23,13 @@ pub:
 	after_callback   ?fn ()
 	can_run_callback ?fn () bool
 	changed          ?fn ()
+	prepare_media    ?fn (&dom.Element)
 	console          ?fn (string)
 	exception        ?fn (string)
+}
+
+pub fn (host &Host) execution_limits() libjs.ExecutionLimits {
+	return host.hooks.execution_limits
 }
 
 @[heap]
@@ -51,6 +56,8 @@ mut:
 	collection_prototype &libjs.Object = unsafe { nil }
 	collection_wrappers map[voidptr]&libjs.Object
 	class_query_cache map[u64]ClassQueryCacheEntry
+	element_href_strings map[voidptr]ElementHrefString
+	element_href_string_bytes int
 	inline_handlers []InlineHandler
 	screen_prototype &libjs.Object = unsafe { nil }
 	screens map[voidptr]&css.Screen
@@ -67,6 +74,7 @@ mut:
 	token_list_wrappers map[voidptr]&libjs.Object
 	event_prototype      &libjs.Object = unsafe { nil }
 	custom_event_prototype &libjs.Object = unsafe { nil }
+	error_event_prototype &libjs.Object = unsafe { nil }
 	pop_state_event_prototype &libjs.Object = unsafe { nil }
 	pop_state_values map[voidptr]libjs.Value
 	message_event_prototype &libjs.Object = unsafe { nil }
@@ -82,6 +90,8 @@ mut:
 	selection_prototype &libjs.Object = unsafe { nil }
 	selections map[voidptr]&dom.Selection
 	selection_wrappers map[voidptr]&libjs.Object
+	range_prototype &libjs.Object = unsafe { nil }
+	ranges map[voidptr]&dom.Range
 	tree_walker_prototype &libjs.Object = unsafe { nil }
 	tree_walkers map[voidptr]&TreeWalkerBinding
 	dom_rect_prototype &libjs.Object = unsafe { nil }
@@ -139,6 +149,16 @@ mut:
 	default_reader_prototype &libjs.Object = unsafe { nil }
 	readable_streams map[voidptr]&streams.ReadableStream
 	readable_stream_wrappers map[voidptr]&libjs.Object
+	writable_stream_prototype &libjs.Object = unsafe { nil }
+	writable_writer_prototype &libjs.Object = unsafe { nil }
+	writable_controller_prototype &libjs.Object = unsafe { nil }
+	transform_controller_prototype &libjs.Object = unsafe { nil }
+	writable_streams map[voidptr]&streams.WritableStream
+	writable_stream_wrappers map[voidptr]&libjs.Object
+	writable_writers map[voidptr]&streams.WritableStreamDefaultWriter
+	writable_controllers map[voidptr]&streams.WritableStreamDefaultController
+	transform_streams map[voidptr]&streams.TransformStream
+	transform_controllers map[voidptr]&streams.TransformStreamDefaultController
 	stream_readers map[voidptr]&streams.ReadableStreamDefaultReader
 	stream_reader_wrappers map[voidptr]&libjs.Object
 	stream_reads map[voidptr]&StreamReadRequestBinding
@@ -180,6 +200,7 @@ mut:
 	response_prototype &libjs.Object = unsafe { nil }
 	fetch_requests map[voidptr]&fetch.RequestObject
 	fetch_responses map[voidptr]&fetch.ResponseObject
+	fetch_response_trace_ids map[voidptr]u64
 	fetch_wrappers map[voidptr]&libjs.Object
 	fetch_operations []&DocumentFetchOperation
 	fetch_signal_operations map[voidptr]&DocumentFetchOperation
@@ -189,6 +210,9 @@ mut:
 	style_wrappers       map[u32]&libjs.Object
 	style_elements       map[voidptr]&dom.Element
 	computed_styles      map[voidptr]&css.CSSStyleProperties
+	linked_sheet_prototype &libjs.Object = unsafe { nil }
+	linked_sheets map[voidptr]&css.CSSStyleSheet
+	linked_sheet_wrappers map[voidptr]&libjs.Object
 	wrappers             map[u32]&libjs.Object
 	nodes                map[voidptr]&dom.Node
 	events               map[voidptr]&dom.Event
@@ -248,8 +272,10 @@ pub fn Host.create(vm &libjs.VM, realm &libjs.Realm, document &dom.Document, hoo
 	host.install_node_utilities()
 	host.install_document_state()
 	host.install_selections()!
+	host.install_ranges()
 	host.install_element_selectors()
 	host.install_html_element_interfaces()!
+	host.install_media_elements()!
 	host.install_datasets()!
 	host.install_template_elements()!
 	host.install_node_lists()!
@@ -258,6 +284,7 @@ pub fn Host.create(vm &libjs.VM, realm &libjs.Realm, document &dom.Document, hoo
 	host.install_dom_exceptions()!
 	host.install_tree_walkers()!
 	host.install_custom_events()!
+	host.install_error_reporting()!
 	host.install_pop_state_events()!
 	host.install_message_channels()!
 	host.install_ui_events()!
@@ -283,6 +310,7 @@ pub fn Host.create(vm &libjs.VM, realm &libjs.Realm, document &dom.Document, hoo
 	host.install_media_queries()!
 	host.install_styles()
 	host.install_computed_styles()
+	host.install_link_stylesheets()
 	host.install_css_namespace()
 	host.install_query_params()!
 	host.install_urls()!
@@ -432,7 +460,7 @@ pub fn (mut host Host) close() {
 			listener.target.remove_event_listener(listener.type_, listener.native, dom.EventListenerOptions{ capture: listener.capture })
 		}
 	}
-	host.listeners = []
+	platform.forget_array(mut host.listeners)
 	host.close_message_channels()
 	for mut document in host.owned_documents {
 		document.destroy()
@@ -440,9 +468,9 @@ pub fn (mut host Host) close() {
 	}
 	host.owned_documents = []
 	for callback in host.closures { platform.release_closure(callback) }
-	host.closures = []
-	host.nodes.clear()
-	host.wrappers.clear()
+	platform.forget_array(mut host.closures)
+	platform.forget_map(mut host.nodes)
+	platform.forget_map(mut host.wrappers)
 	host.node_list_wrappers.clear()
 	host.collection_wrappers.clear()
 	host.class_query_cache.clear()
@@ -452,25 +480,28 @@ pub fn (mut host Host) close() {
 	host.selected_options_wrappers.clear()
 	host.token_list_wrappers.clear()
 	host.dataset_wrappers.clear()
-	host.events.clear()
-	host.event_wrappers.clear()
+	platform.forget_map(mut host.events)
+	platform.forget_map(mut host.event_wrappers)
 	host.pop_state_values.clear()
 	host.selections.clear()
 	host.selection_wrappers.clear()
+	host.close_ranges()
 	host.tree_walkers.clear()
 	host.dom_rects.clear()
 	host.computed_styles.clear()
-	host.event_targets.clear()
+	host.linked_sheets.clear()
+	host.linked_sheet_wrappers.clear()
+	platform.forget_map(mut host.event_targets)
 	host.media_queries.clear()
 	host.abort_controllers.clear()
 	host.abort_signals.clear()
 	host.abort_signal_wrappers.clear()
 	host.dom_exception_wrappers.clear()
-	host.event_target_wrappers.clear()
+	platform.forget_map(mut host.event_target_wrappers)
 	host.read_only_rects.clear()
 	host.read_only_rect_wrappers.clear()
-	host.style_wrappers.clear()
-	host.style_elements.clear()
+	platform.forget_map(mut host.style_wrappers)
+	platform.forget_map(mut host.style_elements)
 	host.headers.clear()
 	host.headers_wrappers.clear()
 	host.headers_iterators.clear()
@@ -491,8 +522,8 @@ pub fn exception_message(err IError) string {
 		value := libjs.thrown_value(err)
 		if value.is_object() {
 			object := value.as_object()
-			if kind := object.error_kind() {
-				return kind.name() + ': ' + (object.error_message() or { '' })
+			if name := object.error_name() {
+				return name + ': ' + (object.error_message() or { '' })
 			}
 		}
 		return value.str()

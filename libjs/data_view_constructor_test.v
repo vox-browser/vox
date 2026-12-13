@@ -14,7 +14,7 @@ fn test_data_view_constructor_metadata_and_fixed_tracking_lengths() {
 	prototype := realm.data_view_prototype_record()
 	assert constructor.own_property_keys().map(it.str()) == ['prototype', 'length', 'name']
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'DataView'
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert voidptr(constructor.internal_get_prototype_of()?) == voidptr(realm.function_prototype_record())
 	property := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert voidptr(property.value?.as_object()) == voidptr(prototype)
@@ -31,7 +31,7 @@ fn test_data_view_constructor_metadata_and_fixed_tracking_lengths() {
 		view := construct(mut vm, Value.from_object(constructor), [
 			Value.from_object(buffer.object),
 			Value.from_i32(2),
-		], none)!.data_view?
+		], none)!.slots.data_view?
 		assert voidptr(view.viewed_buffer?) == voidptr(buffer) && view.byte_offset() == 2
 		assert voidptr(view.object.internal_get_prototype_of()?) == voidptr(prototype)
 		assert view.byte_length.is_auto() == (maximum != none)
@@ -40,14 +40,14 @@ fn test_data_view_constructor_metadata_and_fixed_tracking_lengths() {
 			Value.from_object(buffer.object),
 			Value.from_i32(2),
 			Value.from_i32(3),
-		], none)!.data_view?
+		], none)!.slots.data_view?
 		assert !fixed.byte_length.is_auto() && fixed.byte_length.length() == 3
 		// ByteLength narrows the requested length to u32 before both source checks.
 		wrapped := construct(mut vm, Value.from_object(constructor), [
 			Value.from_object(buffer.object),
 			Value.from_i32(2),
 			Value.from_f64(4294967299),
-		], none)!.data_view?
+		], none)!.slots.data_view?
 		assert wrapped.byte_length.length() == 3
 	}
 }
@@ -88,7 +88,7 @@ fn test_data_view_constructor_rejects_calls_brands_offsets_and_checked_length_ov
 		assert thrown_value(err).as_object().error_message()?.str() == 'Invalid DataView length'
 	}
 	view := construct(mut vm, function, [Value.from_object(buffer.object),
-		Value.from_i32(1)], none)!.data_view?
+		Value.from_i32(1)], none)!.slots.data_view?
 	assert view.byte_length.length() == 0
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
@@ -125,7 +125,7 @@ fn test_data_view_constructor_rechecks_buffer_after_prototype_lookup_and_preserv
 			assert voidptr(result.internal_get_prototype_of()?) == voidptr(foreign.data_view_prototype_record())
 		} else {
 			if mode == 'throw' {
-				assert thrown_value(err).number == 42
+				assert thrown_value(err).as_double() == 42
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == if mode == 'detach' {
 					ErrorKind.type_error
@@ -165,7 +165,7 @@ fn test_data_view_constructor_coercions_precede_prototype_lookup_and_detached_ch
 		return js_null()
 	}, unsafe { nil }, 0, realm.function_prototype)
 	function := Value.from_object(realm.data_view_constructor_record())
-	assert construct(mut vm, function, arguments, object)!.data_view?.byte_length.length() == 4
+	assert construct(mut vm, function, arguments, object)!.slots.data_view?.byte_length.length() == 4
 	assert log.events == ['offset', 'length', 'prototype']
 	log.events.clear()
 	buffer.detach_buffer()

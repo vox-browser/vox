@@ -33,7 +33,8 @@ fn subject_bucketing_enabled() bool {
 
 fn pseudo_class_subject_tag_buckets(compound CompoundSelector) ?[]string {
 	if !subject_bucketing_enabled() { return none }
-	for simple in compound.simple_selectors {
+	for i in 0 .. compound.simple_selectors.len {
+		simple := &compound.simple_selectors[i]
 		if simple.type_ != .pseudo_class { continue }
 		pseudo := simple.pseudo_class()
 		match pseudo.type_ {
@@ -64,7 +65,7 @@ fn subject_compound_bucket(compound CompoundSelector) ?SimplifiedSelectorForBuck
 	mut tag := ?SimplifiedSelectorForBucketing(none)
 	mut attribute := ?SimplifiedSelectorForBucketing(none)
 	for index := compound.simple_selectors.len - 1; index >= 0; index-- {
-		simple := compound.simple_selectors[index]
+		simple := &compound.simple_selectors[index]
 		match simple.type_ {
 			.id, .class {
 				return SimplifiedSelectorForBucketing{
@@ -85,6 +86,20 @@ fn subject_compound_bucket(compound CompoundSelector) ?SimplifiedSelectorForBuck
 					attribute = subject_attribute_bucket(simple)
 				}
 			}
+			.pseudo_class {
+				if nested := style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple) {
+					match nested.type_ {
+						.id, .class { return nested }
+						.attribute {
+							if attribute == none { attribute = nested }
+						}
+						.tag_name {
+							if tag == none { tag = nested }
+						}
+						else {}
+					}
+				}
+			}
 			else {}
 		}
 	}
@@ -94,7 +109,7 @@ fn subject_compound_bucket(compound CompoundSelector) ?SimplifiedSelectorForBuck
 
 // Attribute buckets are looked up by the element's attribute names, so only
 // attributes without a namespace qualify.
-fn subject_attribute_bucket(simple SimpleSelector) ?SimplifiedSelectorForBucketing {
+fn subject_attribute_bucket(simple &SimpleSelector) ?SimplifiedSelectorForBucketing {
 	if !subject_bucketing_enabled() || simple.type_ != .attribute { return none }
 	qualified := simple.attribute().qualified_name
 	if qualified.namespace_type !in [.default_, .none] || qualified.name.name.contains(':') {

@@ -25,3 +25,14 @@ fn test_native_curl_callbacks_receive_native_int_socket_and_interest_arguments()
 	assert keys == [int(descriptors[0])]
 	assert connection.sockets_.len == 0
 }
+
+fn test_curl_header_fields_survive_reuse_of_the_callback_buffer() {
+	mut bytes := 'X-Name:\tvalue\xff \r\n'.bytes()
+	line := unsafe { tos(&u8(bytes.data), bytes.len) }
+	name := copy_curl_header_field(line, 0, 6)
+	value := copy_curl_header_field(line, 7, bytes.len)
+	assert copy_curl_header_field(line, 7, 8) == ''
+	for index in 0 .. bytes.len { bytes[index] = `x` }
+	assert name == 'X-Name'
+	assert value == 'value\xff'
+}

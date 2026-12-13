@@ -45,6 +45,7 @@ void vox_gl_resume_transform_feedback(void);
 void vox_gl_transform_feedback_varyings(unsigned program, int count, void const* names, unsigned mode);
 void vox_gl_bind_buffer_base(unsigned target, unsigned index, unsigned buffer);
 void vox_gl_bind_buffer_range(unsigned target, unsigned index, unsigned buffer, long long offset, long long size);
+long long vox_gl_indexed_parameter(unsigned target, unsigned index);
 void vox_gl_bind_buffer(unsigned target, unsigned handle);
 void vox_gl_buffer_data(unsigned target, long long size, void const* data, unsigned usage);
 void vox_gl_buffer_sub_data(unsigned target, long long offset, long long size, void const* data);

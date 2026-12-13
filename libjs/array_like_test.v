@@ -31,8 +31,8 @@ fn test_array_like_lists_read_length_once_then_indices_including_inherited_holes
 	}, unsafe { nil }, 0, none)
 	values := create_list_from_array_like(mut vm, Value.from_object(object), unsafe { nil })!
 	assert values.len == 4
-	assert values[0].number == 1 && values[1].number == 17
-	assert values[2].is_undefined() && values[3].number == 42
+	assert values[0].as_double() == 1 && values[1].as_double() == 17
+	assert values[2].is_undefined() && values[3].as_double() == 42
 	assert reads.keys == ['length', '0']
 	assert length_of_array_like(mut vm, object)! == 0
 }
@@ -53,7 +53,7 @@ fn test_array_like_length_and_index_failures_stop_before_later_effects() {
 		if _ := create_list_from_array_like(mut vm, Value.from_object(object), unsafe { nil }) {
 			assert false
 		} else {
-			assert thrown_value(err).number == 17
+			assert thrown_value(err).as_double() == 17
 		}
 		assert reads.keys == match failure {
 			'length' { ['length'] }
@@ -85,7 +85,7 @@ fn test_array_like_checks_each_element_before_reading_the_next_index() {
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	for value in [js_null(), js_undefined(), Value.from_i32(42),
 		Value.from_string(vm.create_string_from_str('abc'))] {

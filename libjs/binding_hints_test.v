@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 fn binding_hint_string(source string) !string {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -7,6 +9,48 @@ fn binding_hint_string(source string) !string {
 	value := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 300000 })!
 	assert value.is_string(), source
 	return value.as_string().str()
+}
+
+fn test_binding_hints_compare_distinct_utf16_storage() {
+	units := [u16(0x006e), 0xd800, 0x006d]
+	original := Utf16String.from_slice(units)
+	copy := Utf16String.from_slice(units)
+	other := Utf16String.from_slice([u16(0x006e), 0xdc00, 0x006d])
+	assert voidptr(original.units) != voidptr(copy.units)
+	mut env := &DeclarativeEnvironment{
+		bindings: [DeclarativeBinding{name: original, initialized: true}]
+	}
+	assert env.hinted_binding_matches(0, &copy)
+	assert voidptr(env.bindings[0].name.units) == voidptr(copy.units)
+	assert env.hinted_binding_matches(0, &copy)
+	assert !env.hinted_binding_matches(0, &other)
+	assert !env.hinted_binding_matches(-1, &copy)
+	assert !env.hinted_binding_matches(1, &copy)
+	env.bindings[0].deleted = true
+	assert !env.hinted_binding_matches(0, &copy)
+}
+
+fn test_instruction_hints_are_independent_and_survive_collection() {
+	executable := &Executable{instructions: []Instruction{len: 16}}
+	entered := platform.js_heap_enter()
+	binding := executable.binding_hint(3)
+	property := executable.property_hint(3)
+	assert unsafe { *binding } == no_binding_hint
+	assert unsafe { *property } == no_property_hint
+	unsafe {
+		*binding = 5
+		*property = 9
+	}
+	platform.js_heap_leave(entered)
+	$if vox_js_heap ? {
+		assert platform.js_heap_owns(executable.binding_hints.data)
+		assert platform.js_heap_owns(executable.property_hints.data)
+		platform.js_heap_collect()
+	}
+	assert executable.binding_hints[3] == 5
+	assert executable.property_hints[3] == 9
+	assert executable.binding_hints[15] == no_binding_hint
+	assert executable.property_hints[15] == no_property_hint
 }
 
 // Each source reads the same binding sites repeatedly while the scope chain

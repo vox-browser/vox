@@ -1,5 +1,6 @@
 module main
 
+import browserjs
 import dom
 import browserjs.querywire
 import html
@@ -43,7 +44,7 @@ fn (mut binding CompactElementQueryBinding) encode_element_states_with_envelope(
 				encoded := if materialized {
 					querywire.encode_identity_reply(key)
 				} else {
-					json2.encode(binding.initial_element_state(element, key))
+					browserjs.encode_compact_json(binding.initial_element_state(element, key))
 				}
 				work.leave()
 				output.write_string(encoded)
@@ -56,7 +57,7 @@ fn (mut binding CompactElementQueryBinding) encode_element_states_with_envelope(
 	}
 	mut states := []json2.Any{cap: elements.len}
 	for element in elements { states << binding.element_state(element) }
-	return prefix + json2.encode(states) + suffix
+	return prefix + browserjs.encode_compact_json(json2.Any(states)) + suffix
 }
 
 fn prepare_compact_element_serialization(element &dom.Element) {

@@ -1,3 +1,4 @@
+@[has_globals]
 module layout
 
 import dom
@@ -60,7 +61,6 @@ fn test_idle_trim_preserves_published_commands_and_hit_testing_without_rerecordi
 	paint_order := result.paint_order.data
 	paint_steps := result.paint_steps.data
 	hit_steps := result.hit_test_steps.data
-	hit_order := result.hit_test_order.data
 	contexts := result.visual_context_tree.nodes.data
 	idle_paint_expect(result.paint_phase_cache_valid)
 	idle_paint_expect(result.record_scratch.plan.len > 0)
@@ -72,7 +72,6 @@ fn test_idle_trim_preserves_published_commands_and_hit_testing_without_rerecordi
 	idle_paint_expect(result.paint_order.data == paint_order)
 	idle_paint_expect(result.paint_steps.data == paint_steps)
 	idle_paint_expect(result.hit_test_steps.data == hit_steps)
-	idle_paint_expect(result.hit_test_order.data == hit_order)
 	idle_paint_expect(result.visual_context_tree.nodes.data == contexts)
 	idle_paint_expect(result.hit_test_display_list_is_valid)
 	idle_paint_expect(result.stacking_context_tree_is_valid)

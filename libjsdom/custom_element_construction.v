@@ -93,20 +93,20 @@ fn invoke_libjs_custom_element_callback(owner voidptr, element &dom.Element, rea
 	metadata := binding.metadata[definition.constructor()] or { return }
 	callback := metadata.callbacks[reaction.callback_name] or { return }
 	receiver := host.wrap_node(element.as_node())
-	mut arguments := []libjs.Value{}
+	mut argument_values := []libjs.Value{}
 	mut vm := host.vm
 	if change := reaction.attribute {
-		arguments << libjs.Value.from_string(vm.create_string_from_str(change.name))
+		argument_values << libjs.Value.from_string(vm.create_string_from_str(change.name))
 		for option in [change.old_value, change.new_value, change.namespace_] {
-			arguments << if text := option { libjs.Value.from_string(vm.create_string_from_str(text)) } else { libjs.js_null() }
+			argument_values << if text := option { libjs.Value.from_string(vm.create_string_from_str(text)) } else { libjs.js_null() }
 		}
 	} else if reaction.old_document != unsafe { nil } && reaction.new_document != unsafe { nil } {
-		arguments << host.wrap_node(unsafe { &dom.Node(reaction.old_document) })
-		arguments << host.wrap_node(unsafe { &dom.Node(reaction.new_document) })
+		argument_values << host.wrap_node(unsafe { &dom.Node(reaction.old_document) })
+		argument_values << host.wrap_node(unsafe { &dom.Node(reaction.new_document) })
 	} else {
-		for text in reaction.arguments { arguments << libjs.Value.from_string(vm.create_string_from_str(text)) }
+		for text in reaction.arguments { argument_values << libjs.Value.from_string(vm.create_string_from_str(text)) }
 	}
-	host.callback_entry(fn [callback, receiver, arguments] (mut vm libjs.VM) !libjs.Value {
-		return libjs.call(mut vm, callback, receiver, arguments)
+	host.callback_entry(fn [callback, receiver, argument_values] (mut vm libjs.VM) !libjs.Value {
+		return libjs.call(mut vm, callback, receiver, argument_values)
 	})!
 }

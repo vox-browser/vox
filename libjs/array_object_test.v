@@ -12,12 +12,12 @@ fn test_array_creation_retains_sparse_length_and_exotic_identity() {
 		assert object.internal_get_prototype_of()? == prototype
 		assert Value.from_object(object).is_array(mut vm)!
 		assert object.properties.len == 0
-		assert object.get(mut vm, PropertyName.from_str('length'))!.number == f64(length)
+		assert object.get(mut vm, PropertyName.from_str('length'))!.as_double() == f64(length)
 		descriptor := object.internal_get_own_property(PropertyName.from_str('length'))?
 		assert descriptor.writable? && !descriptor.enumerable? && !descriptor.configurable?
 		assert object.has_own_property(PropertyName.from_str('length'))
 		assert object.has_property(PropertyName.from_str('length'))
-		assert object.get_without_side_effects(PropertyName.from_str('length')).number == f64(length)
+		assert object.get_without_side_effects(PropertyName.from_str('length')).as_double() == f64(length)
 		assert !object.internal_delete(PropertyName.from_str('length'))
 		assert object.own_property_keys().map(it.str()) == ['length']
 	}
@@ -99,7 +99,7 @@ fn test_array_definitions_grow_length_only_for_successful_array_indices() {
 		getter: Value.from_object(getter.object)
 	})!
 	assert boundary.length == 9
-	assert boundary_object.get(mut vm, PropertyName.from_number(8))!.number == 42
+	assert boundary_object.get(mut vm, PropertyName.from_number(8))!.as_double() == 42
 }
 
 fn test_array_shrink_failure_retains_the_highest_fixed_index_and_applies_readonly_length() {
@@ -124,7 +124,7 @@ fn test_array_shrink_failure_retains_the_highest_fixed_index_and_applies_readonl
 	assert array.length == 7 && !array.length_writable
 	assert object.own_property_keys().map(it.str()) == ['1', '4', '6', 'length']
 	assert !object.has_own_property(PropertyName.from_number(8))
-	assert object.internal_get_own_property(PropertyName.from_str('length'))?.value?.number == 7
+	assert object.internal_get_own_property(PropertyName.from_str('length'))?.value?.as_double() == 7
 	assert !object.internal_define_own_property(mut vm, PropertyName.from_str('length'), PropertyDescriptor{
 		value: Value.from_i32(10)
 	})!
@@ -181,7 +181,7 @@ fn test_array_length_validation_and_freezing_preserve_upstream_descriptor_rules(
 	zero_object.set(mut vm, length_key, Value.from_f64(4294967295.0), .yes)!
 	assert zero.length == 0xffffffff && zero_object.properties.len == 0
 	zero_object.set(mut vm, length_key, Value.from_f64(-0.0), .yes)!
-	assert !math.signbit(zero_object.get(mut vm, length_key)!.number)
+	assert !math.signbit(zero_object.get(mut vm, length_key)!.as_double())
 }
 
 @[heap]
@@ -238,7 +238,7 @@ fn test_array_length_converts_twice_before_validation_and_propagates_each_abrupt
 		{
 			assert false
 		} else {
-			assert thrown_value(err).number == 17
+			assert thrown_value(err).as_double() == 17
 		}
 		assert state.calls == throw_on && array.length == 3
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
@@ -291,13 +291,13 @@ fn test_array_length_reference_grows_only_for_the_original_receiver() {
 	assert object.internal_prevent_extensions()
 	direct.put_value(mut vm, Value.from_f64(4294967295))!
 	assert array.length == u32(0xffffffff)
-	assert object.get(mut vm, PropertyName.from_number(0))!.number == 42
+	assert object.get(mut vm, PropertyName.from_number(0))!.as_double() == 42
 	assert !object.has_own_property(PropertyName.from_number(1))
 
 	receiver := Object.create(vm.realm(), object)
 	alternate := Reference.for_value(value, key, Value.from_object(receiver), true)
 	alternate.put_value(mut vm, Value.from_i32(4))!
-	assert receiver.get(mut vm, key)!.number == 4
+	assert receiver.get(mut vm, key)!.as_double() == 4
 	assert array.length == u32(0xffffffff)
 
 	direct.put_value(mut vm, Value.from_i32(0))!

@@ -8,6 +8,17 @@ import html
 // on a fast connection (LazyLoadImageDistanceThresholdPx).
 const script_image_disk_read_distance = 1250.0
 
+// The URL an image's src attribute requests, or none when it requests nothing.
+// An empty or whitespace-only src selects no source (HTML "update the image
+// data"; Chromium's ImageLoader strips HTML spaces first), so it must not
+// resolve to the document's own URL. YouTube's placeholder <img src=""> made
+// every one fetch the 1 MB homepage again as an image.
+fn image_source_request_url(element &dom.Element, base_url string) ?string {
+	src := element.get_attribute_value('src')
+	if src.trim(' \t\n\f\r') == '' { return none }
+	return resolve_document_reference(src, base_url)
+}
+
 // Scripts insert images that the navigation preload never saw, such as 4chan's
 // catalog thumbnails written through innerHTML. The parser gives them no fetch
 // hook, so they never requested their bytes. After the DOM tree changes, fetch
@@ -46,7 +57,7 @@ fn (mut app BrowserApp) request_script_inserted_images() []string {
 		if model.has_fetch_hook() {
 			continue
 		}
-		resource_url := resolve_document_reference(element.get_attribute_value('src'), base_url)
+		resource_url := image_source_request_url(element, base_url) or { continue }
 		if resource_url in app.script_image_requests {
 			continue
 		}
@@ -128,7 +139,7 @@ fn (mut app BrowserApp) request_unsized_script_inserted_images() map[string]bool
 		if model.has_fetch_hook() {
 			continue
 		}
-		resource_url := resolve_document_reference(element.get_attribute_value('src'), base_url)
+		resource_url := image_source_request_url(element, base_url) or { continue }
 		if resource_url in app.script_image_requests || resource_url in ready
 			|| (!resource_url.starts_with('http://') && !resource_url.starts_with('https://'))
 			|| resource_url.all_before('#').all_before('?').to_lower().ends_with('.svg') {
@@ -197,7 +208,7 @@ fn (mut app BrowserApp) complete_script_inserted_images(completed map[string]boo
 		if model.has_fetch_hook() {
 			continue
 		}
-		resource_url := resolve_document_reference(element.get_attribute_value('src'), base_url)
+		resource_url := image_source_request_url(element, base_url) or { continue }
 		if resource_url !in completed {
 			continue
 		}

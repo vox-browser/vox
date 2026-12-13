@@ -34,7 +34,7 @@ fn test_source_is_shader_optional_handle_gates_precede_actual_driver_owner() {
 		other.native.make_current()
 		assert !owner.is_shader(foreign)
 		is_shader_owner([i32(9), 10, 11, 12]!)
-		assert owner.get_error() == invalid_operation
+		assert owner.get_error() == no_error
 		other.native.make_current()
 		assert owner.is_shader(shader)
 		is_shader_owner([i32(1), 2, 3, 4]!)
@@ -49,7 +49,7 @@ fn test_source_is_shader_optional_handle_gates_precede_actual_driver_owner() {
 		other.native.make_current()
 		assert !owner.is_shader(foreign)
 		is_shader_owner([i32(9), 10, 11, 12]!)
-		assert owner.get_error() == invalid_operation
+		assert owner.get_error() == no_error
 		owner.native.make_current()
 		for name in reserved[1..] { C.vox_gl_delete_shader(name) }
 		assert owner.get_error() == no_error

@@ -19,13 +19,16 @@ fn test_dom_matches_keeps_live_selector_lists_scope_and_errors() {
 	child.remove_attribute('class')
 	assert !root.matches(':scope:has(> .target)')!
 	assert !child.matches('p, main > span.target')!
-	for selector in ['', '[', 'span,', ':is('] {
+	for selector in ['', '[', 'span,', ':not('] {
 		mut rejected := false
 		child.matches(selector) or {
 			rejected = err.msg() == 'SyntaxError: Failed to parse selector'
 		}
 		assert rejected, selector
 	}
+	// End of input closes `:is(` as an empty forgiving list, which is valid
+	// and matches nothing.
+	assert !child.matches(':is(')!
 }
 
 @[heap]

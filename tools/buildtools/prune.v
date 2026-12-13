@@ -44,8 +44,93 @@ fn prune_remove(path string) ! {
 	}
 }
 
+const lsregister = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
+
+// app_bundles lists the .app directories at or below path without descending
+// into a bundle or following a symlink.
+fn app_bundles(path string) []string {
+	if !os.is_dir(path) || os.is_link(path) { return []string{} }
+	if path.ends_with('.app') { return [path] }
+	mut bundles := []string{}
+	for entry in listing(path) or { return bundles } {
+		bundles << app_bundles(entry)
+	}
+	return bundles
+}
+
+// Deleting a bundle leaves its LaunchServices record behind. AppKit's launch-time
+// lookups of Vox's own bundle compare every same-identifier record; ~300 deleted
+// staging copies added ~240M instructions to each launch. Unregister bundles
+// once they are gone; paths that still exist keep their records.
+fn unregister_deleted_bundles(bundles []string) {
+	$if macos {
+		for bundle in bundles {
+			if exists(bundle) { continue }
+			execute(['sh', '-c', 'exec "$@" >/dev/null 2>&1', 'sh', lsregister, '-u', bundle])
+		}
+	}
+}
+
+const vox_bundle_identifier = 'org.ladybirdbrowser.vox'
+
+// registered_bundles yields (path, identifier) for each record of an
+// `lsregister -dump Bundle` listing.
+fn registered_bundles(listing_text string) [][]string {
+	mut bundles := [][]string{}
+	for record in listing_text.split('-'.repeat(80)) {
+		mut path := ''
+		mut identifier := ''
+		for line in record.split_into_lines() {
+			if line.starts_with('path:') {
+				value := line.all_after('path:').trim_space()
+				suffix := value.last_index(' (0x') or { -1 }
+				path = if suffix > 0 && value.ends_with(')') { value[..suffix] } else { value }
+			} else if line.starts_with('identifier:') {
+				identifier = line.all_after('identifier:').trim_space()
+			}
+		}
+		if path.len > 0 { bundles << [path, identifier] }
+	}
+	return bundles
+}
+
+fn stale_bundle_paths(listing_text string, identifier string, present fn (string) bool) []string {
+	mut stale := []string{}
+	for bundle in registered_bundles(listing_text) {
+		path := bundle[0]
+		if bundle[1] != identifier || path in stale || present(path) { continue }
+		stale << path
+	}
+	return stale
+}
+
+// Other tools stage Vox copies under /tmp, $TMPDIR or disk images and delete
+// them without unregistering. Sweep every missing Vox record after a build;
+// the bundle table dumps in about 2 s, unlike the full database's 30 s.
+fn unregister_stale_vox_bundles(dry bool) !int {
+	$if macos {
+		bundles := capture([lsregister, '-dump', 'Bundle'])!
+		stale := stale_bundle_paths(bundles, vox_bundle_identifier, exists)
+		if !dry { unregister_deleted_bundles(stale) }
+		return stale.len
+	}
+	return 0
+}
+
+// remove_unregistering deletes path and the LaunchServices records of the app
+// bundles it contained.
+fn remove_unregistering(path string, removal fn (string) !) ! {
+	bundles := app_bundles(path)
+	defer { unregister_deleted_bundles(bundles) }
+	removal(path)!
+}
+
 fn retire(path string, dry bool) ! {
 	if dry { return }
+	remove_unregistering(path, retire_files)!
+}
+
+fn retire_files(path string) ! {
 	prune_remove(path) or {
 		$if macos {
 			// App Management can reject deletion even after immutable flags have
@@ -156,5 +241,12 @@ fn prune_build(root string, idle_hours f64, dry bool, verbose bool) ! {
 		}
 	}
 	println('${if dry { 'Would remove' } else { 'Removed' }} ${report.removed} Build/ entries')
+	stale := unregister_stale_vox_bundles(dry) or {
+		eprintln('LaunchServices sweep skipped: ${err}')
+		0
+	}
+	if stale > 0 {
+		println('${if dry { 'Would unregister' } else { 'Unregistered' }} ${stale} deleted Vox bundle(s) from LaunchServices')
+	}
 	if report.failed > 0 { return error('${report.failed} Build/ entries could not be removed') }
 }

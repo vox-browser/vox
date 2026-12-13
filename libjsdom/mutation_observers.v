@@ -5,6 +5,7 @@ import dom
 import html
 import libjs
 import platform
+import processmetrics
 
 @[heap]
 struct ObserverBinding {
@@ -80,6 +81,12 @@ fn mutation_options(mut vm libjs.VM, value libjs.Value) !dom.MutationObserverOpt
 	return options
 }
 
+fn (mut host Host) deliver_mutation_observers() {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_mutation_observer_delivery')
+	defer { stage.finish() }
+	if !host.closed { host.mutation_queue.notify() }
+}
+
 fn (mut host Host) install_mutation_observers() ! {
 	mut vm := host.vm
 	mut prototype := libjs.Object.create(host.realm, host.realm.object_prototype)
@@ -92,14 +99,31 @@ fn (mut host Host) install_mutation_observers() ! {
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
 		mut vm := host.vm
-		// DOM notification jobs and Promise reactions share one FIFO. The
-		// native event-loop bridge also checkpoints jobs for outside-JS writes.
+		// Browser Promise reactions are already queued in HTML. Enqueue the
+		// notification there as well, at the point of the mutation.
+		if vm.uses_external_promise_job_queue() {
+			settings := owner.document.relevant_settings_object()
+			mut loop := if settings != unsafe { nil } {
+				(unsafe { &html.EnvironmentSettingsObject(settings) }).responsible_event_loop()
+			} else {
+				html.main_thread_event_loop()
+			}
+			loop.enqueue_microtask(html.Task.create_owned(.microtask, none, fn [host] () {
+				mut delivery_host := unsafe { &Host(host) }
+				delivery_host.deliver_mutation_observers()
+			}))
+			return
+		}
+		// Standalone VMs own the shared Promise and notification FIFO. Native
+		// writes without an active script still need an HTML checkpoint.
 		vm.enqueue_promise_job(fn [host] () !libjs.Value {
-			mut owner := unsafe { &Host(host) }
-			if !owner.closed { owner.mutation_queue.notify() }
+			mut delivery_host := unsafe { &Host(host) }
+			delivery_host.deliver_mutation_observers()
 			return libjs.js_undefined()
 		}, host.realm)
 		html.queue_a_microtask(none, fn [host] () {
+			stage := processmetrics.begin_thread_instruction_substage('libjs_mutation_observer_checkpoint')
+			defer { stage.finish() }
 			mut owner := unsafe { &Host(host) }
 			if owner.closed { return }
 			owner.callback_entry(fn (mut vm libjs.VM) !libjs.Value { return libjs.js_undefined() }) or {

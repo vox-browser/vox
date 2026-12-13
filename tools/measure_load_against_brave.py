@@ -3,10 +3,11 @@
 
 Every round launches each browser once, alternating which goes first, with an
 empty profile and cache against the same offline archive
-(tools/page_archive.py) at its original URL. Both open a normal window of the
-same document viewport and device scale and receive the URL on their command
-line, so startup, window creation, fetching, scripts, layout, raster and PNG
-encoding are inside both intervals.
+(tools/page_archive.py) at its original URL. Both use a hidden rendering host
+by default. Use --windowed to measure with visible desktop windows. Both use
+the same document viewport and device scale and receive the URL on their
+command line. Startup, rendering setup, fetching, scripts, layout, raster and
+PNG encoding are inside both intervals.
 
 Endpoints:
   Vox    process launch to the completed document PNG that --screenshot
@@ -49,6 +50,7 @@ from hacker_news_browser_instructions import test_display
 from measure_browser_instructions import CDP, chrome_debugger_endpoint, stop_process
 from measure_load_parallelism import ThreadCounters, clean_environment, digest, run_trial
 from page_archive import Replay, load_archive
+from process_instruction_counts import CounterSampler, MacCounters, ProcessTreeCounter
 
 ROOT = Path(__file__).resolve().parents[1]
 BRAVE = Path('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
@@ -60,16 +62,36 @@ CALIBRATION_OUTER_HEIGHT = 900
 BRAVE_LOCAL_STATE = {'brave': {'p3a': {'notice_acknowledged': True}}}
 
 
-def readiness_expression(url, selector):
+# --settle-animations: after the readiness conditions, run two animation
+# frames and wait for running animations and transitions with a finite end
+# (Web Animations, which include CSS transitions), at most 3 s. Vox applies the
+# same rule natively (VOX_CAPTURE_SETTLE_ANIMATIONS=1).
+SETTLE_ANIMATIONS_SCRIPT = '''async () => {
+  const frame = () => new Promise(next => requestAnimationFrame(() => next()));
+  const limit = performance.now() + 3000;
+  await frame(); await frame();
+  while (performance.now() < limit) {
+    const finite = document.getAnimations().filter(animation =>
+      animation.playState === 'running'
+      && Number.isFinite(animation.effect?.getComputedTiming().endTime));
+    if (!finite.length) return;
+    await Promise.race([Promise.all(finite.map(animation => animation.finished.catch(() => {}))),
+      new Promise(next => setTimeout(next, Math.max(0, limit - performance.now())))]);
+  }
+}'''
+
+
+def readiness_expression(url, selector, settle_animations=False):
     """A promise for the loaded page's identity, resolved by the page itself."""
     parts = urlsplit(url)
     origin = f'{parts.scheme}://{parts.netloc}/' if parts.netloc else url
+    settle = SETTLE_ANIMATIONS_SCRIPT if settle_animations else 'async () => {}'
     return '''new Promise(resolve => {
-  const origin = %s, selector = %s;
+  const origin = %s, selector = %s, settle = %s;
   const check = () => {
     if (location.href.startsWith(origin) && document.readyState === 'complete'
         && (!selector || document.querySelector(selector))) {
-      document.fonts.ready.then(() => resolve(JSON.stringify({
+      document.fonts.ready.then(settle).then(() => resolve(JSON.stringify({
         url: location.href, title: document.title, width: innerWidth, height: innerHeight,
         scale: devicePixelRatio, images: document.images.length,
         incomplete_images: [...document.images].filter(image => !image.complete).length,
@@ -80,7 +102,7 @@ def readiness_expression(url, selector):
     }
   };
   check();
-})''' % (json.dumps(origin), json.dumps(selector))
+})''' % (json.dumps(origin), json.dumps(selector), settle)
 
 
 def png_size(data):
@@ -125,11 +147,15 @@ class ProcessTree:
 
 
 def brave_command(args, profile, replay, outer_height, url):
-    x, y = args.position
+    if getattr(args, 'windowed', False):
+        x, y = args.position
+        display_flags = [f'--window-position={x},{y}']
+    else:
+        display_flags = ['--headless']
     # --test-type hides the warning bar for the certificate flag below.
     return [str(args.brave), '--no-first-run', '--no-default-browser-check', '--test-type',
             '--disable-background-networking', '--remote-debugging-port=0',
-            f'--user-data-dir={profile}', f'--window-position={x},{y}',
+            f'--user-data-dir={profile}', *display_flags,
             f'--window-size={args.width},{outer_height}',
             f'--force-device-scale-factor={args.screenshot_scale}',
             '--proxy-server=' + replay.ready['proxy'].replace('socks5h://', 'socks5://'),
@@ -181,6 +207,8 @@ def run_brave(args, tree, folder, url, outer_height, capture=True):
             launched = time.monotonic()
             process = subprocess.Popen(command, cwd=folder, env=clean_environment(), stdout=log,
                                        stderr=subprocess.STDOUT, start_new_session=True)
+            instruction_tree = ProcessTreeCounter(MacCounters(), process.pid)
+            instruction_sampler = CounterSampler(instruction_tree).__enter__()
             deadline = launched + args.timeout
             while (endpoint := chrome_debugger_endpoint(profile / 'DevToolsActivePort')) is None:
                 if process.poll() is not None or time.monotonic() > deadline:
@@ -191,9 +219,9 @@ def run_brave(args, tree, folder, url, outer_height, capture=True):
             client = CDP(page_target(opener, endpoint[0], deadline, process))
             client.sock.settimeout(args.timeout)
             row['attached_ms'] = (time.monotonic() - launched) * 1000
-            page = evaluate_when_ready(client, readiness_expression(args.url if capture else url,
-                                                                    args.ready_selector if capture else None),
-                                       deadline)
+            page = evaluate_when_ready(client, readiness_expression(
+                args.url if capture else url, args.ready_selector if capture else None,
+                args.settle_animations and capture), deadline)
             row['ready_ms'] = (time.monotonic() - launched) * 1000
             if args.settle_seconds and capture:
                 time.sleep(args.settle_seconds)
@@ -201,7 +229,11 @@ def run_brave(args, tree, folder, url, outer_height, capture=True):
                 data = base64.b64decode(client.call('Page.captureScreenshot', dict(
                     format='png', captureBeyondViewport=False))['data'])
                 png.write_bytes(data)
-                row['png_ms'] = (time.monotonic() - launched) * 1000
+                captured = time.monotonic()
+                row['png_ms'] = (captured - launched) * 1000
+                report = instruction_tree.report(snapshot=instruction_tree.snapshot_before(captured))
+                row['launch_to_png_instructions'] = {key: value for key, value in report.items()
+                                                     if key != 'processes'}
                 cpu, processes = tree.cpu_ns(process.pid)
                 row.update(process_tree_cpu_ms=cpu / 1e6, processes=processes, png_size=png_size(data),
                            png_sha256=digest(png))
@@ -215,6 +247,8 @@ def run_brave(args, tree, folder, url, outer_height, capture=True):
             except subprocess.TimeoutExpired:
                 row['exit'] = 'stopped'
     finally:
+        if 'instruction_sampler' in locals():
+            instruction_sampler.__exit__(None, None, None)
         if client is not None:
             client.sock.close()
         if process is not None:
@@ -264,8 +298,12 @@ def main():
     parser.add_argument('--height', type=int, default=768)
     parser.add_argument('--screenshot-scale', type=int, default=2, choices=[1, 2])
     parser.add_argument('--settle-seconds', type=float, default=0)
+    parser.add_argument('--settle-animations', action='store_true',
+                        help='Both browsers capture after two further animation frames and once '
+                        'running finite animations and transitions have finished (at most 3 s).')
     parser.add_argument('--sample-interval', type=float, default=.002)
     parser.add_argument('--timeout', type=float, default=120)
+    parser.add_argument('--windowed', action='store_true', help='Show both browsers on the desktop.')
     parser.add_argument('--ready-selector', metavar='SELECTOR',
                         help='Both browsers capture only after this selector matches.')
     parser.add_argument('--env', action='append', default=[], metavar='NAME=VALUE',
@@ -275,8 +313,8 @@ def main():
     args.url = args.url or load_archive(args.archive)['url']
     args.first_submission = False
     args.output.mkdir(parents=True, exist_ok=False)
-    display = test_display()
-    args.position = display['position']
+    display = test_display() if args.windowed else None
+    args.position = display['position'] if display else None
     counters = ThreadCounters()
     tree = ProcessTree(counters)
     identity = dict(vox=str(args.vox), vox_sha256=digest(args.vox), brave=str(args.brave),
@@ -287,22 +325,35 @@ def main():
     for index in range(1, args.repeat + 1):
         for browser in (['vox', 'brave'] if index % 2 else ['brave', 'vox']):
             if browser == 'vox':
-                row = run_trial(args, counters, index, 'vox', args.env)
-                row.update(browser='vox', cpu_ms=row['launch_to_png']['process_cpu_ms'])
+                row = run_trial(args, counters, index, 'vox', args.env
+                                + (['VOX_CAPTURE_SETTLE_ANIMATIONS=1'] if args.settle_animations else []))
+                row.update(browser='vox', cpu_ms=row['launch_to_png']['process_cpu_ms'],
+                           instructions=row['launch_to_png_instructions']['instructions'])
             else:
                 row = run_brave(args, tree, args.output / f'brave-{index}', args.url, outer_height)
                 check_viewport(row['page'], tuple(row['png_size']), args.width, args.height,
                                args.screenshot_scale)
-                row.update(browser='brave', trial=index, cpu_ms=row['process_tree_cpu_ms'])
+                row.update(browser='brave', trial=index, cpu_ms=row['process_tree_cpu_ms'],
+                           instructions=row['launch_to_png_instructions']['instructions'])
             rows.append(row)
             if digest(args.vox) != identity['vox_sha256'] or digest(args.brave) != identity['brave_sha256']:
                 raise RuntimeError('A measured executable changed during the cohort')
             print(json.dumps(dict(browser=browser, trial=index, png_ms=round(row['png_ms']),
-                                  cpu_ms=round(row['cpu_ms']), requests=row['replayed_requests'])), flush=True)
+                                  cpu_ms=round(row['cpu_ms']), instructions=row['instructions'],
+                                  requests=row['replayed_requests'])), flush=True)
     by = {browser: [row for row in rows if row['browser'] == browser] for browser in ['vox', 'brave']}
     summary = compare([row['png_ms'] for row in by['vox']], [row['png_ms'] for row in by['brave']])
     summary.update(
         vox_cpu_ms=statistics.median(row['cpu_ms'] for row in by['vox']),
+        # Retired CPU instructions of each browser's observed process tree
+        # from launch to its PNG: lower bounds, excluding GPU and WindowServer.
+        vox_instructions=[row['instructions'] for row in by['vox']],
+        brave_instructions=[row['instructions'] for row in by['brave']],
+        vox_instructions_median=statistics.median(row['instructions'] for row in by['vox']),
+        brave_instructions_median=statistics.median(row['instructions'] for row in by['brave']),
+        vox_to_brave_instructions=statistics.median(row['instructions'] for row in by['vox'])
+            / statistics.median(row['instructions'] for row in by['brave']),
+        instruction_counter='proc_pid_rusage/RUSAGE_INFO_V4/ri_instructions, observed process tree, lower bound',
         brave_process_tree_cpu_ms=statistics.median(row['cpu_ms'] for row in by['brave']),
         vox_replayed_requests=sorted({row['replayed_requests'] for row in by['vox']}),
         brave_replayed_requests=sorted({row['replayed_requests'] for row in by['brave']}),
@@ -313,8 +364,9 @@ def main():
         brave_attached_ms=[row['attached_ms'] for row in by['brave']])
     result = dict(scope=__doc__, url=args.url, viewport=[args.width, args.height],
                   screenshot_scale=args.screenshot_scale, ready_selector=args.ready_selector,
-                  settle_seconds=args.settle_seconds, js_engine=args.js_engine, vox_environment=args.env,
-                  display=display, **identity, summary=summary, trials=rows)
+                  settle_seconds=args.settle_seconds, settle_animations=args.settle_animations,
+                  js_engine=args.js_engine, vox_environment=args.env,
+                  display=display, windowed=args.windowed, **identity, summary=summary, trials=rows)
     (args.output / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
 

@@ -37,7 +37,7 @@ fn test_object_spread_properties_share_execution_budget_and_restore_vm_after_thr
 	mut script := Script.parse('({...source})', vm.realm(), 'object-spread-budget.js', unsafe { nil })!
 	if _ := vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 20}) { assert false }
 	else { assert thrown_value(err).as_object().error_message()?.contains('instruction budget') }
-	assert object_spread_eval(mut vm, '({...{value:42}}).value')!.number == 42
+	assert object_spread_eval(mut vm, '({...{value:42}}).value')!.as_double() == 42
 	assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
 }
 

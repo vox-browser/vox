@@ -1,5 +1,11 @@
 module libjs
 
+import os
+
+const retain_bound_call_environments = os.getenv('VOX_LIBJS_RETAIN_BOUND_CALL_ENVIRONMENTS') == '1'
+const reuse_call_environment_recycle_decision = os.getenv('VOX_LIBJS_REUSE_CALL_ENVIRONMENT_RECYCLE_DECISION') != '0'
+const reusable_call_binding_capacity = binding_lookup_hint_minimum
+
 $if test {
 	__global function_environment_reuse_disabled bool
 	pub fn set_function_environment_reuse_for_testing(enabled bool) {
@@ -62,25 +68,48 @@ fn (mut vm VM) obtain_call_environment(mut context ExecutionContext, outer ?Envi
 	return environment
 }
 
-fn (context &ExecutionContext) can_recycle_call_environment() bool {
-	if !use_function_environment_reuse() { return false }
-	if cached := context.cached_call_environment { return !cached.call_reuse_exposed && cached.bindings.len == 0 }
-	return false
+fn (environment &FunctionEnvironment) call_environment_bytes() uint {
+	return uint(sizeof(FunctionEnvironment)) + uint(environment.bindings.cap) * uint(sizeof(DeclarativeBinding))
+}
+
+fn (environment &FunctionEnvironment) can_recycle_call_environment() bool {
+	if environment.call_reuse_exposed { return false }
+	if retain_bound_call_environments { return environment.bindings.len == 0 }
+	return environment.bindings.cap <= reusable_call_binding_capacity
+}
+
+fn (context &ExecutionContext) recyclable_call_environment() ?&FunctionEnvironment {
+	if use_function_environment_reuse() {
+		if cached := context.cached_call_environment {
+			if cached.can_recycle_call_environment() { return cached }
+		}
+	}
+	return none
 }
 
 fn (context &ExecutionContext) recycled_context_bytes() uint {
-	return frame_size_in_bytes(u64(context.values.cap)) + if context.cached_call_environment != none { uint(sizeof(FunctionEnvironment)) } else { uint(0) }
+	size := frame_size_in_bytes(u64(context.values.cap))
+	if cached := context.cached_call_environment { return size + cached.call_environment_bytes() }
+	return size
 }
 
-fn (context &ExecutionContext) recycle_call_environment() ?&FunctionEnvironment {
-	if !use_function_environment_reuse() { return none }
-	if cached := context.cached_call_environment {
-		if !cached.call_reuse_exposed && cached.bindings.len == 0 {
-			mut environment := unsafe { &FunctionEnvironment(cached) }
-			// Drop every old realm/function/this/outer reference before pooling.
-			unsafe { *environment = FunctionEnvironment{kind: .function, declarative: true} }
-			return environment
+fn recycle_call_environment(cached ?&FunctionEnvironment) ?&FunctionEnvironment {
+	if cache := cached {
+		mut environment := unsafe { &FunctionEnvironment(cache) }
+		// Park an empty vector, clearing live pointers even though the
+		// collector can scan the backing capacity beyond its logical length.
+		if reuse_call_environment_recycle_decision && environment.bindings.len == 0 {
+			// The ordinary empty array has no storage or views to detach.
+			if environment.bindings.data != unsafe { nil } || environment.bindings.flags != .managed {
+				environment.bindings.clear()
+			}
+		} else {
+			unsafe { environment.bindings.reset() }
+			environment.bindings.clear()
 		}
+		bindings := environment.bindings
+		unsafe { *environment = FunctionEnvironment{kind: .function, declarative: true, bindings: bindings} }
+		return environment
 	}
 	return none
 }

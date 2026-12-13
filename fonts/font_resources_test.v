@@ -5,6 +5,7 @@ import css
 import dom
 import fetch
 import html
+import net
 import os
 import requestserver
 import time
@@ -65,6 +66,7 @@ fn test_cached_font_fetch_stays_asynchronous_and_enforces_cors_and_adblock() {
 	install_browser_font_resource_cache()
 	defer {
 		requestserver.install_native_font_response_cache_provider(none)
+		requestserver.install_native_font_network_provider(none)
 		if value := previous { os.setenv('LADYBIRD_CACHE_DIR', value, true) } else { os.unsetenv('LADYBIRD_CACHE_DIR') }
 		os.rmdir_all(cache) or {}
 	}
@@ -168,4 +170,87 @@ fn test_capture_waits_for_completed_document_without_materializing_fonts() {
 	document.update_readiness(.loading)
 	assert !app.document_resources_ready_for_capture()
 	assert document.existing_font_face_set() == none
+}
+
+fn serve_worker_fonts(mut listener net.TcpListener, font string) []string {
+	mut requests := []string{}
+	for _ in 0 .. 2 {
+		mut socket := listener.accept() or { break }
+		socket.set_read_timeout(2 * time.second)
+		mut input := []u8{len: 8192}
+		count := socket.read(mut input) or { 0 }
+		request := input[..count].bytestr()
+		requests << request
+		response := if request.starts_with('GET /font.ttf ') {
+			'HTTP/1.1 200 OK\r\nContent-Type: font/ttf\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: ${font.len}\r\nConnection: close\r\n\r\n${font}'
+		} else {
+			'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+		}
+		socket.write_string(response) or {}
+		socket.close() or {}
+	}
+	return requests
+}
+
+// Network font requests run on a worker: the main thread only resolves the
+// response, so a busy main thread does not stall the transfer.
+fn test_network_font_fetch_runs_on_a_worker_with_cors_request_headers() {
+	$if !darwin { return }
+	// The LAN-intrusion filter list blocks a page's requests to 127.0.0.1.
+	was_enabled := adblock.is_enabled()
+	adblock.set_enabled(false)
+	defer { adblock.set_enabled(was_enabled) }
+	previous := os.getenv_opt('LADYBIRD_CACHE_DIR')
+	cache := os.join_path(os.temp_dir(), 'vox-worker-font-${os.getpid()}-${time.sys_mono_now()}')
+	os.setenv('LADYBIRD_CACHE_DIR', cache, true)
+	install_browser_font_resource_cache()
+	defer {
+		requestserver.install_native_font_response_cache_provider(none)
+		requestserver.install_native_font_network_provider(none)
+		if value := previous { os.setenv('LADYBIRD_CACHE_DIR', value, true) } else { os.unsetenv('LADYBIRD_CACHE_DIR') }
+		os.rmdir_all(cache) or {}
+	}
+	font := os.read_file('/System/Library/Fonts/Supplemental/Arial.ttf')!
+	mut listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	listener.set_accept_timeout(5 * time.second)
+	defer { listener.close() or {} }
+	server := spawn serve_worker_fonts(mut listener, font)
+	base := 'http://${listener.addr()!}'
+	for index, path in ['/font.ttf', '/missing.ttf'] {
+		mut document := html.parse_document_with_url('<!doctype html><body>font</body>', dom.URL{value:'http://localhost/'})
+		document.set_origin(document.url.origin())
+		_ = html.WindowModel.create_top_level(document, none, 'worker-font')!
+		settings := unsafe { &html.EnvironmentSettingsObject(document.relevant_settings_object()) }
+		mut owner := settings.responsible_event_loop()
+		mut computer := css.FontComputer.create_for_document(document)
+		mut set := css.FontFaceSet.create_for_font_computer(computer)
+		mut transport := requestserver.NativeFontFetchTransport.create()!
+		computer.set_fetch_host(transport.fetch_host())
+		mut face := css.FontFaceObject.construct_impl(if index == 0 { 'Worker font found' } else { 'Worker font missing' },
+			css.FontFaceSource.from_string('url("${base}${path}")'), css.FontFaceDescriptors{})
+		set.add(face)!
+		starts := worker_font_fetch_starts_
+		promise := face.load()
+		deadline := time.sys_mono_now() + 5 * time.second
+		owner.spin_until(fn [promise, deadline] () bool {
+			poll_worker_font_fetches()
+			return promise.state != .pending || time.sys_mono_now() >= deadline
+		})
+		assert worker_font_fetch_starts_ == starts + 1
+		assert worker_font_fetches_.len == 0
+		if index == 0 {
+			assert promise.state == .fulfilled
+			assert face.status() == .loaded
+		} else {
+			assert promise.state == .rejected
+			assert face.status() == .error
+		}
+		transport.close()
+		document.finalize()
+	}
+	requests := server.wait()
+	assert requests.len == 2
+	assert requests[0].starts_with('GET /font.ttf ')
+	assert requests[0].to_lower().contains('\r\norigin: http://localhost\r\n')
+	assert !requests[0].to_lower().contains('\r\ncookie:')
 }

@@ -22,18 +22,25 @@ fn test_last_successful_position_try_is_committed_only_at_resize_observation_tim
 	mut document := html.parse_document('<!doctype html><style>body{margin:0}
 		#container{position:relative;width:400px;height:400px}
 		#anchor{position:relative;left:100px;top:100px;width:100px;height:100px;anchor-name:--a}
-		#target{position:absolute;position-anchor:--a;width:100px;height:200px;position-area:top center;position-try-fallbacks:flip-block}
+		#target{position:absolute;position-anchor:--a;width:100px;height:200px;position-area:top center}
 		</style><div id="container"><div id="anchor"></div><div id="target"></div></div>')
 	defer { document.finalize() }
+	run_document_layout(document,500,500) or { panic('layout before adding a fallback') }
+	assert !document.may_have_position_try_layout_state()
+	document.record_last_successful_position_options()
+	mut target_style := css.element_style(document.get_element_by_id('target') or { panic('target') })
+	target_style.set_property('position-try-fallbacks', 'flip-block', '')!
 	mut anchor_style := css.element_style(document.get_element_by_id('anchor') or { panic('anchor') })
-	for top, expected in {100:200.0,200:0.0,150:200.0} {
+	for index, top in [100, 200, 150] {
+		expected := [200.0, 0.0, 200.0][index]
 		anchor_style.set_property('top','${top}px','')!
-		result := run_document_layout(document,500,500) or { panic('layout') }
+		run_document_layout(document,500,500) or { panic('layout') }
+		assert document.may_have_position_try_layout_state()
 		r := (document.get_element_by_id('target') or { panic('target') }).get_bounding_client_rect()
 		assert r.y == expected,'top ${top}: ${r.y}, expected ${expected}'
 		// The intermediate geometry read at 200 must not replace the recorded
 		// successful flip-block option.
-		if top != 200 { commit_position_try_options_in_subtree(unsafe { &Node(result.root) }) }
+		if top != 200 { document.record_last_successful_position_options() }
 	}
 }
 
@@ -84,10 +91,10 @@ fn test_last_successful_anchor_function_fallback_uses_current_anchor_geometry() 
 	mut style := css.element_style(document.get_element_by_id('anchor') or { panic('anchor') })
 	for top, expected in {100:200.0,150:250.0} {
 		style.set_property('top','${top}px','')!
-		result := run_document_layout(document,500,500) or { panic('layout') }
+		run_document_layout(document,500,500) or { panic('layout') }
 		r := (document.get_element_by_id('target') or { panic('target') }).get_bounding_client_rect()
 		assert r.y == expected,'${top}: ${r.y}'
-		commit_position_try_options_in_subtree(unsafe { &Node(result.root) })
+		document.record_last_successful_position_options()
 	}
 }
 

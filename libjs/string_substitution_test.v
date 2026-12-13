@@ -34,7 +34,7 @@ fn test_get_substitution_preserves_utf16_in_text_captures_and_group_names() {
 	result := get_substitution(mut vm, matched, text, 1, [
 		Value.from_string(vm.create_string(Utf16String.from_slice([u16(0xdfff)]))),
 	], js_undefined(), utf16_string("$`$&$'$1"))!
-	assert result.data == [u16(0xd800), 0, 0xdc00, 0xdfff]
+	assert result.as_slice() == [u16(0xd800), 0, 0xdc00, 0xdfff]
 	mut groups := Object.create(vm.realm(), none)
 	name := Utf16String.from_slice([u16(0xd800), 0])
 	groups.define_direct_property(PropertyName.from_utf16(name), Value.from_i32(42), 7)
@@ -109,7 +109,7 @@ fn test_get_substitution_propagates_named_getter_and_capture_conversion_errors()
 				assert false
 			} else {
 				if mode == 'throw' {
-					assert thrown_value(err).number == 77
+					assert thrown_value(err).as_double() == 77
 				} else {
 					assert thrown_value(err).as_object().error_kind()? == .type_error
 				}
@@ -128,7 +128,7 @@ fn test_get_substitution_propagates_named_getter_and_capture_conversion_errors()
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 88
+		assert thrown_value(err).as_double() == 88
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

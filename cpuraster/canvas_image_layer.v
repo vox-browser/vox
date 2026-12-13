@@ -12,7 +12,7 @@ fn draw_source_image_filter(mut pixels []u8, width int, height int, pitch int, a
 		|| rect_is_empty(src) || rect_is_empty(dst) { return false }
 	base := single_large_blur_of_chain(step, ctm) or { step }
 	mut prepared := base
-	mut sample_source, mut sample_destination := source, destination
+	mut sample_source, mut sample_destination := unsafe { source }, unsafe { destination }
 	image_bounds := Rect{0, 0, f32(image.width), f32(image.height)}
 	if !rect_contains_rect(image_bounds, src) {
 		// Canvas quick rejection uses the original draw bounds. MakeFromImage

@@ -1563,6 +1563,7 @@ fn document_run_unloading_cleanup_steps(target voidptr, document &dom.Document) 
 			window.global_scope_.forcibly_close_all_event_sources()
 			window.global_scope_.clear_map_of_active_timers()
 		}
+		window.global_scope_.close_all_idb_connections()
 	}
 	if window.environment_settings_ != unsafe { nil } {
 		run_blob_url_unloading_cleanup_steps(document)

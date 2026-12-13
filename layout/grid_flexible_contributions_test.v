@@ -60,3 +60,34 @@ fn test_flexible_grid_row_contributions_keep_intrinsic_limits_and_scroll_minimum
 		assert flexible_contribution_grid_data(document, 'scroll').rows == [0.0]
 	}
 }
+
+fn test_flexible_grid_phase_mask_keeps_zero_fraction_and_min_content_rows() {
+	fixed := GridTrack{minimum_intrinsic: true, max_content_min: true}
+	zero_fraction := GridTrack{flexible: true, minimum_intrinsic: true, auto_min: true}
+	indefinite := AvailableSize.make_indefinite()
+	assert grid_flexible_minimum_phase_mask([fixed], true, indefinite) == 0
+	assert grid_flexible_minimum_phase_mask([fixed, zero_fraction], true, indefinite) == 0b0001
+	assert grid_flexible_minimum_phase_mask([zero_fraction], true, AvailableSize.make_max_content()) == 0b0101
+	fixed_min_fraction := GridTrack{flexible: true, flex: 1}
+	assert grid_flexible_minimum_phase_mask([fixed_min_fraction], true, AvailableSize.make_min_content()) == 0
+	assert grid_flexible_minimum_phase_mask([fixed_min_fraction], false, AvailableSize.make_min_content()) == 0b0001
+	maximum_min_fraction := GridTrack{...zero_fraction, max_content_min: true}
+	assert grid_flexible_minimum_phase_mask([maximum_min_fraction], true, AvailableSize.make_max_content()) == 0b1111
+}
+
+fn test_inactive_flexible_grid_phases_preserve_base_and_growth_limit_floors() {
+	mut state := LayoutState.new()
+	container := &Node{}
+	container_state := &UsedValues{}
+	mut tracks := [
+		GridTrack{base_size: CSSPixels.new(-3), growth_limit: CSSPixels.new(-4), has_growth_limit: true},
+		GridTrack{base_size: CSSPixels.new(12), growth_limit: CSSPixels.new(5), has_growth_limit: true},
+		GridTrack{base_size: CSSPixels.new(15)},
+	]
+	increase_grid_flexible_tracks_for_spanning_items(mut state, container, container_state, mut tracks,
+		[GridItemPlacement{column_span: 3}], true, AvailableSize.make_indefinite(),
+		CSSPixels.new(2), CSSPixels.new(0), false)
+	assert tracks[0].base_size == CSSPixels.new(0) && tracks[0].growth_limit == CSSPixels.new(0)
+	assert tracks[1].base_size == CSSPixels.new(12) && tracks[1].growth_limit == CSSPixels.new(12)
+	assert tracks[2].base_size == CSSPixels.new(15) && !tracks[2].has_growth_limit
+}

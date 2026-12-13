@@ -86,3 +86,44 @@ fn test_content_falling_below_the_minimum_matches_a_rebuild() {
 	document.update_layout(.debugging)
 	min_height_probe_matches_full_rebuild(mut document, 'shrunk')
 }
+
+fn min_height_probe_test_node(document &dom.Document, id string) &Node {
+	element := document.get_element_by_id(id) or { panic('missing ${id}') }
+	handle := element.as_node().unsafe_layout_node() or { panic('missing layout for ${id}') }
+	return unsafe { &Node(handle.real_layout_handle()) }
+}
+
+fn test_nested_grid_min_height_uses_only_ancestor_geometry_available_to_the_probe() {
+	mut document := html.parse_document('<!doctype html><style>
+		#outer { width: 200px }
+		#root { display: grid; width: 160px }
+		#minimum { display: grid; min-height: 80px }
+		#content { height: 32px }
+	</style><div id="outer"><div><div id="root">
+		<div><div id="minimum"><div id="content"></div></div></div>
+	</div></div></div>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	root := min_height_probe_test_node(document, 'root')
+	styled := root.as_node_with_style()?
+	containing := root.containing_block()?
+	parent := unsafe { &Node(containing) }.as_node_with_style()?
+	outer := min_height_probe_test_node(document, 'outer').as_node_with_style()?
+	minimum := min_height_probe_test_node(document, 'minimum').as_node_with_style()?
+	mut source := LayoutState.new()
+	mut parent_values := source.get_mutable(parent)
+	parent_values.set_content_width(CSSPixels.new(200))
+	parent_values.set_has_definite_width(true)
+	mut probe := LayoutState.new_for_subtree(styled)
+	defer { probe.release_measurement() }
+	probe.populate_node_from(mut source, parent)
+	assert probe.try_get(outer) == none
+	mut used := probe.get_mutable(styled)
+	used.set_content_width(CSSPixels.new(160))
+	used.set_has_definite_width(true)
+	space := AvailableSpace.new(AvailableSize.make_definite(CSSPixels.new(160)), AvailableSize.make_indefinite())
+	result := run_grid_formatting_context(mut probe, root, mut used, .normal, space)
+	assert result.automatic_content_height == CSSPixels.new(80)
+	assert probe.get(minimum).content_height() == CSSPixels.new(80)
+	assert probe.try_get(outer) == none
+}
