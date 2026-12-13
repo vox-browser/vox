@@ -191,6 +191,9 @@ def run_vox(args, output, profile, start_milestones):
             # A load-only baseline for diagnostics that report per visit.
             time.sleep(args.settle)
             return started, process, log, driver, None
+        # Slow diagnostic builds can show the server-rendered composer before
+        # the app attaches its input handlers.
+        time.sleep(args.type_delay)
         driver.request('type', args.prompt, timeout=30)
         wait_until(poll, 0.02, 15, lambda s: s['composer'].strip() == args.prompt, 'the typed prompt')
         if args.type_only:
@@ -389,6 +392,8 @@ def main():
     parser.add_argument('--type-only', action='store_true',
                         help='Vox only: type the prompt without sending it, wait --settle seconds and quit')
     parser.add_argument('--settle', type=float, default=8)
+    parser.add_argument('--type-delay', type=float, default=0,
+                        help='Vox only: seconds to wait after the composer is focused before typing')
     parser.add_argument('--vox-env', default='{}',
                         help="JSON object of extra Vox variables; '{output}' names the trial directory")
     parser.add_argument('--vox-executable', type=Path,
