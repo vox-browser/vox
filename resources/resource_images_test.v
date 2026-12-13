@@ -1,5 +1,6 @@
 module main
 
+import adblock
 import dom
 import html
 import layout
@@ -143,4 +144,29 @@ fn test_svg_completion_preserves_intrinsic_image_and_marker_layout_invalidation(
 	mut app := BrowserApp{document: document}
 	app.relayout(200, 232)
 	assert !browser_svg_resources_need_layout(document, {address: true})
+}
+
+fn test_dynamic_svg_response_reaches_css_paint_and_invalidates_on_replacement() {
+	address := 'https://svg-cache.example.test/load.php?image=menu'
+	resource := PreloadedResource{
+		url: address
+		body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path d="M0 0H20V20Z"/></svg>'
+		response_headers: [adblock.ResponseHeader{ name: 'content-type', value: 'IMAGE/SVG+XML; charset=UTF-8' }]
+	}
+	assert publish_browser_svg_resource(resource)
+	mut document := html.parse_document('<!doctype html><div style="width:20px;height:20px;background:url(${address})"></div>')
+	defer { document.finalize() }
+	mut app := BrowserApp{ document: document }
+	app.relayout(200, 232)
+	assert app.paint_commands.any(it.image().background_svg_document != none)
+	replacement := PreloadedResource{
+		url: address
+		body: 'no icon'
+		response_headers: [adblock.ResponseHeader{ name: 'Content-Type', value: 'text/plain' }]
+	}
+	assert !publish_browser_svg_resource(replacement)
+	assert update_browser_svg_resource(replacement, true)
+	document.tear_down_layout_tree()
+	app.relayout(200, 232)
+	assert !app.paint_commands.any(it.image().background_svg_document != none)
 }

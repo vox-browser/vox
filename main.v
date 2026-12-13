@@ -5368,18 +5368,15 @@ fn (mut app BrowserApp) poll_background_resources() {
 					completed_script_images << resource.url
 				}
 				previous_svg_available := if previous := app.resource_cache[resource.url] {
-					previous.error == '' && previous.body != ''
+					previous.error == '' && previous.body != '' && browser_svg_response(previous)
 				} else { false }
-				failed_previous_svg := previous_svg_available
-					&& (resource.error != '' || resource.body == '')
-					&& resource.url.all_before('#').all_before('?').to_lower().ends_with('.svg')
 				// A long photo feed can fill the response cache. Retain the new
 				// response (including failures), evicting an older one as navigation
 				// does; dropping it would restart its request on every paint.
 				// Decoded images have their own cache and survive response eviction.
 				app.retain_navigation_resource(resource.url, resource)
 				resource_pixels_changed = resource_pixels_changed || document_resource
-				if publish_browser_svg_resource(resource) || failed_previous_svg {
+				if update_browser_svg_resource(resource, previous_svg_available) {
 					changed_svg_resources << resource.url.all_before('#')
 				}
 				if app.install_script_inserted_stylesheet(resource) {

@@ -4,6 +4,7 @@ import browserjs
 import css
 import dom
 import html
+import http
 import layout
 import loader
 import platform
@@ -128,22 +129,39 @@ fn complete_static_browser_image_requests(document &dom.Document, completed map[
 	}
 }
 
+// CSS images may be served by dynamic endpoints. Match the layout loader's
+// MIME check, retaining the filename fallback for caches without headers.
+fn browser_svg_response(resource &PreloadedResource) bool {
+	for header in resource.response_headers {
+		if header.name.to_lower() == 'content-type' {
+			return header.value.all_before(';').trim_space().to_lower() == 'image/svg+xml'
+		}
+	}
+	return resource.url.all_before('#').all_before('?').to_lower().ends_with('.svg')
+}
+
 // The native shell owns network I/O. Publish completed SVG resources to the
 // translated loader so layout can consume their bytes without starting I/O.
 fn publish_browser_svg_resource(resource PreloadedResource) bool {
+	return update_browser_svg_resource(resource, false)
+}
+
+fn update_browser_svg_resource(resource PreloadedResource, previous_svg_available bool) bool {
 	address := resource.url.all_before('#')
 	if !address.starts_with('https://') && !address.starts_with('http://') { return false }
-	if !address.all_before('?').to_lower().ends_with('.svg') { return false }
+	svg := browser_svg_response(resource)
+	if !svg && !previous_svg_available { return false }
 	if !loader.is_initialized() { loader.initialize() }
 	mut resource_loader := loader.ResourceLoader.the()
-	if resource.error != '' || resource.body == '' {
+	if !svg || resource.error != '' || resource.body == '' {
 		resource_loader.register_network_response(address, loader.NetworkResponse{
-			error_message: if resource.error != '' { resource.error } else { 'Empty SVG response' }
+			error_message: if resource.error != '' { resource.error } else { 'No SVG response' }
 		})
-		return false
+		return previous_svg_available
 	}
 	resource_loader.register_network_response(address, loader.NetworkResponse{
 		data: resource.body.bytes()
+		headers: [http.Header{ name: 'Content-Type', value: 'image/svg+xml' }]
 	})
 	return true
 }
