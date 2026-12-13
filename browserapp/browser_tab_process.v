@@ -14,6 +14,7 @@ $if macos {
 	import browserwindow
 } $else $if linux {
 	#include "@VMODROOT/native/include/native_browser_tab_process_linux.h"
+	fn C.vox_tab_x11_available(voidptr, uint) i32
 	fn C.vox_tab_x11_frame(voidptr, uint, &f64)
 	fn C.vox_tab_x11_show(voidptr, uint, i32, f64, f64, f64, f64)
 	fn C.vox_tab_x11_focus(voidptr, uint) i32
@@ -96,6 +97,13 @@ fn (mut app BrowserApp) start_process_tabs() {
 	$if windows { return }
 	if app.process_tabs() || app.ctx == unsafe { nil } || !sapp.isvalid() || app.screenshot_path != '' {
 		return
+	}
+	$if linux {
+		// Sokol is valid on Wayland too, but only X11 can manage a window
+		// per process. Keep the shared in-process tabs without X11 handles.
+		if C.vox_tab_x11_available(sapp.x11_get_display(), uint(sapp.x11_get_window())) == 0 {
+			return
+		}
 	}
 	app.initialize_browser_tabs()
 	if app.tabs.closing_process { return }
