@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import package_windows_release as release
@@ -54,6 +55,24 @@ class WindowsReleasePackageTests(unittest.TestCase):
                       '--mesa', str(self.mesa), '--search-dir', str(self.mingw),
                       '--objdump', str(self.objdump), '--output-dir', str(self.root / output)])
         return self.root / output / ('Vox-%s-windows-x64.zip' % version)
+
+    def test_installer_embeds_only_verified_portable_runtime(self):
+        (self.root / 'build/old-setup.exe').write_bytes(b'old')
+        archive = self.package()
+        def compile_setup(command, cwd, check):
+            self.assertIn('-DAPPVERSION=0.1.9', command)
+            files = (cwd / 'install.nsh').read_text()
+            self.assertIn('File "Vox.exe"', files)
+            self.assertIn('File "libcurl-4.dll"', files)
+            self.assertNotIn('old-setup', files)
+            self.assertIn('Delete "$INSTDIR\\Vox.exe"', (cwd / 'uninstall.nsh').read_text())
+            (cwd / 'Vox-0.1.9-setup.exe').write_bytes(b'MZ')
+        with patch.object(release.subprocess, 'run', side_effect=compile_setup):
+            release.installer(archive)
+        self.assertTrue((archive.parent / 'Vox-0.1.9-setup.exe').exists())
+        archive.write_bytes(b'changed')
+        with self.assertRaisesRegex(SystemExit, 'identity mismatch'):
+            release.installer(archive)
 
     def test_packages_import_closure_with_mesa_and_mingw_precedence(self):
         archive = self.package()

@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 
@@ -189,6 +190,40 @@ def webkit(args):
     print('Prepared WebKit %s JavaScriptCore: %s' % (pin['revision'], library))
 
 
+def installer(archive):
+    """Embed the exact portable runtime, with no install-time ZIP dependency."""
+    manifest = json.loads(archive.with_name(archive.name + '.json').read_text())
+    version = manifest['version']
+    prefix = f'Vox-{version}-windows-x64'
+    if (not re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z.+-]*', version)
+            or archive.name != prefix + '.zip' or sha256(archive) != manifest['sha256']):
+        raise SystemExit('Portable package identity mismatch')
+    with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
+        stage = Path(directory)
+        names = set()
+        with zipfile.ZipFile(archive) as source:
+            for member in source.infolist():
+                name = member.filename.removeprefix(prefix + '/')
+                if (not re.fullmatch(r'(?i:Vox\.exe|[\w.+-]+\.dll)', name)
+                        or member.filename != prefix + '/' + name or name.lower() in names):
+                    raise SystemExit('Invalid installer input: ' + member.filename)
+                names.add(name.lower())
+                path = stage / name
+                with source.open(member) as src, path.open('xb') as dst:
+                    shutil.copyfileobj(src, dst)
+                if sha256(path) != manifest['files'][name]['sha256']:
+                    raise SystemExit('File identity mismatch: ' + name)
+        if 'vox.exe' not in names or len(names) != len(manifest['files']):
+            raise SystemExit('Incomplete portable runtime')
+        files = sorted(manifest['files'])
+        (stage / 'install.nsh').write_text(''.join(f'File "{name}"\n' for name in files))
+        (stage / 'uninstall.nsh').write_text(''.join(f'Delete "$INSTDIR\\{name}"\n' for name in files))
+        shutil.copyfile(TOOLS.parent / 'packaging/windows/vox.nsi', stage / 'vox.nsi')
+        subprocess.run(['makensis', '-DAPPVERSION=' + version, 'vox.nsi'], cwd=stage, check=True)
+        setup = stage / f'Vox-{version}-setup.exe'
+        setup.replace(archive.parent / setup.name)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -208,9 +243,13 @@ def main(argv=None):
                        help='Windows system DLL directory (default: System32 on Windows)')
     build.add_argument('--objdump', default=os.environ.get('OBJDUMP', 'objdump'))
     build.add_argument('--output-dir', type=Path, required=True)
+    setup = commands.add_parser('installer', help='build a self-contained per-user NSIS installer')
+    setup.add_argument('archive', type=Path)
     args = parser.parse_args(argv)
     if args.command == 'webkit':
         webkit(args)
+    elif args.command == 'installer':
+        installer(args.archive)
     else:
         if not re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z.+-]*', args.version):
             parser.error('Invalid release version: ' + args.version)
