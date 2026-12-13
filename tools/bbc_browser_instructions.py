@@ -758,8 +758,7 @@ def replay_vox_environment(args, ready):
     return environment
 
 
-def main():
-    args = parse_args()
+def prepare_capture(args):
     expected = fixture_expectations(args.archive)
     args.output.mkdir(parents=True, exist_ok=False)
     args.audit_config = args.output / 'audit-config.json'
@@ -781,6 +780,12 @@ def main():
     args.post_readiness_expression = '''Promise.all([...document.images].filter(i=>{
       const r=i.getBoundingClientRect();return r.width>0&&r.height>0&&r.x<1024&&r.y<768
         &&r.right>0&&r.bottom>0}).map(i=>i.decode())).then(()=>true)'''
+    return expected
+
+
+def main():
+    args = parse_args()
+    expected = prepare_capture(args)
     sources = [('vox', args.vox_app), ('brave', args.brave_app)]
     if args.control_vox_app:
         sources.append(('control', args.control_vox_app))

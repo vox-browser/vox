@@ -73,6 +73,13 @@ def capture(args, folder):
              'network.proxy.ssl': '127.0.0.1', 'network.proxy.http_port': 1,
              'network.proxy.ssl_port': 1, 'network.proxy.no_proxies_on': '127.0.0.1',
              'network.captive-portal-service.enabled': False, 'network.connectivity-service.enabled': False}
+    replay = getattr(args, 'firefox_replay', None)
+    if replay:
+        # Private, non-forwarding loopback TLS replay only.
+        prefs.update({'network.proxy.http': '', 'network.proxy.ssl': '',
+                      'network.proxy.socks': '127.0.0.1', 'network.proxy.socks_port': replay,
+                      'network.proxy.socks_version': 5, 'network.proxy.socks_remote_dns': True,
+                      'network.proxy.failover_direct': False})
     (profile / 'user.js').write_text(''.join(
         f'user_pref({json.dumps(k)}, {json.dumps(v)});\n' for k, v in prefs.items()))
     deadline = time.monotonic() + 60
@@ -96,7 +103,9 @@ def capture(args, folder):
             hn.publish_adopted_processes(args.memory_guard_registry, scan['private_app_pids'])
         channel = hn.wait_until(lambda: connect(port), deadline, 'Marionette')
         client = Marionette(channel)
-        session = client.call('WebDriver:NewSession', capabilities={'alwaysMatch': {}})
+        capabilities = {'acceptInsecureCerts': True} if replay else {'capabilities': {'alwaysMatch': {}}}
+        session = client.call('WebDriver:NewSession', **capabilities)
+        row['accept_insecure_certs'] = session['capabilities'].get('acceptInsecureCerts')
         row['version'] = session['capabilities']['browserVersion']
         hn.require(session['capabilities']['moz:processID'] == pid, 'Wrong Firefox instance')
         verified = True
@@ -109,9 +118,12 @@ def capture(args, folder):
                 break
         audit_members()
         client.call('WebDriver:Navigate', url=args.url)
-        hn.wait_until(lambda: client.evaluate('document.readyState==="complete" && '
-                      'document.fonts.status==="loaded" && [...document.images].every(i=>i.complete && i.naturalWidth>0)'),
-                      deadline, 'Firefox readiness')
+        ready = getattr(args, 'readiness_expression', None) or (
+            'document.readyState==="complete" && document.fonts.status==="loaded" && '
+            '[...document.images].every(i=>i.complete && i.naturalWidth>0)')
+        hn.wait_until(lambda: client.evaluate(ready), deadline, 'Firefox readiness')
+        if getattr(args, 'post_readiness_expression', None):
+            hn.require(client.evaluate(args.post_readiness_expression) is True, 'Firefox decode failed')
         time.sleep(args.settle_seconds)
         audit_members()
         counter = hn.CoalitionCounter(api, cid)
@@ -128,12 +140,17 @@ def capture(args, folder):
         row['png'] = hn.sha(png)
         size = struct.unpack('>II', png.read_bytes()[16:24])
         hn.require(size == (2048, 1536), f'Unexpected screenshot size {size}')
-        row['audit'] = client.evaluate('''({url:location.href,ready:document.readyState,
-            viewport_width:innerWidth,viewport_height:innerHeight,scale:devicePixelRatio,
-            selections:[{name:"stories",count:document.querySelectorAll("tr.athing").length,
-            elements:[...document.querySelectorAll("tr.athing")].map(e=>({attributes:{id:e.id}}))}]})''')
-        hn.check_content(row['audit'], args.url, args.expected_comments, 'stories')
-        hn.require(row['audit']['scale'] == 2, 'Unexpected Firefox scale')
+        if getattr(args, 'audit_expression', None):
+            row['audit'] = client.evaluate(args.audit_expression)
+            hn.write_json(folder / 'audit.json', row['audit'])
+            row['content_audit'] = args.content_validator(row['audit'])
+        else:
+            row['audit'] = client.evaluate('''({url:location.href,ready:document.readyState,
+                viewport_width:innerWidth,viewport_height:innerHeight,scale:devicePixelRatio,
+                selections:[{name:"stories",count:document.querySelectorAll("tr.athing").length,
+                elements:[...document.querySelectorAll("tr.athing")].map(e=>({attributes:{id:e.id}}))}]})''')
+            hn.check_content(row['audit'], args.url, args.expected_comments, 'stories')
+            hn.require(row['audit']['scale'] == 2, 'Unexpected Firefox scale')
         audit_members()
     finally:
         try:
