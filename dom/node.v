@@ -1762,9 +1762,11 @@ pub fn (mut n Node) invalidate_style(reason StyleInvalidationReason) {
 	style_scope := n.style_scope()
 	if reason == .node_remove || reason == .node_insert_before {
 		if parent := n.parent_or_shadow_host() {
+			trace_has_walk_source(&n, reason, 'child-list', [])
 			schedule_has_walk_for_parent_scopes(unsafe { &Node(n) }, parent, reason)
 		}
 	} else if style_scope.may_have_has_selectors() && reason_may_affect_has_selectors(reason) {
+		trace_has_walk_source(&n, reason, 'conservative', [])
 		mut mutable_style_scope := unsafe { &StyleScope(style_scope) }
 		mutable_style_scope.record_pending_has_invalidation_mutation_features(unsafe { &Node(n) },
 			unsafe { &Node(n) }, false)
@@ -2134,6 +2136,7 @@ pub fn (mut n Node) invalidate_style_with_properties(reason StyleInvalidationRea
 		}
 	}
 	if properties_used_in_has_selectors {
+		trace_has_walk_source(&n, reason, 'properties', properties)
 		mut mutable_style_scope := unsafe { &StyleScope(style_scope) }
 		mutable_style_scope.record_pending_has_invalidation_mutation_properties(unsafe { &Node(n) },
 			properties)
@@ -5745,6 +5748,9 @@ pub mut:
 pub fn (mut si StyleInvalidator) enqueue_invalidation_plan(node &Node, reason StyleInvalidationReason, plan InvalidationPlan) bool {
 	if invalidation_plan_is_empty(plan) {
 		return false
+	}
+	if trace_invalidation_plans {
+		trace_invalidation_plan(node, reason, plan)
 	}
 	if plan.invalidate_whole_subtree {
 		mut mutable_node := unsafe { &Node(node) }

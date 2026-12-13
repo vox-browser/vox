@@ -52,6 +52,29 @@ fn function_body_profile_name(executable &Executable) string {
 	return '${name}@${location}'
 }
 
+// VOX_LIBJS_FUNCTION_PROFILE_SOURCE=TEXT: with the function profile, print
+// the start of the source of each profiled body whose name contains TEXT, and
+// of the script that holds it, when the body is first entered.
+const function_body_profile_source_match = os.getenv('VOX_LIBJS_FUNCTION_PROFILE_SOURCE')
+
+fn report_function_body_profile_source(executable &Executable, name string) {
+	source := executable.source_code or {
+		eprintln('VOX_LIBJS_FUNCTION_PROFILE_SOURCE ${name} no-source')
+		return
+	}
+	count := source.unit_count()
+	start := if executable.bytecode_source_positions.len > 0 {
+		int(executable.bytecode_source_positions[0].start.offset)
+	} else {
+		0
+	}
+	body_start := if start < count { start } else { 0 }
+	body := source.units_between(body_start, if body_start + 2000 < count { body_start + 2000 } else { count }).str()
+	head := source.units_between(0, if count < 600 { count } else { 600 }).str()
+	eprintln('VOX_LIBJS_FUNCTION_PROFILE_SOURCE ${name} units=${count} offset=${start} body=${body.replace('\n', ' ')}')
+	eprintln('VOX_LIBJS_FUNCTION_PROFILE_SOURCE ${name} script-head=${head.replace('\n', ' ')}')
+}
+
 @[noinline]
 fn begin_function_body_profile(executable &Executable) FunctionBodyProfileSample {
 	key := voidptr(executable)
@@ -59,6 +82,9 @@ fn begin_function_body_profile(executable &Executable) FunctionBodyProfileSample
 		persistent := platform.enter_persistent()
 		created := &FunctionBodyProfile{ name: function_body_profile_name(executable).clone() }
 		function_body_profiles[key] = created
+		if function_body_profile_source_match != '' && created.name.contains(function_body_profile_source_match) {
+			report_function_body_profile_source(executable, created.name)
+		}
 		platform.leave_persistent(persistent)
 		created
 	}

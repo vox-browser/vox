@@ -7823,7 +7823,9 @@ pub fn (mut d Document) update_style() {
 		return
 	}
 
+	animated_stage := processmetrics.begin_instruction_stage('style_animated_update')
 	d.update_animated_style_if_needed()
+	animated_stage.finish()
 	d.transition_generation++
 
 	// matchMedia() registration only dirties its listeners. A changed media
@@ -7832,7 +7834,9 @@ pub fn (mut d Document) update_style() {
 		return
 	}
 	if d.needs_media_rule_evaluation {
+		media_stage := processmetrics.begin_instruction_stage('style_media_rules')
 		d.evaluate_media_rules()
+		media_stage.finish()
 	}
 
 	mut document_node := unsafe { &Node(&d) }
@@ -7848,14 +7852,18 @@ pub fn (mut d Document) update_style() {
 		if d.needs_full_style_update {
 			document_node.set_entire_subtree_needs_style_update(true)
 		}
+		invalidation_stage := processmetrics.begin_instruction_stage('style_invalidation')
 		invalidator.invalidate(mut document_node)
+		invalidation_stage.finish()
 	}
 
 	hook := d.style_update_hook_ or { return }
 	if hook.callback == unsafe { nil } {
 		return
 	}
+	hook_stage := processmetrics.begin_instruction_stage('style_update_hook')
 	invalidation := hook.callback(hook.target)
+	hook_stage.finish()
 	if invalidation.repaint {
 		d.set_needs_repaint_with_invalidation(if invalidation.invalidates_hit_test_display_list {
 			.paint_commands_and_hit_test_list
