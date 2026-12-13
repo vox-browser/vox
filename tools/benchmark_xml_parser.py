@@ -30,7 +30,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).resolve()
 HARNESS = "tools/benchmark_xml_parser.v"
-PARSER_FILES = ("html/dom_parser.v", "html/xml_parser.v", "xmlcompat/parser.v")
+READER_FILES = ("xmlcompat/reader_notd_vox_xml_cursor.v", "xmlcompat/cursor_d_vox_xml_cursor.v")
+PARSER_FILES = ("html/dom_parser.v", "html/xml_parser.v", "xmlcompat/parser.v", *READER_FILES)
 ORIGINAL = "9b3df2b374181102c9f621a11672d0ca5353cdca"
 MERGED = "8e49769627b7c0713da221a2e83ffdf1e2c04c90"
 FIXTURES = (
@@ -264,6 +265,18 @@ class Comparison:
         self.ensure_commit(ref)
         return subprocess.check_output(["git", "show", f"{ref}:{name}"], cwd=ROOT)
 
+    def merged_sources(self, current):
+        ref = self.args.merged_ref
+        merged = dict(current)
+        for name in ("html/xml_parser.v", "xmlcompat/parser.v"):
+            merged[name] = self.historical_file(ref, name)
+        # The original vlib integration defined XMLSourceReader in parser.v.
+        # Select split reader implementations only if the same tree has them.
+        readers = read(["git", "ls-tree", "--name-only", ref, "--", *READER_FILES]).splitlines()
+        for name in READER_FILES:
+            merged[name] = self.historical_file(ref, name) if name in readers else None
+        return merged
+
     def selected(self):
         gate = {"run": True, "event": os.environ.get("GITHUB_EVENT_NAME", ""),
                 "reason": "change filtering disabled"}
@@ -375,13 +388,11 @@ class Comparison:
     def build(self):
         parser = ParserSources()
         if any(data is None for data in parser.original.values()):
-            raise RuntimeError("Run from a working checkout containing all three current parser files")
+            raise RuntimeError("Run from a working checkout containing all current parser files")
         original = dict(parser.original)
         original["html/dom_parser.v"] = self.historical_file(self.args.baseline_ref, "html/dom_parser.v")
         original["html/xml_parser.v"] = None
-        merged = dict(parser.original)
-        for name in ("html/xml_parser.v", "xmlcompat/parser.v"):
-            merged[name] = self.historical_file(self.args.merged_ref, name)
+        merged = self.merged_sources(parser.original)
         self.state["historical_refs"] = {"original": self.args.baseline_ref, "merged": self.args.merged_ref}
         command = self.prepare()
         try:
