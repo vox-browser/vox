@@ -2,6 +2,7 @@
 module ggshape
 
 import crypto.sha256
+import platform
 
 fn test_rounded_shadow_nine_patch_matches_the_previous_gpu_pipeline() {
 	// Independent pre-migration Graphite library:
@@ -43,4 +44,24 @@ fn test_rounded_shadow_nine_patch_matches_the_previous_gpu_pipeline() {
 			index++
 		}
 	}
+}
+
+// The patch is blurred once per blur and corner radius; a frame drawing the
+// same shadow again reuses it with identical pixels, also after the frame's
+// allocation scope retires.
+fn test_rounded_shadow_patch_is_reused_across_frames() {
+	shape := C.VoxGraphiteShape{ matrix: [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!, rect: [f32(40), 40, 600,
+		300, 12, 12, 12, 12, 12, 12, 12, 12]!, fill: 10, thickness: 20, anti_alias: 1,
+		has_float_color: 1, float_color: [f32(0), 0, 0, f32(0.3)]! }
+	mut first := []u8{len: 700 * 400 * 4}
+	mut scratch := platform.begin_thread_scratch('shadow frame')
+	assert draw(first.data, 700, 400, 700 * 4, 0, &shape) == 1
+	scratch.finish()
+	cached := rounded_shadow_patch_cache.entries.len
+	assert cached > 0
+	mut second := []u8{len: 700 * 400 * 4}
+	assert draw(second.data, 700, 400, 700 * 4, 0, &shape) == 1
+	assert rounded_shadow_patch_cache.entries.len == cached
+	assert first == second
+	assert first.any(it != 0)
 }
