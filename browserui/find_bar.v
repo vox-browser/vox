@@ -23,9 +23,7 @@ pub fn (bar FindBar) action(name string) string {
 }
 
 pub fn (bar FindBar) status() string {
-	if bar.query == '' || !bar.searched { return '' }
-	if bar.total == 0 { return 'Not found' }
-	return '${bar.current} of ${bar.total}'
+	return find_status_text(bar.query, bar.searched, bar.current, bar.total)
 }
 
 // elements floats a compact panel at the document's top-right corner.
@@ -37,9 +35,9 @@ pub fn (bar FindBar) elements(width f64, top f64) []ui.Element {
 		...ui.view('find-bar', ui.rect(x, top + 6, panel_width, 36), ui.BoxStyle{ bg: 0xf7f7f7, radius: 8, border_left: 1, border_top: 1, border_right: 1, border_bottom: 1, border_color: 0xadadad }, [
 			ui.Element{
 				...ui.text_input(id: bar.input_id(), action_id: bar.action('change'), submit_id: bar.action('next'),
-					text: bar.query, hint_text: 'Find in page', multiline: false, autocorrect: false,
+					text: bar.query, hint_text: tr('find.hint'), multiline: false, autocorrect: false,
 					frame: ui.rect(8, 5, panel_width - 164, 26), text_style: ui.TextStyle{ size: 13 }) or { panic(err) }
-				accessibility_label: 'Find in page'
+				accessibility_label: tr('find.hint')
 			},
 			ui.label('find-status', bar.status(), ui.rect(panel_width - 150, 9, 64, 18), ui.TextStyle{ size: 11, color: status_color }),
 			ui.with_action(ui.button('find-previous', '‹', ui.rect(panel_width - 82, 5, 26, 26), ui.BoxStyle{ bg: 0xe4e4e4, radius: 4 }, ui.TextStyle{ size: 14 }), bar.action('previous')),
@@ -47,6 +45,6 @@ pub fn (bar FindBar) elements(width f64, top f64) []ui.Element {
 			ui.with_action(ui.button('find-close', '×', ui.rect(panel_width - 26, 5, 22, 26), ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 14 }), bar.action('close')),
 		])
 		accessibility_role: 'search'
-		accessibility_label: 'Find in page'
+		accessibility_label: tr('find.hint')
 	}]
 }

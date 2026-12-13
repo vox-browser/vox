@@ -122,7 +122,7 @@ fn (app &BrowserApp) browser_chrome_snapshot_path(resource_url string) string {
 	// Keep previous chrome layouts and debug-only diagnostics out of normal
 	// startup snapshots, while retaining the shared snapshots cache directory.
 	settings := browsersettings.current()
-	return cached_snapshot_path('${resource_url}\nui2-classic-chrome-v6:build=${browserui.build_timestamp}:custom-titles=${settings.enable_custom_tab_titles}:tab-coloring=${settings.enable_tab_coloring}:${app.chrome_debug}:${app.browser_tab_snapshot_key()}:zoom=${app.page_zoom}:bookmarks=${app.bookmark_bar_visible()}:${if app.bookmarks != unsafe { nil } {
+	return cached_snapshot_path('${resource_url}\nui2-classic-chrome-v6:locale=${browserui.ui_locale()}:build=${browserui.build_timestamp}:custom-titles=${settings.enable_custom_tab_titles}:tab-coloring=${settings.enable_tab_coloring}:${app.chrome_debug}:${app.browser_tab_snapshot_key()}:zoom=${app.page_zoom}:bookmarks=${app.bookmark_bar_visible()}:${if app.bookmarks != unsafe { nil } {
 		app.bookmarks.version
 	} else {
 		u64(0)
@@ -223,16 +223,16 @@ fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, book
 	// and optional bookmark bar. UI2 Element records are large to copy.
 	mut children := []ui.Element{cap: 9}
 	children << browserui.address_info_mark('address-info', ui.rect(78, tab_strip_height + 6, 18, 20), 0x888888)
-	children << ui.Element{ ...chrome_navigation_button('back', '‹', 5, chrome.back), tooltip: 'Back', accessibility_label: 'Back' }
-	children << ui.Element{ ...chrome_navigation_button('forward', '›', 27, chrome.forward), tooltip: 'Forward', accessibility_label: 'Forward' }
-	children << ui.Element{ ...chrome_navigation_button('reload', '↻', 49, chrome.reload), tooltip: 'Reload', accessibility_label: 'Reload' }
+	children << ui.Element{ ...chrome_navigation_button('back', '‹', 5, chrome.back), tooltip: browserui.tr('nav.back'), accessibility_label: browserui.tr('nav.back') }
+	children << ui.Element{ ...chrome_navigation_button('forward', '›', 27, chrome.forward), tooltip: browserui.tr('nav.forward'), accessibility_label: browserui.tr('nav.forward') }
+	children << ui.Element{ ...chrome_navigation_button('reload', '↻', 49, chrome.reload), tooltip: browserui.tr('nav.reload'), accessibility_label: browserui.tr('nav.reload') }
 	children << browserui.address_field(ui.rect(address_field_left, tab_strip_height + address_field_top,
 		address_width, address_field_height), chrome.address)
 	children << ui.Element{
 		...chrome_navigation_button('history', '◷', width - 32, true)
 		text_style:          chrome_history_text_style()
-		tooltip:             'History'
-		accessibility_label: 'History'
+		tooltip:             browserui.tr('menu.history')
+		accessibility_label: browserui.tr('menu.history')
 	}
 	children << ui.Element{
 		...ui.label('load-status', chrome.status, ui.rect(12, tab_strip_height + toolbar_height, width - 24, debug_status_height), ui.TextStyle{ color: 0x555555, size: 12 })
@@ -265,17 +265,7 @@ $if vox_ui2 ? {
 		app.native_address_bar = true
 		ui.install_embedded_keys(browser_ui_key)
 		ui.install_embedded_wheel(browser_ui_scroll)
-		ui.install_embedded_menus('Vox', [ui.Menu{
-			title: 'Browser'
-			items: [
-				ui.menu_item_with_shortcut('settings-open', 'Settings…', 'cmd+,'),
-				ui.menu_item('extensions-open', 'Extensions…'),
-				ui.menu_item_with_shortcut('history', 'History', 'cmd+y'),
-				ui.menu_item_with_shortcut('devtools-toggle', 'Developer Tools', 'cmd+alt+i'),
-				ui.menu_item_with_shortcut('devtools-inspect', 'Inspect Element', 'cmd+shift+c'),
-				ui.menu_item_with_shortcut('devtools-console', 'JavaScript Console', 'cmd+alt+j'),
-			]
-		}])
+		install_browser_menus()
 		app.start_browser_memory_chrome()
 		app.sync_browser_tab_loading_animation(chrome)
 		return ui.embedded_browser_control('address')
@@ -364,4 +354,20 @@ fn (mut app BrowserApp) activate_browser_chrome(action string) {
 		else { return }
 	}
 	request_browser_frame()
+}
+
+fn install_browser_menus() {
+	$if vox_ui2 ? {
+		ui.install_embedded_menus('Vox', [ui.Menu{
+			title: browserui.tr('menu.browser')
+			items: [
+				ui.menu_item_with_shortcut('settings-open', browserui.tr('menu.settings'), 'cmd+,'),
+				ui.menu_item('extensions-open', browserui.tr('menu.extensions')),
+				ui.menu_item_with_shortcut('history', browserui.tr('menu.history'), 'cmd+y'),
+				ui.menu_item_with_shortcut('devtools-toggle', browserui.tr('menu.devtools'), 'cmd+alt+i'),
+				ui.menu_item_with_shortcut('devtools-inspect', browserui.tr('menu.inspect'), 'cmd+shift+c'),
+				ui.menu_item_with_shortcut('devtools-console', browserui.tr('menu.console'), 'cmd+alt+j'),
+			]
+		}])
+	}
 }

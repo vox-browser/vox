@@ -15,20 +15,16 @@ pub mut:
 pub fn (notice UpdateNotice) elements(current string) ui.Element {
 	return ui.Element{
 		...ui.view('update-root', ui.rect(0, 0, update_notice_width, update_notice_height), ui.BoxStyle{ bg: 0xf7f7f7 }, [
-			ui.label('update-heading', 'Vox update available', ui.rect(24, 20, 412, 28), ui.TextStyle{ size: 18 }),
-			ui.label('update-version', 'Version ${notice.latest} is available (installed: ${current}).', ui.rect(24, 58, 412, 22), ui.TextStyle{ size: 13 }),
-			ui.label('update-help', 'OK opens vox-browser.org in your default browser', ui.rect(24, 90, 412, 22), ui.TextStyle{ size: 13 }),
-			ui.label('update-quit-help', 'and closes this version of Vox.', ui.rect(24, 112, 412, 22), ui.TextStyle{ size: 13 }),
-			ui.label('update-error', if notice.open_failed {
-				'Could not open your browser. Try OK again.'
-			} else {
-				''
-			}, ui.rect(24, 142, 412, 22), ui.TextStyle{ size: 12, color: 0xb42318 }),
-			ui.with_native_style(ui.button('update-later', 'Later', ui.rect(254, 176, 86, 28), ui.BoxStyle{}, ui.TextStyle{ size: 13 })),
+			ui.label('update-heading', tr('update.title'), ui.rect(24, 20, 412, 28), ui.TextStyle{ size: 18 }),
+			ui.label('update-version', update_version_text(notice.latest, current), ui.rect(24, 58, 412, 22), ui.TextStyle{ size: 13 }),
+			ui.label('update-help', tr('update.help'), ui.rect(24, 90, 412, 22), ui.TextStyle{ size: 13 }),
+			ui.label('update-quit-help', tr('update.quit-help'), ui.rect(24, 112, 412, 22), ui.TextStyle{ size: 13 }),
+			ui.label('update-error', if notice.open_failed { tr('update.error') } else { '' }, ui.rect(24, 142, 412, 22), ui.TextStyle{ size: 12, color: 0xb42318 }),
+			ui.with_native_style(ui.button('update-later', tr('update.later'), ui.rect(254, 176, 86, 28), ui.BoxStyle{}, ui.TextStyle{ size: 13 })),
 			ui.with_native_style(ui.button('update-ok', 'OK', ui.rect(350, 176, 86, 28), ui.BoxStyle{}, ui.TextStyle{ size: 13 })),
 		])
 		accessibility_role:  'dialog'
-		accessibility_label: 'Vox update available'
+		accessibility_label: tr('update.title')
 	}
 }
 

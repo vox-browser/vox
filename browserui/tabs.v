@@ -59,7 +59,7 @@ pub fn tab_loading_icon(index int, frame int) ui.Element {
 	return ui.Element{
 		...ui.view(tab_loading_icon_id(index), ui.rect(tab_icon_x, 4, 16, 16), ui.BoxStyle{ transparent: true }, [])
 		vector: tab_loading_vector(frame)
-		accessibility_label: 'Loading'
+		accessibility_label: tr('tab.loading')
 	}
 }
 
@@ -80,8 +80,8 @@ $if vox_ui2 ? {
 
 fn tab_context_menu(tab Tab) []ui.MenuEntry {
 	mut entries := []ui.MenuEntry{}
-	if tab.color_action != '' { entries << ui.MenuEntry{ id: tab.color_action, title: 'Tab Color…' } }
-	if tab.rename_action != '' { entries << ui.MenuEntry{ id: tab.rename_action, title: 'Rename Tab…' } }
+	if tab.color_action != '' { entries << ui.MenuEntry{ id: tab.color_action, title: tr('tab.color.menu') } }
+	if tab.rename_action != '' { entries << ui.MenuEntry{ id: tab.rename_action, title: tr('tab.rename.menu') } }
 	return entries
 }
 
@@ -111,11 +111,11 @@ pub fn tab_fill(color browsertabs.TabColor, selected bool) u32 {
 }
 
 pub fn tab_color_rows(selected browsertabs.TabColor) []MenuRow {
-	mut rows := [MenuRow{ text: 'Tab Color', group: true }]
+	mut rows := [MenuRow{ text: tr('tab.color.group'), group: true }]
 	for color in [browsertabs.TabColor.none, .red, .orange, .yellow, .green, .blue, .purple, .pink] {
 		rows << MenuRow{
 			id: 'tab-color-${color}'
-			text: if color == .none { 'Default' } else { color.str().title() }
+			text: if color == .none { tr('tab.color.default') } else { tab_color_text(color.str()) }
 			checked: color == selected
 		}
 	}
@@ -199,7 +199,7 @@ fn classic_caption_buttons() []ui.Element {
 	mut buttons := []ui.Element{cap: 3}
 	$if macos {
 		for index, action in ['close', 'minimize', 'fullscreen'] {
-			label := ['Close window', 'Minimize window', 'Toggle Full Screen'][index]
+			label := tr(['window.mac-close', 'window.mac-minimize', 'window.fullscreen'][index])
 			buttons << ui.Element{
 				...ui.button('window-${action}', ['×', '−', '⤢'][index],
 					ui.rect(8 + f64(index) * 18, 7.5, 14, 14),
@@ -213,8 +213,8 @@ fn classic_caption_buttons() []ui.Element {
 			buttons << ui.Element{
 				...ui.button('window-${action}', '', ui.rect(10 + f64(index) * 16, 8, 12, 12),
 					ui.BoxStyle{ bg: colors[index], radius: 6 }, ui.TextStyle{})
-				tooltip:             '${action} window'
-				accessibility_label: '${action} window'
+				tooltip:             window_button_text(action)
+				accessibility_label: window_button_text(action)
 			}
 		}
 	}
@@ -261,8 +261,8 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 				points: tab_cross_glyph(8, 8, if windows_style { 12 } else { 10 }, 1.25, math.pi / 4)
 				fill:   tab_glyph
 			}
-			tooltip:             'Close ${tab.title}'
-			accessibility_label: 'Close ${tab.title}'
+			tooltip:             close_tab_text(tab.title)
+			accessibility_label: close_tab_text(tab.title)
 		}
 		content << if windows_style { windows_glyph_button(close) } else { close }
 		// The selected tab opens into the toolbar. An inactive tab's lighter
@@ -314,8 +314,8 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 			points: tab_cross_glyph(14, band + 8, if windows_style { 14 } else { 11 }, 1.4, 0)
 			fill:   tab_glyph
 		}
-		tooltip:             'New tab'
-		accessibility_label: 'New tab'
+		tooltip:             tr('tab.new')
+		accessibility_label: tr('tab.new')
 	}
 	children << if windows_style { windows_glyph_button(new_button) } else { new_button }
 	background := if windows_style {

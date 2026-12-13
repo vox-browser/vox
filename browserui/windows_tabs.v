@@ -67,10 +67,10 @@ fn windows_caption_buttons(width f64, maximized bool) []ui.Element {
 	for i, action in ['close', 'zoom', 'minimize'] {
 		label := match action {
 			'zoom' {
-				if maximized { 'Restore' } else { 'Maximize' }
+				if maximized { tr('window.restore') } else { tr('window.maximize') }
 			}
-			'close' { 'Close' }
-			else { 'Minimize' }
+			'close' { tr('window.win-close') }
+			else { tr('window.win-minimize') }
 		}
 		frame := ui.rect(width - (i + 1) * 46, 0, 46, windows_strip_height)
 		buttons << windows_glyph_button(ui.Element{

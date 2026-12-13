@@ -32,8 +32,8 @@ pub fn status_bar(frame ui.Rect, footer string, memory string, options StatusBar
 			...ui.label('build-time', build_time_label,
 				ui.rect(frame.width - 280, 0, 128, frame.height),
 				ui.TextStyle{ color: 0x555555, size: 12, align: .right })
-			tooltip: 'Build time (UTC)'
-			accessibility_label: 'Build time (UTC)'
+			tooltip: tr('status.build-time')
+			accessibility_label: tr('status.build-time')
 		},
 		ui.label('memory', memory, ui.rect(frame.width - 140, 0, 128, frame.height),
 			ui.TextStyle{ color: 0x555555, size: 12, align: .right }),

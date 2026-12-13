@@ -1,6 +1,8 @@
 module main
 
 import browsersettings
+import browserui
+import loader
 import gg
 import platform
 import ui
@@ -9,12 +11,14 @@ enum BrowserSettingsSection {
 	tabs
 	extensions
 	proxy
+	languages
 	advanced
 }
 
 struct BrowserSettingsUI {
 mut:
 	open           bool
+	languages      string
 	section        BrowserSettingsSection
 	proxy_draft    browsersettings.Proxy
 	proxy_baseline browsersettings.Proxy
@@ -36,10 +40,11 @@ fn is_browser_settings_shortcut(key gg.KeyCode, modifier gg.Modifier) bool {
 
 fn (section BrowserSettingsSection) title() string {
 	return match section {
-		.tabs { 'Tabs' }
-		.extensions { 'Extensions' }
-		.proxy { 'Proxy' }
-		.advanced { 'Advanced' }
+		.tabs { browserui.tr('settings.tabs') }
+		.extensions { browserui.tr('settings.extensions') }
+		.proxy { browserui.tr('settings.proxy-section') }
+		.languages { browserui.tr('settings.languages') }
+		.advanced { browserui.tr('settings.advanced') }
 	}
 }
 
@@ -48,10 +53,11 @@ fn browser_settings_sidebar(section BrowserSettingsSection) ui.TabBarConfig {
 		id: browser_settings_sidebar_id
 		frame: ui.rect(10, 16, browser_settings_sidebar_width - 20, browser_settings_height - 32)
 		items: [
-			ui.TabBarItem{ id: 'tabs', label: 'Tabs', icon: 'square.stack.3d.up' },
-			ui.TabBarItem{ id: 'extensions', label: 'Extensions', icon: 'rectangle.grid.2x2' },
-			ui.TabBarItem{ id: 'proxy', label: 'Proxy', icon: 'globe' },
-			ui.TabBarItem{ id: 'advanced', label: 'Advanced', icon: 'slider.horizontal.3' },
+			ui.TabBarItem{ id: 'tabs', label: browserui.tr('settings.tabs'), icon: 'square.stack.3d.up' },
+			ui.TabBarItem{ id: 'extensions', label: browserui.tr('settings.extensions'), icon: 'rectangle.grid.2x2' },
+			ui.TabBarItem{ id: 'proxy', label: browserui.tr('settings.proxy-section'), icon: 'globe' },
+			ui.TabBarItem{ id: 'languages', label: browserui.tr('settings.languages'), icon: 'character.book.closed' },
+			ui.TabBarItem{ id: 'advanced', label: browserui.tr('settings.advanced'), icon: 'slider.horizontal.3' },
 		]
 		state: ui.TabBarState{ selected: section.str() }
 		position: .left
@@ -97,9 +103,9 @@ fn browser_settings_tabs_elements(draft browsersettings.Proxy) []ui.Element {
 	style := ui.TextStyle{ size: 13 }
 	return [
 		browser_settings_card('settings-tabs-card', 90, [
-			ui.checkbox('settings-tab-coloring', 'Enable tab coloring', draft.enable_tab_coloring, ui.rect(14, 11, 472, 26), style),
+			ui.checkbox('settings-tab-coloring', browserui.tr('settings.tab-coloring'), draft.enable_tab_coloring, ui.rect(14, 11, 472, 26), style),
 			ui.view('settings-tabs-divider', ui.rect(14, 44, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
-			ui.checkbox('settings-custom-tab-titles', 'Enable custom tab titles', draft.enable_custom_tab_titles, ui.rect(14, 53, 472, 26), style),
+			ui.checkbox('settings-custom-tab-titles', browserui.tr('settings.custom-titles'), draft.enable_custom_tab_titles, ui.rect(14, 53, 472, 26), style),
 		]),
 	]
 }
@@ -109,16 +115,16 @@ fn browser_settings_proxy_elements(draft browsersettings.Proxy) []ui.Element {
 	help := ui.TextStyle{ size: 12, color: 0x525a66 }
 	return [
 		browser_settings_card('settings-proxy-card', 190, [
-			ui.checkbox('settings-enabled', 'Use SOCKS5 proxy', draft.enabled, ui.rect(14, 11, 472, 26), style),
-			ui.label('settings-host-label', 'Host', ui.rect(14, 51, 342, 20), style),
-			ui.label('settings-port-label', 'Port', ui.rect(370, 51, 116, 20), style),
-			browser_settings_input('settings-host', draft.host, '127.0.0.1', 'SOCKS5 proxy host', ui.rect(14, 73, 342, 26), draft.enabled),
-			browser_settings_input('settings-port', draft.port, '1080', 'SOCKS5 proxy port', ui.rect(370, 73, 116, 26), draft.enabled),
-			ui.label('settings-sites-label', 'Only for these sites', ui.rect(14, 119, 472, 20), style),
+			ui.checkbox('settings-enabled', browserui.tr('settings.proxy'), draft.enabled, ui.rect(14, 11, 472, 26), style),
+			ui.label('settings-host-label', browserui.tr('settings.host'), ui.rect(14, 51, 342, 20), style),
+			ui.label('settings-port-label', browserui.tr('settings.port'), ui.rect(370, 51, 116, 20), style),
+			browser_settings_input('settings-host', draft.host, '127.0.0.1', browserui.tr('settings.a11y.host'), ui.rect(14, 73, 342, 26), draft.enabled),
+			browser_settings_input('settings-port', draft.port, '1080', browserui.tr('settings.a11y.port'), ui.rect(370, 73, 116, 26), draft.enabled),
+			ui.label('settings-sites-label', browserui.tr('settings.sites'), ui.rect(14, 119, 472, 20), style),
 			browser_settings_input('settings-sites', draft.sites, 'example.com, another.org', 'Only use SOCKS5 proxy for these sites. Leave empty for all sites.', ui.rect(14, 141, 472, 26), draft.enabled),
 		]),
 		ui.label('settings-sites-help', 'Includes subdomains. Separate with commas or leave empty for all sites.', ui.rect(24, 269, 500, 20), help),
-		ui.label('settings-help', 'Other sites connect directly. Proxied DNS uses SOCKS5.', ui.rect(24, 289, 500, 20), help),
+		ui.label('settings-help', browserui.tr('settings.other-direct'), ui.rect(24, 289, 500, 20), help),
 		ui.label('settings-request-help', 'Proxy details save when you leave this section and apply to new requests.', ui.rect(24, 309, 500, 20), help),
 	]
 }
@@ -128,8 +134,8 @@ fn browser_settings_advanced_elements(draft browsersettings.Proxy) []ui.Element 
 	help := ui.TextStyle{ size: 12, color: 0x525a66 }
 	return [
 		browser_settings_card('settings-advanced-card', 262, [
-			ui.checkbox('settings-gpu-canvas', 'GPU-accelerated scrolling', !draft.disable_gpu_canvas, ui.rect(14, 10, 472, 24), style),
-			ui.label('settings-gpu-canvas-help', 'Turn off if scrolled pages show drawing errors.', ui.rect(34, 36, 452, 20), help),
+			ui.checkbox('settings-gpu-canvas', browserui.tr('settings.gpu'), !draft.disable_gpu_canvas, ui.rect(14, 10, 472, 24), style),
+			ui.label('settings-gpu-canvas-help', browserui.tr('settings.gpu-help'), ui.rect(34, 36, 452, 20), help),
 			ui.view('settings-advanced-divider', ui.rect(14, 65, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
 			ui.checkbox('settings-libjs', 'Use LibJS after background compilation (experimental)', draft.javascript_engine == 'libjs', ui.rect(14, 75, 472, 24), style),
 			ui.label('settings-libjs-help', 'Restart Vox to apply. JavaScriptCore is the default.', ui.rect(34, 101, 452, 20), help),
@@ -149,9 +155,10 @@ fn (state &BrowserSettingsUI) elements() ui.Element {
 		.tabs { browser_settings_tabs_elements(browsersettings.current()) }
 		.extensions { state.extensions.elements() }
 		.proxy { browser_settings_proxy_elements(state.proxy_draft) }
+		.languages { browser_language_elements() }
 		.advanced { browser_settings_advanced_elements(browsersettings.current()) }
 	}
-	message := if state.section == .proxy { state.proxy_error } else { state.error }
+	message := browsersettings.localize_error(browserui.ui_locale(), if state.section == .proxy { state.proxy_error } else { state.error })
 	mut content := [
 		ui.Element{
 			...ui.label('settings-heading', state.section.title(), ui.rect(24, 18, 500, 30), ui.TextStyle{ size: 20, bold: true })
@@ -227,7 +234,7 @@ fn show_browser_settings_section(section BrowserSettingsSection) {
 
 fn refresh_browser_settings() {
 	$if vox_ui2 ? {
-		ui.show_embedded_panel('settings', 'Vox Settings', browser_settings_width, browser_settings_height, browser_settings_ui.elements())
+		ui.show_embedded_panel('settings', browserui.tr('settings.title'), browser_settings_width, browser_settings_height, browser_settings_ui.elements())
 	}
 	if address_bar_owner.app != unsafe { nil } {
 		mut app := address_bar_owner.app.active_browser_tab()
@@ -326,6 +333,21 @@ fn browser_settings_event(event string) {
 		refresh_browser_settings()
 		return
 	}
+	if state.section == .languages && event == 'settings-language-apply' {
+		value := ui.text('settings-languages').clone()
+		browsersettings.save(browsersettings.Proxy{ ...browsersettings.current(), languages: value }) or {
+			state.error = err.msg()
+			refresh_browser_settings()
+			ui.set_text('settings-languages', value)
+			return
+		}
+		state.error = ''
+		apply_preferred_languages()
+		install_browser_menus()
+		refresh_browser_settings()
+		ui.set_text('settings-languages', browsersettings.current().languages)
+		return
+	}
 	if state.section == .extensions && event.starts_with('extensions-') {
 		state.extensions.handle_event(event)
 		return
@@ -394,4 +416,40 @@ fn (app &BrowserApp) browser_settings_overlay(width int, height int) []ui.Elemen
 			if height > browser_settings_height { browser_settings_height } else { height }), 0xffffff,
 			.both, [browser_settings_ui.elements()]),
 	])]
+}
+
+fn apply_preferred_languages() {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	mut state := unsafe { browser_settings_ui }
+	value := browsersettings.current().languages
+	state.languages = value.clone()
+	languages := if value == '' { []string{} } else { value.split(', ') }
+	browserui.set_preferred_languages(languages)
+	if languages.len == 0 && !loader.is_initialized() { return }
+	if !loader.is_initialized() { loader.initialize() }
+	mut resource := loader.ResourceLoader.the()
+	resource.set_preferred_languages(if languages.len == 0 { ['en-US'] } else { languages }) or { eprintln(err) }
+}
+
+fn browser_language_elements() []ui.Element {
+	return [
+		browser_settings_card('settings-languages-card', 120, [
+			ui.Element{
+				...ui.text_input(
+					id: 'settings-languages'
+					submit_id: 'settings-language-apply'
+					text: browsersettings.current().languages
+					hint_text: 'fa, en-US'
+					autocorrect: false
+					frame: ui.rect(14, 12, 370, 28)
+					text_style: ui.TextStyle{ size: 13 }
+				) or { panic(err) }
+				accessibility_label: browserui.tr('settings.a11y.languages')
+			},
+			browser_settings_button('settings-language-apply', browserui.tr('settings.apply'), 390, 12, 96),
+			ui.label('settings-languages-help', browserui.tr('settings.languages-help'),
+				ui.rect(14, 52, 472, 40), ui.TextStyle{ size: 12, color: 0x525a66 }),
+		]),
+	]
 }

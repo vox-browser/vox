@@ -3,6 +3,7 @@ module main
 import browserextensions
 import browsersettings
 import gg
+import loader
 import os
 import time
 
@@ -87,6 +88,18 @@ fn test_ui2_settings_save_automatically_and_keep_the_last_valid_proxy() {
 		assert C.native_test_settings_cycle_tab(ui.embedded_browser_control('settings-heading'), 0) != 0
 		assert ui.text('settings-heading') == 'Tabs'
 
+		click_settings_section(.languages)
+		ui.set_text('settings-languages', 'en-us, fr')
+		C.native_test_chrome_click(ui.embedded_browser_control('settings-language-apply'))
+		assert browsersettings.current().languages == 'en-US, fr'
+		assert loader.ResourceLoader.the().preferred_languages() == ['en-US', 'fr']
+		ui.set_text('settings-languages', 'e2')
+		C.native_test_chrome_click(ui.embedded_browser_control('settings-language-apply'))
+		assert ui.text('settings-error') != ''
+		assert browsersettings.current().languages == 'en-US, fr'
+		ui.set_text('settings-languages', '')
+		C.native_test_chrome_click(ui.embedded_browser_control('settings-language-apply'))
+		assert loader.ResourceLoader.the().preferred_languages() == ['en-US']
 		click_settings_section(.proxy)
 		host := ui.embedded_browser_control('settings-host')
 		assert C.native_test_chrome_enabled(host) == 0
