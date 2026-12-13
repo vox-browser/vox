@@ -57,7 +57,11 @@ fn (mut c LegacyCascadedPropertyEntries) revert_layer_property(property_id Prope
 	mut entries := c.properties_[property_id] or { return }
 	mut filtered := []CascadedPropertiesEntry{}
 	for entry in entries {
-		if entry.property.property_id == property_id && entry.property.important == important && option_string_equal(entry.layer_name, layer_name) {
+		// The default layer revert targets document author rules. An identically
+		// named layer in a shadow tree or another origin is independent.
+		if entry.origin == .author && entry.source_shadow_root == none
+			&& entry.property.property_id == property_id && entry.property.important == important
+			&& option_string_equal(entry.layer_name, layer_name) {
 			continue
 		}
 		filtered << entry
@@ -267,10 +271,20 @@ fn test_entry_chain_reverts_preserve_important_origin_layer_and_shadow_source() 
  chain.set_property(.width,second,.yes,.author,'b',voidptr(first),none)
  baseline.set_property(.width,first,.no,.author,'b',voidptr(second),shadow)
  chain.set_property(.width,first,.no,.author,'b',voidptr(second),shadow)
+ baseline.set_property(.width,first,.no,.author,'a',voidptr(second),none)
+ chain.set_property(.width,first,.no,.author,'a',voidptr(second),none)
  chain_probe_assert_equivalent(baseline,chain)
+ assert entry_storage_snapshot(chain,.width).len==10
  baseline.revert_layer_property(.width,.no,'a')
  chain.revert_layer_property(.width,.no,'a')
  chain_probe_assert_equivalent(baseline,chain)
+ remaining:=entry_storage_snapshot(chain,.width)
+ assert remaining.len==9
+ for entry in remaining {
+  if (entry.layer_name or { '' }) == 'a' {
+   assert entry.source_shadow_root != none
+  }
+ }
  baseline.revert_property(.width,.no,.author)
  chain.revert_property(.width,.no,.author)
  chain_probe_assert_equivalent(baseline,chain)
