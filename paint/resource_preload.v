@@ -171,6 +171,29 @@ fn (mut app BrowserApp) prime_backgrounds_during_initial_style(width f64, height
 	jobs = visit.jobs
 }
 
+fn early_hacker_news_background(address string) bool {
+	return address.starts_with('https://news.ycombinator.com/')
+}
+
+// A deferred first layout can compute the cascade while selecting fonts.
+// Start the first visible background at that point. The normal paint resource
+// pass still handles the rest and coalesces any pending request.
+fn (mut app BrowserApp) prepare_initial_fonts_and_background() {
+	if disable_initial_background_preload || !app.document_paints_natively()
+		|| app.document.layout_root != unsafe { nil } || retain_post_style_background_preload
+		|| !early_hacker_news_background(app.document.url.serialize()) {
+		layout.prepare_initial_document_fonts(app.document)
+		return
+	}
+	mut visit := InitialBackgroundStyleVisit{
+		app: app
+		next: app.document.document_element() or { unsafe { nil } }
+		found: InitialBackgroundPreloads{limit: 1}
+	}
+	layout.prepare_initial_document_fonts(app.document,
+		visitor: css.StyleUpdateVisitor{context: voidptr(&visit), visit: initial_background_style_visit})
+}
+
 fn (mut app BrowserApp) prime_initial_paint_resources(width f64, height f64) {
 	if !app.document_paints_natively() || app.document == unsafe { nil }
 		|| app.document.layout_root != unsafe { nil } { return }
@@ -181,7 +204,9 @@ fn (mut app BrowserApp) prime_initial_paint_resources(width f64, height f64) {
 	}
 	if !disable_initial_background_preload {
 		limit := if disable_extended_initial_image_preloads { 4 } else { initial_image_preload_limit - jobs.len }
-		if !retain_post_style_background_preload && old_reddit_subreddit_listing(app.document.url.serialize()) {
+		document_url := app.document.url.serialize()
+		if !retain_post_style_background_preload && (early_hacker_news_background(document_url)
+			|| old_reddit_subreddit_listing(document_url)) {
 			app.prime_backgrounds_during_initial_style(width, height, limit, mut jobs)
 		} else {
 			layout.prepare_initial_resource_styles(app.document, width, height)

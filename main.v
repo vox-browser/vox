@@ -3834,7 +3834,7 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 		&& !app.document.layout_is_up_to_date() && !app.initial_text_fonts_are_loading() {
 		// Loaded metrics can change font selection in the already computed
 		// styles. Settle those new requests before constructing capture geometry.
-		layout.prepare_initial_document_fonts(app.document)
+		app.prepare_initial_fonts_and_background()
 		if processmetrics.instructions_enabled() && app.initial_text_fonts_are_loading() {
 			eprintln('Vox initial font layout: requested another style-dependent face batch')
 		}

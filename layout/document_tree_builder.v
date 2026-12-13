@@ -340,7 +340,7 @@ fn prepare_document_for_layout(document &dom.Document) {
 // Prepare the same document/style inputs as a first layout without producing
 // geometry. Native navigation can return to its task queue after this step;
 // forced DOM geometry queries retain the ordinary installed layout hook.
-pub fn prepare_initial_document_fonts(document &dom.Document) {
+pub fn prepare_initial_document_fonts(document &dom.Document, options InitialResourceStyleOptions) {
 	mut font_policy := platform.begin_layout_font_policy_scope()
 	defer { font_policy.finish() }
 	mut allocations := document.enter_native_storage()
@@ -350,7 +350,7 @@ pub fn prepare_initial_document_fonts(document &dom.Document) {
 	prepare_document_style_inputs(document)
 	install_document_layout_hook(document)
 	mut owner := unsafe { &dom.Document(document) }
-	owner.update_style()
+	options.update_style(mut owner)
 	// Start only faces selected by rendered text, without building throwaway
 	// fallback geometry. Metric-only font queries intentionally do not fetch.
 	computer := css.css_style_computer_for(document).font_computer()
