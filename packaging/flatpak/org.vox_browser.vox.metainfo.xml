@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.vox_browser.vox</id>
+  <launchable type="desktop-id">org.vox_browser.vox.desktop</launchable>
+  <provides><binary>vox</binary></provides>
+  <name>Vox</name>
+  <summary>Browse the web with the Vox rendering engine</summary>
+  <description><p>Vox is a web browser written in V with a native rendering engine, tabbed browsing and bookmarks.</p></description>
+  <project_license>GPL-2.0-or-later</project_license>
+  <metadata_license>CC0-1.0</metadata_license>
+  <developer id="org.vox_browser"><name>Vox contributors</name></developer>
+  <url type="homepage">https://vox-browser.org</url>
+  <url type="bugtracker">https://github.com/vox-browser/vox/issues</url>
+</component>

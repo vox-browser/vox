@@ -232,6 +232,9 @@ def main():
     manifest = json.loads(package.with_name(package.name + '.json').read_text())
     verify_package_manifest(manifest, args.expected_commit, architecture)
     validate_package(source, reports, package, manifest, args.distribution, guarded, environment)
+    if args.distribution == 'debian':
+        guarded([sys.executable, Path(__file__).with_name('package_linux_formats.py'), package,
+                 '--expected-commit', args.expected_commit], 'linux-archive')
     (output / (architecture + '-toolchain.json')).write_text(json.dumps(dict(
         source_commit=args.expected_commit, v_revision=V_REVISION, vc_revision=VC_REVISION,
         ui_revision=UI_REVISION, compiler_sha256=digest(compiler / 'v'),

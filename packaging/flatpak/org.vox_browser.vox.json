@@ -1,0 +1,17 @@
+{
+    "app-id": "org.vox_browser.vox",
+    "runtime": "org.gnome.Platform",
+    "runtime-version": "51",
+    "sdk": "org.gnome.Sdk",
+    "command": "vox",
+    "finish-args": [
+        "--share=ipc", "--share=network", "--socket=x11",
+        "--socket=pulseaudio", "--device=dri", "--filesystem=xdg-download"
+    ],
+    "modules": [{
+        "name": "vox",
+        "buildsystem": "simple",
+        "sources": [{"type": "dir", "path": "payload"}],
+        "build-commands": ["cp -a usr/. /app/", "/app/bin/vox --headless-smoke"]
+    }]
+}

@@ -1,0 +1,12 @@
+name: vox
+version: '@VERSION@'
+summary: Vox web browser
+description: |
+  A web browser written in V with its own rendering engine.
+base: core24
+architectures: [@ARCH@]
+confinement: classic
+grade: devel
+apps:
+  vox:
+    command: usr/lib/vox/vox
