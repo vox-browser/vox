@@ -29,8 +29,9 @@ static int check(const char *name, const char *url, const char *bundle,
     Response response = {0};
     char error[CURL_ERROR_SIZE] = {0};
     int protocol = 0;
+    bool tls_connect_timed_out = false;
     int result = vox_resource_curl_fetch(url, "", bundle, "Vox HTTPS test", NULL,
-        &response, scope, header, body, error, false, &protocol);
+        &response, scope, header, body, error, false, &protocol, &tls_connect_timed_out);
     vox_resource_scope_release(scope);
     printf("%s: result=%d expected=%d bytes=%llu protocol=%d\n", name, result,
            expected, (unsigned long long)response.bytes, protocol);

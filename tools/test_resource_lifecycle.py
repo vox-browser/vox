@@ -80,8 +80,9 @@ int test_fetch(void *scope, const char *url, void *owner) {
     atomic_store(&probe->phase, 2);
     char error_buffer[CURL_ERROR_SIZE] = {0};
     int protocol = 0;
+    bool tls_connect_timed_out = false;
     int result = vox_resource_curl_fetch(url, "", "", "Vox lifecycle test", NULL,
-        owner, scope, test_header, test_body, error_buffer, true, &protocol);
+        owner, scope, test_header, test_body, error_buffer, true, &protocol, &tls_connect_timed_out);
     vox_resource_release_slot();
     atomic_store(&probe->phase, 3);
     return result;

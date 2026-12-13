@@ -36,8 +36,9 @@ static void *run_requests(void *unused) {
         fail_easy = attempt == 1;
         char error[CURL_ERROR_SIZE] = {0};
         int protocol = -1;
+        bool tls_connect_timed_out = false;
         int code = vox_resource_curl_fetch("unsupported-vox-fixture://local", "", "", "Vox test",
-            NULL, NULL, scope, receive, receive, error, false, &protocol);
+            NULL, NULL, scope, receive, receive, error, false, &protocol, &tls_connect_timed_out);
         assert(code == (fail_easy ? CURLE_OUT_OF_MEMORY : CURLE_UNSUPPORTED_PROTOCOL));
         // Both failed initialization and completed transfers retire their native
         // cache here. A TLS destructor would defer cleanup until thread exit.
