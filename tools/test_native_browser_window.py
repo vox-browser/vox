@@ -10,7 +10,6 @@ def main():
     source = (repo / "native_capture_darwin.m").read_text()
     functions = []
     for signature in (
-        "static void native_consider_largest_view(",
         "static NSView *native_browser_view(",
         "static void native_mark_browser_redraw(",
         "static void native_request_browser_redraw(",

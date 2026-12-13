@@ -41,7 +41,17 @@ int main(void) { @autoreleasepool {
         assert(selected.bounds.size.width == 800 && selected.bounds.size.height == 600);
     }
     NSApp = original;
+    // A YouTube results list can be taller than the viewport and larger
+    // in area. Its document width must never feed back into chrome layout.
+    NSScrollView *results = [[NSScrollView alloc] initWithFrame:NSMakeRect(24, 60, 752, 480)];
+    results.documentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 752, 2200)];
+    [browser.contentView addSubview:results];
+    assert(native_browser_view() == browser.contentView);
+    [browser setContentSize:NSMakeSize(1218, 1060)];
+    assert(native_browser_view() == browser.contentView);
+    assert(native_browser_view().bounds.size.width == 1218);
+    assert(native_browser_view().bounds.size.height == 1060);
     native_cached_browser_view = nil;
     [helper close]; [browser close];
-    puts("PASS browser window survives auxiliary key/main windows and content-view replacement");
+    puts("PASS browser window survives auxiliary key/main windows, content-view replacement and oversized scroll documents");
 } }

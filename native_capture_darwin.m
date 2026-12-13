@@ -106,21 +106,6 @@ void native_prevent_app_nap(void) {
 		                  reason:@"Ladybird V rendering"];
 }
 
-static void native_consider_largest_view(NSView *view, NSView **largest_view, CGFloat *largest_area) {
-	if (view == nil || [view isHidden]) {
-		return;
-	}
-	NSSize size = [view bounds].size;
-	CGFloat area = MAX(size.width, 0.0) * MAX(size.height, 0.0);
-	if (area > *largest_area) {
-		*largest_area = area;
-		*largest_view = view;
-	}
-	for (NSView *subview in [view subviews]) {
-		native_consider_largest_view(subview, largest_view, largest_area);
-	}
-}
-
 static NSView *native_browser_view(void) {
 	if (native_document_canvas) return native_document_canvas;
 	// Native field editors and app switching can make an auxiliary window key
@@ -141,15 +126,11 @@ static NSView *native_browser_view(void) {
 			}
 		}
 	}
-	// The sokol view can acquire zero-sized helper siblings after startup, so
-	// select and retain the largest drawable view instead of the last subview.
-	NSView *largest_view = nil;
-	CGFloat largest_area = 0.0;
-	native_consider_largest_view([window contentView], &largest_view, &largest_area);
-    // Startup and native controls can replace the content view while the old
-    // view still has positive bounds. Resolve against the live window tree.
-    native_cached_browser_view = largest_view;
-    return largest_view;
+	// Resolve the live content view on every lookup because startup can
+	// replace it. Scroll documents (e.g. YouTube results) can exceed the
+	// window's area, but their bounds never define the browser viewport.
+	native_cached_browser_view = [window contentView];
+	return native_cached_browser_view;
 }
 
 static void native_start_hidden_capture_host(NSWindow *window) {
