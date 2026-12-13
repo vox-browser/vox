@@ -24,8 +24,15 @@ const retain_tag_compound_style_sheet_invalidation = os.getenv('VOX_RETAIN_TAG_C
 struct StyleSheetTagInvalidationRule {
 	selector             Selector
 	style_sheet_for_rule ?&CSSStyleSheet
-	// Rules without a type: the pseudo-class features an element must have.
+}
+
+// Rules without a type that share their pseudo-class features (most are
+// `:first-child`, `:last-child`, `:empty` or `:hover`): an element is tested
+// for the features once per group.
+struct StyleSheetPseudoClassRuleGroup {
 	candidates dom.StyleInvalidationSet
+mut:
+	rules []StyleSheetTagInvalidationRule
 }
 
 struct StyleSheetPseudoElementInvalidationRule {
@@ -51,8 +58,10 @@ mut:
 	trailing_universal_rules                []StyleSheetTrailingUniversalInvalidationRule
 	// Keyed by the local name of the rightmost type selector.
 	tag_rules map[string][]StyleSheetTagInvalidationRule
-	// Rightmost compounds of pseudo-classes only, such as `.x :first-child`.
-	pseudo_class_rules []StyleSheetTagInvalidationRule
+	// Rightmost compounds of pseudo-classes only, such as `.x :first-child`,
+	// grouped by their features.
+	pseudo_class_groups      []StyleSheetPseudoClassRuleGroup
+	pseudo_class_group_index map[string]int
 }
 
 struct StyleSheetAnchorInvalidationRule {
@@ -417,10 +426,21 @@ fn (mut result StyleSheetInvalidationSet) add_matched_rule(rightmost_set Invalid
 		}
 		result.tag_rules[tag] = rules
 	} else {
-		result.pseudo_class_rules << StyleSheetTagInvalidationRule{
+		mut parts := properties.map('${int(it.type_)}:${it.value}:${int(it.pseudo_class)}')
+		parts.sort()
+		key := parts.join(' ')
+		rule := StyleSheetTagInvalidationRule{
 			selector: selector
 			style_sheet_for_rule: style_rule.parent_style_sheet
-			candidates: invalidation_set_to_dom(rightmost_set)
+		}
+		if index := result.pseudo_class_group_index[key] {
+			result.pseudo_class_groups[index].rules << rule
+		} else {
+			result.pseudo_class_group_index[key] = result.pseudo_class_groups.len
+			result.pseudo_class_groups << StyleSheetPseudoClassRuleGroup{
+				candidates: invalidation_set_to_dom(rightmost_set)
+				rules: [rule]
+			}
 		}
 	}
 	return true
@@ -438,26 +458,44 @@ fn style_sheet_element_matches_rule(element &dom.Element, rule &StyleSheetTagInv
 }
 
 fn (result &StyleSheetInvalidationSet) has_matched_rules() bool {
-	return result.tag_rules.len != 0 || result.pseudo_class_rules.len != 0
+	return result.tag_rules.len != 0 || result.pseudo_class_groups.len != 0
 }
 
+// Most elements of a document have no candidate rule. Selector matching
+// needs a scratch scope; open it only for an element that has one.
 fn style_sheet_element_matches_tag_rules(element &dom.Element, result &StyleSheetInvalidationSet, shadow_host ?&dom.Element, rule_shadow_root ?&dom.ShadowRoot) bool {
-	scratch := platform.begin_thread_scratch('stylesheet matched rule')
-	defer { scratch.finish() }
-	if result.tag_rules.len != 0 {
-		if rules := result.tag_rules[element.local_name()] {
-			for index in 0 .. rules.len {
-				if style_sheet_element_matches_rule(element, &rules[index], shadow_host, rule_shadow_root) {
-					return true
-				}
-			}
+	tag_rules := if result.tag_rules.len != 0 {
+		result.tag_rules[element.local_name()] or { []StyleSheetTagInvalidationRule{} }
+	} else {
+		[]StyleSheetTagInvalidationRule{}
+	}
+	mut first_group := -1
+	for index in 0 .. result.pseudo_class_groups.len {
+		if element.includes_properties_from_invalidation_set(result.pseudo_class_groups[index].candidates) {
+			first_group = index
+			break
 		}
 	}
-	for index in 0 .. result.pseudo_class_rules.len {
-		rule := &result.pseudo_class_rules[index]
-		if element.includes_properties_from_invalidation_set(rule.candidates)
-			&& style_sheet_element_matches_rule(element, rule, shadow_host, rule_shadow_root) {
+	if tag_rules.len == 0 && first_group < 0 { return false }
+	scratch := platform.begin_thread_scratch('stylesheet matched rule')
+	defer { scratch.finish() }
+	for index in 0 .. tag_rules.len {
+		if style_sheet_element_matches_rule(element, &tag_rules[index], shadow_host, rule_shadow_root) {
 			return true
+		}
+	}
+	if first_group < 0 { return false }
+	for index in first_group .. result.pseudo_class_groups.len {
+		group := &result.pseudo_class_groups[index]
+		if index != first_group
+			&& !element.includes_properties_from_invalidation_set(group.candidates) {
+			continue
+		}
+		for rule_index in 0 .. group.rules.len {
+			if style_sheet_element_matches_rule(element, &group.rules[rule_index], shadow_host,
+				rule_shadow_root) {
+				return true
+			}
 		}
 	}
 	return false
