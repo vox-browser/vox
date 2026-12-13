@@ -74222,3 +74222,18 @@ A sample of the compiled loop now puts about 30% of its time in the slow-step
 call and read dispatch (`native_slow_step`, `execute_native_dynamic`,
 `dispatch_short_call`, `native_property_step_at`); removing that needs the
 generated code to handle string receivers and intrinsic calls itself.
+
+### String loops in the browser
+
+A local page (`charCodeAt` loop and the Turnstile-style decode over 60,000
+characters, 80 rounds 40 ms apart under LibJS, fastest rounds read through
+the capture audit) measures these paths in the shipped configuration, where
+compiled code runs through the packaged `-O2` bulk runner. On the published
+bundle with today's string controls off (`VOX_LIBJS_SHAPED_STRING_PROTOTYPE_READS=0`,
+`VOX_LIBJS_DIRECT_STRING_BUILTINS=0`, `VOX_LIBJS_NATIVE_INTEGER_REMAINDER=0`)
+against on: 11.3 to 5.7 ms and 16.0 to 10.2 ms. `ddcab9e2c` adds packed bulk
+reads of `String.prototype` methods on primitive strings (the prototype keeps
+own-property records, not a shape); interleaved on a private build: 9.4–9.7 to
+5.2–6.2 ms and 16.9–17.4 to 11.1–13.9 ms. Test harnesses do not reproduce this
+configuration: fast-compiled test libraries run the bulk runner at `-O0`, where
+the packed read looked slower, and optimized test libraries do not use it.
