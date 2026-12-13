@@ -78,19 +78,31 @@ jobs:
             mingw-w64-x86_64-openssl mingw-w64-x86_64-freetype
             mingw-w64-x86_64-python mingw-w64-x86_64-python-pillow
             make git
-      - name: Build V for the shared shader validator
+      - name: Build pinned V for shader validation and native rendering
         id: windows_v
         shell: msys2 {0}
+        env:
+          # Match Linux CI. Newer Sokol loaders renamed glReadPixels without
+          # updating the Windows OpenGL readback helper in sokol_v.post.h.
+          V_REVISION: 082337f6c9adde9e3532a5c9d1fcbc4104f7d445
+          VC_REVISION: 34d104d0be4f1ae28bb3b307c036de1449c24f54
         run: |
           set -euo pipefail
           vox_v_toolchain="$(cygpath -u "$RUNNER_TEMP")/v"
-          git clone --depth 1 https://github.com/vlang/v.git "$vox_v_toolchain"
+          fetch_toolchain_source() {
+            git init -q "$3"
+            git -C "$3" fetch --depth 1 "$1" "$2"
+            git -C "$3" checkout --detach FETCH_HEAD
+          }
+          fetch_toolchain_source https://github.com/vlang/v.git "$V_REVISION" "$vox_v_toolchain"
+          fetch_toolchain_source https://github.com/vlang/vc.git "$VC_REVISION" "$vox_v_toolchain/vc"
+          make -C "$vox_v_toolchain" latest_tcc
           mkdir -p Build/windows-webgl
           gcc -municode -O2 -o Build/windows-webgl/guard.exe tools/windows_runtime_guard.c
           Build/windows-webgl/guard.exe 1200000 12288 \
             Build/windows-webgl/v-build.out Build/windows-webgl/v-build.err \
             "$(cygpath -w "$(command -v make)")" -C "$(cygpath -w "$vox_v_toolchain")" \
-            -j2 "VFLAGS=-memory-limit 10G" | tee Build/windows-webgl/v-build.json
+            -j2 local=1 "VFLAGS=-memory-limit 10G" | tee Build/windows-webgl/v-build.json
           cat Build/windows-webgl/v-build.out Build/windows-webgl/v-build.err
           echo "V_BIN=$(cygpath -m "$vox_v_toolchain/v.exe")" >> "$GITHUB_ENV"
       - name: Prepare verified native Mesa EGL/GLES
