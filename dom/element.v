@@ -5618,9 +5618,23 @@ pub fn (e &Element) matches_default_pseudo_class() bool {
 	return false
 }
 
+// Same-binary control: match :placeholder-shown against the textarea's
+// default value and the input's value attribute, as before.
+const retain_attribute_placeholder_shown = os.getenv('VOX_RETAIN_ATTRIBUTE_PLACEHOLDER_SHOWN') != ''
+
+// https://html.spec.whatwg.org/multipage/semantics-other.html#selector-placeholder-shown
+// An input or textarea that is presenting its placeholder: the control's
+// current value, which its HTML model owns, is empty.
 pub fn (e &Element) matches_placeholder_shown_pseudo_class() bool {
 	if !e.is_html_element() || !e.has_attribute('placeholder') {
 		return false
+	}
+	document := e.document()
+	if document != unsafe { nil } && document.form_control_placeholder_shown_callback_ != unsafe { nil }
+		&& !retain_attribute_placeholder_shown {
+		if shown := document.form_control_placeholder_shown_callback_(e) {
+			return shown
+		}
 	}
 	if e.local_name() == 'input' {
 		return e.get_attribute_value('value').len == 0

@@ -111,6 +111,8 @@ pub mut:
 	control                          &FormAssociatedElement
 	text_control                     &FormAssociatedTextControlElement
 	type_state_                      HTMLInputTypeState
+	// The :placeholder-shown state style last observed (placeholder_shown_noted).
+	placeholder_shown_styled PlaceholderShownState
 	value_                           string
 	dirty_value_                     bool
 	// Whether the value was last changed by a user edit rather than by
@@ -1261,6 +1263,8 @@ pub fn (mut model HTMLInputElementModel) update_text_input_shadow_tree() {
 }
 
 pub fn (mut model HTMLInputElementModel) update_placeholder_visibility() {
+	placeholder_shown_noted(input_element(&model), model.placeholder_value() != none, mut
+		model.placeholder_shown_styled)
 	mut placeholder := model.placeholder_element_ or { return }
 	style := if model.placeholder_value() != none {
 		placeholder_style_when_visible()

@@ -250,6 +250,10 @@ fn textarea_placeholder_style_when_hidden() string {
 }
 
 pub fn (mut model HTMLTextAreaElementModel) update_placeholder_visibility() {
+	if model.text_node_ != none {
+		placeholder_shown_noted(textarea_element(&model), model.placeholder_value() != none, mut
+			model.placeholder_shown_styled)
+	}
 	mut placeholder_element := model.placeholder_element_ or { return }
 	text_node := model.text_node_ or { return }
 	if textarea_element(&model).has_attribute('placeholder') && text_node.data() == '' {
