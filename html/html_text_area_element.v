@@ -49,6 +49,8 @@ pub fn (mut model HTMLTextAreaElementModel) set_value_was_last_changed_by_user_e
 	// value. Editing replaces the value (clearing the flag) and sets it again
 	// on every keystroke; a generic invalidation restyled the whole control and
 	// walked every :has() anchor above it.
+	if model.value_user_edited_styled == value { return }
+	model.value_user_edited_styled = value
 	node.invalidate_style_with_properties(.style_change, [
 		dom.InvalidationProperty{ type_: .pseudo_class, pseudo_class_name: 'user-valid' },
 		dom.InvalidationProperty{ type_: .pseudo_class, pseudo_class_name: 'user-invalid' },

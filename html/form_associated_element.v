@@ -1077,25 +1077,56 @@ pub fn (text &FormAssociatedTextControlElement) selected_text_for_stringifier() 
 // node, which schedules a :has() walk from inside the user-agent shadow tree.
 const retain_text_node_edit_invalidation = os.getenv('VOX_RETAIN_TEXT_NODE_EDIT_INVALIDATION') != ''
 
-const text_control_value_pseudo_classes = ['placeholder-shown', 'valid', 'invalid', 'user-valid',
-	'user-invalid', 'in-range', 'out-of-range']
+// The host states that selectors outside the control can observe and that
+// an edit of its value can change.
+struct TextControlValueStates {
+	placeholder_shown bool
+	satisfies_constraints bool
+	underflow bool
+	overflow bool
+}
+
+fn (text &FormAssociatedTextControlElement) value_states() TextControlValueStates {
+	return TextControlValueStates{
+		placeholder_shown: text.control.element.matches_placeholder_shown_pseudo_class()
+		satisfies_constraints: text.control.satisfies_its_constraints()
+		underflow: text.control.suffering_from_an_underflow()
+		overflow: text.control.suffering_from_an_overflow()
+	}
+}
+
+fn text_control_pseudo_class(name string) dom.InvalidationProperty {
+	return dom.InvalidationProperty{ type_: .pseudo_class, pseudo_class_name: name }
+}
 
 // An edit changes the text of the control's user-agent shadow tree, which no
 // selector outside that tree can match, :has() arguments included. Outside
-// selectors see only the host's value-dependent states. Invalidating the text
-// node instead walked every :has() anchor above the host on each keystroke,
-// restyling whole pages such as ChatGPT's composer.
-fn (text &FormAssociatedTextControlElement) invalidate_value_dependent_style(text_node &dom.Text) {
+// selectors see only the host's value-dependent states; invalidate those
+// that changed. Invalidating the text node instead walked every :has() anchor
+// above the host on each keystroke, restyling whole pages such as ChatGPT's.
+fn (text &FormAssociatedTextControlElement) invalidate_value_dependent_style(text_node &dom.Text, before TextControlValueStates) {
 	if retain_text_node_edit_invalidation {
 		mut node := text_node.as_node()
 		node.invalidate_style(.style_change)
 		return
 	}
+	after := text.value_states()
+	mut properties := []dom.InvalidationProperty{}
+	if after.placeholder_shown != before.placeholder_shown {
+		properties << text_control_pseudo_class('placeholder-shown')
+	}
+	if after.satisfies_constraints != before.satisfies_constraints {
+		for name in ['valid', 'invalid', 'user-valid', 'user-invalid'] {
+			properties << text_control_pseudo_class(name)
+		}
+	}
+	if after.underflow != before.underflow || after.overflow != before.overflow {
+		properties << text_control_pseudo_class('in-range')
+		properties << text_control_pseudo_class('out-of-range')
+	}
+	if properties.len == 0 { return }
 	mut host := text.control.element.as_node()
-	host.invalidate_style_with_properties(.style_change, text_control_value_pseudo_classes.map(dom.InvalidationProperty{
-		type_: .pseudo_class
-		pseudo_class_name: it
-	}), dom.StyleInvalidationOptions{})
+	host.invalidate_style_with_properties(.style_change, properties, dom.StyleInvalidationOptions{})
 }
 
 pub fn (mut text FormAssociatedTextControlElement) handle_insert(input_type string, data string) ! {
@@ -1139,6 +1170,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_insert(input_type stri
 		int(selection_end)
 	}
 	removed_data := form_utf16_to_string(old_units[clamped_start..clamped_end])
+	states_before := text.value_states()
 	history.begin_proxy_mutation()
 	text.set_range_text_with_source(data_for_insertion, selection_start, selection_end, .end, .value_change) or {
 		history.end_proxy_mutation()
@@ -1157,7 +1189,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_insert(input_type stri
 		}
 	}
 	history.end_recording()
-	text.invalidate_value_dependent_style(text_node)
+	text.invalidate_value_dependent_style(text_node, states_before)
 	input_data := if input_type in [dom.input_type_insert_text,
 		dom.input_type_insert_composition_text, dom.input_type_insert_from_paste] {
 		?string(data_for_insertion)
@@ -1202,6 +1234,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_delete(input_type stri
 	clamped_start := if int(start) > old_units.len { old_units.len } else { int(start) }
 	clamped_end := if int(end) > old_units.len { old_units.len } else { int(end) }
 	removed_data := form_utf16_to_string(old_units[clamped_start..clamped_end])
+	states_before := text.value_states()
 	history.begin_proxy_mutation()
 	text.set_range_text_with_source('', start, end, .end, .value_change) or {
 		history.end_proxy_mutation()
@@ -1217,7 +1250,7 @@ pub fn (mut text FormAssociatedTextControlElement) handle_delete(input_type stri
 		}
 	}
 	history.end_recording()
-	text.invalidate_value_dependent_style(text_node)
+	text.invalidate_value_dependent_style(text_node, states_before)
 	text.did_edit_text_node(input_type, none)
 	text.scroll_cursor_into_view()
 }

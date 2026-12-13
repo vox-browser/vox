@@ -73,6 +73,9 @@ pub mut:
 	dirty_value            bool
 	// Whether the value was last changed by a user edit rather than by script.
 	value_user_edited      bool
+	// The value of value_user_edited that style last observed. Editing
+	// replaces the value, clearing the flag, and sets it again.
+	value_user_edited_styled bool
 	user_validity          bool
 	placeholder_element_   ?&dom.Element
 	placeholder_text_node_ ?&dom.Text
