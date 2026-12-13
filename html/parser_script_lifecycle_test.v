@@ -384,14 +384,19 @@ fn test_document_open_resets_readiness_and_ignores_previous_stream_tasks() {
 			assert document.readiness() == .complete
 			assert document.is_completely_loaded()
 		} else {
-			// Leave both the first stream's DCL and load tasks queued. The first
-			// check queues DOMContentLoaded and schedules its own continuation;
-			// run that continuation directly, ahead of the queued DCL task.
+			// Queue both events without dispatching either. With no deferred
+			// scripts, the default parser queues DOMContentLoaded at EOF.
 			mut old_end := unsafe { &HTMLParserEndState(document.html_parser_end_state()) }
-			old_end.check_progress()
-			assert old_end.phase() == .waiting_for_asap_scripts
-			old_end.check_progress()
+			if retain_parser_end_progress_turn || eager_parser_end_layout {
+				assert old_end.phase() == .waiting_for_deferred_scripts
+				old_end.check_progress()
+			}
+			if !eager_parser_end_layout {
+				assert old_end.phase() == .waiting_for_asap_scripts
+				old_end.check_progress()
+			}
 			assert old_end.phase() == .completion_queued
+			assert !document.fired_dom_content_loaded && !document.fired_load_event
 		}
 		generation := document.html_parser_stream_generation()
 		document.open()!
