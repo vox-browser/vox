@@ -1,12 +1,21 @@
 module layout
 
+import vunicode
 
 // Weak Arabic-script numbers need their resolved paragraph levels, including
 // the separators and surrounding neutrals, before shaping/font fragmentation.
-fn chromium_text_has_arabic_number(text string) bool {
-	if text.is_ascii() { return false }
+// Paired brackets also need their resolved direction before HarfBuzz
+// chooses mirrored glyphs, even in a punctuation-only sibling of a link.
+fn chromium_text_needs_bidi_levels(text string, rtl bool) bool {
+	if text.is_ascii() {
+		return rtl && text.contains_any('()[]{}')
+	}
 	for r in text.runes() {
 		cp := u32(r)
+		if rtl {
+			mate, _ := vunicode.bracket(cp)
+			if mate != 0 { return true }
+		}
 		if cp in u32(0x0660) .. u32(0x066a) || cp in u32(0x06f0) .. u32(0x06fa) { return true }
 	}
 	return false

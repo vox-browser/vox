@@ -45,3 +45,18 @@ fn test_rtl_float_height_probe_does_not_align_preceding_words_twice() {
 	assert before[0] > 350
 	assert after == before
 }
+
+fn test_rtl_parentheses_around_inline_persian_text_shape_in_resolved_direction() {
+	mut document := html.parse_document('<!doctype html><div dir="rtl"><span>(</span><b>فارسی</b><span>)</span></div>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout_document_typed_in_viewport(document, 500, 100)
+	mut brackets := 0
+	for command in display_list_commands(document.record_display_list() or { panic('paint') }) {
+		if command.kind != 'draw_text' || command.text !in ['(', ')'] { continue }
+		run := command.glyph_run or { panic('missing bracket') }
+		assert run.text_type() == .rtl
+		brackets++
+	}
+	assert brackets == 2
+}

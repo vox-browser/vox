@@ -945,9 +945,9 @@ fn (mut iterator InlineLevelIterator) enter_text_node(text_node &TextNode) {
 	direction_mode := if iterator.is_unidirectional_left_to_right {
 		TextDirectionMode.unidirectional_left_to_right
 	} else if text_node.Node.document().font_rendering_policy() == .chromium
-		&& chromium_text_has_arabic_number(text_node.text_for_rendering_)
+		&& chromium_text_needs_bidi_levels(text_node.text_for_rendering_, computed.direction() == .rtl)
 		&& chromium_numeric_direction_is_not_overridden(text_node) {
-		TextDirectionMode.resolved_arabic_numbers
+		TextDirectionMode.resolved_bidi_levels
 	} else { TextDirectionMode.per_code_point }
 	mut chunks := []TextNodeChunk{}
 	mut cached_chunks_valid := false

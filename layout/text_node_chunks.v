@@ -31,7 +31,7 @@ pub:
 enum TextDirectionMode {
 	per_code_point
 	unidirectional_left_to_right
-	resolved_arabic_numbers
+	resolved_bidi_levels
 }
 
 // Invisible fallbacks and synthesized caps need derived fonts. Ordinary text
@@ -189,7 +189,7 @@ fn TextNodeChunkIterator.new_with_direction(text_node &TextNode, should_wrap_lin
 		word_break: text_node.Node.computed_values().word_break()
 		line_break_anywhere: line_break_anywhere
 		text_direction_mode: text_direction_mode
-		bidi_levels: if text_direction_mode == .resolved_arabic_numbers {
+		bidi_levels: if text_direction_mode == .resolved_bidi_levels {
 			platform.bidi_paragraph_levels(code_units, text_node.Node.computed_values().direction() == .rtl)
 		} else { []u8{} }
 		font: rendering_font
