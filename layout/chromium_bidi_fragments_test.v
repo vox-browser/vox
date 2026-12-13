@@ -1,0 +1,39 @@
+module layout
+
+import html
+
+fn rtl_word_positions(source string) []f64 {
+	mut document := html.parse_document('<!doctype html><html dir="rtl" lang="fa"><body style="font:16px sans-serif">${source}</body>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout_document_typed_in_viewport(document, 500, 100)
+	mut positions := []f64{}
+	for command in display_list_commands(document.record_display_list() or { panic('paint') }) {
+		if command.kind == 'draw_text' && command.text.trim_space() != '' {
+			positions << command.x
+		}
+	}
+	return positions
+}
+
+fn test_rtl_inline_edges_and_images_preserve_persian_word_order() {
+	for source in ['<span style="padding:0 8px">کمک مالی</span>',
+		'<img width="40" height="40"><b>مقالهٔ برگزیده</b>',
+		'<ul style="padding:0"><li style="display:inline">کمک مالی</li> <li style="display:inline">ساخت حساب</li></ul>'] {
+		x := rtl_word_positions(source)
+		assert x.len >= 2
+		for i in 1 .. x.len {
+			assert x[i - 1] > x[i]
+		}
+		if source.starts_with('<img') {
+			assert x[0] < 452
+		}
+	}
+}
+
+fn test_rtl_objects_keep_adjacent_latin_runs_in_order() {
+	x := rtl_word_positions('<img width="40" height="40"><span>abc</span><span>def</span>')
+	assert x.len == 2
+	assert x[0] < x[1]
+	assert x[1] < 452
+}
