@@ -1486,6 +1486,9 @@ mut:
 	anchor_dependent_boxes_ map[u64]u8
 	anchored_boxes_ []&Node
 	anchor_inside_anchored_box_ bool
+	// During an incremental pass's positioning, the layout indices of the
+	// relayout roots' descendants (a map[u32]bool); every other box is final.
+	incremental_relaid_indices_ voidptr
 	// The committed state whose clean subtrees this pass may reuse, and how
 	// each independent formatting context of this pass was laid out.
 	subtree_reuse_source_ &LayoutState = unsafe { nil }

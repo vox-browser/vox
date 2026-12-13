@@ -43,14 +43,23 @@ fn is_acceptable_anchor_element(target voidptr, candidate &dom.Element) bool {
 				query := anchor_query_element(context.box) or { return false }
 				if owner.as_node().compare_document_position(query.as_node()) & dom.document_position_following == 0 { return false }
 			}
-			status := context.state.absolute_layout_status[voidptr(ancestor_node)] or { u8(0) }
+			mut status := context.state.absolute_layout_status[voidptr(ancestor_node)] or { u8(0) }
+			if status == 0 && context.state.positioned_box_is_final(ancestor_node) { status = 2 }
 			if status == 1 { return false }
 			if status == 0 { pending << ancestor_node }
 		}
 		pending_ancestor = if block := ancestor_node.containing_block() { unsafe { &Node(block) } } else { none }
 	}
 	mut mutable_state := unsafe { &LayoutState(context.state) }
-	for index := pending.len-1; index >= 0; index-- { layout_absolutely_positioned_box(mut mutable_state,pending[index]) }
+	for index := pending.len-1; index >= 0; index-- {
+		if context.state.incremental_relaid_indices_ != unsafe { nil } {
+			incremental_anchor_ancestor_layouts++
+			if incremental_layout_diagnostics {
+				eprintln('VOX_INCREMENTAL_LAYOUT anchor-ancestor-layout ${relayout_census_tag(pending[index])} for ${relayout_census_tag(context.box)}')
+			}
+		}
+		layout_absolutely_positioned_box(mut mutable_state,pending[index])
+	}
 	anchor_styled := anchor_node.as_node_with_style() or { return false }
 	if context.state.try_get(anchor_styled) == none {
 		return false

@@ -80,3 +80,37 @@ fn test_incremental_relayout_repositions_boxes_anchored_into_a_root() {
 	assert tip.get_bounding_client_rect().y == 65
 	anchor_reuse_matches_full_rebuild(mut document, 'anchor moved back inside a root')
 }
+
+// ChatGPT's composer: a fixed footer holds a button that is both the anchor
+// of a fixed menu after the footer and the containing block of an absolute
+// ::before. A change in the footer relays it incrementally, and the menu is
+// positioned again. Its anchor lookup must not lay out the footer (a final
+// relayout root) again: on ChatGPT that inner layout, after the pass had
+// positioned the footer's absolute descendants, left two ::before boxes
+// unpositioned.
+fn test_incremental_anchor_lookup_keeps_final_positioned_ancestors() {
+	mut document := html.parse_document('<!doctype html><style>body{margin:0;font:16px/20px sans-serif}#menu{position:fixed;position-anchor:--add;bottom:anchor(top);left:anchor(left);width:100px;height:50px;background:blue}footer{position:fixed;left:0;bottom:0;width:400px;height:100px}form{display:flex;align-items:center}button{position:relative;display:flex;width:44px;height:44px;padding:0;border:0;background:none;anchor-name:--add}.tall{height:60px;width:20px}button::before{content:"";position:absolute;inset:5px;background:red}</style><body><p>page</p><footer><form id="form"><button id="add"></button><div>prompt</div></form></footer><div id="menu"></div></body>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 800, 600)
+	_ = layout_document_typed_in_viewport(document, 800, 600)
+	_ = (document.record_display_list() or { panic('paint') }).dump()
+	mut form := document.get_element_by_id('form') or { panic('form') }
+	old := document.get_element_by_id('add') or { panic('add') }
+	mut replacement := document.create_element('button') or { panic(err) }
+	passes_before := incremental_layout_pass_count()
+	ancestor_layouts_before := incremental_anchor_ancestor_layouts
+	_ = form.as_node().pre_insert(replacement.as_node(), old.as_node()) or { panic(err) }
+	form.as_node().remove_child(old.as_node()) or { panic(err) }
+	mut tall := document.create_element('div') or { panic(err) }
+	tall.set_attribute_value('class', 'tall')
+	form.as_node().append_child(tall.as_node()) or { panic(err) }
+	document.update_layout(.debugging)
+	if os.getenv('VOX_DISABLE_INCREMENTAL_LAYOUT') == ''
+		&& os.getenv('VOX_RETAIN_ANCHOR_INCREMENTAL_REJECTION') == '' {
+		assert incremental_layout_pass_count() > passes_before
+		if os.getenv('VOX_RETAIN_INCREMENTAL_ANCHOR_ANCESTOR_LAYOUT') == '' {
+			assert incremental_anchor_ancestor_layouts == ancestor_layouts_before
+		}
+	}
+	anchor_reuse_matches_full_rebuild(mut document, 'anchor button replaced')
+}
