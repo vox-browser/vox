@@ -127,7 +127,7 @@ fn browser_settings_advanced_elements(draft browsersettings.Proxy) []ui.Element 
 	style := ui.TextStyle{ size: 13 }
 	help := ui.TextStyle{ size: 12, color: 0x525a66 }
 	return [
-		browser_settings_card('settings-advanced-card', 197, [
+		browser_settings_card('settings-advanced-card', 262, [
 			ui.checkbox('settings-gpu-canvas', 'GPU-accelerated scrolling', !draft.disable_gpu_canvas, ui.rect(14, 10, 472, 24), style),
 			ui.label('settings-gpu-canvas-help', 'Turn off if scrolled pages show drawing errors.', ui.rect(34, 36, 452, 20), help),
 			ui.view('settings-advanced-divider', ui.rect(14, 65, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
@@ -136,6 +136,9 @@ fn browser_settings_advanced_elements(draft browsersettings.Proxy) []ui.Element 
 			ui.view('settings-appearance-divider', ui.rect(14, 130, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
 			ui.checkbox('settings-force-dark', 'Force dark mode', draft.force_dark_enabled, ui.rect(14, 140, 472, 24), style),
 			ui.label('settings-force-dark-help', 'For pages without a dark theme.', ui.rect(34, 166, 452, 20), help),
+			ui.view('settings-youtube-divider', ui.rect(14, 195, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
+			ui.checkbox('settings-youtube', 'Faster YouTube client', draft.faster_youtube, ui.rect(14, 205, 472, 24), style),
+			ui.label('settings-youtube-help', 'Reload YouTube to search with yt-dlp and play in FFmpeg’s ffplay.', ui.rect(34, 231, 452, 20), help),
 		]),
 	]
 }
@@ -341,7 +344,7 @@ fn browser_settings_event(event string) {
 		return
 	}
 	if (state.section == .tabs && event in ['settings-tab-coloring', 'settings-custom-tab-titles'])
-		|| (state.section == .advanced && event in ['settings-gpu-canvas', 'settings-libjs', 'settings-force-dark']) {
+		|| (state.section == .advanced && event in ['settings-gpu-canvas', 'settings-libjs', 'settings-force-dark', 'settings-youtube']) {
 		state.save_checkbox(event)
 		refresh_browser_settings()
 	}
@@ -354,6 +357,7 @@ fn (mut state BrowserSettingsUI) save_checkbox(event string) {
 		'settings-tab-coloring' { browsersettings.Proxy{ ...previous, enable_tab_coloring: checked } }
 		'settings-custom-tab-titles' { browsersettings.Proxy{ ...previous, enable_custom_tab_titles: checked } }
 		'settings-gpu-canvas' { browsersettings.Proxy{ ...previous, disable_gpu_canvas: !checked } }
+		'settings-youtube' { browsersettings.Proxy{ ...previous, faster_youtube: checked } }
 		'settings-force-dark' { browsersettings.Proxy{ ...previous, force_dark_enabled: checked } }
 		'settings-libjs' { browsersettings.Proxy{ ...previous, javascript_engine: if checked { 'libjs' } else { 'javascriptcore' } } }
 		else { return }

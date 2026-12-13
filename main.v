@@ -1056,6 +1056,10 @@ fn fetch_page_with_scope(address string, base string, scope &browsernet.RequestS
 	defer { load_instruction_stage.finish() }
 	fetch_start := time.sys_mono_now()
 	resolved := resolve_url(address, base)
+	if page := youtube_navigation(resolved) {
+		scope.check()!
+		return page
+	}
 	if resolved == 'about:home' || resolved == 'about:blank' {
 		return LoadedPage{
 			url: resolved
@@ -1083,6 +1087,12 @@ fn fetch_page_with_scope(address string, base string, scope &browsernet.RequestS
 	}
 	result := browsernet.get_with_scope(adblock.Request{url: resolved, source_url: resolved, request_type: 'main_frame'}, tls_ca_bundle(), scope)!
 	cache_start := debug_timing_checkpoint('main_resource_fetch', fetch_start)
+	if result.url != resolved {
+		if page := youtube_navigation(result.url) {
+			scope.check()!
+			return page
+		}
+	}
 	response := result.response
 	content_type := response.header.get(.content_type) or { 'text/html' }
 	// HTTP error responses can contain a real document, including a site's
@@ -3918,6 +3928,7 @@ fn (mut app BrowserApp) update_current_history_entry(loaded LoadedPage, replace_
 		return
 	}
 	app.history[app.history_index] = HistoryEntry{
+		youtube: loaded.youtube
 		url: loaded.url
 		markup: loaded.markup
 		content_type: loaded.content_type
@@ -3955,7 +3966,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	} else { input_loaded }
 	mut navigation_work := app.begin_navigation_work()
 	defer { navigation_work.finish() }
-	heap_scripting_enabled := browser_scripting_enabled(loaded.url, app.script_policy)
+	heap_scripting_enabled := loaded.youtube == none && browser_scripting_enabled(loaded.url, app.script_policy)
 		&& (app.page_model == unsafe { nil } || app.page_model.is_scripting_enabled())
 	mut heap_scope := platform.begin_browser_activity_heap_scope_for_scripting(heap_scripting_enabled)
 	defer { heap_scope.finish() }
@@ -3968,6 +3979,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 		app.suspend_displayed_page_for_back_forward_cache(add_history)
 	}
 	mut incoming := new_document_session()
+	incoming.youtube = loaded.youtube
 	incoming.markup = loaded.markup
 	incoming.content_type = loaded.content_type
 	incoming.source_label = loaded.url
@@ -3977,7 +3989,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	app.paint_timing.document_install_start_ns = i64(install_start)
 	app.paint_timing.installation_instructions = processmetrics.begin_instructions()
 	app.paint_timing.submission.begin_installation(app.navigation_generation, app.paint_timing.installation_instructions)
-	scripting_enabled := browser_scripting_enabled(loaded.url, app.script_policy)
+	scripting_enabled := loaded.youtube == none && browser_scripting_enabled(loaded.url, app.script_policy)
 	document_url := dom.dom_url_parse(loaded.url, dom.url_about_blank(), 'UTF-8') or {
 		dom.url_about_blank()
 	}
@@ -4140,6 +4152,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 			app.history = app.history[..app.history_index + 1].clone()
 		}
 		entry := HistoryEntry{
+			youtube: loaded.youtube
 			url: loaded.url
 			markup: loaded.markup
 			content_type: loaded.content_type
@@ -7795,6 +7808,7 @@ fn (mut app BrowserApp) draw() {
 	app.prepare_frame_page_input()
 	app.poll_browser_history_page()
 	app.poll_browser_new_tab_page()
+	app.poll_youtube_player()
 	// Profile wheels enter like physical input, outside the frame's navigation
 	// work scope; inside it they would be deferred to the next frame untimed.
 	app.begin_scroll_profile_frame()

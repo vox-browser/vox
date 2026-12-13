@@ -162,6 +162,10 @@ fn browser_ui_event(event string) {
 	defer { platform.leave_persistent(persistent) }
 	if address_bar_owner.app == unsafe { nil } { return }
 	mut app := address_bar_owner.app.active_browser_tab()
+	if event.starts_with('youtube-') {
+		app.youtube_action(event)
+		return
+	}
 	if event.starts_with('update-') || event == 'panel-close:update' {
 		browser_update_event(event)
 		return

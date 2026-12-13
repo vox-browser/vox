@@ -32,6 +32,7 @@ mut:
 }
 
 struct HistoryEntry {
+	youtube ?&YouTubePage
 	url              string
 	markup           string
 	content_type     string = 'text/html'
@@ -42,6 +43,7 @@ struct HistoryEntry {
 }
 
 struct LoadedPage {
+	youtube ?&YouTubePage
 	url                   string
 	markup                string
 	status                string
@@ -88,6 +90,7 @@ fn (navigation &NavigationController) history_traversal(delta int) ?HistoryTrave
 		from_index:   navigation.history_index
 		target_index: target
 		response:     LoadedPage{
+			youtube:          entry.youtube
 			url:              entry.url
 			markup:           entry.markup
 			status:           'History'

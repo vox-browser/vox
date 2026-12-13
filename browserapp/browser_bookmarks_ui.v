@@ -59,6 +59,9 @@ fn (app &BrowserApp) browser_chrome_ui_elements(chrome BrowserChromeState) []ui.
 	tab_strip := app.browser_tab_strip(chrome)
 	bookmarks := bookmarkui.elements(app.browser_bookmark_ui_state(chrome))
 	mut elements := browser_chrome_elements(chrome, tab_strip, bookmarks)
+	if page := app.youtube {
+		elements << page.elements(chrome.width, f64(app.page_top()), f64(chrome.height) - status_bar_height - app.devtools_height(), app.has_navigation_fetch_in_flight())
+	}
 	// The bar belongs to the toolbar. Overflow floats over the document.
 	if bookmarks.len > 1 { elements << bookmarks[1..] }
 	elements << app.devtools_elements(chrome.width, chrome.height)

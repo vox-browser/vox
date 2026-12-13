@@ -24,6 +24,7 @@ enum DocumentSessionState {
 struct DocumentSession {
 	BrowserMediaOwner
 mut:
+	youtube ?&YouTubePage
 	state                 DocumentSessionState
 	document              &dom.Document      = unsafe { nil }
 	js_runtime            &browserjs.Runtime = unsafe { nil }

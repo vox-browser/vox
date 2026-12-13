@@ -74,6 +74,9 @@ fn test_ui2_settings_save_automatically_and_keep_the_last_valid_proxy() {
 		assert ui.control_checked('settings-gpu-canvas')
 		assert !ui.control_checked('settings-libjs')
 		assert !ui.control_checked('settings-force-dark')
+		assert !ui.control_checked('settings-youtube')
+		C.native_test_chrome_click(ui.embedded_browser_control('settings-youtube'))
+		assert browsersettings.current().faster_youtube
 		C.native_test_chrome_click(ui.embedded_browser_control('settings-force-dark'))
 		assert ui.control_checked('settings-force-dark')
 		assert browsersettings.current().force_dark_enabled
@@ -108,6 +111,7 @@ fn test_ui2_settings_save_automatically_and_keep_the_last_valid_proxy() {
 		C.native_test_chrome_click(ui.embedded_browser_control('settings-libjs'))
 		assert browsersettings.current().javascript_engine == 'javascriptcore'
 		assert browsersettings.current().sites == ''
+		assert browsersettings.current().faster_youtube
 		click_settings_section(.proxy)
 		assert ui.text('settings-sites') == bad_site
 		assert ui.text('settings-error').contains('hostnames')
