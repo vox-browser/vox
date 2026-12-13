@@ -1,6 +1,7 @@
 module layout
 
 import css
+import os
 import painting
 import svg
 import platform
@@ -1326,6 +1327,8 @@ fn UsedValuesPage.new() &UsedValuesPage {
 	return &UsedValuesPage{}
 }
 
+const retain_scalar_measurement_pages = os.getenv('VOX_RETAIN_SCALAR_MEASUREMENT_PAGES') == '1'
+
 @[heap]
 struct UsedValuesPagedStore {
 mut:
@@ -1345,9 +1348,18 @@ fn (mut store UsedValuesPagedStore) ensure_capacity(count u32) {
 	defer { allocations.finish() }
 	// grow_len leaves the new slots uninitialized. Fill them before exposing
 	// the directory to a lookup, allocation, or traversal.
-	unsafe { store.pages.grow_len(required_page_count - old_length) }
-	for index in old_length .. required_page_count {
-		store.pages[index] = unsafe { &UsedValuesPage(nil) }
+	added := required_page_count - old_length
+	unsafe { store.pages.grow_len(added) }
+	// A probe for a late table cell can have thousands of empty directory
+	// slots before its first local page. Clear only the newly exposed tail.
+	if retain_scalar_measurement_pages {
+		for index in old_length .. required_page_count {
+			store.pages[index] = unsafe { &UsedValuesPage(nil) }
+		}
+	} else {
+		unsafe {
+			vmemset(&voidptr(store.pages.data) + old_length, 0, added * int(sizeof(voidptr)))
+		}
 	}
 }
 
@@ -1573,6 +1585,14 @@ fn (mut source LayoutState) new_measurement_for_subtree(subtree_root &NodeWithSt
 // its UsedValues pointers escape. Committed layout keeps its ordinary heap.
 fn (mut state LayoutState) release_measurement() {
 	mut arena := state.used_values_store.measurement_arena or { return }
+	// The scratch slot owns the directory, pages and value chunks together.
+	// Reset it once instead of visiting every hole to issue no-op frees.
+	mut scratch := state.measurement_scratch_
+	if scratch.slot != unsafe { nil } && !retain_scalar_measurement_pages {
+		assert arena.chunk_pool_ == unsafe { nil }
+		scratch.finish()
+		return
+	}
 	for page in state.used_values_store.pages {
 		free_measurement_allocation(page)
 	}
@@ -1581,7 +1601,6 @@ fn (mut state LayoutState) release_measurement() {
 	arena.release()
 	// This releases `state` too. Finish through a value copy and never touch
 	// the retired receiver afterwards.
-	mut scratch := state.measurement_scratch_
 	scratch.finish()
 }
 
