@@ -105,6 +105,19 @@ fn (mut host CryptoHost) wrap(kind CryptoHostKind) !voidptr {
 	return object
 }
 
+fn (host &CryptoHost) receiver_owner(receiver voidptr) &CryptoHost {
+	if receiver in host.by_wrapper { return unsafe { &CryptoHost(host) } }
+	group := C.JSContextGetGroup(host.runtime.context)
+	for _, candidate in crypto_bindings_ {
+		if candidate.closed || candidate.runtime.closed || candidate.runtime.context == unsafe { nil }
+			|| C.JSContextGetGroup(candidate.runtime.context) != group { continue }
+		if record := candidate.by_wrapper[receiver] {
+			if record.kind == .subtle { return candidate }
+		}
+	}
+	return unsafe { &CryptoHost(host) }
+}
+
 fn (host &CryptoHost) record(value voidptr, kind CryptoHostKind) !&CryptoHostRecord {
 	if host.closed { return error('Crypto global has closed') }
 	interface_name := match kind { .subtle { 'SubtleCrypto' } .key { 'CryptoKey' } .crypto { 'Crypto' } }

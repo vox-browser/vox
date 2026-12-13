@@ -8,8 +8,8 @@ fn (validator &BinaryInstructionValidator) indirect_call_type(args BinaryIndirec
 		return error('CompileError: invalid TableIndex')
 	}
 	validate_binary_type_index(args.type_index, validator.context.types)!
-	table := validator.context.tables[args.table_index]
-	if !matches_binary_reference_type(table.element_type, BinaryValueType{ kind: .function_reference }, context) {
+	target_table := validator.context.tables[args.table_index]
+	if !matches_binary_reference_type(target_table.element_type, BinaryValueType{ kind: .function_reference }, context) {
 		return error('CompileError: invalid table element type for call.indirect')
 	}
 	type_ := validator.context.types[args.type_index]

@@ -1066,14 +1066,14 @@ fn (mut c SpanCollector) blit_rect(x int, y int, width int, height int) {
 	}
 }
 
-fn (mut c SpanCollector) blit_anti_h(x int, y int, mut aa []u8, mut runs []i16) {}
+fn (mut c SpanCollector) blit_anti_h(_x int, _y int, mut _aa []u8, mut _runs []i16) {}
 
-fn (mut c SpanCollector) blit_v(x int, y int, height int, alpha u8) {}
+fn (mut c SpanCollector) blit_v(_x int, _y int, _height int, _alpha u8) {}
 
-fn (mut c SpanCollector) blit_anti_rect(x int, y int, width int, height int, left_alpha u8, right_alpha u8) {}
+fn (mut c SpanCollector) blit_anti_rect(_x int, _y int, _width int, _height int, _left_alpha u8, _right_alpha u8) {}
 
-fn (mut c SpanCollector) blit_mask(mask &Mask, clip IRect) {}
+fn (mut c SpanCollector) blit_mask(_mask &Mask, _clip IRect) {}
 
-fn (mut c SpanCollector) blit_anti_h2(x int, y int, a0 u8, a1 u8) {}
+fn (mut c SpanCollector) blit_anti_h2(_x int, _y int, _a0 u8, _a1 u8) {}
 
-fn (mut c SpanCollector) blit_anti_v2(x int, y int, a0 u8, a1 u8) {}
+fn (mut c SpanCollector) blit_anti_v2(_x int, _y int, _a0 u8, _a1 u8) {}

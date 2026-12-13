@@ -43,6 +43,29 @@ The filter engine has its own serialized JavaScriptCore context, inaccessible to
 page scripts. Default lists are compiled at development time. Normal builds and
 the installed bundle require neither Node nor a network connection for filtering.
 
+## Ad-free sites
+
+`ad_free_site_hosts` in [`adblock/ad_free_sites.v`](../adblock/ad_free_sites.v)
+lists sites that show no ads and that no rule in the bundled lists names:
+`news.ycombinator.com` and `lobste.rs`. Pages on those hosts skip the filter
+engine. Their requests and responses are not checked, they receive no cosmetic
+CSS, scriptlets or procedural filters, their IDs and classes are not surveyed,
+and launching onto one neither starts nor warms the filter worker. A host
+matches exactly; subdomains are separate sites. Frames such a page embeds are
+filtered under their own URL, and a navigation away from the site is checked
+as usual.
+
+Before adding a site, search `adblock/lists/*.txt` for rules naming it and
+check that its pages load no third-party resources the lists block. Wikipedia,
+for example, shows no ads but EasyPrivacy blocks its analytics beacons. Listed
+sites also skip the generic rules every page receives: about 40 KB of
+ad-attribute CSS (which could hide a comment's link to an ad domain) and uBO's
+ClickFix `prevent-clipboard-write` scriptlet, so list only sites that run no
+third-party scripts.
+`VOX_AD_FREE_SITES=host,host` adds hosts for one process (for example
+`127.0.0.1` for a loopback replay of a listed site), and
+`VOX_FILTER_AD_FREE_SITES=1` filters the listed sites like any other.
+
 ## ChatGPT collector modules
 
 The default snapshot also compiles Vox's local

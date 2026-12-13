@@ -2,7 +2,6 @@ module layout
 
 import math
 import os
-import platform
 
 const disable_viewport_entry_blocks = os.getenv('VOX_DISABLE_VIEWPORT_ENTRY_BLOCKS') != ''
 const viewport_entry_block_size = 32
@@ -29,16 +28,8 @@ fn viewport_entry_is_testable(box &BlockBox, entry ViewportCachedEntryInk) bool 
 }
 
 // Rebuilt with the ink cache, and whenever visual contexts are reassigned.
-fn refresh_viewport_entry_blocks(mut result DocumentLayoutResult) {
+fn rebuild_viewport_entry_blocks(mut result DocumentLayoutResult) {
 	mut cache := &result.record_scratch.viewport_ink_cache
-	if !cache.valid { return }
-	if cache.blocks_valid && cache.blocks_revision == cache.revision
-		&& cache.blocks_contexts_data == result.visual_context_tree.nodes.data
-		&& cache.blocks_contexts_len == result.visual_context_tree.nodes.len {
-		return
-	}
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
 	cache.blocks.clear()
 	cache.testable.clear()
 	for index, entry in result.paint_order {

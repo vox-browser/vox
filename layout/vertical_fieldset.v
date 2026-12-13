@@ -1,6 +1,5 @@
 module layout
 
-import css
 
 // The legend replaces the block-start border. In vertical writing that is
 // a physical side border, and the anonymous content box starts after its

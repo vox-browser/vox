@@ -188,6 +188,12 @@ fn offset_in_visual_line_closest_to_inline_coordinate(line VisualLine,
 
 pub fn compute_cursor_position_on_next_line(dom_node &Text, current_offset int,
 	affinity TextAffinity) ?CursorLinePosition {
+	return compute_cursor_position_on_next_line_with_inline_coordinate(dom_node, current_offset,
+		affinity, none)
+}
+
+pub fn compute_cursor_position_on_next_line_with_inline_coordinate(dom_node &Text,
+	current_offset int, affinity TextAffinity, preferred_inline_coordinate ?f64) ?CursorLinePosition {
 	lines := visual_lines_with_up_to_date_layout(dom_node)
 	layout_node := dom_node.as_node().layout_node() or { return none }
 	if !layout_node.is_text_node() {
@@ -199,7 +205,10 @@ pub fn compute_cursor_position_on_next_line(dom_node &Text, current_offset int,
 	if line_index + 1 >= lines.len {
 		return CursorLinePosition{offset: dom_node.length()}
 	}
-	inline_coordinate := caret_inline_coordinate_for_line(lines[line_index], current_offset)
+	mut inline_coordinate := preferred_inline_coordinate
+	if inline_coordinate == none {
+		inline_coordinate = caret_inline_coordinate_for_line(lines[line_index], current_offset)
+	}
 	new_offset := offset_in_visual_line_closest_to_inline_coordinate(lines[line_index + 1],
 		inline_coordinate)
 	return CursorLinePosition{
@@ -210,6 +219,12 @@ pub fn compute_cursor_position_on_next_line(dom_node &Text, current_offset int,
 
 pub fn compute_cursor_position_on_previous_line(dom_node &Text, current_offset int,
 	affinity TextAffinity) ?CursorLinePosition {
+	return compute_cursor_position_on_previous_line_with_inline_coordinate(dom_node, current_offset,
+		affinity, none)
+}
+
+pub fn compute_cursor_position_on_previous_line_with_inline_coordinate(dom_node &Text,
+	current_offset int, affinity TextAffinity, preferred_inline_coordinate ?f64) ?CursorLinePosition {
 	lines := visual_lines_with_up_to_date_layout(dom_node)
 	layout_node := dom_node.as_node().layout_node() or { return none }
 	if !layout_node.is_text_node() {
@@ -221,7 +236,10 @@ pub fn compute_cursor_position_on_previous_line(dom_node &Text, current_offset i
 	if line_index == 0 {
 		return CursorLinePosition{offset: 0}
 	}
-	inline_coordinate := caret_inline_coordinate_for_line(lines[line_index], current_offset)
+	mut inline_coordinate := preferred_inline_coordinate
+	if inline_coordinate == none {
+		inline_coordinate = caret_inline_coordinate_for_line(lines[line_index], current_offset)
+	}
 	new_offset := offset_in_visual_line_closest_to_inline_coordinate(lines[line_index - 1],
 		inline_coordinate)
 	return CursorLinePosition{

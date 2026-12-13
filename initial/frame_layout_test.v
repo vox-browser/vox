@@ -5,6 +5,8 @@ import css
 import dom
 import gg
 import html
+import layout
+import os
 import page
 import time
 
@@ -141,6 +143,118 @@ fn test_completed_local_css_faces_do_not_defer_initial_capture_layout() {
 		assert document.layout_is_up_to_date()
 		app.finish_frame_preparation()
 		assert app.paint_generation == 1
+	}
+}
+
+fn test_document_capture_waits_briefly_for_the_initial_parser_blocking_script() {
+	$if !macos { return }
+	previous := os.getenv_opt('VOX_CAPTURE_DOCUMENT_ONLY')
+	os.setenv('VOX_CAPTURE_DOCUMENT_ONLY', '1', true)
+	defer {
+		if value := previous { os.setenv('VOX_CAPTURE_DOCUMENT_ONLY', value, true) }
+		else { os.unsetenv('VOX_CAPTURE_DOCUMENT_ONLY') }
+	}
+	for completes in [true, false] {
+		mut document := html.parse_document('<!doctype html><p>Initial layout</p><script id="pending"></script>')
+		defer { document.finalize() }
+		script := document.get_element_by_id('pending')?
+		document.set_pending_parsing_blocking_script(unsafe { &dom.HTMLScriptElement(script) })
+		mut app := BrowserApp{
+			document: document
+			ctx: &gg.Context{native_rendering: true}
+			screenshot_path: 'unused-capture.png'
+		}
+		app.begin_frame_preparation()
+		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
+		assert app.initial_layout_pending
+		deadline := app.initial_script_layout_deadline_ns
+		assert deadline > 0
+		assert app.initial_layout_waits_for_script(deadline - 1)
+		assert !app.initial_layout_waits_for_script(deadline)
+		assert document.layout_root == unsafe { nil }
+		app.initial_script_layout_deadline_ns = time.sys_mono_now() + time.second
+		app.finish_frame_preparation()
+		assert app.initial_layout_pending
+		assert document.layout_root == unsafe { nil }
+		if completes {
+			_ = document.take_pending_parsing_blocking_script()
+		} else {
+			app.initial_script_layout_deadline_ns = 1
+		}
+		app.begin_frame_preparation()
+		app.finish_frame_preparation()
+		assert !app.initial_layout_pending
+		assert document.layout_root != unsafe { nil }
+	}
+}
+
+fn test_old_reddit_readiness_wait_preserves_forced_geometry_and_deadline() {
+	$if !macos { return }
+	for completion in ['geometry', 'readiness', 'deadline'] {
+		address := dom.URL{value: 'https://old.reddit.com/r/voxtest/'}
+		mut document := html.parse_document_with_url('<!doctype html><p id="probe" style="width:70px">Initial layout</p>', address)
+		defer { document.finalize() }
+		_ = html.WindowModel.create_top_level(document, none, 'initial-readiness-layout')!
+		layout.install_document_layout_hook(document)
+		document.detach_parser()
+		document.set_ready_to_run_scripts()
+		html.HTMLParser.the_end(document, none)
+		assert html.document_can_dispatch_dom_content_loaded(document)
+		mut app := BrowserApp{
+			document: document
+			ctx: &gg.Context{native_rendering: true}
+			js_runtime: browserjs.Runtime.create_with_engine(.libjs)
+		}
+		defer { app.js_runtime.close() }
+		image_url := 'https://old.reddit.com/fixture.png'
+		mut loader := new_browser_image_request_loader(document, map[string]PreloadedResource{})
+		completed := chan bool{cap: 1}
+		loader.pending[address.serialize() + '\n' + image_url] = [fn [completed] (decoded ?html.DecodedImageData) {
+			completed <- decoded == none
+		}]
+		if refill_image_queue_on_main { loader.transfers.active = 1 }
+		loader.results <- PreloadedResource{url: image_url, source_url: address.serialize(), error: 'fixture failure'}
+		app.image_request_loader = loader
+		mut runtime := app.js_runtime
+		runtime.mark_document_state_dirty()
+		app.prepare_initial_resource_viewport()
+		app.begin_frame_preparation()
+		styles_before := document.style_invalidation_counters().element_style_recomputations
+		before := time.sys_mono_now()
+		app.prepare_initial_layout_and_images(320, 240 + app.chrome_height())
+		assert completed.len == 1
+		assert <-completed
+		assert !runtime.take_document_state_dirty()
+		if retain_initial_image_layout_order {
+			assert document.layout_root != unsafe { nil }
+			app.finish_frame_preparation()
+			continue
+		}
+		assert app.initial_layout_pending
+		deadline := app.initial_script_layout_deadline_ns
+		assert deadline >= before + initial_script_layout_budget
+		assert deadline <= time.sys_mono_now() + initial_script_layout_budget
+		assert app.initial_layout_waits_for_script(deadline - 1)
+		assert !app.initial_layout_waits_for_script(deadline)
+		assert document.layout_root == unsafe { nil }
+		styles_after := document.style_invalidation_counters().element_style_recomputations
+		assert (styles_after > styles_before) == (!retain_readiness_background_preload_order
+			&& !disable_initial_background_preload)
+		app.initial_script_layout_deadline_ns = time.sys_mono_now() + time.second
+		app.finish_frame_preparation()
+		assert app.initial_layout_pending
+		if completion == 'geometry' {
+			assert document.get_element_by_id('probe')?.get_bounding_client_rect().width == 70
+		} else if completion == 'readiness' {
+			assert document.claim_readiness_event('DOMContentLoaded')
+			assert !html.document_can_dispatch_dom_content_loaded(document)
+		} else {
+			app.initial_script_layout_deadline_ns = 1
+		}
+		app.begin_frame_preparation()
+		app.finish_frame_preparation()
+		assert !app.initial_layout_pending
+		assert document.layout_root != unsafe { nil }
 	}
 }
 

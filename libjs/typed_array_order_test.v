@@ -43,7 +43,7 @@ fn test_typed_array_reverse_all_kinds_preserves_identity_offsets_and_unpaired_mi
 				assert if kind.is_bigint() {
 					value.as_bigint().big_integer.str() == number.str()
 				} else {
-					value.number == number
+					value.as_double() == number
 				}
 			}
 			assert buffer.read_bytes(0, kind.size()) == []u8{len: int(kind.size()), init: 0x17}
@@ -64,12 +64,12 @@ fn test_typed_array_sort_default_is_numeric_orders_nan_and_signed_zero_and_handl
 	result := typed_order_call(mut vm, 'sort', Value.from_object(array.object), []Value{})!
 	assert voidptr(result.as_object()) == voidptr(array.object)
 	for index, number in [-42, 0, 0, 20, 100] {
-		assert typed_array_get_element(array, CanonicalIndex.create(.index, u32(index))).number == number
+		assert typed_array_get_element(array, CanonicalIndex.create(.index, u32(index))).as_double() == number
 	}
-	assert math.signbit(typed_array_get_element(array, CanonicalIndex.create(.index, 1)).number)
-	assert !math.signbit(typed_array_get_element(array, CanonicalIndex.create(.index, 2)).number)
+	assert math.signbit(typed_array_get_element(array, CanonicalIndex.create(.index, 1)).as_double())
+	assert !math.signbit(typed_array_get_element(array, CanonicalIndex.create(.index, 2)).as_double())
 	for index in [5, 6] {
-		assert math.is_nan(typed_array_get_element(array, CanonicalIndex.create(.index, u32(index))).number)
+		assert math.is_nan(typed_array_get_element(array, CanonicalIndex.create(.index, u32(index))).as_double())
 	}
 	mut big := TypedArray.create(vm.realm(), .big_int64, 0, empty, parent)
 	initialize_typed_array_from_list(mut vm, mut big, [
@@ -107,7 +107,7 @@ fn test_typed_array_sort_callback_errors_precede_receiver_checks_and_leave_stora
 	if _ := typed_order_call(mut vm, 'sort', Value.from_object(array.object), [Value.from_object(callback.object)]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 99
+		assert thrown_value(err).as_double() == 99
 	}
 	assert buffer.read_bytes(0, 3) == [u8(3), 1, 2]
 	detach_array_buffer(mut vm, mut buffer, none)!
@@ -138,7 +138,7 @@ fn test_typed_array_sort_snapshots_elements_before_callback_mutations_and_writes
 		mut log := &TypedOrderLog{}
 		callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mode, mut array, mut buffer, mut log] (mut vm VM) !Value {
 			assert vm.this_value().is_undefined() && vm.argument_count() == 2
-			assert vm.argument(0).number in [1.0, 2.0, 3.0] && vm.argument(1).number in [
+			assert vm.argument(0).as_double() in [1.0, 2.0, 3.0] && vm.argument(1).as_double() in [
 				1.0,
 				2.0,
 				3.0,
@@ -165,7 +165,7 @@ fn test_typed_array_sort_snapshots_elements_before_callback_mutations_and_writes
 				object.define_direct_property(PropertyName.from_str('valueOf'), Value.from_object(convert.object), 7)
 				return Value.from_object(object)
 			}
-			return Value.from_f64(vm.argument(0).number - vm.argument(1).number)
+			return Value.from_f64(vm.argument(0).as_double() - vm.argument(1).as_double())
 		}, 2, PropertyName.from_str('compare'), none)
 		if result := typed_order_call(mut vm, 'sort', Value.from_object(array.object), [Value.from_object(callback.object)]) {
 			assert voidptr(result.as_object()) == voidptr(array.object)
@@ -184,7 +184,7 @@ fn test_typed_array_sort_snapshots_elements_before_callback_mutations_and_writes
 		} else {
 			assert mode in ['bigint result', 'conversion throws']
 			if mode == 'conversion throws' {
-				assert thrown_value(err).number == 17
+				assert thrown_value(err).as_double() == 17
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == .type_error
 			}

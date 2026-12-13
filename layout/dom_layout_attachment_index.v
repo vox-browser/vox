@@ -1,6 +1,7 @@
 module layout
 
 import dom
+import os
 import platform
 
 // TreeBuilder already assigns dense preorder ranges, including text nodes.
@@ -83,4 +84,60 @@ fn (index &DOMLayoutAttachmentWorkspace) get(node &Node) ?&dom.LayoutNode {
 		if mirror != unsafe { nil } && mirror.layout_handle == voidptr(node) { return mirror }
 	}
 	return none
+}
+
+// The inline box pieces a committed attachment computed for each block
+// container, handed to the paint projection that follows it for the same
+// LayoutState. The projection needs every container's pieces for its inline
+// hit regions and computed them all again. The record and the pieces live in
+// the attachment's arena, released after that projection or at the next
+// committed attachment.
+@[heap]
+struct AttachedInlinePieces {
+	state  voidptr
+	pieces map[u64][]InlineBoxPiece
+	arena  &platform.Arena = unsafe { nil }
+}
+
+__global attached_inline_pieces &AttachedInlinePieces
+
+// Same-binary control: the projection computes its own inline box pieces.
+const disable_attached_inline_pieces = os.getenv('VOX_DISABLE_ATTACHED_INLINE_PIECES') != ''
+
+fn release_attached_inline_pieces() {
+	handoff := attached_inline_pieces
+	if handoff == unsafe { nil } { return }
+	attached_inline_pieces = unsafe { nil }
+	if handoff.arena != unsafe { nil } {
+		mut arena := unsafe { &platform.Arena(handoff.arena) }
+		arena.release()
+	}
+}
+
+// Keep the workspace's pieces, and the arena holding them, for the
+// projection of `state`.
+fn (mut index DOMLayoutAttachmentWorkspace) hand_off_inline_pieces(state &LayoutState) {
+	release_attached_inline_pieces()
+	if disable_attached_inline_pieces || index.inline_pieces.len == 0 { return }
+	mut entry := platform.ArenaEntry{}
+	if index.arena != unsafe { nil } { entry = index.arena.enter() }
+	handoff := &AttachedInlinePieces{
+		state:  voidptr(state)
+		pieces: index.inline_pieces
+		arena:  index.arena
+	}
+	if index.arena != unsafe { nil } { index.arena.leave(entry) }
+	attached_inline_pieces = handoff
+	// The handoff now owns the arena.
+	index.arena = unsafe { nil }
+}
+
+// A container's inline box pieces for the projection of `state`: those its
+// committed attachment computed, or computed now.
+fn container_inline_box_pieces(container &Node, used &UsedValues, state &LayoutState) []InlineBoxPiece {
+	handoff := attached_inline_pieces
+	if handoff != unsafe { nil } && handoff.state == voidptr(state) {
+		if pieces := handoff.pieces[u64(voidptr(container))] { return pieces }
+	}
+	return compute_inline_box_pieces(container, used, state)
 }

@@ -99,8 +99,40 @@ static void test_guards(void) {
     }
 }
 
+static void test_spatial_input_scan(void) {
+    enum { width = 137, height = 129 };
+    const int points[][2] = {{0, 0}, {width / 2, height / 2}, {3 * width / 4, height / 4},
+        {width - 1, 17}, {0, 18}, {16, 91}, {width - 1, height - 1}};
+    for (int padding = 0; padding <= 5; padding += 5) {
+        const size_t stride = width + padding;
+        const size_t pitch = stride * sizeof(uint32_t);
+        uint32_t *pixels = calloc(height, pitch);
+        assert(pixels);
+        // Packed and padded rows can have different loop boundaries. Ink in
+        // the padding must never contribute to a result.
+        for (int y = 0; y < height; ++y)
+            for (int i = 0; i < padding; ++i) pixels[y * stride + width + i] = UINT32_MAX;
+        for (int control = 0; control < 2; ++control) {
+            if (control) setenv("VOX_SCAN_SPATIAL_FILTER_INPUT_BY_ROW", "1", 1);
+            else unsetenv("VOX_SCAN_SPATIAL_FILTER_INPUT_BY_ROW");
+            assert(!native_css_filter_input_has_ink((const uint8_t *)pixels, pitch,
+                0, 0, width, height, YES));
+            for (size_t i = 0; i < sizeof(points) / sizeof(points[0]); ++i) {
+                size_t index = points[i][1] * stride + points[i][0];
+                pixels[index] = 1;
+                assert(native_css_filter_input_has_ink((const uint8_t *)pixels, pitch,
+                    0, 0, width, height, YES));
+                pixels[index] = 0;
+            }
+        }
+        free(pixels);
+    }
+    unsetenv("VOX_SCAN_SPATIAL_FILTER_INPUT_BY_ROW");
+}
+
 int main(void) { @autoreleasepool {
     test_guards();
+    test_spatial_input_scan();
     assert(!native_css_filter_ci_context && !native_css_filter_color_space);
     NSGraphicsContext *previous = NSGraphicsContext.currentContext;
     setenv("VOX_DISABLE_EARLY_CSS_FILTER_CONTEXT", "1", 1);

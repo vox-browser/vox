@@ -22,7 +22,7 @@ fn test_module_async_exports_instantiate_without_executing_their_bodies() {
 	record.link(mut vm)!
 	assert record.evaluate(mut vm)!.promise.state == .fulfilled
 	assert record.export_value(mut vm, utf16_string('later'))!.is_function()
-	assert record.export_value(mut vm, utf16_string('initialized'))!.number == 42
+	assert record.export_value(mut vm, utf16_string('initialized'))!.as_double() == 42
 }
 
 fn test_async_call_returns_promise_and_runs_its_body_after_lazy_creation() {
@@ -30,8 +30,8 @@ fn test_async_call_returns_promise_and_runs_its_body_after_lazy_creation() {
 	create_simple_execution_context(mut vm)
 	async_creation_eval(mut vm, 'var effects=0;async function pending(){effects++;return 42}')!
 	value := async_creation_eval(mut vm, 'pending()')!
-	assert value.as_object().promise_record?.state == .fulfilled
-	assert value.as_object().promise_record?.result.number == 42
-	assert async_creation_eval(mut vm, 'effects')!.number == 1
+	assert value.as_object().exotic_object_slots().promise_record?.state == .fulfilled
+	assert value.as_object().exotic_object_slots().promise_record?.result.as_double() == 42
+	assert async_creation_eval(mut vm, 'effects')!.as_double() == 1
 	assert vm.interpreter_stack().depth() == 0
 }

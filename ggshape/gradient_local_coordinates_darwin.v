@@ -30,7 +30,7 @@ pub fn localize_linear_gradient_path(path C.VoxGraphitePath, mut segments []f32)
 			}
 		}
 	}
-	mut draw := path
+	mut local_path := path
 	segments = unsafe { []f32{len: int(path.segment_count) * 12, init: path.segments[index]} }
 	for i in 0 .. int(path.segment_count) {
 		if segments[i * 12] != 5 {
@@ -41,24 +41,24 @@ pub fn localize_linear_gradient_path(path C.VoxGraphitePath, mut segments []f32)
 			}
 		}
 	}
-	draw.segments = segments.data
-	draw.matrix[2], draw.matrix[5] = 0, 0
-	draw.gradient_matrix[2] -= x
-	draw.gradient_matrix[5] -= y
-	if draw.has_clip != 0 {
-		draw.clip[0] -= x
-		draw.clip[1] -= y
+	local_path.segments = segments.data
+	local_path.matrix[2], local_path.matrix[5] = 0, 0
+	local_path.gradient_matrix[2] -= x
+	local_path.gradient_matrix[5] -= y
+	if local_path.has_clip != 0 {
+		local_path.clip[0] -= x
+		local_path.clip[1] -= y
 	}
-	if draw.has_ancestor_clip != 0 {
-		draw.ancestor_clip[0] -= x
-		draw.ancestor_clip[1] -= y
+	if local_path.has_ancestor_clip != 0 {
+		local_path.ancestor_clip[0] -= x
+		local_path.ancestor_clip[1] -= y
 	}
-	for value in draw.gradient_matrix { if !math.is_finite(value) { return none } }
-	if draw.has_clip != 0 {
-		for value in draw.clip { if !math.is_finite(value) { return none } }
+	for value in local_path.gradient_matrix { if !math.is_finite(value) { return none } }
+	if local_path.has_clip != 0 {
+		for value in local_path.clip { if !math.is_finite(value) { return none } }
 	}
-	if draw.has_ancestor_clip != 0 {
-		for value in draw.ancestor_clip { if !math.is_finite(value) { return none } }
+	if local_path.has_ancestor_clip != 0 {
+		for value in local_path.ancestor_clip { if !math.is_finite(value) { return none } }
 	}
-	return draw
+	return local_path
 }

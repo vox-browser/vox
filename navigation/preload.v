@@ -17,6 +17,7 @@ struct PendingPagePreload {
 	generation  int
 	results     chan PreloadedResource
 	requests    &browsernet.RequestScope = browsernet.new_request_scope()
+	classic_script_urls []string
 mut:
 	remaining          int
 	resources          map[string]PreloadedResource
@@ -34,7 +35,7 @@ fn (mut navigation NavigationController) cancel_page_preload() {
 
 fn (mut app BrowserApp) commit_preloaded_page(loaded LoadedPage, add_history bool) {
 	app.install_loaded_page(loaded, add_history)
-	app.update_current_history_entry(loaded)
+	app.update_current_history_entry(loaded, !add_history)
 }
 
 fn (mut app BrowserApp) retain_navigation_resource(resource_url string, resource PreloadedResource) {
@@ -64,7 +65,7 @@ fn parse_page_preload_document(loaded LoadedPage, scripting_enabled bool) &dom.D
 	// font caches even though the native page will never use those faces.
 	install_browser_document_font_policies(mut document)
 	document.set_display_device_pixel_ratio(html.display_device_pixel_ratio())
-	document.enable_native_storage()
+	document.enable_transient_native_storage()
 	platform.leave_persistent(persistent)
 	mut allocations := enter_preload_document_storage(document)
 	defer { allocations.finish() }
@@ -236,6 +237,7 @@ fn (mut app BrowserApp) poll_page_preload() {
 	}
 	if pending.remaining > 0 {
 		app.pending_page_preload = pending
+		$if macos { app.prepare_gg_context_while_preload_waits() }
 		return
 	}
 	mut navigation_work := app.begin_navigation_work()
@@ -259,13 +261,22 @@ fn (mut app BrowserApp) poll_page_preload() {
 		}
 	}
 	app.pending_page_preload = none
-	pending.requests.release()
+	defer { pending.requests.release() }
 	// Keep failures too: installation must consume the completed failure rather
 	// than retrying the same slow request synchronously on the UI thread. This
 	// per-install cache is independent of the bounded reusable resource cache.
 	app.navigation_preloaded_resources = pending.resources.clone()
 	defer { app.navigation_preloaded_resources = map[string]PreloadedResource{} }
-	app.commit_preloaded_page(pending.loaded, pending.add_history)
+	// Lookahead from a large stylesheet batch starts once the transport
+	// can accommodate it. Smaller batches started on the navigation worker.
+	classic_scripts := if preloads := pending.loaded.classic_script_preloads {
+		?&NavigationClassicScriptPreloads(preloads)
+	} else {
+		start_initial_classic_script_preloads(pending.classic_script_urls, pending.loaded.url, pending.requests, false)
+	}
+	$if macos { app.start_gg_queue_before_install() }
+	app.commit_preloaded_page(LoadedPage{ ...pending.loaded, classic_script_preloads: classic_scripts },
+		pending.add_history)
 }
 
 // Styling discovery is part of the detached document's lifetime too. Its

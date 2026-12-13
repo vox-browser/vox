@@ -281,6 +281,16 @@ pub fn (rule &CSSRule) container_rule_contains_style_feature() bool {
 	return false
 }
 
+fn mark_element_container_query_dependencies(element dom.AbstractElement, has_size_feature bool, has_style_feature bool) {
+	mut subject := unsafe { &dom.Element(element.element()) }
+	if has_size_feature {
+		subject.set_style_depends_on_size_container_query()
+	}
+	if has_style_feature {
+		subject.set_style_depends_on_style_container_query()
+	}
+}
+
 pub fn (query &ContainerQuery) matches() bool {
 	return query.matches_
 }
@@ -464,14 +474,14 @@ fn style_query_computation_context(element dom.AbstractElement) ComputationConte
 	style_computer := css_style_computer_for(element.document())
 	if dom_computed := element.computed_properties() {
 		if computed := computed_properties_from_dom(dom_computed) {
-			return style_computer.get_computation_context_for_property(.color, computed,
+			return style_computer.make_computation_context_for_property(.color, computed,
 				element)
 		}
 	}
 	if parent := element.element_to_inherit_style_from() {
 		if dom_computed := parent.computed_properties() {
 			if computed := computed_properties_from_dom(dom_computed) {
-				return style_computer.get_computation_context_for_property(.color, computed,
+				return style_computer.make_computation_context_for_property(.color, computed,
 					element)
 			}
 		}

@@ -63,6 +63,10 @@ fn test_html_element_hidden_and_text_behaviors() {
 	assert hidden as string == 'until-found'
 	set_html_element_hidden(element, HiddenValue(false))
 	assert !dom_element_from_html_element(element).has_attribute('hidden')
+	set_html_element_hidden(element, HiddenValue('null'))
+	assert html_element_hidden(element) as bool
+	set_html_element_hidden(element, HiddenValue('undefined'))
+	assert html_element_hidden(element) as bool
 	set_html_element_autocapitalize(element, 'WORDS')
 	assert html_element_autocapitalize(element, none) == 'words'
 }

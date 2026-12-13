@@ -946,3 +946,46 @@ fn test_inactive_conditional_rule_insertion_waits_for_its_media_to_match() {
 		assert conditional_sheet_invalidation_property(target, .color) == 'rgb(0, 0, 255)', text
 	}
 }
+
+// A rightmost compound of pseudo-class filters, such as YouTube's
+// `.x :not(:first-child)`, is anchored like a trailing universal selector
+// instead of restyling the whole document. A class inside :not() names
+// elements the rule does not match, so it must not select candidates.
+fn test_inserted_filter_only_rightmost_compound_uses_its_anchor() {
+	// The control restores the earlier sets, including the :not() targeting.
+	if retain_broad_filter_compound_invalidation { return }
+	for text in ['.target :not(:first-child) {color:red}', '.target > :nth-child(2) {color:red}',
+		'.target ~ :not(.absent) {color:red}', '.target :not(.absent) {color:red}'] {
+		mut document, mut sheet, mut target, bystander := conditional_sheet_invalidation_fixture()
+		defer { document.finalize() }
+		mut children := []&dom.Element{}
+		for _ in 0 .. 3 {
+			child := style_sheet_invalidation_test_element(document, 'span')
+			target.as_node().append_child(child.as_node()) or { panic(err) }
+			children << child
+		}
+		document.update_style()
+		previous := bystander.el_computed_properties() or { panic('missing bystander style') }
+		assert sheet.insert_rule(text, 1)! == 1
+		assert !document.needs_full_style_update(), text
+		sibling_rule := text.contains('~')
+		assert bystander.needs_style_update() == sibling_rule, text
+		assert children[1].needs_style_update() == !sibling_rule, text
+		document.update_style()
+		if !sibling_rule {
+			assert voidptr(bystander.el_computed_properties() or { panic('missing style') }) == voidptr(previous)
+		}
+		mut incremental := []string{}
+		for element in [children[0], children[1], children[2], bystander] {
+			incremental << conditional_sheet_invalidation_property(element, .color)
+		}
+		document.set_needs_full_style_update(true)
+		document.update_style()
+		for index, element in [children[0], children[1], children[2], bystander] {
+			assert conditional_sheet_invalidation_property(element, .color) == incremental[index], text
+		}
+		assert (incremental[1] == 'rgb(255, 0, 0)') == !text.contains('~'), text
+		assert (incremental[0] == 'rgb(255, 0, 0)') == (text.contains('absent') && !text.contains('~')), text
+		assert (incremental[3] == 'rgb(255, 0, 0)') == text.contains('~'), text
+	}
+}

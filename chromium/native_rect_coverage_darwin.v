@@ -15,7 +15,7 @@ fn native_rect_clip_coverage(rect [4]f32, clip [4]f32, matrix [6]f32) ?[4]f32 {
 	for value in rect { if !math.is_finite(value) { return none } }
 	for value in clip { if !math.is_finite(value) { return none } }
 	for value in matrix { if !math.is_finite(value) { return none } }
-	mut result := rect
+	mut result := unsafe { rect }
 	mut changed := false
 	for axis in 0 .. 2 {
 		scale := matrix[axis * 3]

@@ -92,3 +92,41 @@ fn test_native_transform_feedback_does_not_invent_active_success() {
 	context.bind_buffer_base(0xbad, 0, none)
 	assert context.get_error() == invalid_enum
 }
+
+fn test_active_transform_feedback_keeps_bindings_when_native_commands_are_rejected() {
+	mut context := WebGLRenderingContext.new(.webgl2, WebGLContextAttributes{}, [])
+	native_tf_program(mut context)
+	feedback := context.create_transform_feedback()
+	other_feedback := context.create_transform_feedback()
+	context.bind_transform_feedback(transform_feedback, feedback)
+	output := context.create_buffer()
+	other_output := context.create_buffer()
+	context.bind_buffer(transform_feedback_buffer, output)
+	context.buffer_data_size(transform_feedback_buffer, 16, 0x88e8)
+	context.bind_buffer_base(transform_feedback_buffer, 0, output)
+	context.begin_transform_feedback(0)
+	assert context.get_error() == no_error
+	context.bind_transform_feedback(transform_feedback, other_feedback)
+	assert context.get_error() == invalid_operation
+	assert context.get_parameter(transform_feedback_binding).object == feedback.object.handle_
+	context.bind_buffer_base(transform_feedback_buffer, 0, other_output)
+	assert context.get_error() == invalid_operation
+	assert voidptr(context.get_indexed_parameter(transform_feedback_buffer_binding, 0).buffer?) == voidptr(output)
+	context.delete_transform_feedback(feedback)
+	assert context.get_error() == invalid_operation
+	assert !feedback.object.invalidated()
+	context.pause_transform_feedback()
+	context.bind_transform_feedback(transform_feedback, other_feedback)
+	assert context.get_error() == no_error
+	// An unbound object can still be active and paused; deletion must retain it.
+	context.delete_transform_feedback(feedback)
+	assert context.get_error() == invalid_operation
+	assert !feedback.object.invalidated()
+	context.bind_transform_feedback(transform_feedback, feedback)
+	context.resume_transform_feedback()
+	context.end_transform_feedback()
+	context.delete_transform_feedback(feedback)
+	assert feedback.object.invalidated()
+	assert context.get_parameter(transform_feedback_binding).kind == .none
+	assert context.get_error() == no_error
+}

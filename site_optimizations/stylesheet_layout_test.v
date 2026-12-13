@@ -4,8 +4,12 @@ import css
 import dom
 
 fn github_stylesheet_layout_fixture() &BrowserApp {
+	return site_stylesheet_layout_fixture('https://github.com/vlang/v')
+}
+
+fn site_stylesheet_layout_fixture(address string) &BrowserApp {
 	mut document := parse_browser_navigation_document('<!doctype html><style>html,body{margin:0}#target{width:30px;height:20px}#row{display:block}#row span{display:block;width:12px;height:8px}</style><div id="target"></div><div id="row"><span id="one">a</span><span id="two">b</span></div><div id="stable">unchanged</div>',
-		dom.URL{ value: 'https://github.com/vlang/v' }, none)
+		dom.URL{ value: address }, none)
 	document.set_scripting_enabled_by_embedder(false)
 	mut app := &BrowserApp{
 		document:                    document
@@ -125,4 +129,30 @@ fn test_github_unmatched_stylesheet_applies_to_later_script_content() {
 	app.document.update_layout(.debugging)
 	app.adopt_current_document_geometry()
 	assert app.root_box.find_box(i64(item.as_node().unique_id()))?.border_box().width == 77 * app.document.layout_coordinate_scale()
+}
+
+fn test_youtube_stylesheet_completion_retains_layout_and_applies_the_sheet() {
+	mut app := site_stylesheet_layout_fixture('https://www.youtube.com/')
+	defer { app.document.finalize() }
+	assert site_is_youtube_http_url(dom.URL{ value: 'https://YouTube.com./watch' })
+	assert !site_is_youtube_http_url(dom.URL{ value: 'https://m.youtube.com/' })
+	assert !site_is_youtube_http_url(dom.URL{ value: 'https://notyoutube.com/' })
+	old_root := voidptr(app.document.layout_root)
+	app.document.reset_style_invalidation_counters()
+	app.frame_preparation_depth = 1
+	github_test_complete_stylesheet(mut app, 'vox-test-youtube-sheet', '#target{width:64px}#row{display:flex}')
+	if !disable_youtube_stylesheet_layout_reuse {
+		assert voidptr(app.document.layout_root) == old_root
+		assert !app.document.needs_full_style_update()
+		assert app.document.style_invalidation_counters().full_style_invalidations == 0
+	}
+	app.finish_frame_preparation()
+	target := app.document.get_element_by_id('target')?
+	one := app.document.get_element_by_id('one')?
+	two := app.document.get_element_by_id('two')?
+	assert app.root_box.find_box(i64(target.as_node().unique_id()))?.border_box().width == 64 * app.document.layout_coordinate_scale()
+	one_box := app.root_box.find_box(i64(one.as_node().unique_id()))?
+	two_box := app.root_box.find_box(i64(two.as_node().unique_id()))?
+	assert two_box.border_box().y == one_box.border_box().y
+	assert app.document.layout_is_up_to_date()
 }

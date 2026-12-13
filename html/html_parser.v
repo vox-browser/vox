@@ -474,6 +474,9 @@ fn (mut p HTMLParser) register_parser_inserted_script(element &dom.Element, toke
 	script.set_type(p.own_tokenizer_optional_string(token.attribute('type')))
 	script.set_language(p.own_tokenizer_optional_string(token.attribute('language')))
 	script.set_async(token.has_attribute('async'))
+	if p.scripting_mode == .fragment {
+		script.set_force_async(true)
+	}
 	script.set_nomodule(token.has_attribute('nomodule'))
 	script.set_source_line_number(uint(token.start_position().line + 1))
 	script.set_fetch_hook(p.script_fetch_hook)
@@ -726,6 +729,7 @@ fn (mut p HTMLParser) stop_the_speculative_html_parser() {
 
 // Same-binary control: flush the readiness layout before DOMContentLoaded runs.
 const eager_parser_end_layout = os.getenv('VOX_EAGER_PARSER_END_LAYOUT') != ''
+const retain_parser_end_progress_turn = os.getenv('VOX_RETAIN_PARSER_END_PROGRESS_TURN') == '1'
 // Same-binary control: also flush layout in the progress check that precedes
 // the completion task, which flushes it again for a rendered document.
 const retain_parser_end_progress_layout = os.getenv('VOX_RETAIN_PARSER_END_PROGRESS_LAYOUT') != ''
@@ -823,7 +827,7 @@ fn (mut state HTMLParserEndState) check_progress() {
 			if state.document.pending_module_readiness_scripts > 0 { return }
 		}
 		if state.document.pending_module_readiness_scripts > 0 { return }
-		state.advance_to_asap_scripts_phase()
+		state.advance_to_asap_scripts_phase(false)
 		// DOMContentLoaded is queued now, and the remaining steps spin the event
 		// loop. Let its listeners run before the layout flush below, so that
 		// flush includes their DOM changes; flushing first laid out the whole
@@ -890,11 +894,14 @@ fn parser_end_navigable_container_is_rendered(document &dom.Document) bool {
 	return element.document().update_style_for_element(element, true)
 }
 
-fn (mut state HTMLParserEndState) advance_to_asap_scripts_phase() {
+fn (mut state HTMLParserEndState) advance_to_asap_scripts_phase(checkpoint_before_event bool) {
 	document := state.document
 	generation := state.document_stream_generation
-	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [document, generation] () {
-		if generation != document.html_parser_stream_generation() { return }
+	queue_a_task(.dom_manipulation, main_thread_event_loop(), document, fn [document, generation, checkpoint_before_event] () {
+		// The early enqueue skips the progress task's microtask checkpoint.
+		// Jobs can replace this input stream, so validate it afterwards.
+		if checkpoint_before_event { perform_a_microtask_checkpoint() }
+		if document.has_been_destroyed() || generation != document.html_parser_stream_generation() { return }
 		mut allocations := enter_html_document_storage(document)
 		defer { allocations.finish() }
 		mut mutable_document := unsafe { &dom.Document(document) }
@@ -1007,12 +1014,22 @@ pub fn HTMLParser.the_end(document &dom.Document, parser ?&HTMLParser) {
 		if concrete_parser.parsing_fragment {
 			return
 		}
+		// A parsing-complete callback can replace the parser before end steps begin.
+		if concrete_parser.document_stream_generation != generation
+			|| document.parser == unsafe { nil }
+			|| document.parser.target != voidptr(concrete_parser) {
+			return
+		}
 		mut mutable_parser := unsafe { &HTMLParser(concrete_parser) }
 		if mutable_parser.active_speculative_html_parser != none {
 			mutable_parser.stop_the_speculative_html_parser()
 			return
 		}
-		mutable_parser.tokenizer.undefine_insertion_point()
+		// document.close() can finish this parser while an executing script
+		// still has an old insertion point waiting to be restored.
+		mutable_parser.tokenizer.discard_insertion_points()
+	} else if document.parser != unsafe { nil } {
+		return
 	}
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.update_readiness(.interactive)
@@ -1033,6 +1050,14 @@ pub fn HTMLParser.the_end(document &dom.Document, parser ?&HTMLParser) {
 	}
 	mut state := HTMLParserEndState.create(document, parser)
 	mutable_document.set_html_parser_end_state(voidptr(state), html_parser_end_state_schedule_callback)
+	// If the parser has no deferred scripts to wait for, it can queue
+	// DOMContentLoaded now. An extra progress task lets tasks queued after EOF
+	// run ahead of the event, including late installation resource callbacks.
+	if !retain_parser_end_progress_turn && !eager_parser_end_layout && document.is_fully_active()
+		&& document.pending_module_readiness_scripts == 0
+		&& document.first_script_to_execute_when_parsing_has_finished() == none {
+		state.advance_to_asap_scripts_phase(true)
+	}
 	state.schedule_progress_check()
 }
 
@@ -1670,12 +1695,7 @@ fn (p &HTMLParser) which_quirks_mode(token &HTMLToken) dom.QuirksMode {
 
 // ===== adoption agency algorithm =====
 // https://html.spec.whatwg.org/multipage/parsing.html#adoption-agency-algorithm
-enum AdoptionAgencyOutcome {
-	do_nothing
-	run_any_other_end_tag_steps
-}
-
-fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) AdoptionAgencyOutcome {
+fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) {
 	subject := token.tag_name
 
 	// 2. If the current node is an HTML element whose tag name is subject, and is not in the list of
@@ -1683,31 +1703,32 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 	if cn := p.current_node() {
 		if cn.local_name() == subject && !p.list_of_active_formatting_elements.contains(cn) {
 			p.stack_of_open_elements.pop()
-			return .do_nothing
+			return
 		}
 	}
 
 	mut outer_loop_counter := 0
 	for {
 		if outer_loop_counter >= 8 {
-			return .do_nothing
+			return
 		}
 		outer_loop_counter++
 
 		// 3. formattingElement = last element with tag name subject before the last marker.
 		formatting_element := p.list_of_active_formatting_elements.last_element_with_tag_name_before_marker(subject) or {
-			return .run_any_other_end_tag_steps
+			p.in_body_any_other_end_tag(token)
+			return
 		}
 
 		// 4. Not in the stack of open elements -> remove from AFE and return.
 		if !p.stack_of_open_elements.contains(formatting_element) {
 			p.list_of_active_formatting_elements.remove(formatting_element)
-			return .do_nothing
+			return
 		}
 
 		// 5. In the stack but not in scope -> return.
 		if !p.stack_of_open_elements.has_in_scope_element(formatting_element) {
-			return .do_nothing
+			return
 		}
 
 		// 7. furthestBlock = topmost special node below formattingElement.
@@ -1722,12 +1743,12 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 			}
 			p.stack_of_open_elements.pop()
 			p.list_of_active_formatting_elements.remove(formatting_element)
-			return .do_nothing
+			return
 		}
 
 		// 9. commonAncestor = element immediately above formattingElement.
 		common_ancestor := p.stack_of_open_elements.element_immediately_above(formatting_element) or {
-			return .do_nothing
+			return
 		}
 
 		// 10. bookmark.
@@ -1793,7 +1814,7 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 
 		// 14. Find the adjusted insertion location with commonAncestor as the override target.
 		adjusted_location := p.find_appropriate_place_for_inserting_node_with_override(common_ancestor)
-		mut adjusted_parent := adjusted_location.parent or { return .do_nothing }
+		mut adjusted_parent := adjusted_location.parent or { return }
 		mut last_node_to_insert := last_node.as_node()
 		// 15. Remove lastNode from its old parent before checking reinsertion validity.
 		if last_node_to_insert.parent() != none {
@@ -1821,10 +1842,10 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 
 		// 17. Create a new element for formattingElement's token, with furthestBlock as intended parent.
 		formatting_element_index := p.list_of_active_formatting_elements.find_index(formatting_element) or {
-			return .do_nothing
+			return
 		}
 		fe_entry := p.list_of_active_formatting_elements.entries[formatting_element_index]
-		fe_token := fe_entry.token or { return .do_nothing }
+		fe_token := fe_entry.token or { return }
 		token_data := p.list_of_active_formatting_elements.parser_owned_token(fe_token)
 		new_element := p.create_element_for(token_data, ns_html, furthest_block.as_node())
 
@@ -1850,5 +1871,5 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 		p.stack_of_open_elements.remove(formatting_element)
 		p.stack_of_open_elements.insert_immediately_below(new_element, furthest_block)
 	}
-	return .do_nothing
+	return
 }

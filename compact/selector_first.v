@@ -1,3 +1,4 @@
+@[has_globals]
 module main
 
 import browserjs
@@ -64,16 +65,15 @@ fn (mut binding CompactElementQueryBinding) selector_first(key string, selector 
 	validation := root.as_element() or {
 		binding.document.document_element() or { return browserjs.SelectorMatchReply{} }
 	}
-	// Preserve SyntaxError even when the receiver has no descendants. Parsed
-	// selectors may enter the document cache, beyond the argument scratch scope.
-	owned_selector := selector.clone()
+	// Preserve SyntaxError even when the receiver has no descendants. The
+	// query cache owns the selector data it publishes.
 	if retain_compact_first_validation_match {
-		_ = validation.matches(owned_selector)!
+		_ = validation.matches(selector)!
 	} else {
-		css.require_document_selector(binding.document, owned_selector)!
+		css.require_document_selector(binding.document, selector)!
 	}
 	parent := unsafe { &dom.ParentNode(root) }
-	matched := parent.query_selector(owned_selector) != none
+	matched := parent.query_selector(selector) != none
 	if !matched && compact_first_diagnostics && compact_first_reported.compare_and_swap(false, true) {
 		eprintln('Vox selector first: absent native query without JSON transport')
 	}
@@ -83,7 +83,7 @@ fn (mut binding CompactElementQueryBinding) selector_first(key string, selector 
 	// The verdict concerns the document, whichever root asked; the facade uses
 	// it only for the document and roots it has seen connected.
 	connected_root := root.is_document() || root.is_connected()
-	absent := check_names && css.document_selector_absent_by_name_history(binding.document, owned_selector)
+	absent := check_names && css.document_selector_absent_by_name_history(binding.document, selector)
 	return browserjs.SelectorMatchReply{
 		handled:           true
 		matched:           matched

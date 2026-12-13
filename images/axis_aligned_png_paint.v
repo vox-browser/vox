@@ -21,7 +21,7 @@ fn sampled_png_paint_geometry(destination painting.IntRect, clip [12]f32, matrix
 	for value in matrix { if !math.is_finite(value) { return none } }
 	for value in clip { if !math.is_finite(value) { return none } }
 	scale := f32(matrix[0])
-	mut clipping := clip
+	mut clipping := unsafe { clip }
 	for i in 0 .. 12 { clipping[i] *= scale }
 	clipping[0] += f32(matrix[4])
 	clipping[1] += f32(matrix[5])

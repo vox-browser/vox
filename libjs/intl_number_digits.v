@@ -23,7 +23,7 @@ fn intl_option_text(mut vm VM, options &Object, name string, allowed []string, f
 
 fn intl_default_number_option(mut vm VM, value Value, minimum int, maximum int, fallback int) !int {
 	if value.is_undefined() { return fallback }
-	number := value.to_number(mut vm)!.number
+	number := value.to_number(mut vm)!.as_double()
 	if math.is_nan(number) || number < minimum || number > maximum { return vm.throw_error(.range_error, 'Invalid Intl numeric option') }
 	return int(math.floor(number))
 }

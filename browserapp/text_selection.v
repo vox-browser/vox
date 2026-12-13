@@ -4,7 +4,7 @@ import dom
 import page
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 } $else {
 	import math
 }
@@ -28,7 +28,7 @@ fn (mut clicks BrowserPointerClicks) press(document &dom.Document, button int, x
 		clicks.count = 0
 	}
 	$if vox_ui2 ? {
-		mut counter := ui2.ClickCounter{
+		mut counter := ui.ClickCounter{
 			count:   clicks.count
 			last_ms: clicks.last_ms
 			last_x:  clicks.last_x
@@ -58,7 +58,7 @@ fn browser_text_word_range(text string, offset int) page.SelectionRange {
 			offsets << offsets.last() + if u32(code) > 0xffff { 2 } else { 1 }
 			if offsets.last() <= offset { column++ }
 		}
-		start, end := ui2.text_word_range(text, column)
+		start, end := ui.text_word_range(text, column)
 		return page.SelectionRange{ start: offsets[start], end: offsets[end] }
 	} $else {
 		segmenter := dom.Segmenter{ segmented_text: text, granularity: .word }

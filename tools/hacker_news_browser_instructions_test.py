@@ -1,6 +1,8 @@
 from pathlib import Path
 from dataclasses import dataclass
-from unittest.mock import Mock, patch
+import errno
+import time
+from unittest.mock import Mock, call, patch
 import plistlib
 import tempfile
 import unittest
@@ -9,11 +11,12 @@ import urllib.request
 
 from hacker_news_browser_instructions import (
     ASSETS, WIDTH, HEIGHT, METAL_COMPILER, SET_STORE_UPDATER, accepted_coalition_executable,
-    check_content, code_sign_clone_identity, document_comments, evaluate_pairs,
+    check_content, code_sign_clone_identity, darwin_code_sign_clone_root, document_comments, evaluate_pairs,
     exact_coalition_membership, fixture_server, membership, launch_instruction_interval,
-    parse_args, progress_record, finish_capture_readiness,
+    parse_args, progress_record, finish_capture_readiness, finish_brave_capture,
     prepare_browser_profile,
-    configure_brave_viewport, capture_ownership_audit, await_exit,
+    configure_brave_viewport, brave_screenshot_parameters, capture_ownership_audit,
+    await_exit, await_coalition_exit,
     existing_browser_processes, verified_preexisting_app_pids,
 )
 
@@ -25,6 +28,18 @@ def observation(lower, upper=None, **changes):
 
 
 class HackerNewsInstructionGateTests(unittest.TestCase):
+    def test_coalition_teardown_waits_for_the_compiler_after_browser_exit(self):
+        api = Mock()
+        api.read.side_effect = [Mock(tasks_started=9, tasks_exited=8),
+                                Mock(tasks_started=10, tasks_exited=10)]
+        self.assertGreaterEqual(await_coalition_exit(api, 1, time.monotonic() + 1), 0)
+        self.assertEqual(api.read.call_count, 2)
+        api.read.side_effect = OSError(errno.ESRCH, 'retired coalition')
+        self.assertGreaterEqual(await_coalition_exit(api, 1, time.monotonic() + 1), 0)
+        api.read.side_effect = OSError(errno.EPERM, 'counter unavailable')
+        with self.assertRaises(OSError):
+            await_coalition_exit(api, 1, time.monotonic() + 1)
+
     def capture_scan(self, started=5, exited=2):
         snapshot = dict(coalition_id=10, tasks_started=started, tasks_exited=exited,
                         instructions=900)
@@ -99,6 +114,29 @@ class HackerNewsInstructionGateTests(unittest.TestCase):
             await_exit(queue, 0, observer)
         observer.assert_not_called()
 
+    def test_brave_capture_releases_the_page_and_keeps_a_failed_kernel_exit(self):
+        connections = Mock()
+        connections.page.call.return_value = {'result': {'value': True}}
+        connections.browser.call.side_effect = EOFError('browser socket closed')
+        report = {}
+        with patch('hacker_news_browser_instructions.await_exit', return_value=512) as wait:
+            self.assertEqual(finish_brave_capture(connections.page, connections.browser,
+                                                  connections.queue, 20, report), 512)
+        self.assertEqual(connections.mock_calls, [
+            call.page.call('Page.stopLoading'),
+            call.page.call('Fetch.disable'),
+            call.page.call('Page.navigate', {'url': 'about:blank'}),
+            call.page.call('Runtime.evaluate', {
+                'expression': 'location.href === "about:blank" && document.readyState === "complete"',
+                'returnByValue': True,
+            }),
+            call.page.sock.close(),
+            call.browser.call('Browser.close'),
+            call.browser.sock.close(),
+        ])
+        self.assertTrue(report['shutdown_blank_document_ready'])
+        wait.assert_called_once_with(connections.queue, 20)
+
     def test_explicit_emulated_capture_scale_does_not_change_native_viewport_default(self):
         from types import SimpleNamespace
         browser, client = Mock(), Mock()
@@ -110,6 +148,14 @@ class HackerNewsInstructionGateTests(unittest.TestCase):
         with patch('hacker_news_browser_instructions.resize_native_viewport', return_value={'scale': 2}) as resize:
             self.assertEqual(configure_brave_viewport(browser, client, 'target', SimpleNamespace(scale=2)), {'scale': 2})
             resize.assert_called_once_with(browser, client, 'target', 1024, 768, 2)
+
+    def test_explicit_brave_screenshot_uses_the_full_css_viewport(self):
+        from types import SimpleNamespace
+        self.assertEqual(brave_screenshot_parameters(SimpleNamespace()),
+                         dict(format='png', captureBeyondViewport=False))
+        args = SimpleNamespace(scale=2, brave_capture_explicit_viewport=True)
+        self.assertEqual(brave_screenshot_parameters(args), dict(format='png',
+            captureBeyondViewport=True, clip=dict(x=0, y=0, width=1024, height=768, scale=1)))
 
     def test_private_templates_preserve_inputs_and_omit_stale_browser_locks(self):
         from types import SimpleNamespace
@@ -574,8 +620,13 @@ class HackerNewsInstructionGateTests(unittest.TestCase):
             mapped.parent.mkdir(parents=True)
             mapped.write_bytes(binary.read_bytes())
             command = str(binary) + ' --user-data-dir=private-profile'
-            with patch('hacker_news_browser_instructions.tempfile.gettempdir', return_value=str(root / 'T')):
+            with patch.dict('os.environ', {'TMPDIR': str(root / 'ram-scratch')}), \
+                 patch('hacker_news_browser_instructions.subprocess.check_output',
+                       return_value=str(root / 'T') + '/\n') as getconf:
+                darwin_code_sign_clone_root.cache_clear()
+                self.addCleanup(darwin_code_sign_clone_root.cache_clear)
                 identity = code_sign_clone_identity(mapped, app, command)
+                getconf.assert_called_once_with(['/usr/bin/getconf', 'DARWIN_USER_TEMP_DIR'], text=True)
                 self.assertEqual(identity['mapped'], str(mapped.resolve()))
                 self.assertEqual(identity['original'], str(binary))
                 # Identical bytes elsewhere and an unrelated process's argv are insufficient.

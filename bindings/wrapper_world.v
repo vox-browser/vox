@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Translation of Bindings/Wrappable.{h,cpp} and WrapperWorld.{h,cpp}.
+@[has_globals]
 module bindings
 
 import dom

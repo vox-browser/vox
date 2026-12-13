@@ -4,6 +4,7 @@ import dom
 import os
 
 const disable_hidden_animation_throttling = os.getenv('VOX_DISABLE_HIDDEN_ANIMATION_THROTTLING') != ''
+const retain_scroll_timeline_wakeups = os.getenv('VOX_RETAIN_SCROLL_TIMELINE_WAKEUPS') != ''
 const hidden_animation_diagnostics = os.getenv('VOX_HIDDEN_ANIMATION_DIAGNOSTICS') != ''
 
 // Use the same eligibility as the animated-style consumer. A hidden subtree

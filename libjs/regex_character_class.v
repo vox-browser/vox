@@ -1,5 +1,7 @@
 module libjs
 
+import vunicode
+
 // LibRegex/Rust/src/vm.rs::char_in_ranges. The large-set path preserves Rust
 // slice::binary_search_by's base/size search, including its right-biased equal
 // comparisons; generated large range arrays are sorted.
@@ -24,9 +26,7 @@ pub fn regex_char_in_ranges(code_point u32, ranges []RegexCharRange) bool {
 
 pub fn regex_match_char_class(code_point u32, ranges []RegexCharRange, ignore_case bool, unicode_mode bool, unicode_sets bool) bool {
 	if ignore_case && unicode_sets {
-		mut closure := []u32{len: 16}
-		count := regex_get_case_closure(code_point, mut closure)
-		for point in closure[..int(count)] {
+		for point in vunicode.case_closure_iter(regex_set_endpoint(regex_canonicalize(code_point, true))) {
 			if regex_char_in_ranges(point, ranges) { return true }
 		}
 		return false

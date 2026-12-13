@@ -12,6 +12,20 @@ fn element_has_valid_tabindex(e &Element) bool {
 	return parse_html_integer(e.get_attribute_value('tabindex')) != none
 }
 
+// content-visibility skips contents only where size containment can apply:
+// principal boxes other than internal table/ruby boxes (except table cells)
+// and non-atomic inline-level boxes.
+fn content_visibility_hidden_skips_contents(e &Element) bool {
+	computed := e.el_computed_properties() or { return false }
+	if computed.content_visibility() != .hidden {
+		return false
+	}
+	display := computed.display()
+	return !display.is_none() && !display.is_contents()
+		&& (!display.is_internal() || display.is_table_cell())
+		&& !(display.is_inline_outside() && display.is_flow_inside())
+}
+
 pub fn (e &Element) meets_focusable_area_rendering_requirements() bool {
 	// https://html.spec.whatwg.org/multipage/interaction.html#focusable-area
 	// Elements can only be focusable areas if they are being rendered, delegating their rendering to
@@ -20,7 +34,25 @@ pub fn (e &Element) meets_focusable_area_rendering_requirements() bool {
 	if !e.as_node().is_connected() {
 		return false
 	}
-	return e.document().update_style_for_element(e, true)
+	if !e.document().update_style_for_element(e, true) {
+		return false
+	}
+	if computed := e.el_computed_properties() {
+		if computed.visibility() != .visible {
+			return false
+		}
+	}
+	// The hidden-content element itself can still receive focus. Its skipped
+	// descendants cannot, including descendants reached through a shadow tree.
+	mut ancestor := e.as_node().flat_tree_parent_element()
+	for ancestor != none {
+		parent := ancestor or { break }
+		if content_visibility_hidden_skips_contents(parent) {
+			return false
+		}
+		ancestor = parent.as_node().flat_tree_parent_element()
+	}
+	return true
 }
 
 // Element::is_focusable().

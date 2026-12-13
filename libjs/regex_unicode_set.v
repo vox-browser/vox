@@ -13,10 +13,10 @@ pub fn regex_expand_range_case_insensitive(input_start u32, input_end u32) []Reg
 	if start > end { return []RegexCharRange{} }
 	mut result := [RegexCharRange{start, if end > 0x10ffff { u32(0x10ffff) } else { end }}]
 	if start == end {
-		for p in vunicode.case_closure(start) { result << RegexCharRange{p, p} }
+		for p in vunicode.case_closure_iter(start) { result << RegexCharRange{p, p} }
 	} else {
 		for p in vunicode.case_variants() {
-			for peer in vunicode.case_closure(p) {
+			for peer in vunicode.case_closure_iter(p) {
 				if peer >= start && peer <= end {
 					result << RegexCharRange{p, p}
 					break
@@ -37,9 +37,12 @@ pub fn regex_expand_range_case_insensitive(input_start u32, input_end u32) []Reg
 }
 
 pub fn regex_get_case_closure(point u32, mut output []u32) uint {
-	points := vunicode.case_closure(regex_set_endpoint(regex_canonicalize(point, true)))
-	count := if output.len < points.len { output.len } else { points.len }
-	for i in 0 .. count { output[i] = points[i] }
+	mut count := 0
+	for member in vunicode.case_closure_iter(regex_set_endpoint(regex_canonicalize(point, true))) {
+		if count == output.len { break }
+		output[count] = member
+		count++
+	}
 	return uint(count)
 }
 
@@ -48,7 +51,7 @@ pub fn regex_code_point_matches_range_ignoring_case(point u32, start u32, end u3
 	canonical := regex_canonicalize(point, unicode_mode)
 	bounded_start := regex_set_endpoint(start)
 	bounded_end := regex_set_endpoint(end)
-	for p in vunicode.case_closure(regex_set_endpoint(point)) {
+	for p in vunicode.case_closure_iter(regex_set_endpoint(point)) {
 		if p >= bounded_start && p <= bounded_end && regex_canonicalize(p, unicode_mode) == canonical {
 			return true
 		}

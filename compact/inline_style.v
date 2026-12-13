@@ -4,6 +4,7 @@ import browserjs
 import css
 import dom
 import platform
+import strings
 import x.json2
 
 struct CompactInlineStyleQuery {
@@ -16,7 +17,7 @@ struct CompactInlineStyleQuery {
 
 // Inline style edits use the same declaration as style attributes and layout.
 // In particular, a cssText replacement must not leave a second property cache.
-fn compact_inline_style_query(root &dom.Node, source string, runtime &browserjs.Runtime) !string {
+fn (mut binding CompactElementQueryBinding) inline_style_query(root &dom.Node, source string) !string {
 	element := root.as_element() or { return error('TypeError: Invalid inline style owner') }
 	query := compact_decode_query[CompactInlineStyleQuery](source)!
 	previous_style := element.get_attribute_value('style')
@@ -54,25 +55,45 @@ fn compact_inline_style_query(root &dom.Node, source string, runtime &browserjs.
 		'replace' { declaration.set_css_text(query.value.clone())! }
 		else { return error('Invalid inline style operation') }
 	}
-	if runtime != unsafe { nil } && query.op in ['set', 'remove', 'replace']
+	if binding.runtime != unsafe { nil } && query.op in ['set', 'remove', 'replace']
 		&& (previous_style != element.get_attribute_value('style') || had_style != element.has_attribute('style')) {
-		mut mutable_runtime := unsafe { &browserjs.Runtime(runtime) }
-		mutable_runtime.mark_document_state_dirty()
-		mutable_runtime.mark_document_replay_effects()
+		mut runtime := unsafe { &browserjs.Runtime(binding.runtime) }
+		runtime.mark_document_state_dirty()
+		runtime.mark_document_replay_effects()
 		// CSSStyleDeclaration mutators are [CEReactions]: the style attribute's
 		// attributeChangedCallback runs before the method returns.
 		mut reaction_document := unsafe { &dom.Document(element.document()) }
 		reaction_document.invoke_custom_element_reactions()
 	}
-	// Keep response buffers in the caller's temporary allocation scope.
+	// The declaration and any reaction writes are already owned by the DOM.
+	// The attribute records and encoded reply can retire after the host copy.
 	allocation_scope.finish()
-	records, attributes := browserjs.compact_attribute_state(element)
-	return json2.encode({
-		'value':            result
-		'styleText':        json2.Any(element.get_attribute_value('style'))
-		'attributeRecords': json2.Any(records)
-		'attributes':       json2.Any(attributes)
-	})
+	mut reply := platform.ThreadScratchScope{}
+	$if prealloc {
+		if binding.temporary_reply_enabled {
+			reply = platform.begin_thread_scratch('compact inline style reply')
+			binding.reply_workspace = reply
+		}
+	}
+	defer { reply.leave() }
+	return compact_inline_style_reply_json(element, result)
+}
+
+// The inline style reply, written with json2's byte encoding (sorted keys).
+// Each style write answered with the element's whole attribute state, and
+// encoding it through json2.Any maps dominated `element.style.x = value`.
+fn compact_inline_style_reply_json(element &dom.Element, result json2.Any) string {
+	mut out := strings.new_builder(256)
+	out.write_string('{"attributeRecords":')
+	browserjs.write_compact_attribute_records_json(mut out, element)
+	out.write_string(',"attributes":')
+	browserjs.write_compact_attributes_json(mut out, element)
+	out.write_string(',"styleText":')
+	browserjs.write_compact_json_string(mut out, element.get_attribute_value('style'))
+	out.write_string(',"value":')
+	out.write_string(json2.encode(result))
+	out.write_u8(`}`)
+	return out.str()
 }
 
 fn compact_inline_style_bootstrap() string {

@@ -52,7 +52,7 @@ fn test_queries_preserve_reviewed_early_return_and_native_driver_owners() {
 			QueryOwnerSelectionCase{'isProgram(null)', fn [mut owner] () { owner.is_program(none) }, no_error},
 			QueryOwnerSelectionCase{'isBuffer(foreign)', fn [mut owner, foreign_buffer] () {
 				owner.is_buffer(foreign_buffer)
-			}, invalid_operation},
+			}, no_error},
 			QueryOwnerSelectionCase{'getParameter(browser state)', fn [mut owner] () {
 				owner.get_parameter(unpack_flip_y_webgl)
 			}, no_error},

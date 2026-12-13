@@ -9,7 +9,7 @@ import webidl
 
 @[heap]
 struct WindowProxyBinding {
-	frame FrameWindowResolver
+	frame FrameWindowResolver @[required]
 mut:
 	factory    voidptr
 	by_wrapper map[voidptr]&dom.WindowProxy

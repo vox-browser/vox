@@ -90,6 +90,8 @@ fn (mut runtime Runtime) screen_operation(screen &css.Screen, orientation &css.S
 	value := match name {
 		'availWidth' { f64(screen.avail_width()) }
 		'availHeight' { f64(screen.avail_height()) }
+		'availLeft' { f64(screen.avail_left()) }
+		'availTop' { f64(screen.avail_top()) }
 		'width' { f64(screen.width()) }
 		'height' { f64(screen.height()) }
 		'colorDepth' { f64(screen.color_depth()) }

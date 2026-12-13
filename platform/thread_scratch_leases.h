@@ -10,6 +10,7 @@
 
 typedef struct VoxThreadScratchLease {
     void *scope;
+    void *suspended;
     const unsigned char *label;
     int64_t label_len;
     uint64_t generation;

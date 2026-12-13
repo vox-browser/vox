@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use the current upstream UI2 checkout and prepare compiler compatibility modules."""
+"""Use the current upstream V UI checkout and prepare compiler compatibility modules."""
 
 import argparse
 import os
@@ -39,6 +39,40 @@ def link_directory_files(path, source):
             link_to(path / entry.name, entry)
 
 
+GG_IMAGE_SAMPLER_MODULE = 'vox_image_samplers.v'
+
+
+def patch_gg_image_samplers(name, source):
+    def replace_once(text, old, new):
+        if text.count(old) != 1:
+            raise RuntimeError(f'Unsupported GG sampler source in {name}: expected one {old!r}')
+        return text.replace(old, new, 1)
+
+    if name == 'gg.c.v':
+        shutdown = '\tgfx.shutdown()\n'
+        return replace_once(source, shutdown, shutdown + '\tvox_reset_image_samplers()\n')
+    if name != 'image.c.v':
+        return source
+    upload = '\timg.ssmp = gfx.make_sampler(&smp_desc)\n'
+    ready = '\timg.simg_ok = true\n'
+    finish = '\timg.vox_finish_image_upload(&smp_desc)\n'
+    source = replace_once(source, upload + '\n' + ready, finish)
+    source = replace_once(source, upload + ready, finish)
+    source = replace_once(source, 'gfx.destroy_sampler(image.ssmp)',
+                          'vox_destroy_image_sampler(image.ssmp)')
+    return replace_once(source, 'if buf == unsafe { nil } {',
+                        'if !img.simg_ok || buf == unsafe { nil } {')
+
+
+def stage_gg_image_sampler_helper(target):
+    (target / 'vox_linux_image_samplers.v').unlink(missing_ok=True)
+    helper = target / GG_IMAGE_SAMPLER_MODULE
+    if helper.is_symlink():
+        helper.unlink()
+    source = Path(__file__).with_name('ui2') / 'gg_image_samplers.v'
+    write_if_changed(helper, source.read_text())
+
+
 def prepare_gg_gradient(modules, vlib):
     """Keep FastC's map-string arithmetic separate from its method receiver."""
     source = vlib / 'gg'
@@ -53,12 +87,21 @@ def prepare_gg_gradient(modules, vlib):
                             "\tbodies_tile := tile_source.replace('_skTemp',")
     target = modules / 'gg'
     target.mkdir(exist_ok=True)
+    image_samplers = (source / 'image.c.v').is_file()
     for entry in source.iterdir():
-        if entry.name != 'canvas':
-            if entry.is_dir():
-                link_directory_files(target / entry.name, entry)
-            else:
-                link_to(target / entry.name, entry)
+        if entry.name == 'canvas':
+            continue
+        output = target / entry.name
+        if entry.is_dir():
+            link_directory_files(output, entry)
+        elif image_samplers and entry.name in {'image.c.v', 'gg.c.v'}:
+            if output.is_symlink():
+                output.unlink()
+            write_if_changed(output, patch_gg_image_samplers(entry.name, entry.read_text()))
+        else:
+            link_to(output, entry)
+    if image_samplers:
+        stage_gg_image_sampler_helper(target)
     canvas = target / 'canvas'
     canvas.mkdir(exist_ok=True)
     for entry in (source / 'canvas').iterdir():
@@ -95,10 +138,21 @@ def prepare_gg_gradient(modules, vlib):
         prepare_image(canvas)
 
         document_image = Path(__file__).parent / 'ui2/gg_document_image.v'
-        write_if_changed(canvas / 'vox_document_image.v', document_image.read_text())
+        stage_gg_helper(canvas, 'document_image.v', document_image.read_text())
         document_clip = Path(__file__).parent / 'ui2/gg_document_clip.v'
-        write_if_changed(canvas / 'vox_document_clip.v', document_clip.read_text())
+        stage_gg_helper(canvas, 'document_clip.v', document_clip.read_text())
         stage_document_surface(canvas)
+
+
+def stage_gg_helper(canvas, name, text):
+    """Replace GG's same-named file; drop the vox_ copy of earlier staging."""
+    legacy = canvas / ('vox_' + name)
+    if legacy.is_symlink() or legacy.exists():
+        legacy.unlink()
+    target = canvas / name
+    if target.is_symlink():
+        target.unlink()
+    write_if_changed(target, text)
 
 
 def stage_document_surface(canvas, windows=True):
@@ -109,7 +163,7 @@ def stage_document_surface(canvas, windows=True):
     from prepare_gg_shadow import replace_once
     patches = json.loads((tools / 'buildtools/gg_patches.json').read_text())
     groups = ['prepare_gg_document_gradient_hole', 'prepare_gg_conical_gradient',
-              'prepare_gg_gl_msaa_resolve']
+              'prepare_gg_gl_msaa_resolve', 'prepare_gg_discard_attachments']
     if windows:
         groups.extend(('prepare_gg_gl_image', 'prepare_gg_windows_canvas', 'prepare_gg_d3d11_canvas'))
         names.extend(('window_gpu_windows.c.v', 'd3d11_canvas_windows.v', 'd3d11_canvas_rrect_windows.v'))
@@ -122,16 +176,16 @@ def stage_document_surface(canvas, windows=True):
                     path.unlink()
                 write_if_changed(path, replace_once(source, operation['old'], operation['new']))
     for name in names:
-        write_if_changed(canvas / ('vox_' + name), (tools / 'ui2' / ('gg_' + name)).read_text())
+        stage_gg_helper(canvas, name, (tools / 'ui2' / ('gg_' + name)).read_text())
 
 
 def prepare_ui2_source(source, target):
-    """Link the installed UI2 checkout directly, without pinning or copying it."""
+    """Link the installed V UI checkout directly, without pinning or copying it."""
     source = Path(source).resolve()
-    if not all((source / name).is_file() for name in ('v.mod', 'ui/ui.v', 'ui/embedding.v')):
-        raise RuntimeError('UI2 is missing its embedding API. Install or update the latest '
-                           'UI2 with v install ui2 / v up ui2, or set UI2_SOURCE_DIR '
-                           'to your current UI2 checkout.')
+    if not all((source / name).is_file() for name in ('v.mod', 'core/ui.v', 'core/embedding.v')):
+        raise RuntimeError('The V UI module is missing its embedding API. Install or update '
+                           'the latest V UI with v install ui / v up ui, or set UI2_SOURCE_DIR '
+                           'to your current V UI checkout.')
     target.parent.mkdir(parents=True, exist_ok=True)
     link_to(target, source)
 
@@ -142,11 +196,11 @@ def main():
     args = parser.parse_args()
     repo = Path(__file__).resolve().parent.parent
     modules = Path(os.environ.get('VMODULES', str(Path.home() / '.vmodules')))
-    source = Path(os.environ.get('UI2_SOURCE_DIR', str(modules / 'ui2'))).resolve()
+    source = Path(os.environ.get('UI2_SOURCE_DIR', str(modules / 'ui'))).resolve()
     platform_dir = 'linux' if sys.platform.startswith('linux') else 'windows' if os.name == 'nt' else 'v'
     target = repo / 'Build' / platform_dir / 'modules'
     target.mkdir(parents=True, exist_ok=True)
-    prepare_ui2_source(source, target / 'ui2')
+    prepare_ui2_source(source, target / 'ui')
     compiler_name = args.compiler or os.environ.get(
         'V_BIN', shutil.which('v') or str(Path.home() / 'code/v/v'))
     compiler = Path(compiler_name).resolve()
@@ -157,7 +211,7 @@ def main():
         prepare_sokol_metal(target, vlib, d3d11=True)
         macos_source = vlib / 'macos'
         if not (macos_source / 'objc_bridge.h').is_file():
-            raise SystemExit('UI2 requires a current V checkout with vlib/macos.')
+            raise SystemExit('V UI requires a current V checkout with vlib/macos.')
         macos = target / 'macos'
         if macos.is_dir() and not macos.is_symlink():
             shutil.rmtree(macos)

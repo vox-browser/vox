@@ -37,7 +37,7 @@ fn test_spread_call_abrupt_completion_precedes_later_arguments_and_invalid_calle
 	mut script := Script.parse('f(...infinite)', vm.realm(), 'spread-budget.js', unsafe { nil })!
 	if _ := vm.run_with_limits(mut script, ExecutionLimits{max_instructions:100}) { assert false }
 	assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
-	assert call_spread_eval(mut vm, 'f(...[1])')!.number == 42
+	assert call_spread_eval(mut vm, 'f(...[1])')!.as_double() == 42
 }
 
 fn test_cached_spread_calls_and_construction_execute_without_compiler() {

@@ -2,14 +2,14 @@ module main
 
 import gg
 import sokol.sapp
-import ui2
+import ui
 
 $if !vox_ui2 ? {
 	fn (mut app BrowserApp) handle_portable_bookmark_event(event &gg.Event) bool {
-		$if linux || ui2_custom_rendering ? {
+		$if linux || ui_custom_rendering ? {
 			mut owner := unsafe { address_bar_owner }
 			owner.app = app
-			if ui2.embedded_elements_event(event) {
+			if ui.embedded_elements_event(event) {
 				app.note_portable_chrome_input_consumed(event.typ)
 				if event.typ == .mouse_down { app.suppress_next_click_for_chrome = true }
 				request_browser_frame()

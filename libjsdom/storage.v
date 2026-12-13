@@ -148,7 +148,7 @@ fn (mut host Host) window_storage(mut vm libjs.VM, prototype &libjs.Object, type
 	mut object := libjs.Object.create(host.realm, prototype)
 	object.class_name = 'Storage'
 	binding := &StorageBinding{host: host, native: native, object: object}
-	object.legacy_platform_object = &libjs.LegacyPlatformObject{
+	object.mut_exotic_slots().legacy_platform_object = &libjs.LegacyPlatformObject{
 		named_properties: libjs.LegacyNamedProperties(binding)
 		named_setter: libjs.LegacyNamedPropertySetter(binding)
 		named_deleter: libjs.LegacyNamedPropertyDeleter(binding)

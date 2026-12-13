@@ -81,6 +81,8 @@ pub mut:
 	is_open_                          bool
 	user_validity_                    bool
 	picker_hook_                      ?SelectPickerHook
+	// The validity pseudo-class state style last observed (validity_style_noted).
+	validity_styled                   u8
 mut:
 	options_ ?&HTMLOptionsCollection
 }
@@ -107,6 +109,7 @@ pub fn HTMLSelectElementModel.create(element &dom.HTMLSelectElement) &HTMLSelect
 pub fn (mut model HTMLSelectElementModel) update_validity() {
 	mut control := model.control
 	control.missing_ = html_select_element_suffering_from_being_missing(model.element)
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 }
 
 pub fn (mut model HTMLSelectElementModel) set_picker_hook(hook ?SelectPickerHook) {
@@ -161,6 +164,7 @@ pub fn (mut model HTMLSelectElementModel) update_cached_list_of_options() {
 
 pub fn (mut model HTMLSelectElementModel) reset_algorithm() {
 	model.user_validity_ = false
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 	html_select_element_reset(model.element)
 	model.update_cached_list_of_options()
 	model.clone_selected_option_into_select_button()
@@ -197,6 +201,7 @@ pub fn (model &HTMLSelectElementModel) user_validity() bool {
 
 pub fn (mut model HTMLSelectElementModel) set_user_validity(value bool) {
 	model.user_validity_ = value
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 }
 
 pub fn (model &HTMLSelectElementModel) default_tab_index_value() i32 {
@@ -254,21 +259,19 @@ pub fn (model &HTMLSelectElementModel) default_role() aria.Role {
 }
 
 pub fn (mut model HTMLSelectElementModel) send_select_update_notifications() {
-	model_pointer := voidptr(&model)
-	document := select_dom_element(model.element).document()
-	queue_a_task(.user_interaction, main_thread_event_loop(), document, fn [model_pointer] () {
-		mut mutable_model := unsafe { &HTMLSelectElementModel(model_pointer) }
-		mutable_model.user_validity_ = true
-		html_select_element_update_selectedcontent(mutable_model.element) or {}
-		mutable_model.clone_selected_option_into_select_button()
-		mut input_event := dom.Event.create('input', dom.EventInit{ bubbles: true })
-		input_event.set_composed(true)
-		unsafe { &dom.EventTarget(select_node(mutable_model.element)) }
-		.dispatch_event(input_event)
-		change_event := dom.Event.create('change', dom.EventInit{ bubbles: true })
-		unsafe { &dom.EventTarget(select_node(mutable_model.element)) }
-		.dispatch_event(change_event)
-	})
+	// Controlled form components must observe the new selection before a
+	// later task can restore their previous value.
+	model.user_validity_ = true
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
+	html_select_element_update_selectedcontent(model.element) or {}
+	model.clone_selected_option_into_select_button()
+	mut input_event := dom.Event.create('input', dom.EventInit{ bubbles: true })
+	input_event.set_composed(true)
+	unsafe { &dom.EventTarget(select_node(model.element)) }
+	.dispatch_event(input_event)
+	change_event := dom.Event.create('change', dom.EventInit{ bubbles: true })
+	unsafe { &dom.EventTarget(select_node(model.element)) }
+	.dispatch_event(change_event)
 }
 
 pub fn (mut model HTMLSelectElementModel) set_is_open(open bool) {
@@ -309,7 +312,7 @@ fn html_select_element_visible_picker_items(select_element &dom.HTMLSelectElemen
 					selected: html_option_element_selected(option)
 					disabled: html_option_element_disabled(option)
 					option_element: option
-					label: infra.strip_and_collapse_whitespace(html_option_element_label(option))
+					label: infra.strip_and_collapse_whitespace(html_option_element_display_label(option))
 					value: html_option_element_value(option)
 				}
 				id_counter++
@@ -325,7 +328,7 @@ fn html_select_element_visible_picker_items(select_element &dom.HTMLSelectElemen
 				selected: html_option_element_selected(option)
 				disabled: html_option_element_disabled(option)
 				option_element: option
-				label: infra.strip_and_collapse_whitespace(html_option_element_label(option))
+				label: infra.strip_and_collapse_whitespace(html_option_element_display_label(option))
 				value: html_option_element_value(option)
 			}
 			id_counter++
@@ -500,7 +503,7 @@ pub fn (mut model HTMLSelectElementModel) clone_selected_option_into_select_butt
 	mut text := ''
 	for option in model.cached_list_of_options_ {
 		if html_option_element_selected(option) {
-			text = html_option_element_label(option)
+			text = html_option_element_display_label(option)
 			break
 		}
 	}

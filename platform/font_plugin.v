@@ -81,6 +81,8 @@ mut:
 	decoded_face_             &ttf.TTF_File = unsafe { nil }
 	harfbuzz_face_            voidptr       = unsafe { nil }
 	harfbuzz_face_generation_ u64
+	emoji_classification_generation_ u64
+	is_emoji_                 bool
 	pixel_metrics_            FontPixelMetrics
 	has_pixel_metrics_        bool
 	// Settled native coverage is immutable until the native font generation changes.
@@ -744,11 +746,10 @@ pub fn system_font_family_available(family string) bool {
 }
 
 pub fn (font &Font) is_emoji_font() bool {
-	// Match Gfx::Font's layout-test heuristic. Family matching here is
-	// intentionally case-sensitive: the bundled monochrome "Noto Emoji" face
-	// is a symbol fallback, rather than a color-emoji face, and may therefore
-	// supply the marker suffix space together with its symbol glyph.
-	return font.family.contains('emoji')
+	return harfbuzz_font_is_emoji(font) or {
+		// Preserve the name fallback while an explicit face is unavailable.
+		font.family.contains('emoji')
+	}
 }
 
 @[heap]

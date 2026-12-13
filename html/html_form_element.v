@@ -22,6 +22,19 @@ pub:
 	unhandled_invalid_controls []&FormAssociatedElement
 }
 
+// Reset controls that stayed in the old tree when their form was removed.
+// Controls inside the removed subtree keep their association with that form.
+fn html_form_removed_from(target voidptr, _ dom.NodeIsSubtreeRoot, _ ?&dom.Node, old_root &dom.Node) {
+	form := unsafe { &HTMLFormElementModel(target) }
+	for control in form.controls_.clone() {
+		if !control.element.as_node().root().is_same_node(old_root) { continue }
+		owner := control.form() or { continue }
+		if voidptr(owner) != voidptr(form.element) { continue }
+		mut mutable_control := unsafe { &FormAssociatedElement(control) }
+		mutable_control.reset_form_owner()
+	}
+}
+
 fn html_form_element_is_listed(element &dom.Element) bool {
 	return element.local_name() in ['button', 'fieldset', 'input', 'object', 'output', 'select',
 		'textarea']
@@ -542,7 +555,19 @@ struct FormSupportedName {
 
 fn form_supported_name_less_than(left FormSupportedName, right FormSupportedName) bool {
 	if voidptr(left.element) != voidptr(right.element) {
-		return left.element.as_node().is_preceding(right.element.as_node())
+		left_node := left.element.as_node()
+		right_node := right.element.as_node()
+		if left_parent := left_node.parent() {
+			if right_parent := right_node.parent() {
+				if voidptr(left_parent) == voidptr(right_parent) {
+					return left_node.index() < right_node.index()
+				}
+			}
+		}
+		// Compare the branches for nested controls without walking unrelated
+		// nodes after the form. Disconnected controls have no tree order.
+		position := left_node.compare_document_position(right_node)
+		return position & (dom.document_position_disconnected | dom.document_position_following) == dom.document_position_following
 	}
 	if left.source != right.source {
 		return int(left.source) < int(right.source)

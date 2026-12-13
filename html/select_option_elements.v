@@ -126,7 +126,7 @@ pub fn html_option_element_update_selection_label(option &dom.HTMLOptionElement)
 		return
 	}
 	mut inner := border_children[0]
-	inner.string_replace_all(html_option_element_label(option))
+	inner.string_replace_all(html_option_element_display_label(option))
 }
 
 pub fn html_option_element_attribute_changed(option &dom.HTMLOptionElement, name string, old_value ?string, value ?string, namespace_ ?string) {
@@ -179,6 +179,15 @@ pub fn set_html_option_element_text(option &dom.HTMLOptionElement, text string) 
 	node.string_replace_all(text)
 }
 
+// https://html.spec.whatwg.org/multipage/form-elements.html#concept-option-label
+// Display falls back for an empty label; the DOM label getter still reflects it.
+pub fn html_option_element_display_label(option &dom.HTMLOptionElement) string {
+	if label := option_dom_element(option).get_attribute_ns(none, 'label') {
+		if label != '' { return label }
+	}
+	return html_option_element_text(option)
+}
+
 // https://html.spec.whatwg.org/multipage/form-elements.html#dom-option-label
 pub fn html_option_element_label(option &dom.HTMLOptionElement) string {
 	return option_dom_element(option).get_attribute_ns(none, 'label') or { html_option_element_text(option) }
@@ -198,28 +207,7 @@ pub fn html_option_element_nearest_select(option &dom.HTMLOptionElement) ?&dom.H
 }
 
 pub fn html_option_element_compute_nearest_select_element(option &dom.HTMLOptionElement) ?&dom.HTMLSelectElement {
-	mut ancestor_optgroup := false
-	mut ancestor := option_node(option).parent_node()
-	for ancestor != none {
-		current := ancestor or { break }
-		if element := current.as_element() {
-			name := element.local_name()
-			if name in ['datalist', 'hr', 'option'] {
-				return none
-			}
-			if name == 'optgroup' {
-				if ancestor_optgroup {
-					return none
-				}
-				ancestor_optgroup = true
-			}
-			if name == 'select' {
-				return unsafe { &dom.HTMLSelectElement(element) }
-			}
-		}
-		ancestor = current.parent_node()
-	}
-	return none
+	return option_dom_element(option).nearest_ancestor_select()
 }
 
 pub fn html_option_element_update_nearest_select_element(option &dom.HTMLOptionElement) {
@@ -600,8 +588,7 @@ pub fn html_select_element_reset(select_element &dom.HTMLSelectElement) {
 // https://html.spec.whatwg.org/multipage/form-elements.html#placeholder-label-option
 pub fn html_select_element_placeholder_label_option(select_element &dom.HTMLSelectElement) ?&dom.HTMLOptionElement {
 	element := select_dom_element(select_element)
-	if !element.has_attribute('required') || element.has_attribute('multiple')
-		|| html_select_element_display_size(select_element) != 1 {
+	if !element.has_attribute('required') || html_select_element_display_size(select_element) != 1 {
 		return none
 	}
 	options := html_select_element_list_of_options(select_element)
@@ -609,9 +596,21 @@ pub fn html_select_element_placeholder_label_option(select_element &dom.HTMLSele
 		return none
 	}
 	first := options[0]
-	parent := option_node(first).parent_node() or { return none }
-	if html_option_element_value(first) == '' && parent.is_same_node(select_node(select_element)) {
-		return first
+	if html_option_element_value(first) != '' {
+		return none
+	}
+	mut ancestor := option_node(first).parent_node()
+	for ancestor != none {
+		current := ancestor or { break }
+		if current.is_same_node(select_node(select_element)) {
+			return first
+		}
+		if ancestor_element := current.as_element() {
+			if ancestor_element.is_html_element() && ancestor_element.local_name() == 'optgroup' {
+				return none
+			}
+		}
+		ancestor = current.parent_node()
 	}
 	return none
 }

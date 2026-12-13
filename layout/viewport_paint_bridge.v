@@ -1,3 +1,4 @@
+@[has_globals]
 module layout
 
 import css
@@ -13,6 +14,12 @@ import strings
 
 // Same-binary control for the former scene-local step selection allocation.
 const filter_viewport_paint_steps = os.getenv('VOX_FILTER_VIEWPORT_PAINT_STEPS') != ''
+const rebuild_hit_test_plan_buffers = os.getenv('VOX_REBUILD_HIT_TEST_PLAN_BUFFERS') != ''
+const hit_test_plan_buffer_diagnostics = os.getenv('VOX_HIT_TEST_PLAN_BUFFER_DIAGNOSTICS') != ''
+const rebuild_stacking_plan_buffers = os.getenv('VOX_REBUILD_STACKING_PLAN_BUFFERS') != ''
+const stacking_plan_buffer_diagnostics = os.getenv('VOX_STACKING_PLAN_BUFFER_DIAGNOSTICS') != ''
+const retain_displaced_recording_plans = os.getenv('VOX_RETAIN_DISPLACED_RECORDING_PLANS') != ''
+const recording_plan_growth_diagnostics = os.getenv('VOX_RECORDING_PLAN_GROWTH_DIAGNOSTICS') != ''
 
 // The concrete painting state owned by a committed DocumentLayoutResult is
 // exposed to DOM through ViewportPaintable callbacks. This mirrors the
@@ -28,6 +35,7 @@ fn install_document_painting_bridge(document &dom.Document, result &DocumentLayo
 		assign_accumulated_visual_contexts_callback: viewport_assign_accumulated_visual_contexts
 		refresh_compositor_visual_contexts_callback: viewport_refresh_compositor_visual_contexts
 		selection_callback: viewport_selection
+		reset_selection_states_callback: viewport_reset_selection_states
 		recompute_selection_states_callback: viewport_recompute_selection_states
 		text_range_rects_callback: viewport_text_range_rects
 		transform_client_rects_callback: viewport_transform_client_rects
@@ -293,11 +301,7 @@ fn viewport_rederive_scroll_state(mut result DocumentLayoutResult) painting.Scro
 		}
 		constraints := frame.sticky_constraints()
 
-		mut parent_sticky_offset := painting.Point{}
-		parent_index := frame.parent_index()
-		if parent_index > 0 && result.scroll_state.frame_at(parent_index).is_sticky() {
-			parent_sticky_offset = result.scroll_state.cumulative_offset(parent_index)
-		}
+		parent_sticky_offset := result.scroll_state.cumulative_sticky_offset(frame.parent_index())
 		sticky_position := constraints.position_relative_to_scroll_ancestor.add(parent_sticky_offset)
 		mut containing_region := constraints.containing_block_region
 		if constraints.needs_parent_offset_adjustment {
@@ -739,6 +743,10 @@ fn compatibility_corner_radii(radii BoxRadii) painting.CornerRadii {
 
 fn compatibility_perspective_visual_data(box &BlockBox,
 	computed &css.ComputedValues) ?painting.PerspectiveVisualData {
+	if box.layout_handle != unsafe { nil }
+		&& !unsafe { &Node(box.layout_handle) }.is_transformable() {
+		return none
+	}
 	distance := computed.perspective() or { return none }
 	if distance.to_double() == 0 {
 		return none
@@ -1249,6 +1257,13 @@ fn reset_layout_selection_states(node &dom.LayoutNode) {
 	}
 }
 
+fn viewport_reset_selection_states(target voidptr) {
+	result := viewport_layout_result(target)
+	viewport := result.document.layout_node() or { return }
+	root := viewport.root_layout_node() or { return }
+	reset_layout_selection_states(root)
+}
+
 fn set_node_selection_state(node &dom.Node, state dom.SelectionState) {
 	if paintable := node.unsafe_paintable() {
 		mut mutable_paintable := unsafe { &dom.Paintable(paintable) }
@@ -1435,7 +1450,7 @@ fn viewport_transform_client_rects(target voidptr, node &dom.Node,
 	// SVG geometry is stored in user units, not the HTML layout coordinate
 	// space. Apply its viewport/element CTM before the shared visual contexts
 	// map the result back to CSS pixels (including native display scaling).
-	mut source_rects := rects
+	mut source_rects := unsafe { rects }
  source := unsafe { &Node(layout_handle) }
  if source.is_inline_node() && !source.is_atomic_inline() {
   pieces := inline_client_piece_rects(source,result.state)
@@ -1819,6 +1834,24 @@ fn viewport_invalidate_layout_paint_cache(mut result DocumentLayoutResult, layou
 	}
 	if containing_block := source_node.containing_block() {
 		invalid_layout_handles[u64(voidptr(unsafe { &Node(containing_block) }))] = true
+	}
+	// The root records the body's propagated background. A root style change
+	// can also change whether the body paints its own background, so keep both
+	// retained phase caches in step with that relationship.
+	if styled := source_node.as_node_with_style() {
+		if source_node.is_body() && styled.body_background_is_propagated_to_root() {
+			if root := source_node.document().document_element() {
+				if layout_node := root.as_node().unsafe_layout_node() {
+					invalid_layout_handles[u64(layout_node.real_layout_handle())] = true
+				}
+			}
+		} else if source_node.is_root_element() {
+			if body := source_node.document().body() {
+				if layout_node := unsafe { &dom.Element(body) }.as_node().unsafe_layout_node() {
+					invalid_layout_handles[u64(layout_node.real_layout_handle())] = true
+				}
+			}
+		}
 	}
 	for entry in result.paint_order {
 		if u64(entry.box.layout_handle) in invalid_layout_handles {
@@ -2268,10 +2301,23 @@ fn apply_compatibility_visual_context_node(tree &painting.AccumulatedVisualConte
 				flattened.group_opacity *= node.data.opacity
 			}
 			if filter := node.data.filter {
+				mut output_clips := unsafe { &PaintClipList(nil) }
+				$if macos {
+					if filter.nodes.len == 0 && filter.operations.len == 1
+						&& filter.operations[0].kind == 'blur' && flattened.clips.len > 0
+						&& flattened.clips.all(!it.is_path && !it.is_svg_mask && !it.is_svg_content_mask) {
+						// Ancestor overflow clips constrain the filtered image. The
+						// blur still samples child pixels on both sides of the clip.
+						output_clips = &PaintClipList{items: flattened.clips}
+						flattened.clips = []PaintClip{}
+						flattened.has_clip = false
+					}
+				}
 				flattened.layers << PaintVisualLayer{
 					kind: .css_filter
 					scope_id: u64(index)
 					filter: filter
+					filter_output_clips: output_clips
 				}
 			}
 		}
@@ -2281,8 +2327,8 @@ fn apply_compatibility_visual_context_node(tree &painting.AccumulatedVisualConte
 	}
 }
 
-// The effective clip that flattening derives for `index`: the same affine and
-// clip-intersection rules, without building clip/layer lists or 4x4 matrices.
+// The final output clip for `index`, including clips that replay applies after
+// a filter. Resolve it without building clip/layer lists or 4x4 matrices.
 struct CompatibilityVisualContextClip {
 mut:
 	transform [6]f64 = [f64(1), 0, 0, 1, 0, 0]!
@@ -2576,6 +2622,7 @@ fn lower_visual_replay_steps(commands []PaintCommand, steps []CompatibilityVisua
 			result << PaintCommand{
 				kind: compatibility_begin_visual_layer_kind(desired[index])
 				visual_layer_data: &PaintVisualLayer{ ...desired[index] }
+				clip_list: desired[index].filter_output_clips
 				has_clip: desired[index].clip_rect != none
 				clip_x: layer_clip.x
 				clip_y: layer_clip.y
@@ -2794,6 +2841,8 @@ mut:
 	memo_slots        []int
 	memo_contexts     []CompatibilityFlattenedVisualContext
 	plan              []CompatibilityCachedVisualReplayStep
+	plan_storage      &platform.Arena = unsafe { nil }
+	phase_workspace   PaintPhaseCommandWorkspace
 	// Per paint-order entry, whether a viewport recording paints it.
 	visible_entries []bool
 	// Local ink survives viewport translation; transforms are resolved afresh.
@@ -2805,7 +2854,7 @@ mut:
 
 // Grow the retained buffers before recording enters its scene arena, so the
 // recording itself only fills them.
-fn (mut scratch CompatibilityRecordScratch) reserve(context_count int, command_count int) {
+fn (mut scratch CompatibilityRecordScratch) reserve(context_count int, command_count int, native_storage bool) {
 	if scratch.memo_slots.cap < context_count {
 		scratch.memo_slots = []int{cap: context_count}
 	}
@@ -2813,8 +2862,43 @@ fn (mut scratch CompatibilityRecordScratch) reserve(context_count int, command_c
 		scratch.memo_contexts = []CompatibilityFlattenedVisualContext{cap: context_count + 1}
 	}
 	if scratch.plan.cap < command_count {
-		scratch.plan = []CompatibilityCachedVisualReplayStep{cap: command_count}
+		scratch.grow_plan(command_count, native_storage)
 	}
+}
+
+fn (mut scratch CompatibilityRecordScratch) grow_plan(capacity int, native_storage bool) {
+	previous_capacity := scratch.plan.cap
+	defer {
+		if recording_plan_growth_diagnostics {
+			eprintln('[recording-plan-growth] previous=${previous_capacity} capacity=${capacity} recycled=${scratch.plan_storage != unsafe { nil }}')
+		}
+	}
+	$if prealloc {
+		// Small plans often never grow. Once a native plan needs replacing,
+		// keep its backing array in a workspace that can retire each generation.
+		if native_storage && previous_capacity > 0 && !retain_displaced_recording_plans {
+			if scratch.plan_storage == unsafe { nil } {
+				persistent := platform.enter_persistent()
+				scratch.plan_storage = platform.new_arena('paint recording plan')
+				platform.leave_persistent(persistent)
+			} else {
+				scratch.plan = []CompatibilityCachedVisualReplayStep{}
+				scratch.plan_storage.reset()
+			}
+			entry := scratch.plan_storage.enter()
+			scratch.plan = []CompatibilityCachedVisualReplayStep{cap: capacity}
+			scratch.plan_storage.leave(entry)
+			return
+		}
+	}
+	scratch.plan = []CompatibilityCachedVisualReplayStep{cap: capacity}
+}
+
+fn (mut scratch CompatibilityRecordScratch) retire_plan_storage() {
+	if scratch.plan_storage == unsafe { nil } { return }
+	scratch.plan = []CompatibilityCachedVisualReplayStep{}
+	scratch.plan_storage.release()
+	scratch.plan_storage = unsafe { nil }
 }
 
 $if test {
@@ -2899,7 +2983,7 @@ fn record_cached_paint_commands_with_visual_context_into(steps []CompatibilityPa
 	parallel_leaves := cached_visual_replay_can_defer_leaves(output_count)
 	if parallel_leaves && output_count >= raster_chunk_bounds_min_commands
 		&& output_count <= raster_chunk_bounds_max_commands {
-		if geometry.raster_bounds.paint_order != unsafe { nil } {
+		if geometry.raster_bounds.stacking_context != unsafe { nil } {
 			geometry.raster_bounds.slots = []RecordedRasterBound{len: output_count}
 		}
 		if geometry.prepare_canvas_ink {
@@ -2939,6 +3023,7 @@ fn record_cached_paint_commands_with_visual_context_into(steps []CompatibilityPa
 			result << PaintCommand{
 				kind: compatibility_begin_visual_layer_kind(desired[index])
 				visual_layer_data: &PaintVisualLayer{ ...desired[index] }
+				clip_list: desired[index].filter_output_clips
 				has_clip: desired[index].clip_rect != none
 				clip_x: layer_clip.x
 				clip_y: layer_clip.y
@@ -3126,14 +3211,14 @@ fn viewport_record_display_list(target voidptr) &dom.DisplayList {
 	}
 	note_recorded_entry_opacities(mut result)
 	if !result.paint_phase_cache_valid {
-		result.paint_phase_commands, result.paint_phase_command_count = result.paint_tree.build_selected_paint_phase_command_cache_with_debug(result.paint_order, result.paint_phase_commands, selected, show_line_box_borders)
+		result.paint_phase_commands, result.paint_phase_command_count = result.paint_tree.build_selected_paint_phase_command_cache_with_debug(result.paint_order, result.paint_phase_commands, selected, show_line_box_borders, mut result.record_scratch.phase_workspace)
 		if paint_phase_refresh_diagnostics {
 			eprintln('VOX_PAINT_PHASE_REFRESH full-build entries=${result.paint_order.len} selected=${selected.count(it)} commands=${result.paint_phase_command_count}')
 		}
 		result.paint_phase_entry_valid = if selected.len > 0 { selected.clone() } else { []bool{len: result.paint_order.len, init: true} }
 		result.paint_phase_cache_valid = true
 	} else {
-		result.paint_phase_command_count += result.paint_tree.refresh_selected_paint_phase_command_cache_with_debug(result.paint_order, selected, mut result.paint_phase_commands, mut result.paint_phase_entry_valid, show_line_box_borders)
+		result.paint_phase_command_count += result.paint_tree.refresh_selected_paint_phase_command_cache_with_debug(result.paint_order, selected, mut result.paint_phase_commands, mut result.paint_phase_entry_valid, show_line_box_borders, mut result.record_scratch.phase_workspace)
 	}
 	viewport_entry_opacity_scales(mut result)
 	phase_stage.finish()
@@ -3152,7 +3237,8 @@ fn viewport_record_display_list(target voidptr) &dom.DisplayList {
 	// Retained recording buffers grow in ordinary storage; everything the
 	// commands themselves need is allocated in the new scene.
 	result.record_scratch.reserve(result.visual_context_tree.nodes.len,
-		result.paint_phase_command_count + result.paint_steps.len)
+		result.paint_phase_command_count + result.paint_steps.len,
+		result.paint_tree_storage != unsafe { nil })
 	mut pool := result.scene_pool_()
 	mut scene := pool.acquire()
 	scene.paint_tree_storage = result.paint_tree_storage
@@ -3172,7 +3258,7 @@ fn viewport_record_display_list(target voidptr) &dom.DisplayList {
 	if record_raster_chunk_bounds && force_dark == none
 		&& result.document.font_rendering_policy() == .chromium {
 		geometry.raster_bounds = RecordedRasterBounds{
-			paint_order: result.paint_order.data
+			stacking_context: voidptr(result.stacking_context)
 			revision: result.document.paint_content_revision()
 		}
 	}
@@ -3505,11 +3591,34 @@ fn viewport_build_stacking_context_tree(target voidptr) {
 		concrete_handle: target
 		dump_callback: viewport_stacking_context_dump
 	}
-	paint_order, paint_steps := result.paint_tree.compatibility_paint_plan()
+	scratch := platform.begin_thread_scratch('compatibility paint plan')
+	paint_order, paint_steps := result.paint_tree.collect_compatibility_paint_plan()
 	viewport_reconcile_retained_paint_cache(mut result, paint_order)
-	result.paint_order = paint_order
+	scratch.leave()
+	previous_order := result.paint_order.data
+	previous_steps := result.paint_steps.data
+	if rebuild_stacking_plan_buffers || result.paint_order.cap < paint_order.len {
+		result.paint_order = []PaintOrderEntry{cap: paint_order.len}
+	} else {
+		result.paint_order.delete_many(0, result.paint_order.len)
+	}
+	if rebuild_stacking_plan_buffers || result.paint_steps.cap < paint_steps.len {
+		result.paint_steps = []CompatibilityPaintStep{cap: paint_steps.len}
+	} else {
+		result.paint_steps.delete_many(0, result.paint_steps.len)
+	}
+	result.paint_order << paint_order
+	result.paint_steps << paint_steps
+	scratch.finish()
+	if stacking_plan_buffer_diagnostics {
+		reused_order := result.paint_order.len > 0 && result.paint_order.data == previous_order
+		reused_steps := result.paint_steps.len > 0 && result.paint_steps.data == previous_steps
+		eprintln('VOX_STACKING_PLAN reused_order=${reused_order} reused_steps=${reused_steps} order=${result.paint_order.len} steps=${result.paint_steps.len}')
+	}
+	// Pointer identity can survive plan replacement when these buffers are
+	// reused. Candidate indices still refer to the previous plan.
+	result.entry_candidates.valid = false
 	result.record_scratch.viewport_ink_cache.valid = false
-	result.paint_steps = paint_steps
 	result.stacking_context_tree_is_valid = true
 	viewport_build_hit_test_display_list(target)
 }
@@ -3524,12 +3633,15 @@ fn viewport_build_hit_test_display_list(target voidptr) {
 		viewport_build_stacking_context_tree(target)
 		return
 	}
-	result.hit_test_steps = result.paint_tree.compatibility_hit_test_steps(result.paint_order.len)
-	result.hit_test_order = []&BlockBox{cap: result.paint_order.len}
-	result.chrome_widget_boxes.clear()
-	for entry in result.paint_order {
-		result.hit_test_order << entry.box
+	if rebuild_hit_test_plan_buffers { result.hit_test_steps = []CompatibilityPaintStep{} }
+	previous_storage := result.hit_test_steps.data
+	result.hit_test_steps = result.paint_tree.compatibility_hit_test_steps(result.paint_order.len,
+		result.hit_test_steps)
+	if hit_test_plan_buffer_diagnostics {
+		reused := result.hit_test_steps.len > 0 && result.hit_test_steps.data == previous_storage
+		eprintln('VOX_HIT_TEST_PLAN reused=${reused} slots=${result.hit_test_steps.len} capacity=${result.hit_test_steps.cap}')
 	}
+	result.chrome_widget_boxes.clear()
 	for step in result.hit_test_steps {
 		if step.box.overlay != none && step.box.node_id != 0 {
 			result.chrome_widget_boxes[u64(step.box.node_id)] = voidptr(step.box)
@@ -3540,10 +3652,32 @@ fn viewport_build_hit_test_display_list(target voidptr) {
 
 fn viewport_invalidate_hit_test_display_list(target voidptr) {
 	mut result := viewport_layout_result(target)
+	// Discard borrowed box pointers before the renderer snapshot is retired.
+	if result.hit_test_steps.len > 0 {
+		unsafe { vmemset(result.hit_test_steps.data, 0, result.hit_test_steps.len * int(sizeof(CompatibilityPaintStep))) }
+	}
 	result.hit_test_steps.clear()
-	result.hit_test_order.clear()
 	result.chrome_widget_boxes.clear()
 	result.hit_test_display_list_is_valid = false
+}
+
+fn take_document_hit_test_plan_storage(document &dom.Document) []CompatibilityPaintStep {
+	mut previous := document_layout_result(document) or { return []CompatibilityPaintStep{} }
+	viewport_invalidate_hit_test_display_list(voidptr(previous))
+	storage := unsafe { previous.hit_test_steps }
+	previous.hit_test_steps = []CompatibilityPaintStep{}
+	return storage
+}
+
+fn (mut result DocumentLayoutResult) take_stacking_plan_storage() ([]PaintOrderEntry, []CompatibilityPaintStep) {
+	if rebuild_stacking_plan_buffers { return []PaintOrderEntry{}, []CompatibilityPaintStep{} }
+	mut order := unsafe { result.paint_order }
+	mut steps := unsafe { result.paint_steps }
+	order.delete_many(0, order.len)
+	steps.delete_many(0, steps.len)
+	result.paint_order = []PaintOrderEntry{}
+	result.paint_steps = []CompatibilityPaintStep{}
+	return order, steps
 }
 
 fn direct_child_stacking_contexts(box &BlockBox) []&BlockBox {
@@ -3609,8 +3743,8 @@ fn viewport_invalidate_stacking_context(target voidptr) {
 	}
 	result.stacking_context_tree_is_valid = false
 	result.stacking_context = unsafe { nil }
-	result.paint_order.clear()
-	result.paint_steps.clear()
+	result.paint_order.delete_many(0, result.paint_order.len)
+	result.paint_steps.delete_many(0, result.paint_steps.len)
 	viewport_invalidate_hit_test_display_list(target)
 	// The cache is indexed by the retained paint order. A rebuilt stacking tree
 	// may assign different indices even when individual box commands are stable.
@@ -3627,7 +3761,7 @@ fn viewport_invalidate_compositor_stacking_context(target voidptr) {
 	mut result := viewport_layout_result(target)
 	result.stacking_context_tree_is_valid = false
 	result.stacking_context = unsafe { nil }
-	result.paint_steps.clear()
+	result.paint_steps.delete_many(0, result.paint_steps.len)
 	viewport_invalidate_hit_test_display_list(target)
 }
 
@@ -4075,22 +4209,54 @@ mut:
 // per CSS pixel, including clip rejection.
 const disable_hit_point_memo = os.getenv('VOX_DISABLE_HIT_POINT_MEMO') != ''
 
+// Entries live in storage shared by every main-thread query, stamped with the
+// query's generation (`generation << 1 | rejected`). Allocating tree-sized
+// vectors per query leaked about 33 KB per wheel event on a 1,000-comment
+// page under -prealloc, which never frees them. A unique generation per memo
+// keeps nested or interleaved queries independent: an entry another query
+// overwrote no longer carries this one's stamp and is resolved again.
+struct HitPointMemoStorage {
+mut:
+	generation u64
+	stamps     []u64
+	points     []painting.Point
+}
+
+__global hit_point_memo_main_storage &HitPointMemoStorage
+
 struct CompatibilityHitPointMemo {
 	tree     &painting.AccumulatedVisualContextTree = unsafe { nil }
 	snapshot painting.ScrollStateSnapshot
 	point    painting.Point
 mut:
-	// 0 unresolved, 1 mapped, 2 rejected by a clip or singular transform.
-	states []u8
-	points []painting.Point
+	storage    &HitPointMemoStorage = unsafe { nil }
+	generation u64
+	on_main    bool
 }
 
 fn new_compatibility_hit_point_memo(tree &painting.AccumulatedVisualContextTree,
 	snapshot painting.ScrollStateSnapshot, x f64, y f64) CompatibilityHitPointMemo {
+	on_main := platform.is_main_thread()
+	mut storage := &HitPointMemoStorage(unsafe { nil })
+	if on_main {
+		if isnil(hit_point_memo_main_storage) {
+			persistent := platform.enter_persistent()
+			hit_point_memo_main_storage = &HitPointMemoStorage{}
+			platform.leave_persistent(persistent)
+		}
+		storage = hit_point_memo_main_storage
+	} else {
+		// Worker queries keep private storage in their own allocation scope.
+		storage = &HitPointMemoStorage{}
+	}
+	storage.generation++
 	return CompatibilityHitPointMemo{
-		tree:     unsafe { tree }
-		snapshot: snapshot
-		point:    painting.Point{x, y}
+		tree:       unsafe { tree }
+		snapshot:   snapshot
+		point:      painting.Point{x, y}
+		storage:    storage
+		generation: storage.generation
+		on_main:    on_main
 	}
 }
 
@@ -4101,25 +4267,33 @@ fn (mut memo CompatibilityHitPointMemo) local(index int) ?painting.Point {
 	if index < 0 || index >= memo.tree.nodes.len {
 		return none
 	}
-	if memo.states.len != memo.tree.nodes.len {
-		memo.states = []u8{len: memo.tree.nodes.len}
-		memo.points = []painting.Point{len: memo.tree.nodes.len}
+	mut storage := memo.storage
+	if storage.stamps.len < memo.tree.nodes.len {
+		// Grow geometrically to the largest tree seen. Fresh zero stamps
+		// match no live query, so other memos only resolve entries again.
+		length := memo.tree.nodes.len + memo.tree.nodes.len / 2
+		persistent := platform.enter_persistent_if(memo.on_main)
+		storage.stamps = []u64{len: length}
+		storage.points = []painting.Point{len: length}
+		platform.leave_persistent(persistent)
 	}
 	if !disable_hit_point_memo {
-		match memo.states[index] {
-			1 { return memo.points[index] }
-			2 { return none }
-			else {}
+		stamp := storage.stamps[index]
+		if stamp >> 1 == memo.generation {
+			if stamp & 1 == 1 {
+				return none
+			}
+			return storage.points[index]
 		}
 	}
 	device_position := paintable_box_point_to_device_pixels(memo.point, 1.0)
 	mapped := memo.tree.transform_point_for_hit_test(index, device_position, memo.snapshot) or {
-		memo.states[index] = 2
+		storage.stamps[index] = memo.generation << 1 | 1
 		return none
 	}
 	local := paintable_box_point_to_css_pixels(mapped, 1.0)
-	memo.states[index] = 1
-	memo.points[index] = local
+	storage.stamps[index] = memo.generation << 1
+	storage.points[index] = local
 	return local
 }
 
@@ -4536,7 +4710,7 @@ struct SVGPatternFilterPlacement {
 pub fn compatibility_lower_svg_mask_operations(source []painting.SVGMaskPaintOperation,
 	transform [6]f64, pattern_tile ?painting.Rect) ?[]PaintMaskOperation {
 	mut operations := []PaintMaskOperation{cap: source.len}
-	mut placement := transform
+	mut placement := unsafe { transform }
 	mut filter_depth := 0
 	mut offsets := []SVGPatternFilterPlacement{}
 	for index := 0; index < source.len; index++ {

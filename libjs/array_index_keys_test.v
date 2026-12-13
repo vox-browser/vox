@@ -23,6 +23,9 @@ fn test_numeric_array_keys_preserve_sparse_proxy_getters_and_large_array_like_in
 			'var log="";var o={get length(){log+="L";return 2},get 0(){log+="0";return "a"},get 1(){log+="1";return "b"}};Array.prototype.join.call(o,"-")==="a-b"&&log==="L01"',
 			'Array.prototype.indexOf.call({length:4294967297,4294967296:42},42,4294967296)===4294967296',
 			'Array.prototype.indexOf.call({length:4294967296,4294967295:42},42,4294967295)===4294967295',
+			'Array.prototype.lastIndexOf.call({length:4294967297,4294967296:42},42,-1)===4294967296',
+			'Array.prototype.lastIndexOf.call({length:3,0:undefined},undefined)===0',
+			'var log="";var p=new Proxy({length:3,0:"a",2:"c"},{has(t,k){log+="h"+k;return Reflect.has(t,k)},get(t,k,r){if(typeof k!=="string")throw 1;log+="g"+k;return Reflect.get(t,k,r)}});Array.prototype.lastIndexOf.call(p,"a")===0&&log==="glengthh2g2h1h0g0"',
 		] {
 			mut vm := VM.create()
 			create_simple_execution_context(mut vm)

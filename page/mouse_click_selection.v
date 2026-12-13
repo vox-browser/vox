@@ -14,7 +14,15 @@ pub type MouseWordRange = fn (string, int) SelectionRange
 pub fn (mut handler EventHandler) select_mouse_text(document &dom.Document, position PixelPoint,
 	click_count int, word_range MouseWordRange) {
 	caret := handler.prepare_mouse_selection(document, position) or { return }
-	if user_select_used_value_for_caret_position(caret) == .none_ { return }
+	user_select := user_select_used_value_for_caret_position(caret)
+	if user_select == .none_ { return }
+	$if macos {
+		if click_count == 1 && handler.platform_mouse_modifiers_ & dom.modifier_shift == 0
+			&& selection_contains_position(document, caret) {
+			handler.preserve_selection_for_mousedown(position)
+			return
+		}
+	}
 	node := caret.boundary.node
 	mut start := caret.boundary
 	mut end := start
@@ -75,8 +83,7 @@ pub fn (mut handler EventHandler) select_mouse_text(document &dom.Document, posi
 		target.set_selection_focus(end.node, end.offset, .downstream)
 		handler.input_selection_range_ = SelectionRange{ start: start.offset, end: end.offset }
 	} else if selection := document.get_selection() {
-		mut mutable_selection := unsafe { &dom.Selection(selection) }
-		mutable_selection.set_base_and_extent(start.node, start.offset, end.node, end.offset) or { return }
+		if !set_dom_user_selection(selection, start, end, user_select) { return }
 	}
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.set_needs_repaint_with_invalidation(.paint_commands)

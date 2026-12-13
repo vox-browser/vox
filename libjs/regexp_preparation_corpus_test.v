@@ -8,9 +8,7 @@ fn regexp_preparation_fixture_units(text string) !Utf16String {
 			units << u16(text[offset..offset + 4].parse_uint(16, 16)!)
 		}
 	}
-	return Utf16String{
-		data: units
-	}
+	return Utf16String.from_units(units)
 }
 
 fn test_regexp_preparation_matches_pinned_native_libjs_and_ak_corpus_exactly() {
@@ -22,7 +20,7 @@ fn test_regexp_preparation_matches_pinned_native_libjs_and_ak_corpus_exactly() {
 		fields := row.split('\t')
 		assert fields.len == 6, row
 		input := regexp_preparation_fixture_units(fields[3])!
-		original := input.data.clone()
+		original := input.as_slice().clone()
 		match fields[0] {
 			'flags' {
 				if result := validate_regexp_flags(input) {
@@ -57,7 +55,7 @@ fn test_regexp_preparation_matches_pinned_native_libjs_and_ak_corpus_exactly() {
 			}
 		}
 
-		assert input.data == original, row
+		assert input.as_slice() == original, row
 		count++
 	}
 	assert count == 9202

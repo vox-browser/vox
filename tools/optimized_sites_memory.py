@@ -201,7 +201,7 @@ def main():
                 browser_memory_observer=BrowserMemoryObserver, memory_guard_registry=args.memory_guard_registry,
                 audit_config=output / 'audit-config.json', vox_arguments=['--js-engine', 'javascriptcore',
                     '--screenshot-viewport-height', '768'], vox_environment={},
-                expected=None, diff_tool=REPO / 'Build/hn-home-instructions-20261031/pixel_diff',
+                expected=None, diff_tool=REPO / 'Build/pixel-tools/pixel_diff',
                 url=url, **{k:v for k,v in config.items() if k not in ('archive', 'fixture', 'full_ubo')})
             for key, value in replay.items():
                 setattr(settings, key, value)

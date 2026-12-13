@@ -28,6 +28,28 @@ fn ui_native_owner_window(settings &html.EnvironmentSettingsObject) &html.Window
 	panic('missing actual UIEvent owner Window')
 }
 
+fn test_native_focus_event_constructor_preserves_related_target_and_inherited_members() {
+	$if !darwin { return }
+	mut runtime, _ := ui_native_event_binding_fixture()
+	defer { runtime.close() }
+	assert runtime.evaluate_host(r'(()=>{
+ const order=[],other=new EventTarget();
+ const event=new FocusEvent("focusin",{
+  get bubbles(){order.push("bubbles");return true},
+  get detail(){order.push("detail");return 3},
+  get relatedTarget(){order.push("relatedTarget");return other}
+ });
+ let rejected=0;
+ for(const invoke of [()=>FocusEvent("focus"),()=>new FocusEvent(),()=>new FocusEvent("focus",{relatedTarget:{}}),
+  ()=>Object.getOwnPropertyDescriptor(FocusEvent.prototype,"relatedTarget").get.call(new UIEvent("focus"))]){
+  try{invoke()}catch(error){if(error instanceof TypeError)rejected++}
+ }
+ return event instanceof UIEvent&&event instanceof FocusEvent&&!event.isTrusted&&event.bubbles&&
+  event.detail===3&&event.relatedTarget===other&&new FocusEvent("focus").relatedTarget===null&&
+  order.join(",")==="bubbles,detail,relatedTarget"&&rejected===4;
+})()')! == 'true'
+}
+
 fn test_native_ui_event_constructor_metadata_defaults_and_window_exposure() {
 	$if !darwin { return }
 	mut unbound := Runtime.create()
@@ -183,7 +205,17 @@ fn test_native_ui_event_family_wrappers_keep_identity_virtual_which_and_dispatch
 	}
 	assert runtime.evaluate_host(r'(()=>{
  const which=[0,3,3,65,0,0,0,0,3,3],mouse=[1,2,8,9];
- return nativeUIFamilies.length===10&&nativeUIFamilies.every((event,index)=>event instanceof originalUIEvent&&event instanceof Event&&Object.getPrototypeOf(event)===(index===2?PointerEvent.prototype:index===8?WheelEvent.prototype:index===9?DragEvent.prototype:index===3?KeyboardEvent.prototype:mouse.includes(index)?originalMousePrototype:originalUIPrototype)&&(event instanceof PointerEvent)===(index===2)&&(event instanceof WheelEvent)===(index===8)&&(event instanceof DragEvent)===(index===9)&&(event instanceof originalMouseEvent)===mouse.includes(index)&&Object.prototype.toString.call(event)===(index===2?"[object PointerEvent]":index===8?"[object WheelEvent]":index===9?"[object DragEvent]":index===3?"[object KeyboardEvent]":mouse.includes(index)?"[object MouseEvent]":"[object UIEvent]")&&event.isTrusted&&event.detail===(index===7?0:7)&&event.which===which[index]&&event.view===(index===7?null:globalThis)&&event.currentTarget===null)&&nativeUIFamilies.every(event=>!(event instanceof UIEvent))&&new Event("base").detail===undefined;
+ const constructors=[originalUIEvent,originalMouseEvent,PointerEvent,KeyboardEvent,originalUIEvent,FocusEvent,
+  InputEvent,originalUIEvent,WheelEvent,DragEvent];
+ return nativeUIFamilies.length===constructors.length&&nativeUIFamilies.every((event,index)=>{
+  const expected=constructors[index];
+  return event instanceof originalUIEvent&&event instanceof Event&&Object.getPrototypeOf(event)===expected.prototype&&
+   (event instanceof PointerEvent)===(index===2)&&(event instanceof WheelEvent)===(index===8)&&
+   (event instanceof DragEvent)===(index===9)&&(event instanceof FocusEvent)===(index===5)&&
+   (event instanceof originalMouseEvent)===mouse.includes(index)&&Object.prototype.toString.call(event)==="[object "+expected.name+"]"&&
+   event.isTrusted&&event.detail===(index===7?0:7)&&event.which===which[index]&&
+   event.view===(index===7?null:globalThis)&&event.currentTarget===null;
+ })&&nativeUIFamilies.every(event=>!(event instanceof UIEvent))&&new Event("base").detail===undefined;
 })()')! == 'true'
 	mouse.button_ = 4
 	keyboard.key_code_ = 90

@@ -17,10 +17,16 @@
 // delay until the page view's layer next publishes new contents
 // (tools/measure_chatgpt_typing.py). Publication is not physical scanout.
 // `shot` (payload: output path) writes the presented page pixels as RGBA rows.
+// `click` takes x and y in logical points from the top left of the input view.
+// `scroll-up` adds a positive precise-wheel delta after the same x and y.
+// `reload` delivers the browser's Command-R shortcut to the native input view.
+// `close` asks AppKit to close the browser window and run its shutdown callbacks.
 #import <Cocoa/Cocoa.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <objc/runtime.h>
+#include "js_engine_fault_location_darwin.h"
 #include "native_test_presented_frame.h"
 #include <JavaScriptCore/JavaScript.h>
 #include <JavaScriptCore/JSStringRefCF.h>
@@ -160,19 +166,90 @@ static unsigned short key_code(unichar c)
     return at && lower < 128 ? (unsigned short)(at - letters) : 0;
 }
 
-static void send_key(NSString *characters)
+static void send_key_with_modifiers(NSString *characters, NSEventModifierFlags modifiers)
 {
     unichar c = [characters characterAtIndex:0];
     NSWindow *window = input_view.window;
     NSTimeInterval time = NSProcessInfo.processInfo.systemUptime;
-    NSEvent *down = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+    NSEvent *down = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:modifiers
         timestamp:time windowNumber:window.windowNumber context:nil characters:characters
         charactersIgnoringModifiers:characters isARepeat:NO keyCode:key_code(c)];
-    NSEvent *up = [NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:0
+    NSEvent *up = [NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:modifiers
         timestamp:time windowNumber:window.windowNumber context:nil characters:characters
         charactersIgnoringModifiers:characters isARepeat:NO keyCode:key_code(c)];
     [input_view keyDown:down];
     [input_view keyUp:up];
+}
+
+static void send_key(NSString *characters)
+{
+    send_key_with_modifiers(characters, 0);
+}
+
+static BOOL scan_window_location(NSScanner *scanner, NSPoint *location)
+{
+    double x, y;
+    NSRect bounds = input_view.bounds;
+    if (!input_view.window || ![scanner scanDouble:&x] || ![scanner scanDouble:&y]
+        || !isfinite(x) || !isfinite(y) || x < 0 || y < 0
+        || x >= NSWidth(bounds) || y >= NSHeight(bounds)) return NO;
+
+    NSPoint point = NSMakePoint(NSMinX(bounds) + x,
+        input_view.isFlipped ? NSMinY(bounds) + y : NSMaxY(bounds) - y);
+    *location = [input_view convertPoint:point toView:nil];
+    return YES;
+}
+
+static BOOL send_click(NSString *payload)
+{
+    NSScanner *scanner = [NSScanner scannerWithString:payload];
+    NSPoint location;
+    if (!scan_window_location(scanner, &location) || !scanner.isAtEnd) return NO;
+    NSWindow *window = input_view.window;
+    NSTimeInterval time = NSProcessInfo.processInfo.systemUptime;
+    NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:location modifierFlags:0
+        timestamp:time windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:location modifierFlags:0
+        timestamp:time windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
+    [input_view mouseDown:down];
+    [input_view mouseUp:up];
+    return YES;
+}
+
+@interface VoxDriverWheel : NSProxy
+@property(strong) NSEvent *backing;
+@property NSPoint locationInWindow;
+@property NSInteger windowNumber;
+@end
+
+@implementation VoxDriverWheel
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
+    return [self.backing methodSignatureForSelector:selector];
+}
+- (void)forwardInvocation:(NSInvocation *)invocation {
+    [invocation invokeWithTarget:self.backing];
+}
+@end
+
+static BOOL send_scroll_up(NSString *payload)
+{
+    NSScanner *scanner = [NSScanner scannerWithString:payload];
+    NSPoint location;
+    int delta;
+    if (!scan_window_location(scanner, &location) || ![scanner scanInt:&delta]
+        || delta <= 0 || !scanner.isAtEnd) return NO;
+    CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, delta);
+    if (!event) return NO;
+    CGEventSetFlags(event, 0);
+    NSEvent *backing = [NSEvent eventWithCGEvent:event];
+    CFRelease(event);
+    if (!backing) return NO;
+    VoxDriverWheel *wheel = [VoxDriverWheel alloc];
+    wheel.backing = backing;
+    wheel.locationInWindow = location;
+    wheel.windowNumber = input_view.window.windowNumber;
+    [input_view scrollWheel:(NSEvent *)wheel];
+    return YES;
 }
 
 // Count page-view layer publications by wrapping its updateLayer.
@@ -311,6 +388,19 @@ static void execute(NSString *identifier, NSString *command, NSString *payload)
             });
         }
         if (!length) respond(identifier, @{ @"typed" : @0 }, time);
+    } else if ([command isEqualToString:@"click"]) {
+        respond(identifier, send_click(payload) ? @{ @"clicked" : @YES }
+            : @{ @"error" : @"click needs a point inside the browser input view" }, time);
+    } else if ([command isEqualToString:@"scroll-up"]) {
+        respond(identifier, send_scroll_up(payload) ? @{ @"scrolled" : @YES }
+            : @{ @"error" : @"scroll-up needs a point inside the input view and a positive delta" }, time);
+    } else if ([command isEqualToString:@"reload"]) {
+        if (!input_view.window) {
+            respond(identifier, @{ @"error" : @"no browser window to reload" }, time);
+            return;
+        }
+        send_key_with_modifiers(@"r", NSEventModifierFlagCommand);
+        respond(identifier, @{ @"requested" : @YES }, now_seconds());
     } else if ([command isEqualToString:@"typelat"]) {
         NSRange newline = [payload rangeOfString:@"\n"];
         if (newline.location == NSNotFound || !hook_page_view()) {
@@ -338,6 +428,14 @@ static void execute(NSString *identifier, NSString *command, NSString *payload)
         respond(identifier, @{ @"pid" : @(getpid()) }, time);
     } else if ([command isEqualToString:@"usage"]) {
         respond(identifier, usage(), time);
+    } else if ([command isEqualToString:@"close"]) {
+        NSWindow *window = input_view.window;
+        if (!window) {
+            respond(identifier, @{ @"error" : @"no browser window to close" }, time);
+            return;
+        }
+        respond(identifier, @{ @"requested" : @YES }, time);
+        [window performClose:nil];
     } else if ([command isEqualToString:@"quit"]) {
         respond(identifier, usage(), time);
         exit(0);
@@ -382,7 +480,13 @@ static void wait_for_window(void)
             ^{ wait_for_window(); });
         return;
     }
-    respond(@"window", @{ @"window" : @YES }, now_seconds());
+    NSNumber *display = input_view.window.screen.deviceDescription[@"NSScreenNumber"];
+    const char *record_fault = getenv("VOX_JS_DRIVER_FAULT_LOCATION");
+    bool fault_location_ready = record_fault && !strcmp(record_fault, "1")
+        && js_engine_install_fault_location();
+    respond(@"window", @{ @"window" : @YES, @"display" : display ?: @0,
+        @"built_in_display" : @(display && CGDisplayIsBuiltin(display.unsignedIntValue)),
+        @"fault_location_ready" : @(fault_location_ready) }, now_seconds());
     pthread_t thread;
     pthread_create(&thread, NULL, poll_requests, NULL);
     pthread_detach(thread);

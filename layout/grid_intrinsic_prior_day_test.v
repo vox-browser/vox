@@ -5,6 +5,13 @@ module layout
 import dom
 import html
 
+fn test_intrinsic_phase_keeps_minimum_contributions_for_flexible_rows() {
+	track := GridTrack{flexible: true, flex: 1}
+	available := AvailableSize.make_min_content()
+	assert grid_flexible_minimum_phase_dominates(track, .intrinsic, false, available)
+	assert !grid_flexible_minimum_phase_dominates(track, .intrinsic, true, available)
+}
+
 fn prior_day_grid_columns(document &dom.Document, id string) []f64 {
 	element := document.get_element_by_id(id) or { panic('missing ${id}') }
 	node := element.as_node().layout_node() or { panic('missing ${id} layout') }

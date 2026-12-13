@@ -58,7 +58,7 @@ fn test_empty_deleted_conditional_proof_materializes_deferred_declarations() {
 		parser.defer_style_declarations = true
 		sheet := parser.parse_as_css_stylesheet('https://example.test/style.css',none)
 		leaf := sheet.rules.item(0)?.css_rules()?.item(0)?
-		declaration := leaf.declaration?
+		declaration := leaf.declaration()?
 		assert declaration.deferred_declarations_ != none
 		empty := source.contains('unknown-property')
 		assert deleted_conditional_leaf_has_no_declarations(leaf) == (empty && !retain_empty_deleted_conditional_targets)

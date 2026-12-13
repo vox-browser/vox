@@ -15,7 +15,7 @@ pub:
 	bytes []u8
 }
 
-pub const regex_match_limit = u64(10_000_000)
+pub const regex_match_limit = u64(100_000_000)
 
 pub enum RegexVmResult {
 	match
@@ -42,11 +42,18 @@ pub fn (input RegexInput) code_unit(position uint) u16 {
 	}
 }
 
-pub fn (input RegexInput) find_code_unit(start uint, end uint, unit u16) ?uint {
-	if input is RegexAsciiInput && unit > 0x7f { return none }
-	if start > end || end > input.len() { return none }
-	for position := start; position < end; position++ {
-		if input.code_unit(position) == unit { return position }
+pub fn (input RegexInput) find_code_unit(start uint,end uint,unit u16) ?uint {
+	if start >= end || end > input.len() { return none }
+	match input {
+		RegexAsciiInput {
+			if unit > 127 { return none }
+			found := unsafe { C.memchr(&input.bytes[int(start)],int(unit),end-start) }
+			if found == unsafe { nil } { return none }
+			return uint(found) - uint(input.bytes.data)
+		}
+		RegexUtf16Input {
+			for position := start; position < end; position++ { if input.units[int(position)] == unit { return position } }
+		}
 	}
 	return none
 }
@@ -85,21 +92,24 @@ pub fn (input RegexInput) ranges_equal(left_start uint, right_start uint, length
 	return true
 }
 
-pub fn regex_decode_code_point(unicode bool, input RegexInput, position uint) u32 {
-	if unicode && is_utf16_high_surrogate(input.code_unit(position)) && position + 1 < input.len()
-		&& is_utf16_low_surrogate(input.code_unit(position + 1)) {
-		return 0x10000 + ((u32(input.code_unit(position)) - 0xd800) << 10) +
-			(u32(input.code_unit(position + 1)) - 0xdc00)
+@[inline]
+pub fn regex_code_point_and_len(unicode bool,input RegexInput,position uint) (u32,uint) {
+	unit := input.code_unit(position)
+	if unicode && is_utf16_high_surrogate(unit) && position+1 < input.len() {
+		next := input.code_unit(position+1)
+		if is_utf16_low_surrogate(next) { return 0x10000+((u32(unit)-0xd800)<<10)+(u32(next)-0xdc00),uint(2) }
 	}
-	return u32(input.code_unit(position))
+	return u32(unit),uint(1)
 }
 
-pub fn regex_code_point_len(unicode bool, input RegexInput, position uint) uint {
-	if unicode && is_utf16_high_surrogate(input.code_unit(position)) && position + 1 < input.len()
-		&& is_utf16_low_surrogate(input.code_unit(position + 1)) {
-		return 2
-	}
-	return 1
+pub fn regex_decode_code_point(unicode bool,input RegexInput,position uint) u32 {
+	point,_ := regex_code_point_and_len(unicode,input,position)
+	return point
+}
+
+pub fn regex_code_point_len(unicode bool,input RegexInput,position uint) uint {
+	_,length := regex_code_point_and_len(unicode,input,position)
+	return length
 }
 
 pub fn regex_copy_captures_to_out(registers []i32, capture_count u32, mut output []i32) {

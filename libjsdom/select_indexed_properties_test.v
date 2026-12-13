@@ -60,7 +60,7 @@ fn test_indexed_select_services_survive_transient_arena_and_reject_closed_host()
 	stream_eval(mut vm, 'var s=document.createElement("select"),a=document.createElement("option");s[1]=a;var o=s.options')!
 	arena.leave(entry)
 	for _, object in host.wrappers {
-		if metadata := object.legacy_platform_object {
+		if metadata := object.exotic_object_slots().legacy_platform_object {
 			if setter := metadata.indexed_setter {
 				if setter is SelectElementIndices { assert !arena.contains(setter) }
 			}

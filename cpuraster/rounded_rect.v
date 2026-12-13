@@ -15,7 +15,7 @@ pub fn rounded_rect(bounds_in Rect, radii_in [8]f32) RoundedRect {
 	bounds := rect_sorted(bounds_in)
 	if rect_is_empty(bounds) { return RoundedRect{bounds: bounds} }
 	if !radii_in[..].all(is_finite_f32(it)) { return RoundedRect{bounds: bounds} }
-	mut radii := radii_in
+	mut radii := unsafe { radii_in }
 	for i in 0 .. 4 {
 		if radii[i * 2] <= 0 || radii[i * 2 + 1] <= 0 {
 			radii[i * 2], radii[i * 2 + 1] = 0, 0

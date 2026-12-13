@@ -3,6 +3,7 @@
 module html
 
 import dom
+import libjs
 
 // StructuredSerialize.cpp seeds both memories in transfer-list order before
 // traversing the message. The transfer receiving steps supply the actual target
@@ -25,6 +26,7 @@ fn structured_transfer_memory_indices(memory []&StructuredObject) !map[u64]u32 {
 
 pub fn structured_serialize_with_transfer_memory(value dom.JSValue, memory []&StructuredObject) !SerializationRecord {
 	mut serializer := StructuredSerializer{
+		stack_info_: libjs.StackInfo.new()
 		memory: structured_transfer_memory_indices(memory)!
 	}
 	serializer.serialize_value(value, false, .cross_origin_isolated_only)!
@@ -43,6 +45,7 @@ pub fn structured_deserialize_with_transfer_memory(record SerializationRecord, m
 	}
 	structured_transfer_memory_indices(memory)!
 	mut decoder := StructuredDecoder{
+		stack_info_:          libjs.StackInfo.new()
 		data:                 record.data
 		shared_array_buffers: record.shared_array_buffers
 		type_:                record.type_

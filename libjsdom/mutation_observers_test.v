@@ -102,7 +102,7 @@ fn test_cached_mutation_observer_callback_runs_in_fresh_vm_with_compiler_disable
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
 		mutation_eval(mut vm, 'var count=0;var o=new MutationObserver(function(records){count+=records.length});var target=document.getElementById("target");o.observe(target,{attributes:true});target.setAttribute("value","after")')!
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('count'))!.number == 1
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('count'))!.as_double() == 1
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }

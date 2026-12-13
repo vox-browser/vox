@@ -350,3 +350,65 @@ fn test_absolute_before_after_measurements_keep_special_positions_on_full_layout
 		absolute_pseudo_probe_expect(!collect_grid_measurement_inputs(root, mut inputs, mut rejected))
 	}
 }
+
+// Probe-only reuse for inputs that formerly rejected the whole snapshot: a
+// calc() of one px length as absolute insets, zero relative insets, a text
+// control's UA editor and a same-document <use> icon. Text controls never
+// feed committed geometry, whose layout records the typing relayout input.
+fn test_measurement_snapshots_admit_px_calc_insets_zero_offsets_text_controls_and_use_icons() {
+	cases := [
+		['calc', '<style>#host::before{content:"";position:absolute;top:calc(5px);right:calc(5px);bottom:calc(5px);left:calc(5px)}</style><div id="host" style="position:relative">Host.</div>'],
+		['relative', '<div id="host" style="position:relative;left:0;right:0px">Relative words beside the grid.</div>'],
+		['textarea', '<div id="host"><textarea rows="1" placeholder="Ask a question"></textarea></div>'],
+		['input', '<div id="host"><input value="Control words"></div>'],
+		['use', '<svg style="display:none"><symbol id="glyph" viewBox="0 0 24 24"><g transform="translate(1 0)"><path d="M4 4H20V20H4Z"/></g></symbol></svg><div id="host"><svg width="20" height="20" viewBox="0 0 24 24"><use href="#glyph"/></svg></div>'],
+	]
+	for kind in ['grid', 'flex'] {
+		for entry in cases {
+			mut document := absolute_pseudo_probe_document(kind, entry[1], '')
+			mut owner := document.enter_native_storage()
+			defer {
+				owner.finish()
+				document.finalize()
+				document.release_native_storage()
+			}
+			root := absolute_pseudo_probe_image_node(document, 'root')
+			admitted := match entry[0] {
+				'calc' { !retain_calculated_absolute_measurement_insets && !retain_absolute_measurement_layout
+					&& !disable_absolute_pseudo_measurements && !disable_static_generated_measurements }
+				'relative' { !retain_zero_relative_inset_rejections && !disable_relative_flow_layout_reuse
+					&& !disable_relative_measurement_reuse }
+				'textarea', 'input' { !retain_text_control_measurement_rejections }
+				else { !disable_measurement_svg_use && !disable_retained_simple_svg && !disable_svg_measurement_reuse }
+			}
+			if entry[0] == 'calc' {
+				absolute_pseudo_probe_expect(measurement_absolute_descendant_is_reusable(absolute_pseudo_probe_generated(document, .before)) == (admitted && !retain_absolute_measurement_layout))
+			}
+			mut inputs := []RetainedInlineInput{}
+			mut rejected := map[u64]bool{}
+			absolute_pseudo_probe_expect(collect_grid_measurement_inputs(root, mut inputs, mut rejected) == admitted)
+			if admitted {
+				absolute_pseudo_probe_expect(measurement_inputs_have_text_controls(inputs) == (entry[0] in ['textarea', 'input']))
+			}
+			// Persistent retained trees keep their full algorithms for these inputs.
+			if entry[0] in ['textarea', 'input', 'use', 'calc'] {
+				mut retained_inputs := []RetainedInlineInput{}
+				mut retained_rejected := map[u64]bool{}
+				absolute_pseudo_probe_expect(!collect_retained_block_inputs(root, mut retained_inputs, mut retained_rejected))
+			}
+			mut source := LayoutState.new()
+			source.enable_measurement_chunk_pool()
+			source.measurement_chunk_pool_.scratch_enabled_ = true
+			defer { source.release_measurement_chunk_pool() }
+			for _ in 0 .. 2 { _ = absolute_pseudo_probe_compare(mut source, root, 180, 160, false) }
+			enabled := admitted && absolute_pseudo_probe_enabled(kind)
+			absolute_pseudo_probe_expect(absolute_pseudo_probe_compare(mut source, root, 180, 160, false) == enabled)
+			committed := enabled && entry[0] !in ['textarea', 'input'] && if kind == 'grid' {
+				!disable_committed_grid_measurement_reuse
+			} else {
+				!disable_committed_flex_measurement_reuse
+			}
+			absolute_pseudo_probe_expect(absolute_pseudo_probe_compare(mut source, root, 180, 160, true) == committed)
+		}
+	}
+}

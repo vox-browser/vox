@@ -50,7 +50,7 @@ fn (mut app BrowserApp) navigate_javascript_url(address url.URL) {
 			javascript_url_source: app.document
 		}
 		app.install_loaded_page(loaded, false)
-		app.update_current_history_entry(loaded)
+		app.update_current_history_entry(loaded, false)
 	}
 }
 

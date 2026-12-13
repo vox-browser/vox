@@ -10,7 +10,13 @@ struct ChromiumSVGFractionalBackground {
 	clip     painting.Rect
 }
 
-fn chromium_svg_fractional_background(command &layout.PaintCommand) ?ChromiumSVGFractionalBackground {
+@[params]
+struct SVGFractionalBackgroundOptions {
+	tiles &SVGBackgroundTiles = unsafe { nil }
+}
+
+fn chromium_svg_fractional_background(command &layout.PaintCommand,
+	options SVGFractionalBackgroundOptions) ?ChromiumSVGFractionalBackground {
 	if command.kind != 'draw_background_image' || command.image_data == unsafe { nil }
 		|| command.opacity != 1 || command.group_opacity != 1 || command.outer_shadow
 		|| command.blur != 0 || command.clip_outs.len != 0 || command.apply_force_dark_to_image {
@@ -23,12 +29,16 @@ fn chromium_svg_fractional_background(command &layout.PaintCommand) ?ChromiumSVG
 		|| !chromium_shared_recording_clips_supported(command) {
 		return none
 	}
-	natural := svg_background_natural_metrics(image) or { return none }
-	layer := background.resolve_image(image.image_url,
-		painting.Rect{command.x, command.y, command.width, command.height}, natural) or { return none }
-	clip := painting.Rect{image.image_clip_x, image.image_clip_y, image.image_clip_width, image.image_clip_height}
-	plan := painting.background_tile_plan(layer,
-		painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, clip)
+	clip := if options.tiles != unsafe { nil } { options.tiles.clip } else {
+		painting.Rect{image.image_clip_x, image.image_clip_y, image.image_clip_width, image.image_clip_height}
+	}
+	plan := if options.tiles != unsafe { nil } { options.tiles.plan } else {
+		natural := svg_background_natural_metrics(image) or { return none }
+		layer := background.resolve_image(image.image_url,
+			painting.Rect{command.x, command.y, command.width, command.height}, natural) or { return none }
+		painting.background_tile_plan(layer,
+			painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, clip)
+	}
 	tile := plan.first_tile
 	if !plan.repeat_x || !plan.repeat_y || tile.width <= 0 || tile.height <= 0
 		|| tile.width > 8192 || tile.height > 8192 || tile.width * tile.height > 4 * 1024 * 1024
@@ -55,13 +65,13 @@ fn C.native_draw_svg_cover_pattern(&C.VoxGraphitePath, int, &f32, &f32, &f32,
 	f32, f32, f32, f32, f32) int
 
 fn (mut app BrowserApp) draw_chromium_svg_fractional_background(command &layout.PaintCommand,
-	page_x f32, page_y f32, scroll_y f64) bool {
+	page_x f32, page_y f32, scroll_y f64, options SVGFractionalBackgroundOptions) bool {
 	$if macos {
 		if !app.ctx.native_rendering || app.document == unsafe { nil }
 			|| app.document.font_rendering_policy() != .chromium {
 			return false
 		}
-		pattern := chromium_svg_fractional_background(command) or { return false }
+		pattern := chromium_svg_fractional_background(command, options) or { return false }
 		mut paths := []C.VoxGraphitePath{cap: pattern.commands.len}
 		for index in 0 .. pattern.commands.len {
 			nested := unsafe { &pattern.commands[index] }

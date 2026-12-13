@@ -9,7 +9,7 @@ import page
 import time
 
 $if vox_ui2 ? {
-	import ui2
+	import ui
 }
 
 fn open_browsing_test_settings() string {
@@ -101,14 +101,14 @@ $if vox_ui2 ? {
 		}
 		field := app.mount_ui2_chrome(C.native_test_address_parent(window), 800, 600)!
 		assert C.native_test_settings_address_state(field, 1) != 0
-		assert C.native_test_bookmark_bar_geometry(ui2.embedded_browser_control('bookmarks-bar'), 800, int(app.bookmark_bar_top())) != 0
+		assert C.native_test_bookmark_bar_geometry(ui.embedded_browser_control('bookmarks-bar'), 800, int(app.bookmark_bar_top())) != 0
 		app.focus_address_bar()
 		assert C.native_test_address_selection(field) == u32(app.address.len)
-		ui2.set_text('address', 'https://unconfirmed.example/')
+		ui.set_text('address', 'https://unconfirmed.example/')
 		address_bar_event('address-change')
 		assert app.address == 'https://unconfirmed.example/'
 		app.navigation_work_depth = 1
-		C.native_test_chrome_click(ui2.embedded_browser_control('bookmark-open:4'))
+		C.native_test_chrome_click(ui.embedded_browser_control('bookmark-open:4'))
 		assert (app.deferred_navigation_input or { panic('custom bookmark did not dispatch') }).address == 'https://custom.example/'
 	}
 }

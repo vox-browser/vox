@@ -22,9 +22,9 @@ fn regexp_symbol_split(mut vm VM) !Value {
 	limit_value := vm.argument(1)
 	constructor := species_constructor(mut vm, object, vm.realm().regexp_constructor or { panic('Missing RegExp constructor') })!
 	flags := object.get(mut vm, PropertyName.from_str('flags'))!.to_primitive_string(mut vm)!.utf16
-	unicode := flags.data.contains(u16(`u`)) || flags.data.contains(u16(`v`))
+	unicode := flags.as_slice().contains(u16(`u`)) || flags.as_slice().contains(u16(`v`))
 	mut new_flags := flags
-	if !flags.data.contains(u16(`y`)) {
+	if !flags.as_slice().contains(u16(`y`)) {
 		checked_js_string_length_sum(mut vm, uint(flags.len()), 1, .string_size_must_not_overflow)!
 		new_flags = utf16_concat([flags, utf16_string('y')])
 	}
@@ -43,19 +43,19 @@ fn regexp_symbol_split(mut vm VM) !Value {
 	mut next := u64(0)
 	for next < size {
 		vm.consume_execution_budget()!
-		splitter.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(next)), .yes)!
+		splitter.set(mut vm, regexp_last_index_key, Value.from_f64(f64(next)), .yes)!
 		result := regexp_exec(mut vm, splitter, text)!
 		if result.is_null() {
 			next = regexp_split_advance(text.utf16, next, unicode)
 			continue
 		}
-		index := splitter.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+		index := splitter.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 		end := if index < size { index } else { size }
 		if end == previous {
 			next = regexp_split_advance(text.utf16, next, unicode)
 			continue
 		}
-		prefix := Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.data[int(previous)..int(next)])))
+		prefix := Value.from_string(vm.adopt_string(Utf16String.from_slice(text.utf16.as_slice()[int(previous)..int(next)])))
 		array.create_data_property_or_throw(mut vm, array_index_key(count), prefix)!
 		count++
 		if count == u64(limit) { return Value.from_object(array) }
@@ -71,7 +71,7 @@ fn regexp_symbol_split(mut vm VM) !Value {
 		}
 		next = previous
 	}
-	tail := Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.data[int(previous)..])))
+	tail := Value.from_string(vm.adopt_string(Utf16String.from_slice(text.utf16.as_slice()[int(previous)..])))
 	array.create_data_property_or_throw(mut vm, array_index_key(count), tail)!
 	return Value.from_object(array)
 }

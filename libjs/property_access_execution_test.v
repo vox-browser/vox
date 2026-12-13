@@ -59,10 +59,10 @@ fn test_compiled_property_reads_and_method_calls_preserve_key_and_receiver() {
 	}
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
-	assert execute_property_source(mut vm, '"A😀"[1];')!.as_string().utf16.data == [
+	assert execute_property_source(mut vm, '"A😀"[1];')!.as_string().utf16.as_slice() == [
 		u16(0xd83d),
 	]
-	assert execute_property_source(mut vm, '"A😀"[2];')!.as_string().utf16.data == [
+	assert execute_property_source(mut vm, '"A😀"[2];')!.as_string().utf16.as_slice() == [
 		u16(0xde00),
 	]
 }
@@ -82,7 +82,7 @@ fn test_computed_keys_use_string_hint_once_and_keep_symbol_identity() {
 	method := NativeFunction.create(mut vm, vm.realm(), none, fn [symbol] (mut vm VM) !Value {
 		assert vm.argument(0).as_string().str() == 'string'
 		mut receiver := vm.this_value().as_object()
-		calls := receiver.get(mut vm, PropertyName.from_str('calls'))!.number
+		calls := receiver.get(mut vm, PropertyName.from_str('calls'))!.as_double()
 		receiver.set(mut vm, PropertyName.from_str('calls'), Value.from_f64(calls + 1), .yes)!
 		return Value.from_symbol(symbol)
 	}, 1, PropertyName.from_str('key'), none)
@@ -92,15 +92,15 @@ fn test_computed_keys_use_string_hint_once_and_keep_symbol_identity() {
 	global.create_data_property(mut vm, PropertyName.from_str('key'), Value.from_object(key)) or {
 		panic(err)
 	}
-	assert execute_property_source(mut vm, 'host[key];')!.number == 42
-	assert key.get(mut vm, PropertyName.from_str('calls'))!.number == 1
+	assert execute_property_source(mut vm, 'host[key];')!.as_double() == 42
+	assert key.get(mut vm, PropertyName.from_str('calls'))!.as_double() == 1
 	key.set(mut vm, PropertyName.from_str('calls'), Value.from_i32(0), .yes)!
 	if _ := execute_property_source(mut vm, 'null[key];') {
 		assert false
 	} else {
 		assert thrown_value(err).as_object().error_kind()? == .type_error
 	}
-	assert key.get(mut vm, PropertyName.from_str('calls'))!.number == 0
+	assert key.get(mut vm, PropertyName.from_str('calls'))!.as_double() == 0
 	assert vm.execution_context_stack().len == 1
 	assert vm.interpreter_stack().depth() == 0
 }
@@ -120,5 +120,5 @@ fn test_property_access_failures_leave_later_scripts_runnable() {
 		assert vm.running_execution_context() == base
 		assert vm.interpreter_stack().depth() == 0
 	}
-	assert execute_property_source(mut vm, 'host.answer;')!.number == 42
+	assert execute_property_source(mut vm, 'host.answer;')!.as_double() == 42
 }

@@ -8,6 +8,8 @@ const disable_offscreen_video_culling = os.getenv('VOX_DISABLE_OFFSCREEN_VIDEO_C
 const offscreen_video_culling_diagnostics = os.getenv('VOX_OFFSCREEN_VIDEO_CULLING_DIAGNOSTICS') != ''
 const disable_cull_replay_scope_sync = os.getenv('VOX_DISABLE_CULL_REPLAY_SCOPE_SYNC') != ''
 const cull_replay_scope_diagnostics = os.getenv('VOX_CULL_REPLAY_SCOPE_DIAGNOSTICS') != ''
+const replay_offscreen_image_filters = os.getenv('VOX_REPLAY_OFFSCREEN_IMAGE_FILTERS') != ''
+const offscreen_image_filter_diagnostics = os.getenv('VOX_OFFSCREEN_IMAGE_FILTER_DIAGNOSTICS') != ''
 
 // Native video always clips its fitted source to this retained rectangle.
 // Compatibility command bounds can differ from it. Keep a rounding fringe
@@ -73,6 +75,52 @@ fn (mut culling PaintCanvasCulling) replayed_command(command &layout.PaintComman
 fn (mut culling PaintCanvasCulling) skip(command &layout.PaintCommand, page_x f64, page_y f64,
     width f64, height f64) bool {
     return culling.skip_with_leaf_bounds(command, page_x, page_y, width, height, .unprepared)
+}
+
+fn (mut culling PaintCanvasCulling) skip_offscreen_image_filter(commands []layout.PaintCommand,
+    start int, page_y f64, width f64, height f64) bool {
+    if !culling.enabled || replay_offscreen_image_filters || culling.skipped_depth != 0
+        || culling.resource_depth != 0 || start < 0 || start > commands.len - 3 {
+        return false
+    }
+    opening := &commands[start]
+    image := &commands[start + 1]
+    closing := &commands[start + 2]
+    if opening.kind != 'begin_css_filter_layer' || image.kind != 'draw_replaced_image'
+        || closing.kind != 'end_css_filter_layer' || image.visual_layer_data != none
+        || image.replaced_image_bitmap == none || image.outer_shadow || image.blur != 0 {
+        return false
+    }
+    layer := opening.visual_layer_data or { return false }
+    end := closing.visual_layer_data or { return false }
+    filter := layer.filter or { return false }
+    if layer.kind != .css_filter || end.kind != .css_filter || layer.scope_id == 0
+        || layer.scope_id != end.scope_id || filter.operations.len != 1
+        || filter.operations[0].kind !in ['blur', 'drop-shadow'] {
+        return false
+    }
+    extent := layout.scroll_raster_filter_extent(opening) or { return false }
+    paintable := image.image_paintable or { return false }
+    rect := paintable.image_rect
+    if rect.width <= 0 || rect.height <= 0 { return false }
+    // Replaced-image replay clips to the snapped content rectangle, including
+    // its retained paint offset. Keep a source-space rounding fringe and the
+    // filter's viewport-space halo before deciding the complete scope is empty.
+    if !layout.paint_leaf_is_outside_canvas(&layout.PaintCommand{
+        kind: 'fill_rect'
+        x: rect.x + paintable.paint_offset_adjustment.x - 1
+        y: rect.y + paintable.paint_offset_adjustment.y - 1
+        width: rect.width + 2
+        height: rect.height + 2
+        transform: image.transform
+    }, extent, page_y + extent, width + 2 * extent, height + 2 * extent) {
+        return false
+    }
+    culling.skipped_depth = 1
+    if offscreen_image_filter_diagnostics {
+        eprintln('VOX_OFFSCREEN_IMAGE_FILTER_SKIPPED')
+    }
+    return true
 }
 
 fn (mut culling PaintCanvasCulling) skip_with_leaf_bounds(command &layout.PaintCommand, page_x f64,

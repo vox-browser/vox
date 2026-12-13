@@ -163,7 +163,7 @@ class ReleaseFlowTests(unittest.TestCase):
         self.assertEqual(self.calls[3][1], (self.root, self.checkout, 'c0ffee'))
         # The release checkout builds the committed bump; the DMG lands in the canonical Build/.
         self.assertEqual(self.calls[4][1], (self.checkout, '0.1.1', dmg, False))
-        self.assertEqual(dmg, self.root / 'Build/deploy' / ('Vox-0.1.1-%s.dmg' % release.platform.machine()))
+        self.assertEqual(dmg, self.root / 'Build/deploy' / ('Vox-0.1.1-macos-%s.dmg' % release.platform.machine()))
         self.assertEqual(self.calls[5][1], (release.REPOSITORY, '0.1.1', dmg, '15.0'))
         self.assertEqual(self.calls[6][1], ('0.1.1', release.WEBSITE_HOST))
         self.assertEqual(self.calls[7][1], (release.REPOSITORY, '0.1.1', dmg.name))
@@ -293,6 +293,27 @@ class ReleaseInputTests(unittest.TestCase):
                     patch.object(release, 'repository_state', return_value=dict(current, **change)):
                 with self.assertRaisesRegex(RuntimeError, 'did not compile the release commit'):
                     self.verify()
+
+    def test_unmanifested_sealed_build_requires_equal_clean_repository_states(self):
+        current = dict(self.inputs, repository_sha256='same complete tree')
+        recorded = dict(current, build_inputs_sha256='V filtered inputs')
+        self.build.update(exit=0, inputs=recorded, verified_inputs=recorded,
+                          repository_after_build=recorded)
+        self.frozen['source_inputs'] = recorded
+        del self.frozen['source_inputs_at_sealing']
+        self.receipt.write_text(json.dumps(self.frozen))
+        with patch.object(release, 'repository_state', return_value=current):
+            self.verify()
+            for after in (None, dict(recorded, dirty=True), dict(recorded, repository_sha256='changed')):
+                self.build['repository_after_build'] = after
+                with self.subTest(after=after), \
+                        self.assertRaisesRegex(RuntimeError, 'did not compile the release commit'):
+                    self.verify()
+            self.build['repository_after_build'] = recorded
+            self.frozen['exact_source_manifest'] = {}
+            self.receipt.write_text(json.dumps(self.frozen))
+            with self.assertRaisesRegex(RuntimeError, 'did not compile the release commit'):
+                self.verify()
 
     def test_inventory_filter_difference_keeps_all_consumed_file_checks(self):
         inputs = dict(self.inputs, repository_sha256='identical complete tree')

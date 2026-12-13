@@ -1,6 +1,7 @@
 module libjs
 
 import os
+import datatypes
 import time
 import math.big
 
@@ -69,7 +70,7 @@ pub fn (mut roots HeapRoots) add(cell voidptr) {
 
 pub fn (mut roots HeapRoots) add_value(value Value) {
 	if value.is_cell() {
-		roots.add(value.cell)
+		roots.add(value.cell())
 	}
 }
 
@@ -245,12 +246,27 @@ pub fn (mut scope TypeErrorRealmScope) restore() {
 @[heap]
 pub struct VM {
 mut:
+	regexp_match_scratch &RegexVmScratch = unsafe { nil }
+	regexp_engine_cache []RegexEngineCacheEntry
 	short_utf8_strings map[string]&PrimitiveString
+	short_utf8_cache &ShortUtf8Cache = unsafe { nil }
 	generated_string_cache []?&PrimitiveString
 	native_type_names []&PrimitiveString
 	global_binding_hints []GlobalBindingHint
+	global_read_sites []GlobalReadSite
 	string_to_atom_cache       []StringToAtomCacheEntry
 	fly_string_cache           []?&PrimitiveString
+	// Sources whose syntax release_idle_syntax() may release (syntax_release.v).
+	syntax_sources []&ParsedSource
+	syntax_release_requested bool
+	// VOX_LIBJS_SYNTAX_DIAGNOSTICS: the realm whose compilations a syntax
+	// release reports; idle releases run without an execution context.
+	syntax_report_realm ?&Realm
+	// Persistent compiled-code cache (code_cache.v); empty when disabled.
+	code_cache_directory string
+	code_cache_abi       string
+	// Sources whose file lacks functions (code_cache_completion.v).
+	code_cache_incomplete []&CodeCacheSource
 	numeric_string_cache       []?&PrimitiveString
 	large_numeric_string_cache []NumericStringCacheEntry
 
@@ -275,11 +291,15 @@ mut:
 	global_symbol_registry_ map[string]GlobalSymbolRegistryEntry
 
 	promise_jobs                       []PromiseJob
+	promise_reaction_trace_jobs         u64
+	intrinsic_promise_capability       PromiseCapabilityExecutor
 	promise_jobs_external bool
 	kept_objects []Value
+	// With the collected heap, WeakRef targets until the next idle collection.
+	weak_ref_targets_until_idle []Value
 	running_promise_jobs bool
 	promise_job_errors []IError
-	finalization_registry_cleanup_jobs []FinalizationRegistry
+	finalization_registry_cleanup_jobs datatypes.Deque[FinalizationRegistry]
 
 	empty_string_                  &PrimitiveString = unsafe { nil }
 	single_ascii_character_strings []&PrimitiveString
@@ -335,12 +355,23 @@ pub mut:
 	host_enqueue_finalization_registry_cleanup_job fn (mut registry FinalizationRegistry) = unsafe { nil }
 	host_enqueue_promise_job                       fn (job PromiseJob, realm ?&Realm) = unsafe { nil }
 	host_make_job_callback                         fn (callback FunctionObject) &JobCallback = unsafe { nil }
+	host_trace_promise_reaction fn (promise_id u32, job_id u64, rejected bool, phase PromiseReactionTracePhase) = unsafe { nil }
+	host_trace_promise_rejection fn (promise_id u32, rejection PromiseTraceRejection) = unsafe { nil }
+	host_link_traced_promise fn (parent_promise_id u32, kind PromiseTraceLink) u32 = unsafe { nil }
 	host_get_code_for_eval                         fn (object &Object) ?&PrimitiveString = unsafe { nil }
 	host_ensure_can_compile_strings                fn (realm &Realm, parameter_strings []Utf16String, body_string Utf16String, code_string Utf16String, compilation_type CompilationType, parameter_args []Value, body_arg Value) ! = unsafe { nil }
 	host_ensure_can_add_private_element            fn (mut object Object) ! = unsafe { nil }
 	host_resize_array_buffer                       fn (mut buffer ArrayBuffer, new_byte_length uint) !HandledByHost = unsafe { nil }
 	host_grow_shared_array_buffer                  fn (mut buffer ArrayBuffer, new_byte_length uint) !HandledByHost = unsafe { nil }
 	host_unrecognized_date_string                  fn (date_string Utf16String) = unsafe { nil }
+	// Asked once a releasable source is compiled from again after the embedder
+	// last found nothing to release (syntax_release.v).
+	// How long a source's syntax stays attached after its last compile; an
+	// embedder can shorten it while a document loads.
+	syntax_idle_ns i64 = syntax_release_idle_ns
+	host_wants_syntax_release                      fn () = unsafe { nil }
+	// A job waits beside the code cache; the host starts a helper process.
+	host_wants_code_cache_completion               fn () = unsafe { nil }
 	host_system_utc_epoch_nanoseconds              fn (global &Object) big.Integer = unsafe { nil }
 	host_promise_job_queue_is_empty                fn () bool = unsafe { nil }
 
@@ -365,6 +396,7 @@ pub fn VM.create() &VM {
 		stack_info_:                StackInfo.new()
 		interpreter_stack_:         InterpreterStack.new()
 		string_to_atom_cache:       []StringToAtomCacheEntry{len: string_to_atom_cache_size}
+		short_utf8_cache:           if use_short_utf8_slots { &ShortUtf8Cache{} } else { unsafe { nil } }
 		fly_string_cache:           []?&PrimitiveString{len: fly_string_cache_size, init: none}
 		numeric_string_cache:       []?&PrimitiveString{len: numeric_string_cache_size, init: none}
 		large_numeric_string_cache: []NumericStringCacheEntry{len: large_numeric_string_cache_size}
@@ -1050,6 +1082,10 @@ pub fn (mut vm VM) throw_error_type(kind ErrorKind, error_type ErrorType, args .
 // 9.1.2.1 GetIdentifierReference ( env, name, strict ), https://tc39.es/ecma262/#sec-getidentifierreference
 pub fn (mut vm VM) get_identifier_reference(environment ?Environment, name Utf16String, strict bool, hops u32) !Reference {
 	vm.expose_current_call_environment()
+	return vm.identifier_reference(environment, name, strict, hops)
+}
+
+fn (mut vm VM) identifier_reference(environment ?Environment, name Utf16String, strict bool, hops u32) !Reference {
 	// 1. If env is the value null, then
 	env := environment or {
 		// a. Return the Reference Record { [[Base]]: unresolvable, [[ReferencedName]]: name, [[Strict]]: strict, [[ThisValue]]: empty }.
@@ -1073,11 +1109,18 @@ pub fn (mut vm VM) get_identifier_reference(environment ?Environment, name Utf16
 	// 4. Else,
 	// a. Let outer be env.[[OuterEnv]].
 	// b. Return ? GetIdentifierReference(outer, name, strict).
-	return vm.get_identifier_reference(env.outer_environment(), name, strict, hops + 1)
+	return vm.identifier_reference(env.outer_environment(), name, strict, hops + 1)
 }
 
 // 9.4.2 ResolveBinding ( name [ , env ] ), https://tc39.es/ecma262/#sec-resolvebinding
 pub fn (mut vm VM) resolve_binding(name Utf16String, strict bool, environment ?Environment) !Reference {
+	vm.expose_current_call_environment()
+	return vm.resolve_binding_in_frame(name, strict, environment)
+}
+
+// Immediate bytecode operations borrow the reference until they return.
+// Public callers and bytecode holding a reference in a register expose it.
+fn (mut vm VM) resolve_binding_in_frame(name Utf16String, strict bool, environment ?Environment) !Reference {
 	// 1. If env is not present or if env is undefined, then
 	env := environment or {
 		// a. Set env to the running execution context's LexicalEnvironment.
@@ -1089,21 +1132,102 @@ pub fn (mut vm VM) resolve_binding(name Utf16String, strict bool, environment ?E
 	// 3. If the source text matched by the syntactic production that is being evaluated is contained in strict mode code, let strict be true; else let strict be false.
 	// NOTE: We take this as a parameter.
 	// 4. Return ? GetIdentifierReference(env, name, strict).
-	return vm.get_identifier_reference(env, name, strict, 0)
+	return vm.identifier_reference(env, name, strict, 0)
 }
+
+const direct_this_binding = os.getenv('VOX_LIBJS_DIRECT_THIS_BINDING') != '0'
 
 // 9.4.4 ResolveThisBinding ( ), https://tc39.es/ecma262/#sec-resolvethisbinding
 pub fn (mut vm VM) resolve_this_binding() !Value {
+	if direct_this_binding {
+		mut environment := vm.current_context().lexical_environment
+		for {
+			record := environment or { break }
+			// Borrow the live record without boxing a copy of the interface.
+			address := environment_identity(record)
+			if record !is FunctionEnvironment { break }
+			function := unsafe { &FunctionEnvironment(address) }
+			if function.this_binding_status == .lexical {
+				environment = function.outer
+				continue
+			}
+			if function.this_binding_status == .uninitialized { return function.get_this_binding(mut vm) }
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.direct_this_binding_reads++ }
+			}
+			return function.this_value
+		}
+		return find_this_environment_from(environment).get_this_binding(mut vm)
+	}
 	// 1. Let envRec be GetThisEnvironment().
-	environment := get_this_environment(vm)
+	environment := find_this_environment(vm)
 	// 2. Return ? envRec.GetThisBinding().
 	return environment.get_this_binding(mut vm)
+}
+
+const indexed_binding_writes = os.getenv('VOX_LIBJS_INDEXED_BINDING_WRITES') != '0'
+
+// set_binding/initialize_binding: ResolveBinding followed by PutValue or
+// InitializeReferencedBinding, walking the same HasBinding chain without a
+// Reference. An environment Reference heap-copies its [[ReferencedName]].
+fn (mut vm VM) put_binding_in_frame(name Utf16String, value Value, strict bool, initialize bool) ! {
+	mut current := ?Environment(vm.current_context().lexical_environment or {
+		panic('ResolveBinding: the running execution context has no lexical environment')
+	})
+	for {
+		mut env := current or { break }
+		if direct_binding_write_dispatch && indexed_binding_writes {
+			mut declarative := native_declarative_binding_environment(env)
+			if declarative != unsafe { nil } && !declarative.is_permanently_screwed_by_eval() {
+				// These concrete records implement HasBinding with the same name
+				// lookup. An object or module record may have additional bindings.
+				index := declarative.find_binding_index(name)
+				if index >= 0 {
+					return vm.write_binding_at_index(mut declarative, index, value, strict, initialize)
+				}
+				current = declarative.outer
+				continue
+			}
+		}
+		exists, index := env.has_binding(mut vm, name)!
+		if exists {
+			if indexed_binding_writes {
+				if binding_index := index {
+					// HasBinding returns a slot only for a live local binding.
+					// There is no author code between the lookup and this write.
+					mut declarative := native_declarative_binding_environment(env)
+					if mut env is ModuleEnvironment {
+						declarative = &env.DeclarativeEnvironment
+					}
+					if declarative != unsafe { nil } {
+						return vm.write_binding_at_index(mut declarative, binding_index, value, strict, initialize)
+					}
+				}
+			}
+			if initialize { return env.initialize_binding(mut vm, name, value, .normal) }
+			return env.set_mutable_binding(mut vm, name, value, strict)
+		}
+		current = env.outer_environment()
+	}
+	if initialize { panic('InitializeReferencedBinding on an unresolvable reference') }
+	if strict { return vm.throw_error_type(.reference_error, .unknown_identifier, name.str()) }
+	mut global_object := vm.get_global_object()
+	global_object.set(mut vm, PropertyName.from_utf16(name), value, .no)!
+}
+
+@[inline]
+fn (mut vm VM) write_binding_at_index(mut environment DeclarativeEnvironment, index int, value Value, strict bool, initialize bool) ! {
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.indexed_binding_writes++ }
+	}
+	if initialize { return environment.initialize_binding_direct(mut vm, index, value, .normal) }
+	return environment.set_mutable_binding_direct(mut vm, index, value, strict)
 }
 
 // 9.4.5 GetNewTarget ( ), https://tc39.es/ecma262/#sec-getnewtarget
 pub fn (vm &VM) get_new_target() Value {
 	// 1. Let envRec be GetThisEnvironment().
-	environment := get_this_environment(vm)
+	environment := find_this_environment(vm)
 	// 2. Assert: envRec has a [[NewTarget]] field.
 	// 3. Return envRec.[[NewTarget]].
 	if environment is FunctionEnvironment {
@@ -1118,7 +1242,7 @@ pub fn (mut vm VM) get_import_meta() &Object {
 	// 1. Let module be GetActiveScriptOrModule().
 	script_or_module := vm.get_active_script_or_module()
 	// 2. Assert: module is a Source Text Module Record.
-	mut module_record := script_or_module.module_record or {
+	mut module_record := script_or_module.module_record() or {
 		panic('GetImportMeta: the active script or module is not a module')
 	}
 	// 3. Let importMeta be module.[[ImportMeta]].
@@ -1192,12 +1316,12 @@ pub fn (vm &VM) promise_job_count() int {
 }
 
 pub fn (mut vm VM) run_queued_finalization_registry_cleanup_jobs() {
-	for vm.finalization_registry_cleanup_jobs.len > 0 {
-		mut registry := vm.finalization_registry_cleanup_jobs.pop()
+	for !vm.finalization_registry_cleanup_jobs.is_empty() {
+		mut registry := vm.finalization_registry_cleanup_jobs.pop_front() or { break }
 		// FIXME: Handle any uncaught exceptions here.
 		registry.cleanup(mut vm) or {
 			if registry.has_empty_cells() {
-				vm.finalization_registry_cleanup_jobs << registry
+				vm.finalization_registry_cleanup_jobs.push_back(registry)
 			}
 		}
 	}
@@ -1205,11 +1329,11 @@ pub fn (mut vm VM) run_queued_finalization_registry_cleanup_jobs() {
 
 // 9.10.4.1 HostEnqueueFinalizationRegistryCleanupJob ( finalizationRegistry ), https://tc39.es/ecma262/#sec-host-cleanup-finalization-registry
 pub fn (mut vm VM) enqueue_finalization_registry_cleanup_job(mut registry FinalizationRegistry) {
-	vm.finalization_registry_cleanup_jobs << registry
+	vm.finalization_registry_cleanup_jobs.push_back(registry)
 }
 
 pub fn (vm &VM) finalization_registry_cleanup_job_count() int {
-	return vm.finalization_registry_cleanup_jobs.len
+	return vm.finalization_registry_cleanup_jobs.len()
 }
 
 // 27.2.1.9 HostPromiseRejectionTracker ( promise, operation ), https://tc39.es/ecma262/#sec-host-promise-rejection-tracker
@@ -1291,6 +1415,13 @@ pub fn (vm &VM) gather_roots(mut roots HeapRoots) {
 		for value in buffer.values { roots.add_value(value) }
 	}
 	for _, cached in vm.short_utf8_strings { roots.add(voidptr(cached)) }
+	if vm.short_utf8_cache != unsafe { nil } {
+		roots.add(voidptr(vm.short_utf8_cache))
+		for index in 0 .. vm.short_utf8_cache.count {
+			entry := unsafe { &vm.short_utf8_cache.entries[index] }
+			roots.add(voidptr(entry.value))
+		}
+	}
 	for entry in vm.generated_string_cache { if cached := entry { roots.add(voidptr(cached)) } }
 	roots.add(voidptr(vm.empty_string_))
 	for cached in vm.single_ascii_character_strings {
@@ -1322,14 +1453,14 @@ pub fn (vm &VM) gather_roots(mut roots HeapRoots) {
 	for _, entry in vm.global_symbol_registry_ {
 		roots.add(voidptr(entry.symbol))
 	}
-	for registry in vm.finalization_registry_cleanup_jobs {
+	for registry in vm.finalization_registry_cleanup_jobs.array() {
 		roots.add(finalization_registry_identity(registry))
 	}
 	for context in vm.context_chain() {
 		context.visit_roots(mut roots)
 	}
-	for context in vm.interpreter_stack_.recycled {
-		if cached := context.cached_call_environment { expose_function_environment(cached); roots.add(voidptr(cached)) }
+	for frame in vm.interpreter_stack_.recycled {
+		if cached := frame.context.cached_call_environment { expose_function_environment(cached); roots.add(voidptr(cached)) }
 	}
 	for context in vm.interpreter_stack_.parked_contexts() {
 		if cached := context.cached_call_environment { expose_function_environment(cached); roots.add(voidptr(cached)) }
@@ -1609,4 +1740,10 @@ pub fn (mut vm VM) load_imported_module(referrer ImportedModuleReferrer, module_
 		}
 	}
 	finish_loading_imported_module(referrer, module_request, payload, result)
+}
+
+// For an embedder whose runtime closed: drops everything this record refers
+// to. Nothing may use the VM afterwards.
+pub fn (mut vm VM) release_after_close() {
+	unsafe { *vm = VM{} }
 }

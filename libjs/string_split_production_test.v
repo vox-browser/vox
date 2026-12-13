@@ -40,7 +40,7 @@ fn test_production_string_split_materializes_every_source_result_branch() {
 	if array.length != 2 { panic('split did not apply its limit') }
 	for index in 0 .. 2 {
 		value := array.object.get(mut vm, PropertyName.from_number(u32(index)))!
-		if value.as_string().utf16.data != [units[index]] {
+		if value.as_string().utf16.as_slice() != [units[index]] {
 			panic('split changed a UTF-16 code unit')
 		}
 	}

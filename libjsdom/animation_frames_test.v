@@ -86,7 +86,7 @@ fn test_animation_frame_errors_and_budget_exhaustion_do_not_stop_later_callbacks
 	host.close()
 	assert host.animation_frames.len == 0 && host.retired_frame_closures.len == 0 && !window.has_animation_frame_callbacks()
 	window.run_animation_frame_callbacks(20)
-	assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('called'))!.number == 1
+	assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('called'))!.as_double() == 1
 }
 
 fn test_cached_animation_frame_callback_runs_in_fresh_vm_without_compiler() {
@@ -98,7 +98,7 @@ fn test_cached_animation_frame_callback_runs_in_fresh_vm_without_compiler() {
 		vm.diagnose_native_code(true)!
 		frame_eval(mut vm, 'var seen=0;requestAnimationFrame(function(now){seen=now})')!
 		window.run_animation_frame_callbacks(42)
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('seen'))!.number == 42
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('seen'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }

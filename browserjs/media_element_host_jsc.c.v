@@ -344,7 +344,7 @@ pub fn (mut host MediaElementHost) install(mut runtime Runtime) ! {
 	}, fn [handle] (registry &CanvasElementRegistry) {
 		host := unsafe { &MediaElementHost(handle) }
 		for key, element in host.elements { registry.set(key, element) }
-	})
+	}, index_owner: handle)
 	runtime.add_close_handler(fn [handle] () {
 		mut host := unsafe { &MediaElementHost(handle) }
 		host.closed = true

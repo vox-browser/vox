@@ -17,9 +17,9 @@ pub fn (value Value) to_object_with_prototypes(mut vm VM, prototypes PrimitiveOb
 	assert !value.is_special_empty_value()
 	if value.is_number() {
 		assert prototypes.number != unsafe { nil }
-		return NumberObject.create(realm, value.number, prototypes.number(realm)).object
+		return NumberObject.create(realm, value.as_double(), prototypes.number(realm)).object
 	}
-	return match value.tag {
+	return match value.tag() {
 		.undefined, .null { vm.throw_error_type(.type_error, .to_object_null_or_undefined) }
 		.boolean { BooleanObject.create(realm, value.as_bool()).object }
 		.string {

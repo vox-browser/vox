@@ -293,3 +293,47 @@ fn test_cancelling_a_parser_request_does_not_resume_the_retired_document() {
 	assert observed.sources == []
 	assert !document.anything_is_delaying_the_load_event()
 }
+
+// A parser-blocking classic script whose fetch worker is still parsing it
+// for the main thread waits like a download, so the main thread keeps
+// running other work instead of waiting inside the evaluation.
+fn test_parser_script_waits_for_its_worker_parse_like_a_download() {
+	$if !macos { return }
+	if !browserjs.enable_javascript_core_preparse() { return }
+	address := 'https://parser-requests.test/parsed.js'
+	for case in ['preloaded', 'fetched', 'expired'] {
+		body := 'var parsedValue = "${case}";\n' + '/* padding */\n'.repeat(4096)
+		claim := browserjs.reserve_javascript_core_preparse(body, address) or { panic('no reservation') }
+		resource := PreloadedResource{
+			url: address
+			source_url: 'https://parser-requests.test/'
+			request_type: 'script'
+			body: body
+		}
+		mut resources := map[string]PreloadedResource{}
+		if case == 'preloaded' { resources[address] = resource }
+		mut document, mut parser, mut loader, observed := parser_script_request_fixture(
+			'<!doctype html><script id="script" src="parsed.js"></script><p id="later">Ready</p>', resources)
+		defer { loader.cancel(); document.finalize() }
+		mut messages := []string{}
+		parser.run()
+		if case != 'preloaded' { loader.results <- resource }
+		loader.poll(unsafe { &browserjs.Runtime(nil) }, mut messages)
+		parser_script_request_drain_tasks()
+		assert observed.sources.len == 0, case
+		assert parser.paused(), case
+		assert loader.requests.len == 1, case
+		if case == 'expired' {
+			// A parse that does not end in time no longer holds the script.
+			loader.requests[0].preparse_deadline = 0
+		} else {
+			assert claim.parse(body, address), case
+		}
+		loader.poll(unsafe { &browserjs.Runtime(nil) }, mut messages)
+		parser_script_request_drain_tasks()
+		assert messages == [], case
+		assert observed.sources == [body], case
+		assert document.get_element_by_id('later') != none, case
+		if case == 'expired' { claim.cancel() }
+	}
+}

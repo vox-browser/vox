@@ -40,3 +40,17 @@ fn test_image_accept_survives_redirects_and_other_requests_keep_the_generic_acce
 		assert request_accept_header('image').starts_with('image/webp,')
 	}
 }
+
+// Web fonts are CORS requests with credentials mode "same-origin".
+fn test_cross_origin_font_requests_carry_the_origin_and_no_cookies() {
+	cross := resource_request_headers('https://fonts.gstatic.com/s/roboto/font.woff2',
+		'https://www.youtube.com/', 'font')
+	assert cross.get(.origin) or { '' } == 'https://www.youtube.com'
+	assert (cross.get(.cookie) or { '' }) == ''
+	same := resource_request_headers('https://www.youtube.com/font.woff2', 'https://www.youtube.com/',
+		'font')
+	assert (same.get(.origin) or { '' }) == ''
+	script := resource_request_headers('https://fonts.gstatic.com/x.js', 'https://www.youtube.com/',
+		'script')
+	assert (script.get(.origin) or { '' }) == ''
+}

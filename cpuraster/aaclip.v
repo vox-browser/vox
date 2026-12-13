@@ -531,7 +531,7 @@ fn (mut b AAClipBuilderBlitter) blit_anti_rect(x int, y int, width int, height i
 	b.last_y = y + height - 1
 }
 
-fn (mut b AAClipBuilderBlitter) blit_mask(mask &Mask, clip IRect) {
+fn (mut b AAClipBuilderBlitter) blit_mask(_mask &Mask, _clip IRect) {
 	panic('SkAAClip::Builder::Blitter does not take masks')
 }
 

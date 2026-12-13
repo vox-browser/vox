@@ -49,7 +49,7 @@ fn (mut runtime Runtime) indexed_db_key_value(bridge &StructuredCloneBridge, val
 }
 
 fn (mut runtime Runtime) indexed_db_binary_key(bridge &StructuredCloneBridge, value voidptr, view bool) !indexeddb.Key {
-	mut buffer := value
+	mut buffer := unsafe { value }
 	mut offset := 0
 	mut length := 0
 	if view {
@@ -83,9 +83,9 @@ fn (mut runtime Runtime) indexed_db_binary_key(bridge &StructuredCloneBridge, va
 	if !view { length = int(buffer_length) }
 	// Copy before borrowing a C pointer: JSC pins buffers crossing that API,
 	// whereas using a key must leave the author's buffer transferable.
-	copy := runtime.retain_javascript_value(bridge.engine('copy_buffer', [buffer])!)!
-	defer { runtime.release_javascript_value(copy) }
-	pointer := C.vox_jsc_JSObjectGetTypedArrayBytesPtr(runtime.context, copy, &exception)
+	copied := runtime.retain_javascript_value(bridge.engine('copy_buffer', [buffer])!)!
+	defer { runtime.release_javascript_value(copied) }
+	pointer := C.vox_jsc_JSObjectGetTypedArrayBytesPtr(runtime.context, copied, &exception)
 	if exception != unsafe { nil } { return runtime.actual_javascript_exception(exception) }
 	if offset < 0 || length < 0 || offset > int(buffer_length) - length {
 		return indexeddb.invalid_key()

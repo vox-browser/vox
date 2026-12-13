@@ -40,15 +40,15 @@ fn test_ordinary_prototype_replacement_refreshes_lookup_and_receiver_writes() {
 	}
 	second.define_direct_property(PropertyName.from_str('fixed'), Value.from_i32(2), 0)
 	mut object := Object.create(vm.realm(), first)
-	assert object.get(mut vm, PropertyName.from_str('answer'))!.number == 17
+	assert object.get(mut vm, PropertyName.from_str('answer'))!.as_double() == 17
 	assert object.internal_set_prototype_of(second)
-	assert object.get(mut vm, PropertyName.from_str('answer'))!.number == 42
+	assert object.get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 	assert !object.internal_set(mut vm, PropertyName.from_str('fixed'), Value.from_i32(9),
 		Value.from_object(object))!
 	assert object.internal_set(mut vm, PropertyName.from_str('answer'), Value.from_i32(9),
 		Value.from_object(object))!
-	assert object.get(mut vm, PropertyName.from_str('answer'))!.number == 9
-	assert second.get(mut vm, PropertyName.from_str('answer'))!.number == 42
+	assert object.get(mut vm, PropertyName.from_str('answer'))!.as_double() == 9
+	assert second.get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 }
 
 fn test_sealing_and_freezing_follow_ordinary_own_property_keys_and_descriptors() {

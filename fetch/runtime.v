@@ -14,6 +14,7 @@ import libjs
 import url as liburl
 import highresolutiontime
 import http
+import platform
 import securecontexts
 import referrercore
 import sri
@@ -56,6 +57,7 @@ pub enum BodyBytesKind {
 pub struct BodyBytes {
 pub:
 	kind  BodyBytesKind
+	// The consume-body callback receives its own completed byte buffer.
 	bytes []u8
 }
 
@@ -75,6 +77,8 @@ pub:
 	process_response                  ?ProcessResponse
 	process_response_end_of_body      ?ProcessResponse
 	process_response_consume_body     ?ProcessResponseConsumeBody
+	// Native consumers that never expose the stream may read it directly.
+	consume_body_directly             bool
 }
 
 @[heap]
@@ -134,6 +138,8 @@ mut:
 	pending_request_            ?&Request
 	pending_network_request_    ?RequestServerRequest
 	pending_preloaded_response_ ?&PendingResponse
+	preload_cancel_steps_        ?fn ()
+	body_accumulator_           &FetchBodyAccumulator = unsafe { nil }
 	requires_network_           bool
 	has_started_request_        bool
 }
@@ -234,6 +240,16 @@ pub fn (mut controller FetchController) stop_request() {
 	assert controller.state_ != .ongoing
 	controller.pending_request_stopped_ = true
 	controller.pending_request_ = none
+	controller.preload_cancel_steps_ = none
+	if mut pending := controller.pending_preloaded_response_ {
+		controller.pending_preloaded_response_ = none
+		pending.abandon()
+	}
+	// Stopping a transport may leave its stream without a terminal event.
+	if controller.body_accumulator_ != unsafe { nil } {
+		mut accumulator := controller.body_accumulator_
+		accumulator.discard(mut controller)
+	}
 	if request := controller.pending_network_request_ {
 		controller.pending_network_request_ = none
 		if stop := request.stop { stop() }
@@ -414,6 +430,7 @@ mut:
 	response_            ?&Response
 	callback_            ?PendingResponseCallback
 	callback_registered_ bool
+	abandoned_           bool
 }
 
 pub fn PendingResponse.create(mut request Request, response ?&Response) &PendingResponse {
@@ -430,6 +447,7 @@ pub fn (response &PendingResponse) is_resolved() bool {
 }
 
 pub fn (mut pending PendingResponse) when_loaded(callback PendingResponseCallback) {
+	if pending.abandoned_ { return }
 	assert !pending.callback_registered_
 	pending.callback_registered_ = true
 	pending.callback_ = callback
@@ -439,11 +457,22 @@ pub fn (mut pending PendingResponse) when_loaded(callback PendingResponseCallbac
 }
 
 pub fn (mut pending PendingResponse) resolve(response &Response) {
+	if pending.abandoned_ { return }
 	assert pending.response_ == none
 	pending.response_ = response
 	if pending.callback_ != none {
 		pending.run_callback()
 	}
+}
+
+
+// A stopped fetch has no response left to hand over. Drop both ownership
+// links without invoking callbacks when its pending preload eventually ends.
+fn (mut pending PendingResponse) abandon() {
+	pending.abandoned_ = true
+	pending.callback_ = none
+	mut request := pending.request
+	request.remove_pending_response(pending)
 }
 
 pub fn (pending &PendingResponse) response() ?&Response {
@@ -500,12 +529,14 @@ mut:
 	body_                              ?&Body
 	cache_enabled_                     bool
 	pre_body_sniff_buffer_             []u8
+	cache_storage_                     ?&platform.Arena
 	cache_buffer_                      []u8
 	cache_body_                        ?[]u8
 	cache_body_replaces_network_buffer bool
 	network_complete_                  bool
 	network_request_                   ?RequestServerRequest
 	pending_bytes_                     []u8
+	pending_byte_storage_              &platform.Arena = unsafe { nil }
 	delivery_task_queued_              bool
 	paused_network_delivery_           bool
 }
@@ -524,6 +555,7 @@ pub fn FetchedDataReceiver.create(params &FetchParams, stream &streams.ReadableS
 	controller.set_pull_algorithm(fn () ! {})
 	controller.set_cancel_algorithm(fn [mut receiver] (reason streams.Value) ! {
 		receiver.retire_cache_storage()
+		receiver.retire_pending_byte_storage()
 		if current_params := receiver.fetch_params_ {
 			mut fetch_controller := current_params.controller
 			fetch_controller.abort(reason.description())
@@ -602,15 +634,15 @@ pub fn (mut receiver FetchedDataReceiver) handle_network_data(data NetworkRespon
 		if immutable_bytes := data.immutable_bytes {
 			if data.immutable_bytes_file_backed && receiver.cache_buffer_.len == 0
 				&& receiver.cache_body_ == none {
-				receiver.cache_body_ = immutable_bytes.clone()
+				receiver.collect_cache_bytes(immutable_bytes, true)
 			} else {
-				receiver.append_to_cache_buffer(bytes)
+				receiver.collect_cache_bytes(bytes, false)
 			}
 		} else {
-			receiver.append_to_cache_buffer(bytes)
+			receiver.collect_cache_bytes(bytes, false)
 		}
 	}
-	receiver.pending_bytes_ << bytes
+	receiver.collect_pending_bytes(bytes)
 	if receiver.pending_bytes_.len >= maximum_pending_bytes && !receiver.paused_network_delivery_ {
 		if request := receiver.network_request_ {
 			if set_paused := request.set_body_delivery_paused {
@@ -988,6 +1020,9 @@ pub fn scheme_fetch(params &FetchParams, host &FetchHost) &PendingResponse {
 					range_end = full_length - 1
 				}
 			} else {
+				if full_length == 0 {
+					return PendingResponse.create(mut request, Response.network_error('A suffix range of an empty blob selects nothing'))
+				}
 				suffix_length := range_end or {
 					return PendingResponse.create(mut request, Response.network_error('Invalid empty byte range'))
 				}
@@ -1103,8 +1138,25 @@ pub fn main_fetch(params &FetchParams, host &FetchHost) &PendingResponse {
 		if pending := controller.pending_preloaded_response() {
 			return pending
 		}
-		pending := PendingResponse.create(mut request, none)
+		mut pending := PendingResponse.create(mut request, none)
+		if controller.state() != .ongoing {
+			pending.abandon()
+			return pending
+		}
 		controller.set_pending_preloaded_response(pending)
+		fallback_host := *host
+		controller.preload_cancel_steps_ = fn [params,pending,fallback_host] () {
+			// Defer fallback so stopping the document and its preload together
+			// cannot start a new network request between their stop steps.
+			deferred_invoke_for_request(params.request,fn [params,pending,fallback_host] () {
+				if params.controller.state() != .ongoing {
+					mut abandoned := unsafe { &PendingResponse(pending) }
+					abandoned.abandon()
+					return
+				}
+				resolve_pending_response_from(pending,main_fetch(params,&fallback_host))
+			})
+		}
 		return pending
 	}
 	if response == none {
@@ -1218,8 +1270,11 @@ fn finish_main_fetch(params &FetchParams, response &Response, clear_preflight_ca
 		body := internal.body or {
 			return PendingResponse.create(mut request, Response.network_error('Response body could not be processed'))
 		}
-		bytes := body.bytes()
-		matches := sri.do_bytes_match_metadata_list(bytes, request.integrity_metadata) or { false }
+		// Integrity validation reads the encoded body and retains only its
+		// boolean result. It needs neither a body clone nor lasting hash data.
+		work := platform.begin_thread_scratch('Fetch integrity check')
+		matches := sri.do_bytes_match_metadata_list(body.source_bytes_, request.integrity_metadata) or { false }
+		work.finish()
 		if !matches {
 			resolved = Response.network_error('Response body could not be processed')
 		}
@@ -1292,6 +1347,12 @@ pub fn http_network_or_cache_fetch(params &FetchParams, host &FetchHost) &Pendin
 	}
 	http_request.add_origin_header()
 	append_fetch_metadata_headers_for_request(mut http_request)
+	if initiator := http_request.initiator {
+		if initiator == .prefetch {
+			remove_request_headers(mut http_request,['Sec-Purpose'])
+			http_request.header_list.append(http.Header{name:'Sec-Purpose',value:'prefetch'})
+		}
+	}
 	if !http_request.header_list.contains('User-Agent') {
 		http_request.header_list.append(http.Header{
 			name:  'User-Agent'
@@ -1686,6 +1747,7 @@ pub fn fetch_with_parallel_queue(request &Request, algorithms &FetchAlgorithms, 
 				.image { 'image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5' }
 				.json { 'application/json,*/*;q=0.5' }
 				.style { 'text/css,*/*;q=0.1' }
+				.text { 'text/plain,*/*;q=0.5' }
 				else { value }
 			}
 		}
