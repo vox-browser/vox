@@ -7652,12 +7652,12 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					if portable_web_font_enabled {
 						if run := command.glyph_run {
 							if run.font().is_invisible { return }
-							if run.font().source_path != '' && command.glyph_orientation == .horizontal
-								&& app.draw_portable_web_font(source_command, command, page_x, page_y, scroll_y) {
-								return
-							}
-							$if linux {
-								app.draw_portable_shadow(layout.PaintCommand{...command, kind: 'draw_text_shadow', blur: 0}, page_x, page_y, scroll_y)
+							web_font := run.font().source_path != ''
+							use_retained := $if linux { true } $else { web_font }
+							// A retained run can outlive its font file. If rasterization
+							// fails, let the string renderer below use its own font.
+							if use_retained && command.glyph_orientation == .horizontal
+								&& app.draw_portable_text(source_command, command, page_x, page_y, scroll_y, web_font) {
 								return
 							}
 						}

@@ -232,6 +232,41 @@ def rendered_png_rows(data):
     return width, height, channels, rows
 
 
+def check_hacker_news_text(binary, artifacts, temporary):
+    page = Path(__file__).resolve().parents[1] / "pixel_tests/sites/hacker-news/index.html"
+    for label in ("hacker-news", "hacker-news-fallback"):
+        screenshot = artifacts / f"{label}.png"
+        screenshot.unlink(missing_ok=True)
+        env = smoke_environment(Path(temporary) / label)
+        for name in ("LADYBIRD_LAYOUT_TEST_FONT", "LADYBIRD_BROWSER_FONT", "LADYBIRD_BROWSER_BOLD_FONT"):
+            env.pop(name, None)
+        if label == "hacker-news-fallback":
+            # The file exists, but FreeType cannot open a face from it.
+            broken = Path(temporary) / "empty.ttf"
+            broken.write_bytes(b"")
+            env["LADYBIRD_BROWSER_FONT"] = str(broken)
+        run_windowed([str(binary), "--window-width=1024", "--window-height=720",
+                      "--screenshot-viewport-height=600", f"--screenshot={screenshot}", str(page)],
+                     env=env, log_path=artifacts / f"{label}.log")
+        check_hacker_news_pixels(screenshot.read_bytes())
+        print(f"PASS: {label} navigation and story text", flush=True)
+
+
+def check_hacker_news_pixels(data):
+    width, _, channels, rows = rendered_png_rows(data)
+    # Exclude browser chrome, the logo, story ranks and SVG vote arrows. The
+    # orange bar and arrows still render when every document glyph is missing.
+    header = [row for row in rows if row.count(b"\xff\x66\x00") > width // 2]
+    stories = [row for row in rows if row.count(b"\xf6\xf6\xef") > width // 2]
+    assert header and stories, "Missing Hacker News page backgrounds"
+
+    def dark_pixels(row):
+        return sum(max(row[i:i + 3]) < 100 for i in range(160 * channels, 800 * channels, channels))
+
+    assert sum(map(dark_pixels, header)) > 100, "Missing Hacker News navigation text"
+    assert sum(dark_pixels(row) > 30 for row in stories) > 40, "Missing Hacker News headlines"
+
+
 def check_gradient_pixels(data):
     width, _, channels, rows = rendered_png_rows(data)
     assert width == 1024
@@ -3938,6 +3973,7 @@ def main():
         check_webgl_texture_reuse(binary, artifacts, temporary)
         check_late_canvas_draw(binary, artifacts, temporary)
         check_portable_affine_media(binary, artifacts, temporary)
+        check_hacker_news_text(binary, artifacts, temporary)
         check_gradient_browser(binary, artifacts, temporary)
         check_rounded_image_browser(binary, artifacts, temporary)
         check_web_font_browser(binary, artifacts, temporary)
