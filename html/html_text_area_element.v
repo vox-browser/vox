@@ -68,6 +68,7 @@ pub fn (model &HTMLTextAreaElementModel) user_validity() bool {
 
 pub fn (mut model HTMLTextAreaElementModel) set_user_validity(value bool) {
 	model.user_validity = value
+	validity_style_noted(model.control, model.user_validity, &model.validity_styled)
 }
 
 pub fn (model &HTMLTextAreaElementModel) form_associated_element_to_text_node() ?&dom.Text {
@@ -159,6 +160,7 @@ pub fn (model &HTMLTextAreaElementModel) default_tab_index_value() i32 {
 
 pub fn (mut model HTMLTextAreaElementModel) reset_algorithm() {
 	model.user_validity = false
+	validity_style_noted(model.control, model.user_validity, &model.validity_styled)
 	model.dirty_value = false
 	model.value_user_edited = false
 	model.text.dirty_value_flag = false
@@ -306,6 +308,7 @@ pub fn (mut model HTMLTextAreaElementModel) did_edit_text_node(input_type string
 	model.text.dirty_value_flag = true
 	model.dispatch_input_event(input_type, data)
 	model.user_validity = true
+	validity_style_noted(model.control, model.user_validity, &model.validity_styled)
 	model.update_placeholder_visibility()
 	model.update_validity()
 }

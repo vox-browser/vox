@@ -2184,9 +2184,12 @@ fn matches_pseudo_class(pseudo_class PseudoClassSelector, element &dom.Element, 
 		.default_ {
 			return element.matches_default_pseudo_class()
 		}
-		.valid, .invalid_state, .user_valid, .user_invalid {
-			// FIXME: Requires form-associated element constraint-validation hooks.
-			return false
+		.valid { return element.matches_validity_pseudo_class(true, false) }
+		.invalid_state { return element.matches_validity_pseudo_class(false, false) }
+		.user_valid { return element.matches_validity_pseudo_class(true, true) }
+		.user_invalid {
+			// FIXME: Forms and fieldsets with invalid controls do not match yet.
+			return element.matches_validity_pseudo_class(false, true)
 		}
 		.autofill {
 			// https://html.spec.whatwg.org/multipage/semantics-other.html#selector-autofill

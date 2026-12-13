@@ -81,6 +81,8 @@ pub mut:
 	is_open_                          bool
 	user_validity_                    bool
 	picker_hook_                      ?SelectPickerHook
+	// The validity pseudo-class state style last observed (validity_style_noted).
+	validity_styled                   u8
 mut:
 	options_ ?&HTMLOptionsCollection
 }
@@ -107,6 +109,7 @@ pub fn HTMLSelectElementModel.create(element &dom.HTMLSelectElement) &HTMLSelect
 pub fn (mut model HTMLSelectElementModel) update_validity() {
 	mut control := model.control
 	control.missing_ = html_select_element_suffering_from_being_missing(model.element)
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 }
 
 pub fn (mut model HTMLSelectElementModel) set_picker_hook(hook ?SelectPickerHook) {
@@ -161,6 +164,7 @@ pub fn (mut model HTMLSelectElementModel) update_cached_list_of_options() {
 
 pub fn (mut model HTMLSelectElementModel) reset_algorithm() {
 	model.user_validity_ = false
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 	html_select_element_reset(model.element)
 	model.update_cached_list_of_options()
 	model.clone_selected_option_into_select_button()
@@ -197,6 +201,7 @@ pub fn (model &HTMLSelectElementModel) user_validity() bool {
 
 pub fn (mut model HTMLSelectElementModel) set_user_validity(value bool) {
 	model.user_validity_ = value
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 }
 
 pub fn (model &HTMLSelectElementModel) default_tab_index_value() i32 {
@@ -257,6 +262,7 @@ pub fn (mut model HTMLSelectElementModel) send_select_update_notifications() {
 	// Controlled form components must observe the new selection before a
 	// later task can restore their previous value.
 	model.user_validity_ = true
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 	html_select_element_update_selectedcontent(model.element) or {}
 	model.clone_selected_option_into_select_button()
 	mut input_event := dom.Event.create('input', dom.EventInit{ bubbles: true })

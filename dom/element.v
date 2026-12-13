@@ -5618,6 +5618,19 @@ pub fn (e &Element) matches_default_pseudo_class() bool {
 	return false
 }
 
+// :valid, :invalid, :user-valid and :user-invalid of a form control with an
+// HTML model; `user` requires the control's user validity. Elements without
+// a model, forms and fieldsets match none of them.
+pub fn (e &Element) matches_validity_pseudo_class(valid bool, user bool) bool {
+	document := e.document()
+	if document == unsafe { nil } || document.form_control_validity_callback_ == unsafe { nil } {
+		return false
+	}
+	flags := document.form_control_validity_callback_(e) or { return false }
+	if flags & 2 == 0 || (user && flags & 8 == 0) { return false }
+	return (flags & 4 != 0) == valid
+}
+
 // Same-binary control: match :placeholder-shown against the textarea's
 // default value and the input's value attribute, as before.
 const retain_attribute_placeholder_shown = os.getenv('VOX_RETAIN_ATTRIBUTE_PLACEHOLDER_SHOWN') != ''

@@ -99,6 +99,7 @@ fn install_form_control_selected_text_callback(document &dom.Document) {
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.set_form_control_selected_text_callback(form_control_selected_text_callback)
 	mutable_document.set_form_control_placeholder_shown_callback(form_control_placeholder_shown_callback)
+	mutable_document.set_form_control_validity_callback(form_control_validity_callback)
 	mutable_document.set_form_control_input_events_target_callback(form_control_input_events_target_callback)
 }
 
@@ -118,6 +119,8 @@ pub mut:
 	value_user_edited_styled bool
 	// The :placeholder-shown state style last observed (placeholder_shown_noted).
 	placeholder_shown_styled PlaceholderShownState
+	// The validity pseudo-class state style last observed (validity_style_noted).
+	validity_styled u8
 	user_validity          bool
 	placeholder_element_   ?&dom.Element
 	placeholder_text_node_ ?&dom.Text
@@ -286,6 +289,7 @@ pub fn (mut model HTMLTextAreaElementModel) update_validity() {
 	user_edited := model.dirty_value && model.value_user_edited
 	model.control.too_long_ = user_edited && max_length >= 0 && length > max_length
 	model.control.too_short_ = user_edited && model.value() != '' && min_length >= 0 && length < min_length
+	validity_style_noted(model.control, model.user_validity, &model.validity_styled)
 }
 
 pub fn (mut model HTMLTextAreaElementModel) reset() {

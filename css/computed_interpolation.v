@@ -10063,6 +10063,10 @@ pub enum CSSPseudoClass as u8 {
 	seeking
 	buffering
 	stalled
+	valid
+	invalid
+	user_valid
+	user_invalid
 	other
 }
 
@@ -10109,6 +10113,10 @@ pub fn pseudo_class_name(pseudo_class CSSPseudoClass) string {
 		.seeking { 'seeking' }
 		.buffering { 'buffering' }
 		.stalled { 'stalled' }
+		.valid { 'valid' }
+		.invalid { 'invalid' }
+		.user_valid { 'user-valid' }
+		.user_invalid { 'user-invalid' }
 		.other { 'other' }
 	}
 }
@@ -10156,6 +10164,10 @@ fn pseudo_class_from_name(name string) CSSPseudoClass {
 		'seeking' { .seeking }
 		'buffering' { .buffering }
 		'stalled' { .stalled }
+		'valid' { .valid }
+		'invalid' { .invalid }
+		'user-valid' { .user_valid }
+		'user-invalid' { .user_invalid }
 		else { .other }
 	}
 }
@@ -10669,6 +10681,10 @@ fn css_pseudo_class_from_selector_pseudo_class(pseudo_class PseudoClass) CSSPseu
 		.seeking { .seeking }
 		.buffering { .buffering }
 		.stalled { .stalled }
+		.valid { .valid }
+		.invalid_state { .invalid }
+		.user_valid { .user_valid }
+		.user_invalid { .user_invalid }
 		// Boundary: the local invalidation property enum only contains pseudo
 		// classes that StyleInvalidationData.cpp uses for invalidation tracking.
 		else { .other }
@@ -10971,7 +10987,8 @@ fn build_invalidation_sets_for_simple_selector_impl(selector InvalidationSimpleS
 				}
 				.link, .any_link, .local_link, .required, .optional, .read_only, .read_write, .hover, .focus,
 				.focus_visible, .focus_within, .active, .target, .host, .root,
-				.paused, .playing, .muted, .seeking, .buffering, .stalled {
+				.paused, .playing, .muted, .seeking, .buffering, .stalled, .valid, .invalid, .user_valid,
+				.user_invalid {
 					invalidation_set.set_needs_invalidate_pseudo_class(pseudo_class)
 				}
 				else {}

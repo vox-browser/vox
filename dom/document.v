@@ -2052,6 +2052,9 @@ pub type DocumentFormControlSelectedTextCallback = fn (&Element) ?string
 // Whether a form control with an HTML model presents its placeholder, or
 // none when the element has no model yet.
 pub type DocumentFormControlPlaceholderShownCallback = fn (&Element) ?bool
+// Constraint-validation flags of a form control with an HTML model
+// (html/validity_pseudo_classes.v), or none.
+pub type DocumentFormControlValidityCallback = fn (&Element) ?u8
 
 // FormAssociatedTextControlElement lives in HTML and implements DOM's
 // InputEventsTarget interface upstream. DOM cannot import HTML in V, so keep
@@ -5860,6 +5863,7 @@ pub mut:
 	editing_history_hook_                      ?DocumentEditingHistoryHook
 	form_control_selected_text_callback_       DocumentFormControlSelectedTextCallback = unsafe { nil }
 	form_control_placeholder_shown_callback_   DocumentFormControlPlaceholderShownCallback = unsafe { nil }
+	form_control_validity_callback_            DocumentFormControlValidityCallback = unsafe { nil }
 	form_control_input_events_target_callback_ DocumentFormControlInputEventsTargetCallback = unsafe { nil }
 	theme_color_hook_                          ?DocumentThemeColorHook
 	update_style_for_element_hook_             ?DocumentUpdateStyleForElementHook
@@ -7781,6 +7785,10 @@ pub fn (mut d Document) set_form_control_selected_text_callback(callback Documen
 
 pub fn (mut d Document) set_form_control_placeholder_shown_callback(callback DocumentFormControlPlaceholderShownCallback) {
 	d.form_control_placeholder_shown_callback_ = callback
+}
+
+pub fn (mut d Document) set_form_control_validity_callback(callback DocumentFormControlValidityCallback) {
+	d.form_control_validity_callback_ = callback
 }
 
 pub fn (mut d Document) set_form_control_input_events_target_callback(callback DocumentFormControlInputEventsTargetCallback) {

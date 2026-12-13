@@ -113,6 +113,8 @@ pub mut:
 	type_state_                      HTMLInputTypeState
 	// The :placeholder-shown state style last observed (placeholder_shown_noted).
 	placeholder_shown_styled PlaceholderShownState
+	// The validity pseudo-class state style last observed (validity_style_noted).
+	validity_styled u8
 	value_                           string
 	dirty_value_                     bool
 	// Whether the value was last changed by a user edit rather than by
@@ -397,6 +399,7 @@ pub fn (model &HTMLInputElementModel) user_validity() bool {
 
 pub fn (mut model HTMLInputElementModel) set_user_validity(flag bool) {
 	model.user_validity_ = flag
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 }
 
 pub fn (model &HTMLInputElementModel) has_uncommitted_changes() bool {
@@ -1282,6 +1285,7 @@ pub fn (mut model HTMLInputElementModel) handle_maxlength_attribute() {
 pub fn (mut model HTMLInputElementModel) user_interaction_did_change_input_value(input_type string, data ?string) {
 	model.has_uncommitted_changes_ = true
 	model.user_validity_ = true
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 	model.event_counts_['input']++
 	document := input_element(&model).document()
 	event_init := dom.InputEventInit{
@@ -1929,6 +1933,7 @@ pub fn (mut model HTMLInputElementModel) did_pick_color(picked_color ?string, cl
 	if closed {
 		model.set_is_open(false)
 		model.user_validity_ = true
+		validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 		model.fire_event('change')
 	}
 }
@@ -2789,6 +2794,7 @@ pub fn (mut model HTMLInputElementModel) update_validity() {
 	user_edited := length_constraints_apply && model.dirty_value_ && model.value_last_changed_by_user_edit_
 	model.control.too_long_ = user_edited && max_length >= 0 && length > max_length
 	model.control.too_short_ = user_edited && model.value() != '' && min_length >= 0 && length < min_length
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 }
 
 pub fn (mut model HTMLInputElementModel) commit_pending_changes() {
@@ -2801,6 +2807,7 @@ pub fn (mut model HTMLInputElementModel) commit_pending_changes() {
 
 pub fn (mut model HTMLInputElementModel) reset() {
 	model.user_validity_ = false
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 	model.dirty_value_ = false
 	model.value_last_changed_by_user_edit_ = false
 	model.value_ = model.sanitize_value(input_element(&model).get_attribute_value('value'))
