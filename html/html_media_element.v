@@ -860,6 +860,14 @@ pub fn (element &HTMLMediaElement) played() &TimeRanges {
 	return element.played_.clone()
 }
 
+// An append-only media playlist can expose a seekable prefix before its
+// final duration is known. Preserve the snapshots already returned to script.
+pub fn (mut element HTMLMediaElement) set_seekable_prefix(end f64) {
+	if !math.is_finite(end) || end <= 0 { return }
+	element.seekable_.clear()
+	element.seekable_.add_range(0, end)
+}
+
 pub fn (element &HTMLMediaElement) seekable() &TimeRanges {
 	return element.seekable_.clone()
 }

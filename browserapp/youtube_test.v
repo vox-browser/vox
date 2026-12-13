@@ -36,7 +36,9 @@ fn test_youtube_results_skip_non_videos_and_bad_metadata() {
 }
 
 $if vox_ui2 ? {
-	#include "@VMODROOT/native/include/native_address_bar_test_darwin.h"
+	#include "@VMODROOT/native/include/native_browser_bookmarks_test_darwin.h"
+	fn C.native_test_bookmark_capture(control voidptr, path &char)
+	fn C.native_test_bookmark_has_favicon(control voidptr) int
 	fn C.native_test_address_window() voidptr
 	fn C.native_test_address_parent(window voidptr) voidptr
 	fn C.native_test_address_close(window voidptr)
@@ -53,7 +55,24 @@ $if vox_ui2 ? {
 		}
 		os.setenv('PATH', dir + ':' + path, true)
 		movie := os.join_path(@VMODROOT, 'Tests', 'Browser', 'Native', 'portable-video.mp4')
-		os.write_file(dir + '/yt-dlp', '#!/bin/sh\nfor arg do last="$arg"; done\ncase "$last" in\nytsearch*) echo "$last" > "${dir}/query"; echo \'{"id":"jNQXAC9IVRw","title":"Example"}\' ;;\n*) echo "$last" > "${dir}/played"; cp "${movie}" "$2/movie.mp4" ;;\nesac\n')!
+		os.write_file(dir + '/yt-dlp', '#!/bin/sh
+set -eu
+out="$2"
+while [ "$#" -gt 0 ]; do
+	if [ "$1" = "--print-to-file" ]; then
+		echo \'{"id":"jNQXAC9IVRw","title":"Example","duration":3,"comments":[{"author":"@viewer","text":"This is a comment."}]}\' > "$3"
+		exit 0
+	fi
+	last="$1"
+	shift
+done
+case "$last" in
+ytsearch*) echo "$last" > "${dir}/query"; echo \'{"id":"jNQXAC9IVRw","title":"Example"}\' ;;
+*)
+echo "$last" > "${dir}/played"
+cp "${movie}" "$out/movie.mp4" ;;
+esac
+')!
 		os.write_file(dir + '/ffmpeg', '#!/bin/sh\nexit 0\n')!
 		for name in ['yt-dlp', 'ffmpeg'] { os.chmod(dir + '/' + name, 0o755)! }
 		settings := dir + '/settings.json'
@@ -84,12 +103,18 @@ $if vox_ui2 ? {
 		app.update_browser_chrome(800, 700)
 		assert os.read_file(dir + '/query')!.trim_space() == 'ytsearch20:' + query
 		assert ui.text('youtube-title-0') == 'Example'
-		thumb := 'https://i.ytimg.com/vi/jNQXAC9IVRw/mqdefault.jpg'
+		primary := 'https://i.ytimg.com/vi/jNQXAC9IVRw/mqdefault.jpg'
+		app.resource_cache[primary] = PreloadedResource{ url: primary, error: 'thumbnail unavailable' }
+		thumb := 'https://img.youtube.com/vi/jNQXAC9IVRw/mqdefault.jpg'
 		app.resource_cache[thumb] = PreloadedResource{ url: thumb, body: base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=').bytestr(), request_type: 'image' }
+		if jpeg_path := os.getenv_opt('VOX_YOUTUBE_TEST_JPEG') {
+			app.resource_cache[thumb] = PreloadedResource{ url: thumb, body: os.read_file(jpeg_path)!, request_type: 'image' }
+		}
 		app.ctx = gg.new_context(native_rendering: true, width: 800, height: 700)
 		app.poll_youtube_player()
 		app.update_browser_chrome(800, 700)
 		assert ui.embedded_browser_control('youtube-thumbnail-0') != unsafe { nil }
+		assert C.native_test_bookmark_has_favicon(ui.embedded_browser_control('youtube-thumbnail-0')) != 0
 		assert os.is_file(app.youtube_thumbnails['jNQXAC9IVRw'].path)
 		play := ui.embedded_browser_control('youtube-play-jNQXAC9IVRw')
 		assert play != unsafe { nil }
@@ -117,8 +142,35 @@ $if vox_ui2 ? {
 		assert app.youtube_elements(app.youtube or { panic('missing results') }, 800, 100, 700).frame.y == 400
 		assert os.read_file(dir + '/played')!.trim_space() == home + 'watch?v=jNQXAC9IVRw'
 		app.update_browser_chrome(800, 700)
+		assert ui.text('youtube-comment-0') == 'This is a comment.'
+		assert ui.text('youtube-author-0') == '@viewer'
+		assert ui.embedded_browser_control('youtube-seek') != unsafe { nil }
+		if capture_path := os.getenv_opt('VOX_YOUTUBE_CAPTURE') {
+			C.native_test_bookmark_capture(ui.embedded_browser_control('youtube-client'), capture_path.str)
+		}
 		C.native_test_chrome_click(ui.embedded_browser_control('youtube-toggle'))
 		assert player.media.paused()
+		ui.set_slider_value('youtube-seek', 1.5)
+		browser_ui_event('youtube-seek')
+		assert app.youtube_player.timeline.position == 1.5
+		seek_deadline := time.sys_mono_now() + u64(15) * time.second
+		for time.sys_mono_now() < seek_deadline {
+			platform.pump_native_events(0.02)
+			app.poll_media_playback()
+			app.poll_youtube_player()
+			event_loop.process()
+			if !app.youtube_player.timeline.pending && !player.media.seeking()
+				&& player.media.current_playback_position() > 1.3 {
+				break
+			}
+		}
+		assert player.media.paused()
+		assert player.media.current_playback_position() > 1.3 && player.media.current_playback_position() < 1.7
+		app.update_browser_chrome(640, 700)
+		C.native_test_chrome_click(ui.embedded_browser_control('youtube-discussion'))
+		assert ui.text('youtube-author-0') == '@viewer'
+		C.native_test_chrome_click(ui.embedded_browser_control('youtube-toggle'))
+		assert !player.media.paused()
 		C.native_test_chrome_click(ui.embedded_browser_control('youtube-mute'))
 		assert player.media.muted()
 		C.native_test_chrome_click(ui.embedded_browser_control('youtube-close'))
@@ -136,5 +188,19 @@ $if vox_ui2 ? {
 		app.history_go(1)
 		restored := app.youtube or { panic('lost results') }
 		assert restored.videos.len == 1
+	}
+}
+
+fn test_youtube_duration_and_video_specific_comments() {
+	assert youtube_duration_label('36') == '0:36'
+	assert youtube_duration_label('4:46') == '4:46'
+	assert youtube_duration_seconds('1:01:02') == 3662
+	assert youtube_duration_seconds('LIVE') == 0
+	data := '{"id":"jNQXAC9IVRw","comments":[{"author":"@viewer","text":"  Nice!  "},{"text":"  "}]}'
+	details := youtube_details(data, 'jNQXAC9IVRw')!
+	assert details.comments.len == 1
+	assert details.comments[0].text == 'Nice!'
+	if _ := youtube_details(data, 'abcdefghijk') {
+		assert false
 	}
 }

@@ -9,6 +9,9 @@ import time
 // process, temporary movie, native decoder and decoded thumbnail identities.
 struct YouTubePlayback {
 mut:
+	id          string
+	timeline    YouTubeTimeline
+	discussion  YouTubeDiscussion
 	process     ?&os.Process
 	directory   string
 	title       string
@@ -20,6 +23,7 @@ mut:
 }
 
 fn (mut playback YouTubePlayback) close() {
+	playback.discussion.close()
 	if mut proc := playback.process {
 		if proc.is_alive() {
 			proc.signal_pgkill()
@@ -57,6 +61,8 @@ fn (mut playback YouTubePlayback) start(video YouTubeVideo) ! {
 	}
 	playback.process = proc
 	playback.directory = dir
+	playback.id = video.id
+	playback.timeline.duration = youtube_duration_seconds(video.duration_string)
 	playback.title = video.title
 	playback.message = 'Preparing video…'
 }
@@ -98,8 +104,8 @@ fn (mut app BrowserApp) youtube_video_action(event string, page &YouTubePage) {
 		'youtube-toggle' {
 			if media.paused() { media.play_from_user_interaction() } else { media.pause() }
 		}
-		'youtube-back' { media.seek_from_media_controls(media.current_time() - 10) }
-		'youtube-forward' { media.seek_from_media_controls(media.current_time() + 10) }
+		'youtube-back' { app.youtube_seek(app.youtube_player.timeline.position - 10) }
+		'youtube-forward' { app.youtube_seek(app.youtube_player.timeline.position + 10) }
 		'youtube-mute' { media.set_muted(!media.muted()) }
 		else { return }
 	}
@@ -152,9 +158,19 @@ fn (mut app BrowserApp) poll_youtube_player() {
 		media.set_muted(false)
 		media.play_from_user_interaction()
 		playback.playing = true
+		playback.discussion.start(playback.id, playback.directory) or {
+			playback.discussion.message = 'Comments unavailable.'
+		}
 		playback.message = ''
 	}
 	if playback.playing {
+		if playback.discussion.poll(playback.id, playback.directory) {
+			details := playback.discussion.details
+			if details.title != '' { playback.title = details.title }
+			if details.duration > 0 { playback.timeline.duration = details.duration }
+			state.version++
+		}
+		app.poll_youtube_timeline()
 		media := app.media_players[0].media
 		if media.error() != none {
 			app.close_youtube_video()
@@ -165,31 +181,4 @@ fn (mut app BrowserApp) poll_youtube_player() {
 			state.version++
 		}
 	}
-}
-
-struct YouTubeThumbnail {
-	path  string
-	image int
-}
-
-fn (mut app BrowserApp) poll_youtube_thumbnails(page &YouTubePage) {
-	if app.ctx == unsafe { nil } || app.youtube_thumbnails.len == page.videos.len { return }
-	mut state := app.browser_ui()
-	mut jobs := []ResourceFetchJob{}
-	for video in page.videos {
-		if video.id in app.youtube_thumbnails { continue }
-		address := 'https://i.ytimg.com/vi/${video.id}/mqdefault.jpg'
-		if address !in app.resource_cache {
-			app.enqueue_background_resource(address, mut jobs)
-			continue
-		}
-		// Use the same decoded-image cache and V UI export as other remote
-		// chrome images. Remember failures too so a bad image isn't retried.
-		app.youtube_thumbnails[video.id] = YouTubeThumbnail{}
-		image := app.bookmark_favicon_image(address) or { continue }
-		bytes := app.bookmark_favicon_bytes(address) or { continue }
-		app.youtube_thumbnails[video.id] = YouTubeThumbnail{app.browser_ui_icon_path(image.id, bytes), image.id}
-		state.version++
-	}
-	app.start_background_resource_batch(jobs)
 }

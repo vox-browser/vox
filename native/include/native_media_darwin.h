@@ -204,6 +204,10 @@ static int32_t native_media_height(void *handle) {
 #endif
     return (int32_t)[native_media_for_handle(handle) player].currentItem.presentationSize.height;
 }
+static double native_media_seekable_end(void *handle) {
+    NSValue *range = [native_media_for_handle(handle) player].currentItem.seekableTimeRanges.lastObject;
+    return range ? CMTimeGetSeconds(CMTimeRangeGetEnd(range.CMTimeRangeValue)) : 0;
+}
 static int32_t native_media_buffer_count(void *handle) {
 #ifdef LADYBIRD_V_HAS_FFMPEG
     if (native_media_for_handle(handle).webm) return isfinite(native_media_for_handle(handle).webm->duration) ? 1 : 0;
