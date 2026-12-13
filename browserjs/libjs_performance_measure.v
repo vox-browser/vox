@@ -25,7 +25,7 @@ fn (host &LibJSPerformanceHost) entry_detail(mut vm libjs.VM, entry &performance
 }
 
 fn performance_measure_number(mut vm libjs.VM, value libjs.Value) !f64 {
-	number := value.to_number(mut vm)!.number
+	number := value.to_number(mut vm)!.as_double()
 	if math.is_nan(number) || math.is_inf(number, 0) { return vm.throw_error(.type_error, 'Performance measure time must be finite') }
 	return number
 }

@@ -33,6 +33,7 @@ fn assert_parsed_selector_graph_matches(actual Selector, expected Selector) {
 			assert actual_class.an_plus_b_pattern == expected_class.an_plus_b_pattern
 			assert actual_class.is_forgiving == expected_class.is_forgiving
 			assert actual_class.languages == expected_class.languages
+			assert actual_class.has_ident == expected_class.has_ident
 			assert actual_class.ident == expected_class.ident
 			assert actual_class.levels == expected_class.levels
 			assert actual_class.argument_selector_list.selectors.len == expected_class.argument_selector_list.selectors.len
@@ -46,13 +47,13 @@ fn assert_parsed_selector_graph_matches(actual Selector, expected Selector) {
 			assert actual_element.value_kind == expected_element.value_kind
 			assert actual_element.pt_name_selector == expected_element.pt_name_selector
 			assert actual_element.ident_list == expected_element.ident_list
-			if child := expected_element.compound_selector {
-				actual_child := actual_element.compound_selector or {
+			if child := expected_element.argument_selector() {
+				actual_child := actual_element.argument_selector() or {
 					panic('missing compound selector')
 				}
 				assert_parsed_selector_graph_matches(actual_child, child)
 			} else {
-				assert actual_element.compound_selector == none
+				assert actual_element.argument_selector() == none
 			}
 		}
 	}
@@ -111,6 +112,7 @@ fn test_selector_parse_export_keeps_expanded_payloads_and_shared_child_identity(
 				]
 			}
 			languages:              ['en'.clone()]
+			has_ident:              true
 			ident:                  PseudoClassIdent{ string_value: 'open'.clone() }
 			levels:                 [i64(3)]
 		}
@@ -134,16 +136,17 @@ fn test_selector_parse_export_keeps_expanded_payloads_and_shared_child_identity(
 	assert payload.invalid_text() == 'inactive invalid'
 	first := payload.pseudo_class().argument_selector_list.selectors[0]
 	second := payload.pseudo_class().argument_selector_list.selectors[1]
-	slotted := payload.pseudo_element().compound_selector?
+	slotted := payload.pseudo_element().argument_selector()?
 	assert voidptr(first.data_) == voidptr(second.data_)
 	assert voidptr(first.data_) == voidptr(slotted.data_)
 	assert first.serialize() == '.child[data-x="owned"]'
 	assert payload.pseudo_class().languages == ['en']
-	assert payload.pseudo_class().ident?.string_value == 'open'
+	assert payload.pseudo_class().has_ident
+	assert payload.pseudo_class().ident.string_value == 'open'
 	assert payload.pseudo_class().levels == [i64(3)]
 	assert payload.pseudo_element().pt_name_selector.value == 'unused'
 	assert payload.pseudo_element().ident_list == ['unused']
-	assert owned.pseudo_element()?.compound_selector?.serialize() == '.child[data-x="owned"]'
+	assert owned.pseudo_element()?.argument_selector()?.serialize() == '.child[data-x="owned"]'
 }
 
 fn test_selector_parse_workspace_keeps_public_selector_and_payload_copy_semantics() {

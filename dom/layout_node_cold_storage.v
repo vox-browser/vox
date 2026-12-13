@@ -21,6 +21,7 @@ pub:
 	continuation_next        ?&LayoutNode
 	pseudo_element_generator ?&Element
 	generated_for            ?PseudoElement
+	inline_fragment_rects    []Rect
 }
 
 pub fn (node &LayoutNode) rendered_text_chunks() []string {
@@ -56,13 +57,30 @@ pub fn (mut node LayoutNode) set_visual_lines(values []VisualLine) {
 
 pub fn (mut node LayoutNode) set_rare_data(data LayoutNodeRareData) {
 	if data.continuation_of_node == none && data.continuation_next == none
-		&& data.pseudo_element_generator == none && data.generated_for == none && !data.is_table_wrapper {
+		&& data.pseudo_element_generator == none && data.generated_for == none && !data.is_table_wrapper
+		&& data.inline_fragment_rects.len == 0 {
 		node.rare_data_ = unsafe { nil }
 		return
 	}
 	mut allocations := platform.enter_retained_allocations()
 	defer { allocations.finish() }
 	node.rare_data_ = &LayoutNodeRareData{ ...data }
+}
+
+pub fn (node &LayoutNode) inline_fragment_rects() []Rect {
+	if node.rare_data_ == unsafe { nil } { return []Rect{} }
+	return node.rare_data_.inline_fragment_rects
+}
+
+pub fn (mut node LayoutNode) set_inline_fragment_rects(rects []Rect) {
+	previous := if node.rare_data_ == unsafe { nil } {
+		LayoutNodeRareData{}
+	} else {
+		*node.rare_data_
+	}
+	mut allocations := platform.enter_retained_allocations()
+	defer { allocations.finish() }
+	node.set_rare_data(LayoutNodeRareData{ ...previous, inline_fragment_rects: rects.clone() })
 }
 
 pub fn (node &LayoutNode) continuation_of_node() ?&LayoutNode {

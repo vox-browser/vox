@@ -1,6 +1,7 @@
 module css
 
 import dom
+import os
 
 fn extension_document() (&dom.Document, &dom.Element) {
 	mut document := dom.Document.create(dom.url_about_blank())
@@ -108,7 +109,10 @@ fn extension_rule_cache(label string, cache &RuleCache, mut out []string) {
 		masks := cache.disjunctive_subject_masks_
 		out << '${label}.masks=${masks.bits}:${masks.rules.len}'
 	}
-	for pseudo, index in cache.pseudo_subject_rules_ {
+	for slot in 0 .. pseudo_subject_type_count {
+		pseudo := unsafe { PseudoElement(slot) }
+		index := cache.indexed_pseudo_subject_target(pseudo)
+		if index == unsafe { nil } { continue }
 		extension_rule_cache('${label}.subject.${pseudo}', index, mut out)
 	}
 }
@@ -180,6 +184,38 @@ fn test_appended_sheets_extend_the_rule_cache_like_a_complete_build() {
 	assert extended.contains('size_queries=true')
 }
 
+fn test_rule_cache_indexes_selectors_and_effective_keyframes_in_sheet_order() {
+	mut document, head := extension_document()
+	defer { document.finalize() }
+	extension_add_sheet(document, head, '@keyframes pulse { from { opacity: 0.1 } } .tile { color: red }')
+	extension_add_sheet(document, head, '
+		@supports (display: block) {
+			.tile:is(:hover, :focus) { color: blue }
+			@keyframes pulse { from { opacity: 0.5 } }
+		}
+		@supports (display: nonsense) {
+			.tile:active { color: green }
+			@keyframes pulse { from { opacity: 0.9 } }
+		}
+	')
+	scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	cache := scope.rule_cache or { panic('missing rule cache') }
+	pulse := cache.author_rule_cache.main.rules_by_animation_keyframes['pulse'] or {
+		panic('missing effective keyframes')
+	}
+	start := pulse.keyframes_by_key[0] or { panic('missing start keyframe') }
+	opacity := start.properties[.opacity] or { panic('missing opacity') }
+	assert opacity.css_text == '0.5'
+	for pseudo in [PseudoClass.hover, .focus] {
+		pseudo_cache := scope.get_pseudo_class_rule_cache(pseudo) or { panic('missing pseudo cache') }
+		tile := pseudo_cache.rules_by_class['tile'] or { panic('missing pseudo selector') }
+		assert tile.len == 1
+	}
+	active_cache := scope.get_pseudo_class_rule_cache(.active) or { panic('missing active cache') }
+	assert 'tile' !in active_cache.rules_by_class
+}
+
 fn test_appended_invalidation_batch_preserves_published_match_sets() {
 	mut document, head := extension_document()
 	defer { document.finalize() }
@@ -222,7 +258,7 @@ fn test_appended_invalidation_batch_preserves_published_match_sets() {
 fn test_layered_and_inserted_sheets_extend_and_other_invalidations_build_completely() {
 	mut document, head := extension_document()
 	defer { document.finalize() }
-	first := extension_add_sheet(document, head, '.a{color:red}')
+	first := extension_add_sheet(document, head, '@layer base; .a{color:red}')
 	mut scope := css_style_scope_for_document(document)
 	scope.build_rule_cache_if_needed()
 	before := rule_cache_extension_count()
@@ -252,24 +288,97 @@ fn test_layered_and_inserted_sheets_extend_and_other_invalidations_build_complet
 	assert rule_cache_extension_count() == before + 3
 	assert extension_snapshot(scope) == extension_complete_build(mut scope)
 
-	// Keyframes inserted before a kept sheet with rules depend on processing order.
+	// Keyframes inserted before kept sheets extend unless a later sheet
+	// defines the same name, which processing order would then decide.
+	mut extensions := before + 3
 	keyframes := extension_style(document, '@keyframes k{from{opacity:0}}')
 	head_node.insert_before(keyframes.as_node(), first.as_node(), false)
 	scope.build_rule_cache_if_needed()
-	assert rule_cache_extension_count() == before + 3
+	if !retain_order_dependent_extension_refusal { extensions++ }
+	assert rule_cache_extension_count() == extensions
+	assert extension_keyframe_opacity(scope, 'k') == '0'
+	assert extension_snapshot(scope) == extension_complete_build(mut scope)
+	extension_add_sheet(document, head, '@keyframes shared{from{opacity:0.3}}')
+	scope.build_rule_cache_if_needed()
+	extensions++
+	assert rule_cache_extension_count() == extensions
+	shadowed := extension_style(document, '@media all{@keyframes shared{from{opacity:0.6}}} @keyframes other{from{opacity:0.1}}')
+	head_node.insert_before(shadowed.as_node(), first.as_node(), false)
+	scope.build_rule_cache_if_needed()
+	assert rule_cache_extension_count() == extensions
+	assert extension_keyframe_opacity(scope, 'shared') == '0.3'
+	assert extension_keyframe_opacity(scope, 'other') == '0.1'
 	assert extension_snapshot(scope) == extension_complete_build(mut scope)
 
 	// Any other invalidation after an append discards the kept cache.
 	extension_add_sheet(document, head, '.z{color:red}')
 	scope.invalidate_rule_cache()
 	scope.build_rule_cache_if_needed()
-	assert rule_cache_extension_count() == before + 3
+	assert rule_cache_extension_count() == extensions
 	assert extension_snapshot(scope) == extension_complete_build(mut scope)
 
 	// Two appends before the next build extend once.
 	extension_add_sheet(document, head, '.y{color:red}')
 	extension_add_sheet(document, head, '.x{color:red}')
 	scope.build_rule_cache_if_needed()
-	assert rule_cache_extension_count() == before + 4
+	assert rule_cache_extension_count() == extensions + 1
 	assert extension_snapshot(scope) == extension_complete_build(mut scope)
+}
+
+fn extension_keyframe_opacity(scope &StyleScope, name string) string {
+	cache := scope.rule_cache or { panic('missing rule cache') }
+	set := cache.author_rule_cache.main.rules_by_animation_keyframes[name] or { panic('missing keyframes ${name}') }
+	start := set.keyframes_by_key[0] or { panic('missing start keyframe') }
+	return (start.properties[.opacity] or { panic('missing opacity') }).css_text
+}
+
+fn test_first_layer_addition_indexes_both_previous_and_new_rules() {
+	mut document, head := extension_document()
+	defer { document.finalize() }
+	extension_add_sheet(document, head, '.first { color: red }')
+	mut scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	initial := scope.rule_cache or { panic('missing initial rule cache') }
+	lookup := scope.rule_cache_for_cascade_origin(.author, all_layers_rule_cache_name) or {
+		panic('missing all-layers lookup')
+	}
+	assert (voidptr(initial.author_rule_cache.main) == voidptr(lookup)) == !retain_combined_unlayered_rule_cache
+	before := rule_cache_extension_count()
+	extension_add_sheet(document, head, '@layer theme { .second { color: blue } }')
+	scope.build_rule_cache_if_needed()
+	assert rule_cache_extension_count() == before + if retain_combined_unlayered_rule_cache { 1 } else { 0 }
+	combined := scope.rule_cache_for_cascade_origin(.author, all_layers_rule_cache_name) or {
+		panic('missing combined rule cache')
+	}
+	assert 'first' in combined.rules_by_class
+	assert 'second' in combined.rules_by_class
+	unlayered := scope.rule_cache_for_cascade_origin(.author, none) or { panic('missing main rule cache') }
+	assert 'first' in unlayered.rules_by_class
+	assert 'second' !in unlayered.rules_by_class
+}
+
+// Pages insert sheets at one place in their head, each before the same
+// kept sheet: every insertion halves the remaining index gap.
+fn test_repeated_insertions_at_one_place_keep_extending() {
+	mut document, head := extension_document()
+	defer { document.finalize() }
+	fixed := extension_add_sheet(document, head, '.fixed{color:red}')
+	mut scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	before := rule_cache_extension_count()
+	mut previous := fixed
+	for index in 0 .. 18 {
+		inserted := extension_style(document, '.inserted-${index}{color:blue} .fixed{color:green}')
+		mut head_node := head.as_node()
+		head_node.insert_before(inserted.as_node(), fixed.as_node(), false)
+		previous = inserted
+		scope.build_rule_cache_if_needed()
+	}
+	assert voidptr(previous) != voidptr(fixed)
+	if os.getenv('VOX_RULE_CACHE_SHEET_INDEX_STRIDE') == '' {
+		assert rule_cache_extension_count() == before + 18
+	}
+	assert extension_snapshot(scope) == extension_complete_build(mut scope)
+	assert rule_cache_index_stride(3) == rule_cache_sheet_index_stride
+	assert u64(rule_cache_index_stride(100000)) * 100001 <= u64(max_u32)
 }

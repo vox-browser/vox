@@ -12,7 +12,9 @@ fn test_device_layout_keeps_the_css_system_font_optical_instance() {
 		variations: FontVariationSettings{weight: 500, opsz: 20}
 		font_rendering_policy: .chromium
 	}, [])
-	original := source.fonts[0].font.font_for_rendering()
+	_ = device_layout_fonts(source, 2, 40)
+	original := source.fonts[0].font.metrics_font_
+	assert original != unsafe { nil }
 	face := original.system_face() or { panic('system font') }
 	assert platform.FontVariationAxis{tag: 0x6f70737a, value: 20} in face.variations
 	for scale in [f64(2), 3] {

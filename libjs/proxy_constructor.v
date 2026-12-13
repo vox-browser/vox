@@ -24,7 +24,7 @@ mut:
 
 fn proxy_revocable(mut vm VM) !Value {
 	proxy := proxy_create(mut vm, vm.argument(0), vm.argument(1))!
-	mut slot := &ProxyRevoker{proxy: proxy.proxy_object}
+	mut slot := &ProxyRevoker{proxy: proxy.exotic_slots.proxy_object}
 	revoker := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype,
 		fn [mut slot] (mut vm VM) !Value {
 			if mut object := slot.proxy {

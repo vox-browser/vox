@@ -2,7 +2,6 @@ module css
 
 import dom
 import math
-import time
 import os
 
 // Same-binary control: every animation storage query scans all entries.
@@ -183,6 +182,16 @@ pub fn (screen &Screen) avail_width() int {
 pub fn (screen &Screen) avail_height() int {
 	// The availHeight attribute must return the height of the Web-exposed available screen area.
 	return int(screen.web_exposed_available_screen_area.height.to_double())
+}
+
+// The origin of the Web-exposed available screen area, including negative
+// coordinates on displays positioned left of or above the primary display.
+pub fn (screen &Screen) avail_left() int {
+	return int(screen.web_exposed_available_screen_area.x.to_double())
+}
+
+pub fn (screen &Screen) avail_top() int {
+	return int(screen.web_exposed_available_screen_area.y.to_double())
 }
 
 // https://drafts.csswg.org/cssom-view-1/#dom-screen-colordepth
@@ -710,6 +719,7 @@ pub struct CSSAnimation {
 	dom.Animation
 pub mut:
 	animation_name_                string
+	animation_name_index_          int
 	default_easing_                EasingFunction = EasingFunction.ease()
 	ignored_css_properties         map[PropertyID]bool
 	owning_element_                ?dom.AbstractElement
@@ -738,6 +748,10 @@ pub fn (animation &CSSAnimation) animation_name() string {
 
 pub fn (mut animation CSSAnimation) set_animation_name(animation_name string) {
 	animation.animation_name_ = animation_name
+}
+
+pub fn (mut animation CSSAnimation) set_animation_name_index(index int) {
+	animation.animation_name_index_ = index
 }
 
 pub fn (animation &CSSAnimation) default_easing() EasingFunction {
@@ -845,8 +859,7 @@ pub fn (animation &CSSAnimation) class_specific_composite_order(other &CSSAnimat
 
 		// 2. Otherwise, sort A and B based on their position in the computed value of the animation-name property of the
 		//    (common) owning element.
-		// FIXME: Do this when animation-name supports multiple values
-		return 0
+		return animation.animation_name_index_ - other.animation_name_index_
 	}
 
 	// The composite order of CSS Animations without an owning element is based on their position in the global animation list.
@@ -1120,6 +1133,63 @@ pub fn (mut storage CSSAnimationStorage) set(abstract_element dom.AbstractElemen
 		pause_callback: dom_css_animation_pause
 		last_play_state_callback: dom_css_animation_last_play_state
 	})
+}
+
+// Publish the ordered occurrences together. Avoid rebuilding the global
+// storage or DOM callback handles when only an animation's properties change.
+fn (mut storage CSSAnimationStorage) set_animations(abstract_element dom.AbstractElement, animations []&CSSAnimation) {
+	existing := storage.animations_for(abstract_element)
+	mut same_order := existing.len == animations.len
+	if same_order {
+		for index, animation in animations {
+			if voidptr(existing[index]) != voidptr(animation) {
+				same_order = false
+				break
+			}
+		}
+	}
+	if same_order { return }
+	mut replacement := []CSSAnimationStorageEntry{cap: animations.len}
+	mut bindings := []dom.CSSDefinedAnimationEntry{cap: animations.len}
+	for animation in animations {
+		replacement << CSSAnimationStorageEntry{
+			abstract_element: abstract_element
+			name: animation.animation_name()
+			animation: animation
+		}
+		bindings << dom.CSSDefinedAnimationEntry{
+			name: animation.animation_name()
+			animation: &dom.CSSAnimation_{
+				target: voidptr(animation)
+				cancel_callback: dom_css_animation_cancel
+				play_callback: dom_css_animation_play
+				pause_callback: dom_css_animation_pause
+				last_play_state_callback: dom_css_animation_last_play_state
+			}
+		}
+	}
+	mut kept := []CSSAnimationStorageEntry{cap: storage.entries.len - existing.len + replacement.len}
+	mut inserted := false
+	for entry in storage.entries {
+		if abstract_elements_equal(entry.abstract_element, abstract_element) {
+			if !inserted {
+				kept << replacement
+				inserted = true
+			}
+		} else {
+			kept << entry
+		}
+	}
+	if !inserted { kept << replacement }
+	storage.entries = kept
+	key := abstract_element_storage_key(abstract_element)
+	if animations.len == 0 {
+		storage.target_entry_counts.delete(key)
+	} else {
+		storage.target_entry_counts[key] = animations.len
+	}
+	mut mutable_abstract_element := abstract_element
+	mutable_abstract_element.set_css_defined_animations(bindings)
 }
 
 pub fn (mut storage CSSAnimationStorage) remove_animations_not_named(abstract_element dom.AbstractElement, defined_names map[string]bool) {
@@ -2086,8 +2156,11 @@ fn css_animation_pseudo_element_string(owner dom.AbstractElement) string {
 	return '::${pseudo_element_name(style_scope_pseudo_element_from_dom(pseudo))}'
 }
 
-fn css_animation_event_scheduled_time() f64 {
-	return f64(time.sys_mono_now()) / 1.0e6
+fn css_animation_event_scheduled_time(value ?&AnimationTimeline) ?f64 {
+	timeline := value or { return none }
+	if timeline.kind != .document { return none }
+	current_time := timeline.current_time_ms() or { return none }
+	return current_time + timeline.origin_time_ms_
 }
 
 fn append_transition_event(mut document dom.Document, transition &CSSTransition, name string, interval TransitionEventInterval) {
@@ -2108,7 +2181,7 @@ fn append_transition_event(mut document dom.Document, transition &CSSTransition,
 		event_time_stamp: dom.current_event_timestamp()
 		animation: &transition.Animation
 		target: unsafe { &dom.EventTarget(owner.element().as_node()) }
-		scheduled_event_time: css_animation_event_scheduled_time()
+		scheduled_event_time: css_animation_event_scheduled_time(transition.timeline_)
 	})
 }
 
@@ -2155,16 +2228,13 @@ fn dispatch_events_for_css_transition(mut document dom.Document, mut transition 
 		}
 	}
 	if transition_phase == .idle && previous_phase != .idle && previous_phase != .after {
-		// Preserve the current upstream spelling in this cancellation branch.
-		append_transition_event(mut document, transition, 'animationstart', .active_time)
+		append_transition_event(mut document, transition, 'transitioncancel', .active_time)
 	}
 	transition.set_previous_phase(transition_phase)
 }
 
 fn append_css_animation_event(mut document dom.Document, animation &CSSAnimation, name string, elapsed_time_ms f64) {
-	effect := animation.effect() or { return }
-	target := effect.target_ or { return }
-	owner := animation.owning_element() or { target }
+	owner := animation.owning_element() or { return }
 	document.append_pending_animation_event(dom.PendingAnimationEvent{
 		event_factory: materialize_pending_css_animation_event
 		event_type: name
@@ -2173,12 +2243,17 @@ fn append_css_animation_event(mut document dom.Document, animation &CSSAnimation
 		event_pseudo_element: css_animation_pseudo_element_string(owner)
 		event_time_stamp: dom.current_event_timestamp()
 		animation: &animation.Animation
-		target: unsafe { &dom.EventTarget(target.element().as_node()) }
-		scheduled_event_time: css_animation_event_scheduled_time()
+		target: unsafe { &dom.EventTarget(owner.element().as_node()) }
+		scheduled_event_time: css_animation_event_scheduled_time(animation.timeline())
 	})
 }
 
 fn materialize_pending_css_animation_event(pending &dom.PendingAnimationEvent) &dom.Event {
+	mut animation := ?&CSSAnimation(none)
+	if pending.animation != unsafe { nil } && pending.animation.concrete_kind_ == .css_animation
+		&& pending.animation.concrete_handle_ != unsafe { nil } {
+		animation = unsafe { &CSSAnimation(pending.animation.concrete_handle_) }
+	}
 	mut event := AnimationEvent.create(pending.event_type, AnimationEventInit{
 		EventInit: dom.EventInit{
 			bubbles: true
@@ -2186,40 +2261,34 @@ fn materialize_pending_css_animation_event(pending &dom.PendingAnimationEvent) &
 		animation_name: pending.event_name
 		elapsed_time: pending.event_elapsed_time
 		pseudo_element: pending.event_pseudo_element
+		animation: animation
 	}).base_event()
 	event.set_is_trusted(true)
 	event.set_time_stamp(pending.event_time_stamp)
-	event.interface_ = .animation_event
-	event.css_event_members_ = &dom.CSSEventMembers{
-		name:           pending.event_name
-		elapsed_time:   pending.event_elapsed_time
-		pseudo_element: pending.event_pseudo_element
-	}
 	return event
 }
 
 fn materialize_pending_css_transition_event(pending &dom.PendingAnimationEvent) &dom.Event {
+	mut transition := ?&CSSTransition(none)
+	if pending.animation != unsafe { nil } && pending.animation.concrete_kind_ == .css_transition
+		&& pending.animation.concrete_handle_ != unsafe { nil } {
+		transition = unsafe { &CSSTransition(pending.animation.concrete_handle_) }
+	}
 	mut event := TransitionEvent.create(pending.event_type, TransitionEventInit{
 		EventInit: dom.EventInit{bubbles:true}
 		property_name: pending.event_name
 		elapsed_time: pending.event_elapsed_time
 		pseudo_element: pending.event_pseudo_element
+		animation: transition
 	}).base_event()
 	event.set_time_stamp(pending.event_time_stamp)
-	event.interface_ = .transition_event
-	event.css_event_members_ = &dom.CSSEventMembers{
-		name:           pending.event_name
-		elapsed_time:   pending.event_elapsed_time
-		pseudo_element: pending.event_pseudo_element
-	}
 	return event
 }
 
 // Document::dispatch_events_for_animation_if_necessary() for CSSAnimation.
 fn dispatch_events_for_css_animation(mut document dom.Document, mut animation CSSAnimation) {
 	mut effect := animation.effect() or { return }
-	target := effect.target_ or { return }
-	_ = target
+	if animation.owning_element() == none { return }
 	previous_phase := effect.previous_phase
 	current_phase := effect.current_phase
 	current_iteration := effect.current_iteration

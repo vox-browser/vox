@@ -15,12 +15,21 @@ struct LayoutTreeOrder {
 mut:
 	valid      bool
 	next_index u32
+	revision u64
+}
+
+fn (n &Node) note_containing_block_change() {
+	if n.tree_order_ != unsafe { nil } {
+		mut order := unsafe { &LayoutTreeOrder(n.tree_order_) }
+		order.revision++
+	}
 }
 
 fn (n &Node) invalidate_tree_order() {
 	if n.tree_order_ != unsafe { nil } {
 		mut order := unsafe { &LayoutTreeOrder(n.tree_order_) }
 		order.valid = false
+		order.revision++
 	}
 }
 

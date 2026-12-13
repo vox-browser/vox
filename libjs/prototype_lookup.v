@@ -1,9 +1,11 @@
 module libjs
 
+import os
 import platform
 
 const indexed_prototype_cache_size = 128
 const indexed_prototype_chain_limit = 8
+const reuse_indexed_prototype_hash = os.getenv('VOX_LIBJS_REUSE_INDEXED_PROTOTYPE_HASH') != '0'
 
 struct IndexedPrototypeState {
 	object   &Object            = unsafe { nil }
@@ -46,12 +48,12 @@ fn use_indexed_prototype_lookups() bool {
 }
 
 fn indexed_prototype_storage(object &Object) ?&IndexedProperties {
-	if object.proxy_object != none || object.host_properties != none || object.array_object != none
-		|| object.typed_array != none || object.string_object != none || object.arguments_object != none
-		|| object.legacy_platform_object != none {
+	if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none || object.array_object != none
+		|| object.exotic_object_slots().typed_array != none || object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none
+		|| object.exotic_object_slots().legacy_platform_object != none {
 		return none
 	}
-	return object.indexed_properties
+	return object.slots.indexed_properties
 }
 
 fn (entry &IndexedPrototypeEntry) lookup(start &Object, key PropertyName) ?IndexedPrototypeProperty {
@@ -70,7 +72,7 @@ fn (entry &IndexedPrototypeEntry) lookup(start &Object, key PropertyName) ?Index
 	}
 	holder := entry.states[entry.count - 1].object
 	if entry.position < 0 || entry.position >= holder.properties.len
-		|| !holder.properties[entry.position].key.equals(key) {
+		|| !holder.own_key_at(entry.position).equals(key) {
 		return none
 	}
 	return IndexedPrototypeProperty{holder, entry.position}
@@ -80,7 +82,7 @@ fn (entry &IndexedPrototypeEntry) lookup(start &Object, key PropertyName) ?Index
 // absence is protected by that storage's revision and every prototype link is
 // checked live. The selected data/accessor cell itself is never cached.
 fn (mut vm VM) indexed_prototype_property(start &Object, key PropertyName) ?IndexedPrototypeProperty {
-	if !use_indexed_prototype_lookups() || start.indexed_properties == none { return none }
+	if !use_indexed_prototype_lookups() || start.slots.indexed_properties == none { return none }
 	if vm.stack_info_.size_free() < 64 * 1024 { return none }
 	if _ := indexed_prototype_storage(start) {} else { return none }
 	mut cache := vm.indexed_prototype_cache or {
@@ -90,7 +92,8 @@ fn (mut vm VM) indexed_prototype_property(start &Object, key PropertyName) ?Inde
 		vm.indexed_prototype_cache = created
 		created
 	}
-	slot := int((u64(uint(start) >> 4) ^ property_lookup_hash(key)) & u64(indexed_prototype_cache_size - 1))
+	key_hash := property_lookup_hash(key)
+	slot := int((u64(uint(start) >> 4) ^ key_hash) & u64(indexed_prototype_cache_size - 1))
 	if found := cache.slots[slot].lookup(start, key) {
 		if mut tier := vm.native_tier {
 			if tier.diagnostics { tier.activity.indexed_prototype_lookup_hits++ }
@@ -98,14 +101,16 @@ fn (mut vm VM) indexed_prototype_property(start &Object, key PropertyName) ?Inde
 		return found
 	}
 	mut entry := IndexedPrototypeEntry{}
-	mut current := start
+	mut current := unsafe { start }
 	for entry.count < indexed_prototype_chain_limit {
-		if _ := indexed_prototype_storage(current) {
+		index := indexed_prototype_storage(current) or { return IndexedPrototypeProperty{current, -1} }
+		// The chain uses the same key. The lookup still checks the live
+		// key at each candidate position and can rebuild a stale index.
+		position := if reuse_indexed_prototype_hash && current.has_indexed_properties {
+			current.find_indexed_property_with_hash(index, key, key_hash)
 		} else {
-			return IndexedPrototypeProperty{current, -1}
+			current.find_own_property(key)
 		}
-		position := current.find_own_property(key)
-		index := current.indexed_properties or { return none }
 		entry.states[entry.count] = IndexedPrototypeState{current, index, index.revision}
 		entry.count++
 		if position >= 0 {

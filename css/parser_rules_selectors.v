@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 
@@ -77,16 +78,34 @@ mut:
 	component_input_transient bool
 	parsed_rule_selectors map[string]RuleSelectorMemoEntry
 	parsed_rule_selector_bytes int
+	media_rule_query_memo map[string][]MediaQueryListEntry
+	reused_media_rule_queries int
 	prepared_rule_selectors &PreparedStyleRuleSelectors = unsafe { nil }
+	retained_prepared_rule_selectors bool
 	prepared_rule_selector_hits int
 	shared_deferred_style_params &ParsingParams = unsafe { nil }
+	shared_deferred_sources &SharedDeferredStylesheetSources = unsafe { nil }
+	reused_deferred_source_lists int
+	compiled_stylesheet &CompiledStylesheet = unsafe { nil }
+	compiled_supports_memo map[string]&Supports
+	compiled_values        []ComponentValue
+	compiled_value_index   int
 }
 
 pub fn RuleSelectorParser.create(params ParsingParams, input string, encoding string) RuleSelectorParser {
+	return RuleSelectorParser.create_with_input(params, input, encoding, .encoded_bytes)
+}
+
+pub fn RuleSelectorParser.create_decoded(params ParsingParams, input string) RuleSelectorParser {
+	return RuleSelectorParser.create_with_input(params, input, 'utf-8', .decoded_text)
+}
+
+fn RuleSelectorParser.create_with_input(params ParsingParams, input string, encoding string,
+	input_kind TokenizerInput) RuleSelectorParser {
 	diagnostic_scope_start := begin_diagnostic_instruction_scope()
 	defer { record_diagnostic_instruction_scope(0, diagnostic_scope_start) }
 
-	tokens := Tokenizer.tokenize(input, encoding)
+	tokens := Tokenizer.tokenize_with_input(input, encoding, input_kind)
 	return RuleSelectorParser{
 		tokens: tokens
 		token_stream: ParserTokenStream.from_tokens(tokens)
@@ -114,7 +133,7 @@ fn RuleSelectorParser.create_for_stylesheet(params ParsingParams, input string) 
 }
 
 pub fn RuleSelectorParser.create_with_namespaces(input string, declared_namespaces map[string]bool) RuleSelectorParser {
-	tokens := Tokenizer.tokenize(input, 'utf-8')
+	tokens := Tokenizer.tokenize_decoded(input)
 	return RuleSelectorParser{
 		tokens: tokens
 		token_stream: ParserTokenStream.from_tokens(tokens)
@@ -423,7 +442,7 @@ pub fn (mut parser RuleSelectorParser) convert_rules(raw_rules []Rule) []&CSSRul
 // https://drafts.csswg.org/css-syntax/#parse-a-css-stylesheet
 pub fn (mut parser RuleSelectorParser) parse_as_css_stylesheet(location ?string, media_list ?&MediaList) &CSSStyleSheet {
 	// To parse a CSS stylesheet, first parse a stylesheet.
-	rule_list := CSSRuleList.create(parser.parse_stylesheet_rules(location))
+	rule_list := CSSRuleList.from_converted_rules(parser.parse_stylesheet_rules(location))
 	media := media_list or { MediaList.create_empty() }
 	return CSSStyleSheet.create(rule_list, media, location)
 }
@@ -441,6 +460,21 @@ pub fn (mut parser RuleSelectorParser) parse_as_css_rule_with_nesting(nested Par
 	mut input := parser.token_stream
 	rule := parser.parse_a_rule(mut input, nested) or { return none }
 	return parser.convert_to_rule(rule, nested, .style)
+}
+
+pub fn parse_css_keyframe_rule(params ParsingParams, text string) ?&CSSRule {
+	mut parser := RuleSelectorParser.create_decoded(params, text)
+	parser.rule_context << RuleContext.keyframes
+	mut input := parser.token_stream
+	rule := parser.parse_a_rule(mut input, .no) or { return none }
+	if rule is QualifiedRule { return parser.convert_to_keyframe_rule(rule) }
+	return none
+}
+
+pub fn parse_css_keyframe_selectors(text string) []Percentage {
+	mut parser := RuleSelectorParser.create_decoded(ParsingParams{}, text)
+	values := parser.parse_as_list_of_component_values()
+	return parser.parse_keyframe_selector_list(values)
 }
 
 pub fn (mut parser RuleSelectorParser) parse_as_selector(parsing_mode SelectorParsingMode) ?SelectorList {
@@ -1200,6 +1234,14 @@ fn parser_consume_a_function(mut input RawTokenStream) Function {
 }
 
 fn (mut parser RuleSelectorParser) convert_to_rule(rule Rule, nested ParserNested, declaration_rule_kind NestedDeclarationRuleKind) ?&CSSRule {
+	converted := parser.convert_to_rule_unrecorded(rule, nested, declaration_rule_kind) or { return none }
+	if parser.compiled_stylesheet != unsafe { nil } {
+		parser.note_compiled_rule(rule, converted, nested, declaration_rule_kind)
+	}
+	return converted
+}
+
+fn (mut parser RuleSelectorParser) convert_to_rule_unrecorded(rule Rule, nested ParserNested, declaration_rule_kind NestedDeclarationRuleKind) ?&CSSRule {
 	if parser.component_input_transient {
 		return parser.convert_to_rule_impl(own_transient_rule_prelude(rule), nested, declaration_rule_kind)
 	}
@@ -1208,7 +1250,12 @@ fn (mut parser RuleSelectorParser) convert_to_rule(rule Rule, nested ParserNeste
 	// belong to the immutable tokenizer input.
 	owned := if parser.raw_rules_transient {
 		match rule {
-			AtRule { Rule(AtRule{...rule, prelude: rule.prelude.clone()}) }
+			AtRule {
+				// Clone the borrowed header. Taking the address of the field
+				// makes V box the complete rule, even on the other branch.
+				prelude := rule.prelude
+				Rule(AtRule{...rule, prelude: prelude.clone()})
+			}
 			QualifiedRule { Rule(rule) }
 		}
 	} else { rule }
@@ -1308,7 +1355,7 @@ fn (mut parser RuleSelectorParser) style_rule_selectors(prelude []ComponentValue
 		&& parser.prepared_rule_selectors.matches_namespaces(parser.declared_namespaces) {
 		if selectors := parser.prepared_rule_selectors.lists[prelude.data] {
 			parser.prepared_rule_selector_hits++
-			if parser.is_ua_style_sheet == .no {
+			if parser.is_ua_style_sheet == .no && !parser.retained_prepared_rule_selectors {
 				return own_prepared_selector_list(selectors)
 			}
 			return selectors
@@ -1368,12 +1415,23 @@ fn (mut parser RuleSelectorParser) convert_to_style_rule(qualified_rule Qualifie
 				}
 			}
 			DeclarationList {
-				child_rules << CSSRule.create_nested_declarations(parser.declaration_for_style_rule(child.declarations))
+				mut rule := CSSRule.create(.nested_declarations)
+				rule.set_declaration_input(parser.declaration_for_style_rule(child.declarations))
+				if parser.compiled_stylesheet != unsafe { nil } {
+					parser.note_compiled_declarations(rule, child.declarations)
+				}
+				child_rules << rule
 			}
 		}
 	}
 
-	return CSSRule.create_style(selectors, declaration, CSSRuleList.create(child_rules))
+	children := if child_rules.len == 0 { ?&CSSRuleList(none) } else { CSSRuleList.from_converted_rules(child_rules) }
+	mut rule := CSSRule.create_style_with_children(selectors, children)
+	rule.set_declaration_input(declaration)
+	if parser.compiled_stylesheet != unsafe { nil } {
+		parser.note_compiled_declarations(rule, qualified_rule.declarations)
+	}
+	return rule
 }
 
 // https://drafts.csswg.org/css-conditional-5/#container-rule
@@ -1424,7 +1482,7 @@ fn (mut parser RuleSelectorParser) convert_to_container_rule(rule AtRule, nested
 	}
 
 	children := parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations, nested, declaration_rule_kind)
-	return CSSRule.create_container(conditions, CSSRuleList.create(children))
+	return CSSRule.create_container(conditions, CSSRuleList.from_converted_rules(children))
 }
 
 fn (mut parser RuleSelectorParser) parse_import_scope_selector_list(mut tokens ParserTokenStream, selector_type ParserSelectorType) ?SelectorList {
@@ -1576,7 +1634,7 @@ fn (mut parser RuleSelectorParser) convert_to_layer_rule(rule AtRule, nested Par
 		}
 		mut child_rules := parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
 			nested, declaration_rule_kind)
-		return CSSRule.create_layer_block(layer_name, CSSRuleList.create(child_rules))
+		return CSSRule.create_layer_block(layer_name, CSSRuleList.from_converted_rules(child_rules))
 	}
 
 	mut prelude_tokens := ParserTokenStream.from_values(rule.prelude)
@@ -1600,14 +1658,11 @@ fn (mut parser RuleSelectorParser) convert_to_layer_rule(rule AtRule, nested Par
 }
 
 fn (mut parser RuleSelectorParser) convert_to_media_rule(rule AtRule, nested ParserNested, declaration_rule_kind NestedDeclarationRuleKind) ?&CSSRule {
-	mut prelude_tokens := ParserTokenStream.from_values(rule.prelude)
 	if !rule.is_block_rule {
 		return none
 	}
-	mut media := MediaList.create_empty()
-	mut mutable_media := unsafe { &MediaList(media) }
-	mutable_media.set_media_text(prelude_tokens.dump_string())
-	return CSSRule.create_media(media, CSSRuleList.create(parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
+	media := parser.media_list_for_rule(rule.prelude)
+	return CSSRule.create_media(media, CSSRuleList.from_converted_rules(parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
 		nested, declaration_rule_kind)))
 }
 
@@ -1642,7 +1697,7 @@ fn (mut parser RuleSelectorParser) convert_to_supports_rule(rule AtRule, nested 
 	}
 	condition := supports_tokens.dump_string()
 	supports := parse_css_supports(parser.parsing_params(), condition) or { return none }
-	return CSSRule.create_supports(supports, CSSRuleList.create(parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
+	return CSSRule.create_supports(supports, CSSRuleList.from_converted_rules(parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
 		nested, declaration_rule_kind)))
 }
 
@@ -1711,7 +1766,7 @@ fn (mut parser RuleSelectorParser) convert_to_scope_rule(rule AtRule, nested Par
 	}
 	children := parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
 		.scope, declaration_rule_kind)
-	return CSSRule.create_scope(start_selectors, end_selectors, CSSRuleList.create(children))
+	return CSSRule.create_scope(start_selectors, end_selectors, CSSRuleList.from_converted_rules(children))
 }
 
 fn (mut parser RuleSelectorParser) convert_to_keyframes_rule(rule AtRule) ?&CSSRule {
@@ -1750,7 +1805,7 @@ fn (mut parser RuleSelectorParser) convert_to_keyframes_rule(rule AtRule) ?&CSSR
 						}))
 					}
 					QualifiedRule {
-						for keyframe_rule in parser.convert_to_keyframe_rules(child.rule) {
+						if keyframe_rule := parser.convert_to_keyframe_rule(child.rule) {
 							keyframes << keyframe_rule
 						}
 					}
@@ -1770,10 +1825,10 @@ fn (mut parser RuleSelectorParser) convert_to_keyframes_rule(rule AtRule) ?&CSSR
 	} else {
 		name_token.token().ident()
 	}
-	return CSSRule.create_keyframes(name, CSSRuleList.create(keyframes))
+	return CSSRule.create_keyframes(name, CSSRuleList.from_converted_rules(keyframes))
 }
 
-fn (mut parser RuleSelectorParser) convert_to_keyframe_rules(qualified_rule QualifiedRule) []&CSSRule {
+fn (mut parser RuleSelectorParser) convert_to_keyframe_rule(qualified_rule QualifiedRule) ?&CSSRule {
 	for child_rule in qualified_rule.child_rules {
 		match child_rule {
 			RuleNode {
@@ -1802,59 +1857,40 @@ fn (mut parser RuleSelectorParser) convert_to_keyframe_rules(qualified_rule Qual
 	}
 
 	selectors := parser.parse_keyframe_selector_list(qualified_rule.prelude)
-	style := parser.convert_to_style_declaration(qualified_rule.declarations)
-	mut rules := []&CSSRule{}
-	for selector in selectors {
-		rules << CSSRule.create_keyframe(selector, style)
+	if selectors.len == 0 { return none }
+	// Important declarations are invalid in a keyframe declaration list.
+	declarations := qualified_rule.declarations.filter(it.important == .no)
+	style := parser.convert_to_style_declaration(declarations)
+	rule := CSSRule.create_keyframe_with_keys(selectors, style)
+	if parser.compiled_stylesheet != unsafe { nil } {
+		parser.note_compiled_keyframe(rule, qualified_rule.prelude, declarations)
 	}
-	return rules
+	return rule
 }
 
 fn (mut parser RuleSelectorParser) parse_keyframe_selector_list(prelude []ComponentValue) []Percentage {
+	_ = parser
 	mut selectors := []Percentage{}
-	mut child_tokens := ParserTokenStream.from_values(prelude)
-	for child_tokens.has_next_token() {
-		child_tokens.discard_whitespace()
-		if !child_tokens.has_next_token() {
-			break
-		}
-
-		tok := child_tokens.consume_a_token()
-		if !tok.is_token() {
-			parser_report_error(ParsingError(InvalidRuleError{
-				rule_name: 'keyframe'
-				prelude: child_tokens.dump_string()
-				description: 'Invalid selector.'
-			}))
-			child_tokens.reconsume_current_input_token()
-			break
-		}
-
-		token := tok.token()
-		mut read_a_selector := false
-		if token.is(.ident) {
-			if equals_ignoring_ascii_case(token.ident(), 'from') {
-				selectors << Percentage.new(0)
-				read_a_selector = true
-			}
-			if equals_ignoring_ascii_case(token.ident(), 'to') {
-				selectors << Percentage.new(100)
-				read_a_selector = true
-			}
-		} else if token.is(.percentage) {
+	mut tokens := ParserTokenStream.from_values(prelude)
+	tokens.discard_whitespace()
+	for tokens.has_next_token() {
+		component := tokens.consume_a_token()
+		if !component.is_token() { return []Percentage{} }
+		token := component.token()
+		if token.is(.ident) && equals_ignoring_ascii_case(token.ident(), 'from') {
+			selectors << Percentage.new(0)
+		} else if token.is(.ident) && equals_ignoring_ascii_case(token.ident(), 'to') {
+			selectors << Percentage.new(100)
+		} else if token.is(.percentage) && token.percentage() >= 0 && token.percentage() <= 100 {
 			selectors << Percentage.new(token.percentage())
-			read_a_selector = true
+		} else {
+			return []Percentage{}
 		}
-
-		if read_a_selector {
-			child_tokens.discard_whitespace()
-			if child_tokens.consume_a_token().is(.comma) {
-				continue
-			}
-		}
-
-		child_tokens.reconsume_current_input_token()
-		break
+		tokens.discard_whitespace()
+		if !tokens.has_next_token() { break }
+		if !tokens.consume_a_token().is(.comma) { return []Percentage{} }
+		tokens.discard_whitespace()
+		if !tokens.has_next_token() { return []Percentage{} }
 	}
 	return selectors
 }
@@ -2346,13 +2382,20 @@ fn (mut parser RuleSelectorParser) parse_function_prelude(mut tokens ParserToken
 					return none
 				}
 
-				mut default_tokens := ComponentValueTokenStream.new(parsed_default)
-				_ := parse_according_to_syntax_node(mut default_tokens, parameter_type) or {
+				mut presence := SubstitutionFunctionsPresence{}
+				collect_arbitrary_substitution_function_presence(parsed_default, mut presence) or {
 					return none
 				}
-				default_tokens.discard_whitespace()
-				if default_tokens.has_next_token() {
-					return none
+				// CSS-wide keywords and substitution functions are resolved in
+				// the hypothetical function scope before checking its syntax.
+				if single_css_wide_keyword_from_component_values(parsed_default) == none
+					&& !presence.has_any() {
+					mut default_tokens := ComponentValueTokenStream.new(parsed_default)
+					_ := parse_according_to_syntax_node(mut default_tokens, parameter_type) or {
+						return none
+					}
+					default_tokens.discard_whitespace()
+					if default_tokens.has_next_token() { return none }
 				}
 				default_value = parsed_default.clone()
 			}
@@ -2422,7 +2465,7 @@ fn (mut parser RuleSelectorParser) convert_to_function_rule(rule AtRule) ?&CSSRu
 		}
 	}
 
-	return CSSRule.create_function(CSSRuleList.create(children), prelude.name, prelude.parameters,
+	return CSSRule.create_function(CSSRuleList.from_converted_rules(children), prelude.name, prelude.parameters,
 		prelude.return_type)
 }
 
@@ -2476,7 +2519,7 @@ fn (mut parser RuleSelectorParser) convert_to_page_rule(page_rule AtRule) ?&CSSR
 		}
 	}
 
-	return CSSRule.create_page(page_selectors, CSSPageDescriptors.create(descriptors), CSSRuleList.create(child_rules))
+	return CSSRule.create_page(page_selectors, CSSPageDescriptors.create(descriptors), CSSRuleList.from_converted_rules(child_rules))
 }
 
 fn (mut parser RuleSelectorParser) convert_to_margin_rule(rule AtRule) ?&CSSRule {
@@ -2524,7 +2567,11 @@ fn (mut parser RuleSelectorParser) convert_child_rule_list(children []RuleOrList
 				if declaration_rule_kind == .function_rule {
 					child_rules << parser.convert_to_function_declarations(child.declarations)
 				} else {
-					child_rules << CSSRule.create_nested_declarations(parser.convert_to_style_declaration(child.declarations))
+					rule := CSSRule.create_nested_declarations(parser.convert_to_style_declaration(child.declarations))
+					if parser.compiled_stylesheet != unsafe { nil } {
+						parser.note_compiled_declarations(rule, child.declarations)
+					}
+					child_rules << rule
 				}
 			}
 		}
@@ -2533,12 +2580,18 @@ fn (mut parser RuleSelectorParser) convert_child_rule_list(children []RuleOrList
 }
 
 fn (mut parser RuleSelectorParser) convert_to_style_declaration(declarations ParserRuleDeclarations) &CSSStyleProperties {
-	return parser.convert_to_style_declaration_with_values(declarations, []&dom.StyleValue{})
+	mut result := &CSSStyleProperties{}
+	parser.write_style_declaration(declarations, []?StyleValue{}, mut result)
+	return result
 }
 
-fn (mut parser RuleSelectorParser) convert_to_style_declaration_with_values(declarations ParserRuleDeclarations, parsed_values []&dom.StyleValue) &CSSStyleProperties {
-	mut result := CSSStyleProperties.create()
+fn (mut parser RuleSelectorParser) write_style_declaration(declarations ParserRuleDeclarations,
+	parsed_values []?StyleValue, mut result CSSStyleProperties) {
 	mut builder := CSSOMDeclarationBuilder{}
+	// Fresh and deferred declarations already own an empty custom-property map.
+	if result.custom_properties.len != 0 {
+		result.custom_properties = map[string]StyleProperty{}
+	}
 	params := parser.parsing_params()
 	for index, declaration in declarations {
 		if is_a_custom_property_name_string(declaration.name) {
@@ -2562,22 +2615,15 @@ fn (mut parser RuleSelectorParser) convert_to_style_declaration_with_values(decl
 		} else {
 			property := PropertyNameAndID.from_name(declaration.name) or { continue }
 			property_id := property.id() or { continue }
-			if index < parsed_values.len && parsed_values[index] != unsafe { nil } {
-				append_parsed_cssom_declaration(voidptr(&builder), StyleProperty{
-					important: declaration.important
-					property_id: property_id
-					value: parsed_values[index]
-				})
-				continue
-			}
 			// Syntax parsing already produced this immutable component tree.
 			// Serializing and tokenizing it again both allocates and can merge
 			// tokens separated by comments, changing the declaration's grammar.
 			// Transient input is exported into independent retained payloads.
-			parsed := parse_property_components_with_export(params, property_id, declaration.value,
-				parser.component_input_transient) or {
+			cached := if index < parsed_values.len { parsed_values[index] } else { ?StyleValue(none) }
+			parsed := cached or { parse_property_components_with_export(params, property_id,
+				declaration.value, parser.component_input_transient) or {
 				continue
-			}
+			} }
 			append_parsed_cssom_declaration(voidptr(&builder), StyleProperty{
 				important: declaration.important
 				property_id: property_id
@@ -2586,7 +2632,6 @@ fn (mut parser RuleSelectorParser) convert_to_style_declaration_with_values(decl
 		}
 	}
 	publish_cssom_declarations(voidptr(&builder), voidptr(result))
-	return result
 }
 
 // Parser::DescriptorList::append(). A shorthand descriptor is expanded into its
@@ -3186,22 +3231,8 @@ fn (mut parser RuleSelectorParser) parse_layer_name(mut tokens ParserTokenStream
 fn (mut parser RuleSelectorParser) parse_a_selector_list(mut tokens ParserTokenStream, mode ParserSelectorType, parsing_mode SelectorParsingMode) ?SelectorList {
 	mut selectors := SelectorList{}
 	for {
-		selector_text := parser.consume_selector_source(mut tokens)
-		if selector_text.len == 0 {
-			if parsing_mode == .forgiving {
-				selectors.selectors << selector_from_text('')
-			} else {
-				return none
-			}
-		} else if selector := parser.parse_memoized_rule_selector(selector_text, mode) {
-			selectors.selectors << selector
-		} else if parsing_mode == .forgiving {
-			selectors.selectors << create_selector(selector_text, [CompoundSelector{
-				simple_selectors: [invalid_simple_selector(selector_text)]
-			}])
-		} else {
-			return none
-		}
+		selector := parser.parse_selector_list_member(mut tokens, mode, parsing_mode) or { return none }
+		selectors.selectors << selector
 
 		if tokens.is_empty() {
 			break
@@ -3515,7 +3546,7 @@ fn parser_simple_selector_uses_undeclared_namespace(simple_selector SimpleSelect
 			}
 		}
 		.pseudo_element {
-			if selector := simple_selector.pseudo_element().compound_selector {
+			if selector := simple_selector.pseudo_element().argument_selector() {
 				return parser_selector_value_uses_undeclared_namespace(selector, declared_namespaces)
 			}
 		}
@@ -4317,14 +4348,14 @@ fn is_valid_optional_declaration_value(values []ComponentValue) bool {
 }
 
 fn parse_declaration_value_then_optional_declaration_value(mut tokens ParserTokenStream, separator TokenType) ?DeclarationValueList {
-	arguments := parse_substitution_argument_spans(mut tokens, separator) or { return none }
-	if second_argument := arguments.second_argument {
+	argument_values := parse_substitution_argument_spans(mut tokens, separator) or { return none }
+	if second_argument := argument_values.second_argument {
 		return DeclarationValueList{
-			values: [arguments.first_argument.clone(), second_argument.clone()]
+			values: [argument_values.first_argument.clone(), second_argument.clone()]
 		}
 	}
 	return DeclarationValueList{
-		values: [arguments.first_argument.clone()]
+		values: [argument_values.first_argument.clone()]
 	}
 }
 
@@ -4353,19 +4384,55 @@ fn parse_substitution_argument_spans(mut tokens ParserTokenStream, separator Tok
 
 fn parse_substitution_name_argument_spans(values []ComponentValue) ?SubstitutionArgumentSpans {
 	mut tokens := ParserTokenStream.from_values(values)
-	arguments := parse_substitution_argument_spans(mut tokens, .comma) or { return none }
+	argument_values := parse_substitution_argument_spans(mut tokens, .comma) or { return none }
 	if tokens.has_next_token() {
 		return none
 	}
-	return arguments
+	return argument_values
+}
+
+// Reject malformed names before the cascade so a typo does not override an
+// earlier valid declaration. As upstream, this intentionally validates the
+// literal var()/env() name before arbitrary substitution takes place.
+fn substitution_name_argument_is_valid(function ArbitrarySubstitutionFunction, values []ComponentValue) bool {
+	mut tokens := ParserTokenStream.from_values(values)
+	tokens.discard_whitespace()
+	name_token := tokens.consume_a_token()
+	if !name_token.is(.ident) {
+		return false
+	}
+	name := name_token.token().ident()
+	tokens.discard_whitespace()
+	if function == .var_ {
+		return is_a_custom_property_name_string(name) && !tokens.has_next_token()
+	}
+	if !is_valid_custom_ident(name, []) {
+		return false
+	}
+	for tokens.has_next_token() {
+		index := tokens.consume_a_token()
+		if !index.is(.number) {
+			return false
+		}
+		number := index.token().number()
+		if !number.is_integer() || number.integer_value() < 0 {
+			return false
+		}
+		tokens.discard_whitespace()
+	}
+	return true
 }
 
 fn arbitrary_substitution_arguments_are_valid(function ArbitrarySubstitutionFunction, values []ComponentValue) bool {
 	mut tokens := ParserTokenStream.from_values(values)
 	match function {
 		.attr, .env, .inherit, .var_ {
-			_ := parse_substitution_argument_spans(mut tokens, .comma) or { return false }
-			return !tokens.has_next_token()
+			arguments := parse_substitution_argument_spans(mut tokens, .comma) or { return false }
+			if tokens.has_next_token() {
+				return false
+			}
+			return function !in [.var_, .env]
+				|| substitution_name_argument_is_valid(function, arguments.first_argument)
 		}
 		.if_ {
 			mut branch_count := 0
@@ -4578,6 +4645,9 @@ fn replace_an_attr_function(element ?dom.AbstractElement, mut guarded_contexts G
 		dependency_type: .attribute
 		first: attribute_name
 	})
+	if contains_guaranteed_invalid_value(substituted_values) {
+		return attr_failure_result(element, mut guarded_contexts, second_argument, syntax)
+	}
 	parsed_value := parse_with_a_syntax(substituted_values, syntax_node)
 	if parsed_value.type_() == .guaranteed_invalid {
 		return attr_failure_result(element, mut guarded_contexts, second_argument, syntax)
@@ -4907,6 +4977,10 @@ fn replace_an_inherit_function_from_spans(element ?dom.AbstractElement, mut guar
 						return inherited_value
 					}
 				}
+			} else if initial_value := el.document().custom_property_initial_value(name) {
+				// With no inheritance parent, registered properties inherit their
+				// initial value before considering inherit()'s explicit fallback.
+				return parse_component_values_for_value_logic(initial_value)
 			}
 		}
 	}
@@ -5020,16 +5094,16 @@ fn substitute_arbitrary_substitution_functions_step_2_into(element ?dom.Abstract
 				result := if maybe_function_id == .var_ || maybe_function_id == .inherit {
 					// The arguments are only read during this immediate call. Keep
 					// public grammar results owned, but avoid private span clones.
-					arguments := parse_substitution_name_argument_spans(early_result) or {
+					argument_values := parse_substitution_name_argument_spans(early_result) or {
 						dest << ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
 						continue
 					}
 					if maybe_function_id == .var_ {
 						replace_a_var_function_from_spans(element, mut guarded_contexts,
-							arguments.first_argument, arguments.second_argument)
+							argument_values.first_argument, argument_values.second_argument)
 					} else {
 						replace_an_inherit_function_from_spans(element, mut guarded_contexts,
-							arguments.first_argument, arguments.second_argument)
+							argument_values.first_argument, argument_values.second_argument)
 					}
 				} else {
 					call_arguments := parse_according_to_argument_grammar(maybe_function_id, early_result) or {
@@ -5168,7 +5242,7 @@ pub fn parse_css_rule_with_params(params ParsingParams, rule_text string) ?&CSSR
 }
 
 pub fn parse_css_rule_with_params_and_nesting(params ParsingParams, rule_text string, nested ParserNested) ?&CSSRule {
-	mut parser := RuleSelectorParser.create(params, rule_text, 'utf-8')
+	mut parser := RuleSelectorParser.create_decoded(params, rule_text)
 	return parser.parse_as_css_rule_with_nesting(nested)
 }
 
@@ -5190,7 +5264,7 @@ pub fn parse_css_property_declaration_block_with_params(params ParsingParams, bl
 		body = body[1..body.len - 1]
 	}
 
-	mut parser := RuleSelectorParser.create(params, body, 'utf-8')
+	mut parser := RuleSelectorParser.create_decoded(params, body)
 	mut input := parser.token_stream
 	mut declarations := []Declaration{}
 	for {

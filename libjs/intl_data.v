@@ -90,9 +90,13 @@ fn intl_date_locale_data(mut vm VM, locale string) !&IntlDateLocaleData {
 	defer { platform.leave_persistent(persistent) }
 	core := intl_core_data(mut vm)!
 	span := core.locale_spans[locale] or { return vm.throw_error(.internal_error, 'Missing Intl locale data: ' + locale) }
-	blob := $embed_file('@VMODROOT/libjs/intl_data/locales.dat').to_string()
+	blob := $if vox_packaged_intl_data ? {
+		intl_packaged_locales.bytes() or { return vm.throw_error(.internal_error, err.msg()) }
+	} $else {
+		$embed_file('@VMODROOT/libjs/intl_data/locales.dat').to_bytes()
+	}
 	if span.offset < 0 || span.length < 0 || span.offset > blob.len || span.length > blob.len - span.offset { return vm.throw_error(.internal_error, 'Invalid Intl data span') }
-	own := json2.decode[IntlDateLocaleData](blob[span.offset..span.offset + span.length]) or { return vm.throw_error(.internal_error, 'Invalid embedded Intl locale data: ' + err.msg()) }
+	own := json2.decode[IntlDateLocaleData](blob[span.offset..span.offset + span.length].bytestr()) or { return vm.throw_error(.internal_error, 'Invalid Intl locale data: ' + err.msg()) }
 	if own.parent == '' {
 		data := &IntlDateLocaleData{...own}
 		realm.intl_date_locales[locale] = data

@@ -72,3 +72,31 @@ fn test_identical_geometry_inputs_reject_untyped_animated_and_contextual_values(
 		parse_css_value(ParsingParams{}, '9px', .width) or { panic('Expected typed computed style value') }, .no, .no)
 	assert identical_layout_inputs(animated, document) == none
 }
+
+fn test_geometry_input_lookup_does_not_allocate_temporary_records_in_document() {
+	$if !prealloc { return }
+	mut document, source := identical_inputs_fixture()
+	mut scope := document.enter_native_storage()
+	defer { scope.finish(); document.finalize(); document.release_native_storage() }
+	document.set_layout_coordinate_scale(2)
+	first := computed_style_in_layout_coordinates(identical_inputs_clone(source), document)
+	_ = resolve_computed_values_for_document(first, document)
+	mut second := unsafe { &ComputedProperties(computed_style_in_layout_coordinates(identical_inputs_clone(source), document)) }
+	arena := document.native_storage().arena
+	iterations := 128
+	before := arena.usage().used
+	for _ in 0 .. iterations {
+		second.computed_values_resolved_ = false
+		assert consume_identical_layout_inputs(second, document)
+	}
+	// Allow the proof, color lookup and allocation alignment. A single
+	// temporary IdenticalLayoutInputs copy already exceeds this per read.
+	assert arena.usage().used - before <= i64(iterations) * (i64(sizeof(ComputedGeometryProvenance)) + 128)
+	assert voidptr(first.computed_layout_cache()) == voidptr(second.computed_layout_cache())
+	assert !consume_identical_layout_inputs(second, document)
+
+	second.line_height_ = CSSPixels.new(20)
+	before_rejection := arena.usage().used
+	for _ in 0 .. iterations { retain_identical_layout_inputs(second, document) }
+	assert arena.usage().used == before_rejection
+}

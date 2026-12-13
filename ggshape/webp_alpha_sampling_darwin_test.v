@@ -9,8 +9,8 @@ import stbi
 #flag darwin -L/opt/homebrew/lib -I/opt/homebrew/include -lwebpdecoder
 #include <webp/decode.h>
 
-fn C.WebPGetInfo(&u8, usize, &i32, &i32) i32
-fn C.WebPDecodeRGBAInto(&u8, usize, &u8, usize, i32) &u8
+fn C.WebPGetInfo(&u8, uint, &i32, &i32) i32
+fn C.WebPDecodeRGBAInto(&u8, uint, &u8, uint, i32) &u8
 
 fn test_srgb_alpha_webp_sampling_matches_unchanged_brave_pixels() {
 	html := os.read_file(os.join_path(@VMODROOT, 'Tests/Browser/Brave/input/webp-alpha-premultiplication.html'))!
@@ -26,9 +26,9 @@ fn test_srgb_alpha_webp_sampling_matches_unchanged_brave_pixels() {
 			encoded := base64.decode(body.all_before('"'))
 			if index == 3 { assert imageraster.webp_lossless_srgb_profile(encoded) }
 			mut w, mut h := i32(0), i32(0)
-			assert C.WebPGetInfo(encoded.data, usize(encoded.len), &w, &h) != 0
+			assert C.WebPGetInfo(encoded.data, uint(encoded.len), &w, &h) != 0
 			mut rgba := []u8{len: int(w) * int(h) * 4}
-			assert C.WebPDecodeRGBAInto(encoded.data, usize(encoded.len), rgba.data, usize(rgba.len), w * 4) != unsafe { nil }
+			assert C.WebPDecodeRGBAInto(encoded.data, uint(encoded.len), rgba.data, uint(rgba.len), w * 4) != unsafe { nil }
 			// Untagged and canonical sRGB rows use libwebp's truncated multiplication.
 			for i := 0; i < rgba.len; i += 4 {
 				for c in 0 .. 3 { rgba[i + c] = u8(u32(rgba[i + c]) * rgba[i + 3] / 255) }

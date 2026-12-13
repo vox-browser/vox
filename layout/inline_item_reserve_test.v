@@ -72,6 +72,7 @@ fn (mut iterator InlineLevelIterator) reserve_previous_generate_next_item() ?Inl
 			resolved_text_spacing_for_node(unsafe { &Node(text_node) }, .word_spacing).to_double()
 		mut shaped_text := chunk.view
 		mut x := 0.0
+		mut tab_advances := []f32{}
 		if chunk.has_breaking_tab {
 			tab_size := computed.tab_size()
 			tab_width := if tab_size.is_length {
@@ -80,14 +81,7 @@ fn (mut iterator InlineLevelIterator) reserve_previous_generate_next_item() ?Inl
 				tab_size.number * (f64(chunk.font.glyph_width(u32(` `))) + word_spacing + letter_spacing)
 			}
 			accumulated := iterator.accumulated_width_for_tabs.to_double()
-			mut stop_distance := if accumulated > 0 && tab_width > 0 {
-				math.ceil(accumulated / tab_width) * tab_width - accumulated
-			} else {
-				tab_width
-			}
-			if stop_distance < f64(chunk.font.glyph_width(u32(`0`))) * 0.5 {
-				stop_distance += tab_width
-			}
+			half_zero_advance := f64(chunk.font.glyph_width(u32(`0`))) * 0.5
 			mut tab_count := 0
 			for character in shaped_text.runes() {
 				if character != `\t` {
@@ -95,14 +89,32 @@ fn (mut iterator InlineLevelIterator) reserve_previous_generate_next_item() ?Inl
 				}
 				tab_count++
 			}
-			stop_distance *= tab_count
+			// Each preserved tab reaches its own next stop (df533da42).
+			mut position := accumulated
+			mut previous_end := f32(0)
+			for _ in 0 .. tab_count {
+				mut distance := 0.0
+				if tab_width != 0 {
+					distance = math.ceil(position / tab_width) * tab_width - position
+					if distance <= 0 { distance += tab_width }
+					if distance < half_zero_advance { distance += tab_width }
+				}
+				position += distance
+				end := f32(position - accumulated)
+				tab_advances << end - previous_end
+				previous_end = end
+			}
 			units := utf16_code_units_for_line_box(shaped_text)
 			shaped_text = string_from_utf16_code_units_for_line_box(units[tab_count..])
-			x = stop_distance
+			x = f64(previous_end)
 		}
 		shaped := iterator.shape_text_for_layout(text_node, f32(x), f32(letter_spacing), f32(word_spacing), shaped_text, chunk.font, text_type)
-		glyph_run := shaped.glyph_run
-		chunk_width := CSSPixels.nearest_value_for(f64(glyph_run.width()) + x)
+		glyph_run := if tab_advances.len > 0 {
+			glyph_run_after_tab_spacers(shaped.glyph_run, tab_advances)
+		} else {
+			shaped.glyph_run
+		}
+		chunk_width := CSSPixels.nearest_value_for(f64(glyph_run.width()))
 		is_empty_editable := chunk.length == 0 && text_node.produces_line_box_fragment_when_empty_
 		is_generated_empty_string := is_empty_editable
 			|| (text_node.retains_empty_generated_fragment_ && chunk.length == 0)

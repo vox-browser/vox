@@ -19,7 +19,13 @@ fn table_track_group(display css.Display) bool {
 }
 
 fn proper_table_child(node &Node) bool {
-	display := node.display()
+	// Authored table-internal children can already have been blockified by
+	// absolute positioning. Keep their original table role visible to fixup.
+	display := if node.is_anonymous() {
+		node.display()
+	} else {
+		node.display_before_box_type_transformation()
+	}
 	return table_track_group(display) || display.is_table_row() || display.is_table_column()
 		|| display.is_table_caption()
 }
@@ -168,6 +174,15 @@ fn table_is_proper_child(node &Node) bool {
 fn remove_irrelevant_table_children(mut node Node) {
 	if node.table_fixup_skip_ { return }
 	if !node.has_children() { return }
+	// SVG display values must not discard SVG descendants either. Continue
+	// visiting descendants so foreignObject still receives ordinary CSS fixup.
+	if node.is_svg_box() || node.is_svg_svg_box() {
+		for child in node.children_ {
+			mut mutable_child := unsafe { &Node(child) }
+			remove_irrelevant_table_children(mut mutable_child)
+		}
+		return
+	}
 	if node.display().is_table_column() {
 		node.replace_children([]&Node{})
 		return
@@ -187,8 +202,8 @@ fn remove_irrelevant_table_children(mut node Node) {
 		if removed { node.replace_children(kept) }
 	}
 	// Discard whitespace between two table-internal siblings. Also discard
-	// leading/trailing whitespace of authored tabular containers when its one
-	// immediate sibling is table-internal (CSS Tables fixup step 1).
+	// leading/trailing whitespace of tabular containers when its immediate
+	// sibling, if any, is table-internal (CSS Tables fixup step 1).
 	mut kept := []&Node{}
 	mut removed := false
 	for index, child in node.children_ {
@@ -197,9 +212,10 @@ fn remove_irrelevant_table_children(mut node Node) {
 			next_is_table_non_root := index + 1 < node.children_.len
 				&& table_non_root_box(node.children_[index + 1])
 			between_table_non_roots := previous_is_table_non_root && next_is_table_non_root
-			at_tabular_edge := child.is_box() && tabular_container(node) && !node.is_anonymous()
+			at_tabular_edge := child.is_box() && tabular_container(node)
 				&& (index == 0 || index == node.children_.len - 1)
-				&& (if index > 0 { previous_is_table_non_root } else { next_is_table_non_root })
+				&& (index == 0 || previous_is_table_non_root)
+				&& (index + 1 == node.children_.len || next_is_table_non_root)
 			if between_table_non_roots || at_tabular_edge {
 				if !removed {
 					kept = node.children_[..index].clone()
@@ -227,6 +243,9 @@ fn generate_table_child_wrappers(mut node Node, document &dom.Document) {
 		mut mutable_child := unsafe { &Node(child) }
 		generate_table_child_wrappers(mut mutable_child, document)
 	}
+	// SVG derives its box types from elements. Do not introduce anonymous
+	// CSS table boxes inside SVG content; recurse through foreignObject above.
+	if node.is_svg_box() || node.is_svg_svg_box() { return }
 	if node.display().is_table_inside() {
 		wrap_table_child_sequences(mut node, document, table_not_proper_child, css.Display.from_internal(.table_row), .box)
 	}
@@ -241,12 +260,13 @@ fn generate_table_child_wrappers(mut node Node, document &dom.Document) {
 
 fn generate_missing_table_parents(mut node Node, document &dom.Document) {
 	if node.table_fixup_skip_ { return }
-	if !node.display().is_table_row() {
+	node_is_svg_content := node.is_svg_box() || node.is_svg_svg_box()
+	if !node_is_svg_content && !node.display().is_table_row() {
 		wrap_table_child_sequences(mut node, document, table_is_cell, css.Display.from_internal(.table_row), .box)
 	}
-	if !node.display().is_table_inside() && !node.display().is_table_row_group()
-		&& !node.display().is_table_header_group() && !node.display().is_table_footer_group()
-		&& !node.display().is_table_column_group() {
+	if !node_is_svg_content && !node.display().is_table_inside()
+		&& !node.display().is_table_row_group() && !node.display().is_table_header_group()
+		&& !node.display().is_table_footer_group() && !node.display().is_table_column_group() {
 		display := if node.display().is_inline_outside() {
 			css.Display.from_short(.inline_table)
 		} else {
@@ -281,7 +301,8 @@ fn wrap_table_roots(mut node Node, document &dom.Document) {
 	if node.table_fixup_skip_ { return }
 	mut rebuilt := []&Node{}
 	for child in node.children_.clone() {
-		if child.display().is_table_inside() && !node.is_table_wrapper() {
+		if child.display().is_table_inside() && !node.is_table_wrapper()
+			&& !node.is_svg_box() && !node.is_svg_svg_box() {
 			rebuilt << wrap_table_root(child, document)
 		} else {
 			rebuilt << child
@@ -318,11 +339,12 @@ fn append_missing_table_cells(mut table Node, document &dom.Document) {
 	defer { scratch.finish() }
 	for row_index, row in rows {
 		mut mutable_row := unsafe { &Node(row) }
+		mut template := ?&Node(none)
 		if coverage.len != 0 {
 			offset := row_index * column_count
 			for column in 0 .. column_count {
 				if !coverage[offset + column] {
-					append_missing_table_cell(mut mutable_row, document)
+					template = append_missing_table_cell(mut mutable_row, document, template)
 				}
 			}
 			continue
@@ -339,25 +361,42 @@ fn append_missing_table_cells(mut table Node, document &dom.Document) {
 			if occupied[column] {
 				continue
 			}
-			append_missing_table_cell(mut mutable_row, document)
+			template = append_missing_table_cell(mut mutable_row, document, template)
 		}
 	}
 }
 
-fn append_missing_table_cell(mut row Node, document &dom.Document) {
-	mut cell := anonymous_table_box(document, row, css.Display.from_internal(.table_cell), .cell)
+// Returns the appended cell. The missing cells of one row have the same
+// anonymous style; a later one shares the resolved values of `template`, the
+// row's first, instead of resolving that style again. Hacker News's spacer
+// rows each need three, which cost about 150K instructions apiece to resolve.
+fn append_missing_table_cell(mut row Node, document &dom.Document, template ?&Node) &Node {
+	mut shared_values := unsafe { &css.ComputedValues(nil) }
+	if first := template {
+		if styled := first.as_node_with_style() { shared_values = styled.computed_values_ }
+	}
+	mut cell := if shared_values != unsafe { nil } {
+		mut shared := unsafe { &Node(BlockContainer.with_resolved_values(document, none, shared_values)) }
+		shared.anonymous_ = true
+		shared
+	} else {
+		anonymous_table_box(document, row, css.Display.from_internal(.table_cell), .cell)
+	}
 	cell.set_is_missing_table_cell(true)
-	// Upstream centers a zero-height missing cell in its row.
-	if styled := cell.as_node_with_style() {
-		mut computed := unsafe { &css.MutableComputedValues(styled.computed_values()) }
-		computed.set_vertical_align(.middle)
+	if shared_values == unsafe { nil } {
+		// Upstream centers a zero-height missing cell in its row.
+		if styled := cell.as_node_with_style() {
+			mut computed := unsafe { &css.MutableComputedValues(styled.computed_values()) }
+			computed.set_vertical_align(.middle)
+		}
 	}
 	row.append_child(cell)
+	return cell
 }
 
 fn fix_missing_cells_in_tables(mut node Node, document &dom.Document) {
 	if node.table_fixup_skip_ { return }
-	if node.display().is_table_inside() {
+	if !node.is_svg_box() && !node.is_svg_svg_box() && node.display().is_table_inside() {
 		append_missing_table_cells(mut node, document)
 	}
 	for child in node.children_.clone() {
@@ -369,9 +408,10 @@ fn fix_missing_cells_in_tables(mut node Node, document &dom.Document) {
 fn finalize_table_internal_child_classification(mut node Node) {
 	if node.table_fixup_skip_ { return }
 	display := node.display()
-	if display.is_table_inside() || display.is_table_row() || display.is_table_row_group()
-		|| display.is_table_header_group() || display.is_table_footer_group()
-		|| display.is_table_column() || display.is_table_column_group() {
+	if !node.is_svg_box() && !node.is_svg_svg_box()
+		&& (display.is_table_inside() || display.is_table_row() || display.is_table_row_group()
+			|| display.is_table_header_group() || display.is_table_footer_group()
+			|| display.is_table_column() || display.is_table_column_group()) {
 		// CSS table fixup leaves these boxes with table-internal children. The
 		// anonymous rows/tables produced from an original inline run must not
 		// retain the run's pre-fixup inline-child flag; only the generated table

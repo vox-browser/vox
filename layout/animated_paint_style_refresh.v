@@ -46,7 +46,7 @@ fn compositor_style_refresh_preserves_box_categories(box &BlockBox, changed &Han
 		computed := node.computed_values()
 		if !compositor_style_refresh_supports_node(node)
 			|| box.stacking_context != node.establishes_stacking_context()
-			|| box.uses_own_paint_transform_4x4 == computed_transform_is_none(computed)
+			|| box.uses_own_paint_transform_4x4 != (!computed_transform_is_none(computed) && node.is_transformable())
 			|| box.chromium_compositor_surface != chromium_transform_needs_surface(node)
 			|| (box.opacity < 1) != (computed.opacity() < 1) { return false }
 	}
@@ -86,7 +86,7 @@ fn refresh_compositor_paint_styles_in_box(mut box BlockBox, state &LayoutState,
 				position := paint_cumulative_offset(node, state, used)
 				mut transform := [6]f64{}
 				mut matrix := css.FloatMatrix4x4.identity()
-				uses_matrix := !computed_transform_is_none(computed)
+				uses_matrix := !computed_transform_is_none(computed) && node.is_transformable()
 				if uses_matrix {
 					reference_box := paintable_box_transform_reference_box(node, computed, used, position, state)
 					matrix = resolved_computed_transform_4x4_matrix(computed, reference_box.x,

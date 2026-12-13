@@ -83,7 +83,7 @@ fn test_typed_array_copying_methods_all_kinds_create_independent_fixed_storage_w
 					[]Value{}
 				}
 				result := typed_copying_call(mut vm, name, Value.from_object(source.object),
-					arguments, getter)!.as_object().typed_array?
+					arguments, getter)!.as_object().exotic_object_slots().typed_array?
 				assert voidptr(result.object) != voidptr(source.object) && result.kind == kind
 				assert result.array_length.length() == 3 && result.byte_offset == 0
 				assert result.viewed_buffer.is_fixed_length()
@@ -102,7 +102,7 @@ fn test_typed_array_copying_methods_all_kinds_create_independent_fixed_storage_w
 					assert if kind.is_bigint() {
 						value.as_bigint().big_integer.str() == number.str()
 					} else {
-						value.number == number
+						value.as_double() == number
 					}
 				}
 				assert buffer.read_bytes(0, buffer.byte_length()) == before
@@ -125,12 +125,12 @@ fn test_typed_array_to_sorted_numeric_nan_signed_zero_bigint_order_and_stable_ca
 		return constructor
 	}
 	result := typed_copying_call(mut vm, 'toSorted', Value.from_object(source.object), []Value{},
-		getter)!.as_object().typed_array?
-	assert math.signbit(typed_array_get_element(result, CanonicalIndex.create(.index, 0)).number)
-	assert !math.signbit(typed_array_get_element(result, CanonicalIndex.create(.index, 1)).number)
-	assert typed_array_get_element(result, CanonicalIndex.create(.index, 2)).number == 20
-	assert typed_array_get_element(result, CanonicalIndex.create(.index, 3)).number == 100
-	assert math.is_nan(typed_array_get_element(result, CanonicalIndex.create(.index, 4)).number)
+		getter)!.as_object().exotic_object_slots().typed_array?
+	assert math.signbit(typed_array_get_element(result, CanonicalIndex.create(.index, 0)).as_double())
+	assert !math.signbit(typed_array_get_element(result, CanonicalIndex.create(.index, 1)).as_double())
+	assert typed_array_get_element(result, CanonicalIndex.create(.index, 2)).as_double() == 20
+	assert typed_array_get_element(result, CanonicalIndex.create(.index, 3)).as_double() == 100
+	assert math.is_nan(typed_array_get_element(result, CanonicalIndex.create(.index, 4)).as_double())
 	mut big := TypedArray.create(vm.realm(), .big_int64, 0, buffer, parent)
 	initialize_typed_array_from_list(mut vm, mut big, [
 		Value.from_bigint(string_to_bigint(utf16_string('9007199254740993')) or { panic('invalid BigInt literal') }),
@@ -142,7 +142,7 @@ fn test_typed_array_to_sorted_numeric_nan_signed_zero_bigint_order_and_stable_ca
 		return big_constructor
 	}
 	big_result := typed_copying_call(mut vm, 'toSorted', Value.from_object(big.object), []Value{},
-		big_getter)!.as_object().typed_array?
+		big_getter)!.as_object().exotic_object_slots().typed_array?
 	for index, expected in ['-42', '9007199254740992', '9007199254740993'] {
 		assert typed_array_get_element(big_result, CanonicalIndex.create(.index, u32(index))).as_bigint().big_integer.str() == expected
 	}
@@ -151,7 +151,7 @@ fn test_typed_array_to_sorted_numeric_nan_signed_zero_bigint_order_and_stable_ca
 	}, 2, PropertyName.from_str('compare'), none)
 	stable := typed_copying_call(mut vm, 'toSorted', Value.from_object(big.object), [
 		Value.from_object(callback.object),
-	], big_getter)!.as_object().typed_array?
+	], big_getter)!.as_object().exotic_object_slots().typed_array?
 	for index in 0 .. 3 {
 		assert same_value(typed_array_get_element(stable, CanonicalIndex.create(.index, u32(index))), typed_array_get_element(big, CanonicalIndex.create(.index,
 			u32(index))))
@@ -194,16 +194,16 @@ fn test_typed_array_to_sorted_allocates_before_comparisons_snapshots_input_and_r
 			}
 			log.calls++
 			if mode == 'throw' { return throw_completion(Value.from_i32(99)) }
-			assert vm.argument(0).number in [1.0, 2.0, 3.0]
-				&& vm.argument(1).number in [1.0, 2.0, 3.0]
-			return Value.from_f64(vm.argument(0).number - vm.argument(1).number)
+			assert vm.argument(0).as_double() in [1.0, 2.0, 3.0]
+				&& vm.argument(1).as_double() in [1.0, 2.0, 3.0]
+			return Value.from_f64(vm.argument(0).as_double() - vm.argument(1).as_double())
 		}, 2, PropertyName.from_str('compare'), none)
 		if result := typed_copying_call(mut vm, 'toSorted', Value.from_object(source.object), [
 			Value.from_object(callback.object),
 		], getter)
 		{
 			assert mode != 'throw'
-			assert result.as_object().typed_array?.viewed_buffer.read_bytes(0, 3) == [
+			assert result.as_object().exotic_object_slots().typed_array?.viewed_buffer.read_bytes(0, 3) == [
 				u8(1),
 				2,
 				3,
@@ -211,7 +211,7 @@ fn test_typed_array_to_sorted_allocates_before_comparisons_snapshots_input_and_r
 			if mode == 'mutate' { assert buffer.read_bytes(0, 3) == [u8(99), 1, 2]
 			 }
 		} else {
-			assert mode == 'throw' && thrown_value(err).number == 99
+			assert mode == 'throw' && thrown_value(err).as_double() == 99
 			assert log.created?.viewed_buffer.read_bytes(0, 3) == [u8(0), 0, 0]
 		}
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
@@ -280,7 +280,7 @@ fn test_typed_array_with_coerces_value_before_bounds_rejection_and_checks_live_i
 		], getter)
 		{
 			assert mode !in ['detach', 'invalid', 'value throw']
-			assert result.as_object().typed_array?.viewed_buffer.read_bytes(0, 3) == match mode {
+			assert result.as_object().exotic_object_slots().typed_array?.viewed_buffer.read_bytes(0, 3) == match mode {
 				'negative' { [u8(1), 2, 42] }
 				'shrink' { [u8(42), 0, 0] }
 				else { [u8(1), 2, 3] }
@@ -289,7 +289,7 @@ fn test_typed_array_with_coerces_value_before_bounds_rejection_and_checks_live_i
 			assert log.events == ['index', 'value', 'constructor']
 		} else {
 			if mode == 'value throw' {
-				assert thrown_value(err).number == 99
+				assert thrown_value(err).as_double() == 99
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == .range_error
 			}

@@ -15,6 +15,17 @@ const parked_frame_bytes_limit = uint(64 * 1024)
 
 // Same-binary control: every frame goes through the general pool.
 const pooled_frames_only = os.getenv('VOX_LIBJS_POOLED_FRAMES_ONLY') != ''
+const drop_evicted_frame_records = os.getenv('VOX_LIBJS_DROP_EVICTED_FRAME_RECORDS') != ''
+const direct_recycled_frame_removal = os.getenv('VOX_LIBJS_DIRECT_RECYCLED_FRAME_REMOVAL') != '0'
+const recycled_capacity_distance = os.getenv('VOX_LIBJS_RECYCLED_CAPACITY_DISTANCE') != '0'
+const inline_recycled_frame_capacity = os.getenv('VOX_LIBJS_INLINE_RECYCLED_FRAME_CAPACITY') != '0'
+const report_frame_pool_activity = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
+
+// A frame's backing capacity stays fixed while the pool owns it.
+struct RecycledFrame {
+	context &ExecutionContext = unsafe { nil }
+	capacity u64
+}
 
 @[inline]
 fn use_parked_frames() bool {
@@ -33,6 +44,26 @@ mut:
 fn parked_frame_slot(executable voidptr) int {
 	key := u64(executable)
 	return int(((key >> 4) ^ (key >> 12)) & u64(parked_frame_slots - 1))
+}
+
+// parked_frame_slot() masks every slot below parked_frame_slots, so the call
+// paths index the fixed tables without a bounds-check call.
+@[inline]
+fn (parked &ParkedFrames) frame_at(slot int) voidptr {
+	return unsafe { (&voidptr(&parked.frames[0]))[slot] }
+}
+
+@[inline]
+fn (parked &ParkedFrames) owner_at(slot int) voidptr {
+	return unsafe { (&voidptr(&parked.owners[0]))[slot] }
+}
+
+@[inline]
+fn (mut parked ParkedFrames) set_slot(slot int, frame voidptr, owner voidptr) {
+	unsafe {
+		(&voidptr(&parked.frames[0]))[slot] = frame
+		(&voidptr(&parked.owners[0]))[slot] = owner
+	}
 }
 
 pub struct ContextReuseActivity {
@@ -91,28 +122,39 @@ fn (mut context ExecutionContext) initialize_reused_values(registers u32, consta
 	if constants.len < 0 || context.values.len < 0
 		|| u64(registers) + u64(constants.len) > u64(context.values.len) { return false }
 	reserved := if registers < reserved_register_count { registers } else { reserved_register_count }
+	empty := js_special_empty_value()
 	unsafe {
 		mut values := &Value(context.values.data)
-		for slot in 0 .. int(reserved) { values[slot] = js_special_empty_value() }
-		if constants.len > 0 && !context.held.holds(constants, registers, context.values.data) {
-			context.release_held_constants()
-			context.held = HeldConstants{
-				constants: constants.data
-				start:     registers
-				count:     u32(constants.len)
-				storage:   context.values.data
-			}
-			mut target := &values[registers]
-			source := &Value(constants.data)
-			bytes := uint(constants.len) * uint(sizeof(Value))
-			if uint(source) + bytes <= uint(target) || uint(target) + bytes <= uint(source) {
-				vmemcpy(target, source, int(bytes))
-			} else {
-				for slot in 0 .. constants.len { target[slot] = source[slot] }
-			}
+		for slot in 0 .. int(reserved) { values[slot] = empty }
+	}
+	if constants.len > 0 && !context.held.holds(constants, registers, context.values.data) {
+		context.release_held_constants()
+		context.held = HeldConstants{
+			constants: constants.data
+			start:     registers
+			count:     u32(constants.len)
+			storage:   context.values.data
 		}
+		copy_frame_constants(context.values, registers, constants)
 	}
 	return true
+}
+
+// The callers have bounded the destination span. When a view aliases its
+// destination, retain the frame initializer's forward-copy semantics.
+@[inline]
+fn copy_frame_constants(values []Value, start u32, constants []Value) {
+	if constants.len == 0 { return }
+	unsafe {
+		mut target := &Value(values.data) + start
+		source := &Value(constants.data)
+		bytes := uint(constants.len) * uint(sizeof(Value))
+		if uint(source) + bytes <= uint(target) || uint(target) + bytes <= uint(source) {
+			vmemcpy(target, source, int(bytes))
+		} else {
+			for slot in 0 .. constants.len { target[slot] = source[slot] }
+		}
+	}
 }
 
 fn use_context_reuse() bool {
@@ -156,16 +198,13 @@ fn (mut context ExecutionContext) release_held_constants() {
 	held := context.held
 	if held.count != 0 && held.storage == context.values.data
 		&& u64(held.start) + u64(held.count) <= u64(context.values.cap) {
-		values := unsafe { &Value(context.values.data) }
-		for index in held.start .. held.start + held.count {
-			unsafe { values[index] = js_undefined() }
-		}
+		clear_frame_value_span(context.values.data, int(held.start), int(held.count))
 	}
 	context.held = HeldConstants{}
 }
 
 @[direct_array_access]
-fn (mut context ExecutionContext) clear_for_reuse() {
+fn (mut context ExecutionContext) clear_for_reuse(recyclable_environment ?&FunctionEnvironment) {
 	// The loop is bounded by this array's own length; no user code runs here.
 	mut held := context.held
 	if held.storage != context.values.data || u64(held.start) + u64(held.count) > u64(context.values.len) {
@@ -178,7 +217,11 @@ fn (mut context ExecutionContext) clear_for_reuse() {
 		held = HeldConstants{}
 	}
 	values := context.values
-	environment := context.recycle_call_environment()
+	environment := recycle_call_environment(if reuse_call_environment_recycle_decision {
+		recyclable_environment
+	} else {
+		context.recyclable_call_environment()
+	})
 	unsafe { *context = ExecutionContext{ values: values, reusable: true, cached_call_environment: environment, held: held } }
 }
 
@@ -189,15 +232,13 @@ fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Val
 	new_top := stack.top_ + size
 	if new_top > stack.limit { return none }
 	index := stack.find_recycled_context(count)
+	if report_frame_pool_activity {
+		stack.recycled_pool_lookups++
+		stack.recycled_pool_slots_offered += u64(stack.recycled.len)
+		if index >= 0 { stack.recycled_pool_hits++ }
+	}
 	if index >= 0 {
-		// The newest record is the usual match; take it without array.delete().
-		mut context := if index == stack.recycled.len - 1 {
-			pop_last(mut stack.recycled, 'empty context pool')
-		} else {
-			taken := stack.recycled[index]
-			stack.recycled.delete(index)
-			taken
-		}
+		mut context := stack.take_recycled_context(index)
 		stack.recycled_bytes -= context.recycled_context_bytes()
 		unsafe { context.values.len = int(count) }
 		context.argument_count = arguments
@@ -226,7 +267,17 @@ fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Val
 		}
 		return context
 	}
-	mut context := stack.allocate(registers, constants, arguments) or { return none }
+	mut context := if stack.empty_frames.len > 0 {
+		mut frame := stack.empty_frames.last()
+		stack.empty_frames.delete_last()
+		if report_frame_pool_activity { stack.reused_frame_records++ }
+		frame
+	} else {
+		&ExecutionContext{}
+	}
+	values := stack.retired_values.take(count)
+	context.initialize_values(registers, constants, arguments, values)
+	stack.push_frame(mut context, size)
 	context.reusable = true
 	$if test {
 		if context_reuse_diagnostic_for_test { contexts_allocated_for_test++ }
@@ -242,15 +293,14 @@ fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, argu
 	if use_parked_frames() && stack.parked != unsafe { nil } {
 		mut parked := stack.parked
 		parked_slot := parked_frame_slot(executable)
-		if parked.owners[parked_slot] == voidptr(executable) {
-			mut context := unsafe { &ExecutionContext(parked.frames[parked_slot]) }
+		if parked.owner_at(parked_slot) == voidptr(executable) {
+			mut context := unsafe { &ExecutionContext(parked.frame_at(parked_slot)) }
 			count := u64(registers) + u64(executable.constants.len) + arguments
 			capacity := u64(context.values.cap)
 			new_top := stack.top_ + frame_size_in_bytes(count)
 			// The pool's best-fit bound: at most a quarter spare.
 			if capacity >= count && capacity < count + count / 4 + 1 && new_top <= stack.limit {
-				parked.frames[parked_slot] = unsafe { nil }
-				parked.owners[parked_slot] = unsafe { nil }
+				parked.set_slot(parked_slot, unsafe { nil }, unsafe { nil })
 				$if test { parked_frame_hits_for_test++ }
 				// allocate_reusable()'s reuse of a cleared record. The body's
 				// constants are normally still held in place from its last call.
@@ -289,11 +339,42 @@ fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, argu
 
 @[direct_array_access]
 fn (stack &InterpreterStack) find_recycled_context(count u64) int {
+	if !recycled_capacity_distance || !inline_recycled_frame_capacity {
+		return stack.find_recycled_context_through_frame(count)
+	}
 	mut best := -1
-	// Allow up to 25% spare capacity so small calls leave larger frames available.
+	// Unsigned subtraction rejects undersized frames. Allow no more than
+	// 25% spare capacity and keep the newest frame on equal fits.
+	mut best_excess := count / 4 + 1
+	for index := stack.recycled.len - 1; index >= 0; index-- {
+		excess := stack.recycled[index].capacity - count
+		if excess == 0 { return index }
+		if excess < best_excess {
+			best = index
+			best_excess = excess
+		}
+	}
+	return best
+}
+
+@[direct_array_access]
+fn (stack &InterpreterStack) find_recycled_context_through_frame(count u64) int {
+	mut best := -1
+	if recycled_capacity_distance {
+		mut best_excess := count / 4 + 1
+		for index := stack.recycled.len - 1; index >= 0; index-- {
+			excess := u64(stack.recycled[index].context.values.cap) - count
+			if excess == 0 { return index }
+			if excess < best_excess {
+				best = index
+				best_excess = excess
+			}
+		}
+		return best
+	}
 	mut best_capacity := count + count / 4 + 1
 	for index := stack.recycled.len - 1; index >= 0; index-- {
-		capacity := u64(stack.recycled[index].values.cap)
+		capacity := u64(stack.recycled[index].context.values.cap)
 		if capacity == count { return index }
 		if capacity > count && capacity < best_capacity {
 			best = index
@@ -301,6 +382,30 @@ fn (stack &InterpreterStack) find_recycled_context(count u64) int {
 		}
 	}
 	return best
+}
+
+// The private pool is never sliced. Both the lookup and the eviction caller
+// provide a live index. Shift the suffix to preserve newest-first selection
+// and oldest-first eviction, and clear the pointer in the spare capacity.
+@[inline]
+fn (mut stack InterpreterStack) take_recycled_context(index int) &ExecutionContext {
+	last := stack.recycled.len - 1
+	if !direct_recycled_frame_removal {
+		if index == last { return pop_last(mut stack.recycled, 'empty context pool').context }
+		context := stack.recycled[index].context
+		stack.recycled.delete(index)
+		return context
+	}
+	unsafe {
+		mut frames := &RecycledFrame(stack.recycled.data)
+		context := frames[index].context
+		if index < last {
+			vmemmove(frames + index, frames + index + 1, (last - index) * int(sizeof(RecycledFrame)))
+		}
+		frames[last] = RecycledFrame{}
+		stack.recycled.len = last
+		return context
+	}
 }
 
 fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
@@ -316,18 +421,24 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 	if context.async_execution != none || context.generator_execution != none || context.caller_frame != none {
 		return
 	}
-	size := frame_size_in_bytes(u64(context.values.cap)) + if context.can_recycle_call_environment() { uint(sizeof(FunctionEnvironment)) } else { uint(0) }
-	if size > reusable_context_bytes_limit { return }
+	// Frame release runs no script between budgeting storage and clearing it.
+	// Both steps can use the same decision about the cached environment.
+	recyclable_environment := context.recyclable_call_environment()
+	environment_bytes := if environment := recyclable_environment { environment.call_environment_bytes() } else { uint(0) }
+	size := frame_size_in_bytes(u64(context.values.cap)) + environment_bytes
+	if size > reusable_context_bytes_limit {
+		stack.retire_private_frame(mut context)
+		return
+	}
 	if use_parked_frames() && size <= parked_frame_bytes_limit && stack.parked != unsafe { nil } {
 		if owner := context.executable {
 			// Park it for the body's next call; a different body's frame in
 			// the slot moves to the pool.
 			mut parked := stack.parked
 			slot := parked_frame_slot(owner)
-			displaced := parked.frames[slot]
-			context.clear_for_reuse()
-			parked.frames[slot] = voidptr(&context)
-			parked.owners[slot] = voidptr(owner)
+			displaced := parked.frame_at(slot)
+			context.clear_for_reuse(recyclable_environment)
+			parked.set_slot(slot, voidptr(&context), voidptr(owner))
 			if displaced != unsafe { nil } {
 				mut previous := unsafe { &ExecutionContext(displaced) }
 				stack.pool_cleared_context(mut previous, previous.recycled_context_bytes())
@@ -338,12 +449,10 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 	// pool_cleared_context(), kept inline on the pool's path.
 	for stack.recycled.len >= reusable_context_count_limit
 		|| stack.recycled_bytes + size > reusable_context_bytes_limit {
-		oldest := stack.recycled[0]
-		stack.recycled_bytes -= oldest.recycled_context_bytes()
-		stack.recycled.delete(0)
+		stack.evict_recycled_context()
 	}
-	context.clear_for_reuse()
-	push_within_capacity(mut stack.recycled, &context)
+	context.clear_for_reuse(recyclable_environment)
+	push_within_capacity(mut stack.recycled, RecycledFrame{context: &context, capacity: u64(context.values.cap)})
 	stack.recycled_bytes += size
 }
 
@@ -352,12 +461,34 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 fn (mut stack InterpreterStack) pool_cleared_context(mut context ExecutionContext, size uint) {
 	for stack.recycled.len >= reusable_context_count_limit
 		|| stack.recycled_bytes + size > reusable_context_bytes_limit {
-		oldest := stack.recycled[0]
-		stack.recycled_bytes -= oldest.recycled_context_bytes()
-		stack.recycled.delete(0)
+		stack.evict_recycled_context()
 	}
-	push_within_capacity(mut stack.recycled, &context)
+	push_within_capacity(mut stack.recycled, RecycledFrame{context: &context, capacity: u64(context.values.cap)})
 	stack.recycled_bytes += size
+}
+
+@[inline]
+fn (mut stack InterpreterStack) evict_recycled_context() {
+	mut oldest := stack.take_recycled_context(0)
+	stack.recycled_bytes -= oldest.recycled_context_bytes()
+	stack.retire_private_frame(mut oldest)
+}
+
+fn (mut stack InterpreterStack) retire_private_frame(mut context ExecutionContext) {
+	if drop_evicted_frame_records { return }
+
+	// Only unexposed, synchronous frames reach this path. Every native
+	// call has returned and no public value view can still borrow the buffer.
+	$if prealloc {
+		bytes := uint(context.values.cap) * uint(sizeof(Value))
+		if !stack.retired_values.retain(context.values) {
+			unsafe { prealloc_discard_pages(context.values.data, bytes) }
+		}
+		if report_frame_pool_activity { stack.retired_frame_buffer_bytes += u64(bytes) }
+	}
+	if stack.empty_frames.len >= reusable_context_count_limit { return }
+	unsafe { *context = ExecutionContext{ reusable: true } }
+	push_within_capacity(mut stack.empty_frames, &context)
 }
 
 // The parked frames (allocate_body_frame()), for root walks.

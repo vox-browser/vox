@@ -1,6 +1,5 @@
 module main
 
-import adblock
 import browserjs
 import browsertabs
 import css
@@ -278,7 +277,7 @@ fn (mut app BrowserApp) finish_detached_tab_restore() {
 }
 
 fn open_detached_browser_window(path string) ! {
-	executable := adblock.current_executable_path()!
+	executable := browser_tab_executable()!
 	$if macos {
 		if !browserwindow.open_tab_window(executable, path) {
 			return error('could not launch Vox')

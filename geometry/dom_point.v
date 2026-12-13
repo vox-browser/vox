@@ -27,7 +27,7 @@ mut:
 	x_ f64
 	y_ f64
 	z_ f64
-	w_ f64
+	w_ f64 = 1
 }
 
 // The DOMPointReadOnly(x, y, z, w) constructor.
@@ -45,7 +45,7 @@ pub fn DOMPointReadOnly.construct_impl(x f64, y f64, z f64, w f64) &DOMPointRead
 }
 
 // DOMPointReadOnly::create(realm) — the empty point (used for deserialization); mirrors the empty C++
-// constructor, whose coordinates default-initialize to 0.
+// constructor, whose coordinates default to x=y=z=0 and w=1.
 pub fn DOMPointReadOnly.create() &DOMPointReadOnly {
 	return &DOMPointReadOnly{}
 }

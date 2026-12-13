@@ -2,6 +2,10 @@ module layout
 
 import platform
 import css
+import os
+import processmetrics
+
+const text_chunk_ascii_diagnostics = os.getenv('VOX_TEXT_CHUNK_ASCII_DIAGNOSTICS') == '1'
 
 fn retained_text_node_chunks(text &TextNode, wrap bool, respect_breaks bool,
 	direction TextDirectionMode) []TextNodeChunk {
@@ -28,12 +32,17 @@ fn retained_text_node_chunks(text &TextNode, wrap bool, respect_breaks bool,
 
 fn collect_text_node_chunks(text &TextNode, wrap bool, respect_breaks bool,
 	direction TextDirectionMode, retain_fonts bool) []TextNodeChunk {
+	stage := processmetrics.begin_thread_instruction_substage('layout_text_chunks')
+	defer { stage.finish() }
 	mut iterator := TextNodeChunkIterator.new_with_direction(text, wrap, respect_breaks, direction)
 	iterator.retain_selected_fonts_ = retain_fonts
 	mut chunks := []TextNodeChunk{}
 	for {
 		chunk := iterator.next() or { break }
 		chunks << chunk
+	}
+	if text_chunk_ascii_diagnostics && iterator.view_is_ascii && chunks.len > 0 {
+		eprintln('Vox ASCII text chunks: ${chunks.len} in ${iterator.view.len} bytes')
 	}
 	if chunks.len == 0 && text.text_for_rendering().len == 0
 		&& (text.retains_empty_generated_fragment_ || text.produces_line_box_fragment_when_empty_) {

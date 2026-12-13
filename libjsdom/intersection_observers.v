@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjsdom
 
-import dom
 import intersectionobserver
 import libjs
 import math
@@ -14,7 +13,7 @@ struct IntersectionBinding {
 }
 
 fn intersection_threshold(mut vm libjs.VM, value libjs.Value) !f64 {
-	number := value.to_number(mut vm)!.number
+	number := value.to_number(mut vm)!.as_double()
 	if math.is_nan(number) || math.is_inf(number, 0) { return vm.throw_error(.type_error, 'IntersectionObserver threshold must be finite') }
 	return number
 }

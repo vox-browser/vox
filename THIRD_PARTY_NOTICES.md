@@ -56,6 +56,7 @@ Additional notices already accompany the components in the repository:
 - [Chromium broken-image icons](layout/resources/chromium/README.md) and their
   [BSD license](layout/resources/chromium/LICENSE).
 - [es-module-lexer](browserjs/vendor/es-module-lexer-1.7.0/LICENSE).
+- [V compiler native-header splitting patch](tools/v_parallel_cc/LICENSE).
 - [simdutf-derived fixtures](libjs/licenses/simdutf-MIT.txt).
 - Test resources such as [jQuery](Tests/Browser/fixtures/jquery-2.1.1.LICENSE.txt),
   [Ahem](Tests/Browser/Brave/resources/Ahem-LICENSE.txt), and the

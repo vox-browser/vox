@@ -1,3 +1,4 @@
+@[has_globals]
 module main
 
 import dom
@@ -7,6 +8,7 @@ import sync.stdatomic
 
 const disable_tab_favicon_discovery_cache = os.getenv('VOX_DISABLE_TAB_FAVICON_DISCOVERY_CACHE') != ''
 const tab_favicon_discovery_diagnostics = os.getenv('VOX_TAB_FAVICON_DISCOVERY_DIAGNOSTICS') != ''
+const disable_tab_favicon_image_request_reuse = os.getenv('VOX_DISABLE_TAB_FAVICON_IMAGE_REQUEST_REUSE') != ''
 
 __global tab_favicon_scan_reported stdatomic.AtomicVal[bool]
 __global tab_favicon_lookup_reported stdatomic.AtomicVal[bool]
@@ -99,6 +101,19 @@ fn (app &BrowserApp) browser_tab_favicon_urls() (string, string) {
 	return cache.favicon_declared_url, cache.favicon_default_url
 }
 
+// A normal image fetch for this URL already uses the same document and request
+// type. Its completion publishes the bytes to the shell cache and wakes a frame
+// even on failure, when the favicon can try its ordinary fetch.
+fn (app &BrowserApp) favicon_awaits_document_image(address string) bool {
+	if disable_tab_favicon_image_request_reuse || address in app.resource_cache { return false }
+	loader := app.image_request_loader or { return false }
+	if loader.pending.len == 0 || voidptr(loader.document) != voidptr(app.document) { return false }
+	work := platform.begin_thread_scratch('tab favicon pending image lookup')
+	defer { work.finish() }
+	key := app.document.url.serialize() + '\n' + address
+	return key in loader.pending
+}
+
 // Share the render resource batch so the first chrome update can consume an
 // already pending request. Decoding and failed-icon fallback stay with chrome.
 fn (mut app BrowserApp) enqueue_initial_tab_favicon(mut jobs []ResourceFetchJob) {
@@ -107,8 +122,9 @@ fn (mut app BrowserApp) enqueue_initial_tab_favicon(mut jobs []ResourceFetchJob)
 	declared, fallback := app.browser_tab_favicon_urls()
 	address := if declared != '' { declared } else { fallback }
 	discovery.leave()
-	if address.starts_with('http://') || address.starts_with('https://') {
-		app.enqueue_background_resource(address, mut jobs)
+	if (address.starts_with('http://') || address.starts_with('https://'))
+		&& !app.favicon_awaits_document_image(address) {
+		app.enqueue_background_resource(address, mut jobs, tab_favicon: address == fallback)
 	}
 }
 
@@ -134,7 +150,8 @@ fn (mut app BrowserApp) browser_tab_favicon_id() int {
 	if cache.favicon_complete { return cache.favicon_image_id }
 	for _ in 0 .. 2 {
 		candidate := if cache.favicon_fallback { fallback } else { address }
-		if image := app.background_image(candidate) {
+		if app.favicon_awaits_document_image(candidate) { return -1 }
+		if image := app.background_image(candidate, tab_favicon: candidate == fallback) {
 			cache.favicon_image_id = image.id
 			cache.favicon_complete = true
 			return image.id

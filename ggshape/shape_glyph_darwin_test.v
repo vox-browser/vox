@@ -5,6 +5,31 @@ import math
 import stbi
 import gg.canvas
 
+fn test_alpha_mask_upload_preserves_every_coverage_byte() {
+	width, height := 257, 3
+	stride := width * 4
+	mask := []u8{len: width * height, init: u8((index * 13) % 256)}
+	clear := []u8{len: stride * height}
+	expected := []u8{len: clear.len, init: mask[index / 4]}
+	paint := canvas.Paint{color: canvas.Color4f{1, 1, 1, 1}}
+	mut ctx := context() or { panic(err) }
+	for linear in [false, true] {
+		mut surface := ctx.new_surface(width: width, height: height) or { panic(err) }
+		defer { surface.free() }
+		surface.write_pixels(clear.data, stride) or { panic(err) }
+		if linear {
+			surface.draw_linear_alpha_mask(mask, width, height, paint) or { panic(err) }
+		} else {
+			surface.draw_alpha_mask(mask, width, height, paint) or { panic(err) }
+		}
+		mut actual := []u8{len: clear.len}
+		surface.read_pixels(actual.data, stride) or { panic(err) }
+		for i, value in actual {
+			assert value == expected[i], 'linear=${linear} upload byte ${i}'
+		}
+	}
+}
+
 fn test_shape_glyph_group_rejects_incomplete_coverage_before_drawing() {
 	shape := C.VoxGraphiteShape{
 		matrix: [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!

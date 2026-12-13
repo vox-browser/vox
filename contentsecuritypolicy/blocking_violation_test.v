@@ -102,6 +102,19 @@ fn test_navigation_inline_eval_wasm_and_base_checks() {
 	assert is_base_allowed_for_document(mut global, csp_url('https', 'evil.test', [])) == .blocked
 }
 
+fn test_inline_violation_preview_includes_report_only_policy() {
+	_, list, fixture := csp_fixture("style-src 'none'", .report)
+	element := ElementContext{}
+	assert list.has_inline_violation(element, .style_attribute, 'color: red')
+	assert !list.has_inline_violation(element, .script, 'void 0')
+	mut global := fixture
+	assert global.reports.len == 0
+	assert should_elements_inline_type_behavior_be_blocked_by_content_security_policy(mut global,
+		element, .style_attribute, 'color: red') == .allowed
+	assert global.reports.len == 1
+	assert global.reports[0].disposition == .report
+}
+
 fn test_integrity_policy_and_navigation_response() {
 	request := Request{
 		url: csp_url('https', 'cdn.test', ['x.js'])

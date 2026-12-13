@@ -26,8 +26,8 @@ fn initialize_iterator_intrinsics(mut vm VM, mut realm Realm) {
 		function := NativeFunction.create_raw(mut vm, realm, realm.function_prototype,
 			fn [kind] (mut vm VM) !Value {
 				target := vm.this_value().to_object_with_prototypes(mut vm, realm_primitive_prototypes())!
-				return Value.from_object(ArrayIterator.create(vm.realm(), Value.from_object(target), kind,
-					vm.realm().array_iterator_prototype or { panic('Missing Array iterator prototype') }).object)
+				return Value.from_object(create_array_iterator_for_object(vm.realm(), Value.from_object(target),
+					kind).object)
 			}, 0, PropertyName.from_str(name), none)
 		array.define_direct_property(PropertyName.from_str(name), Value.from_object(function.object),
 			attribute_writable | attribute_configurable)
@@ -50,6 +50,11 @@ fn initialize_iterator_intrinsics(mut vm VM, mut realm Realm) {
 		}, 0, PropertyName.from_symbol(vm.well_known_symbol_iterator()), none)
 	text.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_iterator()),
 		Value.from_object(function.object), attribute_writable | attribute_configurable)
+}
+
+fn create_array_iterator_for_object(realm &Realm, target Value, kind PropertyKind) &ArrayIterator {
+	return ArrayIterator.create(realm, target, kind,
+		realm.array_iterator_prototype or { panic('Missing Array iterator prototype') })
 }
 
 // GetIterator(value, sync), retaining the primitive receiver both while

@@ -17,6 +17,9 @@ import url
 
 const disable_retained_viewport_paint_refresh = os.getenv('VOX_DISABLE_RETAINED_VIEWPORT_PAINT_REFRESH') != ''
 const viewport_paint_refresh_diagnostics = os.getenv('VOX_VIEWPORT_PAINT_REFRESH_DIAGNOSTICS') != ''
+const retain_initial_font_walk = os.getenv('VOX_RETAIN_INITIAL_FONT_WALK') == '1'
+// Read once: every layout pass checked the environment several times.
+const layout_debug_timing = os.getenv('LADYBIRD_DEBUG_TIMING') != ''
 
 enum SVGReferencedResourceKind {
 	mask
@@ -28,6 +31,8 @@ struct TreeBuilderState {
 mut:
 	workspace               &platform.Arena = unsafe { nil }
 	allow_subtree_reuse      bool
+	// SVG content uses SVG boxes until foreignObject re-enters CSS layout.
+	has_svg_root             bool
 	nonreusable_flow_roots   map[u64]bool
 	// clean_subtree_reuse.v: ancestors being built whose DOM node is flagged
 	// for a complete rebuild, and elements already found ineligible.
@@ -287,6 +292,13 @@ fn build_layout_tree_from_computed_styles(document &dom.Document, mut style_comp
 		if !top_layer_element.rendered_in_top_layer() {
 			continue
 		}
+		if element_has_an_unrendered_flat_tree_ancestor(top_layer_element) {
+			subtree_root := top_layer_element.as_node()
+			subtree_root.visit_shadow_including_inclusive_descendants(fn [subtree_root] (node &dom.Node) dom.TraversalDecision {
+				return clear_stale_layout_and_paint_node_in_subtree(node, subtree_root, none)
+			})
+			continue
+		}
 		if backdrop := build_backdrop_pseudo_element(document, top_layer_element, mut builder_state) {
 			viewport.append_child(backdrop)
 		}
@@ -300,6 +312,23 @@ fn build_layout_tree_from_computed_styles(document &dom.Document, mut style_comp
 	assign_layout_indexes(viewport)
 	layout_timing_checkpoint('    tree_fixups', timing_checkpoint)
 	return viewport
+}
+
+fn element_has_an_unrendered_flat_tree_ancestor(element &dom.Element) bool {
+	mut ancestor := element.as_node().flat_tree_parent()
+	for {
+		parent := ancestor or { return false }
+		if parent_element := parent.as_element() {
+			// A missing style means style computation skipped a display:none
+			// subtree. display:contents still participates in the flat tree.
+			computed := css.computed_properties_for_element(parent_element) or { return true }
+			if computed.display().is_none() {
+				return true
+			}
+		}
+		ancestor = parent.flat_tree_parent()
+	}
+	return false
 }
 
 fn prepare_document_for_layout(document &dom.Document) {
@@ -325,6 +354,11 @@ pub fn prepare_initial_document_fonts(document &dom.Document) {
 	// Start only faces selected by rendered text, without building throwaway
 	// fallback geometry. Metric-only font queries intentionally do not fetch.
 	computer := css.css_style_computer_for(document).font_computer()
+	stage := processmetrics.begin_thread_instruction_substage('initial_font_text_walk')
+	defer { stage.finish() }
+	// Style and media rules have already synchronized their registered faces.
+	// With only platform fonts, there are no author downloads to start.
+	if !retain_initial_font_walk && computer.font_faces.len == 0 { return }
 	unsafe { &dom.Node(document) }.visit_subtree(fn [computer] (node &dom.Node) dom.TraversalDecision {
 		if element := node.as_element() {
 			computed := css.computed_properties_for_element(element) or { return .skip_children_and_continue }
@@ -346,6 +380,7 @@ pub fn prepare_initial_document_fonts(document &dom.Document) {
 			return .@continue
 		}
 		fonts := computed.computed_font_list(computer)
+		if !retain_initial_font_walk && fonts.pending_faces.len == 0 { return .@continue }
 		for code_point in text.runes() {
 			_ = fonts.font_for_code_point_for_shaping(u32(code_point))
 		}
@@ -399,7 +434,7 @@ fn materialize_text_control_model(document &dom.Document, element &dom.Element) 
 fn layout_timing_checkpoint(label string, previous u64) u64 {
 	processmetrics.instruction_checkpoint(label)
 	now := time.sys_mono_now()
-	if os.getenv('LADYBIRD_DEBUG_TIMING') != '' {
+	if layout_debug_timing {
 		eprintln('Ladybird V timing: ${label} ${(now - previous) / 1_000_000} ms')
 	}
 	return now
@@ -508,8 +543,8 @@ fn propagate_root_styles_to_viewport(root &Node, mut viewport Node) {
 	// A display:contents body still supplies the principal writing mode, but
 	// its missing box cannot supply viewport overflow (CSS Overflow 3).
 	body_is_rendered := has_styled_body && !body_computed.display().is_none()
-	body_propagation_is_disabled := !root_computed.contain().is_empty()
-		|| (has_styled_body && !body_computed.contain().is_empty())
+	body_propagation_is_disabled := root_computed.prevents_body_style_propagation()
+		|| (has_styled_body && body_computed.prevents_body_style_propagation())
 	root_is_html := root_element.is_html_element() && root_element.local_name() == 'html'
 	writing_mode_origin := if root_is_html && body_is_rendered && !body_propagation_is_disabled {
 		body_computed
@@ -589,7 +624,6 @@ mut:
 	paint_order         []PaintOrderEntry
 	paint_steps         []CompatibilityPaintStep
 	hit_test_steps      []CompatibilityPaintStep
-	hit_test_order      []&BlockBox
 	// Conservative per-step and per-block bounds for exact hit queries.
 	hit_test_culling HitTestCullingCache
 	// Rare boxes that per-frame passes act on (viewport_entry_candidates.v).
@@ -655,6 +689,8 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 	// synchronous pass too, including its retained paint-tree projection.
 	mut font_policy := platform.begin_layout_font_policy_scope()
 	defer { font_policy.finish() }
+	// The attachment's inline pieces serve only this pass's projection.
+	defer { release_attached_inline_pieces() }
 	if needs_layout_tree_rebuild && build_paint_tree {
 		if mut previous := document_layout_result(document) {
 			if previous.reuse_native_equal_text(viewport_width, viewport_height) {
@@ -694,6 +730,7 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 		equal_text_cache: if build_paint_tree { take_document_equal_text_cache(document) } else { unsafe { nil } }
 		resize_handle_states: resize_handle_states
 		record_scratch: take_document_recording_scratch(document)
+		hit_test_steps: take_document_hit_test_plan_storage(document)
 		paint_phase_commands: take_document_phase_command_storage(document)
 		paintable_bindings: take_document_paintable_bindings(document)
 		scene_pool: if previous_result != unsafe { nil } { previous_result.scene_pool } else { unsafe { &DisplayListScenePool(nil) } }
@@ -702,6 +739,9 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 	// scene it adopted until it adopts the next one.
 	if previous_result != unsafe { nil } {
 		previous_result.retire_display_list_scene()
+		order, steps := previous_result.take_stacking_plan_storage()
+		result_ptr.paint_order = order
+		result_ptr.paint_steps = steps
 		result_ptr.box_index_arena = previous_result.take_box_index_arena()
 		if result_ptr.box_index_arena != unsafe { nil } { result_ptr.box_index_arena.reset() }
 		previous_result.retire_paint_tree_storage()
@@ -754,6 +794,7 @@ fn install_document_layout_hook_with_callback(document &dom.Document,
 		commit_position_options: commit_document_position_try_options
 		snapshot_scroll_state_queries: snapshot_document_scroll_state_queries
 		record_relative_scroll: record_document_relative_scroll
+		svg_paint_resources_changed: refresh_document_svg_paint_resources
 	})
 }
 
@@ -1012,7 +1053,7 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 		}
 		previous_backoff = previous.state.block_layout_backoff_
 		state.previous_state_ = unsafe { &LayoutState(previous.state) }
-		if reuse && !disable_incremental_layout && !previous.state.resolved_anchor_positions_ {
+		if reuse && !disable_incremental_layout && anchor_positions_allow_subtree_reuse(previous.state) {
 			state.subtree_reuse_source_ = unsafe { &LayoutState(previous.state) }
 		}
 	}
@@ -1055,7 +1096,7 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 	state.subtree_reuse_source_ = unsafe { nil }
 	state.block_layout_rejections_ = map[u64]bool{}
 	timing_checkpoint = layout_timing_checkpoint('      scrollable_overflow', timing_checkpoint)
-	if os.getenv('LADYBIRD_DEBUG_TIMING') != '' {
+	if layout_debug_timing {
 		eprintln('Ladybird V timing:     geometry ${(timing_checkpoint - geometry_started) / 1_000_000} ms')
 	}
 	return state, timing_checkpoint
@@ -1145,6 +1186,7 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	report_clean_subtree_reuse()
 	state.committed_pass_ = pass
 	state.replaced_sizes_ = replaced_sizes
+	state.retain_reused_block_snapshot_storage()
 	root_placeholder := commit_dom_layout_attachment(root, state, prepared_attachment)
 	mutable_document.set_layout_viewport(&dom.LayoutViewport{
 		root_node: root_placeholder
@@ -1174,6 +1216,15 @@ pub fn document_layout_result(document &dom.Document) ?&DocumentLayoutResult {
 }
 
 fn build_layout_box_for_element(document &dom.Document, element &dom.Element, style_computer &css.StyleComputer, mut builder_state TreeBuilderState) ?&Node {
+	// Foreign-namespace elements remain in the DOM but do not render in SVG
+	// content. Check before subtree reuse so a moved CSS box is not retained.
+	if builder_state.has_svg_root && !element.is_svg_element() {
+		subtree_root := element.as_node()
+		subtree_root.visit_shadow_including_inclusive_descendants(fn [subtree_root] (node &dom.Node) dom.TraversalDecision {
+			return clear_stale_layout_and_paint_node_in_subtree(node, subtree_root, none)
+		})
+		return none
+	}
 	if builder_state.allow_subtree_reuse {
 		if clean := reusable_clean_subtree(element, mut builder_state) {
 			return clean
@@ -1266,11 +1317,12 @@ fn adjusted_display_for_replaced_element(display css.Display) ?css.Display {
 }
 
 fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, element &dom.Element, style_computer &css.StyleComputer, mut builder_state TreeBuilderState, svg_resource_kind ?SVGReferencedResourceKind) ?&Node {
-	// TreeBuilder destroys synthetic pseudo ownership with the replaced subtree.
-	// This branch is being replaced, so clear the previous synthetic
-	// first-letter before a possible new target is created below.
-	mut mutable_first_letter_owner := unsafe { &dom.Element(element) }
-	mutable_first_letter_owner.set_pseudo_element_node(int(dom.PseudoElement.first_letter), none)
+	// Clear the old pseudo boxes before deciding whether the replacement branch
+	// still generates them. Keep their computed styles for the new layout.
+	mut mutable_pseudo_owner := unsafe { &dom.Element(element) }
+	for pseudo in [dom.PseudoElement.first_letter, .before, .after] {
+		mutable_pseudo_owner.set_pseudo_element_node(int(pseudo), none)
+	}
 	computed := css.computed_properties_for_element(element) or {
 		style_computer.compute_style(dom.AbstractElement.new(element, none))
 	}
@@ -1323,6 +1375,13 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	if !box_node.can_have_children() {
 		return box_node
 	}
+	previous_svg_root := builder_state.has_svg_root
+	if box_node.is_svg_svg_box() || box_node.is_svg_box() {
+		builder_state.has_svg_root = true
+	} else if box_node.is_svg_foreign_object_box() {
+		builder_state.has_svg_root = false
+	}
+	defer { builder_state.has_svg_root = previous_svg_root }
 	// TreeBuilder does not descend into a content-visibility:hidden element and
 	// does not generate its ::before/::after or marker children. The principal
 	// box itself remains, with its own padding/border and zero automatic content
@@ -1361,7 +1420,8 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	// Collect generated ::before content, DOM children, then generated ::after
 	// content in tree order.
 	mut children := []&Node{}
-	generated_content_allowed := control_allows_generated_content(box_node, element)
+	generated_content_allowed := !builder_state.has_svg_root
+		&& control_allows_generated_content(box_node, element)
 	if generated_content_allowed {
 		if before := build_generated_pseudo_element(document, element, .before, .before, mut builder_state) {
 			children << before
@@ -1394,6 +1454,7 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 			}
 		} else if child_node.is_text() {
 			if character_data := child_node.as_character_data() {
+				if is_ignored_mathml_white_space(child_node, character_data.data()) { continue }
 				text_node := unsafe { &Node(TextNode.new(document, child_node, character_data.data())) }
 				// A display:contents style parent supplies inherited text style even
 				// though it has no principal box. Preserve that style with the same
@@ -1414,6 +1475,10 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 				}
 			}
 		}
+	}
+	if element.is_html_element() && element.local_name() in ['textarea', 'select'] {
+		// Their validity pseudo-classes answer from the model.
+		html.ensure_form_control_model(element)
 	}
 	if element.is_html_element() && element.local_name() == 'input'
 		&& element.shadow_root() == none {
@@ -1606,7 +1671,7 @@ fn layout_tree_children_for_element(element &dom.Element) LayoutTreeChildSnapsho
 	return LayoutTreeChildSnapshot{storage:storage}
 }
 
-fn build_details_internal_layout_children(document &dom.Document, element &dom.Element, host_computed &css.ComputedProperties, style_computer &css.StyleComputer, mut builder_state TreeBuilderState) []&Node {
+fn build_details_internal_layout_children(document &dom.Document, element &dom.Element, _host_computed &css.ComputedProperties, style_computer &css.StyleComputer, mut builder_state TreeBuilderState) []&Node {
 	light_children := element.as_node().children_as_vector()
 	mut summary_node := ?&dom.Node(none)
 	for child in light_children {
@@ -1640,8 +1705,9 @@ fn build_details_internal_layout_children(document &dom.Document, element &dom.E
 			slot_style.set_property_without_modifying_flags(property, value)
 		}
 	}
-	slot_style.set_property_without_modifying_flags(.display, &dom.StyleValue{css_text:'block'})
-	slot_style.set_property_without_modifying_flags(.content_visibility, &dom.StyleValue{css_text:if element.has_attribute('open') { 'visible' } else { 'hidden' }})
+	slot_style.set_property_without_modifying_flags(.display, css.dom_style_value_from_text(.display, 'block'))
+	slot_style.set_property_without_modifying_flags(.content_visibility, css.dom_style_value_from_text(.content_visibility,
+		if element.has_attribute('open') { 'visible' } else { 'hidden' }))
 	mut slot := unsafe {
 		&Node(BlockContainer.new(document, slot_element.as_node(), slot_style))
 	}
@@ -1897,12 +1963,12 @@ fn materialize_svg_use_shadow_trees(document &dom.Document) {
 		}
 		mut target := ?&dom.Element(none)
 		if href.starts_with('#') && href.len > 1 {
-			target = document.rendering_element_by_id(url.percent_decode(href[1..]).bytestr())
+			target = document.svg_use_element_by_id(url.percent_decode(href[1..]).bytestr())
 		} else if fragment_offset := href.index('#') {
 			if fragment_offset + 1 < href.len {
 				external_reference := href[..fragment_offset]
 				if external_document := svg_image_document_for_source(document, external_reference) {
-					target = external_document.rendering_element_by_id(url.percent_decode(href[fragment_offset + 1..]).bytestr())
+					target = external_document.svg_use_element_by_id(url.percent_decode(href[fragment_offset + 1..]).bytestr())
 				}
 			}
 		}
@@ -1935,9 +2001,8 @@ fn materialize_svg_use_shadow_trees(document &dom.Document) {
 fn computed_style_with_overrides(base &css.ComputedProperties, overrides map[css.PropertyID]string) &css.ComputedProperties {
 	mut computed := base.clone_for_anonymous_block()
 	for property_id, value in overrides {
-		computed.set_property_without_modifying_flags(property_id, &dom.StyleValue{
-			css_text: value
-		})
+		computed.set_property_without_modifying_flags(property_id, css.dom_style_value_from_text(property_id,
+			value))
 	}
 	return computed
 }
@@ -2434,7 +2499,7 @@ fn build_select_internal_layout_children(document &dom.Document, element &dom.El
 	mut selected_text := ''
 	for option in options {
 		if html.html_option_element_selected(unsafe { &dom.HTMLOptionElement(option) }) {
-			selected_text = html.html_option_element_label(unsafe {
+			selected_text = html.html_option_element_display_label(unsafe {
 				&dom.HTMLOptionElement(option)
 			})
 			break
@@ -2550,6 +2615,8 @@ fn build_select_internal_layout_children(document &dom.Document, element &dom.El
 }
 
 fn build_textarea_internal_layout_children(document &dom.Document, element &dom.Element, host_computed &css.ComputedProperties) []&Node {
+	// After the build: it can compute the placeholder style the signature reads.
+	defer { note_input_tree_signature(element) }
 	value := element.as_node().child_text_content()
 	placeholder := element.get_attribute_value('placeholder')
 	placeholder_is_visible := value.len == 0 && placeholder.len > 0
@@ -2693,6 +2760,20 @@ fn fixup_fieldset_content_box(mut node Node, document &dom.Document) {
 	node.set_children_are_inline(false)
 }
 
+// Box generation depends on the authored content shape, not on the strings
+// produced by resolving counters and quotes. ComputedProperties.content()
+// performs that resolution, while its typed property retains the shape.
+fn pseudo_computed_content_type(computed &css.ComputedProperties) css.ContentDataType {
+	value := computed.typed_property_value(.content) or { return .normal }
+	if value.to_keyword() == .none_ {
+		return .none_
+	}
+	if value is css.ContentStyleValue {
+		return .list
+	}
+	return .normal
+}
+
 fn build_generated_pseudo_element(document &dom.Document, element &dom.Element, dom_pseudo dom.PseudoElement, layout_pseudo css.PseudoElement, mut builder_state TreeBuilderState) ?&Node {
 	computed := css.computed_properties_for_pseudo_element(element, dom_pseudo) or { return none }
 	if computed.display().is_none() {
@@ -2700,19 +2781,12 @@ fn build_generated_pseudo_element(document &dom.Document, element &dom.Element, 
 	}
 	computed_values_in_layout_coordinates(computed, document)
 	abstract_element := dom.AbstractElement.new(element, dom_pseudo)
+	if pseudo_computed_content_type(computed) in [.normal, .none_] {
+		return none
+	}
 	registered_counter_styles := css.content_counter_styles_for_layout(computed, abstract_element)
 	mut content_replacement_source := computed.content_replacement_image(&abstract_element)
 	initial_quote_nesting_level := builder_state.quote_nesting_level
-	initial_content_result := registered_counter_styles.resolve_content(computed, &abstract_element, initial_quote_nesting_level)
-	builder_state.quote_nesting_level = initial_content_result.final_quote_nesting_level
-	initial_content := initial_content_result.content_data
-	if initial_content.type_ in [.normal, .none_] {
-		return none
-	}
-	resolve_layout_counters(mut builder_state, abstract_element, computed)
-	content := registered_counter_styles.resolve_content(computed, &abstract_element, initial_quote_nesting_level).content_data
-	mut mutable_computed := unsafe { &css.MutableComputedValues(computed) }
-	mutable_computed.set_content(content)
 	if computed.display().is_list_item() || computed.display().is_contents() {
 		content_replacement_source = none
 	}
@@ -2732,6 +2806,14 @@ fn build_generated_pseudo_element(document &dom.Document, element &dom.Element, 
 		create_layout_node_for_generated_content(document, generated_style)
 	}
 	node.set_generated_for(layout_pseudo, element)
+	// Resolve the generated content once, after this pseudo has a box and its
+	// counters exist. Only a generated box can consume quote nesting levels.
+	resolve_layout_counters(mut builder_state, abstract_element, computed)
+	content_result := registered_counter_styles.resolve_content(computed, &abstract_element, initial_quote_nesting_level)
+	builder_state.quote_nesting_level = content_result.final_quote_nesting_level
+	content := content_result.content_data
+	mut mutable_computed := unsafe { &css.MutableComputedValues(computed) }
+	mutable_computed.set_content(content)
 	if styled := node.as_node_with_style() {
 		mut mutable_styled := unsafe { &NodeWithStyle(styled) }
 		mutable_styled.set_content(content)
@@ -2785,6 +2867,8 @@ fn build_generated_pseudo_element(document &dom.Document, element &dom.Element, 
 }
 
 fn build_backdrop_pseudo_element(document &dom.Document, element &dom.Element, mut builder_state TreeBuilderState) ?&Node {
+	mut mutable_owner := unsafe { &dom.Element(element) }
+	mutable_owner.set_pseudo_element_node(int(dom.PseudoElement.backdrop), none)
 	computed := css.computed_properties_for_pseudo_element(element, .backdrop) or { return none }
 	if computed.display().is_none() {
 		return none
@@ -2809,14 +2893,14 @@ fn build_list_item_marker(document &dom.Document, element &dom.Element, list_ite
 	computed_values_in_layout_coordinates(marker_computed, document)
 	abstract_element := dom.AbstractElement.new(element, .marker)
 	registered_counter_styles := css.content_counter_styles_for_layout(marker_computed, abstract_element)
-	initial_content := registered_counter_styles.resolve_content(marker_computed, &abstract_element, 0).content_data
-	if initial_content.type_ == .none_ {
+	content_type := pseudo_computed_content_type(marker_computed)
+	if content_type == .none_ {
 		return none
 	}
 	list_style_type := list_item_computed.list_style_type_for_scope(css.style_scope_for_abstract_element(dom.AbstractElement.new(element, none)))
 	mut mutable_list_item_computed := unsafe { &css.MutableComputedValues(list_item_computed) }
 	mutable_list_item_computed.set_list_style_type(list_style_type)
-	if initial_content.type_ == .list {
+	if content_type == .list {
 		resolve_marker_layout_counters(mut builder_state, abstract_element, marker_computed)
 		content := registered_counter_styles.resolve_content(marker_computed, &abstract_element, 0).content_data
 		mut mutable_marker_computed := unsafe { &css.MutableComputedValues(marker_computed) }
@@ -2842,7 +2926,7 @@ fn build_list_item_marker(document &dom.Document, element &dom.Element, list_ite
 		return marker
 	}
 	mut mutable_marker_computed := unsafe { &css.MutableComputedValues(marker_computed) }
-	mutable_marker_computed.set_content(initial_content)
+	mutable_marker_computed.set_content(css.ContentData{type_: content_type})
 	list_style_image := list_item_computed.typed_property_value(.list_style_image)
 	has_list_style_image := if image := list_style_image {
 		image.is_abstract_image()
@@ -3280,9 +3364,10 @@ fn create_layout_node_for_svg_element(document &dom.Document, element &dom.Eleme
 		'linearGradient', 'radialGradient', 'stop', 'filter', 'style', 'script', 'view'] {
 		return none
 	}
-	// Filter primitives and supported SVG elements without a more specific
-	// paintable retain the SVGBox base layout identity.
-	return unsafe { &Node(SVGBox.new(document, element, computed)) }
+	// SVGElement's base implementation creates no layout node. Unknown
+	// elements and filter primitives keep their DOM/computed-style data for
+	// resource painting, but do not render their descendants as SVG boxes.
+	return none
 }
 
 // Whether a layout node is inline-level for the purpose of the block/inline invariant.
@@ -3337,6 +3422,15 @@ fn attach_children_maintaining_inline_invariant(mut parent Node, children []&Nod
 	parent.set_children_are_inline(false)
 	mut seen_in_flow_block := false
 	for child_index, child in children {
+		// A blockified table-internal child must remain a direct table child.
+		// Grouping it with inline whitespace creates spurious anonymous cells
+		// that then participate in the table's column and row measurements.
+		if parent.display().is_table_inside() && !child.is_anonymous()
+			&& child.is_out_of_flow()
+			&& child.display_before_box_type_transformation().is_internal_table() {
+			parent.append_child(child)
+			continue
+		}
 		if child_is_inline_level(child) {
 			mut wrapper := edge_anonymous_inline_wrapper_or_new(mut parent, document, parent_computed,
 				force_inline_wrappers, false)

@@ -10,6 +10,7 @@ pub enum SymbolKind {
 
 @[heap]
 pub struct Symbol {
+	value_tag ValueTag = .symbol
 pub:
 	description ?Utf16String
 	kind        SymbolKind

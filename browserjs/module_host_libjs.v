@@ -68,8 +68,24 @@ fn (mut host ModuleHost) load_libjs_import(imported LibJSModuleImport) ! {
 	base := if source := host.sources[parent] { source.base } else {
 		if parent == '' || parent == '<script>' { host.settings.api_base_url().serialize() } else { parent }
 	}
-	key := host.resolve(imported.request.module_specifier.str(),base,parent)!
+	// https://html.spec.whatwg.org/multipage/webappapis.html#hostloadimportedmodule
+	// A classic referencing script supplies its own fetch options; a module
+	// referrer's options are found by its key.
+	mut referrer_options := ?html.ScriptFetchOptions(none)
+	if imported.referrer.kind == .script {
+		if script := imported.referrer.script {
+			if options := host.classic_script_options[voidptr(script)] { referrer_options = options }
+			module_host_trace('classic-referrer', ptr_str(voidptr(script)), 'options=${referrer_options != none}')
+		}
+	}
+	key := host.resolve_for_referrer(imported.request.module_specifier.str(),base,parent,referrer_options) or {
+		module_host_trace('resolve-failed', imported.request.module_specifier.str(), '${parent}: ${err.msg()}')
+		return err
+	}
 	mut runtime := unsafe { &Runtime(host.runtime) }
+	if module_host_trace_path != '' {
+		module_host_trace('import', key, '${imported.request.module_specifier.str()} from ${parent} cached=${key in runtime.libjs_modules_} in_flight=${key in host.in_flight}')
+	}
 	if cached := runtime.libjs_modules_[key] {
 		if imported.payload.kind==.promise_capability { runtime.queue_native_module_templates(cached) }
 		libjs.finish_loading_imported_module(imported.referrer,imported.request,imported.payload,
@@ -104,6 +120,9 @@ fn (mut host ModuleHost) consume_libjs_script(operation &BrowserModuleOperation,
 	defer { host.runtime.clean_up_html_script() }
 	mut waiters := host.in_flight[operation.key] or { []&BrowserModuleOperation{} }
 	host.in_flight.delete(operation.key)
+	if module_host_trace_path != '' {
+		module_host_trace('fetched', operation.key, 'script=${script != none} waiters=${waiters.len} preload=${operation.preload}')
+	}
 	// A preload only populates HTML's module map. It need not retain an AST
 	// until an import actually requests the module.
 	if waiters.len==0 { return }
@@ -111,14 +130,16 @@ fn (mut host ModuleHost) consume_libjs_script(operation &BrowserModuleOperation,
 	mut vm := runtime.agent_vm
 	mut result := libjs.ModuleLoadResult{}
 	if source := script {
-		module_script := unsafe { &html.JavaScriptModuleScript(source) }
+		mut module_script := unsafe { &html.JavaScriptModuleScript(source) }
 		if module_script.kind==.javascript {
 			base := (module_script.base_url or { dom.URL{value:operation.key} }).serialize()
 			host.sources[operation.key]=BrowserModuleSource{...operation.source,base:base}
 			module_record := host.parse_libjs_module(operation.key,module_script.source,1) or {
+				module_host_trace('parse-failed', operation.key, err.msg())
 				for mut waiter in waiters { host.reject(mut waiter,'${operation.key}: ${err.msg()}') }
 				return
 			}
+			module_script.share_source(module_record.parsed.source_text)
 			result=libjs.ModuleLoadResult.from_module(libjs.Module(module_record))
 		}
 	}
@@ -148,7 +169,7 @@ fn (mut host ModuleHost) parse_libjs_module(key string,code string,starting_line
 	defer { frontend_stage.finish() }
 	preparsed := host.libjs_preparsed[key] or { unsafe { &libjs.ParsedSource(nil) } }
 	if preparsed != unsafe { nil } { host.libjs_preparsed.delete(key) }
-	parsed := runtime.prepare_libjs_frontend_with(code, .module, libjs.ParseOptions{max_recursion_depth:256}, preparsed)
+	parsed := runtime.prepare_libjs_frontend_with(code, .module, libjs_module_parse_options, preparsed)
 	if parsed.has_errors() { return libjs.ModuleParseError{diagnostics: parsed.diagnostics} }
 	mut created := &libjs.SourceTextModule{module_realm:runtime.realm, module_filename:key,
 		host_defined:voidptr(runtime), parsed:parsed}
@@ -162,44 +183,103 @@ fn (mut host ModuleHost) parse_libjs_module(key string,code string,starting_line
 
 // Parse a fetched JavaScript module on a worker, then resume its fetch from an
 // ordinary networking task on this thread. Returns false when the module is
-// handled synchronously: other engines, cached or non-JavaScript modules, a
-// failed decode, or no available worker.
-fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserModuleOperation, response &fetch.Response, body []u8, callback html.OnFetchScriptComplete) bool {
-	if host.runtime.engine != .libjs || host.closed { return false }
+// handled synchronously by the regular fetch completion.
+fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserModuleOperation, fetched html.FetchedModuleResponse, callback html.OnFetchScriptComplete) bool {
+	if host.runtime.engine != .libjs || host.closed || !libjs_background_parse_available() { return false }
 	runtime := unsafe { &Runtime(host.runtime) }
 	if _ := runtime.libjs_modules_[operation.key] { return false }
-	if !fetch.is_ok_status(response.status) { return false }
-	mime := fetch.extract_mime_type(response.header_list) or { return false }
+	// A preload fills HTML's module map. Parse when an import needs the bytes.
+	waiters := host.in_flight[operation.key] or { return false }
+	if waiters.len == 0 { return false }
+	if !fetch.is_ok_status(fetched.response.status) { return false }
+	mime := fetch.extract_mime_type(fetched.response.header_list) or { return false }
 	if !mime.is_javascript() { return false }
+	scratch := platform.begin_thread_scratch('LibJS module source lookup')
+	defer { scratch.finish() }
+	source := html.decode_module_script_source(fetched.body) or { return false }
+	if parsed := host.libjs_preparsed[operation.key] {
+		if libjs_preparsed_matches(parsed, source) { return false }
+	}
+	if runtime.has_cached_libjs_frontend(source, .module, libjs_module_parse_options) { return false }
+	// The compiled-code cache replaces the parse (libjs_frontend_cache.v).
+	if runtime.agent_vm.has_code_cache(source, .module, libjs_module_parse_options) { return false }
+	scratch.leave()
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	source := html.decode_module_script_source(body) or { return false }
 	owner := voidptr(host)
 	op := voidptr(operation)
 	key := operation.key.clone()
+	response := fetched.response
 	// Called once on this thread's run loop; it releases itself afterwards. The
 	// runtime does not own it, because a worker may still hold it at close.
 	done := fn [owner, op, key, response, callback] (parsed &libjs.ParsedSource) {
 		mut host := unsafe { &ModuleHost(owner) }
-		if host.closed { return }
+		if host.closed {
+			parsed.release_syntax()
+			return
+		}
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
 		html.queue_a_task(.networking, host.settings.responsible_event_loop(), host.settings.responsible_document(), fn [owner, op, key, parsed, response, callback] () {
 			mut host := unsafe { &ModuleHost(owner) }
-			if host.closed { return }
+			if host.closed {
+				parsed.release_syntax()
+				return
+			}
 			persistent := platform.enter_persistent()
 			defer { platform.leave_persistent(persistent) }
 			mut operation := unsafe { &BrowserModuleOperation(op) }
-			host.libjs_preparsed[key] = parsed
-			host.complete_module_fetch(mut operation, response, callback)
+			host.keep_libjs_preparsed(key, parsed)
+			// The worker keeps the original decoded text, even when its
+			// syntax diagnostics require another parse on this thread.
+			host.complete_module_fetch(operation, html.FetchedModuleResponse{
+				response: response
+				decoded_source: parsed.source_text
+			}, callback)
 		})
 	}
-	if !submit_libjs_module_parse(source, libjs.ParseOptions{ max_recursion_depth: 256 }, done) {
+	// The worker can outlive the temporary decoder and the fetch callback.
+	worker_source := $if prealloc { source.clone() } $else { source }
+	if !submit_libjs_module_parse(worker_source, libjs_module_parse_options, done) {
 		platform.release_closure(voidptr(done))
 		return false
 	}
 	host.libjs_background_parses++
 	return true
+}
+
+// Record the fetch options of a classic script about to run, as HTML's script
+// element preparation does for its script record. Every execution replaces or
+// clears the entry, so a reused record address never inherits options.
+pub fn (mut host ModuleHost) remember_classic_script(record &libjs.Script, element ?&dom.Element) {
+	key := voidptr(record)
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	options := classic_script_fetch_options(element) or {
+		host.classic_script_options.delete(key)
+		return
+	}
+	module_host_trace('classic-script', ptr_str(key), 'nonce=${options.cryptographic_nonce != ''}')
+	host.classic_script_options[key] = options
+}
+
+// The fetch options HTML gives a classic script element (nonce, credentials,
+// referrer policy), or none when they equal the defaults.
+fn classic_script_fetch_options(element ?&dom.Element) ?html.ScriptFetchOptions {
+	el := element or { return none }
+	nonce := el.cryptographic_nonce()
+	referrer_policy := el.get_attribute_ns(none, 'referrerpolicy') or { '' }
+	credentials := if (el.get_attribute_ns(none, 'crossorigin') or { '' }).to_lower() == 'use-credentials' {
+		fetch.CredentialsMode.include
+	} else {
+		fetch.CredentialsMode.same_origin
+	}
+	if nonce == '' && referrer_policy == '' && credentials == .same_origin { return none }
+	return html.ScriptFetchOptions{
+		cryptographic_nonce: nonce.clone()
+		referrer_policy:     referrer_policy.clone()
+		credentials_mode:    credentials
+	}
 }
 
 fn (mut host ModuleHost) execute_libjs(source ScriptSource,stringify_result bool) !string {
@@ -268,6 +348,11 @@ fn (mut host ModuleHost) drain_libjs_modules() {
 
 fn (mut host ModuleHost) evaluate_libjs_execution(mut execution BrowserModuleExecution) {
 	mut module_record := execution.libjs_module or { return }
+	// Linking compiles module bodies, like the JavaScript that evaluation
+	// runs, in the collected heap: the UTF-16 copies that ASCII sources drop
+	// after compilation (SourceCode.release_ascii_units()) are then freed.
+	js_heap := platform.js_heap_enter()
+	defer { platform.js_heap_leave(js_heap) }
 	javascript_stage := processmetrics.begin_javascript_instruction_stage()
 	defer { javascript_stage.finish() }
 	mut vm := unsafe { &libjs.VM(host.runtime.agent_vm) }
@@ -287,6 +372,29 @@ fn (mut host ModuleHost) evaluate_libjs_execution(mut execution BrowserModuleExe
 	link_stage.finish()
 	execution.evaluated=true
 	result := module_record.evaluate_with_limits(mut vm, host.runtime.libjs_execution_limits()) or { host.finish_script(mut execution,libjs_exception_message(err));return }
+	if result.promise.state == .pending {
+		owner := &host
+		entry := &execution
+		realm := host.runtime.realm
+		rejected := libjs.NativeFunction.create(mut vm, realm, realm.function_prototype, fn [owner, entry] (mut vm libjs.VM) !libjs.Value {
+			mut host := unsafe { &ModuleHost(owner) }
+			mut execution := unsafe { &BrowserModuleExecution(entry) }
+			host.finish_script(mut execution, libjs_exception_message(libjs.throw_completion(vm.argument(0))))
+			return libjs.js_undefined()
+		}, 1, libjs.PropertyName.from_str(''), none).object
+		libjs.observe_module_promise(mut vm, result.promise, libjs.js_undefined(), libjs.Value.from_object(rejected))
+		// HTML readiness waits for module evaluation to start. A suspended
+		// body can depend on a later document event to finish.
+	}
 	message := if result.promise.state==.rejected { libjs_exception_message(libjs.throw_completion(result.promise.result)) } else { '' }
 	host.finish_script(mut execution,message)
+}
+
+// A replaced or never-consumed background parse is registered with no VM, so
+// idle cleanup cannot release its syntax; release it when it is dropped.
+fn (mut host ModuleHost) keep_libjs_preparsed(key string, parsed &libjs.ParsedSource) {
+	if previous := host.libjs_preparsed[key] {
+		if voidptr(previous) != voidptr(parsed) { previous.release_syntax() }
+	}
+	host.libjs_preparsed[key] = parsed
 }

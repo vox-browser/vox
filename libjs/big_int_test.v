@@ -49,7 +49,7 @@ fn test_bigint_string_conversion_matches_upstream_prefix_and_utf16_regressions()
 			assert thrown_value(err).as_object().error_kind()? == .syntax_error
 		}
 	}
-	assert string_to_bigint(Utf16String{ data: [u16(0xd800)] }) == none
+	assert string_to_bigint(Utf16String.from_units([u16(0xd800)])) == none
 	assert Value.from_bool(true).to_bigint(mut vm)!.big_integer.str() == '1'
 	for value in [js_undefined(), js_null(), Value.from_i32(1),
 		Value.from_symbol(Symbol.create(utf16_string('key'), .unique))] {

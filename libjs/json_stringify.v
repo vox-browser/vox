@@ -32,7 +32,7 @@ fn json_stringify(mut vm VM) !Value {
 			if !value.is_string() && !value.is_number() {
 				if !value.is_object() { continue }
 				boxed := value.as_object()
-				if boxed.slots.number_object == none && boxed.string_object == none { continue }
+				if boxed.slots.number_object == none && boxed.exotic_slots.string_object == none { continue }
 			}
 			key := PropertyName.from_utf16(value.to_primitive_string(mut vm)!.utf16)
 			identity := property_name_identity(key)
@@ -45,13 +45,13 @@ fn json_stringify(mut vm VM) !Value {
 	if space.is_object() {
 		boxed := space.as_object()
 		if boxed.slots.number_object != none { space = space.to_number(mut vm)! }
-		else if boxed.string_object != none { space = Value.from_string(space.to_primitive_string(mut vm)!) }
+		else if boxed.exotic_slots.string_object != none { space = Value.from_string(space.to_primitive_string(mut vm)!) }
 	}
 	if space.is_number() {
 		count := space.to_integer_or_infinity(mut vm)!
 		if count > 0 { state.gap = []u16{len: int(math.min(10, count)), init: u16(` `)} }
 	} else if space.is_string() {
-		units := space.as_string().utf16.data
+		units := space.as_string().utf16.as_slice()
 		state.gap = units[..int(math.min(10, units.len))].clone()
 	}
 	mut wrapper := Object.create(vm.realm(), vm.realm().object_prototype)
@@ -59,7 +59,7 @@ fn json_stringify(mut vm VM) !Value {
 	wrapper.create_data_property_or_throw(mut vm, key, vm.argument(0))!
 	value := state.prepare_property(mut vm, wrapper, key)!
 	if !state.serialize_value(mut vm, value)! { return js_undefined() }
-	return Value.from_string(vm.create_string(Utf16String.from_slice(state.output)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(state.output)))
 }
 
 fn (mut state JSONStringifyState) prepare_property(mut vm VM, holder &Object, key PropertyName) !Value {
@@ -75,7 +75,7 @@ fn (mut state JSONStringifyState) prepare_property(mut vm VM, holder &Object, ke
 	if value.is_object() {
 		object := value.as_object()
 		if object.slots.number_object != none { value = value.to_number(mut vm)! }
-		else if object.string_object != none { value = Value.from_string(value.to_primitive_string(mut vm)!) }
+		else if object.exotic_slots.string_object != none { value = Value.from_string(value.to_primitive_string(mut vm)!) }
 		else if boolean := object.slots.boolean_object { value = Value.from_bool(boolean.value) }
 		else if bigint := object.slots.bigint_object { value = Value.from_bigint(bigint.bigint) }
 	}
@@ -89,7 +89,7 @@ fn (mut state JSONStringifyState) append(mut vm VM, units []u16) ! {
 }
 
 fn (mut state JSONStringifyState) ascii(mut vm VM, text string) ! {
-	state.append(mut vm, utf16_string(text).data)!
+	state.append(mut vm, utf16_string(text).as_slice())!
 }
 
 fn (mut state JSONStringifyState) indent(mut vm VM, depth int) ! {
@@ -101,7 +101,7 @@ fn (mut state JSONStringifyState) indent(mut vm VM, depth int) ! {
 // QuoteJSONString: valid pairs remain UTF-16, lone surrogates become \uXXXX.
 fn (mut state JSONStringifyState) quote(mut vm VM, text Utf16String) ! {
 	state.ascii(mut vm, '"')!
-	units := text.data
+	units := text.as_slice()
 	mut index := 0
 	mut start := 0
 	mut next_budget_check := 0
@@ -144,7 +144,7 @@ fn (mut state JSONStringifyState) serialize_value(mut vm VM, value Value) !bool 
 	if value.is_boolean() { state.ascii(mut vm, if value.as_bool() { 'true' } else { 'false' })!; return true }
 	if value.is_string() { state.quote(mut vm, value.as_string().utf16)!; return true }
 	if value.is_number() {
-		state.ascii(mut vm, if math.is_nan(value.number) || math.is_inf(value.number, 0) { 'null' } else { format_f64_value(value.number) })!
+		state.ascii(mut vm, if math.is_nan(value.as_double()) || math.is_inf(value.as_double(), 0) { 'null' } else { format_f64_value(value.as_double()) })!
 		return true
 	}
 	if !value.is_object() || value.is_function() { return false }

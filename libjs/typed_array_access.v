@@ -44,6 +44,6 @@ pub fn typed_array_prototype_length_getter(mut vm VM, prototypes PrimitiveObject
 pub fn typed_array_prototype_to_string_tag_getter(mut vm VM) !Value {
 	receiver := vm.this_value()
 	if !receiver.is_object() { return js_undefined() }
-	array := receiver.as_object().typed_array or { return js_undefined() }
+	array := receiver.as_object().exotic_object_slots().typed_array or { return js_undefined() }
 	return Value.from_string(vm.create_string_from_str(array.kind.typed_array_name()))
 }

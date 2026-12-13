@@ -46,15 +46,16 @@ fn test_source_unchecked_ascii_retains_short_and_long_storage_and_raw_wtf8_bytes
 }
 
 fn test_source_unchecked_ascii_stale_internal_units_cannot_reuse_raw_bytes() {
-	mut text := utf16_string_from_ascii_without_validation([u8(0xff), 0])
-	text.data[0] = 0xd800
+	text := utf16_string_from_ascii_without_validation([u8(0xff), 0])
+	mut units := text.as_slice()
+	units[0] = 0xd800
 	assert !text.has_ascii_storage()
 	assert !text.has_short_ascii_storage()
 	assert text.str().bytes() == [u8(0xed), 0xa0, 0x80, 0]
 	copy := text.clone()
 	assert !copy.has_ascii_storage()
 	assert copy.str() == text.str()
-	text.data[0] = u16(`A`)
+	units[0] = u16(`A`)
 	assert text.has_ascii_storage()
 	assert text.str() == 'A\x00'
 	assert text.clone().str() == text.str()
@@ -65,13 +66,14 @@ fn test_source_unchecked_ascii_stale_internal_units_cannot_reuse_raw_bytes() {
 }
 
 fn test_ascii_payload_clone_stays_independent_when_a_shallow_copy_changes_units() {
-	mut original := utf16_string_from_ascii_without_validation([u8(255), 0])
+	original := utf16_string_from_ascii_without_validation([u8(255), 0])
 	shallow := original
 	cloned := original.clone()
-	original.data[0] = u16(`A`)
+	mut units := original.as_slice()
+	units[0] = u16(`A`)
 	assert shallow.str() == 'A\x00'
 	assert cloned.str().bytes() == [u8(255), 0]
 	assert cloned.code_units() == [u16(char(u8(255))), 0]
 	assert utf16_string_from_ascii_without_validation([]u8{}).str() == ''
-	assert sizeof(Utf16String) <= sizeof([]u16) + sizeof(voidptr)
+	assert sizeof(Utf16String) <= 2 * sizeof(voidptr) + sizeof(int)
 }

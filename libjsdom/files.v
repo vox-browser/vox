@@ -13,7 +13,7 @@ fn file_options(mut vm libjs.VM, value libjs.Value) !fileapi.FilePropertyBag {
 	if ending !in ['transparent', 'native'] { return vm.throw_error(.type_error, 'Invalid File endings') }
 	modified_value := text_encoding_member(mut vm, value, 'lastModified')!
 	modified := if modified_value.is_undefined() { ?i64(none) } else {
-		number := modified_value.to_number(mut vm)!.number
+		number := modified_value.to_number(mut vm)!.as_double()
 		?i64(i64(webidl.convert_to_int(webidl.number_value(number), 64, true, .no, .no)!))
 	}
 	type_value := text_encoding_member(mut vm, value, 'type')!

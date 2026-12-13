@@ -418,9 +418,7 @@ fn append_typed_stacking_context(context_index int, contexts []LayoutDebugStacki
 	}
 	z_index := if value := layout_debug_used_z_index(node) { value.str() } else { 'auto' }
 	mut line := '${' '.repeat(depth)}SC for ${layout_debug_node_description(node)} ${layout_debug_css_rect(rect)} (z-index: ${z_index})'
-	computed := node.computed_values()
-	if computed.transformations().len > 0 || computed.rotate() != none
-		|| computed.translate() != none || computed.scale() != none {
+	if node.has_css_transform() {
 		line += ', has_transform'
 	}
 	lines << line

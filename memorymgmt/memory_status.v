@@ -2,7 +2,7 @@ module main
 
 import adblock
 import platform
-import ui2
+import ui
 import processmetrics
 import time
 
@@ -49,7 +49,7 @@ fn (mut app BrowserApp) stop_browser_memory_chrome() {
 
 fn (mut app BrowserApp) sample_browser_memory_chrome() {
 	$if vox_ui2 ? {
-		if !app.native_address_bar || !ui2.embedded_control_attached('memory') {
+		if !app.native_address_bar || !ui.embedded_control_attached('memory') {
 			app.stop_browser_memory_chrome()
 			return
 		}
@@ -60,9 +60,9 @@ fn (mut app BrowserApp) sample_browser_memory_chrome() {
 	defer { scratch.finish() }
 	label := browser_memory_snapshot().ram_label()
 	$if vox_ui2 ? {
-		if ui2.text('memory') != label { ui2.set_text('memory', label) }
+		if ui.text('memory') != label { ui.set_text('memory', label) }
 	}
-	$if linux || ui2_custom_rendering ? {
+	$if linux || ui_custom_rendering ? {
 		mut state := app.browser_ui()
 		if state.memory_label != label {
 			persistent := platform.enter_persistent()

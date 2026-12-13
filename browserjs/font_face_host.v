@@ -9,19 +9,20 @@ pub struct FontFaceHost {
 	document &dom.Document
 	computer &css.FontComputer
 mut:
-	set                 &css.FontFaceSet
-	faces               map[voidptr]&css.FontFaceObject
-	wrappers            map[voidptr]voidptr
-	set_wrapper         voidptr
-	face_factory        voidptr
-	set_cache           voidptr
-	buffer_source_view  voidptr
-	font_event_factory  voidptr
-	font_event_sequence voidptr
-	font_event_freeze   voidptr
-	font_events         map[voidptr]&css.FontFaceSetLoadEvent
-	font_event_faces    map[voidptr]voidptr
-	closed              bool
+	set                   &css.FontFaceSet
+	faces                 map[voidptr]&css.FontFaceObject
+	wrappers              map[voidptr]voidptr
+	set_wrapper           voidptr
+	face_factory          voidptr
+	set_cache             voidptr
+	set_cache_initialized bool
+	buffer_source_view    voidptr
+	font_event_factory    voidptr
+	font_event_sequence   voidptr
+	font_event_freeze     voidptr
+	font_events           map[voidptr]&css.FontFaceSetLoadEvent
+	font_event_faces      map[voidptr]voidptr
+	closed                bool
 }
 
 pub fn FontFaceHost.create(document &dom.Document) &FontFaceHost {
@@ -58,8 +59,21 @@ pub fn font_face_bootstrap() string {
  Object.defineProperty(FontFaceSet.prototype,"clear",{value:function clear(){return call("set:clear",this);},enumerable:true,writable:true,configurable:true});
  for(const method of ["load","check"]){Object.defineProperty(FontFaceSet.prototype,method,{value:function(font,text=" "){try{if(arguments.length<1)throw new TypeError("FontFaceSet."+method+" requires one argument");return call("set:"+method,this,[font,text]);}catch(error){if(method==="load")return apply(reject,PromiseIntrinsic,[error]);throw error;}},enumerable:true,writable:true,configurable:true});}
  const entries=new Set(),methods={keys:Set.prototype.keys,values:Set.prototype.values,entries:Set.prototype.entries,forEach:Set.prototype.forEach};
- for(const method of ["keys","values","entries"])Object.defineProperty(FontFaceSet.prototype,method,{value:function(){call("set:brand",this);return apply(methods[method],entries,[]);},enumerable:true,writable:true,configurable:true});
- Object.defineProperty(FontFaceSet.prototype,"forEach",{value:function forEach(callback,thisArg){call("set:brand",this);if(typeof callback!=="function")throw new TypeError("Callback is not callable");const set=this;return apply(methods.forEach,entries,[function(value){apply(callback,thisArg,[value,value,set]);}]);},enumerable:true,writable:true,configurable:true});
+ for(const method of ["keys","values","entries"]){
+  Object.defineProperty(FontFaceSet.prototype,method,{value:function(){
+   call("set:enumerate",this);
+   return apply(methods[method],entries,[]);
+  },enumerable:true,writable:true,configurable:true});
+ }
+ Object.defineProperty(FontFaceSet.prototype,"forEach",{value:function forEach(callback,thisArg){
+  if(typeof callback!=="function"){
+   call("set:brand",this);
+   throw new TypeError("Callback is not callable");
+  }
+  call("set:enumerate",this);
+  const set=this;
+  return apply(methods.forEach,entries,[function(value){apply(callback,thisArg,[value,value,set]);}]);
+ },enumerable:true,writable:true,configurable:true});
  Object.defineProperty(FontFaceSet.prototype,Symbol.iterator,{value:FontFaceSet.prototype.values,writable:true,configurable:true});
  Object.defineProperty(FontFaceSet.prototype,Symbol.toStringTag,{value:"FontFaceSet",configurable:true});
  for(const name of ["loading","loadingdone","loadingerror"]){Object.defineProperty(FontFaceSet.prototype,"on"+name,{get:function(){return call("set:handler:get",this,[name]);},set:function(value){call("set:handler:set",this,[name,value]);},enumerable:true,configurable:true});}

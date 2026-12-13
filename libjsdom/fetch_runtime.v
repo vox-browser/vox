@@ -4,12 +4,14 @@ module libjsdom
 import fetch
 import libjs
 import platform
+import sync.stdatomic
 
 @[heap]
 struct DocumentFetchOperation {
 	host &Host
 	request &fetch.RequestObject
 	capability &libjs.JSPromiseCapability
+	trace_id u64
 mut:
 	controller &fetch.FetchController = unsafe { nil }
 	response ?&fetch.Response
@@ -34,6 +36,7 @@ pub fn (mut host Host) install_fetch(client fetch.RequestClient, transport &fetc
 	defer { platform.leave_persistent(persistent) }
 	host.fetch_client, host.fetch_transport = client, transport
 	host.install_fetch_objects()!
+	initialize_document_fetch_trace()
 	mut global := host.realm.global_object_record()
 	host.method_attributes(mut global, 'fetch', 1, fn [host] (mut vm libjs.VM) !libjs.Value {
 		host.require_open(mut vm)!
@@ -42,14 +45,25 @@ pub fn (mut host Host) install_fetch(client fetch.RequestClient, transport &fetc
 		mut owner := unsafe { &Host(host) }
 		owner.release_retired_fetch_aborts()
 		capability := libjs.new_promise_capability(mut vm, libjs.Value.from_object(host.realm.promise_constructor_record()))!
-		if vm.argument_count() < 1 { owner.settle_fetch_error(capability, error('TypeError: fetch requires an input')); return capability.promise }
-		request, _ := host.fetch_request(mut vm, vm.argument(0), vm.argument(1), none) or { owner.settle_fetch_error(capability, err); return capability.promise }
+		trace_id := if document_fetch_trace_path != '' { stdatomic.add_u64(&document_fetch_trace_id_, 1) } else { u64(0) }
+		trace_document_fetch(trace_id, .called, '', 0)
+		if vm.argument_count() < 1 {
+			trace_document_fetch(trace_id, .request_rejected, '', 0)
+			owner.settle_fetch_error(capability, error('TypeError: fetch requires an input'))
+			return capability.promise
+		}
+		request, _ := host.fetch_request(mut vm, vm.argument(0), vm.argument(1), none, trace_id) or {
+			trace_document_fetch(trace_id, .request_rejected, '', 0)
+			owner.settle_fetch_error(capability, err)
+			return capability.promise
+		}
 		if request.signal().aborted() {
+			trace_document_fetch(trace_id, .aborted, '', 0)
 			reason := owner.abort_reason_value(mut vm, request.signal().reason().as_webidl_value()!)!
 			owner.settle_fetch_promise(capability, reason, true)
 			return capability.promise
 		}
-		mut operation := &DocumentFetchOperation{host: owner, request: request, capability: capability}
+		mut operation := &DocumentFetchOperation{host: owner, request: request, capability: capability, trace_id: trace_id}
 		owner.fetch_operations << operation
 		owner.fetch_signal_operations[voidptr(operation)] = operation
 		operation.install_abort()
@@ -61,14 +75,16 @@ pub fn (mut host Host) install_fetch(client fetch.RequestClient, transport &fetc
 				if owner.closed || current.finished || current.network_finished || current.aborted { return }
 				current.settled = true
 				if response.is_network_error() {
+					trace_document_fetch(current.trace_id, .network_error, '', 0)
 					owner.settle_fetch_error(current.capability, error('TypeError: ' + (response.network_error_message or { 'Failed to fetch' })))
 					current.finish()
 					return
 				}
+				trace_document_fetch(current.trace_id, .response, '', response.status)
 				persistent := platform.enter_persistent()
 				defer { platform.leave_persistent(persistent) }
 				current.response = response
-				value := owner.wrap_response(fetch.ResponseObject.from_response(response, .immutable), none)
+				value := owner.wrap_traced_fetch_response(fetch.ResponseObject.from_response(response, .immutable), current.trace_id)
 				owner.settle_fetch_promise(current.capability, value, false)
 			}
 			process_response_end_of_body: fn [operation] (_ &fetch.Response) {
@@ -76,6 +92,7 @@ pub fn (mut host Host) install_fetch(client fetch.RequestClient, transport &fetc
 				current.finish()
 			}
 		})
+		trace_document_fetch(trace_id, .dispatched, '', 0)
 		operation.controller = fetch.fetch(request.internal_request(), algorithms, host.fetch_transport, .no)
 		// A transport callback can reenter the host before fetch() returns its
 		// controller. Apply cancellation that arrived during that interval.
@@ -114,7 +131,7 @@ fn (mut host Host) settle_fetch_error(capability &libjs.JSPromiseCapability, err
 
 fn (mut host Host) settle_fetch_promise(capability &libjs.JSPromiseCapability, value libjs.Value, reject bool) {
 	host.invoke_fetch_callback(fn [capability, value, reject] (mut vm libjs.VM) !libjs.Value {
-		return libjs.call(mut vm, if reject { capability.reject } else { capability.resolve }, libjs.js_undefined(), [value])
+		return capability.settle_value(mut vm, reject, value)
 	})
 }
 
@@ -145,5 +162,6 @@ fn (mut host Host) close_fetch() {
 	host.release_retired_fetch_aborts()
 	host.fetch_requests.clear()
 	host.fetch_responses.clear()
+	host.fetch_response_trace_ids.clear()
 	host.fetch_wrappers.clear()
 }

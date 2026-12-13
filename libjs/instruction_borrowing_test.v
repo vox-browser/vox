@@ -19,17 +19,18 @@ fn test_dispatch_borrows_instructions_without_per_step_retained_allocations() {
 	frame.realm = vm.realm()
 	vm.push_execution_context_checked(mut frame)!
 	defer { vm.pop_execution_context() }
-	mut invocation := NativeInvocation{ vm: vm, executable: executable }
+	slots := executable.operand_slots_for(executable.operand_bases())
+	mut invocation := NativeInvocation{ vm: vm, executable: executable, operand_slots: slots }
 	for native_fallback in [false, true] {
 		frame.program_counter = 0
-		assert vm.execute_instruction(&executable.instructions[0], executable)! == 1
+		assert vm.execute_instruction(&executable.instructions[0], executable, slots)! == 1
 		before := platform.thread_arena_usage().used
 		for _ in 0 .. 100000 {
 			if native_fallback {
 				assert native_slow_step(voidptr(&invocation), 0) == 1
 			} else {
 				frame.program_counter = 0
-				assert vm.execute_instruction(&executable.instructions[0], executable)! == 1
+				assert vm.execute_instruction(&executable.instructions[0], executable, slots)! == 1
 			}
 		}
 		growth := platform.thread_arena_usage().used - before

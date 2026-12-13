@@ -48,6 +48,136 @@ fn test_native_layout_pass_retirement_keeps_copied_lazy_text_geometry() {
 	assert dom.collect_visual_lines(unsafe { &dom.Text(node) }).len > expected.len
 }
 
+fn test_retired_text_projection_keeps_its_lines_when_the_live_tree_is_reindexed() {
+	$if !prealloc { return }
+	mut document := native_retirement_test_document('<!doctype html><div id="before"></div><section style="display:flow-root;width:140px"><p id="text">This text wraps onto several lines inside the retained block.</p></section>')
+	defer { native_retirement_test_close(mut document) }
+	_ = run_document_layout(document, 320, 300)?
+	initial := document_layout_result(document)?
+	text := document.get_element_by_id('text')?.as_node().first_child()?
+	mirror := text.layout_node()?
+	copied := *mirror
+	typed := unsafe { &Node(mirror.real_layout_handle()) }
+	expected := collect_uncached_dom_visual_lines(typed, initial.state)
+	assert expected.len > 1
+
+	mut before := document.get_element_by_id('before')?
+	before.set_inner_html('<p>New preceding block</p><p>Another preceding block</p>')!
+	document.update_layout(.debugging)
+	current := document_layout_result(document)?
+	assert text.layout_node()?.real_layout_handle() == voidptr(typed)
+	assert initial.state.used_values_store.pages.len == 0
+
+	// An in-place rebuild may preserve indexes. Reassign them in tree order,
+	// as a full tree assembly with retained branches would.
+	_ = assign_layout_indexes(current.root)
+	owner := typed.containing_block()?
+	assert owner.layout_index() != expected[0].owner_paintable
+	actual := copied.visual_lines()
+	assert actual.len == expected.len
+	matches := actual == expected
+	assert matches, 'retired projection should keep its old lines, caret stops and owner index'
+}
+
+fn test_streamed_inline_geometry_matches_rebuilt_layout_after_each_read() {
+	$if !prealloc { return }
+	markup := '<!doctype html><style>body{margin:0}#reply{width:132px;display:flow-root;font:16px/20px monospace}</style><div id="before"></div><div id="host" style="display:flex"> <p id="reply"><span id="inline">Reply: <b id="chunk">first</b></span><a id="empty"></a></p> </div>'
+	mut retained := native_retirement_test_document(markup)
+	defer { native_retirement_test_close(mut retained) }
+	mut rebuilt := native_retirement_test_document(markup)
+	defer { native_retirement_test_close(mut rebuilt) }
+	_ = run_document_layout(retained, 360, 300)?
+	_ = run_document_layout(rebuilt, 360, 300)?
+	retained_inline := retained.get_element_by_id('inline')?
+	rebuilt_inline := rebuilt.get_element_by_id('inline')?
+	retained_chunk := retained.get_element_by_id('chunk')?
+	rebuilt_chunk := rebuilt.get_element_by_id('chunk')?
+	mut retained_host := retained.get_element_by_id('host')?
+	mut rebuilt_host := rebuilt.get_element_by_id('host')?
+	mut retained_text := retained_chunk.as_node().first_child()?.as_character_data()?
+	mut rebuilt_text := rebuilt_chunk.as_node().first_child()?.as_character_data()?
+	initial_lines := retained_chunk.get_client_rects().len
+	for index, chunk in [' streamed words', ' with more wrapped text', ' and a final chunk'] {
+		previous := document_layout_result(retained)?.state
+		retained_text.append_data(chunk)!
+		rebuilt_text.append_data(chunk)!
+		if index == 1 {
+			mut before := retained.get_element_by_id('before')?
+			mut control_before := rebuilt.get_element_by_id('before')?
+			before.set_inner_html('<p>A preceding block</p>')!
+			control_before.set_inner_html('<p>A preceding block</p>')!
+			retained_host.set_attribute_value('style', 'display:grid')
+			rebuilt_host.set_attribute_value('style', 'display:grid')
+		}
+		rebuilt.set_needs_full_layout_tree_update(true)
+		for elements in [[retained_inline, rebuilt_inline], [retained_chunk, rebuilt_chunk]] {
+			actual_bounds := elements[0].get_bounding_client_rect()
+			control_bounds := elements[1].get_bounding_client_rect()
+			assert actual_bounds == control_bounds, 'chunk ${index}'
+			actual_rects := elements[0].get_client_rects()
+			control_rects := elements[1].get_client_rects()
+			matches := actual_rects == control_rects
+			assert matches, 'inline client rectangles after chunk ${index}'
+			assert elements[0].as_node().layout_node()?.paintables_.len == elements[1].as_node().layout_node()?.paintables_.len
+		}
+		assert voidptr(document_layout_result(retained)?.state) != voidptr(previous)
+		assert previous.used_values_store.layout_pass_arena == unsafe { nil }
+		host := unsafe { &Node(retained_host.as_node().layout_node()?.real_layout_handle()) }
+		mut skipped_runs := 0
+		for child in host.children() {
+			if can_skip_anonymous_text_run(child) {
+				assert child.dom_layout_node_ != unsafe { nil }
+				assert child.dom_layout_node_.paintables_.len == 0
+				skipped_runs++
+			}
+		}
+		assert skipped_runs > 0
+	}
+	assert retained_chunk.get_client_rects().len > initial_lines
+}
+
+fn test_native_block_snapshot_storage_follows_reused_layout() {
+	$if !prealloc { return }
+	mut document := native_retirement_test_document('<!doctype html><div id="changed"></div><section id="stable" style="overflow:hidden;width:180px"><p id="wrapped">Several unchanged words wrap onto lines inside this isolated block.</p></section>')
+	defer { native_retirement_test_close(mut document) }
+	_ = run_document_layout(document, 400, 300) or { panic('missing layout') }
+	initial := document_layout_result(document) or { panic('missing initial layout') }
+	mut stable := document.get_element_by_id('stable') or { panic('missing section') }
+	stable_mirror := stable.as_node().layout_node() or { panic('missing section layout') }
+	key := u64(stable_mirror.real_layout_handle())
+	cache := initial.state.block_layouts_[key] or { panic('missing block snapshot') }
+	storage := cache.snapshot_storage
+	assert storage != unsafe { nil }
+	assert storage.arena.contains(cache.inputs.data)
+	assert storage.arena.contains(cache.values.data)
+	wrapped := document.get_element_by_id('wrapped') or { panic('missing paragraph') }
+	text := wrapped.as_node().first_child() or { panic('missing text') }
+	mirror := text.layout_node() or { panic('missing text layout') }
+	assert mirror.visual_lines_provider_ != unsafe { nil }
+	reused_copy := *mirror
+	retired_copy := *mirror
+	typed := unsafe { &Node(mirror.real_layout_handle()) }
+	expected := collect_uncached_dom_visual_lines(typed, initial.state)
+	assert expected.len > 1
+
+	mut changed := document.get_element_by_id('changed') or { panic('missing preceding element') }
+	changed.set_inner_html('<p>Expanded preceding block</p>') or { panic(err) }
+	document.update_layout(.debugging)
+	updated := document_layout_result(document) or { panic('missing updated layout') }
+	reused := updated.state.block_layouts_[key] or { panic('missing reused snapshot') }
+	assert initial.state.used_values_store.layout_pass_arena == unsafe { nil }
+	assert voidptr(reused) == voidptr(cache)
+	assert storage.arena.usage().used > 0
+	assert reused_copy.visual_lines() == expected
+
+	changed.set_inner_html('') or { panic(err) }
+	stable.set_attribute_value('style', 'overflow:hidden;width:60px')
+	document.update_layout(.debugging)
+	assert storage.arena.usage().capacity == 0
+	assert retired_copy.visual_lines() == expected
+	assert dom.collect_visual_lines(unsafe { &dom.Text(text) }).len > expected.len
+}
+
 fn test_native_child_deactivation_retires_its_publisher_before_losing_the_handle() {
 	$if !prealloc { return }
 	mut parent := native_retirement_test_document('<!doctype html><iframe id="frame" style="width:180px;height:80px"></iframe>')

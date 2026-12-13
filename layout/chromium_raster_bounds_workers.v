@@ -17,7 +17,7 @@ struct RecordedRasterBound {
 // Slots belong to the same scene as the projected commands. Clip intersection
 // still uses the root-scroll policy chosen by the layer planner.
 struct RecordedRasterBounds {
-	paint_order voidptr
+	stacking_context voidptr
 	revision u64
 mut:
 	slots []RecordedRasterBound
@@ -32,7 +32,7 @@ fn recorded_chromium_raster_bounds(result &DocumentLayoutResult, commands []Pain
 		if recording := display_list_recording(result.display_list) {
 			bounds := &recording.geometry.raster_bounds
 			if recording.commands.data == commands.data && bounds.slots.len == commands.len
-				&& bounds.paint_order == result.paint_order.data
+				&& bounds.stacking_context == voidptr(result.stacking_context)
 				&& bounds.revision == result.document.paint_content_revision() {
 				return bounds.slots
 			}

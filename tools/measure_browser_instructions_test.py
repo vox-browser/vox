@@ -284,10 +284,12 @@ class ChromeDirectLaunchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn('positive --chrome-outer-window-height', result.stderr)
 
-    def assert_full_capture(self, direct, settle_seconds=0, custom_readiness=False, readiness_error=False):
+    def assert_full_capture(self, direct, settle_seconds=0, custom_readiness=False,
+                            readiness_error=False, ready_selector=None):
         with tempfile.TemporaryDirectory() as directory:
             args = self.args(directory, direct=direct)
             args.settle_seconds = settle_seconds
+            args.ready_selector = ready_selector
             if custom_readiness:
                 args.chrome_readiness_expression = 'custom readiness'
             state = dict(ready='complete', textLength=2022, sprites=21,
@@ -304,8 +306,8 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                             return {'result': {'value': True}}
                         if expression == 'location.href === "about:blank" && document.readyState === "complete"':
                             return {'result': {'value': True}}
-                        if expression == 'custom readiness':
-                            readiness.append(True)
+                        if expression == 'custom readiness' or (ready_selector and 'document.querySelector(' in expression):
+                            readiness.append(expression)
                             if readiness_error:
                                 return {'exceptionDetails': {'text': 'invalid capture selector'}}
                             return {'result': {'value': json.dumps(dict(state,
@@ -367,10 +369,14 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                 self.assertEqual(counter.report.call_count, 2)
             self.assertEqual(result['instructions'], 1000, 'Primary counts must include startup')
             self.assertEqual(result['settle_seconds'], settle_seconds)
-            if custom_readiness:
+            if custom_readiness or ready_selector:
                 self.assertEqual(len(readiness), 2)
                 self.assertTrue(result['document']['captureReady'])
                 self.assertEqual(methods.count('Page.captureScreenshot'), 1)
+            if ready_selector:
+                for expression in readiness:
+                    self.assertIn(f'document.querySelector({json.dumps(ready_selector)})', expression)
+                    self.assertIn('JSON.parse(custom readiness)', expression)
             if settle_seconds:
                 self.assertLess(methods.index('Runtime.evaluate'), methods.index(('settle', settle_seconds)))
                 self.assertLess(methods.index(('settle', settle_seconds)), methods.index('Page.captureScreenshot'))
@@ -391,11 +397,21 @@ class ChromeDirectLaunchTests(unittest.TestCase):
     def test_custom_content_readiness_must_succeed_before_capture(self):
         self.assert_full_capture(direct=False, custom_readiness=True)
 
+    def test_ready_selector_also_waits_when_fixed_settlement_is_zero(self):
+        self.assert_full_capture(direct=False, custom_readiness=True,
+                                 ready_selector='time[datetime="2000-01-01"]:not(.pending)')
+
     def test_invalid_readiness_is_reported_before_capture_instead_of_polling_to_timeout(self):
         self.assert_full_capture(direct=False, custom_readiness=True, readiness_error=True)
 
 
 class CaptureEnvironmentTests(unittest.TestCase):
+    def test_ready_selector_reaches_native_capture_with_zero_delay(self):
+        args = SimpleNamespace(timeout=90, settle_seconds=0, ready_selector='time:not(.pending)')
+        env = measurement.native_capture_environment(args)
+        self.assertEqual(env['VOX_CAPTURE_READY_SELECTOR'], args.ready_selector)
+        self.assertEqual(env['LADYBIRD_SCREENSHOT_DELAY_SECONDS'], '0.0')
+
     def test_uninstrumented_run_removes_even_empty_native_getenv_controls(self):
         args = SimpleNamespace(timeout=90, settle_seconds=2, native_instruction_markers=False)
         for marker in ('', '1'):
@@ -535,11 +551,13 @@ class LinuxCaptureTests(unittest.TestCase):
             with self.subTest(backend=backend), tempfile.TemporaryDirectory() as directory:
                 args = self.args()
                 args.counter_backend = backend
+                args.ready_selector = 'main[data-ready]'
                 prefix = Path(directory) / 'capture'
                 def execute(command, **kwargs):
                     Path(kwargs['log_path']).write_text('')
                     self.assertNotIn('VOX_PROFILE_INSTRUCTIONS', kwargs['env'])
                     self.assertEqual(kwargs['env']['SCREENSHOT_SETTLE_SECONDS'], '2')
+                    self.assertEqual(kwargs['env']['VOX_CAPTURE_READY_SELECTOR'], args.ready_selector)
                     self.assertTrue(Path(kwargs['env']['VOX_PROFILE_DIR']).is_dir())
                     self.assertTrue(Path(kwargs['env']['LADYBIRD_CACHE_DIR']).is_dir())
                     Image.new('RGB', (3, 88), 'green').save(command[command.index('--screenshot') + 1])

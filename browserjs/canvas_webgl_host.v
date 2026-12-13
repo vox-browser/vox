@@ -67,7 +67,7 @@ pub fn (mut host CanvasWebGLHost) install(mut runtime Runtime) ! {
 		return native_canvas_element_identity_keys(voidptr(host), host.elements, element)
 	}, fn [mut host] (registry &CanvasElementRegistry) {
 		for key, element in host.elements { registry.set(key, element) }
-	})
+	}, index_owner: voidptr(host))
 	$if darwin || linux || windows {
 		host.install_xr(mut runtime)!
 	}
@@ -665,6 +665,13 @@ fn (mut host CanvasWebGLHost) dispatch(request map[string]json2.Any) !json2.Any 
 			}
 			return json2.Any(json2.Null{})
 		}
+		'getIndexedParameter' {
+			return host.parameter(context, context.get_indexed_parameter(wg_u32(wg_arg(args, 0)), wg_u32(wg_arg(args, 1))))
+		}
+		'isQuery' {
+			host.validate_resource(wg_arg(args, 0), 'query', true)!
+			return json2.Any(context.is_query(host.queries[wg_handle(wg_arg(args, 0))] or { none }))
+		}
 		'deleteQuery' {
 			host.validate_resource(wg_arg(args, 0), 'query', true)!
 			mut argument_0 := ?&webgl.WebGLQuery(none)
@@ -682,6 +689,10 @@ fn (mut host CanvasWebGLHost) dispatch(request map[string]json2.Any) !json2.Any 
 		'bindSampler' {
 			host.validate_resource(wg_arg(args, 1), 'sampler', true)!
 			context.bind_sampler(wg_u32(wg_arg(args, 0)), host.samplers[wg_handle(wg_arg(args, 1))] or { none })
+		}
+		'isSampler' {
+			host.validate_resource(wg_arg(args, 0), 'sampler', true)!
+			return json2.Any(context.is_sampler(host.samplers[wg_handle(wg_arg(args, 0))] or { none }))
 		}
 		'samplerParameteri' {
 			host.validate_resource(wg_arg(args, 0), 'sampler', false)!
@@ -734,6 +745,10 @@ fn (mut host CanvasWebGLHost) dispatch(request map[string]json2.Any) !json2.Any 
 		'bindTransformFeedback' {
 			host.validate_resource(wg_arg(args, 1), 'transform_feedback', true)!
 			context.bind_transform_feedback(wg_u32(wg_arg(args, 0)), host.transform_feedbacks[wg_handle(wg_arg(args, 1))] or { none })
+		}
+		'isTransformFeedback' {
+			host.validate_resource(wg_arg(args, 0), 'transform_feedback', true)!
+			return json2.Any(context.is_transform_feedback(host.transform_feedbacks[wg_handle(wg_arg(args, 0))] or { none }))
 		}
 		'beginTransformFeedback' {
 			context.begin_transform_feedback(wg_u32(wg_arg(args, 0)))

@@ -461,9 +461,18 @@ fn dom_style_value_to_css_text(value &dom.StyleValue) string {
 	return value.css_text
 }
 
+// https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle
+fn element_exposes_computed_style(element &dom.Element) bool {
+	if !element.is_connected() {
+		return false
+	}
+	return element.as_node().shadow_including_root().document().get_browsing_context() != none
+}
+
 fn css_style_properties_length(properties &CSSStyleProperties) int {
 	if properties.is_computed() {
-		if properties.owner_node == none {
+		owner := properties.owner_node or { return 0 }
+		if !element_exposes_computed_style(owner.element()) {
 			return 0
 		}
 		return number_of_longhand_properties + properties.computed_custom_property_names().len
@@ -486,6 +495,12 @@ fn parse_custom_property_components(values []ComponentValue, original_text strin
 	return dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_with_original_source_text(values, original_text)))
 }
 
+fn custom_property_declaration_values_equal(left &dom.StyleValue, right &dom.StyleValue) bool {
+	left_value := typed_style_value_logic_from_dom(left) or { return false }
+	right_value := typed_style_value_logic_from_dom(right) or { return false }
+	return left_value.equals(right_value)
+}
+
 fn cssom_style_property_as_style_property(property CSSStyleProperty) ?StyleProperty {
 	property_id := property_id_from_string(property.name) or { return none }
 	value := property.style_value or {
@@ -500,8 +515,7 @@ fn cssom_style_property_as_style_property(property CSSStyleProperty) ?StylePrope
 }
 
 fn (mut properties CSSStyleProperties) clear_typed_properties_cache() {
-	properties.typed_properties_cache_ = none
-	properties.typed_importance_mask_ = 0
+	properties.typed_properties_cache_ = unsafe { nil }
 }
 
 fn cssom_expanded_longhands_for_shorthand(shorthand PropertyID) []PropertyID {
@@ -966,7 +980,7 @@ pub fn (properties &CSSStyleProperties) get_property(property_id PropertyID) ?St
 
 fn computed_custom_property_for_cssom(owner dom.AbstractElement, name string) ?&dom.CSSStyleValue_ {
 	element := owner.element()
-	if element.as_node().is_connected() && owner.document().get_browsing_context() != none {
+	if element_exposes_computed_style(element) {
 		mut document := unsafe { &dom.Document(owner.document()) }
 		mut computer := css_style_computer_for(document)
 		if document.element_needs_style_update(element) { document.update_style() }
@@ -1001,6 +1015,9 @@ pub fn (properties &CSSStyleProperties) custom_property(custom_property_name str
 	properties.ensure_declarations_parsed()
 	if properties.is_computed() {
 		owner := properties.owner_node or { return none }
+		if !element_exposes_computed_style(owner.element()) {
+			return none
+		}
 		value := computed_custom_property_for_cssom(owner, custom_property_name) or {
 			initial_value := computed_registered_initial_value(owner, custom_property_name) or { return none }
 			return StyleProperty{
@@ -1065,13 +1082,22 @@ pub fn (mut properties CSSStyleProperties) set_property_internal(property Proper
 	}
 
 	if property.is_custom_property() {
-		if !is_valid_optional_declaration_value(parse_component_values_for_value_logic(value)) {
+		components := parse_component_values_for_value_logic(value)
+		if !is_valid_optional_declaration_value(components) {
 			return
 		}
+		parsed_value := parse_custom_property_components(components, value)
+		important := if priority.len != 0 { Important.yes } else { Important.no }
+		if existing := properties.custom_properties[property.name()] {
+			if existing.important == important
+				&& custom_property_declaration_values_equal(existing.value, parsed_value) {
+				return
+			}
+		}
 		properties.custom_properties[property.name()] = StyleProperty{
-			important: if priority.len != 0 { Important.yes } else { Important.no }
+			important: important
 			property_id: .color
-			value: parse_custom_property_value(value)
+			value: parsed_value
 		}
 		properties.update_style_attribute()
 		properties.invalidate_owners(.style_sheet_changed)
@@ -1144,7 +1170,12 @@ pub fn (mut properties CSSStyleProperties) set_property_style_value(property Pro
 	}
 
 	if property.is_custom_property() {
-		properties.custom_properties.delete(property.name())
+		if existing := properties.custom_properties[property.name()] {
+			if existing.important == .no
+				&& custom_property_declaration_values_equal(existing.value, style_value) {
+				return
+			}
+		}
 		properties.custom_properties[property.name()] = StyleProperty{
 			property_id: .color
 			value: unsafe { style_value }
@@ -1428,13 +1459,10 @@ pub fn (properties &CSSStyleProperties) get_direct_property(property PropertyNam
 	if properties.is_computed() {
 		owner := properties.owner_node or { return none }
 		element := owner.element()
-		if !element.is_connected() {
+		if !element_exposes_computed_style(element) {
 			return none
 		}
 		mut document := unsafe { &dom.Document(owner.document()) }
-		if document.get_browsing_context() == none {
-			return none
-		}
 
 		// Ensure Document::update_style() reaches the translated StyleComputer.
 		mut style_computer := css_style_computer_for(document)
@@ -1498,11 +1526,15 @@ pub fn (properties &CSSStyleProperties) get_direct_property(property PropertyNam
 				}
 				return StyleProperty{property_id:property_id,value:cssom_resolved_border_width(computed, property_id, style_id)}
 			}
+			if property_id in [.filter, .backdrop_filter] {
+				return StyleProperty{property_id: property_id,
+					value: cssom_resolve_filter_style_value(property_id, value, ColorResolutionContext.for_computed_properties(computed, document))}
+			}
 			if property_id in [.background_color, .border_bottom_color, .border_left_color, .border_right_color,
 				.border_top_color, .caret_color, .color, .column_rule_color, .outline_color,
 				.text_decoration_color, .webkit_text_fill_color] {
 				return StyleProperty{property_id:property_id,
-					value:cssom_resolve_color_style_value(value, ColorResolutionContext.for_computed_properties(computed, document))}
+					value:cssom_resolve_color_property(property_id, value, ColorResolutionContext.for_computed_properties(computed, document))}
 			}
 			if property_id == .column_rule_width {
 				return StyleProperty{property_id:property_id,value:StyleComputer.compute_border_or_outline_width(value,document.device_pixels_per_css_pixel(),ComputationContext{})}
@@ -1622,6 +1654,35 @@ fn style_value_logic_for_length_percentage(value LengthPercentage) StyleValue {
 		return StyleValue(LengthStyleValue.create(value.length()))
 	}
 	return StyleValue(value.calculated())
+}
+
+fn cssom_resolve_color_property(property_id PropertyID, style_value &dom.StyleValue, context ColorResolutionContext) &dom.StyleValue {
+	// Retain auto in computed property storage so inheritance resolves it
+	// against the child's color; CSSOM exposes the used caret color.
+	if property_id == .caret_color && computed_interpolation_style_value_keyword(style_value) or { Keyword.invalid } == .auto {
+		return dom_style_value_from_value_logic(StyleValue(ColorStyleValue.create_from_color(context.current_color or { Color.black() }, .legacy, none)))
+	}
+	return cssom_resolve_color_style_value(style_value, context)
+}
+
+fn cssom_resolve_filter_style_value(property_id PropertyID, style_value &dom.StyleValue, context ColorResolutionContext) &dom.StyleValue {
+	typed := style_value_logic_from_dom(property_id, style_value) or { return unsafe { style_value } }
+	if typed !is FilterValueListStyleValue { return unsafe { style_value } }
+	mut filters := []FilterStyleValue{cap: typed.size()}
+	for filter_value in typed.filter_value_list() {
+		if filter_value is FilterOperationDropShadow {
+			color := filter_value.color or { StyleValue(KeywordStyleValue.create(.currentcolor)) }
+			resolved := cssom_resolve_color_style_value(dom_style_value_from_value_logic(color), context)
+			filters << FilterStyleValue(FilterOperationDropShadow{
+				...filter_value
+				radius: filter_value.radius or { StyleValue(LengthStyleValue.create(Length.make_px(0))) }
+				color: style_value_logic_from_dom(.color, resolved) or { color }
+			})
+		} else {
+			filters << filter_value
+		}
+	}
+	return dom_style_value_from_value_logic(StyleValue(FilterValueListStyleValue.create(filters)))
 }
 
 fn cssom_resolve_color_style_value(style_value &dom.StyleValue, context ColorResolutionContext) &dom.StyleValue {
@@ -1883,9 +1944,13 @@ pub fn (properties &CSSStyleProperties) style_value_for_computed_property(layout
 	inset := computed.length_box(.left, .top, .right, .bottom, LengthPercentageOrAuto.make_auto())
 
 	match property_id {
+		.filter, .backdrop_filter {
+			value := computed.property(property_id, .yes) or { return none }
+			return cssom_resolve_filter_style_value(property_id, value, color_resolution_context_for_layout_node(layout_node))
+		}
 		.background_color, .border_bottom_color, .border_left_color, .border_right_color, .border_top_color, .caret_color, .color, .column_rule_color, .outline_color, .text_decoration_color, .webkit_text_fill_color {
 			value := computed.property(property_id, .yes) or { return none }
-			return cssom_resolve_color_style_value(value, color_resolution_context_for_layout_node(layout_node))
+			return cssom_resolve_color_property(property_id, value, color_resolution_context_for_layout_node(layout_node))
 		}
 		.box_shadow {
 			return cssom_style_value_for_shadow(.normal, computed.box_shadow(layout_node))
@@ -2058,17 +2123,6 @@ pub fn (properties &CSSStyleProperties) style_value_for_computed_property(layout
 		.border_top_width {
 			return cssom_resolved_border_width(computed, .border_top_width, .border_top_style)
 		}
-		.contain {
-			containment := computed.contain()
-			if containment.layout_containment && containment.style_containment && containment.paint_containment {
-				if containment.size_containment {
-					return dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.strict)))
-				}
-				if !containment.inline_size_containment {
-					return dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.content)))
-				}
-			}
-		}
 		.letter_spacing {
 			if computed.letter_spacing().to_double() == 0 {
 				return dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.normal)))
@@ -2192,8 +2246,15 @@ pub fn (properties &CSSStyleProperties) get_property_priority(property_name stri
 fn (properties &CSSStyleProperties) invalidate_owners(reason StyleInvalidationReason) {
 	mapped_reason := css_style_declarations_to_dom_invalidation_reason(reason)
 	if owner_node := properties.owner_node {
+		// Inline declarations feed no selector (the `style` attribute's own
+		// change carries `[style]` plans), so only their element recomputes.
+		// The style walk takes inherited values, display, writing direction
+		// and custom properties to the descendants that depend on them. A
+		// whole-subtree pass made each inline write during a refit (YouTube's
+		// consent dialog) cascade its ~650 descendants again.
 		mut node := unsafe { &dom.Node(owner_node.element()) }
-		node.invalidate_style(mapped_reason)
+		node.invalidate_style_with_properties(mapped_reason, []dom.InvalidationProperty{},
+			dom.StyleInvalidationOptions{ invalidate_self: true })
 	}
 	if parent_rule := properties.parent_rule {
 		if parent_style_sheet := parent_rule.parent_style_sheet {
@@ -2242,8 +2303,19 @@ fn reify_serialized_style_map_value(property PropertyNameAndID, serialized_value
 	}
 }
 
+// Disconnected elements have no computed style, including registered custom
+// properties. Declaration-backed maps remain available independently of a tree.
+fn (property_map &StylePropertyMapReadOnly) computed_style_is_disconnected() bool {
+	if element := property_map.element {
+		return !element.element().is_connected()
+	}
+	return false
+}
+
 // https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-get
 pub fn (mut property_map StylePropertyMapReadOnly) get(property_name string) ?CSSStyleValue {
+	if property_map.computed_style_is_disconnected() { return none }
+
 	// The get(property) method, when called on a StylePropertyMapReadOnly this, must perform the following steps:
 
 	// 1. If property is not a custom property name string, set property to property ASCII lowercased.
@@ -2280,6 +2352,8 @@ pub fn (mut property_map StylePropertyMapReadOnly) get(property_name string) ?CS
 
 // https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-getall
 pub fn (mut property_map StylePropertyMapReadOnly) get_all(property_name string) []CSSStyleValue {
+	if property_map.computed_style_is_disconnected() { return []CSSStyleValue{} }
+
 	// The getAll(property) method, when called on a StylePropertyMap this, must perform the following steps:
 
 	// 1. If property is not a custom property name string, set property to property ASCII lowercased.
@@ -2321,6 +2395,8 @@ pub fn (mut property_map StylePropertyMapReadOnly) get_all(property_name string)
 
 // https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-has
 pub fn (mut property_map StylePropertyMapReadOnly) has(property_name string) bool {
+	if property_map.computed_style_is_disconnected() { return false }
+
 	// The has(property) method, when called on a StylePropertyMapReadOnly this, must perform the following steps:
 
 	// 1. If property is not a custom property name string, set property to property ASCII lowercased.
@@ -2353,6 +2429,8 @@ pub fn (mut property_map StylePropertyMapReadOnly) has(property_name string) boo
 
 // https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-size
 pub fn (property_map &StylePropertyMapReadOnly) size() u32 {
+	if property_map.computed_style_is_disconnected() { return 0 }
+
 	// The size attribute, on getting from a StylePropertyMapReadOnly this, must perform the following steps:
 
 	// 1. Return the size of the value of this's [[declarations]] internal slot.
@@ -2380,6 +2458,8 @@ pub fn (property_map &StylePropertyMapReadOnly) size() u32 {
 }
 
 pub fn (mut property_map StylePropertyMapReadOnly) get_style_value(property PropertyNameAndID) ?&dom.StyleValue {
+	if property_map.computed_style_is_disconnected() { return none }
+
 	if element := property_map.element {
 		if property.is_custom_property() {
 			value := element.get_custom_property(property.name()) or {
@@ -2536,6 +2616,11 @@ pub fn (mut property_map MutableStylePropertyMap) set(property_name string, valu
 		return error("Property '${property_name}' only accepts a single value")
 	}
 
+	// Empty input must not clear an existing declaration.
+	if values.len == 0 {
+		return error("Property '${property_name}' requires at least one value")
+	}
+
 	// 4. If any of the items in values have a non-null [[associatedProperty]] internal slot, and that slot's value is
 	//    anything other than property, throw a TypeError.
 	if any_have_non_matching_associated_property(property.name(), values) {
@@ -2550,11 +2635,6 @@ pub fn (mut property_map MutableStylePropertyMap) set(property_name string, valu
 	// 6. Let props be the value of this's [[declarations]] internal slot.
 	mut props := unsafe { &CSSStyleProperties(property_map.declaration) }
 
-	// 7. If props[property] exists, remove it.
-	// NB: The style attribute is written once, after the new value is set, so
-	//     mutation observers and attributeChangedCallback see a single change.
-	_, _ := props.remove_declarations(property)!
-
 	// 8. Let values to set be an empty list.
 	mut values_to_set := []&dom.StyleValue{}
 
@@ -2568,6 +2648,11 @@ pub fn (mut property_map MutableStylePropertyMap) set(property_name string, valu
 		values_to_set << internal_representation
 		serialized_values << serialized_text_for_internal_representation(value, internal_representation)!
 	}
+
+	// 7. Remove the old value only after all input representations and their
+	// serialized values have been validated. Failed set() calls are atomic.
+	// The style attribute is still written once after the replacement.
+	_, _ := props.remove_declarations(property)!
 
 	// 10. Set props[property] to values to set.
 	// NOTE: The property is deleted then added back so that it gets put at the end of the ordered map, which gives the

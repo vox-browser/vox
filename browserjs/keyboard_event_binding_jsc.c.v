@@ -29,9 +29,9 @@ fn (mut runtime Runtime) install_keyboard_event_binding() ! {
 	}
 	factory := runtime.evaluate_host_value(keyboard_event_bootstrap())!
 	defer { runtime.release_javascript_value(factory) }
-	mut arguments := [binding.ui_event_constructor, C.JSContextGetGlobalObject(runtime.context)]
-	arguments << functions
-	binding.keyboard_event_prototype = runtime.retain_javascript_value(runtime.call_javascript_function(factory, C.vox_jsc_JSValueMakeUndefined(runtime.context), arguments)!)!
+	mut argument_values := [binding.ui_event_constructor, C.JSContextGetGlobalObject(runtime.context)]
+	argument_values << functions
+	binding.keyboard_event_prototype = runtime.retain_javascript_value(runtime.call_javascript_function(factory, C.vox_jsc_JSValueMakeUndefined(runtime.context), argument_values)!)!
 }
 
 fn (mut runtime Runtime) keyboard_event_unsigned(value voidptr) !u32 {

@@ -53,7 +53,7 @@ fn dispatch(name string, args []string) !int {
 			println(prepare_http(if args.len > 0 { args[0] } else { compiler() })!)
 			return 0
 		}
-		'rebuild_browser' { return rebuild_command(args) }
+		'rebuild_browser' { return rebuild_command(root_dir(), args) }
 		'pre_commit_check' { return pre_commit(os.getwd()) }
 		'production_source_manifest' { return manifest_command(args) }
 		'freeze_browser_compile' { return freeze_command(args) }
@@ -62,6 +62,10 @@ fn dispatch(name string, args []string) !int {
 			return 0
 		}
 		'parallel_browser_compile' { return parallel_command(args) }
+		'prepare_parallel_v' {
+			println(prepare_parallel_v(if args.len > 0 { args[0] } else { compiler() })!)
+			return 0
+		}
 		'localize_bundle_rpaths' {
 			if args.len != 2 { return error('Expected executable and build directory') }
 			localize(args[0], args[1])!

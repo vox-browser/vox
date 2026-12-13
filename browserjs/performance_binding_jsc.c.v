@@ -37,7 +37,8 @@ pub fn (mut runtime Runtime) install_performance_binding() ! {
 	factory := runtime.evaluate_host_value(performance_binding_factory())!
 	defer { runtime.release_javascript_value(factory) }
 	global := C.JSContextGetGlobalObject(runtime.context)
-	wrapper := runtime.call_javascript_function(factory, global, [operation, global, binding.make])!
+	wrapper := runtime.call_javascript_function(factory, global, [operation, global, binding.make,
+		C.vox_jsc_JSValueMakeBoolean(runtime.context, performance.host.window_context)])!
 	runtime.bind_event_target(wrapper, unsafe { &dom.EventTarget(performance) })!
 	register_runtime_binding(mut performance_bindings_, owner, true)
 	runtime.add_close_handler(fn [owner] () { unregister_runtime_binding(mut performance_bindings_, owner) })
@@ -58,6 +59,36 @@ fn (mut runtime Runtime) performance_operation(mut binding PerformanceObserverBi
 		'string' { return runtime.binding_string(runtime.binding_dom_string(args[2])!) }
 		'now' { return C.vox_jsc_JSValueMakeNumber(runtime.context, current.now()) }
 		'timeOrigin' { return C.vox_jsc_JSValueMakeNumber(runtime.context, current.time_origin()) }
+		'timing' {
+			if !current.host.window_context { return error('PerformanceTiming requires a Window') }
+			name := runtime.binding_dom_string(args[2])!
+			timing := current.timing()
+			value := match name {
+				'navigationStart' { timing.navigation_start() }
+				'unloadEventStart' { timing.unload_event_start() }
+				'unloadEventEnd' { timing.unload_event_end() }
+				'redirectStart' { timing.redirect_start() }
+				'redirectEnd' { timing.redirect_end() }
+				'fetchStart' { timing.fetch_start() }
+				'domainLookupStart' { timing.domain_lookup_start() }
+				'domainLookupEnd' { timing.domain_lookup_end() }
+				'connectStart' { timing.connect_start() }
+				'connectEnd' { timing.connect_end() }
+				'secureConnectionStart' { timing.secure_connection_start() }
+				'requestStart' { timing.request_start() }
+				'responseStart' { timing.response_start() }
+				'responseEnd' { timing.response_end() }
+				'domLoading' { timing.dom_loading() }
+				'domInteractive' { timing.dom_interactive() }
+				'domContentLoadedEventStart' { timing.dom_content_loaded_event_start() }
+				'domContentLoadedEventEnd' { timing.dom_content_loaded_event_end() }
+				'domComplete' { timing.dom_complete() }
+				'loadEventStart' { timing.load_event_start() }
+				'loadEventEnd' { timing.load_event_end() }
+				else { return error('Unknown PerformanceTiming attribute') }
+			}
+			return C.vox_jsc_JSValueMakeNumber(runtime.context, f64(value))
+		}
 		'getHandler' { return runtime.javascript_event_handler(target, 'resourcetimingbufferfull') }
 		'setHandler' {
 			runtime.set_javascript_event_handler(target, 'resourcetimingbufferfull', args[2])!

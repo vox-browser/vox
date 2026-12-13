@@ -120,10 +120,14 @@ def main():
             row['compression_backend_verified'] = (not args.compression_library or
                 'VOX_LIBDEFLATE_PNG input=' in (directory / 'test.log').read_text())
             row['large_snapshot'] = compare(artifacts / 'large-reference.png', artifacts / 'large-candidate.png')
+            if args.compression_library:
+                row['repeated_pixel_snapshot'] = compare(artifacts / 'repeated-reference.png',
+                                                         artifacts / 'repeated-candidate.png')
             row['passed'] = (row['test_exit_code'] == 0 and len(records) == 45 and
                 {case['case'] for case in records} == set(range(45)) and
                 all(case['passed'] for case in row['cases'] + row['fallback_cases'] + row['zlib_cases']) and
                 row['compression_backend_verified'] and row['large_snapshot']['passed'] and
+                (not args.compression_library or row['repeated_pixel_snapshot']['passed']) and
                 'PASS 45 snapshot PNG pixel/profile/density cases' in (directory / 'test.log').read_text())
         result['changed_inputs'] = [str(path) for path, sha in pins.items() if digest(Path(path)) != sha]
         result['passed'] = len(result['jobs']) == 2 and all(row['passed'] for row in result['jobs'].values()) and not result['changed_inputs']

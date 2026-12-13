@@ -2,7 +2,11 @@ module layout
 
 import css
 import dom
+import os
 import platform
+import processmetrics
+
+const force_position_try_tree_scan = os.getenv('VOX_SCAN_POSITION_TRY_TREE') == '1'
 
 @[heap]
 struct PositionTryLayoutState {
@@ -22,6 +26,11 @@ mut:
 }
 
 fn commit_document_position_try_options(_ voidptr, document &dom.Document) {
+	stage := processmetrics.begin_thread_instruction_substage('layout_commit_position_try_options')
+	defer { stage.finish() }
+	// Fallback state can survive in reused boxes across layout passes and tree
+	// rebuilds, so keep this flag for the lifetime of the document.
+	if !force_position_try_tree_scan && !document.may_have_position_try_layout_state() { return }
 	if document.layout_engine_handle() == unsafe { nil } { return }
 	mut storage := document.enter_native_storage()
 	defer { storage.finish() }
@@ -273,6 +282,9 @@ fn layout_with_position_try_fallbacks(mut state LayoutState, node &Node) bool {
   if position_try_property_text(styled.computed_values(),.position_try_fallbacks) in ['', 'none'] { return false }
   value := new_position_try_layout_state()
   box.position_try_state_ = value
+  document := node.document()
+  mut mutable_document := unsafe { &dom.Document(document) }
+  mutable_document.note_position_try_layout_state()
   value
  }
  if voidptr(styled.computed_values()) != voidptr(retained.applied_layout) {

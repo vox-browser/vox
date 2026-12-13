@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import os
@@ -40,14 +41,14 @@ fn selector_short_substring_contains(haystack string, needle string, case_sensit
 				|| selector_substring_fold_byte(haystack.str[offset + last]) != last_byte } {
 				continue
 			}
-			mut matches := true
+			mut all_match := true
 			for i in 1 .. last {
 				if unsafe { selector_substring_fold_byte(haystack.str[offset + i]) != selector_substring_fold_byte(needle.str[i]) } {
-					matches = false
+					all_match = false
 					break
 				}
 			}
-			if matches { return true }
+			if all_match { return true }
 		}
 	}
 	return false

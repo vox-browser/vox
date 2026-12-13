@@ -47,15 +47,19 @@ fn (app &BrowserApp) portable_web_font_texture_key(source &layout.PaintCommand,
 	return PortableWebFontTextureKey{app.paint_generation, address, viewport, app.ctx.scale}
 }
 
-fn (mut app BrowserApp) draw_portable_web_font(source &layout.PaintCommand, command &layout.PaintCommand,
-	page_x f32, page_y f32, scroll_y f64) bool {
+fn (mut app BrowserApp) draw_portable_text(source &layout.PaintCommand, command &layout.PaintCommand,
+	page_x f32, page_y f32, scroll_y f64, web_font bool) bool {
 	scale := f64(app.ctx.scale)
 	// The existing glyph renderer works in document pixels. Move the
 	// viewport back to that coordinate space before rounding to texels.
 	viewport := portable_pixel_bounds(app.portable_device_viewport(page_y).translated(
 		painting.Point{-f64(page_x) * scale, (scroll_y - f64(page_y)) * scale}))
 	index := app.portable_raster_image_index
-	key := app.portable_web_font_texture_key(source, viewport)
+	key := if web_font {
+		app.portable_web_font_texture_key(source, viewport)
+	} else {
+		PortableWebFontTextureKey{}
+	}
 	if key.generation != 0 && index < app.portable_raster_images.len {
 		entry := app.portable_web_font_textures[index]
 		if entry.key == key {

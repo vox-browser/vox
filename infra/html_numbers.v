@@ -40,8 +40,12 @@ pub fn parse_integer_digits(input string) ?string {
 // https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-non-negative-integers
 pub fn parse_non_negative_integer_digits(input string) ?string {
 	digits := parse_integer_digits(input) or { return none }
-	if digits.len > 1 && digits[0] == `-` && digits[1] != `0` {
-		return none
+	if digits[0] == `-` {
+		for digit in digits[1..] {
+			if digit != `0` {
+				return none
+			}
+		}
 	}
 	return digits
 }

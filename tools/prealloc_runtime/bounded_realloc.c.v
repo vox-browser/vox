@@ -6,6 +6,13 @@ fn prealloc_realloc_copy_size(old_data &u8, new_size int) int {
 	if old_data == unsafe { nil } || new_size <= 0 {
 		return 0
 	}
+	$if vox_js_heap ? {
+		// Collected objects end where libgc says; never read past them.
+		collected := C.vox_js_heap_available(old_data)
+		if collected >= 0 {
+			return if collected < i64(new_size) { int(collected) } else { new_size }
+		}
+	}
 	unsafe {
 		mut block := g_memory_block
 		for block != nil {

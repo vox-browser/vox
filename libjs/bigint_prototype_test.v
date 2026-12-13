@@ -43,7 +43,7 @@ fn test_bigint_prototype_initialization_preserves_ordinary_record_source_order_a
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		method := descriptor.value?.as_object()
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-		assert method.get(mut vm, PropertyName.from_str('length'))!.number == 0
+		assert method.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 		assert voidptr(method.internal_get_prototype_of()?) == voidptr(realm.function_prototype_record())
 		if _ := call(mut vm, Value.from_object(method), Value.from_object(prototype), []Value{}) {
 			assert false

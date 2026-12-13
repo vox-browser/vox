@@ -1,0 +1,13 @@
+{
+  "purpose": "Signed-out YouTube homepage pixel comparison",
+  "url": "https://www.youtube.com/",
+  "author_scripts": "original",
+  "viewport_css_px": [1200, 800],
+  "device_pixel_ratio": 1,
+  "settle_seconds": 7,
+  "brave_version": "158.1.100.62",
+  "manifest_sha256": "dc0103d8a75eccf0d8f4d434753f3a80baf9b07bbca2794fe76af8e27fdeb895",
+  "main_document_sha256": "986466659da30be805b75945006cd107cf3bdf00f135a9cc7498a75a53a8df28",
+  "reference_sha256": "d141ed17ef93cb8b9e266238b49b0275dadbc565eb360720ef8271b0216c9417",
+  "retain": "Keep the archived response bodies and reference together. Browser profiles and run outputs belong in Build."
+}

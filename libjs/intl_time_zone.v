@@ -2,6 +2,7 @@
 module libjs
 
 import math
+import platform
 import time
 
 struct IntlTimeZone {
@@ -18,7 +19,7 @@ fn intl_offset_identifier(offset int) string {
 fn intl_parse_time_zone(mut vm VM, value Value) !IntlTimeZone {
 	core := intl_core_data(mut vm)!
 	if value.is_undefined() {
-		location := time.load_location('Local') or { return vm.throw_error(.internal_error, 'Unable to load system time zone') }
+		location := intl_load_location(mut vm, 'Local') or { return vm.throw_error(.internal_error, 'Unable to load system time zone') }
 		if location.name != 'Local' {
 			return IntlTimeZone{identifier: core.zone_alias[location.name.to_lower()] or { location.name }, location: location}
 		}
@@ -35,8 +36,21 @@ fn intl_parse_time_zone(mut vm VM, value Value) !IntlTimeZone {
 		return IntlTimeZone{identifier: intl_offset_identifier(offset), offset_seconds: offset}
 	}
 	identifier := core.zone_alias[text.to_lower()] or { return vm.throw_error(.range_error, 'Unknown Intl time zone: ' + text) }
-	location := time.load_location(identifier) or { return vm.throw_error(.range_error, 'Unavailable Intl time zone: ' + identifier) }
+	location := intl_load_location(mut vm, identifier) or { return vm.throw_error(.range_error, 'Unavailable Intl time zone: ' + identifier) }
 	return IntlTimeZone{identifier: identifier, location: location}
+}
+
+// Every DateTimeFormat without a timeZone option (and every Date
+// toLocale*String() call) resolves the system zone; loading it reads and
+// parses the zone file. A realm keeps each loaded zone.
+fn intl_load_location(mut vm VM, name string) ?&time.Location {
+	mut realm := unsafe { &Realm(vm.realm()) }
+	if location := realm.intl_time_zone_locations[name] { return location }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	location := time.load_location(name) or { return none }
+	realm.intl_time_zone_locations[name.clone()] = location
+	return location
 }
 
 fn intl_time_zone_rule(mut vm VM, zone IntlTimeZone, stamp f64) !time.Zone {

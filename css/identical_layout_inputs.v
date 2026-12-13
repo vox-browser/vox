@@ -89,8 +89,7 @@ fn identical_layout_page_is_safe(mut pool InitialLayoutSnapshotPool, page &Compu
 
 fn identical_layout_inputs(style &ComputedProperties, document &dom.Document) ?(u64, IdenticalLayoutInputs) {
 	$if !prealloc { return none }
-	if disable_identical_layout_inputs || style.computed_values_resolved_
-		|| style.property_store_ == unsafe { nil } || style.line_height_ != none
+	if disable_identical_layout_inputs || style.property_store_ == unsafe { nil } || style.line_height_ != none
 		|| style.font_variation_storage_ != unsafe { nil }
 		|| style.has_animated_properties() || style.has_animated_custom_properties()
 		|| platform.transient_arena_entered() { return none }
@@ -128,7 +127,7 @@ fn identical_layout_inputs(style &ComputedProperties, document &dom.Document) ?(
 	}
 }
 
-fn (first &IdenticalLayoutInputs) matches(second &IdenticalLayoutInputs) bool {
+fn (first &IdenticalLayoutInputs) matches(second IdenticalLayoutInputs) bool {
 	if first.viewport != second.viewport || first.root_font_size != second.root_font_size
 		|| first.root_line_height != second.root_line_height || first.root_font_viewport != second.root_font_viewport
 		|| first.scale != second.scale || first.display != second.display
@@ -142,11 +141,15 @@ fn (first &IdenticalLayoutInputs) matches(second &IdenticalLayoutInputs) bool {
 }
 
 fn consume_identical_layout_inputs(style &ComputedProperties, document &dom.Document) bool {
+	if style.computed_values_resolved_ { return false }
 	key, inputs := identical_layout_inputs(style, document) or { return false }
 	pool := css_style_computer_for(document).initial_layout_snapshots_
 	saved_inputs := pool.identical_inputs[key] or { return false }
-	for saved in saved_inputs {
-		if !saved.matches(&inputs) || saved.cache == unsafe { nil } { continue }
+	for index in 0 .. saved_inputs.len {
+		// The memo owns the candidates. Compare its existing slots while the
+		// query stays a local value, so neither record escapes to the heap.
+		saved := unsafe { &saved_inputs[index] }
+		if saved.cache == unsafe { nil } || !saved.matches(inputs) { continue }
 		mut target := unsafe { &ComputedProperties(style) }
 		if target.mutation_revision() == 0 { return false }
 		target.computed_layout_cache_ = saved.cache
@@ -168,10 +171,8 @@ fn consume_identical_layout_inputs(style &ComputedProperties, document &dom.Docu
 }
 
 fn retain_identical_layout_inputs(style &ComputedProperties, document &dom.Document) {
-	// Input capture rejects resolved styles; use a value copy only to inspect
-	// the raw pages. The retained entry contains no temporary style pointer.
-	mut raw := ComputedProperties{...*style, computed_values_resolved_:false}
-	key, inputs := identical_layout_inputs(raw, document) or { return }
+	// Publication inspects the raw pages of the resolved style in place.
+	key, inputs := identical_layout_inputs(style, document) or { return }
 	cache := style.computed_layout_cache()
 	if cache.writable_owner_identity != 0 || cache.rare_data_writable_ { return }
 	mut pool := css_style_computer_for(document).initial_layout_snapshots_

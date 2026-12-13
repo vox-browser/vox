@@ -64,7 +64,7 @@ fn test_typed_array_create_same_type_propagates_constructor_errors_and_result_va
 			vm.realm().function_prototype, fn (mut vm VM) !Value {
 			return js_undefined()
 		}, fn [mode, result] (mut vm VM, target &Object) !&Object {
-			assert vm.argument_count() == 1 && vm.argument(0).number == 3
+			assert vm.argument_count() == 1 && vm.argument(0).as_double() == 3
 			if mode == 'throw' { return throw_completion(Value.from_i32(99)) }
 			return result
 		}, 1, PropertyName.from_str('Host'))
@@ -77,7 +77,7 @@ fn test_typed_array_create_same_type_propagates_constructor_errors_and_result_va
 			assert false
 		} else {
 			if mode == 'throw' {
-				assert thrown_value(err).number == 99
+				assert thrown_value(err).as_double() == 99
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == .type_error
 			}

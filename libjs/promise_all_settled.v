@@ -29,7 +29,7 @@ fn create_settled_element(mut vm VM, record &PromiseAllElement, rejects bool) Va
 		state.remaining--
 		if state.remaining == 0 {
 			array := ArrayObject.create_from(mut vm, vm.realm(), state.values, vm.realm().array_prototype_record())!.object
-			call(mut vm, state.capability.resolve, js_undefined(), [Value.from_object(array)])!
+			state.capability.settle(mut vm, false, Value.from_object(array))!
 		}
 		return js_undefined()
 	}, 1, PropertyName.from_str(''), none).object
@@ -45,7 +45,7 @@ fn perform_promise_all_settled(mut vm VM, mut iterator IteratorRecord, construct
 			state.remaining--
 			if state.remaining == 0 {
 				array := ArrayObject.create_from(mut vm, vm.realm(), state.values, vm.realm().array_prototype_record())!.object
-				call(mut vm, capability.resolve, js_undefined(), [Value.from_object(array)])!
+				capability.settle(mut vm, false, Value.from_object(array))!
 			}
 			return capability.promise
 		}

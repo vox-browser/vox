@@ -8,13 +8,13 @@ import stbi
 #flag darwin -L/opt/homebrew/lib -I/opt/homebrew/include -lwebpdecoder
 #include <webp/decode.h>
 
-fn C.WebPDecodeRGBAInto(&u8, usize, &u8, usize, i32) &u8
+fn C.WebPDecodeRGBAInto(&u8, uint, &u8, uint, i32) &u8
 
 fn test_srgb_table_webp_sampling_matches_the_unchanged_brave_control() {
 	bytes := os.read_bytes(os.join_path(@VMODROOT, 'Tests/Browser/Brave/sites/cnn/bodies/1f1ea2536d7f4cb1e3d805beab53611f4c990e069f1da6181ebad55725654572'))!
 	assert imageraster.webp_srgb_profile(bytes)
 	mut source := []u8{len: 480 * 270 * 4}
-	assert C.WebPDecodeRGBAInto(bytes.data, usize(bytes.len), source.data, usize(source.len), 480 * 4) != unsafe { nil }
+	assert C.WebPDecodeRGBAInto(bytes.data, uint(bytes.len), source.data, uint(source.len), 480 * 4) != unsafe { nil }
 	ref_bytes := os.read_bytes(os.join_path(@VMODROOT, 'Tests/Browser/Brave/diagnostic/webp-srgb-table.png'))!
 	reference := stbi.load_from_memory(ref_bytes.data, ref_bytes.len, desired_channels: 4)!
 	defer { reference.free() }

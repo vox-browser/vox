@@ -55,6 +55,31 @@ fn test_partial_byob_read_advances_the_byte_queue_entry() {
 	assert voidptr(after.buffer.data_.data) == backing_store
 }
 
+fn test_borrowed_native_enqueue_publishes_an_owned_byob_queue_remainder() {
+	mut stream := new_byte_stream()!
+	mut reader := stream.get_byob_reader()!
+	first := reader.read(2, 2)
+	assert first.state() == .pending
+	mut controller := stream.byte_controller()!
+	mut source := [u8(1), 2, 3, 4]
+	readable_byte_stream_controller_enqueue_native_bytes(mut controller, source, borrowed: true)!
+	source[2] = 9
+	assert first.result().value == [u8(1), 2]
+	assert reader.read(2, 2).result().value == [u8(3), 4]
+}
+
+fn test_borrowed_native_enqueue_keeps_default_read_promise_bytes_owned() {
+	mut stream := new_byte_stream()!
+	mut reader := stream.get_default_reader()!
+	pending := reader.read()
+	assert pending.state() == .pending
+	mut controller := stream.byte_controller()!
+	mut source := [u8(5), 6, 7]
+	readable_byte_stream_controller_enqueue_native_bytes(mut controller, source, borrowed: true)!
+	source[1] = 9
+	assert pending.result().value.bytes_ == [u8(5), 6, 7]
+}
+
 fn test_pending_byob_request_respond_and_invalidation() {
 	mut stream := new_byte_stream()!
 	mut reader := stream.get_byob_reader()!

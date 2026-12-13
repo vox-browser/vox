@@ -518,6 +518,14 @@ pub fn (mut parser ISOBMFFByteStreamParser) parse_initialization_segment(bytes [
 	}
 }
 
+// Reader and FragmentSampleIterator keep timestamp arithmetic in signed ticks
+// with saturation before converting to seconds.
+fn iso_add_timestamp_ticks(value i64, offset i64) i64 {
+	if offset > 0 && value > max_i64 - offset { return max_i64 }
+	if offset < 0 && value < min_i64 - offset { return min_i64 }
+	return value + offset
+}
+
 fn parse_iso_track_fragment(bytes []u8, moof ISOBoxHeader, traf ISOBoxHeader, contexts map[u32]ISOTrackContext) ![]ISOSample {
 	children := iso_child_boxes(bytes, traf)!
 	mut tfhd := ISOBoxHeader{}
@@ -579,10 +587,19 @@ fn parse_iso_track_fragment(bytes []u8, moof ISOBoxHeader, traf ISOBoxHeader, co
 		return error('Invalid ISO BMFF sample description index')
 	}
 	tfdt_version := iso_box_version(bytes, tfdt)!
+	if tfdt_version > 1 {
+		return error('ISO BMFF Track Fragment Decode Time box has an unsupported version')
+	}
+	decode_time_size := if tfdt_version == 1 { 8 } else { 4 }
+	if tfdt.end - tfdt.content_start < 4 + decode_time_size {
+		return error('ISO BMFF Track Fragment Decode Time box is too small')
+	}
 	mut decode_time := if tfdt_version == 1 {
-		iso_read_u64(bytes, tfdt.content_start + 4)!
+		// The field is specified as unsigned, but FFmpeg writes negative AAC
+		// priming timestamps here. Preserve its two's-complement signed value.
+		i64(iso_read_u64(bytes, tfdt.content_start + 4)!)
 	} else {
-		u64(iso_read_u32(bytes, tfdt.content_start + 4)!)
+		i64(iso_read_u32(bytes, tfdt.content_start + 4)!)
 	}
 	mut previous_run_end := base_data_offset
 	mut samples := []ISOSample{}
@@ -646,18 +663,20 @@ fn parse_iso_track_fragment(bytes []u8, moof ISOBoxHeader, traf ISOBoxHeader, co
 			if data_position > max_int - int(size) {
 				return error('ISO BMFF sample data range is too large')
 			}
+			decode_timestamp := iso_add_timestamp_ticks(decode_time, context.composition_to_presentation_offset)
+			presentation_timestamp := iso_add_timestamp_ticks(decode_timestamp, composition_offset)
 			samples << ISOSample{
 				track_id: track_id
 				data_position: data_position
 				data_size: int(size)
-				presentation_timestamp: (f64(decode_time) + f64(context.composition_to_presentation_offset) + f64(composition_offset)) / f64(context.timescale)
-				decode_timestamp: (f64(decode_time) + f64(context.composition_to_presentation_offset)) / f64(context.timescale)
+				presentation_timestamp: f64(presentation_timestamp) / f64(context.timescale)
+				decode_timestamp: f64(decode_timestamp) / f64(context.timescale)
 				duration: f64(duration_ticks) / f64(context.timescale)
 				is_keyframe: sample_flags & 0x0001_0000 == 0
 				sample_description_index: description_index
 			}
 			data_position += int(size)
-			decode_time += u64(duration_ticks)
+			decode_time = iso_add_timestamp_ticks(decode_time, i64(duration_ticks))
 		}
 		previous_run_end = data_position
 	}

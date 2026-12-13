@@ -94,7 +94,9 @@ fn test_polled_image_completion_does_not_queue_a_replay_after_its_prepared_frame
 			mut observation := unsafe { &PreparedImageCompletion(completed) }
 			observation.decoded = data != none
 		})]
-		loader.active_fetches = 1
+		if refill_image_queue_on_main {
+			loader.transfers.active = 1
+		}
 		loader.results <- PreloadedResource{url:address,source_url:document.url.serialize(),
 			body:base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=').bytestr()}
 		before := C.vox_test_document_preparation_begin()

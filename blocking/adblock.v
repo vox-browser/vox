@@ -123,7 +123,7 @@ fn refresh_browser_adblock_with_tokens(document &dom.Document, runtime &browserj
 	mut messages []string, mut tokens BrowserAdblockTokenCache) {
 	mut procedural := browserjs.TemporaryText{}
 	defer { procedural.finish() }
-	if runtime != unsafe { nil } && adblock.is_enabled() {
+	if runtime != unsafe { nil } && adblock.is_enabled() && !browser_document_is_ad_free(document) {
 		// Upstream primes action styles before evaluating selectors. Publish them
 		// before a :matches-css query can synchronously flush style and layout.
 		primed := runtime.evaluate_host_temporary_text('typeof __voxAdblockProceduralCSS==="function"?__voxAdblockProceduralCSS():""') or {

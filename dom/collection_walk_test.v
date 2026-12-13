@@ -14,13 +14,38 @@ fn test_collection_walk_matches_callback_adapter_in_tree_order_and_scope() {
 	parent.append_child(doc.create_element('i')!.as_node())!
 	for scope in [CollectionScope.children, .descendants] {
 		set_direct_collection_walk_for_testing(false)
-		control := collect_elements_for_scope(parent, scope, fn (e &Element) bool { return true })
+		control := collect_elements_for_scope(parent, scope, fn (e &Element) bool { return true }, 0)
 		set_direct_collection_walk_for_testing(true)
-		candidate := collect_elements_for_scope(parent, scope, fn (e &Element) bool { return true })
+		candidate := collect_elements_for_scope(parent, scope, fn (e &Element) bool { return true }, 0)
 		assert candidate.len == control.len
 		for index, element in candidate { assert voidptr(element) == voidptr(control[index]) }
 		assert candidate.len == if scope == .children { 2 } else { 3 }
 	}
+}
+
+fn test_live_tag_collections_observe_insertions_and_preserve_qualified_names() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut root := document.create_element('main')!
+	mut root_node := root.as_node()
+	mut document_node := document.as_node()
+	document_node.append_child(root_node)!
+	mut branch := document.create_element('section')!.as_node()
+	root_node.append_child(branch)!
+	branch.append_child(document.create_element('span')!.as_node())!
+	prefixed := document.create_element_ns('urn:sample', 'p:img')!
+	branch.append_child(prefixed.as_node())!
+	mut parent := unsafe { &ParentNode(root_node) }
+	images := parent.get_elements_by_tag_name('IMG')
+	assert images.item(0) == none
+	unprefixed := document.create_element('img')!
+	branch.append_child(unprefixed.as_node())!
+	assert voidptr(images.item(0)?) == voidptr(unprefixed)
+	assert images.length() == 1
+	assert voidptr(parent.get_elements_by_tag_name('p:img').item(0)?) == voidptr(prefixed)
+	branch.remove_child(unprefixed.as_node())!
+	assert images.length() == 0
 }
 
 fn test_node_list_reads_keep_snapshots_independent_without_copying_on_each_read() {

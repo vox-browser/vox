@@ -2236,12 +2236,12 @@ fn (o StrokeOutline) transformed(m Matrix) (Path, bool) {
 	// axis aligned, drop the convexity (SkPathPriv::IsAxisAligned()).
 	mut keeps := o.known_convex
 	if keeps {
-		rect_stays_rect := if m.b != 0 || m.c != 0 {
+		stays_rect := if m.b != 0 || m.c != 0 {
 			m.a == 0 && m.d == 0 && m.b != 0 && m.c != 0
 		} else {
 			m.a != 0 && m.d != 0
 		}
-		keeps = rect_stays_rect
+		keeps = stays_rect
 		for i in 1 .. path.points.len {
 			if path.points[i - 1].x != path.points[i].x && path.points[i - 1].y != path.points[i].y {
 				keeps = false

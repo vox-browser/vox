@@ -127,8 +127,19 @@ pub fn same_environment(a Environment, b Environment) bool {
 
 // 9.4.3 GetThisEnvironment ( ), https://tc39.es/ecma262/#sec-getthisenvironment
 pub fn get_this_environment(vm &VM) Environment {
+	vm.expose_current_call_environment()
+	return find_this_environment(vm)
+}
+
+// Callers doing synchronous reads or updates can borrow the active record.
+// The environment-returning API above preserves its lifetime for callers.
+fn find_this_environment(vm &VM) Environment {
 	// 1. Let env be the running execution context's LexicalEnvironment.
-	mut environment := vm.lexical_environment()
+	return find_this_environment_from(vm.current_context().lexical_environment)
+}
+
+fn find_this_environment_from(start ?Environment) Environment {
+	mut environment := start
 	// 2. Repeat,
 	for {
 		env := environment or { break }

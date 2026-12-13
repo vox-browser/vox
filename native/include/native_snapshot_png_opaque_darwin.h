@@ -39,38 +39,78 @@ static void native_png_exif_entry(unsigned char *entry, unsigned tag, unsigned t
     native_png_write_u32(entry + 8, value);
 }
 
+typedef size_t (*SnapshotRowCompressor)(const void *, size_t, size_t, size_t, void *, size_t);
+typedef size_t (*SnapshotCompressor)(const void *, size_t, void *, size_t);
+
+// The compression service ships beside the executable as
+// libVoxSnapshotDeflate.dylib (native/snapshot_deflate_darwin.cpp). Load it
+// on the first snapshot rather than with every launch. A process that already
+// provides the entry points, such as a test that loaded a backend, uses those.
+static void *native_snapshot_compression_entry(const char *name)
+{
+    void *entry = dlsym(RTLD_DEFAULT, name);
+    if (entry) return entry;
+    static void *library;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        library = dlopen("@executable_path/libVoxSnapshotDeflate.dylib", RTLD_NOW | RTLD_LOCAL);
+    });
+    return library ? dlsym(library, name) : NULL;
+}
+
+// zlib's compressBound, the capacity the libdeflate entry points expect.
+static size_t native_snapshot_compression_bound(size_t size)
+{
+    return size + (size >> 12) + (size >> 14) + (size >> 25) + 13;
+}
+
+static void native_snapshot_report_compression(size_t input, size_t output)
+{
+    if (getenv("VOX_LIBDEFLATE_PNG_DIAGNOSTICS"))
+        fprintf(stderr, "VOX_LIBDEFLATE_PNG input=%zu output=%zu\n", input, output);
+}
+
+// The repeated-pixel codec reads unfiltered rows straight from the bitmap.
+// Page captures are mostly repeated pixels: Hacker News at 2x took about
+// 290M instructions in the parallel zlib bands and about 50M here. Returns
+// nil when the codec declines or the service is unavailable.
+static NSData *native_snapshot_pixel_run_compression(const unsigned char *source,
+    size_t row_bytes, size_t height, size_t row_pitch)
+{
+    SnapshotRowCompressor row_compressor =
+        (SnapshotRowCompressor)native_snapshot_compression_entry("ladybird_v_snapshot_compress_png_rows");
+    if (!row_compressor) return nil;
+    size_t size = (row_bytes + 1) * height;
+    NSMutableData *compressed = [NSMutableData dataWithLength:native_snapshot_compression_bound(size)];
+    size_t written = row_compressor(source, row_bytes, height, row_pitch,
+        compressed.mutableBytes, compressed.length);
+    if (!written) return nil;
+    native_snapshot_report_compression(size, written);
+    compressed.length = written;
+    return compressed;
+}
+
+// libdeflate's zlib stream over materialized unfiltered rows, for images the
+// parallel zlib bands decline.
 static NSData *native_snapshot_optional_compression(const unsigned char *source,
     size_t row_bytes, size_t height, size_t row_pitch)
 {
+    SnapshotCompressor compressor =
+        (SnapshotCompressor)native_snapshot_compression_entry("ladybird_v_snapshot_compress_zlib");
+    if (!compressor) return nil;
     size_t filtered_pitch = row_bytes + 1;
     size_t size = filtered_pitch * height;
-    // The repeated-pixel codec reads unfiltered rows straight from the
-    // bitmap. Its output equals compressing the materialized rows below.
-    typedef size_t (*SnapshotRowCompressor)(const void *, size_t, size_t, size_t, void *, size_t);
-    typedef size_t (*SnapshotCompressor)(const void *, size_t, void *, size_t);
-    SnapshotRowCompressor row_compressor = (SnapshotRowCompressor)dlsym(RTLD_DEFAULT,
-        "ladybird_v_snapshot_compress_png_rows");
-    SnapshotCompressor compressor = (SnapshotCompressor)dlsym(RTLD_DEFAULT,
-        "ladybird_v_snapshot_compress_zlib");
-    if (!row_compressor && !compressor) return nil;
-    // zlib's compressBound, the capacity the libdeflate entry points expect.
-    size_t bound = size + (size >> 12) + (size >> 14) + (size >> 25) + 13;
-    NSMutableData *compressed = [NSMutableData dataWithLength:bound];
-    size_t written = row_compressor ? row_compressor(source, row_bytes, height,
-        row_pitch, compressed.mutableBytes, compressed.length) : 0;
-    if (!written) {
-        NSMutableData *rows = [NSMutableData dataWithLength:size];
-        unsigned char *filtered = rows.mutableBytes;
-        for (size_t y = 0; y < height; ++y) {
-            unsigned char *output = filtered + y * filtered_pitch;
-            output[0] = 0;
-            memcpy(output + 1, source + y * row_pitch, row_bytes);
-        }
-        written = compressor ? compressor(rows.bytes, size, compressed.mutableBytes, compressed.length) : 0;
-        if (!written) return nil;
+    NSMutableData *compressed = [NSMutableData dataWithLength:native_snapshot_compression_bound(size)];
+    NSMutableData *rows = [NSMutableData dataWithLength:size];
+    unsigned char *filtered = rows.mutableBytes;
+    for (size_t y = 0; y < height; ++y) {
+        unsigned char *output = filtered + y * filtered_pitch;
+        output[0] = 0;
+        memcpy(output + 1, source + y * row_pitch, row_bytes);
     }
-    if (getenv("VOX_LIBDEFLATE_PNG_DIAGNOSTICS"))
-        fprintf(stderr, "VOX_LIBDEFLATE_PNG input=%zu output=%zu\n", size, written);
+    size_t written = compressor(rows.bytes, size, compressed.mutableBytes, compressed.length);
+    if (!written) return nil;
+    native_snapshot_report_compression(size, written);
     compressed.length = written;
     return compressed;
 }
@@ -119,13 +159,17 @@ static NSData *native_encode_opaque_snapshot_png(NSBitmapImageRep *bitmap,
 
     if (getenv("VOX_DISABLE_LIBDEFLATE_PNG")) return nil;
     VoxSnapshotIDAT chunks[VOX_SNAPSHOT_PNG_MAX_BANDS];
-    size_t chunk_count = native_snapshot_deflate_rows(source, row_bytes, (size_t)height,
-        (size_t)row_pitch, chunks);
-    NSData *compressed = nil;
-    if (!chunk_count) {
-        compressed = native_snapshot_optional_compression(source, row_bytes,
-            (size_t)height, (size_t)row_pitch);
-        if (!compressed) return nil;
+    size_t chunk_count = 0;
+    NSData *compressed = native_snapshot_pixel_run_compression(source, row_bytes,
+        (size_t)height, (size_t)row_pitch);
+    if (!compressed) {
+        chunk_count = native_snapshot_deflate_rows(source, row_bytes, (size_t)height,
+            (size_t)row_pitch, chunks);
+        if (!chunk_count) {
+            compressed = native_snapshot_optional_compression(source, row_bytes,
+                (size_t)height, (size_t)row_pitch);
+            if (!compressed) return nil;
+        }
     }
 
     @try {

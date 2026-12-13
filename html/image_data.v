@@ -47,10 +47,14 @@ pub fn ImageData.create(sw u32, sh u32, settings ?ImageDataSettings) !&ImageData
 	if sw == 0 || sh == 0 {
 		return error('IndexSizeError: source width and height must be greater than zero')
 	}
-	byte_length := u64(sw) * u64(sh) * 4
-	if byte_length > u64(max_int) {
+	// Upstream initializes ImageData through checked u32 byte arithmetic.
+	// Check before multiplying by four, which can overflow even a u64 when
+	// both caller-supplied dimensions are near UINT32_MAX.
+	pixel_count := u64(sw) * u64(sh)
+	if pixel_count > u64(0xffffffff) / 4 || pixel_count > u64(max_int) / 4 {
 		return error('IndexSizeError: specified image size could not be created')
 	}
+	byte_length := pixel_count * 4
 	data := []u8{len: int(byte_length)}
 	return image_data_initialize(sh, sw, settings, data, none)
 }

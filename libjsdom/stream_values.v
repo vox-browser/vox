@@ -13,7 +13,7 @@ fn (host &Host) stream_webidl_value(value libjs.Value) webidl.Value {
 		context: voidptr(host)
 		value: &libjs.Value{...value}
 		is_undefined: value.is_undefined()
-		number_primitive: if value.is_number() { ?f64(value.number) } else { none }
+		number_primitive: if value.is_number() { ?f64(value.as_double()) } else { none }
 		// Native queueing never converts a chunk/reason to a string. Actual
 		// author conversions run after unboxing in this owning VM.
 		string_conversion: fn () !string { return error('Stream value conversion requires its owning VM') }

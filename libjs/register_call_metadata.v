@@ -32,21 +32,20 @@ fn use_register_call_metadata() bool {
 	return true
 }
 
-// The compiler sets this private vector once, or replaces it when loading a
-// realm-local compiled body. Its complete bounded index can answer absence;
-// hash collisions still use the original exact comparison.
-fn (function &ECMAScriptFunction) indexed_register_name(name Utf16String) ?bool {
-	count := function.register_bindings.len
+// The compiled body's bounded name index can rule out absent bindings.
+// Hash collisions still use the original exact comparison.
+fn (executable &Executable) indexed_register_name(name Utf16String) ?bool {
+	bindings := executable.function_register_bindings
+	count := bindings.len
 	if count < 8 || count > 256 { return none }
-	executable := function.executable or { return none }
 	// Closure instances share this realm-local compiled body and its immutable
 	// register metadata. Build one name index for that body, not per closure.
 	mut owner := unsafe { &Executable(executable) }
 	mut index := owner.register_name_index or { &FunctionRegisterNameIndex{} }
-	if index.count != count || index.data != function.register_bindings.data {
+	if index.count != count || index.data != bindings.data {
 		persistent := platform.enter_persistent()
-		index = &FunctionRegisterNameIndex{ count: count, data: function.register_bindings.data }
-		for position, binding in function.register_bindings {
+		index = &FunctionRegisterNameIndex{ count: count, data: bindings.data }
+		for position, binding in bindings {
 			index.positions[binding_lookup_hash(binding.name)] = position
 		}
 		owner.register_name_index = index
@@ -56,6 +55,6 @@ fn (function &ECMAScriptFunction) indexed_register_name(name Utf16String) ?bool 
 		if register_call_metadata_diagnostics { register_call_metadata_reads++ }
 	}
 	position := index.positions[binding_lookup_hash(name)] or { return false }
-	if function.register_bindings[position].name == name { return true }
+	if bindings[position].name == name { return true }
 	return none
 }
