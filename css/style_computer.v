@@ -2301,6 +2301,7 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
 fn update_style_for_document_from_upstream(document &dom.Document) RequiredInvalidationAfterStyleChange {
 	mut mutable_document := unsafe { &dom.Document(document) }
 	if mutable_document.needs_invalidation_of_elements_affected_by_has {
+		has_stage := processmetrics.begin_instruction_stage('style_has_invalidation')
 		mutable_document.needs_invalidation_of_elements_affected_by_has = false
 		mut document_scope := css_style_scope_for_document(document)
 		document_scope.invalidate_style_of_elements_affected_by_has()
@@ -2325,6 +2326,7 @@ fn update_style_for_document_from_upstream(document &dom.Document) RequiredInval
 			document_node.set_entire_subtree_needs_style_update(true)
 		}
 		invalidator.invalidate(mut document_node)
+		has_stage.finish()
 	}
 
 	mut style_computer := css_style_computer_for(document)
@@ -2332,12 +2334,18 @@ fn update_style_for_document_from_upstream(document &dom.Document) RequiredInval
 	defer { style_computer.end_computed_property_page_batch() }
 	viewport := document.viewport_rect()
 	style_computer.set_viewport_rect(CSSPixelRect.new(viewport.x, viewport.y, viewport.width, viewport.height))
+	media_stage := processmetrics.begin_instruction_stage('style_media_evaluation')
 	evaluate_media_rules_for_document(document)
+	media_stage.finish()
 	style_computer.reset_has_result_cache()
 	style_computer.reset_ancestor_filter()
+	properties_stage := processmetrics.begin_instruction_stage('style_registered_properties')
 	mutable_document.build_registered_properties_cache()
+	properties_stage.finish()
 	started := style_pass_clock()
+	recursive_stage := processmetrics.begin_instruction_stage('style_recursive_update')
 	result := update_style_recursively(mut style_computer, unsafe { &dom.Node(document) }, false, false, false, false, false)
+	recursive_stage.finish()
 	report_style_pass(document, started)
 	return result
 }

@@ -2004,7 +2004,10 @@ pub fn (mut scope StyleScope) invalidate_style_of_elements_affected_by_has() {
 			}
 			if should_invalidate_element {
 				elements_already_invalidated_for_has[element_id] = true
-				if !has_argument_results_unchanged(element) {
+				recheck_stage := processmetrics.begin_instruction_stage('style_has_argument_recheck')
+				unchanged := has_argument_results_unchanged(element)
+				recheck_stage.finish()
+				if !unchanged {
 					mut mutable_element := unsafe { &dom.Element(element) }
 					mutable_element.invalidate_style_if_affected_by_has()
 				}
