@@ -1,6 +1,5 @@
 module main
 
-import net.urllib
 import os
 import platform
 import time
@@ -9,17 +8,17 @@ import time
 // process, temporary movie, native decoder and decoded thumbnail identities.
 struct YouTubePlayback {
 mut:
-	id          string
-	timeline    YouTubeTimeline
-	discussion  YouTubeDiscussion
-	process     ?&os.Process
-	directory   string
-	title       string
-	message     string
-	playing     bool
-	paused      bool
-	muted       bool
-	next_update u64
+	id         string
+	timeline   YouTubeTimeline
+	discussion YouTubeDiscussion
+	process    ?&os.Process
+	directory  string
+	title      string
+	message    string
+	playing    bool
+	paused     bool
+	muted      bool
+	stream     ?YouTubeStream
 }
 
 fn (mut playback YouTubePlayback) close() {
@@ -31,27 +30,21 @@ fn (mut playback YouTubePlayback) close() {
 		}
 		proc.close()
 	}
+	if stream := playback.stream {
+		stream.scope.cancel()
+		stream.scope.release()
+	}
 	if playback.directory != '' { os.rmdir_all(playback.directory) or {} }
 	playback = YouTubePlayback{}
 }
 
 fn (mut playback YouTubePlayback) start(video YouTubeVideo) ! {
 	if !youtube_video_id(video.id) { return error('Invalid YouTube video.') }
-	mut args := youtube_downloader()!
-	// AVFoundation needs a seekable MP4 with compatible video and audio.
-	// Let yt-dlp mux the separate API tracks without the website player JS.
-	args << ['--no-playlist', '--quiet', '--ffmpeg-location', youtube_tool('ffmpeg')!,
-		'--extractor-args', 'youtube:player_skip=js;player_client=visionos', '--match-filter',
-		'!is_live', '--merge-output-format', 'mp4', '-f',
-		'bv[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4][vcodec^=avc1][acodec^=mp4a]',
-		'-o', 'movie.%(ext)s', '--', 'https://www.youtube.com/watch?v=${video.id}']
 	dir := os.join_path(os.temp_dir(), 'vox-youtube-${os.getpid()}-${time.sys_mono_now()}')
+	command := youtube_stream_command(video.id, dir)!
 	os.mkdir(dir, mode: 0o700) or { return error('Could not create the temporary video directory.') }
-	mut proc := os.new_process(args[0])
-	// Keep the browser on the posix_spawn path. Setting the child working
-	// directory would force a fork of the multithreaded browser.
-	args.insert(1, ['--paths', dir])
-	proc.set_args(args[1..])
+	mut proc := os.new_process(command[0])
+	proc.set_args(command[1..])
 	proc.use_pgroup = true
 	proc.run()
 	if proc.pid <= 0 {
@@ -64,7 +57,7 @@ fn (mut playback YouTubePlayback) start(video YouTubeVideo) ! {
 	playback.id = video.id
 	playback.timeline.duration = youtube_duration_seconds(video.duration_string)
 	playback.title = video.title
-	playback.message = 'Preparing video…'
+	playback.message = 'Buffering video…'
 }
 
 fn (mut app BrowserApp) close_youtube_video() {
@@ -76,6 +69,7 @@ fn (mut app BrowserApp) close_youtube_video() {
 		element.remove_attribute('src')
 		media.load() or {}
 		player.close()
+		player.local_playlist = ''
 	}
 	app.youtube_player.close()
 }
@@ -124,34 +118,44 @@ fn (mut app BrowserApp) poll_youtube_player() {
 	if mut proc := playback.process {
 		if proc.is_alive() {
 			$if macos {
-				C.native_wake_browser_after(200)
+				C.native_wake_browser_after(150)
 			}
-			if time.sys_mono_now() < playback.next_update { return }
-			playback.next_update = time.sys_mono_now() + u64(time.second)
-			mut bytes := u64(0)
-			for file in os.ls(playback.directory) or { []string{} } {
-				bytes += os.file_size(os.join_path(playback.directory, file))
+		} else {
+			proc.wait()
+			code := proc.code
+			proc.close()
+			playback.process = none
+			if code != 0 {
+				app.close_youtube_video()
+				playback.message = 'Could not load this video. Check yt-dlp and FFmpeg.'
+				state.version++
+				return
 			}
-			if bytes > 0 {
-				playback.message = 'Preparing video… ${bytes / 1024} KB'
+		}
+	}
+	if !playback.playing {
+		// FFmpeg renames the playlist after the first complete segment.
+		// The producer normally stays alive long after playback begins.
+		path := os.join_path(playback.directory, 'stream.mp4')
+		if !os.is_file(path) || os.file_size(path) == 0 {
+			if playback.process == none {
+				playback.close()
+				playback.message = 'Video unavailable. Live streams are unsupported.'
 				state.version++
 			}
 			return
 		}
-		proc.wait()
-		code := proc.code
-		proc.close()
-		playback.process = none
 		state.version++
-		path := os.join_path(playback.directory, 'movie.mp4')
-		if code != 0 || os.file_size(path) == 0 {
-			playback.close()
-			playback.message = 'Could not prepare this video. Live streams are unsupported. Check yt-dlp and FFmpeg.'
-			return
-		}
 		mut player := app.media_players[0]
 		mut element := player.element
-		element.set_attribute_value('src', urllib.URL{ scheme: 'file', path: path }.str())
+		stream := start_youtube_stream(playback.directory) or {
+			playback.close()
+			playback.message = 'Could not start the local video stream.'
+			return
+		}
+		playback.stream = stream
+		player.local_playlist = stream.url
+		element.set_attribute_value('src', stream.url)
 		mut media := player.media
 		// A user selected Play through the browser controls. Use the same
 		// internal play steps as a native media control.

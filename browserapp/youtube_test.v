@@ -53,14 +53,17 @@ $if vox_ui2 ? {
 			os.setenv('PATH', path, true)
 			os.rmdir_all(dir) or {}
 		}
+		ffmpeg := youtube_tool('ffmpeg')!
 		os.setenv('PATH', dir + ':' + path, true)
 		movie := os.join_path(@VMODROOT, 'Tests', 'Browser', 'Native', 'portable-video.mp4')
+		// The producer deliberately withholds the final segments and ENDLIST
+		// until the test has observed actual playback of the growing playlist.
 		os.write_file(dir + '/yt-dlp', '#!/bin/sh
 set -eu
 out="$2"
 while [ "$#" -gt 0 ]; do
 	if [ "$1" = "--print-to-file" ]; then
-		echo \'{"id":"jNQXAC9IVRw","title":"Example","duration":3,"comments":[{"author":"@viewer","text":"This is a comment."}]}\' > "$3"
+		echo \'{"id":"jNQXAC9IVRw","title":"Example","duration":14,"comments":[{"author":"@viewer","text":"This is a comment."}]}\' > "$3"
 		exit 0
 	fi
 	last="$1"
@@ -70,11 +73,15 @@ case "$last" in
 ytsearch*) echo "$last" > "${dir}/query"; echo \'{"id":"jNQXAC9IVRw","title":"Example"}\' ;;
 *)
 echo "$last" > "${dir}/played"
-cp "${movie}" "$out/movie.mp4" ;;
+cd "$out"
+"${ffmpeg}" -loglevel error -stream_loop 6 -i "${movie}" -c copy -f hls -hls_time 2 -hls_playlist_type event -hls_segment_filename "stream%d.ts" full.m3u8
+sed \'/stream4.ts/,\$d\' full.m3u8 | sed \'\$d\' > pending
+mv pending stream.mp4
+while [ ! -e finish ]; do sleep 0.1; done
+mv full.m3u8 stream.mp4 ;;
 esac
 ')!
-		os.write_file(dir + '/ffmpeg', '#!/bin/sh\nexit 0\n')!
-		for name in ['yt-dlp', 'ffmpeg'] { os.chmod(dir + '/' + name, 0o755)! }
+		os.chmod(dir + '/yt-dlp', 0o755)!
 		settings := dir + '/settings.json'
 		browsersettings.initialize(settings)!
 		home := 'https://www.youtube.com/'
@@ -134,6 +141,9 @@ esac
 			if player.frame != none && player.media.current_time() > 0.1 { break }
 		}
 		assert app.youtube_player.playing, app.youtube_player.message
+		assert app.youtube_player.process != none
+		assert player.local_playlist.starts_with('http://127.0.0.1:')
+		assert !os.read_file(os.join_path(directory, 'stream.mp4'))!.contains('#EXT-X-ENDLIST')
 		frame := player.frame or { panic('no decoded frame') }
 		assert frame.width == 48 && frame.height == 32
 		assert player.media.current_time() > 0.1
@@ -150,9 +160,17 @@ esac
 		}
 		C.native_test_chrome_click(ui.embedded_browser_control('youtube-toggle'))
 		assert player.media.paused()
-		ui.set_slider_value('youtube-seek', 1.5)
+		ui.set_slider_value('youtube-seek', 10.0)
 		browser_ui_event('youtube-seek')
-		assert app.youtube_player.timeline.position == 1.5
+		assert app.youtube_player.timeline.position == 10.0
+		assert app.youtube_player.timeline.pending
+		os.write_file(os.join_path(directory, 'finish'), '')!
+		for _ in 0 .. 500 {
+			app.poll_youtube_player()
+			if app.youtube_player.process == none { break }
+			time.sleep(10 * time.millisecond)
+		}
+		assert app.youtube_player.process == none && app.youtube_player.playing
 		seek_deadline := time.sys_mono_now() + u64(15) * time.second
 		for time.sys_mono_now() < seek_deadline {
 			platform.pump_native_events(0.02)
@@ -160,12 +178,12 @@ esac
 			app.poll_youtube_player()
 			event_loop.process()
 			if !app.youtube_player.timeline.pending && !player.media.seeking()
-				&& player.media.current_playback_position() > 1.3 {
+				&& player.media.current_playback_position() > 9.8 {
 				break
 			}
 		}
 		assert player.media.paused()
-		assert player.media.current_playback_position() > 1.3 && player.media.current_playback_position() < 1.7
+		assert player.media.current_playback_position() > 9.8 && player.media.current_playback_position() < 10.2
 		app.update_browser_chrome(640, 700)
 		C.native_test_chrome_click(ui.embedded_browser_control('youtube-discussion'))
 		assert ui.text('youtube-author-0') == '@viewer'
@@ -188,6 +206,15 @@ esac
 		app.history_go(1)
 		restored := app.youtube or { panic('lost results') }
 		assert restored.videos.len == 1
+	}
+}
+
+fn test_youtube_stream_exposes_only_published_files_for_this_player() {
+	assert youtube_stream_file('/abc/stream.m3u8', '/abc/')? == 'stream.mp4'
+	assert youtube_stream_file('/abc/stream10.ts', '/abc/')? == 'stream10.ts'
+	for name in ['/other/stream0.ts', '/abc/stream0.ts.tmp', '/abc/stream.mp4', '/abc/../stream1.ts',
+		'/abc/stream.ts'] {
+		assert youtube_stream_file(name, '/abc/') == none
 	}
 }
 

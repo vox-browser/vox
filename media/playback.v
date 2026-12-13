@@ -90,6 +90,7 @@ mut:
 	frame           ?&painting.MediaVideoFrame
 	mime_type       string = 'video/mp4'
 	resource_directory string
+	local_playlist string
 }
 
 fn browser_native_media_type(type_ string) html.CanPlayTypeResult {
@@ -335,6 +336,11 @@ fn (mut player BrowserMediaPlayback) open_resource(source dom.URL) !voidptr {
 		document_url := player.element.document().url.serialize()
 		$if macos {
 			if player.mime_type == 'video/webm' { return browser_open_webm_resource(source, document_url)! }
+		}
+		// Only the exact playlist created by this player is local. All
+		// upstream traffic remains the downloader's responsibility.
+		if player.local_playlist != '' && source.serialize() == player.local_playlist {
+			return C.native_media_open(player.local_playlist.str)
 		}
 		if browser_media_requires_browser_transport(source) {
 			resource := browser_stage_native_media_resource(source, document_url)!
