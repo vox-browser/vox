@@ -8,6 +8,7 @@
 @implementation MyView2
 @end
 static NSView *native_cached_browser_view;
+static NSWindow *native_test_window_hidden_host;
 #include "browser_view_functions.inc"
 #include "native_browser_view_cache_test.h"
 #include "../native/include/native_redraw_test_darwin.h"

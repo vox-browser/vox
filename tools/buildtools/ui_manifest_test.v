@@ -22,7 +22,10 @@ fn test_staged_ui_manifest_has_no_ownership_key() ! {
 	defer {
 		if value := previous { os.setenv('VOX_BUILD_TOOLS_CACHE_ROOT', value, true) } else { os.unsetenv('VOX_BUILD_TOOLS_CACHE_ROOT') }
 	}
-	staged := prepare_ui2_native_owners(source)!
+	mut overrides := map[string]string{}
+	staged := stage_ui_module(source, mut overrides)!
+	assert os.read_file(join(source, 'v.mod'))!.contains('value_semantics')
+	assert os.is_link(join(staged, 'core'))
 	assert staged != source
 	assert !os.is_link(join(staged, 'v.mod'))
 	assert !os.read_file(join(staged, 'v.mod'))!.contains('value_semantics')

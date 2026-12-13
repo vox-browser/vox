@@ -462,6 +462,12 @@ fn prepare_ui2_native_owners(source string) !string {
 		geometry_binding := 'appkit/ui_macos_darwin.v'
 		overrides[geometry_binding] = read(join(source, geometry_binding))!
 	}
+	return stage_ui_module(source, mut overrides)!
+}
+
+// Portable builds use the same manifest compatibility as the macOS backend,
+// while retaining their own native implementations.
+fn stage_ui_module(source string, mut overrides map[string]string) !string {
 	if manifest := ui_manifest_without_ownership_keys(read(join(source, 'v.mod'))!) {
 		overrides['v.mod'] = manifest
 	}
@@ -499,7 +505,8 @@ fn prepare_ui(selected string) !string {
 	$if macos {
 		link_to(join(target, 'ui'), prepare_ui2_native_owners(source)!)!
 	} $else {
-		link_to(join(target, 'ui'), source)!
+		mut overrides := map[string]string{}
+		link_to(join(target, 'ui'), stage_ui_module(source, mut overrides)!)!
 	}
 	vlib := real(join(os.dir(real(selected)), 'vlib'))
 	prepare_gg_gradient(target, vlib)!

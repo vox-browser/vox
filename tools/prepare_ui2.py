@@ -195,8 +195,8 @@ def main():
     parser.add_argument('compiler', nargs='?', help='V compiler used for compatibility modules')
     args = parser.parse_args()
     repo = Path(__file__).resolve().parent.parent
-    if sys.platform == 'darwin':
-        # Developer builds need the same embedded AppKit host as production.
+    if sys.platform == 'darwin' or sys.platform.startswith('linux'):
+        # Share the production manifest adapter with the pinned CI compiler.
         os.execvp('sh', ['sh', str(repo / 'tools/run_v_tool.sh'), 'prepare_ui2',
                          *([args.compiler] if args.compiler else [])])
     modules = Path(os.environ.get('VMODULES', str(Path.home() / '.vmodules')))
