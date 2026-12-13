@@ -3,12 +3,16 @@ module libjs
 import os
 
 const interpreted_shaped_string_reads = os.getenv('VOX_LIBJS_INTERPRETED_SHAPED_STRING_READS') != '0'
+// Method reads on primitive strings (s.charCodeAt) take String.prototype's
+// data property at the site's hinted slot; =0 looks it up each time.
+const shaped_string_prototype_reads = os.getenv('VOX_LIBJS_SHAPED_STRING_PROTOTYPE_READS') != '0'
 const compact_call_dispatch = os.getenv('VOX_LIBJS_COMPACT_CALL_DISPATCH') != '0'
 const direct_short_call_targets = os.getenv('VOX_LIBJS_DIRECT_SHORT_CALL_TARGETS') != '0'
 const direct_native_property_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_NATIVE_PROPERTY_WRITES') != '0'
 	&& !checked_interpreter_operands
 
 $if test {
+	__global shaped_string_prototype_reads_for_test u64
 	__global fast_binding_reads_disabled bool
 	pub fn set_fast_binding_reads_for_testing(enabled bool) { fast_binding_reads_disabled = !enabled }
 	__global native_dynamic_dispatch_disabled bool
@@ -311,6 +315,8 @@ fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Ope
 				vm.record_direct_virtual_length(false)
 				return Value.from_f64(f64(text.utf16.count))
 			}
+			value := vm.string_prototype_method_read(name, hint)
+			if !value.is_special_empty_value() { return value }
 		}
 		key := vm.operand_property_key(key_operand, right)!
 		if own := text.get_own_property(mut vm, key) { return own }

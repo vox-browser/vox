@@ -260,6 +260,16 @@ fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, stric
 			}
 		}
 		result = object.hinted_get(mut vm, PropertyName.from_primitive_string(text), left, hint)!
+	} else if left.is_string() && right.is_string() && use_compact_reference_reads()
+		&& use_primitive_property_keys() {
+		text := left.as_string()
+		name := right.as_string()
+		if direct_virtual_length_reads && matches_builtin_length(&name.utf16) {
+			result = Value.from_f64(f64(text.utf16.count))
+		} else {
+			direct := vm.string_prototype_method_read(name, executable.property_hint(unsafe { plan[0] }))
+			result = if direct.is_special_empty_value() { vm.execute_property_read(left, right, strict)! } else { direct }
+		}
 	} else {
 		result = vm.execute_property_read(left, right, strict)!
 	}
