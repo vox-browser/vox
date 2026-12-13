@@ -12,6 +12,17 @@
  */
 #ifndef VOX_REQUESTSERVER_CURL_NET_THREAD_H
 #define VOX_REQUESTSERVER_CURL_NET_THREAD_H
+
+/* CurlRequest also collects these fields directly on non-threaded platforms. */
+typedef struct {
+#ifdef _WIN32
+    long long status, version, connects;
+#else
+    long status, version, connects;
+#endif
+    long long queue, lookup, connect, secure, pretransfer, starttransfer, total;
+} VoxNetTimes;
+
 #ifdef __APPLE__
 #include "../platform/curl_api.h"
 #include <CoreFoundation/CoreFoundation.h>
@@ -29,11 +40,6 @@ typedef struct VoxNetEvent {
     size_t length;
     unsigned char bytes[];
 } VoxNetEvent;
-
-typedef struct {
-    long status, version, connects;
-    long long queue, lookup, connect, secure, pretransfer, starttransfer, total;
-} VoxNetTimes;
 
 struct VoxNetEngine;
 typedef struct VoxNetTransfer {
