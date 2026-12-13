@@ -8,8 +8,8 @@ fn test_generated_strings_own_slices_preserve_code_units_and_keep_public_creatio
 	mut units := [u16(0xd800), 0, 65, 0xdc00, 0xd83d, 0xde00]
 	first := vm.create_generated_string(units)
 	units[0] = 66
-	assert first.utf16.data == [u16(0xd800), 0, 65, 0xdc00, 0xd83d, 0xde00]
-	assert vm.create_generated_string(units).utf16.data[0] == 66
+	assert first.utf16.as_slice() == [u16(0xd800), 0, 65, 0xdc00, 0xd83d, 0xde00]
+	assert vm.create_generated_string(units).utf16.as_slice()[0] == 66
 	assert voidptr(vm.create_generated_string([]u16{})) == voidptr(vm.empty_string())
 	assert voidptr(vm.create_generated_string([u16(65)])) == voidptr(vm.single_ascii_character_string(65))
 	parts := [utf16_string('immutable'), utf16_string(' result')]

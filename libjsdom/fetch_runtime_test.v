@@ -5,6 +5,8 @@ import dom
 import fetch
 import html
 import http
+import json2
+import layout
 import libjs
 import os
 import rand
@@ -17,6 +19,7 @@ mut:
 	methods []string
 	bodies []string
 	errors []string
+	streaming_response_body ?&fetch.Body
 }
 
 fn native_fetch_fixture() !(&Host, &libjs.VM, &dom.Document, &FetchObservations) {
@@ -39,7 +42,13 @@ fn native_fetch_fixture() !(&Host, &libjs.VM, &dom.Document, &FetchObservations)
 		mut response := fetch.Response.create()
 		response.url_list = request.url_list.clone()
 		response.header_list.append(http.Header{name: 'Content-Type', value: 'application/json'})
-		response.set_body_bytes('{"answer":42}'.bytes())
+		if body := record.streaming_response_body {
+			response.body = body
+		} else if request.current_url().serialize().ends_with('/trace-body-bad-json') {
+			response.set_body_bytes('{'.bytes())
+		} else {
+			response.set_body_bytes('{"answer":42}'.bytes())
+		}
 		return response
 	}})!
 	return host, vm, document, seen
@@ -89,6 +98,215 @@ fn test_native_fetch_conversion_and_network_failures_reject_with_original_values
 	native_fetch_drain(mut vm)
 	assert native_fetch_eval(mut vm, 'original&&network&&missing')!.as_bool()
 	assert seen.errors.len == 0
+}
+
+struct FetchTraceTestRecord {
+	id          u64
+	event       string
+	url         string
+	status      u16
+	body_method string
+	promise_id  u32
+	parent_promise_id u32
+	link_kind   string
+	job_id      u64
+	rejected    bool
+	reason_kind string
+	error_site  ?FetchTraceScriptLocation
+}
+
+struct FetchTraceScriptLocation {
+	script string
+	line int
+	column int
+}
+
+fn fetch_trace_records_by_target() !map[string][]FetchTraceTestRecord {
+	mut records := []FetchTraceTestRecord{}
+	mut urls := map[u64]string{}
+	mut promises := map[u32]u64{}
+	for line in os.read_lines(document_fetch_trace_path)! {
+		record := json2.decode[FetchTraceTestRecord](line)!
+		if record.event == 'target' { urls[record.id] = record.url }
+		if record.event == 'body_called' && record.promise_id != 0 { promises[record.promise_id] = record.id }
+		if record.event == 'promise_link' {
+			if id := promises[record.parent_promise_id] { promises[record.promise_id] = id }
+		}
+		records << record
+	}
+	mut records_by_target := map[string][]FetchTraceTestRecord{}
+	for record in records {
+		id := if record.id == 0 { promises[record.promise_id] } else { record.id }
+		if target := urls[id] { records_by_target[target] << record }
+	}
+	return records_by_target
+}
+
+fn test_native_fetch_trace_preserves_conversion_and_distinguishes_rejection_from_dispatch() {
+	mut host, mut vm, mut document, seen := native_fetch_fixture()!
+	defer { host.close(); document.finalize() }
+	native_fetch_eval(mut vm, '
+		var count=0, rejected=0;
+		var input={toString(){count++;return "./trace-conversion?private=value#fragment"}};
+		fetch(input,{get body(){throw 17}}).catch(e=>{if(e===17)rejected++});
+		var controller=new AbortController();controller.abort(23);
+		fetch("./trace-abort",{signal:controller.signal}).catch(e=>{if(e===23)rejected++});
+		fetch(new Request("./trace-ok",{method:"POST"}));
+		fetch("./trace/fail").catch(e=>{if(e instanceof TypeError)rejected++});
+		fetch("./trace-base",{get method(){
+			var base=document.createElement("base");base.href="/changed/";document.head.appendChild(base);
+			return "GET";
+		}});
+	')!
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'count===1&&rejected===3')!.as_bool()
+	assert seen.urls == ['https://native-fetch.test/base/trace-ok', 'https://native-fetch.test/base/trace/fail',
+		'https://native-fetch.test/changed/trace-base']
+	if document_fetch_trace_path == '' { return }
+	records := fetch_trace_records_by_target()!
+	base := 'https://native-fetch.test/base/'
+	assert records[base + 'trace-conversion'].map(it.event) == ['called', 'target', 'request_rejected']
+	assert records[base + 'trace-abort'].map(it.event) == ['called', 'target', 'aborted']
+	ok := records[base + 'trace-ok']
+	assert ok.map(it.event) == ['called', 'target', 'dispatched', 'response']
+	assert ok.last().status == 200
+	assert records[base + 'trace/fail'].map(it.event) == ['called', 'target', 'dispatched', 'network_error']
+	assert records['https://native-fetch.test/changed/trace-base'].map(it.event) == ['called', 'target', 'dispatched', 'response']
+}
+
+fn test_native_fetch_trace_reports_body_conversion_and_rejections_after_headers() {
+	mut host, mut vm, mut document, mut seen := native_fetch_fixture()!
+	defer { host.close(); document.finalize() }
+	native_fetch_eval(mut vm, '
+		var received=0, thrown=false, unusable=false, invalid=false, failed=false;
+		fetch("./trace-body-ok").then(async response=>{
+			var copy=response.clone();
+			var json=copy.json();
+			json.then(()=>{throw 19}).catch(e=>{thrown=e===19});
+			received=(await json).answer;
+			await copy.json().catch(e=>{unusable=e instanceof TypeError});
+		});
+		fetch("./trace-body-bad-json").then(response=>response.json()).catch(e=>{invalid=e instanceof SyntaxError});
+	')!
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'received===42&&thrown&&unusable&&invalid')!.as_bool()
+	mut streamed := fetch.Body.streaming()
+	seen.streaming_response_body = streamed
+	native_fetch_eval(mut vm, 'fetch("./trace-body-stream").then(response=>response.json()).catch(()=>{failed=true});')!
+	native_fetch_drain(mut vm)
+	assert !native_fetch_eval(mut vm, 'failed')!.as_bool()
+	mut stream := streamed.stream()
+	stream.error('TypeError: fixture read error')
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'failed')!.as_bool()
+	if document_fetch_trace_path == '' { return }
+	records := fetch_trace_records_by_target()!
+	base := 'https://native-fetch.test/base/trace-body-'
+	for suffix, expected in {
+		'ok': ['body_called', 'body_converted', 'body_called', 'body_unusable']
+		'bad-json': ['body_called', 'body_conversion_error']
+		'stream': ['body_called', 'body_stream_error']
+	} {
+		events := records[base + suffix].filter(it.body_method != '')
+		assert events.map(it.event) == expected
+		assert events.all(it.body_method == 'json')
+		assert events.all(it.url == '')
+	}
+	ok := records[base + 'ok']
+	converted := ok.filter(it.event == 'body_converted')[0]
+	unusable := ok.filter(it.event == 'body_unusable')[0]
+	assert converted.promise_id != 0 && unusable.promise_id != converted.promise_id
+	assert ok.filter(it.promise_id == converted.promise_id && it.event.starts_with('reaction_')).map(it.event) == [
+		'reaction_enqueued', 'reaction_enqueued', 'reaction_started', 'reaction_threw', 'reaction_started', 'reaction_returned',
+	]
+	unusable_jobs := ok.filter(it.promise_id == unusable.promise_id && it.event.starts_with('reaction_'))
+	assert unusable_jobs.map(it.event) == ['reaction_enqueued', 'reaction_started', 'reaction_returned']
+	assert unusable_jobs.all(it.rejected)
+	for suffix in ['bad-json', 'stream'] {
+		source := records[base + suffix].filter(it.event == 'body_called')[0]
+		jobs := records[base + suffix].filter(it.promise_id == source.promise_id && it.event.starts_with('reaction_'))
+		assert jobs.map(it.event) == ['reaction_enqueued', 'reaction_started', 'reaction_returned']
+		assert jobs.all(it.rejected && it.job_id == jobs[0].job_id)
+	}
+}
+
+fn test_native_fetch_trace_links_then_adoption_and_async_results() {
+	mut host, mut vm, mut document, seen := native_fetch_fixture()!
+	defer { host.close(); document.finalize() }
+	native_fetch_eval(mut vm, '
+		var output=0;
+		fetch("./trace-lineage").then(async response=>{
+			var answer=await response.json().then(value=>value.answer+1);
+			await Promise.resolve();
+			return answer;
+		}).then(value=>{output=value});
+	')!
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'output===43')!.as_bool()
+	assert seen.errors.len == 0
+	if document_fetch_trace_path == '' { return }
+	records := fetch_trace_records_by_target()!['https://native-fetch.test/base/trace-lineage']
+	body := records.filter(it.event == 'body_called')[0]
+	links := records.filter(it.event == 'promise_link')
+	then_result := links.filter(it.link_kind == 'then_result' && it.parent_promise_id == body.promise_id)
+	assert then_result.len == 1
+	async_result := links.filter(it.link_kind == 'async_result' && it.parent_promise_id == then_result[0].promise_id)
+	assert async_result.len == 1
+	id := async_result[0].promise_id
+	assert records.filter(it.promise_id == id && it.event.starts_with('async_')).map(it.event) == [
+		'async_suspended', 'async_resumed', 'async_suspended', 'async_resumed',
+	]
+	assert records.filter(it.promise_id == id && it.event == 'promise_settled').len == 1
+	adoption := links.filter(it.link_kind == 'adoption_target' && it.parent_promise_id == id)
+	assert adoption.len == 1
+	assert records.filter(it.promise_id == adoption[0].promise_id && it.event == 'reaction_returned').len == 1
+}
+
+fn test_native_fetch_trace_classifies_rejections_without_reading_author_properties() {
+	mut host, mut vm, mut document, seen := native_fetch_fixture()!
+	defer { host.close(); document.finalize() }
+	mut script := libjs.Script.parse('
+		var getters=0, observed=0;
+		var nativeError=new TypeError("trace-secret-message");
+		for(var key of ["name","message","stack"]){
+			Object.defineProperty(nativeError,key,{get(){getters++;return "trace-secret-getter"}});
+		}
+		function rejectAfterBody(path,reason){
+			return fetch(path).then(response=>response.json().then(()=>{throw reason})).catch(error=>{
+				if(error===reason)observed++;
+			});
+		}
+		rejectAfterBody("./trace-native-rejection",nativeError);
+		rejectAfterBody("./trace-primitive-rejection","trace-secret-value");
+		rejectAfterBody("./trace-abort-rejection",new DOMException("trace-secret-abort","AbortError"));
+		rejectAfterBody("./trace-host-rejection",new DOMException("trace-secret-host","trace-secret-name"));
+	', vm.realm(), 'https://native-fetch.test/assets/rejection-trace.js?trace-secret-query#trace-secret-fragment', unsafe { nil })!
+	vm.run_with_limits(mut script, libjs.ExecutionLimits{max_instructions: 100000})!
+	native_fetch_drain(mut vm)
+	assert native_fetch_eval(mut vm, 'getters===0&&observed===4')!.as_bool()
+	assert seen.errors.len == 0
+	if document_fetch_trace_path == '' { return }
+	receipt := os.read_file(document_fetch_trace_path)!
+	assert !receipt.contains('trace-secret-')
+	records := fetch_trace_records_by_target()!
+	base := 'https://native-fetch.test/base/trace-'
+	for suffix, kind in {
+		'native-rejection': 'TypeError'
+		'primitive-rejection': 'string'
+		'abort-rejection': 'AbortError'
+		'host-rejection': 'DOMException'
+	} {
+		events := records[base + suffix].filter(it.event == 'promise_rejection')
+		assert events.len > 0
+		assert events.all(it.reason_kind == kind)
+		if kind == 'string' {
+			assert events[0].error_site == none
+		} else {
+			site := events[0].error_site or { panic('missing rejection error site') }
+			assert site.script == 'rejection-trace.js'
+			assert site.line > 0
+		}
+	}
 }
 
 fn test_native_response_json_captures_intrinsic_parser_and_reports_syntax_failures() {
@@ -152,7 +370,7 @@ fn test_native_fetch_callbacks_reuse_compiled_entries_in_a_fresh_vm_without_comp
 		vm.diagnose_native_code(true)!
 		native_fetch_eval(mut vm, 'var answer=0;fetch("./data").then(function(r){return r.json()}).then(function(v){answer=v.answer})')!
 		native_fetch_drain(mut vm)
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('answer'))!.number == 42
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('answer'))!.as_double() == 42
 		assert seen.errors.len == 0 && vm.take_promise_job_errors().len == 0
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
@@ -160,5 +378,99 @@ fn test_native_fetch_callbacks_reuse_compiled_entries_in_a_fresh_vm_without_comp
 		vm.close_native_code()!
 		host.close()
 		document.finalize()
+	}
+}
+
+fn test_native_fetch_stream_callbacks_measure_updated_inline_layout() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-fetch-geometry-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut cold_geometry := ''
+	for lookup_only in [false, true] {
+		mut host, mut vm, mut document, mut seen := native_fetch_fixture()!
+		defer {
+			vm.close_native_code() or {}
+			host.close()
+			document.destroy_a_document_and_its_descendants()
+			document.finalize()
+			document.release_native_storage()
+		}
+		document.enable_native_storage()
+		layout.enable_native_paint_tree_storage(document)
+		mut navigable := &dom.Navigable{active_document_: document, is_top_level_traversable_: true}
+		navigable.traversable_navigable_ = navigable
+		document.set_cached_navigable(navigable)
+		mut page_body := document.body()?
+		page_body.set_inner_html('<p style="width:120px;font:16px/20px monospace"><span id="reply">Start</span></p>')!
+		_ = layout.run_document_layout(document, 320, 240)?
+
+		body := fetch.Body.streaming()
+		seen.streaming_response_body = body
+		// Keep the transport-side stream before Fetch installs the response
+		// handover transform. Closing that source also runs Fetch's EOF hook.
+		mut receiver := fetch.FetchedDataReceiver.create_for_stream(body.stream())
+		receiver.set_body(body)
+		vm.enable_native_code_cache_with_options(directory,
+			if lookup_only { '/usr/bin/false' } else { '/usr/bin/clang' },
+			libjs.NativeCodeCacheOptions{lookup_only: lookup_only})!
+		vm.diagnose_native_code(true)!
+		native_fetch_eval(mut vm, '
+			var reply = document.getElementById("reply"), reader, firstRect, failure;
+			var decoder = new TextDecoder(), heights = [], lineCounts = [], finished = false;
+			function appendChunk(entry) {
+				if (entry.done) {
+					finished = true;
+					return;
+				}
+				reply.firstChild.appendData(decoder.decode(entry.value, {stream: true}));
+				var bounds = reply.getBoundingClientRect();
+				if (!firstRect) firstRect = bounds;
+				heights.push(bounds.height);
+				lineCounts.push(reply.getClientRects().length);
+				return reader.read().then(appendChunk);
+			}
+			fetch("./data").then(function readBody(response) {
+				reader = response.body.getReader();
+				return reader.read().then(appendChunk);
+			}).catch(function reportFailure(error) { failure = String(error); });
+		')!
+		native_fetch_drain(mut vm)
+		assert seen.urls == ['https://native-fetch.test/base/data']
+		assert native_fetch_eval(mut vm, 'heights.length === 0 && !finished && failure === undefined')!.as_bool()
+		for index, chunk in [' with a few words', ' and enough text for more wrapped lines'] {
+			before := vm.native_code_activity()?.entries
+			receiver.handle_network_data(fetch.NetworkResponseData.from_bytes(chunk.bytes()), .ongoing)
+			native_fetch_drain(mut vm)
+			if lookup_only || index > 0 {
+				assert vm.native_code_activity()?.entries > before
+			}
+			assert native_fetch_eval(mut vm, 'heights.length === ${index + 1} && !finished && failure === undefined')!.as_bool()
+			if !lookup_only && index == 0 {
+				assert vm.flush_native_code_cache()!.compiled_executables > 0
+			}
+		}
+		receiver.handle_network_data(fetch.NetworkResponseData{}, .complete)
+		native_fetch_drain(mut vm)
+		assert native_fetch_eval(mut vm, '
+			finished && failure === undefined
+			&& reply.textContent === "Start with a few words and enough text for more wrapped lines"
+			&& lineCounts[0] > 1 && lineCounts[1] > lineCounts[0]
+			&& firstRect.height === heights[0] && heights[1] > heights[0]
+		')!.as_bool()
+		geometry := native_fetch_eval(mut vm, 'JSON.stringify([heights, lineCounts])')!.as_string().str()
+		if lookup_only {
+			assert geometry == cold_geometry
+		} else {
+			cold_geometry = geometry.clone()
+		}
+		assert seen.errors.len == 0 && vm.take_promise_job_errors().len == 0
+		assert host.fetch_operations.len == 0
+		stats := vm.flush_native_code_cache()!
+		if lookup_only {
+			assert stats.lookup_only && stats.cache_hits > 0
+			assert stats.compiler_invocations == 0 && stats.compiled_executables == 0
+			assert stats.pending_executables == 0
+		} else {
+			assert stats.compiled_executables > 0
+		}
 	}
 }

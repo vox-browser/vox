@@ -87,13 +87,13 @@ fn test_typed_array_callbacks_deliver_exact_elements_indices_receiver_and_empty_
 					assert vm.argument_count() == 3
 						&& voidptr(vm.this_value().as_object()) == voidptr(parent)
 					assert voidptr(vm.argument(2).as_object()) == voidptr(array.object)
-					index := int(vm.argument(1).number)
+					index := int(vm.argument(1).as_double())
 					value := vm.argument(0)
 					assert if kind.is_bigint() { value.as_bigint().big_integer.str() == [
 							42,
 							17,
 							43,
-						][index].str() } else { value.number == [42, 17, 43][index] }
+						][index].str() } else { value.as_double() == [42, 17, 43][index] }
 					log.indices << index
 					return Value.from_bool(name == 'every')
 				}, 3, PropertyName.from_str('callback'), none)
@@ -133,7 +133,7 @@ fn test_typed_array_predicate_truthiness_short_circuits_without_object_conversio
 		mut log := &TypedCallbackLog{}
 		callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [name, truthy, mut log] (mut vm VM) !Value {
 			assert vm.this_value().is_undefined()
-			index := int(vm.argument(1).number)
+			index := int(vm.argument(1).as_double())
 			log.indices << index
 			if (index == 1) == (name == 'some') { return Value.from_object(truthy) }
 			return Value.from_i32(0)
@@ -162,7 +162,7 @@ fn test_typed_array_callbacks_capture_length_but_read_mutated_shrunk_or_detached
 				mut log := &TypedCallbackLog{}
 				callback := NativeFunction.create(mut vm, vm.realm(),
 					vm.realm().function_prototype, fn [name, mode, mut array, mut buffer, mut log] (mut vm VM) !Value {
-					index := int(vm.argument(1).number)
+					index := int(vm.argument(1).as_double())
 					log.indices << index
 					log.values << vm.argument(0)
 					if index == 0 {
@@ -193,7 +193,7 @@ fn test_typed_array_callbacks_capture_length_but_read_mutated_shrunk_or_detached
 								Value.from_i32(3)] }
 					}
 				} else {
-					assert mode == 'throw' && thrown_value(err).number == 99
+					assert mode == 'throw' && thrown_value(err).as_double() == 99
 						&& log.indices == [0, 1]
 				}
 				assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0

@@ -4,6 +4,7 @@ import browsersettings
 import dom
 import fetch
 import html
+import json2
 import net
 import os
 import platform
@@ -186,19 +187,32 @@ fn test_curl_body_callback_copies_data_before_the_input_buffer_is_reused() {
 	assert body.fully_read()! == 'abcdbc'.bytes()
 }
 
-fn serve_redirect_response(mut listener net.TcpListener) {
+fn serve_redirect_response(mut listener net.TcpListener) string {
+	mut redirected_request := ''
 	for hop in 0 .. 2 {
 		mut socket := listener.accept() or { panic(err) }
+		socket.set_read_timeout(2 * time.second)
 		mut input := []u8{len: 4096}
-		_ := socket.read(mut input) or { panic(err) }
+		mut request_head := ''
+		for !request_head.contains('\r\n\r\n') {
+			count := socket.read(mut input) or { panic(err) }
+			if count == 0 { break }
+			request_head += input[..count].bytestr()
+		}
 		response := if hop == 0 {
-			'HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 3\r\nConnection: close\r\n\r\nold'
+			'HTTP/1.1 103 Early Hints\r\nSet-Cookie: vox_redirect_hint=ignored; Path=/final\r\n\r\n' +
+				'HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 3\r\nConnection: close\r\n' +
+				'Set-Cookie: vox_redirect_order=old; Path=/final\r\n' +
+				'sEt-CoOkIe: vox_redirect_expiry=good; Path=/final; Expires=Wed, 09 Jun 2038 10:18:14 GMT\r\n' +
+				'SET-COOKIE: vox_redirect_order=new; Path=/final\r\n\r\nold'
 		} else {
+			redirected_request = request_head
 			'HTTP/1.1 200 Final\r\nContent-Type: text/plain\r\nContent-Length: 4\r\nConnection: close\r\n\r\nreal'
 		}
 		socket.write_string(response) or { panic(err) }
 		socket.close() or {}
 	}
+	return redirected_request
 }
 
 fn native_transport_settings(address string) (&html.EnvironmentSettingsObject, &html.EventLoop) {
@@ -340,6 +354,65 @@ fn test_source_stop_fetch_removes_the_real_curl_request_from_multi() {
 	platform.pump_native_events(0.001)
 }
 
+struct CurlPostLifecycleRecord {
+	id          u64
+	url         string
+	event       string
+	status      int
+	curl_result int
+}
+
+fn test_post_lifecycle_traces_completion_and_cancellation() {
+	$if !darwin && !linux { return }
+	mut listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	defer { listener.close() or {} }
+	origin := 'http://${listener.addr()!}'
+	settings, owner := native_transport_settings('${origin}/owner')
+	mut connection := CurlConnection.create()!
+	defer { connection.close() }
+	for stage in ['before', 'after'] {
+		mut request := fetch.Request.create()
+		request.method = 'POST'
+		request.url_list = [dom.URL{value: '${origin}/${stage}?private=query#fragment'}]
+		request.client = settings
+		mut controller := fetch.fetch(request, fetch.FetchAlgorithms.create(fetch.FetchAlgorithmsInput{}), connection.fetch_host(), .no)
+		assert connection.active_request_count() == 1
+		if stage == 'after' {
+			for connection.deferred_.run_one_deferred() {}
+			assert connection.requests_.values()[0].in_multi_
+		}
+		controller.stop_fetch()
+		assert connection.active_request_count() == 0
+	}
+	server := spawn serve_streaming_response(mut listener)
+	mut request := xhr.XMLHttpRequest.construct_in_settings(settings, connection.fetch_host())
+	request.open('POST', '/complete?private=query#fragment', true, none, none)!
+	request.send()!
+	deadline := time.sys_mono_now() + 3 * time.second
+	mut loop := owner
+	loop.spin_until(fn [request, deadline] () bool {
+		return request.state == .done || time.sys_mono_now() >= deadline
+	})
+	assert request.state == .done
+	assert request.status() == 201
+	assert request.response_text()! == 'reality'
+	assert connection.active_request_count() == 0
+	server.wait()
+	if curl_post_lifecycle_log_path == '' { return }
+	mut events := []CurlPostLifecycleRecord{}
+	for line in os.read_lines(curl_post_lifecycle_log_path)! {
+		event := json2.decode[CurlPostLifecycleRecord](line)!
+		if event.url.starts_with('${origin}/') { events << event }
+	}
+	assert events.map(it.event) == ['queued', 'cancelled', 'queued', 'started', 'cancelled', 'queued', 'started', 'completed']
+	assert events.map(it.url.all_after(origin)) == ['/before', '/before', '/after', '/after', '/after', '/complete', '/complete', '/complete']
+	assert events[0].id == events[1].id
+	assert events[2].id == events[3].id && events[2].id == events[4].id
+	assert events[5].id == events[6].id && events[5].id == events[7].id
+	assert events[0].id != events[2].id && events[2].id != events[5].id
+	assert events[7].status == 201 && events[7].curl_result == 0
+}
+
 fn test_actual_redirect_does_not_recursively_add_or_remove_handles_in_curl_body_callback() {
 	$if !darwin && !linux {
 		return
@@ -364,5 +437,9 @@ fn test_actual_redirect_does_not_recursively_add_or_remove_handles_in_curl_body_
 	assert request.response_url().ends_with('/final')
 	assert connection.active_request_count() == 0
 	assert (request.fetch_request_ or { panic('missing Fetch request') }).redirect_count == 1
-	server.wait()
+	redirected_request := server.wait()
+	assert redirected_request.contains('vox_redirect_order=new')
+	assert redirected_request.contains('vox_redirect_expiry=good')
+	assert !redirected_request.contains('vox_redirect_order=old')
+	assert !redirected_request.contains('vox_redirect_hint')
 }

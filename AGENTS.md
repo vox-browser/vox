@@ -57,9 +57,9 @@
   Do not leave implemented work uncommitted unless the user explicitly asks.
 - Every commit must request an automatic production rebuild through the managed
   post-commit hook (`sh tools/run_v_tool.sh rebuild_browser --install-hook`). The hook
-  selects the C backend with literal V `-prod` in one C unit; FastC remains
-  available for explicit builds. Keep requests coalesced under the shared worker
-  and memory guard.
+  requests the C backend with literal V `-prod -parallel-cc` on macOS and
+  `-prod` in one C unit on Linux. FastC remains available for explicit builds.
+  Keep requests coalesced under the shared worker and memory guard.
 - Commit each completed translation feature separately with a focused commit
   message. Do not combine unrelated translation slices in one commit.
 - Include the feature's focused tests in the same commit as its implementation.
@@ -80,22 +80,22 @@
 
 ## UI implementation
 
-- Always implement Vox-owned UI in V using UI2. This includes browser chrome,
-  tabs, bookmarks, menus, context menus, pickers, settings, dialogs, and status
-  overlays. Keep UI layout, styling, interaction state, hit testing, and action
-  routing in shared V/UI2 components used across supported platforms.
+- Always implement Vox-owned UI in V using V UI (module `ui`, formerly UI2).
+  This includes browser chrome, tabs, bookmarks, menus, context menus, pickers,
+  settings, dialogs, and status overlays. Keep UI layout, styling, interaction state, hit testing, and action
+  routing in shared V UI components used across supported platforms.
 - Do not add or expand application UI in Objective-C `.m`/`.mm` files, included
   native headers, direct AppKit calls from V, or hand-drawn GG/Sokol controls.
-  Writing a platform-specific widget in V without UI2 does not satisfy this rule.
-- If UI2 lacks a required capability, extend its V components or the repository's
-  UI2 embedding/backend adapter. Do not create a separate Cocoa or GG UI fallback.
+  Writing a platform-specific widget in V without V UI does not satisfy this rule.
+- If V UI lacks a required capability, extend its V components or the repository's
+  V UI embedding/backend adapter. Do not create a separate Cocoa or GG UI fallback.
   Existing platform-specific UI is migration debt, not a pattern for new work;
   see [the UI2 migration audit](docs/UI2_MIGRATION_AUDIT.md).
 - Keep native code limited to necessary platform integration and engine services:
   window hosting, normalized input delivery, clipboard/OS calls, timers,
   document rendering, graphics, media, and JavaScript runtime bridges. Put
   application-specific UI policy in V and expose platform operations through
-  UI2's backend boundary. Native code inside UI2's platform backend is expected;
+  V UI's backend boundary. Native code inside V UI's platform backend is expected;
   a second browser-owned Cocoa widget implementation is not.
 - Preserve behavior when migrating UI, including keyboard shortcuts, editing and
   focus, accessibility, tab/process ownership, and popup dismissal. Add focused
@@ -208,7 +208,9 @@
 
 - `build-prod-browser.sh` uses `V_BIN` when set, then `v` from `PATH`, and finally
   `~/code/v/v`. It writes `Build/v/Vox.app` and ad-hoc signs the bundle.
-- Automatic commit builds use the C backend with literal V `-prod` in one C unit.
+- Automatic commit builds on macOS request the C backend with literal V
+  `-prod -parallel-cc` and V's per-unit optimization defaults. Use
+  `sh build-prod-browser.sh --prod` for a manual single-unit `-prod` build.
   Manual builds without `--prod` compile the generated C with V's `-parallel-cc`
   (split units linked with ThinLTO). `sh build-prod-browser.sh --no-parallel-cc`
   compiles one sealed C unit for maximum binary performance; it is several
@@ -216,10 +218,9 @@
   (`V3_PARALLEL_CC_REQUIRE_SPLIT`), or when native code cannot be split, the
   build falls back to one unit. The receipt's `c-compile.json` and
   `Build/production-build/latest.json` (`c_compile`) record the mode used.
-  The shared `~/code/v/v` is built from the `vox-parallel-cc` worktree
-  (`~/code/v-worktrees/vox-parallel-cc`: upstream V plus the split commits),
-  whose vlib it uses. Rebuilding `~/code/v/v` from another V tree drops the
-  split until those commits are upstream.
+  Vox can prepare a cached compiler from the selected V checkout using the
+  native-header patch in `tools/v_parallel_cc/`. `V_BIN` can select a V
+  compiler with built-in support for the same split check.
   Keep mutable native header state in `VOX_NATIVE_STATE` so the split remains
   possible.
 - Performance comparisons (instruction counts, scrolling, timings) must use
@@ -462,9 +463,10 @@ completed production bundle by default, following the shared-build rules above.
 
 ## Screenshot conformance workflow
 
-- Run windowed tests and visual checks on the display away from the pointer
-  when two monitors are connected. Screenshot launches select it automatically;
-  use `VOX_TEST_WINDOW=1` for other test launches. See
+- On macOS, screenshot launches render offscreen by default. For tests that
+  exercise a visible window, use `VOX_SHOW_TEST_WINDOW=1` with screenshots or
+  `VOX_TEST_WINDOW=1` for interactive launches. The test window goes on the
+  display away from the pointer when two monitors are connected. See
   [test window placement](docs/TEST_WINDOW_PLACEMENT.md).
 
 - Capture only the rendered document viewport from the native V browser (excluding

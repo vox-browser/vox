@@ -199,7 +199,7 @@ fn (mut stream ComponentValueTokenStream) discard_whitespace() {
 
 fn syntax_component_values_from_string(value string) []ComponentValue {
 	mut component_values := []ComponentValue{}
-	for token in Tokenizer.tokenize(value, 'UTF-8') {
+	for token in Tokenizer.tokenize_decoded(value) {
 		if token.is(.end_of_file) {
 			continue
 		}

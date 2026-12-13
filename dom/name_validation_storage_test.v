@@ -47,3 +47,24 @@ fn test_parser_ascii_name_checks_do_not_allocate_rune_or_delimiter_vectors() {
 	}
 	$if prealloc { assert platform.thread_arena_usage().used - before < 4096 }
 }
+
+fn test_custom_element_name_keeps_ascii_and_unicode_rules() {
+	for name in ['x-item', 'a-1', 'x-日本語', 'a-😀'] {
+		assert is_valid_custom_element_name(name), name
+	}
+	for name in ['', 'div', 'X-item', 'x-Item', 'x-日本語A', '-foo', '日本語-item',
+		'x- item', 'x-/item', 'annotation-xml', 'font-face', 'font-face-uri'] {
+		assert !is_valid_custom_element_name(name), name
+	}
+}
+
+fn test_custom_element_ascii_checks_do_not_allocate_rune_vectors() {
+	if retain_custom_element_name_runes { return }
+	before := platform.thread_arena_usage().used
+	for _ in 0 .. 256 {
+		assert !is_valid_custom_element_name('div')
+		assert !is_valid_custom_element_name('button')
+		assert is_valid_custom_element_name('x-item')
+	}
+	$if prealloc { assert platform.thread_arena_usage().used - before < 4096 }
+}

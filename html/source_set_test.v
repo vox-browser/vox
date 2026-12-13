@@ -49,6 +49,27 @@ fn test_create_and_select_source_set() {
 	assert density_of(created.sources[0]) == 2
 }
 
+fn test_create_plain_source_set_preserves_default_size_and_density() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.set_viewport_rect(dom.Rect{0, 0, 400, 300})
+	element := document.create_element('img')!
+
+	plain := SourceSet.create(element, 'only.png', '', '', none)
+	assert plain.sources.len == 1
+	assert plain.source_size.serialize(.normal) == '100vw'
+	selected := plain.select_an_image_source(2)
+	assert selected.source.url == 'only.png'
+	assert selected.pixel_density == 1
+
+	empty := SourceSet.create(element, '', '', '', none)
+	assert empty.is_empty()
+	assert empty.source_size.serialize(.normal) == '100vw'
+
+	responsive := SourceSet.create(element, 'fallback.png', 'wide.png 800w', '', none)
+	assert responsive.select_an_image_source(1).source.url == 'wide.png'
+	assert density_of(responsive.sources[0]) == 2
+}
+
 fn test_normalize_source_densities_uses_the_image_document_viewport() {
 	mut child_document := dom.Document.create(dom.URL{value: 'about:srcdoc'})
 	child_document.set_viewport_rect(dom.Rect{0, 0, 400, 600})

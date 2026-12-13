@@ -228,9 +228,11 @@ pub mut:
 mut:
 	entry_heads_           CascadedPropertyHeads
 	entry_chunks_          []&CascadedPropertiesEntryChunk
+	owned_entry_chunks_    ?[]&CascadedPropertiesEntryChunk
 	allocated_entry_count_ int
 	free_entry_index_      int = -1
 	scratch_arena_ &platform.Arena = unsafe { nil }
+	reuse_key_workspace_ []u64
 }
 
 pub fn CascadedProperties.new() &CascadedProperties {
@@ -244,6 +246,28 @@ pub fn CascadedProperties.new() &CascadedProperties {
 
 fn (c &CascadedProperties) entry_node(index int) &CascadedPropertiesEntryNode {
 	return unsafe { &c.entry_chunks_[index / cascaded_property_entry_chunk_size].nodes[index % cascaded_property_entry_chunk_size] }
+}
+
+fn (mut c CascadedProperties) make_entry_chunks_writable() {
+	owned := c.owned_entry_chunks_ or { return }
+	borrowed := c.entry_chunks_
+	c.entry_chunks_ = owned
+	c.owned_entry_chunks_ = none
+	mut arena_entry := platform.ArenaEntry{}
+	entered := c.scratch_arena_ != unsafe { nil } && borrowed.len > owned.len
+	if entered {
+		arena_entry = c.scratch_arena_.enter()
+	}
+	defer {
+		if entered { c.scratch_arena_.leave(arena_entry) }
+	}
+	for index, source in borrowed {
+		if index == c.entry_chunks_.len {
+			c.entry_chunks_ << unsafe { &CascadedPropertiesEntryChunk(vcalloc(int(sizeof(CascadedPropertiesEntryChunk)))) }
+		}
+		mut destination := c.entry_chunks_[index]
+		unsafe { *destination = *source }
+	}
 }
 
 fn (mut c CascadedProperties) allocate_entry(entry CascadedPropertiesEntry, previous int) int {
@@ -282,15 +306,20 @@ pub fn (mut c CascadedProperties) visit_edges() {
 }
 
 pub fn (mut c CascadedProperties) revert_property(property_id PropertyID, important Important, cascade_origin CascadeOrigin) {
-	c.revert_entries(property_id, important, cascade_origin, none, false)
+	c.revert_entries(property_id, important, cascade_origin, none, none, false)
 }
 
 pub fn (mut c CascadedProperties) revert_layer_property(property_id PropertyID, important Important, layer_name ?string) {
-	c.revert_entries(property_id, important, .author, layer_name, true)
+	c.revert_layer_property_in_context(property_id, important, .author, layer_name, none)
 }
 
-fn (mut c CascadedProperties) revert_entries(property_id PropertyID, important Important, origin CascadeOrigin, layer_name ?string, layer_only bool) {
+pub fn (mut c CascadedProperties) revert_layer_property_in_context(property_id PropertyID, important Important, origin CascadeOrigin, layer_name ?string, source_shadow_root ?&dom.ShadowRoot) {
+	c.revert_entries(property_id, important, origin, layer_name, source_shadow_root, true)
+}
+
+fn (mut c CascadedProperties) revert_entries(property_id PropertyID, important Important, origin CascadeOrigin, layer_name ?string, source_shadow_root ?&dom.ShadowRoot, layer_only bool) {
 	if !c.entry_heads_.contains(property_id) { return }
+	c.make_entry_chunks_writable()
 	mut index := c.entry_heads_.get(property_id)
 	mut first_kept := -1
 	mut last_kept := -1
@@ -301,9 +330,15 @@ fn (mut c CascadedProperties) revert_entries(property_id PropertyID, important I
 		// Author revert also rolls back presentational hints, as before.
 		origin_matches := origin == entry.origin
 			|| (origin == .author && entry.origin == .author_presentational_hint)
+		same_shadow_context := if existing := entry.source_shadow_root {
+			if incoming := source_shadow_root { voidptr(existing) == voidptr(incoming) } else { false }
+		} else { source_shadow_root == none }
 		remove := entry.property.property_id == property_id
 			&& entry.property.important == important
-			&& if layer_only { option_string_equal(entry.layer_name, layer_name) } else { origin_matches }
+			&& if layer_only {
+				entry.origin == origin && same_shadow_context
+					&& option_string_equal(entry.layer_name, layer_name)
+			} else { origin_matches }
 		if remove {
 			// Clear retained values, sources and layer names before recycling the
 			// slot. Repeated revert/re-add cycles reuse the same bounded storage.
@@ -398,16 +433,22 @@ fn parse_substituted_property_value(property_id PropertyID, result []ComponentVa
 }
 
 pub fn (mut c CascadedProperties) set_property(property_id PropertyID, value &dom.StyleValue, important Important, origin CascadeOrigin, layer_name ?string, source voidptr, source_shadow_root ?&dom.ShadowRoot) {
+	c.make_entry_chunks_writable()
 	mut entry := platform.ArenaEntry{}
 	mut entered := c.scratch_arena_ != unsafe { nil } && retain_cascade_override_arena_entries
 	if entered { entry = c.scratch_arena_.enter() }
 	defer { if entered { c.scratch_arena_.leave(entry) } }
 	c.contained_properties_cache_[cascaded_property_index(property_id)] = 1
 	head := c.entry_heads_.get(property_id)
+	mut previous := -1
 	mut index := head
 	for index >= 0 {
 		mut node := c.entry_node(index)
-		if node.entry.origin == origin && option_string_equal(node.entry.layer_name, layer_name) {
+		same_shadow_context := if existing := node.entry.source_shadow_root {
+			if incoming := source_shadow_root { voidptr(existing) == voidptr(incoming) } else { false }
+		} else { source_shadow_root == none }
+		if node.entry.origin == origin && option_string_equal(node.entry.layer_name, layer_name)
+			&& same_shadow_context {
 			if node.entry.property.important == .yes && important == .no {
 				if !entered { report_cascade_override_without_allocation() }
 				return
@@ -419,9 +460,18 @@ pub fn (mut c CascadedProperties) set_property(property_id PropertyID, value &do
 			}
 			node.entry.source = source
 			node.entry.source_shadow_root = source_shadow_root
+			// A replacement was applied after the current winner. Preserve the
+			// entry's storage, but move it to the front of the winner chain.
+			if previous >= 0 {
+				mut previous_node := c.entry_node(previous)
+				previous_node.previous = node.previous
+				node.previous = head
+				c.entry_heads_.set(property_id, index)
+			}
 			if !entered { report_cascade_override_without_allocation() }
 			return
 		}
+		previous = index
 		index = node.previous
 	}
 	new_entry := CascadedPropertiesEntry{

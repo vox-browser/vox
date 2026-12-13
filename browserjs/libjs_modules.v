@@ -3,8 +3,8 @@ module browserjs
 import libjs
 import platform
 
-// Module source executes in its own translated environment. Dependency graphs,
-// dynamic imports and top-level await still fail explicitly in SourceTextModule.
+// Module source executes in its own translated environment. The document host
+// handles fetching dependencies and reporting asynchronous evaluation errors.
 fn (runtime &Runtime) execute_libjs_module(prepared &PreparedScript, stringify_result bool) !string {
 	if prepared.frontend.reached_recursion_limit {
 		return error('LibJS frontend recursion limit reached; module cannot be executed')

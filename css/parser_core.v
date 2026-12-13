@@ -2,9 +2,13 @@ module css
 
 import encoding as text_encoding
 import math
+import os
 import strconv
 import strings
 import platform
+
+const retain_css_token_cursor_steps = os.getenv('VOX_RETAIN_CSS_TOKEN_CURSOR_STEPS') == '1'
+const css_token_cursor_diagnostics = os.getenv('VOX_CSS_TOKEN_CURSOR_DIAGNOSTICS') == '1'
 
 const replacement_character = u32(0xfffd)
 const tokenizer_eof = u32(0xffffffff)
@@ -588,7 +592,7 @@ pub fn (token &Token) to_debug_string() string {
 				''
 			}
 			number_type := if token.number_value_.is_integer() { 'Integer' } else { 'Number' }
-			return 'Number: ${sign}${token.number_value_.value()} (number_type: ${number_type})'
+			return 'Number: ${sign}${token.number_value()} (number_type: ${number_type})'
 		}
 		.percentage {
 			number_type := if token.number_value_.is_integer() { 'Integer' } else { 'Number' }
@@ -817,7 +821,53 @@ fn log_parse_error() {}
 
 // https://www.w3.org/TR/css-syntax-3/#css-filter-code-points
 fn filter_code_points(input string, encoding string) string {
-	decoded_input := decode_css_input(input, encoding)
+	return filter_code_points_with_input(input, encoding, .encoded_bytes)
+}
+
+// Strings passed to decoded CSSOM entry points have already been decoded.
+// Keep their initial U+FEFF and replace each WTF-8 surrogate code point once before
+// V's scalar iterator reads it. Encoded byte input uses the selected decoder.
+enum TokenizerInput {
+	decoded_text
+	encoded_bytes
+}
+
+fn css_has_surrogate_at(input string, index int) bool {
+	return index + 2 < input.len && input[index] == 0xed
+		&& input[index + 1] >= 0xa0 && input[index + 1] <= 0xbf
+		&& input[index + 2] >= 0x80 && input[index + 2] <= 0xbf
+}
+
+fn decoded_css_input(input string) string {
+	mut index := 0
+	for index + 2 < input.len && !css_has_surrogate_at(input, index) {
+		index++
+	}
+	if index + 2 >= input.len {
+		return input.clone()
+	}
+	mut builder := strings.new_builder(input.len)
+	mut segment_start := 0
+	for index + 2 < input.len {
+		if css_has_surrogate_at(input, index) {
+			builder.write_string(input[segment_start..index])
+			append_code_point(mut builder, replacement_character)
+			index += 3
+			segment_start = index
+		} else {
+			index++
+		}
+	}
+	builder.write_string(input[segment_start..])
+	return builder.str()
+}
+
+fn filter_code_points_with_input(input string, encoding string, input_kind TokenizerInput) string {
+	decoded_input := if input_kind == .decoded_text {
+		decoded_css_input(input)
+	} else {
+		decode_css_input(input, encoding)
+	}
 
 	// The decoder produces valid UTF-8: CR, FF and NUL occur only as single
 	// bytes, and surrogate code points cannot occur. Probe bytes before paying
@@ -870,7 +920,15 @@ fn filter_code_points(input string, encoding string) string {
 }
 
 pub fn Tokenizer.tokenize(input string, encoding string) []Token {
-	mut tokenizer := Tokenizer.new(filter_code_points(input, encoding))
+	return Tokenizer.tokenize_with_input(input, encoding, .encoded_bytes)
+}
+
+pub fn Tokenizer.tokenize_decoded(input string) []Token {
+	return Tokenizer.tokenize_with_input(input, 'utf-8', .decoded_text)
+}
+
+fn Tokenizer.tokenize_with_input(input string, encoding string, input_kind TokenizerInput) []Token {
+	mut tokenizer := Tokenizer.new(filter_code_points_with_input(input, encoding, input_kind))
 	defer { tokenizer.input_arena.release() }
 	return tokenizer.tokenize_all()
 }
@@ -1389,6 +1447,21 @@ fn (mut tokenizer Tokenizer) consume_an_ident_sequence_with_escape_flag() (strin
 		if !is_ident_code_point(code_point) { break }
 		prefix_end++
 	}
+	// The scalar loop consumes the delimiter and immediately reconsumes it.
+	// Publish that cursor directly. EOF leaves the previous character intact,
+	// and a backslash still needs the escape and newline checks below.
+	if !retain_css_token_cursor_steps && prefix_end < tokenizer.input_arena.len
+		&& unsafe { tokenizer.input_arena.code_points[prefix_end] } != `\\` {
+		tokenizer.index = prefix_end
+		tokenizer.position.column += uint(prefix_end - prefix_start)
+		tokenizer.prev_index = prefix_end
+		tokenizer.prev_position = tokenizer.position
+		if css_token_cursor_diagnostics && tokenizer.decoded_input.len > 100000
+			&& prefix_start < 128 {
+			eprintln('Vox CSS identifier boundary at ${prefix_end}')
+		}
+		return tokenizer.input_since(start_byte_offset), false
+	}
 	if prefix_end > prefix_start {
 		tokenizer.prev_index = prefix_end - 1
 		tokenizer.index = prefix_end
@@ -1837,6 +1910,17 @@ fn (mut tokenizer Tokenizer) consume_comments() {
 
 // https://www.w3.org/TR/css-syntax-3/#consume-token
 fn (mut tokenizer Tokenizer) consume_a_token() Token {
+	// These two cases always reconsume their first character. Enter the
+	// scanner at that character, before updating either cursor.
+	first := tokenizer.peek_code_point(0)
+	if !retain_css_token_cursor_steps {
+		if is_ident_start_code_point(first) { return tokenizer.consume_an_ident_like_token() }
+		if is_digit(first) { return tokenizer.consume_a_numeric_token() }
+	}
+	return tokenizer.consume_token_with_lookahead(first)
+}
+
+fn (mut tokenizer Tokenizer) consume_token_with_lookahead(first u32) Token {
 	// This section describes how to consume a token from a stream of code points.
 	// It will return a single token of any type.
 
@@ -1844,7 +1928,7 @@ fn (mut tokenizer Tokenizer) consume_a_token() Token {
 
 	// A comment always consumes its two opening code points. Keep comments as
 	// whitespace for custom-property serialization, and leave other tokens alone.
-	if tokenizer.peek_code_point(0) == `/` && tokenizer.peek_code_point(1) == `*` {
+	if first == `/` && tokenizer.peek_code_point(1) == `*` {
 		tokenizer.consume_comments()
 		return Token.create_whitespace(tokenizer.input_since(start_byte_offset))
 	}
@@ -2323,6 +2407,8 @@ pub fn (component_value &ComponentValue) is(type_ TokenType) bool {
 }
 
 pub fn (component_value &ComponentValue) is_delim(delim u32) bool {
+	// These punctuation marks have dedicated token types and can never be delimiters.
+	assert delim !in [u32(`:`), `;`, `,`, `[`, `]`, `{`, `}`, `(`, `)`]
 	return component_value.value is &Token && component_value.value.is(.delim)
 		&& component_value.value.delim() == delim
 }
@@ -2437,9 +2523,7 @@ pub fn (block &SimpleBlock) to_string() string {
 	mut builder := strings.new_builder(16)
 
 	builder.write_string(block.token.bracket_string())
-	for item in block.value {
-		builder.write_string(item.to_string())
-	}
+	serialize_a_series_of_component_values_into(mut builder, block.value)
 	builder.write_string(block.token.bracket_mirror_string())
 
 	return builder.str()
@@ -2469,9 +2553,7 @@ pub fn (function &Function) to_string() string {
 
 	builder.write_string(serialize_an_identifier(function.name))
 	builder.write_u8(`(`)
-	for item in function.value {
-		builder.write_string(item.to_string())
-	}
+	serialize_a_series_of_component_values_into(mut builder, function.value)
 	builder.write_u8(`)`)
 
 	return builder.str()

@@ -19,7 +19,7 @@ mut:
 
 fn reject_promise_capability(mut vm VM, capability &JSPromiseCapability, failure IError) !Value {
 	if !is_throw_completion(failure) { return failure }
-	call(mut vm, capability.reject, js_undefined(), [thrown_value(failure)])!
+	capability.settle(mut vm, true, thrown_value(failure))!
 	return capability.promise
 }
 
@@ -48,7 +48,7 @@ fn perform_promise_all(mut vm VM, mut iterator IteratorRecord, constructor Value
 			state.remaining--
 			if state.remaining == 0 {
 				array := ArrayObject.create_from(mut vm, vm.realm(), state.values, vm.realm().array_prototype_record())!.object
-				call(mut vm, capability.resolve, js_undefined(), [Value.from_object(array)])!
+				capability.settle(mut vm, false, Value.from_object(array))!
 			}
 			return capability.promise
 		}
@@ -66,13 +66,13 @@ fn perform_promise_all(mut vm VM, mut iterator IteratorRecord, constructor Value
 			state.remaining--
 			if state.remaining == 0 {
 				array := ArrayObject.create_from(mut vm, vm.realm(), state.values, vm.realm().array_prototype_record())!.object
-				call(mut vm, state.capability.resolve, js_undefined(), [Value.from_object(array)])!
+				state.capability.settle(mut vm, false, Value.from_object(array))!
 			}
 			return js_undefined()
 		}, 1, PropertyName.from_str(''), none).object
 		state.remaining++
 		then := next.get_with_prototypes(mut vm, PropertyName.from_str('then'), realm_primitive_prototypes())!
-		call(mut vm, then, next, [Value.from_object(fulfilled), capability.reject])!
+		call(mut vm, then, next, [Value.from_object(fulfilled), capability.reject_function(mut vm)])!
 	}
 	return capability.promise
 }

@@ -7,7 +7,7 @@ module libjs
 fn promise_prototype_finally(mut vm VM) !Value {
 	receiver := vm.this_value()
 	if !receiver.is_object() { return vm.throw_error(.type_error, 'Promise finally requires an object') }
-	constructor := species_constructor(mut vm, receiver.as_object(), vm.realm().promise_constructor_record())!
+	constructor := promise_species_constructor(mut vm, receiver.as_object())!
 	callback := vm.argument(0)
 	mut fulfilled, mut rejected := callback, callback
 	if callback.is_function() {

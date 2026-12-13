@@ -64,6 +64,22 @@ pub fn (host Host) is_empty_host() bool {
 	}
 }
 
+// The host portion of Secure Contexts' potentially trustworthy origin check.
+// Parsed IPv4 addresses store the first octet in the most significant byte.
+pub fn (host Host) is_loopback_or_localhost() bool {
+	return match host {
+		Ipv4Host { (host.address & u32(0xff000000)) == u32(0x7f000000) }
+		Ipv6Host { host.pieces.len == 8 && host.pieces[..7].all(it == 0) && host.pieces[7] == 1 }
+		OpaqueHost { host_is_localhost_name(host.value) }
+		string { host_is_localhost_name(host) }
+	}
+}
+
+fn host_is_localhost_name(value string) bool {
+	return value in ['localhost', 'localhost.'] || value.ends_with('.localhost')
+		|| value.ends_with('.localhost.')
+}
+
 // https://url.spec.whatwg.org/#concept-host-serializer
 pub fn (host Host) serialize() string {
 	return match host {
@@ -110,29 +126,31 @@ pub fn (host Host) registrable_domain() ?string {
 		return none
 	}
 	host_string := host as string
-	public_suffix := host.public_suffix() or { return none }
-	if public_suffix == host_string {
-		return none
-	}
 	trailing_dot := if host_string.ends_with('.') { '.' } else { '' }
 	host_without_trailing_dot := if trailing_dot == '' {
 		host_string
 	} else {
 		host_string[..host_string.len - 1]
 	}
-	mut registrable := get_registrable_domain(host_without_trailing_dot) or {
-		last_dot := host_without_trailing_dot.last_index('.') or { -1 }
-		if last_dot >= 0 {
-			second_last_dot := host_without_trailing_dot[..last_dot].last_index('.') or { -1 }
-			if second_last_dot >= 0 {
-				host_without_trailing_dot[second_last_dot + 1..]
-			} else {
-				host_without_trailing_dot
+	if reuse_site_suffix {
+		if trace_site_classification { eprintln('Vox site classification: one suffix lookup') }
+		if rule := lookup_public_suffix(host_without_trailing_dot) {
+			if rule.suffix + rule.domain.trailing_dot == host_without_trailing_dot {
+				return none
 			}
-		} else {
-			host_without_trailing_dot
+			if registrable := rule.registrable_domain() { return registrable + trailing_dot }
+		} else if !host_without_trailing_dot.contains('.') {
+			// With no explicit rule, the final label is the suffix.
+			return none
+		}
+	} else {
+		public_suffix := host.public_suffix() or { return none }
+		if public_suffix == host_string { return none }
+		if registrable := get_registrable_domain(host_without_trailing_dot) {
+			return registrable + trailing_dot
 		}
 	}
-	registrable += trailing_dot
-	return registrable
+	last_dot := host_without_trailing_dot.last_index('.') or { return host_string }
+	second_last_dot := host_without_trailing_dot[..last_dot].last_index('.') or { -1 }
+	return host_string[second_last_dot + 1..]
 }

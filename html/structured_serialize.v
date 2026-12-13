@@ -245,6 +245,7 @@ fn structured_error_type_name(error_type StructuredErrorType) string {
 }
 
 struct StructuredSerializer {
+	stack_info_ libjs.StackInfo
 mut:
 	data                 []u8
 	memory               map[u64]u32
@@ -471,6 +472,10 @@ fn validate_array_buffer_view(view &StructuredObject, buffer &StructuredObject) 
 }
 
 fn (mut serializer StructuredSerializer) serialize_value(value dom.JSValue, for_storage bool, allow_shared_array_buffers AllowSharedArrayBuffers) ! {
+	// Keep the VM's native-stack reserve, using bounds captured for this operation.
+	if serializer.stack_info_.size_free() < 32 * 1024 {
+		return error('InternalError: Maximum call stack size exceeded')
+	}
 	match value.kind {
 		.undefined {
 			serializer.write_tag(.undefined_primitive)
@@ -673,7 +678,7 @@ pub fn structured_serialize(value dom.JSValue) !SerializationRecord {
 }
 
 pub fn structured_serialize_with_shared_array_buffers(value dom.JSValue, allow_shared_array_buffers AllowSharedArrayBuffers) !SerializationRecord {
-	mut serializer := StructuredSerializer{}
+	mut serializer := StructuredSerializer{stack_info_: libjs.StackInfo.new()}
 	serializer.serialize_value(value, false, allow_shared_array_buffers)!
 	return SerializationRecord{
 		data: serializer.data
@@ -687,7 +692,7 @@ pub fn structured_serialize_for_storage(value dom.JSValue) !SerializationRecord 
 
 fn structured_serialize_for_storage_with_shared_array_buffers(value dom.JSValue, allow_shared_array_buffers AllowSharedArrayBuffers) !SerializationRecord {
 	// StorageStructuredSerializeDataEncoder's pinned LBSC envelope.
-	mut serializer := StructuredSerializer{type_: .storage, data: [u8(76), 66, 83, 67, 1, 0]}
+	mut serializer := StructuredSerializer{stack_info_: libjs.StackInfo.new(), type_: .storage, data: [u8(76), 66, 83, 67, 1, 0]}
 	serializer.serialize_value(value, true, allow_shared_array_buffers)!
 	return SerializationRecord{
 		data: serializer.data
@@ -703,6 +708,7 @@ pub:
 }
 
 struct StructuredDecoder {
+	stack_info_          libjs.StackInfo
 	data                 []u8
 	shared_array_buffers []&StructuredObject
 	type_                SerializationType
@@ -856,6 +862,9 @@ fn (mut decoder StructuredDecoder) decode_value() !&dom.JSValue {
 }
 
 fn (mut decoder StructuredDecoder) decode_value_with_tag(tag_byte u8) !&dom.JSValue {
+	if decoder.stack_info_.size_free() < 32 * 1024 {
+		return error('InternalError: Maximum call stack size exceeded')
+	}
 	if tag_byte == 0 || tag_byte > u8(StructuredSerializeValueTag.int32_primitive) {
 		return error('DataCloneError: invalid structured serialization tag')
 	}
@@ -1192,6 +1201,7 @@ fn structured_deserialize_record(record SerializationRecord, fully_consumed bool
 		return error('DataCloneError: empty serialization record')
 	}
 	mut decoder := StructuredDecoder{
+		stack_info_: libjs.StackInfo.new()
 		data: record.data
 		shared_array_buffers: record.shared_array_buffers
 		type_: record.type_

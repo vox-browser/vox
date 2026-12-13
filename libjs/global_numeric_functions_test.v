@@ -17,7 +17,7 @@ fn test_numeric_global_functions_coerce_arguments_and_have_upstream_metadata() {
 		assert property.writable? && property.configurable? && !property.enumerable?
 		function := property.value?.as_object()
 		assert function.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-		assert function.get(mut vm, PropertyName.from_str('length'))!.number == if name == 'parseInt' {
+		assert function.get(mut vm, PropertyName.from_str('length'))!.as_double() == if name == 'parseInt' {
 			2
 		} else {
 			1
@@ -95,15 +95,15 @@ fn test_parse_int_preserves_radix_prefix_termination_and_numeric_string_conversi
 		'parseInt("42",Infinity);':        42.0
 		'parseInt(42n);':                  42.0
 	} {
-		assert execute_numeric_global(mut vm, source)!.number == expected, source
+		assert execute_numeric_global(mut vm, source)!.as_double() == expected, source
 	}
 	for source in ['parseInt();', 'parseInt("");', 'parseInt("+");', 'parseInt("0x");',
 		'parseInt("546",2);', 'parseInt("Hello",8);', 'parseInt("42",1);', 'parseInt("42",37);',
 		'parseInt("٤٢");'] {
-		assert math.is_nan(execute_numeric_global(mut vm, source)!.number), source
+		assert math.is_nan(execute_numeric_global(mut vm, source)!.as_double()), source
 	}
-	assert math.signbit(execute_numeric_global(mut vm, 'parseInt("-0");')!.number)
-	assert !math.signbit(execute_numeric_global(mut vm, 'parseInt("0");')!.number)
+	assert math.signbit(execute_numeric_global(mut vm, 'parseInt("-0");')!.as_double())
+	assert !math.signbit(execute_numeric_global(mut vm, 'parseInt("0");')!.as_double())
 }
 
 fn test_numeric_globals_follow_live_object_coercion_and_propagate_errors() {
@@ -132,7 +132,7 @@ fn test_numeric_globals_follow_live_object_coercion_and_propagate_errors() {
 	global.create_data_property(mut vm, PropertyName.from_str('radix'), Value.from_object(radix)) or {
 		panic(err)
 	}
-	assert execute_numeric_global(mut vm, 'parseInt(source,radix);')!.number == 9
+	assert execute_numeric_global(mut vm, 'parseInt(source,radix);')!.as_double() == 9
 	assert execute_numeric_global(mut vm, 'isFinite(radix);')!.as_bool()
 	assert !execute_numeric_global(mut vm, 'isNaN(radix);')!.as_bool()
 	for text in ['isNaN(1n);', 'isFinite(1n);', 'parseInt("11",1n);'] {
@@ -144,5 +144,5 @@ fn test_numeric_globals_follow_live_object_coercion_and_propagate_errors() {
 		assert vm.running_execution_context() == base
 		assert vm.interpreter_stack().depth() == 0
 	}
-	assert execute_numeric_global(mut vm, 'parseInt("42");')!.number == 42
+	assert execute_numeric_global(mut vm, 'parseInt("42");')!.as_double() == 42
 }

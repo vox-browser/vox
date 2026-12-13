@@ -36,7 +36,8 @@ fn (mut host CryptoHost) install_generate_key() ! {
 	defer { runtime.release_javascript_value(sequence) }
 	host.usage_sequence = runtime.retain_javascript_value(runtime.call_javascript_function(sequence, C.vox_jsc_JSValueMakeUndefined(runtime.context), [convert])!)!
 	generate := runtime.make_value_host_function(fn [handle] (_ voidptr, args []voidptr) !voidptr {
-		mut host := unsafe { &CryptoHost(handle) }
+		source := unsafe { &CryptoHost(handle) }
+		mut host := source.receiver_owner(source.argument(args, 0))
 		native := host.generate_key_operation(args) or { return host.rejected_crypto_promise(err) }
 		return host.crypto_promise(native)
 	})!

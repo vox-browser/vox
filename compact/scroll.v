@@ -4,7 +4,6 @@ import browserjs
 import dom
 import html
 import platform
-import x.json2
 
 struct CompactElementScrollQuery {
 	name  string

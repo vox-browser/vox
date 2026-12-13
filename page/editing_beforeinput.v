@@ -27,3 +27,22 @@ pub fn dispatch_editing_beforeinput(document &dom.Document, input_type string, d
 	event.view_ = node_view(target)
 	return dom.event_target_dispatch_event(unsafe { &dom.EventTarget(target) }, unsafe { &dom.Event(event) })
 }
+
+// The legacy TextEvent is still consumed by editors that feature-detect its
+// interface. Dispatch it after beforeinput and honor cancellation before edits.
+pub fn dispatch_editing_text_input(document &dom.Document, data string) bool {
+	if !document.is_fully_active() { return false }
+	target := document.focused_area() or { return true }
+	if child_navigable := target.content_navigable() {
+		if child_document := child_navigable.active_document() {
+			if voidptr(child_document) != voidptr(document) {
+				return dispatch_editing_text_input(child_document, data)
+			}
+		}
+	}
+	mut event := dom.TextEvent.create('textInput')
+	event.init_text_event('textInput', true, true, node_view(target), data)
+	event.composed_ = true
+	event.is_trusted_ = true
+	return dom.event_target_dispatch_event(unsafe { &dom.EventTarget(target) }, unsafe { &dom.Event(event) })
+}

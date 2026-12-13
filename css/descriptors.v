@@ -498,7 +498,7 @@ pub fn parse_css_descriptor_declaration_block(parsing_params ParsingParams, at_r
 		block = block[1..block.len - 1]
 	}
 
-	mut parser := RuleSelectorParser.create(parsing_params, block, 'utf-8')
+	mut parser := RuleSelectorParser.create_decoded(parsing_params, block)
 	mut input := parser.token_stream
 	mut declarations := []Descriptor{}
 

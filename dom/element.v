@@ -17,6 +17,8 @@ import webidl
 import trustedtypes
 import platform
 
+const keep_style_root_walks = os.getenv('VOX_KEEP_STYLE_ROOT_WALKS') == '1'
+
 // --- Types needed by Element that are NOT already in document.v ---
 pub struct QualifiedName {
 pub mut:
@@ -74,8 +76,10 @@ fn normalize_attribute_namespace(namespace_ ?string) ?string {
 
 fn (n &NamedNodeMap) attribute_index_by_name(qualified_name string) ?int {
 	effective_qualified_name := n.effective_attribute_name(qualified_name)
+	length := effective_qualified_name.len
 	for index, attribute in n.attrs {
-		if attribute.name_ == effective_qualified_name {
+		// Most names differ in length; skip the comparison call for them.
+		if attribute.name_.len == length && attribute.name_ == effective_qualified_name {
 			return index
 		}
 	}
@@ -206,7 +210,9 @@ pub fn (a &Attr_) handle_attribute_changes(element &Element, old_value ?string, 
 	if element.document() != unsafe { nil } {
 		mut owner := unsafe { &Document(element.document()) }
 		owner.bump_attribute_version()
-		if a.local_name_.to_lower() in ['id', 'class'] && element.as_node().root().is_document() {
+		local_name := a.local_name_.to_lower()
+		if local_name in ['id', 'form'] { owner.form_association_attribute_version_++ }
+		if local_name in ['id', 'class'] && element.as_node().root().is_document() {
 			owner.bump_light_dom_id_class_attribute_version()
 		}
 	}
@@ -571,6 +577,7 @@ pub mut:
 	content_visibility_             CSSContentVisibility_ = .visible
 	opacity_                        f32 = 1.0
 	visibility_                     CSSVisibility_ = .visible
+	user_select_                    CSSUserSelect = .auto_
 	font_weight_                    f64 = 400
 	scroll_behavior_                ScrollBehavior = .auto_
 	scroll_snap_strictness_none_ bool = true
@@ -664,6 +671,7 @@ pub mut:
 	is_none_               bool
 	is_list_item_          bool
 	is_contents_           bool
+	is_internal_           bool
 	is_inline_outside_     bool
 	is_flow_inside_        bool
 	is_flow_root_inside_   bool
@@ -685,6 +693,10 @@ pub mut:
 
 pub fn (d CSSDisplay_) is_none() bool {
 	return d.is_none_
+}
+
+pub fn (d CSSDisplay_) is_internal() bool {
+	return d.is_internal_
 }
 
 pub fn (d CSSDisplay_) is_list_item() bool {
@@ -1549,33 +1561,43 @@ pub fn is_valid_element_local_name(name string) bool {
 }
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name
+const retain_custom_element_name_runes = os.getenv('VOX_RETAIN_CUSTOM_ELEMENT_NAME_RUNES') != ''
+const custom_element_name_diagnostics = os.getenv('VOX_CUSTOM_ELEMENT_NAME_DIAGNOSTICS') != ''
+
 pub fn is_valid_custom_element_name(name string) bool {
+	// Reject ordinary built-in names before the full local-name validation.
+	if !name.contains('-') {
+		return false
+	}
 	// A string name is a valid custom element name if all of the following are true:
 	// - name is a valid element local name;
 	if !is_valid_element_local_name(name) {
 		return false
 	}
 
-	runes := name.runes()
-	// - name's 0th code point is an ASCII lower alpha;
-	if runes.len == 0 || !is_ascii_lower_alpha_code_point(u32(runes[0])) {
+	// The first code point must be ASCII lowercase.
+	if !is_ascii_lower_alpha_code_point(u32(name[0])) {
 		return false
 	}
 
-	// - name does not contain any ASCII upper alphas;
-	// - name contains a U+002D (-); and
-	mut contains_hyphen := false
-	for ch in runes {
-		code_point := u32(ch)
-		if is_ascii_upper_alpha_code_point(code_point) {
-			return false
+	// Ordinary HTML names are ASCII. Check their bytes directly while
+	// keeping the existing decoder for names that contain non-ASCII bytes.
+	// The hyphen requirement was checked before validating the local name.
+	if !retain_custom_element_name_runes && name.is_ascii() {
+		if custom_element_name_diagnostics {
+			eprintln('VOX_CUSTOM_ELEMENT_NAME_ASCII bytes=${name.len}')
 		}
-		if code_point == `-` {
-			contains_hyphen = true
+		for byte in name {
+			if is_ascii_upper_alpha_code_point(u32(byte)) {
+				return false
+			}
 		}
-	}
-	if !contains_hyphen {
-		return false
+	} else {
+		for ch in name.runes() {
+			if is_ascii_upper_alpha_code_point(u32(ch)) {
+				return false
+			}
+		}
 	}
 
 	// - name is not one of the following:
@@ -1879,6 +1901,11 @@ pub fn (mut e Element) visit_edges(mut visitor CellVisitor) {
 	if e.rare_data_ != unsafe { nil } {
 		for _, pe in e.rare_data_.pseudo_element_data {
 			visitor.visit(pe)
+		}
+	}
+	if e.binding_data_ != unsafe { nil } {
+		for _, references in e.binding_data_.aria_element_references {
+			for reference in references { visitor.visit(reference) }
 		}
 	}
 	if mut cs := e.counters_set_ {
@@ -2443,8 +2470,9 @@ pub fn (e &Element) matches(selectors string) !bool {
 			}
 		}
 	}
-	// 1. Let s be the result of parse a selector from selectors.
-	maybe_selectors := parse_selector(e.document(), selectors)
+	// 1. Parse using the document's cache, including named-namespace rejection.
+	mut document := unsafe { &Document(e.document()) }
+	maybe_selectors := document.selector_query_for(selectors)
 
 	// 2. If s is failure, then throw a "SyntaxError" DOMException.
 	selector_list := maybe_selectors or { return error('SyntaxError: Failed to parse selector') }
@@ -2461,8 +2489,9 @@ pub fn (e &Element) matches(selectors string) !bool {
 
 // https://dom.spec.whatwg.org/#dom-element-closest
 pub fn (e &Element) closest(selectors string) ?&Element {
-	// 1. Let s be the result of parse a selector from selectors.
-	maybe_selectors := parse_selector(e.document(), selectors)
+	// 1. Parse using the same retained cache as querySelector and matches.
+	mut document := unsafe { &Document(e.document()) }
+	maybe_selectors := document.selector_query_for(selectors)
 
 	// 2. If s is failure, then throw a "SyntaxError" DOMException.
 	selector_list := maybe_selectors or { return none }
@@ -2712,13 +2741,15 @@ pub fn (mut e Element) set_computed_properties(pseudo_element ?int, style ?&CSSC
 		} else {
 			[]string{}
 		}
-		update_anchor_name_map_for_root(e.as_node().root(), old_names, new_names, &e)
+		if keep_style_root_walks || old_names.len > 0 || new_names.len > 0 {
+			update_anchor_name_map_for_root(e.as_node().root(), old_names, new_names, &e)
+		}
 	}
 	e.computed_properties_ = style
 }
 
-// The native embedder reconstructs history from markup after closing the old
-// script runtime. Its discarded document no longer needs resolved styles.
+// Discard resolved styles without running style-change hooks. Used for
+// removed elements and for native documents retired after closing their runtime.
 pub fn (mut e Element) discard_native_computed_properties() {
 	e.computed_properties_ = none
 	if e.rare_data_ != unsafe { nil } {
@@ -2768,6 +2799,21 @@ pub fn (mut e Element) clear_pseudo_element_nodes() {
 }
 
 pub fn (mut e Element) clear_pseudo_element_layout_nodes() {
+	if e.rare_data_ == unsafe { nil } { return }
+	for _, pseudo in e.rare_data_.pseudo_element_data {
+		styled := pseudo.layout_node() or { continue }
+		root := styled.layout_node_ or { continue }
+		mut pending := [root]
+		for pending.len > 0 {
+			mut layout_node := pending.pop()
+			pending << layout_node.children_
+			layout_node.paintables_ = []&Paintable{}
+			callbacks := layout_node.bridge_callbacks()
+			if callbacks.clear_image_observers_callback != unsafe { nil } {
+				callbacks.clear_image_observers_callback(layout_node.layout_handle)
+			}
+		}
+	}
 	e.clear_pseudo_element_nodes()
 }
 
@@ -2795,6 +2841,13 @@ pub fn (e &Element) el_inline_style() ?&CSSStyleProperties_ {
 }
 
 pub fn (mut e Element) set_inline_style(style ?&CSSStyleProperties_) {
+	if current := e.inline_style_ {
+		if replacement := style {
+			if voidptr(current) == voidptr(replacement) { return }
+		}
+	} else if style == none {
+		return
+	}
 	e.inline_style_ = style
 	if e.cached_attribute_style_map() != none {
 		mut state := e.copy_binding_data()
@@ -3068,8 +3121,16 @@ pub fn (mut e Element) recompute_inherited_style() RequiredInvalidationAfterStyl
 // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-innerhtml
 pub fn (mut e Element) set_inner_html(value string) ! {
 	compliant_string := e.document().trusted_types_compliant_html(value, 'element-inner-html')!
+	e.set_inner_html_markup(compliant_string)!
+}
+
+pub fn (mut e Element) set_inner_html_trusted(value trustedtypes.TrustedHTML) ! {
+	e.set_inner_html_markup(value.data)!
+}
+
+fn (mut e Element) set_inner_html_markup(markup string) ! {
 	mut node := unsafe { &Node(&e) }
-	node.unsafely_set_html(&e, compliant_string)!
+	node.unsafely_set_html(&e, markup)!
 	node.set_needs_style_update(true)
 	if node.is_connected() {
 		node.set_needs_layout_tree_update(true, .element_set_inner_html)
@@ -3760,14 +3821,26 @@ fn compute_client_rects_assuming_layout_clean(e &Element) []CSSPixelRect_ {
 	if !layout.has_geometry_ {
 		return []
 	}
-	rects := [
-		CSSPixelRect_{
+	mut rects := []CSSPixelRect_{}
+	// Inline snapshots retain one border rectangle per actual line piece.
+	// Follow native continuations in content order, skipping block-only bands.
+	for current := ?&LayoutNode(layout); current != none; {
+		fragment_layout := current or { break }
+		for rect in fragment_layout.inline_fragment_rects() {
+			rects << CSSPixelRect_{x_: rect.x, y_: rect.y, width_: rect.width, height_: rect.height}
+		}
+		current = fragment_layout.continuation_next()
+	}
+	if rects.len == 0 {
+		// Box elements and inlines with only degenerate geometry retain their
+		// existing border area, including a zero-sized inline border rectangle.
+		rects << CSSPixelRect_{
 			x_: layout.border_box_.x
 			y_: layout.border_box_.y
 			width_: layout.border_box_.width
 			height_: layout.border_box_.height
-		},
-	]
+		}
+	}
 	if paintable := e.document().unsafe_paintable() {
 		return paintable.transform_client_rects(e.as_node(), rects)
 	}
@@ -3777,6 +3850,9 @@ fn compute_client_rects_assuming_layout_clean(e &Element) []CSSPixelRect_ {
 pub fn (e &Element) get_client_rects() []CSSPixelRect_ {
 	mut document := unsafe { &Document(e.document()) }
 	document.update_layout(.element_get_client_rects)
+	// A detached or boxless element has no client rectangles. Do not refresh
+	// retained paint state after layout has already discarded its box.
+	if e.as_node().layout_node() == none { return []CSSPixelRect_{} }
 	document.update_paint_and_hit_testing_properties_if_needed()
 	return compute_client_rects_assuming_layout_clean(e)
 }
@@ -3935,6 +4011,27 @@ pub fn (e &Element) is_scroll_container() bool {
 	return overflow_value_makes_box_a_scroll_container(computed_properties.overflow_x()) || overflow_value_makes_box_a_scroll_container(computed_properties.overflow_y())
 }
 
+// Same-binary control: element scrollTop/scrollLeft always lay out first.
+const retain_scroll_offset_layout = os.getenv('VOX_RETAIN_SCROLL_OFFSET_LAYOUT') != ''
+
+// Whether scrollTop/scrollLeft is zero once style alone is current. A box
+// that is not a scroll container has no scrolled offset (step 8 of both
+// getters), and its overflow is a computed value: YouTube read these on
+// non-scrolling elements after mutations, each forcing a document layout.
+// The root, body and form controls (which scroll their text) keep layout.
+fn (e &Element) scroll_offset_is_zero_after_style(mut document Document) bool {
+	if retain_scroll_offset_layout || e.is_document_element() || e.is_document_body_element(document) {
+		return false
+	}
+	if e.is_html_element() && e.local_name() in ['input', 'textarea', 'select'] {
+		return false
+	}
+	document.update_style()
+	computed := e.el_computed_properties() or { return false }
+	return !overflow_value_makes_box_a_scroll_container(computed.overflow_x())
+		&& !overflow_value_makes_box_a_scroll_container(computed.overflow_y())
+}
+
 // https://drafts.csswg.org/cssom-view/#dom-element-scrolltop
 pub fn (e &Element) scroll_top() f64 {
 	// 1. Let document be the element's node document.
@@ -3954,14 +4051,15 @@ pub fn (e &Element) scroll_top() f64 {
 		return 0.0
 	}
 
+	// NOTE: Ensure that layout is up-to-date before looking at metrics.
+	mut document := unsafe { &Document(doc) }
+	if e.scroll_offset_is_zero_after_style(mut document) { return 0.0 }
+	document.update_layout(.element_scroll_top)
+
 	// 6. If the element is the root element return the value of scrollY on window.
 	if e.is_document_element() {
 		return window.scroll_y()
 	}
-
-	// NOTE: Ensure that layout is up-to-date before looking at metrics.
-	mut document := unsafe { &Document(doc) }
-	document.update_layout(.element_scroll_top)
 
 	// 7. If the element is the body element, document is in quirks mode, and the element is not potentially scrollable, return the value of scrollY on window.
 	if e.is_document_body_element(doc) && doc.in_quirks_mode() && !e.is_potentially_scrollable() {
@@ -3969,6 +4067,9 @@ pub fn (e &Element) scroll_top() f64 {
 	}
 
 	// 8. If the element does not have any associated box, return zero and terminate these steps.
+	layout_node := e.as_node().layout_node() or { return 0.0 }
+	// Retain a previous offset for restoration, but expose it only while the box scrolls.
+	if !layout_node.is_scroll_container_ { return 0.0 }
 	if pb := e.paintable_box() {
 		// 9. Return the y-coordinate of the scrolling area at the alignment point with the top of the padding edge of the element.
 		// FIXME: Is this correct?
@@ -3996,14 +4097,15 @@ pub fn (e &Element) scroll_left() f64 {
 		return 0.0
 	}
 
+	// NOTE: Ensure that layout is up-to-date before looking at metrics.
+	mut document := unsafe { &Document(doc) }
+	if e.scroll_offset_is_zero_after_style(mut document) { return 0.0 }
+	document.update_layout(.element_scroll_left)
+
 	// 6. If the element is the root element return the value of scrollX on window.
 	if e.is_document_element() {
 		return window.scroll_x()
 	}
-
-	// NOTE: Ensure that layout is up-to-date before looking at metrics.
-	mut document := unsafe { &Document(doc) }
-	document.update_layout(.element_scroll_left)
 
 	// 7. If the element is the body element, document is in quirks mode, and the element is not potentially scrollable, return the value of scrollX on window.
 	if e.is_document_body_element(doc) && doc.in_quirks_mode() && !e.is_potentially_scrollable() {
@@ -4011,6 +4113,9 @@ pub fn (e &Element) scroll_left() f64 {
 	}
 
 	// 8. If the element does not have any associated box, return zero and terminate these steps.
+	layout_node := e.as_node().layout_node() or { return 0.0 }
+	// Retain a previous offset for restoration, but expose it only while the box scrolls.
+	if !layout_node.is_scroll_container_ { return 0.0 }
 	if pb := e.paintable_box() {
 		// 9. Return the x-coordinate of the scrolling area at the alignment point with the left of the padding edge of the element.
 		// FIXME: Is this correct?
@@ -4513,6 +4618,39 @@ fn (e &Element) is_form_associated_element() bool {
 		'output', 'select', 'textarea']) || e.is_form_associated_custom_element()
 }
 
+// https://html.spec.whatwg.org/multipage/form-elements.html#option-element-nearest-ancestor-select
+pub fn (e &Element) nearest_ancestor_select() ?&HTMLSelectElement {
+	mut ancestor_optgroup := false
+	mut ancestor := e.as_node().parent_node()
+	for ancestor != none {
+		current := ancestor or { break }
+		if element := current.as_element() {
+			if element.is_html_element() {
+				name := element.local_name()
+				if name in ['datalist', 'hr', 'option'] {
+					return none
+				}
+				if name == 'optgroup' {
+					if ancestor_optgroup {
+						return none
+					}
+					ancestor_optgroup = true
+				}
+				if name == 'select' {
+					return unsafe { &HTMLSelectElement(element) }
+				}
+			}
+		}
+		ancestor = current.parent_node()
+	}
+	return none
+}
+
+fn (e &Element) nearest_ancestor_select_is_disabled() bool {
+	select_element := e.nearest_ancestor_select() or { return false }
+	return unsafe { &Element(select_element) }.has_attribute('disabled')
+}
+
 // https://html.spec.whatwg.org/multipage/semantics-other.html#concept-element-disabled
 pub fn (e &Element) is_actually_disabled() bool {
 	// An element is said to be actually disabled if it is one of the following:
@@ -4524,14 +4662,14 @@ pub fn (e &Element) is_actually_disabled() bool {
 		return !e.form_control_enabled()
 	}
 
-	// - an optgroup element that has a disabled attribute
+	// - an optgroup with a disabled attribute or a disabled nearest ancestor select
 	if e.is_html_element_with_local_name('optgroup') {
-		return e.has_attribute('disabled')
+		return e.has_attribute('disabled') || e.nearest_ancestor_select_is_disabled()
 	}
 
-	// - an option element that is disabled
+	// - a disabled option or one whose nearest ancestor select is disabled
 	if e.is_html_element_with_local_name('option') {
-		return e.option_element_disabled()
+		return e.option_element_disabled() || e.nearest_ancestor_select_is_disabled()
 	}
 
 	// - a fieldset element that is a disabled fieldset
@@ -4680,8 +4818,6 @@ pub fn (e &Element) has_registered_intersection_observer(observer voidptr) bool 
 fn (mut e Element) enqueue_an_element_on_the_appropriate_element_queue() {
 	// 1. Let reactionsStack be element's relevant agent's custom element reactions stack.
 	// 2. If reactionsStack is empty, add element to reactionsStack's backup element queue.
-	// The current V port has no HTML agent or microtask queue, so the backup queue
-	// is stored on the node document and processed by future custom-element runtime wiring.
 	mut document := unsafe { &Document(e.document()) }
 	document.enqueue_custom_element_reaction_element(e)
 }
@@ -4704,6 +4840,15 @@ pub fn (mut e Element) take_custom_element_reactions() []CustomElementReaction {
 	state.reactions = []CustomElementReaction{}
 	e.custom_data_ = state
 	return reactions
+}
+
+fn (mut e Element) take_next_custom_element_reaction() ?CustomElementReaction {
+	if e.custom_data_ == unsafe { nil } || e.custom_data_.reactions.len == 0 { return none }
+	reaction := e.custom_data_.reactions[0]
+	mut state := e.copy_custom_data()
+	state.reactions = state.reactions[1..]
+	e.custom_data_ = state
+	return reaction
 }
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#enqueue-a-custom-element-upgrade-reaction
@@ -5473,9 +5618,36 @@ pub fn (e &Element) matches_default_pseudo_class() bool {
 	return false
 }
 
+// :valid, :invalid, :user-valid and :user-invalid of a form control with an
+// HTML model; `user` requires the control's user validity. Elements without
+// a model, forms and fieldsets match none of them.
+pub fn (e &Element) matches_validity_pseudo_class(valid bool, user bool) bool {
+	document := e.document()
+	if document == unsafe { nil } || document.form_control_validity_callback_ == unsafe { nil } {
+		return false
+	}
+	flags := document.form_control_validity_callback_(e) or { return false }
+	if flags & 2 == 0 || (user && flags & 8 == 0) { return false }
+	return (flags & 4 != 0) == valid
+}
+
+// Same-binary control: match :placeholder-shown against the textarea's
+// default value and the input's value attribute, as before.
+const retain_attribute_placeholder_shown = os.getenv('VOX_RETAIN_ATTRIBUTE_PLACEHOLDER_SHOWN') != ''
+
+// https://html.spec.whatwg.org/multipage/semantics-other.html#selector-placeholder-shown
+// An input or textarea that is presenting its placeholder: the control's
+// current value, which its HTML model owns, is empty.
 pub fn (e &Element) matches_placeholder_shown_pseudo_class() bool {
 	if !e.is_html_element() || !e.has_attribute('placeholder') {
 		return false
+	}
+	document := e.document()
+	if document != unsafe { nil } && document.form_control_placeholder_shown_callback_ != unsafe { nil }
+		&& !retain_attribute_placeholder_shown {
+		if shown := document.form_control_placeholder_shown_callback_(e) {
+			return shown
+		}
 	}
 	if e.local_name() == 'input' {
 		return e.get_attribute_value('value').len == 0
@@ -5785,12 +5957,44 @@ pub fn (e &Element) maybe_invalidate_ordinals_for_list_owner(skip_node ?&Element
 	}
 }
 
+// List ordinals retain the upstream i32 range even when V's int is wider.
+// Accumulate the magnitude in i64 so INT_MIN is accepted without negating an
+// overflowing int, and so out-of-range attributes do not wrap into an ordinal.
+fn parse_html_list_ordinal(value string) ?int {
+	mut index := 0
+	for index < value.len && is_ascii_whitespace(value[index]) {
+		index++
+	}
+	if index >= value.len {
+		return none
+	}
+	mut negative := false
+	if value[index] == `-` || value[index] == `+` {
+		negative = value[index] == `-`
+		index++
+	}
+	if index >= value.len || value[index] < `0` || value[index] > `9` {
+		return none
+	}
+	limit := if negative { i64(2147483648) } else { i64(2147483647) }
+	mut magnitude := i64(0)
+	for index < value.len && value[index] >= `0` && value[index] <= `9` {
+		digit := i64(value[index] - `0`)
+		if magnitude > (limit - digit) / 10 {
+			return none
+		}
+		magnitude = magnitude * 10 + digit
+		index++
+	}
+	return int(if negative { -magnitude } else { magnitude })
+}
+
 fn (e &Element) ol_starting_value() int {
 	// 1. If the ol element has a start attribute, then:
 	if start := e.get_attribute('start') {
 		// 1. Let parsed be the result of parsing the value of the attribute as an integer.
 		// 2. If parsed is not an error, then return parsed.
-		if parsed := parse_html_integer(start) {
+		if parsed := parse_html_list_ordinal(start) {
 			return parsed
 		}
 	}
@@ -5804,13 +6008,16 @@ fn (e &Element) ol_starting_value() int {
 		for index, item in items {
 			if item.is_html_li_element() {
 				if value := item.get_attribute('value') {
-					if parsed := parse_html_integer(value) {
+					if parsed := parse_html_list_ordinal(value) {
+						if i64(index) > i64(2147483647) - i64(parsed) {
+							return 2147483647
+						}
 						return parsed + index
 					}
 				}
 			}
 		}
-		return items.len
+		return if i64(items.len) > i64(2147483647) { 2147483647 } else { items.len }
 	}
 
 	// 3. Return 1.
@@ -5843,7 +6050,7 @@ pub fn (mut e Element) ordinal_value() int {
 			if value_attribute := item.get_attribute('value') {
 				// 1. Let parsed be the result of parsing the value of the attribute as an integer.
 				// 2. If parsed is not an error, then set numbering to parsed.
-				if parsed := parse_html_integer(value_attribute) {
+				if parsed := parse_html_list_ordinal(value_attribute) {
 					numbering = parsed
 				}
 			}
@@ -5855,8 +6062,10 @@ pub fn (mut e Element) ordinal_value() int {
 
 		// 7. If owner is an ol element, and owner has a reversed attribute, decrement numbering by 1; otherwise, increment numbering by 1.
 		if reversed {
-			numbering--
-		} else {
+			if numbering > -2147483648 {
+				numbering--
+			}
+		} else if numbering < 2147483647 {
 			numbering++
 		}
 
@@ -5903,6 +6112,33 @@ pub fn (e &Element) document_scoped_view_transition_name() ?string {
 	return props.view_transition_name()
 }
 
+const retain_full_display_animation_walk = os.getenv('VOX_RETAIN_FULL_DISPLAY_ANIMATION_WALK') == '1'
+
+// Remember the shadow-including path to a CSS animation target. Stale marks
+// after removal or cancellation are harmless. Insertion and shadow attachment
+// extend the mark to the new ancestors of a previously marked subtree.
+fn (mut n Node) note_css_animation_in_subtree() {
+	mut ancestor := &n
+	for !ancestor.may_have_css_animations_in_subtree_ {
+		ancestor.may_have_css_animations_in_subtree_ = true
+		parent := ancestor.parent_or_shadow_host() or { break }
+		ancestor = unsafe { &Node(parent) }
+	}
+}
+
+pub fn (n &Node) update_css_animations_after_display_change() {
+	if !retain_full_display_animation_walk && !n.may_have_css_animations_in_subtree_ { return }
+	n.for_each_shadow_including_inclusive_descendant(fn (descendant &Node) TraversalDecision {
+		if !retain_full_display_animation_walk && !descendant.may_have_css_animations_in_subtree_ {
+			return .skip_children_and_continue
+		}
+		if mut element := descendant.as_element() {
+			element.play_or_cancel_animations_after_display_property_change()
+		}
+		return .@continue
+	})
+}
+
 pub fn (mut e Element) play_or_cancel_animations_after_display_property_change() {
 	// OPTIMIZATION: We don't care about elements with no CSS defined animations.
 	if !e.has_css_defined_animations_flag || e.rare_data_ == unsafe { nil }
@@ -5920,7 +6156,8 @@ pub fn (mut e Element) play_or_cancel_animations_after_display_property_change()
 	// resumes each animation according to its last CSS animation-play-state.
 	has_display_none_inclusive_ancestor := e.as_node().has_inclusive_ancestor_with_display_none_ignoring_animations()
 	for _, animations in e.rare_data_.style_data_.css_defined_animations {
-		for _, animation in animations {
+		for entry in animations {
+			animation := entry.animation
 			if has_display_none_inclusive_ancestor {
 				animation.cancel()
 				continue
@@ -6081,8 +6318,59 @@ pub fn (e &Element) is_connected() bool {
 
 // --- attribute_changed ---
 
+// HTML image models live across the dom -> html import cycle. Install the
+// image update step once so generic DOM source mutations reach those models.
+pub type PictureSourceImageUpdateSteps = fn (image &Element)
+
+__global dom_picture_source_image_update_steps PictureSourceImageUpdateSteps
+
+pub fn install_picture_source_image_update_steps(steps PictureSourceImageUpdateSteps) {
+	dom_picture_source_image_update_steps = steps
+}
+
+fn update_image_children_of_picture(picture_node ?&Node) {
+	if dom_picture_source_image_update_steps == unsafe { nil } {
+		return
+	}
+	node := picture_node or { return }
+	picture := node.as_element() or { return }
+	if !picture.is_html_element() || picture.local_name() != 'picture' {
+		return
+	}
+	for child in node.children_as_vector() {
+		image := child.as_element() or { continue }
+		if image.is_html_element() && image.local_name() == 'img' {
+			dom_picture_source_image_update_steps(image)
+		}
+	}
+}
+
+fn (e &Element) update_picture_images_after_source_attribute_change(name string) {
+	if !e.is_html_element() || e.local_name() != 'source'
+		|| name !in ['srcset', 'sizes', 'media', 'type', 'width', 'height']
+		|| dom_picture_source_image_update_steps == unsafe { nil } {
+		return
+	}
+	parent := e.as_node().parent_element() or { return }
+	if !parent.is_html_element() || parent.local_name() != 'picture' {
+		return
+	}
+	// Only following images use this source as a previous sibling.
+	mut sibling := e.as_node().next_sibling()
+	for sibling != none {
+		current := sibling or { break }
+		if image := current.as_element() {
+			if image.is_html_element() && image.local_name() == 'img' {
+				dom_picture_source_image_update_steps(image)
+			}
+		}
+		sibling = current.next_sibling()
+	}
+}
+
 // https://dom.spec.whatwg.org/#concept-element-attributes-change-ext
 pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, value ?string, namespace_ ?string) {
+	defer { e.update_picture_images_after_source_attribute_change(local_name) }
 	// HTMLMediaElement runs its src/controls hooks after the base attribute steps.
 	// The pinned Source hook checks local name even for a foreign namespace.
 	defer {
@@ -6101,7 +6389,8 @@ pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, v
 	// event handlers, matching the Trusted Types event-handler sink boundary.
 	defer {
 		namespace := e.namespace_uri() or { '' }
-		if namespace_ == none && (((e.is_html_element() || namespace in [namespace_svg_uri,
+		if local_name.starts_with('on') && namespace_ == none
+			&& (((e.is_html_element() || namespace in [namespace_svg_uri,
 			'http://www.w3.org/1998/Math/MathML']) && is_global_event_handler_content_attribute(local_name))
 			|| (e.is_html_element() && e.local_name() in ['body', 'frameset']
 				&& is_window_event_handler_content_attribute(local_name))) {
@@ -6349,6 +6638,15 @@ pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, v
 		}
 		if e.local_name() == 'use' && local_name in ['href', 'xlink:href'] {
 			e.svg_use_process_the_url()
+		}
+		if e.local_name() == 'use' && local_name in ['width', 'height'] {
+			if shadow := e.shadow_root() {
+				if first := shadow.as_node().first_child() {
+					if mut instance := first.as_element() {
+						e.svg_use_override_dimension(mut instance, local_name, e.svg_use_referenced_element())
+					}
+				}
+			}
 		}
 		if (e.local_name() == 'clipPath' && local_name == 'clipPathUnits')
 			|| (e.local_name() == 'mask'
@@ -6618,37 +6916,31 @@ pub fn (e &Element) has_hidden_ancestor() bool {
 	return false
 }
 
-// Returns true when this element's id is mentioned by another element's
-// aria-labelledby or aria-describedby attribute in the same root subtree.
-//
-// The C++ implementation consults Web::ARIA::AriaData, which collects every
-// IDREF-list ARIA attribute. The translated ARIA module depends on DOM and
-// therefore cannot be imported here without a cycle, so this DOM-side bridge
-// scans the naming and description IDREF tokens directly.
+// Hidden naming/description targets can be referenced by their ID or directly
+// through ariaLabelledByElements/ariaDescribedByElements, including SVG owners.
 pub fn (e &Element) is_referenced() bool {
-	id := e.id() or { return false }
-	root := e.as_node().root()
-	return id_referenced_in_subtree(root, id)
+	return element_referenced_in_subtree(e.as_node().root(), e)
 }
 
-fn id_referenced_in_subtree(node &Node, id string) bool {
+fn element_referenced_in_subtree(node &Node, target &Element) bool {
 	if element := node.as_element() {
-		if element.is_html_element() {
-			for attribute in ['aria-labelledby', 'aria-describedby'] {
+		for attribute in ['aria-labelledby', 'aria-describedby'] {
+			if references := element.explicitly_set_aria_elements(attribute) {
+				for reference in references {
+					if voidptr(reference) == voidptr(target) { return true }
+				}
+			}
+			if id := target.id() {
 				if references := element.get_attribute(attribute) {
 					for token in references.fields() {
-						if token == id {
-							return true
-						}
+						if token == id { return true }
 					}
 				}
 			}
 		}
 	}
 	for child in node.children {
-		if id_referenced_in_subtree(child, id) {
-			return true
-		}
+		if element_referenced_in_subtree(child, target) { return true }
 	}
 	return false
 }
@@ -6773,6 +7065,12 @@ pub fn (mut e Element) set_title_text(value string) {
 	e.report_title_change_to_page()
 }
 
+fn (e &Element) note_script_element_tree_change() {
+	if e.lowercased_local_name() != 'script' || !e.is_html_element() { return }
+	mut document := unsafe { &Document(e.document()) }
+	document.script_element_tree_version_++
+}
+
 pub fn (mut e Element) inserted() {
 	if e.as_node().is_html_title_element() && e.is_connected() {
 		e.report_title_change_to_page()
@@ -6791,18 +7089,23 @@ pub fn (mut e Element) inserted() {
 		}
 	}
 	mut owner_document := unsafe { &Document(e.document()) }
-	owner_document.note_element_local_name(e.local_name().to_lower())
-	owner_document.note_element_classes(e.classes)
-	if attributes := e.attributes_ {
-		for attribute in attributes.attrs {
-			owner_document.note_element_attribute_name(e.local_name(), attribute.local_name_)
+	if retain_repeated_tag_history_updates {
+		owner_document.note_element_local_name(e.local_name().to_lower())
+		if attributes := e.attributes_ {
+			for attribute in attributes.attrs {
+				owner_document.note_element_attribute_name(e.local_name(), attribute.local_name_)
+			}
 		}
+	} else {
+		owner_document.note_inserted_element_tag(e)
 	}
+	owner_document.note_element_classes(e.classes)
 	mut node := unsafe { &Node(e.as_node()) }
 	node.recompute_editable_subtree_flag()
 	node.set_needs_style_update(true)
 
 	if e.is_connected() {
+		e.note_script_element_tree_change()
 		mut doc := unsafe { &Document(e.document()) }
 		if e.id_ != none {
 			doc.element_with_id_was_added(e)
@@ -6855,6 +7158,9 @@ pub fn (mut e Element) inserted() {
 			hook(e)
 		}
 	}
+	if e.is_html_element() && e.local_name() == 'source' {
+		update_image_children_of_picture(e.as_node().parent())
+	}
 }
 
 pub fn (mut e Element) removed_from(old_parent ?&Node, old_root &Node) {
@@ -6862,6 +7168,10 @@ pub fn (mut e Element) removed_from(old_parent ?&Node, old_root &Node) {
 }
 
 pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRoot, old_ancestor ?&Node, old_root &Node) {
+	// A render-blocking element must release its blocker when disconnected.
+	if old_root.is_connected() && e.document().is_render_blocking_element(e) {
+		e.unblock_rendering()
+	}
 	if e.as_node().is_html_title_element() && old_root.is_document() {
 		e.report_title_change_to_page()
 	}
@@ -6872,8 +7182,7 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 	}
 	mut node := unsafe { &Node(e.as_node()) }
 	node.in_editable_subtree_ = false
-	node.layout_node_ = unsafe { nil }
-	node.paintable_ = unsafe { nil }
+	node.clear_removed_layout_state()
 	e.clear_pseudo_element_layout_nodes()
 
 	if e.id_ != none {
@@ -6884,6 +7193,7 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 	}
 
 	if old_root.is_connected() {
+		e.note_script_element_tree_change()
 		mut doc := unsafe { &Document(e.document()) }
 		if e.id_ != none {
 			doc.element_with_id_was_removed(e)
@@ -6898,17 +7208,9 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 
 	e.play_or_cancel_animations_after_display_property_change()
 	e.exit_fullscreen_on_element_removal()
+	e.discard_native_computed_properties()
 	if e.is_svg_element() {
-		mut old_ancestor_described_paint_resource := false
-		if old_ancestor_node := old_ancestor {
-			if old_ancestor_element := old_ancestor_node.as_element() {
-				old_ancestor_described_paint_resource = old_ancestor_element.describes_svg_paint_resource()
-			}
-		}
-		if e.describes_svg_paint_resource() || old_ancestor_described_paint_resource {
-			mut document := unsafe { &Document(e.document()) }
-			document.note_svg_paint_resources_changed()
-		}
+		e.note_svg_paint_resource_tree_change(old_ancestor)
 		old_root_is_use_shadow_tree := svg_root_is_use_element_shadow_root(old_root)
 		current_root_is_use_shadow_tree := svg_root_is_use_element_shadow_root(e.as_node().root())
 		if !old_root_is_use_shadow_tree && !current_root_is_use_shadow_tree {
@@ -6939,6 +7241,9 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 		style_element_base.update_a_style_block_for_dynamic_change()
 	}
 	node.run_removed_from_lifecycle_hook(is_subtree_root, old_ancestor, old_root)
+	if e.is_html_element() && e.local_name() == 'source' && is_subtree_root == .yes {
+		update_image_children_of_picture(old_ancestor)
+	}
 }
 
 pub fn (mut e Element) moved_from(old_parent ?&Node) {
@@ -6946,6 +7251,7 @@ pub fn (mut e Element) moved_from(old_parent ?&Node) {
 }
 
 pub fn (mut e Element) moved_from_with_context(is_subtree_root NodeIsSubtreeRoot, old_ancestor ?&Node) {
+	if e.is_connected() { e.note_script_element_tree_change() }
 	e.update_inherited_inertness()
 	mut node := unsafe { &Node(e.as_node()) }
 	node.recompute_editable_subtree_flag()
@@ -6976,15 +7282,13 @@ pub fn (mut e Element) moved_from_with_context(is_subtree_root NodeIsSubtreeRoot
 		}
 	}
 	if e.is_svg_element() {
-		mut old_ancestor_described_paint_resource := false
-		if old_ancestor_node := old_ancestor {
-			if old_ancestor_element := old_ancestor_node.as_element() {
-				old_ancestor_described_paint_resource = old_ancestor_element.describes_svg_paint_resource()
+		e.note_svg_paint_resource_tree_change(old_ancestor)
+		if e.local_name() == 'use' {
+			if old_parent := old_ancestor {
+				if voidptr(old_parent.root()) != voidptr(e.as_node().root()) {
+					e.svg_use_process_the_url()
+				}
 			}
-		}
-		if e.describes_svg_paint_resource() || old_ancestor_described_paint_resource {
-			mut document := unsafe { &Document(e.document()) }
-			document.note_svg_paint_resources_changed()
 		}
 	}
 
@@ -6993,6 +7297,12 @@ pub fn (mut e Element) moved_from_with_context(is_subtree_root NodeIsSubtreeRoot
 		style_element_base.style_element_moved()
 	}
 	node.run_moved_from_lifecycle_hook(is_subtree_root, old_ancestor)
+	if e.is_html_element() && e.local_name() == 'source' {
+		if is_subtree_root == .yes {
+			update_image_children_of_picture(old_ancestor)
+		}
+		update_image_children_of_picture(e.as_node().parent())
+	}
 }
 
 // SVGUseElement::adopted_from(). Drop the old document's clone during adoption;
@@ -7477,9 +7787,24 @@ fn (e &Element) svg_use_referenced_element() ?&Element {
 	fragment := reference.fragment() or { return none }
 	if !e.svg_use_reference_is_same_document(reference) {
 		resource := e.document().svg_use_resource_document(reference) or { return none }
-		return resource.rendering_element_by_id(url_percent_decode(fragment))
+		return resource.svg_use_element_by_id(url_percent_decode(fragment))
 	}
-	return e.document().rendering_element_by_id(url_percent_decode(fragment))
+	// A use in an author shadow tree resolves in that tree. Cloned uses
+	// first leave the enclosing use-instance trees to find the source scope.
+	mut root := e.as_node().root()
+	for {
+		shadow := root.as_shadow_root() or { break }
+		host := shadow.host() or { break }
+		if host.is_svg_element() && host.local_name() == 'use' {
+			root = host.as_node().root()
+			continue
+		}
+		if record_svg_use_rendering_ids {
+			return shadow.ParentNode.rendering_element_by_id(url_percent_decode(fragment))
+		}
+		return shadow.ParentNode.get_element_by_id(url_percent_decode(fragment))
+	}
+	return e.document().svg_use_element_by_id(url_percent_decode(fragment))
 }
 
 fn (mut e Element) svg_use_inserted() {
@@ -7555,14 +7880,8 @@ fn (mut e Element) svg_use_clone_element_tree_as_our_shadow_tree(target ?&Elemen
 	}
 	clone_node := to_clone.as_node().clone_node(e.document(), true, none) or { return }
 	if mut clone_element := clone_node.as_element() {
-		if clone_element.local_name() in ['svg', 'symbol'] {
-			if e.has_attribute('width') {
-				clone_element.set_attribute_value('width', e.get_attribute_value('width'))
-			}
-			if e.has_attribute('height') {
-				clone_element.set_attribute_value('height', e.get_attribute_value('height'))
-			}
-		}
+		e.svg_use_override_dimension(mut clone_element, 'width', to_clone)
+		e.svg_use_override_dimension(mut clone_element, 'height', to_clone)
 	}
 	shadow_node.append_child(clone_node) or {}
 	// inserted() leaves UA shadow-tree clones alone. Initialize their nested
@@ -7576,6 +7895,23 @@ fn (mut e Element) svg_use_clone_element_tree_as_our_shadow_tree(target ?&Elemen
 		}
 		return .@continue
 	})
+}
+
+fn (e &Element) svg_use_override_dimension(mut instance Element, name string, original ?&Element) {
+	if instance.local_name() !in ['svg', 'symbol'] { return }
+	if value := e.get_attribute(name) {
+		if svg_use_dimension_is_valid(e.document(), name, value) {
+			instance.set_attribute_value(name, value)
+			return
+		}
+	}
+	if source := original {
+		if value := source.get_attribute(name) {
+			instance.set_attribute_value(name, value)
+			return
+		}
+	}
+	instance.remove_attribute(name)
 }
 
 fn (mut e Element) svg_use_process_the_url() {
@@ -7792,19 +8128,69 @@ pub fn (e &Element) note_svg_paint_resource_description_may_have_changed() {
 	mut mutable_resource := unsafe { &Element(resource) }
 	mutable_resource.mark_svg_paint_resource_referencing_elements_for_repaint()
 	mut document := unsafe { &Document(e.document()) }
-	document.note_svg_paint_resources_changed()
+	document.note_svg_paint_resource_kinds_changed('description', resource.local_name(), '')
 }
 
+// An element entered or left an SVG paint resource. `old_ancestor` is the
+// parent it had before being removed or moved.
+fn (e &Element) note_svg_paint_resource_tree_change(old_ancestor ?&Node) {
+	mut old_kind := ''
+	if old_ancestor_node := old_ancestor {
+		if old_ancestor_element := old_ancestor_node.as_element() {
+			if resource := old_ancestor_element.svg_paint_resource_element() {
+				old_kind = resource.local_name()
+			}
+		}
+	}
+	kind := if resource := e.svg_paint_resource_element() { resource.local_name() } else { '' }
+	if kind == '' && old_kind == '' { return }
+	mut document := unsafe { &Document(e.document()) }
+	document.note_svg_paint_resource_kinds_changed('tree', kind, old_kind)
+}
+
+const disable_paint_only_svg_resource_refresh = os.getenv('VOX_DISABLE_PAINT_ONLY_SVG_RESOURCE_REFRESH') != ''
+
+// Gradients and filters are resolved only while projecting the paint tree.
+// Masks and patterns (like clip paths) also instantiate layout boxes under
+// each referencing box, so their changes rebuild the layout tree.
+fn svg_paint_resource_kind_is_paint_only(kind string) bool {
+	return kind in ['linearGradient', 'radialGradient', 'filter']
+}
+
+// A change whose resource kind is unknown, such as a referenced id moving.
 pub fn (mut d Document) note_svg_paint_resources_changed() {
+	d.note_svg_paint_resource_kinds_changed('id', '', '')
+}
+
+// `kind` and `old_kind` are the local names of the affected resources; an
+// empty name is no resource, unless both are empty (unknown kind).
+fn (mut d Document) note_svg_paint_resource_kinds_changed(source string, kind string, old_kind string) {
 	// Before the first committed layout there is no retained resource
 	// description or display list to invalidate.
-	if d.layout_engine_handle() != unsafe { nil } {
+	if d.layout_engine_handle() == unsafe { nil } { return }
+	paint_only := (kind != '' || old_kind != '')
+		&& (kind == '' || svg_paint_resource_kind_is_paint_only(kind))
+		&& (old_kind == '' || svg_paint_resource_kind_is_paint_only(old_kind))
+	if paint_only && !disable_paint_only_svg_resource_refresh {
 		// Ladybird republishes the resource descriptions in its visual-context
-		// arena. V embeds those descriptions in the renderer paint tree, so
-		// rebuild that transport from the retained DOM/layout state.
-		d.request_full_layout_tree_update('svg-paint-resources')
-		d.set_needs_repaint()
+		// arena. V embeds them in the renderer paint tree: refresh that
+		// transport from the retained layout tree and geometry.
+		if hook := d.layout_update_hook_ {
+			if hook.svg_paint_resources_changed != unsafe { nil }
+				&& hook.svg_paint_resources_changed(hook.target, d) {
+				if document_layout_diagnostics {
+					eprintln('VOX_SVG_PAINT_RESOURCES paint-only source=${source} kind=${kind} old_kind=${old_kind}')
+				}
+				d.set_needs_repaint()
+				return
+			}
+		}
 	}
+	if document_layout_diagnostics && !d.needs_full_layout_tree_update {
+		eprintln('VOX_SVG_PAINT_RESOURCES full-tree source=${source} kind=${kind} old_kind=${old_kind}')
+	}
+	d.request_full_layout_tree_update('svg-paint-resources')
+	d.set_needs_repaint()
 }
 
 // https://svgwg.org/svg2-draft/types.html#__svg__SVGElement__ownerSVGElement

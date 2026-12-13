@@ -1,6 +1,7 @@
 module fetch
 
 import mimesniff
+import platform
 import streams
 
 fn ignore_body_chunk(_ []u8) {}
@@ -37,6 +38,31 @@ fn test_body_consumption_clone_and_sniff_bytes() {
 	assert body.disturbed()
 	if _ := body.fully_read() {
 		assert false
+	}
+}
+
+fn test_body_source_decodes_without_consuming_the_stream() {
+	mut body := Body.from_bytes([u8(0xef), 0xbb, 0xbf, `o`, `k`, 0xff], .bytes)
+	text := body.decode_source_text('utf-8')!
+	assert text == 'ok�'
+	assert !body.disturbed()
+	assert body.fully_read()! == [u8(0xef), 0xbb, 0xbf, `o`, `k`, 0xff]
+	body.set_source([u8(0xe9)], 1)
+	assert body.decode_source_text('windows-1252')! == 'é'
+	assert text == 'ok�'
+}
+
+fn test_body_source_decode_allocates_only_the_returned_text_for_valid_utf8() {
+	$if prealloc {
+		size := 256 * 1024
+		body := Body.from_bytes([]u8{len: size, init: `x`}, .bytes)
+		mut storage := platform.new_arena('body text output')
+		entry := storage.enter()
+		text := body.decode_source_text('utf-8')!
+		storage.leave(entry)
+		defer { storage.release() }
+		assert text.len == size && text[0] == `x` && text[size - 1] == `x`
+		assert storage.usage().used < i64(size + 4096)
 	}
 }
 

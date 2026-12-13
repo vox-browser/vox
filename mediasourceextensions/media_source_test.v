@@ -393,6 +393,25 @@ fn minimal_webm_media_segment() []u8 {
 	return ebml_test_element([u8(0x1f), 0x43, 0xb6, 0x75], payload)
 }
 
+fn test_webm_initialization_rejects_zero_timestamp_scale() {
+	mut initialization := minimal_webm_initialization_segment()
+	marker := [u8(0x2a), 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40].bytestr()
+	position := initialization.bytestr().index(marker) or { panic('missing TimestampScale') }
+	for index in position + 4 .. position + 7 {
+		initialization[index] = 0
+	}
+	mut parser := WebMByteStreamParser.create()
+	if _ := parser.parse_initialization_segment(initialization) {
+		assert false, 'zero TimestampScale must be rejected'
+	} else {
+		assert err.msg() == 'WebM TimestampScale must be greater than zero'
+	}
+	assert parser.tracks_.len == 0
+	assert parser.timestamp_scale == 1_000_000
+	parser.parse_initialization_segment(minimal_webm_initialization_segment())!
+	assert parser.video_tracks().len == 1
+}
+
 fn test_webm_initialization_and_media_segments_create_tracks_and_coded_frames() {
 	mut source := MediaSource.create()
 	mut media := html.HTMLMediaElement.create(none, dom.URL{value: 'https://example.test/'})

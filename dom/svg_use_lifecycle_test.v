@@ -251,6 +251,10 @@ fn test_svg_use_adoption_into_an_author_shadow_root_builds_the_missing_instance(
 	new_document.adopt_node(use_element.as_node())
 	assert svg_use_test_instance(use_element) == none
 	mut shadow_node := shadow.as_node()
+	for id in ['leaf', 'icon'] {
+		target := new_document.get_element_by_id(id)?
+		shadow_node.append_child(target.as_node())!
+	}
 	shadow_node.append_child(use_element.as_node())!
 	instance := svg_use_test_instance(use_element)?
 	nested := instance.as_node().first_child()?.as_element()?

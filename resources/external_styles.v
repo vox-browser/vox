@@ -7,6 +7,32 @@ import dom
 import html
 import os
 import platform
+import processmetrics
+
+const retain_parser_stylesheet_link_search = os.getenv('VOX_RETAIN_PARSER_STYLESHEET_LINK_SEARCH') == '1'
+
+struct ParserStylesheetLinkDiscovery {
+mut:
+	version ?u64
+	links []&dom.Element
+}
+
+fn (mut discovery ParserStylesheetLinkDiscovery) links_in(document &dom.Document) []&dom.Element {
+	version := document.light_dom_link_version()
+	if discovery.version == ?u64(version) { return discovery.links }
+	// A parser resumed by script can run inside a callback's temporary
+	// arena. The retained link list must outlive that callback.
+	mut storage := document.native_storage()
+	mut allocations := if storage != unsafe { nil } {
+		storage.enter_nested()
+	} else {
+		platform.RetainedArenaScope{}
+	}
+	defer { allocations.finish() }
+	discovery.links = css.query_selector_all(document.as_node(), 'link')
+	discovery.version = version
+	return discovery.links
+}
 
 fn load_browser_imported_style_sheet(document &dom.Document, address string) ?css.ImportedStyleSheetSource {
 	if document.is_svg_image_document() && dom.URL{value: address}.scheme() != 'data' { return none }
@@ -91,13 +117,18 @@ fn install_parser_external_styles(document &dom.Document, base_url string, prelo
 fn install_external_styles_with_existing_policy(document &dom.Document, base_url string, preloaded map[string]PreloadedResource, preserve_existing bool) []string {
 	mut allocations := document.enter_native_storage()
 	defer { allocations.finish() }
+	links := css.query_selector_all(document.as_node(), 'link[rel][href]')
+	return install_external_styles_from_links(document, base_url, preloaded, preserve_existing, links)
+}
+
+fn install_external_styles_from_links(document &dom.Document, base_url string,
+	preloaded map[string]PreloadedResource, preserve_existing bool, links []&dom.Element) []string {
 	root := unsafe { &dom.Node(document) }
 	mut messages := []string{}
 	preferred_set_name := preferred_style_sheet_set_name(root)
-	for link in css.query_selector_all(root, 'link[rel][href]') {
-		if !link_stylesheet_applies(link, preferred_set_name) {
-			continue
-		}
+	for link in links {
+		if !link.has_attribute('rel') || !link.has_attribute('href')
+			|| !link_stylesheet_applies(link, preferred_set_name) { continue }
 		if preserve_existing && unsafe { &dom.HTMLLinkElement(link) }.linked_style_sheet_ != unsafe { nil } {
 			continue
 		}
@@ -129,6 +160,19 @@ fn install_external_styles_with_existing_policy(document &dom.Document, base_url
 		complete_browser_link_stylesheet(link, resource)
 	}
 	return messages
+}
+
+fn (mut discovery ParserStylesheetLinkDiscovery) install(document &dom.Document,
+	base_url string, preloaded map[string]PreloadedResource) []string {
+	stage := processmetrics.begin_thread_instruction_substage('parser_external_styles')
+	defer { stage.finish() }
+	if retain_parser_stylesheet_link_search || !document.is_html_document() {
+		return install_parser_external_styles(document, base_url, preloaded)
+	}
+	mut allocations := document.enter_native_storage()
+	defer { allocations.finish() }
+	links := discovery.links_in(document)
+	return install_external_styles_from_links(document, base_url, preloaded, true, links)
 }
 
 @[params]
@@ -223,16 +267,25 @@ fn (mut app BrowserApp) request_script_inserted_stylesheets() bool {
 		}
 		if resolved_url in app.script_stylesheet_requests { continue }
 		app.script_stylesheet_requests[resolved_url] = true
+		// Installation copies its retained response into the document. Keep the
+		// disk lookup's intermediate copy alive only through that handoff.
+		cached_response := platform.begin_thread_scratch('script stylesheet disk response')
 		if cached := disk_cached_browser_resource(resolved_url, source_url, 'stylesheet') {
+			cached_response.leave()
 			if app.install_script_inserted_stylesheet(cached) {
 				installed = true
 			}
+			cached_response.finish()
 			continue
 		}
+		cached_response.finish()
 		persistent := platform.enter_persistent()
 		owned_url := resolved_url.clone()
 		owned_source := source_url.clone()
 		app.background_resource_pending[owned_url] = true
+		if capture_settle_animations && app.document.is_completely_loaded() {
+			app.post_load_stylesheet_requests[owned_url] = true
+		}
 		app.background_resource_jobs++
 		scope := app.resource_request_scope()
 		scope.retain()

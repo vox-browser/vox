@@ -64,6 +64,8 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('decoder.decode_value[F](mut *field)!', patched)
         self.assertIn('mut target := unsafe { field }\n target.clear()', patched)
         self.assertEqual(release.typed_json2_fields(patched), patched)
+        inferred = 'unsafe {\n\t\t\t\tdecoder.decode_value(mut *field)!\n\t\t\t}'
+        self.assertEqual(release.typed_json2_fields(source.replace(field, inferred)), patched)
         for bad in ('module json2', source + field):
             with self.assertRaisesRegex(RuntimeError, 'Unsupported JSON2'):
                 release.typed_json2_fields(bad)

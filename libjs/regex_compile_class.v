@@ -315,6 +315,61 @@ fn (c &RegexBytecodeCompiler) set_lengths(expression RegexClassSetExpression) []
 	return lengths
 }
 
+// Equal-length choices consume the same input. Keep their internal alternatives
+// out of the enclosing quantifier's backtracking stack after one succeeds.
+fn (mut c RegexBytecodeCompiler) set_at_length_atomically(expression RegexClassSetExpression, length int) {
+	if !c.set_has_choices_at_length(expression, length) {
+		c.set_at_length(expression, length)
+		return
+	}
+	forward := !c.backward
+	start := c.emit(RegexLookStart{positive: true, forward: forward, end: 0xffffffff})
+	c.set_at_length(expression, length)
+	c.end_look(start, true, forward)
+	for _ in 0 .. length { c.emit(RegexAnyChar{dot_all: true}) }
+}
+
+fn (c &RegexBytecodeCompiler) set_has_choices_at_length(expression RegexClassSetExpression, length int) bool {
+	operands := expression.operands
+	if operands.len == 0 { return false }
+	if expression is RegexClassSetUnion {
+		mut count := 0
+		mut nested_choices := false
+		for operand in operands {
+			if length !in c.operand_lengths(operand) { continue }
+			count++
+			if count > 1 { return true }
+			nested_choices = c.operand_has_choices_at_length(operand, length)
+		}
+		return nested_choices
+	}
+	// Intersection and subtraction consume only their first operand. The
+	// remaining operands already run inside lookarounds.
+	return c.operand_has_choices_at_length(operands[0], length)
+}
+
+fn (c &RegexBytecodeCompiler) operand_has_choices_at_length(operand RegexClassSetOperand, length int) bool {
+	match operand {
+		RegexCharacterClass {
+			body := operand.body
+			if !operand.negated && body is RegexClassSetExpression {
+				return c.set_has_choices_at_length(body, length)
+			}
+		}
+		RegexUnicodeProperty {
+			if c.program.unicode_sets && !operand.negated && length != 1 && regex_is_string_property(operand.name) {
+				mut count := 0
+				for points in regex_compiler_property_strings(operand.name) {
+					if points.len == length { count++ }
+					if count > 1 { return true }
+				}
+			}
+		}
+		else {}
+	}
+	return false
+}
+
 fn (mut c RegexBytecodeCompiler) set_at_length(expression RegexClassSetExpression, length int) {
 	operands := expression.operands
 	if operands.len == 0 {

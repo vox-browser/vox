@@ -49,15 +49,15 @@ fn test_typed_array_to_locale_string_all_kinds_invoke_primitives_with_locales_an
 			assert voidptr(vm.argument(0).as_object()) == voidptr(locales)
 			assert voidptr(vm.argument(1).as_object()) == voidptr(options)
 			log.values << vm.this_value()
-			return Value.from_string(vm.create_string(Utf16String{ data: [
+			return Value.from_string(vm.create_string(Utf16String.from_units([
 				u16(0xd800 + log.values.len),
-			] }))
+			])))
 		}, 0, PropertyName.from_str('locale'), none)
 		parent.define_direct_property(PropertyName.from_str('toLocaleString'),
 			Value.from_object(function.object), 7)
 		result := typed_locale_call(mut vm, source, [Value.from_object(locales),
 			Value.from_object(options)], parent)!
-		assert result.as_string().utf16.data == [u16(0xd801), u16(`,`), 0xd802]
+		assert result.as_string().utf16.as_slice() == [u16(0xd801), u16(`,`), 0xd802]
 		assert log.values.len == 2
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	}
@@ -128,7 +128,7 @@ fn test_typed_array_to_locale_string_empty_avoids_lookup_and_propagates_lookup_c
 		}, 0, PropertyName.from_str('locale'), none)
 		parent.define_native_accessor(mut vm, vm.realm(), PropertyName.from_str('toLocaleString'), fn [mode, function, mut log] (mut vm VM) !Value {
 			log.events << 'get'
-			assert vm.this_value().number == 1
+			assert vm.this_value().as_double() == 1
 			if mode == 'getter' { return throw_completion(Value.from_i32(99)) }
 			return if mode == 'noncallable' { js_null() } else { Value.from_object(function.object) }
 		}, unsafe { nil }, attribute_configurable, vm.realm().function_prototype)
@@ -144,9 +144,9 @@ fn test_typed_array_to_locale_string_empty_avoids_lookup_and_propagates_lookup_c
 		} else {
 			value := thrown_value(err)
 			if mode == 'getter' {
-				assert value.number == 99
+				assert value.as_double() == 99
 			} else if mode == 'call' {
-				assert value.number == 77
+				assert value.as_double() == 77
 			} else {
 				assert value.as_object().error_kind()? == .type_error
 			}

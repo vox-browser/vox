@@ -5,7 +5,7 @@ module libjs
 // The V stream flattens protected ranges and restores lexical environments by
 // scope depth; it does not share upstream's packed bytecode/environment cells.
 fn (mut generator BytecodeGenerator) try_catch_statement(mut vm VM,statement &Statement) ! {
-	data := statement.kind.try_data or { return error('Missing try statement') }
+	data := statement.kind.try_data() or { return error('Missing try statement') }
 	if finalizer := data.finalizer { return generator.try_finally_statement(mut vm, data, &finalizer) }
 	generator.try_catch_body(mut vm, data)!
 }

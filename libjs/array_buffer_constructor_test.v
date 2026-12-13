@@ -16,7 +16,7 @@ fn test_array_buffer_constructor_installs_intrinsics_and_standard_descriptors() 
 	assert Value.from_object(constructor).is_constructor()
 	assert constructor.own_property_keys().map(it.str()) == ['prototype', 'isView', 'length', 'name',
 		'Symbol(Symbol.species)']
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'ArrayBuffer'
 	descriptor := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert voidptr(descriptor.value?.as_object()) == voidptr(prototype)
@@ -31,10 +31,10 @@ fn test_array_buffer_constructor_installs_intrinsics_and_standard_descriptors() 
 		constructor.internal_get_own_property(PropertyName.from_symbol(vm.well_known_symbol_species()))?
 	assert species.configurable? && !species.enumerable? && species.setter?.is_undefined()
 	assert constructor.internal_get(mut vm,
-		PropertyName.from_symbol(vm.well_known_symbol_species()), Value.from_i32(42))!.number == 42
+		PropertyName.from_symbol(vm.well_known_symbol_species()), Value.from_i32(42))!.as_double() == 42
 	getter := species.getter?.as_object()
 	assert getter.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'get [Symbol.species]'
-	assert getter.get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert getter.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 }
 
 fn test_array_buffer_construction_converts_length_before_options_and_prototype() {
@@ -72,7 +72,7 @@ fn test_array_buffer_construction_converts_length_before_options_and_prototype()
 		assert thrown_value(err).as_object().error_message()?.str() == "ArrayBuffer constructor must be called with 'new'"
 	}
 	assert log.events.len == 0
-	buffer := construct(mut vm, function, arguments, object)!.array_buffer?
+	buffer := construct(mut vm, function, arguments, object)!.exotic_slots.array_buffer?
 	assert log.events == ['length', 'maximum', 'prototype']
 	assert buffer.byte_length() == 3 && buffer.max_byte_length() == 8
 	assert buffer.read_bytes(0, 3) == [u8(0), 0, 0]
@@ -95,7 +95,7 @@ fn test_array_buffer_constructor_rewrites_only_length_range_errors_and_preserves
 	function := Value.from_object(realm.array_buffer_constructor_record())
 	for value in [js_undefined(), js_null(), Value.from_bool(false),
 		Value.from_f64(0.9), Value.from_string(vm.create_string_from_str('3'))] {
-		buffer := construct(mut vm, function, [value, Value.from_i32(8)], none)!.array_buffer?
+		buffer := construct(mut vm, function, [value, Value.from_i32(8)], none)!.exotic_slots.array_buffer?
 		assert buffer.byte_length() == if value.is_string() {
 			uint(3)
 		} else {
@@ -153,7 +153,7 @@ fn test_array_buffer_constructor_uses_new_target_realm_fallback_and_is_view_bran
 	object.define_direct_property(PropertyName.from_str('prototype'), js_null(), 7)
 	buffer := construct(mut vm, Value.from_object(local.array_buffer_constructor_record()), [
 		Value.from_i32(2),
-	], object)!.array_buffer?
+	], object)!.exotic_slots.array_buffer?
 	assert voidptr(buffer.object.internal_get_prototype_of()?) == voidptr(foreign.array_buffer_prototype_record())
 	view := DataView.create(local, buffer, ByteLength.from_u32(1), 0,
 		local.array_buffer_prototype_record())

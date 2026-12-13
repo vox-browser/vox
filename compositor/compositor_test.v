@@ -34,11 +34,11 @@ fn test_context_ids_and_smooth_scroll_sampling() {
 		assert false
 	}
 	smooth := new_smooth_scroll_animation(painting.Point{}, painting.Point{100, 0}, 1, .smooth_scroll)!
-	assert near(smooth.duration(), 0.1)
-	middle := smooth.sample(0.05)
-	assert near(middle.offset.x, 50)
+	assert near(smooth.duration(), 1.0 / 6.0)
+	middle := smooth.sample(smooth.duration() / 3)
+	assert middle.offset.x > 50 && middle.offset.x < 100
 	assert !middle.complete
-	assert smooth.sample(0.1) == SmoothScrollSample{painting.Point{100, 0}, true}
+	assert smooth.sample(smooth.duration()) == SmoothScrollSample{painting.Point{100, 0}, true}
 	momentum := new_smooth_scroll_animation(painting.Point{}, painting.Point{10000, 0}, 1, .momentum)!
 	assert momentum.duration() <= 5
 	assert momentum.sample(momentum.duration() / 2).offset.x > 5000

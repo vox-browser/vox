@@ -86,6 +86,10 @@ pub mut:
 // retain all three and use one active VM per scratch, matching Rust's exclusive
 // borrow of its scratch vectors. One owner reference replaces those vector borrows.
 pub fn RegexVm.new(program &RegexProgram, input RegexInput, start_pos uint, mut scratch RegexVmScratch) &RegexVm {
+	return &RegexVm{...regex_vm_state(program, input, start_pos, mut scratch)}
+}
+
+fn regex_vm_state(program &RegexProgram, input RegexInput, start_pos uint, mut scratch RegexVmScratch) RegexVm {
 	if program.register_count > u32(max_int) {
 		panic('Regex register count exceeds V array capacity')
 	}
@@ -101,7 +105,7 @@ pub fn RegexVm.new(program &RegexProgram, input RegexInput, start_pos uint, mut 
 	scratch.register_pool.clear()
 	scratch.modifier_stack.clear()
 	scratch.modifier_trail.clear()
-	return &RegexVm{
+	return RegexVm{
 		program:   program
 		input:     input
 		pos:       start_pos

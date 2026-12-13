@@ -1,9 +1,9 @@
 module main
 
+import browserjs
 import browserjs.querywire
 import dom
 import platform
-import x.json2
 
 fn (mut binding CompactElementQueryBinding) encode_element_state(element &dom.Element) string {
 	key := binding.element_key(element)
@@ -23,12 +23,14 @@ fn (mut binding CompactElementQueryBinding) encode_element_state(element &dom.El
 	return if materialized {
 		querywire.encode_identity_reply(key)
 	} else {
-		json2.encode(binding.initial_element_state(element, key))
+		browserjs.encode_compact_json(binding.initial_element_state(element, key))
 	}
 }
 
 fn (mut binding CompactElementQueryBinding) encode_node_state(node &dom.Node) string {
 	if node.is_document() { return binding.encode_document_state(node.document()) }
 	if element := node.as_element() { return binding.encode_element_state(element) }
-	return json2.encode(binding.node_state(node))
+	mut reply := binding.begin_node_query_reply()
+	defer { reply.leave() }
+	return browserjs.encode_compact_json(binding.node_state(node))
 }

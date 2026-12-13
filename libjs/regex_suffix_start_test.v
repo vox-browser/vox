@@ -1,5 +1,16 @@
 module libjs
 
+fn test_required_literal_hints_outlive_the_analysis_workspace() {
+	pattern := parse_regex_ast(r'(?:abcd|xbcd)z', RegexAstFlags{})!
+	hint := regex_ast_required_hint(pattern, RegexAstFlags{}) or { panic('missing required literal') }
+	assert hint.literal == utf16('bcd')
+	suffix_pattern := parse_regex_ast(r'(?:abcd|xbcd)*x$', RegexAstFlags{})!
+	guard := regex_required_suffix_guard(suffix_pattern.disjunction.alternatives[0].terms[0].atom) or {
+		panic('missing suffix guard')
+	}
+	assert guard.literal == utf16('bcd')
+}
+
 fn test_suffix_prefix_width_overflow_stays_a_safe_upper_bound() {
 	assert regex_width_add(u64(0xffffffff), 2) == u64(0x100000001)
 	assert regex_width_multiply(u64(0xffffffff), 2) == u64(0x1fffffffe)
@@ -31,7 +42,7 @@ fn test_suffix_start_hints_preserve_matches_captures_and_search_offsets() {
 		mut candidate := RegexEngine.compile(pattern.runes(), RegexAstFlags{})!
 		for text in ['', 'x', 'xxxx', 'axxx', 'abxx', 'bcxxx', 'aaaaax', 'a\\x', 'a\\.x', '.arrow ',
 			' ', '\t ', 'a\n', '😀xx', '😀', 'zzzzx'] {
-			input := RegexUtf16Input{ units: utf16_string(text).data }
+			input := RegexUtf16Input{ units: utf16_string(text).as_slice() }
 			for start in 0 .. input.units.len + 2 {
 				mut expected := []i32{len: int(control.program.capture_count + 1) * 2, init: -1}
 				mut actual := expected.clone()
@@ -49,7 +60,7 @@ fn test_suffix_start_hints_skip_only_impossible_positions_and_retain_fallbacks()
 	assert engine.suffix_starts != none
 	diagnose_regex_suffix_starts_for_testing(true)
 	mut captures := []i32{len: 4, init: -1}
-	assert engine.exec(RegexUtf16Input{ units: utf16_string('.ajax-yn-button .togglebutton ').data }, 0, mut captures) == .match
+	assert engine.exec(RegexUtf16Input{ units: utf16_string('.ajax-yn-button .togglebutton ').as_slice() }, 0, mut captures) == .match
 	assert captures == [28, 30, 28, 29]
 	activity := diagnose_regex_suffix_starts_for_testing(false)
 	assert activity.searches > 0 && activity.skipped_positions > 0

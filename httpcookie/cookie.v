@@ -10,7 +10,9 @@ import strconv
 import time
 import url
 
-pub enum SameSite as u8 {
+// Match the C int pointer used by V's generic JSON2 struct field decoder.
+// Cookie profiles persist these member names, so the backing type stays off disk.
+pub enum SameSite as i32 {
 	default_
 	none
 	strict
@@ -113,6 +115,28 @@ fn cookie_date_tokens(input string) []string {
 	return tokens
 }
 
+struct CookieDateNumber {
+	value u32
+	rest string
+}
+
+// Cookie date productions allow a non-digit suffix after their digit run.
+fn cookie_date_leading_number(token string, minimum int, maximum int) ?CookieDateNumber {
+	mut count := 0
+	for count < token.len && token[count] >= `0` && token[count] <= `9` { count++ }
+	if count < minimum || count > maximum { return none }
+	return CookieDateNumber{value: parse_uint(token[..count])?, rest: token[count..]}
+}
+
+fn parse_cookie_time(token string) ?[3]u32 {
+	hour := cookie_date_leading_number(token, 1, 2)?
+	if !hour.rest.starts_with(':') { return none }
+	minute := cookie_date_leading_number(hour.rest[1..], 1, 2)?
+	if !minute.rest.starts_with(':') { return none }
+	second := cookie_date_leading_number(minute.rest[1..], 1, 2)?
+	return [hour.value, minute.value, second.value]!
+}
+
 // https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis-22#section-5.1.1
 fn parse_date_time(date_string string) ?i64 {
 	mut hour := u32(0)
@@ -128,44 +152,32 @@ fn parse_date_time(date_string string) ?i64 {
 
 	for token in cookie_date_tokens(date_string) {
 		if !found_time {
-			parts := token.split(':')
-			if parts.len == 3 && parts.all(it.len > 0 && it.len <= 2) {
-				parsed_hour := parse_uint(parts[0])
-				parsed_minute := parse_uint(parts[1])
-				parsed_second := parse_uint(parts[2])
-				if h := parsed_hour {
-					if m := parsed_minute {
-						if s := parsed_second {
-							hour, minute, second = h, m, s
-							found_time = true
-							continue
-						}
-					}
-				}
+			if parsed := parse_cookie_time(token) {
+				hour, minute, second = parsed[0], parsed[1], parsed[2]
+				found_time = true
+				continue
 			}
 		}
-		if !found_day_of_month && token.len <= 2 {
-			if parsed := parse_uint(token) {
-				day_of_month = parsed
+		if !found_day_of_month {
+			if parsed := cookie_date_leading_number(token, 1, 2) {
+				day_of_month = parsed.value
 				found_day_of_month = true
 				continue
 			}
 		}
-		if !found_month {
+		if !found_month && token.len >= 3 {
 			for index, month_name in short_month_names {
-				if token.to_lower() == month_name.to_lower() {
+				if token[..3].to_lower() == month_name.to_lower() {
 					month = u32(index + 1)
 					found_month = true
 					break
 				}
 			}
-			if found_month {
-				continue
-			}
+			if found_month { continue }
 		}
-		if !found_year && token.len in [2, 4] {
-			if parsed := parse_uint(token) {
-				year = parsed
+		if !found_year {
+			if parsed := cookie_date_leading_number(token, 2, 4) {
+				year = parsed.value
 				found_year = true
 			}
 		}
@@ -236,7 +248,9 @@ fn process_attribute(record &url.URL, mut parsed ParsedCookie, attribute_name st
 			if attribute_value.bytes().any(it > 0x7f) {
 				return error('Domain must be a string of ASCII characters')
 			}
-			domain := if attribute_value.starts_with('.') {
+			// Keep a lone dot invalid instead of treating Domain=. as an
+			// absent domain and storing a host-only cookie.
+			domain := if attribute_value.len > 1 && attribute_value.starts_with('.') {
 				attribute_value[1..]
 			} else {
 				attribute_value

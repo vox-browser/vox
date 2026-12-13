@@ -42,7 +42,8 @@ pub fn (mut host ReadableStreamHost) install(mut runtime Runtime) ! {
 		return host.construct(args) or { return host.runtime.actual_javascript_exception(host.runtime.binding_exception_value(err)) }
 	})!
 	operate := runtime.make_value_host_function(fn [host_handle] (_ voidptr, args []voidptr) !voidptr {
-		mut host := unsafe { &ReadableStreamHost(host_handle) }
+		source := unsafe { &ReadableStreamHost(host_handle) }
+		mut host := source.reader_operation_owner(args)
 		return host.operate(args) or { return host.runtime.actual_javascript_exception(host.runtime.binding_exception_value(err)) }
 	})!
 	installer := runtime.evaluate_host_value(readable_stream_native_bootstrap)!
@@ -61,6 +62,22 @@ pub fn (mut host ReadableStreamHost) install(mut runtime Runtime) ! {
 		host.close()
 		unregister_runtime_binding(mut readable_stream_bindings_, owner_handle)
 	})
+}
+
+fn (host &ReadableStreamHost) reader_operation_owner(args []voidptr) &ReadableStreamHost {
+	if args.len < 2 || host.runtime.binding_dom_string(args[1]) or { '' } != 'reader.read' {
+		return unsafe { &ReadableStreamHost(host) }
+	}
+	group := C.JSContextGetGroup(host.runtime.context)
+	for _, candidate in readable_stream_bindings_ {
+		if candidate.closed || candidate.runtime.closed || candidate.runtime.context == unsafe { nil }
+			|| C.JSContextGetGroup(candidate.runtime.context) != group { continue }
+		data := candidate.runtime.native_stream_wrapper_record(args[0])
+		if data == unsafe { nil } { continue }
+		record := unsafe { &ReadableStreamHostRecord(data) }
+		if record.kind == .default_reader && voidptr(record.host) == voidptr(candidate) { return candidate }
+	}
+	return unsafe { &ReadableStreamHost(host) }
 }
 
 pub fn (mut runtime Runtime) javascript_readable_stream(stream &streams.ReadableStream) !voidptr {

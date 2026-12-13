@@ -5,14 +5,15 @@ module libjs
 // to_well_formed_utf16 paths over V's flattened native code-unit storage.
 // Copyright 2021 The simdutf authors. See licenses/simdutf-MIT.txt.
 fn (text Utf16String) is_well_formed() bool {
+	units := text.as_slice()
 	mut position := 0
-	for position < text.len() {
-		word := text.data[position]
+	for position < units.len {
+		word := units[position]
 		if (word & 0xf800) == 0xd800 {
-			if position + 1 >= text.len() { return false }
+			if position + 1 >= units.len { return false }
 			diff := u16(word - 0xd800)
 			if diff > 0x3ff { return false }
-			diff2 := u16(text.data[position + 1] - 0xdc00)
+			diff2 := u16(units[position + 1] - 0xdc00)
 			if diff2 > 0x3ff { return false }
 			position += 2
 		} else {
@@ -27,7 +28,7 @@ pub fn (text Utf16String) to_well_formed() Utf16String {
 	if text.is_well_formed() { return text }
 	mut units := []u16{len: text.len()}
 	mut high_surrogate_prev := false
-	for index, unit in text.data {
+	for index, unit in text.as_slice() {
 		high_surrogate := is_utf16_high_surrogate(unit)
 		low_surrogate := is_utf16_low_surrogate(unit)
 		if high_surrogate_prev && !low_surrogate { units[index - 1] = 0xfffd }
@@ -35,9 +36,7 @@ pub fn (text Utf16String) to_well_formed() Utf16String {
 		high_surrogate_prev = high_surrogate
 	}
 	if high_surrogate_prev { units[units.len - 1] = 0xfffd }
-	return Utf16String{
-		data: units
-	}
+	return Utf16String.from_units(units)
 }
 
 pub fn string_prototype_is_well_formed(mut vm VM) !Value {

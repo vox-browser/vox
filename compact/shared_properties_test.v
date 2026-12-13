@@ -44,7 +44,7 @@ if(inheritedFirstChild){
  if(!inherited||typeof inherited.get!=="function")throw new Error("Element.prototype.firstChild");
  if(first.firstChild===null||first.firstChild.nodeValue!=="one"||drawing.firstChild!==null||wrappers[3].firstChild!==null)throw new Error("inherited firstChild value");
 }
-for(const name of ["id","firstChild","parentNode","parentElement","textContent","innerHTML","className","name","hidden","disabled","checked","indeterminate","complete","sheet"]){
+for(const name of ["id","firstChild","parentNode","parentElement","innerHTML","className","name","disabled","checked","indeterminate","sheet"]){
  if(inheritedFirstChild&&name==="firstChild")continue;
  const getter=Object.getOwnPropertyDescriptor(first,name).get,setter=Object.getOwnPropertyDescriptor(first,name).set;
  for(const object of wrappers){
@@ -188,4 +188,107 @@ plain.data="expando";check(plain.data,"expando");check(plain.hasAttribute("data"
 console.log("data interface placement passed");
 '], runtime, mut messages)
 	assert messages == ['data interface placement passed'], messages.join('\n')
+}
+
+fn test_image_completion_does_not_shadow_author_methods() {
+	mut document := shared_properties_document('<!doctype html><img id="parsed-image"><x-transition></x-transition><svg></svg>')!
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		retire_shared_properties_document(mut document)
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const descriptor=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"complete");
+if(!descriptor.enumerable||!descriptor.configurable||descriptor.set!==undefined)throw Error("image descriptor");
+for(const image of [document.getElementById("parsed-image"),document.createElement("img")]){
+ if(Object.hasOwn(image,"complete")||image.complete!==true||descriptor.get.call(image)!==true)throw Error("image completion");
+}
+for(const element of [document.body,document.querySelector("svg"),document.querySelector("x-transition")]){
+ let rejected=false;
+ try{descriptor.get.call(element);}catch(error){rejected=error instanceof TypeError;}
+ if("complete" in element||!rejected)throw Error("image property leaked to another element");
+}
+class Transition extends HTMLElement {
+ complete(){return "completed";}
+ connectedCallback(){console.log(this.complete());}
+}
+customElements.define("x-transition",Transition);
+'], runtime, mut messages)
+	assert messages == ['completed'], messages.join('\n')
+}
+
+fn test_node_text_content_supports_logical_fragment_overrides() {
+	mut document := shared_properties_document('<!doctype html><div id="host" data-state="one">old</div>')!
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		retire_shared_properties_document(mut document)
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const descriptor=Object.getOwnPropertyDescriptor(Node.prototype,"textContent");
+if(!descriptor.configurable||!descriptor.enumerable)throw Error("textContent descriptor");
+const fragment=document.createDocumentFragment(),attr=host.getAttributeNode("data-state"),text=document.createTextNode("text"),comment=document.createComment("comment");
+for(const node of [host,fragment,attr,text,comment,document,document.doctype]){
+ if(Object.hasOwn(node,"textContent"))throw Error("textContent is an own property");
+}
+if(descriptor.get.call(host)!=="old"||attr.textContent!=="one"||text.textContent!=="text"||comment.textContent!=="comment")throw Error("native text content");
+attr.textContent="two";text.textContent="new";comment.textContent=null;
+if(host.getAttribute("data-state")!=="two"||text.data!=="new"||comment.data!=="")throw Error("text writes");
+document.textContent="ignored";document.doctype.textContent="ignored";
+if(document.textContent!==null||document.doctype.textContent!==null)throw Error("document text content");
+for(const operation of [()=>descriptor.get.call({}),()=>descriptor.set.call({},"x"),()=>{host.textContent=Symbol();}]){
+ let rejected=false;try{operation();}catch(error){rejected=error instanceof TypeError;}
+ if(!rejected)throw Error("textContent validation");
+}
+fragment.textContent="native";
+Object.setPrototypeOf(fragment,Object.create(DocumentFragment.prototype,{textContent:{
+ get(){return host.textContent;},set(value){host.textContent=value;}
+}}));
+fragment.textContent="logical";
+if(descriptor.get.call(fragment)!=="native"||fragment.textContent!=="logical"||host.textContent!=="logical")throw Error("logical fragment text content");
+host.textContent=null;
+if(host.textContent!==""||host.firstChild!==null)throw Error("null removes text");
+console.log("textContent passed");
+'], runtime, mut messages)
+	assert messages == ['textContent passed'], messages.join('\n')
+}
+
+fn test_html_hidden_reflection_allows_custom_element_accessors_added_after_creation() {
+	mut document := shared_properties_document('<!doctype html><div id="host"></div><svg></svg>')!
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		retire_shared_properties_document(mut document)
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const descriptor=Object.getOwnPropertyDescriptor(HTMLElement.prototype,"hidden");
+if(!descriptor.configurable||!descriptor.enumerable||Object.hasOwn(host,"hidden"))throw Error("hidden descriptor");
+host.setAttribute("hidden","UNTIL-FOUND");
+if(host.hidden!=="until-found")throw Error("hidden read");
+for(const [value,expected] of [[true,""],[false,null],[0,null],[NaN,null],[-1,""],[null,null],[undefined,null],["",null],["uNtIl-FoUnD","until-found"]]){
+ host.hidden=value;
+ if(host.getAttribute("hidden")!==expected)throw Error("hidden reflection "+String(value));
+}
+const svg=document.querySelector("svg");
+if("hidden" in svg)throw Error("non-HTML hidden property");
+for(const operation of [()=>descriptor.get.call(svg),()=>descriptor.set.call(svg,true),()=>{host.hidden=Symbol();}]){
+ let rejected=false;try{operation();}catch(error){rejected=error instanceof TypeError;}
+ if(!rejected)throw Error("hidden validation");
+}
+const order=[];
+class Panel extends HTMLElement {
+ connectedCallback(){descriptor.set.call(this,this.shouldHide);}
+}
+customElements.define("x-panel",Panel);
+const panel=document.createElement("x-panel");
+Object.defineProperty(Panel.prototype,"hidden",{get(){return this.shouldHide;},set(value){order.push(value);this.shouldHide=value;}});
+panel.hidden=true;
+host.appendChild(panel);
+if(!panel.hidden||panel.getAttribute("hidden")!==""||order.length!==1)throw Error("author accessor");
+console.log("hidden passed");
+'], runtime, mut messages)
+	assert messages == ['hidden passed'], messages.join('\n')
 }

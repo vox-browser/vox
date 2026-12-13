@@ -13,6 +13,21 @@ struct CompletedBackgroundResource {
 	intrinsic_height f64
 }
 
+// SVG gradients and filters own no layout boxes: projecting the paint tree
+// resolves them (typed_paint_adapter.v) and registers the boxes that use them.
+// A changed description, including a resource that now resolves where a
+// fallback painted before, needs a complete paint-tree refresh, not a rebuilt
+// layout tree. The refresh runs when the next paint or layout consumes it.
+fn refresh_document_svg_paint_resources(target voidptr, document &dom.Document) bool {
+	_ = target
+	mut result := document_layout_result(document) or { return false }
+	if paint_refresh_diagnostics { eprintln('VOX_PAINT_REFRESH reason=svg-paint-resource') }
+	result.paint_tree_needs_style_update = true
+	result.paint_style_update_requires_full_refresh = true
+	result.needs_repaint = true
+	return true
+}
+
 // A completed CSS background changes decoded paint input, not style or layout.
 // The caller has already excluded resources used by replaced/generated images.
 // Keep the general renderer refresh for pending style or geometry changes.

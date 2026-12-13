@@ -33,7 +33,9 @@ fn parse_flags(flags []string, cwd string) ![]FlagPart {
 		token := flags[i]
 		if token.starts_with('-Wl,') {
 			linker := token.split(',')[1..]
-			if !(linker.len == 2 && linker[0] in ['-rpath', '-stack_size']) && !linker.all(it in [
+			// build-prod-browser.sh links libVoxLaunch as needed and weak.
+			library := linker.len == 1 && ['-needed-l', '-weak-l'].any(linker[0].starts_with(it))
+			if !library && !(linker.len == 2 && linker[0] in ['-rpath', '-stack_size']) && !linker.all(it in [
 				'-dead_strip',
 				'-dead_strip_dylibs',
 				'-search_paths_first',
@@ -225,7 +227,7 @@ fn retain_compact_file(compressor string, source string, destination string) ! {
 	// Large files live on scratch until their compressed copies are ready.
 	// ditto preserves the resource fork and compression flag across volumes.
 	size := os.file_size(source)
-	compact := size >= 8 * 1024 * 1024
+	compact := compressor != '' && size >= 8 * 1024 * 1024
 	if compact {
 		checked([compressor, '-c', '-T', 'LZFSE', source])!
 		if digest(source)! != expected {

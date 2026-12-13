@@ -20,7 +20,7 @@ fn install_canvas_merge_probe(mut runtime Runtime, probe &CanvasMergeProbe) {
 		return native_canvas_element_identity_keys(voidptr(probe), probe.elements, element)
 	}, fn [probe] (registry &CanvasElementRegistry) {
 		for key, element in probe.elements { registry.set(key, element) }
-	})
+	}, index_owner: voidptr(probe))
 }
 
 // Merging into a host's map must match copying canvas_elements_for_binding()
@@ -54,6 +54,29 @@ fn test_canvas_element_merge_matches_the_copied_snapshot_without_copies() {
 	runtime.merge_canvas_elements_into(mut merged)
 	assert voidptr(merged['second'] or { panic('second') }) == voidptr(a)
 	assert voidptr(merged['shared'] or { panic('shared') }) == voidptr(b)
+}
+
+fn test_element_reverse_index_preserves_returned_keys_when_rebuilt_and_closed() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	element := document.create_element('canvas')!
+	mut probe := &CanvasMergeProbe{elements: {'first-key': element}}
+	mut runtime := Runtime.create()
+	install_canvas_merge_probe(mut runtime, probe)
+	saved := runtime.canvas_element_key_for_binding(element)?
+
+	probe.elements.delete('first-key')
+	probe.elements['new-key'] = element
+	invalidate_element_key_index(voidptr(probe))
+	assert runtime.canvas_element_key_for_binding(element)? == 'new-key'
+	assert saved == 'first-key'
+
+	runtime.close()
+	runtime.close()
+	assert saved == 'first-key'
+	if !retain_process_element_key_indexes {
+		assert u64(voidptr(probe)) !in element_key_indexes
+	}
 }
 
 fn test_wheel_registry_refresh_skips_non_element_targets() {

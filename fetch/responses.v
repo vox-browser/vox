@@ -10,6 +10,7 @@ module fetch
 import dom
 import http
 import time
+import url as liburl
 
 // https://fetch.spec.whatwg.org/#concept-response-cache-state
 pub enum CacheState {
@@ -209,10 +210,13 @@ pub fn (response &Response) location_url(request_fragment ?string) !LocationURLR
 	if values.len != 1 {
 		return LocationURLResult{}
 	}
-	base := response.url() or { dom.URL{} }
-	mut location := dom.dom_url_parse(values[0], base, 'UTF-8') or {
-		return error("Invalid 'Location' header URL")
-	}
+	base_record := if base := response.url() { base.parsed() } else { none }
+	parsed_location := if base := base_record {
+		liburl.basic_parse(values[0], &base)
+	} else {
+		liburl.basic_parse(values[0], none)
+	} or { return error("Invalid 'Location' header URL") }
+	mut location := dom.url_from_record(parsed_location)
 	if location.fragment() == none {
 		location.set_fragment(request_fragment)
 	}

@@ -1,7 +1,11 @@
 module css
 
 import dom
+import os
 import platform
+
+const retain_unshared_pending_layout_fonts = os.getenv('VOX_RETAIN_UNSHARED_PENDING_LAYOUT_FONTS') != ''
+const pending_layout_font_diagnostics = os.getenv('VOX_PENDING_LAYOUT_FONT_DIAGNOSTICS') != ''
 
 @[heap]
 struct DeviceLayoutStyleProjection {
@@ -27,9 +31,9 @@ fn (mut style ComputedProperties) inherit_layout_coordinate_context(source &Comp
 	style.cached_first_available_computed_font_ = source.cached_first_available_computed_font_
 }
 
-fn device_layout_font(font PlatformFont, factor f64, pixel_size f64) PlatformFont {
+fn device_layout_font(font &PlatformFont, factor f64, pixel_size f64) PlatformFont {
 	mut projected := PlatformFont{
-		...font
+		...*font
 		point_size:           f32(f64(font.point_size) * factor)
 		// Native Chromium layout measures the selected physical face. Rounding
 		// CSS metrics first changes a 12px Verdana strut from 29 to 30 at 2x.
@@ -50,25 +54,28 @@ fn device_layout_font(font PlatformFont, factor f64, pixel_size f64) PlatformFon
 				if face.variations.any(it.tag == 0x6f70737a) {
 					// Device layout scales glyphs and metrics, not the optical
 					// instance selected at the CSS font size.
-					native := projected.font_for_rendering()
-					ratio := f64(native.point_size) / f64(original.point_size)
+					projected_size := projected.pixel_size_override_ or { projected.point_size / 0.75 }
+					ratio := f64(projected_size) / f64(original.point_size)
 					persistent := platform.enter_persistent()
+					// Reuse the owned source handle's inputs. Only the scaled
+					// metrics handle survives, so no second native font is needed.
 					projected.metrics_font_ = &platform.Font{
-						family: native.family
-						point_size: native.point_size
-						shaping_ptem: native.shaping_ptem
-						weight: native.weight
-						italic: native.italic
-						source_path: native.source_path
-						requested_variations: native.requested_variations
-						is_invisible: native.is_invisible
-						font_rendering_policy: native.font_rendering_policy
-						font_synthesis_disabled: native.font_synthesis_disabled
+						family: original.family
+						point_size: projected_size
+						shaping_ptem: projected.shaping_ptem_
+						weight: original.weight
+						italic: original.italic
+						source_path: original.source_path
+						requested_variations: original.requested_variations
+						is_invisible: original.is_invisible
+						font_rendering_policy: original.font_rendering_policy
+						font_synthesis_disabled: original.font_synthesis_disabled
 						system_face_override: platform.SystemFontFace{
 							...face
 							metrics: device_layout_font_metrics(face.metrics, ratio)
 						}
 					}
+					projected.native_variations_ = font.native_variations_
 					platform.leave_persistent(persistent)
 				}
 			}
@@ -114,13 +121,6 @@ fn device_layout_font_matches_projection(source &PlatformFont, projected &Platfo
 		&& source.font_synthesis_disabled == projected.font_synthesis_disabled
 }
 
-fn device_layout_fonts_match_projection(source &FontCascadeList, projected &FontCascadeList, factor f64, pixel_size f64) bool {
-	if source.pending_faces.len != 0 || projected.pending_faces.len != 0 {
-		return false
-	}
-	return device_layout_font_entries_match_projection(source, projected, factor, pixel_size)
-}
-
 fn device_layout_font_entries_match_projection(source &FontCascadeList, projected &FontCascadeList, factor f64, pixel_size f64) bool {
 	if source.fonts.len != projected.fonts.len {
 		return false
@@ -140,10 +140,8 @@ fn device_layout_font_entries_match_projection(source &FontCascadeList, projecte
 	return projected.last_resort_font == unsafe { nil }
 }
 
-// Whether `projected` selects, for every code point, the projection of the
-// font that `source` selects. A list with author faces that have not loaded
-// is never shared between styles, but two lists that keep the same faces
-// pending at the same positions still resolve text alike.
+// Whether `projected` selects the physical projection of the same face for
+// every code point, including the same pending author faces in cascade order.
 fn device_layout_fonts_select_alike(source &FontCascadeList, projected &FontCascadeList, factor f64, pixel_size f64) bool {
 	if source.pending_faces.len != projected.pending_faces.len {
 		return false
@@ -173,10 +171,18 @@ fn device_layout_fonts_can_cache(source &FontCascadeList) bool {
 }
 
 fn device_layout_fonts(source &FontCascadeList, factor f64, pixel_size f64) &FontCascadeList {
-	can_cache := source.pending_faces.len == 0 && device_layout_fonts_can_cache(source)
+	// FontComputer publishes a cascade snapshot and expires it when a face
+	// changes. Its projection can share that snapshot's pending face identities
+	// while shaping still observes the live visibility and load state of each face.
+	share_pending := !retain_unshared_pending_layout_fonts && source.computed_cache_current_
+		&& source.computed_cache_owner_ != unsafe { nil }
+	can_cache := (source.pending_faces.len == 0 || share_pending) && device_layout_fonts_can_cache(source)
 	previous := source.device_layout_font_projection_
 	if can_cache && previous != unsafe { nil }
-		&& device_layout_fonts_match_projection(source, previous, factor, pixel_size) {
+		&& device_layout_fonts_select_alike(source, previous, factor, pixel_size) {
+		if pending_layout_font_diagnostics && source.pending_faces.len > 0 {
+			eprintln('VOX_PENDING_LAYOUT_FONT reuse entries=${source.pending_faces.len} bytes=${source.pending_faces.cap * int(sizeof(PendingFontFace))}')
+		}
 		return previous
 	}
 	mut retained := if can_cache {
@@ -185,13 +191,17 @@ fn device_layout_fonts(source &FontCascadeList, factor f64, pixel_size f64) &Fon
 		platform.RetainedAllocationScope{}
 	}
 	defer { retained.finish() }
-	mut result := FontCascadeList.create()
-	for entry in source.fonts {
-		result.add(device_layout_font(entry.font, factor, pixel_size), entry.unicode_ranges)
+	mut result := &FontCascadeList{fonts: []FontCascadeEntry{cap: source.fonts.len}}
+	for index in 0 .. source.fonts.len {
+		entry := unsafe { &source.fonts[index] }
+		result.add(device_layout_font(&entry.font, factor, pixel_size), entry.unicode_ranges)
 	}
 	result.pending_faces = source.pending_faces.clone()
+	if pending_layout_font_diagnostics && source.pending_faces.len > 0 {
+		eprintln('VOX_PENDING_LAYOUT_FONT copy entries=${source.pending_faces.len} bytes=${source.pending_faces.cap * int(sizeof(PendingFontFace))}')
+	}
 	if source.last_resort_font != unsafe { nil } {
-		last_resort := device_layout_font(*source.last_resort_font, factor, pixel_size)
+		last_resort := device_layout_font(source.last_resort_font, factor, pixel_size)
 		result.last_resort_font = owned_platform_font_ref(&last_resort)
 	}
 	// Text shaped with these faces stays valid while the source cascade does.

@@ -60,7 +60,7 @@ fn test_history_cache_miss_preserves_response_policies_after_update_and_fragment
 	first := app.DocumentSessionRef
 	assert app.history[0].response_headers == loaded.response_headers
 	assert app.history[0].response_status == 203
-	app.update_current_history_entry(loaded)
+	app.update_current_history_entry(loaded, false)
 	assert app.history[0].response_headers == loaded.response_headers
 	assert app.history[0].response_status == 203
 	assert app.navigate_to_a_fragment(loaded.url + '#target')

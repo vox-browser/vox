@@ -39,6 +39,38 @@ fn test_source_short_ascii_storage_cache_respects_native_width_and_ipc_storage_f
 	assert voidptr(vm.create_string(single)) == voidptr(vm.single_ascii_character_string(`A`))
 }
 
+fn test_short_ascii_scan_keeps_fly_slots_and_owned_units() {
+	mut vm := VM.create()
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	for length in 2 .. max_short_primitive_string_units + 1 {
+		mut units := []u16{len: length, init: u16(65 + index)}
+		units[0] = 0
+		text := Utf16String.from_slice(units)
+		slot := short_ascii_fly_slot(text)
+		assert slot == int(fly_string_cache_hash(text) & u32(fly_string_cache_size - 1))
+		first := vm.create_string(text)
+		assert first.utf16.code_units() == units
+		assert voidptr(first.utf16.units) != voidptr(text.units)
+		assert voidptr(vm.adopt_string(text)) == voidptr(first)
+		for index in 0 .. length {
+			original := units[index]
+			units[index] = 0xd800
+			unicode := Utf16String.from_slice(units)
+			assert short_ascii_fly_slot(unicode) == -1
+			assert vm.create_string(unicode).utf16.code_units() == units
+			units[index] = original
+		}
+	}
+	adopted := utf16_string('adopt')
+	result := vm.adopt_string(adopted)
+	assert voidptr(result.utf16.units) == voidptr(adopted.units)
+	assert voidptr(vm.create_fly_string(utf16_string('adopt'))) == voidptr(result)
+	activity := vm.diagnose_native_code(false)!
+	assert (activity.fused_short_ascii_fly_scans > 0) == fuse_short_ascii_fly_scan
+}
+
 fn test_numeric_string_caches_cover_small_and_large_numbers() {
 	mut vm := VM.create()
 	small := vm.create_string_from_unsigned_integer(42)

@@ -8,7 +8,7 @@ pub type HTMLParserCreationCallback = fn (voidptr, &HTMLParser)
 @[heap]
 struct HTMLParserCreationBinding {
 	target   voidptr
-	callback HTMLParserCreationCallback
+	callback HTMLParserCreationCallback @[required]
 }
 
 fn html_parser_created(target voidptr, parser voidptr) {

@@ -24,7 +24,7 @@ fn test_string_repeat_retains_upstream_counts_utf16_and_overflow_order() {
 	}
 	assert string_repeat_call(mut vm, Value.from_i32(42), Value.from_bool(true))!.as_string().str() == '42'
 	units := Value.from_string(vm.create_string(Utf16String.from_slice([u16(0xd800), 0, 0xdc00])))
-	assert string_repeat_call(mut vm, units, Value.from_i32(3))!.as_string().utf16.data == [
+	assert string_repeat_call(mut vm, units, Value.from_i32(3))!.as_string().utf16.as_slice() == [
 		u16(0xd800),
 		0,
 		0xdc00,
@@ -102,7 +102,7 @@ fn test_string_repeat_coerces_receiver_then_count_once_and_restores_errors() {
 	if _ := string_repeat_call(mut vm, values[0], values[2]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert log.steps == [0, 2]
 	log.steps.clear()

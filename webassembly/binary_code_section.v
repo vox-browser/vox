@@ -51,7 +51,7 @@ fn parse_code_section(mut decoder Decoder) ![]BinaryFunctionBody {
 		if size > binary_max_function_size {
 			return error('CompileError: function body too large')
 		}
-		mut body_decoder := Decoder{ bytes: decoder.bytes[decoder.offset..decoder.offset + int(size)] }
+		mut body_decoder := Decoder{ bytes: unsafe { decoder.bytes[decoder.offset..decoder.offset + int(size)] } }
 		local_groups := body_decoder.u32_leb()!
 		mut locals := []BinaryLocals{}
 		mut declared_local_count := u64(0)

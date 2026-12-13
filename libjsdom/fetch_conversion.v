@@ -49,7 +49,7 @@ fn (host &Host) fetch_body_init(mut vm libjs.VM, value libjs.Value) !FetchBodyVa
 		if blob := host.blobs[voidptr(object)] { return FetchBodyValue{blob: blob} }
 		if form := host.form_data[voidptr(object)] { return FetchBodyValue{form: form} }
 		if query := host.queries[voidptr(object)] { return FetchBodyValue{query: query} }
-		if object.array_buffer != none || object.typed_array != none || object.slots.data_view != none {
+		if object.exotic_object_slots().array_buffer != none || object.exotic_object_slots().typed_array != none || object.slots.data_view != none {
 			return FetchBodyValue{buffer: native_buffer_source(mut vm, value, false)!}
 		}
 	}
@@ -87,7 +87,7 @@ fn (host &Host) fetch_error_value(mut vm libjs.VM, err IError) libjs.Value {
 	return libjs.Value.from_object(libjs.create_error(mut vm, host.realm, kind, libjs.utf16_string(message.all_after(': '))))
 }
 
-fn (host &Host) fetch_request(mut vm libjs.VM, input libjs.Value, options libjs.Value, new_target ?&libjs.Object) !(&fetch.RequestObject, ?&libjs.Object) {
+fn (host &Host) fetch_request(mut vm libjs.VM, input libjs.Value, options libjs.Value, new_target ?&libjs.Object, trace_id u64) !(&fetch.RequestObject, ?&libjs.Object) {
 	client := host.fetch_client or { return vm.throw_error(.type_error, 'Fetch has no owning environment') }
 	mut source := fetch.RequestInput{environment: client}
 	if input.is_object() {
@@ -95,6 +95,13 @@ fn (host &Host) fetch_request(mut vm libjs.VM, input libjs.Value, options libjs.
 	}
 	mut address := ''
 	if source.request == none { address = input.to_primitive_string(mut vm)!.utf16.to_well_formed().str() }
+	mut trace_address := ''
+	if trace_id != 0 { trace_address = if request := source.request { request.url() } else { address } }
+	defer {
+		if trace_id != 0 {
+			trace_document_fetch_target(trace_id, trace_address, client.fetch_request_client_api_base_url().value)
+		}
+	}
 	fetch_dictionary(mut vm, options)!
 	// WebIDL converts dictionary members in lexicographic order, before the
 	// native Request constructor validates and applies the resulting snapshot.
@@ -123,6 +130,7 @@ fn (host &Host) fetch_request(mut vm libjs.VM, input libjs.Value, options libjs.
 	}
 	if source.request == none {
 		url := dom.dom_url_parse(address, client.fetch_request_client_api_base_url(), 'UTF-8') or { return vm.throw_error(.type_error, 'Invalid request URL') }
+		if trace_id != 0 { trace_address = url.value }
 		source = fetch.RequestInput{url: url, environment: client}
 	}
 	body := converted_body.materialize(mut vm)!.value

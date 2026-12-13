@@ -23,6 +23,6 @@ fn test_direct_register_access_preserves_nested_call_state() {
 	depth := vm.execution_context_stack().len
 	mut script := Script.parse('"use strict";function f(n){if(n==0)return this===undefined?1:0;try{return f(n-1)+1}finally{n++}}f(30)',
 		vm.realm(), 'registers.js', unsafe { nil })!
-	assert vm.run(mut script)!.number == 31
+	assert vm.run(mut script)!.as_double() == 31
 	assert vm.execution_context_stack().len == depth
 }

@@ -129,6 +129,20 @@ pub fn (state ScrollState) cumulative_offset(index int) Point {
 	return offset
 }
 
+// A nested sticky box needs only its sticky ancestors' visual shifts. The
+// enclosing scroll frame is accounted for by the live scrollport rectangle.
+pub fn (state &ScrollState) cumulative_sticky_offset(index int) Point {
+	mut offset := Point{}
+	mut current := index
+	for current > 0 && current < state.frames.len {
+		frame := state.frame_at(current)
+		if !frame.is_sticky() { break }
+		offset = offset.add(frame.own_offset())
+		current = frame.parent_index()
+	}
+	return offset
+}
+
 pub fn (state ScrollState) nearest_scrolling_ancestor(index int) int {
 	if index <= 0 || index >= state.frames.len {
 		return 0
@@ -242,6 +256,15 @@ pub:
 	has_other_scrollbar bool
 }
 
+// Overflow and padding use the same coordinates as the paintable's scroll
+// bounds, including negative offsets in reverse writing modes.
+fn (input ScrollbarGeometryInput) minimum_scroll_offset() Point {
+	return Point{
+		x: math.min(input.scrollable_overflow.x - input.padding_rect.x, 0)
+		y: math.min(input.scrollable_overflow.y - input.padding_rect.y, 0)
+	}
+}
+
 // Direct translation of PaintableBox::available_scrollbar_length().
 pub fn paintable_box_available_scrollbar_length(input ScrollbarGeometryInput) f64 {
 	is_horizontal := input.direction == .horizontal
@@ -336,7 +359,9 @@ pub fn paintable_box_compute_scrollbar_data(input ScrollbarGeometryInput) ?Scrol
 	thumb_length := math.max(usable * scrollport_length / overflow_length, min_thumb)
 	ratio := (usable - thumb_length) / (overflow_length - scrollport_length)
 	scroll_position := if is_horizontal { input.scroll_offset.x } else { input.scroll_offset.y }
-	thumb_offset := scroll_position * ratio
+	minimum_scroll_offset := input.minimum_scroll_offset()
+	minimum_offset := if is_horizontal { minimum_scroll_offset.x } else { minimum_scroll_offset.y }
+	thumb_offset := (scroll_position - minimum_offset) * ratio
 	mut thumb := scrollbar_rect
 	if is_horizontal {
 		thumb = Rect{
@@ -437,11 +462,12 @@ pub fn (scrollbar &Scrollbar) contains(position Point, geometry ScrollbarGeometr
 
 pub fn (mut scrollbar Scrollbar) handle_pointer_event(event_type string, button int,
 	visual_viewport_position Point, input ScrollbarInteractionInput) MouseAction {
-	if event_type == 'pointermove' {
+	if event_type == 'pointermove' || event_type == 'pointerup' {
 		if scrollbar.thumb_grab_position == none {
 			return .none
 		}
-	} else if button != 0 {
+	}
+	if event_type != 'pointermove' && button != 0 {
 		return .none
 	}
 
@@ -516,7 +542,7 @@ fn (mut scrollbar Scrollbar) scroll_to_mouse_position(position Point,
 		scrollbar_data.thumb_rect.height
 	}
 
-	if gutter_size < thumb_size {
+	if gutter_size <= thumb_size {
 		return
 	}
 
@@ -527,7 +553,9 @@ fn (mut scrollbar Scrollbar) scroll_to_mouse_position(position Point,
 			scrollbar_data.thumb_rect.y
 		}
 		pointer_position := if is_horizontal { position.x } else { position.y }
-		grab_position := if scrollbar_data.thumb_rect.contains(position) {
+		position_is_along_thumb := pointer_position >= thumb_origin
+			&& pointer_position < thumb_origin + thumb_size
+		grab_position := if position_is_along_thumb {
 			pointer_position - thumb_origin
 		} else {
 			math.max(math.min(offset_relative_to_gutter, thumb_size / 2.0), offset_relative_to_gutter - gutter_size + thumb_size)
@@ -544,7 +572,9 @@ fn (mut scrollbar Scrollbar) scroll_to_mouse_position(position Point,
 		input.scrollable_overflow.height
 	}
 	padding_size := if is_horizontal { input.padding_rect.width } else { input.padding_rect.height }
-	scroll_position_in_pixels := css.CSSPixels.nearest_value_for(scroll_position * (scrollable_overflow_size - padding_size)).to_double()
+	minimum_scroll_offset := input.minimum_scroll_offset()
+	minimum_offset := if is_horizontal { minimum_scroll_offset.x } else { minimum_scroll_offset.y }
+	scroll_position_in_pixels := minimum_offset + css.CSSPixels.nearest_value_for(scroll_position * (scrollable_overflow_size - padding_size)).to_double()
 	scrollbar.requested_scroll_offset = if is_horizontal {
 		Point{scroll_position_in_pixels, input.scroll_offset.y}
 	} else {

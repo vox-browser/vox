@@ -35,7 +35,7 @@ fn uri_encode(mut vm VM, units []u16, unescaped_set string) !Value {
 			encoded << u16(hex[octet & 15])
 		}
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_slice(encoded)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(encoded)))
 }
 
 fn uri_hex_digit(unit u16) ?u8 {
@@ -98,29 +98,29 @@ fn uri_decode(mut vm VM, units []u16, reserved_set string) !Value {
 		if !utf8.validate_str(text) { return vm.throw_error_type(.uri_error, .uri_malformed) }
 		decoded << utf16(text)
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_slice(decoded)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(decoded)))
 }
 
 fn global_encode_uri(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_encode(mut vm, input.utf16.data,
+	return uri_encode(mut vm, input.utf16.as_slice(),
 		";/?:@&=+$,abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()#")
 }
 
 fn global_encode_uri_component(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_encode(mut vm, input.utf16.data,
+	return uri_encode(mut vm, input.utf16.as_slice(),
 		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()")
 }
 
 fn global_decode_uri(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_decode(mut vm, input.utf16.data, ';/?:@&=+$,#')
+	return uri_decode(mut vm, input.utf16.as_slice(), ';/?:@&=+$,#')
 }
 
 fn global_decode_uri_component(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_decode(mut vm, input.utf16.data, '')
+	return uri_decode(mut vm, input.utf16.as_slice(), '')
 }
 
 fn set_default_global_uri_functions(mut vm VM, realm &Realm) {

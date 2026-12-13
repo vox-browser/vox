@@ -26,8 +26,8 @@ fn intl_variant_subtag(text string) bool { return intl_alnum(text) && ((text.len
 fn intl_type_identifier(text string) bool { return text.split('-').all(it.len >= 3 && it.len <= 8 && intl_alnum(it)) }
 
 fn intl_ascii(mut vm VM, text Utf16String) !string {
-	mut bytes := []u8{cap: text.data.len}
-	for index, unit in text.data {
+	mut bytes := []u8{cap: text.len()}
+	for index, unit in text.as_slice() {
 		if index % 64 == 0 { vm.consume_execution_budget()! }
 		if unit > 0x7f { return vm.throw_error(.range_error, 'Invalid Unicode locale identifier or option') }
 		bytes << u8(unit)

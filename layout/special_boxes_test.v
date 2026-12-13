@@ -119,3 +119,15 @@ fn test_marker_custom_image_counter_style_set_matches_upstream() {
 	assert !ListItemMarkerBox.counter_style_is_rendered_with_custom_image(css.CounterStyle.decimal())
 	assert !ListItemMarkerBox.counter_style_is_rendered_with_custom_image(none)
 }
+
+fn test_svg_natural_dimensions_resolve_font_relative_and_absolute_lengths() {
+	mut document := html.parse_document('<!doctype html><svg id="icon" style="font-size:20px" width="2em" height="17"></svg>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 300, 200)
+	element := document.get_element_by_id('icon') or { panic('missing SVG') }
+	size := negotiate_svg_natural_metrics(element)
+	width := size.width or { panic('missing natural width') }
+	height := size.height or { panic('missing natural height') }
+	assert width.to_double() == 40
+	assert height.to_double() == 17
+}

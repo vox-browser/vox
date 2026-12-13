@@ -69,11 +69,11 @@ fn test_number_prototype_initialization_source_order_descriptors_and_own_positiv
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		method := descriptor.value?.as_object()
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-		assert method.get(mut vm, PropertyName.from_str('length'))!.number == lengths[index]
+		assert method.get(mut vm, PropertyName.from_str('length'))!.as_double() == lengths[index]
 		assert voidptr(method.internal_get_prototype_of()?) == voidptr(realm.function_prototype_record())
 		result := call(mut vm, Value.from_object(method), Value.from_object(prototype), []Value{})!
 		if index == 5 {
-			assert result.number == 0 && !math.signbit(result.number)
+			assert result.as_double() == 0 && !math.signbit(result.as_double())
 		} else {
 			assert result.as_string().str() == if index == 0 {
 				'0e+0'
@@ -108,12 +108,12 @@ fn test_number_records_support_boxing_coercion_and_bound_calls_without_inherited
 	value := Value.from_f64(1.25)
 	wrapper := value.to_object_with_prototypes(mut vm, primitives)!
 	assert wrapper.slots.number_object?.value == 1.25
-	assert Value.from_object(wrapper).to_number(mut vm)!.number == 1.25
+	assert Value.from_object(wrapper).to_number(mut vm)!.as_double() == 1.25
 	primitive_text := Value.from_object(wrapper).to_primitive_string(mut vm)!
 	assert primitive_text.str() == '1.25'
 	assert call(mut vm, Value.from_object(constructor), js_null(), [
 		Value.from_object(wrapper),
-	])!.number == 1.25
+	])!.as_double() == 1.25
 	assert value.invoke_with_prototypes(mut vm, PropertyName.from_str('toExponential'), []Value{},
 		primitives)!.as_string().str() == '1.25e+0'
 	method := wrapper.get(mut vm, PropertyName.from_str('toPrecision'))!

@@ -11,3 +11,36 @@ fn test_call_dispatches_each_function_kind() {
 	assert result.is_string()
 	assert result.as_string().str() == '2,3,4,function,6,7,0'
 }
+
+fn test_short_call_switches_between_concrete_and_dynamic_callees() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse('
+		"use strict";
+		let receiver = { offset: 8 };
+		function plain(x) { return this.offset + (x || 0); }
+		function invoke(method) {
+			receiver.method = method;
+			return [receiver.method(), receiver.method(2)];
+		}
+		let hits = 0;
+		let proxy = new Proxy(plain, { apply(target, self, args) {
+			hits++;
+			return Reflect.apply(target, self, args) + 1;
+		} });
+		function fail(x) { throw x; }
+		const totals = [invoke(plain).join(), invoke(proxy).join(), hits, Math.abs(-4)];
+		try { fail("caught"); } catch (error) { totals.push(error); }
+		let effects = 0;
+		try { (3)(effects++); } catch (error) { totals.push(error instanceof TypeError, effects); }
+		totals.join("|");
+	', vm.realm(), 'short-call-targets.js', unsafe { nil })!
+	result := vm.run(mut script)!
+	assert result.as_string().str() == '8,10|9,11|2|4|caught|true|1'
+	activity := vm.diagnose_native_code(false)!
+	assert (activity.direct_short_call_targets > 0) == (direct_short_call_targets && compact_call_dispatch)
+	assert vm.interpreter_stack().depth() == 0
+	assert vm.execution_context_stack().len == 1
+}

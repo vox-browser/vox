@@ -507,6 +507,8 @@ fn file_decoding_capabilities(content_type string) ?DecoderCapabilities {
 		}
 		return DecoderCapabilities{ smooth: true, power_efficient: false }
 	}
+	// AAC and FLAC registrations already identify their codec and forbid a codecs parameter.
+	if container in [.adts, .flac] { return none }
 	codec_strings := parameters['codecs'].split(',')
 	if codec_strings.len == 0 {
 		return none

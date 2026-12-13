@@ -3,6 +3,7 @@ module main
 
 import stbi
 import layout
+import ggshape
 
 fn test_svg_analytic_path_keeps_the_picture_sample_count() {
 	old := document_geometry_grid
@@ -33,12 +34,13 @@ fn test_svg_analytic_path_keeps_the_picture_sample_count() {
 					alpha:         255
 					opacity:       1
 				}
-				mut pixels := []u8{len: 12 * 12 * 4, init: 255}
-				assert draw_document_path_tiles(pixels.data, 12, 12, 48, 1,
+				pitch := 56
+				mut pixels := []u8{len: 12 * pitch, init: 255}
+				assert draw_document_path_tiles(pixels.data, 12, 12, i32(pitch), 1,
 					origin + column * 62 + 12, origin + 14, &path) == 1
 				for y in 0 .. 8 {
 					for x in 0 .. 8 {
-						i := ((y + 2) * 12 + x + 2) * 4
+						i := (y + 2) * pitch + (x + 2) * 4
 						j := ((y + 16 + if multisampled { 0 } else { 48 }) * 320 + x + 14) * 4
 						for c in 0 .. 4 {
 							channel := if c == 0 {
@@ -52,7 +54,54 @@ fn test_svg_analytic_path_keeps_the_picture_sample_count() {
 						}
 					}
 				}
+				for y in 0 .. 12 {
+					for x in 48 .. pitch {
+						assert pixels[y * pitch + x] == 255
+					}
+				}
 			}
+		}
+	}
+}
+
+fn test_single_tile_leaf_region_excludes_tile_overlap_and_fringe() {
+	grid := DocumentGeometryGrid{width: 64, height: 64, columns: 2, rows: 2}
+	region := single_tile_leaf_region(grid, 63, 63, 12, 12, 1, 1) or { panic('missing region') }
+	assert [region.x, region.y, region.width, region.height] == [1, 1, 12, 12]
+	assert single_tile_leaf_region(grid, 62, 63, 12, 12, 0, 1) == none
+	assert single_tile_leaf_region(grid, 63, 62, 12, 12, 1, 0) == none
+	assert single_tile_leaf_region(grid, -1, 12, 12, 12, 0, 0) == none
+	assert single_tile_leaf_region(grid, 120, 120, 8, 8, 1, 1) == none
+}
+
+fn test_single_tile_shape_preserves_padded_backdrop_rows() {
+	old := document_geometry_grid
+	defer { document_geometry_grid = old }
+	grid := DocumentGeometryGrid{width: 64, height: 64, columns: 2, rows: 2, cells: [i32(3)]}
+	document_geometry_grid = grid
+	shape := C.VoxGraphiteShape{
+		matrix:     [f32(1), 0, 1.25, 0, 1, 1.5, 0, 0, 1]!
+		rect:       [f32(0), 0, 9, 9, 3, 3, 3, 3, 3, 3, 3, 3]!
+		fill:       1
+		anti_alias: 1
+		red:        204
+		alpha:      127
+	}
+	pitch := 56
+	mut pixels := []u8{len: 12 * pitch, init: 173}
+	mut reference := pixels.clone()
+	region := ggshape.SurfaceRegion{surface_width: 64, surface_height: 64, x: 4, y: 6, width: 12, height: 12}
+	mut draw := shape
+	draw.matrix[2] += 4
+	draw.matrix[5] += 6
+	draw.force_msaa = 1
+	assert ggshape.draw_region(reference.data, i32(pitch), region, 1, &draw) == 1
+	assert reference != pixels
+	assert draw_document_shape_tiles(pixels.data, 12, 12, i32(pitch), 1, 66, 68, &shape) == 1
+	assert pixels == reference
+	for y in 0 .. 12 {
+		for x in 48 .. pitch {
+			assert pixels[y * pitch + x] == 173
 		}
 	}
 }

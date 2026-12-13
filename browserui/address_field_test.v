@@ -1,6 +1,6 @@
 module browserui
 
-import ui2
+import ui
 
 $if macos && vox_ui2 ? {
 	import os
@@ -31,20 +31,20 @@ fn test_mounted_address_field_has_no_outline_while_idle_or_focused_and_keeps_edi
 	$if macos && vox_ui2 ? {
 		window := C.native_test_address_window()
 		defer {
-			ui2.unmount_embedded_browser()
+			ui.unmount_embedded_browser()
 			C.native_test_address_close(window)
 		}
 		mut log := unsafe { address_field_events }
 		log.events.clear()
 		url := 'https://old.reddit.com/'
-		elements := [ui2.view('toolbar', ui2.rect(0, 0, 800, 60), ui2.BoxStyle{ bg: 0xf7f7f7 }, [
-			address_field(ui2.rect(98, 34, 664, 20), url),
+		elements := [ui.view('toolbar', ui.rect(0, 0, 800, 60), ui.BoxStyle{ bg: 0xf7f7f7 }, [
+			address_field(ui.rect(98, 34, 664, 20), url),
 		])]
-		ui2.mount_embedded_browser(C.native_test_address_parent(window), elements, record_address_field_event)!
-		toolbar := ui2.embedded_browser_control('toolbar')
-		field := ui2.embedded_browser_control('address')
+		ui.mount_embedded_browser(C.native_test_address_parent(window), elements, record_address_field_event)!
+		toolbar := ui.embedded_browser_control('toolbar')
+		field := ui.embedded_browser_control('address')
 		for focused in [false, true] {
-			if focused { ui2.select_embedded_textbox('address') }
+			if focused { ui.select_embedded_textbox('address') }
 			// Sample both long edges and the surrounding toolbar. A focused
 			// textbox must not introduce a gray bezel or a blue halo.
 			for x in [110.0, 300.0, 600.0, 750.0] {
@@ -56,14 +56,14 @@ fn test_mounted_address_field_has_no_outline_while_idle_or_focused_and_keeps_edi
 				}
 			}
 		}
-		assert ui2.focused_id() == 'address'
+		assert ui.focused_id() == 'address'
 		assert C.native_test_address_selection(field) == u64(url.len)
 		if capture := os.getenv_opt('VOX_ADDRESS_FIELD_CAPTURE') {
 			assert C.ui2_test_tabs_capture(toolbar, capture.str) == 1
 		}
 		replacement := 'https://example.test/привет'
 		C.native_test_address_insert(field, replacement.str, replacement.len)
-		assert ui2.text('address') == replacement
+		assert ui.text('address') == replacement
 		assert log.events.last() == 'address-change'
 		C.native_test_address_submit(field)
 		assert log.events.last() == 'address-submit'

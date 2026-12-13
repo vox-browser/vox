@@ -26,6 +26,7 @@ fn test_sloppy_arguments_alias_parameters_and_only_last_duplicate_parameter() {
 	assert arguments_eval(mut vm, 'function f(a){arguments[0]=2;if(a!==2)return false;a=3;return arguments[0]===3&&Object.getOwnPropertyDescriptor(arguments,"0").value===3};f(1)')!.as_bool()
 	assert arguments_eval(mut vm, 'function duplicate(a,a){arguments[0]=7;if(a!==2)return false;a=3;return arguments[0]===7&&arguments[1]===3};duplicate(1,2)')!.as_bool()
 	assert arguments_eval(mut vm, 'function absent(a,a){a=3;return arguments[0]===1&&!Object.prototype.hasOwnProperty.call(arguments,"1")};absent(1)')!.as_bool()
+	assert arguments_eval(mut vm, 'function mixed(a,b,a){a=5;b=6;arguments[3]=7;return arguments[0]===1&&arguments[1]===6&&arguments[2]===5&&arguments[3]===7&&a===5};mixed(1,2,3,4)')!.as_bool()
 	assert arguments_eval(mut vm, 'function inherited(a){var child=Object.create(arguments);child[0]=5;return a===1&&arguments[0]===1&&child[0]===5};inherited(1)')!.as_bool()
 	assert arguments_eval(mut vm, 'function escape(a){return [arguments,function(v){a=v}]};var pair=escape(1);pair[1](42);pair[0][0]===42')!.as_bool()
 }
@@ -67,7 +68,7 @@ fn test_arguments_execute_from_persisted_native_code_with_compiler_disabled() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert arguments_eval(mut vm, 'function f(a){arguments[0]+=2;return a+arguments.length};f(39)')!.number == 42
+		assert arguments_eval(mut vm, 'function f(a){arguments[0]+=2;return a+arguments.length};f(39)')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }

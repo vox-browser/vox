@@ -9,8 +9,7 @@ fn rules_may_set_generated_content(rules []ScopedMatchingRule) bool {
 	for scoped in rules {
 		rule := scoped.rule.rule or { continue }
 		declaration := rule.style() or { continue }
-		_ = declaration_style_properties(declaration)
-		if declaration.typed_may_set_content_ { return true }
+		if typed_declaration_properties(declaration).may_set_content { return true }
 	}
 	return false
 }

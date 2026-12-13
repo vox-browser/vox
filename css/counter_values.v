@@ -1162,6 +1162,9 @@ fn parent_style_scope_for_global_tree_scoped_reference(scope &StyleScope) ?&Styl
 	if outer_shadow_root := root.as_shadow_root() {
 		return css_style_scope_for_shadow_root(outer_shadow_root)
 	}
+	if !root.is_document() {
+		return none
+	}
 	return css_style_scope_for_document(root.document())
 }
 

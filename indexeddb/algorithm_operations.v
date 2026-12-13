@@ -175,7 +175,10 @@ pub fn convert_a_value_to_a_multi_entry_key(value Value) Key {
 
 pub fn evaluate_key_path_on_a_value(value Value, key_path KeyPath) ?Value {
 	return match key_path {
-		string { evaluate_string_key_path(value, key_path) }
+		string {
+			found := evaluate_string_key_path(value, key_path) or { return none }
+			found.clone()
+		}
 		[]string {
 			mut values := []Value{}
 			for path in key_path {
@@ -191,7 +194,7 @@ pub fn extract_a_key_from_a_value_using_a_key_path(value Value, key_path KeyPath
 }
 
 pub fn check_that_a_key_could_be_injected_into_a_value(value Value, key_path string) bool {
-	_ = inject_key(value, key_path, number_key(1)) or { return false }
+	_ = key_injection_components(value, key_path) or { return false }
 	return true
 }
 

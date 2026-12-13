@@ -1,5 +1,18 @@
 module css
 
+fn test_rule_list_create_copies_the_callers_vector() {
+	original_rule := CSSRule.create(.style)
+	replacement := CSSRule.create(.style)
+	mut source := [original_rule]
+	mut list := CSSRuleList.create(source)
+	assert voidptr(source.data) != voidptr(list.rules.data)
+	source[0] = replacement
+	assert voidptr(list.rules[0]) == voidptr(original_rule)
+	list.rules[0] = replacement
+	source[0] = original_rule
+	assert voidptr(list.rules[0]) == voidptr(replacement)
+}
+
 fn test_rule_list_set_owner_rule_updates_existing_children() {
 	child := CSSRule.create(.style)
 	mut children := CSSRuleList.create([child])
@@ -57,4 +70,15 @@ fn test_cross_origin_sheet_rejects_cssom_access_but_keeps_its_rules_for_styling(
 		assert err.msg().starts_with('SecurityError:')
 	}
 	assert sheet.css_rules().length() == 1
+}
+
+fn test_detached_grouping_rule_can_insert_a_child() {
+	mut group := CSSRule.create_grouping(.media, CSSRuleList.create_empty())
+	assert group.parent_style_sheet == none
+	assert group.insert_rule('p { color: red; }', 0)! == 0
+	rules := group.css_rules() or { panic('missing child rule list') }
+	assert rules.length() == 1
+	child := rules.rules[0]
+	assert voidptr(child.parent_rule or { panic('missing owner rule') }) == voidptr(group)
+	assert child.parent_style_sheet == none
 }

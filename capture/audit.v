@@ -175,12 +175,18 @@ struct CaptureAuditFontFace {
 
 struct CaptureAudit {
 	url                    string
+	// The window environment retains its creation URL across same-document history updates.
+	environment_creation_url string
+	navigation_start_ms    f64
 	title                  string
 	ready                  string
 	visibility             string
 	fully_active           bool
 	viewport_width         int
 	viewport_height        int
+	// Window points from the top edge, and window points per CSS pixel.
+	viewport_top           f64
+	page_zoom              f64
 	display_device_pixel_ratio f64
 	rendering_device_pixel_ratio f64
 	layout_coordinate_scale f64
@@ -196,6 +202,10 @@ struct CaptureAudit {
 	compiled_javascript_cache ?browserjs.CompiledJavaScriptCacheAudit
 	configured_javascript_engine string
 	javascript_runtime ?browserjs.RuntimeExecutionAudit
+	arena_census platform.ArenaCensus
+	document_arena platform.ArenaUsage
+	// Matches the scope column of a VOX_PREALLOC_SAMPLE_SCOPED_OUT report.
+	document_arena_scope u64
 	// Native HTML timer/event exceptions bypass the compact bridge log.
 	native_reported_error_count int
 	native_reported_errors      []string
@@ -238,17 +248,30 @@ fn (app &BrowserApp) capture_audit_image(element &dom.Element) ?CaptureAuditImag
 	return CaptureAuditImage{model_present, complete, current_src, natural_width, natural_height, paint_decoded, paint_width, paint_height}
 }
 
-fn (app &BrowserApp) collect_capture_audit(config CaptureAuditConfig) !CaptureAudit {
+fn (app &BrowserApp) capture_audit_matches(config CaptureAuditConfig) ![]&dom.NodeList {
 	if app.document == unsafe { nil } { return error('Capture audit requires a document') }
-	mut selections := []CaptureAuditSelection{}
+	mut matches := []&dom.NodeList{cap: config.selectors.len}
 	for query in config.selectors {
 		if query.name == '' || query.selector == '' || query.limit < 0 || query.limit > 1000
 			|| query.layout_depth < 0 || query.layout_depth > 4 {
 			return error('Invalid capture audit selector configuration')
 		}
-		list := unsafe { &dom.ParentNode(app.document) }.query_selector_all(query.selector)!
-		mut elements := []CaptureAuditElement{}
+		matches << unsafe { &dom.ParentNode(app.document) }.query_selector_all(query.selector)!
+	}
+	return matches
+}
+
+fn (app &BrowserApp) collect_capture_audit(config CaptureAuditConfig) !CaptureAudit {
+	matches := app.capture_audit_matches(config)!
+	return app.capture_audit_from_matches(config, matches)
+}
+
+fn (app &BrowserApp) capture_audit_from_matches(config CaptureAuditConfig, matches []&dom.NodeList) CaptureAudit {
+	mut selections := []CaptureAuditSelection{cap: config.selectors.len}
+	for i, query in config.selectors {
+		list := matches[i]
 		limit := if list.length() < query.limit { list.length() } else { query.limit }
+		mut elements := []CaptureAuditElement{cap: limit}
 		for index in 0 .. limit {
 			node := list.item(index) or { continue }
 			element := node.as_element() or { continue }
@@ -297,9 +320,11 @@ fn (app &BrowserApp) collect_capture_audit(config CaptureAuditConfig) !CaptureAu
 	mut native_reported_error_count := 0
 	mut native_reported_errors := []string{}
 	mut native_reported_error_information := []html.ReportedErrorInformation{}
+	mut environment_creation_url := ''
 	record := app.document.relevant_settings_object()
 	if record != unsafe { nil } {
 		settings := unsafe { &html.EnvironmentSettingsObject(record) }
+		environment_creation_url = settings.environment().creation_url.serialize()
 		if scope := settings.window_or_worker_global_scope() {
 			native_reported_error_count = scope.reported_error_count()
 			native_reported_error_information = scope.reported_error_information()
@@ -332,12 +357,16 @@ fn (app &BrowserApp) collect_capture_audit(config CaptureAuditConfig) !CaptureAu
 	}
 	return CaptureAudit{
 		url:                         app.document.url.serialize()
+		environment_creation_url:    environment_creation_url
+		navigation_start_ms:         app.document.load_timing_info.navigation_start_time
 		title:                       app.document.title()
 		ready:                       app.document.readiness().str()
 		visibility:                  app.document.visibility_state()
 		fully_active:                app.document.is_fully_active()
 		viewport_width:              app.viewport_width
 		viewport_height:             app.viewport_height
+		viewport_top:                f64(app.page_top())
+		page_zoom:                   app.page_zoom
 		display_device_pixel_ratio: app.document.display_device_pixel_ratio()
 		rendering_device_pixel_ratio: app.document.rendering_device_pixel_ratio()
 		layout_coordinate_scale: app.document.layout_coordinate_scale()
@@ -353,6 +382,9 @@ fn (app &BrowserApp) collect_capture_audit(config CaptureAuditConfig) !CaptureAu
 		compiled_javascript_cache: if app.js_runtime != unsafe { nil } { ?browserjs.CompiledJavaScriptCacheAudit(app.js_runtime.compiled_code_cache_audit()) } else { none }
 		configured_javascript_engine: app.js_engine.str()
 		javascript_runtime: if app.js_runtime != unsafe { nil } { ?browserjs.RuntimeExecutionAudit(app.js_runtime.execution_audit()) } else { none }
+		arena_census:                platform.arena_census()
+		document_arena:              capture_audit_document_arena(app.document)
+		document_arena_scope:        capture_audit_document_arena_scope(app.document)
 		native_reported_error_count: native_reported_error_count
 		native_reported_errors:      native_reported_errors
 		native_reported_error_information: native_reported_error_information
@@ -360,9 +392,24 @@ fn (app &BrowserApp) collect_capture_audit(config CaptureAuditConfig) !CaptureAu
 	}
 }
 
+fn capture_audit_document_arena(document &dom.Document) platform.ArenaUsage {
+	storage := document.native_storage()
+	if storage == unsafe { nil } || storage.arena == unsafe { nil } { return platform.ArenaUsage{} }
+	return storage.arena.usage()
+}
+
+fn capture_audit_document_arena_scope(document &dom.Document) u64 {
+	storage := document.native_storage()
+	if storage == unsafe { nil } || storage.arena == unsafe { nil } { return 0 }
+	return storage.arena.scope_address()
+}
+
 fn (app &BrowserApp) write_capture_audit_if_requested() {
+	app.write_capture_document_html_if_requested()
 	path := os.getenv('VOX_CAPTURE_AUDIT_PATH')
 	if path == '' { return }
+	block_dump := os.getenv('VOX_CAPTURE_ARENA_BLOCKS_PATH')
+	if block_dump != '' { platform.dump_arena_blocks(block_dump) }
 	config_path := os.getenv('VOX_CAPTURE_AUDIT_CONFIG')
 	config := if config_path != '' {
 		encoded := os.read_file(config_path) or {
@@ -376,12 +423,37 @@ fn (app &BrowserApp) write_capture_audit_if_requested() {
 	} else {
 		CaptureAuditConfig{}
 	}
-	audit := app.collect_capture_audit(config) or {
+	// Selector matches can populate a document cache on the first audit.
+	// Resolve them before entering the workspace for one output snapshot.
+	matches := app.capture_audit_matches(config) or {
 		eprintln('Vox capture audit: ${err.msg()}')
 		return
 	}
+	// Native error descriptions can run author coercion hooks. Keep their
+	// original allocation context for any state created by those callbacks.
+	snapshot := if config.describe_native_errors {
+		platform.ThreadScratchScope{}
+	} else {
+		platform.begin_thread_scratch('capture audit snapshot')
+	}
+	audit := app.capture_audit_from_matches(config, matches)
 	write_capture_audit_json(path, audit) or { eprintln('Vox capture audit: ${err.msg()}') }
+	snapshot.finish()
 	if app.js_runtime != unsafe { nil } {
 		app.js_runtime.report_host_callback_diagnostics('capture_audit')
 	}
+}
+
+// Diagnostic: VOX_CAPTURE_DOCUMENT_HTML_PATH=PATH writes the captured
+// document's serialized markup, so layout can be studied on the scripted DOM
+// outside the browser. Stylesheets inserted through the CSSOM are not included.
+fn (app &BrowserApp) write_capture_document_html_if_requested() {
+	path := os.getenv('VOX_CAPTURE_DOCUMENT_HTML_PATH')
+	if path == '' || app.document == unsafe { nil } { return }
+	root := app.document.document_element() or { return }
+	markup := root.outer_html() or {
+		eprintln('Vox capture document HTML: ${err.msg()}')
+		return
+	}
+	os.write_file(path, '<!doctype html>' + markup) or { eprintln('Vox capture document HTML: ${err.msg()}') }
 }

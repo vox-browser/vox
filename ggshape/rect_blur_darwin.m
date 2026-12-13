@@ -3,10 +3,13 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <stdint.h>
+#include <stdlib.h>
 #undef remainder
 #undef fma
 VOX_NATIVE_STATE id<MTLCommandQueue> vox_rect_blur_queue;
 VOX_NATIVE_STATE id<MTLComputePipelineState> vox_rect_blur_pipeline;
+
+extern void* vox_gg_metal_begin_compute_prepass(const void*, void**);
 
 static void *vox_rect_blur_texture(const void *device_handle, const uint8_t *profile,
                                    int length, int width, int height, const float *rect,
@@ -17,10 +20,9 @@ static void *vox_rect_blur_texture(const void *device_handle, const uint8_t *pro
     }
     @autoreleasepool {
         id<MTLDevice> device = (__bridge id<MTLDevice>)device_handle;
-        if (vox_rect_blur_queue.device != device || !vox_rect_blur_pipeline) {
+        if (vox_rect_blur_pipeline.device != device) {
             vox_rect_blur_pipeline = nil;
-            vox_rect_blur_queue = [device newCommandQueue];
-            if (!vox_rect_blur_queue) return NULL;
+            vox_rect_blur_queue = nil;
             NSString *source=@"#include <metal_stdlib>\nusing namespace metal;\n"
              @"kernel void coverage(texture2d<float,access::sample> profile [[texture(0)]],"
              @"texture2d<float,access::write> output [[texture(1)]],constant float4& rect [[buffer(0)]],"
@@ -57,8 +59,22 @@ static void *vox_rect_blur_texture(const void *device_handle, const uint8_t *pro
         id<MTLTexture> output = [device newTextureWithDescriptor:d];
         if (!input || !output) return NULL;
         [input replaceRegion:MTLRegionMake2D(0, 0, length, 1) mipmapLevel:0 withBytes:profile bytesPerRow:length];
-        id<MTLCommandBuffer> command = [vox_rect_blur_queue commandBuffer];
-        id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+        // The paint shader samples the coverage value in every channel.
+        MTLTextureSwizzleChannels swizzle = MTLTextureSwizzleChannelsMake(
+            MTLTextureSwizzleRed, MTLTextureSwizzleRed, MTLTextureSwizzleRed, MTLTextureSwizzleRed);
+        id<MTLTexture> coverage = [output newTextureViewWithPixelFormat:MTLPixelFormatR32Float textureType:MTLTextureType2D
+                                                  levels:NSMakeRange(0, 1) slices:NSMakeRange(0, 1) swizzle:swizzle];
+        if (!coverage) return NULL;
+        void *shared_command = NULL;
+        void *shared_encoder = getenv("VOX_GG_WAIT_FOR_RECT_BLUR") ? NULL
+            : vox_gg_metal_begin_compute_prepass(device_handle, &shared_command);
+        id<MTLCommandBuffer> command = (__bridge id<MTLCommandBuffer>)shared_command;
+        id<MTLComputeCommandEncoder> encoder = (__bridge id<MTLComputeCommandEncoder>)shared_encoder;
+        if (!encoder) {
+            if (!vox_rect_blur_queue) vox_rect_blur_queue = [device newCommandQueue];
+            command = [vox_rect_blur_queue commandBuffer];
+            encoder = [command computeCommandEncoder];
+        }
         if (!encoder) return NULL;
         [encoder setComputePipelineState:vox_rect_blur_pipeline];
         [encoder setTexture:input atIndex:0];
@@ -69,17 +85,22 @@ static void *vox_rect_blur_texture(const void *device_handle, const uint8_t *pro
         [encoder setBytes:origin length:2 * sizeof(float) atIndex:3];
         [encoder dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
         [encoder endEncoding];
-        [command commit];
-        [command waitUntilCompleted];
-        id<MTLTexture> coverage = nil;
-        if (command.status == MTLCommandBufferStatusCompleted) {
-            // The paint shader expects the coverage value in every channel.
-            // A view replicates red on sampling and shares the compute output's storage.
-            MTLTextureSwizzleChannels swizzle = MTLTextureSwizzleChannelsMake(
-                MTLTextureSwizzleRed, MTLTextureSwizzleRed, MTLTextureSwizzleRed, MTLTextureSwizzleRed);
-            coverage = [output newTextureViewWithPixelFormat:MTLPixelFormatR32Float textureType:MTLTextureType2D
-                                                      levels:NSMakeRange(0, 1) slices:NSMakeRange(0, 1) swizzle:swizzle];
+        if (shared_encoder) {
+            // Sokol can submit with unretained references. The readback waits
+            // for this same buffer and checks the status of both passes.
+            [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+                (void)completed;
+                (void)input;
+                (void)output;
+            }];
+        } else {
+            [command commit];
+            [command waitUntilCompleted];
+            if (command.status != MTLCommandBufferStatusCompleted) return NULL;
         }
+        if (getenv("VOX_GG_RECT_BLUR_DIAGNOSTICS"))
+            fprintf(stderr, "VOX_GG_RECT_BLUR joined=%d width=%d height=%d\n",
+                shared_encoder != NULL, width, height);
         return (__bridge_retained void *)coverage;
     }
 }

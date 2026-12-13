@@ -1,4 +1,5 @@
 // Retain native canvas element identity across the compact DOM replay pass.
+@[has_globals]
 module browserjs
 
 import dom
@@ -31,6 +32,7 @@ struct CanvasElementBindingProvider {
 	lookup   CanvasElementLookup = unsafe { nil }
 	identity CanvasElementIdentityLookup = unsafe { nil }
 	merge    CanvasElementMerge = unsafe { nil }
+	index_owner voidptr
 }
 
 // DOM identity is the native address. V's equality for &Element compares the
@@ -38,6 +40,8 @@ struct CanvasElementBindingProvider {
 // Preserve every alias in map order so registry precedence remains unchanged.
 // Same-binary control: scan each host's element map for every lookup.
 const retain_identity_key_scans = os.getenv('VOX_RETAIN_IDENTITY_KEY_SCANS') != ''
+const retain_process_element_key_indexes = os.getenv('VOX_RETAIN_PROCESS_ELEMENT_KEY_INDEXES') != ''
+const element_key_index_diagnostics = os.getenv('VOX_ELEMENT_KEY_INDEX_DIAGNOSTICS') != ''
 
 // Reverse index of one host's element map. Hosts register every element of
 // the document when they are created (~2,700 on GitHub), so scanning five
@@ -48,6 +52,7 @@ struct ElementKeyIndex {
 mut:
 	length int = -1
 	keys   map[u64][]string
+	storage &platform.Arena = unsafe { nil }
 }
 
 __global element_key_indexes map[u64]&ElementKeyIndex
@@ -55,8 +60,37 @@ __global element_key_indexes map[u64]&ElementKeyIndex
 // Every write to an indexed host map calls this, so that the next lookup
 // indexes the map again.
 fn invalidate_element_key_index(owner voidptr) {
+	if !platform.arena_thread_is_current() { return }
 	if mut index := element_key_indexes[u64(owner)] {
 		index.length = -1
+	}
+}
+
+fn (mut index ElementKeyIndex) enter_update() platform.ArenaEntry {
+	if index.storage != unsafe { nil } { return index.storage.enter() }
+	return platform.enter_persistent()
+}
+
+fn (mut index ElementKeyIndex) leave_update(entry platform.ArenaEntry) {
+	if index.storage != unsafe { nil } {
+		index.storage.leave(entry)
+	} else {
+		platform.leave_persistent(entry)
+	}
+}
+
+fn release_element_key_index(owner voidptr) {
+	if owner == unsafe { nil } || retain_process_element_key_indexes
+		|| !platform.arena_thread_is_current() { return }
+	mut index := element_key_indexes[u64(owner)] or { return }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	element_key_indexes.delete(u64(owner))
+	if index.storage != unsafe { nil } {
+		if element_key_index_diagnostics {
+			eprintln('VOX_ELEMENT_KEY_INDEX_RELEASE bytes=${index.storage.usage().used}')
+		}
+		index.storage.release()
 	}
 }
 
@@ -64,10 +98,11 @@ fn invalidate_element_key_index(owner voidptr) {
 // `length`: index the key incrementally. A key that moved keeps its old entry,
 // which the lookup's check against the map drops.
 fn note_element_key_write(owner voidptr, key string, element &dom.Element, length int) {
+	if !platform.arena_thread_is_current() { return }
 	mut index := element_key_indexes[u64(owner)] or { return }
 	if index.length < 0 { return }
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
+	entry := index.enter_update()
+	defer { index.leave_update(entry) }
 	element_id := u64(voidptr(element))
 	if mut keys := index.keys[element_id] {
 		if key !in keys { keys << key.clone() }
@@ -79,26 +114,47 @@ fn note_element_key_write(owner voidptr, key string, element &dom.Element, lengt
 }
 
 fn native_canvas_element_identity_keys(owner voidptr, elements map[string]&dom.Element, element &dom.Element) []string {
-	if retain_identity_key_scans { return native_canvas_element_identity_keys_by_scan(elements, element) }
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
+	if retain_identity_key_scans || !platform.arena_thread_is_current() {
+		return native_canvas_element_identity_keys_by_scan(elements, element)
+	}
 	mut index := element_key_indexes[u64(owner)] or {
-		created := &ElementKeyIndex{}
+		persistent := platform.enter_persistent()
+		mut created := &ElementKeyIndex{}
+		$if prealloc {
+			if !retain_process_element_key_indexes {
+				created.storage = platform.new_arena('element wrapper reverse index')
+			}
+		}
 		element_key_indexes[u64(owner)] = created
+		platform.leave_persistent(persistent)
 		created
 	}
 	if index.length != elements.len {
+		if index.storage != unsafe { nil } {
+			if element_key_index_diagnostics {
+				eprintln('VOX_ELEMENT_KEY_INDEX_RESET bytes=${index.storage.usage().used}')
+			}
+			index.storage.reset()
+		}
+		entry := index.enter_update()
 		index.keys = map[u64][]string{}
 		for key, candidate in elements {
 			index.keys[u64(voidptr(candidate))] << key.clone()
 		}
 		index.length = elements.len
+		index.leave_update(entry)
 	}
+	// Callers can retain a returned key across invalidation or runtime close.
+	// The result vector and its copies belong to the caller's allocation scope.
+	persistent := platform.enter_persistent_if(retain_process_element_key_indexes)
+	defer { platform.leave_persistent(persistent) }
 	candidates := index.keys[u64(voidptr(element))] or { return []string{} }
 	mut keys := []string{}
 	for key in candidates {
 		if found := elements[key] {
-			if voidptr(found) == voidptr(element) { keys << key }
+			if voidptr(found) == voidptr(element) {
+				keys << if index.storage != unsafe { nil } { key.clone() } else { key }
+			}
 		}
 	}
 	return keys
@@ -136,13 +192,21 @@ pub fn (mut runtime Runtime) add_canvas_element_provider_with_identity_lookup(pr
 	}
 }
 
+@[params]
+pub struct CanvasElementProviderOptions {
+pub:
+	index_owner voidptr
+}
+
 pub fn (mut runtime Runtime) add_canvas_element_provider_with_merge(provider CanvasElementProvider,
-	lookup CanvasElementLookup, identity CanvasElementIdentityLookup, merge CanvasElementMerge) {
+	lookup CanvasElementLookup, identity CanvasElementIdentityLookup, merge CanvasElementMerge,
+	options CanvasElementProviderOptions) {
 	runtime.canvas_element_providers_ << CanvasElementBindingProvider{
 		snapshot: provider
 		lookup: lookup
 		identity: identity
 		merge: merge
+		index_owner: options.index_owner
 	}
 }
 
