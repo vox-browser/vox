@@ -74214,3 +74214,11 @@ continue" in Vox; the sign-in dialog in Brave's warm-up). Brave's measured
 visit still answered (user message 1.55 s, "Rome" 4.21 s); Vox's measured
 visit showed the user message after 0.71 s and then the wall. The same Vox
 bundle had answered normally an hour earlier.
+
+`533285131` casts already-checked string values directly on these read paths
+(`Value.as_string()` re-checks and is not inlined): compiled two-`charCodeAt`
+loop 2,120 to 1,935 instructions per character, decode loop 4,075 to 3,893.
+A sample of the compiled loop now puts about 30% of its time in the slow-step
+call and read dispatch (`native_slow_step`, `execute_native_dynamic`,
+`dispatch_short_call`, `native_property_step_at`); removing that needs the
+generated code to handle string receivers and intrinsic calls itself.
