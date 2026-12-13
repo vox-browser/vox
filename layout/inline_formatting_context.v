@@ -556,6 +556,10 @@ fn run_uncached_inline_formatting_context_for_width(mut state LayoutState, conta
 }
 
 fn break_overflowing_text_item(mut line_builder LineBuilder, mut item InlineLevelItem) {
+	if line_builder.intrinsic_width_only && line_builder.available_width_for_current_line.is_min_content()
+		&& !retain_scalar_overflow_splits && line_builder.measure_independent_overflow_prefix(mut item) {
+		return
+	}
 	for {
 		// A split on the first line changes the pending remainder's cascade.
 		// Let the iterator resume it at the same UTF-16 offset in ordinary

@@ -2,6 +2,7 @@ module layout
 
 import css
 import dom
+import platform
 
 fn intrinsic_width_container(document &dom.Document, text string, extra string) &BlockContainer {
 	mut element := document.create_element('div') or { panic(err) }
@@ -15,7 +16,8 @@ fn intrinsic_width_container(document &dom.Document, text string, extra string) 
 }
 
 fn test_disposable_width_matches_complete_intrinsic_layout() {
-	for text in ['AVATAR ffi To Wa Y word  ', 'Кириллица слова 😀 á', 'אבג xyz العربية',
+	for text in ['minimum WWW narrow ii', 'small W iiii final', 'extraordinary',
+		'AVATAR ffi To Wa Y word  ', 'Кириллица слова 😀 á', 'אבג xyz العربية',
 		'a\tb\nAV To', '', ' \t\n '] {
 		for extra in ['', 'letter-spacing:-40px;word-spacing:1.25px', 'white-space:pre-wrap',
 			'direction:rtl', 'writing-mode:vertical-rl', 'text-align:justify',
@@ -45,5 +47,39 @@ fn test_disposable_width_matches_complete_intrinsic_layout() {
 				}
 			}
 		}
+	}
+}
+
+fn test_independent_overflow_prefix_only_consumes_completed_lines() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	container := intrinsic_width_container(document, 'mmmm', '')
+	node := unsafe { &Node(container) }.first_child() or { panic('text') }
+	mut state := LayoutState.new()
+	mut used := state.get_mutable(unsafe { &NodeWithStyle(container) })
+	used.set_indefinite_content_width()
+	mut builder := LineBuilder.new(mut state, container, used, AvailableSize.make_min_content(),
+		.ltr, .horizontal_tb)
+	builder.intrinsic_width_only = true
+	font := &platform.Font{ family: 'Arial', point_size: 20, font_rendering_policy: .chromium }
+	run := platform.shape_text(0, 0, 'mmmm', font, .ltr)
+	mut item := InlineLevelItem{
+		type_: .text
+		node: node
+		glyph_run: run
+		length_in_node: 4
+		width: shaped_inline_width(run, 0)
+		margin_start: CSSPixels.new(3)
+	}
+	assert !builder.measure_independent_overflow_prefix(mut item)
+	assert item.length_in_node == 4
+	assert builder.intrinsic_completed_width.raw_value() == 0
+	item.margin_start = CSSPixels.new(0)
+	$if macos {
+		assert builder.measure_independent_overflow_prefix(mut item)
+		assert item.offset_in_node == 3
+		assert item.length_in_node == 1
+		assert item.width == builder.intrinsic_completed_width
 	}
 }
