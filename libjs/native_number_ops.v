@@ -3,6 +3,9 @@ module libjs
 import os
 
 const native_tagged_integer_addition = os.getenv('VOX_LIBJS_NATIVE_TAGGED_INTEGER_ADDITION') != '0'
+// Compiled `%` on integral int32 operands uses the integer remainder
+// (number_mod); =0 always calls fmod.
+const native_integer_remainder = os.getenv('VOX_LIBJS_NATIVE_INTEGER_REMAINDER') != '0'
 
 // ECMAScript discards the fraction and wraps the remaining bits. Keep shifts
 // unsigned and reconstruct signed results without implementation-defined casts.
@@ -29,6 +32,16 @@ static inline int numeric_add(NV lhs,NV rhs,NV *out,int tagged) {
 }
 static int32_t arithmetic_shift(uint32_t bits,uint32_t count) {
  return signed_bits(bits<=INT32_MAX ? bits>>count : ~(~bits>>count));
+}
+// Number::remainder. Integral int32 operands with a non-negative dividend
+// (not -0, whose remainder keeps the sign) and a positive divisor take the
+// integer remainder, which equals fmod there; every other case uses fmod.
+static inline double number_mod(double dividend,double divisor) {
+ if(dividend>=0 && divisor>0 && dividend<=2147483647.0 && divisor<=2147483647.0) {
+  int32_t a=(int32_t)dividend, b=(int32_t)divisor;
+  if((double)a==dividend && (double)b==divisor && !signbit(dividend)) return (double)(a%b);
+ }
+ return fmod(dividend,divisor);
 }
 // libm pow covers the Number cases apart from these ECMAScript NaNs.
 static double number_pow(double base,double exponent) {
@@ -70,7 +83,7 @@ fn native_number_binary(op OpCode, left string, right string) string {
 		}
 	}
 	return match op {
-		.mod_ { 'num(fmod(${left},${right}))' }
+		.mod_ { if native_integer_remainder { 'num(number_mod(${left},${right}))' } else { 'num(fmod(${left},${right}))' } }
 		.exp { 'num(number_pow(${left},${right}))' }
 		.add, .sub, .mul, .div { 'num(${left} ${native_number_operator(op)} ${right})' }
 		else { 'boolean(${left} ${native_number_operator(op)} ${right})' }
