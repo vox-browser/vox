@@ -334,9 +334,9 @@ jobs:
         if: ${{ !cancelled() && steps.native_dependencies.outcome == 'success' }}
         timeout-minutes: 50
         run: |
-          # The normal supervisor applies the build memory guard and runs
-          # --headless-smoke before publishing Build/linux/vox.
-          sh tools/run_v_tool.sh rebuild_browser --build --backend fastc
+          # Exercise the single-unit production build used by the Linux
+          # release. The supervisor runs --headless-smoke before publishing.
+          sh tools/run_v_tool.sh rebuild_browser --build --backend c --prod --no-parallel-cc
           test -x Build/linux/vox
 
       - name: Preserve production build and smoke evidence
@@ -374,7 +374,7 @@ jobs:
             python3 tools/test_linux_browser.py --media-only Build/linux/vox --output "$RUNNER_TEMP/vox-media"
 
       # Focused C-backend suites depend on prepared native libraries, not on
-      # the FastC browser build or on preceding test results. Keep collecting
+      # the production browser build or on preceding test results. Keep collecting
       # failures without making the failed production/window gate optional.
       - name: Check CSS cascade heads and scratch ownership
         if: ${{ !cancelled() && steps.native_dependencies.outcome == 'success' }}
