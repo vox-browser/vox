@@ -30,8 +30,8 @@ pub fn typed_array_prototype_to_locale_string(mut vm VM, prototypes PrimitiveObj
 			if result_length > 0x7fffffff {
 				return vm.throw_error_type(.range_error, .string_size_must_not_overflow)
 			}
-			builder << text.data
+			builder << text.as_slice()
 		}
 	}
-	return Value.from_string(vm.create_string(Utf16String{ data: builder }))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(builder)))
 }

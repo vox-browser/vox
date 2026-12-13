@@ -21,6 +21,16 @@ pub fn (mut store IDBObjectStore) get_key_async(range IDBKeyRange) !&IDBRequest 
 }
 
 pub fn (mut store IDBObjectStore) put_async(input Value, key ?Key, no_overwrite bool) !&IDBRequest {
+	return store.enqueue_write(input, key, no_overwrite, false)
+}
+
+// The browser's structured-clone conversion supplies a private tree. Its
+// caller transfers the value and must stop writing through any of its buffers.
+pub fn (mut store IDBObjectStore) put_owned_async(input Value, key ?Key, no_overwrite bool) !&IDBRequest {
+	return store.enqueue_write(input, key, no_overwrite, true)
+}
+
+fn (mut store IDBObjectStore) enqueue_write(input Value, key ?Key, no_overwrite bool, input_is_owned bool) !&IDBRequest {
 	data := store.load()!
 	store.transaction.require_writable()!
 	if path := data.key_path {
@@ -37,7 +47,7 @@ pub fn (mut store IDBObjectStore) put_async(input Value, key ?Key, no_overwrite 
 				return error('DataError: inline key path did not yield a key')
 			}
 			match path {
-				string { inject_key(input, path, number_key(1))! }
+				string { key_injection_components(input, path)! }
 				[]string {
 					return error('DataError: generated key cannot populate a sequence key path')
 				}
@@ -48,7 +58,7 @@ pub fn (mut store IDBObjectStore) put_async(input Value, key ?Key, no_overwrite 
 	} else if !data.auto_increment {
 		return error('DataError: out-of-line object store requires a key')
 	}
-	value := input.clone()
+	value := if input_is_owned { input } else { input.clone() }
 	supplied := if actual := key { ?Key(actual.clone()) } else { none }
 	return store.enqueue_operation(fn [value, supplied, no_overwrite] (mut handle IDBObjectStore) !&IDBRequest {
 		return handle.store_record(value, supplied, no_overwrite)

@@ -18,12 +18,12 @@ fn test_compiler_validation_requires_explicit_current_owner_and_compiler_finaliz
 	create_simple_execution_context(mut vm)
 	assert vm.compiler_validation_owner == none
 	old := compiler_validation_script(mut vm, '42')!
-	assert old.compiler_validation == none
+	assert old.compiler_validation.owner == unsafe { nil }
 	vm.use_immutable_compiler_executables(true)!
 	vm.validate_execution(old, 0)!
-	assert old.compiler_validation == none
+	assert old.compiler_validation.owner == unsafe { nil }
 	executable := compiler_validation_script(mut vm, '43')!
-	assert executable.compiler_validation != none
+	assert executable.compiler_validation.owner != unsafe { nil }
 	vm.profile_native_code()!
 	vm.diagnose_native_code(true)!
 	vm.validate_execution(executable, 0)!
@@ -32,6 +32,26 @@ fn test_compiler_validation_requires_explicit_current_owner_and_compiler_finaliz
 	mut roots := HeapRoots{}
 	vm.gather_roots(mut roots)
 	assert roots.contains(voidptr(vm.compiler_validation_owner or { panic('Missing ownership token') }))
+}
+
+fn test_compiler_validation_still_checks_live_layout_and_instruction_storage() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	mut executable := compiler_validation_script(mut vm, '42')!
+	assert vm.has_compiler_validation(executable, 0)
+	length := executable.bytecode_length
+	executable.bytecode_length = length - 1
+	assert !vm.has_compiler_validation(executable, 0)
+	executable.bytecode_length = length
+	assert vm.has_compiler_validation(executable, 0)
+	assert !vm.has_compiler_validation(executable, u32(0xffffffff))
+
+	// Byte-for-byte equality alone does not grant compiler ownership to a
+	// replacement instruction buffer.
+	executable.instructions = executable.instructions.clone()
+	assert !vm.has_compiler_validation(executable, 0)
+	assert !vm.validate_execution(executable, 0)!
 }
 
 fn test_disabling_and_reenabling_compiler_validation_revokes_older_tokens() {
@@ -56,6 +76,11 @@ fn test_disabling_and_reenabling_compiler_validation_revokes_older_tokens() {
 	} else {
 		assert err.msg().contains('Constant out of range')
 	}
+	if _ := vm.validate_native_candidate(executable) {
+		assert false
+	} else {
+		assert err.msg().contains('Constant out of range')
+	}
 	new_executable := compiler_validation_script(mut vm, '44')!
 	vm.validate_execution(new_executable, 0)!
 }
@@ -71,6 +96,11 @@ fn test_compiler_ownership_does_not_trust_handbuilt_or_other_vm_bytecode() {
 	create_simple_execution_context(mut second)
 	second.use_immutable_compiler_executables(true)!
 	if _ := second.validate_execution(executable, 0) {
+		assert false
+	} else {
+		assert err.msg().contains('Constant out of range')
+	}
+	if _ := second.validate_native_candidate(executable) {
 		assert false
 	} else {
 		assert err.msg().contains('Constant out of range')

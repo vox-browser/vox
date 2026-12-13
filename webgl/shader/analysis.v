@@ -213,28 +213,28 @@ fn analyze_shader(tokens []string, version int, stage Stage) !ShaderAnalysis {
   for p in function.body+1..function.end-1 {
    if tokens[p+1]!='(' || !functions.any(it.name==tokens[p]) {continue}
    end:=matching_token(tokens,p+1)!
-   mut arguments:=[][]string{}
+   mut argument_values:=[][]string{}
    mut argument_offsets:=[]int{}
    mut begin:=p+2
    mut at:=begin
    for at<end {
     if tokens[at] in ['(', '['] {at=matching_token(tokens,at)!}
-    if tokens[at]==',' {arguments << tokens[begin..at].clone();argument_offsets << begin;begin=at+1}
+    if tokens[at]==',' {argument_values << tokens[begin..at].clone();argument_offsets << begin;begin=at+1}
     at++
    }
-   if begin<end {arguments << tokens[begin..end].clone();argument_offsets << begin}
+   if begin<end {argument_values << tokens[begin..end].clone();argument_offsets << begin}
    mut argument_types:=[]ShaderExpression{}
-   for i,arg in arguments {argument_types << expression_type(arg,argument_offsets[i],locals,globals,functions,structures)!}
+   for i,arg in argument_values {argument_types << expression_type(arg,argument_offsets[i],locals,globals,functions,structures)!}
    mut possible:=[]int{}
    for target in functions {
-    if target.name!=tokens[p] || target.parameters.len!=arguments.len {continue}
+    if target.name!=tokens[p] || target.parameters.len!=argument_values.len {continue}
     mut matches:=true
     for i,param in target.parameters {if argument_types[i].typ!='' && (argument_types[i].typ!=param.typ || argument_types[i].length!=param.array_length) {matches=false}}
     if !matches {continue}
     if target.body>=0 && target.start !in possible {possible << target.start}
     for i,parameter in target.parameters {
-     if parameter.direction !in ['out','inout'] || arguments[i].len==0 {continue}
-     name:=arguments[i][0]
+     if parameter.direction !in ['out','inout'] || argument_values[i].len==0 {continue}
+     name:=argument_values[i][0]
      symbol:=resolve_symbol(name,p,locals,globals) or {continue}
      if symbol.readonly || (version==100 && symbol.start in loop_indices) {return error('Protected variable passed to output parameter: '+name)}
     }

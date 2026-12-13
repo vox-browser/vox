@@ -1,6 +1,12 @@
 module html
 
+import encoding.utf8
+import os
 import strings
+
+const disable_quoted_attribute_runs = os.getenv('VOX_DISABLE_QUOTED_ATTRIBUTE_RUNS') != ''
+const retain_quoted_attribute_positions = os.getenv('VOX_RETAIN_QUOTED_ATTRIBUTE_POSITIONS') == '1'
+const retain_quoted_reference_matcher = os.getenv('VOX_RETAIN_QUOTED_REFERENCE_MATCHER') == '1'
 
 // Translation of Libraries/LibWeb/HTML/Parser/HTMLTokenizer.{h,cpp}.
 //
@@ -159,12 +165,33 @@ mut:
 	// Whether a parser has registered an adjusted-current-node in a non-HTML namespace. Always
 	// false in the standalone tokenizer (used only for CDATA in foreign content).
 	parser_in_foreign_content bool
+	omit_quoted_data_values   bool
+}
+
+fn decoded_html_string_for_tokenizer(input string) string {
+	if utf8.validate_str(input) { return input }
+	// Replace each WTF-8 surrogate code point with one U+FFFD before V's
+	// strict rune decoder can replace its three bytes separately. Adjacent
+	// surrogate code points are not combined; valid scalar pairs are already
+	// encoded as one four-byte sequence. Preserve the leading BOM as text.
+	mut bytes := input.bytes()
+	for index := 0; index + 2 < bytes.len; index++ {
+		if bytes[index] == 0xed && bytes[index + 1] >= 0xa0 && bytes[index + 1] <= 0xbf
+			&& bytes[index + 2] >= 0x80 && bytes[index + 2] <= 0xbf {
+			bytes[index] = 0xef
+			bytes[index + 1] = 0xbf
+			bytes[index + 2] = 0xbd
+			index += 2
+		}
+	}
+	return bytes.bytestr()
 }
 
 pub fn HTMLTokenizer.new(input string) HTMLTokenizer {
+	source := decoded_html_string_for_tokenizer(input)
 	mut t := HTMLTokenizer{
-		source:              input
-		decoded_input:       input.runes()
+		source:              source
+		decoded_input:       source.runes()
 		input_stream_closed: true
 	}
 	t.source_positions << Position{0, 0}
@@ -336,6 +363,61 @@ fn (mut t HTMLTokenizer) skip(count int) {
 		}
 		t.current_offset++
 	}
+}
+
+// Quoted values often contain long literal URLs or application data. Within
+// a literal run only LF affects positions. The normal tokenizer handles the
+// quote, references, NUL and newline normalization, including across chunks.
+fn (mut t HTMLTokenizer) consume_quoted_attribute_run(quote rune, stop StopAtInsertionPoint) {
+	start := t.current_offset
+	mut limit := t.decoded_input.len
+	if stop == .yes {
+		if insertion_point := t.insertion_point {
+			if insertion_point < limit { limit = insertion_point }
+		}
+	}
+	mut end := start
+	for end < limit {
+		code_point := t.decoded_input[end]
+		if code_point == quote || code_point == `&` || code_point == 0 || code_point == `\r` { break }
+		end++
+	}
+	if end == start { return }
+	run := unsafe { t.decoded_input[start..end] }
+	t.current_builder << run
+	position_count := t.source_positions.len
+	if position_count > 0 {
+		mut position := t.source_positions[position_count - 1]
+		if t.input_stream_closed && stop == .no && !retain_quoted_attribute_positions {
+			// The literal prefix is committed to the attribute builder. A later
+			// reference can rewind only the input beginning at its own ampersand,
+			// and the closing quote supplies the next attribute boundary.
+			for code_point in run {
+				if code_point == `\n` {
+					position.line++
+					position.column = 0
+				} else {
+					position.column++
+				}
+			}
+			t.source_positions[0] = position
+			t.source_positions.trim(1)
+		} else {
+			// An insertion-point or streaming pause retains the scalar history.
+			unsafe { t.source_positions.grow_len(run.len) }
+			for index, code_point in run {
+				if code_point == `\n` {
+					position.line++
+					position.column = 0
+				} else {
+					position.column++
+				}
+				unsafe { t.source_positions[position_count + index] = position }
+			}
+		}
+	}
+	t.prev_offset = end - 1
+	t.current_offset = end
 }
 
 fn (mut t HTMLTokenizer) next_code_point(stop StopAtInsertionPoint) ?rune {
@@ -536,6 +618,17 @@ fn (mut t HTMLTokenizer) switch_to_and_emit_current_token(new_state State) ?HTML
 	return t.dequeue()
 }
 
+fn (mut t HTMLTokenizer) accumulate_character_reference_digit(radix u32, digit u32) {
+	// Saturate before narrowing: a long reference must not wrap back into a
+	// valid Unicode code point. The end state maps this value to U+FFFD.
+	value := u64(t.character_reference_code) * u64(radix) + u64(digit)
+	t.character_reference_code = if value > u64(0xffff_ffff) {
+		u32(0xffff_ffff)
+	} else {
+		u32(value)
+	}
+}
+
 fn (mut t HTMLTokenizer) flush_codepoints_consumed_as_a_character_reference() {
 	for code_point in t.temporary_buffer {
 		if t.consumed_as_part_of_an_attribute() {
@@ -634,6 +727,15 @@ pub fn (mut t HTMLTokenizer) update_insertion_point() {
 // HTMLTokenizer::undefine/store/restore_insertion_point().
 pub fn (mut t HTMLTokenizer) undefine_insertion_point() {
 	t.insertion_point = none
+}
+
+// A stopped parser must not restore an insertion point saved by a script
+// that is still unwinding. Keep the stack entries for the matching restores.
+pub fn (mut t HTMLTokenizer) discard_insertion_points() {
+	t.insertion_point = none
+	for index in 0 .. t.old_insertion_points.len {
+		t.old_insertion_points[index] = none
+	}
 }
 
 pub fn (mut t HTMLTokenizer) store_insertion_point() {
@@ -1514,11 +1616,13 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 					if c := current {
 						if is_html_whitespace(c) {
 							continue
-						} else if c == `"` {
-							t.state = .attribute_value_double_quoted
-							continue
-						} else if c == `'` {
-							t.state = .attribute_value_single_quoted
+						} else if c == `"` || c == `'` {
+							t.state = if c == `"` { .attribute_value_double_quoted } else { .attribute_value_single_quoted }
+							if t.omit_quoted_data_values && t.current_token.attributes[li0].local_name.starts_with('data-')
+								&& t.skip_quoted_discovery_attribute(c, stop) {
+								continue
+							}
+							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(c, stop) }
 							continue
 						} else if c == `>` {
 							return t.switch_to_and_emit_current_token(.data)
@@ -1540,6 +1644,10 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 							t.state = .after_attribute_value_quoted
 							continue
 						} else if c == `&` {
+							if !retain_quoted_reference_matcher && t.consume_common_quoted_reference(stop) {
+								if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`"`, stop) }
+								continue
+							}
 							t.return_state = .attribute_value_double_quoted
 							t.state = .character_reference
 							continue
@@ -1548,6 +1656,7 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 							continue
 						} else {
 							t.current_builder << c
+							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`"`, stop) }
 							continue
 						}
 					}
@@ -1561,6 +1670,10 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 							t.state = .after_attribute_value_quoted
 							continue
 						} else if c == `&` {
+							if !retain_quoted_reference_matcher && t.consume_common_quoted_reference(stop) {
+								if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`'`, stop) }
+								continue
+							}
 							t.return_state = .attribute_value_single_quoted
 							t.state = .character_reference
 							continue
@@ -1569,6 +1682,7 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 							continue
 						} else {
 							t.current_builder << c
+							if !disable_quoted_attribute_runs { t.consume_quoted_attribute_run(`'`, stop) }
 							continue
 						}
 					}
@@ -1961,13 +2075,11 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 				.hexadecimal_character_reference {
 					if c := current {
 						if is_ascii_digit(c) {
-							t.character_reference_code = t.character_reference_code * 16 + u32(c -
-								0x30)
+							t.accumulate_character_reference_digit(16, u32(c - 0x30))
 							continue
 						} else if is_ascii_hex_digit(c) {
 							hex_min := if is_ascii_upper_alpha(c) { rune(0x37) } else { rune(0x57) }
-							t.character_reference_code = t.character_reference_code * 16 + u32(c -
-								hex_min)
+							t.accumulate_character_reference_digit(16, u32(c - hex_min))
 							continue
 						} else if c == `;` {
 							t.state = .numeric_character_reference_end
@@ -1985,8 +2097,7 @@ fn (mut t HTMLTokenizer) next_token_impl(stop StopAtInsertionPoint) ?HTMLToken {
 				.decimal_character_reference {
 					if c := current {
 						if is_ascii_digit(c) {
-							t.character_reference_code = t.character_reference_code * 10 + u32(c -
-								0x30)
+							t.accumulate_character_reference_digit(10, u32(c - 0x30))
 							continue
 						} else if c == `;` {
 							t.state = .numeric_character_reference_end

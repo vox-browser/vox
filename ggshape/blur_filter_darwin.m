@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <stdint.h>
+#include <stdlib.h>
 // Cocoa imports type-generic macros before V's C math declarations.
 #undef remainder
 #undef fma
@@ -15,6 +16,97 @@
 VOX_NATIVE_STATE id<MTLDevice> vox_shadow_device;
 VOX_NATIVE_STATE id<MTLCommandQueue> vox_shadow_queue;
 VOX_NATIVE_STATE id<MTLComputePipelineState> vox_shadow_pipeline;
+VOX_NATIVE_STATE id<MTLRenderPipelineState> vox_shadow_render_pipeline;
+VOX_NATIVE_STATE bool vox_shadow_render_attempted;
+
+static bool vox_shadow_make_pipeline(bool render) {
+  @autoreleasepool {
+    NSString *common =
+        @"#include <metal_stdlib>\nusing namespace metal;\n"
+        @"float4 filter_value(texture2d<float,access::sample> src, float2 coord, "
+        @"constant float2* weights, constant int2& info) {"
+        @"constexpr sampler s(coord::pixel,address::clamp_to_zero,filter::linear); "
+        @"float4 sum=float4(0); "
+        @"if(info.x==0) sum=src.sample(s,coord); else if(info.y==2) { "
+        @"int side=int(sqrt(float(info.x))); int radius=side/2; "
+        @"for(int i=0;i<info.x;i++) {float2 offset=float2(i%side-radius,i/side-radius); "
+        @"sum+=weights[i/2][i%2]*src.sample(s,coord+offset);}} else {for(int "
+        @"i=0;i<info.x;i++) {float2 tap=float2(weights[i]); float2 "
+        @"dir=info.y==0?float2(1,0):float2(0,1); "
+        @"sum+=tap.y*src.sample(s,coord+float2(tap.x*dir));}} "
+        @"return sum;}";
+    NSString *entry = render
+        ? @"vertex float4 filter_triangle(uint i [[vertex_id]]) {"
+          @"float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)};return float4(p[i],0,1);}"
+          @"fragment float4 filter_fragment(float4 p [[position]],"
+          @"texture2d<float,access::sample> src [[texture(0)]],"
+          @"constant float4& m [[buffer(0)]],constant float2* weights [[buffer(1)]],"
+          @"constant int2& info [[buffer(2)]]) {return filter_value(src,p.xy*m.xy+m.zw,weights,info);}"
+        : @"kernel void filter(texture2d<float,access::sample> src [[texture(0)]],"
+          @"texture2d<float,access::write> dst [[texture(1)]],"
+          @"constant float4& m [[buffer(0)]],constant float2* weights [[buffer(1)]],"
+          @"constant int2& info [[buffer(2)]],uint2 p [[thread_position_in_grid]]) {"
+          @"if(p.x>=dst.get_width()||p.y>=dst.get_height()) return;"
+          @"dst.write(filter_value(src,(float2(p)+.5)*m.xy+m.zw,weights,info),p);}";
+    NSError *error = nil;
+    id<MTLLibrary> library = [vox_shadow_device newLibraryWithSource:[common stringByAppendingString:entry]
+                                                           options:nil error:&error];
+    if (library && render) {
+      id<MTLFunction> vertex = [library newFunctionWithName:@"filter_triangle"];
+      id<MTLFunction> fragment = [library newFunctionWithName:@"filter_fragment"];
+      MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
+      desc.vertexFunction = vertex;
+      desc.fragmentFunction = fragment;
+      desc.colorAttachments[0].pixelFormat = MTLPixelFormatR8Unorm;
+      vox_shadow_render_pipeline = [vox_shadow_device newRenderPipelineStateWithDescriptor:desc error:&error];
+      VOX_SHADOW_RELEASE(desc);
+      VOX_SHADOW_RELEASE(fragment);
+      VOX_SHADOW_RELEASE(vertex);
+    } else if (library) {
+      id<MTLFunction> function = [library newFunctionWithName:@"filter"];
+      vox_shadow_pipeline = [vox_shadow_device newComputePipelineStateWithFunction:function error:&error];
+      VOX_SHADOW_RELEASE(function);
+    }
+    VOX_SHADOW_RELEASE(library);
+    if (error) fprintf(stderr, "%s\n", error.description.UTF8String);
+    return render ? vox_shadow_render_pipeline != nil : vox_shadow_pipeline != nil;
+  }
+}
+
+static bool vox_shadow_encode_render(id<MTLCommandBuffer> command, id<MTLTexture> input,
+                                    id<MTLTexture> output, float *mapping, float *pairs, int info[2]) {
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = output;
+  pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLRenderCommandEncoder> enc = [command renderCommandEncoderWithDescriptor:pass];
+  if (!enc) return false;
+  [enc setRenderPipelineState:vox_shadow_render_pipeline];
+  [enc setFragmentTexture:input atIndex:0];
+  [enc setFragmentBytes:mapping length:16 atIndex:0];
+  [enc setFragmentBytes:pairs length:28 * 8 atIndex:1];
+  [enc setFragmentBytes:info length:8 atIndex:2];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  return true;
+}
+
+static bool vox_shadow_encode_compute(id<MTLCommandBuffer> command, id<MTLTexture> input,
+                                     id<MTLTexture> output, float *mapping, float *pairs, int info[2]) {
+  id<MTLComputeCommandEncoder> enc = [command computeCommandEncoder];
+  if (!enc) return false;
+  [enc setComputePipelineState:vox_shadow_pipeline];
+  [enc setTexture:input atIndex:0];
+  [enc setTexture:output atIndex:1];
+  [enc setBytes:mapping length:16 atIndex:0];
+  [enc setBytes:pairs length:28 * 8 atIndex:1];
+  [enc setBytes:info length:8 atIndex:2];
+  [enc dispatchThreads:MTLSizeMake(output.width, output.height, 1)
+      threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+  [enc endEncoding];
+  return true;
+}
+
 static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
                                   int dw, int dh, float *mapping, float *pairs,
                                   int count, int direction) {
@@ -22,48 +114,24 @@ static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
       sh > 16384 || dw > 16384 || dh > 16384 || count < 0 || count > 28)
     return 0;
   @autoreleasepool {
-    if (!vox_shadow_pipeline) {
-      if (!vox_shadow_device) {
-        vox_shadow_device = MTLCreateSystemDefaultDevice();
-        vox_shadow_queue = [vox_shadow_device newCommandQueue];
-      }
-      if (!vox_shadow_device || !vox_shadow_queue)
-        return 0;
-      NSString *source =
-          @"#include <metal_stdlib>\nusing namespace metal;\nkernel void "
-          @"filter(texture2d<float,access::sample> src "
-          @"[[texture(0)]],texture2d<float,access::write> dst "
-          @"[[texture(1)]],constant float4& m [[buffer(0)]],constant float2* "
-          @"weights [[buffer(1)]],constant int2& info [[buffer(2)]],uint2 p "
-          @"[[thread_position_in_grid]]) "
-          @"{if(p.x>=dst.get_width()||p.y>=dst.get_height()) return; constexpr "
-          @"sampler s(coord::pixel,address::clamp_to_zero,filter::linear); "
-          @"float2 coord=(float2(p)+.5)*m.xy+m.zw; float4 sum=float4(0); "
-          @"if(info.x==0) sum=src.sample(s,coord); else if(info.y==2) { "
-          @"int side=int(sqrt(float(info.x))); int radius=side/2; "
-          @"for(int i=0;i<info.x;i++) {float2 offset=float2(i%side-radius,i/side-radius); "
-          @"sum+=weights[i/2][i%2]*src.sample(s,coord+offset);}} else {for(int "
-          @"i=0;i<info.x;i++) {float2 tap=float2(weights[i]); float2 "
-          @"dir=info.y==0?float2(1,0):float2(0,1); "
-          @"sum+=tap.y*src.sample(s,coord+float2(tap.x*dir));}} "
-          @"dst.write(sum,p);}";
-      NSError *error = nil;
-      id<MTLLibrary> lib = [vox_shadow_device newLibraryWithSource:source
-                                                           options:nil
-                                                             error:&error];
-      if (!lib) {
-        fprintf(stderr, "%s\n", error.description.UTF8String);
-        return 0;
-      }
-      id<MTLFunction> function = [lib newFunctionWithName:@"filter"];
-      vox_shadow_pipeline =
-          [vox_shadow_device newComputePipelineStateWithFunction:function
-                                                           error:&error];
-      VOX_SHADOW_RELEASE(function);
-      VOX_SHADOW_RELEASE(lib);
-      if (!vox_shadow_pipeline)
-        return 0;
+    if (!vox_shadow_device) {
+      vox_shadow_device = MTLCreateSystemDefaultDevice();
+      vox_shadow_queue = [vox_shadow_device newCommandQueue];
     }
+    if (!vox_shadow_queue) return 0;
+    // Offscreen GG drawing already uses Metal render encoders. Filtering as
+    // a render pass keeps the same sampler while sharing that GPU workspace.
+    bool render = false;
+#if TARGET_OS_OSX && defined(__arm64__)
+    if (vox_shadow_device.hasUnifiedMemory && !getenv("VOX_SHADOW_COMPUTE_FILTER")) {
+      if (!vox_shadow_render_attempted) {
+        vox_shadow_render_attempted = true;
+        vox_shadow_make_pipeline(true);
+      }
+      render = vox_shadow_render_pipeline != nil;
+    }
+#endif
+    if (!render && !vox_shadow_pipeline && !vox_shadow_make_pipeline(false)) return 0;
     MTLTextureDescriptor *sd = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
                                      width:sw
@@ -72,43 +140,33 @@ static int vox_shadow_filter_pass(uint8_t *src, int sw, int sh, uint8_t *dst,
     sd.usage = MTLTextureUsageShaderRead;
     sd.storageMode = MTLStorageModeShared;
     id<MTLTexture> input = [vox_shadow_device newTextureWithDescriptor:sd];
-    [input replaceRegion:MTLRegionMake2D(0, 0, sw, sh)
-             mipmapLevel:0
-               withBytes:src
-             bytesPerRow:sw];
     MTLTextureDescriptor *dd = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
                                      width:dw
                                     height:dh
                                  mipmapped:NO];
-    dd.usage = MTLTextureUsageShaderWrite;
+    dd.usage = render ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite;
     dd.storageMode = MTLStorageModeShared;
     id<MTLTexture> output = [vox_shadow_device newTextureWithDescriptor:dd];
-    id<MTLCommandBuffer> command = [vox_shadow_queue commandBuffer];
-    id<MTLComputeCommandEncoder> enc = [command computeCommandEncoder];
-    [enc setComputePipelineState:vox_shadow_pipeline];
-    [enc setTexture:input atIndex:0];
-    [enc setTexture:output atIndex:1];
-    [enc setBytes:mapping length:16 atIndex:0];
-    [enc setBytes:pairs length:28 * 8 atIndex:1];
-    int info[2] = {count, direction};
-    [enc setBytes:info length:8 atIndex:2];
-    [enc dispatchThreads:MTLSizeMake(dw, dh, 1)
-        threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
-    [enc endEncoding];
-    [command commit];
-    [command waitUntilCompleted];
-    if (command.status != MTLCommandBufferStatusCompleted) {
-      VOX_SHADOW_RELEASE(input);
-      VOX_SHADOW_RELEASE(output);
-      return 0;
+    bool ok = false;
+    if (input && output) {
+      [input replaceRegion:MTLRegionMake2D(0, 0, sw, sh)
+               mipmapLevel:0 withBytes:src bytesPerRow:sw];
+      id<MTLCommandBuffer> command = [vox_shadow_queue commandBuffer];
+      int info[2] = {count, direction};
+      bool encoded = render ? vox_shadow_encode_render(command, input, output, mapping, pairs, info)
+                            : vox_shadow_encode_compute(command, input, output, mapping, pairs, info);
+      if (encoded) {
+        [command commit];
+        [command waitUntilCompleted];
+        ok = command.status == MTLCommandBufferStatusCompleted;
+      }
+      if (ok) {
+        [output getBytes:dst bytesPerRow:dw fromRegion:MTLRegionMake2D(0, 0, dw, dh) mipmapLevel:0];
+      }
     }
-    [output getBytes:dst
-         bytesPerRow:dw
-          fromRegion:MTLRegionMake2D(0, 0, dw, dh)
-         mipmapLevel:0];
     VOX_SHADOW_RELEASE(input);
     VOX_SHADOW_RELEASE(output);
-    return 1;
+    return ok;
   }
 }

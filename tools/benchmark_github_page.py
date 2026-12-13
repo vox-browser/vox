@@ -126,7 +126,8 @@ def cache_errors(capture, shutdown, *, preparing, diagnostics, resuming=False):
                 or native.get('last_error') != '' or native.get('invalid_entries') != 0):
             errors.append(f'{phase}: unverified generated-code cache identity or cache failure')
         if preparing and phase == 'shutdown':
-            compiled = native.get('compiled_executables', 0) > 0 and native.get('compiler_invocations', 0) > 0
+            compiled = (native.get('compiled_executables', 0) > 0
+                        and native.get('compiler_invocations', 0) + native.get('mapped_batches', 0) > 0)
             reused = resuming and native.get('cache_hits', 0) > 0
             if native.get('pending_executables') != 0 or not (compiled or reused):
                 errors.append('shutdown: cache preparation incomplete')
@@ -134,6 +135,8 @@ def cache_errors(capture, shutdown, *, preparing, diagnostics, resuming=False):
             for key in ('cache_misses', 'pending_executables', 'compiled_executables', 'compiler_invocations'):
                 if native.get(key) != 0:
                     errors.append(f'{phase}: {key} must be zero')
+            if native.get('mapped_batches', 0) != 0:
+                errors.append(f'{phase}: mapped_batches must be zero')
             if native.get('cache_hits', 0) <= 0:
                 errors.append(f'{phase}: cache hits must be positive')
     if len(abis) != 1:
@@ -152,10 +155,10 @@ def verify_compiler_captures(directory, cache, abi):
     for name, sha in libraries.items():
         if digest(source / name) != sha:
             raise ValueError(f'Prepared library digest mismatch: {name}')
-        code, source_sha = captured_source(directory, sha)
+        code, source_sha, flags = captured_source(directory, sha)
         if digest(code) != source_sha:
             raise ValueError(f'Captured C digest mismatch: {name}')
-        batches[name] = dict(library_sha256=sha, source_sha256=source_sha)
+        batches[name] = dict(library_sha256=sha, source_sha256=source_sha, c_flags=list(flags))
     return dict(directory=str(directory), abi=abi, records=len(records), batches=batches)
 
 

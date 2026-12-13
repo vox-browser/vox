@@ -4,6 +4,7 @@
 
 // Translation of Platform/Timer.{h,cpp} and its Core::Timer state transitions.
 // The native host supplies registration and unregistering of the timer event.
+@[has_globals]
 module platform
 
 import processmetrics

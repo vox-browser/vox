@@ -3,9 +3,9 @@ module libjs
 // Runtime/AbstractOperations.cpp::GetFunctionRealm. Transparent Proxy forwarding
 // validates revocation without invoking any handler trap.
 pub fn get_function_realm(mut vm VM, function &Object) !&Realm {
-	assert function.callable != none
+	assert function.callable() != none
 	if realm := Value.from_object(function).as_function().realm() { return realm }
-	if proxy := function.proxy_object {
+	if proxy := function.exotic_slots.proxy_object {
 		vm.enter_proxy_operation()!
 		defer { vm.proxy_operation_depth-- }
 		return get_function_realm(mut vm, proxy.operands(mut vm)!.target)
@@ -20,7 +20,7 @@ pub type IntrinsicPrototypeGetter = fn (realm &Realm) &Object
 
 // Runtime/AbstractOperations.cpp::GetPrototypeFromConstructor.
 pub fn get_prototype_from_constructor(mut vm VM, constructor &Object, intrinsic_default_prototype IntrinsicPrototypeGetter) !&Object {
-	assert constructor.callable != none && intrinsic_default_prototype != unsafe { nil }
+	assert constructor.callable() != none && intrinsic_default_prototype != unsafe { nil }
 	prototype := constructor.get(mut vm, function_prototype_key)!
 	if prototype.is_object() { return prototype.as_object() }
 	realm := get_function_realm(mut vm, constructor)!

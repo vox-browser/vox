@@ -15,6 +15,7 @@ import sync
 // the main thread as before.
 const libjs_parse_worker_count = 4
 const libjs_background_parse_disabled = os.getenv('VOX_LIBJS_BACKGROUND_PARSE') == '0'
+const libjs_module_parse_options = libjs.ParseOptions{max_recursion_depth: 256}
 
 struct LibJSParseJob {
 	source  string
@@ -72,7 +73,7 @@ fn libjs_parse_worker(jobs chan LibJSParseJob) {
 	platform.retain_thread_allocations()
 	for {
 		job := <-jobs or { return }
-		parsed := libjs.parse_source_with_options(job.source, .module, job.options)
+		parsed := libjs.parse_source_releasable(job.source, .module, job.options)
 		done := job.done
 		job.invoker.deferred_invoke(fn [done, parsed] () {
 			done(parsed)

@@ -22,6 +22,10 @@ source=$1
 output=$2
 width=${3:-800}
 height=${4:-600}
+set --
+if [ "${VOX_SHOW_TEST_WINDOW:-0}" != 1 ]; then
+    set -- --headless=screenshot
+fi
 case "$width:$height" in
     *[!0-9:]*|0:*|*:0) echo "WIDTH and HEIGHT must be positive integers" >&2; exit 2 ;;
 esac
@@ -128,7 +132,7 @@ if [ "$needs_stitching" -eq 1 ]; then
         attempt=1
         while [ "$attempt" -le 2 ] && [ ! -s "$window_png" ]; do
             if ! LADYBIRD_SCREENSHOT_DELAY_SECONDS="${SCREENSHOT_SETTLE_SECONDS:-2}" \
-                "$browser" --window-width "$width" --window-height "$launch_window_height" \
+                "$browser" "$@" --window-width "$width" --window-height "$launch_window_height" \
                 --screenshot-viewport-height "$height" --screenshot-scroll-y "$scroll_y" \
                 --screenshot "$window_png" "$source" >"$capture_tmp/browser-$segment_index.log" 2>&1; then
                 cat "$capture_tmp/browser-$segment_index.log" >&2
@@ -195,7 +199,7 @@ attempt=1
 while [ "$attempt" -le 2 ]; do
     rm -f "$capture_tmp/window.png"
     if LADYBIRD_SCREENSHOT_DELAY_SECONDS="${SCREENSHOT_SETTLE_SECONDS:-2}" \
-        "$browser" --window-width "$width" --window-height "$launch_window_height" \
+        "$browser" "$@" --window-width "$width" --window-height "$launch_window_height" \
         --screenshot "$capture_tmp/window.png" "$source" >"$capture_tmp/browser.log" 2>&1; then
         break
     fi

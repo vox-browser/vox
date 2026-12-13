@@ -38,7 +38,7 @@ fn rect_coordinate(native &geometry.DOMRectReadOnly, name string) f64 {
 }
 
 fn rect_number(mut vm libjs.VM, value libjs.Value) !f64 {
-	return if value.is_undefined() { 0.0 } else { value.to_number(mut vm)!.number }
+	return if value.is_undefined() { 0.0 } else { value.to_number(mut vm)!.as_double() }
 }
 
 // Geometry/DOMRectReadOnly.idl. The wrapper owns the translated geometry record;

@@ -1,3 +1,4 @@
+@[has_globals]
 module main
 
 import color
@@ -8,7 +9,6 @@ import browsersettings
 import browserjs
 import browserhistory
 import browserbookmarks
-import cachepolicy
 import cpuraster
 import crypto.sha256
 import css
@@ -27,6 +27,7 @@ import http
 import imageraster
 import infra
 import layout
+import libjs
 import loader
 import math
 import mimesniff
@@ -40,6 +41,7 @@ import referrerpolicy
 import requestserver
 import selection
 import sokol.sapp
+import sokol.gfx
 import sri
 import storageapi
 import strconv
@@ -49,6 +51,7 @@ import url
 import v.embed_file as _
 import webvtt
 import xpath
+import yuv
 import x.json2
 
 $if macos {
@@ -73,6 +76,7 @@ fn C.schedule_native_document_screenshot(path string, top f64, width f64, height
 // measured PNG endpoint, while the owning browser is still alive.
 fn native_document_capture_audit(owner voidptr) {
 	app := unsafe { &BrowserApp(owner) }
+	browserjs.report_javascript_core_preparse('capture')
 	app.write_capture_audit_if_requested()
 }
 
@@ -107,6 +111,8 @@ fn C.native_prevent_app_nap()
 fn C.native_position_window_top_right()
 
 fn C.native_prepare_test_window()
+fn C.native_prepare_hidden_capture(document_only bool, width i32, height i32)
+fn C.native_start_hidden_capture_connection() bool
 
 fn C.native_finish_test_window()
 
@@ -522,6 +528,7 @@ mut:
 	restore_tab                string
 	headless_smoke             bool
 	headless_layout_tree       bool
+	headless_screenshot        bool
 	screenshot                 string
 	screenshot_viewport_height int
 	screenshot_scroll_y        int
@@ -656,16 +663,22 @@ fn browser_window_size() gg.Size {
 	}
 }
 
-fn (mut app BrowserApp) initialize_native_window() {
+fn (mut app BrowserApp) initialize_native_window(omit_capture_chrome bool) {
+	$if linux {
+		// Loading and navigation can skip a draw while still servicing events.
+		// Preserve the last completed frame on X11 until the next submission.
+		C.sapp_set_present_on_demand(true)
+	}
 	$if windows && sokol_d3d11 ? {
 		configure_windows_browser_renderer(app.ctx)
 	}
 	$if macos {
+		if omit_capture_chrome && !sapp.isvalid() { return }
 		C.native_finish_test_window()
 		if app.screenshot_path != '' {
 			C.native_position_window_top_right()
 		}
-		app.mount_address_bar()
+		app.prepare_window_chrome(omit_capture_chrome)
 	}
 	if app.auto_open_devtools { app.show_devtools(false) }
 	if app.source_label == browser_new_tab_url { app.focus_address_bar() }
@@ -714,6 +727,9 @@ fn parse_launch_options(arguments []string) !LaunchOptions {
 			options.js_engine_explicit = true
 		} else if argument == '--headless=layout-tree' {
 			options.headless_layout_tree = true
+		} else if argument == '--headless=screenshot' {
+			$if !macos { return error('--headless=screenshot is supported on macOS') }
+			options.headless_screenshot = true
 		} else if argument == '--screenshot' {
 			if index + 1 >= arguments.len {
 				return error('--screenshot requires a PNG output path')
@@ -774,6 +790,10 @@ fn parse_launch_options(arguments []string) !LaunchOptions {
 			return error('only one URL, HTML path, or literal HTML source is supported')
 		}
 		index++
+	}
+	if options.headless_screenshot && (options.screenshot == '' || options.headless_smoke
+		|| options.headless_layout_tree) {
+		return error('--headless=screenshot requires --screenshot and a rendering launch')
 	}
 	return options
 }
@@ -1020,19 +1040,6 @@ fn cache_resource_response_headers_with_status(resource_url string, final_url st
 		status_code, now, now)
 }
 
-fn cache_resource_response_headers_with_timing(resource_url string, final_url string, body string, headers []adblock.ResponseHeader, status_code int, request_time i64, response_time i64) {
-	$if prealloc {
-		scratch := platform.begin_thread_scratch('resource cache publication')
-		defer { scratch.finish() }
-	}
-	path := browser_cache_entry_path(browser_cache_root(), 'resources', resource_url)
-	_ = cachepolicy.store_disk_response(path, final_url, body, cachepolicy.Response{
-		status: u32(status_code)
-		headers: browser_resource_policy_headers(headers)
-		timing: cachepolicy.Timing{request_time: request_time, response_time: response_time}
-	}, max_disk_cache_entry_size)
-}
-
 fn cached_snapshot_path(resource_url string) string {
 	return browser_cache_entry_path(browser_cache_root(), 'snapshots', resource_url)
 }
@@ -1049,6 +1056,10 @@ fn fetch_page_with_scope(address string, base string, scope &browsernet.RequestS
 	defer { load_instruction_stage.finish() }
 	fetch_start := time.sys_mono_now()
 	resolved := resolve_url(address, base)
+	if page := youtube_navigation(resolved) {
+		scope.check()!
+		return page
+	}
 	if resolved == 'about:home' || resolved == 'about:blank' {
 		return LoadedPage{
 			url: resolved
@@ -1076,6 +1087,12 @@ fn fetch_page_with_scope(address string, base string, scope &browsernet.RequestS
 	}
 	result := browsernet.get_with_scope(adblock.Request{url: resolved, source_url: resolved, request_type: 'main_frame'}, tls_ca_bundle(), scope)!
 	cache_start := debug_timing_checkpoint('main_resource_fetch', fetch_start)
+	if result.url != resolved {
+		if page := youtube_navigation(result.url) {
+			scope.check()!
+			return page
+		}
+	}
 	response := result.response
 	content_type := response.header.get(.content_type) or { 'text/html' }
 	// HTTP error responses can contain a real document, including a site's
@@ -1108,38 +1125,9 @@ const browser_cache_miss_code = 1404
 fn cached_browser_resource_response(resolved string, filtered_url string, owner_url string, request_type string) !PreloadedResource {
 	for cache_key in [resource_accept_cache_key(filtered_url, request_type), filtered_url] {
 		path := browser_cache_entry_path(browser_cache_root(), 'resources', cache_key)
-		entry := browser_resource_cache_entry(path) or { continue }
-		final_url := entry.final_url
-		final_request := adblock.Request{url: final_url, source_url: owner_url, request_type: request_type}
-		final_filter := if final_url == resolved && filtered_url == resolved {
-			browsernet.FilteredRequest{url: final_url}
-		} else {
-			browsernet.filter(final_request)!
-		}
-		if replacement := final_filter.replacement {
-			return PreloadedResource{url: resolved, body: replacement.body, source_url: owner_url, final_url: final_url, request_type: request_type, adblock_replacement: true}
-		}
-		// Only the final response is retained. Redirect reuse would need every
-		// intermediate response-header condition and its filter provenance.
-		if final_filter.url != final_url || final_url != filtered_url { continue }
-		filter_browser_response_headers(final_request, entry.headers)!
-		if cache_key == filtered_url && resource_response_varies_on_accept(entry.headers) { continue }
-		decision := cachepolicy.evaluate(cachepolicy.Request{}, entry.metadata,
-			cachepolicy.ReuseOptions{storage: .disk, require_immutable: request_type == 'script'},
-			time.now().unix_milli())
-		if !decision.can_reuse() { continue }
-		timing := entry.metadata.timing or { continue }
-		return PreloadedResource{
-			url: resolved
-			body: entry.body
-			source_url: owner_url
-			final_url: final_url
-			request_type: request_type
-			response_headers: entry.headers
-			status_code: int(entry.metadata.status)
-			request_time: timing.request_time
-			response_time: timing.response_time
-		}
+		candidate := cached_browser_resource_candidate(path, resolved, filtered_url, owner_url,
+			request_type, cache_key == filtered_url)!
+		if candidate.url != '' { return candidate }
 	}
 	return error_with_code('not in the disk cache', browser_cache_miss_code)
 }
@@ -1149,6 +1137,11 @@ fn cached_browser_resource_response(resolved string, filtered_url string, owner_
 fn disk_cached_browser_resource(resource_url string, source_url string, request_type string) ?PreloadedResource {
 	if !resource_url.starts_with('http://') && !resource_url.starts_with('https://') { return none }
 	filtered := browsernet.filter(adblock.Request{url: resource_url, source_url: source_url, request_type: request_type}) or { return none }
+	return disk_cached_browser_resource_after_filter(resource_url, source_url, request_type, filtered)
+}
+
+fn disk_cached_browser_resource_after_filter(resource_url string, source_url string, request_type string,
+	filtered browsernet.FilteredRequest) ?PreloadedResource {
 	if filtered.replacement != none || filtered.url != resource_url { return none }
 	resource := cached_browser_resource_response(resource_url, filtered.url, source_url, request_type) or { return none }
 	if resource.adblock_replacement { return none }
@@ -1190,12 +1183,8 @@ fn fetch_browser_resource_with_scope(reference string, base string, source_url s
 	headers := browsernet.response_headers(response)
 	if !result.is_replacement {
 		cache_key := if resource_response_varies_on_accept(headers) { resource_accept_cache_key(filtered.url, request_type) } else { filtered.url }
-		// Cancellation and publication are serialized. Once cancellation
-		// returns, this request cannot commit a response to the disk cache.
-		scope.begin_publication()!
-		cache_resource_response_headers_with_timing(cache_key, result.url, response.body, headers,
-			response.status_code, result.request_time, result.response_time)
-		scope.end_publication()
+		cache_scoped_resource_response(cache_key, result.url, response.body, headers,
+			response.status_code, result.request_time, result.response_time, scope)!
 	}
 	return PreloadedResource{url: resolved, body: response.body, source_url: owner_url, final_url: result.url, request_type: request_type, adblock_replacement: result.is_replacement, response_headers: headers, status_code: response.status_code, request_time: result.request_time, response_time: result.response_time, bytes_available_before_completion: result.bytes_available_before_completion}
 }
@@ -1215,7 +1204,15 @@ fn fetch_resource_for_results_with_scope(resource_url string, source_url string,
 	platform.retain_thread_allocations()
 	resource := fetch_resource_job(ResourceFetchJob{url: resource_url, request_type: request_type},
 		source_url, scope)
-	publish_resource_result(resource, results, scope)
+	reservation := reserve_delivered_script_preparse(request_type, resource)
+	if !publish_resource_result(resource, results, scope) {
+		if claim := reservation { claim.cancel() }
+		return
+	}
+	if claim := reservation {
+		scope.retain()
+		preparse_delivered_script(claim, resource, scope)
+	}
 }
 
 // A URL may be requested as both a script and an image. A replacement or a
@@ -1263,7 +1260,9 @@ fn filter_preloaded_resource_with_scope(resource PreloadedResource, source_url s
 	return resource
 }
 
-fn fetch_page_in_background_with_scope(resolved string, base string, generation int, add_history bool, results chan NavigationResult, scope &browsernet.RequestScope, stylesheet_script_policy BrowserScriptPolicy) {
+fn fetch_page_in_background_with_scope(resolved string, base string, generation int, add_history bool,
+	results chan NavigationResult, scope &browsernet.RequestScope, stylesheet_script_policy BrowserScriptPolicy,
+	preparse_libjs bool) {
 	defer { scope.release() }
 	platform.retain_thread_allocations()
 	loaded := fetch_page_with_scope(resolved, base, scope) or {
@@ -1283,7 +1282,7 @@ fn fetch_page_in_background_with_scope(resolved string, base string, generation 
 		add_history: add_history
 		resolved: resolved
 		loaded: loaded
-		stylesheets: start_early_navigation_stylesheets(loaded, stylesheet_script_policy, scope)
+		stylesheets: start_early_navigation_stylesheets(loaded, stylesheet_script_policy, scope, preparse_libjs)
 	}, results, scope)
 	$if macos {
 		C.native_wake_browser()
@@ -1350,7 +1349,7 @@ fn document_preload_resource_urls(document &dom.Document, base_url string) []str
 	}
 	if preload_remote_images {
 		for image in css.query_selector_all(root, 'img[src]') {
-			resource_url := resolve_document_reference(image.get_attribute_value('src'), base_url)
+			resource_url := image_source_request_url(image, base_url) or { continue }
 			if (resource_url.starts_with('http://') || resource_url.starts_with('https://')) && resource_url !in seen {
 				seen[resource_url] = true
 				urls << resource_url
@@ -1903,7 +1902,6 @@ fn javascript_bootstrap() string {
 		'const __bindElementWheel = globalThis.__ladybirdElementWheelBind;',
 		'const __bindScriptElement = globalThis.__ladybirdScriptElementBind;',
 		'globalThis.__ladybirdFlushPendingScriptMutations=function(){__compactFlushDOMMutations();};',
-		'const __nativeImageGet = globalThis.__ladybirdImageGet;',
 		'const __listeners = Object.create(null);',
 		browserjs.compact_attribute_bootstrap(),
 		browserjs.media_element_reflection_bootstrap(),
@@ -1975,6 +1973,7 @@ fn javascript_bootstrap() string {
 		'    __compactElementGeometry(o,s);o.focus=function(){__state.operations.push({op:"focus",target:s.bridgeKey});__compactMutationFlush(true);};o.blur=function(){__state.operations.push({op:"blur",target:s.bridgeKey});__compactMutationFlush(true);};o.select=function(){__state.operations.push({op:"selectTextControl",target:s.bridgeKey});};o.appendChild=function(child){return __compactInsertNode(o,child,null,false);};o.insertBefore=function(child,reference){return __compactInsertNode(o,child,reference,true);};',
 		'    const __styleObject=__styleProxy(s); Object.defineProperty(o,"style",{get:function(){return __styleObject;},set:function(v){__styleObject.cssText=v;},enumerable:true,configurable:true}); if(!__elementApply(__elementRecordGet,__elementRecords,[o]))o.classList=__classList(s); Object.defineProperty(o,"__state",{value:s}); Object.defineProperty(s, "__object", { value: o, writable: true, configurable: true }); if(s.tagName==="img"&&s.namespaceURI==="http://www.w3.org/1999/xhtml"){__ladybirdImageBind(o,s.bridgeKey);delete o.addEventListener;delete o.removeEventListener;} if((s.tagName==="audio"||s.tagName==="video")&&s.namespaceURI==="http://www.w3.org/1999/xhtml"){__bindMediaElement(o,s.bridgeKey,s.tagName);__recordMediaAttributes(o,s,__reflectMediaAttribute);delete o.addEventListener;delete o.removeEventListener;}else if(s.tagName!=="#document-fragment"&&s.tagName!=="#text"){__bindElementWheel(o,s.bridgeKey,s.tagName,s.namespaceURI);if(s.namespaceURI==="http://www.w3.org/1999/xhtml"&&(s.tagName==="script"||s.tagName==="link"||s.tagName==="iframe"))__bindScriptElement(o);if(__isTrackElementState(s)){__bindTrackElement(o,s.bridgeKey);__recordMediaAttributes(o,s,__compactAttributes.reflect);delete o.addEventListener;delete o.removeEventListener;delete o.dispatchEvent;}}',
 		'    __compactDocumentElementBindings(o,s);',
+		'    if(__compactRememberHTMLFacade&&s.namespaceURI==="http://www.w3.org/1999/xhtml"&&(s.tagName.includes("-")||s.customizedBuiltIn))__compactRememberHTMLFacade(o);',
 		'  } return s.__object;',
 		'}',
 		'let __createdElementCount=0; function __createKnownElement(namespaceURI,name){const key="__created_"+(++__createdElementCount),s={created:true,bridgeKey:key,elementIndex:1000000000+__createdElementCount,namespaceURI:namespaceURI,tagName:name,id:"",src:"",width:"",height:"",textContent:"",innerHTML:"",className:"",styleText:"",onclick:"",attributes:{},attributeRecords:[],hasChildren:false,children:[],disabled:false,checked:false,indeterminate:false};__state.elements[key]=s;return __element(s);}',
@@ -2240,7 +2239,7 @@ fn replay_javascript_canvas_text(mut pixels []u8, width int, height int,
 				current_transform = [f64(1), 0, 0, 1, 0, 0]
 			}
 			transform := canvas_matrix_multiply(current_transform, text_transform)
-			mut paint_color := css.Color{ a: 255 }
+			mut text_paint_color := css.Color{ a: 255 }
 			mut gradient_x0 := f32(0)
 			mut gradient_y0 := f32(0)
 			mut gradient_x1 := f32(0)
@@ -2276,14 +2275,14 @@ fn replay_javascript_canvas_text(mut pixels []u8, width int, height int,
 							}
 						}
 					} else {
-						paint_color = css.parse_color_string(json_string_property(style, 'color') or {
+						text_paint_color = css.parse_color_string(json_string_property(style, 'color') or {
 							'black'
 						}) or { css.Color{ a: 255 } }
 					}
 				}
 			}
 			font_path := native_replay_font_path(font)
-			did_draw := C.native_draw_canvas_glyph_run_rgba(pixels.data, width, height, width * 4, int(pixels_are_premultiplied), glyphs.data, positions.data, glyphs.len, font.point_size, font.weight, font_path, font.face_index(), f32(x), f32(y), f32(transform[0]), f32(transform[1]), f32(transform[2]), f32(transform[3]), f32(transform[4]), f32(transform[5]), paint_color.r, paint_color.g, paint_color.b, paint_color.a, gradient_x0, gradient_y0, gradient_x1, gradient_y1, gradient_stops.data, gradient_stop_count, f32(json_number_property(operation, 'globalAlpha') or { 1 }), if kind == 'strokeText' {
+			did_draw := C.native_draw_canvas_glyph_run_rgba(pixels.data, width, height, width * 4, int(pixels_are_premultiplied), glyphs.data, positions.data, glyphs.len, font.point_size, font.weight, font_path, font.face_index(), f32(x), f32(y), f32(transform[0]), f32(transform[1]), f32(transform[2]), f32(transform[3]), f32(transform[4]), f32(transform[5]), text_paint_color.r, text_paint_color.g, text_paint_color.b, text_paint_color.a, gradient_x0, gradient_y0, gradient_x1, gradient_y1, gradient_stops.data, gradient_stop_count, f32(json_number_property(operation, 'globalAlpha') or { 1 }), if kind == 'strokeText' {
 				1
 			} else {
 				0
@@ -2874,7 +2873,7 @@ fn run_document_script_sources_with_resource_loaders(document &dom.Document, cur
 		image_fetch, image_async_fetch, script_loader, none, mut messages)
 }
 
-fn initialize_document_script_runtime(document &dom.Document, current_url string, sources []browserjs.ScriptSource, runtime &browserjs.Runtime, image_fetch browserjs.ImageRequestFetchHook, image_async_fetch ?browserjs.ImageAsyncRequestFetchHook, script_loader ?&BrowserScriptRequestLoader, media_loader ?browserjs.MediaElementCreatedHook, mut messages []string) bool {
+fn initialize_document_script_runtime(document &dom.Document, current_url string, sources []browserjs.ScriptSource, runtime &browserjs.Runtime, image_fetch browserjs.ImageRequestFetchHook, image_async_fetch ?browserjs.ImageAsyncRequestFetchHook, _script_loader ?&BrowserScriptRequestLoader, media_loader ?browserjs.MediaElementCreatedHook, mut messages []string) bool {
 	// Bindings are retained by the realm and by agent-wide native lookup maps.
 	// An iframe can initialize while its parent is in a temporary frame arena.
 	binding_storage := platform.enter_persistent()
@@ -2899,6 +2898,9 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	}
 	ensure_compact_browser_navigable(document) or { return false }
 	if !compact_document_can_run_script(document) { return false }
+	// Later navigations, and launches without a remote page, enable the
+	// workers' script parsing with the first runtime of this thread.
+	if runtime.engine == .javascriptcore { browserjs.enable_javascript_core_preparse() }
 	install_browser_input_image_fetch_hooks(document)
 	if runtime.engine == .libjs {
 		mut mutable_runtime := unsafe { &browserjs.Runtime(runtime) }
@@ -2908,7 +2910,8 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 				return false
 			}
 		}
-		mutable_runtime.install_libjs_document(document) or {
+		mutable_runtime.install_libjs_document_with_media_loader(document,
+			media_loader or { install_video_poster_fetch_hook }) or {
 			messages << 'LibJS DOM bindings: ${err.msg()}'
 			return false
 		}
@@ -3812,9 +3815,15 @@ fn focus_compact_browser_navigable(document &dom.Document) {
 }
 
 fn (mut app BrowserApp) relayout(window_width int, window_height int) {
+	// The enclosing relayout builds the first geometry after this adoption.
+	if app.adopting_initial_background_results { return }
 	load_instruction_stage := processmetrics.begin_instruction_stage('viewport_relayout')
 	defer { load_instruction_stage.finish() }
-	if app.initial_layout_pending && app.document != unsafe { nil }
+	if app.initial_script_layout_deadline_ns != 0 {
+		if app.initial_layout_waits_for_script(time.sys_mono_now()) { return }
+		app.initial_script_layout_deadline_ns = 0
+	}
+	if app.initial_layout_pending && app.screenshot_path != '' && app.document != unsafe { nil }
 		&& !app.document.layout_is_up_to_date() && !app.initial_text_fonts_are_loading() {
 		// Loaded metrics can change font selection in the already computed
 		// styles. Settle those new requests before constructing capture geometry.
@@ -3829,10 +3838,14 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 		app.paint_commands_pending = true
 		return
 	}
+	resolves_deferred_initial_layout := app.initial_layout_pending
 	app.initial_layout_pending = false
 	app.defer_initial_rendering_opportunity(false)
 	if app.document == unsafe { nil } {
 		return
+	}
+	if resolves_deferred_initial_layout {
+		app.adopt_ready_background_results_before_initial_geometry()
 	}
 	app.sync_layout_coordinate_scale()
 	mut heap_scope := platform.begin_browser_activity_heap_scope_for_scripting(app.document_scripting_enabled_for_heap())
@@ -3906,19 +3919,22 @@ fn (mut app BrowserApp) replace_load_status(status string) {
 	}
 }
 
-fn (mut app BrowserApp) update_current_history_entry(loaded LoadedPage) {
+fn (mut app BrowserApp) update_current_history_entry(loaded LoadedPage, replace_url bool) {
 	if app.history_index < 0 || app.history_index >= app.history.len {
 		return
 	}
-	if app.history[app.history_index].url != loaded.url {
+	current := app.history[app.history_index]
+	if !replace_url && current.url != loaded.url {
 		return
 	}
 	app.history[app.history_index] = HistoryEntry{
+		youtube: loaded.youtube
 		url: loaded.url
 		markup: loaded.markup
 		content_type: loaded.content_type
 		response_headers: loaded.response_headers
 		response_status: loaded.response_status
+		scroll_y: current.scroll_y
 	}
 }
 
@@ -3950,7 +3966,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	} else { input_loaded }
 	mut navigation_work := app.begin_navigation_work()
 	defer { navigation_work.finish() }
-	heap_scripting_enabled := browser_scripting_enabled(loaded.url, app.script_policy)
+	heap_scripting_enabled := loaded.youtube == none && browser_scripting_enabled(loaded.url, app.script_policy)
 		&& (app.page_model == unsafe { nil } || app.page_model.is_scripting_enabled())
 	mut heap_scope := platform.begin_browser_activity_heap_scope_for_scripting(heap_scripting_enabled)
 	defer { heap_scope.finish() }
@@ -3963,6 +3979,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 		app.suspend_displayed_page_for_back_forward_cache(add_history)
 	}
 	mut incoming := new_document_session()
+	incoming.youtube = loaded.youtube
 	incoming.markup = loaded.markup
 	incoming.content_type = loaded.content_type
 	incoming.source_label = loaded.url
@@ -3972,13 +3989,14 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	app.paint_timing.document_install_start_ns = i64(install_start)
 	app.paint_timing.installation_instructions = processmetrics.begin_instructions()
 	app.paint_timing.submission.begin_installation(app.navigation_generation, app.paint_timing.installation_instructions)
-	scripting_enabled := browser_scripting_enabled(loaded.url, app.script_policy)
-	prepared_document := if document_url := dom.dom_url_parse(loaded.url, dom.url_about_blank(),
-		'UTF-8') {
-		prepare_loaded_browser_navigation_document(loaded, document_url, initiator_origin, previous_document, unsafe { &dom.Page(app.page_model) }, scripting_enabled)
-	} else {
-		prepare_loaded_browser_navigation_document(loaded, dom.url_about_blank(), initiator_origin, previous_document, unsafe { &dom.Page(app.page_model) }, scripting_enabled)
+	scripting_enabled := loaded.youtube == none && browser_scripting_enabled(loaded.url, app.script_policy)
+	document_url := dom.dom_url_parse(loaded.url, dom.url_about_blank(), 'UTF-8') or {
+		dom.url_about_blank()
 	}
+	prepared_document := prepare_loaded_browser_navigation_document(loaded, document_url,
+		initiator_origin, previous_document, unsafe { &dom.Page(app.page_model) }, scripting_enabled,
+		explicit_libjs: app.js_engine == .libjs && !app.warm_libjs)
+	checkpoint = debug_timing_checkpoint('prepare_document', checkpoint)
 	incoming.activate(prepared_document.document)
 	// Preparation synchronously notifies outgoing inactivity observers. Keep
 	// their owner published until the replacement document is ready to attach.
@@ -4004,6 +4022,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	// has already dropped its replay views and remains intact in the cache.
 	if !back_forward_cached { outgoing.retire() }
 	app.enforce_back_forward_cache_limits()
+	checkpoint = debug_timing_checkpoint('retire_previous_document', checkpoint)
 	$if vox_document_retention_diagnostics ? {
 	if replaced := previous_document {
 		if !replaced.has_been_destroyed() && voidptr(replaced) != voidptr(app.document)
@@ -4053,9 +4072,13 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 		host.extension_scripts = extension_scripts
 		host.site_native_warmup = warmup
 		parser_host = host
+		if preloads := loaded.classic_script_preloads { script_loader.adopt_classic_script_preloads(preloads) }
 	}
+	checkpoint = debug_timing_checkpoint('parser_script_host', checkpoint)
 	parse_prepared_browser_navigation_document(prepared_document)
+	checkpoint = debug_timing_checkpoint('parse_html', checkpoint)
 	prepare_site_document_stylesheets(app.document)
+	checkpoint = debug_timing_checkpoint('site_document_stylesheets', checkpoint)
 	install_browser_adblock_styles_with_tokens(app.document, '', mut app.adblock_tokens) or { app.js_messages << 'Adblock styles: ${err.msg()}' }
 
 	app.animation_epoch_ns = u64(app.document.load_timing_info.navigation_start_time * 1_000_000.0)
@@ -4129,6 +4152,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 			app.history = app.history[..app.history_index + 1].clone()
 		}
 		entry := HistoryEntry{
+			youtube: loaded.youtube
 			url: loaded.url
 			markup: loaded.markup
 			content_type: loaded.content_type
@@ -4144,8 +4168,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	}
 	app.install_browser_history_listeners()
 	app.record_browser_visit(loaded)
-	app.finish_initial_ready_image_requests()
-	app.prepare_initial_document_layout(if app.viewport_width > 0 { app.viewport_width } else { initial_width }, if app.viewport_height > 0 {
+	app.prepare_initial_layout_and_images(if app.viewport_width > 0 { app.viewport_width } else { initial_width }, if app.viewport_height > 0 {
 		app.viewport_height + app.chrome_height()
 	} else {
 		initial_height
@@ -4265,7 +4288,11 @@ fn (mut app BrowserApp) navigate(address string, add_history bool) {
 		}, add_history)
 		return
 	}
-	app.install_loaded_page(loaded, add_history)
+	if add_history {
+		app.install_loaded_page(loaded, true)
+	} else {
+		app.commit_preloaded_page(loaded, false)
+	}
 }
 
 fn (mut app BrowserApp) start_pending_navigation() {
@@ -4285,6 +4312,7 @@ fn (mut app BrowserApp) poll_navigation_and_background_resources() {
 	defer { load_instruction_stage.finish() }
 	// Connection threads wake the frame loop; queue their events as tasks.
 	browserjs.poll_websocket_hosts()
+	poll_worker_font_fetches()
 	document_before_navigation := voidptr(app.document)
 	app.poll_navigation()
 	if voidptr(app.document) == document_before_navigation {
@@ -4334,7 +4362,16 @@ fn (mut app BrowserApp) reload() {
 	}
 	replaced := voidptr(app.document)
 	app.save_history_scroll_position()
-	app.navigate(app.history[app.history_index].url, false)
+	// SPA routing can change the committed document's URL without a new response.
+	// Keep its address reachable after the outgoing document's arena is retired.
+	persistent := platform.enter_persistent()
+	address := if app.document != unsafe { nil } {
+		app.document.url.serialize().clone()
+	} else {
+		app.history[app.history_index].url
+	}
+	platform.leave_persistent(persistent)
+	app.navigate(address, false)
 	app.start_history_scroll_restoration(replaced)
 }
 
@@ -4408,7 +4445,7 @@ fn (mut app BrowserApp) draw_portable_shadow(command layout.PaintCommand, page_x
 		if chromium && (app.draw_chromium_outer_shadow(command, page_x, page_y, scroll_y)
 			|| app.draw_chromium_inner_shadow(command, page_x, page_y, scroll_y)) { return }
 	}
-	bitmap := layout.rasterize_portable_shadow_with_coverage(command, f64(app.ctx.scale), chromium) or {
+	bitmap := layout.rasterize_portable_shadow_for_replay(command, f64(app.ctx.scale), chromium) or {
 		app.js_messages << 'Shadow replay: ${err.msg()}'
 		return
 	}
@@ -5259,10 +5296,7 @@ fn (mut app BrowserApp) create_image_from_resource_bytes(image_url string, bytes
 			if image := app.chromium_jpeg_yuv_image(bytes) {
 				return image
 			}
-			if bitmap := native_jpeg_bitmap(bytes) {
-				mut image := gg.Image{width: bitmap.width, height: bitmap.height,
-					nr_channels: native_bitmap_channel_marker(bitmap, false), ok: true,
-					data: bitmap.data.data}
+			if mut image := native_jpeg_paint_image(bytes) {
 				image.id = app.ctx.cache_image(image)
 				return image
 			}
@@ -5281,6 +5315,14 @@ fn (mut app BrowserApp) create_image_from_resource_bytes(image_url string, bytes
 			image.id = app.ctx.cache_image(image)
 			return image
 		}
+	}
+	if (yuv.jpeg_exif_orientation(bytes) or { 1 }) != 1 {
+		bitmap := browser_decode_raster_image_bytes(bytes)!
+		mut image := gg.Image{width: bitmap.width, height: bitmap.height, nr_channels: 4,
+			ok: true, data: bitmap.data.data, texture_filter: app.ctx.config.texture_filter}
+		if gfx.is_valid() { image.init_sokol_image() }
+		image.id = app.ctx.cache_image(image)
+		return image
 	}
 	return app.ctx.create_image_from_byte_array(bytes)
 }
@@ -5307,7 +5349,9 @@ fn (mut app BrowserApp) poll_background_resources() {
 		select {
 			resource := <-session.background_resource_results {
 				if app.background_resource_jobs > 0 { app.background_resource_jobs-- }
+				document_resource := app.background_resource_pending[resource.url] or { true }
 				app.background_resource_pending.delete(resource.url)
+				app.post_load_stylesheet_requests.delete(resource.url)
 				if resource.url in app.nonrendered_image_preloads {
 					app.nonrendered_image_preloads.delete(resource.url)
 					completed_nonrendered_images << resource.url
@@ -5327,7 +5371,7 @@ fn (mut app BrowserApp) poll_background_resources() {
 				// does; dropping it would restart its request on every paint.
 				// Decoded images have their own cache and survive response eviction.
 				app.retain_navigation_resource(resource.url, resource)
-				resource_pixels_changed = true
+				resource_pixels_changed = resource_pixels_changed || document_resource
 				if publish_browser_svg_resource(resource) || failed_previous_svg {
 					changed_svg_resources << resource.url.all_before('#')
 				}
@@ -5404,7 +5448,7 @@ fn url_set(urls []string) map[string]bool {
 	return set
 }
 
-fn (mut app BrowserApp) background_image(image_url string) ?&gg.Image {
+fn (mut app BrowserApp) background_image(image_url string, use BackgroundImageUse) ?&gg.Image {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	adblock_enabled := adblock.is_enabled()
@@ -5417,20 +5461,22 @@ fn (mut app BrowserApp) background_image(image_url string) ?&gg.Image {
 	if image_id := app.background_image_scope_ids[image_url] {
 		image := app.ctx.get_cached_image_by_idx(image_id)
 		if image.ok {
+			if !prepare_background_image_pixels(image, app.ctx.native_rendering) { return none }
 			return image
 		}
 	}
-	image := app.background_image_uncached(image_url)?
+	image := app.background_image_uncached(image_url, use)?
 	app.background_image_scope_ids[image_url.clone()] = image.id
 	return image
 }
 
-fn (mut app BrowserApp) background_image_uncached(image_url string) ?&gg.Image {
+fn (mut app BrowserApp) background_image_uncached(image_url string, use BackgroundImageUse) ?&gg.Image {
 	source_url := if app.document != unsafe { nil } { app.document.url.serialize() } else { app.address }
 	cache_key := source_url + '\n' + adblock.is_enabled().str() + '\n' + image_url
 	if image_id := app.background_image_ids[cache_key] {
 		image := app.ctx.get_cached_image_by_idx(image_id)
 		if image.ok {
+			if !prepare_background_image_pixels(image, app.ctx.native_rendering) { return none }
 			return image
 		}
 	}
@@ -5440,7 +5486,9 @@ fn (mut app BrowserApp) background_image_uncached(image_url string) ?&gg.Image {
 				&& (resource.source_url != source_url || resource.request_type != 'image') { app.resource_cache.delete(image_url) }
 		}
 		if image_url !in app.resource_cache {
-			app.request_background_resource(image_url)
+			mut jobs := []ResourceFetchJob{}
+			app.enqueue_background_resource(image_url, mut jobs, use)
+			app.start_background_resource_batch(jobs)
 			return none
 		}
 	}
@@ -5899,7 +5947,7 @@ fn (mut app BrowserApp) add_native_svg_filter_graph(filter painting.GfxFilter, t
 		}
 		x_channel := native_svg_channel(node.string_parameters['x_channel'] or { 'A' })
 		y_channel := native_svg_channel(node.string_parameters['y_channel'] or { 'A' })
-		tile_size := native_svg_turbulence_tile_size(node)
+		tile_size := native_svg_turbulence_tile_size_in_user_space(node, matrix)
 		C.native_add_svg_filter_node(node.id, kind, parameters[0], parameters[1], parameters[2], parameters[3], tile_size[0], tile_size[1], gg.rgba(node.color.r, node.color.g, node.color.b, node.color.a), mode, x_channel, y_channel)
 		unsafe {
 			if node.input_ids.len > 0 {
@@ -5983,6 +6031,20 @@ fn replaced_image_pixels_for_renderer(command &layout.PaintCommand, native_rende
 fn native_paint_leaf_opacity(command &layout.PaintCommand) f64 {
 	// A zero-opacity group suppresses every pixel. Use one to avoid dividing by zero.
 	return if command.group_opacity > 0 { command.opacity / command.group_opacity } else { 1.0 }
+}
+
+fn (app &BrowserApp) add_native_rounded_paint_clip(clip layout.PaintClip, page_x f32,
+	page_y f32, scroll_y f32) {
+	$if macos {
+		matrix := normalized_paint_transform(clip.transform)
+		radii := clip.corner_radii
+		C.native_add_corner_rounded_clip(f32(clip.rect.x), f32(clip.rect.y), f32(clip.rect.width),
+			f32(clip.rect.height), f32(radii.top_left.x), f32(radii.top_left.y),
+			f32(radii.top_right.x), f32(radii.top_right.y), f32(radii.bottom_right.x),
+			f32(radii.bottom_right.y), f32(radii.bottom_left.x), f32(radii.bottom_left.y),
+			f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]),
+			f32(matrix[5]), page_x, page_y, scroll_y, f32(app.ctx.height))
+	}
 }
 
 fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x f32, page_y f32,
@@ -6155,6 +6217,12 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 	if command.kind == 'begin_css_filter_layer' {
 		$if macos {
 			if app.ctx.native_rendering {
+				if command.clip_list != unsafe { nil } {
+					C.native_begin_clip()
+					for clip in command.clip_list.items {
+						app.add_native_rounded_paint_clip(clip, page_x, page_y, 0)
+					}
+				}
 				if filter := command.visual_layer().filter {
 					if filter.nodes.len == 0 && filter.operations.len == 1
 						&& filter.operations[0].kind in ['blur', 'drop-shadow'] {
@@ -6175,6 +6243,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 		$if macos {
 			if app.ctx.native_rendering {
 				C.native_end_css_filter_layer()
+				if command.visual_layer().filter_output_clips != unsafe { nil } {
+					C.native_end_clip()
+				}
 			}
 		}
 		return
@@ -6261,10 +6332,10 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 						}
 						if clip_index == gpu_image_ancestor_clip || clip_index == gpu_gradient_ancestor_clip
 							|| (gpu_rectangle_clip >= 0 && chromium_rectangle_clip_contains(command, clip_index)) { continue }
-						matrix := normalized_paint_transform(clip.transform)
 						if clip.is_svg_mask || clip.is_svg_content_mask {
 							app.prepare_native_svg_layer_mask(clip, page_x, page_y, f32(scroll_y), true)
 						} else if clip.is_path {
+							matrix := normalized_paint_transform(clip.transform)
 							if clip.path_data.len < layout.compatibility_clip_path_segment_stride {
 								C.native_end_clip()
 								return
@@ -6277,8 +6348,7 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 								}, f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
 							}
 						} else {
-							radii := clip.corner_radii
-							C.native_add_corner_rounded_clip(f32(clip.rect.x), f32(clip.rect.y), f32(clip.rect.width), f32(clip.rect.height), f32(radii.top_left.x), f32(radii.top_left.y), f32(radii.top_right.x), f32(radii.top_right.y), f32(radii.bottom_right.x), f32(radii.bottom_right.y), f32(radii.bottom_left.x), f32(radii.bottom_left.y), f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
+							app.add_native_rounded_paint_clip(clip, page_x, page_y, f32(scroll_y))
 						}
 					}
 				} else {
@@ -6869,7 +6939,6 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					if !gpu_clip || gpu_image_ancestor_clip >= 0 {
 						C.native_add_corner_rounded_clip(f32(clip.x), f32(clip.y), f32(clip.width), f32(clip.height), f32(radii.top_left.horizontal), f32(radii.top_left.vertical), f32(radii.top_right.horizontal), f32(radii.top_right.vertical), f32(radii.bottom_right.horizontal), f32(radii.bottom_right.vertical), f32(radii.bottom_left.horizontal), f32(radii.bottom_left.vertical), f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
 					}
-					app.set_chromium_image_resource_identity(image_data.image_url)
 					if app.draw_sampled_jpeg(command,image,image_data.image_url,draw_rect,source_rect,clip_data,matrix,
 						page_x,page_y,scroll_y,result.bitmap.scaling == .nearest_neighbor)
 						|| app.draw_sampled_jpegxl_circle(command,image,image_data.image_url,draw_rect,source_rect,clip_data,matrix,
@@ -6884,7 +6953,6 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 						page_x,page_y,scroll_y,result.bitmap.scaling == .nearest_neighbor)
 						|| app.draw_minified_webp(command,image,image_data.image_url,draw_rect,source_rect,clip_data,matrix,
 						page_x,page_y,scroll_y,result.bitmap.scaling == .nearest_neighbor) {
-						clear_chromium_image_resource_identity()
 						C.native_end_clip()
 						return
 					}
@@ -6893,7 +6961,6 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					} else {
 						0
 					}, image_clip_radii_ptr, int(gpu_image_ancestor_clip >= 0))
-					clear_chromium_image_resource_identity()
 					C.native_end_clip()
 					return
 				}
@@ -7063,7 +7130,13 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 		}
 		'draw_background_image' {
 			defer { app.flush_rounded_rect_underlay(page_x, page_y, window_height) }
-			if app.draw_chromium_svg_fractional_background(command,page_x,page_y,scroll_y) { return }
+			prepared := options.svg_background_tiles
+			has_prepared_tiles := prepared != unsafe { nil }
+			if has_prepared_tiles && svg_background_tiles_diagnostics {
+				eprintln('VOX_SVG_BACKGROUND_TILES_USED')
+			}
+			if app.draw_chromium_svg_fractional_background(command, page_x, page_y, scroll_y,
+				tiles: prepared) { return }
 			image_data := command.image()
 			if (image_data.background_svg_document != none || image_data.background_static_svg_resource != none)
 				&& !background_image_clip_intersects_viewport(command, f64(page_x), f64(page_y),
@@ -7075,7 +7148,10 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 			mut intrinsic_width := f32(image_data.image_intrinsic_width)
 			mut intrinsic_height := f32(image_data.image_intrinsic_height)
 			mut svg_natural_size := ?css.SizeWithAspectRatio(none)
-			if natural := svg_background_natural_metrics(&image_data) {
+			if has_prepared_tiles {
+				intrinsic_width = prepared.intrinsic_width
+				intrinsic_height = prepared.intrinsic_height
+			} else if natural := svg_background_natural_metrics(&image_data) {
 				svg_natural_size = natural
 				// The legacy string path also needs a concrete default size, but
 				// the typed layer below must retain the optional natural metrics.
@@ -7109,7 +7185,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 				} else { clip }
 			} else { clip }
 			mut resolved_layer := ?painting.ResolvedBackgroundLayer(none)
-			if background_data := image_data.background_layer_data {
+			if has_prepared_tiles {
+				resolved_layer = prepared.layer
+			} else if background_data := image_data.background_layer_data {
 				resolved_layer = if natural := svg_natural_size {
 					background_data.resolve_image(image_data.image_url, area, natural)
 				} else {
@@ -7166,7 +7244,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 				}
 			}
 			layer := resolved_layer or { return }
-			original_plan := painting.background_tile_plan(layer, painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, image_bounds)
+			original_plan := if has_prepared_tiles { prepared.plan } else {
+				painting.background_tile_plan(layer, painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, image_bounds)
+			}
 			plan := if snap_bitmap { chromium_background_bitmap_plan(original_plan, image_bounds) } else { original_plan }
 			// Keep the repeated primitive for tiny patterns rather than truncating
 			// their materialized tiles at the compatibility player's allocation cap.
@@ -7333,7 +7413,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					}
 					chromium_svg := app.document != unsafe { nil }
 						&& app.document.font_rendering_policy() == .chromium
-						&& chromium_svg_background_single_picture(plan, image_bounds)
+						&& (if has_prepared_tiles { prepared.single_picture } else {
+							chromium_svg_background_single_picture(plan, image_bounds)
+						})
 					replay := if chromium_svg { chromium_svg_background_replay(tile, command.transform) } else {
 						ChromiumSVGBackgroundReplay{
 							viewport_width: destination.width
@@ -7583,12 +7665,12 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					if portable_web_font_enabled {
 						if run := command.glyph_run {
 							if run.font().is_invisible { return }
-							if run.font().source_path != '' && command.glyph_orientation == .horizontal
-								&& app.draw_portable_web_font(source_command, command, page_x, page_y, scroll_y) {
-								return
-							}
-							$if linux {
-								app.draw_portable_shadow(layout.PaintCommand{...command, kind: 'draw_text_shadow', blur: 0}, page_x, page_y, scroll_y)
+							web_font := run.font().source_path != ''
+							use_retained := $if linux { true } $else { web_font }
+							// A retained run can outlive its font file. If rasterization
+							// fails, let the string renderer below use its own font.
+							if use_retained && command.glyph_orientation == .horizontal
+								&& app.draw_portable_text(source_command, command, page_x, page_y, scroll_y, web_font) {
 								return
 							}
 						}
@@ -7718,13 +7800,15 @@ fn (mut app BrowserApp) draw() {
 		app.poll_blocking_script_responses_on_deferred_frame()
 		return
 	}
-	defer { app.finish_loading_frame(frame_start) }
+	mut painted_document := false
+	defer { app.finish_loading_frame(frame_start, painted_document) }
 	preparation_instructions := processmetrics.begin_instruction_stage('frame_preparation')
 	paint_before_frame := app.paint_generation
 	app.poll_deferred_navigation_input()
 	app.prepare_frame_page_input()
 	app.poll_browser_history_page()
 	app.poll_browser_new_tab_page()
+	app.poll_youtube_player()
 	// Profile wheels enter like physical input, outside the frame's navigation
 	// work scope; inside it they would be deferred to the next frame untimed.
 	app.begin_scroll_profile_frame()
@@ -7969,6 +8053,13 @@ fn (mut app BrowserApp) draw() {
 				} else {
 					PaintLeafCanvasBounds.unprepared
 				}
+				if command.kind == 'begin_css_filter_layer' && app.page_zoom == 1
+					&& !scroll_damage.skips_index(app.paint_commands, command_index)
+					&& culling.skip_offscreen_image_filter(app.paint_commands, command_index,
+						f64(page_y), f64(window.width), f64(window.height)) {
+					app.flush_rounded_rect_underlay(0, page_y, window.height)
+					continue
+				}
 				if culling.skip_with_leaf_bounds(command, 0, f64(page_y), f64(window.width),
 					f64(window.height), bounds) {
 					if command.kind == 'draw_video' {
@@ -8123,6 +8214,10 @@ fn (mut app BrowserApp) draw() {
 				gradient_stops := if parallel_gradient_stops && has_canvas_bounds && command.kind == 'fill_gradient' {
 					canvas_bounds.gradient_stops_at(command_index)
 				} else { unsafe { &PaintGradientStops(nil) } }
+				svg_background_tiles := if parallel_svg_background_tiles && has_canvas_bounds
+					&& command.kind == 'draw_background_image' {
+					canvas_bounds.svg_background_tiles_at(command_index)
+				} else { unsafe { &SVGBackgroundTiles(nil) } }
 				$if macos && !cpuraster_freetype ? {
 					if frame_glyph_prefetch != unsafe { nil } && command.kind == 'draw_text'
 						&& command_index >= frame_glyph_prefetch_at {
@@ -8134,6 +8229,7 @@ fn (mut app BrowserApp) draw() {
 					glyph_geometry: glyph_geometry
 					screen_geometry: screen_geometry
 					gradient_stops: gradient_stops
+					svg_background_tiles: svg_background_tiles
 					// Group input needs its ordinary replay path.
 					skip_transparent_gradient: bounds == .transparent_gradient && culling.depth == 0
 				}
@@ -8259,6 +8355,7 @@ fn (mut app BrowserApp) draw() {
 	if submission_claim.installation != 0 {
 		app.stage_native_document_submission(submission_claim)
 	}
+	painted_document = !blank_canvas
 	app.finish_scroll_profile_frame()
 	processmetrics.instruction_checkpoint('frame_complete')
 	css.report_diagnostic_instruction_scopes()
@@ -8297,7 +8394,7 @@ fn (mut app BrowserApp) draw() {
 	// delaying the window.
 	app.start_pending_navigation()
 	if app.screenshot_path != '' && !app.screenshot_scheduled { app.trace_capture_readiness(paint_document) }
-	if app.screenshot_path != '' && !app.scroll_profile.enabled && !app.screenshot_scheduled && app.document != unsafe { nil } && !app.load_status.starts_with('Loading ') && app.background_resource_pending.len == 0 {
+	if app.screenshot_path != '' && !app.scroll_profile.enabled && !app.screenshot_scheduled && app.document != unsafe { nil } && !app.load_status.starts_with('Loading ') && !app.has_capture_blocking_background_resources() {
 		app.note_screenshot_initial_viewport(paint_document)
 		if !paint_document || app.screenshot_initial_viewport_pending()
 			|| !app.document_resources_ready_for_capture() || app.capture_page_wait_reason() != '' {
@@ -8352,7 +8449,7 @@ fn (app &BrowserApp) link_at_point(mouse_x f32, mouse_y f32) ?string {
 	return none
 }
 
-fn (mut app BrowserApp) handle_click(x f32, y f32) {
+fn (mut app BrowserApp) handle_click(_x f32, _y f32) {
 	if app.suppress_next_click_for_chrome {
 		app.suppress_next_click_for_chrome = false
 		return
@@ -8702,6 +8799,15 @@ fn main() {
 }
 
 fn run_browser(arguments []string) {
+	if arguments.len > 1 && arguments[1] == '--vox-emit-native-bulk-runner' {
+		if arguments.len != 3 { exit(2) }
+		name := libjs.write_native_bulk_runner_source(arguments[2]) or {
+			eprintln('Vox: could not write the LibJS bulk runner: ${err.msg()}')
+			exit(1)
+		}
+		println(name)
+		return
+	}
 	load_instruction_stage := processmetrics.begin_instruction_stage('browser_main')
 	defer { load_instruction_stage.finish() }
 	configure_browser_javascript_startup()
@@ -8709,7 +8815,9 @@ fn run_browser(arguments []string) {
 	loader.install_fetch_user_agent_provider()
 	// Dispatch the signed self-helper before browser heap/font/GUI setup.
 	if status := browserjs.run_worker_process_role(arguments) { exit(status) }
+	if status := browserjs.run_code_cache_process_role(arguments) { exit(status) }
 	if status := adblock.run_default_worker_role(arguments) { exit(status) }
+	configure_browser_javascript_heap()
 	$if macos {
 		adblock.configure_default_self_worker() or {
 			eprintln('Ladybird V: cannot configure the default filter worker: ${err.msg()}')
@@ -8724,6 +8832,8 @@ fn run_browser(arguments []string) {
 		eprintln('Vox: could not load settings: ${err.msg()}')
 		exit(1)
 	}
+	css.enable_compiled_stylesheets(os.join_path(os.dir(browsersettings.default_path()), 'compiled-css'))
+	adblock.enable_persistent_decisions(os.join_path(os.dir(browsersettings.default_path()), 'adblock-decisions'))
 	browsercookies.initialize(os.join_path(os.dir(browsersettings.default_path()), 'cookies.json')) or {
 		eprintln('Vox: could not load cookies: ${err.msg()}')
 		exit(1)
@@ -8757,8 +8867,14 @@ fn run_browser(arguments []string) {
 		options.width = restored_tab.width
 		options.height = restored_tab.height
 	}
+	hidden_screenshot_host := options.uses_hidden_screenshot_host(os.getenv('VOX_SHOW_TEST_WINDOW') == '1')
+	omit_capture_chrome := options.omits_capture_chrome(hidden_screenshot_host,
+		os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1') && os.getenv('VOX_RETAIN_HEADLESS_CAPTURE_CHROME') != '1'
 	needs_native_font_replay := !options.headless_smoke && !options.headless_layout_tree
 	$if macos {
+		if hidden_screenshot_host {
+			C.native_start_hidden_capture_connection()
+		}
 		if needs_native_font_replay {
 			C.native_prevent_app_nap()
 		}
@@ -8788,7 +8904,19 @@ fn run_browser(arguments []string) {
 	defer_remote_navigation := markup == '' && !options.headless_smoke && !options.headless_layout_tree
 	$if macos {
 		if defer_remote_navigation && (initial_url.starts_with('https://') || initial_url.starts_with('http://')) {
-			spawn prepare_initial_navigation_filter_worker()
+			spawn prepare_initial_navigation_filter_worker(initial_url)
+			if options.js_engine == .javascriptcore
+				&& browser_scripting_enabled(initial_url, options.script_policy) {
+				if configure_capture_javascript_startup(omit_capture_chrome,
+					os.getenv('VOX_RETAIN_CAPTURE_WARMUP') == '1') {
+					if script_discovery_diagnostics {
+						eprintln('Vox document capture: on-demand JavaScript bootstrap')
+					}
+				} else {
+					start_javascript_bootstrap_warmup()
+				}
+				browserjs.enable_javascript_core_preparse()
+			}
 		}
 	}
 	mut page_model := page.Page.create(1.0) or { panic(err) }
@@ -8868,6 +8996,18 @@ fn run_browser(arguments []string) {
 			runtime.close()
 			if result != '42' { panic('LibJS smoke: unexpected result ${result}') }
 			println('LibJS bytecode execution: passed')
+			if platform.js_heap_enabled() {
+				if !browserjs.has_closed_libjs_runtimes() || runtime.libjs_realm().global_object == none {
+					panic('LibJS smoke: closed realm must remain intact until idle collection')
+				}
+				app.collect_js_heap()
+				if browserjs.has_closed_libjs_runtimes() || runtime.libjs_realm().global_object != none {
+					panic('LibJS smoke: idle collection did not clear the closed realm')
+				}
+				println('LibJS idle runtime cleanup: passed')
+			} else if browserjs.has_closed_libjs_runtimes() {
+				panic('LibJS smoke: runtime cleanup queue requires the managed JavaScript heap')
+			}
 		}
 		if app.source_label == 'about:home' {
 			js_status := app.document.get_element_by_id('js-status') or {
@@ -8921,14 +9061,18 @@ fn run_browser(arguments []string) {
 		window_title: browser_window_title('')
 		bg_color: gg.rgb(232, 237, 243)
 		native_rendering: $if macos { true } $else { false }
-		init_fn: fn (mut app BrowserApp) {
-			app.initialize_native_window()
+		init_fn: fn [omit_capture_chrome] (mut app BrowserApp) {
+			app.initialize_native_window(omit_capture_chrome)
 			css.finish_user_agent_stylesheet_startup()
 			app.schedule_native_observation()
 			app.start_browser_update_check()
 		}
 		cleanup_fn: fn (mut app BrowserApp) {
 			app.cleanup_browser_tabs()
+			$if macos {
+				// Reap the process-owned filter worker after retiring the documents.
+				_ = adblock.release_unused_engine()
+			}
 		}
 		frame_fn: fn (mut app BrowserApp) {
 			app.draw_browser_tabs()
@@ -8960,7 +9104,10 @@ fn run_browser(arguments []string) {
 	disable_native_writing_tools()
 	disable_native_ui_intelligence()
 	$if macos {
-		if options.screenshot != '' || os.getenv('VOX_TEST_WINDOW') == '1' {
+		if hidden_screenshot_host {
+			C.native_prepare_hidden_capture(omit_capture_chrome
+				&& os.getenv('VOX_RETAIN_SOKOL_CAPTURE_HOST') != '1', i32(options.width), i32(options.height))
+		} else if options.screenshot != '' || os.getenv('VOX_TEST_WINDOW') == '1' {
 			C.native_prepare_test_window()
 		}
 	}

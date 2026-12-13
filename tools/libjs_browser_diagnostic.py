@@ -6,11 +6,13 @@ The native observer captures the window, or the screenshot path captures only
 the document, and quits normally. Use the memory guard with the same PID registry.
 """
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import threading
 import time
@@ -72,6 +74,9 @@ def native_reuse_errors(observed, final):
                     'compiled_executables', 'compiler_invocations']:
             if type(native.get(key)) is not int or native[key] != 0:
                 errors.append(f'{phase}: {key} must be zero')
+        mapped = native.get('mapped_batches', 0)
+        if type(mapped) is not int or mapped != 0:
+            errors.append(f'{phase}: mapped_batches must be zero')
         if native.get('last_error') != '':
             errors.append(f'{phase}: native compiler/cache error is present or unverified')
     if (isinstance(observed, dict) and isinstance(final, dict)
@@ -81,12 +86,69 @@ def native_reuse_errors(observed, final):
     return errors
 
 
+def native_lookup_only_verified(observed, final):
+    for receipt in (observed, final):
+        if not isinstance(receipt, dict) or receipt.get('engine') != 'libjs':
+            return False
+        if receipt.get('native_context_initialized') is not False:
+            return False
+        native = receipt.get('native')
+        if not isinstance(native, dict) or native.get('lookup_only') is not True or not native.get('abi'):
+            return False
+        if native.get('last_error') != '':
+            return False
+        for key in ('pending_executables', 'compiled_executables', 'compiler_invocations', 'mapped_batches'):
+            if type(native.get(key)) is not int or native[key] != 0:
+                return False
+    return observed['native']['abi'] == final['native']['abi']
+
+
+def wait_for_code_cache_helpers(executable, directory, timeout=8):
+    # Document cleanup can hand partial bytecode back to the helper. The
+    # helper can re-exec itself without the inherited-lock argument.
+    command = f'{executable} --vox-complete-code-cache-v1 {directory}'
+    expected = {command, command + ' --inherited-lock'}
+    group = str(os.getpgrp())
+    observed = set()
+    deadline = time.monotonic() + timeout
+    quiet = False
+    while time.monotonic() < deadline:
+        snapshot = subprocess.check_output(['/bin/ps', '-ww', '-axo',
+                                            'pid=,pgid=,stat=,lstart=,command='], text=True, timeout=2)
+        active = set()
+        for line in snapshot.splitlines():
+            fields = line.split(None, 8)
+            if len(fields) != 9 or fields[1] != group or fields[2].startswith('Z'):
+                continue
+            identity = (fields[0], *fields[3:8])
+            if fields[8] in expected or identity in observed:
+                active.add(identity)
+        if not active and quiet:
+            return len(observed)
+        quiet = not active
+        observed.update(active)
+        time.sleep(0.05)
+    raise RuntimeError('The private LibJS bytecode helper did not finish after browser shutdown')
+
+
+def finish_browser(process, binary, cache_directory, result):
+    if process.poll() is None:
+        process.kill()
+        result['browser_exit'] = process.wait()
+    if cache_directory is not None and cache_directory.is_dir():
+        try:
+            result['code_cache_helpers_drained'] = wait_for_code_cache_helpers(binary, cache_directory)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            result['code_cache_helper_error'] = str(error)
+
+
 def run(args):
     output, binary = args.output.resolve(), args.binary.resolve()
     archive = args.archive.resolve() if args.archive is not None else None
     capture_png = output / ('document.png' if args.document_capture else 'window.png')
     output.mkdir(exist_ok=False, parents=True)
     http_cache = output / 'http-cache'
+    profile = output / 'profile'
     http_cache.mkdir()
     replay = Replay(archive, output / 'replay') if archive is not None else None
     if replay is not None:
@@ -99,7 +161,7 @@ def run(args):
     environment = {k: v for k, v in os.environ.items()
                    if not k.startswith(('VOX_', 'LADYBIRD_', 'JSC_', 'GC_', 'DYLD_'))
                    and 'proxy' not in k.lower()}
-    environment.update(VOX_PROFILE_DIR=str(output / 'profile'),
+    environment.update(VOX_PROFILE_DIR=str(profile),
         LADYBIRD_CACHE_DIR=str(http_cache), VOX_COOKIE_FILE='', VOX_TEST_WINDOW='1',
         VOX_NATIVE_OBSERVATION_DELAY_MS=str(args.observe_ms),
         VOX_NATIVE_OBSERVATION_SCREENSHOT=str(capture_png),
@@ -118,6 +180,8 @@ def run(args):
         environment['VOX_LIBJS_NATIVE_GENERATED_CODE_CACHE'] = '1'
     if args.disable_native_cache:
         environment['VOX_LIBJS_NATIVE_CACHE'] = '0'
+    if args.native_cache_lookup_only:
+        environment['VOX_LIBJS_NATIVE_CACHE_LOOKUP_ONLY'] = '1'
     if args.frontend_cache is not None:
         environment['VOX_LIBJS_FRONTEND_CACHE'] = args.frontend_cache
     if args.native_compiler is not None:
@@ -137,6 +201,11 @@ def run(args):
             LADYBIRD_SCREENSHOT_DELAY_SECONDS=str(args.observe_ms / 1000))
         if args.ready_selector is not None:
             environment['VOX_CAPTURE_READY_SELECTOR'] = args.ready_selector
+    cache_directory = None
+    if args.engine == 'libjs' and not args.disable_native_cache:
+        cache_root = (args.native_cache.resolve() if args.native_cache is not None else
+                      profile / 'libjs-native-code')
+        cache_directory = cache_root / 'compiled-js'
     command = [str(binary), '--enable-javascript', '--js-engine=' + args.engine,
                '--window-width', '1024', '--window-height',
                '852' if args.document_capture else '880']
@@ -146,12 +215,14 @@ def run(args):
     result = dict(command=command, configuration=args.configuration,
         http_cache=dict(directory=str(http_cache),
                         policy='empty private HTTP resource cache per process',
+                        retained=args.keep_scratch,
                         initial_entries=len(list(http_cache.iterdir()))),
         imported_cookies='disabled',
         source=dict(mode='archive' if replay is not None else 'live', url=target_url,
                     response_policy='frozen response archive' if replay is not None
                     else 'current direct HTTP(S) responses; page bytes may change'),
         native_cache=environment.get('VOX_LIBJS_NATIVE_CACHE', 'profile default'),
+        native_cache_lookup_only=args.native_cache_lookup_only,
         native_compiler=environment.get('VOX_LIBJS_NATIVE_COMPILER', 'clang'),
         frontend_cache=environment.get('VOX_LIBJS_FRONTEND_CACHE', 'native-cache policy'),
         audit_interval_ms=args.audit_interval_ms,
@@ -166,10 +237,9 @@ def run(args):
         date_epoch_ms=args.date_epoch_ms,
         observer_sha256=digest(Path(__file__)), sample_after=args.sample_after,
         host_before=dict(cpu_count=os.cpu_count(), load=os.getloadavg(), unix=time.time()))
-    process = None
     try:
         # The standalone diagnostic uses the shared native libraries too.
-        with canonical_bundle_lease(ROOT / 'Build/v/Vox.app'):
+        with canonical_bundle_lease(ROOT / 'Build/v/Vox.app'), ExitStack() as browser_cleanup:
             paths = [binary, *runtime_input_paths(binary, environment),
                      *sorted((ROOT / 'Build/v').glob('*.dylib'))]
             if archive is not None:
@@ -181,6 +251,7 @@ def run(args):
             with (output / 'browser.log').open('w') as log:
                 process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                                            cwd=ROOT, env=environment)
+                browser_cleanup.callback(finish_browser, process, binary, cache_directory, result)
                 result['pid'] = process.pid
                 publish_adopted_processes(args.memory_guard_registry, [process.pid])
                 (output / 'launch.json').write_text(json.dumps(result, indent=2) + '\n')
@@ -230,6 +301,9 @@ def run(args):
                 result['native_error_count'] = audit.get('native_reported_error_count', 0)
                 result['native_error_information'] = audit.get('native_reported_error_information', [])
             result['png_present'] = capture_png.is_file()
+            if args.native_cache_lookup_only:
+                result['native_lookup_only_verified'] = native_lookup_only_verified(
+                    result.get('compiled_javascript_cache'), result.get('compiled_javascript_cache_final'))
             if args.generated_code_cache:
                 result['generated_code_cache_verified'] = all(
                     isinstance(receipt, dict)
@@ -243,19 +317,33 @@ def run(args):
                 result['native_reuse'] = dict(passed=not errors, errors=errors,
                     scope='Native cache/execution only; content, pixels and performance require separate checks')
     finally:
-        if process is not None and process.poll() is None:
-            process.kill()
-            result['browser_exit'] = process.wait()
         if replay is not None:
             replay.server.shutdown()
             replay.server.server_close()
+        if not args.keep_scratch:
+            for directory in (http_cache, profile):
+                if directory == profile and 'code_cache_helper_error' in result:
+                    continue
+                if directory.is_dir():
+                    try:
+                        shutil.rmtree(directory)
+                    except OSError as error:
+                        result.setdefault('cleanup_errors', []).append(str(error))
+        result['http_cache']['retained'] = http_cache.is_dir()
+        result['profile_retained'] = profile.is_dir()
         result['host_after'] = dict(load=os.getloadavg(), unix=time.time())
         (output / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps({key: result.get(key) for key in
         ['pid', 'browser_exit', 'document', 'counts', 'png_present', 'changed_inputs', 'http_cache',
-         'javascript_diagnostics', 'native_reuse', 'generated_code_cache_verified']}, ensure_ascii=False))
+         'javascript_diagnostics', 'native_reuse', 'native_lookup_only_verified',
+         'generated_code_cache_verified', 'code_cache_helpers_drained',
+         'code_cache_helper_error', 'cleanup_errors', 'profile_retained']}, ensure_ascii=False))
     return 0 if (result.get('browser_exit') == 0 and result.get('png_present')
                  and not result.get('changed_inputs')
+                 and 'code_cache_helper_error' not in result
+                 and 'cleanup_errors' not in result
+                 and (not args.native_cache_lookup_only
+                      or result.get('native_lookup_only_verified') is True)
                  and (not args.generated_code_cache
                       or result.get('generated_code_cache_verified') is True)
                  and (not args.require_native_reuse
@@ -270,6 +358,8 @@ def main():
     source.add_argument('--url', type=live_http_url,
                         help='Capture current direct responses, without replay or a frozen-content claim')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--keep-scratch', action='store_true',
+                        help='Keep the private profile and HTTP cache after the browser exits')
     parser.add_argument('--memory-guard-registry', type=Path, required=True)
     parser.add_argument('--engine', choices=['libjs', 'javascriptcore'], default='libjs')
     cache = parser.add_mutually_exclusive_group()
@@ -277,6 +367,8 @@ def main():
                        help='Explicit persistent cache shared by first/reopened diagnostics')
     cache.add_argument('--disable-native-cache', action='store_true',
                        help='Use the interpreter as a separate diagnostic control')
+    parser.add_argument('--native-cache-lookup-only', action='store_true',
+                        help='Run cached LibJS native code and interpret misses without native compilation')
     parser.add_argument('--native-compiler', type=Path,
                         help='Use /usr/bin/false on reopen to detect unexpected compilation')
     parser.add_argument('--frontend-cache', choices=['on', 'off'],
@@ -305,6 +397,8 @@ def main():
     parser.add_argument('--ready-selector',
                         help='Wait for this selector before a document-only capture')
     args = parser.parse_args()
+    if args.native_cache_lookup_only and (args.engine != 'libjs' or args.disable_native_cache):
+        parser.error('--native-cache-lookup-only requires LibJS with its native cache enabled')
     if args.generated_code_cache and (args.engine != 'libjs' or args.native_cache is None):
         parser.error('--generated-code-cache requires LibJS and --native-cache')
     if args.require_native_reuse and (args.engine != 'libjs' or args.native_cache is None

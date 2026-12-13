@@ -2179,6 +2179,9 @@ pub enum Keyword {
 	double_circle
 	triangle
 	sesame
+	pinch_zoom
+	block_axis
+	inline_axis
 }
 
 pub fn (keyword Keyword) is_css_wide_keyword() bool {
@@ -3119,11 +3122,16 @@ pub fn string_from_keyword(keyword Keyword) string {
 		.sesame { 'sesame' }
 		.over { 'over' }
 		.no_limit { 'no-limit' }
+		.pinch_zoom { 'pinch-zoom' }
+		.block_axis { 'block-axis' }
+		.inline_axis { 'inline-axis' }
 	}
 }
 
 pub fn keyword_from_string(input string) ?Keyword {
 	name := to_ascii_lowercase(input)
+	if name == 'block-axis' { return .block_axis }
+	if name == 'inline-axis' { return .inline_axis }
 	if name == 'mixed' { return .mixed }
 	if name == 'sideways' { return .sideways }
 	if name == 'cap' { return .cap }
@@ -5915,6 +5923,15 @@ pub fn keyword_from_string(input string) ?Keyword {
 					match name {
 						'open-quote' {
 							value = Keyword.open_quote
+							found = true
+						}
+						else {}
+					}
+				}
+				0x70 {
+					match name {
+						'pinch-zoom' {
+							value = Keyword.pinch_zoom
 							found = true
 						}
 						else {}
@@ -8940,6 +8957,31 @@ pub fn (style_value StyleValue) is_computationally_independent() bool {
 		return false
 	}
 	match style_value {
+		LengthStyleValue {
+			length := style_value.length()
+			return !length.is_font_relative() && !length.is_container_relative()
+		}
+		AngleStyleValue, ColorStyleValue, FrequencyStyleValue, IntegerStyleValue,
+		KeywordStyleValue, NumberStyleValue, PercentageStyleValue, ResolutionStyleValue,
+		TimeStyleValue {
+			return true
+		}
+		EdgeStyleValue {
+			if offset := style_value_from_optional_storage(style_value.offset_) {
+				return offset.is_computationally_independent()
+			}
+			return true
+		}
+		TupleStyleValue {
+			for maybe_value in style_value.tuple_ {
+				if value := maybe_value {
+					if !value.is_computationally_independent() {
+						return false
+					}
+				}
+			}
+			return true
+		}
 		AnchorStyleValue, AnchorSizeStyleValue {
 			// These functions locate their anchor only when used; their registered
 			// initial-value representation is independent of the target element.
@@ -8963,7 +9005,7 @@ pub fn (style_value StyleValue) is_computationally_independent() bool {
 		else {}
 	}
 
-	for token in Tokenizer.tokenize(style_value.serialize(.normal), 'UTF-8') {
+	for token in Tokenizer.tokenize_decoded(style_value.serialize(.normal)) {
 		if !token.is(.dimension) {
 			continue
 		}
@@ -9033,6 +9075,7 @@ pub fn (style_value &StyleValue) is_color_function() bool {
 
 pub fn (style_value StyleValue) absolutized(context ComputationContext) StyleValue {
 	return match style_value {
+		AngleStyleValue { style_value.absolutized(context) }
 		BackgroundSizeStyleValue { style_value.absolutized(context) }
 		BasicShapeStyleValue { style_value.absolutized(context) }
 		BorderShapeStyleValue { style_value.absolutized(context) }
@@ -9051,6 +9094,7 @@ pub fn (style_value StyleValue) absolutized(context ComputationContext) StyleVal
 		FilterValueListStyleValue { style_value.absolutized(context) }
 		FunctionStyleValue { style_value.absolutized(context) }
 		FontStyleStyleValue { style_value.absolutized(context) }
+		FrequencyStyleValue { style_value.absolutized(context) }
 		GridTrackPlacementStyleValue { StyleValue(style_value.absolutized(context)) }
 		GridTrackSizeListStyleValue { StyleValue(style_value.absolutized(context)) }
 		HSLColorStyleValue { absolutize_relative_color(style_value, context) or { StyleValue(style_value.absolutized(context)) } }
@@ -9072,16 +9116,29 @@ pub fn (style_value StyleValue) absolutized(context ComputationContext) StyleVal
 		RandomValueSharingStyleValue { style_value.absolutized(context) }
 		RatioStyleValue { style_value.absolutized(context) }
 		RectStyleValue { style_value.absolutized(context) }
+		ResolutionStyleValue { style_value.absolutized(context) }
 		RGBColorStyleValue { absolutize_relative_color(style_value, context) or { StyleValue(style_value.absolutized(context)) } }
 		ScrollbarColorStyleValue { style_value.absolutized(context) }
 		ShadowStyleValue { style_value.absolutized(context) }
 		StyleValueList { style_value.absolutized(context) }
 		SuperellipseStyleValue { style_value.absolutized(context) }
 		TextIndentStyleValue { style_value.absolutized(context) }
+		TimeStyleValue { style_value.absolutized(context) }
 		TransformationStyleValue { StyleValue(style_value.absolutized(context)) }
 		TreeCountingFunctionStyleValue { style_value.absolutized(context) }
 		TupleStyleValue { style_value.absolutized(context) }
 		else { style_value }
+	}
+}
+
+// Whether to_color() returns the same color for every resolution context:
+// absolute colors, `transparent` included. Callers can then skip building a
+// context, which resolves the element's color scheme and font metrics.
+pub fn (style_value &StyleValue) color_ignores_resolution_context() bool {
+	return match style_value {
+		ColorStyleValue { true }
+		RGBColorStyleValue { style_value.relative_origin_.len == 0 }
+		else { false }
 	}
 }
 
@@ -9231,7 +9288,7 @@ pub fn (style_value StyleValue) tokenize() []ComponentValue {
 	if style_value is UnresolvedStyleValue {
 		return style_value.tokenize()
 	}
-	return parse_component_values_for_value_logic(style_value.to_string())
+	return parse_component_values_for_value_logic(style_value.to_string_with_mode(.resolved_value))
 }
 
 // https://drafts.css-houdini.org/css-typed-om-1/#reify-as-a-cssstylevalue
@@ -10205,6 +10262,16 @@ pub fn UnresolvedStyleValue.create_with_presence(tokens []ComponentValue, presen
 	}
 }
 
+// Substitution can introduce trailing whitespace after the declaration's
+// original trim. Preserve it unless the result carries attribute taint.
+fn UnresolvedStyleValue.create_after_substitution(tokens []ComponentValue) UnresolvedStyleValue {
+	if contains_attr_tainted_value(tokens) {
+		return UnresolvedStyleValue.create_with_presence(tokens, SubstitutionFunctionsPresence{}, none)
+	}
+	source_text := serialize_a_series_of_component_values(tokens).trim_left(' \t\n\r\f')
+	return UnresolvedStyleValue.create_with_presence(tokens, SubstitutionFunctionsPresence{}, source_text)
+}
+
 pub fn (style_value UnresolvedStyleValue) serialize(mode SerializationMode) string {
 	_ = mode
 	if original_source_text := style_value.original_source_text {
@@ -11157,7 +11224,7 @@ pub fn CSSNumericValue.parse(css_text string) !CSSNumericValue {
 
 	// 1. Parse a component value from cssText and let result be the result. If result is a syntax error, throw a
 	//    SyntaxError and abort this algorithm.
-	mut parser := RuleSelectorParser.create(ParsingParams{}, css_text, 'utf-8')
+	mut parser := RuleSelectorParser.create_decoded(ParsingParams{}, css_text)
 	result := parser.parse_as_component_value() or {
 		return error('SyntaxError: Unable to parse input as a component value.')
 	}

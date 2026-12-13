@@ -30,6 +30,21 @@ fn test_root_paint_cull_retains_its_interest_rect_until_an_edge_moves_512_pixels
 	assert chromium_root_paint_cull(LayoutRect{0, 0, 1280, 800}, LayoutRect{0, 0, 1280, 600}, 2, &plan) == none
 }
 
+fn test_root_paint_cull_keeps_visible_chunks_when_scrollable_contents_are_shorter() {
+	viewport := LayoutRect{0, 0, 1200, 800}
+	result := DocumentLayoutResult{
+		paint_tree: BlockBox{scrollable_overflow: LayoutRect{0, 0, 1200, 56}}
+	}
+	contents := chromium_root_paint_contents(&result, viewport)
+	cull := chromium_root_paint_cull(viewport, contents, 1, &ChromiumRasterLayerPlan{}) or {
+		panic('missing root interest rect')
+	}
+	assert cull == viewport
+	assert chromium_paint_chunk_is_interested(ChromiumRasterChunk{
+		bounds: LayoutRect{285, 80, 702, 212}
+	}, cull)
+}
+
 fn chunk_metadata_document_markup() string {
 	return '<!doctype html><style>
 		body{margin:0;background:#090b0f}

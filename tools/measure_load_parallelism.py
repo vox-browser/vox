@@ -33,7 +33,7 @@ import threading
 import time
 
 from page_archive import Replay, load_archive
-from process_instruction_counts import RusageInfoV4
+from process_instruction_counts import CounterSampler, MacCounters, ProcessTreeCounter, RusageInfoV4
 
 ROOT = Path(__file__).resolve().parents[1]
 PNG_END_CHUNK = b'\x00\x00\x00\x00IEND\xaeB`\x82'
@@ -184,7 +184,11 @@ def run_trial(args, counters, index, label, extra_environment):
     for assignment in extra_environment:
         key, _, value = assignment.partition('=')
         env[key] = value
-    command = [str(args.vox), '--enable-javascript', '--js-engine=' + args.js_engine,
+    windowed = getattr(args, 'windowed', False)
+    if windowed:
+        env['VOX_SHOW_TEST_WINDOW'] = '1'
+    capture_flags = [] if windowed else ['--headless=screenshot']
+    command = [str(args.vox), *capture_flags, '--enable-javascript', '--js-engine=' + args.js_engine,
                '--window-width', str(args.width), '--window-height', str(args.height + 112),
                '--screenshot-viewport-height', str(args.height), '--screenshot', str(png), args.url]
     samples, lines = [], []
@@ -196,6 +200,10 @@ def run_trial(args, counters, index, label, extra_environment):
         launched, launched_unix = time.monotonic(), time.time()
         process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, start_new_session=True)
+        # Retired instructions of the browser's process tree, sampled every
+        # 20 ms so the reading before the PNG survives the browser's exit.
+        instruction_tree = ProcessTreeCounter(MacCounters(), process.pid)
+        instruction_sampler = CounterSampler(instruction_tree).__enter__()
 
         def read_log():
             with (folder / 'browser.log').open('wb') as log:
@@ -207,6 +215,7 @@ def run_trial(args, counters, index, label, extra_environment):
         reader.start()
         main = None
         png_at = None
+        png_instructions = None
         deadline = launched + args.timeout
         while process.poll() is None:
             now = time.monotonic()
@@ -225,11 +234,14 @@ def run_trial(args, counters, index, label, extra_environment):
                 samples.append((now - launched, total, threads))
             if png_at is None and png_complete(png):
                 png_at = now - launched
+                png_instructions = instruction_tree.report(snapshot=instruction_tree.snapshot_before(now))
             time.sleep(args.sample_interval)
         row['exit'] = process.wait()
         row['exit_ms'] = (time.monotonic() - launched) * 1000
         reader.join(timeout=5)
     finally:
+        if 'instruction_sampler' in locals():
+            instruction_sampler.__exit__(None, None, None)
         if process is not None and process.poll() is None:
             process.kill()
             process.wait()
@@ -248,7 +260,9 @@ def run_trial(args, counters, index, label, extra_environment):
             timings.setdefault(name, dict(reported_ms=int(value), log_received_ms=seconds * 1000))
     row.update(png_ms=png_at * 1000, png_sha256=digest(png), replayed_requests=len(requests),
                unarchived_requests=len(missing), native_timings=timings,
-               launch_to_png=summarize_samples(samples, main, 0, png_at))
+               launch_to_png=summarize_samples(samples, main, 0, png_at),
+               launch_to_png_instructions={key: value for key, value in png_instructions.items()
+                                           if key != 'processes'})
     submission = timings.get('navigation_to_first_native_layer_submission')
     if submission:
         row['launch_to_first_submission'] = summarize_samples(
@@ -302,6 +316,7 @@ def main():
                              'can otherwise be captured between two of its script phases.')
     parser.add_argument('--first-submission', action='store_true',
                         help='Also report launch to the first submitted document layer (instrumented).')
+    parser.add_argument('--windowed', action='store_true', help='Show the native test window.')
     parser.add_argument('--env', action='append', default=[], metavar='NAME=VALUE',
                         help='Extra browser environment for every trial.')
     parser.add_argument('--control-env', action='append', default=[], metavar='NAME=VALUE',
@@ -333,6 +348,7 @@ def main():
                for label, _ in variants}
     result = dict(scope=__doc__, url=args.url, viewport=[args.width, args.height],
                   js_engine=args.js_engine, screenshot_scale=args.screenshot_scale,
+                  windowed=args.windowed,
                   ready_selector=args.ready_selector,
                   variants={label: extra_environment for label, extra_environment in variants},
                   first_submission_instrumented=args.first_submission, **identity,

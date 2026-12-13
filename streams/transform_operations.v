@@ -146,6 +146,7 @@ fn initialize_transform_stream_with_start_promise(mut stream TransformStream, st
 		high_water_mark: writable_high_water_mark
 		size: writable_size
 	})!
+	stream.writable_.record_written_values_ = keep_completed_stream_writes
 	stream.writable_.owner_kind_ = .transform
 	stream.writable_.owner_ = voidptr(&stream)
 	stream.readable_ = ReadableStream.create(stream.realm_, UnderlyingSource{

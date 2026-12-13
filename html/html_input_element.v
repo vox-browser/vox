@@ -111,6 +111,10 @@ pub mut:
 	control                          &FormAssociatedElement
 	text_control                     &FormAssociatedTextControlElement
 	type_state_                      HTMLInputTypeState
+	// The :placeholder-shown state style last observed (placeholder_shown_noted).
+	placeholder_shown_styled PlaceholderShownState
+	// The validity pseudo-class state style last observed (validity_style_noted).
+	validity_styled u8
 	value_                           string
 	dirty_value_                     bool
 	// Whether the value was last changed by a user edit rather than by
@@ -372,6 +376,18 @@ pub fn (model &HTMLInputElementModel) selected_text_for_stringifier() ?string {
 	return model.text_control.selected_text_for_stringifier()
 }
 
+pub fn (model &HTMLInputElementModel) value_was_last_changed_by_user_edit() bool {
+	return model.value_last_changed_by_user_edit_
+}
+
+pub fn (mut model HTMLInputElementModel) set_value_was_last_changed_by_user_edit(value bool) {
+	if model.value_last_changed_by_user_edit_ == value { return }
+	model.value_last_changed_by_user_edit_ = value
+	model.update_validity()
+	mut node := input_element(&model).as_node()
+	node.invalidate_style(.style_change)
+}
+
 pub fn (mut model HTMLInputElementModel) set_dirty_value_flag(flag bool) {
 	model.dirty_value_ = flag
 	model.text_control.dirty_value_flag = flag
@@ -383,6 +399,7 @@ pub fn (model &HTMLInputElementModel) user_validity() bool {
 
 pub fn (mut model HTMLInputElementModel) set_user_validity(flag bool) {
 	model.user_validity_ = flag
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 }
 
 pub fn (model &HTMLInputElementModel) has_uncommitted_changes() bool {
@@ -460,6 +477,7 @@ pub fn (mut model HTMLInputElementModel) type_attribute_changed(old_state HTMLIn
 	} else if old_mode != .value && new_mode == .value {
 		model.value_ = element.get_attribute_value('value')
 		model.dirty_value_ = false
+		model.value_last_changed_by_user_edit_ = false
 	} else if old_mode != .filename && new_mode == .filename {
 		model.value_ = ''
 		model.selected_files_ = none
@@ -711,29 +729,22 @@ pub fn (mut model HTMLInputElementModel) set_checked(value bool) {
 	node.invalidate_style(.html_input_element_set_checked)
 	node.set_needs_repaint(.paint_commands)
 	model.update_validity()
-}
-
-pub fn (mut model HTMLInputElementModel) set_checked_within_group() {
-	if model.checked() {
-		return
-	}
-	model.set_checked(true)
-	if input_element(&model).get_attribute_value('name') == '' {
-		return
-	}
-	for mut other in input_models_in_same_tree(&model) {
-		if other.checked() && same_radio_group(&model, other) {
-			other.set_checked(false)
+	if model.type_state_ == .radio_button && value
+		&& input_element(&model).get_attribute_value('name') != '' {
+		for mut other in input_models_in_same_tree(&model) {
+			if other.checked() && same_radio_group(&model, other) {
+				other.set_checked(false)
+			}
 		}
 	}
 }
 
+pub fn (mut model HTMLInputElementModel) set_checked_within_group() {
+	model.set_checked(true)
+}
+
 pub fn (mut model HTMLInputElementModel) set_checked_binding(value bool) {
-	if model.type_state_ == .radio_button && value {
-		model.set_checked_within_group()
-	} else {
-		model.set_checked(value)
-	}
+	model.set_checked(value)
 }
 
 pub fn (mut model HTMLInputElementModel) set_indeterminate(value bool) {
@@ -1131,7 +1142,7 @@ fn (mut model HTMLInputElementModel) handle_range_mouse_event(event &dom.Event) 
 	if minimum > maximum {
 		return
 	}
-	position := math.round(((client_x - rect.x) / rect.width) * (maximum - minimum) + minimum)
+	position := ((client_x - rect.x) / rect.width) * (maximum - minimum) + minimum
 	value := math.max(minimum, math.min(position, maximum))
 	model.set_value_as_number(value) or { return }
 	model.user_interaction_did_change_input_value('', none)
@@ -1255,6 +1266,8 @@ pub fn (mut model HTMLInputElementModel) update_text_input_shadow_tree() {
 }
 
 pub fn (mut model HTMLInputElementModel) update_placeholder_visibility() {
+	placeholder_shown_noted(input_element(&model), model.placeholder_value() != none, mut
+		model.placeholder_shown_styled)
 	mut placeholder := model.placeholder_element_ or { return }
 	style := if model.placeholder_value() != none {
 		placeholder_style_when_visible()
@@ -1272,6 +1285,7 @@ pub fn (mut model HTMLInputElementModel) handle_maxlength_attribute() {
 pub fn (mut model HTMLInputElementModel) user_interaction_did_change_input_value(input_type string, data ?string) {
 	model.has_uncommitted_changes_ = true
 	model.user_validity_ = true
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 	model.event_counts_['input']++
 	document := input_element(&model).document()
 	event_init := dom.InputEventInit{
@@ -1296,7 +1310,7 @@ pub fn (mut model HTMLInputElementModel) did_edit_text_node(input_type string, d
 		model.value_ = model.value_sanitization_algorithm(text.data())
 	}
 	model.dirty_value_ = true
-	model.value_last_changed_by_user_edit_ = true
+	if model.value_ != old_value { model.set_value_was_last_changed_by_user_edit(true) }
 	model.text_control.dirty_value_flag = true
 	model.text_control.set_relevant_value(model.value_)
 	if model.value_ != old_value {
@@ -1919,6 +1933,7 @@ pub fn (mut model HTMLInputElementModel) did_pick_color(picked_color ?string, cl
 	if closed {
 		model.set_is_open(false)
 		model.user_validity_ = true
+		validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 		model.fire_event('change')
 	}
 }
@@ -2624,6 +2639,7 @@ pub fn (mut model HTMLInputElementModel) form_associated_element_attribute_chang
 		}
 		'value' {
 			if !model.dirty_value_ {
+				model.value_last_changed_by_user_edit_ = false
 				model.value_ = model.value_sanitization_algorithm(value or { '' })
 				model.text_control.set_relevant_value(model.value_)
 				model.update_shadow_tree()
@@ -2659,6 +2675,14 @@ pub fn (mut model HTMLInputElementModel) form_associated_element_attribute_chang
 				model.update_shadow_tree()
 			}
 			model.update_validity()
+		}
+		'size' {
+			if old_value != value {
+				if layout_node := input_element(&model).as_node().unsafe_layout_node() {
+					mut mutable_layout_node := unsafe { &dom.LayoutNode(layout_node) }
+					mutable_layout_node.set_needs_layout_update(.default_preferred_size_attribute_change)
+				}
+			}
 		}
 		else {}
 	}
@@ -2710,6 +2734,7 @@ fn html_element_cloning_steps(source &dom.Element, copy &dom.Node, subtree bool)
 pub fn (model &HTMLInputElementModel) cloned(mut copy HTMLInputElementModel, _ bool) {
 	copy.value_ = model.value_
 	copy.dirty_value_ = model.dirty_value_
+	copy.value_last_changed_by_user_edit_ = model.value_last_changed_by_user_edit_
 	copy.text_control.set_relevant_value(model.text_control.relevant_value())
 	source_input := unsafe { &dom.HTMLInputElement(model.element) }
 	mut copy_input := unsafe { &dom.HTMLInputElement(copy.element) }
@@ -2765,9 +2790,11 @@ pub fn (mut model HTMLInputElementModel) update_validity() {
 	min_length := limited_nonnegative_attribute(element, 'minlength')
 	length := i32(form_string_to_utf16(model.value()).len)
 	// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#setting-maximum-input-length-requirements:-the-maxlength-attribute
-	user_edited := model.dirty_value_ && model.value_last_changed_by_user_edit_
+	length_constraints_apply := model.type_state_ in [.text, .search, .telephone, .url, .email, .password]
+	user_edited := length_constraints_apply && model.dirty_value_ && model.value_last_changed_by_user_edit_
 	model.control.too_long_ = user_edited && max_length >= 0 && length > max_length
 	model.control.too_short_ = user_edited && model.value() != '' && min_length >= 0 && length < min_length
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 }
 
 pub fn (mut model HTMLInputElementModel) commit_pending_changes() {
@@ -2780,7 +2807,9 @@ pub fn (mut model HTMLInputElementModel) commit_pending_changes() {
 
 pub fn (mut model HTMLInputElementModel) reset() {
 	model.user_validity_ = false
+	validity_style_noted(model.control, model.user_validity_, &model.validity_styled)
 	model.dirty_value_ = false
+	model.value_last_changed_by_user_edit_ = false
 	model.value_ = model.sanitize_value(input_element(&model).get_attribute_value('value'))
 	mut input := unsafe { &dom.HTMLInputElement(model.element) }
 	input.set_checkedness(input_element(&model).has_attribute('checked'), false)
@@ -2798,6 +2827,7 @@ pub fn (mut model HTMLInputElementModel) reset_algorithm() {
 
 pub fn (mut model HTMLInputElementModel) clear() {
 	model.dirty_value_ = false
+	model.value_last_changed_by_user_edit_ = false
 	model.value_ = model.sanitize_value('')
 	mut input := unsafe { &dom.HTMLInputElement(model.element) }
 	input.set_checkedness(input_element(&model).has_attribute('checked'), false)

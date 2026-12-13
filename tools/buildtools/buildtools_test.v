@@ -95,6 +95,12 @@ fn test_frozen_flags_reject_unsealed_inputs() ! {
 	parts := parse_flags(['-I', 'source.c', '-DVALUE=1', '-Wl,-rpath,@executable_path'], os.getwd())!
 	assert parts.len == 3
 	assert parts[0].kind == 'option'
+	// The browser links libVoxLaunch as a needed, weak library.
+	libraries := parse_flags(['-Wl,-needed-lVoxLaunch', '-Wl,-weak-lVoxLaunch'], os.getwd())!
+	assert libraries.len == 2
+	mut rejected := false
+	parse_flags(['-Wl,-needed-lVoxLaunch,-dylib_file'], os.getwd()) or { rejected = true }
+	assert rejected
 }
 
 fn test_bounded_guard_completes_and_stops_timeout_and_children() ! {
@@ -172,6 +178,62 @@ fn test_queue_coalesces_explicit_backend_and_prod_requests() ! {
 	pending := load(join(state, 'request.json'))!
 	assert (pending['v_prod'] or { json.Null{} }).bool()
 	assert (pending['c_mode'] or { json.Null{} }).str() == 'single'
+}
+
+fn test_queued_build_uses_its_own_compiler_scratch_directory() ! {
+	root := fixture_repository()!
+	defer { remove(root) or {} }
+	key := 'VOX_BUILD_SCRATCH_DIR'
+	previous := os.getenv_opt(key)
+	defer {
+		if value := previous {
+			os.setenv(key, value, true)
+		} else {
+			os.unsetenv(key)
+		}
+	}
+	request_path := join(state_dir(root), 'request.json')
+	os.setenv(key, 'compiler scratch', true)
+	enqueue(root, false, '', '', '')!
+	custom := load(request_path)!
+	os.unsetenv(key)
+	enqueue(root, false, '', '', '')!
+	default_request := load(request_path)!
+	os.setenv(key, join(root, 'worker scratch'), true)
+	assert build_attempt_environment(custom)[key] == join(root, 'compiler scratch')
+	assert key !in build_attempt_environment(default_request)
+}
+
+fn test_managed_prod_request_selects_platform_c_mode() ! {
+	root := fixture_repository()!
+	defer { remove(root) or {} }
+	write_changed(join(root, 'tools/run_v_tool.sh'), '#!/bin/sh\nexit 0\n')!
+	enqueue(root, false, 'single', '1', 'c')!
+	assert rebuild_command(root, ['--request', '--backend', 'c', '--prod'])! == 0
+	request := load(join(state_dir(root), 'request.json'))!
+	assert (request['backend'] or { json.Null{} }).str() == 'c'
+	assert (request['v_prod'] or { json.Null{} }).bool()
+	expected := if os.user_os() == 'macos' { 'parallel' } else { 'single' }
+	assert (request['c_mode'] or { json.Null{} }).str() == expected
+}
+
+fn test_native_header_overlay_copies_changed_files_and_links_the_rest() ! {
+	$if macos {
+		root := temporary(os.temp_dir(), 'vox-native-header-overlay-')!
+		defer { remove(root) or {} }
+		source := join(root, 'source')
+		stage := join(root, 'stage')
+		write_changed(join(source, 'appkit/native.h'), 'original header')!
+		write_changed(join(source, 'appkit/native.v'), 'V binding')!
+		write_changed(join(source, 'ui/files.v'), 'UI module')!
+		stage_source_overlay(source, stage, ['appkit/native.h'])!
+		assert !os.is_link(join(stage, 'appkit/native.h'))
+		assert os.is_link(join(stage, 'appkit/native.v'))
+		assert os.is_link(join(stage, 'ui'))
+		write_changed(join(stage, 'appkit/native.h'), 'patched header')!
+		assert read(join(source, 'appkit/native.h'))! == 'original header'
+		assert read(join(stage, 'ui/files.v'))! == 'UI module'
+	}
 }
 
 fn test_build_tool_sources_are_pinned_before_browser_parsing() ! {
@@ -380,9 +442,10 @@ fn test_stage_compact_browser_preserves_bundle_signature_and_entitlements() ! {
 			+ 'int main(void) { return payload[0] != 90; }\n')!
 		executable := join(scratch, 'Vox')
 		checked(['clang', source, '-o', executable])!
-		stage_compact_browser(arguments(['--executable', executable, '--bundle', bundle,
-			'--entitlements', join(root_dir(), 'packaging/Vox.entitlements.plist'),
-			'--input-compressor', compressor], []string{})!)!
+		mut options := ['--executable', executable, '--bundle', bundle,
+			'--entitlements', join(root_dir(), 'packaging/Vox.entitlements.plist')]
+		if compact { options << ['--input-compressor', compressor] }
+		stage_compact_browser(arguments(options, []string{})!)!
 		remove(scratch)!
 		staged := join(binary_dir, 'Vox')
 		assert digest(helper)! == helper_digest
@@ -545,4 +608,58 @@ fn test_response_adapter_replaces_the_streaming_brotli_decoder() ! {
 	if _ := patch_response(prefix + 'brotli.decompress_with_callback(decoded, other, sink)!' + suffix) {
 		assert false
 	}
+}
+
+fn test_removal_finds_app_bundles_to_unregister() ! {
+	root := real(temporary(os.temp_dir(), 'vox-bundle-unregister-test-')!)
+	defer { remove(root) or {} }
+	stage := join(root, 'stage')
+	write_changed(join(stage, 'Vox.app/Contents/Frameworks/Helper.app/Contents/Info.plist'), 'helper')!
+	write_changed(join(stage, 'nested/Other.app/Contents/Info.plist'), 'other')!
+	write_changed(join(stage, 'smoke-profile/state.json'), '{}')!
+	write_changed(join(root, 'outside/Linked.app/Contents/Info.plist'), 'linked')!
+	os.symlink(join(root, 'outside'), join(stage, 'link'))!
+	// A bundle's own nested apps go with it; symlinked trees are not ours.
+	assert app_bundles(stage) == [join(stage, 'Vox.app'), join(stage, 'nested/Other.app')]
+	assert app_bundles(join(stage, 'missing')) == []string{}
+	remove_unregistering(stage, remove)!
+	assert !exists(stage)
+	assert exists(join(root, 'outside/Linked.app/Contents/Info.plist'))
+	retire(join(root, 'outside'), false)!
+	assert !exists(join(root, 'outside'))
+}
+
+fn test_launchservices_sweep_selects_missing_vox_records() {
+	separator := '-'.repeat(80)
+	listing_text := [
+		'BundleClass table',
+		separator,
+		'bundle id:                  Vox (0x277d4)',
+		'path:                       /gone/Build/.production-output-1/Vox.app (0x287c0)',
+		'name:                       Vox',
+		'identifier:                 org.ladybirdbrowser.vox',
+		separator,
+		'bundle id:                  Vox (0x277d5)',
+		'path:                       /live/Build/v/Vox.app (0x287c1)',
+		'identifier:                 org.ladybirdbrowser.vox',
+		separator,
+		'bundle id:                  Other (0x277d6)',
+		'path:                       /gone/Other (1).app (0x287c2)',
+		'identifier:                 com.example.other',
+		separator,
+		'bundle id:                  Vox (0x277d7)',
+		'path:                       /gone/Build/.production-output-1/Vox.app (0x287c0)',
+		'identifier:                 org.ladybirdbrowser.vox',
+		separator,
+		'bundle id:                  Vox (0x277d8)',
+		'path:                       /gone/with (0xparen)/Vox.app (0x287c3)',
+		'identifier:                 org.ladybirdbrowser.vox',
+	].join('\n')
+	assert registered_bundles(listing_text)[2] == ['/gone/Other (1).app', 'com.example.other']
+	present := fn (path string) bool { return path.starts_with('/live/') }
+	// Only missing records with Vox's identifier are swept, each path once.
+	assert stale_bundle_paths(listing_text, vox_bundle_identifier, present) == [
+		'/gone/Build/.production-output-1/Vox.app',
+		'/gone/with (0xparen)/Vox.app',
+	]
 }

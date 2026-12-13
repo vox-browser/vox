@@ -13,6 +13,7 @@ module fetch
 import dom
 import mimesniff
 import encoding.base64
+import platform
 
 // --- URL schemes (Fetch/Infrastructure/URL) ---
 
@@ -120,17 +121,17 @@ fn hex_value(ch u8) u8 {
 
 // URL percent-decoding of a string, returning the decoded bytes.
 fn percent_decode(input string) []u8 {
-	bytes := input.bytes()
-	mut output := []u8{}
+	if input.index_u8(`%`) < 0 { return input.bytes() }
+	mut output := []u8{cap: input.len}
 	mut i := 0
-	for i < bytes.len {
-		byte := bytes[i]
-		if byte != `%` || i + 2 >= bytes.len || !is_hex_digit(bytes[i + 1])
-			|| !is_hex_digit(bytes[i + 2]) {
+	for i < input.len {
+		byte := input[i]
+		if byte != `%` || i + 2 >= input.len || !is_hex_digit(input[i + 1])
+			|| !is_hex_digit(input[i + 2]) {
 			output << byte
 			i++
 		} else {
-			output << hex_value(bytes[i + 1]) * 16 + hex_value(bytes[i + 2])
+			output << hex_value(input[i + 1]) * 16 + hex_value(input[i + 2])
 			i += 3
 		}
 	}
@@ -141,40 +142,36 @@ fn percent_decode(input string) []u8 {
 pub fn process_data_url(data_url dom.URL) !DataURL {
 	// 1. Assert: dataURL's scheme is "data".
 	// 2. Let input be the URL serialization of dataURL with the fragment excluded.
-	serialized := data_url.serialize()
+	scratch := platform.begin_thread_scratch('data URL serialization')
+	defer { scratch.finish() }
+	serialized := data_url.serialize_for_read()
+	scratch.leave()
 	fragment_index := serialized.index_u8(`#`)
-	without_fragment := if fragment_index >= 0 { serialized[..fragment_index] } else { serialized }
+	without_fragment := if fragment_index >= 0 { serialized.substr_unsafe(0, fragment_index) } else { serialized }
 	// 3. Remove the leading "data:" from input.
 	mut input := without_fragment
 	if input.starts_with('data:') {
-		input = input['data:'.len..]
+		input = input.substr_unsafe('data:'.len, input.len)
 	}
 	// 4-5. Collect code points that are not "," as the MIME type.
 	comma_index := input.index_u8(`,`)
-	end := if comma_index >= 0 { comma_index } else { input.len }
-	mut mime_type := input[..end]
-	// 6. Strip leading and trailing ASCII whitespace from mimeType.
-	mime_type = mime_type.trim(' \t\n\x0c\r')
 	// 7. If there was no comma, return failure.
 	if comma_index < 0 {
 		return error('Missing a comma character')
 	}
-	// 8-9. The encoded body is the remainder after the comma.
-	encoded_body := input[comma_index + 1..]
-	// 10. Let body be the percent-decoding of encodedBody.
-	mut body := percent_decode(encoded_body)
-	// 11. If mimeType ends (case-insensitively) with ";base64" (with optional spaces), base64-decode.
+	// 6. Strip leading and trailing ASCII whitespace from mimeType.
+	mut mime_type := input[..comma_index].trim(' \t\n\x0c\r')
+	// 8-11. Borrow the encoded body. Publish only the decoded bytes.
+	encoded_body := input.substr_unsafe(comma_index + 1, input.len)
+	mut is_base64 := false
 	if mime_type.to_lower().ends_with('base64') {
 		trimmed := mime_type[..mime_type.len - 6].trim_right(' ')
 		if trimmed.ends_with(';') {
-			// isomorphic decode of body (bytes → Latin-1 string); the body is ASCII base64.
-			string_body := body.bytestr()
-			// forgiving-base64 decode (whitespace stripped).
-			body = forgiving_base64_decode(string_body)!
-			// Remove the trailing ";base64" (and spaces) from mimeType.
+			is_base64 = true
 			mime_type = trimmed[..trimmed.len - 1]
 		}
 	}
+	body := if is_base64 { decode_data_url_base64(encoded_body)! } else { percent_decode(encoded_body) }
 	// 12. If mimeType starts with ";", prepend "text/plain".
 	if mime_type.starts_with(';') {
 		mime_type = 'text/plain${mime_type}'
@@ -192,19 +189,42 @@ pub fn process_data_url(data_url dom.URL) !DataURL {
 	}
 }
 
+fn decode_data_url_base64(input string) ![]u8 {
+	if input.index_u8(`%`) < 0 { return forgiving_base64_decode(input) }
+	scratch := platform.begin_thread_scratch('data URL percent decoding')
+	defer { scratch.finish() }
+	decoded := percent_decode(input)
+	scratch.leave()
+	return forgiving_base64_decode(unsafe { tos(decoded.data, decoded.len) })
+}
+
+fn data_url_base64_whitespace(ch u8) bool {
+	return ch in [` `, `\t`, `\n`, `\x0c`, `\r`]
+}
+
 // forgiving-base64 decode: strip ASCII whitespace, then base64-decode.
 fn forgiving_base64_decode(input string) ![]u8 {
-	// Embedded fonts and images can contain hundreds of kilobytes. Growing a
-	// string for every byte retains quadratic temporary storage without GC.
+	for ch in input {
+		if data_url_base64_whitespace(ch) { return decode_data_url_base64_with_whitespace(input) }
+	}
+	return decode_data_url_base64_clean(input)
+}
+
+fn decode_data_url_base64_with_whitespace(input string) ![]u8 {
+	scratch := platform.begin_thread_scratch('data URL base64 whitespace')
+	defer { scratch.finish() }
 	mut stripped := []u8{cap: input.len}
 	for ch in input {
-		if ch != ` ` && ch != `\t` && ch != `\n` && ch != `\x0c` && ch != `\r` {
-			stripped << ch
-		}
+		if !data_url_base64_whitespace(ch) { stripped << ch }
 	}
+	scratch.leave()
+	return decode_data_url_base64_clean(unsafe { tos(stripped.data, stripped.len) })
+}
+
+fn decode_data_url_base64_clean(input string) ![]u8 {
 	// A length of exactly one more than a multiple of 4 is invalid.
-	if stripped.len % 4 == 1 {
+	if input.len % 4 == 1 {
 		return error('Invalid base64')
 	}
-	return base64.decode(stripped.bytestr())
+	return base64.decode(input)
 }

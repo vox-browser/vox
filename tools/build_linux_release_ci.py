@@ -10,9 +10,9 @@ import re
 import subprocess
 import sys
 
-V_REVISION = '5a39a4d2f31fda64e7a5ee489e2a291325babcc4'
-VC_REVISION = '99533a7cecef5d59f7bf01ee5034f24b759ce294'
-UI2_REVISION = 'f18e784d96a27991974ef8cfdd25b33830a9f067'
+V_REVISION = 'e56410795a17252decb76e8f253ff5b1431569d6'
+VC_REVISION = '35748fb7a452583e69efef0f86e60d0ba1618acf'
+UI_REVISION = 'e48e1a328f4a82eb617dde71e12e0aefd5292ecb'
 
 
 def digest(path):
@@ -54,12 +54,13 @@ def typed_json2_fields(source):
     # Keep the field's generic type explicit. Inferring this unsafe alias can
     # lower a narrow enum pointer to int*, which current Clang correctly rejects.
     old = 'mut target := unsafe { field }\n\t\t\tdecoder.decode_value(mut target)!'
+    inferred = 'unsafe {\n\t\t\t\tdecoder.decode_value(mut *field)!\n\t\t\t}'
     new = 'unsafe {\n\t\t\t\tdecoder.decode_value[F](mut *field)!\n\t\t\t}'
-    if source.count(new) == 1 and old not in source:
+    if source.count(new) == 1 and old not in source and inferred not in source:
         return source
-    if source.count(old) != 1 or new in source:
+    if source.count(old) + source.count(inferred) != 1 or new in source:
         raise RuntimeError('Unsupported JSON2 generic field decoder; update the release adapter')
-    return source.replace(old, new)
+    return source.replace(old, new).replace(inferred, new)
 
 
 def verify_package_manifest(manifest, expected_commit, architecture):
@@ -183,11 +184,11 @@ def main():
     compiler = toolchain / 'v'
     checkout('https://github.com/vlang/v.git', V_REVISION, compiler)
     checkout('https://github.com/vlang/vc.git', VC_REVISION, compiler / 'vc')
-    checkout('https://github.com/vlang/ui2.git', UI2_REVISION, toolchain / 'ui2')
+    checkout('https://github.com/vlang/ui.git', UI_REVISION, toolchain / 'ui')
     decoder = compiler / 'vlib/json2/decode.v'
     decoder.write_text(typed_json2_fields(decoder.read_text()))
     environment = dict(os.environ, VFLAGS='', V_MACOS_V3_NO_FALLBACK='1',
-                       CC=native_cc, UI2_SOURCE_DIR=str(toolchain / 'ui2'))
+                       CC=native_cc, UI2_SOURCE_DIR=str(toolchain / 'ui'))
     # Bootstrap the current frontend directly; make's legacy fallback currently
     # fails while compiling the newer compiler's typed AST array operations.
     guarded([native_cc, '-std=gnu11', '-w', '-o', compiler / 'v-seed', compiler / 'vc/v.c',
@@ -211,13 +212,14 @@ def main():
     (compiler / 'manifest.json').write_text(json.dumps(dict(
         sha256=digest(wrapper), scoped_compiler_sha256=digest(compiler / 'v'),
         bootstrap=str(compiler / 'v-seed'), vlib=str(compiler / 'vlib'))) + '\n')
-    # Old release tags stage the Linux GG compatibility files after UI2, which
-    # removes its portable clip helper. Materialize only that exact release
-    # function in the dependency overlay, without the Metal upload methods.
+    # The Linux overlay stages the standalone clip helper itself. For older
+    # tags with the helper in the Metal upload file, stage it in the dependency.
     clip_source = source / 'tools/ui2/gg_document_clip.v'
-    clip = (clip_source.read_text() if clip_source.exists() else portable_clip(
-        (source / 'tools/ui2/gg_document_image.v').read_text()))
-    (compiler / 'vlib/gg/canvas/vox_document_clip.v').write_text(clip)
+    if clip_source.exists():
+        clip = clip_source.read_text()
+    else:
+        clip = portable_clip((source / 'tools/ui2/gg_document_image.v').read_text())
+        (compiler / 'vlib/gg/canvas/vox_document_clip.v').write_text(clip)
     environment.update(V_BIN=str(wrapper))
     for key in ('VOX_MATCH_SCOPE_CC', 'VOX_MATCH_SCOPE_RECEIPT'):
         environment.pop(key, None)
@@ -232,7 +234,7 @@ def main():
     validate_package(source, reports, package, manifest, args.distribution, guarded, environment)
     (output / (architecture + '-toolchain.json')).write_text(json.dumps(dict(
         source_commit=args.expected_commit, v_revision=V_REVISION, vc_revision=VC_REVISION,
-        ui2_revision=UI2_REVISION, compiler_sha256=digest(compiler / 'v'),
+        ui_revision=UI_REVISION, compiler_sha256=digest(compiler / 'v'),
         match_scope_adapter_sha256=digest(scope_adapter),
         json2_decoder_sha256=digest(decoder),
         portable_clip_sha256=hashlib.sha256(clip.encode()).hexdigest()), indent=2) + '\n')

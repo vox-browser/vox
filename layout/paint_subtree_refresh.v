@@ -53,7 +53,7 @@ fn plan_paint_subtree_refresh(mut result DocumentLayoutResult) ?[]PaintSubtreeRe
 	mut roots := []&Node{}
 	for handle in handles {
 		changed := unsafe { &Node(voidptr(handle)) }
-		mut target := changed
+		mut target := unsafe { changed }
 		if u64(handle) !in result.box_index.last {
 			target = retained_paint_parent(result, changed) or { return none }
 		}

@@ -51,10 +51,9 @@ fn (mut function StreamAdoptionFunction) internal_call(mut vm libjs.VM, this_val
 }
 
 fn (mut host Host) stream_adoption_function(mut vm libjs.VM, binding &StreamPromiseAdoption, reject bool) libjs.Value {
-	mut object := libjs.Object.create(host.realm, host.realm.function_prototype)
-	object.class_name = 'Function'; object.native_callable = true
+	mut object := libjs.Object.create_callable(host.realm, host.realm.function_prototype, true)
 	function := &StreamAdoptionFunction{object: object, realm_: host.realm, binding: binding, reject: reject}
-	object.callable = libjs.FunctionObject(function)
+	object.set_callable(libjs.FunctionObject(function))
 	object.set_function_length(1)
 	object.set_function_name(mut vm, libjs.PropertyName.from_str(''), none)
 	return libjs.Value.from_object(object)
@@ -67,8 +66,8 @@ fn (mut host Host) adopt_stream_callback_result(mut vm libjs.VM, value libjs.Val
 	// the observable Get(value, "then"). PromiseResolve's constructor shortcut
 	// would incorrectly skip that getter on an intrinsic Promise.
 	capability := libjs.new_promise_capability(mut vm, libjs.Value.from_object(host.realm.promise_constructor_record()))!
-	libjs.call(mut vm, capability.resolve, libjs.js_undefined(), [value])!
-	mut actual := capability.promise.as_object().promise_record or { return vm.throw_error(.type_error, 'Missing intrinsic Promise state') }
+	capability.settle(mut vm, false, value)!
+	mut actual := capability.promise.as_object().exotic_object_slots().promise_record or { return vm.throw_error(.type_error, 'Missing intrinsic Promise state') }
 	mut native := webidl.create_promise_for(context)
 	if actual.state != .pending {
 		if actual.state == .rejected {

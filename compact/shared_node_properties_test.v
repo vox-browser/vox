@@ -22,6 +22,7 @@ for(const node of [first,second]){
  if(!data.get||!data.set||data.configurable||data.enumerable||data.get.name!=="read"||data.get.length!==0||value.configurable||value.enumerable)throw new Error("character descriptors");
  if(node.appendChild.name!=="appendChild"||node.appendChild.length!==1||node.ownerDocument!==document||!node.isConnected)throw new Error("method or ownership");
 }
+
 const data=Object.getOwnPropertyDescriptor(first,"data");
 if(data.get.call(second)!=="second")throw new Error("borrowed receiver");
 first.data="updated😀";second.nodeValue=null;
@@ -45,4 +46,25 @@ Object.getOwnPropertyDescriptor(first,"nodeValue").get===Object.getOwnPropertyDe
 &&first.appendChild===second.appendChild
 ')! == 'true'
 	}
+}
+
+fn test_fragment_tree_methods_follow_an_upgraded_prototype() {
+	mut document := html.parse_document('<!doctype html><main></main>')
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close(); document.finalize() }
+	mut messages := []string{}
+	run_document_javascript(document, 'about:blank', [r'
+const fragment=document.createDocumentFragment(),child=document.createTextNode("hello");
+class UpgradedFragment extends DocumentFragment {
+ appendChild(node){if(node===this)return node;return super.appendChild(node);}
+}
+Object.setPrototypeOf(fragment,UpgradedFragment.prototype);
+if(fragment.appendChild(fragment)!==fragment)throw Error("fragment must dispatch to upgraded prototype");
+fragment.appendChild(child);
+if(fragment.firstChild!==child||fragment.removeChild(child)!==child||fragment.firstChild!==null)throw Error("native mutation methods were lost");
+let rejected=false;
+try{Node.prototype.appendChild.call(fragment,fragment);}catch(error){rejected=error.name==="HierarchyRequestError";}
+if(!rejected)throw Error("native insertion must reject a cycle");
+'], runtime, mut messages)
+	assert messages == []string{}, messages.join('\n')
 }

@@ -51,13 +51,26 @@ static VoxPlatformFunctionRegistry *vox_platform_function_registry(void *source)
     // here would keep its global object alive for the lifetime of the agent.
     JSGlobalContextRef context = JSGlobalContextCreateInGroup(group, NULL);
     if (!context) return NULL;
+    // add(value, text) records a function's source text. add(value, name,
+    // true) records only its initial name: lookup then formats the text on
+    // first use, with this realm's intrinsics, exactly as an eager caller
+    // would have before page scripts ran. The first record for a function wins.
+    // No page script runs in this realm or receives its functions, so its
+    // WeakMap methods are called directly: marking calls add once per platform
+    // function, and calling captured methods through Reflect.apply instead took
+    // about twice the instructions of the rest of the marking walk.
     JSStringRef source_text = JSStringCreateWithUTF8CString(
-        "(()=>{'use strict';const sources=new WeakMap(),originals=new WeakMap(),"
-        "set=WeakMap.prototype.set,get=WeakMap.prototype.get,has=WeakMap.prototype.has,apply=Reflect.apply;return["
-        "(value,text)=>{if(!apply(has,sources,[value]))apply(set,sources,[value,text]);},"
-        "value=>apply(get,sources,[value]),"
-        "(value,original,error)=>apply(set,originals,[value,[original,error]]),"
-        "value=>apply(get,originals,[value])];})()");
+        "(()=>{'use strict';const sources=new WeakMap(),names=new WeakMap(),originals=new WeakMap(),apply=Reflect.apply,"
+        "sourceText=Function.prototype.toString,includes=String.prototype.includes,replace=String.prototype.replace,"
+        "nativeTemplate=apply(sourceText,Object.prototype.hasOwnProperty,[]);return["
+        "(value,text,lazy)=>{if(sources.has(value)||names.has(value))return;"
+        "(lazy===true?names:sources).set(value,text);},"
+        "value=>{let text=sources.get(value);if(text!==undefined||!names.has(value))return text;"
+        "text=apply(sourceText,value,[]);if(!apply(includes,text,['[native code]']))"
+        "text=apply(replace,nativeTemplate,['hasOwnProperty',names.get(value)]);"
+        "sources.set(value,text);return text;},"
+        "(value,original,error)=>originals.set(value,[original,error]),"
+        "value=>originals.get(value)];})()");
     JSValueRef exception = NULL;
     JSValueRef values = JSEvaluateScript(context, source_text, NULL, NULL, 1, &exception);
     JSStringRelease(source_text);

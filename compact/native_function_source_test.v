@@ -99,3 +99,32 @@ fn test_platform_function_source_is_native_on_error_and_ignores_name_getters() {
 	assert messages == []string{}, messages.join('\n')
 	assert runtime.evaluate_host('nativeSourceBoundary')! == 'true'
 }
+
+// The registry formats a platform function's text on first use, with the
+// initial name recorded while marking. Renaming the function first, or
+// replacing the realm's String methods, does not change that text.
+fn test_platform_function_source_formats_on_first_use_with_the_initial_name() {
+	$if !darwin {
+		return
+	}
+	mut document := html.parse_document('<!doctype html><body></body>')
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	run_document_javascript(document, 'https://native-source.test/', [r'
+ const platform=document.getElementsByTagName,native=Function.prototype.toString.call(Object.prototype.hasOwnProperty);
+ const includes=String.prototype.includes,replace=String.prototype.replace;
+ Object.defineProperty(platform,"name",{value:"renamed",configurable:true});
+ String.prototype.includes=function(){return true};
+ String.prototype.replace=function(){return "replaced"};
+ const first=Function.prototype.toString.call(platform),second=String(platform);
+ String.prototype.includes=includes;String.prototype.replace=replace;
+ globalThis.firstUseSource=[first===second,first==="function getElementsByTagName() {\n    [native code]\n}",
+  Function.prototype.toString.call(Object.prototype.hasOwnProperty)===native].join("|");
+ '], runtime, mut messages)
+	assert messages == []string{}, messages.join('\n')
+	assert runtime.evaluate_host('firstUseSource')! == 'true|true|true'
+}

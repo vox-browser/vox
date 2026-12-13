@@ -16,8 +16,8 @@ fn test_typed_array_iterators_ignore_shadowed_lengths_and_yield_keys_values_and_
 			result := iterator.next(mut vm, parent)!
 			assert !result.done && iterator.index == u64(index + 1)
 			match kind {
-				.key { assert result.value.number == f64(index) }
-				.value { assert result.value.number == f64(expected) }
+				.key { assert result.value.as_double() == f64(index) }
+				.value { assert result.value.as_double() == f64(expected) }
 				.key_and_value { assert create_list_from_array_like(mut vm, result.value,
 						unsafe { nil })! == [Value.from_i32(index),
 						Value.from_i32(expected)] }
@@ -42,7 +42,7 @@ fn test_typed_array_iterator_resize_errors_preserve_target_index_and_allow_recov
 		})!
 		mut iterator := ArrayIterator.create(vm.realm(), Value.from_object(array.object), .key,
 			parent)
-		assert iterator.next(mut vm, parent)!.value.number == 0
+		assert iterator.next(mut vm, parent)!.value.as_double() == 0
 		assert buffer.try_resize(1, true)
 		if _ := iterator.next(mut vm, parent) {
 			assert false
@@ -52,8 +52,8 @@ fn test_typed_array_iterator_resize_errors_preserve_target_index_and_allow_recov
 		assert iterator.index == 1 && !iterator.array.is_undefined()
 		assert buffer.try_resize(8, true)
 		if tracking {
-			assert iterator.next(mut vm, parent)!.value.number == 1
-			assert iterator.next(mut vm, parent)!.value.number == 2
+			assert iterator.next(mut vm, parent)!.value.as_double() == 1
+			assert iterator.next(mut vm, parent)!.value.as_double() == 2
 		}
 		assert iterator.next(mut vm, parent)!.done && iterator.array.is_undefined()
 		detach_array_buffer(mut vm, mut buffer, none)!
@@ -73,10 +73,10 @@ fn test_typed_array_iterator_shared_growth_uses_fresh_witness_and_detachment_thr
 		js_undefined())!
 	mut iterator := ArrayIterator.create(vm.realm(), Value.from_object(array.object), .value,
 		parent)
-	assert iterator.next(mut vm, parent)!.value.number == 17
+	assert iterator.next(mut vm, parent)!.value.as_double() == 17
 	assert buffer.try_resize(3, true)
-	assert iterator.next(mut vm, parent)!.value.number == 0
-	assert iterator.next(mut vm, parent)!.value.number == 0
+	assert iterator.next(mut vm, parent)!.value.as_double() == 0
+	assert iterator.next(mut vm, parent)!.value.as_double() == 0
 	assert iterator.next(mut vm, parent)!.done
 	mut detached := ArrayBufferObject.create(mut vm, vm.realm(), 1, parent)!
 	view := TypedArray.create(vm.realm(), .uint8, 1, detached, parent)

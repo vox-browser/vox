@@ -14,7 +14,7 @@ struct DatasetProperties {
 
 fn (properties &DatasetProperties) is_supported_property_name(name libjs.Utf16String) bool {
 	if properties.host.closed { return false }
-	return properties.native.supported_property_names().any(it == name.str())
+	return properties.native.is_supported_property_name(name.str())
 }
 
 fn (properties &DatasetProperties) named_property_value(name libjs.Utf16String) libjs.Value {
@@ -61,7 +61,7 @@ fn (mut host Host) wrap_dataset(element &dom.Element) libjs.Value {
 	mut object := libjs.Object.create(host.realm, host.dataset_prototype)
 	object.class_name = 'DOMStringMap'
 	properties := &DatasetProperties{ host: &host, native: html.DOMStringMap.create(element) }
-	object.legacy_platform_object = &libjs.LegacyPlatformObject{
+	object.mut_exotic_slots().legacy_platform_object = &libjs.LegacyPlatformObject{
 		named_properties:         libjs.LegacyNamedProperties(properties)
 		named_setter:             libjs.LegacyNamedPropertySetter(properties)
 		named_deleter:            libjs.LegacyNamedPropertyDeleter(properties)

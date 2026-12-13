@@ -63,7 +63,7 @@ fn test_descriptor_conversion_preserves_field_order_and_stops_at_abrupt_completi
 		if _ := to_property_descriptor(mut vm, Value.from_object(object)) {
 			assert false
 		} else {
-			assert thrown_value(err).number == 17
+			assert thrown_value(err).as_double() == 17
 		}
 		assert state.events == fields[..fields.index(stop) + 1]
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
@@ -133,7 +133,7 @@ fn test_from_property_descriptor_keeps_source_field_order_attributes_and_prototy
 		assert descriptor.writable? && descriptor.enumerable? && descriptor.configurable?
 	}
 	assert names == ['value', 'writable', 'enumerable', 'configurable']
-	assert data_object.get(mut vm, PropertyName.from_str('value'))!.number == 42
+	assert data_object.get(mut vm, PropertyName.from_str('value'))!.as_double() == 42
 	assert !data_object.get(mut vm, PropertyName.from_str('writable'))!.to_boolean()
 	getter := NativeFunction.create(mut vm, vm.realm(), none, fn (mut vm VM) !Value {
 		return Value.from_i32(42)

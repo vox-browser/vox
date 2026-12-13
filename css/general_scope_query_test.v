@@ -39,7 +39,7 @@ fn general_scope_fixture(quirks bool) GeneralScopeFixture {
 	_ = general_scope_child(document, list, 'li', {'class': 'item one'})
 	_ = general_scope_child(document, list, 'li', {'class': 'item two selected'})
 	_ = general_scope_child(document, list, 'li', {'class': 'item'})
-	svg := general_scope_child(document, second, 'svg', {})
+	svg := general_scope_child(document, second, 'svg', {'viewBox': '0 0 1 1'})
 	foreign := general_scope_child(document, svg, 'foreignObject', {})
 	_ = general_scope_child(document, foreign, 'div', {'class': 'inner'})
 	footer := general_scope_child(document, body, 'footer', {'id': 'foot'})
@@ -81,7 +81,9 @@ const general_scope_selectors = ['.pane .text', 'section > p.first, .missing .x'
 	'#main .item.selected, #nope .item', ':not(.a) > .item', 'main :is(h2, .link)', '.page > *  > section',
 	'.PANE .TEXT', '#MAIN .item', 'html body main section ul li.item.one', 'main [HREF], .b [data-STATE] li, section[data-state] svg *',
 	'.pane [href^="#"], main [class~=two]', '.note, .pane .title, .wide li',
-	'main:not(#main) p', ':root .note', 'li:first-child, li:last-child', 'p:nth-child(2n of .text) ~ a']
+	'main:not(#main) p', ':root .note', 'li:first-child, li:last-child', 'p:nth-child(2n of .text) ~ a',
+	'[data-state], [href]', 'section [viewBox], [VIEWBOX], [viewbox]', '#main [data-state] [viewBox]',
+	'[a1], [a2], [a3], [a4], [href], [data-state]', '[data-STATE] svg, [HREF]']
 
 // Every general selector list, from the document and from elements, in
 // standards and quirks mode.
@@ -97,6 +99,42 @@ fn test_general_scope_walk_equals_the_dom_walk() {
 		if !retain_general_scope_walk { assert walks_after > walks_before }
 		// Class and ID case folds only in quirks mode.
 		assert (general_scope_compare(mut fixture, '.PANE .TEXT') > 0) == quirks
+	}
+}
+
+fn test_direct_first_query_matches_the_unbucketed_walk() {
+	for quirks in [false, true] {
+		mut fixture := general_scope_fixture(quirks)
+		defer { fixture.document.finalize() }
+		walks_before, _ := general_scope_query_statistics()
+		for selector in general_scope_selectors {
+			plan := document_query_plan(fixture.document, selector) or { panic(selector) }
+			for root in fixture.roots {
+				actual := query_selector(root, selector) or { unsafe { nil } }
+				expected := query_selector_first_with_plan(root, plan) or { unsafe { nil } }
+				assert voidptr(actual) == voidptr(expected), selector
+			}
+		}
+		walks_after, _ := general_scope_query_statistics()
+		if !quirks && !retain_unbucketed_first_query && !recompute_document_query_plans {
+			assert walks_after > walks_before
+		}
+	}
+}
+
+fn test_general_query_tag_summary_uses_each_selector_subject() {
+	mut fixture := general_scope_fixture(false)
+	defer { fixture.document.finalize() }
+	selector := 'main > section p, ul:has(.selected) li, section foreignObject'
+	plan := document_query_plan(fixture.document, selector) or { panic(selector) }
+	expected_bits := dom.tag_query_bit('p') | dom.tag_query_bit('li')
+		| dom.tag_query_bit('foreignobject')
+	assert plan.subject_tag_bits == expected_bits
+	assert general_scope_compare(mut fixture, selector) > 0
+	for unprunable in ['main p, footer .note', 'main > :is(p, a)', 'main K'] {
+		fallback := document_query_plan(fixture.document, unprunable) or { panic(unprunable) }
+		assert fallback.subject_tag_bits == 0
+		_ = general_scope_compare(mut fixture, unprunable)
 	}
 }
 

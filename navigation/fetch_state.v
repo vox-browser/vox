@@ -30,7 +30,7 @@ fn (mut app BrowserApp) start_navigation_fetch(pending PendingNavigation) {
 		BrowserScriptPolicy.disabled
 	}
 	spawn fetch_page_in_background_with_scope(resolved, base, pending.generation,
-		pending.add_history, app.navigation_results, scope, policy)
+		pending.add_history, app.navigation_results, scope, policy, app.js_engine == .libjs && !app.warm_libjs)
 }
 
 fn (mut app BrowserApp) adopt_navigation_stylesheets(result NavigationResult, loaded LoadedPage) bool {
@@ -38,12 +38,13 @@ fn (mut app BrowserApp) adopt_navigation_stylesheets(result NavigationResult, lo
 	scope := app.take_navigation_fetch_scope() or { return false }
 	_ = prepare_markup_render_heap(loaded.markup, true)
 	app.pending_page_preload = PendingPagePreload{
-		loaded: loaded
+		loaded: LoadedPage{...loaded, classic_script_preloads: stylesheets.classic_scripts}
 		add_history: result.add_history
 		generation: result.generation
 		requests: scope
 		results: stylesheets.results
 		remaining: stylesheets.count
+		classic_script_urls: stylesheets.classic_script_urls
 	}
 	// Responses can already be queued. Consume them in this frame even when
 	// the worker's wake was coalesced with the main-resource wake.

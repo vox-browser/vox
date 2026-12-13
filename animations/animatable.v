@@ -90,7 +90,15 @@ fn install_document_animations_hook(mut document dom.Document) {
 		compare_animations: compare_dom_animations
 		effect_targets: animation_effect_targets_for_document
 		effects_for_style: animation_effects_for_style
+		has_relevant_animations: has_relevant_animations_for_style
 	})
+}
+
+fn has_relevant_animations_for_style(_ voidptr, target dom.AbstractElement) bool {
+	element := target.element()
+	if element.animations_animatable_handle_ == unsafe { nil } { return false }
+	animatable := unsafe { &Animatable(element.animations_animatable_handle_) }
+	return animatable.has_relevant_animations()
 }
 
 fn append_animation_effect_targets(node &dom.Node, mut result []dom.AbstractElement) {

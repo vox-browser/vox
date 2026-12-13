@@ -93,7 +93,7 @@ fn test_regex_capture_copy_clips_both_buffers_and_search_advances_empty_matches_
 	assert regex_next_search_position(3, 3) == 4
 	assert regex_next_search_position(3, 7) == 7
 	assert regex_next_search_position(0x7fffffff, 0x7fffffff) == uint(0x80000000)
-	assert regex_match_limit == 10_000_000
+	assert regex_match_limit == 100_000_000
 }
 
 fn test_regex_input_line_and_whitespace_classification_uses_exact_ecmascript_sets() {

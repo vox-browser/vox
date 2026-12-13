@@ -346,7 +346,7 @@ fn metal_service_vox_gl_fence_sync(a0 u32, a1 u32) voidptr {
 }
 
 @[export: 'vox_gl_client_wait_sync']
-fn metal_service_vox_gl_client_wait_sync(a0 voidptr, a1 u32, a2 u64) u32 {
+fn metal_service_vox_gl_client_wait_sync(a0 voidptr, a1 u32, _a2 u64) u32 {
     return metal_service_client_wait(a0,a1)
 }
 
@@ -569,7 +569,7 @@ fn metal_service_vox_gl_sampler_parameter(a0 u32, a1 u32) f32 {
 }
 
 @[export: 'vox_gl_bind_vertex_array']
-fn metal_service_vox_gl_bind_vertex_array(a0 u32, a1 i32) {
+fn metal_service_vox_gl_bind_vertex_array(a0 u32, _a1 i32) {
     mut context:=metal_service_current()
     if context==unsafe { nil } { return }
     if a0!=0 {
@@ -583,7 +583,7 @@ fn metal_service_vox_gl_bind_vertex_array(a0 u32, a1 i32) {
 }
 
 @[export: 'vox_gl_is_vertex_array']
-fn metal_service_vox_gl_is_vertex_array(a0 u32, a1 i32) i32 {
+fn metal_service_vox_gl_is_vertex_array(a0 u32, _a1 i32) i32 {
     context:=metal_service_current()
     if context==unsafe { nil } || a0==0 { return 0 }
     if object:=context.objects[a0] { return i32(object.kind in [6,7] && object.created && !object.deleted) }
@@ -691,7 +691,7 @@ fn metal_service_vox_gl_buffer_data(a0 u32, a1 i64, a2 voidptr, a3 u32) {
     if a2 != unsafe { nil } && a1 > 0 { buffer.write(0,unsafe { (&u8(a2)).vbytes(int(a1)) }) or { buffer.close(); metal_service_error(out_of_memory); return } }
     old := object.gpu_buffer
     object.gpu_buffer = buffer; object.usage = a3
-    if old != unsafe { nil } { mut retired := old; retired.close(); unsafe { free(retired) } }
+    if old != unsafe { nil } { mut retired := unsafe { old }; retired.close(); unsafe { free(retired) } }
 }
 
 @[export: 'vox_gl_buffer_sub_data']
@@ -809,7 +809,7 @@ fn metal_service_vox_gl_vertex_attrib_enable(a0 u32, a1 i32) {
 }
 
 @[export: 'vox_gl_vertex_attrib_divisor']
-fn metal_service_vox_gl_vertex_attrib_divisor(a0 u32, a1 u32, a2 i32) {
+fn metal_service_vox_gl_vertex_attrib_divisor(a0 u32, a1 u32, _a2 i32) {
     mut context:=metal_service_current()
     if context==unsafe { nil } || !context.valid_vertex(a0) { return }
     mut vao:=context.vao();vao.attributes[int(a0)].divisor=a1
@@ -828,13 +828,13 @@ fn metal_service_vox_gl_draw_elements(a0 u32, a1 i32, a2 u32, a3 i64) {
 }
 
 @[export: 'vox_gl_draw_arrays_instanced']
-fn metal_service_vox_gl_draw_arrays_instanced(a0 u32, a1 i32, a2 i32, a3 i32, a4 i32) {
+fn metal_service_vox_gl_draw_arrays_instanced(a0 u32, a1 i32, a2 i32, a3 i32, _a4 i32) {
     mut context:=metal_service_current()
     if context!=unsafe { nil } { context.draw(a0,int(a1),int(a2),int(a3),false,0,0,none) }
 }
 
 @[export: 'vox_gl_draw_elements_instanced']
-fn metal_service_vox_gl_draw_elements_instanced(a0 u32, a1 i32, a2 u32, a3 i64, a4 i32, a5 i32) {
+fn metal_service_vox_gl_draw_elements_instanced(a0 u32, a1 i32, a2 u32, a3 i64, a4 i32, _a5 i32) {
     mut context:=metal_service_current()
     if context!=unsafe { nil } { context.draw(a0,0,int(a1),int(a4),true,a2,a3,none) }
 }
@@ -987,7 +987,7 @@ fn metal_service_vox_gl_copy_tex_sub_image2d(a0 u32, a1 i32, a2 i32, a3 i32, a4 
 }
 
 @[export: 'vox_gl_draw_buffers']
-fn metal_service_vox_gl_draw_buffers(a0 i32, a1 &u32, a2 i32) {
+fn metal_service_vox_gl_draw_buffers(a0 i32, a1 &u32, _a2 i32) {
     mut context:=metal_service_current()
     if context!=unsafe { nil } { context.set_draw_buffers(int(a0),a1) }
 }

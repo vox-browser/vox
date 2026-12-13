@@ -81,8 +81,8 @@ pub struct SmoothScrollAnimation {
 	kind_               ScrollAnimationKind = .smooth_scroll
 }
 
-const scroll_speed_in_pixels_per_second = 1000.0
-const maximum_scroll_duration_in_seconds = 0.2
+const smooth_scroll_duration_divisor = 60.0
+const maximum_smooth_scroll_duration_in_seconds = 1.5
 const momentum_distance_share_per_frame = 0.92
 const momentum_frame_duration_in_seconds = 0.016
 const maximum_momentum_duration_in_seconds = 5.0
@@ -103,7 +103,7 @@ pub fn new_smooth_scroll_animation(start_offset painting.Point, destination_offs
 	duration := if kind == .momentum {
 		momentum_frames_for_distance(distance) * momentum_frame_duration_in_seconds
 	} else {
-		math.min(distance / scroll_speed_in_pixels_per_second, maximum_scroll_duration_in_seconds)
+		math.min(math.sqrt(math.max(math.abs(horizontal_distance), math.abs(vertical_distance))) / smooth_scroll_duration_divisor, maximum_smooth_scroll_duration_in_seconds)
 	}
 	return SmoothScrollAnimation{
 		start_offset_: start_offset
@@ -131,9 +131,9 @@ pub fn (animation SmoothScrollAnimation) sample(elapsed_seconds f64) SmoothScrol
 		(1.0 - math.pow(momentum_distance_share_per_frame, frames_elapsed)) / (1.0 - math.pow(momentum_distance_share_per_frame, frames))
 	} else {
 		css.CubicBezierEasingFunction{
-			x1: 0.42
+			x1: 0.4
 			y1: 0
-			x2: 0.58
+			x2: 0
 			y2: 1
 		}.evaluate_at(progress, false)
 	}

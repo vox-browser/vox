@@ -13,7 +13,16 @@ fn test_idle_paint_page_trim_keeps_live_scenes_and_trees_and_refills_spares() {
 	mut document := dom.Document.create(dom.url_about_blank())
 	document.enable_native_storage()
 	enable_native_paint_tree_storage(document)
-	mut result := &DocumentLayoutResult{document:document}
+	mut index := platform.new_arena('idle paint index fixture')
+	warm_index := index.enter()
+	warm_index_bytes := []u8{len: 200 * 1024, init: 51}
+	assert warm_index_bytes[0] == 51
+	index.leave(warm_index)
+	index.reset()
+	index_entry := index.enter()
+	index_bytes := []u8{len: 64 * 1024, init: 19}
+	index.leave(index_entry)
+	mut result := &DocumentLayoutResult{document:document, box_index_arena:index}
 	mut pool := result.scene_pool_()
 	mut live_scene := pool.acquire()
 	result.scene = live_scene
@@ -47,11 +56,23 @@ fn test_idle_paint_page_trim_keeps_live_scenes_and_trees_and_refills_spares() {
 	spare_tree.release()
 	scene_usage := live_scene.arena.usage()
 	tree_usage := live_tree.arena.usage()
+	index_usage := index.usage()
+	index_tail := voidptr(uint(index_bytes.data) + uint(index_bytes.len))
+	if !platform.arenas_poisoned() {
+		assert C.vox_arena_test_unused_resident_bytes(index_tail, 64 * 1024) > 0
+	}
 	trim_spare_paint_pages(result)
 	assert live_scene.arena.usage().used == scene_usage.used
 	assert live_scene.arena.usage().capacity == scene_usage.capacity
 	assert live_tree.arena.usage().used == tree_usage.used
 	assert live_tree.arena.usage().capacity == tree_usage.capacity
+	assert index.usage().used == index_usage.used && index.usage().capacity == index_usage.capacity
+	assert index_bytes[0] == 19 && index_bytes[index_bytes.len - 1] == 19
+	$if prealloc {
+		if !keep_idle_layout_arena_tails {
+			assert C.vox_arena_test_unused_resident_bytes(index_tail, 64 * 1024) == 0
+		}
+	}
 	assert C.vox_arena_test_unused_resident_bytes(voidptr(uint(live_bytes.data) + uint(live_bytes.len)), 64 * 1024) == 0
 	assert C.vox_arena_test_unused_resident_bytes(voidptr(uint(live_tree_bytes.data) + uint(live_tree_bytes.len)), 64 * 1024) == 0
 	assert live_bytes[0] == 23 && live_bytes[live_bytes.len - 1] == 23

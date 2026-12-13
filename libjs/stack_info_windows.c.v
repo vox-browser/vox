@@ -1,5 +1,8 @@
 module libjs
 
+// Vox requires Windows 10. MSYS2's MINGW64 headers default to Windows 7
+// (0x601), which hides Windows 8's GetCurrentThreadStackLimits.
+#flag windows -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00
 #include <windows.h>
 
 fn C.GetCurrentThreadStackLimits(low &uint, high &uint)

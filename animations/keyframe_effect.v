@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Translation of Libraries/LibWeb/Animations/KeyframeEffect.{h,cpp}.
+@[has_globals]
 module animations
 
 import css
@@ -254,6 +255,7 @@ pub fn (mut effect KeyframeEffect) set_pseudo_element(value ?string) ! {
 }
 
 pub fn (effect &KeyframeEffect) composite_for_bindings() CompositeOperation {
+	effect.update_style_if_needed()
 	return effect.composite_
 }
 
@@ -502,7 +504,7 @@ fn (mut effect KeyframeEffect) install_processed_keyframes(input []BaseKeyframe)
 			effect.target_custom_properties_[name] = true
 		}
 		offset := keyframe.computed_offset or { continue }
-		set.keyframes_by_key[u64(offset * 100_000.0)] = resolved
+		set.keyframes_by_key[u64(css.keyframe_key_for_offset(offset))] = resolved
 	}
 	generate_initial_and_final_frames(mut set, effect.target_properties_)
 	generate_initial_and_final_custom_frames(mut set, effect.target_custom_properties_)
@@ -597,7 +599,7 @@ pub fn (effect &KeyframeEffect) retained_compositor_animations() []compositor.Vi
 }
 
 pub fn (mut effect KeyframeEffect) set_retained_compositor_animations(values []compositor.VisualAnimation) {
-	effect.retained_compositor_animations_ = values.clone()
+	effect.retained_compositor_animations_ = values.map(it.normalized_transforms())
 }
 
 pub fn (mut effect KeyframeEffect) clear_retained_compositor_animations() {
@@ -695,7 +697,12 @@ pub fn (mut effect KeyframeEffect) set_compositor_keyframe_value_cache(target_ki
 			effect.compositor_filter_keyframe_value_cache_ = cache
 		}
 		.transform {
-			effect.compositor_transform_keyframe_value_cache_ = cache
+			if value := cache {
+				effect.compositor_transform_keyframe_value_cache_ = CompositorKeyframeValueCache{
+					...value
+					values: compositor.normalize_transform_keyframe_values(value.values)
+				}
+			} else { effect.compositor_transform_keyframe_value_cache_ = none }
 		}
 	}
 }

@@ -5,7 +5,7 @@ module libjs
 fn property_name_identity(key PropertyName) string {
 	if key.is_symbol() { return 'y:${voidptr(key.as_symbol())}' }
 	if key.is_number() { return 'n:${key.number}' }
-	return 's:${key.as_string().data}'
+	return 's:${key.as_string().as_slice()}'
 }
 
 // Runtime/ProxyObject.cpp 10.5.11. Preserve trap order rather than applying

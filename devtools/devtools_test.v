@@ -1,7 +1,7 @@
 module devtools
 
 import dom
-import ui2
+import ui
 
 const html_namespace = 'http://www.w3.org/1999/xhtml'
 
@@ -280,7 +280,7 @@ fn test_shorten_collapses_whitespace() {
 	assert shorten('abcdef', 3) == 'abc…'
 }
 
-fn find_element(element ui2.Element, id string) ?ui2.Element {
+fn find_element(element ui.Element, id string) ?ui.Element {
 	if element.id == id {
 		return element
 	}
@@ -296,7 +296,7 @@ fn test_elements_declare_tree_sidebar_and_editor() {
 	s := sample()
 	mut tools := opened(s)
 	tools.picking = true
-	pane := tools.elements(ui2.rect(0, 500, 1000, 300))
+	pane := tools.elements(ui.rect(0, 500, 1000, 300))
 	assert pane.id == 'devtools'
 	picker := find_element(pane, 'devtools-pick') or { panic('picker') }
 	assert picker.action_id == 'devtools:pick' && picker.accessibility_value == 'on'
@@ -312,7 +312,7 @@ fn test_elements_declare_tree_sidebar_and_editor() {
 	tools.select(node_id(s.main))
 	assert tools.sidebar == .styles
 	tools.sidebar = .attributes
-	pane2 := tools.elements(ui2.rect(0, 500, 1000, 300))
+	pane2 := tools.elements(ui.rect(0, 500, 1000, 300))
 	class_field := find_element(pane2, attribute_value_id(node_id(s.main), 1)) or { panic('class field') }
 	assert class_field.text == 'card wide'
 	assert class_field.submit_id == action('attr-set', node_id(s.main), 'class')
@@ -321,7 +321,7 @@ fn test_elements_declare_tree_sidebar_and_editor() {
 	assert crumbs.children.len == 3
 	assert tools.begin_edit(node_id(s.comment), .text)
 	tools.rebuild(s.document)
-	pane3 := tools.elements(ui2.rect(0, 500, 1000, 300))
+	pane3 := tools.elements(ui.rect(0, 500, 1000, 300))
 	editor := find_element(pane3, editor_id) or { panic('editor') }
 	assert editor.text == ' note '
 	assert find_element(pane3, 'devtools-editor-apply') != none
@@ -371,7 +371,7 @@ fn test_styles_tab_shows_editable_author_rules_and_read_only_user_agent_rules() 
 	s := sample()
 	mut tools := styled_tools(s)
 	id := node_id(s.main)
-	pane := tools.elements(ui2.rect(0, 500, 1000, 400))
+	pane := tools.elements(ui.rect(0, 500, 1000, 400))
 	tab := find_element(pane, 'devtools-sidebar-tab-styles') or { panic('styles tab') }
 	assert tab.accessibility_value == 'selected'
 	assert tab.action_id == action('sidebar', 0, 'styles')
@@ -395,7 +395,7 @@ fn test_computed_tab_shows_box_model_and_filtered_values() {
 	mut tools := styled_tools(s)
 	tools.sidebar = .computed
 	tools.computed_filter = 'margin'
-	pane := tools.elements(ui2.rect(0, 500, 1000, 400))
+	pane := tools.elements(ui.rect(0, 500, 1000, 400))
 	size := find_element(pane, 'devtools-box-size') or { panic('box size') }
 	assert size.text == '300 × 40'
 	top := find_element(pane, 'devtools-box-margin-top') or { panic('margin top') }
@@ -408,7 +408,7 @@ fn test_computed_tab_shows_box_model_and_filtered_values() {
 	assert find_element(pane, 'devtools-computed-name-1') == none
 	// Non-elements keep their text editor whichever tab is chosen.
 	tools.select(node_id(s.comment))
-	comment_pane := tools.elements(ui2.rect(0, 500, 1000, 400))
+	comment_pane := tools.elements(ui.rect(0, 500, 1000, 400))
 	assert find_element(comment_pane, 'devtools-edit-text') != none
 }
 
@@ -469,7 +469,7 @@ fn test_console_panel_lists_messages_and_prompt() {
 	tools.add_console(.input, '1 + 1')
 	tools.add_console(.result, '2')
 	tools.add_console(.error, 'Uncaught ReferenceError: nope')
-	pane := tools.elements(ui2.rect(0, 500, 1000, 300))
+	pane := tools.elements(ui.rect(0, 500, 1000, 300))
 	assert find_element(pane, tree_id) == none
 	assert find_element(pane, 'devtools-sidebar-pane') == none
 	list := find_element(pane, console_list_id) or { panic('console list') }
@@ -485,7 +485,7 @@ fn test_console_panel_lists_messages_and_prompt() {
 	assert !clear.hidden
 	assert tools.console_content_height(1000) == 2 + 3 * 21
 	tools.panel = .elements
-	elements_pane := tools.elements(ui2.rect(0, 500, 1000, 300))
+	elements_pane := tools.elements(ui.rect(0, 500, 1000, 300))
 	assert find_element(elements_pane, console_list_id) == none
 	assert (find_element(elements_pane, 'devtools-console-clear') or { panic('clear') }).hidden
 }
@@ -512,7 +512,7 @@ fn test_search_finds_markup_text_and_selector_matches() {
 	assert tools.search_step(true) && tools.selected == node_id(s.image)
 	assert tools.search_step(false) && tools.selected == node_id(s.empty)
 	tools.rebuild(s.document)
-	pane := tools.elements(ui2.rect(0, 500, 1000, 300))
+	pane := tools.elements(ui.rect(0, 500, 1000, 300))
 	assert find_element(pane, 'devtools-breadcrumbs') == none
 	bar := find_element(pane, search_id) or { panic('search field') }
 	assert bar.text == 'note' && bar.submit_id == action('search-next', 0, '')
@@ -523,5 +523,5 @@ fn test_search_finds_markup_text_and_selector_matches() {
 	assert tools.search_status() == 'No matches' && !tools.search_step(true)
 	tools.close_search()
 	assert !tools.search_open && tools.search_status() == ''
-	assert find_element(tools.elements(ui2.rect(0, 500, 1000, 300)), 'devtools-breadcrumbs') != none
+	assert find_element(tools.elements(ui.rect(0, 500, 1000, 300)), 'devtools-breadcrumbs') != none
 }

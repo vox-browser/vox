@@ -30,6 +30,7 @@ fn (mut app BrowserApp) handle_page_character(code u32) {
 	defer { navigation_work.finish() }
 	target := app.prepare_page_editing_target() or { return }
 	if !page.dispatch_editing_beforeinput(app.document, dom.input_type_insert_text, rune(code).str()) { return }
+	if !page.dispatch_editing_text_input(app.document, rune(code).str()) { return }
 	target.defer_cursor_scroll(true)
 	target.handle_insert(dom.input_type_insert_text, rune(code).str())
 	target.defer_cursor_scroll(false)

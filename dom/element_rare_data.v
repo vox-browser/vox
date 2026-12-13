@@ -14,7 +14,7 @@ mut:
 struct ElementRareStyleData {
 mut:
 	element_reference_pseudo_elements       map[int]&Element
-	css_defined_animations                  map[int]map[string]&CSSAnimation_
+	css_defined_animations                  map[int][]CSSDefinedAnimationEntry
 	element_specific_css_random_base_values map[string]f64
 }
 

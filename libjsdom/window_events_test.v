@@ -72,7 +72,7 @@ fn test_cached_window_listener_executes_in_a_fresh_vm_with_compiler_disabled() {
 		window_event_eval(mut vm, 'var received=0;window.addEventListener("pageshow",function(e){if(this===window&&e.currentTarget===window)received++},{once:true})')!
 		target := unsafe { &dom.EventTarget(document.get_window()?) }
 		dom.EventDispatcher.dispatch(target, dom.Event.create('pageshow', dom.EventInit{}), false)
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('received'))!.number == 1
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('received'))!.as_double() == 1
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }

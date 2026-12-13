@@ -3,7 +3,7 @@ module libjs
 
 // Generator.cpp / Rust generate_yield_expression. A generator owns its saved
 // frame rather than holding a reservation in the bounded interpreter stack.
-enum GeneratorState { suspended_start suspended_yield executing completed }
+enum GeneratorState { suspended_start suspended_yield executing awaiting_return completed }
 enum GeneratorResumeKind { normal return_ throw_ }
 
 @[heap]
@@ -13,6 +13,7 @@ mut:
 	function ?&ECMAScriptFunction
 	state GeneratorState
 	context ?&ExecutionContext
+	async_queue ?&AsyncGeneratorQueue
 }
 
 fn (mut execution GeneratorExecution) suspend(mut frame ExecutionContext, state GeneratorState) {
@@ -41,7 +42,7 @@ fn (mut execution GeneratorExecution) resume(mut vm VM, value Value, kind Genera
 		return Value.from_object(create_iterator_result_object(vm.realm(), if kind == .return_ { value } else { js_undefined() }, true, vm.realm().object_prototype))
 	}
 	execution.state = .executing
-	returned := execution.resume_frame(mut vm, value, kind) or {
+	returned := execution.resume_frame(mut vm, value, kind, none) or {
 		execution.state = .completed
 		execution.context = none
 		return err
@@ -56,34 +57,36 @@ fn (mut execution GeneratorExecution) resume(mut vm VM, value Value, kind Genera
 	return Value.from_object(create_iterator_result_object(vm.realm(), returned, done, vm.realm().object_prototype))
 }
 
-fn (mut execution GeneratorExecution) resume_frame(mut vm VM, value Value, kind GeneratorResumeKind) !Value {
-	saved := execution.context or { return error('Generator has no suspended frame') }
-	executable := saved.executable or { return error('Generator has no executable') }
+fn (mut execution GeneratorExecution) resume_frame(mut vm VM, value Value, kind GeneratorResumeKind, awaited ?AsyncGeneratorAwaitResult) !Value {
+	mut frame := execution.context or { return error('Generator has no suspended frame') }
+	executable := frame.executable or { return error('Generator has no executable') }
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()
-	mut frame := stack.allocate(executable.registers_and_locals_count, executable.constants, saved.argument_count) or {
+	if !stack.attach_suspended_frame(mut frame, executable) {
 		return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
 	}
 	defer { stack.deallocate(mark) }
-	offset, id := frame.stack_offset, frame.frame_id
-	unsafe { *frame = *saved }
-	frame.stack_offset = offset
-	frame.frame_id = id
-	frame.stack_allocated = true
 	frame.generator_resuming = true
-	frame.generator_resume_kind = kind
-	frame.generator_resume_value = value
+	frame.yield_is_await = false
+	if settlement := awaited {
+		frame.async_resume_value = settlement.value
+		frame.async_resume_rejected = settlement.rejected
+	} else {
+		frame.generator_resume_kind = kind
+		frame.generator_resume_value = value
+	}
 	frame.yield_continuation = no_yield_continuation
 	execution.context = none
 	vm.push_execution_context_checked(mut frame)!
 	defer { vm.pop_current_context() }
-	return vm.run_executable(mut frame, executable, saved.program_counter, ExecutionLimits{})
+	return vm.run_executable(mut frame, executable, frame.program_counter, ExecutionLimits{})
 }
 
 fn (mut generator BytecodeGenerator) yield_expression(mut vm VM, expression &Expression) !Operand {
-	if !generator.generator_function { return generator.unsupported('yield outside a synchronous generator') }
-	value := if argument := expression.kind.argument { generator.expression(mut vm, argument)! } else { generator.constant(js_undefined()) }
+	if !generator.generator_function { return generator.unsupported('yield outside a generator') }
+	mut value := if argument := expression.kind.argument() { generator.expression(mut vm, argument)! } else { generator.constant(js_undefined()) }
 	if expression.kind.is_yield_from { return generator.yield_from_expression(mut vm, value) }
+	if generator.async_generator_function { value = generator.emit_await(value) }
 	generator.emit(Instruction{op: .yield_value, lhs: value})
 	received := generator.temporary()
 	kind := generator.temporary()

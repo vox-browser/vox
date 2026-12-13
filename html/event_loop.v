@@ -93,6 +93,7 @@ fn init() {
 	}
 	html_main_thread_event_loop = EventLoop.create(.window)
 	dom.install_element_cloning_steps(html_element_cloning_steps)
+	dom.install_picture_source_image_update_steps(html_picture_source_update_image)
 	html_broadcast_channel_repository = BroadcastChannelRepository.create()
 	css.install_css_fetch_client_provider(css_fetch_client_for_document)
 	css.install_font_loading_task_provider(font_loading_task_for_document)
@@ -170,10 +171,21 @@ pub fn (task &Task) execute() {
 		.timer_task { 'html_timer_task' }
 		.rendering { 'html_rendering_task' }
 		.posted_message { 'html_posted_message_task' }
+		.microtask { 'html_microtask' }
+		.dom_manipulation { 'html_dom_manipulation_task' }
+		.javascript_engine { 'html_javascript_engine_task' }
+		.intersection_observer { 'html_intersection_observer_task' }
+		.performance_timeline { 'html_performance_timeline_task' }
+		.font_loading { 'html_font_loading_task' }
 		else { 'html_other_task' }
 	})
 	defer { load_instruction_stage.finish() }
 	if task.is_permanently_unrunnable() { task.cancel(); return }
+	// Response bodies, decoded sources and stream chunks that networking
+	// tasks copy are dead once consumed: allocate them, like JavaScript's,
+	// from the collected heap instead of the never-reset base arena.
+	js_heap := if task.source == .networking { platform.js_heap_enter() } else { 0 }
+	defer { platform.js_heap_leave(js_heap) }
 	defer { task.cancel() }
 	task.steps()
 }
@@ -260,12 +272,14 @@ pub:
 @[heap]
 pub struct TaskQueue {
 mut:
-	event_loop &EventLoop = unsafe { nil }
-	tasks      []&Task
+	event_loop       &EventLoop = unsafe { nil }
+	tasks            []&Task
+	idle_tasks       []&Task
+	last_added_task_ ?&Task
 }
 
 pub fn (queue &TaskQueue) is_empty() bool {
-	return queue.tasks.len == 0
+	return queue.tasks.len == 0 && queue.idle_tasks.len == 0
 }
 
 pub fn (mut queue TaskQueue) add(task &Task) {
@@ -277,8 +291,21 @@ pub fn (mut queue TaskQueue) add(task &Task) {
 			return
 		}
 	}
-	queue.tasks << task
+	queue.last_added_task_ = task
+	if task.source == .idle_task {
+		queue.idle_tasks << task
+	} else {
+		queue.tasks << task
+	}
 	queue.event_loop.schedule()
+}
+
+fn (mut queue TaskQueue) forget_last_added_task(task &Task) {
+	if last_added := queue.last_added_task_ {
+		if voidptr(last_added) == voidptr(task) {
+			queue.last_added_task_ = none
+		}
+	}
 }
 
 pub fn (queue &TaskQueue) has_runnable_tasks() bool {
@@ -289,6 +316,11 @@ pub fn (queue &TaskQueue) has_runnable_tasks() bool {
 		if queue.event_loop.running_rendering_task && task.source == .rendering {
 			continue
 		}
+		if task.is_runnable() {
+			return true
+		}
+	}
+	for task in queue.idle_tasks {
 		if task.is_runnable() {
 			return true
 		}
@@ -317,11 +349,29 @@ pub fn (mut queue TaskQueue) take_first_runnable() ?&Task {
 			continue
 		}
 		if task.is_runnable() {
+			queue.forget_last_added_task(task)
 			queue.tasks.delete(index)
 			return task
 		}
 		if task.is_permanently_unrunnable() {
+			queue.forget_last_added_task(task)
 			queue.tasks.delete(index)
+			task.cancel()
+			continue
+		}
+		index++
+	}
+	index = 0
+	for index < queue.idle_tasks.len {
+		task := queue.idle_tasks[index]
+		if task.is_runnable() {
+			queue.forget_last_added_task(task)
+			queue.idle_tasks.delete(index)
+			return task
+		}
+		if task.is_permanently_unrunnable() {
+			queue.forget_last_added_task(task)
+			queue.idle_tasks.delete(index)
 			task.cancel()
 			continue
 		}
@@ -335,20 +385,40 @@ pub fn (mut queue TaskQueue) enqueue(task &Task) {
 }
 
 pub fn (mut queue TaskQueue) dequeue() ?&Task {
-	if queue.tasks.len == 0 {
-		return none
+	if queue.tasks.len > 0 {
+		task := queue.tasks[0]
+		queue.forget_last_added_task(task)
+		queue.tasks.delete(0)
+		return task
 	}
-	task := queue.tasks[0]
-	queue.tasks.delete(0)
-	return task
+	if queue.idle_tasks.len > 0 {
+		task := queue.idle_tasks[0]
+		queue.forget_last_added_task(task)
+		queue.idle_tasks.delete(0)
+		return task
+	}
+	return none
 }
 
 pub fn (mut queue TaskQueue) remove_tasks_matching(predicate fn(&Task) bool) {
 	mut index := 0
 	for index < queue.tasks.len {
-		if predicate(queue.tasks[index]) {
-			queue.tasks[index].cancel()
+		task := queue.tasks[index]
+		if predicate(task) {
+			queue.forget_last_added_task(task)
+			task.cancel()
 			queue.tasks.delete(index)
+		} else {
+			index++
+		}
+	}
+	index = 0
+	for index < queue.idle_tasks.len {
+		task := queue.idle_tasks[index]
+		if predicate(task) {
+			queue.forget_last_added_task(task)
+			task.cancel()
+			queue.idle_tasks.delete(index)
 		} else {
 			index++
 		}
@@ -367,11 +437,29 @@ pub fn (mut queue TaskQueue) take_first_runnable_matching(predicate fn(&Task) bo
 			continue
 		}
 		if task.is_runnable() && predicate(task) {
+			queue.forget_last_added_task(task)
 			queue.tasks.delete(index)
 			return task
 		}
 		if task.is_permanently_unrunnable() {
+			queue.forget_last_added_task(task)
 			queue.tasks.delete(index)
+			task.cancel()
+			continue
+		}
+		index++
+	}
+	index = 0
+	for index < queue.idle_tasks.len {
+		task := queue.idle_tasks[index]
+		if task.is_runnable() && predicate(task) {
+			queue.forget_last_added_task(task)
+			queue.idle_tasks.delete(index)
+			return task
+		}
+		if task.is_permanently_unrunnable() {
+			queue.forget_last_added_task(task)
+			queue.idle_tasks.delete(index)
 			task.cancel()
 			continue
 		}
@@ -381,10 +469,7 @@ pub fn (mut queue TaskQueue) take_first_runnable_matching(predicate fn(&Task) bo
 }
 
 pub fn (queue &TaskQueue) last_added_task() ?&Task {
-	if queue.tasks.len == 0 {
-		return none
-	}
-	return queue.tasks.last()
+	return queue.last_added_task_
 }
 
 @[heap]
@@ -917,6 +1002,10 @@ pub fn (mut event_loop EventLoop) update_the_rendering() {
 	mut documents_to_paint := []&dom.Document{cap: if event_loop.rendering_hook_ != none { documents.len } else { 0 }}
 	mut paint_count := 0
 	for document in documents {
+		// Rendering callbacks may detach or replace a document after the
+		// snapshot was collected. Do not hand stale documents to the painter.
+		navigable := document.navigable() or { continue }
+		if !navigable.active_document_is(document) { continue }
 		style_computer := css.css_style_computer_for(document)
 		mut font_computer := unsafe { &css.FontComputer(style_computer.font_computer()) }
 		if font_computer.should_defer_initial_paint() {

@@ -63,3 +63,37 @@ fn test_compact_document_collections_track_live_elements() {
 	assert runtime.evaluate_host('result')! == 's1|i1|l1,l2|e1|1|true|i1|i1,i2|1', runtime.evaluate_host('result')!
 	assert messages == []
 }
+
+fn test_compact_child_collection_count_and_index_follow_live_element_membership() {
+	$if !darwin {
+		return
+	}
+	mut document := html.parse_document('<!doctype html><main id="host">text<!--anchor--><p id="first"><span id="nested"></span></p><svg id="shape"></svg><input id="field" name="entry"></main>')
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	run_document_javascript(document, 'https://children.test/', [r'
+	const parent=document.getElementById("host");
+	const list=parent.children;
+	const first=document.getElementById("first"),shape=document.getElementById("shape"),field=document.getElementById("field");
+	if(list!==parent.children || list.length!==3 || parent.childElementCount!==3 ||
+		list[0]!==first || list.item(1)!==shape || list[2]!==field || list[3]!==undefined ||
+		list.item(4294967295)!==null || "3" in list || !("2" in list))throw new Error("initial membership");
+	if(list.namedItem("entry")!==field || list.nested!==undefined ||
+		Array.from(parent.querySelectorAll(":scope > *")).some((node,index)=>node!==list[index]))throw new Error("direct element order");
+	const iter=list[Symbol.iterator]();
+	if(iter.next().value!==first)throw new Error("initial iterator position");
+	parent.insertBefore(field,shape);
+	if(iter.next().value!==field || iter.next().value!==shape || !iter.next().done)throw new Error("live iterator order");
+	parent.innerHTML="text<!--more--><b id=replacement></b>";
+	if(list.length!==1 || list[0]!==document.getElementById("replacement") || list[1]!==undefined ||
+		list.namedItem("entry")!==null || parent.childElementCount!==1)throw new Error("pending writes");
+	parent.textContent="only text";
+	if(list.length!==0 || list.item(0)!==null || Array.from(list).length!==0)throw new Error("empty element collection");
+	console.log("live child collection passed");
+	'], runtime, mut messages)
+	assert messages == ['live child collection passed']
+}

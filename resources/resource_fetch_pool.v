@@ -1,6 +1,7 @@
 module main
 
 import platform
+import browserjs
 import browsernet
 import css
 import os
@@ -76,7 +77,17 @@ fn fetch_resource_jobs_with_scope(jobs []ResourceFetchJob, source_url string, wa
 	for index, job in jobs {
 		scope.check() or { return }
 		resource := fetch_resource_job(job, source_url, scope)
-		if !publish_resource_result(resource, results, scope) { return }
+		reservation := reserve_delivered_script_preparse(job.request_type, resource)
+		if !publish_resource_result(resource, results, scope) {
+			if claim := reservation { claim.cancel() }
+			return
+		}
+		// Parse on a thread of its own: this worker's queued requests continue,
+		// and the parser can run the script as soon as possible.
+		if claim := reservation {
+			scope.retain()
+			spawn preparse_delivered_script(claim, resource, scope)
+		}
 		if wake {
 			$if macos {
 				C.native_wake_browser()
@@ -86,18 +97,41 @@ fn fetch_resource_jobs_with_scope(jobs []ResourceFetchJob, source_url string, wa
 		// Use the end of this worker's batch so no queued request waits for it.
 		if index == jobs.len - 1 && job.request_type == 'stylesheet'
 			&& resource.error == '' && !scope.is_cancelled() {
-			prepare_delivered_stylesheet(resource)
+			prepare_delivered_stylesheet(resource, source_url)
 		}
 	}
 }
 
-fn prepare_delivered_stylesheet(resource PreloadedResource) {
+// Claim the parse of a fetched classic script before its response is
+// published, so the script loader sees it in progress
+// (browserjs/javascript_core_preparse.h).
+fn reserve_delivered_script_preparse(request_type string, resource PreloadedResource) ?browserjs.JavaScriptCorePreparseReservation {
+	if request_type != 'script' || resource.error != '' { return none }
+	return browserjs.reserve_javascript_core_preparse(resource.body, resource.url)
+}
+
+// Parse a delivered classic script into the main thread's JavaScriptCore VM.
+// The script loader holds the script back while this runs; wake the browser
+// so it can run it.
+fn preparse_delivered_script(reservation browserjs.JavaScriptCorePreparseReservation,
+	resource PreloadedResource, scope &browsernet.RequestScope) {
+	defer { scope.release() }
+	if scope.is_cancelled() {
+		reservation.cancel()
+	} else {
+		reservation.parse(resource.body, resource.url)
+	}
+	$if macos { C.native_wake_browser() }
+}
+
+fn prepare_delivered_stylesheet(resource PreloadedResource, source_url string) {
 	scratch := platform.begin_thread_scratch('stylesheet response headers')
 	defer { scratch.finish() }
 	for header in resource.response_headers {
 		if header.name.to_lower() == 'content-type'
 			&& header.value.all_before(';').trim_space().to_lower() == 'text/css' {
-			css.prepare_preloaded_stylesheet_syntax(resource.body)
+			css.prepare_preloaded_stylesheet_syntax(resource.body,
+				prefer_worker_selectors: site_prefers_worker_stylesheet_selectors(source_url))
 			return
 		}
 	}

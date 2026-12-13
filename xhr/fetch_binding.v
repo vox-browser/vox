@@ -120,7 +120,7 @@ fn (mut request XMLHttpRequest) restart_timeout_timer() {
 		request.async_request_ = none
 		if !fetch_request.done {
 			request.timed_out = true
-			mut controller := fetch_controller
+			mut controller := unsafe { fetch_controller }
 			controller.terminate()
 			request.handle_errors() or { panic(err) }
 		}
@@ -155,7 +155,13 @@ fn (mut request XMLHttpRequest) start_synchronous_fetch_if_bound() ! {
 				request.fetch_response_ = response
 				request.response_ = project_fetch_response(response)
 			}
-			if result.kind == .bytes { request.received_bytes << result.bytes }
+			if result.kind == .bytes {
+				if request.received_bytes.len == 0 {
+					request.received_bytes = result.bytes
+				} else {
+					request.received_bytes << result.bytes
+				}
+			}
 			mut observation := unsafe { &SynchronousFetchState(state) }
 			observation.processed_response = true
 		}

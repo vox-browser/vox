@@ -6,6 +6,10 @@ module layout
 
 import css
 import dom
+import os
+
+const reuse_typed_absolute_insets = os.getenv('VOX_REUSE_TYPED_ABSOLUTE_INSETS') != '0'
+const report_typed_absolute_insets = os.getenv('VOX_DIAGNOSTIC_TYPED_ABSOLUTE_INSETS') == '1'
 
 struct AnchorElementLookupContext {
 	name string
@@ -39,14 +43,23 @@ fn is_acceptable_anchor_element(target voidptr, candidate &dom.Element) bool {
 				query := anchor_query_element(context.box) or { return false }
 				if owner.as_node().compare_document_position(query.as_node()) & dom.document_position_following == 0 { return false }
 			}
-			status := context.state.absolute_layout_status[voidptr(ancestor_node)] or { u8(0) }
+			mut status := context.state.absolute_layout_status[voidptr(ancestor_node)] or { u8(0) }
+			if status == 0 && context.state.positioned_box_is_final(ancestor_node) { status = 2 }
 			if status == 1 { return false }
 			if status == 0 { pending << ancestor_node }
 		}
 		pending_ancestor = if block := ancestor_node.containing_block() { unsafe { &Node(block) } } else { none }
 	}
 	mut mutable_state := unsafe { &LayoutState(context.state) }
-	for index := pending.len-1; index >= 0; index-- { layout_absolutely_positioned_box(mut mutable_state,pending[index]) }
+	for index := pending.len-1; index >= 0; index-- {
+		if context.state.incremental_relaid_indices_ != unsafe { nil } {
+			incremental_anchor_ancestor_layouts++
+			if incremental_layout_diagnostics {
+				eprintln('VOX_INCREMENTAL_LAYOUT anchor-ancestor-layout ${relayout_census_tag(pending[index])} for ${relayout_census_tag(context.box)}')
+			}
+		}
+		layout_absolutely_positioned_box(mut mutable_state,pending[index])
+	}
 	anchor_styled := anchor_node.as_node_with_style() or { return false }
 	if context.state.try_get(anchor_styled) == none {
 		return false
@@ -67,6 +80,7 @@ fn resolve_named_anchor_rect(state &LayoutState, box &Node, containing_state &Us
 	// bounded by one subtree's relayout (incremental_layout.v).
 	mut anchored_state := unsafe { &LayoutState(state) }
 	anchored_state.resolved_anchor_positions_ = true
+	anchored_state.note_anchor_dependent_box(box)
 	if saved := position_try_saved_anchor(box,name) { return saved }
 	element := anchor_query_element(box) or { return none }
 	containing_block := box.containing_block() or { return none }
@@ -86,6 +100,7 @@ fn resolve_named_anchor_rect(state &LayoutState, box &Node, containing_state &Us
 		return none
 	}
 	anchor_layout_node := unsafe { &Node(dom_anchor_layout_node.real_layout_handle()) }
+	anchored_state.note_anchor_target(anchor_layout_node)
 	if inline := anchor_layout_node.as_inline_node() {
 		mut mutable_state := unsafe { &LayoutState(state) }
 		rect := compute_inline_containing_block_rect(mut mutable_state,inline,containing_block) or { return none }
@@ -414,6 +429,18 @@ fn resolved_inset_with_anchors(state &LayoutState, box &Node, containing_box &No
 		return resolve_calculated_anchor_inset(state, box, containing_box, containing_state,
 			containing_start, basis, value, is_from_end, is_horizontal_axis)
 	}
+	if reuse_typed_absolute_insets {
+		// The retained style value already identifies an ordinary inset.
+		// Keep resolve_layout_size's percentage basis and rounding rules.
+		if value is css.KeywordStyleValue && value.keyword() == .auto {
+			if report_typed_absolute_insets { eprintln('Vox typed absolute inset: auto') }
+			return none
+		}
+		if value is css.LengthStyleValue || value is css.PercentageStyleValue {
+			if report_typed_absolute_insets { eprintln('Vox typed absolute inset: length or percentage') }
+			return resolve_layout_size(box, css.Size.from_style_value(value), basis)
+		}
+	}
 	if property_is_auto(computed, property_id) {
 		return none
 	}
@@ -510,6 +537,7 @@ fn layout_absolutely_positioned_box_once(mut state LayoutState, box &Node) {
 		containing_width, box_state, true)
 	mut forced_height := resolve_absolute_content_size(state, box, containing_state, .height,
 		containing_height, box_state, false)
+	mut ratio_derived_height := false
 	resolve_absolute_anchor_margins(state, box, containing_state, mut box_state, containing_width)
 	preferred_width := computed.size_value(.width)
 	preferred_height := computed.size_value(.height)
@@ -550,6 +578,7 @@ fn layout_absolutely_positioned_box_once(mut state LayoutState, box &Node) {
 		size := compute_replaced_size_with_box_model(replaced,abspos_available_space,ReplacedBoxModel{...model,size_overrides:substitutions})
 		if forced_width != none && forced_height == none && replaced.has_preferred_aspect_ratio() {
 			forced_height = intrinsic_content_height_from_aspect_ratio(replaced,box_state,size.width())
+			ratio_derived_height = forced_height != none
 		} else if forced_height != none && forced_width == none && replaced.has_preferred_aspect_ratio() {
 			forced_width = intrinsic_content_width_from_aspect_ratio(replaced,box_state,size.height())
 		}
@@ -635,6 +664,7 @@ fn layout_absolutely_positioned_box_once(mut state LayoutState, box &Node) {
 	box_state = layout_independent_child_with_forced_height_definiteness(mut state, box,
 		mut containing_state, containing_width, containing_height, forced_width, forced_height,
 		computed_height_establishes_definite_containing_block_height(preferred_height)
+			|| ratio_derived_height
 			|| (preferred_height.is_auto() && top != none && bottom != none && vertical_alignment.stretches()))
 
 	resolve_absolute_anchor_margins(state, box, containing_state, mut box_state, containing_width)

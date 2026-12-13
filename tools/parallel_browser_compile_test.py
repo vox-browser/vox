@@ -30,6 +30,8 @@ case "$FAKE_MODE" in
     fail)
         echo 'main.v:1:1: error: unexpected token'
         exit 1 ;;
+    unsplit)
+        echo binary > "$output" ;;
     silent) ;;
 esac
 '''

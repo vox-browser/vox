@@ -5,7 +5,7 @@ import time
 import rand
 import json2 as json
 
-const build_protocol = 'bundle-lease-v10-vtools'
+const build_protocol = 'bundle-lease-v11-linear-inventory'
 
 fn validate_repository(root string) ! {
 	if !os.is_dir(join(root, '.git')) || !trimmed_eq(git(root, 'branch', '--show-current')!, 'master') {
@@ -69,7 +69,7 @@ fn enqueue(root string, background bool, c_mode string, prod string, backend str
 		}
 		if mode !in ['single', 'parallel'] { mode = if v_prod { 'single' } else { 'parallel' } }
 	}
-	request := map[string]json.Any{
+	mut request := map[string]json.Any{
 		'id':      unique_id()
 		'head':    git(root, 'rev-parse', 'HEAD')!.trim_space()
 		'c_mode':  mode
@@ -79,6 +79,10 @@ fn enqueue(root string, background bool, c_mode string, prod string, backend str
 		} else {
 			json.Any(selected_backend)
 		}
+	}
+	scratch := os.getenv('VOX_BUILD_SCRATCH_DIR')
+	if scratch != '' {
+		request['scratch_dir'] = if os.is_abs_path(scratch) { scratch } else { join(root, scratch) }
 	}
 	write_json(join(state, 'request.json'), json.Any(request))!
 	if background { start_worker(root, '--worker')! }
@@ -172,7 +176,26 @@ fn remove_staged_browser(stage string, receipt string) ! {
 	// publication attempt and before we decide to supersede this build.
 	mut artifact := acquire(join(receipt, 'artifact.lock'), false)!
 	defer { artifact.release() }
-	remove(stage)!
+	// The smoke launch registers the staged bundle with LaunchServices.
+	remove_unregistering(stage, remove)!
+}
+
+fn build_attempt_environment(request Record) map[string]string {
+	mut env := os.environ()
+	// The process that consumes a coalesced request can predate its submission.
+	if scratch := request['scratch_dir'] {
+		env['VOX_BUILD_SCRATCH_DIR'] = scratch.str()
+	} else {
+		env.delete('VOX_BUILD_SCRATCH_DIR')
+	}
+	env['VOX_BUILD_C_MODE'] = (request['c_mode'] or { json.Null{} }).str()
+	env['VOX_BUILD_V_PROD'] = if (request['v_prod'] or { json.Null{} }).bool() { '1' } else { '0' }
+	if (request['backend'] or { json.Null{} }) is string {
+		env['VOX_BUILD_BACKEND'] = (request['backend'] or { json.Null{} }).str()
+	} else {
+		env.delete('VOX_BUILD_BACKEND')
+	}
+	return env
 }
 
 fn build_attempt(root string, state string, request Record, before Record, receipt string) !Record {
@@ -181,15 +204,7 @@ fn build_attempt(root string, state string, request Record, before Record, recei
 		remove_staged_browser(stage, receipt) or { eprintln('Staged browser cleanup: ${err}') }
 	}
 	write_json(join(receipt, 'inputs-before.json'), json.Any(before))!
-	mut env := os.environ()
-	env['VOX_BUILD_C_MODE'] = (request['c_mode'] or { json.Null{} }).str()
-	env['VOX_BUILD_V_PROD'] = if (request['v_prod'] or { json.Null{} }).bool() { '1' } else { '0' }
-	if (request['backend'] or { json.Null{} }) is string {
-		env['VOX_BUILD_BACKEND'] = (request['backend'] or { json.Null{} }).str()
-	} else {
-		env.delete('VOX_BUILD_BACKEND')
-	}
-	code := run_build(root, stage, receipt, env)!
+	code := run_build(root, stage, receipt, build_attempt_environment(request))!
 	mut record := map[string]json.Any{
 		'request': json.Any(request)
 		'inputs':  json.Any(before)
@@ -347,7 +362,7 @@ fn install_hook(root string) ! {
 	println('Installed canonical master rebuild and staged-file hooks in ${hooks}')
 }
 
-fn rebuild_command(args []string) !int {
+fn rebuild_command(root string, args []string) !int {
 	a := arguments(args, ['--install-hook', '--request', '--worker', '--build', '--upgrade-worker',
 		'--worker-after-current', '--no-parallel-cc', '--parallel-cc', '--prod'])!
 	modes := ['--install-hook', '--request', '--worker', '--build', '--upgrade-worker',
@@ -362,18 +377,19 @@ fn rebuild_command(args []string) !int {
 	if (a.has('--parallel-cc') || a.has('--no-parallel-cc')) && !a.has('--build') {
 		return error('C compilation mode requires --build')
 	}
-	root := root_dir()
 	match modes[0] {
 		'--install-hook' {
 			install_hook(root)!
 			return 0
 		}
 		'--request' {
-			enqueue(root, true, if a.has('--prod') { 'single' } else { '' }, if a.has('--prod') {
-				'1'
+			if a.has('--prod') {
+				// The Linux builder does not split C units.
+				mode := if os.user_os() == 'macos' { 'parallel' } else { 'single' }
+				enqueue(root, true, mode, '1', a.get('--backend', ''))!
 			} else {
-				''
-			}, a.get('--backend', ''))!
+				enqueue(root, true, '', '', a.get('--backend', ''))!
+			}
 			return 0
 		}
 		'--upgrade-worker' {

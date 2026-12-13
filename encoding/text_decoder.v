@@ -134,6 +134,72 @@ fn utf16_safe_decode_boundary(bytes []u8, big_endian bool) int {
 	return boundary
 }
 
+// LibTextCodec's chunk-tail scan for stateless legacy multibyte decoders.
+// Keep only an incomplete final sequence; malformed complete prefixes still
+// go through the existing decoder/error path. ISO-2022-JP needs a retained
+// shift-state decoder, so it does not use this boundary-only adapter.
+fn legacy_multibyte_safe_decode_boundary(bytes []u8, encoding_name string) int {
+	mut i := 0
+	for i < bytes.len {
+		byte := bytes[i]
+		if encoding_name == 'euc-jp' {
+			if byte == 0x8f {
+				if i + 1 >= bytes.len {
+					return i
+				}
+				if bytes[i + 1] < 0xa1 || bytes[i + 1] > 0xfe {
+					i++
+					continue
+				}
+				if i + 2 >= bytes.len {
+					return i
+				}
+				if bytes[i + 2] >= 0xa1 && bytes[i + 2] <= 0xfe {
+					i += 3
+				} else {
+					i += 2
+				}
+				continue
+			}
+			if byte != 0x8e && (byte < 0xa1 || byte > 0xfe) {
+				i++
+				continue
+			}
+			if i + 1 >= bytes.len {
+				return i
+			}
+			trail := bytes[i + 1]
+			maximum_trail := if byte == 0x8e { u8(0xdf) } else { u8(0xfe) }
+			valid_trail := trail >= 0xa1 && trail <= maximum_trail
+			if valid_trail {
+				i += 2
+			} else {
+				i++
+			}
+			continue
+		}
+		if byte < 0x81 || byte > 0xfe {
+			i++
+			continue
+		}
+		if i + 1 >= bytes.len {
+			return i
+		}
+		trail := bytes[i + 1]
+		valid_trail := if encoding_name == 'big5' {
+			(trail >= 0x40 && trail <= 0x7e) || (trail >= 0xa1 && trail <= 0xfe)
+		} else {
+			trail >= 0x41 && trail <= 0xfe
+		}
+		if valid_trail {
+			i += 2
+		} else {
+			i++
+		}
+	}
+	return bytes.len
+}
+
 fn decode_bytes_for_encoding(bytes []u8, encoding_name string, fatal bool) !string {
 	if table := source_single_byte_table(encoding_name) {
 		return decode_source_single_byte_to_utf8(bytes, table, fatal)
@@ -195,6 +261,7 @@ fn (mut decoder TextDecoderCommonMixin) decode_item(input []u8, end_of_queue boo
 			'utf-8' { find_utf8_safe_decode_boundary(bytes) }
 			'utf-16le' { utf16_safe_decode_boundary(bytes, false) }
 			'utf-16be' { utf16_safe_decode_boundary(bytes, true) }
+			'big5', 'euc-jp', 'euc-kr' { legacy_multibyte_safe_decode_boundary(bytes, decoder.encoding_) }
 			else { bytes.len }
 		}
 	}
@@ -269,7 +336,7 @@ pub fn (decoder &TextDecoder) decode(input ?[]u8, options TextDecodeOptions) !st
 		// Common/Stream call to_utf8. Preserve reset before exposing the
 		// saved result; failed fatal callback units stay internal.
 		ok, units := mutable_decoder.utf8_decoder_.decode_owned_utf16(bytes, !options.stream, mutable_decoder.fatal_)
-		if !options.stream {
+		if !ok || !options.stream {
 			mutable_decoder.set_decoder_to_new_instance_of_encoding_decoder()
 		}
 		if !ok {
@@ -285,9 +352,9 @@ pub fn (decoder &TextDecoder) decode(input ?[]u8, options TextDecodeOptions) !st
 			panic('Source VERIFY: TextDecoderCommon owns its StreamingDecoder')
 		}
 		ok, units := mutable_decoder.utf16_decoder_.decode_owned_utf16(bytes, !options.stream, mutable_decoder.fatal_)
-		// Source resets a flushed owner before exposing its saved success or
-		// error, preserving retained variant/BOM slots only for streaming.
-		if !options.stream { mutable_decoder.set_decoder_to_new_instance_of_encoding_decoder() }
+		// A flush or decoding failure resets the owner before exposing its
+		// result, including BOM and any retained encoding state.
+		if !ok || !options.stream { mutable_decoder.set_decoder_to_new_instance_of_encoding_decoder() }
 		if !ok { return error('TypeError: Decoding failed') }
 		owned_result := libjs.utf16_string_from_code_units(units)
 		return owned_result.str()
@@ -299,25 +366,23 @@ pub fn (decoder &TextDecoder) decode(input ?[]u8, options TextDecodeOptions) !st
 		// Source TextDecoder consumes the actual owner's direct UTF16
 		// destination; Common/Stream retain the same owner's UTF8 method.
 		ok, units := mutable_decoder.shift_jis_decoder_.decode_owned_utf16(bytes, !options.stream, mutable_decoder.fatal_)
-		if !options.stream { mutable_decoder.set_decoder_to_new_instance_of_encoding_decoder() }
+		if !ok || !options.stream { mutable_decoder.set_decoder_to_new_instance_of_encoding_decoder() }
 		if !ok { return error('TypeError: Decoding failed') }
 		owned_result := libjs.utf16_string_from_code_units(units)
 		return owned_result.str()
 	}
 	if mutable_decoder.encoding_ in ['gb18030', 'gbk'] {
 		ok, units := mutable_decoder.gb18030_decoder_.decode_owned_utf16(bytes, !options.stream, mutable_decoder.fatal_)
-		if !options.stream { mutable_decoder.set_decoder_to_new_instance_of_encoding_decoder() }
+		if !ok || !options.stream { mutable_decoder.set_decoder_to_new_instance_of_encoding_decoder() }
 		if !ok { return error('TypeError: Decoding failed') }
 		owned_result := libjs.utf16_string_from_code_units(units)
 		return owned_result.str()
 	}
 	mut output := TextDecoderOutputQueue{}
 	mutable_decoder.process_an_item(bytes, !options.stream, mut output) or {
-		// TextDecoder.cpp replaces a flushed decoder before exposing its
-		// result, including a decoding error. Streaming errors retain it.
-		if !options.stream {
-			mutable_decoder.set_decoder_to_new_instance_of_encoding_decoder()
-		}
+		// A failed streaming decode also starts the next call with a fresh
+		// decoder, as if do-not-flush had been cleared before throwing.
+		mutable_decoder.set_decoder_to_new_instance_of_encoding_decoder()
 		return err
 	}
 	if !options.stream {

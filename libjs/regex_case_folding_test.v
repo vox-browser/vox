@@ -1,6 +1,7 @@
 module libjs
 
 import os
+import platform
 
 fn test_regex_case_folding_retains_legacy_full_uppercase_and_unicode_simple_folding() {
 	for point in 0 .. 128 {
@@ -56,6 +57,18 @@ fn test_regex_word_and_builtin_classes_preserve_unicode_ignore_case_extension() 
 	assert regex_match_builtin_class(0xff15, .non_digit, true)
 	assert regex_match_builtin_class(0xfeff, .whitespace, true)
 	assert regex_match_builtin_class(0x85, .non_whitespace, true)
+}
+
+fn test_regex_case_insensitive_range_matching_allocates_no_work_arrays() {
+	ranges := [RegexCharRange{start: 0x41, end: 0x5a}]
+	before := platform.thread_arena_usage().used
+	for _ in 0 .. 256 {
+		assert regex_match_char_class(0x6b, ranges, true, false, false)
+		assert !regex_match_char_class(0x212a, ranges, true, false, false)
+		assert regex_match_char_class(0x212a, ranges, true, true, true)
+		assert regex_canonicalize(0x3c2, false) == 0x3a3
+	}
+	assert platform.thread_arena_usage().used == before
 }
 
 fn test_regex_legacy_canonicalization_preserves_source_invalid_code_point_panic() {

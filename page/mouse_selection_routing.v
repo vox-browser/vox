@@ -37,9 +37,7 @@ fn caret_position_from_document_hit(document &dom.Document, position PixelPoint,
 			offset: offset
 		}
 		layout_node: layout_node
-		user_select_used_value: if layout_node != unsafe { nil } && layout_node.user_select_none_ {
-			.none_
-		} else { .auto_ }
+		user_select_used_value: user_select_from_dom(node.user_select_used_value())
 	}
 }
 
@@ -125,6 +123,14 @@ pub fn form_control_selection_contains_position(selection SelectionRange,
 }
 
 pub fn selection_contains_position(document &dom.Document, caret_position CaretPosition) bool {
+	if target := document.active_input_events_target(caret_position.boundary.node) {
+		if control_selection := target.text_control_selection() {
+			if form_control_selection_contains_position(SelectionRange{
+				start: int(control_selection.start)
+				end: int(control_selection.end)
+			}, caret_position) { return true }
+		}
+	}
 	selection := document.get_selection() or { return false }
 	if selection.is_collapsed() {
 		return false
@@ -142,6 +148,24 @@ pub fn (mut handler EventHandler) preserve_selection_for_mousedown(position Pixe
 
 pub fn (handler &EventHandler) mousedown_preserved_selection() bool {
 	return handler.mousedown_preserved_selection_
+}
+
+fn (mut handler EventHandler) finish_preserved_selection_after_mouseup(pressed_node ?&dom.Node,
+	released_node ?&dom.Node, button u32, dispatch_result EventResult) {
+	$if macos {
+		if button != 0 || !handler.mousedown_preserved_selection_ || dispatch_result != .handled {
+			return
+		}
+		pressed := pressed_node or { return }
+		released := released_node or { return }
+		// A release in another iframe must not apply the old local coordinates
+		// to that document's selection.
+		if !pressed.is_connected() || voidptr(pressed.document()) != voidptr(released.document()) {
+			return
+		}
+		handler.finish_selection_from_preserved_mousedown(pressed.document(),
+			handler.platform_mouse_position_)
+	}
 }
 
 pub fn (mut handler EventHandler) start_selection_from_preserved_mousedown(document &dom.Document) {
@@ -312,7 +336,7 @@ fn is_url_trailing_punctuation(code_unit u16) bool {
 }
 
 fn set_context_selection(mut handler EventHandler, document &dom.Document, node &dom.Node,
-	start int, end int, _ css.UserSelect) {
+	start int, end int, user_select css.UserSelect) {
 	handler.input_selection_range_ = SelectionRange{
 		start: start
 		end: end
@@ -321,8 +345,8 @@ fn set_context_selection(mut handler EventHandler, document &dom.Document, node 
 		target.set_selection_anchor(node, start, .downstream)
 		target.set_selection_focus(node, end, .downstream)
 	} else if selection := document.get_selection() {
-		mut mutable_selection := unsafe { &dom.Selection(selection) }
-		mutable_selection.set_base_and_extent(node, start, node, end) or { return }
+		if !set_dom_user_selection(selection, dom.BoundaryPoint{ node: node, offset: start },
+			dom.BoundaryPoint{ node: node, offset: end }, user_select) { return }
 		mut mutable_document := unsafe { &dom.Document(document) }
 		mutable_document.set_needs_repaint_with_invalidation(.paint_commands)
 	}

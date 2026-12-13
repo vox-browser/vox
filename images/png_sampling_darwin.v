@@ -23,6 +23,11 @@ mut:
 
 const png_decode_scope = &PngDecodeScope{}
 
+fn set_chromium_image_decode_scope(scope int) {
+	mut state := unsafe { png_decode_scope }
+	state.scope = scope
+}
+
 // Unsupported color spaces and animations retain the existing decoder.
 fn png_sampling_bytes_supported(bytes []u8) bool {
 	_ := imageraster.png_sampling_profile(bytes) or { return false }

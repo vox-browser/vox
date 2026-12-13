@@ -1,3 +1,4 @@
+@[has_globals]
 module libjs
 
 import math
@@ -113,7 +114,7 @@ fn math_method(name string, length f64, behaviour NativeFunctionPointer) MathMet
 // The single-argument methods: ToNumber(x), then NaN yields NaN.
 @[inline]
 fn math_unary(mut vm VM, operation fn (f64) f64) !Value {
-	n := vm.argument(0).to_number(mut vm)!.number
+	n := vm.argument(0).to_number(mut vm)!.as_double()
 	if math.is_nan(n) { return Value.from_f64(math.nan()) }
 	return Value.from_f64(operation(n))
 }
@@ -209,7 +210,7 @@ fn math_log1p(mut vm VM) !Value {
 // representation; other values round half up.
 fn math_round(mut vm VM) !Value {
 	number := vm.argument(0).to_number(mut vm)!
-	n := number.number
+	n := number.as_double()
 	if math.is_nan(n) { return Value.from_f64(math.nan()) }
 	if math.is_inf(n, 0) || n == math.trunc(n) { return number }
 	mut integer := math.ceil(n)
@@ -245,7 +246,7 @@ fn math_trunc(mut vm VM) !Value {
 	return math_unary(mut vm, fn (n f64) f64 { return if n == 0 || math.is_inf(n, 0) { n } else if n < 0 { math.ceil(n) } else { math.floor(n) } })
 }
 
-fn math_random_method(mut vm VM) !Value {
+fn math_random_method(mut _vm VM) !Value {
 	return math_random()
 }
 
@@ -268,8 +269,8 @@ fn math_pow(mut vm VM) !Value {
 }
 
 fn math_atan2_method(mut vm VM) !Value {
-	y := vm.argument(0).to_number(mut vm)!.number
-	return math_atan2(y, vm.argument(1).to_number(mut vm)!.number)
+	y := vm.argument(0).to_number(mut vm)!.as_double()
+	return math_atan2(y, vm.argument(1).to_number(mut vm)!.as_double())
 }
 
 // The upstream variadic methods convert every argument before inspecting NaN
@@ -280,7 +281,7 @@ fn math_max(mut vm VM) !Value {
 	mut result := math.inf(-1)
 	mut saw_nan := false
 	for index in 0 .. vm.argument_count() {
-		number := vm.argument(index).to_number(mut vm)!.number
+		number := vm.argument(index).to_number(mut vm)!.as_double()
 		if saw_nan { continue }
 		if math.is_nan(number) { saw_nan = true; continue }
 		if (number == 0 && !math.signbit(number) && result == 0 && math.signbit(result)) || number > result { result = number }
@@ -292,7 +293,7 @@ fn math_min(mut vm VM) !Value {
 	mut result := math.inf(1)
 	mut saw_nan := false
 	for index in 0 .. vm.argument_count() {
-		number := vm.argument(index).to_number(mut vm)!.number
+		number := vm.argument(index).to_number(mut vm)!.as_double()
 		if saw_nan { continue }
 		if math.is_nan(number) { saw_nan = true; continue }
 		if (number == 0 && math.signbit(number) && result == 0 && !math.signbit(result)) || number < result { result = number }
@@ -305,7 +306,7 @@ fn math_hypot(mut vm VM) !Value {
 	mut saw_infinity := false
 	mut saw_nan := false
 	for index in 0 .. vm.argument_count() {
-		number := vm.argument(index).to_number(mut vm)!.number
+		number := vm.argument(index).to_number(mut vm)!.as_double()
 		if math.is_inf(number, 0) {
 			saw_infinity = true
 		} else if math.is_nan(number) {

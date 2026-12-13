@@ -19,6 +19,8 @@ mut:
 	iterator_step NativeIteratorStep = unsafe { nil }
 	intrinsic_regexp_flag ?RegExpFlags
 	intrinsic_regexp_exec bool
+	intrinsic_regexp_flags bool
+	intrinsic_array_iterator_next bool
 }
 
 pub type NativeConstructPointer = fn (mut vm VM, new_target &Object) !&Object
@@ -68,11 +70,12 @@ pub fn (mut object Object) set_function_name(mut vm VM, name FunctionName, prefi
 	return text
 }
 
-fn (mut object Object) set_function_name_text(mut vm VM, text Utf16String) {
+fn (mut object Object) set_function_name_text(mut vm VM, text Utf16String) &PrimitiveString {
 	assert object.extensible && !object.has_own_property(function_name_key)
-	if object.native_callable { object.native_initial_name = &Utf16String{...text} }
-	object.define_absent_property(function_name_key,
-		Value.from_string(vm.create_string(text)), attribute_configurable)
+	if object.function_slots.native_callable { object.function_slots.native_initial_name = &Utf16String{...text} }
+	name := vm.create_string(text)
+	object.define_absent_property(function_name_key, Value.from_string(name), attribute_configurable)
+	return name
 }
 
 // CapturingNativeFunction stores the closure directly. The raw variant uses
@@ -106,16 +109,14 @@ pub fn NativeFunction.create_constructor_record(mut vm VM, realm &Realm, prototy
 
 fn create_native_function(mut vm VM, realm &Realm, prototype ?&Object, behaviour NativeFunctionPointer, length f64, name FunctionName, prefix ?string, construct_behaviour NativeConstructPointer, raw bool, initialize_metadata bool) &NativeFunction {
 	assert behaviour != unsafe { nil }
-	mut object := Object.create(realm, prototype)
-	object.class_name = 'Function'
-	object.native_callable = true
+	mut object := Object.create_callable(realm, prototype, true)
 	text := make_function_name(name, prefix)
 	if initialize_metadata {
 		object.reserve_properties(2)
 		object.set_function_length(length)
 		object.set_function_name_text(mut vm, text)
 	} else {
-		object.native_initial_name = &Utf16String{...text}
+		object.function_slots.native_initial_name = &Utf16String{...text}
 	}
 	function := &NativeFunction{
 		object:             object
@@ -125,8 +126,8 @@ fn create_native_function(mut vm VM, realm &Realm, prototype ?&Object, behaviour
 		raw_function_index: if raw { vm.register_native_function(behaviour, .raw_native_function) } else { none }
 		construct_behaviour: construct_behaviour
 	}
-	object.callable = FunctionObject(function)
-	if construct_behaviour != unsafe { nil } { object.constructor = ConstructorFunction(function) }
+	object.set_callable(FunctionObject(function))
+	if construct_behaviour != unsafe { nil } { object.mut_function_slots().constructor = ConstructorFunction(function) }
 	return function
 }
 
@@ -135,7 +136,7 @@ pub fn (function &NativeFunction) name_for_call_stack() Utf16String {
 }
 
 pub fn (function &NativeFunction) initial_name() ?Utf16String {
-	return function.object.native_initial_name
+	return function.object.function_slots.native_initial_name
 }
 
 pub fn (function &NativeFunction) realm() ?&Realm {
@@ -157,6 +158,11 @@ pub fn (mut function NativeFunction) internal_call(mut vm VM, this_value Value, 
 // Internal callers may discard the result of a branded builtin. Keep its
 // original function identity, realm, native frame and error/stack checks.
 fn (mut function NativeFunction) call_in_frame(mut vm VM, this_value Value, arguments []Value, internal_behaviour NativeFunctionPointer) !Value {
+	if arguments.len == 1 && internal_behaviour == unsafe { nil } {
+		if result := vm.direct_string_builtin_call(function, this_value, unsafe { &Value(arguments.data) }) {
+			return result
+		}
+	}
 	if use_native_frame_slots() {
 		return function.call_in_native_frame(mut vm, this_value, arguments, internal_behaviour)
 	}
@@ -191,6 +197,7 @@ fn (mut function NativeFunction) invoke_behaviour(mut vm VM, internal_behaviour 
 	$if test {
 		if builtin_profile_enabled { return invoke_profiled_builtin(&function, mut vm, behaviour) }
 	}
+	if native_function_profile_enabled { return invoke_profiled_native_function(&function, mut vm, behaviour) }
 	return behaviour(mut vm)
 }
 
@@ -205,7 +212,7 @@ fn (mut function NativeFunction) push_call_frame(mut vm VM, mut stack Interprete
 @[inline]
 fn (mut function NativeFunction) enter_call_frame(mut vm VM, mut callee ExecutionContext, this_value Value, arguments []Value) ! {
 	caller := vm.current_context()
-	callee.copy_call_arguments(arguments)
+	callee.copy_prepared_call_arguments(arguments)
 	callee.passed_argument_count = u32(arguments.len)
 	callee.function = FunctionObject(&function)
 	callee.realm = function.realm_
@@ -214,21 +221,26 @@ fn (mut function NativeFunction) enter_call_frame(mut vm VM, mut callee Executio
 	callee.lexical_environment = caller.lexical_environment
 	callee.variable_environment = caller.variable_environment
 	callee.private_environment = caller.private_environment
-	vm.push_execution_context_checked(mut callee)!
+	vm.push_prepared_call_context(mut callee)!
 }
 
 // 7.3.14 Call, AbstractOperations.cpp. Only callable objects have [[Call]].
 pub fn call(mut vm VM, function Value, this_value Value, arguments []Value) !Value {
-	if !function.is_function() {
-		return vm.throw_error_type(.type_error, .not_a_function, function.str())
+	if function.is_object() {
+		object := unsafe { &Object(function.bits) }
+		if callable := object.callable() {
+			return call_resolved_function(mut vm, callable, this_value, arguments)
+		}
 	}
-	mut callable := function.as_function()
-	// ECMAScriptFunction.internal_call() for an ordinary function is
-	// call_with_new_target(undefined, none), i.e. call_body(); skip the
-	// interface dispatch and the two wrappers that rewrap its result.
+	return vm.throw_error_type(.type_error, .not_a_function, function.str())
+}
+
+fn call_resolved_function(mut vm VM, target FunctionObject, this_value Value, arguments []Value) !Value {
+	mut callable := target
+	// Constructors and suspended functions use their own call entry.
 	if mut callable is ECMAScriptFunction {
 		if callable.data.kind == .normal {
-			return callable.call_body(mut vm, this_value, arguments, js_undefined(), none, none)
+			return callable.call_ordinary_body(mut vm, this_value, arguments)
 		}
 	}
 	// NativeFunction.internal_call() is call_in_frame(); skip the interface dispatch.

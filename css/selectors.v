@@ -9,6 +9,8 @@ import strings
 const selector_ancestor_hash_count = 8
 const selector_unbounded_sibling_invalidation_distance = int(0x3fffffff)
 const selector_html_namespace = 'http://www.w3.org/1999/xhtml'
+const check_all_selector_tag_documents = os.getenv('VOX_CHECK_ALL_SELECTOR_TAG_DOCUMENTS') == '1'
+const retain_selector_input_lookups = os.getenv('VOX_RETAIN_SELECTOR_INPUT_LOOKUPS') == '1'
 
 // This is a <complex-selector> in the spec. https://www.w3.org/TR/selectors-4/#complex
 pub enum SelectorKind {
@@ -29,6 +31,9 @@ pub mut:
 mut:
 	observed_arguments_ map[u64]ObservedHasAnchor
 	rechecking_arguments_ bool
+	// Per static descendant compound: whether each walked node has a matching
+	// descendant (has_static_matching_descendant).
+	static_descendants_ map[u64]&StaticHasDescendantMemo
 }
 
 pub struct MatchContext {
@@ -504,8 +509,13 @@ pub mut:
 	name              string
 	value_kind        PseudoElementSelectorValueKind
 	pt_name_selector  PseudoElementPTNameSelector
-	compound_selector ?Selector
+	compound_selector Selector // absent when its data is nil
 	ident_list        []string
+}
+
+pub fn (selector &PseudoElementSelector) argument_selector() ?Selector {
+	if selector.compound_selector.data_ == unsafe { nil } { return none }
+	return selector.compound_selector
 }
 
 pub fn PseudoElementSelector.new(type_ PseudoElement) PseudoElementSelector {
@@ -515,6 +525,10 @@ pub fn PseudoElementSelector.new(type_ PseudoElement) PseudoElementSelector {
 }
 
 pub fn (selector PseudoElementSelector) serialize() string {
+	return selector.serialize_with_style_sheet(none)
+}
+
+fn (selector PseudoElementSelector) serialize_with_style_sheet(style_sheet ?&CSSStyleSheet) string {
 	mut builder := strings.new_builder(16)
 	builder.write_string('::')
 
@@ -527,9 +541,9 @@ pub fn (selector PseudoElementSelector) serialize() string {
 	match selector.value_kind {
 		.empty {}
 		.compound_selector {
-			if compound_selector := selector.compound_selector {
+			if compound_selector := selector.argument_selector() {
 				builder.write_u8(`(`)
-				builder.write_string(compound_selector.serialize())
+				builder.write_string(compound_selector.serialize_with_style_sheet(style_sheet))
 				builder.write_u8(`)`)
 			}
 		}
@@ -582,42 +596,33 @@ pub fn (pattern ANPlusBPattern) matches(index int) bool {
 		return false
 	}
 
-	// When "step_size == -1", selector represents first "offset" elements in document tree.
-	if pattern.step_size == -1 {
-		return !(pattern.offset <= 0 || index > pattern.offset)
-	}
-
-	// When "step_size == 1", selector represents last "offset" elements in document tree.
-	if pattern.step_size == 1 {
-		return !(pattern.offset < 0 || index < pattern.offset)
-	}
-
 	// When "step_size == 0", selector picks only the "offset" element.
 	if pattern.step_size == 0 {
 		return index == pattern.offset
 	}
+	if pattern.step_size == 1 {
+		return index >= pattern.offset
+	}
+	if pattern.step_size == -1 {
+		return index <= pattern.offset
+	}
 
-	// If both are negative, nothing can match.
-	if pattern.step_size < 0 && pattern.offset < 0 {
+	// Solve index = A*n + B for a non-negative integer n. Vox accepts native
+	// 64-bit coefficients, so even a widened signed subtraction can overflow.
+	// After checking the direction, unsigned subtraction gives the exact
+	// non-negative distance over the full signed range. Unsigned negation also
+	// preserves the magnitude of the minimum signed step.
+	if pattern.step_size > 0 {
+		if index < pattern.offset {
+			return false
+		}
+		return (u64(index) - u64(pattern.offset)) % u64(pattern.step_size) == 0
+	}
+	if index > pattern.offset {
 		return false
 	}
-
-	// Like "a % b", but handles negative integers correctly.
-	canonical_modulo := fn (a int, b int) int {
-		mut c := a % b
-		if (c < 0 && b > 0) || (c > 0 && b < 0) {
-			c += b
-		}
-		return c
-	}
-
-	// When "step_size < 0", we start at "offset" and count backwards.
-	if pattern.step_size < 0 {
-		return index <= pattern.offset && canonical_modulo(index - pattern.offset, -pattern.step_size) == 0
-	}
-
-	// Otherwise, we start at "offset" and count forwards.
-	return index >= pattern.offset && canonical_modulo(index - pattern.offset, pattern.step_size) == 0
+	step_magnitude := u64(0) - u64(pattern.step_size)
+	return (u64(pattern.offset) - u64(index)) % step_magnitude == 0
 }
 
 // https://drafts.csswg.org/css-syntax-3/#serializing-anb
@@ -682,7 +687,8 @@ pub mut:
 	languages []string
 
 	// Used by :dir()
-	ident ?PseudoClassIdent
+	has_ident bool
+	ident     PseudoClassIdent
 
 	// Used by :heading()
 	levels []i64
@@ -758,8 +764,31 @@ mut:
  payload_ SimpleSelectorPayload
 }
 
+fn selector_needs_any_namespace_prefix(style_sheet ?&CSSStyleSheet) bool {
+	sheet := style_sheet or { return false }
+	return sheet.default_namespace() != none
+}
+
+fn selector_named_namespace_is_default(name SelectorQualifiedName, style_sheet ?&CSSStyleSheet) bool {
+	if name.namespace_type != .named { return false }
+	sheet := style_sheet or { return false }
+	namespace_uri := sheet.namespace_uri(name.namespace_) or { return false }
+	default_namespace := sheet.default_namespace() or { return false }
+	return namespace_uri == default_namespace
+}
+
+fn selector_can_skip_universal(name SelectorQualifiedName, style_sheet ?&CSSStyleSheet) bool {
+	if name.namespace_type == .default_ { return true }
+	if name.namespace_type == .any { return !selector_needs_any_namespace_prefix(style_sheet) }
+	return selector_named_namespace_is_default(name, style_sheet)
+}
+
 // https://www.w3.org/TR/cssom/#serialize-a-simple-selector
 pub fn (simple_selector SimpleSelector) serialize() string {
+	return simple_selector.serialize_with_style_sheet(none)
+}
+
+fn (simple_selector SimpleSelector) serialize_with_style_sheet(style_sheet ?&CSSStyleSheet) string {
 	mut s := strings.new_builder(16)
 	match simple_selector.type_ {
 		.tag_name, .universal {
@@ -767,15 +796,15 @@ pub fn (simple_selector SimpleSelector) serialize() string {
 			// 1. If the namespace prefix maps to a namespace that is not the default namespace and is not the null
 			//    namespace (not in a namespace) append the serialization of the namespace prefix as an identifier,
 			//    followed by a "|" (U+007C) to s.
-			if qualified_name.namespace_type == .named {
+			if qualified_name.namespace_type == .named && !selector_named_namespace_is_default(qualified_name, style_sheet) {
 				s.write_string(serialize_an_identifier(qualified_name.namespace_))
 				s.write_u8(`|`)
+			} else if qualified_name.namespace_type == .any && selector_needs_any_namespace_prefix(style_sheet) {
+				s.write_string('*|')
 			}
 
 			// 2. If the namespace prefix maps to a namespace that is the null namespace (not in a namespace)
 			//    append "|" (U+007C) to s.
-			// NOTE: Unlike an attribute selector, the any-namespace prefix is not
-			//       serialized here; `*|div` serializes as `div` and `*|*` as `*`.
 			if qualified_name.namespace_type == .none {
 				s.write_u8(`|`)
 			}
@@ -869,10 +898,11 @@ pub fn (simple_selector SimpleSelector) serialize() string {
 						s.write_string(pseudo_class.an_plus_b_pattern.serialize())
 					}
 					.has, .host, .is_, .where, .not_ {
-						s.write_string(serialize_a_group_of_selectors(pseudo_class.argument_selector_list))
+						s.write_string(serialize_a_group_of_selectors_with_style_sheet(pseudo_class.argument_selector_list, style_sheet))
 					}
 					.dir, .state {
-						if ident := pseudo_class.ident {
+						if pseudo_class.has_ident {
+							ident := pseudo_class.ident
 							s.write_string(serialize_an_identifier(ident.string_value))
 						}
 					}
@@ -894,7 +924,7 @@ pub fn (simple_selector SimpleSelector) serialize() string {
 		}
 		.pseudo_element {
 			// AD-HOC: Spec issue: https://github.com/w3c/csswg-drafts/issues/11997
-			s.write_string(simple_selector.pseudo_element().serialize())
+			s.write_string(simple_selector.pseudo_element().serialize_with_style_sheet(style_sheet))
 		}
 		.nesting {
 			// AD-HOC: Not in spec yet.
@@ -974,12 +1004,13 @@ pub mut:
 // by-value graph makes every Selector copy recursively retain/copy its arrays.
 pub struct SelectorData {
 pub mut:
-	repeated_rule_parse            bool
 	text                          string
 	compound_selectors            []CompoundSelector
-	specificity                   ?u32
-	pseudo_element                ?PseudoElementSelector
-	sibling_invalidation_distance ?int
+	// The payload of the last pseudo-element in the last compound.
+	pseudo_element                &PseudoElementSelector = unsafe { nil }
+	specificity                   u32
+	sibling_invalidation_distance i32
+	repeated_rule_parse           bool
 	can_use_fast_matches          bool
 	can_use_ancestor_filter       bool
 	contains_the_nesting_selector bool
@@ -1027,7 +1058,7 @@ fn create_selector(text string, compound_selectors []CompoundSelector) Selector 
 	// Selector::Selector computes these once in C++. Matching then reads the
 	// cached metadata through the selector's RefPtr rather than traversing the
 	// selector graph again for every candidate element.
-	data.pseudo_element = selector_pseudo_element_uncached(compound_selectors)
+	data.pseudo_element = selector_pseudo_element_payload(compound_selectors)
 	data.contains_part_pseudo_element = selector_contains_part_pseudo_element_uncached(compound_selectors)
 	data.contains_the_nesting_selector = selector_contains_nesting_uncached(compound_selectors)
 	data.contained_pseudo_classes = selector_contained_pseudo_classes_uncached(compound_selectors)
@@ -1035,6 +1066,9 @@ fn create_selector(text string, compound_selectors []CompoundSelector) Selector 
 	ancestor_hashes, can_use_ancestor_filter := selector_ancestor_hashes(selector)
 	data.ancestor_hashes = ancestor_hashes
 	data.can_use_ancestor_filter = can_use_ancestor_filter
+	// Readers never fill in a graph, so its storage can be shared.
+	data.specificity = selector_specificity_uncached(compound_selectors)
+	data.sibling_invalidation_distance = i32(selector_sibling_invalidation_distance_uncached(compound_selectors))
 	return selector
 }
 
@@ -1090,7 +1124,7 @@ fn selector_contains_nesting_uncached(compound_selectors []CompoundSelector) boo
 				}
 			}
 			if simple_selector.type_ == .pseudo_element {
-				if child_selector := simple_selector.pseudo_element().compound_selector {
+				if child_selector := simple_selector.pseudo_element().argument_selector() {
 					if child_selector.contains_the_nesting_selector() {
 						return true
 					}
@@ -1102,10 +1136,8 @@ fn selector_contains_nesting_uncached(compound_selectors []CompoundSelector) boo
 }
 
 pub fn (selector Selector) pseudo_element() ?PseudoElementSelector {
-	if selector.data_ != unsafe { nil } {
-		return selector.data_.pseudo_element
-	}
-	return selector_pseudo_element_uncached(selector.compound_selectors())
+	if selector.data_ == unsafe { nil } || selector.data_.pseudo_element == unsafe { nil } { return none }
+	return *selector.data_.pseudo_element
 }
 
 // The target pseudo-element is the rightmost pseudo-element selected by this
@@ -1115,18 +1147,19 @@ pub fn (selector Selector) target_pseudo_element() ?PseudoElementSelector {
 	return selector.pseudo_element()
 }
 
-fn selector_pseudo_element_uncached(compound_selectors []CompoundSelector) ?PseudoElementSelector {
+fn selector_pseudo_element_payload(compound_selectors []CompoundSelector) &PseudoElementSelector {
+	mut pseudo_element := unsafe { &PseudoElementSelector(nil) }
 	if compound_selectors.len == 0 {
-		return none
+		return pseudo_element
 	}
 	last := unsafe { &compound_selectors[compound_selectors.len - 1] }
-	mut pseudo_element := ?PseudoElementSelector(none)
 	for index in 0 .. last.simple_selectors.len {
 		// Inspect the retained selector in place. A value loop makes the
 		// pointer-receiver call escape a temporary copy on current V.
 		simple_selector := unsafe { &last.simple_selectors[index] }
 		if simple_selector.type_ == .pseudo_element {
-			pseudo_element = simple_selector.pseudo_element()
+			pseudo_element = simple_selector.pseudo_element_payload()
+			if pseudo_element == unsafe { nil } { pseudo_element = &PseudoElementSelector{} }
 		}
 	}
 	return pseudo_element
@@ -1207,11 +1240,11 @@ pub fn (selector Selector) has_part_pseudo_element() bool {
 
 // https://www.w3.org/TR/selectors-4/#specificity-rules
 pub fn (selector Selector) specificity() u32 {
-	if selector.data_ != unsafe { nil } {
-		if specificity := selector.data_.specificity {
-			return specificity
-		}
-	}
+	if selector.data_ == unsafe { nil } { return 0 }
+	return selector.data_.specificity
+}
+
+fn selector_specificity_uncached(compound_selectors []CompoundSelector) u32 {
 	ids_shift := u32(16)
 	classes_shift := u32(8)
 	tag_names_shift := u32(0)
@@ -1234,7 +1267,7 @@ pub fn (selector Selector) specificity() u32 {
 		return max_selector_list_argument_specificity
 	}
 
-	for list in selector.compound_selectors() {
+	for list in compound_selectors {
 		for simple_selector in list.simple_selectors {
 			match simple_selector.type_ {
 				.id {
@@ -1309,16 +1342,15 @@ pub fn (selector Selector) specificity() u32 {
 
 	// Due to storage limitations, implementations may have limitations on the size of A, B, or C.
 	// If so, values higher than the limit must be clamped to that limit, and not overflow.
-	specificity := (selector_min_u32(ids, 0xff) << ids_shift) + (selector_min_u32(classes, 0xff) << classes_shift) + (selector_min_u32(tag_names, 0xff) << tag_names_shift)
-	if selector.data_ != unsafe { nil } {
-		mut data := unsafe { &SelectorData(selector.data_) }
-		data.specificity = specificity
-	}
-	return specificity
+	return (selector_min_u32(ids, 0xff) << ids_shift) + (selector_min_u32(classes, 0xff) << classes_shift) + (selector_min_u32(tag_names, 0xff) << tag_names_shift)
 }
 
 // https://www.w3.org/TR/cssom/#serialize-a-selector
 pub fn (selector Selector) serialize() string {
+	return selector.serialize_with_style_sheet(none)
+}
+
+fn (selector Selector) serialize_with_style_sheet(style_sheet ?&CSSStyleSheet) string {
 	compound_selectors := selector.compound_selectors()
 	if compound_selectors.len == 0 {
 		return selector.text().trim_space()
@@ -1341,7 +1373,7 @@ pub fn (selector Selector) serialize() string {
 	for i, compound_selector in compound_selectors {
 		// 1. If there is only one simple selector in the compound selectors which is a universal selector, append the result of serializing the universal selector to s.
 		if compound_selector.simple_selectors.len == 1 && compound_selector.simple_selectors[0].type_ == .universal {
-			s.write_string(compound_selector.simple_selectors[0].serialize())
+			s.write_string(compound_selector.simple_selectors[0].serialize_with_style_sheet(style_sheet))
 		} else {
 			// 2. Otherwise, for each simple selector in the compound selectors that is not a universal selector
 			//    of which the namespace prefix maps to a namespace that is not the default namespace
@@ -1349,18 +1381,11 @@ pub fn (selector Selector) serialize() string {
 			for simple_selector in compound_selector.simple_selectors {
 				if simple_selector.type_ == .universal {
 					qualified_name := simple_selector.qualified_name()
-					if qualified_name.namespace_type == .default_ || qualified_name.namespace_type == .any {
+					if selector_can_skip_universal(qualified_name, style_sheet) {
 						continue
 					}
-					// FIXME: I *think* if we have a namespace prefix that happens to equal the same as the default namespace,
-					//        we also should skip it. But we don't have access to that here. eg:
-					// <style>
-					//   @namespace "http://example";
-					//   @namespace foo "http://example";
-					//   foo|*.bar { } /* This would skip the `foo|*` when serializing. */
-					// </style>
 				}
-				s.write_string(simple_selector.serialize())
+				s.write_string(simple_selector.serialize_with_style_sheet(style_sheet))
 			}
 		}
 
@@ -1416,14 +1441,14 @@ pub fn sibling_invalidation_distance_for_selector(selector Selector) int {
 }
 
 pub fn (selector Selector) sibling_invalidation_distance() int {
-	if selector.data_ != unsafe { nil } {
-		if distance := selector.data_.sibling_invalidation_distance {
-			return distance
-		}
-	}
+	if selector.data_ == unsafe { nil } { return 0 }
+	return int(selector.data_.sibling_invalidation_distance)
+}
+
+fn selector_sibling_invalidation_distance_uncached(compound_selectors []CompoundSelector) int {
 	mut sibling_invalidation_distance := 0
 	mut current_distance := 0
-	for compound_selector in selector.compound_selectors() {
+	for compound_selector in compound_selectors {
 		if compound_selector.combinator == .no_combinator {
 			continue
 		}
@@ -1446,10 +1471,6 @@ pub fn (selector Selector) sibling_invalidation_distance() int {
 	if sibling_invalidation_distance != selector_unbounded_sibling_invalidation_distance
 		&& current_distance > 0 && current_distance > sibling_invalidation_distance {
 		sibling_invalidation_distance = current_distance
-	}
-	if selector.data_ != unsafe { nil } {
-		mut data := unsafe { &SelectorData(selector.data_) }
-		data.sibling_invalidation_distance = sibling_invalidation_distance
 	}
 	return sibling_invalidation_distance
 }
@@ -1741,19 +1762,8 @@ fn matches_simple(component &SimpleSelector, element &dom.Element, shadow_host ?
 	match component.type_ {
 		.universal, .tag_name {
 			qualified_name := component.qualified_name()
-
-			// Reject if the tag name doesn't match
-			if component.type_ == .tag_name {
-				// See https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
-				if element.document() != unsafe { nil } && element.document().document_type() == .html && element.namespace_uri() or {
-					''
-				} == selector_html_namespace {
-					if qualified_name.name.lowercase_name != element.local_name() {
-						return false
-					}
-				} else if qualified_name.name.name != element.local_name() {
-					return false
-				}
+			if component.type_ == .tag_name && !selector_tag_name_matches(qualified_name.name, element) {
+				return false
 			}
 
 			return matches_namespace(qualified_name, element, context.style_sheet_for_rule)
@@ -1787,7 +1797,7 @@ fn matches_simple(component &SimpleSelector, element &dom.Element, shadow_host ?
 			}
 			if component.pseudo_element().type_ == .slotted {
 				slotted_element := context.slotted_element or { return false }
-				compound_selector := component.pseudo_element().compound_selector or { return false }
+				compound_selector := component.pseudo_element().argument_selector() or { return false }
 				return matches(compound_selector, slotted_element, shadow_host, mut context, none, none, .normal, none)
 			}
 			if component.pseudo_element().type_ == .part {
@@ -1851,6 +1861,10 @@ fn matches_pseudo_class(pseudo_class PseudoClassSelector, element &dom.Element, 
 	context.attempted_pseudo_class_matches.set(pseudo_class.type_, true)
 	match pseudo_class.type_ {
 		.invalid {
+			return false
+		}
+		.current_ {
+			// Temporal context for :current is not tracked by the selector engine.
 			return false
 		}
 		.link, .any_link {
@@ -2123,7 +2137,8 @@ fn matches_pseudo_class(pseudo_class PseudoClassSelector, element &dom.Element, 
 		.dir {
 			// "Values other than ltr and rtl are not invalid, but do not match anything."
 			// - https://www.w3.org/TR/selectors-4/#the-dir-pseudo
-			ident := pseudo_class.ident or { return false }
+			if !pseudo_class.has_ident { return false }
+			ident := pseudo_class.ident
 			if ident.keyword !in [.ltr, .rtl] {
 				return false
 			}
@@ -2169,9 +2184,12 @@ fn matches_pseudo_class(pseudo_class PseudoClassSelector, element &dom.Element, 
 		.default_ {
 			return element.matches_default_pseudo_class()
 		}
-		.valid, .invalid_state, .user_valid, .user_invalid {
-			// FIXME: Requires form-associated element constraint-validation hooks.
-			return false
+		.valid { return element.matches_validity_pseudo_class(true, false) }
+		.invalid_state { return element.matches_validity_pseudo_class(false, false) }
+		.user_valid { return element.matches_validity_pseudo_class(true, true) }
+		.user_invalid {
+			// FIXME: Forms and fieldsets with invalid controls do not match yet.
+			return element.matches_validity_pseudo_class(false, true)
 		}
 		.autofill {
 			// https://html.spec.whatwg.org/multipage/semantics-other.html#selector-autofill
@@ -2183,7 +2201,8 @@ fn matches_pseudo_class(pseudo_class PseudoClassSelector, element &dom.Element, 
 		.state {
 			// https://html.spec.whatwg.org/multipage/semantics-other.html#selector-custom
 			// The :state(identifier) pseudo-class must match all custom elements whose states set's set entries contains identifier.
-			ident := pseudo_class.ident or { return false }
+			if !pseudo_class.has_ident { return false }
+			ident := pseudo_class.ident
 			states := element.custom_state_set() or { return false }
 			return states.has_state(ident.string_value)
 		}
@@ -2221,6 +2240,10 @@ fn fast_matches(selector Selector, element_to_match &dom.Element, shadow_host ?&
 	if !fast_matches_compound_selector(compound_selectors[compound_selectors.len - 1], current, shadow_host, mut context) {
 		return false
 	}
+	if !retain_selector_input_lookups && compound_selectors.len == 1
+		&& compound_selectors[0].combinator == .no_combinator {
+		return true
+	}
 
 	// NOTE: If we fail after following a child combinator, we may need to backtrack
 	//       to the last matched descendant. We store the state here.
@@ -2245,7 +2268,11 @@ fn fast_matches(selector Selector, element_to_match &dom.Element, shadow_host ?&
 					return false
 				}
 				left_compound_selector := compound_selectors[compound_selector_index]
-				mut ancestor := parent_element(current)
+				mut ancestor := if retain_selector_input_lookups {
+					parent_element(current)
+				} else {
+					backtrack_element
+				}
 				for ancestor != none {
 					ancestor_element := ancestor or { break }
 					if fast_matches_compound_selector(left_compound_selector, ancestor_element, shadow_host, mut context) {
@@ -2291,6 +2318,22 @@ fn fast_matches_compound_selector(compound_selector CompoundSelector, element &d
 	return true
 }
 
+fn selector_tag_name_matches(name SelectorName, element &dom.Element) bool {
+	local_name := element.local_name()
+	// The parser shares the original spelling when folding leaves it unchanged.
+	// The document type and element namespace cannot affect that comparison.
+	if !check_all_selector_tag_documents && name.name.str == name.lowercase_name.str
+		&& name.name.len == name.lowercase_name.len {
+		return name.name == local_name
+	}
+	// https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
+	document := element.document()
+	if element.is_html_element() && document != unsafe { nil } && document.is_html_document() {
+		return name.lowercase_name == local_name
+	}
+	return name.name == local_name
+}
+
 fn fast_matches_simple_selector(simple_selector &SimpleSelector, element &dom.Element, shadow_host ?&dom.Element, mut context MatchContext) bool {
 	if should_block_shadow_host_matching(simple_selector, shadow_host, element) {
 		return false
@@ -2301,19 +2344,9 @@ fn fast_matches_simple_selector(simple_selector &SimpleSelector, element &dom.El
 			return matches_namespace(simple_selector.qualified_name(), element, context.style_sheet_for_rule)
 		}
 		.tag_name {
-			// https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
-			// When comparing a CSS element type selector to the names of HTML elements in HTML documents, the CSS element type selector must first be converted to ASCII lowercase. The
-			// same selector when compared to other elements must be compared according to its original case. In both cases, to match the values must be identical to each other (and therefore
-			// the comparison is case sensitive).
-			if element.namespace_uri() or { '' } == selector_html_namespace && element.document() != unsafe { nil } && element.document().document_type() == .html {
-				if simple_selector.qualified_name().name.lowercase_name != element.local_name() {
-					return false
-				}
-			} else if simple_selector.qualified_name().name.name != element.local_name() {
-				// NOTE: Any other elements are either SVG, XHTML or MathML, all of which are case-sensitive.
-				return false
-			}
-			return matches_namespace(simple_selector.qualified_name(), element, context.style_sheet_for_rule)
+			qualified_name := simple_selector.qualified_name()
+			return selector_tag_name_matches(qualified_name.name, element)
+				&& matches_namespace(qualified_name, element, context.style_sheet_for_rule)
 		}
 		.class {
 			// Class selectors are matched case insensitively in quirks mode.
@@ -2825,7 +2858,8 @@ fn parse_pseudo_class_selector(name string, argument string, is_function bool) S
 		})
 	}
 	if is_function {
-		if !pseudo_class_valid_as_function(pseudo_class_type) || argument.trim_space().len == 0 {
+		if !pseudo_class_valid_as_function(pseudo_class_type)
+			|| (argument.trim_space().len == 0 && pseudo_class_type !in [.is_, .where]) {
 			return invalid_simple_selector(':${name}(${argument})')
 		}
 	} else if !pseudo_class_valid_as_identifier(pseudo_class_type) {
@@ -2895,6 +2929,7 @@ fn parse_pseudo_class_selector(name string, argument string, is_function bool) S
 			if !is_valid_selector_identifier(ident) {
 				return invalid_simple_selector(':${name}(${argument})')
 			}
+			pseudo_class.has_ident = true
 			pseudo_class.ident = PseudoClassIdent{
 				keyword: direction_keyword_from_string(ident)
 				string_value: ident
@@ -3285,6 +3320,16 @@ fn selector_ancestor_hashes_with_name_case(selector Selector, fold_id_and_class_
 	}
 
 	mut next_hash_index := 0
+	// The subject's own :is()/:where() arguments can require ancestors too.
+	if !retain_subject_is_where_ancestor_walks {
+		subject := append_ancestor_hashes_from_subject_is_where(compound_selectors[compound_selectors.len - 1],
+			ancestor_hashes, next_hash_index, fold_id_and_class_name_case)
+		ancestor_hashes = subject.ancestor_hashes
+		next_hash_index = subject.next_hash_index
+		if subject.is_full {
+			return ancestor_hashes, next_hash_index > 0
+		}
+	}
 	mut combinator_to_right := compound_selectors[compound_selectors.len - 1].combinator
 
 	for i := compound_selectors.len - 2; i >= 0; i-- {
@@ -3328,19 +3373,25 @@ fn append_hashes_from_compound(compound_selector CompoundSelector, ancestor_hash
 	for simple_selector in compound_selector.simple_selectors {
 		match simple_selector.type_ {
 			.id, .class {
-				result = append_unique_hash(selector_string_hash(if fold_id_and_class_name_case { to_ascii_lowercase(simple_selector.name().name) } else { simple_selector.name().name }), result.ancestor_hashes, result.next_hash_index)
+				name_hash := selector_string_hash(if fold_id_and_class_name_case { to_ascii_lowercase(simple_selector.name().name) } else { simple_selector.name().name })
+				hash := if simple_selector.type_ == .id {
+					ancestor_filter_hash_for_id(name_hash)
+				} else {
+					ancestor_filter_hash_for_class(name_hash)
+				}
+				result = append_unique_hash(hash, result.ancestor_hashes, result.next_hash_index)
 				if result.is_full {
 					return result
 				}
 			}
 			.tag_name {
-				result = append_unique_hash(selector_string_hash(simple_selector.qualified_name().name.lowercase_name), result.ancestor_hashes, result.next_hash_index)
+				result = append_unique_hash(ancestor_filter_hash_for_tag_name(selector_string_hash(simple_selector.qualified_name().name.lowercase_name)), result.ancestor_hashes, result.next_hash_index)
 				if result.is_full {
 					return result
 				}
 			}
 			.attribute {
-				result = append_unique_hash(selector_string_hash(simple_selector.attribute().qualified_name.name.lowercase_name), result.ancestor_hashes, result.next_hash_index)
+				result = append_unique_hash(ancestor_filter_hash_for_attribute(selector_string_hash(simple_selector.attribute().qualified_name.name.lowercase_name)), result.ancestor_hashes, result.next_hash_index)
 				if result.is_full {
 					return result
 				}
@@ -3395,6 +3446,43 @@ fn append_hashes_from_is_where_argument(simple_selector SimpleSelector, result A
 		combinator_to_right = compounds[i].combinator
 	}
 	return current
+}
+
+// Same-binary control: subject compounds contribute no ancestor hashes.
+const retain_subject_is_where_ancestor_walks = os.getenv('VOX_RETAIN_SUBJECT_IS_WHERE_ANCESTOR_WALKS') != ''
+
+// A single :is() or :where() argument on the subject compound must match the
+// subject itself, so its own subject compound describes the subject, not an
+// ancestor. The compounds it reaches through descendant or child combinators
+// are ancestors of the subject (`.a:where(.b *)` requires an ancestor `.b`).
+fn append_ancestor_hashes_from_subject_is_where(subject CompoundSelector, ancestor_hashes [8]u32, next_hash_index int, fold_id_and_class_name_case bool) AppendHashResult {
+	mut result := AppendHashResult{
+		ancestor_hashes: ancestor_hashes
+		next_hash_index: next_hash_index
+	}
+	if disable_is_where_ancestor_hashes { return result }
+	for simple_selector in subject.simple_selectors {
+		if simple_selector.type_ != .pseudo_class { continue }
+		pseudo_class := simple_selector.pseudo_class()
+		if pseudo_class.type_ !in [.is_, .where] || pseudo_class.argument_selector_list.selectors.len != 1 {
+			continue
+		}
+		compounds := pseudo_class.argument_selector_list.selectors[0].compound_selectors()
+		if compounds.len < 2 { continue }
+		mut combinator_to_right := compounds[compounds.len - 1].combinator
+		for i := compounds.len - 2; i >= 0; i-- {
+			match combinator_to_right {
+				.descendant, .immediate_child {
+					result = append_hashes_from_compound(compounds[i], result.ancestor_hashes, result.next_hash_index, fold_id_and_class_name_case)
+					if result.is_full { return result }
+				}
+				.next_sibling, .subsequent_sibling {}
+				.column, .no_combinator { break }
+			}
+			combinator_to_right = compounds[i].combinator
+		}
+	}
+	return result
 }
 
 fn append_unique_hash(hash u32, ancestor_hashes [8]u32, next_hash_index int) AppendHashResult {
@@ -3926,7 +4014,7 @@ fn matches_namespace(qualified_name SelectorQualifiedName, element &dom.Element,
 		}
 		.none {
 			// "elements with name E without a namespace"
-			return element.namespace_uri() == none
+			return (element.namespace_uri() or { '' }).len == 0
 		}
 		.any {
 			// "elements with name E in any namespace, including those without a namespace"
@@ -3944,7 +4032,7 @@ fn matches_namespace(qualified_name SelectorQualifiedName, element &dom.Element,
 			// In CSS Namespaces a namespace name consisting of the empty string is taken to represent the null namespace
 			// or lack of a namespace.
 			if selector_namespace.len == 0 {
-				return element.namespace_uri() == none
+				return (element.namespace_uri() or { '' }).len == 0
 			}
 
 			return element.namespace_uri() or { '' } == selector_namespace

@@ -52,7 +52,7 @@ fn stretch_fit_content_size(node &Node, used &UsedValues, available CSSPixels, w
 	// block's block axis, even when another condition prevents real collapse.
 	if node.is_in_flow() && !node.is_floating() && node.display().is_block_outside() {
 		if containing := used.containing_block_used_values_ {
-			mut parent_values := containing
+			mut parent_values := unsafe { containing }
 			for parent_values.node_ != unsafe { nil } && unsafe { &Node(parent_values.node_) }.is_anonymous() {
 				parent_values = parent_values.containing_block_used_values() or { break }
 			}

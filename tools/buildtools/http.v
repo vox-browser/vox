@@ -243,7 +243,8 @@ fn patch_tls(source string, http2 bool) !string {
 fn patch_transport(source string) !string {
 	mut text := patch_tls(source, false)!
 	start, end := function_span(text, 'fn transport_pool_key(')!
-	body := replace_once(text[start..end], "|\${req.in_memory_verification}'", "|\${req.in_memory_verification}|\${pk_part(vox_transport_proxy_key(req))}'")!
+	// V appends further fields after this one (write_timeout since bfc44fbd85).
+	body := replace_once(text[start..end], '|\${req.in_memory_verification}', '|\${req.in_memory_verification}|\${pk_part(vox_transport_proxy_key(req))}')!
 	text = text[..start] + body + text[end..]
 	first, last := function_span(text, 'fn (mut t Transport) dial_h1_tcp(')!
 	dial := replace_once(text[first..last], "mut client := net.dial_tcp('\${host}:\${port}')!", 'mut client := vox_http_dial_tcp(req, host, port)!')!
@@ -272,13 +273,26 @@ fn patch_h2_pooled(source string) !string {
 	text = text.replace('\tclosed       bool\n}', '\tclosed bool\n}')
 	text = replace_once(text, '\tclosed bool\n}', '\tvox_wake voidptr\n\tvox_wait_before_read bool\n\tclosed bool\n}')!
 	text += snippet('h2_wake_declarations')
-	text = replace_function(text, 'fn new_h2_pooled_transport(', snippet('h2_transport_new'))!
+	// V bfc44fbd85 gave the transport its own write budget: write() restores
+	// that instead of widening and restoring the short read timeout.
+	separate_write_timeout := text.contains('write_timeout: conn.write_timeout()')
+	mut constructor := snippet('h2_transport_new')
+	if separate_write_timeout {
+		constructor = replace_once(constructor, '{conn: conn,', '{conn: conn, write_timeout: conn.write_timeout(),')!
+	}
+	text = replace_function(text, 'fn new_h2_pooled_transport(', constructor)!
 	text = replace_function(text, 'fn (mut t H2PooledTransport) read(', snippet('h2_transport_read'))!
 	start, end := function_span(text, 'fn (mut t H2PooledTransport) write(')!
 	mut write := text[start..end]
-	old := 't.conn.set_read_timeout(h2_pooled_io_timeout)'
-	if write.count(old) != 2 { return error('Unsupported HTTP/2 timeout restoration') }
-	write = write.replace(old, 't.conn.set_read_timeout(t.vox_read_timeout())\n        C.vox_h2_wake_signal(t.vox_wake)')
+	if separate_write_timeout {
+		old := 't.conn.set_write_timeout(t.write_timeout)'
+		if write.count(old) != 2 { return error('Unsupported HTTP/2 write timeout restoration') }
+		write = write.replace(old, old + '\n        C.vox_h2_wake_signal(t.vox_wake)')
+	} else {
+		old := 't.conn.set_read_timeout(h2_pooled_io_timeout)'
+		if write.count(old) != 2 { return error('Unsupported HTTP/2 timeout restoration') }
+		write = write.replace(old, 't.conn.set_read_timeout(t.vox_read_timeout())\n        C.vox_h2_wake_signal(t.vox_wake)')
+	}
 	text = text[..start] + write + text[end..]
 	return text.replace_once('t.closed = true\n\tt.conn.shutdown()', 't.closed = true\n\tC.vox_h2_wake_close(t.vox_wake)\n\tt.vox_wake = unsafe { nil }\n\tt.conn.shutdown()')
 }

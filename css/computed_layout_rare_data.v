@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 // SVG geometry, paint resources, grid templates, filters and transforms are

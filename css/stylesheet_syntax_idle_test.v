@@ -16,18 +16,23 @@ $if gcboehm ? {
 fn test_idle_syntax_release_preserves_borrowed_input_and_later_cache_hits() {
 	mut cache := StylesheetSyntaxCache{}
 	text := '/*' + 'padding'.repeat(600) + '*/a{color:red;--value:calc(1px + 2%)}'
-	borrowed := cache.parse(text)
-	expected := ParserTokenStream.from_values(borrowed).dump_string()
+	borrowed := cache.borrow(text)
+	expected := ParserTokenStream.from_values(borrowed.values).dump_string()
 	assert cache.entries.len == 1
 	cache.release_unused()
 	assert cache.entries.len == 0
 	assert cache.source_bytes == 0
 	assert cache.nodes == 0
+	assert cache.retained_bytes == 0
 	gc_collect()
-	assert ParserTokenStream.from_values(borrowed).dump_string() == expected
-	refilled := cache.parse(text)
-	assert ParserTokenStream.from_values(refilled).dump_string() == expected
-	assert cache.parse(text).data == refilled.data
+	assert ParserTokenStream.from_values(borrowed.values).dump_string() == expected
+	cache.release(borrowed)
+	refilled := cache.borrow(text)
+	assert ParserTokenStream.from_values(refilled.values).dump_string() == expected
+	again := cache.borrow(text)
+	assert again.values.data == refilled.values.data
+	cache.release(again)
+	cache.release(refilled)
 	cache.release_unused()
 	cache.release_unused()
 	assert cache.entries.len == 0
@@ -40,7 +45,7 @@ fn test_idle_syntax_release_keeps_deferred_cssom_and_document_url_resolution() {
 	mut parser := RuleSelectorParser.create_for_stylesheet(ParsingParams{document:document}, text)
 	parser.defer_style_declarations = true
 	sheet := parser.parse_as_css_stylesheet('https://idle-syntax.test/assets/style.css', none)
-	assert sheet.rules.rules[0].declaration?.deferred_declarations_ != none
+	assert sheet.rules.rules[0].declaration()?.deferred_declarations_ != none
 	release_unused_stylesheet_syntax()
 	gc_collect()
 	mut declaration := sheet.rules.rules[0].style()?
@@ -57,7 +62,7 @@ fn test_idle_syntax_release_keeps_deferred_cssom_and_document_url_resolution() {
 fn idle_syntax_prepare_retained_cache() {
 	$if gcboehm ? {
 		mut cache := &StylesheetSyntaxCache{}
-		values := cache.parse('/*' + 'padding'.repeat(600) + '*/a{color:red}')
+		values := cache.borrow('/*' + 'padding'.repeat(600) + '*/a{color:red}').values
 		C.vox_property_store_watch(0, C.GC_base(values.data))
 		idle_syntax_cache_ = cache
 	}

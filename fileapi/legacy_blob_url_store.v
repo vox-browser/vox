@@ -4,6 +4,7 @@
 // Standalone compatibility store: origin/partition strings and textual cleanup
 // IDs retain the former adapter behavior. Source settings ownership and URL
 // snapshots belong to BlobURLStore instead.
+@[has_globals]
 module fileapi
 
 import platform

@@ -81,6 +81,40 @@ fn test_setlike_cache_iterators_follow_live_native_membership_and_source_order()
 	assert runtime.evaluate_host('document.fonts.size===0&&[...document.fonts].length===0')! == 'true'
 }
 
+fn test_css_connected_font_wrappers_are_created_when_the_set_is_enumerated() {
+	$if !darwin { return }
+	mut runtime, host, _ := font_host_fixture()
+	defer { runtime.close() }
+	mut sheet := css.css_style_sheet_construct(none, host.document)!
+	sheet.replace_sync('@font-face { font-family: A; src: url(a.woff2); }
+		@font-face { font-family: B; src: url(b.woff2); }')!
+	mut adopted := css.create_adopted_style_sheets_list(unsafe { &dom.Node(host.document) })
+	adopted.append(sheet)!
+	assert runtime.evaluate_host('document.fonts.size===2&&document.fonts.status==="loaded"')! == 'true'
+	assert runtime.evaluate_host('try{document.fonts.forEach(null);false}catch(e){e instanceof TypeError}')! == 'true'
+	if !eager_font_face_set_cache {
+		assert host.wrappers.len == 0
+		assert !host.set_cache_initialized
+	}
+	assert runtime.evaluate_host(r'
+ const cssFontsIterator=document.fonts.keys();
+ const cssFontA=cssFontsIterator.next().value;
+ const cssFontEntry=document.fonts.entries().next().value;
+ cssFontA instanceof FontFace&&cssFontA.family==="A"&&document.fonts.has(cssFontA)&&cssFontEntry[0]===cssFontA&&cssFontEntry[1]===cssFontA;
+ ')! == 'true'
+	assert host.wrappers.len == 2
+	sheet.delete_rule(1)!
+	sheet.insert_rule('@font-face { font-family: C; src: url(c.woff2); }', 1)!
+	assert runtime.evaluate_host(r'
+ const cssFontC=cssFontsIterator.next().value;
+ const seenCssFonts=[];
+ document.fonts.forEach((font,key,set)=>seenCssFonts.push(font===key&&set===document.fonts?font:null));
+ cssFontC.family==="C"&&cssFontsIterator.next().done&&seenCssFonts.length===2&&seenCssFonts[0]===cssFontA&&seenCssFonts[1]===cssFontC;
+ ')! == 'true'
+	sheet.insert_rule('@font-face { font-family: D; src: url(d.woff2); }', 0)!
+	assert runtime.evaluate_host('[...document.fonts].map(face=>face.family).join(",")==="D,A,C"')! == 'true'
+}
+
 fn test_font_set_load_actual_engine_promise_adopts_native_font_wrapper_array() {
 	$if !darwin { return }
 	mut runtime, host, mut owner := font_host_fixture()

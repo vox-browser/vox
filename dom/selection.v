@@ -844,9 +844,11 @@ pub fn (navigator &CaretNavigator) move(location CaretLocation, alteration Selec
 	if granularity == .line && location.node.is_text() {
 		text := unsafe { &Text(location.node) }
 		position := if direction == .forward {
-			compute_cursor_position_on_next_line(text, location.offset, location.affinity)
+			compute_cursor_position_on_next_line_with_inline_coordinate(text, location.offset,
+				location.affinity, preferred_inline_coordinate)
 		} else {
-			compute_cursor_position_on_previous_line(text, location.offset, location.affinity)
+			compute_cursor_position_on_previous_line_with_inline_coordinate(text, location.offset,
+				location.affinity, preferred_inline_coordinate)
 		}
 		if destination := position {
 			if destination.offset != location.offset || destination.affinity != location.affinity {
@@ -1157,7 +1159,9 @@ pub fn (mut selection Selection) extend(node &Node, offset int) ! {
 	}
 	old_anchor_offset := selection.anchor_offset()
 	mut new_range := Range.create(selection.document_)
-	if !selection_same_node(node.root(), selection.range_.start_container().root()) {
+	same_shadow_including_root := selection_same_node(old_anchor_node.shadow_including_root(), node.shadow_including_root())
+	if !selection_same_node(node.root(), selection.range_.start_container().root())
+		|| !same_shadow_including_root {
 		new_range.set_start(node, offset)!
 		new_range.set_end(node, offset)!
 	} else {
@@ -1177,14 +1181,19 @@ pub fn (mut selection Selection) extend(node &Node, offset int) ! {
 		}
 	}
 	selection.set_range(new_range)
-	new_focus_position := position_of_boundary_point_relative_to_other_boundary_point(BoundaryPoint{
-		node: node
-		offset: offset
-	}, BoundaryPoint{
-		node: old_anchor_node
-		offset: old_anchor_offset
-	})
-	selection.direction_ = if new_focus_position == .before { .backwards } else { .forwards }
+	selection.direction_ = .forwards
+	if same_shadow_including_root {
+		new_focus_position := position_of_boundary_point_relative_to_other_boundary_point(BoundaryPoint{
+			node: node
+			offset: offset
+		}, BoundaryPoint{
+			node: old_anchor_node
+			offset: old_anchor_offset
+		})
+		if new_focus_position == .before {
+			selection.direction_ = .backwards
+		}
+	}
 }
 
 pub fn (mut selection Selection) set_base_and_extent(anchor_node &Node, anchor_offset int, focus_node &Node, focus_offset int) ! {

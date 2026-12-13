@@ -58,6 +58,7 @@ fn test_compact_xhr_factory_uses_real_transport_model_and_native_dom_listeners()
 	assert runtime.evaluate_host('request.responseURL.endsWith("/native-data")&&request.getResponseHeader("X-Native")==="yes"&&request.getResponseHeader("Set-Cookie")===null')! == 'true'
 	assert runtime.evaluate_host('states[0]===XMLHttpRequest.OPENED&&states.includes(XMLHttpRequest.HEADERS_RECEIVED)&&states.includes(XMLHttpRequest.LOADING)&&states[states.length-1]===XMLHttpRequest.DONE')! == 'true'
 	assert runtime.evaluate_host('events.filter(x=>x==="load").length===1&&retained[retained.length-1]===retained[retained.length-2]&&retained.every(e=>e.isTrusted&&e.target===request&&e.currentTarget===null)')! == 'true'
+	assert runtime.evaluate_host('retained.every(event => event.defaultPrevented === false)')! == 'true'
 	assert runtime.evaluate_host('let invalid=false;try{request.responseText;}catch(e){invalid=e.name==="InvalidStateError";}invalid;')! == 'true'
 	assert runtime.take_document_state_dirty()
 	assert !runtime.take_document_state_dirty()

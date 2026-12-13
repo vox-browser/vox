@@ -39,6 +39,7 @@ fn (object &Object) array_index_position(key PropertyName) int {
 	$if test {
 		if array_index_positions_disabled { return array_index_position_unknown }
 	}
+	if object.has_dense_array_properties() { return object.dense_array_property_position(key) }
 	array := object.array_object or { return array_index_position_unknown }
 	if !is_array_index_key(key) {
 		return if array.named_properties == 0 { -1 } else { array_index_position_unknown }
@@ -46,7 +47,7 @@ fn (object &Object) array_index_position(key PropertyName) int {
 	if key.number >= array.length { return -1 }
 	index := int(key.number)
 	if index < object.properties.len {
-		candidate := &object.properties[index]
+		candidate := object.own_property_at(index)
 		if candidate.key.kind == .number_key && candidate.key.number == key.number { return index }
 	}
 	return array_index_position_unknown

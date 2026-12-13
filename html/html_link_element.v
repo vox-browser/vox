@@ -5,6 +5,7 @@
 // Translation of HTMLLinkElement.{h,cpp}. Networking and platform DNS/socket
 // work enter through hooks; relationship processing, requests, stylesheet/icon
 // state, preloads, media/disabled behavior, and events remain local.
+@[has_globals]
 module html
 
 import css
@@ -513,6 +514,7 @@ pub fn (mut link HTMLLinkElementModel) adopted_from(_ &dom.Document) {
 }
 
 pub fn (mut link HTMLLinkElementModel) default_fetch_and_process_linked_resource() {
+	fetch_generation := link.current_fetch_generation_
 	if link.href_ == '' {
 		return
 	}
@@ -530,9 +532,12 @@ pub fn (mut link HTMLLinkElementModel) default_fetch_and_process_linked_resource
 		return
 	}
 	response := fetch_resource(request.url, request.kind, request.crossorigin) or {
+		if fetch_generation != link.current_fetch_generation_ { return }
 		link.process_linked_resource(false, request.url, LinkResourceResponse{ origin_clean: false })
 		return
 	}
+	// A reentrant host fetch can start a newer linked-resource request.
+	if fetch_generation != link.current_fetch_generation_ { return }
 	success := response.status >= 200 && response.status < 300
 	link.process_linked_resource(success, request.url, response)
 }
@@ -782,6 +787,7 @@ pub fn (mut link HTMLLinkElementModel) preload(mut options LinkProcessingOptions
 		store_preloaded_resource(document, key, entry)
 	}
 	response := fetch_resource(request.url, .preload, request.crossorigin) or {
+		entry.cancel()
 		link.fire_event('error')
 		return
 	}
@@ -789,7 +795,7 @@ pub fn (mut link HTMLLinkElementModel) preload(mut options LinkProcessingOptions
 }
 
 fn (mut link HTMLLinkElementModel) complete_preload_response(mut entry PreloadEntry, succeeded bool, response LinkResourceResponse) {
-	if !succeeded { link.fire_event('error'); return }
+	if !succeeded { entry.cancel(); link.fire_event('error'); return }
 	entry.set_response(response)
 	if response.status < 200 || response.status >= 300 {
 		link.fire_event('error')

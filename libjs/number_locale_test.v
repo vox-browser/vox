@@ -102,7 +102,7 @@ fn test_number_locale_brand_and_constructor_errors_prevent_later_dependencies() 
 	if _ := number_locale_call(mut vm, dependencies, Value.from_i32(42), []Value{}) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert log.events == ['intrinsic', 'construct']
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
