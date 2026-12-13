@@ -74197,3 +74197,20 @@ two-`charCodeAt` loop at 2,120 (4,253). Live on the published bundle
 2.63M instructions per call, `s` 12.4M against 17.8M per call (its payload size
 varies between visits). Compiled property reads and calls of these loops
 still leave the generated code through `native_slow_step`.
+
+### Main thread after submit, and the sign-in wall
+
+A whole-process sample of the measured Vox visit on the published bundle
+`46a5f07cc` (8 s from just before typing through the streamed answer) puts
+about 1,420 of 2,392 main-thread samples in JavaScript, mostly through the
+bulk runner; about 830 of those are inside native functions, chiefly DOM
+callbacks into page code and `getBoundingClientRect` forced layouts (121).
+The answer stream's pipeTo/TransformStream plumbing took 184, layout 178,
+style 107 and garbage collection about 127. No single function dominates.
+
+A fresh Vox/Brave pair could not be compared: after the day's automated
+anonymous prompts ChatGPT showed a sign-in wall to both browsers ("Sign in to
+continue" in Vox; the sign-in dialog in Brave's warm-up). Brave's measured
+visit still answered (user message 1.55 s, "Rome" 4.21 s); Vox's measured
+visit showed the user message after 0.71 s and then the wall. The same Vox
+bundle had answered normally an hour earlier.
