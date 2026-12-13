@@ -193,6 +193,10 @@ def run_vox(args, output, profile, start_milestones):
             return started, process, log, driver, None
         driver.request('type', args.prompt, timeout=30)
         wait_until(poll, 0.02, 15, lambda s: s['composer'].strip() == args.prompt, 'the typed prompt')
+        if args.type_only:
+            # A typing baseline: the visit's costs without the submit and answer.
+            time.sleep(args.settle)
+            return started, process, log, driver, None
         milestones.submit = time.monotonic() - started
         milestones.submit_unix = time.time()
         driver.request('type', '\r')
@@ -382,6 +386,8 @@ def main():
     parser.add_argument('--browsers', default='vox,brave', help='Comma-separated subset of vox,brave')
     parser.add_argument('--no-submit', action='store_true',
                         help='Vox only: load and focus the composer, wait --settle seconds and quit')
+    parser.add_argument('--type-only', action='store_true',
+                        help='Vox only: type the prompt without sending it, wait --settle seconds and quit')
     parser.add_argument('--settle', type=float, default=8)
     parser.add_argument('--vox-env', default='{}',
                         help="JSON object of extra Vox variables; '{output}' names the trial directory")
