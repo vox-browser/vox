@@ -130,15 +130,17 @@ fn create_fonts() {
                 def prepare(command, **_):
                     if command[1] == '--version':
                         return 'clang version test'
-                    helper = Path(command[1]).name
-                    if helper == 'prepare_http_compat.py':
+                    self.assertEqual(command[:2], ['sh', str(repo / 'tools/run_v_tool.sh')])
+                    self.assertEqual(command[3:], [str(root / 'v')])
+                    helper = command[2]
+                    if helper == 'prepare_http_compat':
                         return str(root / 'http')
-                    if helper == 'prepare_prealloc_runtime.py':
+                    if helper == 'prepare_prealloc_runtime':
                         return str(root / 'prealloc')
                     modules.mkdir(parents=True, exist_ok=True)
-                    if helper == 'prepare_ui2.py':
+                    if helper == 'prepare_ui2':
                         prepare_gg_gradient(modules, vlib)
-                    elif helper == 'prepare_linux_modules.py':
+                    elif helper == 'prepare_linux_modules':
                         stage_module(source, modules / 'gg', 'gg')
                     else:
                         self.fail('unexpected preparation command: ' + str(command))

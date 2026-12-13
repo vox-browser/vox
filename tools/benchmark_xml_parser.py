@@ -326,9 +326,11 @@ class Comparison:
         self.state["host"] = {"uname": list(os.uname()), "cpu_count": os.cpu_count(),
                               "initial_load": list(os.getloadavg())}
         modules = []
+        launcher = ROOT / "tools/run_v_tool.sh"
+        self.environment["V_BIN"] = compiler
         for name in ("http_compat", "linux_modules"):
             self.require_command("prepare-" + name,
-                                 [sys.executable, str(ROOT / f"tools/prepare_{name}.py"), compiler])
+                                 ["sh", str(launcher), "prepare_" + name, compiler])
             # The supervisor writes its own JSON to stderr after the one-line
             # preparation result. Identify the existing absolute module path.
             lines = (self.output / ("prepare-" + name + ".log")).read_text().splitlines()
@@ -338,8 +340,8 @@ class Comparison:
             modules.append(paths[0])
         paths = [str(ROOT), modules[1], modules[0]]
         if self.args.gc == "prealloc":
-            self.require_command("prepare-prealloc", [sys.executable,
-                                 str(ROOT / "tools/prepare_prealloc_runtime.py"), compiler])
+            self.require_command("prepare-prealloc", ["sh", str(launcher),
+                                 "prepare_prealloc_runtime", compiler])
             lines = (self.output / "prepare-prealloc.log").read_text().splitlines()
             staged = [line for line in lines if line.startswith("/") and Path(line).is_dir()]
             if len(staged) != 1:
@@ -358,9 +360,9 @@ class Comparison:
         self.state["effective_compiler"] = {"path": compiler, "sha256": digest(compiler)}
         self.state["preparation_sha256"] = {str(path.relative_to(ROOT)): digest(path)
                                            for path in (SCRIPT, ROOT / "tools/test_linux_native.py",
-                                                        ROOT / "tools/prepare_http_compat.py",
-                                                        ROOT / "tools/prepare_linux_modules.py",
-                                                        ROOT / "tools/prepare_prealloc_runtime.py")}
+                                                        launcher, *sorted((ROOT / "tools/buildtools").glob("*.v")),
+                                                        *(ROOT / f"tools/prepare_{name}.vsh" for name in
+                                                          ("http_compat", "linux_modules", "prealloc_runtime")))}
         self.state["build_flags"] = command[1:]
         self.state["source_sha256"] = source_manifest()
         self.state["native_sha256"] = native_manifest()

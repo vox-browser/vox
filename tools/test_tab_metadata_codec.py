@@ -17,8 +17,6 @@ import subprocess
 import sys
 import tempfile
 
-from prepare_prealloc_runtime import prepare as prepare_prealloc_runtime
-
 
 SOURCES = (
     "browsertabs/metadata.v",
@@ -66,7 +64,9 @@ def main():
         module_paths = [str(isolated)]
         selected_compiler = compiler
         if args.gc == "prealloc":
-            runtime = prepare_prealloc_runtime(compiler)
+            runtime = Path(subprocess.check_output(
+                ["sh", str(repo / "tools/run_v_tool.sh"), "prepare_prealloc_runtime", str(compiler)],
+                cwd=repo, env=dict(os.environ, V_BIN=str(compiler)), text=True).strip())
             selected_compiler = runtime / "compiler/v"
             module_paths.append(str(runtime))
         module_paths.append("@vlib")

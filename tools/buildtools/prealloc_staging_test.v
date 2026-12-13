@@ -2,12 +2,21 @@ module buildtools
 
 import os
 
+// Exercise the same allocator hooks as the production and CI adapters.
+// The fake compiler below only reports its root, so supply the active V
+// runtime's allocation, block registration and retirement functions.
+fn stage_allocator_fixture(vroot string) ! {
+	for file in ['allocation.c.v', 'prealloc.c.v'] {
+		path := join('vlib/builtin', file)
+		write_changed(join(vroot, path), read(join(@VEXEROOT, path))!)!
+	}
+}
+
 fn test_staging_an_already_staged_compiler_preserves_single_closure_hooks() ! {
 	root := temporary(os.vtmp_dir(), 'vox-nested-runtime-')!
 	defer { remove(root) or {} }
 	vroot := join(root, 'compiler')
-	write_changed(join(vroot, 'vlib/builtin/allocation.c.v'), 'module builtin\npub fn v_realloc(b &u8, n int) &u8 {\n new_ptr = malloc(n)\n\t\t\tC.memcpy(new_ptr, b, n)\n return new_ptr\n}\n')!
-	write_changed(join(vroot, 'vlib/builtin/prealloc.c.v'), 'module builtin\nfn prealloc_realloc() {}\n')!
+	stage_allocator_fixture(vroot)!
 	write_changed(join(vroot, 'vlib/builtin/closure/closure.c.v'), 'module closure\nfn closure_init_body() {\n initialize()\n}\n')!
 	write_changed(join(vroot, 'vlib/builtin/closure/closure_nix.c.v'), 'module closure\nfn closure_mtx_lock_platform() {\n lock()\n}\nfn closure_mtx_unlock_platform() {\n unlock()\n}\n')!
 	write_changed(join(vroot, 'vlib/builtin/builtin.c.v'), fixed_index_source())!
@@ -50,8 +59,7 @@ fn test_staged_runtime_can_be_regenerated_after_the_cache_directory_moves() ! {
 	root := temporary(os.vtmp_dir(), 'vox-runtime-move-')!
 	defer { remove(root) or {} }
 	vroot := join(root, 'compiler')
-	write_changed(join(vroot, 'vlib/builtin/allocation.c.v'), 'module builtin\npub fn v_realloc(b &u8, n int) &u8 {\n new_ptr = malloc(n)\n\t\t\tC.memcpy(new_ptr, b, n)\n return new_ptr\n}\n')!
-	write_changed(join(vroot, 'vlib/builtin/prealloc.c.v'), 'module builtin\nfn prealloc_realloc() {}\n')!
+	stage_allocator_fixture(vroot)!
 	write_changed(join(vroot, 'vlib/builtin/closure/closure.c.v'), 'module closure\nfn closure_init_body() {\n initialize()\n}\n')!
 	compiler := join(vroot, 'v')
 	os.write_file(compiler, '#!/bin/sh\ndirname "$0"\n')!

@@ -26,12 +26,10 @@ jobs:
       matrix:
         gc: [boehm, prealloc]
     env:
-      # Combine the FastC fixes and the XML string parser until both land in V.
-      # https://github.com/vlang/v/pull/32996
-      # https://github.com/vlang/v/pull/32998
-      V_REVISION: e56410795a17252decb76e8f253ff5b1431569d6
-      # Bootstrap generated from V d0940cc240fda395317af1bdb9e54235521ab61b.
-      VC_REVISION: 35748fb7a452583e69efef0f86e60d0ba1618acf
+      # VMemoryBlock must include heap_scope_depth (V bfc44fbd85).
+      # Keep the compiler and its generated C bootstrap on the same revision.
+      V_REVISION: 082337f6c9adde9e3532a5c9d1fcbc4104f7d445
+      VC_REVISION: 34d104d0be4f1ae28bb3b307c036de1449c24f54
       JOBS: '2'
       VJOBS: '2'
       LADYBIRD_V_GC: ${{ matrix.gc }}

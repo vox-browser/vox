@@ -66,24 +66,24 @@ def main():
             if not item.startswith("@") and not Path(item).is_dir():
                 parser.error("Missing prepared module directory: " + item)
     else:
-        # Stage against this compiler; another host's symlinks may not be accessible.
-        http_modules = subprocess.check_output(
-            [sys.executable, str(repo / "tools/prepare_http_compat.py"), compiler],
-            cwd=repo, env=environment, text=True).strip()
+        # Use the same adapters as the browser. The newer V allocator and
+        # HTTP transport are not compatible with the old Python rewrites.
+        def prepare(name):
+            return subprocess.check_output(
+                ["sh", str(repo / "tools/run_v_tool.sh"), name, compiler],
+                cwd=repo, env=environment, text=True).strip()
+
+        http_modules = prepare("prepare_http_compat")
         # Application tests compile all of module main, including browser chrome.
         # Use the production UI2 adapter only for those cases so engine-only tests
         # retain their existing dependency set.
         ui2_modules = None
         if any(re.search(r"(?m)^\s*module\s+main\s*$", (repo / case).read_text())
                for case in args.cases):
-            ui2_modules = subprocess.check_output(
-                [sys.executable, str(repo / "tools/prepare_ui2.py"), compiler],
-                cwd=repo, env=environment, text=True).strip()
+            ui2_modules = prepare("prepare_ui2")
         # UI2 and Linux share the module tree. UI2 links GG's compiler sources, so
         # apply Linux's native callback adapters afterwards, as production does.
-        linux_modules = subprocess.check_output(
-            [sys.executable, str(repo / "tools/prepare_linux_modules.py"), compiler],
-            cwd=repo, env=environment, text=True).strip()
+        linux_modules = prepare("prepare_linux_modules")
         module_paths = [str(repo), linux_modules, http_modules]
         if ui2_modules:
             # Select the current UI2 checkout before other shared module caches.
@@ -92,9 +92,7 @@ def main():
             # Match the production allocator, including bounded realloc and the
             # persistent closure directory. Flags alone leave global runtime
             # metadata inside whichever document arena first grows it.
-            prealloc_modules = subprocess.check_output(
-                [sys.executable, str(repo / "tools/prepare_prealloc_runtime.py"), compiler],
-                cwd=repo, env=environment, text=True).strip()
+            prealloc_modules = prepare("prepare_prealloc_runtime")
             compiler = str(Path(prealloc_modules) / "compiler/v")
             module_paths.insert(1, prealloc_modules)
         paths = "|".join([*module_paths, "@vmodules", "@vlib"])
