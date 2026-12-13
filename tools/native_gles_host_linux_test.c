@@ -6,7 +6,13 @@
  * definition; use a distinct nonzero value to catch replacement by the bridge. */
 #undef GL_GLEXT_PROTOTYPES
 #define GL_GLEXT_PROTOTYPES 7
+/* Reproduce desktop headers that claim KHR robustness but omit the GLES token. */
+#ifndef GL_KHR_robustness
+#define GL_KHR_robustness 1
+#endif
+#undef GL_CONTEXT_ROBUST_ACCESS_KHR
 #include "../webgl/native_egl.h"
+_Static_assert(GL_CONTEXT_ROBUST_ACCESS_KHR == 0x90F3, "GLES robust access query must survive GLX headers");
 #if GL_GLEXT_PROTOTYPES != 7
 #error WebGL must preserve the host GL_GLEXT_PROTOTYPES definition
 #endif

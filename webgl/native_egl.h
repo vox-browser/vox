@@ -25,6 +25,11 @@
 #endif
 #include <GLES3/gl3.h>
 #include <GLES2/gl2ext.h>
+/* GLX can define GL_KHR_robustness before gl2ext.h without exposing the
+ * GLES query token. EXT_robustness names the same boolean (0x90F3). */
+#ifndef GL_CONTEXT_ROBUST_ACCESS_KHR
+#define GL_CONTEXT_ROBUST_ACCESS_KHR GL_CONTEXT_ROBUST_ACCESS_EXT
+#endif
 #ifdef _WIN32
 #include "native_wgl.h"
 #endif
