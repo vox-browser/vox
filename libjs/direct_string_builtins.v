@@ -5,9 +5,11 @@ import os
 
 // String.prototype.charCodeAt(index) on a primitive string and
 // String.fromCharCode(code) with an int32 operand, called with one argument:
-// their conversions are identities for these operands, so the result is
-// computed without entering a native call frame. Proof-of-work and payload
-// decoding loops (ChatGPT's sentinel) call them per character.
+// their conversions are identities for these operands, so
+// NativeFunction.call_in_frame() computes the result without entering a
+// native call frame, for interpreted and compiled callers alike.
+// Proof-of-work and payload decoding loops (ChatGPT's sentinel) call them
+// per character.
 // VOX_LIBJS_DIRECT_STRING_BUILTINS=0 calls the native functions as before.
 const direct_string_builtins = os.getenv('VOX_LIBJS_DIRECT_STRING_BUILTINS') != '0'
 

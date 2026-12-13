@@ -158,6 +158,11 @@ pub fn (mut function NativeFunction) internal_call(mut vm VM, this_value Value, 
 // Internal callers may discard the result of a branded builtin. Keep its
 // original function identity, realm, native frame and error/stack checks.
 fn (mut function NativeFunction) call_in_frame(mut vm VM, this_value Value, arguments []Value, internal_behaviour NativeFunctionPointer) !Value {
+	if arguments.len == 1 && internal_behaviour == unsafe { nil } {
+		if result := vm.direct_string_builtin_call(function, this_value, unsafe { &Value(arguments.data) }) {
+			return result
+		}
+	}
 	if use_native_frame_slots() {
 		return function.call_in_native_frame(mut vm, this_value, arguments, internal_behaviour)
 	}
