@@ -25,7 +25,7 @@ fn (mut vm VM) direct_string_builtin_call(callable &NativeFunction, this_value V
 	behaviour := voidptr(callable.behaviour)
 	if behaviour == voidptr(string_prototype_char_code_at) {
 		if !this_value.is_string() { return none }
-		text := this_value.as_string()
+		text := unsafe { &PrimitiveString(this_value.bits) }
 		index := int(value.as_i32())
 		$if test { direct_string_builtin_calls_for_test++ }
 		if index < 0 || index >= text.length_in_utf16_code_units() {

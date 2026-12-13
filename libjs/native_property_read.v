@@ -262,8 +262,9 @@ fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, stric
 		result = object.hinted_get(mut vm, PropertyName.from_primitive_string(text), left, hint)!
 	} else if left.is_string() && right.is_string() && use_compact_reference_reads()
 		&& use_primitive_property_keys() {
-		text := left.as_string()
-		name := right.as_string()
+		// Both tags were checked above.
+		text := unsafe { &PrimitiveString(left.bits) }
+		name := unsafe { &PrimitiveString(right.bits) }
 		if direct_virtual_length_reads && matches_builtin_length(&name.utf16) {
 			result = Value.from_f64(f64(text.utf16.count))
 		} else {

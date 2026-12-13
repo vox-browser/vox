@@ -96,7 +96,7 @@ fn native_length_read_at(invocation &NativeInvocation, plan &u32, values voidptr
 	} else if !PropertyName.from_primitive_string(right.as_string()).is_length_property() { return 0 }
 	mut length := f64(0)
 	if left.is_string() {
-		length = f64(left.as_string().utf16.len())
+		length = f64(unsafe { &PrimitiveString(left.bits) }.utf16.len())
 	} else if left.is_object() && use_direct_property_reads() {
 		object := left.as_object()
 		if !compiler_owned || voidptr(object.exotic_slots) != voidptr(empty_exotic_object_slots) {
