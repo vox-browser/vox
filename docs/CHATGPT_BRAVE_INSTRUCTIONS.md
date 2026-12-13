@@ -74164,6 +74164,11 @@ visits on a private build: about 508M instructions per keystroke with
 `VOX_RETAIN_TEXT_NODE_EDIT_INVALIDATION=1` and 109M without; 18 and 2
 whole-document style passes per visit.
 
-Vox's `:placeholder-shown` reads a textarea's text content and an input's
-`value` attribute rather than the current value, and `:valid`/`:invalid`
-never match; the edit invalidation follows those states as implemented.
+Vox's `:placeholder-shown` read a textarea's text content and an input's
+`value` attribute rather than the current value, so ChatGPT's
+`:has(textarea:placeholder-shown)` rules kept matching after typing.
+`de2afb18c` matches it against the model's current value and invalidates it
+when it changes. `:valid`/`:invalid` still never match. On the published
+bundle `de2afb18c` a full visit (load, typing, submit and answer) ran 5
+whole-document style passes; submit to the user message 0.92 s, to "Rome"
+2.99 s.
