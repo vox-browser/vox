@@ -69,7 +69,7 @@ fn (mut request BrowserScriptRequest) waits_for_worker_parse() bool {
 struct BrowserScriptRequestLoader {
 	document &dom.Document
 	results  chan PreloadedResource = chan PreloadedResource{cap: max_browser_script_fetches}
-	request_scope &browsernet.RequestScope = browsernet.new_request_scope()
+	request_scope &browsernet.RequestScope = script_request_scope()
 mut:
 	requests       []&BrowserScriptRequest
 	candidates     []&dom.Element
@@ -86,6 +86,13 @@ mut:
 	classic_script_preloads ?&NavigationClassicScriptPreloads
 	classic_scripts_pending map[string]bool
 	classic_scripts_received map[string]PreloadedResource
+}
+
+fn script_request_scope() &browsernet.RequestScope {
+	if os.getenv('VOX_RETAIN_PER_SCRIPT_CONNECTIONS') == '1' {
+		return browsernet.new_request_scope()
+	}
+	return browsernet.new_script_request_scope()
 }
 
 fn new_browser_script_request_loader(document &dom.Document,

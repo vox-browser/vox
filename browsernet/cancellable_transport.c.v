@@ -9,6 +9,15 @@ import time
 #flag windows -lcurl
 #include "cancellable_transport.h"
 
+fn C.vox_enable_script_pool(scope voidptr)
+
+// A document's script loader owns the pool until its last worker retires.
+pub fn new_script_request_scope() &RequestScope {
+	scope := new_request_scope()
+	C.vox_enable_script_pool(scope.native)
+	return scope
+}
+
 fn C.vox_resource_curl_fetch(url &char, proxy &char, ca_bundle &char, user_agent &char,
 	headers voidptr, owner voidptr, scope voidptr,
 	receive_header fn (voidptr, uint, uint, voidptr) uint,

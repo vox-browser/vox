@@ -188,3 +188,34 @@ fn test_scoped_https_recovers_from_tls_timeout_before_protocol_selection() {
 	assert stats.requests.map(it.protocol) == ['1.1']
 	assert stats.requests[0].headers['cookie'] == 'scope=retained'
 }
+
+fn fetch_script_on_worker(config http.FetchConfig, scope &RequestScope) !string {
+	mut progress := ResponseBodyProgress{}
+	result := fetch_cancellable(config, scope, mut progress)!
+	assert result.response.http_version == '2'
+	return result.response.body
+}
+
+fn test_script_scope_keeps_proxied_tls_connection_across_workers() {
+	fixture := start_scoped_tls_fixture() or {
+		eprintln('SKIP scoped TLS fixture: Node and OpenSSL required')
+		return
+	}
+	defer { fixture.close() }
+	scope := new_script_request_scope()
+	defer { scope.release() }
+	proxy := http.new_http_proxy('socks5://127.0.0.1:${fixture.proxy_port}')!
+	base := scoped_tls_config(fixture, 'https://127.0.0.1:${fixture.h2_port}/binary')
+	config := http.FetchConfig{
+		...base
+		proxy: proxy
+	}
+	for _ in 0 .. 3 {
+		worker := spawn fetch_script_on_worker(config, scope)
+		body := worker.wait()!
+		assert body.bytes() == [u8(0), 1, 127, 128, 255, 0, 42]
+	}
+	stats := scoped_tls_stats(fixture)
+	assert stats.requests.len == 3
+	assert stats.handshakes['h2'] == 1
+}

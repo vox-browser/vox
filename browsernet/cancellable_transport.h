@@ -95,6 +95,38 @@ static void *vox_resource_curl_worker(void) {
 }
 #endif
 
+// Script fetches each have a short-lived worker. Keep their connection
+// caches with the loader instead of throwing away the proxy tunnel on exit.
+// libcurl still matches each request against the connection and TLS options.
+static void vox_script_multi_destroy(void *multi) {
+    vox_curl_api()->multi_cleanup(multi);
+}
+static void vox_enable_script_pool(void *value) {
+    ((VoxResourceScope *)value)->destroy_idle = vox_script_multi_destroy;
+}
+static void *vox_script_multi_take(VoxResourceScope *scope) {
+    pthread_mutex_lock(&scope->mutex);
+    void *multi = scope->idle_count ? scope->idle[--scope->idle_count] : NULL;
+    pthread_mutex_unlock(&scope->mutex);
+    if (multi) return multi;
+    multi = vox_curl_api()->multi_init();
+    if (multi && vox_curl_api()->multi_setopt(multi, CURLMOPT_MAXCONNECTS, 1L) != CURLM_OK) {
+        vox_script_multi_destroy(multi);
+        return NULL;
+    }
+    return multi;
+}
+static void vox_script_multi_return(VoxResourceScope *scope, void *multi) {
+    pthread_mutex_lock(&scope->mutex);
+    if (!vox_resource_scope_cancelled(scope)
+        && scope->idle_count < sizeof(scope->idle) / sizeof(scope->idle[0])) {
+        scope->idle[scope->idle_count++] = multi;
+        multi = NULL;
+    }
+    pthread_mutex_unlock(&scope->mutex);
+    if (multi) vox_script_multi_destroy(multi);
+}
+
 static int vox_resource_curl_fetch(const char *url, const char *proxy,
         const char *ca_bundle, const char *user_agent, void *headers,
         void *owner, void *scope,
@@ -107,16 +139,19 @@ static int vox_resource_curl_fetch(const char *url, const char *proxy,
     CURLcode result = vox_curl_global_init(CURL_GLOBAL_ALL);
     if (result != CURLE_OK) return result;
     const VoxCurlApi *api = vox_curl_api();
+    bool pooled = ((VoxResourceScope *)scope)->destroy_idle != NULL;
 #ifdef _WIN32
-    void *multi = api->multi_init();
+    void *multi = pooled ? vox_script_multi_take(scope) : api->multi_init();
 #else
-    void *multi = vox_resource_curl_worker();
+    void *multi = pooled ? vox_script_multi_take(scope) : vox_resource_curl_worker();
 #endif
     void *easy = api->easy_init();
     if (!multi || !easy) {
         if (easy) api->easy_cleanup(easy);
 #ifdef _WIN32
         if (multi) api->multi_cleanup(multi);
+#else
+        if (pooled && multi) api->multi_cleanup(multi);
 #endif
         return CURLE_OUT_OF_MEMORY;
     }
@@ -201,10 +236,14 @@ done:
                 && vox_curl_time(easy, CURLINFO_APPCONNECT_TIME_T) == 0;
         }
     }
-    if (attached) api->multi_remove_handle(multi, easy);
+    bool detached = !attached || api->multi_remove_handle(multi, easy) == CURLM_OK;
     api->easy_cleanup(easy);
+    if (pooled) {
+        if (detached && result == CURLE_OK) vox_script_multi_return(scope, multi);
+        else api->multi_cleanup(multi);
+    }
 #ifdef _WIN32
-    api->multi_cleanup(multi);
+    else api->multi_cleanup(multi);
 #endif
     return result;
 }

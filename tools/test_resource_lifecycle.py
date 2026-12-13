@@ -31,6 +31,7 @@ typedef struct {
 static unsigned test_peak;
 
 void *test_scope_create(void) { return vox_resource_scope_create(); }
+void test_script_pool(void *scope) { vox_enable_script_pool(scope); }
 void test_scope_retain(void *scope) { vox_resource_scope_retain(scope); }
 int test_scope_release(void *scope) { return vox_resource_scope_release(scope); }
 void test_scope_cancel(void *scope) { vox_resource_scope_cancel(scope); }
@@ -108,6 +109,7 @@ class NativeBridge:
         pointer = ctypes.c_void_p
         declarations = {
             "test_scope_create": (pointer, []),
+            "test_script_pool": (None, [pointer]),
             "test_scope_retain": (None, [pointer]),
             "test_scope_release": (ctypes.c_int, [pointer]),
             "test_scope_cancel": (None, [pointer]),
@@ -192,11 +194,13 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         with server.changed:
             server.paths.append(self.path)
+            server.peers.append(self.client_address)
             server.changed.notify_all()
         if self.path.startswith("/ok"):
             self.send_response(200)
             self.send_header("Content-Length", "2")
-            self.send_header("Connection", "close")
+            if self.path != "/ok-script":
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(b"ok")
             return
@@ -232,6 +236,7 @@ class LoopbackServer(ThreadingHTTPServer):
 
     def __init__(self):
         self.paths = []
+        self.peers = []
         self.closed_paths = set()
         self.changed = threading.Condition()
         super().__init__(("127.0.0.1", 0), Handler)
@@ -295,6 +300,19 @@ class ResourceLifecycleTests(unittest.TestCase):
             if time.monotonic() >= deadline:
                 self.fail("resource lifecycle condition did not settle")
             time.sleep(0.005)
+
+    def test_script_workers_reuse_connections_only_within_loader(self):
+        first, second = self.scope(), self.scope()
+        self.api.test_script_pool(first.handle)
+        self.api.test_script_pool(second.handle)
+        for scope in (first, second, first, second):
+            transfer = self.transfer(scope, "/ok-script")
+            self.assertTrue(transfer.done.wait(2))
+            self.assertEqual(transfer.result, 0)
+            self.assertEqual(transfer.body_bytes, 2)
+        a, b, c, d = self.server.peers
+        self.assertNotEqual(a, b)
+        self.assertEqual((a, b), (c, d))
 
     def assert_stalled_request_cancelled(self, path):
         scope = self.scope()

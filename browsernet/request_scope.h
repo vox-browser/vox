@@ -17,6 +17,11 @@ typedef struct {
     pthread_cond_t changed;
     unsigned references;
     atomic_bool cancelled;
+    // Set before the first worker is spawned. Only detached, idle transports
+    // are stored here. Workers retain the scope while borrowing a transport.
+    void (*destroy_idle)(void *);
+    unsigned idle_count;
+    void *idle[8];
 } VoxResourceScope;
 
 static void *vox_resource_scope_create(void) {
@@ -39,6 +44,7 @@ static bool vox_resource_scope_release(void *value) {
     bool dispose = --scope->references == 0;
     pthread_mutex_unlock(&scope->mutex);
     if (!dispose) return false;
+    while (scope->idle_count) scope->destroy_idle(scope->idle[--scope->idle_count]);
     pthread_cond_destroy(&scope->changed);
     pthread_mutex_destroy(&scope->mutex);
     free(scope);
