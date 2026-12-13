@@ -6,6 +6,8 @@ import sokol.sapp
 import time
 
 $if linux {
+	#include "@VMODROOT/native/include/native_sokol_image_pool.h"
+
 	fn C.sapp_set_present_on_demand(bool) bool
 	fn C.sapp_request_present()
 }

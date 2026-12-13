@@ -162,6 +162,18 @@ jobs:
           printf 'V_BIN=%s/v-collector\nUI2_SOURCE_DIR=%s\n' \
             "$RUNNER_TEMP/v" "$RUNNER_TEMP/ui" >> "$GITHUB_ENV"
 
+      - name: Check image samplers with stock GG on X11
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.gc == 'boehm' }}
+        timeout-minutes: 5
+        run: |
+          probe="$RUNNER_TEMP/vox-image-pool"
+          python3 tools/run_memory_bounded.py \
+            --lock "$probe-build.lock" --report "$probe-build.json" --timeout 180 -- \
+            "$V_BIN" -b c -memory-limit 10G -enable-globals -cc clang -gc none \
+              -o "$probe" tools/sokol_image_pool_linux.v
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 tools/run_memory_bounded.py \
+            --lock "$probe.lock" --report "$probe.json" --limit-gib 3 --timeout 30 -- "$probe"
+
       - name: Check Sokol tab window handles on native Wayland
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.gc == 'boehm' }}
         timeout-minutes: 5

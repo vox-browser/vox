@@ -3,6 +3,8 @@ module gg
 
 import sokol.gfx
 
+#define VOX_GG_SHARED_IMAGE_SAMPLERS
+
 struct VoxImageSamplerKey {
 	min_filter    gfx.Filter
 	mag_filter    gfx.Filter
