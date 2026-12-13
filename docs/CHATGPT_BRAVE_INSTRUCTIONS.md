@@ -74185,5 +74185,15 @@ on primitive strings and `fromCharCode` with an int32 directly in
 `NativeFunction.call_in_frame()`. Standalone 60,000-character loop: the
 decode fell from 5,218 to 4,101 instructions per character interpreted
 (6,188 to 5,070 compiled). Live, `T` cost 2.31M instructions per call against
-2.72M with `VOX_LIBJS_DIRECT_STRING_BUILTINS=0`. What remains per character
-is the interpreter loop and property reads on primitive strings.
+2.72M with `VOX_LIBJS_DIRECT_STRING_BUILTINS=0`.
+
+`9554b5a29` reads `String.prototype` methods of primitive strings
+(`s.charCodeAt`) by the site's hinted slot, in compiled code too, which had
+skipped the hint; `14ee2c2b7` computes compiled `%` on int32 operands with the
+integer remainder instead of `fmod`. Compiled standalone loop: the decode at
+4,075 instructions per character (6,188 before these four commits), the
+two-`charCodeAt` loop at 2,120 (4,253). Live on the published bundle
+`14ee2c2b7`, with all three controls off as the comparison: `T` 2.12M against
+2.63M instructions per call, `s` 12.4M against 17.8M per call (its payload size
+varies between visits). Compiled property reads and calls of these loops
+still leave the generated code through `native_slow_step`.
