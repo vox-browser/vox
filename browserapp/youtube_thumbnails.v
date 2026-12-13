@@ -1,11 +1,23 @@
 module main
 
+import browsersettings
 import crypto.sha256
 import os
 
 struct YouTubeThumbnail {
 	path  string
 	image int
+}
+
+// A youtube.com-only proxy rule covers img.youtube.com but not i.ytimg.com.
+// Prefer the covered host without waiting for a direct TLS timeout on each
+// result. The resource loader still resolves each URL's own proxy policy.
+fn youtube_thumbnail_hosts(settings browsersettings.Proxy) []string {
+	if settings.url_for('https://img.youtube.com/') != ''
+		&& settings.url_for('https://i.ytimg.com/') == '' {
+		return ['img.youtube.com', 'i.ytimg.com']
+	}
+	return ['i.ytimg.com', 'img.youtube.com']
 }
 
 fn (mut app BrowserApp) youtube_thumbnail(address string) ?YouTubeThumbnail {
@@ -37,9 +49,7 @@ fn (mut app BrowserApp) poll_youtube_thumbnails(page &YouTubePage) {
 	mut jobs := []ResourceFetchJob{}
 	for video in page.videos {
 		if video.id in app.youtube_thumbnails { continue }
-		// The two hosts can have different browser proxy routes. Use the
-		// alternate only if the first response fails or cannot be decoded.
-		for host in ['i.ytimg.com', 'img.youtube.com'] {
+		for index, host in page.thumbnail_hosts {
 			address := 'https://${host}/vi/${video.id}/mqdefault.jpg'
 			if address !in app.resource_cache {
 				app.enqueue_background_resource(address, mut jobs)
@@ -50,7 +60,9 @@ fn (mut app BrowserApp) poll_youtube_thumbnails(page &YouTubePage) {
 				state.version++
 				break
 			}
-			if host == 'img.youtube.com' { app.youtube_thumbnails[video.id] = YouTubeThumbnail{} }
+			if index == page.thumbnail_hosts.len - 1 {
+				app.youtube_thumbnails[video.id] = YouTubeThumbnail{}
+			}
 		}
 	}
 	app.start_background_resource_batch(jobs)

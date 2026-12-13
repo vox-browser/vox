@@ -15,6 +15,7 @@ struct YouTubeVideo {
 
 @[heap]
 struct YouTubePage {
+	thumbnail_hosts []string
 mut:
 	query   string
 	videos  []YouTubeVideo
@@ -56,8 +57,9 @@ fn youtube_request(address string) ?(string, string) {
 fn youtube_navigation(address string) ?LoadedPage {
 	if !address.contains('youtu') { return none }
 	query, id := youtube_request(address) or { return none }
-	if !browsersettings.current().faster_youtube { return none }
-	mut page := &YouTubePage{ query: query }
+	settings := browsersettings.current()
+	if !settings.faster_youtube { return none }
+	mut page := &YouTubePage{ query: query, thumbnail_hosts: youtube_thumbnail_hosts(settings) }
 	if id != '' {
 		page.videos << YouTubeVideo{ id: id, title: 'YouTube video · ${id}' }
 	} else if query != '' {
