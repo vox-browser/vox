@@ -648,6 +648,12 @@ fn (builder &LineBuilder) chromium_middle_baseline_shift(fragment &LineBoxFragme
 }
 
 pub fn (mut builder LineBuilder) update_last_line() {
+	builder.update_last_line_geometry(true)
+}
+
+// Float placement probes line height before the available inline space is
+// final. Keep logical offsets intact until alignment and bidi run for real.
+fn (mut builder LineBuilder) update_last_line_geometry(finalize_positions bool) {
 	if builder.intrinsic_width_only {
 		builder.last_line_needs_update = false
 		return
@@ -833,7 +839,7 @@ pub fn (mut builder LineBuilder) update_last_line() {
 	mut first_unshifted_text_baseline := ?CSSPixels(none)
 	mut aligned_subtrees := []LineRelativeAlignedSubtree{}
 	current_block_offset := builder.current_block_offset
-	bidi_offsets := chromium_rtl_fragment_offsets(line_box)
+	bidi_offsets := if finalize_positions { chromium_rtl_fragment_offsets(line_box) } else { []CSSPixels{} }
 	for index in 0 .. line_box.fragments_.len {
 		mut fragment := &line_box.fragments_[index]
 		uses_container_alignment := builder.fragment_uses_container_alignment(fragment)
@@ -937,7 +943,7 @@ pub fn (mut builder LineBuilder) update_last_line() {
 			}
 		}
 		fragment_is_unshifted := fragment_block_offset == alphabetic_baseline
-		fragment.set_inline_offset(fragment_inline_offset)
+		if finalize_positions { fragment.set_inline_offset(fragment_inline_offset) }
 		fragment.set_block_offset((if fragment.layout_node_.document().font_rendering_policy() == .chromium {
 			fragment_block_offset
 		} else { css.css_pixels_floor(fragment_block_offset) }).plus(block_offset))
@@ -1067,6 +1073,7 @@ pub fn (mut builder LineBuilder) update_last_line() {
 		}
 	}
 	for mut marker in line_box.static_position_markers_ {
+		if !finalize_positions { break }
 		mut shift := normal_subtree_shift
 		marker_node := unsafe { &Node(marker.box) }
 		if parent := marker_node.parent() {

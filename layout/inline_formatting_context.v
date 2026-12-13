@@ -317,7 +317,7 @@ fn run_uncached_inline_formatting_context_for_width(mut state LayoutState, conta
 					// Float placement may need to start below the existing inline
 					// content. Its line height is computed lazily; a stale zero height
 					// would put the float on that line and push earlier boxes aside.
-					line_builder.update_last_line()
+					line_builder.update_last_line_geometry(false)
 					clear := node.computed_values().clear()
 					clearance := mutable_context.clearance_y(clear, node.computed_values().direction(), containing_block_used_values.cumulative_offset().y(), line_builder.current_block_offset_value())
 					mut float_block_offset := line_builder.current_block_offset_value()

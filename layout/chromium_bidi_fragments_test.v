@@ -37,3 +37,11 @@ fn test_rtl_objects_keep_adjacent_latin_runs_in_order() {
 	assert x[0] < x[1]
 	assert x[1] < 452
 }
+
+fn test_rtl_float_height_probe_does_not_align_preceding_words_twice() {
+	before := rtl_word_positions('<b>ادامه…</b>')
+	after := rtl_word_positions('<b>ادامه…</b><span style="float:left;width:120px;height:20px"></span>')
+	assert before.len > 0
+	assert before[0] > 350
+	assert after == before
+}
