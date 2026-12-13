@@ -40,7 +40,7 @@ fn test_spare_stays_out_of_the_strip_and_is_shown_at_once_when_adopted() {
 	assert spare.state.tabs.len == 1
 	assert spare.state.selected == session.id
 	// The ready spare is selected in the same update that adds it.
-	assert session.adopt_spare(Frame{ x: 5, width: 900, height: 700 })!
+	assert session.adopt_spare(Frame{ x: 5, width: 900, height: 700, fullscreen: true })!
 	assert !session.has_spare()
 	assert session.state.tabs.len == 2
 	assert session.state.tabs[1].id == spare_id
@@ -50,6 +50,7 @@ fn test_spare_stays_out_of_the_strip_and_is_shown_at_once_when_adopted() {
 	spare.poll('New Tab', '', '', true)!
 	assert !spare.is_spare()
 	assert spare.visible()
+	assert spare.state.frame.fullscreen && spare.state.frame.width == 900
 	assert !session.adopt_spare(Frame{})!
 }
 

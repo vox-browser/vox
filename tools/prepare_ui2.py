@@ -195,6 +195,10 @@ def main():
     parser.add_argument('compiler', nargs='?', help='V compiler used for compatibility modules')
     args = parser.parse_args()
     repo = Path(__file__).resolve().parent.parent
+    if sys.platform == 'darwin':
+        # Developer builds need the same embedded AppKit host as production.
+        os.execvp('sh', ['sh', str(repo / 'tools/run_v_tool.sh'), 'prepare_ui2',
+                         *([args.compiler] if args.compiler else [])])
     modules = Path(os.environ.get('VMODULES', str(Path.home() / '.vmodules')))
     source = Path(os.environ.get('UI2_SOURCE_DIR', str(modules / 'ui'))).resolve()
     platform_dir = 'linux' if sys.platform.startswith('linux') else 'windows' if os.name == 'nt' else 'v'
@@ -206,16 +210,6 @@ def main():
     compiler = Path(compiler_name).resolve()
     vlib = (compiler.parent / 'vlib').resolve()
     prepare_gg_gradient(target, vlib)
-    if sys.platform == 'darwin':
-        from prepare_gg_metal import prepare_sokol_metal
-        prepare_sokol_metal(target, vlib, d3d11=True)
-        macos_source = vlib / 'macos'
-        if not (macos_source / 'objc_bridge.h').is_file():
-            raise SystemExit('V UI requires a current V checkout with vlib/macos.')
-        macos = target / 'macos'
-        if macos.is_dir() and not macos.is_symlink():
-            shutil.rmtree(macos)
-        link_to(macos, macos_source)
     print(target)
 
 

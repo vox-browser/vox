@@ -167,7 +167,8 @@ pub fn (mut session Session) mark_shown() ! {
 	fd := session.lock()!
 	defer { C.vox_tabs_unlock(fd) }
 	mut state := session.load()!
-	if state.shown == session.id || tab_index(state.tabs, session.id) < 0 { return }
+	// Selection may have changed during an asynchronous fullscreen transition.
+	if state.selected != session.id || state.shown == session.id || tab_index(state.tabs, session.id) < 0 { return }
 	state.shown = session.id
 	session.save(state)!
 	session.remember(state)

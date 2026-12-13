@@ -195,16 +195,30 @@ fn tab_fallback_icon(tab Tab) ui.Element {
 }
 
 fn classic_caption_buttons() []ui.Element {
-	mut children := []ui.Element{}
-	for index, action in ['close', 'minimize', 'zoom'] {
-		children << ui.Element{
-			...ui.button('window-${action}', '', ui.rect(10 + f64(index) * 16, 8, 12, 12),
-				ui.BoxStyle{ bg: [u32(0xff5f57), 0xffbd2e, 0x28c840][index], radius: 6 }, ui.TextStyle{})
-			tooltip:             '${action} window'
-			accessibility_label: '${action} window'
+	colors := [u32(0xff5f57), 0xffbd2e, 0x28c840]!
+	mut buttons := []ui.Element{cap: 3}
+	$if macos {
+		for index, action in ['close', 'minimize', 'fullscreen'] {
+			label := ['Close window', 'Minimize window', 'Toggle Full Screen'][index]
+			buttons << ui.Element{
+				...ui.button('window-${action}', ['×', '−', '⤢'][index],
+					ui.rect(8 + f64(index) * 18, 7.5, 14, 14),
+					ui.BoxStyle{ bg: colors[index], radius: 7 }, ui.TextStyle{ size: 11, color: 0x252525, bold: true })
+				tooltip:             label
+				accessibility_label: label
+			}
+		}
+	} $else {
+		for index, action in ['close', 'minimize', 'zoom'] {
+			buttons << ui.Element{
+				...ui.button('window-${action}', '', ui.rect(10 + f64(index) * 16, 8, 12, 12),
+					ui.BoxStyle{ bg: colors[index], radius: 6 }, ui.TextStyle{})
+				tooltip:             '${action} window'
+				accessibility_label: '${action} window'
+			}
 		}
 	}
-	return children
+	return buttons
 }
 
 @[params]

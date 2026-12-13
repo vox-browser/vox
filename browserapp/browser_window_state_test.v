@@ -85,6 +85,30 @@ fn test_saved_window_schema_rejects_malformed_types_and_geometry() {
 	}
 }
 
+fn test_process_window_tracks_fullscreen_without_profile_restoration() {
+	$if vox_ui2 ? {
+		window := C.native_test_address_window()
+		mut owner := unsafe { browser_window_owner }
+		defer {
+			finish_browser_window_state()
+			C.native_test_address_close(window)
+		}
+		assert owner.path == ''
+		restore_browser_window_state(window)
+		assert owner.window == window
+		current := browserwindow.snapshot(window)
+		browser_window_event(owner, browserwindow.event_will_enter_fullscreen, current)
+		assert owner.state.transitioning
+		screen := browserwindow.Snapshot{
+			frame: browserwindow.Frame{ width: 1920, height: 1080 }
+			fullscreen: true
+		}
+		browser_window_event(owner, browserwindow.event_did_enter_fullscreen, screen)
+		group := owner.state.tab_frame(browser_window_frame(screen.frame), screen.fullscreen)
+		assert group.fullscreen && group.width == current.frame.width && group.height == current.frame.height
+	}
+}
+
 fn test_window_state_restores_and_persists_legacy_plist_through_the_v_owner() {
 	$if vox_ui2 ? {
 		path := os.join_path(os.temp_dir(), 'vox-ui2-window-${os.getpid()}-${time.sys_mono_now()}', 'window-state.plist')
@@ -106,10 +130,18 @@ fn test_window_state_restores_and_persists_legacy_plist_through_the_v_owner() {
 		assert restored.width == 720 && restored.height == 520
 		browserwindow.set_frame(window, browserwindow.Frame{ x: restored.x, y: restored.y, width: 760, height: 540 })
 		browser_window_event(owner, browserwindow.event_changed, browserwindow.snapshot(window))
+		// A tab leaving fullscreen to yield to its replacement must not
+		// reset the group's saved fullscreen preference on exit or close.
+		browser_window_event(owner, browserwindow.event_will_enter_fullscreen, browserwindow.snapshot(window))
+		browser_window_event(owner, browserwindow.event_did_enter_fullscreen, browserwindow.snapshot(window))
+		owner.background_tab = true
+		browser_window_event(owner, browserwindow.event_will_exit_fullscreen, browserwindow.snapshot(window))
+		browser_window_event(owner, browserwindow.event_did_exit_fullscreen, browserwindow.snapshot(window))
+		assert !owner.state.fullscreen
 		finish_browser_window_state()
 		saved := decode_browser_window_state(browserwindow.read_plist_json(path) or { panic('no saved state') })?
 		frame := saved_browser_window_frame(saved.normal_frame)?
 		assert frame.width == 760 && frame.height == 540
-		assert !saved.fullscreen && !saved.maximized
+		assert saved.fullscreen && !saved.maximized
 	}
 }

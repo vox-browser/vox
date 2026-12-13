@@ -10,6 +10,9 @@ import strconv
 $if macos {
 	import browserwindow
 }
+$if macos && vox_ui2 ? {
+	import ui
+}
 
 struct SavedBrowserWindow {
 	version      int
@@ -46,9 +49,10 @@ fn saved_browser_window_frame(encoded string) ?browserui.Frame {
 
 struct BrowserWindowOwner {
 mut:
-	path   string
-	window voidptr
-	state  browserui.WindowState
+	path           string
+	window         voidptr
+	state          browserui.WindowState
+	background_tab bool
 }
 
 const browser_window_owner = &BrowserWindowOwner{}
@@ -92,14 +96,21 @@ $if macos {
 fn restore_browser_window_state(window voidptr) {
 	$if macos {
 		mut owner := unsafe { browser_window_owner }
-		if owner.path == '' || owner.window != unsafe { nil } { return }
+		if owner.window != unsafe { nil } { return }
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
 		owner.window = window
-		owner.state.restoring = true
+		owner.background_tab = false
 		mut restore_fullscreen := false
 		current := browserwindow.snapshot(window)
-		owner.state.normal = browser_window_frame(current.frame)
+		owner.state = browserui.WindowState{ normal: browser_window_frame(current.frame), fullscreen: current.fullscreen }
+		// Joining tabs launch with explicit dimensions. They still need the
+		// fullscreen notifications and restore geometry for the next handoff.
+		if owner.path == '' {
+			browserwindow.observe(window, owner, browser_window_event)
+			return
+		}
+		owner.state.restoring = true
 		if encoded := browserwindow.read_plist_json(owner.path) {
 			if saved := decode_browser_window_state(encoded) {
 				if frame := saved_browser_window_frame(saved.normal_frame) {
@@ -116,7 +127,9 @@ fn restore_browser_window_state(window voidptr) {
 		}
 		owner.state.restoring = false
 		browserwindow.observe(window, owner, browser_window_event)
-		if restore_fullscreen { browserwindow.toggle_fullscreen(window) }
+		$if vox_ui2 ? {
+			if restore_fullscreen && !current.fullscreen { ui.embedded_host_action('fullscreen') }
+		}
 	}
 }
 
@@ -126,6 +139,8 @@ $if macos {
 		if !owner.state.update(kind, browser_window_frame(snapshot.frame), snapshot.zoomed, snapshot.miniaturized) {
 			return
 		}
+		// Leaving a Space to hide a replaced tab isn't a user fullscreen exit.
+		if owner.path == '' || owner.background_tab { return }
 		scratch := platform.begin_thread_scratch('window state serialization')
 		defer { scratch.finish() }
 		frame := owner.state.normal

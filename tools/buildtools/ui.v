@@ -426,6 +426,23 @@ fn ui_manifest_without_ownership_keys(manifest string) ?string {
 fn prepare_ui2_native_owners(source string) !string {
 	guard := '#if !defined(V_PARALLEL_CC) || defined(V_PARALLEL_CC_OUT_0)\n'
 	mut overrides := map[string]string{}
+	// Extend the embedded V UI backend in the same overlay as the native
+	// owners. A borderless host has no standard button for performMiniaturize:.
+	input := 'appkit/embedded_input_darwin.v'
+	if os.is_file(join(source, input)) {
+		original := read(join(source, input))!
+		overrides[input] = replace_once(original,
+			"'minimize' { macos.msg_void1(window, 'performMiniaturize:', macos.Id(native_nil_view())) }",
+			"'minimize' {
+				style := macos.msg_u64(window, 'styleMask')
+				miniaturizable := u64(1) << 2
+				fullscreen := u64(1) << 14
+				if style & miniaturizable != 0 && style & fullscreen == 0 {
+					macos.msg_void1(window, 'miniaturize:', macos.Id(native_nil_view()))
+				}
+			}
+			'fullscreen' { macos.msg_void1(window, 'toggleFullScreen:', macos.Id(native_nil_view())) }")!
+	}
 	audio := 'core/audio_apple.h'
 	if os.is_file(join(source, audio)) {
 		overrides[audio] = guard + read(join(source, audio))! + '\n#endif\n'

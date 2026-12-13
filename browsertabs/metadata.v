@@ -29,10 +29,12 @@ pub mut:
 
 pub struct Frame {
 pub mut:
+	// In fullscreen these coordinates describe the window to restore on exit.
 	x      f64
 	y      f64
 	width  f64
 	height f64
+	fullscreen bool
 }
 
 pub struct State {

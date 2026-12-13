@@ -6,6 +6,14 @@ fn test_tabs_share_controls_actions_and_accessibility() {
 	strip := tab_strip(800, [Tab{ index: 2, title: 'Saved', x: 62, width: 184, selected: true, icon: '/icon.png' }], 258)
 	assert strip.id == 'tab-strip'
 	assert strip.children[0].id == 'window-close'
+	assert strip.children[1].id == 'window-minimize'
+	$if macos {
+		assert strip.children[2].id == 'window-fullscreen'
+		assert strip.children[2].accessibility_label == 'Toggle Full Screen'
+		assert strip.children[2].frame == ui.rect(44, 7.5, 14, 14)
+	} $else {
+		assert strip.children[2].id == 'window-zoom'
+	}
 	tab := strip.children[3]
 	assert tab.clickable && tab.draggable
 	assert tab.action_id == 'tabdrag-2'

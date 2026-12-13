@@ -3,6 +3,7 @@ module main
 import adblock
 import browsertabs
 import browsersettings
+import browserui
 import encoding.base64
 import os
 import platform
@@ -58,8 +59,8 @@ fn (app &BrowserApp) browser_selected_tab() int {
 fn process_tab_window_frame() browsertabs.Frame {
 	mut values := [4]f64{}
 	$if macos {
-		frame := browserwindow.tab_window_frame(sapp.macos_get_window())
-		values = [frame.x, frame.y, frame.width, frame.height]!
+		snapshot := browserwindow.snapshot(sapp.macos_get_window())
+		return browser_window_owner.state.tab_frame(browser_window_frame(snapshot.frame), snapshot.fullscreen)
 	} $else $if linux {
 		C.vox_tab_x11_frame(sapp.x11_get_display(), uint(sapp.x11_get_window()), &values[0])
 	}
@@ -68,7 +69,25 @@ fn process_tab_window_frame() browsertabs.Frame {
 
 fn (mut app BrowserApp) update_process_tab_window(visible bool, frame browsertabs.Frame) bool {
 	$if macos {
-		browserwindow.show_tab_window(sapp.macos_get_window(), visible, browserwindow.Frame{ x: frame.x, y: frame.y, width: frame.width, height: frame.height })
+		window := sapp.macos_get_window()
+		fullscreen := browserwindow.snapshot(window).fullscreen
+		mut owner := unsafe { browser_window_owner }
+		owner.background_tab = !visible
+		action := app.tabs.window_handoff.next(visible, frame.fullscreen, fullscreen,
+			owner.state.transitioning, i64(time.sys_mono_now()))
+		if action == .wait { return false }
+		if action == .shown { return true }
+		if action != .exit_fullscreen {
+			// Never set the frame of a window already occupying a native Space.
+			geometry := if fullscreen { browserwindow.Frame{} } else {
+				browserwindow.Frame{ x: frame.x, y: frame.y, width: frame.width, height: frame.height }
+			}
+			browserwindow.show_tab_window(window, visible, geometry)
+		}
+		if action in [.enter_fullscreen, .exit_fullscreen] {
+			$if vox_ui2 ? { ui.embedded_host_action('fullscreen') }
+			return false
+		}
 	} $else $if linux {
 		display := sapp.x11_get_display()
 		window := uint(sapp.x11_get_window())
@@ -169,7 +188,11 @@ fn (mut app BrowserApp) holds_replaced_tab_window() bool {
 		return false
 	}
 	now := time.sys_mono_now()
-	if app.tabs.hold_window_until == 0 { app.tabs.hold_window_until = now + 1_000_000_000 }
+	if app.tabs.hold_window_until == 0 {
+		// Give a replacement entering its own Space time to acknowledge it.
+		wait := if session.state.frame.fullscreen { browserui.fullscreen_handoff_timeout } else { i64(0) }
+		app.tabs.hold_window_until = now + 1_000_000_000 + wait
+	}
 	return now < app.tabs.hold_window_until
 }
 
@@ -395,6 +418,7 @@ fn (mut app BrowserApp) poll_process_tabs() {
 	}
 	if index >= 0 && session.state.tabs[index].detach {
 		mut frame := process_tab_window_frame()
+		frame.fullscreen = false
 		frame.x += 40
 		frame.y -= 40
 		app.tabs.session = session.detach_self(frame) or {
@@ -413,8 +437,9 @@ fn (mut app BrowserApp) poll_process_tabs() {
 	}
 	visible := session.visible() || app.holds_replaced_tab_window()
 	transition := visible != app.tabs.process_visible || app.tabs.process_focus_retry_at != 0
+		|| app.tabs.window_handoff.pending()
 		|| (app.tabs.process_initializing && app.initial_window_frame_presented)
-	if transition && visible {
+	if transition && visible && !app.tabs.window_handoff.pending() {
 		// A hidden window still shows the chrome of its last frame, for
 		// example an adopted spare's strip without its own tab. Bring it up
 		// to date before the window is ordered in, not in a frame after.

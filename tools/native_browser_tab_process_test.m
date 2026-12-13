@@ -95,7 +95,8 @@ static void poll(void) {
                 [event sendEventWithOptions:NSAppleEventSendNoReply timeout:1 error:&error];
                 if (error) { fprintf(stderr, "reopen Apple event failed: %s\n", error.description.UTF8String); abort(); }
             }
-            else if([action isEqual:@"minimize"]) [window miniaturize:nil];
+            else if([action isEqual:@"minimize"] || [action isEqual:@"fullscreen"])
+                [(NSButton *)find_id(strip, [@"window-" stringByAppendingString:action]) performClick:nil];
         }
         NSRect frame=window.frame;
         BOOL painted=page.layer.contents != nil;
@@ -104,6 +105,7 @@ static void poll(void) {
         const char *firstImage = _dyld_get_image_name(0);
         NSDictionary *report=@{@"pid":@(getpid()), @"visible":@(window.visible && window.alphaValue>0),
             @"active":@(NSApp.active), @"minimized":@(window.miniaturized),
+            @"fullscreen":@((window.styleMask & NSWindowStyleMaskFullScreen) != 0),
             @"policy":@(NSApp.activationPolicy),
             @"title":window.title ?: @"", @"address":address.stringValue ?: @"", @"painted":@(painted),
             @"address_focused":@(address.currentEditor && window.firstResponder == address.currentEditor),
@@ -168,6 +170,7 @@ __attribute__((constructor)) static void install(void) {
     dispatch_async(dispatch_get_main_queue(),^{
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
         for (NSString *name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,
+                                 NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
                                  NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification]) {
             [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
                 (void)note;

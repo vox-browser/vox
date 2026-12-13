@@ -9,7 +9,6 @@ import os
 struct WindowOperations {
 mut:
 	zooms       int
-	fullscreens int
 	events      int
 	last_kind   int
 }
@@ -21,18 +20,12 @@ fn counting_zoom(_self voidptr, _cmd voidptr, _sender voidptr) {
 	operations.zooms++
 }
 
-fn counting_toggle_fullscreen(_self voidptr, _cmd voidptr, _sender voidptr) {
-	mut operations := unsafe { window_operations }
-	operations.fullscreens++
-}
-
 fn operation_test_window() macos.Id {
 	name := 'VoxWindowOperationTest'
 	mut cls := macos.Id(lookup_class(name))
 	if is_nil(cls) {
 		cls = macos.allocate_class_pair(macos.get_class('NSWindow'), name)
 		macos.add_method(cls, 'zoom:', voidptr(counting_zoom), 'v@:@')
-		macos.add_method(cls, 'toggleFullScreen:', voidptr(counting_toggle_fullscreen), 'v@:@')
 		macos.register_class_pair(cls)
 	}
 	window := macos.msg_id_rect_u64_u64_bool(macos.msg_id(cls, 'alloc'),
@@ -84,8 +77,7 @@ fn test_window_operations_snapshot_and_notifications() {
 	assert screen_frames().len > 0
 	assert screen_index(window) >= 0
 	zoom(window)
-	toggle_fullscreen(window)
-	assert window_operations.zooms == 1 && window_operations.fullscreens == 1
+	assert window_operations.zooms == 1
 	set_frame(window, Frame{ x: 100, y: 100, width: 820, height: 640 })
 	current := snapshot(window)
 	assert current.frame == Frame{ x: 100, y: 100, width: 820, height: 640 }

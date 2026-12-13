@@ -7,6 +7,8 @@ Run through tools/run_memory_bounded.py on macOS. Retains logs and snapshots in
 --spare-tabs enables the spare new-tab process (off by default in test
 windows) and requires Command-T to show the ready spare within
 --spare-latency-ms of the key event, measured on the window server.
+
+--fullscreen runs just the native Space handoff and restore-frame check.
 """
 import argparse
 import hashlib
@@ -24,6 +26,7 @@ def main():
     parser.add_argument('--binary', type=Path, default=repo / 'Build/v/Vox.app/Contents/MacOS/Vox')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--spare-tabs', action='store_true')
+    parser.add_argument('--fullscreen', action='store_true')
     parser.add_argument('--spare-latency-ms', type=float, default=150)
     args = parser.parse_args()
     output = args.output.resolve()
@@ -206,6 +209,39 @@ def main():
         assert Path(report(root.pid)['first_image']).resolve() == library, 'probe did not become dyld image zero'
         first_frame = report(root.pid)['frame']
         first_title = report(root.pid)['title']
+        if args.fullscreen:
+            def completed(pid, event, count=1):
+                events = output / f'{pid}.events'
+                return events.exists() and events.read_text().count(event) >= count
+
+            def shown_fullscreen(s, pid):
+                window = report(pid)
+                return (selected(s) == pid and s['shown'] == s['selected'] and
+                        window.get('visible') and window.get('fullscreen') and window.get('active'))
+
+            entered = 'NSWindowDidEnterFullScreenNotification'
+            exited = 'NSWindowDidExitFullScreenNotification'
+            command(root.pid, 'fullscreen')
+            wait('green button entered fullscreen', lambda s:
+                 shown_fullscreen(s, root.pid) and completed(root.pid, entered))
+            command(root.pid, 'new')
+            data = wait('foreground tab entered fullscreen', lambda s:
+                        len(s['tabs']) == 2 and selected(s) != root.pid and
+                        shown_fullscreen(s, selected(s)) and completed(selected(s), entered) and
+                        completed(root.pid, exited) and not report(root.pid).get('visible'))
+            second = selected(data)
+            assert data['frame']['fullscreen']
+            command(second, 'select', index=0)
+            wait('original tab regained fullscreen', lambda s:
+                 shown_fullscreen(s, root.pid) and completed(root.pid, entered, 2) and
+                 completed(second, exited) and not report(second).get('visible'))
+            command(root.pid, 'fullscreen')
+            wait('green button restored original window bounds', lambda s:
+                 completed(root.pid, exited, 2) and not report(root.pid).get('fullscreen') and
+                 report(root.pid).get('frame') == first_frame)
+            print('PASS native fullscreen across new tab, tab switch and restore')
+            return
+
         def opened_new_tab(s):
             return (len(s['tabs']) == 2 and selected(s) != root.pid and
                     report(selected(s)).get('visible') and report(selected(s)).get('painted') and

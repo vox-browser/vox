@@ -63,10 +63,6 @@ pub fn zoom(window voidptr) {
 	macos.msg_void1(macos.Id(window), 'zoom:', nil_id())
 }
 
-pub fn toggle_fullscreen(window voidptr) {
-	macos.msg_void1(macos.Id(window), 'toggleFullScreen:', nil_id())
-}
-
 // read_plist_json reads a property-list dictionary and returns it as JSON.
 // A missing, invalid or non-JSON-representable file returns none.
 pub fn read_plist_json(path string) ?string {

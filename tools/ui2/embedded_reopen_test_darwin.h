@@ -24,10 +24,12 @@ static int32_t ui2_test_reopen(int32_t visible) {
 static void ui2_test_reopen_hide(void *handle) {
     [(__bridge NSWindow *)handle orderOut:nil];
 }
-static int32_t ui2_test_reopen_minimize(void *handle) {
+static void ui2_test_reopen_borderless(void *handle) {
     NSWindow *window = (__bridge NSWindow *)handle;
-    window.styleMask |= NSWindowStyleMaskMiniaturizable;
-    [window miniaturize:nil];
+    window.styleMask = NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+}
+static int32_t ui2_test_reopen_wait_minimized(void *handle) {
+    NSWindow *window = (__bridge NSWindow *)handle;
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2];
     while (!window.miniaturized && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];

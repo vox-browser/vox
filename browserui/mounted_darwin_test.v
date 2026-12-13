@@ -1,6 +1,7 @@
 module browserui
 
 $if vox_ui2 ? {
+	import macos
 	import ui
 	#include "@DIR/../native/include/native_browser_tabs_test_darwin.h"
 	fn C.native_test_address_window() voidptr
@@ -12,6 +13,43 @@ $if vox_ui2 ? {
 	fn C.native_test_tabs_middle(control voidptr)
 	fn C.native_test_tabs_click(control voidptr)
 	fn C.native_test_address_shortcut(field voidptr, owner voidptr, callback fn (voidptr, int), key u16, shift int) int
+}
+
+$if vox_ui2 ? {
+	fn record_minimize(_self voidptr, _cmd voidptr, _sender voidptr) {
+		record_mounted_ui_event('miniaturize:')
+	}
+
+	fn record_fullscreen(_self voidptr, _cmd voidptr, _sender voidptr) {
+		record_mounted_ui_event('toggleFullScreen:')
+	}
+}
+
+fn test_embedded_actions_target_the_mounted_borderless_host() {
+	$if vox_ui2 ? {
+		pool := macos.autorelease_pool_new()
+		defer { macos.release(pool) }
+		macos.msg_id(macos.get_class('NSApplication'), 'sharedApplication')
+		cls := macos.allocate_class_pair(macos.get_class('NSWindow'), 'VoxEmbeddedCaptionTest')
+		macos.add_method(cls, 'miniaturize:', voidptr(record_minimize), 'v@:@')
+		macos.add_method(cls, 'toggleFullScreen:', voidptr(record_fullscreen), 'v@:@')
+		macos.register_class_pair(cls)
+		// Miniaturizable and resizable, without a title bar or standard buttons.
+		window := macos.msg_id_rect_u64_u64_bool(macos.msg_id(cls, 'alloc'),
+			'initWithContentRect:styleMask:backing:defer:', macos.rect(0, 0, 800, 600), 4 | 8, 2, false)
+		macos.msg_void_bool(window, 'setReleasedWhenClosed:', false)
+		defer {
+			ui.unmount_embedded_browser()
+			macos.msg_void(window, 'close')
+			macos.release(window)
+		}
+		mut log := unsafe { mounted_ui_events }
+		log.events.clear()
+		ui.mount_embedded_browser(macos.msg_id(window, 'contentView'), [], record_mounted_ui_event)!
+		ui.embedded_host_action('minimize')
+		ui.embedded_host_action('fullscreen')
+		assert log.events == ['miniaturize:', 'toggleFullScreen:']
+	}
 }
 
 struct MountedUIEvents {
@@ -45,6 +83,13 @@ fn test_mounted_tabs_deliver_normalized_pointer_actions_and_typed_shortcuts() {
 			)!,
 		]
 		ui.mount_embedded_browser(C.native_test_address_parent(window), elements, record_mounted_ui_event)!
+		for action in ['window-close', 'window-minimize', 'window-fullscreen'] {
+			control := ui.embedded_browser_control(action)
+			assert control != unsafe { nil }
+			C.native_test_tabs_click(control)
+			assert log.events.last() == action
+		}
+		log.events.clear()
 		assert C.native_test_tabs_accessibility(ui.embedded_browser_control('tab-0')) == 1
 		C.native_test_tabs_drag(ui.embedded_browser_control('tab-0'), 200, 0)
 		assert log.events.len == 3

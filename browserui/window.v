@@ -1,6 +1,7 @@
 module browserui
 
 import math
+import browsertabs
 
 pub struct Frame {
 pub:
@@ -70,6 +71,67 @@ pub mut:
 	fullscreen    bool
 	transitioning bool
 	restoring     bool
+}
+
+// A resize during a Space transition can already report the display bounds.
+// Pass the destination mode and the last windowed frame to the next process.
+pub fn (state WindowState) tab_frame(current Frame, fullscreen bool) browsertabs.Frame {
+	frame := if (fullscreen || state.transitioning) && state.normal.valid() {
+		state.normal
+	} else {
+		current
+	}
+	return browsertabs.Frame{
+		x: frame.x
+		y: frame.y
+		width: frame.width
+		height: frame.height
+		fullscreen: if state.transitioning { !state.fullscreen } else { fullscreen }
+	}
+}
+
+pub enum TabWindowAction {
+	wait
+	show
+	hide
+	enter_fullscreen
+	exit_fullscreen
+	shown
+}
+
+pub struct TabWindowHandoff {
+mut:
+	request TabWindowAction = .shown
+	deadline i64
+}
+
+pub const fullscreen_handoff_timeout = i64(3_000_000_000)
+
+pub fn (handoff TabWindowHandoff) pending() bool {
+	return handoff.deadline != 0
+}
+
+// Order the new host in before entering its Space, and leave a Space before
+// ordering an old host out. A later selection can reverse a pending handoff.
+// Bound the wait in case AppKit declines the request without a notification.
+pub fn (mut handoff TabWindowHandoff) next(visible bool, desired bool, fullscreen bool, transitioning bool, now i64) TabWindowAction {
+	if !handoff.pending() { handoff.deadline = now + fullscreen_handoff_timeout }
+	target := visible && desired
+	reached := fullscreen == target
+	if now < handoff.deadline {
+		if transitioning { return .wait }
+		if !reached {
+			action := if target { TabWindowAction.enter_fullscreen } else { TabWindowAction.exit_fullscreen }
+			if handoff.request == action { return .wait }
+			handoff.request = action
+			return action
+		}
+	}
+	ordered := handoff.request == .enter_fullscreen
+	handoff.deadline = 0
+	handoff.request = .shown
+	if !visible { return .hide }
+	return if ordered { .shown } else { .show }
 }
 
 // Events: 0 geometry, 1 will-enter, 2 did-enter, 3 will-exit, 4 did-exit, 5 close.

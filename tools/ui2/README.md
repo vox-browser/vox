@@ -37,7 +37,7 @@ V UI RAM label; it stops on unmount. It does not invalidate the document painter
 
 The vector, icon, native/custom embedding and input APIs live in
 [upstream V UI](https://github.com/vlang/ui/blob/master/docs/embedding.md).
-Vox uses the latest upstream V UI directly. Install it with `v install ui` and
+Vox uses the latest upstream V UI. Install it with `v install ui` and
 update an existing installation with `v up ui`. To use a separate checkout:
 
 ```sh
@@ -48,8 +48,10 @@ git -C "$UI2_SOURCE_DIR" pull --ff-only
 ```
 
 `tools/prepare_ui2.vsh` links the selected checkout into the compiler module path.
-It creates no V UI source snapshots, copies, revision locks or process leases.
-Local edits and updates are visible through the link immediately. Local builds
+On macOS, `tools/buildtools/ui.v` stages a cached overlay for native header
+ownership, manifest compatibility and the AppKit embedding backend. The overlay
+leaves the selected checkout untouched. Re-run preparation after updating it.
+Local builds
 use `UI2_SOURCE_DIR`, or `~/.vmodules/ui` (`$VMODULES/ui`) by default. CI fetches
 upstream HEAD for each run. The instruction benchmark uses that same fetched
 checkout for both variants and records the actual revision in its evidence.
@@ -57,9 +59,16 @@ checkout for both variants and records the actual revision in its evidence.
 The script prints the module search path containing V UI and the separate V/GG
 compiler compatibility modules. Keep it ahead of other shared module caches.
 Preparation checks for the V UI module and embedding API files; the V compiler
-checks the APIs used by Vox. V UI APIs are consumed directly without private
-source rewrites. Stable V UI IDs are exposed as native view identifiers for
+checks the APIs used by Vox. Stable V UI IDs are exposed as native view identifiers for
 accessibility/testing tools.
+
+The macOS caption controls send `minimize` and `fullscreen` through
+`ui.embedded_host_action`. The staged backend targets the mounted borderless
+window. When the active tab changes, the group passes the windowed restore
+frame and fullscreen destination to the selected process. Run
+`tools/test_native_browser_tab_processes.py --fullscreen` with a fresh
+`--output` directory under the memory guard to exercise the green button,
+a new foreground tab, switching back and restoring the window.
 
 Check dependency selection and the Linux module-search contract without compiling
 the browser:
