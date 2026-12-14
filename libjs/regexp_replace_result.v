@@ -3,6 +3,9 @@ module libjs
 import math
 import os
 
+const local_replace_slots = os.getenv('VOX_LIBJS_BORROW_REPLACE_SLOTS') != '0'
+const trace_local_replace_slots = os.getenv('VOX_LIBJS_BORROW_REPLACE_SLOTS_TRACE') == '1'
+
 const pooled_replace_exec = os.getenv('VOX_LIBJS_POOLED_REPLACE_EXEC') == '1'
 
 $if test {
@@ -30,9 +33,30 @@ struct RegExpReplaceParts {
 	named Value
 }
 
+// A fixed-array slice copies the buffer. Borrow it only for synchronous
+// matching and capture conversion, neither operation retains the array.
+@[unsafe]
+fn borrow_replace_bounds(data &i32, count int) []i32 {
+	return array{data: unsafe { data }, len: count, cap: count, element_size: int(sizeof(i32)), flags: .nofree}
+}
+
 fn (mut regex RegExpObject) builtin_replace_result(mut vm VM, text &PrimitiveString) !RegExpReplaceResult {
+	// Only strings and offsets survive this call. Give each invocation its
+	// own bounds, including reentrant exec from lastIndex conversion.
+	count := int(regex.compiled().program.capture_count + 1) * 2
+	if local_replace_slots && count <= 8 {
+		mut storage := [8]i32{init: -1}
+		mut bounds := unsafe { borrow_replace_bounds(&i32(storage), count) }
+		if trace_local_replace_slots { eprintln('VOX_LOCAL_REPLACE_SLOTS count=${count}') }
+		if !regex.match_into_slots(mut vm, text, mut bounds)! { return RegExpReplaceResult{} }
+		return regex.replace_result_from_slots(mut vm, text, bounds)
+	}
 	slots := regex.builtin_exec_slots(mut vm, text)!
 	if slots.len == 0 { return RegExpReplaceResult{} }
+	return regex.replace_result_from_slots(mut vm, text, slots)
+}
+
+fn (regex &RegExpObject) replace_result_from_slots(mut vm VM, text &PrimitiveString, slots []i32) !RegExpReplaceResult {
 	mut values := []Value{cap: slots.len / 2}
 	for index := 0; index < slots.len; index += 2 {
 		values << if pair := regex_capture_pair(slots,uint(index/2)) {

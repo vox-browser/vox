@@ -17,6 +17,9 @@ fn test_internal_regexp_replace_results_preserve_captures_groups_and_callbacks()
 			'"abc".replace(/(?<part>b)/dg,"[$<part>]")': 'a[b]c'
 			'"ab".replace(/(?<part>.)/g,function(m,p,i,s,g){return g.part+i})': 'a0b1'
 			'"ab".replace(/(?:)/g,"x")': 'xaxbx'
+			'"abab".replace(/(a)(b)(c)?/g,"$2$1$3")': 'baba'
+			'"abcd".replace(/(a)(b)(c)(d)/,"$4$3$2$1")': 'dcba'
+			'"ab".replace(/(a)|(b)()/g,(m,a,b,c)=>[a,b,c].join("-"))': 'a---b-'
 			'"abc".replace(/z/g,"x")': 'abc'
 			'var r=/x/y;r.lastIndex={valueOf(){r.lastIndex=0;RegExp.prototype.exec.call(r,"x");return 0}};RegExp.prototype[Symbol.replace].call(r,"x","y")': 'y'
 		} {
