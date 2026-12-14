@@ -58,6 +58,10 @@ fn (mut t HTMLTokenizer) consume_parser_text_run(stop StopAtInsertionPoint) ?[]r
 
 fn (mut p HTMLParser) insert_text_run_if_available(stop StopAtInsertionPoint) bool {
 	if p.next_line_feed_can_be_ignored { return false }
+	// A tag opener always stops the text run. Avoid inspecting the open
+	// elements and entering token storage only to discover an empty run.
+	if !retain_parser_work && p.tokenizer.current_offset < p.tokenizer.decoded_input.len
+		&& p.tokenizer.decoded_input[p.tokenizer.current_offset] == `<` { return false }
 	body := p.insertion_mode in [.in_body, .in_cell, .in_caption]
 	if !body && p.insertion_mode != .text { return false }
 	current := p.current_node() or { return false }
