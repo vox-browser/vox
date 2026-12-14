@@ -2,6 +2,7 @@ module css
 
 import dom
 import math
+import os
 
 pub enum ComputedDeclarationFlag {
 	no
@@ -20,8 +21,21 @@ pub fn PropertyNameAndID.from_id(property_id PropertyID) PropertyNameAndID {
 	}
 }
 
+const retain_shorthand_lists = os.getenv('VOX_RETAIN_SHORTHAND_LISTS') == '1'
+const trace_shorthand_checks = os.getenv('VOX_TRACE_SHORTHAND_CHECKS') == '1'
+
+// PropertyID groups all shorthands after the longhands. Classification
+// alone need not materialize the expansion, even for the 'all' shorthand.
+@[inline]
 pub fn property_is_shorthand(property_id PropertyID) bool {
-	return longhands_for_shorthand_local(property_id).len > 0
+	if retain_shorthand_lists {
+		return longhands_for_shorthand_local(property_id).len > 0
+	}
+	result := int(property_id) > int(last_longhand_property_id()) && int(property_id) <= int(PropertyID.container)
+	if trace_shorthand_checks {
+		eprintln('Vox CSS shorthand check: ${result}')
+	}
+	return result
 }
 
 pub enum PropertyMultiplicity {
