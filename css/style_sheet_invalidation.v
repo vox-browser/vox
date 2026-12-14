@@ -16,6 +16,8 @@ const retain_broad_filter_compound_invalidation = os.getenv('VOX_RETAIN_BROAD_FI
 // selector (`.ytp-button svg`) marks every element of that type.
 const retain_tag_compound_style_sheet_invalidation = os.getenv('VOX_RETAIN_TAG_COMPOUND_STYLE_SHEET_INVALIDATION') != ''
 
+const disable_generated_content_invalidation_match = os.getenv('VOX_DISABLE_GENERATED_CONTENT_MATCH') == '1'
+
 // A selector whose rightmost compound selects only by type. YouTube's late
 // player sheet has hundreds (`.ytp-x svg`, `.iv-card a`, `.caption-window h2`)
 // whose ancestors do not exist on the home page; marking every svg, path, a
@@ -412,7 +414,13 @@ fn (mut result StyleSheetInvalidationSet) add_matched_rule(rightmost_set Invalid
 			else { return false }
 		}
 	}
-	if _ := selector.pseudo_element() { return false }
+	if pseudo := selector.pseudo_element() {
+		// Generated content belongs to the subject element. Match its
+		// ancestors too, or e.g. .spinner div:after dirties every div.
+		if disable_generated_content_invalidation_match || tag == ''
+			|| pseudo.type_ !in [.before, .after] || selector.is_slotted()
+			|| selector.has_part_pseudo_element() { return false }
+	}
 	if selector.contains_pseudo_class(.has) || selector.contains_pseudo_class(.host)
 		|| selector.contains_pseudo_class(.scope) {
 		return false
@@ -454,7 +462,8 @@ fn style_sheet_element_matches_rule(element &dom.Element, rule &StyleSheetTagInv
 	if root := rule_shadow_root {
 		context.rule_shadow_root = unsafe { &dom.ShadowRoot(root) }
 	}
-	return matches(rule.selector, element, shadow_host, mut context, none, none, .normal, none)
+	pseudo := if target := rule.selector.target_pseudo_element() { ?PseudoElement(target.type_) } else { none }
+	return matches(rule.selector, element, shadow_host, mut context, pseudo, none, .normal, none)
 }
 
 fn (result &StyleSheetInvalidationSet) has_matched_rules() bool {
