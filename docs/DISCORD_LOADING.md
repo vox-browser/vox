@@ -102,3 +102,29 @@ the times were 7725 ms for Vox and 5398 ms for Chrome. After hiding the
 placeholder, the visual check took 7385 and 2545 ms respectively. Subsequent
 Vox times were 9652, 14246 and 12738 ms and Chrome times were 1414, 2445
 and 1906 ms. These runs are excluded from the 1× comparison.
+
+### Font fallback profile, 2026-12-14
+
+A separate diagnostic used the same saved HTML, 1× settings and published
+binaries above. With `VOX_PROFILE_INSTRUCTIONS=1` and
+`VOX_DIAGNOSTIC_LOAD_STAGES=1`, Vox reported 45,141,681,470 cumulative
+process instructions through PNG encoding. Ten font-loading tasks each
+exceeded 10 million instructions. Together the font-loading stages covered
+20,166,848,345 instructions (44.7%). The intervals include concurrent work
+and nested style and layout stages. They cannot be added to those stages
+or treated as achievable savings.
+
+The export references 48 swap faces but contains no WOFF2 files. The
+profile showed repeated style and layout cycles as fonts failed. Code
+inspection found that even when an exact weight was declared, failure
+could select unrelated weights and trigger more downloads. Commit
+`5465130f6` restricts those retries to ranges covering the requested weight
+before moving to the next family. The existing nearest-weight search
+still applies when no declared range covers the weight.
+
+The focused test in `css/font_author_family_candidates_test.v` passed with
+V 0.5.3 4f0af06, globals enabled and Clang. A single uninstrumented
+**pre-change** pair took 28,295 ms for Vox and 10,646 ms for Chrome.
+Both exited zero. The host was heavily contended, with one-minute load
+averages above 250 on 18 logical CPUs. No post-change result is established
+by these measurements.
