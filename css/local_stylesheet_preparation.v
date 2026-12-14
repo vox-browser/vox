@@ -6,14 +6,6 @@ import platform
 import sync.stdatomic
 import time
 
-// Large batches of local links can amortize the worker over smaller files.
-// Keep the network and persistent syntax cache admission thresholds intact.
-const local_sheet_minimum_bytes = if os.getenv('VOX_RETAIN_LOCAL_SHEET_MINIMUM') == '1' {
-	stylesheet_syntax_minimum_bytes
-} else {
-	1024
-}
-
 const wait_for_queued_sheets = os.getenv('VOX_WAIT_FOR_QUEUED_SHEETS') == '1'
 
 const serial_small_local_sheets = os.getenv('VOX_SERIAL_SMALL_LOCAL_SHEETS') == '1'
@@ -92,7 +84,7 @@ fn prepare_small_local_sheets(queue &SmallSheetQueue, jobs chan SmallSheetJob, r
 		if !wait_for_queued_sheets && !queue.claim(job.index) {
 			continue
 		}
-		stage_stylesheet_syntax(job.text, prefer_worker_selectors: true)
+		prepare_preloaded_stylesheet_syntax(job.text, prefer_worker_selectors: true)
 		ready <- true
 	}
 }
@@ -101,7 +93,7 @@ fn small_local_sheet_indices(document &dom.Document, sources []DocumentStyleSour
 	mut indices := []int{}
 	for index, source in sources {
 		text := source.cache_key.css_text
-		if index == 0 || text.len < local_sheet_minimum_bytes
+		if index == 0 || text.len < stylesheet_syntax_minimum_bytes
 			|| text.len > small_preloaded_stylesheet_source_bytes
 			|| !source.cache_key.location.starts_with('file:')
 			|| (text[0] == 0xff && text[1] == 0xfe) || (text[0] == 0xfe && text[1] == 0xff) {

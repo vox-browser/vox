@@ -38,9 +38,7 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 				deferred: deferred, syntax_id: entry.id, shared_deferred_sources: shared, compiled: compiled)
 		}
 	}
-	if params.rule_context.len == 0 && params.is_ua_style_sheet == .no
-		&& (text.len >= stylesheet_syntax_minimum_bytes
-			|| (text.len >= local_sheet_minimum_bytes && (location or { '' }).starts_with('file:'))) {
+	if params.rule_context.len == 0 && params.is_ua_style_sheet == .no {
 		if mut staged := preloaded_stylesheet_syntax_.take(text) {
 			defer { staged.discard() }
 			if preloaded_stylesheet_syntax_diagnostics {
