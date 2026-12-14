@@ -60,13 +60,18 @@ fn browser_layout_coordinate_scale(document &dom.Document) f64 {
 	$if macos {
 		// SVG descendants retain user units inside their scaled viewport.
 		// Embedded documents, foreignObject and MathML retain CSS-pixel layout.
-		if browser_document_supports_device_layout(document) {
-			ratio := browser_capture_render_device_ratio()
-			if ratio > 0 { return ratio }
-			return C.native_display_device_pixel_ratio()
-		}
+		override := browser_capture_render_device_ratio()
+		ratio := if override > 0 { override } else { C.native_display_device_pixel_ratio() }
+		return browser_layout_scale_for_ratio(document, ratio)
 	}
 	return 1
+}
+
+fn browser_layout_scale_for_ratio(document &dom.Document, ratio f64) f64 {
+	// At 1x both coordinate systems are identical. Querying embedded content
+	// here would force a style pass before linked stylesheets are installed.
+	if ratio == 1 { return 1 }
+	return if browser_document_supports_device_layout(document) { ratio } else { 1.0 }
 }
 
 fn (mut app BrowserApp) sync_layout_coordinate_scale() {

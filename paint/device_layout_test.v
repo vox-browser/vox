@@ -1,5 +1,6 @@
 module main
 
+import dom
 import html
 import layout
 
@@ -103,4 +104,16 @@ fn test_native_device_viewport_is_independent_of_emulated_raster_scale() {
 	assert storage.grids[0].tile_height == 352
 	storage.update(commands, plan, 1024, 684, 0, 2)
 	assert storage.grids[0].tile_width == 544
+}
+
+fn test_unit_layout_scale_skips_early_embedding_style_resolution() {
+	mut document := html.parse_document('<!doctype html><div><iframe style="visibility:hidden"></iframe></div>')
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{active_document_: document})
+	document.set_navigable(&dom.Navigable{active_document_: document})
+	before := document.style_invalidation_counters().element_style_recomputations
+	assert browser_layout_scale_for_ratio(document, 1) == 1
+	assert document.style_invalidation_counters().element_style_recomputations == before
+	assert browser_layout_scale_for_ratio(document, 2) == 2
+	assert document.style_invalidation_counters().element_style_recomputations > before
 }
