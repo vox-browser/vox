@@ -33,6 +33,9 @@ fn test_absent_background_and_mask_images_need_no_per_box_heap_storage() {
 		mask := computed.typed_property_value(.mask_image) or { panic('missing initial mask') }
 		assert background.as_value_list() != none
 		assert computed_image_value_has_no_layers(background)
+		if !retain_empty_background_lookups {
+			assert background_image_demand(computed) == .empty
+		}
 		assert computed_image_value_has_no_layers(mask)
 		context := css.ColorResolutionContext{
 			current_color: css.Color{1, 2, 3, 255}
@@ -63,6 +66,7 @@ fn test_none_entries_preserve_nonempty_background_order_and_box_context() {
 	context := css.ColorResolutionContext{
 		current_color: css.Color{11, 22, 33, 255}
 	}
+	assert background_image_demand(computed) == .color_context
 	layers := computed_background_image_layers(node, element, computed, context)
 	assert layers.len == 2
 	assert layers[0].gradient_source != none

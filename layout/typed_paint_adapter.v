@@ -14,6 +14,7 @@ import processmetrics
 import cpuraster
 import svg
 import time
+import sync.stdatomic
 
 fn paint_local_offset(node &Node, state &LayoutState, used &UsedValues) css.CSSPixelPoint {
 	mut offset := used.offset
@@ -295,18 +296,41 @@ fn paint_image_needs_color_context(value css.StyleValue) bool {
 	return true
 }
 
-fn paint_color_context_for_box(node &Node, computed &css.ComputedProperties,
-	current_color css.Color) css.ColorResolutionContext {
-	if computed.filter().has_filters() || computed.backdrop_filter().has_filters() {
-		return color_resolution_context_for_typed_node(node, current_color)
-	}
+enum BackgroundImageDemand {
+	empty
+	plain
+	color_context
+}
+
+const retain_empty_background_lookups = os.getenv('VOX_RETAIN_EMPTY_BACKGROUND_LOOKUPS') == '1'
+const background_demand_diagnostics = os.getenv('VOX_BACKGROUND_DEMAND_DIAGNOSTICS') == '1'
+
+__global skipped_background_lookups u64
+
+// The same computed image determines whether the box needs a color context,
+// gradient resolution and coordinated layers. Only discard an entire list
+// when every entry is none. Mixed lists must keep their original indices.
+fn background_image_demand(computed &css.ComputedProperties) BackgroundImageDemand {
 	if image := computed.typed_property_value(.background_image) {
-		if paint_image_needs_color_context(image) {
-			return color_resolution_context_for_typed_node(node, current_color)
+		if retain_empty_background_lookups || !computed_image_value_has_no_layers(image) {
+			return if paint_image_needs_color_context(image) { .color_context } else { .plain }
 		}
 	}
-	// Ordinary resolved box colors and URL images do not consume a calculation
-	// context. Resolve font-relative metrics only for paint which needs them.
+	if retain_empty_background_lookups { return .plain }
+	if background_demand_diagnostics {
+		count := stdatomic.add_u64(&skipped_background_lookups, 1)
+		if count % 1000 == 0 {
+			eprintln('Vox empty backgrounds: ${count}')
+		}
+	}
+	return .empty
+}
+
+fn paint_color_context_for_box(node &Node, computed &css.ComputedProperties,
+	current_color css.Color, demand BackgroundImageDemand) css.ColorResolutionContext {
+	if demand == .color_context || computed.filter().has_filters() || computed.backdrop_filter().has_filters() {
+		return color_resolution_context_for_typed_node(node, current_color)
+	}
 	return css.ColorResolutionContext{current_color: current_color}
 }
 
@@ -4051,7 +4075,8 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 	mut svg_clip := ?painting.SVGClipVisualData(none)
 	mut svg_mask := ?painting.SVGMaskVisualData(none)
 	text_color = computed.color()
-	mut color_context := paint_color_context_for_box(node, computed, text_color)
+	image_demand := background_image_demand(computed)
+	mut color_context := paint_color_context_for_box(node, computed, text_color, image_demand)
 	mut paint_element := element
 	if paint_element == none && node.is_generated_for_pseudo_element() {
 		paint_element = painted_owner_element(node)
@@ -4113,8 +4138,10 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		if shadows.len > 0 {
 			shadow = shadows[0]
 		}
-		background_gradient = computed_background_gradient(computed, used.border_box_width().to_double(), used.border_box_height().to_double(), color_context)
-		background_images = computed_background_image_layers(node, styled_element, computed, color_context)
+		if image_demand != .empty {
+			background_gradient = computed_background_gradient(computed, used.border_box_width().to_double(), used.border_box_height().to_double(), color_context)
+			background_images = computed_background_image_layers(node, styled_element, computed, color_context)
+		}
 		if positioned {
 			if computed_z_index := computed.z_index() {
 				z_index = computed_z_index
@@ -5016,12 +5043,13 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					background = computed_paint_color(owner_computed, .background_color, color_context, background)
 					background_color_clip = background_box_name(owner_computed.background_color_clip())
 					if owner := painted_owner_element(inline_owner) {
-						// As for a box's own layers: only images that resolve colors or
-						// calculations need the owner's full context.
-						mut owner_color_context := paint_color_context_for_box(inline_owner, owner_computed,
-							owner_computed.color())
-						owner_color_context.current_color = owner_computed.color()
-						background_images = computed_background_image_layers(inline_owner, owner, owner_computed, owner_color_context)
+						demand := background_image_demand(owner_computed)
+						if demand != .empty {
+							owner_color_context := paint_color_context_for_box(inline_owner,
+								owner_computed, owner_computed.color(), demand)
+							background_images = computed_background_image_layers(inline_owner, owner,
+								owner_computed, owner_color_context)
+						}
 						inline_node_id = i64(owner.as_node().unique_id())
 					}
 					border_colors = computed_border_colors(owner_computed)
