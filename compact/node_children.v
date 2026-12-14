@@ -247,9 +247,8 @@ for(const [name,value] of Object.entries({
 const retain_child_reply_graphs = os.getenv('VOX_RETAIN_CHILD_REPLY_GRAPHS') == '1'
 const child_reply_diagnostics = os.getenv('VOX_CHILD_REPLY_DIAGNOSTICS') == '1'
 
-// The navigation prefetch often returns just one previously unseen element.
-// Write ordinary numbered elements into the reply without building a second
-// tree of maps. Special elements and new bridge identities use node_state.
+// Parser-created children can arrive after the original bridge keys were
+// seeded. Assign those keys in retained storage just as node_state does.
 fn (mut binding CompactElementQueryBinding) encode_child_reply(root &dom.Node, count int) string {
 	if count == 0 { return '[]' }
 	mut out := strings.new_builder(512)
@@ -257,33 +256,42 @@ fn (mut binding CompactElementQueryBinding) encode_child_reply(root &dom.Node, c
 	for index in 0 .. count {
 		if index > 0 { out.write_u8(`,`) }
 		child := root.children[index]
-		if element := child.as_element() {
-			if key := binding.keys[voidptr(element)] {
-				if key.starts_with('__element_') && !binding.materialized[key]
-					&& voidptr(element.document()) == voidptr(binding.document)
-					&& element.local_name() !in ['img', 'input', 'textarea', 'select', 'option', 'video']
-					&& element.custom_element_is_value() == none {
-					mut retained := platform.enter_retained_allocations()
-					binding.materialized[key] = true
-					retained.finish()
-					parent_key := if parent := element.as_node().parent_element() {
-						binding.keys[voidptr(parent)] or { '' }
-					} else { '' }
-					write_child_element_reply(mut out, element, key, parent_key)
-					if child_reply_diagnostics { eprintln('Vox direct child element reply') }
-					continue
-				}
-			}
+		element := child.as_element() or {
+			browserjs.write_compact_json_any(mut out, binding.node_state(child))
+			continue
 		}
-		browserjs.write_compact_json_any(mut out, binding.node_state(child))
+		key, materialized := binding.materialize_element(element)
+		if materialized {
+			out.write_string('{"bridgeKey":')
+			browserjs.write_compact_json_string(mut out, key)
+			out.write_u8(`}`)
+			if child_reply_diagnostics { eprintln('Vox direct child identity') }
+		} else if binding.can_stream_initial_element(element) {
+			binding.write_initial_element_reply(mut out, element, key)
+			if child_reply_diagnostics { eprintln('Vox direct child element reply numbered=${key.starts_with('__element_')}') }
+		} else {
+			browserjs.write_compact_json_any(mut out, binding.initial_element_state(element, key))
+		}
 	}
 	out.write_u8(`]`)
 	return out.str()
 }
 
+// Keep control models, image availability and customized or cross-document
+// elements on the general state builder.
+fn (binding &CompactElementQueryBinding) can_stream_initial_element(element &dom.Element) bool {
+	return voidptr(element.document()) == voidptr(binding.document)
+		&& element.local_name() !in ['img', 'input', 'textarea', 'select', 'option', 'video']
+		&& element.custom_element_is_value() == none
+}
+
 // Match javascript_initial_element_state(native_parent=true) in bytewise
 // key order, including the original attribute record order and escaping.
-fn write_child_element_reply(mut out strings.Builder, element &dom.Element, key string, parent_key string) {
+fn (binding &CompactElementQueryBinding) write_initial_element_reply(mut out strings.Builder, element &dom.Element, key string) {
+	parent_key := if parent := element.as_node().parent_element() {
+		binding.keys[voidptr(parent)] or { '' }
+	} else { '' }
+	index := if key.starts_with('__element_') { key['__element_'.len..].int() } else { -1 }
 	out.write_string('{"attributeRecords":')
 	browserjs.write_compact_attribute_records_json(mut out, element)
 	out.write_string(',"attributes":')
@@ -295,7 +303,7 @@ fn write_child_element_reply(mut out strings.Builder, element &dom.Element, key 
 	out.write_string(',"disabled":')
 	out.write_string(if element.has_attribute('disabled') { 'true' } else { 'false' })
 	out.write_string(',"elementIndex":')
-	out.write_decimal(i64(key['__element_'.len..].int()))
+	out.write_decimal(i64(index))
 	out.write_string(',"hasChildren":')
 	out.write_string(if element.as_node().has_children() { 'true' } else { 'false' })
 	out.write_string(',"height":')

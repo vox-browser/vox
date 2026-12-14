@@ -182,3 +182,19 @@ fn test_navigation_child_reply_matches_node_state_before_and_after_materializati
 		assert actual == expected
 	}
 }
+
+fn test_navigation_assigns_and_retains_keys_for_unseeded_children() {
+	mut document := html.parse_document('<main><span class="a" title="λ">x</span><svg viewBox="0 0 1 1"></svg><input checked><select><option selected>yes</option></select><textarea>abc</textarea></main>')
+	mut runtime := browserjs.Runtime.create_with_engine(.javascriptcore)
+	defer { runtime.close(); document.finalize() }
+	root := css.query_selector_all(document.as_node(), 'main')[0].as_node()
+	mut control := &CompactElementQueryBinding{document: document, runtime: &runtime}
+	mut candidate := &CompactElementQueryBinding{document: document, runtime: &runtime}
+	for _ in 0 .. 2 {
+		mut states := []json2.Any{}
+		for child in root.children { states << control.node_state(child) }
+		assert candidate.encode_child_reply(root, root.children.len) == browserjs.encode_compact_json(json2.Any(states))
+		assert candidate.next_key == root.children.len
+		assert candidate.keys == control.keys
+	}
+}

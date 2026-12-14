@@ -203,7 +203,7 @@ fn (mut binding CompactElementQueryBinding) element_key(element &dom.Element) st
 	return key
 }
 
-fn (mut binding CompactElementQueryBinding) element_state(element &dom.Element) json2.Any {
+fn (mut binding CompactElementQueryBinding) materialize_element(element &dom.Element) (string, bool) {
 	transient := platform.transient_arena_entered()
 	mut retained := platform.enter_retained_allocations()
 	key := binding.element_key(element)
@@ -213,6 +213,11 @@ fn (mut binding CompactElementQueryBinding) element_state(element &dom.Element) 
 		if transient { prepare_compact_element_serialization(element) }
 	}
 	retained.finish()
+	return key, materialized
+}
+
+fn (mut binding CompactElementQueryBinding) element_state(element &dom.Element) json2.Any {
+	key, materialized := binding.materialize_element(element)
 	if materialized {
 		return json2.Any({'bridgeKey': json2.Any(key)})
 	}
