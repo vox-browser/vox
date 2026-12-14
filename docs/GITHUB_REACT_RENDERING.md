@@ -1340,3 +1340,60 @@ The screenshot suite exited 1 with 8 of 11 passing. Differences remained
 6,106 pixels for inline-node, 2,345 for ordered-list and 9,976 for
 text-decorations. Local commands, pins, diagnostics, both attempts and
 guard records are in `docs/performance/github-libjs-20261214-1726.json`.
+
+### Native popover bindings in LibJS, December 14
+
+`ddbd7856a` exposes the existing HTML popover implementation to LibJS.
+It includes reflected state, show, hide, toggle, invoker targets and
+actions, and ToggleEvent construction and delivery. GitHub tests for
+`popover` on HTMLElement.prototype before wrapping selector methods.
+
+The initial self profile attributed 94,569 calls apiece to the wrapper
+and its selector rewrite helper. On the shared dirty 33-unit parallel
+V `-prod` build with SHA-256
+`3b6034b716f106f2c021b10e24a8c5683e6dc3e1554afd5eb7a63af4b427b36e`,
+the control profile reported 48,869 calls each at
+`pb-25305857c53068ff.js:223:57835` and `:285:323`. Neither appeared
+in the default profile. The default recorded LibJS generation 1084,
+zero persistent native cache hits and no JavaScriptCore context.
+The offsetWidth read ran one pass in the default trace and two in the
+control. Hydration timing can change this independently of the bindings.
+
+Seven uninstrumented pairs alternated the default and
+`VOX_DISABLE_LIBJS_POPOVERS=1` on that executable, default first in
+odd pairs. All 14 fresh launches on the frozen 1024×768 windowed 2×
+launch-to-PNG workload matched the earlier Vox PNG hash. Browser and
+guard exits were zero.
+
+| Bindings | Times (ms) | Median ms | Median observed instructions | Replayed requests |
+| --- | --- | ---: | ---: | --- |
+| Native | 3740, 3637, 3140, 3489, 3526, 3753, 6145 | 3637 | 33,625,013,648 | 159, 163, 159, 159, 159, 163, 164 |
+| Disabled | 4269, 3743, 3377, 3582, 3779, 4647, 5785 | 3779 | 34,843,246,697 | 159, 163, 163, 159, 163, 163, 164 |
+
+The default won six time pairs and regressed by 360 ms in the last.
+Median time fell 3.8% and median observed instructions fell 3.5%.
+One-minute load ranged from 17.7 to 20.5 on 18 logical CPUs. Request
+counts varied and a shared production build overlapped the cohort.
+
+The separate 1× diagnostic took 6059 ms for Vox through audit and exit
+and 2932 ms for Brave through CDP PNG delivery before audit and exit.
+Observed instruction lower bounds were 33,181,032,549 and 20,740,639,948.
+Brave lacked a final root sample. Both browsers exited zero and passed
+the text audit, but Vox differed from its original reference at 62,776
+pixels and Brave at 76,857. Driver and guard exited 1. This pair cannot
+qualify.
+
+The executable changed during the subsequent live check, invalidating
+that visit. A fresh live profile and HTTP cache on the new pinned parallel
+production executable
+`c2bdf7c8d27ae861f41fabd3b34ce2f5a5941ba1d44d5ea0a30bcbb51e8a65d5`
+recorded LibJS generation 839, 80 modules, zero persistent native cache
+hits, no JavaScriptCore context and no reported script errors. The audit
+found 35 rows, latest commit, README and 54 commit links. Browser and
+guard exited zero. V 0.5.3 `4f0af06` passed the LibJS DOM popover tests
+with default GC and `-gc none`, and HTML popover tests with `-gc none`.
+The screenshot suite exited 1 with 8 of 11 passing and the existing
+inline-node, ordered-list and text-decorations differences. The live
+audit covers loaded content, not interactive GitHub menu behavior.
+Commands, profiles, pins and guard records are local in
+`docs/performance/github-libjs-20261214-1740.json`.
