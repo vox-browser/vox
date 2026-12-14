@@ -989,3 +989,50 @@ A live check of this build recorded LibJS generation 877 with 80 modules,
 no JavaScriptCore context, zero reported errors, 35 rows, latest commit,
 README and 54 commit links. Browser and guard exited zero. This checks
 functionality only. The local 1533 receipt includes these runs.
+
+### Intrinsic RegExp replacement frames, December 14
+
+`1384dd151` uses the native frame pool and a single stack argument for
+the intrinsic exec call inside RegExp replacement. Custom exec still
+uses the ordinary JS call. The dirty shared V production build used
+33 parallel C units and executable SHA-256
+`afe76032b341a8ac5c05206c9312a4728d483f4b888a028fde1ccb2b4e8fd7d0`.
+A diagnostic recorded 46,040 native replacement frames, LibJS generation
+1071, zero persistent native cache hits and no JavaScriptCore context.
+
+Using the same 2× launch-to-PNG protocol, five alternating pairs compared
+the default with `VOX_LIBJS_POOLED_REPLACE_EXEC=1` on that executable.
+Default ran first in odd pairs.
+
+| Frame pool | Times in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Native | 3632, 4575, 4517, 4820, 4574 | 4574 | 34,889,677,085 |
+| General | 3834, 3949, 4566, 4541, 4614 | 4541 | 34,827,880,709 |
+
+All ten PNGs matched the 2× hash above. All browser and guard exits were
+zero. Native won three pairs but regressed at both medians. One-minute
+load ranged from 82 to 110 on 18 logical CPUs. Three additional profiled
+pairs showed sampled mean instructions per Symbol.replace of 16,437,
+16,466 and 15,714 versus 16,613, 16,890 and 16,674. Call counts varied
+from 33,607 to 42,771. The profiles support keeping the simpler argument
+storage but do not establish an end-to-end speedup.
+
+The 1× diagnostic recorded 5301 ms and 33,958,458,880 observed instructions
+for Vox and 2984 ms and 19,013,559,784 for Brave. The same asymmetric
+endpoints and process sampling limitations apply. Brave lacked a final
+root sample. Both browsers exited zero and passed the content audit.
+The original references differed by 62,776 and 76,857 pixels respectively.
+Driver and guard exited 1. No qualifying comparison was obtained.
+
+A separate live check found the latest commit, README, 35 rows and
+54 commit links. LibJS generation 872 loaded 80 modules without reported
+errors or a JavaScriptCore context. Browser and guard exited zero.
+V 0.5.3 `4f0af06` passed the replacement result tests with default GC,
+`-gc none`, preallocation with GC disabled and the general pool forced
+with GC disabled. The initial test lacked native diagnostic initialization
+and exited 1 before the test setup was corrected. The AST comparison
+passed 99 of 100 with the existing classes.js failure.
+The screenshot suite exited 1 with 8 of 11 passing and the same pixel
+counts for inline-node, ordered-list and text-decorations. Commands,
+identities, profiles and guard reports are in the local receipt
+`docs/performance/github-libjs-20261214-1601.json`.
