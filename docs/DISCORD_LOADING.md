@@ -2086,3 +2086,54 @@ aggregate median did not establish a consistent launch improvement.
 Chrome won all seven pairs with 723 sheets, 20 message bodies and four
 distinct PNGs. All 36 Vox document crops matched the prior reference.
 Browser, test, benchmark and guard exits were zero.
+
+## Inline measurement storage on the cached chat
+
+Change `a6397a0b1` keeps the collector vector in the measurement arena,
+detaches nonempty rendering strings and reserves space for styled descendants.
+Guarded `layout/inline_measurement_layout_test.v` passed on both paths and
+`layout/previous_inline_measurement_test.v` passed on the default path with
+the staged V flags above and arena poisoning. A separate
+`VOX_TRACE_INLINE_MEASUREMENT_STORAGE=1` launch recorded 108 vectors with
+252 inputs (42,336 bytes of duplicate records avoided) and 25 snapshots
+in 25 reserved slots. This counts vector payload, not process RSS.
+
+The leased parallel C production build at verified dirty HEAD `d770a9a7b`
+had executable SHA-256
+`18999330cec96d4eb2daafe1e86275e8017406cc8d7d65b5ff14203efff17a67`
+and build inputs
+`6e11a8a33591603d7f61e89d6519e07f710f337a76bfc97ddaa0305d6f34fce9`.
+The library, Chrome and export hashes were unchanged. Four separate
+instruction profiles each included ten absolute positioning intervals.
+These intervals can overlap and include other work.
+
+| Launch order | Largest absolute positioning interval | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| Copy | 833763987 | 10162387089 |
+| Reuse | 833200174 | 10073753755 |
+| Reuse | 833405089 | 10086058310 |
+| Copy | 838529677 | 10156442024 |
+
+The guarded capture helper from `tools/measure_discord_chat.py` checked
+identities around every launch. Uninstrumented pairs alternated order,
+starting with `VOX_COPY_INLINE_MEASUREMENT_INPUTS=1` against reuse and
+then Vox against Chrome. Times cover fresh launch through PNG modification
+for the static export with author scripts disabled, unavailable loopback
+SOCKS, fresh profiles and browser caches, retained OS caches and a 1280×800
+document at 1×.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Copy | 4789, 3807, 4451, 5800, 4926, 5483, 4883, 4341, 3911, 4586, 3594, 3586 | 4518.5 |
+| Reuse | 4688, 4331, 4334, 3792, 4395, 4204, 4857, 5428, 4295, 3965, 3755, 3872 | 4313 |
+| Vox | 4339, 3326, 3120, 3369, 3600, 4951, 4025 | 3600 |
+| Chrome 159.0.8154.6 | 3359, 2161, 3074, 1637, 1670, 2385, 1997 | 2161 |
+
+Reuse won seven of twelve pairs with median paired saving 63.5 ms, mean
+saving 186.75 ms and worst regression 1087 ms. One-minute load on 18
+logical CPUs ranged from 118.50 to 156.91 and 118.99 to 158.66 respectively.
+Variation and contention preclude attributing a consistent launch gain.
+Chrome won all seven pairs with 723 sheets, 20 message bodies and three
+distinct PNGs. All 40 Vox crops including four exploratory captures on
+the previous build matched the existing Vox reference. Browser, test,
+benchmark and guard exits were zero.
