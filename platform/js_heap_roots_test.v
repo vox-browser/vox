@@ -86,7 +86,10 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 	// After the leading empty group, exercise both halves of a pair on their
 	// own and together, the scan chunk boundaries, a wholly empty intervening
 	// chunk, and an interior pointer in the partial final group.
-	offsets := [8, 9, 11, 12, 14, 15, 32, 39, 63, 64, 65, 68, 71, 72, 129, 138, 147, 156,
+	// Fill all lanes of a pair between sparse groups, so a misplaced
+	// section flag cannot drop a root at either end of a vector.
+	offsets := [8, 9, 11, 12, 14, 15, 32, 33, 34, 35, 36, 37, 38, 39,
+		40, 41, 42, 43, 44, 45, 46, 47, 63, 64, 65, 68, 71, 72, 129, 138, 147, 156,
 		165, 174, 255, 263, 264, 271, 511, 512, 519, 520, 959, 1015, 1023, 1024, 1025,
 		1032, 1035, 2047, 2048, 2065, 2084, 4138, 4150]
 	mut weak := []voidptr{cap: offsets.len}

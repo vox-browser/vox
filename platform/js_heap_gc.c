@@ -56,6 +56,8 @@ static unsigned vox_js_heap_arena_root_proc;
 static int vox_js_heap_filter_arena_sections;
 static int vox_js_heap_pair_arena_scan;
 static int vox_js_heap_bound_arena_scan;
+static int vox_js_heap_vector_sections;
+static unsigned char vox_js_heap_coarse_sections[64];
 static int vox_js_heap_trace_bounds;
 /* Exclusive limits shared by the trim and mark passes. The section table
  * and these limits are refreshed together before pushing any arena roots. */
@@ -121,6 +123,15 @@ static inline uint64_t vox_js_heap_root_group_flags(const unsigned char *group,
     return vget_lane_u64(vreinterpret_u64_u8(flags), 0);
 }
 
+/* The high six bits of byte three select a 64 MiB bucket modulo 4 GiB.
+ * Each lookup returns 0xff or zero in the same lane as the bounds check.
+ * Aliases still go through the fine section bitmap and Boehm's header check. */
+static inline uint64_t vox_js_heap_section_flags(const unsigned char *group, uint8x16x4_t table) {
+    const uint8x8_t bytes = {3, 11, 19, 27, 35, 43, 51, 59};
+    uint8x8_t indices = vshr_n_u8(vqtbl4_u8(vld1q_u8_x4(group), bytes), 2);
+    return vget_lane_u64(vreinterpret_u64_u8(vqtbl4_u8(table, indices)), 0);
+}
+
 static inline __attribute__((always_inline)) mse *
 vox_js_heap_mark_arena_group(ptr_t group, uint64_t candidates, mse *top, mse *limit,
                             hdr_cache_entry *hdr_cache, int filter_sections, int check_offset,
@@ -171,6 +182,11 @@ vox_js_heap_scan_arena_range(word *start, mse *mark_stack_top, mse *mark_stack_l
             uint64_t left = vox_js_heap_root_group_flags((const unsigned char *)cursor, first, span);
             uint64_t right = vox_js_heap_root_group_flags((const unsigned char *)next, first, span);
             if (!(left | right)) continue;
+            if (filter_sections && vox_js_heap_vector_sections) {
+                uint8x16x4_t table = vld1q_u8_x4(vox_js_heap_coarse_sections);
+                left &= vox_js_heap_section_flags((const unsigned char *)cursor, table);
+                right &= vox_js_heap_section_flags((const unsigned char *)next, table);
+            }
             mark_stack_top = vox_js_heap_mark_arena_group(cursor, left & lane_bits, mark_stack_top,
                 mark_stack_limit, hdr_cache, filter_sections, check_offset, &section_rejections);
             mark_stack_top = vox_js_heap_mark_arena_group(next, right & lane_bits, mark_stack_top,
@@ -260,6 +276,8 @@ void vox_js_heap_enable_arena_root_scan(void) {
         int coalesce = setting && strcmp(setting, "1") == 0;
         const char *sections = getenv("VOX_JS_HEAP_FILTER_ARENA_SECTIONS");
         vox_js_heap_filter_arena_sections = !sections || strcmp(sections, "0") != 0;
+        const char *vector_sections = getenv("VOX_JS_HEAP_VECTOR_SECTIONS");
+        vox_js_heap_vector_sections = !vector_sections || strcmp(vector_sections, "0") != 0;
         const char *bounds = getenv("VOX_JS_HEAP_BOUND_ARENA_SCAN");
         vox_js_heap_bound_arena_scan = !bounds || strcmp(bounds, "0") != 0;
         vox_js_heap_trace_bounds = getenv("VOX_JS_HEAP_TRACE_BOUNDS") != NULL;
@@ -291,6 +309,8 @@ void vox_js_heap_prepare_arena_root_scan(void) {
 #ifdef VOX_JS_HEAP_VECTOR_ROOTS
     vox_js_heap_section_low = 0;
     vox_js_heap_section_high = UINTPTR_MAX;
+    // Keep every lane for incremental marking or an unrepresentable section.
+    memset(vox_js_heap_coarse_sections, 0xff, sizeof(vox_js_heap_coarse_sections));
     if (!vox_js_heap_filter_arena_sections) return;
     // An incremental mark can carry arena entries past heap growth.
     if (GC_incremental) {
@@ -315,6 +335,16 @@ void vox_js_heap_prepare_arena_root_scan(void) {
             unsigned section = (unsigned)number & (vox_root_section_bits - 1);
             vox_js_heap_arena_sections[section / 64] |= UINT64_C(1) << (section % 64);
         }
+    }
+    if (vox_js_heap_vector_sections) {
+        unsigned occupied = 0;
+        /* Each existing word covers 64 consecutive 1 MiB sections. */
+        for (unsigned i = 0; i < vox_root_section_words; i++) {
+            vox_js_heap_coarse_sections[i] = vox_js_heap_arena_sections[i] ? 0xff : 0;
+            occupied += vox_js_heap_arena_sections[i] != 0;
+        }
+        if (vox_js_heap_trace_bounds)
+            fprintf(stderr, "VOX_VECTOR_SECTIONS occupied=%u\n", occupied);
     }
     /* The collector also allows headroom for future heap expansion. During
      * stopped marking, only existing sections can contain live objects.
