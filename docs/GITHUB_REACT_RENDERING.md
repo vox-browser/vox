@@ -3396,3 +3396,80 @@ A separately pinned run on `819e91fb08c3dd94` exited 1 with 8/11 passing
 and unchanged inline-node, ordered-list and text-decorations differences
 of 6106, 2345 and 9976 pixels. Commands, counters and attempts are local
 in `docs/performance/github-libjs-20261215-0131.json`.
+
+## Integer RegExp lastIndex, 2026-12-15
+
+`131c4c0ee` reads the single writable integer lastIndex slot directly
+during built-in RegExp execution. Only this non-reentrant case reuses
+the slot for a global or sticky write. Other values keep ordinary
+conversion and checked writes, including when conversion makes the
+property read-only. `VOX_LIBJS_DIRECT_REGEXP_LAST_INDEX=0` restores
+the generic path.
+
+Guarded V 0.5.3 `837e39b` builds used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache`. With the switch both ways,
+`libjs/regexp_replace_result_test.v`, `libjs/regexp_execution_test.v`
+and `libjs/code_cache_test.v` passed with default GC and `-gc none`.
+Replacement tests also passed with `-prealloc -gc none` despite the
+existing fast_push.v unsafe-call warning. Build, runtime and guard exits
+were zero. The unchanged `v -memory-limit 10G -enable-globals run
+tools/libjs_ast_corpus.v --all` exited 1 with 99/100 matches and the
+known classes.js difference.
+
+The initial function profile saw 32,863 Symbol.replace calls. Separate
+probes of production `b1a3ab85afd5398c` (33 parallel C units, `-prod`)
+on GitHub manifest `d420582bd13144bc` reached LibJS generations 1102
+and 1118 without a JavaScriptCore context or native cache hits.
+Three alternating RegExp diagnostic pairs gave these thread counts.
+
+| Path | Executions | Instructions inside traced matches |
+| --- | --- | --- |
+| Direct | 71665, 72025, 71650 | 362325821, 363537817, 361835168 |
+| Generic | 71988, 72650, 78457 | 392002068, 395509473, 431079640 |
+
+All 215,340 candidate executions qualified. Mean measured instructions
+per execution fell from 5462 to 5051 (7.5%). Pattern mix varied. For
+the whitespace escape alone each candidate averaged 3055–3059 versus
+3624–3631 instructions. All six PNGs matched.
+
+Seven alternating unprofiled pairs used `tools/measure_load_parallelism.py`,
+windowed LibJS, fresh private profiles and HTTP caches, OS caches retained,
+33-row and Sponsor readiness and fresh launch through 2× PNG. Direct
+access ran first on odd pairs.
+
+| Path | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Direct | 4530, 4022, 4414, 4346, 3976, 4429, 4266 | 4346 | 33536340518 |
+| Generic | 4742, 4617, 4369, 4191, 4004, 4221, 4238 | 4238 | 33445853187 |
+
+All 14 PNGs matched `f8113a9e15ab444a`. Browser, driver and guard
+exits were zero. Direct runs served 161, 159, 161, 161, 159, 162 and
+161 requests. Controls served 161 each. Pairs 3, 4, 6 and 7 regressed.
+Median elapsed time rose 2.6% and median observed instructions rose
+0.27%. Load ranged from 79.6 to 103.5 on 18 CPUs. The focused saving
+does not establish a whole-page gain.
+
+Seven alternating 1024×768 windowed 1× pairs with one second settle
+used `tools/github_hydrated_render.py`. Vox ended after document audit
+and exit. Brave ended at CDP PNG delivery before audit and exit.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4785, 4984, 5124, 4993, 4860, 4888, 4975 | 32152989814, 32193220896, 32325782172, 32497306796, 32022245731, 32213123273, 32597224191 | 1, 0, 0, 0, 0, 1, 1 |
+| Brave | 3147, 2918, 6105, 4472, 3639, 3140, 2951 | 21635047455, 21095489975, 21307479634, 21536050019, 20931788157, 20809470000, 21384183066 | 2, 2, 2, 0, 2, 1, 2 |
+
+Medians were 4975 and 3147 ms with process-tree instruction lower
+bounds of 32,213,123,273 and 21,307,479,634. Highest observed Vox
+divided by lowest observed Brave was 1.566 with no Vox upper bound.
+Load ranged from 90.5 to 106.7. All browser exits were zero and all
+content audits passed. Vox missed its unchanged reference by 62,776
+pixels each time. Brave missed by 76,859 on pairs 3, 4 and 6 and
+76,857 elsewhere. Driver and guard exited 1. No acceptance.
+
+Fresh live GitHub ran LibJS generation 1010 with 81 modules, no
+JavaScriptCore context, zero native cache hits and no reported errors.
+It showed 35 rows, 56 commit links, latest commit and README. Browser
+and guard exited zero. Smoke exited 1 with 8/11 passing and unchanged
+inline-node, ordered-list and text-decorations differences of 6106,
+2345 and 9976 pixels. Commands, pins and results are local in
+`docs/performance/github-libjs-20261215-0148.json`.
