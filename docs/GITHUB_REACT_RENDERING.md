@@ -1741,3 +1741,102 @@ passing and the existing classes.js mismatch. The screenshot suite
 exited 1 with 8 of 11 passing and the same three differences as above.
 Local commands, pins, diagnostic summaries, timings and exits are in
 `docs/performance/github-libjs-20261214-1840.json`.
+
+### Indexed descendant queries, December 14
+
+`6713958ba` probes a connected ID subtree for static CSS queries such
+as `:has(#row a[href])`. The complete selector must match with the
+original anchor and scope. Misses keep the general search, including
+duplicate IDs. Style involvement tracking retains its traversal order.
+
+The production diagnostic recorded at least 32 positive probes with
+the usual readiness query. A separate five-second replay omitting that
+query recorded zero, reached LibJS generation 1063, and produced the
+same Vox PNG. It ran concurrently with live verification and supplies
+no timing comparison. The evidence places this work in the readiness
+check. It gives no evidence of faster ordinary browsing.
+
+The shared dirty parallel production binary (V `-prod`, 33 units) had
+SHA-256 `04d9f7b8b37677f859f19ffa06f15852bd93d79fbcf56ea0c57f51e1b17e2e42`.
+The candidate diagnostic reached LibJS generation 1024. Both traces had
+one offsetWidth layout pass. Seven pairs used the original windowed
+1024×768 frozen 2× launch-to-PNG workload with the full readiness query.
+The default ran first in odd pairs. The control used
+`VOX_RETAIN_FULL_HAS_ID_WALK=1`.
+
+| ID probe | Times (ms) | Median ms | Median observed instructions | Requests |
+| --- | --- | ---: | ---: | --- |
+| Enabled | 3382, 2743, 2604, 2906, 2858, 3402, 3434 | 2906 | 32,963,120,354 | 163 in pairs 6 and 7, otherwise 159 |
+| Disabled | 2934, 2944, 2911, 3061, 2737, 3141, 2992 | 2944 | 32,554,450,983 | 163 in pair 6, otherwise 159 |
+
+The default won only pairs 2 through 4. Median time fell 1.3% while
+observed instructions rose 1.3%. Load ranged from 9.0 to 9.5 on 18
+logical CPUs. All 14 fresh captures matched the prior Vox hash and
+browser and guard exits were zero. Timing is inconclusive.
+
+The separate 1× diagnostic took 5083 ms for Vox through audit and exit
+and 2888 ms for Brave through CDP delivery before audit and exit.
+Observed instruction lower bounds were 32,683,608,576 and 20,921,077,297.
+Brave lacked a final root sample. Both passed content checks and exited
+zero. Original pixel differences were 62,776 for Vox and 76,857 for
+Brave. Driver and guard exited 1, invalidating the comparison.
+
+The live check with fresh profile and HTTP cache recorded LibJS
+generation 928, 80 modules, 35 rows, 54 commit links, latest commit,
+README and no reported errors. Both replay diagnostics and the live
+run used LibJS without JavaScriptCore or persistent cache hits.
+Live browser and guard exited zero. V 0.5.3 `4f0af06` passed the
+static descendant suite with default GC, `-gc none` and the disabled
+control with `-gc none`, plus DOM queries with `-gc none`. The smoke
+suite exited 1 with 8 of 11 passing and unchanged inline-node,
+ordered-list and text-decorations differences. Commands, hashes,
+measurements and guard reports are local in
+`docs/performance/github-libjs-20261214-1849.json`.
+
+### Deferred HTML attribute case checks, December 14
+
+Rejected `8efa64143` after five timing losses. The candidate checked
+whether an unqualified attribute needed a value comparison before
+looking up HTML case sensitivity. Diagnostics recorded at least 262,144
+skips with the usual readiness query and also in a separate five-second
+replay without that query. The latter matched the prior Vox image and
+ran concurrently with live verification. Neither trace supplies timing
+credit. The candidate diagnostics recorded LibJS generations 1030 and
+1200 respectively. The candidate and control layout traces each had
+one offsetWidth pass.
+
+The shared dirty V `-prod` executable used 33 parallel C units and SHA-256
+`acf3f30705e5b4daea1407da4ccd36e68cf09cfb04e232c55a0ba5d0afb23847`.
+Seven fresh alternating pairs used the same frozen windowed 1024×768 2×
+launch-to-PNG protocol, default first in odd pairs. Controls set
+`VOX_EAGER_ATTRIBUTE_CASE=1`. All images matched the prior 2× hash.
+All Vox browsers and the paired driver and guard exited zero.
+
+| Case lookup | Times (ms) | Median ms | Median observed instructions | Requests |
+| --- | --- | ---: | ---: | --- |
+| Deferred | 3045, 2917, 2467, 3138, 2779, 3413, 2958 | 2958 | 32,488,645,281 | 163 in pair 4, otherwise 159 |
+| Original | 2767, 2740, 2793, 2592, 2692, 3344, 3060 | 2767 | 32,562,952,664 | 163 in pair 7, otherwise 159 |
+
+The candidate won pairs 3 and 7. Median time rose 6.9% and median
+observed instructions fell 0.23%. Host load ranged from 10.8 to 12.5
+on 18 logical CPUs. Request counts and timing spread limit attribution.
+
+The separate 1× diagnostic took 3445 ms for Vox through audit and exit
+and 2269 ms for Brave through CDP PNG delivery before audit and exit.
+Observed instruction lower bounds were 32,814,407,824 and 20,752,789,769.
+Brave lacked a final root sample. Both passed content checks and exited
+zero. Original pixel differences were 62,776 for Vox and 76,857 for Brave.
+Driver and guard exited 1. This pair cannot qualify.
+
+The fresh live profile and HTTP cache recorded LibJS generation 874
+with 80 modules, 35 rows, 54 commit links, latest commit, README and
+zero reported errors. The live and candidate diagnostic runs had no
+JavaScriptCore context or persistent cache hits. Live browser and guard
+exited zero. These browser results predate the rollback.
+
+The screenshot suite exited 1 with the same three failures as above.
+V 0.5.3 `4f0af06` passed the HTML attribute case suite with default
+GC and `-gc none` before and after restoration, plus the original-order
+control with `-gc none`. Local browser commands, pins, counters and exits
+are in `docs/performance/github-libjs-20261214-1855.json`. Focused
+test commands and exits are in the preceding 1849 receipt.
