@@ -949,7 +949,14 @@ pub fn sync_document_style_elements(document &dom.Document) {
 	}
 	mut link_sources := []DocumentStyleSource{cap: holder.link_sources.len}
 	mut slot := 0
-	for element in fallback_stylesheet_link_candidates(root) {
+	candidates := fallback_stylesheet_link_candidates(root)
+	mut pending := []LocalSheetRead{}
+	mut batch_local := false
+	$if macos && prealloc {
+		batch_local = candidates.len >= local_sheet_read_threshold && !serial_local_sheet_reads
+			&& document.url.scheme() == 'file' && platform.is_main_thread()
+	}
+	for element in candidates {
 		if element.local_name() != 'link' {
 			continue
 		}
@@ -973,7 +980,14 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		}
 		location := holder.link_locations[slot]
 		slot++
-		text, response_url := location.read(element) or { continue }
+		mut text := ''
+		mut response_url := location.url
+		if batch_local && location.path != none {
+			if !link_accepts_stylesheet(element, location.url) { continue }
+			pending << LocalSheetRead{link_sources.len, location.path or { continue }}
+		} else {
+			text, response_url = location.read(element) or { continue }
+		}
 		link_sources << DocumentStyleSource{
 			cache_key: LinkStyleSourceKey{
 				owner_id: element.as_node().unique_id()
@@ -987,6 +1001,7 @@ pub fn sync_document_style_elements(document &dom.Document) {
 			owner:     element
 		}
 	}
+	read_local_sheet_sources(mut link_sources, pending)
 	sources := link_sources.map(it.cache_key)
 
 	holder.link_locations.trim(slot)
