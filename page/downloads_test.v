@@ -75,6 +75,27 @@ fn test_page_client_canceled_and_failed_downloads_stop_accepting_data() {
 	assert client.events.map(it.name).contains('fail-download')
 }
 
+fn test_download_ids_are_sorted_and_discard_releases_the_archive() {
+	mut client := PageClient.create()
+	first := client.page_did_start_download_from_url('https://example.test/a', 'a', none) or {
+		panic('download hand-off was rejected')
+	}
+	second := client.page_did_start_download_from_url('https://example.test/b', 'b', 10) or {
+		panic('download hand-off was rejected')
+	}
+	client.page_did_receive_download_data(first, [u8(1), 2])
+	assert client.download_count() == 2
+	assert client.download_ids() == [first, second]
+	client.discard_download(first)
+	assert client.download_count() == 1
+	assert client.download_ids() == [second]
+	assert client.download(first) == none
+	// The discarded id no longer accepts data or status changes.
+	client.page_did_receive_download_data(first, [u8(3)])
+	client.page_did_finish_download(first)
+	assert client.download(first) == none
+}
+
 fn test_live_download_handles_can_be_canceled_without_a_local_archive() {
 	mut client := PageClient.create()
 	controller := fetch.FetchController.create()
