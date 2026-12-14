@@ -16842,6 +16842,9 @@ pub fn (s &StyleComputer) get_computation_context_for_property(property_id Prope
 	return context
 }
 
+const retain_font_parent_context = os.getenv('VOX_RETAIN_FONT_PARENT_CONTEXT') == '1'
+const trace_font_parent_context = os.getenv('VOX_TRACE_FONT_PARENT_CONTEXT') == '1'
+
 fn (s &StyleComputer) make_computation_context_for_property(property_id PropertyID, computed_properties &ComputedProperties, abstract_element ?dom.AbstractElement) ComputationContext {
 	if property_uses_font_computation_context(property_id) {
 		// StyleComputer::get_computation_context_for_property() deliberately
@@ -16849,36 +16852,26 @@ fn (s &StyleComputer) make_computation_context_for_property(property_id Property
 		// partially built current style may contain the temporary 13px value used
 		// by monospace font-size recascading and must not be used here.
 		mut length_resolution_context := LengthResolutionContext.for_document(s.document_)
-		mut font_metrics := LengthFontMetrics.default()
+		// Only inherit the font metrics and their viewport dependency. The
+		// query container and writing mode below belong to the current subject.
+		length_resolution_context.font_metrics = LengthFontMetrics.default()
 		if current := abstract_element {
 			if parent := current.element_to_inherit_style_from() {
-				length_resolution_context = LengthResolutionContext.for_element(&parent)
+				if retain_font_parent_context {
+					length_resolution_context = LengthResolutionContext.for_element(&parent)
+					length_resolution_context.font_metrics = LengthFontMetrics.default()
+				} else if trace_font_parent_context {
+					eprintln('Vox font parent: direct metrics')
+				}
 				if dom_computed := parent.computed_properties() {
 					if inherited := computed_properties_from_dom(dom_computed) {
-						font_metrics = computed_interpolation_font_metrics_for_style(inherited, s.font_computer_)
+						length_resolution_context.font_metrics = computed_interpolation_font_metrics_for_style(inherited, s.font_computer_)
+						length_resolution_context.font_metrics_depend_on_viewport_metrics = inherited.font_metrics_depend_on_viewport_metrics()
 					}
 				}
 			}
 		}
-		length_resolution_context.font_metrics = font_metrics
 		length_resolution_context.root_font_metrics = s.root_element_font_metrics
-		length_resolution_context.font_metrics_depend_on_viewport_metrics = if current := abstract_element {
-			if parent := current.element_to_inherit_style_from() {
-				if dom_computed := parent.computed_properties() {
-					if inherited := computed_properties_from_dom(dom_computed) {
-						inherited.font_metrics_depend_on_viewport_metrics()
-					} else {
-						false
-					}
-				} else {
-					false
-				}
-			} else {
-				false
-			}
-		} else {
-			false
-		}
 		length_resolution_context.root_font_metrics_depend_on_viewport_metrics = s.root_element_font_metrics_depend_on_viewport_metrics
 		length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
 		length_resolution_context.subject_element = if current := abstract_element {
