@@ -1492,3 +1492,57 @@ omitted the browser selector hook and failed on SVG wildcard namespace
 matching. Installing that hook explicitly fixed the test setup.
 Commands, pins, all attempts and exits are local in
 `docs/performance/github-libjs-20261214-1759.json`.
+
+### RegExp replacement capture storage, December 14
+
+`45a0ba7c9` uses a local buffer for the match and up to three capture
+groups. Larger matches keep the original allocation. Inspection of the
+V 0.5.3 `4f0af06` production C showed that slicing a fixed array copied
+it, and taking the address of its first element also caused a heap copy.
+The final code borrows the array directly during synchronous execution.
+The production C check showed local storage without either copy.
+
+The first replay setup lacked response bodies and exited 1 before browser
+launch. Restoring the archived bodies enabled the verified replay. A
+separate profile counted 32,872 Symbol.replace calls. On the candidate,
+a diagnostic counted 44,856 intrinsic exec attempts using local bounds
+(33,715 without groups, 3,781 with one, 7,360 with two). The control
+recorded zero. Both traces had one offsetWidth layout pass. LibJS
+generation 1064 recorded zero persistent cache hits and no JavaScriptCore
+context.
+
+Seven alternating pairs used the frozen 1024×768 windowed 2×
+launch-to-PNG workload with fresh profiles, default first in odd pairs.
+The shared dirty V `-prod` binary used 33 parallel C units and SHA-256
+`bb77fc4f228d9cdedc60328922492674e463bb9fb12fb117f4ebaf4b8b4d65da`.
+The control set `VOX_LIBJS_BORROW_REPLACE_SLOTS=0`. All 14 PNGs matched
+the earlier 2× hash. Browser and guard exits were zero.
+
+| Bounds | Times (ms) | Median ms | Median observed instructions | Replayed requests |
+| --- | --- | ---: | ---: | --- |
+| Local when eligible | 3273, 3510, 3163, 3278, 3589, 3187, 2792 | 3273 | 33,813,110,292 | 159, 163, 159, 159, 159, 159, 159 |
+| Allocated | 3603, 3892, 2949, 3142, 3261, 3760, 3153 | 3261 | 33,870,818,543 | 159, 163, 159, 163, 159, 163, 159 |
+
+The default won four pairs. Median time rose 0.36% and median observed
+instructions fell 0.17%. Load ranged from 11.5 to 12.8 on 18 logical
+CPUs. The spread and request variation leave timing inconclusive.
+
+The separate 1× diagnostic took 3812 ms for Vox through audit and exit
+and 2259 ms for Brave through CDP PNG delivery before audit and exit.
+Observed instruction lower bounds were 33,306,177,295 and 20,703,218,135.
+Brave lacked a final root sample. Both exited zero and passed the text
+audit. The unchanged references differed by 62,776 pixels for Vox and
+76,857 for Brave. Driver and guard exited 1. This comparison fails.
+
+Live GitHub with a fresh profile and HTTP cache used LibJS generation
+872 with 80 modules, zero persistent native cache hits, no JavaScriptCore
+context and no reported errors. The audit found 35 rows, 54 commit links,
+latest commit and README. Browser and guard exited zero.
+
+The replacement result suite passed with default GC, `-gc none`,
+`-prealloc -gc none` and the disabled control with `-gc none`. The AST
+corpus run during development exited 1 with 99 of 100 passing and the
+existing classes.js mismatch. The screenshot suite exited 1 with 8 of
+11 passing and unchanged inline-node, ordered-list and text-decorations
+differences. Commands, pins, guard reports and measurements are local
+in `docs/performance/github-libjs-20261214-1810.json`.
