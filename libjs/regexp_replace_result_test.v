@@ -102,3 +102,18 @@ fn test_literal_replace_preserves_empty_unicode_matches_and_custom_result_access
 		}
 	}
 }
+
+fn test_regexp_last_index_clamps_and_observes_reentrant_descriptor_changes() {
+	for source, expected in {
+		'var r=/a/y;r.lastIndex=-3;r.exec("a").index+":"+r.lastIndex': '0:1'
+		'var r=/a/g;r.lastIndex=7;String(r.exec("a"))+":"+r.lastIndex': 'null:0'
+		'var r=/a/;r.lastIndex=-3;r.test("a")+":"+r.lastIndex': 'true:-3'
+		'var r=/a/y;r.lastIndex=1.7;r.exec("ba").index+":"+r.lastIndex': '1:2'
+		'var r=/a/g;r.extra=42;r.test("a")+":"+r.lastIndex+":"+r.extra': 'true:1:42'
+		'var n=0,r=/a/;r.lastIndex={valueOf(){n++;return 7}};r.test("a")+":"+n': 'true:1'
+		'var r=/a/g;Object.defineProperty(r,"lastIndex",{writable:false});try{r.test("b")}catch(e){e.name}': 'TypeError'
+		'var r=/a/y;r.lastIndex={valueOf(){Object.defineProperty(r,"lastIndex",{writable:false});return 0}};try{r.exec("a")}catch(e){e.name}': 'TypeError'
+	} {
+		assert replacement_result_eval(source, 100000)!.as_string().utf16.str() == expected, source
+	}
+}
