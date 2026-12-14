@@ -78,14 +78,17 @@ fn test_ascii_payload_clone_stays_independent_when_a_shallow_copy_changes_units(
 	assert sizeof(Utf16String) <= 2 * sizeof(voidptr) + sizeof(int)
 }
 
-fn test_copy_ascii_checks_current_units_and_destination_capacity() {
-	mut buffer := [u8(42), 42, 42, 42]
-	assert utf16_string('').copy_ascii(mut buffer)
-	assert !utf16_string('12345').copy_ascii(mut buffer)
-	assert buffer[0] == 42
-	assert utf16_string('a\x00b\x7f').copy_ascii(mut buffer)
-	assert buffer == [u8(97), 0, 98, 127]
-	assert !utf16_string('xé').copy_ascii(mut buffer)
-	assert !utf16_string_from_code_units([u16(0xd800)]).copy_ascii(mut buffer)
-	assert !utf16_string_from_ascii_without_validation([u8(0xff)]).copy_ascii(mut buffer)
+fn test_copy_short_ascii_checks_current_units_and_destination_capacity() {
+	mut buffer := [64]u8{}
+	assert utf16_string('a'.repeat(63)).copy_short_ascii(mut buffer) == 63
+	assert buffer[62] == 97 && buffer[63] == 0
+	assert utf16_string('b'.repeat(64)).copy_short_ascii(mut buffer) == -1
+	assert buffer[0] == 97
+	assert utf16_string('').copy_short_ascii(mut buffer) == 0
+	assert buffer[0] == 0
+	assert utf16_string('a\x00b\x7f').copy_short_ascii(mut buffer) == 4
+	assert buffer[..5] == [u8(97), 0, 98, 127, 0]
+	assert utf16_string('xé').copy_short_ascii(mut buffer) == -1
+	assert utf16_string_from_code_units([u16(0xd800)]).copy_short_ascii(mut buffer) == -1
+	assert utf16_string_from_ascii_without_validation([u8(0xff)]).copy_short_ascii(mut buffer) == -1
 }

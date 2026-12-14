@@ -35,11 +35,16 @@ fn (text Utf16String) retained_ascii_bytes() ?[]u8 {
 // Copy a short embedding lookup key into caller-owned storage. Check the
 // current units even for unchecked ASCII storage. On failure the caller
 // must discard the partial prefix and use str() for the full conversion.
-pub fn (text Utf16String) copy_ascii(mut destination []u8) bool {
-	if text.count > destination.len { return false }
-	for index, unit in text.as_slice() {
-		if unit > 0x7f { return false }
-		destination[index] = u8(unit)
+// Return the byte length excluding the terminator, or -1 on failure.
+@[direct_array_access]
+pub fn (text Utf16String) copy_short_ascii(mut destination [64]u8) int {
+	if text.count >= destination.len { return -1 }
+	units := text.as_slice()
+	for i in 0 .. text.count {
+		unit := units[i]
+		if unit > 0x7f { return -1 }
+		destination[i] = u8(unit)
 	}
-	return true
+	destination[text.count] = 0
+	return text.count
 }
