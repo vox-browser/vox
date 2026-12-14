@@ -3915,20 +3915,6 @@ fn selector_attribute_case_sensitivity(attribute SelectorAttribute, element &dom
 }
 
 fn matches_attribute(attribute SelectorAttribute, style_sheet_for_rule ?&CSSStyleSheet, element &dom.Element) bool {
-	// For an unqualified attribute, only a present value comparison
-	// needs the HTML enumerated-name lookup. Keep explicit namespaces
-	// on the general path, including wildcard local-name matching.
-	if !eager_attribute_case && attribute.qualified_name.namespace_type == .default_ {
-		node := element.get_attribute_node(attribute.qualified_name.name.name) or {
-			if deferred_attribute_case_diagnostics { note_deferred_attribute_case_skip() }
-			return false
-		}
-		if attribute.match_type == .has_attribute {
-			if deferred_attribute_case_diagnostics { note_deferred_attribute_case_skip() }
-			return true
-		}
-		return matches_single_attribute(attribute, node, selector_attribute_case_sensitivity(attribute, element))
-	}
 	return matches_attribute_in_namespace(attribute, style_sheet_for_rule, element,
 		selector_attribute_case_sensitivity(attribute, element))
 }

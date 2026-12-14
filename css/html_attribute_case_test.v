@@ -52,7 +52,7 @@ fn test_html_attribute_case_buckets_preserve_flags_and_namespace_rules() {
 	}
 }
 
-fn test_deferred_attribute_case_preserves_presence_empty_and_replaced_values() {
+fn test_html_attribute_case_preserves_presence_empty_and_replaced_values() {
 	mut document := dom.Document.create(dom.url_about_blank())
 	defer { document.finalize() }
 	document.set_document_type(.html)
