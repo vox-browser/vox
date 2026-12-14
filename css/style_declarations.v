@@ -737,9 +737,10 @@ fn inline_style_for_abstract_element(abstract_element dom.AbstractElement) ?&CSS
 		return unsafe { &CSSStyleProperties(bridge.css_handle) }
 	}
 	text := bridge.declarations_text
-	properties := parse_css_property_declaration_block_for_style_properties(ParsingParams{
-		document: element.document()
-	}, text)
+	params := ParsingParams{document: element.document()}
+	properties := simple_inline_block(params, text) or {
+		parse_css_property_declaration_block_for_style_properties(params, text)
+	}
 	mut mutable_properties := unsafe { properties }
 	mutable_properties.set_owner_node(abstract_element)
 	bridge.css_handle = voidptr(properties)

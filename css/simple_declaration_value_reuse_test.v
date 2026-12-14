@@ -65,3 +65,36 @@ fn test_large_deferred_block_preserves_late_cached_values_and_custom_priority() 
 	assert mixed.get_property_value('--gap-1') == '7px'
 	assert custom.get_property_value('--gap-1') == '1px'
 }
+
+fn test_simple_inline_blocks_keep_cssom_order_and_independent_mutation() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	params := ParsingParams{document: document}
+	assert simple_inline_block(params, 'width:1px') == none
+	begin_parsed_value_cache()
+	defer { end_parsed_value_cache() }
+	for text in [' display: none; ', 'width : 40px; height:40px; width:20%',
+		'color: var(--foreground);', 'margin:1px 2px; margin-top: 3px', 'opacity:0.08'] {
+		expected := parse_css_property_declaration_block_for_style_properties(params, text)
+		if !tokenize_inline_blocks {
+			actual := simple_inline_block(params, text)?
+			assert actual.serialized() == expected.serialized()
+		}
+		mut first := document.create_element_ns(dom.namespace_html_uri, 'div')!
+		mut second := document.create_element_ns(dom.namespace_html_uri, 'div')!
+		first.set_attribute_value('style', text)
+		second.set_attribute_value('style', text)
+		mut a := inline_style_for_element(first)?
+		b := inline_style_for_element(second)?
+		assert a.serialized() == expected.serialized()
+		a.set_property('width', '999px', '')!
+		assert b.serialized() == expected.serialized()
+	}
+	for text in ['color:red!important', 'width:1px;--x:red', 'background:url(a;b)',
+		'width:1px;bad', 'display:invalid', r'c\6flor:red', 'color:var(--x, blue)',
+		'width:1px;/*comment*/height:2px', 'width:1px; height:\v2px'] {
+		assert simple_inline_block(params, text) == none
+	}
+	document.set_quirks_mode(.yes)
+	assert simple_inline_block(params, 'width:1px') == none
+}
