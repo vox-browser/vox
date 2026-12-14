@@ -89,3 +89,39 @@ fn test_media_memo_visits_imports_attached_after_evaluation() {
 	media := imported.rules.rules[0]
 	assert media.did_evaluate && media.condition_matches()
 }
+
+fn test_inline_sheet_insert_extends_only_current_media_matches() {
+	mut document := media_memo_document(800)
+	defer { document.finalize() }
+	style := document.create_element_ns('http://www.w3.org/1999/xhtml', 'style')!
+	mut sheet := parse_css_stylesheet_with_parser('@media (min-width:600px) {.a {color:red}}', none)
+	sheet.set_owner_node(style)
+	sheet.add_owning_document_or_shadow_root(document.as_node())
+	assert !sheet.evaluate_media_queries(document)
+	first := sheet.rules.rules[0]
+	assert first.condition_matches()
+	generation := sheet.rules.media_evaluation_generation_
+	sheet.insert_rule('.b {color:green}', 1)!
+	sheet.insert_rule('@media all {@media (max-width:500px) {.c {color:blue}}}', 0)!
+	group := sheet.rules.rules[0]
+	assert group.did_evaluate && group.condition_matches()
+	children := group.rules or { panic('missing nested media') }
+	nested := children.rules[0]
+	assert nested.did_evaluate && !nested.condition_matches()
+	if !disable_incremental_media_insert && !disable_media_evaluation_memo
+		&& !disable_conditional_sheet_invalidation && !disable_media_rule_candidates {
+		// The previous traversal is still the last full scan.
+		assert sheet.rules.media_evaluation_generation_ == generation
+	}
+
+	document.set_viewport_rect(dom.Rect{0, 0, 400, 600})
+	sheet.insert_rule('@media all {.d {color:blue}}', 3)!
+	assert nested.condition_matches()
+	assert !first.condition_matches()
+
+	mut media := first.media or { panic('missing media') }
+	media.set_media_text('(min-width:300px)')
+	sheet.insert_rule('@media (min-width:700px) {.e {color:red}}', 4)!
+	assert first.condition_matches()
+	assert !sheet.rules.rules[4].condition_matches()
+}

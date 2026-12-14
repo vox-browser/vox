@@ -6,6 +6,7 @@ import os
 import platform
 import sync.stdatomic
 
+const disable_incremental_media_insert = os.getenv('VOX_DISABLE_INCREMENTAL_MEDIA_INSERT') != ''
 const disable_media_rule_candidates = os.getenv('VOX_DISABLE_MEDIA_RULE_CANDIDATES') != ''
 const media_rule_candidate_diagnostics = os.getenv('VOX_MEDIA_RULE_CANDIDATE_DIAGNOSTICS') != ''
 const disable_media_evaluation_memo = os.getenv('VOX_DISABLE_MEDIA_EVALUATION_MEMO') != ''
@@ -135,4 +136,36 @@ fn (mut rule_list CSSRuleList) media_evaluation_candidates() []&CSSRule {
 		eprintln('Vox media candidates: total=${rule_list.rules.len} kept=${kept} pruned=${rule_list.rules.len - kept}')
 	}
 	return rule_list.media_evaluation_candidates_
+}
+
+// A successful top-level insert advances the structural generation exactly once.
+// Only the sheet's match memo can be extended. Candidate lists still rebuild on
+// the next full traversal, including after a viewport or MediaList change.
+fn (mut sheet CSSStyleSheet) extend_media_memo_for_insert(rule &CSSRule) bool {
+	if disable_incremental_media_insert || disable_media_evaluation_memo
+		|| sheet.media_memo_document_ == unsafe { nil } || sheet.base.media.length() != 0
+		|| !(sheet.did_match or { false }) {
+		return false
+	}
+	generation := stdatomic.load_u64(&media_rule_structure_generation)
+	if generation != sheet.media_memo_generation_ + 1 { return false }
+	if rule.type_ == .style {
+		// Ordinary selectors have no conditions. Nested rules need a full visit.
+		if children := rule.rules {
+			if children.rules.len != 0 { return false }
+		}
+	} else {
+		document := sheet.owning_document() or { return false }
+		if voidptr(document) != sheet.media_memo_document_
+			|| media_evaluation_environment(document) != sheet.media_memo_environment_ {
+			return false
+		}
+		mut inserted := [rule]
+		if evaluate_media_candidates(mut inserted, document) { return false }
+		if style_work_diagnostics {
+			eprintln('VOX_MEDIA_INSERT incremental rules=${sheet.rules.rules.len}')
+		}
+	}
+	sheet.media_memo_generation_ = generation
+	return true
 }

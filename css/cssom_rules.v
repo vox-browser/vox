@@ -504,10 +504,13 @@ pub fn (rule_list &CSSRuleList) for_each_effective_rule_with_context(order Trave
 
 // Returns whether the match state of any media queries changed after evaluation.
 pub fn (mut rule_list CSSRuleList) evaluate_media_queries(document &dom.Document) bool {
-	mut any_media_queries_changed_match_state := false
-
 	mut candidates := rule_list.media_evaluation_candidates()
 	report_media_group_evaluation(rule_list)
+	return evaluate_media_candidates(mut candidates, document)
+}
+
+fn evaluate_media_candidates(mut candidates []&CSSRule, document &dom.Document) bool {
+	mut any_media_queries_changed_match_state := false
 	for mut rule in candidates {
 		match rule.type_ {
 			.container_rule {

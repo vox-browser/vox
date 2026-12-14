@@ -786,7 +786,9 @@ fn invalidate_root_for_style_sheet_change(root &dom.Node, result &StyleSheetInva
 
 fn invalidate_owners_for_inserted_style_rule(mut style_sheet CSSStyleSheet, style_rule &CSSRule, index u32, reason dom.StyleInvalidationReason) {
 	note_style_sheet_content_mutation(style_sheet, .style_sheet_insert_rule)
-	style_sheet.did_match = none
+	if !style_sheet.extend_media_memo_for_insert(style_rule) {
+		style_sheet.did_match = none
+	}
 	for owner in style_sheet.owning_documents_or_shadow_roots {
 		mut scope := css_style_scope_for_node(owner)
 		scope.invalidate_rule_cache()
