@@ -57,3 +57,27 @@ fn test_append_author_faces_keeps_loaded_font_order_and_pending_indexes() {
 	assert voidptr(list.pending_faces[0].font_face) == voidptr(pending)
 	assert pending_face_covers(list.pending_faces[0], u32(`M`))
 }
+
+fn test_failed_matching_weight_does_not_select_unrelated_font_downloads() {
+	mut computer := FontComputer.create()
+	mut set := FontFaceSet.create_for_font_computer(computer)
+	for weight in ['300', '400', '700'] {
+		mut face := FontFaceObject.construct_impl('MissingWeight',
+			FontFaceSource.from_string('url("${weight}.woff2")'), FontFaceDescriptors{weight: weight})
+		set.add(face)!
+		if weight == '400' { face.status_ = .error }
+	}
+	mut list := FontCascadeList.create()
+	variations := FontVariationSettings{weight: 400, width: 100}
+	assert !computer.append_family_fonts(mut list, 'MissingWeight', 400, 0, 12, variations,
+		FontFeatureData{})
+	assert list.is_empty()
+	// An overlapping range still satisfies the requested weight.
+	range_face := FontFaceObject.construct_impl('MissingWeight',
+		FontFaceSource.from_string('url("variable.woff2")'), FontFaceDescriptors{weight: '400 600'})
+	set.add(range_face)!
+	assert computer.append_family_fonts(mut list, 'MissingWeight', 400, 0, 12, variations,
+		FontFeatureData{})
+	assert list.pending_faces.len == 1
+	assert voidptr(list.pending_faces[0].font_face) == voidptr(range_face)
+}

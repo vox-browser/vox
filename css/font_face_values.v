@@ -5043,23 +5043,20 @@ fn (mut computer FontComputer) append_family_font_match(mut list FontCascadeList
 	// font-weight desired value, faces with weight values which do not include the desired font-weight value are
 	// removed from the matching set.
 
-	// FIXME: This whole function currently just returns the first match instead of progressing further, so we'll do that here too.
-	mut matching_weight_index := -1
-	for i, candidate in matching_family_fonts {
-		if candidate.key.weight.contains_inclusive(weight) {
-			matching_weight_index = i
-			break
+	// A failed download does not change the declared weight range. Try
+	// overlapping ranges, then let the caller advance to the next family.
+	// Retrying unrelated weights here can serialize a layout per failed URL.
+	mut matched_weight := false
+	for i in 0 .. matching_family_fonts.len {
+		candidate := unsafe { &matching_family_fonts[i] }
+		if !candidate.key.weight.contains_inclusive(weight) { continue }
+		matched_weight = true
+		if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
+			font_feature_data, font_feature_values) {
+			return true
 		}
 	}
-	if matching_weight_index >= 0 {
-		for i := matching_weight_index; i < matching_family_fonts.len; i++ {
-			candidate := unsafe { &matching_family_fonts[i] }
-			if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
-				font_feature_data, font_feature_values) {
-				return true
-			}
-		}
-	}
+	if matched_weight { return false }
 
 	// If there is no face which contains the desired value, a weight value is chosen using the rules below:
 
