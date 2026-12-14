@@ -603,6 +603,9 @@ pub fn (mut event_loop EventLoop) run_upon_reaching_step_1(steps fn()) {
 	event_loop.reached_step_1_tasks << Task.create(.unspecified, none, steps)
 }
 
+const separate_timer_turns = os.getenv('VOX_SEPARATE_TIMER_TURNS') == '1'
+const timer_turn_diagnostics = os.getenv('VOX_TIMER_TURN_DIAGNOSTICS') == '1'
+const max_timer_turns = 8
 const separate_message_wakeups = os.getenv('VOX_SEPARATE_MESSAGE_WAKEUPS') == '1'
 const message_wakeup_diagnostics = os.getenv('VOX_MESSAGE_WAKEUP_DIAGNOSTICS') == '1'
 const disable_font_task_batching = os.getenv('VOX_DISABLE_FONT_TASK_BATCHING') == '1'
@@ -617,6 +620,17 @@ fn (mut event_loop EventLoop) process_timer_turns() {
 		return
 	}
 	source := event_loop.task_queue_.tasks[0].source
+	// A shared deadline can enqueue several timers together. Run each as a
+	// complete turn, yielding at the first other source or after two ms.
+	if source == .timer_task && !separate_timer_turns && event_loop.runnable_task_at_front(source) {
+		deadline := time.sys_mono_now() + 2 * time.millisecond
+		for turn in 1 .. max_timer_turns {
+			if !event_loop.process_turn(deadline) { return }
+			if timer_turn_diagnostics { eprintln('VOX_TIMER_TURN shared=${turn + 1}') }
+		}
+		event_loop.process()
+		return
+	}
 	// MessageChannel schedulers often post their continuation during a
 	// task. Only run adjacent messages, never search past another source.
 	messages := source == .posted_message && !separate_message_wakeups
@@ -759,9 +773,15 @@ pub fn (mut event_loop EventLoop) spin_until(goal_condition fn() bool) {
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model
 pub fn (mut event_loop EventLoop) process() {
+	event_loop.process_turn(0)
+}
+
+// Return true only when the native wakeup will immediately run another
+// timer turn. Manual processing always schedules the next turn normally.
+fn (mut event_loop EventLoop) process_turn(timer_deadline i64) bool {
 	load_instruction_stage := processmetrics.begin_instruction_stage('html_event_loop')
 	defer { load_instruction_stage.finish() }
-	if event_loop.execution_paused { return }
+	if event_loop.execution_paused { return false }
 	if mut timer := event_loop.system_event_loop_timer_ { timer.stop() }
 	event_loop.task_generation_++
 	event_loop.scheduled = false
@@ -812,6 +832,12 @@ pub fn (mut event_loop EventLoop) process() {
 			}
 		}
 	}
+	// No idle period can start with a runnable task at the front. Avoid
+	// arming a native timer only to stop it on entry to the next turn.
+	if timer_deadline != 0 && event_loop.runnable_task_at_front(.timer_task)
+		&& time.sys_mono_now() < timer_deadline {
+		return true
+	}
 	if event_loop.task_queue_.has_runnable_tasks() || (event_loop.microtask_queue.len > 0 && !event_loop.performing_a_microtask_checkpoint) {
 		event_loop.schedule()
 	}
@@ -846,6 +872,7 @@ pub fn (mut event_loop EventLoop) process() {
 			}
 		}
 	}
+	return false
 }
 
 // Queue rendering tasks for registered active documents.
