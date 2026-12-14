@@ -128,6 +128,15 @@ fn rebase_retained_inline_lines(lines []TextLine, dx f64, dy f64) ?[]TextLine {
 
 fn text_lines_from_typed_layout(container &Node, used &UsedValues, state &LayoutState,
 	position css.CSSPixelPoint) []TextLine {
+	// A container without line boxes has no fragments, decorations or hit
+	// regions. Avoid probing the retained cache and setting up a projection.
+	if used.line_boxes.len == 0 && !project_empty_inline {
+		if inline_skip_diagnostics {
+			mut session := state.paint_coordinates_
+			if session != unsafe { nil } { session.empty_containers++ }
+		}
+		return []TextLine{}
+	}
 	if !keeps_paint_projection_templates(container.document()) {
 		return uncached_text_lines_from_typed_layout(container, used, state, position)
 	}

@@ -16,6 +16,9 @@ struct PaintCoordinateValue {
 const local_selection_memo = os.getenv('VOX_LOCAL_SELECTION_MEMO') == '1'
 const selection_memo_diagnostics = os.getenv('VOX_SELECTION_MEMO_DIAGNOSTICS') == '1'
 
+const project_empty_inline = os.getenv('VOX_PROJECT_EMPTY_INLINE') == '1'
+const inline_skip_diagnostics = os.getenv('VOX_INLINE_SKIP_DIAGNOSTICS') == '1'
+
 struct PaintCoordinateEntry {
 mut:
 	owner  voidptr = unsafe { nil }
@@ -31,6 +34,8 @@ struct PaintCoordinateSession {
 mut:
 	entries []PaintCoordinateEntry
 	svg_walk_hits int
+	empty_containers int
+	lines_without_pieces int
 	selection_memo SelectionStyleMemo
 }
 
@@ -62,6 +67,9 @@ fn begin_paint_coordinate_session(state &LayoutState) PaintCoordinateScope {
 
 fn (scope PaintCoordinateScope) finish() {
 	mut state := unsafe { &LayoutState(scope.state) }
+	if inline_skip_diagnostics && state.paint_coordinates_ != unsafe { nil } {
+		eprintln('Vox inline projection skipped containers=${state.paint_coordinates_.empty_containers} lines=${state.paint_coordinates_.lines_without_pieces}')
+	}
 	if svg_ancestor_diagnostics && state.paint_coordinates_ != unsafe { nil } {
 		eprintln('VOX_SVG_ANCESTOR hits=${state.paint_coordinates_.svg_walk_hits}')
 	}

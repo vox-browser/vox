@@ -5290,7 +5290,18 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 			}
 		}
 		mut box_decorations := []TextFragment{}
-		if container.document().font_rendering_policy() == .chromium {
+		// Both nested decorations and hit regions are emitted from these
+		// pieces. Without any, even a decorated ancestor cannot contribute.
+		if !paint_parent_pieces_ready {
+			paint_parent_pieces = container_inline_box_pieces(container, used, state)
+			paint_parent_pieces_ready = true
+		}
+		project_pieces := paint_parent_pieces.len > 0 || project_empty_inline
+		if !project_pieces && inline_skip_diagnostics {
+			mut session := state.paint_coordinates_
+			if session != unsafe { nil } { session.lines_without_pieces++ }
+		}
+		if project_pieces && container.document().font_rendering_policy() == .chromium {
 			mut nested_owners := map[u64]bool{}
 			for fragment_index in 0 .. line_box.fragments_.len {
 				fragment := unsafe { &line_box.fragments_[fragment_index] }
@@ -5299,10 +5310,6 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 				}
 			}
 			if nested_owners.len > 0 {
-				if !paint_parent_pieces_ready {
-					paint_parent_pieces = container_inline_box_pieces(container, used, state)
-					paint_parent_pieces_ready = true
-				}
 				mut owner_ids := map[i64]bool{}
 				for piece in paint_parent_pieces {
 					if piece.line_index != line_index || piece.is_geometry_only_placeholder
@@ -5333,11 +5340,11 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 			line_x = fragments[0].x
 			line_y = fragments[0].y
 		}
-  if !paint_parent_pieces_ready {
-   paint_parent_pieces = container_inline_box_pieces(container, used, state)
-   paint_parent_pieces_ready = true
-  }
-  inline_hits := inline_hit_regions_for_line(container,used,state,paint_parent_pieces,line_index,container_position)
+		inline_hits := if project_pieces {
+			inline_hit_regions_for_line(container, used, state, paint_parent_pieces, line_index, container_position)
+		} else {
+			[]InlineHitRegion{}
+		}
 		lines << TextLine{
 			x: line_x
 			y: line_y
