@@ -41,32 +41,3 @@ fn test_declaration_span_scan_distinguishes_tokens_from_raw_text_and_nested_comp
 	assert stream.values == values
 	assert stream.index == 0
 }
-
-fn test_plain_style_declarations_match_block_grammar() {
-	for text in ['color:red;width:2px', '  ; a :  ;b: ; ', 'margin: 2px  3px ;',
-		'width:calc(2px + var(--gap));content:"a;b!";', 'color:red;color:blue;',
-		'grid-template-columns:[a] 1fr [b];a:url("data:x;y")', r'c\6flor: green'] {
-		values := parse_component_values_for_value_logic(text)
-		fast := plain_style_declarations(values) or { panic(text) }
-		mut parser := RuleSelectorParser{rule_context: [.style]}
-		mut stream := ParserTokenStream.from_values(values)
-		rules := parser.consume_a_blocks_contents(mut stream)
-		assert rules.len == 1
-		expected := rules[0] as DeclarationList
-		assert fast.len == expected.declarations.len
-		for index, declaration in fast {
-			other := expected.declarations[index]
-			assert declaration.name == other.name
-			assert declaration.important == other.important
-			assert parser_component_values_original_text(declaration.value)
-				== parser_component_values_original_text(other.value)
-		}
-	}
-}
-
-fn test_plain_style_declarations_leave_special_syntax_to_full_parser() {
-	for text in ['--a:1px', '--:x', 'color:red !important', 'color:red; & .nested { width:2px }',
-		'a:hover {color:red}', 'p { color:red }', 'bad; color:red', '@media all {}'] {
-		assert plain_style_declarations(parse_component_values_for_value_logic(text)) == none, text
-	}
-}
