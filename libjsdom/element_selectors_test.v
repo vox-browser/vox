@@ -25,3 +25,15 @@ fn test_toggle_attribute_uses_native_mutation_and_attribute_names_are_fresh_arra
 	defer { host.close() }
 	assert selector_eval(mut vm, 'var e=document.getElementById("target"),names=e.getAttributeNames(),observer=new MutationObserver(()=>{});observer.observe(e,{attributes:true});e.toggleAttribute("hidden")&&e.hasAttribute("hidden")&&!e.toggleAttribute("hidden")&&!e.hasAttribute("hidden")&&!e.toggleAttribute("hidden",false)&&e.toggleAttribute("hidden",true)&&!e.toggleAttribute("hidden",undefined)&&names.length===1&&names[0]==="id"&&e.getAttributeNames()!==names&&observer.takeRecords().length===4')!.as_bool()
 }
+
+fn test_query_selector_checks_syntax_before_pruning_and_preserves_first_match() {
+	mut document := html.parse_document('<!doctype html><main><i id="one"></i><i id="two"></i></main>')
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), document, Hooks{})!
+	defer { host.close() }
+	assert selector_eval(mut vm, 'var root=document.querySelector("main"),first=document.getElementById("one"),f=document.createDocumentFragment();root.querySelector("i")===first&&root.querySelector(":scope > i")===first&&root.querySelector("main")===null')!.as_bool()
+	assert selector_eval(mut vm, 'var n=0;for(var target of [document,root,first,f])for(var text of ["[","ns|i"])try{target.querySelector(text)}catch(e){if(e instanceof DOMException&&e.name==="SyntaxError")n++}n===8')!.as_bool()
+	assert selector_eval(mut vm, 'var q="x-widget[data-ready]";var empty=root.querySelector(q)===null;var widget=document.createElement("x-widget");widget.setAttribute("data-ready","");root.appendChild(widget);empty&&root.querySelector(q)===widget')!.as_bool()
+	assert selector_eval(mut vm, 'f.appendChild(widget);f.appendChild(first);root.querySelector(q)===null&&f.querySelector(q)===widget&&f.querySelector("*")===widget&&root.querySelector("i").id==="two"')!.as_bool()
+}

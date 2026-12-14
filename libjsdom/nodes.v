@@ -287,13 +287,10 @@ fn (mut host Host) install_nodes() ! {
 				key := vm.argument(0).to_primitive_string(mut vm)!.str()
 				mut owner := unsafe { &Host(host) }
 				if name == 'querySelector' {
-					if actual.is_document_fragment() {
-						css.install_document_selector_query_hook(actual.document())
-						parent := unsafe { &dom.ParentNode(actual) }
-						list := parent.query_selector_all(key) or { return owner.dom_error(mut vm, err) }
-						return if found := list.item(0) { owner.wrap_node(found) } else { libjs.js_null() }
+					match_result := css.checked_query_selector(actual, key) or {
+						return owner.dom_error(mut vm, err)
 					}
-					return if found := css.query_selector(actual, key) {
+					return if found := match_result.element {
 						owner.wrap_node(found.as_node())
 					} else {
 						libjs.js_null()

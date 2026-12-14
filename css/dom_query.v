@@ -357,16 +357,50 @@ pub fn install_document_selector_query_hook(document &dom.Document) {
 // errors, quirks folding and scope-sensitive matches on the DOM path.
 pub fn probe_selector_descendants(root &dom.Node, text string) ?bool {
 	plan := document_query_plan(root.document(), text) or { return none }
+	answer := plan.probe_first_descendant(root) or { return none }
+	return answer.element != none
+}
+
+// Keep a valid miss separate from a parse error at the Web IDL boundary.
+pub struct FirstSelectorMatch {
+pub:
+	element ?&dom.Element
+}
+
+// A resolved miss is distinct from a plan that needs the full matcher.
+fn (plan &DocumentQueryPlan) probe_first_descendant(root &dom.Node) ?FirstSelectorMatch {
 	if plan.named_namespace || recompute_document_query_plans { return none }
 	compounds := plan.independent or { return none }
 	if root.children.len == 0 || (!dom.retain_unpruned_tag_queries
 		&& !root.subtree_may_match_tag_query(plan.subject_tag_bits)) {
-		return false
+		return FirstSelectorMatch{}
 	}
 	if !plan.matches_without_workspace(root.document()) { return none }
-	if !independent_query_may_match_document(root, compounds) { return false }
+	if !independent_query_may_match_document(root, compounds) { return FirstSelectorMatch{} }
 	mut context := MatchContext{has_result_cache: unsafe { nil }}
-	return independent_query_first_in(root, compounds, plan.subject_tag_bits, mut context) != none
+	return FirstSelectorMatch{element: independent_query_first_in(root, compounds,
+		plan.subject_tag_bits, mut context)}
+}
+
+pub fn checked_query_selector(root &dom.Node, text string) !FirstSelectorMatch {
+	document := root.document()
+	plan := document_query_plan(document, text) or {
+		return error('SyntaxError: Failed to parse selector')
+	}
+	if plan.named_namespace { return error('SyntaxError: Failed to parse selector') }
+	if plan.matches_every_element {
+		return FirstSelectorMatch{element: first_descendant_element(root)}
+	}
+	if answer := plan.probe_first_descendant(root) { return answer }
+	if !recompute_document_query_plans {
+		if compounds := plan.independent {
+			if independent_query_tags_are_absent(root, compounds) { return FirstSelectorMatch{} }
+			return FirstSelectorMatch{element: independent_first_with_workspace(root, plan)}
+		}
+	}
+	// Use the receiver as the scoping root, including for fragments and :scope.
+	parent := unsafe { &dom.ParentNode(root) }
+	return FirstSelectorMatch{element: parent.query_selector(text)}
 }
 
 // The error Element.matches() reports for a selector that does not parse,
@@ -507,6 +541,10 @@ fn query_selector_untraced(root &dom.Node, selector_text string) ?&dom.Element {
 			return general_query_first(root, plan)
 		}
 	}
+	return independent_first_with_workspace(root, plan)
+}
+
+fn independent_first_with_workspace(root &dom.Node, plan &DocumentQueryPlan) ?&dom.Element {
 	scratch := platform.begin_thread_scratch('independent DOM query')
 	if compounds := plan.independent_compounds() {
 		if !independent_query_may_match_document(root, compounds) {
