@@ -2362,3 +2362,60 @@ gain. Chrome won all seven pairs with 723 sheets, 20 message bodies and
 five distinct PNGs. All 38 Vox document crops including two initial
 diagnostics matched the previous reference. Browser, sampler, test,
 benchmark and guard exits were zero.
+
+## Lowering the local stylesheet queue threshold (withdrawn)
+
+Experiment `b20de62a9` lowered the minimum for preparing large batches of
+local stylesheets from 4 KiB to 1 KiB while keeping the existing worker,
+four-job window and network threshold. The 1 KiB threshold lost 14 of 24
+launch pairs. The 4 KiB threshold was restored.
+
+The leased parallel C production build at verified dirty HEAD `d123097f8`
+had SHA-256 `ca8e3a7ef51d64070c16097a1f25616468bd46e0d846449cf66d3affcc675363`
+and build inputs
+`efba4d7451d6a961c512d9307f0d80d4531557c6008e80d7a8864e030c08a97e`.
+Library, Chrome and fixture hashes were unchanged. With
+`VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS=1`, the smaller threshold
+queued 481 sheets versus 192. The installer claimed three versus zero
+and waited 62,485 versus 7,757 microseconds. It consumed 288 worker results
+below 4 KiB covering 655,331 bytes. These waits come from one diagnostic
+pair. Four separate profiles recorded 728 CSS parsing intervals each.
+Moving work out of those intervals did not lower total instructions.
+
+| Threshold in launch order | Sum of CSS parsing instructions | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| 4 KiB | 1997598779 | 9914310663 |
+| 1 KiB | 1666426764 | 9962678108 |
+| 1 KiB | 1781774358 | 9934465105 |
+| 4 KiB | 1960277881 | 9910135529 |
+
+The guarded capture helper in `tools/measure_discord_chat.py` verified
+identities around each launch. Uninstrumented times cover fresh launch
+through PNG modification for the static export with author scripts disabled,
+unavailable loopback SOCKS, fresh profiles and browser caches, retained OS
+caches and a 1280×800 document at 1×. Pairs alternated order starting
+with `VOX_RETAIN_LOCAL_SHEET_MINIMUM=1`, then experimental Vox against
+Chrome, then 1 KiB first for the follow-up on the same build.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| 4 KiB | 3463, 2478, 2952, 3238, 2551, 4135, 4027, 3822, 4356, 3859, 3413, 4542 | 3642.5 |
+| 1 KiB | 3631, 2659, 3118, 3207, 4100, 4379, 4310, 3603, 4114, 3993, 4422, 3599 | 3812 |
+| Experimental Vox | 3781, 4560, 3231, 3933, 4290, 7244, 7167 | 4290 |
+| Chrome 159.0.8154.6 | 3063, 2052, 1934, 1920, 2561, 3152, 4388 | 2561 |
+| 1 KiB follow-up | 6680, 5944, 8934, 7078, 7497, 7956, 7202, 6960, 6973, 6855, 7136, 9181 | 7107 |
+| 4 KiB follow-up | 6156, 5963, 7905, 7165, 8291, 8457, 7711, 6809, 6841, 7482, 6649, 7700 | 7323.5 |
+
+Median paired regressions were 167 and 56.5 ms, worst 1549 and 1481 ms.
+One-minute loads on 18 logical CPUs ranged from 160.87 to 212.03,
+177.78 to 212.03 and 151.65 to 180.12 respectively. Contention limits
+attribution. Chrome won all seven pairs with 723 sheets, 20 message bodies
+and three distinct PNGs. All 62 Vox document crops including one initial
+diagnostic matched the previous reference. Browser, benchmark and guard
+exits were zero.
+
+Guarded `css/local_stylesheet_preparation_test.v` passed on both paths
+and after restoration with new queue boundary coverage.
+`css/preloaded_stylesheet_syntax_test.v` passed with the smaller threshold.
+Tests used arena poisoning and the staged compiler with
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
