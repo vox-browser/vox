@@ -14522,6 +14522,8 @@ pub fn (s &StyleComputer) build_matching_rule_set(abstract_element dom.AbstractE
 	return style_computer_build_matching_rule_set_impl(s, abstract_element, mut attempted_pseudo_class_matches, did_match_any_pseudo_element_rules, mode, scope)
 }
 
+const retain_svg_flow_cascade = os.getenv('VOX_RETAIN_SVG_FLOW_CASCADE') == '1'
+const svg_flow_diagnostics = os.getenv('VOX_SVG_FLOW_DIAGNOSTICS') == '1'
 const retain_preliminary_flow_cascade = os.getenv('VOX_RETAIN_PRELIMINARY_FLOW_CASCADE') == '1'
 const inherited_flow_diagnostics = os.getenv('VOX_INHERITED_FLOW_DIAGNOSTICS') == '1'
 
@@ -14554,12 +14556,15 @@ fn (mut inputs LogicalMappingInputs) add_rules(rules []ScopedMatchingRule) {
 }
 
 fn cascade_logical_mapping_inputs(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) LogicalMappingInputs {
-	// Other namespaces can contribute writing-mode and direction through
-	// presentational hints. HTML's directionality rules are stylesheet rules.
-	if !abstract_element.element().is_html_element() {
+	// SVG presentation attributes can set direction and writing-mode, but
+	// none of the hints collected below expands to a logical property.
+	// If any rule or inline declaration needs mapping, include those hints
+	// in the preliminary cascade instead of assuming inherited flow.
+	html := abstract_element.element().is_html_element()
+	if !html && (retain_svg_flow_cascade || !abstract_element.element().is_svg_element()) {
 		return LogicalMappingInputs{has_logical_aliases: true, needs_flow_cascade: true}
 	}
-	mut inputs := LogicalMappingInputs{needs_flow_cascade: retain_preliminary_flow_cascade}
+	mut inputs := LogicalMappingInputs{needs_flow_cascade: !html || retain_preliminary_flow_cascade}
 	inputs.add_rules(matching_rule_set.user_agent_rules)
 	if inputs.has_logical_aliases && inputs.needs_flow_cascade {
 		return inputs
@@ -14587,6 +14592,13 @@ fn (s &StyleComputer) logical_alias_context_for_cascade(abstract_element dom.Abs
 	defer { load_instruction_stage.finish() }
 	inputs := cascade_logical_mapping_inputs(abstract_element, matching_rule_set)
 	if !inputs.has_logical_aliases {
+		// A position-try declaration is outside the matched rule lists.
+		if s.position_try_override_ != none && abstract_element.element().is_svg_element() {
+			return s.compute_logical_alias_mapping_context(abstract_element, mode, matching_rule_set)
+		}
+		if svg_flow_diagnostics && abstract_element.element().is_svg_element() {
+			eprintln('Vox SVG flow: physical declarations')
+		}
 		// The complete cascade still computes both properties.
 		return LogicalAliasMappingContext{}
 	}
