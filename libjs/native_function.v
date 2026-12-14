@@ -21,6 +21,8 @@ mut:
 	intrinsic_regexp_exec bool
 	intrinsic_regexp_flags bool
 	intrinsic_array_iterator_next bool
+	intrinsic_keyed_next bool
+	keyed_next_is_map bool
 }
 
 pub type NativeConstructPointer = fn (mut vm VM, new_target &Object) !&Object
