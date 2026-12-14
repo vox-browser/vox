@@ -259,15 +259,21 @@ static CGContextRef raster_mask_rectangle(CGAffineTransform transform, int force
     CGContextSetRGBFillColor(context, .1, .5, .2, .9);
     CGContextFillRect(context, CGRectMake(0, 0, 96, 80));
     CGContextClipToRect(context, CGRectMake(8.25, 12.5, 60, 42));
-    CGContextSetAlpha(context, .7);
+    CGContextSetAlpha(context, 0);
     CGContextConcatCTM(context, transform);
 
-    float rect[4] = {21, 16, 22, 14};
+    float rect[12] = {21, 16, 22, 14};
     CGPathRef outline = CGPathCreateWithRect(CGRectMake(rect[0], rect[1], rect[2], rect[3]), NULL);
     // The stub always fills. The stroke flag makes the reference stage the
     // full bitmap without changing the synthetic coverage.
-    VoxGraphitePath path = {.segments = rect, .stroke = force_full};
-    assert(native_raster_svg_mask_path(context, &path, outline, raster_rectangle));
+    VoxGraphitePath path = {.segments = rect, .segment_count = 1, .stroke = force_full};
+    VoxMaskPathCache cache = {0};
+    assert(native_raster_svg_mask_path(context, &path, outline, raster_rectangle, &cache));
+    // Reuse only the source image. The second draw must honor the new alpha.
+    CGContextSetAlpha(context, .7);
+    assert(native_raster_svg_mask_path(context, &path, outline, raster_rectangle, &cache));
+    assert(cache.next == 1);
+    native_clear_mask_paths(&cache);
     CGPathRelease(outline);
     return context;
 }
