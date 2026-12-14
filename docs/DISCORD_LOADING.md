@@ -248,3 +248,67 @@ The separate profile counted 18,330,709,145 instructions through encoding,
 including 2,250,732,458 in CSS parsing (down 46.5% from the previous
 profile). Document layout spanned 6,033,742,106 and style updates
 5,201,479,195. These overlapping stages warrant further profiling.
+
+### Adjacent swap fonts, 2026-12-14
+
+The saved chat requests multiple web fonts before reaching a local fallback.
+When two adjacent swap faces cover the same characters, `e127bff98`
+carries glyph demand to the secondary face after the primary fails.
+A successful load still invalidates the retained cascade. A separate run
+with `VOX_FONT_COMPLETION_DIAGNOSTICS=1` and `VOX_STYLE_PASS_DIAGNOSTICS=1`
+showed the reverse order could still trigger two passes of 2,954 elements
+each. In that run the gg sans 500 and Sakura 400 failures each marked the
+root. Commit `9aac92ee4` handles that order and nearest-weight selection.
+
+The first draft of the new test exited 139. A debug run exited 1 on an
+assertion expecting a missing local font to remain in progress. The test
+now covers synchronous failure and separately holds a load open to check
+later success. Guarded runs of `css/swap_fallback_test.v` and
+`css/font_recompute_snapshot_test.v` exited zero using the flags above.
+The expanded swap tests also passed after the reverse-order change.
+
+The first build verified at `e127bff98` had executable SHA-256
+`d95e473ffc4004b8e1a48c3dcc2bdadf6addfc9977e89effd3e15484c28d0d5a`.
+It retained 28 cached cascades on the first gg sans failure and still
+processed the secondary Noto Sans failures. Some work moved to frame
+preparation. The cumulative instruction count is the useful comparison.
+
+The final production build verified at `feff38ba1` had executable SHA-256
+`4adfc6119e7bb51ee0efceb565aab18d1bc4bf1a50abf6e448ef3b717ab74ffe`.
+It included unrelated media-query and LibJS changes. Both builds had
+dirty inputs, the same parallel production compiler as `fd1565abf` and
+unchanged library, fixture and Chrome hashes. Two superseded builds
+were never measured. Repeating the extra diagnostic on the final build
+showed zero font refresh or recompute passes, with all 13 font display
+notifications still delivered.
+
+| Separate profile | Through PNG encoding | Font tasks | Style updates | Document layout |
+| --- | ---: | ---: | ---: | ---: |
+| fd1565abf | 18,327,766,052 | 2,649,431,564 | 5,202,618,419 | 6,020,445,303 |
+| e127bff98 | 17,343,173,163 | 12,412,012 | 4,912,067,212 | 4,999,482,862 |
+| feff38ba1 | 15,307,563,961 | 6,091,647 | 3,651,155,650 | 3,430,027,485 |
+
+The final trace used 16.5% fewer cumulative instructions than the fresh
+baseline. Stage counts overlap. Initial style computation alone spanned
+2.80 billion instructions, with 2.24 billion in stylesheet parsing.
+
+The saved-chat commands above used `--require-commit e127bff98` and then
+`--require-commit 9aac92ee4`, each with a separate `--profile` run and
+`--pairs 3`. The final build also ran `--pairs 7`. Each batch started
+with Vox and alternated the launch order. Times are milliseconds from
+launch through PNG write. Every browser, driver and benchmark guard
+exited zero.
+
+| Verified build | Vox | Chrome | Median Vox / Chrome | One-minute load, 18 CPUs |
+| --- | --- | --- | --- | --- |
+| e127bff98 | 3568, 3705, 3357 | 2232, 1568, 1483 | 3568 / 1568 | 96–104 |
+| feff38ba1 | 1187, 1863, 1701 | 1046, 878, 813 | 1701 / 878 | 14–15 |
+| feff38ba1 | 1559, 1937, 1787, 1805, 1671, 2202, 2049 | 778, 943, 994, 945, 854, 872, 929 | 1805 / 929 | 13–15 |
+
+All 13 uninstrumented Vox document crops matched the previous SHA-256.
+Chrome reported 723 sheets and 20 message bodies throughout, with four
+distinct PNG hashes on the final build's batches. The seven-pair median
+ratio was 1.94 and Chrome finished first in every pair. The drop in host
+load and other source changes preclude attributing the timing difference
+across builds to the font changes. These results cover the static chat
+only, with the visual differences and capture limitations described above.
