@@ -64,3 +64,17 @@ fn trace_has_walk_source(node &Node, reason StyleInvalidationReason, kind string
 	}
 	eprintln('Vox has walk source: ${kind} ${style_invalidation_reason_to_string(reason)} ${where} shadow=${node.root().is_shadow_root()} properties=${names}')
 }
+
+// VOX_STYLE_DIRTY_BACKTRACE=TAG traces clean-to-dirty transitions on
+// already styled elements, including subtree propagation and direct marks
+// that do not pass through invalidate_style().
+const style_dirty_backtrace_tag = os.getenv('VOX_STYLE_DIRTY_BACKTRACE')
+
+fn trace_style_dirty_transition(node &Node, kind string) {
+	element := node.as_element() or { return }
+	if element.local_name() != style_dirty_backtrace_tag || element.el_computed_properties() == none {
+		return
+	}
+	eprintln('VOX_STYLE_DIRTY_BACKTRACE kind=${kind} tag=${style_dirty_backtrace_tag} id=${element.get_attribute_value('id').limit(100)}')
+	print_backtrace()
+}

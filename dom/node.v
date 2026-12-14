@@ -3548,6 +3548,9 @@ pub fn (mut n Node) set_needs_style_update(value bool) {
 	if n.needs_style_update_ == value {
 		return
 	}
+	if style_dirty_backtrace_tag != '' && value && !n.needs_style_update_ {
+		trace_style_dirty_transition(&n, 'direct')
+	}
 	n.needs_style_update_ = value
 	if n.needs_style_update_ {
 		doc := n.document()
@@ -3568,6 +3571,9 @@ pub fn (mut n Node) set_needs_style_update(value bool) {
 }
 
 pub fn (mut n Node) set_needs_style_update_internal(value bool) {
+	if style_dirty_backtrace_tag != '' && value && !n.needs_style_update_ {
+		trace_style_dirty_transition(&n, 'internal')
+	}
 	n.needs_style_update_ = value
 }
 
@@ -3584,6 +3590,9 @@ pub fn (n &Node) entire_subtree_needs_style_update() bool {
 }
 
 pub fn (mut n Node) set_entire_subtree_needs_style_update(value bool) {
+	if style_dirty_backtrace_tag != '' && value && !n.entire_subtree_needs_style_update_ {
+		trace_style_dirty_transition(&n, 'subtree')
+	}
 	n.entire_subtree_needs_style_update_ = value
 }
 
