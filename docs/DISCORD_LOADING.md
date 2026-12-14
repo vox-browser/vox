@@ -375,3 +375,89 @@ Chrome won every pair. Vox took 1.81 times as long at the median.
 Both medians rose with one-minute loads of 68–127 on 18 CPUs, compared
 with 13–15 previously. There is no demonstrated wall-time gain across
 builds. The saved file still excludes live scripts and network loading.
+
+### Selector construction and stylesheet synchronization, 2026-12-14
+
+The saved chat triggered 728 stylesheet parses. A separate diagnostic
+with `VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1` counted 11,913 style
+construction calls and 3,142 computed-property calls. The macOS CPU
+sample and diagnostic runs are excluded from timing.
+
+- `7965d97d6` handles simple ASCII compound selectors directly. Tests
+  compare the resulting metadata against the general parser.
+- `46137180d` avoids resolving stylesheet links twice and uses structured
+  keys for stylesheet identity, avoiding copies of entire CSS bodies.
+  Tests include ambiguous URL and body boundaries.
+- `1f529a120` tried borrowing flat declaration spans. We reverted it
+  after the paired trials below.
+
+Both production builds used parallel C and the preceding compiler,
+libraries, Chrome and saved inputs. Both receipts verified dirty trees
+with concurrent changes. The following SHA-256 values identify them.
+
+| Build | HEAD | Executable | Build inputs |
+| --- | --- | --- | --- |
+| A | `5d4bb95d5` | `bfd5b47cba129b9955d1a6e047ea56d90d185fb804e15275f1373c362400aca3` | `3e3f77c915cb60a36ba8b45734f05326a065dd2a0b800dfc8b244cd38804cc9c` |
+| B with declaration experiment | `1f529a120` | `33334fc07afdf54b33c3d2809dd36af75fcba34d4c1c4d714e8b7fcecca2def7` | `187ea02ca10dd0ce378ac18ca7189303f5fb4385e71fbfc361be3f8250b93757` |
+
+We used the same guarded `tools/measure_discord_chat.py` protocol with
+`--require-commit 46137180d` for A and `--require-commit 1f529a120` for B.
+Separate `--profile` runs counted the following instructions.
+
+| Build | Through PNG encoding | CSS parsing |
+| --- | ---: | ---: |
+| A | 10,954,012,326 | 2,197,378,593 |
+| A with `VOX_DISABLE_SIMPLE_SELECTOR_CONSTRUCTION=1` | 11,191,740,031 | 2,269,230,627 |
+| B | 10,871,011,593 | 2,134,404,033 |
+
+The selector switch also disables previously supported cases. The
+difference includes their cost. On B, style updates used 2,770,935,944
+instructions and document layout used 1,767,308,516. Intervals overlap.
+
+Uninstrumented `--pairs 7` launch-to-PNG times in milliseconds follow.
+
+| First | A | Chrome | B | Chrome |
+| --- | ---: | ---: | ---: | ---: |
+| Vox | 2031 | 2653 | 1545 | 1309 |
+| Chrome | 2043 | 1595 | 1212 | 819 |
+| Vox | 1839 | 1574 | 1176 | 891 |
+| Chrome | 1988 | 1580 | 1556 | 1105 |
+| Vox | 1912 | 1529 | 1357 | 954 |
+| Chrome | 2092 | 1518 | 1516 | 990 |
+| Vox | 2226 | 1629 | 1447 | 995 |
+| Median | 2031 | 1580 | 1447 | 990 |
+
+One-minute load on 18 logical CPUs fell from 38–45 to 27–37. Both
+browsers sped up, so cross-build timings cannot isolate an improvement.
+Chrome won six pairs against A and all seven against B. Chrome reported
+723 sheets and 20 message bodies each time, with three distinct PNG
+hashes for A's cohort and two for B's. All Vox crops matched the previous
+reference. The known visual differences remain.
+
+#### Declaration experiment
+
+Using the same driver's capture helper on B, we alternated the default
+with `VOX_DISABLE_PLAIN_STYLE_BLOCK=1` in the Vox child. The first batch
+started with the shortcut disabled and the second started enabled.
+Each row lists launch-to-PNG milliseconds in pair order.
+
+| Load | Shortcut disabled | Shortcut enabled |
+| --- | --- | --- |
+| 24–25 | 1317, 1395, 1311 | 1757, 1664, 1346 |
+| 18–21 | 1641, 1941, 1743, 1788, 1931, 1674, 1732, 1762, 1928, 1680 | 1580, 1762, 1736, 2412, 1935, 1843, 1778, 2020, 1848, 1669 |
+
+The enabled median rose from 1317 to 1664 ms in the first batch and
+from 1752.5 to 1810.5 ms in the second. Separate profiles showed fewer
+CSS instructions (2,204,060,815 disabled and 2,140,729,704 enabled)
+but little change through encoding (10,883,333,124 and 10,871,978,190).
+All 28 crops matched. All comparison captures, drivers and guards exited
+zero. The extra parser path had no demonstrated wall-time benefit.
+Neither A nor B measures the exact tree after the revert.
+
+After reverting the shortcut in `a6b061f5d`, the guarded
+`declaration_value_span`, `deferred_declarations`,
+`simple_selector_construction` and `remote_link_style_sheet` tests passed
+with V 0.5.3 `4f0af06` and the flags above. The production worker marked
+the rebuild superseded when source inputs changed during compilation.
+The published bundle still contained the shortcut at the time of the
+check, so there is no post-revert timing for this revision.
