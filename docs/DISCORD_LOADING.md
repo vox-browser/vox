@@ -2661,3 +2661,96 @@ a speed change against earlier builds under lighter load. All 74 Vox
 crops matched the reference. Chrome counted 723 sheets and 20 message
 bodies and produced three distinct PNGs per group. Focused tests,
 captures, benchmark drivers and guards exited zero throughout A–D.
+
+## CSS shorthand classification, 2026-12-15
+
+After profiling declaration inputs, change `0f67dfb38` uses the PropertyID
+range for classification. It avoids constructing a longhand list just to
+test its length. The generated tables remain the source for expansion.
+Guarded `css/shorthand_classification_test.v` checked every enum member
+against generated metadata plus two invalid IDs. It and
+`css/longhand_callback_lifetime_test.v` passed with the production
+preallocation compiler and GC disabled. The latter also passed with
+V 0.5.3 837e39b and default GC for the ownership checks.
+
+The parallel production build at verified dirty HEAD `866917932` had
+executable SHA-256
+`43513a0643758453804c75a4b4f0b12a3399efa9091c8dac519edb95cbe9d1cc`
+and build inputs
+`6ef781d9ef20a422a8608cdd0f6431ef1350a53559971d25fdec4bf2e5bb868f`.
+Both `VOX_TRACE_SHORTHAND_CHECKS=1` runs counted 2,643 shorthand and
+18,420 longhand checks. The same-binary control
+`VOX_RETAIN_SHORTHAND_LISTS=1` used the original list lookup.
+
+Guarded `tools/measure_discord_chat.py` captures verified hashes around
+every launch. Libraries, Chrome and fixture hashes remained unchanged.
+Each group used two diagnostics and four separate thread instruction
+profiles before 12 alternating Vox pairs and seven alternating browser
+pairs. A started with control and Vox, B reversed both. Times cover fresh
+launch through PNG modification in ms, saved export, scripts disabled,
+unavailable loopback SOCKS, fresh profiles and browser caches, OS caches
+retained, 1280×800 at 1×. One-minute loads on 18 CPUs ranged from 30.86
+to 55.22 in A and 35.15 to 76.02 in B.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A list | 1063, 1158, 1080, 967, 975, 1057, 1244, 1093, 1108, 1199, 1102, 1045 | 1086.5 |
+| A range | 1084, 1143, 968, 954, 1080, 1079, 1193, 1221, 1170, 1171, 1070, 1236 | 1113.5 |
+| A Vox | 966, 1086, 1120, 1021, 962, 793, 817 | 966 |
+| A Chrome | 1116, 804, 864, 860, 629, 656, 687 | 804 |
+| B list | 2122, 2003, 2301, 2030, 1971, 1733, 1924, 1996, 2071, 2141, 2014, 1637 | 2008.5 |
+| B range | 2025, 1766, 2090, 1870, 1974, 2037, 1882, 2152, 2246, 2224, 1904, 1311 | 1999.5 |
+| B Vox | 1122, 1157, 944, 953, 1014, 955, 952 | 955 |
+| B Chrome | 989, 827, 754, 759, 780, 802, 779 | 780 |
+
+Range won 13/24 with 14 ms median and 7.67 ms mean paired savings,
+worst regression 304 ms. Host variation leaves wall-time benefit
+uncertain. Vox won 1/14 browser pairs with pooled medians 964 ms versus
+791 ms for Chrome 159.0.8154.6. All 75 Vox crops including the exploratory
+profile matched the existing reference. Chrome counted 723 sheets and 20
+message bodies and produced three distinct PNGs per group. All tests,
+captures, benchmark drivers and guards exited zero.
+
+## URL path serialization, 2026-12-15
+
+Change `8aa1fc45f` joins multi-segment paths in linear time. Previously
+each segment copied the prefix again. The tests include 1,024 segments,
+empty segments, a hostless path, non-ASCII bytes and percent escapes.
+Guarded `url/url_record_test.v` passed in both modes with preallocation
+and GC disabled. It also passed with default GC alongside
+`url/simple_resource_path_test.v` and `url/parser_workspace_test.v`.
+
+After a superseded build the parallel production executable at verified
+dirty HEAD `f53ec95d6` had SHA-256
+`9e21a59aacad6ab126e504e5bef3fb4decf0909d729ac2e0e6de8c4cc463d32f`
+and build inputs
+`9d7bc44e8137e917b4b31eeff5046f50da63adf9d9bba1ec6bfbd710b3c18d14`.
+Other hashes stayed fixed. Groups C and D repeated A and B's protocol
+respectively with `VOX_RETAIN_INCREMENTAL_PATH_SERIALIZATION=1` as
+control. The CSS range check was enabled throughout both groups.
+C's diagnostic with `VOX_TRACE_JOINED_PATHS=1` counted 8,032 joins.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| C incremental | 847, 950, 1012, 915, 864, 917, 811, 868, 871, 1095, 1086, 931 | 916 |
+| C join | 875, 857, 958, 964, 902, 897, 880, 935, 931, 959, 1023, 938 | 933 |
+| C Vox | 972, 1012, 932, 1616, 1129, 1188, 1048 | 1048 |
+| C Chrome | 820, 763, 750, 839, 841, 983, 796 | 820 |
+| D incremental | 1361, 1096, 1241, 1324, 1113, 1197, 1116, 1189, 1059, 1107, 1134, 1069 | 1125 |
+| D join | 1075, 1133, 1214, 1139, 1146, 1280, 1155, 1339, 1229, 1110, 1171, 1012 | 1150.5 |
+| D Vox | 1023, 945, 1189, 1148, 1085, 1015, 1009 | 1023 |
+| D Chrome | 903, 760, 1028, 829, 765, 804, 738 | 804 |
+
+D counted 8,020 joins. The four main-thread initial resource preload
+intervals in millions of instructions were 154.03, 153.58, 153.71 and
+153.92 versus 154.30, 154.39, 154.88 and 158.92 incremental. This interval
+also includes other preload work. One-minute loads on 18 CPUs ranged
+from 10.86 to 12.55 in C and 12.26 to 13.30 in D. The join won 9/24 with
+median paired regression 30.5 ms, mean saving 2.125 ms and worst regression
+170 ms. The change retains linear copying for deep paths. Neither group
+establishes a launch speedup.
+
+Chrome won 14/14 with pooled median 812 ms versus 1,035.5 ms for Vox.
+All 74 Vox crops matched the prior reference. Chrome reported 723 sheets
+and 20 message bodies with three distinct PNGs in each group. All focused
+tests, browser captures, benchmarks and guards exited zero.
