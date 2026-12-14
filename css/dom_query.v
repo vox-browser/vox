@@ -9,16 +9,6 @@ import platform
 const recompute_document_query_plans = os.getenv('VOX_RECOMPUTE_DOCUMENT_QUERY_PLANS') != ''
 const document_query_plan_diagnostics = os.getenv('VOX_DOCUMENT_QUERY_PLAN_DIAGNOSTICS') != ''
 __global document_query_plan_reported bool
-__global plain_query_tag_counts [2]u64
-
-fn note_plain_query_tag(descendants bool) {
-	index := int(descendants)
-	plain_query_tag_counts[index]++
-	count := plain_query_tag_counts[index]
-	if count & (count - 1) == 0 {
-		eprintln('VOX_PLAIN_QUERY_TAG descendants=${descendants} count=${count}')
-	}
-}
 
 // Only syntax belongs here. Match contexts, scope and DOM results remain local
 // to each query so attribute changes, adoption and relational selectors stay live.
@@ -27,7 +17,6 @@ struct DocumentQueryPlan {
 	selectors SelectorList
 	independent ?[]CompoundSelector
 	subject_tag_bits u64
-	plain_tag SelectorName
 	named_namespace bool
 	matches_every_element bool
 	storage &platform.RetainedArena = unsafe { nil }
@@ -44,22 +33,6 @@ mut:
 const retain_scalar_query_scratch = os.getenv('VOX_RETAIN_SCALAR_QUERY_SCRATCH') != ''
 // Keep the original direct first-match walk available for comparisons.
 const retain_unbucketed_first_query = os.getenv('VOX_RETAIN_UNBUCKETED_FIRST_QUERY') == '1'
-
-const disable_plain_query_tags = os.getenv('VOX_DISABLE_PLAIN_QUERY_TAGS') == '1'
-
-// A DOM query has no stylesheet default namespace. A single unqualified
-// type selector therefore needs only the normal HTML/XML name comparison.
-// Keep parsed spelling and case folding, never a matched node or result.
-fn plain_query_tag(compounds ?[]CompoundSelector) SelectorName {
-	if disable_plain_query_tags || recompute_document_query_plans { return SelectorName{} }
-	list := compounds or { return SelectorName{} }
-	if list.len != 1 || list[0].simple_selectors.len != 1 { return SelectorName{} }
-	simple := &list[0].simple_selectors[0]
-	if simple.type_ != .tag_name { return SelectorName{} }
-	tag := simple.qualified_name()
-	if tag.namespace_type !in [.default_, .any] { return SelectorName{} }
-	return tag.name
-}
 
 fn independent_compounds_are_scalar(compounds ?[]CompoundSelector) bool {
 	list := compounds or { return false }
@@ -153,7 +126,6 @@ fn (mut state DocumentSelectorQueryState) query_plan(text string) ?&DocumentQuer
 		selectors: selectors
 		independent: independent
 		subject_tag_bits: query_subject_tag_bits(selectors)
-		plain_tag: plain_query_tag(independent)
 		storage: state.storage
 		named_namespace: selector_list_contains_named_namespace(selectors)
 		matches_every_element: selector_list_matches_every_element(selectors)
@@ -263,10 +235,6 @@ fn dom_selector_query_matches_checked(target voidptr, selector_text string, elem
 fn element_matches_query_plan(element &dom.Element, plan &DocumentQueryPlan,
 	scoping_root ?&dom.ParentNode) bool {
 	if plan.matches_every_element { return true }
-	if plan.plain_tag.name.len != 0 {
-		if document_query_plan_diagnostics { note_plain_query_tag(false) }
-		return selector_tag_name_matches(plan.plain_tag, element)
-	}
 	if !recompute_document_query_plans && plan.independent == none {
 		return general_query_matches(element, plan.selectors, scoping_root)
 	}
@@ -408,13 +376,7 @@ fn (plan &DocumentQueryPlan) probe_first_descendant(root &dom.Node) ?FirstSelect
 		return FirstSelectorMatch{}
 	}
 	if !plan.matches_without_workspace(root.document()) { return none }
-	if plan.plain_tag.name.len != 0 {
-		if document_query_plan_diagnostics { note_plain_query_tag(true) }
-		if (root.is_document() || (!retain_document_only_absence_queries && root.is_connected()))
-			&& !root.document().has_seen_element_local_name(plan.plain_tag.lowercase_name) {
-			return FirstSelectorMatch{}
-		}
-	} else if !independent_query_may_match_document(root, compounds) { return FirstSelectorMatch{} }
+	if !independent_query_may_match_document(root, compounds) { return FirstSelectorMatch{} }
 	mut context := MatchContext{has_result_cache: unsafe { nil }}
 	return FirstSelectorMatch{element: independent_query_first_in(root, compounds,
 		plan.subject_tag_bits, mut context)}
