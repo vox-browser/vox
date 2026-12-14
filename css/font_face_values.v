@@ -5034,97 +5034,12 @@ fn (mut computer FontComputer) append_family_font_match(mut list FontCascadeList
 		matching_family_fonts = matching_family_fonts.filter(it.key.slope == slope)
 	}
 
-	// 3. font-weight is matched next.
-	// If a font does not have any concept of varying strengths of weights, its weight is mapped according list in the
-	// property definition. If bolder/lighter relative weights are used, the effective weight is calculated based on
-	// the inherited weight value, as described in the definition of the font-weight property.
-	// FIXME: "varying strengths of weights"
-	// If the matching set after performing the steps above includes faces with weight values containing the
-	// font-weight desired value, faces with weight values which do not include the desired font-weight value are
-	// removed from the matching set.
-
-	// A failed download does not change the declared weight range. Try
-	// overlapping ranges, then let the caller advance to the next family.
-	// Retrying unrelated weights here can serialize a layout per failed URL.
-	mut matched_weight := false
+	// Choose a weight before trying downloads. If all faces covering it
+	// fail, continue with the next family rather than fetching other weights.
+	selected := matching_font_weight(matching_family_fonts, weight)
 	for i in 0 .. matching_family_fonts.len {
 		candidate := unsafe { &matching_family_fonts[i] }
-		if !candidate.key.weight.contains_inclusive(weight) { continue }
-		matched_weight = true
-		if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
-			font_feature_data, font_feature_values) {
-			return true
-		}
-	}
-	if matched_weight { return false }
-
-	// If there is no face which contains the desired value, a weight value is chosen using the rules below:
-
-	// - If the desired weight is inclusively between 400 and 500, weights greater than or equal to the target weight
-	//   are checked in ascending order until 500 is hit and checked, followed by weights less than the target weight
-	//   in descending order, followed by weights greater than 500, until a match is found.
-	if weight >= 400 && weight <= 500 {
-		mut i := 0
-		for i < matching_family_fonts.len && matching_family_fonts[i].key.weight.min < weight {
-			i++
-		}
-		for ; i < matching_family_fonts.len && matching_family_fonts[i].key.weight.min <= 500; i++ {
-			candidate := unsafe { &matching_family_fonts[i] }
-			if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
-				font_feature_data, font_feature_values) {
-				return true
-			}
-		}
-		if append_matching_font_weight_descending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, false) {
-			return true
-		}
-		for ; i < matching_family_fonts.len; i++ {
-			candidate := unsafe { &matching_family_fonts[i] }
-			if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
-				font_feature_data, font_feature_values) {
-				return true
-			}
-		}
-	}
-	// - If the desired weight is less than 400, weights less than or equal to the desired weight are checked in
-	//   descending order followed by weights above the desired weight in ascending order until a match is found.
-	if weight < 400 {
-		if append_matching_font_weight_descending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, true) {
-			return true
-		}
-		if append_matching_font_weight_ascending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, false) {
-			return true
-		}
-	}
-	// - If the desired weight is greater than 500, weights greater than or equal to the desired weight are checked in
-	//   ascending order followed by weights below the desired weight in descending order until a match is found.
-	if weight > 500 {
-		if append_matching_font_weight_ascending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, true) {
-			return true
-		}
-		if append_matching_font_weight_descending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, false) {
-			return true
-		}
-	}
-
-	return false
-}
-
-fn append_matching_font_weight_ascending(mut list FontCascadeList, candidates []MatchingFontCandidate, target_weight int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32, inclusive bool) bool {
-	for index in 0 .. candidates.len {
-		candidate := unsafe { &candidates[index] }
-		if inclusive {
-			if candidate.key.weight.min < target_weight {
-				continue
-			}
-		} else if candidate.key.weight.min <= target_weight {
-			continue
-		}
+		if !candidate.key.weight.contains_inclusive(selected) { continue }
 		if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
 			font_feature_data, font_feature_values) {
 			return true
@@ -5133,22 +5048,24 @@ fn append_matching_font_weight_ascending(mut list FontCascadeList, candidates []
 	return false
 }
 
-fn append_matching_font_weight_descending(mut list FontCascadeList, candidates []MatchingFontCandidate, target_weight int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32, inclusive bool) bool {
-	for i := candidates.len - 1; i >= 0; i-- {
-		candidate := unsafe { &candidates[i] }
-		if inclusive {
-			if candidate.key.weight.max > target_weight {
-				continue
-			}
-		} else if candidate.key.weight.max >= target_weight {
-			continue
-		}
-		if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
-			font_feature_data, font_feature_values) {
-			return true
-		}
+// CSS Fonts 4, font matching step 3. Use the nearest endpoints on each
+// side of the request. A variable range's upper bound can be closer than
+// a later range with a higher lower bound.
+fn matching_font_weight(candidates []MatchingFontCandidate, requested int) int {
+	mut below := 0
+	mut above := 0
+	for candidate in candidates {
+		bounds := candidate.key.weight
+		if bounds.contains_inclusive(requested) { return requested }
+		if bounds.max < requested && bounds.max > below { below = bounds.max }
+		if bounds.min > requested && (above == 0 || bounds.min < above) { above = bounds.min }
 	}
-	return false
+	if below == 0 { return above }
+	if above == 0 { return below }
+	// Between 400 and 500, search upwards through 500, then downwards,
+	// then above 500. Outside that interval prefer the outer direction.
+	if requested > 500 || (requested >= 400 && above <= 500) { return above }
+	return below
 }
 
 fn (mut computer FontComputer) font_feature_values_for_family(family_name string) map[string][]u32 {

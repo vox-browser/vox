@@ -81,3 +81,33 @@ fn test_failed_matching_weight_does_not_select_unrelated_font_downloads() {
 	assert list.pending_faces.len == 1
 	assert voidptr(list.pending_faces[0].font_face) == voidptr(range_face)
 }
+
+fn test_matching_font_weight_uses_css_direction_and_variable_endpoints() {
+	mut candidates := []MatchingFontCandidate{}
+	for bounds in [FontWeightRange{min: 200, max: 390}, FontWeightRange{min: 300, max: 350},
+		FontWeightRange{min: 480, max: 480}, FontWeightRange{min: 700, max: 800}] {
+		candidates << MatchingFontCandidate{key: FontFaceKey{weight: bounds}}
+	}
+	assert matching_font_weight(candidates, 100) == 200
+	assert matching_font_weight(candidates, 320) == 320
+	assert matching_font_weight(candidates, 399) == 390
+	assert matching_font_weight(candidates, 400) == 480
+	assert matching_font_weight(candidates, 500) == 480
+	assert matching_font_weight(candidates, 501) == 700
+	assert matching_font_weight(candidates, 900) == 800
+}
+
+fn test_failed_nearest_weight_falls_back_to_next_family() {
+	mut computer := FontComputer.create()
+	mut set := FontFaceSet.create_for_font_computer(computer)
+	for weight in ['400', '600'] {
+		mut face := FontFaceObject.construct_impl('Nearest',
+			FontFaceSource.from_string('url("${weight}.woff2")'), FontFaceDescriptors{weight: weight})
+		set.add(face)!
+		if weight == '600' { face.status_ = .error }
+	}
+	mut list := FontCascadeList.create()
+	assert !computer.append_family_fonts(mut list, 'Nearest', 550, 0, 12,
+		FontVariationSettings{weight: 550, width: 100}, FontFeatureData{})
+	assert list.is_empty()
+}
