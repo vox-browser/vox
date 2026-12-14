@@ -38,14 +38,26 @@ fn simple_owned_selector(input string) ?Selector {
 		ends[count] = i
 		count++
 	}
+	// With at most 16 components, no specificity byte can overflow.
+	mut specificity := u32(0)
 	mut simple := []SimpleSelector{cap:count}
 	for index in 0 .. count {
 		name := SelectorName.new(text[starts[index]..ends[index]].clone())
 		if kinds[index] == .tag_name {
+			specificity++
 			simple << SimpleSelector.with_qualified_name(.tag_name, SelectorQualifiedName{name:name})
 		} else {
+			specificity += if kinds[index] == .id { u32(1 << 16) } else { u32(1 << 8) }
 			simple << SimpleSelector.with_name(kinds[index], name)
 		}
 	}
-	return create_selector(input.clone(), [CompoundSelector{simple_selectors:simple}])
+	// One compound of names has no ancestors, siblings, nesting or pseudos.
+	return Selector{
+		data_: &SelectorData{
+			text: input.clone()
+			compound_selectors: [CompoundSelector{simple_selectors: simple}]
+			can_use_fast_matches: true
+			specificity: specificity
+		}
+	}
 }

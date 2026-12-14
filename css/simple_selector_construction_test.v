@@ -28,3 +28,25 @@ fn test_simple_selector_constructor_keeps_complex_and_escaped_inputs_on_full_par
 		assert simple_owned_selector(source) == none, source
 	}
 }
+
+fn test_validated_name_compounds_match_general_selector_metadata() {
+	for text in ['.message_12', 'DiV#A#B.row.Card', '.x'.repeat(16), '#A'.repeat(16),
+		'  .--leading  ', 'body'] {
+		actual := parser_parse_validated_selector(text, .standalone, map[string]bool{}) or { panic(text) }
+		full := selector_from_text_impl(text.trim_space())
+		assert actual.serialize() == full.serialize()
+		assert actual.text() == full.text()
+		assert actual.specificity() == full.specificity()
+		assert actual.data_.ancestor_hashes == full.data_.ancestor_hashes
+		assert actual.data_.can_use_ancestor_filter == full.data_.can_use_ancestor_filter
+		assert actual.data_.sibling_invalidation_distance == full.data_.sibling_invalidation_distance
+		assert actual.data_.contains_the_nesting_selector == full.data_.contains_the_nesting_selector
+		assert actual.data_.contains_part_pseudo_element == full.data_.contains_part_pseudo_element
+		assert actual.data_.pseudo_element == unsafe { nil }
+	}
+	relative := parser_parse_validated_selector('.item', .relative, map[string]bool{}) or { panic('relative') }
+	assert relative.compound_selectors()[0].combinator == .descendant
+	for text in ['.bad.', 'x|item', '.bad >', '.bad[', '#'] {
+		assert parser_parse_validated_selector(text, .standalone, map[string]bool{}) == none, text
+	}
+}

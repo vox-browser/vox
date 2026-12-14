@@ -3455,6 +3455,11 @@ fn parser_parse_validated_selector(selector_text string, mode ParserSelectorType
 	if trimmed.len == 0 {
 		return none
 	}
+	// A complete ASCII tag/class/ID compound cannot contain delimiters,
+	// namespaces or combinators. Relative selectors still need adaptation.
+	if mode == .standalone {
+		if simple := simple_owned_selector(trimmed) { return simple }
+	}
 	if mode == .standalone && (trimmed.starts_with('>') || trimmed.starts_with('+')
 		|| trimmed.starts_with('~')) {
 		return none
@@ -3467,7 +3472,11 @@ fn parser_parse_validated_selector(selector_text string, mode ParserSelectorType
 	}
 	// Syntax validation, namespace validation and the returned selector must
 	// share one graph instead of parsing the same complex selector three times.
-	mut selector := selector_from_text(trimmed)
+	mut selector := if mode == .standalone {
+		parse_owned_complex_selector(trimmed)
+	} else {
+		selector_from_text(trimmed)
+	}
 	compounds := selector.compound_selectors()
 	if parsed_selector_has_invalid_simple_selectors(trimmed, compounds, mode == .relative)
 		|| parser_selector_value_uses_undeclared_namespace(selector, declared_namespaces) {
