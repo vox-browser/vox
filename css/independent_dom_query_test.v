@@ -129,3 +129,22 @@ fn test_tag_queries_follow_a_detached_branch_into_a_new_document() {
 	assert query_selector(target, 'img') == none
 	assert voidptr(query_selector(branch, 'img')?) == voidptr(matched_image)
 }
+
+fn test_independent_tag_filter_keeps_descendants_and_exact_predicates() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	root := document.create_element('section')!
+	parent := document.create_element('div')!
+	first := document.create_element('span')!
+	mut second := document.create_element('span')!
+	second.set_attribute_value('data-ready', 'yes')
+	independent_query_append(root.as_node(), parent.as_node())
+	independent_query_append(parent.as_node(), first.as_node())
+	independent_query_append(parent.as_node(), second.as_node())
+	for text in ['span', 'span[data-ready]', '|span', '*|span', 'SPAN', 'span, div', '[data-ready]'] {
+		independent_query_compare(root.as_node(), text)
+	}
+	assert voidptr(query_selector(root.as_node(), 'span[data-ready]')?) == voidptr(second)
+	assert query_selector_all(root.as_node(), 'span').len == 2
+}

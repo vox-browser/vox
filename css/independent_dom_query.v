@@ -118,27 +118,60 @@ fn independent_query_may_match_document(root &dom.Node, compounds []CompoundSele
 	return false
 }
 
+const retain_tag_walk = os.getenv('VOX_RETAIN_TAG_WALK') == '1'
+const tag_walk_diagnostics = os.getenv('VOX_TAG_WALK_DIAGNOSTICS') == '1'
+
+struct IndependentQueryFilter {
+	compounds []CompoundSelector
+	required_name string
+}
+
+// Branch bits include descendants and collisions. Reject only the current
+// element here. When folding leaves the type selector unchanged, HTML and
+// XML both require that exact local name (see selector_tag_name_matches).
+fn independent_query_filter(compounds []CompoundSelector) IndependentQueryFilter {
+	if !retain_tag_walk && compounds.len == 1 {
+		for simple in compounds[0].simple_selectors {
+			if simple.type_ != .tag_name { continue }
+			name := simple.qualified_name().name
+			if name.name == name.lowercase_name {
+				return IndependentQueryFilter{compounds, name.name}
+			}
+			break
+		}
+	}
+	return IndependentQueryFilter{compounds, ''}
+}
+
+fn (filter &IndependentQueryFilter) matches(element &dom.Element, mut context MatchContext) bool {
+	if filter.required_name != '' && filter.required_name != element.local_name() {
+		if tag_walk_diagnostics { eprintln('VOX_TAG_WALK skipped matcher for ${filter.required_name}') }
+		return false
+	}
+	return independent_query_matches(element, filter.compounds, mut context)
+}
+
 fn independent_query_first_in(root &dom.Node, compounds []CompoundSelector, tag_bits u64,
 	mut context MatchContext) ?&dom.Element {
 	stage := if tag_bits != 0 {
 		processmetrics.begin_thread_instruction_substage('dom_independent_tag_query')
 	} else { processmetrics.ThreadInstructionSubstage{} }
 	defer { stage.finish() }
-	return independent_query_first_walk(root, compounds,
+	return independent_query_first_walk(root, independent_query_filter(compounds),
 		if dom.retain_unpruned_tag_queries { u64(0) } else { tag_bits }, mut context)
 }
 
-fn independent_query_first_walk(root &dom.Node, compounds []CompoundSelector, tag_bits u64,
+fn independent_query_first_walk(root &dom.Node, filter &IndependentQueryFilter, tag_bits u64,
 	mut context MatchContext) ?&dom.Element {
 	for child in root.children {
 		if !child.subtree_may_match_tag_query(tag_bits) { continue }
 		if element := child.as_element() {
-			if independent_query_matches(element, compounds, mut context) { return element }
+			if filter.matches(element, mut context) { return element }
 		}
 		// Matching above reads this child even when it has no descendants.
 		// Avoid a recursive frame whose loop would immediately be empty.
 		if retain_leaf_query_recursion || child.children.len > 0 {
-			if found := independent_query_first_walk(child, compounds, tag_bits, mut context) { return found }
+			if found := independent_query_first_walk(child, filter, tag_bits, mut context) { return found }
 		} else if leaf_query_diagnostics { report_leaf_query_skip(1) }
 	}
 	return none
@@ -150,19 +183,19 @@ fn independent_query_all_in(root &dom.Node, compounds []CompoundSelector, tag_bi
 		processmetrics.begin_thread_instruction_substage('dom_independent_tag_query')
 	} else { processmetrics.ThreadInstructionSubstage{} }
 	defer { stage.finish() }
-	independent_query_all_walk(root, compounds,
+	independent_query_all_walk(root, independent_query_filter(compounds),
 		if dom.retain_unpruned_tag_queries { u64(0) } else { tag_bits }, mut context, mut result)
 }
 
-fn independent_query_all_walk(root &dom.Node, compounds []CompoundSelector, tag_bits u64,
+fn independent_query_all_walk(root &dom.Node, filter &IndependentQueryFilter, tag_bits u64,
 	mut context MatchContext, mut result []&dom.Element) {
 	for child in root.children {
 		if !child.subtree_may_match_tag_query(tag_bits) { continue }
 		if element := child.as_element() {
-			if independent_query_matches(element, compounds, mut context) { result << element }
+			if filter.matches(element, mut context) { result << element }
 		}
 		if retain_leaf_query_recursion || child.children.len > 0 {
-			independent_query_all_walk(child, compounds, tag_bits, mut context, mut result)
+			independent_query_all_walk(child, filter, tag_bits, mut context, mut result)
 		} else if leaf_query_diagnostics { report_leaf_query_skip(2) }
 	}
 }
