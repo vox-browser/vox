@@ -1682,3 +1682,68 @@ a concurrent lexer edit. A tentative change to teardown order was
 reverted. With test corrections in `f62ee2386`, both layout suites
 and the image suite passed on both paths, retaining the comparisons
 against uncached geometry after pool release.
+
+## Partial border tile transfers, 2026-12-14
+
+Three guarded leaf timing diagnostics on parallel build
+`a5e615fc4ac9a586f17d6506bbf1ef8af3387ebc3938ca0f33b75655fdeb5c38`
+recorded 17,049, 17,067 and 16,691 µs for the same partial rounded
+border. Replay covered 607 steps in 210,454, 210,882 and 211,169 µs.
+Three 1 ms samples showed GPU readbacks during painting. A geometry
+trace placed the 307×772 raster on four 1280×256 compositor tiles.
+
+Commit `00662f419` keeps the GPU surface and sample positions unchanged.
+In the straight middle of a left border with no right side, the inner
+and outer right edges coincide on a pixel boundary. Only the strip
+near the left edge needs backdrop upload and readback. Corner tiles,
+fractional placement, filters and unsupported transforms retain the
+full transfer.
+
+The guarded `ggshape/leaf_region_darwin_test.v` passed with the staged
+preallocation compiler, `-memory-limit 10G -enable-globals -prealloc
+-gc none -cc clang`, staged GG modules, arena poisoning and linker
+flags `-Wl,-U,_vox_document_capture_host,-U,_vox_run_document_canvas`
+on both paths. The first 2× test expected the optimization at a
+fractional local coordinate and failed. The corrected case uses an
+integral coordinate and separately checks fractional fallback. GPU
+checks compare whole-surface and region pixels including row padding
+at 1× and 2× with and without multisampling.
+
+Two builds were superseded before publication. The dirty parallel
+production receipt at `03b227307` pinned executable
+`5a10cba16ca2ac851789c441530f8776e8f4e01c589f0c7a2a86a6e988b8ad3b`
+and build inputs
+`d68e400a063ee21e948c2e5e455cfc3407d36a161b1401f0a20eaf90bca52b11`.
+The library, fixture and Chrome hashes matched the prior table.
+A separate trace showed 307×210, 16×256, 16×256 and 307×56
+transfers, saving 148,992 pixels in each direction. Four leaf timing
+captures followed with `VOX_RETAIN_FULL_BORDER_TRANSFERS=1` for controls.
+
+| Path in order | Partial border µs | Replay µs |
+| --- | ---: | ---: |
+| Full | 14022 | 182604 |
+| Narrow | 12449 | 165287 |
+| Narrow | 13319 | 167869 |
+| Full | 13206 | 158198 |
+
+Guarded calls to the capture helper in `tools/measure_discord_chat.py`
+timed fresh launch through PNG modification with author scripts disabled,
+unavailable loopback SOCKS, fresh profiles and browser caches, OS caches
+retained and 1280×800 document at 1×. Uninstrumented pairs alternated
+launch order, starting with full transfers and then with Vox.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Full | 1069, 1291, 1167, 1028, 943, 1020, 1123, 1060, 1182, 889, 979, 1053 | 1056.5 |
+| Narrow | 1193, 1211, 1062, 1015, 983, 975, 1036, 955, 1171, 1022, 990, 1111 | 1029 |
+| Vox | 1046, 1118, 1071, 1034, 954, 1413, 1280 | 1071 |
+| Chrome 159.0.8154.6 | 1145, 836, 696, 830, 779, 1051, 864 | 836 |
+
+On 18 CPUs one-minute load ranged from 9.58 to 11.52 and 11.16 to
+11.95 respectively. Narrow transfers won seven pairs with median
+paired saving 12 ms, mean 6.67 ms and worst regression 133 ms.
+The overlap leaves the overall timing gain uncertain. Chrome won
+six pairs with 723 sheets and 20 message bodies each time and two
+distinct PNGs. All 43 Vox document crops matched the prior reference.
+Browser, benchmark and guard exits were zero. The comparison covers
+only the static export.
