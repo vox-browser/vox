@@ -1062,3 +1062,81 @@ All captures, drivers and guards exited zero. Concurrent font and LibJS
 changes between builds prevent attributing the difference between browser
 cohorts to the clip check. The static chat measures neither live Discord
 nor ad and tracker filtering.
+
+## Concurrent local stylesheet reads, 2026-12-14
+
+Three 1 ms samples of the previous parallel executable
+(`bb77fc4f228d9cdedc60328922492674e463bb9fb12fb117f4ebaf4b8b4d65da`)
+showed repeated local file opens in stylesheet synchronization. All
+three document crops matched the prior Vox reference. Commit `a30f86e6d`
+tries up to three workers for batches of 96–384 local links in file
+documents on macOS preallocation builds. Workers read regular files
+up to 64 KiB at stat time. The main thread rechecks link policy each
+pass, handles larger files and failed reads, copies results out of
+worker storage and installs sheets in document order.
+
+The guarded preallocation tests for `css/local_stylesheet_reads_test.v`
+passed with arena poisoning and separately with serial reads. Tests
+cover missing, empty and larger files, link type, order and live file
+changes. The guarded `link_media_mutation` and `remote_link_style_sheet`
+suites passed with arena poisoning. A production attempt stopped when
+the frozen input `platform/js_heap_gc.c` changed. The shared worker
+retried before timing.
+
+The production parallel C build at verified dirty HEAD `a30f86e6d`
+had executable SHA-256
+`067fc7b554a12cb9e4f356b35dc06671c3649ebec887237d77ebf56c2acc9fcb`
+and build inputs
+`0f025ed13b7e33a4c552d172ef0ede356b7229fbe731a3eac0f58c3836d30fbe`.
+Chrome, native library and fixture hashes matched the prior run.
+Separate captures with `VOX_TRACE_LOCAL_SHEET_READS=1` recorded
+10,814,830,303 instructions through encoding in the serial control
+(`VOX_SERIAL_LOCAL_SHEET_READS=1`) and 10,948,721,428 by default.
+The default made three passes over 722 links, copying 383 of 384 and
+337 of 338 responses from the workers per pass. The other two reads
+per pass stayed on the main thread.
+
+The first 12 uninstrumented alternating pairs started with workers
+enabled at load 9.70–10.20 on 18 logical CPUs. Times are launch through
+PNG write in milliseconds.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Serial | 1212, 1125, 1051, 1121, 1337, 1166, 1210, 1098, 1228, 1311, 1272, 1227 | 1211 |
+| Workers | 1215, 964, 856, 1302, 1491, 1117, 1115, 1065, 1091, 1282, 1354, 1264 | 1166 |
+
+Workers won seven pairs. The guarded `tools/measure_discord_chat.py`
+run with `--pairs 7 --require-commit a30f86e6d` followed at load
+11.12–11.41. The same static 1280×800 1× workload used disabled
+author scripts, fresh profiles and browser caches, retained OS caches
+and an unavailable loopback SOCKS endpoint.
+
+| First | Vox ms | Chrome 159.0.8154.6 ms |
+| --- | ---: | ---: |
+| Vox | 1360 | 1287 |
+| Chrome | 1384 | 1000 |
+| Vox | 1292 | 845 |
+| Chrome | 1224 | 882 |
+| Vox | 1153 | 744 |
+| Chrome | 1261 | 846 |
+| Vox | 1345 | 965 |
+| Median | 1292 | 882 |
+
+Chrome won all seven pairs and reported 723 sheets and 20 message
+bodies each time, with three distinct PNG hashes.
+
+A second alternating batch began with serial reads at load 10.90–14.24.
+The executable, libraries and fixture were unchanged.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Serial | 1129, 1256, 1356, 969, 1205, 2094, 1874, 1742, 1961, 1636, 1603, 1564 | 1583.5 |
+| Workers | 1067, 1119, 1145, 1037, 2210, 1786, 1685, 1728, 1811, 1749, 1576, 1560 | 1630.5 |
+
+Workers won nine pairs despite the higher second-batch median. Across
+24 pairs, the median paired saving was 31 ms and the mean was 6.6 ms.
+The largest regression was 1005 ms. Host contention and variation leave
+the size of the benefit uncertain. All 57 candidate document crops
+matched the Vox reference. Captures, drivers and guards exited zero.
+This test does not establish cross-browser pixel equality or live
+Discord performance.
