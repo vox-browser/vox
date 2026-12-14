@@ -14539,6 +14539,7 @@ pub fn (s &StyleComputer) build_matching_rule_set(abstract_element dom.AbstractE
 	return style_computer_build_matching_rule_set_impl(s, abstract_element, mut attempted_pseudo_class_matches, did_match_any_pseudo_element_rules, mode, scope)
 }
 
+const separate_declaration_scans = os.getenv('VOX_SEPARATE_DECLARATION_SCANS') == '1'
 const retain_svg_flow_cascade = os.getenv('VOX_RETAIN_SVG_FLOW_CASCADE') == '1'
 const svg_flow_diagnostics = os.getenv('VOX_SVG_FLOW_DIAGNOSTICS') == '1'
 const retain_preliminary_flow_cascade = os.getenv('VOX_RETAIN_PRELIMINARY_FLOW_CASCADE') == '1'
@@ -14553,6 +14554,7 @@ struct LogicalMappingInputs {
 mut:
 	has_logical_aliases bool
 	needs_flow_cascade bool
+	has_author_custom_properties bool
 }
 
 fn (mut inputs LogicalMappingInputs) add_declaration(declaration &CSSStyleProperties) {
@@ -14561,53 +14563,58 @@ fn (mut inputs LogicalMappingInputs) add_declaration(declaration &CSSStyleProper
 	inputs.needs_flow_cascade = inputs.needs_flow_cascade || cache.flow_context_properties.len != 0
 }
 
-fn (mut inputs LogicalMappingInputs) add_rules(rules []ScopedMatchingRule) {
+fn (mut inputs LogicalMappingInputs) add_rules(rules []ScopedMatchingRule, check_custom bool) {
 	for scoped_rule in rules {
+		flow_done := inputs.has_logical_aliases && inputs.needs_flow_cascade
+		if flow_done && (!check_custom || inputs.has_author_custom_properties) { break }
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := rule.style() or { continue }
-		inputs.add_declaration(declaration)
-		if inputs.has_logical_aliases && inputs.needs_flow_cascade {
-			break
+		if check_custom && declaration.custom_properties.len != 0 {
+			inputs.has_author_custom_properties = true
 		}
+		if !flow_done { inputs.add_declaration(declaration) }
 	}
 }
 
 fn cascade_logical_mapping_inputs(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) LogicalMappingInputs {
+	return collect_mapping_inputs(abstract_element, matching_rule_set, false)
+}
+
+fn collect_mapping_inputs(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet, check_custom bool) LogicalMappingInputs {
 	// SVG presentation attributes can set direction and writing-mode, but
 	// none of the hints collected below expands to a logical property.
 	// If any rule or inline declaration needs mapping, include those hints
 	// in the preliminary cascade instead of assuming inherited flow.
 	html := abstract_element.element().is_html_element()
-	if !html && (retain_svg_flow_cascade || !abstract_element.element().is_svg_element()) {
-		return LogicalMappingInputs{has_logical_aliases: true, needs_flow_cascade: true}
+	force_flow := !html && (retain_svg_flow_cascade || !abstract_element.element().is_svg_element())
+	mut inputs := LogicalMappingInputs{
+		has_logical_aliases: force_flow
+		needs_flow_cascade: !html || retain_preliminary_flow_cascade
 	}
-	mut inputs := LogicalMappingInputs{needs_flow_cascade: !html || retain_preliminary_flow_cascade}
-	inputs.add_rules(matching_rule_set.user_agent_rules)
-	if inputs.has_logical_aliases && inputs.needs_flow_cascade {
-		return inputs
-	}
-	inputs.add_rules(matching_rule_set.user_rules)
-	if inputs.has_logical_aliases && inputs.needs_flow_cascade {
-		return inputs
-	}
+	inputs.add_rules(matching_rule_set.user_agent_rules, false)
+	inputs.add_rules(matching_rule_set.user_rules, false)
+	// Only author layers participate in the custom property scan. A later
+	// layer may declare a variable even after flow metadata is complete.
 	for layer in matching_rule_set.author_rules {
-		inputs.add_rules(layer.rules)
-		if inputs.has_logical_aliases && inputs.needs_flow_cascade {
-			return inputs
-		}
+		inputs.add_rules(layer.rules, check_custom)
 	}
-	if abstract_element.pseudo_element() == none {
-		if inline_declaration := inline_style_for_abstract_element(abstract_element) {
-			inputs.add_declaration(inline_declaration)
+	flow_done := inputs.has_logical_aliases && inputs.needs_flow_cascade
+	check_inline := check_custom && !inputs.has_author_custom_properties && matching_rule_set.author_rules.len != 0
+	if !flow_done || check_inline {
+		if declaration := inline_style_for_abstract_element(abstract_element) {
+			if check_inline { inputs.has_author_custom_properties = declaration.custom_properties.len != 0 }
+			if !flow_done { inputs.add_declaration(declaration) }
 		}
 	}
 	return inputs
 }
 
 fn (s &StyleComputer) logical_alias_context_for_cascade(abstract_element dom.AbstractElement, mode ComputeStyleMode, matching_rule_set MatchingRuleSet) LogicalAliasMappingContext {
-	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_logical_mapping')
-	defer { load_instruction_stage.finish() }
-	inputs := cascade_logical_mapping_inputs(abstract_element, matching_rule_set)
+	return s.resolve_logical_context(abstract_element, mode, matching_rule_set,
+		cascade_logical_mapping_inputs(abstract_element, matching_rule_set))
+}
+
+fn (s &StyleComputer) resolve_logical_context(abstract_element dom.AbstractElement, mode ComputeStyleMode, matching_rule_set MatchingRuleSet, inputs LogicalMappingInputs) LogicalAliasMappingContext {
 	if !inputs.has_logical_aliases {
 		// A position-try declaration is outside the matched rule lists.
 		if s.position_try_override_ != none && abstract_element.element().is_svg_element() {
@@ -14947,6 +14954,11 @@ fn has_cascaded_custom_property_declarations(abstract_element dom.AbstractElemen
 const retain_unchanged_custom_property_publication = os.getenv('VOX_RETAIN_UNCHANGED_CUSTOM_PROPERTY_PUBLICATION') == '1'
 
 fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) ?&dom.CSSCustomPropertyData_ {
+	return install_custom_property_data(abstract_element, matching_rule_set,
+		has_cascaded_custom_property_declarations(abstract_element, matching_rule_set))
+}
+
+fn install_custom_property_data(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet, has_declarations bool) ?&dom.CSSCustomPropertyData_ {
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_custom_properties')
 	defer { load_instruction_stage.finish() }
 	diagnostic_scope_start := begin_diagnostic_instruction_scope()
@@ -14956,7 +14968,6 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 	// overlays still use the ordinary path to retain their separate sampled layer.
 	previous_data := abstract_element.custom_property_data()
 	has_overlay := if data := previous_data { data.is_animation_overlay() } else { false }
-	has_declarations := has_cascaded_custom_property_declarations(abstract_element, matching_rule_set)
 	if has_declarations {
 		mut element := unsafe { &dom.Element(abstract_element.element()) }
 		element.set_style_declares_custom_properties()
@@ -15138,12 +15149,22 @@ fn (s &StyleComputer) compute_style_impl_with_animated_custom_property_recompute
 		}
 	}
 
-	old_custom_property_data := install_custom_property_data_for_style(abstract_element, matching_rule_set)
+	input_stage := processmetrics.begin_thread_instruction_substage('style_declaration_inputs')
+	inputs := collect_mapping_inputs(abstract_element, matching_rule_set, !separate_declaration_scans)
+	has_custom := if separate_declaration_scans {
+		has_cascaded_custom_property_declarations(abstract_element, matching_rule_set)
+	} else {
+		inputs.has_author_custom_properties
+	}
+	input_stage.finish()
+	old_custom_property_data := install_custom_property_data(abstract_element, matching_rule_set, has_custom)
 	next_custom_checkpoint, custom_elapsed := css_style_profile_checkpoint(profile_checkpoint)
 	profile_checkpoint = next_custom_checkpoint
 	css_style_profile_custom_ns += custom_elapsed
 
-	logical_alias_mapping_context := s.logical_alias_context_for_cascade(abstract_element, mode, matching_rule_set)
+	logical_stage := processmetrics.begin_thread_instruction_substage('style_logical_mapping')
+	logical_alias_mapping_context := s.resolve_logical_context(abstract_element, mode, matching_rule_set, inputs)
+	logical_stage.finish()
 	next_logical_checkpoint, logical_elapsed := css_style_profile_checkpoint(profile_checkpoint)
 	profile_checkpoint = next_logical_checkpoint
 	css_style_profile_logical_ns += logical_elapsed

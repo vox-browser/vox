@@ -184,3 +184,26 @@ fn test_svg_position_try_keeps_flow_mapping_without_other_logical_declarations()
 	computed := compute_position_try_style(element, override)
 	assert computed.property(.margin_right, .no)?.css_text == '21px'
 }
+
+fn test_combined_mapping_scan_checks_later_author_layers_and_inline_variables() {
+	document := dom.Document.create(dom.url_about_blank())
+	element := logical_context_test_element(document, '')
+	flow := logical_context_test_rule('div { direction: rtl; margin-inline-start: 8px; }')
+	custom := logical_context_test_rule('div { --gap: 7px; }')
+	mut rules := MatchingRuleSet{
+		user_agent_rules: [custom]
+		user_rules: [custom]
+		author_rules: [LayerMatchingRules{rules: [flow]}]
+	}
+	assert !collect_mapping_inputs(element, rules, true).has_author_custom_properties
+	rules.author_rules << LayerMatchingRules{rules: [custom]}
+	inputs := collect_mapping_inputs(element, rules, true)
+	assert inputs.has_author_custom_properties
+	assert inputs.has_logical_aliases && inputs.needs_flow_cascade
+	inline_element := logical_context_test_element(document, '--gap: 11px')
+	assert !collect_mapping_inputs(inline_element, MatchingRuleSet{}, true).has_author_custom_properties
+	rules.author_rules.delete_last()
+	assert collect_mapping_inputs(inline_element, rules, true).has_author_custom_properties
+	pseudo := dom.AbstractElement.new(inline_element.element(), .before)
+	assert !collect_mapping_inputs(pseudo, rules, true).has_author_custom_properties
+}
