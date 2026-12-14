@@ -150,7 +150,8 @@ fn evaluate_filter_decision(source string) !string {
 // check evaluates one request. It never fetches a URL or changes the filter set.
 // VOX_ADBLOCK_LOG optionally records JSON lines for a live comparison to uBO.
 pub fn check(request Request) Decision {
-	if !is_enabled() || request_is_on_ad_free_site(request) {
+	if !is_enabled() || request_is_on_ad_free_site(request)
+		|| request_is_tracking_protection_excepted(request) {
 		return Decision{}
 	}
 	if !(request.url.starts_with('http://') || request.url.starts_with('https://')
