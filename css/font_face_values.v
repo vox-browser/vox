@@ -1970,6 +1970,7 @@ pub mut:
 	font_display_time_for_testing_ ?u32
 	font_display_failed_ bool
 	font_download_completed_ bool
+	no_loadable_source_ bool
 	rendered_invisible_fallback_ bool
 
 	// The relevant global owns loading tasks and Promise creation, independently of set membership.
@@ -2274,6 +2275,7 @@ fn (mut face FontFaceObject) resolve_for_rendering() PendingFontState {
 		return .visible
 	}
 	face.load_for_style()
+	if face.no_loadable_source_ { return .failed }
 	// A synchronously resolved font has nothing left to download. Start the
 	// display deadline only after attempting that resolution.
 	if face.font_download_timer_start_ns_ == none && !face.font_download_completed_ {
@@ -2741,6 +2743,8 @@ pub fn (mut face FontFaceObject) load_with_font_computer(font_computer &FontComp
 	return face.loaded()
 }
 
+const retain_empty_font_block = os.getenv('VOX_RETAIN_EMPTY_FONT_BLOCK') == '1'
+
 fn (mut face FontFaceObject) continue_url_load_with_font_computer(mut font_computer FontComputer) {
 	face_pointer := unsafe { &FontFaceObject(face) }
 	computer_pointer := unsafe { &FontComputer(font_computer) }
@@ -2750,7 +2754,15 @@ fn (mut face FontFaceObject) continue_url_load_with_font_computer(mut font_compu
 			mutable_face.finish_loading_from_typeface(typeface)
 		})
 	}
-	loader := font_computer.load_font_face(face.parsed_font_face(), on_load) or { return }
+	loader := font_computer.load_font_face(face.parsed_font_face(), on_load) or {
+		// No loader means the source list is exhausted. Keep status, promises
+		// and set events on the queued task, but there is no download to block on.
+		face.no_loadable_source_ = !retain_empty_font_block
+		if font_display_invalidation_diagnostics {
+			eprintln('Vox font exhausted: family=${face.family_} immediate=${face.no_loadable_source_}')
+		}
+		return
+	}
 	face.font_loader_ = loader
 
 	mut mutable_loader := unsafe { &FontLoader(loader) }
@@ -3887,15 +3899,17 @@ pub fn (list &FontCascadeList) equals(other &FontCascadeList) bool {
 	return list.same_resolved_fonts(other)
 }
 
-// A failed swap face never supplied glyphs. Existing geometry already
-// uses the visible fallback unless an earlier display period hid it.
+fn (face &FontFaceObject) failed_with_visible_fallback() bool {
+	return face.status_ == .error && !face.rendered_invisible_fallback_
+		&& (face.font_display_ == .swap || face.no_loadable_source_)
+}
+
 // Keep normal cascade equality strict and require a fully settled replacement.
 fn (list &FontCascadeList) keeps_font_geometry(other &FontCascadeList) bool {
 	if other.pending_faces.len != 0 { return false }
 	for pending in list.pending_faces {
 		face := pending.font_face
-		if face == unsafe { nil } || face.status_ != .error || face.font_display_ != .swap
-			|| face.rendered_invisible_fallback_ {
+		if face == unsafe { nil } || !face.failed_with_visible_fallback() {
 			return false
 		}
 	}
@@ -4590,8 +4604,8 @@ fn (mut computer FontComputer) invalidate_font_face_display(face &FontFaceObject
 
 // If the selected range fails, an overlapping range can still supply a
 // replacement. The exact slope and width were checked at cascade creation.
-fn (computer &FontComputer) failed_swap_has_no_alternative(face &FontFaceObject) bool {
-	if face.status_ != .error || face.font_display_ != .swap || face.rendered_invisible_fallback_ {
+fn (computer &FontComputer) visible_failure_has_no_alternative(face &FontFaceObject) bool {
+	if !face.failed_with_visible_fallback() {
 		return false
 	}
 	key := face.matching_key()
@@ -4614,7 +4628,7 @@ fn (mut computer FontComputer) invalidate_selected_font_face_cascades(face &Font
 	mut affected := false
 	mut expired := []string{}
 	mut replacements := []&FontFaceObject{}
-	stable_swap := computer.failed_swap_has_no_alternative(face)
+	stable_swap := computer.visible_failure_has_no_alternative(face)
 	for cache_key, list in computer.computed_font_cache {
 		if list.depends_on_pending_face(face) {
 			// Two adjacent swap faces with identical coverage share the same
@@ -4636,9 +4650,9 @@ fn (mut computer FontComputer) invalidate_selected_font_face_cascades(face &Font
 					continue
 				}
 				final_swap = (voidptr(second) == voidptr(face)
-					&& computer.failed_swap_has_no_alternative(first))
+					&& computer.visible_failure_has_no_alternative(first))
 					|| (voidptr(first) == voidptr(face)
-					&& computer.failed_swap_has_no_alternative(second))
+					&& computer.visible_failure_has_no_alternative(second))
 			}
 			mut invalidated := unsafe { &FontCascadeList(list) }
 			invalidated.computed_cache_current_ = false
@@ -5025,8 +5039,11 @@ fn (mut computer FontComputer) compute_font_for_style_values_impl(font_family []
 			key := face.matching_key()
 			// Weight selection precedes availability. A nearest-weight face
 			// cannot switch weights on failure, and overlapping ranges are
-			// checked by failed_swap_has_no_alternative.
-			if face.font_display_ != .swap || key.slope != slope || key.width != int(variation.width) {
+			// checked by visible_failure_has_no_alternative.
+			// A lone face may turn out to have no usable source. Adjacent
+			// faces still need swap on both to preserve visibility.
+			if (font_list.pending_faces.len == 2 && face.font_display_ != .swap)
+				|| key.slope != slope || key.width != int(variation.width) {
 				font_list.visible_swap_fallback_ = false
 				break
 			}
