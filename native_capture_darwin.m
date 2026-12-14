@@ -2652,6 +2652,7 @@ typedef struct {
 static NativeSVGClipCacheEntry native_svg_clip_cache[NATIVE_SVG_CLIP_CACHE_SIZE];
 static NativeSVGMaskRasterCache native_svg_mask_raster_cache;
 static uint64_t native_svg_mask_frame;
+VOX_NATIVE_STATE VoxMaskPathCache native_mask_paths;
 static uint64_t native_svg_clip_cache_clock;
 static CGContextRef native_svg_clip_build_context;
 static CGImageRef native_svg_clip_image;
@@ -5799,7 +5800,7 @@ void native_add_svg_content_mask_path(const float *data, int segment_count,
 		draw.stroke_width = stroke_width;
 		draw.line_cap = line_cap; draw.line_join = line_join; draw.miter_limit = miter_limit;
 		if (native_raster_svg_mask_path(context, &draw, path,
-			vox_draw_document_path_pixels)) {
+			vox_draw_document_path_pixels, getenv("VOX_DISABLE_MASK_PATH_CACHE") ? NULL : &native_mask_paths)) {
 			CGContextRestoreGState(context);
 			CGPathRelease(path);
 			return;
@@ -5936,6 +5937,7 @@ static CGImageRef native_svg_mask_image_for_placement(CGImageRef image, const in
 }
 
 void native_begin_svg_mask_frame(void) {
+	native_clear_mask_paths(&native_mask_paths);
 	++native_svg_mask_frame;
 }
 

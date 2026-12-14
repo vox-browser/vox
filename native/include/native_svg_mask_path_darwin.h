@@ -4,6 +4,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include "native_graphite_bridge.h"
 
@@ -35,11 +36,76 @@ static CGRect native_svg_mask_path_raster_bounds(CGPathRef outline, const float 
     return bounds;
 }
 
+// Cache only the uncomposited GG image. The caller owns one ring per frame,
+// bounded to 1 MiB of RGBA pixels plus the copied path descriptors.
+enum { VoxMaskPathSlots = 16, VoxMaskPathSegments = 64 };
+typedef struct {
+    VoxGraphitePath draw;
+    float segments[12 * VoxMaskPathSegments];
+    CGImageRef image;
+} VoxMaskPathEntry;
+
+typedef struct {
+    VoxMaskPathEntry entries[VoxMaskPathSlots];
+    unsigned next;
+} VoxMaskPathCache;
+
+static void native_clear_mask_paths(VoxMaskPathCache *cache)
+{
+    for (unsigned i = 0; i < VoxMaskPathSlots; i++) {
+        if (cache->entries[i].image) CGImageRelease(cache->entries[i].image);
+        cache->entries[i].image = NULL;
+    }
+    cache->next = 0;
+}
+
+static CGImageRef native_mask_path_image(VoxMaskPathCache *cache, CGColorSpaceRef space,
+    size_t width, size_t height, VoxGraphitePath *draw, VoxMaskPathRaster raster)
+{
+    if (width > 128 || height > 128 || draw->gradient || draw->stops || !draw->segments
+        || draw->segment_count <= 0 || draw->segment_count > VoxMaskPathSegments) cache = NULL;
+    // Neither address identifies the content. Compare all paint parameters,
+    // including the rebased device matrix, then the serialized segment bytes.
+    VoxGraphitePath key = *draw;
+    key.segments = NULL;
+    size_t bytes = cache ? draw->segment_count * 12 * sizeof(float) : 0;
+    if (cache) {
+        for (unsigned i = 0; i < VoxMaskPathSlots; i++) {
+            VoxMaskPathEntry *entry = &cache->entries[i];
+            if (entry->image && CGImageGetWidth(entry->image) == width
+                && CGImageGetHeight(entry->image) == height
+                && CGImageGetColorSpace(entry->image) == space
+                && !memcmp(&entry->draw, &key, sizeof(key))
+                && !memcmp(entry->segments, draw->segments, bytes)) {
+                if (getenv("VOX_MASK_PATH_TRACE")) fprintf(stderr, "Vox mask path hit\n");
+                return CGImageRetain(entry->image);
+            }
+        }
+    }
+    if (getenv("VOX_MASK_PATH_TRACE")) fprintf(stderr, "Vox mask path raster %zu %zu %d\n",
+        width, height, draw->segment_count);
+    CGContextRef staging = CGBitmapContextCreate(NULL, width, height, 8, width * 4,
+        space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    if (!staging) return NULL;
+    uint8_t *pixels = CGBitmapContextGetData(staging);
+    int drawn = pixels && raster(pixels, (int)width, (int)height, (int)(width * 4), 0, draw);
+    CGImageRef image = drawn ? CGBitmapContextCreateImage(staging) : NULL;
+    CGContextRelease(staging);
+    if (image && cache) {
+        VoxMaskPathEntry *entry = &cache->entries[cache->next++ % VoxMaskPathSlots];
+        if (entry->image) CGImageRelease(entry->image);
+        entry->image = CGImageRetain(image);
+        entry->draw = key;
+        memcpy(entry->segments, draw->segments, bytes);
+    }
+    return image;
+}
+
 // Mask paths use the same V/GG coverage as document SVGs. Quartz still owns
 // the bitmap, its clip and group opacity; publish an uncomposited path image
 // through that context rather than bypassing its graphics state.
 static int native_raster_svg_mask_path(CGContextRef context,
-    const VoxGraphitePath *path, CGPathRef outline, VoxMaskPathRaster raster)
+    const VoxGraphitePath *path, CGPathRef outline, VoxMaskPathRaster raster, VoxMaskPathCache *cache)
 {
     if (!context || !path || !raster || !CGBitmapContextGetData(context)
         || CGBitmapContextGetBitsPerComponent(context) != 8
@@ -61,15 +127,7 @@ static int native_raster_svg_mask_path(CGContextRef context,
     matrix[5] -= bounds.origin.y;
     memcpy(draw.matrix, matrix, sizeof(matrix));
     size_t raster_width = (size_t)bounds.size.width, raster_height = (size_t)bounds.size.height;
-    CGContextRef staging = CGBitmapContextCreate(NULL, raster_width, raster_height, 8, raster_width * 4,
-        space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    uint8_t *pixels = staging ? CGBitmapContextGetData(staging) : NULL;
-    if (!pixels) {
-        if (staging) CGContextRelease(staging);
-        return 0;
-    }
-    int drawn = raster(pixels, (int)raster_width, (int)raster_height, (int)(raster_width * 4), 0, &draw);
-    CGImageRef image = drawn ? CGBitmapContextCreateImage(staging) : NULL;
+    CGImageRef image = native_mask_path_image(cache, space, raster_width, raster_height, &draw, raster);
     if (image) {
         CGContextSaveGState(context);
         CGContextConcatCTM(context, CGAffineTransformInvert(ctm));
@@ -80,7 +138,6 @@ static int native_raster_svg_mask_path(CGContextRef context,
         CGContextRestoreGState(context);
         CGImageRelease(image);
     }
-    CGContextRelease(staging);
     return image != NULL;
 }
 

@@ -93,3 +93,9 @@ fn test_mask_upload_preserves_parent_clip_and_opacity() {
 		}
 	}
 }
+
+fn C.vox_check_mask_cache() int
+
+fn test_mask_path_cache_checks_geometry_matrix_color_size_and_frame() {
+	assert C.vox_check_mask_cache() == 1
+}
