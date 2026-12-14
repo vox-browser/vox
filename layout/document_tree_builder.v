@@ -1908,6 +1908,9 @@ fn node_can_reference_svg_resources(node &Node) bool {
 	return node.is_svg_graphics_box() || node.is_svg_foreign_object_box() || node.is_svg_svg_box()
 }
 
+const retain_svg_pattern_map = os.getenv('VOX_RETAIN_SVG_PATTERN_MAP') == '1'
+const trace_svg_pattern_attachment = os.getenv('VOX_TRACE_SVG_PATTERN_ATTACHMENT') == '1'
+
 // TreeBuilder::update_layout_tree_after_children(): each reference gets its own
 // resource layout subtree because objectBoundingBox units depend on the box
 // which owns that particular reference.
@@ -1916,17 +1919,30 @@ fn attach_referenced_svg_resources_in_subtree(mut node Node, document &dom.Docum
 		attach_referenced_svg_resource(mut node, document, style_computer, mut builder_state, .mask_image, 'mask', .mask)
 		attach_referenced_svg_resource(mut node, document, style_computer, mut builder_state, .clip_path, 'clipPath', .clip_path)
 
-		mut seen_patterns := map[i64]bool{}
-		for property_id in [css.PropertyID.fill, css.PropertyID.stroke] {
-			computed := node.computed_values()
+		// Only stroke can duplicate a previously attached fill. Compare the
+		// resolved content element because different hrefs can share a tile.
+		mut attached := unsafe { &dom.Element(nil) }
+		mut seen_patterns := unsafe { &map[i64]bool(nil) }
+		if retain_svg_pattern_map {
+			seen_patterns = &map[i64]bool{}
+		}
+		if trace_svg_pattern_attachment && !retain_svg_pattern_map {
+			eprintln('Vox SVG: single pattern slot')
+		}
+		computed := node.computed_values()
+		for property_id in [css.PropertyID.fill, css.PropertyID.stroke]! {
 			fragment := svg_resource_fragment_for_property(computed, property_id) or { continue }
 			target := svg_resource_target_in_tree_scope(node, document, fragment) or { continue }
 			if !target.is_svg_element() || target.local_name() != 'pattern' {
 				continue
 			}
 			content_element := svg_pattern_content_element(target) or { continue }
-			content_id := content_element.as_node().unique_id().value()
-			if !seen_patterns[content_id] && !layout_node_has_dom_ancestor(node, content_element) {
+			duplicate := if retain_svg_pattern_map {
+				(*seen_patterns)[content_element.as_node().unique_id().value()]
+			} else {
+				voidptr(attached) == voidptr(content_element)
+			}
+			if !duplicate && !layout_node_has_dom_ancestor(node, content_element) {
 				if resource := build_layout_box_for_element_with_svg_resource_kind(document, content_element, style_computer, mut builder_state, .pattern) {
 					node.append_child(resource)
 					if owner_dom_node := node.dom_node() {
@@ -1939,7 +1955,11 @@ fn attach_referenced_svg_resources_in_subtree(mut node Node, document &dom.Docum
 							}
 						}
 					}
-					seen_patterns[content_id] = true
+					if retain_svg_pattern_map {
+						(*seen_patterns)[content_element.as_node().unique_id().value()] = true
+					} else {
+						attached = unsafe { content_element }
+					}
 				}
 			}
 		}
