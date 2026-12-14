@@ -1902,3 +1902,56 @@ mismatch and 99 of 100 passing. The screenshot suite exited 1 with the
 same three failures and 8 of 11 passing. Local commands, hashes,
 measurements and exits are in
 `docs/performance/github-libjs-20261214-1903.json`.
+
+### 2026-12-14 19:11 MSK — layout invalidation cleanup
+
+The production build included the working changes committed as
+`f623b9e69` on a dirty checkout at `a041edecd`. V 0.5.3 4f0af06 used
+`-prod -parallel-cc` with 33 units. Executable SHA-256 was
+`4950fd30afdea9d7efe126759a0955618133113538c8ce3f115aba77bc51a3bb`.
+Separate diagnostic loads spent 797 µs in 19 specialized walks and
+995 µs in 19 generic walks. Each trace had one offsetWidth pass. The
+default recorded LibJS generation 1034 without a JavaScriptCore context
+or persistent cache hits.
+
+Seven alternating pairs used the same frozen 1024×768 windowed 2×
+launch-to-PNG workload and fresh profiles. The default ran first in odd
+pairs. The control used `VOX_RETAIN_LAYOUT_FLAG_WALK=1`. All 14 PNGs
+matched the previous 2× hash. Browser and guard exits were zero.
+
+| Walk | Times (ms) | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Specialized | 2443, 2963, 3066, 3147, 3124, 3080, 2851 | 3066 | 32,575,057,709 |
+| Generic | 2935, 2774, 3101, 3144, 2844, 3242, 2919 | 2935 | 32,604,465,991 |
+
+The default won pairs 1, 3, 6 and 7. Median time increased 4.5% and
+observed instructions fell 0.09%. Pair 5 replayed 163 requests for the
+default and all other trials replayed 159. Load ranged from 11.0 to 11.6
+on 18 logical CPUs with concurrent compilation. The cleanup time was
+too small to explain the page timing variation.
+
+The separate 1× diagnostic took 3864 ms for Vox through audit and exit
+and 2451 ms for Brave through CDP PNG delivery before audit and exit.
+Observed process-tree lower bounds were 32,452,222,623 and 21,366,602,296
+instructions with one and three missing final samples respectively,
+including Brave's root. Both browsers passed content checks and exited
+zero. Vox differed from its reference by 62,776 pixels and Brave by
+76,857. Driver and guard exited 1. This invalidates acceptance.
+
+Live GitHub with a fresh profile and HTTP cache ran LibJS generation
+878 with 80 modules, zero persistent cache hits, no JavaScriptCore context
+and no reported errors. The audit found 35 rows, 54 commit links, latest
+commit and README. Browser and guard exited zero. The focused DOM test
+passed with default GC and `-gc none`. With `-gc none` the layout bridge
+suite exited 1 on both paths with the same accessible-name assertion
+at line 176 and missing target style at line 429.
+
+The shared executable changed during the subsequent smoke suite. Its
+result was discarded. The pinned rerun on
+`c411d0dd96fa449bc58682469958ab629aeaf3c4d8de5eaa77b42d642d348968`
+exited 1 with 8 of 11 passing. The existing inline-node, ordered-list
+and text-decorations differences were 6106, 2345 and 9976 pixels.
+Only 28 of the 62,776 GitHub Vox differences were in the first 192
+rows of pixels. The original references and thresholds remain unchanged.
+Local commands, receipts and measurements are in
+`docs/performance/github-libjs-20261214-1911.json`.
