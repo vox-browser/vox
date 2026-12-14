@@ -7,6 +7,7 @@ import dom
 import html
 import os
 import platform
+import strings
 import x.json2
 
 // Sibling and child navigations, and childNodes lists, answered for scripts
@@ -95,7 +96,11 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 		limit := if value.len > 0 { value.int() } else { 0 }
 		mut reply := binding.begin_node_query_reply()
 		defer { reply.leave() }
-		mut nodes := []json2.Any{cap: if limit > 0 && limit < root.children.len { limit } else { root.children.len }}
+		count := if limit > 0 && limit < root.children.len { limit } else { root.children.len }
+		if !retain_child_reply_graphs {
+			return binding.encode_child_reply(root, count)
+		}
+		mut nodes := []json2.Any{cap: count}
 		for child in root.children {
 			if limit > 0 && nodes.len >= limit { break }
 			nodes << binding.node_state(child)
@@ -237,4 +242,79 @@ for(const [name,value] of Object.entries({
  hasChildNodes(){__compactNodeState(this);return this.firstChild!==null;}
 }))if(!Object.prototype.hasOwnProperty.call(Node.prototype,name))Object.defineProperty(Node.prototype,name,{value,writable:true,enumerable:true,configurable:true});
 ' + compact_child_node_bootstrap() + compact_fragment_elements_bootstrap() + compact_create_comment_bootstrap() + compact_parent_node_bootstrap() + compact_shadow_root_bootstrap() + compact_selector_matches_bootstrap() + compact_selector_first_bootstrap()
+}
+
+const retain_child_reply_graphs = os.getenv('VOX_RETAIN_CHILD_REPLY_GRAPHS') == '1'
+const child_reply_diagnostics = os.getenv('VOX_CHILD_REPLY_DIAGNOSTICS') == '1'
+
+// The navigation prefetch often returns just one previously unseen element.
+// Write ordinary numbered elements into the reply without building a second
+// tree of maps. Special elements and new bridge identities use node_state.
+fn (mut binding CompactElementQueryBinding) encode_child_reply(root &dom.Node, count int) string {
+	if count == 0 { return '[]' }
+	mut out := strings.new_builder(512)
+	out.write_u8(`[`)
+	for index in 0 .. count {
+		if index > 0 { out.write_u8(`,`) }
+		child := root.children[index]
+		if element := child.as_element() {
+			if key := binding.keys[voidptr(element)] {
+				if key.starts_with('__element_') && !binding.materialized[key]
+					&& voidptr(element.document()) == voidptr(binding.document)
+					&& element.local_name() !in ['img', 'input', 'textarea', 'select', 'option', 'video']
+					&& element.custom_element_is_value() == none {
+					mut retained := platform.enter_retained_allocations()
+					binding.materialized[key] = true
+					retained.finish()
+					parent_key := if parent := element.as_node().parent_element() {
+						binding.keys[voidptr(parent)] or { '' }
+					} else { '' }
+					write_child_element_reply(mut out, element, key, parent_key)
+					if child_reply_diagnostics { eprintln('Vox direct child element reply') }
+					continue
+				}
+			}
+		}
+		browserjs.write_compact_json_any(mut out, binding.node_state(child))
+	}
+	out.write_u8(`]`)
+	return out.str()
+}
+
+// Match javascript_initial_element_state(native_parent=true) in bytewise
+// key order, including the original attribute record order and escaping.
+fn write_child_element_reply(mut out strings.Builder, element &dom.Element, key string, parent_key string) {
+	out.write_string('{"attributeRecords":')
+	browserjs.write_compact_attribute_records_json(mut out, element)
+	out.write_string(',"attributes":')
+	browserjs.write_compact_attributes_json(mut out, element)
+	out.write_string(',"bridgeKey":')
+	browserjs.write_compact_json_string(mut out, key)
+	out.write_string(',"className":')
+	browserjs.write_compact_json_string(mut out, element.get_attribute_value('class'))
+	out.write_string(',"disabled":')
+	out.write_string(if element.has_attribute('disabled') { 'true' } else { 'false' })
+	out.write_string(',"elementIndex":')
+	out.write_decimal(i64(key['__element_'.len..].int()))
+	out.write_string(',"hasChildren":')
+	out.write_string(if element.as_node().has_children() { 'true' } else { 'false' })
+	out.write_string(',"height":')
+	browserjs.write_compact_json_string(mut out, element.get_attribute_value('height'))
+	out.write_string(',"id":')
+	browserjs.write_compact_json_string(mut out, element.get_attribute_value('id'))
+	out.write_string(',"namespaceURI":')
+	browserjs.write_compact_json_string(mut out, element.namespace_uri() or { '' })
+	out.write_string(',"nativeParent":true,"onclick":')
+	browserjs.write_compact_json_string(mut out, element.get_attribute_value('onclick'))
+	out.write_string(',"parentKey":')
+	browserjs.write_compact_json_string(mut out, parent_key)
+	out.write_string(',"src":')
+	browserjs.write_compact_json_string(mut out, element.get_attribute_value('src'))
+	out.write_string(',"styleText":')
+	browserjs.write_compact_json_string(mut out, element.get_attribute_value('style'))
+	out.write_string(',"tagName":')
+	browserjs.write_compact_json_string(mut out, if element.prefix() != none { element.qualified_name_str() } else { element.local_name() })
+	out.write_string(',"width":')
+	browserjs.write_compact_json_string(mut out, element.get_attribute_value('width'))
+	out.write_u8(`}`)
 }

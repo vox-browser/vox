@@ -164,3 +164,21 @@ fn test_native_collection_reply_bytes_retire_after_the_javascript_copy() {
 		println('Collection reply loop: candidate=${candidate} control=${control} reply_length=${reply_length}')
 	}
 }
+
+fn test_navigation_child_reply_matches_node_state_before_and_after_materialization() {
+	mut document := html.parse_document('<!doctype html><main><div class="alpha" id="λ" disabled onclick="&quot;" style="color:red" width="9" height="7" src="a&amp;b">nested</div>text<!--anchor--><svg viewBox="0 0 1 1" xmlns:xlink="http://www.w3.org/1999/xlink"></svg><input checked value="yes"><textarea>value</textarea><span></span></main>')
+	defer { document.finalize() }
+	elements := css.query_selector_all(document.as_node(), '*')
+	root := css.query_selector_all(document.as_node(), 'main')[0].as_node()
+	mut control := serialization_test_binding(document, elements)
+	mut candidate := serialization_test_binding(document, elements)
+	for count in [0, 1, root.children.len, root.children.len] {
+		mut states := []json2.Any{}
+		for child in root.children[..count] {
+			states << control.node_state(child)
+		}
+		expected := browserjs.encode_compact_json(json2.Any(states))
+		actual := candidate.encode_child_reply(root, count)
+		assert actual == expected
+	}
+}
