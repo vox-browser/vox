@@ -970,3 +970,22 @@ a final root sample. The separate live check passed with LibJS generation
 reported errors and no JavaScriptCore context. Browser and guard exited
 zero. These measurements predate the default change. Raw records are in
 the local 1533 receipt above.
+
+After `3b3f39f93` made the experiment opt-in, V 0.5.3 `4f0af06` passed
+the direct string tests with and without the switch under default GC and
+`-gc none`. The shared parallel production executable
+`038049ad4def79b28b604afb0838798dfc10dcd8338d2a4ee994b687d5ddc2d8`
+recorded LibJS generation 1039, zero persistent native cache hits, 38,671
+guarded flags reads and zero direct includes calls in a separate replay.
+
+The final 1× diagnostic recorded 3674 ms for Vox and 2350 ms for Brave
+with the same asymmetric launch endpoints. Observed instruction lower
+bounds were 33,899,664,901 and 19,059,626,328. Brave lacked a final root
+sample. Both browser exits were zero and both text audits passed. The
+original pixel checks failed again by 62,776 and 76,857 pixels. Driver
+and guard exited 1. No qualifying comparison was obtained.
+
+A live check of this build recorded LibJS generation 877 with 80 modules,
+no JavaScriptCore context, zero reported errors, 35 rows, latest commit,
+README and 54 commit links. Browser and guard exited zero. This checks
+functionality only. The local 1533 receipt includes these runs.
