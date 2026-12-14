@@ -46,12 +46,21 @@ $if test {
 	}
 }
 
+const retain_initial_attribute_scans = os.getenv('VOX_RETAIN_INITIAL_ATTRIBUTE_SCANS') == '1'
+
+// These fixed keys are already lowercase. The qualified-name map preserves
+// the first matching attribute, just like get_attribute on HTML and SVG.
+@[inline]
+fn compact_initial_attribute(element &dom.Element, attributes map[string]json2.Any, name string) json2.Any {
+	if retain_initial_attribute_scans { return json2.Any(element.get_attribute_value(name)) }
+	return attributes[name] or { json2.Any('') }
+}
+
 fn javascript_initial_element_state(element &dom.Element, bridge_key string, element_index int,
 	parent_key string, current_url string, native_parent bool) map[string]json2.Any {
-	id := element.get_attribute_value('id')
 	attribute_records, attributes := browserjs.compact_attribute_state(element)
 	mut state := {
-		'id':               json2.Any(id)
+		'id':               compact_initial_attribute(element, attributes, 'id')
 		'bridgeKey':        json2.Any(bridge_key)
 		'elementIndex':     json2.Any(element_index)
 		// A prefixed element reports its qualified name, as created ones do.
@@ -59,14 +68,14 @@ fn javascript_initial_element_state(element &dom.Element, bridge_key string, ele
 		'namespaceURI':     json2.Any(element.namespace_uri() or { '' })
 		'attributes':       json2.Any(attributes)
 		'attributeRecords': json2.Any(attribute_records)
-		'src':              json2.Any(element.get_attribute_value('src'))
-		'width':            json2.Any(element.get_attribute_value('width'))
-		'height':           json2.Any(element.get_attribute_value('height'))
-		'className':        json2.Any(element.get_attribute_value('class'))
-		'styleText':        json2.Any(element.get_attribute_value('style'))
-		'onclick':          json2.Any(element.get_attribute_value('onclick'))
+		'src':              compact_initial_attribute(element, attributes, 'src')
+		'width':            compact_initial_attribute(element, attributes, 'width')
+		'height':           compact_initial_attribute(element, attributes, 'height')
+		'className':        compact_initial_attribute(element, attributes, 'class')
+		'styleText':        compact_initial_attribute(element, attributes, 'style')
+		'onclick':          compact_initial_attribute(element, attributes, 'onclick')
 		'hasChildren':      json2.Any(element.as_node().has_children())
-		'disabled':         json2.Any(element.has_attribute('disabled'))
+		'disabled':         json2.Any(if retain_initial_attribute_scans { element.has_attribute('disabled') } else { 'disabled' in attributes })
 		'parentKey':        json2.Any(parent_key)
 	}
 	if element.custom_element_is_value() != none { state['customizedBuiltIn'] = json2.Any(true) }

@@ -226,8 +226,16 @@ fn (binding &CompactElementQueryBinding) initial_element_state(element &dom.Elem
 		''
 	}
 	index := if key.starts_with('__element_') { key['__element_'.len..].int() } else { -1 }
-	mut state := javascript_initial_element_state(element, key, index, parent_key,
-		element.document().url.serialize(), true)
+	if compact_query_diagnostics {
+		eprintln('VOX_COMPACT_INITIAL reuse=${!retain_initial_attribute_scans} image=${element.local_name() == 'img'}')
+	}
+	// Only image completion resolves a URL while building an element record.
+	base := if retain_initial_attribute_scans || element.local_name() == 'img' {
+		element.document().url.serialize()
+	} else {
+		''
+	}
+	mut state := javascript_initial_element_state(element, key, index, parent_key, base, true)
 	if voidptr(element.document()) != voidptr(binding.document) {
 		state['ownerDocumentKey'] = json2.Any('__document_${element.document().as_node().unique_id()}')
 	}
