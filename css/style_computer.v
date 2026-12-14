@@ -1226,17 +1226,6 @@ fn (s &StyleComputer) recompute_style_with_ancestor_filter(mut abstract_element 
 			css_style_scope_for(pseudo_abstract).has_indexed_candidate_rule_for_pseudo_element(pseudo_abstract, css_pseudo_element)
 		}
 		if !retain_repeated_pseudo_candidate_preflight && !has_candidate && old_record == none { continue }
-		// During a top-down walk the local rule cache and ancestor filter
-		// are already current. An absent pseudo has no stored style or
-		// custom properties to clear. Keep host-backed pseudos on their
-		// special computation path and existing records on invalidation.
-		if has_candidate && old_record == none && ancestors_seeded && use_local_pseudo_scope
-			&& pseudo_element in [.before, .after] && !retain_late_pseudo_content_check
-			&& element.associated_shadow_host_pseudo_element() == none
-			&& pseudo_scope.generated_pseudo_has_no_content_candidates(pseudo_abstract, s) {
-			if trace_early_pseudo_content { eprintln('Vox early pseudo content miss') }
-			continue
-		}
 		mut old_pseudo_style := ?&ComputedProperties(none)
 		if previous := old_record {
 			if old_dom_pseudo_style := previous.computed_properties() {

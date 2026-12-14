@@ -4,8 +4,6 @@ module css
 import dom
 import os
 
-const retain_late_pseudo_content_check = os.getenv('VOX_RETAIN_LATE_PSEUDO_CONTENT_CHECK') == '1'
-const trace_early_pseudo_content = os.getenv('VOX_TRACE_EARLY_PSEUDO_CONTENT') == '1'
 const retain_generated_pseudo_attribute_candidates = os.getenv('VOX_RETAIN_GENERATED_PSEUDO_ATTRIBUTE_CANDIDATES') == '1'
 const disable_generated_pseudo_content_candidates = os.getenv('VOX_DISABLE_GENERATED_PSEUDO_CONTENT_CANDIDATES') != ''
 const generated_pseudo_content_diagnostics = os.getenv('VOX_GENERATED_PSEUDO_CONTENT_DIAGNOSTICS') != ''
