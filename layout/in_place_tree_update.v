@@ -66,6 +66,30 @@ pub fn in_place_tree_update_statistics() (u64, u64) {
 	return in_place_tree_update_counts[0], in_place_tree_update_counts[1]
 }
 
+const disable_in_place_shadow_text = os.getenv('VOX_DISABLE_IN_PLACE_SHADOW_TEXT') != ''
+
+// Rebuild text-only custom elements as a unit. A plain span can wrap
+// shadow text, but no slots or nested hosts may distribute other boxes.
+fn in_place_shadow_text_host(element &dom.Element) bool {
+	if disable_in_place_shadow_text || !element.is_html_element()
+		|| !element.local_name().contains('-') { return false }
+	shadow := element.shadow_root() or { return false }
+	for child in element.as_node().children {
+		if !child.is_text() { return false }
+	}
+	shadow_node := unsafe { &dom.Node(shadow) }
+	for child in shadow_node.children {
+		if child.is_text() { continue }
+		wrapper := child.as_element() or { return false }
+		if !wrapper.is_html_element() || wrapper.local_name() != 'span'
+			|| wrapper.shadow_root() != none || wrapper.rendered_in_top_layer() { return false }
+		for text in child.children {
+			if !text.is_text() { return false }
+		}
+	}
+	return true
+}
+
 // One flagged element's box with its new child list.
 struct InPlaceChildList {
 	parent   &Node
@@ -79,6 +103,7 @@ struct InPlaceChildList {
 	unrendered []&dom.Element
 	// Elements that became display: contents, whose own box was dropped.
 	unboxed []&dom.Element
+	hidden_light_text []&dom.Node
 }
 
 struct InPlaceTreeUpdate {
@@ -243,6 +268,7 @@ fn (mut update InPlaceTreeUpdate) plan_branch(node &dom.Node) InPlacePlan {
 			// A changed <use> instance: the SVG viewport around it is built
 			// again by its parent's list (in_place_svg_is_closed).
 			if element.is_svg_element() && !disable_in_place_svg_use { return .escalate }
+			if !disable_in_place_escalation && in_place_shadow_text_host(element) { return .escalate }
 			update.decline('shadow-host')
 			return .declined
 		}
@@ -560,6 +586,7 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 	mut children := before.clone()
 	mut added := []&Node{}
 	mut unrendered := []&dom.Element{}
+	mut hidden_light_text := []&dom.Node{}
 	mut kept := map[u64]bool{}
 	mut child_nodes := []&dom.Node{cap: node.children.len}
 	mut unboxed := []&dom.Element{}
@@ -640,7 +667,13 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 				}
 			}
 		}
-		if child_element.shadow_root() != none { return update.decline('shadow-child') }
+		if child_element.shadow_root() != none {
+			if !in_place_shadow_text_host(child_element) { return update.decline('shadow-child') }
+			hidden_light_text << child.children
+			if in_place_tree_update_diagnostics {
+				eprintln('VOX_IN_PLACE_TREE_UPDATE shadow_text=${child_element.local_name()}')
+			}
+		}
 		rebuild_reason := if in_place_tree_update_diagnostics {
 			in_place_rebuild_reason(child, child_style, existing[key] or { unsafe { nil } },
 				update.forced[key])
@@ -710,6 +743,7 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 		added:      added
 		unrendered: unrendered
 		unboxed:    unboxed
+		hidden_light_text: hidden_light_text
 	}
 	return true
 }
@@ -1052,6 +1086,11 @@ fn (mut update InPlaceTreeUpdate) apply(previous &DocumentLayoutResult) {
 		for element in list.unboxed {
 			mut element_node := unsafe { &dom.Node(element.as_node()) }
 			element_node.clear_layout_node_and_paintable()
+		}
+		// Only detach the now hidden light text once every list was accepted.
+		for light in list.hidden_light_text {
+			mut text := unsafe { &dom.Node(light) }
+			text.clear_layout_node_and_paintable()
 		}
 		for element in list.unrendered {
 			element.as_node().for_each_shadow_including_inclusive_descendant(fn (node &dom.Node) dom.TraversalDecision {
