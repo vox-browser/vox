@@ -863,6 +863,9 @@ fn (n &Node) is_root_element() bool {
 	return element.is_html_element() && element.local_name() == 'html'
 }
 
+const retain_positioning_checks = os.getenv('VOX_RETAIN_POSITIONING_CHECKS') == '1'
+const trace_positioning_checks = os.getenv('VOX_TRACE_POSITIONING_CHECKS') == '1'
+
 // https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_positioned_layout/Stacking_context
 pub fn (n &Node) establishes_stacking_context() bool {
 	if !n.has_style() || n.is_svg_box() {
@@ -881,6 +884,14 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	}
 	if position == .fixed || position == .sticky || will_change.has_property(.position) {
 		return true
+	}
+	// A z-index can also apply via a flex or grid parent. Keep that check
+	// and all non-default positioning effects on the general path.
+	if !retain_positioning_checks && !has_z_index && computed.has_initial_positioning_effects() {
+		if trace_positioning_checks { eprintln('Vox initial positioning effects: stacking') }
+		return n.is_svg_foreign_object_box() || computed.isolation() == .isolate
+			|| computed.mix_blend_mode() != .normal || computed.view_transition_name() != none
+			|| computed.opacity() < 1.0
 	}
 	if (computed.transformations().len > 0
 		|| will_change.has_property(.transform)
@@ -941,39 +952,7 @@ pub fn (n &Node) computed_values_establish_absolute_positioning_containing_block
 	if computed.position() != .static_ || will_change.has_property(.position) {
 		return true
 	}
-	if (computed.transformations().len > 0
-		|| will_change.has_property(.transform)
-		|| computed.translate() != none || will_change.has_property(.translate)
-		|| computed.rotate() != none || will_change.has_property(.rotate)
-		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
-		return true
-	}
-	if (computed.perspective() != none || will_change.has_property(.perspective))
-		&& n.is_transformable() {
-		return true
-	}
-	if (computed.filter().has_filters() || will_change.has_property(.filter))
-		&& !n.is_root_element() {
-		return true
-	}
-	if (computed.backdrop_filter().has_filters()
-		|| will_change.has_property(.backdrop_filter)) && !n.is_root_element() {
-		return true
-	}
-	if n.has_layout_or_paint_containment(computed)
-		|| will_change.has_property(.contain) {
-		return true
-	}
-	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
-		&& n.is_transformable() {
-		return true
-	}
-	if (computed.backface_visibility() == .hidden
-		|| will_change.has_property(.backface_visibility)) && n.is_transformable()
-		&& n.participates_in_a_3d_rendering_context() {
-		return true
-	}
-	return false
+	return n.positioning_effects_establish_containing_block(computed, will_change)
 }
 
 pub fn (n &Node) establishes_an_absolute_positioning_containing_block() bool {
@@ -1000,6 +979,14 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 	}
 	computed := n.computed_values()
 	will_change := computed.will_change()
+	return n.positioning_effects_establish_containing_block(computed, will_change)
+}
+
+fn (n &Node) positioning_effects_establish_containing_block(computed &css.ComputedValues, will_change css.WillChange) bool {
+	if !retain_positioning_checks && computed.has_initial_positioning_effects() {
+		if trace_positioning_checks { eprintln('Vox initial positioning effects: containing block') }
+		return false
+	}
 	if (computed.transformations().len > 0
 		|| will_change.has_property(.transform)
 		|| computed.translate() != none || will_change.has_property(.translate)
