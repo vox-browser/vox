@@ -63,3 +63,26 @@ fn test_lexer_lookahead_respects_regex_reinterpretation_and_comment_mode() {
 	comments.disallow_html_comments()
 	assert comments.next().token_type == .less_than
 }
+
+fn test_short_tokens_match_general_scanner_including_trivia_and_lookahead() {
+	for source in ['(a,b)=>{x:[y];~z}', 'a0;_x;$;xé;a𐐀;y', 'a\r\n b/*c*/;d',
+		r'a\u0062;\u0061;#x', '/a/g;/a/ig;x', r'`a${{x:y}}`', 'a', 'a\x00b'] {
+		units := utf16(source)
+		mut actual := Lexer.new(units, 3, 7)
+		mut oracle := Lexer.new(units, 3, 7)
+		for {
+			expected := oracle.lex_general_token()
+			assert actual.peek().token_type == expected.token_type
+			token := actual.next()
+			assert token.token_type == expected.token_type, source
+			assert token.trivia_start == expected.trivia_start
+			assert token.trivia_len == expected.trivia_len
+			assert token.trivia_has_line_terminator == expected.trivia_has_line_terminator
+			assert token.value_start == expected.value_start && token.value_len == expected.value_len
+			assert token.line_number == expected.line_number && token.line_column == expected.line_column
+			assert actual.position == oracle.position && actual.current_code_unit == oracle.current_code_unit
+			assert actual.eof == oracle.eof
+			if expected.token_type == .eof { break }
+		}
+	}
+}

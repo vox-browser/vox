@@ -1047,7 +1047,44 @@ fn (mut l Lexer) peek() Token {
 	return token
 }
 
+const general_token_scan = os.getenv('VOX_LIBJS_GENERAL_TOKEN_SCAN') == '1'
+const short_token_diagnostics = os.getenv('VOX_LIBJS_SHORT_TOKEN_DIAGNOSTICS') == '1'
+
+// Outside templates these punctuators never extend, and no keyword is
+// one letter long. Escapes and non-ASCII tails need the full scanner.
+@[inline]
+fn (l &Lexer) short_token_type() TokenType {
+	unit := l.current_code_unit
+	if lex_single_only_punctuator(unit) { return single_char_token(unit) }
+	if !(lex_is_ascii_alpha(u32(unit)) || unit == u16(`_`) || unit == u16(`$`))
+		|| l.current_token_type == .regex_literal { return .invalid }
+	if l.position < l.source.len {
+		tail := unsafe { l.source[l.position] }
+		if tail >= ascii_identifier_tail.len || tail == u16(`\\`)
+			|| unsafe { ascii_identifier_tail.str[tail] } == `1` { return .invalid }
+	}
+	return .identifier
+}
+
 fn (mut l Lexer) lex_token() Token {
+	if !general_token_scan && l.template_states.len == 0 {
+		kind := l.short_token_type()
+		if kind != .invalid {
+			start := u32(l.position - 1)
+			column := l.line_column
+			l.consume_ascii_code_units(1)
+			l.current_token_type = kind
+			if short_token_diagnostics && start < 32 {
+				eprintln('VOX_SHORT_TOKEN kind=${kind} offset=${start}')
+			}
+			return Token{token_type: kind, trivia_start: start, value_start: start, value_len: 1,
+				line_number: l.line_number, line_column: column}
+		}
+	}
+	return l.lex_general_token()
+}
+
+fn (mut l Lexer) lex_general_token() Token {
 	trivia_start := l.position
 	trivia_first := l.current_code_unit
 	trivia_line := l.line_number
