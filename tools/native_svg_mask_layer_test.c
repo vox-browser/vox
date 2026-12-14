@@ -308,10 +308,29 @@ static void check_mask_path_raster_bounds(void)
     }
 }
 
+static void check_mask_fill_extent(void)
+{
+    float segments[3][12] = {{0, 0, 0}, {3, 0, 30, 48, 0, 48, 30}, {5}};
+    VoxGraphitePath path = {.segments = segments[0], .segment_count = 3};
+    float matrix[9] = {1.5, 0, 2.25, 0, 1.5, 3.5, 0, 0, 1};
+    CGRect canvas = CGRectMake(0, 0, 256, 256);
+    assert(CGRectEqualToRect(native_mask_fill_extent(&path, matrix, canvas),
+        CGRectMake(0, 0, 77, 51)));
+    matrix[1] = .25;
+    assert(CGRectEqualToRect(native_mask_fill_extent(&path, matrix, canvas), canvas));
+    matrix[1] = 0;
+    segments[1][0] = 4;
+    assert(CGRectEqualToRect(native_mask_fill_extent(&path, matrix, canvas), canvas));
+    segments[1][0] = 3;
+    segments[1][3] = NAN;
+    assert(CGRectEqualToRect(native_mask_fill_extent(&path, matrix, canvas), canvas));
+}
+
 int main(void)
 {
     check_mask_raster_replacement();
     check_mask_path_raster_bounds();
+    check_mask_fill_extent();
     check_large_alpha_mask_publication();
     for (int content = 0; content < 2; ++content) {
         uint64_t standard = native_svg_mask_cache_key(17, content, 1024, 640, 0, 64, 0, 1);

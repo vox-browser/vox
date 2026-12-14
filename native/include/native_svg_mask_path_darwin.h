@@ -36,6 +36,32 @@ static CGRect native_svg_mask_path_raster_bounds(CGPathRef outline, const float 
     return bounds;
 }
 
+// A filled Bezier stays inside the hull of its endpoints and controls.
+// Keep the device origin fixed so trimming trailing rows and columns does
+// not change subpixel coverage. Leave two pixels for rounding and AA.
+static CGRect native_mask_fill_extent(const VoxGraphitePath *path, const float *m, CGRect canvas)
+{
+    if (!path->segments || path->segment_count <= 0 || path->segments[0] != 0
+        || m[1] != 0 || m[3] != 0 || fabs(m[2]) > 65536 || fabs(m[5]) > 65536)
+        return canvas;
+    double right = 0, bottom = 0;
+    const float *s = path->segments;
+    for (int i = 0; i < path->segment_count; i++, s += 12) {
+        if (s[0] == 5) continue;
+        int points = s[0] == 0 || s[0] == 1 ? 1 : s[0] == 2 ? 2 : s[0] == 3 ? 3 : 0;
+        if (!points) return canvas;
+        for (int j = 1; j <= points * 2; j += 2) {
+            double x = (double)s[j] * m[0] + m[2];
+            double y = (double)s[j + 1] * m[4] + m[5];
+            if (!(fabs(x) <= 65536 && fabs(y) <= 65536)) return canvas;
+            right = fmax(right, x);
+            bottom = fmax(bottom, y);
+        }
+    }
+    return CGRectMake(0, 0, fmin(canvas.size.width, ceil(right) + 2),
+        fmin(canvas.size.height, ceil(bottom) + 2));
+}
+
 // Cache only the uncomposited GG image. The caller owns one ring per frame,
 // bounded to 1 MiB of RGBA pixels plus the copied path descriptors.
 enum { VoxMaskPathSlots = 16, VoxMaskPathSegments = 64 };
@@ -129,6 +155,11 @@ static int native_raster_svg_mask_path(CGContextRef context,
     VoxGraphitePath draw = *path;
     float matrix[9] = {ctm.a, ctm.c, ctm.tx, -ctm.b, -ctm.d, height - ctm.ty, 0, 0, 1};
     if (!path->stroke) bounds = native_svg_mask_path_raster_bounds(outline, matrix, bounds);
+    if (!path->stroke && (width > 128 || height > 128)
+        && bounds.size.width == width && bounds.size.height == height
+        && !getenv("VOX_FULL_MASK_FILL")) {
+        bounds = native_mask_fill_extent(path, matrix, bounds);
+    }
     matrix[2] -= bounds.origin.x;
     matrix[5] -= bounds.origin.y;
     memcpy(draw.matrix, matrix, sizeof(matrix));
