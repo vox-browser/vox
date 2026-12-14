@@ -3759,6 +3759,7 @@ mut:
 	computed_cache_policy_ platform.FontRenderingPolicy
 	computed_cache_current_ bool
 	computed_cache_created_generation_ u64
+	visible_swap_fallback_ bool
 }
 
 // Same-binary control: a device-layout projection of a cascade never counts
@@ -4566,17 +4567,41 @@ fn (mut computer FontComputer) invalidate_font_face_display(face &FontFaceObject
 	computer.invalidate_selected_font_face_cascades(face, key.family_name, 'display invalidation')
 }
 
+// If the selected range fails, an overlapping range can still supply a
+// replacement. The exact slope and width were checked at cascade creation.
+fn (computer &FontComputer) failed_swap_has_no_alternative(face &FontFaceObject) bool {
+	if face.status_ != .error || face.font_display_ != .swap || face.rendered_invisible_fallback_ {
+		return false
+	}
+	key := face.matching_key()
+	prefix := key.family_name.to_lower() + '|'
+	selected := key.id()
+	for id, _ in computer.font_faces {
+		if id == selected || !id.starts_with(prefix) { continue }
+		other := font_face_key_from_id(id)
+		if other.slope == key.slope && other.weight.min <= key.weight.max
+			&& other.weight.max >= key.weight.min {
+			return false
+		}
+	}
+	return true
+}
+
 fn (mut computer FontComputer) invalidate_selected_font_face_cascades(face &FontFaceObject,
 	family_name string, reason string) {
 	computer.environment_generation_++
 	mut affected := false
 	mut expired := []string{}
+	// Always retire the failed face's cache entries. A document walk is
+	// only redundant if every expired cascade already shows its final font.
+	stable_swap := computer.failed_swap_has_no_alternative(face)
 	for cache_key, list in computer.computed_font_cache {
 		if list.depends_on_pending_face(face) {
 			mut invalidated := unsafe { &FontCascadeList(list) }
 			invalidated.computed_cache_current_ = false
 			expired << cache_key
-			affected = true
+			affected = affected || !stable_swap || !list.visible_swap_fallback_
+				|| list.pending_faces.len != 1
 		}
 	}
 	for cache_key in expired { computer.computed_font_cache.delete(cache_key) }
@@ -4934,6 +4959,18 @@ fn (mut computer FontComputer) compute_font_for_style_values_impl(font_family []
 		}
 		computer.append_family_fonts(mut font_list, family_name, weight, slope,
 			font_size_in_pt, variation, font_feature_data)
+	}
+
+	// A pending face by itself suppresses insertion of the default family.
+	// Only an already resolved author or platform family guarantees that
+	// removing it leaves the same list of concrete fonts.
+	if font_list.pending_faces.len == 1 && font_list.fonts.len > 0 {
+		face := font_list.pending_faces[0].font_face
+		if face.font_display_ == .swap {
+			key := face.matching_key()
+			font_list.visible_swap_fallback_ = key.slope == slope && key.width == int(variation.width)
+				&& key.weight.contains_inclusive(weight)
+		}
 	}
 
 	// NB: @font-feature-values can't apply to the default font since it's not loaded from CSS
