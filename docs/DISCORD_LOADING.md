@@ -1376,3 +1376,61 @@ regression of 131 ms. The batches differed substantially, so the
 elapsed gain remains uncertain. All 61 Vox crops matched the previous
 Vox reference. Browser, driver and guard exits were zero. These results
 do not establish live Discord performance or filtering effectiveness.
+
+## Selection ancestor filtering, 2026-12-14
+
+A diagnostic on dirty parallel build `fce99898d` recorded 11,913 style
+construction attempts and 3,142 property computations. During top-down
+style updates, `82ae2e6b1` reuses the populated ancestor filter to skip
+`::selection` candidates whose required ancestors are absent. Unseeded
+and shadow contexts keep the existing check.
+
+Guarded preallocation tests with `-gc none -d vox_js_heap` passed for
+pseudo recomputation, highlight inheritance and pseudo subject indexing.
+The initial regression failed on both paths after directly appending
+a stylesheet. The test now requests a full update for that insertion.
+Class addition and removal pass incrementally (`0ae7137b8`).
+
+The dirty parallel production receipt at `82ae2e6b1` pinned executable
+`04d9f7b8b37677f859f19ffa06f15852bd93d79fbcf56ea0c57f51e1b17e2e42`
+and build inputs
+`f879cc88c60645092bdc9b004917fc1b0538ed4abe25506b5b88afbcb0d5c2ca`.
+Library, fixture and Chrome hashes matched the saved chat table above.
+The trace counted 2,867 skips. Four separate instrumented launches
+used `VOX_RETAIN_SELECTION_ANCESTOR_WALK=1` for controls.
+
+| Path in order | Recursive style instructions | Through capture encoding |
+| --- | ---: | ---: |
+| Control | 2436294267 | 10353979187 |
+| Filter | 2424580888 | 10270730871 |
+| Filter | 2424970591 | 10284478620 |
+| Control | 2430929498 | 10313219098 |
+
+The guarded runs used the same offline saved chat, disabled author scripts,
+unavailable loopback SOCKS, fresh profiles and browser caches, retained OS
+caches and 1280×800 document at 1×. Times span fresh launch through PNG
+modification, including Vox chrome. Same-binary pairs alternated order,
+starting with control in batch one and filter in batch two. Between batches,
+`tools/measure_discord_chat.py` ran `--pairs 7 --require-commit 82ae2e6b1`
+starting with Vox. All times below are uninstrumented milliseconds.
+
+| Batch | Times in pair order | Median |
+| --- | --- | ---: |
+| Control 1 | 1062, 854, 972, 1397, 1196, 1169, 1101, 969, 980, 1064, 1194, 1117 | 1082.5 |
+| Filter 1 | 1074, 927, 1131, 1291, 1156, 1057, 1075, 1074, 995, 1002, 1179, 1170 | 1074.5 |
+| Vox | 1085, 1096, 988, 1143, 1179, 1368, 1213 | 1143 |
+| Chrome 159.0.8154.6 | 1152, 780, 694, 803, 905, 874, 812 | 812 |
+| Control 2 | 1809, 1796, 1865, 1550, 1555, 1786, 1771, 1901, 1389, 1148, 1038, 1046 | 1663 |
+| Filter 2 | 1309, 1585, 1728, 1846, 1619, 1647, 1701, 1819, 1662, 955, 829, 1169 | 1633 |
+
+On 18 CPUs, one-minute loads were 8.99–9.56, 8.99–9.14 and 9.75–16.71
+respectively. The filter won 6 then 8 pairs. Median paired saving was
+33 ms, mean 30.375 ms and worst regression 296 ms. The load shift and
+first batch's 4.67 ms mean regression make elapsed gains uncertain.
+Recursive style instructions fell about 0.36% on average.
+
+Chrome won six pairs and recorded 723 sheets and 20 message bodies
+each time, with three distinct PNGs. All 61 Vox document crops matched
+the prior Vox reference. All benchmark browser, driver and guard exits
+were zero. These static results leave live performance and ad blocking
+unverified.
