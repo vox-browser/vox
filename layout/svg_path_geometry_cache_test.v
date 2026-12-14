@@ -131,3 +131,34 @@ fn test_committed_svg_replay_borrows_the_immutable_cached_path() {
 	assert restored.rare_?.has_transient_svg_path()
 	assert source.computed_svg_path()?.serialize() == 'M 1 2 L 11 12'
 }
+
+fn test_repeated_svg_icons_share_only_immutable_geometry_across_probes() {
+	mut owner := platform.new_retained_arena('repeated SVG paths')
+	mut document_scope := owner.enter()
+	document := html.parse_document('<!doctype html><svg><path d="M1 2L11 12"/><path stroke="red" stroke-width="5" transform="scale(2)" d="M1 2L11 12"/></svg>')
+	root := build_layout_tree(document) or { panic('missing layout tree') }
+	first := svg_cache_test_path(root)
+	parent := first.parent() or { panic('missing parent') }
+	second := parent.children().last()
+	assert voidptr(first) != voidptr(second)
+	mut state := LayoutState.new()
+	state.enable_measurement_chunk_pool()
+	state.measurement_chunk_pool_.scratch_enabled_ = true
+	mut probe := platform.begin_thread_scratch('SVG geometry probe')
+	a := svg_path_geometry_for_pass(first, state.measurement_chunk_pool_)
+	probe.finish()
+	b := svg_path_geometry_for_pass(second, state.measurement_chunk_pool_)
+	assert (voidptr(a) == voidptr(b)) == !separate_svg_geometry
+	mut style := css.ComputedProperties.new()
+	style.set_property_without_modifying_flags(.d, &dom.StyleValue{ css_text: 'path("M 3 4 L 5 6")' })
+	mut styled := unsafe { &NodeWithStyle(second) }
+	styled.apply_style(style)
+	changed := svg_path_geometry_for_pass(second, state.measurement_chunk_pool_)
+	state.release_measurement_chunk_pool()
+	assert voidptr(a) == voidptr(cached_svg_path_geometry(first))
+	assert a.path.serialize() == 'M 1 2 L 11 12'
+	assert b.bounds.width == 10
+	assert changed.path.serialize() == 'M 3 4 L 5 6'
+	document_scope.finish()
+	owner.release()
+}

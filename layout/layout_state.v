@@ -1132,6 +1132,7 @@ mut:
 	intrinsic_seed_tree_revision_ u64
 	intrinsic_seed_paths_ map[u32][]&NodeWithStyle
 	intrinsic_seed_path_cost_ int
+	svg_paths_ map[string]&CachedSVGPathGeometry
 	inline_measurements_ map[u64][]&InlineMeasurementLayout
 	previous_inline_measurements_ map[u64]&RetainedInlineLayout
 	grid_measurements_ map[u64][]&GridMeasurementLayout
@@ -1177,6 +1178,7 @@ fn (mut pool MeasurementUsedValuesChunkPool) release() {
 	pool.intrinsic_seed_stamps_ = []u32{}
 	pool.intrinsic_seed_order_ = unsafe { nil }
 	pool.intrinsic_seed_paths_ = map[u32][]&NodeWithStyle{}
+	pool.svg_paths_ = map[string]&CachedSVGPathGeometry{}
 	pool.inline_measurements_ = map[u64][]&InlineMeasurementLayout{}
 	pool.previous_inline_measurements_ = map[u64]&RetainedInlineLayout{}
 	pool.grid_measurements_ = map[u64][]&GridMeasurementLayout{}
