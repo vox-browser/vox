@@ -37,6 +37,7 @@ fn browser_form_document_resource(submission html.FormSubmission) html.DocumentR
 // A form POST retains its body and MIME boundary through the Fetch pipeline.
 fn submit_browser_form(element &dom.Element, target string, submission html.FormSubmission, engine browserjs.Engine) ! {
 	document := element.document()
+	capture_password_from_form_submission(document, submission)
 	host := document.navigable() or { return }
 	if host.html_model_handle_ == unsafe { nil } { return }
 	mut model := unsafe { &html.NavigableModel(host.html_model_handle_) }

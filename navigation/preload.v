@@ -317,5 +317,7 @@ fn (mut app BrowserApp) install_compact_navigation_handler() {
 fn (mut app BrowserApp) poll_native_navigation() {
 	destination := app.pending_native_navigation or { return }
 	app.pending_native_navigation = none
+	// The login form and its values still belong to the outgoing document.
+	app.capture_password_from_native_navigation(destination)
 	app.navigate(destination, true)
 }
