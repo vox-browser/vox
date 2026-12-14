@@ -1103,15 +1103,9 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 	subgridded_columns := if transpose { physical_subgridded_rows } else { physical_subgridded_columns }
 	subgridded_rows := if transpose { physical_subgridded_columns } else { physical_subgridded_rows }
 
-	items := ordered_grid_items(container)
-	if !disable_sequential_grid_placement && !subgridded_columns && !subgridded_rows
-		&& !container.display().is_grid_lanes_inside() && items.len > 0 {
-		if result := sequential_grid_placement(items, column_lines.len, transpose) {
-			return result
-		}
-	}
 	mut placements := []GridItemPlacement{}
 	mut occupied := map[u64]bool{}
+	items := ordered_grid_items(container)
 	inputs := GridPlacementInputs{container: container, transpose: transpose, column_lines: column_lines,
 		row_lines: row_lines, subgridded_columns: subgridded_columns, subgridded_rows: subgridded_rows}
 	mut requests := []GridPlacementRequest{cap: if reuse_grid_item_placement_requests { items.len } else { 0 }}
