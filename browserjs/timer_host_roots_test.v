@@ -113,3 +113,30 @@ setTimeout(recordTimerArguments, 60000, undefined);
 	assert runtime.protected_values_.len == baseline
 	assert host.ids.len == 0
 }
+
+fn test_timer_empty_arguments_preserve_repeat_flag_and_explicit_undefined() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	baseline := runtime.protected_values_.len
+	runtime.evaluate_host(r'
+globalThis.timerCalls = {once:0,repeat:0,explicit:0};
+setTimeout(function(){ if(arguments.length===0) timerCalls.once++ },60000);
+const repeating = setInterval(function(){
+  if(arguments.length===0) timerCalls.repeat++;
+  if(timerCalls.repeat===2) clearInterval(repeating);
+},60000);
+setTimeout(function(arg){ if(arguments.length===1 && arg===undefined) timerCalls.explicit++ },60000,undefined);
+')!
+	now := highresolutiontime.unsafe_shared_current_time()
+	scope.process_timers(now + 60001)
+	assert runtime.evaluate_host('JSON.stringify(timerCalls)')! == '{"once":1,"repeat":1,"explicit":1}'
+	assert scope.active_timer_count() == 1
+	scope.process_timers(now + 120002)
+	assert runtime.evaluate_host('timerCalls.repeat')! == '2'
+	assert scope.active_timer_count() == 0 && host.ids.len == 0
+	assert runtime.protected_values_.len == baseline
+	assert scope.reported_errors().len == 0
+}
