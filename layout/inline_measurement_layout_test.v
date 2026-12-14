@@ -419,3 +419,25 @@ fn test_closed_inline_measurement_reuses_modes_and_unused_available_height() {
 		}
 	}
 }
+
+fn test_inline_measurement_keeps_collected_metadata_and_owns_rendering_text() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	container := measurement_inline_fixture(document, '')
+	mut inputs := []RetainedInlineInput{}
+	assert collect_inline_inputs_with_measurement_roots(unsafe { &Node(container) }, true,
+		false, mut inputs)
+	assert inputs.len == 2
+	buffer := inputs.data
+	text := inputs[1].text
+	assert text.len > 0
+	parent := inputs[1].parent_id
+	owned := own_inline_measurement_inputs(mut inputs)
+	if !copy_inline_measurement_inputs {
+		assert owned.data == buffer
+	}
+	assert owned[0].text == ''
+	assert owned[1].parent_id == parent
+	assert owned[1].text == text
+	assert voidptr(owned[1].text.str) != voidptr(text.str)
+}

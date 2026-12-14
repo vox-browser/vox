@@ -9,6 +9,9 @@ const disable_inline_measurement_reuse = os.getenv('VOX_DISABLE_INLINE_MEASUREME
 const disable_inline_element_measurement_reuse = os.getenv('VOX_DISABLE_INLINE_ELEMENT_MEASUREMENT_REUSE') != ''
 const inline_measurement_diagnostics = os.getenv('VOX_INLINE_MEASUREMENT_DIAGNOSTICS') != ''
 
+const copy_inline_measurement_inputs = os.getenv('VOX_COPY_INLINE_MEASUREMENT_INPUTS') == '1'
+const trace_inline_measurement_storage = os.getenv('VOX_TRACE_INLINE_MEASUREMENT_STORAGE') == '1'
+
 __global inline_measurement_reuse_reported bool
 
 struct InlineMeasurementKey {
@@ -211,10 +214,13 @@ fn run_inline_formatting_context_for_width(mut state LayoutState, containing_blo
 	if !collect_inline_inputs_with_measurement_roots(root, true,
 		!disable_extended_inline_measurement_roots, mut inputs)
 		|| !retained_inline_text_fonts_are_current(inputs) { return result }
-	mut owned_inputs := []RetainedInlineInput{cap: inputs.len}
-	mut values := []RetainedInlineValues{}
-	for index, input in inputs {
-		owned_inputs << RetainedInlineInput{ ...input, text: input.text.clone() }
+	owned_inputs := own_inline_measurement_inputs(mut inputs)
+	mut values := []RetainedInlineValues{cap: if copy_inline_measurement_inputs {
+		0
+	} else {
+		retained_styled_descendant_count(owned_inputs)
+	}}
+	for index, input in owned_inputs {
 		if index == 0 { continue }
 		styled := input.node.as_node_with_style() or { continue }
 		if snapshot := state.try_get(styled) {
@@ -222,6 +228,9 @@ fn run_inline_formatting_context_for_width(mut state LayoutState, containing_blo
 			mut owned := unsafe { &values[values.len - 1].values }
 			own_measurement_snapshot(mut owned, snapshot)
 		}
+	}
+	if trace_inline_measurement_storage {
+		eprintln('Vox inline measurement storage: count=${owned_inputs.len} bytes=${owned_inputs.len * int(sizeof(RetainedInlineInput))} snapshots=${values.len} capacity=${values.cap}')
 	}
 	cached := &InlineMeasurementLayout{
 		key: key
@@ -241,4 +250,22 @@ fn run_inline_formatting_context_for_width(mut state LayoutState, containing_blo
 	pool.inline_measurements_[node_key] = entries
 	pool.note_measurement(root, true, false)
 	return result
+}
+
+// The private collector already runs in the measurement cache arena. Transfer
+// its vector after detaching borrowed rendering strings from the text nodes.
+fn own_inline_measurement_inputs(mut inputs []RetainedInlineInput) []RetainedInlineInput {
+	if copy_inline_measurement_inputs {
+		mut owned := []RetainedInlineInput{cap: inputs.len}
+		for input in inputs {
+			owned << RetainedInlineInput{ ...input, text: input.text.clone() }
+		}
+		return owned
+	}
+	for i in 0 .. inputs.len {
+		if inputs[i].text.len > 0 {
+			inputs[i] = RetainedInlineInput{ ...inputs[i], text: inputs[i].text.clone() }
+		}
+	}
+	return inputs
 }
