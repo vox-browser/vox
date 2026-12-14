@@ -220,3 +220,39 @@ fn test_relative_selectors_default_to_the_descendant_combinator() {
 	assert ids_of(query_selector_all(root, ':has(> section)')) == ['outer']
 	assert ids_of(query_selector_all(root, ':not(:has(p))')) == ['paragraph', 'span']
 }
+
+fn test_plain_tag_plan_preserves_namespace_case_and_live_descendants() {
+	mut doc := dom.Document.create(dom.url_about_blank())
+	defer { doc.finalize() }
+	doc.set_document_type(.html)
+	mut root := doc.create_element_ns(dom.namespace_html_uri, 'div')!
+	mut node := root.as_node()
+	mut document := doc.as_node()
+	document.append_child(node)!
+	svg := doc.create_element_ns('http://www.w3.org/2000/svg', 'title')!
+	node.append_child(svg.as_node())!
+	for text in ['TITLE', '*|TITLE', ' title '] {
+		plan := document_query_plan(doc, text) or { panic('missing plan') }
+		if !disable_plain_query_tags && !recompute_document_query_plans {
+			assert plan.plain_tag.lowercase_name == 'title'
+		}
+	}
+	for text in ['|title', 'title.active', 'div title', 'title,div', ':scope', '*'] {
+		plan := document_query_plan(doc, text) or { panic('missing fallback plan') }
+		assert plan.plain_tag.name == ''
+	}
+	assert !svg.matches('TITLE')!
+	assert svg.matches('*|title')!
+	assert !svg.matches('|title')!
+	assert checked_query_selector(node, 'TITLE')!.element == none
+	assert checked_query_selector(node, 'custom-row')!.element == none
+	mut child := doc.create_element_ns(dom.namespace_html_uri, 'custom-row')!
+	node.append_child(child.as_node())!
+	assert child.matches('CUSTOM-ROW')!
+	assert voidptr(checked_query_selector(node, 'CUSTOM-ROW')!.element or { panic('missing child') }) == voidptr(child)
+	mut child_node := child.as_node()
+	child_node.remove(false)
+	assert checked_query_selector(node, 'custom-row')!.element == none
+	doc.set_document_type(.xml)
+	assert !child.matches('CUSTOM-ROW')!
+}
