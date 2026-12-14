@@ -198,3 +198,51 @@ fn test_compact_task_output_survives_the_callers_scratch_scope() {
 	assert messages == ['retained output']
 	assert document.get_element_by_id('target')?.as_node().text_content()? == 'retained text'
 }
+
+fn test_empty_task_snapshot_keeps_ordinary_snapshots_and_pending_work() {
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close() }
+	assert runtime.evaluate_host(r'
+const __state={elements:{},operations:[],logs:[],navigate:"",forceDarkEnabled:false,
+ forceDarkForegroundThreshold:150,forceDarkBackgroundThreshold:205,showLineBoxBorders:false};
+const __canvases={};
+const __elementApply=Reflect.apply;
+function __elementContent(state,name){return state[name];}
+' + compact_pending_elements_bootstrap() + r'
+if(!__compactTaskIsEmpty())throw Error("clean task");
+for(const [name,value] of Object.entries({forceDarkEnabled:true,forceDarkForegroundThreshold:120,
+ forceDarkBackgroundThreshold:180,showLineBoxBorders:true,navigate:"#target",bodyTextDirty:true,
+ bodyHTMLDirty:true,logs:["tick"],operations:[{op:"focus"}]})){
+ const old=__state[name];__state[name]=value;
+ if(__compactTaskIsEmpty())throw Error(name);
+ __state[name]=old;
+}
+__canvases.a={};
+if(__compactTaskIsEmpty())throw Error("canvas");
+delete __canvases.a;
+__state.elements.a={bridgeKey:"a",textContentDirty:true};
+if(__compactTaskIsEmpty())throw Error("dirty element");
+true;
+')! == 'true'
+}
+
+fn test_empty_task_commit_consumes_subsequent_logs_and_navigation_once() {
+	mut document := html.parse_document('<!doctype html><p>hello</p>')
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	run_document_javascript(document, 'https://dom-boundary.test/', []string{}, runtime, mut messages)
+	assert runtime.evaluate_host('__ladybirdFinalize(false,true)')! == '{}'
+	assert runtime.evaluate_host('__ladybirdFinalize()')!.contains('"operations"')
+	empty := commit_compact_dom_task(document, runtime, mut messages)!
+	assert empty.navigation == none
+	runtime.evaluate_host('console.log("after");location.href="#next";')!
+	next := commit_compact_dom_task(document, runtime, mut messages)!
+	assert next.navigation? == '#next'
+	last := commit_compact_dom_task(document, runtime, mut messages)!
+	assert last.navigation == none
+	assert messages == ['after']
+}
