@@ -302,6 +302,9 @@ fn (mut binding CompactElementQueryBinding) query(input string) !string {
 	if action == 'flushDOM' { return 'null' }
 	if action == 'nativeAttribute' { return binding.native_attribute_query(key, selector) }
 	if action == 'nonce' { return binding.nonce_query(key, selector) }
+	if action == 'cssInsert' {
+		return binding.apply_sheet_request(compact_sheet_insert_request(key, selector)!)
+	}
 	if action == 'cssSheet' { return binding.css_sheet_query(selector) }
 	if action == 'typedStyleMap' { return binding.typed_style_map_query(key, selector) }
 	if action == 'linkSheet' { return binding.link_sheet_query(key) }
