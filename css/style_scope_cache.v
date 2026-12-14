@@ -710,6 +710,7 @@ pub fn (scope &StyleScope) build_rule_cache_if_needed() {
 		return
 	}
 	mut mutable_scope := unsafe { &StyleScope(scope) }
+	mutable_scope.sheet_class_index_ = none
 	mutable_scope.build_rule_cache()
 }
 

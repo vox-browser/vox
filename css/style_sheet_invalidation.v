@@ -604,6 +604,10 @@ fn invalidate_elements_matching_style_sheet_invalidation(root &dom.Node, result 
 		report_covered_style_sheet_invalidation(result)
 		return
 	}
+	if !has_anchor_rules && rule_shadow_root == none && root.is_document()
+		&& invalidate_sheet_class_candidates(root, result.invalidation_set) {
+		return
+	}
 	primary_dom_set := invalidation_set_to_dom(result.invalidation_set)
 	invalidate_matching_style_sheet_subtree(root, result, has_primary_set, primary_dom_set,
 		shadow_host, rule_shadow_root)

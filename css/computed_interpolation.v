@@ -11341,6 +11341,7 @@ pub mut:
 	is_doing_counter_style_cache_update bool
 	has_size_container_queries          bool
 mut:
+	sheet_class_index_ ?&SheetClassIndex
 	user_agent_only_shadow_cache_ &UserAgentOnlyShadowStyleCache = unsafe { nil }
 	adopted_user_agent_only_shadow_cache_ &UserAgentOnlyShadowStyleCache = unsafe { nil }
 	rule_cache_font_policy_ dom.FontRenderingPolicy
