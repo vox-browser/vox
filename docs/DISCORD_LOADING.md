@@ -955,3 +955,110 @@ do not establish a repeatable wall-time improvement. All candidate
 captures, drivers and guards exited zero. All 52 candidate document
 crops matched the existing Vox reference. This checks Vox rendering
 stability only. Live Discord and filtering were outside this test.
+
+## SVG mask path readback, 2026-12-14
+
+Three guarded 1 ms samples of the previous parallel build
+(`7d3e602a5e6323864feca2cfd434ff7176d4a4562f62208dbf436b04266d872f`)
+showed the main thread waiting for Metal readback while rasterizing SVG
+mask paths. All three document crops matched the prior Vox reference.
+Commit `a45ba61e3` keeps up to 16 uncomposited path images in a frame
+for reuse with identical paint, device transform, geometry, dimensions
+and color space. Each placement still applies its own context state.
+
+The guarded `ggshape/svg_mask_path_darwin_test.v` passed with the staged
+GG modules and linker flags
+`-Wl,-U,_vox_document_capture_host,-U,_vox_run_document_canvas` for
+optional browser hooks. Initial attempts without the linker flags or
+with stock GG failed at link and compile respectively. The standalone
+cache check passed. The native mask layer and pixel tests passed with
+`-Wno-unused-function` after the default warning policy rejected four
+unused scan worker helpers. The layer test in `a38f61f73` reuses an image
+at changed context alpha across six path placements.
+
+The parallel C build at verified dirty HEAD `7d1db5b2e` had executable
+SHA-256 `a6469aaff815860d4d684833b6add63dd2f9c2a17501486000d65a21b01f1695`
+and build inputs
+`9c97510bdb773d462669a29bdd22ce9abe1834301b901c67c8e10b84aa2924f0`.
+Separate `VOX_MASK_PATH_TRACE=1` captures recorded 52 raster calls with
+`VOX_DISABLE_MASK_PATH_CACHE=1` and 38 calls with 14 hits by default.
+Through PNG encoding they recorded 10,685,469,427 and 10,719,414,413
+instructions respectively. The following uninstrumented pairs used
+the same executable, alternating order starting with reuse enabled.
+
+| Path | Launch through PNG write in ms | Median |
+| --- | --- | ---: |
+| Disabled | 1297, 1124, 1103, 1098, 974, 1136, 1186, 1260, 1107, 1042, 933, 937 | 1105 |
+| Enabled | 1351, 1058, 1141, 1070, 1027, 1104, 1217, 1323, 1287, 1078, 940, 990 | 1091 |
+
+At load 11.16–13.75 on 18 logical CPUs, reuse won only three pairs and
+increased mean time from 1099.75 to 1132.17 ms. Fewer readbacks did
+not establish faster loading. The guarded `tools/measure_discord_chat.py`
+run with `--pairs 7 --require-commit a45ba61e3` followed at load 9.95–12.92.
+The static local chat, disabled author scripts, fresh profiles, retained
+OS caches, unavailable loopback SOCKS proxy and 1280×800 1× viewport
+followed the previous protocol.
+
+| First | Vox ms | Chrome 159.0.8154.6 ms |
+| --- | ---: | ---: |
+| Vox | 1080 | 1157 |
+| Chrome | 1095 | 772 |
+| Vox | 1003 | 702 |
+| Chrome | 1112 | 874 |
+| Vox | 1007 | 774 |
+| Chrome | 1931 | 1291 |
+| Vox | 1546 | 913 |
+| Median | 1095 | 874 |
+
+Chrome won six pairs with four distinct screenshot hashes. All 33 Vox
+crops matched the existing reference. Captures, drivers and guards
+exited zero.
+
+### Fully clipped paths
+
+Commit `474ef380d` checks the context clip before allocating or looking
+up a path image. The 1×1 backing store alone cannot establish an empty
+clip. Both native suites and the GG mask path tests passed again with
+the flags above. The build worker superseded two builds when source
+inputs changed. The measured parallel C executable at verified dirty
+HEAD `45a0ba7c9` had SHA-256
+`bb77fc4f228d9cdedc60328922492674e463bb9fb12fb117f4ebaf4b8b4d65da`
+and build inputs
+`bc59361e99e648d3a85b7a465e66c1cb820e2bf45c0088567bf1491163a8f265`.
+The library, Chrome and fixture hashes remained unchanged.
+
+With `VOX_MASK_PATH_TRACE=1`, the `VOX_FORCE_EMPTY_MASK_PATHS=1`
+control recorded 38 raster calls and 14 cache hits. The default skipped
+nine fully clipped paths, retained 14 hits and made 29 raster calls.
+The instrumented totals through PNG encoding were 10,799,356,748 and
+10,662,992,270 instructions respectively. These are single diagnostics.
+The following alternating uninstrumented pairs started with the default.
+
+| Path | Launch through PNG write in ms | Median |
+| --- | --- | ---: |
+| Forced draws | 1621, 1437, 1184, 1188, 1185, 1147, 1409, 1561, 1542, 1386, 1402, 1247 | 1394 |
+| Skip empty clips | 1527, 1263, 1192, 1192, 1199, 1180, 1290, 1405, 1399, 1309, 1288, 1184 | 1275.5 |
+
+Skipping empty clips won eight pairs at load 12.31–13.49 and reduced
+the observed median by 8.5%. The variation and four losses make the
+size of any repeatable gain uncertain. The same guarded chat driver
+with `--pairs 7 --require-commit 474ef380d` then ran at load 11.73–12.23.
+
+| First | Vox ms | Chrome 159.0.8154.6 ms |
+| --- | ---: | ---: |
+| Vox | 1102 | 1099 |
+| Chrome | 1463 | 828 |
+| Vox | 1240 | 816 |
+| Chrome | 1572 | 926 |
+| Vox | 1387 | 847 |
+| Chrome | 1491 | 765 |
+| Vox | 1494 | 917 |
+| Median | 1463 | 847 |
+
+Chrome won every pair with three distinct PNG hashes. Both browser
+cohorts reported 723 stylesheets and 20 message bodies in every Chrome
+capture. All 33 additional Vox document crops matched the Vox reference.
+All captures, drivers and guards exited zero. Concurrent font and LibJS
+changes between builds prevent attributing the difference between browser
+cohorts to the clip check. The static chat measures neither live Discord
+nor ad and tracker filtering.
