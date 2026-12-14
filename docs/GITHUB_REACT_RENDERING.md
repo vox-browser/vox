@@ -2447,3 +2447,65 @@ no reported errors. The audit found 35 rows, 57 commit links, latest
 commit and README. Browser and guard exited zero. Smoke exited 1
 with 8/11 passing and the same three differences as above. Local
 evidence is in `docs/performance/github-libjs-20261214-2034.json`.
+
+### 2026-12-14 · LibJS short DOM lookup keys
+
+`f25ca8e85` uses a short ASCII key for exact lowercase type matches,
+provably absent descendants and synchronous custom registry reads.
+Other inputs take the normal conversion and CSS paths. The first
+prototype implicitly cloned a fixed slice and read the wrong buffer.
+A scoped registry test caught it before any measurements. A separate
+eight-error assertion for four invalid selectors failed with both the
+shortcut and control. Its aggregate result remains unexplained. The
+focused tests now check fallback for those spellings and SyntaxError
+for an unmatched bracket in both APIs.
+
+The 33-unit parallel production C build verified at `f25ca8e85` had
+SHA-256 `067ff7b88c67561eca28209cd619bdbe1cabc899438ecc310b5ce454dd7aab3b`.
+Separate diagnostics counted 12,012 matches, 12,230 querySelector
+misses and 19,696 registry reads on the shortcut. With
+`VOX_LIBJS_NATIVE_FUNCTION_PROFILE=1`, inclusive thread instructions
+sampled every 16 calls averaged 6536/5669 for matches, 5036/3788 for
+querySelector and 4064/3418 for get (candidate/control). These samples
+overlap. Both stage traces executed LibJS (generations 1155 and 1119)
+without JavaScriptCore initialization or persistent native cache hits.
+The control set `VOX_LIBJS_OWNED_DOM_LOOKUPS=1`.
+
+The frozen GitHub 2× protocol above alternated seven fresh pairs,
+candidate first on odd pairs. Launch to PNG results follow.
+
+| Variant | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Short key | 4685, 4597, 4483, 4151, 4828, 4917, 4663 | 4663 | 34192598261 |
+| Control | 4518, 4212, 4633, 4612, 4585, 4275, 4678 | 4585 | 33672727349 |
+
+All 14 browser exits were zero with identical PNGs (`f8113a9e15ab444a`).
+Requests varied from 159 to 164 and load from 114.9 to 130.5 on 18
+logical CPUs. Four pairs regressed and the median rose 1.69%.
+
+The 1× comparison used the same manifest, one-second settle, private
+profiles and HTTP caches, retained OS caches and asymmetric endpoints.
+Vox includes audit and exit. Brave ends at CDP PNG delivery before both.
+
+| Pair | Vox ms | Brave ms | Vox observed instructions | Brave observed instructions |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5021 | 2863 | 32126523250 | 21039359786 |
+| 2 | 5236 | 5378 | 33150504672 | 21370711419 |
+| 3 | 5041 | 3034 | 31867534270 | 21201914031 |
+| 4 | 5382 | 3459 | 33321241314 | 21180411877 |
+| 5 | 5517 | 2979 | 33374895865 | 21267975585 |
+| 6 | 5278 | 3178 | 33167770539 | 21240863245 |
+| 7 | 5257 | 3129 | 32636479889 | 21441081185 |
+
+Median 5257 versus 3129 ms, maximum Vox over minimum Brave 1.927.
+Process-tree counts are lower bounds. Missing final samples were
+1/0/0/1/0/1/0 and 2/1/2/3/2/3/2 respectively. All exits were zero and
+all content checks passed. Vox differed by 62,776 pixels throughout.
+Brave differed by 76,859 on pair two and 76,857 otherwise. The benchmark
+and guard exited 1. No acceptance.
+
+Live GitHub used LibJS generation 1012 with 81 modules, no JavaScriptCore
+context, zero cache hits and no reported errors. The audit found 35 rows,
+57 commit links, latest commit and README. Browser and guard exited zero.
+Smoke exited 1 with the same three differences and 8/11 passing.
+Local evidence is in `docs/performance/github-libjs-20261214-2059.json`.
