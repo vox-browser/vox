@@ -98,6 +98,7 @@ pub mut:
 	binding_lookup_cache_misses u64
 	regexp_flag_getter_reads u64
 	regexp_flag_layout_reads u64
+	direct_string_includes_calls u64
 	direct_declarative_binding_reads u64
 	indexed_binding_writes u64
 	native_binding_write_steps u64
