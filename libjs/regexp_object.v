@@ -28,6 +28,7 @@ fn (regex &RegExpObject) compiled() &RegexEngine {
 
 const regexp_last_index_key = PropertyName.from_str('lastIndex')
 const regexp_exec_key = PropertyName.from_str('exec')
+const retain_individual_flag_reads = os.getenv('VOX_LIBJS_INDIVIDUAL_FLAG_READS') == '1'
 const regexp_flags_key = PropertyName.from_str('flags')
 const regexp_index_key = PropertyName.from_str('index')
 const regexp_input_key = PropertyName.from_str('input')
@@ -178,13 +179,19 @@ fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 		text := vm.argument(0).to_primitive_string(mut vm)!
 		return Value.from_bool(!regexp_exec_for_test(mut vm, object.as_object(), text)!.is_null())
 	})
+	mut flag_layout := &RegExpFlagLayout{}
 	flag_keys := ['hasIndices','global','ignoreCase','multiline','dotAll','unicode','unicodeSets','sticky'].map(PropertyName.from_str(it))
 	for name in ['source', 'flags', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'hasIndices'] {
-		mut getter := NativeFunction.create(mut vm, &realm, realm.function_prototype, fn [name, flag_keys] (mut vm VM) !Value {
+		mut getter := NativeFunction.create(mut vm, &realm, realm.function_prototype, fn [name, flag_keys, flag_layout] (mut vm VM) !Value {
 			if name == 'flags' {
 				if !vm.this_value().is_object() { return vm.throw_error(.type_error, 'RegExp flags requires an object') }
 				object := vm.this_value().as_object()
 				if use_intrinsic_regexp_flags() {
+					if !retain_individual_flag_reads {
+						if bits := flag_layout.read(mut vm, object) {
+							return Value.from_string(vm.create_string_from_str(regexp_flag_spellings[int(bits)]))
+						}
+					}
 					mut bits := u8(0)
 					for index, key in flag_keys {
 						if object.get(mut vm, key)!.to_boolean() { bits |= u8(1 << index) }
@@ -229,6 +236,7 @@ fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 		}
 		prototype.define_direct_accessor(PropertyName.from_str(name), getter.object, none, attribute_configurable)
 	}
+	flag_layout.capture(prototype, flag_keys)
 	match_function := NativeFunction.create(mut vm, &realm, realm.function_prototype, regexp_symbol_match, 1, PropertyName.from_symbol(vm.well_known_symbol_match()), none)
 	prototype.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_match()), Value.from_object(match_function.object), attribute_writable | attribute_configurable)
 	install_intrinsic_method(mut vm, &realm, mut prototype, 'toString', 0, fn (mut vm VM) !Value {

@@ -14,8 +14,8 @@ fn use_intrinsic_regexp_flags() bool {
 	return true
 }
 
-// The eight observable Get operations still run in order. Only the immutable
-// spelling is shared; values and overridden accessors are never cached.
+// Share only the immutable spelling. Observable Get operations still run
+// in order whenever a flag can be supplied by author code.
 const regexp_flag_spellings = make_regexp_flag_spellings()
 
 fn make_regexp_flag_spellings() [256]string {
@@ -55,4 +55,60 @@ fn (mut vm VM) intrinsic_regexp_flag_value(getter Value, receiver Value) ?Value 
 		return Value.from_bool(regex.flags.has(flag))
 	}
 	return none
+}
+
+// Cache only where the realm installed its getters. A descriptor can be
+// replaced without changing its key or position, so check both on every read.
+struct RegExpFlagSlot {
+	index int
+	key PropertyName
+	getter &Object
+	flag RegExpFlags
+}
+
+@[heap]
+struct RegExpFlagLayout {
+mut:
+	slots []RegExpFlagSlot
+}
+
+fn (mut layout RegExpFlagLayout) capture(prototype &Object, keys []PropertyName) {
+	for i, key in keys {
+		index := prototype.find_own_property(key)
+		if index < 0 { return }
+		value := prototype.stored_own_value(index)
+		if !value.is_accessor() { return }
+		getter := value.as_accessor().getter or { return }
+		flag := regexp_flag_for_code_unit(u16('dgimsuvy'[i])) or { return }
+		layout.slots << RegExpFlagSlot{index, prototype.own_key_at(index), getter, flag}
+	}
+}
+
+fn (layout &RegExpFlagLayout) read(mut vm VM, object &Object) ?u8 {
+	regex := object.regexp_object() or { return none }
+	if object.properties.len != 1 || !object.own_key_at(0).equals(regexp_last_index_key)
+		|| !object.reads_directly() || layout.slots.len != 8 { return none }
+	prototype := vm.realm().regexp_prototype or { return none }
+	parent := object.prototype or { return none }
+	if voidptr(parent) != voidptr(prototype) || !prototype.reads_directly() { return none }
+	if vm.did_reach_stack_space_limit() { return none }
+	stack := vm.interpreter_stack()
+	if stack.top_ + frame_size_in_bytes(0) > stack.limit { return none }
+	mut bits := u8(0)
+	for i, slot in layout.slots {
+		if slot.index >= prototype.properties.len || !prototype.own_key_at(slot.index).equals(slot.key) {
+			return none
+		}
+		value := prototype.stored_own_value(slot.index)
+		if !value.is_accessor() { return none }
+		accessor := value.as_accessor()
+		getter := accessor.getter or { return none }
+		if voidptr(getter) != voidptr(slot.getter) || accessor.cached_value_key != none { return none }
+		// Getter order is dgimsuvy, while the internal bitset places v before u.
+		if regex.flags.has(slot.flag) { bits |= u8(1 << i) }
+	}
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.regexp_flag_layout_reads++ }
+	}
+	return bits
 }
