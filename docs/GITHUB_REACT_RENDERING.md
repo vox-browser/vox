@@ -779,3 +779,40 @@ run, so no broad checkpoint is credited.
 The stage logs, probes, captures and guard reports of this continuation are
 retained locally in
 `~/Library/Caches/Vox/benchmarks/github-react-rendering-20261114-r11/evidence.tar.gz`.
+
+## LibJS syntax lifetime diagnostic, December 14, 2026
+
+On the frozen `github.com/vlang/v` replay, the main process parsed five
+released sources again while preparing functions. Those reparses took 116 ms
+of exclusive CPU time and 119 ms of elapsed time in a separate instrumented
+launch. The final audit reported LibJS execution generation 1029, no
+JavaScriptCore context and zero persistent native cache hits.
+
+Three alternating pairs used `tools/measure_load_parallelism.py` with
+`--js-engine libjs --windowed --screenshot-scale 2 --repeat 3` and
+`--control-env VOX_LIBJS_SYNTAX_RELEASE_AFTER_LOAD=1`. Each fresh process
+used a private profile and empty HTTP cache. The interval began at launch
+and ended at the completed 1024×768 document PNG at 2×, including replay,
+script execution and encoding. Capture required commit links in rows 0–32
+and an enabled Sponsor button.
+
+| Pair | First launch | Default (ms) | Release after load (ms) |
+| --- | --- | ---: | ---: |
+| 1 | Default | 5974 | 5045 |
+| 2 | After load | 5587 | 5407 |
+| 3 | Default | 5975 | 5604 |
+| Median | | 5974 | 5407 |
+
+All browser and guard exits were zero. All six PNGs had SHA-256
+`f8113a9e15ab444a000ea363a016247dd3836ffe6f7490c2ee6e449a4083fd39`.
+The replay returned 404 for the favicon and Vinix README screenshot.
+Host load exceeded 200 on 18 logical CPUs. The production parallel C
+executable was `fd88e0017c5aac5023388c372a8adc29ae19af65da9ee0c215dff10d87da5996`
+and the archive manifest was `d420582bd13144bc5ec883b79af00b811704b90222a41ae00c98b0ff95ac454f`.
+
+This experiment delayed cleanup for all sources and could also shift cache
+work. It predates the selector changes and `32ecc862e`, which extends the
+loading interval only for modules compiling functions on demand. This can
+increase temporary memory use. Compare that change with
+`VOX_LIBJS_SHORT_ACTIVE_MODULE_IDLE=1` on the rebuilt binary. Its effect on
+time and memory, the Brave comparison and live verification remain open.
