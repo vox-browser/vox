@@ -15,15 +15,20 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 	global := flags.as_slice().contains(u16(`g`))
 	unicode := flags.as_slice().contains(u16(`u`)) || flags.as_slice().contains(u16(`v`))
 	if global { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
+	plain_replacement := !functional && !template.as_slice().contains(u16(`$`))
 	mut results := []RegExpReplaceResult{}
 	for {
 		vm.consume_execution_budget()!
-		result := regexp_exec_for_replace(mut vm, object, text)!
+		result := regexp_exec_for_replace(mut vm, object, text, plain_replacement && !materialize_literal_matches)!
 		if !result.matched { break }
 		results << result
 		if !global { break }
-		matched := result.match_text(mut vm)!
-		if matched.is_empty() {
+		empty := if result.span_end >= 0 {
+			result.position == uint(result.span_end)
+		} else {
+			result.match_text(mut vm)!.is_empty()
+		}
+		if empty {
 			index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 			next := if unicode && index < u64(text.utf16.len()) { index + u64(string_code_point_at(text.utf16, int(index)).code_unit_count) } else { index + 1 }
 			object.set(mut vm, regexp_last_index_key, Value.from_f64(f64(next)), .yes)!
@@ -40,31 +45,39 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 	mut output := []u16{}
 	mut output_started := false
 	mut skipped_noop := false
-	plain_replacement := !functional && !template.as_slice().contains(u16(`$`))
 	mut next_source := u64(0)
 	for result in results {
 		vm.consume_execution_budget()!
-		parts := result.parts(mut vm, uint(text.utf16.len()))!
-		matched := parts.matched
-		position := parts.position
-		captures := parts.captures
-		mut named := parts.named
-		replacement := if functional {
-			mut args := [Value.from_string(matched)]
-			args << captures
-			args << Value.from_f64(f64(position))
-			args << Value.from_string(text)
-			if !named.is_undefined() { args << named }
-			call(mut vm, replacer, js_undefined(), args)!.to_primitive_string(mut vm)!.utf16
+		mut position := result.position
+		mut length := int(result.span_end) - int(position)
+		mut replacement := template
+		if result.span_end >= 0 {
+			for _ in 0 .. result.capture_count { vm.consume_execution_budget()! }
 		} else {
-			if !named.is_undefined() { named = Value.from_object(named.to_object_with_prototypes(mut vm, realm_primitive_prototypes())!) }
-			get_substitution(mut vm, matched.utf16, text.utf16, position, captures, named, template)!
+			parts := result.parts(mut vm, uint(text.utf16.len()))!
+			matched := parts.matched
+			position = parts.position
+			length = matched.utf16.len()
+			captures := parts.captures
+			mut named := parts.named
+			replacement = if functional {
+				mut args := [Value.from_string(matched)]
+				args << captures
+				args << Value.from_f64(f64(position))
+				args << Value.from_string(text)
+				if !named.is_undefined() { args << named }
+				call(mut vm, replacer, js_undefined(), args)!.to_primitive_string(mut vm)!.utf16
+			} else {
+				if !named.is_undefined() { named = Value.from_object(named.to_object_with_prototypes(mut vm, realm_primitive_prototypes())!) }
+				get_substitution(mut vm, matched.utf16, text.utf16, position, captures, named, template)!
+			}
 		}
 		if u64(position) >= next_source {
 			// An intrinsic result names exactly this input span. Keep unchanged
 			// matches in the next prefix instead of copying them into a builder.
 			// Custom results and substitutions retain every observable operation.
-			if plain_replacement && result.object == none && utf16_equals(matched.utf16.as_slice(),template.as_slice()) {
+			if plain_replacement && result.object == none && length == template.len()
+				&& utf16_equals(text.utf16.as_slice()[int(position)..int(position) + length], template.as_slice()) {
 				skipped_noop = true
 				continue
 			}
@@ -74,7 +87,7 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 			checked_js_string_length_sum(mut vm, combined, uint(replacement.len()), .string_size_must_not_overflow)!
 			output << prefix
 			output << replacement.as_slice()
-			next_source = u64(position) + u64(matched.utf16.len())
+			next_source = u64(position) + u64(length)
 		}
 	}
 	if skipped_noop && !output_started { return Value.from_string(text) }

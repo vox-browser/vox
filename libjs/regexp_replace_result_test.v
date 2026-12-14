@@ -32,16 +32,26 @@ fn test_internal_regexp_replace_results_preserve_captures_groups_and_callbacks()
 
 fn test_internal_regexp_replace_results_preserve_exact_budget_boundaries() {
 	defer { set_internal_regexp_replace_results_for_testing(true) }
+	for source, expected in {
+		'"abab".replace(/(a)(b)/g,"$2$1")': 'baba'
+		'"abab".replace(/(a)(b)/g,"xy")': 'xyxy'
+	} {
+		check_replace_budget(source, expected)
+	}
+}
+
+fn check_replace_budget(source string, expected string) {
 	for budget in 1 .. 100 {
 		mut completed := []bool{}
 		for enabled in [false, true] {
 			set_internal_regexp_replace_results_for_testing(enabled)
-			if value := replacement_result_eval('"abab".replace(/(a)(b)/g,"$2$1")', u64(budget)) {
-				assert value.as_string().utf16.str() == 'baba'
+			if value := replacement_result_eval(source, u64(budget)) {
+				assert value.as_string().utf16.str() == expected
 				completed << true
 			} else {
 				assert is_throw_completion(err)
-				assert thrown_value(err).as_object().error_message()?.contains('budget')
+				message := thrown_value(err).as_object().error_message() or { panic('missing error message') }
+				assert message.contains('budget')
 				completed << false
 			}
 		}
@@ -73,5 +83,22 @@ fn test_replace_exec_frame_survives_nested_last_index_conversion_and_throw() {
 		assert vm.interpreter_stack().native_frame_depth == 0
 		stats := vm.diagnose_native_code(false)!
 		assert (stats.regexp_replace_native_frames > 0) == (enabled && !pooled_replace_exec)
+	}
+}
+
+fn test_literal_replace_preserves_empty_unicode_matches_and_custom_result_access() {
+	defer { set_internal_regexp_replace_results_for_testing(true) }
+	for enabled in [false, true] {
+		set_internal_regexp_replace_results_for_testing(enabled)
+		for source, expected in {
+			'var r=/(?:)/gu;"😀".replace(r,"xy")+r.lastIndex': 'xy😀xy0'
+			'"abab".replace(/(a)(b)(c)?(d)?/g,"ab")': 'abab'
+			'"a-b-a".replace(/(a)|(b)/g,"a")': 'a-a-a'
+			'"a-b-a".replace(/(a)|(b)/g,"")': '--'
+			'var r=/a/g;r.exec=null;"aba".replace(r,"Z")+r.lastIndex': 'ZbZ0'
+			'var n=0,r=/a/g;Object.defineProperty(r,"exec",{get(){return ++n===1?RegExp.prototype.exec:()=>n===2?{0:"b",index:1,length:2,get 1(){n++;return 1},get groups(){n++;return undefined}}:null}});"abc".replace(r,"X")+n': 'XXc5'
+		} {
+			assert replacement_result_eval(source, 100000)!.as_string().utf16.str() == expected, source
+		}
 	}
 }
