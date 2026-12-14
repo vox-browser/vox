@@ -12399,6 +12399,18 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 			computation_flags := if use_computed_property_order_flags {
 				unsafe { computed_property_order_flags[offset] }
 			} else { u8(0) }
+			// Fresh child styles already hold the immutable initial pointers. Keep
+			// the inheritance dependency even when there is no value to replace.
+			if !has_cascaded_property && computation_flags & computation_reuse_inherited_initial != 0
+				&& !check_animated_inheritance {
+				if parent := inherited_computed {
+					if voidptr(parent.raw_property_at_index(property_index)) == voidptr(computed_interpolation_initial_value_cache[property_index]) {
+						properties.set_property_inherited(property_id, .yes)
+						if trace_inherited_defaults { eprintln('Vox CSS: inherited initial') }
+						continue
+					}
+				}
+			}
 			property_is_inherited := if use_computed_property_order_flags {
 				computation_flags & computation_inherited_property != 0
 			} else { computed_interpolation_is_inherited_property(property_id) }

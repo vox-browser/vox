@@ -1,5 +1,27 @@
 module css
 
+import dom
+
+fn test_initial_inheritance_keeps_dependency_and_respects_nondefault_and_override() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut parent := document.create_element_ns(dom.namespace_html_uri, 'div')!
+	mut child := document.create_element_ns(dom.namespace_html_uri, 'div')!
+	mut node := parent.as_node()
+	node.append_child(child.as_node())!
+	parent.set_attribute_value('style', 'direction:rtl')
+	child.set_attribute_value('style', 'text-align:center')
+	computer := StyleComputer.new(document)
+	mut source := dom.AbstractElement.new(parent, none)
+	source.set_computed_properties(computed_properties_to_dom(computer.compute_style(source)))
+	computed := computer.compute_style(dom.AbstractElement.new(child, none))
+	assert computed.is_property_inherited(.visibility)
+	assert computed.property(.visibility, .no)?.css_text == 'visible'
+	assert computed.direction() == .rtl
+	assert !computed.is_property_inherited(.text_align)
+	assert computed.property(.text_align, .no)?.css_text == 'center'
+}
+
 fn test_computed_property_schedule_preserves_dependency_order_and_ignores_reverted_winners() {
 	_ = computed_properties_with_initial_values()
 	order := computed_interpolation_property_computation_order()
@@ -20,6 +42,15 @@ fn test_computed_property_schedule_preserves_dependency_order_and_ignores_revert
 	mut expected := []PropertyID{}
 	for offset, id in order {
 		flags := computed_property_order_flags[offset]
+		if flags & computation_reuse_inherited_initial != 0 {
+			assert computed_interpolation_is_inherited_property(id)
+			assert !property_requires_computation_with_inherited_value(id)
+			assert !property_affects_computed_font_list(id)
+			assert !property_affects_font_metrics(id)
+		}
+		if id == .visibility {
+			assert (flags & computation_reuse_inherited_initial != 0) == !retain_general_inherited_defaults
+		}
 		assert (flags & computation_inherited_property != 0) == computed_interpolation_is_inherited_property(id)
 		assert (flags & computation_with_initial_value != 0) == property_requires_computation_with_initial_value(id)
 		assert (flags & computation_with_inherited_value != 0) == property_requires_computation_with_inherited_value(id)

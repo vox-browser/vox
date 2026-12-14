@@ -11,6 +11,9 @@ const computation_inherited_property = u8(1 << 0)
 const computation_with_initial_value = u8(1 << 1)
 const computation_with_cascaded_value = u8(1 << 2)
 const computation_with_inherited_value = u8(1 << 3)
+const computation_reuse_inherited_initial = u8(1 << 4)
+const retain_general_inherited_defaults = os.getenv('VOX_RETAIN_GENERAL_INHERITED_DEFAULTS') == '1'
+const trace_inherited_defaults = os.getenv('VOX_TRACE_INHERITED_DEFAULTS') == '1'
 
 struct ComputedPropertySchedule {
 mut:
@@ -42,6 +45,15 @@ fn initialize_computed_property_schedule(order ComputedInterpolationPropertyIDs)
 		if property_requires_computation_with_initial_value(id) { flags |= computation_with_initial_value }
 		if property_requires_computation_with_cascaded_value(id) { flags |= computation_with_cascaded_value }
 		if property_requires_computation_with_inherited_value(id) { flags |= computation_with_inherited_value }
+		if !retain_general_inherited_defaults && flags & computation_inherited_property != 0
+			&& flags & computation_with_inherited_value == 0
+			&& !property_affects_computed_font_list(id) && !property_affects_font_metrics(id) {
+			initial := computed_interpolation_initial_value_cache[index]
+			keyword := computed_interpolation_style_value_keyword(initial) or { Keyword.invalid }
+			if keyword !in [.initial, .unset] {
+				flags |= computation_reuse_inherited_initial
+			}
+		}
 		computed_property_order_flags[offset] = flags
 	}
 }
