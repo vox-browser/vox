@@ -5876,3 +5876,24 @@ pub fn (ln &LayoutNode) apply_animated_style(css_computed_properties_handle void
 pub fn (ln &LayoutNode) paintables() []&Paintable {
 	return ln.paintables_.clone()
 }
+
+// After a successful document layout, clear both trees in host-first order.
+// Dirty descendants propagate through flat-tree parents, so even a clean
+// host may contain an unslotted light child with pending flags.
+fn (n &Node) clear_layout_tree_flags_in_subtree() {
+	if n.needs_layout_tree_update || n.child_needs_layout_tree_update
+		|| n.layout_tree_update_reasons != 0 {
+		mut node := unsafe { &Node(n) }
+		node.needs_layout_tree_update = false
+		node.child_needs_layout_tree_update = false
+		node.layout_tree_update_reasons = 0
+	}
+	if element := n.as_element() {
+		if shadow := element.shadow_root() {
+			shadow_root_as_node(shadow).clear_layout_tree_flags_in_subtree()
+		}
+	}
+	for child in n.children {
+		child.clear_layout_tree_flags_in_subtree()
+	}
+}

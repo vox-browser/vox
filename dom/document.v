@@ -8019,6 +8019,7 @@ fn (mut d Document) invalidate_pending_size_query_dependents() {
 }
 
 const document_layout_diagnostics = os_getenv_document_layout_diagnostics()
+const retain_layout_flag_walk = os.getenv('VOX_RETAIN_LAYOUT_FLAG_WALK') == '1'
 
 struct DocumentLayoutDirtyCount {
 	key   string
@@ -8165,12 +8166,20 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 		d.layout_pass_generation++
 
 		// TreeBuilder consumes these DOM invalidations while rebuilding the tree.
-		document_node.for_each_shadow_including_inclusive_descendant(fn (node &Node) TraversalDecision {
-			mut mutable_node := unsafe { &Node(node) }
-			mutable_node.set_needs_layout_tree_update(false, .style_change)
-			mutable_node.set_child_needs_layout_tree_update(false)
-			return .@continue
-		})
+		clear_started := if document_layout_diagnostics { vtime.sys_mono_now() } else { u64(0) }
+		if retain_layout_flag_walk {
+			document_node.for_each_shadow_including_inclusive_descendant(fn (node &Node) TraversalDecision {
+				mut mutable_node := unsafe { &Node(node) }
+				mutable_node.set_needs_layout_tree_update(false, .style_change)
+				mutable_node.set_child_needs_layout_tree_update(false)
+				return .@continue
+			})
+		} else {
+			document_node.clear_layout_tree_flags_in_subtree()
+		}
+		if document_layout_diagnostics {
+			eprintln('VOX_LAYOUT_FLAGS generic=${retain_layout_flag_walk} us=${(vtime.sys_mono_now() - clear_started) / 1000}')
+		}
 		d.needs_full_layout_tree_update = false
 
 		d.set_needs_repaint()
