@@ -756,3 +756,29 @@ fn test_module_export_import_index_keeps_live_names_and_namespaces_across_cache_
 	assert first.as_double() == 123
 	assert second.as_double() == 126
 }
+
+fn test_large_namespace_lookup_follows_utf16_order_and_preserves_distinct_keys() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	// UTF-16 sorts a leading surrogate before the private-use BMP character.
+	names := ['', '\x00', '02', '10', '2', 'a', 'a\x00', 'aa', 'ab', 'b', 'c', 'd', 'e',
+		'f', 'g', 'h', 'i', 'j', 'é', '😀', '\ue000']
+	mut source := ''
+	for i := names.len - 1; i >= 0; i-- {
+		label := names[i].replace('\x00', r'\u0000')
+		source += 'const x${i}=${i};export {x${i} as "${label}"};'
+	}
+	mut entry := SourceTextModule.parse(source, vm.realm(), 'ordered.js', unsafe { nil })!
+	entry.link(mut vm)!
+	assert entry.evaluate(mut vm)!.promise.state == .fulfilled
+	mut namespace := entry.get_module_namespace(mut vm)!
+	keys := namespace.own_property_keys()
+	for i, text in names {
+		key := PropertyName.from_str(text)
+		assert keys[i].equals(key), text
+		assert namespace.get(mut vm, key)!.as_double() == f64(i), text
+	}
+	for missing in ['\x00a', '01', '1', 'a\x00a', 'z', '😁', '\ue001'] {
+		assert !namespace.has_own_property(PropertyName.from_str(missing)), missing
+	}
+}

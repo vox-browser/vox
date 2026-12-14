@@ -8,6 +8,7 @@ const collect_indexed_module_export_names = os.getenv('VOX_LIBJS_COLLECT_INDEXED
 const defer_module_export_resolve_path = os.getenv('VOX_LIBJS_DEFER_EXPORT_RESOLVE_PATH') != '0'
 const index_module_namespace_properties = os.getenv('VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES') == '1'
 const module_namespace_index_minimum = 16
+const ordered_module_namespace = os.getenv('VOX_LIBJS_ORDERED_MODULE_NAMESPACE') != '0'
 
 struct ModuleExportResolve {
 	target &SourceTextModule
@@ -199,6 +200,29 @@ fn (properties &ModuleNamespaceProperties) lookup_property_descriptor(key Proper
 			return properties.properties[index].descriptor()
 		}
 		// A hash collision still requires exact property-key comparison.
+	} else if ordered_module_namespace && properties.properties.len >= module_namespace_index_minimum
+		&& key.kind == .string_key && key.string_value != unsafe { nil } {
+		// Namespace creation emits distinct export names in UTF-16 order.
+		// Numeric keys no longer carry their original spelling. If we meet
+		// one, finish with exact key comparisons inside the remaining range.
+		mut low := 0
+		mut high := properties.properties.len
+		for low < high {
+			mid := low + (high - low) / 2
+			candidate := properties.properties[mid].key
+			if candidate.kind != .string_key || candidate.string_value == unsafe { nil } {
+				for i in low .. high {
+					if properties.properties[i].key.equals(key) {
+						return properties.properties[i].descriptor()
+					}
+				}
+				return none
+			}
+			order := compare_module_names(candidate.string_value, key.string_value)
+			if order == 0 { return properties.properties[mid].descriptor() }
+			if order < 0 { low = mid + 1 } else { high = mid }
+		}
+		return none
 	}
 	for property in properties.properties {
 		if property.key.equals(key) {
@@ -208,22 +232,41 @@ fn (properties &ModuleNamespaceProperties) lookup_property_descriptor(key Proper
 	return none
 }
 
-fn module_name_less(a Utf16String,b Utf16String) bool {
-	bound := if a.len()<b.len() { a.len() } else { b.len() }
-	for index in 0 .. bound { if a.as_slice()[index]!=b.as_slice()[index] { return a.as_slice()[index]<b.as_slice()[index] } }
-	return a.len()<b.len()
+// Compare code units directly, including embedded NUL and surrogate pairs.
+fn compare_module_names(a &Utf16String, b &Utf16String) int {
+	bound := if a.count < b.count { a.count } else { b.count }
+	for i in 0 .. bound {
+		delta := int(unsafe { a.units[i] }) - int(unsafe { b.units[i] })
+		if delta != 0 { return delta }
+	}
+	return a.count - b.count
+}
+
+fn module_name_less(a Utf16String, b Utf16String) bool {
+	return compare_module_names(&a, &b) < 0
+}
+
+fn sort_module_namespace_names(mut names []Utf16String) {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_module_namespace_sort')
+	defer { stage.finish() }
+	if ordered_module_namespace && names.len >= module_namespace_index_minimum {
+		names.sort_with_compare(compare_module_names)
+		return
+	}
+	for index in 1 .. names.len {
+		mut cursor := index
+		for cursor > 0 && module_name_less(names[cursor], names[cursor - 1]) {
+			names[cursor], names[cursor - 1] = names[cursor - 1], names[cursor]
+			cursor--
+		}
+	}
 }
 
 pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Object {
 	if namespace := module_record.module_namespace_ { return namespace }
 	if module_record.module_status==.unlinked { return vm.throw_error(.internal_error,'Module must be linked before its namespace is observed') }
 	mut names := module_record.module_export_names([])
-	for index in 1 .. names.len {
-		mut cursor := index
-		for cursor>0 && module_name_less(names[cursor],names[cursor-1]) {
-			names[cursor],names[cursor-1]=names[cursor-1],names[cursor];cursor--
-		}
-	}
+	sort_module_namespace_names(mut names)
 	mut object := Object.create(module_record.module_realm,none)
 	object.class_name='Module'
 	module_record.module_namespace_=object
