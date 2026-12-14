@@ -71,3 +71,18 @@ fn test_utf16_ascii_prefix_reads_current_units_and_returns_owned_bytes() {
 	units[1] = u16(`B`)
 	assert text.str() == 'ABZ'
 }
+
+fn test_direct_ascii_string_has_owned_terminated_storage_and_rejects_wide_units() {
+	for length in [1, 2, 15, 16, 17, 255, 4096] {
+		mut units := []u16{len: length, init: u16(index % 128)}
+		units[length - 1] = 127
+		text := utf16_direct_ascii_string(units) or { panic('expected ASCII') }
+		assert text.len == length
+		assert unsafe { text.str[text.len] } == 0
+		units[length - 1] = 0x80
+		assert text[length - 1] == 127
+		assert utf16_direct_ascii_string(units) == none
+		units[0] = 0xd800
+		assert utf16_direct_ascii_string(units) == none
+	}
+}

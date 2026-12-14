@@ -312,6 +312,9 @@ fn string_from_utf16_lossy(data []u16) string {
 
 fn encode_utf16(data []u16, lossy bool) string {
 	if !disable_utf16_ascii_prefix && data.len == 0 { return '' }
+	if !disable_utf16_ascii_prefix && !disable_direct_ascii_string {
+		if text := utf16_direct_ascii_string(data) { return text }
+	}
 	mut buf := []u8{len: data.len}
 	mut index := if disable_utf16_ascii_prefix { 0 } else { utf16_copy_ascii_prefix(data, mut buf) }
 	// Only the prefix is initialized output. The existing encoder appends the

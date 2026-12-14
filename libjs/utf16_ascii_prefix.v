@@ -26,3 +26,28 @@ fn utf16_copy_ascii_prefix(data []u16, mut output []u8) int {
 	}
 	return index
 }
+
+const disable_direct_ascii_string = os.getenv('VOX_DISABLE_DIRECT_ASCII_STRING') != ''
+
+__global direct_ascii_string_reported bool
+
+// Validate current units, including mutable views. Once every unit fits a
+// byte, the output length is exact and we can fill the owned string directly.
+@[direct_array_access]
+fn utf16_direct_ascii_string(data []u16) ?string {
+	for unit in data {
+		if unit >= 0x80 { return none }
+	}
+	unsafe {
+		bytes := malloc_noscan(data.len + 1)
+		for index, unit in data {
+			bytes[index] = u8(unit)
+		}
+		bytes[data.len] = 0
+		if utf16_ascii_prefix_diagnostics && !direct_ascii_string_reported && data.len >= 32 {
+			direct_ascii_string_reported = true
+			eprintln('Vox direct ASCII string: units=${data.len}')
+		}
+		return tos(bytes, data.len)
+	}
+}
