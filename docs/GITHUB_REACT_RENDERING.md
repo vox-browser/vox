@@ -3473,3 +3473,67 @@ and guard exited zero. Smoke exited 1 with 8/11 passing and unchanged
 inline-node, ordered-list and text-decorations differences of 6106,
 2345 and 9976 pixels. Commands, pins and results are local in
 `docs/performance/github-libjs-20261215-0148.json`.
+
+## Retaining identical flat style lists, 2026-12-15
+
+Commit `f9fa50e1b` compares ordered keyword, string and identifier
+lists with identical separators and collapsibility. Resource graphs still
+require identity. `VOX_RETAIN_LAYOUT_LIST_IDENTITY=1` restores the control.
+The standalone retained style test compile exited 1 for the missing
+shared fixture. Including `computed_query_fixture` from
+`css/computed_style_query_test.v` with `css/retained_layout_style_test.v`
+passed both modes with default GC and `-gc none`. Guarded V 0.5.3
+`837e39b` used `-memory-limit 10G -enable-globals -cc clang -cflags -O0
+-w -n -nocache`. All four runtime and both combined build exits were zero.
+
+Production Vox `5595f3d36edeee76` (33 parallel C units, `-prod`) built
+across the commit with unchanged build input hash `afa82b3579372250`.
+Separate LibJS probes recorded generations 1124 and 1130, no JavaScriptCore
+context and zero native cache hits. On replay `d420582bd13144bc` three
+diagnostic pairs matched 644, 162 and 616 lists versus zero in controls.
+First differing style inputs fell to 28, 26 and 28 from 592, 400 and
+400. Layout scheduling varied. A separate candidate probe still spent
+3,165 million traced instructions in two passes for offsetWidth.
+
+Seven unprofiled alternating pairs in `tools/measure_load_parallelism.py`
+used windowed LibJS, fresh private profiles and HTTP caches, retained OS
+caches, 33 rows and Sponsor readiness, from launch through 2× PNG.
+Reuse ran first on odd pairs.
+
+| Path | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Reuse | 3401, 2675, 2876, 3029, 3065, 2953, 3432 | 33126143504, 31320563511, 31161532132, 31307599057, 31312719023, 31319001962, 31700893822 |
+| Control | 2815, 2795, 2877, 3032, 3235, 3529, 3625 | 31799288883, 31753189056, 31430516555, 31639773550, 31764588266, 32133315916, 33064741329 |
+
+Median instructions fell 1.4% from 31,764,588,266 to 31,319,001,962.
+Elapsed medians were 3032 and 3029 ms. Pair 1 regressed on both
+metrics. Load ranged from 17.6 to 23.8 on 18 CPUs. Each run served
+159 requests except reuse 1 and control 7 with 161. All 14 PNGs and
+six diagnostic PNGs matched `f8113a9e15ab444a`. Browser, driver and
+guard exits were zero. The elapsed difference is within run variation.
+
+Seven alternating 1024×768 windowed 1× pairs in
+`tools/github_hydrated_render.py` used one second settle and fresh launches.
+Vox included document audit and exit. Brave `a60f555df42e93cd` ended
+at CDP PNG delivery before audit and exit.
+
+| Engine | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5270, 4894, 5657, 6045, 5017, 5773, 4994 | 31880629528, 32550807335, 32314272259, 32320649386, 31438391571, 32050541151, 30938471115 | 0, 1, 0, 0, 1, 1, 1 |
+| Brave | 2982, 2993, 2973, 3400, 3298, 3171, 3090 | 21580212705, 21145132672, 21302702695, 21081038972, 21303189434, 20817740734, 21212425517 | 2, 2, 1, 0, 0, 1, 0 |
+
+Medians were 5270 and 3090 ms. Process-tree instruction lower bounds
+had medians of 32,050,541,151 and 21,212,425,517. Highest observed
+Vox over lowest observed Brave was 1.564 with no Vox upper bound.
+Load ranged from 17.6 to 27.7. All browser exits were zero and all
+content audits passed. Unchanged references differed by 62,776 pixels
+for Vox and 76,857 for Brave (76,859 on pair 7). Driver and guard
+exited 1. The comparison failed acceptance.
+
+Fresh live GitHub executed LibJS generation 1089 with 81 modules,
+zero native cache hits, no JavaScriptCore context and no reported errors.
+It had 35 rows, 56 commit links, latest commit and README. Browser and
+guard exited zero. Smoke exited 1 with 8/11 passing and unchanged
+inline-node, ordered-list and text-decorations differences of 6106,
+2345 and 9976 pixels. Local commands, hashes and results are in
+`docs/performance/github-libjs-20261215-0224.json`.
