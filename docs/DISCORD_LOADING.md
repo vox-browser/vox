@@ -652,3 +652,104 @@ avoids repeated URL parsing, with no demonstrated wall-time win.
 All 50 Vox crops matched the existing reference. All browser captures,
 drivers and benchmark guards exited zero. This offline test does not
 measure the signed-in Discord app, live proxy or ad filtering.
+
+### Bounded allocation for large static documents, 2026-12-14
+
+On the preceding `caea8ff67` build, separate saved-chat profiles with
+`LADYBIRD_DEBUG_TIMING=1` and `VOX_JS_HEAP_DIAGNOSTICS=1` counted
+11,132,765,835 instructions through encoding by default, 10,035,743,905
+with `VOX_JS_HEAP_DOCUMENT=0` and 10,121,638,116 with `VOX_JS_HEAP=0`.
+These diagnostic overrides change memory management throughout the load.
+All three document crops matched the prior reference.
+
+Commit `9b4b178ee` uses the existing document arena for up to 32 MiB
+of initial allocations on local HTML navigations with scripting disabled
+and an active collected heap. It uses the browser's existing estimate of
+at least 1,024 start tags. The prefix grows on demand and stays until
+document storage retires. Once an allocation exceeds the remaining
+allowance, it and subsequent allocations use the collected heap.
+
+The guarded `platform/document_heap_test.v` passed under the default GC
+and the staged production compiler with `-prealloc -gc none -d vox_js_heap`.
+The staged `platform/js_heap_trigger_test.v` and
+`platform/js_heap_scopes_test.v` passed, including a second scope run
+with `VOX_JS_HEAP_POISON_RETIRED=1`. The tests used
+`-memory-limit 10G -enable-globals -cc clang -w`.
+
+The parallel production receipt verified dirty HEAD `c0f860973` with
+build inputs `154fe04b36cce78e9772202d7c7781ef01a521f8e83cb2ed0921ef0ba25842b3`
+and executable `7384b233e3271f3823e5eede6528633203c1e1b69f494f12135756a41d456938`.
+Compiler, libraries, Chrome and saved inputs matched the preceding
+comparison. The build includes concurrent changes. All paired controls
+used this executable with `VOX_LOCAL_HTML_ARENA_RESERVE=0`.
+
+Four separate profiles used the saved-chat driver's capture helper,
+`/usr/bin/time -l` and `VOX_TRACE_LOCAL_HTML_ARENA_RESERVE=1`.
+Both enabled runs reported `prefix=33554432 collected=true`.
+
+| Prefix | Instructions through encoding | Peak RSS bytes | Peak footprint bytes |
+| --- | ---: | ---: | ---: |
+| Off | 11,001,613,549 | 563,396,608 | 672,564,664 |
+| On | 10,839,259,859 | 557,989,888 | 662,848,952 |
+| On | 10,890,556,470 | 556,498,944 | 665,978,320 |
+| Off | 10,996,638,295 | 563,724,288 | 673,514,936 |
+
+The enabled averages were 1.2% lower for instructions and 6.0 MiB lower
+for peak RSS. These peaks cover browser processes during the captures.
+They do not measure long-term memory retention across navigations.
+
+The guarded saved-chat driver with `--pairs 7 --require-commit 9b4b178ee`
+measured these uninstrumented launch-to-PNG times in milliseconds.
+
+| First | Vox | Chrome |
+| --- | ---: | ---: |
+| Vox | 3437 | 2261 |
+| Chrome | 2766 | 1825 |
+| Vox | 2535 | 1805 |
+| Chrome | 3350 | 1470 |
+| Vox | 3599 | 1576 |
+| Chrome | 2647 | 2157 |
+| Vox | 2698 | 1889 |
+| Median | 2766 | 1825 |
+
+Chrome won all seven pairs. The median gap was 941 ms (51.6%).
+One-minute load was 116–134 on 18 logical CPUs. Chrome reported 723
+sheets and 20 message bodies in all seven captures with three PNG
+hashes. The known visual differences remain. This comparison covers
+static rendering with page JavaScript disabled and excludes live
+network requests, authentication and ad filtering.
+
+Two uninstrumented batches alternated the same executable with and
+without the prefix. Batch one started disabled and batch two started
+enabled. The times below are in pair order in milliseconds.
+
+| Load | Disabled | Enabled |
+| --- | --- | --- |
+| 76–138 | 3330, 3086, 2579, 3110, 2925, 3353, 3242, 2832, 3040, 3205, 3071, 4915 | 3128, 2994, 3089, 3403, 3464, 4327, 3192, 2574, 3049, 3498, 3289, 4301 |
+| 84–128 | 2770, 3495, 2622, 3040, 2902, 2490, 1812, 1540, 1299, 1460, 1536, 1507 | 3143, 2505, 2369, 2902, 2745, 2151, 1901, 1252, 1275, 1496, 1505, 1678 |
+
+Enabled median time increased from 3098 to 3240.5 ms in batch one and
+decreased from 2151 to 2026 ms in batch two. The prefix won 13 of
+24 pairs. The pooled means were 2715 ms disabled and 2718 ms enabled.
+We retained the bounded prefix for the lower instruction counts and
+peak RSS. These timings do not establish a repeatable load-time gain.
+
+When host load fell to 55–68, a separate seven-pair comparison repeated
+the same command and pinned identities. All times are milliseconds.
+
+| First | Vox | Chrome |
+| --- | ---: | ---: |
+| Vox | 1399 | 1041 |
+| Chrome | 1656 | 1066 |
+| Vox | 1473 | 962 |
+| Chrome | 1574 | 953 |
+| Vox | 2979 | 1713 |
+| Chrome | 2311 | 1666 |
+| Vox | 2467 | 1673 |
+| Median | 1656 | 1066 |
+
+Chrome won all seven again, with 723 sheets and 20 message bodies and
+four distinct PNG hashes. All 66 Vox document crops on the new build
+matched the existing reference. All browser captures, drivers and
+memory guards exited zero. Both engines sped up as contention fell.
+The lower times do not represent a change in either executable.
