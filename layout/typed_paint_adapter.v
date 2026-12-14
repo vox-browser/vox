@@ -5284,7 +5284,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					selection
 				} else {
 					selection_node = fragment.layout_node_
-					selection = selection_style_with_memo(fragment.layout_node_, mut selection_memo)
+					selection = projected_selection_style(fragment.layout_node_, state, mut selection_memo)
 					selection
 				}
 			}
@@ -5412,7 +5412,10 @@ fn selection_computed_properties(element &dom.Element, mut memo SelectionStyleMe
 	mut current := dom.AbstractElement.new(element, none)
 	for {
 		key := u64(voidptr(current.element()))
-		if memo.is_absent(key) { break }
+		if memo.is_absent(key) {
+			if selection_memo_diagnostics { memo.hits++ }
+			break
+		}
 		if computed := css.computed_properties_for_pseudo_element(current.element(), .selection) {
 			return computed
 		}
@@ -5435,6 +5438,7 @@ const selection_style_memo_size = 32
 struct SelectionStyleMemo {
 mut:
 	absent [selection_style_memo_size]u64
+	hits   int
 	count  int
 	next   int
 }
@@ -5513,6 +5517,17 @@ fn selection_style_with_defaults(style TextSelectionStyle, defaults TextSelectio
 fn selection_style(node &Node) TextSelectionStyle {
 	mut memo := SelectionStyleMemo{}
 	return selection_style_with_memo(node, mut memo)
+}
+
+// Sibling containers often inherit through the same unstyled ancestors.
+// During projection only cache the absence of selection rules. Colors and
+// decorations still come from the current node, including its shadow host.
+fn projected_selection_style(node &Node, state &LayoutState, mut local SelectionStyleMemo) TextSelectionStyle {
+	if !local_selection_memo && state.paint_coordinates_ != unsafe { nil } {
+		mut session := unsafe { &PaintCoordinateSession(state.paint_coordinates_) }
+		return selection_style_with_memo(node, mut session.selection_memo)
+	}
+	return selection_style_with_memo(node, mut local)
 }
 
 fn selection_style_with_memo(node &Node, mut memo SelectionStyleMemo) TextSelectionStyle {

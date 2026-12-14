@@ -13,6 +13,9 @@ struct PaintCoordinateValue {
 	absolute_y u64
 }
 
+const local_selection_memo = os.getenv('VOX_LOCAL_SELECTION_MEMO') == '1'
+const selection_memo_diagnostics = os.getenv('VOX_SELECTION_MEMO_DIAGNOSTICS') == '1'
+
 struct PaintCoordinateEntry {
 mut:
 	owner  voidptr = unsafe { nil }
@@ -28,6 +31,7 @@ struct PaintCoordinateSession {
 mut:
 	entries []PaintCoordinateEntry
 	svg_walk_hits int
+	selection_memo SelectionStyleMemo
 }
 
 struct PaintCoordinateScope {
@@ -57,6 +61,10 @@ fn (scope PaintCoordinateScope) finish() {
 	mut state := unsafe { &LayoutState(scope.state) }
 	if svg_ancestor_diagnostics && state.paint_coordinates_ != unsafe { nil } {
 		eprintln('VOX_SVG_ANCESTOR hits=${state.paint_coordinates_.svg_walk_hits}')
+	}
+	if selection_memo_diagnostics && state.paint_coordinates_ != unsafe { nil }
+		&& state.paint_coordinates_.selection_memo.hits > 0 {
+		eprintln('Vox selection ancestor hits=${state.paint_coordinates_.selection_memo.hits}')
 	}
 	state.paint_coordinates_ = scope.previous
 	// Remove the borrowed table pointer before poisoning or freeing its bytes.

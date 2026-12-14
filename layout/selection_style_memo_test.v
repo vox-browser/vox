@@ -81,3 +81,32 @@ fn test_retained_selection_recomputes_stale_fragments_and_respects_owner_changes
 	assert actual[1].box_decorations[0].selection_style == b
 	assert !lines[0].fragments[0].selection_style.colors_authored
 }
+
+fn test_projected_selection_memo_is_scoped_and_respects_new_styles() {
+	mut document := html.parse_document('<!doctype html><style>
+		.on::selection{background:red;color:white}
+	</style><section id="group"><p>A</p><p>B</p></section>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	mut group := document.get_element_by_id('group') or { panic('group') }
+	for enabled in [false, true, false] {
+		group.set_attribute_value('class', if enabled { 'on' } else { 'off' })
+		document.update_layout(.debugging)
+		result := document_layout_result(document) or { panic('layout') }
+		texts := selection_memo_text_nodes(result.root)
+		assert texts.len == 2
+		scope := begin_paint_coordinate_session(result.state)
+		assert result.state.paint_coordinates_.selection_memo.count == 0
+		for node in texts {
+			mut local := SelectionStyleMemo{}
+			actual := projected_selection_style(node, result.state, mut local)
+			assert actual == selection_style(node)
+			assert actual.colors_authored == enabled
+		}
+		if !enabled && !local_selection_memo {
+			assert result.state.paint_coordinates_.selection_memo.count > 0
+		}
+		scope.finish()
+		assert result.state.paint_coordinates_ == unsafe { nil }
+	}
+}
