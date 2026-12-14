@@ -1042,13 +1042,13 @@ fn invalidate_size_queries_after_geometry_commit(previous map[u64]SizeQueryConta
 fn run_document_geometry(document &dom.Document, root &Node, viewport &Viewport, viewport_width f64,
 	viewport_height f64, started u64) (&LayoutState, u64) {
 	return run_document_geometry_with_reuse(document, root, viewport, viewport_width, viewport_height,
-		started, false)
+		started, false, 0)
 }
 
 // `reuse`: clean subtrees may restore the previous committed layout
 // (incremental_layout.v); the caller has checked that its environment matches.
 fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport &Viewport, viewport_width f64,
-	viewport_height f64, started u64, reuse bool) (&LayoutState, u64) {
+	viewport_height f64, started u64, reuse bool, font_generation u64) (&LayoutState, u64) {
 	geometry_started := started
 	mut timing_checkpoint := started
 	mut state := LayoutState.new()
@@ -1064,6 +1064,7 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 		state.previous_state_ = unsafe { &LayoutState(previous.state) }
 		if reuse && !disable_incremental_layout && anchor_positions_allow_subtree_reuse(previous.state) {
 			state.subtree_reuse_source_ = unsafe { &LayoutState(previous.state) }
+			state.subtree_font_generation_ = font_generation
 		}
 	}
 	state.pass_serial_ = next_layout_pass_serial()
@@ -1156,7 +1157,9 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	mut reuse := false
 	if previous := document_layout_result(document) {
 		if previous.state != unsafe { nil }
-			&& committed_layout_environment_matches(previous.state.committed_pass_, pass) {
+			&& subtree_environment_matches(previous.state.committed_pass_, pass)
+			&& (previous.state.committed_pass_.font_generation == pass.font_generation
+				|| (!disable_font_subtree_reuse && previous_state != unsafe { nil })) {
 			reuse = true
 			mark_changed_replaced_sizes(previous.state, replaced_sizes)
 		}
@@ -1185,7 +1188,8 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	}
 	if state == unsafe { nil } {
 		state, timing_checkpoint = run_document_geometry_with_reuse(document, root, viewport,
-			viewport_width, viewport_height, timing_checkpoint, reuse && !verify_incremental_layout_control)
+			viewport_width, viewport_height, timing_checkpoint, reuse && !verify_incremental_layout_control,
+			pass.font_generation)
 		if reuse && verify_incremental_layout {
 			mut full, _ := run_document_geometry(document, root, viewport, viewport_width,
 				viewport_height, timing_checkpoint)

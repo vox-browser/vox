@@ -1504,6 +1504,7 @@ mut:
 	// The committed state whose clean subtrees this pass may reuse, and how
 	// each independent formatting context of this pass was laid out.
 	subtree_reuse_source_ &LayoutState = unsafe { nil }
+	subtree_font_generation_ u64
 	subtree_layout_decisions_ map[u64]SubtreeLayoutDecision
 	// The document tree order whose layout indexes key this pass's values.
 	layout_tree_order_ voidptr
@@ -1566,6 +1567,7 @@ fn (mut source LayoutState) new_measurement_for_subtree(subtree_root &NodeWithSt
 	return &LayoutState{
 		measurement_scratch_: scratch
 		subtree_root: subtree_root
+		subtree_font_generation_: source.subtree_font_generation_
 		measurement_reuse_source_: if source.subtree_root == none {
 			source.subtree_reuse_source_
 		} else {

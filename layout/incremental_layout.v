@@ -214,9 +214,18 @@ fn incremental_layout_reject(reason string) {
 	}
 }
 
+const disable_font_subtree_reuse = os.getenv('VOX_DISABLE_FONT_SUBTREE_REUSE') != ''
+
 fn committed_layout_environment_matches(a CommittedLayoutPass, b CommittedLayoutPass) bool {
+	return a.font_generation == b.font_generation && subtree_environment_matches(a, b)
+}
+
+// A full pass may still restore individual clean contexts after a font load.
+// Incremental relayout skips entire branches without inspecting their fonts,
+// so it continues to require an exact match above.
+fn subtree_environment_matches(a CommittedLayoutPass, b CommittedLayoutPass) bool {
 	return a.viewport_width == b.viewport_width && a.viewport_height == b.viewport_height
-		&& a.coordinate_scale == b.coordinate_scale && a.font_generation == b.font_generation
+		&& a.coordinate_scale == b.coordinate_scale
 		&& a.font_policy == b.font_policy && a.style_environment == b.style_environment
 }
 
@@ -587,6 +596,21 @@ fn committed_values_lookup(previous &LayoutState, styled &NodeWithStyle) Committ
 	}
 }
 
+fn subtree_fonts_match(state &LayoutState, previous &LayoutState, box &Node) bool {
+	generation := previous.committed_pass_.font_generation
+	current := css.css_style_computer_for(box.document()).font_computer().environment_generation()
+	if current == generation { return true }
+	// Only a change known at pass entry can be checked this way. A further
+	// completion during layout still requires the ordinary stabilization pass.
+	if current != state.subtree_font_generation_ || !intrinsic_fonts_are_unchanged_since(box, generation) {
+		return false
+	}
+	if incremental_layout_diagnostics {
+		eprintln('VOX_INCREMENTAL_LAYOUT reuse=unchanged-fonts')
+	}
+	return true
+}
+
 fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_state UsedValues,
 	space AvailableSpace) ?FormattingContextResult {
 	previous := state.subtree_reuse_source_
@@ -594,12 +618,6 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 		if incremental_layout_diagnostics {
 			if previous == unsafe { nil } { incremental_layout_fresh_counts[0]++ } else { incremental_layout_fresh_counts[1]++ }
 		}
-		return none
-	}
-	// A face that loads during this pass changes text metrics everywhere; the
-	// stabilization pass that follows lays out against it.
-	if css.css_style_computer_for(box.document()).font_computer().environment_generation() !=
-		previous.committed_pass_.font_generation {
 		return none
 	}
 	styled := box.as_node_with_style() or { return none }
@@ -640,6 +658,7 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 		}
 		return none
 	}
+	if !subtree_fonts_match(state, previous, box) { return none }
 	mut retained := retain_geometry_allocations()
 	defer { retained.finish() }
 	apply_recorded_inner_layout(mut box_state, &record.before, &record.after)
