@@ -52,3 +52,37 @@ fn test_local_sheet_worker_preserves_order_and_live_file_replacement() {
 		}
 	}
 }
+
+fn test_small_local_sheet_window_preserves_interleaved_order_and_replacements() {
+	directory := os.join_path(os.temp_dir(), 'vox-small-sheets-${os.getpid()}')
+	os.mkdir_all(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	defer { release_unused_stylesheet_syntax() }
+	mut document := dom.Document.create(dom.URL{value: 'file://${directory}/page.html'})
+	defer { document.finalize() }
+	mut node := document.as_node()
+	mut root := document.create_element_ns(dom.namespace_html_uri, 'html')!
+	node.append_child(root.as_node())!
+	for i in 0 .. local_sheet_read_threshold {
+		mut link := document.create_element_ns(dom.namespace_html_uri, 'link')!
+		link.set_attribute_value('rel', 'stylesheet')
+		link.set_attribute_value('href', '${i}.css')
+		root.append_child(link)
+		padding := if i == 1 { 40000 } else if i % 3 == 0 { 5000 } else { 0 }
+		os.write_file(os.join_path(directory, '${i}.css'), '/*' + 'a'.repeat(padding) +
+			'*/.sheet${i}{color:red}')!
+	}
+	for color in ['blue', 'green'] {
+		os.write_file(os.join_path(directory, '42.css'), '/*' + 'b'.repeat(6000) +
+			'*/.sheet42{color:${color}}')!
+		sync_document_style_elements(document)
+		holder := css_author_style_sheets_for(document)
+		assert holder.link_sheets.len == local_sheet_read_threshold
+		for i, sheet in holder.link_sheets {
+			assert sheet.rules.length() == 1
+			text := sheet.rules.rules[0].css_text()
+			assert text.starts_with('.sheet${i} ')
+			if i == 42 { assert text.contains(color) }
+		}
+	}
+}
