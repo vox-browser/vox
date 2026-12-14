@@ -3083,3 +3083,52 @@ with median 1162 ms versus Vox 1356 ms. Chrome reported 723 sheets and
 20 message bodies throughout, with four distinct PNGs per group. All 77
 Vox crops including the preliminary profile matched the prior reference.
 Captures, drivers and guards exited zero.
+
+## Inline fetch task storage (withdrawn), December 15
+
+Two of three 1 ms macOS samples on the preceding build showed a heap
+collection triggered by an allocation inside map deletion on fetch task
+completion. Experiment `173d8ea4c` stored the first two tasks inline.
+`VOX_TRACE_FETCH_TASK_STORAGE=1` showed all 28 completions used the new
+path in both diagnostic launches. Both controls used the map 28 times
+with `VOX_RETAIN_FETCH_TASK_MAP=1`. Separate thread profiles showed one
+collection per launch either way. Collection instructions in launch order
+were 79,447,370 (map), 71,270,734 and 91,515,550 (inline), 87,119,889 (map).
+The allocation site was a poor predictor of savings.
+
+Parallel C build, dirty verified HEAD `1d61cbff7`, input SHA-256
+`be3c865a72fa4ea8d7b6ebf12efb11e69cbaee51e95ad7d6aeea336757b3c071`,
+executable `affebbd2b0de79df1f5fa2cb861ebb94e14ad1db4c63fe1ad06ce11be2fe631a`.
+Library, chat, resource and Chrome hashes were unchanged. Both guarded
+groups used tools/measure_discord_chat.py with identity checks before and
+after each capture. Separate cumulative profiles through PNG encoding
+recorded map totals 9593608610, 9748863576, 9721398872, 9590868579 and
+inline totals 9717397149, 9649208038, 9690603669, 9703548828.
+
+Uninstrumented fresh launch to PNG modification in ms, saved chat with
+author scripts disabled, 1280×800 at 1×, unavailable loopback SOCKS, fresh
+profiles and browser caches, OS caches retained. Alternating pairs began
+with map and experimental Vox in A and reversed in B.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A map | 1727, 1328, 1215, 1212, 1301, 1643, 2007, 1707, 1731, 2144, 1990, 1720 | 1713.5 |
+| A inline | 1535, 1270, 1391, 1308, 1273, 1329, 2475, 2007, 1940, 1725, 1446, 1714 | 1490.5 |
+| A Vox | 1597, 1703, 1525, 1958, 1812, 2133, 1467, 1233 | 1650 |
+| A Chrome | 2443, 1354, 1749, 1646, 1651, 1517, 1210, 1081 | 1581.5 |
+| B map | 1405, 1636, 1050, 1011, 1162, 1037, 1508, 1289, 1155, 1016, 1099, 992 | 1127 |
+| B inline | 1530, 1489, 1165, 1258, 1346, 1109, 1403, 1153, 1130, 1125, 1092, 1041 | 1159 |
+| B Vox | 1608, 1341, 1962, 1852, 1604, 1539, 1496, 1296 | 1571.5 |
+| B Chrome | 1149, 1015, 1360, 993, 895, 1787, 2026, 1255 | 1202 |
+
+Inline won 12/24, with paired regressions of 21.5 ms median, 7.0 ms mean
+and 468 ms worst. Pooled medians were 1314.5 ms map and 1337.5 ms inline.
+One-minute loads on 18 logical CPUs ranged from 35.11 to 42.10 in A and
+19.38 to 29.21 in B. Chrome for Testing 159.0.8154.6 won 12/16 with
+median 1357 ms versus experimental Vox 1600.5 ms. Chrome counted 723 sheets
+and 20 message bodies each time, with five distinct PNGs in A and four
+in B. All 84 Vox crops matched the existing reference. Commit `706cc4ddf`
+restored the map and kept behavioral tests. Guarded preallocation tests
+with arena poisoning passed for fetch/task_storage_test.v on both paths
+and after restoration, and fetch/runtime_test.v on the experiment.
+Samplers, browsers, drivers and guards exited zero.
