@@ -617,6 +617,20 @@ fn invalidate_elements_matching_style_sheet_invalidation(root &dom.Node, result 
 		&& invalidate_sheet_class_candidates(root, result.invalidation_set) {
 		return
 	}
+	// Decide once per document walk. A later class mutation can make the
+	// same rule set relevant, so never prune the shared invalidation data.
+	if root.is_document() && rule_shadow_root == none && result.tag_rules.len > 0
+		&& !disable_sheet_tag_preflight && !sheet_tag_rules_possible(root.document(), result) {
+		if style_sheet_change_diagnostics {
+			eprintln('VOX_STYLE_SHEET_CHANGE action=skip-tag-probes tags=${result.tag_rules.len}')
+		}
+		remaining := StyleSheetInvalidationSet{
+			...*result
+			tag_rules: map[string][]StyleSheetTagInvalidationRule{}
+		}
+		invalidate_elements_matching_style_sheet_invalidation(root, &remaining, shadow_host, rule_shadow_root)
+		return
+	}
 	primary_dom_set := invalidation_set_to_dom(result.invalidation_set)
 	invalidate_matching_style_sheet_subtree(root, result, has_primary_set, primary_dom_set,
 		shadow_host, rule_shadow_root)
@@ -1070,4 +1084,27 @@ fn invalidate_owners_for_modified_keyframes_rule(mut style_sheet CSSStyleSheet, 
 
 fn element_or_pseudo_references_animation_name(element &dom.Element,animation_name string) bool {
  return element_or_pseudo_references_animation_names(element,{animation_name:true})
+}
+
+const disable_sheet_tag_preflight = os.getenv('VOX_DISABLE_SHEET_TAG_PREFLIGHT') == '1'
+
+// Only positive top-level classes are mandatory. Classes inside :not(),
+// :is() and other functional selectors cannot disqualify a rule here.
+fn sheet_tag_rules_possible(document &dom.Document, result &StyleSheetInvalidationSet) bool {
+	for _, rules in result.tag_rules {
+		for rule in rules {
+			mut absent := false
+			for compound in rule.selector.compound_selectors() {
+				for simple in compound.simple_selectors {
+					if simple.type_ == .class && !document.may_have_element_class(simple.name().name) {
+						absent = true
+						break
+					}
+				}
+				if absent { break }
+			}
+			if !absent { return true }
+		}
+	}
+	return false
 }
