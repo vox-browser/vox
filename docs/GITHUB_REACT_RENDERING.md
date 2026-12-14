@@ -3043,3 +3043,82 @@ links, latest commit and README. Browser and guard exited zero. Smoke
 exited 1 with 8/11 passing and the same inline-node, ordered-list and
 text-decorations differences of 6106, 2345 and 9976 pixels. Commands,
 pins and results are local in `docs/performance/github-libjs-20261214-2352.json`.
+
+### 2026-12-15 · Local layout updates for shadow text
+
+On `7741609600bfd03b` a `relative-time` shadow child in a repository
+row prevented the local layout update. The text-only experiment on
+`7b1adb7f68840a36` never took the new path in three diagnostic pairs.
+The archived component wraps its text in a span. `bdf189b6c` rebuilds
+the custom host in the parent's child list for text or text wrapped
+in plain spans. Slots and nested shadow hosts keep the fallback.
+Hidden light text loses its layout and paint handles only after the
+whole update is accepted.
+
+V 0.5.3 `837e39b` built `layout/in_place_tree_update_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+under default GC and `-gc none`. The initial test missed shadow text
+when passing the recording directly into the command reader. It also
+expected the old builder to clear the hidden text handle. The final
+test retains the recording, checks that cleanup on the new path and
+compares paint with a forced rebuild. Both modes passed with the change
+enabled and with `VOX_DISABLE_IN_PLACE_SHADOW_TEXT=1`. All four final
+runtime checks and 3 GiB guards exited zero.
+
+The dirty shared build moved from `d6bb541e5` to `5cfca6f48` with the
+same build input digest. The 33-unit parallel production executable had
+SHA-256 `659da304a3e67e0ca3724b08f0b5474fbb224e65c57048f94be27752bafca77c`.
+Instruction profiling changed the layout schedule. Neither profiled
+run used the shortcut and both offsetWidth reads took two passes.
+Those audits confirmed LibJS generations 1105 and 1063 with no
+JavaScriptCore context or native cache hits.
+
+With just the tree and layout diagnostics, all three candidates rebuilt
+33 timestamp hosts as part of an accepted 75-parent update. All three
+controls declined at the shadow child. The offsetWidth read took one
+pass throughout and used 919, 910 and 910 million main-thread instructions
+versus 1331, 1328 and 1313 million. All six PNGs matched.
+
+Seven alternating unprofiled pairs used GitHub manifest
+`d420582bd13144bc`, windowed LibJS, fresh private profiles and HTTP
+caches, OS caches retained, and 33-row and Sponsor readiness. Local
+updates ran first on odd pairs. Fresh launch through 2× PNG with
+`tools/measure_load_parallelism.py` gave the following.
+
+| Shadow text | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Local | 2655, 2662, 2500, 2619, 2575, 2519, 2847 | 2619 | 31989481456 |
+| Fallback | 2495, 2719, 2694, 3088, 2614, 2639, 2873 | 2694 | 32066596938 |
+
+The median fell 2.80% with one regression in pair one. Median main-thread
+CPU fell from 2482 to 2346 ms, process CPU from 3591 to 3461 ms and root
+peak footprint from 966 to 949 MiB. All 14 replays served 159 requests
+and matched PNG `f8113a9e15ab444a`. Browser, driver and guard exits were
+zero. Host load ranged from 9.0 to 10.6 on 18 CPUs. Layout scheduling
+varies, so the diagnostic savings need not apply to every launch.
+
+Seven alternating 1024×768 windowed 1× pairs with one-second settle
+used `tools/github_hydrated_render.py`. Vox ended after document audit
+and exit. Brave ended at CDP PNG delivery before audit and exit.
+
+| Engine | Launch to capture ms | Observed instructions in order | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5561, 5552, 4784, 3351, 3517, 3474, 3730 | 32773175683, 32338228079, 32341879417, 30598380487, 31647429612, 31114437015, 31797974945 | 1, 1, 0, 1, 1, 1, 1 |
+| Brave | 2967, 2907, 2949, 2792, 2283, 2375, 2533 | 21099508479, 20972431147, 20969427013, 21051378515, 20892800926, 20697163645, 20956871897 | 1, 1, 1, 2, 2, 2, 2 |
+
+Medians were 3730 and 2792 ms, with 31,797,974,945 and 20,969,427,013
+observed instructions. The process-tree counts are lower bounds. Highest
+observed Vox divided by lowest observed Brave was 1.583 with no Vox
+upper bound. Load ranged from 10.3 to 12.6. All browser exits were zero
+and content audits passed. Each Vox and Brave capture differed from its
+unchanged reference by 62,776 and 76,857 pixels respectively. Driver
+and guard exited 1. No acceptance.
+
+Live GitHub with fresh profile and HTTP cache ran LibJS generation 1077
+with 81 modules, no JavaScriptCore context, zero native cache hits and
+no reported errors. It showed 35 rows, 56 commit links, latest commit
+and README. Browser and guard exited zero. Smoke exited 1 with 8/11
+passing and unchanged inline-node, ordered-list and text-decorations
+differences of 6106, 2345 and 9976 pixels. Commands, pins and results
+are local in `docs/performance/github-libjs-20261215-0020.json` and
+`docs/performance/github-libjs-20261215-0027.json`.
