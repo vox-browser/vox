@@ -461,3 +461,74 @@ with V 0.5.3 `4f0af06` and the flags above. The production worker marked
 the rebuild superseded when source inputs changed during compilation.
 The published bundle still contained the shortcut at the time of the
 check, so there is no post-revert timing for this revision.
+
+### Child and descendant selectors, 2026-12-14
+
+A scan of the saved CSS found roughly 2,000 rules shaped like `.a .b`.
+Commit `0f78338a0` extends direct name construction to child and
+descendant chains. It reuses the general ancestor hash computation and
+keeps the 16-name limit. Escapes, pseudos, sibling combinators and
+longer chains still use the general parser. The guarded
+`css/simple_selector_construction_test.v` and
+`css/selector_graph_validation_test.v` runs passed with the V flags above.
+
+The baseline includes the declaration revert. Both builds used parallel
+production C with the previous compiler, libraries, Chrome and cached
+inputs. The receipts verified dirty trees with concurrent changes.
+
+| Verified HEAD | Executable SHA-256 | Build input SHA-256 |
+| --- | --- | --- |
+| `36cd57ca7` | `73de01f8ba024630fb5b410bea54cf231b71ef8d1d696d82169b478ca1198de9` | `23457e5886e3d6da7283dc03d7227013a5f37239a50bc1f08194112df39d4b2d` |
+| `8ea135f7e` | `5c758dc91b930113705099bd6a14bdc5071bc0b380b210cd20d8c73817facebd` | `e342b378f06b8b8e6b95b6b472fa34aeab03c467c9a5850166d235e9b31cfc9b` |
+
+Using the saved-chat driver above with `--require-commit 36cd57ca7`
+and then `--require-commit 0f78338a0`, separate `--profile` runs counted
+the following instructions. Stage intervals overlap.
+
+| Build | Through PNG encoding | CSS parsing (728 sheets) | Style update | Layout |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 11,297,875,582 | 2,204,889,023 | 2,794,224,920 | 1,781,805,949 |
+| Selector chains | 11,166,632,488 | 2,169,247,902 | 2,782,004,702 | 1,744,770,520 |
+
+Uninstrumented `--pairs 7` launch-to-PNG times in milliseconds follow.
+
+| First | Baseline | Chrome | Selector chains | Chrome |
+| --- | ---: | ---: | ---: | ---: |
+| Vox | 2915 | 3629 | 2024 | 2214 |
+| Chrome | 3165 | 2218 | 2418 | 2237 |
+| Vox | 3926 | 2506 | 2003 | 1907 |
+| Chrome | 5055 | 2495 | 2547 | 1751 |
+| Vox | 6183 | 3350 | 2401 | 1866 |
+| Chrome | 5975 | 3460 | 2114 | 1972 |
+| Vox | 4963 | 2411 | 2186 | 1669 |
+| Median | 4963 | 2506 | 2186 | 1907 |
+
+Chrome won six of seven pairs in each batch. The latest median gap
+was 279 ms (14.6%). One-minute load on 18 logical CPUs fell from
+139–163 to 61–94. Both browsers sped up. Changes in host contention
+and concurrent source edits prevent attribution across builds.
+Chrome reported 723 sheets and 20 message bodies with three distinct
+PNG hashes per batch. All 14 Vox crops matched the prior reference.
+
+On the second binary, the driver's capture helper set
+`VOX_DISABLE_SELECTOR_CHAINS=1` only in control children. The separate
+control profile counted 2,182,807,255 CSS instructions and 11,128,090,270
+through encoding. With the shortcut enabled these were 2,174,155,575
+and 11,142,942,729. The 0.4% lower CSS count did not carry over to the
+total. Frame presentation ran 13 times disabled and 15 times enabled.
+
+Eight uninstrumented pairs alternated launch order, starting disabled.
+One-minute load ranged from 102 to 112.
+
+| Path | Milliseconds in pair order | Median ms |
+| --- | --- | ---: |
+| Disabled | 2346, 2472, 2298, 2200, 2542, 2464, 2038, 2452 | 2399 |
+| Enabled | 2742, 2119, 2279, 2336, 1901, 2396, 1808, 2218 | 2248.5 |
+
+The enabled path finished sooner in six pairs. The median was 6.3%
+lower, with two regressions and substantial variation under load.
+The small profile difference and host contention leave the size of any
+repeatable speedup uncertain. All 18 additional crops and both earlier
+profile crops matched the reference. All captures, drivers and guards
+exited zero. The static export still excludes live scripts and network
+traffic, and the known visual differences remain.
