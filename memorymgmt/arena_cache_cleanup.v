@@ -101,6 +101,9 @@ fn (mut app BrowserApp) schedule_idle_syntax_release(vm_pointer voidptr, now_ns 
 	$if prealloc {
 		mut vm := unsafe { &libjs.VM(vm_pointer) }
 		if vm.host_wants_syntax_release == unsafe { nil } {
+			// Keep the usual idle interval for modules serving function calls.
+			// Unused modules and background compilation still get the short one.
+			if !short_active_module_idle { vm.module_function_idle_ns = libjs.syntax_release_idle_ns }
 			// A source parsed again after the last release asks for another one.
 			persistent := platform.enter_persistent()
 			owner := voidptr(&app)
@@ -118,6 +121,7 @@ fn (mut app BrowserApp) schedule_idle_syntax_release(vm_pointer voidptr, now_ns 
 }
 
 const syntax_release_retry_ms = 1000
+const short_active_module_idle = os.getenv('VOX_LIBJS_SHORT_ACTIVE_MODULE_IDLE') == '1'
 
 // While a document loads, sources stay parsed until 1 s after their last
 // compile instead of 3 s: on the GitHub fixture only 16% of the parsed
