@@ -5,6 +5,14 @@ It improved in all seven pairs. The smaller discussion improved by less, and
 the homepage results changed direction between cohorts. This measurement
 does not establish a general 15% gain or a live-network speedup.
 
+## Later 1,392-row comparison
+
+[Progressive discussion layout](HACKER_NEWS_PROGRESSIVE_LAYOUT.md) brought
+the median launch through first viewport PNG to **8.57 billion** instructions
+against **12.44 billion** for Brave on a new frozen capture of item 50812260.
+Vox finishes offscreen layout after the first paint. The earlier full-layout
+measurements below remain separate.
+
 ## Vox optimization follow-up
 
 The three Vox columns use one production executable. **Control** disables
