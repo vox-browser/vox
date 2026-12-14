@@ -24,14 +24,60 @@ fn (host &Host) linked_sheet_receiver(mut vm libjs.VM) !&css.CSSStyleSheet {
 }
 
 fn (mut host Host) install_link_stylesheets() {
-	mut vm := host.vm
 	mut prototype := libjs.Object.create(host.realm, host.realm.object_prototype)
 	host.linked_sheet_prototype = prototype
-	prototype.define_direct_property(libjs.PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()),
-		libjs.Value.from_string(vm.create_string_from_str('CSSStyleSheet')), libjs.attribute_configurable)
+	host.register_platform_constructor(mut prototype, 'CSSStyleSheet', host.realm.function_prototype, 0,
+		fn [host] (mut vm libjs.VM, new_target &libjs.Object) !&libjs.Object {
+			host.require_open(mut vm)!
+			parent := new_target.get(mut vm, libjs.PropertyName.from_str('prototype'))!
+			options := vm.argument(0)
+			mut init := css.CSSStyleSheetInit{}
+			if !options.is_nullish() {
+				if !options.is_object() { return vm.throw_error(.type_error, 'Expected CSSStyleSheetInit dictionary') }
+				dict := options.as_object()
+				base := dict.get(mut vm, libjs.PropertyName.from_str('baseURL'))!
+				if !base.is_undefined() { init.base_url = base.to_primitive_string(mut vm)!.str() }
+				init.disabled = dict.get(mut vm, libjs.PropertyName.from_str('disabled'))!.to_boolean()
+				media := dict.get(mut vm, libjs.PropertyName.from_str('media'))!
+				if !media.is_undefined() { init.media = media.to_primitive_string(mut vm)!.str() }
+			}
+			host.require_open(mut vm)!
+			persistent := platform.enter_persistent()
+			defer { platform.leave_persistent(persistent) }
+			mut owner := unsafe { &Host(host) }
+			sheet := css.css_style_sheet_construct(init, host.document) or { return owner.dom_error(mut vm, err) }
+			mut object := libjs.Object.create(host.realm, if parent.is_object() { parent.as_object() } else { host.linked_sheet_prototype })
+			object.class_name = 'CSSStyleSheet'
+			owner.linked_sheets[voidptr(object)] = sheet
+			owner.linked_sheet_wrappers[voidptr(sheet)] = object
+			return object
+		})
+	// Selector feature probes use a detached sheet. Mutating it must not
+	// invalidate the document or cause a render for each probe.
+	for name in ['insertRule', 'deleteRule'] {
+		host.method_attributes(mut prototype, name, 1, fn [host, name] (mut vm libjs.VM) !libjs.Value {
+			mut sheet := unsafe { &css.CSSStyleSheet(host.linked_sheet_receiver(mut vm)!) }
+			if vm.argument_count() == 0 { return vm.throw_error(.type_error, name + ' requires an argument') }
+			insert := name == 'insertRule'
+			rule := if insert { vm.argument(0).to_primitive_string(mut vm)!.str() } else { '' }
+			index := vm.argument(if insert { 1 } else { 0 }).to_u32(mut vm)!
+			host.require_open(mut vm)!
+			persistent := platform.enter_persistent()
+			defer { platform.leave_persistent(persistent) }
+			mut owner := unsafe { &Host(host) }
+			if insert {
+				sheet.insert_rule(rule.clone(), index) or { return owner.dom_error(mut vm, err) }
+			} else {
+				sheet.delete_rule(index) or { return owner.dom_error(mut vm, err) }
+			}
+			if !sheet.constructed { owner.changed() }
+			return if insert { libjs.Value.from_f64(f64(index)) } else { libjs.js_undefined() }
+		}, libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable)
+	}
 	for name in ['href', 'ownerNode', 'parentStyleSheet', 'title', 'type', 'disabled'] {
 		host.accessor(mut prototype, name, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			native := host.linked_sheet_receiver(mut vm)!
+			if name == 'href' && native.constructed { return libjs.js_null() }
 			if name == 'disabled' { return libjs.Value.from_bool(native.base.disabled) }
 			if name == 'type' { return libjs.Value.from_string(vm.create_string_from_str(native.type_())) }
 			persistent := platform.enter_persistent()
