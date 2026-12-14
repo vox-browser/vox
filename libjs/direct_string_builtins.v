@@ -13,7 +13,9 @@ import os
 // VOX_LIBJS_DIRECT_STRING_BUILTINS=0 calls the native functions as before.
 const direct_string_builtins = os.getenv('VOX_LIBJS_DIRECT_STRING_BUILTINS') != '0'
 
-const direct_string_includes = os.getenv('VOX_LIBJS_DIRECT_STRING_INCLUDES') != '0'
+// Keep this experiment opt-in. Both GitHub replay cohorts had slower
+// median launch-to-PNG times with direct includes.
+const direct_string_includes = os.getenv('VOX_LIBJS_DIRECT_STRING_INCLUDES') == '1'
 
 $if test {
 	__global direct_string_builtin_calls_for_test u64
@@ -26,9 +28,8 @@ fn (mut vm VM) direct_string_builtin_call(callable &NativeFunction, this_value V
 	behaviour := voidptr(callable.behaviour)
 	// With two primitive strings there is no observable IsRegExp or
 	// ToString work. The omitted position converts to zero.
-	if behaviour == voidptr(string_prototype_includes) {
-		if !direct_string_includes || !this_value.is_string() || !value.is_string()
-			|| vm.did_reach_stack_space_limit() {
+	if direct_string_includes && behaviour == voidptr(string_prototype_includes) {
+		if !this_value.is_string() || !value.is_string() || vm.did_reach_stack_space_limit() {
 			return none
 		}
 		stack := vm.interpreter_stack()

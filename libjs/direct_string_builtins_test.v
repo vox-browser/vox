@@ -57,5 +57,7 @@ fn test_direct_includes_only_handles_primitive_strings_without_position() {
 		out.join(",")
 	')!.str()
 	assert result == '"true,false,true,true,false,match,needle,true,text,true,TypeError,patched"', result
-	assert direct_string_builtin_calls_for_test == if direct_string_builtins && direct_string_includes { 4 } else { 0 }
+	enabled := os.getenv('VOX_LIBJS_DIRECT_STRING_BUILTINS') != '0'
+		&& os.getenv('VOX_LIBJS_DIRECT_STRING_INCLUDES') == '1'
+	assert direct_string_builtin_calls_for_test == if enabled { 4 } else { 0 }
 }
