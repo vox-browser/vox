@@ -2018,3 +2018,88 @@ latest commit and README. Browser and guard exited zero. The smoke suite
 exited 1 with 8 of 11 passing and the previous inline-node, ordered-list
 and text-decorations differences unchanged. Local commands, measurements,
 hashes and exits are in `docs/performance/github-libjs-20261214-1919.json`.
+
+### 2026-12-14 19:29 MSK — literal RegExp replacements
+
+A separate frozen GitHub profile on executable
+`23fb50d73e4a5e125b904dacd6140444fd89227b21b64f2d40aff0dbe380f1bd`
+counted 41,033 Symbol.replace calls. It recorded LibJS generation 1084,
+no JavaScriptCore context and zero persistent native cache hits.
+`23c87b130` retains UTF-16 match offsets and a capture count for built-in
+matches without named groups when the replacement is literal. The
+capture count preserves the execution budget after all exec calls.
+The control uses `VOX_LIBJS_MATERIALIZE_LITERAL_MATCHES=1`.
+
+V 0.5.3 4f0af06 ran the result and replacement suites with default GC
+and `-gc none`. The result suite also passed with preallocation and the
+control separately under `-gc none`. The first expanded budget helper
+failed to compile before its missing-message handling was corrected.
+The AST run exited 1 with 99/100 passing. All 100 output hashes matched
+the preceding run, including the existing classes.js mismatch.
+
+Seven alternating pairs used one pinned `-prod -gc none` binary in fresh
+processes. Each timed VM run replaced `/(a)(b)?/g` with `xy` in
+`abc a ab` 10,000 times and verified a total length of 90,000. Parsing
+was outside the interval. All tests and guards exited zero.
+
+| Results | Times (ms) | Median ms | Median thread instructions |
+| --- | --- | ---: | ---: |
+| Offsets | 16.604, 17.003, 15.311, 15.075, 14.466, 14.423, 15.201 | 15.201 | 290,915,771 |
+| Captures | 19.962, 20.090, 18.218, 19.084, 17.554, 17.499, 17.881 | 18.218 | 379,892,257 |
+
+Offsets won all seven pairs. Median time fell 16.6% and instructions
+fell 23.4% on this isolated workload during concurrent compilation.
+
+The subsequent browser measurements pinned the production build from
+a dirty checkout at `03b227307` with V `-prod`, 33 parallel C units
+and executable SHA-256
+`5a10cba16ca2ac851789c441530f8776e8f4e01c589f0c7a2a86a6e988b8ad3b`.
+A separate replay recorded LibJS generation 940, no JavaScriptCore
+context and zero persistent native cache hits. The trace recorded
+15,663 offset results, all without capture groups. The control recorded
+zero. The offsetWidth read triggered two layout passes in the default
+trace and one in the control.
+
+A second isolated test used `/ab?/g` to omit captures, with the same
+input, output assertion, compiler mode and alternating process order.
+Offsets won all seven pairs while the smoke suite and production build
+were running. Time fell across both series. Median time fell 18.9%
+and median thread instructions fell 16.9%. Test and guard exited zero.
+
+| Results | Times (ms) | Median ms | Median thread instructions |
+| --- | --- | ---: | ---: |
+| Offsets | 15.110, 14.838, 13.514, 13.617, 13.259, 12.371, 11.185 | 13.514 | 241,139,320 |
+| Captures | 19.020, 18.842, 17.403, 16.666, 16.410, 15.278, 13.936 | 16.666 | 290,261,463 |
+
+Seven alternating pairs used the frozen GitHub 1024×768 windowed 2×
+launch-to-PNG workload with fresh profiles and the default first in odd
+pairs. All 14 PNGs matched the previous 2× hash. Browser and guard
+exits were zero.
+
+| Results | Times (ms) | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Offsets | 2563, 2744, 2534, 2890, 3037, 3015, 2217 | 2744 | 32,588,532,511 |
+| Captures | 2817, 2838, 2820, 2800, 2962, 3501, 2284 | 2820 | 32,670,915,928 |
+
+Offsets won pairs 1, 2, 3, 6 and 7. Median time fell 2.7% and observed
+instructions fell 0.25%. The default replayed 163 requests in pair 5.
+All other trials replayed 159. Load ranged from 11.2 to 12.5 on
+18 logical CPUs. Timing variation, request counts and layout variability
+limit attribution of the full-page difference.
+
+The separate 1× diagnostic took 3310 ms for Vox through audit and exit
+and 2183 ms for Brave through CDP PNG delivery before audit and exit.
+Observed process-tree lower bounds were 30,995,775,737 and
+20,829,292,842 instructions with one missing final sample each,
+including Brave's root. Both passed content checks and exited zero.
+Vox differed from its unchanged reference by 62,776 pixels and Brave
+by 76,859. Driver and guard exited 1, invalidating acceptance.
+
+Live GitHub with a fresh profile and HTTP cache ran LibJS generation
+875 with 80 modules, zero persistent native cache hits, no JavaScriptCore
+context and no reported errors. The audit found 35 rows, 54 commit links,
+latest commit and README. Browser and guard exited zero.
+The smoke suite exited 1 with 8 of 11 passing. The inline-node,
+ordered-list and text-decorations pixel differences were unchanged.
+Local commands, measurements, hashes and exits are in
+`docs/performance/github-libjs-20261214-1929.json`.
