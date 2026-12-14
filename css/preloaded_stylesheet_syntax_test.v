@@ -155,16 +155,16 @@ fn test_preloaded_syntax_limits_the_total_small_lease_capacity() {
 			assert capacity <= small_preloaded_stylesheet_arena_bytes
 			total += capacity
 			cache.insert(PreloadedStylesheetSyntax{input: owned, storage: storage})
-			assert cache.small_bytes <= preloaded_stylesheet_small_budget
+			assert cache.small.bytes <= preloaded_stylesheet_small_budget
 		}
 		assert total > preloaded_stylesheet_small_budget
 		assert cache.take(inputs[0]) == none
-		before_claim := cache.small_bytes
+		before_claim := cache.small.bytes
 		mut latest := cache.take(inputs.last()) or { panic('missing newest lease') }
-		assert cache.small_bytes == before_claim - latest.storage.capacity()
+		assert cache.small.bytes == before_claim - latest.storage.capacity()
 		latest.discard()
 		cache.release_unused()
-		assert cache.small_bytes == 0 && cache.small_count == 0
+		assert cache.small.bytes == 0 && cache.small.count == 0
 	}
 }
 
@@ -293,7 +293,7 @@ fn test_document_waits_for_a_large_preparation_in_progress() {
 	worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source, PreloadedStylesheetSyntaxOptions{})
 	for {
 		preloaded_stylesheet_syntax_.mutex.lock()
-		started := preloaded_stylesheet_syntax_.preparing_large || preloaded_stylesheet_syntax_.large.input == source
+		started := source in preloaded_stylesheet_syntax_.preparing || preloaded_stylesheet_syntax_.large.find(source) >= 0
 		preloaded_stylesheet_syntax_.mutex.unlock()
 		if started { break }
 	}
@@ -302,4 +302,65 @@ fn test_document_waits_for_a_large_preparation_in_progress() {
 	assert staged.rules.len == 6000
 	staged.discard()
 	worker.wait()
+}
+
+fn test_large_preparation_reserves_distinct_bounded_worker_inputs() {
+	mut cache := PreloadedStylesheetSyntaxCache{}
+	huge := 'a'.repeat(concurrent_stylesheet_max_bytes + 1)
+	assert cache.begin_large_preparation(huge)
+	assert !cache.begin_large_preparation('a')
+	cache.end_large_preparation(huge)
+	assert cache.begin_large_preparation('a')
+	assert !cache.begin_large_preparation('a'.clone())
+	assert !cache.begin_large_preparation(huge)
+	if single_staged_sheet {
+		assert !cache.begin_large_preparation('b')
+	} else {
+		for text in ['b', 'c', 'd'] { assert cache.begin_large_preparation(text) }
+		assert !cache.begin_large_preparation('e')
+		cache.end_large_preparation('b')
+		assert cache.begin_large_preparation('e')
+		assert !cache.begin_large_preparation('d')
+	}
+}
+
+fn test_large_staging_evicts_by_shared_capacity_and_claims_out_of_order() {
+	mut sheets := StagedStylesheets{}
+	mut retired := [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax{}
+	for text in ['a', 'b', 'c'] {
+		assert sheets.append_bounded(PreloadedStylesheetSyntax{input: text, cache_bytes: 3},
+			4, 10, mut retired) == 0
+	}
+	assert sheets.append_bounded(PreloadedStylesheetSyntax{input: 'd', cache_bytes: 7},
+		4, 10, mut retired) == 2
+	assert retired[0].input == 'a' && retired[1].input == 'b'
+	assert sheets.bytes == 10
+	last := sheets.claim('d') or { panic('newest sheet missing') }
+	assert last.input == 'd' && sheets.bytes == 3
+	assert sheets.claim('d') == none
+	assert sheets.claim('c')?.input == 'c'
+	assert sheets.bytes == 0 && sheets.count == 0
+}
+
+fn test_concurrent_large_preparations_keep_independent_leases_after_workers_exit() {
+	if single_staged_sheet { return }
+	release_unused_stylesheet_syntax()
+	defer { release_unused_stylesheet_syntax() }
+	mut inputs := []string{}
+	mut workers := []thread{}
+	for i in 0 .. large_stylesheet_workers {
+		text := '/*' + 'x'.repeat(small_preloaded_stylesheet_source_bytes) + '*/ .probe-${i} { color: blue }'
+		if !preloaded_stylesheet_syntax_eligible(text) { return }
+		inputs << text
+		workers << spawn prepare_stylesheet_in_retiring_fetch_scratch(text)
+	}
+	for worker in workers { worker.wait() }
+	assert preloaded_stylesheet_syntax_.large.count == inputs.len
+	assert preloaded_stylesheet_syntax_.large.bytes > 0
+	for i in [2, 0, 3, 1] {
+		actual := parse_css_stylesheet_in_workspace(ParsingParams{}, inputs[i], 'https://styles.test/${i}.css', none, true)
+		assert actual.rules.rules[0].selector_text() == '.probe-${i}'
+		assert preloaded_stylesheet_syntax_.take(inputs[i]) == none
+	}
+	assert preloaded_stylesheet_syntax_.large.bytes == 0
 }

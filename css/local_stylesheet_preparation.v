@@ -11,7 +11,7 @@ const wait_for_queued_sheets = os.getenv('VOX_WAIT_FOR_QUEUED_SHEETS') == '1'
 const serial_small_local_sheets = os.getenv('VOX_SERIAL_SMALL_LOCAL_SHEETS') == '1'
 const serial_local_stylesheet_syntax = os.getenv('VOX_SERIAL_LOCAL_STYLESHEET_SYNTAX') == '1'
 
-// The staging cache has one large-sheet slot. Pick one local response with
+// The local loader starts one worker. Pick a large response with
 // earlier sheets to overlap, leaving the first sheet on the main thread.
 fn local_stylesheet_candidate(sources []DocumentStyleSource) ?string {
 	mut largest := ''

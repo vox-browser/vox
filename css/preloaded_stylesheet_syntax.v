@@ -20,6 +20,9 @@ const small_preloaded_stylesheet_arena_bytes = 4 * 1024 * 1024
 const large_preloaded_stylesheet_source_bytes = 8 * 1024 * 1024
 const large_preloaded_stylesheet_arena_bytes = 384 * 1024 * 1024
 const preloaded_stylesheet_syntax_slots = 8
+const large_stylesheet_workers = 4
+const concurrent_stylesheet_max_bytes = 512 * 1024
+const single_staged_sheet = os.getenv('VOX_SINGLE_STAGED_SHEET') == '1'
 const preloaded_stylesheet_small_budget = 4 * small_preloaded_stylesheet_arena_bytes
 const retain_four_preloaded_stylesheet_slots = os.getenv('VOX_RETAIN_FOUR_PRELOADED_STYLESHEET_SLOTS') == '1'
 const preloaded_stylesheet_syntax_label = 'preloaded stylesheet syntax'
@@ -48,7 +51,7 @@ mut:
 	storage platform.DetachedThreadScratch
 	selector_storage platform.DetachedThreadScratch
 	rule_storage platform.DetachedThreadScratch
-	small_cache_bytes i64
+	cache_bytes i64
 }
 
 @[heap]
@@ -58,16 +61,20 @@ mut:
 	readers int = 2
 }
 
+struct StagedStylesheets {
+mut:
+	entries [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax
+	count int
+	bytes i64
+}
+
 struct PreloadedStylesheetSyntaxCache {
 mut:
 	mutex &sync.Mutex = sync.new_mutex()
-	entries [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax
-	small_count int
-	small_bytes i64
-	large PreloadedStylesheetSyntax
-	preparing_large bool
-	// The text a worker is parsing, valid while preparing_large.
-	preparing_input string
+	small StagedStylesheets
+	large StagedStylesheets
+	// Borrow each response only while its fetch worker is preparing it.
+	preparing [large_stylesheet_workers]string
 }
 
 __global preloaded_stylesheet_syntax_ = PreloadedStylesheetSyntaxCache{}
@@ -100,13 +107,13 @@ pub fn prepare_preloaded_stylesheet_syntax(text string, options PreloadedStylesh
 	large := text.len > small_preloaded_stylesheet_source_bytes
 	// A large sheet is parsed on its fetch worker for every site: the document
 	// otherwise parses it on the main thread, often long after it arrived
-	// (YouTube's 3.8 MB sheet 0.5 s later, for 0.54 s). The document never
-	// waits for the worker; an unfinished preparation only costs the worker.
+	// (YouTube's 3.8 MB sheet 0.5 s later, for 0.54 s). The document waits only
+	// for its own raw syntax, never for optional selector preparation.
 	// VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX=0 is the same-binary control.
 	prefer_worker := options.prefer_worker_selectors || large
 	if large && (!use_preloaded_stylesheet_option(os.getenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX'),
 		prefer_worker) || !preloaded_stylesheet_syntax_.begin_large_preparation(text)) { return }
-	defer { if large { preloaded_stylesheet_syntax_.end_large_preparation() } }
+	defer { if large { preloaded_stylesheet_syntax_.end_large_preparation(text) } }
 	scratch := platform.begin_thread_scratch(preloaded_stylesheet_syntax_label)
 	input := text.clone()
 	mut parser := RuleSelectorParser{
@@ -265,22 +272,50 @@ fn (mut staged PreloadedStylesheetSyntax) adopt_selectors(document &dom.Document
 	return true
 }
 
-// Limit large parsing to one worker. The small staging cache remains available
-// while large input is prepared or waiting for its document to claim it.
+// All slot and preparation lookups run under the cache mutex.
+fn (sheets &StagedStylesheets) find(text string) int {
+	for index in 0 .. sheets.count {
+		if sheets.entries[index].input == text { return index }
+	}
+	return -1
+}
+
+fn (sheets &StagedStylesheets) find_lease(lease &PreloadedStylesheetRawLease) int {
+	for index in 0 .. sheets.count {
+		if voidptr(sheets.entries[index].raw_lease) == voidptr(lease) { return index }
+	}
+	return -1
+}
+
+// Allow a burst of independent sheets on existing fetch workers. Keep
+// multi-megabyte sources exclusive to bound simultaneous parser scratch.
 fn (mut cache PreloadedStylesheetSyntaxCache) begin_large_preparation(text string) bool {
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
-	if cache.preparing_large || cache.large.input == text { return false }
-	cache.preparing_large = true
-	cache.preparing_input = text
+	if cache.large.find(text) >= 0 { return false }
+	mut free := -1
+	for i, active in cache.preparing {
+		if active == '' {
+			free = i
+		} else if single_staged_sheet || text.len > concurrent_stylesheet_max_bytes
+			|| active.len > concurrent_stylesheet_max_bytes || active == text {
+			return false
+		}
+	}
+	if free < 0 { return false }
+	cache.preparing[free] = text
 	return true
 }
 
-fn (mut cache PreloadedStylesheetSyntaxCache) end_large_preparation() {
+fn (mut cache PreloadedStylesheetSyntaxCache) end_large_preparation(text string) {
 	cache.mutex.lock()
-	cache.preparing_large = false
-	cache.preparing_input = ''
-	cache.mutex.unlock()
+	defer { cache.mutex.unlock() }
+	for i, active in cache.preparing {
+		if active == text {
+			cache.preparing[i] = ''
+			return
+		}
+	}
 }
 
 // Waits while a worker parses this large text and has not published its raw
@@ -293,8 +328,7 @@ fn (mut cache PreloadedStylesheetSyntaxCache) wait_for_large_preparation(text st
 	mut waited := false
 	for {
 		cache.mutex.lock()
-		pending := cache.preparing_large && cache.large.input != text
-			&& cache.preparing_input.len == text.len && cache.preparing_input == text
+		pending := text in cache.preparing && cache.large.find(text) < 0
 		cache.mutex.unlock()
 		if !pending || time.sys_mono_now() >= deadline { return waited }
 		waited = true
@@ -306,16 +340,21 @@ fn (mut cache PreloadedStylesheetSyntaxCache) wait_for_large_preparation(text st
 fn (mut cache PreloadedStylesheetSyntaxCache) large_is_pending(lease &PreloadedStylesheetRawLease) bool {
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
-	return voidptr(cache.large.raw_lease) == voidptr(lease)
+	return cache.large.find_lease(lease) >= 0
 }
 
 fn (mut cache PreloadedStylesheetSyntaxCache) publish_large_selectors(lease &PreloadedStylesheetRawLease,
 	selectors &PreparedStyleRuleSelectors, mut storage platform.DetachedThreadScratch) {
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
-	if voidptr(cache.large.raw_lease) != voidptr(lease) { return }
-	cache.large.selectors = selectors
-	cache.large.selector_storage = storage
+	index := cache.large.find_lease(lease)
+	if index < 0 { return }
+	bytes := storage.capacity()
+	if cache.large.bytes + bytes > large_preloaded_stylesheet_arena_bytes { return }
+	cache.large.bytes += bytes
+	cache.large.entries[index].cache_bytes += bytes
+	cache.large.entries[index].selectors = selectors
+	cache.large.entries[index].selector_storage = storage
 	storage = platform.DetachedThreadScratch{}
 }
 
@@ -323,57 +362,79 @@ fn (mut cache PreloadedStylesheetSyntaxCache) publish_large_rule_payload(lease &
 	payload StylesheetRulePayload, mut storage platform.DetachedThreadScratch) {
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
-	if voidptr(cache.large.raw_lease) != voidptr(lease) { return }
-	cache.large.rule_payload = payload
-	cache.large.rule_storage = storage
+	index := cache.large.find_lease(lease)
+	if index < 0 { return }
+	bytes := storage.capacity()
+	if cache.large.bytes + bytes > large_preloaded_stylesheet_arena_bytes { return }
+	cache.large.bytes += bytes
+	cache.large.entries[index].cache_bytes += bytes
+	cache.large.entries[index].rule_payload = payload
+	cache.large.entries[index].rule_storage = storage
 	storage = platform.DetachedThreadScratch{}
 }
 
 fn (mut cache PreloadedStylesheetSyntaxCache) insert(entry PreloadedStylesheetSyntax) {
-	if entry.input.len > small_preloaded_stylesheet_source_bytes {
-		cache.mutex.lock()
-		mut old := cache.large
-		cache.large = entry
-		cache.mutex.unlock()
-		old.discard()
-		return
-	}
+	large := entry.input.len > small_preloaded_stylesheet_source_bytes
 	mut staged := entry
-	staged.small_cache_bytes = staged.storage.capacity() + staged.selector_storage.capacity() + staged.rule_storage.capacity()
-	if staged.small_cache_bytes > small_preloaded_stylesheet_arena_bytes {
+	staged.cache_bytes = staged.storage.capacity() + staged.selector_storage.capacity() + staged.rule_storage.capacity()
+	if staged.raw_lease != unsafe { nil } {
+		staged.cache_bytes += staged.raw_lease.storage.capacity()
+	}
+	limit := if large { large_preloaded_stylesheet_arena_bytes } else { small_preloaded_stylesheet_arena_bytes }
+	if staged.cache_bytes > limit {
 		staged.discard()
 		return
 	}
 	mut discarded := [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax{}
-	mut drop_count := 0
 	cache.mutex.lock()
-	for cache.small_count - drop_count >= preloaded_stylesheet_small_slots()
-		|| cache.small_bytes + staged.small_cache_bytes > preloaded_stylesheet_small_budget {
-		discarded[drop_count] = cache.entries[drop_count]
-		cache.small_bytes -= discarded[drop_count].small_cache_bytes
+	drop_count := if large {
+		slots := if single_staged_sheet { 1 } else { preloaded_stylesheet_syntax_slots }
+		cache.large.append_bounded(staged, slots, large_preloaded_stylesheet_arena_bytes, mut discarded)
+	} else {
+		cache.small.append_bounded(staged, preloaded_stylesheet_small_slots(), preloaded_stylesheet_small_budget, mut discarded)
+	}
+	cache.mutex.unlock()
+	// A raw lease releases its reader under the same mutex.
+	for index in 0 .. drop_count { discarded[index].discard() }
+}
+
+fn (mut sheets StagedStylesheets) append_bounded(entry PreloadedStylesheetSyntax, slots int, budget i64,
+	mut discarded [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax) int {
+	mut drop_count := 0
+	for sheets.count - drop_count >= slots || sheets.bytes + entry.cache_bytes > budget {
+		discarded[drop_count] = sheets.entries[drop_count]
+		sheets.bytes -= discarded[drop_count].cache_bytes
 		drop_count++
 	}
-	if drop_count > 0 { cache.remove_small_entries(0, drop_count) }
-	cache.entries[cache.small_count] = staged
-	cache.small_count++
-	cache.small_bytes += staged.small_cache_bytes
-	cache.mutex.unlock()
-	for index in 0 .. drop_count { discarded[index].discard() }
+	if drop_count > 0 { sheets.remove_entries(0, drop_count) }
+	sheets.entries[sheets.count] = entry
+	sheets.count++
+	sheets.bytes += entry.cache_bytes
+	return drop_count
 }
 
 fn preloaded_stylesheet_small_slots() int {
 	return if retain_four_preloaded_stylesheet_slots { 4 } else { preloaded_stylesheet_syntax_slots }
 }
 
-fn (mut cache PreloadedStylesheetSyntaxCache) remove_small_entries(index int, count int) {
-	remaining := cache.small_count - count
+fn (mut cache StagedStylesheets) remove_entries(index int, count int) {
+	remaining := cache.count - count
 	for i in index .. remaining {
 		cache.entries[i] = cache.entries[i + count]
 	}
-	for i in remaining .. cache.small_count {
+	for i in remaining .. cache.count {
 		cache.entries[i] = PreloadedStylesheetSyntax{}
 	}
-	cache.small_count = remaining
+	cache.count = remaining
+}
+
+fn (mut sheets StagedStylesheets) claim(text string) ?PreloadedStylesheetSyntax {
+	index := sheets.find(text)
+	if index < 0 { return none }
+	entry := sheets.entries[index]
+	sheets.bytes -= entry.cache_bytes
+	sheets.remove_entries(index, 1)
+	return entry
 }
 
 // Exactly one consumer claims the staging lease. Later consumers use the
@@ -386,31 +447,17 @@ fn (mut cache PreloadedStylesheetSyntaxCache) take(text string) ?PreloadedStyles
 	}
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
-	if text.len > small_preloaded_stylesheet_source_bytes {
-		if cache.large.input != text { return none }
-		entry := cache.large
-		cache.large = PreloadedStylesheetSyntax{}
-		return entry
-	}
-	for index in 0 .. cache.small_count {
-		entry := cache.entries[index]
-		if entry.input != text { continue }
-		cache.small_bytes -= entry.small_cache_bytes
-		cache.remove_small_entries(index, 1)
-		return entry
-	}
-	return none
+	if text.len > small_preloaded_stylesheet_source_bytes { return cache.large.claim(text) }
+	return cache.small.claim(text)
 }
 
 fn (mut cache PreloadedStylesheetSyntaxCache) release_unused() {
 	cache.mutex.lock()
-	mut entries := cache.entries
+	mut small := cache.small
 	mut large := cache.large
-	cache.entries = [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax{}
-	cache.large = PreloadedStylesheetSyntax{}
-	cache.small_count = 0
-	cache.small_bytes = 0
+	cache.small = StagedStylesheets{}
+	cache.large = StagedStylesheets{}
 	cache.mutex.unlock()
-	for mut entry in entries { entry.discard() }
-	large.discard()
+	for i in 0 .. small.count { small.entries[i].discard() }
+	for i in 0 .. large.count { large.entries[i].discard() }
 }
