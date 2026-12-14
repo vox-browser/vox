@@ -467,7 +467,6 @@ fn (mut service BrowserHostedDocument) poll(mut messages []string) bool {
 					key := resource.source_url + '\n' + resource.url
 					callbacks := loader.pending[key] or { continue }
 					loader.pending.delete(key)
-					loader.lazy_owners.delete(key)
 					mut decoded := ?html.DecodedImageData(none)
 					if resource.error == '' {
 						if address := dom.dom_url_parse(resource.url, service.document.base_url(), 'UTF-8') {
