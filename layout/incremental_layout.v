@@ -254,7 +254,25 @@ fn incremental_relayout_root_above(previous &LayoutState, node &Node) ?&Node {
 	return candidate
 }
 
+const walk_relayout_parents = os.getenv('VOX_WALK_RELAYOUT_PARENTS') != ''
+
+__global relayout_order_reported bool
+
+// Orders may be assigned to an attached subtree. Only a parentless member
+// of the same current order can be the actual root of the indexed node.
+fn relayout_has_root(node &Node, root &Node) bool {
+	if !walk_relayout_parents && node.shares_current_tree_order(root) {
+		if incremental_layout_diagnostics && !relayout_order_reported {
+			relayout_order_reported = true
+			eprintln('VOX_INCREMENTAL_LAYOUT indexed_root_check')
+		}
+		return root.parent() == none
+	}
+	return voidptr(node.root()) == voidptr(root)
+}
+
 fn node_is_inclusive_ancestor(ancestor &Node, node &Node) bool {
+	if !walk_relayout_parents { return ancestor.is_inclusive_ancestor_of(node) }
 	mut current := ?&Node(node)
 	for current != none {
 		candidate := current or { break }
@@ -404,7 +422,7 @@ fn try_incremental_relayout(document &dom.Document, root &Node, previous &Layout
 			node := values.node_
 			if node == unsafe { nil } || node.layout_index() in skipped { continue }
 			// A box an in-place tree update removed (in_place_tree_update.v).
-			if voidptr(unsafe { &Node(node) }.root()) != voidptr(root) { continue }
+			if !relayout_has_root(unsafe { &Node(node) }, root) { continue }
 			mut containing := ?&UsedValues(none)
 			if parent := committed_geometry_parent(unsafe { &Node(node) }, values) {
 				containing = state.get(parent)
@@ -1077,7 +1095,7 @@ const retain_incremental_anchor_ancestor_layout = os.getenv('VOX_RETAIN_INCREMEN
 // Whether an incremental pass of `root` restored `box`: it is still in that
 // layout tree and outside every relayout root's subtree.
 fn anchored_box_restored(box &Node, root &Node, skipped map[u32]bool) bool {
-	if voidptr(box.root()) != voidptr(root) { return false }
+	if !relayout_has_root(box, root) { return false }
 	styled := box.as_node_with_style() or { return false }
 	return styled.layout_index() !in skipped
 }

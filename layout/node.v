@@ -91,6 +91,7 @@ mut:
 	table_fixup_skip_ bool
 	tree_order_       &LayoutTreeOrder = unsafe { nil }
 	tree_order_owner_ voidptr
+	tree_order_generation_ u64
 	tree_order_start_ u32
 	tree_order_end_   u32
 }
@@ -1549,6 +1550,7 @@ fn assign_layout_indexes_in_subtree(node &Node, starting_index u32, mut order La
 	mut mutable_node := unsafe { &Node(node) }
 	mutable_node.tree_order_ = &order
 	mutable_node.tree_order_owner_ = voidptr(node)
+	mutable_node.tree_order_generation_ = order.generation
 	mutable_node.tree_order_start_ = order.next_index
 	order.next_index++
 	mut next_index := starting_index
