@@ -5382,6 +5382,23 @@ pub fn ComputedProperties.transformations_for_style_value(value &dom.StyleValue)
 	return []TransformationData{}
 }
 
+// Paint and overflow often only need to rule out transforms. Read the
+// retained keywords without unpacking four optional StyleValue graphs.
+// Animated and serialized values still need normal property resolution.
+pub fn (c &ComputedProperties) has_only_none_transforms() bool {
+	if c.has_animated_properties() { return false }
+	for id in [PropertyID.translate, .rotate, .scale, .transform]! {
+		value := c.raw_property_at_index(int(id) - int(first_longhand_property_id()))
+		if value == unsafe { nil } { continue }
+		if value.css_value_handle == unsafe { nil } { return false }
+		typed := unsafe { &TypedStyleValueBox(value.css_value_handle) }
+		if typed.value !is KeywordStyleValue || typed.value.keyword_ != .none_ {
+			return false
+		}
+	}
+	return true
+}
+
 pub fn (c &ComputedProperties) transformations() []TransformationData {
 	value := c.property(.transform, .yes) or { return []TransformationData{} }
 	return ComputedProperties.transformations_for_style_value(value)

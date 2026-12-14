@@ -2031,7 +2031,19 @@ fn computed_text_decoration_style(computed &css.ComputedProperties) string {
 	}
 }
 
+const retain_transform_reads = os.getenv('VOX_RETAIN_TRANSFORM_READS') == '1'
+const trace_transform_defaults = os.getenv('VOX_TRACE_TRANSFORM_DEFAULTS') == '1'
+
+__global transform_default_hits u64
+
 fn computed_transform_is_none(computed &css.ComputedProperties) bool {
+	if !retain_transform_reads && computed.has_only_none_transforms() {
+		if trace_transform_defaults {
+			count := stdatomic.add_u64(&transform_default_hits, 1)
+			if count % 1000 == 0 { eprintln('Vox transform defaults: ${count}') }
+		}
+		return true
+	}
 	if computed.translate() != none || computed.rotate() != none || computed.scale() != none {
 		return false
 	}
