@@ -49,7 +49,10 @@ fn begin_paint_coordinate_session(state &LayoutState) PaintCoordinateScope {
 	mut mutable_state := unsafe { &LayoutState(state) }
 	capacity := state.used_values_store.pages.len * int(layout_state_page_size)
 	mutable_state.paint_coordinates_ = if capacity <= 262144 {
-		&PaintCoordinateSession{ entries: []PaintCoordinateEntry{len: capacity} }
+		&PaintCoordinateSession{
+			entries: []PaintCoordinateEntry{len: capacity}
+			selection_memo: SelectionStyleMemo{shared: true}
+		}
 	} else {
 		unsafe { &PaintCoordinateSession(nil) }
 	}

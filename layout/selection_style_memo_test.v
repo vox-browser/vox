@@ -96,7 +96,7 @@ fn test_projected_selection_memo_is_scoped_and_respects_new_styles() {
 		texts := selection_memo_text_nodes(result.root)
 		assert texts.len == 2
 		scope := begin_paint_coordinate_session(result.state)
-		assert result.state.paint_coordinates_.selection_memo.count == 0
+		assert !result.state.paint_coordinates_.selection_memo.absent.any(it != 0)
 		for node in texts {
 			mut local := SelectionStyleMemo{}
 			actual := projected_selection_style(node, result.state, mut local)
@@ -104,9 +104,23 @@ fn test_projected_selection_memo_is_scoped_and_respects_new_styles() {
 			assert actual.colors_authored == enabled
 		}
 		if !enabled && !local_selection_memo {
-			assert result.state.paint_coordinates_.selection_memo.count > 0
+			assert result.state.paint_coordinates_.selection_memo.absent.any(it != 0)
 		}
 		scope.finish()
 		assert result.state.paint_coordinates_ == unsafe { nil }
 	}
+}
+
+fn test_shared_selection_memo_checks_identity_on_slot_collision() {
+	mut memo := SelectionStyleMemo{shared: true}
+	first := u64(0x1000)
+	second := first + 512
+	assert selection_ancestor_slot(first) == selection_ancestor_slot(second)
+	assert !memo.is_absent(0)
+	memo.note_absent(first)
+	assert memo.is_absent(first)
+	assert !memo.is_absent(second)
+	memo.note_absent(second)
+	assert !memo.is_absent(first)
+	assert memo.is_absent(second)
 }

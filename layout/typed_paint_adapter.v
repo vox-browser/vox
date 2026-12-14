@@ -5438,12 +5438,24 @@ const selection_style_memo_size = 32
 struct SelectionStyleMemo {
 mut:
 	absent [selection_style_memo_size]u64
+	shared bool
 	hits   int
 	count  int
 	next   int
 }
 
+// A projection visits many unrelated branches. Mix the upper bits of
+// aligned element addresses into the slot, then compare the whole key.
+// A collision only evicts an earlier negative result.
+@[inline]
+fn selection_ancestor_slot(element u64) int {
+	return int(((element >> 4) ^ (element >> 11) ^ (element >> 19)) & (selection_style_memo_size - 1))
+}
+
 fn (memo &SelectionStyleMemo) is_absent(element u64) bool {
+	if memo.shared {
+		return element != 0 && memo.absent[selection_ancestor_slot(element)] == element
+	}
 	for index in 0 .. memo.count {
 		if memo.absent[index] == element { return true }
 	}
@@ -5451,6 +5463,10 @@ fn (memo &SelectionStyleMemo) is_absent(element u64) bool {
 }
 
 fn (mut memo SelectionStyleMemo) note_absent(element u64) {
+	if memo.shared {
+		memo.absent[selection_ancestor_slot(element)] = element
+		return
+	}
 	memo.absent[memo.next] = element
 	memo.next = (memo.next + 1) % selection_style_memo_size
 	if memo.count < selection_style_memo_size { memo.count++ }
