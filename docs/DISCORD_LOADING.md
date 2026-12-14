@@ -2247,3 +2247,68 @@ Guarded `css/generated_pseudo_content_candidates_test.v` passed on both
 paths and after restoration. `css/generated_pseudo_content_preflight_test.v`
 also passed with the early check. Tests used the staged V flags above
 and arena poisoning.
+
+## Simple resource paths
+
+Change `11fd19afd` skips rune conversion for unreserved ASCII file paths
+and relative resource paths on file, HTTP and HTTPS bases. Standalone
+references without a colon fail before scheme parsing. Authority changes,
+dot segments beyond a leading ./, escaping and query or fragment handling
+stay with the state machine. Four exploratory captures on the previous
+build (middle two with cookie banners disabled) isolated image setup from
+banner survey costs in the shared timing interval. All subsequent runs
+kept normal blocking enabled.
+
+The parallel C production executable at verified dirty HEAD `11fd19afd`
+had SHA-256 `68a46a98960b52abc9d750edf7d65c0a854c4162622dc5ce43803a9e44352a68`
+and inputs `7b15961cc600d6e88bf5b449e6cefaefe6ec0011cb39ac173475fd55cba0727b`.
+Libraries, Chrome and export hashes were unchanged. A separate
+`VOX_TRACE_RESOURCE_PATHS=1` capture counted 10,191 file results and
+2,971 early failures without a scheme. Four profiles measured preload
+from parse_document through preload_resources, including concurrent work.
+
+| Path in launch order | Preload instructions | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| General | 327771017 | 10126927775 |
+| Simple | 155211449 | 9927797548 |
+| Simple | 155619429 | 9915161751 |
+| General | 300704107 | 10172073405 |
+
+The guarded capture helper in `tools/measure_discord_chat.py` checked
+identities around every launch. Uninstrumented times cover fresh launch
+through PNG modification on the static export, disabled author scripts,
+unavailable loopback SOCKS, fresh profiles and browser caches, retained
+OS caches and a 1280×800 document at 1×. Pairs alternated order starting
+with `VOX_RETAIN_RESOURCE_PATH_PARSER=1`, then Vox against Chrome, then
+the simple path first in a follow-up on the same build.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| General | 4868, 2786, 3194, 5028, 4027, 4787, 5782, 3258, 3285, 4614, 5592, 2976 | 4320.5 |
+| Simple | 4703, 3463, 3036, 4094, 3289, 3611, 4255, 2862, 4138, 4770, 3783, 2742 | 3697 |
+| Vox | 4382, 5718, 4444, 6394, 6340, 6600, 7173 | 6340 |
+| Chrome 159.0.8154.6 | 3529, 3437, 2451, 4362, 4686, 4086, 5044 | 4086 |
+| Simple follow-up | 6699, 5260, 5513, 5023, 5109, 6163, 5495, 7526, 6671, 7516, 6828, 5486 | 5838 |
+| General follow-up | 7201, 6424, 5578, 5090, 6754, 6106, 6560, 6854, 5607, 4780, 6223, 6467 | 6323.5 |
+
+The simple path won 9 and 7 pairs with median paired savings of 315 and
+66 ms, mean savings of 454.25 and 29.58 ms and worst regressions of 853
+and 2736 ms. One-minute loads on 18 logical CPUs ranged from 117.46 to
+212.97, 171.07 to 210.49 and 146.56 to 186.10 respectively. The URL
+suite overlapped part of the first cohort. The follow-up ran separately.
+Contention and variation limit conclusions about launch speed. Chrome won
+all seven pairs with 723 sheets, 20 message bodies and six distinct PNGs.
+All 64 Vox crops matched the existing Vox reference. Browser, benchmark
+and associated guard exits were zero.
+
+Guarded staged V tests passed for simple resource paths (default GC and
+preallocation, including a preallocation control), parser workspace and
+file paths. The staged compiler could not locate the source tree for
+suite discovery (exit 1). With V 0.5.3 `837e39b`,
+`VJOBS=2 v -memory-limit 10G -enable-globals -w -cc clang test url`
+passed 22 of 27 files. The five failures repeated with the optimization
+disabled (exit 1 for both runs). Authority encoding, host, IDNA ACE scan
+and parser tests disagree with the current non-strict ASCII domain
+behavior. The input buffer reuse test expects different replacement
+characters for malformed input. The standalone staged parser test also
+failed on both paths at the xn--a assertion.
