@@ -7960,6 +7960,9 @@ pub fn (mut d Document) update_paint_and_hit_testing_properties_if_needed() {
 }
 
 // --- Layout ---
+const eager_layout_stabilization_count = os.getenv('VOX_EAGER_LAYOUT_STABILIZATION_COUNT') != ''
+const ordinary_layout_passes = 9
+
 fn layout_stabilization_element_count(node &Node) int {
 	mut count := if node.is_element() { 1 } else { 0 }
 	if element := node.as_element() {
@@ -7980,6 +7983,7 @@ fn (mut d Document) invalidate_layout_stabilization_count() {
 fn (mut d Document) cached_layout_stabilization_element_count() int {
 	if d.layout_stabilization_count_ < 0
 		|| d.layout_stabilization_count_tree_version_ != d.dom_tree_version {
+		if document_layout_diagnostics { eprintln('VOX_LAYOUT_STABILIZATION count') }
 		d.layout_stabilization_count_ = layout_stabilization_element_count(unsafe { &Node(&d) })
 		d.layout_stabilization_count_tree_version_ = d.dom_tree_version
 	}
@@ -8080,11 +8084,20 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 			eprintln('VOX_DOCUMENT_LAYOUT reason=${reason} us=${(vtime.sys_mono_now() - diag_started) / 1000} minstr=${instructions} style_us=${diag_style_ns / 1000} passes=${diag_passes} rebuilds=${diag_rebuilds} dirty=${summary.join(',')}')
 		}
 	}
-	// A size-query dependency points from a descendant to an ancestor, so one
-	// pass per connected element is a conservative exact bound for nested query
-	// containers, in addition to Ladybird's ordinary stabilization allowance.
-	layout_pass_limit := 9 + d.cached_layout_stabilization_element_count()
-	for _ in 0 .. layout_pass_limit {
+	// A size-query dependency points from a descendant to an ancestor.
+	// Only count connected elements if we reach the last ordinary pass.
+	// Sample once so later mutations cannot keep extending this flush.
+	mut layout_pass_limit := ordinary_layout_passes
+	if eager_layout_stabilization_count {
+		layout_pass_limit += d.cached_layout_stabilization_element_count()
+	} else if document_layout_diagnostics && (d.layout_stabilization_count_ < 0
+		|| d.layout_stabilization_count_tree_version_ != d.dom_tree_version) {
+		eprintln('VOX_LAYOUT_STABILIZATION deferred')
+	}
+	for pass := 0; pass < layout_pass_limit; pass++ {
+		if pass == ordinary_layout_passes - 1 && !eager_layout_stabilization_count {
+			layout_pass_limit += d.cached_layout_stabilization_element_count()
+		}
 		diag_style_started := if document_layout_diagnostics { vtime.sys_mono_now() } else { u64(0) }
 		d.update_style()
 		if document_layout_diagnostics { diag_style_ns += vtime.sys_mono_now() - diag_style_started }
