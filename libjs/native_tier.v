@@ -228,6 +228,7 @@ pub mut:
 	direct_short_call_targets u64
 	native_binding_call_pairs u64
 	interpreted_move_pairs u64
+	interpreted_equality_branches u64
 	short_string_appends u64
 	reused_short_string_appends u64
 	borrowed_for_in_shape_snapshots u64

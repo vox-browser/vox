@@ -685,6 +685,7 @@ fn (mut vm VM) execute_property_write(instruction &Instruction, executable &Exec
 const checked_interpreter_operands = os.getenv('VOX_LIBJS_CHECKED_OPERANDS') != ''
 const direct_interpreted_moves = os.getenv('VOX_LIBJS_DIRECT_INTERPRETED_MOVES') != '0'
 	&& !checked_interpreter_operands
+const separate_equality_branch = os.getenv('VOX_LIBJS_SEPARATE_EQUALITY_BRANCH') == '1'
 const interpreted_move_pairs = os.getenv('VOX_LIBJS_INTERPRETED_MOVE_PAIRS') != '0'
 
 // Same-binary control `VOX_LIBJS_SLOW_DISPATCH`: send every instruction
@@ -844,7 +845,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		if mut tier := vm.native_tier {
 			if tier.diagnostics {
 				tier.activity.interpreted_cached_value_frames++
-				if pair_moves { pair_activity = &tier.activity }
+				pair_activity = &tier.activity
 			}
 		}
 	}
@@ -1066,10 +1067,22 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							known = false
 						}
 						if known {
-							unsafe {
-								values[slot.dst] = Value.from_bool(equal == (instruction.op == .strict_equals))
-							}
+							condition := equal == (instruction.op == .strict_equals)
+							unsafe { values[slot.dst] = Value.from_bool(condition) }
 							pc++
+							// The comparison is committed even if the next instruction
+							// exhausts the budget. A direct entry at the branch still
+							// reads its own operand through the normal handler.
+							if !separate_equality_branch && pc < bytecode_length
+								&& (!budget_active || vm.instruction_budget != 0) {
+								branch := unsafe { &instructions[pc] }
+								if branch.op in [.jump_if_true, .jump_if_false]
+									&& unsafe { slots[pc].lhs == slot.dst } {
+									if budget_active { vm.instruction_budget-- }
+									if pair_activity != unsafe { nil } { pair_activity.interpreted_equality_branches++ }
+									pc = if condition == (branch.op == .jump_if_true) { branch.target } else { pc + 1 }
+								}
+							}
 							continue
 						}
 					}
