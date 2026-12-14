@@ -268,3 +268,28 @@ fn test_require_document_selector_reports_the_matches_error() {
 		assert reported != '' && reported == matched, selector
 	}
 }
+
+fn test_scalar_presence_probe_tracks_subtree_changes_and_falls_back_for_non_scalar_queries() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	root := plan_element(document, document.as_node(), 'main')
+	branch := plan_element(document, root.as_node(), 'section')
+	if retain_scalar_query_scratch || recompute_document_query_plans { return }
+	assert !probe_selector_descendants(branch.as_node(), 'section') or { panic('missing scalar probe') }
+	assert !probe_selector_descendants(branch.as_node(), 'span') or { panic('missing scalar probe') }
+	assert !probe_selector_descendants(branch.as_node(), 'span[data-test]') or { panic('empty branch') }
+	mut item := plan_element(document, branch.as_node(), 'span')
+	assert probe_selector_descendants(branch.as_node(), 'span[data-test]') == none
+	item.set_attribute_value('class', 'live')
+	assert probe_selector_descendants(branch.as_node(), 'missing, span.live') or { panic('missing scalar probe') }
+	item.remove_attribute('class')
+	assert !probe_selector_descendants(branch.as_node(), 'span.live') or { panic('missing scalar probe') }
+	mut parent := root.as_node()
+	parent.append_child(item.as_node())!
+	assert !probe_selector_descendants(branch.as_node(), 'span') or { panic('missing scalar probe') }
+	assert probe_selector_descendants(root.as_node(), 'span') or { panic('missing scalar probe') }
+	for text in ['[', 'ns|span', ':scope > span', '[class]'] {
+		assert probe_selector_descendants(root.as_node(), text) == none
+	}
+}

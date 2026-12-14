@@ -351,6 +351,24 @@ pub fn install_document_selector_query_hook(document &dom.Document) {
 	})
 }
 
+// A bridge presence probe needs neither a NodeList nor a second lookup in
+// the DOM selector cache. A missing subject tag also rules out
+// attribute selectors before opening a workspace. Keep namespace
+// errors, quirks folding and scope-sensitive matches on the DOM path.
+pub fn probe_selector_descendants(root &dom.Node, text string) ?bool {
+	plan := document_query_plan(root.document(), text) or { return none }
+	if plan.named_namespace || recompute_document_query_plans { return none }
+	compounds := plan.independent or { return none }
+	if root.children.len == 0 || (!dom.retain_unpruned_tag_queries
+		&& !root.subtree_may_match_tag_query(plan.subject_tag_bits)) {
+		return false
+	}
+	if !plan.matches_without_workspace(root.document()) { return none }
+	if !independent_query_may_match_document(root, compounds) { return false }
+	mut context := MatchContext{has_result_cache: unsafe { nil }}
+	return independent_query_first_in(root, compounds, plan.subject_tag_bits, mut context) != none
+}
+
 // The error Element.matches() reports for a selector that does not parse,
 // without matching anything.
 pub fn require_document_selector(document &dom.Document, selector_text string) ! {
