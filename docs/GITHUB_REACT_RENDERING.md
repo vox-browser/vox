@@ -1082,3 +1082,52 @@ The screenshot suite exited 1 with 8 of 11 passing and unchanged
 differences for inline-node, ordered-list and text-decorations.
 The local receipt `docs/performance/github-libjs-20261214-1613.json`
 contains commands, pins, guard exits and measurements.
+
+### Clearing hidden hovercard text, December 14
+
+GitHub cleared a whitespace text node in a message inside the hidden
+hovercard. Removing the unrendered child already avoided marking layout
+dirty, but the textContent setter then requested a tree rebuild.
+`0d84918cf` omits that request when clearing a single boxless text child
+under an HTML display-none boundary. Mutation observers and style
+invalidation still run, including selectors that reveal empty elements.
+
+The dirty shared parallel V production build (33 C units) was
+`73de01f8ba024630fb5b410bea54cf231b71ef8d1d696d82169b478ca1198de9`.
+A diagnostic recorded LibJS generation 1027, no JavaScriptCore context
+and zero persistent native cache hits. Immediately after the hovercard
+mutation the control recorded one layout rebuild taking 40,491 µs and
+about 182 million instructions. The default trace recorded one skipped
+request and proceeded to paint. These were instrumented observations.
+
+The same 2× cold launch-to-PNG replay alternated the default and
+`VOX_RETAIN_HIDDEN_TEXT_CLEAR_LAYOUT=1` on that executable. The default
+ran first in odd pairs.
+
+| Behavior | Times in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Skip redundant rebuild | 5365, 4963, 5129, 5159, 5220 | 5159 | 34,767,589,495 |
+| Request rebuild | 5155, 5503, 5196, 5460, 4967 | 5196 | 34,983,657,434 |
+
+All ten PNGs matched the 2× hash above. All browser and guard exits
+were zero. The default won three pairs. One-minute load ranged from
+140.6 to 162.4 on 18 logical CPUs. The median difference of 37 ms is
+small compared with the spread of the trials.
+
+The separate 1× launch diagnostic recorded 5630 ms for Vox through audit
+and exit and 3095 ms for Brave through CDP PNG delivery before audit and
+exit. Observed instruction lower bounds were 33,737,053,736 and
+21,825,700,574. Brave lacked a final root sample. Both browser exits were
+zero and the text audits passed. The original PNG references differed by
+62,776 and 76,857 pixels respectively. Driver and guard exited 1.
+No qualifying comparison was obtained.
+
+A live visit with empty profile and HTTP cache recorded LibJS generation
+893, 80 modules, latest commit, README, 35 rows and 54 commit links.
+There were no reported script errors or initialized JavaScriptCore context.
+Browser and guard exited zero. V 0.5.3 `4f0af06` passed
+`layout/hidden_text_clear_test.v` under default GC and `-gc none`.
+The screenshot suite exited 1 with 8 of 11 passing. The pixel counts
+for inline-node, ordered-list and text-decorations were unchanged.
+The local receipt `docs/performance/github-libjs-20261214-1627.json`
+contains commands, pins, traces, guard exits and measurements.
