@@ -154,3 +154,97 @@ The guarded `css/font_author_family_candidates_test.v` and
 `v -memory-limit 10G -enable-globals -cc clang -w -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
 The production worker had not published these changes when the checks
 finished. A fresh matched browser comparison is still required.
+
+### Saved chat after font changes, 2026-12-14
+
+The follow-up build includes the weight and geometry changes above and
+`59cbc5ac8`, which skips the document style walk when a visible swap
+fallback stays unchanged after the last eligible font fails. The guarded
+`css/swap_fallback_test.v` run used the compiler flags above and exited
+zero. All three tests in `python3 tools/measure_discord_chat_test.py` passed.
+
+With `CHROME` pointing to Chrome for Testing and `PW` to the Node Playwright
+package, run the saved-chat protocol above from the repository root.
+Use a fresh directory for each batch and replace `--pairs 3` with
+`--profile` for a separate Vox instruction trace. Remove the directory
+after checking the private screenshots.
+
+```sh
+d=$(mktemp -d Build/chat.XXXXXXXX)
+sh tools/run_v_tool.sh run_memory_bounded --lock "$d/run.lock" \
+  --report "$d/run.json" -- python3 tools/measure_discord_chat.py \
+  "$d/captures" --pairs 3 --require-commit 59cbc5ac8
+```
+
+| Production build | Vox ms | Chrome ms | Median Vox / Chrome ms |
+| --- | --- | --- | --- |
+| 25fe43da1 | 10895, 12980, 15195 | 3897, 3426, 4614 | 12980 / 3897 |
+| 95a01d3c9 | 7747, 8206, 6470 | 4082, 1883, 2250 | 7747 / 2250 |
+
+Each row ran Vox first, Chrome first, then Vox first. All captures,
+drivers and guards exited zero. Both browsers displayed messages.
+All six Vox 1280 × 800 document crops starting at y=60 had SHA-256
+`d2becc856c3e38aed46aa3ee1c2fa70a678eec166aaa53aea0242fc5f4158ef0`.
+Vox still lacked icons visible in Chrome. The latest Vox median was
+3.44 times Chrome's. Both medians fell under changing contention
+(one-minute load about 133–193 on 18 logical CPUs). Both production
+builds used parallel C and dirty source trees, with different compiler
+hashes and unrelated changes. These batches cannot isolate a timing gain.
+
+| SHA-256 identity | Digest |
+| --- | --- |
+| Vox 25fe43da1 | `fd88e0017c5aac5023388c372a8adc29ae19af65da9ee0c215dff10d87da5996` |
+| Vox 95a01d3c9 | `03148b16a398afc7a0830580c18c7f33a6a78ba3b5cbcb5c7607623152b7125c` |
+| Vox libraries | `7ee7a7f4f79d52fe9e72b46bf0883d97e8d8ca1be92128a5a739fc95b8885d7e` |
+| Chrome for Testing 159.0.8154.6 | `cc8feb37062c287a2670c2dcb5d4de081a5fbeeb4a1a152e0ad2399b5bc6416f` |
+| Saved files | `572461f9a213ac92bc35c73bc18c27a5876b4244f0a379a10866e212b6664bbf` |
+
+Separate instrumented Vox runs recorded cumulative process instructions.
+Stage intervals include concurrent and nested work and cannot be added.
+
+| Diagnostic | 25fe43da1 | 95a01d3c9 |
+| --- | ---: | ---: |
+| Through PNG encoding | 43,539,560,680 | 20,504,213,047 |
+| Font loading tasks | 17,400,665,710 | 2,692,595,159 |
+| Style updates | 19,461,813,671 | 5,199,211,523 |
+| CSS parsing | 4,235,762,978 | 4,209,933,250 |
+| Font display invalidations | 25 | 13 |
+
+### Linked stylesheet deferral, 2026-12-14
+
+Of 722 saved CSS files, 703 were below the 16 KiB threshold. Commit
+`0ffaf57e4` defers style declarations in linked sheets until matching or
+CSSOM access. Small inline sheets retain their previous behavior. The
+guarded `css/deferred_declarations_test.v` run with the flags above exited
+zero. Separate runs with `VOX_CSS_PARSE_DIAGNOSTICS=1` in the Vox child
+confirmed the change from 24 to 727 deferred parses out of 728 total.
+
+The next shared production binary had SHA-256
+`9489a9a5efec2304f161192e39c46f594d8d5b66b5867a0e2fc27474b4e2f8f5`.
+Its receipt recorded dirty HEAD `fd1565abf`, including a concurrent flex
+change. It used the same parallel production compiler as `95a01d3c9`
+(`89f6c0ff7a4c65d4e0f919288d804b5b643cbada3233afc2ef118f35c3b8cf5a`).
+The library, Chrome and fixture hashes above stayed unchanged.
+
+Repeating the commands with `--require-commit 0ffaf57` gave the following
+launch-to-PNG results under one-minute loads of 231–239 on 18 CPUs.
+All browser, driver and guard exits were zero.
+
+| Launch order | Vox ms | Chrome ms |
+| --- | ---: | ---: |
+| Vox then Chrome | 5860 | 3445 |
+| Chrome then Vox | 6046 | 2658 |
+| Vox then Chrome | 5173 | 1912 |
+| Median | 5860 | 2658 |
+
+The three Vox document crops matched the previous six byte for byte.
+Chrome showed messages in every capture, with a different PNG hash on
+its second run. Vox took 2.20 times as long at the median. This is a
+static export comparison with different capture paths and no live page
+scripts. Host contention and concurrent edits prevent attributing the
+wall-time difference to declaration deferral alone.
+
+The separate profile counted 18,330,709,145 instructions through encoding,
+including 2,250,732,458 in CSS parsing (down 46.5% from the previous
+profile). Document layout spanned 6,033,742,106 and style updates
+5,201,479,195. These overlapping stages warrant further profiling.
