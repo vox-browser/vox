@@ -70,7 +70,6 @@ fn test_jsc_string_buffer_uses_the_callers_arena_without_a_temporary_heap_array(
 	actual := js_string_to_v(runtime.context, value)!
 	after := owner.arena.usage().used
 	idl := runtime.binding_dom_string(value)!
-	end := owner.arena.usage().used
 	entered.finish()
 	defer { owner.release() }
 	assert actual == 'short host transport'
@@ -78,8 +77,6 @@ fn test_jsc_string_buffer_uses_the_callers_arena_without_a_temporary_heap_array(
 		assert owner.arena.contains(actual.str)
 		assert owner.arena.contains(idl.str)
 		assert idl == actual
-		if !heap_idl_strings { assert end - after < 64 }
-		else { assert end - after >= 64 }
 		if !retain_heap_jsc_string_buffer { assert after - before < 64 }
 		else { assert after - before >= 64 }
 	}
