@@ -1836,3 +1836,55 @@ speedup unresolved. Chrome won all seven pairs with 723 sheets and
 20 message bodies per capture and four distinct PNGs. All 42 Vox crops
 including diagnostics matched the existing reference. Browser, driver
 and guard exits were zero.
+
+## Sparse SVG mask conversion, 2026-12-14
+
+One of three 1 ms sampling attempts on the preceding containment build
+captured mask conversion. The sampler could not attach twice. All three
+browser launches completed. Commits `6096feffd` and `7176749c4` skip
+conversion of trailing zero rows in tightly packed in-place RGBA masks
+of at least 512 KiB. The scan still reads the skipped pixels. Guarded
+native mask layer and pixel tests passed on both paths with clang
+`-O2 -Wall -Wextra -Werror -Wno-unused-function`, including single bits
+at each byte offset of a 4096-byte block.
+
+A guarded clang -O3 diagnostic timed 100 in-place luminance conversions
+per batch using thread CPU time, nine alternating pairs per 1265×480
+bitmap. The first harness attempt lost stdin and failed to link (exit 1).
+With 42 nonzero rows the zero-buffer comparison regressed from 91.68 to
+118.22 µs per conversion. The ARM vector scan measured 56.15 µs versus
+89.87 µs for full conversion, and 87.35 versus 87.88 µs on a dense
+bitmap. These are medians for repeated conversions of a warm buffer.
+
+The parallel C production executable at verified dirty HEAD `95a79cff5`
+had SHA-256
+`20d63d6449b6fd66a8743590e57d823977bb9d4c5ff35bb41ee386e4ffdbaec0`
+and build inputs
+`320a4ce2760e31095bb52afd3be5ebdc0937f30196b14350cfc836fac1c0ac2b`.
+Library, Chrome and fixture hashes remained unchanged. A separate
+`VOX_MASK_ROWS_TRACE=1` capture converted 1,334,575 of 15,191,385 pixels
+across 27 eligible masks. Two diagnostic pairs through PNG encoding
+recorded 10,261,175,822 and 10,251,989,126 instructions with
+`VOX_FULL_MASK_ROWS=1` versus 10,279,083,188 and 10,255,096,321 by default.
+
+Guarded uninstrumented runs used the capture helper in
+`tools/measure_discord_chat.py` with identity checks before and after
+each launch. The static export used disabled scripts, unavailable
+loopback SOCKS, fresh profiles and browser caches, retained OS caches
+and a 1280×800 document at 1×. Times cover launch through PNG modification.
+Order alternated starting with full conversion and then Vox.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Full | 2709, 3185, 2733, 2872, 3378, 3373, 2925, 3545, 3678, 3621, 3773, 2967 | 3279 |
+| Sparse | 3188, 3810, 3437, 3313, 3605, 3235, 3302, 2954, 3269, 2644, 4182, 3222 | 3285.5 |
+| Vox | 2995, 3517, 3330, 2506, 2748, 1777, 1920 | 2748 |
+| Chrome 159.0.8154.6 | 2755, 2411, 1310, 1452, 1433, 1789, 1383 | 1452 |
+
+Sparse conversion won four pairs with median paired regression 316 ms,
+mean regression 116.83 ms and worst regression 704 ms. One-minute load
+on 18 CPUs ranged from 128.30 to 173.69 and 126.15 to 144.34 respectively.
+The run shows no overall speedup under heavy contention. Chrome won six
+pairs with 723 sheets, 20 message bodies and five distinct PNG hashes.
+All 39 Vox crops matched the prior reference. Browser, benchmark and
+benchmark guard exits were zero.
