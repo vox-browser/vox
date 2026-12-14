@@ -18,9 +18,11 @@ pub:
 	width    f64 // distance between tab origins; shoulders overlap by 10px
 	selected bool
 	dragging bool
+	pinned   bool
 	color    browsertabs.TabColor
 	color_action string
 	rename_action string
+	pin_action string
 }
 
 // Inactive tabs sit slightly lighter than the strip so each silhouette reads as
@@ -90,6 +92,9 @@ fn tab_context_menu(tab Tab) []ui.MenuEntry {
 	}
 	if tab.color_action != '' { entries << ui.MenuEntry{ id: tab.color_action, title: tr('tab.color.menu') } }
 	if tab.rename_action != '' { entries << ui.MenuEntry{ id: tab.rename_action, title: tr('tab.rename.menu') } }
+	if tab.pin_action != '' {
+		entries << ui.MenuEntry{ id: tab.pin_action, title: if tab.pinned { tr('tab.unpin') } else { tr('tab.pin') } }
+	}
 	return entries
 }
 
@@ -259,20 +264,23 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 		} else {
 			tab_fallback_icon(tab)
 		}
-		content << ui.Element{ ...icon, frame: ui.rect(tab_icon_x, band, 16, 16) }
-		// The title, icon and close cross share the 16px band centered in the tab.
-		content << ui.label('tab-title-${tab.index}', if tab.hibernated { '💤 ${tab.title}' } else { tab.title }, ui.rect(tab_title_x, band, math.max(0.0, paint_width - 30 - tab_title_x), 16),
-			ui.TextStyle{ size: 12, color: if tab.selected { tab_selected_text } else { tab_inactive_text } })
-		close := ui.Element{
-			...ui.button('tab-close:${tab.index}', '', ui.rect(paint_width - 26, band, 16, 16), ui.BoxStyle{ transparent: true, bg: 0xd5d9df, radius: 4 }, ui.TextStyle{})
-			vector:              ui.VectorPath{
-				points: tab_cross_glyph(8, 8, if windows_style { 12 } else { 10 }, 1.25, math.pi / 4)
-				fill:   tab_glyph
+		icon_x := if tab.pinned { math.max(tab_icon_x, (paint_width - 16) / 2) } else { tab_icon_x }
+		content << ui.Element{ ...icon, frame: ui.rect(icon_x, band, 16, 16) }
+		if !tab.pinned {
+			// The title, icon and close cross share the 16px band centered in the tab.
+			content << ui.label('tab-title-${tab.index}', if tab.hibernated { '💤 ${tab.title}' } else { tab.title }, ui.rect(tab_title_x, band, math.max(0.0, paint_width - 30 - tab_title_x), 16),
+				ui.TextStyle{ size: 12, color: if tab.selected { tab_selected_text } else { tab_inactive_text } })
+			close := ui.Element{
+				...ui.button('tab-close:${tab.index}', '', ui.rect(paint_width - 26, band, 16, 16), ui.BoxStyle{ transparent: true, bg: 0xd5d9df, radius: 4 }, ui.TextStyle{})
+				vector:              ui.VectorPath{
+					points: tab_cross_glyph(8, 8, if windows_style { 12 } else { 10 }, 1.25, math.pi / 4)
+					fill:   tab_glyph
+				}
+				tooltip:             close_tab_text(tab.title)
+				accessibility_label: close_tab_text(tab.title)
 			}
-			tooltip:             close_tab_text(tab.title)
-			accessibility_label: close_tab_text(tab.title)
+			content << if windows_style { windows_glyph_button(close) } else { close }
 		}
-		content << if windows_style { windows_glyph_button(close) } else { close }
 		// The selected tab opens into the toolbar. An inactive tab's lighter
 		// outline gives way to the strip's edge along its foot.
 		surface := if windows_style {

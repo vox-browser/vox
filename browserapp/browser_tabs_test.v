@@ -897,3 +897,21 @@ fn test_close_drops_hibernation_records() {
 	assert app.tabs.pages.len == 1
 	assert closing.sleeping == none
 }
+
+fn test_pin_actions_toggle_metadata_on_the_addressed_tab() {
+	mut app := browser_tabs_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	app.activate_tab_chrome('tab-new')
+	assert app.tabs.pages.len == 2
+	id := app.browser_tab_identity(1)
+	assert app.browser_tab_pins() == [false, false]
+	app.activate_tab_chrome('tab-pin:${id}')
+	assert app.browser_tab_pins() == [false, true]
+	// Repeating a pin, or addressing a closed tab, changes nothing.
+	app.activate_tab_chrome('tab-pin:${id}')
+	assert app.browser_tab_pins() == [false, true]
+	app.activate_tab_chrome('tab-unpin:${id}')
+	assert app.browser_tab_pins() == [false, false]
+	app.activate_tab_chrome('tab-pin:closed-tab')
+	assert app.browser_tab_pins() == [false, false]
+}

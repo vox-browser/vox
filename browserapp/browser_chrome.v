@@ -31,6 +31,7 @@ struct BrowserChromeState {
 	tab_coloring           bool
 	custom_tab_titles      bool
 	tab_colors             []browsertabs.TabColor
+	tab_pinned             []bool
 	selected_tab           int
 	debug                  bool
 	bookmarks_visible      bool
@@ -71,6 +72,7 @@ fn browser_chrome_changed_fields(previous BrowserChromeState, next BrowserChrome
 	if previous.tab_titles != next.tab_titles { fields << 'tab_titles' }
 	if previous.tab_favicons != next.tab_favicons { fields << 'tab_favicons' }
 	if previous.tab_loading != next.tab_loading { fields << 'tab_loading' }
+	if previous.tab_pinned != next.tab_pinned { fields << 'tab_pinned' }
 	if previous.selected_tab != next.selected_tab { fields << 'selected_tab' }
 	if previous.memory != next.memory { fields << 'memory' }
 	if previous.ui_version != next.ui_version { fields << 'ui_version' }
@@ -154,6 +156,7 @@ fn (app &BrowserApp) browser_chrome_state(width int, height int) BrowserChromeSt
 		tab_coloring:           tab_coloring
 		custom_tab_titles:      settings.enable_custom_tab_titles
 		tab_colors:             if tab_coloring { app.browser_tab_colors() } else { []browsertabs.TabColor{} }
+		tab_pinned:             app.browser_tab_pins()
 		selected_tab:           app.browser_selected_tab()
 		width:                  width
 		height:                 height

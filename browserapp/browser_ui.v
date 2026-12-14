@@ -30,6 +30,7 @@ mut:
 	select_popup_timer &platform.Timer = unsafe { nil }
 	tab_color       browsertabs.TabColor
 	tab_color_target string
+	pinned          bool
 	custom_tab_title string
 	tab_title_target string
 	tab_title_editor ?browserui.TabTitleEditor

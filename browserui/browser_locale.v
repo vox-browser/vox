@@ -325,6 +325,8 @@ const en_chrome_strings = {
 	'tab.color.purple':      'Purple'
 	'tab.color.pink':        'Pink'
 	'tab.rename.menu':       'Rename Tab…'
+	'tab.pin':               'Pin Tab'
+	'tab.unpin':             'Unpin Tab'
 	'tab.title.heading':     'Rename Tab'
 	'tab.title.hint':        'Tab title'
 	'tab.title.a11y':        'Custom tab title'

@@ -137,6 +137,10 @@ fn (mut app BrowserApp) activate_tab_chrome(action string) {
 		if index >= 0 { app.activate_tab_chrome('tab-select:${index}') }
 		return
 	}
+	if action.starts_with('tab-pin:') || action.starts_with('tab-unpin:') {
+		app.set_browser_tab_pinned(action.all_after(':'), action.starts_with('tab-pin:'))
+		return
+	}
 	if app.process_tabs() {
 		app.activate_process_tab(action)
 		return
@@ -430,8 +434,8 @@ fn browser_tab_shortcut(key gg.KeyCode, modifier gg.Modifier) string {
 
 fn (app &BrowserApp) browser_tab_snapshot_key() string {
 	if app.process_tabs() { return app.tabs.session.encoded_state() }
-	if app.tabs == unsafe { nil } { return 'single:${app.browser_ui().tab_color}:${app.browser_ui().custom_tab_title}' }
+	if app.tabs == unsafe { nil } { return 'single:${app.browser_ui().tab_color}:${app.browser_ui().custom_tab_title}:${app.browser_ui().pinned}' }
 	mut parts := ['${app.tabs.selected}']
-	for tab in app.tabs.pages { parts << '${tab.sleeping != none}:${tab.address}:${tab.browser_tab_title()}:${tab.browser_ui().tab_color}:${tab.browser_ui().custom_tab_title}' }
+	for tab in app.tabs.pages { parts << '${tab.sleeping != none}:${tab.address}:${tab.browser_tab_title()}:${tab.browser_ui().tab_color}:${tab.browser_ui().custom_tab_title}:${tab.browser_ui().pinned}' }
 	return parts.join('\n')
 }

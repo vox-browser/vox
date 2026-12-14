@@ -488,6 +488,10 @@ pub fn (mut session Session) detach_self(frame Frame) !&Session {
 			detached.leave() or {}
 			return err
 		}
+		detached.set_pinned(detached.id, session.state.tabs[index].pinned) or {
+			detached.leave() or {}
+			return err
+		}
 	}
 	session.leave() or {
 		detached.leave() or {}
