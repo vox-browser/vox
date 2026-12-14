@@ -1282,3 +1282,61 @@ and incremental retained caches under `-gc none`. The screenshot suite
 exited 1 with 8 of 11 passing and the same inline-node, ordered-list and
 text-decorations differences. Local commands, pins, traces, measurements
 and guard records are in `docs/performance/github-libjs-20261214-1714.json`.
+
+### Deferring the layout stabilization count, December 14
+
+`c0f860973` defers counting connected elements until the ninth layout
+iteration. That iteration samples the additional container-query allowance
+once, using the tree at that point. Later mutations cannot keep extending
+the loop. The control counts at entry.
+
+The shared dirty V `-prod` build used 33 parallel C units and executable
+SHA-256 `7384b233e3271f3823e5eede6528633203c1e1b69f494f12135756a41d456938`.
+The default diagnostic recorded LibJS generation 1052, zero persistent
+native cache hits and no JavaScriptCore context. It deferred the check on
+98 calls and made zero counting walks. The control made 22 walks because
+it could reuse counts between mutations. Both rebuilt layout twice during
+offsetWidth.
+
+Five uninstrumented pairs alternated the default and
+`VOX_EAGER_LAYOUT_STABILIZATION_COUNT=1`, default first in odd pairs.
+All ten launches on the frozen 1024×768 windowed 2× launch-to-PNG workload
+matched the earlier Vox PNG hash. Browser and guard exits were zero.
+
+| Counting | Times (ms) | Median ms | Median observed instructions | Replayed requests |
+| --- | --- | ---: | ---: | --- |
+| Deferred | 6876, 7412, 6967, 7225, 6338 | 6967 | 35,096,174,906 | 164, 164, 164, 164, 164 |
+| Eager | 6734, 6946, 6809, 7063, 6962 | 6946 | 34,953,091,957 | 160, 164, 164, 164, 164 |
+
+The default won one pair. Median time rose 0.3% and median observed
+instructions rose 0.4%. One-minute load ranged from 98.9 to 138.5 on
+18 logical CPUs. The reduction in counting walks did not establish a
+page speedup.
+
+The first 1× attempt stopped after Vox at 6963 ms and 34,306,348,478
+observed instructions. It passed the text audit and differed by 62,776
+pixels. The driver failed when the private compiled-js directory became
+nonempty during removal. The following live run exited zero, but its
+post-run check caught the driver edit, so that run is excluded from
+validation. `e7b665ef8` retries only private profile deletion on ENOTEMPTY.
+All six tests passed with
+`/usr/bin/python3 tools/github_hydrated_render_test.py`.
+
+A separate diagnostic pinned the updated driver and the same executable.
+Vox took 6694 ms through audit and exit. Brave took 3203 ms through CDP
+PNG delivery before audit and exit. Observed instruction lower bounds
+were 33,693,333,456 and 21,851,884,970. Brave lacked a final root sample.
+Both browsers exited zero and passed the text audit. Vox differed from
+its original reference by 62,776 pixels and Brave by 76,857. Both attempts
+had driver and guard exits of 1. Neither qualifies.
+
+The fresh live visit under the updated pins recorded LibJS generation
+888, 80 modules, zero persistent native cache hits, no JavaScriptCore
+context and no reported script errors. The audit found 35 rows, latest
+commit, README and 54 commit links. Browser and guard exited zero.
+V 0.5.3 `4f0af06` passed the DOM stabilization tests with default GC
+and `-gc none` and the container-query layout tests with `-gc none`.
+The screenshot suite exited 1 with 8 of 11 passing. Differences remained
+6,106 pixels for inline-node, 2,345 for ordered-list and 9,976 for
+text-decorations. Local commands, pins, diagnostics, both attempts and
+guard records are in `docs/performance/github-libjs-20261214-1726.json`.
