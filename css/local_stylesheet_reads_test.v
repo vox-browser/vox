@@ -91,3 +91,20 @@ fn test_initial_sheet_reads_end_with_outer_layout_and_check_live_links() {
 	sync_document_style_elements(document)
 	assert holder.link_sources.len == 0
 }
+
+fn test_sized_local_sheet_reads_check_length_and_preserve_binary_input() {
+	dir := os.join_path(os.temp_dir(), 'vox-sized-sheet-${os.getpid()}')
+	os.mkdir_all(dir)!
+	defer { os.rmdir_all(dir) or {} }
+	path := os.join_path(dir, 'input.css')
+	assert read_sized_local_sheet(path, 0) == none
+	for text in ['', 'a{}', '\xff\xfea\x00{\x00}\x00', 'x'.repeat(local_sheet_worker_max_bytes)] {
+		os.write_file(path, text)!
+		assert read_sized_local_sheet(path, text.len)? == text
+		assert read_sized_local_sheet(path, text.len + 1) == none
+		assert read_sized_local_sheet(path, text.len - 1) == none
+	}
+	os.write_file(path, 'y'.repeat(local_sheet_worker_max_bytes + 1))!
+	assert read_sized_local_sheet(path, local_sheet_worker_max_bytes) == none
+	assert read_sized_local_sheet(path, local_sheet_worker_max_bytes + 1) == none
+}

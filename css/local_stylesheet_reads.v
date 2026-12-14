@@ -4,10 +4,13 @@ import dom
 import math
 import os
 import platform
+import time
 
 const serial_local_sheet_reads = os.getenv('VOX_SERIAL_LOCAL_SHEET_READS') == '1'
 const trace_local_sheet_reads = os.getenv('VOX_TRACE_LOCAL_SHEET_READS') == '1'
 const local_sheet_read_threshold = 96
+const seek_local_sheets = os.getenv('VOX_SEEK_LOCAL_SHEETS') == '1'
+const local_sheet_worker_max_bytes = 65536
 
 struct LocalSheetRead {
 	index int
@@ -25,6 +28,18 @@ mut:
 	storage platform.DetachedThreadScratch
 }
 
+// The worker already has the size from its regular-file check. Request
+// one extra byte to detect growth without seeking. A changed size, short
+// read or I/O error leaves this slot for the synchronous fallback.
+fn read_sized_local_sheet(path string, size int) ?string {
+	if size < 0 || size > local_sheet_worker_max_bytes { return none }
+	mut file := os.open(path) or { return none }
+	defer { file.close() }
+	text, count := os.fd_read(file.fd, size + 1)
+	if count != size { return none }
+	return text
+}
+
 // Only the paths cross into workers. DOM policy and installation stay on the
 // caller. Defer large or special files to the ordinary synchronous reader.
 fn read_local_sheet_batch(requests []LocalSheetRead) LocalSheetBatch {
@@ -32,8 +47,12 @@ fn read_local_sheet_batch(requests []LocalSheetRead) LocalSheetBatch {
 	mut results := []LocalSheetResult{len: requests.len}
 	for i, request in requests {
 		info := os.stat(request.path) or { continue }
-		if info.get_filetype() != .regular || info.size > 65536 { continue }
-		text := os.read_file(request.path) or { continue }
+		if info.get_filetype() != .regular || info.size > local_sheet_worker_max_bytes { continue }
+		text := if seek_local_sheets {
+			os.read_file(request.path) or { continue }
+		} else {
+			read_sized_local_sheet(request.path, int(info.size)) or { continue }
+		}
 		results[i] = LocalSheetResult{text, true}
 	}
 	return LocalSheetBatch{results, scratch.detach()}
@@ -44,6 +63,7 @@ fn read_local_sheet_sources(mut sources []DocumentStyleSource, requests []LocalS
 	// Bound temporary file data and join every worker before returning.
 	mut missing := false
 	for start := 0; start < requests.len; start += 384 {
+		started := if trace_local_sheet_reads { time.sys_mono_now() } else { u64(0) }
 		part := requests[start..math.min(start + 384, requests.len)]
 		mut workers := []thread LocalSheetBatch{}
 		stride := (part.len + 2) / 3
@@ -79,7 +99,7 @@ fn read_local_sheet_sources(mut sources []DocumentStyleSource, requests []LocalS
 			batch.storage.discard('local stylesheet reads')
 		}
 		if trace_local_sheet_reads {
-			eprintln('Vox local sheet reads: paths=${part.len} workers=${workers.len} copied=${copied}')
+			eprintln('Vox local sheet reads: paths=${part.len} workers=${workers.len} copied=${copied} seek=${seek_local_sheets} elapsed_us=${(time.sys_mono_now() - started) / 1000}')
 		}
 	}
 	// Compact once so many missing files cannot cause quadratic shifts.
