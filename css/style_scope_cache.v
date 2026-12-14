@@ -2,6 +2,7 @@ module css
 
 
 import dom
+import os
 import processmetrics
 import platform
 
@@ -2554,15 +2555,26 @@ fn style_scope_elements_equal(left &dom.Element, right &dom.Element) bool {
 	return voidptr(left) == voidptr(right)
 }
 
+const eager_scope_has_cache = os.getenv('VOX_EAGER_SCOPE_HAS_CACHE') == '1'
+const trace_scope_has_cache = os.getenv('VOX_TRACE_SCOPE_HAS_CACHE') == '1'
+
 fn style_scope_selector_list_matches_element(selectors SelectorList, element &dom.Element, subject &dom.Element, sheet ?&CSSStyleSheet, shadow_host ?&dom.Element, rule_root ?&dom.ShadowRoot, scope_root ?&dom.Element) bool {
 	mut mutable_sheet := ?&CSSStyleSheet(none)
 	if style_sheet := sheet {
 		mutable_sheet = unsafe { &CSSStyleSheet(style_sheet) }
 	}
 	mut context := MatchContext{
+		// This context lives for one candidate ancestor. matches_has_pseudo_class
+		// creates its cache on first use, including inside nested selectors.
+		has_result_cache: if eager_scope_has_cache { &HasResultCache{} } else { unsafe { nil } }
 		style_sheet_for_rule: mutable_sheet
 		subject: unsafe { &dom.Element(subject) }
 		collect_per_element_selector_involvement_metadata: true
+	}
+	defer {
+		if trace_scope_has_cache {
+			eprintln('Vox scope candidate: has_cache=${context.has_result_cache != unsafe { nil }}')
+		}
 	}
 	if root := rule_root {
 		context.rule_shadow_root = unsafe { &dom.ShadowRoot(root) }
