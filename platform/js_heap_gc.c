@@ -55,6 +55,12 @@ enum {
 static unsigned vox_js_heap_arena_root_proc;
 static int vox_js_heap_filter_arena_sections;
 static int vox_js_heap_pair_arena_scan;
+static int vox_js_heap_bound_arena_scan;
+static int vox_js_heap_trace_bounds;
+/* Exclusive limits shared by the trim and mark passes. The section table
+ * and these limits are refreshed together before pushing any arena roots. */
+static uintptr_t vox_js_heap_section_low;
+static uintptr_t vox_js_heap_section_high;
 static size_t vox_js_heap_arena_chunk_bytes = vox_root_scan_chunk_bytes;
 static int vox_js_heap_trace_arena_scan;
 static uint64_t vox_js_heap_arena_aliases;
@@ -145,6 +151,8 @@ vox_js_heap_scan_arena_range(word *start, mse *mark_stack_top, mse *mark_stack_l
 
     uintptr_t low = (uintptr_t)GC_least_plausible_heap_addr;
     uintptr_t high = (uintptr_t)GC_greatest_plausible_heap_addr;
+    if (low < vox_js_heap_section_low) low = vox_js_heap_section_low;
+    if (high > vox_js_heap_section_high) high = vox_js_heap_section_high;
     uint64x2_t first = vdupq_n_u64(low + 1);
     uint64x2_t span = vdupq_n_u64(high - low - 1);
     DECLARE_HDR_CACHE;
@@ -252,6 +260,9 @@ void vox_js_heap_enable_arena_root_scan(void) {
         int coalesce = setting && strcmp(setting, "1") == 0;
         const char *sections = getenv("VOX_JS_HEAP_FILTER_ARENA_SECTIONS");
         vox_js_heap_filter_arena_sections = !sections || strcmp(sections, "0") != 0;
+        const char *bounds = getenv("VOX_JS_HEAP_BOUND_ARENA_SCAN");
+        vox_js_heap_bound_arena_scan = !bounds || strcmp(bounds, "0") != 0;
+        vox_js_heap_trace_bounds = getenv("VOX_JS_HEAP_TRACE_BOUNDS") != NULL;
         const char *paired = getenv("VOX_JS_HEAP_PAIR_ARENA_SCAN");
         vox_js_heap_pair_arena_scan = !paired || strcmp(paired, "0") != 0;
         const char *chunk = getenv("VOX_JS_HEAP_LARGE_ARENA_SCAN_CHUNKS");
@@ -278,6 +289,8 @@ void vox_js_heap_enable_arena_root_scan(void) {
  * this table can admit extra candidates. Boehm still checks them normally. */
 void vox_js_heap_prepare_arena_root_scan(void) {
 #ifdef VOX_JS_HEAP_VECTOR_ROOTS
+    vox_js_heap_section_low = 0;
+    vox_js_heap_section_high = UINTPTR_MAX;
     if (!vox_js_heap_filter_arena_sections) return;
     // An incremental mark can carry arena entries past heap growth.
     if (GC_incremental) {
@@ -285,6 +298,7 @@ void vox_js_heap_prepare_arena_root_scan(void) {
         return;
     }
     memset(vox_js_heap_arena_sections, 0, sizeof(vox_js_heap_arena_sections));
+    uintptr_t first = UINTPTR_MAX, last_byte = 0;
     for (size_t index = 0; index < GC_n_heap_sects; index++) {
         uintptr_t start = (uintptr_t)GC_heap_sects[index].hs_start;
         size_t size = GC_heap_sects[index].hs_bytes;
@@ -294,10 +308,25 @@ void vox_js_heap_prepare_arena_root_scan(void) {
             memset(vox_js_heap_arena_sections, 0xff, sizeof(vox_js_heap_arena_sections));
             return;
         }
+        if (start < first) first = start;
+        if (end > last_byte) last_byte = end;
         uintptr_t last = end >> vox_root_section_shift;
         for (uintptr_t number = start >> vox_root_section_shift; number <= last; number++) {
             unsigned section = (unsigned)number & (vox_root_section_bits - 1);
             vox_js_heap_arena_sections[section / 64] |= UINT64_C(1) << (section % 64);
+        }
+    }
+    /* The collector also allows headroom for future heap expansion. During
+     * stopped marking, only existing sections can contain live objects.
+     * Include the first and last byte, even for unaligned interior roots. */
+    if (vox_js_heap_bound_arena_scan && first <= last_byte && first && last_byte < UINTPTR_MAX) {
+        vox_js_heap_section_low = first - 1;
+        vox_js_heap_section_high = last_byte + 1;
+        if (vox_js_heap_trace_bounds) {
+            fprintf(stderr, "VOX_HEAP_BOUNDS plausible=%zu sections=%zu\n",
+                    (size_t)((uintptr_t)GC_greatest_plausible_heap_addr -
+                             (uintptr_t)GC_least_plausible_heap_addr - 1),
+                    (size_t)(last_byte - first + 1));
         }
     }
 #endif
@@ -314,6 +343,8 @@ void vox_js_heap_push_arena_range(void *start, void *end, int trim) {
 #ifdef VOX_JS_HEAP_VECTOR_ROOTS
     uintptr_t low = (uintptr_t)GC_least_plausible_heap_addr;
     uintptr_t high = (uintptr_t)GC_greatest_plausible_heap_addr;
+    if (low < vox_js_heap_section_low) low = vox_js_heap_section_low;
+    if (high > vox_js_heap_section_high) high = vox_js_heap_section_high;
     if (trim && sizeof(ptr_t) == sizeof(uint64_t) && ALIGNMENT == sizeof(ptr_t) && GC_DS_TAGS < ALIGNMENT
         && bytes >= 4 * vox_root_group_bytes && high > low && high - low > 1) {
         uint64x2_t first = vdupq_n_u64(low + 1);

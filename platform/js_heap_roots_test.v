@@ -135,6 +135,52 @@ fn test_interior_heap_pointers_survive_across_arena_root_scan_boundaries() {
 	}
 }
 
+// Force growth after the first scan. Both the original roots and the
+// first and last payload bytes of a new large object must remain visible.
+@[noinline]
+fn js_heap_add_boundary_roots(mut arena Arena) []voidptr {
+	entry := arena.enter()
+	roots := unsafe { &voidptr(malloc(2048 * int(sizeof(voidptr)))) }
+	unsafe { vmemset(roots, 0, 2048 * int(sizeof(voidptr))) }
+	arena.leave(entry)
+	mut weak := []voidptr{cap: 2}
+	for index in 0 .. 2 {
+		entered := js_heap_enter()
+		size := 8 * 1024 * 1024
+		base := unsafe { &u8(malloc_noscan(size)) }
+		assert js_heap_owns(base)
+		target := unsafe { base + index * (size - 1) }
+		unsafe { *target = u8(81 + index) }
+		js_heap_leave(entered)
+		unsafe { roots[index * 2047] = target }
+		weak << js_heap_weak_cell_new(target)
+	}
+	return weak
+}
+
+fn test_arena_roots_cover_new_heap_sections_after_growth() {
+	$if vox_js_heap ? {
+		entered := js_heap_enter()
+		js_heap_leave(entered)
+		if !js_heap_enabled() { return }
+		mut arena := new_arena('arena root growth')
+		defer { arena.release() }
+		old := js_heap_roots_test_store_arena_candidates(mut arena)
+		js_heap_collect()
+		fresh := js_heap_add_boundary_roots(mut arena)
+		assert js_heap_roots_test_clear_stack(40) > 0
+		js_heap_collect()
+		for cell in old {
+			assert js_heap_weak_cell_read(cell) != unsafe { nil }
+		}
+		for index, cell in fresh {
+			target := js_heap_weak_cell_read(cell)
+			assert target != unsafe { nil }
+			assert unsafe { *(&u8(target)) } == u8(81 + index)
+		}
+	}
+}
+
 // The heap marks with helper threads: libgc configured a single marker unless
 // GC_MARKERS was set, so every collection marked on the main thread alone.
 fn test_collections_mark_with_helper_threads() {
