@@ -1,5 +1,8 @@
 # Hacker News item 50812260, 14 December 2026
 
+The [follow-up measurement](HACKER_NEWS_SIX_BILLION.md) reduced the
+median to 5,642,428,268 instructions at the same capture boundary.
+
 **Vox used 31.16% fewer retired CPU instructions than Brave at the median**
 from launch through the first ready document PNG on the frozen 1,392-row
 discussion. Against eager layout on the same Vox executable the reduction
