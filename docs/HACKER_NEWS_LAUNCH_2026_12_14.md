@@ -5,6 +5,75 @@ It improved in all seven pairs. The smaller discussion improved by less, and
 the homepage results changed direction between cohorts. This measurement
 does not establish a general 15% gain or a live-network speedup.
 
+## Retired CPU instructions
+
+Seven fresh alternating pairs per page confirmed a reduction above 15% only
+on the largest discussion. That page grew by two rows between the timing and
+instruction runs. Both variants replayed the same new 1,392-row snapshot.
+The homepage improved in four pairs and regressed in three.
+
+| Page | Control median | Default median | Reduction | Pairs at or above 15% | Worst default vs best control |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Home | 1,620,164,444 | 1,612,945,524 | 0.45% | 0/7 | 1.15% more |
+| Item 50231722, 130 rows | 4,580,697,790 | 4,323,353,095 | 5.62% | 0/7 | 5.17% fewer |
+| Item 50812260, 1,392 rows | 52,259,706,363 | 43,167,079,589 | 17.40% | 7/7 | 16.92% fewer |
+
+The last column compares the highest default count with the lowest control.
+Only the large thread satisfies `100 × max(default) <= 85 × min(control)`.
+Each count covers a fresh macOS resource coalition from creation through
+`capture_document_encoded`, including startup, native setup, page loading,
+capture audit, rendering and PNG encoding. File output, teardown, the
+external replay server, GPU execution and services outside the coalition
+are excluded. These counts measure CPU work and cannot predict elapsed time.
+
+| Pair | Home control | Home default | 130 control | 130 default | 1,392 control | 1,392 default |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1640593887 | 1600257151 | 4580697790 | 4287902190 | 60076252723 | 43069359955 |
+| 2 | 1604045917 | 1615766294 | 4585439280 | 4314061570 | 52140443627 | 43078194175 |
+| 3 | 1617723092 | 1612324209 | 4570443847 | 4334346476 | 51989230304 | 43191279902 |
+| 4 | 1605797076 | 1612945524 | 4574969245 | 4330530987 | 54375775683 | 43167079589 |
+| 5 | 1622155167 | 1614988355 | 4585224398 | 4328981120 | 54248836092 | 43139372475 |
+| 6 | 1624630764 | 1609227045 | 4576376877 | 4323353095 | 52188817810 | 43168883675 |
+| 7 | 1620164444 | 1622444015 | 4595705034 | 4311454570 | 52259706363 | 43172378007 |
+
+The counts include exited tasks whose individual identities cannot be
+recovered. The first large-thread control also had an owned Metal compiler
+service alive at the endpoint. It is retained in the table. A separate
+Vox-process-only reading immediately after the coalition marker gave large
+thread medians of 52,260,455,072 and 43,167,859,399, again 17.40% fewer.
+The process checkpoints from `build_tree_total` to `formatting_contexts`,
+summed across layout passes, fell from 31.16 to 22.35 billion at the median
+on that page. The same interval on home fell from 110.48 to 107.41 million.
+
+### Instruction run conditions
+
+The production receipt `20261214-015827-d419dfb1` at `3b2c81f31` used the
+same build input hash as the timing build, with 33 parallel C units and V
+`-prod`. The executable SHA-256 was
+`f8e9582758d926be8f76a6bc972acb82ef0dc3bc2dba083dc156205c4bf3f02c`.
+Both variants used that executable with the four controls listed below
+enabled only on the control side. Control ran first in odd rounds.
+The driver used `tools/hacker_news_browser_instructions.py`'s `run_browser`
+in launch scope with endpoint ownership checks and `tools/page_archive.py`'s
+original-origin HTTPS replay. It kept the viewport, scale, JavaScriptCore,
+readiness, settlement and cache settings below. The OS file and shader
+caches were retained. One-minute load ranged from 107 to 154 on 18 CPUs.
+
+The homepage and smaller thread retained their HTML hashes below. The new
+large-thread HTML SHA-256 was
+`5e3470279e3a9cabc1adc934100bc74e9023b918ee16f09622226cf36f744962`.
+The driver checked 81 pinned inputs before and after each launch. All 42
+captures matched the ordered row IDs and six archived requests. All had zero
+pixel differences against the checked-in homepage reference or the separate
+pre-cohort discussion control captures. Their PNG hashes were
+`c5f031146c993ab9a75b6e23aed4d17373f1a0823906510975636785f8a7c085` and
+`1fa57f3d53d8cd3128ef9bf8ee6015b5808a5d0c414867635902cc9e9421bb59`
+for the small and large discussions respectively. The memory guard adopted
+all 42 browser roots and recorded a 1,327,136,768-byte peak. Browser, driver
+and guard exits were zero. V profiling and JavaScript sampling were disabled
+in the counted runs. Separate JavaScriptCore sampling captures recorded
+executing `hn.js` frames for both variants on all three pages.
+
 ## Production results
 
 Each time is the median in milliseconds from a fresh process launch through
