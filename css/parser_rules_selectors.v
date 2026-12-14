@@ -812,6 +812,17 @@ fn (mut parser RuleSelectorParser) consume_a_qualified_rule(mut input ParserToke
 				return false
 			}
 
+			if type_of_qualified_rule == .style && !disable_plain_style_block {
+				if declarations := plain_style_declarations(token.block().value) {
+					input.discard_a_token()
+					rule.declarations = declarations
+					if parser.is_valid_qualified_rule_in_the_current_context(rule) {
+						return rule
+					}
+					return InvalidQualifiedRuleError{}
+				}
+			}
+
 			// Otherwise, consume a block from input, and let child rules be the result.
 			parser.rule_context << type_of_qualified_rule
 			rule.child_rules = parser.consume_a_block(mut input)
