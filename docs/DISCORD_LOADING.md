@@ -1621,3 +1621,64 @@ Chrome won six pairs with 723 sheets and 20 message bodies per capture
 and three distinct PNGs. All 43 Vox crops matched the prior reference.
 Benchmark browser, driver and guard exits were zero. This comparison
 covers only the static export.
+
+## Flex and grid measurement inputs, 2026-12-14
+
+A guarded diagnostic on `4950fd30afde` above showed both rejected
+and reused measurements during initial layout. Commit `2e25eb8fc`
+retains the collector's private vector in its existing measurement
+arena and copies borrowed text and image data into that vector.
+Rejected measurements no longer reserve a second unused buffer.
+
+The parallel production build at dirty HEAD `640a8cc85` had executable
+`37ac9e859e5d9e588124c1e3919efaddaba12d5677457be895957f86b8f81d72`
+and build inputs
+`d7c15430fef6b08e0d5a101048927e09eaaae0a3a08ee503ca451a2e5ab2d8b7`.
+Chrome, fixture and library hashes matched the earlier table. The
+trace recorded 239 accepted vectors with 2,014 entries and 182
+rejections with 1,793 entries collected. Four vectors were empty. The other 417 avoid requests for
+639,576 bytes of duplicate vector capacity, excluding allocator overhead.
+Four instrumented captures used `VOX_COPY_MEASUREMENT_INPUTS=1`
+as the same-binary control.
+
+| Path in order | Largest absolute positioning interval | Through PNG encoding |
+| --- | ---: | ---: |
+| Control | 824173275 | 10278418354 |
+| Reuse | 823989305 | 10190866638 |
+| Reuse | 823628093 | 10335987798 |
+| Control | 825629153 | 10260317695 |
+
+The guarded capture helper from `tools/measure_discord_chat.py` measured
+fresh launch through PNG modification using disabled author scripts,
+unavailable loopback SOCKS, empty profiles and browser caches, retained
+OS caches and 1280×800 document at 1×. Uninstrumented pairs alternated
+starting with control then Vox. Focused test compilations overlapped
+these runs on the shared 18-CPU host.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Control | 1072, 1259, 1092, 1234, 1188, 1086, 910, 1056, 1080, 1029, 1196, 977 | 1083 |
+| Reuse | 1089, 1299, 992, 1068, 1171, 1091, 875, 1064, 924, 1019, 1145, 1067 | 1067.5 |
+| Vox | 980, 906, 1004, 962, 766, 835, 745 | 906 |
+| Chrome 159.0.8154.6 | 946, 636, 781, 759, 563, 699, 550 | 699 |
+
+One-minute loads were 9.84–11.04 and 10.48–11.80. Reuse won seven
+pairs with median paired saving 13.5 ms, mean 31.25 ms and worst
+regression 90 ms. Contention and overlapping process instruction counts
+leave the elapsed effect uncertain. Chrome won all seven pairs with
+723 sheets and 20 message bodies every time and three distinct PNGs.
+All 37 Vox document crops matched the previous Vox reference. Benchmark
+browser, driver and guard exits were zero. This measures the static export.
+
+Guarded preallocation tests used the staged compiler with
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`
+and arena poisoning. Image measurement and flex/grid storage passed.
+The original flex and grid suites faulted on both paths (138). The
+tests edited immutable document SVG data, retained a probe after an
+assertion failure, accessed retired snapshots and misidentified equal
+inline geometry as replay. Intermediate checks also exposed a stale
+expectation for non-percentage tracks and one compiler error during
+a concurrent lexer edit. A tentative change to teardown order was
+reverted. With test corrections in `f62ee2386`, both layout suites
+and the image suite passed on both paths, retaining the comparisons
+against uncached geometry after pool release.
