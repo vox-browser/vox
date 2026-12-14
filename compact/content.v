@@ -46,7 +46,17 @@ mut:
 	reply_workspace platform.ThreadScratchScope
 }
 
-fn install_compact_element_content_binding_with_policy(document &dom.Document, mut runtime browserjs.Runtime, policy CompactInitialElementPolicy) ! {
+fn (mut binding CompactElementQueryBinding) seed_initial_owners(elements []&dom.Element,
+	policy CompactInitialElementPolicy) {
+	for index, element in elements {
+		key := '__element_${index}'
+		binding.elements[key] = element
+		binding.keys[voidptr(element)] = key
+		if policy.seeds(element) { binding.materialized[key] = true }
+	}
+}
+
+fn install_compact_element_content_binding_with_policy(document &dom.Document, mut runtime browserjs.Runtime, policy CompactInitialElementPolicy) !&CompactElementQueryBinding {
 	elements := css.query_selector_all(unsafe { &dom.Node(document) }, '*')
 	mut binding := &CompactElementQueryBinding{
 		document: document
@@ -78,12 +88,7 @@ fn install_compact_element_content_binding_with_policy(document &dom.Document, m
 			return promise
 		})!
 	}
-	for index, element in elements {
-		key := '__element_${index}'
-		binding.elements[key] = element
-		binding.keys[voidptr(element)] = key
-		binding.materialized[key] = policy.seeds(element)
-	}
+	binding.seed_initial_owners(elements, policy)
 	if runtime.engine == .javascriptcore {
 		runtime.install_node_event_target_binding(fn [binding] (key string) ?&dom.Node {
 			return binding.nodes[key] or { return none }
@@ -147,6 +152,7 @@ fn install_compact_element_content_binding_with_policy(document &dom.Document, m
 		mut runtime := unsafe { &browserjs.Runtime(binding.runtime) }
 		return runtime.javascript_event_target(unsafe { &dom.EventTarget(element) }, none)
 	})!
+	return binding
 }
 
 fn (mut binding CompactElementQueryBinding) query_with_temporary_reply(input string) !browserjs.HostFunctionReply {

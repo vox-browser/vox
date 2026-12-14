@@ -3,7 +3,6 @@
 module browserjs
 
 import platform
-import css
 import dom
 import html
 
@@ -42,15 +41,13 @@ mut:
 	model_async_fetch_hook ?html.HTMLImageModelAsyncFetchHook
 }
 
-pub fn ImageHost.create(document &dom.Document, fetch_hook ?html.HTMLImageFetchHook, replay ?ImageReplayHook) !&ImageHost {
+pub fn ImageHost.create(document &dom.Document, fetch_hook ?html.HTMLImageFetchHook, replay ?ImageReplayHook, options HostElementOptions) !&ImageHost {
 	if document.relevant_settings_object() == unsafe { nil } {
 		_ = html.WindowModel.create_top_level(document, none, '')!
 	}
 	mut host := &ImageHost{ document: document, settings: unsafe { &html.EnvironmentSettingsObject(document.relevant_settings_object()) }, fetch_hook: fetch_hook, replay: replay }
-	for index, element in css.query_selector_all(unsafe { &dom.Node(document) }, '*') {
-		host.elements['__element_${index}'] = element
-		invalidate_element_key_index(voidptr(host))
-	}
+	host.elements = options.elements_for(document)
+	invalidate_element_key_index(voidptr(host))
 	return host
 }
 
@@ -58,8 +55,8 @@ pub fn ImageHost.create_with_request_fetch(document &dom.Document, fetch_hook Im
 	return ImageHost.create_with_request_fetch_hooks(document, fetch_hook, none, replay)
 }
 
-pub fn ImageHost.create_with_request_fetch_hooks(document &dom.Document, fetch_hook ImageRequestFetchHook, async_hook ?ImageAsyncRequestFetchHook, replay ?ImageReplayHook) !&ImageHost {
-	mut host := ImageHost.create(document, none, replay)!
+pub fn ImageHost.create_with_request_fetch_hooks(document &dom.Document, fetch_hook ImageRequestFetchHook, async_hook ?ImageAsyncRequestFetchHook, replay ?ImageReplayHook, options HostElementOptions) !&ImageHost {
+	mut host := ImageHost.create(document, none, replay, options)!
 	host.request_fetch_hook = fetch_hook
 	host.async_request_fetch_hook = async_hook
 	if hook := async_hook {

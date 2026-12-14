@@ -160,3 +160,18 @@ fn test_discussion_repeated_classes_keep_cookie_detection_and_late_changes() {
 	assert cache.apply(document) == 1
 	assert first.has_attribute('data-vox-cookie-blocked')
 }
+
+fn test_discussion_bound_bootstrap_uses_original_keys_and_parent_indexes() {
+	url := 'https://news.ycombinator.com/item?id=2'
+	mut document := parse_browser_navigation_document('<table id="hnmain"><tr id="321"><td><a id="unv_321">link</a><span id="keep">named</span></td></tr></table>', dom.URL{ value: url }, none)
+	defer { document.finalize() }
+	policy := CompactInitialElementPolicy.lazy_numbered_ids
+	mut binding := CompactElementQueryBinding{document: document, runtime: unsafe { nil }}
+	binding.seed_initial_owners(css.query_selector_all(document.as_node(), '*'), policy)
+	before := compact_initial_state_text(document, url, [], policy)
+	expected := before.text.clone()
+	before.workspace.finish()
+	after := binding.initial_state_text(url, [])
+	assert after.text == expected
+	after.workspace.finish()
+}

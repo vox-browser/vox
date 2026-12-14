@@ -42,3 +42,28 @@ fn compact_initial_state_text(document &dom.Document, current_url string, script
 	work.leave()
 	return CompactInitialStateText{text: encoded, workspace: work}
 }
+
+// Immediately after binding, materialized holds just the initial owners in
+// document order. Use the binding's existing keys for their parent links.
+fn (binding &CompactElementQueryBinding) initial_state_text(current_url string, scripts []string) CompactInitialStateText {
+	mut owner := binding.document.enter_native_storage()
+	defer { owner.finish() }
+	for key, _ in binding.materialized {
+		element := binding.elements[key] or { continue }
+		prepare_compact_element_serialization(element)
+	}
+	mut work := platform.begin_thread_scratch('bound initial state serialization')
+	mut elements := map[string]json2.Any{}
+	for key, _ in binding.materialized {
+		element := binding.elements[key] or { continue }
+		parent_key := if parent := element.as_node().parent_element() {
+			binding.keys[voidptr(parent)] or { '' }
+		} else { '' }
+		index := key['__element_'.len..].int()
+		elements[key] = json2.Any(javascript_initial_element_state(element, key, index,
+			parent_key, current_url, true))
+	}
+	encoded := json2.encode(javascript_initial_state_payload(binding.document, current_url, scripts, elements))
+	work.leave()
+	return CompactInitialStateText{text: encoded, workspace: work}
+}

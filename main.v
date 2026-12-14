@@ -2953,7 +2953,10 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 		messages << 'JavaScript canvas bindings: ${err.msg()}'
 		return false
 	}
-	mut webgl_host := browserjs.CanvasWebGLHost.create(document)
+	host_options := if !retain_discussion_work && is_hn_discussion(current_url) {
+		browserjs.HostElementOptions{initial: canvas_host}
+	} else { browserjs.HostElementOptions{} }
+	mut webgl_host := browserjs.CanvasWebGLHost.create(document, host_options)
 	webgl_host.install(mut mutable_runtime) or {
 		messages << 'JavaScript WebGL bindings: ${err.msg()}'
 		return false
@@ -3108,7 +3111,7 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	}
 	mut image_host := browserjs.ImageHost.create_with_request_fetch_hooks(document, image_fetch, image_async_fetch, fn [document] (callback_runtime &browserjs.Runtime) ! {
 		flush_compact_dom_mutations(document, callback_runtime)!
-	}) or {
+	}, host_options) or {
 		messages << 'JavaScript image bindings: ${err.msg()}'
 		return false
 	}
@@ -3118,7 +3121,7 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	}
 	mut media_element_host := browserjs.MediaElementHost.create_with_created_element_hook(document, fn [document] (callback_runtime &browserjs.Runtime) ! {
 		flush_compact_dom_mutations(document, callback_runtime)!
-	}, media_loader or { install_video_poster_fetch_hook }) or {
+	}, media_loader or { install_video_poster_fetch_hook }, host_options) or {
 		messages << 'JavaScript media element bindings: ${err.msg()}'
 		return false
 	}
@@ -3128,7 +3131,7 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	}
 	mut element_wheel_host := browserjs.ElementWheelHost.create_with_replay(document, fn [document] (callback_runtime &browserjs.Runtime) ! {
 		flush_compact_dom_mutations(document, callback_runtime)!
-	}) or {
+	}, host_options) or {
 		messages << 'JavaScript element wheel bindings: ${err.msg()}'
 		return false
 	}
@@ -3157,7 +3160,7 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 		&& runtime.engine == .javascriptcore && is_hn_discussion(current_url) {
 		CompactInitialElementPolicy.lazy_numbered_ids
 	} else { CompactInitialElementPolicy.roots_and_ids }
-	install_compact_element_content_binding_with_policy(document, mut mutable_runtime, initial_policy) or {
+	element_binding := install_compact_element_content_binding_with_policy(document, mut mutable_runtime, initial_policy) or {
 		messages << 'JavaScript element content bindings: ${err.msg()}'
 		return false
 	}
@@ -3178,7 +3181,11 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 		messages << 'JavaScript CSS namespace: ${err.msg()}'
 		return false
 	}
-	initial_state := compact_initial_state_text(document, current_url, sources.map(it.code), initial_policy)
+	initial_state := if initial_policy == .lazy_numbered_ids {
+		element_binding.initial_state_text(current_url, sources.map(it.code))
+	} else {
+		compact_initial_state_text(document, current_url, sources.map(it.code), initial_policy)
+	}
 	defer { initial_state.workspace.finish() }
 	processmetrics.instruction_checkpoint('javascript_initial_state')
 	// The engine copies the factory source and JSON into its own strings. Keep

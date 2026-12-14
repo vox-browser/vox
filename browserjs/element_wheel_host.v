@@ -2,7 +2,6 @@
 @[has_globals]
 module browserjs
 
-import css
 import dom
 import html
 import os
@@ -26,7 +25,7 @@ pub fn ElementWheelHost.create(document &dom.Document) !&ElementWheelHost {
 	return ElementWheelHost.create_with_replay(document, none)
 }
 
-pub fn ElementWheelHost.create_with_replay(document &dom.Document, replay ?ElementWheelReplayHook) !&ElementWheelHost {
+pub fn ElementWheelHost.create_with_replay(document &dom.Document, replay ?ElementWheelReplayHook, options HostElementOptions) !&ElementWheelHost {
 	if document.relevant_settings_object() == unsafe { nil } {
 		_ = html.WindowModel.create_top_level(document, none, '')!
 	}
@@ -35,10 +34,8 @@ pub fn ElementWheelHost.create_with_replay(document &dom.Document, replay ?Eleme
 		settings: unsafe { &html.EnvironmentSettingsObject(document.relevant_settings_object()) }
 		replay:   replay
 	}
-	for index, element in css.query_selector_all(unsafe { &dom.Node(document) }, '*') {
-		host.elements['__element_${index}'] = element
-		invalidate_element_key_index(voidptr(host))
-	}
+	host.elements = options.elements_for(document)
+	invalidate_element_key_index(voidptr(host))
 	return host
 }
 

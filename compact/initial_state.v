@@ -131,6 +131,11 @@ fn javascript_initial_state_for_elements(document &dom.Document, current_url str
 			element_index, parent_key, current_url, policy != .all_elements))
 	}
 
+	return javascript_initial_state_payload(document, current_url, scripts, elements)
+}
+
+fn javascript_initial_state_payload(document &dom.Document, current_url string, scripts []string,
+	elements map[string]json2.Any) map[string]json2.Any {
 	model := html.NavigableModel.navigable_with_active_document(document)
 	return {
 		'bodyHTMLDirty':                json2.Any(false)
