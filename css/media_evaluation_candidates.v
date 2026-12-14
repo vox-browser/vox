@@ -6,7 +6,9 @@ import os
 import platform
 import sync.stdatomic
 
-const disable_incremental_media_insert = os.getenv('VOX_DISABLE_INCREMENTAL_MEDIA_INSERT') != ''
+// Opt in for experiments. Fewer CSSOM instructions did not translate into
+// lower launch-to-capture counts on the BBC replay.
+const incremental_media_insert = os.getenv('VOX_INCREMENTAL_MEDIA_INSERT') == '1'
 const disable_media_rule_candidates = os.getenv('VOX_DISABLE_MEDIA_RULE_CANDIDATES') != ''
 const media_rule_candidate_diagnostics = os.getenv('VOX_MEDIA_RULE_CANDIDATE_DIAGNOSTICS') != ''
 const disable_media_evaluation_memo = os.getenv('VOX_DISABLE_MEDIA_EVALUATION_MEMO') != ''
@@ -142,7 +144,7 @@ fn (mut rule_list CSSRuleList) media_evaluation_candidates() []&CSSRule {
 // Only the sheet's match memo can be extended. Candidate lists still rebuild on
 // the next full traversal, including after a viewport or MediaList change.
 fn (mut sheet CSSStyleSheet) extend_media_memo_for_insert(rule &CSSRule) bool {
-	if disable_incremental_media_insert || disable_media_evaluation_memo
+	if !incremental_media_insert || disable_media_evaluation_memo
 		|| sheet.media_memo_document_ == unsafe { nil } || sheet.base.media.length() != 0
 		|| !(sheet.did_match or { false }) {
 		return false

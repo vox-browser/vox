@@ -108,10 +108,10 @@ fn test_inline_sheet_insert_extends_only_current_media_matches() {
 	children := group.rules or { panic('missing nested media') }
 	nested := children.rules[0]
 	assert nested.did_evaluate && !nested.condition_matches()
-	if !disable_incremental_media_insert && !disable_media_evaluation_memo
-		&& !disable_conditional_sheet_invalidation && !disable_media_rule_candidates {
-		// The previous traversal is still the last full scan.
-		assert sheet.rules.media_evaluation_generation_ == generation
+	if !disable_media_evaluation_memo && !disable_conditional_sheet_invalidation
+		&& !disable_media_rule_candidates {
+		// Only the experimental path can avoid another full traversal.
+		assert (sheet.rules.media_evaluation_generation_ == generation) == incremental_media_insert
 	}
 
 	document.set_viewport_rect(dom.Rect{0, 0, 400, 600})
