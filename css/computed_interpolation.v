@@ -15010,7 +15010,7 @@ pub fn (s &StyleComputer) compute_style_impl(abstract_element dom.AbstractElemen
 		}
 		return none
 	}
-	s.publish_computed_property_pages(computed)
+	s.publish_property_pages_with_previous(computed, previous_property_store(abstract_element, computed))
 	return computed
 }
 
