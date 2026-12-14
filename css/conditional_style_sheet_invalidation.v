@@ -64,11 +64,12 @@ fn invalidate_owners_for_inserted_conditional_style_rule(mut sheet CSSStyleSheet
 			return
 		}
 	}
-	mut invalidation := &StyleSheetInvalidationSet{}
-	extend_conditional_style_rule_invalidation(mut invalidation, rule)
 	for owner in sheet.owning_documents_or_shadow_roots {
 		mut scope := css_style_scope_for_node(owner)
 		scope.invalidate_rule_cache()
+		if defer_sheet_insertions(sheet, owner, scope) { continue }
+		mut invalidation := &StyleSheetInvalidationSet{}
+		extend_conditional_style_rule_invalidation(mut invalidation, rule)
 		invalidate_root_for_style_sheet_change(owner, invalidation, .style_sheet_insert_rule, false)
 	}
 	if conditional_sheet_invalidation_diagnostics && !conditional_sheet_invalidation_reported {

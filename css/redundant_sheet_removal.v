@@ -146,10 +146,21 @@ fn (list &StyleSheetList) removal_following_sheet_changes(sheet &CSSStyleSheet) 
 	if following.constructed || following.base.disabled
 		|| !following_owner.as_node().is_html_style_element()
 		|| sheet.base.location != following.base.location || sheet.base_url != following.base_url
-		|| sheet.base.media.media != following.base.media.media
-		|| sheet.did_match != following.did_match { return none }
+		|| sheet.base.media.media != following.base.media.media { return none }
+	// insertRule clears did_match even on an unconditional sheet.
+	replacement := pending_sheet_replacement(list.document(), sheet, following)
+	if sheet.did_match != following.did_match && !(replacement && following.did_match == none
+		&& (sheet.did_match or { false }) && following.base.media.length() == 0) { return none }
 	mut changed := []&CSSRule{}
-	if !redundant_sheet_rule_sequences_match(sheet.rules.rules, following.rules.rules, list.document(), mut changed) {
+	if replacement {
+		// Keyframes keep their own insertion and removal invalidations. Compare
+		// only the cascade of the remaining rules, in their original order.
+		left := sheet.rules.rules.filter(it.type_ != .keyframes)
+		right := following.rules.rules.filter(it.type_ != .keyframes)
+		if !redundant_sheet_rule_sequences_match(left, right, list.document(), mut changed) {
+			return none
+		}
+	} else if !redundant_sheet_rule_sequences_match(sheet.rules.rules, following.rules.rules, list.document(), mut changed) {
 		return none
 	}
 	return changed

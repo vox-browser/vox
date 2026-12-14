@@ -3131,7 +3131,18 @@ fn (mut list StyleSheetList) remove_sheet(sheet &CSSStyleSheet) {
 		mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
 		mutable_sheet.remove_owning_document_or_shadow_root(list.document_or_shadow_root)
 		for i, candidate in list.sheets {
-			if voidptr(candidate) == voidptr(sheet) { list.sheets.delete(i); break }
+			if voidptr(candidate) == voidptr(sheet) {
+				// The verified removal plan already covers changed declarations.
+				if pending_sheet_replacement(list.document(), sheet, list.sheets[i + 1]) {
+					mut doc := unsafe { &dom.Document(list.document()) }
+					mut invalidator := doc.style_invalidator()
+					invalidator.pending_sheet = none
+					invalidate_root_for_keyframes_rules_in_sheet(list.document_or_shadow_root, sheet)
+					if style_work_diagnostics { eprintln('VOX_SHEET_REPLACEMENT coalesced rules=${list.sheets[i + 1].rules.rules.len}') }
+				}
+				list.sheets.delete(i)
+				break
+			}
 		}
 		invalidate_css_style_scope_for_node(list.document_or_shadow_root)
 		invalidate_root_for_style_sheet_change(list.document_or_shadow_root, invalidation,
