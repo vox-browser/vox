@@ -1397,3 +1397,52 @@ inline-node, ordered-list and text-decorations differences. The live
 audit covers loaded content, not interactive GitHub menu behavior.
 Commands, profiles, pins and guard records are local in
 `docs/performance/github-libjs-20261214-1740.json`.
+
+### Map and Set iterator frames, December 14
+
+`ab71dba62` lets LibJS step live keys and values without a native call
+frame when the captured next method is the matching intrinsic. The
+ordinary path handles deleted slots, entry pairs, custom methods, brand
+mismatches and potential limit errors. The default diagnostic recorded
+23,546 skipped frames across 65,045 direct iterator value steps, LibJS
+generation 975, zero persistent native cache hits and no JavaScriptCore
+context. The offsetWidth read needed two layout passes in this trace
+and one in the control.
+
+Seven uninstrumented pairs alternated the default and
+`VOX_LIBJS_KEYED_ITERATOR_WITHOUT_FRAME=0`, default first in odd pairs.
+The shared dirty V `-prod` executable used 33 parallel C units and
+SHA-256 `76cd1d0fdcd6ab0cc8835e285ce3606b316172a119ad9ff5883335e93aec3647`.
+All 14 fresh launches on the frozen 1024×768 windowed 2× launch-to-PNG
+workload matched the earlier Vox PNG hash. Browser and guard exits
+were zero.
+
+| Iterator frames | Times (ms) | Median ms | Median observed instructions | Replayed requests |
+| --- | --- | ---: | ---: | --- |
+| Skipped when eligible | 2907, 3344, 2984, 2940, 2428, 2916, 3262 | 2940 | 33,348,667,513 | 159, 163, 159, 159, 159, 159, 159 |
+| Always used | 3294, 3377, 3175, 3324, 3063, 2843, 3124 | 3175 | 33,323,428,753 | 159, 159, 159, 159, 159, 159, 159 |
+
+The default won five time pairs and lost the last two. Median time fell
+7.4% while median observed instructions rose 0.08%. One-minute load
+ranged from 9.4 to 11.1 on 18 logical CPUs. Hydration variation and
+the differing request count in pair two limit attribution.
+
+The separate 1× diagnostic took 3733 ms for Vox through audit and exit
+and 2380 ms for Brave through CDP PNG delivery before audit and exit.
+Observed instruction lower bounds were 33,137,168,649 and 20,783,181,580.
+Brave lacked a final root sample. Both browsers exited zero and passed
+the text audit. Vox differed from its original reference by 62,776 pixels
+and Brave by 76,857. Driver and guard exited 1. This pair cannot qualify.
+
+The fresh live profile and HTTP cache recorded LibJS generation 876,
+80 modules, zero persistent native cache hits, no JavaScriptCore context
+and no reported script errors. The audit found 35 rows, latest commit,
+README and 54 commit links. Browser and guard exited zero. V 0.5.3
+`4f0af06` passed the Map suite under default GC, `-gc none`,
+`-prealloc -gc none` and the disabled control with `-gc none`. The
+iterator and Set suites passed with `-gc none`. The exact AST comparison
+exited 1 with the existing classes.js mismatch and 99 of 100 passing.
+The screenshot suite exited 1 with 8 of 11 passing and unchanged
+inline-node, ordered-list and text-decorations differences. Local
+commands, pins, measurements and guard records are in
+`docs/performance/github-libjs-20261214-1751.json`.
