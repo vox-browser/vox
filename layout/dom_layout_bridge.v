@@ -5,6 +5,7 @@ import dom
 import css
 import os
 import processmetrics
+import platform
 
 __global dom_layout_callbacks = dom.LayoutNodeCallbacks{
 	generated_content_text_callback: layout_generated_accessible_text
@@ -15,6 +16,7 @@ __global dom_layout_callbacks = dom.LayoutNodeCallbacks{
 	apply_animated_style_callback: apply_animated_style_to_layout_node
 	apply_color_style_callback: apply_inherited_color_style_to_layout_node
 	clear_image_observers_callback: clear_layout_image_observers
+	refresh_iframe_document_callback: refresh_iframe_document
 	set_needs_layout_update_callback: set_layout_node_needs_layout_update
 	invalidate_text_for_rendering_callback: invalidate_layout_text_for_rendering
 	refresh_empty_text_fragment_callback: refresh_layout_empty_text_fragment
@@ -1040,4 +1042,40 @@ fn layout_generated_accessible_text(handle voidptr) ?string {
 		return if content.alt_text.len == 0 { '' } else { ' ' + content.alt_text + ' ' }
 	}
 	return content.text
+}
+
+// Iframes have no intrinsic size derived from their child document. Give the
+// incoming document the committed viewport and replace the retained media
+// snapshot without mutating previously published scenes. Objects can
+// derive their size from an embedded SVG and still need normal layout.
+fn refresh_iframe_document(handle voidptr) bool {
+	if handle == unsafe { nil } { return false }
+	node := unsafe { &Node(handle) }
+	if !node.is_navigable_container_viewport() { return false }
+	styled := node.as_node_with_style() or { return false }
+	mut result := document_layout_result(node.document()) or { return false }
+	used := result.state.try_get(styled) or { return false }
+	if used.content_width().to_double() <= 0 || used.content_height().to_double() <= 0 {
+		return false
+	}
+	if !result.has_renderer_snapshot { return false }
+	mut box := result.retained_box_for_layout(handle) or { return false }
+	if !paint_subtree_refresh_node_is_eligible(result, node)
+		|| box.media().nested_viewport_paintable == none { return false }
+	viewport := unsafe { &NavigableContainerViewport(node) }
+	child := viewport.content_document() or { return false }
+	// Navigation finalization follows activation and can report the same child.
+	if previous := box.media().nested_viewport_document {
+		if voidptr(previous) == voidptr(child) { return true }
+	}
+	viewport.did_set_content_size(used.content_size())
+	storage := result.paint_tree_storage
+	mut entry := platform.ArenaEntry{}
+	if storage != unsafe { nil } { entry = storage.arena.enter() }
+	defer { if storage != unsafe { nil } { storage.arena.leave(entry) } }
+	box.media_data = retained_block_box_media(BlockBoxMediaData{
+		...*box.media()
+		nested_viewport_document: child
+	})
+	return true
 }

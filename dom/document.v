@@ -4047,7 +4047,10 @@ pub fn (mut n Navigable) set_active_document(document ?&Document) {
 	if old_document_pointer != new_document_pointer {
 		if container := n.container() {
 			mut owner := container.document()
-			owner.invalidate_layout_tree(.navigable_active_document_changed)
+			mut frame := unsafe { &Node(container) }
+			if document == none || !frame.refresh_iframe_document() {
+				owner.invalidate_layout_tree(.navigable_active_document_changed)
+			}
 			owner.set_needs_repaint()
 		}
 	}

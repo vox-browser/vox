@@ -4538,7 +4538,19 @@ fn (mut n Node) image_provider_contents_changed_impl(check_geometry bool) bool {
 	return pushed
 }
 
+fn (mut n Node) refresh_iframe_document() bool {
+	if !n.is_html_iframe_element() || n.document().unsafe_paintable() == none { return false }
+	layout := n.unsafe_layout_node() or { return false }
+	callback := layout.bridge_callbacks().refresh_iframe_document_callback
+	if callback == unsafe { nil } || !callback(layout.layout_handle) { return false }
+	n.set_needs_repaint(.paint_commands_and_hit_test_list)
+	return true
+}
+
 pub fn (mut n Node) set_needs_layout_update(reason SetNeedsLayoutReason) {
+	if reason == .finalize_a_cross_document_navigation && n.refresh_iframe_document() {
+		return
+	}
 	if document_layout_diagnostics && n.unsafe_layout_node() != none {
 		mut diag_document := unsafe { &Document(n.document()) }
 		diag_document.note_layout_dirty('layout', '${reason}', &n)

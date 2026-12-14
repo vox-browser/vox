@@ -13,6 +13,7 @@ pub:
 	apply_animated_style_callback          LayoutApplyAnimatedStyleCallback               = unsafe { nil }
 	apply_color_style_callback             LayoutApplyColorStyleCallback                  = unsafe { nil }
 	clear_image_observers_callback         fn (voidptr)                             = unsafe { nil }
+	refresh_iframe_document_callback       fn (voidptr) bool                        = unsafe { nil }
 	set_needs_layout_update_callback       LayoutSetNeedsLayoutUpdateCallback       = unsafe { nil }
 	invalidate_text_for_rendering_callback LayoutInvalidateTextForRenderingCallback = unsafe { nil }
 	refresh_empty_text_fragment_callback   fn (voidptr) bool                        = unsafe { nil }
