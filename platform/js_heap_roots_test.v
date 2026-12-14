@@ -99,7 +99,9 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 		position := if index % 2 == 0 { index / 2 } else { (offsets.len + 1) / 2 + index / 2 }
 		offset := offsets[position]
 		entered := js_heap_enter()
-		bytes := if index == 0 { 2 * 1024 * 1024 } else { 128 * 1024 }
+		// The last payload block must be in a different 16 MiB subdivision
+		// from its allocation start, regardless of alignment.
+		bytes := if index == 0 { 17 * 1024 * 1024 } else { 128 * 1024 }
 		object := unsafe { &u64(malloc_noscan(bytes)) }
 		// Keep the object alive through an interior address in a later heap block.
 		// The first reference also crosses a heap-section filter bucket.

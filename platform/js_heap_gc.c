@@ -57,6 +57,7 @@ static int vox_js_heap_filter_arena_sections;
 static int vox_js_heap_pair_arena_scan;
 static int vox_js_heap_bound_arena_scan;
 static int vox_js_heap_vector_sections;
+static int vox_js_heap_vector_subsections;
 static unsigned char vox_js_heap_coarse_sections[64];
 static int vox_js_heap_trace_bounds;
 /* Exclusive limits shared by the trim and mark passes. The section table
@@ -128,6 +129,7 @@ static inline uint64_t vox_js_heap_root_group_flags(const unsigned char *group,
 }
 
 /* The high six bits of byte three select a 64 MiB bucket modulo 4 GiB.
+ * Its low two bits select a 16 MiB subdivision within the bucket.
  * Each lookup returns 0xff or zero in the same lane as the bounds check.
  * Aliases still go through the fine section bitmap and Boehm's header check. */
 static inline uint64_t vox_js_heap_filtered_group(const unsigned char *group,
@@ -135,8 +137,13 @@ static inline uint64_t vox_js_heap_filtered_group(const unsigned char *group,
                                                  uint8x16x4_t table) {
     uint8x16x4_t words = vld1q_u8_x4(group);
     const uint8x8_t bytes = {3, 11, 19, 27, 35, 43, 51, 59};
-    uint8x8_t indices = vshr_n_u8(vqtbl4_u8(words, bytes), 2);
-    uint8x8_t flags = vand_u8(vox_js_heap_range_lanes(words, first, span), vqtbl4_u8(table, indices));
+    uint8x8_t buckets = vqtbl4_u8(words, bytes);
+    uint8x8_t occupied = vqtbl4_u8(table, vshr_n_u8(buckets, 2));
+    if (vox_js_heap_vector_subsections) {
+        uint8x8_t shifts = vand_u8(buckets, vdup_n_u8(3));
+        occupied = vtst_u8(occupied, vshl_u8(vdup_n_u8(1), vreinterpret_s8_u8(shifts)));
+    }
+    uint8x8_t flags = vand_u8(vox_js_heap_range_lanes(words, first, span), occupied);
     return vget_lane_u64(vreinterpret_u64_u8(flags), 0);
 }
 
@@ -288,6 +295,8 @@ void vox_js_heap_enable_arena_root_scan(void) {
         vox_js_heap_filter_arena_sections = !sections || strcmp(sections, "0") != 0;
         const char *vector_sections = getenv("VOX_JS_HEAP_VECTOR_SECTION_LANES");
         vox_js_heap_vector_sections = !vector_sections || strcmp(vector_sections, "0") != 0;
+        const char *subsections = getenv("VOX_JS_HEAP_VECTOR_SUBSECTIONS");
+        vox_js_heap_vector_subsections = !subsections || strcmp(subsections, "0") != 0;
         const char *bounds = getenv("VOX_JS_HEAP_BOUND_ARENA_SCAN");
         vox_js_heap_bound_arena_scan = !bounds || strcmp(bounds, "0") != 0;
         vox_js_heap_trace_bounds = getenv("VOX_JS_HEAP_TRACE_BOUNDS") != NULL;
@@ -347,14 +356,22 @@ void vox_js_heap_prepare_arena_root_scan(void) {
         }
     }
     if (vox_js_heap_vector_sections) {
-        unsigned occupied = 0;
-        /* Each existing word covers 64 consecutive 1 MiB sections. */
+        unsigned occupied = 0, subdivisions = 0;
+        /* Pack each group of sixteen 1 MiB sections into one bit. The
+         * all-ones fallback above still admits every possible interior. */
         for (unsigned i = 0; i < vox_root_section_words; i++) {
-            vox_js_heap_coarse_sections[i] = vox_js_heap_arena_sections[i] ? 0xff : 0;
-            occupied += vox_js_heap_arena_sections[i] != 0;
+            uint64_t sections = vox_js_heap_arena_sections[i];
+            unsigned mask = 0;
+            for (unsigned part = 0; part < 4; part++) {
+                if ((sections >> (16 * part)) & UINT64_C(0xffff)) mask |= 1u << part;
+            }
+            vox_js_heap_coarse_sections[i] = vox_js_heap_vector_subsections ? mask : (sections ? 0xff : 0);
+            occupied += sections != 0;
+            subdivisions += __builtin_popcount(mask);
         }
         if (vox_js_heap_trace_bounds)
-            fprintf(stderr, "VOX_VECTOR_SECTIONS occupied=%u\n", occupied);
+            fprintf(stderr, "VOX_VECTOR_SECTIONS occupied=%u subdivisions=%u enabled=%d\n",
+                    occupied, subdivisions, vox_js_heap_vector_subsections);
     }
     /* The collector also allows headroom for future heap expansion. During
      * stopped marking, only existing sections can contain live objects.
