@@ -1939,3 +1939,48 @@ Lower parsing counts did not establish faster loading. Chrome won seven
 pairs with 723 sheets, 20 message bodies and three distinct PNGs. All
 38 Vox document crops matched the existing reference. Browser, test,
 benchmark and guard exits were zero.
+
+## Claiming queued local stylesheets, 2026-12-14
+
+Three 1 ms samples of the preceding build were inconclusive. Two had
+empty call graphs and the third missed the stylesheet queue. Commit
+`a1a9594a9` lets the installer claim a sheet when its worker has yet
+to start it. The worker skips those jobs without sending a completion.
+Guarded `css/local_stylesheet_preparation_test.v` passed with both
+settings using the staged compiler, arena poisoning and
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
+The new test forces two installer claims before starting the worker.
+
+After a superseded build, the parallel C executable at verified dirty
+HEAD `fbc1c03ee` had SHA-256
+`8076a150b59e0716319a7b5ac1e8009756fe2de3985ea6b31eb7596529efb59a`
+and build inputs
+`696eda4b15009041f6c113f2278c0fbff8b1e9def24ef902cb34984304f2d9ab`.
+Library, Chrome and fixture hashes remained unchanged. Five separate
+`VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS=1` captures each queued
+192 small sheets. The default claimed 4, 0 and 0 sheets on the installer
+and spent 894, 50,585 and 2,869 µs receiving worker completions.
+The `VOX_WAIT_FOR_QUEUED_SHEETS=1` control spent 8,778 and 19,418 µs.
+Claims were infrequent and the installer can still wait on active work.
+
+Guarded uninstrumented pairs used the capture helper from
+`tools/measure_discord_chat.py` with input checks around every launch.
+Times cover launch through PNG modification for the static local export,
+disabled author scripts, unavailable loopback SOCKS, fresh profiles and
+browser caches, retained OS caches and 1280×800 at 1×. Order alternated
+starting with the waiting control and then Vox.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Wait | 2653, 2409, 2034, 2733, 3676, 3196, 3386, 3162, 3014, 2790, 3279, 3116 | 3065 |
+| Claim | 2607, 2523, 2242, 2803, 3205, 3158, 3332, 2899, 4116, 2788, 3165, 2929 | 2914 |
+| Vox | 3037, 3767, 2762, 2577, 2467, 2108, 2169 | 2577 |
+| Chrome 159.0.8154.6 | 2032, 1761, 1738, 2003, 1618, 1735, 1526 | 1738 |
+
+Installer claims won eight pairs with median paired saving 42 ms, mean
+regression 26.58 ms and worst regression 1102 ms. One-minute load on 18
+logical CPUs ranged from 109.88 to 147.02 and 112.10 to 141.01 respectively.
+The mixed results do not establish an overall speedup. Chrome won all
+seven pairs with 723 sheets, 20 message bodies and four distinct PNGs.
+All 39 Vox crops matched the prior reference. Browser, test, benchmark
+and guard exits were zero.
