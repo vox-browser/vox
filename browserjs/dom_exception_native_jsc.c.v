@@ -53,7 +53,15 @@ fn (runtime &Runtime) binding_dom_string(value voidptr) !string {
 	if exception != unsafe { nil } { return runtime.actual_javascript_exception(exception) }
 	if text == unsafe { nil } { return error('Failed to convert IDL string') }
 	defer { C.JSStringRelease(text) }
-	mut bytes := []u8{len: int(C.JSStringGetMaximumUTF8CStringSize(text))}
+	capacity := C.JSStringGetMaximumUTF8CStringSize(text)
+	if !heap_idl_strings && capacity <= inline_jsc_capacity {
+		result := inline_jsc_string(text, capacity) or { return error('Failed to convert IDL string') }
+		if inline_jsc_string_buffer_diagnostics && inline_idl_string_reported.compare_and_swap(false, true) {
+			eprintln('Vox IDL string conversion used stack buffer')
+		}
+		return result
+	}
+	mut bytes := []u8{len: int(capacity)}
 	length := unsafe { C.JSStringGetUTF8CString(text, &char(bytes.data), uint(bytes.len)) }
 	if length == 0 { return error('Failed to convert IDL string') }
 	return bytes[..int(length) - 1].bytestr()
