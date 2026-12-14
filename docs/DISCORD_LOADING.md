@@ -2137,3 +2137,57 @@ Chrome won all seven pairs with 723 sheets, 20 message bodies and three
 distinct PNGs. All 40 Vox crops including four exploratory captures on
 the previous build matched the existing Vox reference. Browser, test,
 benchmark and guard exits were zero.
+
+## Natural aspect ratio lookup experiment (withdrawn)
+
+A guarded macOS sample of the previous build placed 73 observations at
+`Box.preferred_aspect_ratio` under height resolution. Change `6090c1cb7`
+skipped the auto-size lookup for ordinary boxes without any natural ratio
+source. A separate `VOX_TRACE_ABSENT_NATURAL_RATIO=1` launch recorded
+56,569 skips. The shortcut lost 17 of 24 uninstrumented launch pairs, so
+the original sizing code was restored. The new metadata and CSS fallback
+regression tests remain.
+
+The parallel C production build at verified dirty HEAD `e95d918e5` had
+SHA-256 `7a3f990f21a587a6701c4c8025f65e75a70418adcf0727d0a7712e605e5d028c`
+and inputs `a405a786d9494bf0a414cd496cd0e92e6ca4d948a9995b8b2fb75131dcdad1f7`.
+Library, Chrome and export hashes were unchanged. Four instrumented
+launches each recorded ten absolute positioning intervals.
+
+| Path in launch order | Largest positioning interval | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| Probe | 835923904 | 10079340275 |
+| Skip | 812116734 | 10113450472 |
+| Skip | 811938027 | 10086352472 |
+| Probe | 836949838 | 10143037870 |
+
+The guarded `tools/measure_discord_chat.py` capture helper checked
+identities around every launch. The static export ran with scripts
+disabled, unavailable loopback SOCKS, fresh processes, profiles and
+browser caches, retained OS caches and a 1280×800 document at 1×.
+Uninstrumented launch through PNG modification pairs alternated order
+starting with `VOX_PROBE_ABSENT_NATURAL_RATIO=1`, then Vox against Chrome,
+then a follow-up starting with the shortcut on the same build.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Probe | 2809, 3188, 2630, 2428, 3451, 2697, 3158, 2882, 2547, 2653, 2599, 2541 | 2675 |
+| Skip | 2929, 3275, 2733, 2594, 2736, 3375, 3499, 3022, 3324, 3175, 2718, 2460 | 2975.5 |
+| Vox with shortcut | 2384, 2784, 2831, 2183, 2053, 2560, 1908 | 2384 |
+| Chrome 159.0.8154.6 | 2982, 2120, 2522, 2018, 1635, 1417, 1639 | 2018 |
+| Skip follow-up | 2042, 2019, 1693, 1895, 1959, 1846, 2077, 1879, 4800, 2101, 2263, 1889 | 1989 |
+| Probe follow-up | 2182, 1631, 1558, 2435, 2339, 2071, 1965, 2054, 1769, 1913, 2048, 1819 | 2006.5 |
+
+Median paired regressions were 130 and 91 ms, worst 777 and 3031 ms.
+One-minute loads on 18 logical CPUs ranged from 86.00 to 134.23,
+114.29 to 138.14 and 95.45 to 110.49 respectively. Contention limits
+causal attribution. Chrome won six pairs with 723 sheets, 20 message
+bodies and three distinct PNGs. All 62 Vox document crops including
+two initial diagnostics matched the previous reference. Browser,
+benchmark and associated guard exits were zero.
+
+The first test compile exited 1 due to a helper local to another test.
+After making the fixture independent, guarded `layout/special_boxes_test.v`
+passed on both paths and `layout/grid_definite_aspect_ratio_test.v`
+passed with the shortcut, using the staged V flags above with arena poisoning.
+The special boxes tests also passed after restoring the original implementation.
