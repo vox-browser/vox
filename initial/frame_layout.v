@@ -23,9 +23,10 @@ fn (app &BrowserApp) can_wait_for_initial_readiness_layout() bool {
 
 fn (mut app BrowserApp) prepare_initial_layout_and_images(width int, height int) {
 	// A buffered image's callback can cause the shell to synchronize layout.
-	// Arm the readiness wait first so that only an explicit DOM geometry
+	// Arm readiness and font waits first so that only an explicit DOM geometry
 	// query can force layout while the first frame is deferred.
-	wait_before_images := !retain_initial_image_layout_order && app.can_wait_for_initial_readiness_layout()
+	wait_before_images := !retain_initial_image_layout_order
+		&& (app.can_wait_for_initial_readiness_layout() || app.can_prime_bbc_fonts())
 	if !wait_before_images { app.finish_initial_ready_image_requests() }
 	app.prepare_initial_document_layout(width, height)
 	if wait_before_images { app.finish_initial_ready_image_requests() }
