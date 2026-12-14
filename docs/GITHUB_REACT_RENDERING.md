@@ -1840,3 +1840,65 @@ GC and `-gc none` before and after restoration, plus the original-order
 control with `-gc none`. Local browser commands, pins, counters and exits
 are in `docs/performance/github-libjs-20261214-1855.json`. Focused
 test commands and exits are in the preceding 1849 receipt.
+
+### Short LibJS tokens, December 14
+
+`023ac2387` recognizes unambiguous single-unit punctuation and ASCII
+identifiers outside templates before general lexing. Escaped or Unicode
+tails and possible regular expression flags stay on the general path.
+The regression test compares lookahead, source ranges, line positions,
+trivia and lexer state against the general scanner.
+
+An isolated V 0.5.3 `4f0af06` production diagnostic (`-prod -gc none`)
+alternated seven pairs of scans on the archived react-core, pb and
+code-view scripts in one process. Each scan started new lexers on the
+same predecoded UTF-16 buffers, calling lex_token or lex_general_token
+until EOF without parser feedback. All 14 scans returned 751,787 tokens
+and the same rolling checksum of type, length and start. The shortcut
+won all seven pairs. Median time fell from 12.223 to 10.307 ms and
+median thread instructions from 192,065,135 to 145,609,265. The guard
+and test exited zero. This isolates scanning and excludes parsing,
+compilation and execution. The script hashes verified before and after
+the runs, with a delimiter correction to the checksum command.
+
+The shared dirty parallel production binary (V `-prod`, 33 units) had
+SHA-256 `a7c1068581b9a35ccb5b94dbc3be55e02f590d3cb050c7c7402a711912182414`.
+A separate replay logged 112 short tokens at offsets below 32 including
+10 identifiers, versus zero in the disabled control. It recorded LibJS
+generation 1012, no JavaScriptCore context and zero persistent native
+cache hits. The offsetWidth read ran two layout passes with the shortcut
+and one without.
+
+Seven alternating fresh pairs used the frozen 1024×768 windowed 2×
+launch-to-PNG workload, default first in odd pairs. The control used
+`VOX_LIBJS_GENERAL_TOKEN_SCAN=1`. All 14 PNGs matched the prior 2×
+hash. Browser and guard exits were zero.
+
+| Lexer | Times (ms) | Median ms | Median observed instructions | Replayed requests |
+| --- | --- | ---: | ---: | --- |
+| Short tokens | 3338, 3008, 2702, 2659, 3008, 2781, 3101 | 3008 | 32,857,115,596 | 163 in pair 1, otherwise 159 |
+| General | 3242, 3082, 2850, 2667, 2688, 3376, 2575 | 2850 | 33,103,832,483 | 163 in pairs 6 and 7, otherwise 159 |
+
+The default won pairs 2, 3, 4 and 6. Median time rose 5.5% and median
+observed instructions fell 0.75%. Load ranged from 10.7 to 11.7 on
+18 logical CPUs. Request counts and layout variation limit attribution.
+The isolated lexer improvement does not establish faster page rendering.
+
+The separate 1× diagnostic took 3801 ms for Vox through audit and exit
+and 2394 ms for Brave through CDP PNG delivery before audit and exit.
+Observed instruction lower bounds were 32,043,642,979 and 20,789,519,948.
+Brave lacked a final root sample. Both passed content checks and exited
+zero. The unchanged references differed by 62,776 pixels for Vox and
+76,857 for Brave. Driver and guard exited 1, invalidating the comparison.
+
+Live GitHub used a fresh profile and HTTP cache. LibJS generation 876
+loaded 80 modules with no JavaScriptCore context, persistent cache hits
+or reported errors. The audit found 35 rows, 54 commit links, latest
+commit and README. Browser and guard exited zero. The lookahead suite
+passed with default GC, `-gc none`, `-prealloc -gc none` and the disabled
+control with `-gc none`. Identifier and keyword suites passed with
+`-gc none`. The AST comparison exited 1 with the existing classes.js
+mismatch and 99 of 100 passing. The screenshot suite exited 1 with the
+same three failures and 8 of 11 passing. Local commands, hashes,
+measurements and exits are in
+`docs/performance/github-libjs-20261214-1903.json`.
