@@ -2419,3 +2419,68 @@ and after restoration with new queue boundary coverage.
 `css/preloaded_stylesheet_syntax_test.v` passed with the smaller threshold.
 Tests used arena poisoning and the staged compiler with
 `-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
+
+## Bounded reads for small local stylesheets, 2026-12-15
+
+Change `1b0ba84b9` reads at most the worker's regular-file size plus
+one byte, avoiding another size lookup via seeks. Any length mismatch
+or read failure defers to the existing synchronous reader. The 64 KiB
+worker limit and 4 KiB syntax threshold are unchanged. Guarded
+`css/local_stylesheet_reads_test.v` passed with and without
+`VOX_SEEK_LOCAL_SHEETS=1`, arena poisoning and the staged compiler using
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
+
+Both cohorts used the parallel C production build at verified dirty HEAD
+`597bd68b9`, executable SHA-256
+`1af8597f9a903cd44fbb36b404b4053b9d6b211c4402d7c8e467bdb5bf3261bd`,
+build inputs
+`acfc1e235c90d37a0ab4b8e4453f89abeeefd91d75d3495c7cedb10c87536470`.
+Library, Chrome and fixture hashes were unchanged. The original diagnostic
+and all twelve profiles recorded 1,440 worker responses over four batches.
+The sum of batch durations includes worker launch, fallback reads, join
+and result copying. Its median was 28,861 µs with bounded reads and
+33,408.5 µs with seeks. These instrumented observations include contention.
+
+| Profile order | Batch total µs | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| Bounded | 30554 | 9786593405 |
+| Seek | 32941 | 9869382941 |
+| Seek | 34768 | 9886612241 |
+| Bounded | 33880 | 9757582408 |
+| Bounded | 35713 | 9701962115 |
+| Seek | 49405 | 9810582827 |
+| Seek | 33876 | 9813933701 |
+| Bounded | 27002 | 9662836768 |
+| Bounded | 25539 | 9679955180 |
+| Seek | 23992 | 9604370388 |
+| Seek | 30458 | 9827254728 |
+| Bounded | 27168 | 9602153985 |
+
+The guarded capture helper from `tools/measure_discord_chat.py` verified
+identities around each launch. Uninstrumented times cover fresh launch
+through PNG modification for the static export with disabled author scripts,
+unavailable loopback SOCKS, fresh profiles and browser caches, retained OS
+caches and a 1280×800 document at 1×. Order alternated starting with seek
+and then Vox. The follow-up reversed both starting orders.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Seek | 1452, 1680, 1480, 1414, 1351, 1802, 1516, 1598, 1557, 1589, 1560, 1743 | 1558.5 |
+| Bounded | 1726, 1806, 1484, 1814, 1355, 1787, 1428, 1612, 1497, 1768, 1477, 1697 | 1654.5 |
+| Vox | 1243, 1645, 1694, 1329, 1370, 1452, 1314 | 1370 |
+| Chrome 159.0.8154.6 | 1807, 1557, 1931, 1151, 1448, 1163, 1240 | 1448 |
+| Bounded follow-up | 1782, 2140, 1350, 1335, 1245, 1361, 1318, 1522, 1337, 1153, 1157, 1527 | 1343.5 |
+| Seek follow-up | 1432, 1568, 1494, 1383, 1187, 1461, 1364, 1441, 1221, 1456, 1292, 1302 | 1407.5 |
+| Chrome follow-up | 1186, 1314, 1132, 958, 951, 932, 816, 977, 970, 868, 829, 788, 999, 939 | 954.5 |
+| Vox follow-up | 1673, 1781, 1182, 1352, 1417, 1368, 1124, 1141, 1158, 1066, 1019, 1018, 1176, 1126 | 1167 |
+
+Bounded reads won 11 of 24 launch pairs with median paired regression
+4 ms, mean regression 55.625 ms and worst regression 572 ms. The change
+retains the read bound and avoids redundant seeks. End-to-end acceleration
+is unproven. One-minute loads on 18 logical CPUs ranged from 20.66 to
+24.70, 19.73 to 21.88, 16.85 to 27.69 and 18.55 to 25.33 respectively.
+Vox won three of seven browser pairs and none of the next fourteen.
+Pooled medians were 1314 ms for Vox and 999 ms for Chrome. Chrome recorded
+723 sheets, 20 message bodies and seven distinct PNGs. All 82 Vox crops
+matched the prior reference. Browser, test, benchmark and guard exits
+were zero.
