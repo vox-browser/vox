@@ -108,7 +108,7 @@ fn test_discussion_numbered_names_preserve_first_owner_and_attributes() {
 		return
 	}
 	url := 'https://news.ycombinator.com/item?id=1'
-	mut document := parse_browser_navigation_document('<table><tr id="123"><td><span id="unv_123" class="reply">votes</span><a id="123">duplicate</a></td></tr></table><a id="link">named</a>', dom.URL{ value: url }, none)
+	mut document := parse_browser_navigation_document('<table><tr id="123"><td><a id="up_123" href="vote?id=123&amp;how=up">up</a><span id="unv_123" class="reply">votes</span><a id="123">duplicate</a></td></tr></table><a id="link">named</a><a id="up_">prefix</a><a id="up_next">next</a>', dom.URL{ value: url }, none)
 	mut runtime := browserjs.Runtime.create()
 	defer {
 		runtime.close()
@@ -117,11 +117,20 @@ fn test_discussion_numbered_names_preserve_first_owner_and_attributes() {
 	row := document.get_element_by_id('123') or { panic('row') }
 	assert !CompactInitialElementPolicy.lazy_numbered_ids.seeds(row)
 	assert CompactInitialElementPolicy.roots_and_ids.seeds(row)
+	up := document.get_element_by_id('up_123') or { panic('up') }
+	assert !CompactInitialElementPolicy.lazy_numbered_ids.seeds(up)
+	assert CompactInitialElementPolicy.roots_and_ids.seeds(up)
+	for id in ['up_', 'up_next'] {
+		other := document.get_element_by_id(id) or { panic('other') }
+		assert CompactInitialElementPolicy.lazy_numbered_ids.seeds(other)
+	}
 	mut messages := []string{}
 	run_document_javascript(document, url, [r'
 	const tr=window["123"], vote=window.unv_123;
 	if(!tr || tr.localName!=="tr" || tr!==document.getElementById("123"))throw Error("first id");
 	if(vote.className!=="reply" || vote.textContent!=="votes" || vote!==tr.querySelector("span"))throw Error("vote");
+	if(window.up_123!==document.getElementById("up_123") || up_123.getAttribute("href")!=="vote?id=123&how=up")throw Error("up");
+	up_123.setAttribute("title","edited");
 	if(link!==document.querySelector("#link"))throw Error("ordinary name");
 	vote.textContent="edited";
 	console.log("passed");
@@ -129,6 +138,7 @@ fn test_discussion_numbered_names_preserve_first_owner_and_attributes() {
 	assert messages == ['passed']
 	vote := document.get_element_by_id('unv_123') or { panic('vote') }
 	assert vote.as_node().text_content()? == 'edited'
+	assert up.get_attribute_value('title') == 'edited'
 }
 
 fn test_discussion_short_comments_expand_before_eager_fallback() {

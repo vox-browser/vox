@@ -7,6 +7,8 @@ import html
 import os
 import x.json2
 
+const retain_eager_vote_links = os.getenv('VOX_RETAIN_PARSER_WORK') == '1'
+
 enum CompactInitialElementPolicy {
 	all_elements
 	roots_and_ids
@@ -20,7 +22,13 @@ fn (policy CompactInitialElementPolicy) seeds(element &dom.Element) bool {
 	// A discussion exposes numbered comment and vote targets on Window.
 	// Their existing named accessors can fetch state on the first read.
 	if policy == .lazy_numbered_ids {
-		start := if id.starts_with('unv_') { 4 } else { 0 }
+		start := if id.starts_with('unv_') {
+			4
+		} else if !retain_eager_vote_links && id.starts_with('up_') {
+			3
+		} else {
+			0
+		}
 		for i in start .. id.len {
 			if !id[i].is_digit() { return true }
 		}
