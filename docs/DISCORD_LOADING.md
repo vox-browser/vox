@@ -2933,3 +2933,61 @@ bodies each time, with four distinct PNGs per group. All 75 Vox crops
 including the exploratory capture matched the prior Vox reference.
 After the test fixture correction, test, browser, benchmark and guard
 exits were zero.
+
+## Reusing an installed CoreText family, 2026-12-15
+
+Three startup samples on the preceding build showed CoreText enumerating
+family members during initial style computation. Change `4ac61fbf9`
+retains the last successful family name and member array under the
+existing CoreText cache lock. Availability and face selection can share
+that enumeration. Weight and slant still select individual descriptors
+and the requested size still determines metrics. Misses leave the last
+successful entry intact. The cache has no separate font-registry change
+notification, so changes to an installed family may require a fresh
+process to observe.
+
+Guarded `platform/coretext_match_cache_test.v` passed with reuse and with
+`VOX_RESCAN_CT_MEMBERS=1`. The tests alternate families, check missing
+names and distinguish regular, italic and bold faces and scaled metrics.
+`platform/coretext_face_storage_test.v` also passed with the preallocation
+compiler, GC disabled and arena poisoning.
+
+The parallel production executable at verified dirty HEAD `4ac61fbf9`
+had SHA-256
+`819e91fb08c3dd94bdb5883c5b33b1ac93b561df43930d3ac1d656f25a93b81d`
+and build inputs
+`4d6cd7edc1f5ffdd124c94518f7256d7a9e297174188307c53fa207df3c05128`.
+Library, Chrome and fixture hashes were unchanged. Guarded captures via
+`tools/measure_discord_chat.py` verified identities around every launch.
+Each group ran two diagnostics and four separate instruction profiles
+before 12 alternating Vox pairs and seven alternating browser pairs.
+A began with rescan and Vox, B reversed both orders. Both diagnostics
+with `VOX_TRACE_CT_MEMBERS=1` showed five hits and 37 enumerations with
+reuse versus 42 enumerations with the same-binary rescan control.
+
+Times cover fresh launch through PNG modification in ms, saved chat,
+author scripts disabled, unavailable loopback SOCKS, fresh browser caches
+and profiles, retained OS caches and a 1280×800 document at 1×.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A rescan | 2138, 1739, 1671, 1725, 1837, 1844, 1942, 1915, 2078, 2211, 2057, 1840 | 1879.5 |
+| A reuse | 1613, 1389, 2027, 2044, 2261, 1927, 1784, 1786, 1834, 4863, 1728, 1741 | 1810 |
+| A Vox | 2453, 1926, 1945, 2013, 1544, 1729, 1690 | 1926 |
+| A Chrome | 2291, 1710, 1830, 1618, 1740, 1539, 1380 | 1710 |
+| B rescan | 1487, 1634, 1450, 1852, 1517, 2879, 1356, 1263, 2007, 1945, 2523, 2352 | 1743 |
+| B reuse | 1682, 1464, 1584, 1685, 1564, 1495, 1925, 1387, 2228, 1879, 1973, 2515 | 1683.5 |
+| B Vox | 2293, 1951, 1907, 1617, 1741, 1806, 1812 | 1812 |
+| B Chrome | 1813, 1479, 1624, 1390, 1555, 1523, 1770 | 1555 |
+
+Reuse won 12/24 with median paired saving 9.5 ms, mean regression 46.5 ms
+and worst regression 2,652 ms. Pooled medians were 1,785 ms with reuse
+and 1,848 ms with rescanning. One-minute loads on 18 logical CPUs ranged
+from 38.32 to 51.85 in A and 28.00 to 36.51 in B. The reduced number of
+family enumerations is verified. End-to-end acceleration remains uncertain.
+
+Chrome for Testing 159.0.8154.6 won 13/14 browser pairs with pooled median
+1,621 ms versus 1,859.5 ms for Vox. Chrome counted 723 sheets and 20
+message bodies with three distinct PNGs in A and two in B. All 77 Vox
+document crops including the three sampling launches matched the existing
+reference. Tests, samplers, captures, drivers and memory guards exited zero.
