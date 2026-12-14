@@ -287,11 +287,25 @@ fn (vm &VM) report_compiled_functions(source &ParsedSource) {
 // Hydration often calls more functions from a module after a fetch resolves.
 // Honor the host's longer interval only for modules compiled on demand. Keep
 // the native template grace period anchored to the original idle deadline.
-fn (vm &VM) syntax_deadline(source &ParsedSource, deadline i64) i64 {
-	if vm.module_function_idle_ns <= vm.syntax_idle_ns || source.syntax_last_function_use == 0 {
+struct ModuleSyntaxBudget {
+mut:
+	remaining i64
+}
+
+fn (vm &VM) syntax_deadline(source &ParsedSource, deadline i64, mut budget ModuleSyntaxBudget) i64 {
+	if vm.module_function_idle_ns <= 0 || source.syntax_last_function_use == 0 {
 		return deadline
 	}
-	active_until := source.syntax_last_function_use + vm.module_function_idle_ns
+	mut active_until := source.syntax_last_function_use + vm.module_function_idle_ns
+	// Walk attached sources in the same order for timer selection and release.
+	// Charge even when a later template deadline already protects this source.
+	if budget.remaining > 0 {
+		capacity := source.syntax_scope.capacity()
+		if capacity > 0 && capacity <= budget.remaining {
+			budget.remaining -= capacity
+			active_until += vm.module_function_idle_ns
+		}
+	}
 	return if active_until > deadline { active_until } else { deadline }
 }
 
@@ -301,10 +315,11 @@ pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 	mut released := 0
 	mut released_bytes := i64(0)
 	mut recent := 0
+	mut budget := ModuleSyntaxBudget{remaining: vm.module_function_grace_bytes}
 	for source in vm.syntax_sources {
 		if source.syntax_released || !source.syntax_attached { continue }
 		idle_deadline := source.syntax_last_use + vm.syntax_idle_ns
-		if now_ns < vm.syntax_deadline(source, idle_deadline)
+		if now_ns < vm.syntax_deadline(source, idle_deadline, mut budget)
 			|| vm.defer_native_template_syntax_release(source, idle_deadline, now_ns) {
 			recent++
 			continue
@@ -338,10 +353,11 @@ pub fn (mut vm VM) next_idle_syntax_release_ns() ?i64 {
 fn (vm &VM) earliest_idle_syntax_release_ns() ?i64 {
 	mut next := i64(0)
 	mut found := false
+	mut budget := ModuleSyntaxBudget{remaining: vm.module_function_grace_bytes}
 	for source in vm.syntax_sources {
 		if source.syntax_released || !source.syntax_attached { continue }
 		due := vm.syntax_deadline(source, vm.native_template_syntax_deadline(source,
-			source.syntax_last_use + vm.syntax_idle_ns))
+			source.syntax_last_use + vm.syntax_idle_ns), mut budget)
 		if !found || due < next {
 			next = due
 			found = true

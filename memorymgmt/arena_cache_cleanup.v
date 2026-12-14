@@ -103,7 +103,14 @@ fn (mut app BrowserApp) schedule_idle_syntax_release(vm_pointer voidptr, now_ns 
 		if vm.host_wants_syntax_release == unsafe { nil } {
 			// Keep the usual idle interval for modules serving function calls.
 			// Unused modules and background compilation still get the short one.
-			if !short_active_module_idle { vm.module_function_idle_ns = libjs.syntax_release_idle_ns }
+			if !short_active_module_idle {
+				vm.module_function_idle_ns = libjs.syntax_release_idle_ns
+				// Late hydration can re-enter the earliest modules after the
+				// first idle interval. Respect explicit host timing overrides.
+				if !single_module_idle_interval && os.getenv('VOX_LIBJS_SYNTAX_IDLE_MS') == '' {
+					vm.module_function_grace_bytes = 48 * 1024 * 1024
+				}
+			}
 			// A source parsed again after the last release asks for another one.
 			persistent := platform.enter_persistent()
 			owner := voidptr(&app)
@@ -121,6 +128,7 @@ fn (mut app BrowserApp) schedule_idle_syntax_release(vm_pointer voidptr, now_ns 
 }
 
 const syntax_release_retry_ms = 1000
+const single_module_idle_interval = os.getenv('VOX_LIBJS_SINGLE_MODULE_INTERVAL') == '1'
 const short_active_module_idle = os.getenv('VOX_LIBJS_SHORT_ACTIVE_MODULE_IDLE') == '1'
 
 // While a document loads, sources stay parsed until 1 s after their last
