@@ -2862,3 +2862,109 @@ Withdrew the experiment in `d06ce9f66`. The restored syntax release
 tests passed in all three memory modes with zero compiler, runtime
 and guard exits. Browser results above describe the experimental
 binary. They do not validate a post-restoration production build.
+
+### 2026-12-14 · LibJS comparisons of nine to sixteen UTF-16 units
+
+A 1 ms sample on `68a46a98960b52ab` found 37 top-of-stack samples in
+`utf16_spans_equal`, including property and binding lookups. `df1a66483`
+compares the first and last 16 bytes for equal-length spans of nine to
+sixteen units. Unaligned bytecode views stay within bounds. V 0.5.3
+`837e39b` ran `libjs/utf16_equals_ascii_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`.
+Default GC, `-gc none` and `-prealloc -gc none` passed with cutoffs
+16, 8 and 0 under 3 GiB runtime guards. A diagnostic counter originally
+added one to the already incremented value. Corrected default GC,
+no-GC and preallocation runs confirmed the first hit. All exits were zero.
+
+The dirty checkout moved from `ce0362963` to `df1a66483` with matching
+build and repository digests. The 33-unit parallel production binary
+had SHA-256 `2c38aff03ea8e5bef15feb7eedaefd8e41968bf84d969e3ee75ab17dba39b891`.
+Diagnostics reached at least 1,360,000 fixed comparisons of the new
+lengths versus zero under `VOX_LIBJS_SHORT_UTF16_COMPARE=8`. LibJS
+generations were 1131 and 1108, no JavaScriptCore context and zero
+native cache hits. Both offsetWidth reads took two layout passes.
+
+The following cohorts use manifest `d420582bd13144bc`, windowed LibJS,
+33-row and Sponsor readiness, fresh processes, private empty profiles
+and HTTP caches, with OS caches retained. Seven alternating pairs with
+the new cutoff first on odd pairs measured fresh launch through 2× PNG
+via `tools/measure_load_parallelism.py`.
+
+| Cutoff | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| 16 | 4245, 4721, 4470, 5765, 5513, 4890, 4752 | 4752 | 33849716844 |
+| 8 | 4667, 4690, 4587, 5045, 5087, 5315, 5509 | 5045 | 33543372364 |
+
+Median time fell 5.79% with regressions in pairs 2, 4 and 5. Median
+main-thread CPU fell from 3850 to 3680 ms and process CPU from 5335
+to 5250 ms. Root peak footprint rose from 980 to 991 MiB. All exits
+were zero and all PNGs matched (`f8113a9e15ab444a`). Both replayed
+163 requests except for 164 in pairs 4 and 5 for the candidate and
+4 and 7 for the control. Load ranged from 105.5 to 121.9 on 18 CPUs.
+The request variation, contention and instruction increase limit attribution.
+
+The 1× 1024×768 Brave comparison with one-second settle stopped on
+the first shutdown. Vox through document audit and exit took 6478 ms
+and 33,007,912,221 observed instructions. Brave through CDP PNG
+delivery before audit and exit took 2961 ms and 19,492,666,452.
+Process-tree counts are lower bounds, each missing one final sample.
+Both content checks passed including separate validation of the retained
+Brave audit. Unchanged reference differences were 62,776 and 76,857
+pixels. Vox exited zero and Brave exited 2 after 10.22 seconds of
+shutdown without a forced stop. The driver exited 1 and guard reported
+remaining children. No acceptance.
+
+Live GitHub ran LibJS generation 1049 with 80 modules, 35 rows, 56
+commit links, latest commit and README. No JavaScriptCore context,
+native cache hits or reported errors. Browser and guard exited zero.
+Smoke exited 1 with 8/11 passing and the same inline-node, ordered-list
+and text-decorations differences of 6106, 2345 and 9976 pixels.
+Local evidence is in `docs/performance/github-libjs-20261214-2301.json`.
+
+#### Moving diagnostic formatting out of the comparison
+
+ARM64 disassembly showed a 208-byte frame even on the shortest paths
+in the first build. `4b0419bb5` moves logging into a non-inlined helper.
+The same focused tests passed in default GC and no-GC mode and at
+all three cutoffs under preallocation. The production worker superseded
+two builds after input changes. The published dirty build at
+`d123097f8` had matching input digests, 33 parallel C units and SHA-256
+`ca8e3a7ef51d64070c16097a1f25616468bd46e0d846449cf66d3affcc675363`.
+The normal one to eight unit paths now skip the frame. Longer spans
+use a 48-byte frame. The new path uses paired 64-bit loads.
+
+Separate traces reached at least 1,330,000 new comparisons versus zero.
+LibJS generations were 1116 and 1142, without JavaScriptCore initialization
+or native cache hits. Both offsetWidth reads again took two passes.
+The same 2× protocol on this binary gave the following.
+
+| Cutoff | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| 16 | 6381, 6924, 6047, 6349, 5918, 6950, 6441 | 6381 | 33271247336 |
+| 8 | 6788, 5919, 5632, 6415, 6544, 6500, 6038 | 6415 | 33781977781 |
+
+All browser, driver and guard exits were zero. All 14 PNGs matched
+`f8113a9e15ab444a`. The median fell 0.54% with regressions in pairs
+2, 3, 6 and 7. Median main-thread CPU fell from 4244 to 4096 ms and
+process CPU from 5911 to 5635 ms. Median root peak footprint rose
+from 942 to 947 MiB. Each replayed 164 requests except candidate 3
+and control 1 at 163. Load ranged from 169.2 to 212.0 on 18 CPUs.
+This small elapsed difference is inconclusive. Both modes use the
+new logging helper and unrelated source changes separate the builds.
+
+The 1× comparison again stopped at the first Brave shutdown. Vox through
+audit and exit took 7003 ms and 32,320,183,843 observed instructions.
+Brave through CDP PNG before audit and exit took 3255 ms and
+21,007,362,272. Each process-tree lower bound missed one final sample.
+Both content checks passed including separate Brave audit validation.
+Unchanged references differed by 62,776 and 76,857 pixels respectively.
+Vox exited zero. Brave exited 2 after 10.19 seconds of shutdown without
+a forced stop. The driver exited 1 and guard reported remaining children.
+No acceptance.
+
+Live GitHub with private empty profile and HTTP cache reached LibJS
+generation 1038 with 81 modules, no JavaScriptCore context, zero native
+cache hits and no reported errors. The audit found 35 rows, 56 commit
+links, latest commit and README. Browser and guard exited zero. Smoke
+exited 1 with the same 8/11 passing and identical failure counts as
+above. Evidence is local in `docs/performance/github-libjs-20261214-2324.json`.
