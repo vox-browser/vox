@@ -2271,3 +2271,74 @@ latest commit and README. Browser and guard exited zero. The smoke suite
 exited 1 with 8 of 11 passing and unchanged inline-node, ordered-list
 and text-decorations failures. Local commands, hashes, measurements
 and exits are in `docs/performance/github-libjs-20261214-1951.json`.
+
+### 2026-12-14 20:07 MSK — adjacent networking turns
+
+`95a79cff5` lets a window run adjacent networking tasks in the same
+native wakeup. Each task retains its own HTML turn and microtask
+checkpoint. The loop stops before another source, step-one work or a
+blocked front task. It starts no further turn after two milliseconds
+or eight turns. Manual processing still advances once. The timer and
+networking tests passed with default GC, `-gc none` and the control
+`VOX_SEPARATE_NETWORK_TURNS=1` with `-gc none` under V 0.5.3 4f0af06.
+
+The dirty production build verified at `95a79cff5` used V `-prod`,
+33 parallel C units and executable SHA-256
+`20d63d6449b6fd66a8743590e57d823977bb9d4c5ff35bb41ee386e4ffdbaec0`.
+The separate instrumented runs recorded 255 completed networking tasks
+each. The default logged 199 follow-on turns in 41 shared wakeups.
+Twenty reached eight turns. The control logged zero shared turns.
+Both offsetWidth reads required two layout passes. LibJS generations
+1118 and 1110 recorded 80 background parses each, no JavaScriptCore
+context and zero persistent cache hits. The stage traces ended with
+two and three open stages respectively.
+
+Seven alternating pairs used the frozen GitHub 1024×768 2× windowed
+launch-to-PNG workload with fresh profiles, default first in odd pairs.
+All 14 PNGs matched the previous 2× hash. Browser and guard exits were
+zero.
+
+| Wakeups | Times (ms) | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Shared | 4560, 4654, 4375, 4996, 5544, 4701, 4128 | 4654 | 34,452,240,825 |
+| Separate | 5085, 4704, 4549, 4788, 4556, 4911, 4473 | 4704 | 34,521,526,244 |
+
+Shared wakeups won pairs 1, 2, 3, 6 and 7. Median time fell 1.07%
+and observed instructions fell 0.20%. Median process CPU fell from
+5455 to 5393 ms, main-thread CPU from 3949 to 3901 ms and root peak
+footprint from 960 to 951 MiB. Pair 5 took 988 ms longer with sharing.
+The default replayed 164 requests in pair 4 and 159 in pair 7. The
+control replayed 159 in pair 3. All other runs replayed 163. One-minute
+load ranged from 136.4 to 173.7 on 18 logical CPUs. Contention, request
+variation and the size of the timing spread limit attribution.
+
+The 1× diagnostic requested seven alternating pairs on the frozen
+1024×768 page with fresh private profiles and HTTP caches, OS caches
+retained and a one-second settle. Vox includes document audit and exit.
+Brave ends at CDP PNG delivery before audit and exit. The third Brave
+teardown watchdog expired. The driver stopped without completing its
+final pin check. The first five browsers exited zero. The last saved
+Brave capture and counters are included below with exit 2.
+
+| Pair | Vox ms | Brave ms | Vox observed instructions | Brave observed instructions |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5053 | 2857 | 33437047132 | 20873360752 |
+| 2 | 4802 | 2940 | 32675590926 | 21033559203 |
+| 3 | 5028 | 2931 | 32983322985 | 20779616428 |
+
+Observed process-tree totals are lower bounds. Missing final samples
+were 0, 1, 1 for Vox and 1, 2, 2 for Brave, including all Brave roots.
+Recorded starts had load 126.9–132.0. All six content audits passed,
+including separate validation of the saved last audit. Every Vox PNG
+differed from its unchanged reference by 62,776 pixels and every Brave
+PNG by 76,857. The driver exited 1 and guard exited 125 for remaining
+children. The incomplete cohort fails acceptance.
+
+Live GitHub with a fresh profile and HTTP cache ran LibJS generation
+1015 with 81 modules, 78 background parses, no persistent native cache
+hits, no JavaScriptCore context and no reported errors. The audit found
+35 rows, 57 commit links, latest commit and README. Browser and guard
+exited zero. The smoke suite exited 1 with 8 of 11 passing and the
+same inline-node, ordered-list and text-decorations differences.
+Local commands, hashes, measurements and exits are in
+`docs/performance/github-libjs-20261214-2007.json`.
