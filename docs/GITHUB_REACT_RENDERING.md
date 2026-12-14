@@ -2103,3 +2103,77 @@ The smoke suite exited 1 with 8 of 11 passing. The inline-node,
 ordered-list and text-decorations pixel differences were unchanged.
 Local commands, measurements, hashes and exits are in
 `docs/performance/github-libjs-20261214-1929.json`.
+
+### 2026-12-14 19:39 MSK — LibJS Object.is
+
+`f5b96adc1` invokes SameValue directly for two arguments to the intrinsic
+Object.is after checking the native and interpreter stack limits. Other
+functions, arities, internal overrides and native function profiles retain
+the normal frame. The control sets `VOX_LIBJS_FRAME_OBJECT_IS=1`.
+
+The isolated VM test ran 30,000 iterations of object identity, integer
+equality and opposite signed zeros through an alias of Object.is. Each
+fresh process verified 30,000 successful iterations. Timing excluded
+parsing. Seven alternating pairs used one pinned V 0.5.3 4f0af06
+`-prod -gc none` executable with direct calls first in odd pairs.
+
+| Dispatch | Times (ms) | Median ms | Median thread instructions |
+| --- | --- | ---: | ---: |
+| Direct | 14.443, 14.549, 13.647, 12.664, 13.027, 11.563, 11.176 | 13.027 | 222,836,522 |
+| Frame | 16.891, 16.325, 17.018, 15.880, 14.898, 13.395, 13.401 | 15.880 | 256,375,062 |
+
+Direct calls won all seven pairs. Median time fell 18.0% and median
+instructions fell 13.1%. Both series ran during concurrent compilation
+and became faster over time. Test and guard exited zero.
+
+The direct Object.is suite passed with default GC, `-gc none`, the
+frame control with `-gc none` and preallocation with `-gc none`. The
+Object constructor suite panicked in ToObject with either dispatch.
+A diagnostic passed all eight inputs in JavaScript and isolated the
+invalid value to the V test's inline optional BigInt argument.
+`578f145d5` unwraps it explicitly. The full constructor suite then
+passed with default GC, `-gc none` and `-prod -gc none`. The AST driver
+exited 1 with the existing classes.js mismatch and 99/100 passing.
+All actual output hashes matched the previous run.
+
+The browser trials pinned the dirty production build verified at
+`578f145d5`, 33 parallel C units and V `-prod`, executable SHA-256
+`ea400d4dbb4e4ce1c798fb4f778c99ea0453dc3e06a9c586e6fdddf1c40e5c9e`.
+Separate diagnostics recorded 31,749 direct Object.is calls on the
+default path and zero in the control. The default recorded LibJS
+generation 1041 without a JavaScriptCore context or persistent cache
+hits. The offsetWidth read took one layout pass in the default trace
+and two in the control.
+
+Seven alternating pairs used the frozen GitHub 1024×768 windowed 2×
+launch-to-PNG workload with fresh profiles and the default first in odd
+pairs. All 14 PNGs matched the previous 2× hash. Browser and guard
+exits were zero.
+
+| Dispatch | Times (ms) | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Direct | 2799, 2622, 2703, 2829, 3365, 2339, 2481 | 2703 | 32,639,463,282 |
+| Frame | 2509, 2717, 3050, 2611, 3521, 3028, 2037 | 2717 | 32,308,356,708 |
+
+Direct dispatch won pairs 2, 3, 5 and 6. Median time fell 0.52% and
+observed instructions rose 1.02%. Pair 5 replayed 163 requests in
+the control. Other trials replayed 159. One-minute load ranged from
+12.6 to 14.6 on 18 logical CPUs. Variation across trials exceeds the
+timing difference, leaving a page-level speedup unproven.
+
+The 1× diagnostic measured 3141 ms through audit and exit for Vox and
+2063 ms through CDP PNG delivery before audit and exit for Brave. The
+observed process-tree instruction lower bounds were 31,928,740,722
+and 20,528,602,446, with one and two missing final samples respectively,
+including Brave's root. Both browsers passed content checks and exited
+zero. Vox differed from its reference by 62,776 pixels and Brave by
+76,857. Driver and guard exited 1, invalidating acceptance.
+
+Live GitHub with a fresh profile and HTTP cache ran LibJS generation
+884 with 80 modules, zero persistent native cache hits, no JavaScriptCore
+context and no reported errors. The audit found 35 rows, 57 commit links,
+latest commit and README. Browser and guard exited zero. The smoke suite
+exited 1 with 8 of 11 passing and the prior inline-node, ordered-list
+and text-decorations differences unchanged. Local commands, hashes,
+measurements and exits are in
+`docs/performance/github-libjs-20261214-1939.json`.
