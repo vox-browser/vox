@@ -274,6 +274,11 @@ static CGContextRef raster_mask_rectangle(CGAffineTransform transform, int force
     assert(native_raster_svg_mask_path(context, &path, outline, raster_rectangle, &cache));
     assert(cache.next == 1);
     native_clear_mask_paths(&cache);
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, CGRectZero);
+    assert(native_raster_svg_mask_path(context, &path, outline, raster_rectangle, &cache));
+    assert(cache.next == 0);
+    CGContextRestoreGState(context);
     CGPathRelease(outline);
     return context;
 }

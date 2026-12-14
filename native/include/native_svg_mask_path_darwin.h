@@ -117,6 +117,12 @@ static int native_raster_svg_mask_path(CGContextRef context,
     if (!isfinite(ctm.a) || !isfinite(ctm.b) || !isfinite(ctm.c)
         || !isfinite(ctm.d) || !isfinite(ctm.tx) || !isfinite(ctm.ty)
         || ctm.a * ctm.d == ctm.b * ctm.c) return 0;
+    // Offscreen masks can still own a 1x1 backing store. Only a proven
+    // empty clip makes the draw a no-op, regardless of bitmap dimensions.
+    if (!getenv("VOX_FORCE_EMPTY_MASK_PATHS") && CGRectIsEmpty(CGContextGetClipBoundingBox(context))) {
+        if (getenv("VOX_MASK_PATH_TRACE")) fprintf(stderr, "Vox mask path clipped\n");
+        return 1;
+    }
     CGColorSpaceRef space = CGBitmapContextGetColorSpace(context);
     if (!space || CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB) return 0;
     CGRect bounds = CGRectMake(0, 0, width, height);
