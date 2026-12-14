@@ -631,6 +631,9 @@ fn invalidate_elements_matching_style_sheet_invalidation(root &dom.Node, result 
 		invalidate_elements_matching_style_sheet_invalidation(root, &remaining, shadow_host, rule_shadow_root)
 		return
 	}
+	if !has_anchor_rules && invalidate_sheet_tag_list(root, result.invalidation_set) {
+		return
+	}
 	primary_dom_set := invalidation_set_to_dom(result.invalidation_set)
 	invalidate_matching_style_sheet_subtree(root, result, has_primary_set, primary_dom_set,
 		shadow_host, rule_shadow_root)
