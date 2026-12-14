@@ -85,7 +85,11 @@ fn link_is_style_preload(link &dom.Element) bool {
 		&& link.get_attribute_value('type').split(';')[0].trim_space().to_lower() in ['', 'text/css']
 }
 
-fn link_stylesheet_applies(link &dom.Element, preferred_set_name string) bool {
+const retain_eager_sheet_set = os.getenv('VOX_RETAIN_EAGER_SHEET_SET') == '1'
+
+// A resource completion can run script between owners. Resolve the live
+// preferred set only for a titled stylesheet, without caching across owners.
+fn link_stylesheet_applies(link &dom.Element, preferred_set_name ?string) bool {
 	if link.document().is_svg_image_document() {
 		address := dom.dom_url_parse(link.get_attribute_value('href'), link.document().base_url(), 'UTF-8') or { return false }
 		if address.scheme() != 'data' { return false }
@@ -101,7 +105,8 @@ fn link_stylesheet_applies(link &dom.Element, preferred_set_name string) bool {
 	if title == '' {
 		return 'alternate' !in relations
 	}
-	return title == preferred_set_name
+	preferred := preferred_set_name or { preferred_style_sheet_set_name(link.document().as_node()) }
+	return title == preferred
 }
 
 fn install_external_styles(document &dom.Document, base_url string, preloaded map[string]PreloadedResource) []string {
@@ -347,7 +352,10 @@ fn (mut app BrowserApp) install_script_inserted_stylesheet(resource PreloadedRes
 	}
 	mut installed := false
 	for link in css.query_selector_all(app.document.as_node(), 'link[rel][href]') {
-		if !link_stylesheet_applies(link, preferred_style_sheet_set_name(app.document.as_node())) {
+		preferred := if retain_eager_sheet_set {
+			?string(preferred_style_sheet_set_name(app.document.as_node()))
+		} else { ?string(none) }
+		if !link_stylesheet_applies(link, preferred) {
 			continue
 		}
 		resolved := css.link_style_sheet_url(link.get_attribute_value('href'), app.document.base_url().serialize()) or { continue }
