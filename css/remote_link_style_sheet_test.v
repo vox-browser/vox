@@ -189,3 +189,32 @@ fn test_remote_link_style_sheets_install_once_their_text_is_fetched() {
 	}
 	_ = inlined
 }
+
+fn test_link_sync_keeps_redirect_and_source_boundaries_and_detects_body_changes() {
+	mut document := dom.Document.create(dom.URL{value: 'https://sync.test/'})
+	defer { document.finalize() }
+	mut document_node := document.as_node()
+	root := remote_link_test_append(mut document_node, document, 'html', map[string]string{})!
+	mut root_node := root.as_node()
+	link := remote_link_test_append(mut root_node, document, 'link', {
+		'rel': 'stylesheet'
+		'href': '/style.css'
+	})!
+	address := 'https://sync.test/style.css'
+	// The first two responses would give identical colon-joined keys.
+	for index, source in ['hover{width:1px}', 'a:hover{width:1px}', 'a:hover{width:2px}'] {
+		url := if index == 0 { address + ':a' } else { address }
+		set_document_link_style_sheet_response(document, address, ImportedStyleSheetSource{
+			css_text: source
+			response_url: url
+			content_type: 'text/css'
+		})
+		sync_document_style_elements(document)
+		sheet := style_sheet_for_owner_node(document, link) or { panic('missing sheet') }
+		assert sheet.base_url_for_bindings()? == url
+		assert sheet.rules.rules.len == 1
+		declaration := sheet.rules.rules[0].style() or { panic('missing style') }
+		expected := if index == 2 { '2px' } else { '1px' }
+		assert declaration.get_property_value('width') == expected
+	}
+}

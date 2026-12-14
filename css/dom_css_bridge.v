@@ -197,7 +197,7 @@ mut:
 	// document CSS style sheet list, keyed by their source so that rebuilding
 	// them on every layout neither duplicates nor reparses them.
 	link_sheets  []&CSSStyleSheet
-	link_sources []string
+	link_sources []LinkStyleSourceKey
 	link_responses map[string]ImportedStyleSheetSource
 }
 
@@ -515,11 +515,17 @@ pub fn add_document_author_style_sheet_at(document &dom.Document, css_text strin
 	scope.invalidate_rule_cache()
 }
 
-struct DocumentStyleSource {
-	cache_key string
-	css_text  string
-	location  string
+// Keep the original immutable response strings. A serialized key would copy
+// every stylesheet on each sync and lose field boundaries around colons.
+struct LinkStyleSourceKey {
+	owner_id dom.UniqueNodeID
+	location string
 	response_url string
+	css_text string
+}
+
+struct DocumentStyleSource {
+	cache_key LinkStyleSourceKey
 	media     string
 	title     string
 	alternate bool
@@ -640,11 +646,15 @@ pub fn link_style_sheet_url(reference string, base_url string) ?string {
 }
 
 fn read_link_stylesheet(link &dom.Element, reference string, base_url string) ?(string, string) {
+	resolved_url := resolve_stylesheet_url(reference, base_url) or { return none }
+	return read_resolved_link_stylesheet(link, resolved_url)
+}
+
+fn read_resolved_link_stylesheet(link &dom.Element, resolved_url string) ?(string, string) {
 	if type_ := link.get_attribute_ns(none, 'type') {
 		mime := mimesniff.MimeType.parse(type_) or { return none }
 		if mime.essence() != 'text/css' { return none }
 	}
-	resolved_url := resolve_stylesheet_url(reference, base_url) or { return none }
 	if link.document().is_svg_image_document() && dom.URL{value: resolved_url}.scheme() != 'data' { return none }
 	if path := local_path_for_stylesheet_url(resolved_url) {
 		return os.read_file(path) or { return none }, resolved_url
@@ -916,12 +926,14 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		}
 		href := element.get_attribute_value('href')
 		location := resolve_stylesheet_url(href, base_url) or { continue }
-		css_text, response_url := read_link_stylesheet(element, href, base_url) or { continue }
+		css_text, response_url := read_resolved_link_stylesheet(element, location) or { continue }
 		link_sources << DocumentStyleSource{
-			cache_key: 'link:${element.as_node().unique_id()}:${location}:${response_url}:${css_text}'
-			css_text:  css_text
-			location:  location
-			response_url: response_url
+			cache_key: LinkStyleSourceKey{
+				owner_id: element.as_node().unique_id()
+				location: location
+				response_url: response_url
+				css_text: css_text
+			}
 			media:     element.get_attribute_value('media')
 			title:     element.get_attribute_value('title')
 			alternate: 'alternate' in relations
@@ -947,11 +959,11 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		mut parsed := []&CSSStyleSheet{cap: link_sources.len}
 		for source in link_sources {
 			sheet := install_link_style_sheet_with_base(unsafe { &dom.HTMLLinkElement(source.owner) },
-				source.css_text, source.location, source.alternate, source.response_url)
+				source.cache_key.css_text, source.cache_key.location, source.alternate, source.cache_key.response_url)
 			parsed << sheet
 		}
 		unsafe {
-			holder.link_sources = sources.clone()
+			holder.link_sources = sources
 			holder.link_sheets = parsed
 		}
 	}
