@@ -3,6 +3,10 @@ module css
 import dom
 import os
 import platform
+import sync.stdatomic
+import time
+
+const wait_for_queued_sheets = os.getenv('VOX_WAIT_FOR_QUEUED_SHEETS') == '1'
 
 const serial_small_local_sheets = os.getenv('VOX_SERIAL_SMALL_LOCAL_SHEETS') == '1'
 const serial_local_stylesheet_syntax = os.getenv('VOX_SERIAL_LOCAL_STYLESHEET_SYNTAX') == '1'
@@ -56,14 +60,31 @@ fn install_fallback_link_sheets(document &dom.Document, sources []DocumentStyleS
 	return install_link_sheets_in_order(document, sources)
 }
 
-// Feed at most four small sheets ahead of CSSOM installation. The worker
-// borrows only immutable response strings. It never reads links or document
-// state. Every completion also covers an unsuccessful staging attempt, in
-// which case the ordinary parser handles the sheet on the calling thread.
-fn prepare_small_local_sheets(jobs chan string, ready chan bool) {
+struct SmallSheetJob {
+	index int
+	text  string
+}
+
+@[heap]
+struct SmallSheetQueue {
+mut:
+	next u64
+}
+
+// Both consumers visit sheet indices in order. Only the winner may parse
+// this sheet. A worker that dequeues an already installed sheet skips it
+// without emitting a completion for the next sheet.
+fn (queue &SmallSheetQueue) claim(index int) bool {
+	return stdatomic.compare_and_swap_u64(&queue.next, u64(index), u64(index + 1))
+}
+
+fn prepare_small_local_sheets(queue &SmallSheetQueue, jobs chan SmallSheetJob, ready chan bool) {
 	for {
-		text := <-jobs or { break }
-		prepare_preloaded_stylesheet_syntax(text, prefer_worker_selectors: true)
+		job := <-jobs or { break }
+		if !wait_for_queued_sheets && !queue.claim(job.index) {
+			continue
+		}
+		prepare_preloaded_stylesheet_syntax(job.text, prefer_worker_selectors: true)
 		ready <- true
 	}
 }
@@ -106,9 +127,10 @@ fn install_link_sheets_in_order(document &dom.Document, sources []DocumentStyleS
 
 fn install_with_small_sheet_worker(sources []DocumentStyleSource, indices []int) []&CSSStyleSheet {
 	window := 4
-	jobs := chan string{cap: window}
+	queue := &SmallSheetQueue{}
+	jobs := chan SmallSheetJob{cap: window}
 	ready := chan bool{cap: window}
-	worker := spawn prepare_small_local_sheets(jobs, ready)
+	worker := spawn prepare_small_local_sheets(queue, jobs, ready)
 	defer {
 		jobs.close()
 		worker.wait()
@@ -117,16 +139,33 @@ fn install_with_small_sheet_worker(sources []DocumentStyleSource, indices []int)
 	mut parsed := []&CSSStyleSheet{cap: sources.len}
 	mut sent := 0
 	mut consumed := 0
+	mut claimed := 0
+	mut wait_ns := u64(0)
 	for index, source in sources {
-		for sent < indices.len && sent - consumed < window {
-			jobs <- sources[indices[sent]].cache_key.css_text
+		// Only this thread sends jobs. If stale jobs fill the channel,
+		// keep installing and retry submission at the next link.
+		for sent < indices.len && sent - consumed < window
+			&& (wait_for_queued_sheets || jobs.len < window) {
+			jobs <- SmallSheetJob{sent, sources[indices[sent]].cache_key.css_text}
 			sent++
 		}
 		if consumed < indices.len && indices[consumed] == index {
-			_ := <-ready
+			if !wait_for_queued_sheets && queue.claim(consumed) {
+				claimed++
+			} else {
+				start := if preloaded_stylesheet_syntax_diagnostics { time.sys_mono_now() } else { u64(0) }
+				_ := <-ready
+				if preloaded_stylesheet_syntax_diagnostics {
+					wait_ns += time.sys_mono_now() - start
+				}
+			}
 			consumed++
+			if sent < consumed { sent = consumed }
 		}
 		parsed << install_one_link_sheet(source)
+	}
+	if preloaded_stylesheet_syntax_diagnostics {
+		eprintln('VOX_LOCAL_SHEET_QUEUE total=${consumed} claimed_by_installer=${claimed} wait_us=${wait_ns / 1000}')
 	}
 	return parsed
 }

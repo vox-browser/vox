@@ -86,3 +86,24 @@ fn test_small_local_sheet_window_preserves_interleaved_order_and_replacements() 
 		}
 	}
 }
+
+fn test_installer_can_claim_queued_sheets_without_shifting_worker_completions() {
+	if wait_for_queued_sheets { return }
+	queue := &SmallSheetQueue{}
+	jobs := chan SmallSheetJob{cap: 4}
+	ready := chan bool{cap: 4}
+	for index in 0 .. 4 {
+		jobs <- SmallSheetJob{index, 'p{}'}
+	}
+	// Force the worker to see two stale jobs before the next live one.
+	assert queue.claim(0)
+	assert queue.claim(1)
+	jobs.close()
+	worker := spawn prepare_small_local_sheets(queue, jobs, ready)
+	worker.wait()
+	assert ready.len == 2
+	assert !queue.claim(2)
+	assert !queue.claim(3)
+	assert queue.claim(4)
+	ready.close()
+}
