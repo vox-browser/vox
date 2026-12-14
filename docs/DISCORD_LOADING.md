@@ -871,3 +871,87 @@ Vox crops matched the prior Vox reference. This confirms same-engine
 stability only. Known icon differences remain. Captures, drivers and
 guards exited zero. This workload does not exercise live Discord or
 validate ad and tracker blocking.
+
+## Direct CSS variable lookup, 2026-12-14
+
+The parallel C baseline at verified dirty HEAD `bada90a35` had executable
+SHA-256 `76cd1d0fdcd6ab0cc8835e285ce3606b316172a119ad9ff5883335e93aec3647`.
+The guarded chat driver with `--profile` recorded 2,713,104,009 instructions
+in recursive style updates and 10,862,744,789 through PNG encoding.
+Three 1 ms samples captured repeated variable substitution under style
+computation. An earlier sampler wrapper exited 1 before launch, and three
+more captures produced no usable samples when sampling began too early.
+All seven baseline document crops matched the prior Vox hash.
+
+Commit `c3c0478a4` bypasses argument streams for a single custom-property
+identifier in `var()`. It keeps function-local lookup, cycle detection
+and expansion limits. The guarded preallocation tests passed for
+`css/substitution_flattening_test.v` with both paths and for
+`css/substitution_argument_spans_test.v` with arena poisoning.
+
+The production parallel C build at verified dirty HEAD `27f8c5c1b`
+had executable SHA-256
+`7d3e602a5e6323864feca2cfd434ff7176d4a4562f62208dbf436b04266d872f`
+and build inputs
+`3b234f12e779fde88a5762d97458c6661388682ad537cf9ee0e3054c9f96859a`.
+Libraries, Chrome and fixture hashes matched the baseline. A separate
+capture with `VOX_LEAF_SUBSTITUTION_DIAGNOSTICS=1` recorded 7,421 direct
+lookups. The same binary with `VOX_DISABLE_DIRECT_VAR_LOOKUP=1` supplied
+the control. Four instrumented captures without lookup logging followed.
+
+| Path in run order | Recursive style instructions | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| Control | 2,702,369,503 | 10,755,928,426 |
+| Direct | 2,696,481,500 | 10,719,617,982 |
+| Direct | 2,691,986,150 | 10,760,283,347 |
+| Control | 2,696,154,778 | 10,776,857,901 |
+
+The mean recursive style count was 0.19% lower with direct lookup.
+The two ranges overlap. A concurrent production build also overlapped
+the timing runs on this 18-logical-CPU host.
+
+Eight alternating uninstrumented pairs started with the control at
+load 8.39–11.40. Direct lookup lost seven of eight pairs. Times are
+launch through PNG write in milliseconds.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Control | 1325, 1554, 1526, 1409, 1385, 1895, 1558, 1667 | 1540 |
+| Direct | 1436, 1587, 1623, 1536, 1410, 1985, 1568, 1565 | 1566.5 |
+
+The guarded `tools/measure_discord_chat.py` run with
+`--pairs 7 --require-commit c3c0478a4` followed at load 11.72–12.03.
+It used the same static chat with author scripts disabled, private
+profiles, 1280×800 viewport and 1× scale.
+
+| First | Vox with direct lookup | Chrome 159.0.8154.6 |
+| --- | ---: | ---: |
+| Vox | 1133 | 1211 |
+| Chrome | 1367 | 867 |
+| Vox | 1266 | 1082 |
+| Chrome | 2174 | 1150 |
+| Vox | 1619 | 1499 |
+| Chrome | 1665 | 1443 |
+| Vox | 1722 | 1307 |
+| Median | 1619 | 1211 |
+
+Chrome won six pairs, with three distinct PNG hashes, 723 sheets and
+20 message bodies per capture. These times include host contention and
+do not establish a change from the previous browser cohort.
+
+After the concurrent compilation finished, 12 more pairs alternated
+starting with direct lookup. The executable, native libraries and
+fixture hashes were identical to the first batch. One-minute load
+fell from 33.53 to 22.68, so this was still a busy host.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Control | 1454, 1352, 1385, 1176, 1100, 1156, 1243, 1263, 1183, 1129, 1325, 1308 | 1253 |
+| Direct | 1587, 1237, 1239, 1168, 1091, 1275, 1423, 1083, 1071, 1086, 1198, 1164 | 1183 |
+
+Direct lookup won nine of these pairs and ten of twenty overall.
+The shortcut removes redundant parsing, but the conflicting cohorts
+do not establish a repeatable wall-time improvement. All candidate
+captures, drivers and guards exited zero. All 52 candidate document
+crops matched the existing Vox reference. This checks Vox rendering
+stability only. Live Discord and filtering were outside this test.
