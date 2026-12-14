@@ -2754,3 +2754,111 @@ Chrome won 14/14 with pooled median 812 ms versus 1,035.5 ms for Vox.
 All 74 Vox crops matched the prior reference. Chrome reported 723 sheets
 and 20 message bodies with three distinct PNGs in each group. All focused
 tests, browser captures, benchmarks and guards exited zero.
+
+## Deferred CSS value slots, 2026-12-15
+
+Change `ce5803746` waits for the first successfully parsed simple value
+before reserving the temporary typed index for blocks of 32 or more
+declarations. The index preserves source positions in mixed blocks.
+Guarded `css/simple_declaration_value_reuse_test.v` passed on both paths
+with preallocation, arena poisoning and GC disabled. It covers a custom
+block, late cache use, invalid input, priorities and variable fallback.
+
+The parallel production executable at verified dirty HEAD `ac9ccb668`
+had SHA-256
+`78352f06f0c8edaa6c7ca5c72d7ffb586f85d6fddbcd96b9c68030fb4a084459`
+and build inputs
+`7d9ab45d8822cec91e23e96944c5c0e147f3cbff00712bc0a73635b60ef05486`.
+Libraries, Chrome and fixture hashes stayed unchanged. Both
+`VOX_TRACE_DEFERRED_VALUE_SLOTS=1` diagnostics skipped 6,230 slots
+across 11 blocks, the largest with 2,828 entries. The control used
+`VOX_EAGER_DEFERRED_VALUE_SLOTS=1` in the same binary.
+
+Guarded `tools/measure_discord_chat.py` captures verified identities
+around every launch. Each group used two diagnostics and four separate
+thread instruction profiles before 12 alternating Vox pairs and seven
+alternating browser pairs. A started with control and Vox, B reversed
+both. Times cover fresh launch through PNG modification in ms, saved
+export with author scripts disabled, unavailable loopback SOCKS, fresh
+profiles and browser caches, retained OS caches and 1280×800 at 1×.
+One-minute loads on 18 CPUs spanned 12.48–16.04 in A and 10.32–12.91 in B.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A eager | 720, 675, 757, 759, 1215, 796, 663, 742, 751, 714, 679, 704 | 731 |
+| A lazy | 613, 616, 886, 764, 1831, 1073, 727, 761, 767, 741, 667, 676 | 751 |
+| A Vox | 641, 651, 693, 1368, 1915, 740, 616 | 693 |
+| A Chrome | 549, 503, 595, 597, 784, 590, 511 | 590 |
+| B eager | 647, 642, 627, 620, 679, 642, 611, 640, 628, 630, 654, 620 | 635 |
+| B lazy | 640, 616, 637, 619, 626, 631, 622, 623, 633, 629, 634, 628 | 628.5 |
+| B Vox | 627, 633, 637, 627, 631, 626, 622 | 627 |
+| B Chrome | 561, 482, 508, 466, 477, 479, 480 | 480 |
+
+Lazy allocation won 12/24 pairs with median regression 2 ms, mean
+regression 35.21 ms and worst regression 616 ms. The temporary storage
+saving is verified. Launch acceleration is unproven. Chrome 159.0.8154.6
+won 14/14 with pooled median 509.5 ms versus 635 ms for Vox. All 75 Vox
+crops including the initial timing profile matched the reference. Chrome
+counted 723 sheets and 20 message bodies with three distinct PNGs in A
+and two in B. All tests, browsers, benchmark drivers and guards exited zero.
+
+## Dynamic pseudo-class cache membership, 2026-12-15
+
+Change `3f90b92df` checks the retained selector bitmap against a mask
+derived from the seven dynamic pseudo-class caches. Selectors without
+retained data keep the existing membership checks. Ordinary indexing
+still runs for every selector. Guarded `css/pseudo_class_cache_array_test.v`
+passed on both paths with the same compiler settings, including nested
+membership in `:is(:hover,:focus)` and ordinary bucket coverage.
+
+After a superseded build, the parallel production executable at verified
+dirty HEAD `5383bccf1` had SHA-256
+`fb5db93e0cf26144c10fff7392fca7e60e31bf7cfae465a8b27a1d2d65b6fcc3`
+and build inputs
+`c45e0ca9a63ac311eb63567344b3f837a87688fed358d62bada8ef11a82c0011`.
+Other hashes remained fixed. Groups C and D repeated A and B's protocols,
+respectively, with `VOX_SCAN_ALL_PSEUDO_CLASS_CACHES=1` as control.
+Both paths used deferred slots. Separate diagnostics used
+`VOX_TRACE_PSEUDO_CACHE_SKIPS=1`. Concurrent changes to image handling
+and variation across trials preclude comparing builds for attribution.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| C scan | 938, 1094, 1340, 1006, 1030, 1115, 1093, 975, 982, 1134, 1079, 1214 | 1086 |
+| C mask | 947, 1024, 1286, 1033, 1105, 1107, 1050, 1065, 1148, 1216, 1235, 1247 | 1106 |
+| C Vox | 1206, 1116, 1055, 1302, 1146, 1163, 1040 | 1146 |
+| C Chrome | 1262, 914, 808, 1056, 1038, 1137, 808 | 1038 |
+| D scan | 1224, 1266, 1186, 1313, 1240, 1212, 1276, 1252, 1198, 1244, 1173, 1064 | 1232 |
+| D mask | 1153, 1331, 1233, 1270, 1311, 1320, 1201, 1391, 1313, 1218, 1219, 1000 | 1251.5 |
+| D Vox | 1209, 1205, 1066, 1339, 1803, 1713, 1556 | 1339 |
+| D Chrome | 911, 907, 907, 1755, 1679, 1431, 1639 | 1431 |
+
+Both diagnostics counted 28,057 skips. Main-thread rule cache intervals
+in millions of instructions were 443.87, 438.48, 441.08 and 439.34 with
+the mask versus 449.26, 451.82, 451.91 and 448.31 with the scan. The mask
+won only 9/24 launch pairs and regressed in both orders (median paired
+regression 39.5 ms, mean 32.29 ms and worst 166 ms). The optimization
+was withdrawn and the nested membership test retained.
+
+Loads spanned 12.10–13.76 in C and 12.25–18.57 in D. Experimental Vox
+won 3/14 pairs with medians 1,205.5 ms versus Chrome's 1,047 ms. All 74
+Vox crops matched the reference. Chrome preserved the same counts with
+three distinct PNGs in C and five in D. Browser, test, benchmark and guard
+exits were zero.
+
+After withdrawal in `972fe34cf`, the retained regression passed and
+the guarded driver ran `--pairs 7 --require-commit 972fe34cf` under
+the same conditions, starting with Vox. Parallel production executable
+`5f8f094e60eb10c287e29bbf3f5103dbbfe43c5c0c250bd8df181d61c6b4aea8`
+had verified dirty HEAD `972fe34cf` and build inputs
+`de2cfde374c1617bbf64701d5c7cc882c7a1f876361aef4a4118ec458ea09e52`.
+Other hashes stayed fixed. One-minute load ranged from 13.41 to 14.46.
+
+| Browser | Fresh launch through PNG write, ms | Median |
+| --- | --- | ---: |
+| Vox | 832, 1006, 973, 810, 755, 1008, 907 | 907 |
+| Chrome | 689, 756, 765, 740, 661, 797, 692 | 740 |
+
+Chrome won all seven with identical PNGs and unchanged content counts.
+All seven Vox crops matched the prior Vox reference. The test, browser
+captures, benchmark and guards exited zero.
