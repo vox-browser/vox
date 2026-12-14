@@ -245,3 +245,27 @@ fn test_positioned_image_repaint_preserves_pending_attribute_selector_relayout()
 	document.update_layout(.debugging)
 	assert (document.record_display_list()?).dump() == actual
 }
+
+fn test_fixed_image_repaint_does_not_dirty_next_layout_for_another_image() {
+	mut document := image_contents_repaint_document('<!doctype html><style>img{max-width:100%;object-fit:contain}</style><img id="fixed" src="https://thumbs.example/a.jpg" width="40" height="30"><img id="natural" src="https://thumbs.example/b.jpg">')
+	defer { document.finalize() }
+	layout_document_typed_in_viewport(document, 200, 100)
+	result := document_layout_result(document) or { panic('missing layout') }
+	fixed := image_contents_repaint_node(result.root, 'fixed') or { panic('missing fixed box') }
+	natural := image_contents_repaint_node(result.root, 'natural') or { panic('missing natural box') }
+	styled := fixed.as_node_with_style() or { panic('missing style') }
+	index := styled.layout_index()
+	before := result.state.replaced_sizes_[index] or { panic('missing original size') }
+	complete_image_contents_repaint_image(document, 'fixed')
+	assert document.layout_is_up_to_date()
+	complete_image_contents_repaint_image(document, 'natural')
+	assert !document.layout_is_up_to_date()
+	mut sizes := map[u32]ReplacedSizeEntry{}
+	mut previous := map[u64]SizeQueryContainerGeometry{}
+	_ = snapshot_layout_inputs(result.root, mut sizes, mut previous)
+	after := sizes[index] or { panic('missing decoded size') }
+	assert after.hash != before.hash
+	mark_changed_replaced_sizes(result.state, sizes)
+	assert fixed.needs_layout_update() == disable_fixed_image_snapshot_refresh
+	assert natural.needs_layout_update()
+}

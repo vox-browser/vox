@@ -177,7 +177,7 @@ fn reset_images_and_sign_replaced_sizes_by_node(node &Node, hash u64, mut sizes 
 	}
 	mut result := hash
 	if node.is_replaced_box() {
-		own := mix_replaced_natural_size(u64(0xcbf29ce484222325), node)
+		own := replaced_size_hash(node)
 		if styled := node.as_node_with_style() {
 			sizes[styled.layout_index()] = ReplacedSizeEntry{
 				node: node
@@ -190,6 +190,37 @@ fn reset_images_and_sign_replaced_sizes_by_node(node &Node, hash u64, mut sizes 
 		result = reset_images_and_sign_replaced_sizes_by_node(child, result, mut sizes, mut geometries)
 	}
 	return result
+}
+
+fn replaced_size_hash(node &Node) u64 {
+	return mix_replaced_natural_size(u64(0xcbf29ce484222325), node)
+}
+
+const disable_fixed_image_snapshot_refresh = os.getenv('VOX_DISABLE_FIXED_IMAGE_SNAPSHOT_REFRESH') == '1'
+const fixed_image_snapshot_diagnostics = os.getenv('VOX_FIXED_IMAGE_SNAPSHOT_DIAGNOSTICS') == '1'
+
+// The retained paintable already consumed this size and the box has fixed
+// geometry. Keep the per-node comparison current so an unrelated layout
+// doesn't invalidate its ancestors. Leave the aggregate signature and all
+// pending invalidations intact.
+fn note_fixed_image_repaint(state &LayoutState, node &Node) {
+	if disable_fixed_image_snapshot_refresh || state == unsafe { nil } || node.needs_layout_update() {
+		return
+	}
+	styled := node.as_node_with_style() or { return }
+	index := styled.layout_index()
+	previous := state.replaced_sizes_[index] or { return }
+	if voidptr(previous.node) != voidptr(node) { return }
+	current := replaced_size_hash(node)
+	if previous.hash == current || !image_geometry_is_fixed_by_style(node) { return }
+	mut committed := unsafe { &LayoutState(state) }
+	committed.replaced_sizes_[index] = ReplacedSizeEntry{
+		node: node
+		hash: current
+	}
+	if fixed_image_snapshot_diagnostics {
+		eprintln('VOX_INCREMENTAL_LAYOUT refreshed_fixed_image tag=${relayout_census_tag(node)}')
+	}
 }
 
 // Natural sizes are read during layout rather than reported through layout

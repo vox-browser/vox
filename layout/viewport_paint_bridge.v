@@ -1605,6 +1605,7 @@ fn layout_paintable_image_contents_changed_with_geometry_check(target voidptr, l
 			broken_image_fallback_scale: chromium_broken_image_fallback_scale(source_node)
 		}
 	})
+	note_fixed_image_repaint(result.state, source_node)
 	layout_paintable_set_needs_repaint(target, layout_handle, .paint_commands)
 	if independent_size { report_positioned_definite_image_reuse() }
 	else if check_geometry { report_positioned_image_ratio_reuse() }
