@@ -532,3 +532,123 @@ repeatable speedup uncertain. All 18 additional crops and both earlier
 profile crops matched the reference. All captures, drivers and guards
 exited zero. The static export still excludes live scripts and network
 traffic, and the known visual differences remain.
+
+### Reusing local link responses, 2026-12-14
+
+A separate macOS `sample` run on the previous selector build showed
+`sync_document_style_elements` opening local stylesheets during repeated
+layout passes. A thread-stage trace showed 728 CSS parses. Both diagnostic
+captures matched the Vox reference and are excluded from timing.
+
+Commit `b2fd3356e` reuses the previous synchronization's local response
+when the owner, href, document base and file stamp agree. The stamp
+includes device, inode, size and nanosecond modification and status-change
+times. Vox checks regular files before and after reading them and keeps
+checking the live link type and document policy. Filesystems with coarse
+timestamps can miss same-size edits inside one timestamp interval.
+Remote response checks and imported sheet loading are unchanged.
+
+The first media test failed at CSSOM insertion because the fixture used
+opaque file origins. The test now opts into tuple file origins and sets
+the document origin. Production policy is unchanged. Guarded runs of
+`css/link_media_mutation_test.v`, `css/remote_link_style_sheet_test.v`
+and `css/fallback_stylesheet_links_test.v` passed with the V flags above.
+
+The parallel production receipt verified dirty HEAD `19bc30ba1` with
+build inputs `4942b972045dac5b80eae082c59413dffda4840ad20bc15a6a3ba34146b61d3d`
+and executable `52eb5bafa5af6ef07842ac246b904564a32dc97af980977858c84e643a05d9cd`.
+The compiler, libraries, Chrome and fixture identities matched the
+previous comparison. The saved-chat driver's capture helper used
+`VOX_TRACE_LOCAL_SHEET_REUSE=1` for one diagnostic launch, which logged
+1,444 reuses across 722 linked sheets. Separate profiles of this same
+binary counted 11,163,974,537 instructions through PNG encoding with
+`VOX_DISABLE_LOCAL_SHEET_REUSE=1` and 10,676,285,943 by default, a 4.4%
+decrease. Both parsed 728 sheets.
+
+The same driver with `--pairs 7 --require-commit b2fd3356e` measured
+uninstrumented launch-to-PNG times in milliseconds.
+
+| First | Vox | Chrome |
+| --- | ---: | ---: |
+| Vox | 3236 | 2313 |
+| Chrome | 2831 | 1611 |
+| Vox | 3726 | 1835 |
+| Chrome | 3845 | 1736 |
+| Vox | 2987 | 2287 |
+| Chrome | 2854 | 2504 |
+| Vox | 3130 | 2522 |
+| Median | 3130 | 2287 |
+
+Chrome won all seven pairs. Vox took 36.9% longer at the median.
+One-minute load was 151–170 on 18 logical CPUs, much higher than in the
+previous comparison. Chrome had four distinct PNG hashes and reported
+723 sheets and 20 message bodies each time. The known visual differences
+and static export limitations still apply.
+
+Two uninstrumented same-binary batches alternated order, starting
+disabled in the first and enabled in the second. Each row gives times
+in milliseconds in pair order.
+
+| Load | File reuse disabled | File reuse enabled |
+| --- | --- | --- |
+| 100–166 | 2450, 2595, 3730, 2967, 2760, 3205, 4090, 2513 | 2446, 2772, 3570, 4235, 3051, 3579, 3231, 2374 |
+| 148–168 | 2394, 2739, 2527, 2250, 2500, 3282, 2841, 3056, 3650, 4068, 2857, 3112 | 2687, 2895, 3123, 3014, 2492, 2887, 2774, 4593, 3974, 3349, 3856, 2779 |
+
+Enabled medians were higher in both batches (3141 vs 2863.5 ms and
+2954.5 vs 2849 ms). Reuse won nine of 20 pairs. All 50 Vox crops,
+including the three profiles, matched the reference. The benchmark
+captures, drivers and guards exited zero. Given the elapsed times and
+file freshness tradeoff, we removed the file response cache.
+
+### Reusing link locations only, 2026-12-14
+
+Commit `caea8ff67` keeps resolved URLs and local paths in document order.
+A hit requires the same base and href. Vox still reads the current file
+or remote response and rechecks the link policy on every pass.
+After correcting a duplicate loop variable, the three guarded stylesheet
+suites above passed again, including href and document base changes.
+
+The parallel production receipt verified dirty HEAD `caea8ff67`, build
+inputs `25a4ab5e573e06f8122649c78973e86c623bfcc09e3e01decf336a2615e69196`
+and executable `114329e4857aad7cf14b70d7e2ef2df54ac67a12d302907dc4a8fd6dd82a8d10`.
+The other identities were unchanged. A separate diagnostic using
+`VOX_TRACE_LINK_LOCATION_REUSE=1` logged 1,444 hits. Profiles through
+encoding counted 11,199,105,392 instructions with
+`VOX_DISABLE_LINK_LOCATION_REUSE=1` and 11,117,274,173 by default,
+a 0.7% decrease.
+
+Uninstrumented `--pairs 7 --require-commit caea8ff67` results in
+milliseconds follow.
+
+| First | Vox | Chrome |
+| --- | ---: | ---: |
+| Vox | 2697 | 2815 |
+| Chrome | 2627 | 1775 |
+| Vox | 3561 | 2265 |
+| Chrome | 2568 | 1956 |
+| Vox | 3296 | 1906 |
+| Chrome | 2951 | 2009 |
+| Vox | 3493 | 2730 |
+| Median | 2951 | 2009 |
+
+Chrome won six pairs. Its captures had five PNG hashes with 723 sheets
+and 20 message bodies each. Vox took 46.9% longer at the median. Host
+load ranged from 100 to 116 on 18 logical CPUs. This comparison cannot
+isolate the effect of the changed code across builds.
+
+Uninstrumented same-binary trials used the same alternating schedule as
+the file experiment, starting disabled and then enabled in batch two.
+
+| Load | Location reuse disabled (ms) | Location reuse enabled (ms) |
+| --- | --- | --- |
+| 111–135 | 2338, 2597, 2530, 4479, 3349, 2827, 2779, 2216 | 2459, 3326, 3107, 2477, 3105, 3177, 2752, 2562 |
+| 81–95 | 2068, 3050, 1820, 1869, 1966, 2117, 2247, 2607, 2938, 2792, 2329, 2241 | 2658, 2086, 2042, 2121, 2243, 2293, 2717, 2041, 2851, 2254, 2193, 2571 |
+
+The enabled median rose from 2688 to 2928.5 ms in the first batch and
+from 2244 to 2248.5 ms in the second. Reuse won eight of 20 pairs.
+Pooled means were close (2558 ms disabled, 2552 ms enabled), while
+the pooled median rose from 2434 to 2519.5 ms. The retained change
+avoids repeated URL parsing, with no demonstrated wall-time win.
+All 50 Vox crops matched the existing reference. All browser captures,
+drivers and benchmark guards exited zero. This offline test does not
+measure the signed-in Discord app, live proxy or ad filtering.
