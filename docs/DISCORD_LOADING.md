@@ -312,3 +312,66 @@ ratio was 1.94 and Chrome finished first in every pair. The drop in host
 load and other source changes preclude attributing the timing difference
 across builds to the font changes. These results cover the static chat
 only, with the visual differences and capture limitations described above.
+
+### Iframe navigation and unit layout scale, 2026-12-14
+
+The saved chat has a hidden 1 × 1 iframe. On the previous build,
+`VOX_DOCUMENT_LAYOUT_DIAGNOSTICS=1` identified a parent tree rebuild
+after cross-document navigation spanning 1,099 million instructions.
+`VOX_STYLE_PASS_DIAGNOSTICS=1` identified an initial pass over 2,952
+elements during resource preload, before the main 2,954-element pass.
+The first diagnostic also ran macOS sample, so its timing is excluded.
+
+- `d3ee22946` retains committed iframe geometry across child replacement,
+  updates the incoming viewport and replaces the child in the retained
+  paint data. A missing child or unavailable snapshot keeps the rebuild
+  path. Objects with intrinsic SVG dimensions also keep normal layout.
+- `5e4b66ecf` skips checking embedding visibility when CSS and device
+  coordinates already coincide. A different scale still queries styles.
+
+The guarded tests in `layout/hosted_scene_storage_test.v`,
+`layout/navigable_container_document_test.v` and
+`paint/device_layout_test.v` passed with the V flags above. The first
+iframe draft lost the replacement scene because activation had already
+torn down the parent. The regression now checks viewport size, parent
+layout identity, new content and a reader of the outgoing scene. The
+scale test needed an active browsing context to observe style work.
+
+The measured production executable had SHA-256
+`afe76032b341a8ac5c05206c9312a4728d483f4b888a028fde1ccb2b4e8fd7d0`.
+The receipt verified dirty HEAD `158b41cbe` with build input digest
+`c18a7b8e20a0eacd84f699437a9e039429594956b7647e712d39d81c3c42984f`.
+The scale change was present before its commit. Both new functions were
+in the binary. With the two diagnostics above, only the main 2,954-element
+pass remained and there was no navigation-triggered parent layout.
+The compiler, parallel production mode, libraries, Chrome and fixture
+identities matched the preceding comparison.
+
+The separate standard `--profile --require-commit d3ee22946` run counted
+11,402,253,713 instructions through encoding, 25.5% below the earlier
+15,307,563,961. Style updates spanned 2,795,974,260, CSS parsing
+2,256,651,735 and document layout 1,777,975,650. These intervals overlap.
+Other changes were present, so the difference cannot be attributed to
+these two changes alone.
+
+The same driver with `--pairs 7 --require-commit d3ee22946` produced
+these uninstrumented launch-to-PNG times in milliseconds.
+
+| First browser | Vox | Chrome |
+| --- | ---: | ---: |
+| Vox | 4363 | 2213 |
+| Chrome | 2430 | 2023 |
+| Vox | 3660 | 1931 |
+| Chrome | 2488 | 1741 |
+| Vox | 2610 | 1852 |
+| Chrome | 4523 | 2767 |
+| Vox | 5510 | 4354 |
+| Median | 3660 | 2023 |
+
+All seven Vox document crops matched the previous SHA-256. Chrome
+reported 723 sheets and 20 message bodies each time with four distinct
+PNG hashes. All capture, driver and benchmark guard exits were zero.
+Chrome won every pair. Vox took 1.81 times as long at the median.
+Both medians rose with one-minute loads of 68–127 on 18 CPUs, compared
+with 13–15 previously. There is no demonstrated wall-time gain across
+builds. The saved file still excludes live scripts and network loading.
