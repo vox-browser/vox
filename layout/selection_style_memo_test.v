@@ -53,3 +53,31 @@ fn test_selection_style_memo_matches_fresh_lookups() {
 	}
 	assert styled > 0
 }
+
+fn test_retained_selection_recomputes_stale_fragments_and_respects_owner_changes() {
+	mut document := html.parse_document('<!doctype html><style>
+		p::selection{color:red;background:black} b::selection{color:blue}
+	</style><p>first <b>second</b></p>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	result := document_layout_result(document) or { panic('layout') }
+	nodes := selection_memo_text_nodes(result.root)
+	assert nodes.len == 2
+	first := TextFragment{layout_handle: voidptr(nodes[0])}
+	second := TextFragment{layout_handle: voidptr(nodes[1])}
+	unbound := TextFragment{selection_style: TextSelectionStyle{decoration: 'underline'}}
+	lines := [TextLine{fragments: [first, first]}, TextLine{
+		fragments: [first, unbound, second, second, first]
+		box_decorations: [second]
+	}]
+	actual := rebase_retained_inline_lines(lines, 2, 3) or { panic('rebase') }
+	a := selection_style(nodes[0])
+	b := selection_style(nodes[1])
+	assert a != b
+	assert actual[0].fragments[1].selection_style == a
+	for i, expected in [a, unbound.selection_style, b, b, a] {
+		assert actual[1].fragments[i].selection_style == expected
+	}
+	assert actual[1].box_decorations[0].selection_style == b
+	assert !lines[0].fragments[0].selection_style.colors_authored
+}

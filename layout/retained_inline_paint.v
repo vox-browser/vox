@@ -1,6 +1,7 @@
 module layout
 
 import css
+import os
 import painting
 import platform
 
@@ -34,8 +35,35 @@ fn retained_inline_paint_can_share(lines []TextLine) bool {
 	return true
 }
 
+const refresh_fragment_selection = os.getenv('VOX_REFRESH_FRAGMENT_SELECTION') == '1'
+const retained_selection_diagnostics = os.getenv('VOX_RETAINED_SELECTION_DIAGNOSTICS') == '1'
+
+// A single synchronous projection can split a text node across many runs
+// and lines. Match fresh line construction, and discard the memo at return
+// so a later ::selection change is visible even when geometry is unchanged.
+struct RetainedSelectionLookup {
+mut:
+	last_handle voidptr
+	last_style TextSelectionStyle
+	memo SelectionStyleMemo
+}
+
+fn (mut lookup RetainedSelectionLookup) resolve(fragment &TextFragment) TextSelectionStyle {
+	handle := fragment.layout_handle
+	if handle == unsafe { nil } { return fragment.selection_style }
+	node := unsafe { &Node(handle) }
+	if refresh_fragment_selection { return selection_style(node) }
+	if lookup.last_handle == handle {
+		if retained_selection_diagnostics { eprintln('Vox retained selection: reused text node') }
+		return lookup.last_style
+	}
+	lookup.last_handle = handle
+	lookup.last_style = selection_style_with_memo(node, mut lookup.memo)
+	return lookup.last_style
+}
+
 fn rebase_retained_inline_fragment_into(fragment &TextFragment, dx f64, dy f64,
-	mut output TextFragment) bool {
+	mut lookup RetainedSelectionLookup, mut output TextFragment) bool {
 	x := fragment.x + dx
 	y := fragment.y + dy
 	if CSSPixels.nearest_value_for(fragment.x).might_be_saturated()
@@ -50,11 +78,7 @@ fn rebase_retained_inline_fragment_into(fragment &TextFragment, dx f64, dy f64,
 	}
 	top := if old_top := fragment.paint_line_top { ?f64(old_top + dy) } else { none }
 	// Selection pseudo styles can change without changing line geometry.
-	selection := if fragment.layout_handle != unsafe { nil } {
-		selection_style(unsafe { &Node(fragment.layout_handle) })
-	} else {
-		fragment.selection_style
-	}
+	selection := lookup.resolve(fragment)
 	output = TextFragment{
 		...fragment
 		text_run_id: if fragment.layout_handle != unsafe { nil } {
@@ -70,6 +94,7 @@ fn rebase_retained_inline_fragment_into(fragment &TextFragment, dx f64, dy f64,
 }
 
 fn rebase_retained_inline_lines(lines []TextLine, dx f64, dy f64) ?[]TextLine {
+	mut lookup := RetainedSelectionLookup{}
 	mut result := []TextLine{cap: lines.len}
 	for line_index in 0 .. lines.len {
 		line := unsafe { &lines[line_index] }
@@ -79,13 +104,13 @@ fn rebase_retained_inline_lines(lines []TextLine, dx f64, dy f64) ?[]TextLine {
 		unsafe { fragments.grow_len(line.fragments.len) }
 		for index in 0 .. line.fragments.len {
 			if !rebase_retained_inline_fragment_into(unsafe { &line.fragments[index] }, dx, dy,
-				mut fragments[index]) { return none }
+				mut lookup, mut fragments[index]) { return none }
 		}
 		mut decorations := []TextFragment{cap: line.box_decorations.len}
 		unsafe { decorations.grow_len(line.box_decorations.len) }
 		for index in 0 .. line.box_decorations.len {
 			if !rebase_retained_inline_fragment_into(unsafe { &line.box_decorations[index] }, dx, dy,
-				mut decorations[index]) { return none }
+				mut lookup, mut decorations[index]) { return none }
 		}
   mut regions := []InlineHitRegion{cap:line.inline_hit_regions.len}
   for region in line.inline_hit_regions { regions << InlineHitRegion{...region,rect:painting.Rect{region.rect.x+dx,region.rect.y+dy,region.rect.width,region.rect.height}} }
