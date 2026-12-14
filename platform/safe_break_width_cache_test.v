@@ -58,3 +58,34 @@ fn test_safe_break_handle_updates_recency_and_survives_eviction_and_scratch_keys
 	assert local.generation != platform_safe_break_cache_generation
 	assert shaped_text_safe_break_width_cached(mut local, 0, 0, 'Independent cached words', 0, 24, font, false) == none
 }
+
+fn test_independent_advances_check_all_boundaries_and_refresh_stale_shapes() {
+	release_unused_text_shaping()
+	font := &Font{ family: 'Arial', point_size: 20, font_rendering_policy: .chromium }
+	mut local := SafeBreakWidthCache{}
+	for text in ['x mmmm y', 'x mAVm y', 'x  mmmm y'] {
+		_ = shape_text_with_spacing(0, 0.25, 0, text, font, .ltr)
+		start := text.index('m') or { panic('missing word') }
+		run := shape_text_with_spacing(0, 0.25, 0, text[start..start + 4], font, .ltr).glyph_run
+		mut expected := !text.contains('  ')
+		for index, glyph in run.glyphs_ {
+			width := shaped_text_safe_break_width(0.25, 0, text, start + index, 1, font) or {
+				expected = false
+				break
+			}
+			if width != glyph.advance { expected = false }
+		}
+		assert shaped_text_matches_independent_advances(mut local, 0.25, 0, text, start, run) == expected
+		assert !shaped_text_matches_independent_advances(mut local, 0.25, 0, text, -1, run)
+		assert !shaped_text_matches_independent_advances(mut local, 0.25, 0, text, text.len - 1, run)
+		if text == 'x mmmm y' {
+			$if macos { assert expected }
+			mut changed := run.translated_slice_for_layout(0, run.glyphs_.len, 0, 0)
+			changed.glyphs_.last().advance += 1
+			assert !shaped_text_matches_independent_advances(mut local, 0.25, 0, text, start, changed)
+			assert !shaped_text_matches_independent_advances(mut local, 1, 0, text, start, run)
+			release_unused_text_shaping()
+			assert !shaped_text_matches_independent_advances(mut local, 0.25, 0, text, start, run)
+		}
+	}
+}

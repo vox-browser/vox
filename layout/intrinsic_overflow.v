@@ -1,8 +1,10 @@
 module layout
 
 import os
+import platform
 
 const retain_scalar_overflow_splits = os.getenv('VOX_RETAIN_SCALAR_OVERFLOW_SPLITS') == '1'
+const retain_per_glyph_break_lookups = os.getenv('VOX_RETAIN_PER_GLYPH_BREAK_LOOKUPS') == '1'
 
 // At zero available width an independently breakable, positive-width glyph
 // fills a line by itself. A disposable probe needs only the widest completed
@@ -45,12 +47,23 @@ fn (mut builder LineBuilder) measure_independent_overflow_prefix(mut item Inline
 			|| f64(glyph.position.x) != pen || f64(glyph.advance) * 65536 != f64(int(f64(glyph.advance) * 65536)) {
 			return false
 		}
-		width := chromium_cached_safe_line_end(node, offset, 1, run) or { return false }
-		if width != glyph.advance { return false }
-		if index < last && width > widest { widest = width }
+		if retain_per_glyph_break_lookups {
+			width := chromium_cached_safe_line_end(node, offset, 1, run) or { return false }
+			if width != glyph.advance { return false }
+		}
+		if index < last && glyph.advance > widest { widest = glyph.advance }
 		pen += f64(glyph.advance)
 	}
 	if pen != f64(run.width()) { return false }
+	if !retain_per_glyph_break_lookups {
+		mut cache := text.safe_break_width_cache()
+		letter := f32(resolved_text_spacing_for_shaping(node, .letter_spacing))
+		word := f32(resolved_text_spacing_for_shaping(node, .word_spacing))
+		if !platform.shaped_text_matches_independent_advances(mut cache, letter, word,
+			rendered, item.offset_in_node, run) {
+			return false
+		}
+	}
 	mut tail := run.translated_slice_for_layout(last, 1, -run.glyphs_[last].position.x, 0)
 	tail.width_ = run.width() - run.glyphs_[last].position.x
 	item = InlineLevelItem{
