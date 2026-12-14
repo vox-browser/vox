@@ -97,3 +97,45 @@ fn test_deferred_custom_block_exports_values_before_scratch_retirement() {
 		assert properties.get_property_value('--tone-${i}') == 'calc(var(--base, 1) * ${i}%)'
 	}
 }
+
+fn test_deferred_custom_index_matches_whole_spellings_and_keeps_declaration_indices() {
+	mut cache := DeferredCustomValueIndex{}
+	mut buffer := DeferredCustomTokens{}
+	mut declarations := [Declaration{name: 'width'}]
+	for text in ['var(--a)', 'var( --a )', 'var(--a/**/)', 'var(--a)', 'var( --a )'] {
+		values := cache.components(text, declarations, mut buffer)
+		declarations << Declaration{name: '--x', value: values}
+	}
+	assert cache.hits == 2
+	assert declarations[1].value.data == declarations[4].value.data
+	assert declarations[2].value.data == declarations[5].value.data
+	assert declarations[3].value.data != declarations[1].value.data
+}
+
+fn test_repeated_custom_spellings_export_independent_values_and_priorities() {
+	mut parser := RuleSelectorParser{}
+	mut properties := CSSStyleProperties{}
+	mut sources := []DeferredPropertySource{}
+	spelling := 'calc(var(--x, 2px) + 1px)'
+	for i in 0 .. 40 {
+		sources << pack_deferred_property_source('--size-${i}', spelling, if i == 1 {
+			Important.yes
+		} else {
+			Important.no
+		})
+	}
+	sources << pack_deferred_property_source('--size-1', '12px', .no)
+	parser.write_source_declarations(sources, mut properties)
+	gc_collect()
+	first := properties.custom_property('--size-0') or { panic('first') }
+	second := properties.custom_property('--size-1') or { panic('second') }
+	assert first.important == .no && second.important == .yes
+	assert first.value.css_text == spelling && second.value.css_text == spelling
+	assert voidptr(first.value) != voidptr(second.value)
+	a := typed_style_value_logic_from_dom(first.value) or { panic('first value') }
+	b := typed_style_value_logic_from_dom(second.value) or { panic('second value') }
+	assert a is UnresolvedStyleValue
+	assert b is UnresolvedStyleValue
+	assert a.tokens.data != b.tokens.data
+	assert_borrowed_spelling_components_equal(a.tokens[0], b.tokens[0])
+}

@@ -294,6 +294,7 @@ fn pack_deferred_property_source(name string, text string, important Important) 
 	}
 }
 
+const retokenize_custom_values = os.getenv('VOX_RETOKENIZE_CUSTOM_VALUES') == '1'
 const separate_custom_token_buffers = os.getenv('VOX_SEPARATE_CUSTOM_TOKEN_BUFFERS') == '1'
 const custom_token_buffer_diagnostics = os.getenv('VOX_CUSTOM_TOKEN_BUFFER_DIAGNOSTICS') == '1'
 
@@ -334,6 +335,31 @@ fn (mut buffer DeferredCustomTokens) parse(text string) []ComponentValue {
 	return consume_component_value_list_for_value_logic(buffer.tokens, mut state, .end_of_file)
 }
 
+// Keep matches local to this declaration block. The scratch component
+// trees are read-only until write_style_declaration exports a fresh tree
+// for each property. Match the full spelling, including whitespace and
+// comments, so positions and token boundaries are interchangeable.
+struct DeferredCustomValueIndex {
+mut:
+	first map[string]int
+	hits  int
+}
+
+fn (mut cache DeferredCustomValueIndex) components(text string, prior []Declaration,
+	mut buffer DeferredCustomTokens) []ComponentValue {
+	if text.len < 8 || text.len > 256 {
+		return buffer.parse(text)
+	}
+	if index := cache.first[text] {
+		cache.hits++
+		return prior[index].value
+	}
+	if cache.first.len < 4096 {
+		cache.first[text] = prior.len
+	}
+	return buffer.parse(text)
+}
+
 fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredPropertySource,
 	mut target CSSStyleProperties) {
 	scratch := platform.begin_thread_scratch('deferred declaration input')
@@ -346,6 +372,11 @@ fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredP
 	mut declarations := []Declaration{cap: sources.len}
 	mut buffer := DeferredCustomTokens{}
 	reuse_tokens := !separate_custom_token_buffers && sources.len >= 32
+	mut repeated := if reuse_tokens && !retokenize_custom_values {
+		&DeferredCustomValueIndex{}
+	} else {
+		unsafe { nil }
+	}
 	for index, source in sources {
 		name := source.name()
 		text := source.text()
@@ -355,7 +386,11 @@ fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredP
 			value: if use_cached_values && parsed_values[index] != none {
 				[]ComponentValue{}
 			} else if reuse_tokens && is_a_custom_property_name_string(name) {
-				buffer.parse(text)
+				if repeated != unsafe { nil } {
+					repeated.components(text, declarations, mut buffer)
+				} else {
+					buffer.parse(text)
+				}
 			} else {
 				parse_component_values_for_value_logic(text)
 			}
@@ -364,7 +399,8 @@ fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredP
 		}
 	}
 	if custom_token_buffer_diagnostics && buffer.points.len != 0 {
-		eprintln('Vox custom token buffer: declarations=${sources.len} capacity=${buffer.tokens.cap}')
+		hits := if repeated != unsafe { nil } { repeated.hits } else { 0 }
+		eprintln('Vox custom token buffer: declarations=${sources.len} capacity=${buffer.tokens.cap} hits=${hits}')
 	}
 	scratch.leave()
 	parser.raw_rules_transient = true
