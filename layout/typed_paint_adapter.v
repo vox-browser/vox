@@ -307,13 +307,29 @@ const background_demand_diagnostics = os.getenv('VOX_BACKGROUND_DEMAND_DIAGNOSTI
 
 __global skipped_background_lookups u64
 
+const retain_image_layer_reads = os.getenv('VOX_RETAIN_IMAGE_LAYER_READS') == '1'
+const trace_empty_image_layers = os.getenv('VOX_TRACE_EMPTY_IMAGE_LAYERS') == '1'
+
+__global empty_image_layer_hits u64
+
+fn can_skip_image_layers(computed &css.ComputedProperties, id css.PropertyID) bool {
+	if retain_image_layer_reads || !computed.has_only_none_image_layers(id) { return false }
+	if trace_empty_image_layers {
+		count := stdatomic.add_u64(&empty_image_layer_hits, 1)
+		if count % 1000 == 0 { eprintln('Vox empty image layer hits: ${count}') }
+	}
+	return true
+}
+
 // The same computed image determines whether the box needs a color context,
 // gradient resolution and coordinated layers. Only discard an entire list
 // when every entry is none. Mixed lists must keep their original indices.
 fn background_image_demand(computed &css.ComputedProperties) BackgroundImageDemand {
-	if image := computed.typed_property_value(.background_image) {
-		if retain_empty_background_lookups || !computed_image_value_has_no_layers(image) {
-			return if paint_image_needs_color_context(image) { .color_context } else { .plain }
+	if retain_empty_background_lookups || !can_skip_image_layers(computed, .background_image) {
+		if image := computed.typed_property_value(.background_image) {
+			if retain_empty_background_lookups || !computed_image_value_has_no_layers(image) {
+				return if paint_image_needs_color_context(image) { .color_context } else { .plain }
+			}
 		}
 	}
 	if retain_empty_background_lookups { return .plain }
@@ -4353,12 +4369,11 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 
 	svg_clip = svg_url_clip_path_for_box(node, state, used)
 	svg_mask = svg_url_mask_for_box(node, state, used)
-	if svg_mask == none {
-		if target_element := paint_element {
-			svg_mask = css_opaque_exclusion_mask(node, computed, border_box_bounds, border_radii, used)
-			if svg_mask == none {
-				svg_mask = css_mask_image_for_box(target_element, computed, border_box_bounds, node)
-			}
+	// The attached SVG resource takes precedence over CSS image masks.
+	if svg_mask == none && paint_element != none && !can_skip_image_layers(computed, .mask_image) {
+		svg_mask = css_opaque_exclusion_mask(node, computed, border_box_bounds, border_radii, used)
+		if svg_mask == none {
+			svg_mask = css_mask_image_for_box(paint_element, computed, border_box_bounds, node)
 		}
 	}
 	if image_box := node.as_image_box() {
