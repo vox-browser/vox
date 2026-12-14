@@ -10,11 +10,23 @@ import x.json2
 enum CompactInitialElementPolicy {
 	all_elements
 	roots_and_ids
+	lazy_numbered_ids
 }
 
-fn compact_initial_element_state_needed(element &dom.Element) bool {
-	return element.get_attribute_value('id') != ''
-		|| element.local_name() in ['html', 'head', 'body']
+fn (policy CompactInitialElementPolicy) seeds(element &dom.Element) bool {
+	if policy == .all_elements || element.local_name() in ['html', 'head', 'body'] { return true }
+	id := element.get_attribute_value('id')
+	if id == '' { return false }
+	// A discussion exposes numbered comment and vote targets on Window.
+	// Their existing named accessors can fetch state on the first read.
+	if policy == .lazy_numbered_ids {
+		start := if id.starts_with('unv_') { 4 } else { 0 }
+		for i in start .. id.len {
+			if !id[i].is_digit() { return true }
+		}
+		return start == id.len
+	}
+	return true
 }
 
 // The standalone snapshot adapter retains its complete metadata. A native
@@ -111,13 +123,12 @@ fn javascript_initial_state_for_elements(document &dom.Document, current_url str
 		element_keys[voidptr(element)] = '__element_${element_index}'
 	}
 	for element_index, element in all_elements {
-		if policy == .roots_and_ids && !compact_initial_element_state_needed(element) { continue
-		 }
+		if !policy.seeds(element) { continue }
 		bridge_key := '__element_${element_index}'
 		parent_key := if parent := element.as_node().parent_element() { element_keys[voidptr(parent)] or {
 				''} } else { '' }
 		elements[bridge_key] = json2.Any(javascript_initial_element_state(element, bridge_key,
-			element_index, parent_key, current_url, policy == .roots_and_ids))
+			element_index, parent_key, current_url, policy != .all_elements))
 	}
 
 	model := html.NavigableModel.navigable_with_active_document(document)

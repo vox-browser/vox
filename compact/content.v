@@ -82,7 +82,7 @@ fn install_compact_element_content_binding_with_policy(document &dom.Document, m
 		key := '__element_${index}'
 		binding.elements[key] = element
 		binding.keys[voidptr(element)] = key
-		binding.materialized[key] = policy == .all_elements || compact_initial_element_state_needed(element)
+		binding.materialized[key] = policy.seeds(element)
 	}
 	if runtime.engine == .javascriptcore {
 		runtime.install_node_event_target_binding(fn [binding] (key string) ?&dom.Node {

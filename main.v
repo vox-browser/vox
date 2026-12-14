@@ -3153,7 +3153,11 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 		messages << 'JavaScript script element event bindings: ${err.msg()}'
 		return false
 	}
-	install_compact_element_content_binding_with_policy(document, mut mutable_runtime, .roots_and_ids) or {
+	initial_policy := if !retain_discussion_work && !eager_named_elements
+		&& runtime.engine == .javascriptcore && is_hn_discussion(current_url) {
+		CompactInitialElementPolicy.lazy_numbered_ids
+	} else { CompactInitialElementPolicy.roots_and_ids }
+	install_compact_element_content_binding_with_policy(document, mut mutable_runtime, initial_policy) or {
 		messages << 'JavaScript element content bindings: ${err.msg()}'
 		return false
 	}
@@ -3174,7 +3178,7 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 		messages << 'JavaScript CSS namespace: ${err.msg()}'
 		return false
 	}
-	initial_state := compact_initial_state_text(document, current_url, sources.map(it.code), .roots_and_ids)
+	initial_state := compact_initial_state_text(document, current_url, sources.map(it.code), initial_policy)
 	defer { initial_state.workspace.finish() }
 	processmetrics.instruction_checkpoint('javascript_initial_state')
 	// The engine copies the factory source and JSON into its own strings. Keep
@@ -3377,6 +3381,15 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	mutable_runtime.install_platform_function_source(compact_native_function_source_bootstrap()) or {
 		messages << 'JavaScript platform function identity: ${err.msg()}'
 		return false
+	}
+	if initial_policy == .lazy_numbered_ids {
+		// Publish the same stable keys used for elements parsed after realm
+		// creation, before any scriptlet or author code can read a name.
+		runtime.evaluate_host('__ladybirdRefreshNamedElements()') or {
+			messages << 'JavaScript named elements: ${err.msg()}'
+			return false
+		}
+		if discussion_layout_diagnostics { eprintln('Vox discussion: lazy named elements') }
 	}
 	processmetrics.instruction_checkpoint('javascript_document_bindings')
 	install_browser_adblock_scriptlets(document, runtime, mut messages)
@@ -3899,6 +3912,11 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 	layout.enable_native_static_svg_backgrounds(app.document)
 	app.prime_initial_paint_resources(f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
 	app.root_box = layout.layout_document_typed_in_viewport(app.document, f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
+	if !layout.initial_rows_cover_viewport(app.document)
+		&& app.extend_discussion_viewport(f64(viewport_height) / app.page_zoom) {
+		app.root_box = layout.layout_document_typed_in_viewport(app.document,
+			f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
+	}
 	if !layout.initial_rows_cover_viewport(app.document) {
 		if discussion_layout_diagnostics { eprintln('Vox discussion: insufficient row coverage') }
 		app.document.finish_initial_rows()
@@ -4147,7 +4165,13 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	// Static images consume the installation's completed responses too, before
 	// the loader drops that cache and retains only its in-flight requests.
 	image_loader.finish_initialization(app.js_runtime != unsafe { nil })
-	apply_cookie_banner_policy(app.document)
+	// Seed the same versioned survey used before layout. Parser or script
+	// changes to potential banners still invalidate it normally.
+	if retain_discussion_work {
+		apply_cookie_banner_policy(app.document)
+	} else {
+		app.adblock_tokens.cookie_survey.apply(app.document)
+	}
 	checkpoint = debug_timing_checkpoint('cookie_blocker', checkpoint)
 	// Stylesheets that scripts inserted, and that the disk cache holds, take
 	// part in the first layout instead of a later relayout.

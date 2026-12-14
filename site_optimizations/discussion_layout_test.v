@@ -1,12 +1,13 @@
 module main
 
+import browserjs
 import css
 import dom
 import layout
 
 fn discussion_fixture(count int, url string) &dom.Document {
 	rows := '<tr class="athing comtr"><td>Comment</td></tr>'.repeat(count)
-	return parse_browser_navigation_document('<style>td{height:60px}.noshow{display:none}</style><table class="comment-tree"><tr class="athing comtr noshow"><td>hidden</td></tr>${rows}<tr id="end" class="athing comtr"><td>Last</td></tr></table>',
+	return parse_browser_navigation_document('<style>td{height:140px}.noshow{display:none}</style><table class="comment-tree"><tr class="athing comtr noshow"><td>hidden</td></tr>${rows}<tr id="end" class="athing comtr"><td>Last</td></tr></table>',
 		dom.URL{ value: url }, none)
 }
 
@@ -80,7 +81,82 @@ fn test_discussion_viewport_rejects_short_prefix_and_nonzero_start() {
 	assert document.initial_row_boundary() == unsafe { nil }
 	app.scroll_y = 0
 	app.prepare_discussion_viewport(1024, 768)
-	_ = layout.layout_document_typed_in_viewport(document, 1024, 1600)
+	_ = layout.layout_document_typed_in_viewport(document, 1024, 2000)
 	assert document.initial_row_boundary() != unsafe { nil }
 	assert !layout.initial_rows_cover_viewport(document)
+}
+
+fn test_discussion_discovery_keeps_styles_and_rejects_late_policy_and_styles() {
+	prefix := '<html><head><link rel="stylesheet" href="news.css"></head><body>'
+	body := '<tr><td><span>comment</span><br></td></tr>'.repeat(14000)
+	loaded := LoadedPage{ url: 'https://news.ycombinator.com/item?id=1', content_type: 'text/html; charset=UTF-8', markup: prefix + body + '</body><script src="hn.js"></script></html>' }
+	plan := discussion_stylesheet_preloads(loaded) or { panic('expected head discovery') }
+	assert plan.document_url == ''
+	assert plan.cosmetic_tokens.len == 0
+	assert plan.urls == ['https://news.ycombinator.com/news.css']
+	assert plan.types[plan.urls[0]] == 'stylesheet'
+	for tag in ['<LiNk rel=stylesheet href=b.css>', '<bASE href="/">', '<MetA http-equiv="refresh">',
+		'<STYLE title="other">'] {
+		assert discussion_head_end(prefix + body + tag) == none
+	}
+	assert discussion_head_end('<html><body>Here') == none
+	assert discussion_stylesheet_preloads(LoadedPage{ ...loaded, url: 'https://example.com/item?id=1' }) == none
+}
+
+fn test_discussion_numbered_names_preserve_first_owner_and_attributes() {
+	$if !darwin && !linux {
+		return
+	}
+	url := 'https://news.ycombinator.com/item?id=1'
+	mut document := parse_browser_navigation_document('<table><tr id="123"><td><span id="unv_123" class="reply">votes</span><a id="123">duplicate</a></td></tr></table><a id="link">named</a>', dom.URL{ value: url }, none)
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	row := document.get_element_by_id('123') or { panic('row') }
+	assert !CompactInitialElementPolicy.lazy_numbered_ids.seeds(row)
+	assert CompactInitialElementPolicy.roots_and_ids.seeds(row)
+	mut messages := []string{}
+	run_document_javascript(document, url, [r'
+	const tr=window["123"], vote=window.unv_123;
+	if(!tr || tr.localName!=="tr" || tr!==document.getElementById("123"))throw Error("first id");
+	if(vote.className!=="reply" || vote.textContent!=="votes" || vote!==tr.querySelector("span"))throw Error("vote");
+	if(link!==document.querySelector("#link"))throw Error("ordinary name");
+	vote.textContent="edited";
+	console.log("passed");
+	'], runtime, mut messages)
+	assert messages == ['passed']
+	vote := document.get_element_by_id('unv_123') or { panic('vote') }
+	assert vote.as_node().text_content()? == 'edited'
+}
+
+fn test_discussion_short_comments_expand_before_eager_fallback() {
+	mut document := discussion_fixture(300, 'https://news.ycombinator.com/item?id=1')
+	defer { document.finalize() }
+	mut app := BrowserApp{ document: document, native_paint_expected: true }
+	app.prepare_discussion_viewport(1024, 768)
+	_ = layout.layout_document_typed_in_viewport(document, 1024, 1600)
+	assert !layout.initial_rows_cover_viewport(document)
+	assert app.extend_discussion_viewport(1600)
+	_ = layout.layout_document_typed_in_viewport(document, 1024, 1600)
+	assert layout.initial_rows_cover_viewport(document)
+	assert !app.extend_discussion_viewport(1600)
+	last := document.get_element_by_id('end') or { panic('last row') }
+	assert last.as_node().layout_node() == none
+}
+
+fn test_discussion_repeated_classes_keep_cookie_detection_and_late_changes() {
+	mut document := parse_browser_navigation_document('<div class="reply">ordinary</div><div class="reply" aria-label="cookie banner">Cookies<button>Accept</button></div><div class="cookie-banner">placeholder</div><div class="cookie-banner">We use cookies<button>Accept</button></div><div class="reply" id="onetrust-banner-sdk"></div>', dom.URL{ value: 'https://news.ycombinator.com/item?id=1' }, none)
+	defer { document.finalize() }
+	mut cache := BrowserCookieSurveyCache{}
+	assert cache.apply(document) == 3
+	assert cache.text_sensitive
+	assert cache.apply(document) == 0
+	rows := css.query_selector_all(document.as_node(), 'div')
+	assert !rows[0].has_attribute('data-vox-cookie-blocked')
+	mut first := rows[0]
+	first.set_attribute_value('class', 'cc-window')
+	assert cache.apply(document) == 1
+	assert first.has_attribute('data-vox-cookie-blocked')
 }

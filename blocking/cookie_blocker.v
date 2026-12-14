@@ -291,6 +291,22 @@ fn hide_cookie_banners(document &dom.Document) int {
 	return changed
 }
 
+// Repeated plain divs in lists often have just a handful of class strings.
+// Cache only definite negatives within this traversal. Dialogs, labelled
+// containers and candidates whose text matters must be checked individually.
+fn survey_cookie_container(element &dom.Element, mut ordinary_classes map[string]bool) (bool, bool) {
+	if retain_discussion_work || element.local_name() != 'div'
+		|| element.has_attribute('id') || element.has_attribute('role')
+		|| element.has_attribute('aria-label') || element.has_attribute('data-testid') {
+		return cookie_banner_match_with_dependencies(element)
+	}
+	classes := element.get_attribute_value('class')
+	if classes in ordinary_classes { return false, false }
+	matched, reads_text := cookie_banner_match_with_dependencies(element)
+	if !matched && !reads_text { ordinary_classes[classes] = true }
+	return matched, reads_text
+}
+
 fn hide_cookie_banners_with_dependencies(document &dom.Document) (int, bool) {
 	scratch := platform.begin_thread_scratch('cookie banner survey')
 	mut banners := []&dom.Element{}
@@ -298,7 +314,8 @@ fn hide_cookie_banners_with_dependencies(document &dom.Document) (int, bool) {
 	mut text_sensitive := false
 	text_sensitive_ptr := &text_sensitive
 	document_node := unsafe { &dom.Node(document) }
-	document_node.visit_subtree(fn [banners_ptr, text_sensitive_ptr] (node &dom.Node) dom.TraversalDecision {
+	mut ordinary_classes := map[string]bool{}
+	document_node.visit_subtree(fn [banners_ptr, text_sensitive_ptr, mut ordinary_classes] (node &dom.Node) dom.TraversalDecision {
 		element := node.as_element() or { return .@continue }
 		// Consent lightboxes can open a separate backdrop and trap focus.
 		// Keep their controls reachable even before the dialog opens.
@@ -306,9 +323,10 @@ fn hide_cookie_banners_with_dependencies(document &dom.Document) (int, bool) {
 		if name.ends_with('-lightbox') && has_cookie_banner_identity(name) {
 			return .skip_children_and_continue
 		}
-		mut matched := is_cookie_banner_container(element) && element.has_attribute('data-vox-cookie-blocked')
+		if !is_cookie_banner_container(element) { return .@continue }
+		mut matched := element.has_attribute('data-vox-cookie-blocked')
 		if !matched {
-			result, reads_text := cookie_banner_match_with_dependencies(element)
+			result, reads_text := survey_cookie_container(element, mut ordinary_classes)
 			matched = result
 			if !matched && reads_text { unsafe { *text_sensitive_ptr = true } }
 		}

@@ -14,6 +14,19 @@ pub fn (d &Document) initial_row_boundary() &Node {
 	return d.initial_row_boundary
 }
 
+// Invalidate the smaller grid before extending an unpainted prefix.
+pub fn (mut d Document) extend_initial_rows_to(row &Node) bool {
+	if d.initial_row_boundary == unsafe { nil } || d.initial_rows_shown
+		|| d.initial_row_version != d.dom_tree_version
+		|| voidptr(row) == voidptr(d.initial_row_boundary)
+		|| voidptr(row.document()) != voidptr(&d) {
+		return false
+	}
+	d.finish_initial_rows()
+	d.initial_row_boundary = unsafe { row }
+	return true
+}
+
 pub fn (mut d Document) did_paint_initial_rows() bool {
 	if d.initial_row_boundary == unsafe { nil } || d.initial_rows_shown { return false }
 	d.initial_rows_shown = true

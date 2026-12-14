@@ -24,7 +24,7 @@ fn compact_initial_state_text(document &dom.Document, current_url string, script
 			// Models can attach shadow trees and register viewport clients too.
 			elements := css.query_selector_all(document.as_node(), '*')
 			for element in elements {
-				if policy == .roots_and_ids && !compact_initial_element_state_needed(element) { continue }
+				if !policy.seeds(element) { continue }
 				prepare_compact_element_serialization(element)
 			}
 			work := platform.begin_thread_scratch('compact initial state serialization')

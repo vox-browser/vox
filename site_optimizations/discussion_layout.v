@@ -19,13 +19,29 @@ fn (mut app BrowserApp) prepare_discussion_viewport(width f64, height f64) {
 		return
 	}
 	address := app.document.url.serialize()
-	if !address.starts_with('https://news.ycombinator.com/item?') || address.contains('#') {
+	if !is_hn_discussion(address) || address.contains('#') {
 		return
 	}
 	table := css.query_selector(app.document.as_node(), 'table.comment-tree > tbody') or { return }
-	boundary := discussion_row_boundary(table, int(height / 16) + 1) or { return }
+	// Estimate two screens at 128 CSS pixels per comment. The actual
+	// geometry check below layout still requires two full screens.
+	rows := int(height / (if retain_discussion_work { 16 } else { 64 })) + 1
+	boundary := discussion_row_boundary(table, rows) or { return }
 	app.document.defer_initial_rows_from(boundary)
-	if discussion_layout_diagnostics { eprintln('Vox discussion: deferred offscreen rows') }
+	if discussion_layout_diagnostics {
+		eprintln('Vox discussion: deferred offscreen rows after ${rows}')
+	}
+}
+
+// Short replies may need more rows than the initial estimate. Retry the
+// previous conservative prefix once before falling back to the entire table.
+fn (mut app BrowserApp) extend_discussion_viewport(height f64) bool {
+	if retain_discussion_work { return false }
+	boundary := app.document.initial_row_boundary()
+	if boundary == unsafe { nil } { return false }
+	body := boundary.parent_element() or { return false }
+	next := discussion_row_boundary(body, int(height / 16) + 1) or { return false }
+	return app.document.extend_initial_rows_to(next)
 }
 
 fn discussion_row_boundary(body &dom.Element, minimum int) ?&dom.Node {
