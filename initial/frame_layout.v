@@ -68,6 +68,8 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 		app.relayout(width, height)
 		return
 	}
+	sheet_reads := css.begin_initial_sheet_reads(app.document)
+	defer { sheet_reads.finish() }
 	app.defer_initial_rendering_opportunity(true)
 	app.sync_layout_coordinate_scale()
 	app.sync_window_activity()

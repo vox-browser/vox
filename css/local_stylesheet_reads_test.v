@@ -48,3 +48,46 @@ fn test_batch_local_links_preserve_order_missing_files_and_live_policy() {
 	assert holder.link_sources[1].css_text == 'p{}'
 	assert holder.link_sources[103].css_text == 'a{color:tan}'
 }
+
+fn test_initial_sheet_reads_end_with_outer_layout_and_check_live_links() {
+	dir := os.join_path(os.temp_dir(), 'vox-sheet-snapshot-${os.getpid()}')
+	os.mkdir_all(dir)!
+	defer { os.rmdir_all(dir) or {} }
+	path := os.join_path(dir, 'a.css')
+	os.write_file(path, 'a{}')!
+	os.write_file(os.join_path(dir, 'b.css'), 'b{}')!
+	mut document := dom.Document.create(dom.URL{ value: 'file://${dir}/page.html' })
+	defer { document.finalize() }
+	assert begin_initial_sheet_reads(document).holder == unsafe { nil }
+	document.set_scripting_enabled_by_embedder(false)
+	mut root := document.create_element_ns(dom.namespace_html_uri, 'html')!
+	mut node := unsafe { &dom.Node(document) }
+	node.append_child(root.as_node())!
+	mut parent := root.as_node()
+	mut link := document.create_element_ns(dom.namespace_html_uri, 'link')!
+	link.set_attribute_value('rel', 'stylesheet')
+	link.set_attribute_value('href', 'a.css')
+	parent.append_child(link.as_node())!
+	sync_document_style_elements(document)
+	holder := css_author_style_sheets_for(document)
+	os.write_file(path, 'p{}')!
+	scope := begin_initial_sheet_reads(document)
+	sync_document_style_elements(document)
+	assert holder.link_sources[0].css_text == 'p{}'
+	os.write_file(path, 'q{}')!
+	nested := begin_initial_sheet_reads(document)
+	nested.finish()
+	sync_document_style_elements(document)
+	assert holder.link_sources[0].css_text == 'p{}'
+	scope.finish()
+	next := begin_initial_sheet_reads(document)
+	defer { next.finish() }
+	sync_document_style_elements(document)
+	assert holder.link_sources[0].css_text == 'q{}'
+	link.set_attribute_value('href', 'b.css')
+	sync_document_style_elements(document)
+	assert holder.link_sources[0].css_text == 'b{}'
+	link.set_attribute_value('type', 'text/plain')
+	sync_document_style_elements(document)
+	assert holder.link_sources.len == 0
+}

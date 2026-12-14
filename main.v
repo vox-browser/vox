@@ -3850,6 +3850,8 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 		if app.initial_layout_waits_for_script(time.sys_mono_now()) { return }
 		app.initial_script_layout_deadline_ns = 0
 	}
+	sheet_reads := css.begin_initial_sheet_reads(app.document)
+	defer { sheet_reads.finish() }
 	app.prepare_discussion_viewport(f64(window_width) / app.page_zoom,
 		f64(window_height - app.chrome_height()) / app.page_zoom)
 	if app.initial_layout_pending && app.screenshot_path != '' && app.document != unsafe { nil }

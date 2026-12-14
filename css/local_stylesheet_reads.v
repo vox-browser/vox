@@ -1,5 +1,6 @@
 module css
 
+import dom
 import math
 import os
 import platform
@@ -91,4 +92,33 @@ fn read_local_sheet_sources(mut sources []DocumentStyleSource, requests []LocalS
 		}
 		sources.trim(kept)
 	}
+}
+
+const reread_initial_sheets = os.getenv('VOX_REREAD_INITIAL_SHEETS') == '1'
+
+pub struct InitialSheetReads {
+	holder &DocumentAuthorStyleSheets = unsafe { nil }
+}
+
+// One synchronous first layout can discover fonts, then images, then build
+// geometry. Only the outer caller owns the snapshot, including on early exits.
+// A deferred layout starts fresh when control returns from the event loop.
+pub fn begin_initial_sheet_reads(document &dom.Document) InitialSheetReads {
+	if reread_initial_sheets || document == unsafe { nil } || document.layout_root != unsafe { nil }
+		|| document.url.scheme() != 'file' || document.is_scripting_enabled_by_embedder() {
+		return InitialSheetReads{}
+	}
+	mut allocations := document.enter_native_storage()
+	defer { allocations.finish() }
+	mut holder := css_author_style_sheets_for(document)
+	if holder.initial_reads_active { return InitialSheetReads{} }
+	holder.initial_reads_active = true
+	return InitialSheetReads{ holder: holder }
+}
+
+pub fn (scope InitialSheetReads) finish() {
+	if scope.holder == unsafe { nil } { return }
+	mut holder := scope.holder
+	holder.initial_reads_ready = false
+	holder.initial_reads_active = false
 }

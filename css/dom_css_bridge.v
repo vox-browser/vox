@@ -199,6 +199,8 @@ mut:
 	link_sheets  []&CSSStyleSheet
 	link_sources []LinkStyleSourceKey
 	link_locations []ResolvedLinkLocation
+	initial_reads_active bool
+	initial_reads_ready bool
 	link_base_url string
 	link_responses map[string]ImportedStyleSheetSource
 }
@@ -951,6 +953,7 @@ pub fn sync_document_style_elements(document &dom.Document) {
 	mut slot := 0
 	candidates := fallback_stylesheet_link_candidates(root)
 	mut pending := []LocalSheetRead{}
+	mut reused := 0
 	mut batch_local := false
 	$if macos && prealloc {
 		batch_local = candidates.len >= local_sheet_read_threshold && !serial_local_sheet_reads
@@ -982,9 +985,20 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		slot++
 		mut text := ''
 		mut response_url := location.url
-		if batch_local && location.path != none {
+		if (batch_local || holder.initial_reads_ready) && location.path != none {
 			if !link_accepts_stylesheet(element, location.url) { continue }
-			pending << LocalSheetRead{link_sources.len, location.path or { continue }}
+			index := link_sources.len
+			if holder.initial_reads_ready && index < holder.link_sources.len
+				&& holder.link_sources[index].owner_id == element.as_node().unique_id()
+				&& holder.link_sources[index].location == location.url {
+				text = holder.link_sources[index].css_text
+				reused++
+			} else if batch_local {
+				pending << LocalSheetRead{index, location.path or { continue }}
+			} else {
+				path := location.path or { continue }
+				text = os.read_file(path) or { continue }
+			}
 		} else {
 			text, response_url = location.read(element) or { continue }
 		}
@@ -1023,6 +1037,10 @@ pub fn sync_document_style_elements(document &dom.Document) {
 			holder.link_sources = sources
 			holder.link_sheets = parsed
 		}
+	}
+	holder.initial_reads_ready = holder.initial_reads_active
+	if trace_local_sheet_reads && reused > 0 {
+		eprintln('Vox local sheet snapshot: reused=${reused}')
 	}
 	// A resource cache hit must still forward live media changes to the existing
 	// object. Retain CSSOM edits and sheet identity across these mutations.
