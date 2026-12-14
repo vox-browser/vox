@@ -1036,3 +1036,49 @@ The screenshot suite exited 1 with 8 of 11 passing and the same pixel
 counts for inline-node, ordered-list and text-decorations. Commands,
 identities, profiles and guard reports are in the local receipt
 `docs/performance/github-libjs-20261214-1601.json`.
+
+### Strict comparison branches, December 14
+
+`6d6cf9c90` dispatches an adjacent conditional jump directly when it
+reads the strict comparison's output. The interpreter still writes the
+Boolean, charges both instructions and supports direct entry at the jump.
+A separate GitHub replay recorded 927,235 such branches, LibJS generation
+1047, zero persistent native cache hits and no JavaScriptCore context.
+The shared dirty V production build used 33 parallel C units with SHA-256
+`bfd5b47cba129b9955d1a6e047ea56d90d185fb804e15275f1373c362400aca3`.
+
+The same 2× fresh-profile launch-to-PNG protocol alternated the default
+with `VOX_LIBJS_SEPARATE_EQUALITY_BRANCH=1` on that binary. The default
+ran first in odd pairs.
+
+| Dispatch | Times in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Combined | 5712, 5147, 5597, 6085, 5674 | 5674 | 34,955,298,893 |
+| Separate | 5428, 5600, 5910, 5847, 5734 | 5734 | 35,039,320,260 |
+
+All ten captures matched the earlier 2× hash. Browser and guard exits
+were zero. The combined path won three pairs. One-minute load ranged
+from 36.6 to 44.6 on 18 logical CPUs. The 1% difference in medians is
+small compared with the variation across trials.
+
+The separate 1× diagnostic recorded 5724 ms for Vox through audit and
+exit and 3152 ms for Brave through CDP PNG delivery before audit and
+exit. Observed instruction lower bounds were 35,500,214,666 and
+21,063,609,987. Brave lacked a final root sample. Both browsers exited
+zero and passed the text audit. Both failed their original references
+by 62,776 and 76,857 pixels respectively. The driver and guard exited 1.
+This failed pair cannot establish a speed comparison.
+
+A live visit with empty profile and HTTP cache recorded LibJS generation
+899, 80 modules, 35 rows, the latest commit, README and 54 commit links.
+No JavaScriptCore context was initialized and no script errors were
+reported. Browser and guard exited zero. This was a functional check.
+
+V 0.5.3 `4f0af06` passed the interpreter tests with default GC,
+`-gc none`, `-prealloc -gc none` and separate branch dispatch under
+`-gc none`. The AST corpus exited 1 with the same classes.js failure
+and 99 of 100 passing.
+The screenshot suite exited 1 with 8 of 11 passing and unchanged
+differences for inline-node, ordered-list and text-decorations.
+The local receipt `docs/performance/github-libjs-20261214-1613.json`
+contains commands, pins, guard exits and measurements.
