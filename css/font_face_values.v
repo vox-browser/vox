@@ -3760,6 +3760,7 @@ mut:
 	computed_cache_current_ bool
 	computed_cache_created_generation_ u64
 	visible_swap_fallback_ bool
+	primary_swap_used_ bool
 }
 
 // Same-binary control: a device-layout projection of a cascade never counts
@@ -3940,6 +3941,13 @@ fn (mut list FontCascadeList) resolve_pending_faces(code_point u32, through_font
 			continue
 		}
 		mut face := unsafe { &FontFaceObject(pending_face.font_face) }
+		if result.pending_index == 1 && list.pending_faces.len == 2 {
+			if list.device_layout_source_ != unsafe { nil } {
+				list.device_layout_source_.primary_swap_used_ = true
+			} else {
+				list.primary_swap_used_ = true
+			}
+		}
 		state := face.resolve_for_rendering()
 		if state == .failed {
 			continue
@@ -4592,19 +4600,38 @@ fn (mut computer FontComputer) invalidate_selected_font_face_cascades(face &Font
 	computer.environment_generation_++
 	mut affected := false
 	mut expired := []string{}
-	// Always retire the failed face's cache entries. A document walk is
-	// only redundant if every expired cascade already shows its final font.
+	mut replacements := []&FontFaceObject{}
 	stable_swap := computer.failed_swap_has_no_alternative(face)
 	for cache_key, list in computer.computed_font_cache {
 		if list.depends_on_pending_face(face) {
+			// Two adjacent swap faces with identical coverage share the same
+			// visible fallback. Keep the cascade subscribed to the second face
+			// and carry forward only requests actually made for this list.
+			mut final_swap := list.pending_faces.len == 1
+			if stable_swap && list.visible_swap_fallback_ && list.pending_faces.len == 2 {
+				first := list.pending_faces[0].font_face
+				second := list.pending_faces[1].font_face
+				if voidptr(first) == voidptr(face) && second.status_ in [.unloaded, .loading] {
+					if list.primary_swap_used_ && !font_face_object_array_contains(replacements, second) {
+						replacements << second
+					}
+					continue
+				}
+				final_swap = voidptr(second) == voidptr(face)
+					&& computer.failed_swap_has_no_alternative(first)
+			}
 			mut invalidated := unsafe { &FontCascadeList(list) }
 			invalidated.computed_cache_current_ = false
 			expired << cache_key
 			affected = affected || !stable_swap || !list.visible_swap_fallback_
-				|| list.pending_faces.len != 1
+				|| !final_swap
 		}
 	}
 	for cache_key in expired { computer.computed_font_cache.delete(cache_key) }
+	// Loading can reenter invalidation, so finish iterating the cache first.
+	for mut replacement in replacements {
+		replacement.resolve_for_rendering()
+	}
 	if (reason == 'completion' && font_completion_diagnostics)
 		|| (reason == 'display invalidation' && font_display_invalidation_diagnostics) {
 		eprintln('Vox font ${reason}: family=${face.family_} weight=${face.weight_} expired=${expired.len} retained=${computer.computed_font_cache.len}')
@@ -4964,12 +4991,23 @@ fn (mut computer FontComputer) compute_font_for_style_values_impl(font_family []
 	// A pending face by itself suppresses insertion of the default family.
 	// Only an already resolved author or platform family guarantees that
 	// removing it leaves the same list of concrete fonts.
-	if font_list.pending_faces.len == 1 && font_list.fonts.len > 0 {
-		face := font_list.pending_faces[0].font_face
-		if face.font_display_ == .swap {
+	if font_list.pending_faces.len in [1, 2] && font_list.fonts.len > 0 {
+		font_list.visible_swap_fallback_ = true
+		if font_list.pending_faces.len == 2 {
+			first := font_list.pending_faces[0]
+			second := font_list.pending_faces[1]
+			font_list.visible_swap_fallback_ = first.font_index == second.font_index
+				&& first.unicode_ranges == second.unicode_ranges
+				&& voidptr(first.font_face) != voidptr(second.font_face)
+		}
+		for pending in font_list.pending_faces {
+			face := pending.font_face
 			key := face.matching_key()
-			font_list.visible_swap_fallback_ = key.slope == slope && key.width == int(variation.width)
-				&& key.weight.contains_inclusive(weight)
+			if face.font_display_ != .swap || key.slope != slope || key.width != int(variation.width)
+				|| !key.weight.contains_inclusive(weight) {
+				font_list.visible_swap_fallback_ = false
+				break
+			}
 		}
 	}
 
