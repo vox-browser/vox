@@ -3835,6 +3835,28 @@ pub fn (mut n Node) remove_all_children(suppress_observers bool) {
 	}
 }
 
+const walk_position_siblings = os.getenv('VOX_WALK_POSITION_SIBLINGS') == '1'
+const trace_position_index = os.getenv('VOX_TRACE_POSITION_INDEX') == '1'
+
+// Both nodes must be distinct children of the same parent. Insertions
+// and removals maintain index_in_parent_ for the entire affected suffix.
+fn sibling_document_position(node &Node, other &Node) u16 {
+	if trace_position_index {
+		// Number of next_sibling() calls made by the original forward scan.
+		steps := if other.index_in_parent_ < node.index_in_parent_ {
+			node.index_in_parent_ - other.index_in_parent_
+		} else {
+			other.parent_.children.len - other.index_in_parent_
+		}
+		eprintln('Vox DOM: indexed sibling order steps=${steps}')
+	}
+	return if other.index_in_parent_ < node.index_in_parent_ {
+		document_position_preceding
+	} else {
+		document_position_following
+	}
+}
+
 // https://dom.spec.whatwg.org/#dom-node-comparedocumentposition
 pub fn (n &Node) compare_document_position(other ?&Node) u16 {
 	other_node := other or {
@@ -3862,6 +3884,11 @@ pub fn (n &Node) compare_document_position(other ?&Node) u16 {
 		}
 		node2 = unsafe { &Node(owner.as_node()) }
 	}
+	// Attribute substitution can leave both operands on the same owner.
+	if !walk_position_siblings && node1.parent_ != unsafe { nil }
+		&& voidptr(node1.parent_) == voidptr(node2.parent_) && voidptr(node1) != voidptr(node2) {
+		return sibling_document_position(node2, node1)
+	}
 	if node1.root() != node2.root() {
 		return document_position_disconnected | document_position_implementation_specific | document_position_following
 	}
@@ -3883,6 +3910,10 @@ pub fn (n &Node) compare_document_position(other ?&Node) u16 {
 		ancestor1 := node1_ancestors[i]
 		ancestor2 := node2_ancestors[j]
 		if ancestor1 != ancestor2 {
+			// Below their common ancestor the two branches are siblings.
+			if !walk_position_siblings {
+				return sibling_document_position(ancestor2, ancestor1)
+			}
 			for sibling := ?&Node(ancestor1); sibling != none;  {
 				node := sibling or { break }
 				if node == ancestor2 {
