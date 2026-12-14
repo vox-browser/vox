@@ -3,6 +3,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -169,10 +172,33 @@ static inline void native_convert_svg_mask_pixels_scheduled(const uint8_t *sourc
     }
 }
 
+// Zero RGBA is a fixed point for both luminance and alpha conversion.
+// Scan backwards in pages so dense bitmaps usually need just one comparison.
+// Keep any partially checked row and leave the original bitmap size intact.
+static inline size_t native_svg_mask_rows_to_convert(const uint8_t *pixels,
+    size_t pitch, size_t height)
+{
+    static const uint8_t zeros[4096] = {0};
+    size_t bytes = pitch * height;
+    while (bytes >= sizeof(zeros)
+        && !memcmp(pixels + bytes - sizeof(zeros), zeros, sizeof(zeros))) {
+        bytes -= sizeof(zeros);
+    }
+    return bytes / pitch + (bytes % pitch != 0);
+}
+
 static inline void native_convert_rgba_svg_mask_pixels(const uint8_t *source,
     size_t source_stride, uint8_t *mask, size_t mask_stride,
     size_t width, size_t height, int is_luminance)
 {
+    if (source == mask && source_stride == mask_stride && width && width <= SIZE_MAX / 4
+        && source_stride == width * 4 && height <= SIZE_MAX / source_stride
+        && source_stride * height >= 512u * 1024u && !getenv("VOX_FULL_MASK_ROWS")) {
+        size_t rows = native_svg_mask_rows_to_convert(source, source_stride, height);
+        if (getenv("VOX_MASK_ROWS_TRACE"))
+            fprintf(stderr, "Vox mask rows %zu %zu %zu\n", width, height, rows);
+        height = rows;
+    }
     native_convert_svg_mask_pixels_scheduled(source, source_stride, mask, mask_stride,
         width, height, 1, is_luminance);
 }
