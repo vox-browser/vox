@@ -1140,3 +1140,75 @@ the size of the benefit uncertain. All 57 candidate document crops
 matched the Vox reference. Captures, drivers and guards exited zero.
 This test does not establish cross-browser pixel equality or live
 Discord performance.
+
+## Local stylesheet reads during initial geometry, 2026-12-14
+
+Font selection, image discovery and geometry each prepare style inputs.
+Commit `869b4dcbe` shares successful local link responses within a
+synchronous first layout when the embedder disabled scripting for a
+file document. Each pass still checks link policy, owner identity and
+resolved URL and synchronizes media. Missing responses are retried.
+A file edited during this scope can keep its original bytes until the
+next layout. The scope ends even on an early return to the event loop.
+The control uses `VOX_REREAD_INITIAL_SHEETS=1` in the same binary.
+
+Guarded tests passed with the staged V compiler, `-memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang` and
+`VOX_ARENA_POISON=1`. They covered `css/local_stylesheet_reads_test.v`,
+`css/link_media_mutation_test.v`, `css/remote_link_style_sheet_test.v`
+and `layout/initial_style_reuse_test.v`.
+
+The worker superseded an earlier build after a source change. The measured
+parallel C build at verified dirty HEAD `8915a7bfb` had executable SHA-256
+`9bed0fa3dcd2e9eb598fe2fe43d68583cc5ccd42eb27432d987db8f9a0ec952e`
+and build inputs
+`ed5b1edee53b4f0fc7d5d2fd67e2a4c6912b3e857647f6d95a13a802606ce54d`.
+Chrome, native library and saved chat hashes matched the preceding run.
+
+With `VOX_TRACE_LOCAL_SHEET_READS=1`, the control read all 722 links
+three times. The default read them twice and reused 722 responses once.
+Instructions through PNG encoding were 10,942,264,647 and 10,601,318,664
+respectively. These single diagnostics were excluded from timing.
+
+The first 12 uninstrumented pairs alternated order starting with reuse
+enabled at load 8.66–9.72 on 18 logical CPUs. Times cover launch through
+PNG write in milliseconds.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Reread | 1090, 1074, 1064, 1126, 1076, 1169, 1243, 1343, 1228, 1229, 1109, 1231 | 1147.5 |
+| Reuse | 1037, 945, 1029, 1130, 982, 1229, 1210, 1173, 1147, 1167, 1057, 1079 | 1104.5 |
+
+Reuse won ten pairs. The guarded `tools/measure_discord_chat.py` run
+with `--pairs 7 --require-commit 869b4dcbe` followed at load 9.15–9.46.
+The static saved chat used disabled author scripts, fresh private profiles
+and caches, retained OS caches, unavailable loopback SOCKS and a
+1280×800 viewport at 1× scale.
+
+| First | Vox ms | Chrome 159.0.8154.6 ms |
+| --- | ---: | ---: |
+| Vox | 1068 | 1137 |
+| Chrome | 1078 | 747 |
+| Vox | 1096 | 737 |
+| Chrome | 1038 | 738 |
+| Vox | 1108 | 794 |
+| Chrome | 1059 | 706 |
+| Vox | 1047 | 925 |
+| Median | 1068 | 747 |
+
+Chrome won six pairs with three distinct screenshot hashes, 723 sheets
+and 20 message bodies in each capture. The same executable and fixture
+then ran another 12 alternating pairs starting with rereads at load
+10.92–12.75.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Reread | 1139, 898, 1077, 1080, 1101, 1191, 1103, 1008, 1132, 778, 868, 1028 | 1078.5 |
+| Reuse | 1068, 877, 1030, 1078, 1146, 1309, 1125, 978, 1204, 966, 1015, 1122 | 1073 |
+
+Reuse won only five pairs in the second batch. Across both batches
+it won 15 of 24 pairs, saving a median 31.5 ms and mean 11.75 ms per
+pair, with a worst regression of 188 ms. The reduction in file reads
+was clear, but elapsed gains varied. All 57 Vox crops matched the
+previous Vox reference. The browser, driver and guard exits were zero.
+This comparison does not validate live Discord or filtering.
