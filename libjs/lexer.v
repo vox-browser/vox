@@ -720,8 +720,7 @@ fn (l &Lexer) is_surrogate_pair(len int) bool {
 // ASCII identifier characters advance by one column and cannot end a line.
 // Leave the first other code unit to the Unicode and escape checks.
 @[direct_array_access]
-fn (mut l Lexer) consume_ascii_identifier_tail() {
-	start := l.position - 1
+fn (l &Lexer) ascii_identifier_end(start int) int {
 	mut end := start
 	if direct_lexer_identifier_tail {
 		source := l.source
@@ -739,15 +738,13 @@ fn (mut l Lexer) consume_ascii_identifier_tail() {
 			end++
 		}
 	}
-	if end == start { return }
-	l.line_column += u32(end - start)
-	l.position = end + 1
-	if end == l.source.len {
-		l.eof = true
-		l.current_code_unit = 0
-	} else {
-		l.current_code_unit = l.source[end]
-	}
+	return end
+}
+
+fn (mut l Lexer) consume_ascii_identifier_tail() {
+	start := l.position - 1
+	end := l.ascii_identifier_end(start)
+	if end > start { l.consume_ascii_code_units(end - start) }
 }
 
 // Scan an identifier body. Returns true if it contains escape sequences.
@@ -1050,34 +1047,47 @@ fn (mut l Lexer) peek() Token {
 const general_token_scan = os.getenv('VOX_LIBJS_GENERAL_TOKEN_SCAN') == '1'
 const short_token_diagnostics = os.getenv('VOX_LIBJS_SHORT_TOKEN_DIAGNOSTICS') == '1'
 
-// Outside templates these punctuators never extend, and no keyword is
-// one letter long. Escapes and non-ASCII tails need the full scanner.
+const single_name_scan = os.getenv('VOX_LIBJS_SINGLE_NAME_SCAN') == '1'
+
+// Inspect the entire ASCII run before advancing. A Unicode or escaped
+// continuation needs the original position for identifier decoding.
 @[inline]
-fn (l &Lexer) short_token_type() TokenType {
+fn (mut l Lexer) consume_short_token() TokenType {
 	unit := l.current_code_unit
-	if lex_single_only_punctuator(unit) { return single_char_token(unit) }
+	if lex_single_only_punctuator(unit) {
+		l.consume_ascii_code_units(1)
+		return single_char_token(unit)
+	}
 	if !(lex_is_ascii_alpha(u32(unit)) || unit == u16(`_`) || unit == u16(`$`))
 		|| l.current_token_type == .regex_literal { return .invalid }
-	if l.position < l.source.len {
-		tail := unsafe { l.source[l.position] }
+	start := l.position - 1
+	end := if single_name_scan { l.position } else { l.ascii_identifier_end(l.position) }
+	if end < l.source.len {
+		tail := unsafe { l.source[end] }
 		if tail >= ascii_identifier_tail.len || tail == u16(`\\`)
-			|| unsafe { ascii_identifier_tail.str[tail] } == `1` { return .invalid }
+			|| (single_name_scan && unsafe { ascii_identifier_tail.str[tail] } == `1`) { return .invalid }
 	}
-	return .identifier
+	l.consume_ascii_code_units(end - start)
+	if end - start == 1 { return .identifier }
+	if short_token_diagnostics && start < 32 {
+		eprintln('VOX_ASCII_NAME offset=${start} width=${end - start}')
+	}
+	if end - start > 10 { return .identifier }
+	return keyword_from_str(l.source[start..end]) or { TokenType.identifier }
 }
 
 fn (mut l Lexer) lex_token() Token {
 	if !general_token_scan && l.template_states.len == 0 {
-		kind := l.short_token_type()
+		start := u32(l.position - 1)
+		column := l.line_column
+		kind := l.consume_short_token()
 		if kind != .invalid {
-			start := u32(l.position - 1)
-			column := l.line_column
-			l.consume_ascii_code_units(1)
 			l.current_token_type = kind
-			if short_token_diagnostics && start < 32 {
+			width := u32(l.position - 1) - start
+			if short_token_diagnostics && width == 1 && start < 32 {
 				eprintln('VOX_SHORT_TOKEN kind=${kind} offset=${start}')
 			}
-			return Token{token_type: kind, trivia_start: start, value_start: start, value_len: 1,
+			return Token{token_type: kind, trivia_start: start, value_start: start, value_len: width,
 				line_number: l.line_number, line_column: column}
 		}
 	}

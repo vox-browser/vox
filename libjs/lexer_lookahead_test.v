@@ -65,7 +65,10 @@ fn test_lexer_lookahead_respects_regex_reinterpretation_and_comment_mode() {
 }
 
 fn test_short_tokens_match_general_scanner_including_trivia_and_lookahead() {
-	for source in ['(a,b)=>{x:[y];~z}', 'a0;_x;$;xé;a𐐀;y', 'a\r\n b/*c*/;d',
+	for source in ['const abc123=foo.bar;return _x$1', 'instanceof;instanceofx;in;of;async',
+		'longNameé;abc𐐀;abc\x00def', r'varname\u0065;ret\u0075rn', '/foo/gim;abc',
+		'abc\r\nxyz;yield/*a*/let', r'`prefix${identifier}`', 'longerThanAnyKeyword',
+		'(a,b)=>{x:[y];~z}', 'a0;_x;$;xé;a𐐀;y', 'a\r\n b/*c*/;d',
 		r'a\u0062;\u0061;#x', '/a/g;/a/ig;x', r'`a${{x:y}}`', 'a', 'a\x00b'] {
 		units := utf16(source)
 		mut actual := Lexer.new(units, 3, 7)
