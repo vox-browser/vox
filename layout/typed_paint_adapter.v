@@ -4028,7 +4028,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 	mut svg_clip := ?painting.SVGClipVisualData(none)
 	mut svg_mask := ?painting.SVGMaskVisualData(none)
 	text_color = computed.color()
-	mut color_context := paint_color_context_for_box(node, computed, text_color)
+	mut color_context, has_background_layers := box_paint_inputs(node, computed, text_color)
 	mut paint_element := element
 	if paint_element == none && node.is_generated_for_pseudo_element() {
 		paint_element = painted_owner_element(node)
@@ -4059,21 +4059,25 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		border_colors = computed_border_colors(computed)
 		border_color = border_colors.top
 		border_styles = computed_border_styles(computed)
-		layout_radii := paintable_box_border_radii_data(computed, used.border_box_width(), used.border_box_height())
-		radius_context := css.LengthResolutionContext.for_computed_properties(computed)
-		raw_radii := if computed.has_noninitial_border_radii() && radius_context.use_chromium_geometry {
-			snapped := pixel_snapped_layout_rect_at_scale(LayoutRect{border_box_bounds.x,
-				border_box_bounds.y, border_box_bounds.width, border_box_bounds.height}, chromium_paint_pixel_scale(voidptr(node)))
-			chromium_paintable_box_border_radii_constrained(computed, radius_context,
-				used.border_box_width(), used.border_box_height(), f32(snapped.width), f32(snapped.height))
-		} else {
-			layout_radii
+		if retain_empty_paint_inputs || computed.has_noninitial_border_radii() {
+			layout_radii := paintable_box_border_radii_data(computed, used.border_box_width(), used.border_box_height())
+			radius_context := css.LengthResolutionContext.for_computed_properties(computed)
+			raw_radii := if computed.has_noninitial_border_radii() && radius_context.use_chromium_geometry {
+				snapped := pixel_snapped_layout_rect_at_scale(LayoutRect{border_box_bounds.x,
+					border_box_bounds.y, border_box_bounds.width, border_box_bounds.height}, chromium_paint_pixel_scale(voidptr(node)))
+				chromium_paintable_box_border_radii_constrained(computed, radius_context,
+					used.border_box_width(), used.border_box_height(), f32(snapped.width), f32(snapped.height))
+			} else {
+				layout_radii
+			}
+			border_radii = paintable_box_normalized_border_radii_data(raw_radii, computed, .no)
+			// The overflow clip keeps the unsnapped rect, so it keeps the radii
+			// constrained against that rect: an elliptical avatar stays an oval.
+			overflow_clip_radii = paintable_box_normalized_border_radii_data(layout_radii, computed, .no)
+			border_radius = border_radii.top_left.x
+		} else if !has_background_layers {
+			report_empty_paint_inputs(node)
 		}
-		border_radii = paintable_box_normalized_border_radii_data(raw_radii, computed, .no)
-		// The overflow clip keeps the unsnapped rect, so it keeps the radii
-		// constrained against that rect: an elliptical avatar stays an oval.
-		overflow_clip_radii = paintable_box_normalized_border_radii_data(layout_radii, computed, .no)
-		border_radius = border_radii.top_left.x
 		if outline := paintable_box_outline_data(computed) {
 			outline_width = outline.top.width
 			outline_style = outline.top.line_style
@@ -4090,8 +4094,10 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		if shadows.len > 0 {
 			shadow = shadows[0]
 		}
-		background_gradient = computed_background_gradient(computed, used.border_box_width().to_double(), used.border_box_height().to_double(), color_context)
-		background_images = computed_background_image_layers(node, styled_element, computed, color_context)
+		if has_background_layers {
+			background_gradient = computed_background_gradient(computed, used.border_box_width().to_double(), used.border_box_height().to_double(), color_context)
+			background_images = computed_background_image_layers(node, styled_element, computed, color_context)
+		}
 		if positioned {
 			if computed_z_index := computed.z_index() {
 				z_index = computed_z_index
