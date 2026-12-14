@@ -3122,3 +3122,63 @@ passing and unchanged inline-node, ordered-list and text-decorations
 differences of 6106, 2345 and 9976 pixels. Commands, pins and results
 are local in `docs/performance/github-libjs-20261215-0020.json` and
 `docs/performance/github-libjs-20261215-0027.json`.
+
+## Fixed image size snapshots, 2026-12-15
+
+Change `17999cf6f` refreshes the committed per-node natural size after
+a successful fixed-geometry raster repaint. Previously, two SVG icon
+completions could trigger a layout that rediscovered 16 already painted
+avatars as dirty. The aggregate size signature, explicit invalidations
+and SVG layout path are unchanged.
+
+Guarded V 0.5.3 `837e39b` builds with `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache` and runs of
+`layout/image_contents_repaint_test.v` exited zero under default GC and
+`-gc none`, both with and without `VOX_DISABLE_FIXED_IMAGE_SNAPSHOT_REFRESH=1`.
+The second compile included an explicit missing-map-entry check added
+after the first compiler warning. Production `e308dddf8499a687` used
+33 parallel C units with `-prod`. Its dirty checkout receipt verified
+the same build inputs at `17999cf6f` as at build start.
+
+Three alternating diagnostic pairs on manifest `d420582bd13144bc`
+refreshed 16 images each. Last-pass origins fell from 17 to 2 and the
+pass used 225, 225 and 223 million instructions versus 873, 875 and
+874 million. Separate instrumented launches saw only 229 versus 252
+million on that pass. These costs depend on scheduling. LibJS executed
+through generations 1122 and 1118 with no JavaScriptCore context and
+zero native cache hits.
+
+Seven alternating unprofiled pairs used `tools/measure_load_parallelism.py`,
+windowed LibJS, fresh private profiles and HTTP caches, OS caches retained,
+33-row and Sponsor readiness, and fresh launch through 2× PNG. Refresh
+ran first in odd pairs.
+
+| Snapshot refresh | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Enabled | 4935, 4373, 4527, 5039, 4769, 4950, 5080 | 4935 | 33703933253 |
+| Disabled | 5070, 5167, 5063, 4966, 5102, 4787, 4911 | 5063 | 33674733845 |
+
+All 14 captures matched `f8113a9e15ab444a`. Browser, driver and guard
+exits were zero. Median time fell 2.53%, with regressions in pairs 4,
+6 and 7. Median process CPU rose from 5212 to 5226 ms. Load ranged
+from 83.7 to 104.7 on 18 CPUs and request counts varied from 163 to
+164. The whole-launch improvement remains uncertain.
+
+The seven-pair `tools/github_hydrated_render.py` run stopped in pair
+one at 1024×768, windowed 1× with one second settle. Vox took 4885 ms
+through audit and exit, Brave 3123 ms through CDP PNG delivery before
+audit and exit. Observed process-tree instruction lower bounds were
+31,769,133,129 and 21,663,295,359 respectively, each missing one final
+sample. Both content audits passed, with 62,776 and 76,857 pixels
+different from the respective unchanged references. Vox exited zero.
+Brave's teardown watchdog expired and Brave exited 2. Driver and guard
+exited 1. No retry or acceptance.
+
+Fresh live GitHub ran LibJS generation 1013 with 81 modules, no
+JavaScriptCore context, zero native cache hits and no reported errors.
+It showed 35 rows, 56 commit links, latest commit and README. Browser
+and guard exited zero. Same-size SVG replacement passed pixel-exactly.
+Smoke exited 1 with 8/11 passing and the same inline-node, ordered-list
+and text-decorations differences of 6106, 2345 and 9976 pixels.
+Commands, pins, diagnostics and attempts are local in
+`docs/performance/github-libjs-20261215-0035.json`.
