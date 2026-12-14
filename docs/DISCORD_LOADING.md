@@ -2991,3 +2991,49 @@ Chrome for Testing 159.0.8154.6 won 13/14 browser pairs with pooled median
 message bodies with three distinct PNGs in A and two in B. All 77 Vox
 document crops including the three sampling launches matched the existing
 reference. Tests, samplers, captures, drivers and memory guards exited zero.
+
+## Inherited initial values, December 15
+
+Commit `da590d825` keeps the inheritance bit and skips redundant writes
+when the parent holds the child's immutable initial pointer. Explicit
+declarations, animated parents, inherited computation and font dependencies
+keep the general path. Guarded preallocation tests with arena poisoning
+passed for computed_property_schedule (both paths) and logical_context_deferred.
+
+The production parallel C receipt had dirty verified HEAD `5c5f45162`,
+build inputs `052c500c8041e7bc17783b5d8823f268cb78b541ad31ee4b14433bb676f90a7c`
+and executable `b1a3ab85afd5398c3af9204d9ebdb33ab054689e3c3ea529277eff0b7fbd3fc7`.
+Library, Chrome, chat and resource hashes above were unchanged. Both guarded
+groups used tools/measure_discord_chat.py capture and identity checks around
+every launch. Each began with two VOX_TRACE_INHERITED_DEFAULTS launches
+(178,322 skips enabled, zero with VOX_RETAIN_GENERAL_INHERITED_DEFAULTS=1)
+and four separate thread profiles. The 3,142 style_computed_properties
+scopes used 1,097,397,818 / 1,095,703,816 / 1,095,916,051 / 1,094,322,969
+instructions in controls and 1,063,404,420 / 1,069,431,660 / 1,066,445,652 /
+1,069,637,431 with reuse, down 2.61% on average.
+
+Uninstrumented fresh launch to PNG modification in ms, saved chat at
+1280×800 1×, scripts disabled, unavailable loopback SOCKS, fresh profiles
+and browser caches, OS caches retained. Pairs alternated, beginning with
+control and Vox in A and reversing both in B.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A control | 4287, 3121, 3270, 3192, 3356, 3991, 3163, 2613, 2954, 2662, 2541, 2256 | 3142 |
+| A reuse | 2768, 3253, 3274, 3127, 2942, 3217, 3500, 3032, 3000, 3042, 2209, 2091 | 3037 |
+| A Vox | 2513, 3013, 2496, 2520, 2766, 2593, 2416 | 2520 |
+| A Chrome | 2119, 1601, 1619, 1475, 1493, 1489, 1424 | 1493 |
+| B control | 3446, 3196, 3142, 2706, 2495, 2402, 2376, 2242, 2105, 2061, 3298, 3549 | 2600.5 |
+| B reuse | 3435, 2923, 2878, 2499, 2280, 2370, 2440, 2209, 2349, 2575, 2617, 3413 | 2537 |
+| B Vox | 2557, 2825, 2722, 2659, 3207, 3207, 2541 | 2722 |
+| B Chrome | 2422, 1654, 1778, 1608, 1744, 1890, 1401 | 1744 |
+
+Reuse won 15/24, median paired saving 49 ms, mean 124.2 ms, worst
+regression 514 ms. Pooled control and reuse medians were 3037.5 and
+2900.5 ms. One-minute loads ranged from 128.25 to 159.41 in A and 79.60
+to 103.54 in B on 18 logical CPUs. Contention prevents attributing the
+timing difference confidently to reuse. Chrome for Testing 159.0.8154.6
+won 14/14 with median 1613.5 ms versus Vox 2626 ms. Chrome reported
+723 sheets and 20 message bodies throughout, with three distinct PNGs
+per group. All 75 Vox crops including the preliminary profile matched the
+existing reference. Captures, drivers and guards exited zero.
