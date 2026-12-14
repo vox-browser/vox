@@ -876,8 +876,7 @@ fn paintable_box_hit_test_continuation(node &Node) i64 {
 	return i64(element.as_node().unique_id())
 }
 
-fn resolved_paintable_box_corner_radius(values &css.ComputedValues, radius css.BorderRadiusData, width CSSPixels, height CSSPixels) PaintableBoxPixelCornerRadius {
-	context := css.LengthResolutionContext.for_computed_properties(values)
+fn resolved_paintable_box_corner_radius(context css.LengthResolutionContext, radius css.BorderRadiusData, width CSSPixels, height CSSPixels) PaintableBoxPixelCornerRadius {
 	return PaintableBoxPixelCornerRadius{
 		horizontal: radius.horizontal_radius.to_px(context, width)
 		vertical: radius.vertical_radius.to_px(context, height)
@@ -904,14 +903,56 @@ fn paintable_box_border_radii_data(computed &css.ComputedValues, width CSSPixels
 		return BoxRadii{}
 	}
 	context := css.LengthResolutionContext.for_computed_properties(computed)
+	return border_radii_with_context(computed, context, width, height)
+}
+
+const retain_radius_contexts = os.getenv('VOX_RETAIN_RADIUS_CONTEXTS') == '1'
+const radius_context_diagnostics = os.getenv('VOX_RADIUS_CONTEXT_DIAGNOSTICS') == '1'
+
+__global skipped_radius_contexts u64
+
+// The overflow clip keeps the layout bounds. Chromium constrains the painted
+// corners against the snapped bounds, still using layout dimensions for %.
+fn projected_border_radii(node &Node, computed &css.ComputedValues, used &UsedValues,
+	bounds painting.Rect) (BoxRadii, BoxRadii) {
+	if !retain_radius_contexts && !computed.has_noninitial_border_radii() {
+		if radius_context_diagnostics {
+			count := stdatomic.add_u64(&skipped_radius_contexts, 1)
+			if count % 1000 == 0 { eprintln('Vox square corners: ${count}') }
+		}
+		return BoxRadii{}, BoxRadii{}
+	}
+	width := used.border_box_width()
+	height := used.border_box_height()
+	context := css.LengthResolutionContext.for_computed_properties(computed)
+	layout_radii := if retain_radius_contexts {
+		paintable_box_border_radii_data(computed, width, height)
+	} else {
+		border_radii_with_context(computed, context, width, height)
+	}
+	if !context.use_chromium_geometry || (retain_radius_contexts && !computed.has_noninitial_border_radii()) {
+		return layout_radii, layout_radii
+	}
+	snapped := pixel_snapped_layout_rect_at_scale(LayoutRect{bounds.x, bounds.y, bounds.width,
+		bounds.height}, chromium_paint_pixel_scale(voidptr(node)))
+	if !retain_radius_contexts && snapped.width == bounds.width && snapped.height == bounds.height {
+		return layout_radii, layout_radii
+	}
+	paint_radii := chromium_paintable_box_border_radii_constrained(computed, context,
+		width, height, f32(snapped.width), f32(snapped.height))
+	return paint_radii, layout_radii
+}
+
+fn border_radii_with_context(computed &css.ComputedValues, context css.LengthResolutionContext,
+	width CSSPixels, height CSSPixels) BoxRadii {
 	if context.use_chromium_geometry {
 		return chromium_paintable_box_border_radii(computed, context, width, height)
 	}
 
-	mut top_left := resolved_paintable_box_corner_radius(computed, computed.border_top_left_radius(), width, height)
-	mut top_right := resolved_paintable_box_corner_radius(computed, computed.border_top_right_radius(), width, height)
-	mut bottom_right := resolved_paintable_box_corner_radius(computed, computed.border_bottom_right_radius(), width, height)
-	mut bottom_left := resolved_paintable_box_corner_radius(computed, computed.border_bottom_left_radius(), width, height)
+	mut top_left := resolved_paintable_box_corner_radius(context, computed.border_top_left_radius(), width, height)
+	mut top_right := resolved_paintable_box_corner_radius(context, computed.border_top_right_radius(), width, height)
+	mut bottom_right := resolved_paintable_box_corner_radius(context, computed.border_bottom_right_radius(), width, height)
+	mut bottom_left := resolved_paintable_box_corner_radius(context, computed.border_bottom_left_radius(), width, height)
 
 	border_width := if width.raw_value() > 0 { width } else { CSSPixels.new(0) }
 	border_height := if height.raw_value() > 0 { height } else { CSSPixels.new(0) }
@@ -4107,20 +4148,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		border_colors = computed_border_colors(computed)
 		border_color = border_colors.top
 		border_styles = computed_border_styles(computed)
-		layout_radii := paintable_box_border_radii_data(computed, used.border_box_width(), used.border_box_height())
-		radius_context := css.LengthResolutionContext.for_computed_properties(computed)
-		raw_radii := if computed.has_noninitial_border_radii() && radius_context.use_chromium_geometry {
-			snapped := pixel_snapped_layout_rect_at_scale(LayoutRect{border_box_bounds.x,
-				border_box_bounds.y, border_box_bounds.width, border_box_bounds.height}, chromium_paint_pixel_scale(voidptr(node)))
-			chromium_paintable_box_border_radii_constrained(computed, radius_context,
-				used.border_box_width(), used.border_box_height(), f32(snapped.width), f32(snapped.height))
-		} else {
-			layout_radii
-		}
-		border_radii = paintable_box_normalized_border_radii_data(raw_radii, computed, .no)
-		// The overflow clip keeps the unsnapped rect, so it keeps the radii
-		// constrained against that rect: an elliptical avatar stays an oval.
-		overflow_clip_radii = paintable_box_normalized_border_radii_data(layout_radii, computed, .no)
+		border_radii, overflow_clip_radii = projected_border_radii(node, computed, used, border_box_bounds)
 		border_radius = border_radii.top_left.x
 		if outline := paintable_box_outline_data(computed) {
 			outline_width = outline.top.width
