@@ -1434,3 +1434,62 @@ each time, with three distinct PNGs. All 61 Vox document crops matched
 the prior Vox reference. All benchmark browser, driver and guard exits
 were zero. These static results leave live performance and ad blocking
 unverified.
+
+## Inherited font metrics, 2026-12-14
+
+A 1 ms sample of the previous parallel build (`04d9f7b8b376` above)
+showed repeated font metric work in property context construction.
+One of six diagnostic launches produced a usable sample. The new
+path (`a7e355b29`) retrieves inherited metrics and their viewport
+dependency together and skips constructing a parent length context
+whose metrics, query cache and subject were overwritten.
+
+The staged compiler with `-memory-limit 10G -enable-globals -prealloc
+-gc none -d vox_js_heap -cc clang` and arena poisoning passed
+`computation_context_on_demand` on both paths, `length_resolution`
+and `scalar_font_computation`. A preliminary test that wrote into an
+already published style faulted on both paths (138). The regression
+instead uses a viewport-relative font size and checks the computed
+metrics of a child and its pseudo-element.
+
+The dirty parallel production build at `a7e355b29` pinned executable
+`acf3f30705e5b4daea1407da4ccd36e68cf09cfb04e232c55a0ba5d0afb23847`
+and inputs
+`1dc347a01ab356bc1bddfc1b7585e0be908de0ba4580ae902e7af8ec1af46258`.
+The trace recorded 1,274 direct parent metric lookups. The same-binary
+control (`VOX_RETAIN_FONT_PARENT_CONTEXT=1`) restores parent context
+construction. Both paths share the consolidated inheritance lookup.
+Four instrumented captures followed the trace.
+
+| Path in order | Recursive style instructions | Through capture encoding |
+| --- | ---: | ---: |
+| Control | 2416707818 | 10393644896 |
+| Direct | 2432022775 | 10238605684 |
+| Direct | 2418754295 | 10239983623 |
+| Control | 2420032510 | 10361952376 |
+
+Recursive style costs overlapped. The lower through-encoding counts
+cannot be attributed to faster style computation alone.
+
+Guarded calls to `tools/measure_discord_chat.py`'s capture helper used
+the same saved files, library and Chrome hashes above, disabled author
+scripts, fresh profiles and browser caches, retained OS caches, offline
+loopback SOCKS and a 1280×800 viewport at 1×. Uninstrumented launch
+through PNG modification times include Vox chrome. Launch order
+alternated starting with control, then with Vox for the browser pairs.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Control | 927, 1108, 1017, 1183, 1199, 1071, 1011, 1181, 1158, 957, 995, 1027 | 1049 |
+| Direct | 1060, 1151, 896, 998, 1130, 1039, 983, 1110, 1032, 965, 1155, 1071 | 1049.5 |
+| Vox | 975, 1075, 1034, 1044, 1045, 1358, 1244 | 1045 |
+| Chrome 159.0.8154.6 | 1107, 830, 827, 702, 877, 956, 972 | 877 |
+
+On 18 CPUs, one-minute load ranged from 10.99 to 12.77 for controls
+and 10.75 to 11.65 for browser comparisons. Direct lookup won seven
+of twelve pairs with a median paired saving of 30 ms, mean 20.33 ms
+and worst regression of 160 ms. The nearly identical batch medians
+leave elapsed improvement unresolved. Chrome won six pairs with 723
+sheets and 20 message bodies each time and three distinct PNGs.
+All 42 Vox document crops matched the reference. Benchmark browser,
+driver and guard exits were zero. This measures the static export only.
