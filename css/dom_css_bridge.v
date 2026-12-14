@@ -714,15 +714,19 @@ pub fn parse_owner_style_sheet_text(document &dom.Document, css_text string, loc
 	return parse_css_style_sheet_for_owner_node(document, css_text, location)
 }
 
+fn parse_css_style_sheet_for_owner_node(document &dom.Document, css_text string, location string) &CSSStyleSheet {
+	return parse_owner_sheet(document, css_text, location, css_text.len >= 16_384)
+}
+
 // Load imports before the sheet joins its style sheet list so imported fonts,
 // layers and style rules participate in the owner's initial invalidation.
 // Like local imports, the embedding browser's remote loader is synchronous.
-fn parse_css_style_sheet_for_owner_node(document &dom.Document, css_text string, location string) &CSSStyleSheet {
+fn parse_owner_sheet(document &dom.Document, css_text string, location string, defer_declarations bool) &CSSStyleSheet {
 	phase_mark := platform.arena_phase_begin()
 	defer {
 		platform.arena_phase_end('css_parse', phase_mark)
 	}
-	mut sheet := parse_css_stylesheet_in_workspace(ParsingParams{document: document}, css_text, location, none, css_text.len >= 16_384)
+	mut sheet := parse_css_stylesheet_in_workspace(ParsingParams{document: document}, css_text, location, none, defer_declarations)
 	sheet.base.type_string = 'text/css'
 	mut active_urls := map[string]bool{}
 	active_urls[location] = true
@@ -798,7 +802,10 @@ pub fn install_link_style_sheet_with_base(owner &dom.HTMLLinkElement, css_text s
 	mut scope := css_style_scope_for_scope_node(scope_node)
 	mut list := scope.style_sheet_list()
 	resource_base_url := base_url or { location }
-	mut sheet := parse_css_style_sheet_for_owner_node(element.document(), decode_stylesheet_response_text(css_text, false), resource_base_url)
+	// Linked CSS can be split across hundreds of small bundles. Parse selectors
+	// up front and leave unused style declarations lazy regardless of file size.
+	mut sheet := parse_owner_sheet(element.document(), decode_stylesheet_response_text(css_text,
+		false), resource_base_url, true)
 	sheet.base.location = location
 	sheet.set_base_url(base_url)
 	// Cache-only synchronization has no CORS response to approve. A Fetch

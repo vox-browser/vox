@@ -154,3 +154,17 @@ fn test_native_declarations_materialize_in_the_stylesheet_owner_on_first_access(
 		owner.finish()
 	}
 }
+
+fn test_small_linked_sheet_defers_unmatched_declarations_until_cssom_read() {
+	mut document := dom.Document.create(dom.URL{ value: 'https://example.test/' })
+	defer { document.finalize() }
+	link := document.create_element_ns(dom.namespace_html_uri, 'link')!
+	sheet := install_link_style_sheet(unsafe { &dom.HTMLLinkElement(link) },
+		'.unused { height: 7px } .target { width: 17px }', 'https://example.test/a.css', false)
+	unused := sheet.rules.rules[0].declaration() or { panic('missing unused declaration') }
+	target := sheet.rules.rules[1].declaration() or { panic('missing target declaration') }
+	assert target.deferred_declarations_ != none
+	assert target.get_property_value('width') == '17px'
+	assert target.deferred_declarations_ == none
+	assert unused.deferred_declarations_ != none
+}
