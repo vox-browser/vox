@@ -58,7 +58,9 @@ mut:
 const browser_window_owner = &BrowserWindowOwner{}
 
 fn browser_window_state_enabled(options LaunchOptions, arguments []string) bool {
-	if options.screenshot != '' || options.headless_smoke || options.headless_layout_tree || options.restore_tab != '' {
+	// A private window must not leave its geometry (or anything else) in the
+	// profile when it closes.
+	if options.private || options.screenshot != '' || options.headless_smoke || options.headless_layout_tree || options.restore_tab != '' {
 		return false
 	}
 	for argument in arguments {

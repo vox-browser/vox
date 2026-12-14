@@ -165,6 +165,7 @@ fn (mut app BrowserApp) activate_tab_chrome(action string) {
 			mut tab := &BrowserApp{
 				application:                    app.application
 				seed_optimized_bookmarks:       current.seed_optimized_bookmarks
+				private:                        app.private
 				tabs:                           app.tabs
 				zoom_levels:                    current.zoom_levels
 				browsing_history:               current.browsing_history
@@ -421,6 +422,7 @@ fn browser_tab_shortcut(key gg.KeyCode, modifier gg.Modifier) string {
 	if modifier.has(.ctrl) && key == .tab {
 		return if modifier.has(.shift) { 'tab-previous' } else { 'tab-next' }
 	}
+	if command && modifier.has(.shift) && key == .n { return 'private-window' }
 	if modifier.has(.super) && modifier.has(.shift) {
 		if key == .left_bracket { return 'tab-previous' }
 		if key == .right_bracket { return 'tab-next' }

@@ -110,6 +110,13 @@ fn test_closing_a_tab_window_does_not_wait_for_a_frame() {
 	assert !macos.msg_bool(window, 'isVisible')
 }
 
+fn test_private_window_process_launch() {
+	pool := macos.autorelease_pool_new()
+	defer { macos.release(pool) }
+	assert open_private_window('/usr/bin/true')
+	assert !open_private_window('/nonexistent/vox')
+}
+
 fn test_detached_tab_process_launch() {
 	pool := macos.autorelease_pool_new()
 	defer { macos.release(pool) }

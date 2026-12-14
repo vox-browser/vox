@@ -509,6 +509,9 @@ mut:
 	suppress_next_key_for_chrome bool
 	suppress_next_character_for_chrome bool
 	restore_tab_path string
+	// private keeps this window out of the profile: no history writes and an
+	// in-memory cookie jar. Settings and bookmarks stay shared.
+	private bool
 	platform_pointer_buttons u32
 	pending_tab_link ?string
 	platform_pointer_modifiers u32
@@ -537,6 +540,11 @@ mut:
 	screenshot_viewport_height int
 	screenshot_scroll_y        int
 	auto_open_devtools         bool
+	// private keeps the window's cookies in memory and stops history writes.
+	private                    bool
+	// private_window starts a new private window instead of joining the tab
+	// group inherited from the launching process.
+	private_window             bool
 	width                      int = initial_width
 	height                     int = initial_height
 }
@@ -718,6 +726,11 @@ fn parse_launch_options(arguments []string) !LaunchOptions {
 			options.headless_smoke = true
 		} else if argument == '--auto-open-devtools-for-tabs' {
 			options.auto_open_devtools = true
+		} else if argument == '--private' {
+			options.private = true
+		} else if argument == '--private-window' {
+			options.private = true
+			options.private_window = true
 		} else if argument == '--enable-javascript' {
 			options.script_policy = .enabled
 		} else if argument == '--disable-javascript' {
@@ -8702,7 +8715,11 @@ fn (mut app BrowserApp) handle_key(key gg.KeyCode, modifier gg.Modifier) {
 	}
 	tab_action := browser_tab_shortcut(key, modifier)
 	if tab_action != '' {
-		app.activate_tab_chrome(tab_action)
+		if tab_action == 'private-window' {
+			app.open_private_window()
+		} else {
+			app.activate_tab_chrome(tab_action)
+		}
 		return
 	}
 	if is_browser_debug_shortcut(key, modifier) {
@@ -8836,9 +8853,21 @@ fn run_browser(arguments []string) {
 		eprintln('Vox: could not load settings: ${err.msg()}')
 		exit(1)
 	}
+	mut options := parse_launch_options(arguments[1..]) or {
+		eprintln('Ladybird V: ${err.msg()}')
+		exit(2)
+	}
+	// A tab spawned by a private window inherits this marker, and a private
+	// window launched from a tab group must not join that group.
+	if os.getenv('VOX_PRIVATE') == '1' { options.private = true }
+	if options.private_window {
+		os.unsetenv('VOX_TAB_GROUP')
+		os.unsetenv('VOX_TAB_ID')
+	}
+	if options.private { os.setenv('VOX_PRIVATE', '1', true) }
 	css.enable_compiled_stylesheets(os.join_path(os.dir(browsersettings.default_path()), 'compiled-css'))
 	adblock.enable_persistent_decisions(os.join_path(os.dir(browsersettings.default_path()), 'adblock-decisions'))
-	browsercookies.initialize(os.join_path(os.dir(browsersettings.default_path()), 'cookies.json')) or {
+	browsercookies.initialize(browser_cookie_profile_path(options.private)) or {
 		eprintln('Vox: could not load cookies: ${err.msg()}')
 		exit(1)
 	}
@@ -8852,10 +8881,6 @@ fn run_browser(arguments []string) {
 	css.install_remote_style_sheet_loader(load_browser_imported_style_sheet)
 	defer { requestserver.close_native_font_fetch_host() }
 	xpath.install_dom_xpath_bridge()
-	mut options := parse_launch_options(arguments[1..]) or {
-		eprintln('Ladybird V: ${err.msg()}')
-		exit(2)
-	}
 	if !options.js_engine_explicit {
 		options.js_engine = browserjs.parse_engine(browsersettings.current().javascript_engine) or { browserjs.Engine.javascriptcore }
 		options.warm_libjs = options.js_engine == .libjs
@@ -8939,6 +8964,7 @@ fn run_browser(arguments []string) {
 		markup: markup
 		seed_optimized_bookmarks: options.screenshot == '' && !options.headless_smoke && !options.headless_layout_tree
 		restore_tab_path: options.restore_tab
+		private: options.private
 		scroll_profile: scroll_profile_from_environment()
 		paint_canvas_culling_disabled: os.getenv('VOX_DISABLE_CANVAS_CULLING') == '1'
 		source_label: source_label

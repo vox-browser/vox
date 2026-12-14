@@ -33,6 +33,7 @@ struct BrowserChromeState {
 	tab_colors             []browsertabs.TabColor
 	selected_tab           int
 	debug                  bool
+	private                bool
 	bookmarks_visible      bool
 	bookmarks_version      u64
 	bookmarks_error        string
@@ -72,6 +73,7 @@ fn browser_chrome_changed_fields(previous BrowserChromeState, next BrowserChrome
 	if previous.tab_favicons != next.tab_favicons { fields << 'tab_favicons' }
 	if previous.tab_loading != next.tab_loading { fields << 'tab_loading' }
 	if previous.selected_tab != next.selected_tab { fields << 'selected_tab' }
+	if previous.private != next.private { fields << 'private' }
 	if previous.memory != next.memory { fields << 'memory' }
 	if previous.ui_version != next.ui_version { fields << 'ui_version' }
 	if previous.devtools != next.devtools { fields << 'devtools' }
@@ -123,7 +125,7 @@ fn (app &BrowserApp) browser_chrome_snapshot_path(resource_url string) string {
 	// Keep previous chrome layouts and debug-only diagnostics out of normal
 	// startup snapshots, while retaining the shared snapshots cache directory.
 	settings := browsersettings.current()
-	return cached_snapshot_path('${resource_url}\nui2-classic-chrome-v6:locale=${browserui.ui_locale()}:build=${browserui.build_timestamp}:custom-titles=${settings.enable_custom_tab_titles}:tab-coloring=${settings.enable_tab_coloring}:${app.chrome_debug}:${app.browser_tab_snapshot_key()}:zoom=${app.page_zoom}:bookmarks=${app.bookmark_bar_visible()}:${if app.bookmarks != unsafe { nil } {
+	return cached_snapshot_path('${resource_url}\nui2-classic-chrome-v6:locale=${browserui.ui_locale()}:build=${browserui.build_timestamp}:custom-titles=${settings.enable_custom_tab_titles}:tab-coloring=${settings.enable_tab_coloring}:private=${app.private}:${app.chrome_debug}:${app.browser_tab_snapshot_key()}:zoom=${app.page_zoom}:bookmarks=${app.bookmark_bar_visible()}:${if app.bookmarks != unsafe { nil } {
 		app.bookmarks.version
 	} else {
 		u64(0)
@@ -169,6 +171,7 @@ fn (app &BrowserApp) browser_chrome_state(width int, height int) BrowserChromeSt
 		forward:                app.can_traverse_history(1)
 		reload:                 app.history_index >= 0
 		debug:                  app.chrome_debug
+		private:                app.private
 		bookmarks_visible:      app.bookmark_bar_visible()
 		bookmarks_version:      if app.bookmarks != unsafe { nil } {
 			app.bookmarks.version
@@ -212,14 +215,17 @@ const address_field_left = 98.0
 const address_field_top = 5.0
 const address_field_height = 20.0
 
-fn browser_address_field_width(window_width int) f64 {
+fn browser_address_field_width(window_width int, private bool) f64 {
 	width := f64(window_width)
-	return if width > 162 { width - 138 } else { 24.0 }
+	// The private indicator sits between the address field and the history
+	// button, so a private window gives it 26px of the address field.
+	reserve := 138 + if private { 26 } else { 0 }
+	return if width > reserve + 24 { width - reserve } else { 24.0 }
 }
 
 fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, bookmarks []ui.Element) []ui.Element {
 	width := f64(chrome.width)
-	address_width := browser_address_field_width(chrome.width)
+	address_width := browser_address_field_width(chrome.width, chrome.private)
 	memory := if chrome.memory != '' { chrome.memory } else { ui.text('memory') }
 	// The toolbar owns its children from construction, including the tab strip
 	// and optional bookmark bar. UI2 Element records are large to copy.
@@ -230,6 +236,9 @@ fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, book
 	children << ui.Element{ ...chrome_navigation_button('reload', '↻', 49, chrome.reload), tooltip: browserui.tr('nav.reload'), accessibility_label: browserui.tr('nav.reload') }
 	children << browserui.address_field(ui.rect(address_field_left, tab_strip_height + address_field_top,
 		address_width, address_field_height), chrome.address)
+	if chrome.private {
+		children << browserui.private_indicator(ui.rect(width - 58, tab_strip_height + 6, 18, 18))
+	}
 	children << ui.Element{
 		...chrome_navigation_button('history', '◷', width - 32, true)
 		text_style:          chrome_history_text_style()
@@ -333,6 +342,7 @@ fn (mut app BrowserApp) activate_browser_chrome(action string) {
 	}
 	match action {
 		'history' { app.open_browser_history() }
+		'private-window' { app.open_private_window() }
 		'devtools-toggle' { app.toggle_devtools() }
 		'devtools-inspect' { app.start_devtools_picker() }
 		'devtools-console' { app.show_devtools_console() }
@@ -363,6 +373,7 @@ fn install_browser_menus() {
 		ui.install_embedded_menus('Vox', [ui.Menu{
 			title: browserui.tr('menu.browser')
 			items: [
+				ui.menu_item_with_shortcut('private-window', browserui.tr('menu.private-window'), 'cmd+shift+n'),
 				ui.menu_item_with_shortcut('settings-open', browserui.tr('menu.settings'), 'cmd+,'),
 				ui.menu_item('extensions-open', browserui.tr('menu.extensions')),
 				ui.menu_item_with_shortcut('history', browserui.tr('menu.history'), 'cmd+y'),

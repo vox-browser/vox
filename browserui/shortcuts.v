@@ -12,6 +12,7 @@ pub fn shortcut(event ui.KeyEvent, editing bool, macos bool) string {
 		return if event.shift { 'tab-previous' } else { 'tab-next' }
 	}
 	if command {
+		if event.shift && event.code == .n { return 'private-window' }
 		if event.code in [.equal, .kp_add, .kp_equal] { return 'zoom-in' }
 		if !event.shift && event.code in [.minus, .kp_subtract] { return 'zoom-out' }
 		if !event.shift && event.code in [._0, .kp_0] { return 'zoom-reset' }
