@@ -1952,31 +1952,16 @@ fn (n &Box) uncontained_auto_content_box_size() css.SizeWithAspectRatio {
 	return n.natural_size()
 }
 
-const probe_absent_natural_ratio = os.getenv('VOX_PROBE_ABSENT_NATURAL_RATIO') == '1'
-const trace_absent_natural_ratio = os.getenv('VOX_TRACE_ABSENT_NATURAL_RATIO') == '1'
-
-// Ordinary boxes only project stored natural dimensions. Projection and
-// containment cannot create a ratio, and select controls only supply lengths.
-// Keep live video metadata, embedded viewports and auto-size overrides on
-// the full sizing path. Recheck the fields on each call as metadata changes.
-fn (n &Box) may_have_natural_ratio() bool {
-	return n.is_replaced_box_ || n.is_navigable_container_viewport_
-		|| n.has_auto_content_box_size_ || n.natural_size_.aspect_ratio != none
-}
-
 // Box::preferred_aspect_ratio(). Size containment suppresses natural metrics,
 // while `auto <ratio>` uses the natural ratio when one exists and falls back
 // to the specified ratio otherwise.
 pub fn (n &Box) preferred_aspect_ratio() ?CSSPixelFraction {
 	computed_aspect_ratio := n.computed_values().aspect_ratio()
-	if computed_aspect_ratio.use_natural_aspect_ratio_if_available {
-		if !probe_absent_natural_ratio && !n.may_have_natural_ratio() {
-			if trace_absent_natural_ratio { eprintln('Vox absent natural ratio') }
-		} else if !unsafe { &Node(n) }.has_size_containment() {
-			auto_size := n.auto_content_box_size()
-			if natural_ratio := auto_size.aspect_ratio {
-				return natural_ratio
-			}
+	if !unsafe { &Node(n) }.has_size_containment()
+		&& computed_aspect_ratio.use_natural_aspect_ratio_if_available {
+		auto_size := n.auto_content_box_size()
+		if natural_ratio := auto_size.aspect_ratio {
+			return natural_ratio
 		}
 	}
 	ratio := computed_aspect_ratio.preferred_ratio or { return none }
