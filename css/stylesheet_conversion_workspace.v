@@ -294,6 +294,46 @@ fn pack_deferred_property_source(name string, text string, important Important) 
 	}
 }
 
+const separate_custom_token_buffers = os.getenv('VOX_SEPARATE_CUSTOM_TOKEN_BUFFERS') == '1'
+const custom_token_buffer_diagnostics = os.getenv('VOX_CUSTOM_TOKEN_BUFFER_DIAGNOSTICS') == '1'
+
+// A deferred block owns all its spellings through conversion. Reuse the
+// numeric input tables and token vector for its short ASCII custom values.
+// The component builder copies tokens, and write_style_declaration exports
+// the resulting trees before this scratch scope retires.
+struct DeferredCustomTokens {
+mut:
+	points  []u32
+	offsets []int
+	tokens  []Token
+}
+
+fn (mut buffer DeferredCustomTokens) parse(text string) []ComponentValue {
+	if text.len > 256 || !css_input_is_ascii(text) || css_input_needs_filtering(text) {
+		return parse_component_values_for_value_logic(text)
+	}
+	if buffer.points.len == 0 {
+		buffer.points = []u32{len: 256}
+		buffer.offsets = []int{len: 256, init: index}
+	}
+	for i, byte in text {
+		buffer.points[i] = u32(byte)
+	}
+	mut tokenizer := Tokenizer{
+		decoded_input: text
+		borrow_source_spelling: !disable_borrowed_token_spelling
+		input_arena: TokenizerInputArena{
+			code_points: buffer.points.data
+			byte_offsets: buffer.offsets.data
+			len: text.len
+		}
+	}
+	buffer.tokens.clear()
+	tokenizer.tokenize_into(mut buffer.tokens)
+	mut state := ValueLogicTokenIndex{}
+	return consume_component_value_list_for_value_logic(buffer.tokens, mut state, .end_of_file)
+}
+
 fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredPropertySource,
 	mut target CSSStyleProperties) {
 	scratch := platform.begin_thread_scratch('deferred declaration input')
@@ -304,16 +344,27 @@ fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredP
 	mut parsed_values := []?StyleValue{len: if use_cached_values { sources.len } else { 0 }, init: none}
 	params := parser.parsing_params()
 	mut declarations := []Declaration{cap: sources.len}
+	mut buffer := DeferredCustomTokens{}
+	reuse_tokens := !separate_custom_token_buffers && sources.len >= 32
 	for index, source in sources {
 		name := source.name()
 		text := source.text()
 		if use_cached_values { parsed_values[index] = parse_simple_source_declaration(params, name, text) }
 		declarations << Declaration{
 			name: name
-			value: if use_cached_values && parsed_values[index] != none { []ComponentValue{} } else { parse_component_values_for_value_logic(text) }
+			value: if use_cached_values && parsed_values[index] != none {
+				[]ComponentValue{}
+			} else if reuse_tokens && is_a_custom_property_name_string(name) {
+				buffer.parse(text)
+			} else {
+				parse_component_values_for_value_logic(text)
+			}
 			important: source.important
 			original_value_text: text
 		}
+	}
+	if custom_token_buffer_diagnostics && buffer.points.len != 0 {
+		eprintln('Vox custom token buffer: declarations=${sources.len} capacity=${buffer.tokens.cap}')
 	}
 	scratch.leave()
 	parser.raw_rules_transient = true

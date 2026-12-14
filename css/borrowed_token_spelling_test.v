@@ -59,3 +59,41 @@ fn test_borrowed_stylesheet_preludes_and_spelling_keep_cssom_values_after_conver
 		assert actual.rules.rules[0].css_text() == expected.rules.rules[0].css_text()
 	}
 }
+
+fn test_deferred_custom_tokens_keep_earlier_components_after_buffer_reuse() {
+	inputs := ['0 calc(var(--saturation-factor, 1)*85.556%) 64.706%', 'a/**/b', '',
+		'var(--name, [a b])', '1px !important', 'x'.repeat(256), 'a'.repeat(257),
+		'β😀', 'a\r\nb', 'c\fd', 'x\x00y', 'url("test.png")', 'var(--unclosed', r'\41 b']
+	mut buffer := DeferredCustomTokens{}
+	mut values := [][]ComponentValue{}
+	for input in inputs {
+		values << buffer.parse(input)
+	}
+	for index, input in inputs {
+		expected := parse_component_values_for_value_logic(input)
+		assert values[index].len == expected.len
+		for i, value in expected {
+			assert_borrowed_spelling_components_equal(values[index][i], value)
+		}
+	}
+}
+
+fn test_deferred_custom_block_exports_values_before_scratch_retirement() {
+	mut parser := RuleSelectorParser{}
+	mut properties := CSSStyleProperties{}
+	mut sources := []DeferredPropertySource{}
+	for i in 0 .. 48 {
+		sources << pack_deferred_property_source('--tone-${i}', 'calc(var(--base, 1) * ${i}%)', .no)
+	}
+	sources << pack_deferred_property_source('height', '12px', .no)
+	sources << pack_deferred_property_source('--tone-0', 'red', .yes)
+	sources << pack_deferred_property_source('--tone-0', 'blue', .no)
+	parser.write_source_declarations(sources, mut properties)
+	gc_collect()
+	assert properties.get_property_value('height') == '12px'
+	assert properties.get_property_value('--tone-0') == 'red'
+	assert properties.get_property_priority('--tone-0') == 'important'
+	for i in 1 .. 48 {
+		assert properties.get_property_value('--tone-${i}') == 'calc(var(--base, 1) * ${i}%)'
+	}
+}

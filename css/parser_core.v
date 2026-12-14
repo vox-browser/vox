@@ -942,6 +942,11 @@ fn Tokenizer.new(decoded_input string) Tokenizer {
 
 fn (mut tokenizer Tokenizer) tokenize_all() []Token {
 	mut tokens := []Token{}
+	tokenizer.tokenize_into(mut tokens)
+	return tokens
+}
+
+fn (mut tokenizer Tokenizer) tokenize_into(mut tokens []Token) {
 	for {
 		if tokens.len % 256 == 0 { platform.cooperative_work_checkpoint() }
 		token_start := tokenizer.position
@@ -950,10 +955,9 @@ fn (mut tokenizer Tokenizer) tokenize_all() []Token {
 		tokens << token
 
 		if token.is(.end_of_file) {
-			return tokens
+			return
 		}
 	}
-	return tokens
 }
 
 pub fn Tokenizer.create_eof_token() Token {
