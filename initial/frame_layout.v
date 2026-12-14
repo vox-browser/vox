@@ -76,6 +76,7 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 		}
 	}
 	if app.initial_script_layout_deadline_ns == 0 {
+		app.prepare_discussion_viewport(css_width, css_height)
 		app.prepare_initial_fonts_and_background()
 		if !app.initial_text_fonts_are_loading() {
 			app.relayout(width, height)

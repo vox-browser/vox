@@ -1429,7 +1429,9 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	}
 	child_snapshot := layout_tree_children_for_element(element)
 	defer { child_snapshot.storage.finish() }
+	boundary := document.initial_row_boundary()
 	for child_node in child_snapshot.children {
+		if voidptr(child_node) == voidptr(boundary) { break }
 		// Textarea light-DOM text initializes its value; rendering traverses the
 		// UA-internal shadow tree instead.
 		if element.is_html_element() && element.local_name() in ['textarea', 'select', 'details']

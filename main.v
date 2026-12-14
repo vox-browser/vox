@@ -3830,6 +3830,8 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 		if app.initial_layout_waits_for_script(time.sys_mono_now()) { return }
 		app.initial_script_layout_deadline_ns = 0
 	}
+	app.prepare_discussion_viewport(f64(window_width) / app.page_zoom,
+		f64(window_height - app.chrome_height()) / app.page_zoom)
 	if app.initial_layout_pending && app.screenshot_path != '' && app.document != unsafe { nil }
 		&& !app.document.layout_is_up_to_date() && !app.initial_text_fonts_are_loading() {
 		// Loaded metrics can change font selection in the already computed
@@ -3897,6 +3899,12 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 	layout.enable_native_static_svg_backgrounds(app.document)
 	app.prime_initial_paint_resources(f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
 	app.root_box = layout.layout_document_typed_in_viewport(app.document, f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
+	if !layout.initial_rows_cover_viewport(app.document) {
+		if discussion_layout_diagnostics { eprintln('Vox discussion: insufficient row coverage') }
+		app.document.finish_initial_rows()
+		app.root_box = layout.layout_document_typed_in_viewport(app.document,
+			f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
+	}
 	previous_storage := app.paint_tree_storage
 	app.paint_tree_storage = layout.retain_document_paint_tree(app.document)
 	layout.release_paint_tree(previous_storage)
@@ -4401,6 +4409,13 @@ fn (mut app BrowserApp) scroll_by(delta f64, window_height int) {
 }
 
 fn (mut app BrowserApp) set_scroll_y(requested f64, window_height int) {
+	// A jump can arrive between first paint and the next frame. Compute
+	// the real scroll range before clamping it to the document height.
+	if requested != 0 && app.document != unsafe { nil } && app.document.finish_initial_rows() {
+		app.document.update_layout(.window_scroll)
+		app.adopt_current_document_geometry()
+		app.paint_commands_pending = true
+	}
 	maximum := app.maximum_scroll(window_height)
 	mut used := clamp(requested, 0.0, maximum)
 	// Chromium snaps the root scroller's offset to physical pixels. Precise
@@ -8360,6 +8375,11 @@ fn (mut app BrowserApp) draw() {
 		app.stage_native_document_submission(submission_claim)
 	}
 	painted_document = !blank_canvas
+	if paint_document && painted_document && app.document != unsafe { nil }
+		&& app.document.did_paint_initial_rows() {
+		if discussion_layout_diagnostics { eprintln('Vox discussion: initial viewport painted') }
+		request_browser_frame()
+	}
 	app.finish_scroll_profile_frame()
 	processmetrics.instruction_checkpoint('frame_complete')
 	css.report_diagnostic_instruction_scopes()

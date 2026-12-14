@@ -2274,8 +2274,10 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
 		}
 
 		mut child := node.first_child()
+		boundary := node.document().initial_row_boundary()
 		for {
 			current := child or { break }
+			if voidptr(current) == voidptr(boundary) { break }
 			is_prioritized_body := if body := prioritized_body { voidptr(current) == voidptr(body.as_node()) } else { false }
 			if !is_prioritized_body && (needs_full_style_update || current.needs_style_update()
 				|| children_need_inherited_style_update || current.child_needs_style_update()

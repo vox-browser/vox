@@ -5446,6 +5446,10 @@ pub mut:
 @[heap]
 pub struct Document {
 	ParentNode
+mut:
+	initial_row_boundary &Node = unsafe { nil }
+	initial_row_version  u64
+	initial_rows_shown   bool
 
 	// Core identity
 pub mut:
@@ -7815,6 +7819,9 @@ fn (d &Document) create_html_parser_for_scripting() !&HTMLParser {
 }
 
 pub fn (mut d Document) update_style() {
+	if d.initial_row_boundary != unsafe { nil } && d.initial_row_version != d.dom_tree_version {
+		d.finish_initial_rows()
+	}
 	load_instruction_stage := processmetrics.begin_instruction_stage('style_update')
 	defer { load_instruction_stage.finish() }
 	mut allocations := d.enter_native_storage()
@@ -8022,7 +8029,11 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 	defer { load_instruction_stage.finish() }
 	mut allocations := d.enter_native_storage()
 	defer { allocations.finish() }
-	_ = reason
+	if d.initial_row_boundary != unsafe { nil } && (d.initial_row_version != d.dom_tree_version
+		|| reason !in [.debugging, .html_event_loop_rendering_update, .hosted_document_before_paint,
+			.document_readiness_complete, .font_face_set_ready]) {
+		d.finish_initial_rows()
+	}
 
 	// Document.cpp: Document::update_layout(). Only the active document of a
 	// navigable participates in layout.
@@ -13871,6 +13882,9 @@ pub fn (mut d Document) update_layout_if_needed_for_node(node &Node, reason Upda
 
 // C++: void Document::update_style_if_needed_for_element(AbstractElement const& abstract_element)
 pub fn (mut d Document) update_style_if_needed_for_element(element &Element) {
+	if d.initial_row_boundary != unsafe { nil } && element.el_computed_properties() == none {
+		d.finish_initial_rows()
+	}
 	if d.element_needs_style_update(element) {
 		d.update_style()
 	}
@@ -14442,6 +14456,7 @@ pub fn (d &Document) collect_documents_to_unfullscreen() []&Document {
 
 // C++: RefPtr<Painting::DisplayList> Document::record_display_list(HTML::PaintConfig config)
 pub fn (mut d Document) record_display_list() ?&DisplayList {
+	if d.finish_initial_rows() { d.update_layout(.dump_display_list) }
 	phase_mark := platform.arena_phase_begin()
 	defer {
 		platform.arena_phase_end('display_list', phase_mark)
