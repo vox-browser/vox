@@ -49,3 +49,56 @@ its commit. Executable SHA-256 values were
 `fd88e0017c5aac5023388c372a8adc29ae19af65da9ee0c215dff10d87da5996` for Vox
 and `cc8feb37062c287a2670c2dcb5d4de081a5fbeeb4a1a152e0ad2399b5bc6416f` for Chrome.
 The Vox executable and Build/v dylib hashes stayed unchanged across the trials.
+
+## Saved chat benchmark, 2026-12-14
+
+This separate offline test uses the local HTML export in `cached/`. The
+export contains 20 message bodies, 722 linked stylesheets and 381 saved
+JavaScript files. It measures startup and static rendering. It does not
+exercise Discord's live application, authentication, filtering of live
+traffic or scroll performance.
+
+For both engines, serve the saved resources from an adjacent `assets`
+symlink to the original folder and replace that folder name followed by
+a slash with `assets/` in the temporary HTML. Otherwise the literal
+`#` starts a fragment. Add `display:none` to the 1,729 px loading
+placeholder before the messages because the export lost its scroll offset.
+Leave all message nodes untouched. The resulting HTML SHA-256 was
+`e29742cc5ac0dbd1d24d4664ee5827a29c27506bbdc2e0f9ed8eaa870ab32a0d`.
+The original files, temporary HTML, executables and Vox libraries were
+hashed before and after trials. Browser identities match the live section.
+
+Launch a fresh process with an empty profile and cache, retain OS caches,
+disable page JavaScript, and direct network requests to an unavailable
+loopback SOCKS5 endpoint. Use the local file URL in Chrome via Playwright
+and local path in Vox. Measure wall time from the browser launch call to
+PNG modification time, excluding shutdown. Use no added settle time.
+Vox uses `--disable-javascript --headless=screenshot --window-width 1280
+--window-height 884` with `LADYBIRD_SCREENSHOT_DELAY_SECONDS=0` and
+includes 84 px of chrome. Chrome waits for load and captures the 1280 × 800
+document. Both use 1× output. Readiness and encoding costs differ.
+
+| Launch order | Vox ms | Chrome ms |
+| --- | ---: | ---: |
+| Vox then Chrome | 9451 | 2385 |
+| Chrome then Vox | 8315 | 1521 |
+| Vox then Chrome | 10918 | 1916 |
+| Median | 9451 | 1916 |
+
+All six commands and the memory guard exited zero. Chrome took another
+30 seconds or so to close after writing each PNG. Both browsers showed
+messages, but Vox omitted server icons and had different message spacing.
+The 18-logical-CPU host had one-minute load averages above 100 during
+the batch. Treat the 4.93× median time ratio as diagnostic only.
+
+A separate 7-second Vox sample at 5 ms intervals found 268 of 1118 main
+thread samples in initial viewport layout and 119 in style updates below
+`FontFaceSet.switch_to_loaded`. The sample covers only part of startup.
+Investigate font-triggered style recalculation and layout before attributing
+the gap to a particular subsystem.
+
+Earlier runs used 2× Chrome PNGs and 1× Vox PNGs. With placeholders visible
+the times were 7725 ms for Vox and 5398 ms for Chrome. After hiding the
+placeholder, the visual check took 7385 and 2545 ms respectively. Subsequent
+Vox times were 9652, 14246 and 12738 ms and Chrome times were 1414, 2445
+and 1906 ms. These runs are excluded from the 1× comparison.
