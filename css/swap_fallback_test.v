@@ -52,8 +52,8 @@ fn test_last_swap_failure_retires_cache_without_marking_unchanged_styles() {
 
 fn test_adjacent_swap_faces_preserve_visible_fallback_until_secondary_succeeds() {
 	$if !macos { return }
-	for variant in ['failure', 'success', 'partial'] {
-		success := variant == 'success'
+	for variant in ['failure', 'success', 'partial', 'reverse', 'reverse-success'] {
+		success := variant in ['success', 'reverse-success']
 		mut document := dom.Document.create(dom.url_about_blank())
 		defer { document.finalize() }
 		document.set_browsing_context(&dom.BrowsingContext{active_document_: document})
@@ -74,13 +74,30 @@ fn test_adjacent_swap_faces_preserve_visible_fallback_until_secondary_succeeds()
 		set.add(second)!
 		assert first.begin_url_load()
 		set.set_is_pending_on_the_environment(true)
-		root.set_attribute_value('style', 'font:400 16px/20px PrimarySwap, SecondarySwap, Arial')
+		weight := if variant.starts_with('reverse') { '500' } else { '400' }
+		root.set_attribute_value('style', 'font:${weight} 16px/20px PrimarySwap, SecondarySwap, Arial')
 		document.update_style()
 		bridge := root.el_computed_properties()?
 		mut style := computed_properties_from_dom(bridge)?
 		list := style.computed_font_list(computer)
 		assert !list.font_for_code_point_for_shaping(`A`).is_invisible
 		assert second.status() == .unloaded
+		if variant.starts_with('reverse') {
+			assert second.begin_url_load()
+			second.finish_loading_from_typeface(unsafe { nil })
+			assert computer.cached_cascade_is_current(list)
+			assert !root.has_pending_font_input_update()
+			if success {
+				typeface := platform_load_font_from_url_boundary('file:///System/Library/Fonts/Supplemental/Arial.ttf', 'PrimarySwap')
+				assert typeface != unsafe { nil }
+				first.finish_loading_from_typeface(typeface)
+			} else {
+				first.finish_loading_from_typeface(unsafe { nil })
+			}
+			assert !computer.cached_cascade_is_current(list)
+			assert root.has_pending_font_input_update() == success
+			continue
+		}
 		// The missing local resource fails synchronously. Hold a separate
 		// request open to check publication after a later successful load.
 		if success { assert second.begin_url_load() }

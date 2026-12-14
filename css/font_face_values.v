@@ -4617,8 +4617,15 @@ fn (mut computer FontComputer) invalidate_selected_font_face_cascades(face &Font
 					}
 					continue
 				}
-				final_swap = voidptr(second) == voidptr(face)
-					&& computer.failed_swap_has_no_alternative(first)
+				// Another list may have requested the secondary first. Its
+				// failure cannot affect this list while the primary is pending.
+				if voidptr(second) == voidptr(face) && first.status_ in [.unloaded, .loading] {
+					continue
+				}
+				final_swap = (voidptr(second) == voidptr(face)
+					&& computer.failed_swap_has_no_alternative(first))
+					|| (voidptr(first) == voidptr(face)
+					&& computer.failed_swap_has_no_alternative(second))
 			}
 			mut invalidated := unsafe { &FontCascadeList(list) }
 			invalidated.computed_cache_current_ = false
@@ -5003,8 +5010,10 @@ fn (mut computer FontComputer) compute_font_for_style_values_impl(font_family []
 		for pending in font_list.pending_faces {
 			face := pending.font_face
 			key := face.matching_key()
-			if face.font_display_ != .swap || key.slope != slope || key.width != int(variation.width)
-				|| !key.weight.contains_inclusive(weight) {
+			// Weight selection precedes availability. A nearest-weight face
+			// cannot switch weights on failure, and overlapping ranges are
+			// checked by failed_swap_has_no_alternative.
+			if face.font_display_ != .swap || key.slope != slope || key.width != int(variation.width) {
 				font_list.visible_swap_fallback_ = false
 				break
 			}
