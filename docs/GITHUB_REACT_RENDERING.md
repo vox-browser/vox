@@ -939,3 +939,34 @@ tests with default GC, `-gc none` and `-prealloc -gc none`. The AST corpus
 exited 1 with 99 of 100 passing due to the existing missing constructor
 marker in classes.js. Commands, pins and guard records are local in
 `docs/performance/github-libjs-20261214-1533.json`.
+
+### Primitive string includes experiment
+
+The dirty parallel production build at `feff38ba1` (33 units, V `-prod`,
+SHA-256 `4adfc6119e7bb51ee0efceb565aab18d1bc4bf1a50abf6e448ef3b717ab74ffe`)
+recorded 51,590 direct calls in a separate LibJS replay, generation 991,
+zero persistent native cache hits and no JavaScriptCore context. With the
+same 2× protocol the default direct path ran first in odd pairs and
+`VOX_LIBJS_DIRECT_STRING_INCLUDES=0` ran first in even pairs.
+
+| Cohort | Direct times (ms) | Ordinary times (ms) | Medians (ms) |
+| --- | --- | --- | --- |
+| Initial | 2450, 2767, 3406 | 2122, 2164, 3234 | 2767 / 2164 |
+| Follow-up | 2371, 2726, 2904, 3195, 2930, 3233, 2992 | 2417, 2397, 3007, 3213, 2842, 3054, 2709 | 2930 / 2842 |
+
+All 20 browser exits and both guards were zero with identical 2× PNGs.
+Host load ranged from 11.2 to 14.2. Median observed instructions in
+billions were 34.473 / 34.498 and 34.298 / 34.129. Neither cohort supports
+enabling this path. Subsequent builds require
+`VOX_LIBJS_DIRECT_STRING_INCLUDES=1` to exercise it.
+
+The direct-enabled 1× diagnostic recorded 4064 ms and 33,779,997,195
+observed instructions for Vox and 2902 ms and 19,242,889,315 for Brave.
+Both browsers exited zero and passed the full text audit. Both PNGs
+matched their respective preceding captures byte for byte and still
+failed their original references. Driver and guard exited 1. Brave lacked
+a final root sample. The separate live check passed with LibJS generation
+862, 80 modules, 35 rows, latest commit, README, 54 commit links, no
+reported errors and no JavaScriptCore context. Browser and guard exited
+zero. These measurements predate the default change. Raw records are in
+the local 1533 receipt above.
