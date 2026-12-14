@@ -2727,3 +2727,69 @@ commit and README. Browser and guard exited zero. Smoke exited 1 with
 8/11 passing and unchanged inline-node, ordered-list and text-decorations
 differences of 6106, 2345 and 9976 pixels. Commands, input pins and
 results are in local `docs/performance/github-libjs-20261214-2207.json`.
+
+### 2026-12-14 · Shared stylesheet source budget
+
+`409749a64` lets four fetch workers share 2 MiB of active stylesheet
+input. Larger inputs still run alone and retained arenas remain capped
+at 384 MiB. `VOX_FIXED_STYLESHEET_WORKER_BUDGET=1` restores the
+512 KiB per-worker threshold. V 0.5.3 `837e39b` built
+`css/preloaded_stylesheet_syntax_test.v` with `-memory-limit 10G
+-enable-globals -cc clang -cflags -O0 -w -n -nocache` under default GC,
+`-gc none` and `-prealloc -gc none`. Both modes passed in each build,
+as did five additional preallocation runs. Compiler, test and guard
+exits were zero.
+
+The pinned 33-unit parallel production build at `2258211f0` had a dirty
+checkout with matching before and after build inputs and executable
+SHA-256 `2487c12c83b8974025466ffe613c6a93566d044d840839d377ecf11d9c814567`.
+Separate diagnostics confirmed LibJS generations 1152 and 1113, no
+JavaScriptCore context and zero native cache hits. Each consumed six
+large and five small worker results. The shared run used the 821,460-byte
+sheet where the fixed run used the 411,517-byte sheet. Main-thread CSS
+parsing rose from 909,383,200 to 921,272,044 instructions excluding
+nested stages and from 1,070,905,601 to 1,085,171,140 including them.
+
+Seven alternating pairs repeated the windowed LibJS 33-row and Sponsor
+check on manifest `d420582bd13144bc` with private empty profiles and HTTP
+caches, OS caches retained. Shared ran first on odd pairs. Fresh launch
+through 2× PNG with `tools/measure_load_parallelism.py` gave the following.
+
+| Budget | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Shared | 5632, 5169, 5289, 5025, 5605, 5148, 5764 | 5289 | 33118400460 |
+| Fixed | 5133, 5019, 5718, 5940, 5238, 5956, 5345 | 5345 | 33526709230 |
+
+All 14 PNGs matched each other (`f8113a9e15ab444a`) and browser,
+driver and guard exits were zero. The median improved 1.05%, with
+regressions in pairs 1, 2, 5 and 7. Median main-thread CPU fell from
+3970 to 3829 ms and process CPU from 5526 to 5394 ms. Median root peak
+footprint rose from 959 to 970 MiB. Replay counts were 164, 163, 164,
+159, 160, 164, 164 for shared and identical except for 164 in pair four
+for fixed. That mismatch and host load of 95.9–131.3 on 18 logical CPUs
+leave the cause of the small timing difference unresolved.
+
+The 1024×768 windowed 1× comparison with a one-second settle stopped
+during the sixth Brave shutdown. Five completed pairs had medians of
+5459 ms for Vox through audit and exit and 3257 ms for Brave through
+CDP PNG delivery before audit and exit. The final unpaired Brave
+attempt reached capture at 8350 ms and exited 2 without a forced stop.
+All previous exits were zero. The driver exited 1 and the guard reported
+remaining children. Observed process-tree instructions are lower bounds.
+
+| Engine | Launch to capture ms | Observed instructions in order | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5403, 6060, 5459, 5641, 5292 | 32348003053, 33200346909, 31841450944, 33157464125, 32443043260 | 1, 1, 1, 0, 0 |
+| Brave | 3270, 3011, 3270, 3257, 3066, 8350 | 22105777784, 20769357454, 21395662511, 20914052179, 21409861539, 21966442410 | 3, 2, 1, 2, 0, 1 |
+
+All content audits passed including separate validation of the last
+Brave audit. Every Vox and Brave capture differed from its unchanged
+reference by 62,776 and 76,857 pixels respectively. No acceptance.
+
+Live GitHub in a fresh private profile and HTTP cache ran LibJS generation
+1046 with 80 modules, no JavaScriptCore context, zero native cache hits
+and no reported errors. It showed 35 rows, 56 commit links, latest commit
+and README. Browser and guard exited zero. Smoke exited 1 with 8/11
+passing and the same inline-node, ordered-list and text-decorations
+differences of 6106, 2345 and 9976 pixels. Local evidence including
+commands and pins is in `docs/performance/github-libjs-20261214-2230.json`.
