@@ -276,10 +276,7 @@ fn run_grid_formatting_context_internal(mut state LayoutState, container &Node,
 	absolute_measurement := eligible && measurement_inputs_have_ordinary_absolute_descendants(inputs)
 	if opacity_measurement && !pool.admit_opacity_measurement(node_key) { eligible = false }
 	if absolute_measurement && !pool.admit_absolute_measurement(node_key) { eligible = false }
-	mut owned_inputs := []RetainedInlineInput{cap: inputs.len}
-	if eligible {
-		for input in inputs { owned_inputs << own_image_measurement_input(input) }
-	}
+	owned_inputs := own_measurement_inputs(mut inputs, eligible)
 	retained_inputs.finish()
 	result := run_uncached_grid_formatting_context_internal(mut state, container, mut used,
 		mode, space, width_only)
