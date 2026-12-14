@@ -1228,3 +1228,57 @@ The screenshot suite exited 1 with 8 of 11 passing. The existing
 inline-node, ordered-list and text-decorations differences remained
 6,106, 2,345 and 9,976 pixels. Commands, pins, measurements and guard
 records are local in `docs/performance/github-libjs-20261214-1702.json`.
+
+### Incremental layout membership, December 14
+
+`1f76a83c6` checks layout ancestry and root membership against the current
+preorder index. In-place refreshes now stamp attached nodes with a new
+generation. Detached nodes can still point to the same index and have the
+same range as a replacement. They fall back to parent walks, as do copied
+nodes and invalid indexes.
+
+The shared dirty V `-prod` build used 33 parallel C units and executable
+SHA-256 `114329e4857aad7cf14b70d7e2ef2df54ac67a12d302907dc4a8fd6dd82a8d10`.
+The diagnostic recorded LibJS generation 1058, no JavaScriptCore context
+and zero persistent native cache hits. The offsetWidth read ran two layout
+passes in 567 ms. The second style pass reported ten display changes
+with a flex-to-none example. The first layout fell back to full layout
+for too many changes and the second for a large root. Neither the default
+probe nor two further diagnostic visits reported the indexed root check.
+
+Five uninstrumented pairs alternated the default and
+`VOX_WALK_RELAYOUT_PARENTS=1`, default first in odd pairs. Both retained
+the generation fix. The frozen 1024×768 windowed 2× launch-to-PNG protocol
+produced the same PNG in all ten trials. Browser and guard exits were zero.
+
+| Membership | Times (ms) | Median ms | Median observed instructions | Replayed requests |
+| --- | --- | ---: | ---: | --- |
+| Indexed | 5494, 5360, 4830, 5446, 6019 | 5446 | 34,982,161,788 | 160, 164, 159, 159, 164 |
+| Parent walks | 5339, 6380, 4788, 5650, 5377 | 5377 | 34,843,530,236 | 163, 164, 163, 164, 164 |
+
+The default won two pairs and regressed on both medians. One-minute load
+ranged from 106.9 to 135.3 on 18 logical CPUs. Replay counts varied and
+focused test compiles overlapped the early trials. No speedup is established.
+
+A separate diagnostic with `VOX_RETAIN_LARGE_RELAYOUT_ROOTS=1` confirmed
+the indexed root check and accepted three incremental passes. Its offsetWidth
+read saw a different mutation pattern and only one pass. This does not
+demonstrate that allowing large roots prevents the second layout.
+
+The separate 1× comparison took 5821 ms for Vox through audit and exit
+and 3529 ms for Brave through CDP PNG delivery before audit and exit.
+Observed instruction lower bounds were 35,593,500,864 and 19,739,315,173.
+Brave lacked a final root sample. Both browsers exited zero and passed the
+text audit, but differed from their original references by 62,776 pixels
+for Vox and 76,857 for Brave. Driver and guard exited 1. This pair cannot
+qualify.
+
+The live visit with a fresh profile and HTTP cache recorded LibJS generation
+889, 80 modules, zero persistent native cache hits, no JavaScriptCore
+context and no script errors. It found 35 rows, latest commit, README and
+54 commit links. Browser and guard exited zero. V 0.5.3 `4f0af06` passed
+tree-order tests under default GC and `-gc none`, plus in-place tree order
+and incremental retained caches under `-gc none`. The screenshot suite
+exited 1 with 8 of 11 passing and the same inline-node, ordered-list and
+text-decorations differences. Local commands, pins, traces, measurements
+and guard records are in `docs/performance/github-libjs-20261214-1714.json`.
