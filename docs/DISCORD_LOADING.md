@@ -753,3 +753,121 @@ four distinct PNG hashes. All 66 Vox document crops on the new build
 matched the existing reference. All browser captures, drivers and
 memory guards exited zero. Both engines sped up as contention fell.
 The lower times do not represent a change in either executable.
+
+### Positioned descendants of grids, 2026-12-14
+
+Three macOS `sample` captures on the preceding `c0f860973` build found
+grid area resolution under nested grid and flex layout. Inspection showed
+that grid placement ran before checking which box owned each positioned
+descendant. Commit `979d5b5ae` checks first and limits grids that cannot
+contain positioned descendants to their direct children. Direct children
+still use grid alignment. The guarded `layout/grid_abspos_descendant_test.v`
+passed with the default GC and V flags above, including a fixed descendant
+of a transformed grid and an absolute descendant of a static grid.
+
+The parallel production receipt verified dirty HEAD `979d5b5ae`, build
+inputs `d42c324fb9d12347285e7f05362e6c3ba8863356992fbfb2c121540981608276`
+and executable `3b6034b716f106f2c021b10e24a8c5683e6dc3e1554afd5eb7a63af4b427b36e`.
+Compiler, libraries, Chrome and fixture hashes matched the preceding
+comparison. A separate `VOX_GRID_ABSPOS_DIAGNOSTICS=1` run counted 19
+walks limited to direct children and 5,256 skipped placement calculations.
+These are repeated visits. The saved-chat capture helper used
+`VOX_RETAIN_GRID_ABSPOS_WALK=1` in control children.
+
+| Walk | Absolute positioning instructions | Through PNG encoding |
+| --- | ---: | ---: |
+| Full | 969,656,716 | 10,793,834,036 |
+| Filtered | 947,736,313 | 10,852,904,427 |
+| Filtered | 947,970,547 | 10,782,892,700 |
+| Full | 962,751,891 | 10,833,973,381 |
+
+Absolute positioning used 1.9% fewer instructions on average. The
+through-encoding average rose by 0.04%. Twelve uninstrumented pairs
+alternated order starting with the full walk. Load was 19–21 on 18
+logical CPUs. All times below are launch to PNG in milliseconds.
+
+| Walk | Times in pair order | Median |
+| --- | --- | ---: |
+| Full | 1306, 1631, 1629, 1430, 1534, 1669, 1564, 1522, 1447, 1291, 1320, 1485 | 1503.5 |
+| Filtered | 1437, 1569, 1561, 1524, 1599, 1807, 1456, 1417, 1323, 1268, 1359, 1488 | 1472 |
+
+Each path won six pairs. The means were 1485.7 and 1484 ms respectively.
+There is no clear end-to-end speedup. The guarded driver with
+`--pairs 7 --require-commit 979d5b5ae` produced the following times at
+one-minute load 17–20.
+
+| First | Vox | Chrome |
+| --- | ---: | ---: |
+| Vox | 1388 | 1465 |
+| Chrome | 1491 | 987 |
+| Vox | 1482 | 1195 |
+| Chrome | 1455 | 1368 |
+| Vox | 1425 | 970 |
+| Chrome | 2688 | 1109 |
+| Vox | 2236 | 1767 |
+| Median | 1482 | 1195 |
+
+Chrome won six pairs, with 723 sheets and 20 message bodies in each
+capture and four distinct PNG hashes. All 36 Vox document crops and the
+three sampled crops matched the reference. Captures, drivers and guards
+exited zero.
+
+## Local stylesheet preparation
+
+The parallel C build at dirty HEAD `e2704de0e` had executable SHA-256
+`b88768e8b45d17afe365abd120a318e9ea9cd6154f7bce34aa99e71bb1356c08`
+and build inputs
+`11290cc42214a9eed00e574af979775bdc98b386aa8dc32a295473e8e6219d85`.
+The fixture, libraries and Chrome were unchanged from the grid run.
+In a separate capture with `VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS=1`,
+the worker prepared the 785,114-byte sheet following 345 links. The
+installer adopted the staged syntax and used all 44 prepared selectors.
+The focused local preparation and preloaded syntax tests passed, including
+a second local test run with arena poisoning.
+
+The serial control used `VOX_SERIAL_LOCAL_STYLESHEET_SYNTAX=1` in the
+same binary. Each diagnostic recorded 728 parses. The parsing interval
+can include concurrent work and does not isolate worker CPU cost.
+
+| Path in run order | CSS parsing instructions | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| Serial | 2,140,944,285 | 10,817,126,587 |
+| Worker | 2,118,901,286 | 10,723,750,784 |
+| Worker | 2,116,110,341 | 10,587,733,799 |
+| Serial | 2,128,587,237 | 10,693,680,475 |
+
+Twelve uninstrumented launch-to-PNG pairs alternated order starting
+with serial at load 9.15–9.43 on 18 logical CPUs.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Serial | 1159, 1096, 1168, 1224, 1206, 1073, 1045, 1048, 885, 897, 955, 1048 | 1060.5 |
+| Worker | 1062, 1054, 1170, 1296, 1196, 1070, 1042, 1044, 842, 843, 1020, 1074 | 1058 |
+
+The worker won eight pairs. The 2.5 ms median difference is too small
+relative to run variation to establish an end-to-end gain.
+
+The guarded `tools/measure_discord_chat.py --pairs 7 --require-commit e2704de0e`
+run used fresh private profiles and the static saved chat with author
+scripts disabled at 1280×800 and 1× scale. Load was 8.42–9.04.
+Times cover launch through PNG capture in milliseconds.
+
+| First | Vox | Chrome 159.0.8154.6 |
+| --- | ---: | ---: |
+| Vox | 834 | 639 |
+| Chrome | 927 | 667 |
+| Vox | 745 | 549 |
+| Chrome | 922 | 635 |
+| Vox | 858 | 584 |
+| Chrome | 1065 | 678 |
+| Vox | 1089 | 824 |
+| Median | 922 | 639 |
+
+Chrome won all seven pairs. Vox took 44.3% longer by median. Host load
+fell substantially since the grid run, so the change between cohorts
+cannot be attributed to the worker. Chrome reported 723 sheets and 20
+message bodies in every capture with three distinct PNG hashes. All 36
+Vox crops matched the prior Vox reference. This confirms same-engine
+stability only. Known icon differences remain. Captures, drivers and
+guards exited zero. This workload does not exercise live Discord or
+validate ad and tracker blocking.
