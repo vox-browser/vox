@@ -1212,3 +1212,84 @@ pair, with a worst regression of 188 ms. The reduction in file reads
 was clear, but elapsed gains varied. All 57 Vox crops matched the
 previous Vox reference. The browser, driver and guard exits were zero.
 This comparison does not validate live Discord or filtering.
+
+## Lazy relational selector caches at scope boundaries, 2026-12-14
+
+Three guarded 1 ms samples of the preceding parallel executable
+`9bed0fa3dcd2e9eb598fe2fe43d68583cc5ccd42eb27432d987db8f9a0ec952e`
+showed map allocations while walking candidate ancestors for CSS
+`@scope`. All three document crops matched the previous Vox reference.
+Commit `73b19153e` starts each boundary check without a `:has()` result
+cache. The existing matcher initializes its four maps if it encounters
+a relational selector. The ordinary style pass keeps its shared cache.
+
+The guarded `css/css_scope_matching_test.v`, `css/css_scope_invalidation_test.v`
+and `css/has_result_cache_test.v` passed under the staged compiler with
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`
+and arena poisoning. The scope matching suite also passed with the eager
+control. A new regression changes the target's classes to exercise both
+a relational scope root and a relational scope limit.
+
+The production parallel C build at verified dirty HEAD `0f3b79fe3` had
+executable SHA-256
+`67523ea2d547956d031f12b314391f59974f003210c58828a42d64ce568b9450`
+and build inputs
+`695388169d7fc8f527b8cc85c585cbeb3b43da42e796d7bc34049c07dc852b09`.
+Chrome, native library and fixture hashes were unchanged. A separate
+`VOX_TRACE_SCOPE_HAS_CACHE=1` capture reported 77,420 candidate checks
+and zero allocated boundary caches. Four profiles without that trace
+compared the same executable with `VOX_EAGER_SCOPE_HAS_CACHE=1` and
+the lazy default.
+
+| Path in run order | Recursive style instructions | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| Eager | 2,688,863,584 | 10,684,464,045 |
+| Lazy | 2,494,830,389 | 10,530,342,433 |
+| Lazy | 2,492,934,842 | 10,364,750,637 |
+| Eager | 2,705,295,376 | 10,612,455,695 |
+
+Mean instructions decreased 7.53% in recursive style updates and 1.89%
+through encoding. These diagnostics were excluded from timing.
+
+The first 12 uninstrumented pairs started with eager allocation and
+alternated order. One-minute load was 8.19–9.74 on 18 logical CPUs.
+Times cover launch through PNG write in milliseconds.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Eager | 1193, 1011, 860, 1004, 978, 845, 876, 1042, 1062, 1078, 1248, 1057 | 1026.5 |
+| Lazy | 1195, 1165, 881, 893, 873, 913, 893, 848, 1033, 1063, 1131, 1037 | 973 |
+
+Lazy allocation won seven pairs. The guarded `tools/measure_discord_chat.py`
+run with `--pairs 7 --require-commit 73b19153e` followed at load
+9.40–10.57. The static saved chat used disabled author scripts, fresh
+profiles and browser caches, retained OS caches, unavailable loopback
+SOCKS and a 1280×800 viewport at 1× scale.
+
+| First | Vox ms | Chrome 159.0.8154.6 ms |
+| --- | ---: | ---: |
+| Vox | 874 | 961 |
+| Chrome | 1014 | 700 |
+| Vox | 875 | 723 |
+| Chrome | 1054 | 750 |
+| Vox | 1052 | 734 |
+| Chrome | 1066 | 719 |
+| Vox | 966 | 755 |
+| Median | 1014 | 734 |
+
+Chrome won six pairs, with 723 sheets and 20 message bodies each time
+and three distinct screenshot hashes. A second batch with identical
+inputs started with lazy allocation at load 8.63–10.68.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Eager | 940, 921, 893, 981, 754, 771, 791, 852, 723, 710, 706, 702 | 781 |
+| Lazy | 876, 1038, 1043, 1188, 944, 813, 772, 829, 766, 693, 694, 725 | 821 |
+
+Lazy allocation won five pairs here and 12 of 24 overall. Across both
+batches the median paired saving was 5 ms, but mean time increased
+12.83 ms and the largest regression was 207 ms. The change removes
+unused allocations and reduced profiled instructions. There is no
+consistent wall-time gain. All 60 candidate crops matched the prior
+Vox reference. Captures, drivers and guards exited zero. This workload
+does not establish live Discord performance or filtering effectiveness.
