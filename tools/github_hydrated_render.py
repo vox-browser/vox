@@ -8,10 +8,13 @@ The original per-engine PNG references are mandatory and never regenerated.
 """
 import argparse
 import base64
+from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -122,6 +125,24 @@ def certificate_spki(ca):
     return base64.b64encode(hashlib.sha256(der).digest()).decode()
 
 
+@contextmanager
+def trial_profile(output):
+    profile = tempfile.mkdtemp(dir=output)
+    try:
+        yield profile
+    finally:
+        # A compiler helper can finish a cache write after Vox exits.
+        # Retry only deletion of this private directory, never the capture.
+        for attempt in range(6):
+            try:
+                shutil.rmtree(profile)
+                break
+            except OSError as error:
+                if error.errno != errno.ENOTEMPTY or attempt == 5:
+                    raise
+                time.sleep(0.05 * (2 ** attempt))
+
+
 def run(args):
     args.archive, args.output = args.archive.resolve(), args.output.resolve()
     manifest = load_archive(args.archive)
@@ -158,7 +179,7 @@ def run(args):
                                    if not k.startswith(('VOX_', 'LADYBIRD_', 'JSC_', 'GC_', 'DYLD_'))
                                    and 'proxy' not in k.lower()}
                     prefix = args.output / f'{pair}-{engine}'
-                    with tempfile.TemporaryDirectory(dir=args.output) as profile:
+                    with trial_profile(args.output) as profile:
                         environment.update(VOX_PROFILE_DIR=profile, VOX_TEST_WINDOW='1',
                             VOX_CAPTURE_DOCUMENT_ONLY='1', LADYBIRD_SCREENSHOT_SCALE='1',
                             VOX_CAPTURE_READY_SELECTOR=selector, VOX_CAPTURE_AUDIT_CONFIG=str(config),

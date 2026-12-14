@@ -1,4 +1,8 @@
 import copy
+import errno
+import shutil
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -19,6 +23,33 @@ def audit():
 
 
 class HydratedRenderTests(unittest.TestCase):
+    def test_late_cache_write_retries_cleanup_only(self):
+        remove = shutil.rmtree
+        captures = []
+        with tempfile.TemporaryDirectory() as output:
+            def race(path):
+                cache = Path(path) / 'compiled-js'
+                if not cache.exists():
+                    cache.mkdir()
+                    raise OSError(errno.ENOTEMPTY, 'late write')
+                remove(path)
+
+            with patch.object(render.shutil, 'rmtree', side_effect=race), patch.object(render.time, 'sleep'):
+                with render.trial_profile(output) as profile:
+                    captures.append(profile)
+            self.assertEqual(captures, [profile])
+            self.assertFalse(Path(profile).exists())
+
+    def test_profile_cleanup_fails_on_persistent_or_unrelated_errors(self):
+        with tempfile.TemporaryDirectory() as output:
+            for code, calls in [(errno.ENOTEMPTY, 6), (errno.EACCES, 1)]:
+                with patch.object(render.shutil, 'rmtree', side_effect=OSError(code, 'failure')) as remove, \
+                        patch.object(render.time, 'sleep'):
+                    with self.assertRaises(OSError):
+                        with render.trial_profile(output):
+                            pass
+                    self.assertEqual(remove.call_count, calls)
+
     def test_ssr_names_and_partial_rows_cannot_pass_retained_react_text(self):
         expected = render.content(audit())
         for name, text in [('rows', 'README.md'), ('latest', ''), ('readme', 'The complete')]:
