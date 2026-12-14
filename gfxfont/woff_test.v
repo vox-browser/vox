@@ -130,3 +130,21 @@ fn test_v_woff2_writer_preserves_output_limit() {
 	}
 	assert out.data.len == int(woff2_max_output_size)
 }
+
+fn test_woff2_table_decode_requires_exact_length_and_complete_stream() {
+	font := source_font_fixture('variable-font-example.woff2')
+	header := woff2_read_header(font) or { panic('invalid fixture') }
+	start := int(header.compressed_offset)
+	block := font[start..start + int(header.compressed_length)]
+	size := int(header.uncompressed_size)
+	decoded := decode_woff2_tables(block, size) or { panic('decode failed') }
+	assert decoded == woff2_brotli_decompress(block)!
+	for wrong in [0, size - 1, size + 1, int(woff2_max_output_size) + 1] {
+		if _ := decode_woff2_tables(block, wrong) {
+			assert false, 'accepted incorrect table size'
+		}
+	}
+	if _ := decode_woff2_tables(block[..block.len - 1], size) {
+		assert false, 'accepted truncated stream'
+	}
+}

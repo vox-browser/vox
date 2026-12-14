@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MIT AND BSD-2-Clause
 //
 // LibGfx/Font/WOFF2/Loader.cpp delegates to Google's woff2 library. This is a
-// pure V port of its decoder (woff2 v1.0.2 src/woff2_dec.cc, variable_length.cc,
-// table_tags.cc and woff2_common.cc), using vlib's V Brotli decoder.
+// V port of its decoder (woff2 v1.0.2 src/woff2_dec.cc, variable_length.cc,
+// table_tags.cc and woff2_common.cc), with platform or vlib Brotli decompression.
 module gfxfont
 
 import encoding.binary
@@ -1101,6 +1101,20 @@ fn woff2_brotli_decompress(data []u8) ![]u8 {
 	return error('brotli: stream end not found')
 }
 
+fn decode_woff2_tables(data []u8, expected int) ?[]u8 {
+	if expected <= 0 || u64(expected) > woff2_max_output_size || data.len == 0 {
+		return none
+	}
+	$if macos {
+		if !retain_v_woff2_brotli {
+			return decode_woff2_tables_macos(data, expected)
+		}
+	}
+	decoded := woff2_brotli_decompress(data) or { return none }
+	if decoded.len != expected { return none }
+	return decoded
+}
+
 fn woff2_convert_to_ttf(data []u8) ?[]u8 {
 	mut hdr := woff2_read_header(data)?
 	mut metadata := Woff2RebuildMetadata{}
@@ -1114,12 +1128,8 @@ fn woff2_convert_to_ttf(data []u8) ?[]u8 {
 	if compressed_end > u64(data.len) {
 		return none
 	}
-	mut uncompressed := woff2_brotli_decompress(data[int(hdr.compressed_offset)..int(compressed_end)]) or {
-		return none
-	}
-	if uncompressed.len != int(hdr.uncompressed_size) {
-		return none
-	}
+	mut uncompressed := decode_woff2_tables(data[int(hdr.compressed_offset)..int(compressed_end)],
+		int(hdr.uncompressed_size))?
 	for i in 0 .. metadata.font_infos.len {
 		woff2_reconstruct_font(mut uncompressed, mut metadata, mut hdr, i, mut out)?
 	}
