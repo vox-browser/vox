@@ -95,7 +95,7 @@ fn preloaded_stylesheet_syntax_eligible(text string) bool {
 	$if macos && prealloc && !vox_css_diagnostics ? {
 		return !serial_preloaded_stylesheet_syntax && !bulk_css_input_probe_diagnostics
 			&& !exact_component_source_copy_diagnostics && !flat_component_source_diagnostics
-			&& text.len >= stylesheet_syntax_minimum_bytes
+			&& text.len >= local_sheet_minimum_bytes
 			&& text.len <= large_preloaded_stylesheet_source_bytes
 	}
 	return false
@@ -105,6 +105,11 @@ fn preloaded_stylesheet_syntax_eligible(text string) bool {
 // and borrowed token ranges belong to a detachable, bounded staging arena.
 // The ordinary CSSOM parser still controls decoding, validation and cascade.
 pub fn prepare_preloaded_stylesheet_syntax(text string, options PreloadedStylesheetSyntaxOptions) {
+	if text.len < stylesheet_syntax_minimum_bytes { return }
+	stage_stylesheet_syntax(text, options)
+}
+
+fn stage_stylesheet_syntax(text string, options PreloadedStylesheetSyntaxOptions) {
 	if !preloaded_stylesheet_syntax_eligible(text) || platform.is_main_thread() { return }
 	large := text.len > small_preloaded_stylesheet_source_bytes
 	// A large sheet is parsed on its fetch worker for every site: the document

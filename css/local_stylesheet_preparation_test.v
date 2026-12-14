@@ -107,3 +107,35 @@ fn test_installer_can_claim_queued_sheets_without_shifting_worker_completions() 
 	assert queue.claim(4)
 	ready.close()
 }
+
+fn test_local_sheet_queue_accepts_small_files_without_changing_fetch_admission() {
+	release_unused_stylesheet_syntax()
+	defer { release_unused_stylesheet_syntax() }
+	mut document := dom.Document.create(dom.URL{value: 'file:///page.html'})
+	defer { document.finalize() }
+	text := '/*' + 'x'.repeat(1008) + '*/a{color:red}'
+	assert text.len == 1024
+	location := 'file:///small.css'
+	local := local_preparation_source(location, text)
+	sources := [local, local_preparation_source('https://example.org/a.css', text),
+		local_preparation_source('file:///short.css', text[1..]), local]
+	indices := small_local_sheet_indices(document, sources)
+	if !preloaded_stylesheet_syntax_eligible(text) {
+		assert indices.len == 0
+		return
+	}
+	assert indices == [3]
+	fetch := spawn prepare_preloaded_stylesheet_syntax(text, PreloadedStylesheetSyntaxOptions{})
+	fetch.wait()
+	assert preloaded_stylesheet_syntax_.take(text) == none
+	worker := spawn stage_stylesheet_syntax(text, PreloadedStylesheetSyntaxOptions{prefer_worker_selectors: true})
+	worker.wait()
+	remote := parse_css_stylesheet_in_workspace(ParsingParams{document: document}, text,
+		'https://example.org/a.css', none, true)
+	assert preloaded_stylesheet_syntax_.small.count == 1
+	sheet := parse_css_stylesheet_in_workspace(ParsingParams{document: document}, text,
+		location, none, true)
+	assert preloaded_stylesheet_syntax_.small.count == 0
+	assert sheet.rules.length() == 1
+	assert sheet.rules.rules[0].css_text() == remote.rules.rules[0].css_text()
+}
