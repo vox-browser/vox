@@ -387,6 +387,7 @@ fn test_tab_shortcuts_and_overflow_keep_all_tabs_reachable() {
 	assert browser_tab_shortcut(.tab, .ctrl) == 'tab-next'
 	assert browser_tab_shortcut(.tab, .ctrl | .shift) == 'tab-previous'
 	assert browser_tab_shortcut(.left_bracket, .super | .shift) == 'tab-previous'
+	assert browser_tab_shortcut(.k, .super | .shift) == 'tab-duplicate'
 	assert browser_tab_shortcut(._4, .super) == 'tab-select:3'
 	assert browser_tab_shortcut(._9, .super) == 'tab-last'
 	assert browser_tab_shortcut(.t, .super | .alt) == ''
@@ -914,4 +915,20 @@ fn test_pin_actions_toggle_metadata_on_the_addressed_tab() {
 	assert app.browser_tab_pins() == [false, false]
 	app.activate_tab_chrome('tab-pin:closed-tab')
 	assert app.browser_tab_pins() == [false, false]
+}
+
+fn test_duplicate_tab_opens_adjacent_at_the_source_address() {
+	mut app := browser_tabs_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	app.install_loaded_page(LoadedPage{
+		url:          'about:home'
+		markup:       '<!doctype html><title>Home</title>'
+		content_type: 'text/html'
+	}, true)
+	app.activate_tab_chrome('tab-new')
+	app.activate_tab_chrome('tab-select:0')
+	app.activate_tab_chrome('tab-duplicate:${app.browser_tab_identity(0)}')
+	assert app.tabs.pages.len == 3
+	assert app.tabs.selected == 1
+	assert app.tabs.pages[1].address == 'about:home'
 }

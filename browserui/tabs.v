@@ -23,6 +23,7 @@ pub:
 	color_action string
 	rename_action string
 	pin_action string
+	duplicate_action string
 }
 
 // Inactive tabs sit slightly lighter than the strip so each silhouette reads as
@@ -94,6 +95,9 @@ fn tab_context_menu(tab Tab) []ui.MenuEntry {
 	if tab.rename_action != '' { entries << ui.MenuEntry{ id: tab.rename_action, title: tr('tab.rename.menu') } }
 	if tab.pin_action != '' {
 		entries << ui.MenuEntry{ id: tab.pin_action, title: if tab.pinned { tr('tab.unpin') } else { tr('tab.pin') } }
+	}
+	if tab.duplicate_action != '' {
+		entries << ui.MenuEntry{ id: tab.duplicate_action, title: tr('tab.duplicate') }
 	}
 	return entries
 }

@@ -68,6 +68,7 @@ const fa_chrome_strings = {
 	'tab.wake': 'بیدار کردن زبانه'
 	'tab.pin': 'سنجاق کردن زبانه'
 	'tab.unpin': 'برداشتن سنجاق زبانه'
+	'tab.duplicate': 'تکرار زبانه'
 	'tab.close':             'بستن {title}'
 	'ctx.open-link':         'باز کردن پیوند در برگهٔ جدید'
 	'ctx.copy-link':         'کپی نشانی پیوند'

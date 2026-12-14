@@ -24,6 +24,7 @@ pub fn shortcut(event ui.KeyEvent, editing bool, macos bool) string {
 		}
 		if event.shift && event.code == .left_bracket { return 'tab-previous' }
 		if event.shift && event.code == .right_bracket { return 'tab-next' }
+		if event.shift && event.code == .k { return 'tab-duplicate' }
 		if !event.shift {
 			if macos && event.code == .left_bracket { return 'back' }
 			if macos && event.code == .right_bracket { return 'forward' }

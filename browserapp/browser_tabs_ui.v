@@ -62,6 +62,7 @@ fn (app &BrowserApp) browser_tab_strip(chrome BrowserChromeState) ui.Element {
 			color_action: if chrome.tab_coloring { 'tab-color-menu:${app.browser_tab_identity(index)}' } else { '' }
 			rename_action: if chrome.custom_tab_titles { 'tab-rename:${app.browser_tab_identity(index)}' } else { '' }
 			pin_action: if index < chrome.tab_pinned.len && chrome.tab_pinned[index] { 'tab-unpin:${app.browser_tab_identity(index)}' } else { 'tab-pin:${app.browser_tab_identity(index)}' }
+			duplicate_action: 'tab-duplicate:${app.browser_tab_identity(index)}'
 		}
 		if moving { dragged << item } else { tabs << item }
 	}

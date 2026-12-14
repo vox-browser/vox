@@ -231,12 +231,16 @@ fn (app &BrowserApp) process_tab_arguments(address string) []string {
 }
 
 fn (mut app BrowserApp) open_process_tab(address string, background bool) {
+	opener_id := if address !in ['', 'about:blank', browser_new_tab_url] { app.tabs.session.id } else { '' }
+	app.open_process_tab_after(address, background, opener_id)
+}
+
+fn (mut app BrowserApp) open_process_tab_after(address string, background bool, opener_id string) {
 	call_arguments := app.process_tab_arguments(address)
 	executable := browser_tab_executable() or {
 		eprintln('Vox: cannot locate the new-tab executable: ${err}')
 		return
 	}
-	opener_id := if address !in ['', 'about:blank', browser_new_tab_url] { app.tabs.session.id } else { '' }
 	app.tabs.session.open_after(executable, call_arguments, background, process_tab_window_frame(), opener_id) or {
 		eprintln('Vox: ${err}')
 		return

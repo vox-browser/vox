@@ -141,6 +141,15 @@ fn (mut app BrowserApp) activate_tab_chrome(action string) {
 		app.set_browser_tab_pinned(action.all_after(':'), action.starts_with('tab-pin:'))
 		return
 	}
+	if action == 'tab-duplicate' || action.starts_with('tab-duplicate:') {
+		index := if action.starts_with('tab-duplicate:') {
+			app.browser_tab_index_for_identity(action.all_after(':'))
+		} else {
+			app.browser_selected_tab()
+		}
+		app.duplicate_browser_tab(index)
+		return
+	}
 	if app.process_tabs() {
 		app.activate_process_tab(action)
 		return
@@ -429,6 +438,7 @@ fn browser_tab_shortcut(key gg.KeyCode, modifier gg.Modifier) string {
 		if key == .left_bracket { return 'tab-previous' }
 		if key == .right_bracket { return 'tab-next' }
 	}
+	if command && modifier.has(.shift) && key == .k { return 'tab-duplicate' }
 	return ''
 }
 

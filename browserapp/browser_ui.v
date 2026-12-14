@@ -306,7 +306,7 @@ fn browser_ui_key(event ui.KeyEvent) {
 	if action == '' { return }
 	$if vox_ui2 ? {
 		if ui.embedded_key_repeat() && action in ['bookmarks-toggle', 'bookmark-add', 'debug-toggle',
-			'tab-new', 'tab-close', 'devtools-toggle', 'devtools-inspect', 'devtools-console'] {
+			'tab-new', 'tab-close', 'tab-duplicate', 'devtools-toggle', 'devtools-inspect', 'devtools-console'] {
 			ui.consume_key()
 			return
 		}
