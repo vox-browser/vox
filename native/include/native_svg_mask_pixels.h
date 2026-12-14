@@ -172,17 +172,33 @@ static inline void native_convert_svg_mask_pixels_scheduled(const uint8_t *sourc
     }
 }
 
+static inline int native_svg_mask_zero_block(const uint8_t *block)
+{
+#if defined(__aarch64__)
+    // Combine independent lanes before reducing to one scalar per block.
+    uint8x16_t a = vdupq_n_u8(0), b = a, c = a, d = a;
+    for (size_t i = 0; i < 4096; i += 64) {
+        a = vorrq_u8(a, vld1q_u8(block + i));
+        b = vorrq_u8(b, vld1q_u8(block + i + 16));
+        c = vorrq_u8(c, vld1q_u8(block + i + 32));
+        d = vorrq_u8(d, vld1q_u8(block + i + 48));
+    }
+    return vmaxvq_u8(vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d))) == 0;
+#else
+    static const uint8_t zeros[4096] = {0};
+    return !memcmp(block, zeros, sizeof(zeros));
+#endif
+}
+
 // Zero RGBA is a fixed point for both luminance and alpha conversion.
 // Scan backwards in pages so dense bitmaps usually need just one comparison.
 // Keep any partially checked row and leave the original bitmap size intact.
 static inline size_t native_svg_mask_rows_to_convert(const uint8_t *pixels,
     size_t pitch, size_t height)
 {
-    static const uint8_t zeros[4096] = {0};
     size_t bytes = pitch * height;
-    while (bytes >= sizeof(zeros)
-        && !memcmp(pixels + bytes - sizeof(zeros), zeros, sizeof(zeros))) {
-        bytes -= sizeof(zeros);
+    while (bytes >= 4096 && native_svg_mask_zero_block(pixels + bytes - 4096)) {
+        bytes -= 4096;
     }
     return bytes / pitch + (bytes % pitch != 0);
 }

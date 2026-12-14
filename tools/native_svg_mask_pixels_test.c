@@ -154,6 +154,12 @@ static void check_sparse_mask_rows(void)
     assert(pixels && expected);
     memset(pixels, 0, bytes);
     assert(native_svg_mask_rows_to_convert(pixels, pitch, height) <= 1);
+    // A single set bit in any SIMD lane must retain the entire block.
+    for (size_t j = 0; j < 4096; ++j) {
+        pixels[bytes - 4096 + j] = 1u << (j % 8);
+        assert(native_svg_mask_rows_to_convert(pixels, pitch, height) == height);
+        pixels[bytes - 4096 + j] = 0;
+    }
     const size_t ends[] = {0, 1, pitch * 41, bytes - 4096, bytes - 4095, bytes};
     for (int luminance = 0; luminance <= 1; ++luminance) {
         for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); ++i) {
