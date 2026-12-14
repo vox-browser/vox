@@ -17,6 +17,7 @@ import url
 
 const disable_retained_viewport_paint_refresh = os.getenv('VOX_DISABLE_RETAINED_VIEWPORT_PAINT_REFRESH') != ''
 const viewport_paint_refresh_diagnostics = os.getenv('VOX_VIEWPORT_PAINT_REFRESH_DIAGNOSTICS') != ''
+const retain_initial_font_variants = os.getenv('VOX_RETAIN_INITIAL_FONT_VARIANTS') == '1'
 const retain_initial_font_walk = os.getenv('VOX_RETAIN_INITIAL_FONT_WALK') == '1'
 // Read once: every layout pass checked the environment several times.
 const layout_debug_timing = os.getenv('LADYBIRD_DEBUG_TIMING') != ''
@@ -381,8 +382,14 @@ pub fn prepare_initial_document_fonts(document &dom.Document, options InitialRes
 		}
 		fonts := computed.computed_font_list(computer)
 		if !retain_initial_font_walk && fonts.pending_faces.len == 0 { return .@continue }
-		for code_point in text.runes() {
-			_ = fonts.font_for_code_point_for_shaping(u32(code_point))
+		if retain_initial_font_variants {
+			for code_point in text.runes() {
+				_ = fonts.font_for_code_point_for_shaping(u32(code_point))
+			}
+		} else {
+			for code_point in text.runes() {
+				fonts.prepare_font_for_code_point(u32(code_point))
+			}
 		}
 		return .@continue
 	})

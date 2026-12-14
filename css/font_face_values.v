@@ -4000,40 +4000,53 @@ fn (list &FontCascadeList) font_with_visibility(font &PlatformFont, invisible bo
 	return variant
 }
 
-fn (list &FontCascadeList) font_for_code_point_internal(code_point u32, trigger_pending_loads bool) &PlatformFont {
+enum FontSelectionMode {
+	probe
+	prepare
+	shape
+}
+
+fn (list &FontCascadeList) font_for_code_point_internal(code_point u32, mode FontSelectionMode) &PlatformFont {
 	mut resolution := PendingFontResolution{}
 	mut mutable_list := unsafe { &FontCascadeList(list) }
 	for index, entry in list.fonts {
-		if trigger_pending_loads {
+		if mode != .probe {
 			resolution = mutable_list.resolve_pending_faces(code_point, index, resolution)
 		}
 		if entry.unicode_ranges.len == 0 {
-			return list.font_with_visibility(unsafe { &list.fonts[index].font }, resolution.invisible)
+			return list.font_with_visibility(unsafe { &list.fonts[index].font }, mode == .shape && resolution.invisible)
 		}
 		for unicode_range in entry.unicode_ranges {
 			if unicode_range.start <= code_point && code_point <= unicode_range.end {
-				return list.font_with_visibility(unsafe { &list.fonts[index].font }, resolution.invisible)
+				return list.font_with_visibility(unsafe { &list.fonts[index].font }, mode == .shape && resolution.invisible)
 			}
 		}
 	}
-	if trigger_pending_loads {
+	if mode != .probe {
 		resolution = mutable_list.resolve_pending_faces(code_point, list.fonts.len, resolution)
 	}
 	if list.last_resort_font != unsafe { nil } {
-		return list.font_with_visibility(list.last_resort_font, resolution.invisible)
+		return list.font_with_visibility(list.last_resort_font, mode == .shape && resolution.invisible)
 	}
 	panic('FontCascadeList must contain a font or a last-resort font')
 }
 
 // Gfx::FontCascadeList::font_for_code_point(). An empty unicode-range means
 // that the face covers the full Unicode range for cascade selection. Probes do
-// not start pending downloads; only the shaping entry point below does.
+// not start pending downloads; preparation and shaping do.
 pub fn (list &FontCascadeList) font_for_code_point(code_point u32) &PlatformFont {
-	return list.font_for_code_point_internal(code_point, false)
+	return list.font_for_code_point_internal(code_point, .probe)
 }
 
 pub fn (list &FontCascadeList) font_for_code_point_for_shaping(code_point u32) &PlatformFont {
-	return list.font_for_code_point_internal(code_point, true)
+	return list.font_for_code_point_internal(code_point, .shape)
+}
+
+// Initial layout only needs the download and display-period side effects.
+// Follow the same unicode-range and fallback order as shaping, but leave
+// construction of an invisible font variant to the first actual ink request.
+pub fn (list &FontCascadeList) prepare_font_for_code_point(code_point u32) {
+	_ = list.font_for_code_point_internal(code_point, .prepare)
 }
 
 // Layout performs the concrete platform glyph-coverage check. Resolve only the

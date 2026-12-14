@@ -485,3 +485,30 @@ fn test_font_faces_with_the_same_url_share_one_loader() {
 		assert face_a.parsed_font.source_path == face_b.parsed_font.source_path
 	}
 }
+
+fn test_font_preparation_respects_coverage_and_defers_invisible_fallback_storage() {
+	mut face := pending_font_display_face('block', 0)
+	mut unused := pending_font_display_face('swap', 0)
+	mut cascade := FontCascadeList.create()
+	cascade.add(PlatformFont{
+		typeface: &PlatformTypeface{family_name: 'Existing'}
+	}, [UnicodeRange{start: u32(`A`), end: u32(`A`)}])
+	cascade.add_pending_face(face)
+	cascade.add_pending_face(unused)
+	cascade.add(PlatformFont{
+		typeface: &PlatformTypeface{family_name: 'Fallback'}
+		point_size: 12
+	}, [])
+
+	cascade.prepare_font_for_code_point(u32(`A`))
+	assert face.font_download_timer_start_ns_ == none
+	cascade.prepare_font_for_code_point(u32(`B`))
+	assert face.font_download_timer_start_ns_ != none
+	assert face.rendered_invisible_fallback_
+	assert unused.font_download_timer_start_ns_ == none
+	assert cascade.invisible_font_storage_ == unsafe { nil }
+	selected := cascade.font_for_code_point_for_shaping(u32(`B`))
+	assert selected.is_invisible
+	assert selected.typeface.family_name == 'Fallback'
+	assert cascade.invisible_font_storage_ != unsafe { nil }
+}
