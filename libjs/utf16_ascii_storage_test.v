@@ -77,3 +77,15 @@ fn test_ascii_payload_clone_stays_independent_when_a_shallow_copy_changes_units(
 	assert utf16_string_from_ascii_without_validation([]u8{}).str() == ''
 	assert sizeof(Utf16String) <= 2 * sizeof(voidptr) + sizeof(int)
 }
+
+fn test_copy_ascii_checks_current_units_and_destination_capacity() {
+	mut buffer := [u8(42), 42, 42, 42]
+	assert utf16_string('').copy_ascii(mut buffer)
+	assert !utf16_string('12345').copy_ascii(mut buffer)
+	assert buffer[0] == 42
+	assert utf16_string('a\x00b\x7f').copy_ascii(mut buffer)
+	assert buffer == [u8(97), 0, 98, 127]
+	assert !utf16_string('xé').copy_ascii(mut buffer)
+	assert !utf16_string_from_code_units([u16(0xd800)]).copy_ascii(mut buffer)
+	assert !utf16_string_from_ascii_without_validation([u8(0xff)]).copy_ascii(mut buffer)
+}

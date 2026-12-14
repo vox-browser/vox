@@ -31,3 +31,15 @@ fn (text Utf16String) retained_ascii_bytes() ?[]u8 {
 	}
 	return none
 }
+
+// Copy a short embedding lookup key into caller-owned storage. Check the
+// current units even for unchecked ASCII storage. On failure the caller
+// must discard the partial prefix and use str() for the full conversion.
+pub fn (text Utf16String) copy_ascii(mut destination []u8) bool {
+	if text.count > destination.len { return false }
+	for index, unit in text.as_slice() {
+		if unit > 0x7f { return false }
+		destination[index] = u8(unit)
+	}
+	return true
+}

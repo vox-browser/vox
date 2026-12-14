@@ -37,3 +37,25 @@ fn test_query_selector_checks_syntax_before_pruning_and_preserves_first_match() 
 	assert selector_eval(mut vm, 'var q="x-widget[data-ready]";var empty=root.querySelector(q)===null;var widget=document.createElement("x-widget");widget.setAttribute("data-ready","");root.appendChild(widget);empty&&root.querySelector(q)===widget')!.as_bool()
 	assert selector_eval(mut vm, 'f.appendChild(widget);f.appendChild(first);root.querySelector(q)===null&&f.querySelector(q)===widget&&f.querySelector("*")===widget&&root.querySelector("i").id==="two"')!.as_bool()
 }
+
+fn test_short_lookup_keys_preserve_selector_errors_coercion_and_live_registries() {
+	mut document := html.parse_document('<!doctype html><body><x-card2></x-card2></body>')
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), document, Hooks{})!
+	defer { host.close() }
+	assert selector_eval(mut vm, 'var e=document.querySelector("x-card2"),f=document.createDocumentFragment();e.matches("x-card2")&&!e.matches("article")&&e.matches("X-CARD2")&&e.matches("*|x-card2")&&!e.matches("|x-card2")&&f.querySelector("x-card2")===null')!.as_bool()
+	assert selector_eval(mut vm, 'f.appendChild(e);var detached=document.createElement("x-detached");e.appendChild(detached);f.querySelector("x-detached")===detached&&document.querySelector("x-card2")===null&&e.querySelector("x-card2")===null')!.as_bool()
+	if !owned_lookup_keys {
+		tag := libjs.Value.from_string(vm.create_string_from_str('x-absent-tag'))
+		assert short_tag_query(tag, document.as_node(), false) == ?bool(false)
+	}
+	for spelling in ['1bad', '-1', '', 'x[', 'x.y', 'x-é', 'x'.repeat(64)] {
+		key := libjs.Value.from_string(vm.create_string_from_str(spelling))
+		assert short_tag_query(key, document.as_node(), false) == none, spelling
+	}
+	assert selector_eval(mut vm, 'var n=0;for(var op of [()=>e.matches("["),()=>e.querySelector("[")])try{op()}catch(err){if(err.name==="SyntaxError")n++}n===2')!.as_bool()
+	assert selector_eval(mut vm, 'var count=0,key={toString(){count++;return "x-card2"}};e.matches(key)&&f.querySelector(key)===e&&customElements.get(key)===undefined&&count===3')!.as_bool()
+	assert selector_eval(mut vm, 'class Card extends HTMLElement{};var scoped=new CustomElementRegistry();scoped.define("x-card2",Card);scoped.get("x-card2")===Card&&scoped.get("X-CARD2")===undefined&&customElements.get("x-card2")===undefined')!.as_bool()
+	assert selector_eval(mut vm, 'var longName="x-"+"a".repeat(70),accent="x-é";[longName,accent].every(n=>{var a=document.createElement(n);f.appendChild(a);return a.matches(n)&&f.querySelector(n)===a})')!.as_bool()
+}
