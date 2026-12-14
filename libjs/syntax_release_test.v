@@ -495,37 +495,3 @@ fn test_demand_compiled_modules_keep_syntax_until_the_function_deadline() {
 	assert active.parsed.syntax_last_function_use == 0
 	assert vm.next_idle_syntax_release_ns() == none
 }
-
-fn test_module_syntax_budget_keeps_only_fitting_demand_arenas_for_a_second_interval() {
-	if keep_parse_syntax { return }
-	mut vm := VM.create()
-	create_simple_execution_context(mut vm)
-	mut fixture := &ReleaseGraphFixture{vm: vm}
-	for path in ['/first.js', '/second.js'] {
-		fixture.add(path, 'function start() { return 7 } export const value = start(); export function later() { return value + 1 }')!
-	}
-	first := fixture.evaluate('/first.js')!
-	second := fixture.evaluate('/second.js')!
-	interval := i64(3_000_000_000)
-	vm.syntax_idle_ns = interval
-	vm.module_function_idle_ns = interval
-	capacity := first.parsed.syntax_scope.capacity()
-	first_due := first.parsed.syntax_last_function_use + interval
-	second_due := second.parsed.syntax_last_function_use + interval
-	vm.module_function_grace_bytes = capacity - 1
-	assert (vm.next_idle_syntax_release_ns() or { panic("missing deadline") }) == first_due
-	vm.module_function_grace_bytes = capacity
-	if capacity == 0 {
-		assert (vm.next_idle_syntax_release_ns() or { panic("missing deadline") }) == first_due
-		assert vm.release_idle_syntax(second_due) == 2
-		return
-	}
-	assert (vm.next_idle_syntax_release_ns() or { panic("missing deadline") }) == second_due
-	assert vm.release_idle_syntax(second_due) == 1
-	assert second.parsed.syntax_is_released()
-	assert !first.parsed.syntax_is_released()
-	assert (vm.next_idle_syntax_release_ns() or { panic("missing deadline") }) == first_due + interval
-	assert vm.release_idle_syntax(first_due + interval - 1) == 0
-	assert vm.release_idle_syntax(first_due + interval) == 1
-	assert vm.next_idle_syntax_release_ns() == none
-}

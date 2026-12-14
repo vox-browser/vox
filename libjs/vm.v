@@ -371,8 +371,6 @@ pub mut:
 	syntax_idle_ns i64 = syntax_release_idle_ns
 	// Optional minimum retention after demand compilation in a module.
 	module_function_idle_ns i64
-	// Arena capacity eligible for a second demand interval, in registration order.
-	module_function_grace_bytes i64
 	host_wants_syntax_release                      fn () = unsafe { nil }
 	// A job waits beside the code cache; the host starts a helper process.
 	host_wants_code_cache_completion               fn () = unsafe { nil }
