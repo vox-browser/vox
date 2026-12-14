@@ -1546,3 +1546,68 @@ existing classes.js mismatch. The screenshot suite exited 1 with 8 of
 11 passing and unchanged inline-node, ordered-list and text-decorations
 differences. Commands, pins, guard reports and measurements are local
 in `docs/performance/github-libjs-20261214-1810.json`.
+
+### Arena root address bounds, December 14
+
+A separate 1 ms sample of the previous production build found 227
+top-of-stack samples in GC_mark_from and 137 in the vector arena marker.
+`45fba01be` intersects Boehm's plausible addresses with the bounds of
+current heap sections during nonincremental marking. It keeps all
+interior bytes and refreshes the bounds on every scan. Collection
+thresholds and scheduling are unchanged.
+
+The candidate trace recorded eight scans. The first reduced the address
+span from 1,370,934,636 to 1,233,747,968 bytes. After scattered heap
+growth, the last reduced it from 477,246,351,813 to 476,999,581,696.
+These spans include holes and do not measure allocated memory or bytes
+scanned. The trace used LibJS generation 994 with no JavaScriptCore
+context or persistent native cache hits. The offsetWidth read took one
+layout pass in this trace and two in the control.
+
+Seven alternating pairs used the original frozen windowed 1024×768
+2× launch-to-PNG workload, default first in odd pairs and
+`VOX_JS_HEAP_BOUND_ARENA_SCAN=0` for controls. The shared dirty V
+`-prod` build used 33 parallel C units and SHA-256
+`067fc7b554a12cb9e4f356b35dc06671c3649ebec887237d77ebf56c2acc9fcb`.
+All 14 fresh launches matched the earlier 2× hash and all browser and
+guard exits were zero.
+
+| Bounds | Times (ms) | Median ms | Median observed instructions | Requests |
+| --- | --- | ---: | ---: | --- |
+| Current sections | 2941, 3178, 3292, 3206, 3123, 2604, 2836 | 3123 | 33,349,323,914 | 159 each |
+| Original | 2760, 3342, 3269, 3614, 3001, 3538, 2916 | 3269 | 33,417,602,202 | 159, 163, 159, 163, 159, 163, 159 |
+
+The default won pairs 2, 4, 6 and 7. Median time fell 4.45% and
+median observed instructions fell 0.20%. The three controls with extra
+requests all ran first and lost. The other four pairs favored the
+control three times. Request and layout differences limit attribution.
+One-minute load ranged from 9.7 to 11.4 on 18 logical CPUs during a
+shared build.
+
+The separate 1× pair took 4764 ms for Vox through audit and exit and
+3027 ms for Brave through CDP PNG delivery before audit and exit.
+Observed instruction lower bounds were 33,404,260,388 and 21,133,611,195.
+Brave lacked a final root sample. Both passed the content audit and
+exited zero. The original references differed by 62,776 pixels for Vox
+and 76,857 for Brave. Driver and guard exited 1. This pair cannot qualify.
+
+Live GitHub with a fresh profile and HTTP cache used LibJS generation
+894, 80 modules, zero persistent native cache hits, no JavaScriptCore
+context and no reported errors. The audit found 35 rows, 54 commit
+links, latest commit and README. Browser and guard exited zero.
+
+The initial stock V 0.5.3 `4f0af06` run did not exercise the production
+allocator. An explicit ownership assertion exposed this even with the
+runtime module path set. Using the production V 0.5.3 compiler
+`89f6c0ff7a4c65d4e0f919288d804b5b643cbada3233afc2ef118f35c3b8cf5a`
+and its prepared runtime with `-prealloc -gc none -d vox_js_heap`,
+the root suite passed with default bounds, original bounds and serial
+marking. Scope and trigger suites passed with default bounds. The first
+screenshot run was invalidated by a new executable after the live checks.
+The pinned rerun with parallel production executable
+`9032954b34b1f54bc6462ecbbf01fcee703d5c55cb4757789a6bf84f737090b4`
+exited 1 with 8 of 11 passing. The unchanged differences were 6,106
+pixels for inline-node, 2,345 for ordered-list and 9,976 for
+text-decorations. Commands, input hashes, timings, diagnostic summaries
+and guard exits are local in
+`docs/performance/github-libjs-20261214-1820.json`.
