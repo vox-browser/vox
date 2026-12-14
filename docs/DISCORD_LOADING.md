@@ -2862,3 +2862,74 @@ Other hashes stayed fixed. One-minute load ranged from 13.41 to 14.46.
 Chrome won all seven with identical PNGs and unchanged content counts.
 All seven Vox crops matched the prior Vox reference. The test, browser
 captures, benchmark and guards exited zero.
+
+## DOM sibling order during stylesheet insertion, 2026-12-15
+
+Change `342d66d4c` uses the child indexes maintained by DOM insertion
+and removal. Comparing siblings no longer constructs two ancestor lists.
+For different branches, the first pair of children below the common
+ancestor uses the same index comparison. This removes a quadratic walk
+when CSSOM inserts many linked sheets whose owners are siblings.
+
+The first test compile used an attribute record directly. After wrapping
+it with `Attr.from_attribute_record`, guarded
+`dom/document_position_index_test.v` passed in both modes and
+`dom/dom_smoke_test.v` passed by default with arena poisoning, preallocation
+and GC disabled. Tests include reordered siblings, attributes, disconnected
+nodes, containment and diverging subtrees.
+
+After one superseded build, the parallel production executable at verified
+dirty HEAD `2a362ef16` had SHA-256
+`9c7c2c4b2df4b301cdda3ae3661083b6b29a3c3d9313cf2b8ddb6e7e6ac75f36`
+and build inputs
+`c13ab3dc5c24f3533bc6754b23b74297b2f90ac5d11c0e30c3a31a91d2dd55e1`.
+Libraries, Chrome and fixture hashes were unchanged. The same binary
+used `VOX_WALK_POSITION_SIBLINGS=1` as control.
+
+The exploratory CSS parse trace showed five initial sheets followed by
+722 local sheets and one final sheet. Each thread profile had 728 parse
+intervals. Summing the 721 gaps between the linked sheets (end of parse
+6 to start of 7, through end of 726 to start of 727) includes CSSOM
+installation, other work between parses and instrumentation. This
+diagnostic excludes parsing and measures only the main thread.
+
+| Main-thread instructions in gaps | Group A | Group B |
+| --- | --- | --- |
+| Walk | 163630971, 164402184 | 163993100, 164081639 |
+| Index | 135023182, 137929573 | 134532786, 135331377 |
+
+The median fell 17.6% from 164.04 to 135.18 million in this interval.
+Guarded `tools/measure_discord_chat.py` captures checked identities
+around each launch. Each group ran two diagnostics, four profiles, 12
+alternating uninstrumented Vox pairs and seven alternating browser pairs.
+A began with walk and Vox. B reversed both orders. Times cover fresh
+launch through PNG modification in ms, saved chat with author scripts
+disabled, unavailable loopback SOCKS, fresh profiles and browser caches,
+retained OS caches and 1280×800 at 1×.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A walk | 1553, 1607, 1792, 1427, 1447, 1802, 1799, 1708, 1842, 2006, 2116, 1896 | 1795.5 |
+| A index | 1400, 1514, 2032, 2008, 1610, 1790, 2039, 2195, 1708, 1929, 1637, 2010 | 1859.5 |
+| A Vox | 1827, 1860, 1471, 1591, 1625, 1698, 1441 | 1625 |
+| A Chrome | 1233, 1117, 1234, 1694, 1240, 1610, 1253 | 1240 |
+| B walk | 2934, 3217, 2565, 2038, 1676, 2227, 2226, 2218, 1970, 1516, 1829, 1705 | 2128 |
+| B index | 3123, 2152, 2729, 1541, 1748, 1988, 1747, 2101, 1933, 1629, 1724, 1346 | 1840.5 |
+| B Vox | 1589, 1577, 1355, 1643, 1870, 1631, 1788 | 1631 |
+| B Chrome | 1274, 1358, 1438, 1370, 1483, 1407, 1514 | 1407 |
+
+Both `VOX_TRACE_POSITION_INDEX=1` diagnostics recorded 1,069 indexed
+comparisons. Live child indexes and list lengths imply 321,354 avoided
+calls to next_sibling(), up to 722 per comparison. Indexed order won
+14/24 launch pairs with median paired saving 57 ms, mean saving 61.79 ms
+and worst regression 581 ms. Pooled medians were 1,859.5 ms indexed
+and 1,835.5 ms walking. The two groups disagreed on timing direction.
+One-minute loads ranged from 35.05 to 46.89 in A and 51.68 to 68.51
+in B on 18 CPUs. End-to-end acceleration is uncertain.
+
+Vox won 2/14 against Chrome for Testing 159.0.8154.6 with pooled medians
+1,628 and 1,364 ms respectively. Chrome reported 723 sheets and 20 message
+bodies each time, with four distinct PNGs per group. All 75 Vox crops
+including the exploratory capture matched the prior Vox reference.
+After the test fixture correction, test, browser, benchmark and guard
+exits were zero.
