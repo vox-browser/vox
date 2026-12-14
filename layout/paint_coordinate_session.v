@@ -1,7 +1,11 @@
 module layout
 
 import css
+import os
 import platform
+
+const retain_svg_ancestor_walks = os.getenv('VOX_RETAIN_SVG_ANCESTOR_WALKS') == '1'
+const svg_ancestor_diagnostics = os.getenv('VOX_SVG_ANCESTOR_DIAGNOSTICS') == '1'
 
 struct PaintCoordinateValue {
 	position   css.CSSPixelPoint
@@ -14,12 +18,16 @@ mut:
 	owner  voidptr = unsafe { nil }
 	value  PaintCoordinateValue
 	status u8
+	// Layout ancestry can differ from the containing block chain. Only
+	// the node whose actual parents were checked can reuse this answer.
+	no_svg_ancestor_for voidptr = unsafe { nil }
 }
 
 @[heap]
 struct PaintCoordinateSession {
 mut:
 	entries []PaintCoordinateEntry
+	svg_walk_hits int
 }
 
 struct PaintCoordinateScope {
@@ -47,6 +55,9 @@ fn begin_paint_coordinate_session(state &LayoutState) PaintCoordinateScope {
 
 fn (scope PaintCoordinateScope) finish() {
 	mut state := unsafe { &LayoutState(scope.state) }
+	if svg_ancestor_diagnostics && state.paint_coordinates_ != unsafe { nil } {
+		eprintln('VOX_SVG_ANCESTOR hits=${state.paint_coordinates_.svg_walk_hits}')
+	}
 	state.paint_coordinates_ = scope.previous
 	// Remove the borrowed table pointer before poisoning or freeing its bytes.
 	scope.scratch.finish()

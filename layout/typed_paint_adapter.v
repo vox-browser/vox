@@ -118,6 +118,14 @@ fn paint_cumulative_offset_with_cycle_guard(node &Node, state &LayoutState, used
 // that viewport, not the page. Painting applies the viewport transform later.
 fn layout_offset_in_svg_user_space(node &Node, state &LayoutState, used &UsedValues) css.CSSPixelPoint {
 	position := paint_cumulative_offset(node, state, used)
+	mut session := state.paint_coordinates_
+	cache := session != unsafe { nil } && !retain_svg_ancestor_walks
+	index := if styled := node.as_node_with_style() { int(styled.layout_index()) } else { -1 }
+	has_slot := cache && index >= 0 && index < session.entries.len
+	if has_slot && session.entries[index].no_svg_ancestor_for == voidptr(node) {
+		if svg_ancestor_diagnostics { session.svg_walk_hits++ }
+		return position
+	}
 	mut ancestor := node.parent()
 	for ancestor != none {
 		ancestor_node := ancestor or { break }
@@ -127,7 +135,22 @@ fn layout_offset_in_svg_user_space(node &Node, state &LayoutState, used &UsedVal
 			viewport_position := paint_cumulative_offset(ancestor_node, state, ancestor_used)
 			return css.CSSPixelPoint.new(position.x().minus(viewport_position.x()), position.y().minus(viewport_position.y()))
 		}
+		// Check the viewport itself first. An outermost SVG has no SVG
+		// ancestor, but its children still need its user-space origin.
+		if cache {
+			if styled := ancestor_node.as_node_with_style() {
+				parent_index := int(styled.layout_index())
+				if parent_index >= 0 && parent_index < session.entries.len
+					&& session.entries[parent_index].no_svg_ancestor_for == voidptr(ancestor_node) {
+					if svg_ancestor_diagnostics { session.svg_walk_hits++ }
+					break
+				}
+			}
+		}
 		ancestor = ancestor_node.parent()
+	}
+	if has_slot {
+		session.entries[index].no_svg_ancestor_for = voidptr(node)
 	}
 	return position
 }
