@@ -4,6 +4,7 @@ import dom
 import os
 import platform
 
+const retain_device_font_generation_misses = os.getenv('VOX_RETAIN_DEVICE_FONT_GENERATION_MISSES') != ''
 const retain_unshared_pending_layout_fonts = os.getenv('VOX_RETAIN_UNSHARED_PENDING_LAYOUT_FONTS') != ''
 const pending_layout_font_diagnostics = os.getenv('VOX_PENDING_LAYOUT_FONT_DIAGNOSTICS') != ''
 
@@ -351,6 +352,10 @@ pub fn computed_style_in_layout_coordinates(source &ComputedProperties,
 	previous := original.device_layout_projection_
 	if previous != unsafe { nil }
 		&& previous.scale == scale && previous.provenance.matches(original) {
+		if retained_layout_style_diagnostics
+			&& previous.provenance.font_generation != source.cached_computed_font_list_generation_ {
+			eprintln('Vox retained layout style: reused device projection with live fonts')
+		}
 		return previous.style
 	}
 	factor := scale / current_scale
@@ -509,6 +514,9 @@ pub fn computed_style_in_layout_coordinates(source &ComputedProperties,
 			font_list:                     fonts
 			font_computer:                 source.cached_computed_font_list_owner_
 			font_generation:               source.cached_computed_font_list_generation_
+			// An unrelated face can finish without changing this projection.
+			// matches() also requires the original, still-live cascade.
+			font_cascade_was_settled:      !retain_device_font_generation_misses && fonts.pending_faces.len == 0
 		}
 		original.device_layout_projection_ = &DeviceLayoutStyleProjection{
 			scale:      scale
