@@ -23,17 +23,24 @@ pub fn QualifiedName.new(local_name string, prefix ?string, namespace_ ?string) 
 	}
 }
 
-fn to_ascii_lowercase(value string) string {
-	mut first_uppercase := -1
+fn first_ascii_uppercase(value string) int {
 	for i, byte in value {
 		if byte >= `A` && byte <= `Z` {
-			first_uppercase = i
-			break
+			return i
 		}
 	}
+	return -1
+}
+
+fn to_ascii_lowercase(value string) string {
+	first_uppercase := first_ascii_uppercase(value)
 	if first_uppercase < 0 {
 		return value
 	}
+	return ascii_lowercase_from(value, first_uppercase)
+}
+
+fn ascii_lowercase_from(value string, first_uppercase int) string {
 	mut bytes := value.bytes()
 	for i := first_uppercase; i < bytes.len; i++ {
 		byte := bytes[i]

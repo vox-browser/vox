@@ -13,6 +13,7 @@ import rand
 import math
 import os
 import strings
+import sync.stdatomic
 import webidl
 import trustedtypes
 import platform
@@ -60,11 +61,32 @@ fn (n &NamedNodeMap) should_lowercase_attribute_names() bool {
 	return n.element != unsafe { nil } && n.element.is_html_element() && n.element.document().is_html_document()
 }
 
+const retain_attribute_case_checks = os.getenv('VOX_RETAIN_ATTRIBUTE_CASE_CHECKS') == '1'
+const attribute_case_diagnostics = os.getenv('VOX_ATTRIBUTE_CASE_DIAGNOSTICS') == '1'
+
+__global skipped_attribute_case_checks u64
+
 fn (n &NamedNodeMap) effective_attribute_name(qualified_name string) string {
-	if n.should_lowercase_attribute_names() {
-		return to_ascii_lowercase(qualified_name)
+	// Only ASCII uppercase bytes can make the lookup depend on the
+	// element namespace and document type. Keep the original spelling
+	// until we know whether HTML case folding applies.
+	if retain_attribute_case_checks {
+		return if n.should_lowercase_attribute_names() { to_ascii_lowercase(qualified_name) } else { qualified_name }
 	}
-	return qualified_name
+	first := first_ascii_uppercase(qualified_name)
+	if first < 0 {
+		if attribute_case_diagnostics {
+			count := stdatomic.add_u64(&skipped_attribute_case_checks, 1)
+			if count % 10000 == 0 {
+				eprintln('Vox attribute case checks skipped: ${count}')
+			}
+		}
+		return qualified_name
+	}
+	if !n.should_lowercase_attribute_names() {
+		return qualified_name
+	}
+	return ascii_lowercase_from(qualified_name, first)
 }
 
 fn normalize_attribute_namespace(namespace_ ?string) ?string {
