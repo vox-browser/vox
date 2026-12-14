@@ -3249,3 +3249,73 @@ smoke checks, invalidating that check. Pinned second-build smoke exited
 text-decorations differences of 6106, 2345 and 9976 pixels.
 Local commands, pins, requests and results are in
 `docs/performance/github-libjs-20261215-0100.json`.
+
+## Reusing a redirected image within one document, 2026-12-15
+
+`2b65b156b` retains the first response headers for an unmodified
+single-hop image redirect ending in HTTP 200. The current document's
+image loader must recognize the exact retained response. Replay checks
+both requests and both sets of response headers. Longer chains and
+failed requests retain their previous behavior.
+
+Guarded V 0.5.3 `837e39b` tests passed under default GC and `-gc none`.
+The network tests used `v -memory-limit 10G -enable-globals -cc clang
+-cflags -O0 -w -n -nocache` on `browsernet/accept_test.v`, including a
+two-redirect fixture. Browser tests used
+`VOX_CHROME_TEST_FILE=resources/async_images_test.v sh tools/test_address_bar.sh -b c -cc clang -memory-limit 10G -w -n -nocache`
+and ran with reuse enabled and disabled. Builds, runs and guards exited
+zero. The 33-unit parallel C production build `fb5db93e0cf26144` used
+`-prod` and included the change before commit, with identical build
+input hashes at build start and verification.
+
+On frozen GitHub manifest `d420582bd13144bc`, separate diagnostic
+launches executed LibJS generations 1109 and 1098 with no JavaScriptCore
+context and zero native cache hits. The enabled trace reported reuse
+of the first Vinix README screenshot. It served 161 requests versus
+163 with `VOX_DISABLE_IMAGE_REDIRECT_REPLAY=1`. Both repeated the
+second image's redirect and unarchived 404. Three additional diagnostic
+pairs with one second settle saw no enabled reuse and only one control
+with duplicate image requests. All eight diagnostic PNGs matched.
+
+Seven alternating unprofiled pairs used `tools/measure_load_parallelism.py`,
+windowed LibJS, fresh private profiles and HTTP caches, retained OS
+caches, 33-row and Sponsor readiness and fresh launch through 2× PNG.
+Reuse ran first in odd pairs.
+
+| Redirect reuse | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Enabled | 2865, 2845, 3144, 3248, 3189, 3616, 3162 | 3162 | 31829401247 |
+| Disabled | 3099, 4034, 3059, 3252, 3241, 3189, 3000 | 3189 | 31768104481 |
+
+All 14 PNGs matched `f8113a9e15ab444a`. Browser, driver and guard exits
+were zero. On 18 CPUs load ranged from 11.7 to 13.3. All runs served
+159 requests except enabled pair 6 with 161 and disabled pair 2 with
+163. Pairs 3, 6 and 7 regressed. The median fell 0.84% while observed
+instructions rose slightly. The request savings are conditional and
+these runs establish no whole-page speedup.
+
+Seven alternating 1024×768 windowed 1× pairs with one second settle
+used `tools/github_hydrated_render.py`. Vox ended after document audit
+and exit. Brave ended at CDP PNG delivery before audit and exit.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4078, 5338, 5337, 5547, 4979, 3607, 3758 | 32041687988, 31206189866, 32039056128, 32046235880, 31163864541, 30947799478, 31381305272 | 0, 1, 0, 0, 0, 1, 1 |
+| Brave | 2584, 3288, 3009, 3080, 2782, 2616, 2257 | 20863749391, 20732379362, 21018675159, 20539929297, 20804232137, 20983036313, 20523548868 | 1, 1, 2, 2, 1, 2, 3 |
+
+Medians were 4979 and 2782 ms, with process-tree instruction lower
+bounds of 31,381,305,272 and 20,804,232,137. Highest observed Vox
+divided by lowest observed Brave was 1.561 with no Vox upper bound.
+Load ranged from 12.9 to 20.0 during concurrent builds. Browser exits
+were zero and all content audits passed. Every capture missed its
+unchanged reference by 62,776 Vox or 76,857 Brave pixels. Driver and
+guard exited 1. No acceptance.
+
+Fresh live GitHub ran LibJS generation 997 with 81 modules, no
+JavaScriptCore context, zero native cache hits and no reported errors.
+It showed 35 rows, 56 commit links, latest commit and README. Browser
+and guard exited zero. Same-size SVG replacement passed pixel-exactly.
+Smoke exited 1 with 8/11 passing and the same inline-node, ordered-list
+and text-decorations differences of 6106, 2345 and 9976 pixels.
+Local commands, pins, requests and results are in
+`docs/performance/github-libjs-20261215-0116.json`.
