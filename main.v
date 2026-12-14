@@ -542,6 +542,7 @@ mut:
 }
 
 struct PreloadedResource {
+	image_redirect ?&browsernet.ImageRedirect
 	url   string
 	body  string
 	error string
@@ -1193,7 +1194,7 @@ fn fetch_browser_resource_with_scope(reference string, base string, source_url s
 		cache_scoped_resource_response(cache_key, result.url, response.body, headers,
 			response.status_code, result.request_time, result.response_time, scope)!
 	}
-	return PreloadedResource{url: resolved, body: response.body, source_url: owner_url, final_url: result.url, request_type: request_type, adblock_replacement: result.is_replacement, response_headers: headers, status_code: response.status_code, request_time: result.request_time, response_time: result.response_time, bytes_available_before_completion: result.bytes_available_before_completion}
+	return PreloadedResource{image_redirect: result.image_redirect, url: resolved, body: response.body, source_url: owner_url, final_url: result.url, request_type: request_type, adblock_replacement: result.is_replacement, response_headers: headers, status_code: response.status_code, request_time: result.request_time, response_time: result.response_time, bytes_available_before_completion: result.bytes_available_before_completion}
 }
 
 fn fetch_resource_in_background(resource_url string, source_url string, request_type string, results chan PreloadedResource) {
@@ -1231,6 +1232,11 @@ fn filter_preloaded_resource(resource PreloadedResource, source_url string, requ
 }
 
 fn filter_preloaded_resource_with_scope(resource PreloadedResource, source_url string, request_type string, scope &browsernet.RequestScope) !PreloadedResource {
+	return filter_resource_for_replay(resource, source_url, request_type, scope, false)
+}
+
+fn filter_resource_for_replay(resource PreloadedResource, source_url string, request_type string,
+	scope &browsernet.RequestScope, same_document_redirect bool) !PreloadedResource {
 	scope.check()!
 	filtered := browsernet.filter(adblock.Request{url: resource.url, source_url: source_url, request_type: request_type})!
 	if replacement := filtered.replacement {
@@ -1243,6 +1249,14 @@ fn filter_preloaded_resource_with_scope(resource PreloadedResource, source_url s
 		return fetch_browser_resource_with_scope(resource.url, '', source_url, request_type, scope)
 	}
 	if resource.error != '' { return error(resource.error) }
+	if same_document_redirect {
+		redirect := resource.image_redirect or { return error('Missing image redirect') }
+		filter_browser_response_headers(adblock.Request{
+			url: resource.url
+			source_url: source_url
+			request_type: request_type
+		}, redirect.headers)!
+	}
 	// Without a redirect, the final request is the one filtered above.
 	if resource.final_url != '' && (resource.final_url != resource.url || filtered.url != resource.url) {
 		final_filter := browsernet.filter(adblock.Request{url: resource.final_url, source_url: source_url, request_type: request_type})!
@@ -1251,7 +1265,7 @@ fn filter_preloaded_resource_with_scope(resource PreloadedResource, source_url s
 		}
 		if final_filter.url != resource.final_url { return fetch_browser_resource_with_scope(resource.url, '', source_url, request_type, scope) }
 	}
-	if resource.final_url != '' && resource.final_url != filtered.url {
+	if !same_document_redirect && resource.final_url != '' && resource.final_url != filtered.url {
 		// Replaying a redirect requires every hop, including its headers.
 		return fetch_browser_resource_with_scope(resource.url, '', source_url, request_type, scope)
 	}
@@ -5265,7 +5279,7 @@ fn (app &BrowserApp) background_image_resource_bytes(image_url string, borrow_re
 	source_url := if app.document != unsafe { nil } { app.document.url.serialize() } else { app.address }
 	// Filtering a retained resource applies the same request filter first.
 	if resource := app.resource_cache[image_url] {
-		filtered := filter_preloaded_resource(resource, source_url, 'image')!
+		filtered := app.filter_retained_image(resource, source_url)!
 		if borrow_retained && filtered.retained_for_process {
 			return unsafe { filtered.body.str.vbytes(filtered.body.len) }
 		}
