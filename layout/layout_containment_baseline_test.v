@@ -23,3 +23,21 @@ fn test_layout_containment_synthesizes_a_baseline_at_the_box_edge() {
 		}
 	}
 }
+
+fn test_stacking_and_positioning_respect_containment_eligibility() {
+	mut document := html.parse_document('<!doctype html><div id="ordinary">a</div>
+		<span id="inline" style="contain:layout paint">b</span>
+		<span id="atomic" style="display:inline-block;contain:paint">c</span>
+		<div id="auto" style="content-visibility:auto">d</div>
+		<table><tr id="row" style="contain:layout"><td id="cell" style="contain:layout">e</td></tr></table>')
+	defer { document.finalize() }
+	result := run_document_layout(document, 800, 600) or { panic('layout') }
+	for id in ['ordinary', 'inline', 'atomic', 'auto', 'row', 'cell'] {
+		node := contained_baseline_node(result.root, id) or { panic(id) }
+		expected := id in ['atomic', 'auto', 'cell']
+		assert node.has_layout_or_paint_containment(node.computed_values()) == expected, id
+		assert node.establishes_stacking_context() == expected, id
+		assert node.computed_values_establish_absolute_positioning_containing_block() == expected, id
+		assert node.establishes_a_fixed_positioning_containing_block() == expected, id
+	}
+}

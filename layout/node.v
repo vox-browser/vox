@@ -6,6 +6,7 @@ module layout
 
 import dom
 import css
+import os
 import platform
 
 // Translation of Ladybird's Layout::Node (Layout/Node.h) — the base of the layout tree. In C++ Node is
@@ -725,13 +726,36 @@ pub fn (n &Node) has_inline_size_containment() bool {
 		|| computed.container_type().is_inline_size_container
 }
 
-pub fn (n &Node) has_layout_containment() bool {
+const separate_containment_checks = os.getenv('VOX_SEPARATE_CONTAINMENT_CHECKS') == '1'
+const trace_containment_checks = os.getenv('VOX_TRACE_CONTAINMENT_CHECKS') == '1'
+
+fn (n &Node) allows_layout_or_paint_containment() bool {
 	display := n.display()
 	if display.is_internal_table() && !display.is_table_cell() {
 		return false
 	}
-	// Non-atomic inline boxes cannot establish layout containment.
-	if display.is_inline_outside() && !n.is_atomic_inline() {
+	return !display.is_inline_outside() || n.is_atomic_inline()
+}
+
+// Stacking and positioning need either kind. Test the computed style once
+// before asking whether the box (particularly an inline) is eligible.
+fn (n &Node) has_layout_or_paint_containment(computed &css.ComputedValues) bool {
+	if separate_containment_checks {
+		return n.has_layout_containment() || n.has_paint_containment()
+	}
+	contain := computed.contain()
+	if !contain.layout_containment && !contain.paint_containment
+		&& computed.content_visibility() !in [.auto_, .hidden] {
+		if trace_containment_checks {
+			eprintln('Vox containment absent')
+		}
+		return false
+	}
+	return n.allows_layout_or_paint_containment()
+}
+
+pub fn (n &Node) has_layout_containment() bool {
+	if !n.allows_layout_or_paint_containment() {
 		return false
 	}
 	computed := n.computed_values()
@@ -746,12 +770,7 @@ pub fn (n &Node) has_style_containment() bool {
 }
 
 pub fn (n &Node) has_paint_containment() bool {
-	display := n.display()
-	if display.is_internal_table() && !display.is_table_cell() {
-		return false
-	}
-	// Non-atomic inline boxes cannot establish paint containment.
-	if display.is_inline_outside() && !n.is_atomic_inline() {
+	if !n.allows_layout_or_paint_containment() {
 		return false
 	}
 	computed := n.computed_values()
@@ -890,7 +909,7 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	if computed.isolation() == .isolate || will_change.has_property(.isolation) {
 		return true
 	}
-	if n.has_layout_containment() || n.has_paint_containment() || will_change.has_property(.contain) {
+	if n.has_layout_or_paint_containment(computed) || will_change.has_property(.contain) {
 		return true
 	}
 	if computed.mix_blend_mode() != .normal || will_change.has_property(.mix_blend_mode) {
@@ -941,7 +960,7 @@ pub fn (n &Node) computed_values_establish_absolute_positioning_containing_block
 		|| will_change.has_property(.backdrop_filter)) && !n.is_root_element() {
 		return true
 	}
-	if n.has_layout_containment() || n.has_paint_containment()
+	if n.has_layout_or_paint_containment(computed)
 		|| will_change.has_property(.contain) {
 		return true
 	}
@@ -1000,7 +1019,7 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 		|| will_change.has_property(.backdrop_filter)) && !n.is_root_element() {
 		return true
 	}
-	if n.has_layout_containment() || n.has_paint_containment()
+	if n.has_layout_or_paint_containment(computed)
 		|| will_change.has_property(.contain) {
 		return true
 	}
