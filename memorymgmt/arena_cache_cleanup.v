@@ -200,14 +200,24 @@ fn (mut app BrowserApp) release_idle_libjs_syntax(now_ns i64) {
 
 // A collection scans every arena as roots, so skip it until the collected
 // heap has grown enough to be worth the pause.
+const repeat_recent_heap_scan = os.getenv('VOX_JS_HEAP_REPEAT_RECENT_SCAN') == '1'
 const js_heap_collection_growth = i64(32) * 1024 * 1024
 
 fn (mut app BrowserApp) collect_js_heap_if_grown() {
 	$if prealloc {
 		if !platform.js_heap_enabled() { return }
-		if !platform.js_heap_has_retired() && !browserjs.has_closed_libjs_runtimes()
-			&& platform.js_heap_bytes() - app.memory_maintenance.js_heap_after_collection < js_heap_collection_growth {
-			return
+		if !platform.js_heap_has_retired() && !browserjs.has_closed_libjs_runtimes() {
+			if platform.js_heap_bytes() - app.memory_maintenance.js_heap_after_collection < js_heap_collection_growth {
+				return
+			}
+			if !settled_heap_disabled && !repeat_recent_heap_scan && platform.js_heap_collections() > 0 {
+				since_gc := platform.js_heap_allocated_since_gc()
+				if app.memory_maintenance.settled_heap.defer_recent_scan(platform.js_heap_allocated_total(), since_gc) {
+					app.release_idle_weak_ref_targets()
+					if settled_heap_diagnostics { eprintln('Idle heap scan deferred after ${since_gc} B since collection') }
+					return
+				}
+			}
 		}
 		app.collect_js_heap()
 	}

@@ -586,6 +586,12 @@ int64_t vox_js_heap_mapped_bytes(void) {
     return (int64_t)GC_get_heap_size();
 }
 
+/* Include collected document scopes as well as task allocations. */
+int64_t vox_js_heap_allocated_since_gc(void) {
+    if (vox_js_heap_state != 1 || !vox_js_heap_is_main_thread()) return 0;
+    return (int64_t)GC_get_bytes_since_gc();
+}
+
 int64_t vox_js_heap_allocated_total(void) {
     return vox_js_heap_collected_total + vox_js_heap_since_collection;
 }

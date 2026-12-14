@@ -65,8 +65,10 @@ fn test_collection_growth_tracks_the_live_heap_and_stays_bounded() {
 		mib := 1024 * 1024
 		js_heap_collect()
 		initial := js_heap_collections()
+		assert js_heap_allocated_since_gc() < mib
 		allocate_js_heap_task_buffer(16 * mib)
 		assert js_heap_collections() > initial
+		assert js_heap_allocated_since_gc() < mib
 
 		entered := js_heap_enter()
 		kept := unsafe { malloc_noscan(48 * mib) }
@@ -76,8 +78,10 @@ fn test_collection_growth_tracks_the_live_heap_and_stays_bounded() {
 		large_heap := js_heap_collections()
 		for _ in 0 .. 3 { allocate_js_heap_task_buffer(16 * mib) }
 		assert js_heap_collections() == large_heap
+		assert js_heap_allocated_since_gc() >= 48 * mib
 		allocate_js_heap_task_buffer(16 * mib)
 		assert js_heap_collections() == large_heap + 1
+		assert js_heap_allocated_since_gc() < mib
 		assert unsafe { kept[16] } == 71
 	}
 }
