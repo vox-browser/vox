@@ -2177,3 +2177,97 @@ exited 1 with 8 of 11 passing and the prior inline-node, ordered-list
 and text-decorations differences unchanged. Local commands, hashes,
 measurements and exits are in
 `docs/performance/github-libjs-20261214-1939.json`.
+
+### 2026-12-14 19:51 MSK — parsing imported module-map entries
+
+An initial module-host trace on executable
+`ea400d4dbb4e4ce1c798fb4f778c99ea0453dc3e06a9c586e6fdddf1c40e5c9e`
+recorded 56 imports supplied from HTML's module map, bypassing the
+network response parser. The audit showed 26 background parses.
+`7e5252800` uses the same four workers for imported JavaScript sources
+of at least 4096 bytes from that map. This threshold keeps small scripts
+out of the extra scheduling round trip. Unused preloads stay unparsed.
+Cache hits, unavailable workers and already prepared scripts retain their
+prior path. Importers share a pending operation through completion.
+
+The production build verified at `7e5252800` used a dirty checkout,
+V 0.5.3 4f0af06, 33 parallel C units, `-prod` and executable SHA-256
+`2874000b48c18baaa8a3a668657105b6ae83ff040a2cc93530774a8139d9f3e6`.
+The control used `VOX_LIBJS_SYNC_MAP_PARSE=1`. Separate diagnostic
+launches recorded 80 versus 26 background parses. The new path queued
+54 modules totaling 2,619,296 bytes. LibJS generations were 1107 and
+950 with zero persistent native cache hits and no JavaScriptCore context.
+Both offsetWidth reads required two layout passes. Main-thread
+`libjs_frontend_prepare_source` instructions excluding nested stages
+fell from 1,831,107,438 to 247,132,434 among completed stages. Two
+stages remained open in each trace. This measures main-thread work
+only. Worker CPU, layout, painting and scheduling affect the page result.
+
+The new test verified two imports sharing one valid module, one rejected
+syntax error, no evaluation during preload and no leftover waiters or
+syntax. It passed with default GC and `-gc none`. The dynamic template
+suite including the compiler-disabled revisit passed with `-gc none`.
+The checks used V `-memory-limit 10G -enable-globals -cc clang -cflags -O0
+-w -n -nocache` under the memory guard.
+
+Seven alternating fresh pairs used the same frozen GitHub 1024×768 2×
+windowed launch-to-PNG workload with default first in odd pairs. All
+14 PNGs matched the previous 2× hash. Browser and guard exits were zero.
+
+| Parsing | Times (ms) | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Workers | 4725, 4472, 4757, 4511, 4529, 4632, 4482 | 4529 | 34,673,275,981 |
+| Synchronous | 4730, 4517, 4534, 4573, 4608, 4300, 4256 | 4534 | 33,104,768,454 |
+
+Workers won pairs 1, 2, 4 and 5. Median time fell 0.12% while observed
+instructions rose 4.74%. Median process CPU grew from 5056 to 5358 ms,
+main-thread CPU from 3816 to 3884 ms and root peak footprint from
+940 to 959 MiB. Every default replay made 163 requests, against 164,
+163, 163, 159, 163, 159 and 159 in the control. Load ranged from 135.3
+to 158.6 on 18 logical CPUs, including concurrent compilation. The data
+do not establish a page speedup.
+
+A separate one-pair 1× diagnostic took 5523 ms for Vox and 7392 ms
+for Brave. Observed lower bounds were 33,567,599,385 and 21,672,792,416
+instructions with one and three missing final samples, including Brave's
+root. Both passed content checks and exited zero. Vox differed from
+its reference by 62,776 pixels and Brave by 76,878. The driver and
+guard exited 1. This single timing reversal motivated a separate
+seven-pair diagnostic with the same unchanged references.
+
+Both 1× diagnostics used the frozen 1024×768 page, fresh private
+profiles and HTTP caches, retained OS caches and one second of settling
+after readiness. Vox includes audit and exit. Brave ends at CDP PNG
+delivery before audit and shutdown. The subsequent seven pairs alternated
+order with Vox first in odd pairs. All attempts are retained, including
+the last Brave capture before its abnormal exit.
+
+| Pair | Vox ms | Brave ms | Vox observed instructions | Brave observed instructions |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5686 | 3094 | 34034496691 | 21292405150 |
+| 2 | 5519 | 2974 | 34144263052 | 20799042951 |
+| 3 | 5723 | 2880 | 33183774828 | 20727632288 |
+| 4 | 5355 | 2996 | 33309938792 | 20706338640 |
+| 5 | 5447 | 3091 | 33431559030 | 21214408657 |
+| 6 | 5813 | 2913 | 33297963406 | 21181185575 |
+| 7 | 5771 | 3016 | 33992947616 | 21021566987 |
+
+Median capture times across all attempts were 5686 and 2996 ms.
+Maximum Vox time divided by minimum Brave time was 2.019. Load was
+91.2–111.2 for recorded starts. Polled process-tree totals are lower
+bounds excluding GPU and outside services. Missing final sample counts
+were 1, 0, 1, 1, 1, 1, 0 for Vox and 3, 2, 1, 1, 2, 2, 4 for Brave,
+including every Brave root. Each PNG differed from its own reference
+by 62,776 pixels for Vox and 76,857 for Brave. The first 13 browsers
+passed content audits and exited zero. The last Brave teardown watchdog
+expired with exit 2. Its saved audit passed separate validation. Driver
+exit was 1 and guard exit was 125 for remaining children. The interrupted
+driver did not complete its final pin check. No acceptance claim follows.
+
+Live GitHub with a fresh profile and HTTP cache ran LibJS generation
+1013 with 80 modules, zero persistent native cache hits, no JavaScriptCore
+context and no reported errors. The audit found 35 rows, 57 commit links,
+latest commit and README. Browser and guard exited zero. The smoke suite
+exited 1 with 8 of 11 passing and unchanged inline-node, ordered-list
+and text-decorations failures. Local commands, hashes, measurements
+and exits are in `docs/performance/github-libjs-20261214-1951.json`.
