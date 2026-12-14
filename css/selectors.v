@@ -1571,6 +1571,37 @@ pub fn matches(selector Selector, element &dom.Element, shadow_host ?&dom.Elemen
 	return matches_selector_at(selector, compound_selectors.len - 1, element, shadow_host, mut context, scope, selector_kind, anchor)
 }
 
+const retain_unqualified_structural_dependencies = os.getenv('VOX_RETAIN_UNQUALIFIED_STRUCTURAL_DEPENDENCIES') == '1'
+
+// In .group > div:last-of-type a, testing the position before the
+// parent class records a descendant dependency on every div up the
+// tree. Inserting a sibling then restyles even unrelated subtrees.
+// Reject a necessary parent condition first. Class mutation and moves
+// still use the usual selector invalidation and subtree walks.
+fn structural_parent_mismatch(compounds []CompoundSelector, index int, element &dom.Element,
+	context &MatchContext) bool {
+	if index == 0 || index == compounds.len - 1 || context.inside_has_argument_match
+		|| context.rule_shadow_root != none || context.part_owning_parent != none
+		|| context.slotted_element != none || !context.collect_per_element_selector_involvement_metadata {
+		return false
+	}
+	current := compounds[index].simple_selectors
+	if current.len != 2 || current[0].type_ != .tag_name || current[1].type_ != .pseudo_class
+		|| current[1].pseudo_class().type_ !in [.first_child, .last_child, .only_child,
+		.first_of_type, .last_of_type, .only_of_type] { return false }
+	previous := compounds[index - 1].simple_selectors
+	if previous.len != 1 || previous[0].type_ !in [.class, .tag_name] { return false }
+	parent := element.as_node().parent_element() or { return true }
+	if previous[0].type_ == .tag_name {
+		return !selector_tag_name_matches(previous[0].qualified_name().name, parent)
+	}
+	name := previous[0].name().name
+	if parent.document() != unsafe { nil } && parent.document().in_quirks_mode() {
+		return !parent.has_class_case_insensitive(name)
+	}
+	return !parent.has_class(name)
+}
+
 fn matches_selector_at(selector Selector, component_list_index int, initial_element &dom.Element, shadow_host ?&dom.Element, mut context MatchContext, scope ?&dom.ParentNode, selector_kind SelectorKind, anchor ?&dom.Element) bool {
 	mut matching_shadow_host := shadow_host
 	compound_selectors := selector.compound_selectors()
@@ -1578,6 +1609,11 @@ fn matches_selector_at(selector Selector, component_list_index int, initial_elem
 		return false
 	}
 	compound_selector := compound_selectors[component_list_index]
+	if compound_selector.combinator == .immediate_child && !retain_unqualified_structural_dependencies
+		&& shadow_host == none && selector_kind == .normal
+		&& structural_parent_mismatch(compound_selectors, component_list_index, initial_element, &context) {
+		return false
+	}
 	saved_for_host_part_matching := context.for_host_part_matching
 	defer {
 		context.for_host_part_matching = saved_for_host_part_matching
@@ -2275,6 +2311,12 @@ fn fast_matches(selector Selector, element_to_match &dom.Element, shadow_host ?&
 				}
 				for ancestor != none {
 					ancestor_element := ancestor or { break }
+					if left_compound_selector.combinator == .immediate_child
+						&& !retain_unqualified_structural_dependencies && shadow_host == none
+						&& structural_parent_mismatch(compound_selectors, compound_selector_index, ancestor_element, &context) {
+						ancestor = parent_element(ancestor_element)
+						continue
+					}
 					if fast_matches_compound_selector(left_compound_selector, ancestor_element, shadow_host, mut context) {
 						current = ancestor_element
 						break
