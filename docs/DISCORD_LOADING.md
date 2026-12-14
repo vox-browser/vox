@@ -2551,3 +2551,113 @@ host load and build preclude attributing timing changes to the withdrawal.
 Chrome won all seven pairs with the same content counts and three
 distinct PNGs. All seven Vox crops matched the reference. Browser,
 test, benchmark and guard exits were zero.
+
+## Additional local stylesheet preparation, 2026-12-15
+
+The initial guarded profile on the restored browser above recorded 728
+CSS parsing intervals totaling 1,982.8 million process instructions during
+a 9,682.95 million instruction capture. In addition to the 785,114 byte
+sheet already prepared off-thread, four linked local sheets (44,817,
+33,930, 34,714 and 70,303 bytes) exceeded the 32 KiB small queue cutoff.
+
+### Separate worker (withdrawn)
+
+Change `d6b925f41` assigned those sheets to one more worker. After a
+superseded build the parallel production binary at verified dirty HEAD
+`68490b9eb` had SHA-256
+`64df9c9c1d2383e3f97e2a098485007721e541a05000403c25e91921b29859d2`
+and build inputs
+`723defe11c735b7039b12f7190c0980b6b6718ad5804f37b2019ae1bd63a3a7c`.
+Library, Chrome and fixture hashes were unchanged. The same binary with
+`VOX_SINGLE_LARGE_LOCAL_SHEET=1` limited preparation above 32 KiB to the
+original largest sheet. Both diagnostic pairs with
+`VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS=1` confirmed use of all five
+large results versus one in the control.
+
+Guarded `tools/measure_discord_chat.py` captures verified identities around
+every launch. Each group used two diagnostics, four instruction profiles,
+12 alternating control/candidate pairs and seven alternating browser pairs.
+The control and Vox started A, the candidate and Chrome started B.
+All times below cover fresh launch through PNG modification in ms with
+fresh profiles and caches, retained OS caches, scripts off, unavailable
+loopback SOCKS and the saved chat at 1280×800 and 1×.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A control | 963, 1281, 1115, 1056, 1152, 944, 899, 919, 897, 966, 954, 971 | 964.5 |
+| A extra worker | 2518, 1579, 1105, 1099, 1081, 1022, 959, 946, 804, 977, 921, 902 | 999.5 |
+| A Vox | 964, 894, 977, 1053, 1958, 1655, 2196 | 1053 |
+| A Chrome | 816, 751, 687, 667, 1090, 974, 937 | 816 |
+| B control | 866, 964, 896, 863, 865, 750, 975, 901, 892, 985, 1008, 962 | 898.5 |
+| B extra worker | 856, 987, 963, 824, 945, 786, 885, 743, 762, 1008, 1020, 1041 | 915 |
+| B Vox | 1017, 982, 945, 966, 1154, 1400, 995 | 995 |
+| B Chrome | 874, 2132, 925, 1438, 1122, 1323, 781 | 1122 |
+
+A's process counts include overlapping worker activity. Summed CSS parsing
+intervals were 1,984.09 and 1,995.75 million instructions for control,
+1,986.82 and 1,993.23 million for the extra worker. B added
+`VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1` during profiling. Main-thread
+CSS parsing fell from 1,126.74 and 1,120.64 million to 1,037.41 and
+1,028.11 million. The extra worker won 10/24 timing pairs with a 17.5 ms
+median paired regression, mean regression 70.375 ms and worst regression
+1,555 ms. Vox won 2/14 browser pairs. One-minute loads on 18 CPUs spanned
+9.85–21.37 in A and 14.77–18.84 in B. All 75 Vox crops including the initial
+profile matched the prior reference. Chrome 159.0.8154.6 counted 723 sheets
+and 20 message bodies, with four distinct PNGs per group.
+
+### Sharing the local queue
+
+Commit `938bddce7` instead routes at most seven additional sheets through
+the existing four-job window, subject to the shared byte budget and
+512 KiB per additional source. The largest eligible later sheet retains
+its dedicated worker. The installer can claim queued work. Stylesheet
+installation remains ordered. The guarded
+`css/local_stylesheet_preparation_test.v` passed with the preallocation
+compiler, arena poisoning and GC disabled for both implementations and
+their controls. It covers ordering, live replacements, source eligibility,
+duplicates, worker limits and installer claims.
+
+The second parallel production build at verified dirty HEAD `17999cf6f`
+had executable SHA-256
+`e308dddf8499a68763176d1a9185fd372a7b6155a6ab9bdd0a470e9e99b49d82`,
+build inputs
+`d4c5e26b2e22c4fd546d464cc3226cb7fe6f7ba54ac27179eae70eeac0ae5376`
+and unchanged library, Chrome and fixture hashes. Group C followed A's
+order with B's profiling settings. The queue grew from 192 to 196 jobs
+and all four additional sheets used worker results. The installer claimed
+one job versus zero in control, with 20,651 versus 6,198 µs waiting in
+these diagnostics. Main-thread CSS parsing was 1,029.85 and 1,045.18
+million instructions versus 1,122.60 and 1,122.71 million in control.
+One-minute loads ranged from 125.26 to 143.04 for Vox pairs and 91.03
+to 124.20 for browser pairs.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| C control | 2033, 2113, 2048, 2149, 2173, 1858, 2043, 2062, 2281, 1940, 1848, 2292 | 2055 |
+| C queue | 2000, 1944, 2048, 1961, 2137, 2140, 2053, 2073, 2056, 2335, 2294, 2350 | 2064.5 |
+| C Vox | 1928, 1796, 1970, 1944, 1758, 2616, 2745 | 1944 |
+| C Chrome | 1946, 1166, 1369, 1373, 1323, 1295, 1710 | 1369 |
+| D control | 2698, 2477, 3131, 3440, 2313, 2163, 2405, 2243, 2444, 2061, 2357, 2400 | 2402.5 |
+| D queue | 2747, 2321, 2359, 2444, 2201, 2427, 2542, 2425, 2414, 2085, 2293, 2498 | 2419.5 |
+| D Vox | 2779, 2355, 2518, 3165, 1857, 1913, 1569 | 2355 |
+| D Chrome | 1812, 1709, 2027, 1914, 1880, 1328, 2071 | 1880 |
+
+D reversed the order on the same pinned binary. Loads ranged from 82.81
+to 94.74 for Vox pairs and 91.80 to 118.71 for browser pairs. Several
+Chrome launches had long delays after PNG creation, outside the interval.
+Both diagnostic runs consumed all queued jobs, waiting 3,908 µs with
+196 jobs versus 44,565 µs with 192. All four additional sheets used
+worker results. Main-thread CSS parsing took 1,041.90 and 1,040.44 million
+instructions versus 1,130.89 and 1,120.72 million for control.
+
+The shared queue stays for the reproducible reduction in main-thread
+parsing work (about 7.5% across four profiles) without another thread.
+End-to-end benefit is unproven. It won 11/24 pairs with one tie, median
+paired regression 5 ms, mean saving 34.375 ms and worst regression 446 ms.
+The pooled launch medians were 2,293.5 ms for the queue and 2,208 ms
+for control. Under heavy contention Vox won 3/14 browser pairs with
+medians 1,957 ms versus Chrome's 1,709.5 ms. These cohorts cannot establish
+a speed change against earlier builds under lighter load. All 74 Vox
+crops matched the reference. Chrome counted 723 sheets and 20 message
+bodies and produced three distinct PNGs per group. Focused tests,
+captures, benchmark drivers and guards exited zero throughout A–D.
