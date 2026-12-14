@@ -27,6 +27,11 @@ pub:
 	// Preferred UI languages, most preferred first (e.g. `fa, en`). Empty
 	// follows the system language; unknown codes fall back to English.
 	languages string
+	// Page translation preferences. Empty source auto-detects; empty target
+	// leaves the choice to the user. The never list holds hostnames.
+	translation_source_language string
+	translation_target_language string
+	translation_never_sites      string
 }
 
 @[heap]
@@ -76,8 +81,20 @@ pub fn (proxy Proxy) normalized() !Proxy {
 	port := proxy.port.trim_space()
 	sites := proxy.sites.trim_space()
 	languages := normalize_preferred_languages(proxy.languages)!
+	source_language := normalize_language_setting(proxy.translation_source_language)!
+	target_language := normalize_language_setting(proxy.translation_target_language)!
+	never_sites := normalize_proxy_sites(proxy.translation_never_sites)!
 	if !proxy.enabled {
-		return Proxy{ ...proxy, host: host, port: port, sites: sites, languages: languages }
+		return Proxy{
+			...proxy
+			host: host
+			port: port
+			sites: sites
+			languages: languages
+			translation_source_language: source_language
+			translation_target_language: target_language
+			translation_never_sites: never_sites
+		}
 	}
 	if host == '' || host.bytes().any(it <= 32 || it == 127)
 		|| host.contains_any('/\\?#@') {
@@ -100,7 +117,27 @@ pub fn (proxy Proxy) normalized() !Proxy {
 	if parsed.hostname().contains(':') && !valid_ipv6_host(parsed.hostname()) {
 		return error('Enter a valid proxy hostname or IP address.')
 	}
-	return Proxy{ ...proxy, host: parsed.hostname(), port: port.int().str(), sites: normalize_proxy_sites(sites)!, languages: languages }
+	return Proxy{
+		...proxy
+		host: parsed.hostname()
+		port: port.int().str()
+		sites: normalize_proxy_sites(sites)!
+		languages: languages
+		translation_source_language: source_language
+		translation_target_language: target_language
+		translation_never_sites: never_sites
+	}
+}
+
+// One BCP47 tag for a translation language. Empty means auto-detect (source)
+// or no preference (target).
+fn normalize_language_setting(input string) !string {
+	trimmed := input.trim_space()
+	if trimmed == '' { return '' }
+	tag := canonical_lang_tag(trimmed) or {
+		return error('Enter a language code such as en or fa, or leave the field empty.')
+	}
+	return tag
 }
 
 // normalize_preferred_languages canonicalizes a comma-separated BCP47 list

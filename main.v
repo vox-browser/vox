@@ -444,6 +444,7 @@ mut:
 	viewport_width                      int
 	viewport_height                     int
 	zoom_levels                         &browsersettings.ZoomLevels = unsafe { nil }
+	translation_provider_               TranslationProvider
 	overlay_scrollbars                  BrowserOverlayScrollbars
 	native_gradient_storage             NativeGradientStorage
 	chromium_msaa_storage               ChromiumMSAAStorage

@@ -25,6 +25,7 @@ mut:
 	proxy_baseline browsersettings.Proxy
 	proxy_error    string
 	extensions     BrowserExtensionsUI
+	translation_status string
 	error          string
 }
 
@@ -152,26 +153,58 @@ fn browser_settings_advanced_elements(draft browsersettings.Proxy) []ui.Element 
 	]
 }
 
-fn browser_settings_reading_elements(draft browsersettings.Proxy) []ui.Element {
+fn browser_settings_field(id string, value string, hint string, label string, frame ui.Rect,
+	submit_id string) ui.Element {
+	return ui.Element{
+		...ui.text_input(
+			id:          id
+			submit_id:   submit_id
+			text:        value
+			hint_text:   hint
+			multiline:   false
+			autocorrect: false
+			frame:       frame
+			text_style:  ui.TextStyle{ size: 13 }
+		) or { panic(err) }
+		accessibility_label: label
+	}
+}
+
+fn browser_translation_provider_name() string {
+	if address_bar_owner.app == unsafe { nil } { return 'none' }
+	app := address_bar_owner.app.active_browser_tab()
+	return app.translation_provider().name
+}
+
+fn browser_settings_reading_elements(state &BrowserSettingsUI, draft browsersettings.Proxy) []ui.Element {
 	style := ui.TextStyle{ size: 13 }
 	help := ui.TextStyle{ size: 12, color: 0x525a66 }
+	status := if state.translation_status != '' {
+		state.translation_status
+	} else {
+		'Provider: ${browser_translation_provider_name()}'
+	}
 	return [
-		browser_settings_card('settings-reading-card', 120, [
-			ui.label('settings-min-font-label', 'Minimum font size (pixels)', ui.rect(14, 11, 300, 20), style),
-			ui.Element{
-				...ui.text_input(
-					id:          'settings-min-font-size'
-					submit_id:   'settings-reading-apply'
-					text:        draft.minimum_font_size.str()
-					hint_text:   '0'
-					autocorrect: false
-					frame:       ui.rect(14, 33, 120, 26)
-					text_style:  ui.TextStyle{ size: 13 }
-				) or { panic(err) }
-				accessibility_label: 'Minimum font size in pixels'
-			},
-			browser_settings_button('settings-reading-apply', 'Apply', 144, 33, 96),
-			ui.label('settings-min-font-help', 'Raise small page text to at least this size. 0 disables the floor.', ui.rect(14, 70, 472, 40), help),
+		browser_settings_card('settings-reading-card', 244, [
+			ui.label('settings-min-font-label', 'Minimum font size (pixels)', ui.rect(14, 10, 300, 20), style),
+			browser_settings_field('settings-min-font-size', draft.minimum_font_size.str(), '0',
+				'Minimum font size in pixels', ui.rect(14, 31, 120, 26), 'settings-reading-apply'),
+			browser_settings_button('settings-reading-apply', 'Apply', 142, 31, 90),
+			ui.label('settings-min-font-help', 'Raise small page text to at least this size. 0 disables the floor.',
+				ui.rect(14, 64, 472, 32), help),
+			ui.view('settings-reading-divider', ui.rect(14, 100, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
+			ui.label('settings-translation-source-label', 'Source language', ui.rect(14, 110, 220, 18), style),
+			ui.label('settings-translation-target-label', 'Target language', ui.rect(258, 110, 220, 18), style),
+			browser_settings_field('settings-translation-source', draft.translation_source_language, 'auto',
+				'Translation source language', ui.rect(14, 129, 220, 26), 'settings-reading-apply'),
+			browser_settings_field('settings-translation-target', draft.translation_target_language, 'en',
+				'Translation target language', ui.rect(258, 129, 228, 26), 'settings-reading-apply'),
+			ui.label('settings-translation-never-label', 'Never translate these sites', ui.rect(14, 160, 472, 18), style),
+			browser_settings_field('settings-translation-never', draft.translation_never_sites, 'example.com',
+				'Sites that are never translated', ui.rect(14, 179, 472, 26), 'settings-reading-apply'),
+			browser_settings_button('settings-translation-apply', 'Save', 14, 212, 80),
+			browser_settings_button('settings-translate-page', 'Translate page', 102, 212, 120),
+			ui.with_tooltip(ui.label('settings-translation-status', status, ui.rect(230, 216, 256, 20), help), status),
 		]),
 	]
 }
@@ -184,7 +217,7 @@ fn (state &BrowserSettingsUI) elements() ui.Element {
 		.proxy { browser_settings_proxy_elements(state.proxy_draft) }
 		.languages { browser_language_elements() }
 		.advanced { browser_settings_advanced_elements(browsersettings.current()) }
-		.reading { browser_settings_reading_elements(browsersettings.current()) }
+		.reading { browser_settings_reading_elements(state, browsersettings.current()) }
 	}
 	message := browsersettings.localize_error(browserui.ui_locale(), if state.section == .proxy { state.proxy_error } else { state.error })
 	mut content := [
@@ -393,10 +426,17 @@ fn browser_settings_event(event string) {
 		}
 		return
 	}
-	if state.section == .reading && event == 'settings-reading-apply' {
-		state.save_reading()
-		refresh_browser_settings()
-		return
+	if state.section == .reading {
+		if event in ['settings-reading-apply', 'settings-translation-apply'] {
+			state.save_reading()
+			refresh_browser_settings()
+			return
+		}
+		if event == 'settings-translate-page' {
+			state.translate_page()
+			refresh_browser_settings()
+			return
+		}
 	}
 	if (state.section == .tabs && event in ['settings-tab-coloring', 'settings-custom-tab-titles'])
 		|| (state.section == .advanced && event in ['settings-gpu-canvas', 'settings-libjs', 'settings-force-dark', 'settings-youtube']) {
@@ -444,6 +484,9 @@ fn (mut state BrowserSettingsUI) save_reading() {
 	next := browsersettings.Proxy{
 		...previous
 		minimum_font_size: if text == '' { 0 } else { text.int() }
+		translation_source_language: ui.text('settings-translation-source').trim_space()
+		translation_target_language: ui.text('settings-translation-target').trim_space()
+		translation_never_sites: ui.text('settings-translation-never').trim_space()
 	}
 	state.error = ''
 	if next == previous { return }
@@ -451,7 +494,21 @@ fn (mut state BrowserSettingsUI) save_reading() {
 		state.error = err.msg()
 		return
 	}
-	apply_browser_minimum_font_size_to_open_tabs(f64(next.minimum_font_size))
+	if next.minimum_font_size != previous.minimum_font_size {
+		apply_browser_minimum_font_size_to_open_tabs(f64(next.minimum_font_size))
+	}
+}
+
+// The provider boundary is the only place translation leaves the browser. With
+// no provider installed the default returns its configuration error, which the
+// settings pane shows instead of changing the page.
+fn (mut state BrowserSettingsUI) translate_page() {
+	if address_bar_owner.app == unsafe { nil } {
+		state.translation_status = 'No page to translate.'
+		return
+	}
+	app := address_bar_owner.app.active_browser_tab()
+	state.translation_status = app.translate_current_page()
 }
 
 fn (app &BrowserApp) browser_settings_overlay(width int, height int) []ui.Element {
