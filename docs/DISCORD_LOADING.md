@@ -1493,3 +1493,67 @@ leave elapsed improvement unresolved. Chrome won six pairs with 723
 sheets and 20 message bodies each time and three distinct PNGs.
 All 42 Vox document crops matched the reference. Benchmark browser,
 driver and guard exits were zero. This measures the static export only.
+
+## Reusing the compiled declaration index, 2026-12-14
+
+The previous parallel build (`acf3f30705e5` above) wrote 71 compiled
+stylesheets per fresh profile. A diagnostic with `VOX_CSS_CACHE=0`
+recorded 9943803490 and 10026286569 instructions through PNG encoding,
+versus 10341691028 and 10247341603 with caching. Four uninstrumented
+pairs took 1303, 1203, 1140, 1136 ms disabled and 1484, 1274, 1494,
+1382 ms enabled. That switch removes persistent caching and was only
+used to locate work.
+
+Commit `f5f770fcb` uses the declaration table already built for the
+cache file to resolve rule references. It checks source equality on
+hash matches and keeps a separate map for blocks absent from the table.
+The guarded `css/compiled_stylesheet_test.v` suite passed with arena
+poisoning in default, original-map and read-only mapping configurations
+using the staged compiler with `-memory-limit 10G -enable-globals
+-prealloc -gc none -d vox_js_heap -cc clang`. Coverage includes forced
+collisions, probe wraparound and repeated unindexed blocks.
+
+Two shared builds were superseded. The published dirty parallel build
+at `fc83bf6b3` had executable SHA-256
+`a7c1068581b9a35ccb5b94dbc3be55e02f590d3cb050c7c7402a711912182414`
+and build inputs
+`17b93a22e0025c4daa0abf409dc72478bcaa6f71e690f66f06310ae4b40ff928`.
+Library, Chrome and saved chat hashes matched the earlier table.
+A separate trace reported 9,442 rule source hits. Four instrumented
+captures with thread stage diagnostics followed, using
+`VOX_RETAIN_COMPILED_SOURCE_MAP=1` for controls.
+
+| Path in order | Encoding thread instructions, 71 sheets | Process through PNG encoding |
+| --- | ---: | ---: |
+| Control | 120544687 | 14391781549 |
+| Index | 112409053 | 14442664256 |
+| Index | 112623256 | 14436404651 |
+| Control | 120579837 | 14424975335 |
+
+Encoding averaged 6.67% fewer instructions. Both process totals were
+higher with the index. The guarded capture helper from
+`tools/measure_discord_chat.py` measured uninstrumented fresh launch
+through PNG modification on the static chat with scripts disabled,
+unavailable loopback SOCKS, fresh profiles and browser caches, retained
+OS caches and 1280×800 document at 1×. Launch order alternated starting
+with control, then Vox for the browser pairs.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Control | 926, 907, 1155, 1177, 1212, 1094, 1076, 1057, 1037, 1099, 1016, 1098 | 1085 |
+| Index | 921, 818, 1280, 1233, 1195, 1133, 1164, 1200, 950, 1070, 1036, 982 | 1101.5 |
+| Vox | 1074, 1182, 988, 1227, 1224, 1115, 1153 | 1153 |
+| Chrome 159.0.8154.6 | 1055, 821, 682, 766, 740, 733, 818 | 766 |
+| Control, second batch | 1185, 833, 934, 1010, 1003, 1147, 854, 903, 849, 1004, 1217, 1000 | 1001.5 |
+| Index, second batch | 1253, 840, 938, 899, 997, 1151, 1027, 950, 855, 1012, 1165, 849 | 973.5 |
+
+The second batch started with the index. One-minute loads on 18 CPUs
+were 10.85–11.71, 10.73–11.71 and 10.50–11.21 respectively. The index
+won 10 of 24 pairs, with a median paired slowdown of 5 ms, mean
+slowdown of 5.21 ms and worst regression of 173 ms. This establishes
+no overall launch gain. Chrome won seven pairs with 723 sheets and
+20 message bodies in every capture and four distinct PNG hashes.
+The 71 cache files matched byte for byte across all 60 Vox launches
+on this build. All 73 Vox document crops including diagnostics matched
+the previous Vox reference. Benchmark browser, driver and guard exits
+were zero. Live Discord and blocking were outside this measurement.
