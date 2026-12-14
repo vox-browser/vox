@@ -2586,3 +2586,70 @@ commit and README. Browser and guard exited zero. Smoke exited 1 with
 8/11 passing and unchanged inline-node, ordered-list and text-decorations
 differences of 6106, 2345 and 9976 pixels. Local evidence is in
 `docs/performance/github-libjs-20261214-2122.json`.
+
+### 2026-12-14 · Indexed custom element upgrades
+
+`45ef1020a` looks up an autonomous definition by local name during
+CustomElementRegistry.upgrade(). Only registries with customized built-ins
+need a second lookup for the live is attribute. The walk still checks
+HTML namespace, registry identity and the extended tag name. It visits
+the host, shadow tree and light children in order. Enqueuing a reaction
+does not invoke constructors during the walk, so the children can be
+read directly.
+
+V 0.5.3 `837e39b` compiled `html/custom_element_registry_test.v`
+with `-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+and separate output paths under default GC and `-gc none`. Each binary
+ran under a 3 GiB guard with the index and the original definition scan.
+All four executions, builds and guards exited zero. Tests covered the
+detached shadow subtree, multiple button definitions, changing the is
+attribute, an unrelated built-in, a scoped registry and an SVG element.
+
+The shared 33-unit parallel C production build verified at `d770a9a7b`
+had executable SHA-256
+`18999330cec96d4eb2daafe1e86275e8017406cc8d7d65b5ff14203efff17a67`.
+The same binary with `VOX_SCAN_UPGRADE_DEFINITIONS=1` restored both
+the definition scan and child snapshots. Separate stage diagnostics
+measured all 16 upgrade walks. Their total fell from 25,790,336 to
+978,449 thread instructions. The first scan alone cost 17,844,146.
+The earlier one-in-sixteen native call sample therefore overstated
+the potential saving. The walk excludes subsequent reaction delivery.
+The runs executed LibJS generations 1122 and 1088 with no JavaScriptCore
+context and no persistent native cache hits.
+
+The frozen GitHub 2× launch-to-PNG protocol above used seven fresh
+alternating pairs, index first on odd pairs. The manifest
+`d420582bd13144bc`, 33-row and Sponsor readiness selector, private
+profiles and HTTP caches, retained OS caches and window placement
+were unchanged.
+
+| Variant | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Indexed | 4709, 4379, 4605, 5787, 5216, 4655, 4285 | 4655 | 33268109248 |
+| Scan | 4547, 4231, 4411, 4684, 4821, 4182, 4780 | 4547 | 33208877414 |
+
+All 14 browsers and the driver and guard exited zero with identical
+PNGs (`f8113a9e15ab444a`). Six pairs regressed. The median time rose
+2.36%. Requests varied from 159 to 164 and load from 133.0 to 150.4
+on 18 logical CPUs. The measured reduction in upgrade work is about
+0.075% of total launch instructions. No page speedup is established.
+
+The separate 1× comparison with one second of settling stopped after
+the first Brave shutdown. Vox through audit and exit took 5277 ms and
+32,645,700,959 observed instructions. Brave through CDP PNG delivery
+before audit and exit took 2986 ms and 20,897,508,885. Process-tree
+counts are lower bounds with zero and two missing final samples
+respectively. Both content audits passed, including a separate check
+of the retained Brave audit. Unchanged references differed by 62,776
+and 76,859 pixels respectively. Vox exited zero. Brave exited 2 after
+10.21 seconds of shutdown without a forced stop. Driver exit 1 and
+guard exit 125 with remaining children invalidate acceptance.
+
+Live GitHub with a fresh profile and HTTP cache executed LibJS generation
+1032 with 81 modules, no JavaScriptCore context, zero persistent native
+cache hits and no reported errors. The audit found 35 rows, 56 commit
+links, latest commit and README. Browser and guard exited zero. Smoke
+exited 1 with 8/11 passing and the same inline-node, ordered-list and
+text-decorations differences of 6106, 2345 and 9976 pixels. Local
+commands, pins, measurements and exits are in
+`docs/performance/github-libjs-20261214-2146.json`.
