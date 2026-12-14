@@ -1611,3 +1611,83 @@ pixels for inline-node, 2,345 for ordered-list and 9,976 for
 text-decorations. Commands, input hashes, timings, diagnostic summaries
 and guard exits are local in
 `docs/performance/github-libjs-20261214-1820.json`.
+
+### ARM64 vector heap section checks, December 14
+
+`8915a7bfb` checks eight candidate addresses at once against a table
+of occupied 64 MiB buckets folded modulo 4 GiB. Surviving addresses
+still undergo normal validation. During incremental marking the table
+admits all lanes. `bff9e9cea` shares the input vectors between this
+lookup and the bounds check. Both revisions passed the heap root suite
+under default, disabled-filter and single-marker configurations plus
+the scope and trigger suites using the production preallocation runtime
+and compiler pinned in the previous section.
+
+The first shared dirty parallel production build (V `-prod`, 33 C units)
+had SHA-256
+`9bed0fa3dcd2e9eb598fe2fe43d68583cc5ccd42eb27432d987db8f9a0ec952e`.
+At 2600 ms the diagnostic recorded 9,843,827 individual section
+rejections over 1,517,056,312 vector root bytes with filtering and
+23,166,879 over 1,504,382,216 without. These are cumulative snapshots
+during separate loads. Both traces had one offsetWidth pass. The
+candidate recorded LibJS generation 1009 without a JavaScriptCore
+context or persistent native cache hits.
+
+The frozen windowed 1024×768 2× launch-to-PNG runs used seven alternating
+pairs per build, default first in odd pairs. Each control disabled the
+filter on the same executable. The first used `VOX_JS_HEAP_VECTOR_SECTIONS=0`.
+
+| First version | Times (ms) | Median ms | Median observed instructions | Requests |
+| --- | --- | ---: | ---: | --- |
+| Enabled | 3060, 2983, 2913, 2854, 2821, 3488, 2782 | 2913 | 33,031,294,437 | 163 in pair 6, otherwise 159 |
+| Disabled | 3399, 3047, 2726, 2817, 2787, 2765, 2951 | 2817 | 33,386,857,462 | 163 in pair 1, otherwise 159 |
+
+The first version won pairs 1, 2 and 7. Median time rose 3.4% and
+median observed instructions fell 1.1%. Load ranged from 9.0 to 12.7
+on 18 logical CPUs. The separate 1× diagnostic took 3762 ms for Vox
+through audit and exit and 2381 ms for Brave through CDP delivery
+before audit and exit. Observed instruction lower bounds were
+32,576,588,222 and 20,675,540,301. Live LibJS generation was 876.
+
+The second shared dirty parallel production build (V `-prod`, 33 C
+units) had SHA-256
+`67523ea2d547956d031f12b314391f59974f003210c58828a42d64ce568b9450`.
+The control used `VOX_JS_HEAP_VECTOR_SECTION_LANES=0`. At 2600 ms the
+same diagnostic recorded 13,329,124 individual rejections over
+1,503,800,768 vector root bytes with filtering and 21,719,101 over
+1,429,730,416 without. Both traces had one offsetWidth pass. The
+candidate recorded LibJS generation 1003 with no JavaScriptCore
+context or persistent native cache hits.
+
+| Shared loads | Times (ms) | Median ms | Median observed instructions | Requests |
+| --- | --- | ---: | ---: | --- |
+| Enabled | 2631, 2642, 2771, 2507, 2624, 2821, 2537 | 2631 | 32,941,258,823 | 159 each |
+| Disabled | 2376, 2329, 2949, 2704, 2834, 2847, 2301 | 2704 | 33,600,076,982 | 159 each |
+
+The default won pairs 3 through 6 and lost 1, 2 and 7. Median time
+fell 2.7% and median observed instructions fell 2.0%. The variation
+across controls limits attribution. One-minute load ranged from 8.8
+to 10.7 on 18 logical CPUs. All 28 Vox captures across both experiments
+matched the prior 2× image hash. All paired Vox browser and guard exits
+were zero. Other shared changes separate the builds, so only compare
+each version against its own control.
+
+The revised 1× diagnostic took 3641 ms for Vox and 2413 ms for Brave
+at the same respective endpoints as the first version. Observed
+instruction lower bounds were 31,237,827,217 and 21,482,746,426.
+Both diagnostics lacked final Brave root samples. The browsers exited
+zero and passed the content audit in each pair, but the original
+references differed by 62,776 pixels for Vox and 76,857 for Brave
+both times. Driver and guard exited 1 in both comparisons. Neither
+pair qualifies.
+
+The revised live run recorded LibJS generation 880. Both live runs
+used fresh profiles and HTTP caches and recorded 80 modules, zero
+persistent native cache hits, no JavaScriptCore context and no reported
+errors. Both found 35 rows, 54 commit links, latest commit and README.
+Browser and guard exits were zero. Both screenshot suites exited 1
+with 8 of 11 passing and unchanged differences for inline-node,
+ordered-list and text-decorations. Commands, pins, diagnostic counters,
+measurements and guard reports are local in
+`docs/performance/github-libjs-20261214-1828.json` and
+`docs/performance/github-libjs-20261214-1833.json`.
