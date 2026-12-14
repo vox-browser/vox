@@ -603,6 +603,8 @@ pub fn (mut event_loop EventLoop) run_upon_reaching_step_1(steps fn()) {
 	event_loop.reached_step_1_tasks << Task.create(.unspecified, none, steps)
 }
 
+const separate_message_wakeups = os.getenv('VOX_SEPARATE_MESSAGE_WAKEUPS') == '1'
+const message_wakeup_diagnostics = os.getenv('VOX_MESSAGE_WAKEUP_DIAGNOSTICS') == '1'
 const disable_font_task_batching = os.getenv('VOX_DISABLE_FONT_TASK_BATCHING') == '1'
 
 // Several faces can finish together. Returning to native drawing between
@@ -610,25 +612,37 @@ const disable_font_task_batching = os.getenv('VOX_DISABLE_FONT_TASK_BATCHING') =
 // metrics. Give adjacent font tasks a bounded share of one host wakeup.
 // Each still gets its own HTML turn, including the microtask checkpoint.
 fn (mut event_loop EventLoop) process_timer_turns() {
-	if disable_font_task_batching || event_loop.type_ != .window
-		|| !event_loop.font_task_at_front() {
+	if event_loop.type_ != .window || event_loop.task_queue_.tasks.len == 0 {
 		event_loop.process()
 		return
 	}
-	deadline := time.sys_mono_now() + 4 * time.millisecond
+	source := event_loop.task_queue_.tasks[0].source
+	// MessageChannel schedulers often post their continuation during a
+	// task. Only run adjacent messages, never search past another source.
+	messages := source == .posted_message && !separate_message_wakeups
+	if (!messages && (source != .font_loading || disable_font_task_batching))
+		|| !event_loop.runnable_task_at_front(source) {
+		event_loop.process()
+		return
+	}
+	deadline := time.sys_mono_now() + if messages { 8 * time.millisecond } else { 4 * time.millisecond }
+	limit := if messages { 4 } else { 16 }
 	event_loop.process()
-	for _ in 1 .. 16 {
-		if !event_loop.scheduled || !event_loop.font_task_at_front()
+	for index in 1 .. limit {
+		if !event_loop.scheduled || !event_loop.runnable_task_at_front(source)
 			|| time.sys_mono_now() >= deadline { break }
+		if messages && message_wakeup_diagnostics {
+			eprintln('VOX_MESSAGE_WAKEUP turn=${index + 1}')
+		}
 		event_loop.process()
 	}
 }
 
-fn (event_loop &EventLoop) font_task_at_front() bool {
+fn (event_loop &EventLoop) runnable_task_at_front(source TaskSource) bool {
 	if event_loop.execution_paused || event_loop.reached_step_1_tasks.len != 0
 		|| event_loop.task_queue_.tasks.len == 0 { return false }
 	task := event_loop.task_queue_.tasks[0]
-	return task.source == .font_loading && task.is_runnable()
+	return task.source == source && task.is_runnable()
 }
 
 pub fn (mut event_loop EventLoop) schedule() {
