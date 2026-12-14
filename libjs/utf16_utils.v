@@ -1,9 +1,15 @@
 module libjs
 
 import os
+import sync.stdatomic
 
 const max_short_primitive_string_units = int(sizeof(voidptr)) - int(sizeof(u8))
-const short_utf16_compare = os.getenv('VOX_LIBJS_SHORT_UTF16_COMPARE') != '0'
+const utf16_compare_mode = os.getenv('VOX_LIBJS_SHORT_UTF16_COMPARE')
+const short_utf16_compare = utf16_compare_mode != '0'
+const medium_utf16_compare = short_utf16_compare && utf16_compare_mode != '8'
+const trace_medium_utf16_compare = os.getenv('VOX_LIBJS_UTF16_COMPARE_DIAGNOSTICS') == '1'
+
+__global medium_utf16_comparisons u64
 
 // UTF-16 strings retain a code-unit span. Builders use ordinary V arrays
 // until the final length is known.
@@ -188,6 +194,17 @@ fn utf16_spans_equal(a &u16, b &u16, count int) bool {
 		// the checked length, including on unaligned mapped views.
 		return unsafe { C.memcmp(a, b, sizeof(u64)) == 0
 			&& (count == 4 || C.memcmp(a + (count - 4), b + (count - 4), sizeof(u64)) == 0) }
+	}
+	// Nine through sixteen units fit in two potentially overlapping
+	// 16-byte reads. Neither load crosses the end of the mapped span.
+	// VOX_LIBJS_SHORT_UTF16_COMPARE=8 keeps the previous cutoff.
+	if count >= 9 && count <= 16 && medium_utf16_compare {
+		if trace_medium_utf16_compare {
+			n := stdatomic.add_u64(&medium_utf16_comparisons, 1)
+			if n == 1 || n % 10000 == 0 { eprintln('VOX_UTF16_COMPARE medium=${n}') }
+		}
+		return unsafe { C.memcmp(a, b, 16) == 0
+			&& C.memcmp(a + (count - 8), b + (count - 8), 16) == 0 }
 	}
 	return unsafe { C.memcmp(a, b, uint(count) * sizeof(u16)) } == 0
 }
