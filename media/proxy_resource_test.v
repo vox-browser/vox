@@ -116,8 +116,13 @@ fn test_proxied_native_media_uses_browser_fetch_and_retains_its_local_file() {
 	missing := 'http://proxied-media.invalid:${ports.origin_port}/missing.mp4'
 	mut failed := proxy_media_owner(missing)
 	defer { failed.close() }
-	for _ in 0 .. 8 { proxy_media_poll(mut failed) }
+	failed_by := time.sys_mono_now() + 5 * time.second
+	for time.sys_mono_now() < failed_by {
+		proxy_media_poll(mut failed)
+		if failed.media_players.len == 1 && failed.media_players[0].media.error() != none { break }
+	}
 	assert failed.media_players.len == 1
+	assert failed.media_players[0].media.error() != none
 	assert failed.media_players[0].handle == unsafe { nil }
 	assert failed.media_players[0].resource_directory == ''
 	if unexpected := browser_stage_native_media_resource(dom.URL{ value: missing + '?error-lifetime=1' }, address) {
@@ -144,4 +149,20 @@ fn test_proxied_native_media_uses_browser_fetch_and_retains_its_local_file() {
 	after := json2.decode[NativeMediaProxyStats](os.read_file(stats_path)!)!.requests.len
 	assert before == after
 	assert !browser_media_requires_browser_transport(dom.URL{ value: 'file:///tmp/local.mp4' })
+}
+
+fn test_reset_discards_unopened_proxy_download() {
+	directory := os.join_path(os.temp_dir(), 'vox-unopened-media-${time.sys_mono_now()}')
+	os.mkdir(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	stage := new_media_stage('https://example.org/movie.mp4', 'https://example.org/')
+	stage.results <- MediaStageResult{resource: BrowserMediaLocalResource{directory: directory}}
+	mut player := BrowserMediaPlayback{
+		media: unsafe { nil }
+		element: unsafe { nil }
+		pending_stage: stage
+	}
+	player.close()
+	assert player.pending_stage == none
+	assert !os.exists(directory)
 }

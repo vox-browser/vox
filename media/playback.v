@@ -89,6 +89,7 @@ mut:
 	retired         bool
 	frame           ?&painting.MediaVideoFrame
 	mime_type       string = 'video/mp4'
+	pending_stage ?&MediaStage
 	resource_directory string
 	local_playlist string
 }
@@ -120,6 +121,7 @@ fn browser_native_media_type(type_ string) html.CanPlayTypeResult {
 }
 
 fn (mut player BrowserMediaPlayback) close() {
+	player.cancel_stage()
 	$if macos || (linux && vox_gstreamer ?) {
 		if player.handle != unsafe { nil } { C.native_media_close(player.handle) }
 	}
@@ -320,12 +322,12 @@ fn (mut owner BrowserMediaOwner) install_native_media_player(element &dom.Elemen
 				'video/mp4'
 			}
 			p.handle = p.open_resource(source)!
-			if p.handle == unsafe { nil } {
+			if p.handle == unsafe { nil } && p.pending_stage == none {
 				p.close()
 				return error('Unsupported native media URL')
 			}
 			$if macos { C.native_wake_browser_after(16) }
-			$if linux { C.native_media_volume(p.handle, p.media.effective_media_volume()) }
+			$if linux { if p.handle != unsafe { nil } { C.native_media_volume(p.handle, p.media.effective_media_volume()) } }
 			return html.MediaResourceResponse{ mime_type: p.mime_type, metadata_pending: true }
 		})
 	}
@@ -343,9 +345,8 @@ fn (mut player BrowserMediaPlayback) open_resource(source dom.URL) !voidptr {
 			return C.native_media_open(player.local_playlist.str)
 		}
 		if browser_media_requires_browser_transport(source) {
-			resource := browser_stage_native_media_resource(source, document_url)!
-			player.resource_directory = resource.directory
-			return C.native_media_open(resource.url.str)
+			player.pending_stage = new_media_stage(source.serialize(), document_url)
+			return unsafe { nil }
 		}
 		return C.native_media_open(source.serialize().str)
 	}
@@ -414,7 +415,10 @@ fn (mut owner BrowserMediaOwner) close() {
 // handle closure stays ordered with realm/loader cleanup in that owner.
 fn (mut owner BrowserMediaOwner) begin_retirement() {
 	owner.retiring = true
-	for mut player in owner.media_players { player.retired = true }
+	for mut player in owner.media_players {
+		player.retired = true
+		player.cancel_stage()
+	}
 }
 
 fn (mut app BrowserApp) poll_media_playback() {
@@ -426,10 +430,40 @@ fn (mut app BrowserApp) poll_media_playback() {
 fn (mut owner BrowserMediaOwner) poll_media_playback(paint_generation u64) {
 	if owner.closed || owner.retiring { return }
 	$if macos || (linux && vox_gstreamer ?) {
+		// Bound simultaneous whole-file downloads per document.
+		mut active := 0
+		for player in owner.media_players {
+			if stage := player.pending_stage {
+				if stage.started { active++ }
+			}
+		}
 		for mut player in owner.media_players {
 			if owner.closed || owner.retiring { return }
-			if player.retired || player.handle == unsafe { nil } { continue }
+			if player.retired { continue }
 			mut media := player.media
+			if mut stage := player.pending_stage {
+				if !stage.started && active < 4 {
+					stage.start()
+					active++
+				}
+				if stage.results.len == 0 { continue }
+				active--
+				result := <-stage.results
+				player.pending_stage = none
+				stage.scope.release()
+				if result.failure == '' {
+					player.resource_directory = result.resource.directory
+					player.handle = C.native_media_open(result.resource.url.str)
+				}
+				if player.handle == unsafe { nil } {
+					player.close()
+					media.handle_media_source_failure(media.take_pending_play_promises(),
+						if result.failure == '' { 'Unsupported native media URL' } else { result.failure })
+					continue
+				}
+				C.native_media_volume(player.handle, media.effective_media_volume())
+			}
+			if player.handle == unsafe { nil } { continue }
 			status := C.native_media_status(player.handle)
 			if status < 0 {
 				message := C.native_media_error(player.handle)
