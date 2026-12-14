@@ -83,6 +83,19 @@ fn collect_native_equal_text_inputs(node &Node, mut inputs []NativeEqualTextInpu
 	for child in node.children() { collect_native_equal_text_inputs(child, mut inputs) }
 }
 
+const retain_equal_text_growth = os.getenv('VOX_RETAIN_EQUAL_TEXT_GROWTH') == '1'
+const trace_equal_text_reserve = os.getenv('VOX_TRACE_EQUAL_TEXT_RESERVE') == '1'
+
+// Preorder counts include text and the viewport. Reserve once for a new
+// index so growing the vector does not strand copies in document storage.
+// Keep normal geometric growth for subsequent edits to the live tree.
+fn equal_text_initial_capacity(root &Node) int {
+	if !root.shares_current_tree_order(root) || root.tree_order_end_ <= root.tree_order_start_ {
+		return 0
+	}
+	return int(root.tree_order_end_ - root.tree_order_start_)
+}
+
 fn (mut result DocumentLayoutResult) remember_native_equal_text_inputs(width f64, height f64) {
 	document := result.document
 	if document.native_storage() == unsafe { nil } || !document.recycle_native_paint_trees {
@@ -94,6 +107,13 @@ fn (mut result DocumentLayoutResult) remember_native_equal_text_inputs(width f64
 	if cache == unsafe { nil } { cache = &NativeEqualTextCache{} }
 	mut inputs := unsafe { cache.inputs }
 	inputs.clear()
+	if inputs.cap == 0 && !retain_equal_text_growth {
+		capacity := equal_text_initial_capacity(result.root)
+		if capacity > 0 {
+			inputs = []NativeEqualTextInput{cap: capacity}
+			if trace_equal_text_reserve { eprintln('Vox equal text reserve: ${capacity}') }
+		}
+	}
 	collect_native_equal_text_inputs(result.root, mut inputs)
 	unsafe { *cache = NativeEqualTextCache{
 		width:       width
