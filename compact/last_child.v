@@ -77,10 +77,11 @@ fn (mut binding CompactElementQueryBinding) node_value_query(root &dom.Node, act
 
 // How many children a parent's first navigation fetches at once (0: answer
 // each navigation separately, the same-binary control).
+const navigation_prefetch_leaves = os.getenv('VOX_RETAIN_SINGLE_LEVEL_NAVIGATION') != '1'
 const navigation_prefetch_limit = if os.getenv('VOX_DISABLE_NAVIGATION_PREFETCH') != '' { 0 } else { 64 }
 
 fn compact_last_child_bootstrap() string {
-	return 'const __compactNavigationPrefetchLimit=${navigation_prefetch_limit};' + r'
+	return 'const __compactNavigationPrefetchLimit=${navigation_prefetch_limit},__compactPrefetchLeaves=${navigation_prefetch_leaves};' + r'
 const __compactNodeRecords=new WeakMap(),__compactNodeGet=WeakMap.prototype.get;
 const __compactBindNodeTarget=typeof globalThis.__ladybirdBindNodeEventTarget==="function"?globalThis.__ladybirdBindNodeEventTarget:null;
 if(typeof globalThis.__ladybirdNodeEventTargetSetResolver==="function")globalThis.__ladybirdNodeEventTargetSetResolver(function(json){return __queryElement(JSON.parse(json));});
@@ -113,7 +114,7 @@ const __compactTreeVersion=__compactTreeVersionWords!==null?function(){const hig
 // to be replayed. React hydration walks server text and elements this way.
 function __compactNavigationCache(state,version){
  let cache=state.__navigation;
- if(!cache||cache.version!==version){cache={version,values:{}};Object.defineProperty(state,"__navigation",{value:cache,writable:true,configurable:true});}
+ if(!cache||cache.version!==version){cache={version,values:{},onlyText:null};Object.defineProperty(state,"__navigation",{value:cache,writable:true,configurable:true});}
  return cache;
 }
 // The first navigation from a parent asks for its first children at once and
@@ -121,7 +122,8 @@ function __compactNavigationCache(state,version){
 // nextSibling) makes one native query instead of one per node.
 const __compactNavigationPrefetch=__compactNavigationPrefetchLimit>0?__compactNavigationPrefetchLimit:0;
 function __compactPrefetchChildren(state,name,version){
- const children=__queryElements(state.bridgeKey,"childNodes",String(__compactNavigationPrefetch));
+ const reply=__compactPrefetchLeaves?__queryElements(state.bridgeKey,"navigationChildren",String(__compactNavigationPrefetch),true):null;
+ const children=reply?reply[0].map(__queryElement):__queryElements(state.bridgeKey,"childNodes",String(__compactNavigationPrefetch));
  const complete=children.length<__compactNavigationPrefetch;
  const value=name==="firstChild"?(children.length?children[0]:null):complete?(children.length?children[children.length-1]:null):__queryElements(state.bridgeKey,name,"");
  if(__compactHasPendingDOMState()||__compactTreeVersion()!==version)return value;
@@ -130,7 +132,10 @@ function __compactPrefetchChildren(state,name,version){
  if(complete)cache.values.lastChild=children.length?children[children.length-1]:null;
  for(let index=0;index<children.length;++index){
   const child=__compactNodeState(children[index]);if(!child)continue;
-  const values=__compactNavigationCache(child,version).values;
+  const entry=__compactNavigationCache(child,version),values=entry.values;
+  const leaf=reply&&reply[1][index];
+  if(leaf===false)values.firstChild=values.lastChild=null;
+  else if(leaf)entry.onlyText=leaf;
   values.previousSibling=index>0?children[index-1]:null;
   if(index+1<children.length)values.nextSibling=children[index+1];else if(complete)values.nextSibling=null;
  }
@@ -140,13 +145,20 @@ function __compactCachedNavigation(state,name){
  if(__compactTreeVersion!==null&&!__compactHasPendingDOMState()){
   const version=__compactTreeVersion();
   if(version>=0){
-   let cache=state.__navigation;
+   const cache=state.__navigation;
    if(cache&&cache.version===version&&Object.prototype.hasOwnProperty.call(cache.values,name))return cache.values[name];
+   if(cache&&cache.version===version&&cache.onlyText&&(name==="firstChild"||name==="lastChild")){
+    const text=__queryElement(cache.onlyText);
+    cache.onlyText=null;
+    cache.values.firstChild=cache.values.lastChild=text;
+    const siblings=__compactNavigationCache(__compactNodeState(text),version).values;
+    siblings.previousSibling=siblings.nextSibling=null;
+    return text;
+   }
    if(__compactNavigationPrefetch>0&&(name==="firstChild"||name==="lastChild")&&typeof __compactNodeState==="function")return __compactPrefetchChildren(state,name,version);
    const value=__queryElements(state.bridgeKey,name,"");
    if(__compactHasPendingDOMState()||__compactTreeVersion()!==version)return value;
-   if(!cache||cache.version!==version){cache={version,values:{}};Object.defineProperty(state,"__navigation",{value:cache,writable:true,configurable:true});}
-   cache.values[name]=value;
+   __compactNavigationCache(state,version).values[name]=value;
    return value;
   }
  }
