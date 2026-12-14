@@ -6,6 +6,11 @@
 // https://url.spec.whatwg.org/#url-representation
 module url
 
+import os
+
+const retain_incremental_path_serialization = os.getenv('VOX_RETAIN_INCREMENTAL_PATH_SERIALIZATION') == '1'
+const trace_joined_paths = os.getenv('VOX_TRACE_JOINED_PATHS') == '1'
+
 @[heap]
 pub struct URL {
 pub mut:
@@ -77,7 +82,13 @@ pub fn (record &URL) serialize_path() string {
 	if record.has_an_opaque_path {
 		return record.paths[0]
 	}
-	// 2-4. Otherwise each segment is joined with a leading "/".
+	// 2-4. The initial slash is separate so empty segments (including the
+	// last one) survive. Join sizes the buffer once instead of copying the
+	// growing path for every segment.
+	if record.paths.len > 1 && !retain_incremental_path_serialization {
+		if trace_joined_paths { eprintln('Vox URL: joined path') }
+		return '/' + record.paths.join('/')
+	}
 	mut output := ''
 	for segment in record.paths {
 		output += '/' + segment
