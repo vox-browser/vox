@@ -1,6 +1,9 @@
 module libjs
 
 import math
+import os
+
+const pooled_replace_exec = os.getenv('VOX_LIBJS_POOLED_REPLACE_EXEC') == '1'
 
 $if test {
 	__global internal_regexp_replace_results_disabled bool
@@ -63,6 +66,23 @@ fn ordinary_replace_result(result Value) RegExpReplaceResult {
 // a typed internal return. In particular, budget failures and incompatible
 // receivers see the original exec function, realm, arguments and stack frame.
 fn (mut function NativeFunction) call_replace_exec_in_frame(mut vm VM, object &Object, text &PrimitiveString) !RegExpReplaceResult {
+	if use_native_frame_slots() && !pooled_replace_exec {
+		mut stack := vm.interpreter_stack()
+		mark := stack.top()
+		mut callee := stack.allocate_native_frame(1) or {
+			return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
+		}
+		defer { stack.release_native_frame(mut callee, mark) }
+		// enter_call_frame copies the single argument before exec can reenter JS.
+		arguments := [Value.from_string(text)]!
+		function.enter_call_frame(mut vm, mut callee, Value.from_object(object), arguments[..])!
+		defer { vm.pop_current_context() }
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.regexp_replace_native_frames++ }
+		}
+		mut regex := regexp_receiver(mut vm)!
+		return regex.builtin_replace_result(mut vm, text)
+	}
 	caller := vm.current_context()
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()

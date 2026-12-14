@@ -45,3 +45,30 @@ fn test_internal_regexp_replace_results_preserve_exact_budget_boundaries() {
 		assert completed[0] == completed[1], 'Budget ${budget}'
 	}
 }
+
+fn test_replace_exec_frame_survives_nested_last_index_conversion_and_throw() {
+	defer { set_native_frame_slots_for_testing(true) }
+	for enabled in [false, true] {
+		set_native_frame_slots_for_testing(enabled)
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.profile_native_code()!
+		vm.diagnose_native_code(true)!
+		mut script := Script.parse('
+			var re = /y/y, log = [];
+			re.lastIndex = { valueOf() {
+				log.push("aa".replace(/a/g, "b"));
+				throw 42;
+			} };
+			try { "xy".replace(re, "z"); } catch (e) { log.push(e); }
+			re.lastIndex = 1;
+			log.push("xy".replace(re, "z"), re.lastIndex);
+			log.join(",")
+		', vm.realm(), 'replace-frame.js', unsafe { nil })!
+		assert vm.run(mut script)!.as_string().utf16.str() == 'bb,42,xz,2'
+		assert vm.interpreter_stack().depth() == 0
+		assert vm.interpreter_stack().native_frame_depth == 0
+		stats := vm.diagnose_native_code(false)!
+		assert (stats.regexp_replace_native_frames > 0) == (enabled && !pooled_replace_exec)
+	}
+}

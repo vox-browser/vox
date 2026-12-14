@@ -144,6 +144,7 @@ pub mut:
 	native_module_binding_steps u64
 	native_direct_hinted_import_steps u64
 	regexp_replace_results u64
+	regexp_replace_native_frames u64
 	reused_frame_records u64
 	direct_body_frame_releases u64
 	bulk_cleared_native_arguments u64
