@@ -166,7 +166,11 @@ fn note_incremental_layout_origin(mut state LayoutState, node &Node) {
 // ImagePaintable::reset_for_relayout() for every image, with each replaced
 // box's natural-size signature and their combination for this pass. Natural
 // sizes are read during layout rather than invalidated through layout nodes.
-fn reset_images_and_sign_replaced_sizes_by_node(node &Node, hash u64, mut sizes map[u32]ReplacedSizeEntry) u64 {
+fn reset_images_and_sign_replaced_sizes_by_node(node &Node, hash u64, mut sizes map[u32]ReplacedSizeEntry,
+	mut geometries map[u64]SizeQueryContainerGeometry) u64 {
+	if !separate_container_scan {
+		snapshot_size_query_container(node, mut geometries)
+	}
 	if image_box := node.as_image_box() {
 		mut mutable_image_box := unsafe { &ImageBox(image_box) }
 		mutable_image_box.reset_for_relayout()
@@ -183,7 +187,7 @@ fn reset_images_and_sign_replaced_sizes_by_node(node &Node, hash u64, mut sizes 
 		result = mix_replaced_natural_size(result, node)
 	}
 	for child in node.children() {
-		result = reset_images_and_sign_replaced_sizes_by_node(child, result, mut sizes)
+		result = reset_images_and_sign_replaced_sizes_by_node(child, result, mut sizes, mut geometries)
 	}
 	return result
 }

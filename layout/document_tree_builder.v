@@ -969,33 +969,42 @@ struct SizeQueryContainerGeometry {
 	height       f64
 }
 
-fn snapshot_size_query_container_geometry(root &Node) map[u64]SizeQueryContainerGeometry {
-	mut geometries := map[u64]SizeQueryContainerGeometry{}
-	mut nodes := [root]
-	for nodes.len > 0 {
-		node := nodes.pop()
-		nodes << node.children()
-		dom_node := node.dom_node() or { continue }
-		container := dom_node.as_element() or { continue }
-		if !container.is_size_query_container() {
-			continue
-		}
-		identity := u64(voidptr(container))
-		if identity in geometries {
-			continue
-		}
-		previous := dom_node.unsafe_layout_node() or {
-			geometries[identity] = SizeQueryContainerGeometry{ container: container }
-			continue
-		}
-		geometries[identity] = SizeQueryContainerGeometry{
-			container:    container
-			has_geometry: previous.has_geometry_
-			width:        previous.content_width_
-			height:       previous.content_height_
+const separate_container_scan = os.getenv('VOX_SEPARATE_CONTAINER_SCAN') != ''
+
+fn snapshot_size_query_container(node &Node, mut geometries map[u64]SizeQueryContainerGeometry) {
+	dom_node := node.dom_node() or { return }
+	container := dom_node.as_element() or { return }
+	if !container.is_size_query_container() { return }
+	// Continuations share their primary element's committed geometry.
+	identity := u64(voidptr(container))
+	if identity in geometries { return }
+	previous := dom_node.unsafe_layout_node() or {
+		geometries[identity] = SizeQueryContainerGeometry{ container: container }
+		return
+	}
+	geometries[identity] = SizeQueryContainerGeometry{
+		container:    container
+		has_geometry: previous.has_geometry_
+		width:        previous.content_width_
+		height:       previous.content_height_
+	}
+}
+
+fn snapshot_layout_inputs(root &Node, mut sizes map[u32]ReplacedSizeEntry,
+	mut geometries map[u64]SizeQueryContainerGeometry) u64 {
+	stage := processmetrics.begin_thread_instruction_substage('layout_input_snapshot')
+	defer { stage.finish() }
+	signature := reset_images_and_sign_replaced_sizes_by_node(root, u64(0xcbf29ce484222325),
+		mut sizes, mut geometries)
+	if separate_container_scan {
+		mut nodes := [root]
+		for nodes.len > 0 {
+			node := nodes.pop()
+			nodes << node.children()
+			snapshot_size_query_container(node, mut geometries)
 		}
 	}
-	return geometries
+	return signature
 }
 
 // LayoutRustBridge's commit sink invalidates query dependents when a container's
@@ -1122,14 +1131,16 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	// ImagePaintable::reset_for_relayout() refreshes image availability and alt
 	// text before geometry consumes the replaced element's natural dimensions.
 	mut replaced_sizes := map[u32]ReplacedSizeEntry{}
-	replaced_signature := reset_images_and_sign_replaced_sizes_by_node(root,
-		u64(0xcbf29ce484222325), mut replaced_sizes)
+	// The image reset walk still sees the previous DOM geometry, before preparation
+	// clears the live mirrors. Record query containers during that same walk.
+	mut previous_query_container_geometry := map[u64]SizeQueryContainerGeometry{}
+	replaced_signature := snapshot_layout_inputs(root, mut replaced_sizes,
+		mut previous_query_container_geometry)
 	pass := committed_layout_pass(document, viewport_width, viewport_height, replaced_signature)
 	// TreeBuilder upstream associates each DOM node with its Layout::Node as it
 	// is created. Install the opaque bridge before layout as well, so algorithms
 	// which run during layout (notably list-item ordinal resolution) observe the
 	// same complete layout tree. Geometry is refreshed after layout below.
-	previous_query_container_geometry := snapshot_size_query_container_geometry(root)
 	prepared_attachment := prepare_dom_layout_attachment(root)
 	initial_root_placeholder := prepared_attachment.root
 	mut mutable_document := unsafe { &dom.Document(document) }
