@@ -3182,3 +3182,70 @@ Smoke exited 1 with 8/11 passing and the same inline-node, ordered-list
 and text-decorations differences of 6106, 2345 and 9976 pixels.
 Commands, pins, diagnostics and attempts are local in
 `docs/performance/github-libjs-20261215-0035.json`.
+
+## Sparse CSS rule indexes, 2026-12-15
+
+`866917932` skips class, ID, tag, pseudo and attribute key extraction
+when the corresponding rule map is empty. Present empty buckets and the
+root and fallback stages remain visible. Guarded V 0.5.3 `837e39b`
+builds of `css/rule_bucket_iterator_test.v` with `-memory-limit 10G
+-enable-globals -cc clang -cflags -O0 -w -n -nocache` and executions
+with and without `VOX_RETAIN_EMPTY_RULE_INDEX_WALKS=1` passed under
+default GC and `-gc none`. All build, test and guard exits were zero.
+
+Both production builds used 33 parallel C units with `-prod`. On
+`43513a0643758453`, three diagnostic pairs showed at least 32,768
+skipped index walks per candidate, identical PNGs and slightly higher
+candidate instruction counts in each pair. Separate LibJS probes
+reached generations 1095 and 1080. A later shared build
+`9e21a59aacad6ab1` reached 1155 with at least 32,768 skips. No probe
+initialized JavaScriptCore or recorded native cache hits.
+
+Each build ran seven alternating unprofiled pairs with
+`tools/measure_load_parallelism.py` on manifest `d420582bd13144bc`,
+windowed LibJS, fresh profiles and HTTP caches, OS caches retained,
+33-row and Sponsor readiness, fresh launch through 2× PNG. Skipping
+ran first on odd pairs. All 28 PNGs matched `f8113a9e15ab444a`.
+Browser, driver and guard exits were zero.
+
+| Build and iterator | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| 43513a06 skip | 3778, 4979, 4846, 4488, 3556, 2779, 2678 | 3778 | 33264636111 |
+| 43513a06 control | 2797, 5597, 5153, 4741, 2781, 2735, 2758 | 2797 | 32004993399 |
+| 9e21a59a skip | 2665, 2819, 2939, 3505, 2954, 3233, 2810 | 2939 | 31781576715 |
+| 9e21a59a control | 2963, 3149, 3071, 2984, 3183, 2958, 2923 | 2984 | 31628129889 |
+
+On 18 CPUs load ranged from 20.4 to 26.4 and then 11.8 to 13.3.
+Pairs 1, 5 and 6 regressed on the first build and 4 and 6 on the
+second. Runs with 163 requests repeated two Vinix README image redirects
+and both destinations, including one unarchived 404. Runs with 164 also
+repeated the sidebar request. The second cohort served 159 requests
+except candidate 4 with 163. Neither cohort establishes a whole-page
+saving. Keep the two builds separate.
+
+On `43513a06`, seven alternating windowed 1024×768 1× pairs with
+one-second settle used `tools/github_hydrated_render.py`. Vox ended
+after audit and exit, Brave at CDP PNG delivery before audit and exit.
+
+| Engine | Launch to capture ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3908, 4200, 3760, 3805, 3726, 3713, 3623 | 31486018614, 31810761768, 31316875869, 32112651236, 31539164830, 30766322093, 31187942248 | 1, 1, 1, 1, 1, 1, 0 |
+| Brave | 2519, 2459, 2401, 2550, 2479, 2611, 2453 | 20907060791, 21034529698, 21068072971, 21217017679, 20960382409, 21210312501, 20956468485 | 1, 1, 2, 2, 2, 1, 1 |
+
+Medians were 3760 and 2479 ms, with observed process-tree lower bounds
+of 31,486,018,614 and 21,034,529,698 instructions. Highest observed Vox
+divided by lowest observed Brave was 1.536 with no Vox upper bound.
+Load ranged from 15.6 to 22.3. All browser exits were zero and all
+content audits passed. Every capture missed its unchanged reference by
+62,776 Vox or 76,857 Brave pixels. Driver and guard exited 1.
+No acceptance.
+
+Live GitHub on the first build ran LibJS generation 1016, 81 modules,
+no JavaScriptCore context, zero native cache hits and no reported errors.
+The audit found 35 rows, latest commit, README and 56 commit links.
+Browser and guard exited zero. The executable changed during subsequent
+smoke checks, invalidating that check. Pinned second-build smoke exited
+1 with 8/11 passing and unchanged inline-node, ordered-list and
+text-decorations differences of 6106, 2345 and 9976 pixels.
+Local commands, pins, requests and results are in
+`docs/performance/github-libjs-20261215-0100.json`.
