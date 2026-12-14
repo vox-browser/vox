@@ -294,6 +294,8 @@ fn pack_deferred_property_source(name string, text string, important Important) 
 	}
 }
 
+const eager_deferred_value_slots = os.getenv('VOX_EAGER_DEFERRED_VALUE_SLOTS') == '1'
+const trace_deferred_value_slots = os.getenv('VOX_TRACE_DEFERRED_VALUE_SLOTS') == '1'
 const retokenize_custom_values = os.getenv('VOX_RETOKENIZE_CUSTOM_VALUES') == '1'
 const separate_custom_token_buffers = os.getenv('VOX_SEPARATE_CUSTOM_TOKEN_BUFFERS') == '1'
 const custom_token_buffer_diagnostics = os.getenv('VOX_CUSTOM_TOKEN_BUFFER_DIAGNOSTICS') == '1'
@@ -367,7 +369,11 @@ fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredP
 	// The cached typed values already own their payloads. Keep only their
 	// temporary lookup slots here and build the CSSOM wrappers on publication.
 	use_cached_values := !disable_simple_declaration_value_reuse && parsed_value_cache_available()
-	mut parsed_values := []?StyleValue{len: if use_cached_values { sources.len } else { 0 }, init: none}
+	// Large custom-property blocks often have no cacheable declarations.
+	// Allocate the index only on the first successful parse. Keep absolute
+	// source indices so mixed blocks still line up with write_style_declaration.
+	lazy_slots := use_cached_values && !eager_deferred_value_slots && sources.len >= 32
+	mut parsed_values := []?StyleValue{len: if use_cached_values && !lazy_slots { sources.len } else { 0 }, init: none}
 	params := parser.parsing_params()
 	mut declarations := []Declaration{cap: sources.len}
 	mut buffer := DeferredCustomTokens{}
@@ -380,10 +386,21 @@ fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredP
 	for index, source in sources {
 		name := source.name()
 		text := source.text()
-		if use_cached_values { parsed_values[index] = parse_simple_source_declaration(params, name, text) }
+		if lazy_slots {
+			if !is_a_custom_property_name_string(name) {
+				if value := parse_simple_source_declaration(params, name, text) {
+					if parsed_values.len == 0 {
+						parsed_values = []?StyleValue{len: sources.len, init: none}
+					}
+					parsed_values[index] = value
+				}
+			}
+		} else if use_cached_values {
+			parsed_values[index] = parse_simple_source_declaration(params, name, text)
+		}
 		declarations << Declaration{
 			name: name
-			value: if use_cached_values && parsed_values[index] != none {
+			value: if parsed_values.len != 0 && parsed_values[index] != none {
 				[]ComponentValue{}
 			} else if reuse_tokens && is_a_custom_property_name_string(name) {
 				if repeated != unsafe { nil } {
@@ -397,6 +414,9 @@ fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredP
 			important: source.important
 			original_value_text: text
 		}
+	}
+	if trace_deferred_value_slots && lazy_slots && parsed_values.len == 0 {
+		eprintln('Vox CSS slots skipped: ${sources.len}')
 	}
 	if custom_token_buffer_diagnostics && buffer.points.len != 0 {
 		hits := if repeated != unsafe { nil } { repeated.hits } else { 0 }

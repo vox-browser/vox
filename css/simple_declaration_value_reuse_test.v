@@ -36,3 +36,32 @@ fn test_context_sensitive_declaration_spellings_keep_the_ordinary_parser() {
 		assert !simple_declaration_spelling(text)
 	}
 }
+
+fn test_large_deferred_block_preserves_late_cached_values_and_custom_priority() {
+	mut document := dom.Document.create(dom.URL{value: 'https://declarations.example/'})
+	defer { document.finalize() }
+	begin_parsed_value_cache()
+	defer { end_parsed_value_cache() }
+	mut parser := RuleSelectorParser{document: document}
+	mut sources := []DeferredPropertySource{}
+	for i in 0 .. 40 {
+		sources << pack_deferred_property_source('--gap-${i}', '${i}px', .no)
+	}
+	mut custom := CSSStyleProperties{}
+	parser.write_source_declarations(sources, mut custom)
+	assert custom.get_property_value('--gap-39') == '39px'
+	sources << pack_deferred_property_source('width', 'var(--gap-1, 4px)', .no)
+	sources << pack_deferred_property_source('height', '18px', .yes)
+	sources << pack_deferred_property_source('--gap-1', '7px', .yes)
+	sources << pack_deferred_property_source('--gap-1', '9px', .no)
+	sources << pack_deferred_property_source('display', 'invalid', .no)
+	mut mixed := CSSStyleProperties{}
+	parser.write_source_declarations(sources, mut mixed)
+	assert '18px' in css_parsed_value_cache[int(PropertyID.height)]
+	assert mixed.get_property_value('width') == 'var(--gap-1, 4px)'
+	assert mixed.get_property_value('height') == '18px'
+	assert mixed.get_property_priority('height') == 'important'
+	assert mixed.get_property_value('display') == ''
+	assert mixed.get_property_value('--gap-1') == '7px'
+	assert custom.get_property_value('--gap-1') == '1px'
+}
