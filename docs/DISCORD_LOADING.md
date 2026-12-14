@@ -128,3 +128,29 @@ V 0.5.3 4f0af06, globals enabled and Clang. A single uninstrumented
 Both exited zero. The host was heavily contended, with one-minute load
 averages above 250 on 18 logical CPUs. No post-change result is established
 by these measurements.
+
+### Failed font downloads and fallback geometry
+
+A second profile of the same saved chat and published Vox binary added
+`VOX_FONT_DISPLAY_INVALIDATION_DIAGNOSTICS=1`. The trace recorded 25
+font display invalidations, including weights 400, 500, 600, 700 and 800
+for both gg sans and Noto Sans. Font-loading tasks spanned 20,057,978,596
+of 41,885,605,966 cumulative process instructions through PNG encoding
+(47.9%). This was another pre-change diagnostic. The count includes
+concurrent work and does not predict the savings.
+
+Two follow-up changes address the repeated work.
+
+- `e203c2cb9` chooses the CSS weight using the endpoints of the declared
+  ranges even when the requested value is absent. A failed download can
+  still use an overlapping face covering the selected weight.
+- `3c798ca39` lets style refresh retain existing text geometry after
+  failed swap downloads when the resolved fallback fonts stay identical.
+  A pending replacement, previously hidden fallback or successful font
+  load still requires the normal invalidation checks.
+
+The guarded `css/font_author_family_candidates_test.v` and
+`css/font_recompute_snapshot_test.v` runs exited zero with
+`v -memory-limit 10G -enable-globals -cc clang -w -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+The production worker had not published these changes when the checks
+finished. A fresh matched browser comparison is still required.
