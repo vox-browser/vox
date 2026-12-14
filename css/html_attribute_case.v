@@ -5,6 +5,17 @@ import os
 
 __global html_attribute_case_lookup_mode = 0
 
+const eager_attribute_case = os.getenv('VOX_EAGER_ATTRIBUTE_CASE') == '1'
+const deferred_attribute_case_diagnostics = os.getenv('VOX_DEFERRED_ATTRIBUTE_CASE_DIAGNOSTICS') == '1'
+__global deferred_attribute_case_skips u64
+
+fn note_deferred_attribute_case_skip() {
+	deferred_attribute_case_skips++
+	if deferred_attribute_case_skips & (deferred_attribute_case_skips - 1) == 0 {
+		eprintln('VOX_ATTRIBUTE_CASE_SKIPS count=${deferred_attribute_case_skips}')
+	}
+}
+
 fn selector_html_attribute_is_case_insensitive_linear(name string) bool {
 	return name in ['accept', 'accept-charset', 'align', 'alink', 'axis', 'bgcolor', 'charset', 'checked',
 		'clear', 'codetype', 'color', 'compact', 'declare', 'defer', 'dir', 'direction', 'disabled',

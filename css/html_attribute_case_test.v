@@ -51,3 +51,25 @@ fn test_html_attribute_case_buckets_preserve_flags_and_namespace_rules() {
 		}
 	}
 }
+
+fn test_deferred_attribute_case_preserves_presence_empty_and_replaced_values() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	install_document_selector_query_hook(document)
+	mut element := document.create_element_ns(dom.namespace_html_uri, 'input')!
+	assert !element.matches('[type]')!
+	assert !element.matches('[type=""]')!
+	element.set_attribute_value('type', '')
+	assert element.matches('[TYPE]')!
+	assert element.matches('[type=""]')!
+	assert !element.matches('[type=text]')!
+	element.set_attribute_value('type', 'TEXT')
+	assert element.matches('[type=text]')!
+	assert !element.matches('[type=text s]')!
+	assert !element.matches('[|type=text]')!
+	assert element.matches('[*|type=text i]')!
+	element.remove_attribute('type')
+	assert !element.matches('[type]')!
+	assert !element.matches('[type=text]')!
+}
