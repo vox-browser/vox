@@ -504,7 +504,7 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) run_timer_initialization_steps(han
 		mut queue := owner.responsible_event_loop().task_queue()
 		queue.add(queued_task)
 	}
-	scope.arm_timeout(normalized_timeout, completion, id, repeat, throttling_class)
+	scope.arm_timeout(normalized_timeout, completion, id, repeat, throttling_class, !repeat)
 	mut timer := scope.active_timers_[id] or { panic('missing initialized timer') }
 	timer.handler = handler
 	timer.arguments = arguments.clone()
@@ -978,7 +978,7 @@ pub fn (mut scope WindowOrWorkerGlobalScopeMixin) run_steps_after_a_timeout(time
 		owner.remove_timer(id)
 		completion_step()
 	}
-	scope.arm_timeout(timeout, remove_timer_and_complete, id, false, .chained)
+	scope.arm_timeout(timeout, remove_timer_and_complete, id, false, .chained, false)
 	return id
 }
 
@@ -988,7 +988,7 @@ pub fn (mut scope WindowOrWorkerGlobalScopeMixin) run_steps_after_a_timeout_impl
 		scope.next_timer_id_++
 		new_id
 	}
-	scope.arm_timeout(timeout, completion_step, id, repeat, .chained)
+	scope.arm_timeout(timeout, completion_step, id, repeat, .chained, false)
 	return id
 }
 
@@ -998,7 +998,7 @@ fn timer_delay_from(milliseconds f64) i32 {
 	return i32(math.ceil(milliseconds))
 }
 
-fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completion_step fn (), id i32, repeat bool, throttling_class TimerThrottlingClass) {
+fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completion_step fn (), id i32, repeat bool, throttling_class TimerThrottlingClass, queues_task bool) {
 	if window := scope.associated_window_ {
 		if window.associated_document().has_been_destroyed() { return }
 	}
@@ -1023,6 +1023,7 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completio
 			TimerRepeating.no
 		}, throttling_class, deadline_ms)
 	}
+	if queues_task { clock.timer_.enable_task_deadline_queue() }
 	clock.set_callback(completion)
 	clock.set_throttling_class(throttling_class)
 	clock.set_deadline(deadline_ms)

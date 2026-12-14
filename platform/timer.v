@@ -25,6 +25,8 @@ mut:
 	interval_dirty_ bool
 	native_timer_ voidptr
 	registration_generation_ u64
+	queues_task_ bool
+	task_deadline_ns_ i64
 	allocation_owner_ &RetainedArena = unsafe { nil }
 }
 
@@ -65,7 +67,9 @@ pub fn (mut timer Timer) start_with_interval(interval_ms int) {
 	if timer.active_ { timer.take_activity_root(); return }
 	timer.interval_ms_ = interval_ms
 	timer.registration_generation_++
-	timer.native_timer_ = register_native_timer(&timer, interval_ms)
+	if !timer.schedule_task_deadline(interval_ms) {
+		timer.native_timer_ = register_native_timer(&timer, interval_ms)
+	}
 	timer.active_ = true
 	timer.take_activity_root()
 }
@@ -97,7 +101,11 @@ pub fn (mut timer Timer) stop() {
 
 fn (mut timer Timer) stop_registration() {
 	if !timer.active_ { return }
-	unregister_native_timer(timer.native_timer_)
+	if timer.task_deadline_ns_ != 0 {
+		timer.cancel_task_deadline()
+	} else {
+		unregister_native_timer(timer.native_timer_)
+	}
 	timer.native_timer_ = unsafe { nil }
 	timer.active_ = false
 }
