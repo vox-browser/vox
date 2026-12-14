@@ -1,5 +1,6 @@
 module main
 
+import browsersettings
 import css
 import dom
 import os
@@ -13,6 +14,9 @@ fn install_browser_document_font_policies(mut document dom.Document) {
 		document.set_font_size_keyword_policy(.chromium)
 		document.set_font_rendering_policy(.chromium)
 	}
+	// A user font floor is an embedder preference like the keyword tables, so
+	// every document that receives them starts with the saved floor.
+	document.set_minimum_font_size(f64(browsersettings.current().minimum_font_size))
 }
 
 fn native_retained_font_smoothing(smoothing css.FontSmoothing, font &platform.Font) int {

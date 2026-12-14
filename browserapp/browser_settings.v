@@ -13,6 +13,7 @@ enum BrowserSettingsSection {
 	proxy
 	languages
 	advanced
+	reading
 }
 
 struct BrowserSettingsUI {
@@ -45,6 +46,7 @@ fn (section BrowserSettingsSection) title() string {
 		.proxy { browserui.tr('settings.proxy-section') }
 		.languages { browserui.tr('settings.languages') }
 		.advanced { browserui.tr('settings.advanced') }
+		.reading { 'Reading & translation' }
 	}
 }
 
@@ -57,6 +59,7 @@ fn browser_settings_sidebar(section BrowserSettingsSection) ui.TabBarConfig {
 			ui.TabBarItem{ id: 'extensions', label: browserui.tr('settings.extensions'), icon: 'rectangle.grid.2x2' },
 			ui.TabBarItem{ id: 'proxy', label: browserui.tr('settings.proxy-section'), icon: 'globe' },
 			ui.TabBarItem{ id: 'languages', label: browserui.tr('settings.languages'), icon: 'character.book.closed' },
+			ui.TabBarItem{ id: 'reading', label: 'Reading', icon: 'textformat.size' },
 			ui.TabBarItem{ id: 'advanced', label: browserui.tr('settings.advanced'), icon: 'slider.horizontal.3' },
 		]
 		state: ui.TabBarState{ selected: section.str() }
@@ -149,6 +152,30 @@ fn browser_settings_advanced_elements(draft browsersettings.Proxy) []ui.Element 
 	]
 }
 
+fn browser_settings_reading_elements(draft browsersettings.Proxy) []ui.Element {
+	style := ui.TextStyle{ size: 13 }
+	help := ui.TextStyle{ size: 12, color: 0x525a66 }
+	return [
+		browser_settings_card('settings-reading-card', 120, [
+			ui.label('settings-min-font-label', 'Minimum font size (pixels)', ui.rect(14, 11, 300, 20), style),
+			ui.Element{
+				...ui.text_input(
+					id:          'settings-min-font-size'
+					submit_id:   'settings-reading-apply'
+					text:        draft.minimum_font_size.str()
+					hint_text:   '0'
+					autocorrect: false
+					frame:       ui.rect(14, 33, 120, 26)
+					text_style:  ui.TextStyle{ size: 13 }
+				) or { panic(err) }
+				accessibility_label: 'Minimum font size in pixels'
+			},
+			browser_settings_button('settings-reading-apply', 'Apply', 144, 33, 96),
+			ui.label('settings-min-font-help', 'Raise small page text to at least this size. 0 disables the floor.', ui.rect(14, 70, 472, 40), help),
+		]),
+	]
+}
+
 fn (state &BrowserSettingsUI) elements() ui.Element {
 	sidebar := ui.tab_bar(browser_settings_sidebar(state.section)) or { panic(err) }
 	pane := match state.section {
@@ -157,6 +184,7 @@ fn (state &BrowserSettingsUI) elements() ui.Element {
 		.proxy { browser_settings_proxy_elements(state.proxy_draft) }
 		.languages { browser_language_elements() }
 		.advanced { browser_settings_advanced_elements(browsersettings.current()) }
+		.reading { browser_settings_reading_elements(browsersettings.current()) }
 	}
 	message := browsersettings.localize_error(browserui.ui_locale(), if state.section == .proxy { state.proxy_error } else { state.error })
 	mut content := [
@@ -365,6 +393,11 @@ fn browser_settings_event(event string) {
 		}
 		return
 	}
+	if state.section == .reading && event == 'settings-reading-apply' {
+		state.save_reading()
+		refresh_browser_settings()
+		return
+	}
 	if (state.section == .tabs && event in ['settings-tab-coloring', 'settings-custom-tab-titles'])
 		|| (state.section == .advanced && event in ['settings-gpu-canvas', 'settings-libjs', 'settings-force-dark', 'settings-youtube']) {
 		state.save_checkbox(event)
@@ -399,6 +432,26 @@ fn (mut state BrowserSettingsUI) save_checkbox(event string) {
 		if !next.enable_custom_tab_titles && app.browser_ui().tab_title_editor != none { app.dismiss_browser_popup() }
 		app.invalidate_tab_customization_snapshot()
 	}
+}
+
+fn (mut state BrowserSettingsUI) save_reading() {
+	previous := browsersettings.current()
+	text := ui.text('settings-min-font-size').trim_space()
+	if text != '' && !text.bytes().all(it >= `0` && it <= `9`) {
+		state.error = 'Enter a whole number of pixels between 0 and 72.'
+		return
+	}
+	next := browsersettings.Proxy{
+		...previous
+		minimum_font_size: if text == '' { 0 } else { text.int() }
+	}
+	state.error = ''
+	if next == previous { return }
+	browsersettings.save(next) or {
+		state.error = err.msg()
+		return
+	}
+	apply_browser_minimum_font_size_to_open_tabs(f64(next.minimum_font_size))
 }
 
 fn (app &BrowserApp) browser_settings_overlay(width int, height int) []ui.Element {

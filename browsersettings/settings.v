@@ -17,6 +17,8 @@ pub:
 	// GPU-accelerated scrolling is on unless the user turns it off: a profile
 	// saved before this setting existed keeps the default.
 	disable_gpu_canvas bool
+	// Global floor for computed text sizes, in CSS pixels. Zero disables it.
+	minimum_font_size int
 	enabled bool
 	host    string = '127.0.0.1'
 	port    string = '1080'
@@ -66,6 +68,9 @@ pub fn default_path() string {
 pub fn (proxy Proxy) normalized() !Proxy {
 	if proxy.javascript_engine !in ['javascriptcore','libjs'] {
 		return error('Select JavaScriptCore or LibJS as the JavaScript engine.')
+	}
+	if proxy.minimum_font_size < 0 || proxy.minimum_font_size > 72 {
+		return error('Minimum font size must be between 0 and 72 pixels.')
 	}
 	host := proxy.host.trim_space()
 	port := proxy.port.trim_space()
