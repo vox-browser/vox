@@ -2615,6 +2615,22 @@ fn style_scope_implicit_root(target &dom.Element, sheet ?&CSSStyleSheet, rule_ro
 	return none
 }
 
+const retain_scope_class_walk = os.getenv('VOX_RETAIN_SCOPE_CLASS_WALK') == '1'
+const trace_scope_class_walk = os.getenv('VOX_TRACE_SCOPE_CLASS_WALK') == '1'
+
+// Only a lone positive class can bypass the walk here. More complex
+// boundaries may record selector dependencies even when they don't match.
+// The document history is conservative on removal and when saturated.
+fn scope_class_definitely_absent(selectors SelectorList, target &dom.Element) bool {
+	if selectors.selectors.len != 1 { return false }
+	compounds := selectors.selectors[0].compound_selectors()
+	if compounds.len != 1 || compounds[0].combinator != .no_combinator { return false }
+	simple := compounds[0].simple_selectors
+	if simple.len != 1 || simple[0].type_ != .class { return false }
+	document := target.document()
+	return document != unsafe { nil } && !document.may_have_element_class(simple[0].name().name)
+}
+
 fn style_scope_find_root(scope_rule &CSSRule, target &dom.Element, sheet ?&CSSStyleSheet, shadow_host ?&dom.Element, rule_root ?&dom.ShadowRoot) ?&dom.Element {
 	scope_style_sheet := if descriptor_sheet := scope_rule.parent_style_sheet {
 		?&CSSStyleSheet(descriptor_sheet)
@@ -2644,6 +2660,11 @@ fn style_scope_find_root(scope_rule &CSSRule, target &dom.Element, sheet ?&CSSSt
 			return none
 		}
 		return root
+	}
+	if !retain_scope_class_walk && shadow_host == none && rule_root == none
+		&& scope_class_definitely_absent(start_selectors, target) {
+		if trace_scope_class_walk { eprintln('Vox scope: absent root class') }
+		return none
 	}
 	mut candidate := ?&dom.Element(target)
 	for {
