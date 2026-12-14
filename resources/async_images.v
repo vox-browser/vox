@@ -35,6 +35,8 @@ struct BrowserImageRequestLoader {
 mut:
 	resources map[string]PreloadedResource
 	pending map[string][]html.HTMLImageFetchCompletion
+	lazy_owners map[string]&dom.HTMLImageElement
+	lazy_completion_deadline u64
 	load_event_pending bool
 	transfers &BrowserImageTransferQueue = new_browser_image_transfer_queue()
 	cancelled bool
@@ -87,6 +89,8 @@ fn (mut loader BrowserImageRequestLoader) cancel() {
 		for complete in completions { platform.release_closure(voidptr(complete)) }
 	}
 	loader.pending = map[string][]html.HTMLImageFetchCompletion{}
+	loader.lazy_owners.clear()
+	loader.lazy_completion_deadline = 0
 	loader.resources = map[string]PreloadedResource{}
 	loader.disk_cache_responses = []PreloadedResource{}
 }
@@ -210,6 +214,8 @@ fn (mut loader BrowserImageRequestLoader) request_now(image &dom.HTMLImageElemen
 		}
 	}
 	if key in loader.pending {
+		// A shared response may also serve a visible or eager image.
+		loader.lazy_owners.delete(key)
 		loader.pending[key] << complete
 		return
 	}
@@ -234,6 +240,11 @@ fn (mut loader BrowserImageRequestLoader) request_now(image &dom.HTMLImageElemen
 		return
 	}
 	loader.pending[key] = [complete]
+	$if macos {
+		if !disable_lazy_completion_batching && browser_image_has_lazy_loading_policy(image) {
+			loader.lazy_owners[key] = image
+		}
+	}
 	loader.transfers.enqueue(BrowserImageFetchJob{url: resource_url, source_url: source_url})
 	loader.start_queued_fetches()
 }
@@ -270,7 +281,7 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 	mut completed := false
 	// Process the responses already buffered at entry. Overlap decoding with
 	// the next transfers without extending this frame as new responses arrive.
-	ready := loader.results.len
+	ready := loader.ready_image_completions()
 	mut received := 0
 	for loader.results.len > 0 && (refill_image_queue_after_decode || received < ready) {
 		select {
@@ -285,6 +296,7 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 				key := resource.source_url + '\n' + resource.url
 				callbacks := loader.pending[key] or { continue }
 				loader.pending.delete(key)
+				loader.lazy_owners.delete(key)
 				mut decoded := ?html.DecodedImageData(none)
 				if resource.error == '' {
 					if address := dom.dom_url_parse(resource.url, loader.document.base_url(), 'UTF-8') {

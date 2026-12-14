@@ -309,3 +309,35 @@ fn test_lazy_image_batch_discards_remaining_callbacks_after_reentrant_cancellati
 	assert !lazy_native_test_model(app, 'second').complete()
 	assert lazy_native_test_model(app, 'second').event_count('load') == 0
 }
+
+fn test_below_fold_lazy_completions_keep_first_deadline_and_flush_on_scroll() {
+	mut app := lazy_native_test_app('<div style="height:400px"></div>
+		<img id="a" loading="lazy" width="10" height="10">
+		<img id="b" loading="lazy" width="10" height="10">
+		<img id="c" loading="lazy" width="10" height="10"><div style="height:800px"></div>', true)
+	defer { if mut owner := app.image_request_loader { owner.cancel() }; app.document.finalize() }
+	mut loader := app.image_request_loader?
+	app.relayout(320, 284)
+	for id in ['a', 'b', 'c'] {
+		image := app.document.get_element_by_id(id) or { panic(id) }
+		loader.pending[id] = []html.HTMLImageFetchCompletion{}
+		loader.lazy_owners[id] = unsafe { &dom.HTMLImageElement(image) }
+	}
+	assert loader.wait_for_lazy_completions(1, 10)
+	deadline := loader.lazy_completion_deadline
+	assert deadline == 10 + lazy_completion_window
+	assert loader.wait_for_lazy_completions(2, deadline - 1)
+	assert loader.lazy_completion_deadline == deadline
+	assert !loader.wait_for_lazy_completions(2, deadline)
+	assert loader.lazy_completion_deadline == 0
+	assert loader.wait_for_lazy_completions(1, deadline + 1)
+	assert !loader.wait_for_lazy_completions(3, deadline + 2)
+	// Missing ownership includes eager requests and shared URLs.
+	loader.lazy_owners.delete('b')
+	assert !loader.wait_for_lazy_completions(1, deadline + 3)
+	loader.pending.delete('b')
+	assert loader.wait_for_lazy_completions(1, deadline + 4)
+	app.set_scroll_y(350, 284)
+	assert !loader.wait_for_lazy_completions(1, deadline + 5)
+	assert loader.lazy_completion_deadline == 0
+}
