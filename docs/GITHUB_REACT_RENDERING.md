@@ -816,3 +816,80 @@ loading interval only for modules compiling functions on demand. This can
 increase temporary memory use. Compare that change with
 `VOX_LIBJS_SHORT_ACTIVE_MODULE_IDLE=1` on the rebuilt binary. Its effect on
 time and memory, the Brave comparison and live verification remain open.
+
+## LibJS production checks, December 14, 2026
+
+The shared production bundle built from a dirty checkout at `95a01d3c9`
+used parallel C, 33 units, V `-prod`, executable SHA-256
+`03148b16a398afc7a0830580c18c7f33a6a78ba3b5cbcb5c7607623152b7125c`.
+The same archive, 2× viewport, readiness selector and timing tool as above
+were used for alternating, fresh-process comparisons. A separate audit
+recorded LibJS generation 1031 with no JavaScriptCore context and zero
+persistent native cache hits. It deferred one idle heap scan after 11,511,776
+bytes allocated since collection. The settled-page timer remains armed,
+and a second eligible cleanup must collect even if the page stays busy.
+
+| Control environment | Pairs | Default median ms | Control median ms | Default faster | Default / control median peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `VOX_LIBJS_SHORT_ACTIVE_MODULE_IDLE=1` | 3 | 5180 | 5405 | 3 | 963 / 910 |
+| `VOX_JS_HEAP_REPEAT_RECENT_SCAN=1` | 3 | 5406 | 5369 | 1 | 955 / 952 |
+| `VOX_JS_HEAP_REPEAT_RECENT_SCAN=1` | 7 | 5190 | 5236 | 5 | 952 / 951 |
+
+Peak memory is the root process lifetime physical footprint observed through
+capture. All 26 browser launches and three guards exited zero and all PNGs
+matched the 2× digest above. One-minute load ranged from 156 to 194 on
+18 logical CPUs. The seven-pair heap run included a 5971 ms default launch
+against 5587 ms for its control. The timing evidence for that change is
+mixed. Module retention increased median peak memory in the short run.
+
+The separate 1× `tools/github_hydrated_render.py --vox-js-engine libjs`
+diagnostic used the original one-second settle and endpoints documented
+above. Both engines passed the 33-row, latest commit, README and link text
+audit. Vox evaluated 82 modules, with zero reported errors. The old
+`fd88e001` pair measured 6202 / 3068 ms (Vox / Brave), the new pair
+5739 / 3054 ms. Both pairs failed. Brave's teardown watchdog exited 2
+after PNG delivery, leaving its audit in the failed record. Vox exited 0
+and the drivers exited 1. The two Vox captures were pixel-identical to
+each other, as were the two Brave captures. The original references
+differed by 62,776 pixels for Vox and 76,857 for Brave. These runs cannot
+establish a speedup or Brave parity.
+
+The fresh live LibJS capture contained 35 rows, latest commit, README and
+54 commit links. It reported a missing CSSStyleSheet global and an undefined
+value passed to GitHub's referrer processing. The standard screenshot
+smoke suite passed 8 of 11 cases. Inline-node, ordered-list and
+text-decorations exceeded the unchanged tolerances with 6,106, 2,345 and
+9,976 differing pixels respectively. Local diagnostic receipts are
+`docs/performance/github-libjs-20261214-1439.json` and
+`docs/performance/github-libjs-20261214-1509.json`.
+
+### Live LibJS follow-up
+
+The live GitHub runtime called `indexOf` on the missing document referrer
+and used a detached CSSStyleSheet for selector validation. `0892ba4df`
+exposes the native referrer. `2a989f914` adds the constructor and delegates
+rule insertion and deletion to the native CSS parser. This is partial CSSOM
+support. The LibJS binding still lacks replaceSync and adoptedStyleSheets.
+
+The shared parallel production executable
+`9489a9a5efec2304f161192e39c46f594d8d5b66b5867a0e2fc27474b4e2f8f5`
+included both edits from the dirty checkout before their commits.
+A live capture with fresh profile and HTTP cache completed with LibJS
+generation 869, 80 modules, 35 rows, latest commit, README, 54 commit
+links and no reported script errors or initialized JavaScriptCore context.
+The first live run exited zero but the guard exited 125 for remaining
+children. The second allowed eight seconds after browser exit for helper
+cleanup. Browser and guard both exited zero. This was a functional check.
+
+On the same executable the 1× replay diagnostic recorded 5847 ms for Vox
+and 3101 ms for Brave. Both full text audits passed and the per-engine
+PNGs were unchanged from the preceding diagnostic. Both reference checks
+still failed, and Brave again exited 2 after its teardown watchdog expired.
+No qualifying cohort was obtained.
+
+V 0.5.3 `4f0af06` passed the preallocated heap trigger and settled-policy
+tests with `-gc none -d vox_js_heap`. The stylesheet file passed with both
+default GC and `-gc none`. The referrer assertions passed in both modes,
+but the document state file exited 1 in both on the initial document
+state and domain setter assertions. Commands and guard exits are in the
+local 1509 receipt above.
