@@ -23,7 +23,7 @@ pub fn set_tracking_protection_exception_hosts(hosts []string) {
 		}
 	}
 	tracking_protection_exception_mutex.@lock()
-	tracking_protection_exception_hosts = normalized
+	tracking_protection_exception_hosts = normalized.clone()
 	tracking_protection_exception_mutex.unlock()
 }
 
@@ -48,7 +48,7 @@ pub fn is_tracking_protection_excepted(address string) bool {
 // IPv4 and IPv6 literals never gain subdomains from a hostname rule.
 fn tracking_exception_host_is_domain(host string) bool {
 	if host.starts_with('[') || host.contains(':') { return false }
-	return !host.bytes().all((it >= `0` && it <= `9`) || it == '.')
+	return !host.bytes().all((it >= `0` && it <= `9`) || it == `.`)
 }
 
 fn request_is_tracking_protection_excepted(request Request) bool {
