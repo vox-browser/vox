@@ -3455,8 +3455,8 @@ fn parser_parse_validated_selector(selector_text string, mode ParserSelectorType
 	if trimmed.len == 0 {
 		return none
 	}
-	// A complete ASCII tag/class/ID compound cannot contain delimiters,
-	// namespaces or combinators. Relative selectors still need adaptation.
+	// The name-only parser validates child and descendant combinators as it
+	// scans. Relative selectors still need adaptation.
 	if mode == .standalone {
 		if simple := simple_owned_selector(trimmed) { return simple }
 	}

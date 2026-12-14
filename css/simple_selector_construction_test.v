@@ -22,7 +22,8 @@ fn test_simple_selector_constructor_matches_full_parser_metadata_and_matching() 
 }
 
 fn test_simple_selector_constructor_keeps_complex_and_escaped_inputs_on_full_parser() {
-	for source in ['', '.', '#', '-1', '.-1', '.card .child', '.card>.child',
+	for source in ['', '.', '#', '-1', '.-1', '.card >> .child', '.card >', '> .x', '.a + .b', '.a ~ .b',
+		'.a .b:hover', '.a > > .b', '.a .1bad', '.a '.repeat(17),
 		'.card:hover', '*', '[data-x]', 'svg|a', 'β', r'.\63 ard', '.a,.b', '.a/**/.b',
 		'.a'.repeat(17)] {
 		assert simple_owned_selector(source) == none, source
@@ -48,5 +49,31 @@ fn test_validated_name_compounds_match_general_selector_metadata() {
 	assert relative.compound_selectors()[0].combinator == .descendant
 	for text in ['.bad.', 'x|item', '.bad >', '.bad[', '#'] {
 		assert parser_parse_validated_selector(text, .standalone, map[string]bool{}) == none, text
+	}
+}
+
+fn test_name_selector_chains_match_full_parser_and_filter() {
+	document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut outer := document.create_element('main')!
+	outer.set_attribute_value('id', 'root')
+	mut parent := document.create_element('section')!
+	parent.set_attribute_value('class', 'panel')
+	mut leaf := document.create_element('div')!
+	leaf.set_attribute_value('class', 'item active')
+	mut outer_node := outer.as_node()
+	outer_node.append_child(parent.as_node())!
+	mut parent_node := parent.as_node()
+	parent_node.append_child(leaf.as_node())!
+	for text in ['#root .item', '#root>.item', 'main > section.panel .item.active',
+		'main\t.panel\n> div', '.missing .item', '.panel>div.active', '.a '.repeat(15) + '.item'] {
+		actual := simple_owned_selector(text) or { panic(text) }
+		full := selector_from_text_impl(text)
+		assert actual.serialize() == full.serialize()
+		assert actual.specificity() == full.specificity()
+		assert actual.can_use_fast_matches() == full.can_use_fast_matches()
+		assert actual.ancestor_hashes() == full.ancestor_hashes()
+		assert actual.can_use_ancestor_filter() == full.can_use_ancestor_filter()
+		assert selector_matches(actual, leaf) == selector_matches(full, leaf)
 	}
 }

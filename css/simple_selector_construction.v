@@ -2,6 +2,7 @@ module css
 
 import os
 
+const disable_selector_chains = os.getenv('VOX_DISABLE_SELECTOR_CHAINS') != ''
 const disable_simple_selector_construction = os.getenv('VOX_DISABLE_SIMPLE_SELECTOR_CONSTRUCTION') != ''
 
 fn selector_ascii_name_start(byte u8) bool {
@@ -12,7 +13,7 @@ fn selector_ascii_name_continue(byte u8) bool {
 	return selector_ascii_name_start(byte) || (byte >= `0` && byte <= `9`)
 }
 
-// Plain ASCII compounds need no escaping, nested selector graphs or recovery
+// Plain ASCII name selectors need no escaping, nested selector graphs or recovery
 // builders. Construct their final owned graph directly; every other spelling
 // keeps the complete parser and its scratch/publication boundary.
 fn simple_owned_selector(input string) ?Selector {
@@ -21,14 +22,30 @@ fn simple_owned_selector(input string) ?Selector {
 	mut starts := [16]int{}
 	mut ends := [16]int{}
 	mut kinds := [16]SimpleSelectorType{}
+	mut boundaries := [16]int{}
+	mut combinators := [16]Combinator{}
+	mut group := 0
 	mut count := 0
 	mut i := 0
 	for i < text.len {
 		if count == 16 { return none }
+		if count > 0 && (text[i] == `>` || is_ascii_whitespace_byte(text[i])) {
+			if disable_selector_chains { return none }
+			boundaries[group] = count
+			group++
+			for i < text.len && is_ascii_whitespace_byte(text[i]) { i++ }
+			combinators[group] = .descendant
+			if i < text.len && text[i] == `>` {
+				combinators[group] = .immediate_child
+				i++
+				for i < text.len && is_ascii_whitespace_byte(text[i]) { i++ }
+			}
+			if i == text.len { return none }
+		}
 		mut kind := SimpleSelectorType.tag_name
 		if text[i] == `.` { kind = .class; i++ }
 		else if text[i] == `#` { kind = .id; i++ }
-		else if count != 0 { return none }
+		else if count != 0 && (group == 0 || boundaries[group - 1] != count) { return none }
 		if i >= text.len || !selector_ascii_name_start(text[i]) { return none }
 		if text[i] == `-` && (i + 1 >= text.len || !selector_ascii_name_start(text[i + 1])) { return none }
 		starts[count] = i
@@ -40,24 +57,33 @@ fn simple_owned_selector(input string) ?Selector {
 	}
 	// With at most 16 components, no specificity byte can overflow.
 	mut specificity := u32(0)
-	mut simple := []SimpleSelector{cap:count}
-	for index in 0 .. count {
-		name := SelectorName.new(text[starts[index]..ends[index]].clone())
-		if kinds[index] == .tag_name {
-			specificity++
-			simple << SimpleSelector.with_qualified_name(.tag_name, SelectorQualifiedName{name:name})
-		} else {
-			specificity += if kinds[index] == .id { u32(1 << 16) } else { u32(1 << 8) }
-			simple << SimpleSelector.with_name(kinds[index], name)
+	boundaries[group] = count
+	mut compounds := []CompoundSelector{cap: group + 1}
+	mut start := 0
+	for g in 0 .. group + 1 {
+		mut simple := []SimpleSelector{cap: boundaries[g] - start}
+		for index in start .. boundaries[g] {
+			name := SelectorName.new(text[starts[index]..ends[index]].clone())
+			if kinds[index] == .tag_name {
+				specificity++
+				simple << SimpleSelector.with_qualified_name(.tag_name, SelectorQualifiedName{name:name})
+			} else {
+				specificity += if kinds[index] == .id { u32(1 << 16) } else { u32(1 << 8) }
+				simple << SimpleSelector.with_name(kinds[index], name)
+			}
 		}
+		compounds << CompoundSelector{combinator: combinators[g], simple_selectors: simple}
+		start = boundaries[g]
 	}
-	// One compound of names has no ancestors, siblings, nesting or pseudos.
-	return Selector{
-		data_: &SelectorData{
-			text: input.clone()
-			compound_selectors: [CompoundSelector{simple_selectors: simple}]
-			can_use_fast_matches: true
-			specificity: specificity
-		}
+	mut data := &SelectorData{
+		text: input.clone()
+		compound_selectors: compounds
+		can_use_fast_matches: true
+		specificity: specificity
 	}
+	selector := Selector{data_: data}
+	if group > 0 {
+		data.ancestor_hashes, data.can_use_ancestor_filter = selector_ancestor_hashes(selector)
+	}
+	return selector
 }
