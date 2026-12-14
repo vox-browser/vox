@@ -14,6 +14,7 @@ import libjs
 import url as liburl
 import highresolutiontime
 import http
+import os
 import platform
 import securecontexts
 import referrercore
@@ -123,6 +124,14 @@ pub type ReportTimingSteps = fn (?FetchTimingReportDestination)
 
 pub type ManualRedirectSteps = fn ()
 
+const retain_fetch_task_map = os.getenv('VOX_RETAIN_FETCH_TASK_MAP') == '1'
+const trace_fetch_task_storage = os.getenv('VOX_TRACE_FETCH_TASK_STORAGE') == '1'
+
+struct PendingFetchTask {
+	id    u64
+	event u64
+}
+
 @[heap]
 pub struct FetchController {
 mut:
@@ -133,6 +142,8 @@ mut:
 	serialized_abort_reason_    ?string
 	pending_request_stopped_    bool
 	ongoing_fetch_tasks_        map[u64]u64
+	inline_tasks_               [2]PendingFetchTask
+	inline_task_count_          int
 	next_fetch_task_id_         u64
 	fetch_params_               ?&FetchParams
 	pending_request_            ?&Request
@@ -226,9 +237,13 @@ pub fn (mut controller FetchController) stop_fetch() {
 	controller.state_ = .stopped
 	if params := controller.fetch_params_ {
 		if destination := params.task_destination_provider {
+			for i in 0 .. controller.inline_task_count_ {
+				destination.fetch_request_client_cancel_fetch_task(controller.inline_tasks_[i].event)
+			}
 			for _, task_id in controller.ongoing_fetch_tasks_ { destination.fetch_request_client_cancel_fetch_task(task_id) }
 		}
 	}
+	controller.inline_task_count_ = 0
 	controller.ongoing_fetch_tasks_.clear()
 	if mut params := controller.fetch_params_ {
 		params.algorithms = FetchAlgorithms.create(FetchAlgorithmsInput{})
@@ -263,15 +278,47 @@ pub fn (mut controller FetchController) next_fetch_task_id() u64 {
 }
 
 pub fn (mut controller FetchController) fetch_task_queued(fetch_task_id u64, event_id u64) {
+	// Keep short queues in insertion order without allocating a map backing
+	// store. On overflow move the whole queue and stay there until it drains.
+	if !retain_fetch_task_map && controller.ongoing_fetch_tasks_.len == 0 {
+		for i in 0 .. controller.inline_task_count_ {
+			if controller.inline_tasks_[i].id == fetch_task_id {
+				controller.inline_tasks_[i] = PendingFetchTask{fetch_task_id, event_id}
+				return
+			}
+		}
+		if controller.inline_task_count_ < controller.inline_tasks_.len {
+			controller.inline_tasks_[controller.inline_task_count_] = PendingFetchTask{fetch_task_id, event_id}
+			controller.inline_task_count_++
+			return
+		}
+		for task in controller.inline_tasks_ {
+			controller.ongoing_fetch_tasks_[task.id] = task.event
+		}
+		controller.inline_task_count_ = 0
+	}
 	controller.ongoing_fetch_tasks_[fetch_task_id] = event_id
 }
 
 pub fn (mut controller FetchController) fetch_task_complete(fetch_task_id u64) {
+	if controller.inline_task_count_ != 0 {
+		for i in 0 .. controller.inline_task_count_ {
+			if controller.inline_tasks_[i].id != fetch_task_id { continue }
+			controller.inline_task_count_--
+			for j in i .. controller.inline_task_count_ {
+				controller.inline_tasks_[j] = controller.inline_tasks_[j + 1]
+			}
+			if trace_fetch_task_storage { eprintln('Vox fetch: inline completion') }
+			return
+		}
+		return
+	}
+	if trace_fetch_task_storage { eprintln('Vox fetch: map completion') }
 	controller.ongoing_fetch_tasks_.delete(fetch_task_id)
 }
 
 pub fn (controller &FetchController) ongoing_task_count() int {
-	return controller.ongoing_fetch_tasks_.len
+	return controller.inline_task_count_ + controller.ongoing_fetch_tasks_.len
 }
 
 pub struct ConnectionTimingInfo {
