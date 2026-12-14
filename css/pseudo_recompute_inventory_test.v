@@ -109,3 +109,37 @@ fn test_pseudo_recomputation_uses_ancestors_in_document_and_targeted_walks() {
 	assert pseudo_recompute_color(target, .before) == 'rgb(0, 0, 255)'
 	assert computer.ancestor_filter_.buckets.all(it == 0)
 }
+
+fn test_selection_ancestor_filter_tracks_live_ancestors_and_removes_old_style() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut root := document.create_element_ns(dom.namespace_html_uri, 'html')!
+	mut parent := document.create_element_ns(dom.namespace_html_uri, 'section')!
+	child := document.create_element_ns(dom.namespace_html_uri, 'span')!
+	mut node := document.as_node()
+	node.append_child(root.as_node())!
+	mut root_node := root.as_node()
+	root_node.append_child(parent.as_node())!
+	mut parent_node := parent.as_node()
+	parent_node.append_child(child.as_node())!
+	add_document_author_style_sheet(document, '.missing ::selection {color:blue} .selected ::selection {color:red}')
+	_ = css_style_computer_for(document)
+	document.set_needs_full_style_update(true)
+	document.update_style()
+	assert !pseudo_recompute_has_style(child, .selection)
+	parent.set_attribute_value('class', 'selected')
+	document.set_needs_full_style_update(true)
+	document.update_style()
+	assert pseudo_recompute_has_style(child, .selection)
+	assert pseudo_recompute_color(child, .selection) == 'rgb(255, 0, 0)'
+	parent.remove_attribute('class')
+	document.set_needs_full_style_update(true)
+	document.update_style()
+	assert !pseudo_recompute_has_style(child, .selection)
+	add_document_author_style_sheet(document, '::selection {color:blue}')
+	document.set_needs_full_style_update(true)
+	document.update_style()
+	assert pseudo_recompute_has_style(child, .selection)
+	assert pseudo_recompute_color(child, .selection) == 'rgb(0, 0, 255)'
+}

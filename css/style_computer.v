@@ -1219,7 +1219,7 @@ fn (s &StyleComputer) recompute_style_with_ancestor_filter(mut abstract_element 
 		has_candidate := if !type_is_candidate {
 			false
 		} else if candidates.available {
-			candidates.has_candidate(pseudo_abstract, css_pseudo_element, type_bit)
+			candidates.has_candidate(pseudo_abstract, css_pseudo_element, type_bit, s, ancestors_seeded)
 		} else if use_local_pseudo_scope {
 			pseudo_scope.has_candidate_in_built_rule_cache(pseudo_abstract, css_pseudo_element, true)
 		} else {
