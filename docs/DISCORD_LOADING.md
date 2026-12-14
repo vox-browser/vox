@@ -1793,3 +1793,46 @@ Variation leaves the overall speedup uncertain. Chrome won six pairs,
 with 723 sheets, 20 message bodies and three distinct PNG hashes.
 All 39 Vox crops including the three preliminary traces matched the
 prior reference. Browser, benchmark and completed guard exits were zero.
+
+## Combined containment checks, 2026-12-14
+
+Three instruction profiles and three 1 ms samples of the preceding
+mask build included stacking context checks reaching atomic inline
+classification through layout containment. Commit `6263557eb` checks
+the computed containment and content visibility first for stacking and
+positioning. The guarded `layout/layout_containment_baseline_test.v`
+passed on both paths with the staged compiler, arena poisoning and
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
+
+The parallel C executable at verified dirty HEAD `7e5252800` had SHA-256
+`2874000b48c18baaa8a3a668657105b6ae83ff040a2cc93530774a8139d9f3e6`
+and build inputs
+`c7151e728ced62578995b7b44d298e8fac933f7338d16012d3db5b91e62fc7bd`.
+Library, Chrome and export hashes remained unchanged. One separate
+`VOX_TRACE_CONTAINMENT_CHECKS=1` capture skipped eligibility 15,194
+times. Two diagnostic pairs through PNG encoding recorded 10,255,799,471
+and 10,135,188,033 instructions with `VOX_SEPARATE_CONTAINMENT_CHECKS=1`
+versus 10,186,536,189 and 10,246,604,270 by default.
+
+Guarded uninstrumented runs used the `tools/measure_discord_chat.py`
+capture helper and verified inputs around every launch. The static local
+export used disabled scripts, unavailable loopback SOCKS, fresh profiles
+and browser caches, retained OS caches and a 1280×800 document at 1×.
+Times cover launch through PNG modification. Order alternated starting
+with separate checks and then Vox.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Separate | 3352, 2820, 2552, 1807, 2062, 2800, 3128, 3486, 2569, 3788, 3344, 3086 | 2953 |
+| Combined | 2978, 3022, 1831, 2218, 1890, 2679, 3025, 2928, 2344, 3260, 2799, 2704 | 2751.5 |
+| Vox | 2612, 2286, 2294, 1917, 1680, 2229, 2426 | 2286 |
+| Chrome 159.0.8154.6 | 2383, 1320, 1455, 1397, 1645, 1521, 1814 | 1521 |
+
+Combined checks won ten pairs with median paired saving 299.5 ms, mean
+259.67 ms and worst regression 411 ms. One-minute load on 18 logical
+CPUs ranged from 125.30 to 158.11 and 121.01 to 159.18 respectively.
+Severe contention and mixed instruction results leave the size of any
+speedup unresolved. Chrome won all seven pairs with 723 sheets and
+20 message bodies per capture and four distinct PNGs. All 42 Vox crops
+including diagnostics matched the existing reference. Browser, driver
+and guard exits were zero.
