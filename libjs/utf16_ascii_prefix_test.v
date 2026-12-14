@@ -86,3 +86,22 @@ fn test_direct_ascii_string_has_owned_terminated_storage_and_rejects_wide_units(
 		assert utf16_direct_ascii_string(units) == none
 	}
 }
+
+fn test_ascii_conversion_checks_every_lane_and_tail_of_offset_views() {
+	for length in [7, 8, 9, 15, 16, 17, 31, 32, 33, 129] {
+		mut backing := []u16{len: length + 2, init: 0xffff}
+		mut units := backing[1..length + 1]
+		for i in 0 .. length { units[i] = u16((i * 37) % 128) }
+		text := utf16_direct_ascii_string(units) or { panic('ASCII view rejected') }
+		assert text.bytes() == utf16_prefix_oracle(units, false)
+		for i in 0 .. length {
+			saved := units[i]
+			for wide in [u16(0x80), 0x100, 0x8000, 0xd800, 0xffff] {
+				units[i] = wide
+				assert utf16_direct_ascii_string(units) == none
+			}
+			units[i] = saved
+		}
+		assert backing[0] == 0xffff && backing[length + 1] == 0xffff
+	}
+}
