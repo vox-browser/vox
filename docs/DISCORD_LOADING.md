@@ -1747,3 +1747,49 @@ six pairs with 723 sheets and 20 message bodies each time and two
 distinct PNGs. All 43 Vox document crops matched the prior reference.
 Browser, benchmark and guard exits were zero. The comparison covers
 only the static export.
+
+## Trimming SVG mask fills, 2026-12-14
+
+Three traces on the preceding partial border build showed 17 mask path
+rasters 1265 pixels wide. Commit `4a82835e0` bounds large axis-aligned
+fills by their endpoints and Bézier control points, keeping the device
+origin fixed. The guarded GG mask path test passed with the staged
+preallocation compiler, arena poisoning and optional hook linker flags
+above. Both native mask suites passed with `-Wno-unused-function`,
+including fallback and fractional coverage checks. A reused guard report
+name prevented one test launch. The rerun used a fresh name.
+
+The parallel C production build at verified dirty HEAD `578f145d5` had
+executable SHA-256
+`ea400d4dbb4e4ce1c798fb4f778c99ea0453dc3e06a9c586e6fdddf1c40e5c9e`
+and build inputs
+`2eb05ea0b168fbdb1452e15454c038d6ee21fd0fcf79a68f9cba63530323c785`.
+Library, Chrome and fixture hashes remained unchanged. Two preceding
+builds were superseded. Five separate captures with `VOX_MASK_PATH_TRACE=1`
+and `VOX_LEAF_TIMING_DIAGNOSTICS=1` showed 29 rasters covering 8,885,785
+pixels and 14 hits with `VOX_FULL_MASK_FILL=1` versus 15 rasters covering
+619,850 pixels and 28 hits by default. One 1265×480 raster remained.
+Replay took 174135 and 144490 µs for full staging and 147252, 142225
+and 136650 µs for trimmed staging.
+
+Guarded uninstrumented runs used the capture helper in
+`tools/measure_discord_chat.py` with input checks around every launch.
+The static local export used fresh profiles and browser caches, retained
+OS caches, unavailable loopback SOCKS, disabled scripts and a 1280×800
+document at 1×. Times cover launch through PNG modification. Pairs
+alternated order starting with full staging and then Vox.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Full | 1131, 1017, 1000, 1111, 922, 1068, 1078, 962, 1073, 902, 1022, 1139 | 1045 |
+| Trimmed | 1110, 986, 1056, 1227, 777, 936, 1012, 951, 1029, 1015, 1035, 1014 | 1014.5 |
+| Vox | 1176, 999, 974, 1048, 1119, 1265, 1149 | 1119 |
+| Chrome 159.0.8154.6 | 1215, 660, 806, 783, 1093, 913, 999 | 913 |
+
+One-minute load on 18 logical CPUs ranged from 13.25 to 16.53 and
+12.76 to 13.25 respectively. Trimming won eight pairs, saving a median
+26 ms and mean 23.08 ms per pair with a worst regression of 116 ms.
+Variation leaves the overall speedup uncertain. Chrome won six pairs,
+with 723 sheets, 20 message bodies and three distinct PNG hashes.
+All 39 Vox crops including the three preliminary traces matched the
+prior reference. Browser, benchmark and completed guard exits were zero.
