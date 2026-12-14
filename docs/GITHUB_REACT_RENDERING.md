@@ -2793,3 +2793,72 @@ and README. Browser and guard exited zero. Smoke exited 1 with 8/11
 passing and the same inline-node, ordered-list and text-decorations
 differences of 6106, 2345 and 9976 pixels. Local evidence including
 commands and pins is in `docs/performance/github-libjs-20261214-2230.json`.
+
+### 2026-12-14 · LibJS demand-compiled module retention
+
+A diagnostic on `2487c12c83b89740` reparsed 20 released sources.
+`65f8304d2` gives up to 48 MiB of attached module syntax arenas per VM
+a second three-second interval after the last demand compilation.
+The timer and release pass charge arenas in registration order.
+Unused modules, template-only compilation and explicit idle overrides
+keep their prior deadlines. `VOX_LIBJS_SINGLE_MODULE_INTERVAL=1`
+restores the previous behavior.
+
+V 0.5.3 `837e39b` ran `libjs/syntax_release_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+under default GC, `-gc none` and `-prealloc -gc none`. All three and a
+traced preallocation run exited zero under 3 GiB guards. The trace
+confirmed staggered release of two 262,144-byte module arenas with
+only one arena fitting the budget.
+
+The dirty shared checkout moved from `19084d832` to `11fd19afd` during
+the 33-unit parallel production build. Repository and build input
+digests matched before and after. Both modes used executable SHA-256
+`68a46a98960b52abc9d750edf7d65c0a854c4162622dc5ce43803a9e44352a68`.
+Separate instrumented runs recorded 14 reparses and 270,975,758
+reparse instructions with the extra interval versus 23 and 370,858,142
+with one interval. LibJS executed through generations 1106 and 1114,
+respectively, with no JavaScriptCore context or native cache hits.
+
+Seven alternating windowed LibJS pairs used the frozen GitHub manifest
+`d420582bd13144bc`, 33-row and Sponsor readiness check, private empty
+profiles and HTTP caches, and retained OS caches. The extra interval
+ran first on odd pairs. Fresh launch through 2× PNG with
+`tools/measure_load_parallelism.py` yielded the following.
+
+| Policy | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Extra interval | 5654, 5601, 5221, 5465, 5554, 4845, 4803 | 5465 | 33849554430 |
+| Single interval | 5191, 5732, 5530, 4816, 5089, 4565, 4905 | 5089 | 33764739212 |
+
+All 14 PNGs matched each other (`f8113a9e15ab444a`). Browsers, driver
+and guard exited zero. The extra interval regressed in pairs 1, 4, 5
+and 6, with a 7.39% higher median. Median main-thread CPU rose from
+3802 to 3943 ms, process CPU from 5381 to 5515 ms and root peak
+footprint from 975 to 985 MiB. Load ranged from 156.3 to 205.7 on 18
+logical CPUs. Replay counts varied from 163 to 165. These differences
+limit attribution, and the experiment showed no end-to-end benefit.
+
+The candidate's 1× seven-pair comparison with a one-second settle
+stopped at the first Brave shutdown. Vox through audit and exit took
+6145 ms and 33,142,978,982 observed instructions. Brave through CDP
+PNG before audit and exit took 3642 ms and 22,079,311,286 instructions.
+These process-tree counts are lower bounds with zero and one missing
+final samples respectively. Both content audits passed, including
+separate validation of the retained Brave audit. Unchanged reference
+differences were 62,776 and 76,859 pixels. Vox exited zero and Brave
+exited 2 after 25.10 seconds of shutdown without a forced stop. Driver
+exit was 1 and the guard reported remaining children. No acceptance.
+
+Live GitHub with fresh profile and HTTP cache reached LibJS generation
+1111 with 80 modules, no JavaScriptCore context, zero native cache hits
+and no reported errors. The audit found 35 rows, 56 commit links, latest
+commit and README. Browser and guard exited zero. Smoke exited 1 with
+8/11 passing and unchanged inline-node, ordered-list and text-decorations
+differences of 6106, 2345 and 9976 pixels. Local commands, pins and
+results are in `docs/performance/github-libjs-20261214-2246.json`.
+
+Withdrew the experiment in `d06ce9f66`. The restored syntax release
+tests passed in all three memory modes with zero compiler, runtime
+and guard exits. Browser results above describe the experimental
+binary. They do not validate a post-restoration production build.
