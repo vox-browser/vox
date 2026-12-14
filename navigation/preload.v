@@ -145,6 +145,11 @@ fn fetch_navigation_preload(resource_url string, source_url string, request_type
 }
 
 fn (mut app BrowserApp) prepare_loaded_page(loaded LoadedPage, add_history bool) {
+	// Do not parse a PDF payload as HTML just to discover its subresources.
+	if notice := pdf_notice_page(loaded) {
+		app.prepare_loaded_page(notice, add_history)
+		return
+	}
 	history_needed := add_history || if pending := app.pending_page_preload {
 		pending.generation == app.navigation_generation && pending.add_history
 	} else {
