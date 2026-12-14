@@ -42,39 +42,6 @@ fn local_stylesheet_needs_preparation(document &dom.Document, text string) bool 
 	return true
 }
 
-// Use one additional worker for a bounded batch in link order. Leave room
-// for the largest sheet in both the staging cache and the worker budget.
-// Only the installer may inspect the document and its stylesheet caches.
-fn local_sheet_batch(document &dom.Document, sources []DocumentStyleSource, largest string) []string {
-	mut batch := []string{}
-	mut remaining := concurrent_stylesheet_max_bytes - largest.len
-	if remaining <= small_preloaded_stylesheet_source_bytes || single_staged_sheet
-		|| (fixed_stylesheet_worker_budget && largest.len > stylesheet_worker_share) {
-		return batch
-	}
-	for index, source in sources {
-		key := source.cache_key
-		text := key.css_text
-		if index == 0 || text.len <= small_preloaded_stylesheet_source_bytes
-			|| text.len > stylesheet_worker_share || text.len > remaining
-			|| !key.location.starts_with('file:') || text == largest || text in batch
-			|| (text[0] == 0xff && text[1] == 0xfe) || (text[0] == 0xfe && text[1] == 0xff) {
-			continue
-		}
-		if !local_stylesheet_needs_preparation(document, text) { continue }
-		batch << text
-		remaining -= text.len
-		if batch.len == preloaded_stylesheet_syntax_slots - 1 { break }
-	}
-	return batch
-}
-
-fn prepare_local_sheet_batch(batch []string) {
-	for text in batch {
-		prepare_preloaded_stylesheet_syntax(text, PreloadedStylesheetSyntaxOptions{})
-	}
-}
-
 fn install_fallback_link_sheets(document &dom.Document, sources []DocumentStyleSource) []&CSSStyleSheet {
 	$if macos && prealloc {
 		if !serial_local_stylesheet_syntax && sources.len > 1 && document.url.scheme() == 'file' {
@@ -85,21 +52,12 @@ fn install_fallback_link_sheets(document &dom.Document, sources []DocumentStyleS
 					// CSSOM objects in document order on the calling thread.
 					worker := spawn prepare_preloaded_stylesheet_syntax(text, PreloadedStylesheetSyntaxOptions{})
 					defer { worker.wait() }
-					if !single_large_local_sheet && sources.len >= local_sheet_read_threshold {
-						batch := local_sheet_batch(document, sources, text)
-						if batch.len > 0 {
-							extra := spawn prepare_local_sheet_batch(batch)
-							parsed := install_link_sheets_in_order(document, sources)
-							extra.wait()
-							return parsed
-						}
-					}
-					return install_link_sheets_in_order(document, sources)
+					return install_link_sheets_in_order(document, sources, text)
 				}
 			}
 		}
 	}
-	return install_link_sheets_in_order(document, sources)
+	return install_link_sheets_in_order(document, sources, '')
 }
 
 struct SmallSheetJob {
@@ -131,29 +89,43 @@ fn prepare_small_local_sheets(queue &SmallSheetQueue, jobs chan SmallSheetJob, r
 	}
 }
 
-fn small_local_sheet_indices(document &dom.Document, sources []DocumentStyleSource) []int {
+// Share the bounded queue with medium sheets. Keep room for the dedicated
+// worker in the large staging cache even when the installer claims jobs.
+fn queued_local_sheet_indices(document &dom.Document, sources []DocumentStyleSource, largest string) []int {
+	mut remaining := concurrent_stylesheet_max_bytes - largest.len
+	if largest == '' || single_large_local_sheet || single_staged_sheet
+		|| (fixed_stylesheet_worker_budget && largest.len > stylesheet_worker_share) {
+		remaining = 0
+	}
+	mut batch := []string{}
 	mut indices := []int{}
 	for index, source in sources {
 		text := source.cache_key.css_text
 		if index == 0 || text.len < stylesheet_syntax_minimum_bytes
-			|| text.len > small_preloaded_stylesheet_source_bytes
+			|| text.len > stylesheet_worker_share
 			|| !source.cache_key.location.starts_with('file:')
 			|| (text[0] == 0xff && text[1] == 0xfe) || (text[0] == 0xfe && text[1] == 0xff) {
 			continue
 		}
-		if local_stylesheet_needs_preparation(document, text) {
-			indices << index
+		large := text.len > small_preloaded_stylesheet_source_bytes
+		if large && (text.len > remaining || batch.len >= preloaded_stylesheet_syntax_slots - 1
+			|| text == largest || text in batch) { continue }
+		if !local_stylesheet_needs_preparation(document, text) { continue }
+		if large {
+			batch << text
+			remaining -= text.len
 		}
+		indices << index
 	}
 	return indices
 }
 
-fn install_link_sheets_in_order(document &dom.Document, sources []DocumentStyleSource) []&CSSStyleSheet {
+fn install_link_sheets_in_order(document &dom.Document, sources []DocumentStyleSource, largest string) []&CSSStyleSheet {
 	$if macos && prealloc {
 		if !serial_local_stylesheet_syntax && !serial_small_local_sheets
 			&& sources.len >= local_sheet_read_threshold && platform.is_main_thread() {
 			if document.url.scheme() == 'file' {
-				indices := small_local_sheet_indices(document, sources)
+				indices := queued_local_sheet_indices(document, sources, largest)
 				if indices.len >= 8 {
 					return install_with_small_sheet_worker(sources, indices)
 				}

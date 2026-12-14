@@ -122,7 +122,7 @@ fn test_small_local_sheet_queue_respects_source_boundaries() {
 		local_preparation_source('file:///upper.css', 'y'.repeat(small_preloaded_stylesheet_source_bytes)),
 		local_preparation_source('file:///large.css', 'z'.repeat(small_preloaded_stylesheet_source_bytes + 1)),
 	]
-	indices := small_local_sheet_indices(document, sources)
+	indices := queued_local_sheet_indices(document, sources, '')
 	if preloaded_stylesheet_syntax_eligible(text) {
 		assert indices == [3, 5]
 	} else {
@@ -130,25 +130,25 @@ fn test_small_local_sheet_queue_respects_source_boundaries() {
 	}
 }
 
-
 fn test_local_sheet_batch_skips_duplicates_and_respects_worker_limits() {
 	$if macos && prealloc {
-		if single_staged_sheet || serial_preloaded_stylesheet_syntax { return }
+		if single_staged_sheet || single_large_local_sheet { return }
 		mut document := dom.Document.create(dom.URL{value: 'file:///page.html'})
 		defer { document.finalize() }
 		largest := 'x'.repeat(stylesheet_worker_share)
+		if !preloaded_stylesheet_syntax_eligible(largest) { return }
 		link := local_preparation_source('file:///large.css', largest)
 		other := local_preparation_source('file:///other.css', 'a'.repeat(40000))
 		mut sources := [local_preparation_source('file:///first.css', 'b'.repeat(40000)),
 			link, other, other, local_preparation_source('https://example.org/a', 'c'.repeat(40000)),
 			local_preparation_source('file:///wide.css', '\xfe\xff' + 'd'.repeat(40000))]
-		assert local_sheet_batch(document, sources, largest) == [other.cache_key.css_text]
+		assert queued_local_sheet_indices(document, sources, largest) == [2]
 		for i in 0 .. 10 {
 			sources << local_preparation_source('file:///sheet.css', 's'.repeat(40000) + i.str())
 		}
-		batch := local_sheet_batch(document, sources, largest)
+		batch := queued_local_sheet_indices(document, sources, largest)
 		assert batch.len == preloaded_stylesheet_syntax_slots - 1
-		assert batch[1].ends_with('0')
-		assert local_sheet_batch(document, sources, 'z'.repeat(concurrent_stylesheet_max_bytes - 39999)).len == 0
+		assert batch[1] == 6
+		assert queued_local_sheet_indices(document, sources, 'z'.repeat(concurrent_stylesheet_max_bytes - 39999)).len == 0
 	}
 }
