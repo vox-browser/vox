@@ -1970,6 +1970,7 @@ pub mut:
 	font_display_time_for_testing_ ?u32
 	font_display_failed_ bool
 	font_download_completed_ bool
+	rendered_invisible_fallback_ bool
 
 	// The relevant global owns loading tasks and Promise creation, independently of set membership.
 	environment_font_computer_ ?&FontComputer
@@ -3881,6 +3882,25 @@ pub fn (list &FontCascadeList) equals(other &FontCascadeList) bool {
 	if list.pending_faces.len != 0 || other.pending_faces.len != 0 {
 		return false
 	}
+	return list.same_resolved_fonts(other)
+}
+
+// A failed swap face never supplied glyphs. Existing geometry already
+// uses the visible fallback unless an earlier display period hid it.
+// Keep normal cascade equality strict and require a fully settled replacement.
+fn (list &FontCascadeList) keeps_font_geometry(other &FontCascadeList) bool {
+	if other.pending_faces.len != 0 { return false }
+	for pending in list.pending_faces {
+		face := pending.font_face
+		if face == unsafe { nil } || face.status_ != .error || face.font_display_ != .swap
+			|| face.rendered_invisible_fallback_ {
+			return false
+		}
+	}
+	return list.same_resolved_fonts(other)
+}
+
+fn (list &FontCascadeList) same_resolved_fonts(other &FontCascadeList) bool {
 	if list.fonts.len != other.fonts.len {
 		return false
 	}
@@ -3923,6 +3943,7 @@ fn (mut list FontCascadeList) resolve_pending_faces(code_point u32, through_font
 		if state == .failed {
 			continue
 		}
+		if state == .invisible { face.rendered_invisible_fallback_ = true }
 		result.invisible = state == .invisible
 		result.rendering_with_fallback = true
 	}

@@ -1077,7 +1077,7 @@ pub fn compute_required_invalidation(old_style &ComputedProperties, new_style &C
 	new_font_list := mutable_new_style.computed_font_list(font_computer)
 	reused_geometry_fonts := reused_font_cache
 		&& voidptr(old_font_list) == voidptr(new_font_list)
-	if !reused_geometry_fonts && !old_font_list.equals(new_font_list) {
+	if !reused_geometry_fonts && !old_font_list.keeps_font_geometry(new_font_list) {
 		invalidation.ensure_at_least(.relayout)
 	}
 	invalidation = required_invalidation_after_style_change_or(invalidation,
