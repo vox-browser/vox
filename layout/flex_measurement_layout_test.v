@@ -94,7 +94,17 @@ fn flex_measurement_test_compare(mut source LayoutState, root &Node, width int, 
 					if current := probe.try_get(snapshot.node) {
 						if path := current.computed_svg_path() {
 							before := saved.serialize()
-							for instruction in path.instructions {
+							// Document-owned paths are immutable and intentionally shared.
+							// Replace them through the setter before editing instruction data.
+							mut writable_path := path
+							if rare := current.rare_ {
+								if !rare.has_transient_svg_path() {
+									writable_path = own_measurement_svg_path(path)
+									mut writable := probe.get_mutable(snapshot.node)
+									writable.set_computed_svg_path(writable_path)
+								}
+							}
+							for instruction in writable_path.instructions {
 								if instruction.data.len == 0 { continue }
 								mut borrowed := unsafe { instruction.data }
 								borrowed[0] += 123
@@ -414,6 +424,12 @@ fn committed_flex_measurement_test_reused(state &LayoutState, cached &FlexMeasur
 	for entry in cached.values {
 		if entry.values.line_boxes.len == 0 { continue }
 		if current := state.try_get(entry.node) {
+			// Without a cache arena replay borrows the snapshot itself.
+			// Equal geometry can also come from a separate inline cache hit.
+			if state.measurement_chunk_pool_.measurement_cache_arena_ == unsafe { nil } {
+				if current.line_boxes.data == entry.values.line_boxes.data { return true }
+				continue
+			}
 			if current.line_boxes_are_shared_
 				&& published_line_boxes_equal(current.line_boxes, entry.values.line_boxes) { return true }
 		}
@@ -469,6 +485,19 @@ fn test_committed_flex_consumes_owned_measurement_without_replacing_caller_geome
 			mut retained := platform.enter_retained_allocations()
 			geometry := flex_measurement_test_geometry(source, root)
 			retained.finish()
+			// Check isolation while the cached entries are still live.
+			if !disable_flex_measurement_reuse && !disable_committed_flex_measurement_reuse {
+				for entry in entries[0].values {
+					if entry.values.line_boxes.len == 0 { continue }
+					before := entry.values.line_boxes[0].fragments_[0].inline_length_
+					mut writable := source.get_mutable(entry.node)
+					original := writable.line_boxes[0].fragments_[0].inline_length_
+					writable.line_boxes[0].fragments_[0].inline_length_ = CSSPixels.new(999)
+					assert entry.values.line_boxes[0].fragments_[0].inline_length_ == before
+					writable.line_boxes[0].fragments_[0].inline_length_ = original
+					break
+				}
+			}
 			source.release_measurement_chunk_pool()
 			gc_collect()
 			assert geometry == flex_measurement_test_geometry(source, root)
@@ -484,16 +513,6 @@ fn test_committed_flex_consumes_owned_measurement_without_replacing_caller_geome
 			assert actual_first == oracle_first
 			assert actual_last == oracle_last
 			oracle.release_measurement()
-			if !disable_flex_measurement_reuse && !disable_committed_flex_measurement_reuse {
-				for entry in entries[0].values {
-					if entry.values.line_boxes.len == 0 { continue }
-					before := entry.values.line_boxes[0].fragments_[0].inline_length_
-					mut writable := source.get_mutable(entry.node)
-					writable.line_boxes[0].fragments_[0].inline_length_ = CSSPixels.new(999)
-					assert entry.values.line_boxes[0].fragments_[0].inline_length_ == before
-					break
-				}
-			}
 		}
 	}
 }
@@ -547,7 +566,7 @@ fn test_committed_flex_misses_validate_measurement_inputs_without_mutating_the_p
 		for index, entry in entries {
 			assert voidptr(entry) == voidptr(after[index])
 			assert committed_flex_measurement_test_reused(source, entry) == (change == 'parent-height'
-				&& !disable_unused_measurement_heights && !disable_committed_flex_measurement_reuse)
+				&& !disable_unused_measurement_heights && !disable_committed_flex_measurement_reuse), change
 		}
 		mut oracle := LayoutState.new_for_subtree(styled)
 		mut expected := flex_measurement_test_prepare(mut oracle, root, width, height, change)
@@ -585,9 +604,14 @@ fn test_committed_flex_preserves_external_heights_for_dependent_descendants() {
 		outer.set_content_height(CSSPixels.new(400))
 		outer.set_has_definite_height(true)
 		actual := run_flex_formatting_context_with_mode(mut source,root,mut used,.normal,space)
+		// Non-percentage tracks resolve against the nested grid itself,
+		// so changing only the outer ancestor height permits replay.
+		independent := style == 'display:grid;grid-template-rows:1fr 1fr'
+			&& !retain_explicit_grid_row_height_rejections
 		for entry in entries {
-			assert !entry.external_heights_independent
-			assert !committed_flex_measurement_test_reused(source,entry)
+			assert entry.external_heights_independent == independent, style
+			assert committed_flex_measurement_test_reused(source, entry) == (independent
+				&& !disable_committed_flex_measurement_reuse), style
 		}
 		mut oracle := LayoutState.new_for_subtree(styled)
 		mut expected := flex_measurement_test_prepare(mut oracle,root,180,0,'')

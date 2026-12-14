@@ -110,7 +110,17 @@ fn grid_measurement_test_compare_constraints(mut source LayoutState, root &Node,
 					if current := probe.try_get(snapshot.node) {
 						if path := current.computed_svg_path() {
 							before := saved.serialize()
-							for instruction in path.instructions {
+							// Document-owned paths are immutable and intentionally shared.
+							// Replace them through the setter before editing instruction data.
+							mut writable_path := path
+							if rare := current.rare_ {
+								if !rare.has_transient_svg_path() {
+									writable_path = own_measurement_svg_path(path)
+									mut writable := probe.get_mutable(snapshot.node)
+									writable.set_computed_svg_path(writable_path)
+								}
+							}
+							for instruction in writable_path.instructions {
 								if instruction.data.len == 0 { continue }
 								mut borrowed := unsafe { instruction.data }
 								borrowed[0] += 123
@@ -324,6 +334,12 @@ fn committed_grid_test_reused(state &LayoutState, cached &GridMeasurementLayout)
 	for entry in cached.values {
 		if entry.values.line_boxes.len == 0 { continue }
 		if used := state.try_get(entry.node) {
+			// Without a cache arena replay borrows the snapshot itself.
+			// Equal geometry can also come from a separate inline cache hit.
+			if state.measurement_chunk_pool_.measurement_cache_arena_ == unsafe { nil } {
+				if used.line_boxes.data == entry.values.line_boxes.data { return true }
+				continue
+			}
 			if used.line_boxes_are_shared_
 				&& published_line_boxes_equal(used.line_boxes, entry.values.line_boxes) { return true }
 		}
@@ -361,6 +377,19 @@ fn test_committed_grid_reuses_owned_measurement_across_unused_outer_heights() {
 	mut snapshots := platform.enter_retained_allocations()
 	geometry := grid_measurement_test_geometry(source, root)
 	snapshots.finish()
+	// Check isolation while the cached entries are still live.
+	if !disable_grid_measurement_reuse {
+		for entry in entries[0].values {
+			if entry.values.line_boxes.len == 0 { continue }
+			before := entry.values.line_boxes[0].fragments_[0].inline_length_
+			mut writable := source.get_mutable(entry.node)
+			original := writable.line_boxes[0].fragments_[0].inline_length_
+			writable.line_boxes[0].fragments_[0].inline_length_ = CSSPixels.new(999)
+			assert entry.values.line_boxes[0].fragments_[0].inline_length_ == before
+			writable.line_boxes[0].fragments_[0].inline_length_ = original
+			break
+		}
+	}
 	source.release_measurement_chunk_pool()
 	gc_collect()
 	assert geometry == grid_measurement_test_geometry(source, root)
@@ -371,16 +400,6 @@ fn test_committed_grid_reuses_owned_measurement_across_unused_outer_heights() {
 	assert actual == run_uncached_grid_formatting_context_internal(mut oracle, root, mut expected, .normal, space, false)
 	assert geometry == grid_measurement_test_geometry(oracle, root)
 	oracle.release_measurement()
-	if !disable_grid_measurement_reuse {
-		for entry in entries[0].values {
-			if entry.values.line_boxes.len == 0 { continue }
-			before := entry.values.line_boxes[0].fragments_[0].inline_length_
-			mut writable := source.get_mutable(entry.node)
-			writable.line_boxes[0].fragments_[0].inline_length_ = CSSPixels.new(999)
-			assert entry.values.line_boxes[0].fragments_[0].inline_length_ == before
-			break
-		}
-	}
 }
 
 fn committed_grid_test_change(mut state LayoutState, root &Node, mut used UsedValues, change string) {
@@ -437,7 +456,7 @@ fn test_committed_grid_misses_preserve_cache_and_validate_inputs_and_consumed_ba
 		actual := run_grid_formatting_context_internal(mut source, root, mut used, mode, space, width_only)
 		if !disable_grid_measurement_reuse {
 			assert committed_grid_test_reused(source, entries[0]) == (change == 'parent-height'
-				&& !disable_unused_measurement_heights && !disable_committed_grid_measurement_reuse)
+				&& !disable_unused_measurement_heights && !disable_committed_grid_measurement_reuse), change
 		}
 		current := source.measurement_chunk_pool_.grid_measurements_[u64(voidptr(root))] or { []&GridMeasurementLayout{} }
 		assert current.len == entries.len
