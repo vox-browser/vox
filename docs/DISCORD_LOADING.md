@@ -1888,3 +1888,54 @@ The run shows no overall speedup under heavy contention. Chrome won six
 pairs with 723 sheets, 20 message bodies and five distinct PNG hashes.
 All 39 Vox crops matched the prior reference. Browser, benchmark and
 benchmark guard exits were zero.
+
+## Preparing smaller local stylesheets, 2026-12-14
+
+Two diagnostic launches on the preceding sparse mask build showed 722
+local stylesheet reads per batch of links and only the 785,114-byte
+sheet prepared off-thread. Commit `435282a10` gives one additional worker
+up to four small local responses ahead of the installer. CSSOM installation
+stays in document order. The guarded local preparation suite passed with
+both settings and the preloaded syntax suite passed with the default.
+All used arena poisoning and the staged V compiler with
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
+
+After a superseded build the parallel C executable at verified dirty HEAD
+`49ca34693` had SHA-256
+`de58ed0b92c9e862f4e66283b1fd4aa5a6fae80677bbad3891d392a484743bcb`
+and build inputs
+`7c0b577d0e89d49306a1e332a95f68f6658953d9ff7829266ae34a9e66df5ef5`.
+Library, Chrome and export hashes were unchanged. A separate
+`VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS=1` capture consumed
+190 off-thread preparations totaling 2,292,351 bytes. Four diagnostic
+captures each recorded 728 CSS parsing intervals. These intervals can
+include concurrent work and omit preparation done before installation.
+
+| In launch order | CSS parsing instructions | Through PNG encoding |
+| --- | ---: | ---: |
+| Small sheets serial | 2,136,593,508 | 10,254,243,134 |
+| Worker | 2,031,612,043 | 10,293,696,095 |
+| Worker | 2,009,799,783 | 10,179,865,868 |
+| Small sheets serial | 2,138,018,298 | 10,281,248,978 |
+
+The guarded uninstrumented pairs used the capture helper from
+`tools/measure_discord_chat.py`, verifying inputs around each launch.
+Times cover launch through PNG modification for the static export,
+disabled scripts, unavailable loopback SOCKS, fresh profiles and browser
+caches, retained OS caches and 1280×800 at 1×. Launch order alternated
+starting with `VOX_SERIAL_SMALL_LOCAL_SHEETS=1` and then Vox.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Small sheets serial | 2690, 2932, 2852, 3828, 3189, 2986, 3325, 4457, 3364, 3326, 3603, 3327 | 3325.5 |
+| Worker | 3379, 3536, 2926, 3342, 3027, 3141, 2968, 3588, 3318, 3531, 3579, 3614 | 3360.5 |
+| Vox | 3482, 4706, 4784, 2381, 2950, 3020, 2571 | 3020 |
+| Chrome 159.0.8154.6 | 2755, 2394, 3454, 1789, 1687, 1805, 1484 | 1805 |
+
+The worker won six pairs with median paired regression 25 ms, mean
+regression 5.83 ms and worst regression 689 ms. One-minute load on 18
+logical CPUs ranged from 146.59 to 168.33 and 126.46 to 152.30 respectively.
+Lower parsing counts did not establish faster loading. Chrome won seven
+pairs with 723 sheets, 20 message bodies and three distinct PNGs. All
+38 Vox document crops matched the existing reference. Browser, test,
+benchmark and guard exits were zero.
