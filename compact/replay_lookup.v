@@ -133,14 +133,6 @@ fn replay_compact_dom_snapshot(document &dom.Document, encoded string,
 	if storage != unsafe { nil } { owner = storage.enter_nested() }
 	persistent := platform.enter_persistent_if(storage == unsafe { nil } && platform.transient_arena_entered())
 	defer { platform.leave_persistent(persistent); owner.finish() }
-	// Apply the default view settings even on an empty handoff. The caller
-	// still settles reactions and consumes output after any reentrant work.
-	if encoded == '{}' {
-		if empty_task_diagnostics { eprintln('Vox compact task: empty snapshot') }
-		mut elements := map[string]&dom.Element{}
-		apply_decoded_javascript_state_with_bindings(document, {}, mut elements, mut messages)
-		return CompactDOMReplayResult{}
-	}
 	replay := compact_query_replay_snapshot(document, encoded, mut messages) or {
 		return CompactDOMReplayResult{}
 	}

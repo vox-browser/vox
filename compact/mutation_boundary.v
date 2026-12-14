@@ -74,9 +74,6 @@ struct CompactDOMTaskOutput {
 	navigate string
 }
 
-const retain_empty_task_snapshots = os.getenv('VOX_RETAIN_EMPTY_TASK_SNAPSHOTS') == '1'
-const empty_task_diagnostics = os.getenv('VOX_EMPTY_TASK_DIAGNOSTICS') == '1'
-
 // Observe task output after reactions settle: a reentrant navigation supersedes
 // the earlier request, and its logs must be collected before the realm retires.
 // VOX_CONSOLE_DIAGNOSTICS=1: print page console messages as each task's
@@ -107,9 +104,6 @@ fn apply_compact_dom_task(document &dom.Document, encoded string, runtime &brows
 	apply_javascript_runtime_state(document, encoded, runtime, mut messages)
 	state := runtime.evaluate_host_temporary_text('__ladybirdTakeTaskOutput()')!
 	defer { state.finish() }
-	if !retain_empty_task_snapshots && state.value == '{"logs":[],"navigate":""}' {
-		return CompactDOMTaskCommit{}
-	}
 	output := compact_decode_query[CompactDOMTaskOutput](state.value)!
 	for entry in output.logs { messages << entry.clone() }
 	return CompactDOMTaskCommit{
@@ -126,8 +120,7 @@ fn commit_compact_dom_task(document &dom.Document, runtime &browserjs.Runtime,
 		messages << owner.take_libjs_messages()
 		return CompactDOMTaskCommit{}
 	}
-	source := if retain_empty_task_snapshots { '__ladybirdFinalize()' } else { '__ladybirdFinalize(false,true)' }
-	state := runtime.evaluate_host_temporary_text(source)!
+	state := runtime.evaluate_host_temporary_text('__ladybirdFinalize()')!
 	defer { state.finish() }
 	return apply_compact_dom_task(document, state.value, runtime, mut messages)
 }

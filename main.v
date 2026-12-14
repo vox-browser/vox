@@ -2028,7 +2028,7 @@ fn javascript_bootstrap() string {
 		// Replay their pending DOM edits without copying each native bitmap through JSON.
 		// Replays inside a script call omit console output; it stays queued for the
 		// task's own consumer and is not a DOM replay failure.
-		'window.__ladybirdFinalize = function (withoutLogs) { if(arguments[1]===true && withoutLogs===false && __compactTaskIsEmpty())return "{}"; return __compactTakePendingDOMState(true,withoutLogs!==true,true); }; window.__ladybirdTakePendingDOMMutations=function(){return __compactTakePendingDOMState(false,false,false);}; window.__ladybirdTakeTaskOutput=__compactTakeTaskOutput;',
+		'window.__ladybirdFinalize = function (withoutLogs) { return __compactTakePendingDOMState(true,withoutLogs!==true,true); }; window.__ladybirdTakePendingDOMMutations=function(){return __compactTakePendingDOMState(false,false,false);}; window.__ladybirdTakeTaskOutput=__compactTakeTaskOutput;',
 		'window.__ladybirdClearLogs = function () { __state.logs = []; };',
 		// The back/forward cache keeps a realm whose navigation request was consumed.
 		'window.__ladybirdClearNavigation = function () { __state.navigate = ""; __ladybirdTakeNavigationMode(""); };',

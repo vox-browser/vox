@@ -16,13 +16,6 @@ function __compactHasPendingDOMState(){
 function __compactNeedsNativeReplay(){
  return __compactHasPendingDOMState()||__pendingKeys(__canvases).length!==0;
 }
-// Only task completion accepts a minimal snapshot. Native queries and
-// explicit snapshots retain the full facade, including its input fields.
-function __compactTaskIsEmpty(){
- return !__compactNeedsNativeReplay() && !__state.logs.length && !__state.navigate
-  && __state.forceDarkEnabled===false && __state.forceDarkForegroundThreshold===150
-  && __state.forceDarkBackgroundThreshold===205 && __state.showLineBoxBorders===false;
-}
 function __trackElementEdits(state){
  if(__trackedElementStates.has(state))return state;
  __trackedElementStates.add(state);
