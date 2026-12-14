@@ -75,35 +75,3 @@ globalThis.result=[seen.join(","),back.join(","),empty.firstChild===null,empty.l
 	assert compact_navigation_query_counts[0] - before[0] == 0
 	assert messages == []string{}
 }
-
-fn test_navigation_prefetch_leaves_share_identity_and_expire_on_mutation() {
-	$if !darwin {
-		return
-	}
-	mut document := html.parse_document('<div id="host"><b>one</b><i></i><em>two</em><u>a<!--b--></u></div>')
-	mut runtime := browserjs.Runtime.create()
-	defer {
-		runtime.close()
-	}
-	mut messages := []string{}
-	before := compact_navigation_query_counts
-	run_document_javascript(document, 'https://example.org/', [
-		r'
-const bold=host.firstChild, empty=bold.nextSibling, unread=empty.nextSibling;
-const text=bold.lastChild;
-globalThis.result=[text.data,text===bold.firstChild,text.previousSibling===null,
- text.nextSibling===null,empty.firstChild===null,empty.lastChild===null].join("|");
-',
-	], runtime, mut messages)
-	assert runtime.evaluate_host('result')! == 'one|true|true|true|true|true'
-	assert compact_navigation_query_counts[1] - before[1] == 1
-	assert compact_navigation_query_counts[0] - before[0] == 0
-	assert runtime.evaluate_host(r'
-const mixed=host.lastChild;
-const old=bold.childNodes[0]===text;
-empty.appendChild(text);
-unread.textContent="changed";
-[old,bold.firstChild===null,empty.firstChild===text,unread.firstChild.data,
- mixed.firstChild.data,mixed.lastChild.nodeType].join("|")')! == 'true|true|true|changed|a|8'
-	assert messages == []string{}
-}

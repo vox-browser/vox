@@ -88,7 +88,7 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 	if action == 'createFragment' {
 		return binding.encode_node_state(root.document().create_document_fragment().as_node())
 	}
-	if action in ['childNodes', 'navigationChildren'] {
+	if action == 'childNodes' {
 		// childNodes with a positive count answers its first children only:
 		// the navigation cache's prefetch (last_child.v).
 		compact_navigation_query_counts[1]++
@@ -96,26 +96,9 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 		mut reply := binding.begin_node_query_reply()
 		defer { reply.leave() }
 		mut nodes := []json2.Any{cap: if limit > 0 && limit < root.children.len { limit } else { root.children.len }}
-		// Only describe grandchildren covered by the current document's clock.
-		// A Text record can be consumed lazily without materializing an element.
-		prefetch := action == 'navigationChildren'
-		eligible := prefetch && voidptr(root.document()) == voidptr(binding.document)
-			&& root.is_connected()
-		mut leaves := []json2.Any{cap: if eligible { nodes.cap } else { 0 }}
 		for child in root.children {
 			if limit > 0 && nodes.len >= limit { break }
 			nodes << binding.node_state(child)
-			if !eligible { continue }
-			if child.children.len == 0 {
-				leaves << json2.Any(false)
-			} else if child.children.len == 1 && child.children[0].is_text() {
-				leaves << binding.node_state(child.children[0])
-			} else {
-				leaves << json2.Any(json2.Null{})
-			}
-		}
-		if prefetch {
-			return browserjs.encode_compact_json(json2.Any([json2.Any(nodes), json2.Any(leaves)]))
 		}
 		return browserjs.encode_compact_json(json2.Any(nodes))
 	}

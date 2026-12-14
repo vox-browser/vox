@@ -415,7 +415,7 @@ fn (mut binding CompactElementQueryBinding) query(input string) !string {
 	if action in ['childElements', 'childElementCount', 'childElementAt'] {
 		return binding.child_elements_query(root, action, selector)
 	}
-	if action in ['createText', 'createFragment', 'childNodes', 'navigationChildren', 'nodeText', 'setNodeText', 'appendNode', 'insertNode'] {
+	if action in ['createText', 'createFragment', 'childNodes', 'nodeText', 'setNodeText', 'appendNode', 'insertNode'] {
 		return binding.node_tree_query(root, action, selector)
 	}
 	if action == 'getElementsByTagName' { return binding.tag_collection_query(root, selector) }
