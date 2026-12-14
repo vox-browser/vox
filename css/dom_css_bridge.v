@@ -1003,12 +1003,7 @@ pub fn sync_document_style_elements(document &dom.Document) {
 				}
 			}
 		}
-		mut parsed := []&CSSStyleSheet{cap: link_sources.len}
-		for source in link_sources {
-			sheet := install_link_style_sheet_with_base(unsafe { &dom.HTMLLinkElement(source.owner) },
-				source.cache_key.css_text, source.cache_key.location, source.alternate, source.cache_key.response_url)
-			parsed << sheet
-		}
+		parsed := install_fallback_link_sheets(document, link_sources)
 		unsafe {
 			holder.link_sources = sources
 			holder.link_sheets = parsed
