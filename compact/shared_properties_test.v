@@ -34,6 +34,15 @@ fn test_compact_common_accessors_share_functions_and_preserve_own_descriptors() 
 	run_document_javascript(document, document.url.serialize(), [r'
 const originals=[first,second,drawing],wrappers=originals.slice();
 for(let i=0;i<256;i++)wrappers.push(document.createElement(i%2?"span":"div"));
+for(const object of wrappers){
+ for(const name of ["getAttribute","hasAttribute","setAttribute","removeAttribute"]){
+  if(Object.hasOwn(object,name)||object[name]!==Element.prototype[name])throw new Error("shadowed "+name);
+ }
+ object.setAttribute("data-probe","ok");
+ if(!object.hasAttribute("data-probe")||object.getAttribute("data-probe")!=="ok")throw new Error("attribute read");
+ object.removeAttribute("data-probe");
+ if(object.hasAttribute("data-probe"))throw new Error("attribute removal");
+}
 // With the tree-version query, record-backed elements inherit firstChild
 // from Element.prototype, whose cached navigation getter the own accessor
 // would hide.
