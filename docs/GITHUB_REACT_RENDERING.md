@@ -2394,3 +2394,56 @@ commit and README. Browser and guard exited zero. Smoke exited 1 with
 8/11 passing and the prior inline-node, ordered-list and text-decorations
 differences of 6106, 2345 and 9976 pixels. Local evidence is in
 `docs/performance/github-libjs-20261214-2020.json`.
+
+### 2026-12-14 · Preferred stylesheet discovery at resource completion
+
+`640727c66` defers preferred-set discovery until a stylesheet owner
+passes the eligibility checks and has a title. Each such owner still
+sees the current set. V 0.5.3 `4f0af06` passed
+`VOX_CHROME_TEST_FILE=resources/external_styles_test.v sh tools/test_address_bar.sh -b c -cc clang -memory-limit 10G -w -n -nocache`
+with default GC and `-gc none`. Both guards exited zero.
+
+The shared 33-unit parallel C production binary verified at `fbc1c03ee`
+had SHA-256
+`8076a150b59e0716319a7b5ac1e8009756fe2de3985ea6b31eb7596529efb59a`.
+The control set `VOX_RETAIN_EAGER_SHEET_SET=1`. Separate LibJS
+diagnostics (generations 1102 and 1122, no JavaScriptCore context or
+persistent cache hits) recorded 498 tag walks costing 39,143,226
+thread instructions versus 1,053 costing 328,336,837. Walks costing
+over 450,000 instructions fell from 573 to 18.
+
+The same frozen 2× launch-to-PNG protocol as above gave these results.
+
+| Variant | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Deferred | 4496, 4341, 4453, 4105, 4567, 4272, 4207 | 4341 | 33841734743 |
+| Eager | 4317, 4567, 4144, 4740, 4178, 4531, 3993 | 4317 | 33637959122 |
+
+All 14 runs exited zero with identical PNGs (`f8113a9e15ab444a`).
+Deferred discovery regressed in four pairs and by 0.55% at the median.
+Requests varied from 159 to 164 and host load from 121.8 to 147.0 on
+18 logical CPUs. The stage saving does not establish a page speedup.
+
+The separate 1× run used the same asymmetric endpoints and references
+as above. The third Brave shutdown stopped the planned seven pairs.
+
+| Pair | Vox ms | Brave ms | Vox observed instructions | Brave observed instructions |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5014 | 2840 | 33042198240 | 20860356865 |
+| 2 | 4986 | 2834 | 33636031004 | 20830907369 |
+| 3 | 5057 | 2931 | 33809942695 | 20888388487 |
+
+These process-tree counts are lower bounds. Missing final samples
+were 0/0/0 for Vox and 2/0/2 for Brave. All six content audits passed
+including the saved last Brave audit. Every image differed from its
+unchanged reference by 62,776 pixels for Vox and 76,857 for Brave.
+The first five browsers exited zero and the last Brave exited 2.
+Driver exit 1 and guard exit 125 with remaining children invalidate
+acceptance. The last capture is included in the table.
+
+Live GitHub ran LibJS generation 1021 in a fresh profile and HTTP cache
+with 81 modules, no JavaScriptCore context, zero native cache hits and
+no reported errors. The audit found 35 rows, 57 commit links, latest
+commit and README. Browser and guard exited zero. Smoke exited 1
+with 8/11 passing and the same three differences as above. Local
+evidence is in `docs/performance/github-libjs-20261214-2034.json`.
