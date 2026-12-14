@@ -12,6 +12,10 @@ import platform
 import processmetrics
 import strings
 
+const retain_flat_plane_checks = os.getenv('VOX_RETAIN_FLAT_PLANE_CHECKS') == '1'
+const flat_plane_diagnostics = os.getenv('VOX_FLAT_PLANE_DIAGNOSTICS') == '1'
+__global reported_flat_plane_skip bool
+
 // Same-binary control for the former scene-local step selection allocation.
 const filter_viewport_paint_steps = os.getenv('VOX_FILTER_VIEWPORT_PAINT_STEPS') != ''
 const rebuild_hit_test_plan_buffers = os.getenv('VOX_REBUILD_HIT_TEST_PLAN_BUFFERS') != ''
@@ -880,18 +884,23 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 	if clip := box.clips().clip_decided_by_parent {
 		own_state = tree.append(compatibility_clip_visual_data(box, *clip, BoxRadii{}), own_state)
 	}
+	has_transform := compatibility_box_has_own_transform_context(box)
 	mut enters_3d_sorting_plane := false
 	mut establishes_sorting_context := false
-	mut needs_synthetic_3d_plane := false
+	mut extends_context := false
 	if box.layout_handle != unsafe { nil } {
 		node := unsafe { &Node(box.layout_handle) }
-		enters_3d_sorting_plane = node.participates_in_a_3d_rendering_context()
-			|| node.establishes_or_extends_a_3d_rendering_context()
-		establishes_sorting_context = node.establishes_or_extends_a_3d_rendering_context()
-			&& !node.participates_in_a_3d_rendering_context()
-		needs_synthetic_3d_plane = node.establishes_or_extends_a_3d_rendering_context()
-			&& !box.uses_own_paint_transform_4x4
-			&& affine_is_compact_identity(box.own_paint_transform)
+		// Participation affects a transform node only. A flat box with no
+		// transform cannot create one, even inside a preserve-3d parent.
+		if retain_flat_plane_checks || has_transform || node.computed_values().transform_style() != .flat {
+			extends_context = node.establishes_or_extends_a_3d_rendering_context()
+			participates := node.participates_in_a_3d_rendering_context()
+			enters_3d_sorting_plane = participates || extends_context
+			establishes_sorting_context = extends_context && !participates
+		} else if flat_plane_diagnostics && platform.is_main_thread() && !reported_flat_plane_skip {
+			reported_flat_plane_skip = true
+			eprintln('VOX_FLAT_PLANE skipped ordinary box')
+		}
 	}
 	if box.sticky_scroll_frame_index > 0 {
 		own_state = tree.append(painting.ScrollVisualData{
@@ -937,7 +946,7 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 		own_state = tree.append(effects_data, own_state)
 		box.own_effects_visual_context_idx = own_state
 	}
-	if compatibility_box_has_own_transform_context(box) {
+	if has_transform {
 		own_state = tree.append(painting.TransformVisualData{
 			matrix: compatibility_painting_affine(box.own_paint_transform)
 			matrix_4x4: box.own_paint_transform_4x4
@@ -946,7 +955,7 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 			resets_backface_culling: enters_3d_sorting_plane
 		}, own_state)
 		box.own_transform_visual_context_idx = own_state
-	} else if needs_synthetic_3d_plane {
+	} else if extends_context {
 		// Preserve-3d needs an explicit plane even without a transform. A new
 		// context keeps the cull state of the plane it is flattened into;
 		// a participant only resets to that context's inherited state.
@@ -964,7 +973,7 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 				plane_root_index: inherited_plane_root
 			}, own_state)
 		}
-		plane_root_for_descendants = if node.establishes_or_extends_a_3d_rendering_context() {
+		plane_root_for_descendants = if extends_context {
 			inherited_plane_root
 		} else {
 			own_state
@@ -1053,8 +1062,11 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 	mut descendants_state := own_state
 	if box.layout_handle != unsafe { nil } {
 		node := unsafe { &Node(box.layout_handle) }
-		if perspective := compatibility_perspective_visual_data(box, node.computed_values()) {
-			descendants_state = tree.append(perspective, descendants_state)
+		computed := node.computed_values()
+		if retain_flat_plane_checks || computed.perspective() != none {
+			if perspective := compatibility_perspective_visual_data(box, computed) {
+				descendants_state = tree.append(perspective, descendants_state)
+			}
 		}
 	}
 	if clip := box.overflow_clip {
@@ -1239,7 +1251,9 @@ fn build_compatibility_visual_contexts(mut result DocumentLayoutResult,
 			matrix: compatibility_painting_affine(layout_to_css_transform(result.document))
 		}, 0)
 	}
+	stage := processmetrics.begin_thread_instruction_substage('visual_context_assignment')
 	assign_compatibility_visual_contexts_with_coordinate_root(mut result.paint_tree, none, result.box_index.last, coordinate_root, mut result.visual_context_tree)
+	stage.finish()
 	result.needs_accumulated_visual_contexts = false
 }
 
