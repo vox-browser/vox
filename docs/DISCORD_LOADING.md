@@ -2484,3 +2484,70 @@ Pooled medians were 1314 ms for Vox and 999 ms for Chrome. Chrome recorded
 723 sheets, 20 message bodies and seven distinct PNGs. All 82 Vox crops
 matched the prior reference. Browser, test, benchmark and guard exits
 were zero.
+
+## SVG pattern attachment experiment (withdrawn), 2026-12-15
+
+Three delayed startup samples showed SVG resource attachment during layout.
+An earlier attempt missed the process at launch. In `a731ed525` a single
+resolved content pointer replaced the pattern map for fill and stroke.
+The diagnostic flag `VOX_TRACE_SVG_PATTERN_ATTACHMENT=1` recorded 573
+eligible boxes per chat load. The same-binary control used
+`VOX_RETAIN_SVG_PATTERN_MAP=1`. Both paths shared the fixed property list
+and computed values lookup. After fixing a compiler error in the control,
+both passed `layout/svg_pattern_attachment_test.v` with arena poisoning,
+preallocation and GC disabled. The test covers separate owners, aliases,
+shared and distinct tiles, stroke alone and no references.
+
+Parallel production build started at `a731ed525`, verified dirty HEAD
+`281aa73ae`, executable
+`7b1adb7f68840a365bfc54bb0154be60ccf043218e9be9a31c409123f3644455`,
+build inputs
+`81c9fd4a630b3e166cdb6984c3e29d8209bc299ed66b6b3795549f46f5681e75`.
+Library, fixture and Chrome hashes unchanged. Guarded
+`tools/measure_discord_chat.py` captures checked identity around every
+launch. Each group ran two diagnostics, four instruction profiles,
+12 alternating Vox pairs and seven alternating browser pairs. Map and
+Vox ran first in group A, slot and Chrome first in B. Timings are fresh
+launch through PNG modification in ms, static export, author scripts off,
+unavailable loopback SOCKS, fresh profiles and browser caches, retained OS
+caches and 1280×800 at 1×. One-minute loads on 18 CPUs ranged from
+13.25 to 15.67 in A and 11.13 to 12.33 in B.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A map | 1111, 1183, 1191, 1400, 1226, 1417, 1187, 1237, 1430, 1072, 1183, 1065 | 1189 |
+| A slot | 1114, 1212, 1230, 1351, 1252, 1492, 1182, 1172, 1264, 1192, 1213, 1085 | 1212.5 |
+| B map | 1097, 1124, 1011, 1116, 949, 1126, 1200, 1219, 1204, 1103, 1123, 1065 | 1119.5 |
+| B slot | 1027, 966, 981, 969, 882, 1522, 1303, 1216, 1415, 1118, 1108, 1125 | 1113 |
+| A Vox | 1127, 1209, 1210, 1218, 1256, 1306, 1418 | 1218 |
+| A Chrome | 1504, 1092, 1011, 897, 990, 954, 1081 | 1011 |
+| B Vox | 1132, 1091, 1195, 1061, 1066, 1058, 1305 | 1091 |
+| B Chrome | 959, 878, 1175, 840, 942, 944, 1096 | 944 |
+
+The slot won 11/24 with a 9 ms median paired regression, 14.7 ms mean
+regression and 396 ms worst regression. Layout tree construction counts
+overlapped (slot 345.68–346.68 million, map 324.17–347.45 million).
+The implementation was withdrawn and the test retained. Experimental
+Vox won 1/14 against Chrome for Testing 159.0.8154.6 with pooled medians
+1202 and 974.5 ms respectively. Chrome counted 723 sheets and 20 message
+bodies each time with three distinct PNGs per group. All 80 Vox crops
+including the six sampling launches matched the prior reference. Both
+benchmarks, browsers and their guards exited zero.
+
+The restored path passed the same test. A guarded run of
+`tools/measure_discord_chat.py` with `--pairs 7 --require-commit d6bb541e5`
+started with Vox under the same capture policy. Parallel production
+executable `659da304a3e67e0ca3724b08f0b5474fbb224e65c57048f94be27752bafca77c`
+had verified dirty HEAD `5cfca6f48` and build inputs
+`db3170e5c689f988be94d70da80c1f4ff7febde126d67658dd216e984120e1f1`.
+Other hashes stayed fixed. Load ranged from 9.97 to 10.23. The different
+host load and build preclude attributing timing changes to the withdrawal.
+
+| Browser | Launch through PNG write, ms | Median |
+| --- | --- | ---: |
+| Vox | 1333, 860, 960, 1102, 965, 1071, 1341 | 1071 |
+| Chrome | 806, 698, 851, 960, 666, 718, 1020 | 806 |
+
+Chrome won all seven pairs with the same content counts and three
+distinct PNGs. All seven Vox crops matched the reference. Browser,
+test, benchmark and guard exits were zero.
