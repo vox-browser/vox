@@ -3002,9 +3002,14 @@ pub mut:
 	active_contenteditable_element_ &Node = unsafe { nil }
 }
 
+pub interface PendingSheetInvalidation {
+	apply_sheet_invalidation(root &Node)
+}
+
 @[heap]
 pub struct StyleInvalidator {
 pub mut:
+	pending_sheet ?PendingSheetInvalidation
 	pending_invalidations           map[UniqueNodeID][]PendingDescendantInvalidation
 	active_descendant_invalidations []PendingDescendantInvalidation
 mut:
@@ -14708,7 +14713,7 @@ struct IndicatedPart {
 
 // --- Supporting methods used by Document algorithms ---
 pub fn (si &StyleInvalidator) has_pending_invalidations() bool {
-	return si.pending_invalidations.len != 0
+	return si.pending_invalidations.len != 0 || si.pending_sheet != none
 }
 
 // Element.needs_style_update and entire_subtree_needs_style_update are in element.v

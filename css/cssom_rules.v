@@ -2119,7 +2119,7 @@ pub fn (mut sheet CSSStyleSheet) insert_rule(rule string, index u32) !u32 {
 	if !sheet.constructed && owner_is_inline_style && parsed_rule.type_ == .keyframes {
 		invalidate_owners_for_modified_keyframes_rule(mut sheet, parsed_rule)
 	} else if !sheet.constructed && owner_is_inline_style && parsed_rule.type_ == .style {
-		invalidate_owners_for_inserted_style_rule(mut sheet, parsed_rule, .style_sheet_insert_rule)
+		invalidate_owners_for_inserted_style_rule(mut sheet, parsed_rule, index, .style_sheet_insert_rule)
 	} else if !sheet.constructed && owner_is_inline_style && can_target_inserted_conditional_style_rule(parsed_rule) {
 		invalidate_owners_for_inserted_conditional_style_rule(mut sheet, parsed_rule)
 	} else {
@@ -2148,7 +2148,7 @@ pub fn (mut sheet CSSStyleSheet) delete_rule(index u32) ! {
 	deleted_rule := sheet.rules.item(uint(index))
 	sheet.rules.remove_a_css_rule(index)!
 	if invalidation := deleted_style_invalidation {
-		if invalidate_owners_for_deleted_style_rule(mut sheet, invalidation, previous_sheet_effects) {
+		if invalidate_owners_for_deleted_style_rule(mut sheet, invalidation, deleted_rule, index, previous_sheet_effects) {
 			if rule := deleted_rule {
 				if rule.type_ in [.media, .supports] { report_deleted_conditional_style_rule(sheet) }
 			}
