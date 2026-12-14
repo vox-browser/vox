@@ -642,3 +642,36 @@ fn test_identical_whole_svg_image_draws_reuse_their_result() {
 		&parent[0], &viewport[0], unsafe { nil }) == 1
 	assert fresh == first
 }
+
+fn test_partial_border_transfers_match_whole_tile_and_preserve_backdrop_padding() {
+	for scale in [f32(1), 2] {
+		for msaa in [i32(0), 1] {
+			mut shape := C.VoxGraphiteShape{
+				matrix: [scale, 0, 0, 0, scale, -50, 0, 0, 1]!
+				rect: [f32(14) / scale, 0, 40 / scale, 120, 5, 5, 0, 0, 0, 0, 5, 5]!
+				fill: 8
+				border_widths: [f32(1), 0, 0, 1]!
+				anti_alias: 1
+				force_msaa: msaa
+				red: 151
+				green: 151
+				blue: 159
+				alpha: 31
+			}
+			assert partial_border_transfer(leaf, &shape).width < leaf.width
+			mut whole := tile_backdrop()
+			assert draw(whole.data, tile_width, tile_height, tile_width * 4, 1, &shape) == 1
+			mut rows := leaf_rows(tile_backdrop())
+			assert draw_region(rows.data, leaf_pitch, leaf, 1, &shape) == 1
+			assert rows == leaf_rows(whole)
+			shape.matrix[5] = 6
+			assert partial_border_transfer(leaf, &shape) == leaf
+			shape.matrix[5] = -50
+			shape.border_widths[1] = 1
+			assert partial_border_transfer(leaf, &shape) == leaf
+			shape.border_widths[1] = 0
+			shape.matrix[2] = 0.5
+			assert partial_border_transfer(leaf, &shape) == leaf
+		}
+	}
+}
