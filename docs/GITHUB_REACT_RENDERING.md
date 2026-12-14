@@ -1955,3 +1955,66 @@ Only 28 of the 62,776 GitHub Vox differences were in the first 192
 rows of pixels. The original references and thresholds remain unchanged.
 Local commands, receipts and measurements are in
 `docs/performance/github-libjs-20261214-1911.json`.
+
+### 2026-12-14 19:19 MSK — LibJS ASCII names
+
+`c0ad2a07a` extends the one-letter path to full ASCII identifiers
+and keywords. A Unicode or escaped continuation leaves the original
+position available to the general scanner. V 0.5.3 4f0af06 passed the
+lookahead differential suite with default GC, `-gc none`, preallocation
+with `-gc none` and the single-letter control with `-gc none`. Identifier
+and keyword tests passed with `-gc none`. Both AST corpus runs exited 1
+with 99/100 passing. All 100 actual files had identical hashes between
+runs, including the existing classes.js mismatch.
+
+Seven alternating pairs used the same three pinned scripts as the
+short-token diagnostic, with the previous dispatcher and the new one
+in a single `-prod -gc none` test. The two paths shared the identifier
+tail helper. All 14 scans without parser feedback returned 751,787
+tokens and checksum 13240975761354465641. Median time fell 7.8% from
+12.428 to 11.459 ms and median observed instructions fell from
+147,343,783 to 136,124,038. The test and guard exited zero.
+
+The production executable from a dirty checkout at `c0ad2a07a` used
+33 parallel C units and V `-prod`. Its SHA-256 was
+`a5e615fc4ac9a586f17d6506bbf1ef8af3387ebc3938ca0f33b75655fdeb5c38`.
+Separate instrumented launches logged 176 multicharacter shortcuts
+within the first 32 code units of sources and zero with
+`VOX_LIBJS_SINGLE_NAME_SCAN=1`. Both had one offsetWidth layout pass.
+The default recorded LibJS generation 981, zero persistent native cache
+hits and no JavaScriptCore context. Among completed main-thread stages,
+JavaScript execution and bindings accounted for 6.67 billion observed
+instructions excluding nested stages, followed by flow layout at 2.14
+billion and LibJS source preparation at 1.84 billion. One stage remained
+open at the end of each trace.
+
+Seven alternating fresh pairs used the same frozen 1024×768 windowed
+2× launch-to-PNG workload. The default ran first in odd pairs.
+All 14 trials replayed 159 requests and matched the previous 2× PNG
+hash. Browser and guard exits were zero.
+
+| Lexer | Times (ms) | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| ASCII names | 1894, 2270, 2399, 2292, 2410, 2335, 2529 | 2335 | 33,007,199,120 |
+| Single letter | 1934, 2328, 2393, 2265, 2664, 2683, 2340 | 2340 | 32,776,517,049 |
+
+The default won pairs 1, 2, 5 and 6. Median time fell 0.22% and observed
+instructions rose 0.70%. One-minute load fell from 9.8 to 7.6 on 18
+logical CPUs. The variation exceeds the median timing difference.
+The isolated lexer gain does not establish a full-page speedup.
+
+In the separate 1× diagnostic Vox took 3155 ms through audit and exit.
+Brave took 2371 ms through CDP PNG delivery before audit and exit.
+Both passed content checks and exited zero. Observed process-tree
+instruction lower bounds were 31,316,650,788 and 21,246,070,438 with
+one and two missing final samples respectively, including Brave's root.
+Vox differed from its unchanged reference by 62,776 pixels and Brave by
+76,857. Driver and guard exited 1, invalidating acceptance.
+
+Live GitHub with a fresh profile and HTTP cache ran LibJS generation
+872 with 80 modules, zero persistent native cache hits, no JavaScriptCore
+context and no reported errors. The audit found 35 rows, 54 commit links,
+latest commit and README. Browser and guard exited zero. The smoke suite
+exited 1 with 8 of 11 passing and the previous inline-node, ordered-list
+and text-decorations differences unchanged. Local commands, measurements,
+hashes and exits are in `docs/performance/github-libjs-20261214-1919.json`.
