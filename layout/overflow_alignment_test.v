@@ -1,0 +1,37 @@
+module layout
+
+import html
+
+fn test_visible_overflow_propagates_through_a_non_scrolling_box() {
+	mut document := html.parse_document('<!doctype html><style>
+		body{margin:0}
+		#outer{width:100px;height:50px;overflow:auto}
+		#middle{width:80px;height:20px}
+		#inner{width:180px;height:110px;margin-right:50px}
+	</style><div id="outer"><div id="middle"><div id="inner"></div></div></div>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	for id in ['outer', 'middle'] {
+		element := document.get_element_by_id(id)?
+		used := element.paintable_box()?
+		rect := used.scrollable_overflow_rect()?
+		assert rect.width_ == 180
+		assert rect.height_ == 110
+		assert used.has_scrollable_overflow() == (id == 'outer')
+	}
+}
+
+fn test_scroll_container_includes_normal_flow_end_margin_and_padding() {
+	mut document := html.parse_document('<!doctype html><style>
+		body{margin:0}
+		#outer{width:100px;height:50px;overflow:auto;padding:10px}
+		#inner{width:180px;height:110px;margin-right:50px}
+	</style><div id="outer"><div id="inner"></div></div>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	element := document.get_element_by_id('outer')?
+	used := element.paintable_box()?
+	rect := used.scrollable_overflow_rect()?
+	assert rect.width_ == 250
+	assert rect.height_ == 130
+}
