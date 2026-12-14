@@ -328,6 +328,8 @@ const en_chrome_strings = {
 	'tab.pin':               'Pin Tab'
 	'tab.unpin':             'Unpin Tab'
 	'tab.duplicate':         'Duplicate Tab'
+	'tab.switcher.hint':     'Search tabs'
+	'tab.switcher.empty':    'No matching tabs'
 	'tab.title.heading':     'Rename Tab'
 	'tab.title.hint':        'Tab title'
 	'tab.title.a11y':        'Custom tab title'

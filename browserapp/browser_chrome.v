@@ -322,6 +322,10 @@ fn (mut app BrowserApp) activate_browser_chrome(action string) {
 		app.browser_popup_action(action)
 		return
 	}
+	if action.starts_with('tab-switcher:') {
+		app.browser_tab_switcher_action(action)
+		return
+	}
 	if action.starts_with('devtools:') {
 		app.devtools_action(action)
 		return
@@ -369,6 +373,7 @@ fn install_browser_menus() {
 				ui.menu_item_with_shortcut('settings-open', browserui.tr('menu.settings'), 'cmd+,'),
 				ui.menu_item('extensions-open', browserui.tr('menu.extensions')),
 				ui.menu_item_with_shortcut('history', browserui.tr('menu.history'), 'cmd+y'),
+				ui.menu_item_with_shortcut('tab-search', browserui.tr('tab.switcher.hint'), 'cmd+shift+a'),
 				ui.menu_item_with_shortcut('devtools-toggle', browserui.tr('menu.devtools'), 'cmd+alt+i'),
 				ui.menu_item_with_shortcut('devtools-inspect', browserui.tr('menu.inspect'), 'cmd+shift+c'),
 				ui.menu_item_with_shortcut('devtools-console', browserui.tr('menu.console'), 'cmd+alt+j'),
