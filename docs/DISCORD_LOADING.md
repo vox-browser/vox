@@ -2037,3 +2037,52 @@ smaller custom-property interval did not establish a consistent overall
 speedup. Chrome won six pairs with 723 sheets, 20 message bodies and
 four distinct PNGs. All 40 Vox document crops matched the prior reference.
 Browser, benchmark and benchmark guard exits were zero.
+
+## Identical custom-property spellings, 2026-12-14
+
+Commit `58228322a` reuses temporary component trees for identical values
+within one deferred declaration block. The index holds at most 4,096
+spellings of 8–256 bytes. Each property gets its own retained tree and
+priority. Guarded `css/borrowed_token_spelling_test.v` passed on both
+paths and `css/deferred_declarations_test.v` passed with reuse enabled.
+Tests used arena poisoning and the staged V compiler with
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
+
+The parallel C executable at verified dirty HEAD `14bd26933` had SHA-256
+`43ccfaf17bf6d62a61b2177337f5842cb0bae5386c846522de730c66b14926f8`
+and build inputs
+`a5b18f853f3adce0a4bca20aff1a3ff2ee221546c9054028ecdecc4ee62edb97`.
+Library, Chrome and export hashes were unchanged. A separate
+`VOX_CUSTOM_TOKEN_BUFFER_DIAGNOSTICS=1` capture recorded 1,387 hits
+across 11 blocks. Four profiles with `VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1`
+each recorded 3,142 custom-property intervals. Instrumentation contributes
+to these counts.
+
+| Path in launch order | Largest custom-property interval | Sum of custom-property intervals | Instructions through PNG encoding |
+| --- | ---: | ---: | ---: |
+| Retokenize | 270891831 | 587226280 | 14213216890 |
+| Reuse | 251243999 | 566806535 | 14033935067 |
+| Reuse | 250298686 | 565180914 | 14150665492 |
+| Retokenize | 271375591 | 586341941 | 14211207631 |
+
+Guarded uninstrumented pairs used the capture helper from
+`tools/measure_discord_chat.py` with identity checks around every launch.
+Times cover launch through PNG modification for the static local export,
+disabled author scripts, unavailable loopback SOCKS, fresh profiles and
+browser caches, retained OS caches and 1280×800 at 1×. Order alternated
+starting with `VOX_RETOKENIZE_CUSTOM_VALUES=1` and then Vox.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Retokenize | 4057, 2129, 2249, 2739, 2696, 2999, 2854, 2085, 2326, 2504, 2245, 2829 | 2600 |
+| Reuse | 2253, 2225, 2284, 2909, 2348, 2197, 2226, 2493, 2602, 2833, 2985, 2370 | 2359 |
+| Vox | 3714, 2783, 2848, 3986, 3797, 2777, 2492 | 2848 |
+| Chrome 159.0.8154.6 | 2997, 1854, 1650, 1921, 1669, 1339, 1719 | 1719 |
+
+Reuse won five pairs with median paired regression 65.5 ms, mean saving
+165.58 ms and worst regression 740 ms. One-minute load on 18 logical CPUs
+ranged from 69.05 to 78.83 and 66.74 to 76.52 respectively. The lower
+aggregate median did not establish a consistent launch improvement.
+Chrome won all seven pairs with 723 sheets, 20 message bodies and four
+distinct PNGs. All 36 Vox document crops matched the prior reference.
+Browser, test, benchmark and guard exits were zero.
