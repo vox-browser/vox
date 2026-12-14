@@ -2342,3 +2342,55 @@ exited zero. The smoke suite exited 1 with 8 of 11 passing and the
 same inline-node, ordered-list and text-decorations differences.
 Local commands, hashes, measurements and exits are in
 `docs/performance/github-libjs-20261214-2007.json`.
+
+### 2026-12-14 · Local-name filtering in DOM queries
+
+`667752027` rejects a mismatched local name before checking a single
+compound with a case-invariant type selector. Descendants still participate.
+V 0.5.3 `4f0af06` ran `css/independent_dom_query_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+in default GC, `-gc none` and `-gc none` with `VOX_RETAIN_TAG_WALK=1`.
+All tests and guards exited zero.
+
+The shared 33-unit parallel C production build verified at `49ca34693`
+had executable SHA-256
+`de58ed0b92c9e862f4e66283b1fd4aa5a6fae80677bbad3891d392a484743bcb`.
+Separate diagnostics counted 26,687 skipped matches including 22,516
+for react-partial. Without skip logging the tag stage used 328,192,803
+thread instructions over 1,050 calls versus 333,779,141 over 1,056 with
+the control. Both executed LibJS (generations 1098 and 1124) with no
+JavaScriptCore context and zero persistent cache hits.
+
+Seven alternating same-binary pairs with the candidate first on odd pairs
+used the frozen GitHub manifest `d420582bd13144bc`, private empty profiles
+and HTTP caches, retained OS caches, windowed LibJS and the same 33-row
+and Sponsor readiness check. Fresh launch to 2× PNG in milliseconds
+with `tools/measure_load_parallelism.py` gave the following results.
+
+| Variant | Runs | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Filter | 4305, 4491, 4355, 4657, 4426, 4726, 4330 | 4426 | 34392542020 |
+| Control | 4388, 4474, 4615, 4478, 4633, 4468, 4357 | 4474 | 34854914739 |
+
+All 14 exited zero with 163 requests and identical PNGs
+(`f8113a9e15ab444a`). Three pairs regressed. Load 140.2–168.3 on
+18 logical CPUs and the small stage difference leave the 1.07% median
+time improvement unattributed.
+
+The separate 1× seven-pair `tools/github_hydrated_render.py` run with
+one second of settling stopped at the first Brave shutdown. Vox through
+audit and exit took 5254 ms and 34,488,500,450 observed instructions.
+Brave through CDP PNG delivery before audit and exit took 2885 ms and
+21,152,803,293. Process sampling provides lower bounds with zero and two
+missing final samples respectively. Both content checks passed, including
+the saved Brave audit. Unchanged references differed by 62,776 and
+76,857 pixels respectively. Vox exited zero, Brave exited 2, the driver
+exited 1 and the guard exited 125 with remaining children. No acceptance.
+
+Live GitHub in a fresh profile and HTTP cache ran LibJS generation 1051
+with 81 modules, no JavaScriptCore context, zero native cache hits and
+zero reported errors. The audit found 35 rows, 57 commit links, latest
+commit and README. Browser and guard exited zero. Smoke exited 1 with
+8/11 passing and the prior inline-node, ordered-list and text-decorations
+differences of 6106, 2345 and 9976 pixels. Local evidence is in
+`docs/performance/github-libjs-20261214-2020.json`.
