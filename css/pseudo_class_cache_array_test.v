@@ -49,7 +49,7 @@ fn test_rule_cache_populates_every_supported_dynamic_pseudo_class() {
 	}
 }
 
-fn test_pseudo_cache_mask_preserves_nested_membership_and_ordinary_buckets() {
+fn test_pseudo_cache_preserves_nested_membership_and_ordinary_buckets() {
 	mut document := dom.Document.create(dom.url_about_blank())
 	defer { document.finalize() }
 	add_document_author_style_sheet(document,
@@ -60,7 +60,7 @@ fn test_pseudo_cache_mask_preserves_nested_membership_and_ordinary_buckets() {
 		rules := cache.rules_by_class['probe'] or { []&MatchingRule{} }
 		if pseudo_class in [.hover, .focus] {
 			assert rules.len == 1
-			assert selector_uses_pseudo_class_cache(rules[0].selector)
+			assert rules[0].selector.contains_pseudo_class(pseudo_class)
 		} else {
 			assert rules.len == 0
 		}
@@ -68,8 +68,9 @@ fn test_pseudo_cache_mask_preserves_nested_membership_and_ordinary_buckets() {
 	caches := scope.author_rule_cache or { panic('missing author cache') }
 	ordinary := caches.main.rules_by_class['probe'] or { panic('missing probe rules') }
 	assert ordinary.len == 3
-	assert !selector_uses_pseudo_class_cache(ordinary[0].selector)
-	assert selector_uses_pseudo_class_cache(ordinary[1].selector)
-	assert !selector_uses_pseudo_class_cache(ordinary[2].selector)
-	assert selector_uses_pseudo_class_cache(Selector{})
+	for pseudo_class in [PseudoClass.hover, .focus] {
+		assert !ordinary[0].selector.contains_pseudo_class(pseudo_class)
+		assert ordinary[1].selector.contains_pseudo_class(pseudo_class)
+		assert !ordinary[2].selector.contains_pseudo_class(pseudo_class)
+	}
 }
