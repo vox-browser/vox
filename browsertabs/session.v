@@ -23,10 +23,10 @@ pub struct Session {
 pub:
 	folder string
 	id     string
+pub mut:
 	// private is the window's profile-isolation flag, loaded from the shared
 	// session record so a joining tab process keeps the same policy.
-	private bool
-pub mut:
+	private  bool
 	state    State
 	revision u64
 mut:
