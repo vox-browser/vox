@@ -5777,3 +5777,24 @@ fn test_grid_auto_placement_cursor_keeps_the_row_of_spanning_items() {
 	assert d.offset.y().to_double() == 50
 	assert used_for_id(result, 'grid').content_height().to_double() == 100
 }
+
+fn test_wrapped_reversed_flex_row_keeps_each_items_alignment_and_auto_margins() {
+	mut document := html.parse_document('<!doctype html><style>
+		#row { display:flex; flex-flow:row-reverse wrap; width:120px; align-items:flex-start }
+		#row > div { flex:none; width:50px; height:20px }
+		#row > .tall { height:60px }
+		#end { align-self:flex-end; margin-right:auto }
+		#middle { margin-left:auto; margin-top:auto; margin-bottom:auto }
+	</style><div id="row"><div class="tall"></div><div id="middle"></div><div class="tall"></div><div id="end"></div></div>')
+	defer { document.finalize() }
+	result := run_document_layout(document, 800, 600) or { panic('layout failed') }
+	middle := used_for_id(result, 'middle')
+	last := used_for_id(result, 'end')
+	assert middle.margin_left.to_double() == 20
+	assert middle.margin_top.to_double() == 20
+	assert middle.margin_bottom.to_double() == 20
+	assert middle.offset.y().to_double() == 20
+	assert last.margin_right.to_double() == 20
+	assert last.margin_left.to_double() == 0
+	assert last.offset.y().to_double() == 100
+}
