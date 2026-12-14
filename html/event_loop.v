@@ -605,7 +605,9 @@ pub fn (mut event_loop EventLoop) run_upon_reaching_step_1(steps fn()) {
 
 const separate_timer_turns = os.getenv('VOX_SEPARATE_TIMER_TURNS') == '1'
 const timer_turn_diagnostics = os.getenv('VOX_TIMER_TURN_DIAGNOSTICS') == '1'
-const max_timer_turns = 8
+const separate_network_turns = os.getenv('VOX_SEPARATE_NETWORK_TURNS') == '1'
+const network_turn_diagnostics = os.getenv('VOX_NETWORK_TURN_DIAGNOSTICS') == '1'
+const max_shared_turns = 8
 const separate_message_wakeups = os.getenv('VOX_SEPARATE_MESSAGE_WAKEUPS') == '1'
 const message_wakeup_diagnostics = os.getenv('VOX_MESSAGE_WAKEUP_DIAGNOSTICS') == '1'
 const disable_font_task_batching = os.getenv('VOX_DISABLE_FONT_TASK_BATCHING') == '1'
@@ -620,13 +622,16 @@ fn (mut event_loop EventLoop) process_timer_turns() {
 		return
 	}
 	source := event_loop.task_queue_.tasks[0].source
-	// A shared deadline can enqueue several timers together. Run each as a
-	// complete turn, yielding at the first other source or after two ms.
-	if source == .timer_task && !separate_timer_turns && event_loop.runnable_task_at_front(source) {
+	// Timers with a common deadline and completed worker parses can each
+	// arrive in bursts. Keep separate HTML turns and never cross sources.
+	timers := source == .timer_task && !separate_timer_turns
+	network := source == .networking && !separate_network_turns
+	if (timers || network) && event_loop.runnable_task_at_front(source) {
 		deadline := time.sys_mono_now() + 2 * time.millisecond
-		for turn in 1 .. max_timer_turns {
-			if !event_loop.process_turn(deadline) { return }
-			if timer_turn_diagnostics { eprintln('VOX_TIMER_TURN shared=${turn + 1}') }
+		for turn in 1 .. max_shared_turns {
+			if !event_loop.process_turn(deadline, source) { return }
+			if network && network_turn_diagnostics { eprintln('VOX_NETWORK_TURN shared=${turn + 1}') }
+			if timers && timer_turn_diagnostics { eprintln('VOX_TIMER_TURN shared=${turn + 1}') }
 		}
 		event_loop.process()
 		return
@@ -773,12 +778,12 @@ pub fn (mut event_loop EventLoop) spin_until(goal_condition fn() bool) {
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model
 pub fn (mut event_loop EventLoop) process() {
-	event_loop.process_turn(0)
+	event_loop.process_turn(0, .unspecified)
 }
 
 // Return true only when the native wakeup will immediately run another
-// timer turn. Manual processing always schedules the next turn normally.
-fn (mut event_loop EventLoop) process_turn(timer_deadline i64) bool {
+// turn from the same source. Manual processing always schedules the next turn normally.
+fn (mut event_loop EventLoop) process_turn(deadline i64, source TaskSource) bool {
 	load_instruction_stage := processmetrics.begin_instruction_stage('html_event_loop')
 	defer { load_instruction_stage.finish() }
 	if event_loop.execution_paused { return false }
@@ -834,8 +839,8 @@ fn (mut event_loop EventLoop) process_turn(timer_deadline i64) bool {
 	}
 	// No idle period can start with a runnable task at the front. Avoid
 	// arming a native timer only to stop it on entry to the next turn.
-	if timer_deadline != 0 && event_loop.runnable_task_at_front(.timer_task)
-		&& time.sys_mono_now() < timer_deadline {
+	if deadline != 0 && event_loop.runnable_task_at_front(source)
+		&& time.sys_mono_now() < deadline {
 		return true
 	}
 	if event_loop.task_queue_.has_runnable_tasks() || (event_loop.microtask_queue.len > 0 && !event_loop.performing_a_microtask_checkpoint) {
