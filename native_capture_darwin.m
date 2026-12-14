@@ -159,9 +159,13 @@ void native_prepare_hidden_capture(bool document_only, int width, int height) {
 
 static bool native_document_capture_done;
 
+// The --screenshot launch mode terminates as soon as the PNG is written. A
+// capture requested from browser UI must keep the browser running instead.
+static bool native_capture_terminates_after_write = true;
+
 static void native_finish_capture(void) {
 	if (native_document_canvas) native_document_capture_done = true;
-	else [NSApp terminate:nil];
+	else if (native_capture_terminates_after_write) [NSApp terminate:nil];
 }
 
 void vox_run_document_canvas(NSView *view) {
@@ -7293,7 +7297,9 @@ void native_finish_svg_pattern_path(const float *data, int segment_count,
 
 static void native_schedule_screenshot(string output_path, BOOL document_only,
                                        double top, double width, double height,
-                                       void *owner, void (*callback)(void *)) {
+                                       void *owner, void (*callback)(void *),
+                                       BOOL terminate) {
+	native_capture_terminates_after_write = terminate;
 	NSString *path = native_capture_string(output_path);
 	const char *delay_value = getenv("LADYBIRD_SCREENSHOT_DELAY_SECONDS");
 	double delay = delay_value == NULL ? 0.1 : strtod(delay_value, NULL);
@@ -7420,12 +7426,20 @@ static void native_schedule_screenshot(string output_path, BOOL document_only,
 }
 
 void schedule_native_screenshot(string output_path) {
-	native_schedule_screenshot(output_path, NO, 0.0, 0.0, 0.0, NULL, NULL);
+	native_schedule_screenshot(output_path, NO, 0.0, 0.0, 0.0, NULL, NULL, YES);
 }
 
 void schedule_native_document_screenshot(string output_path, double top, double width, double height,
                                          void *owner, void (*callback)(void *)) {
-	native_schedule_screenshot(output_path, YES, top, width, height, owner, callback);
+	native_schedule_screenshot(output_path, YES, top, width, height, owner, callback, YES);
+}
+
+// A capture requested from browser UI reports back through its owner callback
+// and leaves the browser running instead of terminating after the write.
+void schedule_native_interactive_document_screenshot(string output_path, double top, double width,
+                                                     double height, void *owner,
+                                                     void (*callback)(void *)) {
+	native_schedule_screenshot(output_path, YES, top, width, height, owner, callback, NO);
 }
 
 // Cocoa imports tgmath macros; V emits the C math declarations after this file.

@@ -72,13 +72,18 @@ $if macos {
 
 fn C.schedule_native_screenshot(path string)
 fn C.schedule_native_document_screenshot(path string, top f64, width f64, height f64, owner voidptr, callback fn (voidptr))
+fn C.schedule_native_interactive_document_screenshot(path string, top f64, width f64, height f64, owner voidptr, callback fn (voidptr))
 
 // Capture delivers this callback synchronously on the main thread after its
 // measured PNG endpoint, while the owning browser is still alive.
 fn native_document_capture_audit(owner voidptr) {
-	app := unsafe { &BrowserApp(owner) }
+	mut app := unsafe { &BrowserApp(owner) }
 	browserjs.report_javascript_core_preparse('capture')
 	app.write_capture_audit_if_requested()
+	if app.screenshot_interactive {
+		app.complete_browser_screenshot(true, '')
+		request_browser_frame()
+	}
 }
 
 fn C.native_decode_video_frame(path &char, seconds f64, output_width &int, output_height &int, output_pitch &int) &u8
@@ -481,6 +486,11 @@ mut:
 	native_replay_scratch &platform.Arena = unsafe { nil }
 	screenshot_path                     string
 	screenshot_scheduled                bool
+	// A screenshot requested from the UI keeps the browser running after the
+	// capture, unlike the --screenshot launch mode.
+	screenshot_interactive              bool
+	screenshot_copy_to_clipboard        bool
+	screenshot_deadline_ns              i64
 	capture_readiness_last_reason       string
 	screenshot_viewport_height          int
 	screenshot_scroll_y                 int
@@ -8404,6 +8414,11 @@ fn (mut app BrowserApp) draw() {
 	// presented this first frame. This keeps TLS/framework initialization from
 	// delaying the window.
 	app.start_pending_navigation()
+	// A platform capture that never reports back must not leave the browser in
+	// capture mode forever.
+	if app.screenshot_interactive && interactive_screenshot_expired(app.screenshot_deadline_ns, i64(time.sys_mono_now())) {
+		app.complete_browser_screenshot(false, 'timed out')
+	}
 	if app.screenshot_path != '' && !app.screenshot_scheduled { app.trace_capture_readiness(paint_document) }
 	if app.screenshot_path != '' && !app.scroll_profile.enabled && !app.screenshot_scheduled && app.document != unsafe { nil } && !app.load_status.starts_with('Loading ') && !app.has_capture_blocking_background_resources() {
 		app.note_screenshot_initial_viewport(paint_document)
@@ -8424,7 +8439,7 @@ fn (mut app BrowserApp) draw() {
 			app.application.schedule_native_screenshot(app.screenshot_path)
 		}
 	}
-	$if linux || windows { app.application.finish_portable_frame() }
+	$if linux || windows { app.finish_portable_frame() }
 }
 
 fn (app &BrowserApp) element_at_window_point(mouse_x f32, mouse_y f32) ?&dom.Element {

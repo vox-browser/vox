@@ -353,6 +353,8 @@ fn (mut app BrowserApp) activate_browser_chrome(action string) {
 			app.navigate('about:home', true)
 		}
 		'address-submit' { app.submit_address_bar() }
+		'screenshot-save' { app.save_browser_screenshot() }
+		'screenshot-copy' { app.copy_browser_screenshot() }
 		else { return }
 	}
 	request_browser_frame()
@@ -366,6 +368,8 @@ fn install_browser_menus() {
 				ui.menu_item_with_shortcut('settings-open', browserui.tr('menu.settings'), 'cmd+,'),
 				ui.menu_item('extensions-open', browserui.tr('menu.extensions')),
 				ui.menu_item_with_shortcut('history', browserui.tr('menu.history'), 'cmd+y'),
+				ui.menu_item_with_shortcut('screenshot-save', browserui.tr('menu.screenshot.save'), 'cmd+shift+s'),
+				ui.menu_item('screenshot-copy', browserui.tr('menu.screenshot.copy')),
 				ui.menu_item_with_shortcut('devtools-toggle', browserui.tr('menu.devtools'), 'cmd+alt+i'),
 				ui.menu_item_with_shortcut('devtools-inspect', browserui.tr('menu.inspect'), 'cmd+shift+c'),
 				ui.menu_item_with_shortcut('devtools-console', browserui.tr('menu.console'), 'cmd+alt+j'),

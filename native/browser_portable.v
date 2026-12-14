@@ -23,13 +23,30 @@ $if linux || windows {
 		app.portable_screenshot.schedule(path, time.sys_mono_now(), i64(seconds.f64() * time.second))
 	}
 
-	fn (app &App) finish_portable_frame() {
+	fn (mut app BrowserApp) finish_portable_frame() {
 		// Ordinary frames need neither a capture deadline nor a clock sample.
-		if app.portable_screenshot.pending == none { return }
-		path := app.portable_screenshot.ready_path(time.sys_mono_now()) or { return }
+		if app.application.portable_screenshot.pending == none { return }
+		// A timed-out interactive capture no longer owns the pending write.
+		if app.screenshot_path == '' {
+			app.application.portable_screenshot.pending = none
+			return
+		}
+		path := app.application.portable_screenshot.ready_path(time.sys_mono_now()) or { return }
+		app.application.portable_screenshot.pending = none
 		sapp.screenshot_png(path) or {
-			eprintln('Vox screenshot: ${err.msg()}')
-			exit(1)
+			if app.screenshot_interactive {
+				app.complete_browser_screenshot(false, err.msg())
+				request_browser_frame()
+			} else {
+				eprintln('Vox screenshot: ${err.msg()}')
+				exit(1)
+			}
+			return
+		}
+		if app.screenshot_interactive {
+			app.complete_browser_screenshot(true, '')
+			request_browser_frame()
+			return
 		}
 		exit(0)
 	}
