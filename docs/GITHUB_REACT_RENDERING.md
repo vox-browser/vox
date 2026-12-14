@@ -1131,3 +1131,52 @@ The screenshot suite exited 1 with 8 of 11 passing. The pixel counts
 for inline-node, ordered-list and text-decorations were unchanged.
 The local receipt `docs/performance/github-libjs-20261214-1627.json`
 contains commands, pins, traces, guard exits and measurements.
+
+### Adjacent posted messages, December 14
+
+`8ea135f7e` lets consecutive runnable posted messages share a window
+timer wakeup. Each retains its HTML turn and microtask checkpoint.
+The loop checks elapsed time before starting another turn, stopping
+at 8 ms, four turns, another task source or pending step-one work.
+An individual task can run beyond the deadline. The existing font
+batch retains its separate 4 ms and 16-turn limits.
+
+The shared dirty parallel production build used 33 C units, V `-prod`,
+SHA-256 `5c758dc91b930113705099bd6a14bdc5071bc0b380b210cd20d8c73817facebd`.
+The diagnostic observed 13 wakeups with a second message, LibJS generation
+1011, zero persistent native cache hits and no JavaScriptCore context.
+It recorded 56 table-row insertions and two layout passes at offsetWidth.
+The separate-wakeup diagnostic saw no row insertions and one pass there.
+The change does not reliably prevent regeneration of the repository view.
+
+Five uninstrumented pairs alternated the default and
+`VOX_SEPARATE_MESSAGE_WAKEUPS=1` on that executable with the same 2×
+fresh-profile launch-to-PNG protocol. The default ran first in odd pairs.
+
+| Wakeups | Times (ms) | Median ms | Median observed instructions | Replayed requests |
+| --- | --- | ---: | ---: | --- |
+| Shared | 4339, 4799, 4433, 4320, 4355 | 4355 | 34,552,842,827 | 159, 163, 163, 159, 159 |
+| Separate | 4709, 4530, 4456, 4440, 4552 | 4530 | 34,684,152,937 | 163, 159, 163, 159, 163 |
+
+All ten PNGs matched the earlier 2× hash. Browser and guard exits were
+zero. The default won four pairs. One-minute load ranged from 67.2 to
+106.6 on 18 logical CPUs. Both arms saw different request counts across
+trials. The 175 ms difference in medians includes that variation.
+
+The separate 1× diagnostic recorded 5132 ms for Vox through audit and
+exit and 2859 ms for Brave through CDP PNG delivery before audit and exit.
+Observed instruction lower bounds were 33,924,563,911 and 20,948,582,270.
+Brave lacked a final root sample. Both browsers exited zero and passed
+the text audit. Vox differed from its original reference at 62,776
+pixels and Brave at 76,857. Driver and guard exited 1. The comparison
+does not qualify.
+
+The live visit with an empty profile and HTTP cache recorded LibJS
+generation 876, 80 modules, 35 rows, latest commit, README and 54 commit
+links. No JavaScriptCore context was initialized and no script errors
+were reported. Browser and guard exited zero. V 0.5.3 `4f0af06` passed
+the message wakeup tests with default GC and `-gc none`, and the font
+task tests with `-gc none`. The screenshot suite exited 1 with 8 of 11
+passing and unchanged differences in inline-node, ordered-list and
+text-decorations. Local commands, measurements, traces and guard records
+are in `docs/performance/github-libjs-20261214-1648.json`.
