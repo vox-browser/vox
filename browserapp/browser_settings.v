@@ -78,7 +78,7 @@ fn browser_settings_button(id string, title string, x f64, y f64, width f64) ui.
 }
 
 fn browser_settings_input(id string, value string, hint string, label string, frame ui.Rect, enabled bool,
-	action_id string = 'settings-proxy-edit', submit_id string = 'settings-proxy-save') ui.Element {
+	action_id string, submit_id string) ui.Element {
 	return ui.Element{
 		...ui.text_input(
 			id:          id
@@ -127,10 +127,10 @@ fn browser_settings_proxy_elements(draft browsersettings.Proxy) []ui.Element {
 			ui.checkbox('settings-enabled', browserui.tr('settings.proxy'), draft.enabled, ui.rect(14, 11, 472, 26), style),
 			ui.label('settings-host-label', browserui.tr('settings.host'), ui.rect(14, 51, 342, 20), style),
 			ui.label('settings-port-label', browserui.tr('settings.port'), ui.rect(370, 51, 116, 20), style),
-			browser_settings_input('settings-host', draft.host, '127.0.0.1', browserui.tr('settings.a11y.host'), ui.rect(14, 73, 342, 26), draft.enabled),
-			browser_settings_input('settings-port', draft.port, '1080', browserui.tr('settings.a11y.port'), ui.rect(370, 73, 116, 26), draft.enabled),
+			browser_settings_input('settings-host', draft.host, '127.0.0.1', browserui.tr('settings.a11y.host'), ui.rect(14, 73, 342, 26), draft.enabled, 'settings-proxy-edit', 'settings-proxy-save'),
+			browser_settings_input('settings-port', draft.port, '1080', browserui.tr('settings.a11y.port'), ui.rect(370, 73, 116, 26), draft.enabled, 'settings-proxy-edit', 'settings-proxy-save'),
 			ui.label('settings-sites-label', browserui.tr('settings.sites'), ui.rect(14, 119, 472, 20), style),
-			browser_settings_input('settings-sites', draft.sites, 'example.com, another.org', 'Only use SOCKS5 proxy for these sites. Leave empty for all sites.', ui.rect(14, 141, 472, 26), draft.enabled),
+			browser_settings_input('settings-sites', draft.sites, 'example.com, another.org', 'Only use SOCKS5 proxy for these sites. Leave empty for all sites.', ui.rect(14, 141, 472, 26), draft.enabled, 'settings-proxy-edit', 'settings-proxy-save'),
 		]),
 		ui.label('settings-sites-help', 'Includes subdomains. Separate with commas or leave empty for all sites.', ui.rect(24, 269, 500, 20), help),
 		ui.label('settings-help', browserui.tr('settings.other-direct'), ui.rect(24, 289, 500, 20), help),
