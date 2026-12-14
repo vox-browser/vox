@@ -1557,3 +1557,67 @@ The 71 cache files matched byte for byte across all 60 Vox launches
 on this build. All 73 Vox document crops including diagnostics matched
 the previous Vox reference. Benchmark browser, driver and guard exits
 were zero. Live Discord and blocking were outside this measurement.
+
+## Reserving the equal-text validation index, 2026-12-14
+
+On the parallel production build `a7c1068581b9` above, three diagnostic
+captures showed about 210, 219 and 356 ms of document layout by log
+receipt time. These intervals include instrumentation and scheduling.
+The first wrapper exited 1 before launch due to reversed pipe arguments.
+Four 1 ms samples included the walk that records text, style and DOM
+identity for future equal-text replacements.
+
+Commit `a041edecd` reserves a new validation vector from the root's
+current preorder range, including text. Existing buffers keep their
+capacity. Copied nodes and invalidated ranges fall back to normal growth.
+The original byte-count test reported 0 for both paths with the collected
+heap enabled and failed on both. Arena-only preallocation passed. The
+byte-count fixture now uses transient document storage so the allocator
+being measured owns the vector. Snapshot and relayout tests retain
+normal document ownership.
+
+The guarded `layout/native_equal_text_cache_storage_test.v` passed with
+arena poisoning on both paths using the staged compiler with
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
+Over 16 discarded indexes of 1,286 inputs each, arena growth fell from
+6,295,545 to 1,979,372 bytes. Refills using existing storage grew by
+zero on both paths. These counts measure the test arena only.
+
+The dirty parallel production receipt at `a041edecd` recorded executable
+`4950fd30afdea9d7efe126759a0955618133113538c8ce3f115aba77bc51a3bb`
+and inputs
+`873fcdef53f05e67401efb653a74d8c427c8f353a49e8afc62dfc2d357278361`.
+Chrome, library and chat hashes matched the previous table. The trace
+reported one reservation for 2,776 nodes. Four separate profiles used
+`VOX_RETAIN_EQUAL_TEXT_GROWTH=1` for controls. The layout marker covers
+all update calls including early returns and nested calls. Of 59 calls,
+the largest accounted for about 95% of summed inclusive instructions.
+
+| Path in order | Largest layout interval | Through PNG encoding |
+| --- | ---: | ---: |
+| Control | 1648569996 | 10262904840 |
+| Reserve | 1647764185 | 10370761612 |
+| Reserve | 1655555594 | 10349257905 |
+| Control | 1626751826 | 10335165337 |
+
+Guarded uninstrumented runs used the capture helper in
+`tools/measure_discord_chat.py`, fresh launch to PNG modification,
+fresh profiles and browser caches, retained OS caches, disabled author
+scripts, unavailable loopback SOCKS and a 1280×800 document at 1×.
+Order alternated starting with control, then Vox for browser pairs.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Control | 1205, 1226, 1288, 961, 858, 973, 1116, 1028, 1018, 1183, 1234, 1243 | 1149.5 |
+| Reserve | 1050, 1135, 1196, 1094, 926, 959, 1195, 1105, 1108, 1208, 1187, 1225 | 1121.5 |
+| Vox | 1248, 1216, 1179, 1077, 1147, 1165, 1155 | 1165 |
+| Chrome 159.0.8154.6 | 1403, 857, 823, 797, 927, 1046, 880 | 880 |
+
+On 18 CPUs, one-minute loads were 10.95–11.43 and 10.97–11.50.
+Reservation won six of twelve pairs with a median paired slowdown of
+5.5 ms, mean slowdown of 4.58 ms and worst regression of 133 ms.
+The allocation reduction did not produce a consistent launch gain.
+Chrome won six pairs with 723 sheets and 20 message bodies per capture
+and three distinct PNGs. All 43 Vox crops matched the prior reference.
+Benchmark browser, driver and guard exits were zero. This comparison
+covers only the static export.
