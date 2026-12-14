@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Local saved Discord chat, launch through PNG write. See docs/DISCORD_LOADING.md.
+
+Run inside run_memory_bounded. CHROME is the Google Chrome for Testing binary.
+PW can point at an installed Node playwright package. Output contains private
+screenshots. Use a fresh Build directory and remove it after visual review.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import statistics
+import struct
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+VOX = ROOT / 'Build/v/Vox.app/Contents/MacOS/Vox'
+RECEIPT = ROOT / 'Build/production-build/latest.json'
+CHAT_HASH = 'e29742cc5ac0dbd1d24d4664ee5827a29c27506bbdc2e0f9ed8eaa870ab32a0d'
+CACHE_HASH = '572461f9a213ac92bc35c73bc18c27a5876b4244f0a379a10866e212b6664bbf'
+PROXY = 'socks5://127.0.0.1:1'
+CHROME_CAPTURE = """
+const { chromium } = require(process.env.PW || 'playwright');
+(async () => {
+    const start = Date.now();
+    const browser = await chromium.launch({
+        executablePath: process.env.CHROME,
+        proxy: {server: process.env.VOX_PROXY}
+    });
+    try {
+        const page = await browser.newPage({
+            javaScriptEnabled: false, viewport: {width: 1280, height: 800}, deviceScaleFactor: 1
+        });
+        await page.goto(process.env.CHAT, {timeout: 90000});
+        await page.screenshot({path: process.env.PNG});
+        const counts = await page.evaluate(() => [
+            document.styleSheets.length,
+            document.querySelectorAll('[id^=message-content-]').length
+        ]);
+        if (counts[0] !== 723 || counts[1] !== 20) throw Error('Incomplete saved chat');
+        console.log(JSON.stringify({start, version: browser.version(), counts}));
+    } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def group_hash(files):
+    hashes = ''.join(digest(path) for path in sorted(files) if path.is_file())
+    return hashlib.sha256(hashes.encode()).hexdigest()
+
+
+def prepare(cache, output):
+    source, = cache.glob('*.html')
+    assets = source.with_name(source.stem + '_files')
+    require(assets.is_dir(), 'Missing saved resource directory')
+    # The literal # otherwise becomes the start of a fragment. The export
+    # also lost the scroll position past the initial loading skeleton.
+    html = source.read_bytes().replace((assets.name + '/').encode(), b'assets/')
+    html = html.replace(b'height: 1729px;"', b'height: 1729px;display:none;"')
+    require(hashlib.sha256(html).hexdigest() == CHAT_HASH, 'Unexpected Discord export')
+    output.mkdir(mode=0o700)
+    (output / 'assets').symlink_to(assets.resolve())
+    chat = output / 'chat.html'
+    chat.write_bytes(html)
+    return chat
+
+
+def identity(chat, chrome):
+    receipt = json.loads(RECEIPT.read_bytes())
+    require(receipt['exit'] == 0 and digest(VOX) == receipt['executable_sha256'],
+            'Published Vox differs from its build receipt')
+    require(digest(chat) == CHAT_HASH and group_hash((ROOT / 'cached').rglob('*')) == CACHE_HASH,
+            'Saved chat inputs changed')
+    return dict(vox=receipt['executable_sha256'], inputs=receipt['verified_inputs'],
+                mode=receipt['c_compile']['mode'], libraries=group_hash(VOX.parents[3].glob('*.dylib')),
+                chrome=digest(chrome), chat=CHAT_HASH, cache=CACHE_HASH)
+
+
+def png_ms(path, engine, start):
+    with path.open('rb') as stream:
+        header = stream.read(24)
+    expected = (1280, 884 if engine == 'vox' else 800)
+    require(header[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', header[16:]) == expected,
+            'Invalid PNG or unexpected capture scale')
+    elapsed = path.stat().st_mtime_ns / 1e6 - start
+    require(elapsed > 0, 'Invalid launch or capture timestamp')
+    return round(elapsed)
+
+
+def profile_counts(log):
+    starts = {}
+    fonts = invalidations = 0
+    total = None
+    for line in log.splitlines():
+        fields = line.split()
+        if line.startswith('Vox instruction stage begin:') and fields[7] == 'html_font_loading_task':
+            starts[fields[4], fields[5]] = int(fields[6])
+        elif line.startswith('Vox instruction stage end:'):
+            begin = starts.pop((fields[4], fields[5]), None)
+            if begin is not None:
+                fonts += int(fields[6]) - begin
+        elif line.startswith('Vox instructions cumulative: capture_encoded '):
+            total = int(fields[-1])
+        elif line.startswith('Vox font display invalidation:'):
+            invalidations += 1
+    require(total and not starts, 'Incomplete instruction trace')
+    return dict(instructions=total, font_task_instructions=fonts, display_invalidations=invalidations)
+
+
+def capture(chat, engine, index, profile):
+    prefix = chat.parent / f'{index}-{engine}'
+    png = prefix.with_suffix('.png')
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(('VOX_', 'LADYBIRD_')) and not k.lower().endswith('_proxy')}
+    env.update(VOX_PROFILE_DIR=str(prefix) + '-profile', LADYBIRD_CACHE_DIR=str(prefix) + '-cache',
+               VOX_PROXY=PROXY, LADYBIRD_SCREENSHOT_DELAY_SECONDS='0', CHAT=chat.as_uri(), PNG=str(png))
+    if profile:
+        env.update(VOX_DIAGNOSTIC_LOAD_STAGES='1', VOX_PROFILE_INSTRUCTIONS='1',
+                   VOX_FONT_DISPLAY_INVALIDATION_DIAGNOSTICS='1', VOX_DIAGNOSTIC_STYLE_REASONS='1')
+    cmd = ([VOX, '--disable-javascript', '--headless=screenshot', '--window-width', '1280',
+            '--window-height', '884', '--screenshot', png, chat] if engine == 'vox'
+           else ['node', '-e', CHROME_CAPTURE])
+    with prefix.with_suffix('.log').open('wb') as log:
+        load = os.getloadavg()
+        start = time.time_ns() / 1e6
+        result = subprocess.run(cmd, env=env, stderr=log, stdout=log if engine == 'vox'
+                                else subprocess.PIPE, timeout=150, check=True)
+    extra = {}
+    if engine == 'chrome':
+        extra = json.loads(result.stdout)
+        start = extra.pop('start')
+    if profile:
+        extra = profile_counts(prefix.with_suffix('.log').read_text(errors='replace'))
+    return dict(engine=engine, start=start, load=load, ms=png_ms(png, engine, start),
+                exit=result.returncode, **extra)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--pairs', type=int, default=3)
+    parser.add_argument('--profile', action='store_true', help='one instrumented Vox run only')
+    parser.add_argument('--require-commit', help='reject published builds predating this change')
+    args = parser.parse_args()
+    require(args.pairs > 0, 'Expected positive pair count')
+    chrome = Path(os.environ['CHROME'])
+    chat = prepare(ROOT / 'cached', args.output.resolve())
+    pinned = identity(chat, chrome)
+    print(json.dumps(pinned), flush=True)
+    if args.require_commit:
+        subprocess.run(['git', 'merge-base', '--is-ancestor', args.require_commit,
+                        pinned['inputs']['head']], cwd=ROOT, check=True)
+    timings = {'vox': [], 'chrome': []}
+    for i in range(1 if args.profile else args.pairs):
+        engines = ['vox'] if args.profile else ['vox', 'chrome']
+        for engine in engines[::-1] if i % 2 else engines:
+            require(identity(chat, chrome) == pinned, 'Benchmark input changed before launch')
+            trial = capture(chat, engine, i, args.profile)
+            print(json.dumps(trial), flush=True)
+            require(identity(chat, chrome) == pinned, 'Benchmark input changed during capture')
+            timings[engine].append(trial['ms'])
+    if not args.profile:
+        print(json.dumps({'median_ms': {k: statistics.median(v) for k, v in timings.items()}}))
+
+
+if __name__ == '__main__':
+    main()
