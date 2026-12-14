@@ -608,6 +608,8 @@ const timer_turn_diagnostics = os.getenv('VOX_TIMER_TURN_DIAGNOSTICS') == '1'
 const separate_network_turns = os.getenv('VOX_SEPARATE_NETWORK_TURNS') == '1'
 const network_turn_diagnostics = os.getenv('VOX_NETWORK_TURN_DIAGNOSTICS') == '1'
 const max_shared_turns = 8
+const short_timer_batches = os.getenv('VOX_SHORT_TIMER_BATCHES') == '1'
+const max_timer_turns = 32
 const separate_message_wakeups = os.getenv('VOX_SEPARATE_MESSAGE_WAKEUPS') == '1'
 const message_wakeup_diagnostics = os.getenv('VOX_MESSAGE_WAKEUP_DIAGNOSTICS') == '1'
 const disable_font_task_batching = os.getenv('VOX_DISABLE_FONT_TASK_BATCHING') == '1'
@@ -628,7 +630,14 @@ fn (mut event_loop EventLoop) process_timer_turns() {
 	network := source == .networking && !separate_network_turns
 	if (timers || network) && event_loop.runnable_task_at_front(source) {
 		deadline := time.sys_mono_now() + 2 * time.millisecond
-		for turn in 1 .. max_shared_turns {
+		// Amortize native wakeups for an existing burst. Keep the shorter
+		// cap for network work and for a timer that keeps queuing itself.
+		// process_turn checks the deadline and next source after each task.
+		queued := event_loop.task_queue_.tasks.len
+		limit := if timers && !short_timer_batches && queued > max_shared_turns {
+			if queued < max_timer_turns { queued } else { max_timer_turns }
+		} else { max_shared_turns }
+		for turn in 1 .. limit {
 			if !event_loop.process_turn(deadline, source) { return }
 			if network && network_turn_diagnostics { eprintln('VOX_NETWORK_TURN shared=${turn + 1}') }
 			if timers && timer_turn_diagnostics { eprintln('VOX_TIMER_TURN shared=${turn + 1}') }

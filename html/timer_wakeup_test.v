@@ -35,7 +35,7 @@ fn test_timer_wakeup_bounds_and_step_one_barrier() {
 	queue_a_task(.timer_task, loop, none, fn [mut loop] () {
 		loop.run_upon_reaching_step_1(fn () {})
 	})
-	for _ in 0 .. 12 {
+	for _ in 0 .. max_timer_turns + 2 {
 		queue_a_task(.timer_task, loop, none, fn () {})
 	}
 	loop.process_timer_turns()
@@ -44,7 +44,7 @@ fn test_timer_wakeup_bounds_and_step_one_barrier() {
 	loop.process()
 	assert loop.task_generation() == 2
 	loop.process_timer_turns()
-	assert loop.task_generation() <= 2 + max_shared_turns
+	assert loop.task_generation() <= 2 + max_timer_turns
 	assert loop.scheduled
 	clock := loop.system_event_loop_timer_ or { panic('missing clock') }
 	assert clock.is_active()
@@ -110,4 +110,33 @@ fn test_network_turns_yield_at_deadline_step_one_and_turn_limit() {
 	clock := loop.system_event_loop_timer_ or { panic('missing clock') }
 	assert clock.is_active()
 	for loop.task_queue().has_runnable_tasks() { loop.process() }
+}
+
+fn test_timer_burst_stops_before_rendering_and_runs_every_checkpoint() {
+	mut loop := EventLoop.create(.window)
+	mut log := &TimerTurnLog{}
+	for i in 0 .. max_timer_turns + 1 {
+		queue_a_task(.timer_task, loop, none, fn [i, mut log, mut loop] () {
+			log.events << 'timer ${i}'
+			loop.enqueue_microtask(Task.create(.microtask, none, fn [i, mut log] () {
+				log.events << 'checkpoint ${i}'
+			}))
+		})
+	}
+	queue_a_task(.rendering, loop, none, fn [mut log] () { log.events << 'render' })
+	for loop.task_generation() < max_timer_turns + 1 {
+		before := loop.task_generation()
+		loop.process_timer_turns()
+		assert loop.task_generation() > before
+		assert loop.task_generation() - before <= max_timer_turns
+		assert loop.scheduled
+	}
+	assert log.events.len == 2 * (max_timer_turns + 1)
+	for i in 0 .. max_timer_turns + 1 {
+		assert log.events[2 * i] == 'timer ${i}'
+		assert log.events[2 * i + 1] == 'checkpoint ${i}'
+	}
+	loop.process_timer_turns()
+	assert log.events.last() == 'render'
+	assert loop.task_queue().is_empty()
 }
