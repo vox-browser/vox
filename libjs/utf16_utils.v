@@ -11,6 +11,14 @@ const trace_medium_utf16_compare = os.getenv('VOX_LIBJS_UTF16_COMPARE_DIAGNOSTIC
 
 __global medium_utf16_comparisons u64
 
+// Keep diagnostic string formatting and its stack frame out of every
+// property lookup, including builds with runtime diagnostics disabled.
+@[noinline]
+fn report_medium_utf16_compare() {
+	n := stdatomic.add_u64(&medium_utf16_comparisons, 1)
+	if n == 1 || n % 10000 == 0 { eprintln('VOX_UTF16_COMPARE medium=${n}') }
+}
+
 // UTF-16 strings retain a code-unit span. Builders use ordinary V arrays
 // until the final length is known.
 @[heap]
@@ -199,10 +207,7 @@ fn utf16_spans_equal(a &u16, b &u16, count int) bool {
 	// 16-byte reads. Neither load crosses the end of the mapped span.
 	// VOX_LIBJS_SHORT_UTF16_COMPARE=8 keeps the previous cutoff.
 	if count >= 9 && count <= 16 && medium_utf16_compare {
-		if trace_medium_utf16_compare {
-			n := stdatomic.add_u64(&medium_utf16_comparisons, 1)
-			if n == 1 || n % 10000 == 0 { eprintln('VOX_UTF16_COMPARE medium=${n}') }
-		}
+		if trace_medium_utf16_compare { report_medium_utf16_compare() }
 		return unsafe { C.memcmp(a, b, 16) == 0
 			&& C.memcmp(a + (count - 8), b + (count - 8), 16) == 0 }
 	}
