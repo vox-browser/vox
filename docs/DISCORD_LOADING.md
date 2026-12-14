@@ -3037,3 +3037,49 @@ won 14/14 with median 1613.5 ms versus Vox 2626 ms. Chrome reported
 723 sheets and 20 message bodies throughout, with three distinct PNGs
 per group. All 75 Vox crops including the preliminary profile matched the
 existing reference. Captures, drivers and guards exited zero.
+
+## Simple inline declaration blocks, December 15
+
+Commit `57421ed21` uses the existing validated value cache and CSSOM
+builder for short inline blocks. Any unsupported declaration sends the
+entire block through the tokenizer. Guarded preallocation tests with arena
+poisoning passed for simple_declaration_value_reuse on both paths and
+parsed_value_cache_lifetime.
+
+Parallel C build, dirty verified HEAD `f9fa50e1b`, input SHA-256
+`afa82b35793722500ff84d4df40a52b54f05ede695dd68b7cde30ee6dab63833`,
+executable `5595f3d36edeee767d56f60bc6705c126e2c16024ae0f589d14986e94a057bf0`.
+Libraries, Chrome, saved chat and resource hashes remained as above.
+Both memory-guarded groups used tools/measure_discord_chat.py with identity
+checks before and after each capture. VOX_TRACE_SIMPLE_INLINE_BLOCKS=1
+reported 277 blocks in each diagnostic launch and zero with control
+VOX_TOKENIZE_INLINE_BLOCKS=1. Four separate thread profiles per group
+recorded 3,142 style_declaration_inputs calls per load. Control instruction
+totals were 519575008, 519676460, 522402605, 518668644 and reuse totals
+were 507658957, 509287322, 509526126, 507939341, down 2.21% on average.
+
+Uninstrumented fresh launch to PNG modification in ms, 1280×800 at 1×,
+saved chat with author scripts disabled, unavailable loopback SOCKS, fresh
+profiles and browser caches, OS caches retained. Alternating pairs started
+with control and Vox in A and reversed in B.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A control | 2704, 2514, 2578, 2139, 2200, 2160, 1836, 1751, 1630, 1471, 1664, 1287 | 1987.5 |
+| A reuse | 2401, 2356, 2280, 2149, 1763, 2049, 1760, 1570, 1360, 1315, 1359, 1306 | 1761.5 |
+| A Vox | 1276, 1385, 1555, 1189, 1799, 1722, 1389, 1540 | 1464.5 |
+| A Chrome | 1463, 1176, 1312, 1055, 1545, 1388, 1089, 1010 | 1244 |
+| B control | 1340, 1280, 1621, 1511, 1519, 1252, 1285, 1202, 1639, 1472, 1241, 1345 | 1342.5 |
+| B reuse | 1628, 1318, 1490, 1578, 1605, 1160, 1205, 1158, 1321, 1266, 1196, 1224 | 1292 |
+| B Vox | 1308, 1505, 1404, 1327, 1305, 1294, 1297, 1293 | 1306.5 |
+| B Chrome | 1011, 1148, 1182, 1181, 1028, 1135, 1363, 949 | 1141.5 |
+
+Reuse won 18/24, median paired saving 116 ms, mean 117.7 ms, worst
+regression 288 ms. Pooled medians were 1570 ms control and 1425 ms reuse.
+One-minute loads on 18 logical CPUs ranged from 53.87 to 98.21 in A and
+25.74 to 40.92 in B. The wide variation limits attribution of launch time
+to the parser. Chrome for Testing 159.0.8154.6 won 14/16 browser pairs
+with median 1162 ms versus Vox 1356 ms. Chrome reported 723 sheets and
+20 message bodies throughout, with four distinct PNGs per group. All 77
+Vox crops including the preliminary profile matched the prior reference.
+Captures, drivers and guards exited zero.
