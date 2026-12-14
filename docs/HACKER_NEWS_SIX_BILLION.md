@@ -6,6 +6,9 @@ instructions** on the frozen 1,392-comment discussion on 14 December
 endpoint is the first ready 1024 × 768 viewport PNG. Full layout
 continues on the next frame and can still delay interaction.
 
+The [five-billion follow-up](HACKER_NEWS_FIVE_BILLION.md) records a
+parser pilot on a newer snapshot and the remaining verification work.
+
 ## Final comparison
 
 Production receipt `20261214-111500-faf06a4c` verified the build inputs
