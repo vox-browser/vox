@@ -3788,6 +3788,9 @@ fn has_matching_descendant_for_relative(selector Selector, node &dom.Node, shado
 		if compound := static_has_descendant_compound(selector, shadow_host, context) {
 			return has_static_matching_descendant(compound, node, mut context)
 		}
+		if has_indexed_descendant_match(selector, anchor, shadow_host, mut context, scope) {
+			return true
+		}
 	}
 	for child in node.children {
 		if descendant_element := child.as_element() {
