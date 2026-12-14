@@ -158,3 +158,20 @@ fn test_force_dark_defaults_off_and_survives_profile_reload() {
 	initialize(path)!
 	assert current().force_dark_enabled
 }
+
+fn test_download_directory_is_trimmed_defaulted_and_persisted() {
+	assert (Proxy{ download_directory: '  /tmp/vox downloads  ' }).normalized()!.download_directory == '/tmp/vox downloads'
+	directory := os.join_path(os.temp_dir(), 'vox-settings-downloads-${os.getpid()}-${time.sys_mono_now()}')
+	defer { os.rmdir_all(directory) or {} }
+	path := os.join_path(directory, 'settings.json')
+	initialize(path)!
+	assert current().download_directory == ''
+	save(Proxy{ ...current(), download_directory: ' /tmp/vox downloads ' })!
+	assert current().download_directory == '/tmp/vox downloads'
+	initialize(path)!
+	assert current().download_directory == '/tmp/vox downloads'
+	// Older profiles keep the platform default when the field is absent.
+	os.write_file(path, '{"enabled":false}')!
+	initialize(path)!
+	assert current().download_directory == ''
+}

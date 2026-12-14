@@ -324,6 +324,10 @@ fn (mut app BrowserApp) dispose_browser_tab() {
 	app.pointer_clicks = BrowserPointerClicks{}
 	app.clear_back_forward_cache()
 	mut session := app.document_session()
+	// The page client is about to go away; settle downloads that pointed at it.
+	if app.page_model != unsafe { nil } {
+		browser_downloads_forget_source(voidptr(app.page_model.client()))
+	}
 	session.retire()
 	// The original tab can remain the window callback owner after it closes.
 	app.page_model = unsafe { nil }
@@ -375,6 +379,7 @@ fn (mut app BrowserApp) poll_background_browser_tab() {
 	app.start_pending_navigation()
 	app.poll_navigation_and_background_resources()
 	app.poll_javascript_tasks()
+	app.poll_browser_downloads()
 	if app.document != unsafe { nil } {
 		app.document.update_the_visibility_state(.hidden)
 		app.document.set_embedder_window_active(false)

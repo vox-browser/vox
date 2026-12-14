@@ -77,12 +77,13 @@ fn browser_settings_button(id string, title string, x f64, y f64, width f64) ui.
 		ui.BoxStyle{}, ui.TextStyle{ size: 13 }))
 }
 
-fn browser_settings_input(id string, value string, hint string, label string, frame ui.Rect, enabled bool) ui.Element {
+fn browser_settings_input(id string, value string, hint string, label string, frame ui.Rect, enabled bool,
+	action_id string = 'settings-proxy-edit', submit_id string = 'settings-proxy-save') ui.Element {
 	return ui.Element{
 		...ui.text_input(
 			id:          id
-			action_id:   'settings-proxy-edit'
-			submit_id:   'settings-proxy-save'
+			action_id:   action_id
+			submit_id:   submit_id
 			text:        value
 			hint_text:   hint
 			multiline:   false
@@ -102,10 +103,18 @@ fn browser_settings_card(id string, height f64, children []ui.Element) ui.Elemen
 fn browser_settings_tabs_elements(draft browsersettings.Proxy) []ui.Element {
 	style := ui.TextStyle{ size: 13 }
 	return [
-		browser_settings_card('settings-tabs-card', 90, [
+		browser_settings_card('settings-tabs-card', 176, [
 			ui.checkbox('settings-tab-coloring', browserui.tr('settings.tab-coloring'), draft.enable_tab_coloring, ui.rect(14, 11, 472, 26), style),
 			ui.view('settings-tabs-divider', ui.rect(14, 44, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
 			ui.checkbox('settings-custom-tab-titles', browserui.tr('settings.custom-titles'), draft.enable_custom_tab_titles, ui.rect(14, 53, 472, 26), style),
+			ui.view('settings-downloads-divider', ui.rect(14, 86, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
+			ui.label('settings-downloads-label', 'Download folder', ui.rect(14, 94, 472, 18), style),
+			browser_settings_input('settings-download-directory', draft.download_directory,
+				browser_default_download_directory(), 'Download folder', ui.rect(14, 114, 360, 26), true,
+				'settings-download-edit', 'settings-download-apply'),
+			browser_settings_button('settings-download-apply', browserui.tr('settings.apply'), 390, 114, 96),
+			ui.label('settings-downloads-help', 'Downloaded files are saved here. Empty uses the default folder.',
+				ui.rect(14, 146, 472, 18), ui.TextStyle{ size: 12, color: 0x525a66 }),
 		]),
 	]
 }
@@ -363,6 +372,21 @@ fn browser_settings_event(event string) {
 			state.proxy_error = message
 			refresh_browser_settings()
 		}
+		return
+	}
+	if state.section == .tabs && event == 'settings-download-apply' {
+		value := ui.text('settings-download-directory').clone()
+		browsersettings.save(browsersettings.Proxy{
+			...browsersettings.current()
+			download_directory: value
+		}) or {
+			state.error = err.msg()
+			refresh_browser_settings()
+			ui.set_text('settings-download-directory', value)
+			return
+		}
+		state.error = ''
+		refresh_browser_settings()
 		return
 	}
 	if (state.section == .tabs && event in ['settings-tab-coloring', 'settings-custom-tab-titles'])

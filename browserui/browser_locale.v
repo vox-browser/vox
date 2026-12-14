@@ -306,6 +306,7 @@ const en_chrome_strings = {
 	'menu.browser':          'Browser'
 	'menu.settings':         'Settings…'
 	'menu.history':          'History'
+	'menu.downloads':        'Downloads'
 	'menu.devtools':         'Developer Tools'
 	'menu.inspect':          'Inspect Element'
 	'menu.console':          'JavaScript Console'

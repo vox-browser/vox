@@ -437,6 +437,7 @@ mut:
 	bookmark_overflow_open              bool
 	bookmark_bar_first                  int
 	history_page                        &BrowserHistoryPage = unsafe { nil }
+	downloads_page                      &BrowserDownloadsPage = unsafe { nil }
 	new_tab_history_version             u64
 	browser_chrome                      BrowserChromeState
 	browser_text_cache_                 &BrowserChromeTextCache = unsafe { nil }
@@ -877,6 +878,7 @@ fn initial_document(argument string) (string, string, string) {
 fn resolve_url(reference string, base string) string {
 	trimmed := reference.trim_space()
 	if is_browser_history_url(trimmed) { return browser_history_url }
+	if is_browser_downloads_url(trimmed) { return browser_downloads_url }
 	if is_browser_new_tab_url(trimmed) { return browser_new_tab_url }
 	if trimmed == '' {
 		return base
@@ -3968,6 +3970,8 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	app.dismiss_browser_popup()
 	loaded := if is_browser_history_url(input_loaded.url) {
 		LoadedPage{...input_loaded, url: browser_history_url, markup: app.browser_history_markup(), content_type: 'text/html'}
+	} else if is_browser_downloads_url(input_loaded.url) {
+		LoadedPage{...input_loaded, url: browser_downloads_url, markup: app.browser_downloads_markup(), content_type: 'text/html'}
 	} else if is_browser_new_tab_url(input_loaded.url) {
 		LoadedPage{...input_loaded, url: browser_new_tab_url, markup: app.browser_new_tab_markup(), content_type: 'text/html'}
 	} else { input_loaded }
@@ -4174,6 +4178,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 		app.history_index = app.history.len - 1
 	}
 	app.install_browser_history_listeners()
+	app.install_browser_downloads_listeners()
 	app.record_browser_visit(loaded)
 	app.prepare_initial_layout_and_images(if app.viewport_width > 0 { app.viewport_width } else { initial_width }, if app.viewport_height > 0 {
 		app.viewport_height + app.chrome_height()
@@ -4234,14 +4239,20 @@ fn (mut app BrowserApp) navigate(address string, add_history bool) {
 		''
 	}
 	resolved := resolve_url(address, base)
-	if resolved in [browser_history_url, browser_new_tab_url] {
+	if resolved in [browser_history_url, browser_new_tab_url, browser_downloads_url] {
 		app.navigation_generation++
 		app.history_replacement_generation = if replace_history { app.navigation_generation } else { -1 }
 		app.pending_navigation = none
 		app.cancel_navigation_fetch()
 		app.cancel_page_preload()
 		app.pending_native_navigation = none
-		app.install_loaded_page(LoadedPage{url: resolved, status: if resolved == browser_new_tab_url { 'New Tab' } else { 'History' }, content_type: 'text/html'}, add_history)
+		app.install_loaded_page(LoadedPage{url: resolved, status: if resolved == browser_new_tab_url {
+			'New Tab'
+		} else if resolved == browser_history_url {
+			'History'
+		} else {
+			'Downloads'
+		}, content_type: 'text/html'}, add_history)
 		return
 	}
 	if parsed := url.parse(resolved) {
@@ -7811,6 +7822,8 @@ fn (mut app BrowserApp) draw() {
 	app.poll_deferred_navigation_input()
 	app.prepare_frame_page_input()
 	app.poll_browser_history_page()
+	app.poll_browser_downloads()
+	app.poll_browser_downloads_page()
 	app.poll_browser_new_tab_page()
 	// Profile wheels enter like physical input, outside the frame's navigation
 	// work scope; inside it they would be deferred to the next frame untimed.
@@ -8689,6 +8702,10 @@ fn (mut app BrowserApp) handle_key(key gg.KeyCode, modifier gg.Modifier) {
 	}
 	if browser_history_shortcut(key, modifier) {
 		app.open_browser_history()
+		return
+	}
+	if browser_downloads_shortcut(key, modifier) {
+		app.open_browser_downloads()
 		return
 	}
 	if app.handle_browser_history_key(key, modifier) { return }

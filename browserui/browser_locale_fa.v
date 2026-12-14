@@ -13,6 +13,7 @@ const fa_chrome_strings = {
 	'menu.browser':          'مرورگر'
 	'menu.settings':         'تنظیمات…'
 	'menu.history':          'سابقه'
+	'menu.downloads':        'دانلودها'
 	'menu.devtools':         'ابزارهای توسعه‌دهنده'
 	'menu.inspect':          'بازرسی عنصر'
 	'menu.console':          'کنسول جاوااسکریپت'
