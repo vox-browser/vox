@@ -444,6 +444,7 @@ mut:
 	viewport_width                      int
 	viewport_height                     int
 	zoom_levels                         &browsersettings.ZoomLevels = unsafe { nil }
+	site_permissions                    &browsersettings.SitePermissions = unsafe { nil }
 	overlay_scrollbars                  BrowserOverlayScrollbars
 	native_gradient_storage             NativeGradientStorage
 	chromium_msaa_storage               ChromiumMSAAStorage
@@ -8838,6 +8839,7 @@ fn run_browser(arguments []string) {
 	}
 	css.enable_compiled_stylesheets(os.join_path(os.dir(browsersettings.default_path()), 'compiled-css'))
 	adblock.enable_persistent_decisions(os.join_path(os.dir(browsersettings.default_path()), 'adblock-decisions'))
+	apply_tracking_protection_settings()
 	browsercookies.initialize(os.join_path(os.dir(browsersettings.default_path()), 'cookies.json')) or {
 		eprintln('Vox: could not load cookies: ${err.msg()}')
 		exit(1)
@@ -8969,6 +8971,7 @@ fn run_browser(arguments []string) {
 	main_checkpoint = debug_timing_checkpoint('startup_browser_state', main_checkpoint)
 	if !options.headless_smoke && !options.headless_layout_tree {
 		app.initialize_browser_zoom()
+		app.initialize_browser_permissions()
 		app.initialize_browser_history()
 		app.initialize_browser_bookmarks()
 	}

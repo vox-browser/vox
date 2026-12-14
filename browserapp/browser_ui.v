@@ -37,6 +37,8 @@ mut:
 	find_bar        ?browserui.FindBar
 	find_focus_pending bool
 	address_dropdown ?browserui.AddressDropdown
+	// A pending site permission request shown in the chrome.
+	permission_prompt ?SitePermissionPrompt
 	// The next address edit came from a deletion, cut, paste or undo.
 	address_inline_blocked bool
 	devtools_panel  &devtools.DevTools = unsafe { nil }
@@ -98,6 +100,7 @@ fn (mut app BrowserApp) dismiss_browser_popup() {
 	state.tab_title_editor = none
 	state.tab_title_focus_pending = false
 	state.popup = none
+	state.permission_prompt = none
 	state.version++
 }
 
