@@ -25,6 +25,10 @@ pub:
 	// Preferred UI languages, most preferred first (e.g. `fa, en`). Empty
 	// follows the system language; unknown codes fall back to English.
 	languages string
+	// Startup controls what a new window opens. 'continue' restores the saved
+	// tab set only when the previous run left a crash marker behind.
+	startup_mode  string
+	startup_pages string
 }
 
 @[heap]
@@ -63,6 +67,42 @@ pub fn default_path() string {
 	}
 }
 
+pub enum StartupMode {
+	new_tab
+	continue_where_left_off
+	specific_pages
+}
+
+// startup_mode_from_setting maps the persisted value onto the known modes. An
+// unknown or absent value opens a new tab, so an older profile keeps working.
+pub fn startup_mode_from_setting(value string) StartupMode {
+	return match value {
+		'continue' { StartupMode.continue_where_left_off }
+		'specific-pages' { StartupMode.specific_pages }
+		else { StartupMode.new_tab }
+	}
+}
+
+pub fn startup_mode_setting(mode StartupMode) string {
+	return match mode {
+		.new_tab { 'new-tab' }
+		.continue_where_left_off { 'continue' }
+		.specific_pages { 'specific-pages' }
+	}
+}
+
+// normalize_startup_pages accepts one page per line or comma-separated pages,
+// drops empty entries and keeps the first occurrence of a duplicate.
+pub fn normalize_startup_pages(input string) string {
+	mut pages := []string{}
+	for entry in input.split_any('\r\n,') {
+		page := entry.trim_space()
+		if page == '' || page in pages { continue }
+		pages << page
+	}
+	return pages.join('\n')
+}
+
 pub fn (proxy Proxy) normalized() !Proxy {
 	if proxy.javascript_engine !in ['javascriptcore','libjs'] {
 		return error('Select JavaScriptCore or LibJS as the JavaScript engine.')
@@ -71,8 +111,10 @@ pub fn (proxy Proxy) normalized() !Proxy {
 	port := proxy.port.trim_space()
 	sites := proxy.sites.trim_space()
 	languages := normalize_preferred_languages(proxy.languages)!
+	startup_mode := startup_mode_setting(startup_mode_from_setting(proxy.startup_mode))
+	startup_pages := normalize_startup_pages(proxy.startup_pages)
 	if !proxy.enabled {
-		return Proxy{ ...proxy, host: host, port: port, sites: sites, languages: languages }
+		return Proxy{ ...proxy, host: host, port: port, sites: sites, languages: languages, startup_mode: startup_mode, startup_pages: startup_pages }
 	}
 	if host == '' || host.bytes().any(it <= 32 || it == 127)
 		|| host.contains_any('/\\?#@') {
@@ -95,7 +137,7 @@ pub fn (proxy Proxy) normalized() !Proxy {
 	if parsed.hostname().contains(':') && !valid_ipv6_host(parsed.hostname()) {
 		return error('Enter a valid proxy hostname or IP address.')
 	}
-	return Proxy{ ...proxy, host: parsed.hostname(), port: port.int().str(), sites: normalize_proxy_sites(sites)!, languages: languages }
+	return Proxy{ ...proxy, host: parsed.hostname(), port: port.int().str(), sites: normalize_proxy_sites(sites)!, languages: languages, startup_mode: startup_mode, startup_pages: startup_pages }
 }
 
 // normalize_preferred_languages canonicalizes a comma-separated BCP47 list
