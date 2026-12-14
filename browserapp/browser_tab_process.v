@@ -258,6 +258,7 @@ fn (mut app BrowserApp) activate_process_tab(action string) {
 		}
 		'tab-last' { session.select(count - 1, frame) or { eprintln(err) } }
 		'tab-close' { app.close_process_tab(selected) }
+		'tab-reopen' { app.reopen_closed_browser_tab() }
 		else {
 			if action.starts_with('tab-open:') || action.starts_with('tab-open-background:') {
 				app.open_process_tab(action.all_after(':'), action.starts_with('tab-open-background:'))
@@ -287,6 +288,8 @@ fn (mut app BrowserApp) close_process_tab(index int) {
 		if app.tabs.session.state.tabs.len > 1 { app.tabs.close_after_replacement = true }
 		return
 	}
+	closed := app.tabs.session.state.tabs[index]
+	app.remember_closed_browser_tab(closed.url, closed.title)
 	app.tabs.session.close(index, process_tab_window_frame()) or { eprintln(err) }
 }
 

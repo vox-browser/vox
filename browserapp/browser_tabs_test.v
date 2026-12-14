@@ -301,6 +301,22 @@ fn test_tab_close_disposes_only_its_owner_and_last_tab_becomes_blank() {
 	assert app.tabs.selected == 0
 }
 
+fn test_tab_close_remembers_address_and_reopen_restores_it() {
+	mut app := browser_tabs_test_app()
+	defer { browser_tabs_test_cleanup(mut app) }
+	app.activate_tab_chrome('tab-new')
+	assert app.tabs.pages.len == 2
+	app.activate_tab_chrome('tab-close')
+	assert app.tabs.pages.len == 1
+	assert app.tabs.recently_closed.len == 1
+	app.activate_tab_chrome('tab-reopen')
+	assert app.tabs.recently_closed.len == 0
+	assert app.tabs.pages.len == 2
+	// Nothing left to reopen: the action is a no-op.
+	app.activate_tab_chrome('tab-reopen')
+	assert app.tabs.pages.len == 2
+}
+
 fn test_tab_actions_wait_until_reentrant_navigation_finishes() {
 	mut app := browser_tabs_test_app()
 	defer { browser_tabs_test_cleanup(mut app) }
