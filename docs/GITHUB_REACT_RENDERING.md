@@ -893,3 +893,49 @@ default GC and `-gc none`. The referrer assertions passed in both modes,
 but the document state file exited 1 in both on the initial document
 state and domain setter assertions. Commands and guard exits are in the
 local 1509 receipt above.
+
+### URI encoding and RegExp flags, December 14
+
+`df546b195` validates UTF-16 while sizing the encoded URI and avoids
+per-character allocations. `96769e976` checks the receiver, prototype and
+all eight getter identities before reading the internal RegExp flags.
+The shared dirty parallel production build (33 C units, V `-prod`) was
+`d95e473ffc4004b8e1a48c3dcc2bdadf6addfc9977e89effd3e15484c28d0d5a`.
+A separate fresh-profile replay recorded LibJS generation 1039, no
+JavaScriptCore context, persistent native cache enabled with zero hits,
+762 encodeURIComponent calls and 35,794 guarded reads of 35,794 flags calls.
+
+The 2× launch-to-PNG comparisons used the archive and readiness selector
+above. Each row disabled one change on the same executable. The default
+ran first in pairs one and three. Times are rounded to milliseconds.
+
+| Disabled in control | Default | Control | Default median | Control median |
+| --- | --- | --- | ---: | ---: |
+| `VOX_LIBJS_RETAIN_URI_ENCODER=1` | 5140, 4925, 4913 | 5118, 5020, 5131 | 4925 | 5118 |
+| `VOX_LIBJS_INDIVIDUAL_FLAG_READS=1` | 4553, 5210, 4832 | 4850, 4912, 4739 | 4832 | 4850 |
+
+All twelve PNGs matched the 2× hash above. Browser and guard exits were
+zero. Median observed process-tree instruction counts in billions were
+34.343 versus 36.111 for URI encoding and 34.205 versus 35.086 for flags.
+These are sampled lower bounds. One-minute load ranged from 95 to 104 on
+18 logical CPUs. URI encoding won two pairs and flags won one. The small
+timing differences are inconclusive.
+
+The 1× launch diagnostic with one second of settling recorded 5728 ms for
+Vox through PNG, audit and exit and 2856 ms for Brave through CDP PNG
+delivery before audit and exit. Observed counts were 36,200,648,616 and
+20,853,410,388. Both browsers exited zero and passed the text checks.
+The original references still differed at 62,776 and 76,857 pixels
+respectively. The driver and guard exited 1. This failed pair cannot
+establish a speed comparison. A separate layout trace showed two rebuilds
+during offsetWidth, including ten elements changing from flex to none.
+
+The live check used an empty profile and HTTP cache. LibJS generation 874
+loaded 80 modules with zero native errors and no JavaScriptCore context.
+It found 35 rows, latest commit, README and 54 commit links. Browser and
+guard exited zero. The screenshot suite passed 8 of 11 with the same three
+failures and counts as above. V 0.5.3 `4f0af06` passed the URI and flag
+tests with default GC, `-gc none` and `-prealloc -gc none`. The AST corpus
+exited 1 with 99 of 100 passing due to the existing missing constructor
+marker in classes.js. Commands, pins and guard records are local in
+`docs/performance/github-libjs-20261214-1533.json`.
