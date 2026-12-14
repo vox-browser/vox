@@ -1691,3 +1691,53 @@ ordered-list and text-decorations. Commands, pins, diagnostic counters,
 measurements and guard reports are local in
 `docs/performance/github-libjs-20261214-1828.json` and
 `docs/performance/github-libjs-20261214-1833.json`.
+
+### Grouped UTF-16 checks, December 14
+
+An executable change invalidated the first sample setup before launch.
+After repinning, a 1 ms sample found seven array accessor samples under
+the direct ASCII conversion. The V 0.5.3 `4f0af06` production C showed
+`array_get` calls in both element loops. `fce99898d` checks eight units
+at a time, checks the tail and narrows directly into owned storage.
+Both loops now compile to direct loads. Wide inputs retain the existing
+Unicode and WTF-8 paths.
+
+The shared dirty V `-prod` build used 33 parallel C units and SHA-256
+`2c63266a2d370fdc29c8e30ae569a2c25231d9e881e46ef17b9cfa15fdb49a7a`.
+Separate diagnostics confirmed each implementation on a 79-unit string.
+Both traces had one offsetWidth layout pass. The candidate recorded
+LibJS generation 1019 with no JavaScriptCore context and zero persistent
+native cache hits.
+
+Seven alternating pairs used the frozen windowed 1024×768 2×
+launch-to-PNG workload, default first in odd pairs and
+`VOX_LIBJS_SCALAR_ASCII_CONVERSION=1` for controls. All 14 fresh runs
+matched the earlier 2× hash. Browser and guard exits were zero.
+
+| Conversion | Times (ms) | Median ms | Median observed instructions | Requests |
+| --- | --- | ---: | ---: | --- |
+| Grouped | 3419, 3286, 3402, 3132, 3382, 3032, 2783 | 3286 | 32,881,778,633 | 159 each |
+| Scalar | 3249, 3450, 3497, 3133, 3604, 3306, 2841 | 3306 | 32,949,180,271 | 163 in pair 3, otherwise 159 |
+
+The default lost pair 1 and won the other six. Median time fell 0.61%
+and median observed instructions fell 0.20%. The timing spread and
+different request counts limit attribution. Load ranged from 11.0 to
+12.9 on 18 logical CPUs.
+
+The separate 1× diagnostic took 3988 ms for Vox through audit and exit
+and 2545 ms for Brave through CDP PNG delivery before audit and exit.
+Observed instruction lower bounds were 31,972,582,906 and 20,896,197,834.
+Brave lacked a final root sample. Both exited zero and passed content
+checks. The unchanged references differed by 62,776 pixels for Vox and
+76,857 for Brave. Driver and guard exited 1. This pair cannot qualify.
+
+Live GitHub with a fresh profile and HTTP cache recorded LibJS generation
+876, 80 modules, zero persistent native cache hits, no JavaScriptCore
+context and no reported errors. The audit found 35 rows, latest commit,
+README and 54 commit links. Browser and guard exited zero. The ASCII
+suite passed with default GC, `-gc none`, `-prealloc -gc none` and the
+scalar control with `-gc none`. The AST corpus exited 1 with 99 of 100
+passing and the existing classes.js mismatch. The screenshot suite
+exited 1 with 8 of 11 passing and the same three differences as above.
+Local commands, pins, diagnostic summaries, timings and exits are in
+`docs/performance/github-libjs-20261214-1840.json`.
