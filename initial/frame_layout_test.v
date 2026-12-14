@@ -311,3 +311,38 @@ fn test_deferred_native_rendering_preserves_queued_and_active_opportunities() {
 	client.did_finish_rendering_update()
 	assert !client.has_rendering_opportunity()
 }
+
+fn test_bbc_scripted_font_preparation_preserves_sync_queries_and_window_deadline() {
+	$if !macos { return }
+	for kind in ['capture', 'window', 'other'] {
+		mut app, mut fonts, mut face := initial_capture_font_fixture()
+		defer { app.document.finalize() }
+		mut document := unsafe { &dom.Document(app.document) }
+		address := if kind == 'other' { 'https://www.bbc.com.example/' } else { 'https://www.bbc.com/' }
+		document.set_url(dom.URL{value: address})
+		app.js_runtime = browserjs.Runtime.create()
+		defer { app.js_runtime.close() }
+		if kind == 'window' { app.screenshot_path = '' }
+		app.begin_frame_preparation()
+		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
+		if kind == 'other' || disable_bbc_initial_font_layout {
+			assert !app.initial_layout_pending
+		} else {
+			assert app.initial_layout_pending
+			assert document.layout_root == unsafe { nil }
+			if kind == 'window' {
+				deadline := app.initial_script_layout_deadline_ns
+				assert deadline > 0
+				assert app.initial_layout_waits_for_script(deadline - 1)
+				assert !app.initial_layout_waits_for_script(deadline)
+				app.initial_script_layout_deadline_ns = 1
+			} else {
+				assert document.get_element_by_id('target')?.get_bounding_client_rect().width == 70
+				complete_initial_capture_font(mut fonts, mut face)
+			}
+		}
+		app.finish_frame_preparation()
+		assert !app.initial_layout_pending
+		assert document.layout_is_up_to_date()
+	}
+}

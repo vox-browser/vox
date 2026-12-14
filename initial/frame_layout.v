@@ -7,6 +7,7 @@ import os
 import processmetrics
 import time
 
+const disable_bbc_initial_font_layout = os.getenv('VOX_DISABLE_BBC_INITIAL_FONT_LAYOUT') == '1'
 const disable_initial_script_layout_wait = os.getenv('VOX_DISABLE_INITIAL_SCRIPT_LAYOUT_WAIT') == '1'
 const disable_old_reddit_readiness_layout_wait = os.getenv('VOX_DISABLE_OLD_REDDIT_READINESS_LAYOUT_WAIT') == '1'
 const retain_initial_image_layout_order = os.getenv('VOX_RETAIN_INITIAL_IMAGE_LAYOUT_ORDER') == '1'
@@ -30,6 +31,20 @@ fn (mut app BrowserApp) prepare_initial_layout_and_images(width int, height int)
 	if wait_before_images { app.finish_initial_ready_image_requests() }
 }
 
+// Start BBC's selected faces together before laying out its headline grid.
+// The interactive window gets at most one frame before falling back. Forced
+// geometry queries still enter the ordinary synchronous document hook.
+fn (app &BrowserApp) can_prime_bbc_fonts() bool {
+	$if !macos { return false }
+	if disable_bbc_initial_font_layout || app.js_runtime == unsafe { nil }
+		|| app.ctx == unsafe { nil } || !app.ctx.native_rendering
+		|| app.document == unsafe { nil } || app.document.url.scheme() !in ['http', 'https']
+		|| app.document.url.serialized_host() !in ['bbc.com', 'www.bbc.com'] {
+		return false
+	}
+	return app.history_scroll_restoration == none && app.document.autofocus_candidates().len == 0
+}
+
 // Native capture already waits for fonts before publishing document pixels.
 // Start the selected text faces before geometry, then let their HTML loading
 // tasks settle. A forced geometry query still uses the ordinary layout hook.
@@ -45,7 +60,8 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 			+ ' styles_blocking=${app.document.has_a_style_sheet_that_is_blocking_scripts()}'
 			+ ' autofocus=${app.document.autofocus_candidates().len} restoring_scroll=${app.history_scroll_restoration != none}')
 	}
-	if (!wait_for_readiness && (!native_capture || app.js_runtime != unsafe { nil }))
+	prime_fonts := app.can_prime_bbc_fonts()
+	if (!prime_fonts && !wait_for_readiness && (!native_capture || app.js_runtime != unsafe { nil }))
 		|| app.layout_tree_only
 		|| app.document.layout_root != unsafe { nil } {
 		app.relayout(width, height)
@@ -71,8 +87,7 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 		if wait_for_readiness || (os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1'
 			&& !disable_initial_script_layout_wait && app.document.has_pending_parsing_blocking_script()
 			&& !app.document.has_a_style_sheet_that_is_blocking_scripts()) {
-			app.initial_script_layout_deadline_ns = time.sys_mono_now() + initial_script_layout_budget
-			C.native_wake_browser_after(int(initial_script_layout_budget / time.millisecond))
+			app.arm_initial_layout_deadline()
 		}
 	}
 	if app.initial_script_layout_deadline_ns == 0 {
@@ -81,6 +96,14 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 		if !app.initial_text_fonts_are_loading() {
 			app.relayout(width, height)
 			return
+		}
+		if prime_fonts {
+			if initial_readiness_layout_diagnostics {
+				eprintln('VOX_BBC_INITIAL_FONTS pending before first geometry')
+			}
+			if !native_capture {
+				app.arm_initial_layout_deadline()
+			}
 		}
 	}
 	app.viewport_width = viewport_width
@@ -95,10 +118,18 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 	if app.frame_preparation_depth == 0 { request_browser_frame() }
 }
 
+fn (mut app BrowserApp) arm_initial_layout_deadline() {
+	$if macos {
+		app.initial_script_layout_deadline_ns = time.sys_mono_now() + initial_script_layout_budget
+		C.native_wake_browser_after(int(initial_script_layout_budget / time.millisecond))
+	}
+}
+
 fn (app &BrowserApp) initial_layout_waits_for_script(now i64) bool {
 	return app.initial_layout_pending && now < app.initial_script_layout_deadline_ns
 		&& app.document != unsafe { nil } && app.document.layout_root == unsafe { nil }
-		&& (app.document.has_pending_parsing_blocking_script() || app.old_reddit_initial_readiness_needs_layout())
+		&& (app.document.has_pending_parsing_blocking_script() || app.old_reddit_initial_readiness_needs_layout()
+			|| (app.can_prime_bbc_fonts() && app.initial_text_fonts_are_loading()))
 }
 
 // The listing's ready handlers initialize controls before reading timestamp
