@@ -788,3 +788,29 @@ fn test_the_token_text_keeps_adjacent_texts_apart() {
 	mut unterminated := [CompiledRuleInput{ kind: .source, text: '@x "a' }, CompiledRuleInput{ kind: .source, text: 'b";' }]
 	if _ := compiled_token_text(mut unterminated) { assert false }
 }
+
+fn test_compiled_rule_sources_probe_collisions_and_share_unindexed_blocks() {
+	lists := compiled_test_sources()
+	mut writer := CompiledStylesheetWriter{ address: compiled_stylesheet_address('sources') }
+	writer.reserve(int(sizeof(CompiledStylesheetHeader)))
+	// Force equal hashes and wrap the probe from the final slot to zero.
+	value := u64(7)
+	first := writer.write_sources(lists[0])
+	second := writer.write_sources(lists[1])
+	writer.indexed_lists = [
+		CompiledSourceList{ sources: lists[0], hash: value, address: first },
+		CompiledSourceList{ sources: lists[1], hash: value, address: second },
+	]
+	writer.source_slots = []u32{len: 8}
+	writer.source_slots[7] = 1
+	writer.source_slots[0] = 2
+	size := writer.bytes.len
+	assert writer.sources(own_deferred_property_sources(lists[1]), value) == second
+	assert writer.sources(lists[0], value) == first
+	assert writer.bytes.len == size
+	other := [pack_deferred_property_source('color', 'tan', .no)]
+	extra := writer.sources(other, value)
+	assert extra != first && extra != second
+	assert writer.sources(own_deferred_property_sources(other), value) == extra
+	assert writer.sources(lists[0], value) == first
+}
