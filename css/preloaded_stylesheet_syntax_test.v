@@ -364,3 +364,34 @@ fn test_concurrent_large_preparations_keep_independent_leases_after_workers_exit
 	}
 	assert preloaded_stylesheet_syntax_.large.bytes == 0
 }
+
+fn test_large_preparations_share_the_input_budget_in_either_arrival_order() {
+	if single_staged_sheet { return }
+	large := 'a'.repeat(3 * stylesheet_worker_share)
+	small := 'b'.repeat(stylesheet_worker_share)
+	extra := 'c'.repeat(small_preloaded_stylesheet_source_bytes + 1)
+	for reverse in [false, true] {
+		mut cache := PreloadedStylesheetSyntaxCache{}
+		first := if reverse { small } else { large }
+		second := if reverse { large } else { small }
+		assert cache.begin_large_preparation(first)
+		assert cache.begin_large_preparation(second) == !fixed_stylesheet_worker_budget
+		if fixed_stylesheet_worker_budget { continue }
+		assert !cache.begin_large_preparation(extra)
+		cache.end_large_preparation(small)
+		assert cache.begin_large_preparation(extra)
+		assert !cache.begin_large_preparation(small)
+		cache.end_large_preparation(large)
+		assert cache.begin_large_preparation(small)
+	}
+}
+
+fn test_preparation_rejects_a_single_byte_over_the_shared_limit() {
+	mut cache := PreloadedStylesheetSyntaxCache{}
+	large := 'a'.repeat(3 * stylesheet_worker_share)
+	assert cache.begin_large_preparation(large)
+	assert !cache.begin_large_preparation('b'.repeat(stylesheet_worker_share + 1))
+	cache.end_large_preparation(large)
+	assert cache.begin_large_preparation('c'.repeat(concurrent_stylesheet_max_bytes + 1))
+	assert !cache.begin_large_preparation(large)
+}

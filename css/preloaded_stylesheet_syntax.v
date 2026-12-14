@@ -21,7 +21,9 @@ const large_preloaded_stylesheet_source_bytes = 8 * 1024 * 1024
 const large_preloaded_stylesheet_arena_bytes = 384 * 1024 * 1024
 const preloaded_stylesheet_syntax_slots = 8
 const large_stylesheet_workers = 4
-const concurrent_stylesheet_max_bytes = 512 * 1024
+const fixed_stylesheet_worker_budget = os.getenv('VOX_FIXED_STYLESHEET_WORKER_BUDGET') == '1'
+const stylesheet_worker_share = 512 * 1024
+const concurrent_stylesheet_max_bytes = large_stylesheet_workers * stylesheet_worker_share
 const single_staged_sheet = os.getenv('VOX_SINGLE_STAGED_SHEET') == '1'
 const preloaded_stylesheet_small_budget = 4 * small_preloaded_stylesheet_arena_bytes
 const retain_four_preloaded_stylesheet_slots = os.getenv('VOX_RETAIN_FOUR_PRELOADED_STYLESHEET_SLOTS') == '1'
@@ -287,18 +289,24 @@ fn (sheets &StagedStylesheets) find_lease(lease &PreloadedStylesheetRawLease) in
 	return -1
 }
 
-// Allow a burst of independent sheets on existing fetch workers. Keep
-// multi-megabyte sources exclusive to bound simultaneous parser scratch.
+// Fetch workers can borrow unused input capacity from one another. Limit
+// their combined source bytes to the old four equal shares. A bigger sheet
+// can still run alone. The staging arena limit applies separately.
 fn (mut cache PreloadedStylesheetSyntaxCache) begin_large_preparation(text string) bool {
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
 	if cache.large.find(text) >= 0 { return false }
 	mut free := -1
+	mut total := text.len
 	for i, active in cache.preparing {
 		if active == '' {
 			free = i
-		} else if single_staged_sheet || text.len > concurrent_stylesheet_max_bytes
-			|| active.len > concurrent_stylesheet_max_bytes || active == text {
+			continue
+		}
+		total += active.len
+		if single_staged_sheet || active == text || total > concurrent_stylesheet_max_bytes
+			|| (fixed_stylesheet_worker_budget && (active.len > stylesheet_worker_share
+			|| text.len > stylesheet_worker_share)) {
 			return false
 		}
 	}
