@@ -2653,3 +2653,77 @@ exited 1 with 8/11 passing and the same inline-node, ordered-list and
 text-decorations differences of 6106, 2345 and 9976 pixels. Local
 commands, pins, measurements and exits are in
 `docs/performance/github-libjs-20261214-2146.json`.
+
+### 2026-12-14 · Concurrent stylesheet preparation
+
+`e95d918e5` lets existing fetch workers prepare up to four distinct
+responses over 32 KiB and up to 512 KiB concurrently. Larger responses
+retain exclusive preparation. Up to eight results share the existing
+384 MiB large-sheet staging budget. That budget covers retained raw
+syntax, selectors and rule payloads, excluding active parser workspaces
+and results already claimed by a document. Publication checks lease
+identity after every refinement. Evicted storage is released outside
+the mutex. CSSOM conversion and installation stay in document order.
+
+V 0.5.3 `837e39b` passed `css/preloaded_stylesheet_syntax_test.v`
+with `-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+and separate outputs in default GC and `-gc none`. The production
+compiler also passed with `-prealloc -gc none`. Each executable ran
+with both modes under a 3 GiB guard. The worker staging path requires
+macOS preallocation. Five more preallocation runs with diagnostics
+recorded 40 raw publications. All focused builds, executions and guards
+exited zero.
+
+The initial diagnostic on `18999330cec96d4e` consumed one large
+worker result. The new shared build verified at `e95d918e5` used 33
+parallel production C units and executable SHA-256
+`7a3f990f21a587a6701c4c8025f65e75a70418adcf0727d0a7712e605e5d028c`.
+Comparisons below use only this binary. `VOX_SINGLE_STAGED_SHEET=1`
+restored one large preparation and one retained large result.
+
+Separate stage diagnostics recorded six large worker results consumed
+versus one in the control. Both consumed five small results. Main-thread
+CSS parsing excluding nested stages fell from 1,418,697,000 to
+986,299,707 instructions. Including encoding it fell from 1,585,714,535
+to 1,144,178,835. Both executed LibJS (generations 1113 and 1120)
+without JavaScriptCore initialization or persistent native cache hits.
+
+Seven alternating pairs used the frozen GitHub manifest
+`d420582bd13144bc`, the same 33-row and Sponsor readiness check,
+private empty profiles and HTTP caches, retained OS caches and windowed
+LibJS. Candidate ran first on odd pairs. Results from fresh launch
+to 2× PNG with `tools/measure_load_parallelism.py` follow.
+
+| Variant | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Concurrent | 6082, 5621, 5995, 5929, 5921, 5852, 4994 | 5921 | 33714453714 |
+| Single | 6399, 6373, 6066, 6121, 5783, 6113, 5853 | 6113 | 33672618213 |
+
+The median improved by 3.14% with one regression in pair five.
+All 14 processes and the driver and guard exited zero with identical
+PNGs (`f8113a9e15ab444a`). The final candidate replayed 163 requests,
+all others 164. Load ranged from 86.0 to 143.3 on 18 logical CPUs.
+Median main-thread CPU time fell from 4141 to 4126 ms, while other
+thread CPU time rose from 1514 to 1603 ms. Median process CPU time rose
+from 5661 to 5694 ms and median root peak footprint from 951 to 957 MiB.
+The stage evidence shows less parsing on the main thread. The contended
+host and varying request count limit attribution of the elapsed-time gain.
+
+The 1× seven-pair comparison with a one-second settle stopped during
+the first Brave shutdown. Vox through document audit and exit took
+5996 ms and 32,451,751,261 observed instructions. Brave through CDP PNG
+delivery before audit and exit took 3663 ms and 21,526,328,067. These
+process-tree counts are lower bounds with zero and four missing final
+samples respectively. Both content checks passed, including a separate
+check of the retained Brave audit. Unchanged references differed by
+62,776 and 76,857 pixels respectively. Vox exited zero. Brave exited 2
+after 10.30 seconds of shutdown without a forced stop. The driver exited
+1 and guard exited 125 with remaining children. No acceptance.
+
+Live GitHub with a fresh profile and HTTP cache ran LibJS generation
+1015 with 80 modules, no JavaScriptCore context, zero native cache hits
+and no reported errors. The audit found 35 rows, 56 commit links, latest
+commit and README. Browser and guard exited zero. Smoke exited 1 with
+8/11 passing and unchanged inline-node, ordered-list and text-decorations
+differences of 6106, 2345 and 9976 pixels. Commands, input pins and
+results are in local `docs/performance/github-libjs-20261214-2207.json`.
