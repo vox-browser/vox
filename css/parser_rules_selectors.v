@@ -5100,7 +5100,19 @@ fn substitute_arbitrary_substitution_functions_step_2_into(element ?dom.Abstract
 					continue
 				}
 
-				result := if maybe_function_id == .var_ || maybe_function_id == .inherit {
+				// A lone custom-property ident has no fallback or nested name.
+				// Keep the same scope, cycle guards and expansion checks as the parser.
+				result := if maybe_function_id == .var_ && !disable_direct_var_lookup
+					&& element != none && early_result.len == 1 && early_result[0].is(.ident)
+					&& is_a_custom_property_name_string(early_result[0].token().ident()) {
+					if leaf_substitution_diagnostics {
+						eprintln('Vox substitution: direct var lookup')
+					}
+					computed_custom_property_tokens_for_substitution(element,
+						early_result[0].token().ident(), mut guarded_contexts) or {
+						arbitrary_substitution_guaranteed_invalid_value()
+					}
+				} else if maybe_function_id == .var_ || maybe_function_id == .inherit {
 					// The arguments are only read during this immediate call. Keep
 					// public grammar results owned, but avoid private span clones.
 					argument_values := parse_substitution_name_argument_spans(early_result) or {

@@ -124,3 +124,32 @@ fn test_substitution_name_borrowing_keeps_dynamic_names_and_function_local_owner
 	assert contexts.function_local_scopes[0] == scope
 	assert contexts.contexts.len == 0
 }
+
+fn test_direct_var_lookup_keeps_scope_case_and_fallback_semantics() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	target := document.create_element('div')!
+	element := dom.AbstractElement.new(target, none)
+	scope := &FunctionLocalScope{
+		function_identity: 7
+		values: {'--Color': FunctionLocalValue{tokens: parse_component_values_for_value_logic('red')}}
+	}
+	mut contexts := GuardedSubstitutionContexts{function_local_scopes: [scope]}
+	for source, expected in {
+		'VAR(--Color)': 'red'
+		'var(--Color,blue)': 'red'
+		'var(--color,blue)': 'blue'
+		'var(--,blue)': 'blue'
+		'var(--Color extra,blue)': 'blue'
+		'var(--missing,var(--Color))': 'red'
+	} {
+		input := parse_component_values_for_value_logic(source)
+		output := substitute_arbitrary_substitution_functions_for_element(element, mut contexts, input, none)
+		assert parser_component_values_original_text(output) == expected
+		assert contexts.contexts.len == 0
+	}
+	missing := substitute_arbitrary_substitution_functions_for_element(element, mut contexts,
+		parse_component_values_for_value_logic('var(--color)'), none)
+	assert contains_guaranteed_invalid_value(missing)
+	assert contexts.contexts.len == 0
+}

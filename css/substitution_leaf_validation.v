@@ -3,6 +3,7 @@ module css
 
 import os
 
+const disable_direct_var_lookup = os.getenv('VOX_DISABLE_DIRECT_VAR_LOOKUP') != ''
 const disable_leaf_substitution_skip = os.getenv('VOX_DISABLE_LEAF_SUBSTITUTION_SKIP') != ''
 const leaf_substitution_diagnostics = os.getenv('VOX_LEAF_SUBSTITUTION_DIAGNOSTICS') != ''
 
