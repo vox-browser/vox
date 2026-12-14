@@ -1293,3 +1293,86 @@ unused allocations and reduced profiled instructions. There is no
 consistent wall-time gain. All 60 candidate crops matched the prior
 Vox reference. Captures, drivers and guards exited zero. This workload
 does not establish live Discord performance or filtering effectiveness.
+
+## Rejecting absent class roots, 2026-12-14
+
+The saved stylesheets contain a single `@scope` root selector consisting
+of one class. The previous diagnostic recorded 77,420 ancestor checks.
+Commit `e05b835b7` consults the existing document class history before
+walking ancestors for a single positive class outside shadow matching.
+Only definite absence can reject the scope. Once the document has seen
+the class or the bounded history fills, ordinary matching applies.
+Compound and relational selectors retain their normal dependency checks.
+
+Guarded tests passed under the staged compiler with
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`
+and arena poisoning for `css/css_scope_matching_test.v`,
+`css/css_scope_invalidation_test.v` and
+`css/document_class_absence_query_test.v`. The matching suite also
+passed with `VOX_RETAIN_SCOPE_CLASS_WALK=1`. It covers class addition,
+removal, case folding and fallback for more complex selectors.
+
+After the worker superseded an earlier build with changed inputs, the
+measured parallel C build at verified dirty HEAD `fce99898d` had
+executable SHA-256
+`2c63266a2d370fdc29c8e30ae569a2c25231d9e881e46ef17b9cfa15fdb49a7a`
+and build inputs
+`79f3d1412b1eb97102edb634dbe333e640a3ccb47fca2dd3a07f1def3f68e7fb`.
+The Chrome, native library and fixture hashes matched the previous
+comparison. Same-binary profiles without per-candidate logging recorded
+the following counts.
+
+| Path in run order | Recursive style instructions | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| Full walk | 2,507,417,383 | 10,475,073,699 |
+| Class check | 2,432,969,157 | 10,367,672,105 |
+| Class check | 2,446,265,872 | 10,396,942,161 |
+| Full walk | 2,503,001,590 | 10,407,486,423 |
+
+Mean counts decreased 2.62% in recursive style updates and 0.56%
+through encoding. Diagnostics were separate from elapsed time trials.
+
+Separate captures with `VOX_TRACE_SCOPE_CLASS_WALK=1` and
+`VOX_TRACE_SCOPE_HAS_CACHE=1` confirmed 77,420 ancestor checks in the
+control. The class check rejected 3,186 whole searches and left 1,845
+individual candidate checks. The first 12 uninstrumented pairs alternated
+order starting with full walks. Load was 12.01–13.60 on 18 logical CPUs.
+Times are launch through PNG write in milliseconds.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Full walk | 1116, 1087, 1195, 1119, 1207, 1387, 1287, 1340, 1595, 1201, 1332, 1258 | 1232.5 |
+| Class check | 1046, 1039, 1326, 1174, 1229, 1289, 1266, 1207, 1351, 1231, 1381, 1358 | 1248.5 |
+
+Each path won six pairs. The guarded `tools/measure_discord_chat.py`
+run with `--pairs 7 --require-commit e05b835b7` followed at load
+11.53–12.22. The static saved chat used disabled author scripts,
+fresh profiles and browser caches, retained OS caches, unavailable
+loopback SOCKS and a 1280×800 viewport at 1× scale.
+
+| First | Vox ms | Chrome 159.0.8154.6 ms |
+| --- | ---: | ---: |
+| Vox | 1208 | 1267 |
+| Chrome | 1285 | 858 |
+| Vox | 1256 | 845 |
+| Chrome | 1322 | 923 |
+| Vox | 1332 | 916 |
+| Chrome | 1208 | 860 |
+| Vox | 1231 | 735 |
+| Median | 1256 | 860 |
+
+Chrome won six pairs, with 723 sheets and 20 message bodies in every
+capture and three distinct PNG hashes. A second batch of alternating
+same-binary pairs started with the class check at load 10.18–11.13.
+
+| Path | Times in pair order | Median |
+| --- | --- | ---: |
+| Full walk | 1175, 1143, 1185, 1351, 1319, 1242, 1218, 1115, 958, 1031, 1052, 1115 | 1159 |
+| Class check | 1101, 1167, 1144, 1235, 1181, 1113, 1093, 1053, 901, 822, 861, 1112 | 1106.5 |
+
+The class check won 11 pairs here and 17 of 24 overall. The median
+paired saving was 59.5 ms and the mean was 56.17 ms, with a largest
+regression of 131 ms. The batches differed substantially, so the
+elapsed gain remains uncertain. All 61 Vox crops matched the previous
+Vox reference. Browser, driver and guard exits were zero. These results
+do not establish live Discord performance or filtering effectiveness.
