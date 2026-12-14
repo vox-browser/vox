@@ -1984,3 +1984,56 @@ The mixed results do not establish an overall speedup. Chrome won all
 seven pairs with 723 sheets, 20 message bodies and four distinct PNGs.
 All 39 Vox crops matched the prior reference. Browser, test, benchmark
 and guard exits were zero.
+
+## Reusing deferred custom-property token storage, 2026-12-14
+
+Three timing captures and a thread profile on the preceding queue build
+showed a single custom-property interval of 307,290,411 instructions.
+Commit `901491665` reuses a token vector and ASCII input tables within
+deferred blocks of at least 32 declarations. Custom values longer than
+256 bytes or requiring Unicode decoding or filtering use the ordinary
+path. The first focused compile failed on a leftover return value.
+After correction the guarded `css/borrowed_token_spelling_test.v` passed
+on both paths and `css/deferred_declarations_test.v` passed by default.
+Tests used arena poisoning and the staged compiler with
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
+
+After a superseded build the parallel C executable at verified dirty
+HEAD `f25ca8e85` had SHA-256
+`067ff7b88c67561eca28209cd619bdbe1cabc899438ecc310b5ce454dd7aab3b`
+and build inputs
+`a830e1147282ace4cff3ea463465bf71a4f875fa27cf72110300f4ae0527e622`.
+Library, Chrome and export hashes were unchanged. A separate
+`VOX_CUSTOM_TOKEN_BUFFER_DIAGNOSTICS=1` capture exercised the path in
+11 blocks containing 6,230 declarations, including a block of 2,828.
+Four profiles with `VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1` each recorded
+3,142 custom-property intervals. Instrumentation adds substantial cost.
+
+| Path in launch order | Largest custom-property interval | Sum of custom-property intervals | Instructions through PNG encoding |
+| --- | ---: | ---: | ---: |
+| Separate | 304074691 | 619362941 | 14146175306 |
+| Reuse | 270581515 | 584353465 | 14251796361 |
+| Reuse | 271880842 | 587029052 | 14148452504 |
+| Separate | 306118050 | 620831094 | 14147698709 |
+
+Guarded uninstrumented pairs used the capture helper from
+`tools/measure_discord_chat.py` with identity checks around every launch.
+Times cover launch through PNG modification for the static local export,
+disabled author scripts, unavailable loopback SOCKS, fresh profiles and
+browser caches, retained OS caches and 1280×800 at 1×. Order alternated
+starting with `VOX_SEPARATE_CUSTOM_TOKEN_BUFFERS=1` and then Vox.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Separate | 3313, 2497, 2681, 3312, 1862, 1683, 2156, 2601, 2399, 2396, 1789, 1882 | 2397.5 |
+| Reuse | 2923, 2743, 3266, 2336, 2027, 2108, 1974, 1962, 2111, 2286, 1860, 2342 | 2198.5 |
+| Vox | 2258, 2476, 1910, 2145, 1919, 2294, 3121 | 2258 |
+| Chrome 159.0.8154.6 | 2661, 1527, 1563, 1813, 1662, 1880, 1774 | 1774 |
+
+Reuse won six pairs with median paired saving 19.5 ms, mean saving
+52.75 ms and worst regression 585 ms. One-minute load on 18 logical CPUs
+ranged from 102.99 to 125.42 and 104.27 to 130.48 respectively. The
+smaller custom-property interval did not establish a consistent overall
+speedup. Chrome won six pairs with 723 sheets, 20 message bodies and
+four distinct PNGs. All 40 Vox document crops matched the prior reference.
+Browser, benchmark and benchmark guard exits were zero.
