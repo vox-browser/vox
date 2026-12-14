@@ -2312,3 +2312,53 @@ and parser tests disagree with the current non-strict ASCII domain
 behavior. The input buffer reuse test expects different replacement
 characters for malformed input. The standalone staged parser test also
 failed on both paths at the xn--a assertion.
+
+## Sharing repeated SVG path geometry
+
+A guarded macOS sample reached SVG layout and number parsing. The export
+contained 324 path attributes with 77 distinct spellings. Change
+`8da002c2a` indexes up to 512 immutable, document-owned geometries by
+computed path text of at most 8192 bytes during a layout pass. Stroke and
+transform handling remain per box. Guarded
+`layout/svg_path_geometry_cache_test.v` passed on both paths with arena
+poisoning and the staged V compiler using
+`-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap -cc clang`.
+
+The parallel C build at verified dirty HEAD `df1a66483` had SHA-256
+`2c38aff03ea8e5bef15feb7eedaefd8e41968bf84d969e3ee75ab17dba39b891`
+and build inputs
+`96f127cd0e9e5ba490f458a9fe838d2ce6c3c98b01ddf8b68e97e64bf00096ea`.
+Library, Chrome and export hashes were unchanged. A separate
+`VOX_TRACE_SHARED_SVG_GEOMETRY=1` capture recorded 111 hits covering
+36,548 bytes of computed path text. Four instruction profiles each
+included ten absolute positioning intervals.
+
+| Launch order | Largest positioning interval | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| Separate | 835046332 | 9865816109 |
+| Shared | 824319877 | 9897612077 |
+| Shared | 826925268 | 9866808328 |
+| Separate | 834979718 | 9893701346 |
+
+The guarded capture helper in `tools/measure_discord_chat.py` verified
+identities around every fresh launch. Uninstrumented times cover launch
+through PNG modification for the static export, disabled author scripts,
+unavailable loopback SOCKS, fresh profiles and browser caches, retained
+OS caches and a 1280×800 document at 1×. Pairs alternated order starting
+with `VOX_SEPARATE_SVG_GEOMETRY=1` against sharing, then Vox against Chrome.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Separate | 5026, 4156, 4260, 7009, 6329, 5452, 5753, 6201, 5645, 4678, 5414, 6201 | 5548.5 |
+| Shared | 5066, 4998, 5078, 5812, 5856, 6107, 5121, 5116, 7040, 5283, 4604, 5824 | 5202 |
+| Vox | 5154, 4506, 3916, 5004, 5401, 3896, 3778 | 4506 |
+| Chrome 159.0.8154.6 | 3283, 3231, 2235, 2089, 2538, 2704, 2455 | 2538 |
+
+Sharing won six pairs with median paired saving 168.5 ms, mean saving
+18.25 ms and worst regression 1395 ms. One-minute loads on 18 logical
+CPUs ranged from 105.53 to 139.65 and 118.23 to 178.90 respectively.
+The reduction in positioning work did not establish a consistent launch
+gain. Chrome won all seven pairs with 723 sheets, 20 message bodies and
+five distinct PNGs. All 38 Vox document crops including two initial
+diagnostics matched the previous reference. Browser, sampler, test,
+benchmark and guard exits were zero.
