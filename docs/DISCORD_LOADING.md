@@ -2191,3 +2191,59 @@ After making the fixture independent, guarded `layout/special_boxes_test.v`
 passed on both paths and `layout/grid_definite_aspect_ratio_test.v`
 passed with the shortcut, using the staged V flags above with arena poisoning.
 The special boxes tests also passed after restoring the original implementation.
+
+## Earlier generated content check (withdrawn)
+
+The saved chat on the prior build had 5,630 content misses in 5,906
+generated pseudo-element checks. Experiment `2258211f0` checked for
+missing content before entering style construction for absent before/after
+records during top-down recomputation. This lost 19 of 24 launch pairs.
+The original check was restored and the class-change regression test kept.
+
+The parallel C production build at verified dirty HEAD `2258211f0` had
+SHA-256 `2487c12c83b8974025466ffe613c6a93566d044d840839d377ecf11d9c814567`
+and build inputs
+`a80ba06a9e999d816fbcc7da2bf26123cd70c8ee6b1fb1766f0c445f6807890c`.
+Library, Chrome and fixture hashes were unchanged. A separate
+`VOX_TRACE_EARLY_PSEUDO_CONTENT=1` capture recorded 5,630 skips.
+With `VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1` the early check recorded
+3,416 style construction calls versus 9,046 for the late check. Removing
+those calls also removes their tracing cost. Four profiles without
+per-call tracing showed little difference across 13 recursive updates.
+
+| Path in launch order | Sum of recursive update instructions | Instructions through PNG encoding |
+| --- | ---: | ---: |
+| Late | 2332605120 | 10106656872 |
+| Early | 2331162284 | 10161106674 |
+| Early | 2345485050 | 10230968980 |
+| Late | 2346427667 | 10221045646 |
+
+The guarded `tools/measure_discord_chat.py` capture helper verified
+identities around every fresh launch. Uninstrumented times cover launch
+through PNG modification on the static export with author scripts disabled,
+unavailable loopback SOCKS, fresh profiles and browser caches, retained OS
+caches and a 1280×800 document at 1×. Pairs alternated order starting
+with `VOX_RETAIN_LATE_PSEUDO_CONTENT_CHECK=1`, then Vox against Chrome,
+then a follow-up starting with the early check on the same build.
+
+| Path | Milliseconds in pair order | Median |
+| --- | --- | ---: |
+| Late | 2152, 2246, 2223, 2383, 2508, 2082, 2538, 2076, 2343, 2388, 2629, 2224 | 2294.5 |
+| Early | 2006, 2254, 2496, 2913, 2213, 2236, 3060, 2852, 2717, 2466, 2526, 2294 | 2481 |
+| Experimental Vox | 3401, 2938, 2377, 2583, 2220, 2780, 2480 | 2583 |
+| Chrome 159.0.8154.6 | 2633, 1586, 1503, 1354, 1860, 1568, 1573 | 1573 |
+| Early follow-up | 3286, 2420, 2574, 2618, 2167, 2628, 2316, 2177, 2117, 2074, 2257, 1830 | 2286.5 |
+| Late follow-up | 3239, 2099, 2226, 2321, 1881, 2071, 2087, 2096, 2136, 1927, 1949, 2219 | 2097.5 |
+
+Median paired regressions were 116 and 257.5 ms, worst 776 and 557 ms.
+One-minute loads on 18 logical CPUs ranged from 90.26 to 116.24,
+106.05 to 128.64 and 100.20 to 110.26 respectively. Host contention
+limits attribution. Chrome won all seven pairs with 723 sheets, 20 message
+bodies and three distinct PNGs. All 64 Vox document crops including two
+initial diagnostics matched the previous reference. Browser, benchmark
+and guard exits were zero.
+
+Guarded `css/generated_pseudo_content_candidates_test.v` passed on both
+paths and after restoration. `css/generated_pseudo_content_preflight_test.v`
+also passed with the early check. Tests used the staged V flags above
+and arena poisoning.
