@@ -14,6 +14,7 @@ import highresolutiontime
 import indexeddb
 import libjs
 import math
+import os
 import platform
 import processmetrics
 import time
@@ -602,13 +603,41 @@ pub fn (mut event_loop EventLoop) run_upon_reaching_step_1(steps fn()) {
 	event_loop.reached_step_1_tasks << Task.create(.unspecified, none, steps)
 }
 
+const disable_font_task_batching = os.getenv('VOX_DISABLE_FONT_TASK_BATCHING') == '1'
+
+// Several faces can finish together. Returning to native drawing between
+// their queued tasks forces intermediate layouts with partially updated
+// metrics. Give adjacent font tasks a bounded share of one host wakeup.
+// Each still gets its own HTML turn, including the microtask checkpoint.
+fn (mut event_loop EventLoop) process_timer_turns() {
+	if disable_font_task_batching || event_loop.type_ != .window
+		|| !event_loop.font_task_at_front() {
+		event_loop.process()
+		return
+	}
+	deadline := time.sys_mono_now() + 4 * time.millisecond
+	event_loop.process()
+	for _ in 1 .. 16 {
+		if !event_loop.scheduled || !event_loop.font_task_at_front()
+			|| time.sys_mono_now() >= deadline { break }
+		event_loop.process()
+	}
+}
+
+fn (event_loop &EventLoop) font_task_at_front() bool {
+	if event_loop.execution_paused || event_loop.reached_step_1_tasks.len != 0
+		|| event_loop.task_queue_.tasks.len == 0 { return false }
+	task := event_loop.task_queue_.tasks[0]
+	return task.source == .font_loading && task.is_runnable()
+}
+
 pub fn (mut event_loop EventLoop) schedule() {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	event_loop.scheduled = true
 	if event_loop.system_event_loop_timer_ == none {
 		event_loop.system_event_loop_timer_ = platform.Timer.create_single_shot(0, fn [mut event_loop] () {
-			event_loop.process()
+			event_loop.process_timer_turns()
 		})
 	}
 	mut timer := event_loop.system_event_loop_timer_ or { return }
