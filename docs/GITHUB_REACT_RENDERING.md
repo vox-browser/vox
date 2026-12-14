@@ -1446,3 +1446,49 @@ The screenshot suite exited 1 with 8 of 11 passing and unchanged
 inline-node, ordered-list and text-decorations differences. Local
 commands, pins, measurements and guard records are in
 `docs/performance/github-libjs-20261214-1751.json`.
+
+### Single type selector experiment, December 14
+
+Removed the shortcut in `3e7d4e93c` after both medians regressed. The
+shared dirty parallel V `-prod` build used 33 C units and SHA-256
+`0a7eff7fc400530ce1ca7559e7f567fd8b091ed07724190aa1f11696173c226a`.
+A separate replay confirmed LibJS generation 1060 with zero persistent
+cache hits and no JavaScriptCore context. The shortcut handled at least
+16,384 element matches and 512 descendant checks. The offsetWidth read
+took one layout pass in that trace and two in the disabled control.
+
+Seven alternating pairs used the same frozen 1024×768 windowed 2×
+launch-to-PNG workload, with the shortcut first in odd pairs and
+`VOX_DISABLE_PLAIN_QUERY_TAGS=1` for controls. All 14 captures matched
+the earlier 2× hash. Browser and guard exits were zero.
+
+| Shortcut | Times (ms) | Median ms | Median observed instructions | Requests |
+| --- | --- | ---: | ---: | --- |
+| Enabled | 3596, 3044, 3735, 3333, 3114, 1974, 2253 | 3114 | 33,549,170,182 | 163, 159, 163, 159, 159, 159, 159 |
+| Disabled | 2960, 2789, 3508, 3005, 3113, 2738, 2392 | 2960 | 33,096,590,055 | 159 in every run |
+
+The shortcut won only the last two pairs. Host load ranged from 12.4
+to 14.7 on 18 logical CPUs. Request and layout variation limit attribution.
+
+The separate 1× diagnostic with the shortcut took 3014 ms for Vox through
+audit and exit and 2221 ms for Brave through CDP PNG delivery before
+audit and exit. Observed instruction lower bounds were 31,651,809,676
+and 21,212,164,241. Brave lacked a final root sample. Both passed content
+checks and exited zero. The original references differed by 62,776 pixels
+for Vox and 76,859 for Brave. Driver and guard exited 1, invalidating
+the comparison.
+
+The live candidate used a fresh profile and HTTP cache. LibJS generation
+879 loaded 80 modules with zero persistent native cache hits, no
+JavaScriptCore context and no reported errors. The audit found 35 rows,
+54 commit links, latest commit and README. Browser and guard exited zero.
+The smoke suite exited 1 with 8 of 11 passing and the same three failures
+as above. These browser checks predate removal of the shortcut.
+
+V 0.5.3 `4f0af06` passed the DOM query tests in both GC modes before
+and after removal. The candidate also passed the document plan and
+LibJS DOM selector suites with `-gc none`. The first rollback test
+omitted the browser selector hook and failed on SVG wildcard namespace
+matching. Installing that hook explicitly fixed the test setup.
+Commands, pins, all attempts and exits are local in
+`docs/performance/github-libjs-20261214-1759.json`.
