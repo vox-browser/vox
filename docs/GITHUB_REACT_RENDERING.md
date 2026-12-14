@@ -2968,3 +2968,78 @@ cache hits and no reported errors. The audit found 35 rows, 56 commit
 links, latest commit and README. Browser and guard exited zero. Smoke
 exited 1 with the same 8/11 passing and identical failure counts as
 above. Evidence is local in `docs/performance/github-libjs-20261214-2324.json`.
+
+### 2026-12-15 · ARM64 LibJS heap section filtering
+
+`23b655383` subdivides each 64 MiB arena pointer filter entry into four
+16 MiB flags using the same 64-byte NEON lookup table. The collector
+still checks the 1 MiB section bitmap on header cache misses and
+validates surviving pointers. `VOX_JS_HEAP_VECTOR_SUBSECTIONS=0`
+restores the old filter. A 17 MiB allocation exercises an interior root
+whose referent starts in a different subdivision.
+
+The prepared V 0.5.3 compiler (SHA-256 `c84f56f453bc5f36`, stock V
+`837e39b`) built the platform js_heap roots, scopes and trigger tests
+with `-memory-limit 10G -enable-globals -cc clang -nocache -prealloc
+-gc none -d vox_js_heap` and the prepared runtime path. The root suite
+passed with the new filter, old filter and serial marking. Scope and
+trigger suites passed with defaults. All compilers, tests and guards
+exited zero. Runtime guards used 3 GiB.
+
+The shared dirty parallel production build at `597bd68b9` had 33 C
+units, matching input digests and executable SHA-256
+`1af8597f9a903cd44fbb36b404b4053b9d6b211c4402d7c8e467bdb5bf3261bd`.
+Separate diagnostics confirmed the switch, LibJS generations 1116
+and 1124, no JavaScriptCore context and zero native cache hits.
+Both offsetWidth reads required two layout passes. At 2600 ms the
+new filter left 244,631 fine section rejections over 337,728,792
+vector root bytes versus 5,091,432 over 708,719,600 bytes for the
+control. These snapshots covered different amounts of work. The
+second dump labeled 1300 followed the 2600 ms dump and cannot establish
+an earlier measurement. Seven versus eight collections took 783,260,546
+versus 992,115,387 main-thread instructions over the diagnostic loads.
+
+Seven alternating pairs used the frozen GitHub manifest
+`d420582bd13144bc`, 33-row and Sponsor readiness, fresh processes,
+private empty profiles and HTTP caches, retained OS caches and windowed
+LibJS. The new filter ran first on odd pairs. Fresh launch through 2×
+PNG with `tools/measure_load_parallelism.py` yielded the following.
+
+| Filter | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| 16 MiB | 5024, 4707, 4765, 4350, 4386, 3339, 3310 | 4386 | 33178693589 |
+| 64 MiB | 4659, 4831, 4469, 5166, 4161, 4305, 3611 | 4469 | 33395180932 |
+
+Median time fell 1.85%, with regressions in pairs 1, 3 and 5.
+Median main-thread CPU fell from 3908 to 3858 ms, process CPU from
+5471 to 5417 ms and root peak footprint from 976 to 974 MiB.
+All browser, driver and guard exits were zero. All 14 PNGs matched
+`f8113a9e15ab444a`. Replays served 163 requests except candidate 7
+at 159 and controls 2–4 at 164. Load ranged from 18.5 to 24.7 on
+18 CPUs. Falling launch times across both modes and the different
+request counts limit attribution of the small median gain.
+
+The seven 1024×768 windowed 1× pairs with one-second settle used
+`tools/github_hydrated_render.py`. Vox ended after document audit
+and exit. Brave ended at CDP PNG delivery before audit and exit.
+
+| Engine | Launch to capture ms | Observed instructions in order | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5379, 4284, 4910, 4291, 4093, 5071, 4186 | 32453196951, 31619197453, 32793155759, 31627149714, 31691663663, 32256347133, 31582467480 | 1, 0, 1, 0, 0, 1, 1 |
+| Brave | 3016, 2816, 2686, 2881, 2855, 2961, 2757 | 21158590273, 21126616874, 20583546227, 20871647976, 20939529511, 21086330120, 20723484720 | 2, 2, 0, 1, 1, 2, 3 |
+
+Medians were 4291 and 2855 ms and 31,691,663,663 and 20,939,529,511
+observed instructions respectively. Process-tree counts are lower
+bounds. Highest observed Vox over lowest observed Brave was 1.593,
+with no Vox upper bound. Load ranged from 16.9 to 27.7. All content
+audits passed and every browser exited zero. Each Vox capture differed
+from its unchanged reference by 62,776 pixels and each Brave capture
+by 76,857. Driver and guard exited 1. No acceptance.
+
+Live GitHub with private empty profile and HTTP cache reached LibJS
+generation 1003 with 81 modules, no JavaScriptCore context, zero native
+cache hits and no reported errors. The audit found 35 rows, 56 commit
+links, latest commit and README. Browser and guard exited zero. Smoke
+exited 1 with 8/11 passing and the same inline-node, ordered-list and
+text-decorations differences of 6106, 2345 and 9976 pixels. Commands,
+pins and results are local in `docs/performance/github-libjs-20261214-2352.json`.
