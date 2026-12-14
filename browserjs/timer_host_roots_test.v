@@ -87,3 +87,29 @@ globalThis.intervalRootTimer=setInterval(function(payload){
 	assert scope.reported_errors().len == 0
 	assert runtime.evaluate_host('intervalRootCalls')! == '32'
 }
+
+fn test_timer_empty_arguments_preserve_receiver_and_explicit_nullish_arguments() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	baseline := runtime.protected_values_.len
+	runtime.evaluate_host(r'
+globalThis.timerArgumentsSeen = [];
+function recordTimerArguments() {
+  timerArgumentsSeen.push([this === globalThis, arguments.length, arguments[0] === null, arguments[0] === undefined].join("/"));
+}
+setTimeout(recordTimerArguments);
+globalThis.intervalHandle = setInterval(function() {
+  clearInterval(intervalHandle);
+  recordTimerArguments.call(this);
+}, 60000);
+setTimeout(recordTimerArguments, 60000, null);
+setTimeout(recordTimerArguments, 60000, undefined);
+')!
+	scope.run_all_timers()
+	assert runtime.evaluate_host('timerArgumentsSeen.sort().join(",")')! == 'true/0/false/true,true/0/false/true,true/1/false/true,true/1/true/false'
+	assert runtime.protected_values_.len == baseline
+	assert host.ids.len == 0
+}

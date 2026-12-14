@@ -3,10 +3,14 @@ module browserjs
 
 import dom
 import html
+import os
 import platform
 import trustedtypes
 import webidl
 
+const retain_timer_argument_arrays = os.getenv('VOX_RETAIN_TIMER_ARGUMENT_ARRAYS') == '1'
+const timer_argument_diagnostics = os.getenv('VOX_TIMER_ARGUMENT_DIAGNOSTICS') == '1'
+__global empty_timer_arguments_reported bool
 
 __global timer_host_bindings_ = map[voidptr]&TimerHost{}
 __global timer_scope_bindings_ = map[voidptr]&TimerHost{}
@@ -80,7 +84,9 @@ pub fn (mut host TimerHost) install(mut runtime Runtime) ! {
 	})!
 	installer := runtime.evaluate_host_value(timer_host_bootstrap)!
 	defer { runtime.release_javascript_value(installer) }
-	runtime.call_javascript_function(installer, C.vox_jsc_JSValueMakeUndefined(runtime.context), [operation])!
+	omit_empty := C.vox_jsc_JSValueMakeBoolean(runtime.context, !retain_timer_argument_arrays)
+	runtime.call_javascript_function(installer, C.vox_jsc_JSValueMakeUndefined(runtime.context),
+		[operation, omit_empty])!
 	register_timer_host(owner_handle, scope_handle, &host)
 	runtime.add_close_handler(fn [host_handle, owner_handle, scope_handle] () {
 		mut host := unsafe { &TimerHost(host_handle) }
@@ -109,14 +115,13 @@ fn (mut host TimerHost) value(value webidl.Value) !voidptr {
 
 fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	if host.closed { return error('Timer binding is closed') }
-	op := host.runtime.binding_dom_string(host.argument(arguments, 0))!
-	if arguments.len > 4 && host.settings.fetch_request_client_is_window() {
+	if arguments.len > 4 && host.settings.fetch_request_client_is_window()
+		&& !C.JSValueIsStrictEqual(host.runtime.context, arguments[4], C.JSContextGetGlobalObject(host.runtime.context)) {
 		// Same-origin WindowProxy reads expose the other realm's actual global.
 		// Its EventTarget wrapper belongs to that realm, rather than this one.
 		for _, candidate in timer_host_bindings_ {
 			if candidate.closed || C.JSContextGetGroup(candidate.runtime.context) != C.JSContextGetGroup(host.runtime.context) { continue }
 			if C.JSValueIsStrictEqual(host.runtime.context,arguments[4],C.JSContextGetGlobalObject(candidate.runtime.context)) {
-				if voidptr(candidate) == voidptr(&host) { return host.operate(arguments[..4]) }
 				mut target := unsafe { &TimerHost(candidate) }
 				return target.operate(arguments[..4])
 			}
@@ -132,6 +137,7 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 			}
 		}
 	}
+	op := host.runtime.binding_dom_string(host.argument(arguments, 0))!
 	handler_value := host.argument(arguments, 1)
 	if op == 'clear' {
 		mut exception := unsafe { nil }
@@ -166,9 +172,17 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
 	timeout := i32(webidl.convert_to_int(webidl.number_value(number), 32, true, .no, .no)!)
 	actual_arguments := host.argument(arguments, 3)
-	length := host.runtime.binding_property(actual_arguments, 'length')!
-	count := int(C.vox_jsc_JSValueToNumber(host.runtime.context, length, &exception))
-	if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
+	// The private bootstrap uses null only for an absent argument list.
+	// An explicit null or undefined argument is still an array entry.
+	mut count := 0
+	if !C.JSValueIsNull(host.runtime.context, actual_arguments) {
+		length := host.runtime.binding_property(actual_arguments, 'length')!
+		count = int(C.vox_jsc_JSValueToNumber(host.runtime.context, length, &exception))
+		if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
+	} else if timer_argument_diagnostics && !empty_timer_arguments_reported {
+		empty_timer_arguments_reported = true
+		eprintln('Vox timer: omitted empty argument array')
+	}
 	mut values := []dom.JSValue{cap: count}
 	for index in 0 .. count {
 		value := C.vox_jsc_JSObjectGetPropertyAtIndex(host.runtime.context, actual_arguments, u32(index), &exception)
@@ -191,9 +205,9 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	return C.vox_jsc_JSValueMakeNumber(host.runtime.context, id)
 }
 
-const timer_host_bootstrap = r'(function(operate){
+const timer_host_bootstrap = r'(function(operate,omitEmpty){
  const define=Object.defineProperty,TypeError=globalThis.TypeError;
- function timer(receiver,operation,handler,timeout,args){const values=[];for(let i=2;i<args.length;i++)define(values,i-2,{value:args[i],writable:true,enumerable:true,configurable:true});return operate(operation,handler,timeout,values,receiver)}
+ function timer(receiver,operation,handler,timeout,args){if(omitEmpty && args.length<=2)return operate(operation,handler,timeout,null,receiver);const values=[];for(let i=2;i<args.length;i++)define(values,i-2,{value:args[i],writable:true,enumerable:true,configurable:true});return operate(operation,handler,timeout,values,receiver)}
  const {setTimeout,setInterval,clearTimeout,clearInterval}={
  setTimeout(handler,timeout){if(arguments.length<1)throw new TypeError("setTimeout requires 1 argument");const converted=typeof handler==="function"?handler:`${handler}`;return timer(this,"timeout",converted,timeout===undefined?0:+timeout,arguments)},
  setInterval(handler,timeout){if(arguments.length<1)throw new TypeError("setInterval requires 1 argument");const converted=typeof handler==="function"?handler:`${handler}`;return timer(this,"interval",converted,timeout===undefined?0:+timeout,arguments)},
