@@ -7,7 +7,7 @@ fn local_preparation_source(location string, text string) DocumentStyleSource {
 	return DocumentStyleSource{cache_key: LinkStyleSourceKey{location: location, css_text: text}}
 }
 
-fn test_largest_later_local_sheet_is_the_only_preparation_candidate() {
+fn test_largest_later_local_sheet_gets_a_dedicated_worker() {
 	first := local_preparation_source('file:///first.css', 'a'.repeat(80000))
 	small := local_preparation_source('file:///small.css', 'p{}')
 	remote := local_preparation_source('https://example.org/test.css', 'b'.repeat(90000))
@@ -68,7 +68,7 @@ fn test_small_local_sheet_window_preserves_interleaved_order_and_replacements() 
 		link.set_attribute_value('rel', 'stylesheet')
 		link.set_attribute_value('href', '${i}.css')
 		root.append_child(link)
-		padding := if i == 1 { 40000 } else if i % 3 == 0 { 5000 } else { 0 }
+		padding := if i == 1 { 50000 } else if i == 5 || i == 7 { 40000 } else if i % 3 == 0 { 5000 } else { 0 }
 		os.write_file(os.join_path(directory, '${i}.css'), '/*' + 'a'.repeat(padding) +
 			'*/.sheet${i}{color:red}')!
 	}
@@ -127,5 +127,28 @@ fn test_small_local_sheet_queue_respects_source_boundaries() {
 		assert indices == [3, 5]
 	} else {
 		assert indices.len == 0
+	}
+}
+
+
+fn test_local_sheet_batch_skips_duplicates_and_respects_worker_limits() {
+	$if macos && prealloc {
+		if single_staged_sheet || serial_preloaded_stylesheet_syntax { return }
+		mut document := dom.Document.create(dom.URL{value: 'file:///page.html'})
+		defer { document.finalize() }
+		largest := 'x'.repeat(stylesheet_worker_share)
+		link := local_preparation_source('file:///large.css', largest)
+		other := local_preparation_source('file:///other.css', 'a'.repeat(40000))
+		mut sources := [local_preparation_source('file:///first.css', 'b'.repeat(40000)),
+			link, other, other, local_preparation_source('https://example.org/a', 'c'.repeat(40000)),
+			local_preparation_source('file:///wide.css', '\xfe\xff' + 'd'.repeat(40000))]
+		assert local_sheet_batch(document, sources, largest) == [other.cache_key.css_text]
+		for i in 0 .. 10 {
+			sources << local_preparation_source('file:///sheet.css', 's'.repeat(40000) + i.str())
+		}
+		batch := local_sheet_batch(document, sources, largest)
+		assert batch.len == preloaded_stylesheet_syntax_slots - 1
+		assert batch[1].ends_with('0')
+		assert local_sheet_batch(document, sources, 'z'.repeat(concurrent_stylesheet_max_bytes - 39999)).len == 0
 	}
 }

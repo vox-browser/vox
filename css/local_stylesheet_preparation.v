@@ -11,8 +11,9 @@ const wait_for_queued_sheets = os.getenv('VOX_WAIT_FOR_QUEUED_SHEETS') == '1'
 const serial_small_local_sheets = os.getenv('VOX_SERIAL_SMALL_LOCAL_SHEETS') == '1'
 const serial_local_stylesheet_syntax = os.getenv('VOX_SERIAL_LOCAL_STYLESHEET_SYNTAX') == '1'
 
-// The local loader starts one worker. Pick a large response with
-// earlier sheets to overlap, leaving the first sheet on the main thread.
+const single_large_local_sheet = os.getenv('VOX_SINGLE_LARGE_LOCAL_SHEET') == '1'
+
+// Reserve a worker for the largest response with earlier sheets to overlap.
 fn local_stylesheet_candidate(sources []DocumentStyleSource) ?string {
 	mut largest := ''
 	for index, source in sources {
@@ -41,6 +42,39 @@ fn local_stylesheet_needs_preparation(document &dom.Document, text string) bool 
 	return true
 }
 
+// Use one additional worker for a bounded batch in link order. Leave room
+// for the largest sheet in both the staging cache and the worker budget.
+// Only the installer may inspect the document and its stylesheet caches.
+fn local_sheet_batch(document &dom.Document, sources []DocumentStyleSource, largest string) []string {
+	mut batch := []string{}
+	mut remaining := concurrent_stylesheet_max_bytes - largest.len
+	if remaining <= small_preloaded_stylesheet_source_bytes || single_staged_sheet
+		|| (fixed_stylesheet_worker_budget && largest.len > stylesheet_worker_share) {
+		return batch
+	}
+	for index, source in sources {
+		key := source.cache_key
+		text := key.css_text
+		if index == 0 || text.len <= small_preloaded_stylesheet_source_bytes
+			|| text.len > stylesheet_worker_share || text.len > remaining
+			|| !key.location.starts_with('file:') || text == largest || text in batch
+			|| (text[0] == 0xff && text[1] == 0xfe) || (text[0] == 0xfe && text[1] == 0xff) {
+			continue
+		}
+		if !local_stylesheet_needs_preparation(document, text) { continue }
+		batch << text
+		remaining -= text.len
+		if batch.len == preloaded_stylesheet_syntax_slots - 1 { break }
+	}
+	return batch
+}
+
+fn prepare_local_sheet_batch(batch []string) {
+	for text in batch {
+		prepare_preloaded_stylesheet_syntax(text, PreloadedStylesheetSyntaxOptions{})
+	}
+}
+
 fn install_fallback_link_sheets(document &dom.Document, sources []DocumentStyleSource) []&CSSStyleSheet {
 	$if macos && prealloc {
 		if !serial_local_stylesheet_syntax && sources.len > 1 && document.url.scheme() == 'file' {
@@ -50,9 +84,17 @@ fn install_fallback_link_sheets(document &dom.Document, sources []DocumentStyleS
 					// source alive until the worker finishes and always install
 					// CSSOM objects in document order on the calling thread.
 					worker := spawn prepare_preloaded_stylesheet_syntax(text, PreloadedStylesheetSyntaxOptions{})
-					parsed := install_link_sheets_in_order(document, sources)
-					worker.wait()
-					return parsed
+					defer { worker.wait() }
+					if !single_large_local_sheet && sources.len >= local_sheet_read_threshold {
+						batch := local_sheet_batch(document, sources, text)
+						if batch.len > 0 {
+							extra := spawn prepare_local_sheet_batch(batch)
+							parsed := install_link_sheets_in_order(document, sources)
+							extra.wait()
+							return parsed
+						}
+					}
+					return install_link_sheets_in_order(document, sources)
 				}
 			}
 		}
