@@ -1,6 +1,14 @@
 module libjs
 
 import math
+import os
+
+const frame_object_is = os.getenv('VOX_LIBJS_FRAME_OBJECT_IS') == '1'
+const trace_object_is = os.getenv('VOX_LIBJS_TRACE_OBJECT_IS') == '1'
+
+$if test {
+	__global direct_object_is_test_calls u64
+}
 
 // Runtime/NativeFunction.{h,cpp}, FunctionObject.cpp, and the native-function
 // branch of AbstractOperations.cpp::call_impl. The V FunctionObject interface
@@ -157,12 +165,30 @@ pub fn (mut function NativeFunction) internal_call(mut vm VM, this_value Value, 
 	return function.call_in_frame(mut vm, this_value, arguments, unsafe { nil })
 }
 
+@[inline]
+fn use_direct_object_is() bool {
+	$if test { if builtin_profile_enabled { return false } }
+	return !frame_object_is && !native_function_profile_enabled
+}
+
 // Internal callers may discard the result of a branded builtin. Keep its
 // original function identity, realm, native frame and error/stack checks.
 fn (mut function NativeFunction) call_in_frame(mut vm VM, this_value Value, arguments []Value, internal_behaviour NativeFunctionPointer) !Value {
 	if arguments.len == 1 && internal_behaviour == unsafe { nil } {
 		if result := vm.direct_string_builtin_call(function, this_value, unsafe { &Value(arguments.data) }) {
 			return result
+		}
+	}
+	// The intrinsic Object.is performs SameValue without conversions or
+	// author callbacks. Preserve ordinary stack errors and profiling frames.
+	if arguments.len == 2 && voidptr(function.behaviour) == voidptr(object_constructor_is)
+		&& internal_behaviour == unsafe { nil } && function.raw_function_index == none
+		&& use_direct_object_is() && !vm.did_reach_stack_space_limit() {
+		stack := vm.interpreter_stack()
+		if stack.top_ + frame_size_in_bytes(2) <= stack.limit {
+			$if test { direct_object_is_test_calls++ }
+			if trace_object_is { eprintln('VOX_OBJECT_IS direct') }
+			return Value.from_bool(same_value(arguments[0], arguments[1]))
 		}
 	}
 	if use_native_frame_slots() {
