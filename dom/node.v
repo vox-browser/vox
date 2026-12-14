@@ -1373,12 +1373,14 @@ pub fn (mut n Node) set_text_content(maybe_content ?string) ! {
 	// The textContent setter steps are to, if the given value is null, act as if it was the empty string instead,
 	// and then do as described below, switching on the interface this implements:
 	content := maybe_content or { '' }
+	mut hidden_text_clear := false
 	if n.is_document_fragment() || n.is_element() {
 		// If DocumentFragment or Element, string replace all with the given value within this.
 		// OPTIMIZATION: Replacing nothing with nothing is a no-op. Avoid all invalidation in this case.
 		if n.children.len == 0 && content.len == 0 {
 			return
 		}
+		hidden_text_clear = content.len == 0 && n.clears_hidden_text_without_boxes()
 		n.string_replace_all(content)
 	} else if mut character_data := n.character_data_mut() {
 		// If CharacterData, replace data with node this, offset 0, count this's length, and data the given value.
@@ -1390,7 +1392,13 @@ pub fn (mut n Node) set_text_content(maybe_content ?string) ! {
 	// Otherwise, do nothing.
 	if n.is_connected() {
 		n.invalidate_style(.node_set_text_content)
-		n.set_needs_layout_tree_update(true, .node_set_text_content)
+		// Keep :empty and ancestor selector invalidation. A style change
+		// that reveals the subtree schedules its own tree update.
+		if !hidden_text_clear {
+			n.set_needs_layout_tree_update(true, .node_set_text_content)
+		} else if document_layout_diagnostics {
+			eprintln('VOX_DOCUMENT_LAYOUT skipped=hidden_text_clear')
+		}
 	}
 	doc := n.document()
 	if doc != unsafe { nil } {
