@@ -12387,7 +12387,13 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 			retain_repeated_inherited_parent || parent.has_animated_properties()
 		} else { false }
 		order := computed_interpolation_property_computation_order()
-		schedule := computed_property_schedule(cascaded_properties)
+		mut schedule := computed_property_schedule(cascaded_properties)
+		if !retain_individual_inherited_defaults && !use_full_computed_property_order
+			&& use_computed_property_order_flags && !check_animated_inheritance {
+			if parent := inherited_computed {
+				schedule.inherit_initial_values(parent, cascaded_properties, mut properties)
+			}
+		}
 		for offset := schedule.next_offset(0); offset < order.len; offset = schedule.next_offset(offset + 1) {
 			property_id := order[offset]
 			property_index := int(property_id) - int(first_longhand_property_id())
