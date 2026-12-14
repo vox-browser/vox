@@ -5,6 +5,7 @@ import color
 import adblock
 import browsernet
 import browsercookies
+import browsersession
 import browsersettings
 import browserjs
 import browserhistory
@@ -427,6 +428,10 @@ mut:
 	address_select                      bool
 	native_address_bar                  bool
 	tabs                                &BrowserTabs = unsafe { nil }
+	// Saved tabs are queued as ordinary tab actions once the first tab is
+	// installed, so both tab implementations restore through one path.
+	restored_tabs                       []browsersession.Tab
+	restored_active                     int
 	sleeping                            ?HibernatedTab
 	hidden_since                        i64
 	browsing_history                    &browserhistory.Store = unsafe { nil }
@@ -8871,6 +8876,23 @@ fn run_browser(arguments []string) {
 		options.width = restored_tab.width
 		options.height = restored_tab.height
 	}
+	// A command-line document already won in startup_browser_session(); the
+	// first saved tab becomes the launch document and the rest are queued as
+	// tab actions after the browser has a tab strip.
+	startup_session := startup_browser_session(options)
+	if startup_session.tabs.len > 0 {
+		options.source = if startup_session.tabs[0].url == browser_new_tab_url {
+			''
+		} else {
+			startup_session.tabs[0].url
+		}
+	}
+	if browser_session_tracking(options) { mark_browser_session_started() }
+	restored_session_tabs := if startup_session.tabs.len > 1 {
+		startup_session.tabs[1..]
+	} else {
+		[]browsersession.Tab{}
+	}
 	hidden_screenshot_host := options.uses_hidden_screenshot_host(os.getenv('VOX_SHOW_TEST_WINDOW') == '1')
 	omit_capture_chrome := options.omits_capture_chrome(hidden_screenshot_host,
 		os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1') && os.getenv('VOX_RETAIN_HEADLESS_CAPTURE_CHROME') != '1'
@@ -8936,6 +8958,8 @@ fn run_browser(arguments []string) {
 	defer { application.close() }
 	mut app := &BrowserApp{
 		application: application
+		restored_tabs: restored_session_tabs
+		restored_active: startup_session.active
 		markup: markup
 		seed_optimized_bookmarks: options.screenshot == '' && !options.headless_smoke && !options.headless_layout_tree
 		restore_tab_path: options.restore_tab
@@ -9057,6 +9081,7 @@ fn run_browser(arguments []string) {
 	}
 
 	app.initialize_browser_tabs()
+	app.queue_restored_browser_session()
 	app.ctx = gg.new_context(
 		width: options.width
 		height: options.height

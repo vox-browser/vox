@@ -40,6 +40,7 @@ mut:
 	spare_executable        string
 	process_icon_id         int = -1
 	process_icon            string
+	persisted_key           string
 	pages                   []&BrowserApp
 	selected                int
 	pending_actions         []string
@@ -367,6 +368,7 @@ fn (mut app BrowserApp) draw_browser_tabs() {
 	}
 	// A hidden process can still get a redraw while its document is retired.
 	if active.sleeping == none { active.draw() }
+	app.persist_browser_session()
 }
 
 fn (mut app BrowserApp) poll_background_browser_tab() {
@@ -393,10 +395,18 @@ fn (mut app BrowserApp) cleanup_browser_tabs() {
 	if app.process_tabs() {
 		if app.tabs.process_timer != unsafe { nil } { app.tabs.process_timer.stop() }
 		if app.tabs.closing_process {
+			folder := app.tabs.session.folder
 			app.tabs.session.leave() or {}
+			// The last tab of the group ends the run too; a tab that leaves a
+			// group with remaining tabs keeps the crash marker for the run.
+			if !os.exists(folder) { app.finish_browser_session(true) }
 		} else {
+			// Publish the final tab set before shutdown() clears the state.
+			app.finish_browser_session(true)
 			app.tabs.session.shutdown() or {}
 		}
+	} else {
+		app.finish_browser_session(true)
 	}
 	app.unmount_address_bar()
 	if app.tabs != unsafe { nil } {
