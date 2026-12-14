@@ -8,7 +8,6 @@ import platform
 import trustedtypes
 import webidl
 
-const retain_empty_timer_arrays = os.getenv('VOX_RETAIN_EMPTY_TIMER_ARRAYS') == '1'
 const retain_timer_host_lookup = os.getenv('VOX_RETAIN_TIMER_HOST_LOOKUP') == '1'
 const timer_host_lookup_diagnostics = os.getenv('VOX_TIMER_HOST_LOOKUP_DIAGNOSTICS') == '1'
 __global local_timer_host_reported bool
@@ -85,8 +84,7 @@ pub fn (mut host TimerHost) install(mut runtime Runtime) ! {
 	})!
 	installer := runtime.evaluate_host_value(timer_host_bootstrap)!
 	defer { runtime.release_javascript_value(installer) }
-	runtime.call_javascript_function(installer, C.vox_jsc_JSValueMakeUndefined(runtime.context), [operation,
-		C.vox_jsc_JSValueMakeBoolean(runtime.context, !retain_empty_timer_arrays)])!
+	runtime.call_javascript_function(installer, C.vox_jsc_JSValueMakeUndefined(runtime.context), [operation])!
 	register_timer_host(owner_handle, scope_handle, &host)
 	runtime.add_close_handler(fn [host_handle, owner_handle, scope_handle] () {
 		mut host := unsafe { &TimerHost(host_handle) }
@@ -115,16 +113,7 @@ fn (mut host TimerHost) value(value webidl.Value) !voidptr {
 
 fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	if host.closed { return error('Timer binding is closed') }
-	// The private installer sends a repeat flag and an undefined argument
-	// list only for setTimeout/setInterval with no trailing arguments.
-	// Keep all four slots when forwarding to another window's host.
-	empty := arguments.len >= 4 && C.JSValueIsUndefined(host.runtime.context, arguments[3])
-	op := if empty {
-		if timer_host_lookup_diagnostics { eprintln('Vox timer: omitted empty argument array') }
-		if C.JSValueToBoolean(host.runtime.context, arguments[0]) { 'interval' } else { 'timeout' }
-	} else {
-		host.runtime.binding_dom_string(host.argument(arguments, 0))!
-	}
+	op := host.runtime.binding_dom_string(host.argument(arguments, 0))!
 	// The current global is already bound to this host. Avoid walking all
 	// registered realms and recursively converting the operation a second
 	// time. A borrowed method still dispatches through its receiver's host.
@@ -191,12 +180,9 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
 	timeout := i32(webidl.convert_to_int(webidl.number_value(number), 32, true, .no, .no)!)
 	actual_arguments := host.argument(arguments, 3)
-	mut count := 0
-	if !empty {
-		length := host.runtime.binding_property(actual_arguments, 'length')!
-		count = int(C.vox_jsc_JSValueToNumber(host.runtime.context, length, &exception))
-		if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
-	}
+	length := host.runtime.binding_property(actual_arguments, 'length')!
+	count := int(C.vox_jsc_JSValueToNumber(host.runtime.context, length, &exception))
+	if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
 	mut values := []dom.JSValue{cap: count}
 	for index in 0 .. count {
 		value := C.vox_jsc_JSObjectGetPropertyAtIndex(host.runtime.context, actual_arguments, u32(index), &exception)
@@ -219,11 +205,9 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	return C.vox_jsc_JSValueMakeNumber(host.runtime.context, id)
 }
 
-const timer_host_bootstrap = r'(function(operate,omitEmpty){
+const timer_host_bootstrap = r'(function(operate){
  const define=Object.defineProperty,TypeError=globalThis.TypeError;
- function timer(receiver,operation,handler,timeout,args){
-  if(omitEmpty && args.length<=2)return operate(operation==="interval",handler,timeout,undefined,receiver);
-  const values=[];for(let i=2;i<args.length;i++)define(values,i-2,{value:args[i],writable:true,enumerable:true,configurable:true});return operate(operation,handler,timeout,values,receiver)}
+ function timer(receiver,operation,handler,timeout,args){const values=[];for(let i=2;i<args.length;i++)define(values,i-2,{value:args[i],writable:true,enumerable:true,configurable:true});return operate(operation,handler,timeout,values,receiver)}
  const {setTimeout,setInterval,clearTimeout,clearInterval}={
  setTimeout(handler,timeout){if(arguments.length<1)throw new TypeError("setTimeout requires 1 argument");const converted=typeof handler==="function"?handler:`${handler}`;return timer(this,"timeout",converted,timeout===undefined?0:+timeout,arguments)},
  setInterval(handler,timeout){if(arguments.length<1)throw new TypeError("setInterval requires 1 argument");const converted=typeof handler==="function"?handler:`${handler}`;return timer(this,"interval",converted,timeout===undefined?0:+timeout,arguments)},
