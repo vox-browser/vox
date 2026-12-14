@@ -198,6 +198,7 @@ mut:
 	// them on every layout neither duplicates nor reparses them.
 	link_sheets  []&CSSStyleSheet
 	link_sources []LinkStyleSourceKey
+	local_files map[dom.UniqueNodeID]LocalLinkFile
 	link_responses map[string]ImportedStyleSheetSource
 }
 
@@ -647,18 +648,23 @@ pub fn link_style_sheet_url(reference string, base_url string) ?string {
 
 fn read_link_stylesheet(link &dom.Element, reference string, base_url string) ?(string, string) {
 	resolved_url := resolve_stylesheet_url(reference, base_url) or { return none }
-	return read_resolved_link_stylesheet(link, resolved_url)
-}
-
-fn read_resolved_link_stylesheet(link &dom.Element, resolved_url string) ?(string, string) {
-	if type_ := link.get_attribute_ns(none, 'type') {
-		mime := mimesniff.MimeType.parse(type_) or { return none }
-		if mime.essence() != 'text/css' { return none }
-	}
-	if link.document().is_svg_image_document() && dom.URL{value: resolved_url}.scheme() != 'data' { return none }
+	if !link_accepts_stylesheet(link, resolved_url) { return none }
 	if path := local_path_for_stylesheet_url(resolved_url) {
 		return os.read_file(path) or { return none }, resolved_url
 	}
+	return read_remote_link_stylesheet(link, resolved_url)
+}
+
+fn link_accepts_stylesheet(link &dom.Element, resolved_url string) bool {
+	if type_ := link.get_attribute_ns(none, 'type') {
+		mime := mimesniff.MimeType.parse(type_) or { return false }
+		if mime.essence() != 'text/css' { return false }
+	}
+	if link.document().is_svg_image_document() && dom.URL{value: resolved_url}.scheme() != 'data' { return false }
+	return true
+}
+
+fn read_remote_link_stylesheet(link &dom.Element, resolved_url string) ?(string, string) {
 	source := css_author_style_sheets_for(link.document()).link_responses[resolved_url] or {
 		remote_link_style_sheets[resolved_url] or { return none }
 	}
@@ -911,6 +917,8 @@ pub fn sync_document_style_elements(document &dom.Document) {
 	defer { allocations.finish() }
 	root := unsafe { &dom.Node(document) }
 	base_url := document.base_url().to_string()
+	holder := css_author_style_sheets_for(document)
+	mut files := map[dom.UniqueNodeID]LocalLinkFile{}
 	mut link_sources := []DocumentStyleSource{}
 	for element in fallback_stylesheet_link_candidates(root) {
 		if element.local_name() != 'link' {
@@ -925,15 +933,9 @@ pub fn sync_document_style_elements(document &dom.Document) {
 			continue
 		}
 		href := element.get_attribute_value('href')
-		location := resolve_stylesheet_url(href, base_url) or { continue }
-		css_text, response_url := read_resolved_link_stylesheet(element, location) or { continue }
+		source := holder.fallback_link_source(element, href, base_url, mut files) or { continue }
 		link_sources << DocumentStyleSource{
-			cache_key: LinkStyleSourceKey{
-				owner_id: element.as_node().unique_id()
-				location: location
-				response_url: response_url
-				css_text: css_text
-			}
+			cache_key: source
 			media:     element.get_attribute_value('media')
 			title:     element.get_attribute_value('title')
 			alternate: 'alternate' in relations
@@ -942,7 +944,7 @@ pub fn sync_document_style_elements(document &dom.Document) {
 	}
 	sources := link_sources.map(it.cache_key)
 
-	holder := css_author_style_sheets_for(document)
+	unsafe { holder.local_files = files }
 	if holder.link_sources != sources {
 		mut scope := css_style_scope_for_document(document)
 		mut list := scope.style_sheet_list()
