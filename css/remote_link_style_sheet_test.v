@@ -218,3 +218,30 @@ fn test_link_sync_keeps_redirect_and_source_boundaries_and_detects_body_changes(
 		assert declaration.get_property_value('width') == expected
 	}
 }
+
+fn test_fallback_relative_link_uses_new_document_base() {
+	mut document := dom.Document.create(dom.URL{value: 'https://link-base.test/one/page'})
+	defer { document.finalize() }
+	document.set_origin(document.url.origin())
+	mut node := document.as_node()
+	root := remote_link_test_append(mut node, document, 'html', map[string]string{})!
+	mut parent := root.as_node()
+	remote_link_test_append(mut parent, document, 'link', {
+		'rel': 'stylesheet'
+		'href': 'style.css'
+	})!
+	for part in ['one', 'two'] {
+		address := 'https://link-base.test/${part}/style.css'
+		set_document_link_style_sheet_response(document, address, ImportedStyleSheetSource{
+			css_text: '.${part} {color:red}'
+			response_url: address
+			content_type: 'text/css'
+		})
+		document.set_url(dom.URL{value: 'https://link-base.test/${part}/page'})
+		sync_document_style_elements(document)
+		holder := css_author_style_sheets_for(document)
+		assert holder.link_sources.len == 1
+		assert holder.link_sources[0].location == address
+		assert holder.link_sources[0].css_text == '.${part} {color:red}'
+	}
+}

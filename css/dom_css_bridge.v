@@ -198,7 +198,8 @@ mut:
 	// them on every layout neither duplicates nor reparses them.
 	link_sheets  []&CSSStyleSheet
 	link_sources []LinkStyleSourceKey
-	local_files map[dom.UniqueNodeID]LocalLinkFile
+	link_locations []ResolvedLinkLocation
+	link_base_url string
 	link_responses map[string]ImportedStyleSheetSource
 }
 
@@ -646,13 +647,37 @@ pub fn link_style_sheet_url(reference string, base_url string) ?string {
 	return resolve_stylesheet_url(reference, base_url)
 }
 
-fn read_link_stylesheet(link &dom.Element, reference string, base_url string) ?(string, string) {
-	resolved_url := resolve_stylesheet_url(reference, base_url) or { return none }
-	if !link_accepts_stylesheet(link, resolved_url) { return none }
-	if path := local_path_for_stylesheet_url(resolved_url) {
-		return os.read_file(path) or { return none }, resolved_url
+const disable_link_location_reuse = os.getenv('VOX_DISABLE_LINK_LOCATION_REUSE') != ''
+const trace_link_location_reuse = os.getenv('VOX_TRACE_LINK_LOCATION_REUSE') != ''
+
+// Only URL parsing depends exclusively on the base and href. Never cache a
+// file response here. Link policy, file bytes and remote responses stay live.
+struct ResolvedLinkLocation {
+	href string
+	url string
+	path ?string
+}
+
+fn resolve_link_location(href string, base_url string) ?ResolvedLinkLocation {
+	url := resolve_stylesheet_url(href, base_url) or { return none }
+	return ResolvedLinkLocation{
+		href: href.clone()
+		url: url
+		path: local_path_for_stylesheet_url(url)
 	}
-	return read_remote_link_stylesheet(link, resolved_url)
+}
+
+fn read_link_stylesheet(link &dom.Element, reference string, base_url string) ?(string, string) {
+	location := resolve_link_location(reference, base_url) or { return none }
+	return location.read(link)
+}
+
+fn (location &ResolvedLinkLocation) read(link &dom.Element) ?(string, string) {
+	if !link_accepts_stylesheet(link, location.url) { return none }
+	if path := location.path {
+		return os.read_file(path) or { return none }, location.url
+	}
+	return read_remote_link_stylesheet(link, location.url)
 }
 
 fn link_accepts_stylesheet(link &dom.Element, resolved_url string) bool {
@@ -917,9 +942,13 @@ pub fn sync_document_style_elements(document &dom.Document) {
 	defer { allocations.finish() }
 	root := unsafe { &dom.Node(document) }
 	base_url := document.base_url().to_string()
-	holder := css_author_style_sheets_for(document)
-	mut files := map[dom.UniqueNodeID]LocalLinkFile{}
-	mut link_sources := []DocumentStyleSource{}
+	mut holder := css_author_style_sheets_for(document)
+	if holder.link_base_url != base_url || disable_link_location_reuse {
+		holder.link_locations.clear()
+		holder.link_base_url = base_url.clone()
+	}
+	mut link_sources := []DocumentStyleSource{cap: holder.link_sources.len}
+	mut slot := 0
 	for element in fallback_stylesheet_link_candidates(root) {
 		if element.local_name() != 'link' {
 			continue
@@ -933,9 +962,25 @@ pub fn sync_document_style_elements(document &dom.Document) {
 			continue
 		}
 		href := element.get_attribute_value('href')
-		source := holder.fallback_link_source(element, href, base_url, mut files) or { continue }
+		// Position is a lookup hint. A reordered link can share the resolved
+		// location only when its href still matches at this position.
+		if slot == holder.link_locations.len {
+			holder.link_locations << resolve_link_location(href, base_url) or { continue }
+		} else if holder.link_locations[slot].href != href {
+			holder.link_locations[slot] = resolve_link_location(href, base_url) or { continue }
+		} else if trace_link_location_reuse {
+			eprintln('Vox CSS: reused link location')
+		}
+		location := holder.link_locations[slot]
+		slot++
+		text, response_url := location.read(element) or { continue }
 		link_sources << DocumentStyleSource{
-			cache_key: source
+			cache_key: LinkStyleSourceKey{
+				owner_id: element.as_node().unique_id()
+				location: location.url
+				response_url: response_url
+				css_text: text
+			}
 			media:     element.get_attribute_value('media')
 			title:     element.get_attribute_value('title')
 			alternate: 'alternate' in relations
@@ -944,7 +989,7 @@ pub fn sync_document_style_elements(document &dom.Document) {
 	}
 	sources := link_sources.map(it.cache_key)
 
-	unsafe { holder.local_files = files }
+	holder.link_locations.trim(slot)
 	if holder.link_sources != sources {
 		mut scope := css_style_scope_for_document(document)
 		mut list := scope.style_sheet_list()
