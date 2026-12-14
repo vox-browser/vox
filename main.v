@@ -8525,6 +8525,7 @@ fn (mut app BrowserApp) handle_event(event &gg.Event) {
 			zoom_action := browser_zoom_shortcut(event.key_code, unsafe { gg.Modifier(event.modifiers) })
 			if zoom_action != '' {
 				app.activate_browser_zoom(zoom_action)
+				app.suppress_next_key_for_chrome = true
 				return
 			}
 		}
@@ -9083,6 +9084,15 @@ fn run_browser(arguments []string) {
 		}
 		event_fn: fn (event &gg.Event, mut app BrowserApp) {
 			mut active := app.active_browser_tab()
+			$if windows {
+				if event.typ == .key_down {
+					key := windows_shortcut_key(event.key_code, unsafe { gg.Modifier(event.modifiers) })
+					if key != event.key_code {
+						active.handle_event(&gg.Event{ ...*event, key_code: key })
+						return
+					}
+				}
+			}
 			active.handle_event(event)
 		}
 		click_fn: fn (x f32, y f32, _ gg.MouseButton, mut app BrowserApp) {
@@ -9095,7 +9105,11 @@ fn run_browser(arguments []string) {
 		}
 		keydown_fn: fn (key gg.KeyCode, modifier gg.Modifier, mut app BrowserApp) {
 			mut active := app.active_browser_tab()
-			active.handle_key(key, modifier)
+			$if windows {
+				active.handle_key(windows_shortcut_key(key, modifier), modifier)
+			} $else {
+				active.handle_key(key, modifier)
+			}
 		}
 		user_data: app
 	)
