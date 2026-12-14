@@ -4489,6 +4489,7 @@ pub mut:
 	has_completed_initial_paint_ bool
 	initial_paint_had_pending_fonts_ bool
 	environment_generation_ u64 = 1
+	unchanged_geometry_generation_ u64
 mut:
 	environment_font_rendering_policy_ platform.FontRenderingPolicy
 	// Internal font computation only reads these valid empty maps. Public
@@ -4622,6 +4623,21 @@ fn (computer &FontComputer) visible_failure_has_no_alternative(face &FontFaceObj
 	return true
 }
 
+const retain_exhausted_font_remeasure = os.getenv('VOX_RETAIN_EXHAUSTED_FONT_REMEASURE') == '1'
+
+// Cache membership still changes when a failed face retires. Only bridge
+// that single transition, never an earlier or subsequent font change.
+pub fn (computer &FontComputer) exhausted_face_preserved_geometry_since(generation u64) bool {
+	if generation == 0 || generation + 1 != computer.unchanged_geometry_generation_
+		|| computer.environment_generation() != computer.unchanged_geometry_generation_ {
+		return false
+	}
+	if font_display_invalidation_diagnostics {
+		eprintln('Vox exhausted font geometry reuse: generation=${generation}')
+	}
+	return true
+}
+
 fn (mut computer FontComputer) invalidate_selected_font_face_cascades(face &FontFaceObject,
 	family_name string, reason string) {
 	computer.environment_generation_++
@@ -4629,8 +4645,10 @@ fn (mut computer FontComputer) invalidate_selected_font_face_cascades(face &Font
 	mut expired := []string{}
 	mut replacements := []&FontFaceObject{}
 	stable_swap := computer.visible_failure_has_no_alternative(face)
+	mut single_pending := true
 	for cache_key, list in computer.computed_font_cache {
 		if list.depends_on_pending_face(face) {
+			if list.pending_faces.len != 1 { single_pending = false }
 			// Two adjacent swap faces with identical coverage share the same
 			// visible fallback. Keep the cascade subscribed to the second face
 			// and carry forward only requests actually made for this list.
@@ -4662,6 +4680,10 @@ fn (mut computer FontComputer) invalidate_selected_font_face_cascades(face &Font
 		}
 	}
 	for cache_key in expired { computer.computed_font_cache.delete(cache_key) }
+	if face.no_loadable_source_ && single_pending && stable_swap && !affected && expired.len > 0
+		&& replacements.len == 0 && !retain_exhausted_font_remeasure {
+		computer.unchanged_geometry_generation_ = computer.environment_generation_
+	}
 	// Loading can reenter invalidation, so finish iterating the cache first.
 	for mut replacement in replacements {
 		replacement.resolve_for_rendering()

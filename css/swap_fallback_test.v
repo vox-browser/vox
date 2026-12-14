@@ -4,7 +4,7 @@ import dom
 
 fn test_last_swap_failure_retires_cache_without_marking_unchanged_styles() {
 	$if !macos { return }
-	for variant in ['visible', 'hidden', 'pending', 'overlap', 'no-family'] {
+	for variant in ['visible', 'exhausted', 'hidden', 'pending', 'overlap', 'no-family'] {
 		mut document := dom.Document.create(dom.url_about_blank())
 		defer { document.finalize() }
 		document.set_browsing_context(&dom.BrowsingContext{active_document_: document})
@@ -17,7 +17,7 @@ fn test_last_swap_failure_retires_cache_without_marking_unchanged_styles() {
 		mut face := FontFaceObject.construct_impl_for_font_computer(computer, 'SwapTest',
 			FontFaceSource.from_string('url(missing.woff2)'), FontFaceDescriptors{
 			weight: '400'
-			display: if variant == 'hidden' { 'block' } else { 'swap' }
+			display: if variant in ['exhausted', 'hidden'] { 'block' } else { 'swap' }
 		})
 		set.add(face)!
 		if variant in ['pending', 'overlap'] {
@@ -28,6 +28,7 @@ fn test_last_swap_failure_retires_cache_without_marking_unchanged_styles() {
 		}
 		face.set_font_display_time_for_testing(0)
 		assert face.begin_url_load()
+		face.no_loadable_source_ = variant == 'exhausted'
 		set.set_is_pending_on_the_environment(true)
 		family := if variant == 'no-family' { 'SwapTest' } else { 'SwapTest, Secondary, Arial' }
 		root.set_attribute_value('style', 'font:400 16px/20px ${family}')
@@ -38,14 +39,19 @@ fn test_last_swap_failure_retires_cache_without_marking_unchanged_styles() {
 		assert original.depends_on_pending_face(face), variant
 		assert original.font_for_code_point_for_shaping(`A`).is_invisible == (variant == 'hidden')
 		assert !root.has_pending_font_input_update()
+		generation := computer.environment_generation()
 		face.finish_loading_from_typeface(unsafe { nil })
 		assert face.status() == .error
 		assert !computer.cached_cascade_is_current(original)
-		assert root.has_pending_font_input_update() == (variant != 'visible'), variant
+		assert root.has_pending_font_input_update() == (variant !in ['visible', 'exhausted']), variant
+		assert computer.exhausted_face_preserved_geometry_since(generation) == (variant == 'exhausted')
+		assert !computer.exhausted_face_preserved_geometry_since(generation - 1)
 		replacement := style.computed_font_list(computer)
 		assert !replacement.depends_on_pending_face(face)
-		if variant == 'visible' {
+		if variant in ['visible', 'exhausted'] {
 			assert original.keeps_font_geometry(replacement)
+			computer.clear_computed_font_cache('SwapTest')
+			assert !computer.exhausted_face_preserved_geometry_since(generation)
 		}
 	}
 }

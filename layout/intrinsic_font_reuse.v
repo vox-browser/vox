@@ -33,6 +33,7 @@ fn intrinsic_subtree_fonts_are_unchanged_since(node &Node, computer &css.FontCom
 
 fn intrinsic_fonts_are_unchanged_since(node &Node, generation u64) bool {
 	computer := css.css_style_computer_for(node.document()).font_computer()
+	if computer.exhausted_face_preserved_geometry_since(generation) { return true }
 	if !intrinsic_subtree_fonts_are_unchanged_since(node, computer, generation) { return false }
 	// Ancestor fonts also supply relative metric bases, including root `rlh`
 	// units. Ordinary style/tree changes already reset the intrinsic cache.
