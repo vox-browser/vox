@@ -8,9 +8,11 @@ module html
 
 import css
 import dom
+import math
 import os
 import strconv
 
+const sort_image_candidates = os.getenv('VOX_SORT_IMAGE_CANDIDATES') == '1'
 const parse_all_image_source_sizes = os.getenv('VOX_PARSE_ALL_IMAGE_SOURCE_SIZES') != ''
 const image_source_set_diagnostics = os.getenv('VOX_IMAGE_SOURCE_SET_DIAGNOSTICS') != ''
 
@@ -84,6 +86,33 @@ pub fn (source_set &SourceSet) select_an_image_source(device_pixel_ratio f64) Im
 		source := source_set.sources[0]
 		return ImageSourceAndPixelDensity{source, image_source_pixel_density(source)}
 	}
+	if sort_image_candidates || source_set.sources.len < 2 {
+		return source_set.select_sorted_image_source(device_pixel_ratio)
+	}
+	// Strict comparisons preserve the first URL for each density. Until a
+	// candidate meets the target keep the highest density, then the lowest
+	// qualifying one. No temporary candidate list is needed.
+	mut best := 0
+	mut density := image_source_pixel_density(source_set.sources[0])
+	if math.is_nan(density) { return source_set.select_sorted_image_source(device_pixel_ratio) }
+	for i in 1 .. source_set.sources.len {
+		next := image_source_pixel_density(source_set.sources[i])
+		if math.is_nan(next) { return source_set.select_sorted_image_source(device_pixel_ratio) }
+		if density >= device_pixel_ratio {
+			if next < device_pixel_ratio || next >= density { continue }
+		} else if next <= density {
+			continue
+		}
+		best = i
+		density = next
+	}
+	if image_source_set_diagnostics {
+		eprintln('Vox linear image selection candidates=${source_set.sources.len}')
+	}
+	return ImageSourceAndPixelDensity{source_set.sources[best], density}
+}
+
+fn (source_set &SourceSet) select_sorted_image_source(device_pixel_ratio f64) ImageSourceAndPixelDensity {
 	mut unique_sources := []ImageSource{}
 	for source in source_set.sources {
 		density := image_source_pixel_density(source)
