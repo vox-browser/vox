@@ -968,14 +968,18 @@ fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 		pseudo_element = if target := selector.target_pseudo_element() { target.type_ } else { none }
 		matching_rule.pseudo_element = pseudo_element
 
-		for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
-			if !selector.contains_pseudo_class(pseudo_class) { continue }
-			mut pseudo_class_cache := scope.pseudo_class_rule_cache[pseudo_class] or {
-				continue
+		if scan_all_pseudo_class_caches || selector_uses_pseudo_class_cache(selector) {
+			for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
+				if !selector.contains_pseudo_class(pseudo_class) { continue }
+				mut pseudo_class_cache := scope.pseudo_class_rule_cache[pseudo_class] or {
+					continue
+				}
+				// Pseudo-class lookups ignore pseudo-element buckets.
+				pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
+				pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
 			}
-			// Pseudo-class lookups ignore pseudo-element buckets.
-			pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
-			pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
+		} else if trace_pseudo_cache_skips {
+			eprintln('Vox CSS: skipped pseudo cache scan')
 		}
 
 		rule_cache.add_rule(matching_rule, pseudo_element, contains_root_pseudo_class)
@@ -2050,6 +2054,28 @@ pub fn (mut scope StyleScope) invalidate_style_of_elements_affected_by_has() {
 			}
 		}
 	}
+}
+
+const scan_all_pseudo_class_caches = os.getenv('VOX_SCAN_ALL_PSEUDO_CLASS_CACHES') == '1'
+const trace_pseudo_cache_skips = os.getenv('VOX_TRACE_PSEUDO_CACHE_SKIPS') == '1'
+const cached_pseudo_class_mask = build_cached_pseudo_class_mask()
+
+fn build_cached_pseudo_class_mask() PseudoClassBitmap {
+	mut mask := PseudoClassBitmap{}
+	for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
+		mask.set(pseudo_class, true)
+	}
+	return mask
+}
+
+// The retained bitmap includes nested selector arguments. Without it,
+// fall back to the ordinary per-class membership checks.
+fn selector_uses_pseudo_class_cache(selector Selector) bool {
+	if selector.data_ == unsafe { nil } { return true }
+	for index, word in selector.data_.contained_pseudo_classes.words {
+		if word & cached_pseudo_class_mask.words[index] != 0 { return true }
+	}
+	return false
 }
 
 fn style_scope_pseudo_classes_with_rule_cache() [7]PseudoClass {
