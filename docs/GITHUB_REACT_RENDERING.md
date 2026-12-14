@@ -2509,3 +2509,80 @@ context, zero cache hits and no reported errors. The audit found 35 rows,
 57 commit links, latest commit and README. Browser and guard exited zero.
 Smoke exited 1 with the same three differences and 8/11 passing.
 Local evidence is in `docs/performance/github-libjs-20261214-2059.json`.
+
+### 2026-12-14 · Fixed-size LibJS DOM key copy
+
+`a9f54ac62` writes at most 63 ASCII code units and a terminator into
+the caller's 64-byte buffer. This removes the general array writes
+and temporary array descriptors in the previous experiment.
+
+For both revisions the focused commands inside the memory guard used
+`v -memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache`
+with `libjs/utf16_ascii_storage_test.v` and
+`libjsdom/element_selectors_test.v` under default GC and `-gc none`.
+V 0.5.3 `4f0af06` passed the first revision after the corrections above.
+The installed compiler changed to `837e39b` before the fixed-buffer tests.
+An overlapping output path prevented one DOM launch. Separate `-o`
+paths and explicit execution under 3 GiB guards passed in both modes,
+including the disabled shortcut in GC-none mode. All final focused
+tests and guards exited zero. Both runs of
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+exited 1 at 99/100 with the existing classes.js mismatch. All 100
+output hashes were identical between runs.
+
+The shared 33-unit parallel C production build verified at `14bd26933`
+had executable SHA-256
+`43ccfaf17bf6d62a61b2177337f5842cb0bae5386c846522de730c66b14926f8`.
+Compare only within this build. The control set
+`VOX_LIBJS_OWNED_DOM_KEYS=1`. The separate shortcut trace again recorded
+12,012 matches, 12,230 querySelector misses and 19,696 registry reads.
+Profiles sampled every 16th call gave these inclusive thread instruction
+means for the most frequently called functions with these names.
+
+| Method | Calls per arm | Fixed buffer | Control |
+| --- | ---: | ---: | ---: |
+| matches | 27504 | 5372 | 5715 |
+| querySelector | 20373 | 3622 | 3762 |
+| get | 20840 | 2929 | 3400 |
+
+Seven alternating fresh pairs used the same frozen windowed 2× protocol.
+
+| Variant | Runs in ms | Median ms | Median observed instructions |
+| --- | --- | ---: | ---: |
+| Fixed buffer | 4690, 4551, 4528, 4463, 4550, 4543, 4664 | 4550 | 33688343427 |
+| Control | 4729, 4435, 4840, 4478, 4704, 4554, 4524 | 4554 | 34071430166 |
+
+All 14 runs exited zero with 163 requests and identical PNGs
+(`f8113a9e15ab444a`). Two pairs regressed. Load ranged from 65.0 to
+76.5 on 18 logical CPUs. The median time difference of 0.09% is
+inconclusive. Stage diagnostics recorded LibJS generations 1106 and
+1116 with no JavaScriptCore context or persistent native cache hits.
+
+The 1× frozen GitHub comparison retained the same readiness, one-second
+settle, profiles, OS cache policy and launch endpoints as above. Vox
+includes audit and exit. Brave stops at CDP PNG delivery before both.
+
+| Pair | Vox ms | Brave ms | Vox observed instructions | Brave observed instructions |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5217 | 3200 | 32950532616 | 21130529578 |
+| 2 | 5278 | 3045 | 32253520787 | 20966561026 |
+| 3 | 5507 | 3101 | 32764540890 | 21254625028 |
+| 4 | 5607 | 3215 | 33681661206 | 20179660887 |
+| 5 | 5109 | 3095 | 32175350781 | 21821802452 |
+| 6 | 5417 | 3317 | 31607292251 | 19795116055 |
+| 7 | 5392 | 3046 | 33197433849 | 21248661221 |
+
+Median 5392 versus 3101 ms, maximum Vox over minimum Brave 1.842.
+Process-tree totals are lower bounds with missing final samples of
+1/0/1/1/1/0/0 for Vox and 1/0/2/3/1/2/2 for Brave. All 14 browsers
+exited zero and passed content checks. Vox differed from its reference
+by 62,776 pixels throughout. Brave differed by 76,859 on pairs five
+and six and 76,857 otherwise. Driver and guard exited 1. No acceptance.
+
+Live GitHub in a fresh profile and HTTP cache ran LibJS generation
+1070 with 81 modules, no JavaScriptCore context, no native cache hits
+and no reported errors. The audit found 35 rows, 58 commit links, latest
+commit and README. Browser and guard exited zero. Smoke exited 1 with
+8/11 passing and unchanged inline-node, ordered-list and text-decorations
+differences of 6106, 2345 and 9976 pixels. Local evidence is in
+`docs/performance/github-libjs-20261214-2122.json`.
