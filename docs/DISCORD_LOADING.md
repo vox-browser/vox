@@ -4505,3 +4505,63 @@ section. local_stylesheet_preparation_test.v passed with one worker,
 two workers, forced queue waits and after restoration.
 preloaded_stylesheet_syntax_test.v and the same 325 Python benchmark
 tests passed. Test and guard exits were zero.
+
+## Direct pseudo-element lookup, December 15 (withdrawn)
+
+Experiment `50429273b` checked the direct pseudo-element bucket before
+class, ID and tag keys in existence queries. Full matching retained
+source order. VOX_TRACE_DIRECT_PSEUDO_LOOKUP=1 recorded 8,859 early hits
+in each diagnostic order. VOX_ELEMENT_FIRST_PSEUDO_LOOKUP=1 restored
+element-first lookup in the same binary and recorded zero early hits.
+The original implementation was restored after timing. The new test
+keeps coverage of live rule targets and class fallback.
+
+Parallel production receipt `20261215-080826-feedaa52`, dirty verified
+head `50429273b`, inputs
+`0a008c7cc090b51161e8efd1b49ebba8e9ee6acd3c356eb2f6954f0c3c7a9030`,
+Vox `b515344633d55f9ce149cb3f9292556cace8b02ba1b5edc930880d829cf35dc0`.
+Library, Chrome, export, HTML and RGBA reference hashes match the
+oversized cache copy section. Guarded Python called prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Verified identity before and after every trial. Fresh
+processes, profiles and browser caches, OS caches retained, offline
+SOCKS sink, JavaScript off, 1280×800 at 1×. A alternated starting
+with element first against pseudo first and experimental Vox against
+Chrome. B reversed both. Launch through PNG write timings exclude
+diagnostics and profiles. The 18-CPU host was heavily contended with
+one-minute load averages of 87.60–119.12 in A and 69.36–99.78 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A element first pseudo instructions | 1151354965, 1163710318, 1150049714, 1156990483 | 1154172724.0 |
+| A pseudo first pseudo instructions | 1168027297, 1139713931, 1146349527, 1143646773 | 1144998150.0 |
+| A element first lookup test ms | 2348, 2375, 2155, 2311, 2226, 1682, 1823, 2079, 2000, 1477, 1597, 1616 | 2039.5 |
+| A pseudo first lookup test ms | 2288, 2336, 2193, 2198, 2192, 1958, 2071, 2266, 1758, 1480, 1704, 1786 | 2131.5 |
+| A Chrome browser test ms | 1632, 1425, 1257, 1307, 1398, 1244, 1315, 1282 | 1311.0 |
+| A pseudo first browser test ms | 1511, 1621, 1568, 2001, 1915, 1581, 1617, 1558 | 1599.0 |
+| B element first pseudo instructions | 1149447293, 1152152495, 1180255432, 1150521265 | 1151336880.0 |
+| B pseudo first pseudo instructions | 1156151174, 1156725546, 1155185099, 1147749067 | 1155668136.5 |
+| B element first lookup test ms | 1633, 1613, 2071, 1994, 1667, 2222, 1931, 1810, 1475, 1887, 2343, 2742 | 1909.0 |
+| B pseudo first lookup test ms | 1649, 1672, 1901, 2047, 1954, 1973, 2016, 1806, 1689, 1732, 2013, 2370 | 1927.5 |
+| B Chrome browser test ms | 2116, 1323, 1447, 1509, 1393, 2375, 1888, 1496 | 1502.5 |
+| B pseudo first browser test ms | 2314, 2364, 2543, 2563, 2374, 3112, 3005, 2614 | 2553.0 |
+
+Each profile covered 2,988 main-thread style_pseudo_element_recompute
+intervals. Pseudo first used fewer instructions in 5/8 pairs. Pooled
+medians differed by 0.02% (1,151,753,730 element first and 1,151,467,083
+pseudo first). Pseudo first won 11/24 timing pairs with a paired median
+slowdown of 9.5 ms and changes from 372 ms faster to 287 ms slower.
+There was no convincing launch benefit.
+
+Chrome for Testing 159.0.8154.6 won 15/16 with median 1411.5 ms versus
+2157.5 ms for experimental Vox. Load variation limits interpretation.
+Chrome counted 723 sheets and 20 message bodies in every trial, with
+four PNG hashes in A and three in B. All 84 Vox document crops matched
+the Vox reference. Browsers, driver and guard exited zero.
+
+Guarded staged V tests with VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang passed
+pseudo_subject_rule_index on both paths and after restoration, plus
+pseudo_recompute_inventory and generated_pseudo_content_candidates on
+the experimental path. The same 325 Python benchmark tests as in the
+threshold section passed. Test and guard exits were zero.
