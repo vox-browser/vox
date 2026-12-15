@@ -82,6 +82,23 @@ fn attach_dom_layout_tree(root &Node, state ?&LayoutState, collect_text_chunks b
 // Independent LayoutState and renderer snapshots keep earlier geometry and paint data.
 struct PreparedDOMLayoutAttachment {
 	root &dom.LayoutNode
+	order &LayoutTreeOrder = unsafe { nil }
+	revision u64
+	generation u64
+}
+
+const rebuild_dom_attachment = os.getenv('VOX_REBUILD_DOM_ATTACHMENT') == '1'
+const trace_dom_attachment = os.getenv('VOX_TRACE_DOM_ATTACHMENT') == '1'
+
+// The prepare and commit traversals bracket synchronous formatting. A tree
+// mutation, reindex or containing block change invalidates the prepared links.
+fn (prepared PreparedDOMLayoutAttachment) can_commit_geometry(root &Node) bool {
+	return !rebuild_dom_attachment && prepared.order != unsafe { nil }
+		&& voidptr(root.tree_order_) == voidptr(prepared.order)
+		&& root.shares_current_tree_order(root)
+		&& prepared.revision == prepared.order.revision
+		&& prepared.generation == prepared.order.generation
+		&& voidptr(prepared.root) == voidptr(root.dom_layout_node_)
 }
 
 $if test {
@@ -94,9 +111,15 @@ fn prepare_dom_layout_attachment(root_box &Node) PreparedDOMLayoutAttachment {
 	stage := processmetrics.begin_thread_instruction_substage('layout_attach_prepare')
 	defer { stage.finish() }
 	root := attach_dom_layout_tree(root_box, none, false, true, unsafe { nil })
-	return PreparedDOMLayoutAttachment{
-		root: root
+	if root_box.is_viewport() && root_box.shares_current_tree_order(root_box) {
+		return PreparedDOMLayoutAttachment{
+			root: root
+			order: root_box.tree_order_
+			revision: root_box.tree_order_.revision
+			generation: root_box.tree_order_.generation
+		}
 	}
+	return PreparedDOMLayoutAttachment{root: root}
 }
 
 fn commit_dom_layout_attachment(root_box &Node, state &LayoutState, prepared PreparedDOMLayoutAttachment) &dom.LayoutNode {
@@ -113,9 +136,16 @@ fn commit_dom_layout_attachment(root_box &Node, state &LayoutState, prepared Pre
 	// Every box's absolute offset, memoized as projection does; without the
 	// session each box walks its whole containing block chain.
 	coordinates := begin_paint_coordinate_session(state)
-	root := attach_dom_layout_tree(root_box, state, true, true, provider)
-	coordinates.finish()
-	return root
+	defer { coordinates.finish() }
+	if prepared.can_commit_geometry(root_box) {
+		mut workspace := DOMLayoutAttachmentWorkspace.new(root_box)
+		commit_prepared_geometry(root_box, state, mut workspace, provider)
+		workspace.hand_off_inline_pieces(state)
+		workspace.finish()
+		if trace_dom_attachment { eprintln('Vox committed prepared DOM geometry') }
+		return prepared.root
+	}
+	return attach_dom_layout_tree(root_box, state, true, true, provider)
 }
 
 struct VisualLineGeometry {
@@ -426,6 +456,97 @@ fn collect_uncached_dom_visual_lines(box &Node, state &LayoutState) []dom.Visual
 	return result
 }
 
+// Preparation already reset stale geometry and installed the live DOM
+// projections. Publish fresh text, fragment geometry and paintables in the
+// same preorder without clearing and relinking those projections again.
+fn commit_prepared_geometry(box &Node, state &LayoutState, mut workspace DOMLayoutAttachmentWorkspace,
+	provider &dom.LayoutVisualLinesProvider) {
+	mut placeholder := box.dom_layout_node_
+	if box.is_text_node() { attach_dom_text(box, mut placeholder, true) }
+	attach_dom_geometry(box, state, mut placeholder, mut workspace, provider)
+	for child in box.children() {
+		commit_prepared_geometry(child, state, mut workspace, provider)
+	}
+}
+
+fn attach_dom_text(box &Node, mut placeholder dom.LayoutNode, collect_text_chunks bool) {
+	if text_node := box.as_text_node() {
+		mut chunks := []string{}
+		placeholder.text_has_source_range_ = text_node.source_range_length_ != none
+		// DOM::Node::name_or_description() reads TextNode::text_for_rendering()
+		// directly. Keep that value separate from the ChunkIterator output used
+		// by HTMLElement::rendered_text_collection_steps().
+		placeholder.rendered_text_ = text_node.text_for_rendering()
+		if first := text_node.first_letter_ {
+			placeholder.rendered_text_ = first.text_for_rendering() + placeholder.rendered_text_
+			if collect_text_chunks {
+				collected := collect_dom_rendered_text(first)
+				if collected != '' { chunks << collected }
+			}
+		}
+		// innerText consumes the concatenated no-wrap text after the remaining
+		// collapsible-space processing; font and grapheme chunks are unnecessary.
+		if collect_text_chunks {
+			collected := collect_dom_rendered_text(text_node)
+			if collected != '' { chunks << collected }
+		}
+		placeholder.set_rendered_text_chunks(chunks)
+	}
+}
+
+fn attach_dom_geometry(box &Node, layout_state &LayoutState, mut placeholder dom.LayoutNode,
+	mut workspace DOMLayoutAttachmentWorkspace, visual_lines_provider &dom.LayoutVisualLinesProvider) {
+	if box.is_text_node() {
+		if visual_lines_provider != unsafe { nil } {
+			placeholder.visual_lines_provider_ = visual_lines_provider
+		} else {
+			placeholder.set_visual_lines(collect_dom_text_visual_lines(box, layout_state))
+		}
+	}
+	if box.is_inline_node() {
+		if geometry := inline_box_absolute_geometry_cached(box, layout_state,
+			mut workspace.inline_pieces, workspace.arena) {
+			placeholder.has_geometry_ = true
+			placeholder.border_box_ = dom.Rect{
+				x: geometry.border_rect.x.to_double()
+				y: geometry.border_rect.y.to_double()
+				width: geometry.border_rect.width.to_double()
+				height: geometry.border_rect.height.to_double()
+			}
+			if geometry.fragment_border_rects.len != 0 {
+				mut fragment_rects := []dom.Rect{cap: geometry.fragment_border_rects.len}
+				for rect in geometry.fragment_border_rects {
+					fragment_rects << dom.Rect{x: rect.x.to_double(), y: rect.y.to_double(),
+						width: rect.width.to_double(), height: rect.height.to_double()}
+				}
+				placeholder.set_inline_fragment_rects(fragment_rects)
+			}
+			placeholder.content_width_ = geometry.content_rect.width.to_double()
+			placeholder.content_height_ = geometry.content_rect.height.to_double()
+			if node_with_style := box.as_node_with_style() {
+				if used := layout_state.try_get(node_with_style) {
+					copy_used_box_model_to_dom_layout_node(mut placeholder, used)
+				}
+			}
+		}
+	} else if node_with_style := box.as_node_with_style() {
+		if used := layout_state.try_get(node_with_style) {
+			offset := paint_cumulative_offset(box, layout_state, used)
+			placeholder.has_geometry_ = true
+			placeholder.border_box_ = dom.Rect{
+				x: offset.x().to_double() - used.border_box_left().to_double()
+				y: offset.y().to_double() - used.border_box_top().to_double()
+				width: used.border_box_width().to_double()
+				height: used.border_box_height().to_double()
+			}
+			placeholder.content_width_ = used.content_width().to_double()
+			placeholder.content_height_ = used.content_height().to_double()
+			copy_used_box_model_to_dom_layout_node(mut placeholder, used)
+		}
+	}
+	materialize_dom_paintables(box, layout_state, mut placeholder)
+}
+
 fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, state ?&LayoutState,
 	parent_element ?&dom.Element, parent_user_select css.UserSelect, collect_text_chunks bool, mut workspace DOMLayoutAttachmentWorkspace,
 	retain_live_nodes bool, visual_lines_provider &dom.LayoutVisualLinesProvider) &dom.LayoutNode {
@@ -496,28 +617,7 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 		mut mutable_box := unsafe { &Node(box) }
 		mutable_box.dom_layout_node_ = placeholder
 	}
-	if text_node := box.as_text_node() {
-		mut chunks := []string{}
-		placeholder.text_has_source_range_ = text_node.source_range_length_ != none
-		// DOM::Node::name_or_description() reads TextNode::text_for_rendering()
-		// directly. Keep that value separate from the ChunkIterator output used
-		// by HTMLElement::rendered_text_collection_steps().
-		placeholder.rendered_text_ = text_node.text_for_rendering()
-		if first := text_node.first_letter_ {
-			placeholder.rendered_text_ = first.text_for_rendering() + placeholder.rendered_text_
-			if collect_text_chunks {
-				collected := collect_dom_rendered_text(first)
-				if collected != '' { chunks << collected }
-			}
-		}
-		// innerText consumes the concatenated no-wrap text after the remaining
-		// collapsible-space processing; font and grapheme chunks are unnecessary.
-		if collect_text_chunks {
-			collected := collect_dom_rendered_text(text_node)
-			if collected != '' { chunks << collected }
-		}
-		placeholder.set_rendered_text_chunks(chunks)
-	}
+	if box.is_text_node() { attach_dom_text(box, mut placeholder, collect_text_chunks) }
 	workspace.set(box, placeholder)
 	if metrics := box.as_node_with_style_and_box_model_metrics() {
 		if previous := metrics.continuation_of_node() {
@@ -535,55 +635,7 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 		}
 	}
 	if layout_state := state {
-		if box.is_text_node() {
-			if visual_lines_provider != unsafe { nil } {
-				placeholder.visual_lines_provider_ = visual_lines_provider
-			} else {
-				placeholder.set_visual_lines(collect_dom_text_visual_lines(box, layout_state))
-			}
-		}
-		if box.is_inline_node() {
-			if geometry := inline_box_absolute_geometry_cached(box, layout_state,
-				mut workspace.inline_pieces, workspace.arena) {
-				placeholder.has_geometry_ = true
-				placeholder.border_box_ = dom.Rect{
-					x: geometry.border_rect.x.to_double()
-					y: geometry.border_rect.y.to_double()
-					width: geometry.border_rect.width.to_double()
-					height: geometry.border_rect.height.to_double()
-				}
-				if geometry.fragment_border_rects.len != 0 {
-					mut fragment_rects := []dom.Rect{cap: geometry.fragment_border_rects.len}
-					for rect in geometry.fragment_border_rects {
-						fragment_rects << dom.Rect{x: rect.x.to_double(), y: rect.y.to_double(),
-							width: rect.width.to_double(), height: rect.height.to_double()}
-					}
-					placeholder.set_inline_fragment_rects(fragment_rects)
-				}
-				placeholder.content_width_ = geometry.content_rect.width.to_double()
-				placeholder.content_height_ = geometry.content_rect.height.to_double()
-				if node_with_style := box.as_node_with_style() {
-					if used := layout_state.try_get(node_with_style) {
-						copy_used_box_model_to_dom_layout_node(mut placeholder, used)
-					}
-				}
-			}
-		} else if node_with_style := box.as_node_with_style() {
-			if used := layout_state.try_get(node_with_style) {
-				offset := paint_cumulative_offset(box, layout_state, used)
-				placeholder.has_geometry_ = true
-				placeholder.border_box_ = dom.Rect{
-					x: offset.x().to_double() - used.border_box_left().to_double()
-					y: offset.y().to_double() - used.border_box_top().to_double()
-					width: used.border_box_width().to_double()
-					height: used.border_box_height().to_double()
-				}
-				placeholder.content_width_ = used.content_width().to_double()
-				placeholder.content_height_ = used.content_height().to_double()
-				copy_used_box_model_to_dom_layout_node(mut placeholder, used)
-			}
-		}
-		materialize_dom_paintables(box, layout_state, mut placeholder)
+		attach_dom_geometry(box, layout_state, mut placeholder, mut workspace, visual_lines_provider)
 	}
 	if parent := parent_placeholder {
 		unsafe {

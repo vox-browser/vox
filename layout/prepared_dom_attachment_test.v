@@ -269,3 +269,17 @@ fn test_attachment_projects_position_and_scroll_flags_without_inheriting_them_on
 		assert !child.is_scroll_container_
 	}
 }
+
+fn test_prepared_geometry_requires_unchanged_tree_and_containing_blocks() {
+	mut document := html.parse_document('<!doctype html><div><p>text</p></div>')
+	defer { document.finalize() }
+	root := build_layout_tree(document) or { panic('tree') }
+	first := prepare_dom_layout_attachment(root)
+	assert first.can_commit_geometry(root) == !rebuild_dom_attachment
+	root.note_containing_block_change()
+	assert !first.can_commit_geometry(root)
+	second := prepare_dom_layout_attachment(root)
+	assert second.can_commit_geometry(root) == !rebuild_dom_attachment
+	refresh_layout_tree_order(root)
+	assert !second.can_commit_geometry(root)
+}
