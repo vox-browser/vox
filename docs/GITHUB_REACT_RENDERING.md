@@ -6687,3 +6687,104 @@ exited zero. Screenshot smoke and guard exited 1 with 8/11 passing.
 Inline-node, ordered-list and text-decorations differed by 6106,
 2345 and 9976 pixels. Local commands, pins, counters and receipts
 are in `docs/performance/github-libjs-20261215-1809.json`.
+
+## Sticky single-unit RegExp execution, 2026-12-15
+
+An initial diagnostic on parallel production `c5b085da30fa70bb`
+recorded 17,506 sticky whitespace checks among 72,842 match attempts.
+Only 896 succeeded. Commit `e153cbcad` uses the compiler's single-scan
+hint to check a case-sensitive literal or character class at the
+requested index. It skips the RegExp VM's register and backtrack setup
+and copies only the available output slots on success. Quantifiers,
+captures and Unicode mode stay on the VM. JavaScript lastIndex
+handling and execution budget checks are unchanged.
+
+Guarded V 0.5.3 `837e39b` compiled `libjs/regex_engine_corpus_test.v`
+and `libjs/regexp_execution_test.v` with `-memory-limit 10G
+-enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`. Both ran with
+`VOX_LIBJS_DIRECT_STICKY_UNIT` set to 0 and 1 under default GC and
+`-gc none`. Compiler, test and guard exits were zero. Coverage includes
+26,544 pinned Rust cases, short output buffers, failed sticky reads,
+Unicode boundaries, lastIndex and match indices. Guarded
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and guard exited 1. The corpus passed 99/100 with the existing
+classes.js omission of uses-this-from-environment.
+
+### Production diagnostics
+
+The managed 33-unit parallel C production build used dirty verified
+head `e153cbcad`, input digest `22e30359844aab3e`, executable
+`12deca928ef022b1`. Separate probes with `VOX_LIBJS_TRACE_STICKY_UNIT=1`
+logged 17,506 direct executions and zero in the control. LibJS reached
+generations 1266 and 1234 with cold persistent native caches, zero
+hits and no JavaScriptCore context.
+
+Three additional alternating pairs used
+`VOX_LIBJS_REGEXP_DIAGNOSTIC_TRACE=1 VOX_PROFILE_INSTRUCTIONS=1`.
+Each recorded 17,506 sticky whitespace attempts and 896 successes.
+The table counts calling-thread instructions within those attempts.
+Other patterns varied across runs.
+
+| Matcher | Traced instructions | Instructions per attempt |
+| --- | --- | --- |
+| Direct | 45631391, 45633545, 45713735 | 2606.6, 2606.7, 2611.3 |
+| VM | 53887145, 53950045, 53936838 | 3078.2, 3081.8, 3081.0 |
+
+The median difference is 8.30 million instructions per launch, about
+15% of the traced sticky whitespace work. This is a small fraction
+of the overall launch cost.
+
+### Unprofiled replay
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LIBJS_DIRECT_STICKY_UNIT=0`
+alternated fresh launches through hydrated PNG with empty private
+profiles and HTTP caches, retaining OS caches. All 14 unprofiled PNGs
+matched the control. Browser, diagnostic, driver and guard exits
+were zero. Request counts ranged from 161 to 162. Host load was
+221.1–248.1 on 18 CPUs.
+
+| Sticky unit | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 6925, 7609, 8132, 8267, 8076, 7413, 7110 | 31277101629, 31628530460, 32111408226, 32450841186, 31484596018, 31184425005, 32173426191 |
+| Control | 6934, 7914, 7523, 7312, 8608, 7574, 8935 | 31491723608, 31878026162, 31443715957, 32023763381, 31536811891, 31883298587, 32561191856 |
+
+Direct matching won five elapsed and five instruction pairs. Median
+elapsed time increased from 7574 to 7609 ms. Median process CPU fell
+from 6360 to 6339 ms and observed instructions from 31,878,026,162
+to 31,628,530,460. The difference in observed instructions far
+exceeds the isolated saving. The variation and contention leave
+the full-page performance effect uncertain.
+
+### Brave comparison
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs
+--repeat 7 --timeout 180` captured seven alternating fresh pairs
+against Brave `a60f555df42e93cd` on scripted original-origin replay
+`d420582bd13144bc`, 1024×768, 1× with one second settle. Both include
+startup, window setup and PNG encoding. Vox includes audit and exit.
+Brave ends at CDP PNG receipt before audit and shutdown. Process-tree
+counts are lower bounds that can miss helpers and exclude GPU and
+outside services. Host load ranged from 233.4 to 253.6.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 7853, 9266, 8288, 7493, 8631, 8354, 8880 | 30836152941, 31925727972, 30885730170, 30313557918, 31412009742, 30687485798, 31264669814 | 1, 0, 1, 0, 1, 0, 0 |
+| Brave | 3507, 3496, 3622, 3636, 3628, 3766, 3551 | 21632674353, 21536951684, 21595987469, 21158916853, 21380767510, 20944923108, 21385618515 | 1, 2, 3, 1, 1, 2, 3 |
+
+Median launch to PNG took 8354 ms for Vox and 3622 ms for Brave.
+Observed medians were 30,885,730,170 and 21,385,618,515 instructions
+with maximum Vox / minimum Brave of 1.524. All content audits passed.
+Vox differed from its reference by 62,776 pixels throughout. Brave
+differed by 76,857 on pairs 1–6 and 76,859 on pair 7. Vox exited
+zero throughout. Brave's teardown watchdog fired on all seven
+launches with exit 2. Driver and guard exited 1. No acceptance credit.
+
+Live GitHub ran LibJS generation 1213 with 80 modules, zero native
+cache hits, no JSC context and no reported errors. It showed 35 rows,
+59 commit links, latest commit and README. Browser and guard exited
+zero. Screenshot smoke and guard exited 1 with 8/11 passing. Inline-node,
+ordered-list and text-decorations differed by 6106, 2345 and 9976 pixels.
+Local commands, pins, counters and receipts are in
+`docs/performance/github-libjs-20261215-1853.json`.
