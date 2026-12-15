@@ -524,24 +524,6 @@ fn definite_size_needs_node_metrics(payload ?css.LengthPercentage) bool {
 	return false
 }
 
-const typed_definite_padding = os.getenv('VOX_TYPED_DEFINITE_PADDING') != '0'
-const trace_definite_padding = os.getenv('VOX_TRACE_DEFINITE_PADDING') == '1'
-
-// Keep percentages unresolved until the containing block width is known,
-// including for the vertical edges. Only the computed inputs are shared.
-fn definite_padding(values &css.ComputedValues, width bool) (css.LengthPercentageOrAuto, css.LengthPercentageOrAuto) {
-	if !typed_definite_padding {
-		start := values.size_value(if width { .padding_left } else { .padding_top })
-		end := values.size_value(if width { .padding_right } else { .padding_bottom })
-		return css.LengthPercentageOrAuto{length_percentage_: start.length_percentage_},
-			css.LengthPercentageOrAuto{length_percentage_: end.length_percentage_}
-	}
-	if trace_definite_padding { eprintln('VOX_TYPED_PADDING width=${width}') }
-	padding := values.padding()
-	if width { return padding.left(), padding.right() }
-	return padding.top(), padding.bottom()
-}
-
 fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, size css.Size, containing_block_used_values ?&UsedValues, width bool, used_values &UsedValues) ?CSSPixels {
 	// Automatic heights stay indefinite until their formatting context runs.
 	if !width && size.is_auto() { return none }
@@ -584,10 +566,12 @@ fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, 
 	}
 	values := node.computed_values()
 	border_box := values.box_sizing() != .content_box
-	mut start_padding := css.LengthPercentageOrAuto.make_auto()
-	mut end_padding := css.LengthPercentageOrAuto.make_auto()
+	mut start_padding := css.Size.make_auto()
+	mut end_padding := css.Size.make_auto()
 	if border_box {
-		start_padding, end_padding = definite_padding(values, width)
+		// Read each edge once for both metric selection and the final adjustment.
+		start_padding = values.size_value(if width { .padding_left } else { .padding_top })
+		end_padding = values.size_value(if width { .padding_right } else { .padding_bottom })
 	}
 	needs_metrics := definite_size_needs_node_metrics(size.length_percentage_)
 		|| (border_box && (definite_size_needs_node_metrics(start_padding.length_percentage_)
@@ -626,8 +610,8 @@ fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, 
 	}
 	start_border := values.border_data(if width { .border_left_width } else { .border_top_width })
 	end_border := values.border_data(if width { .border_right_width } else { .border_bottom_width })
-	edges := start_border.width.plus(start_padding.to_px_or_zero(context, basis))
-		.plus(end_border.width).plus(end_padding.to_px_or_zero(context, basis))
+	edges := start_border.width.plus(start_padding.to_px(context, basis))
+		.plus(end_border.width).plus(end_padding.to_px(context, basis))
 	return clamp_to_max_dimension_value(resolved.minus(edges))
 }
 
