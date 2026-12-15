@@ -15659,8 +15659,61 @@ fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cas
 	}
 }
 
+const retain_general_html_hints = os.getenv('VOX_RETAIN_GENERAL_HTML_HINTS') == '1'
+const trace_html_hints = os.getenv('VOX_TRACE_HTML_HINTS') == '1'
+
 fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, element &dom.Element, properties_to_cascade ComputedInterpolationPropertyIDs) {
-	tag_name := element.local_name().to_lower()
+	tag_name := if retain_general_html_hints {
+		element.local_name().to_lower()
+	} else {
+		element.lowercased_local_name()
+	}
+	if !retain_general_html_hints {
+		// Link colors are collected separately by collect_element_presentational_hints.
+		if tag_name in ['span', 'a', 'strong', 'b', 'i', 'em', 'code', 'time', 'script', 'link', 'style', 'meta'] {
+			if trace_html_hints { eprintln('Vox HTML hints: empty') }
+			return
+		}
+		if html_alignment_only_tag(tag_name) {
+			if trace_html_hints { eprintln('Vox HTML hints: alignment') }
+			collect_html_alignment_hint(mut cascaded_properties, element, properties_to_cascade, tag_name)
+			return
+		}
+	}
+	collect_general_html_hints(mut cascaded_properties, element, properties_to_cascade, tag_name)
+}
+
+fn html_alignment_only_tag(tag_name string) bool {
+	return tag_name in ['div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']
+}
+
+fn collect_html_alignment_hint(mut cascaded_properties []StyleProperty, element &dom.Element, properties_to_cascade ComputedInterpolationPropertyIDs, tag_name string) {
+	if align := element.get_attribute('align') {
+		lowercase_align := align.to_lower()
+		keyword := match lowercase_align {
+			'left' {
+				if tag_name == 'div' { Keyword.libweb_left } else { Keyword.left }
+			}
+			'right' {
+				if tag_name == 'div' { Keyword.libweb_right } else { Keyword.right }
+			}
+			'center' {
+				if tag_name == 'div' { Keyword.libweb_center } else { Keyword.center }
+			}
+			'justify' {
+				Keyword.justify
+			}
+			else {
+				Keyword.invalid
+			}
+		}
+		if keyword != .invalid {
+			set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+		}
+	}
+}
+
+fn collect_general_html_hints(mut cascaded_properties []StyleProperty, element &dom.Element, properties_to_cascade ComputedInterpolationPropertyIDs, tag_name string) {
 	if tag_name == 'body' {
 		if background_color := element.get_attribute('bgcolor') {
 			if value := parse_css_value_logic(.background_color, background_color) {
@@ -15873,30 +15926,8 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			}
 		}
 	}
-	if tag_name in ['div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'] {
-		if align := element.get_attribute('align') {
-			lowercase_align := align.to_lower()
-			keyword := match lowercase_align {
-				'left' {
-					if tag_name == 'div' { Keyword.libweb_left } else { Keyword.left }
-				}
-				'right' {
-					if tag_name == 'div' { Keyword.libweb_right } else { Keyword.right }
-				}
-				'center' {
-					if tag_name == 'div' { Keyword.libweb_center } else { Keyword.center }
-				}
-				'justify' {
-					Keyword.justify
-				}
-				else {
-					Keyword.invalid
-				}
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
-			}
-		}
+	if html_alignment_only_tag(tag_name) {
+		collect_html_alignment_hint(mut cascaded_properties, element, properties_to_cascade, tag_name)
 	}
 	input_accepts_dimensions := tag_name == 'input' && element.get_attribute_value('type').trim_space().to_lower() == 'image'
 	if tag_name in ['table', 'td', 'th', 'tr', 'col', 'colgroup', 'embed', 'object'] {
