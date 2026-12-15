@@ -6039,3 +6039,97 @@ zero. Screenshot smoke and guard exited 1 with 8/11 passing. Inline-node,
 ordered-list and text-decorations differed by 6106, 2345 and 9976
 pixels. Local evidence is in
 `docs/performance/github-libjs-20261215-1426.json`.
+
+## Rejected inline storage for the first RegExp replacement, 2026-12-15
+
+The initial LibJS native profile counted 32,895 Symbol.replace calls.
+Candidate `d71ee939d` stored the first match locally, growing a list
+only for subsequent matches. Three separate diagnostic replays with
+`VOX_LIBJS_TRACE_FIRST_REPLACE=1` saw 15,413, 15,106 and 14,945
+single-match replacements among 16,668, 16,340 and 16,167 uses of
+the local slot. Controls had zero. Separate probe and control audits
+confirmed LibJS generations 1132 and 1171, native cache enabled with
+zero hits, no JavaScriptCore context.
+
+The leased production build used 33 parallel C units, dirty verified
+head `3ec88f932`, inputs `471b317195aeec0d`, executable
+`33a67190da6aa20e`. Browser and library hashes, driver, fixture
+and reference hashes were checked during measurement. Trials used
+private fresh profiles and retained OS caches. Local receipts are in
+`docs/performance/github-libjs-20261215-1504.json`.
+
+### Same-binary trials
+
+A diagnostic trimmed both ends of a string 12,000 times, checking
+each result. Main-thread JS execution and bindings used 443317480,
+442690518 and 443315581 instructions versus 460925927, 461071978
+and 457541638 for controls, a 3.8% median saving. Order was fast/control,
+control/fast, fast/control. Separate traces recorded 24,000 versus zero
+local matches. All eight runs reached LibJS generation 19 with zero
+native hits and no JSC context. Exits and guard were zero.
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LIBJS_INLINE_FIRST_REPLACE=0`
+alternated fresh launches through hydrated PNG capture. All 14 PNGs
+matched the diagnostic baseline. Requests varied from 159 to 162.
+All exits were zero. On 18 CPUs with load 125.7–142.5, median elapsed
+time rose from 4637 to 4826 ms, median observed instructions from
+31.711 to 31.858 billion, process CPU from 4963 to 4995 ms and median
+peak root footprint from 962 to 990 MiB. Contention limits attribution.
+The isolated saving did not justify keeping the change.
+
+| First match | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 4830, 4925, 4941, 4826, 4771, 4645, 4397 | 32108800580, 32203110510, 31512304526, 31857585850, 31878139549, 31320591826, 31320707809 |
+| Control | 4195, 4610, 5193, 5269, 4674, 4509, 4637 | 31025287307, 31085005627, 32920458481, 33514952266, 31225539381, 31710802065, 32001177098 |
+
+### Browser comparison for the withdrawn candidate
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+ran seven alternating pairs on original-origin scripted replay
+`d420582bd13144bc` at 1024×768, 1× and one second settle. Brave
+executable `a60f555df42e93cd` ended at CDP PNG delivery before audit
+and exit. Vox included audit and exit through PNG. Both included
+startup. Process-tree samples are lower bounds and can miss helpers
+and outside services. Host load was 147.6–205.7.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5609, 4885, 5599, 4911, 5373, 5187, 5040 | 31402617479, 30375733353, 31350503621, 30990872513, 31167633003, 30949595732, 30033014309 | 1, 1, 0, 0, 0, 1, 1 |
+| Brave | 2853, 3034, 2959, 2839, 3000, 2876, 2997 | 20549080931, 21332441287, 21169801943, 20833976594, 20922160741, 21143078427, 20844926629 | 1, 2, 1, 1, 2, 2, 3 |
+
+Medians were 5187 ms for Vox and 2959 ms for Brave. Highest observed
+Vox divided by lowest observed Brave instructions was 1.528. All
+14 content audits passed. Every Vox capture differed from its own
+reference by 62,776 pixels, every Brave capture by 76,857. Vox
+exited zero throughout. Brave exited 2 after teardown watchdog expiry
+throughout. Driver exit 1, guard exit 125 for remaining children.
+No acceptance credit.
+
+The first Vox PNG differed in just 28 pixels above row 192.
+Comparing reference rows 288–383 against candidate rows 287–382
+reduced mismatches from 12,238 to 2,798. For reference rows 384–703
+the same offset reduced 37,265 to 22,416. This points to a partial
+vertical displacement. Acceptance used the original unshifted PNGs.
+
+Live GitHub ran LibJS generation 1083 with 80 modules, zero native
+hits, no JSC context and no reported errors. The audit saw 35 rows,
+59 commit links, latest commit and README. Browser and guard exited
+zero. Smoke and guard exited 1 with 8/11 passing. Inline-node,
+ordered-list and text-decorations differed by 6106, 2345 and 9976 pixels.
+
+### Retained tests
+
+Commit `8de8d4e23` restored the implementation. New tests cover
+mutation of an earlier result by later exec calls and a nested
+replacement using the same global regex. V 0.5.3 837e39b compiled
+`libjs/regexp_replace_result_test.v` using `-memory-limit 10G
+-enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"` under default GC,
+`-gc none` and `-prealloc -gc none` for the candidate, default GC
+and `-gc none` after restoration. Nine tests passed under both switch
+settings for each build. The switch no longer acts after restoration.
+All builds, test binaries and guards exited zero. Guarded
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+exited 1 at 99/100 with the known missing uses-this-from-environment
+marker in classes.js.
