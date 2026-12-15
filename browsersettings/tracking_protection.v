@@ -101,7 +101,7 @@ pub fn set_exception_site(exceptions string, address string, enabled bool) !stri
 			if site == host || (domain && host.ends_with('.' + site)) { continue }
 			kept << site
 		}
-		sites = kept
+		sites = kept.clone()
 	}
 	sites.sort()
 	return sites.join(', ')
