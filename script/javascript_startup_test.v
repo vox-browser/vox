@@ -5,7 +5,8 @@ import os
 
 fn restore_jsc_startup_options(previous map[string]string) {
 	mut options := jsc_dfg_thresholds.clone()
-	options << ['JSC_thresholdForJITAfterWarmUp', 'JSC_thresholdForFTLOptimizeAfterWarmUp',
+	options << ['JSC_thresholdForJITAfterWarmUp', 'JSC_thresholdForJITSoon',
+		'JSC_thresholdForFTLOptimizeAfterWarmUp',
 		'JSC_forceMiniVMMode', 'JSC_miniVMHeapGrowthFactor']
 	for option in options {
 		if value := previous[option] { os.setenv(option, value, true) }
@@ -19,10 +20,12 @@ fn test_startup_policy_precedes_a_real_javascript_context() {
 		defer { restore_jsc_startup_options(previous) }
 		for option in jsc_dfg_thresholds { os.unsetenv(option) }
 		os.unsetenv('JSC_thresholdForJITAfterWarmUp')
+		os.unsetenv('JSC_thresholdForJITSoon')
 		os.unsetenv('JSC_thresholdForFTLOptimizeAfterWarmUp')
 		configure_browser_javascript_startup()
 		configure_browser_javascript_heap()
-		assert os.getenv('JSC_thresholdForJITAfterWarmUp') == '10000'
+		assert os.getenv('JSC_thresholdForJITAfterWarmUp') == '2500'
+		assert os.getenv_opt('JSC_thresholdForJITSoon') == none
 		assert os.getenv('JSC_thresholdForFTLOptimizeAfterWarmUp') == '1000000'
 		for option in jsc_dfg_thresholds {
 			assert os.getenv_opt(option)? == '10000'
@@ -56,10 +59,12 @@ fn test_startup_warmup_preserves_explicit_engine_options() {
 		previous := os.environ()
 		defer { restore_jsc_startup_options(previous) }
 		for value in ['500', '2000', '10000', ''] {
+			os.setenv('JSC_thresholdForJITSoon', '50', true)
 			os.setenv('JSC_thresholdForJITAfterWarmUp', value, true)
 			os.setenv('JSC_thresholdForFTLOptimizeAfterWarmUp', value, true)
 			configure_browser_javascript_startup()
 			assert os.getenv_opt('JSC_thresholdForJITAfterWarmUp')? == value
+			assert os.getenv_opt('JSC_thresholdForJITSoon')? == '50'
 			assert os.getenv_opt('JSC_thresholdForFTLOptimizeAfterWarmUp')? == value
 		}
 	}

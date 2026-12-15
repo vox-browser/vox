@@ -18,8 +18,11 @@ const jsc_heap_policy_overrides = [
 
 // Short host/bootstrap functions often finish before baseline compilation pays
 // for itself. Keep every JIT tier enabled, but give the macOS runtime a longer
-// initial warm-up. Explicit engine options continue to belong to the caller.
-//
+// initial warm-up. With DFG delayed, an earlier baseline than the optimizing
+// tier avoids spending the entire warm-up in the interpreter. Leave JITSoon
+// and any explicit engine options to the caller.
+const browser_baseline_warm_up_threshold = '2500'
+
 // FTL starts ten times later than JavaScriptCore's default (100,000). A
 // YouTube load compiled about 1.1 B instructions of FTL code on the JIT
 // threads for functions that run only while the page loads; with the later
@@ -41,7 +44,7 @@ const jsc_dfg_thresholds = [
 fn configure_browser_javascript_startup() {
 	$if macos {
 		if os.getenv_opt('JSC_thresholdForJITAfterWarmUp') == none {
-			os.setenv('JSC_thresholdForJITAfterWarmUp', '10000', false)
+			os.setenv('JSC_thresholdForJITAfterWarmUp', browser_baseline_warm_up_threshold, false)
 		}
 		if os.getenv_opt('JSC_thresholdForFTLOptimizeAfterWarmUp') == none {
 			os.setenv('JSC_thresholdForFTLOptimizeAfterWarmUp', browser_ftl_warm_up_threshold, false)
