@@ -6302,3 +6302,73 @@ and css/part_pseudo_rule_targets_test.v with default GC. Both passed
 in both modes with VOX_ARENA_POISON=1 under 3 GiB guards. Python 3.11
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
 passed 330 checks. Browser, driver, test and guard exits were zero.
+
+## Token-only CSS function arguments, December 15
+
+Commit `b6ef4dc9c` skips substitution validation workspaces for a single
+ordinary function whose arguments contain only tokens. Custom functions,
+substitutions and nested arguments still use the existing checks.
+VOX_FULL_FLAT_VALIDATION=1 restores the full walk in the same binary.
+VOX_TRACE_FLAT_VALIDATION=1 counted 1,013 skips in each of two separate
+diagnostics and zero in both controls.
+
+Parallel production receipt `20261215-203829-81131b24`, dirty verified
+head `ad70e6201`, inputs
+`0a0ec0b56c6523f5ecb1d2512d86f1854f38a4d2377d8c072582261597d112b8`,
+Vox `63e1131b1548e6914ae99f900fb95124560da01d66f7f197736cf1a020d7cf13`.
+Libraries, Chrome for Testing 159.0.8154.6, prepared HTML, saved export and
+crop reference hashes matched the preceding plain selector comparison.
+Guarded Python used prepare, identity and capture from
+tools/measure_discord_chat.py with a canonical bundle lease and identity
+checks around each launch. Fresh processes, browser caches and profiles,
+retained OS caches, offline SOCKS sink, author JS disabled, 1280×800 at 1×.
+Main-thread stage instructions, process instructions through encoding
+and unprofiled launch to PNG modification ran separately. A alternated
+control and flat, then flat and Chrome. B reversed the starting orders.
+Timing load on 18 CPUs ranged from 167.43 to 198.82 in A and 112.94 to
+142.33 in B (one-minute average).
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A control declaration inputs | 577476909, 569183387 | 573330148.0 |
+| A flat declaration inputs | 573014366, 573668487 | 573341426.5 |
+| A control CSS parsing | 908807546, 1073499000 | 991153273.0 |
+| A flat CSS parsing | 880895333, 1021344646 | 951119989.5 |
+| A control custom properties | 364686405, 322892543 | 343789474.0 |
+| A flat custom properties | 327812232, 324931506 | 326371869.0 |
+| A control capture | 8817445759, 9681832700 | 9249639229.5 |
+| A flat capture | 9359381749, 8877296768 | 9118339258.5 |
+| A control Vox ms | 2492, 3875, 5043, 3663 | 3769.0 |
+| A flat Vox ms | 3778, 3309, 4458, 3810 | 3794.0 |
+| A Chrome browser ms | 3292, 1883, 1659, 2377 | 2130.0 |
+| A flat browser ms | 4986, 2814, 2878, 4600 | 3739.0 |
+| B control declaration inputs | 576280710, 572673431 | 574477070.5 |
+| B flat declaration inputs | 575344004, 578914601 | 577129302.5 |
+| B control CSS parsing | 990608638, 1098244506 | 1044426572.0 |
+| B flat CSS parsing | 853354001, 1106152575 | 979753288.0 |
+| B control custom properties | 326984134, 324228504 | 325606319.0 |
+| B flat custom properties | 325772840, 326791383 | 326282111.5 |
+| B control capture | 9318076580, 9007964067 | 9163020323.5 |
+| B flat capture | 9402048179, 9381765927 | 9391907053.0 |
+| B control Vox ms | 3758, 3277, 3809, 3431 | 3594.5 |
+| B flat Vox ms | 3440, 3333, 3010, 3304 | 3318.5 |
+| B Chrome browser ms | 2648, 2185, 1637, 1845 | 2015.0 |
+| B flat browser ms | 2659, 3300, 2952, 3757 | 3126.0 |
+
+Median CSS parsing instructions fell 7.84% with three of four pairs
+lower, while declaration inputs and custom properties rose 0.01% and
+0.21%. Total capture instructions rose 2.27% and only one pair improved.
+Flat won five of eight Vox timing pairs with a pooled median of 3386.5 ms
+versus 3710.5 ms and a median paired saving of 222.5 ms. Retained for
+the verified workspace reduction. Variation and high contention prevent
+attributing an overall speedup. Chrome won all eight browser pairs,
+median 2034 ms against 3126 ms. All 44 Vox crops matched. Chrome counted
+723 stylesheets and 20 message bodies every time, with three distinct
+PNG hashes in each group. No cross-browser pixel or live-site claim.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang compiled
+css/arbitrary_substitution_presence_test.v with default GC and with
+-prealloc -gc none -d vox_js_heap. Both passed in both modes with
+VOX_ARENA_POISON=1 under 3 GiB guards. Python 3.11 -m unittest
+tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed 330 tests. Guard, browser, driver and test exits were zero.
