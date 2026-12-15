@@ -104,3 +104,18 @@ fn test_native_callback_call_preserves_thrown_values_reentry_and_promise_order()
 })()')! == 'true'
 	assert runtime.evaluate_host('nativeCallOrder.join(",")')! == 'callback,outer,reaction'
 }
+
+fn test_host_argument_copy_owns_slots_and_allows_an_empty_vector() {
+	$if !darwin && !linux { return }
+	assert copy_host_arguments(unsafe { nil }, 0).len == 0
+	mut source := []voidptr{len: 257, init: voidptr(index + 1)}
+	source[5] = source[0]
+	for n in [1, 5, 6, 257] {
+		copy := copy_host_arguments(&source[0], uint(n))
+		assert copy.len == n
+		assert copy.data != source.data
+		for i in 0 .. n {
+			assert copy[i] == source[i]
+		}
+	}
+}
