@@ -75,7 +75,7 @@ const trace_border_transfers = os.getenv('VOX_TRACE_BORDER_TRANSFERS') == '1'
 // Mode 8 fills the outer rounded rectangle minus its inset. Between
 // corners, a missing right border has coincident inner and outer edges.
 // With integral device edges there is no fractional coverage there.
-// Keep two pixels of fringe and the original surface and sample grid.
+// Keep two pixels of fringe and the original tile coordinates.
 fn partial_border_transfer(region SurfaceRegion, shape &C.VoxGraphiteShape) SurfaceRegion {
 	if shape.fill != 8 || shape.has_underlay != 0 || shape.has_filter_clip != 0
 		|| shape.border_widths[1] != 0 || shape.border_widths[3] <= 0 {
@@ -109,6 +109,19 @@ fn partial_border_transfer(region SurfaceRegion, shape &C.VoxGraphiteShape) Surf
 	return SurfaceRegion{...region, width: width}
 }
 
+const retain_full_border_surfaces = os.getenv('VOX_RETAIN_FULL_BORDER_SURFACES') == '1'
+
+// A narrowed transfer has no ink to its right. Keep the tile origin and
+// height, and round up to a reusable surface width. Only use a smaller
+// target when it saves at least half the tile.
+fn border_surface_width(requested SurfaceRegion, region SurfaceRegion) int {
+	if region.width >= requested.width { return requested.surface_width }
+	right := region.x + region.width
+	mut width := 128
+	for width < right && width <= requested.surface_width / 2 { width *= 2 }
+	return if width <= requested.surface_width / 2 { width } else { requested.surface_width }
+}
+
 // draw_region is draw() restricted to one region of the shape's surface, like
 // draw_path_region().
 pub fn draw_region(pixels &u8, pitch i32, requested SurfaceRegion, has_background i32, shape &C.VoxGraphiteShape) i32 {
@@ -132,7 +145,15 @@ pub fn draw_region(pixels &u8, pitch i32, requested SurfaceRegion, has_backgroun
 	if key.fetch(pixels, pitch, region) { return 1 }
 	samples := if shape.force_msaa != 0 { 4 } else { 1 }
 	mut ctx := context() or { return 0 }
-	mut target := ctx.new_document_leaf_surface(region.surface_width, region.surface_height, samples) or { return 0 }
+	width := if retain_full_border_surfaces || region.width == requested.width {
+		region.surface_width
+	} else {
+		border_surface_width(requested, region)
+	}
+	if trace_border_transfers && width != region.surface_width {
+		eprintln('Vox border surface: ${region.surface_width} -> ${width}')
+	}
+	mut target := ctx.new_document_leaf_surface(width, region.surface_height, samples) or { return 0 }
 	defer {
 		target.release_document_leaf_surface()
 	}
