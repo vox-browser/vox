@@ -125,3 +125,32 @@ fn test_inline_sheet_insert_extends_only_current_media_matches() {
 	assert first.condition_matches()
 	assert !sheet.rules.rules[4].condition_matches()
 }
+
+fn test_media_batch_reuses_only_across_hits_and_rechecks_after_a_miss() {
+	mut document := media_memo_document(800)
+	defer { document.finalize() }
+	mut first := parse_css_stylesheet_with_parser('@media (min-width:600px) { .a {} }', none)
+	mut second := parse_css_stylesheet_with_parser('@media (max-width:500px) { .b {} }', none)
+	mut third := parse_css_stylesheet_with_parser('@media (min-width:700px) { .c {} }', none)
+	assert !first.evaluate_media_queries(document)
+	assert !third.evaluate_media_queries(document)
+	mut batch := MediaEvaluationBatch{}
+	assert !first.evaluate_media_queries_in_batch(document, mut batch)
+	assert batch.valid == !disable_media_evaluation_memo
+	assert !second.evaluate_media_queries_in_batch(document, mut batch)
+	assert !batch.valid
+	// Model a viewport change during a cache miss.
+	document.set_viewport_rect(dom.Rect{0, 0, 400, 600})
+	assert third.evaluate_media_queries_in_batch(document, mut batch)
+	assert !third.rules.rules[0].condition_matches()
+	sheets := [first, second, third]
+	assert evaluate_sheet_media_queries(sheets, document)
+	assert !first.rules.rules[0].condition_matches()
+	assert second.rules.rules[0].condition_matches()
+	assert !evaluate_sheet_media_queries(sheets, document)
+	document.set_viewport_rect(dom.Rect{0, 0, 800, 600})
+	assert evaluate_sheet_media_queries(sheets, document)
+	assert first.rules.rules[0].condition_matches()
+	assert !second.rules.rules[0].condition_matches()
+	assert third.rules.rules[0].condition_matches()
+}

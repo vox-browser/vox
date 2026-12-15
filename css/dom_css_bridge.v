@@ -1083,13 +1083,8 @@ pub fn style_sheet_for_owner_node(document &dom.Document, owner &dom.Element) ?&
 
 fn evaluate_media_rules_for_shadow_root(shadow_root &dom.ShadowRoot, document &dom.Document) {
 	mut scope := css_style_scope_for_shadow_root(shadow_root)
-	mut media_queries_changed_match_state := false
-	for sheet in scope.stylesheets_for_cascade_origin(.author) {
-		mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
-		if mutable_sheet.evaluate_media_queries(document) {
-			media_queries_changed_match_state = true
-		}
-	}
+	media_queries_changed_match_state := evaluate_sheet_media_queries(
+		scope.stylesheets_for_cascade_origin(.author), document)
 	if !media_queries_changed_match_state {
 		return
 	}
@@ -1108,14 +1103,9 @@ fn evaluate_media_rules_for_shadow_root(shadow_root &dom.ShadowRoot, document &d
 // module graph, so the translated algorithm lives at this bridge rather than
 // in dom.Document.
 fn evaluate_media_rules_for_document(document &dom.Document) {
-	mut document_media_queries_changed_match_state := false
 	mut document_scope := css_style_scope_for_document(document)
-	for sheet in document_scope.stylesheets_for_cascade_origin(.author) {
-		mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
-		if mutable_sheet.evaluate_media_queries(document) {
-			document_media_queries_changed_match_state = true
-		}
-	}
+	document_media_queries_changed_match_state := evaluate_sheet_media_queries(
+		document_scope.stylesheets_for_cascade_origin(.author), document)
 	// Each shadow scope is independent. Visit the document's registered roots
 	// instead of walking every ordinary element and text node to discover them.
 	// Disconnected hosts were excluded by the old shadow-including traversal.

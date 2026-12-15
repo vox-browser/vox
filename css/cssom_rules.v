@@ -2689,7 +2689,12 @@ pub fn (mut sheet CSSStyleSheet) load_pending_image_resources(document &dom.Docu
 
 // Returns whether the match state of any media queries changed after evaluation.
 pub fn (mut sheet CSSStyleSheet) evaluate_media_queries(document &dom.Document) bool {
-	if sheet.media_evaluation_is_current(document) { return false }
+	mut batch := MediaEvaluationBatch{}
+	return sheet.evaluate_media_queries_in_batch(document, mut batch)
+}
+
+fn (mut sheet CSSStyleSheet) evaluate_media_queries_in_batch(document &dom.Document, mut batch MediaEvaluationBatch) bool {
+	if sheet.media_evaluation_is_current(document, mut batch) { return false }
 	mut any_media_queries_changed_match_state := false
 
 	mut media := unsafe { &MediaList(sheet.base.media) }

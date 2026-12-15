@@ -11,6 +11,8 @@ import sync.stdatomic
 const incremental_media_insert = os.getenv('VOX_INCREMENTAL_MEDIA_INSERT') == '1'
 const disable_media_rule_candidates = os.getenv('VOX_DISABLE_MEDIA_RULE_CANDIDATES') != ''
 const media_rule_candidate_diagnostics = os.getenv('VOX_MEDIA_RULE_CANDIDATE_DIAGNOSTICS') != ''
+const media_environment_per_sheet = os.getenv('VOX_MEDIA_ENVIRONMENT_PER_SHEET') == '1'
+const trace_media_environment_reuse = os.getenv('VOX_TRACE_MEDIA_ENVIRONMENT_REUSE') == '1'
 const disable_media_evaluation_memo = os.getenv('VOX_DISABLE_MEDIA_EVALUATION_MEMO') != ''
 
 __global media_rule_structure_generation u64 = 1
@@ -50,24 +52,51 @@ fn media_evaluation_environment(document &dom.Document) MediaEvaluationEnvironme
 	}
 }
 
+// Local to one uninterrupted walk of a single document or shadow scope.
+// A memo hit cannot run author code. On a miss discard the snapshot before
+// evaluating rules, since evaluation can trigger callbacks.
+struct MediaEvaluationBatch {
+mut:
+	environment MediaEvaluationEnvironment
+	valid       bool
+}
+
+fn evaluate_sheet_media_queries(sheets []&CSSStyleSheet, document &dom.Document) bool {
+	mut batch := MediaEvaluationBatch{}
+	mut changed := false
+	for sheet in sheets {
+		mut current := unsafe { &CSSStyleSheet(sheet) }
+		if current.evaluate_media_queries_in_batch(document, mut batch) {
+			changed = true
+		}
+	}
+	return changed
+}
+
 // Style updates evaluate every sheet's media queries (Ladybird instead waits for
 // a media-environment change). With the same document, environment and rule
 // structure, a repeated evaluation reproduces the same match states and reports
 // no change, so it is skipped. Structural edits, including MediaList changes and
 // loaded @import sheets, advance the shared generation.
-fn (mut sheet CSSStyleSheet) media_evaluation_is_current(document &dom.Document) bool {
+fn (mut sheet CSSStyleSheet) media_evaluation_is_current(document &dom.Document, mut batch MediaEvaluationBatch) bool {
 	if disable_media_evaluation_memo { return false }
 	generation := stdatomic.load_u64(&media_rule_structure_generation)
-	environment := media_evaluation_environment(document)
+	if !batch.valid || media_environment_per_sheet {
+		batch.environment = media_evaluation_environment(document)
+	} else if trace_media_environment_reuse {
+		eprintln('Vox media environment reused')
+	}
 	if sheet.media_memo_document_ == voidptr(document) && sheet.media_memo_generation_ == generation
-		&& sheet.media_memo_environment_ == environment {
+		&& sheet.media_memo_environment_ == batch.environment {
+		batch.valid = true
 		return true
 	}
 	// The memo is written before evaluation: rules evaluated below cannot change
 	// the generation, while a callback that does so expires it again.
 	sheet.media_memo_document_ = voidptr(document)
 	sheet.media_memo_generation_ = generation
-	sheet.media_memo_environment_ = environment
+	sheet.media_memo_environment_ = batch.environment
+	batch.valid = false
 	return false
 }
 
