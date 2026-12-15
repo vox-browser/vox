@@ -7074,3 +7074,101 @@ with -prealloc -gc none -d vox_js_heap. Both passed in both scan modes
 with VOX_ARENA_POISON=1 under 3 GiB guards. Python 3.11 -m unittest
 tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
 passed 330 tests. Compiler, test, browser, driver and guard exits were zero.
+
+## Shared CSS serialization buffer, December 16
+
+On the preceding substitution build, one of three guarded 1 ms sample
+attempts produced a usable trace. It showed nested Function.to_string
+calls during CSS serialization and some waits for GPU readback. The
+second sampler reported a PID error despite exiting zero and the
+third exited 255. All three browser crops matched the reference.
+
+Commit `60bebbfd9` writes nested functions and blocks into the enclosing
+builder. VOX_NESTED_CSS_BUILDERS=1 restores temporary child builders.
+Both modes share the new token separator checks and omit the synthetic
+EOF token, so these measurements cannot isolate those changes.
+VOX_TRACE_CSS_BUILDERS=1 recorded 9,798 functions and 46 blocks in
+each shared diagnostic and zero in both controls.
+
+Parallel production receipt `20261216-001016-84f7e27f`, dirty verified
+head `60bebbfd9`, inputs
+`ec059ca2a0d42c83587c1163f112ffe1d53bd67af4a280748c2fac9545ad89f8`,
+Vox `6e9485c7badd88f97770a862f0795579b529956b909509f75780454e1e8ac48a`.
+Libraries, Chrome for Testing 159.0.8154.6, export, chat and reference
+crop hashes matched the preceding comparison. Guarded Python used
+prepare, identity and capture from tools/measure_discord_chat.py under
+the bundle lease with hashes verified around every launch. Fresh
+processes, profiles and browser caches, retained OS caches, offline
+SOCKS sink, author scripts disabled, 1280×800 document at 1×.
+Separate launches measured inclusive main-thread declaration input
+and style construction instructions, process instructions through PNG
+encoding and unprofiled launch to PNG modification. Each profile
+recorded 3,142 declaration input calls.
+
+A alternated nested and shared, then shared and Chrome. B reversed
+starting orders. C through F repeated the timings with A and B starting
+orders in turn. Another production build overlapped the measurements.
+One-minute load ranges on 18 CPUs were 15.62–17.69, 14.22–28.98,
+26.27–28.34, 26.71–35.77, 31.20–39.87 and 30.96–36.66.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A nested declaration instructions | 484565893, 488007565 | 486286729.0 |
+| A shared declaration instructions | 483290365, 487254246 | 485272305.5 |
+| A nested style construction instructions | 4705050284, 4756371981 | 4730711132.5 |
+| A shared style construction instructions | 4670573835, 4702591325 | 4686582580.0 |
+| A nested capture instructions | 8879092779, 8856487384 | 8867790081.5 |
+| A shared capture instructions | 8781148068, 8763181674 | 8772164871.0 |
+| A nested Vox ms | 1092, 1207, 1210, 1054 | 1149.5 |
+| A shared Vox ms | 1110, 1099, 1216, 1108 | 1109.0 |
+| A Chrome browser ms | 1382, 1090, 1016, 929 | 1053.0 |
+| A shared browser ms | 1003, 1291, 1150, 1129 | 1139.5 |
+| B nested declaration instructions | 489852359, 486414663 | 488133511.0 |
+| B shared declaration instructions | 485394759, 487423730 | 486409244.5 |
+| B nested style construction instructions | 4783829308, 4708769087 | 4746299197.5 |
+| B shared style construction instructions | 4733147374, 4749279329 | 4741213351.5 |
+| B nested capture instructions | 8719787547, 8872314649 | 8796051098.0 |
+| B shared capture instructions | 8816557729, 8757135098 | 8786846413.5 |
+| B nested Vox ms | 2065, 2181, 1987, 1885 | 2026.0 |
+| B shared Vox ms | 1166, 2136, 1923, 4889 | 2029.5 |
+| B Chrome browser ms | 1971, 1650, 1818, 1637 | 1734.0 |
+| B shared browser ms | 1678, 1769, 2018, 1760 | 1764.5 |
+| C nested Vox ms | 1707, 1712, 1346, 1212 | 1526.5 |
+| C shared Vox ms | 1796, 1777, 1185, 1202 | 1489.5 |
+| C Chrome browser ms | 1695, 1366, 1363, 2306 | 1530.5 |
+| C shared browser ms | 1261, 1616, 2948, 1318 | 1467.0 |
+| D nested Vox ms | 1527, 1571, 1543, 1260 | 1535.0 |
+| D shared Vox ms | 1226, 1356, 3774, 1332 | 1344.0 |
+| D Chrome browser ms | 1012, 1064, 1018, 1254 | 1041.0 |
+| D shared browser ms | 1143, 1136, 2041, 1644 | 1393.5 |
+| E nested Vox ms | 1282, 2018, 1770, 3278 | 1894.0 |
+| E shared Vox ms | 3602, 4528, 1734, 3358 | 3480.0 |
+| E Chrome browser ms | 3079, 1475, 976, 1355 | 1415.0 |
+| E shared browser ms | 3382, 1280, 1147, 1245 | 1262.5 |
+| F nested Vox ms | 1318, 1295, 1174, 1296 | 1295.5 |
+| F shared Vox ms | 1455, 1224, 1245, 1331 | 1288.0 |
+| F Chrome browser ms | 1384, 1044, 1183, 961 | 1113.5 |
+| F shared browser ms | 1263, 1135, 1263, 1398 | 1263.0 |
+
+Median declaration input, style construction and capture instructions
+fell 0.18%, 0.31% and 1.04% respectively with three wins in four
+pairs each. Shared won 10/24 unprofiled pairs against nested. Pooled
+medians were 1344 versus 1436.5 ms but the median paired regression
+was 26.5 ms and the mean regression was 365.9 ms. The shared mode
+took as long as 4889 ms. No reliable launch speedup established.
+
+Chrome won 17/24 browser pairs. Vox had the lower pooled median
+(1285.5 versus 1359 ms) but took 127 ms longer by median paired
+difference. High and variable contention limits interpretation.
+All 92 Vox benchmark crops matched the fixed reference. Chrome counted
+723 sheets and 20 message bodies throughout with five PNG hashes.
+The saved page results do not establish live Discord performance.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang compiled
+css/component_serialization_test.v with default GC and separately with
+-prealloc -gc none -d vox_js_heap. The latter flags also compiled
+css/custom_function_scope_test.v. Both suites passed in both builder
+modes with VOX_ARENA_POISON=1 under 3 GiB guards. Python 3.11
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed 330 tests. Compiler, test, benchmark driver, browser and guard
+exits were zero.
