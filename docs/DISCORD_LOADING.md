@@ -6614,3 +6614,94 @@ and css/preloaded_stylesheet_syntax_test.v. Both passed with four and
 eight jobs under 3 GiB guards with VOX_ARENA_POISON=1. Python 3.11
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
 passed 330 tests. Test, driver, browser and benchmark guard exits were zero.
+
+## Wrapped text geometry, December 15
+
+On the preceding queue build three guarded macOS sample runs (4 s at
+1 ms, started 500 ms after launch) returned empty call graphs. Three
+shorter runs (1 s at 1 ms after 250 ms) included ten samples in
+inline_relative_offset under uncached_text_lines_from_typed_layout in
+the third run. All six diagnostic crops matched the fixed reference.
+
+Commit `f7aa4221a` reuses ancestor offsets and the zero-spacing decision
+across consecutive text fragments from the same layout node within one
+projection. VOX_REPEAT_FRAGMENT_GEOMETRY=1 repeats these calculations
+per fragment. Both paths reuse the offset within a fragment when computing
+the Chromium line origin. Separate VOX_TRACE_FRAGMENT_GEOMETRY=1 launches
+counted 671 hits per candidate and zero per control in both groups.
+
+After one superseded build, parallel production receipt
+`20261215-230154-e5e0b42b` recorded dirty verified head `96c3b9729`,
+inputs `b67d15ab9a2dfc914a607ec62432637eb4f6beb7473dea45cea78992ff1864fa`,
+Vox `4e9cb7dc02e0c95b86752ba199216b357094063f87fd9bf50045185aed334b9b`.
+Libraries, Chrome for Testing 159.0.8154.6, prepared chat, saved export
+and crop hashes matched the plain selector comparison. Guarded Python
+used prepare, identity and capture from tools/measure_discord_chat.py
+under the canonical bundle lease with checks around every launch.
+Fresh processes, profiles and browser caches, retained OS caches,
+offline SOCKS sink, author JS disabled, 1280×800 document at 1×.
+Separate profiles counted ten main-thread paint_projection intervals
+(added to THREAD_STAGES) and process instructions through PNG encoding.
+Unprofiled times span launch to PNG modification. A alternated control
+and reuse, then reuse and Chrome. B reversed starting orders. One-minute
+load on 18 CPUs during timing ranged 48.33–57.83 in A and 42.41–49.36 in B.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A control projection instructions | 159586230, 159458041 | 159522135.5 |
+| A reuse projection instructions | 159230857, 158941907 | 159086382.0 |
+| A control capture instructions | 8818456928, 8909957363 | 8864207145.5 |
+| A reuse capture instructions | 8886839885, 8860083870 | 8873461877.5 |
+| A control Vox ms | 1553, 1726, 1703, 1903 | 1714.5 |
+| A reuse Vox ms | 1571, 1623, 1894, 1716 | 1669.5 |
+| A Chrome browser ms | 2070, 1674, 1809, 1812 | 1810.5 |
+| A reuse browser ms | 1676, 1795, 1720, 1707 | 1713.5 |
+| B control projection instructions | 159726877, 159119804 | 159423340.5 |
+| B reuse projection instructions | 159053760, 158941323 | 158997541.5 |
+| B control capture instructions | 8773283038, 8884697671 | 8828990354.5 |
+| B reuse capture instructions | 8791775744, 8790194331 | 8790985037.5 |
+| B control Vox ms | 1579, 1744, 1714, 1615 | 1664.5 |
+| B reuse Vox ms | 1914, 1596, 1695, 2075 | 1804.5 |
+| B Chrome browser ms | 1548, 1729, 1615, 1649 | 1632.0 |
+| B reuse browser ms | 1513, 1785, 1852, 1585 | 1685.0 |
+
+Projection instructions dropped in all four pairs, down 0.33% by median.
+Total instructions fell 0.29% by median with two wins in four pairs.
+Reuse won four of eight timing pairs with a median paired saving of
+0.5 ms. Retained for reduced projection work. No reliable overall
+launch improvement established. Vox won five of eight browser pairs
+but its pooled median of 1713.5 ms exceeded Chrome's 1701.5 ms.
+All 44 Vox crops matched. Chrome counted 723 sheets and 20 message bodies
+throughout, with two distinct PNG hashes in A and one in B.
+
+The follow-up verified the same hashes and ran four more groups of
+six unprofiled alternating pairs. Vox started first in C and E, Chrome
+in D and F. Loads ranged 42.23–46.45, 43.72–66.52, 63.03–69.28 and
+53.49–62.80 respectively.
+
+| Group | Launch times in ms | Median |
+| --- | --- | --- |
+| C Chrome | 1650, 1695, 1609, 1617, 1498, 1677 | 1633.5 |
+| C Vox | 1520, 2119, 2012, 1842, 1899, 2955 | 1955.5 |
+| D Chrome | 1730, 1703, 1715, 1926, 1887, 1648 | 1722.5 |
+| D Vox | 2665, 2714, 3455, 3568, 3289, 2885 | 3087.0 |
+| E Chrome | 1779, 1769, 1524, 1768, 1800, 1890 | 1774.0 |
+| E Vox | 2810, 2430, 2458, 2220, 2094, 1950 | 2325.0 |
+| F Chrome | 1808, 1788, 1682, 1591, 1937, 1553 | 1735.0 |
+| F Vox | 2039, 2019, 2216, 2107, 2150, 2082 | 2094.5 |
+
+Chrome won 23 of 24 follow-up pairs, median 1709 ms versus Vox at
+2183 ms. Across all 32 browser pairs Chrome won 26, median 1709 ms
+versus 2088 ms with a median paired gap of 402 ms. All 24 additional
+Vox crops matched. Chrome counted 723 sheets and 20 message bodies
+throughout with five distinct PNG hashes. Contention and the variation
+between groups limit generalization. This measures frozen-page capture.
+Cross-browser pixel equality and live Discord speed remain unverified.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang compiled
+layout/text_fragment_storage_test.v with -prealloc -gc none -d vox_js_heap
+and layout/relative_inline_atomic_position_test.v with default GC.
+Both passed in both modes under 3 GiB guards with VOX_ARENA_POISON=1.
+Python 3.11 -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py passed 330 tests. Test, sample,
+driver, browser and guard exits were zero.
