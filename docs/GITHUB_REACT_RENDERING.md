@@ -5343,3 +5343,104 @@ links, latest commit and README. Browser and guard exited zero.
 Smoke and guard exited 1 with the same three differences and 8/11
 passing. Local records are in
 `docs/performance/github-libjs-20261215-0931{,-restored}.json`.
+
+## Using RegExp flag bits during replacement, 2026-12-15
+
+A previous GitHub probe recorded 41,995 calls to [Symbol.replace].
+In `6eced0d20` the intrinsic replacement method can read the global
+and Unicode bits from the validated flag layout. This avoids calling
+the outer getter, building a string and scanning it for g, u and v.
+After replacement conversion, the shortcut checks the outer accessor,
+its cache policy, native function and realm, available stack space,
+receiver, prototype and all eight flag slots. When these checks fail,
+ordinary property access handles custom getters and coercions.
+
+Guarded V 0.5.3 `837e39b` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+The seven tests each in `libjs/regexp_replace_result_test.v` and
+`libjs/regexp_flag_reads_test.v` passed with default GC and `-gc none`.
+Replacement also passed under `-prealloc -gc none`. Each ran with
+`VOX_LIBJS_REPLACE_FLAG_BITS` set to both 0 and 1. A separate test
+trace recorded 426 direct reads. Compiler, runtime and guard exits
+were zero. New cases cover Unicode empty matches, sticky matching,
+overridden flags and global getters, a throwing getter and a getter
+installed during replacement conversion. The guarded
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and guard exited 1 at 99/100 with the known classes.js omission of
+uses-this-from-environment.
+
+The leased 33-unit parallel production executable `8979eb05df5e81cf`
+used dirty inputs `1ff4de6de1b22ee0` verified at `6eced0d20`.
+The diagnostic and control ran LibJS generations 1138 and 1110
+without JavaScriptCore contexts or native cache hits.
+`VOX_TRACE_REPLACE_FLAG_BITS=1` counted 33,186 direct reads versus
+zero in the control.
+
+Three GitHub profile pairs used `VOX_LIBJS_NATIVE_FUNCTION_PROFILE=1`.
+The calling thread sampled the first call and every 16th thereafter.
+Inclusive mean instructions per [Symbol.replace] call were 12519,
+11725 and 11775 across 33,607, 36,954 and 35,937 calls vs 13624,
+13493 and 14177 across 36,660, 35,730 and 38,168 control calls.
+The median fell 13.6%. The inclusive counts reflect nested work,
+profiling overhead and variation in the page's calls.
+
+A fixed local document performed 4,096 no-match replacements of
+`/z/gu` on "abc" and checked the sum of output lengths. Across three
+alternating pairs, the mean of 256 inclusive samples per launch was
+6790, 6832 and 6798 vs 12116, 12120 and 12135 instructions.
+The median fell 43.9% on this specific operation. Browser, driver
+and guard exits were zero.
+
+Seven unprofiled alternating pairs ran
+`tools/measure_load_parallelism.py --js-engine libjs --windowed
+--screenshot-scale 2 --repeat 7 --control-env VOX_LIBJS_REPLACE_FLAG_BITS=0`
+from fresh launch through PNG with direct bits first on odd pairs.
+Both comparisons used fresh profiles and HTTP caches, retained OS
+caches, 1024×768, 33 populated rows and Sponsor readiness. Hash checks
+covered tools, executables, libraries, references, archive manifest
+`d420582bd13144bc` and 161 unique resource bodies.
+
+| Replace flags | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 3711, 4050, 3862, 4452, 4360, 4152, 4175 | 30908613649, 31757153452, 31012918868, 32575310774, 32497346224, 31742429694, 31742552861 |
+| Control | 4194, 4281, 4072, 3936, 4424, 4256, 4109 | 32299648430, 32348888241, 31945764199, 30922133857, 31946844772, 32288342727, 32760924440 |
+
+Fast lost pairs 4 and 7 on time and 4 and 5 on instructions. Medians
+were 4152 vs 4194 ms and 31,742,552,861 vs 32,288,342,727 observed
+instructions. Median peak footprint was 982 vs 994 MiB. All 14 PNGs
+matched each other (`f8113a9e15ab444a`) and all eight diagnostic
+images matched these pixels. Browser, driver and guard exits were zero.
+Each path replayed 161 requests except fast pairs 1 and 3 and control
+pair 4 with 159. Load ranged from 124.3 to 138.6 on 18 CPUs. The
+profile supports a local improvement. Contention and workload variation
+limit attribution of the page timing difference.
+
+The 1× comparison attempted `tools/github_hydrated_render.py
+--vox-js-engine libjs --repeat 7` with Brave `a60f555df42e93cd`.
+Fresh launches were to alternate starting with Vox and settle one
+second. Vox includes audit and exit through PNG. Brave ends at CDP
+PNG delivery before audit and exit. Process-tree instruction counts
+are observed lower bounds without a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5304 | 31406496708 | 1 |
+| Brave | 5785 | 22250580906 | 3 |
+
+Brave's teardown watchdog expired after the first capture. Brave
+exited 2, Vox exited zero, and the driver and guard exited 1. Load
+was 115.2 before Vox. The Brave failure record lacks a load sample.
+Both content audits passed. Vox differed from its reference by 62,776
+pixels and Brave by 76,857. The single observed instruction ratio
+was 1.411. This failed cohort was not retried and establishes no
+speed result against Brave.
+
+Live GitHub ran LibJS generation 993 with 81 modules, zero native
+cache hits, no JavaScriptCore context and no reported errors. The
+audit found 35 rows, 58 commit links, latest commit and README.
+Browser and guard exited zero. Smoke and guard exited 1 with 8/11
+passing. Differences remained 6106, 2345 and 9976 pixels on inline-node,
+ordered-list and text-decorations. Local records are in
+`docs/performance/github-libjs-20261215-0958.json`, including
+`finalpair/0-brave.failure.json` under the driver's chrome engine name.
