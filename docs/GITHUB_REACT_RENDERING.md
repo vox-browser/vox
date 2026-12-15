@@ -7691,3 +7691,126 @@ Screenshot smoke and guard exited 1 with the same three differences
 as the initial experiment. Local browser receipts are in
 `docs/performance/github-libjs-20261216-0002.json`. Focused test
 receipts for both revisions are in the first local evidence file.
+
+## List numbering during layout on 16 December 2026
+
+`44df24c5b` replaces the document-wide ordinal clearing walks in the
+complete and in-place tree builders with a per-document generation.
+The first list number read after a rebuild still derives the numbers
+from rendered boxes. Adoption clears the item's generation because
+another document can have the same counter. The same-binary control
+`VOX_LAZY_LIST_ORDINALS=0` resets each element's generation by traversal.
+
+Both paths include `206f6537f`. The original ordinal test showed stale
+black markers after a red style change with either clearing policy,
+including with child list roots disabled. Disabling in-place updates
+restored the correct color. Replaced marker styles now use the complete
+builder, which can refresh retained markers. A separate old identity
+assertion expected all numbered items to rebuild. It passed under
+legacy ordinal blocking and failed under the current reuse policy
+even with in-place updates disabled. The test now isolates the complete
+builder and checks reuse of plain ordinals and rebuilding of authored
+markers. The new in-place regression checks the actual color in both
+directions against a complete rebuild.
+
+V 0.5.3 `837e39b` compiled `layout/ordinal_marker_reuse_test.v` and
+`layout/retained_flow_list_items_test.v` with `-memory-limit 10G
+-enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"` under default GC
+and `-gc none`, plus the former under `-prealloc -gc none`. The five
+final builds, ten runs across both policies and guards exited zero.
+Legacy marker blocking passed separately. The ordinal verifier
+reported zero mismatches in 19 geometry checks. Earlier failures,
+including an optional enum compile error, remain in the local receipts.
+
+### Withdrawn generation experiment
+
+Leased 33-unit parallel production executable `a415dd9b54e21a73` used
+dirty verified head `67dd491ff` and build input digest `f93858558a5affdd`.
+Separate diagnostics recorded 21 generation changes versus 18 clearing
+walks across all documents, including embedded SVGs. Six candidate and
+five control geometry checks matched. LibJS generations 1094 and 1155
+ran with persistent caching, zero native hits and no JavaScriptCore context.
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LAZY_LIST_ORDINALS=0`
+alternated fresh launches through hydrated PNG. All 14 captures matched
+the control. Requests ranged from 159 to 161 and load from 16.5 to
+20.2 on 18 CPUs. Browser, diagnostic, driver and guard exits were zero.
+All cohorts used private profiles and HTTP caches with OS caches
+retained. Bundle, tool, archive and reference pins held.
+
+| List ordinals | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Generation | 3098, 4520, 3275, 3189, 3104, 3842, 4196 | 30124541330, 30561440425, 30329002354, 30331190080, 30316165718, 30738974985, 30117719475 |
+| Control | 3281, 4423, 3073, 3084, 3038, 3006, 4379 | 30811364438, 30917802037, 30161697791, 29900867601, 30086323890, 30160419984, 30590962229 |
+
+The candidate lost five elapsed pairs and four instruction pairs.
+Median time increased from 3084 to 3275 ms and median observed
+instructions from 30,161,697,791 to 30,329,002,354. Median process
+CPU increased from 4122 to 4277 ms and median peak root footprint
+from 993 to 1002 MiB. The different rebuild counts limit attribution.
+There was no page benefit to justify the additional state.
+
+Both browser cohorts used guarded `tools/github_hydrated_render.py
+--vox-js-engine libjs --repeat 7 --timeout 180` with alternating fresh
+launches against Brave `a60f555df42e93cd` on scripted original-origin
+replay `d420582bd13144bc`, 1024×768 at 1× and one second settle. Both
+include startup, window setup and PNG encoding. Vox includes audit
+and exit. Brave ends at CDP PNG delivery before audit and shutdown.
+Process-tree observations are lower bounds that can miss helpers and
+outside services.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5643, 5696, 5936, 4197, 6933, 6773, 6522 | 31141795426, 30849118758, 29865583997, 29185064645, 29791943105, 29608328141, 29939092052 | 0, 1, 1, 0, 1, 0, 1 |
+| Brave | 3095, 2925, 3433, 3317, 29055, 3450, 2908 | 21085195801, 20779970064, 21489597507, 21107842589, 21896163258, 21431985440, 21163522505 | 1, 3, 1, 1, 3, 1, 3 |
+
+The experiment took 5936 ms versus 3317 ms at the median, retaining
+the 29,055 ms Brave outlier in pair 5. Load ranged from 16.4 to
+47.5. Median observed instructions were 29,865,583,997 versus
+21,163,522,505 with maximum Vox / minimum Brave of 1.499.
+All browsers exited zero and content audits passed. Vox missed
+its reference by 62,776 pixels and Brave by 76,857 throughout.
+Driver and guard exited 1. No acceptance credit.
+
+Live GitHub executed LibJS generation 1049 with 82 modules, zero
+native hits, no JSC context, 35 rows, 59 commit links, latest commit
+and README. Live check and guard exited zero. Screenshot smoke and
+guard exited 1 with 8/11 passing. Inline-node, ordered-list and
+text-decorations differed by 6106, 2345 and 9976 pixels.
+Local receipts are in `docs/performance/github-libjs-20261216-0020.json`.
+
+### Restored numbering and adoption fix
+
+`d2e72da2b` removed the generation experiment and kept the marker
+fix and regression tests. An adopted item also forgets its old list
+number. The same five guarded builds, five default-path tests and
+guards exited zero. The final leased 33-unit parallel production
+executable `568888482b8d2654` used dirty verified head `19b25ecc9`
+and build inputs `530ae87592b1e07c`. The separate diagnostic executed
+LibJS generation 1089 with persistent caching, zero native hits and no
+JavaScriptCore context. All six geometry checks matched.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3767, 3299, 3663, 3476, 3685, 3899, 3707 | 30056208326, 28136297138, 28755870794, 29824679766, 28982846229, 28995358414, 28751426202 | 1, 1, 1, 0, 0, 0, 1 |
+| Brave | 2789, 2425, 2436, 2473, 2536, 2894, 2634 | 21192294038, 19634970696, 20903441841, 20911835508, 20903016872, 20422510269, 21093393957 | 3, 1, 1, 2, 1, 1, 0 |
+
+The final build took 3685 ms versus 2536 ms at the median. Load
+ranged from 15.4 to 20.6. Median observed instructions were
+28,982,846,229 versus 20,903,441,841 with maximum Vox / minimum
+Brave of 1.531. Different builds and contention prevent attributing
+the change across cohorts to the restored policy. Every browser
+exited zero and all content audits passed. Vox differed from its
+reference by 62,776 pixels throughout. Brave differed by 76,859
+in pair 4, 76,823 in pair 6 and 76,857 otherwise. Driver and guard
+exited 1. No acceptance credit.
+
+Live GitHub executed LibJS generation 1014 with 82 modules, zero
+native hits and no JSC context. It showed 35 rows, 59 commit links,
+latest commit and README. Live check and guard exited zero. Screenshot
+smoke and guard exited 1 with the same three differences as above.
+Local browser receipts are in
+`docs/performance/github-libjs-20261216-0043.json` and focused test
+receipts for both revisions are in the first local evidence file.
