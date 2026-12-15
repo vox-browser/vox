@@ -153,3 +153,22 @@ fn test_direct_var_lookup_keeps_scope_case_and_fallback_semantics() {
 	assert contains_guaranteed_invalid_value(missing)
 	assert contexts.contexts.len == 0
 }
+
+fn test_substitution_replacement_validates_all_children_before_expansion() {
+	mut contexts := GuardedSubstitutionContexts{}
+	mut output := [ComponentValue.new('prefix')]
+	mut flat := ComponentValue.new('raw')
+	flat.attr_tainted = true
+	assert append_substitution_replacement(none, mut contexts, [flat], 16383, mut output)
+	assert output.len == 2 && output[1].attr_tainted
+	invalid := ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
+	bad := ComponentValue.from_function(Function{name: 'calc', value: [invalid]})
+	// Expanding the earlier fallback would fail the length check.
+	assert append_substitution_replacement(none, mut contexts,
+		[flattening_test_fallback(16384), bad], 0, mut output)
+	assert output.len == 3 && output[2].is_guaranteed_invalid()
+	assert append_substitution_replacement(none, mut contexts,
+		[flat, invalid], 0, mut output)
+	assert output.len == 4 && output[3].is_guaranteed_invalid()
+	assert !append_substitution_replacement(none, mut contexts, [flat], 16384, mut output)
+}

@@ -5181,33 +5181,38 @@ fn substitution_values_have_nested_values(source []ComponentValue) bool {
 	return false
 }
 
+fn append_substitution_replacement(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts,
+	result []ComponentValue, remaining int, mut dest []ComponentValue) bool {
+	start := dest.len
+	match substitution_replacement_kind(result) {
+		.invalid {
+			dest << ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
+			return true
+		}
+		.flat { dest << result }
+		.nested {
+			if !substitute_arbitrary_substitution_functions_step_2_into(element,
+				mut guarded_contexts, result, mut dest) { return false }
+		}
+	}
+	// https://drafts.csswg.org/css-values-5/#long-substitution
+	// Only this expansion and the remaining input count toward the limit.
+	return remaining + (dest.len - start) <= 16384
+}
+
 // Flatten substitution results into the caller's fresh output buffer. Ordinary
 // functions and blocks still receive their own independently mutable children.
 // Failure propagates to the outer wrapper, which discards the partial output.
 fn substitute_arbitrary_substitution_functions_step_2_into(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, source []ComponentValue, mut dest []ComponentValue) bool {
-	if !substitution_values_have_nested_values(source) {
-		dest << source
-		return true
-	}
+	// Both callers have already established that the source has children.
 	for index, value in source {
 		if value.is_function() {
 			source_function := value.function()
 			if is_a_custom_property_name_string(source_function.name) {
 				result := replace_a_dashed_function(element, mut guarded_contexts,
 					source_function.name, source_function.value)
-				if contains_guaranteed_invalid_value(result) {
-					dest << ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
-				} else {
-					result_start := dest.len
-					if !substitute_arbitrary_substitution_functions_step_2_into(element,
-						mut guarded_contexts, result, mut dest) {
-						return false
-					}
-					result_length := dest.len - result_start
-					if source.len - index - 1 + result_length > 16384 {
-						return false
-					}
-				}
+				if !append_substitution_replacement(element, mut guarded_contexts, result,
+					source.len - index - 1, mut dest) { return false }
 				continue
 			}
 			if maybe_function_id := to_arbitrary_substitution_function(source_function.name) {
@@ -5252,24 +5257,8 @@ fn substitute_arbitrary_substitution_functions_step_2_into(element ?dom.Abstract
 					replace_an_arbitrary_substitution_function(element, mut guarded_contexts, maybe_function_id, call_arguments)
 				}
 
-				if contains_guaranteed_invalid_value(result) {
-					dest << ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
-				} else {
-					result_start := dest.len
-					if !substitute_arbitrary_substitution_functions_step_2_into(element,
-						mut guarded_contexts, result, mut dest) {
-						return false
-					}
-					result_length := dest.len - result_start
-
-					// NB: Protect against the billion-laughs attack by limiting to an arbitrary large number of tokens.
-					// https://drafts.csswg.org/css-values-5/#long-substitution
-					// Match the original per-substitution check; an earlier output
-					// prefix is not part of this substitution's expansion length.
-					if source.len - index - 1 + result_length > 16384 {
-						return false
-					}
-				}
+				if !append_substitution_replacement(element, mut guarded_contexts, result,
+					source.len - index - 1, mut dest) { return false }
 				continue
 			}
 
