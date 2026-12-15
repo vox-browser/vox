@@ -4826,3 +4826,66 @@ Python 3.11 with tools and temporary Pillow on PYTHONPATH passed all
 325 tests via -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py.
 After restoration both V suites passed. Final test and guard exits were zero.
+
+## Intrinsic ancestor lookup, December 15 (withdrawn)
+
+`903828042` passed the resolved source slot directly to the geometry copy
+when seeding intrinsic probes. VOX_REPEAT_INTRINSIC_SOURCE_LOOKUP=1
+repeated the lookup through the lazy population API in the same binary.
+Two separate VOX_TRACE_INTRINSIC_SOURCE_LOOKUP=1 diagnostics confirmed
+22,612 direct copies each, zero in both controls.
+
+Parallel production receipt `20261215-093830-5cbbd7a4`, dirty verified
+head `903828042`, inputs
+`252c03d7471c1e33105e7f0ad4d1741fddb77adb5a8300d67df091e4f3f70a62`,
+Vox `03887e714e3aeb2237407f8a382c839312486504cad2a9925235347fe73ca77b`.
+Libraries, Chrome, export, HTML and RGBA hashes match the oversized
+cache copy section. Guarded Python ran prepare, identity and capture
+from tools/measure_discord_chat.py under the canonical bundle lease.
+Identity matched before and after every capture. Fresh processes,
+profiles and browser caches, OS caches retained, offline SOCKS sink,
+JavaScript disabled, 1280×800 document at 1×. Times cover launch to
+PNG write. A alternated control and candidate, then candidate and
+Chrome. B reversed the starting orders. One-minute load during timing
+ranged 22.08–35.29 in A and 32.09–50.75 in B on 18 CPUs.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A control absolute instructions | 982881292, 980748374, 981307780, 981138135 | 981222957.5 |
+| A single lookup absolute instructions | 981153416, 982145610, 982806203, 981185075 | 981665342.5 |
+| A control layout instructions | 1759371750, 1756494035, 1734216928, 1734175237 | 1745355481.5 |
+| A single lookup layout instructions | 1759047288, 1761357838, 1743523211, 1735793950 | 1751285249.5 |
+| A control lookup test ms | 1130, 996, 1017, 909, 959, 1019, 991, 1091, 1012, 1169, 1025, 1046 | 1018.0 |
+| A single lookup lookup test ms | 1201, 1042, 1101, 1081, 1014, 1188, 1012, 1078, 1009, 1105, 994, 947 | 1060.0 |
+| A Chrome browser test ms | 1268, 846, 928, 1084, 1003, 928, 937, 998 | 967.5 |
+| A single lookup browser test ms | 1086, 1111, 1042, 1371, 1231, 1129, 1088, 1386 | 1120.0 |
+| B control absolute instructions | 985174111, 986935098, 990626963, 990998541 | 988781030.5 |
+| B single lookup absolute instructions | 990145080, 986168665, 987131930, 991231616 | 988638505.0 |
+| B control layout instructions | 1767243091, 1769840292, 1784524984, 1754906197 | 1768541691.5 |
+| B single lookup layout instructions | 1776583918, 1750723931, 1749235192, 1780780476 | 1763653924.5 |
+| B control lookup test ms | 1676, 1517, 1584, 1779, 1360, 1214, 1110, 1040, 1093, 1109, 1097, 1120 | 1167.0 |
+| B single lookup lookup test ms | 1649, 1673, 1446, 1589, 1505, 1226, 1204, 1065, 1227, 1053, 1042, 1126 | 1226.5 |
+| B Chrome browser test ms | 1388, 1052, 1060, 989, 890, 883, 894, 899 | 944.0 |
+| B single lookup browser test ms | 1156, 1154, 1217, 1117, 1026, 1044, 1036, 1034 | 1080.5 |
+
+Inclusive main-thread document layout instructions fell 0.17% by
+median but rose in 5/8 pairs, as did absolute layout instructions.
+Unprofiled launch median rose from 1095 to 1103 ms. The candidate won
+10/24 pairs with a median paired slowdown of 16.5 ms and changes
+ranging from 190 ms faster to 172 ms slower. No consistent gain.
+
+Chrome for Testing 159.0.8154.6 won 14/16 pairs at 963 ms median
+against 1114 ms for experimental Vox. Chrome reported 723 sheets and
+20 message bodies throughout with four distinct PNGs in A and three
+in B. All 84 Vox document crops matched the Vox reference. Browser,
+driver and guard exits were zero. This measures only the frozen chat.
+
+Staged V ran with VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang.
+intrinsic_containing_block_seed passed on both paths. intrinsic_seed_visits
+initially exited 138 on both during pool release. The scratch test
+enabled disposable probes without a document owner for shared cache
+storage. After `6d707b11f` both paths passed. Guarded Python 3.11
+with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Both V suites passed after restoration. Final test and guard exits were zero.
