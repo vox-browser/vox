@@ -1218,6 +1218,44 @@ pub fn (mut event_loop EventLoop) reset_rendering_scheduler_counters() {
 	event_loop.rendering_scheduler_counters_ = RenderingSchedulerCounters{}
 }
 
+const always_snapshot_settings = os.getenv('VOX_ALWAYS_SNAPSHOT_SETTINGS') == '1'
+const trace_rejection_snapshots = os.getenv('VOX_TRACE_REJECTION_SNAPSHOTS') == '1'
+
+fn (event_loop &EventLoop) has_pending_rejection_notifications() bool {
+	for settings in event_loop.related_environment_settings_objects_ {
+		scope := settings.universal_global_scope_
+		if scope != unsafe { nil } && scope.about_to_be_notified_rejected_promises_.len > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+fn (mut event_loop EventLoop) notify_checkpoint_rejections() {
+	// Scan only after the microtask drain. No script runs during this check.
+	// If any global has work, preserve the entire ordered snapshot below.
+	if !always_snapshot_settings && !event_loop.has_pending_rejection_notifications() {
+		if trace_rejection_snapshots { eprintln('Vox skipped rejection snapshot') }
+		return
+	}
+	// Rejection notification can change the related settings set. The source
+	// algorithm roots a snapshot before invoking each global's notification.
+	// Checkpoint reentry is guarded for the entire notification phase, so this
+	// private snapshot can retain its capacity without exposing a mutable list.
+	persistent := platform.enter_persistent()
+	for settings in event_loop.related_environment_settings_objects_ {
+		event_loop.microtask_settings_snapshot_ << settings
+	}
+	platform.leave_persistent(persistent)
+	for index in 0 .. event_loop.microtask_settings_snapshot_.len {
+		settings := event_loop.microtask_settings_snapshot_[index]
+		if settings.universal_global_scope_ != unsafe { nil } {
+			mut scope := settings.universal_global_scope_
+			scope.notify_about_rejected_promises()
+		}
+	}
+}
+
 // https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint
 pub fn (mut event_loop EventLoop) perform_a_microtask_checkpoint() {
 	if event_loop.execution_paused || event_loop.performing_a_microtask_checkpoint {
@@ -1239,22 +1277,7 @@ pub fn (mut event_loop EventLoop) perform_a_microtask_checkpoint() {
 		task.execute()
 		event_loop.currently_running_task_ = none
 	}
-	// Rejection notification can change the related settings set. The source
-	// algorithm roots a snapshot before invoking each global's notification.
-	// Checkpoint reentry is guarded for the entire notification phase, so this
-	// private snapshot can retain its capacity without exposing a mutable list.
-	persistent := platform.enter_persistent()
-	for settings in event_loop.related_environment_settings_objects_ {
-		event_loop.microtask_settings_snapshot_ << settings
-	}
-	platform.leave_persistent(persistent)
-	for index in 0 .. event_loop.microtask_settings_snapshot_.len {
-		settings := event_loop.microtask_settings_snapshot_[index]
-		if settings.universal_global_scope_ != unsafe { nil } {
-			mut scope := settings.universal_global_scope_
-			scope.notify_about_rejected_promises()
-		}
-	}
+	event_loop.notify_checkpoint_rejections()
 	indexeddb.cleanup_indexed_database_transactions(voidptr(&event_loop))
 	// ClearKeptObjects follows all reactions in this checkpoint. A WeakRef
 	// target stays stable across separate jobs in the same microtask drain.
