@@ -3894,3 +3894,68 @@ policy. The corrected loopback runs used no proxy. Two of 323 Python
 tests initially lacked Pillow. With temporary Pillow 13.0.0,
 `python3.11 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py`
 passed all 323 with tools on PYTHONPATH. Final tests and guards exited zero.
+
+## File-relative preload discovery, December 15 (withdrawn)
+
+Experiment `3aa9d62c7` skipped 1,103 file-relative references in the
+HTTP preload queue on each VOX_TRACE_PRELOAD_SCANS candidate trace.
+VOX_RETAIN_LOCAL_PRELOAD_RESOLUTION=1 restored ordinary resolution.
+The lower preload cost did not translate to faster launches in either
+order. Restored the implementation in `54c582069` and kept the regression
+covering remote alternates selected by local titles and HTTP base URLs.
+
+Parallel production C, verified dirty HEAD `3aa9d62c7`, executable
+`3b88267019a1742fb5866cff2cc5fd619097cee6f7b68bfbbed9ebb217eade33`,
+build inputs `b0c2611de8dd1fa8e075e6bbef5e9abdb3401673b4105ef529edf97f1c24abb8`.
+Library, Chrome, chat and asset hashes matched the preceding comparison.
+Guarded tools/measure_discord_chat.py captures held a shared bundle lease
+and checked input identities before and after each launch.
+
+| Instrumented order | Preload instructions | Process instructions through PNG encoding |
+| --- | ---: | ---: |
+| A resolve | 102749995 | 9264913842 |
+| A skip | 73681801 | 9303540922 |
+| A skip | 82877929 | 9343441930 |
+| A resolve | 98175296 | 9296441147 |
+| B skip | 73544629 | 9315794894 |
+| B resolve | 102192201 | 9416686905 |
+| B resolve | 101068496 | 9389791966 |
+| B skip | 73462760 | 9279939371 |
+
+Fresh launch through PNG modification, private profiles, OS caches
+retained, offline loopback SOCKS, page JavaScript disabled, 1280×800
+at 1×. A alternated starting with resolve and Vox. B reversed both.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| A resolve | 1015, 1060, 988, 942, 991, 897, 948, 939, 823, 869, 934, 961 | 945 |
+| A skip | 1028, 1011, 1026, 1013, 932, 947, 956, 937, 920, 901, 953, 942 | 950 |
+| A Vox | 888, 949, 939, 980, 920, 901, 921, 981 | 930 |
+| A Chrome | 1002, 733, 775, 862, 770, 718, 798, 779 | 777 |
+| B resolve | 884, 935, 746, 842, 886, 889, 937, 939, 1008, 932, 929, 922 | 925.5 |
+| B skip | 954, 908, 819, 828, 867, 761, 981, 968, 945, 955, 1018, 1120 | 949.5 |
+| B Vox | 992, 1031, 950, 889, 1332, 1236, 1037, 943 | 1011.5 |
+| B Chrome | 762, 1133, 835, 869, 1000, 1031, 1007, 664 | 934.5 |
+
+Skip won 9/24 with paired regression 21 ms median, 19.75 ms mean
+and 198 ms worst. One-minute load ranged from 11.79 to 13.77 in A
+and 10.16 to 17.58 in B on 18 CPUs. Chrome for Testing 159.0.8154.6
+won 14/16 against experimental Vox with pooled medians 816.5 vs
+949.5 ms and paired median lead 157 ms. Chrome counted 723 sheets
+and 20 message bodies with four distinct PNG hashes per group.
+All 72 Vox crops matched the previous RGBA baseline. Browsers, drivers
+and guards exited zero. All timings precede restoration.
+
+The `--profile` output in `8c97b239b` now reports inclusive stage counts
+and calls through capture_encoded. It merges overlapping intervals of
+the same stage per process. Different stages can overlap and should
+not be added. Reprocessing all eight logs gave 2.273–2.277 billion
+instructions in style updates and 1.978–2.068 billion across 728 CSS
+parsing calls. Three paint recordings accounted for 206–243 million.
+
+Guarded V 837e39b builds via tools/test_address_bar.sh with
+`-b c -memory-limit 10G -cc clang -gc none -w` and separate 3 GiB
+runtime guards passed resources/resource_discovery_test.v on both
+paths and after restoration. With temporary Pillow 13.0.0 and tools on
+PYTHONPATH, `python3.11 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py`
+passed 323 tests before profiler changes and 324 after. All exited zero.
