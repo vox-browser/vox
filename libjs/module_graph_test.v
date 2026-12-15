@@ -807,3 +807,36 @@ fn test_large_namespace_lookup_follows_utf16_order_and_preserves_distinct_keys()
 		assert !namespace.has_own_property(PropertyName.from_str(missing)), missing
 	}
 }
+
+fn test_namespace_getter_revalidates_position_when_module_environment_changes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut entry := SourceTextModule.parse('export let x=7', vm.realm(), 'slot.js', unsafe { nil })!
+	entry.link(mut vm)!
+	namespace := entry.get_module_namespace(mut vm)!
+	key := PropertyName.from_str('x')
+	assert entry.evaluate(mut vm)!.promise.state == .fulfilled
+	assert namespace.get(mut vm, key)!.as_double() == 7
+	entry.module_environment = none
+	if _ := namespace.get(mut vm, key) {
+		assert false, 'A cached slot cannot outlive its environment'
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
+	}
+	mut replacement := ModuleEnvironment.create(vm.realm())
+	entry.module_environment = replacement
+	other := utf16_string('other')
+	x := utf16_string('x')
+	replacement.create_mutable_binding(mut vm, other, false)!
+	replacement.initialize_binding(mut vm, other, Value.from_i32(99), .normal)!
+	replacement.create_mutable_binding(mut vm, x, false)!
+	if _ := namespace.get(mut vm, key) {
+		assert false, 'The replacement binding is still uninitialized'
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
+	}
+	replacement.initialize_binding(mut vm, x, Value.from_i32(42), .normal)!
+	assert namespace.get(mut vm, key)!.as_double() == 42
+	replacement.set_mutable_binding(mut vm, x, Value.from_i32(43), true)!
+	assert namespace.get(mut vm, key)!.as_double() == 43
+}

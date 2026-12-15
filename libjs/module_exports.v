@@ -7,6 +7,8 @@ import processmetrics
 const collect_indexed_module_export_names = os.getenv('VOX_LIBJS_COLLECT_INDEXED_EXPORT_NAMES') != '0'
 const defer_module_export_resolve_path = os.getenv('VOX_LIBJS_DEFER_EXPORT_RESOLVE_PATH') != '0'
 const index_module_namespace_properties = os.getenv('VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES') == '1'
+const namespace_binding_hints = os.getenv('VOX_LIBJS_NAMESPACE_BINDING_HINTS') != '0'
+const trace_namespace_binding_hints = os.getenv('VOX_LIBJS_TRACE_NAMESPACE_HINTS') == '1'
 const direct_namespace_getters = os.getenv('VOX_LIBJS_DIRECT_NAMESPACE_GETTERS') != '0'
 const trace_namespace_getters = os.getenv('VOX_LIBJS_TRACE_NAMESPACE_GETTERS') == '1'
 const module_namespace_index_minimum = 16
@@ -269,6 +271,29 @@ fn sort_module_namespace_names(mut names []Utf16String) {
 	}
 }
 
+// A named export has the same live target as an indirect import. Retain
+// only its slot number, never a value or a pointer into the binding vector.
+// Resolve lazily because a cycle can expose a namespace during linking.
+fn namespace_export_getter(resolved ResolvedModuleExport) NativeFunctionPointer {
+	if !namespace_binding_hints || resolved.namespace {
+		return fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) }
+	}
+	mut binding := &ModuleImportBinding{target: resolved.target, target_name: resolved.name}
+	return fn [mut binding] (mut vm VM) !Value {
+		mut environment := binding.target.module_environment or {
+			return vm.throw_error(.reference_error, 'Module has no environment')
+		}
+		previous := binding.target_index
+		if binding.direct_target_binding(environment) != unsafe { nil } {
+			if trace_namespace_binding_hints && previous >= 0 && previous == binding.target_index {
+				eprintln('VOX_NAMESPACE_HINT reused')
+			}
+			return environment.DeclarativeEnvironment.get_binding_value_direct(mut vm, binding.target_index)
+		}
+		return environment.get_binding_value(mut vm, binding.target_name, true)
+	}
+}
+
 pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Object {
 	if namespace := module_record.module_namespace_ { return namespace }
 	if module_record.module_status==.unlinked { return vm.throw_error(.internal_error,'Module must be linked before its namespace is observed') }
@@ -287,7 +312,7 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 		// Namespace creation fixes the target binding. Read its current value
 		// on every access, including before the target has been initialized.
 		getter := NativeFunction.create(mut vm,module_record.module_realm,module_record.module_realm.function_prototype,
-			fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) },0,key,'get')
+			namespace_export_getter(resolved),0,key,'get')
 		properties << ModuleNamespaceProperty{key,Value.from_object(getter.object)}
 	}
 	mut namespace_properties := &ModuleNamespaceProperties{properties: properties}
