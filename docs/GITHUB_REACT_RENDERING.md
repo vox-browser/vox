@@ -4215,3 +4215,99 @@ cache hits, no JavaScriptCore context or reported errors, 35 rows,
 zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
 ordered-list and text-decorations differences of 6106, 2345 and 9976
 pixels. Local records are in `docs/performance/github-libjs-20261215-0532.json`.
+
+## Rejected Function.prototype.call dispatch change, 2026-12-15
+
+On restored executable `c833e88f784638f0`, exclusive main-thread stage
+deltas attributed 5928 million instructions to JavaScript and bindings
+and 3292 million to flow layout. A separate native profile counted
+39,101 calls of the builtin named call. Inclusive samples contain
+nested work. They cannot measure the cost of looking up the target.
+
+`ffb22ef8b` reused the callable across argument forwarding and dispatch.
+`fbcc4c745` restored the previous dispatch and kept the nested call,
+bound receiver, proxy revocation and TypeError test. Guarded V 0.5.3
+`837e39b` used `-memory-limit 10G -enable-globals -cc clang -cflags -O0
+-w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+All four tests in `libjs/call_argument_forwarding_test.v` passed under
+default GC, `-gc none` and `-prealloc -gc none` on both experimental
+paths and after restoration. Compiler, test and guard exits were zero.
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and its guard exited 1 with 99/100 exact matches. The known classes.js
+constructor dump omitted uses-this-from-environment.
+
+The experimental leased production binary `3b88267019a1742f` used 33
+parallel `-prod` C units and dirty build inputs `b0c2611de8dd1fa8`.
+Probes on manifest `d420582bd13144bc` executed LibJS generations 1081
+and 1069 with zero native cache hits and no JavaScriptCore context.
+Three traced loads reused 32,770, 32,602 and 32,707 targets with
+forwarded arguments and 8146, 8027 and 8027 on the owning path.
+
+Seven alternating unprofiled `tools/measure_load_parallelism.py` pairs
+used fresh windowed LibJS launches through 2× PNG, private profiles
+and HTTP caches, retained OS caches, 33 rows and Sponsor readiness.
+Reuse ran first on odd pairs. Controls set `VOX_REPEAT_CALL_RESOLUTION=1`.
+All 14 captures and six diagnostic PNGs matched `f8113a9e15ab444a`.
+Each unprofiled run replayed 159 requests. Browser, driver and guard
+exits were zero. Load ranged from 10.6 to 13.2 on 18 CPUs.
+
+| Path | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Reuse | 2527, 2490, 2579, 2146, 2052, 2459, 2546 | 31289199158, 31259984515, 31092903390, 30875673964, 30788292440, 30875829058, 31151963883 |
+| Control | 2638, 2495, 2326, 2149, 2027, 2446, 2430 | 31257749516, 31167483670, 31074553017, 31077984632, 30887101335, 31264110356, 30977576924 |
+
+Median time rose from 2430 to 2490 ms and instructions from 31,077,984,632
+to 31,092,903,390. Pairs 3 and 5–7 regressed on time and 1–3 and 7 on
+instructions. These results do not establish a speedup.
+
+Both browser cohorts below used `tools/github_hydrated_render.py` with
+seven alternating fresh windowed pairs, Vox first, same archive, private
+caches, 1024×768 at 1× and one second settle. Vox launch through PNG
+included audit and exit. Brave `a60f555df42e93cd` ended at CDP PNG delivery
+before audit and exit. Process-tree counts are lower bounds without a
+Vox upper bound.
+
+| Experimental build | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3285, 3598, 3563, 3870, 3636, 3452, 2926 | 30309731589, 30941009620, 30514736896, 30654416746, 30392619644, 30205342952, 28646712734 | 1, 0, 1, 0, 0, 1, 0 |
+| Brave | 2385, 2263, 2448, 2386, 2633, 2638, 2261 | 20748385819, 20611844806, 20851888632, 20956748365, 20983859435, 20956464219, 20749438714 | 1, 3, 1, 2, 1, 1, 2 |
+
+Experimental medians were 3563 and 2386 ms, 30,392,619,644 and
+20,851,888,632 instructions. Observed max Vox / min Brave was 1.501.
+Load ranged from 10.2 to 17.6. All content checks passed and browsers
+exited zero. Every capture differed from its unchanged reference by
+62,776 pixels for Vox and 76,857 for Brave. Driver and guard exited 1.
+Live GitHub ran LibJS generation 1009 with 81 modules, zero native
+cache hits, no JavaScriptCore context or reported errors, 35 rows,
+57 commit links, latest commit and README. Browser and guard exited
+zero. Smoke exited 1 with 8/11 passing. Local results are in
+`docs/performance/github-libjs-20261215-0600.json`.
+
+### Restored dispatch
+
+The second cohort used leased parallel production executable
+`d00ca7d02bfc0d1a`, dirty inputs `fe670f17e1c68a74` verified at
+`fbcc4c745`. A separate diagnostic ran LibJS generation 1143 with
+zero native cache hits and no JavaScriptCore context. Other changes
+landed between builds. Only the same-binary comparison above isolates
+the dispatch experiment.
+
+| Restored build | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3849, 3650, 3498, 3416, 3333, 3829, 3655 | 30474564740, 30232270823, 29289838327, 29574655554, 30691109261, 30446467666, 30273915820 | 1, 0, 1, 1, 1, 1, 1 |
+| Brave | 2574, 2509, 2400, 2445, 2362, 2685, 2797 | 20732272486, 20923429518, 21082534633, 20989070151, 21012796111, 21069300131, 21345803850 | 1, 2, 3, 2, 2, 3, 1 |
+
+Vox was slower in every pair. Medians were 3650 and 2509 ms,
+30,273,915,820 and 21,012,796,111 instructions. Observed max Vox /
+min Brave was 1.480. Load ranged from 12.0 to 13.6. Every browser
+exited zero and all content audits passed. The unchanged references
+differed by 62,776 pixels for Vox and 76,857 for Brave on every run.
+Driver and guard exited 1. Neither cohort qualifies for acceptance.
+
+Live GitHub ran LibJS generation 1044 with 81 modules, zero native
+cache hits, no JavaScriptCore context or reported errors, 35 rows,
+57 commit links, latest commit and README. Browser and guard exited
+zero. Smoke exited 1 with 8/11 passing. Both builds retained the
+inline-node, ordered-list and text-decorations differences of 6106,
+2345 and 9976 pixels. Local records are in
+`docs/performance/github-libjs-20261215-0600-current.json`.
