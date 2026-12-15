@@ -48,14 +48,25 @@ fn test_short_lookup_keys_preserve_selector_errors_coercion_and_live_registries(
 	assert selector_eval(mut vm, 'f.appendChild(e);var detached=document.createElement("x-detached");e.appendChild(detached);f.querySelector("x-detached")===detached&&document.querySelector("x-card2")===null&&e.querySelector("x-card2")===null')!.as_bool()
 	if !owned_lookup_keys {
 		tag := libjs.Value.from_string(vm.create_string_from_str('x-absent-tag'))
-		assert short_tag_query(tag, document.as_node(), false) == ?bool(false)
+		assert host.short_tag_query(tag, document.as_node(), false) == ?bool(false)
 	}
 	for spelling in ['1bad', '-1', '', 'x[', 'x.y', 'x-é', 'x'.repeat(64)] {
 		key := libjs.Value.from_string(vm.create_string_from_str(spelling))
-		assert short_tag_query(key, document.as_node(), false) == none, spelling
+		assert host.short_tag_query(key, document.as_node(), false) == none, spelling
 	}
 	assert selector_eval(mut vm, 'var n=0;for(var op of [()=>e.matches("["),()=>e.querySelector("[")])try{op()}catch(err){if(err.name==="SyntaxError")n++}n===2')!.as_bool()
 	assert selector_eval(mut vm, 'var count=0,key={toString(){count++;return "x-card2"}};e.matches(key)&&f.querySelector(key)===e&&customElements.get(key)===undefined&&count===3')!.as_bool()
 	assert selector_eval(mut vm, 'class Card extends HTMLElement{};var scoped=new CustomElementRegistry();scoped.define("x-card2",Card);scoped.get("x-card2")===Card&&scoped.get("X-CARD2")===undefined&&customElements.get("x-card2")===undefined')!.as_bool()
 	assert selector_eval(mut vm, 'var longName="x-"+"a".repeat(70),accent="x-é";[longName,accent].every(n=>{var a=document.createElement(n);f.appendChild(a);return a.matches(n)&&f.querySelector(n)===a})')!.as_bool()
+}
+
+fn test_repeated_tag_lookup_rechecks_descendants_and_registry_after_mutations() {
+	mut document := html.parse_document('<!doctype html><main></main>')
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), document, Hooks{})!
+	defer { host.close() }
+	assert selector_eval(mut vm, 'var root=document.querySelector("main"),tag="x-repeated",registry=new CustomElementRegistry();!root.matches(tag)&&root.querySelector(tag)===null&&registry.get(tag)===undefined')!.as_bool()
+	assert selector_eval(mut vm, 'class Repeated extends HTMLElement{};registry.define(tag,Repeated);var child=document.createElement(tag);root.appendChild(child);root.querySelector(tag)===child&&child.matches(tag)&&registry.get(tag)===Repeated&&customElements.get(tag)===undefined')!.as_bool()
+	assert selector_eval(mut vm, 'root.removeChild(child);!root.matches("x-different")&&root.querySelector(tag)===null&&registry.get("x-different")===undefined&&registry.get(tag)===Repeated')!.as_bool()
 }
