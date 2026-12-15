@@ -74,14 +74,37 @@ fn normalize_attribute_namespace(namespace_ ?string) ?string {
 	return namespace_
 }
 
+const eager_attribute_names = os.getenv('VOX_EAGER_ATTRIBUTE_NAMES') == '1'
+const trace_attribute_names = os.getenv('VOX_TRACE_ATTRIBUTE_NAMES') == '1'
+
 fn (n &NamedNodeMap) attribute_index_by_name(qualified_name string) ?int {
-	effective_qualified_name := n.effective_attribute_name(qualified_name)
-	length := effective_qualified_name.len
+	// ASCII folding preserves byte length. Defer document and namespace
+	// checks until a same-length candidate and an uppercase byte exist.
+	length := qualified_name.len
+	mut name := qualified_name
+	mut resolved := eager_attribute_names
+	if resolved {
+		name = n.effective_attribute_name(qualified_name)
+	}
 	for index, attribute in n.attrs {
-		// Most names differ in length; skip the comparison call for them.
-		if attribute.name_.len == length && attribute.name_ == effective_qualified_name {
+		if attribute.name_.len != length {
+			continue
+		}
+		if !resolved {
+			resolved = true
+			for byte in qualified_name {
+				if byte >= `A` && byte <= `Z` {
+					name = n.effective_attribute_name(qualified_name)
+					break
+				}
+			}
+		}
+		if attribute.name_ == name {
 			return index
 		}
+	}
+	if trace_attribute_names && !resolved {
+		eprintln('Vox attribute lookup skipped normalization')
 	}
 	return none
 }
