@@ -2523,13 +2523,15 @@ pub fn (block &SimpleBlock) is_square() bool {
 	return block.token.is(.open_square)
 }
 
-pub fn (block &SimpleBlock) to_string() string {
-	mut builder := strings.new_builder(16)
-
+fn (block &SimpleBlock) serialize_into(mut builder strings.Builder) {
 	builder.write_string(block.token.bracket_string())
 	serialize_a_series_of_component_values_into(mut builder, block.value)
 	builder.write_string(block.token.bracket_mirror_string())
+}
 
+pub fn (block &SimpleBlock) to_string() string {
+	mut builder := strings.new_builder(16)
+	block.serialize_into(mut builder)
 	return builder.str()
 }
 
@@ -2552,14 +2554,16 @@ pub mut:
 	end_token  Token
 }
 
-pub fn (function &Function) to_string() string {
-	mut builder := strings.new_builder(16)
-
+fn (function &Function) serialize_into(mut builder strings.Builder) {
 	builder.write_string(serialize_an_identifier(function.name))
 	builder.write_u8(`(`)
 	serialize_a_series_of_component_values_into(mut builder, function.value)
 	builder.write_u8(`)`)
+}
 
+pub fn (function &Function) to_string() string {
+	mut builder := strings.new_builder(16)
+	function.serialize_into(mut builder)
 	return builder.str()
 }
 
