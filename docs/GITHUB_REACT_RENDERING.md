@@ -4077,3 +4077,71 @@ native cache hits, no JavaScriptCore context or reported errors,
 exited zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
 ordered-list and text-decorations differences of 6106, 2345 and 9976
 pixels. Local results are in `docs/performance/github-libjs-20261215-0456.json`.
+
+## Generated content during incremental layout, 2026-12-15
+
+The initial retained-flow tests failed with and without the empty-record
+shortcut. Removing a rule cleared its computed pseudo style before retiring
+the old generated box. In-place child lists could keep stale text. Disabling
+in-place updates reproduced the intended full build. A first attempt to
+rebuild the parent missed the stale child and broke the stray table-row
+test. That attempt was discarded.
+
+`6c28efea0` rejected retained children with leftover before/after boxes
+and tried skipping pseudo lookups on elements without records.
+`749dfd473` removed the slower shortcut and checks both style and box
+through one record lookup. The insertion/removal paint oracle now covers
+both pseudo-elements. Only the cache-specific test suspends in-place
+updates so it actually reaches retained-flow validation.
+
+Guarded V 0.5.3 `837e39b` used `-memory-limit 10G -enable-globals -cc
+clang -cflags -O0 -w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+All three `layout/retained_flow_pseudo_styles_test.v` tests passed under
+default GC and `-gc none` on both experimental paths and the final code.
+Compiler, runtime and guard exits were zero. The table test passed on
+both experimental paths after dropping the parent change. First-letter
+and generated bridge tests passed on the initial shortcut under default GC.
+
+The following measurements apply only to the experiment. The leased
+production binary `7b9e546447fc021a` used 33 parallel `-prod` C units,
+dirty inputs `9eda6af29da202e1` verified at `6c28efea0`. Separate probes
+on manifest `d420582bd13144bc` executed LibJS generations 1102 and 1126
+with zero native cache hits and no JavaScriptCore context. Both offsetWidth
+reads took two passes, 3082 versus 3087 million traced instructions.
+Diagnostic loads skipped 2750, 4195 and 4211 empty pseudo clearing loops.
+
+Seven alternating unprofiled pairs in `tools/measure_load_parallelism.py`
+used fresh windowed LibJS launches through 2× PNG, private profiles and
+HTTP caches, retained OS caches, 33 rows and Sponsor readiness. The
+shortcut ran first on odd pairs. Controls used `VOX_REPEAT_EMPTY_PSEUDO_LOOKUPS=1`.
+All 14 PNGs and six diagnostic PNGs matched `f8113a9e15ab444a`.
+Browser, driver and guard exits were zero.
+
+| Path | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Shortcut | 3609, 3957, 4050, 4028, 4043, 3855, 4045 | 30221461073, 32118201285, 33292126598, 32657830481, 33057555096, 32560736791, 33448869505 |
+| Control | 3771, 3931, 3619, 3681, 3834, 3698, 4306 | 31475539833, 32384646945, 31046783963, 32283307166, 32083235940, 30842078763, 33265878130 |
+
+Medians regressed to 4028 from 3771 ms and to 32,657,830,481 from
+32,083,235,940 instructions. Pairs 2–6 regressed on time and 3–7 on
+instructions. Requests numbered 161 except 159 for shortcut 1 and 2
+and control 1, 3 and 6. Load ranged from 35.4 to 49.4 on 18 CPUs.
+
+The seven-pair `tools/github_hydrated_render.py` run ended in pair 1.
+Fresh windowed launches used private caches, 1024×768 at 1× and one
+second settle. Vox through PNG, audit and exit took 4820 ms with
+32,695,969,712 observed instructions, zero missing final samples and
+load 60.2. Brave `a60f555df42e93cd` through CDP PNG delivery before
+audit and exit took 3126 ms with 21,584,222,086 observed instructions,
+two missing final samples and unavailable initial load. Process-tree
+counts are lower bounds. Both content audits passed. The unchanged
+references differed by 62,776 and 76,857 pixels. Vox exited zero and
+Brave's teardown watchdog terminated it with exit 2. Driver and guard
+exited 1. No retry, browser median or acceptance claim.
+
+Live GitHub executed LibJS generation 1012 with 81 modules, zero native
+cache hits, no JavaScriptCore context or reported errors, 35 rows,
+57 commit links, latest commit and README. Browser and guard exited
+zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
+ordered-list and text-decorations differences of 6106, 2345 and 9976
+pixels. Local records are in `docs/performance/github-libjs-20261215-0510.json`.
