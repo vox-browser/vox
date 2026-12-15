@@ -82,7 +82,9 @@ const retain_rule_bucket_writeback = os.getenv('VOX_RETAIN_RULE_BUCKET_WRITEBACK
 
 fn style_scope_push_rule(mut bucket map[string][]&MatchingRule, key string, matching_rule &MatchingRule) {
 	if !retain_rule_bucket_writeback {
-		bucket[key] << matching_rule
+		// Map append creates an empty array on a miss. No pointer from
+		// the bucket is read before the supplied rule is appended.
+		unsafe { bucket[key] << matching_rule }
 		return
 	}
 	mut rules := bucket[key] or { []&MatchingRule{} }
@@ -92,7 +94,9 @@ fn style_scope_push_rule(mut bucket map[string][]&MatchingRule, key string, matc
 
 fn style_scope_push_pseudo_element_rule(mut bucket map[PseudoElement][]&MatchingRule, key PseudoElement, matching_rule &MatchingRule) {
 	if !retain_rule_bucket_writeback {
-		bucket[key] << matching_rule
+		// Map append creates an empty array on a miss. No pointer from
+		// the bucket is read before the supplied rule is appended.
+		unsafe { bucket[key] << matching_rule }
 		return
 	}
 	mut rules := bucket[key] or { []&MatchingRule{} }
