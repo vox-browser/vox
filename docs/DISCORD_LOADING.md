@@ -3781,3 +3781,56 @@ paired lead 149 ms. Chrome counted 723 sheets and 20 message bodies
 throughout, with four distinct PNGs per group. All 76 Vox document
 crops matched the existing reference. Benchmark browsers, drivers and
 guards exited zero.
+
+## Empty CSS subject masks (withdrawn), December 15
+
+Three 1 ms samples reached style_scope_add_masked_other_rules on
+`7c71b6f21`. A separate trace counted 4,940,867,688 instructions
+between unsized_script_images and build_boxes out of 9,359,662,506
+through PNG encoding. This interval includes other style and layout work.
+
+Experiment `bb2492381` retained an ordered list of unmasked rules.
+When the subject matched no indexed alternatives it checked the live
+pointer vector and visited just that list. The first diagnostic hit kept
+42 of 45 rules. The same binary with VOX_SCAN_EMPTY_SUBJECT_MASKS=1
+scanned the split vectors, so this comparison isolates the shortcut
+and excludes the cost difference from the original storage layout.
+
+Parallel production C, verified dirty HEAD `8c2f62ec9`, executable
+`7cb5115229100461ce7d836db9bbb22f08a958ac79cf9ec44d27146ec0020a19`,
+inputs `5eadee22e7e3bf71ed3772a6f0d47b3455c22ca76762250b8cde4ade9fa56ded`.
+Libraries, Chrome, chat and assets matched the previous comparison.
+Guarded tools/measure_discord_chat.py captures checked identity around
+each launch. A preliminary control recorded 9,472,161,976 instructions
+before the driver failed while reading the pixel checker’s environment.
+Its crop was verified separately. After fixing the driver, instrumented
+process counts through encoding were 9,465,818,950 scan, 9,453,566,108
+shortcut, 9,455,676,474 shortcut and 9,455,389,272 scan.
+
+Fresh launch through PNG modification, private profiles, OS caches
+retained, offline loopback SOCKS, scripts disabled, 1280×800 at 1×.
+Pairs alternated starting with scan and then with Vox against Chrome.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| Scan | 2062, 1518, 1565, 2117, 2385, 2438, 2003, 2823, 2369, 1973 | 2089.5 |
+| Shortcut | 2034, 1852, 1905, 1860, 2326, 2260, 2553, 2124, 2050, 1890 | 2042 |
+| Vox with shortcut | 1642, 1605, 1843, 1548, 1734, 1337, 1372, 1531 | 1576.5 |
+| Chrome for Testing 159.0.8154.6 | 1760, 1187, 1674, 1348, 1153, 1281, 1303, 1391 | 1325.5 |
+
+Shortcut won 7/10 with median paired saving 71 ms, mean 39.9 ms
+and worst regression 550 ms. One-minute load ranged from 74.47 to
+110.91 during controls and 110.91 to 195.82 against Chrome on 18 CPUs.
+The mixed instruction deltas and contention leave the speedup unresolved.
+Removed the extra cache in `fb93a958c`. Chrome won 7/8 with median paired lead 154.5 ms,
+723 sheets and 20 message bodies throughout, three PNG hashes. All 37
+Vox crops including diagnostics matched the pre-change RGBA baseline
+at y=60 (`52f5d26c22bb31857f3d6765d69b1b3c4a4995436a2b76152997a2a53d076c63`).
+Completed cohort browsers, driver and guard exited zero. Timings precede
+restoration and do not measure live Discord.
+
+Retained the order, 64-bit overflow and replacement test. Its initial
+assertion used u32 instead of uint and failed. After correction, guarded
+`v -memory-limit 10G -enable-globals css/disjunctive_subject_masks_test.v`
+passed with V 837e39b in default GC and with `-gc none` on the experiment,
+and in default GC after restoration.
