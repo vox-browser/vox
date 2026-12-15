@@ -300,6 +300,7 @@ fn pack_deferred_property_source(name string, text string, important Important) 
 
 const eager_deferred_value_slots = os.getenv('VOX_EAGER_DEFERRED_VALUE_SLOTS') == '1'
 const trace_deferred_value_slots = os.getenv('VOX_TRACE_DEFERRED_VALUE_SLOTS') == '1'
+const retokenize_short_custom_values = os.getenv('VOX_RETOKENIZE_SHORT_CUSTOM_VALUES') == '1'
 const retokenize_custom_values = os.getenv('VOX_RETOKENIZE_CUSTOM_VALUES') == '1'
 const separate_custom_token_buffers = os.getenv('VOX_SEPARATE_CUSTOM_TOKEN_BUFFERS') == '1'
 const custom_token_buffer_diagnostics = os.getenv('VOX_CUSTOM_TOKEN_BUFFER_DIAGNOSTICS') == '1'
@@ -439,11 +440,16 @@ mut:
 
 fn (mut cache DeferredCustomValueIndex) components(text string, prior []Declaration,
 	mut buffer DeferredCustomTokens) []ComponentValue {
-	if text.len < 8 || text.len > 256 {
+	// Even a single dimension or number needs tokenization and a component
+	// array. Reuse those trees under the same block-local ownership rules.
+	if text.len == 0 || text.len > 256 || (retokenize_short_custom_values && text.len < 8) {
 		return buffer.parse(text)
 	}
 	if index := cache.first[text] {
 		cache.hits++
+		if custom_token_buffer_diagnostics && text.len < 8 {
+			eprintln('Vox CSS short custom value reused')
+		}
 		return prior[index].value
 	}
 	if cache.first.len < 4096 {

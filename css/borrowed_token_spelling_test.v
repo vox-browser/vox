@@ -112,8 +112,28 @@ fn test_deferred_custom_index_matches_whole_spellings_and_keeps_declaration_indi
 	assert declarations[3].value.data != declarations[1].value.data
 }
 
+fn test_short_custom_tokens_reuse_only_exact_nonempty_spellings() {
+	mut cache := DeferredCustomValueIndex{}
+	mut buffer := DeferredCustomTokens{}
+	mut declarations := []Declaration{}
+	for text in ['', '0', '00', '1px', '1PX', '0', '1px', '', '#abcdef', '#abcdef'] {
+		values := cache.components(text, declarations, mut buffer)
+		declarations << Declaration{name: '--x', value: values}
+	}
+	assert declarations[1].value.data != declarations[2].value.data
+	assert declarations[3].value.data != declarations[4].value.data
+	if retokenize_short_custom_values {
+		assert cache.hits == 0
+	} else {
+		assert cache.hits == 3
+		assert declarations[1].value.data == declarations[5].value.data
+		assert declarations[3].value.data == declarations[6].value.data
+		assert declarations[8].value.data == declarations[9].value.data
+	}
+}
+
 fn test_repeated_custom_spellings_export_independent_values_and_priorities() {
-	for spelling in ['calc(var(--x, 2px) + 1px)', 'var(--theme-text)', 'hsl(var(--tone)/0.25)'] {
+	for spelling in ['0', '16px', '#abcdef', 'calc(var(--x, 2px) + 1px)', 'var(--theme-text)', 'hsl(var(--tone)/0.25)'] {
 		check_repeated_custom_spelling(spelling)
 	}
 }
