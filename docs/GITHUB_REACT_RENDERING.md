@@ -4015,3 +4015,65 @@ cache hits, no JavaScriptCore context or reported errors, 35 rows,
 zero. Smoke exited 1 with 8/11 passing. Inline-node, ordered-list and
 text-decorations differed by 6106, 2345 and 9976 pixels as before.
 Local records are in `docs/performance/github-libjs-20261215-0438.json`.
+
+## First-letter invalidation, 2026-12-15
+
+`8962bed5d` skips looking for an ancestor that owns a first-letter box
+until the document has created or adopted a first-letter record. The
+four DOM tests in `dom/pseudo_element_clear_test.v` and twelve in
+`layout/first_letter_test.v` passed with and without
+`VOX_REPEAT_FIRST_LETTER_WALK=1` under default GC and `-gc none`.
+Guarded V 0.5.3 `837e39b` used `-memory-limit 10G -enable-globals -cc
+clang -cflags -O0 -w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+All compiler, test and guard exits were zero.
+
+The leased production binary `0f4cbb3a28da244b` used 33 parallel
+`-prod` C units and dirty build inputs `db17b5f1458e2fe8`. Both probes
+on archive `d420582bd13144bc` executed LibJS generation 1111 without
+native cache hits or JavaScriptCore contexts. Each of three traced
+loads skipped 133 walks. Controls ran 133, 133 and 138. The separate
+offsetWidth probes still took two passes and 3061 versus 3058 million
+instructions. There is no evidence of a reduction in that layout cost.
+
+Seven alternating unprofiled pairs in `tools/measure_load_parallelism.py`
+used fresh windowed LibJS launches through 2× PNG, private profiles
+and HTTP caches, retained OS caches, 33 rows and Sponsor readiness.
+The shortcut ran first on odd pairs. All 14 PNGs and six diagnostic
+PNGs matched `f8113a9e15ab444a`. Browser, driver and guard exits were zero.
+
+| Path | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Shortcut | 4208, 4023, 3929, 4319, 4195, 3041, 2945 | 33477760342, 32839657857, 31861704683, 33622419411, 32286495556, 31406756706, 31187094177 |
+| Walk | 4381, 4035, 4323, 4301, 3937, 4108, 3081 | 33351823035, 32913988784, 33619270145, 33425135927, 31798880573, 33736419813, 31237927925 |
+
+Median times were 4023 versus 4108 ms and observed instructions
+32,286,495,556 versus 33,351,823,035. Pairs 4 and 5 regressed on both
+metrics and pair 1 on instructions. Request counts were 161 except
+159 for shortcut 6 and 7 and control 5 and 7. Load ranged from 55.0
+to 78.7 on 18 CPUs. Variation and the small number of walks make
+attribution of the median difference unreliable.
+
+`tools/github_hydrated_render.py` alternated seven fresh windowed pairs,
+Vox first, with private caches, the same archive, 1024×768 at 1× and one
+second settle. Vox launch through PNG included audit and exit. Brave
+`a60f555df42e93cd` ended at CDP delivery before audit and exit.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3662, 4039, 3940, 3995, 4098, 4009, 4866 | 30415334425, 30616089998, 30972159431, 30508469115, 31211566278, 29662355165, 32041859542 | 1, 0, 0, 1, 1, 0, 1 |
+| Brave | 2672, 2692, 2631, 2631, 2562, 2583, 2615 | 21474190821, 21111458290, 20988267386, 20952258546, 20544245061, 20397736480, 21046003461 | 2, 1, 2, 4, 1, 1, 3 |
+
+Vox was slower in every pair with medians of 4009 and 2631 ms.
+Process-tree instruction lower bounds had medians of 30,616,089,998
+and 20,988,267,386. Observed max Vox / min Brave was 1.571 with no
+Vox upper bound. Load ranged from 40.2 to 61.4. All content audits
+passed and browser exits were zero. Every capture differed from its
+unchanged reference by 62,776 pixels for Vox and 76,857 for Brave.
+Driver and guard exited 1. The comparison fails acceptance.
+
+Live GitHub executed LibJS generation 1021 with 81 modules, zero
+native cache hits, no JavaScriptCore context or reported errors,
+35 rows, 57 commit links, latest commit and README. Browser and guard
+exited zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
+ordered-list and text-decorations differences of 6106, 2345 and 9976
+pixels. Local results are in `docs/performance/github-libjs-20261215-0456.json`.
