@@ -52,6 +52,7 @@ fn retained_flow_marker_style_is_built_alike(element &dom.Element, list_item &cs
 
 fn retained_flow_element_has_generated_pseudo_style_except_static_marker(element &dom.Element,
 	computed &css.ComputedProperties) bool {
+	if !layout_may_have_pseudo_records(element) { return false }
 	static_marker := computed.display().is_list_item()
 		&& retained_flow_marker_style_is_static(element, computed)
 	for pseudo in [dom.PseudoElement.before, .after, .first_letter, .marker, .backdrop]! {
