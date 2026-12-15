@@ -82,28 +82,18 @@ fn function_prototype_apply(mut vm VM) !Value {
 
 fn function_prototype_call(mut vm VM) !Value {
 	function := vm.this_value()
-	if !function.is_object() {
+	if !function.is_function() {
 		return vm.throw_error_type(.type_error, .not_a_function, function.str())
 	}
-	object := function.as_object()
-	target := object.callable() or {
-		return vm.throw_error_type(.type_error, .not_a_function, function.str())
-	}
-	// Reading the current frame's arguments cannot run author code. The
-	// callable checked above stays valid through dispatch, even for a proxy.
 	this_argument := vm.argument(0)
-	if arguments := vm.forwarded_call_arguments(object, target) {
-		if repeat_call_resolution { return call(mut vm, function, this_argument, arguments) }
-		if trace_call_resolution { eprintln('VOX_CALL_RESOLUTION reused=forwarded') }
-		return call_resolved_function(mut vm, target, this_argument, arguments)
+	if arguments := vm.forwarded_call_arguments(function) {
+		return call(mut vm, function, this_argument, arguments)
 	}
 	mut call_arguments := []Value{}
 	for index in 1 .. int(vm.argument_count()) {
 		call_arguments << vm.argument(u32(index))
 	}
-	if repeat_call_resolution { return call(mut vm, function, this_argument, call_arguments) }
-	if trace_call_resolution { eprintln('VOX_CALL_RESOLUTION reused=owned') }
-	return call_resolved_function(mut vm, target, this_argument, call_arguments)
+	return call(mut vm, function, this_argument, call_arguments)
 }
 
 fn function_prototype_bind(mut vm VM) !Value {
