@@ -600,3 +600,28 @@ fn test_strict_equality_branch_preserves_budget_target_operand_and_resume() {
 	stats := vm.diagnose_native_code(false)!
 	assert stats.interpreted_equality_branches == if inline_interpreter_dispatch && !separate_equality_branch { u64(8) } else { u64(0) }
 }
+
+fn test_dispatch_activity_follows_diagnostics_between_frames() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	result := Operand.register(5)
+	executable := &Executable{
+		registers_and_locals_count: 6
+		constants: [Value.from_i32(7)]
+		instructions: [
+			Instruction{op: .strict_equals, lhs: Operand.constant(0), rhs: Operand.constant(0), dst: result}
+			Instruction{op: .end, lhs: result}
+		]
+		bytecode_length: 2
+	}
+	for enabled in [true, false, true] {
+		vm.diagnose_native_code(enabled)!
+		mut frame := bytecode_frame(mut vm, executable, [])
+		value := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 2})!
+		assert value.is_boolean() && value.as_bool()
+		stats := vm.diagnose_native_code(false)!
+		expected := enabled && inline_interpreter_dispatch && inline_tagged_strict_equality
+		assert stats.interpreted_tagged_strict_equality_steps == if expected { u64(1) } else { u64(0) }
+	}
+}

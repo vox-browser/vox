@@ -703,6 +703,19 @@ const inline_interpreted_binding_hints = os.getenv('VOX_LIBJS_INLINE_INTERPRETED
 const inline_interpreted_shaped_reads = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_SHAPED_READS') != '0'
 const interpreted_call_argument_spans = os.getenv('VOX_LIBJS_INTERPRETED_CALL_ARGUMENT_SPANS') != '0'
 
+// Diagnostics and tier lifetime cannot change during execution. Reuse the
+// compact frame's counters unless measuring the per-operation lookup.
+const cache_dispatch_activity = os.getenv('VOX_LIBJS_CACHE_DISPATCH_ACTIVITY') != '0'
+
+@[inline]
+fn (mut vm VM) dispatch_activity(cached &NativeCodeActivity) &NativeCodeActivity {
+	if cache_dispatch_activity { return unsafe { cached } }
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { return &tier.activity }
+	}
+	return unsafe { nil }
+}
+
 // Interpreter/Interpreter.cpp::VM::run_executable, with a V dispatch loop in
 // place of the generated assembly interpreter. Ordinary calls allocate their
 // own checked frames; upstream inline-call frames remain untranslated.
@@ -840,12 +853,12 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	mut values := unsafe { &Value(frame.values.data) }
 	pair_moves := interpreted_move_pairs && direct_interpreted_moves && slots != unsafe { nil }
 	move_pair_tag := if pair_moves { u32(compact_move_pair_tag) } else { u32(0x10000) }
-	mut pair_activity := unsafe { &NativeCodeActivity(nil) }
+	mut frame_activity := unsafe { &NativeCodeActivity(nil) }
 	if slots != unsafe { nil } {
 		if mut tier := vm.native_tier {
 			if tier.diagnostics {
 				tier.activity.interpreted_cached_value_frames++
-				pair_activity = &tier.activity
+				frame_activity = &tier.activity
 			}
 		}
 	}
@@ -882,7 +895,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					if u64(second_value.bits) != value_empty_bits {
 						if budget_active { vm.instruction_budget-- }
 						unsafe { values[second.dst] = second_value }
-						if pair_activity != unsafe { nil } { pair_activity.interpreted_move_pairs++ }
+						if frame_activity != unsafe { nil } { frame_activity.interpreted_move_pairs++ }
 						pc++
 					}
 				}
@@ -960,7 +973,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						&& (u64(left.bits) & u64(right.bits)) >= value_i32_tag {
 						result := tagged_integer_binary(i32(u32(u64(left.bits))), i32(u32(u64(right.bits))),
 							instruction.op)
-						record_interpreted_tagged_integer(mut vm)
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_tagged_integer_steps++ }
 						unsafe { values[slot.dst] = result }
 						pc++
 						continue
@@ -985,9 +999,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					if direct_addition_dispatch && instruction.op == .add
 						&& u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
 						frame.program_counter = pc
-						if mut tier := vm.native_tier {
-							if tier.diagnostics { tier.activity.interpreted_addition_steps++ }
-						}
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_addition_steps++ }
 						result := add(mut vm, left, right) or {
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
@@ -1017,9 +1030,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					value := unsafe { values[slot.lhs] }
 					if u64(value.bits) != value_empty_bits {
 						unsafe { values[slot.dst] = vm.cached_typeof(value) }
-						if mut tier := vm.native_tier {
-							if tier.diagnostics { tier.activity.interpreted_typeof_steps++ }
-						}
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_typeof_steps++ }
 						pc++
 						continue
 					}
@@ -1037,14 +1049,12 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if inline_tagged_strict_equality && (left_bits < value_cell_min
 							|| right_bits < value_cell_min || (left_bits & right_bits) >= value_i32_tag) {
 							equal = left_bits == right_bits
-							if mut tier := vm.native_tier {
-								if tier.diagnostics { tier.activity.interpreted_tagged_strict_equality_steps++ }
-							}
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_tagged_strict_equality_steps++ }
 						} else if direct_strict_value_equality && inline_tagged_strict_equality {
 							equal = strict_equal_cells_or_numbers(left, right)
-							if mut tier := vm.native_tier {
-								if tier.diagnostics { tier.activity.interpreted_direct_strict_equality_steps++ }
-							}
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_direct_strict_equality_steps++ }
 						} else if left.is_number() && right.is_number() {
 							equal = left.as_double() == right.as_double()
 						} else if left.tag() != right.tag() {
@@ -1079,7 +1089,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 								if branch.op in [.jump_if_true, .jump_if_false]
 									&& unsafe { slots[pc].lhs == slot.dst } {
 									if budget_active { vm.instruction_budget-- }
-									if pair_activity != unsafe { nil } { pair_activity.interpreted_equality_branches++ }
+									if frame_activity != unsafe { nil } { frame_activity.interpreted_equality_branches++ }
 									pc = if condition == (branch.op == .jump_if_true) { branch.target } else { pc + 1 }
 								}
 							}
@@ -1094,9 +1104,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						left_nullish, right_nullish := left.is_nullish(), right.is_nullish()
 						equal := if left_nullish || right_nullish {
 							// The VM resolves nullish operands before any author coercion.
-							if mut tier := vm.native_tier {
-								if tier.diagnostics { tier.activity.interpreted_loose_nullish_steps++ }
-							}
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_loose_nullish_steps++ }
 							left_nullish && right_nullish
 						} else {
 							frame.program_counter = pc
@@ -1130,9 +1139,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						} else {
 							Value.from_i32(bits)
 						}
-						if mut tier := vm.native_tier {
-							if tier.diagnostics { tier.activity.interpreted_tagged_bitwise_steps++ }
-						}
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_tagged_bitwise_steps++ }
 						unsafe { values[slot.dst] = result }
 						pc++
 						continue
@@ -1157,7 +1165,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					if interpreted_tagged_integer_arithmetic && value.is_int32() {
 						step := if instruction.op == .increment { i64(1) } else { i64(-1) }
 						result := value_from_exact_integer(i64(i32(u32(u64(value.bits)))) + step)
-						record_interpreted_tagged_integer(mut vm)
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_tagged_integer_steps++ }
 						unsafe { values[slot.dst] = result }
 						pc++
 						continue
@@ -1187,9 +1196,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.binding_reference {
 					frame.program_counter = pc
-					if mut tier := vm.native_tier {
-						if tier.diagnostics { tier.activity.interpreted_binding_reference_steps++ }
-					}
+					mut activity := vm.dispatch_activity(frame_activity)
+					if activity != unsafe { nil } { activity.interpreted_binding_reference_steps++ }
 					next := vm.execute_bytecode_binding_reference(mut frame, instruction, executable, slot) or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
@@ -1205,9 +1213,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.literal_definition {
 					frame.program_counter = pc
-					if mut tier := vm.native_tier {
-						if tier.diagnostics { tier.activity.interpreted_literal_definition_steps++ }
-					}
+					mut activity := vm.dispatch_activity(frame_activity)
+					if activity != unsafe { nil } { activity.interpreted_literal_definition_steps++ }
 					next := vm.define_literal_from_compact_slots(frame, instruction, slot) or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
@@ -1223,13 +1230,12 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.literal_allocation {
 					frame.program_counter = pc
-					if mut tier := vm.native_tier {
-						if tier.diagnostics {
-							if instruction.op in [.new_function, .new_function_with_name] {
-								tier.activity.interpreted_function_allocation_steps++
-							} else {
-								tier.activity.interpreted_literal_allocation_steps++
-							}
+					mut activity := vm.dispatch_activity(frame_activity)
+					if activity != unsafe { nil } {
+						if instruction.op in [.new_function, .new_function_with_name] {
+							activity.interpreted_function_allocation_steps++
+						} else {
+							activity.interpreted_literal_allocation_steps++
 						}
 					}
 					vm.execute_literal_allocation(mut frame, instruction, executable, slot) or {
@@ -1247,9 +1253,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.sync_iterator_advance {
 					frame.program_counter = pc
-					if mut tier := vm.native_tier {
-						if tier.diagnostics { tier.activity.interpreted_iterator_advance_steps++ }
-					}
+					mut activity := vm.dispatch_activity(frame_activity)
+					if activity != unsafe { nil } { activity.interpreted_iterator_advance_steps++ }
 					pc = vm.execute_sync_iterator_advance(mut frame, instruction, u32(slot.lhs), u32(slot.dst)) or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
@@ -1264,9 +1269,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.function_body_entry {
 					frame.program_counter = pc
-					if mut tier := vm.native_tier {
-						if tier.diagnostics { tier.activity.interpreted_function_body_entries++ }
-					}
+					mut activity := vm.dispatch_activity(frame_activity)
+					if activity != unsafe { nil } { activity.interpreted_function_body_entries++ }
 					enter_function_body(mut vm, mut frame, executable, true) or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
@@ -1292,9 +1296,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							u32(slot.src)
 						} else { u32(0) }
 						if span != 0 {
-							if mut tier := vm.native_tier {
-								if tier.diagnostics { tier.activity.interpreted_call_argument_plans++ }
-							}
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_call_argument_plans++ }
 						}
 						result := vm.execute_call_instruction_with_argument_slot(instruction, executable, left, right, span, 0) or {
 							if !is_throw_completion(err) { return err }
@@ -1361,9 +1364,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.binding_creation {
 					frame.program_counter = pc
-					if mut tier := vm.native_tier {
-						if tier.diagnostics { tier.activity.interpreted_binding_creation_steps++ }
-					}
+					mut activity := vm.dispatch_activity(frame_activity)
+					if activity != unsafe { nil } { activity.interpreted_binding_creation_steps++ }
 					vm.execute_binding_creation(frame, instruction, executable) or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
@@ -1379,9 +1381,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.this_read {
 					frame.program_counter = pc
-					if mut tier := vm.native_tier {
-						if tier.diagnostics { tier.activity.interpreted_this_read_steps++ }
-					}
+					mut activity := vm.dispatch_activity(frame_activity)
+					if activity != unsafe { nil } { activity.interpreted_this_read_steps++ }
 					result := vm.resolve_this_binding() or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
@@ -1400,9 +1401,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					left, right := unsafe { values[slot.lhs] }, unsafe { values[slot.rhs] }
 					if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
 						frame.program_counter = pc
-						if mut tier := vm.native_tier {
-							if tier.diagnostics { tier.activity.interpreted_in_steps++ }
-						}
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_in_steps++ }
 						result := in_operator(mut vm, left, right) or {
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
@@ -1460,9 +1460,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if interpreted_shaped_property_writes && !convert_constant_keys && use_direct_accessor_dispatch()
 							&& write_shaped_property(executable, pc, unsafe { &Object(left.bits) }, right, source) {
 							$if test { if property_hint_diagnostics { property_hint_hits++ } }
-							if mut tier := vm.native_tier {
-								if tier.diagnostics { tier.activity.interpreted_shaped_property_stores++ }
-							}
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_shaped_property_stores++ }
 							pc++
 							continue
 						}
@@ -1497,11 +1496,10 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							value := unsafe { (&Value(object.properties.data))[index] }
 							if u64(value.bits) != value_empty_bits {
 								record_direct_property_read()
-								if mut tier := vm.native_tier {
-									if tier.diagnostics {
-										tier.activity.compact_reference_reads++
-										tier.activity.interpreted_packed_index_hits++
-									}
+								mut activity := vm.dispatch_activity(frame_activity)
+								if activity != unsafe { nil } {
+									activity.compact_reference_reads++
+									activity.interpreted_packed_index_hits++
 								}
 								unsafe { values[slot.dst] = value }
 								pc++
