@@ -46,6 +46,10 @@ fn paint_local_offset(node &Node, state &LayoutState, used &UsedValues) css.CSSP
 fn is_fully_truncated_inline_fragment(node &Node, state &LayoutState) bool {
 	styled := node.as_node_with_style() or { return false }
 	used := state.try_get(styled) or { return false }
+	return paint_fragment_is_truncated(node, state, used)
+}
+
+fn paint_fragment_is_truncated(node &Node, state &LayoutState, used &UsedValues) bool {
 	if used.is_invisible_for_line_clamp() {
 		return true
 	}
