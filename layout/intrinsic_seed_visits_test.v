@@ -157,3 +157,36 @@ fn test_seed_visits_mutated_reindexed_and_closed_trees_use_general_fallback() {
 	assert source.measurement_chunk_pool_ == unsafe { nil }
 	seed_visits_assert_matches_general(mut source, root, boxes)
 }
+
+fn test_repeated_fresh_measurements_copy_changed_ancestor_and_external_geometry() {
+	mut document, boxes := seed_visits_fixture()
+	document.enable_native_storage()
+	mut owner := document.enter_native_storage()
+	defer { owner.finish(); document.finalize(); document.release_native_storage() }
+	mut source := seed_visits_source(boxes)
+	defer { source.release_measurement_chunk_pool() }
+	root := unsafe { &Node(boxes[2]) }
+	styled := unsafe { &NodeWithStyle(boxes[2]) }
+	ancestor := unsafe { &NodeWithStyle(boxes[0]) }
+	outside := unsafe { &NodeWithStyle(boxes[1]) }
+	mut first := source.new_measurement_for_subtree(styled)
+	defer { first.release_measurement() }
+	populate_intrinsic_containing_block_chain(mut first, mut source, root)
+	populate_intrinsic_external_containing_blocks(mut first, mut source, root, root)
+	mut parent := source.get_mutable(ancestor)
+	parent.set_content_width(CSSPixels.new(341))
+	mut external := source.get_mutable(outside)
+	external.set_content_height(CSSPixels.new(89))
+	mut next := source.new_measurement_for_subtree(styled)
+	defer { next.release_measurement() }
+	populate_intrinsic_containing_block_chain(mut next, mut source, root)
+	populate_intrinsic_external_containing_blocks(mut next, mut source, root, root)
+	assert next.try_get(styled) == none
+	assert next.get(ancestor).content_width() == CSSPixels.new(341)
+	assert next.get(outside).content_height() == CSSPixels.new(89)
+	assert first.get(ancestor).content_width() == CSSPixels.new(200)
+	assert first.get(outside).content_height() == CSSPixels.new(75)
+	if !disable_intrinsic_seed_visits && !retain_intrinsic_seed_walk {
+		assert source.measurement_chunk_pool_.intrinsic_seed_epoch_ == 1
+	}
+}
