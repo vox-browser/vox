@@ -4626,3 +4626,65 @@ the direct path. The added repeated-color ownership case passed on
 the direct path. Python 3.11 with tools and temporary Pillow on
 PYTHONPATH passed 325 tests via -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py. Test and guard exits were zero.
+
+## Nested CSS variable validation, December 15
+
+Commit `e83ba92db` validates a dashed name and optional literal fallback
+directly when collecting substitution flags. Blocks, functions and
+potential syntax errors still use the full argument grammar. Separate
+VOX_TRACE_NESTED_VAR_VALIDATION=1 launches counted 6,261 direct checks
+in each order and zero with VOX_RETAIN_NESTED_VAR_GRAMMAR=1 in the
+same binary.
+
+After one superseded build, parallel production receipt
+`20261215-084334-70166759` recorded dirty verified head `0f6c891d8`,
+inputs `e9bcf879a021c6576bcacc23403ba6f9ccb0f521b6c237b286dfa3941d1d037b`,
+Vox `ac8ee54154c8a5ade765ec5b8c580fa3d57a392f290a1387a79d03ed9be2b724`.
+Libraries, Chrome, export, HTML and RGBA reference hashes match the
+oversized cache copy section. Guarded Python called prepare, identity
+and capture in tools/measure_discord_chat.py under the bundle lease,
+checking hashes before and after every trial. Fresh processes, profiles
+and browser caches, retained OS caches, offline SOCKS sink, JavaScript
+disabled, 1280×800 at 1×. A alternated starting with full grammar
+against direct and Vox against Chrome. B reversed both. Launch through
+PNG write times exclude diagnostics and profiles. One-minute load on
+18 CPUs ranged 46.80–55.02 in A and 39.06–46.43 in B during timing.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A full grammar declaration instructions | 488289284, 490171585, 489866018, 490833791 | 490018801.5 |
+| A direct declaration instructions | 482864553, 480938926, 482670399, 480627235 | 481804662.5 |
+| A full grammar validation test ms | 2431, 3037, 3543, 2455, 2257, 1941, 2002, 2445, 1958, 2048, 2239, 2577 | 2344.0 |
+| A direct validation test ms | 2444, 2930, 2236, 2123, 2099, 2455, 2121, 2047, 2284, 2397, 2219, 2163 | 2227.5 |
+| A Chrome browser test ms | 1964, 1637, 1376, 1382, 1443, 1368, 1469, 1154 | 1412.5 |
+| A direct browser test ms | 2245, 2301, 1938, 2127, 2140, 1651, 1788, 2018 | 2072.5 |
+| B full grammar declaration instructions | 491172911, 495642066, 492119896, 490985263 | 491646403.5 |
+| B direct declaration instructions | 482539633, 485630941, 478733280, 483537973 | 483038803.0 |
+| B full grammar validation test ms | 2015, 2279, 2325, 2414, 2252, 2094, 1633, 1814, 1979, 1661, 1855, 2174 | 2054.5 |
+| B direct validation test ms | 1952, 2288, 2149, 2329, 2281, 1958, 1653, 2212, 2113, 1686, 1962, 2332 | 2131.0 |
+| B Chrome browser test ms | 1369, 1552, 1434, 1347, 1334, 1308, 1385, 1613 | 1377.0 |
+| B direct browser test ms | 2047, 1907, 2281, 2257, 2139, 2417, 2310, 2437 | 2269.0 |
+
+Each profile covered 3,142 style_declaration_inputs intervals.
+Main-thread instructions fell in 8/8 pairs, from a median of 490,909,527
+to 482,605,016 (1.69%). Paired savings ranged from 5,424,731 to
+13,386,616 instructions. Direct won 11/24 launch pairs with pooled
+medians 2187.5 ms direct and 2206.5 ms control. The paired median
+was 11 ms slower. Changes ranged from 1307 ms faster to 514 ms slower.
+The stage saving is consistent. Launch improvement remains unresolved.
+
+Chrome for Testing 159.0.8154.6 won 16/16 with median 1383.5 ms versus
+2139.5 ms Vox on this contended host. Chrome counted 723 sheets and
+20 message bodies throughout, with three PNG hashes in A and four in B.
+All 84 Vox crops matched the Vox reference. Browser, driver and guard
+exits were zero. These timings cover the saved chat only.
+
+Guarded staged V used VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang.
+The first substitution_presence_validation run exited 1. Commit
+`26b29e454` fixed a function token constructor and the dashed name in
+the allocation fixture. Both substitution_presence_validation and
+arbitrary_substitution_presence then had passing results for each
+parser setting. Python 3.11 with tools and temporary Pillow on PYTHONPATH
+passed all 325 tests via -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py. Final test and guard exits were zero.
