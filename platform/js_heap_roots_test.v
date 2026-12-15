@@ -88,10 +88,13 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 	// chunk, and an interior pointer in the partial final group.
 	// Fill all lanes of a pair between sparse groups, so a misplaced
 	// section flag cannot drop a root at either end of a vector.
-	offsets := [8, 9, 11, 12, 14, 15, 32, 33, 34, 35, 36, 37, 38, 39,
+	mut offsets := [8, 9, 11, 12, 14, 15, 32, 33, 34, 35, 36, 37, 38, 39,
 		40, 41, 42, 43, 44, 45, 46, 47, 63, 64, 65, 68, 71, 72, 129, 138, 147, 156,
 		165, 174, 255, 263, 264, 271, 511, 512, 519, 520, 959, 1015, 1023, 1024, 1025,
 		1032, 1035, 2047, 2048, 2065, 2084, 4138, 4150]
+	// A single interior pointer in each successive pair, shifting by one
+	// lane each time. A live neighbour cannot mask a missed half or lane.
+	for lane in 0 .. 16 { offsets << 1280 + 17 * lane }
 	mut weak := []voidptr{cap: offsets.len}
 	for index in 0 .. offsets.len {
 		// Interleave allocations across the two halves of the scan. The
@@ -112,7 +115,7 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 		// Repeating an interior pointer across lanes and scan groups must
 		// retain it. Distinct following pointers must still be marked.
 		unsafe {
-			if offset > offsets[0] && offset - 1 !in offsets {
+			if offset > offsets[0] && (offset < 1280 || offset >= 1552) && offset - 1 !in offsets {
 				roots[offset - 1] = candidate
 			}
 			roots[offset] = candidate

@@ -58,6 +58,7 @@ static int vox_js_heap_pair_arena_scan;
 static int vox_js_heap_bound_arena_scan;
 static int vox_js_heap_vector_sections;
 static int vox_js_heap_vector_subsections;
+static int vox_js_heap_combined_sections;
 static unsigned char vox_js_heap_coarse_sections[64];
 static int vox_js_heap_trace_bounds;
 /* Exclusive limits shared by the trim and mark passes. The section table
@@ -147,6 +148,25 @@ static inline uint64_t vox_js_heap_filtered_group(const unsigned char *group,
     return vget_lane_u64(vreinterpret_u64_u8(flags), 0);
 }
 
+/* One byte per pointer lets both adjacent groups share the same table
+ * lookup and subdivision test. Low and high halves stay in address order. */
+static inline uint64x2_t vox_js_heap_filtered_pair(const unsigned char *group,
+                                                  uint64x2_t first, uint64x2_t span,
+                                                  uint8x16x4_t table) {
+    uint8x16x4_t a = vld1q_u8_x4(group);
+    uint8x16x4_t b = vld1q_u8_x4(group + vox_root_group_bytes);
+    const uint8x8_t bytes = {3, 11, 19, 27, 35, 43, 51, 59};
+    uint8x16_t buckets = vcombine_u8(vqtbl4_u8(a, bytes), vqtbl4_u8(b, bytes));
+    uint8x16_t occupied = vqtbl4q_u8(table, vshrq_n_u8(buckets, 2));
+    if (vox_js_heap_vector_subsections) {
+        int8x16_t shifts = vreinterpretq_s8_u8(vandq_u8(buckets, vdupq_n_u8(3)));
+        occupied = vtstq_u8(occupied, vshlq_u8(vdupq_n_u8(1), shifts));
+    }
+    uint8x16_t ranges = vcombine_u8(vox_js_heap_range_lanes(a, first, span),
+                                   vox_js_heap_range_lanes(b, first, span));
+    return vreinterpretq_u64_u8(vandq_u8(ranges, occupied));
+}
+
 static inline __attribute__((always_inline)) mse *
 vox_js_heap_mark_arena_group(ptr_t group, uint64_t candidates, mse *top, mse *limit,
                             hdr_cache_entry *hdr_cache, int filter_sections, int check_offset,
@@ -197,8 +217,15 @@ vox_js_heap_scan_arena_range(word *start, mse *mark_stack_top, mse *mark_stack_l
             uint64_t left, right;
             if (filter_sections && vox_js_heap_vector_sections) {
                 uint8x16x4_t table = vld1q_u8_x4(vox_js_heap_coarse_sections);
-                left = vox_js_heap_filtered_group((const unsigned char *)cursor, first, span, table);
-                right = vox_js_heap_filtered_group((const unsigned char *)next, first, span, table);
+                if (vox_js_heap_combined_sections) {
+                    uint64x2_t flags = vox_js_heap_filtered_pair((const unsigned char *)cursor,
+                                                                first, span, table);
+                    left = vgetq_lane_u64(flags, 0);
+                    right = vgetq_lane_u64(flags, 1);
+                } else {
+                    left = vox_js_heap_filtered_group((const unsigned char *)cursor, first, span, table);
+                    right = vox_js_heap_filtered_group((const unsigned char *)next, first, span, table);
+                }
             } else {
                 left = vox_js_heap_root_group_flags((const unsigned char *)cursor, first, span);
                 right = vox_js_heap_root_group_flags((const unsigned char *)next, first, span);
@@ -295,6 +322,8 @@ void vox_js_heap_enable_arena_root_scan(void) {
         vox_js_heap_filter_arena_sections = !sections || strcmp(sections, "0") != 0;
         const char *vector_sections = getenv("VOX_JS_HEAP_VECTOR_SECTION_LANES");
         vox_js_heap_vector_sections = !vector_sections || strcmp(vector_sections, "0") != 0;
+        const char *combined = getenv("VOX_JS_HEAP_COMBINED_SECTIONS");
+        vox_js_heap_combined_sections = !combined || strcmp(combined, "0") != 0;
         const char *subsections = getenv("VOX_JS_HEAP_VECTOR_SUBSECTIONS");
         vox_js_heap_vector_subsections = !subsections || strcmp(subsections, "0") != 0;
         const char *bounds = getenv("VOX_JS_HEAP_BOUND_ARENA_SCAN");
@@ -370,8 +399,8 @@ void vox_js_heap_prepare_arena_root_scan(void) {
             subdivisions += __builtin_popcount(mask);
         }
         if (vox_js_heap_trace_bounds)
-            fprintf(stderr, "VOX_VECTOR_SECTIONS occupied=%u subdivisions=%u enabled=%d\n",
-                    occupied, subdivisions, vox_js_heap_vector_subsections);
+            fprintf(stderr, "VOX_VECTOR_SECTIONS occupied=%u subdivisions=%u enabled=%d combined=%d\n",
+                    occupied, subdivisions, vox_js_heap_vector_subsections, vox_js_heap_combined_sections);
     }
     /* The collector also allows headroom for future heap expansion. During
      * stopped marking, only existing sections can contain live objects.
