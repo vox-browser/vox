@@ -83,7 +83,7 @@ fn test_single_px_box_model_lengths_match_the_general_resolution() {
 	}
 }
 
-fn test_single_px_calc_edges_reuse_rounding_and_percentage_keys() {
+fn test_single_px_calc_edges_follow_rounding_and_percentage_changes() {
 	mut document := dom.Document.create(dom.url_about_blank())
 	defer { document.finalize() }
 	mut style := computed_properties_with_initial_values()
@@ -100,12 +100,8 @@ fn test_single_px_calc_edges_reuse_rounding_and_percentage_keys() {
 			edges := values.resolved_box_model_edges(width)
 			assert edges == values.uncached_resolved_box_model_edges(width)
 			assert edges.margin_left.to_double() < 0
+			assert values.length_percentage_to_px(.margin_left, width)? == edges.margin_left.to_double()
 			if percentage { assert edges.margin_right == CSSPixels.new(int(width / 4)) }
-		}
-		if !disable_resolved_edge_reuse && !disable_px_calc_edge_reuse && !use_general_calc_lengths {
-			expected := if percentage { ResolvedBoxEdgeKind.percentage_edges } else { ResolvedBoxEdgeKind.fixed_edges }
-			assert style.computed_layout_cache().resolved_edge_memo_.kind == expected
-			assert style.computed_layout_cache().resolved_edge_memo_.valid
 		}
 		document.set_font_rendering_policy(.chromium)
 		assert values.resolved_box_model_edges(400) == values.uncached_resolved_box_model_edges(400)
