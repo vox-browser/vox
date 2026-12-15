@@ -150,10 +150,13 @@ struct CompiledTextLocation {
 	length int
 }
 
+const scalar_css_records = os.getenv('VOX_SCALAR_CSS_RECORDS') == '1'
+
 struct CompiledStylesheetWriter {
 	address u64
 mut:
 	bytes           []u8
+	empty_text      u64
 	texts           map[string]u64
 	text_locations  map[u64]CompiledTextLocation
 	graphs          map[voidptr]u64
@@ -181,13 +184,18 @@ fn point_array_at[T](mut target []T, address u64, count int) {
 }
 
 fn (mut w CompiledStylesheetWriter) reserve(size int) u64 {
-	for w.bytes.len % 8 != 0 { w.bytes << 0 }
+	if scalar_css_records {
+		for w.bytes.len % 8 != 0 { w.bytes << 0 }
+	}
+	// Include the alignment gap in the zero-filled region, even for an
+	// empty record. The returned address still points past the gap.
+	padding := (-w.bytes.len) & 7
 	start := w.bytes.len
 	unsafe {
-		w.bytes.grow_len(size)
-		vmemset(&u8(w.bytes.data) + start, 0, size)
+		w.bytes.grow_len(size + padding)
+		vmemset(&u8(w.bytes.data) + start, 0, size + padding)
 	}
-	return w.address + u64(start)
+	return w.address + u64(start + padding)
 }
 
 fn (mut w CompiledStylesheetWriter) store(address u64, source voidptr, size int) {
@@ -196,7 +204,11 @@ fn (mut w CompiledStylesheetWriter) store(address u64, source voidptr, size int)
 
 // Every text has a terminator and is marked as a literal: it is never freed.
 fn (mut w CompiledStylesheetWriter) text(value string) string {
-	address := if retain_compiled_stylesheet_text_keys {
+	address := if !scalar_css_records && value.len == 0 {
+		// Remember the mapped address, never a pointer into the growing buffer.
+		if w.empty_text == 0 { w.empty_text = w.reserve(1) }
+		w.empty_text
+	} else if retain_compiled_stylesheet_text_keys {
 		w.texts[value] or {
 			written := w.reserve(value.len + 1)
 			w.store(written, value.str, value.len)
@@ -235,7 +247,13 @@ fn (mut w CompiledStylesheetWriter) text_address(value string) u64 {
 }
 
 fn (mut w CompiledStylesheetWriter) name(source SelectorName) SelectorName {
-	return SelectorName{ name: w.text(source.name), lowercase_name: w.text(source.lowercase_name) }
+	name := w.text(source.name)
+	lower := if !scalar_css_records && source.name == source.lowercase_name {
+		name
+	} else {
+		w.text(source.lowercase_name)
+	}
+	return SelectorName{ name: name, lowercase_name: lower }
 }
 
 fn (mut w CompiledStylesheetWriter) qualified_name(source SelectorQualifiedName) SelectorQualifiedName {

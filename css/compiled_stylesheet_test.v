@@ -814,3 +814,32 @@ fn test_compiled_rule_sources_probe_collisions_and_share_unindexed_blocks() {
 	assert writer.sources(own_deferred_property_sources(other), value) == extra
 	assert writer.sources(lists[0], value) == first
 }
+
+fn test_compiled_records_align_and_zero_dirty_padding() {
+	for length in 1 .. 9 {
+		mut writer := CompiledStylesheetWriter{
+			address: compiled_stylesheet_address('alignment')
+			bytes: []u8{len: 32, init: 0xff}
+		}
+		writer.bytes.trim(length)
+		assert writer.reserve(0) == writer.address + 8
+		assert writer.reserve(3) == writer.address + 8
+		assert writer.bytes.len == 11
+		assert writer.bytes[length - 1] == 0xff
+		for byte in writer.bytes[length..] { assert byte == 0 }
+	}
+}
+
+fn test_compiled_names_share_only_identical_spellings() {
+	mut writer := CompiledStylesheetWriter{ address: compiled_stylesheet_address('names') }
+	empty := writer.text('')
+	same := writer.name(SelectorName{ name: 'div', lowercase_name: 'div' })
+	mixed := writer.name(SelectorName{ name: 'DIV', lowercase_name: 'div' })
+	assert voidptr(same.name.str) == voidptr(same.lowercase_name.str)
+	assert voidptr(mixed.name.str) != voidptr(mixed.lowercase_name.str)
+	assert voidptr(mixed.lowercase_name.str) == voidptr(same.name.str)
+	writer.reserve(4096)
+	again := writer.text('')
+	assert voidptr(empty.str) == voidptr(again.str)
+	assert writer.bytes[..20] == '\x00\x00\x00\x00\x00\x00\x00\x00div\x00\x00\x00\x00\x00DIV\x00'.bytes()
+}
