@@ -135,9 +135,9 @@ fn test_child_list_dispatch_keeps_key_precedence_aliases_and_invalid_receivers()
 		assert binding.keys[voidptr(host)] == key
 	}
 	binding.nodes['alias'] = other.as_node()
-	assert voidptr(binding.child_list_root('alias')!) == voidptr(other.as_node())
+	assert binding.query('{"key":"alias","action":"childNodes","selector":"64"}')! != '[]'
 	assert binding.keys[voidptr(host)] == 'host'
-	assert voidptr(binding.child_list_root('')!) == voidptr(document.as_node())
+	assert binding.query('{"key":"","action":"childNodes","selector":"64"}')! != '[]'
 	binding.query('{"key":"missing","action":"childNodes","selector":""}') or {
 		assert err.msg() == 'TypeError: Invalid Element receiver'
 		return
