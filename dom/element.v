@@ -74,28 +74,14 @@ fn normalize_attribute_namespace(namespace_ ?string) ?string {
 	return namespace_
 }
 
-const eager_attribute_name_folding = os.getenv('VOX_EAGER_ATTRIBUTE_NAME_FOLDING') == '1'
-const trace_attribute_length_misses = os.getenv('VOX_TRACE_ATTRIBUTE_LENGTH_MISSES') == '1'
-
 fn (n &NamedNodeMap) attribute_index_by_name(qualified_name string) ?int {
-	// HTML folds only ASCII letters, preserving byte length. Skip the
-	// document check and folding entirely when no name can match.
-	mut folded := eager_attribute_name_folding
-	mut effective := if folded { n.effective_attribute_name(qualified_name) } else { qualified_name }
+	effective_qualified_name := n.effective_attribute_name(qualified_name)
+	length := effective_qualified_name.len
 	for index, attribute in n.attrs {
-		if attribute.name_.len != qualified_name.len {
-			continue
-		}
-		if !folded {
-			effective = n.effective_attribute_name(qualified_name)
-			folded = true
-		}
-		if attribute.name_ == effective {
+		// Most names differ in length; skip the comparison call for them.
+		if attribute.name_.len == length && attribute.name_ == effective_qualified_name {
 			return index
 		}
-	}
-	if trace_attribute_length_misses && !folded {
-		eprintln('Vox attribute length miss')
 	}
 	return none
 }
