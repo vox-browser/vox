@@ -6323,3 +6323,94 @@ hits, no JSC context and no reported errors. The audit saw 35 rows,
 zero. Screenshot smoke and guard exited 1 with 8/11 passing. Inline-node,
 ordered-list and text-decorations differed by 6106, 2345 and 9976 pixels.
 Local receipts are in `docs/performance/github-libjs-20261215-1603.json`.
+
+## Transparent backdrop snapshots, 2026-12-15
+
+Two separate macOS samples of `fc9dc469712150f1` showed main-thread
+copies from native_begin_backdrop_filter_layer into CFData. Commit
+`f53db9b06` uses zero-filled storage for large snapshots containing
+empty 16 KiB blocks. It copies the remaining spans, including row
+padding and the final partial block. Dense inputs keep CFDataCreate.
+The guarded native CSS filter source test passed, including ownership
+after overwrite, fully empty, mixed and dense snapshots. All 20 optimized
+and ASan/UBSan runs in `tools/test_native_document_canvas.py` passed.
+Both drivers and 3 GiB guards exited zero.
+
+The original launch cost analyzer hit RecursionError (exit 1).
+Commit `8ff60969e` uses iterative aggregation. Guarded
+`PYTHONPATH=tools /usr/bin/python3 -m unittest hacker_news_launch_pilot_test`
+passed 12 cases including a 2,000-frame stack. Eight tables from
+the original samples matched the temporary high recursion limit
+analysis byte for byte. Samplers, fixed analyzer and guards exited zero.
+
+### Isolated operation and page timings
+
+Leased 33-unit parallel production `98f5462a3bb10d60` used dirty
+verified head `8ff60969e` and inputs `ec0c873fc2095074`. Browser,
+library, driver, resource and reference hashes were checked. Separate
+probes executed LibJS generations 1109 and 1170 with native caching
+enabled, zero hits and no JSC context. In three 2× diagnostic pairs
+`VOX_BACKDROP_COPY_DIAGNOSTICS=1` showed six snapshots of 14,417,920
+bytes each, all zero, skipping 82.5 MiB of copies per candidate.
+
+The isolated native fixture used the same snapshot implementation,
+one process per arm, alternating first arm and checking all bytes
+after each of six snapshots per launch. Seven pairs on transparent
+buffers took 5.11 vs 11.26 ms median for snapshot creation. All seven
+favored skipping zero blocks. Dense buffers took 10.96 vs 11.15 ms
+with four slower candidate trials. All exits and guard were zero.
+These measurements support retaining the copy reduction.
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_BACKDROP_DENSE_COPY=1`
+alternated fresh launches through hydrated PNG with private profiles
+and HTTP caches, OS caches retained. All 14 PNGs matched the baseline.
+Browsers, driver and guard exited zero. Request counts ranged from
+159 to 162, load from 123.7 to 158.3 on 18 CPUs.
+
+| Backdrop copy | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 4425, 4541, 4466, 4748, 4577, 4317, 5231 | 30948115159, 31495580478, 32114850693, 31246297755, 31331401695, 31289720105, 31641111272 |
+| Control | 4404, 4583, 4380, 4998, 4337, 4395, 4442 | 31890382279, 31438956257, 30854830956, 33214929796, 31352356719, 31872400564, 32004124230 |
+
+The candidate lost four pairs on time and two on observed instructions.
+Median elapsed time increased from 4404 to 4541 ms while process CPU
+fell from 5067 to 4996 ms, peak root footprint from 1030 to 1022 MiB
+and observed instructions from 31,872,400,564 to 31,331,401,695.
+The mixed results establish no page speedup.
+
+### Incomplete browser comparison
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+scheduled seven alternating pairs on scripted original-origin replay
+`d420582bd13144bc`, 1024×768, 1×, one second settle. Both include
+startup. Vox includes audit and exit. Brave `a60f555df42e93cd` ends
+at CDP PNG delivery before audit and shutdown. Process-tree counts
+are lower bounds that can miss helpers and exclude GPU and outside
+services. Load was 150.1 and 154.0 in the completed pair.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5518 | 30413230597 | 1 |
+| Brave | 3295 | 21824381199 | 3 |
+
+Both text audits passed but PNGs differed from their own references
+by 62,776 and 76,857 pixels. Vox exited zero, Brave exited 2 after
+a teardown watchdog expiry. The second Brave launch timed out waiting
+for the PNG. No endpoint, exit or counter receipt was available for
+that launch. Driver exit 1, guard exit 125 for remaining children.
+No retry or acceptance credit.
+
+Commit `4ae71acb6` makes future CDP screenshot reads share the remaining
+launch watchdog instead of timing out after 15 seconds per read. It
+saves pre-capture errors and exit status without claiming an endpoint.
+Guarded `PYTHONPATH=tools /usr/bin/python3 -m unittest
+measure_browser_instructions_test github_hydrated_render_test` passed
+54 tests, test and guard exits zero.
+
+Live GitHub ran LibJS generation 1033 with 80 modules, no native cache
+hits, JSC context or reported errors, 35 rows, 59 commit links, latest
+commit and README. Browser and guard exited zero. Screenshot smoke
+and guard exited 1 with 8/11 passing. Inline-node, ordered-list and
+text-decorations differed by 6106, 2345 and 9976 pixels. Local receipts
+are in `docs/performance/github-libjs-20261215-1624.json`.
