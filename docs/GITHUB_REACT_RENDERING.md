@@ -7250,3 +7250,105 @@ The 4.1% median reduction supports keeping the direct writes for this
 workload. It measures only the isolated script stage. Local commands,
 pins, input and receipts are in
 `docs/performance/github-libjs-20261215-2157.json`.
+
+## 2026-12-15 — Short operator scanning in LibJS
+
+`96c3b9729` lets the short token scanner recognize operators without
+leading trivia outside templates. It shares the general scanner's
+longest-match logic, including optional chaining before a digit.
+Slashes, potential HTML comment prefixes and leading decimal points
+still use the general scanner. Differential tests cover module and
+script comment rules, ambiguous prefixes, Unicode, positions and
+lookahead.
+
+Guarded V 0.5.3 `837e39b` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"` on
+`libjs/lexer_lookahead_test.v` and `libjs/lexer_identifier_test.v`
+with default GC and `-gc none`, plus `-prealloc -gc none` on lookahead.
+All five builds and ten runs with `VOX_LIBJS_SHORT_OPERATOR_SCAN`
+set to 0 and 1 exited zero, including guards. The guarded
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and guard exited 1 at 99/100 with the existing classes.js omission
+of uses-this-from-environment.
+
+### Isolated scans
+
+A guarded `-prod -gc none` diagnostic built with the same compiler
+and path, without the O0 override, scanned archived react-core, pb
+and code-view in module mode. The calling-thread interval covered
+lexer construction and next() through EOF on predecoded UTF-16,
+without parser feedback. All 14 fresh processes using executable
+`6d64875eef3be73b` returned 751,790 tokens including EOF and checksum
+6105399958839377554 over types, starts and lengths. Inputs and binary
+were hash checked. Compiler, runtime and guard exits were zero.
+
+| Scanner | Thread instructions |
+| --- | --- |
+| Short operators | 115154005, 115648102, 115291889, 115173259, 115481433, 115213400, 115159326 |
+| Control | 122086990, 122382320, 122508445, 123081013, 123329644, 122265506, 122039823 |
+
+Median instructions fell 5.9% and elapsed time fell from 13.829 to
+13.370 ms. The instruction reduction held in all seven pairs.
+
+### Unprofiled replay
+
+The leased 33-unit parallel production executable `4e9cb7dc02e0c95b`
+used dirty verified head `96c3b9729` and input digest `b67d15ab9a2dfc91`.
+Bundle, tool, archive and reference pins held. Separate diagnostic
+launches recorded 127 short operator markers near source starts versus
+zero, 80 background parses each, LibJS generations 1153 and 1175,
+cold persistent caches, zero native hits and no JavaScriptCore context.
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LIBJS_SHORT_OPERATOR_SCAN=0`
+alternated fresh launches through hydrated PNG. All 14 images matched
+the control. Requests ranged from 159 to 162. Browser, diagnostic,
+driver and guard exits were zero. Load ranged from 38.7 to 63.6 on
+18 CPUs. Both cohorts used private profiles and HTTP caches with OS
+caches retained.
+
+| Operator scan | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Short operators | 5042, 6250, 4425, 4675, 4769, 6127, 4136 | 30605714642, 30990686249, 29098769482, 30299670347, 30697876462, 30631466432, 31154083951 |
+| Control | 4877, 5840, 4350, 5372, 4539, 4634, 5675 | 29256536115, 31362820840, 30447770383, 30838036056, 30359591014, 31175751647, 30936277059 |
+
+The candidate won two elapsed pairs and four instruction pairs.
+Median elapsed time fell from 4877 to 4769 ms, median instructions
+from 30,838,036,056 to 30,631,466,432 and median peak root footprint
+from 997 to 982 MiB. Process CPU rose from 5066 to 5187 ms. Pair 6
+regressed from 4634 to 6127 ms. The isolated savings do not establish
+a page speedup.
+
+### Brave comparison
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7
+--timeout 180` alternated fresh launches against Brave `a60f555df42e93cd`
+on scripted original-origin replay `d420582bd13144bc`, 1024×768 at 1×
+with one second settle. Both include startup, window setup and PNG
+encoding. Vox includes audit and exit. Brave ends at CDP PNG receipt
+before audit and shutdown. Process-tree observations are lower bounds
+that can miss helpers and outside services. Load ranged from 23.5 to 36.5.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3930, 4263, 4149, 4008, 4056, 3988, 3572 | 28436320455, 28685719756, 28636899765, 28817005418, 28559740587, 29147627642, 28485264584 | 0, 1, 1, 1, 0, 0, 1 |
+| Brave | 3065, 2930, 2731, 2909, 2635, 2861, 2561 | 20729584917, 21242175274, 20936881546, 20999415805, 20827824555, 21202354542, 20911179921 | 1, 1, 1, 2, 2, 1, 1 |
+
+Median launch to PNG took 4008 ms versus 2861 ms. Observed median
+instructions were 28,636,899,765 versus 20,936,881,546 with maximum
+Vox / minimum Brave of 1.406. All content audits passed and browsers
+exited zero. Vox missed its reference by 62,776 pixels and Brave by
+76,857 throughout. Driver and guard exited 1. No acceptance credit.
+In a separate diagnostic on pair 1, Vox reference rows 238–767
+differed at 60,086 pixels. Comparing those rows with current rows
+237–766 left 31,665 differences. The one-pixel displacement accounts
+for part of the mismatch. Acceptance used the unmodified images.
+
+Live GitHub executed LibJS generation 1017 with 82 modules, zero
+native cache hits, no JSC context and no reported errors. It showed
+35 rows, 60 commit links, latest commit and README. Live check and
+guard exited zero. Screenshot smoke and guard exited 1 with 8/11
+passing. Inline-node, ordered-list and text-decorations differed by
+6106, 2345 and 9976 pixels. Local commands, pins and receipts are in
+`docs/performance/github-libjs-20261215-2246.json`.
