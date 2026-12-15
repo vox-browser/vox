@@ -6157,3 +6157,79 @@ guards and VOX_ARENA_POISON=1. Guarded Python 3.11 with tools and
 temporary Pillow on PYTHONPATH passed 330 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Converting plain file URLs to local paths, December 15
+
+Commit 979c37405 lets the CSS bridge use the same unreserved relative
+path resolution as resource discovery. The browser and CSS bridge copy
+the path out of a plain absolute file URL with an empty authority.
+Other inputs still go through parsing and platform conversion.
+VOX_RETAIN_LOCAL_RESOURCE_RECORDS=1 selects the previous paths.
+Two VOX_TRACE_RESOURCE_PATHS=1 diagnostics per mode counted 1,596 direct
+filesystem conversions per candidate versus zero per control. Serialized
+relative resolutions rose from 1,491 to 2,935 and simple file record
+constructions fell from 4,293 to 1,252 in both groups.
+
+Parallel production receipt `20261215-193828-9615d48f`, dirty verified
+head `44ec21fc2`, inputs
+`9b8da2bd11126bac0863141ebfa6134d3f95b3bb41e4401e691292d23c274300`,
+Vox `f55fc9986e51bec1f931ecb3b2c50e5cfbe2761a89985c7a3113e60ebd0fc852`.
+Libraries, Chrome, prepared HTML, saved export and crop hashes matched
+the preceding comparison. Guarded Python used prepare, identity and
+capture from tools/measure_discord_chat.py with the canonical bundle
+lease and input checks around each launch. Offline SOCKS sink, author
+JavaScript disabled, 1280×800 document at 1×, fresh processes, profiles
+and browser caches, retained OS caches. Total process instructions
+through encoding ran separately from unprofiled launch through PNG
+modification. A alternated record and direct, then direct and Chrome.
+B reversed both starting orders. One-minute load on 18 CPUs during timing
+ranged from 118.22 to 139.42 in A and 108.43 to 168.35 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A record capture instructions | 8972680077, 9054837567 | 9013758822.0 |
+| A direct capture instructions | 9011353416, 8928604808 | 8969979112.0 |
+| A record path test ms | 2524, 2725, 3114, 2826 | 2775.5 |
+| A direct path test ms | 2681, 2431, 2813, 2893 | 2747.0 |
+| A Chrome browser test ms | 2562, 2077, 2596, 1822 | 2319.5 |
+| A direct browser test ms | 3163, 2639, 2803, 3222 | 2983.0 |
+| B record capture instructions | 9039346562, 8990180295 | 9014763428.5 |
+| B direct capture instructions | 9018932993, 9029317619 | 9024125306.0 |
+| B record path test ms | 2651, 2460, 5200, 5675 | 3925.5 |
+| B direct path test ms | 2721, 2867, 4055, 2954 | 2910.5 |
+| B Chrome browser test ms | 1971, 2569, 3038, 2253 | 2411.0 |
+| B direct browser test ms | 4432, 4223, 5942, 4950 | 4691.0 |
+
+Direct conversion won 2/4 instruction pairs. Median process instructions
+rose from 9,014,763,428.5 to 9,015,143,204.5. It won 4/8 timing pairs
+with a median paired saving of 113.5 ms, but pooled median capture time
+rose 2.32% from 2775.5 to 2840 ms. Chrome for Testing 159.0.8154.6 won
+all eight browser pairs with a median of 2407.5 ms versus 3722.5 ms for
+Vox. The host was heavily loaded. No end-to-end improvement established.
+
+A separate main-thread diagnostic added parser_external_styles and
+fallback_stylesheet_link_query to THREAD_STAGES. Four alternating
+pairs reversed starting order after two pairs. Initial resource preload
+fell in every pair, down 16.45% by median. External stylesheet installation
+was effectively unchanged. Retained for the preload savings and fewer
+temporary URL records.
+
+| Main-thread instructions | Record | Direct |
+| --- | --- | --- |
+| Initial preload (1 call) | 62914838, 64521489, 62909596, 63219273 | 52747270, 52643091, 52741745, 52227562 |
+| Parser external styles (1 call) | 191407, 191593, 191641, 191270 | 191766, 191391, 191425, 191696 |
+| Fallback link query (19 calls) | 2811869, 2666943, 2697408, 2702463 | 2666696, 2710012, 2847720, 2699157 |
+
+All 44 Vox crops including diagnostics matched the fixed Vox reference.
+Chrome counted 723 sheets and 20 message bodies throughout with three
+and four distinct PNG hashes by group. Browser, driver and guard exits
+were zero. Cross-browser pixel equality and live-site performance
+remain unverified.
+
+Guarded V 837e39b with -memory-limit 10G -enable-globals -cc clang
+compiled url/file_path_test.v with default GC and css/local_file_path_test.v
+with -prealloc -gc none -d vox_js_heap. Both passed with the control
+and default paths under 3 GiB guards with VOX_ARENA_POISON=1. Guarded
+Python 3.11 with tools and temporary Pillow on PYTHONPATH passed 330
+tests via -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
