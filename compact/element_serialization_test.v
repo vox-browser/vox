@@ -193,3 +193,33 @@ fn test_child_reply_matches_full_node_states_and_repeated_identities() {
 	document.finalize()
 	document.release_native_storage()
 }
+
+fn test_mixed_child_records_preserve_svg_attributes_and_character_identity() {
+	mut document := dom.Document.create(dom.URL{value: 'https://serialization.test/'})
+	document.enable_native_storage()
+	mut owner := document.enter_native_storage()
+	html.parse_html_from_a_string(document, '<!doctype html><svg viewBox="0 0 20 20"><linearGradient id="雪" gradientUnits="userSpaceOnUse"/><use xlink:href="#雪"/><!--note-->text</svg>')
+	elements := css.query_selector_all(document.as_node(), '*')
+	root := css.query_selector_all(document.as_node(), 'svg')[0].as_node()
+	mut control := serialization_test_binding(document, elements)
+	mut candidate := serialization_test_binding(document, elements)
+	candidate.temporary_reply_enabled = true
+	assert root.children.len == 4
+	gradient := root.children[0].as_element() or { panic('gradient') }
+	assert candidate.simple_child_record(gradient) == (!retain_mixed_child_maps && !retain_initial_attribute_scans)
+	for _ in 0 .. 2 {
+		mut expected := []json2.Any{}
+		for child in root.children { expected << control.node_state(child) }
+		reply := candidate.node_tree_query(root, 'childNodes', '64')!
+		assert reply == browserjs.encode_compact_json(json2.Any(expected))
+		candidate.reply_workspace.finish()
+		for child in root.children {
+			if !child.is_character_data() { continue }
+			found := candidate.node_for_key('__node_${child.unique_id()}') or { panic('lost child') }
+			assert voidptr(found) == voidptr(child)
+		}
+	}
+	owner.finish()
+	document.finalize()
+	document.release_native_storage()
+}

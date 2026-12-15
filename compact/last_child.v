@@ -9,6 +9,22 @@ import x.json2
 fn (mut binding CompactElementQueryBinding) node_state(node &dom.Node) json2.Any {
 	if node.is_document() { return binding.document_state(node.document()) }
 	if element := node.as_element() { return binding.element_state(element) }
+	key, parent_key := binding.non_element_node_keys(node)
+	mut state := {
+		'bridgeKey': json2.Any(key)
+		'nodeType':  json2.Any(int(node.node_type_value()))
+		'nodeName':  json2.Any(node.node_name())
+		'tagName':   json2.Any('#node')
+		'parentKey': json2.Any(parent_key)
+		'id':        json2.Any('')
+	}
+	if node.is_shadow_root() { state['isShadowRoot'] = json2.Any(true) }
+	return json2.Any(state)
+}
+
+// Both JSON encoders must register the same native node and parent
+// before the temporary reply is released.
+fn (mut binding CompactElementQueryBinding) non_element_node_keys(node &dom.Node) (string, string) {
 	key := '__node_${node.unique_id()}'
 	mut retained := platform.enter_retained_allocations()
 	binding.nodes[key] = node
@@ -22,16 +38,7 @@ fn (mut binding CompactElementQueryBinding) node_state(node &dom.Node) json2.Any
 		}
 	}
 	retained.finish()
-	mut state := {
-		'bridgeKey': json2.Any(key)
-		'nodeType':  json2.Any(int(node.node_type_value()))
-		'nodeName':  json2.Any(node.node_name())
-		'tagName':   json2.Any('#node')
-		'parentKey': json2.Any(parent_key)
-		'id':        json2.Any('')
-	}
-	if node.is_shadow_root() { state['isShadowRoot'] = json2.Any(true) }
-	return json2.Any(state)
+	return key, parent_key
 }
 
 fn (mut binding CompactElementQueryBinding) node_relation_query(root &dom.Node, relation string) string {

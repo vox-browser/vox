@@ -7,12 +7,14 @@ import platform
 import strings
 
 const retain_child_reply_maps = os.getenv('VOX_RETAIN_CHILD_REPLY_MAPS') != ''
+const retain_mixed_child_maps = os.getenv('VOX_RETAIN_MIXED_CHILD_MAPS') != ''
 const trace_child_replies = os.getenv('VOX_TRACE_CHILD_REPLIES') != ''
 
 // Bound the small-list attribute writer's insertion sort. Controls, images
 // and foreign documents need additional fields from initial_element_state.
 fn (binding &CompactElementQueryBinding) simple_child_record(element &dom.Element) bool {
-	if retain_initial_attribute_scans || !element.is_html_element()
+	if retain_initial_attribute_scans
+		|| (!element.is_html_element() && (retain_mixed_child_maps || !element.is_svg_element()))
 		|| voidptr(element.document()) != voidptr(binding.document)
 		|| element.local_name() in ['input', 'textarea', 'select', 'option', 'video', 'img']
 		|| element.custom_element_is_value() != none || element.prefix() != none {
@@ -34,11 +36,30 @@ fn (mut binding CompactElementQueryBinding) encode_child_reply(root &dom.Node, c
 				binding.write_child_record(mut out, element)
 				continue
 			}
+		} else if !retain_mixed_child_maps && child.is_character_data() {
+			binding.write_character_child(mut out, child)
+			continue
 		}
 		browserjs.write_compact_json_any(mut out, binding.node_state(child))
 	}
 	out.write_u8(`]`)
 	return out.str()
+}
+
+// Character data is read live through nodeValue. The navigation record
+// carries only identity, type, name and parent, just like node_state.
+fn (mut binding CompactElementQueryBinding) write_character_child(mut out strings.Builder, node &dom.Node) {
+	key, parent_key := binding.non_element_node_keys(node)
+	if trace_child_replies { eprintln('Vox direct character child') }
+	out.write_string('{"bridgeKey":')
+	browserjs.write_compact_json_string(mut out, key)
+	out.write_string(',"id":"","nodeName":')
+	browserjs.write_compact_json_string(mut out, node.node_name())
+	out.write_string(',"nodeType":')
+	out.write_decimal(i64(node.node_type_value()))
+	out.write_string(',"parentKey":')
+	browserjs.write_compact_json_string(mut out, parent_key)
+	out.write_string(',"tagName":"#node"}')
 }
 
 // Match the sorted JSON keys of javascript_initial_element_state. Only
@@ -55,7 +76,9 @@ fn (mut binding CompactElementQueryBinding) write_child_record(mut out strings.B
 		out.write_u8(`}`)
 		return
 	}
-	if trace_child_replies { eprintln('Vox direct child record') }
+	if trace_child_replies {
+		eprintln(if element.is_svg_element() { 'Vox direct SVG child' } else { 'Vox direct child record' })
+	}
 	parent_key := if parent := element.as_node().parent_element() {
 		binding.keys[voidptr(parent)] or { '' }
 	} else { '' }
