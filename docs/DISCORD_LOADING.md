@@ -5464,3 +5464,81 @@ temporary Pillow on PYTHONPATH passed all 325 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Recompiled and reran the inventory suite after restoration in 2cacf08f9.
 All test and guard exits were zero.
+
+## Reusing media settings during stylesheet walks, December 15
+
+Commit `68ae15052` adds a single-launch diagnostic. Run
+`python3 tools/measure_discord_chat.py OUTPUT --profile-total` under
+the memory guard with CHROME and PW set as for timing. It enables only
+VOX_PROFILE_INSTRUCTIONS and reports the cumulative process count at
+capture_encoded. The driver rejects mixed profiling modes and stage
+traces. The standalone CLI smoke run on the preceding build reported
+9,267,382,374 instructions. A separate stage profile there measured
+31,764,418 instructions in 13 style_media_evaluation intervals.
+
+Commit `8ad309cdd` reuses the current media environment across cache
+hits within one document or shadow scope walk. Each sheet still checks
+the structure generation. A miss discards the snapshot before evaluating
+rules. VOX_MEDIA_ENVIRONMENT_PER_SHEET=1 restores individual reads.
+Two separate VOX_TRACE_MEDIA_ENVIRONMENT_REUSE=1 launches per mode
+recorded 146,047 reuses each in the candidate and zero in the control.
+These counts include media evaluations outside the style update hook.
+
+Parallel production receipt `20261215-144159-e632e5d1`, dirty verified
+head `72f542d34`, inputs
+`24c47999d80b89a0168b477d4bc54623831f7a3d1ffe815eb0995f1865ad840e`,
+Vox `cd2975690887de74d79dff4a0c54d6b4ab85e7902a88de760818c1d65e23f97e`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Inputs matched before and after each launch. Fresh
+processes, profiles and browser caches, retained OS caches, offline
+SOCKS sink, author JavaScript off, 1280×800 document at 1×. A alternated
+individual reads and reuse, then reuse and Chrome. B reversed both
+starting orders. One-minute load on 18 CPUs during timing ranged
+146.59–177.12 in A and 132.57–153.50 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A per sheet media evaluation instructions | 32631950, 32488263 | 32560106.5 |
+| A reuse media evaluation instructions | 19362323, 18838748 | 19100535.5 |
+| A per sheet capture instructions | 9110558791, 9170197367, 9200209002, 9167971091 | 9169084229.0 |
+| A reuse capture instructions | 9073146731, 9085114094, 9146268153, 9227120122 | 9115691123.5 |
+| A per sheet media test ms | 2741, 2295, 3057, 4033, 3861, 3010 | 3033.5 |
+| A reuse media test ms | 2310, 2841, 3631, 3537, 2749, 3330 | 3085.5 |
+| A Chrome browser test ms | 2867, 1702, 1952, 2655 | 2303.5 |
+| A reuse browser test ms | 2758, 3069, 3340, 4968 | 3204.5 |
+| B per sheet media evaluation instructions | 33568064, 32751375 | 33159719.5 |
+| B reuse media evaluation instructions | 18537041, 24532394 | 21534717.5 |
+| B per sheet capture instructions | 9240110683, 9300191865, 9343483638, 9240331228 | 9270261546.5 |
+| B reuse capture instructions | 9375931111, 9349544155, 9279194150, 9354883279 | 9352213717.0 |
+| B per sheet media test ms | 4360, 4143, 6312, 5759, 3383, 4343 | 4351.5 |
+| B reuse media test ms | 4040, 4525, 4443, 3035, 3005, 5335 | 4241.5 |
+| B Chrome browser test ms | 2911, 2468, 2393, 2208 | 2430.5 |
+| B reuse browser test ms | 4488, 5204, 3192, 3121 | 3840.0 |
+
+Stage profiles included style_media_evaluation in PROFILE_STAGES.
+Across 13 intervals per launch the median fell 41.57% with improvements
+in all four pairs. Separate total-only process counts through PNG
+encoding rose 0.36% at the median with four wins in eight pairs.
+Retained for the consistent reduction in media evaluation work.
+
+Unprofiled launch through PNG write took 3433.5 ms median with reuse
+versus 3947 ms per sheet. Reuse won 7/12 pairs with a median paired
+saving of 349 ms. Results ranged from 2724 ms faster to 992 ms slower.
+Host load and timing variation leave the overall speedup uncertain.
+
+Chrome for Testing 159.0.8154.6 won 7/8 pairs at 2430.5 ms median
+versus 3266 ms for Vox. Chrome reported 723 sheets and 20 message
+bodies throughout with three distinct PNGs in A and four in B. All
+60 comparison Vox crops matched the Vox reference. Browser, driver
+and guard exits were zero. This measures only the static export.
+
+Guarded staged V compiled css/media_evaluation_memo_test.v and
+css/registered_shadow_media_test.v with -memory-limit 10G -enable-globals
+-prealloc -gc none -d vox_js_heap -cc clang -o Build/dsc1431/{memo,shadow}_test.
+Each passed guarded execution with VOX_ARENA_POISON=1 in default mode,
+with VOX_MEDIA_ENVIRONMENT_PER_SHEET=1 and with VOX_DISABLE_MEDIA_EVALUATION_MEMO=1.
+Guarded Python 3.11 with tools and temporary Pillow on PYTHONPATH passed
+328 tests via -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
