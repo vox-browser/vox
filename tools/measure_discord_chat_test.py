@@ -75,6 +75,31 @@ Vox instruction stage begin: 1 4 70 css_parsing"""
         with self.assertRaises(ValueError):
             bench.profile_counts(log.replace('end: 1 3', 'end: 1 4'))
 
+    def test_thread_profile_separates_shared_ids_and_merges_nested_css_work(self):
+        log = """Vox instruction stage begin: 1 2 100 style_update
+Vox thread instruction stage begin: 1 2 10 style_update
+Vox thread instruction stage begin: 1 3 12 style_rule_cache
+Vox thread instruction stage begin: 1 4 13 style_rule_cache
+Vox thread instruction stage end: 1 4 15
+Vox thread instruction stage end: 1 3 17
+Vox thread instruction stage end: 1 2 20
+Vox instruction stage end: 1 2 200
+Vox instructions cumulative: capture_encoded 300
+Vox thread instruction stage begin: 1 5 21 style_update"""
+        result = bench.profile_counts(log, profile_thread=True)
+        self.assertEqual(result['inclusive_stages']['style_update']['instructions'], 100)
+        self.assertEqual(result['main_thread_inclusive_stages'], {
+            'style_update': dict(calls=1, instructions=10),
+            'style_rule_cache': dict(calls=2, instructions=5),
+        })
+        self.assertNotIn('main_thread_inclusive_stages', bench.profile_counts(log))
+        for invalid in [log.replace('end: 1 4', 'end: 1 7'),
+                        log.replace('end: 1 3 17', 'end: 1 3 11'),
+                        'Vox thread instruction stage unavailable: 1 0 error=1\n' + log,
+                        'Vox instructions cumulative: capture_encoded 200']:
+            with self.assertRaises(ValueError):
+                bench.profile_counts(invalid, profile_thread=True)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -102,59 +102,80 @@ def png_ms(path, engine, start):
 PROFILE_STAGES = {
     'initial_resource_preload', 'html_font_loading_task', 'css_parsing', 'style_update',
     'document_layout', 'absolute_positioned_layout', 'paint_command_recording',
-    'native_raster_replay',
+    'native_raster_replay', 'cookie_banner_survey', 'style_recursive_update',
 }
 
 
-def profile_counts(log):
-    """Process instructions through PNG encoding. Different stages can overlap."""
+THREAD_STAGES = PROFILE_STAGES | {
+    'style_rule_cache', 'style_rule_matching', 'style_computed_properties',
+    'style_declaration_inputs', 'style_custom_properties', 'style_logical_mapping',
+    'style_pseudo_element_recompute', 'style_construction', 'style_cascade',
+}
+
+
+def profile_counts(log, profile_thread=False):
+    """Count process and optional main-thread intervals separately through PNG encoding."""
     starts = {}
     spans = {}
     invalidations = 0
     total = None
     for line in log.splitlines():
-        fields = line.split()
-        if line.startswith('Vox instruction stage begin:'):
-            if fields[7] in PROFILE_STAGES:
-                key = fields[4], fields[5]
-                require(key not in starts, 'Duplicate instruction stage')
-                starts[key] = fields[7], int(fields[6])
-        elif line.startswith('Vox instruction stage end:'):
-            stage = starts.pop((fields[4], fields[5]), None)
-            if stage is not None:
-                name, begin = stage
-                end = int(fields[6])
+        thread = line.startswith('Vox thread instruction stage ')
+        if thread and not profile_thread:
+            continue
+        if thread or line.startswith('Vox instruction stage '):
+            fields = line.split()[3 + int(thread):]
+            require(len(fields) >= 4 and fields[0] in ('begin:', 'end:'),
+                    'Unavailable or malformed instruction stage')
+            event, pid, stage_id, count = fields[:4]
+            key = thread, pid, stage_id
+            if event == 'begin:':
+                require(len(fields) == 5, 'Missing instruction stage name')
+                if fields[4] in (THREAD_STAGES if thread else PROFILE_STAGES):
+                    require(key not in starts, 'Duplicate instruction stage')
+                    starts[key] = fields[4], int(count)
+            elif key in starts:
+                name, begin = starts.pop(key)
+                end = int(count)
                 require(end >= begin, 'Instruction counter regressed')
-                spans.setdefault((fields[4], name), []).append((begin, end))
+                spans.setdefault((thread, pid, name), []).append((begin, end))
         elif line.startswith('Vox instructions cumulative: capture_encoded '):
-            total = int(fields[-1])
+            total = int(line.split()[-1])
             break
         elif line.startswith('Vox font display invalidation:'):
             invalidations += 1
     require(total and not starts, 'Incomplete instruction trace')
 
-    # Nested or concurrent work of the same kind shares a process counter.
+    # Nested or concurrent work of the same kind shares a counter within each stream.
     # Count each interval once per stage, keeping the number of invocations.
     stages = {}
-    for (_, name), intervals in spans.items():
-        stats = stages.setdefault(name, dict(calls=0, instructions=0))
+    thread_stages = {}
+    for (thread, _, name), intervals in spans.items():
+        stats = (thread_stages if thread else stages).setdefault(name, dict(calls=0, instructions=0))
         stats['calls'] += len(intervals)
         covered = 0
         for begin, end in sorted(intervals):
             stats['instructions'] += max(0, end - max(covered, begin))
             covered = max(covered, end)
     fonts = stages.get('html_font_loading_task', {}).get('instructions', 0)
-    return dict(instructions=total, font_task_instructions=fonts,
-                display_invalidations=invalidations, inclusive_stages=stages)
+    result = dict(instructions=total, font_task_instructions=fonts,
+                  display_invalidations=invalidations, inclusive_stages=stages)
+    if profile_thread:
+        require(thread_stages, 'Missing main-thread instruction trace')
+        result['main_thread_inclusive_stages'] = thread_stages
+    return result
 
 
-def capture(chat, engine, index, profile):
+def capture(chat, engine, index, profile, profile_thread=False):
     prefix = chat.parent / f'{index}-{engine}'
     png = prefix.with_suffix('.png')
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(('VOX_', 'LADYBIRD_')) and not k.lower().endswith('_proxy')}
     env.update(VOX_PROFILE_DIR=str(prefix) + '-profile', LADYBIRD_CACHE_DIR=str(prefix) + '-cache',
                VOX_PROXY=PROXY, LADYBIRD_SCREENSHOT_DELAY_SECONDS='0', CHAT=chat.as_uri(), PNG=str(png))
+    if profile_thread:
+        require(profile and engine == 'vox', 'Thread profiling requires a Vox profile')
+        env['VOX_DIAGNOSTIC_THREAD_LOAD_STAGES'] = '1'
     if profile:
         env.update(VOX_DIAGNOSTIC_LOAD_STAGES='1', VOX_PROFILE_INSTRUCTIONS='1',
                    VOX_FONT_DISPLAY_INVALIDATION_DIAGNOSTICS='1', VOX_DIAGNOSTIC_STYLE_REASONS='1')
@@ -171,7 +192,7 @@ def capture(chat, engine, index, profile):
         extra = json.loads(result.stdout)
         start = extra.pop('start')
     if profile:
-        extra = profile_counts(prefix.with_suffix('.log').read_text(errors='replace'))
+        extra = profile_counts(prefix.with_suffix('.log').read_text(errors='replace'), profile_thread)
     return dict(engine=engine, start=start, load=load, ms=png_ms(png, engine, start),
                 exit=result.returncode, **extra)
 
@@ -181,8 +202,11 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--pairs', type=int, default=3)
     parser.add_argument('--profile', action='store_true', help='one instrumented Vox run only')
+    parser.add_argument('--profile-thread', action='store_true',
+                        help='one Vox profile including fine-grained main-thread CSS stages')
     parser.add_argument('--require-commit', help='reject published builds predating this change')
     args = parser.parse_args()
+    args.profile = args.profile or args.profile_thread
     require(args.pairs > 0, 'Expected positive pair count')
     chrome = Path(os.environ['CHROME'])
     chat = prepare(ROOT / 'cached', args.output.resolve())
@@ -196,7 +220,7 @@ def main():
         engines = ['vox'] if args.profile else ['vox', 'chrome']
         for engine in engines[::-1] if i % 2 else engines:
             require(identity(chat, chrome) == pinned, 'Benchmark input changed before launch')
-            trial = capture(chat, engine, i, args.profile)
+            trial = capture(chat, engine, i, args.profile, args.profile_thread)
             print(json.dumps(trial), flush=True)
             require(identity(chat, chrome) == pinned, 'Benchmark input changed during capture')
             timings[engine].append(trial['ms'])
