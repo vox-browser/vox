@@ -240,3 +240,40 @@ fn test_replay_restores_head_order_positions_and_retained_empty_keys() {
 		for bit in properties.contained_properties_cache_ { assert bit == 0 }
 	}
 }
+
+fn test_cascade_key_matches_append_encoding_across_growth_and_refill() {
+	if disable_cascade_reuse || allocate_cascade_reuse_keys { return }
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut element := document.create_element_ns(dom.namespace_html_uri, 'div')!
+	shadow := element.attach_shadow(dom.ShadowRootInit{mode: .open})!
+	abstract := dom.AbstractElement.new(element, none)
+	mut computer := css_style_computer_for(document)
+	computer.begin_computed_property_page_batch()
+	defer { computer.end_computed_property_page_batch() }
+	mut lease := computer.acquire_cascade_scratch()
+	defer { lease.finish() }
+	mut scratch := lease.properties
+	mut independent := CascadedProperties.new()
+	rule := ScopedMatchingRule{rule: &MatchingRule{}}
+	scoped := ScopedMatchingRule{rule: &MatchingRule{}, shadow_root: shadow}
+	hints := [StyleProperty{property_id: .color, value: &dom.StyleValue{css_text: 'red'}, important: .yes}]
+	context := LogicalAliasMappingContext{direction: .rtl}
+	mut saved := []u64{}
+	for count in [0, 48, 1, 48] {
+		rules := MatchingRuleSet{
+			user_agent_rules: [rule]
+			user_rules: [scoped]
+			author_rules: [LayerMatchingRules{qualified_layer_name: 'theme', rules: []ScopedMatchingRule{len: count, init: scoped}},
+				LayerMatchingRules{rules: [rule, scoped]}]
+		}
+		expected := computer.cascade_reuse_key(mut independent, abstract, true, .normal, rules, context, hints)?
+		actual := computer.cascade_reuse_key(mut scratch, abstract, true, .normal, rules, context, hints)?
+		assert actual.len == 26 + 2 * count
+		assert actual == expected
+		if count == 48 {
+			if saved.len > 0 { assert actual == saved }
+			saved = actual.clone()
+		}
+	}
+}

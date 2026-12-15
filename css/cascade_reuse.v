@@ -49,12 +49,41 @@ mut:
 	uses_var  bool
 }
 
-fn cascade_reuse_push_rules(mut key []u64, rules []ScopedMatchingRule) {
-	key << u64(rules.len)
-	for scoped in rules {
-		key << u64(voidptr(scoped.rule))
-		key << if root := scoped.shadow_root { u64(voidptr(root)) } else { u64(0) }
+const append_cascade_key = os.getenv('VOX_APPEND_CASCADE_KEY') == '1'
+const trace_cascade_key = os.getenv('VOX_TRACE_CASCADE_KEY') == '1'
+
+struct CascadeKeyWriter {
+mut:
+	words []u64
+	offset int = -1
+}
+
+@[inline]
+fn (mut key CascadeKeyWriter) word(value u64) {
+	if key.offset < 0 {
+		key.words << value
+		return
 	}
+	key.words[key.offset] = value
+	key.offset++
+}
+
+fn (mut key CascadeKeyWriter) rules(rules []ScopedMatchingRule) {
+	key.word(u64(rules.len))
+	for scoped in rules {
+		key.word(u64(voidptr(scoped.rule)))
+		key.word(if root := scoped.shadow_root { u64(voidptr(root)) } else { u64(0) })
+	}
+}
+
+fn cascade_key_word_count(rules &MatchingRuleSet, hint_count int) int {
+	// Five header words, two origin counts, the layer count and hint count.
+	// Each layer adds its name hash, name length and rule count.
+	mut count := 9 + 2 * (rules.user_agent_rules.len + rules.user_rules.len) + 3 * hint_count
+	for layer in rules.author_rules {
+		count += 3 + 2 * layer.rules.len
+	}
+	return count
 }
 
 fn cascade_reuse_hash(key []u64) u64 {
@@ -74,41 +103,57 @@ fn (s &StyleComputer) cascade_reuse_key(mut cascaded CascadedProperties, abstrac
 	}
 	mut arena := cascaded.scratch_arena_
 	reuse_storage := !allocate_cascade_reuse_keys && arena != unsafe { nil }
-	entry := if reuse_storage { arena.enter() } else { platform.ArenaEntry{} }
-	defer { if reuse_storage { arena.leave(entry) } }
-	// The active cascade lease owns the lookup buffer. Cache entries copy it
-	// into batch storage before any later element can refill this lease.
-	mut key := if reuse_storage && cascaded.reuse_key_workspace_.cap != 0 {
-		cascaded.reuse_key_workspace_
-	} else {
-		[]u64{cap: 64}
+	// Non-scratch callers keep the append path. A warm lease only needs
+	// to enter its arena when it must grow the lookup buffer.
+	size := if reuse_storage && !append_cascade_key {
+		cascade_key_word_count(&matching_rule_set, hints.len)
+	} else { 0 }
+	allocate := reuse_storage && (size == 0 || size > cascaded.reuse_key_workspace_.cap)
+	entry := if allocate { arena.enter() } else { platform.ArenaEntry{} }
+	defer { if allocate { arena.leave(entry) } }
+	mut key := CascadeKeyWriter{
+		words: if reuse_storage && cascaded.reuse_key_workspace_.cap != 0 {
+			cascaded.reuse_key_workspace_
+		} else {
+			[]u64{cap: if size > 64 { size } else { 64 }}
+		}
 	}
-	key.clear()
-	key << u64(mode)
-	key << if did_match_any_pseudo_element_rules { u64(1) } else { u64(0) }
-	key << if p := pseudo { u64(p) + 1 } else { u64(0) }
-	key << if context := logical_alias_mapping_context {
+	key.words.clear()
+	if size > 0 {
+		// Every slot is written in order before the key can be read.
+		unsafe { key.words.grow_len(size) }
+		key.offset = 0
+	}
+	key.word(u64(mode))
+	key.word(if did_match_any_pseudo_element_rules { u64(1) } else { u64(0) })
+	key.word(if p := pseudo { u64(p) + 1 } else { u64(0) })
+	key.word(if context := logical_alias_mapping_context {
 		(u64(1) << 32) | (u64(context.writing_mode) << 8) | u64(context.direction)
 	} else {
 		u64(0)
-	}
-	key << if data := abstract_element.custom_property_data() { u64(voidptr(data)) } else { u64(0) }
-	cascade_reuse_push_rules(mut key, matching_rule_set.user_agent_rules)
-	cascade_reuse_push_rules(mut key, matching_rule_set.user_rules)
-	key << u64(matching_rule_set.author_rules.len)
+	})
+	key.word(if data := abstract_element.custom_property_data() { u64(voidptr(data)) } else { u64(0) })
+	key.rules(matching_rule_set.user_agent_rules)
+	key.rules(matching_rule_set.user_rules)
+	key.word(u64(matching_rule_set.author_rules.len))
 	for layer in matching_rule_set.author_rules {
-		key << u64(layer.qualified_layer_name.hash())
-		key << u64(layer.qualified_layer_name.len)
-		cascade_reuse_push_rules(mut key, layer.rules)
+		key.word(u64(layer.qualified_layer_name.hash()))
+		key.word(u64(layer.qualified_layer_name.len))
+		key.rules(layer.rules)
 	}
-	key << u64(hints.len)
+	key.word(u64(hints.len))
 	for hint in hints {
-		key << u64(hint.property_id)
-		key << u64(voidptr(hint.value))
-		key << u64(hint.important)
+		key.word(u64(hint.property_id))
+		key.word(u64(voidptr(hint.value)))
+		key.word(u64(hint.important))
 	}
-	if reuse_storage { cascaded.reuse_key_workspace_ = key }
-	return key
+	if size > 0 {
+		assert key.offset == size
+		if trace_cascade_key { eprintln('Vox cascade key words=${size} grow=${allocate}') }
+	}
+	// Snapshot storage clones these words before another lease can reuse them.
+	if reuse_storage { cascaded.reuse_key_workspace_ = key.words }
+	return key.words
 }
 
 // The cascade of compute_style_impl(), replayed from an earlier element with
