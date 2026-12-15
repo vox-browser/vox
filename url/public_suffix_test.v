@@ -49,3 +49,29 @@ fn test_host_registrable_domain_preserves_rule_and_fallback_boundaries() {
 	assert Host.ipv4(0x7f000001).registrable_domain() == none
 	assert Host.opaque('a.example.com').registrable_domain() == none
 }
+
+fn test_suffix_index_matches_all_snapshot_rules_and_near_misses() {
+	offsets := build_suffix_index(public_suffix_list_reversed, false)
+	for line in public_suffix_list_reversed.split_into_lines() {
+		if line == '' { continue }
+		assert indexed_suffix_contains(public_suffix_list_reversed, offsets, line), line
+		miss := line + '.invalid-test-label'
+		assert indexed_suffix_contains(public_suffix_list_reversed, offsets, miss)
+			== binary_search_reversed_suffix(miss)
+	}
+	for invalid in ['', 'com\norg', 'com\r', '\ncom'] {
+		assert !is_reversed_public_suffix(invalid)
+	}
+}
+
+fn test_suffix_index_resolves_collisions_and_checks_whole_lines() {
+	// These strings have the same base-31 hash, including the missing key.
+	table := 'AaAa\nAaBB\nBBAa'
+	offsets := build_suffix_index(table, false)
+	for key in ['AaAa', 'AaBB', 'BBAa'] {
+		assert indexed_suffix_contains(table, offsets, key)
+	}
+	for key in ['BBBB', 'Aa', 'BBAaa', ''] {
+		assert !indexed_suffix_contains(table, offsets, key)
+	}
+}

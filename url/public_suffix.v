@@ -8,17 +8,61 @@
 module url
 
 import encoding.punycode
+import os
 import platform
 
 const public_suffix_list_reversed = platform.embedded_text($embed_file('public_suffix_list_reversed.dat'))
 
-// PublicSuffixData::is_public_suffix() receives the generated table's reversed
-// representation. Keep that representation at this private boundary so the
-// search below is a direct translation of the generated C++ algorithm.
-fn is_reversed_public_suffix(value string) bool {
-	if value == '' || value.contains('\n') || value.contains('\r') {
-		return false
+const trace_suffix_index = os.getenv('VOX_TRACE_SUFFIX_INDEX') == '1'
+const public_suffix_index = build_suffix_index(public_suffix_list_reversed,
+	os.getenv('VOX_BINARY_SEARCH_SUFFIXES') == '1')
+
+// Immutable after module initialization. Store byte offsets plus one so
+// the first line is distinguishable from an empty slot. A load factor
+// below two thirds leaves a terminating empty slot even as the list grows.
+fn build_suffix_index(table string, disabled bool) []u32 {
+	if disabled { return []u32{} }
+	lines := table.count('\n') + 1
+	mut size := 1
+	for size <= lines + lines / 2 { size *= 2 }
+	mut offsets := []u32{len: size}
+	mut start := 0
+	for start < table.len {
+		mut end := start
+		for end < table.len && table[end] != `\n` { end++ }
+		if end > start {
+			mut slot := table.substr_unsafe(start, end).hash() & (size - 1)
+			for offsets[slot] != 0 { slot = (slot + 1) & (size - 1) }
+			offsets[slot] = u32(start + 1)
+		}
+		start = end + 1
 	}
+	return offsets
+}
+
+fn indexed_suffix_contains(table string, offsets []u32, value string) bool {
+	mask := offsets.len - 1
+	mut slot := value.hash() & mask
+	for offsets[slot] != 0 {
+		start := int(offsets[slot]) - 1
+		end := start + value.len
+		if (end == table.len || (end < table.len && table[end] == `\n`))
+			&& table.substr_unsafe(start, end) == value {
+			return true
+		}
+		slot = (slot + 1) & mask
+	}
+	return false
+}
+
+fn is_reversed_public_suffix(value string) bool {
+	if value == '' || value.contains('\n') || value.contains('\r') { return false }
+	if public_suffix_index.len == 0 { return binary_search_reversed_suffix(value) }
+	if trace_suffix_index { eprintln('Vox indexed suffix probe') }
+	return indexed_suffix_contains(public_suffix_list_reversed, public_suffix_index, value)
+}
+
+fn binary_search_reversed_suffix(value string) bool {
 	// The generated C++ uses binary_search over this same sorted sequence.
 	// Search the embedded newline-delimited form without constructing a 10k
 	// element V array at process startup.
