@@ -68,7 +68,7 @@ fn test_small_local_sheet_window_preserves_interleaved_order_and_replacements() 
 		link.set_attribute_value('rel', 'stylesheet')
 		link.set_attribute_value('href', '${i}.css')
 		root.append_child(link)
-		padding := if i == 1 { 50000 } else if i == 5 || i == 7 { 40000 } else if i % 3 == 0 { 5000 } else { 0 }
+		padding := if i == 1 { 50000 } else if i == 5 || i == 7 { 40000 } else if i % 3 == 0 { 5000 } else if i % 3 == 1 { 2200 } else { 0 }
 		os.write_file(os.join_path(directory, '${i}.css'), '/*' + 'a'.repeat(padding) +
 			'*/.sheet${i}{color:red}')!
 	}
@@ -111,7 +111,7 @@ fn test_installer_can_claim_queued_sheets_without_shifting_worker_completions() 
 fn test_small_local_sheet_queue_respects_source_boundaries() {
 	mut document := dom.Document.create(dom.URL{value: 'file:///page.html'})
 	defer { document.finalize() }
-	text := 'x'.repeat(stylesheet_syntax_minimum_bytes)
+	text := 'x'.repeat(local_sheet_worker_minimum_bytes)
 	local := local_preparation_source('file:///small.css', text)
 	sources := [
 		local,
@@ -150,5 +150,30 @@ fn test_local_sheet_batch_skips_duplicates_and_respects_worker_limits() {
 		assert batch.len == preloaded_stylesheet_syntax_slots - 1
 		assert batch[1] == 6
 		assert queued_local_sheet_indices(document, sources, 'z'.repeat(concurrent_stylesheet_max_bytes - 39999)).len == 0
+	}
+}
+
+fn test_short_local_sheet_is_staged_once_without_changing_fetch_threshold() {
+	$if macos && prealloc {
+		source := '.short{color:red}' + ' '.repeat(2300)
+		if !preloaded_stylesheet_syntax_eligible(' '.repeat(stylesheet_syntax_minimum_bytes)) { return }
+		assert preloaded_stylesheet_syntax_eligible(source) == (source.len >= local_sheet_worker_minimum_bytes)
+		defer { release_unused_stylesheet_syntax() }
+		fetch_worker := spawn prepare_preloaded_stylesheet_syntax(source, PreloadedStylesheetSyntaxOptions{})
+		fetch_worker.wait()
+		assert preloaded_stylesheet_syntax_.take(source) == none
+		if source.len < local_sheet_worker_minimum_bytes { return }
+		jobs := chan SmallSheetJob{cap: 1}
+		ready := chan bool{cap: 1}
+		jobs <- SmallSheetJob{0, source}
+		jobs.close()
+		worker := spawn prepare_small_local_sheets(&SmallSheetQueue{}, jobs, ready)
+		worker.wait()
+		assert ready.len == 1
+		ready.close()
+		mut staged := preloaded_stylesheet_syntax_.take(source) or { panic('missing short local sheet') }
+		defer { staged.discard() }
+		assert staged.rules.len == 1
+		assert preloaded_stylesheet_syntax_.take(source) == none
 	}
 }

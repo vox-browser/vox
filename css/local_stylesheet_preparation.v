@@ -11,6 +11,14 @@ const wait_for_queued_sheets = os.getenv('VOX_WAIT_FOR_QUEUED_SHEETS') == '1'
 const serial_small_local_sheets = os.getenv('VOX_SERIAL_SMALL_LOCAL_SHEETS') == '1'
 const serial_local_stylesheet_syntax = os.getenv('VOX_SERIAL_LOCAL_STYLESHEET_SYNTAX') == '1'
 
+// Local batches already have a worker and a bounded four-sheet window.
+// Smaller inputs can use that window without scheduling extra fetch workers.
+const local_sheet_worker_minimum_bytes = if os.getenv('VOX_RETAIN_LOCAL_SHEET_THRESHOLD') == '1' {
+	stylesheet_syntax_minimum_bytes
+} else {
+	2048
+}
+
 const single_large_local_sheet = os.getenv('VOX_SINGLE_LARGE_LOCAL_SHEET') == '1'
 
 // Reserve a worker for the largest response with earlier sheets to overlap.
@@ -84,7 +92,7 @@ fn prepare_small_local_sheets(queue &SmallSheetQueue, jobs chan SmallSheetJob, r
 		if !wait_for_queued_sheets && !queue.claim(job.index) {
 			continue
 		}
-		prepare_preloaded_stylesheet_syntax(job.text, prefer_worker_selectors: true)
+		prepare_staged_stylesheet_syntax(job.text, prefer_worker_selectors: true)
 		ready <- true
 	}
 }
@@ -101,7 +109,7 @@ fn queued_local_sheet_indices(document &dom.Document, sources []DocumentStyleSou
 	mut indices := []int{}
 	for index, source in sources {
 		text := source.cache_key.css_text
-		if index == 0 || text.len < stylesheet_syntax_minimum_bytes
+		if index == 0 || text.len < local_sheet_worker_minimum_bytes
 			|| text.len > stylesheet_worker_share
 			|| !source.cache_key.location.starts_with('file:')
 			|| (text[0] == 0xff && text[1] == 0xfe) || (text[0] == 0xfe && text[1] == 0xff) {
