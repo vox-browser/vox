@@ -4225,6 +4225,29 @@ fn collect_arbitrary_substitution_function_presence_from_component(value Compone
 	collect_substitution_presence_from_component_in_workspace(value, mut presence)!
 }
 
+const retain_nested_var_grammar = os.getenv('VOX_RETAIN_NESTED_VAR_GRAMMAR') == '1'
+const trace_nested_var_validation = os.getenv('VOX_TRACE_NESTED_VAR_VALIDATION') == '1'
+
+// A single custom property name and an optional comma followed by literal
+// tokens satisfy the argument grammar and cannot add substitution flags.
+// An empty fallback is valid. Leave blocks, functions and possible syntax
+// errors to the full grammar so it preserves error order and partial flags.
+fn var_has_literal_arguments(args []ComponentValue) bool {
+	mut i := 0
+	for i < args.len && args[i].is(.whitespace) { i++ }
+	if i == args.len || !args[i].is(.ident)
+		|| !is_a_custom_property_name_string(args[i].token().ident()) { return false }
+	i++
+	for i < args.len && args[i].is(.whitespace) { i++ }
+	if i == args.len { return true }
+	if !args[i].is(.comma) { return false }
+	for index in i + 1 .. args.len {
+		if !args[index].is_token() || args[index].token().type_ !in [.whitespace, .number, .percentage,
+			.dimension, .ident, .hash, .string] { return false }
+	}
+	return true
+}
+
 // Argument validation borrows spans; only these scalar flags escape. Recursion
 // stays inside the same workspace and never publishes tokens.
 fn collect_substitution_presence_from_component_in_workspace(value ComponentValue, mut presence SubstitutionFunctionsPresence) ! {
@@ -4234,6 +4257,12 @@ fn collect_substitution_presence_from_component_in_workspace(value ComponentValu
 			presence.custom_function = true
 		}
 		if substitution_function := to_arbitrary_substitution_function(function.name) {
+			if substitution_function == .var_ && !retain_nested_var_grammar
+				&& var_has_literal_arguments(function.value) {
+				presence.var = true
+				if trace_nested_var_validation { eprintln('Vox CSS: literal var arguments') }
+				return
+			}
 			if !arbitrary_substitution_arguments_are_valid(substitution_function, function.value) {
 				return error('invalid arbitrary substitution function syntax')
 			}
