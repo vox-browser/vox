@@ -147,9 +147,9 @@ fn reader_candidate_score(element &dom.Element) f64 {
 	return score
 }
 
-fn reader_find_candidate(node &dom.Node, depth int, mut visited int) ?ReaderCandidate {
-	if depth > reader_max_depth || visited >= 2000 { return none }
-	visited++
+fn reader_find_candidate(node &dom.Node, depth int, mut visited []int) ?ReaderCandidate {
+	if depth > reader_max_depth || visited[0] >= 2000 { return none }
+	visited[0]++
 	mut best := ReaderCandidate{}
 	mut found := false
 	if element := node.as_element() {
@@ -221,7 +221,7 @@ fn reader_article_title(document &dom.Document, blocks []ReaderBlock) string {
 // mode is unavailable instead of showing navigation or a link list.
 fn extract_reader_article(document &dom.Document) ?ReaderArticle {
 	root := document.document_element() or { return none }
-	mut visited := 0
+	mut visited := [0]
 	candidate := reader_find_candidate(root.as_node(), 0, mut visited) or { return none }
 	mut blocks := []ReaderBlock{}
 	reader_collect_blocks(candidate.element.as_node(), mut blocks, 0)
