@@ -342,9 +342,29 @@ fn background_image_demand(computed &css.ComputedProperties) BackgroundImageDema
 	return .empty
 }
 
-fn paint_color_context_for_box(node &Node, computed &css.ComputedProperties,
+const repeat_paint_style_checks = os.getenv('VOX_REPEAT_PAINT_STYLE_CHECKS') == '1'
+const paint_style_check_diagnostics = os.getenv('VOX_PAINT_STYLE_CHECK_DIAGNOSTICS') == '1'
+
+__global cached_filter_checks u64
+__global skipped_overlay_checks u64
+
+// Use the same resolved filters that are passed to resolve_css_filter below.
+// Looking through ComputedProperties instead reinterprets both CSS values.
+fn paint_box_has_filters(values &css.ComputedValues) bool {
+	if repeat_paint_style_checks {
+		properties := unsafe { &css.ComputedProperties(values) }
+		return properties.filter().has_filters() || properties.backdrop_filter().has_filters()
+	}
+	if paint_style_check_diagnostics {
+		count := stdatomic.add_u64(&cached_filter_checks, 1)
+		if count % 1000 == 0 { eprintln('Vox cached filter checks: ${count}') }
+	}
+	return values.filter().has_filters() || values.backdrop_filter().has_filters()
+}
+
+fn paint_color_context_for_box(node &Node, computed &css.ComputedValues,
 	current_color css.Color, demand BackgroundImageDemand) css.ColorResolutionContext {
-	if demand == .color_context || computed.filter().has_filters() || computed.backdrop_filter().has_filters() {
+	if demand == .color_context || paint_box_has_filters(computed) {
 		return color_resolution_context_for_typed_node(node, current_color)
 	}
 	return css.ColorResolutionContext{current_color: current_color}
@@ -479,6 +499,16 @@ fn compatibility_overlay_data(node &Node, computed &css.ComputedProperties, used
 	// Viewport propagation overrides the box values without changing the
 	// originating element's computed CSS properties.
 	values := unsafe { &css.ComputedValues(computed) }
+	// Visible and clip axes cannot scroll or host a resize handle. Hidden
+	// axes can still resize, and the viewport scrolls even with visible.
+	if !repeat_paint_style_checks && !node.is_viewport()
+		&& values.overflow_x() in [.visible, .clip] && values.overflow_y() in [.visible, .clip] {
+		if paint_style_check_diagnostics {
+			count := stdatomic.add_u64(&skipped_overlay_checks, 1)
+			if count % 1000 == 0 { eprintln('Vox skipped overlay checks: ${count}') }
+		}
+		return none
+	}
 	padding_width := used.content_width().to_double() + used.padding_left.to_double() + used.padding_right.to_double()
 	padding_height := used.content_height().to_double() + used.padding_top.to_double() + used.padding_bottom.to_double()
 	can_scroll_horizontally := compatibility_overflow_allows_scrolling(values.overflow_x(), node.is_viewport()) && overflow.width.to_double() > padding_width
