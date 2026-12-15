@@ -285,7 +285,7 @@ class ChromeDirectLaunchTests(unittest.TestCase):
         self.assertIn('positive --chrome-outer-window-height', result.stderr)
 
     def assert_full_capture(self, direct, settle_seconds=0, custom_readiness=False,
-                            readiness_error=False, ready_selector=None):
+                            readiness_error=False, ready_selector=None, audit_timeout=False):
         with tempfile.TemporaryDirectory() as directory:
             args = self.args(directory, direct=direct)
             args.settle_seconds = settle_seconds
@@ -302,6 +302,8 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                     methods.append(method)
                     if method == 'Runtime.evaluate':
                         expression = params['expression']
+                        if audit_timeout and 'bodyClass:document.body' in expression:
+                            raise TimeoutError('audit timeout')
                         if 'document.fonts.ready' in expression:
                             return {'result': {'value': True}}
                         if expression == 'location.href === "about:blank" && document.readyState === "complete"':
@@ -346,6 +348,21 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                     patch.object(measurement.urllib.request, 'build_opener', return_value=opener), \
                     patch.object(measurement, 'stop_process'), \
                     patch.object(measurement.time, 'sleep', side_effect=lambda seconds: methods.append(('settle', seconds))):
+                if audit_timeout:
+                    process.poll.return_value = -15
+                    prefix = Path(directory) / 'capture'
+                    with self.assertRaisesRegex(TimeoutError, 'audit timeout'):
+                        measurement.run_chrome(args, prefix, None)
+                    saved = json.loads(prefix.with_suffix('.failure.json').read_text())
+                    self.assertFalse(saved['valid'])
+                    self.assertIn('audit timeout', saved['audit_error'])
+                    self.assertEqual(saved['instructions'], 1000)
+                    self.assertEqual(saved['exit'], -15)
+                    self.assertEqual(Path(saved['screenshot']).read_bytes(), b'PNG payload')
+                    self.assertNotIn('document_audit', saved)
+                    self.assertEqual(methods.count('Page.captureScreenshot'), 1)
+                    counter.snapshot_before.assert_called_once()
+                    return
                 if readiness_error:
                     with self.assertRaisesRegex(RuntimeError, 'invalid capture selector'):
                         measurement.run_chrome(args, Path(directory) / 'capture', None)
@@ -384,6 +401,11 @@ class ChromeDirectLaunchTests(unittest.TestCase):
             self.assertFalse(result['shutdown_forced'])
             self.assertEqual(result['chrome_launch_mode'], 'direct' if direct else 'blank')
             self.assertEqual(Path(result['screenshot']).read_bytes(), b'PNG payload')
+
+    def test_audit_timeout_preserves_capture_but_propagates_failure(self):
+        for direct in (False, True):
+            with self.subTest(direct=direct):
+                self.assert_full_capture(direct, audit_timeout=True)
 
     def test_full_direct_capture_never_navigates_or_resizes_and_audits_after_boundary(self):
         self.assert_full_capture(direct=True)

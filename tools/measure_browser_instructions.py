@@ -284,6 +284,15 @@ def prepare_chrome_shutdown(client, report):
         report["shutdown_cleanup_errors"]["Page.navigate"] = str(error)
 
 
+def save_chrome_failure(prefix, report):
+    failure = Path(str(prefix) + ".failure.json")
+    if failure.exists():
+        failure = Path(str(prefix) + f".failure-{time.time_ns()}.json")
+    with failure.open("x") as destination:
+        destination.write(json.dumps(dict(report, valid=False), indent=2) + "\n")
+    return failure
+
+
 class ChromeShutdownError(RuntimeError):
     """The browser failed to exit cleanly after the capture was saved."""
 
@@ -326,11 +335,7 @@ def finish_chrome_capture(client, process, report, prefix, timeout=30):
         report["exit"] = process.poll()
     report["shutdown_elapsed_seconds"] = time.monotonic() - shutdown_started
     if type(report["exit"]) is not int or report["exit"] != 0 or report["shutdown_forced"]:
-        failure = Path(str(prefix) + ".failure.json")
-        if failure.exists():
-            failure = Path(str(prefix) + f".failure-{time.time_ns()}.json")
-        with failure.open("x") as destination:
-            destination.write(json.dumps(dict(report, valid=False), indent=2) + "\n")
+        failure = save_chrome_failure(prefix, report)
         raise ChromeShutdownError(report, failure)
 
 
@@ -600,6 +605,7 @@ def run_chrome(args, prefix, api, client_factory=None):
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             counter = ProcessTreeCounter(api, process.pid)
             client = None
+            audit_failure = None
             try:
                 with CounterSampler(counter, getattr(args, "sample_interval", .02)):
                     active = Path(profile) / "DevToolsActivePort"
@@ -666,22 +672,6 @@ def run_chrome(args, prefix, api, client_factory=None):
                     navigation_report = (counter.report(baseline, snapshot=endpoint_snapshot)
                                          if baseline is not None else None)
                     report = counter.report(snapshot=endpoint_snapshot)
-                    # Asset auditing happens after the instruction boundary.
-                    audited = client.call("Runtime.evaluate", {"expression": r'''JSON.stringify({
-                        title:document.title,url:location.href,ready:document.readyState,
-                        textLength:document.body?.innerText.length||0,sprites:document.querySelectorAll('.sprite').length,
-                        bodyClass:document.body?.className,
-                        images:[...document.images].map(i=>({src:i.currentSrc||i.src,complete:i.complete,
-                            naturalWidth:i.naturalWidth,naturalHeight:i.naturalHeight,
-                            width:i.getBoundingClientRect().width,height:i.getBoundingClientRect().height})),
-                        resources:performance.getEntriesByType('resource').map(r=>r.toJSON()),
-                        navigation:performance.getEntriesByType('navigation').map(r=>r.toJSON()),
-                        paint:performance.getEntriesByType('paint').map(r=>r.toJSON())})''',
-                        "returnByValue": True})
-                    document_audit = json.loads(audited["result"]["value"])
-                    if version is None:
-                        version = client.call("Browser.getVersion")
-                    screenshot.write_bytes(base64.b64decode(data))
                     report.update(engine="chrome", binary=str(binary), version=version,
                                   endpoint="completed document and first CDP screenshot response",
                                   url=args.url, viewport=[args.width, args.height],
@@ -694,17 +684,43 @@ def run_chrome(args, prefix, api, client_factory=None):
                                   process_launch_to_capture_observed_ms=(endpoint_at - launched_at) * 1000,
                                   final_sample_precedes_capture_ms=(endpoint_at - endpoint_snapshot.sampled_at) * 1000,
                                   endpoint_note="observed counters from the last complete sampling pass before screenshot response; omit subsequent audit and browser shutdown",
-                                  document_audit=document_audit,
                                   document=document,
                                   screenshot=str(screenshot))
                     if navigation_report is not None:
                         report["navigation_to_screenshot"] = navigation_report
                         report["navigation_to_capture_observed_ms"] = (endpoint_at - navigation_at) * 1000
+                    try:
+                        # Asset auditing happens after the instruction boundary.
+                        audited = client.call("Runtime.evaluate", {"expression": r'''JSON.stringify({
+                            title:document.title,url:location.href,ready:document.readyState,
+                            textLength:document.body?.innerText.length||0,sprites:document.querySelectorAll('.sprite').length,
+                            bodyClass:document.body?.className,
+                            images:[...document.images].map(i=>({src:i.currentSrc||i.src,complete:i.complete,
+                                naturalWidth:i.naturalWidth,naturalHeight:i.naturalHeight,
+                                width:i.getBoundingClientRect().width,height:i.getBoundingClientRect().height})),
+                            resources:performance.getEntriesByType('resource').map(r=>r.toJSON()),
+                            navigation:performance.getEntriesByType('navigation').map(r=>r.toJSON()),
+                            paint:performance.getEntriesByType('paint').map(r=>r.toJSON())})''',
+                            "returnByValue": True})
+                        document_audit = json.loads(audited["result"]["value"])
+                        if version is None:
+                            version = client.call("Browser.getVersion")
+                    except (OSError, EOFError, RuntimeError, ValueError, KeyError, TypeError) as error:
+                        # The PNG and counters are already frozen. Keep them for
+                        # diagnostics even when the subsequent CDP audit fails.
+                        audit_failure = dict(report, audit_error=repr(error))
+                        raise
+                    report.update(document_audit=document_audit, version=version)
+                    screenshot.write_bytes(base64.b64decode(data))
                     finish_chrome_capture(client, process, report, prefix)
             finally:
                 if client:
                     client.sock.close()
                 stop_process(process)
+                if audit_failure is not None:
+                    screenshot.write_bytes(base64.b64decode(data))
+                    audit_failure["exit"] = process.poll()
+                    save_chrome_failure(prefix, audit_failure)
     return report
 
 
