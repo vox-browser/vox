@@ -6705,3 +6705,100 @@ Both passed in both modes under 3 GiB guards with VOX_ARENA_POISON=1.
 Python 3.11 -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py passed 330 tests. Test, sample,
 driver, browser and guard exits were zero.
+
+## Empty flex and grid measurement caches, December 15
+
+A guarded thread profile on the wrapped text build recorded 990,649,819
+main-thread instructions in absolute positioning within 1,727,273,415
+in document layout. Its crop matched the fixed reference. In `94ba79c90`
+final flex and grid layout consult the measurement pool before building
+ancestor percentage bases. No candidates means no key is needed. Probes
+can still record new measurements and existing entries get all the same
+checks. VOX_EAGER_MEASUREMENT_KEYS=1 restores key construction on misses.
+Each VOX_TRACE_MEASUREMENT_KEY_SKIPS=1 diagnostic counted 684 flex and
+10 grid skips in the candidate and zero in the control.
+
+Parallel production receipt `20261215-231908-7428146d`, dirty verified
+head `d56fff181`, inputs
+`11c8f3b534ea59c153b462a1abe62b10cd2fc37c452e5c9b227df8a81c43be6a`,
+Vox `204f68066ffff18566d6aef0021b136a9d1169f122cf7bf31750879ebf0805b1`.
+Libraries, Chrome for Testing 159.0.8154.6, prepared chat, saved export
+and reference crop hashes matched the plain selector comparison.
+Guarded Python used prepare, identity and capture from
+tools/measure_discord_chat.py with a canonical bundle lease and identity
+checks around every launch. Fresh processes, profiles and browser caches,
+retained OS caches, offline SOCKS sink, author JavaScript off, 1280×800
+document at 1×. Separate runs measured inclusive main-thread layout and
+absolute positioning, process instructions through encoding and unprofiled
+launch to PNG modification. Layout calls numbered 59 except for 65 in
+both modes of the first pair in B. A alternated eager and skip, then
+skip and Chrome. B reversed starting orders. One-minute load on 18 CPUs
+during timing ranged 30.41–39.56 in A and 23.35–27.06 in B.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A eager layout instructions | 1740123961, 1734644169 | 1737384065.0 |
+| A skip layout instructions | 1734022744, 1728349877 | 1731186310.5 |
+| A eager absolute instructions | 982397827, 979385991 | 980891909.0 |
+| A skip absolute instructions | 977169249, 974567154 | 975868201.5 |
+| A eager capture instructions | 8972914675, 8937342920 | 8955128797.5 |
+| A skip capture instructions | 8878529270, 8901069705 | 8889799487.5 |
+| A eager Vox ms | 1552, 1992, 1524, 1484 | 1538.0 |
+| A skip Vox ms | 1393, 1966, 1991, 2072 | 1978.5 |
+| A Chrome browser ms | 2533, 1876, 1370, 1658 | 1767.0 |
+| A skip browser ms | 2411, 1463, 1740, 1913 | 1826.5 |
+| B eager layout instructions | 1712515282, 1735405588 | 1723960435.0 |
+| B skip layout instructions | 1734787904, 1727228253 | 1731008078.5 |
+| B eager absolute instructions | 978233239, 979628725 | 978930982.0 |
+| B skip absolute instructions | 977036024, 973636366 | 975336195.0 |
+| B eager capture instructions | 8778279052, 8706921608 | 8742600330.0 |
+| B skip capture instructions | 8709516093, 8804250994 | 8756883543.5 |
+| B eager Vox ms | 1343, 1506, 1229, 1731 | 1424.5 |
+| B skip Vox ms | 1632, 1477, 1606, 1360 | 1541.5 |
+| B Chrome browser ms | 2434, 1803, 1578, 2424 | 2113.5 |
+| B skip browser ms | 2152, 2012, 1843, 2209 | 2082.0 |
+| C eager Vox ms | 2048, 1832, 2008, 2099 | 2028.0 |
+| C skip Vox ms | 2202, 2038, 1821, 1866 | 1952.0 |
+| C Chrome browser ms | 2001, 2093, 2053, 2674 | 2073.0 |
+| C skip browser ms | 2070, 2683, 2221, 2243 | 2232.0 |
+| D eager Vox ms | 2333, 1738, 2073, 2051 | 2062.0 |
+| D skip Vox ms | 2144, 1659, 1979, 2194 | 2061.5 |
+| D Chrome browser ms | 1954, 2335, 1847, 1933 | 1943.5 |
+| D skip browser ms | 1776, 2067, 2026, 2083 | 2046.5 |
+| E eager Vox ms | 1957, 1861, 1704, 1988 | 1909.0 |
+| E skip Vox ms | 1772, 1777, 1786, 2005 | 1781.5 |
+| E Chrome browser ms | 1752, 1968, 1836, 1323 | 1794.0 |
+| E skip browser ms | 1721, 2180, 1893, 1761 | 1827.0 |
+| F eager Vox ms | 1863, 1752, 1585, 1880 | 1807.5 |
+| F skip Vox ms | 1740, 1982, 1941, 1541 | 1840.5 |
+| F Chrome browser ms | 1820, 1489, 1580, 1892 | 1700.0 |
+| F skip browser ms | 1767, 1422, 2169, 2617 | 1968.0 |
+
+Absolute positioning instructions fell in all four pairs, down 0.38%
+by median. Layout and capture instructions each fell in three pairs,
+down 0.22% and 0.19% respectively. In A and B the candidate won four
+of eight timing pairs against eager but pooled median increased 6.86%
+from 1515 to 1619 ms. Chrome also won four of eight, median 1839.5 ms
+versus 1962.5 ms for Vox.
+
+C through F repeated the timing pairs under the same verified hashes,
+alternating with A's starting order in C and E and B's in D and F.
+Load ranges were 29.39–38.78, 33.93–38.78, 31.45–36.70 and 28.72–31.45.
+The candidate won 9/16 follow-up pairs against eager and 6/16 against
+Chrome. Across all 24 pairs versus eager, median launch time fell from
+1846.5 to 1843.5 ms, median paired saving 27.5 ms, mean regression
+33.8 ms. Retained for the consistent reduction in absolute positioning
+work. No reliable overall launch improvement established.
+
+Across 24 browser pairs Chrome won 14, median 1884 ms versus 2046.5 ms
+for Vox. All 92 Vox benchmark crops matched the fixed reference.
+Chrome counted 723 sheets and 20 message bodies throughout with three
+distinct PNG hashes in A, one in B and four across C–F. No live site
+speed or cross-browser pixel equality claim.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang -prealloc
+-gc none -d vox_js_heap compiled layout/flex_measurement_layout_test.v
+and layout/grid_measurement_layout_test.v. Both passed in both modes
+under 3 GiB guards with VOX_ARENA_POISON=1. Python 3.11 -m unittest
+tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed 330 tests. Test, driver, browser and guard exits were zero.
