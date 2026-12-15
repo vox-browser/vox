@@ -188,7 +188,7 @@ fn (cache &RuleCache) selection_ancestors_possible(element dom.AbstractElement,
 		return true
 	}
 	selected := pseudo_subject_rule_cache_for_type(cache, .selection) or { return true }
-	mut buckets := rule_match_iterator(selected, element)
+	mut buckets := rule_bucket_iterator(selected, element)
 	quirks := computer.in_quirks_document()
 	for {
 		bucket := buckets.next() or { break }

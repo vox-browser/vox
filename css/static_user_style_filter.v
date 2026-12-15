@@ -69,7 +69,7 @@ mut:
 fn static_user_style_subject_matches(element &dom.Element, cache &RuleCache) bool {
 	scratch := platform.begin_thread_scratch('static user style subject match')
 	defer { scratch.finish() }
-	mut buckets := rule_match_iterator(cache, dom.AbstractElement.new(element, none))
+	mut buckets := rule_bucket_iterator(cache, dom.AbstractElement.new(element, none))
 	for {
 		bucket := buckets.next() or { return false }
 		for rule in bucket {

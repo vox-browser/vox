@@ -29,7 +29,6 @@ struct RuleBucketIterator {
 	cache   &RuleCache
 	element dom.AbstractElement
 mut:
-	skip_empty_lists bool
 	stage int
 	index int
 }
@@ -38,17 +37,6 @@ fn rule_bucket_iterator(cache &RuleCache, element dom.AbstractElement) RuleBucke
 	// The caller keeps the cache alive for this synchronous traversal; a cache
 	// allocated on its stack is just as valid as a retained stylesheet cache.
 	return RuleBucketIterator{ cache: unsafe { cache }, element: element }
-}
-
-const keep_empty_rule_lists = os.getenv('VOX_KEEP_EMPTY_RULE_LISTS') == '1'
-const trace_empty_rule_lists = os.getenv('VOX_TRACE_EMPTY_RULE_LISTS') == '1'
-
-// Rule-only consumers cannot observe empty root or fallback lists.
-// Bucket collection and callbacks still use the full iterator.
-fn rule_match_iterator(cache &RuleCache, element dom.AbstractElement) RuleBucketIterator {
-	mut iterator := rule_bucket_iterator(cache, element)
-	iterator.skip_empty_lists = !keep_empty_rule_lists
-	return iterator
 }
 
 fn (mut iterator RuleBucketIterator) next() ?[]&MatchingRule {
@@ -101,10 +89,6 @@ fn (mut iterator RuleBucketIterator) next() ?[]&MatchingRule {
 			}
 			4 {
 				iterator.stage++
-				if iterator.skip_empty_lists && cache.root_rules.len == 0 {
-					if trace_empty_rule_lists { eprintln('Vox skipped root check') }
-					continue
-				}
 				if element.is_document_element() { return unsafe { cache.root_rules } }
 			}
 			5 {
@@ -123,10 +107,6 @@ fn (mut iterator RuleBucketIterator) next() ?[]&MatchingRule {
 			}
 			6 {
 				iterator.stage++
-				if iterator.skip_empty_lists && cache.other_rules.len == 0 {
-					if trace_empty_rule_lists { eprintln('Vox skipped fallback list') }
-					return none
-				}
 				return unsafe { cache.other_rules }
 			}
 			else { return none }

@@ -71,7 +71,7 @@ fn generated_pseudo_subject_attributes_match(candidate &MatchingRule, element &d
 fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElement,
 	pseudo PseudoElement, computer &StyleComputer) bool {
 	selected := pseudo_subject_rule_cache_for_type(cache, pseudo) or { return false }
-	mut buckets := rule_match_iterator(selected, element)
+	mut buckets := rule_bucket_iterator(selected, element)
 	for {
 		bucket := buckets.next() or { break }
 		for candidate in bucket {

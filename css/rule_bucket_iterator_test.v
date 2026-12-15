@@ -79,11 +79,6 @@ fn test_sparse_rule_indexes_preserve_empty_buckets_and_root_and_fallback() {
 	assert empty.next()?.len == 0
 	assert empty.next() == none
 
-	mut matches_only := rule_match_iterator(cache, target)
-	matches_only.skip_empty_lists = true
-	assert matches_only.next() == none
-	assert matches_only.next() == none
-
 	cache.rules_by_pseudo_element[.after] = [&MatchingRule{ rule_index: 1 }]
 	cache.root_rules = [&MatchingRule{ rule_index: 2 }]
 	cache.rules_by_attribute_name['title'] = []&MatchingRule{}
@@ -95,20 +90,13 @@ fn test_sparse_rule_indexes_preserve_empty_buckets_and_root_and_fallback() {
 	assert sparse.next()?[0].rule_index == 3
 	assert sparse.next() == none
 
-	mut populated := rule_match_iterator(cache, target)
-	populated.skip_empty_lists = true
-	assert populated.next()?[0].rule_index == 1
-	assert populated.next()?[0].rule_index == 2
-	assert populated.next()?.len == 0
-	assert populated.next()?[0].rule_index == 3
-	assert populated.next() == none
-
 	cache.root_rules.clear()
 	cache.other_rules.clear()
 	cache.rules_by_attribute_name['title'] = [&MatchingRule{ rule_index: 4 }]
-	mut attributes := rule_match_iterator(cache, target)
-	attributes.skip_empty_lists = true
+	mut attributes := rule_bucket_iterator(cache, target)
 	assert attributes.next()?[0].rule_index == 1
+	assert attributes.next()?.len == 0
 	assert attributes.next()?[0].rule_index == 4
+	assert attributes.next()?.len == 0
 	assert attributes.next() == none
 }
