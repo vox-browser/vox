@@ -57,10 +57,15 @@ keep a JavaScript object alive, but the collector never frees arena memory.
 Each V thread registers itself when it first allocates.
 
 Collections run at task boundaries, during allocation, and at idle cleanup.
-The task and allocation growth thresholds start at 16 and 64 MiB. After a
-collection, the task threshold is twice the live heap, clamped to 16–64 MiB.
-The allocation threshold is twice that automatic task threshold with a
-64 MiB minimum. `VOX_JS_HEAP_TASK_BYTES` and `VOX_JS_HEAP_ALLOC_BYTES` pin
+The task and allocation growth thresholds start at 16 and 64 MiB. After
+each collection the base interval is twice the live heap, clamped to
+16–64 MiB. The allocation threshold is twice that base with a 64 MiB
+minimum. Task boundaries use the base until the live heap exceeds
+64 MiB. Above that size they allow growth equal to the live heap,
+capped at 128 MiB. This trades higher peak memory for fewer scans
+on large pages. `VOX_JS_HEAP_SCALE_LARGE_TASKS=0` restores the base
+interval. `VOX_JS_HEAP_TRACE_TRIGGERS=1` logs automatic recalculations
+in bytes. `VOX_JS_HEAP_TASK_BYTES` and `VOX_JS_HEAP_ALLOC_BYTES` pin
 the respective threshold. `VOX_JS_HEAP_STRESS_BYTES` can set a smaller
 allocation threshold for tests. Weak cells to collected
 objects use libgc disappearing links. WeakRef targets stay held until the

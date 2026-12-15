@@ -6133,3 +6133,96 @@ All builds, test binaries and guards exited zero. Guarded
 `v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
 exited 1 at 99/100 with the known missing uses-this-from-environment
 marker in classes.js.
+
+## Task-end LibJS collections on large heaps, 2026-12-15
+
+Commit `fb8134150` scales the task interval only above 64 MiB live,
+up to the existing 128 MiB automatic allocation threshold. Idle
+and retirement collection remain unchanged. The [heap policy](PREALLOC_MEMORY.md)
+applies to all users of the collected heap. The benefit measured
+here comes with higher peak memory.
+
+### Exploration and verification
+
+Parallel production `33a67190da6aa20e` spent 951,776,476 main-thread
+instructions on seven collections in the initial profile. A pilot on
+that build with `VOX_JS_HEAP_TASK_BYTES=134217728` fixed the task
+threshold even on small heaps. The first diagnostic omitted the
+instruction switch and recorded no stages (4870/4835 ms). Three
+unprofiled pairs took 5360/5120, 4896/5137 and 4534/4412 ms with
+peak root footprints of 1016/958, 989/958 and 1018/959 MiB. All
+exits were zero. These trials motivated testing adaptive spacing.
+
+Staged production V 0.5.3 (compiler SHA prefix `f8df3588ced175d8`,
+installed V revision `837e39b`) compiled the trigger, scopes and roots
+tests in `platform/js_heap_*_test.v` with `-memory-limit 10G
+-enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib" -prealloc -gc none
+-d vox_js_heap`. All 22 tests passed with scaling enabled and disabled.
+The scopes binary also passed separately with
+`VOX_JS_HEAP_POISON_RETIRED=1` and `VOX_JS_HEAP_STRESS_BYTES=4194304`.
+All compiler, test and guard exits were zero.
+
+The leased 33-unit parallel production executable `503d1febf34e1dc8`
+had dirty verified head `fb8134150` and build inputs `e409a5a780944d34`.
+Browser, library, driver, resource and reference hashes were checked
+throughout. Separate probes confirmed LibJS generations 1157 and 1139,
+native cache enabled, zero hits and no JavaScriptCore context. Three
+instrumented pairs with `VOX_JS_HEAP_TRACE_TRIGGERS=1` showed six
+collections versus seven each time. Main-thread collection instructions
+were 671070528, 727107773 and 678922316 versus 802459733, 744717740
+and 757477555. The task threshold progressed from 64 to 123–124 to
+128 MiB while the allocation threshold stayed at 128 MiB.
+
+### Same-binary launch through PNG
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_JS_HEAP_SCALE_LARGE_TASKS=0`
+alternated first engine setting with fresh private profiles and HTTP
+caches, OS caches retained, hydrated rows and Sponsor readiness.
+All 14 captures were pixel-identical with 159–162 replayed requests.
+All browser, driver and guard exits were zero.
+
+| Task interval | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 5290, 5299, 4934, 4675, 5020, 4558, 4538 | 31583452371, 31491023449, 31266884865, 31801406905, 31779130924, 31533977871, 29638165054 |
+| Control | 5199, 5329, 4979, 4855, 4878, 4700, 5108 | 31822787555, 32105982540, 31572573990, 32529735058, 31802284750, 31523549349, 32822738234 |
+
+Elapsed time fell in five pairs and observed instructions in six.
+Median elapsed time fell from 4979 to 4934 ms and observed instructions
+from 31,822,787,555 to 31,533,977,871. Median process CPU increased
+from 5070 to 5112 ms and peak root footprint from 987 to 1020 MiB.
+Load varied from 57.6 to 85.8 on 18 CPUs. The timing change is small
+relative to that variation. The consistent reduction in collections
+supports retaining the bounded change.
+
+### Comparison with Brave
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+used alternating fresh launches on scripted original-origin replay
+`d420582bd13144bc`, 1024×768, 1× and one second settle. Vox includes
+audit and teardown. Brave `a60f555df42e93cd` ends at CDP PNG delivery
+before audit and teardown. Both include startup. Sampled process trees
+are lower bounds that can miss short-lived helpers and exclude GPU
+and external services. Load ranged from 82.0 to 91.2.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5150, 5009, 5114, 5043, 5117, 4949, 4757 | 29287160126, 29926385889, 30356409922, 30627834116, 29953254222, 29488576809, 29505246389 | 2, 0, 0, 0, 1, 1, 0 |
+| Brave | 3414, 2951, 3049, 3070, 3274, 2942, 2975 | 21769184377, 21536490199, 20909358345, 21459686672, 23424941365, 20941591995, 20768219975 | 2, 0, 1, 0, 0, 1, 2 |
+
+Median elapsed times were 5043 and 3049 ms. Highest Vox divided by
+lowest Brave was 1.751 for elapsed time and 1.475 for observed
+instructions. All 14 content audits passed. Every Vox PNG differed
+from its reference by 62,776 pixels and every Brave PNG by 76,857.
+Vox exited zero throughout. Brave exited 2 after a teardown watchdog
+expiry on the first run and zero thereafter. Driver and guard exited
+1. No acceptance credit.
+
+Live GitHub ran LibJS generation 1030 with 80 modules, zero native hits,
+no JSC context and no reported errors. The audit saw 35 rows, 61 commit
+links, latest commit and README. Browser and guard exited zero.
+Screenshot smoke and guard exited 1 with 8/11 passing. Inline-node,
+ordered-list and text-decorations differed by 6106, 2345 and 9976
+pixels. Local evidence is in
+`docs/performance/github-libjs-20261215-1544.json`.
