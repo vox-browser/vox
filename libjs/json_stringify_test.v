@@ -97,3 +97,14 @@ fn test_json_stringify_charges_budget_for_surrogate_pairs_after_an_odd_length_pr
 	else { assert thrown_value(err).as_object().error_message()?.contains('instruction budget') }
 	assert json_stringify_eval(mut vm, 'JSON.stringify("x😀")')!.as_string().str() == '"x😀"'
 }
+
+fn test_json_tokens_preserve_non_ascii_keys_gaps_and_strings_across_growth() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert json_stringify_eval(mut vm, r'
+		var obj={"π":"\t雪\n😀\\\"","x":-1.25e-9,"a":[true,false,null]};
+		var expected="{\nΩ\"π\": \"\\t雪\\n😀\\\\\\\"\",\nΩ\"x\": -1.25e-9,\nΩ\"a\": [\nΩΩtrue,\nΩΩfalse,\nΩΩnull\nΩ]\n}";
+		JSON.stringify(obj,null,"Ω")===expected &&
+			JSON.stringify([obj,obj])==="["+JSON.stringify(obj)+","+JSON.stringify(obj)+"]"
+	')!.as_bool()
+}
