@@ -6226,3 +6226,100 @@ Screenshot smoke and guard exited 1 with 8/11 passing. Inline-node,
 ordered-list and text-decorations differed by 6106, 2345 and 9976
 pixels. Local evidence is in
 `docs/performance/github-libjs-20261215-1544.json`.
+
+## Reusing live namespace binding positions, 2026-12-15
+
+In `a444bb956` each named namespace getter reuses the existing import
+binding lookup. On every read it checks the slot against the current
+target environment and name, then checks initialization and reads the
+live value. Namespace re-exports keep their existing resolution path.
+A new regression replaces the environment, moves the binding and
+checks errors and subsequent writes through the original namespace.
+
+An earlier layout diagnostic on `b135d4b74c21ac8f` tried
+`VOX_RETAIN_LARGE_RELAYOUT_ROOTS=1`. The two offsetWidth probes
+needed one and two layout passes versus two each for controls.
+Incremental verification reported no mismatches. All exits were zero.
+The result did not justify changing layout policy.
+
+### Correctness and path verification
+
+V 0.5.3 `837e39b` compiled `libjs/module_graph_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"` in default GC,
+`-gc none` and `-prealloc -gc none`. All 27 tests passed with
+`VOX_LIBJS_NAMESPACE_BINDING_HINTS` set to 0 and 1. They also passed
+with `VOX_LIBJS_DIRECT_NAMESPACE_GETTERS=0` and tracing in all modes,
+with 17 slot reuses each. All compiler, test and guard exits were zero.
+Guarded `v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v
+--all` exited 1 at 99/100 with the known classes.js constructor
+uses-this-from-environment omission.
+
+The leased 33-unit parallel production executable `fc9dc469712150f1`
+used dirty verified head `678fa616c` and inputs `2a3b4ac1e6439ffb`.
+Browser, library, driver, resource and reference hashes were checked.
+Probes ran LibJS generations 1136 and 1131, native cache enabled,
+zero hits and no JSC context. Three separate diagnostic pairs with
+`VOX_LIBJS_TRACE_NAMESPACE_HINTS=1` recorded 18,172, 17,610 and
+18,251 reuses, zero in controls.
+
+A loopback module read four of 32 exports 49,152 times in total and
+checked the sum. A separate trace logged 49,148 reuses versus zero.
+Detailed stage profiling instrumented every lookup and inflated costs
+above six billion instructions. Lighter cumulative measurements from
+launch through document encoding with `VOX_PROFILE_INSTRUCTIONS=1`
+recorded 596806388, 592527175 and 587110607 instructions versus
+601834188, 607751489 and 600872296. The candidate ran first in
+pairs one and three. All loopback runs executed LibJS generation 30
+without JSC or native hits. All browser and guard exits were zero.
+
+### Same-binary GitHub comparison
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LIBJS_NAMESPACE_BINDING_HINTS=0`
+alternated fresh launches to PNG with hydrated row and Sponsor readiness,
+1024×768, private profiles and HTTP caches, OS caches retained.
+All 14 PNGs matched the diagnostic baseline. Replays served 159–162
+requests. All browser, driver and guard exits were zero.
+
+| Namespace binding | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 3555, 3755, 4353, 4330, 4104, 5487, 4895 | 29558252145, 30529975276, 32077924936, 31459036836, 31305896525, 31440096323, 31375385171 |
+| Control | 5583, 4772, 4484, 4527, 4012, 4654, 5290 | 31280849555, 31623754363, 32223895657, 31530653687, 31996144302, 31705191765, 31453350076 |
+
+Observed instructions fell in seven pairs and elapsed time in five.
+Median observed instructions fell from 31,623,754,363 to 31,375,385,171.
+Median elapsed time fell from 4654 to 4330 ms, process CPU from 5207
+to 5050 ms and peak root footprint from 1022 to 1017 MiB. Load varied
+from 34.7 to 48.5 on 18 CPUs. The first two candidates served fewer
+requests than their controls, and timing varied substantially. The
+isolated savings do not explain the full elapsed difference.
+
+### Brave comparison
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+ran alternating fresh launches on scripted original-origin replay
+`d420582bd13144bc`, 1024×768, 1× and one second settle. Vox includes
+audit and teardown. Brave `a60f555df42e93cd` ends at CDP PNG delivery
+before audit and teardown. Both include startup. Process-tree samples
+are lower bounds that can miss short-lived helpers and exclude GPU and
+external services. Load ranged from 45.1 to 56.2.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 6022, 5170, 4933, 4699, 5553, 5437, 5756 | 30082745415, 29877398627, 28867085016, 29872161070, 31017532931, 29978123850, 29963300843 | 1, 0, 1, 1, 0, 0, 1 |
+| Brave | 3345, 3052, 2955, 3013, 3038, 3300, 3282 | 21602921898, 21035758672, 21048151456, 21848771633, 21170009752, 21363281306, 22062350412 | 3, 1, 2, 3, 1, 2, 3 |
+
+Medians were 5437 and 3052 ms. Highest observed Vox divided by lowest
+observed Brave instructions was 1.475. All 14 content audits passed
+and browsers exited zero. Vox differed from its reference by 62,776
+pixels each time. Brave differed by 76,857 pixels six times and
+76,859 on the last launch. Driver and guard exited 1. No acceptance
+credit.
+
+Live GitHub ran LibJS generation 1108 with 80 modules, zero native
+hits, no JSC context and no reported errors. The audit saw 35 rows,
+59 commit links, latest commit and README. Browser and guard exited
+zero. Screenshot smoke and guard exited 1 with 8/11 passing. Inline-node,
+ordered-list and text-decorations differed by 6106, 2345 and 9976 pixels.
+Local receipts are in `docs/performance/github-libjs-20261215-1603.json`.
