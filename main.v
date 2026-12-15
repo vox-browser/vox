@@ -1335,27 +1335,12 @@ fn document_preload_resource_urls(document &dom.Document, base_url string) []str
 	// saved page's first layout depend on the network. Styles and scripts remain
 	// eligible below because they can affect the initial document state.
 	preload_remote_images := !base_url.starts_with('file://')
-	// Only HTTP(S) URLs enter this queue. Relative paths under a valid file
-	// base stay local and are handled by the stylesheet and script loaders.
-	// Invalid bases retain resolve_document_reference's address fallback.
-	local_paths := !preload_remote_images && !retain_local_preload_resolution
-		&& url.parse(base_url) != none
-	mut preferred_set_name := if local_paths { ?string(none) } else { ?string(preferred_style_sheet_set_name(root)) }
-	mut skipped := 0
+	preferred_set_name := preferred_style_sheet_set_name(root)
 	for link in css.query_selector_all(root, 'link[rel][href]') {
-		href := link.get_attribute_value('href')
-		if local_paths && !href.contains(':') {
-			skipped++
-			continue
-		}
-		// A local titled sheet can still select a remote alternate.
-		if preferred_set_name == none && link.has_attribute('title') {
-			preferred_set_name = preferred_style_sheet_set_name(root)
-		}
 		if !link_stylesheet_applies(link, preferred_set_name) && !link_is_style_preload(link) {
 			continue
 		}
-		resource_url := resolve_document_reference(href, base_url)
+		resource_url := resolve_document_reference(link.get_attribute_value('href'), base_url)
 		if resource_url.starts_with('http://') || resource_url.starts_with('https://') {
 			if resource_url !in seen {
 				seen[resource_url] = true
@@ -1370,19 +1355,12 @@ fn document_preload_resource_urls(document &dom.Document, base_url string) []str
 				continue
 			}
 			source := script.get_attribute_ns(none, 'src') or { continue }
-			if local_paths && !source.contains(':') {
-				skipped++
-				continue
-			}
 			resource_url := resolve_document_reference(source, base_url)
 			if (resource_url.starts_with('http://') || resource_url.starts_with('https://')) && resource_url !in seen {
 				seen[resource_url] = true
 				urls << resource_url
 			}
 		}
-	}
-	if trace_preload_scans && skipped > 0 {
-		eprintln('Vox preload: skipped ${skipped} file references in HTTP discovery')
 	}
 	// Stylesheets and scripts block rendering and script execution; any not
 	// preloaded here would be fetched one at a time on the UI thread. Images
