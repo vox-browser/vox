@@ -2181,6 +2181,26 @@ pub fn (mut c ComputedProperties) set_property_inherited(property_id PropertyID,
 	set_computed_property_flag(mut c.property_inherited_, property_id, inherited == .yes)
 }
 
+const retain_inherited_flag_setter = os.getenv('VOX_RETAIN_INHERITED_FLAG_SETTER') == '1'
+
+// The dependency schedule already supplies a verified longhand index.
+// Read the byte once and invalidate observed revisions only on a change.
+@[inline]
+fn (mut c ComputedProperties) inherit_scheduled_property(id PropertyID, index int) {
+	if retain_inherited_flag_setter {
+		c.set_property_inherited(id, .yes)
+		return
+	}
+	byte_index := index >> 3
+	mask := u8(1) << (index & 7)
+	previous := c.property_inherited_[byte_index]
+	if previous & mask != 0 { return }
+	if c.computed_property_graph_token_ != unsafe { nil } && c.computed_property_graph_token_.observed {
+		c.note_raw_computed_property_graph_mutation()
+	}
+	c.property_inherited_[byte_index] = previous | mask
+}
+
 pub fn (mut c ComputedProperties) set_animated_property_inherited(property_id PropertyID, inherited ComputedPropertyInheritance) {
 	computed_interpolation_verify_longhand_property(property_id)
 	set_computed_property_flag(mut c.animated_property_inherited_, property_id, inherited == .yes)
@@ -12387,13 +12407,7 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 			retain_repeated_inherited_parent || parent.has_animated_properties()
 		} else { false }
 		order := computed_interpolation_property_computation_order()
-		mut schedule := computed_property_schedule(cascaded_properties)
-		if !retain_individual_inherited_defaults && !use_full_computed_property_order
-			&& use_computed_property_order_flags && !check_animated_inheritance {
-			if parent := inherited_computed {
-				schedule.inherit_initial_values(parent, cascaded_properties, mut properties)
-			}
-		}
+		schedule := computed_property_schedule(cascaded_properties)
 		for offset := schedule.next_offset(0); offset < order.len; offset = schedule.next_offset(offset + 1) {
 			property_id := order[offset]
 			property_index := int(property_id) - int(first_longhand_property_id())
@@ -12411,7 +12425,7 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 				&& !check_animated_inheritance {
 				if parent := inherited_computed {
 					if voidptr(parent.raw_property_at_index(property_index)) == voidptr(computed_interpolation_initial_value_cache[property_index]) {
-						properties.set_property_inherited(property_id, .yes)
+						properties.inherit_scheduled_property(property_id, property_index)
 						if trace_inherited_defaults { eprintln('Vox CSS: inherited initial') }
 						continue
 					}
@@ -12469,7 +12483,7 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 			}
 
 			if should_inherit && inherited_source_available {
-				properties.set_property_inherited(property_id, .yes)
+				properties.inherit_scheduled_property(property_id, property_index)
 				if src := inherited_computed {
 					if inherited_value := src.property(property_id, .no) {
 						value = inherited_value

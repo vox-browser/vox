@@ -64,33 +64,22 @@ fn test_computed_property_schedule_preserves_dependency_order_and_ignores_revert
 	assert actual == expected
 }
 
-fn test_inherited_initial_schedule_only_removes_unchanged_uncascaded_values() {
-	if use_full_computed_property_order || retain_general_inherited_defaults { return }
-	mut parent := computed_properties_with_initial_values()
-	mut child := computed_properties_with_initial_values()
-	mut cascade := CascadedProperties.new()
-	hidden := dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.hidden)))
-	parent.set_property(.visibility, hidden, .no, .no)
-	center := dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.center)))
-	cascade.set_property(.text_align, center, .no, .author, none, unsafe { nil }, none)
-	original := computed_property_schedule(cascade)
-	mut schedule := original
-	schedule.inherit_initial_values(parent, cascade, mut child)
-	order := computed_interpolation_property_computation_order()
-	mut removed := 0
-	for offset, id in order {
-		eligible := computed_property_order_flags[offset] & computation_reuse_inherited_initial != 0
-			&& id !in [.visibility, .text_align]
-		assert child.is_property_inherited(id) == eligible
-		assert (schedule.next_offset(offset) == offset) == (!eligible && original.next_offset(offset) == offset)
-		if eligible { removed++ }
+fn test_scheduled_inheritance_marks_only_the_selected_bit_and_tracks_observed_writes() {
+	mut style := computed_properties_with_initial_values()
+	mut expected := computed_properties_with_initial_values()
+	for id in computed_interpolation_property_computation_order() {
+		index := int(id) - int(first_longhand_property_id())
+		before := style.mutation_revision()
+		assert expected.mutation_revision() == before
+		style.inherit_scheduled_property(id, index)
+		expected.set_property_inherited(id, .yes)
+		assert style.property_inherited_ == expected.property_inherited_
+		changed := style.mutation_revision()
+		assert changed != before
+		raw := style.computed_property_graph_token_.raw_generation
+		assert raw == expected.computed_property_graph_token_.raw_generation
+		style.inherit_scheduled_property(id, index)
+		assert style.mutation_revision() == changed
+		assert style.computed_property_graph_token_.raw_generation == raw
 	}
-	assert removed > 0
-	mut observed := computed_properties_with_initial_values()
-	revision := observed.mutation_revision()
-	assert revision != 0
-	mut unchanged := original
-	unchanged.inherit_initial_values(parent, cascade, mut observed)
-	assert unchanged.words == original.words
-	assert observed.mutation_revision() == revision
 }

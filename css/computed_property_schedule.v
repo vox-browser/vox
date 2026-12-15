@@ -14,12 +14,6 @@ const computation_with_inherited_value = u8(1 << 3)
 const computation_reuse_inherited_initial = u8(1 << 4)
 const retain_general_inherited_defaults = os.getenv('VOX_RETAIN_GENERAL_INHERITED_DEFAULTS') == '1'
 const trace_inherited_defaults = os.getenv('VOX_TRACE_INHERITED_DEFAULTS') == '1'
-const retain_individual_inherited_defaults = os.getenv('VOX_RETAIN_INDIVIDUAL_INHERITED_DEFAULTS') == '1'
-
-struct InheritedInitialCandidate {
-	index  u16
-	offset u16
-}
 
 struct ComputedPropertySchedule {
 mut:
@@ -30,7 +24,6 @@ __global (
 	default_computed_property_schedule ComputedPropertySchedule
 	computed_property_order_offsets [number_of_longhand_properties]u16
 	computed_property_order_flags [number_of_longhand_properties]u8
-	inherited_initial_candidates = []InheritedInitialCandidate{}
 )
 
 @[inline]
@@ -39,7 +32,6 @@ fn (mut schedule ComputedPropertySchedule) include(offset int) {
 }
 
 fn initialize_computed_property_schedule(order ComputedInterpolationPropertyIDs) {
-	inherited_initial_candidates.clear()
 	for offset, id in order {
 		index := int(id) - int(first_longhand_property_id())
 		computed_property_order_offsets[index] = u16(offset)
@@ -60,30 +52,9 @@ fn initialize_computed_property_schedule(order ComputedInterpolationPropertyIDs)
 			keyword := computed_interpolation_style_value_keyword(initial) or { Keyword.invalid }
 			if keyword !in [.initial, .unset] {
 				flags |= computation_reuse_inherited_initial
-				inherited_initial_candidates << InheritedInitialCandidate{u16(index), u16(offset)}
 			}
 		}
 		computed_property_order_flags[offset] = flags
-	}
-}
-
-// Called only on the fresh initial style before longhand computation.
-// Unchanged inherited values need a dependency bit but no computation.
-// Leave every other scheduled entry in its original dependency order.
-fn (mut schedule ComputedPropertySchedule) inherit_initial_values(parent &ComputedProperties,
-	cascade &CascadedProperties, mut child ComputedProperties) {
-	if child.computed_property_graph_token_ != unsafe { nil }
-		&& child.computed_property_graph_token_.observed { return }
-	for candidate in inherited_initial_candidates {
-		index := int(candidate.index)
-		if cascade.contained_properties_cache_[int(first_longhand_property_id()) + index] != 0
-			|| voidptr(parent.raw_property_at_index(index)) != voidptr(computed_interpolation_initial_value_cache[index]) {
-			continue
-		}
-		child.property_inherited_[index >> 3] |= u8(1) << (index & 7)
-		offset := int(candidate.offset)
-		schedule.words[offset >> 6] &= ~(u64(1) << (offset & 63))
-		if trace_inherited_defaults { eprintln('Vox CSS: scheduled inherited initial') }
 	}
 }
 
