@@ -2001,18 +2001,18 @@ fn test_grid_auto_placement_uses_order_modified_document_order() {
 }
 
 fn test_grid_occupation_uses_distinct_packed_signed_coordinates() {
-	mut occupied := map[u64]bool{}
+	mut occupied := GridOccupancy{bits: true}
 	placement := GridItemPlacement{
 		row: -2
 		column: -3
 		row_span: 2
 		column_span: 2
 	}
-	occupy_grid_area(mut occupied, placement)
-	assert !grid_area_is_free(occupied, -2, -3, 2, 2)
-	assert grid_area_is_free(occupied, -3, -2, 1, 1)
+	occupied.mark(placement)
+	assert !occupied.is_free(-2, -3, 2, 2)
+	assert occupied.is_free(-3, -2, 1, 1)
 	assert grid_cell_key(-1, 0) != grid_cell_key(0, -1)
-	assert occupied.len == 4
+	assert occupied.sparse.len == 4
 }
 
 fn test_grid_dense_auto_placement_backfills_earlier_holes() {

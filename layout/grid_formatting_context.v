@@ -1005,10 +1005,25 @@ fn grid_cell_key(row int, column int) u64 {
 	return (u64(u32(row)) << 32) | u64(u32(column))
 }
 
-fn grid_area_is_free(occupied map[u64]bool, row int, column int, row_span int, column_span int) bool {
+const use_grid_cell_bits = os.getenv('VOX_GRID_CELL_MAP') != '1'
+const trace_grid_cell_bits = os.getenv('VOX_TRACE_GRID_BITS') == '1'
+
+// Most auto-placement probes stay near the explicit grid origin. Keep one
+// word per nearby row, with signed implicit tracks in the sparse map. Choose
+// storage per cell so overlapping rectangles can straddle either boundary.
+struct GridOccupancy {
+	bits bool
+mut:
+	rows [16]u64
+	sparse map[u64]bool
+}
+
+fn (occupied &GridOccupancy) is_free(row int, column int, row_span int, column_span int) bool {
 	for y in row .. row + row_span {
 		for x in column .. column + column_span {
-			if occupied[grid_cell_key(y, x)] {
+			if occupied.bits && u64(y) < 16 && u64(x) < 64 {
+				if occupied.rows[y] & (u64(1) << x) != 0 { return false }
+			} else if occupied.sparse[grid_cell_key(y, x)] {
 				return false
 			}
 		}
@@ -1016,10 +1031,14 @@ fn grid_area_is_free(occupied map[u64]bool, row int, column int, row_span int, c
 	return true
 }
 
-fn occupy_grid_area(mut occupied map[u64]bool, placement GridItemPlacement) {
+fn (mut occupied GridOccupancy) mark(placement GridItemPlacement) {
 	for y in placement.row .. placement.row + placement.row_span {
 		for x in placement.column .. placement.column + placement.column_span {
-			occupied[grid_cell_key(y, x)] = true
+			if occupied.bits && u64(y) < 16 && u64(x) < 64 {
+				occupied.rows[y] |= u64(1) << x
+			} else {
+				occupied.sparse[grid_cell_key(y, x)] = true
+			}
 		}
 	}
 }
@@ -1124,7 +1143,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 	subgridded_rows := if transpose { physical_subgridded_columns } else { physical_subgridded_rows }
 
 	mut placements := []GridItemPlacement{}
-	mut occupied := map[u64]bool{}
+	mut occupied := GridOccupancy{bits: use_grid_cell_bits}
 	items := ordered_grid_items(container)
 	inputs := GridPlacementInputs{container: container, transpose: transpose, column_lines: column_lines,
 		row_lines: row_lines, subgridded_columns: subgridded_columns, subgridded_rows: subgridded_rows}
@@ -1197,7 +1216,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 		clamp_grid_item_placement_to_subgrid(mut placement, explicit_column_count,
 			explicit_row_count, subgridded_columns, subgridded_rows)
 		placements << placement
-		occupy_grid_area(mut occupied, placement)
+		occupied.mark(placement)
 	}
 
 	// Step 2: position items locked to a definite row in the first free column.
@@ -1215,7 +1234,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 			if cursor := row_cursors[row] { if cursor>column { column=cursor } }
 		}
 		for column < column_count
-			&& !grid_area_is_free(occupied, row, column, row_span, column_span) {
+			&& !occupied.is_free(row, column, row_span, column_span) {
 			column++
 		}
 		if column + column_span > column_count {
@@ -1232,7 +1251,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 		clamp_grid_item_placement_to_subgrid(mut placement, explicit_column_count,
 			explicit_row_count, subgridded_columns, subgridded_rows)
 		placements << placement
-		occupy_grid_area(mut occupied, placement)
+		occupied.mark(placement)
 	}
 
 	// Step 4: place every item whose row is still auto-positioned. Row flow
@@ -1262,13 +1281,13 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 				row++
 			}
 			cursor_column = column
-			for !grid_area_is_free(occupied, row, column, row_span, column_span) {
+			for !occupied.is_free(row, column, row_span, column_span) {
 				row++
 			}
 			cursor_row = row
 		} else if auto_flow.row {
 			for column + column_span > column_count
-				|| !grid_area_is_free(occupied, row, column, row_span, column_span) {
+				|| !occupied.is_free(row, column, row_span, column_span) {
 				column++
 				if column >= column_count {
 					column = implicit_minimum_column
@@ -1277,7 +1296,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 			}
 		} else {
 			for row + row_span > row_count
-				|| !grid_area_is_free(occupied, row, column, row_span, column_span) {
+				|| !occupied.is_free(row, column, row_span, column_span) {
 				row++
 				if row >= row_count {
 					row = implicit_minimum_row
@@ -1295,7 +1314,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 		clamp_grid_item_placement_to_subgrid(mut placement, explicit_column_count,
 			explicit_row_count, subgridded_columns, subgridded_rows)
 		placements << placement
-		occupy_grid_area(mut occupied, placement)
+		occupied.mark(placement)
 		// place_item_with_no_declared_position(): the cursor's major-axis
 		// position stays at the item's start line so subsequent items keep
 		// packing into the same row (or column); only the minor-axis position
@@ -1310,6 +1329,9 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 			cursor_column = column
 			cursor_row = row + row_span
 		}
+	}
+	if trace_grid_cell_bits && occupied.rows[0] != 0 {
+		eprintln('Vox grid bits: first row occupied, sparse cells=${occupied.sparse.len}')
 	}
 	mut minimum_column := 0
 	mut minimum_row := 0
