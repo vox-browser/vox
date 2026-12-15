@@ -2,13 +2,17 @@ module main
 
 import os
 
+const collect_empty_edits = os.getenv('VOX_COLLECT_EMPTY_EDITS') == '1'
+const trace_empty_edits = os.getenv('VOX_TRACE_EMPTY_EDITS') == '1'
 const retain_edit_closures = os.getenv('VOX_RETAIN_EDIT_CLOSURES') == '1'
 const edit_flag_diagnostics = os.getenv('VOX_EDIT_FLAG_DIAGNOSTICS') == '1'
 
 // Native reads must replay every pending edit, but an unchanged indexed
 // collection read should not enumerate every facade in the document.
 fn compact_pending_elements_bootstrap() string {
-	return compact_element_content_cache_bootstrap() + r'
+	return compact_element_content_cache_bootstrap() +
+		'const __collectEmptyEdits=${collect_empty_edits},__traceEmptyEdits=${trace_empty_edits};' + r'
+let __emptyEditReads=0;
 const __dirtyElementStates=new Set();
 const __pendingKeys=Object.keys,__pendingAssign=Object.assign,__pendingStringify=JSON.stringify;
 const __pendingSetAdd=Set.prototype.add,__pendingSetDelete=Set.prototype.delete,__pendingSetValues=Set.prototype.values,__pendingSetNext=Object.getPrototypeOf(new Set().values()).next;
@@ -41,6 +45,12 @@ function __pendingElementStates(includeCanvases){
 // completion. Drain it before entering native code: reentrant callbacks then
 // write into a new batch, which an outer completion must never clear.
 function __compactTakePendingDOMState(includeCanvases,includeLogs,force){
+ // A clean query needs no journal. Canvas state can be pending without
+ // a dirty element, and forced task snapshots also carry non-DOM output.
+ if(!__collectEmptyEdits&&!force&&!includeCanvases&&!__compactHasPendingDOMState()){
+  if(__traceEmptyEdits&&++__emptyEditReads%500===0)__state.logs.push("Vox clean DOM reads "+__emptyEditReads);
+  return null;
+ }
  if(includeCanvases)for(const key of __pendingKeys(__canvases)){
   const canvas=__canvases[key];
   if(canvas.context&&canvas.kind==="2d")canvas.state.canvasNative=true;
