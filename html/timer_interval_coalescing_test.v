@@ -75,3 +75,35 @@ fn test_clearing_an_interval_cancels_its_coalesced_queued_firing() {
 	assert !event_loop.task_queue().has_runnable_tasks()
 	assert scope.active_timer_count() == 0
 }
+
+fn test_timer_delivery_retains_queued_id_and_nesting_across_other_registrations() {
+	mut scope := WindowOrWorkerGlobalScopeMixin.create(dom.Origin{}, false, false)
+	defer { scope.clear_map_of_active_timers() }
+	mut event_loop := EventLoop.create(.window)
+	scope.responsible_event_loop_ = event_loop
+	scope.manual_timer_clock_ = 0
+	observation := &IntervalCoalescingObservation{}
+	callback := &dom.CallbackType{
+		call_with_arguments: fn [observation, event_loop] (_ []dom.JSValue) dom.JSValue {
+			mut observed := unsafe { &IntervalCoalescingObservation(observation) }
+			task := event_loop.currently_running_task() or { panic('missing timer task') }
+			observed.calls << f64(task.timer_nesting_level())
+			return dom.js_undefined()
+		}
+	}
+	for level in [u32(0), 2, 6] {
+		mut parent := Task.create(.timer_task, none, fn () {})
+		parent.set_timer_nesting_level(level)
+		event_loop.currently_running_task_ = parent
+		id := scope.set_timeout(timer_callback_handler(callback), 100, [])
+		event_loop.currently_running_task_ = none
+		timer := scope.active_timers_[id] or { panic('missing timeout') }
+		mut clock := timer.clock_ or { panic('missing timer clock') }
+		clock.fire()
+		if level == 2 { scope.clear_timeout(id) }
+	}
+	assert observation.calls.len == 0
+	for _ in 0 .. 3 { event_loop.process() }
+	assert observation.calls == [1.0, 7.0]
+	assert scope.active_timer_count() == 0
+}
