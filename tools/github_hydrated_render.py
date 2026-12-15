@@ -138,7 +138,10 @@ def trial_profile(output):
                 shutil.rmtree(profile)
                 break
             except OSError as error:
-                if error.errno != errno.ENOTEMPTY or attempt == 5:
+                # A rename can also remove a temporary file between the
+                # directory scan and unlink. Keep a missing profile fatal.
+                vanished_entry = error.errno == errno.ENOENT and Path(profile).is_dir()
+                if attempt == 5 or (error.errno != errno.ENOTEMPTY and not vanished_entry):
                     raise
                 time.sleep(0.05 * (2 ** attempt))
 

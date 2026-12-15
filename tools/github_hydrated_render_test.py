@@ -73,9 +73,25 @@ class HydratedRenderTests(unittest.TestCase):
             self.assertEqual(captures, [profile])
             self.assertFalse(Path(profile).exists())
 
+    def test_cache_rename_retries_cleanup_without_recapturing(self):
+        remove = shutil.rmtree
+        with tempfile.TemporaryDirectory() as output:
+            def race(path):
+                cache = Path(path) / 'script.jscc'
+                if not cache.exists():
+                    cache.touch()
+                    raise FileNotFoundError(errno.ENOENT, 'renamed', 'script.jscc.tmp')
+                remove(path)
+
+            with patch.object(render.shutil, 'rmtree', side_effect=race) as cleanup, patch.object(render.time, 'sleep'):
+                with render.trial_profile(output) as profile:
+                    self.assertEqual(cleanup.call_count, 0)
+                self.assertEqual(cleanup.call_count, 2)
+                self.assertFalse(Path(profile).exists())
+
     def test_profile_cleanup_fails_on_persistent_or_unrelated_errors(self):
         with tempfile.TemporaryDirectory() as output:
-            for code, calls in [(errno.ENOTEMPTY, 6), (errno.EACCES, 1)]:
+            for code, calls in [(errno.ENOTEMPTY, 6), (errno.ENOENT, 6), (errno.EACCES, 1)]:
                 with patch.object(render.shutil, 'rmtree', side_effect=OSError(code, 'failure')) as remove, \
                         patch.object(render.time, 'sleep'):
                     with self.assertRaises(OSError):
