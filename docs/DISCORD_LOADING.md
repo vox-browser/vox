@@ -6892,3 +6892,95 @@ default GC. Both passed in both modes with VOX_ARENA_POISON=1 under
 3 GiB guards. Python 3.11 -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py passed 330 tests. Compiler, test,
 driver, browser and guard exits were zero.
+
+## Compiled stylesheet records, December 15
+
+A thread profile and three sample runs on the preceding inline
+benchmark binary showed 71 cache encodes per profiled load and work
+in selector serialization. Commit `3caafca68` zeros alignment padding
+and record space together, remembers the empty string address and
+shares identical selector name spellings. VOX_SCALAR_CSS_RECORDS=1
+restores individual padding appends and ordinary text lookups.
+
+Parallel production receipt `20261215-234807-367026e4`, dirty verified
+head `3caafca68`, inputs
+`39c705d5daa8e494bbd6d4228a62be89219418943898f0f60dc7589f8784910b`,
+Vox `da51b087e84885a8beb28053732e02fa1ec48019b0f23f4622f0129ccd8a28ec`.
+Libraries, Chrome 159.0.8154.6, export, chat and reference crop hashes
+matched the preceding comparison. Guarded Python called prepare,
+identity and capture in tools/measure_discord_chat.py with the bundle
+lease and hashes checked around every launch. Fresh processes, private
+profiles and caches, retained OS caches, offline SOCKS sink, author JS
+disabled, 1280×800 document at 1×. Added compiled_stylesheet_encode
+to THREAD_STAGES in the driver process. Measured inclusive main-thread
+encoding and CSS parsing, process instructions through PNG encoding
+and unprofiled launch to PNG modification in separate runs.
+
+A alternated scalar then batch and batch then Chrome, B reversed.
+C through F repeated the timings with A and B starting orders in turn.
+One-minute load ranges on 18 CPUs were 14.80–16.34, 14.24–19.11,
+16.03–17.78, 13.84–16.03, 12.41–13.84 and 11.57–14.19.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A scalar encode instructions | 109446901, 109924483 | 109685692.0 |
+| A batch encode instructions | 102879146, 104109482 | 103494314.0 |
+| A scalar CSS parse instructions | 816818065, 823396011 | 820107038.0 |
+| A batch CSS parse instructions | 809450533, 828111425 | 818780979.0 |
+| A scalar capture instructions | 8831671459, 8990623776 | 8911147617.5 |
+| A batch capture instructions | 8967265473, 8924625386 | 8945945429.5 |
+| A scalar Vox ms | 949, 1010, 950, 969 | 959.5 |
+| A batch Vox ms | 1031, 1111, 962, 1013 | 1022.0 |
+| A Chrome browser ms | 1184, 807, 819, 797 | 813.0 |
+| A batch browser ms | 938, 1030, 991, 1144 | 1010.5 |
+| B scalar encode instructions | 109914159, 110411542 | 110162850.5 |
+| B batch encode instructions | 102480730, 103068631 | 102774680.5 |
+| B scalar CSS parse instructions | 824648073, 819843255 | 822245664.0 |
+| B batch CSS parse instructions | 809799818, 811497390 | 810648604.0 |
+| B scalar capture instructions | 8847681101, 8816740098 | 8832210599.5 |
+| B batch capture instructions | 8839767955, 8795744475 | 8817756215.0 |
+| B scalar Vox ms | 983, 959, 900, 2530 | 971.0 |
+| B batch Vox ms | 946, 839, 751, 1335 | 892.5 |
+| B Chrome browser ms | 950, 837, 1341, 836 | 893.5 |
+| B batch browser ms | 2043, 1840, 1036, 981 | 1438.0 |
+| C scalar Vox ms | 936, 973, 954, 954 | 954.0 |
+| C batch Vox ms | 948, 890, 951, 946 | 947.0 |
+| C Chrome browser ms | 799, 1036, 777, 715 | 788.0 |
+| C batch browser ms | 961, 1075, 1078, 942 | 1018.0 |
+| D scalar Vox ms | 988, 879, 1124, 1091 | 1039.5 |
+| D batch Vox ms | 976, 883, 1103, 986 | 981.0 |
+| D Chrome browser ms | 822, 906, 826, 810 | 824.0 |
+| D batch browser ms | 926, 991, 959, 953 | 956.0 |
+| E scalar Vox ms | 950, 845, 885, 830 | 865.0 |
+| E batch Vox ms | 963, 915, 818, 709 | 866.5 |
+| E Chrome browser ms | 786, 730, 871, 898 | 828.5 |
+| E batch browser ms | 835, 882, 845, 939 | 863.5 |
+| F scalar Vox ms | 967, 963, 843, 877 | 920.0 |
+| F batch Vox ms | 951, 874, 851, 946 | 910.0 |
+| F Chrome browser ms | 781, 1084, 920, 965 | 942.5 |
+| F batch browser ms | 1075, 2214, 2060, 1483 | 1771.5 |
+
+All four profiles per mode recorded 71 encodes. Median encoding
+instructions fell 6.32% with four paired wins. CSS parsing fell 1.34%.
+Process instructions rose 0.48% by pooled median despite three paired
+wins. Batch won 14/24 unprofiled pairs against scalar, medians 947
+and 954 ms, paired median saving 10 ms. No reliable overall gain.
+Chrome won 21/24 browser pairs, median 831 ms versus Vox 991 ms.
+Chrome counted 723 sheets and 20 message bodies with five PNG hashes.
+All 92 Vox crops matched the fixed reference.
+
+VOX_CSS_CACHE_DIAGNOSTICS=1 showed 71 writes in both diagnostics per
+mode. In the first pair 70 files matched, one had 205 versus zero
+selector entries. Both variants occurred in both modes. Grouping all
+6,532 files by key and selector count yielded 88 groups, each with one
+SHA-256. Of those, 75 spanned both modes covering all 71 keys. An
+additional untimed pair with VOX_SERIAL_PRELOADED_STYLESHEET_SYNTAX=1
+matched all 71 files byte for byte and both reference crops.
+
+V 837e39b -memory-limit 10G -enable-globals -cc clang compiled
+css/compiled_stylesheet_test.v with default GC and separately with
+-prealloc -gc none -d vox_js_heap. Both passed with VOX_ARENA_POISON=1
+under 3 GiB guards in default, scalar and VOX_CSS_CACHE_READ_ONLY=1
+modes. Python 3.11 -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py passed 330 tests. Compiler, test,
+driver, browser and guard exits were zero.
