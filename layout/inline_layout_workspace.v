@@ -8,13 +8,6 @@ import platform
 // shadow content and ordinary breaks can use a closed workspace even when
 // their inputs cannot be retained as a reusable layout-cache entry.
 fn inline_layout_workspace_is_closed(node &Node, root bool) bool {
-	return check_inline_workspace(node, root, false)
-}
-
-// A disposable intrinsic width needs both a closed workspace and independent
-// horizontal sizing. Check both on the same descent. Unstyled descendants
-// read the same computed values as their already checked parent.
-fn check_inline_workspace(node &Node, root bool, check_width bool) bool {
 	if node.is_svg_box() || node.is_replaced_box() || node.is_atomic_inline()
 		|| node.is_floating() || node.is_positioned() || node.is_list_item_box()
 		|| node.is_list_item_marker_box() {
@@ -41,11 +34,8 @@ fn check_inline_workspace(node &Node, root bool, check_width bool) bool {
 			return false
 		}
 	}
-	if check_width && (root || node.has_style()) && !inline_style_allows_width_only(node) {
-		return false
-	}
 	for child in node.children() {
-		if !check_inline_workspace(child, false, check_width) { return false }
+		if !inline_layout_workspace_is_closed(child, false) { return false }
 	}
 	return true
 }
