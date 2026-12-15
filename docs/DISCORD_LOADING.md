@@ -5772,3 +5772,86 @@ resources/tokenized_preloads_test.v. Final runs passed under separate
 with tools and temporary Pillow on PYTHONPATH passed 328 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Final test and guard exits were zero.
+
+## Retained SVG input comparison on the saved Discord chat
+
+Three guarded sample runs (2 seconds at 1 ms starting about 160 ms
+after launch) on parallel Vox
+`fc9dc469712150f10e2b3d5c302c222f733397a0d0e2a6720425e603df43eac7`
+found 23 array access samples under retained SVG input validation during
+grid measurement. The initial sampling wrapper exited 1 before launch
+due to an unsupported Popen argument. The corrected run passed all
+three Vox crop checks. Commit 59455006c checks each pair of list lengths
+once before comparing ordered attributes and child identities.
+VOX_SVG_ITEM_LOOKUPS=1 selects the item lookup control. Both modes
+include c978ee1fc, which invalidates layout on SVG viewport and transform
+edits after a viewBox test exposed stale geometry in both modes.
+
+Production receipt `20261215-164017-b8de2d8c`, parallel, dirty verified
+head `8ff60969e`, inputs
+`ec0c873fc2095074460d7eada81f2fbf909ee445e767b9ee3c590a81f3d286b2`,
+Vox `98f5462a3bb10d60e0b52141e1052e1ea9b93e95f2ddfd5ad72a6f74e057bf6f`.
+The library, Chrome, cached export, HTML and Vox crop hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease, checking inputs around each launch. Fresh processes,
+profiles and browser caches, OS caches retained, offline SOCKS sink,
+author scripts disabled, 1280×800 document at 1×. Times run from launch
+through PNG file modification, including browser setup and encoding.
+A alternated item and paired lookups, then paired and Chrome.
+B reversed both starting orders. Separate diagnostics recorded
+VOX_TRACE_SVG_INPUT_COMPARISON hits and inclusive absolute positioned
+layout instructions. Capture instruction trials disabled stage tracing.
+All timed pairs ran without profiling.
+
+Both paired diagnostics logged 1,166 calls each, both controls zero.
+One-minute load on 18 CPUs during timing ranged from 102.89 to 137.31
+in A and 114.44 to 171.43 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A item absolute layout instructions | 928452980, 923274416 | 925863698.0 |
+| A paired absolute layout instructions | 914049002, 919047159 | 916548080.5 |
+| A item capture instructions | 9012036979, 9117512644, 9106079200, 9154538619 | 9111795922.0 |
+| A paired capture instructions | 9083005855, 9117757581, 9133360188, 9084202202 | 9100979891.5 |
+| A item SVG test ms | 4150, 3705, 3339, 3213, 3020, 3338 | 3338.5 |
+| A paired SVG test ms | 3013, 3859, 2799, 3097, 3481, 2824 | 3055.0 |
+| A Chrome browser test ms | 2501, 2421, 3718, 1815 | 2461.0 |
+| A paired browser test ms | 3467, 3963, 2884, 3414 | 3440.5 |
+| B item absolute layout instructions | 920519313, 919336759 | 919928036.0 |
+| B paired absolute layout instructions | 916739601, 922496183 | 919617892.0 |
+| B item capture instructions | 9127969979, 9169325667, 9175036913, 9098660162 | 9148647823.0 |
+| B paired capture instructions | 9214623891, 9132817072, 9066189375, 9180313441 | 9156565256.5 |
+| B item SVG test ms | 3368, 3470, 3476, 5530, 5737, 5754 | 4503.0 |
+| B paired SVG test ms | 2953, 3248, 3581, 4769, 4772, 6993 | 4175.0 |
+| B Chrome browser test ms | 4370, 2736, 4708, 2894 | 3632.0 |
+| B paired browser test ms | 6332, 6377, 7668, 6331 | 6354.5 |
+
+The median across four absolute layout observations per mode fell
+0.43% (921,896,864.5 to 917,893,380 instructions, ten calls per run).
+Median total capture instructions rose 0.03% across eight pairs.
+Paired lookups won 8/12 timing pairs, with median capture time falling
+from 3473 to 3364.5 ms. Individual changes ranged from 1137 ms faster
+to 1239 ms slower. Given contention and the spread in control timings,
+these observations cannot establish a repeatable end-to-end gain.
+
+Chrome for Testing 159.0.8154.6 won 7/8 pairs. Chrome's median was
+2815 ms and Vox's was 5147 ms. All 60 Vox crops matched the fixed Vox
+reference. Chrome reported 723 sheets and 20 message bodies throughout,
+with three distinct PNG hashes in each group. Browser, driver and guard
+exits were zero. Cross-browser pixel equality and live performance
+remain unverified.
+
+Guarded staged V compiled layout/retained_simple_svg_input_storage_test.v,
+layout/retained_simple_svg_test.v and layout/retained_flow_svg_trees_test.v
+with -memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap
+-cc clang. The initial storage compile exceeded a 3 GiB guard (125,
+child 137). All three suites passed after compilation under the default
+12 GiB guard and execution under 3 GiB with VOX_ARENA_POISON=1 in
+both lookup modes. The flow suite initially failed on SVG text because
+in-place sibling edits skipped the builder. Disabling in-place updates
+confirmed the cause. Commit 68a6aed9c isolates flow validation, which
+also passed with VOX_DISABLE_RETAINED_FLOW_SVG_TREES=1. Guarded Python
+3.11 with tools and temporary Pillow on PYTHONPATH passed 328 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Final test and guard exits were zero.
