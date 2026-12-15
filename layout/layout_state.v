@@ -1730,6 +1730,9 @@ fn (state &LayoutState) subgrid_axis_data(node &NodeWithStyle, columns bool) ?Gr
 	return if columns { data.columns } else { data.rows }
 }
 
+const clone_empty_measurement_lines = os.getenv('VOX_CLONE_EMPTY_MEASUREMENT_LINES') == '1'
+const trace_empty_measurement_lines = os.getenv('VOX_TRACE_EMPTY_MEASUREMENT_LINES') == '1'
+
 // LayoutState::populate_node_from(). Intrinsic sizing and partial subtree
 // layout need the already-resolved geometry of an ancestor without making
 // that ancestor part of the throwaway subtree. Keep the copied node and box
@@ -1741,10 +1744,16 @@ pub fn (mut state LayoutState) populate_node_from(mut source LayoutState, node &
 	}
 	mut source_values := source.get(node)
 	mut values := state.used_values_store.allocate_with_source(index, source_values)
-	values.line_boxes = if source_values.line_boxes_are_shared_ {
-		copy_retained_inline_lines(source_values.line_boxes)
-	} else {
-		source_values.line_boxes.clone()
+	// allocate_populated initializes an independent empty array even when
+	// reusing a slot. Preserve reserved capacity and detach retained lines.
+	if source_values.line_boxes.cap != 0 || clone_empty_measurement_lines {
+		values.line_boxes = if source_values.line_boxes_are_shared_ {
+			copy_retained_inline_lines(source_values.line_boxes)
+		} else {
+			source_values.line_boxes.clone()
+		}
+	} else if trace_empty_measurement_lines {
+		eprintln('Vox layout: skipped empty line clone')
 	}
 	values.containing_line_box_fragment = source_values.containing_line_box_fragment
 	if source_values.inline_end_static_position_snapshot_ != unsafe { nil } {
