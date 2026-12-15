@@ -5303,3 +5303,71 @@ passed in both modes with VOX_ARENA_POISON=1. Guarded Python 3.11
 with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Short custom property tokens, December 15
+
+An initial guarded --profile-thread run on the HTML hint build recorded
+480,330,548 main-thread instructions in 3142 declaration input intervals.
+Commit `58803be1a` extends the existing deferred block index to nonempty
+values under eight bytes. Each separate VOX_CUSTOM_TOKEN_BUFFER_DIAGNOSTICS=1
+run confirmed 180 avoided tokenizations with reuse and zero with
+VOX_RETOKENIZE_SHORT_CUSTOM_VALUES=1. Only identical source spellings
+share scratch components. CSSOM exports still own independent tokens.
+
+Parallel production receipt `20261215-130854-7f04af57`, dirty verified
+head `ca7a4a891`, inputs
+`dec9bddbdef73582e4fc7b5ee854fb4146eecc51a4c52277e44cb45bd0020cfb`,
+Vox `92d27d34ada8da549826bfbd3e6ddcf689873a9329e959ffab190c304b2af019`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Inputs matched before and after each launch. Fresh
+processes, profiles and browser caches, retained OS caches, offline
+SOCKS sink, author JavaScript off, 1280×800 document at 1×. A alternated
+retokenization and reuse, then reuse and Chrome. B reversed both starting
+orders. One-minute load on 18 CPUs during timing ranged 147.76–191.99
+in A and 120.71–151.68 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A retokenize declaration input instructions | 485588919, 480610195 | 483099557.0 |
+| A reuse declaration input instructions | 481885097, 542969632 | 512427364.5 |
+| A retokenize capture instructions | 13967509079, 13869796524 | 13918652801.5 |
+| A reuse capture instructions | 13839848690, 13846113066 | 13842980878.0 |
+| A retokenize token test ms | 8380, 7498, 7014, 7818, 6580, 7124 | 7311.0 |
+| A reuse token test ms | 8353, 8345, 8181, 6537, 6540, 7376 | 7778.5 |
+| A Chrome browser test ms | 5514, 4824, 4799, 5790 | 5169.0 |
+| A reuse browser test ms | 6642, 7087, 5636, 5574 | 6139.0 |
+| B retokenize declaration input instructions | 491197257, 485023598 | 488110427.5 |
+| B reuse declaration input instructions | 480813332, 511271583 | 496042457.5 |
+| B retokenize capture instructions | 14109083288, 13852238956 | 13980661122.0 |
+| B reuse capture instructions | 13844712085, 13829162094 | 13836937089.5 |
+| B retokenize token test ms | 6216, 6259, 8954, 8996, 7050, 7868 | 7459.0 |
+| B reuse token test ms | 5909, 7805, 7082, 6979, 8527, 7745 | 7413.5 |
+| B Chrome browser test ms | 5898, 5799, 2254, 2735 | 4267.0 |
+| B reuse browser test ms | 8498, 8596, 3728, 4920 | 6709.0 |
+
+Each profile covered 3142 declaration input intervals. Median instructions
+there rose 2.32% with two wins in four pairs. Process instructions through
+capture fell in all four pairs with a 0.55% lower median. Retained for the
+confirmed reduction in repeated parsing. The profiles cannot attribute
+the full process difference to the change.
+
+Unprofiled launch through PNG write took 7560.5 ms median with reuse
+versus 7311 ms retokenizing. Reuse won 7/12 pairs with a median paired
+saving of 33.5 ms. Results ranged from 2017 ms faster to 1546 ms slower.
+Under this contention there is no demonstrated launch speedup.
+
+Chrome for Testing 159.0.8154.6 won 7/8 pairs at 5169 ms median versus
+6139 ms for Vox. Chrome reported 723 sheets and 20 message bodies throughout
+with four distinct PNGs in A and three in B. All 44 Vox crops matched
+the Vox reference. Browser, driver and guard exits were zero. These
+results cover only the static saved chat.
+
+Guarded staged V compiled css/borrowed_token_spelling_test.v with
+-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap
+-cc clang -o Build/dsc1240/current_test. Separate guarded execution
+passed in both modes with VOX_ARENA_POISON=1. Guarded Python 3.11
+with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
