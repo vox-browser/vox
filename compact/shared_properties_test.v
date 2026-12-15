@@ -301,3 +301,31 @@ console.log("hidden passed");
 '], runtime, mut messages)
 	assert messages == ['hidden passed'], messages.join('\n')
 }
+
+fn test_compact_element_literal_keeps_prototypes_and_owner_bound_insertions() {
+	mut document := shared_properties_document('<!doctype html><div id="host"></div><svg id="drawing"></svg>')!
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		retire_shared_properties_document(mut document)
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const span=document.createElement("span"), bold=document.createElement("b");
+for(const element of [host,drawing,span,bold]){
+ if(Object.hasOwn(element,"__proto__")||!(element instanceof Element))throw Error("prototype");
+ const keys=Object.keys(element);
+ if(keys.indexOf("insertBefore")!==keys.indexOf("appendChild")+1)throw Error("order");
+ for(const [name,arity] of [["appendChild",1],["insertBefore",2]]){
+  const d=Object.getOwnPropertyDescriptor(element,name);
+  if(!d.writable||!d.enumerable||!d.configurable||d.value.length!==arity||d.value.name!=="")throw Error("descriptor "+name);
+ }
+}
+if(!(host instanceof HTMLDivElement)||!(drawing instanceof SVGElement)||!(span instanceof HTMLSpanElement))throw Error("interface");
+const append=host.appendChild,insert=host.insertBefore;
+if(append(span)!==span||insert(bold,span)!==bold)throw Error("return");
+globalThis.ordered=host.firstChild===bold&&bold.nextSibling===span&&host.lastChild===span;
+'], runtime, mut messages)
+	assert messages == []string{}
+	assert runtime.evaluate_host('ordered')! == 'true'
+}
