@@ -119,7 +119,10 @@ fn mix_optional_pixels(hash u64, value ?CSSPixels) u64 {
 fn mix_replaced_natural_size(hash u64, node &Node) u64 {
 	if !node.is_replaced_box() { return hash }
 	box := node.as_box() or { return hash }
-	size := box.natural_size()
+	return mix_replaced_size_snapshot(hash, node, box.natural_size())
+}
+
+fn mix_replaced_size_snapshot(hash u64, node &Node, size &css.SizeWithAspectRatio) u64 {
 	mut result := mix_optional_pixels(mix_optional_pixels(mix_signature(hash, u64(voidptr(node))),
 		size.width), size.height)
 	if ratio := size.aspect_ratio {

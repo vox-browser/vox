@@ -163,6 +163,24 @@ fn note_incremental_layout_origin(mut state LayoutState, node &Node) {
 	state.layout_invalidation_origins_ << unsafe { &Node(node) }
 }
 
+const reread_natural_size = os.getenv('VOX_REREAD_NATURAL_SIZE') == '1'
+const trace_natural_size_snapshot = os.getenv('VOX_TRACE_NATURAL_SIZE_SNAPSHOT') == '1'
+
+// Use the same live dimensions for the per-node and whole-pass hashes.
+// Never retain this snapshot across passes, even for an unchanged tree.
+fn replaced_size_signatures(node &Node, hash u64) (u64, u64) {
+	if reread_natural_size {
+		return replaced_size_hash(node), mix_replaced_natural_size(hash, node)
+	}
+	seed := u64(0xcbf29ce484222325)
+	box := node.as_box() or { return seed, hash }
+	size := box.natural_size()
+	if trace_natural_size_snapshot {
+		eprintln('Vox shared natural size')
+	}
+	return mix_replaced_size_snapshot(seed, node, size), mix_replaced_size_snapshot(hash, node, size)
+}
+
 // ImagePaintable::reset_for_relayout() for every image, with each replaced
 // box's natural-size signature and their combination for this pass. Natural
 // sizes are read during layout rather than invalidated through layout nodes.
@@ -177,14 +195,14 @@ fn reset_images_and_sign_replaced_sizes_by_node(node &Node, hash u64, mut sizes 
 	}
 	mut result := hash
 	if node.is_replaced_box() {
-		own := replaced_size_hash(node)
+		own, combined := replaced_size_signatures(node, hash)
 		if styled := node.as_node_with_style() {
 			sizes[styled.layout_index()] = ReplacedSizeEntry{
 				node: node
 				hash: own
 			}
 		}
-		result = mix_replaced_natural_size(result, node)
+		result = combined
 	}
 	for child in node.children() {
 		result = reset_images_and_sign_replaced_sizes_by_node(child, result, mut sizes, mut geometries)

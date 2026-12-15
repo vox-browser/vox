@@ -1,5 +1,7 @@
 module layout
 
+import css
+import dom
 import html
 
 fn test_layout_input_snapshot_preserves_previous_container_sizes_and_replaced_boxes() {
@@ -27,4 +29,30 @@ fn test_layout_input_snapshot_preserves_previous_container_sizes_and_replaced_bo
 	assert pending.len == 2
 	pending_photo := pending[u64(voidptr(photo))] or { panic('pending image') }
 	assert !pending_photo.has_geometry
+}
+
+fn test_layout_input_signatures_refresh_video_metadata_with_distinct_seeds() {
+	document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	element := document.create_element_ns('http://www.w3.org/1999/xhtml', 'video')!
+	mut model := html.html_video_element_model_for_dom_element(unsafe { &dom.HTMLVideoElement(element) })
+	mut media := model.media
+	media.set_ready_state(.have_metadata)
+	box := VideoBox.new(document, element, css.ComputedProperties.new())
+	node := unsafe { &Node(box) }
+	mut sizes := map[u32]ReplacedSizeEntry{}
+	mut geometries := map[u64]SizeQueryContainerGeometry{}
+	mut previous := u64(0)
+	for width in [u32(640), 800, 640] {
+		model.set_video_dimensions(width, 360)
+		seed := u64(12345)
+		combined := reset_images_and_sign_replaced_sizes_by_node(node, seed, mut sizes, mut geometries)
+		assert combined == mix_replaced_natural_size(seed, node)
+		assert combined != previous
+		previous = combined
+		assert sizes.len == 1
+		entry := sizes[box.layout_index()] or { panic('missing video') }
+		assert entry.hash == replaced_size_hash(node)
+		assert entry.hash != combined
+	}
 }
