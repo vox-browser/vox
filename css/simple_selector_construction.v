@@ -4,6 +4,8 @@ import os
 
 const disable_selector_chains = os.getenv('VOX_DISABLE_SELECTOR_CHAINS') != ''
 const disable_simple_selector_construction = os.getenv('VOX_DISABLE_SIMPLE_SELECTOR_CONSTRUCTION') != ''
+const repeat_selector_name_copy = os.getenv('VOX_REPEAT_SELECTOR_NAME_COPY') == '1'
+const trace_selector_name_copies = os.getenv('VOX_TRACE_SELECTOR_NAME_COPIES') == '1'
 
 fn selector_ascii_name_start(byte u8) bool {
 	return (byte >= `a` && byte <= `z`) || (byte >= `A` && byte <= `Z`) || byte in [u8(`-`), `_`]
@@ -63,7 +65,13 @@ fn simple_owned_selector(input string) ?Selector {
 	for g in 0 .. group + 1 {
 		mut simple := []SimpleSelector{cap: boundaries[g] - start}
 		for index in start .. boundaries[g] {
-			name := SelectorName.new(text[starts[index]..ends[index]].clone())
+			// A string slice owns its bytes, including a full-span tag name.
+			// The selector input itself may be a temporary serialization buffer.
+			spelling := text[starts[index]..ends[index]]
+			name := SelectorName.new(if repeat_selector_name_copy { spelling.clone() } else { spelling })
+			if trace_selector_name_copies && !repeat_selector_name_copy {
+				eprintln('Vox selector: reused owned name')
+			}
 			if kinds[index] == .tag_name {
 				specificity++
 				simple << SimpleSelector.with_qualified_name(.tag_name, SelectorQualifiedName{name:name})

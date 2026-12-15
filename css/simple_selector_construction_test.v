@@ -2,6 +2,25 @@ module css
 
 import dom
 
+fn test_simple_selector_names_survive_reuse_of_the_prelude_buffer() {
+	for source in ['Article', '.Item', '#Main', 'Article#Main.Item > .Child'] {
+		mut buffer := [64]u8{}
+		for i, byte in source { buffer[i] = byte }
+		input := unsafe { (&buffer[0]).vstring_with_len(source.len) }
+		selector := simple_owned_selector(input) or { panic(source) }
+		for i in 0 .. source.len { buffer[i] = `x` }
+		assert selector.text() == source
+		assert selector.serialize() == selector_from_text_impl(source).serialize()
+		for compound in selector.compound_selectors() {
+			for simple in compound.simple_selectors {
+				name := if simple.type_ == .tag_name { simple.qualified_name().name } else { simple.name() }
+				assert name.name.len > 0 && source.contains(name.name)
+				assert name.lowercase_name == name.name.to_lower()
+			}
+		}
+	}
+}
+
 fn test_simple_selector_constructor_matches_full_parser_metadata_and_matching() {
 	document := dom.Document.create(dom.url_about_blank())
 	defer { document.finalize() }
