@@ -13,9 +13,18 @@ static CTFontRef counted_copy(CTFontRef font, CGFloat size, const CGAffineTransf
     atomic_fetch_add(&exact_copies, 1);
     return CTFontCreateCopyWithAttributes(font, size, matrix, attributes);
 }
+static int advance_calls;
+static double counted_advances(CTFontRef font, CTFontOrientation orientation,
+    const CGGlyph* glyphs, CGSize* advances, CFIndex count) {
+    ++advance_calls;
+    return CTFontGetAdvancesForGlyphs(font, orientation, glyphs, advances, count);
+}
+
+#define CTFontGetAdvancesForGlyphs counted_advances
 #define CTFontCreateCopyWithAttributes counted_copy
 #include "../glyph_coretext.h"
 #undef CTFontCreateCopyWithAttributes
+#undef CTFontGetAdvancesForGlyphs
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "line %d: %s\n", __LINE__, #test); return 1; } } while (0)
 
@@ -31,6 +40,37 @@ static int expected_width(const char* path, float size, CGGlyph glyph, float* wi
     CFRelease(copy);
     *width = (float)advance.width;
     return 1;
+}
+
+static int check_run_widths(const char* key) {
+    // Mix spaces, repeated letters and the missing glyph across chunk boundaries.
+    CTFontRef font = cpuraster_ct_exact_strike_for_face(key, 0, 13.375f);
+    CHECK(font);
+    UniChar text[] = {'A', ' ', 'V', 'i', 'i', 'W'};
+    CGGlyph ids[6], glyphs[137];
+    float expected[137], actual[138];
+    CHECK(CTFontGetGlyphsForCharacters(font, text, ids, 6));
+    for (int i = 0; i < 137; ++i) {
+        glyphs[i] = i % 7 == 6 ? 0 : ids[i % 7];
+        CGSize value;
+        CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs + i, &value, 1);
+        expected[i] = (float)value.width;
+    }
+    CFRelease(font);
+    const int lengths[] = {1, 2, 63, 64, 65, 128, 137};
+    for (int scalar = 0; scalar <= 1; ++scalar) {
+        setenv("VOX_SCALAR_GLYPH_ADVANCES", scalar ? "1" : "", 1);
+        for (size_t i = 0; i < sizeof(lengths) / sizeof(*lengths); ++i) {
+            int n = lengths[i];
+            actual[n] = -1;
+            advance_calls = 0;
+            CHECK(cpuraster_ct_advances(key, 0, 13.375f, glyphs, n, actual));
+            CHECK(advance_calls == (scalar ? n : (n + 63) / 64));
+            CHECK(!memcmp(expected, actual, n * sizeof(float)) && actual[n] == -1);
+        }
+    }
+    unsetenv("VOX_SCALAR_GLYPH_ADVANCES");
+    return 0;
 }
 
 int main(int argc, char** argv) {
@@ -62,6 +102,9 @@ int main(int argc, char** argv) {
     CHECK(expected_width(key, 16, glyph, &expected) && expected == first);
     CHECK(cpuraster_ct_advances(key, 0, 24, glyphs, 1, &larger));
     CHECK(expected_width(key, 24, glyph, &expected) && expected == larger && larger > first);
+
+    CHECK(check_run_widths(key) == 0);
+    CHECK(check_run_widths(path) == 0);
 
     // Only a stable revision may be reused. Work with disposable copies.
     const char* file = argv[2];

@@ -489,10 +489,20 @@ static int cpuraster_ct_advances(const char* path, int index, float size,
     if (!glyphs || !widths || count <= 0 || !(size > 0) || !path) return 0;
     CTFontRef font = cpuraster_ct_exact_strike_for_face(path, index, size);
     if (!font) return 0;
-    for (int i = 0; i < count; ++i) {
-        CGSize advance;
-        CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs + i, &advance, 1);
-        widths[i] = (float)advance.width;
+    // CoreText returns each nominal advance in glyph order. Keep scratch
+    // bounded even for long runs and leave kerning to HarfBuzz.
+    enum { batch_size = 64 };
+    CGSize advances[batch_size];
+    const char* scalar = getenv("VOX_SCALAR_GLYPH_ADVANCES");
+    int limit = scalar && *scalar ? 1 : batch_size;
+    if (limit > 1 && count > 1 && getenv("VOX_GLYPH_BATCH_DIAGNOSTICS"))
+        fprintf(stderr, "Vox glyph batch count=%d\n", count);
+    for (int start = 0; start < count;) {
+        int n = count - start < limit ? count - start : limit;
+        CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs + start, advances, n);
+        for (int i = 0; i < n; ++i)
+            widths[start + i] = (float)advances[i].width;
+        start += n;
     }
     CFRelease(font);
     return 1;
