@@ -4183,3 +4183,74 @@ withdrawal. The experimental single_px_calc also passed default GC.
 With temporary Pillow 13 and tools on PYTHONPATH, python3.11 -m unittest
 tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
 passed all 324 tests. Final checks and guards exited zero.
+
+## API path filtering and cookie survey, December 15
+
+`ea99db551` requires a root API path for Discord telemetry and sponsored
+quest rules. A pathless host followed by a query or fragment containing
+/api/science no longer triggers the rule. The matcher also handles www,
+canary and ptb on discordapp.com. `d88bd038a` rejects ordinary identities
+before the 36 fixed patterns and token tests when none of their required
+stems occurs. Vendor and semantic-dialog checks remain independent.
+
+A fresh public https://discord.com/ run with VOX_PROXY from the SOCKS5
+environment, private profile and cache, default JavaScript, VOX_ADBLOCK_LOG,
+VOX_TRACE_CAPTURE_READINESS, LADYBIRD_DEBUG_TIMING and a two-second delay
+reached ready. The 1280×884 window PNG showed the headline, artwork,
+navigation, login and both main buttons, plus an unhandled promise
+rejection reporting a terminated request. Browser and guard exited zero,
+30.53 s launch through exit. Of 704 logged checks, five blocked (two each
+for GTM and OtAutoBlock, one for /api/v9/track/ott), zero engine errors.
+Checks can repeat. This does not establish signed-in behavior, complete
+tracker coverage or the cause of the rejection.
+
+Live and offline runs used parallel receipt `20261215-070221-2414b5ba`,
+dirty verified head `d88bd038a`, executable
+`263060932b790a840ed86b69af26147b8162d6b270b184fd6d3630131275abac`,
+inputs `bc910e39d7590f1e392ce32e259066d3ce061b7767f46b6c4d6f9b4d1322bb51`.
+Library, Chrome, chat, export and crop hashes match the oversized cache
+copy section. Guarded Python used tools/measure_discord_chat.py prepare,
+identity and capture under the bundle lease, checking hashes around
+each launch. Same offline SOCKS sink, 1280×800 document, scripts off,
+fresh profiles/caches and retained OS caches. Full scan set
+VOX_FULL_COOKIE_IDENTITY_SCAN=1. Separate profiles added
+cookie_banner_survey to PROFILE_STAGES. Alternating pairs started
+with full against default and default against Chrome in A, reversed
+in B. One-minute load on 18 CPUs ranged 13.43–21.21 and 26.54–42.29.
+
+| Cohort and metric | Samples per mode in launch order | Median |
+| --- | --- | ---: |
+| A full process instructions | 9328235478, 9283840955, 9314194953, 9214772336 | 9299017954.0 |
+| A default process instructions | 9395295974, 9173032605, 9262502759, 9283739605 | 9273121182.0 |
+| A full survey instructions | 16673953, 16614262, 16592041, 16595146 | 16604704.0 |
+| A default survey instructions | 9496228, 9459727, 9457377, 9504432 | 9477977.5 |
+| A full scan test ms | 1060, 1180, 1314, 1136, 1193, 1262, 1369, 1230, 1081, 1029, 975, 1055 | 1158.0 |
+| A default scan test ms | 1175, 2158, 1318, 1273, 1163, 1201, 1361, 1180, 1169, 1023, 1235, 1041 | 1190.5 |
+| A default browser test ms | 1063, 1179, 1142, 1975, 1952, 1158, 1293, 1656 | 1236.0 |
+| A chrome browser test ms | 1504, 1070, 1041, 989, 1101, 903, 1355, 1411 | 1085.5 |
+| B full process instructions | 9201692066, 9292755875, 9292140962, 9360350055 | 9292448418.5 |
+| B default process instructions | 9341617010, 9185941574, 9324044268, 9388466088 | 9332830639.0 |
+| B full survey instructions | 16834519, 17112713, 16636282, 16751768 | 16793143.5 |
+| B default survey instructions | 10057181, 9712929, 10103856, 9976667 | 10016924.0 |
+| B full scan test ms | 1671, 1746, 1805, 2229, 1913, 2254, 1291, 1145, 1230, 1149, 1188, 1511 | 1591.0 |
+| B default scan test ms | 2102, 1467, 1557, 2304, 1493, 2080, 1501, 1054, 1055, 1076, 1067, 1713 | 1497.0 |
+| B default browser test ms | 1168, 1012, 1725, 1907, 1045, 1027, 1068, 979 | 1056.5 |
+| B chrome browser test ms | 967, 821, 1048, 1460, 930, 965, 935, 909 | 950.0 |
+
+Survey instructions fell in all eight pairs, median paired reduction
+7,112,689. Process instructions rose in five pairs. Default won 14/24
+launch-to-PNG pairs, median paired saving 11 ms but pooled medians
+1254 vs 1230 ms and worst loss 978 ms. No overall speedup established.
+Chrome for Testing 159.0.8154.6 won 14/16, pooled medians 1015 vs
+1163 ms. All 84 Vox crops matched the earlier reference. Chrome counted
+723 sheets and 20 message bodies throughout, three PNG hashes per cohort.
+Browser, driver and guard exits were zero.
+
+Guarded V 837e39b with -memory-limit 10G -enable-globals passed
+adblock/discord_test.v with default GC (TCC fell back) and -cc clang
+-gc none. VOX_CHROME_TEST_FILE=blocking/cookie_blocker_test.v with
+sh tools/test_address_bar.sh -b c -memory-limit 10G -cc clang -gc none -w
+and a job-local output built the 15 tests. Separate 3 GiB runs passed
+both modes. With tools and temporary Pillow on PYTHONPATH, python3.11
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed all 324 tests. Checks and guards exited zero.
