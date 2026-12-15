@@ -4441,3 +4441,67 @@ and css/preloaded_stylesheet_syntax_test.v at the new threshold. With
 tools and temporary Pillow on PYTHONPATH, python3.11 -m unittest
 tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
 passed all 325 tests. Test and guard exits were zero.
+
+## Two local stylesheet workers, December 15 (withdrawn)
+
+`2bd898ceb` split the four outstanding jobs between two FIFO queues for
+large local batches. `ce32a3e57` restored one worker and retained the
+194-link order and replacement regression. The second worker reduced
+installer waits but lost 32 of 60 launch pairs. Pooled medians favored two
+workers (944 vs 970.5 ms), while the paired median was 3 ms slower and
+the mean was 31 ms slower. Changes ranged from 227 ms faster to 765 ms
+slower. The extra worker did not deliver a consistent launch improvement.
+
+Parallel production receipt `20261215-075621-5c893af3`, dirty verified
+head `73a3fca42`, inputs
+`20a3ca46aa8ce24401d894412bb11026612d4820a210dc168ff9f421d4a1ace2`,
+Vox `ecd37732b7bb99518ceeca989e7550ffbcea74961bca628b0808c22b4a93b1f6`.
+Libraries, Chrome, export, HTML and RGBA hashes match the oversized cache
+copy section. Guarded Python called prepare, identity and capture from
+tools/measure_discord_chat.py under the bundle lease, checking identity
+around each launch. Same binary with VOX_SINGLE_LOCAL_SHEET_WORKER=1
+for control. Fresh profiles, browser processes and caches, OS caches
+retained, offline SOCKS sink, JavaScript disabled, 1280×800 at 1×.
+Measured launch through PNG write. A alternated starting with control
+and then Vox against Chrome. B reversed both. After mixed timings C
+added 36 worker pairs starting with two workers. One-minute load on
+18 CPUs ranged 12.43–14.88, 12.86–15.67 and 11.95–18.81 respectively
+during timing runs.
+
+Separate VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS=1 runs showed
+355 jobs and zero installer claims throughout. Waits in µs for one/two
+workers were 13971/6977 in A, 15327/7508 in B and 17453/8805,
+18087/9278, 15173/7504, 13832/8233 in C. Separate main-thread profiles
+covered 728 CSS parsing intervals each. Across all 16 profiles median
+inclusive style construction cost was 4.805 billion instructions and CSS
+parsing cost 832 million. These counts exclude worker threads.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A one worker CSS instructions | 824018190, 827626001, 840764218, 838268484 | 832947242.5 |
+| A two workers CSS instructions | 825988087, 837238678, 830312445, 842854670 | 833775561.5 |
+| A one worker launch ms | 922, 950, 1029, 999, 966, 995, 962, 838, 865, 886, 892, 875 | 936.0 |
+| A two workers launch ms | 936, 913, 1201, 1052, 988, 1010, 944, 890, 874, 904, 939, 917 | 937.5 |
+| A Chrome browser test ms | 1138, 760, 687, 713, 734, 750, 800, 786 | 755.0 |
+| A two workers browser test ms | 843, 897, 825, 856, 843, 922, 994, 934 | 876.5 |
+| B one worker CSS instructions | 832985406, 823131565, 959178309, 1070846244 | 896081857.5 |
+| B two workers CSS instructions | 838563401, 827746433, 828873162, 829285167 | 829079164.5 |
+| B one worker launch ms | 975, 1108, 1038, 1087, 1032, 985, 957, 882, 1055, 977, 988, 918 | 986.5 |
+| B two workers launch ms | 935, 1092, 1036, 1099, 1130, 979, 904, 941, 1023, 938, 944, 905 | 961.5 |
+| B Chrome browser test ms | 744, 746, 728, 683, 747, 941, 837, 718 | 745.0 |
+| B two workers browser test ms | 829, 802, 824, 837, 1290, 1617, 976, 920 | 878.5 |
+| C one worker launch ms | 947, 857, 913, 903, 900, 829, 885, 994, 1041, 1022, 929, 874, 864, 883, 971, 996, 1088, 1009, 858, 850, 968, 1000, 833, 933, 1323, 1197, 1336, 1268, 1265, 1266, 1165, 1189, 1318, 1261, 970, 837 | 970.5 |
+| C two workers launch ms | 951, 860, 911, 925, 975, 830, 854, 1759, 1721, 1010, 932, 817, 910, 848, 891, 990, 1041, 922, 839, 853, 891, 887, 863, 1006, 1512, 1171, 1197, 1295, 1341, 1229, 1186, 1261, 1432, 1034, 1323, 823 | 963.0 |
+
+Chrome for Testing 159.0.8154.6 won 15/16 against the experimental
+two-worker build, median 746.5 vs 876.5 ms. Chrome counted 723 sheets
+and 20 message bodies in each trial with three PNG hashes in A and
+four in B. All 164 Vox document crops matched the Vox reference.
+This comparison covers the saved chat only. All browser, driver and
+guard exits were zero.
+
+Guarded V tests used the staged compiler and flags from the preceding
+section. local_stylesheet_preparation_test.v passed with one worker,
+two workers, forced queue waits and after restoration.
+preloaded_stylesheet_syntax_test.v and the same 325 Python benchmark
+tests passed. Test and guard exits were zero.
