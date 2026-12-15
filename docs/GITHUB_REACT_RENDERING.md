@@ -4431,3 +4431,103 @@ passed 8/11 smoke checks with driver and guard exit 1. Differences
 remained 6106 pixels for inline-node, 2345 for ordered-list and 9976
 for text-decorations. Local records are in
 `docs/performance/github-libjs-20261215-0614{,-pair,-restored}.json`.
+
+## Direct LibJS string storage, 2026-12-15
+
+`e49841f27` decodes UTF-8 into owned UTF-16 storage, avoiding the
+growable array header for immutable strings. Both paths share a decoder
+and use V's rune conversion for malformed input. The new regression
+mutates the original bytes after conversion and compares decoded units
+including embedded NULs, supplementary characters, group boundaries
+and malformed input.
+
+V 0.5.3 `837e39b` built `libjs/unicode_source_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"` under default GC,
+`-gc none` and `-prealloc -gc none`. Both values of
+`VOX_LIBJS_DIRECT_UTF16_STORAGE` passed all three builds with zero
+compiler, runtime and guard exits. The guarded
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+returned 1 with 99/100 exact matches. The existing classes.js constructor
+dump still omits uses-this-from-environment.
+
+Parallel production `039a16dc986a8f66` used 33 `-prod` units and dirty
+inputs `55daedcb811bea26` verified at `e49841f27`. The leased bundle,
+native libraries, drivers, references and 161 unique bodies from
+manifest `d420582bd13144bc` were pinned. Separate diagnostics ran
+LibJS generations 1107 and 1062 without a JavaScriptCore context or
+native cache hits. Three traced direct loads each reached the 110,000
+decode marker. Array controls never reported direct decodes.
+
+`tools/measure_load_parallelism.py --js-engine libjs --windowed
+--screenshot-scale 2 --repeat 7` compared fresh launches through PNG
+at 1024×768 with 33 populated rows and Sponsor readiness. The runs used
+private profiles and HTTP caches and retained OS caches. Direct ran
+first on odd pairs. Array controls used `VOX_LIBJS_DIRECT_UTF16_STORAGE=0`.
+
+| Storage | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Direct | 2865, 2912, 2967, 2784, 2317, 2988, 3160 | 30811435786, 30454626818, 31220837428, 30858774490, 30654412521, 30840394722, 31519466785 |
+| Array | 2870, 3050, 2831, 2785, 2599, 2554, 2889 | 31060813566, 30761603456, 30800414467, 31043568895, 31085094356, 30876338439, 30884093142 |
+
+Direct took longer and used more instructions in pairs 3 and 7.
+Pair 6 also took longer. Median time rose from 2831 to 2912 ms while
+observed instructions fell from 30,884,093,142 to 30,840,394,722.
+Median peak footprint rose from 942 to 951 MiB. Load was 16.0–19.5
+on 18 CPUs. The last direct load replayed 161 requests and all others
+159. All 14 PNGs and six diagnostic PNGs matched `f8113a9e15ab444a`.
+All browsers, drivers and guards exited zero.
+
+Because elapsed time and instructions moved in opposite directions,
+a second run used `--repeat 14` with the array first on odd pairs.
+The driver applied `--env VOX_LIBJS_DIRECT_UTF16_STORAGE=0` and
+`--control-env VOX_LIBJS_DIRECT_UTF16_STORAGE=1` in that order. The
+last assignment selects direct storage for the second variant.
+
+| Storage | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Direct | 2579, 2479, 2771, 2445, 2800, 2469, 2280, 2438, 2305, 2839, 3210, 3143, 3203, 3039 | 30619996912, 30847520089, 30708676393, 31228575992, 30999163250, 31184430385, 30970278777, 30912385509, 30910553690, 31162487091, 31359688988, 30795919686, 31408623730, 31187226784 |
+| Array | 2546, 2746, 2719, 2252, 2655, 2311, 2506, 2499, 2653, 3915, 3192, 3226, 3112, 2545 | 31757109215, 31201417971, 31360999351, 31081293882, 31208752421, 30749109890, 31011688302, 31185379626, 31206970192, 32997211242, 31099642722, 31086805184, 31306919355, 31123654938 |
+
+The second run had load 11.9–16.7. Array trial 10 replayed 161 requests
+and the others 159. All 28 PNGs matched the same hash and all exits
+were zero. Median elapsed time was 2675 vs 2654 ms for direct vs array,
+median process CPU time 3573 vs 3612 ms and median peak footprint 949
+vs 955 MiB. Direct took longer in pairs 1, 3–6, 11, 13 and 14. It used
+more instructions in pairs 4, 6, 11, 13 and 14.
+
+Across the 21 pairs, direct storage used fewer observed instructions in
+14 and finished sooner in 10. Median paired changes were 209,589,171
+fewer instructions and 18 ms longer. The direct path retains the
+allocation reduction. Timing variation, changes in the request count
+and mixed footprint results leave the effect on rendering time and
+peak memory unresolved.
+
+### Brave comparison
+
+`tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+alternated fresh private launches, Vox first, with the same replay,
+1024×768, 1× PNG and one second settle. Vox included audit and exit.
+Brave `a60f555df42e93cd` ended at CDP PNG delivery before audit and exit.
+Observed process-tree totals are lower bounds without a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3797, 3854, 3742, 3867, 3808, 3978, 4004 | 30625760936, 31020998503, 30842993298, 30413413472, 30256469148, 30551788373, 30768735836 | 1, 1, 1, 0, 1, 1, 1 |
+| Brave | 2536, 2539, 2645, 2676, 2717, 2534, 2483 | 20951996461, 20985542853, 21162061988, 21289926648, 21050105033, 20853856565, 20885731030 | 1, 1, 1, 2, 2, 3, 1 |
+
+Vox lost all seven pairs. Medians were 3854 vs 2539 ms and
+30,625,760,936 vs 20,985,542,853 instructions. Observed max Vox /
+min Brave was 1.488. Load was 15.6–16.7. All browsers exited zero and
+passed content audits. Every Vox capture differed from its unchanged
+reference by 62,776 pixels and Brave by 76,857. The driver and guard
+exited 1. This comparison fails acceptance.
+
+Live GitHub ran LibJS generation 1011 with 81 modules, no JavaScriptCore
+context, zero native cache hits and no reported errors. It showed 35
+rows, 57 commit links, latest commit and README. Browser and guard
+exited zero. Smoke and its guard exited 1 with 8/11 passing. The
+inline-node, ordered-list and text-decorations differences remained
+6106, 2345 and 9976 pixels.
+Local runs and pins are in
+`docs/performance/github-libjs-20261215-0648.json`.
