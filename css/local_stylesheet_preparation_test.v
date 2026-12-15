@@ -63,7 +63,9 @@ fn test_small_local_sheet_window_preserves_interleaved_order_and_replacements() 
 	mut node := document.as_node()
 	mut root := document.create_element_ns(dom.namespace_html_uri, 'html')!
 	node.append_child(root.as_node())!
-	for i in 0 .. local_sheet_read_threshold {
+	// Include enough eligible links for two workers and a partial final window.
+	count := local_sheet_read_threshold * 2 + 2
+	for i in 0 .. count {
 		mut link := document.create_element_ns(dom.namespace_html_uri, 'link')!
 		link.set_attribute_value('rel', 'stylesheet')
 		link.set_attribute_value('href', '${i}.css')
@@ -75,14 +77,16 @@ fn test_small_local_sheet_window_preserves_interleaved_order_and_replacements() 
 	for color in ['blue', 'green'] {
 		os.write_file(os.join_path(directory, '42.css'), '/*' + 'b'.repeat(6000) +
 			'*/.sheet42{color:${color}}')!
+		os.write_file(os.join_path(directory, '${count - 1}.css'), '/*' + 'c'.repeat(4500) +
+			'*/.sheet${count - 1}{color:${color}}')!
 		sync_document_style_elements(document)
 		holder := css_author_style_sheets_for(document)
-		assert holder.link_sheets.len == local_sheet_read_threshold
+		assert holder.link_sheets.len == count
 		for i, sheet in holder.link_sheets {
 			assert sheet.rules.length() == 1
 			text := sheet.rules.rules[0].css_text()
 			assert text.starts_with('.sheet${i} ')
-			if i == 42 { assert text.contains(color) }
+			if i == 42 || i == count - 1 { assert text.contains(color) }
 		}
 	}
 }

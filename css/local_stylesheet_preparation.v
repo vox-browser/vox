@@ -6,6 +6,7 @@ import platform
 import sync.stdatomic
 import time
 
+const single_local_sheet_worker = os.getenv('VOX_SINGLE_LOCAL_SHEET_WORKER') == '1'
 const wait_for_queued_sheets = os.getenv('VOX_WAIT_FOR_QUEUED_SHEETS') == '1'
 
 const serial_small_local_sheets = os.getenv('VOX_SERIAL_SMALL_LOCAL_SHEETS') == '1'
@@ -147,16 +148,34 @@ fn install_link_sheets_in_order(document &dom.Document, sources []DocumentStyleS
 	return parsed
 }
 
+struct LocalSheetWorker {
+	queue &SmallSheetQueue
+	jobs  chan SmallSheetJob
+	ready chan bool
+}
+
+// Alternate jobs between independent FIFO queues. Each worker races the
+// installer only on its own sequence number, so a fast later completion
+// cannot release an earlier link. Keep four outstanding jobs in total.
 fn install_with_small_sheet_worker(sources []DocumentStyleSource, indices []int) []&CSSStyleSheet {
 	window := 4
-	queue := &SmallSheetQueue{}
-	jobs := chan SmallSheetJob{cap: window}
-	ready := chan bool{cap: window}
-	worker := spawn prepare_small_local_sheets(queue, jobs, ready)
+	count := if !single_local_sheet_worker && indices.len >= local_sheet_read_threshold { 2 } else { 1 }
+	capacity := window / count
+	mut lanes := []LocalSheetWorker{cap: count}
+	mut workers := []thread{cap: count}
+	for _ in 0 .. count {
+		lane := LocalSheetWorker{
+			queue: &SmallSheetQueue{}
+			jobs: chan SmallSheetJob{cap: capacity}
+			ready: chan bool{cap: capacity}
+		}
+		lanes << lane
+		workers << spawn prepare_small_local_sheets(lane.queue, lane.jobs, lane.ready)
+	}
 	defer {
-		jobs.close()
-		worker.wait()
-		ready.close()
+		for lane in lanes { lane.jobs.close() }
+		workers.wait()
+		for lane in lanes { lane.ready.close() }
 	}
 	mut parsed := []&CSSStyleSheet{cap: sources.len}
 	mut sent := 0
@@ -166,17 +185,19 @@ fn install_with_small_sheet_worker(sources []DocumentStyleSource, indices []int)
 	for index, source in sources {
 		// Only this thread sends jobs. If stale jobs fill the channel,
 		// keep installing and retry submission at the next link.
-		for sent < indices.len && sent - consumed < window
-			&& (wait_for_queued_sheets || jobs.len < window) {
-			jobs <- SmallSheetJob{sent, sources[indices[sent]].cache_key.css_text}
+		for sent < indices.len && sent - consumed < window {
+			lane := lanes[sent % count]
+			if !wait_for_queued_sheets && lane.jobs.len >= capacity { break }
+			lane.jobs <- SmallSheetJob{sent / count, sources[indices[sent]].cache_key.css_text}
 			sent++
 		}
 		if consumed < indices.len && indices[consumed] == index {
-			if !wait_for_queued_sheets && queue.claim(consumed) {
+			lane := lanes[consumed % count]
+			if !wait_for_queued_sheets && lane.queue.claim(consumed / count) {
 				claimed++
 			} else {
 				start := if preloaded_stylesheet_syntax_diagnostics { time.sys_mono_now() } else { u64(0) }
-				_ := <-ready
+				_ := <-lane.ready
 				if preloaded_stylesheet_syntax_diagnostics {
 					wait_ns += time.sys_mono_now() - start
 				}
@@ -187,7 +208,7 @@ fn install_with_small_sheet_worker(sources []DocumentStyleSource, indices []int)
 		parsed << install_one_link_sheet(source)
 	}
 	if preloaded_stylesheet_syntax_diagnostics {
-		eprintln('VOX_LOCAL_SHEET_QUEUE total=${consumed} claimed_by_installer=${claimed} wait_us=${wait_ns / 1000}')
+		eprintln('VOX_LOCAL_SHEET_QUEUE total=${consumed} claimed_by_installer=${claimed} wait_us=${wait_ns / 1000} workers=${count}')
 	}
 	return parsed
 }
