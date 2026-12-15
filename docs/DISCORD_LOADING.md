@@ -6076,3 +6076,84 @@ VOX_ARENA_POISON=1 under 3 GiB guards. Guarded Python 3.11 with tools
 and temporary Pillow on PYTHONPATH passed 330 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Local file references and Discord error reporting, December 15
+
+The saved client loads a named Sentry bootstrap with a hexadecimal build
+suffix. Its reporting configuration uses /error-reporting-proxy/web.
+Commit 4cf305328 blocks that endpoint and the plain and hashed Sentry
+bootstrap paths on the existing Discord hosts. This can disable crash
+reporting. The saved client also contains a generic request failure handler
+with the same rejection text seen on the homepage. The message alone
+does not identify an individual request.
+
+A private public homepage run used the configured SOCKS5 endpoint via
+VOX_PROXY, default scripting, empty profile and cache, VOX_ADBLOCK_LOG,
+VOX_CONSOLE_DIAGNOSTICS, VOX_TRACE_CAPTURE_READINESS, LADYBIRD_DEBUG_TIMING
+and a two-second screenshot delay. The 1280×884 window reached ready.
+The screenshot showed the headline, illustration, login, navigation and
+both primary actions. Launch through exit took 51.48 seconds. Out of 436
+request and 247 response checks, five were blocked (OtAutoBlock.js and
+gtm.js twice each, /api/v9/track/ott once), with zero filter errors.
+The unhandled rejection persisted. The new Sentry rules were exercised
+by focused tests. No signed-in page or universal blocking claim follows.
+
+Commit 8e01ccff9 joins simple file references after validating both
+paths with the existing unreserved segment rules. VOX_RETAIN_FILE_REFERENCE_RECORDS=1
+uses the URL record path. Two VOX_TRACE_RESOURCE_PATHS=1 diagnostics per
+mode each counted 7,275 simple file records on control versus 4,293
+records and 1,491 direct resolutions on the new path.
+
+Live and offline checks used parallel receipt `20261215-185801-b7f61927`,
+dirty verified head `e153cbcad`, inputs
+`22e30359844aab3ed8f381d4adcef18f5116c04f5c476ada358eb1ea20e45a56`,
+Vox `12deca928ef022b126d6519b95b745b6af48f299cd2e25abd0189576104a042f`.
+The receipt includes the URL change before its commit. Libraries, Chrome,
+prepared HTML, export and crop hashes matched the preceding comparison.
+Guarded Python used tools/measure_discord_chat.py prepare, identity and
+capture with the canonical bundle lease and input checks around each
+launch. Offline SOCKS sink, author scripts off, 1280×800 document at 1×,
+fresh processes, profiles and browser caches, retained OS caches. Total
+process instructions through encoding ran separately from unprofiled
+launch through PNG file modification. A alternated record and direct,
+then direct and Chrome. B reversed both starting orders.
+One-minute load on 18 CPUs ranged from 196.31 to 223.88 during timing
+in A and 233.82 to 259.83 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A record capture instructions | 9203162660, 9214072112 | 9208617386.0 |
+| A direct capture instructions | 9107394439, 9171458150 | 9139426294.5 |
+| A record URL test ms | 7598, 9968, 7873, 7939 | 7906.0 |
+| A direct URL test ms | 7249, 7672, 7254, 7038 | 7251.5 |
+| A Chrome browser test ms | 5518, 4851, 4891, 4551 | 4871.0 |
+| A direct browser test ms | 8605, 7393, 7365, 7875 | 7634.0 |
+| B record capture instructions | 9115568304, 9178941520 | 9147254912.0 |
+| B direct capture instructions | 9121586130, 9191670638 | 9156628384.0 |
+| B record URL test ms | 9109, 8489, 6670, 6573 | 7579.5 |
+| B direct URL test ms | 9002, 8050, 6748, 7315 | 7682.5 |
+| B Chrome browser test ms | 6083, 4075, 5790, 6958 | 5936.5 |
+| B direct browser test ms | 9104, 7379, 7876, 8429 | 8152.5 |
+
+Direct resolution reduced median capture instructions by 0.48%, with
+two wins in A and two regressions in B. It won 6/8 timing pairs with
+a median paired saving of 394 ms and a worst regression of 742 ms.
+The pooled medians were 7906 ms for records and 7284.5 ms for direct
+resolution. Severe contention limits attribution of elapsed time.
+Chrome for Testing 159.0.8154.6 won 8/8 browser pairs at 5204.5 ms
+median versus 7875.5 ms for Vox. All 36 Vox benchmark crops matched
+the Vox reference. Chrome reported 723 sheets and 20 message bodies
+throughout with three and four distinct PNG hashes by group. This
+does not establish cross-browser pixel equality. Browser, driver and
+guard exits were zero.
+
+Guarded V 837e39b with -memory-limit 10G -enable-globals -cc clang
+passed adblock/discord_test.v and url/simple_resource_path_test.v with
+default GC and the URL suite again with -prealloc -gc none. Using
+VOX_CHROME_TEST_FILE=resources/url_resolution_storage_test.v with
+sh tools/test_address_bar.sh -b c -memory-limit 10G -cc clang -gc none -w
+and job-local output passed both URL modes. Runtime checks used 3 GiB
+guards and VOX_ARENA_POISON=1. Guarded Python 3.11 with tools and
+temporary Pillow on PYTHONPATH passed 330 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
