@@ -39,7 +39,12 @@ fn prepare_windows_jsc(a Args) ! {
 	eprintln('Imported ${required.len} verified JavaScriptCore exports: ${archive}')
 }
 
+// The Windows browser has no scoped preallocation. Collect transient page
+// and frame allocations in both packaged builds and developer shells.
+const windows_browser_gc = 'boehm'
+
 fn build_windows(a Args) ! {
+	selected := prepare_windows_gc(compiler())!
 	prefix := if os.user_os() == 'windows' { '' } else { 'x86_64-w64-mingw32-' }
 	for key, command in {
 		'CC':      'gcc'
@@ -60,7 +65,6 @@ fn build_windows(a Args) ! {
 	windows_mesa_environment(real(a.get('--deps-root', join(root_dir(), 'Build/deps/windows'))))!
 	prepare_windows_jsc(arguments([real(a.required('--javascriptcore-dll')!)], []string{})!)!
 	build_linux_native('windows')!
-	selected := compiler()
 	modules := prepare_ui(selected)!
 	output := absolute(a.required('--output')!)
 	mkdir(os.dir(output))!
@@ -70,7 +74,8 @@ fn build_windows(a Args) ! {
 	mut flags := ['-b', 'c', '-prod', '-no-prod-options', '-d', 'vox_gg_svg']
 	if a.has('--console') { flags << ['-subsystem', 'console'] }
 	if !a.has('--opengl') { flags << ['-d', 'sokol_d3d11'] }
-	checked([selected, '-memory-limit', '10G', ...flags, '-enable-globals', '-gc', 'none', '-os',
+	checked([selected, '-memory-limit', '10G', ...flags, '-enable-globals', '-gc', windows_browser_gc,
+		'-d', 'vox_require_gc', '-os',
 		'windows', '-arch', 'amd64', '-cc', os.getenv('CC'), '-d', 'ui_custom_rendering',
 		'-path', '${root_dir()}|${modules}|@vmodules|@vlib', '-o', output, root_dir()])!
 	if !read(output)!.starts_with('MZ') {
@@ -102,7 +107,7 @@ fn development_command(a Args) ! {
 			'-cflags', '-D_GNU_SOURCE=1', '-o', join(root_dir(), 'Build/linux/vox')]
 	}
 	if os.user_os() == 'windows' {
-		flags << ['-gc', 'none', '-d', 'ui_custom_rendering', '-d', 'sokol_d3d11', '-d', 'vox_gg_svg', '-prod',
+		flags << ['-gc', windows_browser_gc, '-d', 'vox_require_gc', '-d', 'ui_custom_rendering', '-d', 'sokol_d3d11', '-d', 'vox_gg_svg', '-prod',
 			'-no-prod-options']
 	}
 	mut values := {

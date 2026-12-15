@@ -8869,6 +8869,9 @@ fn (mut app BrowserApp) handle_key(key gg.KeyCode, modifier gg.Modifier) {
 }
 
 fn main() {
+	$if vox_require_gc ? && !gcboehm ? {
+		$compile_error('Windows browser builds require Boehm GC. Check cross-compiler support.')
+	}
 	$if vox_reddit_engine_benchmark ? {
 		reddit_engine_benchmark_main() or { panic(err) }
 	} $else {
