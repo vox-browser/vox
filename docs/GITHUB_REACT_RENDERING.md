@@ -7447,3 +7447,100 @@ enabled under all three memory modes. All six executions, builds and
 guards exited zero. The browser numbers above predate this default
 change. Local commands, pins and receipts are in
 `docs/performance/github-libjs-20261215-2316.json`.
+
+## LibJS inline binding counters on 15 December 2026
+
+`55f989b75` reuses the interpreter frame's activity pointer to update
+three counters after a successful lexical read or callee lookup.
+The VM rejects diagnostic changes during execution. The new test
+toggles diagnostics between executions of a closure reading a captured
+variable and calling another closure.
+
+V 0.5.3 `837e39b` compiled `native_dynamic_dispatch_test.v` and
+`interpreter_test.v` with `-memory-limit 10G -enable-globals -cc clang
+-cflags -O0 -w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`
+under default GC and `-gc none`, plus dynamic dispatch under
+`-prealloc -gc none`. Both settings of `VOX_LIBJS_CACHE_BINDING_ACTIVITY`
+passed. Compilers, tests and guards exited zero. Guarded
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and guard exited 1 with 99/100 exact. The existing `classes.js`
+mismatch omits `uses-this-from-environment`.
+
+### Isolated closure
+
+Seven alternating pairs of guarded `-prod -gc none` test executable
+`c0043e37c663b59f` each checked a sum of 1,920,000 across 640,000
+captured variable reads. Binary hashes held and all exits were zero.
+
+| Binding counters | Thread instructions |
+| --- | --- |
+| Frame | 184120611, 184223954, 184599291, 184201269, 184409113, 184270685, 184070204 |
+| Control | 185502860, 184837810, 184780899, 184706839, 184834035, 185324128, 185023457 |
+
+Each pair used fewer instructions, with the median down 0.33%.
+Median elapsed time increased from 11.374 to 11.908 ms.
+
+### Unprofiled replay
+
+Leased 33-unit parallel production executable `759687801604e2fb`
+used dirty verified head `d83d8cff7` and input digest `22f3c0fcc147a5f1`.
+The build picked up the change before commit. Its binary contained
+the new selector. Bundle, tool, archive and reference pins held.
+Separate diagnostics recorded 819,960 inline binding hits versus
+848,287 for control, LibJS generations 1132 and 1121, persistent
+caching with zero native hits and no JavaScriptCore context.
+Three instrumented pairs spent 6456, 5616, 6425 versus 5509, 5758,
+5796 million exclusive thread instructions in JavaScript execution
+and bindings. Flow layout varied from 1902 to 3027 million across
+these six runs. The candidate probe alone recorded 2136 million
+instructions during initial debugging layout and 3100 million during
+an offsetWidth read. Both required two layout passes and two rebuilds.
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LIBJS_CACHE_BINDING_ACTIVITY=0`
+alternated fresh launches through hydrated PNG. All 14 images matched
+the control. Requests ranged from 159 to 162. Browser, diagnostic,
+driver and guard exits were zero. Load ranged from 12.8 to 43.6 on
+18 CPUs. Both cohorts used private profiles and HTTP caches with OS
+caches retained.
+
+| Binding counters | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 4591, 3629, 5378, 4901, 5912, 5723, 4873 | 30903501351, 28926425170, 30331635000, 30051121986, 30957295262, 30881918419, 31113117985 |
+| Control | 3872, 3408, 5478, 4990, 5941, 6120, 4296 | 29198440092, 28987462365, 30963107371, 31356686382, 30884196128, 30868789772, 31211001979 |
+
+The candidate won four elapsed pairs and four instruction pairs.
+Median elapsed time fell from 4990 to 4901 ms and median instructions
+from 30,884,196,128 to 30,881,918,419. Median process CPU fell from
+5087 to 5049 ms while median peak root footprint rose from 986 to
+991 MiB. Pair 1 regressed from 3872 to 4591 ms. The variation in
+load and rendering work precludes attributing a page speedup.
+
+### Brave comparison
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7
+--timeout 180` alternated fresh launches against Brave `a60f555df42e93cd`
+on scripted original-origin replay `d420582bd13144bc`, 1024×768 at 1×
+with one second settle. Both include startup, window setup and PNG
+encoding. Vox includes audit and exit. Brave ends at CDP PNG receipt
+before audit and shutdown. Process-tree observations are lower bounds
+that can miss helpers and outside services. Load ranged from 25.2 to 35.6.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5258, 4178, 4757, 3939, 3958, 3649, 3482 | 29328167031, 28502342723, 29191907522, 28389286523, 28778814420, 28113172455, 28205722615 | 1, 0, 1, 0, 1, 1, 1 |
+| Brave | 2713, 2832, 2783, 2860, 2808, 2718, 2426 | 20402414739, 21001177076, 20869736824, 20790067169, 20852005273, 20725350507, 20367354979 | 2, 1, 2, 1, 1, 1, 2 |
+
+Median launch to PNG took 3958 ms versus 2783 ms. Median observed
+instructions were 28,502,342,723 versus 20,790,067,169 with maximum
+Vox / minimum Brave of 1.440. All browsers exited zero and content
+audits passed. Vox missed its reference by 62,776 pixels and Brave
+by 76,857 throughout. Driver and guard exited 1. No acceptance credit.
+
+Live GitHub executed LibJS generation 995 with 82 modules, zero native
+cache hits and no JSC context. It showed 35 rows, 59 commit links,
+latest commit and README. Live check and guard exited zero. Screenshot
+smoke and guard exited 1 with 8/11 passing. Inline-node, ordered-list
+and text-decorations differed by 6106, 2345 and 9976 pixels.
+Local commands, pins and receipts are in
+`docs/performance/github-libjs-20261215-2332.json`.
