@@ -1452,8 +1452,7 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	child_snapshot := layout_tree_children_for_element(element)
 	defer { child_snapshot.storage.finish() }
 	boundary := document.initial_row_boundary()
-	for child_index in 0 .. child_snapshot.len {
-		child_node := child_snapshot.at(child_index)
+	for child_node in child_snapshot.children {
 		if voidptr(child_node) == voidptr(boundary) { break }
 		// Textarea light-DOM text initializes its value; rendering traverses the
 		// UA-internal shadow tree instead.
@@ -1646,56 +1645,33 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	return box_node
 }
 
-const repeat_small_child_snapshots = os.getenv('VOX_REPEAT_SMALL_CHILD_SNAPSHOTS') == '1'
-const trace_small_child_snapshots = os.getenv('VOX_TRACE_SMALL_CHILD_SNAPSHOTS') == '1'
-
 struct LayoutTreeChildSnapshot {
-	len int
-	small [4]&dom.Node = [4]&dom.Node{init: unsafe { nil }}
 	children []&dom.Node
 	storage platform.ThreadScratchScope
 }
 
-@[inline]
-fn (snapshot LayoutTreeChildSnapshot) at(index int) &dom.Node {
-	if snapshot.children.len != 0 { return snapshot.children[index] }
-	return snapshot.small[index]
-}
-
-// Borrow only until the snapshot is made. Building one child can mutate
-// its siblings, including slot assignments, before the next iteration.
-fn layout_tree_child_source(element &dom.Element) []&dom.Node {
+fn layout_tree_child_candidates(element &dom.Element) []&dom.Node {
 	if shadow_root := element.shadow_root() {
-		return unsafe { &dom.Node(shadow_root) }.children
+		return unsafe { &dom.Node(shadow_root) }.children_as_vector()
 	}
 	if element.is_html_element() && element.local_name() == 'slot' {
 		slot := unsafe { &dom.HTMLSlotElement(element) }
 		assigned := slot.assigned_nodes_internal()
-		if assigned.len > 0 { return assigned }
+		if assigned.len > 0 {
+			return assigned.clone()
+		}
 	}
-	return element.as_node().children
-}
-
-fn layout_tree_child_candidates(element &dom.Element) []&dom.Node {
-	return layout_tree_child_source(element).clone()
+	return element.as_node().children_as_vector()
 }
 
 fn layout_tree_children_for_element(element &dom.Element) LayoutTreeChildSnapshot {
-	source := layout_tree_child_source(element)
-	is_switch := element.shadow_root() == none && element.as_node().is_svg_switch_element()
-	if !repeat_small_child_snapshots && !is_switch && source.len <= 4 {
-		mut small := [4]&dom.Node{init: unsafe { nil }}
-		for i, child in source { small[i] = child }
-		if trace_small_child_snapshots { eprintln('VOX_SMALL_CHILD_SNAPSHOTS inline=${source.len}') }
-		return LayoutTreeChildSnapshot{len: source.len, small: small}
-	}
 	storage := platform.begin_thread_scratch('layout child snapshot')
-	children := source.clone()
+	children := layout_tree_child_candidates(element)
 	storage.leave()
 	// Selection can detach old layout nodes and notify resource owners. Keep
 	// those mutations outside the pointer-vector workspace.
-	if !is_switch {
-		return LayoutTreeChildSnapshot{len: children.len, children: children, storage: storage}
+	if element.shadow_root() != none || !element.as_node().is_svg_switch_element() {
+		return LayoutTreeChildSnapshot{children:children, storage:storage}
 	}
 
 	// SVG <switch> processes only the first direct SVG element child. The
@@ -1714,7 +1690,7 @@ fn layout_tree_children_for_element(element &dom.Element) LayoutTreeChildSnapsho
 		})
 	}
 	if selected := selected_child {
-		return LayoutTreeChildSnapshot{len: 1, children: [selected], storage: storage}
+		return LayoutTreeChildSnapshot{children:[selected], storage:storage}
 	}
 	return LayoutTreeChildSnapshot{storage:storage}
 }
