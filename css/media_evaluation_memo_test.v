@@ -154,3 +154,42 @@ fn test_media_batch_reuses_only_across_hits_and_rechecks_after_a_miss() {
 	assert !second.rules.rules[0].condition_matches()
 	assert third.rules.rules[0].condition_matches()
 }
+
+fn test_media_snapshot_omits_only_the_current_prefix() {
+	mut document := media_memo_document(800)
+	defer { document.finalize() }
+	mut scope := css_style_scope_for_document(document)
+	mut list := scope.style_sheet_list()
+	mut first := parse_css_stylesheet_with_parser('@media (min-width:600px) { .a {} }', none)
+	mut second := parse_css_stylesheet_with_parser('@media (max-width:500px) { .b {} }', none)
+	mut third := parse_css_stylesheet_with_parser('@media (min-width:700px) { .c {} }', none)
+	list.add_a_css_style_sheet(mut first)
+	list.add_a_css_style_sheet(mut second)
+	list.add_a_css_style_sheet(mut third)
+	all := scope.stylesheets_for_cascade_origin(.author)
+	assert all.len >= 3
+	evaluate_sheet_media_queries(all, document)
+	full := full_media_snapshot || disable_media_evaluation_memo || media_environment_per_sheet
+		|| trace_media_environment_reuse
+	current := scope.pending_media_sheets(document)
+	assert current.len == if full { all.len } else { 0 }
+	// A sheet evaluated against a different document is stale. Later
+	// matches must stay in the snapshot even when their memos still hit.
+	mut other := media_memo_document(400)
+	defer { other.finalize() }
+	second.evaluate_media_queries(other)
+	pending := scope.pending_media_sheets(document)
+	start := if full { 0 } else { 1 }
+	assert pending.len == all.len - start
+	for index, sheet in pending {
+		assert voidptr(sheet) == voidptr(all[index + start])
+	}
+	assert evaluate_sheet_media_queries(pending, document)
+	assert !second.rules.rules[0].condition_matches()
+	document.set_viewport_rect(dom.Rect{0, 0, 400, 600})
+	assert scope.pending_media_sheets(document).len == all.len
+	assert evaluate_sheet_media_queries(scope.pending_media_sheets(document), document)
+	assert !first.rules.rules[0].condition_matches()
+	assert second.rules.rules[0].condition_matches()
+	assert !third.rules.rules[0].condition_matches()
+}

@@ -11,6 +11,8 @@ import sync.stdatomic
 const incremental_media_insert = os.getenv('VOX_INCREMENTAL_MEDIA_INSERT') == '1'
 const disable_media_rule_candidates = os.getenv('VOX_DISABLE_MEDIA_RULE_CANDIDATES') != ''
 const media_rule_candidate_diagnostics = os.getenv('VOX_MEDIA_RULE_CANDIDATE_DIAGNOSTICS') != ''
+const full_media_snapshot = os.getenv('VOX_FULL_MEDIA_SNAPSHOT') == '1'
+const trace_media_snapshot = os.getenv('VOX_TRACE_MEDIA_SNAPSHOT') == '1'
 const media_environment_per_sheet = os.getenv('VOX_MEDIA_ENVIRONMENT_PER_SHEET') == '1'
 const trace_media_environment_reuse = os.getenv('VOX_TRACE_MEDIA_ENVIRONMENT_REUSE') == '1'
 const disable_media_evaluation_memo = os.getenv('VOX_DISABLE_MEDIA_EVALUATION_MEMO') != ''
@@ -61,6 +63,52 @@ mut:
 	valid       bool
 }
 
+fn (sheet &CSSStyleSheet) media_memo_matches(document &dom.Document, generation u64,
+	environment MediaEvaluationEnvironment) bool {
+	return sheet.media_memo_document_ == voidptr(document) && sheet.media_memo_generation_ == generation
+		&& sheet.media_memo_environment_ == environment
+}
+
+struct PendingMediaSheets {
+	document    &dom.Document
+	generation  u64
+	environment MediaEvaluationEnvironment
+mut:
+	sheets []&CSSStyleSheet
+}
+
+// Reading a memo cannot run callbacks. Once a sheet needs evaluation,
+// snapshot it and every later sheet, even those currently up to date.
+// Evaluating that first sheet can change the environment or the sheet list.
+fn collect_pending_media_sheet(context voidptr, sheet &CSSStyleSheet) {
+	mut pending := unsafe { &PendingMediaSheets(context) }
+	if pending.sheets.len == 0 && sheet.media_memo_matches(pending.document,
+		pending.generation, pending.environment) {
+		return
+	}
+	pending.sheets << sheet
+}
+
+fn (scope &StyleScope) pending_media_sheets(document &dom.Document) []&CSSStyleSheet {
+	if full_media_snapshot || disable_media_evaluation_memo || media_environment_per_sheet
+		|| trace_media_environment_reuse {
+		return scope.stylesheets_for_cascade_origin(.author)
+	}
+	mut pending := PendingMediaSheets{
+		document: document
+		generation: stdatomic.load_u64(&media_rule_structure_generation)
+		environment: media_evaluation_environment(document)
+	}
+	scope.for_each_active_css_style_sheet_with_context(voidptr(&pending), collect_pending_media_sheet)
+	if pending.generation != stdatomic.load_u64(&media_rule_structure_generation) {
+		return scope.stylesheets_for_cascade_origin(.author)
+	}
+	if trace_media_snapshot && pending.sheets.len == 0 {
+		eprintln('Vox media snapshot empty')
+	}
+	return pending.sheets
+}
+
 fn evaluate_sheet_media_queries(sheets []&CSSStyleSheet, document &dom.Document) bool {
 	mut batch := MediaEvaluationBatch{}
 	mut changed := false
@@ -86,8 +134,7 @@ fn (mut sheet CSSStyleSheet) media_evaluation_is_current(document &dom.Document,
 	} else if trace_media_environment_reuse {
 		eprintln('Vox media environment reused')
 	}
-	if sheet.media_memo_document_ == voidptr(document) && sheet.media_memo_generation_ == generation
-		&& sheet.media_memo_environment_ == batch.environment {
+	if sheet.media_memo_matches(document, generation, batch.environment) {
 		batch.valid = true
 		return true
 	}
