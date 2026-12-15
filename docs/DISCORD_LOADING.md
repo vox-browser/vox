@@ -5371,3 +5371,96 @@ passed in both modes with VOX_ARENA_POISON=1. Guarded Python 3.11
 with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Early generated pseudo content check, December 15 (withdrawn)
+
+Commit `ac94589b4` checks for possible content before opening a fresh
+::before or ::after style batch during the seeded style walk. Existing
+records still take the cleanup and invalidation path. The control used
+VOX_RETAIN_LATE_PSEUDO_CONTENT_CHECK=1. Separate runs with
+VOX_GENERATED_PSEUDO_CONTENT_DIAGNOSTICS=1 counted 5630 early skips
+in each candidate and zero in each control. Style construction calls
+fell from 9046 to 3416 in every detailed pair.
+
+Parallel production receipt `20261215-135609-ddd983a6`, dirty verified
+head `52920f772`, inputs
+`995ea74daaf4c1fe214f5414c9773f39a4eca9d28f1e13b9aeece05efeaac107`,
+Vox `42aa80e0914e600b0de508157f7582ae4da190a9decb6506d12240dc8a57d91b`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Checked identity before and after every launch and
+across cohorts. Fresh processes, profiles and browser caches, retained
+OS caches, offline SOCKS sink, author JavaScript off, 1280×800 document
+at 1×. A alternated late and early checks, then early and Chrome. B
+reversed both starting orders. One-minute load on 18 CPUs during timing
+ranged 150.30–177.25 in A and 148.68–175.31 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A late pseudo recomputation instructions | 1144035881, 1136111246 | 1140073563.5 |
+| A early pseudo recomputation instructions | 442666222, 443536711 | 443101466.5 |
+| A late capture instructions | 13895736220, 13841105484 | 13868420852.0 |
+| A early capture instructions | 13100367213, 13090167607 | 13095267410.0 |
+| A late pseudo test ms | 3773, 3801, 3875, 4723, 6981, 5483 | 4299.0 |
+| A early pseudo test ms | 4348, 3972, 4276, 4270, 5462, 5734 | 4312.0 |
+| A Chrome browser test ms | 3064, 1978, 1664, 2184 | 2081.0 |
+| A early browser test ms | 5268, 3228, 3802, 3868 | 3835.0 |
+| B late pseudo recomputation instructions | 1154148395, 1142656830 | 1148402612.5 |
+| B early pseudo recomputation instructions | 446012931, 442747311 | 444380121.0 |
+| B late capture instructions | 13855011946, 13759314947 | 13807163446.5 |
+| B early capture instructions | 13093525836, 13013846918 | 13053686377.0 |
+| B late pseudo test ms | 2513, 3185, 2834, 2728, 3797, 4309 | 3009.5 |
+| B early pseudo test ms | 2628, 2991, 3034, 3034, 4124, 3502 | 3034.0 |
+| B Chrome browser test ms | 2119, 1653, 1979, 2007 | 1993.0 |
+| B early browser test ms | 2945, 3111, 2957, 3061 | 3009.0 |
+
+Detailed profiles reported 61.24% fewer median instructions across
+2988 pseudo recomputation intervals and 5.46% fewer through PNG encoding.
+Skipping 5630 pairs of stage counter reads and log writes inflates these
+differences. To isolate that overhead, repeated with VOX_PROFILE_INSTRUCTIONS=1
+alone, disabling both stage traces, font invalidation and style reason
+diagnostics. Verified no stage entries in those logs. Load was 81.76–85.88.
+The cumulative process median fell 0.67% with six wins in eight pairs
+and a median paired reduction of 62,150,406 instructions.
+
+Unprofiled launch through PNG write in A and B took 4048 ms median
+early versus 3799 ms late. Early won 4/12 pairs with a paired median
+regression of 185.5 ms. Chrome won all eight browser pairs at 1993 ms
+median versus 3169.5 ms for Vox. Chrome had one distinct PNG in A and
+three in B.
+
+The follow-up ran two groups of four pairs per metric with the same
+alternation and reversed starting orders. The following rows join the
+two groups in launch order. Only the first two rows used counters.
+
+| Mode and metric | Observations | Median |
+| --- | --- | ---: |
+| late capture instructions | 9254826284, 9095051669, 9205125361, 9163388103, 9178825330, 9171428429, 9095481372, 9201070432 | 9175126879.5 |
+| early capture instructions | 9092622702, 9187850412, 9186824247, 9104309775, 9099426292, 9035090228, 9122390782, 9135847948 | 9113350278.5 |
+| late pseudo test ms | 1627, 1559, 1766, 2644, 1558, 1700, 1714, 1712 | 1706.0 |
+| early pseudo test ms | 1914, 1733, 1736, 1807, 1695, 1924, 1671, 1822 | 1771.5 |
+| Chrome browser test ms | 2253, 1102, 1297, 1161, 1812, 1381, 1340, 2112 | 1360.5 |
+| early browser test ms | 3333, 2403, 2210, 1700, 2280, 3401, 1904, 1756 | 2245.0 |
+
+At load 79.48–95.67 the early check won 3/8 unprofiled pairs with a
+paired median regression of 123.5 ms. Chrome won 7/8 with two and four
+distinct PNGs respectively. Across both timing cohorts the early
+check lost 13/20 pairs. With both cohorts showing higher median launch
+time, withdrew the implementation and retained the dynamic regression
+test. The small instruction reduction did not translate to faster loads.
+
+All 84 Vox crops matched the Vox reference. Chrome for Testing
+159.0.8154.6 reported 723 sheets and 20 message bodies in every run.
+Browser, driver and guard exits were zero. This measures the static
+saved chat only.
+
+Guarded staged V compiled css/pseudo_recompute_inventory_test.v and
+css/generated_pseudo_content_candidates_test.v with -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang -o
+Build/dsc1332/{inventory,content}_test. Guarded runs passed in both
+modes with VOX_ARENA_POISON=1. Guarded Python 3.11 with tools and
+temporary Pillow on PYTHONPATH passed all 325 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Recompiled and reran the inventory suite after restoration in 2cacf08f9.
+All test and guard exits were zero.
