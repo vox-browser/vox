@@ -44,3 +44,24 @@ fn test_discord_filters_require_a_root_api_route_and_exact_version() {
 		}
 	}
 }
+
+fn test_discord_sentry_bootstrap_and_reporting_tunnel() {
+	previous := is_enabled()
+	defer { set_enabled(previous) }
+	for path in ['assets/sentry.6866adfc21f32cfa.js?next=/api/x', 'assets/sentry.js',
+		'error-reporting-proxy/web#report'] {
+		request := Request{url: 'https://discord.com/' + path, source_url: 'https://discord.com/',
+			request_type: if path.starts_with('assets/') { 'script' } else { 'xmlhttprequest' }}
+		set_enabled(true)
+		assert check(request).blocked
+		assert discord_filter_rule(Request{...request, request_type: 'main_frame'}) == none
+		set_enabled(false)
+		assert !check(request).blocked
+	}
+	for address in ['https://discord.com/assets/sentry.notes.js', 'https://discord.com/assets/sentry.ab.js.map',
+		'https://discord.com/assets/sentry..js', 'https://discord.com/assets/web.6866adfc21f32cfa.js',
+		'https://discord.com/?next=/assets/sentry.js', 'https://other.example/assets/sentry.js',
+		'https://discord.com/error-reporting-proxy/websocket', 'https://discord.com/x/error-reporting-proxy/web'] {
+		assert discord_filter_rule(Request{url: address}) == none, address
+	}
+}
