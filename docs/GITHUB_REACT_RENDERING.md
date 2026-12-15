@@ -5197,3 +5197,149 @@ audit found 35 rows, 57 commit links, latest commit and README.
 Browser and guard exited zero. Smoke and guard exited 1 with 8/11
 passing and the same three differences as above. The local evidence
 is in `docs/performance/github-libjs-20261215-0916.json`.
+
+## Reinitializing reserved LibJS registers, 2026-12-15
+
+An equal-sized recycled frame can have a different register layout.
+With two registers and three retained constants followed by five
+registers and one new constant, the old cleanup overwrote reserved
+registers 2–4 with undefined. The new test in
+`libjs/held_constants_test.v` failed on register 2 before the fix
+(runtime and guard exit 1). In `2e23869cf`, cleanup happens before
+initializing the reserved registers. All four held-constant tests
+then passed with default GC, `-gc none` and `-prealloc -gc none`.
+The fix remains active in both timing variants.
+
+The experiment uses fixed stores for the five reserved registers on
+a hit in the per-body frame cache. Frame capacity has already been
+checked. The shortcut requires a full register prefix and unchanged
+constant storage, count and offset, or no old or new constants.
+Other layouts share initialization with general pool frames.
+The new regression repeatedly reuses one frame while replacing the
+constants and then changing the register count and removing constants.
+
+Guarded V 0.5.3 `837e39b` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+With `4a3aba45a` and `VOX_LIBJS_FAST_FRAME_PREFIX` set to both 0 and 1,
+the 12 tests in `libjs/held_constants_test.v`,
+`libjs/context_initialization_test.v` and `libjs/parked_frames_test.v`
+passed under default GC and `-gc none`. The four parked frame tests
+also passed under `-prealloc -gc none`. Compiler, runtime and guard
+exits were zero. The guarded `v -memory-limit 10G -enable-globals run
+tools/libjs_ast_corpus.v --all` and guard exited 1 at 99/100 with
+the known classes.js omission of uses-this-from-environment.
+
+The leased 33-unit parallel production executable `03887e714e3aeb22`
+used dirty inputs `252c03d7471c1e33` verified at `903828042`.
+Separate diagnostics ran LibJS generations 1116 and 1107 with no
+JavaScriptCore context or native cache hits. The shortcut ran on
+398,828 of 398,828 parked hits vs zero of 418,598 in the control.
+Three additional diagnostic pairs recorded 498,933, 388,057 and
+469,744 fast initializations, covering all parked hits in each.
+The controls reported zero.
+
+A fixed local document ran 96 iterations of forEach with 512 calls to
+an ordinary JavaScript addition callback each, checking the sum before
+capture. With `VOX_LIBJS_NATIVE_FUNCTION_PROFILE=1`, sampling the first
+and every 16th iteration thereafter gave six samples per launch.
+Inclusive mean instructions per iteration were 2445888, 2437302 and
+2444631 vs 2469226, 2472425 and 2466152 over three alternating pairs.
+The median fell 1.0%. This includes callback and profiler costs.
+Browser, driver and guard exits were zero.
+
+Seven unprofiled alternating pairs ran
+`tools/measure_load_parallelism.py --js-engine libjs --windowed
+--screenshot-scale 2 --repeat 7 --control-env VOX_LIBJS_FAST_FRAME_PREFIX=0`
+from fresh launch through PNG with the shortcut first on odd pairs.
+All cohorts used fresh profiles and HTTP caches, retained OS caches,
+1024×768, 33 populated rows and Sponsor readiness. Hash checks covered
+tools, executables, libraries, references, archive manifest
+`d420582bd13144bc` and 161 unique resource bodies.
+
+| Frame prefix | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 2795, 3150, 3155, 2739, 2693, 2986, 2998 | 30885329534, 30960497742, 31495087568, 30590997327, 30834830545, 31051210729, 31011442967 |
+| Control | 2856, 3129, 2747, 2835, 2413, 3022, 2850 | 30468809013, 31145115005, 31035675701, 31201702819, 30218421468, 30818449166, 31247051305 |
+
+Fast lost pairs 2, 3, 5 and 7 on time and 1, 3, 5 and 6 on instructions.
+Medians were 2986 vs 2850 ms and 30,960,497,742 vs 31,035,675,701
+observed instructions. Median peak footprint rose from 941 to 956 MiB.
+All 14 PNGs matched each other (`f8113a9e15ab444a`) and all eight
+diagnostic images matched these pixels. Browser, driver and guard
+exits were zero. Load fell from 41.2 to 28.4 on 18 CPUs. All launches
+replayed 159 requests except the third fast run with 161.
+
+A separate follow-up used the same leased binary and protocol with
+`--repeat 14` after host load dropped to 15.8–25.3.
+
+| Frame prefix | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 3137, 3169, 3106, 2956, 2899, 3590, 3823, 3560, 3963, 2864, 3328, 2527, 2580, 2582 | 31246936567, 31032808903, 30728228611, 31271804138, 31180505770, 31017110937, 32176120431, 31298054977, 32188953662, 30856494868, 30848857644, 30803617291, 30975686216, 30993506391 |
+| Control | 2973, 2903, 3336, 3169, 2709, 3334, 3608, 3878, 3665, 3386, 2561, 2367, 2017, 2331 | 30908259952, 31137456455, 31327328359, 31123384904, 31122098637, 31196998279, 31192243056, 32574451625, 31083837286, 31184482232, 30796521723, 30608124885, 30602650957, 30708073115 |
+
+Fast lost 10 of 14 on time and 9 of 14 on instructions. Median
+time rose from 3071 to 3122 ms and median observed instructions
+fell from 31,122,741,770.5 to 31,024,959,920. Peak footprint medians
+were 938 MiB fast and 943 MiB control. Each path replayed 161 requests
+twice and 159 otherwise. All 28 captures matched the first cohort
+and browser, driver and guard exits were zero. Across all 21 pairs
+the shortcut lost 14 on time with medians of 2998 vs 2903 ms.
+The experiment was withdrawn because both page cohorts regressed
+despite the callback measurement.
+
+The experimental 1× comparison ran
+`tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+with Brave `a60f555df42e93cd`. Fresh launches alternated starting
+with Vox and settled one second. Vox includes audit and exit through
+PNG. Brave ends at CDP PNG delivery before audit and exit.
+Process-tree instruction counts are observed lower bounds without
+a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3933, 3534, 3442, 3981, 4059, 3705, 3613 | 30246784180, 29484760964, 30453815555, 30472930381, 31062861050, 30687582498, 30196629720 | 0, 0, 0, 1, 1, 0, 1 |
+| Brave | 2811, 2710, 2405, 2685, 2533, 2354, 2428 | 20925673560, 20618043498, 20921925743, 20720778628, 20763399478, 20824085858, 20916884026 | 1, 1, 2, 2, 1, 3, 3 |
+
+The experiment lost all seven pairs. Medians were 3705 vs 2533 ms
+and 30,453,815,555 vs 20,824,085,858 observed instructions.
+Observed max Vox / min Brave was 1.507. Load ranged from 18.8 to
+26.2. All browsers passed content checks and exited zero. Vox differed
+from its reference by 62,776 pixels throughout and Brave by 76,857.
+Driver and guard exited 1. Live GitHub ran LibJS generation 1074
+with 81 modules, zero native cache hits, no JavaScriptCore context and
+no reported errors. The audit found 35 rows, 57 commit links, latest
+commit and README. Browser and guard exited zero. Smoke and guard
+exited 1 with 8/11 passing, differing by 6106, 2345 and 9976 pixels
+on inline-node, ordered-list and text-decorations.
+
+### Restored frame path
+
+`8ffcf6e36` removed the shortcut and kept both regressions and the
+register-order fix. The four parked-frame tests passed with default
+GC and `-gc none` and the four held-constant tests passed with default
+GC after restoration. Compiler, runtime and guard exits were zero.
+The restored parallel executable `a18f674ce5e91931` used 33 units and
+dirty inputs `225c076a2577095b` verified at `918e49a3d`. The probe
+ran LibJS generation 1130 without JavaScriptCore or native cache hits.
+The same 1× browser comparison gave the following results.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3158, 3170, 4609, 3176, 4154, 3496, 3105 | 29318256609, 29526275025, 31096151456, 29522023588, 30493922563, 30680403366, 29352498850 | 0, 0, 1, 0, 1, 1, 1 |
+| Brave | 2255, 2450, 2272, 2248, 2565, 2458, 2310 | 20960631030, 21174155713, 21001089484, 20722165203, 21245199497, 20659820709, 20900044466 | 2, 1, 0, 1, 1, 2, 1 |
+
+Vox lost all seven pairs. Medians were 3176 vs 2310 ms and
+29,526,275,025 vs 20,960,631,030 observed instructions. Observed
+max Vox / min Brave was 1.505. Host load was 10.5–19.2. The build
+and host conditions differ from the earlier comparison, so the time
+difference between cohorts cannot be credited to the fix.
+All browsers passed content checks and exited zero. Vox differed
+from its reference by 62,776 pixels throughout and Brave by 76,857.
+Driver and guard exited 1. The live check ran LibJS generation 996
+with 81 modules, zero native cache hits, no JavaScriptCore context
+and no reported errors. The audit again found 35 rows, 57 commit
+links, latest commit and README. Browser and guard exited zero.
+Smoke and guard exited 1 with the same three differences and 8/11
+passing. Local records are in
+`docs/performance/github-libjs-20261215-0931{,-restored}.json`.
