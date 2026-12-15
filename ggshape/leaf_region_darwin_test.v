@@ -709,3 +709,34 @@ fn test_partial_border_on_wide_tile_matches_full_draw_with_translucent_backdrop(
 		}
 	}
 }
+
+fn test_whole_path_cache_distinguishes_samples_backdrops_and_geometry() {
+	mut ctx := context() or { panic(err) }
+	C.vox_leaf_cache_clear()
+	mut segments := leaf_segments.clone()
+	path := leaf_path(segments)
+	pitch := i32(tile_width * 4)
+	for msaa in [false, true] {
+		for background in [i32(0), 1] {
+			mut expected := tile_backdrop()
+			assert draw_path_with_context(mut ctx, expected.data, tile_width, tile_height,
+				pitch, background, &path, msaa) == 1
+			hits := leaf_cache_hits()
+			for attempt in 0 .. 2 {
+				mut actual := tile_backdrop()
+				assert draw_path_pixels(actual.data, tile_width, tile_height, pitch,
+					background, &path, msaa) == 1
+				assert actual == expected
+				if !uncached_whole_paths { assert leaf_cache_hits() == hits + u64(attempt) }
+			}
+		}
+	}
+	hits := leaf_cache_hits()
+	mut changed := tile_backdrop()
+	changed[3] ^= 1
+	assert draw_path_pixels(changed.data, tile_width, tile_height, pitch, 1, &path, true) == 1
+	segments[13] += 1.5
+	mut fresh := tile_backdrop()
+	assert draw_path_pixels(fresh.data, tile_width, tile_height, pitch, 1, &path, true) == 1
+	assert leaf_cache_hits() == hits
+}
