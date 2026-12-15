@@ -3132,3 +3132,86 @@ restored the map and kept behavioral tests. Guarded preallocation tests
 with arena poisoning passed for fetch/task_storage_test.v on both paths
 and after restoration, and fetch/runtime_test.v on the experiment.
 Samplers, browsers, drivers and guards exited zero.
+
+## Scheduling inherited initial values (withdrawn), December 15
+
+Experiment `446213dfa` removed unchanged inherited defaults from the
+property schedule before computation. Production parallel C, dirty
+verified HEAD `243c37fe3`, executable
+`ec55ba91c35781a7c19b0d9829469e7003a3b8e13c54bb959a638eed09dfb4e7`,
+build inputs `b4cbf4d1710e3eab3ad83be1c4f4ce4a5c9dd6a56687c7b00e06b7f26fb43183`.
+Each VOX_TRACE_INHERITED_DEFAULTS diagnostic counted 178,322 prepass
+hits or 178,322 individual hits with VOX_RETAIN_INDIVIDUAL_INHERITED_DEFAULTS=1.
+Across 3,142 style_computed_properties calls per profile, individual
+instruction sums were 1066098732, 1067831645, 1069798864, 1065950434.
+Prepass sums were 1038317164, 1041558430, 1041752076, 1038885920.
+
+For both inheritance experiments, guarded tools/measure_discord_chat.py
+captures checked the binary, libraries, Chrome, saved chat and resource
+hashes before and after each launch. Libraries, Chrome and fixture hashes
+matched the previous comparison. Each group ran two path diagnostics,
+four separate thread profiles, then uninstrumented alternating pairs,
+control and Vox first in A, reversed in B. Times cover fresh launch to
+PNG modification in ms, scripts disabled, unavailable loopback SOCKS,
+1280×800 document at 1×, fresh browser caches and profiles, OS caches retained.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A individual | 1559, 1266, 1292, 1416, 1345, 1449, 1386, 1688, 1412, 1556, 1359, 2033 | 1414 |
+| A prepass | 1409, 1325, 1475, 1573, 1415, 1877, 1336, 1351, 1415, 1566, 1372, 1559 | 1415 |
+| A Vox | 1571, 1409, 1400, 1241, 1193, 1351, 1207, 1385 | 1368 |
+| A Chrome | 2214, 1238, 1313, 1113, 1278, 1155, 1152, 1218 | 1228 |
+| B individual | 1362, 1348, 1304, 1319, 1306, 1588, 1442, 1667, 1739, 1601, 1415, 1826 | 1428.5 |
+| B prepass | 1393, 1429, 1687, 1703, 1328, 1465, 1602, 1694, 1406, 1669, 1748, 1753 | 1635.5 |
+| B Vox | 1391, 1306, 1372, 1909, 1659, 1555, 1668, 1425 | 1490 |
+| B Chrome | 1227, 1198, 1207, 1968, 1602, 1129, 1405, 1673 | 1316 |
+
+Prepass won 7/24 with paired regressions of 29 ms median, 36.3 ms mean
+and 428 ms worst. Pooled medians were 1415.5 ms individual and 1470 ms
+prepass. Chrome for Testing 159.0.8154.6 won 12/16, median 1232.5 ms
+versus Vox 1395.5 ms. One-minute loads on 18 logical CPUs ranged from
+18.71 to 24.50 in A and 18.77 to 24.84 in B. All 77 Vox crops including
+the preliminary trace matched the reference. Chrome counted 723 sheets
+and 20 message bodies with three distinct PNGs per group. Guarded
+computed_property_schedule tests on both paths and logical_context_deferred
+passed. Captures, drivers and guards exited zero. Removed in `659745c57`.
+
+## Indexed inheritance flag writes (withdrawn), December 15
+
+Commit `659745c57` used the scheduled longhand index to update inheritance
+flags in the existing loop. Production parallel C at dirty verified HEAD
+`9433092b0`, executable
+`638f6f2bb9c115a25298530caaa620971d648fa62857683bb05f5906de3fbaad`,
+build inputs `7dac28604e6afbc2ed9d8b371994603224eb22faf330cf80bb92ad59c1e22b04`.
+The diagnostic counted 178,322 unchanged initial values per launch on
+both paths. The control selected VOX_RETAIN_INHERITED_FLAG_SETTER=1.
+Across 3,142 style_computed_properties calls, control instruction totals
+were 1072122286, 1073127726, 1070896802, 1068069584. Indexed totals were
+1048195976, 1053862260, 1050913781, 1053061509, down 1.82% on average.
+
+| Group | Launch through PNG modification in ms | Median |
+| --- | --- | ---: |
+| A setter | 1407, 1537, 1218, 1094, 1167, 1181, 1239, 1089, 1027, 1031, 1184, 1541 | 1182.5 |
+| A indexed | 1279, 2211, 1088, 1066, 1030, 1094, 2380, 1266, 967, 940, 2508, 2355 | 1180 |
+| A Vox | 1163, 1776, 2795, 2963, 2910, 6110, 5277, 5548 | 2936.5 |
+| A Chrome | 3188, 2422, 1970, 1734, 2383, 3252, 3182, 3214 | 2802 |
+| B setter | 3437, 2896, 3014, 2629, 2526, 2465, 2281, 2476, 3424, 2933, 2921, 2690 | 2793 |
+| B indexed | 3559, 2977, 3900, 2965, 2369, 2796, 2534, 3029, 2937, 2679, 2928, 3660 | 2951 |
+| B Vox | 3022, 3343, 2411, 2531, 4313, 3502, 3717, 3645 | 3422.5 |
+| B Chrome | 2944, 3291, 1787, 1856, 1601, 2208, 2125, 3884 | 2166.5 |
+
+Indexed won 10/24 with paired regressions of 101.5 ms median, 254.6 ms
+mean and 1324 ms worst. Pooled medians were 1911 ms setter and 2444 ms
+indexed. Chrome won 13/16 with median 2402.5 ms versus experimental Vox
+3182.5 ms. One-minute loads on 18 logical CPUs ranged from 17.01 to
+88.90 in A and 99.15 to 173.74 in B. Contention prevents attributing
+the timing differences to the code. Neither experiment established a
+launch improvement. All 76 Vox document crops matched the prior reference.
+Chrome counted 723 sheets and 20 message bodies throughout with five
+distinct PNGs in A and four in B. Captures, drivers and guards exited zero.
+
+Guarded preallocation tests with arena poisoning passed for
+computed_property_schedule on both paths and computed_mutation_revision.
+Commit `5e6a5b283` restored the setter and retained the all-longhand
+regression for inheritance bits and revision changes. The restored
+schedule tests passed twice.
