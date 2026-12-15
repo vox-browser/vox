@@ -5542,3 +5542,74 @@ with VOX_MEDIA_ENVIRONMENT_PER_SHEET=1 and with VOX_DISABLE_MEDIA_EVALUATION_MEM
 Guarded Python 3.11 with tools and temporary Pillow on PYTHONPATH passed
 328 tests via -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Starting media snapshots at the first stale sheet, December 15
+
+Commit `aa3504c59` checks the current prefix of active sheets during
+enumeration. Once a sheet needs evaluation the snapshot retains that
+sheet and every subsequent active sheet in order. An intervening
+structural generation change falls back to a full snapshot.
+VOX_FULL_MEDIA_SNAPSHOT=1 restores the full list. Two separate
+VOX_TRACE_MEDIA_SNAPSHOT=1 diagnostics per mode counted 233 empty
+snapshots each on the pending path and zero on the full path. The
+diagnostic covers the whole load, including walks outside style updates.
+
+Parallel production receipt `20261215-151551-ae7533fa`, dirty verified
+head `3ec88f932`, inputs
+`471b317195aeec0d036a63343392881ac8788ede1f3683385a1c89011b463167`,
+Vox `33a67190da6aa20e76331051dde737fe96d995a2322d1c9114ca5becf8592aca`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Inputs matched before and after each launch. Fresh
+processes, profiles and browser caches, retained OS caches, offline
+SOCKS sink, author JavaScript off, 1280×800 document at 1×. A alternated
+full and pending snapshots, then pending and Chrome. B reversed both
+starting orders. One-minute load on 18 CPUs during timing ranged
+127.31–159.00 in A and 139.44–202.17 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A full media evaluation instructions | 20171981, 19901903 | 20036942.0 |
+| A pending media evaluation instructions | 9196137, 9121366 | 9158751.5 |
+| A full capture instructions | 9242093654, 9231208771, 9185093134, 9327892265 | 9236651212.5 |
+| A pending capture instructions | 9157878369, 9233461130, 9233703381, 9191141405 | 9212301267.5 |
+| A full media test ms | 5221, 6163, 5705, 5280, 6436, 5054 | 5492.5 |
+| A pending media test ms | 5778, 5179, 5565, 6273, 5928, 5989 | 5853.0 |
+| A Chrome browser test ms | 4041, 3463, 3773, 4037 | 3905.0 |
+| A pending browser test ms | 4768, 6347, 6057, 4525 | 5412.5 |
+| B full media evaluation instructions | 20141235, 19888981 | 20015108.0 |
+| B pending media evaluation instructions | 9149295, 9123751 | 9136523.0 |
+| B full capture instructions | 9121463334, 9130330939, 9119675032, 9129846254 | 9125654794.0 |
+| B pending capture instructions | 9222091606, 9121269829, 9137311806, 9104863177 | 9129290817.5 |
+| B full media test ms | 4226, 4453, 3936, 4514, 4427, 4345 | 4386.0 |
+| B pending media test ms | 4460, 4278, 3692, 3730, 4275, 5006 | 4276.5 |
+| B Chrome browser test ms | 3295, 2793, 3029, 2273 | 2911.0 |
+| B pending browser test ms | 4359, 3939, 4669, 4322 | 4340.5 |
+
+Stage profiles included style_media_evaluation in PROFILE_STAGES.
+Across 13 intervals per launch the median fell 54.37% with improvements
+in all four pairs. Separate total-only process counts through PNG
+encoding rose 0.18% at the median with four wins in eight pairs.
+Retained for the consistent reduction in media evaluation work.
+
+Unprofiled launch through PNG write took 5092.5 ms median with pending
+snapshots versus 4784 ms full. Pending won 7/12 pairs with a median
+paired saving of 146 ms and a mean regression of 32.75 ms. Results
+ranged from 984 ms faster to 993 ms slower. The mixed timing results
+under load do not establish a launch speedup.
+
+Chrome for Testing 159.0.8154.6 won all eight pairs at 3379 ms median
+versus 4597 ms for Vox. Chrome reported 723 sheets and 20 message
+bodies throughout with two distinct PNGs in A and four in B. All
+60 comparison Vox crops matched the Vox reference. Browser, driver
+and guard exits were zero. This measures only the static export.
+
+Guarded staged V compiled css/media_evaluation_memo_test.v and
+css/registered_shadow_media_test.v with -memory-limit 10G -enable-globals
+-prealloc -gc none -d vox_js_heap -cc clang -o Build/dsc1500/{memo,shadow}_test.
+Each passed guarded execution with VOX_ARENA_POISON=1 in default mode,
+with VOX_FULL_MEDIA_SNAPSHOT=1 and with VOX_DISABLE_MEDIA_EVALUATION_MEMO=1.
+Guarded Python 3.11 with tools and temporary Pillow on PYTHONPATH passed
+328 tests via -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
