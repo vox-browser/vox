@@ -81,10 +81,8 @@ const navigation_prefetch_limit = if os.getenv('VOX_DISABLE_NAVIGATION_PREFETCH'
 
 const retain_empty_child_queries = os.getenv('VOX_RETAIN_EMPTY_CHILD_QUERIES') == '1'
 
-const retain_single_text_queries = os.getenv('VOX_RETAIN_SINGLE_TEXT_QUERIES') == '1'
-
 fn compact_last_child_bootstrap() string {
-	return 'const __compactNavigationPrefetchLimit=${navigation_prefetch_limit},__compactSeedLeaves=${!retain_empty_child_queries},__compactSeedText=${!retain_single_text_queries && !retain_empty_child_queries};' + r'
+	return 'const __compactNavigationPrefetchLimit=${navigation_prefetch_limit},__compactSeedLeaves=${!retain_empty_child_queries};' + r'
 const __compactNodeRecords=new WeakMap(),__compactNodeGet=WeakMap.prototype.get;
 const __compactBindNodeTarget=typeof globalThis.__ladybirdBindNodeEventTarget==="function"?globalThis.__ladybirdBindNodeEventTarget:null;
 if(typeof globalThis.__ladybirdNodeEventTargetSetResolver==="function")globalThis.__ladybirdNodeEventTargetSetResolver(function(json){return __queryElement(JSON.parse(json));});
@@ -124,13 +122,11 @@ function __compactNavigationCache(state,version){
 // records the siblings of each, so a walk along them (firstChild, then
 // nextSibling) makes one native query instead of one per node.
 const __compactNavigationPrefetch=__compactNavigationPrefetchLimit>0?__compactNavigationPrefetchLimit:0;
-const __compactChildLimit=(__compactSeedText?"text:":"")+String(__compactNavigationPrefetch);
-const __compactChildRecord=entry=>Array.isArray(entry)?entry[0]:entry;
 function __compactPrefetchChildren(state,name,version){
  // Only a fresh reply can tell us whether a child is empty. An identity-only
  // reply can resolve to an older wrapper whose initial hasChildren is stale.
- const records=__queryElements(state.bridgeKey,"childNodes",__compactChildLimit,__compactSeedLeaves);
- const children=__compactSeedText?records.map(entry=>__queryElement(__compactChildRecord(entry))):__compactSeedLeaves?records.map(__queryElement):records;
+ const records=__queryElements(state.bridgeKey,"childNodes",String(__compactNavigationPrefetch),__compactSeedLeaves);
+ const children=__compactSeedLeaves?records.map(__queryElement):records;
  const complete=children.length<__compactNavigationPrefetch;
  const value=name==="firstChild"?(children.length?children[0]:null):complete?(children.length?children[children.length-1]:null):__queryElements(state.bridgeKey,name,"");
  if(__compactHasPendingDOMState()||__compactTreeVersion()!==version)return value;
@@ -140,10 +136,7 @@ function __compactPrefetchChildren(state,name,version){
  for(let index=0;index<children.length;++index){
   const child=__compactNodeState(children[index]);if(!child)continue;
   const values=__compactNavigationCache(child,version).values;
-  if(__compactSeedText&&Array.isArray(records[index])){
-   // Defer wrapper creation until the script actually navigates into the element.
-   values.singleText=records[index][1];
-  }else if(__compactSeedLeaves){
+  if(__compactSeedLeaves){
    // Character data and document types cannot acquire children. Element
    // records have no nodeType field, so do not read one from the prototype.
    const type=child.tagName==="#node"?child.nodeType:0;
@@ -164,18 +157,7 @@ function __compactCachedNavigation(state,name){
   if(version>=0){
    let cache=state.__navigation;
    if(cache&&cache.version===version&&Object.prototype.hasOwnProperty.call(cache.values,name))return cache.values[name];
-   if(__compactNavigationPrefetch>0&&(name==="firstChild"||name==="lastChild")&&typeof __compactNodeState==="function"){
-    if(__compactSeedText&&cache&&cache.version===version&&Object.prototype.hasOwnProperty.call(cache.values,"singleText")){
-     const text=__queryElement(cache.values.singleText);
-     if(__compactTreeVersion()===version&&!__compactHasPendingDOMState()){
-      cache.values.firstChild=cache.values.lastChild=text;
-      const leaf=__compactNavigationCache(__compactNodeState(text),version).values;
-      leaf.firstChild=leaf.lastChild=leaf.nextSibling=leaf.previousSibling=null;
-     }
-     return text;
-    }
-    return __compactPrefetchChildren(state,name,version);
-   }
+   if(__compactNavigationPrefetch>0&&(name==="firstChild"||name==="lastChild")&&typeof __compactNodeState==="function")return __compactPrefetchChildren(state,name,version);
    const value=__queryElements(state.bridgeKey,name,"");
    if(__compactHasPendingDOMState()||__compactTreeVersion()!==version)return value;
    if(!cache||cache.version!==version){cache={version,values:{}};Object.defineProperty(state,"__navigation",{value:cache,writable:true,configurable:true});}

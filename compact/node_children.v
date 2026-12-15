@@ -92,23 +92,13 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 		// childNodes with a positive count answers its first children only:
 		// the navigation cache's prefetch (last_child.v).
 		compact_navigation_query_counts[1]++
-		with_text := value.starts_with('text:')
-		limit := if with_text { value[5..].int() } else if value.len > 0 { value.int() } else { 0 }
+		limit := if value.len > 0 { value.int() } else { 0 }
 		mut reply := binding.begin_node_query_reply()
 		defer { reply.leave() }
 		mut nodes := []json2.Any{cap: if limit > 0 && limit < root.children.len { limit } else { root.children.len }}
 		for child in root.children {
 			if limit > 0 && nodes.len >= limit { break }
-			record := binding.node_state(child)
-			// Navigation only. The text record carries identity and parent,
-			// never character data, which can change independently of the tree.
-			if with_text && child.is_element() && child.children.len == 1
-				&& child.children[0].is_exclusive_text() && child.is_connected()
-				&& voidptr(child.document()) == voidptr(binding.document) {
-				nodes << json2.Any([record, binding.node_state(child.children[0])])
-			} else {
-				nodes << record
-			}
+			nodes << binding.node_state(child)
 		}
 		return browserjs.encode_compact_json(json2.Any(nodes))
 	}
