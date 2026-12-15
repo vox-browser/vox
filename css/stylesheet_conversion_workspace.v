@@ -46,7 +46,7 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 				eprintln('VOX_PRELOADED_STYLESHEET_SYNTAX bytes=${text.len} rules=${staged.rules.len} off_thread=${off_thread}')
 			}
 			mut id := u64(0)
-			if cache_rules {
+			if cache_rules && !staged.rule_payload.declined {
 				id = if staged.rule_payload.nodes > 0 {
 					stylesheet_rule_cache_.store_prepared(staged.rule_payload, mut staged.rule_storage)
 				} else {
