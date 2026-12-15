@@ -185,6 +185,22 @@ fn (mut binding CompactElementQueryBinding) node_for_key(key string) ?&dom.Node 
 	return element.as_node()
 }
 
+fn (mut binding CompactElementQueryBinding) child_list_root(key string) !&dom.Node {
+	if key == '' { return unsafe { &dom.Node(binding.document) } }
+	if node := binding.nodes[key] { return node }
+	if element := binding.elements[key] {
+		// node_for_key also publishes the requested alias as the preferred
+		// reverse key. Avoid repeating both writes for a known pair.
+		if preferred := binding.keys[voidptr(element)] {
+			if preferred == key {
+				if compact_query_diagnostics { eprintln('VOX_CHILD_LIST known_receiver') }
+				return element.as_node()
+			}
+		}
+	}
+	return binding.node_for_key(key) or { return error('TypeError: Invalid Element receiver') }
+}
+
 fn (mut binding CompactElementQueryBinding) element_key(element &dom.Element) string {
 	if key := binding.keys[voidptr(element)] {
 		return key
@@ -242,6 +258,7 @@ fn (binding &CompactElementQueryBinding) initial_element_state(element &dom.Elem
 	return json2.Any(state)
 }
 
+const late_child_list_dispatch = os.getenv('VOX_LATE_CHILD_LIST_DISPATCH') == '1'
 const compact_query_diagnostics = os.getenv('VOX_COMPACT_QUERY_DIAGNOSTICS') != ''
 
 fn (mut binding CompactElementQueryBinding) query(input string) !string {
@@ -299,6 +316,12 @@ fn (mut binding CompactElementQueryBinding) query(input string) !string {
 	}
 	action := request.action or { return error('Invalid selector action') }
 	key := request.key
+	// Navigation prefetch and live NodeLists share the same operation.
+	// Resolve the receiver only after replay and custom element reactions.
+	if !late_child_list_dispatch && action == 'childNodes' {
+		root := binding.child_list_root(key)!
+		return binding.node_tree_query(root, action, selector)
+	}
 	if action == 'flushDOM' { return 'null' }
 	if action == 'nativeAttribute' { return binding.native_attribute_query(key, selector) }
 	if action == 'nonce' { return binding.nonce_query(key, selector) }

@@ -120,3 +120,27 @@ fn test_navigation_single_text_keeps_identity_and_discards_stale_answers() {
 	assert runtime.evaluate_host(r'host.firstChild===bold;bold.textContent="replaced";bold.lastChild!==leaf&&bold.firstChild.data==="replaced"')! == 'true'
 	assert messages == []string{}
 }
+
+fn test_child_list_dispatch_keeps_key_precedence_aliases_and_invalid_receivers() {
+	mut document := html.parse_document('<!doctype html><div id="host"></div><p id="other">text</p>')
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close(); document.finalize() }
+	mut binding := &CompactElementQueryBinding{document: document, runtime: &runtime}
+	host := document.get_element_by_id('host') or { panic('host') }
+	other := document.get_element_by_id('other') or { panic('other') }
+	binding.elements['host'] = host
+	binding.elements['alias'] = host
+	for key in ['host', 'host', 'alias', 'host'] {
+		assert binding.query('{"key":"${key}","action":"childNodes","selector":"64"}')! == '[]'
+		assert binding.keys[voidptr(host)] == key
+	}
+	binding.nodes['alias'] = other.as_node()
+	assert voidptr(binding.child_list_root('alias')!) == voidptr(other.as_node())
+	assert binding.keys[voidptr(host)] == 'host'
+	assert voidptr(binding.child_list_root('')!) == voidptr(document.as_node())
+	binding.query('{"key":"missing","action":"childNodes","selector":""}') or {
+		assert err.msg() == 'TypeError: Invalid Element receiver'
+		return
+	}
+	assert false
+}
