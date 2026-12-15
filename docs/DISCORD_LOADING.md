@@ -3494,3 +3494,54 @@ won 15/16 with median 921 vs Vox 1080.5 ms and paired median lead
 with three distinct PNGs in A and two in B. All 77 Vox document crops
 including the preliminary profile matched the existing reference.
 Benchmark browsers, drivers and guards exited zero.
+
+## Document root parent check (withdrawn), December 15
+
+Experiment `de223b6a0` rejected detached and nested elements before
+scanning the document children for the first element. It lost 17/24
+paired launches. Commit `631e65148` restored the original implementation
+and kept the test for reparenting with a leading comment. Guarded
+preallocation tests with arena poisoning passed for document_element_identity
+on both paths and after restoration, and sparse_rule_bucket on the candidate.
+
+Two isolated guarded non-production preallocation probes measured 100,000
+calls per case with tracing off and verified the number of matches.
+Thread instructions changed from 31,495,410 to 6,101,792 for a nested
+element, 31,418,629 to 4,801,792 for a detached element and 32,001,393
+to 34,414,743 for the actual root. Both probes exited zero.
+
+Parallel production C, verified dirty HEAD `1d11bc23b`, executable
+`6f7f5c784901c57233f1e3f18012e4921ab670954cf2d3e1a0d5886b964c1312`,
+build inputs `f6695b34a3deff8d77157d6f5d8278631add6c50836cfcf9ebbe147b46f997b9`.
+Guarded tools/measure_discord_chat.py captures verified hashes around
+each launch. Libraries, Chrome, chat and assets matched the preceding
+comparison. Separate VOX_TRACE_ROOT_PARENT diagnostics counted 34,653
+skips each, zero with VOX_SCAN_DOCUMENT_FOR_ALL_ELEMENTS=1. Four thread
+profiles per group showed overlapping recursive style update counts.
+
+Fresh launch through PNG modification, private profiles, OS caches
+retained, offline loopback SOCKS, JavaScript disabled, 1280×800 at 1×.
+A started timing with control and Vox. B reversed both alternating orders.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| A control | 1487, 1676, 1915, 1504, 1581, 1681, 1575, 1547, 1338, 1593, 1816, 1446 | 1578 |
+| A parent check | 1558, 1661, 1673, 1394, 1591, 1403, 1593, 1451, 1399, 1647, 1587, 1656 | 1589 |
+| A Vox | 1302, 1484, 1487, 1246, 1543, 1428, 1365, 1370 | 1399 |
+| A Chrome | 1458, 1145, 1155, 981, 1327, 1161, 1159, 1022 | 1157 |
+| B control | 1155, 1324, 1261, 1367, 1388, 1352, 1168, 1197, 1379, 1410, 1564, 1230 | 1338 |
+| B parent check | 1052, 1435, 1282, 1448, 1425, 1374, 1258, 1343, 1386, 1426, 1627, 1273 | 1380 |
+| B Vox | 1369, 1361, 1336, 1126, 1389, 1291, 1304, 1309 | 1322.5 |
+| B Chrome | 1127, 1247, 1084, 1124, 1464, 1192, 1037, 1173 | 1150 |
+
+The parent check won 6/12 in A and 1/12 in B. Pooled medians were
+1428 ms control and 1430.5 ms candidate. Median paired regression was
+21.5 ms, worst regression 210 ms and mean saving 0.5 ms. One-minute
+load ranged from 49.38 to 67.50 in A and 35.54 to 42.38 in B on 18
+logical CPUs. Contention limits attribution. Chrome for Testing
+159.0.8154.6 won 14/16 with median 1157 vs candidate Vox 1363 ms and
+median paired lead 229 ms. Chrome counted 723 sheets and 20 message
+bodies throughout, with four distinct PNGs in A and five in B. All
+77 Vox document crops including the preliminary profile matched the
+existing reference. All benchmark browsers, drivers and guards exited
+zero. These timings describe the experimental binary before restoration.
