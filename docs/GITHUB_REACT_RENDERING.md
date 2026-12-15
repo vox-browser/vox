@@ -5018,3 +5018,88 @@ The audit found 35 rows, 57 commit links, latest commit and README.
 Browser and guard exited zero. Smoke and guard exited 1 with 8/11
 passing and the same three differences as above. Local evidence is
 in `docs/performance/github-libjs-20261215-0840.json`.
+
+## Timing deferred-script rendering from the first skipped opportunity, 2026-12-15
+
+Previously the one-second limit started when parsing ended. Time spent
+waiting on scripts or stylesheets while rendering was still allowed
+consumed that budget. In `16f530eb8` the clock starts at the first
+rendering opportunity suppressed for a ready deferred script or pending
+module evaluation. It does not restart between scripts or across
+stalls. This can postpone animation callbacks later into loading.
+Synchronous geometry reads retain their layout flushes.
+
+Guarded V 0.5.3 `837e39b` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+Both tests in `html/deferred_script_rendering_test.v` passed under
+default GC and `-gc none`. All 18 tests in `html/event_loop_test.v`
+passed under default GC. Each ran with `VOX_DEFER_FROM_FIRST_RENDER`
+set to both 0 and 1. Compiler, runtime and guard exits were zero.
+
+The leased 33-unit parallel production executable `bf0aa5b0f5aa354a`
+used dirty inputs `574c58d077046f0b` verified at `16f530eb8`. Separate
+diagnostics ran LibJS generations 1128 and 1109 with zero native cache
+hits and no JavaScriptCore contexts. With `VOX_TRACE_DEFERRED_RENDER=1`
+the first eligible opportunity was 898 ms after parsing in the new
+path and 839 ms in the control. Five of ten suppressed opportunities
+in the new path were past the old deadline. The control suppressed
+four of eight. Thread traces counted 22 vs 25 flow layouts.
+
+Three further diagnostic pairs recorded 6, 4 and 3 event-loop layout
+passes vs 7, 5 and 6 with the old deadline. The new path suppressed
+1, 5 and 3 opportunities after the old limit. The second candidate
+differed from the first control by 131 pixels at 2× within
+(64,390)–(1152,588). All other diagnostic images matched. This
+difference remains unexplained.
+
+Seven alternating unprofiled pairs used
+`tools/measure_load_parallelism.py --js-engine libjs --windowed
+--screenshot-scale 2 --repeat 7 --control-env VOX_DEFER_FROM_FIRST_RENDER=0`
+with the new path first on odd pairs. Both cohorts used fresh launches,
+private profiles and HTTP caches, retained OS caches, 1024×768 and
+the archived page with 33 populated rows plus Sponsor readiness.
+Pins included tools, executables, libraries, references, manifest
+`d420582bd13144bc` and 161 unique resource bodies.
+
+| Deadline | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| First render | 3932, 3972, 3965, 4043, 4103, 3895, 4145 | 31943457046, 31834266573, 31914772092, 32305839888, 31298510315, 31144212386, 32343976174 |
+| Control | 4123, 3886, 3752, 4061, 4103, 4270, 4310 | 32269423653, 31482812746, 30836357147, 31896251579, 33175740999, 33290483494, 33769179029 |
+
+The first skipped opportunity policy lost pairs 2, 3 and 5 on time
+(pair 5 by 0.4 ms) and 2–4 on instructions. Medians were 3972 vs
+4103 ms and 31,914,772,092 vs 32,269,423,653 observed instructions.
+All 14 PNGs matched each other (`f8113a9e15ab444a`). Each path replayed
+159 requests once and 161 six times. Browser, driver and guard exits
+were zero. Load ranged from 59.5 to 75.9 on 18 CPUs. The layout
+reduction was consistent in the three traced pairs. The timing gains
+were mixed and contention limits attribution.
+
+The 1× comparison ran `tools/github_hydrated_render.py
+--vox-js-engine libjs --repeat 7` with Brave `a60f555df42e93cd`.
+Fresh launches alternated starting with Vox and settled one second.
+Vox includes audit and exit through PNG. Brave ends at CDP PNG
+delivery before audit and exit. Process-tree instruction counts
+are observed lower bounds without a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4797, 4578, 4694, 4774, 4815, 5092, 5007 | 31132702810, 30560494984, 30643808461, 30938127663, 31167278088, 31190429501, 31970012684 | 1, 1, 1, 1, 1, 1, 1 |
+| Brave | 3040, 2910, 2974, 2985, 2920, 2963, 2895 | 21358613588, 20717709408, 21508968151, 21142359007, 20886715691, 21206166795, 21024084950 | 1, 1, 2, 3, 2, 3, 2 |
+
+Vox lost all seven pairs. Medians were 4797 vs 2963 ms and
+31,132,702,810 vs 21,142,359,007 observed instructions. Observed
+max Vox / min Brave was 1.543. Load ranged from 75.9 to 85.9.
+All browsers passed content checks and exited zero. Vox differed
+from its reference by 62,776 pixels throughout and Brave by 76,857
+except for 76,859 in pair 3. Driver and guard exited 1. Both speed
+and reference checks failed.
+
+Live GitHub ran LibJS generation 1001 with 81 modules, zero native
+cache hits, no JavaScriptCore context and no reported errors. The
+audit found 35 rows, 57 commit links, latest commit and README.
+Browser and guard exited zero. Smoke and guard exited 1 with 8/11
+passing. Differences remained 6106, 2345 and 9976 pixels on inline-node,
+ordered-list and text-decorations. The local evidence is in
+`docs/performance/github-libjs-20261215-0857.json`.
