@@ -5026,3 +5026,75 @@ generated_pseudo_content_candidates passed. Guarded Python 3.11 with
 tools and temporary Pillow on PYTHONPATH passed all 325 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Both CSS suites passed again after restoration. Final test and guard exits were zero.
+
+## Skipping empty important cascades, December 15
+
+`e92be5f5a` collects importance flags from the typed declarations already
+inspected during normal cascade, including inline styles and rules with
+only important declarations. If no matched declaration is important,
+the reverse pass has nothing to apply. The flags are local to one
+cascade so a stylesheet edit takes effect on the next lookup.
+
+Separate VOX_TRACE_IMPORTANT_CASCADE=1 launches skipped 1,295 passes
+in each order. VOX_FORCE_IMPORTANT_CASCADE=1 forced both passes in
+the same executable and reported zero skips. Each profile recorded
+1,352 style_cascade calls.
+
+Parallel production receipt `20261215-102817-fe1edf18`, dirty verified
+head `a7d12bd37`, inputs
+`55d8831ff7bff3a97b897f379775b88ae52fd6129db003d2a95a3f75edcbc1f9`,
+Vox `ee37ef1441b37808b996acdc2df655733394b07bdb73ae25c9d51ffb1ba3db83`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Identities matched around each trial. Fresh processes,
+profiles and browser caches, retained OS caches, offline SOCKS sink,
+author JavaScript disabled, 1280×800 document at 1×. Group A alternated
+full and skip, then skip and Chrome. B reversed starting orders.
+One-minute load during timing ranged 97.10–135.95 in A and 88.74–122.46
+in B on 18 CPUs.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A full cascade instructions | 168434610, 166838666, 167361054, 168013215 | 167687134.5 |
+| A skip cascade instructions | 186350730, 165715112, 165400618, 164327646 | 165557865.0 |
+| A full capture instructions | 13818600380, 13688124546, 13819409594, 13848235714 | 13819004987.0 |
+| A skip capture instructions | 13703987727, 13760807109, 13716024428, 13709596632 | 13712810530.0 |
+| A full cascade test ms | 2712, 2764, 2162, 2206, 2642, 2524, 2460, 2031, 2099, 3515, 3980, 2984 | 2583.0 |
+| A skip cascade test ms | 2181, 2377, 2120, 2709, 2718, 2157, 2255, 2334, 3226, 3442, 3714, 3598 | 2543.0 |
+| A Chrome browser test ms | 3628, 2116, 2046, 1693, 1814, 1548, 1852, 2028 | 1940.0 |
+| A skip browser test ms | 3036, 3866, 3465, 2919, 3189, 3301, 2908, 3487 | 3245.0 |
+| B full cascade instructions | 167673192, 167007256, 167156456, 167229119 | 167192787.5 |
+| B skip cascade instructions | 165530069, 165069233, 164920055, 165098528 | 165083880.5 |
+| B full capture instructions | 13721759900, 13734508998, 13887473453, 13818646816 | 13776577907.0 |
+| B skip capture instructions | 13794987890, 13684523281, 13738384847, 13798898943 | 13766686368.5 |
+| B full cascade test ms | 3372, 3219, 3854, 2846, 3852, 3464, 3735, 3480, 4126, 4485, 4906, 3774 | 3754.5 |
+| B skip cascade test ms | 2654, 2693, 3061, 3069, 3842, 4029, 4488, 3622, 4185, 4676, 5193, 4071 | 3935.5 |
+| B Chrome browser test ms | 3642, 2037, 2021, 1682, 2373, 2402, 1939, 1911 | 2029.0 |
+| B skip browser test ms | 3545, 3085, 3477, 2912, 3149, 3335, 2862, 3434 | 3242.0 |
+
+Inclusive main-thread cascade instructions fell in 7/8 profile pairs,
+median down 1.22%. The first pair regressed by 17,916,120 instructions,
+enough to raise the mean by 337,303. Process instructions through PNG
+encoding fell in 6/8 pairs, median down 0.66%. The cascade reduction
+alone cannot explain that whole-process difference.
+
+Unprofiled launch through PNG write took 3147.5 ms median versus
+3295.5 ms full. Skipping won 11/24 pairs. Paired differences ranged
+from 793 ms faster to 1127 ms slower with a median slowdown of 67.5 ms.
+Group A improved and B regressed. Keep the reduction in repeated CSS
+work. These timings under contention do not establish a launch speedup.
+
+Chrome for Testing 159.0.8154.6 won 14/16 pairs at 2024.5 ms median
+against 3245 ms for Vox. Chrome reported 723 sheets and 20 message
+bodies throughout, with four distinct PNGs per group. All 84 Vox
+document crops matched the Vox reference. Browser, driver and guard
+exits were zero. This measures only the frozen chat.
+
+Guarded staged V with VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang passed
+css/logical_context_deferred_test.v in both modes and
+css/flow_context_declaration_index_test.v with skipping enabled.
+Guarded Python 3.11 with tools and temporary Pillow on PYTHONPATH
+passed all 325 tests via -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py. Test and guard exits were zero.
