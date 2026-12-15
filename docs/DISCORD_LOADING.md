@@ -6984,3 +6984,93 @@ under 3 GiB guards in default, scalar and VOX_CSS_CACHE_READ_ONLY=1
 modes. Python 3.11 -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py passed 330 tests. Compiler, test,
 driver, browser and guard exits were zero.
+
+## CSS substitution replacement scans, December 16
+
+A diagnostic on the preceding stylesheet benchmark binary recorded
+6,236,866,885 inclusive main-thread style update instructions.
+Commit `2375c2bb0` validates each replacement and detects nested
+children in one pass. Both dashed functions and built-ins share the
+same expansion limit check. VOX_SEPARATE_SUBSTITUTION_SCANS=1 restores
+the two checks on replacements. Both modes skip an additional scan
+when entering expansion with a known nested source, so these pairs
+cannot measure that change. VOX_LEAF_SUBSTITUTION_DIAGNOSTICS=1
+reported 8,660 flat and 7,246 nested classifications in each combined
+run, zero in both controls and 7,421 direct var lookups in all four.
+
+Parallel production receipt `20261215-235831-dc13d905`, dirty verified
+head `2375c2bb0`, inputs
+`ffb2670d48168cc159ed58d1907b56d30e1d02887e76a934362ffceab8a56cd9`,
+Vox `2466ca63557a6f43996adc102df7ca333d9bd0a1c74ba3a39099bf7d901e2142`.
+Libraries, Chrome for Testing 159.0.8154.6, export, chat and reference
+crop hashes matched the preceding comparison. Guarded Python used
+prepare, identity and capture from tools/measure_discord_chat.py under
+the bundle lease with hashes checked around each launch. Fresh processes,
+profiles and browser caches, retained OS caches, offline SOCKS sink,
+author scripts disabled, 1280×800 document at 1×. Separate launches
+measured inclusive main-thread custom property and style construction
+instructions, process instructions through PNG encoding and unprofiled
+launch to PNG modification. Each profile had 3,142 custom property calls.
+
+A alternated separate and combined, then combined and Chrome. B reversed
+starting orders. C through F repeated the timings with A and B starting
+orders in turn. One-minute load ranges on 18 CPUs were 9.63–10.53,
+8.85–9.18, 8.35–8.86, 7.97–8.37, 8.32–8.66 and 8.32–8.99.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A separate custom property instructions | 235982052, 237105532 | 236543792.0 |
+| A combined custom property instructions | 237724851, 235891976 | 236808413.5 |
+| A separate style construction instructions | 4700216756, 4701106698 | 4700661727.0 |
+| A combined style construction instructions | 4708697612, 4687070792 | 4697884202.0 |
+| A separate capture instructions | 8977384719, 8847735725 | 8912560222.0 |
+| A combined capture instructions | 8906661443, 8823161486 | 8864911464.5 |
+| A separate Vox ms | 722, 826, 893, 860 | 843.0 |
+| A combined Vox ms | 723, 722, 932, 931 | 827.0 |
+| A Chrome browser ms | 1160, 725, 726, 736 | 731.0 |
+| A combined browser ms | 828, 841, 803, 849 | 834.5 |
+| B separate custom property instructions | 239494963, 238940369 | 239217666.0 |
+| B combined custom property instructions | 239224006, 239930501 | 239577253.5 |
+| B separate style construction instructions | 4726809435, 4744254102 | 4735531768.5 |
+| B combined style construction instructions | 4728803915, 4736686542 | 4732745228.5 |
+| B separate capture instructions | 8842110868, 8956468089 | 8899289478.5 |
+| B combined capture instructions | 8860645002, 8945367461 | 8903006231.5 |
+| B separate Vox ms | 823, 770, 938, 923 | 873.0 |
+| B combined Vox ms | 835, 825, 850, 927 | 842.5 |
+| B Chrome browser ms | 776, 714, 720, 702 | 717.0 |
+| B combined browser ms | 858, 815, 876, 855 | 856.5 |
+| C separate Vox ms | 834, 825, 862, 800 | 829.5 |
+| C combined Vox ms | 776, 809, 877, 814 | 811.5 |
+| C Chrome browser ms | 703, 729, 714, 715 | 714.5 |
+| C combined browser ms | 808, 854, 784, 854 | 831.0 |
+| D separate Vox ms | 838, 847, 826, 859 | 842.5 |
+| D combined Vox ms | 794, 863, 850, 855 | 852.5 |
+| D Chrome browser ms | 747, 710, 705, 736 | 723.0 |
+| D combined browser ms | 868, 828, 832, 790 | 830.0 |
+| E separate Vox ms | 866, 794, 802, 908 | 834.0 |
+| E combined Vox ms | 831, 787, 800, 853 | 815.5 |
+| E Chrome browser ms | 782, 726, 739, 716 | 732.5 |
+| E combined browser ms | 931, 850, 781, 857 | 853.5 |
+| F separate Vox ms | 871, 869, 778, 839 | 854.0 |
+| F combined Vox ms | 886, 807, 805, 811 | 809.0 |
+| F Chrome browser ms | 777, 936, 983, 751 | 856.5 |
+| F combined browser ms | 975, 958, 1123, 944 | 966.5 |
+
+Custom property and style construction median instruction counts rose
+0.19% and 0.10% respectively with two wins each in four pairs. Median
+capture instructions fell 0.21% with three wins. Combined won 12/24
+unprofiled pairs against separate, pooled medians 828 and 838.5 ms,
+median paired saving 0.5 ms. The shared expansion logic removes
+redundant checks but the timings show no reliable speedup.
+
+Chrome won 23/24 browser pairs, median 727.5 ms versus Vox 852 ms.
+The median paired gap was 119.5 ms. All 92 Vox crops matched the
+reference. Chrome counted 723 sheets and 20 message bodies throughout
+with five distinct PNG hashes. Live performance remains unverified.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang compiled
+css/substitution_flattening_test.v with default GC and separately
+with -prealloc -gc none -d vox_js_heap. Both passed in both scan modes
+with VOX_ARENA_POISON=1 under 3 GiB guards. Python 3.11 -m unittest
+tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed 330 tests. Compiler, test, browser, driver and guard exits were zero.
