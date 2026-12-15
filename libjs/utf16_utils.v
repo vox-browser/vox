@@ -241,9 +241,18 @@ fn utf16_equals_ascii(units []u16, spelling string) bool {
 // units than bytes): ASCII bytes directly and well-formed multi-byte sequences
 // decoded in place. Any other byte sequence converts through runes(), which
 // defines the result for malformed input.
-@[direct_array_access]
 pub fn utf16(s string) []u16 {
 	mut units := []u16{len: s.len}
+	count := decode_utf16_into(s, mut units)
+	if count < 0 { return utf16_from_runes(s) }
+	unsafe { units.len = count }
+	return units
+}
+
+// The caller supplies one unit per input byte. Only the returned prefix
+// is initialized. A negative result requests the malformed-input fallback.
+@[direct_array_access]
+fn decode_utf16_into(s string, mut units []u16) int {
 	mut count := 0
 	mut i := 0
 	for i < s.len {
@@ -298,13 +307,10 @@ pub fn utf16(s string) []u16 {
 					continue
 				}
 			}
-			return utf16_from_runes(s)
+			return -1
 		}
 	}
-	unsafe {
-		units.len = count
-	}
-	return units
+	return count
 }
 
 fn utf16_from_runes(s string) []u16 {
@@ -370,4 +376,12 @@ fn encode_utf16(data []u16, lossy bool) string {
 		index++
 	}
 	return buf.bytestr()
+}
+
+__global direct_utf16_decodes u64
+
+@[noinline]
+fn report_direct_utf16_storage() {
+	n := stdatomic.add_u64(&direct_utf16_decodes, 1)
+	if n == 1 || n % 10000 == 0 { eprintln('VOX_UTF16_STORAGE direct=${n}') }
 }
