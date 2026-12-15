@@ -74,9 +74,8 @@ fn test_svg_attribute_inputs_reject_path_viewbox_transform_and_namespace_mutatio
 			else { target.set_attribute_value_ns('test', 'value', 'x', 'urn:svg-retention-test') }
 		}
 		if saved := input { assert !retained_simple_svg_input_is_current(saved) }
-		// Standalone SVG viewBox/transform edits need a geometry opportunity;
-		// the browser replay owner normally supplies it. An unrelated mutation
-		// also tests that an otherwise reusable grid checks these SVG inputs.
+		// An unrelated mutation also tests that an otherwise reusable grid
+		// checks these SVG inputs.
 		mut changed := document.get_element_by_id('changed')?
 		changed.set_attribute_value('style', 'height:5px')
 		document.update_layout(.debugging)
@@ -164,5 +163,26 @@ fn test_measurement_svg_input_admits_local_use_clones_and_tracks_their_identity(
 		defer { other.finalize() }
 		_ = layout_document_typed_in_viewport(other, 400, 300)
 		assert retained_simple_svg_input_with_use(simple_svg_test_node(other, 'icon'), true) == none
+	}
+}
+
+fn test_svg_viewport_and_transform_edits_refresh_paint_without_sibling_mutations() {
+	mut document := simple_svg_test_document('<path id="path" d="M0 0H18V12H0Z" fill="red"/>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	mut icon := document.get_element_by_id('icon')?
+	mut path := document.get_element_by_id('path')?
+	for attribute in ['viewBox', 'preserveAspectRatio', 'transform', 'remove'] {
+		before := document.record_display_list()?.dump()
+		match attribute {
+			'viewBox' { icon.set_attribute_value('viewBox', '0 0 48 24') }
+			'preserveAspectRatio' { icon.set_attribute_value('preserveAspectRatio', 'none') }
+			'transform' { path.set_attribute_value('transform', 'translate(4 5)') }
+			else { path.remove_attribute('transform') }
+		}
+		document.update_layout(.debugging)
+		after := document.record_display_list()?.dump()
+		assert after != before, attribute
+		simple_svg_test_full_layout(mut document)
 	}
 }
