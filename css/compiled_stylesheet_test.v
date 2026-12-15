@@ -848,18 +848,18 @@ fn test_compiled_stylesheet_directories_recover_after_removal_and_reject_files()
 	folder := compiled_test_folder('directories')
 	defer { os.rmdir_all(folder) or {} }
 	root := os.join_path(folder, 'nested', 'compiled-css')
-	first := os.join_path(root, 'ab')
-	second := os.join_path(root, 'cd')
-	ensure_compiled_stylesheet_directory(first)!
-	ensure_compiled_stylesheet_directory(second)!
-	ensure_compiled_stylesheet_directory(first)!
-	assert os.is_dir(first) && os.is_dir(second)
+	mut cache := CompiledStylesheetCache{directory: root, abi: 11}
+	sheet := &CompiledStylesheet{key: 'ab'.repeat(16), entries: compiled_test_entries()}
+	path := cache.path(sheet.key)
+	cache.write(sheet)!
+	assert os.is_file(path)
 	os.rmdir_all(root)!
-	ensure_compiled_stylesheet_directory(second)!
-	assert os.is_dir(second)
-	os.write_file(first, 'keep')!
+	cache.write(sheet)!
+	assert os.is_file(path)
+	os.rmdir_all(os.dir(path))!
+	os.write_file(os.dir(path), 'keep')!
 	mut rejected := false
-	ensure_compiled_stylesheet_directory(first) or { rejected = true }
+	cache.write(sheet) or { rejected = true }
 	assert rejected
-	assert os.read_file(first)! == 'keep'
+	assert os.read_file(os.dir(path))! == 'keep'
 }

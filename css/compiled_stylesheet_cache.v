@@ -231,22 +231,6 @@ fn (mut cache CompiledStylesheetCache) finish(sheet &CompiledStylesheet) {
 	}
 }
 
-const recursive_css_dirs = os.getenv('VOX_RECURSIVE_CSS_DIRS') == '1'
-
-// Most cold writes create a new two-digit directory under an existing
-// cache root. Walk the parents only on first use or after removal.
-fn ensure_compiled_stylesheet_directory(directory string) ! {
-	if recursive_css_dirs {
-		os.mkdir_all(directory)!
-		return
-	}
-	os.mkdir(directory) or {
-		if !os.is_dir(directory) { os.mkdir_all(directory)! }
-		return
-	}
-	if compiled_stylesheet_diagnostics { eprintln('VOX_CSS_CACHE direct directory') }
-}
-
 fn (mut cache CompiledStylesheetCache) write(sheet &CompiledStylesheet) ! {
 	scratch := platform.begin_thread_scratch('compiled stylesheet')
 	defer { scratch.finish() }
@@ -259,7 +243,7 @@ fn (mut cache CompiledStylesheetCache) write(sheet &CompiledStylesheet) ! {
 	publish_stage := processmetrics.begin_thread_instruction_substage('compiled_stylesheet_publish')
 	defer { publish_stage.finish() }
 	path := cache.path(sheet.key)
-	ensure_compiled_stylesheet_directory(os.dir(path))!
+	os.mkdir_all(os.dir(path))!
 	temporary := path + '.${os.getpid()}.tmp'
 	os.write_file_array(temporary, bytes)!
 	os.rename(temporary, path) or {
