@@ -6502,3 +6502,103 @@ exited zero. Screenshot smoke and guard exited 1 with 8/11 passing.
 Inline-node, ordered-list and text-decorations differed by 6106,
 2345 and 9976 pixels. Local commands, pins, counters and receipts
 are in `docs/performance/github-libjs-20261215-1701.json`.
+
+## LibJS array predicate callbacks, 2026-12-15
+
+Commit `0f0034fe6` shares the iteration loop for find, some and every.
+Each invocation can lend a three-value stack buffer to callbacks
+that copy their arguments. The loop resolves that target after
+observable reads. Some and every use one lookup for ordinary own
+data properties and preserve HasProperty and Get for other cases.
+Find still visits holes. The control disables both optimizations in
+the shared loop, so it cannot isolate the cost of merging the loops.
+
+V 0.5.3 `837e39b` compiled `libjs/array_predicate_queries_test.v`
+and `libjs/array_every_test.v` with `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+Both ran with `VOX_LIBJS_FAST_PREDICATES` set to 0 and 1 under default
+GC, `-gc none` and `-prealloc -gc none`. Compiler, test and memory guard
+exits were zero. Cases include escaped arguments, reentry, proxy
+trap order, live mutations, sparse arrays and a compiler-disabled
+native cache revisit in a second VM. Guarded `v -memory-limit 10G
+-enable-globals run tools/libjs_ast_corpus.v --all` and guard exited
+1 with 99/100 passing. The existing classes.js mismatch omits
+uses-this-from-environment.
+
+### Production diagnostics
+
+The managed 33-unit parallel C production build used dirty verified
+head `0f0034fe6`, input digest `b249a0004102b758`, executable
+`871a5c0dba36ee19`. Candidate and control probes executed LibJS
+generations 1147 and 1162 with cold persistent native caches, zero
+hits and no JavaScriptCore context. Three separate traced pairs
+logged these stack argument counts with zero control hits.
+
+| Method | Candidate callbacks | Candidate instructions per call | Control instructions per call |
+| --- | --- | --- | --- |
+| find | 265, 313, 225 | 269582 | 267560 |
+| some | 7273, 6790, 7459 | 16593 | 18805 |
+| every | 1546, 1429, 1585 | 9501 | 10675 |
+
+Instruction columns are medians of sampled inclusive means from
+seven additional alternating pairs with
+`VOX_LIBJS_NATIVE_FUNCTION_PROFILE=1 VOX_PROFILE_INSTRUCTIONS=1`.
+They include callback work, sampling the first and every sixteenth
+call thereafter. Some and every fell about 12% and 11%. Find rose
+0.8% with just 10–11 samples per launch. Call counts and callback
+work varied, so these are diagnostic estimates.
+
+### Unprofiled replay
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LIBJS_FAST_PREDICATES=0`
+alternated fresh launches through hydrated PNG with private profiles
+and HTTP caches, retaining OS caches. All 14 PNGs matched the control
+and made 161–162 requests. Browser, driver, diagnostic and guard exits
+were zero. Host load ranged from 249.5 to 271.6 on 18 CPUs.
+
+| Array predicates | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 5180, 4648, 5473, 4713, 5781, 4590, 5720 | 31285421246, 31494711002, 31515978291, 31308396802, 32414734124, 32113166961, 32865095691 |
+| Control | 5109, 5205, 4753, 5303, 5824, 4662, 4997 | 31372663183, 32714960164, 31324830976, 31596274144, 32478175116, 31529112979, 31131668331 |
+
+The candidate won four elapsed pairs and four observed instruction
+pairs. Median elapsed time rose from 5109 to 5180 ms. Median process
+CPU fell from 5030 to 4980 ms and observed instructions fell from
+31,529,112,979 to 31,515,978,291. The results under high contention
+do not establish a page speedup.
+
+### Incomplete browser comparison
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs
+--repeat 7 --timeout 180` scheduled seven alternating fresh pairs
+against Brave `a60f555df42e93cd` on scripted original-origin replay
+`d420582bd13144bc`, 1024×768, 1× with one second settle. Both include
+startup, window setup and PNG encoding. Vox includes audit and exit.
+Brave ends at CDP PNG receipt before audit and shutdown. Process-tree
+counts are lower bounds that can miss helpers and exclude GPU and
+outside services.
+
+The first Vox launch at load 244.4 passed the content audit and took
+6248 ms with 30,682,004,780 observed instructions and one missing
+final sample. Brave reached PNG at 6777 ms with 22,649,102,435
+instructions and three missing final samples. The subsequent CDP
+audit timed out, leaving no verified Brave content or load sample.
+Both browsers exited zero. The driver and guard exited 1. Vox and
+Brave differed from their own references by 62,776 and 76,859 pixels.
+No retry, completed pair or acceptance credit.
+
+Commit `741f56e41` applies the remaining launch deadline to subsequent
+CDP audit reads, preserving the frozen capture boundary. Guarded
+`PYTHONPATH=tools /usr/bin/python3 -m unittest
+measure_browser_instructions_test github_hydrated_render_test`
+passed 54 tests with test and guard exits zero. The changed driver
+has not yet run a browser cohort.
+
+Live GitHub ran LibJS generation 1153 with 80 modules, zero native
+cache hits, no JSC context and no reported errors. It showed 35 rows,
+59 commit links, latest commit and README. Browser and guard exited
+zero. Screenshot smoke and guard exited 1 with 8/11 passing. Inline-node,
+ordered-list and text-decorations differed by 6106, 2345 and 9976 pixels.
+Local commands, pins, counters, failure and guard receipts are in
+`docs/performance/github-libjs-20261215-1722.json`.
