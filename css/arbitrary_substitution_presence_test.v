@@ -75,3 +75,16 @@ fn test_nested_literal_var_preserves_sibling_flags_and_invalid_fallback_errors()
 		assert false, text
 	}
 }
+
+fn test_flat_functions_leave_substitutions_and_nested_blocks_to_grammar() {
+	for text in ['rgb(1 2 3 / 50%)', 'calc(2px + 3px)', 'url("var(--x)")',
+		'variable(--x)', 'rotate(0deg)'] {
+		values := parse_component_values_for_value_logic(text)
+		assert values.len == 1 && flat_ordinary_function(&values[0]), text
+	}
+	for text in ['VAR(--x)', 'env()', 'attr(x)', 'inherit(--x)', 'if()', '--f()',
+		'calc(var(--x))', 'f([attr(x)])', 'rgb(1 2 env())', '[var(--x)]', 'red'] {
+		values := parse_component_values_for_value_logic(text)
+		assert values.len == 1 && !flat_ordinary_function(&values[0]), text
+	}
+}

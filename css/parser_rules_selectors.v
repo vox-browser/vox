@@ -4174,6 +4174,21 @@ fn collect_plain_var(value &ComponentValue, mut presence SubstitutionFunctionsPr
 	return true
 }
 
+const full_flat_validation = os.getenv('VOX_FULL_FLAT_VALIDATION') == '1'
+const trace_flat_validation = os.getenv('VOX_TRACE_FLAT_VALIDATION') == '1'
+
+// A function with only token arguments cannot hide a substitution. The
+// function itself can still require argument validation or set a flag.
+fn flat_ordinary_function(value &ComponentValue) bool {
+	if value.value is &Function {
+		name := value.value.name
+		if is_a_custom_property_name_string(name)
+			|| to_arbitrary_substitution_function(name) != none { return false }
+		return !substitution_values_have_nested_values(value.value.value)
+	}
+	return false
+}
+
 // Parser::collect_arbitrary_substitution_function_presence(). Keeping this on
 // the parser boundary gives properties, descriptors, syntax parsing, and Typed
 // OM one recursive implementation for inspecting component values.
@@ -4183,6 +4198,10 @@ pub fn collect_arbitrary_substitution_function_presence(values []ComponentValue,
 		return
 	}
 	if values.len == 1 && collect_plain_var(&values[0], mut presence) { return }
+	if !full_flat_validation && values.len == 1 && flat_ordinary_function(&values[0]) {
+		if trace_flat_validation { eprintln('Vox CSS: flat ordinary function') }
+		return
+	}
 	$if prealloc {
 		scratch := platform.begin_thread_scratch('CSS substitution validation')
 		collect_substitution_presence_in_workspace(values, mut presence) or {
@@ -4210,6 +4229,10 @@ fn collect_arbitrary_substitution_function_presence_from_component(value Compone
 		return
 	}
 	if collect_plain_var(&value, mut presence) { return }
+	if !full_flat_validation && flat_ordinary_function(&value) {
+		if trace_flat_validation { eprintln('Vox CSS: flat ordinary function') }
+		return
+	}
 	$if prealloc {
 		scratch := platform.begin_thread_scratch('CSS substitution validation')
 		collect_substitution_presence_from_component_in_workspace(value, mut presence) or {
