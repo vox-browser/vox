@@ -5535,3 +5535,89 @@ passing. Differences remained 6106, 2345 and 9976 pixels on inline-node,
 ordered-list and text-decorations. The local record
 `docs/performance/github-libjs-20261215-1021.json` includes the
 Brave failure and all completed measurements.
+
+## LibJS reduction callback storage, 2026-12-15
+
+Commit `35563c952` gives each invocation of reduce or reduceRight a
+single four-value argument buffer. After each element read the runtime
+checks whether the current callback copies its arguments into a frame.
+Proxies and other ineligible callees still receive owned lists.
+Focused cases check retained arguments across nested reductions, holes,
+reverse iteration and proxy argument identity.
+
+V 0.5.3 `837e39b` compiled `libjs/array_reduce_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`. All eight cases
+passed under default GC, `-gc none` and `-prealloc -gc none`, each
+with `VOX_LIBJS_REDUCE_STACK_ARGUMENTS` set to 0 and 1. Compilers,
+tests and memory guards exited zero with a 3 GiB runtime limit.
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and guard exited 1. The only difference across 100 fixtures was
+the known missing uses-this-from-environment annotation in classes.js.
+
+The leased parallel 33-unit production executable `eec8d515cbc85bee`
+used dirty build inputs `c4479c3186318690` verified at `35563c952`.
+GitHub diagnostics recorded LibJS generations 1178 and 1149 with zero
+native cache hits and no JavaScriptCore context.
+`VOX_LIBJS_TRACE_REDUCE=1` recorded 8,698 stack calls vs zero in
+the control. Three additional traced pairs recorded 9,388, 9,445
+and 9,269 calls vs zero.
+
+A local document checked a sum of 5,382,000 from 60 iterations of
+both methods on 300 integers, totaling 36,000 callback invocations.
+Three alternating pairs recorded 86, 86 and 86 million calling-thread
+instructions vs 99, 99 and 98 million in javascript_execution_and_bindings
+excluding nested stages. This instrumented loop used about 13% fewer
+instructions. Each launch ran LibJS generation 19 with zero cache hits
+and no JavaScriptCore context. Browser, driver and guard exits were zero.
+
+Seven unprofiled alternating pairs ran
+`tools/measure_load_parallelism.py --js-engine libjs --windowed
+--screenshot-scale 2 --repeat 7 --control-env VOX_LIBJS_REDUCE_STACK_ARGUMENTS=0`
+from fresh launch through PNG, stack arguments first on odd pairs.
+Both browser comparisons used fresh profiles and HTTP caches, retained
+OS caches, 1024×768, 33 populated rows and Sponsor readiness. Hashes
+covered executables, libraries, tools, references, archive manifest
+`d420582bd13144bc` and 161 distinct bodies.
+
+| Reduction | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 5865, 6597, 6384, 6410, 6470, 6086, 5974 | 33597871496, 34584890743, 33612946958, 32036960038, 33173707939, 32846238567, 32666932161 |
+| Control | 5998, 6297, 6070, 6402, 6679, 7107, 6226 | 34329149744, 34066981417, 34047089545, 33624019097, 33361244459, 32561882424, 34193981773 |
+
+The stack path lost pairs 2–4 on time and pairs 2 and 6 on instructions.
+Medians were 6384 vs 6297 ms and 33,173,707,939 vs 34,047,089,545
+observed instructions. Median peak footprint was 989 vs 993 MiB.
+All 14 PNGs matched each other (`f8113a9e15ab444a`) and all eight
+diagnostic captures matched their pixels. Browser, driver and guard
+exits were zero. Each launch replayed 161 requests except candidate
+pairs 2 and 7 with 162. Load ranged from 176.1 to 253.0 on 18 CPUs.
+The isolated savings justify retaining the change. The slower page
+median and high contention leave page speed unresolved.
+
+The 1× comparison attempted seven alternating pairs with
+`tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+and Brave `a60f555df42e93cd`. Vox started first with one second of
+settling in each browser. Launch through PNG includes audit and exit
+for Vox and ends at CDP PNG delivery before audit and exit for Brave.
+Observed process-tree counts are lower bounds without a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 6727 | 33082950658 | 1 |
+| Brave | 4196 | 20958754778 | 3 |
+
+Brave's teardown watchdog expired after the first capture. Vox exited
+zero, Brave exited 2 and the driver and guard exited 1. Load was 250.2
+before Vox and absent from the Brave failure record. Both content
+audits passed. Vox differed from its reference by 62,776 pixels and
+Brave by 76,857. The observed instruction ratio was 1.578. This
+failed attempt was retained without retry and establishes no speed win.
+
+Live GitHub executed LibJS generation 1120 with 81 modules, zero native
+cache hits, no JavaScriptCore context and no reported errors. The audit
+found 35 rows, 75 commit links, latest commit and README. Browser and
+guard exited zero. Smoke and guard exited 1 with 8/11 passing. Pixel
+differences remained 6106, 2345 and 9976 for inline-node, ordered-list
+and text-decorations. Local records including the shutdown failure
+are in `docs/performance/github-libjs-20261215-1044.json`.
