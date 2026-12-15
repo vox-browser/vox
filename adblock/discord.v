@@ -3,22 +3,32 @@ module adblock
 // The bundled no-xhr-if scriptlet covers only v9 Science XHR. Match at
 // the network boundary so fetch, beacons and preloads get the same policy.
 fn discord_filter_rule(request Request) ?string {
-	if request.request_type in ['main_frame', 'sub_frame'] || !request.url.contains('/api/') {
+	if request.request_type in ['main_frame', 'sub_frame'] {
 		return none
 	}
+	api := request.url.index('/api/') or { return none }
 	host := ad_free_site_url_host(request.url) or { return none }
 	if host.trim_right('.') !in ['discord.com', 'www.discord.com', 'canary.discord.com',
-		'ptb.discord.com', 'discordapp.com'] {
+		'ptb.discord.com', 'discordapp.com', 'www.discordapp.com', 'canary.discordapp.com',
+		'ptb.discordapp.com'] {
 		return none
 	}
-	path := request.url.all_after('://').all_after('/').all_before('?').all_before('#')
-	if !path.starts_with('api/') { return none }
-	mut route := path[4..]
-	version := route.all_before('/')
-	if version.len > 1 && version[0] == `v` && version[1..].bytes().all(it.is_digit()) {
-		route = route.all_after('/')
+	// The host parser accepts only http(s). The API prefix must start
+	// at the first path delimiter, never inside a query or fragment.
+	authority := if request.url.starts_with('https://') { 8 } else { 7 }
+	for i in authority .. api {
+		if request.url[i] in [`/`, `?`, `#`] { return none }
 	}
-	return match route.all_before('/') {
+	mut start := api + '/api/'.len
+	if start < request.url.len && request.url[start] == `v` {
+		mut end := start + 1
+		for end < request.url.len && request.url[end].is_digit() { end++ }
+		if end == start + 1 || end == request.url.len || request.url[end] != `/` { return none }
+		start = end + 1
+	}
+	mut end := start
+	for end < request.url.len && request.url[end] !in [`/`, `?`, `#`] { end++ }
+	return match request.url[start..end] {
 		'science' { 'Discord Science telemetry' }
 		'track' { 'Discord tracking' }
 		'quests' { 'Discord sponsored quests' }

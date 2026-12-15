@@ -19,3 +19,23 @@ fn test_discord_network_filters() {
 		assert discord_filter_rule(Request{url: url}) == none
 	}
 }
+
+fn test_discord_filters_require_a_root_api_route_and_exact_version() {
+	for url in ['https://discord.com?next=/api/science', 'https://discord.com#/api/track',
+		'https://discord.com/path/api/quests', 'https://discord.com/api/v/science',
+		'https://discord.com/api/v10a/track', 'https://discord.com/api/v9',
+		'https://discord.com/api/', 'https://discord.com/api/v9/',
+		'https://discord.com@other.example/api/science', 'https://ptb.discordapp.com.example/api/track'] {
+		assert discord_filter_rule(Request{url: url}) == none, url
+	}
+	for url in ['https://CANARY.discordapp.com:443/api/v10/science?batch=1',
+		'https://ptb.discordapp.com/api/track/ott', 'https://www.discordapp.com/api/v9/quests#active',
+		'https://discord.com./api/science'] {
+		for kind in ['ping', 'script', 'xmlhttprequest'] {
+			assert discord_filter_rule(Request{url: url, request_type: kind}) != none, url
+		}
+		for kind in ['main_frame', 'sub_frame'] {
+			assert discord_filter_rule(Request{url: url, request_type: kind}) == none, url
+		}
+	}
+}
