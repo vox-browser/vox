@@ -518,7 +518,7 @@ fn test_committed_flex_consumes_owned_measurement_without_replacing_caller_geome
 }
 
 fn test_committed_flex_misses_validate_measurement_inputs_without_mutating_the_pool() {
-	for change in ['width', 'height', 'parent-width', 'parent-height', 'ancestor', 'constraint',
+	for change in ['empty', 'width', 'height', 'parent-width', 'parent-height', 'ancestor', 'constraint',
 		'edge', 'text', 'font', 'environment', 'tree', 'mode'] {
 		mut document := html.parse_document('<!doctype html><main><section id="flex" style="display:flex;gap:7px"><p id="item">Original wrapping words alpha beta gamma.</p><p>Other content.</p></section></main>')
 		defer { document.finalize() }
@@ -527,11 +527,13 @@ fn test_committed_flex_misses_validate_measurement_inputs_without_mutating_the_p
 		styled := root.as_node_with_style() or { panic('style') }
 		mut source := LayoutState.new()
 		source.enable_measurement_chunk_pool()
-		mut producer := source.new_measurement_for_subtree(styled)
-		mut measured := flex_measurement_test_prepare(mut producer, root, 180, 0, '')
 		space := AvailableSpace.new(AvailableSize.make_definite(CSSPixels.new(180)), AvailableSize.make_indefinite())
-		_ = run_flex_formatting_context_with_mode(mut producer, root, mut measured, .normal, space)
-		producer.release_measurement()
+		if change != 'empty' {
+			mut producer := source.new_measurement_for_subtree(styled)
+			mut measured := flex_measurement_test_prepare(mut producer, root, 180, 0, '')
+			_ = run_flex_formatting_context_with_mode(mut producer, root, mut measured, .normal, space)
+			producer.release_measurement()
+		}
 		pool := source.measurement_chunk_pool_
 		entries := pool.flex_measurements_[u64(voidptr(root))] or { []&FlexMeasurementLayout{} }
 		count := pool.flex_measurements_.len

@@ -417,7 +417,7 @@ fn committed_grid_test_change(mut state LayoutState, root &Node, mut used UsedVa
 }
 
 fn test_committed_grid_misses_preserve_cache_and_validate_inputs_and_consumed_bases() {
-	for change in ['root-width', 'root-height', 'root-edges', 'parent-height', 'parent-definiteness',
+	for change in ['empty', 'root-width', 'root-height', 'root-edges', 'parent-height', 'parent-definiteness',
 		'outer-width', 'outer-definiteness', 'text', 'style', 'font', 'environment', 'intrinsic', 'width-only'] {
 		mut document := html.parse_document('<!doctype html><main><section id="grid" style="display:grid;grid-template-columns:1fr 2fr;gap:7px"><p id="item">Wrapping words alpha beta gamma.</p><p>Other words.</p></section></main>')
 		defer { document.finalize() }
@@ -427,10 +427,12 @@ fn test_committed_grid_misses_preserve_cache_and_validate_inputs_and_consumed_ba
 		mut source := LayoutState.new()
 		source.enable_measurement_chunk_pool()
 		space := AvailableSpace.new(AvailableSize.make_definite(CSSPixels.new(180)), AvailableSize.make_indefinite())
-		mut producer := source.new_measurement_for_subtree(styled)
-		mut measured := committed_grid_test_prepare(mut producer, root, 0)
-		_ = run_grid_formatting_context_internal(mut producer, root, mut measured, .normal, space, false)
-		producer.release_measurement()
+		if change != 'empty' {
+			mut producer := source.new_measurement_for_subtree(styled)
+			mut measured := committed_grid_test_prepare(mut producer, root, 0)
+			_ = run_grid_formatting_context_internal(mut producer, root, mut measured, .normal, space, false)
+			producer.release_measurement()
+		}
 		entries := source.measurement_chunk_pool_.grid_measurements_[u64(voidptr(root))] or { []&GridMeasurementLayout{} }
 		if change == 'text' {
 			mut text := grid_measurement_test_node(document, 'item').children()[0].as_text_node()?
@@ -454,7 +456,7 @@ fn test_committed_grid_misses_preserve_cache_and_validate_inputs_and_consumed_ba
 		mode := if change == 'intrinsic' { LayoutMode.intrinsic_sizing } else { LayoutMode.normal }
 		width_only := change == 'width-only'
 		actual := run_grid_formatting_context_internal(mut source, root, mut used, mode, space, width_only)
-		if !disable_grid_measurement_reuse {
+		if change != 'empty' && !disable_grid_measurement_reuse {
 			assert committed_grid_test_reused(source, entries[0]) == (change == 'parent-height'
 				&& !disable_unused_measurement_heights && !disable_committed_grid_measurement_reuse), change
 		}

@@ -84,10 +84,16 @@ fn run_flex_formatting_context_with_mode(mut state LayoutState, container &Node,
 	if pool.flex_measurement_rejections_[node_key] {
 		return run_uncached_flex_formatting_context_with_mode(mut state, container, mut used, mode, space)
 	}
+	// Final layout only consumes measurements. With no entry it can skip
+	// walking the containing blocks and allocating the external bases.
+	mut previous := pool.flex_measurements_[node_key] or { []&FlexMeasurementLayout{} }
+	if committed && previous.len == 0 && !eager_measurement_keys {
+		if trace_measurement_key_skips { eprintln('Vox skipped measurement key: flex') }
+		return run_uncached_flex_formatting_context_with_mode(mut state, container, mut used, mode, space)
+	}
 	key := flex_measurement_question(state, container, used, space)
 	font_generation := css.css_style_computer_for(container.document()).font_computer().environment_generation()
 	style_environment := container.document().style_environment_version()
-	mut previous := pool.flex_measurements_[node_key] or { []&FlexMeasurementLayout{} }
 	for cache_index, cached in previous {
 		keys_match := cached.key == key || (committed && cached.external_heights_independent
 			&& committed_flex_measurement_keys_match(&cached.key, &key))
