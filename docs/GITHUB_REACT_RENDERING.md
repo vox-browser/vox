@@ -3670,3 +3670,76 @@ and guard exited zero. Smoke exited 1 with 8/11 passing and unchanged
 inline-node, ordered-list and text-decorations differences of 6106,
 2345 and 9976 pixels. Local commands, pins and results are in
 `docs/performance/github-libjs-20261215-0302.json`.
+
+## Atomic inline display checks, 2026-12-15
+
+Commit `a71e37fd6` skips display resolution for unstyled inline flow
+and avoids rechecking flex and grid after establishing inline flow.
+Replaced elements and markers still take precedence.
+`VOX_RETAIN_ATOMIC_INLINE_DISPLAY=1` restores the general check.
+
+Guarded V 0.5.3 `837e39b` builds used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache`. The first fixture expected an
+unnamespaced input to be an HTML control and failed both paths with
+exit 1. The corrected test checks both namespaces. Combined
+`layout/atomic_inline_test.v` and `layout/intrinsic_width_only_test.v`
+passed both paths with default GC and `-gc none`. Both compilers and
+all four corrected tests and guards exited zero.
+
+The benchmark used production executable `24de35833fa99c8c` with
+33 parallel C units, `-prod` and build inputs `d11772d06ae55924`.
+This build included the change before commit. Separate LibJS probes
+recorded generations 1118 and 1108, no JavaScriptCore context and zero
+native cache hits. The two offsetWidth passes took 3124 million traced
+instructions in total versus 3143 million for the control. Three
+diagnostic pairs logged at least 196609, 131073 and 131073 inline flow
+checks on the new path, sampled every 65536. Controls logged none.
+
+Seven alternating unprofiled pairs in `tools/measure_load_parallelism.py`
+used frozen manifest `d420582bd13144bc`, windowed LibJS, private fresh
+profiles and HTTP caches, retained OS caches, 33 rows and Sponsor
+readiness, from launch through 2× PNG. Candidate ran first on odd pairs.
+
+| Path | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Inline flow | 3710, 4750, 4455, 4235, 3806, 2326, 2636 | 31840270105, 32578026795, 33585607697, 32555046572, 31704222403, 30876244265, 31140827863 |
+| General | 3434, 2761, 4369, 4282, 4044, 3011, 2727 | 33146140206, 31503393719, 32806097291, 33402752493, 32561844382, 31020641879, 31296037867 |
+
+Median elapsed time regressed 10.8% from 3434 to 3806 ms despite faster
+pairs 4–7. Median observed instructions fell 2.2% from 32,561,844,382
+to 31,840,270,105 with regressions on pairs 2 and 3. Requests were
+159, 161, 161, 161, 159, 159, 159 versus 161, 159, 161, 161, 161,
+159, 159. Load ranged from 22.1 to 24.2 on 18 CPUs. Control times
+varied from 2727 to 4369 ms. No elapsed improvement established.
+All 14 PNGs and six diagnostic PNGs matched `f8113a9e15ab444a`.
+Browser, driver and guard exits were zero.
+
+Seven alternating windowed 1024×768 pairs in
+`tools/github_hydrated_render.py` used 1× capture and one second settle.
+Fresh launch costs included audit and exit for Vox. Brave
+`a60f555df42e93cd` ended at CDP PNG delivery before audit and exit.
+
+| Engine | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3810, 3649, 3800, 3714, 3717, 3996, 3812 | 30475835924, 30691696974, 30416770153, 30530870388, 31148466393, 30782663964, 30688639225 | 1, 0, 1, 1, 0, 1, 0 |
+| Brave | 2611, 2669, 2402, 2376, 2474, 2931, 2690 | 20644744135, 20659670396, 20918120872, 21017721586, 20737896664, 21198354621, 20854615921 | 2, 3, 1, 1, 1, 1, 1 |
+
+Medians were 3800 and 2611 ms with process-tree lower bounds of
+30,688,639,225 and 20,854,615,921 instructions. Highest observed Vox
+over lowest Brave was 1.509 without a Vox upper bound. Load ranged
+from 18.1 to 24.4. All browser exits were zero and all content audits
+passed. Vox and Brave differed from their unchanged references by
+62,776 and 76,857 pixels respectively every time. Driver and guard
+exited 1. No acceptance.
+
+Pins held through the paired runs. The subsequent live launch exited
+zero but failed its final executable hash check. A fresh live launch
+on production `c7c51247810e4b1e` timed out at 120 seconds, guard exit 1.
+A separate diagnostic under a bundle lease on that executable ran
+LibJS generation 1017 with 81 modules, zero native cache hits, no
+JavaScriptCore context and no reported errors. It showed 35 rows, 57
+commit links, latest commit and README. Browser and guard exited zero.
+The timeout remains unexplained. Smoke on this build exited 1 with
+8/11 passing and unchanged inline-node, ordered-list and text-decorations
+differences of 6106, 2345 and 9976 pixels. Local commands, hashes and
+results are in `docs/performance/github-libjs-20261215-0339.json`.
