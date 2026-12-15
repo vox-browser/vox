@@ -29,6 +29,8 @@ fn discord_filter_rule(request Request) ?string {
 	mut end := start
 	for end < request.url.len && request.url[end] !in [`/`, `?`, `#`] { end++ }
 	return match request.url[start..end] {
+		'ads' { 'Discord advertising' }
+		'metrics' { 'Discord client metrics' }
 		'science' { 'Discord Science telemetry' }
 		'track' { 'Discord tracking' }
 		'quests' { 'Discord sponsored quests' }

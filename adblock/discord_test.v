@@ -5,7 +5,9 @@ fn test_discord_network_filters() {
 	defer { set_enabled(previous) }
 	set_enabled(true)
 	for path in ['v9/science', 'v10/science?x=1', 'science/event.gif', 'v9/track/ott',
-		'v10/quests/@me'] {
+		'v10/quests/@me', 'v9/ads/ios-attributions/sign-payload',
+		'v10/ads/creatives/42/preview/delivery-state', 'ads/creatives/preview/delivery-state',
+		'metrics', 'v9/metrics/v2?batch=1'] {
 		request := Request{url: 'https://discord.com/api/' + path, source_url: 'https://discord.com/',
 			request_type: 'xmlhttprequest'}
 		assert check(request).blocked
@@ -14,6 +16,8 @@ fn test_discord_network_filters() {
 		set_enabled(true)
 	}
 	for url in ['https://discord.com/api/v9/users/@me','https://discord.com/api/v10/channels/42/messages',
+		'https://discord.com/api/v9/adsense', 'https://discord.com/api/v10/metrics-report',
+		'https://discord.com/api/v10/channels/42/metrics', 'https://discord.com/ads/quests',
 		'https://discord.com/api/v9/tracks', 'https://discord.com.example/api/v9/science',
 		'https://discord.com/?next=/api/science', 'https://discord.com/channels/quests'] {
 		assert discord_filter_rule(Request{url: url}) == none
@@ -30,7 +34,8 @@ fn test_discord_filters_require_a_root_api_route_and_exact_version() {
 	}
 	for url in ['https://CANARY.discordapp.com:443/api/v10/science?batch=1',
 		'https://ptb.discordapp.com/api/track/ott', 'https://www.discordapp.com/api/v9/quests#active',
-		'https://discord.com./api/science'] {
+		'https://discord.com./api/science', 'https://canary.discord.com/api/v10/metrics/v2',
+		'https://discord.com/api/ads/creatives/preview/delivery-state'] {
 		for kind in ['ping', 'script', 'xmlhttprequest'] {
 			assert discord_filter_rule(Request{url: url, request_type: kind}) != none, url
 		}
