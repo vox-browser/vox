@@ -12,8 +12,6 @@ mut:
 	base_url               string
 	resource_owner         ?&CSSStyleSheet
 	resource_owner_was_set bool
-	content_checked        bool
-	sets_content           bool
 }
 
 // The name and exact value spelling share one immutable allocation, with

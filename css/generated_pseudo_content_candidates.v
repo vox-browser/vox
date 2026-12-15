@@ -4,8 +4,6 @@ module css
 import dom
 import os
 
-const rescan_deferred_content = os.getenv('VOX_RESCAN_DEFERRED_CONTENT') == '1'
-const trace_deferred_content = os.getenv('VOX_TRACE_DEFERRED_CONTENT') == '1'
 const retain_generated_pseudo_attribute_candidates = os.getenv('VOX_RETAIN_GENERATED_PSEUDO_ATTRIBUTE_CANDIDATES') == '1'
 const disable_generated_pseudo_content_candidates = os.getenv('VOX_DISABLE_GENERATED_PSEUDO_CONTENT_CANDIDATES') != ''
 const generated_pseudo_content_diagnostics = os.getenv('VOX_GENERATED_PSEUDO_CONTENT_DIAGNOSTICS') != ''
@@ -44,20 +42,6 @@ fn declaration_may_set_content_without_parsing(declaration &CSSStyleProperties) 
 }
 
 fn (deferred &DeferredStyleDeclaration) may_set_content() bool {
-	// Only the deferred spelling is immutable. CSSOM writes materialize the
-	// declaration and then use live properties or their typed metadata.
-	if rescan_deferred_content { return deferred.scan_content_names() }
-	if deferred.content_checked {
-		if trace_deferred_content { eprintln('Vox CSS: reused deferred content check') }
-		return deferred.sets_content
-	}
-	mut saved := unsafe { &DeferredStyleDeclaration(deferred) }
-	saved.sets_content = deferred.scan_content_names()
-	saved.content_checked = true
-	return saved.sets_content
-}
-
-fn (deferred &DeferredStyleDeclaration) scan_content_names() bool {
 	for source in deferred.source_declarations {
 		if declaration_name_may_set_content(source.name()) { return true }
 	}
