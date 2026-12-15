@@ -6233,3 +6233,72 @@ and default paths under 3 GiB guards with VOX_ARENA_POISON=1. Guarded
 Python 3.11 with tools and temporary Pillow on PYTHONPATH passed 330
 tests via -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Plain selector chains, December 15
+
+In `34d7c81eb`, skip attribute and pseudo analysis when every compound
+uses only classes, IDs, tags and universal selectors. Keep invalidation,
+namespace filtering and subject indexing. VOX_FULL_SELECTOR_INSIGHTS=1
+restores the full walk. Two separate VOX_TRACE_PLAIN_SELECTORS=1 runs
+per mode reported 24,695 skips each by default and zero in the control.
+
+Parallel production receipt `20261215-200632-450414c8`, dirty verified
+head `d24ded934`. SHA-256 identities checked around every launch under
+the canonical bundle lease were
+
+- inputs `017ecdb25f43edf2136673055caa02ca0db47a839a4f62161ae43a1eb4ba41c7`
+- Vox `54e435f295c01de852bebb9d2d62afce5d502652babf46764991863ca2bcb513`
+- libraries `7ee7a7f4f79d52fe9e72b46bf0883d97e8d8ca1be92128a5a739fc95b8885d7e`
+- Chrome for Testing 159.0.8154.6 `cc8feb37062c287a2670c2dcb5d4de081a5fbeeb4a1a152e0ad2399b5bc6416f`
+- prepared chat `e29742cc5ac0dbd1d24d4664ee5827a29c27506bbdc2e0f9ed8eaa870ab32a0d`
+- cached export `572461f9a213ac92bc35c73bc18c27a5876b4244f0a379a10866e212b6664bbf`
+
+Guarded Python used prepare, identity and capture in
+tools/measure_discord_chat.py. Same offline SOCKS sink, disabled author
+JS, fresh browser processes, profiles and caches, retained OS caches,
+1280×800 document at 1×. Separate runs measured 12 main-thread rule
+cache intervals, process instructions through PNG encoding and
+unprofiled launch to PNG modification. A alternated control and plain,
+then plain and Chrome. B reversed starting order. One-minute load
+during timings on 18 CPUs ranged from 121.90 to 164.68 in A and
+152.68 to 177.03 in B.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A control rule cache instructions | 445063722, 445481962 | 445272842.0 |
+| A plain rule cache instructions | 430349263, 431155174 | 430752218.5 |
+| A control capture instructions | 9276966488, 8941346892 | 9109156690.0 |
+| A plain capture instructions | 8968708866, 9034104583 | 9001406724.5 |
+| A control CSS test ms | 2615, 2805, 3098, 3040 | 2922.5 |
+| A plain CSS test ms | 3331, 3301, 3856, 2434 | 3316.0 |
+| A Chrome browser test ms | 2206, 1330, 1467, 1512 | 1489.5 |
+| A plain browser test ms | 2707, 2126, 2066, 2225 | 2175.5 |
+| B control rule cache instructions | 445692532, 442082441 | 443887486.5 |
+| B plain rule cache instructions | 431818863, 432259966 | 432039414.5 |
+| B control capture instructions | 9056638080, 9061548330 | 9059093205.0 |
+| B plain capture instructions | 8943353130, 9027210670 | 8985281900.0 |
+| B control CSS test ms | 1947, 2440, 2266, 2147 | 2206.5 |
+| B plain CSS test ms | 2401, 2039, 2302, 2248 | 2275.0 |
+| B Chrome browser test ms | 1446, 1509, 1694, 1475 | 1492.0 |
+| B plain browser test ms | 2158, 1829, 2432, 2544 | 2295.0 |
+
+Rule cache instructions fell in all four pairs, down 3.10% by median.
+Process instructions fell in three pairs, down 0.67% by median.
+Pooled median launch time decreased from 2527.5 to 2417.5 ms, but the
+plain path won only two of eight pairs and the median paired regression
+was 277.5 ms. Retained for the consistent reduction in rule cache work.
+No reliable launch improvement under this contention. Chrome won all
+eight browser pairs, median 1492 ms against 2191.5 ms for Vox.
+
+All 44 Vox crops matched RGBA reference
+`52f5d26c22bb31857f3d6765d69b1b3c4a4995436a2b76152997a2a53d076c63`.
+Each Chrome run counted 723 sheets and 20 message bodies, with two
+distinct PNG hashes in A and three in B. Cross-browser pixel equality
+and live Discord performance remain unverified.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang compiled
+css/plain_rule_selector_test.v with -prealloc -gc none -d vox_js_heap
+and css/part_pseudo_rule_targets_test.v with default GC. Both passed
+in both modes with VOX_ARENA_POISON=1 under 3 GiB guards. Python 3.11
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed 330 checks. Browser, driver, test and guard exits were zero.
