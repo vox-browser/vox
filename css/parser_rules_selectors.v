@@ -5043,7 +5043,21 @@ fn replace_an_inherit_function(element ?dom.AbstractElement, mut guarded_context
 		declaration_value_list.first(), declaration_value_list.get(1))
 }
 
-fn replace_an_inherit_function_from_spans(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, first_argument []ComponentValue, second_argument ?[]ComponentValue) []ComponentValue {
+const stream_substitution_names = os.getenv('VOX_STREAM_SUBSTITUTION_NAMES') != ''
+
+// Argument grammar (including fallback validation) has already run. A
+// single identifier cannot contain substitutions or trailing tokens.
+fn substitution_property_name(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, first_argument []ComponentValue) string {
+	if !stream_substitution_names && first_argument.len == 1 {
+		value := first_argument[0]
+		if value.value is &Token && value.value.is(.ident) {
+			if leaf_substitution_diagnostics {
+				eprintln('Vox substitution: literal property name')
+			}
+			name := value.value.ident()
+			return if is_a_custom_property_name_string(name) { name } else { '' }
+		}
+	}
 	// The name parser only advances its cursor. A leaf argument has no work for
 	// substitution and can be borrowed without publishing a mutable result.
 	substituted_first_argument := if substitution_values_have_nested_values(first_argument) {
@@ -5057,10 +5071,15 @@ fn replace_an_inherit_function_from_spans(element ?dom.AbstractElement, mut guar
 	name_token := first_argument_tokens.consume_a_token()
 	first_argument_tokens.discard_whitespace()
 
-	if name_token.is(.ident) && is_a_custom_property_name_string(name_token.token().ident())
-		&& !first_argument_tokens.has_next_token() {
+	if !name_token.is(.ident) || first_argument_tokens.has_next_token() { return '' }
+	name := name_token.token().ident()
+	return if is_a_custom_property_name_string(name) { name } else { '' }
+}
+
+fn replace_an_inherit_function_from_spans(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, first_argument []ComponentValue, second_argument ?[]ComponentValue) []ComponentValue {
+	name := substitution_property_name(element, mut guarded_contexts, first_argument)
+	if name != '' {
 		if el := element {
-			name := name_token.token().ident()
 			if guarded_contexts.function_local_scopes.len > 0 {
 				popped := guarded_contexts.function_local_scopes.pop()
 				inherited := resolve_custom_property_for_function_scope(el, name, mut guarded_contexts)
@@ -5099,23 +5118,11 @@ fn replace_a_var_function(element ?dom.AbstractElement, mut guarded_contexts Gua
 }
 
 fn replace_a_var_function_from_spans(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, first_argument []ComponentValue, second_argument ?[]ComponentValue) []ComponentValue {
-	substituted_first_argument := if substitution_values_have_nested_values(first_argument) {
-		substitute_arbitrary_substitution_functions_with_optional_element(element,
-			mut guarded_contexts, first_argument, none)
-	} else {
-		first_argument
-	}
-	mut name_tokens := ParserTokenStream.from_values(substituted_first_argument)
-	name_tokens.discard_whitespace()
-	name_token := name_tokens.consume_a_token()
-	name_tokens.discard_whitespace()
-
+	custom_property_name := substitution_property_name(element, mut guarded_contexts, first_argument)
 	mut result := []ComponentValue{}
-	if name_tokens.has_next_token() || !name_token.is(.ident)
-		|| !is_a_custom_property_name_string(name_token.token().ident()) {
+	if custom_property_name == '' {
 		result = arbitrary_substitution_guaranteed_invalid_value()
 	} else if el := element {
-		custom_property_name := name_token.token().ident()
 		result = computed_custom_property_tokens_for_substitution(el, custom_property_name, mut guarded_contexts) or {
 			arbitrary_substitution_guaranteed_invalid_value()
 		}
