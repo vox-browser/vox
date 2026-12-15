@@ -536,6 +536,34 @@ struct DocumentStyleSource {
 	owner     &dom.Element = unsafe { nil }
 }
 
+const eager_link_source_keys = os.getenv('VOX_EAGER_LINK_SOURCE_KEYS') == '1'
+
+// Only a changed list needs its own retained key array. Media mutations
+// are forwarded separately to the live CSSOM sheets even on a cache hit.
+fn changed_link_source_keys(previous []LinkStyleSourceKey, sources []DocumentStyleSource) ?[]LinkStyleSourceKey {
+	if eager_link_source_keys {
+		keys := sources.map(it.cache_key)
+		if previous == keys { return none }
+		return keys
+	}
+	if previous.len == sources.len {
+		mut unchanged := true
+		for i in 0 .. sources.len {
+			if previous[i] != sources[i].cache_key {
+				unchanged = false
+				break
+			}
+		}
+		if unchanged {
+			if trace_local_sheet_reads && sources.len > 0 {
+				eprintln('Vox unchanged link keys: ${sources.len}')
+			}
+			return none
+		}
+	}
+	return sources.map(it.cache_key)
+}
+
 fn resolve_stylesheet_url(reference string, base_url string) ?string {
 	// Stylesheet lookups keep the serialized key. The parsed base, URL
 	// record and temporary components have no readers after serialization.
@@ -1016,10 +1044,8 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		}
 	}
 	read_local_sheet_sources(mut link_sources, pending)
-	sources := link_sources.map(it.cache_key)
-
 	holder.link_locations.trim(slot)
-	if holder.link_sources != sources {
+	if sources := changed_link_source_keys(holder.link_sources, link_sources) {
 		mut scope := css_style_scope_for_document(document)
 		mut list := scope.style_sheet_list()
 		for old_sheet in holder.link_sheets {

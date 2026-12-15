@@ -2,6 +2,7 @@ module css
 
 import dom
 import os
+import platform
 
 fn test_batch_local_links_preserve_order_missing_files_and_live_policy() {
 	dir := os.join_path(os.temp_dir(), 'vox-sheet-reads-${os.getpid()}')
@@ -109,4 +110,49 @@ fn test_sized_local_sheet_reads_check_length_and_preserve_binary_input() {
 	os.write_file(path, 'y'.repeat(local_sheet_worker_max_bytes + 1))!
 	assert read_sized_local_sheet(path, local_sheet_worker_max_bytes) == none
 	assert read_sized_local_sheet(path, local_sheet_worker_max_bytes + 1) == none
+}
+
+fn test_link_source_keys_compare_all_fields_and_distinguish_removal_from_a_hit() {
+	key := LinkStyleSourceKey{
+		owner_id: dom.UniqueNodeID(1)
+		location: 'https://example.test/a.css'
+		response_url: 'https://example.test/b.css'
+		css_text: 'a{}'
+	}
+	other := LinkStyleSourceKey{...key, owner_id: dom.UniqueNodeID(2)}
+	previous := [key, other]
+	first := DocumentStyleSource{cache_key: key, media: 'print'}
+	second := DocumentStyleSource{cache_key: other}
+	assert changed_link_source_keys(previous, [first, second]) == none
+	assert changed_link_source_keys(previous, [second, first])? == [other, key]
+	assert changed_link_source_keys(previous, [first])? == [key]
+	removed := changed_link_source_keys(previous, []) or { panic('lost removal') }
+	assert removed.len == 0
+	assert changed_link_source_keys(removed, []) == none
+	for replacement in [key, LinkStyleSourceKey{...other, location: key.response_url},
+		LinkStyleSourceKey{...other, response_url: key.location},
+		LinkStyleSourceKey{...other, css_text: 'b{}'}] {
+		current := [first, DocumentStyleSource{cache_key: replacement}]
+		assert changed_link_source_keys(previous, current)? == [key, replacement]
+	}
+}
+
+fn test_unchanged_link_source_keys_need_no_temporary_array() {
+	sources := []DocumentStyleSource{len: 722, init: DocumentStyleSource{
+		cache_key: LinkStyleSourceKey{owner_id: dom.UniqueNodeID(index + 1), css_text: 'a{}'}
+	}}
+	previous := sources.map(it.cache_key)
+	mut arena := platform.new_arena('link source keys')
+	defer { arena.release() }
+	entry := arena.enter()
+	defer { arena.leave(entry) }
+	before := arena.usage().used
+	if _ := changed_link_source_keys(previous, sources) {
+		panic('unchanged sources replaced')
+	}
+	used := arena.usage().used - before
+	eprintln('Link source key bytes: ${used}')
+	if !eager_link_source_keys && !trace_local_sheet_reads {
+		assert used == 0
+	}
 }
