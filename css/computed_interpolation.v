@@ -15323,8 +15323,30 @@ fn (s &StyleComputer) cascade_presentational_hints(abstract_element dom.Abstract
 	} else if abstract_element.element().is_svg_element() {
 		collect_svg_presentational_hints_with(mut hints, abstract_element.element(), properties_to_cascade, s)
 	}
+	deduplicate_presentational_hints(mut hints)
+	return hints
+}
+
+const retain_hint_map = os.getenv('VOX_RETAIN_HINT_MAP') == '1'
+const trace_hint_lists = os.getenv('VOX_TRACE_HINT_LISTS') == '1'
+
+fn deduplicate_presentational_hints(mut hints []StyleProperty) {
 	// Element-attached declarations have equal cascade priority. Publish only
 	// the last hint for each property, preserving the surviving source order.
+	// Most elements have few hints. Bound the backwards scan to 28
+	// comparisons and keep the map for larger lists.
+	if !retain_hint_map && hints.len <= 8 {
+		if trace_hint_lists { eprintln('Vox CSS: small hint list ${hints.len}') }
+		for i := hints.len - 2; i >= 0; i-- {
+			for j in i + 1 .. hints.len {
+				if hints[i].property_id == hints[j].property_id {
+					hints.delete(i)
+					break
+				}
+			}
+		}
+		return
+	}
 	mut seen_properties := map[PropertyID]bool{}
 	for i := hints.len - 1; i >= 0; i-- {
 		property_id := hints[i].property_id
@@ -15334,7 +15356,6 @@ fn (s &StyleComputer) cascade_presentational_hints(abstract_element dom.Abstract
 			seen_properties[property_id] = true
 		}
 	}
-	return hints
 }
 
 // compute_cascaded_values_into() with the presentational hints already
