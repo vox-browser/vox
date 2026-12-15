@@ -9,6 +9,9 @@ const disable_inline_measurement_reuse = os.getenv('VOX_DISABLE_INLINE_MEASUREME
 const disable_inline_element_measurement_reuse = os.getenv('VOX_DISABLE_INLINE_ELEMENT_MEASUREMENT_REUSE') != ''
 const inline_measurement_diagnostics = os.getenv('VOX_INLINE_MEASUREMENT_DIAGNOSTICS') != ''
 
+const eager_inline_measurement_checks = os.getenv('VOX_EAGER_INLINE_CHECKS') == '1'
+const trace_inline_measurement_skips = os.getenv('VOX_TRACE_INLINE_SKIPS') == '1'
+
 const copy_inline_measurement_inputs = os.getenv('VOX_COPY_INLINE_MEASUREMENT_INPUTS') == '1'
 const trace_inline_measurement_storage = os.getenv('VOX_TRACE_INLINE_MEASUREMENT_STORAGE') == '1'
 
@@ -128,22 +131,32 @@ fn inline_measurement_inputs_are_current(inputs []RetainedInlineInput) bool {
 	return true
 }
 
+// Final layout can only consume same-pass entries. Probes still need to
+// check previous layouts and may record new measurements on a miss.
+@[inline]
+fn (pool &MeasurementUsedValuesChunkPool) inline_measurement_missing(node_key u64) bool {
+	if node_key in pool.inline_measurements_ { return false }
+	if trace_inline_measurement_skips { eprintln('Vox skipped inline measurement check') }
+	return true
+}
+
 fn run_inline_formatting_context_for_width(mut state LayoutState, containing_block &BlockContainer,
 	mut used UsedValues, mode LayoutMode, space AvailableSpace,
 	context ?&BlockFormattingContext, width_only bool) InlineFormattingResult {
 	root := unsafe { &Node(containing_block) }
 	mut pool := state.measurement_chunk_pool_
+	node_key := u64(voidptr(root))
 	committed := state.subtree_root == none
 	if disable_inline_measurement_reuse
 		|| (committed && (disable_committed_inline_measurement_reuse || mode != .normal
 			|| width_only || !space.width.is_definite()))
 		|| pool == unsafe { nil } || pool.closed
+		|| (committed && !eager_inline_measurement_checks && pool.inline_measurement_missing(node_key))
 		|| !inline_measurement_root_is_closed_with_policy(root, context, !committed) {
 		return run_uncached_inline_formatting_context_for_width(mut state, containing_block,
 			mut used, mode, space, context, width_only)
 	}
 	key := closed_inline_measurement_key(used, mode, space, width_only)
-	node_key := u64(voidptr(root))
 	font_generation := css.css_style_computer_for(root.document()).font_computer().environment_generation()
 	if !committed {
 		if result := previous_inline_measurement(mut state, containing_block, mut used,

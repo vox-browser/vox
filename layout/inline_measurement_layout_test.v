@@ -311,6 +311,31 @@ fn test_committed_inline_consumes_measured_lines_with_document_ownership_and_cop
 	assert measurement_inline_lines(retained.lines) == lines
 }
 
+fn test_committed_inline_without_measurement_matches_uncached_lines() {
+	document := dom.Document.create(dom.url_about_blank())
+	container := measurement_inline_fixture(document, '')
+	styled := unsafe { &NodeWithStyle(container) }
+	mut state := LayoutState.new()
+	state.enable_measurement_chunk_pool()
+	defer { state.release_measurement_chunk_pool() }
+	space := AvailableSpace.new(AvailableSize.make_definite(CSSPixels.new(95)), AvailableSize.make_indefinite())
+	mut used := state.get_mutable(styled)
+	used.set_content_width(space.width.to_px_or_zero())
+	actual := run_inline_formatting_context_for_width(mut state, container, mut used, .normal,
+		space, none, false)
+	assert state.measurement_chunk_pool_.inline_measurements_.len == 0
+	assert !used.line_boxes_are_shared_
+	assert used.line_boxes.len > 0
+	mut oracle := LayoutState.new()
+	mut expected := oracle.get_mutable(styled)
+	expected.set_content_width(space.width.to_px_or_zero())
+	result := run_uncached_inline_formatting_context_for_width(mut oracle, container, mut expected,
+		.normal, space, none, false)
+	assert actual == result
+	assert measurement_inline_lines(used.line_boxes) == measurement_inline_lines(expected.line_boxes)
+	assert used.inline_end_static_position_rect() == expected.inline_end_static_position_rect()
+}
+
 fn test_committed_inline_misses_never_populate_or_evict_measurements() {
 	document := dom.Document.create(dom.url_about_blank())
 	container := measurement_inline_fixture(document, '')
