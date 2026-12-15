@@ -13,6 +13,7 @@ const computation_with_cascaded_value = u8(1 << 2)
 const computation_with_inherited_value = u8(1 << 3)
 const computation_reuse_inherited_initial = u8(1 << 4)
 const retain_general_inherited_defaults = os.getenv('VOX_RETAIN_GENERAL_INHERITED_DEFAULTS') == '1'
+const retain_general_inherited_values = os.getenv('VOX_RETAIN_GENERAL_INHERITED_VALUES') == '1'
 const trace_inherited_defaults = os.getenv('VOX_TRACE_INHERITED_DEFAULTS') == '1'
 
 struct ComputedPropertySchedule {

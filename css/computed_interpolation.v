@@ -12404,10 +12404,23 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 			if !has_cascaded_property && computation_flags & computation_reuse_inherited_initial != 0
 				&& !check_animated_inheritance {
 				if parent := inherited_computed {
-					if voidptr(parent.raw_property_at_index(property_index)) == voidptr(computed_interpolation_initial_value_cache[property_index]) {
+					inherited := parent.raw_property_at_index(property_index)
+					if voidptr(inherited) == voidptr(computed_interpolation_initial_value_cache[property_index]) {
 						properties.set_property_inherited(property_id, .yes)
 						if trace_inherited_defaults { eprintln('Vox CSS: inherited initial') }
 						continue
+					}
+					// The schedule excludes font dependencies and values that
+					// require recomputation. Preserve the general fallback for
+					// empty slots and unresolved CSS-wide defaults.
+					if !retain_general_inherited_values && inherited != unsafe { nil } {
+						keyword := computed_interpolation_style_value_keyword(inherited) or { Keyword.invalid }
+						if keyword !in [.initial, .unset] {
+							properties.set_property_inherited(property_id, .yes)
+							properties.set_property_without_modifying_flags(property_id, inherited)
+							if trace_inherited_defaults { eprintln('Vox CSS: inherited computed value') }
+							continue
+						}
 					}
 				}
 			}
