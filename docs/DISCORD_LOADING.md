@@ -3433,3 +3433,64 @@ paired median lead 420.5 ms. Chrome counted 723 sheets and 20 message
 bodies throughout, with four distinct PNGs in A and five in B. All 77
 Vox document crops including the preliminary profile matched the existing
 reference. All benchmark browsers, drivers and guards exited zero.
+
+## Plain CSS variable validation, December 15
+
+Commit `82ec73964` recognizes a sole var() with one valid custom-property
+identifier at both substitution validation entry points. The recursive
+parser handles other inputs. An initial C compilation failed on a nested
+sum-type field access. Using the ComponentValue accessors fixed it.
+Guarded preallocation tests with arena poisoning passed for
+arbitrary_substitution_presence with both paths and for
+substitution_validation_storage. Differential cases compare errors and
+accumulated flags, including invalid names and malformed fallbacks.
+
+Separate guarded non-production preallocation probes with arena poisoning
+and tracing off measured thread instructions for 10,000 validations of
+each pretokenized input. Both checked the flag count and exited zero.
+
+| Input | Control | Direct |
+| --- | ---: | ---: |
+| var(--foreground) | 188863437 | 12601702 |
+| VAR(--Color) | 189949479 | 13451791 |
+| var(--x, red) | 230113786 | 234669309 |
+| calc(1px + var(--x)) | 207022060 | 207530589 |
+| rgb(1 2 3) | 159169408 | 161340185 |
+
+Parallel production C, verified dirty HEAD `82ec73964`, executable
+`52726c1da85351212e487db4c6417500586b4e79105c7b3a29cd6f27ff63ecb8`,
+build inputs `568a78e71e8d052f61342097f9698056d97e712e006b0f5fde94e9610c92244c`.
+Guarded tools/measure_discord_chat.py captures checked hashes before and
+after each launch. Library, Chrome, chat and asset hashes matched the
+preceding comparison. Fresh processes and profiles, OS caches retained,
+offline loopback SOCKS, JavaScript disabled, 1280×800 at 1× from launch
+through PNG modification. A started timing with control and Vox,
+B reversed both alternating orders.
+
+Separate VOX_TRACE_VAR_VALIDATION runs each recorded 1,599 direct checks
+and zero with VOX_RETAIN_VAR_VALIDATION_WORKSPACE=1. Thread instructions
+for style_declaration_inputs were 507348264, 509147294, 507122468,
+510456551 control and 504447408, 506431672, 504311339, 506480345 direct.
+The broader style_construction ranges overlapped.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| A control | 1009, 974, 1047, 1014, 962, 1003, 971, 938, 1015, 1026, 1033, 1065 | 1011.5 |
+| A direct | 992, 953, 1043, 1033, 965, 1002, 939, 930, 1008, 1015, 1064, 1046 | 1005 |
+| B control | 1024, 1044, 1018, 1096, 1035, 1036, 1093, 1031, 1115, 1157, 1255, 1087 | 1065.5 |
+| B direct | 1007, 1021, 1014, 1004, 1015, 1126, 1112, 1054, 1183, 1132, 1194, 1087 | 1070.5 |
+| A Vox | 1065, 1158, 1106, 1028, 1002, 1004, 1037, 1052 | 1044.5 |
+| A Chrome | 1228, 963, 878, 791, 776, 788, 796, 852 | 824 |
+| B Vox | 1276, 1096, 1113, 1039, 1106, 1109, 1126, 1054 | 1107.5 |
+| B Chrome | 1057, 1055, 967, 866, 965, 914, 938, 928 | 951.5 |
+
+Direct won 16/24 with one tie, pooled medians 1018 vs 1032 ms,
+paired savings 7.5 ms median and 4.54 ms mean, worst regression 90 ms.
+One-minute load on 18 logical CPUs ranged from 15.14 to 20.21 in A
+and 14.22 to 20.39 in B. The reversal in group medians and host
+variation leave launch gains uncertain. Chrome for Testing 159.0.8154.6
+won 15/16 with median 921 vs Vox 1080.5 ms and paired median lead
+195 ms. Chrome counted 723 sheets and 20 message bodies throughout,
+with three distinct PNGs in A and two in B. All 77 Vox document crops
+including the preliminary profile matched the existing reference.
+Benchmark browsers, drivers and guards exited zero.
