@@ -1227,6 +1227,18 @@ fn (s &StyleComputer) recompute_style_with_ancestor_filter(mut abstract_element 
 			css_style_scope_for(pseudo_abstract).has_indexed_candidate_rule_for_pseudo_element(pseudo_abstract, css_pseudo_element)
 		}
 		if !retain_repeated_pseudo_candidate_preflight && !has_candidate && old_record == none { continue }
+		// A fresh generated pseudo has no style or variable data to retire.
+		// Use the current scope and seeded ancestor filter before entering
+		// another style batch. Existing records still need invalidation.
+		if has_candidate && old_record == none && ancestors_seeded && candidates.available
+			&& pseudo_element in [.before, .after] && !retain_late_pseudo_content_check
+			&& element.associated_shadow_host_pseudo_element() == none
+			&& pseudo_scope.has_valid_rule_cache()
+			&& pseudo_scope.generated_pseudo_has_no_content_candidates(pseudo_abstract, s) {
+			if generated_pseudo_content_diagnostics { eprintln('Vox early generated pseudo skip') }
+			element.set_needs_style_update(false)
+			continue
+		}
 		mut old_pseudo_style := ?&ComputedProperties(none)
 		if previous := old_record {
 			if old_dom_pseudo_style := previous.computed_properties() {

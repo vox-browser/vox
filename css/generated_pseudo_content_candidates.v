@@ -5,6 +5,7 @@ import dom
 import os
 
 const retain_generated_pseudo_attribute_candidates = os.getenv('VOX_RETAIN_GENERATED_PSEUDO_ATTRIBUTE_CANDIDATES') == '1'
+const retain_late_pseudo_content_check = os.getenv('VOX_RETAIN_LATE_PSEUDO_CONTENT_CHECK') == '1'
 const disable_generated_pseudo_content_candidates = os.getenv('VOX_DISABLE_GENERATED_PSEUDO_CONTENT_CANDIDATES') != ''
 const generated_pseudo_content_diagnostics = os.getenv('VOX_GENERATED_PSEUDO_CONTENT_DIAGNOSTICS') != ''
 // VOX_GENERATED_PSEUDO_HTML_ONLY=1 matches ::before and ::after of foreign
