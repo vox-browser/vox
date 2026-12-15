@@ -1427,7 +1427,12 @@ $if test {
 }
 
 fn preload_document_resource_urls(document &dom.Document, base_url string, urls []string, cached map[string]PreloadedResource) map[string]PreloadedResource {
-	resource_types := document_preload_resource_types(document, base_url)
+	types := preload_types_for_candidates(document, base_url, urls.len)
+	return preload_classified_resource_urls(document, urls, cached, types)
+}
+
+fn preload_classified_resource_urls(document &dom.Document, urls []string,
+	cached map[string]PreloadedResource, resource_types map[string]string) map[string]PreloadedResource {
 	mut loaded := map[string]PreloadedResource{}
 	mut pending_urls := []string{}
 	for resource_url in urls {

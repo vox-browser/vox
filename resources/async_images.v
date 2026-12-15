@@ -51,7 +51,7 @@ mut:
 }
 
 fn new_browser_image_request_loader(document &dom.Document, resources map[string]PreloadedResource) &BrowserImageRequestLoader {
-	types := document_preload_resource_types(document, document.base_url().serialize())
+	types := preload_types_for_candidates(document, document.base_url().serialize(), resources.len)
 	mut images := map[string]PreloadedResource{}
 	for address, resource in resources {
 		if (types[address] or { 'image' }) == 'image' { images[address] = resource }
