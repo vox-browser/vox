@@ -10,6 +10,7 @@ import sync.stdatomic
 import time
 
 const disk_response_parts = ['', '.url', '.headers.json', '.status', '.timing.json']!
+const probe_cache_directories = os.getenv('VOX_PROBE_CACHE_DIRECTORIES') == '1'
 __global disk_preparation_id stdatomic.AtomicVal[u64]
 
 // A verified snapshot of the response body and the metadata that describes it.
@@ -49,7 +50,14 @@ fn disk_integrity(final_url string, status string, encoded_headers string, body 
 }
 
 fn read_disk_part(path string, limit int) ?string {
-	if !os.is_file(path) || os.file_size(path) > u64(limit) { return none }
+	// Read type and size together. An invalidated part is an ordinary
+	// cache miss, even if it disappears while a reader is looking it up.
+	if probe_cache_directories {
+		if !os.is_file(path) || os.file_size(path) > u64(limit) { return none }
+	} else {
+		info := os.stat(path) or { return none }
+		if info.get_filetype() != .regular || info.size == 0 || info.size > u64(limit) { return none }
+	}
 	contents := os.read_file(path) or { return none }
 	if contents.len == 0 || contents.len > limit { return none }
 	return contents
@@ -73,6 +81,16 @@ mut:
 	temporary_prefix string
 }
 
+// The parent normally exists. Let the first write check it, then retry
+// once after mkdir_all (another writer may also have created it).
+fn write_disk_part(name string, part string, first bool) ! {
+	os.write_file(name, part) or {
+		if !first || probe_cache_directories { return err }
+		os.mkdir_all(os.dir(name))!
+		os.write_file(name, part)!
+	}
+}
+
 pub fn prepare_disk_response(path string, final_url string, body string, received_response Response, limit int) PreparedDiskResponse {
 	response := Response{ ...received_response, headers: storage_headers(received_response.headers) }
 	if forbids_storage(response.headers) || has_header(received_response.headers, 'Set-Cookie') {
@@ -93,14 +111,17 @@ pub fn prepare_disk_response(path string, final_url string, body string, receive
 	}
 	parts := [body, final_url, encoded_headers, status, json2.encode(record)]!
 	if parts.any(it.len == 0 || it.len > limit) { return empty }
-	os.mkdir_all(os.dir(path)) or { return empty }
+	if probe_cache_directories {
+		os.mkdir_all(os.dir(path)) or { return empty }
+	}
 	id := disk_preparation_id.add(1)
 	mut prepared := PreparedDiskResponse{
 		path: path
 		temporary_prefix: '${path}.${os.getpid()}.${time.sys_mono_now()}.${id}.tmp'
 	}
 	for index, part in parts {
-		os.write_file(prepared.temporary_prefix + disk_response_parts[index], part) or {
+		name := prepared.temporary_prefix + disk_response_parts[index]
+		write_disk_part(name, part, index == 0) or {
 			prepared.dispose()
 			return empty
 		}
@@ -131,7 +152,11 @@ pub fn (mut prepared PreparedDiskResponse) publish() bool {
 	// Commit the receipt last. Concurrent writers can cause a cache miss;
 	// readers still reject any body and metadata from different responses.
 	for suffix in disk_response_parts {
-		os.mv(prepared.temporary_prefix + suffix, path + suffix, overwrite: true) or { return false }
+		// These are siblings with exact file names. A general move probes
+		// each destination and can move the file *inside* a directory.
+		target := path + suffix
+		if probe_cache_directories && os.is_dir(target) { return false }
+		os.rename(prepared.temporary_prefix + suffix, target) or { return false }
 	}
 	prepared.temporary_prefix = ''
 	return true
