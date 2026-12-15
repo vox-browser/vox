@@ -3914,7 +3914,26 @@ fn selector_attribute_case_sensitivity(attribute SelectorAttribute, element &dom
 	}
 }
 
+const eager_attribute_value_case = os.getenv('VOX_EAGER_ATTRIBUTE_VALUE_CASE') == '1'
+
 fn matches_attribute(attribute SelectorAttribute, style_sheet_for_rule ?&CSSStyleSheet, element &dom.Element) bool {
+	// A qualified-name lookup selects at most one value. Its case rules
+	// cannot affect a miss, a presence test or an exact length mismatch.
+	// Wildcard namespaces may have multiple values and keep the shared
+	// case decision outside their loop.
+	if !eager_attribute_value_case && attribute.qualified_name.namespace_type in [.default_, .none] {
+		found := element.get_attribute_node(attribute.qualified_name.name.name) or {
+			if trace_deferred_attribute_case { report_deferred_attribute_case() }
+			return false
+		}
+		if attribute.match_type == .has_attribute { return true }
+		value := found.value()
+		if attribute.match_type == .exact_value_match && value.len != attribute.value.len {
+			return false
+		}
+		return selector_attribute_matches_value(attribute, value,
+			selector_attribute_case_sensitivity(attribute, element))
+	}
 	return matches_attribute_in_namespace(attribute, style_sheet_for_rule, element,
 		selector_attribute_case_sensitivity(attribute, element))
 }
