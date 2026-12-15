@@ -357,3 +357,18 @@ fn test_initial_snapshot_pool_keeps_sharing_after_many_distinct_geometries() {
 		assert duplicate.geometry_provenance().matches(duplicate)
 	}
 }
+
+fn test_initial_snapshot_checks_each_longhand_in_shared_and_sparse_pages() {
+	assert initial_snapshot_values_are_typed(&ComputedProperties{})
+	mut original := ComputedProperties.new()
+	mut changed := ComputedProperties.new()
+	changed.property_store_ = original.clone_raw_property_store()
+	untyped := &dom.StyleValue{css_text: '53px'}
+	for index in 0 .. number_of_longhand_properties {
+		changed.set_raw_property_at_index(index, untyped)
+		assert !initial_snapshot_values_are_typed(changed), '${index}'
+		assert initial_snapshot_values_are_typed(original)
+		changed.set_raw_property_at_index(index, unsafe { nil })
+		assert initial_snapshot_values_are_typed(changed)
+	}
+}
