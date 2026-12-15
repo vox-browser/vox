@@ -7544,3 +7544,150 @@ smoke and guard exited 1 with 8/11 passing. Inline-node, ordered-list
 and text-decorations differed by 6106, 2345 and 9976 pixels.
 Local commands, pins and receipts are in
 `docs/performance/github-libjs-20261215-2332.json`.
+
+## Bounding child list changes on 15 December 2026
+
+The diagnostic for the navigation header showed a recorded formatting
+context on the header itself, with no suitable ancestor. Its child list
+was already updated in place. The subsequent layout still started at
+the viewport. The two initial layout passes cost 2198 million observed
+instructions in this trace. A later offsetWidth query encountered the
+separate origin count and large root limits.
+
+`69946c305` lets a container with unchanged layout inputs and inline
+mode use its own recorded inner layout when the normal ancestor search
+fails after an in-place child list change. A direct invalidation takes
+precedence in either order. The measurement, root share, size and
+baseline checks still apply. Escalation always moves upward.
+
+The first test failed to enter the path. Its stack showed a DOM tree
+notification marking the parent directly before the builder installed
+the list. The revised bridge preserves that notification as provisional.
+V 0.5.3 `837e39b` compiled `layout/detached_layout_origins_test.v` and
+`layout/incremental_root_share_test.v` with `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`
+under default GC and `-gc none`, plus the former under `-prealloc -gc none`.
+All five guarded builds and ten guarded runs with `VOX_CHILD_LIST_ROOT`
+off and on exited zero. The separate `VOX_VERIFY_INCREMENTAL_LAYOUT=1`
+check and guard exited zero. Revealing a child relaid two boxes with
+zero differences across seven checked boxes. Changing the parent height
+as well took the full path with zero differences across six boxes.
+
+### Initial fallback experiment
+
+The leased 33-unit parallel production executable `b7a058b13c55cf9f`
+used dirty verified head `9b10d17d0` and build inputs `97f014ab007dc3a2`.
+LibJS generations 1081 and 1100 ran with persistent caching, no native
+hits and no JavaScriptCore context. The header qualified but the combined
+root size still rejected the incremental pass. Separately setting
+`VOX_RETAIN_LARGE_RELAYOUT_ROOTS=1` allowed 1762 boxes across two roots.
+The verifier checked 2304 boxes with zero differences. A later change
+failed the automatic size check. With verification off, three diagnostic
+pairs allowing large roots spent 2183, 2200, 2174 versus 2200, 2179,
+2172 million observed instructions on initial layout. The size cutoff
+remains unchanged.
+
+Both experiments used the guarded `tools/measure_load_parallelism.py
+--js-engine libjs --repeat 7 --windowed --screenshot-scale 2
+--control-env VOX_CHILD_LIST_ROOT=0` protocol with alternating fresh
+launches through hydrated PNG. Each comparison used private profiles
+and HTTP caches with OS caches retained. Bundle, library, archive,
+tool and reference pins held. All 14 initial trial captures matched
+the control. Requests ranged from 143 to 162 and load from 13.9 to
+43.6 on 18 CPUs. Browser, diagnostic, driver and guard exits were zero.
+
+| Child list root | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 3483, 5347, 4710, 5453, 4999, 5663, 4013 | 30482307412, 30525892502, 27834222842, 30889888041, 31238789588, 30957839035, 30565918249 |
+| Control | 5034, 5008, 5348, 5074, 5834, 5702, 3363 | 31091257072, 31300410738, 30833621891, 30966627438, 30918398334, 31223825229, 31394268971 |
+
+Median elapsed time fell from 5074 to 4999 ms and median observed
+instructions from 31,091,257,072 to 30,565,918,249. Pair 7 regressed
+from 3363 to 4013 ms. The missed path, variable host load and fewer
+requests in candidate 3 prevent attributing the difference to this change.
+
+For both Brave cohorts guarded `tools/github_hydrated_render.py
+--vox-js-engine libjs --repeat 7 --timeout 180` alternated fresh launches
+against Brave `a60f555df42e93cd` on scripted original-origin replay
+`d420582bd13144bc`, 1024×768 at 1× with one second settle. Both include
+startup, window setup and PNG encoding. Vox includes audit and exit.
+Brave ends at CDP PNG receipt before audit and shutdown. Process-tree
+observations are lower bounds that can miss helpers and outside services.
+Load ranged from 24.3 to 37.4 in the first cohort.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3738, 3825, 3815, 3661, 5376, 3866, 3611 | 28438272424, 28502820101, 28577548837, 28547499290, 29454933244, 28564426888, 28267462618 | 0, 1, 0, 1, 0, 1, 0 |
+| Brave | 2823, 2618, 2378, 2726, 2676, 3087, 2451 | 21156217369, 20767121079, 20725023613, 21240890966, 20720498604, 21281315757, 20666065839 | 0, 1, 1, 1, 1, 2, 1 |
+
+Median launch to PNG took 3815 ms versus 2676 ms. Median observed
+instructions were 28,547,499,290 versus 20,767,121,079 with maximum
+Vox / minimum Brave of 1.425. All browsers exited zero and content
+audits passed. Vox missed its reference by 62,776 pixels and Brave
+by 76,857 throughout. Driver and guard exited 1. No acceptance credit.
+
+Live GitHub executed LibJS generation 1092 with 82 modules, zero native
+cache hits and no JSC context. It showed 35 rows, 59 commit links,
+latest commit and README. Live check and guard exited zero. Screenshot
+smoke and guard exited 1 with 8/11 passing. Inline-node, ordered-list
+and text-decorations differed by 6106, 2345 and 9976 pixels.
+Local commands, pins and receipts are in
+`docs/performance/github-libjs-20261215-2343.json`.
+
+### Nearest container on 16 December 2026
+
+`82cae6155` starts the search at the retained container even when a
+higher root exists. It keeps the same ancestor measurement exclusions
+and root size limit. The same two test files passed in both GC modes
+with the switch off and on. The root share tests also passed with
+`-prealloc -gc none`. All five builds, ten runs and guards exited zero.
+The separate geometry verifier confirmed two boxes relaid inside
+the small nested container with zero mismatches across 307 boxes.
+The large direct invalidation still took the complete path.
+
+The second leased 33-unit parallel production executable
+`6e9485c7badd88f9` used dirty verified head `60bebbfd9` and input
+digest `ec059ca2a0d42c83`. Separate diagnostics recorded LibJS
+generations 1100 and 1123 with persistent caching, no native hits
+and no JavaScriptCore context. All eight candidate verification
+checks matched. The header selected itself but the second child list
+still selected the main PageLayout container. The root share cutoff
+rejected the combined update. No bounded pass succeeded in this probe.
+
+All 14 unprofiled captures matched the control with 159 to 162
+requests. Browser, diagnostic, driver and guard exits were zero.
+Load ranged from 14.2 to 29.0.
+
+| Child list root | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 2881, 5382, 5019, 5386, 5118, 3155, 4617 | 29508331840, 30568316966, 30641597904, 31085425459, 30705755719, 29860190320, 30591001743 |
+| Control | 3116, 5436, 5139, 5136, 5199, 3908, 4940 | 29614192339, 30965008522, 31026354249, 30430985442, 30941738612, 31138095044, 31670916329 |
+
+The candidate won six of seven pairs in both columns. Median time
+fell from 5136 to 5019 ms and median observed instructions from
+30,965,008,522 to 30,591,001,743. Pair 4 regressed from 5136 to
+5386 ms. Host variation and no verified incremental pass on the
+default GitHub workload leave the cause unresolved.
+
+### Brave comparison with nearest container selection
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5359, 4248, 3917, 4497, 6200, 5780, 5536 | 31151710897, 28711621157, 28467041782, 28675699662, 30006683228, 29681220678, 30453749038 | 0, 1, 1, 0, 1, 1, 0 |
+| Brave | 3033, 2919, 2841, 2905, 2909, 3010, 2939 | 21183918756, 21221799631, 21386641873, 20889218388, 21298514265, 21317394653, 20225498895 | 3, 1, 1, 1, 2, 0, 1 |
+
+Load ranged from 26.7 to 39.9. Median launch to PNG took 5359 ms
+versus 2919 ms. Observed median instructions were 29,681,220,678
+versus 21,221,799,631 with maximum Vox / minimum Brave of 1.540.
+Browser exits were zero. All content audits passed. Vox differed
+from its reference by 62,776 pixels every time. Brave differed by
+76,859 pixels in pair 2 and 76,857 elsewhere. Driver and guard
+exited 1. No acceptance credit.
+
+Live GitHub executed LibJS generation 1059 with 82 modules, zero
+native cache hits and no JSC context. It showed 35 rows, 59 commit
+links, latest commit and README. Live check and guard exited zero.
+Screenshot smoke and guard exited 1 with the same three differences
+as the initial experiment. Local browser receipts are in
+`docs/performance/github-libjs-20261216-0002.json`. Focused test
+receipts for both revisions are in the first local evidence file.
