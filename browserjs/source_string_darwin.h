@@ -7,6 +7,8 @@
 #include <JavaScriptCore/JSStringRefCF.h>
 #endif
 #include <limits.h>
+#include <stdint.h>
+#include <string.h>
 
 #define VOX_BROWSERJS_SHORT_ASCII_BYTES 1024
 
@@ -25,6 +27,16 @@ static JSStringRef vox_browserjs_source_utf8_string(const unsigned char *bytes,
     if (length < VOX_BROWSERJS_SHORT_ASCII_BYTES) {
         char terminated[VOX_BROWSERJS_SHORT_ASCII_BYTES];
         size_t index = 0;
+        // Binding replies can be unaligned slices. Copy only complete words,
+        // rejecting high bits and any zero byte (which borrows on subtract).
+        const uint64_t high = UINT64_C(0x8080808080808080);
+        for (; index + sizeof(uint64_t) <= length; index += sizeof(uint64_t)) {
+            uint64_t word;
+            memcpy(&word, bytes + index, sizeof(word));
+            if ((word | (word - UINT64_C(0x0101010101010101))) & high)
+                break;
+            memcpy(terminated + index, &word, sizeof(word));
+        }
         for (; index < length; ++index) {
             unsigned char byte = bytes[index];
             if (byte == 0 || byte >= 0x80)
