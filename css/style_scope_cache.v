@@ -849,6 +849,23 @@ fn style_scope_namespace_filter_for_rule(selector Selector, sheet &CSSStyleSheet
 	return default_namespace
 }
 
+const full_selector_insights = os.getenv('VOX_FULL_SELECTOR_INSIGHTS') == '1'
+const trace_plain_selectors = os.getenv('VOX_TRACE_PLAIN_SELECTORS') == '1'
+
+// These selectors cannot contribute attribute dependencies, nested selector
+// arguments, pseudo-class buckets or a pseudo-element target. Check ancestors
+// too, since their state can affect matching even with a plain subject.
+fn plain_rule_selector(selector Selector) bool {
+	compounds := selector.compound_selectors()
+	if compounds.len == 0 { return false }
+	for compound in compounds {
+		for simple in compound.simple_selectors {
+			if simple.type_ !in [.universal, .tag_name, .id, .class] { return false }
+		}
+	}
+	return true
+}
+
 fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 	mut context := unsafe { &RuleCacheBuildContext(raw_context) }
 	mut rule_caches := unsafe { &RuleCaches(context.rule_caches) }
@@ -941,41 +958,45 @@ fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 		mut contains_root_pseudo_class := false
 		mut pseudo_element := ?PseudoElement(none)
 
-		StyleScope.collect_selector_insights(selector, mut mutable_insights)
+		if !full_selector_insights && plain_rule_selector(selector) {
+			if trace_plain_selectors { eprintln('Vox rule cache: plain selector') }
+		} else {
+			StyleScope.collect_selector_insights(selector, mut mutable_insights)
 
-		compound_selectors := selector.compound_selectors()
-		if compound_selectors.len != 0 {
-			last_compound_selector := compound_selectors[compound_selectors.len - 1]
-			for simple_selector in last_compound_selector.simple_selectors {
-				if !matching_rule.contains_pseudo_element {
-					if simple_selector.type_ == .pseudo_element {
-						matching_rule.contains_pseudo_element = true
-						// FIXME: This wrongly assumes there is only one pseudo-element per selector.
-						pseudo_element = simple_selector.pseudo_element().type_
-						matching_rule.slotted = simple_selector.pseudo_element().type_ == .slotted
-						matching_rule.contains_part_pseudo_element = simple_selector.pseudo_element().type_ == .part
+			compound_selectors := selector.compound_selectors()
+			if compound_selectors.len != 0 {
+				last_compound_selector := compound_selectors[compound_selectors.len - 1]
+				for simple_selector in last_compound_selector.simple_selectors {
+					if !matching_rule.contains_pseudo_element {
+						if simple_selector.type_ == .pseudo_element {
+							matching_rule.contains_pseudo_element = true
+							// FIXME: This wrongly assumes there is only one pseudo-element per selector.
+							pseudo_element = simple_selector.pseudo_element().type_
+							matching_rule.slotted = simple_selector.pseudo_element().type_ == .slotted
+							matching_rule.contains_part_pseudo_element = simple_selector.pseudo_element().type_ == .part
+						}
 					}
-				}
-				if !contains_root_pseudo_class {
-					if simple_selector.type_ == .pseudo_class && simple_selector.pseudo_class().type_ == .root {
-						contains_root_pseudo_class = true
+					if !contains_root_pseudo_class {
+						if simple_selector.type_ == .pseudo_class && simple_selector.pseudo_class().type_ == .root {
+							contains_root_pseudo_class = true
+						}
 					}
 				}
 			}
-		}
-		// ::part() can be followed by the pseudo-element actually being
-		// styled. Candidate lookup must index that target, not ::part itself.
-		pseudo_element = if target := selector.target_pseudo_element() { target.type_ } else { none }
-		matching_rule.pseudo_element = pseudo_element
+			// ::part() can be followed by the pseudo-element actually being
+			// styled. Candidate lookup must index that target, not ::part itself.
+			pseudo_element = if target := selector.target_pseudo_element() { target.type_ } else { none }
+			matching_rule.pseudo_element = pseudo_element
 
-		for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
-			if !selector.contains_pseudo_class(pseudo_class) { continue }
-			mut pseudo_class_cache := scope.pseudo_class_rule_cache[pseudo_class] or {
-				continue
+			for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
+				if !selector.contains_pseudo_class(pseudo_class) { continue }
+				mut pseudo_class_cache := scope.pseudo_class_rule_cache[pseudo_class] or {
+					continue
+				}
+				// Pseudo-class lookups ignore pseudo-element buckets.
+				pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
+				pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
 			}
-			// Pseudo-class lookups ignore pseudo-element buckets.
-			pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
-			pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
 		}
 
 		rule_cache.add_rule(matching_rule, pseudo_element, contains_root_pseudo_class)
