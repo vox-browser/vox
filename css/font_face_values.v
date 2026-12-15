@@ -2267,6 +2267,17 @@ fn (face &FontFaceObject) append_font_with_point_size(mut list FontCascadeList, 
 }
 
 // https://drafts.csswg.org/css-fonts-4/#font-display-timeline
+// A chunk iterator can stay in temporary storage only when rendering
+// cannot start a request, arm the display timer or acquire a load delayer.
+fn (face &FontFaceObject) rendering_requires_storage() bool {
+	if face.font_display_failed_ || face.status_ in [.error, .loaded] { return false }
+	if face.status_ != .loading || face.font_download_timer_start_ns_ == none { return true }
+	if loader := face.font_loader_ {
+		return loader.document_load_event_delayer_ == none && loader.is_loading()
+	}
+	return false
+}
+
 fn (mut face FontFaceObject) resolve_for_rendering() PendingFontState {
 	if face.font_display_failed_ || face.status_ == .error {
 		return .failed
@@ -3943,9 +3954,10 @@ mut:
 	pending_index          int
 	rendering_with_fallback bool
 	invisible              bool
+	requires_storage       bool
 }
 
-fn (mut list FontCascadeList) resolve_pending_faces(code_point u32, through_font_index int, current PendingFontResolution) PendingFontResolution {
+fn (mut list FontCascadeList) resolve_pending_faces(code_point u32, through_font_index int, current PendingFontResolution, allow_load bool) PendingFontResolution {
 	mut result := current
 	for !result.rendering_with_fallback && result.pending_index < list.pending_faces.len
 		&& list.pending_faces[result.pending_index].font_index <= through_font_index {
@@ -3955,6 +3967,10 @@ fn (mut list FontCascadeList) resolve_pending_faces(code_point u32, through_font
 			continue
 		}
 		mut face := unsafe { &FontFaceObject(pending_face.font_face) }
+		if !allow_load && face.rendering_requires_storage() {
+			result.requires_storage = true
+			return result
+		}
 		if result.pending_index == 1 && list.pending_faces.len == 2 {
 			if list.device_layout_source_ != unsafe { nil } {
 				list.device_layout_source_.primary_swap_used_ = true
@@ -4025,7 +4041,7 @@ fn (list &FontCascadeList) font_for_code_point_internal(code_point u32, mode Fon
 	mut mutable_list := unsafe { &FontCascadeList(list) }
 	for index, entry in list.fonts {
 		if mode != .probe {
-			resolution = mutable_list.resolve_pending_faces(code_point, index, resolution)
+			resolution = mutable_list.resolve_pending_faces(code_point, index, resolution, true)
 		}
 		if entry.unicode_ranges.len == 0 {
 			return list.font_with_visibility(unsafe { &list.fonts[index].font }, mode == .shape && resolution.invisible)
@@ -4037,7 +4053,7 @@ fn (list &FontCascadeList) font_for_code_point_internal(code_point u32, mode Fon
 		}
 	}
 	if mode != .probe {
-		resolution = mutable_list.resolve_pending_faces(code_point, list.fonts.len, resolution)
+		resolution = mutable_list.resolve_pending_faces(code_point, list.fonts.len, resolution, true)
 	}
 	if list.last_resort_font != unsafe { nil } {
 		return list.font_with_visibility(list.last_resort_font, mode == .shape && resolution.invisible)
@@ -4065,9 +4081,19 @@ pub fn (list &FontCascadeList) prepare_font_for_code_point(code_point u32) {
 
 // Layout performs the concrete platform glyph-coverage check. Resolve only the
 // pending author faces which precede that selected fallback in cascade order.
+// Recheck the current display period and record fallback use as usual.
+// A caller receiving none must retry with retained storage and generation
+// tracking because a synchronous load can replace the cascade.
+pub fn (list &FontCascadeList) fallback_visibility_without_loading(code_point u32, font_index int) ?bool {
+	mut mutable_list := unsafe { &FontCascadeList(list) }
+	resolution := mutable_list.resolve_pending_faces(code_point, font_index, PendingFontResolution{}, false)
+	if resolution.requires_storage { return none }
+	return resolution.invisible
+}
+
 pub fn (list &FontCascadeList) fallback_is_invisible_for_code_point_through(code_point u32, font_index int) bool {
 	mut mutable_list := unsafe { &FontCascadeList(list) }
-	resolution := mutable_list.resolve_pending_faces(code_point, font_index, PendingFontResolution{})
+	resolution := mutable_list.resolve_pending_faces(code_point, font_index, PendingFontResolution{}, true)
 	return resolution.invisible
 }
 
