@@ -3834,3 +3834,63 @@ assertion used u32 instead of uint and failed. After correction, guarded
 `v -memory-limit 10G -enable-globals css/disjunctive_subject_masks_test.v`
 passed with V 837e39b in default GC and with `-gc none` on the experiment,
 and in default GC after restoration.
+
+## Classifying initial resource requests once, December 15
+
+Commit `04ce757f1` skips empty request classifications and SVG discovery
+without candidate URLs. The initial fetch uses the type map already
+computed during discovery. Cached responses still need classification
+even without URLs to fetch. After style installation the foreground
+pass still checks current roles. No request filter or stylesheet
+installation was removed. The saved HTML contains 1,106 link tags.
+
+The shared parallel production build picked up the edit before commit.
+Verified dirty HEAD `068df5444`, build inputs
+`d3159c2c913d81054f7a276603a68cdae21c1c5c633dfb8b1b2d7d7af38294d3`,
+executable
+`a13d742c04b184db44ead499d1b1884344d54f9c9b3545afd5a32183877b0872`.
+Libraries, Chrome, chat and assets matched the previous comparison.
+Guarded tools/measure_discord_chat.py captures held the shared bundle
+lease and verified inputs around every launch. VOX_RETAIN_EMPTY_PRELOAD_SCANS=1
+restored empty surveys and repeated asynchronous request classification.
+VOX_TRACE_PRELOAD_SCANS confirmed four skipped classifications per
+candidate launch, including one inside initial_resource_preload.
+
+| Instrumented order | Initial preload process instructions | Through PNG encoding |
+| --- | ---: | ---: |
+| Scan | 152223921 | 9519022091 |
+| Reuse | 106981230 | 9481035089 |
+| Reuse | 98379917 | 9497539091 |
+| Scan | 152461106 | 9560452797 |
+
+Fresh launch through PNG modification, private profiles, OS caches
+retained, offline loopback SOCKS, page JavaScript disabled, 1280×800
+at 1×. Pairs alternated starting with scan and then Vox against Chrome.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| Scan | 1546, 1713, 2014, 2095, 1763, 1437, 1572, 1652 | 1682.5 |
+| Reuse | 1739, 1905, 1776, 1896, 1520, 1757, 1485, 1649 | 1748 |
+| Vox | 1453, 1492, 1928, 1535, 1819, 1812, 1687, 2034 | 1749.5 |
+| Chrome for Testing 159.0.8154.6 | 1960, 1239, 1584, 1491, 1230, 1415, 1411, 1397 | 1413 |
+
+Reuse won 5/8 with median paired saving 45 ms, mean 8.125 ms and worst
+regression 320 ms. Its separate median was 65.5 ms slower. One-minute
+load ranged from 58.85 to 80.97 during controls and 71.89 to 80.88
+against Chrome on 18 CPUs. Retained for reduced preload work. No
+reliable wall-time gain established. Chrome won 7/8 with median paired
+lead 310 ms, 723 sheets and 20 message bodies throughout and three
+distinct PNG hashes. All 28 Vox document crops matched the previous
+RGBA baseline. Browsers, benchmark driver and guard exited zero.
+
+Guarded V 837e39b builds via tools/test_address_bar.sh with
+`-b c -memory-limit 10G -cc clang -gc none -w` and separate 3 GiB
+runtime guards passed resources/preload_resource_types_test.v and
+initial/resources_test.v on both paths. The latter initially timed out
+on the final decode with and without proxy environment variables.
+The one-shot server sent no explicit freshness. Commit `4fff1916e`
+makes that fixture public for 60 seconds under the existing disk
+policy. The corrected loopback runs used no proxy. Two of 323 Python
+tests initially lacked Pillow. With temporary Pillow 13.0.0,
+`python3.11 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py`
+passed all 323 with tools on PYTHONPATH. Final tests and guards exited zero.
