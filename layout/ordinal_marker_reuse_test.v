@@ -114,3 +114,25 @@ fn ordered_list_reuse_case(scale f64) {
 	ordinal_marker_matches_full_rebuild(mut document)
 	assert ordinal_marker_texts(document, 'list') == ['1. ', '2. ', '3. ', '4. ']
 }
+
+fn test_box_changes_renumber_surviving_list_items_and_adoption_clears_cache() {
+	mut document := html.parse_document('<!doctype html><ol id="list" reversed start="9"><li id="first" value="20">one</li><li id="next">two</li><li>three</li></ol>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	mut first := document.get_element_by_id('first') or { panic('first') }
+	mut next := document.get_element_by_id('next') or { panic('next') }
+	assert next.ordinal_value() == 19
+	first.set_attribute_value('style', 'display:none')
+	document.update_layout(.debugging)
+	assert next.ordinal_value() == 9
+	assert ordinal_marker_texts(document, 'list') == ['9. ', '8. ']
+	ordinal_marker_matches_full_rebuild(mut document)
+	first.set_attribute_value('style', 'display:list-item')
+	document.update_layout(.debugging)
+	assert next.ordinal_value() == 19
+	mut destination := html.parse_document('<!doctype html><body></body>')
+	defer { destination.finalize() }
+	destination.adopt_node(next.as_node())
+	assert next.ordinal_generation_ == 0
+	assert next.ordinal_value() == 1
+}

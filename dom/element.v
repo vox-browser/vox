@@ -1815,7 +1815,8 @@ pub mut:
 	sibling_invalidation_distance int
 
 	counters_set_  ?&CSSCountersSet_
-	ordinal_value_ ?int
+	ordinal_value_ int
+	ordinal_generation_ u64
 	lang_value_    ?string
 
 	had_duplicate_attribute_during_tokenization bool
@@ -6040,7 +6041,7 @@ pub fn (e &Element) maybe_invalidate_ordinals_for_list_owner(skip_node ?&Element
 		}
 
 		mut mutable_item := unsafe { &Element(item) }
-		mutable_item.ordinal_value_ = none
+		mutable_item.ordinal_generation_ = 0
 
 		// Invalidate just the first ordinal in the list of numbered items.
 		// NOTE: This works since this item is the first accessed (preorder) when rendering the list.
@@ -6116,9 +6117,31 @@ fn (e &Element) ol_starting_value() int {
 	return 1
 }
 
+const lazy_list_ordinals = os.getenv('VOX_LAZY_LIST_ORDINALS') != '0'
+
+// A new box tree can change list membership without a DOM mutation
+// (e.g. display:none). Expire the old ordinals before marker layout.
+pub fn (mut d Document) invalidate_layout_list_ordinals() {
+	if lazy_list_ordinals {
+		d.list_ordinal_generation_++
+	} else {
+		d.as_node().for_each_in_inclusive_subtree(fn (node &Node) TraversalDecision {
+			if element := node.as_element() {
+				mut item := unsafe { &Element(element) }
+				item.ordinal_generation_ = 0
+			}
+			return .@continue
+		})
+	}
+	if document_layout_diagnostics {
+		eprintln('VOX_LIST_ORDINALS lazy=${lazy_list_ordinals} generation=${d.list_ordinal_generation_}')
+	}
+}
+
 pub fn (mut e Element) ordinal_value() int {
-	if v := e.ordinal_value_ {
-		return v
+	generation := e.document().list_ordinal_generation_
+	if e.ordinal_generation_ == generation {
+		return e.ordinal_value_
 	}
 
 	owner := e.list_owner() or { return 1 }
@@ -6151,6 +6174,7 @@ pub fn (mut e Element) ordinal_value() int {
 		// 6. The ordinal value of item is numbering.
 		mut mutable_item := unsafe { &Element(item) }
 		mutable_item.ordinal_value_ = numbering
+		mutable_item.ordinal_generation_ = generation
 
 		// 7. If owner is an ol element, and owner has a reversed attribute, decrement numbering by 1; otherwise, increment numbering by 1.
 		if reversed {
@@ -6165,7 +6189,7 @@ pub fn (mut e Element) ordinal_value() int {
 		// 9. Go to the step labeled loop.
 	}
 
-	return e.ordinal_value_ or { 1 }
+	return if e.ordinal_generation_ == generation { e.ordinal_value_ } else { 1 }
 }
 
 // --- View transition ---

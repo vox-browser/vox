@@ -5599,6 +5599,9 @@ pub mut:
 	// none of its retained sample storage can be reached any longer (see
 	// css/animation_samples.v). Layout publishes the scene numbers.
 	layout_pass_generation             u64
+	// Zero denotes an uncached element. Box construction may run more
+	// than once before the next layout pass is published.
+	list_ordinal_generation_           u64 = 1
 	// VOX_DOCUMENT_LAYOUT_DIAGNOSTICS: what dirtied layout since the last pass.
 	layout_dirty_reasons_              map[string]int
 	// Ids that layout or paint resolved from a URL fragment (rendering_element_by_id).

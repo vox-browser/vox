@@ -3168,6 +3168,8 @@ pub fn (mut n Node) set_document(document &Document) {
 	if element := n.as_element() {
 		mut mutable_element := unsafe { &Element(element) }
 		mutable_element.doc_ = document
+		// Generation numbers are local to each document.
+		mutable_element.ordinal_generation_ = 0
 		if element.get_pseudo_element(int(PseudoElement.first_letter)) != none {
 			note_first_letter_record(document)
 		}

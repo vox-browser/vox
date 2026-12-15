@@ -1106,15 +1106,8 @@ fn (mut update InPlaceTreeUpdate) apply(previous &DocumentLayoutResult) {
 			&& retained_flow_style_matches(parent, list.computed)
 		parent.mark_layout_dirty(if children_only { LayoutOriginKind.children } else { LayoutOriginKind.direct })
 	}
-	// As the complete builder does: list ordinals derive from the boxes.
-	document_node := update.document.as_node()
-	document_node.for_each_in_inclusive_subtree(fn (node &dom.Node) dom.TraversalDecision {
-		if element := node.as_element() {
-			mut mutable_element := unsafe { &dom.Element(element) }
-			mutable_element.ordinal_value_ = none
-		}
-		return .@continue
-	})
+	mut ordinal_document := unsafe { &dom.Document(update.document) }
+	ordinal_document.invalidate_layout_list_ordinals()
 	recompute_containing_blocks(update.root)
 	refresh_layout_tree_order(update.root)
 }
