@@ -203,7 +203,7 @@ static inline size_t native_svg_mask_rows_to_convert(const uint8_t *pixels,
     return bytes / pitch + (bytes % pitch != 0);
 }
 
-static inline void native_convert_rgba_svg_mask_pixels(const uint8_t *source,
+static inline size_t native_convert_rgba_svg_mask_pixels(const uint8_t *source,
     size_t source_stride, uint8_t *mask, size_t mask_stride,
     size_t width, size_t height, int is_luminance)
 {
@@ -217,6 +217,7 @@ static inline void native_convert_rgba_svg_mask_pixels(const uint8_t *source,
     }
     native_convert_svg_mask_pixels_scheduled(source, source_stride, mask, mask_stride,
         width, height, 1, is_luminance);
+    return height;
 }
 
 static void native_convert_svg_mask_pixels(const uint8_t *restrict source,

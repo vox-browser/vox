@@ -5915,8 +5915,8 @@ static void native_finalize_svg_mask_cache(void) {
 	if (native_svg_clip_image == NULL && native_svg_clip_build_context != NULL) {
 		CGContextRef context = native_svg_clip_build_context;
 		if (native_svg_clip_build_is_color) {
-			native_svg_clip_image = native_snapshot_svg_rgba_mask_bitmap(context,
-				native_svg_clip_build_is_luminance);
+			native_svg_clip_image = native_snapshot_svg_rgba_mask_for_placement(context,
+				native_svg_clip_build_is_luminance, &native_svg_clip_rect);
 		}
 		if (native_svg_clip_image == NULL) {
 			native_svg_clip_image = native_copy_svg_mask_bitmap(context,
