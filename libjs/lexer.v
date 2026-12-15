@@ -1047,6 +1047,7 @@ fn (mut l Lexer) peek() Token {
 const general_token_scan = os.getenv('VOX_LIBJS_GENERAL_TOKEN_SCAN') == '1'
 const short_token_diagnostics = os.getenv('VOX_LIBJS_SHORT_TOKEN_DIAGNOSTICS') == '1'
 
+const short_operator_scan = os.getenv('VOX_LIBJS_SHORT_OPERATOR_SCAN') != '0'
 const single_name_scan = os.getenv('VOX_LIBJS_SINGLE_NAME_SCAN') == '1'
 
 // Inspect the entire ASCII run before advancing. A Unicode or escaped
@@ -1058,8 +1059,23 @@ fn (mut l Lexer) consume_short_token() TokenType {
 		l.consume_ascii_code_units(1)
 		return single_char_token(unit)
 	}
-	if !(lex_is_ascii_alpha(u32(unit)) || unit == u16(`_`) || unit == u16(`$`))
-		|| l.current_token_type == .regex_literal { return .invalid }
+	if !(lex_is_ascii_alpha(u32(unit)) || unit == u16(`_`) || unit == u16(`$`)) {
+		if !short_operator_scan || !reuse_lexer_punctuator_lookahead || unit >= 128
+			|| unit == u16(`/`) || (l.allow_html_comments && unit in [u16(`<`), u16(`-`)]) {
+			return .invalid
+		}
+		// Leave comments, regular expressions and leading decimal points to
+		// the general scanner. Longest-match and ?. before a digit use the
+		// same lookahead as punctuators following trivia.
+		single := single_char_token(unit)
+		if single == .invalid || (single == .period && l.is_numeric_literal_start()) { return .invalid }
+		compound := l.consume_long_punctuator()
+		if short_token_diagnostics && l.position < 32 { eprintln('VOX_SHORT_OPERATOR unit=${unit}') }
+		if compound != .invalid { return compound }
+		l.consume_ascii_code_units(1)
+		return single
+	}
+	if l.current_token_type == .regex_literal { return .invalid }
 	start := l.position - 1
 	end := if single_name_scan { l.position } else { l.ascii_identifier_end(l.position) }
 	if end < l.source.len {
