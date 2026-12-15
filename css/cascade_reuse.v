@@ -20,6 +20,8 @@ import platform
 const disable_cascade_reuse = os.getenv('VOX_DISABLE_CASCADE_REUSE') != ''
 const allocate_cascade_reuse_keys = os.getenv('VOX_ALLOCATE_CASCADE_REUSE_KEYS') != ''
 const copy_cached_cascade_entries = os.getenv('VOX_COPY_CACHED_CASCADE_ENTRIES') == '1'
+const scalar_cascade_scratch = os.getenv('VOX_SCALAR_CASCADE_SCRATCH') == '1'
+const trace_cascade_scratch = os.getenv('VOX_TRACE_CASCADE_SCRATCH') == '1'
 const cascade_reuse_limit = 4096
 
 struct CascadeReuseHead {
@@ -194,13 +196,20 @@ fn snapshot_cascade(cascaded &CascadedProperties, key []u64, uses_var bool) &Cas
 // entry chains can share the snapshot until a caller changes the cascade.
 fn replay_cascade(mut cascaded CascadedProperties, entry &CascadeReuseEntry) {
 	mut arena_entry := platform.ArenaEntry{}
+	bulk := !scalar_cascade_scratch && cascaded.entry_heads_.active.len == 0
 	entered := cascaded.scratch_arena_ != unsafe { nil }
+		&& (!bulk || entry.heads.len > cascaded.entry_heads_.active.cap)
 	if entered { arena_entry = cascaded.scratch_arena_.enter() }
 	for index in entry.present {
 		cascaded.contained_properties_cache_[int(index)] = 1
 	}
-	for head in entry.heads {
-		cascaded.entry_heads_.set(head.id, head.index)
+	if bulk {
+		cascaded.entry_heads_.restore_active(entry.heads)
+		if trace_cascade_scratch { eprintln('Vox restored cascade heads=${entry.heads.len}') }
+	} else {
+		for head in entry.heads {
+			cascaded.entry_heads_.set(head.id, head.index)
+		}
 	}
 	if entered { cascaded.scratch_arena_.leave(arena_entry) }
 	if entry.entry_count == 0 { return }

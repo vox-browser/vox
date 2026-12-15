@@ -79,8 +79,13 @@ fn (mut lease CascadeScratchLease) finish() {
 	properties.entry_heads_.reset()
 	// The presence bitmap is public and can have independently set stale bits;
 	// clear the complete bitmap, not just the heads active in this lease.
-	for index in 0 .. properties.contained_properties_cache_.len {
-		properties.contained_properties_cache_[index] = 0
+	if scalar_cascade_scratch {
+		for index in 0 .. properties.contained_properties_cache_.len {
+			properties.contained_properties_cache_[index] = 0
+		}
+	} else {
+		// The bitmap is all bytes. Zeroing it preserves length and storage.
+		unsafe { properties.contained_properties_cache_.reset() }
 	}
 	properties.allocated_entry_count_ = 0
 	properties.free_entry_index_ = -1

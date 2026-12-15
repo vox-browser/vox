@@ -202,3 +202,41 @@ fn test_cached_cascade_entries_are_shared_until_a_lease_writes() {
 	assert later_properties.owned_entry_chunks_ == none
 	assert later_properties.property(.color) == none
 }
+
+fn test_replay_restores_head_order_positions_and_retained_empty_keys() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	computer := StyleComputer.new(document)
+	mut lease := computer.acquire_cascade_scratch()
+	mut source := lease.properties
+	value := &dom.StyleValue{css_text: 'test'}
+	for index in 1 .. 130 {
+		source.set_property(unsafe { PropertyID(index) }, value, .no, .author, none, unsafe { nil }, none)
+	}
+	removed := unsafe { PropertyID(3) }
+	source.revert_property(removed, .no, .author)
+	snapshot := snapshot_cascade(source, [], false)
+	lease.finish()
+	for round in 0 .. 2 {
+		mut current := computer.acquire_cascade_scratch()
+		mut properties := current.properties
+		buffer := properties.entry_heads_.active.data
+		replay_cascade(mut properties, snapshot)
+		assert properties.entry_heads_.active.data == buffer
+		assert properties.entry_heads_.active.len == 128
+		assert properties.entry_heads_.contains(removed)
+		assert properties.entry_heads_.get(removed) == -1
+		for i, head in snapshot.heads {
+			assert properties.entry_heads_.active[i] == head.id
+			assert properties.entry_heads_.get(head.id) == head.index
+			assert properties.entry_heads_.positions[int(head.id)] == i + 1
+		}
+		properties.revert_property(snapshot.heads[round].id, .no, .author)
+		last := snapshot.heads.last().id
+		assert properties.entry_heads_.active[round] == last
+		assert properties.entry_heads_.positions[int(last)] == round + 1
+		properties.contained_properties_cache_[int(removed)] = 255
+		current.finish()
+		for bit in properties.contained_properties_cache_ { assert bit == 0 }
+	}
+}
