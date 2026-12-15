@@ -833,21 +833,30 @@ fn paintable_box_transform_reference_box(node &Node, computed &css.ComputedPrope
 	}
 }
 
-fn computed_border_colors(computed &css.ComputedValues) BoxColors {
-	return BoxColors{
-		top: computed.border_top().color
-		right: computed.border_right().color
-		bottom: computed.border_bottom().color
-		left: computed.border_left().color
-	}
-}
+const repeat_edge_reads = os.getenv('VOX_REPEAT_EDGE_READS') == '1'
+const trace_edge_reads = os.getenv('VOX_TRACE_EDGE_READS') == '1'
 
-fn computed_border_styles(computed &css.ComputedValues) BoxBorderStyles {
-	return BoxBorderStyles{
-		top: table_painting_line_style(computed.border_top().line_style)
-		right: table_painting_line_style(computed.border_right().line_style)
-		bottom: table_painting_line_style(computed.border_bottom().line_style)
-		left: table_painting_line_style(computed.border_left().line_style)
+// The resolved side contains both the color and the line style.
+fn computed_border_paint(computed &css.ComputedValues) (BoxColors, BoxBorderStyles) {
+	top := computed.border_top()
+	right := computed.border_right()
+	bottom := computed.border_bottom()
+	left := computed.border_left()
+	colors := BoxColors{top.color, right.color, bottom.color, left.color}
+	if repeat_edge_reads {
+		return colors, BoxBorderStyles{
+			top: table_painting_line_style(computed.border_top().line_style)
+			right: table_painting_line_style(computed.border_right().line_style)
+			bottom: table_painting_line_style(computed.border_bottom().line_style)
+			left: table_painting_line_style(computed.border_left().line_style)
+		}
+	}
+	if trace_edge_reads { eprintln('Vox shared border reads') }
+	return colors, BoxBorderStyles{
+		top: table_painting_line_style(top.line_style)
+		right: table_painting_line_style(right.line_style)
+		bottom: table_painting_line_style(bottom.line_style)
+		left: table_painting_line_style(left.line_style)
 	}
 }
 
@@ -1090,11 +1099,16 @@ fn computed_outline_line_style(style css.OutlineStyle) painting.LineStyle {
 // Direct translation of PaintableBox::outline_data(). ComputedValues already
 // carries the layout-node-resolved system accent color at this bridge boundary.
 fn paintable_box_outline_data(computed &css.ComputedValues) ?painting.BordersData {
+	// Outline offset still participates in ink bounds even without a stroke.
+	style := computed.outline_style()
+	if !repeat_edge_reads && style == .none_ {
+		if trace_edge_reads { eprintln('Vox absent outline') }
+		return none
+	}
 	mut outline_color := computed.outline_color()
-	mut line_style := computed_outline_line_style(computed.outline_style())
+	line_style := computed_outline_line_style(style)
 	mut outline_width := computed.outline_width().to_double()
-	if computed.outline_style() == .auto_ {
-		line_style = .solid
+	if style == .auto_ {
 		outline_color = computed.accent_color() or { outline_color }
 		outline_width = 2
 	}
@@ -4207,9 +4221,8 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		text_color = computed.color()
 		color_context.current_color = text_color
 		background_color = computed.background_color()
-		border_colors = computed_border_colors(computed)
+		border_colors, border_styles = computed_border_paint(computed)
 		border_color = border_colors.top
-		border_styles = computed_border_styles(computed)
 		border_radii, overflow_clip_radii = projected_border_radii(node, computed, used, border_box_bounds)
 		border_radius = border_radii.top_left.x
 		if outline := paintable_box_outline_data(computed) {
@@ -5141,9 +5154,8 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 						}
 						inline_node_id = i64(owner.as_node().unique_id())
 					}
-					border_colors = computed_border_colors(owner_computed)
+					border_colors, border_styles = computed_border_paint(owner_computed)
 					border_color = border_colors.top
-					border_styles = computed_border_styles(owner_computed)
 					radii = paintable_box_border_radii_data(owner_computed, fragment.width(), fragment.height())
 					radius = radii.top_left.x
 					if outline := paintable_box_outline_data(owner_computed) {
