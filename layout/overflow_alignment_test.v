@@ -52,3 +52,24 @@ fn test_overflow_preserves_child_translation_with_untransformed_ancestors() {
 		assert used.has_scrollable_overflow()
 	}
 }
+
+fn test_overflow_index_preserves_interleaved_containing_block_order() {
+	mut boxes := ContainedLayoutBoxes{slots: []u32{len: 4}}
+	mut expected := []&Node{}
+	for i in 0 .. 80 {
+		node := &Node{}
+		expected << node
+		boxes.add(u32(i % 4) * 3, node)
+	}
+	assert boxes.groups.len == 2
+	assert boxes.sparse.len == 2
+	assert boxes.children(1) == none
+	assert boxes.children(4) == none
+	for i in 0 .. 4 {
+		children := boxes.children(u32(i) * 3) or { panic('missing group') }
+		assert children.len == 20
+		for j, child in children {
+			assert voidptr(child) == voidptr(expected[j * 4 + i])
+		}
+	}
+}

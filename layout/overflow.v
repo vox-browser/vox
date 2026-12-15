@@ -16,7 +16,44 @@ const overflow_alignment_diagnostics = os.getenv('VOX_OVERFLOW_ALIGNMENT_DIAGNOS
 __global overflow_alignment_reported dom.UniqueNodeID
 
 // Translation of LayoutState.cpp's scrollable-overflow commit pass.
-type ContainedLayoutBoxes = map[u32][]&Node
+const hash_overflow_boxes = os.getenv('VOX_HASH_OVERFLOW_BOXES') == '1'
+const overflow_index_diagnostics = os.getenv('VOX_OVERFLOW_INDEX_DIAGNOSTICS') == '1'
+
+// Document passes already have compact layout ordinals. A one-based slot
+// points at the containing block's children in traversal order. Only actual
+// containing blocks need a list. Subtree passes and sparse indices keep the
+// map so their allocation does not scale with the whole document.
+struct ContainedLayoutBoxes {
+mut:
+	slots  []u32
+	groups [][]&Node
+	sparse map[u32][]&Node
+}
+
+fn (mut boxes ContainedLayoutBoxes) add(key u32, node &Node) {
+	if key >= boxes.slots.len {
+		mut contained := boxes.sparse[key] or { []&Node{} }
+		contained << node
+		boxes.sparse[key] = contained
+		return
+	}
+	slot := boxes.slots[key]
+	if slot == 0 {
+		boxes.groups << [node]
+		boxes.slots[key] = u32(boxes.groups.len)
+	} else {
+		boxes.groups[slot - 1] << node
+	}
+}
+
+fn (boxes &ContainedLayoutBoxes) children(key u32) ?[]&Node {
+	if key >= boxes.slots.len {
+		return boxes.sparse[key] or { return none }
+	}
+	slot := boxes.slots[key]
+	if slot == 0 { return none }
+	return boxes.groups[slot - 1]
+}
 
 struct PhysicalOverflowDirections {
 	horizontal_axis_is_positive bool = true
@@ -26,11 +63,15 @@ struct PhysicalOverflowDirections {
 fn measure_document_scrollable_overflow(mut state LayoutState, root &Node) {
 	stage := processmetrics.begin_thread_instruction_substage('layout_scrollable_overflow')
 	defer { stage.finish() }
-	// LayoutState.cpp builds a hash map from each containing block to the boxes
-	// it contains. Keeping the same shape is important for large flat documents:
-	// scanning one document-wide list once per box makes this pass quadratic.
 	mut contained_boxes := ContainedLayoutBoxes{}
+	capacity := state.used_values_store.pages.len * int(layout_state_page_size)
+	if !hash_overflow_boxes && capacity > 0 && capacity <= 262144 {
+		contained_boxes.slots = []u32{len: capacity}
+	}
 	collect_contained_layout_boxes(root, state, mut contained_boxes)
+	if overflow_index_diagnostics {
+		eprintln('Vox overflow index groups=${contained_boxes.groups.len} sparse=${contained_boxes.sparse.len}')
+	}
 	measure_scrollable_overflow_for_subtree(mut state, root, contained_boxes)
 }
 
@@ -42,10 +83,7 @@ fn collect_contained_layout_boxes(node &Node, state &LayoutState, mut boxes Cont
 					if containing_block := node.containing_block() {
 						containing_block_node := unsafe { &Node(containing_block) }
 						if containing_block_styled := containing_block_node.as_node_with_style() {
-							key := containing_block_styled.layout_index()
-							mut contained := boxes[key] or { []&Node{} }
-							contained << node
-							boxes[key] = contained
+							boxes.add(containing_block_styled.layout_index(), node)
 						}
 					}
 				}
@@ -57,7 +95,7 @@ fn collect_contained_layout_boxes(node &Node, state &LayoutState, mut boxes Cont
 	}
 }
 
-fn measure_scrollable_overflow_for_subtree(mut state LayoutState, node &Node, contained_boxes ContainedLayoutBoxes) {
+fn measure_scrollable_overflow_for_subtree(mut state LayoutState, node &Node, contained_boxes &ContainedLayoutBoxes) {
 	if node.is_box() {
 		measure_scrollable_overflow(mut state, node, contained_boxes)
 	}
@@ -66,7 +104,7 @@ fn measure_scrollable_overflow_for_subtree(mut state LayoutState, node &Node, co
 	}
 }
 
-fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes ContainedLayoutBoxes) css.CSSPixelRect {
+fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes &ContainedLayoutBoxes) css.CSSPixelRect {
 	styled := box.as_node_with_style() or { return css.CSSPixelRect{} }
 	used := state.try_get(styled) or { return css.CSSPixelRect{} }
 	if existing := used.scrollable_overflow_rect() {
@@ -137,7 +175,7 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 	}
 	overflow_directions := physical_overflow_directions(box)
 
-	if contained := contained_boxes[styled.layout_index()] {
+	if contained := contained_boxes.children(styled.layout_index()) {
 		for child in contained {
 			if child.is_fixed_position() {
 				continue
