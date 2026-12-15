@@ -4033,3 +4033,78 @@ passed in default GC and with `-gc none` on the experiment and in
 default GC after restoration. With temporary Pillow 13.0.0 and tools
 on PYTHONPATH, `python3.11 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py`
 passed all 324 tests. Final tests and guards exited zero.
+
+## Avoiding oversized stylesheet cache copies, December 15
+
+In `2bdf8c66d` the prealloc cache estimates 192 bytes per syntax node
+plus source length before copying a rule tree. A worker refusal also
+suppresses the synchronous retry. This can skip a compact tree that
+would fit, so a revisit may need to parse it again. The final arena
+capacity check still applies. No rules are dropped from conversion.
+
+Two diagnostics per mode with `VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS=1`
+and `VOX_STYLESHEET_RULE_CACHE_DIAGNOSTICS=1` confirmed identical behavior
+for the 785,114-byte source in both orders. Both adopted prepared selectors
+and converted 100 rules off the same 44,559,275-byte raw arena. With
+`VOX_COPY_LARGE_RULE_CACHE_ENTRIES=1` the worker copied 97,903 nodes
+and the owner rejected the payload. Default admission skipped that copy,
+reducing staged capacity from 68,152,235 to 44,821,419 bytes. The 22.25 MiB
+saving measures arena capacity for this sheet, not peak process RSS.
+
+Used guarded Python calls to `tools/measure_discord_chat.py` prepare,
+identity and capture with the canonical bundle lease. Launch through PNG
+write, fresh profiles, offline SOCKS sink, JavaScript disabled, 1280×800
+document, OS caches retained. Alternating pairs began with copy or Vox
+respectively in A and reversed in B. Identity checked around every launch.
+Two preceding builds were superseded. Parallel production receipt
+`20261215-063710-aca218c1` recorded dirty head `64a6cd120`.
+
+| Identity | SHA-256 |
+| --- | --- |
+| Build inputs | `c6851e7439dd08ddc18bd725cca3f483c38d00b078e865e3f73b910735ba718e` |
+| Vox | `c37d07b7d50c3bb04a96e0c77a07a6714e81f618b67805d69fe68fea08734636` |
+| Libraries | `7ee7a7f4f79d52fe9e72b46bf0883d97e8d8ca1be92128a5a739fc95b8885d7e` |
+| Chrome for Testing 159.0.8154.6 | `cc8feb37062c287a2670c2dcb5d4de081a5fbeeb4a1a152e0ad2399b5bc6416f` |
+| Cached export | `572461f9a213ac92bc35c73bc18c27a5876b4244f0a379a10866e212b6664bbf` |
+| Prepared HTML | `e29742cc5ac0dbd1d24d4664ee5827a29c27506bbdc2e0f9ed8eaa870ab32a0d` |
+| Vox document RGBA | `52f5d26c22bb31857f3d6765d69b1b3c4a4995436a2b76152997a2a53d076c63` |
+
+Separate profiles through PNG encoding, A then B in pair order.
+
+| Mode | Process instructions | Inclusive CSS parsing instructions |
+| --- | --- | --- |
+| A copy | 9321010701, 9344101892, 9256314984, 9403179208 | 1938070298, 1964406088, 2008761357, 1991460577 |
+| A default | 9356692803, 9448139322, 9275569760, 9425397628 | 1920498404, 1941619916, 1942569332, 1950273546 |
+| B copy | 9422049116, 9429319344, 9417383679, 9416912612 | 1929691325, 1963075997, 1915678368, 1974472416 |
+| B default | 9281315994, 9389372985, 9261883959, 9411194237 | 1937701961, 1942845338, 1917509119, 1896769334 |
+
+CSS intervals include overlapping work. Default used fewer instructions
+in 6/8 CSS comparisons. Process totals increased in every A pair and
+decreased in every B pair, leaving the overall effect unresolved.
+
+| Uninstrumented mode | Launch to PNG, ms | Median |
+| --- | --- | ---: |
+| A copy | 1390, 1498, 1446, 1314, 1332, 1582, 1999, 1564, 1518, 1571, 1625, 1490 | 1508 |
+| A default | 1273, 1445, 1398, 1429, 1232, 1599, 1691, 1677, 1613, 1490, 1732, 1520 | 1505 |
+| B copy | 1587, 1362, 1904, 1504, 1556, 1507, 1388, 1436, 1451, 1639, 1340, 1480 | 1492 |
+| B default | 1409, 1525, 1600, 1437, 1653, 1427, 1665, 1495, 1532, 1444, 1791, 1295 | 1510 |
+| A Vox | 1557, 1709, 1516, 1370, 1441, 1360, 1395, 1465 | 1453 |
+| A Chrome | 1989, 1402, 1537, 1563, 1193, 1331, 1428, 1331 | 1415 |
+| B Vox | 1422, 1434, 1368, 1330, 1460, 1519, 1679, 1399 | 1428 |
+| B Chrome | 1312, 1293, 1332, 1222, 1353, 1365, 1421, 1320 | 1326 |
+
+Default won 12/24 against copy with a worst regression of 451 ms.
+One-minute load ranged from 55.36 to 76.06 on 18 CPUs. Retain the
+staging reduction without claiming a launch gain. Chrome won 12/16,
+pooled medians 1342.5 ms vs 1437.5 ms for Vox. All 84 Vox document
+crops matched the earlier reference. Chrome counted 723 sheets and
+20 message bodies throughout with four PNG hashes in each cohort.
+This does not establish cross-engine pixel equality or live Discord speed.
+
+Guarded V 837e39b with `-memory-limit 10G -enable-globals` passed
+`css/stylesheet_rule_cache_test.v` in default GC and with the production
+compiler and `-prealloc -gc none`. The latter also passed
+`css/preloaded_stylesheet_syntax_test.v`. Set `VOX_ARENA_POISON=1`
+for these checks. With tools and temporary Pillow 13.0.0 on PYTHONPATH,
+`python3.11 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py`
+passed 324 tests. Tests, browsers, drivers and guards exited zero.
