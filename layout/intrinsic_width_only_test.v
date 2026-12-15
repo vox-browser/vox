@@ -104,3 +104,25 @@ fn test_intrinsic_width_walk_checks_styled_descendants_and_rechecks_each_probe()
 		assert eligible == (extra == ''), extra
 	}
 }
+
+fn test_single_run_disposable_width_skips_only_unbroken_unindented_lines() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	for extra in ['overflow-wrap:normal', 'overflow-wrap:normal;text-indent:12px', 'overflow-wrap:anywhere'] {
+		container := intrinsic_width_container(document, 'AVATAR', extra)
+		for width in [AvailableSize.make_min_content(), AvailableSize.make_max_content()] {
+			space := AvailableSpace.new(width, AvailableSize.make_indefinite())
+			mut state := LayoutState.new()
+			mut used := state.get_mutable(unsafe { &NodeWithStyle(container) })
+			used.set_indefinite_content_width()
+			measured := measure_disposable_inline_width(mut state, container, mut used, space)
+			skipped := direct_single_text_width && (extra == 'overflow-wrap:normal'
+				|| (extra == 'overflow-wrap:anywhere' && width.is_max_content()))
+			assert (used.line_boxes.len == 0) == skipped
+			published := run_inline_formatting_context(mut state, container, mut used, .intrinsic_sizing, space)
+			assert measured == published.automatic_content_width
+			assert used.line_boxes.len > 0
+		}
+	}
+}
