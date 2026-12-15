@@ -43,3 +43,32 @@ fn test_intrinsic_seed_retains_external_blocks_with_shared_ancestor_chains() {
 	assert probe.try_get(unsafe { &NodeWithStyle(measured) }) == none
 	assert source.get(unsafe { &NodeWithStyle(external) }).content_width().to_double() == 80
 }
+
+fn test_intrinsic_chain_stops_at_missing_source_without_materializing_it() {
+	document := dom.Document.create(dom.url_about_blank())
+	style := css.ComputedProperties.new()
+	mut outer := Box.new(document, none, style)
+	mut middle := Box.new(document, none, style)
+	mut measured := Box.new(document, none, style)
+	outer.set_layout_index(0)
+	middle.set_layout_index(1)
+	measured.set_layout_index(2)
+	middle.containing_block_ = outer
+	measured.containing_block_ = middle
+	parent := unsafe { &NodeWithStyle(middle) }
+	ancestor := unsafe { &NodeWithStyle(outer) }
+	mut source := LayoutState.new_for_subtree(parent)
+	defer { source.release_measurement() }
+	mut original := source.get_mutable(parent)
+	original.set_content_width(CSSPixels.new(70))
+	mut probe := LayoutState.new_for_subtree(unsafe { &NodeWithStyle(measured) })
+	defer { probe.release_measurement() }
+	populate_intrinsic_containing_block_chain(mut probe, mut source, unsafe { &Node(measured) })
+	assert source.try_get(ancestor) == none
+	assert probe.try_get(ancestor) == none
+	mut copied := probe.get_mutable(parent)
+	assert copied.containing_block_used_values_ == none
+	assert copied.content_width().to_double() == 70
+	copied.set_content_width(CSSPixels.new(45))
+	assert original.content_width().to_double() == 70
+}
