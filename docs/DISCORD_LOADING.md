@@ -7427,3 +7427,72 @@ tools/*browser_instructions_test.py passed 332 tests and 333 after
 `593f10675` exposed inclusive CPU and elapsed nanoseconds in
 --profile-thread. Replayed all 12 thread logs through the new parser.
 Compiler, test, browser, driver and guard exits were zero.
+
+## Compiled stylesheet directory creation, December 16 (withdrawn)
+
+On the preceding border build two instrumented chat launches took
+230 and 244 ms inside CSS parsing with 143 and 134 ms of main-thread
+CPU time. Commit `19b25ecc9` attempted direct creation of each cache
+subdirectory before falling back to recursive creation. Both
+VOX_CSS_CACHE_DIAGNOSTICS=1 pairs showed 61 direct creations in 71
+writes versus zero in 71 with VOX_RECURSIVE_CSS_DIRS=1.
+
+Parallel production receipt `20261216-005239-8f084e2f`, dirty verified
+head `19b25ecc9`, inputs
+`530ae87592b1e07c805e990e3fce464c91b2100f99827b7845d6c30ab1d41dab`,
+Vox `568888482b8d2654257906feba80c33df14686cfdffbd7838f5e68f27da61daf`.
+Libraries, Chrome for Testing 159.0.8154.6, export, chat and reference
+crop hashes matched the preceding comparison. Guarded Python called
+tools/measure_discord_chat.py prepare, identity and capture under a
+bundle lease with hashes checked around every launch. Fresh processes,
+profiles and browser caches, OS caches retained, offline SOCKS sink,
+author scripts disabled, 1280×800 document at 1×. Separate runs
+measured main-thread publication after encoding (including directory
+creation, write, rename and pruning), process instructions through PNG
+encoding and unprofiled launch to PNG modification.
+
+A alternated recursive and direct, then direct and Chrome. B reversed
+starting orders. C and D repeated total counts and timings with A
+and B orders respectively. One-minute load ranges on 18 CPUs were
+15.82–25.95, 13.16–17.35, 18.98–22.92 and 20.29–51.81. Other builds
+overlapped the comparison.
+
+| Mode and metric | Trials | Median |
+| --- | --- | --- |
+| recursive publish instructions | 176063453, 169201507, 170047393, 172829759, 181829768, 170941936 | 171885847.5 |
+| direct publish instructions | 159403824, 159330666, 160835421, 167979126, 164306260, 161875588 | 161355504.5 |
+| recursive publish CPU ns | 35984294, 25355125, 31693164, 30216248, 37043002, 32700579 | 32196871.5 |
+| direct publish CPU ns | 27270165, 24391164, 28874256, 31371626, 37266042, 30666248 | 29770252.0 |
+| recursive publish wall ns | 36412996, 25768215, 32620413, 31000124, 85244043, 33733333 | 33176873.0 |
+| direct publish wall ns | 27599834, 24683463, 29364006, 35890332, 52150547, 31240540 | 30302273.0 |
+| recursive capture instructions | 8751311163, 8794281570, 8822049237, 8729385613, 8792057921, 8942314426, 8915164671, 8900586004 | 8808165403.5 |
+| direct capture instructions | 8832547957, 8844242764, 8784226276, 8917213117, 8815928782, 8873532789, 8921527403, 8924078512 | 8858887776.5 |
+| recursive Vox ms | 1100, 1079, 1278, 983, 1052, 862, 837, 991, 873, 825, 819, 824, 746, 737, 771, 654, 966, 1134, 1298, 1043, 1875, 2846, 2442, 884, 2512, 2598, 2291, 2112, 1862, 1724, 1454, 1548 | 1065.5 |
+| direct Vox ms | 1086, 1018, 1069, 1086, 895, 862, 930, 1016, 886, 855, 872, 824, 774, 853, 905, 741, 1938, 2104, 1942, 1634, 1298, 1839, 1438, 984, 2881, 2689, 2008, 1814, 1761, 1850, 2158, 1554 | 1086.0 |
+| Chrome browser ms | 1171, 901, 753, 748, 896, 852, 1169, 975, 665, 733, 611, 819, 881, 776, 761, 1211, 1661, 904, 1068, 1008, 1844, 1827, 1910, 1329 | 902.5 |
+| direct browser ms | 977, 941, 881, 875, 984, 1162, 1240, 1129, 670, 813, 868, 964, 982, 943, 936, 1995, 960, 1019, 969, 1401, 1587, 1600, 1365, 1406 | 979.5 |
+
+Direct creation reduced median publication instructions by 6.13%,
+CPU time by 7.54% and elapsed time by 8.66%. However, median capture
+instructions rose 0.58%. Direct won 4/16 unprofiled launches in A–B
+and 6/16 in C–D against recursive. The median paired regression was
+29 ms overall. Host contention limits attribution. Withdrew the
+directory change in `35abf2489` and retained the publication stage
+and a write test covering directory removal and a conflicting file.
+
+Chrome won 18/24 against the experimental build with median 902.5 ms
+versus Vox 979.5 ms and a 94.5 ms median paired advantage. These
+figures describe the withdrawn candidate only. All 120 Vox comparison
+crops matched the fixed reference. Chrome counted 723 sheets and 20
+message bodies throughout with five PNG hashes.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang compiled
+css/compiled_stylesheet_test.v with default GC and with -prealloc
+-gc none -d vox_js_heap. Both passed in direct, recursive and read-only
+cache configurations. Restored code passed the preallocation suite
+in default and read-only cache modes. Runtime tests used 3 GiB guards
+and VOX_ARENA_POISON=1. Python 3.11 -m unittest
+tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed 333 tests and 334 after `12431964e`. Replayed all twelve thread
+profiles with 71 encodes and publications each. Compiler, browser,
+driver, test and guard exits were zero.
