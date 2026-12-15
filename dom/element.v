@@ -3406,7 +3406,10 @@ fn serialize_element_start_tag(mut builder strings.Builder, element &Element) st
 	return tag_name
 }
 
-fn serialize_html_node(node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) string {
+const separate_html_buffers = os.getenv('VOX_SEPARATE_HTML_BUFFERS') == '1'
+const trace_html_buffers = os.getenv('VOX_TRACE_HTML_BUFFERS') == '1'
+
+fn serialized_html_leaf(node &Node) ?string {
 	if node.is_comment() {
 		comment := node.character_data() or { return '' }
 		return '<!--${comment.data()}-->'
@@ -3432,16 +3435,49 @@ fn serialize_html_node(node &Node, serializable_shadow_roots SerializableShadowR
 		}
 		return html_escape_text(character_data.data())
 	}
+	return none
+}
+
+// The fragment owns the output buffer. Keep leaf serialization separate
+// so a single text child can return its escaped or raw value directly.
+fn serialize_html_node(node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) string {
+	if value := serialized_html_leaf(node) { return value }
+	if !separate_html_buffers && mode == .inner && node.children.len == 1 && node.children[0].is_text() {
+		if element := node.as_element() {
+			if element.shadow_root() == none && !(element.is_html_element() && element.local_name() == 'template') {
+				if value := serialized_html_leaf(node.children[0]) {
+					if trace_html_buffers { eprintln('Vox direct HTML text bytes=${value.len}') }
+					return value
+				}
+			}
+		}
+	}
+	mut builder := strings.new_builder(0)
+	write_html_container(mut builder, node, serializable_shadow_roots, shadow_roots, mode)
+	return builder.str()
+}
+
+fn append_html_node(mut builder strings.Builder, node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) {
+	if separate_html_buffers {
+		builder.write_string(serialize_html_node(node, serializable_shadow_roots, shadow_roots, mode))
+	} else if value := serialized_html_leaf(node) {
+		builder.write_string(value)
+	} else {
+		write_html_container(mut builder, node, serializable_shadow_roots, shadow_roots, mode)
+	}
+}
+
+fn write_html_container(mut builder strings.Builder, node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) {
 	if element := node.as_element() {
-		mut builder := strings.new_builder(0)
 		if mode == .outer {
 			tag_name := serialize_element_start_tag(mut builder, element)
-			if element.serializes_as_void() {
-				return builder.str()
-			}
-			builder.write_string(serialize_html_node(node, serializable_shadow_roots, shadow_roots, .inner))
-			builder.write_string('</${tag_name}>')
-			return builder.str()
+			if element.serializes_as_void() { return }
+			if trace_html_buffers && !separate_html_buffers { eprintln('Vox shared HTML element') }
+			append_html_node(mut builder, node, serializable_shadow_roots, shadow_roots, .inner)
+			builder.write_string('</')
+			builder.write_string(tag_name)
+			builder.write_string('>')
+			return
 		}
 
 		actual_node := if element.is_html_element() && element.local_name() == 'template' {
@@ -3479,21 +3515,19 @@ fn serialize_html_node(node &Node, serializable_shadow_roots SerializableShadowR
 					builder.write_string(' shadowrootcustomelementregistry=""')
 				}
 				builder.write_string('>')
-				builder.write_string(serialize_html_node(shadow_root_as_node(shadow_root), serializable_shadow_roots, shadow_roots, .inner))
+				append_html_node(mut builder, shadow_root_as_node(shadow_root), serializable_shadow_roots, shadow_roots, .inner)
 				builder.write_string('</template>')
 			}
 		}
 
 		for child in actual_node.children {
-			builder.write_string(serialize_html_node(child, serializable_shadow_roots, shadow_roots, .outer))
+			append_html_node(mut builder, child, serializable_shadow_roots, shadow_roots, .outer)
 		}
-		return builder.str()
+		return
 	}
-	mut builder := strings.new_builder(0)
 	for child in node.children {
-		builder.write_string(serialize_html_node(child, serializable_shadow_roots, shadow_roots, .outer))
+		append_html_node(mut builder, child, serializable_shadow_roots, shadow_roots, .outer)
 	}
-	return builder.str()
 }
 
 fn html_parser_serialize_html_fragment(node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, fragment_serialization_mode FragmentSerializationMode) string {

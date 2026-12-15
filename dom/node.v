@@ -1342,6 +1342,13 @@ fn (n &Node) copy_text_content_bytes(buffer &u8, recursive bool) int {
 }
 
 fn (n &Node) collect_text_content(recursive bool) string {
+	// A sole text child already holds the complete immutable string.
+	if !separate_html_buffers && n.children.len == 1 && n.children[0].is_text() {
+		if data := n.children[0].character_data() {
+			if trace_html_buffers { eprintln('Vox direct DOM text bytes=${data.data_.len}') }
+			return data.data_
+		}
+	}
 	length := n.text_content_byte_length(recursive)
 	if length == 0 { return '' }
 	bytes := []u8{len:length + 1}

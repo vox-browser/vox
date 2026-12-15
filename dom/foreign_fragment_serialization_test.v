@@ -46,3 +46,50 @@ fn test_foreign_void_names_keep_children_and_end_tags() {
 		}
 	}
 }
+
+fn test_fragment_serialization_preserves_siblings_and_nested_markup() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	root := document.create_element_ns(namespace_html_uri, 'div')!
+	mut parent := root.as_node()
+	mut span := document.create_element_ns(namespace_html_uri, 'span')!
+	span.set_attribute_value('title', 'a&"')
+	mut child := span.as_node()
+	child.append_child(document.create_text_node('x<y').as_node())!
+	assert span.inner_html()! == 'x&lt;y'
+	saved := child.text_content()?
+	assert saved == 'x<y'
+	parent.append_child(child)!
+	parent.append_child(document.create_comment('tail').as_node())!
+	parent.append_child(document.create_element_ns(namespace_html_uri, 'br')!.as_node())!
+	parent.append_child(document.create_text_node('&').as_node())!
+	expected := '<span title="a&amp;&quot;">x&lt;y</span><!--tail--><br>&amp;'
+	assert parent.text_content()? == 'x<y&'
+	assert root.inner_html()! == expected
+	assert root.outer_html()! == '<div>${expected}</div>'
+	child.append_child(document.create_text_node('!').as_node())!
+	assert child.text_content()? == 'x<y!'
+	assert saved == 'x<y'
+}
+
+fn test_fragment_single_text_shortcut_respects_template_and_serializable_shadow_content() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	template_element := document.create_element_ns(namespace_html_uri, 'template')!
+	mut template_node := template_element.as_node()
+	template_node.append_child(document.create_text_node('ordinary').as_node())!
+	template := unsafe { &HTMLTemplateElement(template_element) }
+	mut content := template.content().as_node()
+	content.append_child(document.create_text_node('template text').as_node())!
+	assert template_element.inner_html()! == 'template text'
+	mut host := document.create_element_ns(namespace_html_uri, 'div')!
+	mut light := host.as_node()
+	light.append_child(document.create_text_node('light').as_node())!
+	root := host.attach_shadow(ShadowRootInit{ mode: .open, serializable: true })!
+	mut shadow := root.as_node()
+	shadow.append_child(document.create_text_node('shadow').as_node())!
+	assert host.inner_html()! == 'light'
+	assert host.get_html(GetHTMLOptions{serializable_shadow_roots: true})! == '<template shadowrootmode="open" shadowrootserializable="">shadow</template>light'
+}
