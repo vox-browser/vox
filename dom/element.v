@@ -5730,7 +5730,27 @@ pub fn (e &Element) matches_placeholder_shown_pseudo_class() bool {
 	return false
 }
 
+const namespace_first_links = os.getenv('VOX_NAMESPACE_FIRST_LINKS') == '1'
+const trace_link_candidates = os.getenv('VOX_TRACE_LINK_CANDIDATES') == '1'
+
 pub fn (e &Element) matches_link_pseudo_class() bool {
+	if namespace_first_links { return e.matches_link_by_namespace() }
+	// Presentational hints consult :link for every element. Only anchors
+	// and HTML image map areas need a namespace or attribute lookup.
+	name := e.local_name()
+	if name != 'a' && name != 'area' {
+		if trace_link_candidates { eprintln('Vox skipped link namespace') }
+		return false
+	}
+	ns := e.namespace_uri() or { return false }
+	if ns != namespace_html_uri && (name != 'a'
+		|| (ns != namespace_svg_uri && ns != 'http://www.w3.org/1998/Math/MathML')) {
+		return false
+	}
+	return e.has_attribute('href')
+}
+
+fn (e &Element) matches_link_by_namespace() bool {
 	name := e.local_name()
 	is_mathml_anchor := name == 'a'
 		&& (e.namespace_uri() or { '' }) == 'http://www.w3.org/1998/Math/MathML'
