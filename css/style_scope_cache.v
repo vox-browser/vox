@@ -356,27 +356,9 @@ fn (cache &RuleCache) has_indexed_candidate_rule_for_pseudo_element(abstract_ele
 	return cache.has_pseudo_subject_candidate(abstract_element, pseudo_element)
 }
 
-const retain_element_first_pseudo_lookup = os.getenv('VOX_ELEMENT_FIRST_PSEUDO_LOOKUP') == '1'
-const trace_direct_pseudo_lookup = os.getenv('VOX_TRACE_DIRECT_PSEUDO_LOOKUP') == '1'
-
-// The subject selects the bucket, while the recorded target answers the
-// existence query. They can differ for chained pseudos and mutable hints.
-fn (cache &RuleCache) has_direct_pseudo_candidate(subject dom.AbstractElement, target PseudoElement) bool {
-	if !retain_empty_pseudo_candidate_lookups && cache.rules_by_pseudo_element.len == 0 { return false }
-	pseudo := style_scope_pseudo_element_from_abstract_element(subject) or { return false }
-	if !is_known_pseudo_element_type(pseudo) { return false }
-	bucket := borrowed_pseudo_rule_bucket(cache.rules_by_pseudo_element, pseudo) or { return false }
-	return rule_cache_bucket_has_pseudo_element(bucket, target)
-}
-
 fn (cache &RuleCache) has_pseudo_subject_candidate(abstract_element dom.AbstractElement, pseudo_element PseudoElement) bool {
 	element := abstract_element.element()
 	report_empty_pseudo_candidate_indexes(cache, element)
-	// Only existence matters here. Full matching retains source order.
-	if !retain_element_first_pseudo_lookup && cache.has_direct_pseudo_candidate(abstract_element, pseudo_element) {
-		if trace_direct_pseudo_lookup { eprintln('Vox CSS: direct pseudo candidate') }
-		return true
-	}
 	if retain_empty_pseudo_candidate_lookups || cache.rules_by_class.len > 0 {
 		for original_class_name in element.classes {
 			class_name := cache.selector_name_bucket_key(original_class_name)
@@ -405,8 +387,19 @@ fn (cache &RuleCache) has_pseudo_subject_candidate(abstract_element dom.Abstract
 			}
 		}
 	}
-	if retain_element_first_pseudo_lookup && cache.has_direct_pseudo_candidate(abstract_element, pseudo_element) {
-		return true
+	if retain_empty_pseudo_candidate_lookups || cache.rules_by_pseudo_element.len > 0 {
+		if pseudo := style_scope_pseudo_element_from_abstract_element(abstract_element) {
+			if is_known_pseudo_element_type(pseudo) {
+				if bucket := cache.rules_by_pseudo_element[pseudo] {
+					if rule_cache_bucket_has_pseudo_element(bucket, pseudo_element) {
+						return true
+					}
+				}
+			} else {
+				// NOTE: We don't cache rules for unknown pseudo-elements. They can't
+				// match anything anyway.
+			}
+		}
 	}
 
 	if (retain_empty_pseudo_candidate_lookups || cache.root_rules.len > 0)
