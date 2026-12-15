@@ -1071,7 +1071,8 @@ fn (mut l Lexer) consume_quoted_literal() TokenType {
 	return .string_literal
 }
 
-const short_literal_scan = os.getenv('VOX_LIBJS_SHORT_LITERAL_SCAN') != '0'
+// Faster in isolation, but the GitHub launch comparison regressed.
+const short_literal_scan = os.getenv('VOX_LIBJS_SHORT_LITERAL_SCAN') == '1'
 const short_operator_scan = os.getenv('VOX_LIBJS_SHORT_OPERATOR_SCAN') != '0'
 const single_name_scan = os.getenv('VOX_LIBJS_SINGLE_NAME_SCAN') == '1'
 
