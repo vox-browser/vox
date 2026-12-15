@@ -9,6 +9,26 @@ import measure_discord_chat as bench
 
 
 class ChatBenchmarkTest(unittest.TestCase):
+    def test_thread_clocks_merge_nested_intervals_and_keep_cpu_separate(self):
+        log = """Vox thread instruction stage begin: 1 1 10 paint_leaf_border
+Vox thread stage time: 1 1 begin 20 100
+Vox thread instruction stage begin: 1 2 15 paint_leaf_border
+Vox thread stage time: 1 2 begin 21 101
+Vox thread stage time: 1 2 end 24 200
+Vox thread instruction stage end: 1 2 25
+Vox thread stage time: 1 1 end 27 210
+Vox thread instruction stage end: 1 1 30
+Vox instructions cumulative: capture_encoded 300"""
+        result = bench.profile_counts(log, profile_thread=True)
+        self.assertEqual(result['main_thread_inclusive_stages']['paint_leaf_border'],
+                         dict(calls=2, instructions=20, cpu_ns=7, wall_ns=110))
+        for invalid in [log.replace('27 210', '19 210'), log.replace('24 200', '24 90'),
+                        log.replace('2 end', '2 begin'),
+                        log.replace('Vox thread stage time: 1 1 end 27 210', ''),
+                        '\n'.join(line for line in log.splitlines() if 'time: 1 2' not in line)]:
+            with self.assertRaises(ValueError):
+                bench.profile_counts(invalid, profile_thread=True)
+
     def test_paired_gaps_can_disagree_with_pooled_medians(self):
         result = bench.timing_summary({'vox': [900, 800, 4500], 'chrome': [700, 1700, 1100]})
         self.assertEqual(result['median_ms'], {'vox': 900, 'chrome': 1100})

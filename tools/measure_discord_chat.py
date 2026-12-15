@@ -110,6 +110,7 @@ THREAD_STAGES = PROFILE_STAGES | {
     'style_rule_cache', 'style_rule_matching', 'style_computed_properties',
     'style_declaration_inputs', 'style_custom_properties', 'style_logical_mapping',
     'style_pseudo_element_recompute', 'style_construction', 'style_cascade',
+    'paint_leaf_border', 'native_frame_presentation', 'browser_chrome',
 }
 
 
@@ -117,9 +118,23 @@ def profile_counts(log, profile_thread=False):
     """Count process and optional main-thread intervals separately through PNG encoding."""
     starts = {}
     spans = {}
+    clocks = {}
+    times = {}
     invalidations = 0
     total = None
     for line in log.splitlines():
+        if profile_thread and line.startswith('Vox thread stage time:'):
+            fields = line.split()[4:]
+            require(len(fields) == 5, 'Malformed thread stage time')
+            pid, stage_id, edge, cpu, wall = fields
+            key = True, pid, stage_id
+            if key not in starts:
+                continue
+            edges = clocks.setdefault(key, {})
+            require(edge == ('end' if edges else 'begin') and edge not in edges,
+                    'Invalid thread time edge')
+            edges[edge] = int(cpu), int(wall)
+            continue
         thread = line.startswith('Vox thread instruction stage ')
         if thread and not profile_thread:
             continue
@@ -139,6 +154,12 @@ def profile_counts(log, profile_thread=False):
                 end = int(count)
                 require(end >= begin, 'Instruction counter regressed')
                 spans.setdefault((thread, pid, name), []).append((begin, end))
+                if key in clocks:
+                    edges = clocks.pop(key)
+                    require(len(edges) == 2, 'Incomplete thread stage time')
+                    for metric, first, last in zip(('cpu_ns', 'wall_ns'), edges['begin'], edges['end']):
+                        require(0 <= first <= last, 'Thread stage clock regressed')
+                        times.setdefault((pid, name, metric), []).append((first, last))
         elif line.startswith('Vox instructions cumulative: capture_encoded '):
             total = int(line.split()[-1])
             break
@@ -148,15 +169,24 @@ def profile_counts(log, profile_thread=False):
 
     # Nested or concurrent work of the same kind shares a counter within each stream.
     # Count each interval once per stage, keeping the number of invocations.
+    def covered_length(intervals):
+        covered = length = 0
+        for begin, end in sorted(intervals):
+            length += max(0, end - max(covered, begin))
+            covered = max(covered, end)
+        return length
+
     stages = {}
     thread_stages = {}
-    for (thread, _, name), intervals in spans.items():
+    for (thread, pid, name), intervals in spans.items():
         stats = (thread_stages if thread else stages).setdefault(name, dict(calls=0, instructions=0))
         stats['calls'] += len(intervals)
-        covered = 0
-        for begin, end in sorted(intervals):
-            stats['instructions'] += max(0, end - max(covered, begin))
-            covered = max(covered, end)
+        stats['instructions'] += covered_length(intervals)
+        if thread and times:
+            for metric in ('cpu_ns', 'wall_ns'):
+                samples = times.get((pid, name, metric), [])
+                require(len(samples) == len(intervals), 'Missing thread stage time')
+                stats[metric] = stats.get(metric, 0) + covered_length(samples)
     fonts = stages.get('html_font_loading_task', {}).get('instructions', 0)
     result = dict(instructions=total, font_task_instructions=fonts,
                   display_invalidations=invalidations, inclusive_stages=stages)
@@ -229,7 +259,7 @@ def main():
     parser.add_argument('--pairs', type=int, default=3)
     parser.add_argument('--profile', action='store_true', help='one instrumented Vox run only')
     parser.add_argument('--profile-thread', action='store_true',
-                        help='one Vox profile including fine-grained main-thread CSS stages')
+                        help='one Vox profile with inclusive main-thread instructions and available CPU and wall times')
     parser.add_argument('--profile-total', action='store_true',
                         help='one Vox instruction count through PNG encoding without stage tracing')
     parser.add_argument('--require-commit', help='reject published builds predating this change')
