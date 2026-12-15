@@ -6788,3 +6788,102 @@ zero. Screenshot smoke and guard exited 1 with 8/11 passing. Inline-node,
 ordered-list and text-decorations differed by 6106, 2345 and 9976 pixels.
 Local commands, pins, counters and receipts are in
 `docs/performance/github-libjs-20261215-1853.json`.
+
+## Optional literal suffixes in LibJS RegExp, 2026-12-15
+
+Initial parallel production `12deca928ef022b1` ran LibJS generation
+1267 with no JSC context or native cache hits. A diagnostic counted
+3,592 matches of `\/*\*?$` using 55,151,505 calling-thread instructions.
+Commit `44ec21fc2` extends the suffix start hint to a single sequence
+of optional literal runs ending at the input boundary. Matching the
+runs backward respects each maximum and the requested start. The VM
+still verifies the candidate and writes the captures. Alternation,
+mandatory terms, Unicode, sticky, case-insensitive and multiline
+patterns keep their previous paths.
+
+Guarded V 0.5.3 `837e39b` compiled `libjs/regex_suffix_start_test.v`
+and `libjs/regex_engine_corpus_test.v` with `-memory-limit 10G
+-enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`. Both ran under
+default GC and `-gc none` with `VOX_LIBJS_OPTIONAL_SUFFIX` set to 0
+and 1. All compiler, test and guard exits were zero. Coverage includes
+26,544 pinned Rust cases and differential checks at every offset in
+the new fixtures. Guarded `v -memory-limit 10G -enable-globals run
+tools/libjs_ast_corpus.v --all` and guard exited 1. The existing
+classes.js omission of uses-this-from-environment left 99/100 passing.
+
+### Production diagnostics
+
+The managed 33-unit parallel C production build used dirty verified
+head `44ec21fc2`, input digest `9b8da2bd11126bac`, executable
+`f55fc9986e51bec1`. Separate probes with
+`VOX_LIBJS_TRACE_OPTIONAL_SUFFIX=1` recorded 3,468 uses skipping
+26,185 positions and zero control uses. LibJS reached generations
+1134 and 1142 with cold persistent native caches, zero hits and no
+JavaScriptCore context.
+
+Three alternating pairs with `VOX_LIBJS_REGEXP_DIAGNOSTIC_TRACE=1
+VOX_PROFILE_INSTRUCTIONS=1` recorded the following calling-thread
+costs for `\/*\*?$`. Every attempt at this pattern matched.
+
+| Suffix search | Matches | Instructions | Instructions per match |
+| --- | --- | --- | --- |
+| Reverse hint | 3407, 3377, 3377 | 15282444, 15096998, 14998920 | 4485.6, 4470.5, 4441.5 |
+| Control | 3624, 3468, 3406 | 55604997, 53112150, 52316419 | 15343.5, 15314.9, 15360.1 |
+
+Median instructions per match fell about 71%. Calls varied across
+launches. This estimate applies only to this pattern in the trace.
+
+### Unprofiled replay
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LIBJS_OPTIONAL_SUFFIX=0`
+alternated fresh launches through hydrated PNG with private profiles
+and HTTP caches, retaining OS caches. All 14 unprofiled PNGs matched
+the control. Request counts ranged from 159 to 162. Browser,
+diagnostic, driver and guard exits were zero. Host load ranged from
+147.7 to 178.8 on 18 CPUs.
+
+| Optional suffix | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 5935, 5244, 4912, 8156, 4940, 5739, 6068 | 31867842358, 31461993249, 30793683597, 31816433333, 30971613868, 31667998132, 31109892794 |
+| Control | 5622, 5536, 5770, 5915, 5878, 5873, 6120 | 30744538584, 31239326271, 31348953378, 31544606146, 31444891196, 31080056370, 31115252702 |
+
+The candidate won five elapsed pairs and three instruction pairs.
+Median elapsed time fell from 5873 to 5739 ms and median process
+CPU from 5228 to 5124 ms. Observed median instructions increased
+from 31,239,326,271 to 31,461,993,249 and peak root footprint from
+974 to 996 MiB. Pair 4 took 8156 vs 5915 ms. The variable timings
+and mixed results leave the overall page speedup uncertain.
+
+### Brave comparison
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs
+--repeat 7 --timeout 180` captured seven alternating fresh pairs
+against Brave `a60f555df42e93cd` on scripted original-origin replay
+`d420582bd13144bc`, 1024×768, 1× with one second settle. Both include
+startup, window setup and PNG encoding. Vox includes audit and exit.
+Brave ends at CDP PNG receipt before audit and shutdown. Process-tree
+counts are lower bounds that can miss helpers and exclude GPU and
+outside services. Host load ranged from 140.0 to 173.2.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 6073, 5803, 5949, 5917, 5755, 5239, 5060 | 31510677683, 31872643149, 30218222664, 31648399690, 29863356008, 29666455829, 29788398799 | 0, 1, 1, 0, 0, 1, 1 |
+| Brave | 3043, 2985, 3031, 2941, 3004, 2892, 2963 | 20887929955, 20942811059, 21168631740, 20719047709, 21043712485, 20976826282, 20940957146 | 2, 2, 0, 1, 1, 1, 1 |
+
+Median launch to PNG took 5803 ms for Vox and 2985 ms for Brave.
+Observed medians were 30,218,222,664 and 20,942,811,059 instructions
+with maximum Vox / minimum Brave of 1.538. All content audits passed.
+Vox differed from its reference by 62,776 pixels and Brave by 76,857
+throughout. Vox exited zero throughout. Brave's teardown watchdog
+fired on pairs 1–5 with exit 2. Pairs 6 and 7 exited zero. Driver
+and guard exited 1. No acceptance credit.
+
+Live GitHub ran LibJS generation 1100 with 80 modules, zero native
+cache hits, no JSC context and no reported errors. It showed 35 rows,
+59 commit links, latest commit and README. Browser and guard exited
+zero. Screenshot smoke and guard exited 1 with 8/11 passing. Inline-node,
+ordered-list and text-decorations differed by 6106, 2345 and 9976 pixels.
+Local commands, pins, counters and receipts are in
+`docs/performance/github-libjs-20261215-1931.json`.
