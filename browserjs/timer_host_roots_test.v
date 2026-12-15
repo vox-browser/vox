@@ -159,3 +159,36 @@ clearInterval(second + 4294967296);
 	assert scope.active_timer_count() == 0 && host.ids.len == 0
 	assert runtime.evaluate_host('conversions.join(",")')! == 'delay,id'
 }
+
+fn test_timer_reentrant_registration_and_duplicate_callback_roots() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	baseline := runtime.protected_values_.len
+	runtime.evaluate_host(r'
+globalThis.timerLog = [];
+function outer(a, b) {
+  if (a !== outer || b !== outer) throw "lost callback identity";
+  timerLog.push("outer");
+  setTimeout(function(){timerLog.push("inner")}, 60000);
+}
+setTimeout(outer, 60000, outer, outer);
+globalThis.drop = setTimeout(outer, 60000);
+')!
+	assert runtime.protected_values_.len == baseline + 4
+	runtime.evaluate_host('clearTimeout(drop)')!
+	assert runtime.protected_values_.len == baseline + 3
+	gc_collect()
+	// Use finite turns so the nested timer has a later, reachable deadline.
+	now := highresolutiontime.unsafe_shared_current_time()
+	scope.process_timers(now + 60001)
+	assert runtime.evaluate_host('timerLog.join(",")')! == 'outer'
+	assert runtime.protected_values_.len == baseline + 1
+	scope.process_timers(now + 120002)
+	assert runtime.evaluate_host('timerLog.join(",")')! == 'outer,inner'
+	assert scope.reported_errors().len == 0
+	assert host.ids.len == 0
+	assert runtime.protected_values_.len == baseline
+}

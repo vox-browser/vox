@@ -5,6 +5,20 @@ import dom
 import html
 import webidl
 
+// A timer owns one protection per retained value, even when the same
+// object is both the callback and an argument. Keep the common callback-only
+// case inline. Source timers can have arguments without a callback.
+struct TimerRoots {
+mut:
+	callback voidptr
+	values []voidptr
+}
+
+fn (roots &TimerRoots) release(mut runtime Runtime) {
+	if roots.callback != unsafe { nil } { runtime.release_javascript_value(roots.callback) }
+	for value in roots.values { runtime.release_javascript_value(value) }
+}
+
 @[heap]
 pub struct TimerHost {
 	settings &html.EnvironmentSettingsObject
@@ -12,7 +26,8 @@ pub struct TimerHost {
 mut:
 	runtime &Runtime = unsafe { nil }
 	global_this_value_ webidl.Value
-	ids map[i32][]voidptr
+	convert JavaScriptWebIDLValueConverter = unsafe { nil }
+	ids map[i32]TimerRoots
 	closed bool
 }
 

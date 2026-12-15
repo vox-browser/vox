@@ -8,6 +8,8 @@ import platform
 import trustedtypes
 import webidl
 
+const separate_timer_storage = os.getenv('VOX_SEPARATE_TIMER_STORAGE') == '1'
+const trace_timer_storage = os.getenv('VOX_TRACE_TIMER_STORAGE') == '1'
 const retain_timer_host_lookup = os.getenv('VOX_RETAIN_TIMER_HOST_LOOKUP') == '1'
 const timer_host_lookup_diagnostics = os.getenv('VOX_TIMER_HOST_LOOKUP_DIAGNOSTICS') == '1'
 __global local_timer_host_reported bool
@@ -47,12 +49,18 @@ pub fn (mut host TimerHost) install(mut runtime Runtime) ! {
 	defer { runtime.release_javascript_value(global_this) }
 	host.global_this_value_ = runtime.webidl_value(global_this)!
 	host_handle := voidptr(&host)
+	// The converter depends only on this host. Each callback still captures
+	// its own incumbent settings and protects its own function.
+	if !separate_timer_storage {
+		host.convert = host.make_timer_converter()
+		runtime.own_closure(voidptr(host.convert))
+	}
 	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
 	removed := fn [host_handle] (id i32) {
 		mut host := unsafe { &TimerHost(host_handle) }
 		roots := host.ids[id] or { return }
 		host.ids.delete(id)
-		for value in roots { host.runtime.release_javascript_value(value) }
+		roots.release(mut host.runtime)
 	}
 	runtime.own_closure(voidptr(removed))
 	scope.set_timer_removed_handler(removed)
@@ -108,6 +116,14 @@ fn (mut host TimerHost) value(value webidl.Value) !voidptr {
 		.number { C.vox_jsc_JSValueMakeNumber(host.runtime.context, value.number_value) }
 		.string_ { host.runtime.binding_string(value.string_value) }
 		else { return error('Timer value requires its actual JavaScript platform wrapper') }
+	}
+}
+
+fn (host &TimerHost) make_timer_converter() JavaScriptWebIDLValueConverter {
+	host_handle := voidptr(host)
+	return fn [host_handle] (value webidl.Value) !voidptr {
+		mut owner := unsafe { &TimerHost(host_handle) }
+		return owner.value(value)
 	}
 }
 
@@ -171,21 +187,22 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 		scope.clear_timeout(id)
 		return C.vox_jsc_JSValueMakeUndefined(host.runtime.context)
 	}
-	mut roots := []voidptr{}
+	mut roots := TimerRoots{}
 	mut installed := false
 	defer {
 		if !installed {
-			for value in roots { host.runtime.release_javascript_value(value) }
+			roots.release(mut host.runtime)
 		}
 	}
 	mut handler := html.TimerHandler{}
 	if C.JSValueIsObject(host.runtime.context, handler_value) && C.JSObjectIsFunction(host.runtime.context, handler_value) {
-		host_handle := voidptr(&host)
-		callback := host.runtime.webidl_void_callback(handler_value, fn [host_handle] (value webidl.Value) !voidptr {
-			mut host := unsafe { &TimerHost(host_handle) }
-			return host.value(value)
-		})!
-		roots << handler_value
+		convert := if separate_timer_storage { host.make_timer_converter() } else { host.convert }
+		callback := host.runtime.webidl_void_callback(handler_value, convert)!
+		if separate_timer_storage {
+			roots.values << handler_value
+		} else {
+			roots.callback = handler_value
+		}
 		handler = html.timer_webidl_callback_handler(callback, host.global_this_value_)
 	} else {
 		handler = html.timer_source_handler(host.runtime.binding_dom_string(handler_value)!)
@@ -203,7 +220,7 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 		value := C.vox_jsc_JSObjectGetPropertyAtIndex(host.runtime.context, actual_arguments, u32(index), &exception)
 		if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
 		values << dom.js_webidl_value(host.runtime.webidl_value(value)!)
-		roots << value
+		roots.values << value
 	}
 	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
 	if source := handler.source {
@@ -215,6 +232,9 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	}
 	id := if op == 'interval' { scope.set_interval(handler, timeout, values) } else { scope.set_timeout(handler, timeout, values) }
 	if id == 0 { return C.vox_jsc_JSValueMakeNumber(host.runtime.context,0) }
+	if trace_timer_storage && roots.callback != unsafe { nil } {
+		eprintln('Vox shared timer converter: arguments=${roots.values.len}')
+	}
 	host.ids[id] = roots
 	installed = true
 	return C.vox_jsc_JSValueMakeNumber(host.runtime.context, id)
