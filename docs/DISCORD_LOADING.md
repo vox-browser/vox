@@ -4108,3 +4108,78 @@ compiler and `-prealloc -gc none`. The latter also passed
 for these checks. With tools and temporary Pillow 13.0.0 on PYTHONPATH,
 `python3.11 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py`
 passed 324 tests. Tests, browsers, drivers and guards exited zero.
+
+## Calculated box edges, December 15 (reuse withdrawn)
+
+The initial guarded profile recorded 914,234,259 instructions in ten
+absolute positioning intervals. One of three macOS sample attempts
+attached and showed single-pixel calc resolution in uncached box edges.
+Two sample attachments exited 255. All three browser crops matched.
+
+Fixed the typed margin and padding getter in `9aa65cf5a`. Rereading the
+source property ignored typed setters and could round a calculation
+differently from layout. At a basis of 100,000,000 the existing test
+reported 536874751 vs 536874752 raw units with reuse both enabled and
+disabled. Both passed after the getter fix. An initial new test also
+hit poisoned storage (exit 138) while setting up source properties.
+The final regression builds the typed snapshot directly.
+
+Experiment `f3b12a73d` extended the existing absolute/percentage memo
+to single px calculations. Both diagnostic pairs confirmed a cache hit
+only in the candidate with VOX_RESOLVED_EDGE_REUSE_DIAGNOSTICS=1 and
+no VOX_VERIFY_SINGLE_PX_CALC_LENGTHS=1 mismatch. The control set
+VOX_DISABLE_PX_CALC_EDGE_REUSE=1. Both included the getter fix.
+
+Used guarded Python calls to tools/measure_discord_chat.py prepare,
+identity and capture under the canonical bundle lease. Same offline
+1280×800 launch through PNG protocol, JavaScript disabled, fresh
+profiles and caches, OS caches retained. Parallel production receipt
+`20261215-065102-66f268fe`, dirty verified head `e49841f27`, inputs
+`55daedcb811bea26f35d85c4c8121873e29c27cfe47e85d44e293183df0dbf09`,
+Vox `039a16dc986a8f668172661a1461359ae39dd252ea1213f08440f430b5cc4771`.
+Libraries, export, prepared HTML, Chrome and RGBA hashes match the
+preceding section. Checked identities around every launch. Alternating
+pairs started with control against candidate and candidate against
+Chrome in A. B reversed both. C started with control against Chrome.
+
+| Cohort and metric | Samples in launch order per mode | Median |
+| --- | --- | ---: |
+| A control process instructions | 9233462538, 9242119907, 9256012420, 9261925387 | 9249066163.5 |
+| A candidate process instructions | 9175738998, 9224360623, 9249704788, 9122942239 | 9200049810.5 |
+| A control absolute instructions | 914337767, 913711928, 913288743, 913589911 | 913650919.5 |
+| A candidate absolute instructions | 910580286, 910350506, 912786662, 910266391 | 910465396.0 |
+| A control reuse test ms | 1016, 997, 1039, 1056, 1020, 1022, 1072, 1126, 989, 1022, 938, 1136 | 1022.0 |
+| A candidate reuse test ms | 988, 998, 1073, 1048, 1077, 1075, 1133, 1181, 1024, 994, 964, 1035 | 1041.5 |
+| A candidate browser test ms | 1035, 1191, 1084, 1116, 1100, 1020, 1082, 1090 | 1087.0 |
+| A chrome browser test ms | 1347, 968, 961, 922, 843, 935, 849, 871 | 928.5 |
+| B control process instructions | 9219261087, 9136597271, 9358480282, 9432240335 | 9288870684.5 |
+| B candidate process instructions | 9146042986, 9220098427, 9322831875, 9277900902 | 9248999664.5 |
+| B control absolute instructions | 913975250, 914097214, 914366039, 913305814 | 914036232.0 |
+| B candidate absolute instructions | 910837797, 915027105, 912529552, 910345741 | 911683674.5 |
+| B control reuse test ms | 1047, 1053, 1144, 1022, 1086, 1050, 1072, 946, 1400, 1255, 1108, 1024 | 1062.5 |
+| B candidate reuse test ms | 1089, 1009, 1000, 1199, 1266, 994, 1037, 1173, 1357, 1197, 1111, 1108 | 1109.5 |
+| B candidate browser test ms | 1140, 1365, 1239, 1198, 1210, 1083, 1037, 971 | 1169.0 |
+| B chrome browser test ms | 863, 884, 1161, 884, 897, 884, 905, 802 | 884.0 |
+| C control vs browser ms | 930, 943, 908, 979, 1002, 768, 823, 880, 914, 923, 986, 1020 | 926.5 |
+| C chrome vs browser ms | 831, 700, 757, 827, 774, 739, 738, 755, 879, 825, 830, 906 | 799.5 |
+
+The candidate saved a paired median 3,048,763 absolute positioning
+instructions but lost 14/24 unprofiled launches to control, with a
+14.5 ms paired median regression and a worst loss of 227 ms. Chrome
+won 15/16 against the candidate and 12/12 against the control.
+One-minute load on 18 CPUs ranged from 16.05–19.48 in A, 15.62–16.99
+in B and 11.74–12.31 in C. C measured the control before withdrawal.
+It cannot establish timing for the rebuilt binary. All 96 comparison
+Vox crops matched. Chrome for Testing 159.0.8154.6 reported 723 sheets
+and 20 message bodies throughout, with 2/4/4 PNG hashes respectively.
+Browser, driver and guard exits were zero.
+
+Withdrew reuse in `c57d7693c` and retained the getter and rounding tests.
+Guarded V 837e39b with -memory-limit 10G -enable-globals and production
+-prealloc -gc none with VOX_ARENA_POISON=1 passed the CSS tests
+single_px_calc, resolved_box_model_edges, browser_layout_unit and
+device_layout_style after the getter change. Reran the first two after
+withdrawal. The experimental single_px_calc also passed default GC.
+With temporary Pillow 13 and tools on PYTHONPATH, python3.11 -m unittest
+tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed all 324 tests. Final checks and guards exited zero.
