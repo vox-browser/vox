@@ -4666,3 +4666,177 @@ and README with no reported errors. Browser and guard exited zero.
 Smoke and guard exited 1 with the same three differences and 8/11
 passing. Local records are in
 `docs/performance/github-libjs-20261215-0700{,-active,-replay,-restored}.json`.
+
+## Reusing a validated tag name in LibJS, 2026-12-15
+
+On the restored parallel production build `87479ff808b4eeb6` above,
+`VOX_LIBJS_NATIVE_FUNCTION_PROFILE=1` counted 50,148 matches calls,
+43,111 querySelector calls and 43,583 calls named get. Sampling includes
+nested work and the first call of each function. Its mean for 72
+toLocaleDateString calls included only five samples and could include
+first-use Intl setup. The existing date formatter already caches pattern
+selection. A separate `VOX_LIBJS_TRACE_SHORT_LOOKUPS=1` probe reported
+25,407 short matches, 25,559 short querySelector misses and 41,185
+short registry lookups. The profile, selector trace and short lookup
+probes ran LibJS generations 1132, 1155 and 1133 without JavaScriptCore
+contexts or native cache hits.
+
+The archived custom element loader passes one name to matches, then
+querySelector on a miss, then customElements.get. The experiment
+retains the last validated short tag from matches in the document host.
+Only an identical immutable string cell can reuse the ASCII bytes.
+Element, subtree and registry checks still run on every call.
+The new regression changes the tree and registers a constructor between
+calls, then checks both scoped and global registry results.
+
+Guarded V 0.5.3 `837e39b` built `libjsdom/element_selectors_test.v`
+with `-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n
+-nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`. The five
+tests passed with `VOX_LIBJS_REUSE_SHORT_TAG` set to 0 and 1 on default
+GC, `-gc none` and `-prealloc -gc none`. Compiler, test and guard exits
+were zero. A separate test trace recorded three selector and three
+registry hits.
+The guarded `v -memory-limit 10G -enable-globals run
+tools/libjs_ast_corpus.v --all` and guard exited 1 with 99/100 exact
+matches. The known classes.js constructor dump still omitted
+uses-this-from-environment.
+
+Parallel production `5d495260123f1c6e` (dirty inputs `37668c48c3b0e3d0`
+verified at `adc14c77a`) included the change committed as `54b481080`.
+Separate diagnostic generations 1129 and 1159 ran LibJS without
+JavaScriptCore or native cache hits. Three traced replays reported
+11,985, 25,380 and 25,380 selector hits and the same counts on registry
+get. Controls reported none.
+
+Here and below, `tools/measure_load_parallelism.py --js-engine libjs
+--windowed --screenshot-scale 2 --repeat 7` alternated fresh launches
+through PNG with the experiment first on odd pairs. Runs used private
+profiles and HTTP caches, retained OS caches, 1024×768, 33 populated
+rows and Sponsor readiness. Pins covered the leased 33-unit parallel
+production executables, native libraries, tools, references and 161
+unique bodies from manifest `d420582bd13144bc`. The first control set
+`VOX_LIBJS_REUSE_SHORT_TAG=0`.
+
+| Key | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Reuse | 2654, 2521, 2687, 2745, 2618, 2355, 2316 | 31246836361, 30880857798, 30213573802, 31074969921, 30867475781, 30593690073, 30167491605 |
+| Copy | 2414, 2319, 3031, 2984, 2443, 2457, 2436 | 30144861745, 30514918715, 31172558277, 30786362986, 31048879906, 30940652992, 30882087776 |
+
+The first run replayed 159 requests throughout. Reuse lost pairs 1, 2
+and 5 on time and pairs 1, 2 and 4 on instructions. Median time rose
+from 2443 to 2618 ms. Load ranged from 15.7 to 20.8 on 18 CPUs.
+A follow-up used 14 pairs with copy first on odd pairs. The first part
+of this follow-up overlapped the smoke screenshots, so contention
+limits interpretation. Load ranged from 14.3 to 19.5.
+
+| Key | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Reuse | 2356, 2520, 2251, 2297, 2299, 2480, 2329, 2518, 2253, 2430, 2415, 3661, 3273, 2541 | 31265713689, 31001890690, 30719921145, 30651239241, 30601793655, 30981699379, 30625600832, 31237917972, 30903087590, 31262670669, 30346026280, 31479212970, 32615929426, 30889464088 |
+| Copy | 2504, 2614, 2677, 2183, 2436, 2313, 2173, 2168, 2323, 2155, 2189, 3042, 2960, 2550 | 30939258420, 30875331223, 31123853376, 30416492480, 30775453885, 30863484739, 31019602016, 30476334337, 31062396244, 30965251769, 30928151980, 31574668605, 30849411960, 30971579210 |
+
+The follow-up replayed 159–161 requests. All 42 unprofiled captures
+and six diagnostic images matched `f8113a9e15ab444a` with zero exits.
+Across 21 pairs reuse lost 11 on time and 10 on instructions. Median
+time was 2480 vs 2436 ms and median observed instructions were
+30,889,464,088 vs 30,928,151,980. The cache was withdrawn.
+
+Browser comparisons use `tools/github_hydrated_render.py
+--vox-js-engine libjs --repeat 7`, alternating fresh private launches
+starting with Vox, same replay and viewport, 1× and one second settle.
+Vox includes audit and exit through PNG. Brave `a60f555df42e93cd` ends
+at CDP PNG delivery before audit and exit. Process-tree counts are
+observed lower bounds without a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 3238, 3507, 3334, 3676, 3290, 4057, 4625 | 29996458494, 30436293480, 30186668884, 31075990069, 30494266467, 30801501952, 31646132238 | 1, 1, 1, 0, 1, 0, 0 |
+| Brave | 2465, 2277, 2316, 2337, 2802, 2882, 2878 | 20912257512, 20411396194, 20528607677, 20537159327, 21062714032, 21300190792, 20564650410 | 2, 2, 2, 1, 2, 2, 1 |
+
+The experimental medians were 3507 vs 2465 ms and 30,494,266,467 vs
+20,564,650,410 instructions. Observed max Vox / min Brave was 1.550.
+Load was 13.5–15.7. All 14 browsers exited zero and passed content
+checks. The unchanged references differed by 62,776 pixels for Vox
+and 76,857 for Brave on every run. Driver and guard exited 1.
+Live GitHub ran LibJS generation 1011 with 81 modules, no JavaScriptCore
+context, zero native cache hits and no reported errors. It showed 35
+rows, 57 commit links, latest commit and README with zero browser and
+guard exits. Smoke and its guard exited 1 with 8/11 passing. Differences
+remained 6106, 2345 and 9976 pixels for inline-node, ordered-list and
+text-decorations.
+
+After withdrawing the cache in `10af8a74f`, the five selector tests
+passed again under default GC and `-gc none` with all exits zero.
+Only the experimental implementation was tested under preallocation.
+The local record is `docs/performance/github-libjs-20261215-0745.json`.
+
+## Checking RegExp flag accessors by identity, 2026-12-15
+
+The earlier GitHub profile counted about 39,000 calls to get flags.
+In `b65e21053` the intrinsic flag reader compares the prototype key
+and accessor cell with the identities captured at installation. The
+getter and caching policy can change in place, so both are checked
+on each read. A mismatch falls back to ordinary property reads.
+The regression removes, replaces and restores a getter in the same cell.
+
+With the guarded compiler command above and
+`VOX_LIBJS_DIRECT_FLAG_SLOTS` set to both 0 and 1, all seven tests in
+`libjs/regexp_flag_reads_test.v` passed under default GC, `-gc none`
+and `-prealloc -gc none`. All six tests in
+`libjs/regexp_replace_result_test.v` passed under default GC and
+`-gc none`. Compiler, runtime and guard exits were zero. The repeated
+AST comparison and guard exited 1 with the same classes.js mismatch.
+
+The leased parallel executable `5b5f99b203b22bc7` had dirty build
+inputs `c3a40a51c15de4bd` verified at `b65e21053`. The probe and
+control ran LibJS generations 1119 and 1147 without JavaScriptCore or
+native cache hits. `VOX_LIBJS_TRACE_FLAG_SLOTS=1` counted 36,500
+direct reads versus zero with `VOX_LIBJS_DIRECT_FLAG_SLOTS=0`.
+
+Three separate native function profile pairs sampled the calling
+thread on the first and every 16th call thereafter. Inclusive mean
+instructions for get flags were 2866, 2864 and 2864 across 37,094,
+38,475 and 36,159 calls. Controls averaged 3236, 3236 and 3235
+across 36,196, 39,909 and 42,236 calls. The 11.5% reduction at the
+getter would save roughly 14 million instructions at 38,000 calls.
+The probe also recorded 24 flow layouts and eight LibJS heap
+collections. Those cost much more than the getter savings.
+
+The unprofiled same-executable comparison used the 2× protocol above.
+
+| Flags | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Slots | 3312, 3794, 3659, 4008, 3188, 3098, 3893 | 31318812760, 32811470223, 32945134051, 32822231850, 31153555433, 31035650210, 32377137415 |
+| Control | 3783, 3483, 3749, 4074, 3653, 3179, 4077 | 33606783835, 31154548828, 32978613106, 33176202390, 33441920376, 31198631585, 33159662329 |
+
+The fast path lost pair 2 on both metrics. Medians were 3659 vs
+3749 ms and 32,377,137,415 vs 33,159,662,329 observed instructions.
+All PNGs matched each other (`f8113a9e15ab444a`). Browser, driver and
+guard exits were zero. Load ranged from 47.3 to 77.7 on 18 CPUs.
+Request counts varied from 159 to 161. The observed page difference
+greatly exceeds the estimated getter savings, so the profile supports
+only a local improvement.
+A follow-up waited three minutes for one-minute load below 23.
+The host stayed busy and the launcher exited 1 before any trials.
+
+The 1× browser comparison used the same endpoints and pins described
+above with the new Vox executable.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4113, 4784, 4035, 4444, 4544, 4505, 4175 | 31028174574, 32038013142, 30315780808, 31837910720, 30779972396, 30681407662, 30428005414 | 0, 1, 0, 0, 1, 0, 1 |
+| Brave | 3149, 2807, 2929, 2750, 2631, 2705, 2646 | 21727666511, 20833326610, 21274043387, 20819984733, 20925119634, 20902129107, 21322159305 | 3, 1, 3, 2, 2, 2, 3 |
+
+Vox lost all seven pairs. Medians were 4444 vs 2750 ms and
+30,779,972,396 vs 20,925,119,634 observed instructions. Observed
+max Vox / min Brave was 1.539. Host load was 35.8–46.3. All browsers
+exited zero and passed content checks. Vox differed from its reference
+by 62,776 pixels each time and Brave by 76,859 pixels on the first
+run and 76,857 thereafter. Driver and guard exited 1. The comparison
+fails both speed and reference checks.
+
+Live GitHub ran LibJS generation 1018 with 81 modules, zero native
+cache hits, no JavaScriptCore context and no reported errors. The
+audit found 35 rows, 57 commit links, latest commit and README.
+Browser and guard exited zero. Smoke and guard exited 1 with 8/11
+passing and the same three pixel differences as above. The local
+record is `docs/performance/github-libjs-20261215-0745-flags.json`.
