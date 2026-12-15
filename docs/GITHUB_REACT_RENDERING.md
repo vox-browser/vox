@@ -3885,3 +3885,72 @@ Guarded V 0.5.3 `837e39b` builds used `-memory-limit 10G -enable-globals
 passed both settings with default GC and `-gc none`, then passed again
 after restoration. Compiler, test and guard exits were zero with existing
 pointer-map warnings.
+
+## Retained text membership and style lookup, 2026-12-15
+
+Replacing text while preserving child count reproduced a panic in
+`retained_inline_inputs_are_current` at layout/node.v:441. The old text
+no longer had a parent to supply its inherited style. The failing test
+and guard exited 1, recorded in the 0411 measurements above. Commit
+`89fc1dc6b` checks membership first and uses the validated style for
+revision and animation checks. `VOX_REPEAT_RETAINED_STYLE_READS=1`
+retains repeated lookups with the membership fix active in both paths.
+
+Guarded V 0.5.3 `837e39b` builds of `layout/retained_text_font_owner_test.v`
+used `-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n
+-nocache`. The three tests passed both paths under default GC and
+`-gc none`. All compiler, test and guard exits were zero.
+
+Production `6f7f5c784901c572` used 33 parallel C units, `-prod`, build
+inputs `f6695b34a3deff8d` and a shared bundle lease. Separate probes on
+frozen manifest `d420582bd13144bc` showed LibJS generations 1104 and
+1109 without native cache hits or JavaScriptCore contexts. Two
+offsetWidth passes took 3089 million traced instructions versus 3096
+million in the control. Each of three diagnostic pairs logged at least
+5121 validated styles on the new path, sampled every 1024. Diagnostic
+candidate 2 (`3845f9a8e93bfb64`) differed from its control by 131 RGB
+pixels in the rectangle (64,390)–(1152,588) at 2048×1536. The cause
+is unresolved. The other five diagnostic PNGs matched `f8113a9e15ab444a`.
+
+Seven alternating unprofiled pairs in `tools/measure_load_parallelism.py`
+used windowed LibJS, private fresh profiles and HTTP caches, retained
+OS caches, 33 rows and Sponsor readiness, launch through 2× PNG.
+One lookup ran first on odd pairs.
+
+| Path | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| One lookup | 3427, 3174, 3403, 3583, 4030, 4187, 3835 | 31199117146, 30167126442, 32499868473, 31643244140, 32536507090, 33735057591, 31706763822 |
+| Repeated | 4053, 3729, 3699, 3592, 3426, 3749, 3899 | 32475774193, 32020778659, 31497018851, 33031709059, 31106424161, 32089809973, 32178641129 |
+
+Median elapsed time fell from 3729 to 3583 ms and observed instructions
+from 32,089,809,973 to 31,706,763,822. Pairs 5 and 6 regressed on
+both metrics and pair 3 on instructions. Requests were 159, 159, 161,
+161, 161, 161, 161 versus 161, 161, 159, 161, 159, 161, 161. Load
+ranged from 37.5 to 77.7 on 18 CPUs. Variation limits attribution.
+All 14 PNGs matched `f8113a9e15ab444a`. Browser, driver and guard
+exits were zero.
+
+The seven-pair `tools/github_hydrated_render.py` comparison stopped in
+pair 2. Windowed 1024×768 fresh launches used 1× capture and one second
+settle. Vox included document audit and exit. Brave `a60f555df42e93cd`
+ended at CDP PNG delivery before audit and exit.
+
+| Pair | Browser | Elapsed ms | Observed instructions | Missing final samples | Exit |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Vox | 4769 | 31820823617 | 0 | 0 |
+| 1 | Brave | 2887 | 20911555443 | 3 | 0 |
+| 2 | Brave | 2901 | 20913571578 | 2 | 2 |
+
+Process-tree counts are lower bounds. Pair 1 loads were 78.9 and
+84.2. Brave's teardown watchdog expired after its second screenshot.
+The failed record lacks initial load. All three content audits passed.
+Vox differed from its unchanged reference by 62,776 pixels. Brave
+differed by 76,859 and 76,857. Driver and guard exited 1. No retry,
+browser median or acceptance claim.
+
+Live GitHub executed LibJS generation 1008 with 81 modules, zero native
+cache hits, no JavaScriptCore context or reported errors, 35 rows,
+57 commit links, latest commit and README. Browser and guard exited
+zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
+ordered-list and text-decorations differences of 6106, 2345 and 9976
+pixels. Local records are in `docs/performance/github-libjs-20261215-0422.json`.
