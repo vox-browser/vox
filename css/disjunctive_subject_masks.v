@@ -8,15 +8,15 @@ const disable_disjunctive_subject_masks = os.getenv('VOX_DISABLE_DISJUNCTIVE_SUB
 const disjunctive_subject_mask_diagnostics = os.getenv('VOX_DISJUNCTIVE_SUBJECT_MASK_DIAGNOSTICS') != ''
 __global disjunctive_subject_masks_reported bool
 
-struct MaskedSubjectRule {
-	rule &MatchingRule
-	mask u64
-}
+const scan_empty_subject_masks = os.getenv('VOX_SCAN_EMPTY_SUBJECT_MASKS') == '1'
+__global empty_subject_masks_reported bool
 
 @[heap]
 struct DisjunctiveSubjectMasks {
 mut:
-	rules []MaskedSubjectRule
+	rules []&MatchingRule
+	masks []u64
+	unmasked []&MatchingRule
 	classes map[string]u64
 	ids map[string]u64
 	tags map[string]u64
@@ -73,7 +73,9 @@ fn (mut cache RuleCache) append_other_subject_rule(rule &MatchingRule) {
 			}
 		}
 	}
-	index.rules << MaskedSubjectRule{rule, mask}
+	index.rules << rule
+	index.masks << mask
+	if mask == 0 { index.unmasked << rule }
 }
 
 // The union of positive subject buckets supplies one bit per original rule.
@@ -102,12 +104,26 @@ fn style_scope_add_masked_other_rules(computer &StyleComputer, subject dom.Abstr
 		disjunctive_subject_masks_reported = true
 		eprintln('Vox selector disjunction: collected positive subject masks without duplicate rules')
 	}
+	// Most subjects miss every indexed alternative. Compare the live pointer
+	// vector in bulk before using the ordered subsequence. A same-length
+	// replacement must still take the per-rule identity checks below.
+	if possible == 0 && !scan_empty_subject_masks
+		&& unsafe { C.memcmp(index.rules.data, cache.other_rules.data,
+			index.rules.len * sizeof(voidptr)) } == 0 {
+		if disjunctive_subject_mask_diagnostics && !empty_subject_masks_reported {
+			empty_subject_masks_reported = true
+			eprintln('Vox selector disjunction: empty union kept ${index.unmasked.len} of ${index.rules.len}')
+		}
+		style_scope_add_rules_to_run(computer, subject, index.unmasked, rule_root, shadow_root,
+			element_shadow_root, mut rules)
+		return
+	}
 	namespace_uri := element.namespace_uri()
 	pseudo := style_scope_pseudo_element_from_abstract_element(subject)
 	scope := rule_candidate_scope(computer, rule_root, shadow_root, element_shadow_root)
 	for offset, rule in cache.other_rules {
-		entry := unsafe { &index.rules[offset] }
-		if voidptr(entry.rule) == voidptr(rule) && entry.mask != 0 && entry.mask & possible == 0 { continue }
+		mask := index.masks[offset]
+		if mask != 0 && mask & possible == 0 && voidptr(index.rules[offset]) == voidptr(rule) { continue }
 		if target := pseudo {
 			if !style_scope_selector_targets_pseudo_element(rule.selector, target) { continue }
 		} else if !rule.slotted && !rule.contains_part_pseudo_element && rule.contains_pseudo_element { continue }
