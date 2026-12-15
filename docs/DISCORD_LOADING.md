@@ -3318,3 +3318,70 @@ simple_owned_selector in a fresh arena. Both runs returned 58,000 source
 bytes and exited zero. Arena usage grew by 2,127,995 bytes for control
 and 2,079,990 for reuse, a 2.26% reduction on this small selector mix.
 This measures allocation in the probe only.
+
+## Single-pass selector serialization, December 15
+
+Commit `5941f2876` validates and writes short selector text in one pass,
+reserving space for the terminator. On unsupported tokens or overflow
+the parser discards the partial buffer and uses the full serializer.
+Guarded preallocation tests with arena poisoning passed for
+selector_prelude_copy on both paths and simple_selector_construction.
+The capacity tests check guard bytes, exact fits, nested punctuation and
+non-ASCII input.
+
+Production parallel C at dirty verified HEAD `5941f2876`, executable
+`37a01decd73a05c968bf3cf05006b737a42dc19538f5fa00dec988dc0160b175`,
+build inputs `8d090d78620493347284430d4639b7b00450fec268734df5929f585f92c66873`.
+Libraries, Chrome, saved chat and resource hashes matched the preceding
+comparison. Guarded tools/measure_discord_chat.py captures checked identities
+before and after each launch. Both VOX_TRACE_SELECTOR_PRELUDE_WRITES
+diagnostics logged 29,045 single-pass writes and both controls with
+VOX_MEASURE_SELECTOR_PRELUDE_FIRST=1 logged zero. Across 728 css_parsing
+scopes per load, thread instruction totals were 1032515989, 1057777389,
+1028756548, 1030430475 for control and 1032294642, 1070744953, 1026238434,
+1032433164 for single pass. These profiles exclude background work and
+show no consistent reduction across the complete CSS parsing stage.
+
+Uninstrumented fresh launch to PNG modification in ms, saved chat,
+scripts disabled, 1280×800 at 1×, unavailable loopback SOCKS, fresh browser
+profiles and caches, OS caches retained. Alternating pairs started with
+control and Vox in A and reversed in B.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A control | 1345, 1490, 1577, 1561, 1473, 1329, 1264, 1344, 1244, 1174, 1249, 1116 | 1336.5 |
+| A single | 1453, 1458, 1487, 1692, 1340, 1411, 1277, 1321, 1157, 1137, 1148, 1103 | 1330.5 |
+| A Vox | 1159, 1180, 1430, 1583, 1822, 1425, 1580, 1341 | 1427.5 |
+| A Chrome | 1505, 975, 1583, 1432, 1591, 1391, 1394, 1236 | 1413 |
+| B control | 1542, 1595, 1800, 1722, 2066, 2118, 2870, 2746, 2074, 2213, 4078, 3559 | 2096 |
+| B single | 1172, 1697, 1583, 1641, 2091, 1891, 2032, 2392, 1946, 2356, 3215, 2037 | 1989 |
+| B Vox | 2368, 2205, 1986, 2094, 2214, 2176, 1437, 1505 | 2135 |
+| B Chrome | 1570, 1369, 1643, 1485, 1408, 1406, 1512, 1251 | 1446.5 |
+
+Single pass won 17/24 with median paired saving 84 ms, mean saving
+188 ms and worst regression 143 ms. Pooled medians were 1569 ms control
+and 1535 ms single pass. One-minute loads on 18 logical CPUs ranged from
+49.05 to 71.54 in A and 40.35 to 146.27 in B. Contention and widely
+varying controls prevent attributing the launch difference confidently.
+Chrome for Testing 159.0.8154.6 won 13/16 with median 1420 ms versus
+Vox 1581.5 ms and median paired lead 218 ms. Chrome counted 723 sheets
+and 20 message bodies throughout, with four distinct PNGs in A and three
+in B. All 77 Vox document crops including the preliminary profile matched
+the existing reference. Browsers, drivers and guards exited zero.
+
+A separate guarded preallocation probe in a non-production test binary
+measured thread instructions for 10,000 direct_selector_prelude_text calls
+per pretokenized input. It checked the sum of returned lengths with
+tracing disabled. Both runs exited zero.
+
+| Selector | Control | Single pass |
+| --- | ---: | ---: |
+| `.card` | 12608997 | 10345421 |
+| `.MessageText_0123456` | 12845758 | 10564408 |
+| `#root` | 10391789 | 8931789 |
+| `.card.item > section.Child` | 40289459 | 29154432 |
+| `:is(.one,:not(.two))` | 39422804 | 28326450 |
+| `a[title="abc"]` | 28375603 | 21124576 |
+
+The 24.7% reduction from 143,934,410 to 108,447,076 instructions applies
+only to this serialization loop.
