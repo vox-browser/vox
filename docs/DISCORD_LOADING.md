@@ -5936,3 +5936,81 @@ guards with VOX_ARENA_POISON=1 in both modes. Guarded Python 3.11
 with tools and temporary Pillow on PYTHONPATH passed 328 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Batching inherited initial values, December 15
+
+Three guarded 5-second sample attempts on the preceding section's
+Vox build passed the crop check but yielded no useful top-of-stack
+summary. The earlier inherited-value counts motivated this experiment.
+Commit cb28130c1 uses the existing eligibility flags to collect indices
+when the computation order is initialized. On a fresh unobserved style
+with no parent animation to inherit, a pass marks inherited properties
+that already hold the identical initial pointer and have no local winner.
+It clears those entries from the schedule before walking dependency order.
+VOX_SCHEDULE_INHERITED_DEFAULTS=1 keeps them in the loop. Separate
+VOX_TRACE_INHERITED_DEFAULTS=1 diagnostics counted 178,322 initial
+values and 15,993 nondefault values per launch. All initial hits moved
+to the batch on the new path.
+
+Parallel production receipt `20261215-174037-45874091`, dirty verified
+head `0f0034fe6`, inputs
+`b249a0004102b75833dfc49717ba0af3db6b16d6d98c28109a977db0ec36e84c`,
+Vox `871a5c0dba36ee19f1ce7e225f8637e2a99d777a8eb42962799e0e920f43c6bb`.
+Libraries, Chrome for Testing 159.0.8154.6, export, HTML and Vox crop
+hashes match the preceding comparison. Guarded Python called prepare,
+identity and capture from tools/measure_discord_chat.py under the canonical
+bundle lease, checking input hashes around every launch. Fresh processes,
+profiles and browser caches, OS caches retained, offline SOCKS sink,
+author JavaScript off, 1280×800 document at 1×. Launch through PNG
+file modification including setup and encoding. Main-thread computed
+property counts, total process counts through encoding and unprofiled
+timings ran separately. A alternated loop and batch, then batch and
+Chrome. B reversed both starting orders.
+One-minute load on 18 CPUs ranged from 206.67 to 248.35 during A timing
+and 220.07 to 266.13 during B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A loop computed property instructions | 1069737989, 1071954384 | 1070846186.5 |
+| A batch computed property instructions | 1057167722, 1034695752 | 1045931737.0 |
+| A loop capture instructions | 9401040605, 9177593323, 9210365920, 9133653321 | 9193979621.5 |
+| A batch capture instructions | 9182067193, 9177022528, 9119936990, 9178372597 | 9177697562.5 |
+| A loop inheritance test ms | 7232, 4869, 4701, 6020, 5875, 5996 | 5935.5 |
+| A batch inheritance test ms | 6033, 5634, 5897, 6775, 4926, 5502 | 5765.5 |
+| A Chrome browser test ms | 4005, 4149, 3987, 3634 | 3996.0 |
+| A batch browser test ms | 6527, 4806, 6258, 7214 | 6392.5 |
+| B loop computed property instructions | 1069555298, 1071908748 | 1070732023.0 |
+| B batch computed property instructions | 1032203689, 1035913122 | 1034058405.5 |
+| B loop capture instructions | 9195792572, 9156467730, 9229184855, 9186814824 | 9191303698.0 |
+| B batch capture instructions | 9184500172, 9103998827, 9136619017, 9168483594 | 9152551305.5 |
+| B loop inheritance test ms | 6055, 7961, 7219, 6902, 7198, 8643 | 7208.5 |
+| B batch inheritance test ms | 5275, 9176, 9207, 6745, 7225, 9154 | 8189.5 |
+| B Chrome browser test ms | 8633, 8923, 8325, 9715 | 8778.0 |
+| B batch browser test ms | 9913, 10569, 17238, 18422 | 13903.5 |
+
+Batching reduced computed property instructions in all four pairs
+(3,142 calls each), with a 3.32% reduction in the median. Total capture
+instructions fell in 7/8 pairs, with a 0.20% reduction in the median
+and a median paired saving of 35,400,066.5 instructions. Unprofiled
+capture medians were 6478.5 ms for the loop and 6389 ms for the batch.
+The batch won only 5/12 pairs and the median paired regression was
+269 ms. Retained for the reduction in instructions. Severe contention
+and timing variation leave the effect on elapsed time unresolved.
+
+Chrome won all eight pairs at 6237 ms median versus 8563.5 ms for Vox.
+Chrome reported 723 sheets and 20 message bodies in every run with
+two distinct PNG hashes in A and three in B. All 60 Vox benchmark
+crops matched the fixed Vox reference. Browser, driver and guard exits
+were zero. These offline captures do not verify cross-browser pixel
+equality or live Discord behavior.
+
+Guarded staged V compiled css/computed_property_schedule_test.v and
+css/layout_inheritance_proof_test.v with -memory-limit 10G -enable-globals
+-prealloc -gc none -d vox_js_heap -cc clang. Both passed under 3 GiB
+guards with VOX_ARENA_POISON=1 in both modes. The schedule suite also
+passed separately with VOX_USE_FULL_COMPUTED_PROPERTY_ORDER=1,
+VOX_USE_COMPUTED_PROPERTY_ORDER_FLAGS=0 and
+VOX_RETAIN_GENERAL_INHERITED_DEFAULTS=1. Guarded Python 3.11 with tools
+and temporary Pillow on PYTHONPATH passed 330 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
