@@ -4,10 +4,12 @@ import css
 import dom
 import os
 import platform
+import processmetrics
 
 // Cookie banners are blocked in ordinary sessions. The environment override
 // below permits a consent state shared with a reference browser.
 const cookie_blocker_enabled_by_default = true
+const retain_full_cookie_identity_scan = os.getenv('VOX_FULL_COOKIE_IDENTITY_SCAN') == '1'
 const disable_cookie_survey_reuse = os.getenv('VOX_DISABLE_COOKIE_SURVEY_REUSE') == '1'
 
 // Scalar stamps retain no DOM nodes. Text cannot turn an ordinary container
@@ -175,7 +177,15 @@ fn cookie_banner_identity(element &dom.Element) string {
 	return '${element.local_name()} ${element.get_attribute_value('id')} ${element.get_attribute_value('class')} ${label} ${element.get_attribute_value('data-testid')}'.to_lower()
 }
 
+// Every fixed spelling and token heuristic requires one of these stems.
+// Vendor roots and semantic dialogs are checked independently.
+fn has_cookie_identity_stem(identity string) bool {
+	return identity.contains('cookie') || identity.contains('consent')
+		|| identity.contains('gdpr') || identity.contains('privacy')
+}
+
 fn has_cookie_banner_identity(identity string) bool {
+	if !retain_full_cookie_identity_scan && !has_cookie_identity_stem(identity) { return false }
 	if contains_any_fragment(identity, cookie_banner_identity_fragments) {
 		return true
 	}
@@ -308,6 +318,8 @@ fn survey_cookie_container(element &dom.Element, mut ordinary_classes map[string
 }
 
 fn hide_cookie_banners_with_dependencies(document &dom.Document) (int, bool) {
+	stage := processmetrics.begin_instruction_stage('cookie_banner_survey')
+	defer { stage.finish() }
 	scratch := platform.begin_thread_scratch('cookie banner survey')
 	mut banners := []&dom.Element{}
 	banners_ptr := &banners
