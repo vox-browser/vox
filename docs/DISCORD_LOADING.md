@@ -6014,3 +6014,65 @@ VOX_RETAIN_GENERAL_INHERITED_DEFAULTS=1. Guarded Python 3.11 with tools
 and temporary Pillow on PYTHONPATH passed 330 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Discord advertising, metrics and response headers, December 15
+
+The saved client's scripts define advertising attribution, creative
+preview and client metrics endpoints, including a POST to metrics/v2.
+Commit 515754c83 blocks the ads and metrics route segments under the
+same root API, version, host and non-navigation restrictions as Science.
+This can disable creative previews and metrics reporting. The public
+homepage did not request those routes. The tests exercise them directly.
+
+Commit 2eaf13e8e lets browsernet and Fetch wait for the retained request
+verdict before copying response fields. A missing verdict or potential
+header filter still requires the fields. Diagnostic logging also keeps
+the complete repeated header list. Neither the logged live run nor the
+offline file benchmark isolates a speed change from this optimization.
+
+Live and cached runs used parallel production receipt
+`20261215-182329-74e3a121`, dirty verified head `7241d3c20`, inputs
+`aeab198fa90a3bd04ebb24e550e06e84eb0f30cbaa71b67a276a7ba4bc354a70`,
+Vox `c5b085da30fa70bb0253a850f51259791d4e7075058861f515bde4282ef9d0c0`.
+Library, Chrome, export, prepared HTML and crop hashes matched the
+previous section. Guarded Python used the canonical bundle lease and
+tools/measure_discord_chat.py identity checks around each launch.
+
+A private profile and cache, VOX_PROXY from the configured SOCKS5
+environment, default scripting, VOX_ADBLOCK_LOG, VOX_TRACE_CAPTURE_READINESS,
+LADYBIRD_DEBUG_TIMING and a two-second screenshot delay reached ready on
+https://discord.com/ in a 1280×884 window. Launch through exit took
+31.72 seconds. The screenshot showed navigation, login, headline, artwork
+and both main buttons. The console still showed an unhandled promise
+rejection for a terminated request. There were 412 request and 249
+response checks, zero engine errors and five blocked checks (two each
+for gtm.js and OtAutoBlock.js, one for /api/v9/track/ott). Checks may
+repeat. No account was used. Signed-in behavior and universal blocking
+remain unverified.
+
+The cached chat used prepare and capture, fresh processes, profiles and
+browser caches, retained OS caches, offline SOCKS sink, author scripts
+off and a 1280×800 document at 1×. Two separate total-only Vox profiles
+recorded 9,075,724,600 and 9,120,601,110 instructions through encoding.
+Eight unprofiled pairs alternated starting with Vox, measuring launch
+through PNG modification including setup and encoding.
+
+| Browser | Times in launch order (ms) | Median (ms) |
+| --- | --- | ---: |
+| Vox | 6154, 6141, 5299, 7970, 8500, 9938, 8678, 7013 | 7491.5 |
+| Chrome for Testing 159.0.8154.6 | 5319, 4014, 4011, 2586, 4378, 3954, 3567, 3818 | 3982.5 |
+
+Chrome won all eight pairs. One-minute load on 18 CPUs ranged from
+189.81 to 236.63, limiting timing conclusions. All ten Vox crops matched
+the Vox reference. Chrome reported 723 sheets and 20 message bodies
+throughout with four distinct PNG hashes. Cross-browser pixel equality
+was not established. Browser, driver and guard exits were zero.
+
+Guarded V 837e39b with -memory-limit 10G -enable-globals -cc clang
+compiled adblock/discord_test.v (default GC and -gc none),
+adblock/response_headers_test.v, browsernet/response_headers_test.v
+and fetch/adblock_response_test.v. All binaries passed with
+VOX_ARENA_POISON=1 under 3 GiB guards. Guarded Python 3.11 with tools
+and temporary Pillow on PYTHONPATH passed 330 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
