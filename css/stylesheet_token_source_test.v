@@ -108,3 +108,15 @@ fn test_cssom_rule_stream_matches_decoded_tokens_and_rule_conversion() {
 		}
 	}
 }
+
+fn test_streamed_top_level_components_across_initial_capacity() {
+	for text in ['', '/**/', 'a', '.a{}', '.a {}', '.a,.b:hover{color:red}',
+		'a{b:f([x])}'.repeat(128), '.a{b:f([x'] {
+		reference := ParserTokenStream.from_tokens(Tokenizer.tokenize_decoded(text))
+		stream := ParserTokenStream.from_filtered_source(text, false)
+		assert stream.values.len == reference.values.len
+		for i, value in reference.values {
+			assert_stylesheet_components_equal(value, stream.values[i])
+		}
+	}
+}

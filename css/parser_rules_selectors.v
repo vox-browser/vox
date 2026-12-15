@@ -207,6 +207,9 @@ fn ParserTokenStream.from_source_with_spelling(input string, encoding string,
 	return ParserTokenStream.from_filtered_source(filter_code_points(input, encoding), borrow_spelling)
 }
 
+const grow_streamed_css_components = os.getenv('VOX_GROW_STREAMED_CSS_COMPONENTS') == '1'
+const trace_streamed_css_components = os.getenv('VOX_TRACE_STREAMED_CSS_COMPONENTS') == '1'
+
 fn ParserTokenStream.from_filtered_source(input string, borrow_spelling bool) ParserTokenStream {
 	mut source := &StylesheetTokenSource{
 		tokenizer: Tokenizer.new(input)
@@ -215,9 +218,22 @@ fn ParserTokenStream.from_filtered_source(input string, borrow_spelling bool) Pa
 	defer { source.tokenizer.input_arena.release() }
 	source.advance()
 	mut stream := RawTokenStream{source: source}
-	mut values := []ComponentValue{}
-	for !stream.next_token().is(.end_of_file) {
+	if grow_streamed_css_components {
+		mut values := []ComponentValue{}
+		for !stream.next_token().is(.end_of_file) {
+			values << parser_consume_a_component_value_from_tokens(mut stream)
+		}
+		return ParserTokenStream{values: values}
+	}
+	// A simple class rule contributes a dot, a name and one block. Reserve
+	// a small selector span even for long bodies, which have their own arrays.
+	if source.current.type_ == .end_of_file { return ParserTokenStream{} }
+	mut values := []ComponentValue{cap: 4}
+	for source.current.type_ != .end_of_file {
 		values << parser_consume_a_component_value_from_tokens(mut stream)
+	}
+	if trace_streamed_css_components {
+		eprintln('Vox streamed CSS components count=${values.len}')
 	}
 	return ParserTokenStream{values: values}
 }
