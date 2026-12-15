@@ -33,9 +33,6 @@ const leaf_cache_svg_image = u8(4)
 const leaf_cache_whole_shape = u8(5)
 const leaf_cache_tile_shape = u8(6)
 const leaf_cache_whole_svg_image = u8(7)
-const leaf_cache_whole_path = u8(8)
-const uncached_whole_paths = os.getenv('VOX_UNCACHED_WHOLE_PATHS') == '1'
-const trace_whole_paths = os.getenv('VOX_TRACE_WHOLE_PATHS') == '1'
 // Keep the combined key and result within VOX_LEAF_CACHE_MAX_ENTRY_BYTES.
 const leaf_cache_max_entry_bytes = 512 * 1024
 const leaf_cache_header_bytes = 2 + 7 * int(sizeof(i32))

@@ -30,28 +30,8 @@ fn draw_path_pixels(pixels &u8, width i32, height i32, pitch i32, has_background
 	if !path_pixels_supported(pixels, width, height, pitch, path) || C.pthread_main_np() == 0 {
 		return 0
 	}
-	// Whole surfaces and tile regions use different transfer paths. Keep
-	// their entries distinct even when a region covers the entire tile.
-	whole := SurfaceRegion{
-		surface_width: int(width)
-		surface_height: int(height)
-		width: int(width)
-		height: int(height)
-	}
-	mut key := if uncached_whole_paths { LeafCacheKey{} } else {
-		new_leaf_cache_key(leaf_cache_whole_path, i32(multisampled), pixels, pitch, whole,
-			has_background != 0)
-	}
-	key.add_path(path)
-	if key.fetch(pixels, pitch, whole) {
-		if trace_whole_paths { eprintln('Vox whole path hit') }
-		return 1
-	}
-	if trace_whole_paths { eprintln('Vox whole path draw') }
 	mut ctx := context() or { return 0 }
-	drawn := draw_supported_path(mut ctx, pixels, width, height, pitch, has_background, path, multisampled)
-	if drawn != 0 { key.store(pixels, pitch, whole) }
-	return drawn
+	return draw_supported_path(mut ctx, pixels, width, height, pitch, has_background, path, multisampled)
 }
 
 // The flags of vox_graphite_draw_svg_image_pixels().
