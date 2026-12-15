@@ -84,7 +84,7 @@ fn test_system_fallback_does_not_start_an_author_face_outside_its_unicode_range(
 	assert face.font_download_timer_start_ns_ == none
 }
 
-fn test_ascii_chunk_font_slots_bypass_pending_faces_and_reset_on_replacement() {
+fn test_ascii_chunk_font_slots_recheck_pending_faces_and_reset_on_replacement() {
 	$if !darwin { return }
 	mut document, mut iterator := pending_glyph_iterator()
 	defer { document.finalize() }
@@ -108,5 +108,14 @@ fn test_ascii_chunk_font_slots_bypass_pending_faces_and_reset_on_replacement() {
 	assert iterator.font_for_code_point(`A`).is_invisible
 	face.set_font_display_time_for_testing(3000)
 	assert !iterator.font_for_code_point(`A`).is_invisible
-	assert iterator.ascii_font_slots_[`A`] == 0
+	assert iterator.ascii_font_slots_[`A`] == 1
+
+	// A pending face after a matching face cannot hide its ink.
+	mut later := css.FontCascadeList.create()
+	later.add(font, [])
+	face.set_font_display_time_for_testing(0)
+	later.add_pending_face(face)
+	iterator.install_font_cascade(later)
+	assert !iterator.font_for_code_point(`A`).is_invisible
+	assert !iterator.font_for_code_point(`A`).is_invisible
 }

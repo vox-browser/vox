@@ -317,46 +317,45 @@ fn (mut iterator TextNodeChunkIterator) font_for_code_point(code_point u32) &pla
 	if iterator.font_cascade_list == unsafe { nil } && iterator.font_cascade_fonts.len == 0 {
 		return iterator.synthetic_caps_font_for(iterator.font, code_point)
 	}
-	// Only reuse successful coverage probes. A pending face can change
-	// visibility or even replace the cascade during a lookup.
+	// Cache only the matching loaded font. Pending face visibility must
+	// still be resolved for this character, even on a hit.
 	memoize := iterator.memoize_ascii_fonts_ && code_point < 128
-		&& (iterator.font_cascade_list == unsafe { nil }
-		|| iterator.font_cascade_list.pending_faces.len == 0)
-	if memoize {
-		slot := iterator.ascii_font_slots_[code_point]
-		if slot != 0 {
-			if ascii_chunk_font_diagnostics { iterator.ascii_font_hits_++ }
-			return iterator.synthetic_caps_font_for(iterator.font_cascade_fonts[int(slot) - 1], code_point)
-		}
-	}
+	slot := if memoize { iterator.ascii_font_slots_[code_point] } else { u8(0) }
 	mut selected := iterator.last_resort_font or { iterator.font }
 	mut selected_index := iterator.font_cascade_fonts.len
-	for index, font in iterator.font_cascade_fonts {
-		ranges := iterator.font_cascade_ranges[index]
-		if ranges.len == 0 && font.contains_glyph(code_point) {
-			selected = font
-			selected_index = index
-			break
-		}
-		for range_ in ranges {
-			if range_.start <= code_point && code_point <= range_.end
-				&& font.contains_glyph(code_point) {
+	if slot != 0 {
+		if ascii_chunk_font_diagnostics { iterator.ascii_font_hits_++ }
+		selected_index = int(slot) - 1
+		selected = iterator.font_cascade_fonts[selected_index]
+	} else {
+		for index, font in iterator.font_cascade_fonts {
+			ranges := iterator.font_cascade_ranges[index]
+			if ranges.len == 0 && font.contains_glyph(code_point) {
 				selected = font
 				selected_index = index
 				break
 			}
+			for range_ in ranges {
+				if range_.start <= code_point && code_point <= range_.end
+					&& font.contains_glyph(code_point) {
+					selected = font
+					selected_index = index
+					break
+				}
+			}
+			if selected_index == index {
+				break
+			}
 		}
-		if selected_index == index {
-			break
+		if memoize && selected_index < iterator.font_cascade_fonts.len && selected_index < 255 {
+			iterator.ascii_font_slots_[code_point] = u8(selected_index + 1)
 		}
 	}
-	if memoize && selected_index < iterator.font_cascade_fonts.len && selected_index < 255 {
-		iterator.ascii_font_slots_[code_point] = u8(selected_index + 1)
-	}
-	// An empty pending list cannot load a face or make this fallback invisible.
-	// Keep the full generation check for cascades with pending author faces.
+	// resolve_pending_faces stops at the first entry after the selected
+	// index. In that case no face can load or affect fallback visibility.
 	if iterator.font_cascade_list == unsafe { nil }
-		|| iterator.font_cascade_list.pending_faces.len == 0 {
+		|| iterator.font_cascade_list.pending_faces.len == 0
+		|| (memoize && iterator.font_cascade_list.pending_faces[0].font_index > selected_index) {
 		if selected_index == iterator.font_cascade_fonts.len {
 			if fallback := iterator.system_fallback_font(code_point) {
 				return fallback
