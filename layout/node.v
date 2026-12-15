@@ -575,6 +575,11 @@ pub fn (n &Node) is_positioned() bool {
 
 pub fn (n &Node) is_absolutely_positioned() bool {
 	styled := n.as_node_with_style() or { return false }
+	return styled.has_absolute_or_fixed_position()
+}
+
+@[inline]
+fn (styled &NodeWithStyle) has_absolute_or_fixed_position() bool {
 	position := styled.computed_values().position()
 	return position == .absolute || position == .fixed
 }
