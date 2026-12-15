@@ -36,8 +36,13 @@ fn (app &BrowserApp) bookmark_bar_visible() bool {
 	return app.bookmarks != unsafe { nil } && app.bookmarks.visible
 }
 
+// The bar the chrome and the document viewport actually reserve space for.
+fn (app &BrowserApp) bookmark_bar_shown() bool {
+	return bookmark_bar_shown(app.bookmark_bar_visible(), app.window_width)
+}
+
 fn (app &BrowserApp) bookmark_bar_top() f64 {
-	return tab_strip_height + browser_toolbar_height(app.chrome_debug)
+	return tab_strip_height + browser_toolbar_height(app.window_width, app.chrome_debug)
 }
 
 fn (mut app BrowserApp) activate_browser_bookmarks(action string) {

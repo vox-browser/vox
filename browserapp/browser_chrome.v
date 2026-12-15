@@ -82,8 +82,8 @@ fn browser_chrome_changed_fields(previous BrowserChromeState, next BrowserChrome
 	return fields.join(',')
 }
 
-fn browser_toolbar_height(debug bool) f64 {
-	return toolbar_height + if debug { debug_status_height } else { 0.0 }
+fn browser_toolbar_height(width int, debug bool) f64 {
+	return browser_chrome_layout(width).bar_height + if debug { debug_status_height } else { 0.0 }
 }
 
 fn browser_debug_modifier(modifier gg.Modifier, is_macos bool) bool {
@@ -123,7 +123,7 @@ fn (app &BrowserApp) browser_chrome_snapshot_path(resource_url string) string {
 	// Keep previous chrome layouts and debug-only diagnostics out of normal
 	// startup snapshots, while retaining the shared snapshots cache directory.
 	settings := browsersettings.current()
-	return cached_snapshot_path('${resource_url}\nui2-classic-chrome-v6:locale=${browserui.ui_locale()}:build=${browserui.build_timestamp}:custom-titles=${settings.enable_custom_tab_titles}:tab-coloring=${settings.enable_tab_coloring}:${app.chrome_debug}:${app.browser_tab_snapshot_key()}:zoom=${app.page_zoom}:bookmarks=${app.bookmark_bar_visible()}:${if app.bookmarks != unsafe { nil } {
+	return cached_snapshot_path('${resource_url}\nui2-classic-chrome-v7:locale=${browserui.ui_locale()}:build=${browserui.build_timestamp}:custom-titles=${settings.enable_custom_tab_titles}:tab-coloring=${settings.enable_tab_coloring}:${app.chrome_debug}:${app.browser_tab_snapshot_key()}:zoom=${app.page_zoom}:bookmarks=${app.bookmark_bar_shown()}:${if app.bookmarks != unsafe { nil } {
 		app.bookmarks.version
 	} else {
 		u64(0)
@@ -169,7 +169,7 @@ fn (app &BrowserApp) browser_chrome_state(width int, height int) BrowserChromeSt
 		forward:                app.can_traverse_history(1)
 		reload:                 app.history_index >= 0
 		debug:                  app.chrome_debug
-		bookmarks_visible:      app.bookmark_bar_visible()
+		bookmarks_visible:      app.bookmark_bar_shown()
 		bookmarks_version:      if app.bookmarks != unsafe { nil } {
 			app.bookmarks.version
 		} else {
@@ -181,14 +181,14 @@ fn (app &BrowserApp) browser_chrome_state(width int, height int) BrowserChromeSt
 	}
 }
 
-fn chrome_navigation_button(id string, title string, x f64, enabled bool) ui.Element {
+fn chrome_navigation_button(id string, title string, x f64, y f64, size f64, enabled bool) ui.Element {
 	if id in ['back', 'forward', 'reload'] {
 		action := match id { 'back' { browserui.NavigationAction.back } 'forward' { browserui.NavigationAction.forward } else { browserui.NavigationAction.reload } }
-		return browserui.navigation_button(action, ui.rect(x, tab_strip_height + 4, 22, 22), enabled)
+		return browserui.navigation_button(action, ui.rect(x, y, size, size), enabled)
 	}
 	return ui.Element{
-		...ui.button(id, title, ui.rect(x, tab_strip_height + 4, 22, 22),
-			ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 17, color: 0x7d7d7d })
+		...ui.button(id, title, ui.rect(x, y, size, size),
+			ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: if size > 22 { 21 } else { 17 }, color: 0x7d7d7d })
 		enabled:             enabled
 		tooltip:             title
 		accessibility_label: title
@@ -199,11 +199,12 @@ fn chrome_navigation_button(id string, title string, x f64, enabled bool) ui.Ele
 // fallback cascade, which is built on first use. Keep the toolbar's symbols on
 // faces that contain them: the history clock names Menlo, the face that cascade
 // selects, and browserui draws the native information mark (see its comment).
-fn chrome_history_text_style() ui.TextStyle {
+fn chrome_history_text_style(compact bool) ui.TextStyle {
+	size := if compact { 21 } else { 17 }
 	$if macos {
-		return ui.TextStyle{ size: 17, color: 0x7d7d7d, font_family: 'Menlo' }
+		return ui.TextStyle{ size: size, color: 0x7d7d7d, font_family: 'Menlo' }
 	} $else {
-		return ui.TextStyle{ size: 17, color: 0x7d7d7d }
+		return ui.TextStyle{ size: size, color: 0x7d7d7d }
 	}
 }
 
@@ -213,36 +214,37 @@ const address_field_top = 5.0
 const address_field_height = 20.0
 
 fn browser_address_field_width(window_width int) f64 {
-	width := f64(window_width)
-	return if width > 162 { width - 138 } else { 24.0 }
+	return browser_chrome_layout(window_width).address_width
 }
 
 fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, bookmarks []ui.Element) []ui.Element {
 	width := f64(chrome.width)
-	address_width := browser_address_field_width(chrome.width)
+	layout := browser_chrome_layout(chrome.width)
 	memory := if chrome.memory != '' { chrome.memory } else { ui.text('memory') }
 	// The toolbar owns its children from construction, including the tab strip
 	// and optional bookmark bar. UI2 Element records are large to copy.
 	mut children := []ui.Element{cap: 9}
-	children << browserui.address_info_mark('address-info', ui.rect(78, tab_strip_height + 6, 18, 20), 0x888888)
-	children << ui.Element{ ...chrome_navigation_button('back', '‹', 5, chrome.back), tooltip: browserui.tr('nav.back'), accessibility_label: browserui.tr('nav.back') }
-	children << ui.Element{ ...chrome_navigation_button('forward', '›', 27, chrome.forward), tooltip: browserui.tr('nav.forward'), accessibility_label: browserui.tr('nav.forward') }
-	children << ui.Element{ ...chrome_navigation_button('reload', '↻', 49, chrome.reload), tooltip: browserui.tr('nav.reload'), accessibility_label: browserui.tr('nav.reload') }
-	children << browserui.address_field(ui.rect(address_field_left, tab_strip_height + address_field_top,
-		address_width, address_field_height), chrome.address)
+	if layout.show_address_info {
+		children << browserui.address_info_mark('address-info', ui.rect(78, tab_strip_height + 6, 18, 20), 0x888888)
+	}
+	children << ui.Element{ ...chrome_navigation_button('back', '‹', layout.button_left, layout.button_top, layout.button_size, chrome.back), tooltip: browserui.tr('nav.back'), accessibility_label: browserui.tr('nav.back') }
+	children << ui.Element{ ...chrome_navigation_button('forward', '›', layout.button_left + layout.button_size, layout.button_top, layout.button_size, chrome.forward), tooltip: browserui.tr('nav.forward'), accessibility_label: browserui.tr('nav.forward') }
+	children << ui.Element{ ...chrome_navigation_button('reload', '↻', layout.button_left + 2 * layout.button_size, layout.button_top, layout.button_size, chrome.reload), tooltip: browserui.tr('nav.reload'), accessibility_label: browserui.tr('nav.reload') }
+	children << browserui.address_field(ui.rect(layout.address_left, layout.address_top,
+		layout.address_width, layout.address_height), chrome.address)
 	children << ui.Element{
-		...chrome_navigation_button('history', '◷', width - 32, true)
-		text_style:          chrome_history_text_style()
+		...chrome_navigation_button('history', '◷', layout.history_x, layout.button_top, layout.button_size, true)
+		text_style:          chrome_history_text_style(layout.compact)
 		tooltip:             browserui.tr('menu.history')
 		accessibility_label: browserui.tr('menu.history')
 	}
 	children << ui.Element{
-		...ui.label('load-status', chrome.status, ui.rect(12, tab_strip_height + toolbar_height, width - 24, debug_status_height), ui.TextStyle{ color: 0x555555, size: 12 })
+		...ui.label('load-status', chrome.status, ui.rect(12, tab_strip_height + browser_toolbar_height(chrome.width, chrome.debug), width - 24, debug_status_height), ui.TextStyle{ color: 0x555555, size: 12 })
 		hidden: !chrome.debug
 	}
 	children << tab_strip
 	if bookmarks.len > 0 { children << bookmarks[0] }
-	height := tab_strip_height + browser_toolbar_height(chrome.debug) + if chrome.bookmarks_visible {
+	height := tab_strip_height + browser_toolbar_height(chrome.width, chrome.debug) + if chrome.bookmarks_visible {
 		bookmark_bar_height
 	} else {
 		0.0

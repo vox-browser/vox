@@ -100,6 +100,11 @@ fn test_address_suggestions_complete_inline_open_rows_and_close_with_the_field()
 	assert elements[0].frame.x == address_field_left
 	assert elements[0].frame.y == tab_strip_height + address_field_top + address_field_height + 2
 	assert elements[0].frame.width == browser_address_field_width(800)
+	compact := app.address_suggestion_elements(BrowserChromeState{ width: 390, height: 844 })
+	assert compact.len == 1
+	assert compact[0].frame.x == 104
+	assert compact[0].frame.y == tab_strip_height + 6 + 28 + 2
+	assert compact[0].frame.width == 244
 	app.submit_address_bar()
 	completed := app.deferred_navigation_input or { panic('Enter did not open the completion') }
 	assert completed.address == 'https://github.com/' && completed.add_history
