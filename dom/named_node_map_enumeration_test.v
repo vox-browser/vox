@@ -66,3 +66,23 @@ fn test_attribute_lookup_folds_only_ascii_uppercase_in_html() {
 	assert element.get_attribute('Style')? == 'mixed'
 	assert element.get_attribute('style')? == 'lower'
 }
+
+fn test_attribute_length_filter_preserves_qualified_name_order_and_removal() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut element := document.create_element('div')!
+	element.set_attribute_value('id', 'short')
+	element.set_attribute_value('other', 'same length')
+	element.set_attribute_ns_for_bindings('urn:first', 'x:key', 'first')!
+	element.set_attribute_ns_for_bindings('urn:second', 'x:key', 'second')!
+	assert element.get_attribute('MISSING') == none
+	assert element.get_attribute('X:KEY')? == 'first'
+	element.remove_attribute('X:KEY')
+	assert element.get_attribute('x:key')? == 'second'
+	element.remove_attribute('x:key')
+	assert !element.has_attribute('X:KEY')
+	assert element.get_attribute('other')? == 'same length'
+	element.set_attribute_value('missing', 'added')
+	assert element.get_attribute('MISSING')? == 'added'
+}
