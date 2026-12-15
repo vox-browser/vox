@@ -168,7 +168,10 @@ fn create_regexp_object_record(mut vm VM, pattern Utf16String, text Utf16String,
 fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 	mut prototype := Object.create(&realm, realm.object_prototype)
 	realm.regexp_prototype = prototype
-	replacement := NativeFunction.create(mut vm, &realm, realm.function_prototype, regexp_symbol_replace, 2, PropertyName.from_symbol(vm.well_known_symbol_replace()), none)
+	mut flag_layout := &RegExpFlagLayout{}
+	replacement := NativeFunction.create(mut vm, &realm, realm.function_prototype, fn [flag_layout] (mut vm VM) !Value {
+		return regexp_symbol_replace(mut vm, flag_layout)
+	}, 2, PropertyName.from_symbol(vm.well_known_symbol_replace()), none)
 	prototype.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_replace()), Value.from_object(replacement.object), attribute_writable | attribute_configurable)
 	mut exec_function := NativeFunction.create(mut vm, &realm, realm.function_prototype, regexp_prototype_exec, 1, PropertyName.from_str('exec'), none)
 	exec_function.intrinsic_regexp_exec = true
@@ -179,7 +182,6 @@ fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 		text := vm.argument(0).to_primitive_string(mut vm)!
 		return Value.from_bool(!regexp_exec_for_test(mut vm, object.as_object(), text)!.is_null())
 	})
-	mut flag_layout := &RegExpFlagLayout{}
 	flag_keys := ['hasIndices','global','ignoreCase','multiline','dotAll','unicode','unicodeSets','sticky'].map(PropertyName.from_str(it))
 	for name in ['source', 'flags', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'hasIndices'] {
 		mut getter := NativeFunction.create(mut vm, &realm, realm.function_prototype, fn [name, flag_keys, flag_layout] (mut vm VM) !Value {

@@ -4,6 +4,8 @@ module libjs
 import os
 import processmetrics
 
+const replace_flag_bits = os.getenv('VOX_LIBJS_REPLACE_FLAG_BITS') != '0'
+const trace_replace_flag_bits = os.getenv('VOX_TRACE_REPLACE_FLAG_BITS') == '1'
 const generic_replace_reset = os.getenv('VOX_LIBJS_GENERIC_REPLACE_RESET') == '1'
 const trace_replace_reset = os.getenv('VOX_LIBJS_TRACE_REPLACE_RESET') == '1'
 
@@ -34,19 +36,53 @@ fn (mut object Object) reset_replace_last_index_impl(mut vm VM) !bool {
 	return false
 }
 
+// The layout validates the receiver, its prototype and all eight flag
+// getters. Also check the outer flags accessor before skipping its frame.
+// No author code may run between these checks and the read.
+fn (layout &RegExpFlagLayout) replacement_bits(mut vm VM, object &Object) ?u8 {
+	if !use_intrinsic_regexp_flags() || retain_individual_flag_reads
+		|| object.exotic_slots.proxy_object != none || object.slots.global_this_value != none { return none }
+	prototype := vm.realm().regexp_prototype or { return none }
+	if prototype.exotic_slots.proxy_object != none { return none }
+	index := prototype.find_own_property(regexp_flags_key)
+	if index < 0 { return none }
+	value := prototype.stored_own_value(index)
+	if !value.is_accessor() { return none }
+	accessor := value.as_accessor()
+	if accessor.cached_value_key != none { return none }
+	getter := accessor.getter or { return none }
+	function := getter.callable() or { return none }
+	if function !is NativeFunction { return none }
+	if !function.intrinsic_regexp_flags || voidptr(function.realm_) != voidptr(vm.realm()) { return none }
+	stack := vm.interpreter_stack()
+	if stack.top_ + 2 * frame_size_in_bytes(0) > stack.limit { return none }
+	return layout.read(mut vm, object)
+}
+
+fn (layout &RegExpFlagLayout) replacement_flags(mut vm VM, object &Object) !(bool, bool) {
+	if replace_flag_bits {
+		if bits := layout.replacement_bits(mut vm, object) {
+			if trace_replace_flag_bits { eprintln('VOX_REPLACE_FLAG_BITS direct') }
+			// RegExpFlagLayout uses getter order dgimsuvy.
+			return bits & (1 << 1) != 0, bits & ((1 << 5) | (1 << 6)) != 0
+		}
+	}
+	flags := object.get(mut vm, regexp_flags_key)!.to_primitive_string(mut vm)!.utf16
+	return flags.as_slice().contains(u16(`g`)), flags.as_slice().contains(u16(`u`))
+		|| flags.as_slice().contains(u16(`v`))
+}
+
 // RegExpPrototype.cpp::symbol_replace's generic algorithm. Keep RegExpExec,
 // getters, replacement callbacks and substitutions observable. An intrinsic
 // exec result can use private captures; custom results keep ordinary Gets.
-fn regexp_symbol_replace(mut vm VM) !Value {
+fn regexp_symbol_replace(mut vm VM, layout &RegExpFlagLayout) !Value {
 	if !vm.this_value().is_object() { return vm.throw_error(.type_error, 'RegExp replace requires an object') }
 	mut object := vm.this_value().as_object()
 	text := vm.argument(0).to_primitive_string(mut vm)!
 	replacer := vm.argument(1)
 	functional := replacer.is_function()
 	template := if functional { Utf16String.new() } else { replacer.to_primitive_string(mut vm)!.utf16 }
-	flags := object.get(mut vm, regexp_flags_key)!.to_primitive_string(mut vm)!.utf16
-	global := flags.as_slice().contains(u16(`g`))
-	unicode := flags.as_slice().contains(u16(`u`)) || flags.as_slice().contains(u16(`v`))
+	global, unicode := layout.replacement_flags(mut vm, object)!
 	if global { object.reset_replace_last_index(mut vm)! }
 	plain_replacement := !functional && !template.as_slice().contains(u16(`$`))
 	mut results := []RegExpReplaceResult{}

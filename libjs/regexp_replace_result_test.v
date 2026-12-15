@@ -131,3 +131,17 @@ fn test_global_replace_resets_last_index_after_coercions_and_observes_setters() 
 		assert replacement_result_eval(source, 100000)!.as_string().utf16.str() == expected, source
 	}
 }
+
+fn test_replace_reads_flags_after_coercion_and_observes_modified_getters() {
+	for source, expected in {
+		'"😀".replace(/(?:)/gu,"x")': 'x😀x'
+		'"😀".replace(/(?:)/gv,"x")': 'x😀x'
+		'"aa".replace(/a/y,"b")': 'ba'
+		'var r=/a/g,n=0;Object.defineProperty(r,"flags",{get(){n++;return ""}});"aa".replace(r,"b")+n': 'ba1'
+		'var r=/a/g,n=0;Object.defineProperty(RegExp.prototype,"global",{get(){n++;return false}});"aa".replace(r,"b")+n': 'ba1'
+		'var r=/a/g,log="";"aa".replace(r,{toString(){log+="r";Object.defineProperty(RegExp.prototype,"flags",{get(){log+="f";return ""}});return "b"}})+log': 'barf'
+		'var r=/a/g;Object.defineProperty(RegExp.prototype,"flags",{get(){throw 42}});try{"aa".replace(r,"b")}catch(e){String(e)}': '42'
+	} {
+		assert replacement_result_eval(source, 100000)!.as_string().utf16.str() == expected, source
+	}
+}
