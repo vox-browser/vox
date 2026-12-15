@@ -7357,3 +7357,73 @@ despite its lower pooled median. The 2620 ms Vox launch paired with
 All twelve Vox crops matched the reference. Chrome had four distinct
 PNG hashes and counted 723 stylesheets and 20 message bodies throughout.
 Compiler, test, sampler, browser, driver and guard exits were zero.
+
+## Narrow partial border transfers, December 16
+
+On the preceding restored build, VOX_LEAF_TIMING_DIAGNOSTICS=1
+identified command 7 (partial rounded border) as the slowest step
+in four replays, taking 30461, 25987, 18408 and 20623 µs. Four
+additional thread profiles showed inclusive native raster wall/CPU
+times of 254/138, 249/147, 260/151 and 261/154 ms. Border painting
+accounted for 33/10, 35/11, 32/11 and 29/11 ms. The difference can
+include scheduling delays and instrumentation as well as GPU waits.
+It does not explain the full launch stalls.
+
+Commit `0db5f4982` excludes the corner radius from the transfer
+width below the arc and extends the strip through a square bottom
+without a bottom border. VOX_WIDE_BORDER_STRIPS=1 selects the old
+bounds. VOX_TRACE_BORDER_TRANSFERS=1 showed widths 307, 16, 16, 307
+versus 307, 5, 5, 5 in both diagnostic pairs. For tile heights 210,
+256, 256, 56 this reduces the transferred area from 89,854 to 67,310
+pixels per direction while keeping the original raster surface.
+
+Parallel production receipt `20261216-004306-fff21c5a`, dirty verified
+head `8b321247d`, inputs
+`d70941e7f4f092831f644c8a5d8b6d654703113125fec37916e5fbdcf85dd8fc`,
+Vox `4d59b2b8913b399fcd0b23edc47828845f8ae6fd0c3af6236baecd228a6f236c`.
+Libraries, Chrome for Testing 159.0.8154.6, chat, export and reference
+crop hashes matched the restored comparison. Guarded Python used
+tools/measure_discord_chat.py prepare, identity and capture with a
+bundle lease and identity checks around every launch. Fresh processes,
+profiles and browser caches, retained OS caches, offline SOCKS sink,
+author scripts disabled, 1280×800 at 1×. Separate runs measured leaf
+timings, inclusive main-thread border (11 calls) and raster instructions,
+process instructions through encoding and unprofiled launch to PNG
+modification. Group A alternated wide and narrow, then narrow and
+Chrome. B reversed starting orders. C and D repeated timing with the
+same respective orders. One-minute load ranges on 18 CPUs were
+12.86–16.65, 12.55–15.01, 14.73–17.31 and 12.95–16.37.
+
+| Mode and metric | Trials | Median |
+| --- | --- | --- |
+| wide border draw µs | 13371, 14837, 14146, 17376, 17954, 15511, 18214, 25822, 26398, 21884, 20799, 20582, 19053, 13971, 15951, 16319, 18008, 17079 | 17665.0 |
+| narrow border draw µs | 13804, 13306, 15448, 21563, 15847, 17862, 21825, 25757, 23720, 18294, 17232, 18800, 16721, 15373, 16986, 16841, 16339, 15252 | 16913.5 |
+| wide border instructions | 39286952, 31142407, 41562465, 38997247 | 39142099.5 |
+| narrow border instructions | 40032495, 30506325, 36786697, 41123962 | 38409596.0 |
+| wide raster instructions | 696308245, 682064953, 687423469, 686235775 | 686829622.0 |
+| narrow raster instructions | 693062411, 683567568, 682062683, 686964732 | 685266150.0 |
+| wide capture instructions | 8724330921, 8894746905, 8771467206, 8807598866 | 8789533036.0 |
+| narrow capture instructions | 8865821643, 8789391080, 8845337820, 8812820385 | 8829079102.5 |
+| wide Vox ms | 981, 962, 928, 1028, 948, 1334, 1095, 1118, 1102, 1269, 1301, 1845, 1258, 1462, 1309, 1509, 1612, 1608, 966, 983, 948, 960, 947, 901 | 1098.5 |
+| narrow Vox ms | 975, 1049, 898, 926, 963, 1341, 1172, 1176, 1197, 1290, 1346, 1619, 1308, 1429, 1204, 1319, 1651, 1522, 969, 1001, 930, 964, 935, 954 | 1174.0 |
+| Chrome browser ms | 1204, 856, 847, 843, 967, 1018, 1354, 1415, 1151, 1421, 1143, 1189, 1168, 1201, 1040, 1084, 1142, 1059, 897, 885, 864, 885, 761, 649 | 1049.5 |
+| narrow browser ms | 1061, 1075, 969, 1071, 1109, 1441, 1338, 1167, 1310, 1394, 1499, 1461, 1442, 1432, 1330, 1380, 1148, 1235, 968, 1077, 1058, 1171, 826, 741 | 1169.0 |
+
+The narrower transfer won 10/18 instrumented border pairs, median
+paired saving 798 µs. Capture instruction median rose 0.45%. Narrow
+won 10/24 unprofiled launch pairs with a median paired regression of
+5.5 ms. Retained for smaller transfers with unchanged pixels. No
+reliable full launch improvement. Chrome won 20/24 browser pairs,
+median paired advantage 184 ms. All 128 Vox comparison crops matched
+the reference. Chrome reported 723 sheets and 20 message bodies in
+every launch, with five PNG hashes. These are offline results only.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang -prealloc
+-gc none compiled ggshape/leaf_region_darwin_test.v with staged modules
+and -Wl,-U,_vox_document_capture_host,-U,_vox_run_document_canvas.
+Default, wide and full transfers passed under 3 GiB guards with
+VOX_ARENA_POISON=1. Python 3.11 -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py passed 332 tests and 333 after
+`593f10675` exposed inclusive CPU and elapsed nanoseconds in
+--profile-thread. Replayed all 12 thread logs through the new parser.
+Compiler, test, browser, driver and guard exits were zero.
