@@ -3215,3 +3215,53 @@ computed_property_schedule on both paths and computed_mutation_revision.
 Commit `5e6a5b283` restored the setter and retained the all-longhand
 regression for inheritance bits and revision changes. The restored
 schedule tests passed twice.
+
+## Restoring committed layout records, December 15
+
+A 1 ms macOS sample on the preceding build showed arena entry while
+carrying committed layout records. Commit `b6ce3dbe8` reuses the previous
+slot lookup and skips entering the allocation scope when none of the
+three pass maps has a record. Subgrid and retained layout caches still
+transfer. Both VOX_TRACE_LAYOUT_RECORD_RESTORE diagnostics counted 7,501
+skipped scopes, versus zero with VOX_REPEAT_LAYOUT_RECORD_LOOKUP=1.
+
+Parallel C build at dirty verified HEAD `b6ce3dbe8`, executable
+`7ccb987534b26820a37fb42c9abd84ad23d2e072958428bfaf6dc471539ea067`,
+build inputs `036357200c72634a314d24300870a2b7a85963f6a6bfa05273e312a445afef79`.
+Libraries, Chrome and fixture hashes matched the preceding comparison.
+Guarded tools/measure_discord_chat.py captures checked identities before
+and after each launch. Separate thread profiles recorded ten layout_geometry
+stages per capture. Control instruction sums were 1112988394, 1114972934,
+1111269637, 1111207677. Reuse sums were 1112392076, 1114341077, 1108711613,
+1105554890. Reuse was lower in all four pairs, down 0.21% on average.
+
+Uninstrumented fresh launch to PNG modification in ms, saved chat,
+author scripts disabled, 1280×800 document at 1×, unavailable loopback
+SOCKS, fresh profiles and browser caches, OS caches retained. Alternating
+pairs began with control and Vox in A and reversed in B.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A control | 3866, 1916, 1856, 1680, 1756, 1447, 1615, 2721, 2098, 1870, 2072, 1849 | 1863 |
+| A reuse | 2158, 2357, 1725, 1749, 1788, 1724, 1870, 1730, 2413, 2032, 1679, 1669 | 1768.5 |
+| A Vox | 1861, 1711, 1814, 1864, 1598, 1582, 1485, 1744 | 1727.5 |
+| A Chrome | 2093, 1417, 1344, 1805, 1351, 1369, 1511, 1411 | 1414 |
+| B control | 1309, 1450, 1491, 1434, 1399, 1565, 1794, 1845, 1395, 1638, 1184, 1200 | 1442 |
+| B reuse | 1270, 1325, 1748, 1596, 1460, 1810, 1381, 1626, 1632, 1883, 1211, 1197 | 1528 |
+| B Vox | 1112, 1155, 1628, 1881, 2249, 2661, 2871, 2810 | 2065 |
+| B Chrome | 955, 935, 1146, 1690, 1539, 1580, 1580, 1522 | 1530.5 |
+
+Reuse won 10/24. Paired results showed a 46.5 ms median regression,
+59.0 ms mean saving and 441 ms worst regression. Pooled medians were
+1659 ms control and 1724.5 ms reuse. One-minute loads on 18 logical CPUs
+ranged from 64.07 to 131.53 in A and 30.25 to 62.01 in B. The reduced
+layout work has no established launch speedup. Chrome for Testing
+159.0.8154.6 won 14/16 with median 1464 ms versus Vox 1779 ms. Chrome
+reported 723 sheets and 20 message bodies throughout, with one distinct
+PNG in A and four in B. All 80 Vox document crops including preliminary
+profiling and three sampling runs matched the existing reference.
+
+Guarded preallocation tests with arena poisoning passed for
+layout/committed_values_lookup_test.v on both paths and
+layout/incremental_retained_caches_test.v with reuse. Tests, samplers,
+browsers, drivers and guards exited zero.
