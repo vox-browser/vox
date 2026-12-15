@@ -99,24 +99,53 @@ def png_ms(path, engine, start):
     return round(elapsed)
 
 
+PROFILE_STAGES = {
+    'initial_resource_preload', 'html_font_loading_task', 'css_parsing', 'style_update',
+    'document_layout', 'absolute_positioned_layout', 'paint_command_recording',
+    'native_raster_replay',
+}
+
+
 def profile_counts(log):
+    """Process instructions through PNG encoding. Different stages can overlap."""
     starts = {}
-    fonts = invalidations = 0
+    spans = {}
+    invalidations = 0
     total = None
     for line in log.splitlines():
         fields = line.split()
-        if line.startswith('Vox instruction stage begin:') and fields[7] == 'html_font_loading_task':
-            starts[fields[4], fields[5]] = int(fields[6])
+        if line.startswith('Vox instruction stage begin:'):
+            if fields[7] in PROFILE_STAGES:
+                key = fields[4], fields[5]
+                require(key not in starts, 'Duplicate instruction stage')
+                starts[key] = fields[7], int(fields[6])
         elif line.startswith('Vox instruction stage end:'):
-            begin = starts.pop((fields[4], fields[5]), None)
-            if begin is not None:
-                fonts += int(fields[6]) - begin
+            stage = starts.pop((fields[4], fields[5]), None)
+            if stage is not None:
+                name, begin = stage
+                end = int(fields[6])
+                require(end >= begin, 'Instruction counter regressed')
+                spans.setdefault((fields[4], name), []).append((begin, end))
         elif line.startswith('Vox instructions cumulative: capture_encoded '):
             total = int(fields[-1])
+            break
         elif line.startswith('Vox font display invalidation:'):
             invalidations += 1
     require(total and not starts, 'Incomplete instruction trace')
-    return dict(instructions=total, font_task_instructions=fonts, display_invalidations=invalidations)
+
+    # Nested or concurrent work of the same kind shares a process counter.
+    # Count each interval once per stage, keeping the number of invocations.
+    stages = {}
+    for (_, name), intervals in spans.items():
+        stats = stages.setdefault(name, dict(calls=0, instructions=0))
+        stats['calls'] += len(intervals)
+        covered = 0
+        for begin, end in sorted(intervals):
+            stats['instructions'] += max(0, end - max(covered, begin))
+            covered = max(covered, end)
+    fonts = stages.get('html_font_loading_task', {}).get('instructions', 0)
+    return dict(instructions=total, font_task_instructions=fonts,
+                display_invalidations=invalidations, inclusive_stages=stages)
 
 
 def capture(chat, engine, index, profile):

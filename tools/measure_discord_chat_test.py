@@ -49,9 +49,31 @@ Vox instruction stage end: 1 11 110
 Vox instruction stage end: 1 10 130
 Vox instructions cumulative: capture_encoded 150"""
         self.assertEqual(bench.profile_counts(log), dict(instructions=150,
-                         font_task_instructions=30, display_invalidations=1))
+                         font_task_instructions=30, display_invalidations=1,
+                         inclusive_stages={
+                             'html_font_loading_task': dict(calls=1, instructions=30),
+                             'style_update': dict(calls=1, instructions=5),
+                         }))
         with self.assertRaises(ValueError):
             bench.profile_counts(log.replace('end: 1 10', 'end: 1 12'))
+
+    def test_profile_merges_overlapping_spans_per_process_and_stops_at_capture(self):
+        log = """Vox instruction stage begin: 1 1 10 css_parsing
+Vox instruction stage begin: 1 2 20 css_parsing
+Vox instruction stage begin: 2 1 15 css_parsing
+Vox instruction stage end: 1 1 30
+Vox instruction stage end: 2 1 25
+Vox instruction stage end: 1 2 40
+Vox instruction stage begin: 1 3 50 css_parsing
+Vox instruction stage end: 1 3 55
+Vox instructions cumulative: capture_encoded 60
+Vox instruction stage begin: 1 4 70 css_parsing"""
+        result = bench.profile_counts(log)
+        self.assertEqual(result['inclusive_stages']['css_parsing'], dict(calls=4, instructions=45))
+        with self.assertRaises(ValueError):
+            bench.profile_counts(log.replace('1 3 55', '1 3 49'))
+        with self.assertRaises(ValueError):
+            bench.profile_counts(log.replace('end: 1 3', 'end: 1 4'))
 
 
 if __name__ == '__main__':
