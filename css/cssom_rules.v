@@ -2085,6 +2085,9 @@ pub fn (sheet &CSSStyleSheet) make_parsing_params() ParsingParams {
 	}
 }
 
+const repeat_rule_attachment = os.getenv('VOX_REPEAT_RULE_ATTACHMENT') == '1'
+const trace_rule_attachment = os.getenv('VOX_TRACE_RULE_ATTACHMENT') == '1'
+
 // https://www.w3.org/TR/cssom/#dom-cssstylesheet-insertrule
 pub fn (mut sheet CSSStyleSheet) insert_rule(rule string, index u32) !u32 {
 	// 1. If the origin-clean flag is unset, throw a SecurityError exception.
@@ -2109,10 +2112,19 @@ pub fn (mut sheet CSSStyleSheet) insert_rule(rule string, index u32) !u32 {
 	}
 
 	// 6. Return the result of invoking insert a CSS rule rule in the CSS rules at index.
+	// The list attaches its new subtree before did_change(). A callback
+	// can change the sheet's base URL or ownership, so check for it before
+	// insertion. Imports also have loading side effects during attachment.
+	can_reuse_parent := !repeat_rule_attachment && sheet.rules.on_change == none
+		&& parsed_rule.type_ in [.style, .media, .keyframes]
 	result := sheet.rules.insert_a_css_rule(parsed_rule, index, .no, sheet.declared_namespaces())!
 
-	// NOTE: The spec doesn't say where to set the parent style sheet, so Ladybird does it here.
-	parsed_rule.set_parent_style_sheet(sheet)
+	parent := parsed_rule.parent_style_sheet or { unsafe { nil } }
+	if !can_reuse_parent || voidptr(parent) != voidptr(&sheet) {
+		parsed_rule.set_parent_style_sheet(sheet)
+	} else if trace_rule_attachment {
+		eprintln('Vox reused CSS rule parent ${parsed_rule.type_}')
+	}
 
 	owner_is_inline_style := if owner := sheet.base.owner_node {
 		owner.as_node().is_html_style_element()
