@@ -10,3 +10,7 @@ pub const compact_width = 600
 pub fn is_compact_width(width f64) bool {
 	return width < compact_width
 }
+
+// The compact tab strip uses the Windows tab row's 36px band, which already
+// fits 16px glyphs with touch-friendly padding.
+pub const compact_tab_strip_height = 36.0

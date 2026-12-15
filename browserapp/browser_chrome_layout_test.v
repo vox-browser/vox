@@ -14,6 +14,7 @@ fn test_classic_chrome_geometry_matches_the_desktop_constants() {
 	assert layout.address_width == 1062
 	assert layout.history_x == 1168
 	assert layout.bar_height == toolbar_height
+	assert layout.tab_height == tab_strip_height
 	assert layout.show_address_info
 }
 
@@ -26,10 +27,13 @@ fn test_compact_chrome_enlarges_targets_and_keeps_controls_separated() {
 		assert !layout.show_address_info
 		// Buttons tile from the left edge and never reach the address field.
 		assert layout.button_left >= 0
+		assert layout.tab_height == 36
 		assert layout.address_left >= layout.button_left + 3 * layout.button_size
 		// The address field stops before the history button, which stays on screen.
 		assert layout.address_left + layout.address_width <= layout.history_x - 4
 		assert layout.history_x + layout.button_size <= f64(width)
+		assert layout.button_top + layout.button_size <= layout.tab_height + layout.bar_height
+		assert layout.address_top + layout.address_height <= layout.tab_height + layout.bar_height
 	}
 }
 
@@ -49,8 +53,8 @@ fn test_page_top_follows_the_window_width() {
 	// Until a window is laid out, the classic desktop geometry applies.
 	assert app.page_top() == f32(60)
 	app.window_width = 390
-	assert app.page_top() == f32(tab_strip_height + browser_chrome_layout(390).bar_height)
-	assert app.page_top() == f32(69)
+	assert app.page_top() == f32(browser_chrome_layout(390).tab_height + browser_chrome_layout(390).bar_height)
+	assert app.page_top() == f32(76)
 	app.window_width = 1200
 	assert app.page_top() == f32(60)
 }

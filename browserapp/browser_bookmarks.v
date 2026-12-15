@@ -42,7 +42,8 @@ fn (app &BrowserApp) bookmark_bar_shown() bool {
 }
 
 fn (app &BrowserApp) bookmark_bar_top() f64 {
-	return tab_strip_height + browser_toolbar_height(app.window_width, app.chrome_debug)
+	layout := browser_chrome_layout(app.window_width)
+	return layout.tab_height + browser_toolbar_height(app.window_width, app.chrome_debug)
 }
 
 fn (mut app BrowserApp) activate_browser_bookmarks(action string) {

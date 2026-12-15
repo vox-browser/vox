@@ -46,7 +46,7 @@ fn (mut app BrowserApp) show_tab_color_menu(target string) {
 	state.popup = browserui.Popup{
 		token: u64(time.sys_mono_now())
 		x: tab_strip_leading_width + f64(index - first) * browser_tab_width(app.browser_chrome.width, end - first)
-		y: tab_strip_height
+		y: browser_chrome_layout(app.browser_chrome.width).tab_height
 		rows: browserui.tab_color_rows(colors[index])
 		active: int(colors[index]) + 1
 	}

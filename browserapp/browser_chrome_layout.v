@@ -9,6 +9,7 @@ import math
 // hidden labels free.
 struct BrowserChromeLayout {
 	compact           bool
+	tab_height        f64
 	button_left       f64
 	button_size       f64
 	button_top        f64
@@ -25,13 +26,16 @@ fn browser_chrome_layout(width int) BrowserChromeLayout {
 	width_f := f64(width)
 	// Zero means no window has been laid out yet (tests, headless startup);
 	// keep the classic geometry there rather than reading it as a 0px window.
-	if width <= 0 || !browserui.is_compact_width(width_f) {
+	compact := width > 0 && browserui.is_compact_width(width_f)
+	tab_height := if compact { browserui.compact_tab_strip_height } else { tab_strip_height }
+	if !compact {
 		return BrowserChromeLayout{
+			tab_height:        tab_height
 			button_left:       5
 			button_size:       22
-			button_top:        tab_strip_height + 4
+			button_top:        tab_height + 4
 			address_left:      address_field_left
-			address_top:       tab_strip_height + address_field_top
+			address_top:       tab_height + address_field_top
 			address_height:    address_field_height
 			address_width:     if width_f > 162 { width_f - 138 } else { 24 }
 			history_x:         width_f - 32
@@ -44,11 +48,12 @@ fn browser_chrome_layout(width int) BrowserChromeLayout {
 	left := 2.0 + 3 * size
 	return BrowserChromeLayout{
 		compact:        true
+		tab_height:     tab_height
 		button_left:    2
 		button_size:    size
-		button_top:     tab_strip_height + 3
+		button_top:     tab_height + 3
 		address_left:   left
-		address_top:    tab_strip_height + 6
+		address_top:    tab_height + 6
 		address_height: 28
 		address_width:  math.max(24, width_f - left - 42)
 		history_x:      width_f - size - 4

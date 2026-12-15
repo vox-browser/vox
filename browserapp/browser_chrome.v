@@ -213,10 +213,6 @@ const address_field_left = 98.0
 const address_field_top = 5.0
 const address_field_height = 20.0
 
-fn browser_address_field_width(window_width int) f64 {
-	return browser_chrome_layout(window_width).address_width
-}
-
 fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, bookmarks []ui.Element) []ui.Element {
 	width := f64(chrome.width)
 	layout := browser_chrome_layout(chrome.width)
@@ -225,7 +221,7 @@ fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, book
 	// and optional bookmark bar. UI2 Element records are large to copy.
 	mut children := []ui.Element{cap: 9}
 	if layout.show_address_info {
-		children << browserui.address_info_mark('address-info', ui.rect(78, tab_strip_height + 6, 18, 20), 0x888888)
+		children << browserui.address_info_mark('address-info', ui.rect(78, layout.tab_height + 6, 18, 20), 0x888888)
 	}
 	children << ui.Element{ ...chrome_navigation_button('back', '‹', layout.button_left, layout.button_top, layout.button_size, chrome.back), tooltip: browserui.tr('nav.back'), accessibility_label: browserui.tr('nav.back') }
 	children << ui.Element{ ...chrome_navigation_button('forward', '›', layout.button_left + layout.button_size, layout.button_top, layout.button_size, chrome.forward), tooltip: browserui.tr('nav.forward'), accessibility_label: browserui.tr('nav.forward') }
@@ -239,12 +235,12 @@ fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, book
 		accessibility_label: browserui.tr('menu.history')
 	}
 	children << ui.Element{
-		...ui.label('load-status', chrome.status, ui.rect(12, tab_strip_height + browser_toolbar_height(chrome.width, chrome.debug), width - 24, debug_status_height), ui.TextStyle{ color: 0x555555, size: 12 })
+		...ui.label('load-status', chrome.status, ui.rect(12, layout.tab_height + browser_toolbar_height(chrome.width, chrome.debug), width - 24, debug_status_height), ui.TextStyle{ color: 0x555555, size: 12 })
 		hidden: !chrome.debug
 	}
 	children << tab_strip
 	if bookmarks.len > 0 { children << bookmarks[0] }
-	height := tab_strip_height + browser_toolbar_height(chrome.width, chrome.debug) + if chrome.bookmarks_visible {
+	height := layout.tab_height + browser_toolbar_height(chrome.width, chrome.debug) + if chrome.bookmarks_visible {
 		bookmark_bar_height
 	} else {
 		0.0
