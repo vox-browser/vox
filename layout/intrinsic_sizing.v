@@ -8,8 +8,6 @@ module layout
 import css
 import os
 
-const repeat_intrinsic_source_lookup = os.getenv('VOX_REPEAT_INTRINSIC_SOURCE_LOOKUP') == '1'
-const trace_intrinsic_source_lookup = os.getenv('VOX_TRACE_INTRINSIC_SOURCE_LOOKUP') == '1'
 const share_column_flex_intrinsic_heights = os.getenv('VOX_LAYOUT_SPLIT_COLUMN_FLEX_INTRINSIC_HEIGHTS') != '1'
 const verify_column_flex_intrinsic_heights = os.getenv('VOX_LAYOUT_VERIFY_COLUMN_FLEX_INTRINSIC_HEIGHTS') == '1'
 
@@ -461,16 +459,10 @@ fn populate_intrinsic_containing_block_chain(mut throwaway LayoutState, mut sour
 	for ancestor != none {
 		ancestor_node := ancestor or { break }
 		ancestor_styled := unsafe { &Node(ancestor_node) }.as_node_with_style() or { break }
-		if repeat_intrinsic_source_lookup {
-			if source.try_get(ancestor_styled) == none { break }
-			throwaway.populate_node_from(mut source, ancestor_styled)
-		} else {
-			index := ancestor_styled.layout_index()
-			mut resolved := source.used_values_store.find(index)
-			if resolved == unsafe { nil } { break }
-			throwaway.populate_resolved_node_from(source, index, mut resolved)
-			if trace_intrinsic_source_lookup { eprintln('Vox layout: copied resolved ancestor') }
+		if source.try_get(ancestor_styled) == none {
+			break
 		}
+		throwaway.populate_node_from(mut source, ancestor_styled)
 		ancestor = unsafe { &Node(ancestor_node) }.containing_block()
 	}
 }

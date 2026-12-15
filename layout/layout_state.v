@@ -1736,17 +1736,10 @@ fn (state &LayoutState) subgrid_axis_data(node &NodeWithStyle, columns bool) ?Gr
 // metrics, but sever its containing-block pointer exactly like LibWeb does.
 pub fn (mut state LayoutState) populate_node_from(mut source LayoutState, node &NodeWithStyle) &UsedValues {
 	index := node.layout_index()
-	mut source_values := source.get(node)
-	return state.populate_resolved_node_from(source, index, mut source_values)
-}
-
-// Intrinsic probes already resolved this slot while checking for a gap in
-// the source chain. Share the copy and ownership rules with lazy population.
-fn (mut state LayoutState) populate_resolved_node_from(source &LayoutState, index u32,
-	mut source_values UsedValues) &UsedValues {
 	if state.used_values_store.find(index) != unsafe { nil } {
 		panic('VERIFY(!m_used_values_store.get(index))')
 	}
+	mut source_values := source.get(node)
 	mut values := state.used_values_store.allocate_with_source(index, source_values)
 	values.line_boxes = if source_values.line_boxes_are_shared_ {
 		copy_retained_inline_lines(source_values.line_boxes)
