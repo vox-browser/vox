@@ -23,6 +23,7 @@ import webcrypto
 import webidl
 import contentsecuritypolicy
 
+const trace_timer_records = os.getenv('VOX_TRACE_TIMER_RECORDS') == '1'
 const separate_timer_callbacks = os.getenv('VOX_SEPARATE_TIMER_CALLBACKS') == '1'
 const trace_timer_callbacks = os.getenv('VOX_TRACE_TIMER_CALLBACKS') == '1'
 
@@ -58,15 +59,13 @@ pub enum TimerThrottlingClass {
 	chained
 }
 
+// The clock callback retains the task steps, including the handler and
+// arguments. The map only needs scheduling state until the task runs.
 struct GlobalScopeTimer {
 mut:
-	id               i32
-	handler          TimerHandler
 	timeout_ms       i64
 	deadline_ms      f64
 	due_time_ms      f64
-	arguments        []dom.JSValue
-	repeat           bool
 	nesting_level    u32
 	throttling_class TimerThrottlingClass = .delayed
 	clock_           ?&Timer
@@ -496,11 +495,6 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) run_timer_initialization_steps(han
 	} else {
 		scope.arm_timeout(normalized_timeout, task_steps, id, repeat, throttling_class, nesting_level)
 	}
-	mut timer := scope.active_timers_[id] or { panic('missing initialized timer') }
-	timer.handler = handler
-	timer.arguments = arguments.clone()
-	timer.nesting_level = nesting_level
-	scope.active_timers_[id] = timer
 	return id
 }
 
@@ -1067,12 +1061,14 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completio
 			clock.set_interval(i32(normalized_timeout))
 		}
 	}
+	if trace_timer_records && task_nesting != none {
+		eprintln('Vox HTML timer record bytes=${sizeof(GlobalScopeTimer)}')
+	}
 	scope.active_timers_[id] = GlobalScopeTimer{
-		id:               id
+		nesting_level:    task_nesting or { 0 }
 		timeout_ms:       normalized_timeout
 		deadline_ms:      deadline_ms
 		due_time_ms:      due_time_ms
-		repeat:           repeat
 		throttling_class: throttling_class
 		clock_:           clock
 		frozen_remaining_ms: if scope.timers_frozen_ { ?f64(due_time_ms - now_ms) } else { none }

@@ -107,3 +107,30 @@ fn test_timer_delivery_retains_queued_id_and_nesting_across_other_registrations(
 	assert observation.calls == [1.0, 7.0]
 	assert scope.active_timer_count() == 0
 }
+
+fn test_timer_tasks_keep_distinct_arguments_through_collection_and_rearming() {
+	mut scope := WindowOrWorkerGlobalScopeMixin.create(dom.Origin{}, false, false)
+	defer { scope.clear_map_of_active_timers() }
+	scope.responsible_event_loop_ = EventLoop.create(.window)
+	scope.manual_timer_clock_ = 0
+	observation := &IntervalCoalescingObservation{}
+	handler := timer_callback_handler(&dom.CallbackType{
+		call_with_arguments: fn [observation] (args []dom.JSValue) dom.JSValue {
+			mut observed := unsafe { &IntervalCoalescingObservation(observation) }
+			assert args.len == 1
+			observed.calls << args[0].number_data
+			return dom.js_undefined()
+		}
+	})
+	scope.set_timeout(handler, 10, [dom.js_number(13)])
+	interval := scope.set_interval(handler, 10, [dom.js_number(27)])
+	cancelled := scope.set_timeout(handler, 10, [dom.js_number(41)])
+	scope.clear_timeout(cancelled)
+	gc_collect()
+	scope.process_timers(10)
+	gc_collect()
+	scope.process_timers(20)
+	scope.clear_interval(interval)
+	assert observation.calls == [13.0, 27.0, 27.0]
+	assert scope.active_timer_count() == 0
+}
