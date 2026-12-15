@@ -5444,3 +5444,94 @@ passing. Differences remained 6106, 2345 and 9976 pixels on inline-node,
 ordered-list and text-decorations. Local records are in
 `docs/performance/github-libjs-20261215-0958.json`, including
 `finalpair/0-brave.failure.json` under the driver's chrome engine name.
+
+## Direct LibJS own property checks, 2026-12-15
+
+Commit `a7d12bd37` lets the installed Object.prototype.hasOwnProperty
+answer a single string or symbol argument directly from ordinary
+storage, including the array length property. A property containing
+undefined or a getter still counts. Exotic objects, key conversions,
+primitive receivers, stack pressure and native profiling retain
+the normal call path.
+
+V 0.5.3 `837e39b` compiled the focused tests with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+The three direct_has_own_test cases ran with default GC, `-gc none`
+and `-prealloc -gc none`. Five object_prototype_methods_test cases ran
+with default GC and `-gc none`. Each binary ran with
+`VOX_LIBJS_DIRECT_HAS_OWN` set to 0 and 1 under the 3 GiB runtime
+guard. Compilers, tests and guards exited zero.
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and its guard exited 1 with 99/100 passing. The existing classes.js
+difference concerns the missing uses-this-from-environment annotation.
+
+The leased 33-unit parallel production build `ee37ef1441b37808`
+used dirty build inputs `55d8831ff7bff3a9` verified at `a7d12bd37`.
+GitHub diagnostics recorded LibJS generations 1129 and 1126 with
+no JavaScriptCore context and zero native cache hits. The candidate
+had 2104 cache misses. `VOX_TRACE_HAS_OWN=1` recorded 33,830 direct
+checks and zero in the control. Three further traced pairs recorded
+32,121, 33,268 and 31,451 checks versus zero.
+
+A local document tested one present and one absent key per iteration
+and required 30,000 hits from 60,000 checks before capture. Across
+three alternating pairs the calling thread spent 241, 240 and 240
+million instructions in javascript_execution_and_bindings excluding
+nested stages versus 283, 283 and 284 million. The median fell 15.2%
+for this instrumented loop. Each launch executed LibJS generation 19
+with zero cache hits and no JavaScriptCore context. Browser, driver
+and guard exits were zero.
+
+Seven unprofiled alternating pairs used
+`tools/measure_load_parallelism.py --js-engine libjs --windowed
+--screenshot-scale 2 --repeat 7 --control-env VOX_LIBJS_DIRECT_HAS_OWN=0`
+from fresh launch through PNG, direct checks first on odd pairs.
+Both browser comparisons used private profiles and HTTP caches,
+retained OS caches, 1024×768, 33 populated rows and Sponsor readiness.
+Hash checks covered tools, executables, libraries, references, archive
+manifest `d420582bd13144bc` and 161 unique resource bodies.
+
+| Own property | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 4960, 4351, 5206, 4313, 4629, 4818, 4682 | 32236966595, 31544973182, 32493036936, 31552827396, 32198315428, 32846626149, 31618168901 |
+| Control | 4825, 4993, 4690, 4187, 4445, 4743, 4392 | 32878328034, 32467770385, 32527523775, 31103791864, 31653811733, 32424604119, 31908222334 |
+
+Median time was 4682 vs 4690 ms. Direct checks lost every time pair
+except pair 2. Median observed instructions were 32,198,315,428 vs
+32,424,604,119 with regressions in pairs 4–6. Median peak footprint
+was 973 vs 971 MiB. All 14 PNGs matched each other (`f8113a9e15ab444a`)
+and all eight diagnostic images matched their pixels. Browser, driver
+and guard exits were zero. Request counts varied from 159 to 162 and
+load from 95.0 to 106.3 on 18 CPUs. These results support a local
+saving but leave the effect on page time unresolved.
+
+The 1× comparison attempted seven alternating pairs via
+`tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+with Brave `a60f555df42e93cd`, Vox first and one second of settling.
+Launch through PNG includes audit and exit for Vox. Brave ends at CDP
+PNG delivery before audit and shutdown. Sampled process-tree counts
+are lower bounds and omit outside services.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5483 | 31586487519 | 0 |
+| Brave | 2958 | 21115346873 | 1 |
+
+Brave's teardown watchdog expired after the first capture. Brave
+exited 2, Vox exited zero and the driver and guard exited 1.
+Load was 114.2 before Vox and absent from the Brave failure record.
+Both content audits passed, but Vox and Brave differed from their
+unchanged references by 62,776 and 76,857 pixels respectively.
+The single observed instruction ratio was 1.496 without a Vox upper
+bound. This failed attempt was retained without retry. It cannot
+establish a speed advantage.
+
+Live GitHub ran LibJS generation 1029 with 81 modules, zero native
+cache hits, no JavaScriptCore context and zero reported errors.
+The audit found 35 rows, 58 commit links, latest commit and README.
+Browser and guard exited zero. Smoke and guard exited 1 with 8/11
+passing. Differences remained 6106, 2345 and 9976 pixels on inline-node,
+ordered-list and text-decorations. The local record
+`docs/performance/github-libjs-20261215-1021.json` includes the
+Brave failure and all completed measurements.
