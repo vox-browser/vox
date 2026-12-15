@@ -333,8 +333,9 @@ fn browser_ui_key(event ui.KeyEvent) {
 }
 
 fn browser_ui_scroll(_ f64, y f64, dx f64, dy f64) bool {
-	if y < 0 || y >= tab_strip_height || address_bar_owner.app == unsafe { nil } { return false }
+	if address_bar_owner.app == unsafe { nil } { return false }
 	mut app := address_bar_owner.app.active_browser_tab()
+	if y < 0 || y >= browser_chrome_layout(app.browser_chrome.width).tab_height { return false }
 	if app.browser_ui().popup != none || app.browser_ui().tab_title_editor != none { return false }
 	delta := if math.abs(dx) > math.abs(dy) { dx } else { dy }
 	if math.abs(delta) > 0.5 {

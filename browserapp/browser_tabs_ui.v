@@ -68,9 +68,10 @@ fn (app &BrowserApp) browser_tab_strip(chrome BrowserChromeState) ui.Element {
 	$if windows {
 		area := browserui.windows_drag_area(chrome.width, new_x)
 		maximized := browserwindow.update_frame(area.x, area.x + area.width, area.height, chrome.width)
-		return browserui.tab_strip(chrome.width, tabs, new_x, windows_style: true, maximized: maximized)
+		return browserui.tab_strip(chrome.width, tabs, new_x, windows_style: true, maximized: maximized,
+			compact: browser_chrome_layout(chrome.width).compact)
 	}
-	return browserui.tab_strip(f64(chrome.width), tabs, new_x)
+	return browserui.tab_strip(f64(chrome.width), tabs, new_x, compact: browser_chrome_layout(chrome.width).compact)
 }
 
 fn (app &BrowserApp) browser_tab_icon_path(index int, chrome BrowserChromeState) string {

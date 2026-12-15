@@ -19,8 +19,17 @@ pub:
 }
 
 pub fn status_bar(frame ui.Rect, footer string, memory string, options StatusBarOptions) ui.Element {
-	footer_width := if frame.width > 304 { frame.width - 304 } else { 0.0 }
-	compilation_label_width := if options.javascript_compilation != none && footer_width >= 140 {
+	// A compact window keeps the footer only. The build time and memory
+	// readouts would crowd a phone-width bar into unreadable fragments.
+	compact := is_compact_width(frame.width)
+	footer_width := if compact {
+		frame.width - 24
+	} else if frame.width > 304 {
+		frame.width - 304
+	} else {
+		0.0
+	}
+	compilation_label_width := if options.javascript_compilation != none && !compact && footer_width >= 140 {
 		140.0
 	} else {
 		0.0
@@ -28,16 +37,18 @@ pub fn status_bar(frame ui.Rect, footer string, memory string, options StatusBar
 	mut children := [
 		ui.label('footer', footer, ui.rect(12, 0, footer_width - compilation_label_width, frame.height),
 			ui.TextStyle{ color: 0x555555, size: 12 }),
-		ui.Element{
+	]
+	if !compact {
+		children << ui.Element{
 			...ui.label('build-time', build_time_label,
 				ui.rect(frame.width - 280, 0, 128, frame.height),
 				ui.TextStyle{ color: 0x555555, size: 12, align: .right })
 			tooltip: tr('status.build-time')
 			accessibility_label: tr('status.build-time')
-		},
-		ui.label('memory', memory, ui.rect(frame.width - 140, 0, 128, frame.height),
-			ui.TextStyle{ color: 0x555555, size: 12, align: .right }),
-	]
+		}
+		children << ui.label('memory', memory, ui.rect(frame.width - 140, 0, 128, frame.height),
+			ui.TextStyle{ color: 0x555555, size: 12, align: .right })
+	}
 	if percent := options.javascript_compilation {
 		progress := ui.linear_progress(ui.LinearProgressConfig{
 			id: 'js-compilation-progress'

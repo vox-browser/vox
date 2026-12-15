@@ -21,11 +21,12 @@ fn (mut app BrowserApp) handle_browser_tab_drag(event &gg.Event, width int) bool
 // UI2 has already picked the visible surface. Overlapping shoulders must keep
 // that tab identity instead of inferring a neighboring slot from the x position.
 fn (mut app BrowserApp) handle_browser_tab_drag_target(event &gg.Event, width int, pressed_index int) bool {
+	tab_height := browser_chrome_layout(width).tab_height
 	if event.typ == .mouse_down && event.mouse_button == .left && app.tabs != unsafe { nil } {
 		app.tabs.drag = none
 	}
 	if event.typ == .mouse_down && event.mouse_button == .left
-		&& event.mouse_y >= 0 && event.mouse_y < tab_strip_height {
+		&& event.mouse_y >= 0 && event.mouse_y < tab_height {
 		app.initialize_browser_tabs()
 		first, end := browser_visible_tabs(width, app.browser_tab_count(), app.browser_selected_tab())
 		tab_width := browser_tab_width(width, end - first)
@@ -81,9 +82,9 @@ fn (mut app BrowserApp) handle_browser_tab_drag_target(event &gg.Event, width in
 	app.tabs.drag = drag
 	if event.typ == .mouse_up {
 		app.tabs.drag = none
-		if drag.moving && event.mouse_y >= tab_strip_height + 24 {
+		if drag.moving && event.mouse_y >= tab_height + 24 {
 			app.activate_tab_chrome('tab-detach:${app.browser_drag_tab_index(drag)}')
-		} else if drag.moving && event.mouse_y >= 0 && event.mouse_y < tab_strip_height {
+		} else if drag.moving && event.mouse_y >= 0 && event.mouse_y < tab_height {
 			from := app.browser_drag_tab_index(drag)
 			app.activate_tab_chrome('tab-move:${from}:${drag.target}')
 			if app.process_tabs() { app.activate_tab_chrome('tab-select:${drag.target}') }
