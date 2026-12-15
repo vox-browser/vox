@@ -148,3 +148,37 @@ fn test_woff2_table_decode_requires_exact_length_and_complete_stream() {
 		assert false, 'accepted truncated stream'
 	}
 }
+
+fn test_woff2_checksum_handles_unaligned_words_overflow_and_all_tail_lengths() {
+	data := []u8{len: 265, init: u8(index * 97 + 231)}
+	for offset in 0 .. 4 {
+		for size in 0 .. 261 {
+			bytes := data[offset..offset + size]
+			mut expected := u32(0)
+			for i, value in bytes {
+				expected += u32(value) << (24 - (i % 4) * 8)
+			}
+			assert woff2_compute_ulong_sum(bytes) == expected
+		}
+	}
+}
+
+fn test_woff2_reused_glyph_buffer_keeps_output_and_current_bounds() {
+	mut scratch := []u8{}
+	mut out := Woff2Out{}
+	for size in [128, 16, 65, 256, 12] {
+		mut buf := woff2_glyph_buffer(mut scratch, size)
+		assert buf.len == size
+		for i in 0 .. size {
+			buf[i] = u8(size + i)
+		}
+		out.write(buf) or { panic('write failed') }
+	}
+	mut offset := 0
+	for size in [128, 16, 65, 256, 12] {
+		for i in 0 .. size {
+			assert out.data[offset + i] == u8(size + i)
+		}
+		offset += size
+	}
+}
