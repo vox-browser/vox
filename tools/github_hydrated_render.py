@@ -143,6 +143,24 @@ def trial_profile(output):
                 time.sleep(0.05 * (2 ** attempt))
 
 
+def capture_brave(options, prefix):
+    try:
+        return measurement.run_chrome(options, prefix, MacCounters(), AuditCDP)
+    except measurement.ChromeShutdownError as error:
+        # A completed capture still has diagnostic value. Retain this exact
+        # failed attempt and continue the schedule without retrying it.
+        row = json.loads(error.receipt.read_text())
+        if (row['exit'] != 2 or row['shutdown_forced'] or row['valid'] is not False
+                or 'Teardown watchdog expired' not in Path(str(prefix) + '.log').read_text(errors='replace')):
+            raise
+        return dict(row, shutdown_failure=str(error), failure_receipt=str(error.receipt))
+
+
+def clean_exits(records):
+    return all(type(r.get('exit')) is int and r['exit'] == 0 and not r.get('shutdown_forced')
+               and r.get('valid', True) is True for r in records)
+
+
 def run(args):
     args.archive, args.output = args.archive.resolve(), args.output.resolve()
     manifest = load_archive(args.archive)
@@ -211,7 +229,7 @@ def run(args):
                                 chrome_extra_arg=[f'--window-position={x},{y}', '--window-size=1024,900',
                                     '--proxy-server=' + replay.ready['proxy'].replace('socks5h://', 'socks5://'),
                                     '--ignore-certificate-errors-spki-list=' + certificate_spki(replay.ready['ca'])])
-                            row = measurement.run_chrome(options, prefix, MacCounters(), AuditCDP)
+                            row = capture_brave(options, prefix)
                             audit = row['document_audit']
                         row.update(pair=pair, engine=engine, host_before=host,
                                    host_after=dict(load=os.getloadavg(), unix=time.time()))
@@ -225,7 +243,7 @@ def run(args):
                         except (ValueError, RuntimeError) as error:
                             row['validation_error'] = str(error)
                         (args.output / 'records.json').write_text(json.dumps(records, indent=2))
-                        print(json.dumps(dict(pair=pair, engine=engine, instructions=row['instructions'],
+                        print(json.dumps(dict(pair=pair, engine=engine, exit=row['exit'], instructions=row['instructions'],
                             milliseconds=row['process_launch_to_capture_observed_ms'],
                             validation_error=row.get('validation_error'))), flush=True)
             if any(digest(Path(p)) != value for p, value in pins.items()):
@@ -241,7 +259,8 @@ def run(args):
             replay_clock=manifest.get('replay_clock'), median_ms={k: statistics.median(v) for k, v in times.items()},
             conservative_time_ratio=max(times['vox']) / min(times['brave']),
             all_content_and_pixels_valid=valid,
-            passed=valid and args.repeat >= 7 and max(times['vox']) <= min(times['brave']),
+            all_exits_clean=clean_exits(records),
+            passed=valid and clean_exits(records) and args.repeat >= 7 and max(times['vox']) <= min(times['brave']),
             scope=__doc__, policy='Fresh private profiles and HTTP caches; OS caches retained; author scripts enabled; exact retained text and per-engine PNGs. Vox endpoint includes audit/teardown; Brave endpoint is CDP PNG delivery, before audit/teardown. Process-tree instruction counts are lower bounds and exclude GPU/external services.')
         (args.output / 'summary.json').write_text(json.dumps(summary, indent=2))
         return 0 if summary['passed'] else 1

@@ -1,5 +1,6 @@
 import copy
 import errno
+import json
 import shutil
 import tempfile
 from unittest.mock import patch
@@ -23,6 +24,38 @@ def audit():
 
 
 class HydratedRenderTests(unittest.TestCase):
+    def test_completed_watchdog_capture_is_retained_once_and_disqualifies_the_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory) / '0-brave'
+            receipt = prefix.with_suffix('.failure-123.json')
+            row = dict(exit=2, valid=False, shutdown_forced=False, instructions=123,
+                       document_audit=audit(), pixels=dict(exact=True))
+            receipt.write_text(json.dumps(row))
+            prefix.with_suffix('.log').write_text('Teardown watchdog expired')
+            with patch.object(render, 'MacCounters'), patch.object(
+                    measurement, 'run_chrome', side_effect=measurement.ChromeShutdownError(row, receipt)) as run:
+                captured = render.capture_brave(None, prefix)
+                run.assert_called_once()
+            self.assertEqual(captured['instructions'], 123)
+            self.assertEqual(captured['document_audit'], audit())
+            self.assertEqual(captured['failure_receipt'], str(receipt))
+            self.assertFalse(render.clean_exits([dict(exit=0), captured]))
+            self.assertTrue(render.clean_exits([dict(exit=0), dict(exit=0, shutdown_forced=False)]))
+
+    def test_forced_crashed_or_unidentified_shutdown_still_stops_collection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory) / '0-brave'
+            receipt = prefix.with_suffix('.failure.json')
+            for code, forced, log in [(2, True, 'Teardown watchdog expired'),
+                                      (-11, False, 'Teardown watchdog expired'), (2, False, '')]:
+                row = dict(exit=code, valid=False, shutdown_forced=forced)
+                receipt.write_text(json.dumps(row))
+                prefix.with_suffix('.log').write_text(log)
+                with patch.object(render, 'MacCounters'), patch.object(
+                        measurement, 'run_chrome', side_effect=measurement.ChromeShutdownError(row, receipt)):
+                    with self.assertRaises(measurement.ChromeShutdownError):
+                        render.capture_brave(None, prefix)
+
     def test_late_cache_write_retries_cleanup_only(self):
         remove = shutil.rmtree
         captures = []

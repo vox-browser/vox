@@ -284,6 +284,15 @@ def prepare_chrome_shutdown(client, report):
         report["shutdown_cleanup_errors"]["Page.navigate"] = str(error)
 
 
+class ChromeShutdownError(RuntimeError):
+    """The browser failed to exit cleanly after the capture was saved."""
+
+    def __init__(self, report, receipt):
+        self.receipt = receipt
+        super().__init__(f"Chrome capture shutdown failed (exit {report['exit']}, "
+                         f"forced={report['shutdown_forced']}); retained counters in {receipt}")
+
+
 def finish_chrome_capture(client, process, report, prefix, timeout=30):
     """Verify shutdown after freezing counters at the screenshot response.
 
@@ -322,8 +331,7 @@ def finish_chrome_capture(client, process, report, prefix, timeout=30):
             failure = Path(str(prefix) + f".failure-{time.time_ns()}.json")
         with failure.open("x") as destination:
             destination.write(json.dumps(dict(report, valid=False), indent=2) + "\n")
-        raise RuntimeError(f"Chrome capture shutdown failed (exit {report['exit']}, "
-                           f"forced={report['shutdown_forced']}); retained counters in {failure}")
+        raise ChromeShutdownError(report, failure)
 
 
 def crop_document_viewport(window, screenshot, width, height):
