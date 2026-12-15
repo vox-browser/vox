@@ -3,6 +3,11 @@
 // LibRegex/Rust/src/vm.rs: anchored/search/bulk execution with scratch reuse.
 module libjs
 
+import os
+
+const direct_sticky_unit = os.getenv('VOX_LIBJS_DIRECT_STICKY_UNIT') != '0'
+const trace_sticky_unit = os.getenv('VOX_LIBJS_TRACE_STICKY_UNIT') == '1'
+
 fn regex_execution_candidate(program RegexProgram, input RegexInput, hints RegexPatternHints, start uint) ?uint {
 	if !program.unicode {
 		if hint := hints.start_position_hint {
@@ -60,6 +65,22 @@ pub fn regex_execute_into_with_scratch(program &RegexProgram, input RegexInput, 
 pub fn regex_execute_anchored_into_with_scratch(program &RegexProgram, input RegexInput, start uint, hints RegexPatternHints, mut output []i32, mut scratch RegexVmScratch) RegexVmResult {
 	if regex_fails_trailing_literal_hint(input, hints) || regex_fails_required_literal_hint(input, start, hints) {
 		return .no_match
+	}
+	// A single unquantified scan consumes exactly one code unit outside
+	// Unicode mode. Sticky matching must never search past the given start.
+	if direct_sticky_unit && !program.unicode && program.capture_count == 0 {
+		if scan := hints.simple_scan {
+			if scan !is RegexGreedyLoop {
+				if trace_sticky_unit { eprintln('VOX_STICKY_UNIT direct') }
+				if start >= input.len() || !regex_match_simple_scan(scan, u32(input.code_unit(start))) {
+					return .no_match
+				}
+				// Match the VM's partial capture copy for short output buffers.
+				if output.len > 0 { output[0] = i32(start) }
+				if output.len > 1 { output[1] = i32(start + 1) }
+				return .match
+			}
+		}
 	}
 	mut vm := regex_vm_state(program, input, start, mut scratch)
 	result := vm.run()
