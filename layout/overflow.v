@@ -16,6 +16,8 @@ const overflow_alignment_diagnostics = os.getenv('VOX_OVERFLOW_ALIGNMENT_DIAGNOS
 __global overflow_alignment_reported dom.UniqueNodeID
 
 // Translation of LayoutState.cpp's scrollable-overflow commit pass.
+const repeat_overflow_geometry = os.getenv('VOX_REPEAT_OVERFLOW_GEOMETRY') == '1'
+const trace_overflow_geometry = os.getenv('VOX_TRACE_OVERFLOW_GEOMETRY') == '1'
 const hash_overflow_boxes = os.getenv('VOX_HASH_OVERFLOW_BOXES') == '1'
 const overflow_index_diagnostics = os.getenv('VOX_OVERFLOW_INDEX_DIAGNOSTICS') == '1'
 
@@ -97,24 +99,41 @@ fn collect_contained_layout_boxes(node &Node, state &LayoutState, mut boxes Cont
 
 fn measure_scrollable_overflow_for_subtree(mut state LayoutState, node &Node, contained_boxes &ContainedLayoutBoxes) {
 	if node.is_box() {
-		measure_scrollable_overflow(mut state, node, contained_boxes)
+		measure_scrollable_overflow(mut state, node, contained_boxes, unsafe { nil })
 	}
 	for child in node.children() {
 		measure_scrollable_overflow_for_subtree(mut state, child, contained_boxes)
 	}
 }
 
-fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes &ContainedLayoutBoxes) css.CSSPixelRect {
-	styled := box.as_node_with_style() or { return css.CSSPixelRect{} }
-	used := state.try_get(styled) or { return css.CSSPixelRect{} }
+// A child's border and its descendant overflow use the same origin.
+// This record is borrowed only during the synchronous recursive call.
+struct OverflowGeometry {
+	styled   &NodeWithStyle
+	used     &UsedValues
+	position css.CSSPixelPoint
+}
+
+fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes &ContainedLayoutBoxes,
+	geometry &OverflowGeometry) css.CSSPixelRect {
+	styled := if geometry != unsafe { nil } { geometry.styled } else {
+		box.as_node_with_style() or { return css.CSSPixelRect{} }
+	}
+	used := if geometry != unsafe { nil } { geometry.used } else {
+		state.try_get(styled) or { return css.CSSPixelRect{} }
+	}
 	if existing := used.scrollable_overflow_rect() {
 		return existing
 	}
 	if used.svg_rendering_disabled() {
 		return css.CSSPixelRect{}
 	}
-
-	position := layout_offset_in_svg_user_space(box, state, used)
+	position := if geometry != unsafe { nil } {
+		if trace_overflow_geometry { eprintln('Vox reused overflow geometry') }
+		geometry.position
+	} else {
+		layout_offset_in_svg_user_space(box, state, used)
+	}
 	content_box := css.CSSPixelRect{
 		x: position.x()
 		y: position.y()
@@ -180,15 +199,16 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 			if child.is_fixed_position() {
 				continue
 			}
-			if child_styled := child.as_node_with_style() {
-				if child_used := state.try_get(child_styled) {
-					if child_used.is_invisible_for_line_clamp() {
-						continue
-					}
-				}
+			child_styled := child.as_node_with_style() or { continue }
+			child_used := state.try_get(child_styled) or { continue }
+			if child_used.is_invisible_for_line_clamp() { continue }
+			child_geometry := OverflowGeometry{
+				styled: child_styled
+				used: child_used
+				position: layout_offset_in_svg_user_space(child, state, child_used)
 			}
-			raw_child_rect := overflow_box_border_rect(child, state) or { continue }
-			affine := overflow_rect_transform(child, state)
+			raw_child_rect := overflow_box_border_rect(child_used, child_geometry.position)
+			affine := overflow_rect_transform(child, state, child_used, child_geometry.position)
 			child_rect := if transform := affine {
 				overflow_transformed_rect(raw_child_rect, transform)
 			} else {
@@ -207,26 +227,22 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 			// Alignment bounds use the normal-flow margin box, before relative
 			// positioning, and remain relevant outside the reachable scroll area.
 			if need_alignment_bounds && !child.is_absolutely_positioned() {
-				if child_style := child.as_node_with_style() {
-					if child_used := state.try_get(child_style) {
-						dx := if child.computed_values().position() == .relative { child_used.inset_left } else { CSSPixels.new(0) }
-						dy := if child.computed_values().position() == .relative { child_used.inset_top } else { CSSPixels.new(0) }
-						// Normal block width balancing may put overconstraint into
-						// the used end margin. Overflow retains the authored margin.
-						basis := if box.computed_values().writing_mode() == .horizontal_tb { used.content_width() } else { used.content_height() }
-						edges := child.computed_values().resolved_box_model_edges(basis.to_double())
-						left_margin := if property_is_auto(child.computed_values(),.margin_left) { child_used.margin_left } else { edges.margin_left }
-						right_margin := if property_is_auto(child.computed_values(),.margin_right) { child_used.margin_right } else { edges.margin_right }
-      bottom_margin := child_used.collapsed_flow_margin_bottom() or { child_used.margin_bottom }
-						bounds := css.CSSPixelRect{
-							x:raw_child_rect.x.minus(dx).minus(left_margin)
-							y:raw_child_rect.y.minus(dy).minus(child_used.margin_top)
-							width:raw_child_rect.width.plus(left_margin).plus(right_margin)
-							height:raw_child_rect.height.plus(child_used.margin_top).plus(bottom_margin)
-						}
-						in_flow_and_floated_content_bounds = overflow_rect_united(in_flow_and_floated_content_bounds,bounds)
-					}
+				dx := if child.computed_values().position() == .relative { child_used.inset_left } else { CSSPixels.new(0) }
+				dy := if child.computed_values().position() == .relative { child_used.inset_top } else { CSSPixels.new(0) }
+				// Normal block width balancing may put overconstraint into
+				// the used end margin. Overflow retains the authored margin.
+				basis := if box.computed_values().writing_mode() == .horizontal_tb { used.content_width() } else { used.content_height() }
+				edges := child.computed_values().resolved_box_model_edges(basis.to_double())
+				left_margin := if property_is_auto(child.computed_values(),.margin_left) { child_used.margin_left } else { edges.margin_left }
+				right_margin := if property_is_auto(child.computed_values(),.margin_right) { child_used.margin_right } else { edges.margin_right }
+				bottom_margin := child_used.collapsed_flow_margin_bottom() or { child_used.margin_bottom }
+				bounds := css.CSSPixelRect{
+					x:raw_child_rect.x.minus(dx).minus(left_margin)
+					y:raw_child_rect.y.minus(dy).minus(child_used.margin_top)
+					width:raw_child_rect.width.plus(left_margin).plus(right_margin)
+					height:raw_child_rect.height.plus(child_used.margin_top).plus(bottom_margin)
 				}
+				in_flow_and_floated_content_bounds = overflow_rect_united(in_flow_and_floated_content_bounds,bounds)
 			}
 			// A box wholly past the scroll origin in either axis is outside the
 			// reachable overflow region. Its unshifted normal-flow alignment bounds
@@ -241,7 +257,8 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 			}
 			if child.computed_values().overflow_x() == .visible
 				|| child.computed_values().overflow_y() == .visible {
-				mut child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes)
+				mut child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes,
+					if repeat_overflow_geometry { unsafe { nil } } else { &child_geometry })
 				if transform := affine {
 					child_overflow = overflow_transformed_rect(child_overflow, transform)
 				}
@@ -389,10 +406,7 @@ fn padding_inflated_scrollable_overflow(content_box css.CSSPixelRect, padding_bo
 	}
 }
 
-fn overflow_box_border_rect(node &Node, state &LayoutState) ?css.CSSPixelRect {
-	styled := node.as_node_with_style() or { return none }
-	used := state.try_get(styled) or { return none }
-	position := layout_offset_in_svg_user_space(node, state, used)
+fn overflow_box_border_rect(used &UsedValues, position css.CSSPixelPoint) css.CSSPixelRect {
 	border_left := used.border_left_collapsed()
 	border_right := used.border_right_collapsed()
 	border_top := used.border_top_collapsed()
@@ -453,14 +467,11 @@ fn overflow_rect_united_vertically(a css.CSSPixelRect, b css.CSSPixelRect) css.C
 	}
 }
 
-fn overflow_rect_transform(node &Node, state &LayoutState) ?[6]f64 {
+fn overflow_rect_transform(node &Node, state &LayoutState, used &UsedValues, position css.CSSPixelPoint) ?[6]f64 {
 	computed := node.computed_values()
 	if computed_transform_is_none(computed) || !node.is_transformable() {
 		return none
 	}
-	styled := node.as_node_with_style() or { return none }
-	used := state.try_get(styled) or { return none }
-	position := layout_offset_in_svg_user_space(node, state, used)
 	reference := paintable_box_transform_reference_box(node, computed, used, position, state)
 	matrix := resolved_computed_transform_4x4_matrix(computed, reference.x, reference.y,
 		reference.width, reference.height)

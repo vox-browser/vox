@@ -73,3 +73,18 @@ fn test_overflow_index_preserves_interleaved_containing_block_order() {
 		}
 	}
 }
+
+fn test_nested_overflow_uses_child_origin_before_transforming_descendants() {
+	mut document := html.parse_document('<!doctype html><style>
+		body{margin:0}
+		#outer{width:100px;height:60px;overflow:auto}
+		#middle{margin-left:15px;width:40px;transform:translateX(20px)}
+		#inner{width:130px;height:10px}
+	</style><div id="outer"><div id="middle"><div id="inner"></div></div></div>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	outer := document.get_element_by_id('outer')?.paintable_box()?
+	middle := document.get_element_by_id('middle')?.paintable_box()?
+	assert middle.scrollable_overflow_rect()?.width_ == 130
+	assert outer.scrollable_overflow_rect()?.width_ == 165
+}
