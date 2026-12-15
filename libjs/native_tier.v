@@ -171,6 +171,7 @@ pub mut:
 	native_shaped_property_stores u64
 	interpreted_shaped_property_stores u64
 	reserved_literal_indices u64
+	reserved_literal_properties u64
 	native_literal_definition_steps u64
 	native_literal_allocation_steps u64
 	interpreted_literal_allocation_steps u64
