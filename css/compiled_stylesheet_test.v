@@ -843,3 +843,23 @@ fn test_compiled_names_share_only_identical_spellings() {
 	assert voidptr(empty.str) == voidptr(again.str)
 	assert writer.bytes[..20] == '\x00\x00\x00\x00\x00\x00\x00\x00div\x00\x00\x00\x00\x00DIV\x00'.bytes()
 }
+
+fn test_compiled_stylesheet_directories_recover_after_removal_and_reject_files() {
+	folder := compiled_test_folder('directories')
+	defer { os.rmdir_all(folder) or {} }
+	root := os.join_path(folder, 'nested', 'compiled-css')
+	first := os.join_path(root, 'ab')
+	second := os.join_path(root, 'cd')
+	ensure_compiled_stylesheet_directory(first)!
+	ensure_compiled_stylesheet_directory(second)!
+	ensure_compiled_stylesheet_directory(first)!
+	assert os.is_dir(first) && os.is_dir(second)
+	os.rmdir_all(root)!
+	ensure_compiled_stylesheet_directory(second)!
+	assert os.is_dir(second)
+	os.write_file(first, 'keep')!
+	mut rejected := false
+	ensure_compiled_stylesheet_directory(first) or { rejected = true }
+	assert rejected
+	assert os.read_file(first)! == 'keep'
+}
