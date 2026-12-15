@@ -133,6 +133,6 @@ fn test_box_changes_renumber_surviving_list_items_and_adoption_clears_cache() {
 	mut destination := html.parse_document('<!doctype html><body></body>')
 	defer { destination.finalize() }
 	destination.adopt_node(next.as_node())
-	assert next.ordinal_generation_ == 0
+	assert next.ordinal_value_ == none
 	assert next.ordinal_value() == 1
 }
