@@ -1786,7 +1786,7 @@ fn pseudo_class_rule_matches_element(style_computer &StyleComputer, element &dom
 fn pseudo_class_matches_different_rule_set_after_state_change(document &dom.Document, pseudo_class dom.PseudoClass, new_node ?&dom.Node, element &dom.Element, rules &RuleCache, style_computer &StyleComputer, before_cache &HasResultCache, after_cache &HasResultCache, mut contexts PseudoClassInvalidationContexts) bool {
 	abstract_element := dom.AbstractElement.new(element, none)
 	old_node := document.pseudo_class_state_node(pseudo_class)
-	mut iterator := rule_bucket_iterator(rules, abstract_element)
+	mut iterator := rule_match_iterator(rules, abstract_element)
 	for {
 		bucket := iterator.next() or { break }
 		for rule in bucket {
