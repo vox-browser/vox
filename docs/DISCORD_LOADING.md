@@ -5239,3 +5239,67 @@ passed in both modes with VOX_ARENA_POISON=1. Guarded Python 3.11
 with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## HTML presentation hint dispatch, December 15
+
+Commit `e7e7c6831` uses the DOM's lowercase name and skips unrelated
+hint rules for common text elements. VOX_RETAIN_GENERAL_HTML_HINTS=1
+restores lowercasing and the general scan. In each separate diagnostic
+VOX_TRACE_HTML_HINTS=1 counted 1057 alignment paths and 667 empty paths
+in direct mode and neither in general mode. In 256 focused lookups per
+tag, arena usage fell from 1024 bytes for div and 1280 for span to zero
+for both. This is the reason for keeping the change.
+
+Parallel production receipt `20261215-122229-bc6fe4c7`, initial head
+`be03cf0a5`, dirty verified head `82faa163b`, build inputs
+`c39755665654e5903630768e0680549d515b1a4f34b3e3e938c53396829272b9`,
+Vox `7502ebc2e453a588b802024c8b49837c0deb9987694b7fc52ce8602b219029f6`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Inputs matched before and after each launch. Fresh
+processes, profiles and browser caches, retained OS caches, offline
+SOCKS sink, author JavaScript off, 1280×800 document at 1×. A alternated
+general and direct, then direct and Chrome. B reversed both starting
+orders. One-minute load on 18 CPUs during timing ranged 100.19–133.82
+in A and 142.15–173.61 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A general style construction instructions | 4804736337, 4775275642 | 4790005989.5 |
+| A direct style construction instructions | 4773938712, 4759774282 | 4766856497.0 |
+| A general capture instructions | 13885078348, 13795188925 | 13840133636.5 |
+| A direct capture instructions | 13824275518, 13867234173 | 13845754845.5 |
+| A general hint test ms | 5054, 5209, 4380, 4632, 4869, 4544 | 4750.5 |
+| A direct hint test ms | 4503, 4869, 4269, 5298, 4504, 4293 | 4503.5 |
+| A Chrome browser test ms | 4513, 2921, 4890, 3056 | 3784.5 |
+| A direct browser test ms | 4233, 5267, 4819, 6372 | 5043.0 |
+| B general style construction instructions | 4799902005, 4754366297 | 4777134151.0 |
+| B direct style construction instructions | 4810472286, 4854029774 | 4832251030.0 |
+| B general capture instructions | 13990177384, 13849355979 | 13919766681.5 |
+| B direct capture instructions | 13798951953, 13934137606 | 13866544779.5 |
+| B general hint test ms | 6130, 6021, 5464, 5081, 5435, 5741 | 5602.5 |
+| B direct hint test ms | 5131, 6547, 5874, 5084, 4860, 6428 | 5502.5 |
+| B Chrome browser test ms | 4962, 4478, 4441, 2826 | 4459.5 |
+| B direct browser test ms | 5604, 5705, 5380, 5437 | 5520.5 |
+
+Profiles recorded 9046 style construction calls each. Median style
+instructions rose 0.10% and capture instructions fell 0.15%. Each metric
+improved in two of four pairs. Unprofiled launch through PNG write took
+4976.5 ms median versus 5145 ms general. Direct won 7/12 pairs with a
+median paired saving of 181 ms, ranging from 999 ms faster to 687 ms
+slower. The variation under load leaves the end-to-end gain uncertain.
+
+Chrome for Testing 159.0.8154.6 won 6/8 pairs at 4459.5 ms median
+versus 5408.5 ms for Vox. Chrome reported 723 sheets and 20 message
+bodies throughout with four distinct PNGs per group. All 44 Vox crops
+matched the Vox reference. Browser, driver and guard exits were zero.
+This measures only the frozen chat.
+
+Guarded staged V compiled css/html_hint_dispatch_test.v with
+-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap
+-cc clang -o Build/dsc1212/current_test. Separate guarded execution
+passed in both modes with VOX_ARENA_POISON=1. Guarded Python 3.11
+with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
