@@ -4688,3 +4688,72 @@ arbitrary_substitution_presence then had passing results for each
 parser setting. Python 3.11 with tools and temporary Pillow on PYTHONPATH
 passed all 325 tests via -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py. Final test and guard exits were zero.
+
+## Local stylesheet reader concurrency, December 15
+
+On the preceding nested-variable build, a separate thread profile
+recorded 6,352 million instructions in style update and 1,809 million
+in layout. Three separate macOS sample runs (2 seconds at 1 ms, started
+280 ms after launch) recorded 30 samples in file opens under
+read_sized_local_sheet. All four diagnostic crops matched the existing
+reference. The profile, samples, browsers and guards exited zero.
+
+Commit `123a6df6b` uses six readers for local batches of 288–384 requests
+on macOS preallocation builds with at least 12 logical CPUs. Smaller
+batches keep their previous scheduling. The batch size, 64 KiB file
+limit, synchronous fallback and installation order are unchanged.
+VOX_RETAIN_THREE_SHEET_READERS=1 selected the three-reader control.
+
+After two superseded builds, parallel production receipt
+`20261215-090232-56fb949a` recorded dirty verified head `16f530eb8`,
+inputs `574c58d077046f0b2ed92d99bbb833792e32c5c4e703ae7259f5d7760a002fa7`,
+Vox `bf0aa5b0f5aa354a5c4646404a19b220a9bd7924ed46cd3732a762d21157adba`.
+Libraries, Chrome, export, HTML and RGBA hashes match the oversized
+cache copy section. Guarded Python called prepare, identity and capture
+in tools/measure_discord_chat.py under the canonical bundle lease,
+verifying hashes around every trial. Fresh processes, profiles and
+browser caches, retained OS caches, offline SOCKS sink, JavaScript off,
+1280×800 at 1×. A alternated starting with three readers against six
+and Vox against Chrome. B reversed both. One-minute load on 18 CPUs
+ranged 45.64–84.21 in A and 64.90–77.67 in B.
+
+Read times sum four batches per VOX_TRACE_LOCAL_SHEET_READS=1 launch,
+including worker startup, synchronous fallbacks, joins and copying.
+All 24 diagnostics verified the requested reader counts, 1,440 worker
+responses and one snapshot reuse of 722 sheets. Launch through PNG
+write timings exclude diagnostics.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A three read µs | 36274, 34224, 33559, 47383, 42562, 67266 | 39418.0 |
+| A six read µs | 32892, 29288, 23756, 31130, 35779, 28755 | 30209.0 |
+| A three reader comparison ms | 1763, 1733, 1795, 1630, 1425, 1514, 1554, 1617, 1564, 1462, 1348, 1424 | 1559.0 |
+| A six reader comparison ms | 1600, 1596, 1532, 1634, 1411, 1635, 1504, 1660, 1621, 1294, 1317, 1216 | 1564.0 |
+| A Chrome browser comparison ms | 1837, 1116, 1207, 1145, 1283, 1567, 1213, 1548 | 1248.0 |
+| A six browser comparison ms | 1623, 1593, 1351, 1565, 1516, 1476, 1466, 1587 | 1540.5 |
+| B three read µs | 47658, 46029, 39785, 35511, 35978, 38535 | 39160.0 |
+| B six read µs | 29605, 42576, 31698, 35278, 35203, 24973 | 33450.5 |
+| B three reader comparison ms | 1440, 1667, 1554, 1733, 1661, 1535, 1449, 1943, 1417, 1570, 1573, 1695 | 1571.5 |
+| B six reader comparison ms | 1478, 1465, 2013, 1531, 1750, 1619, 1453, 2469, 1857, 1466, 1554, 1643 | 1586.5 |
+| B Chrome browser comparison ms | 1256, 1524, 1654, 1486, 1389, 1279, 1457, 1341 | 1423.0 |
+| B six browser comparison ms | 1744, 1700, 2590, 1682, 1700, 1772, 2007, 1728 | 1736.0 |
+
+Six readers won all 12 read comparisons. Median read time fell 19.8%
+from 39,160 to 31,414 µs. Paired savings ranged from 233 to 38,511 µs.
+Six won 13/24 launch pairs with a paired median saving of 16.5 ms,
+mean regression of 10.5 ms and worst regression of 526 ms. Pooled
+medians were 1567 ms for three and 1575 ms for six. The read improvement
+was consistent. Full launch improvement remains uncertain under load.
+
+Chrome for Testing 159.0.8154.6 won 14/16 with median 1365 ms versus
+1652.5 ms for Vox. Chrome counted 723 sheets and 20 message bodies in
+every trial, with four distinct PNG hashes in A and three in B. All
+88 Vox document crops in these cohorts matched the Vox reference.
+Browser, driver and guard exits were zero. This measures a local export.
+
+Guarded css/local_stylesheet_reads_test.v passed with six, three and
+serial readers using staged V, VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang. Python 3.11
+with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
