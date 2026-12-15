@@ -280,6 +280,31 @@ fn test_large_module_namespace_indexes_live_exports_by_exact_property_key() {
 	}
 }
 
+fn test_namespace_inherited_reads_keep_live_getter_and_missing_key_semantics() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut entry := SourceTextModule.parse('export let live=1; export function change(){live=42}',
+		vm.realm(), 'inherited.js', unsafe { nil })!
+	entry.link(mut vm)!
+	namespace := entry.get_module_namespace(mut vm)!
+	child := Object.create(vm.realm(), namespace)
+	key := PropertyName.from_str('live')
+	descriptor := namespace.get_own_property_checked(mut vm, key)!.descriptor?
+	getter := descriptor.getter?
+	if _ := child.get(mut vm, key) {
+		assert false, 'Uninitialized inherited export must throw'
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
+	}
+	evaluation := entry.evaluate(mut vm)!
+	assert evaluation.promise.state == .fulfilled
+	assert child.get(mut vm, key)!.as_double() == 1
+	call(mut vm, namespace.get(mut vm, PropertyName.from_str('change'))!, js_undefined(), [])!
+	assert child.get(mut vm, key)!.as_double() == 42
+	assert call(mut vm, getter, js_undefined(), [])!.as_double() == 42
+	assert child.get(mut vm, PropertyName.from_str('missing'))!.is_undefined()
+}
+
 fn test_module_namespace_lookup_handles_a_colliding_position() {
 	key := PropertyName.from_str('present')
 	alias := PropertyName.from_str('other')

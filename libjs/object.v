@@ -752,6 +752,18 @@ pub fn (object &Object) internal_get(mut vm VM, key PropertyName, receiver Value
 			vm.record_direct_accessor_dispatch(false)
 			return object.get_accessor_value(mut vm, key, receiver, value.as_accessor())
 		}
+	} else if direct_namespace_getters && !key.is_symbol()
+		&& object.exotic_slots.legacy_platform_object == none {
+		// A namespace export has a fixed getter but a live binding. Keep the
+		// normal call frame and leave owned accessor caches to the generic path.
+		if host := object.exotic_slots.host_properties {
+			if host is ModuleNamespaceProperties && object.find_own_property(key) < 0 {
+				if property := host.find_export(key) {
+					if trace_namespace_getters { eprintln('VOX_NAMESPACE_GETTER direct') }
+					return call(mut vm, property.getter, accessor_this_value(property.getter, receiver), []Value{})
+				}
+			}
+		}
 	}
 	descriptor := object.get_own_property_checked(mut vm, key)!.descriptor or {
 		if parent := object.prototype {

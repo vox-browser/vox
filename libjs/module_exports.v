@@ -7,6 +7,8 @@ import processmetrics
 const collect_indexed_module_export_names = os.getenv('VOX_LIBJS_COLLECT_INDEXED_EXPORT_NAMES') != '0'
 const defer_module_export_resolve_path = os.getenv('VOX_LIBJS_DEFER_EXPORT_RESOLVE_PATH') != '0'
 const index_module_namespace_properties = os.getenv('VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES') == '1'
+const direct_namespace_getters = os.getenv('VOX_LIBJS_DIRECT_NAMESPACE_GETTERS') != '0'
+const trace_namespace_getters = os.getenv('VOX_LIBJS_TRACE_NAMESPACE_GETTERS') == '1'
 const module_namespace_index_minimum = 16
 const ordered_module_namespace = os.getenv('VOX_LIBJS_ORDERED_MODULE_NAMESPACE') != '0'
 
@@ -184,20 +186,25 @@ fn (properties &ModuleNamespaceProperties) own_property_keys() []PropertyName {
 }
 
 fn (properties &ModuleNamespaceProperties) get_own_property(key PropertyName) ?PropertyDescriptor {
+	property := properties.find_export(key) or { return none }
+	return property.descriptor()
+}
+
+fn (properties &ModuleNamespaceProperties) find_export(key PropertyName) ?ModuleNamespaceProperty {
 	if properties.properties.len >= module_namespace_index_minimum && processmetrics.load_stages_enabled() {
 		stage := processmetrics.begin_thread_instruction_substage('libjs_module_namespace_lookup')
 		defer { stage.finish() }
-		return properties.lookup_property_descriptor(key)
+		return properties.lookup_export(key)
 	}
-	return properties.lookup_property_descriptor(key)
+	return properties.lookup_export(key)
 }
 
-fn (properties &ModuleNamespaceProperties) lookup_property_descriptor(key PropertyName) ?PropertyDescriptor {
+fn (properties &ModuleNamespaceProperties) lookup_export(key PropertyName) ?ModuleNamespaceProperty {
 	if key.is_symbol() { return none }
 	if properties.positions.count != 0 {
 		index := properties.positions.get(property_lookup_hash(key)) or { return none }
 		if properties.properties[index].key.equals(key) {
-			return properties.properties[index].descriptor()
+			return properties.properties[index]
 		}
 		// A hash collision still requires exact property-key comparison.
 	} else if ordered_module_namespace && properties.properties.len >= module_namespace_index_minimum
@@ -213,20 +220,20 @@ fn (properties &ModuleNamespaceProperties) lookup_property_descriptor(key Proper
 			if candidate.kind != .string_key || candidate.string_value == unsafe { nil } {
 				for i in low .. high {
 					if properties.properties[i].key.equals(key) {
-						return properties.properties[i].descriptor()
+						return properties.properties[i]
 					}
 				}
 				return none
 			}
 			order := compare_module_names(candidate.string_value, key.string_value)
-			if order == 0 { return properties.properties[mid].descriptor() }
+			if order == 0 { return properties.properties[mid] }
 			if order < 0 { low = mid + 1 } else { high = mid }
 		}
 		return none
 	}
 	for property in properties.properties {
 		if property.key.equals(key) {
-			return property.descriptor()
+			return property
 		}
 	}
 	return none
