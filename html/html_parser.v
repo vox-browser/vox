@@ -752,6 +752,7 @@ mut:
 	document_stream_generation u64
 	// When the end of parsing began (deferred_script_rendering.v).
 	started_ns u64
+	first_deferred_render_ns ?u64
 }
 
 pub fn HTMLParserEndState.create(document &dom.Document, parser ?&HTMLParser) &HTMLParserEndState {
