@@ -679,10 +679,8 @@ pub fn (n &Node) is_scroll_container() bool {
 	}
 	styled := n.as_node_with_style() or { return false }
 	computed := styled.computed_values()
-	return overflow_establishes_scroll_container(computed.overflow_x(), computed.overflow_y())
-}
-
-fn overflow_establishes_scroll_container(x css.Overflow, y css.Overflow) bool {
+	x := computed.overflow_x()
+	y := computed.overflow_y()
 	return x == .auto_ || x == .hidden || x == .scroll
 		|| y == .auto_ || y == .hidden || y == .scroll
 }
