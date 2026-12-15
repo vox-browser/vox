@@ -25,32 +25,6 @@ mut:
 	pool &InitialLayoutSnapshotPool = unsafe { nil }
 }
 
-const scalar_snapshot_scan = os.getenv('VOX_SCALAR_SNAPSHOT_SCAN') == '1'
-const trace_snapshot_scan = os.getenv('VOX_TRACE_SNAPSHOT_SCAN') == '1'
-
-fn initial_snapshot_values_are_typed(style &ComputedProperties) bool {
-	if scalar_snapshot_scan {
-		for index in 0 .. style.raw_property_count() {
-			value := style.raw_property_at_index(index)
-			if value != unsafe { nil } && value.css_value_handle == unsafe { nil } { return false }
-		}
-		return true
-	}
-	if style.property_store_ == unsafe { nil } { return true }
-	if trace_snapshot_scan { eprintln('Vox CSS: checking snapshot pages') }
-	// Read each page once. A value can change through an alias even if its
-	// page identity stays the same, so repeat the check for every snapshot.
-	for index, page in style.property_store_.pages {
-		remaining := number_of_longhand_properties - index * computed_property_page_size
-		count := if remaining < computed_property_page_size { remaining } else { computed_property_page_size }
-		for slot in 0 .. count {
-			value := page.values[slot]
-			if value != unsafe { nil } && value.css_value_handle == unsafe { nil } { return false }
-		}
-	}
-	return true
-}
-
 fn begin_initial_layout_snapshot(style &ComputedProperties, document &dom.Document) InitialLayoutSnapshot {
 	$if prealloc {
 		owner := document.native_storage()
@@ -67,7 +41,12 @@ fn begin_initial_layout_snapshot(style &ComputedProperties, document &dom.Docume
 		}
 		// Untyped compatibility values can invoke a parser/checkpoint from a
 		// getter. Keep their ordinary durable cache across possible reentry.
-		if !initial_snapshot_values_are_typed(style) { return InitialLayoutSnapshot{} }
+		for index in 0 .. style.raw_property_count() {
+			value := style.raw_property_at_index(index)
+			if value != unsafe { nil } && value.css_value_handle == unsafe { nil } {
+				return InitialLayoutSnapshot{}
+			}
+		}
 		mut computer := css_style_computer_for(document)
 		if computer.initial_layout_snapshots_ == unsafe { nil } {
 			computer.initial_layout_snapshots_ = &InitialLayoutSnapshotPool{}

@@ -358,17 +358,25 @@ fn test_initial_snapshot_pool_keeps_sharing_after_many_distinct_geometries() {
 	}
 }
 
-fn test_initial_snapshot_checks_each_longhand_in_shared_and_sparse_pages() {
-	assert initial_snapshot_values_are_typed(&ComputedProperties{})
+fn test_initial_snapshot_rejects_untyped_values_in_every_longhand_slot() {
+	$if !prealloc { return }
+	mut document := initial_snapshot_document()
+	mut scope := document.enter_native_storage()
+	defer {
+		scope.finish()
+		document.release_native_storage()
+	}
 	mut original := ComputedProperties.new()
 	mut changed := ComputedProperties.new()
 	changed.property_store_ = original.clone_raw_property_store()
 	untyped := &dom.StyleValue{css_text: '53px'}
 	for index in 0 .. number_of_longhand_properties {
 		changed.set_raw_property_at_index(index, untyped)
-		assert !initial_snapshot_values_are_typed(changed), '${index}'
-		assert initial_snapshot_values_are_typed(original)
+		assert begin_initial_layout_snapshot(changed, document).cache == unsafe { nil }, '${index}'
+		assert original.raw_property_at_index(index) == unsafe { nil }
 		changed.set_raw_property_at_index(index, unsafe { nil })
-		assert initial_snapshot_values_are_typed(changed)
 	}
+	mut clean := begin_initial_layout_snapshot(changed, document)
+	assert clean.cache != unsafe { nil }
+	clean.publish(mut changed)
 }
