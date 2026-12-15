@@ -1183,6 +1183,16 @@ const in_place_control_names = ['input', 'textarea', 'select', 'progress', 'mete
 	'legend', 'iframe', 'object', 'embed', 'canvas', 'video', 'audio', 'marquee']
 
 fn (mut update InPlaceTreeUpdate) tree_state_is_current(node &Node) bool {
+	// A marker can acquire a new paint style without dirtying its item's
+	// child list. The complete builder refreshes compatible kept markers
+	// and rebuilds incompatible ones. Nested markers have separate styles.
+	if box := node.as_list_item_marker_box() {
+		if (node.generated_for_ or { return update.decline('marker-origin') }) == .marker {
+			if marker := css.computed_properties_for_pseudo_element(box.list_item_element_, .marker) {
+				if box.source_style_ != voidptr(marker) { return update.decline('marker-style') }
+			}
+		}
+	}
 	if node.is_generated_for_pseudo_element() && generated_content_uses_document_state(node) {
 		update.counter_content = true
 	}
