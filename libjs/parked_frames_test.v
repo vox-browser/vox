@@ -119,3 +119,19 @@ fn test_parked_frame_refreshes_reserved_values_and_rechecks_constant_storage() {
 		stack.release_body_frame(mut frame, 0)
 	}
 }
+
+fn test_parked_frames_bound_storage_and_route_larger_frames_to_pool() {
+	assert uint(parked_frame_slots) * parked_frame_bytes_limit == uint(16 * 1024 * 1024)
+	assert parked_frame_slots & (parked_frame_slots - 1) == 0
+	mut stack := InterpreterStack.new()
+	body := &Executable{registers_and_locals_count: u32(parked_frame_bytes_limit / sizeof(Value))}
+	mut frame := stack.allocate_body_frame(body, 0) or { panic('missing frame') }
+	frame.executable = body
+	assert frame.recycled_context_bytes() > parked_frame_bytes_limit
+	stack.release_body_frame(mut frame, 0)
+	assert stack.parked_contexts().len == 0
+	assert stack.recycled.len == 1
+	mut reused := stack.allocate_body_frame(body, 0) or { panic('missing pooled frame') }
+	assert voidptr(reused) == voidptr(frame)
+	stack.release_body_frame(mut reused, 0)
+}

@@ -11,8 +11,12 @@ const reusable_context_bytes_limit = uint(1024 * 1024)
 // with the most recently returned frame first. A same-body hit needs no pool scan
 // and finds the body's constants still in place.
 const paired_frame_slots = os.getenv('VOX_LIBJS_PAIRED_FRAME_SLOTS') != '0'
-const parked_frame_slots = 256
-const parked_frame_bytes_limit = uint(64 * 1024)
+// Most hot bodies have small frames. Spread them over more sets while
+// preserving the 16 MiB ceiling for parked frames and their environments.
+// Larger frames still participate in the bounded general pool.
+const max_parked_frame_slots = 1024
+const parked_frame_slots = if os.getenv('VOX_LIBJS_WIDE_FRAME_CACHE') == '0' { 256 } else { max_parked_frame_slots }
+const parked_frame_bytes_limit = uint(16 * 1024 * 1024) / uint(parked_frame_slots)
 
 // Same-binary control: every frame goes through the general pool.
 const pooled_frames_only = os.getenv('VOX_LIBJS_POOLED_FRAMES_ONLY') != ''
@@ -37,8 +41,8 @@ fn use_parked_frames() bool {
 @[heap]
 struct ParkedFrames {
 mut:
-	frames [parked_frame_slots]voidptr
-	owners [parked_frame_slots]voidptr
+	frames [max_parked_frame_slots]voidptr
+	owners [max_parked_frame_slots]voidptr
 }
 
 @[inline]
