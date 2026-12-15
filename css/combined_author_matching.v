@@ -32,9 +32,9 @@ fn use_combined_author_matching() bool {
 
 fn collect_author_rules_by_layer(style_computer &StyleComputer, abstract_element dom.AbstractElement,
 	mut matching_rule_set MatchingRuleSet, mut attempted_pseudo_class_matches PseudoClassBitmap,
-	scope &StyleScope, storage &platform.Arena, mut tree RuleSubjectTree) {
-	all := collect_matching_rules_for_tree(style_computer, abstract_element, .author,
-		mut attempted_pseudo_class_matches, all_layers_rule_cache_name, scope, storage, mut tree)
+	scope &StyleScope, storage &platform.Arena) {
+	all := collect_matching_rules_with_storage(style_computer, abstract_element, .author,
+		mut attempted_pseudo_class_matches, all_layers_rule_cache_name, scope, storage)
 	for layer_name in scope.qualified_layer_names_in_order {
 		mut layer_rules := []ScopedMatchingRule{}
 		for rule in all {

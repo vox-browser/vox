@@ -2792,24 +2792,13 @@ pub fn style_computer_collect_matching_rules_in_scope(style_computer &StyleCompu
 		mut attempted_pseudo_class_matches, qualified_layer_name, scope, unsafe { nil })
 }
 
-const repeat_rule_tree_lookups = os.getenv('VOX_REPEAT_RULE_TREE_LOOKUPS') == '1'
-const trace_rule_tree_lookups = os.getenv('VOX_TRACE_RULE_TREE_LOOKUPS') == '1'
+fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_element dom.AbstractElement, cascade_origin CascadeOrigin, mut attempted_pseudo_class_matches PseudoClassBitmap, qualified_layer_name ?string, scope &StyleScope, storage &platform.Arena) []ScopedMatchingRule {
+	diagnostic_scope_start := begin_diagnostic_instruction_scope()
+	defer { record_diagnostic_instruction_scope(3, diagnostic_scope_start) }
 
-// One synchronous rule set has one subject and primary scope across all
-// origins and layers. Keep this on the matching stack so a later match
-// always observes moves, slot reassignment and newly attached roots.
-struct RuleSubjectTree {
-mut:
-	ready bool
-	shadow_root ?&dom.ShadowRoot
-	element_shadow_root ?&dom.ShadowRoot
-	assigned_slot ?&dom.HTMLSlotElement
-	scope_rule_root ?&dom.ShadowRoot
-	shadow_host ?&dom.Element
-	reslotted_slot bool
-}
+	scope.build_rule_cache_if_needed()
 
-fn (mut tree RuleSubjectTree) resolve(element &dom.Element, scope &StyleScope) {
+	element := abstract_element.element()
 	subject_node := element.as_node()
 	shadow_root := subject_node.root().as_shadow_root()
 	element_shadow_root := element.shadow_root()
@@ -2827,42 +2816,6 @@ fn (mut tree RuleSubjectTree) resolve(element &dom.Element, scope &StyleScope) {
 		shadow_host = root.host()
 	}
 
-	tree = RuleSubjectTree{
-		ready: true
-		shadow_root: shadow_root
-		element_shadow_root: element_shadow_root
-		assigned_slot: assigned_slot
-		scope_rule_root: scope_rule_root
-		shadow_host: shadow_host
-		reslotted_slot: shadow_root != none && subject_node.is_html_slot_element()
-	}
-}
-
-fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_element dom.AbstractElement, cascade_origin CascadeOrigin, mut attempted_pseudo_class_matches PseudoClassBitmap, qualified_layer_name ?string, scope &StyleScope, storage &platform.Arena) []ScopedMatchingRule {
-	mut tree := RuleSubjectTree{}
-	return collect_matching_rules_for_tree(style_computer, abstract_element, cascade_origin,
-		mut attempted_pseudo_class_matches, qualified_layer_name, scope, storage, mut tree)
-}
-
-fn collect_matching_rules_for_tree(style_computer &StyleComputer, abstract_element dom.AbstractElement, cascade_origin CascadeOrigin, mut attempted_pseudo_class_matches PseudoClassBitmap, qualified_layer_name ?string, scope &StyleScope, storage &platform.Arena, mut tree RuleSubjectTree) []ScopedMatchingRule {
-	diagnostic_scope_start := begin_diagnostic_instruction_scope()
-	defer { record_diagnostic_instruction_scope(3, diagnostic_scope_start) }
-
-	scope.build_rule_cache_if_needed()
-
-	element := abstract_element.element()
-	subject_node := element.as_node()
-	if !tree.ready || repeat_rule_tree_lookups {
-		tree.resolve(element, scope)
-	} else if trace_rule_tree_lookups {
-		eprintln('Vox reused rule subject tree')
-	}
-	shadow_root := tree.shadow_root
-	element_shadow_root := tree.element_shadow_root
-	assigned_slot := tree.assigned_slot
-	scope_rule_root := tree.scope_rule_root
-	shadow_host := tree.shadow_host
-
 	primary_cache := scope.rule_cache_for_cascade_origin(cascade_origin, qualified_layer_name)
 	// In the ordinary document tree there are no host, slot or part scopes
 	// which could contribute a rule after an empty primary lookup.
@@ -2879,7 +2832,8 @@ fn collect_matching_rules_for_tree(style_computer &StyleComputer, abstract_eleme
 	defer {
 		style_computer.release_matching_rule_candidates(mut candidate_buffer, rules_to_run)
 	}
-	subject_is_reslotted_slot := tree.reslotted_slot
+	subject_is_reslotted_slot := subject_node.is_html_slot_element()
+		&& shadow_root != none
 	if rule_cache := primary_cache {
 		style_scope_add_cached_rules_to_run(style_computer, abstract_element, rule_cache, scope_rule_root, shadow_root, element_shadow_root, mut rules_to_run)
 	}
@@ -3111,20 +3065,19 @@ pub fn style_computer_build_matching_rule_set_impl(style_computer &StyleComputer
 
 fn build_matching_rule_set_with_storage(style_computer &StyleComputer, abstract_element dom.AbstractElement, mut attempted_pseudo_class_matches PseudoClassBitmap, did_match_any_pseudo_element_rules &bool, mode ComputeStyleMode, scope &StyleScope, storage &platform.Arena) MatchingRuleSet {
 	// First, we collect all the CSS rules whose selectors match `element`:
-	mut tree := RuleSubjectTree{}
 	mut matching_rule_set := MatchingRuleSet{}
-	matching_rule_set.user_agent_rules = collect_matching_rules_for_tree(style_computer, abstract_element, .user_agent, mut attempted_pseudo_class_matches, none, scope, storage, mut tree)
+	matching_rule_set.user_agent_rules = collect_matching_rules_with_storage(style_computer, abstract_element, .user_agent, mut attempted_pseudo_class_matches, none, scope, storage)
 	sort_matching_rules(mut matching_rule_set.user_agent_rules)
-	matching_rule_set.user_rules = collect_matching_rules_for_tree(style_computer, abstract_element, .user, mut attempted_pseudo_class_matches, none, scope, storage, mut tree)
+	matching_rule_set.user_rules = collect_matching_rules_with_storage(style_computer, abstract_element, .user, mut attempted_pseudo_class_matches, none, scope, storage)
 	sort_matching_rules(mut matching_rule_set.user_rules)
 
 	if use_combined_author_matching() {
 		collect_author_rules_by_layer(style_computer, abstract_element, mut matching_rule_set,
-			mut attempted_pseudo_class_matches, scope, storage, mut tree)
+			mut attempted_pseudo_class_matches, scope, storage)
 	} else {
 	// @layer-ed author rules
 	for layer_name in scope.qualified_layer_names_in_order {
-		mut layer_rules := collect_matching_rules_for_tree(style_computer, abstract_element, .author, mut attempted_pseudo_class_matches, layer_name, scope, storage, mut tree)
+		mut layer_rules := collect_matching_rules_with_storage(style_computer, abstract_element, .author, mut attempted_pseudo_class_matches, layer_name, scope, storage)
 		sort_matching_rules(mut layer_rules)
 		append_matching_layer(mut matching_rule_set.author_rules, LayerMatchingRules{
 			qualified_layer_name: layer_name
@@ -3132,7 +3085,7 @@ fn build_matching_rule_set_with_storage(style_computer &StyleComputer, abstract_
 		}, storage)
 	}
 	// Un-@layer-ed author rules
-	mut unlayered_author_rules := collect_matching_rules_for_tree(style_computer, abstract_element, .author, mut attempted_pseudo_class_matches, none, scope, storage, mut tree)
+	mut unlayered_author_rules := collect_matching_rules_with_storage(style_computer, abstract_element, .author, mut attempted_pseudo_class_matches, none, scope, storage)
 	sort_matching_rules(mut unlayered_author_rules)
 	append_matching_layer(mut matching_rule_set.author_rules, LayerMatchingRules{
 		qualified_layer_name: ''
