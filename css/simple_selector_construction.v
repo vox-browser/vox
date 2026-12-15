@@ -2,6 +2,8 @@ module css
 
 import os
 
+const retain_class_selector_builder = os.getenv('VOX_RETAIN_CLASS_SELECTOR_BUILDER') == '1'
+const trace_class_selector_builder = os.getenv('VOX_TRACE_CLASS_SELECTOR_BUILDER') == '1'
 const disable_selector_chains = os.getenv('VOX_DISABLE_SELECTOR_CHAINS') != ''
 const disable_simple_selector_construction = os.getenv('VOX_DISABLE_SIMPLE_SELECTOR_CONSTRUCTION') != ''
 const repeat_selector_name_copy = os.getenv('VOX_REPEAT_SELECTOR_NAME_COPY') == '1'
@@ -54,6 +56,21 @@ fn simple_owned_selector(input string) ?Selector {
 		kinds[count] = kind
 		i++
 		for i < text.len && selector_ascii_name_continue(text[i]) { i++ }
+		// A single validated class has exactly one compound and one name.
+		// Own both strings before the caller reuses its prelude buffer.
+		if count == 0 && kind == .class && i == text.len && !retain_class_selector_builder
+			&& !repeat_selector_name_copy && !trace_selector_name_copies {
+			if trace_class_selector_builder { eprintln('Vox selector: single class') }
+			name := SelectorName.new(text[1..])
+			return Selector{data_: &SelectorData{
+				text: input.clone()
+				compound_selectors: [CompoundSelector{
+					simple_selectors: [SimpleSelector.with_name(.class, name)]
+				}]
+				can_use_fast_matches: true
+				specificity: 1 << 8
+			}}
+		}
 		ends[count] = i
 		count++
 	}

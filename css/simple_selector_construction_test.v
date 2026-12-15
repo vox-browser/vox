@@ -96,3 +96,24 @@ fn test_name_selector_chains_match_full_parser_and_filter() {
 		assert selector_matches(actual, leaf) == selector_matches(full, leaf)
 	}
 }
+
+fn test_single_class_selector_preserves_case_and_owns_the_name_after_buffer_reuse() {
+	for text in ['.x', '  .ChatRow_f03A  ', '.--Vendor', '._message-42'] {
+		mut bytes := text.bytes()
+		input := unsafe { (&bytes[0]).vstring_with_len(bytes.len) }
+		actual := simple_owned_selector(input) or { panic(text) }
+		for i in 0 .. bytes.len { bytes[i] = 0 }
+		expected := selector_from_text_impl(text)
+		assert actual.text() == text
+		assert actual.specificity() == expected.specificity()
+		assert actual.serialize() == expected.serialize()
+		assert actual.compound_selectors().len == 1
+		compound := actual.compound_selectors()[0]
+		assert compound.combinator == expected.compound_selectors()[0].combinator
+		assert compound.simple_selectors.len == 1
+		simple := compound.simple_selectors[0]
+		assert simple.type_ == .class
+		assert simple.name().name == text.trim_space()[1..]
+		assert simple.name().lowercase_name == simple.name().name.to_lower()
+	}
+}
