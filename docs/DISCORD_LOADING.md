@@ -4565,3 +4565,64 @@ pseudo_subject_rule_index on both paths and after restoration, plus
 pseudo_recompute_inventory and generated_pseudo_content_candidates on
 the experimental path. The same 325 Python benchmark tests as in the
 threshold section passed. Test and guard exits were zero.
+
+## Deferred variable colors, December 15
+
+Commit `7877a4de6` builds the component tree directly for simple
+`hsl(var(--name)/0.5)` and `rgb(var(--name)/1)` forms in large deferred
+custom property blocks. The variable remains unresolved. Other spellings
+use the tokenizer. Separate VOX_TRACE_VARIABLE_COLORS=1 launches counted
+1,676 direct conversions in each order and zero with the same binary's
+VOX_TOKENIZE_VARIABLE_COLORS=1 control.
+
+Parallel production receipt `20261215-082625-0a22bdfc`, verified dirty
+head `7877a4de6`, inputs
+`763144f1d448b8a13dc2fe667da7f3278e43dbad3c4bd48a6b2cf85b23dc2cbb`,
+Vox `efd0dcbd4e8df0c1a01d2563950dc9ba2a4d122cddadc988614bf346722ed57e`.
+Library, Chrome, export, HTML and document reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the bundle lease,
+checking hashes around every trial. Fresh processes, profiles and browser
+caches, retained OS caches, offline SOCKS sink, JavaScript off, 1280×800
+at 1×. A alternated starting with tokenizer against direct and Vox against
+Chrome. B reversed both. Launch through PNG write timings exclude
+diagnostics and profiles. One-minute load averages on 18 CPUs ranged
+39.64–49.53 in A and 36.67–41.87 in B during timing runs.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A tokenizer declaration instructions | 504650844, 503037302, 503114253, 502246838 | 503075777.5 |
+| A direct declaration instructions | 490204023, 491469841, 490124597, 488166649 | 490164310.0 |
+| A tokenizer parser test ms | 1955, 1834, 2053, 1780, 2026, 1994, 1458, 1787, 2028, 1777, 1769, 1923 | 1878.5 |
+| A direct parser test ms | 1896, 1910, 1828, 1809, 1858, 1573, 1642, 1893, 1728, 2024, 1773, 1859 | 1843.0 |
+| A Chrome browser test ms | 1783, 1273, 1198, 1154, 1252, 1255, 1545, 1351 | 1264.0 |
+| A direct browser test ms | 1777, 1797, 1936, 1916, 1566, 2026, 1588, 1917 | 1856.5 |
+| B tokenizer declaration instructions | 502772272, 506970038, 501845379, 502699150 | 502735711.0 |
+| B direct declaration instructions | 489728956, 491021637, 488421935, 491318890 | 490375296.5 |
+| B tokenizer parser test ms | 2083, 2045, 1958, 1789, 1622, 1946, 1811, 1841, 2173, 1542, 1483, 1443 | 1826.0 |
+| B direct parser test ms | 2553, 2243, 2025, 1818, 2025, 1657, 1808, 1532, 1756, 1684, 1391, 1630 | 1782.0 |
+| B Chrome browser test ms | 1449, 1260, 1208, 1516, 1233, 1422, 1601, 1330 | 1376.0 |
+| B direct browser test ms | 1348, 1295, 1439, 1390, 1307, 1357, 1835, 2032 | 1373.5 |
+
+Across 3,142 style_declaration_inputs intervals per profile, main-thread
+instructions fell in 8/8 pairs. The pooled median fell 2.53% from
+502,904,787 to 490,164,310. Paired savings ranged from 11,380,260 to
+15,948,401 instructions. Direct won 11/24 launch pairs with pooled
+medians of 1813.5 ms direct and 1837.5 ms control. The paired median
+was 16.5 ms slower, with changes from 421 ms faster to 470 ms slower.
+The stage saving is consistent. Overall launch improvement remains
+unresolved under contention.
+
+Chrome for Testing 159.0.8154.6 won 12/16 with median 1301.5 ms versus
+1682.5 ms for Vox. Chrome counted 723 sheets and 20 message bodies
+throughout, with three distinct PNGs in A and six in B. All 84 Vox
+document crops matched the existing Vox reference. Browser, driver
+and guard exits were zero. This comparison covers the saved chat only.
+
+Guarded staged V with VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang passed
+borrowed_token_spelling on both paths and deferred_declarations on
+the direct path. The added repeated-color ownership case passed on
+the direct path. Python 3.11 with tools and temporary Pillow on
+PYTHONPATH passed 325 tests via -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py. Test and guard exits were zero.
