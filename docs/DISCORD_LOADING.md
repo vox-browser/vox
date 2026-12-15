@@ -3265,3 +3265,56 @@ Guarded preallocation tests with arena poisoning passed for
 layout/committed_values_lookup_test.v on both paths and
 layout/incremental_retained_caches_test.v with reuse. Tests, samplers,
 browsers, drivers and guards exited zero.
+
+## Selector name ownership, December 15
+
+Commit `ab4382486` retains the owned slice of a simple selector name
+without cloning it a second time. The regression test overwrites the
+source buffer and checks the names, lowercase forms, serialization and
+source text. Guarded preallocation tests with arena poisoning passed for
+simple_selector_construction on both paths and selector_prelude_copy.
+
+Production parallel C at dirty verified HEAD `36964f986`, executable
+`24de35833fa99c8c4b593d40230cee937151de25f1e30142bc31cd4ed1e6ff21`,
+build inputs `d11772d06ae559249348e12e16ac1d88fbce8c5754d44966d9f6a520f42be0ae`.
+Libraries, Chrome, chat and resource hashes matched the preceding comparison.
+Guarded tools/measure_discord_chat.py captures checked identities before
+and after each launch. Separate VOX_TRACE_SELECTOR_NAME_COPIES diagnostics
+recorded 27,909 and 28,091 avoided clones, zero in both controls with
+VOX_REPEAT_SELECTOR_NAME_COPY=1. Across 728 css_parsing scopes per load,
+thread instruction totals were 1040629831, 1031071871, 1091514139,
+1025734348 for control and 1070384762, 1024395470, 1043280886, 1020597619
+for reuse. Work on background threads is outside those counts.
+
+Uninstrumented fresh launch to PNG modification in ms, saved chat,
+scripts disabled, 1280×800 at 1×, unavailable loopback SOCKS, fresh browser
+caches and profiles, retained OS caches. Alternating pairs started with
+control and Vox in A and reversed both in B.
+
+| Group | Observations | Median |
+| --- | --- | ---: |
+| A control | 1540, 2247, 1695, 1847, 1688, 1656, 1589, 1553, 1663, 1490, 1246, 1436 | 1622.5 |
+| A reuse | 1668, 1976, 1828, 1561, 1454, 1542, 1607, 1701, 1303, 1409, 1354, 1455 | 1551.5 |
+| A Vox | 1194, 1876, 1662, 1477, 1377, 1497, 1673, 1327 | 1487 |
+| A Chrome | 1683, 1605, 1582, 1786, 1694, 1413, 1649, 1128 | 1627 |
+| B control | 1053, 1180, 1175, 1126, 1626, 1413, 1563, 1307, 1574, 1433, 1298, 1249 | 1302.5 |
+| B reuse | 1180, 1225, 1165, 1228, 1174, 1513, 1298, 1323, 1318, 1719, 1448, 1681 | 1308 |
+| B Vox | 1245, 1166, 1244, 1200, 1092, 1105, 1234, 1299 | 1217 |
+| B Chrome | 1303, 1043, 970, 1010, 957, 989, 1203, 990 | 1000 |
+
+Reuse won 10/24 with median paired regression 18.5 ms, mean saving
+21.5 ms and worst regression 432 ms. Pooled medians were 1515 ms control
+and 1451 ms reuse. One-minute loads on 18 logical CPUs ranged from
+40.36 to 57.95 in A and 29.78 to 43.43 in B. These results leave a
+launch speedup uncertain. Chrome for Testing 159.0.8154.6 won 12/16
+with median 1253 ms versus Vox 1272 ms and median paired lead 100 ms.
+Chrome reported 723 sheets and 20 message bodies throughout with four
+distinct PNGs per group. All 77 Vox document crops including the preliminary
+profile matched the prior reference. Browsers, drivers and guards exited zero.
+
+A separate guarded preallocation probe built `article`, `.MessageText_0123456`,
+`#root` and `.card.item > section.Child` 1,000 times apiece with
+simple_owned_selector in a fresh arena. Both runs returned 58,000 source
+bytes and exited zero. Arena usage grew by 2,127,995 bytes for control
+and 2,079,990 for reuse, a 2.26% reduction on this small selector mix.
+This measures allocation in the probe only.
