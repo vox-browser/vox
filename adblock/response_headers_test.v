@@ -1,5 +1,8 @@
 module adblock
 
+import os
+import time
+
 fn test_response_header_filter_preserves_case_type_and_repeated_field_semantics() {
 	mut engine :=
 		new_engine('||pikabu.ru/ajax/$xmlhttprequest,responseheader=llasalbbubrrl\n||header.example^$responseheader=x-ad:yes\n')!
@@ -115,4 +118,32 @@ fn test_the_header_filter_verdict_is_read_only_from_the_final_key() {
 	assert !request_decision_has_no_header_filters('{"blocked":false,"exception":false,"rule":"","redirect_url":"","error":"","no_header_filters":false}')
 	assert !request_decision_has_no_header_filters('{"blocked":true,"exception":false,"rule":"x,\\"no_header_filters\\":true}","redirect_url":"","error":""}')
 	assert !request_decision_has_no_header_filters('{"blocked":false,"exception":false,"rule":"","redirect_url":"","error":""}')
+}
+
+fn test_response_header_collection_is_lazy_except_for_logging_and_unknown_requests() {
+	previous := is_enabled()
+	previous_log := os.getenv('VOX_ADBLOCK_LOG')
+	path := os.join_path(os.temp_dir(), 'vox-lazy-headers-${os.getpid()}-${time.sys_mono_now()}.jsonl')
+	defer {
+		os.setenv('VOX_ADBLOCK_LOG', previous_log, true)
+		os.rm(path) or {}
+		set_enabled(previous)
+	}
+	set_enabled(true)
+	os.setenv('VOX_ADBLOCK_LOG', '', true)
+	request := Request{url: 'https://discord.com/assets/lazy-headers.js', source_url: 'https://discord.com/',
+		request_type: 'script'}
+	assert prepare_response_check(request) != none
+	source := 'voxAdblockCheck(${encode_transport_json(request)})'
+	retain_filter_decision(source, '{"blocked":false,"no_header_filters":true}')
+	assert prepare_response_check(request) == none
+	os.setenv('VOX_ADBLOCK_LOG', path, true)
+	pending := prepare_response_check(request)?
+	headers := [ResponseHeader{name: 'X-Test', value: 'one'}, ResponseHeader{name: 'x-test', value: 'two'}]
+	assert pending.check_headers(headers) == Decision{}
+	lines := os.read_lines(path)!
+	assert lines.len == 1
+	assert lines[0].contains(encode_transport_json(headers))
+	set_enabled(false)
+	assert prepare_response_check(request) == none
 }

@@ -64,7 +64,8 @@ pub fn filter_response(input adblock.Request, response http.Response) ! {
 	// and decoded decision are temporary unless we publish an error message.
 	scratch := platform.begin_thread_scratch('resource response filtering')
 	defer { scratch.finish() }
-	decision := adblock.check_response(input, response_headers(response))
+	pending := adblock.prepare_response_check(input) or { return }
+	decision := pending.check_headers(response_headers(response))
 	scratch.leave()
 	if decision.error != '' { return error('Adblock unavailable: ${decision.error}') }
 	if decision.blocked { return error('Blocked by adblock: ${decision.rule}') }
