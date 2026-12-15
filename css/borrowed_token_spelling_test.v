@@ -113,10 +113,15 @@ fn test_deferred_custom_index_matches_whole_spellings_and_keeps_declaration_indi
 }
 
 fn test_repeated_custom_spellings_export_independent_values_and_priorities() {
+	for spelling in ['calc(var(--x, 2px) + 1px)', 'var(--theme-text)'] {
+		check_repeated_custom_spelling(spelling)
+	}
+}
+
+fn check_repeated_custom_spelling(spelling string) {
 	mut parser := RuleSelectorParser{}
 	mut properties := CSSStyleProperties{}
 	mut sources := []DeferredPropertySource{}
-	spelling := 'calc(var(--x, 2px) + 1px)'
 	for i in 0 .. 40 {
 		sources << pack_deferred_property_source('--size-${i}', spelling, if i == 1 {
 			Important.yes
@@ -138,4 +143,23 @@ fn test_repeated_custom_spellings_export_independent_values_and_priorities() {
 	assert b is UnresolvedStyleValue
 	assert a.tokens.data != b.tokens.data
 	assert_borrowed_spelling_components_equal(a.tokens[0], b.tokens[0])
+}
+
+fn test_plain_var_components_match_tokenizer_spelling_and_positions() {
+	mut buffer := DeferredCustomTokens{}
+	for text in ['var(--x)', 'var(--1)', 'var(---)', 'var(--TEXT_1-2)', 'var(--' + 'a'.repeat(249) + ')'] {
+		values := plain_var_components(text) or { panic(text) }
+		expected := parse_component_values_for_value_logic(text)
+		assert values.len == 1 && expected.len == 1
+		assert_borrowed_spelling_components_equal(values[0], expected[0])
+	}
+	for text in ['', 'var(--)', 'var(--x', 'var(--x) ', 'VAR(--x)', 'var(--x, red)',
+		'var( --x)', 'var(--x/**/)', 'var(--é)', r'var(--\41 b)', 'var(--x) var(--y)',
+		'var(--x\x00y)', 'var(--' + 'a'.repeat(250) + ')'] {
+		assert plain_var_components(text) == none
+		values := buffer.parse(text)
+		expected := parse_component_values_for_value_logic(text)
+		assert values.len == expected.len
+		for i, value in expected { assert_borrowed_spelling_components_equal(values[i], value) }
+	}
 }

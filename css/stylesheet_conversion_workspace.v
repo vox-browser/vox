@@ -311,7 +311,42 @@ mut:
 	tokens  []Token
 }
 
+const tokenize_plain_var_references = os.getenv('VOX_TOKENIZE_PLAIN_VAR_REFERENCES') == '1'
+const trace_var_tokens = os.getenv('VOX_TRACE_VAR_TOKENS') == '1'
+
+// Only unescaped ASCII names have the same byte and column offsets here.
+// Preserve all three source spans for CSSOM and the later owned export.
+fn plain_var_components(text string) ?[]ComponentValue {
+	if text.len < 8 || text.len > 256 || !text.starts_with('var(--') || text[text.len - 1] != `)` {
+		return none
+	}
+	end := text.len - 1
+	for i in 6 .. end {
+		if text[i] >= 0x80 || !is_ident_byte(text[i]) { return none }
+	}
+	platform.cooperative_work_checkpoint()
+	name := text[4..end]
+	mut opening := Token.create_function('var', 'var(')
+	mut argument := Token.create_ident(name, name)
+	mut closing := Token.create(.close_paren, ')')
+	start := TokenPosition{column: 4}
+	stop := TokenPosition{column: uint(end)}
+	opening.set_position_range(TokenPosition{}, start)
+	argument.set_position_range(start, stop)
+	closing.set_position_range(stop, TokenPosition{column: uint(text.len)})
+	if trace_var_tokens { eprintln('Vox direct var tokens') }
+	return [ComponentValue.from_function(Function{
+		name: 'var'
+		name_token: opening
+		value: [ComponentValue.from_token(argument)]
+		end_token: closing
+	})]
+}
+
 fn (mut buffer DeferredCustomTokens) parse(text string) []ComponentValue {
+	if !tokenize_plain_var_references {
+		if values := plain_var_components(text) { return values }
+	}
 	if text.len > 256 || !css_input_is_ascii(text) || css_input_needs_filtering(text) {
 		return parse_component_values_for_value_logic(text)
 	}
