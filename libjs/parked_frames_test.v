@@ -57,3 +57,36 @@ fn test_parked_frames_are_cleared_and_walked() {
 	mut roots := HeapRoots{}
 	vm.gather_roots(mut roots)
 }
+
+fn test_colliding_bodies_reuse_their_own_frames_and_evict_the_older_one() {
+	if !paired_frame_slots { return }
+	// Keep every executable alive until three addresses map to one pair.
+	mut groups := [][]&Executable{cap: parked_frame_slots}
+	for _ in 0 .. parked_frame_slots { groups << []&Executable{} }
+	mut bodies := []&Executable{}
+	for i in 0 .. parked_frame_slots + 1 {
+		body := &Executable{registers_and_locals_count: 8, constants: [Value.from_i32(i32(i))]}
+		slot := parked_frame_slot(body)
+		assert slot % 2 == 0 && slot + 1 < parked_frame_slots
+		groups[slot] << body
+		if groups[slot].len == 3 {
+			bodies = groups[slot].clone()
+			break
+		}
+	}
+	assert bodies.len == 3
+	mut stack := InterpreterStack.new()
+	mut frames := []&ExecutionContext{}
+	for i in [0, 1, 0, 2] {
+		body := bodies[i]
+		mut frame := stack.allocate_body_frame(body, 0) or { panic('frame') }
+		assert frame.values[8].as_double() == body.constants[0].as_double()
+		frame.executable = body
+		frames << frame
+		stack.release_body_frame(mut frame, 0)
+	}
+	assert voidptr(frames[0]) == voidptr(frames[2])
+	assert stack.parked_contexts().len == 2
+	assert stack.recycled.len == 1
+	assert voidptr(stack.recycled[0].context) == voidptr(frames[1])
+}
