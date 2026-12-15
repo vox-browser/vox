@@ -6435,3 +6435,87 @@ Python 3.11 -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py passed 330 tests. Browser, driver,
 test and guard exits were zero.
 The restored iterator passed the expanded preallocation test as well.
+
+## Empty initial stylesheet media, December 15
+
+Three guarded macOS sample runs on the preceding empty-list experiment
+build started 250 ms after launch (2 seconds at 1 ms). All three crops
+matched. The third found 106 samples in font rule presence checks below
+MediaList.set_media_text during linked sheet installation. Resetting
+an empty list expires the shared media and font structure generation.
+
+Commit `a49c8378c` preserves an already empty list on a new, unevaluated
+sheet with no registered owners when its requested media string is empty.
+Nested queries still evaluate before activating fonts for an owner node.
+Later setters and nonempty lists retain the complete mutation path.
+VOX_RESET_EMPTY_INITIAL_MEDIA=1 restores the control. Separate runs
+with VOX_TRACE_EMPTY_INITIAL_MEDIA=1 recorded 723 avoided resets in
+each candidate and zero in both controls.
+
+Parallel production receipt `20261215-214037-5e6af710`, dirty verified
+head `a49c8378c`, inputs
+`0fe9a41fca3118d801f8dacdbc8509eefb2c489b940b6a020c979b1364234414`,
+Vox `30f2032d12acfde69ccd990527eae1ae48e92a6a11ae1afcb1f10f7460451ff3`.
+Library, Chrome for Testing 159.0.8154.6, prepared chat, saved export
+and crop hashes matched the plain selector comparison. Guarded Python
+used prepare, identity and capture from tools/measure_discord_chat.py
+with the canonical bundle lease, verifying identities around every
+launch and between cohorts. Fresh processes, browser caches and profiles,
+retained OS caches, offline SOCKS sink, author JS disabled, 1280×800 at
+1×. Separate runs measured main-thread style updates (61 calls except
+67 in the second A control), process instructions through PNG encoding
+and unprofiled launch through PNG modification. A alternated control
+and preserve, then preserve and Chrome. B reversed the starting orders.
+Timing load on 18 CPUs ranged 86.06–103.01 in A and 63.83–83.01 in B
+(one-minute averages).
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A control style update instructions | 6180203749, 6204933991 | 6192568870.0 |
+| A preserve style update instructions | 6258821863, 6234534033 | 6246677948.0 |
+| A control capture instructions | 8922072353, 8884566068 | 8903319210.5 |
+| A preserve capture instructions | 8906847285, 8794946473 | 8850896879.0 |
+| A control Vox ms | 1999, 2172, 2273, 2251 | 2211.5 |
+| A preserve Vox ms | 2193, 2095, 2074, 2002 | 2084.5 |
+| A Chrome browser ms | 1930, 1669, 1470, 1394 | 1569.5 |
+| A preserve browser ms | 2225, 3231, 2293, 2048 | 2259.0 |
+| B control style update instructions | 6348413736, 6373269416 | 6360841576.0 |
+| B preserve style update instructions | 6312201500, 6345601962 | 6328901731.0 |
+| B control capture instructions | 8783539166, 8848456287 | 8815997726.5 |
+| B preserve capture instructions | 8917452108, 8795819432 | 8856635770.0 |
+| B control Vox ms | 1775, 1606, 1594, 1497 | 1600.0 |
+| B preserve Vox ms | 2336, 1493, 1497, 1929 | 1713.0 |
+| B Chrome browser ms | 1516, 1569, 1199, 1267 | 1391.5 |
+| B preserve browser ms | 1388, 1554, 1479, 1815 | 1516.5 |
+
+Style update instructions rose 0.14% by median. Capture instructions
+fell 0.17% with three of four pairs lower. The candidate won five of
+eight timing pairs with a median paired saving of 87 ms but pooled
+median rose 8% from 1887 to 2038 ms. Chrome won six of eight browser
+pairs, median 1493 ms versus 1931.5 ms. Chrome counted 723 sheets and
+20 message bodies throughout, with three distinct PNG hashes in A and
+two in B.
+
+A follow-up at load 42.98–51.81 used four groups of four alternating
+pairs, reversing starting order between groups. Candidate won nine
+of 16 with median paired saving of 137 ms. All times in ms follow.
+
+| Mode | Follow-up launch times | Median |
+| --- | --- | --- |
+| Control | 1362, 2074, 2520, 1580, 2427, 1903, 1947, 1560, 1763, 1547, 2452, 1593, 1687, 3061, 1891, 1967 | 1897 |
+| Preserve | 1488, 1743, 2328, 2028, 1628, 1611, 1544, 1734, 2195, 1610, 1820, 1511, 1770, 2783, 2111, 1538 | 1738.5 |
+
+All 76 Vox benchmark crops matched the fixed reference. Retained for
+the avoided invalidations. The conflicting timing medians under varying
+host load leave the overall gain uncertain. No live-site or cross-browser
+pixel equality claim.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang compiled
+css/font_rule_presence_test.v with -prealloc -gc none -d vox_js_heap
+and css/media_evaluation_memo_test.v with default GC. The initial font
+fixture used a reserved family name and a separate sheet list and failed
+in both modes (exit 1). With valid names and the document list both
+suites passed in both modes under 3 GiB guards with VOX_ARENA_POISON=1.
+Python 3.11 -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py passed 330 tests. Final test,
+sample, browser, driver and guard exits were zero.
