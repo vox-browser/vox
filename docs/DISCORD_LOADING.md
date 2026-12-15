@@ -3605,3 +3605,55 @@ and 20 message bodies throughout, with four distinct PNGs in A and
 three in B. All 77 Vox document crops including the preliminary capture
 matched the existing reference. Benchmark browsers, drivers and guards
 exited zero.
+
+## Narrow partial border surfaces (withdrawn), December 15
+
+A preliminary VOX_LEAF_TIMING_DIAGNOSTICS run timed command 7 at
+18,910 µs of 187,901 µs replay. Replacing rounded clips with a solid
+rectangle changed one green channel from 24 to 25 in the translucent
+backdrop test. That local experiment was discarded. Commit `dee418ecd`
+kept the clips and narrowed the GPU target on straight tiles. Commit
+`9cccd3dca` restored the original sizing after the comparison below and
+kept the wide-tile test. Guarded ggshape/leaf_region_darwin_test.v
+passed with both surface widths and after restoration at 1× and 2×
+with and without multisampling. The initial standalone link lacked two
+host symbols. The staged preallocation flags and linker options from
+Partial border tile transfers above resolved them.
+
+Parallel production C, verified dirty HEAD `69367ca61`, executable
+`8dfe14a0f7897a34e812831efb70cbd6766a825ba0d94bab8d8db2b7603445a3`,
+build inputs `e54f450b7913bd6e81c4a500b80c59769984382fd4749a42d5908ee22a80c9c9`.
+Guarded tools/measure_discord_chat.py captures verified hashes around
+every launch. Libraries, Chrome, chat and assets matched the prior
+comparison. VOX_TRACE_BORDER_TRANSFERS showed two 1280 to 128 reductions
+per diagnostic launch and none with VOX_RETAIN_FULL_BORDER_SURFACES=1.
+Separate leaf timings in µs for command 7 were 16404, 18367, 17371,
+17493 full and 19736, 18120, 20564, 16928 narrow. Medians were 17432
+and 18928 respectively.
+
+Fresh launch through PNG modification, private profiles, OS caches
+retained, offline loopback SOCKS, JavaScript disabled, 1280×800 at 1×.
+A started timing with control and Vox. B reversed both alternating orders.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| A full | 1420, 1285, 1358, 1297, 1339, 1822, 1639, 1312, 1270, 1277, 1381, 1581 | 1348.5 |
+| A narrow | 1371, 1389, 1400, 1350, 1336, 1826, 1510, 1477, 1418, 1423, 1603, 1407 | 1412.5 |
+| A Vox | 1321, 1434, 1677, 1475, 1696, 1801, 1543, 1553 | 1548 |
+| A Chrome | 1865, 1273, 1208, 1250, 1351, 1330, 1295, 1181 | 1284 |
+| B full | 1599, 1758, 1391, 1724, 1852, 1929, 1567, 1788, 1927, 1418, 2185, 1553 | 1741 |
+| B narrow | 1477, 1494, 1447, 1573, 1554, 1610, 1639, 1564, 1517, 1629, 1929, 1564 | 1564 |
+| B Vox | 1866, 2231, 1911, 1884, 2201, 1994, 2262, 2179 | 2086.5 |
+| B Chrome | 1577, 1313, 1511, 1926, 1261, 1512, 1493, 1335 | 1502 |
+
+Narrow won 4/12 in A and 8/12 in B. Pooled medians were 1560 ms full
+and 1502 ms narrow. Paired median regression was 0.5 ms, mean saving
+48.54 ms and worst regression 222 ms. One-minute load ranged from
+28.07 to 32.34 in A and 28.55 to 48.78 in B on 18 logical CPUs.
+Variation and contention prevent attributing a launch gain. Chrome
+for Testing 159.0.8154.6 won 14/16 with median 1332.5 vs experimental
+Vox 1833.5 ms and median paired lead 386 ms. Chrome counted 723
+sheets and 20 message bodies throughout, with three distinct PNGs per
+group. All 79 Vox document crops including the three preliminary
+captures matched the existing reference. Benchmark browsers, drivers
+and guards exited zero. Timings precede restoration.
