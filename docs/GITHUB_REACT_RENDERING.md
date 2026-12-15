@@ -5827,3 +5827,127 @@ semantic tests. All 15 tests passed again in all three memory modes
 with the same commands and zero compiler, runtime and guard exits.
 The retired switch no longer changes execution. The page measurements
 above apply to the experimental bundle only.
+
+## Rejected reuse of containing-block paths during intrinsic sizing, 2026-12-15
+
+A diagnostic on parallel production `7502ebc2e453a588` with
+`VOX_LIBJS_JSON_SHAPE_KEYS=0` recorded 2,485 uncommitted layout
+lookups. Of these, 2,372 had min_content_width in the measurement
+chain. This indicated frequent sizing work. The subsequent experiment
+targets the setup of repeated measurements. It does not remove these
+lookups or skip layout passes. The probe ran LibJS generation 1194,
+no JavaScriptCore context or native cache hits, all exits zero.
+
+A cached path already contains the measured root's containing blocks
+followed by any additional external blocks used by descendants. Fresh
+width and height measurements can copy current geometry from this
+ordered list without walking the ancestor chain first. On cache misses
+or topology changes, the original walk still runs. Partly populated
+states continue to check each slot before copying.
+
+Guarded V 0.5.3 `837e39b` compiled `layout/intrinsic_seed_visits_test.v`
+with `-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n
+-nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+All six tests passed with default GC, `-gc none` and
+`-prealloc -gc none`, each with `VOX_DIRECT_INTRINSIC_SEED_REPLAY`
+set to 0 and 1. The new case changes both ancestor and external
+geometry between measurements and verifies the first snapshot stays
+independent. Default GC also passed with
+`VOX_DISABLE_INTRINSIC_SEED_VISITS=1`,
+`VOX_RETAIN_INTRINSIC_SEED_WALK=1` and
+`VOX_INTRINSIC_SEED_VISIT_DIAGNOSTICS=1` separately.
+Compiler, runtime and guard exits were zero with 3 GiB runtime limits.
+
+The leased parallel 33-unit production executable `92d27d34ada8da54`
+used dirty build inputs `dec9bddbdef73582` verified at `ca7a4a891`.
+Separate GitHub probes ran LibJS generations 1172 and 1183 with no
+JavaScriptCore context or native cache hits. Diagnostics recorded
+1,438 direct replays across 40,789 blocks vs zero. Three additional
+traced pairs recorded 1,230, 1,418 and 1,418 replays across 33,692,
+39,875 and 39,875 blocks vs zero. Both offsetWidth probes ran two
+passes, consuming 3140 vs 3161 million traced instructions. These
+diagnostics overlapped a test build. Unprofiled pairs started after
+the tests ended.
+
+A local fixture with ten nested divs inside each of 160 inline blocks
+timed out waiting for a positive body width and capture readiness
+after 45 seconds. The driver and guard exited 1. A separate fixture
+put the inline blocks inside the nested divs and signaled readiness
+independently of geometry. Three instrumented pairs recorded
+84,233,691, 84,423,909 and 84,513,855 exclusive flow layout thread
+instructions vs 84,488,994, 84,352,892 and 84,034,792. A separate
+diagnostic pair traced 137 direct replays across 1,781 blocks vs zero.
+All eight PNGs matched (`964defdfdb0cc0dd`). Browser, driver and guard
+exits were zero. This provides no evidence of a local instruction saving.
+
+Seven alternating unprofiled pairs ran
+`tools/measure_load_parallelism.py --js-engine libjs --windowed
+--screenshot-scale 2 --repeat 7 --control-env VOX_DIRECT_INTRINSIC_SEED_REPLAY=0`
+from fresh launch through PNG, direct reuse first on odd pairs.
+Both browser comparisons used fresh profiles and HTTP caches, retained
+OS caches, 1024×768, 33 populated rows and Sponsor readiness. Hash checks
+covered executables, libraries, tools, references, manifest
+`d420582bd13144bc` and 161 unique resource bodies.
+
+| Intrinsic layout | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 5153, 6004, 5566, 4630, 5025, 3908, 5787 | 32718991230, 31766760132, 32544875846, 31833454331, 32733658193, 31050345302, 33434235757 |
+| Control | 4500, 5999, 5839, 6016, 5224, 5438, 4355 | 31811807078, 33470215215, 31922593720, 31750812472, 31938625590, 31756554245, 32782129331 |
+
+Direct reuse lost pairs 1, 2 and 7 on time and 1, 3, 4, 5 and 7 on
+instructions. Medians were 5153 vs 5438 ms and 32,544,875,846 vs
+31,922,593,720 observed instructions. Median peak footprint rose from
+969 to 984 MiB. All 14 PNGs matched each other (`f8113a9e15ab444a`)
+and the nine diagnostic images matched those pixels. Launches replayed
+159–162 requests. Load ranged from 151.0 to 172.8 on 18 CPUs. Browser,
+driver and guard exits were zero. The lower time median is inconclusive
+given the spread and contention. Higher instruction and memory medians
+and the isolated measurements led to withdrawal of the runtime change.
+
+The same experimental build attempted seven alternating pairs at 1×
+with `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`
+and Brave `a60f555df42e93cd`. Vox started first. Both browsers settled
+one second. Launch through PNG includes audit and exit for Vox. Brave
+ends at CDP PNG delivery before audit and exit. Observed process-tree
+instruction totals are lower bounds without a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5358, 7170, 6833 | 31011715945, 33027314434, 33010694433 | 1, 1, 0 |
+| Brave | 3301, 3705, 3103 | 21845065373, 21522047440, 21666704230 | 3, 2, 0 |
+
+All six completed content audits passed. Vox differed from its pinned
+reference by 62,776 pixels each time. Brave differed by 76,857, 76,859
+and 76,857 pixels. Vox exited zero three times. Each completed Brave
+launch exited 2 after a teardown watchdog expiry. The fourth Brave
+launch timed out during the post-capture CDP audit. The driver did not
+retain that launch's counters, PNG or final exit. Driver and guard
+exited 1. No attempt was retried. Load ranged from 176.9 to 203.5.
+Diagnostic medians for the three pairs were 6833 vs 3301 ms and
+33,010,694,433 vs 21,666,704,230 instructions. The highest observed
+Vox count divided by the lowest Brave count was 1.535. This incomplete
+cohort establishes no speed advantage.
+
+Live GitHub executed LibJS generation 1142 with 81 modules, zero native
+cache hits, no JavaScriptCore context and no reported errors. The
+audit found 35 rows, 58 commit links, latest commit and README.
+Browser and guard exited zero. Smoke and guard exited 1 with 8/11
+passing. Differences remained 6106, 2345 and 9976 pixels on inline-node,
+ordered-list and text-decorations. Local evidence is in
+`docs/performance/github-libjs-20261215-1252.json`.
+
+### Retained changes
+
+The experimental implementation was removed before commit. The original
+layout code with the regression in `b7efa7c14` passed all six tests
+again under default GC and `-gc none`, all exits zero. The removed
+switch no longer changes behavior. The measurements above apply only
+to the experimental bundle.
+
+Commit `d01657387` saves the frozen counters, PNG, audit error and
+process status for future CDP audit failures. It propagates the error
+and marks the receipt invalid. It cannot recover the fourth Brave
+launch above. Guarded `PYTHONPATH=tools /usr/bin/python3 -m unittest
+measure_browser_instructions_test github_hydrated_render_test` passed
+51 tests including timeouts on blank and direct launches. Test and
+guard exited zero. No browser comparison was retried.
