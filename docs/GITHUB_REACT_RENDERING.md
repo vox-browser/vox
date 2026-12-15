@@ -5103,3 +5103,97 @@ Browser and guard exited zero. Smoke and guard exited 1 with 8/11
 passing. Differences remained 6106, 2345 and 9976 pixels on inline-node,
 ordered-list and text-decorations. The local evidence is in
 `docs/performance/github-libjs-20261215-0857.json`.
+
+## Two-way LibJS frame cache, 2026-12-15
+
+The previous GitHub probe made 82,493 general pool searches with
+4,501,079 slots available across those searches. Each search can stop
+at an exact fit, so this total is an upper bound on slots examined.
+In `a32e92cfc` two adjacent slots can hold cleared frames for bodies
+that hash to the same pair. The most recently returned frame goes
+first. The total remains 256 slots with a 64 KiB per-frame limit.
+Existing checks for frame exposure, suspension, capacity and stack
+space still apply.
+
+The new regression finds three real colliding executable addresses,
+checks the retained constant for each and verifies that the older
+body goes to the pool. Guarded V 0.5.3 `837e39b` used
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n
+-nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+All three `libjs/parked_frames_test.v` tests passed with default GC,
+`-gc none` and `-prealloc -gc none`. All 14
+`libjs/context_reuse_test.v` tests passed with default GC and
+`-gc none`. Each ran with `VOX_LIBJS_PAIRED_FRAME_SLOTS` set to 0 and 1.
+Compiler, runtime and guard exits were zero. The guarded
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and guard exited 1 at 99/100 with the known classes.js omission of
+uses-this-from-environment.
+
+The leased 33-unit parallel production executable `a40a289d06791280`
+used dirty inputs `5a0702533174df60` verified at `a32e92cfc`. Separate
+diagnostic probes ran LibJS generations 1129 and 1117 with no
+JavaScriptCore context or native cache hits. The paired probe reused
+38,250 frames in the second slot. Pool lookups fell from 83,519 to
+74,959. Three further pairs with `VOX_LIBJS_NATIVE_DIAGNOSTICS=1`
+gave the following counts. Each used a fresh private profile.
+
+| Mode | Parked hits | Second slot hits | General pool searches | Available slots summed across searches |
+| --- | --- | --- | --- | --- |
+| Paired | 392658, 423579, 499120 | 27560, 35591, 47599 | 65236, 69581, 81274 | 3496127, 3738786, 4519849 |
+| Control | 444854, 408925, 473830 | 0, 0, 0 | 102100, 88784, 97585 | 5747492, 4865757, 5481905 |
+
+As a fraction of parked hits plus general searches, searches fell
+from 18.67%, 17.84% and 17.08% to 14.25%, 14.11% and 14.00%.
+This accounts for some variation in work between runs. The general
+pool also handles allocations outside the parked body path.
+
+Seven unprofiled alternating pairs ran
+`tools/measure_load_parallelism.py --js-engine libjs --windowed
+--screenshot-scale 2 --repeat 7 --control-env VOX_LIBJS_PAIRED_FRAME_SLOTS=0`
+from fresh launch through PNG. Paired went first on odd pairs.
+Both cohorts used fresh profiles and HTTP caches, retained OS caches,
+1024×768, 33 populated rows and Sponsor readiness. Hash checks covered
+tools, executables, libraries, unchanged references, archive manifest
+`d420582bd13144bc` and 161 unique resource bodies.
+
+| Frame cache | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Paired | 3782, 4088, 3973, 3718, 3826, 3694, 3842 | 31216689472, 32207535144, 31854573985, 31224474431, 30947450959, 30689771243, 31637638764 |
+| Control | 3951, 3875, 3993, 3939, 3637, 3780, 3345 | 32096410787, 32441587425, 32048973501, 31248031322, 31097389098, 31400445057, 30770046417 |
+
+Paired lost pairs 2, 5 and 7 on time and pair 7 on instructions.
+Medians were 3826 vs 3875 ms and 31,224,474,431 vs 31,400,445,057
+observed instructions. Median peak footprint was 973 MiB for both.
+All 14 PNGs matched each other (`f8113a9e15ab444a`) and all eight
+diagnostic images matched these pixels. Browser, driver and guard
+exits were zero. Load ranged from 35.6 to 45.4 on 18 CPUs.
+Paired replayed 159 requests three times, control twice, otherwise
+161. The decrease in general searches is consistent. Host contention,
+variable request counts and mixed timings limit attribution of the
+page time difference.
+
+The 1× comparison ran `tools/github_hydrated_render.py
+--vox-js-engine libjs --repeat 7` with Brave `a60f555df42e93cd`.
+Fresh launches alternated starting with Vox and settled one second.
+Vox includes audit and exit through PNG. Brave ends at CDP PNG
+delivery before audit and exit. Process-tree instruction counts
+are observed lower bounds without a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4515, 4154, 4452, 3979, 4387, 4514, 5027 | 30717696116, 30523137068, 30453507758, 30068003628, 31049971681, 30885840493, 31105884677 | 1, 1, 1, 0, 1, 0, 1 |
+| Brave | 2962, 2808, 2762, 2710, 2851, 2856, 2919 | 20753727487, 21075242189, 21083643496, 20517819893, 20651102511, 20595457558, 20820615104 | 3, 2, 2, 1, 2, 1, 1 |
+
+Vox lost all seven pairs. Medians were 4452 vs 2851 ms and
+30,717,696,116 vs 20,753,727,487 observed instructions. Observed
+max Vox / min Brave was 1.516. Load ranged from 33.5 to 42.9.
+All browsers passed content checks and exited zero. Vox differed
+from its reference by 62,776 pixels throughout and Brave by 76,857.
+Driver and guard exited 1. Both speed and reference checks failed.
+
+Live GitHub ran LibJS generation 999 with 81 modules, zero native
+cache hits, no JavaScriptCore context and no reported errors. The
+audit found 35 rows, 57 commit links, latest commit and README.
+Browser and guard exited zero. Smoke and guard exited 1 with 8/11
+passing and the same three differences as above. The local evidence
+is in `docs/performance/github-libjs-20261215-0916.json`.
