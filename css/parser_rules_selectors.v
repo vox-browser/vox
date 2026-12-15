@@ -3,6 +3,7 @@ module css
 
 
 import dom
+import os
 import strings
 import platform
 
@@ -4117,6 +4118,22 @@ pub fn to_arbitrary_substitution_function(name string) ?ArbitrarySubstitutionFun
 	return none
 }
 
+const retain_var_validation_workspace = os.getenv('VOX_RETAIN_VAR_VALIDATION_WORKSPACE') == '1'
+const trace_var_validation = os.getenv('VOX_TRACE_VAR_VALIDATION') == '1'
+
+// One custom-property identifier satisfies the entire var() grammar and
+// cannot contain nested substitution functions. Leave whitespace, fallbacks
+// and invalid names to the parser so its errors and partial flags survive.
+fn collect_plain_var(value &ComponentValue, mut presence SubstitutionFunctionsPresence) bool {
+	if retain_var_validation_workspace || !value.is_function_named('var') { return false }
+	args := value.function().value
+	if args.len != 1 || !args[0].is(.ident)
+		|| !is_a_custom_property_name_string(args[0].token().ident()) { return false }
+	presence.var = true
+	if trace_var_validation { eprintln('Vox CSS var: direct validation') }
+	return true
+}
+
 // Parser::collect_arbitrary_substitution_function_presence(). Keeping this on
 // the parser boundary gives properties, descriptors, syntax parsing, and Typed
 // OM one recursive implementation for inspecting component values.
@@ -4125,6 +4142,7 @@ pub fn collect_arbitrary_substitution_function_presence(values []ComponentValue,
 		report_leaf_substitution_skip()
 		return
 	}
+	if values.len == 1 && collect_plain_var(&values[0], mut presence) { return }
 	$if prealloc {
 		scratch := platform.begin_thread_scratch('CSS substitution validation')
 		collect_substitution_presence_in_workspace(values, mut presence) or {
@@ -4151,6 +4169,7 @@ fn collect_arbitrary_substitution_function_presence_from_component(value Compone
 		report_leaf_substitution_skip()
 		return
 	}
+	if collect_plain_var(&value, mut presence) { return }
 	$if prealloc {
 		scratch := platform.begin_thread_scratch('CSS substitution validation')
 		collect_substitution_presence_from_component_in_workspace(value, mut presence) or {
