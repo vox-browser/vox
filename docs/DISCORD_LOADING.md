@@ -3657,3 +3657,65 @@ sheets and 20 message bodies throughout, with three distinct PNGs per
 group. All 79 Vox document crops including the three preliminary
 captures matched the existing reference. Benchmark browsers, drivers
 and guards exited zero. Timings precede restoration.
+
+## Transparent rows in SVG mask placements, December 15
+
+Commit `8fe5c3785` uses the existing conversion scan to omit transparent
+trailing rows from large, sparse, integral 1× and 2× mask placements.
+It preserves the top edge and four logical pixels of transparent margin.
+Shared rasters keep their original dimensions. Cropping reduces the area
+composited and may retain the original backing allocation.
+
+The first native test exited 134 because its 512×256 alpha image was
+at the small-mask cutoff. The corrected 640×256 fixture exercises the
+crop. Guarded native_svg_mask_layer_test.c and native_svg_mask_pixels_test.c
+passed with clang -O2 -Wall -Wextra -Werror -Wno-unused-function on the
+default, VOX_FULL_MASK_PLACEMENT=1 and VOX_FULL_MASK_ROWS=1 paths.
+Pixel comparisons cover alpha and luminance clips and layers with
+integer and fractional origins at both scales.
+
+Parallel production C, verified dirty HEAD `10c2e5c00`, executable
+`2a738f2d2262961e24e28d95661a68b553d7d5a60a59d4646ac814419f63a108`,
+build inputs `b5569eefdcf249b32d0cb597d83a0a0ba8d286a270786c5b73a1da036250ac92`.
+Guarded tools/measure_discord_chat.py captures verified hashes around
+every launch. Libraries, Chrome, chat and assets matched the preceding
+comparison. Both VOX_MASK_ROWS_TRACE runs trimmed 27 mask placements
+from 15,191,385 to 1,471,195 pixels. Neither full-placement control
+trimmed any. Separate instrumented captures measured the following.
+
+| Order | Replay µs | Process instructions through PNG encoding |
+| --- | ---: | ---: |
+| A full | 183263 | 9597429647 |
+| A trimmed | 146263 | 9533364506 |
+| A trimmed | 152427 | 9484468384 |
+| A full | 164748 | 9613505487 |
+| B trimmed | 128743 | 9443403068 |
+| B full | 147621 | 9577730358 |
+| B full | 146566 | 9663445709 |
+| B trimmed | 147587 | 9483383461 |
+
+Fresh launch through PNG modification, private profiles, OS caches
+retained, offline loopback SOCKS, JavaScript disabled, 1280×800 at 1×.
+A started timing with control and Vox. B reversed both alternating orders.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| A full | 1050, 940, 901, 956, 874, 891, 960, 852, 862, 831, 857, 954 | 896 |
+| A trimmed | 1102, 967, 849, 895, 773, 823, 892, 807, 936, 883, 840, 899 | 887.5 |
+| A Vox | 890, 960, 913, 1245, 1034, 1050, 974, 997 | 985.5 |
+| A Chrome | 1064, 800, 783, 842, 821, 826, 682, 737 | 810.5 |
+| B full | 967, 946, 942, 950, 996, 975, 1019, 1025, 911, 951, 980, 1062 | 971 |
+| B trimmed | 1007, 962, 1032, 917, 981, 945, 1057, 981, 938, 1008, 977, 1017 | 981 |
+| B Vox | 952, 935, 1342, 1268, 1275, 1331, 1274, 1310 | 1274.5 |
+| B Chrome | 810, 824, 1436, 1038, 1255, 1241, 1250, 1135 | 1188 |
+
+Trimmed won 14/24 with pooled medians 941.5 vs 950.5 ms. Paired
+savings were 16 ms median and 6.83 ms mean, worst regression 90 ms.
+One-minute load ranged from 16.03 to 21.66 in A and 13.63 to 19.14
+in B on 18 logical CPUs. The group medians moved in opposite directions,
+so a consistent launch gain remains uncertain. Chrome for Testing
+159.0.8154.6 won 14/16 with median 834 vs Vox 1042 ms and median
+paired lead 151 ms. Chrome counted 723 sheets and 20 message bodies
+throughout, with four distinct PNGs per group. All 78 Vox document
+crops including two preliminary traces matched the existing reference.
+Benchmark browsers, drivers and guards exited zero.
