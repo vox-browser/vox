@@ -71,6 +71,10 @@ fn test_short_tokens_match_general_scanner_including_trivia_and_lookahead() {
 		'(a,b)=>{x:[y];~z}', 'a0;_x;$;xé;a𐐀;y', 'a\r\n b/*c*/;d',
 		r'a\u0062;\u0061;#x', '/a/g;/a/ig;x', r'`a${{x:y}}`', 'a', 'a\x00b',
 		'a.b?.c??=d=>e===f!==g', 'x>>>=1;y>>=2;z<<=3', 'a...b..c.3?.4:5',
+		'0;123456;009;077;123', '0x10;0b11;0o77;1_000;123n;0n;1.2;1e-3;0E4',
+		'0x;1e+;1_;0.3;12é;1..x;33/*x*/;2+4', r'`a${123+"s"}`',
+		'"a";"";"é𐐀";"a\x00b"', r"'a\'b';'\\';'unterminated", '"a\\\r\nb";42',
+		'"a\\\nb";x', '"a\nb";x', '"unterminated\\', "'single';'end'",
 		'x+=y++**=z&&=b||=c%=d^=e|=f&=g', 'a/b/=c//x\n/xy/gi',
 		'<!--comment\na-->b\n-->next\nc', 'x=Ľ+ġ;é.𐐀', r'`a${x?.y??.1}`'] {
 		units := utf16(source)

@@ -1047,6 +1047,31 @@ fn (mut l Lexer) peek() Token {
 const general_token_scan = os.getenv('VOX_LIBJS_GENERAL_TOKEN_SCAN') == '1'
 const short_token_diagnostics = os.getenv('VOX_LIBJS_SHORT_TOKEN_DIAGNOSTICS') == '1'
 
+fn (mut l Lexer) consume_quoted_literal() TokenType {
+	stop_char := l.current_code_unit
+	l.consume_ascii_code_units(1)
+	for l.current_code_unit != stop_char && l.current_code_unit != ch(u8(`\r`))
+		&& l.current_code_unit != ch(u8(`\n`)) && !l.is_eof() {
+		if l.current_code_unit == ch(u8(`\\`)) {
+			l.consume_ascii_code_units(1)
+			if l.current_code_unit == ch(u8(`\r`)) && l.position < l.source_len()
+				&& l.source[l.position] == ch(u8(`\n`)) {
+				l.consume()
+			}
+		} else if l.current_code_unit < 128 {
+			l.consume_ascii_string_run(stop_char)
+			continue
+		}
+		l.consume()
+	}
+	if l.current_code_unit != stop_char {
+		return .unterminated_string_literal
+	}
+	l.consume_ascii_code_units(1)
+	return .string_literal
+}
+
+const short_literal_scan = os.getenv('VOX_LIBJS_SHORT_LITERAL_SCAN') != '0'
 const short_operator_scan = os.getenv('VOX_LIBJS_SHORT_OPERATOR_SCAN') != '0'
 const single_name_scan = os.getenv('VOX_LIBJS_SINGLE_NAME_SCAN') == '1'
 
@@ -1060,6 +1085,26 @@ fn (mut l Lexer) consume_short_token() TokenType {
 		return single_char_token(unit)
 	}
 	if !(lex_is_ascii_alpha(u32(unit)) || unit == u16(`_`) || unit == u16(`$`)) {
+		if short_literal_scan {
+			if unit == u16(`"`) || unit == u16(`'`) {
+				if short_token_diagnostics && l.position < 128 { eprintln('VOX_SHORT_LITERAL string') }
+				return l.consume_quoted_literal()
+			}
+			if lex_is_ascii_digit(unit) {
+				// Only commit at an unambiguous boundary. Prefixes, separators,
+				// fractions, exponents and BigInts need the general scanner.
+				mut end := l.position
+				for end < l.source.len && lex_is_ascii_digit(l.source[end]) {
+					end++
+				}
+				if end < l.source.len && !lex_single_only_punctuator(l.source[end]) {
+					return .invalid
+				}
+				if short_token_diagnostics && l.position < 128 { eprintln('VOX_SHORT_LITERAL integer') }
+				l.consume_ascii_code_units(end - l.position + 1)
+				return .numeric_literal
+			}
+		}
 		if !short_operator_scan || !reuse_lexer_punctuator_lookahead || unit >= 128
 			|| unit == u16(`/`) || (l.allow_html_comments && unit in [u16(`<`), u16(`-`)]) {
 			return .invalid
@@ -1096,6 +1141,7 @@ fn (mut l Lexer) lex_token() Token {
 	if !general_token_scan && l.template_states.len == 0 {
 		start := u32(l.position - 1)
 		column := l.line_column
+		line := l.line_number
 		kind := l.consume_short_token()
 		if kind != .invalid {
 			l.current_token_type = kind
@@ -1104,7 +1150,7 @@ fn (mut l Lexer) lex_token() Token {
 				eprintln('VOX_SHORT_TOKEN kind=${kind} offset=${start}')
 			}
 			return Token{token_type: kind, trivia_start: start, value_start: start, value_len: width,
-				line_number: l.line_number, line_column: column}
+				line_number: line, line_column: column}
 		}
 	}
 	return l.lex_general_token()
@@ -1358,28 +1404,7 @@ fn (mut l Lexer) lex_general_token() Token {
 				token_message = &TokenMessage{text: 'Invalid numeric literal'}
 			}
 		} else if l.current_code_unit == ch(u8(`"`)) || l.current_code_unit == ch(u8(`'`)) {
-			stop_char := l.current_code_unit
-			l.consume_ascii_code_units(1)
-			for l.current_code_unit != stop_char && l.current_code_unit != ch(u8(`\r`))
-				&& l.current_code_unit != ch(u8(`\n`)) && !l.is_eof() {
-				if l.current_code_unit == ch(u8(`\\`)) {
-					l.consume_ascii_code_units(1)
-					if l.current_code_unit == ch(u8(`\r`)) && l.position < l.source_len()
-						&& l.source[l.position] == ch(u8(`\n`)) {
-						l.consume()
-					}
-				} else if l.current_code_unit < 128 {
-					l.consume_ascii_string_run(stop_char)
-					continue
-				}
-				l.consume()
-			}
-			if l.current_code_unit != stop_char {
-				token_type = .unterminated_string_literal
-			} else {
-				l.consume_ascii_code_units(1)
-				token_type = .string_literal
-			}
+			token_type = l.consume_quoted_literal()
 		} else if l.current_code_unit == ch(u8(`/`)) && !l.slash_means_division() {
 			l.consume()
 			token_type = l.consume_regex_literal()
