@@ -6372,3 +6372,66 @@ css/arbitrary_substitution_presence_test.v with default GC and with
 VOX_ARENA_POISON=1 under 3 GiB guards. Python 3.11 -m unittest
 tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
 passed 330 tests. Guard, browser, driver and test exits were zero.
+
+## Empty rule lists, December 15 (withdrawn)
+
+Commit `57f849bce` skipped document-root checks for empty root lists and
+stopped before returning empty fallback lists in rule-only CSS walks.
+VOX_KEEP_EMPTY_RULE_LISTS=1 restored the original behavior. Separate
+VOX_TRACE_EMPTY_RULE_LISTS=1 diagnostics counted 19,757 skips of each
+kind in both candidate runs and zero in both controls.
+
+Parallel production receipt `20261215-210431-7983839d`, dirty verified
+head `e5780e991`, inputs
+`94581e7cad1d4f06cc2bb2dac1c271ad942d8f6cc6fc01ab39a2affc8ede7762`,
+Vox `ba58e113c1652df7e1a8f1e7b02ff343c5f90e543d1f9b0c11bdb95652952df3`.
+Library, Chrome for Testing 159.0.8154.6, prepared chat, export and
+crop reference hashes matched the plain selector comparison.
+Guarded Python used prepare, identity and capture from
+tools/measure_discord_chat.py under the canonical bundle lease and
+checked identity around each launch. Fresh processes, browser caches and
+profiles, retained OS caches, offline SOCKS sink, author JS disabled,
+1280×800 at 1×. Separate runs measured 2,988 main-thread pseudo-element
+recomputations, process instructions through PNG encoding and unprofiled
+launch through PNG modification. A alternated control and skip, then
+skip and Chrome. B reversed starting orders. One-minute load on 18 CPUs
+during timing ranged 138.81–180.60 in A and 166.97–196.90 in B.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A control pseudo instructions | 1685900530, 1656893535 | 1671397032.5 |
+| A skip pseudo instructions | 1655637948, 1677063176 | 1666350562.0 |
+| A control capture instructions | 8900047141, 8935719080 | 8917883110.5 |
+| A skip capture instructions | 9013933420, 8941138722 | 8977536071.0 |
+| A control Vox ms | 3299, 3243, 3379, 3678 | 3339.0 |
+| A skip Vox ms | 3635, 3231, 2857, 3241 | 3236.0 |
+| A Chrome browser ms | 3284, 2168, 2229, 1930 | 2198.5 |
+| A skip browser ms | 3200, 3187, 3136, 3443 | 3193.5 |
+| B control pseudo instructions | 1661136065, 1660501079 | 1660818572.0 |
+| B skip pseudo instructions | 1645793480, 1652974457 | 1649383968.5 |
+| B control capture instructions | 8937347847, 8939973331 | 8938660589.0 |
+| B skip capture instructions | 8954331079, 9007312651 | 8980821865.0 |
+| B control Vox ms | 3226, 3240, 2685, 2994 | 3110.0 |
+| B skip Vox ms | 3545, 3734, 3052, 2925 | 3298.5 |
+| B Chrome browser ms | 2082, 2460, 2253, 1928 | 2167.5 |
+| B skip browser ms | 3109, 3597, 3046, 3182 | 3145.5 |
+
+Median pseudo-element instructions dropped 0.39%, but total capture
+instructions increased in all four pairs, up 0.50% by median. The
+candidate won four of eight timing pairs with pooled medians of 3236 ms
+versus 3241.5 ms and a median paired regression of 153.5 ms. Withdrew
+the shortcut and kept coverage for attribute rules between empty root
+and fallback lists. Chrome won seven of eight pairs against the candidate
+with median 2198.5 ms versus 3184.5 ms. All 44 Vox crops matched the
+reference. Chrome counted 723 sheets and 20 message bodies throughout,
+with four distinct PNG hashes in A and three in B. No cross-browser
+pixel equality or live-site speed claim.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang compiled
+css/rule_bucket_iterator_test.v with -prealloc -gc none -d vox_js_heap
+and css/generated_pseudo_content_candidates_test.v with default GC.
+Both passed in both modes with VOX_ARENA_POISON=1 under 3 GiB guards.
+Python 3.11 -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py passed 330 tests. Browser, driver,
+test and guard exits were zero.
+The restored iterator passed the expanded preallocation test as well.
