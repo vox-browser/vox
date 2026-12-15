@@ -383,72 +383,44 @@ fn test_bbc_buffered_image_replays_after_initial_font_wait_is_armed() {
 	assert completed.len == 1
 }
 
-fn test_github_module_wait_releases_initial_layout_on_geometry_completion_or_timeout() {
-	$if !macos { return }
-	for completion in ['geometry', 'module', 'deadline', 'queued'] {
+fn test_initial_image_replay_leaves_shell_layout_to_installation_and_preserves_geometry_reads() {
+	for query in [false, true] {
 		address := dom.URL{value: 'https://github.com/fixture/project'}
 		mut document := html.parse_document_with_url('<!doctype html><div id="probe" style="width:73px"></div>', address)
 		defer { document.finalize() }
-		_ = html.WindowModel.create_top_level(document, none, 'initial-module-layout')!
+		_ = html.WindowModel.create_top_level(document, none, 'initial-image-layout')!
 		layout.install_document_layout_hook(document)
-		document.detach_parser()
-		document.set_ready_to_run_scripts()
-		if completion == 'queued' {
-			script := document.create_element('script')!
-			document.add_script_to_execute_when_parsing_has_finished(unsafe { &dom.HTMLScriptElement(script) })
-		} else {
-			document.begin_module_readiness_delay()
-		}
-		html.HTMLParser.the_end(document, none)
 		mut app := BrowserApp{
 			document: document
 			ctx: &gg.Context{native_rendering: true}
 			js_runtime: browserjs.Runtime.create_with_engine(.libjs)
 		}
 		defer { app.js_runtime.close() }
+		mut runtime := app.js_runtime
+		runtime.mark_document_state_dirty()
+		mut loader := new_browser_image_request_loader(document, map[string]PreloadedResource{})
+		image_url := 'https://github.com/fixture.png'
+		if refill_image_queue_on_main { loader.transfers.active = 1 }
+		completed := chan bool{cap: 1}
+		loader.pending[address.serialize() + '\n' + image_url] = [fn [completed, query, document] (_ ?html.DecodedImageData) {
+			if query {
+				probe := document.get_element_by_id('probe') or { panic('missing probe') }
+				assert probe.get_bounding_client_rect().width == 73
+			}
+			completed <- true
+		}]
+		loader.results <- PreloadedResource{url: image_url, source_url: address.serialize(), error: 'fixture failure'}
+		app.image_request_loader = loader
 		app.prepare_initial_resource_viewport()
 		app.begin_frame_preparation()
-		if completion == 'queued' {
-			assert !html.document_runs_deferred_scripts(document)
-			mut runtime := app.js_runtime
-			runtime.mark_document_state_dirty()
-			mut loader := new_browser_image_request_loader(document, map[string]PreloadedResource{})
-			image_url := 'https://github.com/fixture.png'
-			if refill_image_queue_on_main { loader.transfers.active = 1 }
-			loader.pending[address.serialize() + '\n' + image_url] = [fn (_ ?html.DecodedImageData) {}]
-			loader.results <- PreloadedResource{url: image_url, source_url: address.serialize(), error: 'fixture failure'}
-			app.image_request_loader = loader
-			app.prepare_initial_layout_and_images(320, 240 + app.chrome_height())
-			assert !runtime.take_document_state_dirty()
-			document.remove_first_script_to_execute_when_parsing_has_finished()
-			assert app.initial_layout_pending == (!disable_initial_deferred_script_wait && !retain_initial_image_layout_order)
-			app.finish_frame_preparation()
-			assert !app.initial_layout_pending
-			assert document.layout_root != unsafe { nil }
-			continue
-		}
+		app.finish_images_before_initial_layout()
+		assert completed.len == 1
+		assert !runtime.take_document_state_dirty()
+		assert !app.adopting_initial_background_results
+		assert (document.layout_root != unsafe { nil }) == (query || retain_initial_image_replay_layout)
 		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
-		if disable_initial_deferred_script_wait || !html.document_runs_deferred_scripts(document) {
-			assert !app.initial_layout_pending
-			app.finish_frame_preparation()
-			document.end_module_readiness_delay()
-			continue
-		}
-		assert app.initial_layout_pending
-		assert document.layout_root == unsafe { nil }
-		deadline := app.initial_script_layout_deadline_ns
-		assert app.initial_layout_waits_for_script(deadline - 1)
-		assert !app.initial_layout_waits_for_script(deadline)
-		if completion == 'geometry' {
-			assert document.get_element_by_id('probe')?.get_bounding_client_rect().width == 73
-		} else if completion == 'module' {
-			document.end_module_readiness_delay()
-		} else {
-			app.initial_script_layout_deadline_ns = 1
-		}
-		app.finish_frame_preparation()
-		assert !app.initial_layout_pending
 		assert document.layout_root != unsafe { nil }
-		if completion != 'module' { document.end_module_readiness_delay() }
+		assert !app.initial_layout_pending
+		app.finish_frame_preparation()
 	}
 }
