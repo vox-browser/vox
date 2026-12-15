@@ -4531,3 +4531,138 @@ inline-node, ordered-list and text-decorations differences remained
 6106, 2345 and 9976 pixels.
 Local runs and pins are in
 `docs/performance/github-libjs-20261215-0648.json`.
+
+## First geometry during LibJS script loading, 2026-12-15
+
+The first replay on parallel production `263060932b790a84` (dirty inputs
+`bc910e39d7590f1e` verified at `d88bd038a`, including the code later
+committed as `2b85415ac`) checked whether the HTML rendering loop's
+deferred-script predicate could also avoid early shell layout. Both
+probes reported an interactive document with a queued script, no active
+module evaluation, and an existing layout. LibJS executed generations
+1101 and 1098 with no JavaScriptCore context or native cache hits.
+Browser, probe and guard exits were zero. The wrapper stopped before
+timing with exit 7 for the missed path.
+
+The main-thread trace placed the first two passes inside document
+installation, script state replay and viewport relayout. Buffered
+image completions can trigger this replay before the shell requests
+its own layout. The first document layout took 311 ms in the trace.
+
+`8d5e240cd` also armed the existing 16 ms deadline when scripts were
+queued. On parallel production `58cd30573d9cdd33` (dirty inputs
+`abfcd312032571f2` verified at `2443d0e32`), diagnostics confirmed
+the wait moved the first layout out of the callback. Both detailed
+probes still reported 25 flow layouts. LibJS generations 1104 and 1116
+ran without JavaScriptCore or native cache hits.
+
+For each experiment, `tools/measure_load_parallelism.py --js-engine libjs
+--windowed --screenshot-scale 2 --repeat 7` alternated the two settings
+of one leased executable, experimental path first on odd pairs.
+Fresh launches ran through PNG with 33 rows and Sponsor readiness,
+1024×768, private profiles and HTTP caches and retained OS caches.
+Pins covered the 33-unit parallel production binaries, native libraries,
+tools, references and 161 unique bodies for manifest `d420582bd13144bc`.
+The immediate control set `VOX_DISABLE_INITIAL_MODULE_LAYOUT_WAIT=1`.
+
+| Layout | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Wait | 3946, 3814, 3966, 4214, 3996, 4057, 4088 | 32820982307, 31521734703, 32036843884, 33570647953, 33027276973, 32859861768, 32772653334 |
+| Immediate | 4068, 3713, 4035, 4036, 3669, 3931, 3737 | 33331084003, 31943319539, 32216257928, 33039051501, 31175242040, 32904324238, 30739398531 |
+
+Median time rose from 3931 to 3996 ms and median observed instructions
+from 32,216,257,928 to 32,820,982,307. Waiting lost pairs 2 and 4–7 on
+time. Load was 49.0–72.9 on 18 CPUs. All waits replayed 161 requests,
+controls 159–161. The 14 PNGs and six traced images matched
+`f8113a9e15ab444a` with zero exits. The wait was removed.
+
+Browser comparisons used `tools/github_hydrated_render.py --vox-js-engine
+libjs --repeat 7`, alternating fresh windowed launches starting with
+Vox, same archive and private cache policy, 1024×768 at 1× and one
+second settle. Vox includes audit and exit through PNG. Brave
+`a60f555df42e93cd` ends at CDP PNG delivery before audit and exit.
+Process-tree counts are observed lower bounds without a Vox upper bound.
+
+The wait experiment stopped during pair two. Vox took 4437 ms and
+30,374,191,286 instructions with one missing final sample. Brave took
+3128 and 2867 ms and 21,667,336,295 and 20,827,678,888 instructions
+with two and zero missing samples. The second Brave teardown watchdog
+exited 2. Other browser exits were zero. All three content audits passed,
+but the unchanged references differed by 62,776 pixels for Vox and
+76,857 for Brave. Driver and guard exited 1. The live check ran LibJS
+generation 1113 with 81 modules, 35 rows, 57 commit links, latest
+commit and README. It reported no errors, no native cache hits and no
+JavaScriptCore context. Browser and guard exited zero.
+
+### Combining image replay with installation
+
+`4b6557049` removed the wait and tested combining the shell's layout
+requests during buffered image delivery. Production `40a87c9154f8cd75`
+used dirty inputs `0828fe14e859f240` verified at `778cd8971`.
+With `VOX_RETAIN_INITIAL_IMAGE_REPLAY_LAYOUT=1` the control requested
+three shell layouts at installation. The combined path requested two.
+Both processed 20 buffered images and ran 25 flow layouts. The probes
+ran LibJS generations 1095 and 1098 without JavaScriptCore or native
+cache hits.
+
+| Layout | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Combined | 3943, 3921, 4143, 4106, 3800, 4128, 4206 | 31972151938, 31924093781, 32793136927, 32795656333, 31017734946, 32980284283, 32935477219 |
+| Separate | 4018, 3891, 3823, 3788, 4062, 4086, 3766 | 32202402091, 32364861241, 31845525758, 31010288613, 33190730983, 33211703012, 31379772528 |
+
+Combining requests lost pairs 2–4 and 6–7 on time. Median time rose
+from 3891 to 4106 ms and median observed instructions from 32,202,402,091
+to 32,793,136,927. Both replayed 159–161 requests. All 14 captures and
+six diagnostic images matched the same 2× hash with zero exits.
+Load climbed from 79.4 to 131.5. The changing host load and variation
+in request counts prevent attribution of these differences to the code.
+Neither change demonstrated a speedup.
+
+The second Brave teardown watchdog again exited 2 in pair two. Vox
+took 4291 ms and 31,036,009,090 instructions with one missing final
+sample. Brave took 3139 and 2876 ms and 21,371,499,534 and 21,075,160,928
+instructions with two and one missing samples. Other exits were zero
+except the driver and guard, which returned 1. All three audits passed
+with the same pixel mismatches as the wait experiment. Neither browser
+comparison qualifies for acceptance. Live GitHub ran LibJS generation
+1016 with the same module count, content, cache, context and error
+results as the first live check. Browser and guard exited zero.
+
+Both experiments passed 8/11 smoke checks with guard and driver exit 1.
+The inline-node, ordered-list and text-decorations differences remained
+6106, 2345 and 9976 pixels. The focused checks used V 0.5.3 `837e39b`
+with `VOX_CHROME_TEST_FILE=initial/frame_layout_test.v sh
+tools/test_address_bar.sh -memory-limit 10G -cc clang -w -n -o OUTPUT`.
+The 13 tests passed with each experiment enabled and disabled under
+the 3 GiB runtime guard. The new test checks delivery of a buffered
+failure, synchronous geometry access and completion of initial layout.
+
+### Restored layout order
+
+`b725d69fd` restored the original shell behavior and kept the callback
+regression. The focused suite passed again. Compiler, test and guard
+exits were zero. The leased 33-unit parallel production executable
+`87479ff808b4eeb6` used dirty inputs `523df0954cd4ffa4` verified at
+`6bcc4cb03` and contained neither experimental wait nor the replay
+switch. Other changes landed between builds. Only the comparisons
+within each executable isolate the experimental switches.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4421, 4678, 4222, 4419, 4341, 4125, 3954 | 29821690286, 31958563674, 30347983503, 31440538154, 31072225071, 30389382850, 30422639488 | 0, 1, 1, 1, 1, 0, 1 |
+| Brave | 2806, 2913, 2731, 2860, 2819, 2779, 2683 | 20972469716, 21114517244, 20570899148, 20953314968, 20821443801, 21128901489, 20992509768 | 1, 2, 2, 2, 2, 2, 2 |
+
+Vox lost all seven pairs. Median elapsed times were 4341 and 2806 ms.
+Median instructions were 30,422,639,488 and 20,972,469,716. Observed
+max Vox / min Brave was 1.554. Load ranged from 24.5 to 30.2.
+All 14 browsers exited zero and passed content audits. The unchanged
+references differed by 62,776 pixels for Vox and 76,857 for Brave in
+every trial. Driver and guard exited 1. This run fails acceptance.
+
+The frozen probe and live check ran LibJS generations 1114 and 1010
+with zero native cache hits and no JavaScriptCore context. The live
+check again showed 81 modules, 35 rows, 57 commit links, latest commit
+and README with no reported errors. Browser and guard exited zero.
+Smoke and guard exited 1 with the same three differences and 8/11
+passing. Local records are in
+`docs/performance/github-libjs-20261215-0700{,-active,-replay,-restored}.json`.
