@@ -419,21 +419,16 @@ fn relayout_incrementally(document &dom.Document, root &Node, previous &LayoutSt
 	}
 	mut roots := []&Node{}
 	for origin in origins {
-		relayout_root := incremental_relayout_root_above(previous, origin.node) or {
-			// Only the inner layout changed. Try the container's own record
-			// before falling back to the viewport. Escalation always moves up.
-			if origin.kind == .children {
-				if inner := incremental_relayout_root_from(previous, origin.node) {
-					if incremental_layout_diagnostics {
-						eprintln('VOX_INCREMENTAL_LAYOUT child_list_root=${relayout_census_tag(inner)}')
-					}
-					add_incremental_relayout_root(mut roots, inner)
-					continue
-				}
-			}
+		// A retained container with only a child list change can bound its
+		// own inner layout. Escalation below always starts at its parent.
+		start := if origin.kind == .children { ?&Node(origin.node) } else { origin.node.parent() }
+		relayout_root := incremental_relayout_root_from(previous, start) or {
 			report_missing_relayout_root(previous, origin.node)
 			incremental_layout_reject('no-root')
 			return none
+		}
+		if incremental_layout_diagnostics {
+			eprintln('VOX_INCREMENTAL_LAYOUT origin=${relayout_census_tag(origin.node)} kind=${origin.kind} root=${relayout_census_tag(relayout_root)}')
 		}
 		add_incremental_relayout_root(mut roots, relayout_root)
 	}
