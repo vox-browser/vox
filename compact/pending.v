@@ -1,10 +1,15 @@
 module main
 
+import os
+
+const retain_edit_closures = os.getenv('VOX_RETAIN_EDIT_CLOSURES') == '1'
+const edit_flag_diagnostics = os.getenv('VOX_EDIT_FLAG_DIAGNOSTICS') == '1'
+
 // Native reads must replay every pending edit, but an unchanged indexed
 // collection read should not enumerate every facade in the document.
 fn compact_pending_elements_bootstrap() string {
 	return compact_element_content_cache_bootstrap() + r'
-const __dirtyElementStates=new Set(),__trackedElementStates=new WeakSet();
+const __dirtyElementStates=new Set();
 const __pendingKeys=Object.keys,__pendingAssign=Object.assign,__pendingStringify=JSON.stringify;
 const __pendingSetAdd=Set.prototype.add,__pendingSetDelete=Set.prototype.delete,__pendingSetValues=Set.prototype.values,__pendingSetNext=Object.getPrototypeOf(new Set().values()).next;
 const __pendingApply=Reflect.apply,__pendingSetSize=Object.getOwnPropertyDescriptor(Set.prototype,"size").get;
@@ -16,17 +21,7 @@ function __compactHasPendingDOMState(){
 function __compactNeedsNativeReplay(){
  return __compactHasPendingDOMState()||__pendingKeys(__canvases).length!==0;
 }
-function __trackElementEdits(state){
- if(__trackedElementStates.has(state))return state;
- __trackedElementStates.add(state);
- __compactRegisterContent(state);
- for(const name of ["attributesDirty","textContentDirty","innerHTMLDirty","checkedDirty","indeterminateDirty"]){
-  let value=state[name];
-  if(value)__pendingApply(__pendingSetAdd,__dirtyElementStates,[state]);
-  Object.defineProperty(state,name,{get(){return value;},set(next){value=next;if(next)__pendingApply(__pendingSetAdd,__dirtyElementStates,[state]);},enumerable:true,configurable:true});
- }
- return state;
-}
+' + compact_edit_tracking_bootstrap() + r'
 for(const state of Object.values(__state.elements))__trackElementEdits(state);
 __state.elements=new Proxy(__state.elements,{set(target,key,state){return Reflect.set(target,key,__trackElementEdits(state));}});
 function __pendingElementStates(includeCanvases){
@@ -75,4 +70,63 @@ function __compactTakeTaskOutput(){
  __state.logs=[];__state.navigate="";
  return output;
 }'
+}
+
+fn compact_edit_tracking_bootstrap() string {
+	if retain_edit_closures {
+		return r'
+const __trackedElementStates=new WeakSet();
+function __trackElementEdits(state){
+ if(__trackedElementStates.has(state))return state;
+ __trackedElementStates.add(state);
+ __compactRegisterContent(state);
+ for(const name of ["attributesDirty","textContentDirty","innerHTMLDirty","checkedDirty","indeterminateDirty"]){
+  let value=state[name];
+  if(value)__pendingApply(__pendingSetAdd,__dirtyElementStates,[state]);
+  Object.defineProperty(state,name,{get(){return value;},set(next){value=next;if(next)__pendingApply(__pendingSetAdd,__dirtyElementStates,[state]);},enumerable:true,configurable:true});
+ }
+ return state;
+}
+'
+	}
+	// A null entry marks a clean state. Only allocate its flag values on
+	// the first write, including explicit false values kept in snapshots.
+	return 'const __traceEditFlags=${edit_flag_diagnostics};' + r'
+const __editFlags=new WeakMap(),__editDescriptors=Object.create(null);
+const __editGet=WeakMap.prototype.get.bind(__editFlags),__editSet=WeakMap.prototype.set.bind(__editFlags);
+const __editDefine=Object.defineProperties,__editCreate=Object.create;
+const __editNames=["attributesDirty","textContentDirty","innerHTMLDirty","checkedDirty","indeterminateDirty"];
+let __editTracked=0,__editAllocated=0;
+for(const name of __editNames){
+ __editDescriptors[name]={
+  get(){const flags=__editGet(this);return flags?flags[name]:undefined;},
+  set(next){
+   let flags=__editGet(this);
+   if(flags===undefined)throw new TypeError("Invalid edit state");
+   if(flags===null){flags=__editCreate(null);__editSet(this,flags);if(__traceEditFlags)++__editAllocated;}
+   flags[name]=next;
+   if(next)__pendingApply(__pendingSetAdd,__dirtyElementStates,[this]);
+  },enumerable:true,configurable:true
+ };
+}
+function __trackElementEdits(state){
+ if(__editGet(state)!==undefined)return state;
+ __compactRegisterContent(state);
+ let flags=null;
+ for(const name of __editNames){
+  const value=state[name];
+  if(value===undefined)continue;
+  if(!flags)flags=__editCreate(null);
+  flags[name]=value;
+  if(value)__pendingApply(__pendingSetAdd,__dirtyElementStates,[state]);
+ }
+ __editSet(state,flags);
+ __editDefine(state,__editDescriptors);
+ if(__traceEditFlags){
+  if(flags)++__editAllocated;
+  if(++__editTracked%500===0)__state.logs.push("Vox edit flags: "+__editTracked+" states, "+__editAllocated+" allocated");
+ }
+ return state;
+}
+'
 }
