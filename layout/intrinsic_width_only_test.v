@@ -83,3 +83,26 @@ fn test_independent_overflow_prefix_only_consumes_completed_lines() {
 		assert item.width == builder.intrinsic_completed_width
 	}
 }
+
+fn test_intrinsic_width_walk_checks_styled_descendants_and_rechecks_each_probe() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	for extra in ['', 'direction:rtl', 'text-align:justify', 'text-overflow:ellipsis',
+		'writing-mode:vertical-rl', 'position:absolute'] {
+		mut container := intrinsic_width_container(document, 'before', '')
+		root := unsafe { &Node(container) }
+		assert check_inline_workspace(root, true, true)
+		mut element := document.create_element_ns(dom.namespace_html_uri, 'span')!
+		element.set_attribute_value('style', 'display:inline;${extra}')
+		style := css.css_style_computer_for(document).compute_style(dom.AbstractElement.new(element, none))
+		mut span := InlineNode.new(document, element.as_node(), style)
+		text := TextNode.new_generated(document, 'nested')
+		span.append_child(unsafe { &Node(text) })
+		container.append_child(unsafe { &Node(span) })
+		expected := inline_layout_workspace_is_closed(root, true)
+			&& intrinsic_inline_width_is_independent(root)
+		assert expected == (extra == ''), extra
+		assert check_inline_workspace(root, true, true) == expected, extra
+		assert intrinsic_width_workspace_is_closed(root) == expected, extra
+	}
+}

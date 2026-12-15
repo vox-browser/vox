@@ -120,12 +120,14 @@ fn run_uncached_inline_formatting_context(mut state LayoutState, containing_bloc
 // Only a disposable intrinsic probe may omit vertical geometry. A closed
 // horizontal subtree has no float, atomic, positioned, or clamped descendant
 // whose width depends on its block position. Published APIs retain full lines.
-fn intrinsic_inline_width_is_independent(node &Node) bool {
+fn inline_style_allows_width_only(node &Node) bool {
 	style := node.computed_values()
-	if style.writing_mode() != .horizontal_tb || style.direction() != .ltr
-		|| style.text_align() == .justify || style.text_overflow() == .ellipsis {
-		return false
-	}
+	return style.writing_mode() == .horizontal_tb && style.direction() == .ltr
+		&& style.text_align() != .justify && style.text_overflow() != .ellipsis
+}
+
+fn intrinsic_inline_width_is_independent(node &Node) bool {
+	if !inline_style_allows_width_only(node) { return false }
 	for child in node.children() {
 		if !intrinsic_inline_width_is_independent(child) { return false }
 	}
@@ -142,15 +144,15 @@ fn measure_disposable_inline_width(mut state LayoutState, containing_block &Bloc
   return context.run_inline_formatting_context_with_floats(mut state,containing_block,mut used,.intrinsic_sizing,space).automatic_content_width
  }
 	if (!space.width.is_min_content() && !space.width.is_max_content())
-		|| !inline_layout_workspace_is_closed(root, true)
-		|| !intrinsic_inline_width_is_independent(root) {
+		|| !intrinsic_width_workspace_is_closed(root) {
 		return run_inline_formatting_context(mut state, containing_block, mut used,
 			.intrinsic_sizing, space).automatic_content_width
 	}
 	mut retained := retain_geometry_allocations()
 	defer { retained.finish() }
-	return run_inline_formatting_context_for_width(mut state, containing_block, mut used,
-		.intrinsic_sizing, space, none, true).automatic_content_width
+	// No tree or style changes intervene between the check and this probe.
+	return run_inline_measurement(mut state, containing_block, mut used, .intrinsic_sizing,
+		space, none, true, !repeat_inline_width_walks).automatic_content_width
 }
 
 fn run_uncached_inline_formatting_context_for_width(mut state LayoutState, containing_block &BlockContainer,

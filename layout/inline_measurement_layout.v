@@ -61,12 +61,27 @@ fn inline_measurement_key(used &UsedValues, mode LayoutMode, space AvailableSpac
 	}
 }
 
+const repeat_inline_width_walks = os.getenv('VOX_REPEAT_INLINE_WIDTH_WALKS') == '1'
+const trace_inline_width_walks = os.getenv('VOX_TRACE_INLINE_WIDTH_WALKS') == '1'
+
+fn intrinsic_width_workspace_is_closed(root &Node) bool {
+	if repeat_inline_width_walks {
+		return inline_layout_workspace_is_closed(root, true) && intrinsic_inline_width_is_independent(root)
+	}
+	return check_inline_workspace(root, true, true)
+}
+
 fn inline_measurement_root_is_closed(root &Node, context ?&BlockFormattingContext) bool {
 	return inline_measurement_root_is_closed_with_policy(root, context, false)
 }
 
 fn inline_measurement_root_is_closed_with_policy(root &Node,
 	context ?&BlockFormattingContext, extended_roots bool) bool {
+	return inline_measurement_is_eligible(root, context, extended_roots, false)
+}
+
+fn inline_measurement_is_eligible(root &Node, context ?&BlockFormattingContext,
+	extended_roots bool, workspace_checked bool) bool {
 	// First-line shaping retains a separate pseudo style. Until that style is
 	// part of the reusable input signature, compute these lines afresh.
 	if dom_node := root.dom_node() {
@@ -74,7 +89,12 @@ fn inline_measurement_root_is_closed_with_policy(root &Node,
 			if css.computed_properties_for_pseudo_element(element, .first_line) != none { return false }
 		}
 	}
-	closed := if extended_roots && !disable_extended_inline_measurement_roots {
+	if trace_inline_width_walks && workspace_checked {
+		eprintln('VOX_INLINE_WIDTH_WALK reused=true')
+	}
+	closed := if workspace_checked {
+		true
+	} else if extended_roots && !disable_extended_inline_measurement_roots {
 		measurement_inline_workspace_is_closed(root)
 	} else { inline_layout_workspace_is_closed(root, true) }
 	if root.child_count() == 0 || !closed {
@@ -131,6 +151,13 @@ fn inline_measurement_inputs_are_current(inputs []RetainedInlineInput) bool {
 fn run_inline_formatting_context_for_width(mut state LayoutState, containing_block &BlockContainer,
 	mut used UsedValues, mode LayoutMode, space AvailableSpace,
 	context ?&BlockFormattingContext, width_only bool) InlineFormattingResult {
+	return run_inline_measurement(mut state, containing_block, mut used, mode, space, context,
+		width_only, false)
+}
+
+fn run_inline_measurement(mut state LayoutState, containing_block &BlockContainer,
+	mut used UsedValues, mode LayoutMode, space AvailableSpace,
+	context ?&BlockFormattingContext, width_only bool, workspace_checked bool) InlineFormattingResult {
 	root := unsafe { &Node(containing_block) }
 	mut pool := state.measurement_chunk_pool_
 	committed := state.subtree_root == none
@@ -138,7 +165,7 @@ fn run_inline_formatting_context_for_width(mut state LayoutState, containing_blo
 		|| (committed && (disable_committed_inline_measurement_reuse || mode != .normal
 			|| width_only || !space.width.is_definite()))
 		|| pool == unsafe { nil } || pool.closed
-		|| !inline_measurement_root_is_closed_with_policy(root, context, !committed) {
+		|| !inline_measurement_is_eligible(root, context, !committed, workspace_checked) {
 		return run_uncached_inline_formatting_context_for_width(mut state, containing_block,
 			mut used, mode, space, context, width_only)
 	}
