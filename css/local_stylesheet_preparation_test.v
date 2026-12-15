@@ -63,7 +63,7 @@ fn test_small_local_sheet_window_preserves_interleaved_order_and_replacements() 
 	mut node := document.as_node()
 	mut root := document.create_element_ns(dom.namespace_html_uri, 'html')!
 	node.append_child(root.as_node())!
-	// Include enough eligible links for two workers and a partial final window.
+	// Exercise repeated four-job windows and a replacement in the partial final window.
 	count := local_sheet_read_threshold * 2 + 2
 	for i in 0 .. count {
 		mut link := document.create_element_ns(dom.namespace_html_uri, 'link')!
