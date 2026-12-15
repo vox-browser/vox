@@ -4379,3 +4379,65 @@ passed the same test in control mode and css/animated_inherit_lookup_test.v
 on reuse. With tools and temporary Pillow on PYTHONPATH, python3.11 -m
 unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
 passed 325 tests. Tests and guards exited zero.
+
+## Local stylesheet worker threshold, December 15
+
+`067cecfbc` allows the existing four-job local queue to stage stylesheets
+from 2 KiB. Network fetches and the token cache keep the 4 KiB threshold.
+The installer still consumes sheets in source order. In separate
+VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS=1 launches the default
+used all 159 extra 2–4 KiB sheets off-thread in each order. With
+VOX_RETAIN_LOCAL_SHEET_THRESHOLD=1 the control used none of those sheets.
+The queue grew from 196 to 355 jobs with no installer claims. Waits
+increased from 3423 to 15209 µs in A and 3258 to 13431 µs in B.
+
+Parallel production receipt `20261215-075004-b9c642ab`, dirty verified
+head `adc14c77a`, build inputs
+`37668c48c3b0e3d02ee75845576f98feaaa68c5af1d336993b8fa39b8a7acd5e`,
+Vox `5d495260123f1c6e5ba36768c12718bd413e8cd4bbed70638d2ecaa56744ff3e`.
+Libraries, Chrome, export, HTML and RGBA reference hashes match the
+oversized cache copy section. Guarded Python called prepare, identity
+and capture in tools/measure_discord_chat.py under the bundle lease.
+Checked hashes around each trial. Fresh processes, empty profiles and
+browser caches, retained OS caches, offline SOCKS sink, JavaScript off,
+1280×800 at 1×. A alternated starting with control against default
+and Vox against Chrome. B reversed both. Separate main-thread profiles
+covered 728 CSS parsing intervals each. Launch through PNG write times
+exclude diagnostics and profiles.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A control CSS instructions | 1026753257, 1026672036, 1029038071, 1022202375 | 1026712646.5 |
+| A default CSS instructions | 839042610, 835311954, 823745463, 831997670 | 833654812.0 |
+| A control threshold test ms | 1072, 897, 807, 915, 907, 872, 945, 936, 964, 845, 892, 726 | 902.0 |
+| A default threshold test ms | 1007, 970, 786, 866, 838, 802, 1080, 1017, 792, 856, 957, 827 | 861.0 |
+| A default browser test ms | 929, 892, 881, 954, 929, 1026, 932, 1744 | 930.5 |
+| A chrome browser test ms | 1322, 778, 835, 836, 786, 960, 757, 931 | 835.5 |
+| B control CSS instructions | 1020054963, 1020243817, 1035467752, 1029907161 | 1025075489.0 |
+| B default CSS instructions | 833720019, 866374178, 859345691, 843219653 | 851282672.0 |
+| B control threshold test ms | 1243, 1260, 1078, 1095, 1671, 1574, 1316, 2143, 1288, 1755, 2784, 1151 | 1302.0 |
+| B default threshold test ms | 1183, 1208, 1078, 1084, 1333, 1176, 1129, 1834, 1288, 1754, 1387, 1120 | 1195.5 |
+| B default browser test ms | 1204, 1151, 1169, 1265, 1075, 1012, 1149, 1104 | 1150.0 |
+| B chrome browser test ms | 1483, 981, 1005, 979, 941, 889, 1003, 990 | 985.5 |
+
+Main-thread CSS parsing instruction counts fell in 8/8 pairs. The median
+fell 18.5% from 1,026,712,646.5 to 837,177,282. Worker instructions
+are outside that metric. Default won 16/24 timing pairs and tied twice.
+Paired median saving 40 ms, worst regression 135 ms, pooled medians
+1079 ms default and 1075 ms control. One-minute load on 18 CPUs ranged
+12.07–15.77 in A and 25.12–37.07 in B. The large variation and longer
+queue waits leave overall launch improvement unresolved.
+
+Chrome for Testing 159.0.8154.6 won 14/16, pooled medians 950.5 ms
+Chrome and 1050.5 ms Vox. Chrome counted 723 sheets and 20 message bodies
+throughout with three PNG hashes in A and four in B. All 84 Vox crops
+matched the earlier document reference. Browsers, drivers and guards
+exited zero. This change targets local exports only.
+
+Guarded V 837e39b using the staged compiler with VOX_ARENA_POISON=1
+and -memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap
+-cc clang passed css/local_stylesheet_preparation_test.v at both thresholds
+and css/preloaded_stylesheet_syntax_test.v at the new threshold. With
+tools and temporary Pillow on PYTHONPATH, python3.11 -m unittest
+tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed all 325 tests. Test and guard exits were zero.
