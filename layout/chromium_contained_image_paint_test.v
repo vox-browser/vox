@@ -125,3 +125,26 @@ fn test_retained_contained_background_and_clip_refresh_after_fractional_flow_mov
 		assert (actual.overflow_clip or { panic('actual clip') }).rect == (expected.overflow_clip or { panic('expected clip') }).rect
 	}
 }
+
+fn test_containment_walk_discards_fractional_origins_on_parent_cycles() {
+	mut document := html.parse_document('<!doctype html><style>body{margin:0}#box{position:absolute;left:10.25px;top:20.25px;contain:paint;width:100px;height:100px}</style><div id="box"><div><div><div id="child"></div></div></div></div>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout_document_typed_in_viewport(document, 1024, 768)
+	state := (document_layout_result(document) or { panic('layout') }).state
+	mut nodes := []&Node{}
+	for id in ['box', 'child'] {
+		element := document.get_element_by_id(id) or { panic(id) }
+		bridge := element.as_node().layout_node() or { panic('bridge') }
+		nodes << unsafe { &Node(bridge.real_layout_handle()) }
+	}
+	mut box := nodes[0]
+	child := nodes[1]
+	assert chromium_contained_fragment_adjustment(child, state).x == -0.25
+	original := box.parent_
+	defer { box.parent_ = original }
+	box.parent_ = box
+	assert chromium_contained_fragment_adjustment(child, state) == painting.Point{}
+	box.parent_ = child.parent()
+	assert chromium_contained_fragment_adjustment(child, state) == painting.Point{}
+}
