@@ -3545,3 +3545,63 @@ bodies throughout, with four distinct PNGs in A and five in B. All
 77 Vox document crops including the preliminary profile matched the
 existing reference. All benchmark browsers, drivers and guards exited
 zero. These timings describe the experimental binary before restoration.
+
+## Deferred CSS variable tokens, December 15
+
+Commit `bca371e8e` constructs the three token spans for a single ASCII
+var(--name) reference in deferred custom property blocks. Other syntax
+uses the existing tokenizer. Guarded preallocation tests with arena
+poisoning passed for borrowed_token_spelling and deferred_declarations on
+both paths. They check exact positions and independent retained values.
+The initial macOS sample attempt exited 255 because it could not attach.
+The browser timing trace completed. Production profiles below used Vox
+thread counters separately from launch timing.
+
+Guarded non-production preallocation probes with tracing off checked
+argument counts for 10,000 calls to DeferredCustomTokens.parse per input.
+Both exited zero. Fallback cases added 0.9–2.7% to these instruction counts.
+
+| Input | Control | Direct enabled |
+| --- | ---: | ---: |
+| var(--foreground) | 147135692 | 46163367 |
+| var(--x, red) | 209015732 | 214594043 |
+| calc(1px + var(--x)) | 319938591 | 322973811 |
+| rgb(1 2 3) | 248587993 | 252016897 |
+
+Parallel production C, verified dirty HEAD `43358e00d`, executable
+`f2484bbf384fe53bded2c3e7153e20c4999f3792f4f8a808b83cb1db76c22838`,
+build inputs `99e3a8b0d0cf902970d05273cf46681c474169c0d292997f6f60b4285d58dcf4`.
+Guarded tools/measure_discord_chat.py captures verified hashes around
+each launch. Libraries, Chrome, chat and assets matched the preceding
+comparison. Separate VOX_TRACE_VAR_TOKENS diagnostics counted 755 direct
+conversions each, zero with VOX_TOKENIZE_PLAIN_VAR_REFERENCES=1.
+Over 3,142 style_declaration_inputs intervals per profile, control thread
+instruction totals were 507190893, 504802769, 506390133, 507634779 and
+direct totals were 504426464, 504940334, 501821536, 500532438. The mean
+fell 0.71%. The largest interval averaged 227901929 vs 224855714.
+
+Fresh launch through PNG modification, private profiles, OS caches
+retained, offline loopback SOCKS, JavaScript disabled, 1280×800 at 1×.
+A started timing with control and Vox. B reversed both alternating orders.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| A control | 1233, 1388, 1658, 1536, 1531, 1678, 1544, 1652, 1545, 1598, 1496, 1335 | 1540 |
+| A direct | 1363, 1404, 1558, 1468, 1496, 1678, 1728, 1630, 1515, 1736, 1443, 1377 | 1505.5 |
+| A Vox | 1414, 1375, 1516, 1470, 1628, 1757, 1525, 1652 | 1520.5 |
+| A Chrome | 1644, 1262, 1356, 1330, 1122, 1280, 1325, 1458 | 1327.5 |
+| B control | 1728, 1618, 1912, 1633, 1479, 1543, 1690, 1594, 1315, 1386, 1438, 1317 | 1568.5 |
+| B direct | 1702, 1695, 1562, 1417, 1430, 1660, 1691, 1615, 1717, 1391, 1362, 1329 | 1588.5 |
+| B Vox | 1393, 1310, 1336, 1453, 1494, 1475, 1375, 1358 | 1384 |
+| B Chrome | 1284, 1019, 1039, 1166, 1285, 1191, 1266, 1277 | 1228.5 |
+
+Direct won 11/24 with one tie. Pooled medians were 1543.5 ms control
+and 1536.5 ms direct. Paired regressions were 0.5 ms median, 5 ms mean
+and 402 ms worst. One-minute load ranged from 52.12 to 60.99 in A and
+49.43 to 65.37 in B on 18 logical CPUs. No launch gain is established.
+Chrome for Testing 159.0.8154.6 won 15/16 with median 1278.5 vs Vox
+1461.5 ms and median paired lead 197 ms. Chrome counted 723 sheets
+and 20 message bodies throughout, with four distinct PNGs in A and
+three in B. All 77 Vox document crops including the preliminary capture
+matched the existing reference. Benchmark browsers, drivers and guards
+exited zero.
