@@ -1217,9 +1217,6 @@ fn generated_box_depends_on_document_order(node &Node) bool {
 	return false
 }
 
-const repeat_reuse_position = os.getenv('VOX_REPEAT_REUSE_POSITION') == '1'
-const trace_reuse_position = os.getenv('VOX_TRACE_REUSE_POSITION') == '1'
-
 // Same-binary control: an out-of-flow descendant positioned against a box
 // outside the subtree blocks its reuse in layout passes, as in measurements.
 const retain_escaping_absolute_blocking = os.getenv('VOX_RETAIN_ESCAPING_ABSOLUTE_BLOCKING') != ''
@@ -1251,22 +1248,14 @@ fn subtree_reuse_blocked_with(previous &LayoutState, node &Node, boundary &Node,
 		return true
 	}
 	for child in node.children() {
+		if child.is_absolutely_positioned() || child.is_fixed_position() {
+			containing := child.containing_block() or { return true }
+			if !allow_escaping_absolute
+				&& !node_is_inclusive_ancestor(boundary, unsafe { &Node(containing) }) {
+				return true
+			}
+		}
 		if styled := child.as_node_with_style() {
-			// The absolute-position predicate already includes fixed boxes.
-			// Share the style lookup with the committed value check below.
-			positioned := if repeat_reuse_position {
-				child.is_absolutely_positioned() || child.is_fixed_position()
-			} else {
-				if trace_reuse_position { eprintln('Vox reuse position check') }
-				styled.has_absolute_or_fixed_position()
-			}
-			if positioned {
-				containing := child.containing_block() or { return true }
-				if !allow_escaping_absolute
-					&& !node_is_inclusive_ancestor(boundary, unsafe { &Node(containing) }) {
-					return true
-				}
-			}
 			lookup := committed_values_lookup(previous, styled)
 			if lookup.values == unsafe { nil } && lookup.conflict
 				&& !committed_pass_did_not_lay_out(previous, child, styled) {
@@ -1293,7 +1282,7 @@ fn subtree_reuse_block_reason(previous &LayoutState, node &Node, boundary &Node)
 		return 'document-order:${layout_debug_tag(node)}'
 	}
 	for child in node.children() {
-		if child.is_absolutely_positioned() {
+		if child.is_absolutely_positioned() || child.is_fixed_position() {
 			containing := child.containing_block() or { return 'out-of-flow-without-containing-block:${layout_debug_tag(child)}' }
 			if retain_escaping_absolute_blocking
 				&& !node_is_inclusive_ancestor(boundary, unsafe { &Node(containing) }) {
@@ -1399,7 +1388,7 @@ fn verify_mismatch_chain(fast &LayoutState, node &Node) string {
 		if decision := verify_relayout_decisions[u64(voidptr(item))] {
 			part += if decision == .reused { '[reused]' } else { '[fresh]' }
 		}
-		if item.is_absolutely_positioned() {
+		if item.is_absolutely_positioned() || item.is_fixed_position() {
 			if containing := item.containing_block() {
 				part += '[cb=${relayout_census_tag(unsafe { &Node(containing) })}]'
 			}
