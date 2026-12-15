@@ -14567,6 +14567,8 @@ pub fn (s &StyleComputer) build_matching_rule_set(abstract_element dom.AbstractE
 const separate_declaration_scans = os.getenv('VOX_SEPARATE_DECLARATION_SCANS') == '1'
 const retain_svg_flow_cascade = os.getenv('VOX_RETAIN_SVG_FLOW_CASCADE') == '1'
 const svg_flow_diagnostics = os.getenv('VOX_SVG_FLOW_DIAGNOSTICS') == '1'
+const force_important_cascade = os.getenv('VOX_FORCE_IMPORTANT_CASCADE') == '1'
+const trace_important_cascade = os.getenv('VOX_TRACE_IMPORTANT_CASCADE') == '1'
 const retain_preliminary_flow_cascade = os.getenv('VOX_RETAIN_PRELIMINARY_FLOW_CASCADE') == '1'
 const inherited_flow_diagnostics = os.getenv('VOX_INHERITED_FLOW_DIAGNOSTICS') == '1'
 
@@ -15350,10 +15352,10 @@ fn (s &StyleComputer) compute_cascaded_values_with_hints(mut cascaded_properties
 	}
 
 	// Normal user agent declarations
-	s.cascade_declarations(mut cascaded_properties, abstract_element, matching_rule_set.user_agent_rules, .user_agent, .no, none, logical_alias_mapping_context, properties_to_cascade)
+	mut importance := s.cascade_declarations_with_mask(mut cascaded_properties, abstract_element, matching_rule_set.user_agent_rules, .user_agent, .no, none, logical_alias_mapping_context, properties_to_cascade)
 
 	// Normal user declarations
-	s.cascade_declarations(mut cascaded_properties, abstract_element, matching_rule_set.user_rules, .user, .no, none, logical_alias_mapping_context, properties_to_cascade)
+	importance |= s.cascade_declarations_with_mask(mut cascaded_properties, abstract_element, matching_rule_set.user_rules, .user, .no, none, logical_alias_mapping_context, properties_to_cascade)
 
 	// Element::apply_presentational_hints(). These occupy their own origin
 	// between user and author rules and travel through the ordinary property
@@ -15370,13 +15372,21 @@ fn (s &StyleComputer) compute_cascaded_values_with_hints(mut cascaded_properties
 
 	// Normal author declarations, ordered by @layer, with un-@layer-ed rules last.
 	for layer in matching_rule_set.author_rules {
-		s.cascade_declarations(mut cascaded_properties, abstract_element, layer.rules, .author, .no, layer.qualified_layer_name, logical_alias_mapping_context, properties_to_cascade)
+		importance |= s.cascade_declarations_with_mask(mut cascaded_properties, abstract_element, layer.rules, .author, .no, layer.qualified_layer_name, logical_alias_mapping_context, properties_to_cascade)
 	}
 	if override := s.position_try_override_ {
 		if voidptr(override.target.element()) == voidptr(abstract_element.element())
 			&& override.target.pseudo_element() == abstract_element.pseudo_element() {
 			cascade_one_declaration(mut cascaded_properties,abstract_element,override.declaration,none,.author,.no,'\x00position-try',logical_alias_mapping_context,properties_to_cascade)
 		}
+	}
+
+	// The normal pass inspected every matched declaration, including
+	// important-only rules and inline styles. Position-try overrides apply
+	// only in the normal pass. Keep the original reverse order on any hit.
+	if !force_important_cascade && importance & 2 == 0 {
+		if trace_important_cascade { eprintln('Vox CSS: skipped empty important cascade') }
+		return
 	}
 
 	// Important author declarations, with un-@layer-ed rules first, followed by each @layer in reverse order.
@@ -16776,7 +16786,12 @@ pub fn (s &StyleComputer) calculate_root_element_font_metrics(computed_propertie
 
 
 pub fn (s &StyleComputer) cascade_declarations(mut cascaded_properties CascadedProperties, abstract_element dom.AbstractElement, rules []ScopedMatchingRule, origin CascadeOrigin, important Important, layer_name ?string, logical_alias_mapping_context ?LogicalAliasMappingContext, properties_to_cascade ComputedInterpolationPropertyIDs) {
-	_ = s
+	s.cascade_declarations_with_mask(mut cascaded_properties, abstract_element, rules, origin,
+		important, layer_name, logical_alias_mapping_context, properties_to_cascade)
+}
+
+fn (s &StyleComputer) cascade_declarations_with_mask(mut cascaded_properties CascadedProperties, abstract_element dom.AbstractElement, rules []ScopedMatchingRule, origin CascadeOrigin, important Important, layer_name ?string, logical_alias_mapping_context ?LogicalAliasMappingContext, properties_to_cascade ComputedInterpolationPropertyIDs) u8 {
+	mut mask := u8(0)
 	// StyleComputer::cascade_declarations (StyleComputer.cpp:476): cascade each matching rule's
 	// declaration, then — for the author origin on a non-pseudo element — the element's inline style.
 	// Each declaration is handled by cascade_one_declaration (the inner cascade_style_declaration lambda),
@@ -16785,14 +16800,15 @@ pub fn (s &StyleComputer) cascade_declarations(mut cascaded_properties CascadedP
 	for scoped_rule in rules {
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := rule.style() or { continue }
-		cascade_one_declaration(mut cascaded_properties, abstract_element, declaration, scoped_rule.shadow_root, origin, important, layer_name, logical_alias_mapping_context, properties_to_cascade)
+		mask |= cascade_one_declaration(mut cascaded_properties, abstract_element, declaration, scoped_rule.shadow_root, origin, important, layer_name, logical_alias_mapping_context, properties_to_cascade)
 	}
 
 	if origin == .author && abstract_element.pseudo_element() == none {
 		if inline_declaration := inline_style_for_abstract_element(abstract_element) {
-			cascade_one_declaration(mut cascaded_properties, abstract_element, inline_declaration, none, origin, important, layer_name, logical_alias_mapping_context, properties_to_cascade)
+			mask |= cascade_one_declaration(mut cascaded_properties, abstract_element, inline_declaration, none, origin, important, layer_name, logical_alias_mapping_context, properties_to_cascade)
 		}
 	}
+	return mask
 }
 
 pub fn (s &StyleComputer) rule_cache_for_cascade_origin(origin CascadeOrigin, qualified_layer_name ?string, shadow_root ?&dom.ShadowRoot) ?&RuleCache {

@@ -207,3 +207,31 @@ fn test_combined_mapping_scan_checks_later_author_layers_and_inline_variables() 
 	pseudo := dom.AbstractElement.new(inline_element.element(), .before)
 	assert !collect_mapping_inputs(pseudo, rules, true).has_author_custom_properties
 }
+
+fn test_important_cascade_tracks_inline_layers_and_live_declaration_changes() {
+	document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	element := logical_context_test_element(document, 'height:17px!important')
+	computer := StyleComputer.new(document)
+	first := logical_context_test_rule('div { width:11px }')
+	last := logical_context_test_rule('div { width:23px; height:9px }')
+	rules := MatchingRuleSet{
+		author_rules: [
+			LayerMatchingRules{qualified_layer_name: 'first', rules: [first]},
+			LayerMatchingRules{rules: [last]},
+		]
+	}
+	rule := first.rule.rule or { panic('first rule') }
+	inline_values := computer.compute_cascaded_values(element, false, .normal, rules, none, [])
+	assert inline_values.property(.height)?.css_text == '17px'
+	plain := logical_context_test_element(document, '')
+	for index, expected in ['23px', '31px', '23px'] {
+		if index > 0 {
+			mut style := rule.style() or { panic('style') }
+			style.set_property('width', '31px', if index == 1 { 'important' } else { '' })!
+		}
+		values := computer.compute_cascaded_values(plain, false, .normal, rules, none, [])
+		assert values.property(.width)?.css_text == expected
+		assert values.property(.height)?.css_text == '9px'
+	}
+}

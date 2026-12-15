@@ -933,21 +933,22 @@ fn apply_property_list_to_cascade(mut cascaded_properties CascadedProperties, ab
 	}
 }
 
-fn cascade_one_declaration(mut cascaded_properties CascadedProperties, abstract_element dom.AbstractElement, declaration &CSSStyleProperties, source_shadow_root ?&dom.ShadowRoot, cascade_origin CascadeOrigin, important Important, layer_name ?string, logical_alias_mapping_context ?LogicalAliasMappingContext, properties_to_cascade []PropertyID) {
+fn cascade_one_declaration(mut cascaded_properties CascadedProperties, abstract_element dom.AbstractElement, declaration &CSSStyleProperties, source_shadow_root ?&dom.ShadowRoot, cascade_origin CascadeOrigin, important Important, layer_name ?string, logical_alias_mapping_context ?LogicalAliasMappingContext, properties_to_cascade []PropertyID) u8 {
 	cache := typed_declaration_properties(declaration)
 	mut properties := unsafe { cache.properties }
 	importance_bit := if important == .yes { u8(2) } else { u8(1) }
 	if cache.importance_mask & importance_bit == 0 {
-		return
+		return cache.importance_mask
 	}
 	if !disable_flow_context_declaration_index && properties_to_cascade.len == 2
 		&& properties_to_cascade[0] == .writing_mode && properties_to_cascade[1] == .direction {
 		// No other shorthand expands to either requested property. `all` stays
 		// on the normal expansion path, including unresolved substitution.
 		properties = unsafe { cache.flow_context_properties }
-		if properties.len == 0 { return }
+		if properties.len == 0 { return cache.importance_mask }
 	}
 	apply_property_list_to_cascade(mut cascaded_properties, abstract_element, properties, cascade_origin, important, layer_name, voidptr(declaration), source_shadow_root, logical_alias_mapping_context, properties_to_cascade)
+	return cache.importance_mask
 }
 
 // NOTE: the outer `cascade_declarations` (StyleComputer.cpp:476, the matching-rules + inline-style
