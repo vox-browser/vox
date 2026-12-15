@@ -168,3 +168,24 @@ fn test_small_linked_sheet_defers_unmatched_declarations_until_cssom_read() {
 	assert target.deferred_declarations_ == none
 	assert unused.deferred_declarations_ != none
 }
+
+fn test_repeated_deferred_content_checks_follow_cssom_changes() {
+	for source in ['color:red;--content:"unused"', 'CoNtEnT:"generated"', 'all:initial'] {
+		sheet := deferred_sheet_for_test('div::before{${source}}')
+		rule := sheet.css_rules().item(0) or { panic('missing rule') }
+		mut declaration := rule.declaration() or { panic('missing declaration') }
+		for _ in 0 .. 3 {
+			assert declaration_may_set_content_without_parsing(declaration) == !source.starts_with('color')
+			assert declaration.deferred_declarations_ != none
+		}
+		if source.starts_with('all') {
+			declaration.remove_property('all')!
+			assert !declaration_may_set_content_without_parsing(declaration)
+		}
+		declaration.set_property('content', '"changed"', '')!
+		assert declaration.deferred_declarations_ == none
+		assert declaration_may_set_content_without_parsing(declaration)
+		declaration.remove_property('content')!
+		assert !declaration_may_set_content_without_parsing(declaration)
+	}
+}
