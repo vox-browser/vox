@@ -208,6 +208,21 @@ def capture(chat, engine, index, profile, profile_thread=False, *, profile_total
                 exit=result.returncode, **extra)
 
 
+def timing_summary(timings):
+    """Pair by trial index even when the launch order alternates."""
+    vox, chrome = timings['vox'], timings['chrome']
+    require(vox and len(vox) == len(chrome), 'Expected complete browser pairs')
+    gaps = [v - c for v, c in zip(vox, chrome)]
+    return {
+        'median_ms': {k: statistics.median(v) for k, v in timings.items()},
+        'max_ms': {k: max(v) for k, v in timings.items()},
+        'pairs': len(gaps),
+        'wins': {'vox': sum(g < 0 for g in gaps), 'chrome': sum(g > 0 for g in gaps)},
+        'ties': gaps.count(0),
+        'median_paired_vox_minus_chrome_ms': statistics.median(gaps),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
@@ -242,7 +257,7 @@ def main():
             require(identity(chat, chrome) == pinned, 'Benchmark input changed during capture')
             timings[engine].append(trial['ms'])
     if not vox_only:
-        print(json.dumps({'median_ms': {k: statistics.median(v) for k, v in timings.items()}}))
+        print(json.dumps(timing_summary(timings)))
 
 
 if __name__ == '__main__':

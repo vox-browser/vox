@@ -9,6 +9,24 @@ import measure_discord_chat as bench
 
 
 class ChatBenchmarkTest(unittest.TestCase):
+    def test_paired_gaps_can_disagree_with_pooled_medians(self):
+        result = bench.timing_summary({'vox': [900, 800, 4500], 'chrome': [700, 1700, 1100]})
+        self.assertEqual(result['median_ms'], {'vox': 900, 'chrome': 1100})
+        self.assertEqual(result['max_ms'], {'vox': 4500, 'chrome': 1700})
+        self.assertEqual(result['median_paired_vox_minus_chrome_ms'], 200)
+        self.assertEqual(result['pairs'], 3)
+        self.assertEqual(result['wins'], {'vox': 1, 'chrome': 2})
+        self.assertEqual(result['ties'], 0)
+
+    def test_timing_summary_preserves_ties_and_rejects_partial_pairs(self):
+        result = bench.timing_summary({'vox': [10, 11], 'chrome': [10, 14]})
+        self.assertEqual(result['wins'], {'vox': 1, 'chrome': 0})
+        self.assertEqual(result['ties'], 1)
+        self.assertEqual(result['median_paired_vox_minus_chrome_ms'], -1.5)
+        for vox, chrome in [([], []), ([10], []), ([10], [10, 12])]:
+            with self.assertRaises(ValueError):
+                bench.timing_summary({'vox': vox, 'chrome': chrome})
+
     def test_total_only_counts_exclude_stage_diagnostics_and_reject_trace_leaks(self):
         with tempfile.TemporaryDirectory() as directory:
             chat = Path(directory) / 'chat.html'
