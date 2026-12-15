@@ -85,7 +85,11 @@ fn test_seed_visits_match_general_hoisted_chains_and_copy_current_source_values(
 
 fn test_seed_paths_survive_probe_retirement_and_stop_at_containing_block_rebuild() {
 	mut document, boxes := seed_visits_fixture()
-	defer { document.finalize() }
+	// Scratch probes require the document owner for the pass cache arena.
+	// Otherwise its handle is allocated inside the first retiring probe.
+	document.enable_native_storage()
+	mut owner := document.enter_native_storage()
+	defer { owner.finish(); document.finalize(); document.release_native_storage() }
 	mut source := seed_visits_source(boxes)
 	defer { source.release_measurement_chunk_pool() }
 	$if prealloc {
