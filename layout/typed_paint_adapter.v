@@ -5030,6 +5030,9 @@ fn typed_paint_child_nodes(node &Node, state &LayoutState) []&Node {
 	return children
 }
 
+const repeat_fragment_geometry = os.getenv('VOX_REPEAT_FRAGMENT_GEOMETRY') == '1'
+const trace_fragment_geometry = os.getenv('VOX_TRACE_FRAGMENT_GEOMETRY') == '1'
+
 fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, state &LayoutState, container_position css.CSSPixelPoint) []TextLine {
 	mut lines := []TextLine{cap: used.line_boxes.len}
 	mut paint_parent_pieces := []InlineBoxPiece{}
@@ -5038,7 +5041,9 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 	// node and inline owner; resolve each context once per run of fragments.
 	mut context_node := unsafe { &Node(nil) }
 	mut context := css.ColorResolutionContext{}
-	mut selection_node := unsafe { &Node(nil) }
+	mut run_node := unsafe { &Node(nil) }
+	mut relative := css.CSSPixelPoint{}
+	mut shape_as_run := false
 	mut selection := TextSelectionStyle{}
 	mut selection_memo := SelectionStyleMemo{}
 	for line_index in 0 .. used.line_boxes.len {
@@ -5197,7 +5202,17 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					}
 				}
 			}
-			offset := css_pixel_point_add(fragment.offset(), inline_relative_offset(fragment.layout_node_, state))
+			// Wrapped fragments share the layout node's ancestor offsets and
+			// spacing. Keep line geometry and style-source metrics per fragment.
+			same_run := voidptr(run_node) == voidptr(fragment.layout_node_)
+			if !same_run || repeat_fragment_geometry {
+				relative = inline_relative_offset(fragment.layout_node_, state)
+				shape_as_run = resolved_text_spacing_for_shaping(fragment.layout_node_, .letter_spacing) == 0
+					&& resolved_text_spacing_for_shaping(fragment.layout_node_, .word_spacing) == 0
+			} else if trace_fragment_geometry {
+				eprintln('Vox text: reused fragment geometry')
+			}
+			offset := css_pixel_point_add(fragment.offset(), relative)
 			absolute_x := container_position.x().plus(offset.x()).to_double()
 			absolute_y := container_position.y().plus(offset.y()).to_double()
 			mut paint_line_top := container_position.y().to_double() + line_box.bottom().to_double() - line_box.height().to_double() - line_box.trimmed_block_start_.to_double()
@@ -5216,7 +5231,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 							for piece in paint_parent_pieces {
 								if piece.line_index == line_index && layout_nodes_same(piece.node, inline_parent) {
 									paint_line_top = container_position.y().plus(piece.border_box_rect.y)
-										.plus(inline_relative_offset(fragment.layout_node_, state).y()).to_double()
+										.plus(relative.y()).to_double()
 									break
 								}
 							}
@@ -5254,7 +5269,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 				mono: computed_font_is_monospace(computed)
 				font_smoothing: chromium_glyph_font_smoothing(fragment.layout_node_, computed)
 				text_run_id: text_run_identity(fragment.layout_node_)
-				shape_as_run: resolved_text_spacing_for_shaping(fragment.layout_node_, .letter_spacing) == 0 && resolved_text_spacing_for_shaping(fragment.layout_node_, .word_spacing) == 0
+				shape_as_run: shape_as_run
 				inline_node_id: inline_node_id
 				fragment_left_edge_away: fragment_index == 0 && first_fragment_continues_previous_line
 				fragment_right_edge_away: fragment_index == line_box.fragments_.len - 1
@@ -5326,10 +5341,10 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					has_trailing_whitespace: fragment.has_trailing_whitespace()
 				}
 				text_shadows: computed_chromium_text_shadows(fragment.layout_node_, computed)
-				selection_style: if voidptr(selection_node) == voidptr(fragment.layout_node_) {
+				selection_style: if same_run {
 					selection
 				} else {
-					selection_node = fragment.layout_node_
+					run_node = fragment.layout_node_
 					selection = projected_selection_style(fragment.layout_node_, state, mut selection_memo)
 					selection
 				}
