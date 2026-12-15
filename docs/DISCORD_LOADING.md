@@ -4889,3 +4889,72 @@ storage. After `6d707b11f` both paths passed. Guarded Python 3.11
 with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Both V suites passed after restoration. Final test and guard exits were zero.
+
+## CSS snapshot page scan, December 15 (withdrawn)
+
+A separate guarded one-second macOS sample on the preceding ancestor
+lookup build showed raw property reads under begin_initial_layout_snapshot.
+The experiment in `c111dcdef` walked each 16-slot property page directly.
+VOX_SCALAR_SNAPSHOT_SCAN=1 selected indexed reads in the same executable.
+Separate VOX_TRACE_SNAPSHOT_SCAN=1 captures recorded 2,444 page scans
+in each order and zero on the controls.
+
+Parallel production receipt `20261215-094636-dae3724b` included the
+uncommitted scan on dirty verified head `dbb1f7c84`, inputs
+`410ce6ac77f69ef673ca01a7f91b27b4ab45f00c72d3974c1e5092ddf5bb8051`,
+Vox `d8c45c13b83f41491a7c2d9bc4bcf691b47757fd8b5bea883dd1eda8d2cccef4`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity and
+capture from tools/measure_discord_chat.py under the canonical bundle
+lease, checking identity around every run. Fresh processes, profiles and
+browser caches, retained OS caches, offline SOCKS sink, JavaScript off,
+1280×800 document at 1×. A alternated scalar and pages, then pages and
+Chrome. B reversed both starting orders. One-minute load during timing
+ranged 15.76–22.99 in A and 12.24–15.70 in B on 18 CPUs.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A scalar style instructions | 6348055765, 6339300823, 6357197009, 6366074321 | 6352626387.0 |
+| A pages style instructions | 6353891666, 6389169699, 6363493083, 6369969162 | 6366731122.5 |
+| A scalar capture instructions | 13708465617, 13620078470, 13735124074, 13576551702 | 13664272043.5 |
+| A pages capture instructions | 13655456519, 13659799067, 13653552246, 13649475929 | 13654504382.5 |
+| A scalar scan test ms | 920, 882, 802, 881, 762, 1168, 936, 678, 756, 750, 881, 781 | 841.5 |
+| A pages scan test ms | 905, 908, 846, 863, 1144, 1479, 814, 679, 786, 680, 756, 712 | 830.0 |
+| A Chrome browser test ms | 1001, 641, 690, 749, 602, 594, 640, 659 | 650.0 |
+| A pages browser test ms | 722, 804, 757, 829, 802, 752, 843, 720 | 779.5 |
+| B scalar style instructions | 6360799940, 6359223707, 6357493358, 6309335163 | 6358358532.5 |
+| B pages style instructions | 6377888755, 6380970132, 6335776234, 6371439483 | 6374664119.0 |
+| B scalar capture instructions | 13675344234, 13643700638, 13689260206, 13583059366 | 13659522436.0 |
+| B pages capture instructions | 13629325237, 13717027984, 13601264977, 13757159657 | 13673176610.5 |
+| B scalar scan test ms | 710, 738, 854, 775, 712, 671, 1056, 1120, 697, 697, 662, 820 | 725.0 |
+| B pages scan test ms | 807, 740, 695, 687, 709, 785, 1514, 928, 814, 759, 676, 720 | 749.5 |
+| B Chrome browser test ms | 627, 585, 680, 736, 807, 650, 723, 578 | 665.0 |
+| B pages browser test ms | 745, 685, 736, 816, 919, 792, 736, 693 | 740.5 |
+
+Inclusive main-thread style update instructions rose in 7/8 pairs,
+median up 0.21%. Process instructions through PNG encoding decreased
+in 4/8, median down 0.04%. Unprofiled launch through PNG write took
+785.5 ms median versus 778 ms scalar, winning 11/24 pairs. Paired
+changes ranged from 192 ms faster to 458 ms slower with median 1.5 ms
+slower. No consistent benefit.
+
+Chrome for Testing 159.0.8154.6 won 15/16 pairs, median 654.5 ms
+against 754.5 ms for experimental Vox. Chrome reported 723 sheets and
+20 message bodies throughout, with three distinct PNGs in each group.
+All 84 Vox document crops matched the reference. Browser, driver and
+guard exits were zero. These are frozen chat measurements only.
+
+Staged V ran with VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang.
+initial_layout_snapshots initially exited 1 on both paths. Disabling
+document heap routing fixed the empty arena readings. Also disabling
+identical-input retention left a one-byte shortfall. Priming and
+aligning interval boundaries alone still missed eight bytes across
+a block refill. `112524ff2` uses uncollected storage for the two
+allocation tests, excludes identical-input retention for repeated
+resolution and checks both intervals stay in one block. Thresholds
+are unchanged. Both modes passed. Guarded Python 3.11 with tools and
+temporary Pillow on PYTHONPATH passed all 325 tests via -m unittest
+tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+After restoration initial_layout_snapshots and identical_layout_inputs
+passed. Final test and guard exits were zero.
