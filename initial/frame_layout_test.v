@@ -382,3 +382,49 @@ fn test_bbc_buffered_image_replays_after_initial_font_wait_is_armed() {
 	assert document.layout_is_up_to_date()
 	assert completed.len == 1
 }
+
+fn test_github_module_wait_releases_initial_layout_on_geometry_completion_or_timeout() {
+	$if !macos { return }
+	for completion in ['geometry', 'module', 'deadline'] {
+		address := dom.URL{value: 'https://github.com/fixture/project'}
+		mut document := html.parse_document_with_url('<!doctype html><div id="probe" style="width:73px"></div>', address)
+		defer { document.finalize() }
+		_ = html.WindowModel.create_top_level(document, none, 'initial-module-layout')!
+		layout.install_document_layout_hook(document)
+		document.detach_parser()
+		document.set_ready_to_run_scripts()
+		document.begin_module_readiness_delay()
+		html.HTMLParser.the_end(document, none)
+		mut app := BrowserApp{
+			document: document
+			ctx: &gg.Context{native_rendering: true}
+			js_runtime: browserjs.Runtime.create_with_engine(.libjs)
+		}
+		defer { app.js_runtime.close() }
+		app.prepare_initial_resource_viewport()
+		app.begin_frame_preparation()
+		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
+		if disable_initial_deferred_script_wait || !html.document_runs_deferred_scripts(document) {
+			assert !app.initial_layout_pending
+			app.finish_frame_preparation()
+			document.end_module_readiness_delay()
+			continue
+		}
+		assert app.initial_layout_pending
+		assert document.layout_root == unsafe { nil }
+		deadline := app.initial_script_layout_deadline_ns
+		assert app.initial_layout_waits_for_script(deadline - 1)
+		assert !app.initial_layout_waits_for_script(deadline)
+		if completion == 'geometry' {
+			assert document.get_element_by_id('probe')?.get_bounding_client_rect().width == 73
+		} else if completion == 'module' {
+			document.end_module_readiness_delay()
+		} else {
+			app.initial_script_layout_deadline_ns = 1
+		}
+		app.finish_frame_preparation()
+		assert !app.initial_layout_pending
+		assert document.layout_root != unsafe { nil }
+		if completion != 'module' { document.end_module_readiness_delay() }
+	}
+}

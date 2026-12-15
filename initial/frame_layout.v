@@ -13,12 +13,25 @@ const disable_old_reddit_readiness_layout_wait = os.getenv('VOX_DISABLE_OLD_REDD
 const retain_initial_image_layout_order = os.getenv('VOX_RETAIN_INITIAL_IMAGE_LAYOUT_ORDER') == '1'
 const retain_readiness_background_preload_order = os.getenv('VOX_RETAIN_READINESS_BACKGROUND_PRELOAD_ORDER') == '1'
 const initial_readiness_layout_diagnostics = os.getenv('VOX_FRAME_TIMELINE_DIAGNOSTICS') != ''
+const disable_initial_deferred_script_wait = os.getenv('VOX_DISABLE_INITIAL_DEFERRED_SCRIPT_WAIT') == '1'
 const initial_script_layout_budget = 16 * time.millisecond
 
 fn (app &BrowserApp) can_wait_for_initial_readiness_layout() bool {
 	return $if macos {
-		app.ctx != unsafe { nil } && app.ctx.native_rendering && app.old_reddit_initial_readiness_needs_layout()
+		app.ctx != unsafe { nil } && app.ctx.native_rendering && (app.old_reddit_initial_readiness_needs_layout()
+			|| app.github_deferred_scripts_before_layout())
 	} $else { false }
+}
+
+// Give ready deferred scripts the same opportunity to mutate the initial
+// tree as in the HTML rendering loop. The shell wait lasts at most one
+// frame and ends immediately if a script forces geometry.
+fn (app &BrowserApp) github_deferred_scripts_before_layout() bool {
+	return !disable_initial_deferred_script_wait && app.document != unsafe { nil }
+		&& app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs
+		&& app.document.readiness() == .interactive && site_is_github_http_url(app.document.url)
+		&& app.history_scroll_restoration == none && app.document.autofocus_candidates().len == 0
+		&& html.document_runs_deferred_scripts(app.document)
 }
 
 fn (mut app BrowserApp) prepare_initial_layout_and_images(width int, height int) {
@@ -54,6 +67,12 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 		&& app.screenshot_path != ''
 	wait_for_readiness := app.can_wait_for_initial_readiness_layout()
 	if initial_readiness_layout_diagnostics && app.document != unsafe { nil }
+		&& site_is_github_http_url(app.document.url) {
+		eprintln('VOX_INITIAL_DEFERRED_SCRIPTS wait=${wait_for_readiness} layout=${app.document.layout_root != unsafe { nil }}'
+			+ ' readiness=${app.document.readiness()} active=${html.document_runs_deferred_scripts(app.document)}'
+			+ ' modules=${app.document.pending_module_readiness_scripts} queued=${app.document.first_script_to_execute_when_parsing_has_finished() != none}')
+	}
+	if initial_readiness_layout_diagnostics && app.document != unsafe { nil }
 		&& old_reddit_subreddit_listing(app.document.url.serialize()) {
 		eprintln('VOX_INITIAL_READINESS_LAYOUT wait=${wait_for_readiness} has_layout=${app.document.layout_root != unsafe { nil }}'
 			+ ' readiness=${app.document.readiness()}'
@@ -81,7 +100,8 @@ fn (mut app BrowserApp) prepare_initial_document_layout(width int, height int) {
 	$if macos {
 		// Select and fetch the initial CSS images while the layout tree is
 		// deferred. Later style changes still go through ordinary paint discovery.
-		if wait_for_readiness && !retain_readiness_background_preload_order {
+		if wait_for_readiness && !retain_readiness_background_preload_order
+			&& !app.github_deferred_scripts_before_layout() {
 			app.prime_initial_paint_resources(css_width, css_height)
 		}
 		// Document-only capture already waits for parsing to finish. Give one
@@ -132,6 +152,7 @@ fn (app &BrowserApp) initial_layout_waits_for_script(now i64) bool {
 	return app.initial_layout_pending && now < app.initial_script_layout_deadline_ns
 		&& app.document != unsafe { nil } && app.document.layout_root == unsafe { nil }
 		&& (app.document.has_pending_parsing_blocking_script() || app.old_reddit_initial_readiness_needs_layout()
+			|| app.github_deferred_scripts_before_layout()
 			|| (app.can_prime_bbc_fonts() && app.initial_text_fonts_are_loading()))
 }
 
