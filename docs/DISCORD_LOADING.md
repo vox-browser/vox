@@ -4321,3 +4321,61 @@ fix and again after restoration. With temporary Pillow and tools on
 PYTHONPATH, python3.11 -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py passed 324 tests before and 325 after
 the profiling addition. Final tests and guards exited zero.
+
+## Reusing nondefault inherited values, December 15
+
+`a1f368c55` reuses the parent value already read during the initial-value
+check for inherited longhands with no local winner, font dependency,
+parent animation or recomputation requirement. Missing values, initial
+and unset still use the general path. Two separate diagnostics with
+VOX_TRACE_INHERITED_DEFAULTS=1 counted 15,993 additional uses per
+candidate, zero on control and 178,322 initial-value hits in all four
+runs. VOX_RETAIN_GENERAL_INHERITED_VALUES=1 selected control.
+
+Parallel production receipt `20261215-073517-bd062a3a`, dirty verified
+head `6bcc4cb03`, build inputs
+`523df0954cd4ffa4b6b1215b83aace24a8278501c12262c3232deaa7dbe600a3`,
+Vox `87479ff808b4eeb674f5a37a519a1dfdef1e762f1d6fffb4e381da56438030ba`.
+Libraries, Chrome, saved export, prepared HTML and RGBA crop hashes
+match the oversized cache copy section. Guarded Python used
+tools/measure_discord_chat.py prepare, identity and capture with the
+canonical bundle lease and hashes checked before and after each launch.
+Fresh processes, empty profiles and caches, OS caches retained, offline
+SOCKS sink, scripts disabled and 1280×800 document. Alternating pairs
+started control then reuse and Vox then Chrome in A, reversed in B.
+Each separate thread profile measured 3,142 style_computed_properties
+intervals. Uninstrumented times cover launch through PNG write.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A control computed style instructions | 1064260780, 1068078987, 1068991983, 1068294930 | 1068186958.5 |
+| A reuse computed style instructions | 1062756607, 1063822541, 1061411836, 1070132948 | 1063289574.0 |
+| A control inheritance test ms | 1547, 1716, 1477, 1680, 1504, 1578, 1740, 1462, 1385, 1547, 1595, 1707 | 1562.5 |
+| A reuse inheritance test ms | 1579, 1501, 1551, 1534, 1479, 1475, 1476, 1643, 1400, 1515, 1529, 1571 | 1522.0 |
+| A reuse browser test ms | 1487, 1559, 1875, 1676, 1423, 1536, 1503, 1347 | 1519.5 |
+| A chrome browser test ms | 1843, 1482, 1407, 1445, 1248, 1228, 1275, 1234 | 1341.0 |
+| B control computed style instructions | 1068905461, 1065604623, 1065477152, 1065683907 | 1065644265.0 |
+| B reuse computed style instructions | 1064277347, 1063148728, 1062924590, 1064707183 | 1063713037.5 |
+| B control inheritance test ms | 1372, 1267, 1433, 1394, 1262, 1231, 1245, 1180, 1151, 1256, 1192, 1126 | 1250.5 |
+| B reuse inheritance test ms | 1264, 1304, 1304, 1264, 1186, 1212, 1210, 1212, 1153, 1205, 1166, 1259 | 1212.0 |
+| B reuse browser test ms | 1378, 1296, 1243, 1379, 1470, 1694, 1420, 1270 | 1378.5 |
+| B chrome browser test ms | 1338, 1139, 1038, 1198, 1503, 1469, 1281, 1414 | 1309.5 |
+
+Reuse reduced computed-style instructions in 7/8 pairs by a paired
+median of 2,504,228.5 instructions. It won 8/12 launch pairs in each
+order. Paired median saving 33.5 ms, worst regression 181 ms. On 18 CPUs
+one-minute load ranged 57.33–74.48 in A and 28.34–44.72 in B. The
+stage reduction is small and contention limits attribution of wall time.
+Chrome for Testing 159.0.8154.6 won 13/16 against reuse, pooled medians
+1309.5 vs 1446.5 ms. Chrome counted 723 sheets and 20 message bodies,
+three PNG hashes in A and five in B. All 84 Vox comparison crops matched
+the earlier reference. Browsers, drivers and guards exited zero. These
+offline measurements exclude live Discord scripts and network performance.
+
+Guarded V 837e39b with -memory-limit 10G -enable-globals passed
+css/computed_property_schedule_test.v with default GC and the production
+compiler with -prealloc -gc none and VOX_ARENA_POISON=1. The latter also
+passed the same test in control mode and css/animated_inherit_lookup_test.v
+on reuse. With tools and temporary Pillow on PYTHONPATH, python3.11 -m
+unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed 325 tests. Tests and guards exited zero.
