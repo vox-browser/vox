@@ -1320,7 +1320,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope
 						&& use_compact_reference_reads() && use_fast_binding_reads()
 					if hint_checked {
-						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc)
+						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc, frame_activity)
 						if u64(value.bits) != value_empty_bits {
 							unsafe { values[slot.dst] = value }
 							pc++
@@ -1422,7 +1422,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope
 						&& use_compact_reference_reads() && use_fast_binding_reads()
 					if hint_checked {
-						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc)
+						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc, frame_activity)
 						if u64(value.bits) != value_empty_bits {
 							unsafe {
 								values[slot.dst] = value
