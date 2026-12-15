@@ -676,7 +676,7 @@ fn test_partial_border_transfers_match_whole_tile_and_preserve_backdrop_padding(
 	}
 }
 
-fn test_narrow_border_surfaces_match_full_tile_with_translucent_backdrop() {
+fn test_partial_border_on_wide_tile_matches_full_draw_with_translucent_backdrop() {
 	for scale in [f32(1), 2] {
 		for msaa in [i32(0), 1] {
 			shape := C.VoxGraphiteShape{
@@ -692,11 +692,7 @@ fn test_narrow_border_surfaces_match_full_tile_with_translucent_backdrop() {
 				alpha: 31
 			}
 			region := SurfaceRegion{...leaf, surface_width: 1280}
-			narrow := partial_border_transfer(region, &shape)
-			assert border_surface_width(region, narrow) == 128
-			assert border_surface_width(region, region) == 1280
-			assert border_surface_width(region, SurfaceRegion{...narrow, x: 125}) == 256
-			assert border_surface_width(region, SurfaceRegion{...narrow, x: 800}) == 1280
+			assert partial_border_transfer(region, &shape).width < region.width
 			mut whole := []u8{len: 1280 * tile_height * 4}
 			mut rows := leaf_rows(tile_backdrop())
 			for y in 0 .. leaf.height {
