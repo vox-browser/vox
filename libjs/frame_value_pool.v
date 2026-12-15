@@ -135,6 +135,7 @@ pub struct FrameValuePoolActivity {
 pub:
 	reuses       u64
 	reused_bytes u64
+	fast_frame_prefixes u64
 	parked_hits u64
 	parked_second_hits u64
 	recycled_lookups u64
@@ -148,6 +149,7 @@ pub fn (vm &VM) frame_value_pool_activity() ?FrameValuePoolActivity {
 	return FrameValuePoolActivity{
 		reuses: pool.reuses
 		reused_bytes: pool.reused_bytes
+		fast_frame_prefixes: vm.interpreter_stack_.fast_frame_prefixes
 		parked_hits: vm.interpreter_stack_.parked_hits
 		parked_second_hits: vm.interpreter_stack_.parked_second_hits
 		recycled_lookups: vm.interpreter_stack_.recycled_pool_lookups

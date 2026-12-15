@@ -10,6 +10,7 @@ const reusable_context_bytes_limit = uint(1024 * 1024)
 // call_body() frames are parked by body: two adjacent slots share a set,
 // with the most recently returned frame first. A same-body hit needs no pool scan
 // and finds the body's constants still in place.
+const fast_frame_prefix = os.getenv('VOX_LIBJS_FAST_FRAME_PREFIX') != '0'
 const paired_frame_slots = os.getenv('VOX_LIBJS_PAIRED_FRAME_SLOTS') != '0'
 const parked_frame_slots = 256
 const parked_frame_bytes_limit = uint(64 * 1024)
@@ -250,6 +251,24 @@ fn (mut context ExecutionContext) clear_for_reuse(recyclable_environment ?&Funct
 	unsafe { *context = ExecutionContext{ values: values, reusable: true, cached_call_environment: environment, held: held } }
 }
 
+@[inline]
+fn (mut context ExecutionContext) initialize_recycled_prefix(registers u32, constants []Value) {
+	if constants.len == 0 { context.release_held_constants() }
+	if use_direct_context_initialization() && context.initialize_reused_values(registers, constants) {
+		$if test { if context_reuse_diagnostic_for_test { contexts_initialized_directly_for_test++ } }
+	} else {
+		context.release_held_constants()
+		for slot in 0 .. int(if registers < reserved_register_count {
+			registers
+		} else {
+			reserved_register_count
+		}) {
+			context.values[slot] = js_special_empty_value()
+		}
+		for slot, value in constants { context.values[int(registers) + slot] = value }
+	}
+}
+
 fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Value, arguments u32) ?&ExecutionContext {
 	if !use_context_reuse() { return stack.allocate(registers, constants, arguments) }
 	count := u64(registers) + u64(constants.len) + arguments
@@ -267,20 +286,7 @@ fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Val
 		stack.recycled_bytes -= context.recycled_context_bytes()
 		unsafe { context.values.len = int(count) }
 		context.argument_count = arguments
-		if constants.len == 0 { context.release_held_constants() }
-		if use_direct_context_initialization() && context.initialize_reused_values(registers, constants) {
-			$if test { if context_reuse_diagnostic_for_test { contexts_initialized_directly_for_test++ } }
-		} else {
-			context.release_held_constants()
-			for slot in 0 .. int(if registers < reserved_register_count {
-				registers
-			} else {
-				reserved_register_count
-			}) {
-				context.values[slot] = js_special_empty_value()
-			}
-			for slot, value in constants { context.values[int(registers) + slot] = value }
-		}
+		context.initialize_recycled_prefix(registers, constants)
 		context.frame_id = stack.next_frame_id
 		stack.next_frame_id++
 		context.stack_offset = stack.top_
@@ -308,6 +314,25 @@ fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Val
 		if context_reuse_diagnostic_for_test { contexts_allocated_for_test++ }
 	}
 	return context
+}
+
+// allocate_body_frame has already bounded registers + constants + arguments
+// against the parked buffer. A full prefix and unchanged constant span need
+// only the fixed reserved stores. A different layout takes the general path.
+@[inline]
+fn (mut context ExecutionContext) initialize_parked_prefix(registers u32, constants []Value) bool {
+	if registers < reserved_register_count { return false }
+	if constants.len == 0 {
+		if context.held.count != 0 { return false }
+	} else if !context.held.holds(constants, registers, context.values.data) {
+		return false
+	}
+	empty := js_special_empty_value()
+	unsafe {
+		mut values := &Value(context.values.data)
+		for slot in 0 .. int(reserved_register_count) { values[slot] = empty }
+	}
+	return true
 }
 
 // call_body()'s frame: the body's parked frame when it fits, else the pool.
@@ -339,19 +364,12 @@ fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, argu
 				constants := executable.constants
 				unsafe { context.values.len = int(count) }
 				context.argument_count = arguments
-				if constants.len == 0 { context.release_held_constants() }
-				if use_direct_context_initialization() && context.initialize_reused_values(registers, constants) {
+				if fast_frame_prefix && use_direct_context_initialization()
+					&& context.initialize_parked_prefix(registers, constants) {
+					if report_frame_pool_activity { stack.fast_frame_prefixes++ }
 					$if test { if context_reuse_diagnostic_for_test { contexts_initialized_directly_for_test++ } }
 				} else {
-					context.release_held_constants()
-					for slot in 0 .. int(if registers < reserved_register_count {
-						registers
-					} else {
-						reserved_register_count
-					}) {
-						context.values[slot] = js_special_empty_value()
-					}
-					for slot, value in constants { context.values[int(registers) + slot] = value }
+					context.initialize_recycled_prefix(registers, constants)
 				}
 				context.frame_id = stack.next_frame_id
 				stack.next_frame_id++

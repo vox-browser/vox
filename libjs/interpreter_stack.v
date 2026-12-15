@@ -37,6 +37,7 @@ mut:
 	retired_frame_buffer_bytes u64
 	direct_body_frame_releases u64
 	bulk_cleared_native_arguments u64
+	fast_frame_prefixes u64
 	parked_hits u64
 	parked_second_hits u64
 	recycled_pool_lookups u64
