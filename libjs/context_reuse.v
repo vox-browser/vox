@@ -143,14 +143,17 @@ fn use_direct_context_initialization() bool {
 fn (mut context ExecutionContext) initialize_reused_values(registers u32, constants []Value) bool {
 	if constants.len < 0 || context.values.len < 0
 		|| u64(registers) + u64(constants.len) > u64(context.values.len) { return false }
+	// A shorter previous register prefix can leave held constants inside
+	// the new reserved registers. Release them before writing empty values.
+	replace_constants := constants.len > 0 && !context.held.holds(constants, registers, context.values.data)
+	if replace_constants { context.release_held_constants() }
 	reserved := if registers < reserved_register_count { registers } else { reserved_register_count }
 	empty := js_special_empty_value()
 	unsafe {
 		mut values := &Value(context.values.data)
 		for slot in 0 .. int(reserved) { values[slot] = empty }
 	}
-	if constants.len > 0 && !context.held.holds(constants, registers, context.values.data) {
-		context.release_held_constants()
+	if replace_constants {
 		context.held = HeldConstants{
 			constants: constants.data
 			start:     registers

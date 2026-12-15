@@ -63,3 +63,19 @@ fn test_reused_frames_drop_another_bodys_constants() {
 	for index in int(reserved_register_count) .. bare.values.len { assert bare.values[index].is_undefined(), '${index}' }
 	stack.deallocate(0)
 }
+
+fn test_reused_frame_resets_reserved_registers_overlapping_old_constants() {
+	mut stack := InterpreterStack.new()
+	first := stack.allocate_reusable(2, [Value.from_i32(1), Value.from_i32(2), Value.from_i32(3)], 2) or {
+		panic('short prefix')
+	}
+	stack.deallocate(0)
+	next := stack.allocate_reusable(5, [Value.from_i32(42)], 1) or { panic('full prefix') }
+	assert voidptr(first) == voidptr(next)
+	for i in 0 .. int(reserved_register_count) {
+		assert next.values[i].is_special_empty_value(), 'reserved register ${i}'
+	}
+	assert next.values[5].as_double() == 42
+	assert next.argument(0).is_undefined()
+	stack.deallocate(0)
+}
