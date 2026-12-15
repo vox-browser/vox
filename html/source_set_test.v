@@ -115,3 +115,16 @@ fn test_image_source_selection_keeps_first_density_in_unsorted_lists() {
 		}
 	}
 }
+
+fn test_srcset_single_width_boundaries_and_tokenizer_fallback() {
+	set := parse_a_srcset_attribute('a 000320w\t , b 0w, c 2w 3w, d 4w 2x, e 5w 6h, f 7w(foo,bar), g 1000000000w, h 999999999w\n')
+	assert set.sources.map(it.url) == ['a', 'e', 'g', 'h']
+	for i, expected in [320, 5, 1000000000, 999999999] {
+		assert (set.sources[i].descriptor as WidthDescriptorValue).value == f64(expected)
+	}
+	mixed := parse_a_srcset_attribute('data:image/png,a 1w,b 2x, c, d 3w')
+	assert mixed.sources.map(it.url) == ['data:image/png,a', 'b', 'c', 'd']
+	assert density_of(mixed.sources[1]) == 2
+	assert mixed.sources[2].descriptor is EmptyImageSourceDescriptor
+	assert (mixed.sources[3].descriptor as WidthDescriptorValue).value == 3
+}

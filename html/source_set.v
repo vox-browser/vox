@@ -206,6 +206,29 @@ fn parse_srcset_descriptor(descriptor string) (bool, ?i32, ?f64, ?i32) {
 	return false, none, none, none
 }
 
+const tokenize_srcset_widths = os.getenv('VOX_TOKENIZE_SRCSET_WIDTHS') == '1'
+const trace_srcset_widths = os.getenv('VOX_TRACE_SRCSET_WIDTHS') == '1'
+
+// Only consume a complete single width descriptor. Nine decimal digits
+// fit in i32. Longer widths, additional tokens and invalid descriptors
+// all go through the general tokenizer at the original position.
+fn single_srcset_width(input string, start int) (int, int) {
+	mut end := start
+	mut width := 0
+	for end < input.len && end - start < 9 && input[end] >= `0` && input[end] <= `9` {
+		width = width * 10 + int(input[end] - `0`)
+		end++
+	}
+	if width == 0 || end == input.len || input[end] != `w` { return 0, start }
+	end++
+	for end < input.len && is_number_ascii_whitespace(input[end]) {
+		end++
+	}
+	if end == input.len { return width, end }
+	if input[end] != `,` { return 0, start }
+	return width, end + 1
+}
+
 // https://html.spec.whatwg.org/multipage/images.html#parse-a-srcset-attribute
 pub fn parse_a_srcset_attribute(input string) SourceSet {
 	mut position := 0
@@ -225,6 +248,18 @@ pub fn parse_a_srcset_attribute(input string) SourceSet {
 			}
 		} else {
 			_, position = collect_srcset_characters(input, position, srcset_whitespace)
+			if !tokenize_srcset_widths {
+				width_value, next := single_srcset_width(input, position)
+				if width_value > 0 {
+					if trace_srcset_widths { eprintln('Vox direct srcset width') }
+					candidates.sources << ImageSource{
+						url: url
+						descriptor: WidthDescriptorValue{f64(width_value)}
+					}
+					position = next
+					continue
+				}
+			}
 			mut current_descriptor := []u8{}
 			mut state := SourceSetTokenizerState.in_descriptor
 			mut descriptors_complete := false
