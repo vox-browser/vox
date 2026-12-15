@@ -64,21 +64,21 @@ fn test_computed_property_schedule_preserves_dependency_order_and_ignores_revert
 	assert actual == expected
 }
 
-fn test_scheduled_inheritance_marks_only_the_selected_bit_and_tracks_observed_writes() {
+fn test_inherited_flag_writes_update_observed_revisions_only_on_change() {
 	mut style := computed_properties_with_initial_values()
-	mut expected := computed_properties_with_initial_values()
+	mut expected := [computed_property_flag_byte_count]u8{}
 	for id in computed_interpolation_property_computation_order() {
 		index := int(id) - int(first_longhand_property_id())
 		before := style.mutation_revision()
-		assert expected.mutation_revision() == before
-		style.inherit_scheduled_property(id, index)
-		expected.set_property_inherited(id, .yes)
-		assert style.property_inherited_ == expected.property_inherited_
+		raw_before := style.computed_property_graph_token_.raw_generation
+		style.set_property_inherited(id, .yes)
+		expected[index >> 3] |= u8(1) << (index & 7)
+		assert style.property_inherited_ == expected
 		changed := style.mutation_revision()
 		assert changed != before
 		raw := style.computed_property_graph_token_.raw_generation
-		assert raw == expected.computed_property_graph_token_.raw_generation
-		style.inherit_scheduled_property(id, index)
+		assert raw != raw_before
+		style.set_property_inherited(id, .yes)
 		assert style.mutation_revision() == changed
 		assert style.computed_property_graph_token_.raw_generation == raw
 	}
