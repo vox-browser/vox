@@ -108,3 +108,38 @@ fn test_json_tokens_preserve_non_ascii_keys_gaps_and_strings_across_growth() {
 			JSON.stringify([obj,obj])==="["+JSON.stringify(obj)+","+JSON.stringify(obj)+"]"
 	')!.as_bool()
 }
+
+fn test_json_shape_snapshots_enumerability_before_replacer_mutations() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	json_shape_snapshots = 0
+	assert json_stringify_eval(mut vm, r'
+		var obj={a:1,b:2,c:3};
+		Object.defineProperty(obj,"hidden",{value:4,configurable:true});
+		var encoded=JSON.stringify(obj,function(k,v){
+			if(k==="a"){
+				Object.defineProperty(obj,"b",{enumerable:false,value:5});
+				Object.defineProperty(obj,"hidden",{enumerable:true});
+				delete obj.c;
+				obj.newKey=6;
+				obj.c=7;
+			}
+			return v;
+		});
+		encoded==="{\"a\":1,\"b\":5,\"c\":7}"
+	')!.as_bool()
+	assert (json_shape_snapshots > 0) == (json_shape_keys && borrow_for_in_shape_keys)
+}
+
+fn test_json_numeric_keys_and_replacer_lists_keep_their_own_order() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	json_shape_snapshots = 0
+	assert json_stringify_eval(mut vm, r'
+		var obj={z:1,10:2,2:3};
+		obj[Symbol("x")]=4;
+		JSON.stringify(obj)==="{\"2\":3,\"10\":2,\"z\":1}" &&
+			JSON.stringify({a:1,b:2},["b","a"])==="{\"b\":2,\"a\":1}"
+	')!.as_bool()
+	assert json_shape_snapshots == 0
+}

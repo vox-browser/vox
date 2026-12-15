@@ -6,7 +6,12 @@ import os
 
 const json_direct_ascii = os.getenv('VOX_LIBJS_JSON_DIRECT_ASCII') != '0'
 const trace_json_ascii = os.getenv('VOX_LIBJS_TRACE_JSON_ASCII') == '1'
+const json_shape_keys = os.getenv('VOX_LIBJS_JSON_SHAPE_KEYS') != '0'
+const trace_json_shape = os.getenv('VOX_LIBJS_TRACE_JSON_SHAPE') == '1'
 
+$if test {
+	__global json_shape_snapshots u64
+}
 
 // Runtime/JSONObject.cpp::stringify_impl and SerializeJSONProperty. A local
 // UTF-16 builder preserves lone surrogates and checks every output growth.
@@ -197,9 +202,22 @@ fn (mut state JSONStringifyState) serialize_array(mut vm VM, object &Object) ! {
 }
 
 fn (mut state JSONStringifyState) serialize_object(mut vm VM, object &Object) ! {
-	mut keys := state.property_list.clone()
-	if !state.has_property_list {
-		keys = []PropertyName{}
+	// A string-only shape already records the key order and enumerability
+	// at entry. Hold the original shape across getters and replacer calls,
+	// which can change the object's shape or convert it to a dictionary.
+	shape := object.property_shape
+	borrow := json_shape_keys && !state.has_property_list && borrow_for_in_shape_keys
+		&& shape != unsafe { nil } && !shape.dense_array && !shape.has_non_string_keys
+		&& object.is_plain_ordinary_storage()
+	mut keys := []PropertyName{}
+	if borrow {
+		// Charge the entire snapshot before any observable value reads.
+		for _ in 0 .. shape.metadata.len { vm.consume_execution_budget()! }
+		$if test { json_shape_snapshots++ }
+		if trace_json_shape { eprintln('VOX_JSON_SHAPE snapshot') }
+	} else if state.has_property_list {
+		keys = state.property_list.clone()
+	} else {
 		for key in object.own_property_keys_checked(mut vm)! {
 			vm.consume_execution_budget()!
 			if key.is_symbol() { continue }
@@ -210,7 +228,10 @@ fn (mut state JSONStringifyState) serialize_object(mut vm VM, object &Object) ! 
 	}
 	state.ascii(mut vm, '{')!
 	mut first := true
-	for key in keys {
+	count := if borrow { shape.metadata.len } else { keys.len }
+	for index in 0 .. count {
+		if borrow && !shape.metadata[index].has_enumerable_name() { continue }
+		key := if borrow { shape.metadata[index].key } else { keys[index] }
 		value := state.prepare_property(mut vm, object, key)!
 		if value.is_undefined() || value.is_symbol() || value.is_function() { continue }
 		if !first { state.ascii(mut vm, ',')! }
