@@ -10,6 +10,8 @@ import dom
 import os
 import processmetrics
 
+const separate_overflow_containment = os.getenv('VOX_SEPARATE_OVERFLOW_CONTAINMENT') == '1'
+const trace_overflow_containment = os.getenv('VOX_TRACE_OVERFLOW_CONTAINMENT') == '1'
 const retain_unused_alignment_bounds = os.getenv('VOX_RETAIN_UNUSED_ALIGNMENT_BOUNDS') == '1'
 const overflow_alignment_diagnostics = os.getenv('VOX_OVERFLOW_ALIGNMENT_DIAGNOSTICS') == '1'
 
@@ -252,7 +254,14 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 				if !wholly_in_unreachable_horizontal_axis { scrollable_overflow_rect = overflow_rect_united_horizontally(scrollable_overflow_rect,child_rect) }
 				if !wholly_in_unreachable_vertical_axis { scrollable_overflow_rect = overflow_rect_united_vertically(scrollable_overflow_rect,child_rect) }
 			}
-			if child.has_layout_containment() || child.has_paint_containment() {
+			// The border contributes even when containment stops descendant overflow.
+			contained_child := if separate_overflow_containment {
+				child.has_layout_containment() || child.has_paint_containment()
+			} else {
+				if trace_overflow_containment { eprintln('Vox overflow containment') }
+				child.has_layout_or_paint_containment(child_styled.computed_values())
+			}
+			if contained_child {
 				continue
 			}
 			if child.computed_values().overflow_x() == .visible

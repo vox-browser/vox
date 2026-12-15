@@ -88,3 +88,25 @@ fn test_nested_overflow_uses_child_origin_before_transforming_descendants() {
 	assert middle.scrollable_overflow_rect()?.width_ == 130
 	assert outer.scrollable_overflow_rect()?.width_ == 165
 }
+
+fn test_overflow_containment_keeps_child_border_and_stops_descendants() {
+	for containment in ['none', 'layout', 'paint', 'size'] {
+		mut document := html.parse_document('<!doctype html><style>
+			body{margin:0}
+			#outer{width:60px;height:40px;overflow:auto}
+			#middle{contain:${containment};width:80px;height:50px;border:2px solid}
+			#inner{width:180px;height:110px}
+		</style><div id="outer"><div id="middle"><div id="inner"></div></div></div>')
+		defer { document.finalize() }
+		_ = layout_document_typed_in_viewport(document, 400, 300)
+		outer := document.get_element_by_id('outer')?.paintable_box()?
+		rect := outer.scrollable_overflow_rect()?
+		if containment in ['layout', 'paint'] {
+			assert rect.width_ == 84
+			assert rect.height_ == 54
+		} else {
+			assert rect.width_ == 182
+			assert rect.height_ == 112
+		}
+	}
+}
