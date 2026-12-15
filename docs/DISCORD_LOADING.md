@@ -5678,3 +5678,97 @@ and with VOX_EAGER_LINK_SOURCE_KEYS=1. Guarded Python 3.11 with tools
 and temporary Pillow on PYTHONPATH passed 328 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Resource link relation scanning, December 15
+
+Commit `678fa616c` scans ASCII rel tokens for stylesheet, alternate,
+preload, modulepreload and icon membership. The resource loaders keep
+their existing fields delimiters. The separate space-only preload
+classifier is unchanged. An initial DOM test failed on Unicode case
+folding (exit 1). Non-ASCII input now uses the previous parser.
+The corrected test measured zero temporary arena bytes for 722 lowercase
+stylesheet values versus 80,863 with VOX_SPLIT_RESOURCE_RELATIONS=1.
+This control splits the same attributes and computes all five flags,
+where the original callers sometimes checked fewer tokens.
+
+A and B used parallel production receipt `20261215-155752-308acab0`,
+dirty verified head `386467e47` containing the pending parser before
+commit, inputs
+`f9f8c894b8db40028685396909a81568080fe49708d4354a4678eddcaf6c9352`,
+Vox `b135d4b74c21ac8fa9358872f62013d4524bea3c69a822e4fee8c5dda4a50f91`.
+C and D used parallel production receipt `20261215-160725-cc0e18c4`,
+dirty verified head `678fa616c`, inputs
+`2a3b4ac1e6439ffb2ea9969f493f3841ea20340bf346a7e697afc11e7ba50a36`,
+Vox `fc9dc469712150f10e2b3d5c302c222f733397a0d0e2a6720425e603df43eac7`.
+Other checkout inputs changed between builds. Compare modes within
+each build separately.
+
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Inputs matched before and after each launch. Fresh
+processes, profiles and browser caches, retained OS caches, offline
+SOCKS sink, author JavaScript off, 1280×800 document at 1×. A and C
+alternated split and scan, then Vox and Chrome. B and D reversed both
+starting orders. Process instruction totals through PNG encoding used
+profile_total without stage tracing. Timings cover unprofiled launch
+through PNG write.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A split capture instructions | 9051985065, 9174682125, 9186117445, 9008655759 | 9113333595.0 |
+| A scan capture instructions | 9073540965, 9020204325, 9014781699, 9030571405 | 9025387865.0 |
+| A split relation test ms | 1328, 1471, 1567, 1610, 1525, 1375 | 1498.0 |
+| A scan relation test ms | 1414, 1565, 1635, 1442, 1929, 1688 | 1600.0 |
+| A Chrome browser test ms | 2286, 1240, 1681, 1459 | 1570.0 |
+| A scan browser test ms | 1349, 1468, 1400, 1370 | 1385.0 |
+| B split capture instructions | 9120325801, 9165444959, 9218130600, 9493392640 | 9191787779.5 |
+| B scan capture instructions | 9135617598, 9076999040, 9083021499, 9074130835 | 9080010269.5 |
+| B split relation test ms | 1364, 1387, 2236, 2078, 1643, 2292 | 1860.5 |
+| B scan relation test ms | 1338, 1327, 1863, 1440, 1458, 2396 | 1449.0 |
+| B Chrome browser test ms | 1549, 1674, 1353, 1833 | 1611.5 |
+| B scan browser test ms | 2066, 1662, 1969, 1544 | 1815.5 |
+| C split capture instructions | 9140448863, 9234937038, 9151263615, 9201854732 | 9176559173.5 |
+| C scan capture instructions | 9261094780, 9245871632, 10176669235, 9089282433 | 9253483206.0 |
+| C split relation test ms | 1498, 1587, 1428, 1587, 2238, 1350 | 1542.5 |
+| C scan relation test ms | 1668, 1769, 1605, 1868, 1563, 1482 | 1636.5 |
+| C Chrome browser test ms | 1095, 1086, 1214, 1375 | 1154.5 |
+| C scan browser test ms | 1377, 1408, 1572, 1623 | 1490.0 |
+| D split capture instructions | 9446490322, 9199561359, 9212409548, 9062618310 | 9205985453.5 |
+| D scan capture instructions | 9241872181, 9199526656, 9128180430, 9041457964 | 9163853543.0 |
+| D split relation test ms | 1611, 1488, 1680, 1307, 2344, 2149 | 1645.5 |
+| D scan relation test ms | 2022, 2513, 1980, 1229, 1407, 1147 | 1693.5 |
+| D Chrome browser test ms | 1546, 1246, 1595, 1387 | 1466.5 |
+| D scan browser test ms | 1952, 1390, 1420, 2043 | 1686.0 |
+
+Separate VOX_TRACE_RESOURCE_RELATIONS=1 runs recorded 10,338 scans in
+each candidate and zero in every control. One-minute load on 18 CPUs
+during timing ranged 36.41–44.50 in A, 29.59–50.83 in B, 51.98–68.84
+in C and 45.78–55.42 in D.
+
+In A/B the scan reduced median instructions 1.05% and won 6/12 timing
+pairs, with a median paired regression of 21 ms. Median time fell from
+1546 to 1511.5 ms. In C/D median instructions rose 0.22%, including a
+10,176,669,235 instruction scan observation. Median time rose from 1587
+to 1636.5 ms with 4/12 wins and a median paired regression of 173.5 ms.
+Retained for the verified allocation reduction. These runs do not
+establish an overall launch improvement.
+
+Vox won 5/8 browser pairs in A/B at 1506 ms median versus 1611.5 ms
+for Chrome. In C/D Vox won only 1/8 at 1496 ms versus 1310.5 ms.
+Chrome for Testing 159.0.8154.6 reported 723 sheets and 20 message
+bodies throughout with 2, 3, 3 and 3 distinct PNGs by group. All 104
+Vox crops matched the Vox reference. Browser, driver and guard exits
+were zero. No consistent lead on the frozen export or live-site
+performance claim follows from these comparisons.
+
+Guarded staged V compiled dom/resource_link_relations_test.v and
+css/fallback_stylesheet_links_test.v with -memory-limit 10G -enable-globals
+-prealloc -gc none -d vox_js_heap -cc clang. Guarded V 837e39b via
+tools/test_address_bar.sh used -b c -memory-limit 10G -cc clang -gc none -w
+for resources/external_styles_test.v, script/module_preload_test.v and
+resources/tokenized_preloads_test.v. Final runs passed under separate
+3 GiB guards with VOX_ARENA_POISON=1 in both modes. Guarded Python 3.11
+with tools and temporary Pillow on PYTHONPATH passed 328 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Final test and guard exits were zero.
