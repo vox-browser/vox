@@ -10,6 +10,9 @@ import os
 import platform
 import math
 
+const scan_ascii_chunk_fonts = os.getenv('VOX_SCAN_ASCII_CHUNK_FONTS') == '1'
+const ascii_chunk_font_diagnostics = os.getenv('VOX_ASCII_CHUNK_FONT_DIAGNOSTICS') == '1'
+
 const retain_repeated_chunk_ascii_checks = os.getenv('VOX_RETAIN_REPEATED_CHUNK_ASCII_CHECKS') == '1'
 
 // TextNode::Chunk and TextNode::ChunkIterator split rendered text at font,
@@ -70,6 +73,10 @@ mut:
 	last_resort_font       ?&platform.Font
 	selected_font_storage_ &InvisibleFontSelectionStorage = unsafe { nil }
 	retain_selected_fonts_ bool
+	// One-based cascade positions, valid only during synchronous collection.
+	memoize_ascii_fonts_ bool
+	ascii_font_slots_ [128]u8
+	ascii_font_hits_ int
 pub mut:
 	current_index            int
 	grapheme_boundary_index  int = 1
@@ -96,6 +103,9 @@ fn text_node_chunk_invisible_font(font &platform.Font) &platform.Font {
 }
 
 fn (mut iterator TextNodeChunkIterator) install_font_cascade(font_cascade &css.FontCascadeList) {
+	if iterator.memoize_ascii_fonts_ {
+		iterator.ascii_font_slots_ = [128]u8{}
+	}
 	iterator.font_cascade_list = font_cascade
 	iterator.font_cascade_fonts = []&platform.Font{cap: font_cascade.fonts.len}
 	iterator.font_cascade_ranges = [][]css.UnicodeRange{cap: font_cascade.fonts.len}
@@ -307,6 +317,18 @@ fn (mut iterator TextNodeChunkIterator) font_for_code_point(code_point u32) &pla
 	if iterator.font_cascade_list == unsafe { nil } && iterator.font_cascade_fonts.len == 0 {
 		return iterator.synthetic_caps_font_for(iterator.font, code_point)
 	}
+	// Only reuse successful coverage probes. A pending face can change
+	// visibility or even replace the cascade during a lookup.
+	memoize := iterator.memoize_ascii_fonts_ && code_point < 128
+		&& (iterator.font_cascade_list == unsafe { nil }
+		|| iterator.font_cascade_list.pending_faces.len == 0)
+	if memoize {
+		slot := iterator.ascii_font_slots_[code_point]
+		if slot != 0 {
+			if ascii_chunk_font_diagnostics { iterator.ascii_font_hits_++ }
+			return iterator.synthetic_caps_font_for(iterator.font_cascade_fonts[int(slot) - 1], code_point)
+		}
+	}
 	mut selected := iterator.last_resort_font or { iterator.font }
 	mut selected_index := iterator.font_cascade_fonts.len
 	for index, font in iterator.font_cascade_fonts {
@@ -327,6 +349,9 @@ fn (mut iterator TextNodeChunkIterator) font_for_code_point(code_point u32) &pla
 		if selected_index == index {
 			break
 		}
+	}
+	if memoize && selected_index < iterator.font_cascade_fonts.len && selected_index < 255 {
+		iterator.ascii_font_slots_[code_point] = u8(selected_index + 1)
 	}
 	// An empty pending list cannot load a face or make this fallback invisible.
 	// Keep the full generation check for cascades with pending author faces.
