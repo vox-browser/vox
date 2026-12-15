@@ -112,3 +112,32 @@ fn test_computed_inheritance_preserves_values_and_resolves_css_wide_defaults() {
 		}
 	}
 }
+
+fn test_inherited_initial_schedule_keeps_local_winners_and_nondefault_values() {
+	mut parent := computed_properties_with_initial_values()
+	mut child := computed_properties_with_initial_values()
+	mut cascade := CascadedProperties.new()
+	hidden := dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.hidden)))
+	parent.set_property(.visibility, hidden, .no, .no)
+	cascade.set_property(.direction, dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.rtl))),
+		.no, .author, none, unsafe { nil }, none)
+	mut schedule := computed_property_schedule(cascade)
+	before := schedule
+	schedule.inherit_initial_values(parent, cascade, mut child)
+	enabled := !schedule_inherited_defaults && !use_full_computed_property_order && use_computed_property_order_flags
+	mut skipped := 0
+	for offset, id in computed_interpolation_property_computation_order() {
+		eligible := enabled && computed_property_order_flags[offset] & computation_reuse_inherited_initial != 0
+			&& id !in [.visibility, .direction]
+		assert child.is_property_inherited(id) == eligible
+		assert (schedule.next_offset(offset) == offset) == (!eligible && before.next_offset(offset) == offset)
+		if eligible { skipped++ }
+	}
+	if enabled && !retain_general_inherited_defaults { assert skipped > 0 }
+	mut observed := computed_properties_with_initial_values()
+	revision := observed.mutation_revision()
+	mut unchanged := computed_property_schedule(cascade)
+	unchanged.inherit_initial_values(parent, cascade, mut observed)
+	assert unchanged.words == before.words
+	assert observed.mutation_revision() == revision
+}
