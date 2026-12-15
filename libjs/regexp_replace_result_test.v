@@ -117,3 +117,17 @@ fn test_regexp_last_index_clamps_and_observes_reentrant_descriptor_changes() {
 		assert replacement_result_eval(source, 100000)!.as_string().utf16.str() == expected, source
 	}
 }
+
+fn test_global_replace_resets_last_index_after_coercions_and_observes_setters() {
+	for source, expected in {
+		'var r=/x/g;r.lastIndex=99;"xx".replace(r,"y")+":"+r.lastIndex': 'yy:0'
+		'var r=/x/g;r.lastIndex=2;Object.preventExtensions(r);"abc".replace(r,"y")+":"+r.lastIndex': 'abc:0'
+		'var r=/x/g;r.lastIndex={valueOf(){throw 42}};"x".replace(r,"y")': 'y'
+		'var r=/x/g;try{"x".replace(r,{toString(){Object.defineProperty(r,"lastIndex",{writable:false});return "y"}})}catch(e){e instanceof TypeError?"threw":"wrong"}': 'threw'
+		'var r=/x/g;Object.defineProperty(RegExp.prototype,"flags",{get(){Object.defineProperty(r,"lastIndex",{writable:false});return "g"}});try{"x".replace(r,"y")}catch(e){e instanceof TypeError?"threw":"wrong"}': 'threw'
+		'var log=[];RegExp.prototype[Symbol.replace].call({get flags(){log.push("flags");return "g"},set lastIndex(v){log.push(v)},exec(){log.push("exec");return null}},"x","y");log.join(",")': 'flags,0,exec'
+		'var r=/x/;r.lastIndex=9;"x".replace(r,"y")+":"+r.lastIndex': 'y:9'
+	} {
+		assert replacement_result_eval(source, 100000)!.as_string().utf16.str() == expected, source
+	}
+}

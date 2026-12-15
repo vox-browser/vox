@@ -1,6 +1,39 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+import processmetrics
+
+const generic_replace_reset = os.getenv('VOX_LIBJS_GENERIC_REPLACE_RESET') == '1'
+const trace_replace_reset = os.getenv('VOX_LIBJS_TRACE_REPLACE_RESET') == '1'
+
+// The flags getter and replacement conversion may run author code. Check the
+// receiver only after those calls, immediately before the required Set.
+fn (mut object Object) reset_replace_last_index(mut vm VM) ! {
+	if trace_replace_reset {
+		start := processmetrics.thread_instruction_snapshot()
+		direct := object.reset_replace_last_index_impl(mut vm)!
+		end := processmetrics.thread_instruction_snapshot()
+		eprintln('VOX_REPLACE_RESET direct=${direct} instructions=${end.instructions - start.instructions}')
+		return
+	}
+	_ = object.reset_replace_last_index_impl(mut vm)!
+}
+
+fn (mut object Object) reset_replace_last_index_impl(mut vm VM) !bool {
+	if !generic_replace_reset {
+		if regex := object.regexp_object() {
+			if voidptr(regex.object) == voidptr(&object) && regex.direct_last_index() != none
+				&& !vm.did_reach_stack_space_limit() {
+				object.set_own_property_value(0, Value.from_i32(0))
+				return true
+			}
+		}
+	}
+	object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)!
+	return false
+}
+
 // RegExpPrototype.cpp::symbol_replace's generic algorithm. Keep RegExpExec,
 // getters, replacement callbacks and substitutions observable. An intrinsic
 // exec result can use private captures; custom results keep ordinary Gets.
@@ -14,7 +47,7 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 	flags := object.get(mut vm, regexp_flags_key)!.to_primitive_string(mut vm)!.utf16
 	global := flags.as_slice().contains(u16(`g`))
 	unicode := flags.as_slice().contains(u16(`u`)) || flags.as_slice().contains(u16(`v`))
-	if global { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
+	if global { object.reset_replace_last_index(mut vm)! }
 	plain_replacement := !functional && !template.as_slice().contains(u16(`$`))
 	mut results := []RegExpReplaceResult{}
 	for {
