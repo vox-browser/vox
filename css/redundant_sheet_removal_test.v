@@ -313,3 +313,24 @@ fn test_sheet_replacement_preserves_removed_animation_invalidation() {
 	assert target.needs_style_update()
 	assert document.style_invalidator().pending_sheet == none
 }
+
+fn test_aligned_replacement_requires_unique_longhands_and_equal_values() {
+	width := CSSStyleProperty{name: 'width'}
+	color := CSSStyleProperty{name: 'color'}
+	assert replacement_longhands_aligned([width, color], [width, color])
+	assert !replacement_longhands_aligned([width, color], [color, width])
+	assert !replacement_longhands_aligned([width], [])
+	for name in ['margin', 'WIDTH', 'unknown-property', 'width'] {
+		items := [width, CSSStyleProperty{name: name}]
+		assert !replacement_longhands_aligned(items, items)
+	}
+	for suffix in ['1px;--x:red', '2px;--x:red', '1px!important;--x:red', '1px;--x:blue'] {
+		document, list, _ := redundant_removal_fixture([
+			'.target {color:red;width:1px;--x:red}',
+			'.target {color:red;width:${suffix}}',
+		])
+		assert list.removal_has_equivalent_following_sheet(list.sheets[0]) == (suffix == '1px;--x:red'
+			&& !retain_redundant_sheet_removal), suffix
+		document.finalize()
+	}
+}
