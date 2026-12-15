@@ -6519,3 +6519,98 @@ suites passed in both modes under 3 GiB guards with VOX_ARENA_POISON=1.
 Python 3.11 -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py passed 330 tests. Final test,
 sample, browser, driver and guard exits were zero.
+
+## Local stylesheet queue depth, December 15
+
+Three diagnostics with VOX_TRACE_LOCAL_SHEET_READS=1 and
+VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS=1 on the preceding media
+build recorded 34,603, 72,593 and 23,310 µs waiting for 355 queued jobs.
+All three crops matched. Commit `61470fb27` lets the single worker
+prepare up to the existing small staging slot count (eight by default).
+The 16 MiB small cache budget, large sheet limits, source eligibility
+and installation order remain unchanged. VOX_FOUR_LOCAL_SHEET_JOBS=1
+selects the four-job control.
+
+An earlier build failed in prepare_ui2 on an obsolete dangling generated
+GG test symlink. Removed that link. Parallel production receipt
+`20261215-220511-30a403bd` succeeded at dirty verified head `65b64b01b`,
+inputs `bf295c409216f14c0b06febba4177e51356c56cd2357d0ca2631cf95f4929cbb`,
+Vox `01bdaeaec90c16e28835d5cf98c7592c51725603927ac5615d4074d70b761011`.
+Library, Chrome for Testing 159.0.8154.6, saved export, prepared chat
+and crop hashes matched the plain selector comparison. Guarded Python
+used prepare, identity and capture in tools/measure_discord_chat.py
+with the canonical bundle lease and identity checks around every launch.
+Fresh processes, profiles and browser caches, retained OS caches,
+offline SOCKS sink, author JS disabled, 1280×800 document at 1×.
+
+Each group ran two diagnostic pairs with stylesheet syntax diagnostics,
+one pair counting process instructions through PNG encoding, six
+unprofiled Vox pairs, then two unprofiled browser pairs timed from
+launch through PNG modification. Order alternated within each group
+and reversed between groups. One-minute load ranges on 18 CPUs during
+timing were 120.69–139.60, 113.55–134.84, 135.71–181.22 and 119.14–161.09.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A four installer claims | 24, 130 | 77.0 |
+| A eight installer claims | 59, 27 | 43.0 |
+| A four wait µs | 170276, 161774 | 166025.0 |
+| A eight wait µs | 9211, 364771 | 186991.0 |
+| A four capture instructions | 9041277979 | 9041277979 |
+| A eight capture instructions | 9055545430 | 9055545430 |
+| A four Vox ms | 4602, 4599, 4349, 3402, 4071, 3777 | 4210.0 |
+| A eight Vox ms | 4073, 4044, 4676, 5032, 3894, 3696 | 4058.5 |
+| A Chrome browser ms | 3660, 2436 | 3048.0 |
+| A eight browser ms | 3990, 3795 | 3892.5 |
+| B four installer claims | 71, 92 | 81.5 |
+| B eight installer claims | 41, 8 | 24.5 |
+| B four wait µs | 149564, 164742 | 157153.0 |
+| B eight wait µs | 176740, 325086 | 250913.0 |
+| B four capture instructions | 8977641881 | 8977641881 |
+| B eight capture instructions | 9027514215 | 9027514215 |
+| B four Vox ms | 5486, 5354, 4236, 4700, 5554, 6144 | 5420.0 |
+| B eight Vox ms | 4431, 4050, 4513, 4612, 5753, 6451 | 4562.5 |
+| B Chrome browser ms | 3602, 3107 | 3354.5 |
+| B eight browser ms | 3912, 4922 | 4417.0 |
+| C four installer claims | 51, 87 | 69.0 |
+| C eight installer claims | 14, 19 | 16.5 |
+| C four wait µs | 190484, 119404 | 154944.0 |
+| C eight wait µs | 99132, 114834 | 106983.0 |
+| C four capture instructions | 8950598683 | 8950598683 |
+| C eight capture instructions | 8900516827 | 8900516827 |
+| C four Vox ms | 6099, 10794, 8471, 5981, 6353, 5069 | 6226.0 |
+| C eight Vox ms | 7514, 7122, 7514, 6860, 8209, 4788 | 7318.0 |
+| C Chrome browser ms | 4648, 4347 | 4497.5 |
+| C eight browser ms | 4751, 4172 | 4461.5 |
+| D four installer claims | 65, 65 | 65.0 |
+| D eight installer claims | 13, 37 | 25.0 |
+| D four wait µs | 152258, 226271 | 189264.5 |
+| D eight wait µs | 212554, 141892 | 177223.0 |
+| D four capture instructions | 8989900173 | 8989900173 |
+| D eight capture instructions | 9043584430 | 9043584430 |
+| D four Vox ms | 4822, 3734, 3829, 4603, 3861, 3570 | 3845.0 |
+| D eight Vox ms | 2969, 3963, 4285, 4089, 3658, 5062 | 4026.0 |
+| D Chrome browser ms | 5455, 4764 | 5109.5 |
+| D eight browser ms | 5184, 2954 | 4069.0 |
+
+All diagnostics confirmed the requested window and 355 jobs. Median
+installer claims fell from 68 to 23, with 585 versus 218 claims overall.
+Median wait fell from 163,258 to 159,316 µs but paired median wait rose
+11,303 µs. Median process instructions rose 0.58% with three regressions
+in four pairs. Eight jobs won 13/24 launch pairs, pooled medians 4651.5
+versus 4562.5 ms and a paired median saving of 84.5 ms. Retained for the
+reduced main-thread parsing work. High contention and mixed results
+leave the launch improvement uncertain.
+
+Chrome won five of eight browser pairs with a median of 4003.5 ms versus
+4081 ms for Vox. Each Chrome trial counted 723 sheets and 20 message
+bodies with two distinct PNG hashes per group. All 80 Vox benchmark
+crops matched the reference. No live Discord or cross-browser pixel
+equality claim.
+
+Guarded V 837e39b -memory-limit 10G -enable-globals -cc clang -prealloc
+-gc none -d vox_js_heap compiled css/local_stylesheet_preparation_test.v
+and css/preloaded_stylesheet_syntax_test.v. Both passed with four and
+eight jobs under 3 GiB guards with VOX_ARENA_POISON=1. Python 3.11
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
+passed 330 tests. Test, driver, browser and benchmark guard exits were zero.
