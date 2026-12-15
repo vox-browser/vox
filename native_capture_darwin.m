@@ -2830,6 +2830,32 @@ static CIFormat native_css_filter_bitmap_format(size_t bits_per_component,
 	return 0;
 }
 
+// Large filter inputs can contain long transparent bands. Keep the entire
+// image (including filter halos and row padding), but let calloc supply
+// zero blocks. Coalesce adjacent nonempty blocks into a single copy.
+static CFDataRef native_snapshot_backdrop_bytes(const UInt8 *pixels, size_t length) {
+	static const UInt8 zero[16384] = {0};
+	if (length < 16 * sizeof(zero) || getenv("VOX_BACKDROP_DENSE_COPY"))
+		return CFDataCreate(NULL, pixels, (CFIndex)length);
+	UInt8 *snapshot = NULL;
+	size_t start = 0, skipped = 0;
+	for (size_t offset = 0; offset <= length - sizeof(zero); offset += sizeof(zero)) {
+		if (memcmp(pixels + offset, zero, sizeof(zero)) != 0) continue;
+		if (!snapshot) {
+			snapshot = (UInt8 *)calloc(1, length);
+			if (!snapshot) return CFDataCreate(NULL, pixels, (CFIndex)length);
+		}
+		if (offset > start) memcpy(snapshot + start, pixels + start, offset - start);
+		start = offset + sizeof(zero);
+		skipped += sizeof(zero);
+	}
+	if (getenv("VOX_BACKDROP_COPY_DIAGNOSTICS"))
+		fprintf(stderr, "VOX_BACKDROP_COPY bytes=%zu skipped=%zu\n", length, skipped);
+	if (!snapshot) return CFDataCreate(NULL, pixels, (CFIndex)length);
+	if (start < length) memcpy(snapshot + start, pixels + start, length - start);
+	return CFDataCreateWithBytesNoCopy(NULL, snapshot, (CFIndex)length, kCFAllocatorMalloc);
+}
+
 static NativeCSSBackdropBitmap native_copy_css_backdrop_bitmap(CGContextRef context) {
 	NativeCSSBackdropBitmap bitmap = {
 		.width = CGBitmapContextGetWidth(context),
@@ -2847,7 +2873,7 @@ static NativeCSSBackdropBitmap native_copy_css_backdrop_bitmap(CGContextRef cont
 	if (!pixels) return bitmap;
 	// Core Image owns the immutable bytes directly. Snapshot once before
 	// drawing changes the backdrop instead of importing a Quartz snapshot.
-	bitmap.bytes = CFDataCreate(NULL, pixels, (CFIndex)(bitmap.pitch * bitmap.height));
+	bitmap.bytes = native_snapshot_backdrop_bytes(pixels, bitmap.pitch * bitmap.height);
 	if (bitmap.bytes) bitmap.color_space = CGColorSpaceRetain(color_space);
 	return bitmap;
 }
