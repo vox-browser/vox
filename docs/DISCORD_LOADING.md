@@ -3385,3 +3385,51 @@ tracing disabled. Both runs exited zero.
 
 The 24.7% reduction from 143,934,410 to 108,447,076 instructions applies
 only to this serialization loop.
+
+## Plain DOM type queries, December 15
+
+Commit `c25327d76` accepts a matching local name without repeating the
+compound match when a DOM query consists of one case-invariant type and
+has default or wildcard namespace. Guarded preallocation tests with arena
+poisoning passed for independent_dom_query on both paths. The standalone
+leaf_query_walk invocation failed to compile because its helpers live in
+independent_dom_query_test.v. Running both in a combined test file passed.
+
+Production parallel C, verified dirty HEAD `c25327d76`, executable
+`951fc3f5771df164afc68727e002e8be1939555f496bb449b579653eae0d0e57`,
+build inputs `22ebefda709cbc10a551930eff0bf756e3667608f3ddf8326d56b729019de542`.
+The guarded tools/measure_discord_chat.py captures checked identities
+before and after every launch. Both groups used the same libraries,
+Chrome for Testing 159.0.8154.6, saved chat and resources. Fresh profiles,
+JavaScript disabled, offline loopback SOCKS, OS caches retained, 1280×800
+at 1×, fresh launch through PNG modification. A started timing with the
+control and Vox respectively. B reversed both alternating orders.
+
+Separate VOX_TRACE_DIRECT_TAG_QUERIES runs counted 3,493 matches each
+(3,318 link), zero with VOX_RETAIN_GENERAL_TAG_QUERIES=1. Over 20
+dom_independent_tag_query scopes per profile, control thread instructions
+were 22994697, 23057231, 22979857, 22994271 and direct were 21947006,
+21934105, 21948701, 21931280. The 4.6% reduction is local to these
+walks. For scale, the last profile spent 4,864,360,372 thread instructions
+in style_construction alone.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| A control | 1221, 1219, 1243, 1217, 1230, 1100, 1055, 1048, 1069, 1171, 1201, 1210 | 1205.5 |
+| A direct | 1159, 1166, 1190, 1203, 1182, 1099, 1194, 1168, 1064, 1051, 1173, 1142 | 1167 |
+| B control | 1045, 1029, 1054, 1045, 1235, 1216, 1139, 1159, 1788, 1828, 1336, 2186 | 1187.5 |
+| B direct | 1014, 1054, 1055, 1025, 1049, 1243, 1293, 1164, 1329, 1510, 1173, 1616 | 1168.5 |
+| A Vox | 1169, 1234, 1139, 2064, 2830, 1210, 1063, 1785 | 1222 |
+| A Chrome | 1360, 1004, 993, 949, 1601, 929, 1188, 1133 | 1068.5 |
+| B Vox | 1271, 2391, 1883, 1499, 1678, 1733, 1928, 1877 | 1805 |
+| B Chrome | 1069, 1230, 1292, 1294, 1375, 1195, 1210, 1131 | 1220 |
+
+Direct won 17/24 with pooled medians 1167 vs 1205.5 ms, paired savings
+29.5 ms median and 72 ms mean, worst regression 154 ms. One-minute
+load ranged from 22.81 to 30.73 in A and 24.23 to 57.66 in B on 18
+logical CPUs. Contention and control variation make launch attribution
+uncertain. Chrome won 14/16 with median 1191.5 vs Vox 1705.5 ms and
+paired median lead 420.5 ms. Chrome counted 723 sheets and 20 message
+bodies throughout, with four distinct PNGs in A and five in B. All 77
+Vox document crops including the preliminary profile matched the existing
+reference. All benchmark browsers, drivers and guards exited zero.
