@@ -8,6 +8,8 @@ import platform
 import trustedtypes
 import webidl
 
+const timer_string_tags = os.getenv('VOX_TIMER_STRING_TAGS') == '1'
+const trace_timer_tags = os.getenv('VOX_TRACE_TIMER_TAGS') == '1'
 const retain_timer_host_lookup = os.getenv('VOX_RETAIN_TIMER_HOST_LOOKUP') == '1'
 const timer_host_lookup_diagnostics = os.getenv('VOX_TIMER_HOST_LOOKUP_DIAGNOSTICS') == '1'
 __global local_timer_host_reported bool
@@ -84,7 +86,8 @@ pub fn (mut host TimerHost) install(mut runtime Runtime) ! {
 	})!
 	installer := runtime.evaluate_host_value(timer_host_bootstrap)!
 	defer { runtime.release_javascript_value(installer) }
-	runtime.call_javascript_function(installer, C.vox_jsc_JSValueMakeUndefined(runtime.context), [operation])!
+	runtime.call_javascript_function(installer, C.vox_jsc_JSValueMakeUndefined(runtime.context), [operation,
+		C.vox_jsc_JSValueMakeBoolean(runtime.context, timer_string_tags)])!
 	register_timer_host(owner_handle, scope_handle, &host)
 	runtime.add_close_handler(fn [host_handle, owner_handle, scope_handle] () {
 		mut host := unsafe { &TimerHost(host_handle) }
@@ -128,7 +131,22 @@ fn timer_long(number f64) !i32 {
 
 fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	if host.closed { return error('Timer binding is closed') }
-	op := host.runtime.binding_dom_string(host.argument(arguments, 0))!
+	// The private installer passes null for cancellation and a repeat flag
+	// for installation. The flag survives dispatch to another Window.
+	tag := host.argument(arguments, 0)
+	mut clear := false
+	mut repeating := false
+	if timer_string_tags {
+		op := host.runtime.binding_dom_string(tag)!
+		clear = op == 'clear'
+		repeating = op == 'interval'
+	} else {
+		clear = C.JSValueIsNull(host.runtime.context, tag)
+		repeating = !clear && C.JSValueToBoolean(host.runtime.context, tag)
+		if trace_timer_tags {
+			eprintln('Vox timer tag clear=${clear} repeating=${repeating}')
+		}
+	}
 	// The current global is already bound to this host. Avoid walking all
 	// registered realms and recursively converting the operation a second
 	// time. A borrowed method still dispatches through its receiver's host.
@@ -162,7 +180,7 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 		}
 	}
 	handler_value := host.argument(arguments, 1)
-	if op == 'clear' {
+	if clear {
 		mut exception := unsafe { nil }
 		number := C.vox_jsc_JSValueToNumber(host.runtime.context, handler_value, &exception)
 		if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
@@ -209,25 +227,26 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	if source := handler.source {
 		mut factory := unsafe { &trustedtypes.TrustedTypePolicyFactory(scope.trusted_types()) }
 		sink := if host.settings.fetch_request_client_is_window() {
-			if op == 'interval' { trustedtypes.InjectionSink.window_set_interval } else { trustedtypes.InjectionSink.window_set_timeout }
-		} else { if op == 'interval' { trustedtypes.InjectionSink.worker_global_scope_set_interval } else { trustedtypes.InjectionSink.worker_global_scope_set_timeout } }
+			if repeating { trustedtypes.InjectionSink.window_set_interval } else { trustedtypes.InjectionSink.window_set_timeout }
+		} else { if repeating { trustedtypes.InjectionSink.worker_global_scope_set_interval } else { trustedtypes.InjectionSink.worker_global_scope_set_timeout } }
 		handler = html.timer_source_handler(trustedtypes.get_trusted_type_compliant_string(mut factory,.trusted_script,source,sink,"'script'",true)!)
 	}
-	id := if op == 'interval' { scope.set_interval(handler, timeout, values) } else { scope.set_timeout(handler, timeout, values) }
+	id := if repeating { scope.set_interval(handler, timeout, values) } else { scope.set_timeout(handler, timeout, values) }
 	if id == 0 { return C.vox_jsc_JSValueMakeNumber(host.runtime.context,0) }
 	host.ids[id] = roots
 	installed = true
 	return C.vox_jsc_JSValueMakeNumber(host.runtime.context, id)
 }
 
-const timer_host_bootstrap = r'(function(operate){
+const timer_host_bootstrap = r'(function(operate,stringTags){
+ const once=stringTags?"timeout":false, repeat=stringTags?"interval":true, cancel=stringTags?"clear":null;
  const define=Object.defineProperty,TypeError=globalThis.TypeError;
  function timer(receiver,operation,handler,timeout,args){const values=[];for(let i=2;i<args.length;i++)define(values,i-2,{value:args[i],writable:true,enumerable:true,configurable:true});return operate(operation,handler,timeout,values,receiver)}
  const {setTimeout,setInterval,clearTimeout,clearInterval}={
- setTimeout(handler,timeout){if(arguments.length<1)throw new TypeError("setTimeout requires 1 argument");const converted=typeof handler==="function"?handler:`${handler}`;return timer(this,"timeout",converted,timeout===undefined?0:+timeout,arguments)},
- setInterval(handler,timeout){if(arguments.length<1)throw new TypeError("setInterval requires 1 argument");const converted=typeof handler==="function"?handler:`${handler}`;return timer(this,"interval",converted,timeout===undefined?0:+timeout,arguments)},
- clearTimeout(id){return operate("clear",id===undefined?0:+id)},
- clearInterval(id){return operate("clear",id===undefined?0:+id)}};
+ setTimeout(handler,timeout){if(arguments.length<1)throw new TypeError("setTimeout requires 1 argument");const converted=typeof handler==="function"?handler:`${handler}`;return timer(this,once,converted,timeout===undefined?0:+timeout,arguments)},
+ setInterval(handler,timeout){if(arguments.length<1)throw new TypeError("setInterval requires 1 argument");const converted=typeof handler==="function"?handler:`${handler}`;return timer(this,repeat,converted,timeout===undefined?0:+timeout,arguments)},
+ clearTimeout(id){return operate(cancel,id===undefined?0:+id)},
+ clearInterval(id){return operate(cancel,id===undefined?0:+id)}};
  for(const [name,method] of [["setTimeout",setTimeout],["setInterval",setInterval],["clearTimeout",clearTimeout],["clearInterval",clearInterval]])define(globalThis,name,{value:method,writable:true,enumerable:true,configurable:true});
  define(setTimeout,"length",{value:1,configurable:true});define(setInterval,"length",{value:1,configurable:true});define(clearTimeout,"length",{value:0,configurable:true});define(clearInterval,"length",{value:0,configurable:true})
 })'

@@ -192,3 +192,32 @@ globalThis.drop = setTimeout(outer, 60000);
 	assert host.ids.len == 0
 	assert runtime.protected_values_.len == baseline
 }
+
+fn test_timer_cross_cancellation_and_reentrant_delay_keep_their_operations() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	baseline := runtime.protected_values_.len
+	runtime.evaluate_host(r'
+globalThis.timerLog = [];
+clearInterval(setTimeout(() => timerLog.push("unexpected timeout"), 60000));
+clearTimeout(setInterval(() => timerLog.push("unexpected interval"), 60000));
+setTimeout(function(arg) { timerLog.push(arg) }, {
+  valueOf() {
+    const id = setInterval(function(a,b) {
+      clearTimeout(id);
+      timerLog.push(a + b);
+    }, 60000, "in", "ner");
+    return 60000;
+  }
+}, "outer");
+')!
+	assert scope.active_timer_count() == 2
+	scope.process_timers(highresolutiontime.unsafe_shared_current_time() + 60001)
+	assert runtime.evaluate_host('timerLog.sort().join(",")')! == 'inner,outer'
+	assert scope.active_timer_count() == 0 && host.ids.len == 0
+	assert runtime.protected_values_.len == baseline
+	assert scope.reported_errors().len == 0
+}
