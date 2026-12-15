@@ -476,18 +476,20 @@ fn attach_dom_text(box &Node, mut placeholder dom.LayoutNode, collect_text_chunk
 		// DOM::Node::name_or_description() reads TextNode::text_for_rendering()
 		// directly. Keep that value separate from the ChunkIterator output used
 		// by HTMLElement::rendered_text_collection_steps().
-		placeholder.rendered_text_ = text_node.text_for_rendering()
+		rendered := text_node.text_for_rendering()
+		placeholder.rendered_text_ = rendered
 		if first := text_node.first_letter_ {
-			placeholder.rendered_text_ = first.text_for_rendering() + placeholder.rendered_text_
+			prefix := first.text_for_rendering()
+			placeholder.rendered_text_ = prefix + rendered
 			if collect_text_chunks {
-				collected := collect_dom_rendered_text(first)
+				collected := collect_current_dom_text(first, prefix)
 				if collected != '' { chunks << collected }
 			}
 		}
 		// innerText consumes the concatenated no-wrap text after the remaining
 		// collapsible-space processing; font and grapheme chunks are unnecessary.
 		if collect_text_chunks {
-			collected := collect_dom_rendered_text(text_node)
+			collected := collect_current_dom_text(text_node, rendered)
 			if collected != '' { chunks << collected }
 		}
 		placeholder.set_rendered_text_chunks(chunks)

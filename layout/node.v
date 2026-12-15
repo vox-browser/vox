@@ -2316,6 +2316,7 @@ pub mut:
 	text_for_rendering_           string
 	text_for_rendering_valid_     bool
 	rendered_text_is_ascii_       bool
+	dom_text_matches_rendering_   bool
 	rendered_utf16_length_        int
 	font_for_rendering_           ?&platform.Font
 	line_segmenter_               &dom.Segmenter = unsafe { nil }
@@ -2464,6 +2465,7 @@ pub fn (mut n TextNode) invalidate_text_for_rendering() {
 	n.text_for_rendering_cache_key_ = none
 	n.text_for_rendering_ = ''
 	n.rendered_text_is_ascii_ = false
+	n.dom_text_matches_rendering_ = false
 	n.rendered_utf16_length_ = 0
 	n.cached_inline_bidi_processing_ = none
 	n.rendered_text_edits_.clear()
