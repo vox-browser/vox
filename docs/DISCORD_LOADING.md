@@ -5098,3 +5098,75 @@ css/flow_context_declaration_index_test.v with skipping enabled.
 Guarded Python 3.11 with tools and temporary Pillow on PYTHONPATH
 passed all 325 tests via -m unittest tools/measure_discord_chat_test.py
 tools/*browser_instructions_test.py. Test and guard exits were zero.
+
+## Short presentation hint lists, December 15
+
+`612091ee1` checks lists of up to eight hints for later occurrences of
+the same property in at most 28 comparisons. It preserves the last
+value and the source order of survivors. Larger lists keep the map.
+VOX_RETAIN_HINT_MAP=1 uses the map for every list in the same binary.
+
+Separate VOX_TRACE_HINT_LISTS=1 captures in each order recorded 3,038
+short lists apiece, zero on controls. Counts for lengths zero through
+eight were 2118, 195, 233, 263, 161, 54, 8, 4 and 2. A focused test
+repeatedly checked eight distinct properties 256 times in a fresh arena.
+The map consumed 118,785 temporary bytes and the scan consumed zero.
+This measures the test fixture only. Most lists on the chat were empty.
+
+Parallel production receipt `20261215-110240-d7b23bea`, dirty verified
+head `35563c952`, inputs
+`c4479c318631869088d1b9f7641a5549422e471710245bfbe7c81d1be669db8b`,
+Vox `eec8d515cbc85beec894bb16234b972e87587c429d362afd3b4a0d83fe10670a`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Identities matched around each capture. Fresh processes,
+profiles and browser caches, retained OS caches, offline SOCKS sink,
+author JavaScript disabled, 1280×800 document at 1×. A alternated
+map and scan, then scan and Chrome. B reversed starting orders.
+One-minute load during timing ranged 81.85–97.48 in A and 128.16–211.23
+in B on 18 CPUs.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A map style construction instructions | 4777047455, 4763458549 | 4770253002.0 |
+| A scan style construction instructions | 4778239371, 4767378068 | 4772808719.5 |
+| A map capture instructions | 13806840547, 13818382495 | 13812611521.0 |
+| A scan capture instructions | 13835677382, 13736127680 | 13785902531.0 |
+| A map hint test ms | 3355, 4004, 4348, 3605, 4975, 4438 | 4176.0 |
+| A scan hint test ms | 3519, 3330, 3365, 3695, 4567, 4829 | 3607.0 |
+| A Chrome browser test ms | 3345, 2498, 1795, 2139 | 2318.5 |
+| A scan browser test ms | 4313, 3688, 3364, 3547 | 3617.5 |
+| B map style construction instructions | 4804004927, 4825019049 | 4814511988.0 |
+| B scan style construction instructions | 4761968444, 4789686907 | 4775827675.5 |
+| B map capture instructions | 13883378661, 13943859818 | 13913619239.5 |
+| B scan capture instructions | 13778417207, 13836742246 | 13807579726.5 |
+| B map hint test ms | 5836, 7077, 8252, 9183, 7436, 9292 | 7844.0 |
+| B scan hint test ms | 6178, 7092, 9733, 7120, 7417, 6795 | 7106.0 |
+| B Chrome browser test ms | 5815, 6965, 5862, 11180 | 6413.5 |
+| B scan browser test ms | 9234, 8551, 13434, 13807 | 11334.0 |
+
+Inclusive main-thread style construction instructions fell in 2/4
+profile pairs, median down 0.37%. Process instructions through PNG
+encoding fell in 3/4 pairs, median down 0.32%. Unprofiled launch to
+PNG write took 5503.5 ms median versus 5405.5 ms with the map.
+Scanning won 6/12 pairs. Paired changes ranged from 2497 ms faster
+to 1481 ms slower with a median improvement of 2 ms. The change
+removes temporary allocations. These variable results under high
+contention do not establish an end-to-end speedup.
+
+Chrome for Testing 159.0.8154.6 won all eight pairs at 4580 ms median
+against 6432 ms for Vox. Chrome counted 723 sheets and 20 message
+bodies throughout with four distinct PNGs per group. All 44 Vox
+document crops matched the Vox reference. Browser, driver and guard
+exits were zero. These timings cover the frozen chat only.
+
+Guarded staged V with VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang passed
+css/presentational_hint_order_test.v in both modes and
+css/svg_hint_applicability_test.v with scanning enabled. The scan
+allocation test used -o Build/dsc1045/hint_test followed by a separate
+guarded execution. Guarded Python 3.11 with tools and temporary Pillow
+on PYTHONPATH passed all 325 tests via -m unittest
+tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
