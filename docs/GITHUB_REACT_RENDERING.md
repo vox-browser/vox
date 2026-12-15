@@ -3601,3 +3601,72 @@ exited zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
 ordered-list and text-decorations differences of 6106, 2345 and 9976
 pixels. Local commands, pins and results are in
 `docs/performance/github-libjs-20261215-0242.json`.
+
+## Copying short inline layouts, 2026-12-15
+
+Commit `755fbbc1e` uses a fixed lookup for up to eight glyph-run
+references across all lines, including intrinsic runs. It clones each
+distinct run once in the target owner. Larger copies keep the temporary
+map. `VOX_RETAIN_LAYOUT_GLYPH_MAP=1` restores that path for all copies.
+
+The guarded `layout/inline_layout_workspace_test.v` suite passed both
+paths with V 0.5.3 `837e39b`, default GC, `-gc none` and the production
+compiler's `-prealloc -gc none`. Flags included `-memory-limit 10G
+-enable-globals -cc clang -cflags -O0 -w -n -nocache`. Updating the
+local runner during compilation interrupted its first shell invocation
+with 127. The compiled default binary then ran both modes. All three
+compiler, six test and corresponding guard exits were zero. Preallocation
+reported existing unsafe-call warnings in fast_push.v and parser_lists.v.
+
+The production executable `7ccb987534b26820` used 33 parallel C units,
+`-prod` and build inputs `036357200c72634a`. LibJS probes recorded
+generations 1134 and 1128 with zero native cache hits and no
+JavaScriptCore context. The two offsetWidth passes took 3138 million
+traced instructions in total versus 3160 million in the control.
+Three alternating diagnostic pairs each logged at least 18,433 short
+copies including empty snapshots, sampled every 1024 calls. Controls
+logged none.
+
+Seven unprofiled alternating pairs in `tools/measure_load_parallelism.py`
+used replay `d420582bd13144bc`, windowed LibJS, private fresh profiles
+and HTTP caches, retained OS caches, 33 rows and Sponsor readiness,
+launch through 2× PNG. Short copies ran first on odd pairs.
+
+| Path | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Short copies | 5647, 5125, 5831, 6179, 5813, 5898, 5878 | 32412694994, 32849155750, 32982630339, 32561317090, 32037464084, 32813682751, 32379995427 |
+| Map | 5514, 5283, 5940, 5779, 5909, 6210, 5971 | 32533035950, 32969778760, 33154430987, 33278151252, 32593029389, 34178428354, 32530305522 |
+
+Median observed instructions fell 1.24% from 32,969,778,760 to
+32,561,317,090 with lower counts in all seven pairs. Median elapsed
+time fell from 5909 to 5831 ms with regressions in pairs 1 and 4.
+Load ranged from 89.1 to 129.3 on 18 CPUs, limiting timing conclusions.
+Each run served 162 requests except control 6 with 161. All 14 PNGs
+and six diagnostic PNGs matched `f8113a9e15ab444a`. Browser, driver
+and guard exits were zero.
+
+The seven-pair `tools/github_hydrated_render.py` comparison stopped
+in pair 2. Windowed 1024×768 fresh launches used 1× capture and one
+second settle. Vox included document audit and exit. Brave
+`a60f555df42e93cd` ended at CDP PNG delivery before audit and exit.
+
+| Pair | Browser | Elapsed ms | Observed instructions | Missing final samples | Exit |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Vox | 6163 | 32272885651 | 1 | 0 |
+| 1 | Brave | 3432 | 21668799610 | 1 | 0 |
+| 2 | Brave | 3177 | 20987337549 | 3 | 2 |
+
+Process-tree totals are lower bounds. Pair 1 loads were 97.1 and
+98.2. Brave's teardown watchdog expired after the second screenshot.
+The failed record lacks the initial load. All three content audits
+passed. Vox differed from its unchanged reference by 62,776 pixels
+and Brave by 76,857 both times. Driver and guard exited 1. No retry,
+browser median or acceptance claim.
+
+Live GitHub executed LibJS generation 1093 with 81 modules, no
+JavaScriptCore context, zero native cache hits and no reported errors.
+It showed 35 rows, 59 commit links, latest commit and README. Browser
+and guard exited zero. Smoke exited 1 with 8/11 passing and unchanged
+inline-node, ordered-list and text-decorations differences of 6106,
+2345 and 9976 pixels. Local commands, pins and results are in
+`docs/performance/github-libjs-20261215-0302.json`.
