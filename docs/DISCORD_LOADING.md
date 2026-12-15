@@ -4958,3 +4958,71 @@ temporary Pillow on PYTHONPATH passed all 325 tests via -m unittest
 tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 After restoration initial_layout_snapshots and identical_layout_inputs
 passed. Final test and guard exits were zero.
+
+## Deferred generated content checks, December 15 (withdrawn)
+
+`3ff8b6e04` cached whether deferred declarations included content or
+all. VOX_RESCAN_DEFERRED_CONTENT=1 used the original name scan in the
+same binary. Separate VOX_TRACE_DEFERRED_CONTENT=1 launches found 26
+hits each, zero on both controls. The 2,988 pseudo-element recomputations
+per profile include other work and are not a count of deferred checks.
+
+Parallel production receipt `20261215-100331-9f290c3e`, dirty verified
+head `6eced0d20`, inputs
+`1ff4de6de1b22ee01f4deba2e8dd7d5725fff25c62cd735665efea078f6babba`,
+Vox `8979eb05df5e81cf64d2b94413cefc3841d0b9b9981a5a98bb4542273d064713`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python ran prepare, identity and
+capture from tools/measure_discord_chat.py under the canonical bundle
+lease with matching identities before and after each launch. Fresh
+processes, profiles and browser caches, retained OS caches, offline
+SOCKS sink, author JavaScript off, 1280×800 at 1×. A alternated rescan
+and cached, then cached and Chrome. B reversed the starting orders.
+One-minute load during timing ranged 99.14–159.56 in A and
+113.41–143.04 in B on 18 CPUs.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A rescan pseudo instructions | 1184485055, 1165713484, 1166189487, 1166387316 | 1166288401.5 |
+| A cached pseudo instructions | 1170456320, 1159489425, 1188226407, 1149725155 | 1164972872.5 |
+| A rescan capture instructions | 13910965676, 13766675136, 13857601069, 13799330848 | 13828465958.5 |
+| A cached capture instructions | 13731643518, 13824725380, 13856382752, 13737222756 | 13780974068.0 |
+| A rescan content test ms | 1743, 3041, 2929, 1995, 3158, 2451, 4858, 3401, 2709, 2858, 2734, 2481 | 2796.0 |
+| A cached content test ms | 1621, 2286, 1812, 2203, 3637, 1710, 3590, 3030, 3261, 2970, 2734, 2448 | 2591.0 |
+| A Chrome browser test ms | 2301, 2005, 2127, 2135, 1869, 1722, 1799, 2734 | 2066.0 |
+| A cached browser test ms | 3054, 4409, 2992, 3075, 3049, 3741, 3234, 3433 | 3154.5 |
+| B rescan pseudo instructions | 1163494996, 1147205069, 1149750575, 1174311252 | 1156622785.5 |
+| B cached pseudo instructions | 1145432832, 1145778282, 1148729588, 1150082391 | 1147253935.0 |
+| B rescan capture instructions | 13785888381, 13850992481, 13819106593, 13893766251 | 13835049537.0 |
+| B cached capture instructions | 13796077332, 13768553318, 13834392913, 13787099300 | 13791588316.0 |
+| B rescan content test ms | 2396, 2573, 2620, 2445, 3593, 2384, 3944, 3785, 2864, 3263, 4434, 4053 | 3063.5 |
+| B cached content test ms | 2879, 3189, 2722, 2904, 3968, 2961, 3138, 3148, 2756, 4008, 4094, 3009 | 3073.5 |
+| B Chrome browser test ms | 2648, 1743, 2467, 1847, 1983, 1338, 1592, 1472 | 1795.0 |
+| B cached browser test ms | 2215, 3632, 3660, 3089, 1866, 1957, 1991, 1825 | 2103.0 |
+
+Inclusive main-thread pseudo recomputation instructions fell in 7/8
+profile pairs, median down 1.38%. Process instructions through PNG
+encoding fell in 5/8, median down 0.31%. The small hit count and heavy
+contention make attribution uncertain. Unprofiled launch through PNG
+write took 2965.5 ms median versus 2861 ms rescan. Caching won 12/24
+pairs with one tie, ranging from 1268 ms faster to 745 ms slower,
+median paired improvement 16.5 ms. No consistent launch gain.
+
+Chrome for Testing 159.0.8154.6 won 14/16 pairs at 1926 ms median
+versus 3064.5 ms for experimental Vox. Chrome counted 723 sheets and
+20 message bodies in every capture with five distinct PNGs in A and
+three in B. All 84 Vox crops matched the Vox reference. Browser,
+driver and guard exits were zero. These results cover the frozen chat
+under load and cannot establish a regression against earlier cohorts.
+
+Staged V ran with VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang.
+Initial checks exited 1 due to a helper in another test file, then
+an assumption about all surviving a content edit. The regression now
+checks shorthand removal separately. Concurrent runs sharing a test
+executable produced a missing binary on one path (exit 1). Serial
+deferred_declarations runs passed in both modes and
+generated_pseudo_content_candidates passed. Guarded Python 3.11 with
+tools and temporary Pillow on PYTHONPATH passed all 325 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Both CSS suites passed again after restoration. Final test and guard exits were zero.
