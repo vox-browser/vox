@@ -30,7 +30,7 @@ static unsigned vox_js_heap_retired_scopes; /* bit per slot */
 
 enum {
     VOX_JS_HEAP_MIN_TASK_BYTES = 16 * 1024 * 1024,
-    VOX_JS_HEAP_MAX_TASK_BYTES = 64 * 1024 * 1024,
+    VOX_JS_HEAP_BASE_TASK_CAP = 64 * 1024 * 1024,
     VOX_JS_HEAP_MIN_ALLOC_BYTES = 64 * 1024 * 1024,
 };
 
@@ -42,6 +42,8 @@ typedef struct {
 static VoxHeapCollectionTrigger vox_js_heap_task_trigger = {VOX_JS_HEAP_MIN_TASK_BYTES, 0};
 static VoxHeapCollectionTrigger vox_js_heap_alloc_trigger = {VOX_JS_HEAP_MIN_ALLOC_BYTES, 0};
 static int vox_js_heap_retain_allocation_pages;
+static int vox_js_heap_scale_large_tasks;
+static int vox_js_heap_trace_triggers;
 
 /* js_heap_gc.c */
 void vox_js_heap_set_owner(void *base, int owner);
@@ -339,6 +341,10 @@ static int vox_js_heap_ready(void) {
         if (vox_js_heap_trim_arena_roots && (!vector_roots || strcmp(vector_roots, "0") != 0)) {
             vox_js_heap_enable_arena_root_scan();
         }
+        const char *scale_tasks = getenv("VOX_JS_HEAP_SCALE_LARGE_TASKS");
+        vox_js_heap_scale_large_tasks = !scale_tasks || strcmp(scale_tasks, "0") != 0;
+        const char *trace_triggers = getenv("VOX_JS_HEAP_TRACE_TRIGGERS");
+        vox_js_heap_trace_triggers = trace_triggers && strcmp(trace_triggers, "1") == 0;
         vox_js_heap_override_trigger(&vox_js_heap_task_trigger, getenv("VOX_JS_HEAP_TASK_BYTES"));
         const char *alloc = getenv("VOX_JS_HEAP_STRESS_BYTES");
         if (!alloc || !*alloc) alloc = getenv("VOX_JS_HEAP_ALLOC_BYTES");
@@ -439,13 +445,23 @@ void vox_js_heap_leave(int entered) {
 static void vox_js_heap_adjust_triggers(void) {
     if (vox_js_heap_task_trigger.overridden && vox_js_heap_alloc_trigger.overridden) return;
     int64_t live = vox_js_heap_bytes();
-    int64_t task = live >= VOX_JS_HEAP_MAX_TASK_BYTES / 2 ? VOX_JS_HEAP_MAX_TASK_BYTES : 2 * live;
+    int64_t task = live >= VOX_JS_HEAP_BASE_TASK_CAP / 2 ? VOX_JS_HEAP_BASE_TASK_CAP : 2 * live;
     if (task < VOX_JS_HEAP_MIN_TASK_BYTES) task = VOX_JS_HEAP_MIN_TASK_BYTES;
-    if (!vox_js_heap_task_trigger.overridden) vox_js_heap_task_trigger.bytes = task;
-    if (!vox_js_heap_alloc_trigger.overridden) {
-        int64_t alloc = 2 * task;
-        vox_js_heap_alloc_trigger.bytes = alloc > VOX_JS_HEAP_MIN_ALLOC_BYTES ? alloc : VOX_JS_HEAP_MIN_ALLOC_BYTES;
+    /* Keep the allocation trigger independent of task spacing. For a large
+     * live set, allow one live heap of growth between task-end scans, up
+     * to the existing automatic allocation limit. */
+    int64_t alloc = 2 * task;
+    if (alloc < VOX_JS_HEAP_MIN_ALLOC_BYTES) alloc = VOX_JS_HEAP_MIN_ALLOC_BYTES;
+    if (!vox_js_heap_alloc_trigger.overridden) vox_js_heap_alloc_trigger.bytes = alloc;
+    if (!vox_js_heap_task_trigger.overridden) {
+        if (vox_js_heap_scale_large_tasks && live > VOX_JS_HEAP_BASE_TASK_CAP)
+            task = live < alloc ? live : alloc;
+        vox_js_heap_task_trigger.bytes = task;
     }
+    if (vox_js_heap_trace_triggers)
+        fprintf(stderr, "VOX_HEAP_TRIGGERS live=%lld task=%lld alloc=%lld\n",
+                (long long)live, (long long)vox_js_heap_task_trigger.bytes,
+                (long long)vox_js_heap_alloc_trigger.bytes);
 }
 
 /* The collection event callback holds the block lock while marking. */
