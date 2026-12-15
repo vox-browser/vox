@@ -166,13 +166,18 @@ def profile_counts(log, profile_thread=False):
     return result
 
 
-def capture(chat, engine, index, profile, profile_thread=False):
+def capture(chat, engine, index, profile, profile_thread=False, *, profile_total=False):
+    if profile_total:
+        require(engine == 'vox' and not (profile or profile_thread),
+                'Total-only counting requires Vox with stage profiling disabled')
     prefix = chat.parent / f'{index}-{engine}'
     png = prefix.with_suffix('.png')
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(('VOX_', 'LADYBIRD_')) and not k.lower().endswith('_proxy')}
     env.update(VOX_PROFILE_DIR=str(prefix) + '-profile', LADYBIRD_CACHE_DIR=str(prefix) + '-cache',
                VOX_PROXY=PROXY, LADYBIRD_SCREENSHOT_DELAY_SECONDS='0', CHAT=chat.as_uri(), PNG=str(png))
+    if profile_total:
+        env['VOX_PROFILE_INSTRUCTIONS'] = '1'
     if profile_thread:
         require(profile and engine == 'vox', 'Thread profiling requires a Vox profile')
         env['VOX_DIAGNOSTIC_THREAD_LOAD_STAGES'] = '1'
@@ -191,8 +196,14 @@ def capture(chat, engine, index, profile, profile_thread=False):
     if engine == 'chrome':
         extra = json.loads(result.stdout)
         start = extra.pop('start')
-    if profile:
-        extra = profile_counts(prefix.with_suffix('.log').read_text(errors='replace'), profile_thread)
+    if profile or profile_total:
+        log = prefix.with_suffix('.log').read_text(errors='replace')
+        if profile_total:
+            require('Vox instruction stage ' not in log and 'Vox thread instruction stage ' not in log,
+                    'Unexpected stage tracing in total-only run')
+            extra = dict(profile='total', instructions=profile_counts(log)['instructions'])
+        else:
+            extra = profile_counts(log, profile_thread)
     return dict(engine=engine, start=start, load=load, ms=png_ms(png, engine, start),
                 exit=result.returncode, **extra)
 
@@ -204,9 +215,14 @@ def main():
     parser.add_argument('--profile', action='store_true', help='one instrumented Vox run only')
     parser.add_argument('--profile-thread', action='store_true',
                         help='one Vox profile including fine-grained main-thread CSS stages')
+    parser.add_argument('--profile-total', action='store_true',
+                        help='one Vox instruction count through PNG encoding without stage tracing')
     parser.add_argument('--require-commit', help='reject published builds predating this change')
     args = parser.parse_args()
     args.profile = args.profile or args.profile_thread
+    if args.profile_total and args.profile:
+        parser.error('--profile-total cannot be combined with stage profiling')
+    vox_only = args.profile or args.profile_total
     require(args.pairs > 0, 'Expected positive pair count')
     chrome = Path(os.environ['CHROME'])
     chat = prepare(ROOT / 'cached', args.output.resolve())
@@ -216,15 +232,16 @@ def main():
         subprocess.run(['git', 'merge-base', '--is-ancestor', args.require_commit,
                         pinned['inputs']['head']], cwd=ROOT, check=True)
     timings = {'vox': [], 'chrome': []}
-    for i in range(1 if args.profile else args.pairs):
-        engines = ['vox'] if args.profile else ['vox', 'chrome']
+    for i in range(1 if vox_only else args.pairs):
+        engines = ['vox'] if vox_only else ['vox', 'chrome']
         for engine in engines[::-1] if i % 2 else engines:
             require(identity(chat, chrome) == pinned, 'Benchmark input changed before launch')
-            trial = capture(chat, engine, i, args.profile, args.profile_thread)
+            trial = capture(chat, engine, i, args.profile, args.profile_thread,
+                            profile_total=args.profile_total)
             print(json.dumps(trial), flush=True)
             require(identity(chat, chrome) == pinned, 'Benchmark input changed during capture')
             timings[engine].append(trial['ms'])
-    if not args.profile:
+    if not vox_only:
         print(json.dumps({'median_ms': {k: statistics.median(v) for k, v in timings.items()}}))
 
 

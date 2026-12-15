@@ -9,6 +9,32 @@ import measure_discord_chat as bench
 
 
 class ChatBenchmarkTest(unittest.TestCase):
+    def test_total_only_counts_exclude_stage_diagnostics_and_reject_trace_leaks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chat = Path(directory) / 'chat.html'
+            def run(cmd, *, env, stderr, **kwargs):
+                flags = {k for k in env if k.startswith('VOX_')}
+                self.assertEqual(flags, {'VOX_PROFILE_INSTRUCTIONS', 'VOX_PROXY', 'VOX_PROFILE_DIR'})
+                self.assertEqual(env['VOX_PROFILE_INSTRUCTIONS'], '1')
+                stderr.write(trace + b'Vox instructions cumulative: capture_encoded 123\n')
+                return bench.subprocess.CompletedProcess(cmd, 0)
+            with patch.object(bench.subprocess, 'run', run), patch.object(bench, 'png_ms', return_value=1), \
+                    patch.dict(os.environ, VOX_DIAGNOSTIC_LOAD_STAGES='1'):
+                trace = b''
+                result = bench.capture(chat, 'vox', 0, False, profile_total=True)
+                self.assertEqual(result['instructions'], 123)
+                self.assertEqual(result['profile'], 'total')
+                self.assertNotIn('inclusive_stages', result)
+                for trace in (b'Vox instruction stage ', b'Vox thread instruction stage '):
+                    with self.assertRaisesRegex(ValueError, 'Unexpected stage tracing'):
+                        bench.capture(chat, 'vox', 0, False, profile_total=True)
+
+    def test_total_only_rejects_mixed_modes(self):
+        for engine, profile, thread in [('chrome', False, False), ('vox', True, False),
+                                        ('vox', False, True)]:
+            with self.assertRaisesRegex(ValueError, 'Total-only'):
+                bench.capture(None, engine, 0, profile, thread, profile_total=True)
+
     def test_prepare_preserves_source_and_links_saved_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
