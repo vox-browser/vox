@@ -4145,3 +4145,73 @@ cache hits, no JavaScriptCore context or reported errors, 35 rows,
 zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
 ordered-list and text-decorations differences of 6106, 2345 and 9976
 pixels. Local records are in `docs/performance/github-libjs-20261215-0510.json`.
+
+## Rejected short child snapshots, 2026-12-15
+
+`068df5444` stored up to four child pointers directly in layout snapshots.
+`cfb701d8d` restored the original builder and kept a test that removes
+the first sibling and appends another after taking snapshots of zero
+through five children. Earlier macOS sampling captured the shell or
+empty Vox call graphs and supplied no performance evidence.
+
+Guarded V 0.5.3 `837e39b` used `-memory-limit 10G -enable-globals -cc clang
+-cflags -O0 -w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+The first reference receiver retained 14,329 bytes in the preallocated
+large-vector test on both paths (limit 4096, exit 1). A value receiver
+passed. All three `layout/child_snapshot_storage_test.v` tests passed
+under default GC, `-gc none` and `-prealloc -gc none` on both experimental
+paths and after restoration. The focused SVG switch test in
+`layout/document_tree_builder_test.v` passed on both paths before the
+receiver change. Successful compiler, test and guard exits were zero.
+
+The following measurements apply to the experiment only. Leased
+production binary `a13d742c04b184db` used 33 parallel `-prod` C units,
+dirty build inputs `d3159c2c913d8105` verified at `068df5444`. Separate
+probes on manifest `d420582bd13144bc` executed LibJS generations 1122
+and 1123 without native cache hits or JavaScriptCore contexts. Both
+offsetWidth reads took two passes, 3096 versus 3059 million traced
+instructions. Three diagnostic loads used 3903, 2581 and 2581 short
+snapshots. Controls used zero.
+
+Seven alternating unprofiled `tools/measure_load_parallelism.py` pairs
+used fresh windowed LibJS launches through 2× PNG, private profiles
+and HTTP caches, retained OS caches, 33 rows and Sponsor readiness.
+The shortcut ran first on odd pairs. Controls set
+`VOX_REPEAT_SMALL_CHILD_SNAPSHOTS=1`. All 14 unprofiled and six
+diagnostic PNGs matched `f8113a9e15ab444a`. Browser, driver and guard
+exits were zero.
+
+| Path | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Short | 3871, 3380, 3209, 3938, 3838, 4133, 3971 | 31900366733, 32647127318, 31164081221, 32921180906, 32910904152, 33818875624, 32951037025 |
+| Control | 3883, 3358, 3162, 3382, 3587, 3949, 4131 | 33703546798, 32026295621, 31012436054, 31375835828, 32709440417, 32962605982, 33557055261 |
+
+Pairs 2–6 regressed on both metrics. Median time rose from 3587 to
+3871 ms and observed instructions from 32,709,440,417 to 32,910,904,152.
+Request counts were 161 except 159 for shortcut 3 and controls 2–4.
+Load ranged from 51.1 to 69.0 on 18 CPUs. Contention limits attribution.
+
+`tools/github_hydrated_render.py` alternated seven fresh windowed pairs,
+Vox first, with the same archive, private caches, 1024×768 at 1× and
+one second settle. Vox launch through PNG included audit and exit.
+Brave `a60f555df42e93cd` ended at CDP PNG delivery before audit and exit.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4685, 4796, 4786, 4854, 4678, 4574, 4687 | 32261701671, 31680384955, 31535150657, 32078405268, 31881678044, 31313892104, 31561333108 | 1, 0, 1, 0, 1, 1, 0 |
+| Brave | 2888, 2869, 2787, 2919, 2726, 2830, 2741 | 20969366763, 20860787604, 20922955731, 20929953095, 21073143730, 20877885186, 20937031337 | 2, 3, 2, 0, 1, 2, 2 |
+
+Vox was slower in every pair with medians of 4687 and 2830 ms.
+Process-tree instruction lower bounds had medians of 31,680,384,955
+and 20,929,953,095. Observed max Vox / min Brave was 1.547 with no
+Vox upper bound. Load ranged from 45.9 to 61.1. All content audits
+passed and browsers exited zero. Each Vox capture differed from its
+unchanged reference by 62,776 pixels and Brave by 76,857. Driver
+and guard exited 1. The comparison fails acceptance.
+
+Live GitHub executed LibJS generation 1009 with 81 modules, zero native
+cache hits, no JavaScriptCore context or reported errors, 35 rows,
+57 commit links, latest commit and README. Browser and guard exited
+zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
+ordered-list and text-decorations differences of 6106, 2345 and 9976
+pixels. Local records are in `docs/performance/github-libjs-20261215-0532.json`.
