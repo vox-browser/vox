@@ -122,8 +122,28 @@ fn RuleSelectorParser.create_with_input(params ParsingParams, input string, enco
 // Stylesheet callers consume component values, never the public raw-token
 // array. Build that tree directly, keeping only one raw token at a time.
 fn RuleSelectorParser.create_for_stylesheet(params ParsingParams, input string) RuleSelectorParser {
+	return RuleSelectorParser.from_component_stream(params, stylesheet_parser_input(input))
+}
+
+const retain_cssom_rule_tokens = os.getenv('VOX_RETAIN_CSSOM_RULE_TOKENS') != ''
+const trace_cssom_rule_tokens = os.getenv('VOX_TRACE_CSSOM_RULE_TOKENS') != ''
+
+// CSSOM strings have already been decoded. Preserve a leading BOM and
+// normalize lone surrogates before streaming tokens into component values.
+// Only single-rule entry points use this path. Public parser constructors
+// still expose the complete raw token sequence.
+fn RuleSelectorParser.for_cssom_rule(params ParsingParams, input string) RuleSelectorParser {
+	if retain_cssom_rule_tokens { return RuleSelectorParser.create_decoded(params, input) }
+	diagnostic_scope_start := begin_diagnostic_instruction_scope()
+	defer { record_diagnostic_instruction_scope(0, diagnostic_scope_start) }
+	if trace_cssom_rule_tokens { eprintln('Vox CSSOM streamed rule bytes=${input.len}') }
+	filtered := filter_code_points_with_input(input, 'utf-8', .decoded_text)
+	return RuleSelectorParser.from_component_stream(params, ParserTokenStream.from_filtered_source(filtered, false))
+}
+
+fn RuleSelectorParser.from_component_stream(params ParsingParams, stream ParserTokenStream) RuleSelectorParser {
 	return RuleSelectorParser{
-		token_stream: stylesheet_parser_input(input)
+		token_stream: stream
 		document: params.document
 		mode: params.mode
 		value_context: params.value_context.clone()
@@ -184,8 +204,12 @@ fn ParserTokenStream.from_source(input string, encoding string) ParserTokenStrea
 
 fn ParserTokenStream.from_source_with_spelling(input string, encoding string,
 	borrow_spelling bool) ParserTokenStream {
+	return ParserTokenStream.from_filtered_source(filter_code_points(input, encoding), borrow_spelling)
+}
+
+fn ParserTokenStream.from_filtered_source(input string, borrow_spelling bool) ParserTokenStream {
 	mut source := &StylesheetTokenSource{
-		tokenizer: Tokenizer.new(filter_code_points(input, encoding))
+		tokenizer: Tokenizer.new(input)
 	}
 	source.tokenizer.borrow_source_spelling = borrow_spelling
 	defer { source.tokenizer.input_arena.release() }
@@ -5282,7 +5306,7 @@ pub fn parse_css_rule_with_params(params ParsingParams, rule_text string) ?&CSSR
 }
 
 pub fn parse_css_rule_with_params_and_nesting(params ParsingParams, rule_text string, nested ParserNested) ?&CSSRule {
-	mut parser := RuleSelectorParser.create_decoded(params, rule_text)
+	mut parser := RuleSelectorParser.for_cssom_rule(params, rule_text)
 	return parser.parse_as_css_rule_with_nesting(nested)
 }
 
