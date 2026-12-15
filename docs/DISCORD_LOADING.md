@@ -3719,3 +3719,65 @@ paired lead 151 ms. Chrome counted 723 sheets and 20 message bodies
 throughout, with four distinct PNGs per group. All 78 Vox document
 crops including two preliminary traces matched the existing reference.
 Benchmark browsers, drivers and guards exited zero.
+
+## Bounding SVG masks before allocation, December 15
+
+Commit `7c71b6f21` bounds fallback mask bitmap height before Quartz
+allocation using the solid fill paths' transformed endpoints and
+Bézier controls. The top edge stays fixed. The check requires integral
+1× or 2× placement, a large bitmap, and more than half its rows unused.
+Strokes, images, filters and unsupported geometry retain full storage.
+The preceding conversion-time crop remains available.
+
+Guarded native_svg_mask_layer_test.c and native_svg_mask_pixels_test.c
+passed with clang -O2 -Wall -Wextra -Werror -Wno-unused-function.
+The new tests cover control points, scroll and page offsets, scaling,
+fractional placement, dense ink, skew, invalid coordinates and arcs.
+
+Parallel production C, verified dirty HEAD `7c71b6f21`, executable
+`5ea61a5033ef29c81536291b95892a40829a0ed5176ed7b6297946b52d98a0a5`,
+build inputs `b1342f54ed6b09377d021655840bd41db344b26f704ebefcc184a073654c09ec`.
+Guarded tools/measure_discord_chat.py captures verified hashes before
+and after every launch. Libraries, Chrome, chat and assets matched the
+preceding comparison. Both VOX_MASK_ROWS_TRACE runs reduced 26 allocations
+from 14,584,185 to 1,480,050 pixels, saving 52,416,540 requested RGBA
+bytes cumulatively. Peak resident memory was not measured by this count.
+VOX_FULL_SVG_MASK_BITMAP=1 disabled the check in both controls. Separate
+instrumented captures measured replay and process instructions.
+
+| Order | Replay µs | Process instructions through PNG encoding |
+| --- | ---: | ---: |
+| A full | 159277 | 9512979987 |
+| A bounded | 139407 | 9446332319 |
+| A bounded | 156101 | 9395961052 |
+| A full | 160414 | 9503234168 |
+| B bounded | 178487 | 9438941263 |
+| B full | 185455 | 9627391596 |
+| B full | 199186 | 9459632718 |
+| B bounded | 177998 | 9419212200 |
+
+Fresh launch through PNG modification, private profiles, OS caches
+retained, offline loopback SOCKS, JavaScript disabled, 1280×800 at 1×.
+A started timing with control and Vox. B reversed both alternating orders.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| A full | 1228, 1148, 1145, 1091, 1266, 1090, 1099, 1304, 1194, 1122, 1117, 1133 | 1139 |
+| A bounded | 1116, 1081, 1111, 1075, 1192, 1117, 1094, 1119, 1113, 1086, 1172, 1136 | 1114.5 |
+| A Vox | 1140, 1119, 1021, 1051, 1085, 1127, 1078, 1133 | 1102 |
+| A Chrome | 1359, 919, 877, 904, 921, 920, 956, 997 | 920.5 |
+| B full | 1292, 1353, 1247, 1107, 937, 954, 1013, 1062, 1180, 1171, 1040, 915 | 1084.5 |
+| B bounded | 1400, 1366, 1398, 1007, 1010, 999, 944, 999, 1057, 1179, 1181, 903 | 1033.5 |
+| B Vox | 937, 908, 1239, 1170, 1103, 1173, 947, 987 | 1045 |
+| B Chrome | 786, 835, 1003, 867, 939, 966, 804, 858 | 862.5 |
+
+Bounded won 14/24 with pooled medians 1112 vs 1127.5 ms. Paired
+savings were 14 ms median and 14.71 ms mean, worst regression 151 ms.
+One-minute load ranged from 14.59 to 16.19 in A and 18.74 to 21.78
+in B on 18 logical CPUs. A won 9/12 but B won only 5/12 and averaged
+14.33 ms slower. Launch gains remain uncertain. Chrome for Testing
+159.0.8154.6 won 15/16 with median 919.5 vs Vox 1094 ms and median
+paired lead 149 ms. Chrome counted 723 sheets and 20 message bodies
+throughout, with four distinct PNGs per group. All 76 Vox document
+crops matched the existing reference. Benchmark browsers, drivers and
+guards exited zero.
