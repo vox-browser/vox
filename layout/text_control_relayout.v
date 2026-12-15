@@ -61,12 +61,12 @@ fn text_control_containing(node &Node) ?&Node {
 
 // Called for every layout invalidation, before the already-dirty early exit:
 // a node first dirtied by propagation can later change itself.
-fn note_layout_invalidation_origin(node &Node) {
+fn note_layout_invalidation_origin(node &Node, kind LayoutOriginKind) {
 	if node.document_ == unsafe { nil } { return }
 	result := document_layout_result(node.document_) or { return }
 	if result.state == unsafe { nil } { return }
 	mut state := unsafe { &LayoutState(result.state) }
-	note_incremental_layout_origin(mut state, node)
+	note_incremental_layout_origin(mut state, node, kind)
 	if disable_text_control_relayout || state.general_layout_invalidation_ { return }
 	if control := text_control_containing(node) {
 		for existing in state.dirty_text_controls_ {

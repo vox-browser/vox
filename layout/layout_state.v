@@ -1472,7 +1472,7 @@ mut:
 	// and the layout invalidations recorded against this pass.
 	relayout_records_ map[u32]RelayoutRecord
 	replaced_sizes_ map[u32]ReplacedSizeEntry
-	layout_invalidation_origins_ []&Node
+	layout_invalidation_origins_ []LayoutInvalidationOrigin
 	layout_invalidation_unbounded_ bool
 	resolved_anchor_positions_ bool
 	// Each box this pass positioned or sized against an anchor, with its

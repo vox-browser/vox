@@ -298,7 +298,11 @@ pub fn (mut n Node) set_needs_layout_update(value bool) {
 		n.needs_layout_update_ = false
 		return
 	}
-	note_layout_invalidation_origin(n)
+	n.mark_layout_dirty(.direct)
+}
+
+fn (mut n Node) mark_layout_dirty(kind LayoutOriginKind) {
+	note_layout_invalidation_origin(n, kind)
 	if n.needs_layout_update_ {
 		return
 	}

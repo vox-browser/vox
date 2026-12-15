@@ -5849,9 +5849,8 @@ pub fn (mut si StyleInvalidator) enqueue_invalidation_plan(node &Node, reason St
 }
 
 pub fn (mut ln LayoutNode) set_needs_layout_update(reason SetNeedsLayoutReason) {
-	_ = reason
 	if ln.layout_handle != unsafe { nil } && ln.bridge_callbacks().set_needs_layout_update_callback != unsafe { nil } {
-		ln.bridge_callbacks().set_needs_layout_update_callback(ln.layout_handle, true)
+		ln.bridge_callbacks().set_needs_layout_update_callback(ln.layout_handle, true, reason == .layout_tree_update)
 	}
 	if ln.needs_layout_update_ {
 		return
@@ -5884,7 +5883,7 @@ pub fn (ln &LayoutNode) needs_layout_update() bool {
 pub fn (mut ln LayoutNode) reset_needs_layout_update() {
 	ln.needs_layout_update_ = false
 	if ln.layout_handle != unsafe { nil } && ln.bridge_callbacks().set_needs_layout_update_callback != unsafe { nil } {
-		ln.bridge_callbacks().set_needs_layout_update_callback(ln.layout_handle, false)
+		ln.bridge_callbacks().set_needs_layout_update_callback(ln.layout_handle, false, false)
 	}
 }
 

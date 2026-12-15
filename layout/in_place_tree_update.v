@@ -1062,6 +1062,7 @@ fn (mut update InPlaceTreeUpdate) apply(previous &DocumentLayoutResult) {
 			detached.index_in_parent_ = -1
 			detached.children_.clear()
 		}
+		was_inline := parent.children_are_inline()
 		parent.invalidate_tree_order()
 		parent.children_.clear()
 		parent.set_children_are_inline(false)
@@ -1099,7 +1100,11 @@ fn (mut update InPlaceTreeUpdate) apply(previous &DocumentLayoutResult) {
 		}
 		// Records the parent as an origin of the incremental relayout. New
 		// boxes have no committed values and are laid out afresh.
-		parent.set_needs_layout_update(true)
+		// A change to the box itself must still be handled by its parent.
+		children_only := allow_child_list_root && was_inline == parent.children_are_inline()
+			&& !parent.display().is_table_cell() && !in_place_display_is_row_group(parent.display())
+			&& retained_flow_style_matches(parent, list.computed)
+		parent.mark_layout_dirty(if children_only { LayoutOriginKind.children } else { LayoutOriginKind.direct })
 	}
 	// As the complete builder does: list ordinals derive from the boxes.
 	document_node := update.document.as_node()

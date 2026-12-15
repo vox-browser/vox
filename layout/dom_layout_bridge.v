@@ -943,12 +943,16 @@ fn clear_layout_image_observers(layout_handle voidptr) {
 	}
 }
 
-fn set_layout_node_needs_layout_update(layout_handle voidptr, needs_layout_update bool) {
+fn set_layout_node_needs_layout_update(layout_handle voidptr, needs_layout_update bool, tree_update bool) {
 	if layout_handle == unsafe { nil } {
 		return
 	}
 	mut node := unsafe { &Node(layout_handle) }
-	node.set_needs_layout_update(needs_layout_update)
+	if needs_layout_update && tree_update {
+		node.mark_layout_dirty(.tree)
+	} else {
+		node.set_needs_layout_update(needs_layout_update)
+	}
 }
 
 fn refresh_layout_empty_text_fragment(layout_handle voidptr) bool {

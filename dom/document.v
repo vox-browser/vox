@@ -1383,7 +1383,7 @@ pub type LayoutApplyAnimatedStyleCallback = fn (voidptr, voidptr) bool
 
 pub type LayoutApplyColorStyleCallback = fn (voidptr, voidptr) bool
 
-pub type LayoutSetNeedsLayoutUpdateCallback = fn (voidptr, bool)
+pub type LayoutSetNeedsLayoutUpdateCallback = fn (voidptr, bool, bool)
 
 pub type LayoutInvalidateTextForRenderingCallback = fn (voidptr)
 

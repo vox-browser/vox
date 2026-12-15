@@ -147,20 +147,40 @@ fn record_relayout_root(mut state LayoutState, box &Node, snapshots RelayoutReco
 	drop_stale_first_relayout_record(mut state, box, index)
 }
 
-fn note_incremental_layout_origin(mut state LayoutState, node &Node) {
+const allow_child_list_root = os.getenv('VOX_CHILD_LIST_ROOT') != '0'
+
+// A DOM tree notification is provisional until the builder installs
+// the new list. Any direct geometry change rules out the inner root.
+enum LayoutOriginKind as u8 {
+	direct
+	tree
+	children
+}
+
+struct LayoutInvalidationOrigin {
+	node &Node
+mut:
+	kind LayoutOriginKind
+}
+
+fn note_incremental_layout_origin(mut state LayoutState, node &Node, kind LayoutOriginKind) {
 	if incremental_layout_diagnostics { note_relayout_origin_for_census(state, node) }
 	if state.layout_invalidation_unbounded_ { return }
-	for existing in state.layout_invalidation_origins_ {
-		if voidptr(existing) == voidptr(node) { return }
+	for mut existing in state.layout_invalidation_origins_ {
+		if voidptr(existing.node) == voidptr(node) {
+			// A direct invalidation takes precedence in either order.
+			if kind == .direct || existing.kind == .tree { existing.kind = kind }
+			return
+		}
 	}
 	if state.layout_invalidation_origins_.len >= noted_layout_origin_limit() {
 		state.layout_invalidation_unbounded_ = true
-		state.layout_invalidation_origins_ = []&Node{}
+		state.layout_invalidation_origins_ = []LayoutInvalidationOrigin{}
 		return
 	}
 	mut retained := retain_geometry_allocations()
 	defer { retained.finish() }
-	state.layout_invalidation_origins_ << unsafe { &Node(node) }
+	state.layout_invalidation_origins_ << LayoutInvalidationOrigin{node: unsafe { &Node(node) }, kind: kind}
 }
 
 const reread_natural_size = os.getenv('VOX_REREAD_NATURAL_SIZE') == '1'
@@ -280,7 +300,11 @@ fn subtree_environment_matches(a CommittedLayoutPass, b CommittedLayoutPass) boo
 
 // The nearest proper ancestor of `node` that can bound its relayout.
 fn incremental_relayout_root_above(previous &LayoutState, node &Node) ?&Node {
-	mut ancestor := node.parent()
+	return incremental_relayout_root_from(previous, node.parent())
+}
+
+fn incremental_relayout_root_from(previous &LayoutState, start ?&Node) ?&Node {
+	mut ancestor := start
 	mut candidate := ?&Node(none)
 	for ancestor != none {
 		current := ancestor or { break }
@@ -376,11 +400,11 @@ fn relayout_incrementally(document &dom.Document, root &Node, previous &LayoutSt
 	if previous.committed_pass_.replaced_signature != pass.replaced_signature {
 		for key, entry in replaced {
 			prior := previous.replaced_sizes_[key] or {
-				origins << entry.node
+				origins << LayoutInvalidationOrigin{node: entry.node}
 				continue
 			}
 			if prior.hash != entry.hash || voidptr(prior.node) != voidptr(entry.node) {
-				origins << entry.node
+				origins << LayoutInvalidationOrigin{node: entry.node}
 			}
 		}
 	}
@@ -395,8 +419,19 @@ fn relayout_incrementally(document &dom.Document, root &Node, previous &LayoutSt
 	}
 	mut roots := []&Node{}
 	for origin in origins {
-		relayout_root := incremental_relayout_root_above(previous, origin) or {
-			report_missing_relayout_root(previous, origin)
+		relayout_root := incremental_relayout_root_above(previous, origin.node) or {
+			// Only the inner layout changed. Try the container's own record
+			// before falling back to the viewport. Escalation always moves up.
+			if origin.kind == .children {
+				if inner := incremental_relayout_root_from(previous, origin.node) {
+					if incremental_layout_diagnostics {
+						eprintln('VOX_INCREMENTAL_LAYOUT child_list_root=${relayout_census_tag(inner)}')
+					}
+					add_incremental_relayout_root(mut roots, inner)
+					continue
+				}
+			}
+			report_missing_relayout_root(previous, origin.node)
 			incremental_layout_reject('no-root')
 			return none
 		}
