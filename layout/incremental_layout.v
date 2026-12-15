@@ -715,7 +715,7 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 	for child in box.children() {
 		restore_committed_layout_node(mut state, previous, child)
 	}
-	carry_committed_layout_records(mut state, previous, box)
+	carry_committed_layout_records(mut state, previous, box, styled, lookup)
 	state.subtree_layout_decisions_[u64(voidptr(box))] = .reused
 	incremental_layout_reused_subtrees++
 	return record.result
@@ -848,34 +848,48 @@ fn restore_committed_layout_node(mut state LayoutState, previous &LayoutState, n
 			restored.scrollable_overflow_rect_ = none
 			restored.has_scrollable_overflow_ = false
 		}
-		carry_committed_layout_records(mut state, previous, node)
+		carry_committed_layout_records(mut state, previous, node, styled, lookup)
 	}
 	for child in node.children() {
 		restore_committed_layout_node(mut state, previous, child)
 	}
 }
 
-// Per-node records of the reuse source that a later pass may consult.
-fn carry_committed_layout_records(mut state LayoutState, previous &LayoutState, node &Node) {
-	styled := node.as_node_with_style() or { return }
-	lookup := committed_values_lookup(previous, styled)
+const repeat_layout_record_lookup = os.getenv('VOX_REPEAT_LAYOUT_RECORD_LOOKUP') == '1'
+const trace_layout_record_restore = os.getenv('VOX_TRACE_LAYOUT_RECORD_RESTORE') == '1'
+
+// Both callers already matched the node against the previous slot store.
+// Restoring geometry leaves the source slot mapping intact, so the same
+// source index remains valid even after a layout tree rebuild.
+fn carry_committed_layout_records(mut state LayoutState, previous &LayoutState, node &Node,
+	styled &NodeWithStyle, source CommittedValuesLookup) {
+	lookup := if repeat_layout_record_lookup {
+		committed_values_lookup(previous, node.as_node_with_style() or { return })
+	} else { source }
 	if lookup.values != unsafe { nil } {
 		index := styled.layout_index()
 		old_index := lookup.index
-		mut allocations := state.enter_relayout_record_allocations()
-		if record := previous.relayout_records_[old_index] {
-			if voidptr(record.node) == voidptr(node) {
-				state.relayout_records_[index] = RelayoutRecord{
-					...record
-					serial: state.pass_serial_
+		// Only these three maps allocate in the layout pass arena. Subgrid
+		// and retained layout caches must still transfer independently.
+		if repeat_layout_record_lookup || old_index in previous.relayout_records_
+			|| old_index in previous.first_relayout_records_ || old_index in previous.text_control_layouts_ {
+			mut allocations := state.enter_relayout_record_allocations()
+			if record := previous.relayout_records_[old_index] {
+				if voidptr(record.node) == voidptr(node) {
+					state.relayout_records_[index] = RelayoutRecord{
+						...record
+						serial: state.pass_serial_
+					}
 				}
 			}
+			carry_first_relayout_record(mut state, previous, node, old_index, index)
+			if record := previous.text_control_layouts_[old_index] {
+				state.text_control_layouts_[index] = record
+			}
+			allocations.finish()
+		} else if trace_layout_record_restore {
+			eprintln('Vox restore: no pass records')
 		}
-		carry_first_relayout_record(mut state, previous, node, old_index, index)
-		if record := previous.text_control_layouts_[old_index] {
-			state.text_control_layouts_[index] = record
-		}
-		allocations.finish()
 		if previous.subgrid_storage_ != unsafe { nil } {
 			if subgrid := previous.subgrid_storage_.values[old_index] {
 				mut storage := state.ensure_subgrid_storage()
