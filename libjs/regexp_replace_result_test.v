@@ -145,3 +145,33 @@ fn test_replace_reads_flags_after_coercion_and_observes_modified_getters() {
 		assert replacement_result_eval(source, 100000)!.as_string().utf16.str() == expected, source
 	}
 }
+
+fn test_replace_retains_first_custom_match_until_collection_finishes() {
+	// Later exec calls can mutate the first result before substitution.
+	value := replacement_result_eval('
+		var first = {0:"a", index:0, length:2, 1:"old"}, count=0, events=[];
+		var matcher = {flags:"g", exec(){
+			events.push("exec");
+			if (++count === 1) return first;
+			first[1]="new";
+			return count === 2 ? {0:"b", index:1, length:2, 1:"next"} : null;
+		}};
+		var text=RegExp.prototype[Symbol.replace].call(matcher,"abc",function(m,c){
+			events.push(m);
+			return c.replace(/e/,"E");
+		});
+		text+" "+events.join(",")
+	', 100000)!
+	assert value.as_string().utf16.str() == 'nEwnExtc exec,exec,exec,a,b'
+}
+
+fn test_replace_single_result_survives_final_exec_and_reentrant_callback() {
+	value := replacement_result_eval('
+		var r=/(b)/g;
+		"abc".replace(r,function(m,c,i,s){
+			if (r.lastIndex!==0 || i!==1 || s!=="abc") throw 1;
+			return "bb".replace(r,"x")+c;
+		})
+	', 100000)!
+	assert value.as_string().utf16.str() == 'axxbc'
+}

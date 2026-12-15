@@ -4,6 +4,8 @@ module libjs
 import os
 import processmetrics
 
+const inline_first_replace_result = os.getenv('VOX_LIBJS_INLINE_FIRST_REPLACE') != '0'
+const trace_first_replace_result = os.getenv('VOX_LIBJS_TRACE_FIRST_REPLACE') == '1'
 const replace_flag_bits = os.getenv('VOX_LIBJS_REPLACE_FLAG_BITS') != '0'
 const trace_replace_flag_bits = os.getenv('VOX_TRACE_REPLACE_FLAG_BITS') == '1'
 const generic_replace_reset = os.getenv('VOX_LIBJS_GENERIC_REPLACE_RESET') == '1'
@@ -85,12 +87,19 @@ fn regexp_symbol_replace(mut vm VM, layout &RegExpFlagLayout) !Value {
 	global, unicode := layout.replacement_flags(mut vm, object)!
 	if global { object.reset_replace_last_index(mut vm)! }
 	plain_replacement := !functional && !template.as_slice().contains(u16(`$`))
+	// Collect all matches before invoking replacers. A single match needs
+	// no growable list, even for a global pattern or a custom exec.
+	mut first := RegExpReplaceResult{}
 	mut results := []RegExpReplaceResult{}
 	for {
 		vm.consume_execution_budget()!
 		result := regexp_exec_for_replace(mut vm, object, text, plain_replacement && !materialize_literal_matches)!
 		if !result.matched { break }
-		results << result
+		if inline_first_replace_result && !first.matched {
+			first = result
+		} else {
+			results << result
+		}
 		if !global { break }
 		empty := if result.span_end >= 0 {
 			result.position == uint(result.span_end)
@@ -105,7 +114,11 @@ fn regexp_symbol_replace(mut vm VM, layout &RegExpFlagLayout) !Value {
 	}
 	// All coercions, exec lookups and lastIndex effects have completed. With
 	// no matches there are no result getters or replacement callbacks to run.
-	if results.len == 0 && use_empty_regexp_replacements() {
+	first_count := int(first.matched)
+	if trace_first_replace_result && first.matched {
+		eprintln('VOX_FIRST_REPLACE additional=${results.len}')
+	}
+	if !first.matched && results.len == 0 && use_empty_regexp_replacements() {
 		$if test { if empty_regexp_replacements_diagnostics { empty_regexp_replacements++ } }
 		return Value.from_string(text)
 	}
@@ -115,7 +128,8 @@ fn regexp_symbol_replace(mut vm VM, layout &RegExpFlagLayout) !Value {
 	mut output_started := false
 	mut skipped_noop := false
 	mut next_source := u64(0)
-	for result in results {
+	for index in 0 .. results.len + first_count {
+		result := if index < first_count { first } else { results[index - first_count] }
 		vm.consume_execution_budget()!
 		mut position := result.position
 		mut length := int(result.span_end) - int(position)
