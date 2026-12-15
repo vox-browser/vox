@@ -62,6 +62,29 @@ static CGRect native_mask_fill_extent(const VoxGraphitePath *path, const float *
         fmin(canvas.size.height, ceil(bottom) + 2));
 }
 
+// Bound the same top-down device path before allocating the Quartz mask.
+// A zero result requires full storage. Keep the original top edge and a
+// four-CSS-pixel transparent fringe beyond the antialiased path bounds.
+static int32_t native_mask_fill_rows(CGRect rect, double scale, float canvas_height,
+    const float *data, int32_t count, const float *transform,
+    float page_x, float page_y, float scroll_y)
+{
+    if ((scale != 1 && scale != 2) || CGRectIsEmpty(rect)
+        || !CGRectEqualToRect(rect, CGRectIntegral(rect))
+        || rect.size.width * scale > 16384 || rect.size.height * scale > 16384
+        || rect.size.width * rect.size.height * scale * scale <= 128 * 1024
+        || transform[1] != 0 || transform[2] != 0) return 0;
+    float tx = page_x + transform[4];
+    float ty = canvas_height - page_y + scroll_y - transform[5];
+    float matrix[9] = {transform[0] * scale, 0, (tx - CGRectGetMinX(rect)) * scale,
+        0, transform[3] * scale, (CGRectGetMaxY(rect) - ty) * scale, 0, 0, 1};
+    VoxGraphitePath path = {.segments = data, .segment_count = count};
+    CGRect canvas = CGRectMake(0, 0, rect.size.width * scale, rect.size.height * scale);
+    CGRect ink = native_mask_fill_extent(&path, matrix, canvas);
+    CGFloat rows = ceil(ink.size.height / scale) + 4;
+    return rows * 2 < rect.size.height ? (int32_t)rows : 0;
+}
+
 // Cache only the uncomposited GG image. The caller owns one ring per frame,
 // bounded to 1 MiB of RGBA pixels plus the copied path descriptors.
 enum { VoxMaskPathSlots = 16, VoxMaskPathSegments = 64 };

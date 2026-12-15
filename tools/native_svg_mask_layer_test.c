@@ -326,6 +326,28 @@ static void check_mask_fill_extent(void)
     assert(CGRectEqualToRect(native_mask_fill_extent(&path, matrix, canvas), canvas));
 }
 
+static void check_mask_fill_rows(void)
+{
+    float segments[3][12] = {{0, 0, 0}, {3, 0, 10, 48, 0, 48, 30}, {5}};
+    float m[6] = {1, 0, 0, 1, 0, 100};
+    CGRect rect = CGRectMake(0, 200, 640, 400);
+    // Top is 100 pixels down the canvas. The page inset minus scroll
+    // adds five more pixels before the lowest cubic control point.
+    assert(native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7) == 41);
+    assert(native_mask_fill_rows(rect, 2, 700, segments[0], 3, m, 0, 12, 7) == 40);
+    assert(!native_mask_fill_rows(rect, 1.5, 700, segments[0], 3, m, 0, 12, 7));
+    assert(!native_mask_fill_rows(CGRectOffset(rect, 0, .5), 1, 700, segments[0], 3, m, 0, 12, 7));
+    m[1] = .5;
+    assert(!native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7));
+    m[1] = 0;
+    segments[1][6] = 200;
+    assert(!native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7));
+    segments[1][6] = NAN;
+    assert(!native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7));
+    segments[1][0] = 4;
+    assert(!native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7));
+}
+
 static CGContextRef sparse_mask_scene(int scale, int luminance, int clip, int crop, CGFloat phase)
 {
     size_t width = 640 * scale, height = 256 * scale;
@@ -393,6 +415,7 @@ int main(void)
     check_mask_raster_replacement();
     check_mask_path_raster_bounds();
     check_mask_fill_extent();
+    check_mask_fill_rows();
     check_large_alpha_mask_publication();
     for (int content = 0; content < 2; ++content) {
         uint64_t standard = native_svg_mask_cache_key(17, content, 1024, 640, 0, 64, 0, 1);

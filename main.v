@@ -5764,6 +5764,7 @@ fn (mut app BrowserApp) prepare_native_svg_layer_mask(clip layout.PaintClip, pag
 				return
 			}
 			if !eager && scale > 0 {
+				limit_svg_mask_bitmap(&clip, scale, canvas_height, page_x, page_y, scroll_y)
 				C.native_begin_svg_content_mask_bitmap(scale, canvas_height, &area[0], &mask_matrix[0],
 					page_x, page_y, scroll_y)
 			}

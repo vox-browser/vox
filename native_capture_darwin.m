@@ -5633,6 +5633,23 @@ static CGContextRef native_allocate_svg_content_mask_bitmap(CGFloat scale,
 	return native_svg_clip_build_context;
 }
 
+int32_t native_svg_mask_path_rows(double scale, float canvas_height, const float *data,
+	int32_t count, const float *transform, float page_x, float page_y, float scroll_y) {
+	if (native_svg_clip_build_context || native_svg_clip_image) return 0;
+	return native_mask_fill_rows(native_svg_clip_rect, scale, canvas_height, data, count,
+		transform, page_x, page_y, scroll_y);
+}
+
+void native_limit_svg_mask_rows(int32_t rows) {
+	if (native_svg_clip_build_context || native_svg_clip_image || rows <= 0
+		|| rows >= native_svg_clip_rect.size.height) return;
+	if (getenv("VOX_MASK_ROWS_TRACE"))
+		fprintf(stderr, "Vox mask allocation %.0f %.0f %d\n", native_svg_clip_rect.size.width,
+			native_svg_clip_rect.size.height, rows);
+	native_svg_clip_rect.origin.y = CGRectGetMaxY(native_svg_clip_rect) - rows;
+	native_svg_clip_rect.size.height = rows;
+}
+
 void native_begin_svg_content_mask_bitmap(double scale, float canvas_height,
 	const float *area, const float *matrix, float page_x, float page_y, float scroll_y) {
 	size_t width = (size_t)MAX(1.0, ceil(native_svg_clip_rect.size.width * scale));
