@@ -148,3 +148,22 @@ fn test_independent_tag_filter_keeps_descendants_and_exact_predicates() {
 	assert voidptr(query_selector(root.as_node(), 'span[data-ready]')?) == voidptr(second)
 	assert query_selector_all(root.as_node(), 'span').len == 2
 }
+
+fn test_plain_tag_walk_respects_namespace_restrictions_and_additional_conditions() {
+	for html in [false, true] {
+		mut document := dom.Document.create(dom.url_about_blank())
+		defer { document.finalize() }
+		document.set_document_type(if html { dom.DocumentType_.html } else { dom.DocumentType_.xml })
+		root := document.create_element_ns('http://www.w3.org/1999/xhtml', 'img')!
+		independent_query_append(document.as_node(), root.as_node())
+		for namespace in ['http://www.w3.org/1999/xhtml', 'http://www.w3.org/2000/svg', ''] {
+			child := document.create_element_ns(namespace, 'img')!
+			independent_query_append(root.as_node(), child.as_node())
+		}
+		for text in ['img', '*|img', '|img', 'IMG', 'img.missing', 'img[hidden]', 'img, section'] {
+			independent_query_compare(root.as_node(), text)
+		}
+		assert query_selector_all(root.as_node(), 'img').len == 3
+		assert query_selector_all(root.as_node(), '|img').len == 1
+	}
+}

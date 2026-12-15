@@ -121,9 +121,13 @@ fn independent_query_may_match_document(root &dom.Node, compounds []CompoundSele
 const retain_tag_walk = os.getenv('VOX_RETAIN_TAG_WALK') == '1'
 const tag_walk_diagnostics = os.getenv('VOX_TAG_WALK_DIAGNOSTICS') == '1'
 
+const retain_general_tag_queries = os.getenv('VOX_RETAIN_GENERAL_TAG_QUERIES') == '1'
+const trace_direct_tag_queries = os.getenv('VOX_TRACE_DIRECT_TAG_QUERIES') == '1'
+
 struct IndependentQueryFilter {
 	compounds []CompoundSelector
 	required_name string
+	name_sufficient bool
 }
 
 // Branch bits include descendants and collisions. Reject only the current
@@ -133,20 +137,29 @@ fn independent_query_filter(compounds []CompoundSelector) IndependentQueryFilter
 	if !retain_tag_walk && compounds.len == 1 {
 		for simple in compounds[0].simple_selectors {
 			if simple.type_ != .tag_name { continue }
-			name := simple.qualified_name().name
+			qualified := simple.qualified_name()
+			name := qualified.name
 			if name.name == name.lowercase_name {
-				return IndependentQueryFilter{compounds, name.name}
+				// DOM queries have no stylesheet default namespace. A bare type
+				// or *|type therefore needs only the local name checked below.
+				direct := !retain_general_tag_queries && compounds[0].simple_selectors.len == 1
+					&& qualified.namespace_type in [.default_, .any]
+				return IndependentQueryFilter{compounds, name.name, direct}
 			}
 			break
 		}
 	}
-	return IndependentQueryFilter{compounds, ''}
+	return IndependentQueryFilter{compounds, '', false}
 }
 
 fn (filter &IndependentQueryFilter) matches(element &dom.Element, mut context MatchContext) bool {
 	if filter.required_name != '' && filter.required_name != element.local_name() {
 		if tag_walk_diagnostics { eprintln('VOX_TAG_WALK skipped matcher for ${filter.required_name}') }
 		return false
+	}
+	if filter.name_sufficient {
+		if trace_direct_tag_queries { eprintln('Vox query: direct tag ${filter.required_name}') }
+		return true
 	}
 	return independent_query_matches(element, filter.compounds, mut context)
 }
