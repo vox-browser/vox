@@ -8,30 +8,6 @@ const disable_initial_background_completions = os.getenv('VOX_DISABLE_INITIAL_BA
 const initial_background_completion_diagnostics = os.getenv('VOX_INITIAL_BACKGROUND_COMPLETION_DIAGNOSTICS') != ''
 const retain_initial_background_completion_order = os.getenv('VOX_RETAIN_INITIAL_BACKGROUND_COMPLETION_ORDER') != ''
 
-const retain_initial_image_replay_layout = os.getenv('VOX_RETAIN_INITIAL_IMAGE_REPLAY_LAYOUT') == '1'
-
-// During GitHub installation an image callback can replay script changes
-// and ask the shell for the same layout the caller is about to perform.
-// Use the background adoption guard only around this synchronous drain.
-// Document geometry reads still flush, and no image or event is postponed.
-fn (mut app BrowserApp) finish_images_before_initial_layout() {
-	if retain_initial_image_replay_layout || app.frame_preparation_depth == 0
-		|| app.initial_layout_pending || app.adopting_initial_background_results
-		|| app.layout_tree_only || app.document == unsafe { nil } || app.document.layout_root != unsafe { nil }
-		|| app.js_runtime == unsafe { nil } || app.js_runtime.engine != .libjs
-		|| !site_is_github_http_url(app.document.url) || app.history_scroll_restoration != none
-		|| app.document.autofocus_candidates().len != 0 {
-		app.finish_initial_ready_image_requests()
-		return
-	}
-	app.adopting_initial_background_results = true
-	defer { app.adopting_initial_background_results = false }
-	app.finish_initial_ready_image_requests()
-	if initial_image_completion_diagnostics {
-		eprintln('VOX_INITIAL_IMAGE_REPLAY layout=${app.document.layout_root != unsafe { nil }}')
-	}
-}
-
 // Image fetches overlap script/binding setup. Consume only responses already
 // buffered on the owning thread, before constructing the first geometry. The
 // ordinary completion path retains decoding, events, pending callback replay

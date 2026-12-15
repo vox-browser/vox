@@ -27,7 +27,7 @@ fn (mut app BrowserApp) prepare_initial_layout_and_images(width int, height int)
 	// query can force layout while the first frame is deferred.
 	wait_before_images := !retain_initial_image_layout_order
 		&& (app.can_wait_for_initial_readiness_layout() || app.can_prime_bbc_fonts())
-	if !wait_before_images { app.finish_images_before_initial_layout() }
+	if !wait_before_images { app.finish_initial_ready_image_requests() }
 	app.prepare_initial_document_layout(width, height)
 	if wait_before_images { app.finish_initial_ready_image_requests() }
 }

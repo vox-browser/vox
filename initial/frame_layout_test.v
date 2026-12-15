@@ -383,7 +383,7 @@ fn test_bbc_buffered_image_replays_after_initial_font_wait_is_armed() {
 	assert completed.len == 1
 }
 
-fn test_initial_image_replay_leaves_shell_layout_to_installation_and_preserves_geometry_reads() {
+fn test_initial_image_replay_preserves_geometry_reads_and_finishes_before_first_paint() {
 	for query in [false, true] {
 		address := dom.URL{value: 'https://github.com/fixture/project'}
 		mut document := html.parse_document_with_url('<!doctype html><div id="probe" style="width:73px"></div>', address)
@@ -413,12 +413,11 @@ fn test_initial_image_replay_leaves_shell_layout_to_installation_and_preserves_g
 		app.image_request_loader = loader
 		app.prepare_initial_resource_viewport()
 		app.begin_frame_preparation()
-		app.finish_images_before_initial_layout()
+		app.prepare_initial_layout_and_images(320, 240 + app.chrome_height())
 		assert completed.len == 1
 		assert !runtime.take_document_state_dirty()
 		assert !app.adopting_initial_background_results
-		assert (document.layout_root != unsafe { nil }) == (query || retain_initial_image_replay_layout)
-		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
+		assert document.get_element_by_id('probe')?.get_bounding_client_rect().width == 73
 		assert document.layout_root != unsafe { nil }
 		assert !app.initial_layout_pending
 		app.finish_frame_preparation()
