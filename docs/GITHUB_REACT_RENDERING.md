@@ -5712,3 +5712,118 @@ Browser and guard exited zero. Smoke and guard exited 1 with 8/11
 passing. Differences remained 6106, 2345 and 9976 pixels on inline-node,
 ordered-list and text-decorations. Local records including the Brave
 failure are in `docs/performance/github-libjs-20261215-1141.json`.
+
+## LibJS JSON key snapshots, 2026-12-15
+
+Commit `82faa163b` reuses immutable property metadata for ordinary
+objects with string-only shapes in JSON.stringify. LibJS charges the
+key enumeration budget before reading values. A getter or replacer can
+change a later value, but the original metadata still determines key
+order and enumerability. Numeric keys, symbols, exotic storage and
+explicit property lists retain the original path.
+
+Guarded V 0.5.3 `837e39b` compiled `libjs/json_stringify_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+All 15 tests passed with default GC, `-gc none` and
+`-prealloc -gc none`, each with `VOX_LIBJS_JSON_SHAPE_KEYS` set to
+0 and 1. Compilers, tests and guards exited zero with a 3 GiB runtime
+limit. The guarded `v -memory-limit 10G -enable-globals run
+tools/libjs_ast_corpus.v --all` and guard exited 1 with 99/100 passing.
+The existing classes.js difference is the missing
+uses-this-from-environment annotation.
+
+### Retaining watchdog failures
+
+Earlier Brave watchdog exits stopped the remaining scheduled launches.
+In `645c9a46e` the GitHub driver reads the exact saved failure receipt
+when Brave exits 2 after capture with a teardown watchdog message
+and no forced cleanup. It records the failed trial once, checks its
+audit and PNG, and continues the original schedule. Any abnormal exit
+still fails the cohort. Forced cleanup, crashes and unidentified
+shutdown errors still stop collection. No timing boundary changed.
+Guarded `/usr/bin/python3 -m unittest discover -s tools -p PATTERN`
+passed for `github_hydrated_render_test.py` (8) and
+`measure_browser_instructions_test.py` (42), all exits zero.
+
+### Experimental build
+
+The leased parallel 33-unit production executable `7502ebc2e453a588`
+used dirty inputs `c39755665654e590` verified at `82faa163b`.
+GitHub diagnostics recorded LibJS generations 1139 and 1135 with no
+JavaScriptCore context and zero native cache hits.
+`VOX_LIBJS_TRACE_JSON_SHAPE=1` recorded 1,030 borrowed key snapshots
+vs zero. Three further traced pairs recorded 1,177, 1,053 and 1,037
+vs zero in all controls.
+
+A local document serialized a four-key object with a nested array
+1,500 times, checking the combined length of 90,000. The calling
+thread spent 54, 54 and 54 million instructions in
+javascript_execution_and_bindings excluding nested stages vs 59, 59
+and 60 million. The median fell about 8% on this instrumented loop.
+Each launch ran LibJS generation 19 without a JavaScriptCore context
+or cache hits. Browser, driver and guard exits were zero.
+
+Seven alternating unprofiled pairs used
+`tools/measure_load_parallelism.py --js-engine libjs --windowed
+--screenshot-scale 2 --repeat 7 --control-env VOX_LIBJS_JSON_SHAPE_KEYS=0`
+from fresh launch through PNG, borrowing first on odd pairs.
+Both comparisons used private profiles and HTTP caches, retained
+OS caches, 1024×768, 33 populated rows and Sponsor readiness.
+Hash checks covered tools, executables, libraries, references,
+archive manifest `d420582bd13144bc` and 161 unique resource bodies.
+
+| JSON keys | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 5066, 4585, 5182, 4291, 4691, 5111, 4647 | 32909709037, 32295074324, 32240834597, 31777549625, 32561247678, 33292446956, 31692704676 |
+| Control | 4570, 4480, 4943, 4698, 4453, 4441, 4954 | 32081229934, 31180242219, 33784845930, 32558583821, 31481550012, 32238260792, 32598147126 |
+
+The candidate lost pairs 1–3, 5 and 6 on time and 1, 2, 5 and 6 on
+instructions. Medians were 4691 vs 4570 ms and 32,295,074,324 vs
+32,238,260,792 observed instructions. Median peak footprint was
+992 vs 963 MiB. All 14 PNGs matched each other (`f8113a9e15ab444a`)
+and the eight diagnostic captures matched those pixels. Browser,
+driver and guard exits were zero. Request counts varied from 159 to
+162 and load ranged from 155.2 to 178.5 on 18 CPUs. Contention makes
+attribution uncertain. The page results did not justify keeping the
+optimization despite the isolated saving.
+
+### Seven scheduled Vox and Brave pairs
+
+The same experimental build ran at 1× against Brave `a60f555df42e93cd`
+with `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7`,
+alternating with Vox first on odd pairs. Each browser settled one
+second. Launch through PNG includes audit and exit for Vox. Brave
+ends at CDP PNG delivery before audit and exit. Sampled process-tree
+totals are lower bounds excluding outside services.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 5264, 5061, 5018, 4784, 4932, 5246, 5070 | 31055934333, 31082491353, 30852402575, 30929478582, 30337048317, 30850420845, 31055025093 | 0, 0, 0, 0, 1, 0, 1 |
+| Brave | 3025, 3018, 2964, 2851, 2939, 2865, 2886 | 21384097247, 21514878583, 20863855528, 20938106555, 21112266578, 20896759563, 20900067527 | 1, 1, 2, 1, 2, 1, 1 |
+
+All 14 content audits passed. Every Vox image differed by 62,776
+pixels from its unchanged reference and every Brave image by 76,857
+from its own. All Vox processes exited zero. All seven Brave processes
+exited 2 after capture with the teardown watchdog message. No attempts
+were retried or omitted. The driver and guard exited 1. Load ranged
+from 150.7 to 161.8. Diagnostic medians were 5061 vs 2939 ms and
+30,929,478,582 vs 20,938,106,555 instructions. The highest observed
+Vox count divided by the lowest Brave count was 1.490 without a Vox
+upper bound. This failed cohort establishes no speed advantage.
+
+Live GitHub ran LibJS generation 1027 with 81 modules, zero native
+cache hits, no JavaScriptCore context and no reported errors. The
+audit found 35 rows, 60 commit links, latest commit and README.
+Browser and guard exited zero. Smoke and guard exited 1 with 8/11
+passing. Differences remained 6106, 2345 and 9976 pixels for inline-node,
+ordered-list and text-decorations. Local records including the seven
+failure receipts are in `docs/performance/github-libjs-20261215-1213.json`.
+
+### Restored serializer
+
+Commit `6d4e2cac2` restored the previous implementation and kept the two
+semantic tests. All 15 tests passed again in all three memory modes
+with the same commands and zero compiler, runtime and guard exits.
+The retired switch no longer changes execution. The page measurements
+above apply to the experimental bundle only.
