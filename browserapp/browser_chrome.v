@@ -33,6 +33,7 @@ struct BrowserChromeState {
 	tab_colors             []browsertabs.TabColor
 	selected_tab           int
 	debug                  bool
+	dark_theme             bool
 	bookmarks_visible      bool
 	bookmarks_version      u64
 	bookmarks_error        string
@@ -72,6 +73,7 @@ fn browser_chrome_changed_fields(previous BrowserChromeState, next BrowserChrome
 	if previous.tab_favicons != next.tab_favicons { fields << 'tab_favicons' }
 	if previous.tab_loading != next.tab_loading { fields << 'tab_loading' }
 	if previous.selected_tab != next.selected_tab { fields << 'selected_tab' }
+	if previous.dark_theme != next.dark_theme { fields << 'theme' }
 	if previous.memory != next.memory { fields << 'memory' }
 	if previous.ui_version != next.ui_version { fields << 'ui_version' }
 	if previous.devtools != next.devtools { fields << 'devtools' }
@@ -123,7 +125,7 @@ fn (app &BrowserApp) browser_chrome_snapshot_path(resource_url string) string {
 	// Keep previous chrome layouts and debug-only diagnostics out of normal
 	// startup snapshots, while retaining the shared snapshots cache directory.
 	settings := browsersettings.current()
-	return cached_snapshot_path('${resource_url}\nui2-classic-chrome-v6:locale=${browserui.ui_locale()}:build=${browserui.build_timestamp}:custom-titles=${settings.enable_custom_tab_titles}:tab-coloring=${settings.enable_tab_coloring}:${app.chrome_debug}:${app.browser_tab_snapshot_key()}:zoom=${app.page_zoom}:bookmarks=${app.bookmark_bar_visible()}:${if app.bookmarks != unsafe { nil } {
+	return cached_snapshot_path('${resource_url}\nui2-classic-chrome-v7:locale=${browserui.ui_locale()}:build=${browserui.build_timestamp}:custom-titles=${settings.enable_custom_tab_titles}:tab-coloring=${settings.enable_tab_coloring}:dark=${settings.dark_theme}:${app.chrome_debug}:${app.browser_tab_snapshot_key()}:zoom=${app.page_zoom}:bookmarks=${app.bookmark_bar_visible()}:${if app.bookmarks != unsafe { nil } {
 		app.bookmarks.version
 	} else {
 		u64(0)
@@ -169,6 +171,7 @@ fn (app &BrowserApp) browser_chrome_state(width int, height int) BrowserChromeSt
 		forward:                app.can_traverse_history(1)
 		reload:                 app.history_index >= 0
 		debug:                  app.chrome_debug
+		dark_theme:             settings.dark_theme
 		bookmarks_visible:      app.bookmark_bar_visible()
 		bookmarks_version:      if app.bookmarks != unsafe { nil } {
 			app.bookmarks.version
@@ -182,13 +185,14 @@ fn (app &BrowserApp) browser_chrome_state(width int, height int) BrowserChromeSt
 }
 
 fn chrome_navigation_button(id string, title string, x f64, enabled bool) ui.Element {
+	glyph := browserui.chrome_theme().glyph
 	if id in ['back', 'forward', 'reload'] {
 		action := match id { 'back' { browserui.NavigationAction.back } 'forward' { browserui.NavigationAction.forward } else { browserui.NavigationAction.reload } }
 		return browserui.navigation_button(action, ui.rect(x, tab_strip_height + 4, 22, 22), enabled)
 	}
 	return ui.Element{
 		...ui.button(id, title, ui.rect(x, tab_strip_height + 4, 22, 22),
-			ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 17, color: 0x7d7d7d })
+			ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 17, color: glyph })
 		enabled:             enabled
 		tooltip:             title
 		accessibility_label: title
@@ -201,9 +205,9 @@ fn chrome_navigation_button(id string, title string, x f64, enabled bool) ui.Ele
 // selects, and browserui draws the native information mark (see its comment).
 fn chrome_history_text_style() ui.TextStyle {
 	$if macos {
-		return ui.TextStyle{ size: 17, color: 0x7d7d7d, font_family: 'Menlo' }
+		return ui.TextStyle{ size: 17, color: browserui.chrome_theme().glyph, font_family: 'Menlo' }
 	} $else {
-		return ui.TextStyle{ size: 17, color: 0x7d7d7d }
+		return ui.TextStyle{ size: 17, color: browserui.chrome_theme().glyph }
 	}
 }
 
@@ -218,6 +222,7 @@ fn browser_address_field_width(window_width int) f64 {
 }
 
 fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, bookmarks []ui.Element) []ui.Element {
+	theme := browserui.chrome_theme()
 	width := f64(chrome.width)
 	address_width := browser_address_field_width(chrome.width)
 	memory := if chrome.memory != '' { chrome.memory } else { ui.text('memory') }
@@ -248,7 +253,7 @@ fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui.Element, book
 		0.0
 	}
 	return [
-		ui.view('toolbar', ui.rect(0, 0, width, height), ui.BoxStyle{ bg: 0xf7f7f7 }, children),
+		ui.view('toolbar', ui.rect(0, 0, width, height), ui.BoxStyle{ bg: theme.surface }, children),
 		browserui.status_bar(ui.rect(0, f64(chrome.height) - status_bar_height, width,
 			status_bar_height), chrome.footer, memory, javascript_compilation: chrome.javascript_compilation),
 	]

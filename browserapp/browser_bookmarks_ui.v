@@ -1,6 +1,7 @@
 module main
 
 import bookmarkui
+import browserui
 import crypto.sha256
 import os
 import platform
@@ -24,6 +25,7 @@ fn (app &BrowserApp) browser_bookmark_ui_state(chrome BrowserChromeState) bookma
 		top:      app.bookmark_bar_top()
 		visible:  chrome.bookmarks_visible
 		overflow: chrome.bookmark_overflow_open
+		dark:     chrome.dark_theme
 		error:    chrome.bookmarks_error
 		items:    items
 	}
@@ -56,6 +58,9 @@ fn (app &BrowserApp) browser_ui_icon_path(image_id int, bytes []u8) string {
 }
 
 fn (app &BrowserApp) browser_chrome_ui_elements(chrome BrowserChromeState) []ui.Element {
+	// Every chrome surface below reads the palette from this global, so it is
+	// set before the tab strip is built.
+	browserui.set_chrome_dark(chrome.dark_theme)
 	tab_strip := app.browser_tab_strip(chrome)
 	bookmarks := bookmarkui.elements(app.browser_bookmark_ui_state(chrome))
 	mut elements := browser_chrome_elements(chrome, tab_strip, bookmarks)

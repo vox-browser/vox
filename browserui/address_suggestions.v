@@ -548,6 +548,7 @@ pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f
 		row := dropdown.suggestions[index]
 		primary, detail := row.row_labels()
 		active := index == dropdown.active
+		theme := chrome_theme()
 		// Approximate the primary label's width, leaving the rest to the title.
 		primary_width := math.min(inner * 0.62, math.max(48.0, f64(primary.runes().len) * 7.2 + 8))
 		detail_text := if detail == '' { '' } else { '— ${detail}' }
@@ -555,17 +556,17 @@ pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f
 		rows << ui.view('address-suggestion-${index}', ui.rect(address_suggestion_padding,
 			address_suggestion_padding + f64(index) * address_suggestion_row_height, inner,
 			address_suggestion_row_height), ui.BoxStyle{
-			bg:     if active { u32(0xdbeafe) } else { u32(0xffffff) }
+			bg:     if active { theme.hover } else { theme.field }
 			radius: 4
 		}, [
 			ui.label('address-suggestion-text-${index}', primary, ui.rect(10, 0, primary_width,
 				address_suggestion_row_height), ui.TextStyle{
 				size:  12
-				color: if row.kind == .visit { u32(0x1a56b8) } else { u32(0x222222) }
+				color: if row.kind == .visit { theme.progress } else { theme.text }
 			}),
 			ui.label('address-suggestion-detail-${index}', detail_text, ui.rect(16 + primary_width,
 				0, math.max(0.0, inner - primary_width - 26), address_suggestion_row_height),
-				ui.TextStyle{ size: 12, color: 0x6b6b6b }),
+				ui.TextStyle{ size: 12, color: theme.text_muted }),
 			// The transparent row button sits above both labels and receives the click.
 			ui.Element{
 				...ui.button('address-suggestion-row-${index}', '', ui.rect(0, 0, inner, address_suggestion_row_height),
@@ -580,9 +581,9 @@ pub fn (dropdown AddressDropdown) elements(x f64, y f64, width f64, max_height f
 	return [ui.Element{
 		...ui.view('address-suggestions', ui.rect(x, y, width, f64(visible) * address_suggestion_row_height +
 			2 * address_suggestion_padding), ui.BoxStyle{
-			bg:            0xffffff
+			bg:            chrome_theme().surface
 			radius:        6
-			border_color:  0xc4c4c4
+			border_color:  chrome_theme().border_soft
 			border_left:   1
 			border_top:    1
 			border_right:  1

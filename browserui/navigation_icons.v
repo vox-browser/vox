@@ -94,13 +94,14 @@ pub fn navigation_button(action NavigationAction, frame ui.Rect, enabled bool) u
 	}
 	$if windows && !ui_custom_rendering ? {
 		// The native Win32 UI2 image backend currently accepts BMP only.
+		theme := chrome_theme()
 		return ui.Element{
 			...ui.button(id, match action {
 				.back { '‹' }
 				.forward { '›' }
 				.reload { '↻' }
 			},
-				frame, ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 17, color: 0x7d7d7d })
+				frame, ui.BoxStyle{ transparent: true }, ui.TextStyle{ size: 17, color: theme.glyph })
 			action_id:           id
 			enabled:             enabled
 			tooltip:             label
