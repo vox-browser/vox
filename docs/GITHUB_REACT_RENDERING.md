@@ -7055,3 +7055,94 @@ errors. Both displayed 35 rows, latest commit and README with 59 and
 and guards exited 1 with 8/11 passing. Inline-node, ordered-list and
 text-decorations differed by 6106, 2345 and 9976 pixels. Local commands,
 pins and receipts are in `docs/performance/github-libjs-20261215-2025.json`.
+
+## 2026-12-15 — More slots for small LibJS call frames
+
+`e835cd2d6` spreads parked frames over 512 two-way sets. The 16 MiB
+frame and environment budget now allows 1024 frames of up to 16 KiB.
+Larger frames still use the general pool. The previous configuration
+allowed 256 frames of up to 64 KiB. Both settings in the production
+binary use the larger pointer tables, adding 12 KiB per stack compared
+with the previous binary. The regression checks the budget and reuse
+of an oversized frame through the general pool.
+
+Guarded V 0.5.3 `837e39b` used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache
+-path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"` on
+`libjs/parked_frames_test.v` and `libjs/context_reuse_test.v` with
+default GC and `-gc none`, plus `-prealloc -gc none` on parked frames.
+All five builds and ten runs with `VOX_LIBJS_WIDE_FRAME_CACHE` set to
+0 and 1 exited zero, including guards. The guarded
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and guard exited 1 at 99/100. The existing classes.js difference
+omits uses-this-from-environment.
+
+Production used 33 parallel C units, dirty head `a49c8378c`, input
+digest `0fe9a41fca3118d8` and executable `30f2032d12acfde6`.
+Bundle, tool, reference and replay pins held under the lease.
+Separate probes ran LibJS generations 1120 and 1136 with cold
+persistent caches, zero native cache hits and no JavaScriptCore context.
+
+| Slots | Parked hits | Pool searches | Pool hits | Slots offered | Direct body releases |
+| --- | --- | --- | --- | --- | --- |
+| 1024 | 411096 | 54118 | 39554 | 2682381 | 448282 |
+| 256 | 404849 | 71865 | 56493 | 3822753 | 459448 |
+
+Pool searches fell 24.7% while body releases fell 2.4%. An exact
+fit ends a search early, so slots offered are an upper bound.
+Three instrumented pairs measured 6090, 5582, 6395 versus 6352,
+5735, 5822 million exclusive thread instructions in JavaScript
+execution and bindings. Invocation counts varied from 219 to 255.
+
+### Same-binary comparison
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LIBJS_WIDE_FRAME_CACHE=0`
+alternated fresh launches through hydrated PNG. All 14 images matched
+the control. Requests ranged from 159 to 162. Browser, diagnostic,
+driver and guard exits were zero. Host load ranged from 45.2 to 54.7
+on 18 CPUs. Both cohorts used private profiles and HTTP caches with
+OS caches retained.
+
+| Frame cache | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| 1024 slots | 4107, 4020, 3875, 4148, 3907, 3897, 3691 | 30893130220, 30935445578, 30720444912, 30720784781, 30564639413, 30399592687, 28940870106 |
+| 256 slots | 3800, 4096, 3985, 4526, 3943, 4459, 3628 | 30692644228, 31616607905, 30457186170, 31313687256, 30625168814, 30881538230, 29107359574 |
+
+The larger table won five elapsed pairs and five instruction pairs.
+Median elapsed time fell from 3985 to 3907 ms. Pair 1 regressed from
+3800 to 4107 ms and pair 7 from 3628 to 3691 ms. Median process CPU
+was 4745 versus 4743 ms for control and candidate. Median instructions
+rose from 30,692,644,228 to 30,720,444,912 and median peak root
+footprint from 1032 to 1036 MiB. The reduced pool pressure supports
+keeping the change. Overall page acceleration remains uncertain.
+
+### Brave comparison
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7
+--timeout 180` alternated fresh launches against Brave `a60f555df42e93cd`
+on scripted original-origin replay `d420582bd13144bc`, 1024×768 at 1×
+with one second settle. Both include startup, window setup and PNG
+encoding. Vox includes audit and exit. Brave ends at CDP PNG receipt
+before audit and shutdown. Process-tree observations are lower bounds
+that can miss helpers and outside services. Host load ranged from
+46.5 to 66.5.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4552, 4485, 4634, 4798, 4584, 4967, 4719 | 29331436179, 28791713893, 29658866403, 29761294166, 29623886301, 29780500086, 29856758653 | 1, 0, 1, 1, 1, 1, 1 |
+| Brave | 3004, 2886, 2892, 2897, 2851, 2871, 2972 | 21096494162, 21160769714, 20773499363, 21432757582, 20030246962, 19412540545, 19948757869 | 1, 1, 3, 1, 1, 2, 3 |
+
+Median launch to PNG took 4634 ms versus 2892 ms. Observed median
+instructions were 29,658,866,403 versus 20,773,499,363 with maximum
+Vox / minimum Brave of 1.538. All content audits passed and browser
+exits were zero. Vox missed its reference by 62,776 pixels and Brave
+by 76,857 throughout. Driver and guard exited 1. No acceptance credit.
+
+Live GitHub executed LibJS generation 966 with 82 modules, zero
+native cache hits, no JSC context and no reported errors. It showed
+35 rows, 59 commit links, latest commit and README. Live check and
+guard exited zero. Screenshot smoke and guard exited 1 with 8/11
+passing. Inline-node, ordered-list and text-decorations differed by
+6106, 2345 and 9976 pixels. Local evidence including commands and
+receipts is in `docs/performance/github-libjs-20261215-2123.json`.
