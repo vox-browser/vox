@@ -426,19 +426,14 @@ fn collect_uncached_dom_visual_lines(box &Node, state &LayoutState) []dom.Visual
 	return result
 }
 
+const separate_attachment_queries = os.getenv('VOX_SEPARATE_ATTACHMENT_QUERIES') != ''
+const trace_attachment_queries = os.getenv('VOX_TRACE_ATTACHMENT_QUERIES') != ''
+
 fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, state ?&LayoutState,
 	parent_element ?&dom.Element, parent_user_select css.UserSelect, collect_text_chunks bool, mut workspace DOMLayoutAttachmentWorkspace,
 	retain_live_nodes bool, visual_lines_provider &dom.LayoutVisualLinesProvider) &dom.LayoutNode {
-	mut visibility := dom.CSSVisibility_.visible
-	mut content_visibility := dom.CSSContentVisibility_.visible
-	mut overflow_x := dom.CSSOverflow_.visible
 	box_dom_node := box.dom_node()
 	user_select := box.user_select_used_value_with_parent(box_dom_node, parent_element, parent_user_select)
-	if styled := box.as_node_with_style() {
-		visibility = visibility_to_dom_for_layout(styled.computed_values().visibility())
-		content_visibility = content_visibility_to_dom_for_layout(styled.computed_values().content_visibility())
-		overflow_x = overflow_to_dom_for_layout(styled.computed_values().overflow_x())
-	}
 	mut placeholder := unsafe { &dom.LayoutNode(nil) }
 	if retain_live_nodes && box.dom_layout_node_ != unsafe { nil }
 		&& box.dom_layout_node_.layout_handle == voidptr(box) {
@@ -468,26 +463,49 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 	placeholder.is_text_node_ = box.is_text_node()
 	placeholder.is_atomic_inline_ = box.is_atomic_inline()
 	placeholder.is_replaced_box_ = box.is_replaced_box()
-	placeholder.display_ = layout_node_display(box)
 	mut rare := dom.LayoutNodeRareData{
 		is_table_wrapper: box.is_table_wrapper()
 		pseudo_element_generator: box.pseudo_element_generator()
 		generated_for: dom_pseudo_element_for_layout_node(box.generated_for_pseudo_element())
 	}
 	placeholder.is_viewport_ = box.is_viewport()
-	placeholder.is_positioned_ = box.is_positioned()
-	placeholder.is_sticky_position_ = box.is_sticky_position()
-	placeholder.is_fixed_position_ = box.is_fixed_position()
-	placeholder.is_scroll_container_ = box.is_scroll_container()
+	// Project this attachment from one style read. Text nodes without a
+	// style have their own static, visible defaults, even under a fixed box.
+	placeholder.visibility_ = .visible
+	placeholder.content_visibility_ = .visible
+	placeholder.overflow_x_ = .visible
+	placeholder.is_scroll_container_ = placeholder.is_viewport_
+	if styled := box.as_node_with_style() {
+		computed := styled.computed_values()
+		placeholder.visibility_ = visibility_to_dom_for_layout(computed.visibility())
+		placeholder.content_visibility_ = content_visibility_to_dom_for_layout(computed.content_visibility())
+		x := computed.overflow_x()
+		placeholder.overflow_x_ = overflow_to_dom_for_layout(x)
+		placeholder.display_ = layout_node_display(computed.display())
+		if !separate_attachment_queries {
+			position := computed.position()
+			placeholder.is_positioned_ = position != .static_
+			placeholder.is_sticky_position_ = position == .sticky
+			placeholder.is_fixed_position_ = position == .fixed
+			placeholder.is_scroll_container_ = placeholder.is_viewport_
+				|| overflow_establishes_scroll_container(x, computed.overflow_y())
+			if trace_attachment_queries && placeholder.is_viewport_ {
+				eprintln('Vox attachment: shared style queries')
+			}
+		}
+	}
+	if separate_attachment_queries {
+		placeholder.is_positioned_ = box.is_positioned()
+		placeholder.is_sticky_position_ = box.is_sticky_position()
+		placeholder.is_fixed_position_ = box.is_fixed_position()
+		placeholder.is_scroll_container_ = box.is_scroll_container()
+	}
 	placeholder.establishes_fixed_positioning_containing_block_ = box.establishes_a_fixed_positioning_containing_block()
 	// Reuse the common containment and transform checks from the fixed case.
 	placeholder.establishes_absolute_positioning_containing_block_ =
 		placeholder.establishes_fixed_positioning_containing_block_ || (box.is_box()
 		&& (placeholder.is_viewport_ || placeholder.is_positioned_
 		|| box.computed_values().will_change().has_property(.position)))
-	placeholder.overflow_x_ = overflow_x
-	placeholder.visibility_ = visibility
-	placeholder.content_visibility_ = content_visibility
 	placeholder.user_select_none_ = user_select == .none_
 	placeholder.white_space_collapse_is_not_collapse_ = box.computed_values().white_space_collapse() != .collapse
 	placeholder.layout_handle = voidptr(box)
@@ -709,7 +727,7 @@ fn materialize_dom_paintables(box &Node, state &LayoutState, mut placeholder dom
 			paintable_box.is_box = true
 			paintable_box.visible = placeholder.visibility_ == .visible
 				&& placeholder.content_visibility_ != .hidden
-			paintable_box.scrollable = box.is_scroll_container()
+			paintable_box.scrollable = if separate_attachment_queries { box.is_scroll_container() } else { placeholder.is_scroll_container_ }
 			paintable_box.stacking_context = box.establishes_stacking_context()
 			if styled := box.as_node_with_style() {
 				if used := state.try_get(styled) {
@@ -980,9 +998,7 @@ fn dom_pseudo_element_for_layout_node(pseudo_element ?css.PseudoElement) ?dom.Ps
 
 // The layout node's computed display as the DOM-side CSSDisplay_ (mirrored from CSS::Display, like the
 // css computed-properties bridge). Anonymous boxes (no NodeWithStyle) get the empty default.
-fn layout_node_display(box &Node) dom.CSSDisplay_ {
-	node_with_style := box.as_node_with_style() or { return dom.CSSDisplay_{} }
-	display := node_with_style.computed_values().display()
+fn layout_node_display(display css.Display) dom.CSSDisplay_ {
 	return dom.CSSDisplay_{
 		is_none_: display.is_none()
 		is_list_item_: display.is_list_item()

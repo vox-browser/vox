@@ -240,3 +240,32 @@ fn test_live_dom_geometry_reflow_keeps_published_paint_glyph_and_used_value_snap
  assert commands.filter(it.kind == 'draw_text').len == text_commands.len
  assert previous.paint_commands().filter(it.kind == 'draw_text').len == text_commands.len
 }
+
+fn test_attachment_projects_position_and_scroll_flags_without_inheriting_them_on_text() {
+	mut document := html.parse_document('<!doctype html><div id="fixed" style="position:fixed;overflow:hidden;width:80px;height:24px">hello</div><div id="sticky" style="position:sticky;overflow:clip">sticky</div><div id="relative" style="position:relative;overflow-y:auto">relative</div>')
+	defer { document.finalize() }
+	root := build_layout_tree(document) or { panic('tree') }
+	prepared := prepare_dom_layout_attachment(root)
+	assert prepared.root.is_scroll_container_
+	document.set_layout_viewport(&dom.LayoutViewport{ root_node: prepared.root })
+	mut state := LayoutState.new()
+	layout_viewport(mut state, root.as_viewport() or { panic('viewport') }, 320, 200)
+	committed := commit_dom_layout_attachment(root, state, prepared)
+	assert committed.is_scroll_container_
+	for id in ['fixed', 'sticky', 'relative'] {
+		element := document.get_element_by_id(id) or { panic(id) }
+		mirror := element.as_node().layout_node() or { panic(id) }
+		assert mirror.is_positioned_
+		assert mirror.is_fixed_position_ == (id == 'fixed')
+		assert mirror.is_sticky_position_ == (id == 'sticky')
+		assert mirror.is_scroll_container_ == (id != 'sticky')
+		paintable := element.as_node().unsafe_paintable_box() or { panic(id) }
+		assert paintable.scrollable == mirror.is_scroll_container_
+		text := element.as_node().first_child() or { panic(id) }
+		child := text.layout_node() or { panic(id) }
+		assert !child.is_positioned_
+		assert !child.is_fixed_position_
+		assert !child.is_sticky_position_
+		assert !child.is_scroll_container_
+	}
+}
