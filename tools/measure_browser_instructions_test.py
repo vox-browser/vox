@@ -296,12 +296,15 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                          width=1024, height=768, scale=1)
             methods = []
             readiness = []
+            deadlines = []
             class Client:
                 sock = Mock()
                 def call(self, method, params=None):
                     methods.append(method)
                     if method == 'Runtime.evaluate':
                         expression = params['expression']
+                        if 'bodyClass:document.body' in expression:
+                            deadlines.append(self.capture_deadline)
                         if audit_timeout and 'bodyClass:document.body' in expression:
                             raise TimeoutError('audit timeout')
                         if 'document.fonts.ready' in expression:
@@ -316,6 +319,7 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                                 captureReady=len(readiness) > 1))}}
                         return {'result': {'value': json.dumps(state)}}
                     if method == 'Page.captureScreenshot':
+                        deadlines.append(self.capture_deadline)
                         if capture_timeout:
                             raise TimeoutError('capture timeout')
                         return {'data': base64.b64encode(b'PNG payload').decode()}
@@ -375,6 +379,10 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                     saved = json.loads(prefix.with_suffix('.failure.json').read_text())
                     self.assertFalse(saved['valid'])
                     self.assertIn('audit timeout', saved['audit_error'])
+                    self.assertIsNotNone(deadlines[0])
+                    self.assertEqual(deadlines, [deadlines[0]] * 2)
+                    self.assertIsNone(client.capture_deadline)
+                    client.sock.settimeout.assert_called_with(client.sock.gettimeout.return_value)
                     self.assertEqual(saved['instructions'], 1000)
                     self.assertEqual(saved['exit'], -15)
                     self.assertEqual(Path(saved['screenshot']).read_bytes(), b'PNG payload')
@@ -389,6 +397,9 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                     client.sock.close.assert_called_once()
                     return
                 result = measurement.run_chrome(args, Path(directory) / 'capture', None)
+                self.assertIsNotNone(deadlines[0])
+                self.assertEqual(deadlines, [deadlines[0]] * 2)
+                self.assertIsNone(client.capture_deadline)
             if direct:
                 capture_methods = methods[:methods.index('Page.stopLoading')]
                 self.assertNotIn('Page.navigate', capture_methods)

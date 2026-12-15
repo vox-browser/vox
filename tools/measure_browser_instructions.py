@@ -157,7 +157,7 @@ class CDP:
             if self.capture_deadline is not None:
                 remaining = self.capture_deadline - time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError("Chrome screenshot watchdog expired")
+                    raise TimeoutError("Chrome capture or audit watchdog expired")
                 self.sock.settimeout(remaining)
             chunk = self.sock.recv(max(4096, count - len(self.pending)))
             if not chunk:
@@ -715,7 +715,11 @@ def run_chrome(args, prefix, api, client_factory=None):
                         report["navigation_to_screenshot"] = navigation_report
                         report["navigation_to_capture_observed_ms"] = (endpoint_at - navigation_at) * 1000
                     try:
-                        # Asset auditing happens after the instruction boundary.
+                        # Keep the frozen PNG endpoint. Audit reads share the
+                        # remaining launch budget, including fragmented replies.
+                        client.capture_deadline = deadline
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("Chrome audit watchdog expired")
                         audited = client.call("Runtime.evaluate", {"expression": r'''JSON.stringify({
                             title:document.title,url:location.href,ready:document.readyState,
                             textLength:document.body?.innerText.length||0,sprites:document.querySelectorAll('.sprite').length,
@@ -730,11 +734,16 @@ def run_chrome(args, prefix, api, client_factory=None):
                         document_audit = json.loads(audited["result"]["value"])
                         if version is None:
                             version = client.call("Browser.getVersion")
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("Chrome audit arrived after watchdog")
                     except (OSError, EOFError, RuntimeError, ValueError, KeyError, TypeError) as error:
                         # The PNG and counters are already frozen. Keep them for
                         # diagnostics even when the subsequent CDP audit fails.
                         audit_failure = dict(report, audit_error=repr(error))
                         raise
+                    finally:
+                        client.capture_deadline = None
+                        client.sock.settimeout(prior_timeout)
                     report.update(document_audit=document_audit, version=version)
                     screenshot.write_bytes(base64.b64decode(data))
                     finish_chrome_capture(client, process, report, prefix)
