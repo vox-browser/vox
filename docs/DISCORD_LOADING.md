@@ -3959,3 +3959,77 @@ runtime guards passed resources/resource_discovery_test.v on both
 paths and after restoration. With temporary Pillow 13.0.0 and tools on
 PYTHONPATH, `python3.11 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py`
 passed 323 tests before profiler changes and 324 after. All exited zero.
+
+## Single class selector construction, December 15 (withdrawn)
+
+Experiment `e96853a20` built a one-class selector directly after
+validation. VOX_RETAIN_CLASS_SELECTOR_BUILDER=1 kept the normal
+compound builder. Separate VOX_TRACE_CLASS_SELECTOR_BUILDER launches
+reported 16,370 and 16,190 direct constructions and zero for controls.
+These include all selector inputs, not just author stylesheet rules.
+
+Parallel production C, verified dirty HEAD `e96853a20`, executable
+`1d2582f077c81e8514d75e4f49958d8def96565fbf691c0d1c97c8bd255555d4`,
+build inputs `8703a8e676b5cd30828ab40e163c88015ad96ab78f8ba94a7dcb05be8c386b6c`.
+Libraries, Chrome, chat and assets matched the preceding comparison.
+Guarded tools/measure_discord_chat.py captures held a shared bundle
+lease and verified identities before and after every launch.
+
+| Instrumented order | CSS parsing instructions | Process instructions through PNG encoding |
+| --- | ---: | ---: |
+| A builder | 1990913671 | 9450289656 |
+| A direct | 1978519273 | 9519437136 |
+| A direct | 1986198509 | 9475087224 |
+| A builder | 1952250940 | 9492089139 |
+| A builder | 1974036718 | 9394610438 |
+| A direct | 2011910228 | 9395396774 |
+| A direct | 1976061748 | 9296435883 |
+| A builder | 1988689070 | 9377370635 |
+| B direct | 2007165852 | 9369191648 |
+| B builder | 1982246286 | 9437692114 |
+| B builder | 1993400912 | 9396977526 |
+| B direct | 2011266826 | 9460196966 |
+| B direct | 2058926244 | 9401100925 |
+| B builder | 1983005844 | 9390136745 |
+| B builder | 1933620867 | 9426685487 |
+| B direct | 2019875041 | 9374119803 |
+
+All profiles recorded 728 CSS parsing calls. Inclusive process counts
+during parsing rose in 6/8 pairs, by a paired median 29,433,567.5
+instructions. They include concurrent work. Whole-process counts
+through encoding fell in 4/8 pairs.
+
+Fresh launch through PNG modification, private profiles, OS caches
+retained, offline loopback SOCKS, JavaScript disabled, 1280×800 at 1×.
+A alternated starting with builder and Vox. B reversed both orders.
+
+| Unprofiled launch | Milliseconds in run order | Median |
+| --- | --- | ---: |
+| A builder | 1087, 1269, 1184, 1422, 1252, 1428, 1327, 1587, 1492, 1407, 1447, 1252 | 1367 |
+| A direct | 1144, 1311, 1275, 1225, 1256, 1211, 1150, 1175, 1329, 1420, 1359, 1234 | 1245 |
+| A Vox | 1337, 1383, 1241, 1282, 1355, 1245, 1196, 1188 | 1263.5 |
+| A Chrome | 1692, 1189, 1067, 1289, 1309, 1304, 1062, 1099 | 1239 |
+| B builder | 1710, 1754, 1548, 1318, 1471, 1352, 1188, 1294, 1470, 1364, 1255, 1293 | 1358 |
+| B direct | 1962, 1672, 1549, 1157, 1342, 1430, 1406, 1337, 1262, 1280, 1255, 1769 | 1374 |
+| B Vox | 1455, 1228, 2231, 1915, 1252, 1286, 1273, 1356 | 1321 |
+| B Chrome | 1393, 1071, 1293, 1067, 1102, 1090, 1156, 1286 | 1129 |
+
+Direct won 12/24 and tied once. Paired savings were 9 ms median
+and 27.54 ms mean, worst regression 476 ms. One-minute load ranged
+from 23.82 to 36.78 in A and 49.07 to 61.02 in B on 18 CPUs.
+Contention, the order reversal and mixed instruction results leave
+the launch gain unresolved. Chrome for Testing 159.0.8154.6 won 13/16
+against experimental Vox, pooled medians 1172.5 vs 1284 ms and median
+paired lead 125.5 ms. Chrome counted 723 sheets and 20 message bodies
+throughout with four PNG hashes in A and five in B. All 84 Vox document
+crops matched the previous RGBA baseline. Browsers, drivers and guards
+exited zero. Timings precede restoration.
+
+Restored the original builder in `8d3ad0fce` and kept the case,
+specificity and input buffer lifetime regression. The first test build
+failed because V 837e39b lacked bytes.fill. After replacing that call
+with a loop, guarded `v -memory-limit 10G -enable-globals css/simple_selector_construction_test.v`
+passed in default GC and with `-gc none` on the experiment and in
+default GC after restoration. With temporary Pillow 13.0.0 and tools
+on PYTHONPATH, `python3.11 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py`
+passed all 324 tests. Final tests and guards exited zero.
