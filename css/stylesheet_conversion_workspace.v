@@ -1,6 +1,7 @@
 module css
 
 import processmetrics
+import strconv
 
 import platform
 import os
@@ -320,6 +321,10 @@ const trace_var_tokens = os.getenv('VOX_TRACE_VAR_TOKENS') == '1'
 // Only unescaped ASCII names have the same byte and column offsets here.
 // Preserve all three source spans for CSSOM and the later owned export.
 fn plain_var_components(text string) ?[]ComponentValue {
+	return [plain_var_component_at(text, 0)?]
+}
+
+fn plain_var_component_at(text string, column uint) ?ComponentValue {
 	if text.len < 8 || text.len > 256 || !text.starts_with('var(--') || text[text.len - 1] != `)` {
 		return none
 	}
@@ -332,16 +337,60 @@ fn plain_var_components(text string) ?[]ComponentValue {
 	mut opening := Token.create_function('var', 'var(')
 	mut argument := Token.create_ident(name, name)
 	mut closing := Token.create(.close_paren, ')')
-	start := TokenPosition{column: 4}
-	stop := TokenPosition{column: uint(end)}
-	opening.set_position_range(TokenPosition{}, start)
+	start := TokenPosition{column: column + 4}
+	stop := TokenPosition{column: column + uint(end)}
+	opening.set_position_range(TokenPosition{column: column}, start)
 	argument.set_position_range(start, stop)
-	closing.set_position_range(stop, TokenPosition{column: uint(text.len)})
+	closing.set_position_range(stop, TokenPosition{column: column + uint(text.len)})
 	if trace_var_tokens { eprintln('Vox direct var tokens') }
-	return [ComponentValue.from_function(Function{
+	return ComponentValue.from_function(Function{
 		name: 'var'
 		name_token: opening
 		value: [ComponentValue.from_token(argument)]
+		end_token: closing
+	})
+}
+
+const tokenize_variable_colors = os.getenv('VOX_TOKENIZE_VARIABLE_COLORS') == '1'
+const trace_variable_colors = os.getenv('VOX_TRACE_VARIABLE_COLORS') == '1'
+
+// Preserve the unresolved token tree. Substitution and color validation
+// still run in the consuming property, where the variable is known.
+fn variable_color_components(text string) ?[]ComponentValue {
+	if text.len < 15 || text.len > 256 || text[text.len - 1] != `)`
+		|| !(text.starts_with('hsl(var(--') || text.starts_with('rgb(var(--')) {
+		return none
+	}
+	slash := text.index_u8(`/`)
+	if slash < 12 { return none }
+	end := text.len - 1
+	alpha := text[slash + 1..end]
+	number := if alpha == '0' || alpha == '1' {
+		Number.with_type(.integer, if alpha == '1' { 1.0 } else { 0.0 })
+	} else {
+		// Restrict this shortcut to unsigned decimal fractions. Signs,
+		// exponents, percentages and other token forms use the tokenizer.
+		if alpha.len < 3 || alpha.len > 11 || !alpha.starts_with('0.') { return none }
+		for i in 2 .. alpha.len {
+			if alpha[i] < `0` || alpha[i] > `9` { return none }
+		}
+		Number.with_type(.number, strconv.atof64(alpha) or { return none })
+	}
+	variable := plain_var_component_at(text[4..slash], 4)?
+	name := text[..3]
+	mut opening := Token.create_function(name, text[..4])
+	mut separator := Token.create_delim(`/`, '/')
+	mut opacity := Token.create_number(number, alpha)
+	mut closing := Token.create(.close_paren, ')')
+	opening.set_position_range(TokenPosition{}, TokenPosition{column: 4})
+	separator.set_position_range(TokenPosition{column: uint(slash)}, TokenPosition{column: uint(slash + 1)})
+	opacity.set_position_range(TokenPosition{column: uint(slash + 1)}, TokenPosition{column: uint(end)})
+	closing.set_position_range(TokenPosition{column: uint(end)}, TokenPosition{column: uint(text.len)})
+	if trace_variable_colors { eprintln('Vox CSS: direct variable color') }
+	return [ComponentValue.from_function(Function{
+		name: name
+		name_token: opening
+		value: [variable, ComponentValue.from_token(separator), ComponentValue.from_token(opacity)]
 		end_token: closing
 	})]
 }
@@ -349,6 +398,9 @@ fn plain_var_components(text string) ?[]ComponentValue {
 fn (mut buffer DeferredCustomTokens) parse(text string) []ComponentValue {
 	if !tokenize_plain_var_references {
 		if values := plain_var_components(text) { return values }
+		if !tokenize_variable_colors {
+			if values := variable_color_components(text) { return values }
+		}
 	}
 	if text.len > 256 || !css_input_is_ascii(text) || css_input_needs_filtering(text) {
 		return parse_component_values_for_value_logic(text)

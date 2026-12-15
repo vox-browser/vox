@@ -113,7 +113,7 @@ fn test_deferred_custom_index_matches_whole_spellings_and_keeps_declaration_indi
 }
 
 fn test_repeated_custom_spellings_export_independent_values_and_priorities() {
-	for spelling in ['calc(var(--x, 2px) + 1px)', 'var(--theme-text)'] {
+	for spelling in ['calc(var(--x, 2px) + 1px)', 'var(--theme-text)', 'hsl(var(--tone)/0.25)'] {
 		check_repeated_custom_spelling(spelling)
 	}
 }
@@ -157,6 +157,29 @@ fn test_plain_var_components_match_tokenizer_spelling_and_positions() {
 		'var( --x)', 'var(--x/**/)', 'var(--é)', r'var(--\41 b)', 'var(--x) var(--y)',
 		'var(--x\x00y)', 'var(--' + 'a'.repeat(250) + ')'] {
 		assert plain_var_components(text) == none
+		values := buffer.parse(text)
+		expected := parse_component_values_for_value_logic(text)
+		assert values.len == expected.len
+		for i, value in expected { assert_borrowed_spelling_components_equal(values[i], value) }
+	}
+}
+
+fn test_variable_color_components_preserve_nested_spans_and_numeric_types() {
+	mut buffer := DeferredCustomTokens{}
+	for text in ['hsl(var(--x)/1)', 'rgb(var(--RED_2)/0)', 'hsl(var(--hsl)/0.125)',
+		'rgb(var(--3)/0.90)', 'hsl(var(--tone)/0.123456789)'] {
+		expected := parse_component_values_for_value_logic(text)
+		values := variable_color_components(text) or { panic(text) }
+		assert values.len == 1 && expected.len == 1
+		assert_borrowed_spelling_components_equal(values[0], expected[0])
+		owned := own_stylesheet_components(buffer.parse(text))
+		assert_borrowed_spelling_components_equal(owned[0], expected[0])
+	}
+	for text in ['hsl(var(--x)/)', 'hsl(var(--x)/0.)', 'rgb(var(--x)/.5)',
+		'hsl(var(--x)/1e2)', 'rgb(var(--x)/20%)', 'hsl(var(--x, red)/1)',
+		'hsl(var(--x) /1)', 'hsl(var(--é)/1)', r'rgb(var(--\41)/1)',
+		'hsl(var(--x)/0.3/**/)', 'hsl(var(--x)/0.2) extra', 'rgb(var(--x)/0.1/2)'] {
+		assert variable_color_components(text) == none
 		values := buffer.parse(text)
 		expected := parse_component_values_for_value_logic(text)
 		assert values.len == expected.len
