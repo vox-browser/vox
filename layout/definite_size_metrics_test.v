@@ -100,3 +100,18 @@ fn test_relative_definite_sizes_keep_live_viewport_and_indefinite_percentage_rul
 		assert definite_metrics_resolve(node, size, none, true) == none
 	}
 }
+
+fn test_definite_border_box_padding_tracks_width_on_both_axes() {
+	node := definite_metrics_node('box-sizing:border-box;padding:5% 2px 3px 10%;border:1px solid')
+	mut document := node.document()
+	defer { document.finalize() }
+	mut containing := &UsedValues{}
+	containing.set_content_height(CSSPixels.new(500))
+	containing.set_has_definite_height(true)
+	size := css.Size.make_px(CSSPixels.new(100))
+	for basis in [200, 400, 0] {
+		containing.set_content_width(CSSPixels.new(basis))
+		assert definite_metrics_resolve(node, size, containing, true)? == CSSPixels.new(96 - basis / 10)
+		assert definite_metrics_resolve(node, size, containing, false)? == CSSPixels.new(95 - basis / 20)
+	}
+}

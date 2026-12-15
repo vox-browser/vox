@@ -517,11 +517,29 @@ fn (mut u UsedValues) set_node(node &NodeWithStyle, containing_block_used_values
 
 // Size resolves its actual payload, which can differ from its public tag.
 // A missing payload and absolute/percentage leaves never read node metrics.
-fn definite_size_needs_node_metrics(size css.Size) bool {
-	if value := size.length_percentage_ {
+fn definite_size_needs_node_metrics(payload ?css.LengthPercentage) bool {
+	if value := payload {
 		return !value.is_percentage() && !(value.is_length() && value.length().is_absolute())
 	}
 	return false
+}
+
+const typed_definite_padding = os.getenv('VOX_TYPED_DEFINITE_PADDING') != '0'
+const trace_definite_padding = os.getenv('VOX_TRACE_DEFINITE_PADDING') == '1'
+
+// Keep percentages unresolved until the containing block width is known,
+// including for the vertical edges. Only the computed inputs are shared.
+fn definite_padding(values &css.ComputedValues, width bool) (css.LengthPercentageOrAuto, css.LengthPercentageOrAuto) {
+	if !typed_definite_padding {
+		start := values.size_value(if width { .padding_left } else { .padding_top })
+		end := values.size_value(if width { .padding_right } else { .padding_bottom })
+		return css.LengthPercentageOrAuto{length_percentage_: start.length_percentage_},
+			css.LengthPercentageOrAuto{length_percentage_: end.length_percentage_}
+	}
+	if trace_definite_padding { eprintln('VOX_TYPED_PADDING width=${width}') }
+	padding := values.padding()
+	if width { return padding.left(), padding.right() }
+	return padding.top(), padding.bottom()
 }
 
 fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, size css.Size, containing_block_used_values ?&UsedValues, width bool, used_values &UsedValues) ?CSSPixels {
@@ -564,13 +582,16 @@ fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, 
 	if size.contains_percentage() && !containing_block_has_definite_size {
 		return none
 	}
-	mut needs_metrics := definite_size_needs_node_metrics(size)
-	if !needs_metrics && computed.box_sizing() != .content_box {
-		start_padding := computed.size_value(if width { .padding_left } else { .padding_top })
-		end_padding := computed.size_value(if width { .padding_right } else { .padding_bottom })
-		needs_metrics = definite_size_needs_node_metrics(start_padding)
-			|| definite_size_needs_node_metrics(end_padding)
+	values := node.computed_values()
+	border_box := values.box_sizing() != .content_box
+	mut start_padding := css.LengthPercentageOrAuto.make_auto()
+	mut end_padding := css.LengthPercentageOrAuto.make_auto()
+	if border_box {
+		start_padding, end_padding = definite_padding(values, width)
 	}
+	needs_metrics := definite_size_needs_node_metrics(size.length_percentage_)
+		|| (border_box && (definite_size_needs_node_metrics(start_padding.length_percentage_)
+			|| definite_size_needs_node_metrics(end_padding.length_percentage_)))
 	mut context := css.LengthResolutionContext{}
 	if needs_metrics {
 		context = css.LengthResolutionContext.for_document(node.document())
@@ -587,50 +608,27 @@ fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, 
 	} else {
 		CSSPixels.new(0)
 	}
-	resolved := if size.is_calculated() {
+	// Synthetic sizes can have an absent or differently tagged payload.
+	// Only dereference a calculation when the payload actually holds one.
+	resolved := if size.is_calculated() && size.length_percentage_ != none
+		&& size.length_percentage().is_calculated() {
 		length := size.calculated().resolve_length(css.CalculationResolutionContext{
 			percentage_basis:css.Length.make_css_px(reference_value)
 			length_resolution_context:context
 		}) or { return none }
 		css_px(length.to_px_without_rounding(context))
 	} else { size.to_px(context, reference_value) }
-	return clamp_to_max_dimension_value(adjust_size_for_box_sizing(computed, size, resolved, width, containing_block_used_values, context))
-}
-
-fn adjust_size_for_box_sizing(computed &css.ComputedProperties, computed_size css.Size, unadjusted CSSPixels, width bool, containing_block_used_values ?&UsedValues, context css.LengthResolutionContext) CSSPixels {
-	if computed.box_sizing() == .content_box || computed_size.is_auto() {
-		return unadjusted
-	}
-	containing_block_width := if containing_block := containing_block_used_values {
+	if !border_box { return clamp_to_max_dimension_value(resolved) }
+	basis := if containing_block := containing_block_used_values {
 		containing_block.content_width()
 	} else {
 		CSSPixels.new(0)
 	}
-	mut border_and_padding := CSSPixels.new(0)
-	if width {
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .border_left_width, containing_block_width, context, true))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .padding_left, containing_block_width, context, false))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .border_right_width, containing_block_width, context, true))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .padding_right, containing_block_width, context, false))
-	} else {
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .border_top_width, containing_block_width, context, true))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .padding_top, containing_block_width, context, false))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .border_bottom_width, containing_block_width, context, true))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .padding_bottom, containing_block_width, context, false))
-	}
-	return unadjusted.minus(border_and_padding)
-}
-
-fn resolve_computed_edge(computed &css.ComputedProperties, property_id css.PropertyID, containing_block_width CSSPixels, context css.LengthResolutionContext, is_border bool) CSSPixels {
-	if is_border {
-		values := unsafe { &css.ComputedValues(computed) }
-		return values.border_data(property_id).width
-	}
-	size := computed.size_value(property_id)
-	if !size.is_length() && !size.is_percentage() && !size.is_calculated() {
-		return CSSPixels.new(0)
-	}
-	return size.to_px(context, containing_block_width)
+	start_border := values.border_data(if width { .border_left_width } else { .border_top_width })
+	end_border := values.border_data(if width { .border_right_width } else { .border_bottom_width })
+	edges := start_border.width.plus(start_padding.to_px_or_zero(context, basis))
+		.plus(end_border.width).plus(end_padding.to_px_or_zero(context, basis))
+	return clamp_to_max_dimension_value(resolved.minus(edges))
 }
 
 // --- Content size ---
