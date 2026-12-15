@@ -27,6 +27,17 @@ const jsc_heap_policy_overrides = [
 // same on the main thread. Code that stays hot still reaches FTL.
 const browser_ftl_warm_up_threshold = '1000000'
 
+// Many page-load functions become hot briefly. Give the baseline code
+// more time to run before compiling an optimized version. These three
+// DFG thresholds form one policy, so leave the whole group alone if the
+// caller tunes any member.
+const browser_dfg_warm_up_threshold = '10000'
+const jsc_dfg_thresholds = [
+	'JSC_thresholdForOptimizeAfterWarmUp',
+	'JSC_thresholdForOptimizeAfterLongWarmUp',
+	'JSC_thresholdForOptimizeSoon',
+]
+
 fn configure_browser_javascript_startup() {
 	$if macos {
 		if os.getenv_opt('JSC_thresholdForJITAfterWarmUp') == none {
@@ -34,6 +45,12 @@ fn configure_browser_javascript_startup() {
 		}
 		if os.getenv_opt('JSC_thresholdForFTLOptimizeAfterWarmUp') == none {
 			os.setenv('JSC_thresholdForFTLOptimizeAfterWarmUp', browser_ftl_warm_up_threshold, false)
+		}
+		for option in jsc_dfg_thresholds {
+			if os.getenv_opt(option) != none { return }
+		}
+		for option in jsc_dfg_thresholds {
+			os.setenv(option, browser_dfg_warm_up_threshold, false)
 		}
 	}
 }
