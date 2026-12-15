@@ -5594,6 +5594,7 @@ pub mut:
 	media_element_inserted_hook_                   ?MediaElementInsertedHook
 	layout_engine_handle_                         voidptr = unsafe { nil }
 	may_have_position_try_layout_state_            bool
+	may_have_first_letter_                         bool
 	// Rendering-update generations that tell the CSS animation sampler when
 	// none of its retained sample storage can be reached any longer (see
 	// css/animation_samples.v). Layout publishes the scene numbers.

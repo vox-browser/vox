@@ -3161,6 +3161,9 @@ pub fn (mut n Node) set_document(document &Document) {
 	if element := n.as_element() {
 		mut mutable_element := unsafe { &Element(element) }
 		mutable_element.doc_ = document
+		if element.get_pseudo_element(int(PseudoElement.first_letter)) != none {
+			note_first_letter_record(document)
+		}
 	}
 	if node_needs_style_update {
 		// NOTE: We unset and reset the "needs style update" flag here.
@@ -3500,10 +3503,17 @@ pub fn (mut n Node) set_needs_layout_tree_update(value bool, reason SetNeedsLayo
 	}
 }
 
+const repeat_first_letter_walk = os.getenv('VOX_REPEAT_FIRST_LETTER_WALK') == '1'
+const trace_first_letter_walk = os.getenv('VOX_TRACE_FIRST_LETTER_WALK') == '1'
+
 // DOM/Node.cpp: a generated first-letter owned by an ancestor may live inside
 // this node's layout subtree even when its DOM style owner lies outside it.
 pub fn (n &Node) first_letter_owner_for_layout_subtree_from(inclusive_ancestor &Node) ?&Element {
 	layout_root := n.unsafe_layout_node() or { return none }
+	document := inclusive_ancestor.document()
+	skip := !repeat_first_letter_walk && document != unsafe { nil } && !document.may_have_first_letter_
+	if trace_first_letter_walk { eprintln('VOX_FIRST_LETTER_WALK skipped=${skip}') }
+	if skip { return none }
 	mut ancestor := ?&Node(inclusive_ancestor)
 	for ancestor != none {
 		current := ancestor or { break }

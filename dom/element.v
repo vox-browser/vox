@@ -2766,6 +2766,15 @@ pub fn (e &Element) get_pseudo_element(typ int) ?&PseudoElement_ {
 	return unsafe { e.rare_data_.pseudo_element_data[typ] }
 }
 
+// Keep this conservative across style removal and layout box replacement.
+// A styled first letter can require invalidation before it has a layout box.
+fn note_first_letter_record(document &Document) {
+	if document != unsafe { nil } {
+		mut owner := unsafe { &Document(document) }
+		owner.may_have_first_letter_ = true
+	}
+}
+
 fn (mut e Element) ensure_pseudo_element(typ int) &PseudoElement_ {
 	mut data := e.ensure_rare_data()
 	if existing := data.pseudo_element_data[typ] {
@@ -2773,6 +2782,9 @@ fn (mut e Element) ensure_pseudo_element(typ int) &PseudoElement_ {
 	}
 	pe := &PseudoElement_{}
 	data.pseudo_element_data[typ] = pe
+	if typ == int(PseudoElement.first_letter) {
+		note_first_letter_record(e.document())
+	}
 	return pe
 }
 
