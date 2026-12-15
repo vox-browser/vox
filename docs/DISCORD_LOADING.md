@@ -4254,3 +4254,70 @@ and a job-local output built the 15 tests. Separate 3 GiB runs passed
 both modes. With tools and temporary Pillow on PYTHONPATH, python3.11
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
 passed all 324 tests. Checks and guards exited zero.
+
+## CSS selector bucket append, December 15 (withdrawn)
+
+A first style pass visited 2,954 elements. The main-thread trace attributed
+about 446 million instructions to building rule caches. Tested direct map
+array append in `313a1e1cb`. Production V treats pointer-array map access
+warnings as errors. After failed builds, `778cd8971` scoped unsafe to the
+append. An intervening compile was superseded. Restored explicit writes
+in `69f037849` after the results below and kept the growth, identity,
+ordering and delete/reinsert test.
+
+Parallel receipt `20261215-071757-bd9bc116`, dirty verified head
+`778cd8971`, inputs
+`0828fe14e859f24002eaf7f16bcb573b287161c2cec4b9537d1a8da0855db724`,
+Vox `40a87c9154f8cd75171fda814c9e25758409b0663558d78e6593cfbd8e925aba`.
+Libraries, Chrome, export, HTML and crop hashes match the oversized
+cache copy section. Guarded calls to tools/measure_discord_chat.py
+prepare, identity and capture with the bundle lease and hashes checked
+around each capture. Same offline SOCKS sink, fresh profiles and
+caches, OS caches retained, 1280×800 document and JavaScript disabled.
+VOX_RETAIN_RULE_BUCKET_WRITEBACK=1 selected control. Separate diagnostics
+counted 515 attribute/tag bucket inserts in each mode per cohort.
+Alternating pairs started with control against direct and direct against
+Chrome in A. B reversed both. Profiles used VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1.
+Each measured 12 rule cache intervals. Launch times exclude these runs.
+
+| Cohort and metric | Observations in launch order per mode | Median |
+| --- | --- | ---: |
+| A control cache instructions | 450584523, 448461974, 452595771, 451289887 | 450937205.0 |
+| A direct cache instructions | 451825074, 452063983, 450231018, 451019796 | 451422435.0 |
+| A control append test ms | 2178, 2136, 1760, 1585, 2029, 1770, 1630, 1491, 1655, 1807, 1535, 1792 | 1765.0 |
+| A direct append test ms | 1991, 2186, 1720, 1543, 1838, 1647, 1678, 1639, 1613, 1635, 1561, 1782 | 1662.5 |
+| A direct browser test ms | 1400, 1602, 1820, 1559, 1814, 1610, 1507, 1827 | 1606.0 |
+| A chrome browser test ms | 2134, 1470, 1453, 1706, 1413, 1469, 1482, 1307 | 1469.5 |
+| B control cache instructions | 451327533, 450251354, 447746459, 449627729 | 449939541.5 |
+| B direct cache instructions | 446832562, 449896122, 451874236, 451396226 | 450646174.0 |
+| B control append test ms | 2275, 2445, 2383, 2498, 2534, 2432, 2603, 2385, 2378, 2261, 2342, 2527 | 2408.5 |
+| B direct append test ms | 1912, 2326, 2538, 2473, 2559, 2522, 2856, 2295, 2306, 2470, 2501, 2450 | 2471.5 |
+| B direct browser test ms | 2518, 2356, 2364, 2339, 2289, 2399, 2281, 2276 | 2347.5 |
+| B chrome browser test ms | 2123, 1557, 1402, 1574, 1537, 1750, 1495, 1535 | 1547.0 |
+
+Direct won 14/24 launch-through-PNG pairs, paired median saving 32.5 ms,
+worst regression 253 ms. B regressed by 63 ms comparing medians, and
+the instruction results were mixed. One-minute load ranged 102.98–142.40
+in A and 77.71–99.09 in B on 18 CPUs. No gain established. Chrome for
+Testing 159.0.8154.6 won 14/16 against experimental Vox, pooled medians
+1515 vs 2051.5 ms. Chrome counted 723 sheets and 20 message bodies with
+three PNG hashes per cohort. All 84 comparison Vox crops matched.
+Timings precede restoration. Browser, driver and guard exits were zero.
+
+Use `python3 tools/measure_discord_chat.py OUTPUT --profile-thread`
+under the guard with CHROME and PW configured as for the ordinary
+benchmark. This is one diagnostic Vox launch. The main_thread_inclusive_stages
+field reports main-thread instructions separately from inclusive_stages
+(process counters). Child intervals overlap parents. Instrumentation adds
+substantial overhead. The parser reproduced all 16 cache totals and a
+fresh CLI run on the same binary recorded 452,127,323 instructions over
+12 cache intervals with the same crop.
+
+Guarded V 837e39b with -memory-limit 10G -enable-globals passed
+css/cached_rule_bucket_lookup_test.v in default GC before the compiler fix.
+The production compiler with -prealloc -gc none and VOX_ARENA_POISON=1
+passed that test and css/lazy_rule_capacity_test.v before and after the
+fix and again after restoration. With temporary Pillow and tools on
+PYTHONPATH, python3.11 -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py passed 324 tests before and 325 after
+the profiling addition. Final tests and guards exited zero.
