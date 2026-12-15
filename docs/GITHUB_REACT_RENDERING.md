@@ -6965,3 +6965,93 @@ guard exited zero. Screenshot smoke and guard exited 1 with 8/11
 passing. Inline-node, ordered-list and text-decorations differed by
 6106, 2345 and 9976 pixels. Local evidence including commands and
 receipts is in `docs/performance/github-libjs-20261215-1958.json`.
+
+## 2026-12-15 — Definite border-box sizing
+
+`ad70e6201` tried typed padding. `e5780e991` removed that experiment
+and kept a single read of each padding edge for metric selection and
+size adjustment. Both axes still resolve percentages against containing
+width. The existing definite-size test initially panicked (exit 1)
+on a calculated tag with no calculation. Resolution now checks the
+payload before dereferencing it. A new test changes the percentage
+basis while keeping height fixed.
+
+Guarded V 0.5.3 `837e39b` builds used `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`
+for layout/definite_size_metrics_test.v and automatic_height_definiteness_test.v
+with default GC and `-gc none`. Both experiment settings passed all eight
+runs after the fix. All four simplified runs also passed. Build, test
+and guard exits were zero.
+
+### Rejected typed padding
+
+Production used 33 parallel C units with dirty head `ad70e6201`, input
+digest `0a0ec0b56c6523f5` and executable `63e1131b1548e691`. The trace
+counted 1926 horizontal and 2442 vertical typed reads. LibJS reached
+generations 1154 and 1143 with cold persistent caches, zero native hits
+and no JSC context. Three instrumented pairs measured 3058, 2873, 3263
+versus 2881, 3065, 3274 million exclusive flow layout instructions.
+Pass counts varied from 21 to 24, including embedded SVG documents.
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_TYPED_DEFINITE_PADDING=0`
+alternated fresh launches through hydrated PNG. All 14 matched the
+control image. Browser, diagnostic, driver and guard exits were zero.
+Load ranged from 112.9 to 141.3 on 18 CPUs.
+
+| Typed padding | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Typed | 5378, 5430, 5393, 3969, 4681, 4248, 4070 | 32680285380, 31262296968, 32104959832, 29661073340, 31240100994, 31142332685, 31047152912 |
+| Control | 5207, 5375, 5275, 4786, 4135, 4151, 4041 | 33119878751, 31462863783, 30924454953, 31221012264, 31079333607, 30961247300, 30598117724 |
+
+Typed padding won one elapsed pair and three instruction pairs.
+Median elapsed time fell from 4786 to 4681 ms, but median process CPU
+rose from 4868 to 4957 ms and median instructions from 31,079,333,607
+to 31,240,100,994. Both paths read each edge once. These trials cannot
+isolate the benefit of removing the duplicate read.
+
+### Brave comparisons
+
+Both guarded `tools/github_hydrated_render.py --vox-js-engine libjs
+--repeat 7 --timeout 180` cohorts alternated fresh launches with
+private profiles and HTTP caches, retaining OS caches. Pinned Brave
+`a60f555df42e93cd` and scripted replay `d420582bd13144bc` ran at
+1024×768, 1× with one second settle. Both include startup, window
+setup and PNG encoding. Vox includes audit and exit. Brave ends at
+CDP PNG receipt before audit and shutdown. Process-tree counts are
+observed lower bounds, missing some helpers and outside services.
+Concurrent compilation and variable host load limit timing comparisons.
+
+The rejected build took 4896 ms versus 3088 ms at median, with max
+Vox / min Brave instructions of 1.597 and load 129.7–152.7. Brave
+exited 2 on pairs 1–3 and 6 and zero otherwise.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4906, 4599, 4069, 4896, 4845, 5413, 5714 | 29782479808, 29043941808, 28646141957, 29946076575, 28977861962, 30281797547, 32212398525 | 0, 1, 1, 0, 0, 0, 0 |
+| Brave | 3088, 8657, 2792, 8277, 18482, 2954, 2984 | 21732724246, 21606795726, 20176859139, 21727382304, 21987138664, 21111727120, 21387956999 | 2, 2, 2, 1, 0, 1, 1 |
+
+The final 33-unit parallel production build used dirty head `e5780e991`,
+input digest `94581e7cad1d4f06` and executable `ba58e113c1652df7`.
+Load ranged from 97.8 to 183.4. Median launch to PNG took 5351 ms
+versus 3026 ms. Median instructions were 29,847,807,839 versus
+21,376,090,783 with a maximum Vox / minimum Brave ratio of 1.487.
+Every Brave exit was 2. Pair 6 includes the 60,274 ms Brave outlier.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4995, 5611, 5632, 4780, 5351, 5454, 4904 | 29086744859, 30063372196, 30162960194, 29263645968, 29847807839, 30861513704, 29571450161 | 0, 0, 1, 0, 1, 0, 1 |
+| Brave | 3308, 2908, 3026, 2995, 5470, 60274, 2904 | 21818409487, 20754421577, 21060056689, 21429971805, 21376090783, 21941748342, 21030438022 | 3, 2, 1, 1, 1, 2, 1 |
+
+All content audits passed and Vox exited zero throughout. Vox missed
+its reference by 62,776 pixels and Brave by 76,857 except 76,859 in
+the rejected build's second pair. Both drivers and guards exited 1.
+Neither cohort qualifies.
+
+Live GitHub reached LibJS generations 1036 and 1028 respectively with
+80 and 82 modules, no JSC context, no native cache hits and no reported
+errors. Both displayed 35 rows, latest commit and README with 59 and
+61 commit links. Live checks and guards exited zero. Both smoke runs
+and guards exited 1 with 8/11 passing. Inline-node, ordered-list and
+text-decorations differed by 6106, 2345 and 9976 pixels. Local commands,
+pins and receipts are in `docs/performance/github-libjs-20261215-2025.json`.
