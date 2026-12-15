@@ -4757,3 +4757,72 @@ serial readers using staged V, VOX_ARENA_POISON=1 and -memory-limit 10G
 with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Empty line buffers during intrinsic layout, December 15 (withdrawn)
+
+Experiment `c151f4014` kept the independent empty array initialized in
+each measurement slot when the source line array had zero capacity.
+Separate VOX_TRACE_EMPTY_MEASUREMENT_LINES=1 launches skipped 22,727
+clones in each order, zero with VOX_CLONE_EMPTY_MEASUREMENT_LINES=1.
+The original clone was restored after timing. Tests retain coverage for
+independent writes and reserved capacity across reused slots.
+
+Parallel production receipt `20261215-091816-903ea23d`, dirty verified
+head `a32e92cfc`, inputs
+`5a0702533174df60e3cdb8be62f5d8d0b39115d486228b8f2af21a6027a72be2`,
+Vox `a40a289d06791280a1ce327db715d838411df4e608f3b96bcf4d952b7e40ec49`.
+Libraries, Chrome, export, HTML and RGBA reference hashes match the
+oversized cache copy section. Guarded Python called prepare, identity
+and capture in tools/measure_discord_chat.py under the bundle lease
+and checked identity around every trial. Fresh processes, profiles and
+browser caches, retained OS caches, offline SOCKS sink, JavaScript off,
+1280×800 at 1×. A alternated starting with clone against skip and
+experimental Vox against Chrome. B reversed both. Launch through PNG
+write times exclude diagnostics and profiles. One-minute load on
+18 CPUs ranged 46.59–74.23 in A and 37.32–48.44 in B during timing.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A clone absolute instructions | 985171331, 985734022, 981332656, 982387343 | 983779337.0 |
+| A skip absolute instructions | 984901636, 983881430, 981116682, 979417182 | 982499056.0 |
+| A clone layout instructions | 1739911249, 1768602267, 1757772394, 1738218128 | 1748841821.5 |
+| A skip layout instructions | 1745211925, 1765556479, 1745048246, 1758794302 | 1752003113.5 |
+| A clone clone test ms | 2041, 1777, 1767, 1664, 1728, 2170, 1473, 1883, 1657, 1537, 1870, 1522 | 1747.5 |
+| A skip clone test ms | 1467, 1488, 1754, 1691, 2128, 2659, 1728, 1911, 1727, 1726, 1626, 1602 | 1726.5 |
+| A Chrome browser test ms | 1778, 1335, 1244, 1548, 1301, 1196, 1790, 1605 | 1441.5 |
+| A skip browser test ms | 1507, 1512, 1541, 1509, 1495, 1388, 1479, 1951 | 1508.0 |
+| B clone absolute instructions | 991221427, 988701559, 990338989, 989678997 | 990008993.0 |
+| B skip absolute instructions | 989405085, 985600695, 988312543, 985924963 | 987118753.0 |
+| B clone layout instructions | 1776363596, 1751910100, 1757297135, 1774981194 | 1766139164.5 |
+| B skip layout instructions | 1758574440, 1773857322, 1774023341, 1775353605 | 1773940331.5 |
+| B clone clone test ms | 2033, 1629, 1867, 1479, 1693, 1547, 1585, 1522, 1614, 1657, 1356, 1645 | 1621.5 |
+| B skip clone test ms | 1970, 1663, 1644, 1630, 1619, 1484, 1434, 1417, 1783, 1800, 1523, 1852 | 1637.0 |
+| B Chrome browser test ms | 1976, 1302, 1488, 1454, 1320, 1415, 1399, 1405 | 1410.0 |
+| B skip browser test ms | 1458, 1659, 2044, 1736, 1654, 1906, 1750, 1837 | 1743.0 |
+
+Main-thread instructions across ten absolute positioning intervals fell
+in 8/8 pairs, a 0.20% reduction in pooled medians. Inclusive document
+layout instructions rose in 5/8 pairs, with median up 0.26%. Skipping
+clones won 10/24 uninstrumented launches, median 1677 ms versus 1657 ms
+control. Paired changes ranged from 574 ms faster to 489 ms slower with
+a median regression of 31 ms. This offered no clear launch benefit.
+
+Chrome for Testing 159.0.8154.6 won 12/16 against the experiment, median
+1410 ms versus 1597.5 ms for Vox. Chrome counted 723 sheets and 20
+message bodies throughout, with five distinct PNGs in A and three in B.
+All 84 Vox document crops matched the Vox reference. Browser, driver
+and guard exits were zero. These measurements cover the saved chat.
+
+Guarded staged V used VOX_ARENA_POISON=1 and -memory-limit 10G
+-enable-globals -prealloc -gc none -d vox_js_heap -cc clang.
+measurement_arena passed on both paths. retained_line_buffers failed
+on both (exit 1) because the test assumed block-cache replay even when
+incremental layout restored the committed subtree. An initial check
+using the already-cleared traversal map also exited 1. `99850f6bf`
+checks both line and fragment pointers against the committed buffers
+for this incremental fixture and the block cache with
+VOX_DISABLE_INCREMENTAL_LAYOUT=1. Both configurations passed.
+Python 3.11 with tools and temporary Pillow on PYTHONPATH passed all
+325 tests via -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py.
+After restoration both V suites passed. Final test and guard exits were zero.
