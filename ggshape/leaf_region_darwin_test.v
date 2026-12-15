@@ -709,3 +709,36 @@ fn test_partial_border_on_wide_tile_matches_full_draw_with_translucent_backdrop(
 		}
 	}
 }
+
+fn test_partial_border_square_bottom_preserves_translucent_rows() {
+	for scale in [f32(1), 2] {
+		for msaa in [i32(0), 1] {
+			mut shape := C.VoxGraphiteShape{
+				matrix: [scale, 0, 0, 0, scale, 28 - 120 * scale, 0, 0, 1]!
+				rect: [f32(14) / scale, 0, 40 / scale, 120, 7, 7, 0, 0, 0, 0, 0, 0]!
+				fill: 8
+				border_widths: [f32(1), 0, 0, 1]!
+				anti_alias: 1
+				force_msaa: msaa
+				red: 151
+				green: 151
+				blue: 159
+				alpha: 31
+			}
+			if !wide_border_strips {
+				assert partial_border_transfer(leaf, &shape).width == 5 + int(scale)
+			}
+			mut whole := tile_backdrop()
+			assert draw(whole.data, tile_width, tile_height, tile_width * 4, 1, &shape) == 1
+			mut rows := leaf_rows(tile_backdrop())
+			assert draw_region(rows.data, leaf_pitch, leaf, 1, &shape) == 1
+			assert rows == leaf_rows(whole)
+			shape.border_widths[2] = 1
+			assert partial_border_transfer(leaf, &shape) == leaf
+			shape.border_widths[2] = 0
+			shape.rect[10] = 2
+			shape.rect[11] = 2
+			assert partial_border_transfer(leaf, &shape) == leaf
+		}
+	}
+}

@@ -70,6 +70,7 @@ fn draw_path_region_with_context(mut ctx canvas.GpuContext, pixels &u8, pitch i3
 }
 
 const retain_full_border_transfers = os.getenv('VOX_RETAIN_FULL_BORDER_TRANSFERS') == '1'
+const wide_border_strips = os.getenv('VOX_WIDE_BORDER_STRIPS') == '1'
 const trace_border_transfers = os.getenv('VOX_TRACE_BORDER_TRANSFERS') == '1'
 
 // Mode 8 fills the outer rounded rectangle minus its inset. Between
@@ -101,10 +102,16 @@ fn partial_border_transfer(region SurfaceRegion, shape &C.VoxGraphiteShape) Surf
 	if shape.rect[2] <= 2 * inset || shape.rect[3] <= 2 * inset { return region }
 	top := shape.rect[1] * m[4] + m[5]
 	margin := inset * m[0] + 2
-	if region.y < top + margin || region.y + region.height > top + shape.rect[3] * m[4] - margin {
-		return region
-	}
-	width := int(math.ceil(shape.rect[0] * m[0] + m[2] + margin)) - region.x
+	if region.y < top + margin { return region }
+	// A square bottom with no bottom border has coincident inner and
+	// outer edges too. Only the left strip can change below the top arc.
+	square_bottom := shape.border_widths[2] == 0 && shape.rect[8] == 0
+		&& shape.rect[9] == 0 && shape.rect[10] == 0 && shape.rect[11] == 0
+	if region.y + region.height > top + shape.rect[3] * m[4] - margin
+		&& (wide_border_strips || !square_bottom) { return region }
+	// Away from the corners the radius does not contribute to ink width.
+	strip := if wide_border_strips { margin } else { shape.border_widths[3] * m[0] + 2 }
+	width := int(math.ceil(shape.rect[0] * m[0] + m[2] + strip)) - region.x
 	if width <= 0 || width >= region.width { return region }
 	return SurfaceRegion{...region, width: width}
 }
