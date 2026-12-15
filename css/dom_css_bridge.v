@@ -564,7 +564,12 @@ fn changed_link_source_keys(previous []LinkStyleSourceKey, sources []DocumentSty
 	return sources.map(it.cache_key)
 }
 
+const retain_local_resource_records = os.getenv('VOX_RETAIN_LOCAL_RESOURCE_RECORDS') == '1'
+
 fn resolve_stylesheet_url(reference string, base_url string) ?string {
+	if !retain_local_resource_records {
+		if resolved := liburl.resolve_simple_file_reference(reference, base_url) { return resolved }
+	}
 	// Stylesheet lookups keep the serialized key. The parsed base, URL
 	// record and temporary components have no readers after serialization.
 	scratch := platform.begin_thread_scratch('stylesheet URL resolution')
@@ -578,8 +583,7 @@ fn resolve_stylesheet_url(reference string, base_url string) ?string {
 }
 
 fn local_path_for_stylesheet_url(serialized string) ?string {
-	parsed := liburl.parse(serialized) or { return none }
-	return parsed.to_file_path()
+	return liburl.file_path_from_url(serialized)
 }
 
 fn read_local_stylesheet(reference string, base_url string) ?(string, string) {

@@ -29,3 +29,16 @@ fn test_file_url_conversion_keeps_unix_paths_and_rejects_invalid_sources() {
 	remote := parse('file://server/share/a.txt')?
 	assert remote.file_path_for_platform(false) == none
 }
+
+fn test_serialized_file_paths_match_parsed_records() {
+	for source in ['file:///tmp/export/assets/chunk.123-abc_~.css', 'file:///a//b/', 'file:///',
+		'file:///tmp/.hidden', 'file:///tmp/./a', 'file:///tmp/../b', 'file:///a/%2e%2e/b',
+		'file:///tmp/a%20b', 'file:///tmp/é', 'file:///tmp/a?query#fragment', 'file://localhost/tmp/a',
+		'file:///C:/drive', 'file:///C|/drive', 'file://server/share/file', 'file:///tmp/a%00b',
+		'file:////server/share', 'https://example.org/a'] {
+		record := parse_url_states(source, none, none)?
+		expected := record.to_file_path()
+		assert file_path_from_url(source) == expected, source
+	}
+	assert file_path_from_url('relative/path') == none
+}

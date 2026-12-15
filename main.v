@@ -5402,11 +5402,7 @@ fn (mut app BrowserApp) create_image_from_resource_bytes(image_url string, bytes
 }
 
 fn browser_local_file_path(serialized_url string) ?string {
-	parsed := url.parse(serialized_url) or { return none }
-	if parsed.scheme != 'file' {
-		return none
-	}
-	return parsed.to_file_path()
+	return url.file_path_from_url(serialized_url)
 }
 
 fn (mut app BrowserApp) poll_background_resources() {
