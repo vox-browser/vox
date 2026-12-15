@@ -48,11 +48,11 @@ fn test_short_lookup_keys_preserve_selector_errors_coercion_and_live_registries(
 	assert selector_eval(mut vm, 'f.appendChild(e);var detached=document.createElement("x-detached");e.appendChild(detached);f.querySelector("x-detached")===detached&&document.querySelector("x-card2")===null&&e.querySelector("x-card2")===null')!.as_bool()
 	if !owned_lookup_keys {
 		tag := libjs.Value.from_string(vm.create_string_from_str('x-absent-tag'))
-		assert host.short_tag_query(tag, document.as_node(), false) == ?bool(false)
+		assert short_tag_query(tag, document.as_node(), false) == ?bool(false)
 	}
 	for spelling in ['1bad', '-1', '', 'x[', 'x.y', 'x-é', 'x'.repeat(64)] {
 		key := libjs.Value.from_string(vm.create_string_from_str(spelling))
-		assert host.short_tag_query(key, document.as_node(), false) == none, spelling
+		assert short_tag_query(key, document.as_node(), false) == none, spelling
 	}
 	assert selector_eval(mut vm, 'var n=0;for(var op of [()=>e.matches("["),()=>e.querySelector("[")])try{op()}catch(err){if(err.name==="SyntaxError")n++}n===2')!.as_bool()
 	assert selector_eval(mut vm, 'var count=0,key={toString(){count++;return "x-card2"}};e.matches(key)&&f.querySelector(key)===e&&customElements.get(key)===undefined&&count===3')!.as_bool()

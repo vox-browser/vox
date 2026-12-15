@@ -12,9 +12,8 @@ fn (mut host Host) install_element_selectors() {
 		host.method_attributes(mut prototype, name, 1, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			native := host.element(mut vm)!
 			if vm.argument_count() == 0 { return vm.throw_error(.type_error, name + ' requires selectors') }
-			mut owner := unsafe { &Host(host) }
 			if name == 'matches' {
-				if matched := owner.short_tag_query(vm.argument(0), native.as_node(), true) {
+				if matched := short_tag_query(vm.argument(0), native.as_node(), true) {
 					return libjs.Value.from_bool(matched)
 				}
 			}
@@ -22,6 +21,7 @@ fn (mut host Host) install_element_selectors() {
 			defer { platform.leave_persistent(persistent) }
 			selectors := vm.argument(0).to_primitive_string(mut vm)!.str()
 			css.install_document_selector_query_hook(native.document())
+			mut owner := unsafe { &Host(host) }
 			if name == 'matches' { return libjs.Value.from_bool(native.matches(selectors) or { return owner.dom_error(mut vm, err) }) }
 			// Retain the original scoping root for every inclusive ancestor.
 			// Use the native checked hook so invalid syntax throws, including

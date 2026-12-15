@@ -284,13 +284,13 @@ fn (mut host Host) install_nodes() ! {
 				if !actual.is_parent_node() {
 					return vm.throw_error(.type_error, 'ParentNode method called on incompatible receiver')
 				}
-				mut owner := unsafe { &Host(host) }
 				if name == 'querySelector' {
-					if owner.short_tag_query(vm.argument(0), actual, false) == ?bool(false) {
+					if short_tag_query(vm.argument(0), actual, false) == ?bool(false) {
 						return libjs.js_null()
 					}
 				}
 				key := vm.argument(0).to_primitive_string(mut vm)!.str()
+				mut owner := unsafe { &Host(host) }
 				if name == 'querySelector' {
 					match_result := css.checked_query_selector(actual, key) or {
 						return owner.dom_error(mut vm, err)

@@ -216,7 +216,6 @@ mut:
 	linked_sheet_wrappers map[voidptr]&libjs.Object
 	wrappers             map[u32]&libjs.Object
 	nodes                map[voidptr]&dom.Node
-	last_tag             ShortTagKey
 	events               map[voidptr]&dom.Event
 	event_wrappers       map[voidptr]&libjs.Object
 	listeners            []Listener
@@ -480,7 +479,6 @@ pub fn (mut host Host) close() {
 	host.node_list_wrappers.clear()
 	host.collection_wrappers.clear()
 	host.class_query_cache.clear()
-	host.last_tag = ShortTagKey{}
 	host.form_controls_collections.clear()
 	host.radio_node_lists.clear()
 	host.options_collections.clear()
