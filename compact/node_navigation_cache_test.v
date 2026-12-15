@@ -100,3 +100,27 @@ fn test_navigation_prefetch_reuses_empty_children_only_at_the_observed_tree_vers
 	assert runtime.evaluate_host(r'leaf.textContent="script";leaf.firstChild.data')! == 'script'
 	assert messages == []string{}
 }
+
+fn test_navigation_prefetch_single_text_keeps_identity_and_discards_stale_answers() {
+	$if !darwin { return }
+	mut document := html.parse_document('<!doctype html><div id="host"><b>one</b><i>two</i><em>three<!--end--></em></div>')
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close(); document.finalize() }
+	mut messages := []string{}
+	run_document_javascript(document, 'https://example.com/', [
+		r'globalThis.bold=host.firstChild;globalThis.italic=bold.nextSibling;',
+	], runtime, mut messages)
+	before := compact_navigation_query_counts
+	assert runtime.evaluate_host(r'globalThis.leaf=bold.lastChild;leaf===bold.firstChild&&leaf.nodeType===3&&leaf.data==="one"&&leaf.nextSibling===null&&leaf.previousSibling===null&&leaf.firstChild===null')! == 'true'
+	if !retain_single_text_queries && !retain_empty_child_queries && navigation_prefetch_limit > 0 && !uncached_node_navigation {
+		assert compact_navigation_query_counts == before
+	}
+	assert runtime.evaluate_host(r'leaf.data="edited";bold.childNodes[0]===leaf&&bold.firstChild.data==="edited"')! == 'true'
+	assert runtime.evaluate_host(r'host.firstChild===bold&&host.lastChild.lastChild.nodeType===8')! == 'true'
+	host := document.get_element_by_id('host') or { panic('missing host') }
+	mut second := host.as_node().children[1]
+	second.append_child(document.create_text_node('native').as_node())!
+	assert runtime.evaluate_host(r'italic.firstChild.data==="two"&&italic.lastChild.data==="native"')! == 'true'
+	assert runtime.evaluate_host(r'host.firstChild===bold;bold.textContent="replaced";bold.lastChild!==leaf&&bold.firstChild.data==="replaced"')! == 'true'
+	assert messages == []string{}
+}
