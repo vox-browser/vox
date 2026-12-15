@@ -4929,3 +4929,92 @@ Browser and guard exited zero. Smoke and guard exited 1 with 8/11
 passing and differences of 6106, 2345 and 9976 pixels on inline-node,
 ordered-list and text-decorations. Local evidence is in
 `docs/performance/github-libjs-20261215-0818.json`.
+
+## Direct namespace getter calls, 2026-12-15
+
+The previous GitHub probe recorded 13,386 lookups in large namespaces.
+In `0f6c891d8`, a LibJS property read that finds a module export can
+invoke its getter without constructing a full descriptor. It still
+calls the live getter with the normal receiver and frame. Symbols,
+legacy platform objects and owned cells use the existing path.
+Reflection builds the descriptor from the same export lookup.
+The new test covers inherited reads before and after initialization,
+mutation, an extracted getter and a missing key.
+
+Guarded V 0.5.3 `837e39b` compiled `libjs/module_graph_test.v` with
+`-memory-limit 10G -enable-globals -cc clang -cflags -O0 -w -n
+-nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+All 26 tests passed with default GC, `-gc none` and
+`-prealloc -gc none`, each with `VOX_LIBJS_DIRECT_NAMESPACE_GETTERS`
+set to 0 and 1. Separate runs with the hash index enabled or ordered
+search disabled passed in all three modes and logged 48 direct calls
+each. Compiler, runtime and guard exits were zero. The guarded
+`v -memory-limit 10G -enable-globals run tools/libjs_ast_corpus.v --all`
+and guard exited 1 at 99/100 with the existing classes.js omission
+of uses-this-from-environment.
+
+The leased 33-unit parallel production executable `ac8ee54154c8a5ad`
+used dirty inputs `e9bcf879a021c657` verified at `0f6c891d8`.
+`VOX_LIBJS_TRACE_NAMESPACE_GETTERS=1` reported 18,287 direct getter
+calls across all namespace sizes and zero with the shortcut disabled.
+The two probes ran LibJS generations 1133 and 1126 without JavaScriptCore
+contexts or native cache hits.
+
+A loopback module exported 32 constants. Each launch read four of
+them in a callback over 128 elements, repeated 96 times, and checked
+the sum before capture. With `VOX_LIBJS_NATIVE_FUNCTION_PROFILE=1`,
+the first and every 16th iteration thereafter gave six samples per
+launch. Inclusive mean instructions per forEach were 1650125,
+1650492 and 1650117 vs 1708275, 1707578 and 1714129 in three
+alternating pairs. The median fell 3.4% for this loop including the
+callback, getter calls and instrumentation. Browser, driver and
+guard exits were zero.
+
+The unprofiled GitHub comparison used the 2× fresh launch through PNG
+protocol above with `tools/measure_load_parallelism.py --js-engine
+libjs --windowed --screenshot-scale 2 --repeat 7`. Direct went first
+on odd pairs with `--control-env VOX_LIBJS_DIRECT_NAMESPACE_GETTERS=0`
+for the control. Both cohorts used private profiles and HTTP caches,
+retained OS caches, 1024×768, the pinned archive `d420582bd13144bc`,
+33 populated rows and Sponsor readiness. Tools, executable, libraries,
+references and 161 unique resource bodies were hash checked.
+
+| Lookup | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Direct | 3974, 4019, 3800, 4060, 3807, 4008, 3665 | 32787489742, 32287357532, 31732932859, 32451239116, 31515578246, 32722628429, 30942804534 |
+| Control | 4122, 3999, 3899, 4012, 4035, 3910, 4044 | 32958185996, 32360192301, 32037516459, 32849342828, 33349572407, 32106021627, 32571684593 |
+
+Direct lost pairs 2, 4 and 6 on time and pair 6 on instructions.
+Medians were 3974 vs 4012 ms and 32,287,357,532 vs 32,571,684,593
+observed instructions. Median peak footprint rose from 983 to 1000 MiB.
+All 14 PNGs matched each other (`f8113a9e15ab444a`). Browser, driver
+and guard exits were zero. Load ranged from 37.0 to 40.4 on 18 CPUs.
+Direct replayed 159 requests in pairs 3 and 7 and 161 otherwise.
+Controls replayed 161 throughout. Given the variation, the fixed
+loop supports a local improvement but the page speedup is uncertain.
+
+The 1× comparison ran `tools/github_hydrated_render.py
+--vox-js-engine libjs --repeat 7` with Brave `a60f555df42e93cd`.
+Fresh launches alternated starting with Vox and settled one second.
+Vox includes audit and exit through PNG. Brave ends at CDP PNG
+delivery before audit and exit. Process-tree instruction counts
+are observed lower bounds without a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4818, 4798, 4496, 4737, 4660, 4755, 4658 | 31783230561, 30970951660, 30951175131, 31727527525, 31314188398, 31359282458, 30545285822 | 1, 0, 1, 1, 1, 1, 1 |
+| Brave | 2920, 2872, 2706, 2749, 2832, 2828, 2784 | 20857711566, 20883599638, 21045718000, 20650741181, 20917675782, 21082836608, 20793874653 | 1, 1, 3, 2, 1, 1, 1 |
+
+Vox lost all seven pairs. Medians were 4737 vs 2828 ms and
+31,314,188,398 vs 20,883,599,638 observed instructions. Observed
+max Vox / min Brave was 1.539. Load ranged from 35.6 to 44.6.
+All browsers passed content checks and exited zero. Vox differed
+from its reference by 62,776 pixels throughout and Brave by 76,857.
+Driver and guard exited 1. Both speed and pixel checks failed.
+
+Live GitHub executed LibJS generation 1008 with 81 modules, zero
+native cache hits, no JavaScriptCore context and no reported errors.
+The audit found 35 rows, 57 commit links, latest commit and README.
+Browser and guard exited zero. Smoke and guard exited 1 with 8/11
+passing and the same three differences as above. Local evidence is
+in `docs/performance/github-libjs-20261215-0840.json`.
