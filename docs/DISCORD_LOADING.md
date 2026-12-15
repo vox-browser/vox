@@ -5855,3 +5855,84 @@ also passed with VOX_DISABLE_RETAINED_FLOW_SVG_TREES=1. Guarded Python
 3.11 with tools and temporary Pillow on PYTHONPATH passed 328 tests via
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Final test and guard exits were zero.
+
+## Literal custom property names in CSS substitution, December 15
+
+Three guarded macOS sample runs on the preceding section's Vox build
+started about 220 ms after launch (3 seconds at 1 ms). The first also
+traced process and thread stages. The second showed 49 samples in
+ParserTokenStream.consume_a_token under replace_a_var_function_from_spans.
+All three Vox reference crops passed. Commit 3655e3620 reads a lone
+identifier directly after the argument grammar accepts it, including
+in var() calls with fallbacks and inherit(). Dynamic names and extra
+tokens still use the stream. VOX_STREAM_SUBSTITUTION_NAMES=1 selects
+the stream control in the same binary. Two separate runs per mode with
+VOX_LEAF_SUBSTITUTION_DIAGNOSTICS=1 recorded 8,495 literal name reads
+each on the new path and zero on the control.
+
+Parallel production receipt `20261215-170509-60a4ce8e`, dirty verified
+head `753e97beb`, inputs
+`9b8e8557f4eae3765e3cfe3b1a12f2fb880b86a22bfc6b0f118519a6465816c4`,
+Vox `8c0a094a4ff676a8546f18684574b5bedbfa89aa97f4bae528c703f7af557cb4`.
+Libraries, Chrome for Testing 159.0.8154.6, export, HTML and Vox crop
+hashes match the retained SVG comparison. Guarded Python called prepare,
+identity and capture from tools/measure_discord_chat.py with the canonical
+bundle lease and input checks before and after each capture. Fresh
+processes, profiles and browser caches, OS caches retained, offline
+SOCKS sink, author JavaScript off, 1280×800 document at 1×. Launch
+through PNG file modification including setup and encoding. Stage
+profiling, total-only counting and unprofiled timings ran separately.
+A alternated stream and literal, then literal and Chrome. B reversed
+both starting orders. One-minute load on 18 CPUs during timing ranged
+58.12–72.15 in A and 39.12–47.89 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A stream recursive style instructions | 2161767404, 2164882542 | 2163324973.0 |
+| A literal recursive style instructions | 2159305156, 2156796108 | 2158050632.0 |
+| A stream capture instructions | 9062688813, 8971578924, 8982067978, 8954880616 | 8976823451.0 |
+| A literal capture instructions | 9000165978, 9096116192, 8963577101, 8969186186 | 8984676082.0 |
+| A stream substitution test ms | 2526, 2054, 2406, 2746, 2184, 1842 | 2295.0 |
+| A literal substitution test ms | 1731, 1783, 2596, 2135, 3067, 2805 | 2365.5 |
+| A Chrome browser test ms | 2422, 1674, 1225, 1309 | 1491.5 |
+| A literal browser test ms | 2444, 1451, 1418, 1425 | 1438.0 |
+| B stream recursive style instructions | 2160256128, 2160874780 | 2160565454.0 |
+| B literal recursive style instructions | 2153694812, 2158240883 | 2155967847.5 |
+| B stream capture instructions | 8974474491, 9023474771, 9023635138, 9128014881 | 9023554954.5 |
+| B literal capture instructions | 9004676607, 9105745101, 9012673676, 8947744945 | 9008675141.5 |
+| B stream substitution test ms | 1618, 1594, 1293, 1391, 1172, 1168 | 1342.0 |
+| B literal substitution test ms | 1442, 1437, 1291, 1456, 1304, 1168 | 1370.5 |
+| B Chrome browser test ms | 1076, 1377, 1576, 1594 | 1476.5 |
+| B literal browser test ms | 1196, 1352, 1240, 2708 | 1296.0 |
+| C Chrome browser test ms | 1770, 1616, 2101, 1744, 3008, 1902, 2252, 1804 | 1853.0 |
+| C literal browser test ms | 2236, 2207, 2216, 4722, 3032, 2851, 2442, 3078 | 2646.5 |
+| D Chrome browser test ms | 2490, 1757, 2319, 1577, 2844, 1655, 1676, 1720 | 1738.5 |
+| D literal browser test ms | 3054, 2776, 3007, 2904, 2695, 2909, 2078, 2150 | 2840.0 |
+
+Recursive style update instructions fell in 4/4 pairs (13 calls per
+launch), with a median paired reduction of 4,597,606.5 instructions.
+The median across each mode fell 0.18%. Total capture instructions
+were essentially flat (9,002,771,374.5 versus 9,002,421,292.5).
+Literal names won 6/12 unprofiled pairs with one tie. The medians
+were 1730 ms for streams and 1593.5 ms for literal names, but the
+median paired saving was only 1 ms. The change simplifies the common
+name parser and reduced measured style work. Overall speedup remains
+inconclusive.
+
+In A/B Vox won 3/8 browser pairs despite the lower median (1421.5 ms
+versus 1476.5 ms). C/D repeated the same alternating browser protocol
+with eight pairs per group on identical inputs. Host load rose again,
+ranging from 58.06 to 146.87 in C and 96.02 to 144.40 in D. Vox won
+1/16 pairs at 2813.5 ms median versus 1787 ms for Chrome. All 76 Vox
+crops matched the Vox reference. Chrome reported 723 sheets and 20
+message bodies throughout with 4, 2, 4 and 4 distinct PNGs by group.
+Browser, driver and guard exits were zero. These runs do not establish
+cross-browser pixel equality, a consistent speed lead or live behavior.
+
+Guarded staged V compiled css/substitution_argument_spans_test.v and
+css/substitution_flattening_test.v with -memory-limit 10G -enable-globals
+-prealloc -gc none -d vox_js_heap -cc clang. Both passed under 3 GiB
+guards with VOX_ARENA_POISON=1 in both modes. Guarded Python 3.11
+with tools and temporary Pillow on PYTHONPATH passed 328 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
