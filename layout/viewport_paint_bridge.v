@@ -384,6 +384,20 @@ fn compatibility_live_scroll_offset(result &DocumentLayoutResult, frame &paintin
 	return painting.Point{}
 }
 
+const full_first_box_index = os.getenv('VOX_FULL_FIRST_BOX_INDEX') == '1'
+const trace_first_box_index = os.getenv('VOX_TRACE_FIRST_BOX_INDEX') == '1'
+
+// A single transport box is both the first and last. The viewport
+// alias in last is synthetic and must never supply client geometry.
+fn (result &DocumentLayoutResult) first_transport_box(key u64) ?&BlockBox {
+	index := result.box_index
+	if index.first.len != 0 {
+		if first := index.first[key] { return first }
+	}
+	if full_first_box_index || key == u64(voidptr(result.root)) { return none }
+	return index.last[key] or { return none }
+}
+
 fn (mut result DocumentLayoutResult) ensure_boxes_by_layout_cache() {
 	if result.box_index != unsafe { nil } { return }
 	// The index refers to the current projection and has its own rebuild
@@ -403,7 +417,14 @@ fn (mut result DocumentLayoutResult) ensure_boxes_by_layout_cache() {
 	// mandatory scroll frame on the root box. Keep its real layout identity in
 	// the lookup too: absolute descendants can have that Viewport, rather than
 	// the document element, as their containing block.
-	index.last[u64(voidptr(result.root))] = unsafe { &result.paint_tree }
+	root_key := u64(voidptr(result.root))
+	if existing := index.last[root_key] {
+		if root_key !in index.first { index.first[root_key] = existing }
+	}
+	index.last[root_key] = unsafe { &result.paint_tree }
+	if trace_first_box_index {
+		eprintln('Vox paint box index last=${index.last.len} first=${index.first.len}')
+	}
 	result.box_index = index
 }
 
@@ -428,8 +449,13 @@ fn collect_compatibility_box_indices(mut box BlockBox, mut last map[u64]&BlockBo
 	mut first map[u64]&BlockBox) {
 	if box.layout_handle != unsafe { nil } {
 		key := u64(box.layout_handle)
+		if full_first_box_index {
+			if key !in first { first[key] = unsafe { &box } }
+		} else if previous := last[key] {
+			// Save the original box before the second occurrence overwrites it.
+			if key !in first { first[key] = previous }
+		}
 		last[key] = unsafe { &box }
-		if key !in first { first[key] = unsafe { &box } }
 	}
 	for index in 0 .. box.children.len {
 		collect_compatibility_box_indices(mut box.children[index], mut last, mut first)
@@ -1410,7 +1436,7 @@ fn (mut result DocumentLayoutResult) indexed_visual_context_for_layout_handle(la
 		return visual_context_index_for_layout_handle(result.paint_tree, layout_handle)
 	}
 	result.ensure_boxes_by_layout_cache()
-	box := result.box_index.first[u64(layout_handle)] or { return none }
+	box := result.first_transport_box(u64(layout_handle)) or { return none }
 	if os.getenv('VOX_VISUAL_CONTEXT_INDEX_DIAGNOSTICS') != '' {
 		eprintln('Vox client geometry: indexed visual context')
 	}
@@ -1429,7 +1455,7 @@ fn (mut result DocumentLayoutResult) client_rect_visual_context(layout_handle vo
 	mut current := unsafe { &Node(layout_handle) }.parent()
 	for {
 		ancestor := current or { break }
-		if box := result.box_index.first[u64(voidptr(ancestor))] {
+		if box := result.first_transport_box(u64(voidptr(ancestor))) {
 			return box.accumulated_visual_context_for_descendants_idx
 		}
 		current = ancestor.parent()

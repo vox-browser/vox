@@ -601,7 +601,7 @@ struct PaintBoxIndex {
 mut:
 	// Containing-block lookups include the Viewport's root-box mapping.
 	last map[u64]&BlockBox
-	// Client geometry follows the first transport box in tree order.
+	// First transport box for repeated handles and any real viewport entry.
 	first map[u64]&BlockBox
 }
 
