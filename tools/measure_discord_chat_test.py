@@ -9,6 +9,19 @@ import measure_discord_chat as bench
 
 
 class ChatBenchmarkTest(unittest.TestCase):
+    def test_thread_profile_separates_stylesheet_encoding_and_publication(self):
+        log = """Vox thread instruction stage begin: 1 1 10 css_parsing
+Vox thread instruction stage begin: 1 2 12 compiled_stylesheet_encode
+Vox thread instruction stage end: 1 2 15
+Vox thread instruction stage begin: 1 3 16 compiled_stylesheet_publish
+Vox thread instruction stage end: 1 3 23
+Vox thread instruction stage end: 1 1 30
+Vox instructions cumulative: capture_encoded 300"""
+        stages = bench.profile_counts(log, profile_thread=True)['main_thread_inclusive_stages']
+        self.assertEqual(stages['css_parsing']['instructions'], 20)
+        self.assertEqual(stages['compiled_stylesheet_encode']['instructions'], 3)
+        self.assertEqual(stages['compiled_stylesheet_publish']['instructions'], 7)
+
     def test_thread_clocks_merge_nested_intervals_and_keep_cpu_separate(self):
         log = """Vox thread instruction stage begin: 1 1 10 paint_leaf_border
 Vox thread stage time: 1 1 begin 20 100

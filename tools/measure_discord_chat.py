@@ -107,6 +107,7 @@ PROFILE_STAGES = {
 
 
 THREAD_STAGES = PROFILE_STAGES | {
+    'compiled_stylesheet_encode', 'compiled_stylesheet_publish',
     'style_rule_cache', 'style_rule_matching', 'style_computed_properties',
     'style_declaration_inputs', 'style_custom_properties', 'style_logical_mapping',
     'style_pseudo_element_recompute', 'style_construction', 'style_cascade',
