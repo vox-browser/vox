@@ -41,3 +41,13 @@ fn test_document_reference_queries_retain_only_serialized_url_storage() {
 	for result in results { assert result == expected }
 	storage.release()
 }
+
+fn test_local_file_references_survive_workspace_reuse_and_preserve_url_fallbacks() {
+	base := 'file:///tmp/export/chat.html'
+	mut results := []string{}
+	for input in ['  ./assets/one.css ', 'assets/two.css', '../other.css', 'assets/a b.css', '#part'] {
+		results << resolve_document_reference(input, base)
+	}
+	assert results == ['file:///tmp/export/assets/one.css', 'file:///tmp/export/assets/two.css',
+		'file:///tmp/other.css', 'file:///tmp/export/assets/a%20b.css', 'file:///tmp/export/chat.html#part']
+}

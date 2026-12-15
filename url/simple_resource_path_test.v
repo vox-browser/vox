@@ -30,3 +30,26 @@ fn test_special_resource_paths_use_full_parser() {
 	assert parse('assets/a.css') == none
 	assert parse('file:///dir/a.css')?.serialize(false) == 'file:///dir/a.css'
 }
+
+fn test_serialized_file_references_match_url_state_machine() {
+	for source in ['file:///tmp/chat.html', 'file:///tmp/dir/', 'file:///a//b', 'file:///index'] {
+		base := parse_url_states(source, none, none)?
+		for input in ['a', './assets/sheet.abc_123~.css', 'a//b/', '.hidden', '.../x'] {
+			expected := parse_url_states(input, &base, none)?
+			actual := resolve_simple_file_reference(input, source)
+			if retain_resource_path_parser || retain_file_reference_records {
+				assert actual == none
+			} else {
+				assert actual? == expected.serialize(false)
+			}
+		}
+	}
+	for source in ['file:///C:/dir/index', 'file://server/share/index', 'file:///a/../b',
+		'file:///a?b/c', 'file:///a#b/c', 'file:///a%20b/c', 'https://example.org/a'] {
+		assert resolve_simple_file_reference('asset.css', source) == none
+	}
+	for input in ['', './', './/a', '../a', 'a/../b', 'file:///x', '/x', '//other/x', 'a:b',
+		'a%20b', 'a b', 'é', 'a\\b', 'a?q', 'a#f', 'a\ny'] {
+		assert resolve_simple_file_reference(input, 'file:///dir/chat.html') == none
+	}
+}
