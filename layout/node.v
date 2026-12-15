@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+@[has_globals]
 module layout
 
 import dom
@@ -506,13 +507,34 @@ pub fn (n &Node) is_replaced_element() bool {
 	return dom_node.is_html_input_element()
 }
 
+const retain_atomic_inline_display = os.getenv('VOX_RETAIN_ATOMIC_INLINE_DISPLAY') == '1'
+const trace_atomic_inline = os.getenv('VOX_TRACE_ATOMIC_INLINE') == '1'
+__global atomic_inline_flow_checks u64
+
 pub fn (n &Node) is_atomic_inline() bool {
 	if n.is_replaced_element() || n.is_list_item_marker_box() {
 		return true
 	}
-	display := n.display()
-	return display.is_inline_outside()
-		&& (!display.is_flow_inside() || n.forms_containing_block_for_children())
+	if retain_atomic_inline_display {
+		display := n.display()
+		return display.is_inline_outside()
+			&& (!display.is_flow_inside() || n.forms_containing_block_for_children())
+	}
+	// Unstyled nodes always have inline flow display. For styled nodes,
+	// resolve display once before testing the remaining containing-block case.
+	if n.has_style_ {
+		display := n.display()
+		if !display.is_inline_outside() { return false }
+		if !display.is_flow_inside() { return true }
+	}
+	if trace_atomic_inline {
+		atomic_inline_flow_checks++
+		if atomic_inline_flow_checks % 65536 == 1 {
+			eprintln('VOX_ATOMIC_INLINE count=${atomic_inline_flow_checks}')
+		}
+	}
+	// Inline flow excludes flex and grid, and replaced boxes returned above.
+	return n.is_block_container() && !n.is_fragmented_inline()
 }
 
 pub fn (n &Node) is_fragmented_inline() bool {
