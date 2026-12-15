@@ -269,3 +269,36 @@ fn test_fixed_image_repaint_does_not_dirty_next_layout_for_another_image() {
 	assert fixed.needs_layout_update() == disable_fixed_image_snapshot_refresh
 	assert natural.needs_layout_update()
 }
+
+fn test_positioned_image_explicit_ratio_keeps_geometry_across_decodes() {
+	for style in ['aspect-ratio:16/9', 'aspect-ratio:auto 16/9', 'aspect-ratio:0/1',
+		'aspect-ratio:16/9;max-width:max-content', 'aspect-ratio:16/9;position:static'] {
+		mut document := image_contents_repaint_document('<!doctype html><style>html,body{margin:0}div{position:relative;width:160px}img{position:absolute;width:100%;height:auto;object-fit:cover;${style}}</style><div><img id="image" src="https://thumbs.example/first.jpg"></div>')
+		defer { document.finalize() }
+		layout_document_typed_in_viewport(document, 200, 200)
+		assert document.layout_is_up_to_date()
+		keep := style == 'aspect-ratio:16/9' && !relayout_css_ratio_images
+			&& !disable_positioned_definite_image_reuse
+		for first in [true, false] {
+			previous := document_layout_result(document)?
+			if first {
+				complete_image_contents_repaint_image(document, 'image')
+			} else {
+				replace_positioned_image_repaint_source(document, 16, 16)
+			}
+			assert document.layout_is_up_to_date() == keep, style
+			document.update_layout(.debugging)
+			if keep {
+				assert voidptr(document_layout_result(document)?) == voidptr(previous)
+			}
+			actual := (document.record_display_list()?).dump()
+			commands := (document_layout_result(document)?).paint_tree.paint_commands().filter(it.kind == 'draw_replaced_image')
+			assert commands.len == 1
+			bitmap := commands[0].replaced_image_bitmap?
+			assert bitmap.height == if first { 6 } else { 16 }
+			document.set_needs_full_layout_tree_update(true)
+			document.update_layout(.debugging)
+			assert (document.record_display_list()?).dump() == actual, style
+		}
+	}
+}

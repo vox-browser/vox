@@ -1607,8 +1607,12 @@ fn layout_paintable_image_contents_changed_with_geometry_check(target voidptr, l
 	})
 	note_fixed_image_repaint(result.state, source_node)
 	layout_paintable_set_needs_repaint(target, layout_handle, .paint_commands)
-	if independent_size { report_positioned_definite_image_reuse() }
-	else if check_geometry { report_positioned_image_ratio_reuse() }
+	if independent_size {
+		if css_ratio_image_diagnostics && source_node.computed_values().height().is_auto() {
+			eprintln('Vox CSS ratio image repaint')
+		}
+		report_positioned_definite_image_reuse()
+	} else if check_geometry { report_positioned_image_ratio_reuse() }
 	return true
 }
 

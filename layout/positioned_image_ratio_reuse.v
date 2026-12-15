@@ -4,6 +4,8 @@ module layout
 import css
 import os
 
+const relayout_css_ratio_images = os.getenv('VOX_RELAYOUT_CSS_RATIO_IMAGES') == '1'
+const css_ratio_image_diagnostics = os.getenv('VOX_CSS_RATIO_IMAGE_DIAGNOSTICS') == '1'
 const disable_positioned_image_ratio_reuse = os.getenv('VOX_DISABLE_POSITIONED_IMAGE_RATIO_REUSE') != ''
 const disable_positioned_definite_image_reuse = os.getenv('VOX_DISABLE_POSITIONED_DEFINITE_IMAGE_REUSE') != ''
 const positioned_definite_image_reuse_diagnostics = os.getenv('VOX_POSITIONED_DEFINITE_IMAGE_REUSE_DIAGNOSTICS') != ''
@@ -76,7 +78,7 @@ fn report_positioned_image_ratio_reuse() {
 	}
 }
 
-// Both specified axes resolve independently of the decoded image. An
+// Both axes resolve independently of the decoded image. An
 // out-of-flow image contributes no automatic minimum to its parent's tracks,
 // so a first decode or a changed natural ratio only changes its paint input.
 fn positioned_image_geometry_is_independent_of_natural_size(node &Node, state &LayoutState) bool {
@@ -85,8 +87,17 @@ fn positioned_image_geometry_is_independent_of_natural_size(node &Node, state &L
 	styled := node.as_node_with_style() or { return false }
 	used := state.try_get(styled) or { return false }
 	basis := used.containing_block_used_values() or { return false }
+	// With a definite width, an explicit CSS ratio supplies the automatic
+	// height even before the first decode. "auto <ratio>" instead switches
+	// to the natural ratio, so it still needs the natural-size check.
+	computed := node.computed_values()
+	if !relayout_css_ratio_images && computed.height().is_auto()
+		&& !computed.aspect_ratio().use_natural_aspect_ratio_if_available {
+		box := node.as_box() or { return false }
+		return box.has_preferred_aspect_ratio()
+	}
 	return used.has_definite_height()
-		&& positioned_image_size_is_definite(node.computed_values().height(), basis.has_definite_height())
+		&& positioned_image_size_is_definite(computed.height(), basis.has_definite_height())
 }
 
 fn report_positioned_definite_image_reuse() {
