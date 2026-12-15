@@ -17,7 +17,8 @@ fn test_batch_local_links_preserve_order_missing_files_and_live_policy() {
 	mut node := unsafe { &dom.Node(document) }
 	node.append_child(root.as_node())!
 	mut parent := root.as_node()
-	for i in 0 .. 106 {
+	// Leave a short final lane with either three or six readers.
+	for i in 0 .. 338 {
 		mut link := document.create_element_ns(dom.namespace_html_uri, 'link')!
 		link.set_attribute_value('rel', 'stylesheet')
 		name := match i {
@@ -34,19 +35,20 @@ fn test_batch_local_links_preserve_order_missing_files_and_live_policy() {
 	}
 	sync_document_style_elements(document)
 	holder := css_author_style_sheets_for(document)
-	assert holder.link_sources.len == 104
+	assert holder.link_sources.len == 336
 	assert holder.link_sources[1].css_text == 'a{color:red}'
 	assert holder.link_sources[2].css_text == 'b{color:blue}'
 	assert holder.link_sources[33].css_text == ''
 	assert holder.link_sources[68].css_text.len == 65537
-	assert holder.link_sources[103].css_text == 'b{color:blue}'
+	assert holder.link_sources[335].css_text == 'b{color:blue}'
 	os.write_file(os.join_path(dir, 'a.css'), 'a{color:tan}')!
 	os.write_file(os.join_path(dir, 'missing.css'), 'p{}')!
 	sync_document_style_elements(document)
-	assert holder.link_sources.len == 105
+	assert holder.link_sources.len == 337
 	assert holder.link_sources[0].css_text == 'a{color:tan}'
 	assert holder.link_sources[1].css_text == 'p{}'
-	assert holder.link_sources[103].css_text == 'a{color:tan}'
+	assert holder.link_sources[335].css_text == 'a{color:tan}'
+	assert holder.link_sources[336].css_text == 'b{color:blue}'
 }
 
 fn test_initial_sheet_reads_end_with_outer_layout_and_check_live_links() {

@@ -4,9 +4,11 @@ import dom
 import math
 import os
 import platform
+import runtime
 import time
 
 const serial_local_sheet_reads = os.getenv('VOX_SERIAL_LOCAL_SHEET_READS') == '1'
+const retain_three_sheet_readers = os.getenv('VOX_RETAIN_THREE_SHEET_READERS') == '1'
 const trace_local_sheet_reads = os.getenv('VOX_TRACE_LOCAL_SHEET_READS') == '1'
 const local_sheet_read_threshold = 96
 const seek_local_sheets = os.getenv('VOX_SEEK_LOCAL_SHEETS') == '1'
@@ -66,7 +68,11 @@ fn read_local_sheet_sources(mut sources []DocumentStyleSource, requests []LocalS
 		started := if trace_local_sheet_reads { time.sys_mono_now() } else { u64(0) }
 		part := requests[start..math.min(start + 384, requests.len)]
 		mut workers := []thread LocalSheetBatch{}
-		stride := (part.len + 2) / 3
+		// Large exports spend much of each read waiting for file opens.
+		// Split the same bounded batch more ways on hosts with spare cores.
+		readers := if part.len >= local_sheet_read_threshold * 3
+			&& !retain_three_sheet_readers && runtime.nr_cpus() >= 12 { 6 } else { 3 }
+		stride := (part.len + readers - 1) / readers
 		if part.len >= local_sheet_read_threshold {
 			for i := 0; i < part.len; i += stride {
 				workers << spawn read_local_sheet_batch(part[i..math.min(i + stride, part.len)])
