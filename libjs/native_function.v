@@ -3,11 +3,14 @@ module libjs
 import math
 import os
 
+const direct_has_own = os.getenv('VOX_LIBJS_DIRECT_HAS_OWN') != '0'
+const trace_has_own = os.getenv('VOX_TRACE_HAS_OWN') == '1'
 const frame_object_is = os.getenv('VOX_LIBJS_FRAME_OBJECT_IS') == '1'
 const trace_object_is = os.getenv('VOX_LIBJS_TRACE_OBJECT_IS') == '1'
 
 $if test {
 	__global direct_object_is_test_calls u64
+	__global direct_has_own_test_calls u64
 }
 
 // Runtime/NativeFunction.{h,cpp}, FunctionObject.cpp, and the native-function
@@ -26,6 +29,7 @@ pub:
 mut:
 	iterator_step NativeIteratorStep = unsafe { nil }
 	intrinsic_regexp_flag ?RegExpFlags
+	intrinsic_has_own_property bool
 	intrinsic_regexp_exec bool
 	intrinsic_regexp_flags bool
 	intrinsic_array_iterator_next bool
@@ -171,10 +175,31 @@ fn use_direct_object_is() bool {
 	return !frame_object_is && !native_function_profile_enabled
 }
 
+// Only the installed intrinsic can skip its frame. Primitive keys and
+// ordinary storage make this a membership test with no observable hooks.
+fn (mut vm VM) direct_has_own_call(receiver Value, argument Value) ?Value {
+	$if test { if builtin_profile_enabled { return none } }
+	if native_function_profile_enabled || !use_primitive_property_keys()
+		|| !receiver.is_object() || !(argument.is_string() || argument.is_symbol()) { return none }
+	object := receiver.as_object()
+	if voidptr(object.exotic_slots) != voidptr(empty_exotic_object_slots)
+		|| vm.did_reach_stack_space_limit() { return none }
+	stack := vm.interpreter_stack()
+	if stack.top_ + frame_size_in_bytes(1) > stack.limit { return none }
+	key := argument.to_property_key(mut vm) or { return none }
+	$if test { direct_has_own_test_calls++ }
+	if trace_has_own { eprintln('VOX_HAS_OWN direct') }
+	return Value.from_bool((object.array_object != none && key.is_length_property())
+		|| object.find_own_property(key) >= 0)
+}
+
 // Internal callers may discard the result of a branded builtin. Keep its
 // original function identity, realm, native frame and error/stack checks.
 fn (mut function NativeFunction) call_in_frame(mut vm VM, this_value Value, arguments []Value, internal_behaviour NativeFunctionPointer) !Value {
 	if arguments.len == 1 && internal_behaviour == unsafe { nil } {
+		if function.intrinsic_has_own_property && direct_has_own && function.raw_function_index == none {
+			if result := vm.direct_has_own_call(this_value, arguments[0]) { return result }
+		}
 		if result := vm.direct_string_builtin_call(function, this_value, unsafe { &Value(arguments.data) }) {
 			return result
 		}
