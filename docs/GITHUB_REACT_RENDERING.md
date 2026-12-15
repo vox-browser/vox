@@ -7352,3 +7352,98 @@ guard exited zero. Screenshot smoke and guard exited 1 with 8/11
 passing. Inline-node, ordered-list and text-decorations differed by
 6106, 2345 and 9976 pixels. Local commands, pins and receipts are in
 `docs/performance/github-libjs-20261215-2246.json`.
+
+## LibJS literal scanning on 15 December 2026
+
+`d56fff181` routes quoted strings through the same escape and newline
+logic on both lexer paths. It consumes digit runs directly at EOF or
+before unambiguous punctuation outside templates. The lexer retains
+the opening line for strings spanning multiple lines.
+
+V 0.5.3 `837e39b` compiled `lexer_lookahead_test.v` and
+`lexer_identifier_test.v` with `-memory-limit 10G -enable-globals -cc clang
+-cflags -O0 -w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`
+under default GC and `-gc none`, plus lookahead under `-prealloc -gc none`.
+Both settings of `VOX_LIBJS_SHORT_LITERAL_SCAN` passed. Compilers, tests
+and memory guards exited zero. Guarded `v -memory-limit 10G -enable-globals
+run tools/libjs_ast_corpus.v --all` and guard exited 1 with 99/100 exact.
+The known `classes.js` missing `uses-this-from-environment` flag remains.
+
+### Isolated scan
+
+Seven alternating pairs of the guarded `-prod -gc none` scanner
+`60293c17867a21a6` read the same three pinned GitHub scripts as the
+operator experiment. Each produced 751,790 tokens including EOF with
+checksum 6105399958839377554. All hashes held and exits were zero.
+
+| Scanner | Thread instructions |
+| --- | --- |
+| Direct literals | 112901091, 112422810, 112383441, 112427715, 112715047, 112500343, 112472683 |
+| Control | 117994010, 117550797, 117885224, 117597424, 117540482, 117916539, 117548970 |
+
+Median instructions fell 4.36% and elapsed time fell from 12.788 to
+12.322 ms. Every pair used fewer instructions.
+
+### Unprofiled replay
+
+The leased 33-unit parallel production executable `204f68066ffff185`
+used dirty verified head `d56fff181` and input digest `11c8f3b534ea59c1`.
+Bundle, tools, archive and reference pins held. Separate diagnostic
+launches recorded 230 short string and 27 integer markers near source
+starts versus zero for control. LibJS generations were 1156 and 1178,
+with persistent caching, zero native hits and no JavaScriptCore context.
+
+Guarded `tools/measure_load_parallelism.py --js-engine libjs --repeat 7
+--windowed --screenshot-scale 2 --control-env VOX_LIBJS_SHORT_LITERAL_SCAN=0`
+alternated fresh launches through hydrated PNG. All 14 images matched
+the control. Requests ranged from 159 to 162. Browser, diagnostic,
+driver and guard exits were zero. Load ranged from 29.5 to 36.1 on
+18 CPUs. Both cohorts used private profiles and HTTP caches with OS
+caches retained.
+
+| Literal scan | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Fast | 6288, 6403, 5669, 5757, 5884, 6184, 5236 | 30888493717, 30602033439, 30998717942, 30776999090, 30687404456, 31038342779, 30405264926 |
+| Control | 5835, 5902, 5209, 5933, 5312, 5601, 5472 | 30870938597, 30575497966, 30517850411, 30711433587, 29336383510, 30612287810, 31112595401 |
+
+The shortcut lost five elapsed pairs and six instruction pairs.
+Median elapsed time rose from 5601 to 5884 ms, median instructions
+from 30,612,287,810 to 30,776,999,090 and median process CPU from
+5629 to 5736 ms. Median peak root footprint fell from 1008 to 986 MiB.
+Host contention limits attribution. The isolated savings did not
+justify enabling this by default.
+
+### Brave comparison with the shortcut enabled
+
+Guarded `tools/github_hydrated_render.py --vox-js-engine libjs --repeat 7
+--timeout 180` alternated fresh launches against Brave `a60f555df42e93cd`
+on scripted original-origin replay `d420582bd13144bc`, 1024×768 at 1×
+with one second settle. Both include startup, window setup and PNG
+encoding. Vox includes audit and exit. Brave ends at CDP PNG receipt
+before audit and shutdown. Process-tree observations are lower bounds
+that can miss helpers and outside services. Load ranged from 30.9 to 72.3.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 7033, 6887, 7034, 6853, 6366, 5616, 5642 | 29704510835, 29886265572, 29611974043, 29663264956, 29571597552, 29479275878, 30540254306 | 1, 0, 1, 1, 1, 1, 1 |
+| Brave | 3274, 3159, 3223, 3196, 3232, 2943, 3180 | 20963217714, 20881918202, 20948410027, 20994629124, 20973513922, 20966799082, 20883290948 | 1, 1, 1, 3, 2, 1, 1 |
+
+Median launch to PNG took 6853 ms versus 3196 ms. Median observed
+instructions were 29,663,264,956 versus 20,963,217,714 with maximum
+Vox / minimum Brave of 1.463. All content audits passed. Vox missed
+its reference by 62,776 pixels and Brave by 76,857 throughout. Brave
+exited 2 on the third and fourth launches. All other launches exited
+zero. Driver and guard exited 1. No acceptance credit.
+
+Live GitHub executed LibJS generation 1042 with 82 modules, zero native
+cache hits and no JSC context. It showed 35 rows, 60 commit links,
+latest commit and README. Live check and guard exited zero. Screenshot
+smoke and guard exited 1 with 8/11 passing. Inline-node, ordered-list
+and text-decorations differed by 6106, 2345 and 9976 pixels.
+
+`9ef93359e` made the shortcut opt-in via `VOX_LIBJS_SHORT_LITERAL_SCAN=1`.
+The same focused lookahead checks passed with the variable unset and
+enabled under all three memory modes. All six executions, builds and
+guards exited zero. The browser numbers above predate this default
+change. Local commands, pins and receipts are in
+`docs/performance/github-libjs-20261215-2316.json`.
