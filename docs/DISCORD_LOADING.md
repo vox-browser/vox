@@ -7172,3 +7172,188 @@ modes with VOX_ARENA_POISON=1 under 3 GiB guards. Python 3.11
 -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py
 passed 330 tests. Compiler, test, benchmark driver, browser and guard
 exits were zero.
+
+## Whole-surface SVG path caching, December 16 (withdrawn)
+
+Five guarded 1 ms sample attempts on parallel Vox
+`818f4485280c838049da9ac728df00445f032fb8c64634e9e066e75cf1a77a17`
+took 3307, 2815, 3240, 2292 and 2658 ms through PNG modification.
+All crops matched. Four traces contained main-thread stacks, the fifth
+was empty despite exit zero. Metal flush stacks included 85 samples
+under path regions, 72 under shape regions and 32 under mask path
+images. These samples cannot explain all of the stalls.
+
+Commit `f9ccfb27d` extended leaf caching to whole-surface paths.
+VOX_TRACE_WHOLE_PATHS=1 reported zero hits and 21 draws in both
+diagnostics per mode, including VOX_UNCACHED_WHOLE_PATHS=1.
+Withdrawn in `e4ecf035a` because the chat paid for cache keys and
+storage without avoiding a single draw.
+
+Parallel receipt `20261216-002152-4f3ac9ab`, dirty verified head
+`f9ccfb27d`, inputs
+`2bcacd3d8b8c3aa88a33a8e46c90033afea9d8c8ad3967affad01c5e5727a81c`,
+Vox `eb57ecda5be15cb6c26c40b1922789fa5d95892b3663c1b7b808ef26ce6332f8`.
+The first experiment used the preceding serialization comparison's
+library, Chrome for Testing 159.0.8154.6, export, chat and crop hashes.
+Guarded Python called prepare, identity and capture from
+tools/measure_discord_chat.py under a bundle lease with hashes checked
+around every launch. Fresh processes, profiles and browser caches,
+retained OS caches, offline SOCKS sink, author scripts disabled,
+1280×800 document at 1×. Separate launches measured inclusive stages,
+process instructions through PNG encoding and unprofiled launch to PNG
+modification. A alternated control and candidate, then candidate and
+Chrome. B reversed starting orders. C through F repeated the timings
+with A and B starting orders in turn. Other builds and tests overlapped
+these measurements. One-minute load on 18 CPUs ranged 16.55–19.26,
+13.59–15.18, 14.17–14.84, 14.65–24.92, 26.13–37.55 and 29.49–37.55
+during timing. Raster replay ran ten times except A's second control
+with eleven.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A uncached thread raster instructions | 693095020, 685855274 | 689475147.0 |
+| A cached thread raster instructions | 691190211, 689430355 | 690310283.0 |
+| A uncached process raster instructions | 884724794, 878367299 | 881546046.5 |
+| A cached process raster instructions | 883504937, 882975698 | 883240317.5 |
+| A uncached capture instructions | 8811042788, 8822770072 | 8816906430.0 |
+| A cached capture instructions | 8762576581, 8777545491 | 8770061036.0 |
+| A uncached Vox ms | 953, 888, 822, 780 | 855.0 |
+| A cached Vox ms | 1106, 1008, 810, 765 | 909.0 |
+| A Chrome browser ms | 1041, 673, 669, 719 | 696.0 |
+| A cached browser ms | 766, 836, 741, 863 | 801.0 |
+| B uncached thread raster instructions | 686129474, 693408000 | 689768737.0 |
+| B cached thread raster instructions | 688486637, 688308693 | 688397665.0 |
+| B uncached process raster instructions | 879796543, 884882688 | 882339615.5 |
+| B cached process raster instructions | 878137808, 879900630 | 879019219.0 |
+| B uncached capture instructions | 8766152574, 8823297303 | 8794724938.5 |
+| B cached capture instructions | 8797613230, 8763530085 | 8780571657.5 |
+| B uncached Vox ms | 872, 956, 1944, 1793 | 1374.5 |
+| B cached Vox ms | 887, 998, 971, 1075 | 984.5 |
+| B Chrome browser ms | 1229, 1090, 1242, 963 | 1159.5 |
+| B cached browser ms | 1781, 1037, 1255, 1215 | 1235.0 |
+| C uncached Vox ms | 1018, 971, 950, 1168 | 994.5 |
+| C cached Vox ms | 971, 957, 1017, 1028 | 994.0 |
+| C Chrome browser ms | 1402, 1036, 952, 1054 | 1045.0 |
+| C cached browser ms | 1200, 1177, 1124, 1275 | 1188.5 |
+| D uncached Vox ms | 1099, 1184, 2506, 1134 | 1159.0 |
+| D cached Vox ms | 1166, 1146, 1163, 1101 | 1154.5 |
+| D Chrome browser ms | 1357, 1577, 1697, 1624 | 1600.5 |
+| D cached browser ms | 1167, 1301, 2343, 1875 | 1588.0 |
+| E uncached Vox ms | 1964, 1614, 1780, 1563 | 1697.0 |
+| E cached Vox ms | 1593, 2726, 1846, 1586 | 1719.5 |
+| E Chrome browser ms | 2140, 1767, 1260, 1456 | 1611.5 |
+| E cached browser ms | 1773, 1643, 1580, 1247 | 1611.5 |
+| F uncached Vox ms | 1049, 1177, 1121, 1248 | 1149.0 |
+| F cached Vox ms | 1089, 1191, 1201, 1190 | 1190.5 |
+| F Chrome browser ms | 1062, 1017, 1080, 1128 | 1071.0 |
+| F cached browser ms | 1157, 1159, 1665, 1325 | 1242.0 |
+
+Cached won 12/24 versus uncached with a 1 ms median paired regression.
+Chrome won 16/24 with median 1109 ms versus 1231 ms for cached Vox.
+All 92 Vox crops matched the reference. Chrome had six distinct PNG
+hashes and counted 723 sheets and 20 message bodies on each run.
+Guarded ggshape/leaf_region_darwin_test.v passed in both modes with
+the staged production module path and linker flags
+`-Wl,-U,_vox_document_capture_host,-U,_vox_run_document_canvas`.
+
+## Position checks during subtree reuse, December 16 (withdrawn)
+
+The same samples showed subtree_reuse_blocked_with during layout.
+Commit `68401b701` uses the styled child already needed to look up
+committed geometry and checks its position once. The absolute-position
+predicate includes fixed positioning. VOX_REPEAT_REUSE_POSITION=1
+restores the repeated checks on styled children. Both modes omit the
+redundant checks for children without style. The cache experiment
+above was already withdrawn.
+
+VOX_TRACE_REUSE_POSITION=1 counted 26,941 checks per candidate
+diagnostic and zero per control. Parallel receipt
+`20261216-002929-3ffa075d`, dirty verified head `8ec416006`, inputs
+`05bf54f386c8b084bca5dad91121405ed5e555bf6f0bef328fc91781f9ce35f5`,
+Vox `5b1190f2862837f3d4e93f46bd418bf0122277de573b24686332eb43785583be`.
+This build included a separate PNG change. The library hash was
+`4f221085086d0c6027ed761f824febbfb431fb5eb6e2e589300d1f472145923b`
+in both modes. Same protocol and ordering as the preceding experiment,
+with inclusive main-thread layout and absolute positioning profiles.
+Layout ran 59 times except for A's second control and B's first
+candidate with 65. One-minute load ranges were 18.00–21.89,
+18.22–26.80, 23.40–31.50, 29.83–32.75, 37.10–46.35 and 31.25–38.76.
+
+| Group and measure | Trials | Median |
+| --- | --- | --- |
+| A repeat layout instructions | 1705942432, 1707557865 | 1706750148.5 |
+| A single layout instructions | 1726811882, 1726471119 | 1726641500.5 |
+| A repeat absolute instructions | 974078649, 973309618 | 973694133.5 |
+| A single absolute instructions | 973811630, 973859112 | 973835371.0 |
+| A repeat capture instructions | 8879974517, 8932983456 | 8906478986.5 |
+| A single capture instructions | 8861517099, 8857536025 | 8859526562.0 |
+| A repeat Vox ms | 853, 891, 1111, 1001 | 946.0 |
+| A single Vox ms | 892, 961, 2188, 1101 | 1031.0 |
+| A Chrome browser ms | 1674, 1076, 956, 1008 | 1042.0 |
+| A single browser ms | 2005, 1952, 1243, 1059 | 1597.5 |
+| B repeat layout instructions | 1727028159, 1704598029 | 1715813094.0 |
+| B single layout instructions | 1731395136, 1726934039 | 1729164587.5 |
+| B repeat absolute instructions | 974183690, 974411506 | 974297598.0 |
+| B single absolute instructions | 975022522, 973536333 | 974279427.5 |
+| B repeat capture instructions | 8718064432, 8901382899 | 8809723665.5 |
+| B single capture instructions | 8813116134, 8832579779 | 8822847956.5 |
+| B repeat Vox ms | 874, 861, 1003, 1764 | 938.5 |
+| B single Vox ms | 972, 854, 941, 2006 | 956.5 |
+| B Chrome browser ms | 1020, 1424, 1295, 885 | 1157.5 |
+| B single browser ms | 1407, 2014, 2329, 1114 | 1710.5 |
+| C repeat Vox ms | 1053, 1073, 1115, 1311 | 1094.0 |
+| C single Vox ms | 1108, 1159, 1196, 1468 | 1177.5 |
+| C Chrome browser ms | 1458, 1383, 1647, 1927 | 1552.5 |
+| C single browser ms | 1581, 2245, 2529, 2208 | 2226.5 |
+| D repeat Vox ms | 2489, 1375, 1800, 1801 | 1800.5 |
+| D single Vox ms | 1185, 1617, 2058, 1906 | 1761.5 |
+| D Chrome browser ms | 2598, 1514, 1448, 1641 | 1577.5 |
+| D single browser ms | 1578, 1715, 1762, 1952 | 1738.5 |
+| E repeat Vox ms | 1788, 1510, 1788, 1298 | 1649.0 |
+| E single Vox ms | 2213, 1691, 2194, 1381 | 1942.5 |
+| E Chrome browser ms | 1250, 1542, 905, 894 | 1077.5 |
+| E single browser ms | 1984, 1276, 1201, 1072 | 1238.5 |
+| F repeat Vox ms | 1109, 1106, 1134, 1026 | 1107.5 |
+| F single Vox ms | 1097, 1114, 1148, 1006 | 1105.5 |
+| F Chrome browser ms | 1075, 929, 952, 869 | 940.5 |
+| F single browser ms | 917, 1025, 1004, 1068 | 1014.5 |
+
+Layout instructions rose in all four pairs, pooled median up 1.18%.
+Median capture instructions fell 0.51% but the candidate won just
+5/24 timing pairs against repeated checks. Median paired regression
+84.5 ms. Chrome won 21/24, median 1272.5 ms versus Vox 1579.5 ms.
+All 92 Vox crops matched the reference. Chrome had seven PNG hashes
+and reported 723 sheets and 20 message bodies throughout. Withdrew
+the change in `5c76476b5` and retained the fixed and absolute
+containing block regression.
+
+Guarded layout/unlaid_node_reuse_test.v passed on both candidate
+modes and on restored code with -d vox_js_heap. Both layout and GG
+tests used V 837e39b -memory-limit 10G -enable-globals -cc clang
+-prealloc -gc none with VOX_ARENA_POISON=1 and 3 GiB runtime guards.
+Python 3.11 -m unittest tools/measure_discord_chat_test.py
+tools/*browser_instructions_test.py passed 330 tests before the paired
+summary change and 332 after it.
+
+## Restored production comparison, December 16
+
+Verified both experiment switches absent. Parallel production receipt
+`20261216-003514-7543c0de`, dirty verified head `67dd491ff`,
+inputs `f93858558a5affdda599a4351ac61aacfa7e5847d62a1185a6c6c69f9bc16dd0`,
+Vox `a415dd9b54e21a735fc605b8ad1486b7dd43a671fba31918e34168054031a1e2`.
+Same library, Chrome, chat and crop hashes as the position experiment.
+Same guarded unprofiled offline launch through PNG modification,
+alternating order starting with Vox. One-minute load 16.16–23.10.
+
+| Browser | Launch times in pair order (ms) | Median | Maximum |
+| --- | --- | --- | --- |
+| Vox | 956, 948, 929, 947, 841, 1286, 1528, 1481, 2620, 974, 979, 1289 | 976.5 | 2620 |
+| Chrome | 1153, 827, 806, 845, 937, 1470, 1643, 1367, 1043, 821, 1368, 1159 | 1098 | 1643 |
+
+The paired summary added in `67dd491ff` shows Chrome won seven of
+twelve pairs. Vox took 108 ms longer by median paired difference
+despite its lower pooled median. The 2620 ms Vox launch paired with
+1043 ms in Chrome. No consistent speed lead or stall resolution.
+All twelve Vox crops matched the reference. Chrome had four distinct
+PNG hashes and counted 723 stylesheets and 20 message bodies throughout.
+Compiler, test, sampler, browser, driver and guard exits were zero.
