@@ -5613,3 +5613,68 @@ with VOX_FULL_MEDIA_SNAPSHOT=1 and with VOX_DISABLE_MEDIA_EVALUATION_MEMO=1.
 Guarded Python 3.11 with tools and temporary Pillow on PYTHONPATH passed
 328 tests via -m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## Linked stylesheet key comparisons, December 15
+
+An initial guarded saved-chat trace on the media snapshot build found
+1444 reused link locations and 722 reused local reads. Commit `b91efe43e`
+compares the ordered source keys in place before materializing a replacement.
+Owner, location, response URL and text remain part of the key. Media
+changes still reach the existing CSSOM objects. VOX_EAGER_LINK_SOURCE_KEYS=1
+restores the temporary array. In each separate VOX_TRACE_LOCAL_SHEET_READS=1
+diagnostic the candidate avoided two arrays of 722 keys. The control
+avoided none. The focused 722-entry comparison used zero temporary arena
+bytes versus 57,791 on the eager path.
+
+Parallel production receipt `20261215-154722-5dbc7f8d`, dirty verified
+head `fb8134150`, inputs
+`e409a5a780944d34cae2dabf660c0c3712697b43ff695bb830741c1be2ec00f9`,
+Vox `503d1febf34e1dc8168ec08e68778c3d16179820664414d962df8aedadfd2a44`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Inputs matched before and after each launch. Fresh
+processes, profiles and browser caches, retained OS caches, offline
+SOCKS sink, author JavaScript off, 1280×800 document at 1×. A alternated
+eager and in-place comparisons, then Vox and Chrome. B reversed both
+starting orders. One-minute load on 18 CPUs during timing ranged
+68.63–84.53 in A and 66.06–87.70 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A eager capture instructions | 9190419339, 9101603277, 9182949238, 9060254828 | 9142276257.5 |
+| A in place capture instructions | 9220003133, 9230937354, 9059903621, 9129709396 | 9174856264.5 |
+| A eager key test ms | 1890, 1804, 2226, 2228, 1911, 1708 | 1900.5 |
+| A in place key test ms | 1674, 1724, 1865, 1820, 2020, 2144 | 1842.5 |
+| A Chrome browser test ms | 2553, 1956, 1589, 1504 | 1772.5 |
+| A in place browser test ms | 1814, 1686, 1716, 1809 | 1762.5 |
+| B eager capture instructions | 9248281138, 9174242708, 9113006839, 9251598580 | 9211261923.0 |
+| B in place capture instructions | 9352992037, 9167461578, 9095985859, 9226357687 | 9196909632.5 |
+| B eager key test ms | 1744, 1622, 2034, 2179, 1661, 1857 | 1800.5 |
+| B in place key test ms | 1875, 2184, 1612, 1634, 1634, 1857 | 1745.5 |
+| B Chrome browser test ms | 1739, 1510, 1441, 1525 | 1517.5 |
+| B in place browser test ms | 1666, 1693, 1684, 1515 | 1675.0 |
+
+Total-only process instructions through PNG encoding rose 0.16% at
+the median with four wins in eight pairs. Unprofiled launch through
+PNG write took 1838.5 ms median in place versus 1873.5 ms eager.
+The candidate won seven pairs, tied one and lost four with a median
+paired saving of 53.5 ms. Results ranged from 545 ms faster to 562 ms
+slower. Retained for the verified allocation reduction. The timing
+variation under load leaves the overall speedup uncertain.
+
+Chrome for Testing 159.0.8154.6 and Vox each won four pairs. Chrome
+took 1557 ms median versus 1689.5 ms for Vox. Chrome reported 723
+sheets and 20 message bodies throughout with two distinct PNGs in A
+and three in B. All 52 comparison Vox crops matched the Vox reference.
+Browser, driver and guard exits were zero. This measures the static
+export only.
+
+Guarded staged V compiled css/local_stylesheet_reads_test.v and
+css/link_media_mutation_test.v with -memory-limit 10G -enable-globals
+-prealloc -gc none -d vox_js_heap -cc clang -o Build/dsc1537/{allocation,media}_test.
+Each passed guarded execution with VOX_ARENA_POISON=1 in default mode
+and with VOX_EAGER_LINK_SOURCE_KEYS=1. Guarded Python 3.11 with tools
+and temporary Pillow on PYTHONPATH passed 328 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
