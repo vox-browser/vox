@@ -147,7 +147,7 @@ fn (downloads &BrowserDownloads) entry(id u64) ?BrowserDownloadEntry {
 	return none
 }
 
-fn (mut downloads BrowserDownloads) add(source_page voidptr, source_download_id u64, url string,
+fn (mut downloads BrowserDownloads) add(source_page voidptr, source_download_id u64, address string,
 	file_name string, total_size ?u64, started_at i64) u64 {
 	id := downloads.next_id
 	downloads.next_id++
@@ -155,7 +155,7 @@ fn (mut downloads BrowserDownloads) add(source_page voidptr, source_download_id 
 		id:                 id
 		source_page:        source_page
 		source_download_id: source_download_id
-		url:                url.clone()
+		url:                address.clone()
 		file_name:          file_name.clone()
 		state:              .in_progress
 		total_bytes:        total_size or { u64(0) }
