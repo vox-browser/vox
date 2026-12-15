@@ -2961,11 +2961,25 @@ pub fn (mut list StyleSheetList) create_a_css_style_sheet(css_text string, type_
 	return sheet
 }
 
+const reset_empty_initial_media = os.getenv('VOX_RESET_EMPTY_INITIAL_MEDIA') == '1'
+const trace_empty_initial_media = os.getenv('VOX_TRACE_EMPTY_INITIAL_MEDIA') == '1'
+
 pub fn (mut list StyleSheetList) initialize_a_css_style_sheet(mut sheet CSSStyleSheet, owner_node ?&dom.Element, media string, title string, alternate StyleSheetListAlternate, origin_clean StyleSheetListOriginClean, parent_style_sheet ?&CSSStyleSheet, owner_rule ?&CSSRule) {
 	sheet.set_parent_css_style_sheet(parent_style_sheet)
 	sheet.set_owner_css_rule(owner_rule)
 	sheet.set_owner_node(owner_node)
-	sheet.set_media(media)
+	// An empty list already matches every medium. Resetting it here expires
+	// every sheet's media and font summaries before add_sheet attaches the
+	// first owner, loads fonts and evaluates the sheet.
+	if !reset_empty_initial_media && media.len == 0 && sheet.base.media.length() == 0
+		&& sheet.owning_documents_or_shadow_roots.len == 0 && sheet.did_match == none {
+		// The owner node makes nested media conditions observable to font
+		// activation before list insertion, just as with set_media().
+		if owner := owner_node { sheet.evaluate_media_queries(owner.document()) }
+		if trace_empty_initial_media { eprintln('Vox CSS: preserved empty initial media') }
+	} else {
+		sheet.set_media(media)
+	}
 	sheet.base.title = title
 	sheet.base.alternate = alternate == .yes
 	sheet.base.origin_clean = origin_clean == .yes
