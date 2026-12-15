@@ -116,3 +116,22 @@ fn test_regexp_flags_fall_back_before_any_observable_getter_runs() {
 		before==="gu" && r.flags==="uy" && count===1 && /b/v.flags==="v"
 	')!.as_bool()
 }
+
+fn test_regexp_flags_recheck_in_place_host_accessor_changes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	regex := regexp_flag_read_eval(mut vm, '/a/gy')!.as_object()
+	prototype := vm.realm().regexp_prototype or { panic('missing regexp prototype') }
+	index := prototype.find_own_property(PropertyName.from_str('global'))
+	mut accessor := prototype.stored_own_value(index).as_accessor()
+	original := accessor.getter
+	assert regex.get(mut vm, regexp_flags_key)!.as_string().str() == 'gy'
+	// Keep the same slot, key, and accessor object throughout.
+	accessor.set_getter(none)
+	assert regex.get(mut vm, regexp_flags_key)!.as_string().str() == 'y'
+	other := prototype.find_own_property(PropertyName.from_str('ignoreCase'))
+	accessor.set_getter(prototype.stored_own_value(other).as_accessor().getter)
+	assert regex.get(mut vm, regexp_flags_key)!.as_string().str() == 'y'
+	accessor.set_getter(original)
+	assert regex.get(mut vm, regexp_flags_key)!.as_string().str() == 'gy'
+}

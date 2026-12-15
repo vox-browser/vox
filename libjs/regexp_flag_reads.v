@@ -1,5 +1,10 @@
 module libjs
 
+import os
+
+const direct_regexp_flag_slots = os.getenv('VOX_LIBJS_DIRECT_FLAG_SLOTS') != '0'
+const trace_regexp_flag_slots = os.getenv('VOX_LIBJS_TRACE_FLAG_SLOTS') == '1'
+
 $if test {
 	__global intrinsic_regexp_flags_disabled bool
 	pub fn set_intrinsic_regexp_flags_for_testing(enabled bool) {
@@ -63,6 +68,7 @@ struct RegExpFlagSlot {
 	index int
 	key PropertyName
 	getter &Object
+	accessor &Accessor
 	flag RegExpFlags
 }
 
@@ -78,9 +84,10 @@ fn (mut layout RegExpFlagLayout) capture(prototype &Object, keys []PropertyName)
 		if index < 0 { return }
 		value := prototype.stored_own_value(index)
 		if !value.is_accessor() { return }
-		getter := value.as_accessor().getter or { return }
+		accessor := value.as_accessor()
+		getter := accessor.getter or { return }
 		flag := regexp_flag_for_code_unit(u16('dgimsuvy'[i])) or { return }
-		layout.slots << RegExpFlagSlot{index, prototype.own_key_at(index), getter, flag}
+		layout.slots << RegExpFlagSlot{index, prototype.own_key_at(index), getter, accessor, flag}
 	}
 }
 
@@ -95,17 +102,34 @@ fn (layout &RegExpFlagLayout) read(mut vm VM, object &Object) ?u8 {
 	stack := vm.interpreter_stack()
 	if stack.top_ + frame_size_in_bytes(0) > stack.limit { return none }
 	mut bits := u8(0)
-	for i, slot in layout.slots {
-		if slot.index >= prototype.properties.len || !prototype.own_key_at(slot.index).equals(slot.key) {
-			return none
+	if direct_regexp_flag_slots {
+		for i, slot in layout.slots {
+			if slot.index >= prototype.properties.len { return none }
+			key := prototype.own_key_at(slot.index)
+			// Matching the captured cell proves its type. A host can change
+			// the getter or caching policy inside that same cell, so still
+			// validate both before reading the internal flag.
+			if key.kind != .string_key || voidptr(key.string_value) != voidptr(slot.key.string_value)
+				|| prototype.stored_own_value(slot.index).bits != voidptr(slot.accessor)
+				|| slot.accessor.cached_value_key != none { return none }
+			getter := slot.accessor.getter or { return none }
+			if voidptr(getter) != voidptr(slot.getter) { return none }
+			if regex.flags.has(slot.flag) { bits |= u8(1 << i) }
 		}
-		value := prototype.stored_own_value(slot.index)
-		if !value.is_accessor() { return none }
-		accessor := value.as_accessor()
-		getter := accessor.getter or { return none }
-		if voidptr(getter) != voidptr(slot.getter) || accessor.cached_value_key != none { return none }
-		// Getter order is dgimsuvy, while the internal bitset places v before u.
-		if regex.flags.has(slot.flag) { bits |= u8(1 << i) }
+		if trace_regexp_flag_slots { eprintln('VOX_FLAG_SLOTS direct') }
+	} else {
+		for i, slot in layout.slots {
+			if slot.index >= prototype.properties.len || !prototype.own_key_at(slot.index).equals(slot.key) {
+				return none
+			}
+			value := prototype.stored_own_value(slot.index)
+			if !value.is_accessor() { return none }
+			accessor := value.as_accessor()
+			getter := accessor.getter or { return none }
+			if voidptr(getter) != voidptr(slot.getter) || accessor.cached_value_key != none { return none }
+			// Getter order is dgimsuvy, while the internal bitset places v before u.
+			if regex.flags.has(slot.flag) { bits |= u8(1 << i) }
+		}
 	}
 	if mut tier := vm.native_tier {
 		if tier.diagnostics { tier.activity.regexp_flag_layout_reads++ }
