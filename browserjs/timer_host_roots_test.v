@@ -140,3 +140,22 @@ setTimeout(function(arg){ if(arguments.length===1 && arg===undefined) timerCalls
 	assert runtime.protected_values_.len == baseline
 	assert scope.reported_errors().len == 0
 }
+
+fn test_timer_delay_and_cancel_id_coerce_once_and_wrap_as_signed_longs() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	runtime.evaluate_host(r'
+globalThis.conversions = [];
+const id = setTimeout(() => conversions.push("ran"), {
+  valueOf() { conversions.push("delay"); return 60000.75 }
+});
+clearTimeout({valueOf() { conversions.push("id"); return id + 0.75 }});
+const second = setInterval(() => conversions.push("ran"), 4295027296);
+clearInterval(second + 4294967296);
+')!
+	assert scope.active_timer_count() == 0 && host.ids.len == 0
+	assert runtime.evaluate_host('conversions.join(",")')! == 'delay,id'
+}

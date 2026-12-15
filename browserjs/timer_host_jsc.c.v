@@ -111,6 +111,21 @@ fn (mut host TimerHost) value(value webidl.Value) !voidptr {
 	}
 }
 
+const general_timer_long = os.getenv('VOX_GENERAL_TIMER_LONG') == '1'
+const trace_timer_long = os.getenv('VOX_TRACE_TIMER_LONG') == '1'
+
+// The binding has already performed ToNumber. For an in-range WebIDL
+// long, truncation toward zero is the entire remaining conversion.
+// Check before casting so nonfinite and wrapping values take the full path.
+@[inline]
+fn timer_long(number f64) !i32 {
+	if !general_timer_long && number >= -2147483648.0 && number < 2147483648.0 {
+		if trace_timer_long { eprintln('Vox direct timer long') }
+		return i32(number)
+	}
+	return i32(webidl.convert_to_int(webidl.number_value(number), 32, true, .no, .no)!)
+}
+
 fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	if host.closed { return error('Timer binding is closed') }
 	op := host.runtime.binding_dom_string(host.argument(arguments, 0))!
@@ -151,7 +166,7 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 		mut exception := unsafe { nil }
 		number := C.vox_jsc_JSValueToNumber(host.runtime.context, handler_value, &exception)
 		if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
-		id := i32(webidl.convert_to_int(webidl.number_value(number), 32, true, .no, .no)!)
+		id := timer_long(number)!
 		mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
 		scope.clear_timeout(id)
 		return C.vox_jsc_JSValueMakeUndefined(host.runtime.context)
@@ -178,7 +193,7 @@ fn (mut host TimerHost) operate(arguments []voidptr) !voidptr {
 	mut exception := unsafe { nil }
 	number := C.vox_jsc_JSValueToNumber(host.runtime.context, host.argument(arguments, 2), &exception)
 	if exception != unsafe { nil } { return host.runtime.actual_javascript_exception(exception) }
-	timeout := i32(webidl.convert_to_int(webidl.number_value(number), 32, true, .no, .no)!)
+	timeout := timer_long(number)!
 	actual_arguments := host.argument(arguments, 3)
 	length := host.runtime.binding_property(actual_arguments, 'length')!
 	count := int(C.vox_jsc_JSValueToNumber(host.runtime.context, length, &exception))
