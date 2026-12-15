@@ -67,7 +67,7 @@ fn preferred_style_sheet_set_name(root &dom.Node) string {
 			return title
 		}
 		relations := link_relations(element)
-		if 'stylesheet' in relations && 'alternate' !in relations
+		if relations.stylesheet && !relations.alternate
 			&& !element.has_attribute('disabled') {
 			return title
 		}
@@ -75,12 +75,12 @@ fn preferred_style_sheet_set_name(root &dom.Node) string {
 	return ''
 }
 
-fn link_relations(link &dom.Element) []string {
-	return link.get_attribute_value('rel').to_lower().fields()
+fn link_relations(link &dom.Element) dom.ResourceLinkRelations {
+	return dom.resource_link_relations(link.get_attribute_value('rel'))
 }
 
 fn link_is_style_preload(link &dom.Element) bool {
-	return 'preload' in link_relations(link)
+	return link_relations(link).preload
 		&& link.get_attribute_value('as').to_lower() == 'style'
 		&& link.get_attribute_value('type').split(';')[0].trim_space().to_lower() in ['', 'text/css']
 }
@@ -95,7 +95,7 @@ fn link_stylesheet_applies(link &dom.Element, preferred_set_name ?string) bool {
 		if address.scheme() != 'data' { return false }
 	}
 	relations := link_relations(link)
-	if 'stylesheet' !in relations || link.has_attribute('disabled') {
+	if !relations.stylesheet || link.has_attribute('disabled') {
 		return false
 	}
 	if !html.is_supported_style_sheet_type_attribute(link.get_attribute_ns(none, 'type')) {
@@ -103,7 +103,7 @@ fn link_stylesheet_applies(link &dom.Element, preferred_set_name ?string) bool {
 	}
 	title := link.get_attribute_value('title')
 	if title == '' {
-		return 'alternate' !in relations
+		return !relations.alternate
 	}
 	preferred := preferred_set_name or { preferred_style_sheet_set_name(link.document().as_node()) }
 	return title == preferred

@@ -991,8 +991,8 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		if element.local_name() != 'link' {
 			continue
 		}
-		relations := element.get_attribute_value('rel').to_lower().fields()
-		if 'stylesheet' !in relations || element.has_attribute('disabled') {
+		relations := dom.resource_link_relations(element.get_attribute_value('rel'))
+		if !relations.stylesheet || element.has_attribute('disabled') {
 			continue
 		}
 		link := unsafe { &dom.HTMLLinkElement(element) }
@@ -1039,7 +1039,7 @@ pub fn sync_document_style_elements(document &dom.Document) {
 			}
 			media:     element.get_attribute_value('media')
 			title:     element.get_attribute_value('title')
-			alternate: 'alternate' in relations
+			alternate: relations.alternate
 			owner:     element
 		}
 	}
