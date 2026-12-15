@@ -6,7 +6,14 @@ import html
 import os
 import math
 
+const repeat_device_layout_scan = os.getenv('VOX_REPEAT_DEVICE_LAYOUT_SCAN') == '1'
+const trace_device_layout_scan = os.getenv('VOX_TRACE_DEVICE_LAYOUT_SCAN') == '1'
+
 fn browser_document_supports_device_layout(document &dom.Document) bool {
+	reuse := !repeat_device_layout_scan && document.device_layout_candidates_absent()
+	if trace_device_layout_scan { eprintln('VOX_DEVICE_LAYOUT_SCAN reused=${reuse}') }
+	if reuse { return true }
+	mut saw_candidate := false
 	root := document.as_node()
 	mut current := root.first_child()
 	mut hidden_by_element := map[u64]bool{}
@@ -18,6 +25,7 @@ fn browser_document_supports_device_layout(document &dom.Document) bool {
 			if (!element.is_html_element() && !svg_user_space)
 				|| element.local_name() in ['iframe', 'object', 'embed', 'canvas', 'video', 'audio',
 				'foreignObject'] {
+				saw_candidate = true
 				// display:none subtrees consume no layout coordinates. In particular,
 				// cosmetic filtering of an ad frame must not reduce the precision
 				// of text elsewhere in the document. Resolve current ancestor styles
@@ -32,6 +40,10 @@ fn browser_document_supports_device_layout(document &dom.Document) bool {
 			}
 		}
 		current = node.next_in_pre_order(root)
+	}
+	if !saw_candidate && !repeat_device_layout_scan {
+		mut owner := unsafe { &dom.Document(document) }
+		owner.note_no_device_layout_candidates()
 	}
 	return true
 }

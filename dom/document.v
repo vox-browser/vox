@@ -5478,6 +5478,7 @@ pub mut:
 	dom_tree_version_cell_                   &u64 = unsafe { nil }
 	light_dom_id_class_attribute_version_     u64
 	light_dom_element_version_                u64
+	device_layout_candidates_absent_          bool
 	light_dom_link_version_                   u64
 	script_element_tree_version_              u64
 	attribute_version_                       u64
@@ -6358,6 +6359,17 @@ pub fn (d &Document) light_dom_element_version() u64 {
 
 pub fn (mut d Document) bump_light_dom_element_version() {
 	d.light_dom_element_version_++
+	d.device_layout_candidates_absent_ = false
+}
+
+// This negative result describes element names and namespaces only. Never
+// record a result that depends on the current style of a connected element.
+pub fn (d &Document) device_layout_candidates_absent() bool {
+	return d.device_layout_candidates_absent_
+}
+
+pub fn (mut d Document) note_no_device_layout_candidates() {
+	d.device_layout_candidates_absent_ = true
 }
 
 // A possible insertion, removal, or move of a link in the document's light
