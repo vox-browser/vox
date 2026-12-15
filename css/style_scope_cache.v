@@ -78,13 +78,23 @@ pub fn RuleCache.new() &RuleCache {
 	}
 }
 
+const retain_rule_bucket_writeback = os.getenv('VOX_RETAIN_RULE_BUCKET_WRITEBACK') == '1'
+
 fn style_scope_push_rule(mut bucket map[string][]&MatchingRule, key string, matching_rule &MatchingRule) {
+	if !retain_rule_bucket_writeback {
+		bucket[key] << matching_rule
+		return
+	}
 	mut rules := bucket[key] or { []&MatchingRule{} }
 	rules << matching_rule
 	bucket[key] = rules
 }
 
 fn style_scope_push_pseudo_element_rule(mut bucket map[PseudoElement][]&MatchingRule, key PseudoElement, matching_rule &MatchingRule) {
+	if !retain_rule_bucket_writeback {
+		bucket[key] << matching_rule
+		return
+	}
 	mut rules := bucket[key] or { []&MatchingRule{} }
 	rules << matching_rule
 	bucket[key] = rules
