@@ -11,6 +11,16 @@ fn initial_snapshot_document() &dom.Document {
 	return document
 }
 
+// These tests compare bump allocation deltas. Collected document storage
+// can route those same allocations outside the measured arena.
+fn initial_snapshot_arena_document() &dom.Document {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.set_browsing_context(&dom.BrowsingContext{active_document_: document})
+	document.enable_transient_native_storage()
+	document.set_scripting_enabled_by_embedder(true)
+	return document
+}
+
 fn initial_snapshot_set(mut style ComputedProperties, property PropertyID, source string) {
 	style.set_property(property, parse_css_value(ParsingParams{}, source, property) or { panic('invalid ${property}: ${source}') }, .no, .no)
 }
@@ -127,7 +137,7 @@ fn test_shared_initial_snapshots_preserve_anonymous_inheritance_and_document_iso
 
 fn test_initial_geometry_interning_avoids_duplicate_permanent_records() {
 	$if !prealloc { return }
-	mut document := initial_snapshot_document()
+	mut document := initial_snapshot_arena_document()
 	mut scope := document.enter_native_storage()
 	defer {
 		scope.finish()
@@ -222,13 +232,16 @@ fn test_anonymous_native_snapshots_share_and_inherit_without_changing_old_reader
 
 fn test_repeated_native_reresolution_does_not_retain_duplicate_cache_records() {
 	$if !prealloc { return }
-	mut document := initial_snapshot_document()
+	mut document := initial_snapshot_arena_document()
 	mut scope := document.enter_native_storage()
 	defer {
 		scope.finish()
 		document.release_native_storage()
 	}
 	mut style := computed_properties_with_initial_values()
+	// Keep the separate identical-input cache from retaining raw property
+	// pages for only the interned arm of this allocation comparison.
+	style.line_height_ = CSSPixels.new(20)
 	widths := [parse_css_value(ParsingParams{}, '37px', .width) or { panic('width') },
 		parse_css_value(ParsingParams{}, '53px', .width) or { panic('width') }]
 	mut snapshots := []voidptr{cap: widths.len}
@@ -237,7 +250,13 @@ fn test_repeated_native_reresolution_does_not_retain_duplicate_cache_records() {
 		_ = resolve_computed_values_for_document(style, document)
 		snapshots << voidptr(style.computed_layout_cache())
 	}
-	before := document.native_storage().arena.usage().used
+	// Keep both intervals in one block. Arena usage omits tail padding
+	// when an allocation crosses a block boundary. Grow past the first
+	// 256 KiB and 512 KiB blocks before sampling the allocation cursor.
+	_ = vcalloc(256 * 1024)
+	_ = vcalloc(512 * 1024)
+	start := document.native_storage().arena.usage()
+	before := start.used
 	for index in 0 .. 64 {
 		style.set_property(.width, widths[index % 2], .no, .no)
 		_ = resolve_computed_values_for_document(style, document)
@@ -249,6 +268,7 @@ fn test_repeated_native_reresolution_does_not_retain_duplicate_cache_records() {
 		initial_snapshot_resolve_ordinary(mut style, document)
 	}
 	reference := document.native_storage().arena.usage().used - before - actual
+	assert document.native_storage().arena.usage().blocks == start.blocks
 	// Each ordinary resolution retains a full record. Interning must save
 	// at least those records, independently of the compiler's record layout
 	// or the size of the per-resolution provenance retained by both paths.
