@@ -3,10 +3,12 @@ module css
 
 import os
 
+const disable_px_calc_edge_reuse = os.getenv('VOX_DISABLE_PX_CALC_EDGE_REUSE') != ''
 const disable_resolved_edge_reuse = os.getenv('VOX_DISABLE_RESOLVED_EDGE_REUSE') != ''
 const resolved_edge_reuse_diagnostics = os.getenv('VOX_RESOLVED_EDGE_REUSE_DIAGNOSTICS') != ''
 
 __global resolved_edge_reuse_reported bool
+__global px_calc_edge_reuse_reported bool
 
 enum ResolvedBoxEdgeKind {
 	unclassified
@@ -17,7 +19,7 @@ enum ResolvedBoxEdgeKind {
 
 // A derived scalar memo belongs to the immutable typed edge snapshot. Shared
 // snapshots may share it: the width and rounding policy identify every input
-// of eligible absolute/percentage edges. Relative units and calculations keep
+// of eligible absolute/percentage edges. Relative units and other calculations keep
 // their live font/viewport/container resolution.
 struct ResolvedBoxEdgeMemo {
 mut:
@@ -37,6 +39,13 @@ fn resolved_box_edge_kind(cache &ComputedLayoutCache) ResolvedBoxEdgeKind {
 		if resolved.is_percentage() {
 			kind = .percentage_edges
 			continue
+		}
+		// The single-px resolver clamps against the immutable calculation
+		// context. Only the rounding policy can change its used value.
+		if !disable_px_calc_edge_reuse && resolved.is_calculated() {
+			if _ := resolved.calculated().single_px_length() {
+				continue
+			}
 		}
 		if !resolved.is_length() || !resolved.length().is_absolute() { return .live_context }
 	}
@@ -90,7 +99,7 @@ fn (values &ComputedValues) resolve_box_model_length(value LengthPercentageOrAut
 			return fast
 		}
 	}
-	// Relative units and calculations keep their live font, viewport and query
+	// Relative units and other calculations keep their live font, viewport and query
 	// container context, exactly as the individual property accessor does.
 	return resolved.to_px(properties.length_resolution_context(), basis)
 }
@@ -137,6 +146,17 @@ pub fn (values &ComputedValues) resolved_box_model_edges(containing_block_width 
 		if resolved_edge_reuse_diagnostics && !resolved_edge_reuse_reported {
 			resolved_edge_reuse_reported = true
 			eprintln('Vox box edges: reused resolved absolute/percentage snapshot')
+		}
+		if resolved_edge_reuse_diagnostics && !px_calc_edge_reuse_reported {
+			p := cache.computed_values_padding_
+			m := cache.computed_values_margin_
+			for edge in [p.left(), p.right(), p.top(), p.bottom(), m.left(), m.right(), m.top(), m.bottom()]! {
+				if edge.is_calculated() {
+					px_calc_edge_reuse_reported = true
+					eprintln('Vox box edges: reused single px calculation')
+					break
+				}
+			}
 		}
 		return cache.resolved_edge_memo_.edges
 	}
