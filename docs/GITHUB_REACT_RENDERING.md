@@ -4311,3 +4311,123 @@ zero. Smoke exited 1 with 8/11 passing. Both builds retained the
 inline-node, ordered-list and text-decorations differences of 6106,
 2345 and 9976 pixels. Local records are in
 `docs/performance/github-libjs-20261215-0600-current.json`.
+
+## LibJS arena root marking, 2026-12-15
+
+Both experiments used seven alternating windowed pairs per build with
+`tools/measure_load_parallelism.py --js-engine libjs --repeat 7 --windowed
+--screenshot-scale 2`, experimental setting first on odd pairs. Each
+fresh launch used a private profile and HTTP cache, retained OS caches,
+manifest `d420582bd13144bc`, 1024×768 and 33 populated rows plus Sponsor
+readiness through PNG. Each production bundle was leased and hashed
+along with libraries, tools and references.
+
+### Marker count
+
+On parallel production `d00ca7d02bfc0d1a` described above, setting
+`GC_MARKERS=8` instead of 4 reduced main-thread collection work from
+896 to 533 million instructions over seven collections in separate
+probes. LibJS executed generations 1090 and 1108 with zero native cache
+hits and no JavaScriptCore context.
+
+| Scan | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Eight markers | 3860, 3830, 3921, 3292, 3208, 3068, 3045 | 32855697770, 33437211997, 33474672124, 32844135755, 32690911786, 31128706796, 31221932497 |
+| Four markers | 3590, 3147, 3563, 3144, 2992, 3580, 3627 | 32525839033, 31194078600, 32541729087, 31135773864, 30862266183, 33144823933, 32187061482 |
+
+Eight markers lost the first five pairs despite a lower median time
+(3292 vs 3563 ms). Median observed instructions increased from
+32,187,061,482 to 32,844,135,755 and median peak footprint from 966
+to 977 MiB. Host load fell from about 60 to 38 on 18 CPUs. Both paths
+replayed 159–161 requests and produced identical PNGs. All browser,
+driver and guard exits were zero. The default remains four markers.
+
+### Paired section lookup
+
+`71d3b1a56` uses one ARM64 table lookup for sixteen pointer lanes,
+preserving the address order of the two groups and subsequent exact
+section and object checks. The new sparse test isolates each lane.
+Guarded builds of `platform/js_heap_{roots,scopes,trigger}_test.v`
+used prepared V `c84f56f453bc5f36` (0.5.3 `837e39b`) with
+`-memory-limit 10G -enable-globals -cc clang -nocache -prealloc -gc none
+-d vox_js_heap -w -n` and the production runtime path. All three passed.
+Roots also passed with combined lookup, parallel marking and subdivision
+filtering individually disabled. Compiler, runtime and guard exits were
+zero. These tests target the preallocated heap only.
+
+Leased parallel production `fe00bccd0c2c4028` used dirty build inputs
+`96052d881261bed9` verified at `09c0acb07`. Controls set
+`VOX_JS_HEAP_COMBINED_SECTIONS=0`. Diagnostics confirmed both settings
+and 699,351,928 vs 636,860,184 vector root bytes by 2200 ms. Main-thread
+collection totals of 893 vs 1013 million instructions include seven vs
+eight collections, so they cannot isolate the lookup cost.
+LibJS ran generations 1108 and 1126 without JavaScriptCore context
+initialization or native cache hits.
+
+| Scan | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Combined | 3728, 4102, 4176, 4226, 4131, 4154, 4060 | 31744604978, 32786921139, 33042195136, 33714307706, 33205147388, 33310374565, 32379587485 |
+| Separate | 4026, 4226, 3873, 4077, 4162, 3964, 3889 | 31849756437, 33697815091, 31952456990, 33052121443, 33382010152, 32915560965, 31915125771 |
+
+All 14 unprofiled and six traced PNGs matched `f8113a9e15ab444a`.
+The unprofiled pairs replayed 159–161 requests, with zero exits.
+Combining lanes lost pairs 3, 4, 6 and 7 on elapsed time. Median
+time rose from 4026 to 4131 ms, observed instructions from
+32,915,560,965 to 33,042,195,136, and peak footprint from 975 to
+997 MiB. Load ranged from 103 to 151. These measurements provide
+no evidence of a speedup. `0c8c67c49` restored the original scan.
+All three tests and the serial and coarse root variants passed again.
+
+### Browser comparisons
+
+Both builds used `tools/github_hydrated_render.py --vox-js-engine libjs
+--repeat 7` with the same archive, alternating fresh private launches
+starting with Vox, 1024×768, 1× and one second settle. Vox includes
+audit and exit through completed PNG. Brave `a60f555df42e93cd` ends
+at CDP PNG delivery before audit and exit. Process-tree counts are
+observed lower bounds. Missing samples preclude a Vox upper bound.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4619, 4880, 5030, 4789, 4691 | 31254944545, 31737513453, 32944677542, 31418537036, 31255906965 | 1, 1, 1, 1, 0 |
+| Brave | 2989, 2861, 2938, 2803, 2776 | 20790302585, 21004819554, 21186968766, 20945705921, 20514144180 | 3, 1, 3, 2, 2 |
+
+The experimental run stopped at pair five when Brave's teardown
+watchdog exited 2. All other browser exits were zero. All ten audits
+passed. Vox differed by 62,776 pixels and Brave by 76,857 against
+unchanged respective references. Driver and guard exited 1. Load
+samples ranged from 91.5 to 114.1. Retaining the failed capture,
+medians were 4789 vs 2861 ms and 31,418,537,036 vs 20,945,705,921
+instructions. The observed max Vox / min Brave ratio was 1.606.
+Live GitHub ran LibJS generation 1004 with 81 modules, 35 rows, 57
+commit links, latest commit and README, zero reported errors, zero
+native cache hits and no JavaScriptCore context. Browser and guard
+exited zero.
+
+The restored parallel production build `c37d07b7d50c3bb0` used dirty
+inputs `c6851e7439dd08dd` verified at `64a6cd120`. Other commits landed
+between builds. Its separate frozen probe executed LibJS generation
+1129 with zero native cache hits and no JavaScriptCore context.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4619, 4880, 5030, 4789, 4691 | 31254944545, 31737513453, 32944677542, 31418537036, 31255906965 | 1, 1, 1, 1, 0 |
+| Brave | 2989, 2861, 2938, 2803 | 20790302585, 21004819554, 21186968766, 20945705921 | 3, 1, 3, 2 |
+
+Vox lost all seven pairs. Median elapsed times were 4804 and 2794 ms,
+median instructions 31,508,664,895 and 20,768,731,111, and observed
+max Vox / min Brave was 1.591. Load ranged from 50.6 to 63.2.
+All 14 browsers exited zero and passed content checks. Pixel differences
+remained 62,776 and 76,857 on every capture. Driver and guard exited 1.
+Neither comparison qualifies for acceptance.
+
+The first restored live and smoke wrappers exited 2 and 127 because
+their scratch scripts had moved. No browsers launched from those
+wrappers. After restoring the scripts and rechecking pins, live GitHub
+executed LibJS generation 1022 with the same module and content counts
+as the experiment, no reported errors, zero native cache hits and no
+JavaScriptCore context. Browser and guard exited zero. Both builds
+passed 8/11 smoke checks with driver and guard exit 1. Differences
+remained 6106 pixels for inline-node, 2345 for ordered-list and 9976
+for text-decorations. Local records are in
+`docs/performance/github-libjs-20261215-0614{,-pair,-restored}.json`.
