@@ -76,16 +76,16 @@ fn retained_flow_validation_is_current(cache &RetainedFlowValidationCache) bool 
 }
 
 fn retained_flow_element_has_generated_pseudo_style(element &dom.Element) bool {
-	if !layout_may_have_pseudo_records(element) { return false }
 	// A new generated pseudo invalidates the parent's child construction. The
 	// originating element can still have its old ordinary principal box, with
 	// unchanged main style and DOM children. That old tree cannot supply the
 	// newly generated boxes, even when its cached validation inputs still match.
 	for pseudo in [dom.PseudoElement.before, .after, .first_letter, .marker, .backdrop]! {
-		if dom.AbstractElement.new(element, pseudo).computed_properties() != none { return true }
+		record := element.get_pseudo_element(int(pseudo)) or { continue }
+		if record.computed_properties() != none { return true }
 		// A removed rule clears its computed style before the builder retires
 		// the previous generated box. Keeping that box would paint stale text.
-		if pseudo in [.before, .after] && element.get_pseudo_element_node(int(pseudo)) != none {
+		if pseudo in [.before, .after] && record.layout_node() != none {
 			return true
 		}
 	}

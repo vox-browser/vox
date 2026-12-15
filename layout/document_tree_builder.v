@@ -1338,26 +1338,12 @@ fn adjusted_display_for_replaced_element(display css.Display) ?css.Display {
 	return none
 }
 
-const repeat_empty_pseudo_lookups = os.getenv('VOX_REPEAT_EMPTY_PSEUDO_LOOKUPS') == '1'
-const trace_empty_pseudo_lookups = os.getenv('VOX_TRACE_EMPTY_PSEUDO_LOOKUPS') == '1'
-
-// A computed pseudo style can precede its layout box. Check the records,
-// not the live boxes, and recheck after any intervening style computation.
-@[inline]
-fn layout_may_have_pseudo_records(element &dom.Element) bool {
-	return repeat_empty_pseudo_lookups || element.pseudo_element_record_count() != 0
-}
-
 fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, element &dom.Element, style_computer &css.StyleComputer, mut builder_state TreeBuilderState, svg_resource_kind ?SVGReferencedResourceKind) ?&Node {
 	// Clear the old pseudo boxes before deciding whether the replacement branch
 	// still generates them. Keep their computed styles for the new layout.
-	if layout_may_have_pseudo_records(element) {
-		mut mutable_pseudo_owner := unsafe { &dom.Element(element) }
-		for pseudo in [dom.PseudoElement.first_letter, .before, .after] {
-			mutable_pseudo_owner.set_pseudo_element_node(int(pseudo), none)
-		}
-	} else if trace_empty_pseudo_lookups {
-		eprintln('VOX_EMPTY_PSEUDO_LOOKUPS skipped=clear')
+	mut mutable_pseudo_owner := unsafe { &dom.Element(element) }
+	for pseudo in [dom.PseudoElement.first_letter, .before, .after] {
+		mutable_pseudo_owner.set_pseudo_element_node(int(pseudo), none)
 	}
 	computed := css.computed_properties_for_element(element) or {
 		style_computer.compute_style(dom.AbstractElement.new(element, none))
@@ -1456,7 +1442,7 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	// Collect generated ::before content, DOM children, then generated ::after
 	// content in tree order.
 	mut children := []&Node{}
-	generated_content_allowed := !builder_state.has_svg_root && layout_may_have_pseudo_records(element)
+	generated_content_allowed := !builder_state.has_svg_root
 		&& control_allows_generated_content(box_node, element)
 	if generated_content_allowed {
 		if before := build_generated_pseudo_element(document, element, .before, .before, mut builder_state) {
@@ -1643,7 +1629,7 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	if marker := list_item_marker {
 		attach_list_item_marker(mut box_node, marker, document, computed)
 	}
-	if box_node.is_block_container() && layout_may_have_pseudo_records(element)
+	if box_node.is_block_container()
 		&& !box_node.display().is_flex_inside() && !box_node.display().is_grid_inside()
 		&& !box_node.display().is_table_inside() {
 		if first_letter_style := css.computed_properties_for_pseudo_element(element, .first_letter) {
