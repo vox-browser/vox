@@ -3537,3 +3537,67 @@ guard exited zero. Smoke exited 1 with 8/11 passing and unchanged
 inline-node, ordered-list and text-decorations differences of 6106,
 2345 and 9976 pixels. Local commands, hashes and results are in
 `docs/performance/github-libjs-20261215-0224.json`.
+
+## DOM interface name checks, 2026-12-15
+
+On the previous production executable `5595f3d36edeee76`, a traced
+offsetWidth flush used 3954 million instructions, including 1925 million
+in flow layout. A separate sample of the replay found repeated DOM
+interface checks. Commit `5b737ad92` tests local names before reading
+optional namespaces. `VOX_NAMESPACE_FIRST_NODE_CHECKS=1` restores the
+original order. Guarded V 0.5.3 `837e39b` builds of
+`dom/node_name_check_test.v` with `-memory-limit 10G -enable-globals
+-cc clang -cflags -O0 -w -n -nocache` passed both orders under default
+GC and `-gc none`. Compiler, test and guard exits were zero.
+
+The published `-prod` executable `ec55ba91c35781a7` used 33 parallel
+C units and build inputs `b4cbf4d1710e3eab`. LibJS probes recorded
+generations 1106 and 1109 with no JavaScriptCore context or native cache
+hits. The two offsetWidth passes still took 3139 and 3142 million
+instructions in total respectively. Three separate diagnostic pairs
+logged at least 524289, 589825 and 524289 skipped namespace lookups
+with local names first, sampled every 65536 misses. Controls logged none.
+
+Seven alternating unprofiled pairs on frozen manifest `d420582bd13144bc`
+used `tools/measure_load_parallelism.py`, windowed LibJS, private fresh
+profiles and HTTP caches, retained OS caches, 33 rows and Sponsor
+readiness, launch through 2× PNG. Local names ran first on odd pairs.
+
+| First check | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Local name | 4646, 3836, 3438, 3470, 3363, 4370, 3553 | 31498423731, 31841800920, 31162411720, 33022240457, 31346573809, 33088596191, 32008119873 |
+| Namespace | 4675, 3824, 3623, 4121, 3227, 3436, 3903 | 32632966083, 33090768003, 32676236866, 33567464160, 31076213604, 31501146300, 33550707222 |
+
+Observed medians fell from 3824 to 3553 ms and from 32,676,236,866
+to 31,841,800,920 instructions. Time regressed on pairs 2, 5 and 6
+and instructions on 5 and 6. Request totals were 161, 159, 159, 161,
+159, 161, 161 versus 161, 161, 161, 161, 159, 159, 161. Load was
+18.7–24.5 on 18 CPUs. Scheduling and request variation limit attribution
+of the 7.1% elapsed difference. All 14 unprofiled and six diagnostic
+PNGs matched `f8113a9e15ab444a`. Browser, driver and guard exits were zero.
+
+Seven alternating windowed 1024×768 pairs in
+`tools/github_hydrated_render.py` used 1× capture and one second settle.
+Launch costs included audit and exit for Vox. Brave `a60f555df42e93cd`
+ended at CDP PNG delivery before audit and exit.
+
+| Engine | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4935, 5268, 5312, 5007, 5010, 5189, 5427 | 31645814239, 31974707516, 32066635794, 31610286524, 32209795578, 32059061572, 32299342923 | 1, 1, 0, 1, 0, 1, 1 |
+| Brave | 2977, 3004, 3135, 3243, 2913, 3556, 2925 | 20923877285, 21326452850, 21393858899, 21099839489, 21018068706, 21344005500, 21078550359 | 0, 0, 1, 3, 3, 1, 3 |
+
+Medians were 5189 and 3004 ms and process-tree lower bounds of
+32,059,061,572 and 21,099,839,489 instructions. Highest observed Vox
+over lowest Brave was 1.544 without a Vox upper bound. Load was
+18.8–24.8. All browser exits were zero and all content audits passed.
+Vox differed from its unchanged reference by 62,776 pixels each time.
+Brave differences were 76,859, 76,857, 208,658, 76,857, 76,857,
+76,859 and 76,859. Driver and guard exited 1. No acceptance.
+
+Live GitHub executed LibJS generation 1007 with 81 modules, zero native
+cache hits, no JavaScriptCore context and no reported errors. It showed
+35 rows, 56 commit links, latest commit and README. Browser and guard
+exited zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
+ordered-list and text-decorations differences of 6106, 2345 and 9976
+pixels. Local commands, pins and results are in
+`docs/performance/github-libjs-20261215-0242.json`.
