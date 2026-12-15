@@ -164,3 +164,32 @@ fn test_native_collection_reply_bytes_retire_after_the_javascript_copy() {
 		println('Collection reply loop: candidate=${candidate} control=${control} reply_length=${reply_length}')
 	}
 }
+
+fn test_child_reply_matches_full_node_states_and_repeated_identities() {
+	mut document := dom.Document.create(dom.URL{value: 'https://serialization.test/'})
+	document.enable_native_storage()
+	mut owner := document.enter_native_storage()
+	html.parse_html_from_a_string(document, '<!doctype html><main><div class="a &quot;b" id="雪" width="42" height="0" src="α" onclick="x()" style="color:red" disabled>child</div><span></span>text<!--comment--><input value="typed"><svg><rect/></svg><img alt="image"></main>')
+	elements := css.query_selector_all(document.as_node(), '*')
+	root := css.query_selector_all(document.as_node(), 'main')[0].as_node()
+	mut control := serialization_test_binding(document, elements)
+	mut candidate := serialization_test_binding(document, elements)
+	candidate.temporary_reply_enabled = true
+	first := root.children[0].as_element() or { panic('div') }
+	assert candidate.simple_child_record(first) == !retain_initial_attribute_scans
+	for limit in [1, 64, 0] {
+		mut expected := []json2.Any{}
+		for child in root.children {
+			if limit > 0 && expected.len == limit { break }
+			expected << control.node_state(child)
+		}
+		reply := candidate.node_tree_query(root, 'childNodes', limit.str())!
+		assert reply == browserjs.encode_compact_json(json2.Any(expected))
+		candidate.reply_workspace.finish()
+	}
+	assert candidate.node_tree_query(root.children[1], 'childNodes', '')! == '[]'
+	candidate.reply_workspace.finish()
+	owner.finish()
+	document.finalize()
+	document.release_native_storage()
+}
