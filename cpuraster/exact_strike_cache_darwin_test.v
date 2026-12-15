@@ -4,7 +4,7 @@ module cpuraster
 import os
 import time
 
-fn test_registered_faces_reuse_exact_strikes_for_native_advances() {
+fn test_registered_and_file_faces_reuse_exact_strikes_for_native_advances() {
 	$if macos {
 		directory := os.join_path(os.temp_dir(), 'vox-exact-strikes-${os.getpid()}-${time.sys_mono_now()}')
 		os.mkdir_all(directory) or { panic(err) }
@@ -15,7 +15,8 @@ fn test_registered_faces_reuse_exact_strikes_for_native_advances() {
 		compiled := os.exec(['clang', '-std=c11', '-framework', 'CoreText', '-framework',
 			'CoreGraphics', '-framework', 'CoreFoundation', fixture, '-o', binary])
 		assert compiled.exit_code == 0, compiled.output
-		result := os.exec([binary, font])
+		result := os.exec([binary, font, os.join_path(directory, 'face.ttf'),
+			os.join_path(directory, 'replacement.ttf')])
 		assert result.exit_code == 0, result.output
 	}
 }

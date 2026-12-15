@@ -1,5 +1,7 @@
 #include <CoreText/CoreText.h>
 #include <stdatomic.h>
+#include <copyfile.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,7 +34,7 @@ static int expected_width(const char* path, float size, CGGlyph glyph, float* wi
 }
 
 int main(int argc, char** argv) {
-    CHECK(argc == 2);
+    CHECK(argc == 4);
     const char* path = argv[1];
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8*)path, (CFIndex)strlen(path), false);
     CFArrayRef descriptors = url ? CTFontManagerCreateFontDescriptorsFromURL(url) : NULL;
@@ -61,12 +63,42 @@ int main(int argc, char** argv) {
     CHECK(cpuraster_ct_advances(key, 0, 24, glyphs, 1, &larger));
     CHECK(expected_width(key, 24, glyph, &expected) && expected == larger && larger > first);
 
-    // A plain file path can change on disk, so it is reopened for each read.
+    // Only a stable revision may be reused. Work with disposable copies.
+    const char* file = argv[2];
+    const char* replacement = argv[3];
+    CHECK(copyfile(path, file, NULL, COPYFILE_DATA | COPYFILE_EXCL) == 0);
+    CHECK(copyfile(path, replacement, NULL, COPYFILE_DATA | COPYFILE_EXCL) == 0);
     before = atomic_load(&exact_copies);
     float file_width = 0;
-    CHECK(cpuraster_ct_advances(path, 0, 16, glyphs, 1, &file_width));
-    CHECK(cpuraster_ct_advances(path, 0, 16, glyphs, 1, &file_width));
-    CHECK(atomic_load(&exact_copies) == before + 2 && file_width == first);
+    CHECK(cpuraster_ct_advances(file, 0, 16, glyphs, 1, &file_width));
+    CHECK(cpuraster_ct_advances(file, 0, 16, glyphs, 1, &file_width));
+    CHECK(atomic_load(&exact_copies) == before + 1 && file_width == first);
+    CHECK(cpuraster_ct_advances(file, 0, 24, glyphs, 1, &file_width) && file_width == larger);
+    CHECK(atomic_load(&exact_copies) == before + 2);
+    CHECK(!cpuraster_ct_advances(file, -1, 16, glyphs, 1, &file_width));
+    CHECK(rename(replacement, file) == 0);
+    CHECK(cpuraster_ct_advances(file, 0, 16, glyphs, 1, &file_width) && file_width == first);
+    CHECK(atomic_load(&exact_copies) == before + 3);
+
+    setenv("VOX_REOPEN_FILE_STRIKES", "1", 1);
+    CHECK(cpuraster_ct_advances(file, 0, 16, glyphs, 1, &file_width) && file_width == first);
+    CHECK(atomic_load(&exact_copies) == before + 4);
+    unsetenv("VOX_REOPEN_FILE_STRIKES");
+
+    // A registered key takes precedence over a still-valid file cache entry.
+    CHECK(cpuraster_ct_register_face(file, path, postscript, NULL, NULL, 0));
+    CHECK(cpuraster_ct_advances(file, 0, 16, glyphs, 1, &file_width) && file_width == first);
+    CHECK(atomic_load(&exact_copies) == before + 5);
+    CHECK(cpuraster_ct_advances(file, 0, 16, glyphs, 1, &file_width));
+    CHECK(atomic_load(&exact_copies) == before + 5);
+
+    CHECK(rename(file, replacement) == 0);
+    CHECK(cpuraster_ct_advances(replacement, 0, 16, glyphs, 1, &file_width));
+    FILE* truncated = fopen(replacement, "wb");
+    CHECK(truncated && fclose(truncated) == 0);
+    CHECK(!cpuraster_ct_advances(replacement, 0, 16, glyphs, 1, &file_width));
+    CHECK(unlink(replacement) == 0);
+    CHECK(!cpuraster_ct_advances(replacement, 0, 16, glyphs, 1, &file_width));
 
     // The switch restores a copy for each read.
     setenv("VOX_DISABLE_EXACT_STRIKE_CACHE", "1", 1);
@@ -89,6 +121,6 @@ int main(int argc, char** argv) {
     CFRelease(name);
     CFRelease(descriptors);
     CFRelease(url);
-    printf("PASS exact strike reuse for registered faces\n");
+    printf("PASS exact strike reuse for registered and file faces\n");
     return 0;
 }
