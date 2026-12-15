@@ -63,7 +63,7 @@ fn test_small_local_sheet_window_preserves_interleaved_order_and_replacements() 
 	mut node := document.as_node()
 	mut root := document.create_element_ns(dom.namespace_html_uri, 'html')!
 	node.append_child(root.as_node())!
-	// Exercise repeated four-job windows and a replacement in the partial final window.
+	// Exercise repeated job windows and a replacement in the partial final window.
 	count := local_sheet_read_threshold * 2 + 2
 	for i in 0 .. count {
 		mut link := document.create_element_ns(dom.namespace_html_uri, 'link')!
@@ -93,10 +93,12 @@ fn test_small_local_sheet_window_preserves_interleaved_order_and_replacements() 
 
 fn test_installer_can_claim_queued_sheets_without_shifting_worker_completions() {
 	if wait_for_queued_sheets { return }
+	window := local_sheet_job_window()
+	assert window <= preloaded_stylesheet_small_slots()
 	queue := &SmallSheetQueue{}
-	jobs := chan SmallSheetJob{cap: 4}
-	ready := chan bool{cap: 4}
-	for index in 0 .. 4 {
+	jobs := chan SmallSheetJob{cap: window}
+	ready := chan bool{cap: window}
+	for index in 0 .. window {
 		jobs <- SmallSheetJob{index, 'p{}'}
 	}
 	// Force the worker to see two stale jobs before the next live one.
@@ -105,10 +107,11 @@ fn test_installer_can_claim_queued_sheets_without_shifting_worker_completions() 
 	jobs.close()
 	worker := spawn prepare_small_local_sheets(queue, jobs, ready)
 	worker.wait()
-	assert ready.len == 2
-	assert !queue.claim(2)
-	assert !queue.claim(3)
-	assert queue.claim(4)
+	assert ready.len == window - 2
+	for index in 2 .. window {
+		assert !queue.claim(index)
+	}
+	assert queue.claim(window)
 	ready.close()
 }
 

@@ -11,7 +11,7 @@ const wait_for_queued_sheets = os.getenv('VOX_WAIT_FOR_QUEUED_SHEETS') == '1'
 const serial_small_local_sheets = os.getenv('VOX_SERIAL_SMALL_LOCAL_SHEETS') == '1'
 const serial_local_stylesheet_syntax = os.getenv('VOX_SERIAL_LOCAL_STYLESHEET_SYNTAX') == '1'
 
-// Local batches already have a worker and a bounded four-sheet window.
+// Local batches already have a worker and a bounded staging window.
 // Smaller inputs can use that window without scheduling extra fetch workers.
 const local_sheet_worker_minimum_bytes = if os.getenv('VOX_RETAIN_LOCAL_SHEET_THRESHOLD') == '1' {
 	stylesheet_syntax_minimum_bytes
@@ -147,8 +147,17 @@ fn install_link_sheets_in_order(document &dom.Document, sources []DocumentStyleS
 	return parsed
 }
 
+const four_local_sheet_jobs = os.getenv('VOX_FOUR_LOCAL_SHEET_JOBS') == '1'
+
+fn local_sheet_job_window() int {
+	return if four_local_sheet_jobs { 4 } else { preloaded_stylesheet_small_slots() }
+}
+
 fn install_with_small_sheet_worker(sources []DocumentStyleSource, indices []int) []&CSSStyleSheet {
-	window := 4
+	// Let the worker prepare ahead during expensive installations. Cache
+	// insertion still enforces the shared byte budget and an evicted sheet
+	// falls back to synchronous parsing in document order.
+	window := local_sheet_job_window()
 	queue := &SmallSheetQueue{}
 	jobs := chan SmallSheetJob{cap: window}
 	ready := chan bool{cap: window}
@@ -187,7 +196,7 @@ fn install_with_small_sheet_worker(sources []DocumentStyleSource, indices []int)
 		parsed << install_one_link_sheet(source)
 	}
 	if preloaded_stylesheet_syntax_diagnostics {
-		eprintln('VOX_LOCAL_SHEET_QUEUE total=${consumed} claimed_by_installer=${claimed} wait_us=${wait_ns / 1000}')
+		eprintln('VOX_LOCAL_SHEET_QUEUE total=${consumed} claimed_by_installer=${claimed} wait_us=${wait_ns / 1000} window=${window}')
 	}
 	return parsed
 }
