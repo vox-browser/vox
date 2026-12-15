@@ -3717,19 +3717,7 @@ pub fn (e &Element) is_target() bool {
 	return doc.target_element() or { return false } == e
 }
 
-const scan_document_for_all_elements = os.getenv('VOX_SCAN_DOCUMENT_FOR_ALL_ELEMENTS') == '1'
-const trace_root_parent = os.getenv('VOX_TRACE_ROOT_PARENT') == '1'
-
 pub fn (e &Element) is_document_element() bool {
-	// Only a direct child can be the document element. Read the live link
-	// so moving a subtree never requires invalidating a cached root.
-	if !scan_document_for_all_elements {
-		parent := e.as_node().parent_
-		if parent == unsafe { nil } || !parent.is_document() {
-			if trace_root_parent { eprintln('Vox root: skipped scan') }
-			return false
-		}
-	}
 	doc := e.document()
 	if doc == unsafe { nil } {
 		return false
