@@ -217,6 +217,29 @@ private working set. For an offline check, append an absolute path to the
 archived HN HTML with its sibling resources. The driver enables file navigation
 only for that private fixture profile.
 
+#### Windows 11 VM check, 2026-12-15
+
+The MinGW production build with Boehm GC (SHA-256
+`35162ae5da4f128c6e2456f3500fd703719dd5cbc4ad73c8157eca894ace1279`)
+ran the archived `Tests/Browser/Brave/hn-home-instructions` homepage and
+its sibling resources from a local file with JavaScript enabled. With a
+3 GiB job limit and a 3,600,000 ms startup and test allowance, all seven
+samples passed. At 60 guest seconds after title detection the browser used
+342,024,192 bytes of working set and 585,932,800 bytes of private commit.
+The browser and guard exited 0. Earlier cold launches timed out before
+sampling, so this run used a local disk copy of the executable.
+
+A fresh launch with the same guard limit and a separate profile visibly
+rendered the story list. Windows `tasklist` reported 477,528, 360,880,
+361,296 and 361,416 KiB of working set at roughly three guest minute
+intervals. The console closed during manual shutdown, so the longer run
+has no confirmed exit code.
+
+The live site failed certificate verification in this VM. The earlier
+collector-free build also stayed below 1 GiB during its one-minute
+offline sample and failed the clean-close check. These diagnostics do
+not reproduce the reported 7 GB or establish a live-site reduction.
+
 ### Platform limitations
 
 Process tab grouping uses the existing in-process fallback. Dedicated script
