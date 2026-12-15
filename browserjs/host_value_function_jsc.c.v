@@ -3,7 +3,6 @@
 @[has_globals]
 module browserjs
 
-import arrays
 import os
 import processmetrics
 
@@ -45,24 +44,6 @@ fn native_value_host_function_record(function voidptr) ?&ValueHostFunctionRecord
 	return native_value_host_functions_[function] or { return none }
 }
 
-const append_host_arguments = os.getenv('VOX_APPEND_HOST_ARGUMENTS') == '1'
-const trace_host_arguments = os.getenv('VOX_TRACE_HOST_ARGUMENTS') == '1'
-
-// JSC owns the incoming vector only for this call. Keep an independent
-// pointer array for the callback. Individual JS values still need rooting
-// if retained across calls.
-@[inline]
-fn copy_host_arguments(arguments &voidptr, count uint) []voidptr {
-	if count == 0 { return []voidptr{} }
-	if !append_host_arguments {
-		if trace_host_arguments { eprintln('Vox bulk host arguments: ${count}') }
-		return unsafe { arrays.carray_to_varray[voidptr](arguments, int(count)) }
-	}
-	mut args := []voidptr{cap: int(count)}
-	for index in 0 .. int(count) { args << unsafe { arguments[index] } }
-	return args
-}
-
 fn invoke_value_host_function_record(record &ValueHostFunctionRecord, context voidptr, receiver voidptr, count uint, arguments &voidptr, exception &voidptr) voidptr {
 	if record.runtime.closed { return host_function_error(context, 'JavaScript runtime is closed', exception) }
 	diagnostic_start := begin_host_callback_diagnostic(record.diagnostic)
@@ -72,7 +53,8 @@ fn invoke_value_host_function_record(record &ValueHostFunctionRecord, context vo
 	// caller's temporary evaluation/delivery arena, including exceptional exits.
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	args := copy_host_arguments(arguments, count)
+	mut args := []voidptr{cap: int(count)}
+	for index in 0 .. int(count) { args << unsafe { arguments[index] } }
 	result := record.callback(receiver, args) or {
 		if err is JavaScriptValueException && err.context == context {
 			unsafe { *exception = err.value }

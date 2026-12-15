@@ -105,17 +105,20 @@ fn test_native_callback_call_preserves_thrown_values_reentry_and_promise_order()
 	assert runtime.evaluate_host('nativeCallOrder.join(",")')! == 'callback,outer,reaction'
 }
 
-fn test_host_argument_copy_owns_slots_and_allows_an_empty_vector() {
+fn test_native_host_function_receives_empty_and_large_argument_vectors() {
 	$if !darwin && !linux { return }
-	assert copy_host_arguments(unsafe { nil }, 0).len == 0
-	mut source := []voidptr{len: 257, init: voidptr(index + 1)}
-	source[5] = source[0]
-	for n in [1, 5, 6, 257] {
-		copy := copy_host_arguments(&source[0], uint(n))
-		assert copy.len == n
-		assert copy.data != source.data
-		for i in 0 .. n {
-			assert copy[i] == source[i]
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	runtime.define_value_host_function('__lastHostArgument', fn (_ voidptr, args []voidptr) !voidptr {
+		if args.len == 0 { return unsafe { nil } }
+		if args.len != 257 { return error('unexpected argument count') }
+		for i in 2 .. args.len {
+			if args[i] != args[i % 2] { return error('argument identity changed') }
 		}
-	}
+		return args.last()
+	})!
+	assert runtime.evaluate_host(r'(()=>{
+ const pair=[{},{}],args=Array.from({length:257},(_,i)=>pair[i%2]);
+ return __lastHostArgument()===undefined && __lastHostArgument(...args)===pair[0];
+})()')! == 'true'
 }
