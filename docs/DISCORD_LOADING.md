@@ -5170,3 +5170,72 @@ guarded execution. Guarded Python 3.11 with tools and temporary Pillow
 on PYTHONPATH passed all 325 tests via -m unittest
 tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
 Test and guard exits were zero.
+
+## SVG presentation cache keys, December 15
+
+`bc1ef4782` groups the document's SVG presentation values by property
+and quirks mode. Hits borrow the original attribute string. The string
+map owns keys on insertion. The 4,096-entry cap covers all groups.
+VOX_FORMAT_SVG_HINT_KEYS=1 uses one map of formatted keys in the same
+executable. Group tables have their own storage overhead.
+
+Two separate VOX_TRACE_SVG_HINT_KEYS=1 launches each recorded 2,038 hits
+covering 117,508 source bytes, zero borrowed keys on the controls.
+A focused preallocation test measured 256 hits on one 1,029-byte path.
+Formatting keys consumed 264,960 temporary bytes and grouped lookups
+consumed zero. This excludes misses and table construction.
+
+Parallel production receipt `20261215-115052-e05b79e0`, dirty verified
+head `4f9b9c409`, inputs
+`a5fa05ce6fc1f8273a1234e0a7fff928a4f6e79b3b05fcce0ae169e50ec7ae94`,
+Vox `d9cfad95680847c59b2839cacf25668fc120bc084e595d4633dcf631da20ac8a`.
+Libraries, Chrome, export, HTML and crop reference hashes match the
+oversized cache copy section. Guarded Python used prepare, identity
+and capture from tools/measure_discord_chat.py under the canonical
+bundle lease. Inputs matched before and after each launch. Fresh
+processes, profiles and browser caches, retained OS caches, offline
+SOCKS sink, author JavaScript off, 1280×800 document at 1×. A alternated
+formatted and grouped keys, then grouped and Chrome. B reversed both
+starting orders. One-minute load on 18 CPUs during timing ranged
+112.57–135.62 in A and 127.51–191.07 in B.
+
+| Group and metric | Observations per mode in launch order | Median |
+| --- | --- | ---: |
+| A formatted style construction instructions | 4749316765, 4701547803 | 4725432284.0 |
+| A grouped style construction instructions | 4744422274, 4767648289 | 4756035281.5 |
+| A formatted capture instructions | 13778804884, 13640205171 | 13709505027.5 |
+| A grouped capture instructions | 13741801679, 13876870956 | 13809336317.5 |
+| A formatted hint test ms | 3948, 3878, 3863, 4236, 3954, 3492 | 3913.0 |
+| A grouped hint test ms | 3601, 3521, 3959, 4526, 3789, 3371 | 3695.0 |
+| A Chrome browser test ms | 3086, 1909, 1777, 3294 | 2497.5 |
+| A grouped browser test ms | 3250, 3354, 3492, 3934 | 3423.0 |
+| B formatted style construction instructions | 4773415911, 4725272470 | 4749344190.5 |
+| B grouped style construction instructions | 4753963039, 4776929859 | 4765446449.0 |
+| B formatted capture instructions | 13857167287, 13630649776 | 13743908531.5 |
+| B grouped capture instructions | 13831937808, 13702146215 | 13767042011.5 |
+| B formatted hint test ms | 3988, 3110, 3984, 4734, 5930, 6696 | 4361.0 |
+| B grouped hint test ms | 4919, 3394, 3266, 4556, 5206, 6818 | 4737.5 |
+| B Chrome browser test ms | 5154, 6426, 4026, 6212 | 5683.0 |
+| B grouped browser test ms | 6975, 7137, 6617, 7351 | 7056.0 |
+
+Inclusive main-thread style construction instructions and process
+instructions through PNG encoding each fell in 2/4 pairs. Their
+medians rose 0.50% and 0.56% respectively. Unprofiled launch through
+PNG write took 3874 ms median versus 3969 ms formatted. Grouping won
+7/12 pairs with a median paired saving of 143 ms. Changes ranged from
+724 ms faster to 931 ms slower. Under this contention the timings do
+not establish an end-to-end speedup.
+
+Chrome for Testing 159.0.8154.6 won all eight pairs at 3660 ms median
+versus 5275.5 ms for Vox. Chrome reported 723 sheets and 20 message
+bodies throughout with four distinct PNGs in A and three in B. All
+44 Vox crops matched the Vox reference. Browser, driver and guard
+exits were zero. This comparison covers the frozen chat only.
+
+Guarded staged V compiled css/svg_presentation_hint_reuse_test.v with
+-memory-limit 10G -enable-globals -prealloc -gc none -d vox_js_heap
+-cc clang -o Build/dsc1135/current_test. Separate guarded execution
+passed in both modes with VOX_ARENA_POISON=1. Guarded Python 3.11
+with tools and temporary Pillow on PYTHONPATH passed all 325 tests via
+-m unittest tools/measure_discord_chat_test.py tools/*browser_instructions_test.py.
+Test and guard exits were zero.
