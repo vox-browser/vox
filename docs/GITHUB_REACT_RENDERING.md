@@ -3954,3 +3954,64 @@ cache hits, no JavaScriptCore context or reported errors, 35 rows,
 zero. Smoke exited 1 with 8/11 passing and unchanged inline-node,
 ordered-list and text-decorations differences of 6106, 2345 and 9976
 pixels. Local records are in `docs/performance/github-libjs-20261215-0422.json`.
+
+## Device layout scans, 2026-12-15
+
+`5ba0aff89` remembers when no connected light-tree element requires a
+device layout check. Membership changes clear the result. A hidden
+embedding still requires current styles on every check. All nine tests
+in `paint/device_layout_test.v` passed with and without
+`VOX_REPEAT_DEVICE_LAYOUT_SCAN=1`, default GC and `-gc none`. Guarded
+V 0.5.3 `837e39b` used `-memory-limit 10G -enable-globals -cc clang
+-cflags -O0 -w -n -nocache -path "$PWD|$PWD/Build/v/modules|@vmodules|@vlib"`.
+Compiler, test and guard exits were zero.
+
+The leased production executable `620a3c99351181a9` used 33 parallel C
+units, `-prod`, and dirty build inputs `b633ad7e11c466bc`. Both paths
+used this binary. Separate probes on manifest `d420582bd13144bc`
+executed LibJS generations 1096 and 1107 with zero native cache hits
+and no JavaScriptCore context. Diagnostic pairs skipped 7/13, 12/19
+and 12/19 walks versus zero in controls. The candidate's offsetWidth
+layout still took two passes and 3,074 million traced instructions.
+
+Seven alternating unprofiled pairs in `tools/measure_load_parallelism.py`
+used fresh windowed LibJS launches through 2× PNG, private profiles and
+HTTP caches, retained OS caches, 33 rows and Sponsor readiness. Reuse
+ran first on odd pairs. All six diagnostic and fourteen unprofiled
+PNGs matched `f8113a9e15ab444a`. Browser, driver and guard exits were zero.
+
+| Path | Elapsed ms | Observed instructions |
+| --- | --- | --- |
+| Reuse | 4159, 4070, 3930, 3984, 3590, 3508, 3747 | 33260079244, 32772379282, 33773421189, 33530612739, 31975653163, 31314093325, 32100547907 |
+| Rescan | 4141, 4158, 3281, 3825, 3963, 3898, 4000 | 32996580256, 32739708283, 31258634046, 33342491477, 32449410827, 32902946202, 32995298188 |
+
+Medians were 3930 versus 3963 ms and 32,772,379,282 versus
+32,902,946,202 instructions. Pairs 1, 3 and 4 regressed on elapsed
+time and the first four on instructions. Requests numbered 161 except
+reuse 6 and rescan 3 at 159. Load ranged from 59.3 to 80.9 on 18 CPUs.
+The small median differences are inconclusive.
+
+`tools/github_hydrated_render.py` alternated seven fresh windowed pairs,
+Vox first, with the same archive, private caches, 1024×768 at 1× and
+one second settle. Launch through PNG included audit and exit for Vox
+and ended at CDP delivery before audit and exit for Brave `a60f555df42e93cd`.
+
+| Browser | Elapsed ms | Observed instructions | Missing final samples |
+| --- | --- | --- | --- |
+| Vox | 4730, 4854, 4129, 4855, 4535, 4340, 4239 | 32030105365, 31987940770, 30731703722, 32301797509, 31395013159, 31056365642, 30771125411 | 0, 0, 1, 1, 0, 0, 1 |
+| Brave | 2957, 2829, 2783, 2720, 2794, 2736, 2656 | 21598213980, 20874742184, 20935171839, 20773141342, 20794607536, 21177581157, 20739920843 | 2, 0, 1, 2, 3, 2, 2 |
+
+Vox was slower in every pair. Median times were 4535 and 2783 ms.
+Process-tree instruction lower bounds had medians of 31,395,013,159
+and 20,874,742,184. Observed max Vox / min Brave was 1.558, with no
+Vox upper bound. Load ranged from 47.8 to 61.0. Every content check
+passed and all browsers exited zero. Every Vox PNG differed from its
+unchanged reference by 62,776 pixels and every Brave PNG by 76,857.
+Driver and guard exited 1. No acceptance claim.
+
+Live GitHub executed LibJS generation 1039 with 81 modules, zero native
+cache hits, no JavaScriptCore context or reported errors, 35 rows,
+57 commit links, latest commit and README. Browser and guard exited
+zero. Smoke exited 1 with 8/11 passing. Inline-node, ordered-list and
+text-decorations differed by 6106, 2345 and 9976 pixels as before.
+Local records are in `docs/performance/github-libjs-20261215-0438.json`.
