@@ -1234,7 +1234,7 @@ pub fn (mut vm VM) load_code_cache(source string, kind SourceType, options Parse
 
 // A completion job can supply the source text or reference the text in the
 // file named by its key. Both paths verify source identity and the browser ABI.
-fn (mut vm VM) load_code_cache_for_key(source ?string, kind SourceType, options ParseOptions, job_key string) ?&ParsedSource {
+fn (mut vm VM) load_code_cache_for_key(source ?string, kind ?SourceType, options ParseOptions, job_key string) ?&ParsedSource {
 	if !vm.code_cache_enabled() || keep_parse_syntax { return none }
 	stage := processmetrics.begin_thread_instruction_substage('libjs_bytecode_cache_lookup')
 	defer { stage.finish() }
@@ -1243,8 +1243,9 @@ fn (mut vm VM) load_code_cache_for_key(source ?string, kind SourceType, options 
 	mut key := job_key
 	if text := source {
 		if text.len < syntax_arena_minimum_bytes { return none }
+		requested := kind or { return none }
 		digest = code_cache_source_digest(text)
-		key = code_cache_digest_key(vm.code_cache_abi, digest, kind, depth)
+		key = code_cache_digest_key(vm.code_cache_abi, digest, requested, depth)
 		if job_key != '' && job_key != key { return none }
 	} else if job_key == '' {
 		return none
@@ -1279,7 +1280,7 @@ fn (mut vm VM) load_code_cache_for_key(source ?string, kind SourceType, options 
 	return parsed
 }
 
-fn decode_code_cache(bytes []u8, source ?string, source_digest string, kind SourceType, depth u32, key string, abi string) !(&ParsedSource, &CodeCacheSource) {
+fn decode_code_cache(bytes []u8, source ?string, source_digest string, requested ?SourceType, depth u32, key string, abi string) !(&ParsedSource, &CodeCacheSource) {
 	mut r := CodeReader{bytes: bytes, views: true}
 	head, expected, total := read_code_cache_prefix(mut r)!
 	if total != bytes.len { return error('length') }
@@ -1296,7 +1297,10 @@ fn decode_code_cache(bytes []u8, source ?string, source_digest string, kind Sour
 	}
 	source_length := int(r.u32()!)
 	if source_length < syntax_arena_minimum_bytes { return error('source length') }
-	if r.bool()! != (kind == .module) { return error('source type') }
+	kind := if r.bool()! { SourceType.module } else { SourceType.script }
+	if expected_kind := requested {
+		if kind != expected_kind { return error('source type') }
+	}
 	strict := r.bool()!
 	top_level_await := r.bool()!
 	complete := r.bool()!

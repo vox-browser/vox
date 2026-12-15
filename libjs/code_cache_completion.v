@@ -21,6 +21,11 @@ const code_cache_job_retry_seconds = 24 * 3600
 const code_cache_completion_disabled = os.getenv('VOX_LIBJS_CODE_CACHE_COMPLETE') == '0'
 const code_cache_fresh_job_vm = os.getenv('VOX_LIBJS_CODE_CACHE_FRESH_JOB_VM') == '1'
 const code_cache_job_source_reference = os.getenv('VOX_LIBJS_CODE_CACHE_JOB_SOURCE_REFERENCE') != '0'
+// Empty jobs encode this depth implicitly. Keep the on-disk value fixed
+// even if the browser changes its parser options.
+const empty_job_depth = u32(256)
+const empty_cache_jobs = os.getenv('VOX_LIBJS_EMPTY_CACHE_JOBS') != '0'
+const trace_cache_jobs = os.getenv('VOX_LIBJS_TRACE_CACHE_JOBS') == '1'
 const share_native_template_bytecode = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_BYTECODE') != '0'
 const retain_native_template_syntax = os.getenv('VOX_LIBJS_CODE_CACHE_RETAIN_TEMPLATE_SYNTAX') != '0'
 const prioritize_native_template_syntax = os.getenv('VOX_LIBJS_CODE_CACHE_PRIORITIZE_TEMPLATE_SYNTAX') != '0'
@@ -267,6 +272,17 @@ fn (vm &VM) queue_code_cache_job(source &CodeCacheSource) bool {
 	jobs := code_cache_jobs_directory(vm.code_cache_directory)
 	path := os.join_path(jobs, source.key + '.job')
 	if os.exists(os.join_path(jobs, source.key + '.run')) { return false }
+	if empty_cache_jobs && code_cache_job_source_reference && parsed.syntax_recursion_depth == empty_job_depth {
+		// Creation publishes the entire job. Never truncate a competing job.
+		mut file := os.open_file(path, 'wx', 0o600) or {
+			if os.exists(path) { return true }
+			os.mkdir_all(jobs) or { return false }
+			os.open_file(path, 'wx', 0o600) or { return os.exists(path) }
+		}
+		file.close()
+		if trace_cache_jobs { eprintln('VOX_CACHE_JOB empty ${parsed.syntax_type}') }
+		return true
+	}
 	if os.exists(path) { return true }
 	os.mkdir_all(jobs) or { return false }
 	temporary := path + '.${os.getpid()}.tmp'
@@ -280,6 +296,7 @@ fn (vm &VM) queue_code_cache_job(source &CodeCacheSource) bool {
 		os.rm(temporary) or {}
 		return false
 	}
+	if trace_cache_jobs { eprintln('VOX_CACHE_JOB header ${kind}') }
 	return true
 }
 
@@ -340,13 +357,20 @@ pub fn (mut batch CodeCacheCompletionBatch) complete_next() !bool {
 	return false
 }
 
-fn (mut batch CodeCacheCompletionBatch) complete_job(key string, path string) ! {
-	text := os.read_file(path)!
+fn decode_completion_job(text string) !(?SourceType, u32, ?string) {
+	// The cache header supplies the kind. The worker checks it and the
+	// implicit depth against the key derived from the mapped source.
+	if text.len == 0 { return none, empty_job_depth, none }
 	kind_end := text.index('\n') or { return error('job') }
 	depth_end := text.index_after('\n', kind_end + 1) or { return error('job') }
 	kind := if text[..kind_end] == 'module' { SourceType.module } else { SourceType.script }
 	depth := u32(text[kind_end + 1..depth_end].int())
 	source := if depth_end + 1 == text.len { none } else { ?string(text[depth_end + 1..]) }
+	return kind, depth, source
+}
+
+fn (mut batch CodeCacheCompletionBatch) complete_job(key string, path string) ! {
+	kind, depth, source := decode_completion_job(os.read_file(path)!)!
 	// Each job still compiles in a new realm. The helper runs no author code,
 	// so the compiler's VM and immutable built-ins can serve the whole batch.
 	mut vm := batch.vm or {
