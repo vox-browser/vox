@@ -4,6 +4,7 @@ import css
 import dom
 import os
 
+const retain_local_preload_resolution = os.getenv('VOX_RETAIN_LOCAL_PRELOAD_RESOLUTION') == '1'
 const retain_empty_preload_scans = os.getenv('VOX_RETAIN_EMPTY_PRELOAD_SCANS') == '1'
 const trace_preload_scans = os.getenv('VOX_TRACE_PRELOAD_SCANS') == '1'
 
