@@ -285,7 +285,7 @@ class ChromeDirectLaunchTests(unittest.TestCase):
         self.assertIn('positive --chrome-outer-window-height', result.stderr)
 
     def assert_full_capture(self, direct, settle_seconds=0, custom_readiness=False,
-                            readiness_error=False, ready_selector=None, audit_timeout=False):
+                            readiness_error=False, ready_selector=None, audit_timeout=False, capture_timeout=False):
         with tempfile.TemporaryDirectory() as directory:
             args = self.args(directory, direct=direct)
             args.settle_seconds = settle_seconds
@@ -316,6 +316,8 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                                 captureReady=len(readiness) > 1))}}
                         return {'result': {'value': json.dumps(state)}}
                     if method == 'Page.captureScreenshot':
+                        if capture_timeout:
+                            raise TimeoutError('capture timeout')
                         return {'data': base64.b64encode(b'PNG payload').decode()}
                     return {'product': 'test Chrome'}
             client = Client()
@@ -348,6 +350,23 @@ class ChromeDirectLaunchTests(unittest.TestCase):
                     patch.object(measurement.urllib.request, 'build_opener', return_value=opener), \
                     patch.object(measurement, 'stop_process'), \
                     patch.object(measurement.time, 'sleep', side_effect=lambda seconds: methods.append(('settle', seconds))):
+                if capture_timeout:
+                    process.poll.return_value = -15
+                    prefix = Path(directory) / 'capture'
+                    with self.assertRaisesRegex(TimeoutError, 'capture timeout'):
+                        measurement.run_chrome(args, prefix, None)
+                    saved = json.loads(prefix.with_suffix('.failure.json').read_text())
+                    self.assertFalse(saved['valid'])
+                    self.assertFalse(saved['capture_completed'])
+                    self.assertIn('capture timeout', saved['capture_error'])
+                    self.assertEqual(saved['exit'], -15)
+                    self.assertNotIn('instructions', saved)
+                    self.assertFalse(prefix.with_suffix('.png').exists())
+                    self.assertEqual(methods.count('Page.captureScreenshot'), 1)
+                    counter.snapshot_before.assert_not_called()
+                    self.assertIsNone(client.capture_deadline)
+                    client.sock.settimeout.assert_called_once_with(client.sock.gettimeout.return_value)
+                    return
                 if audit_timeout:
                     process.poll.return_value = -15
                     prefix = Path(directory) / 'capture'
@@ -401,6 +420,23 @@ class ChromeDirectLaunchTests(unittest.TestCase):
             self.assertFalse(result['shutdown_forced'])
             self.assertEqual(result['chrome_launch_mode'], 'direct' if direct else 'blank')
             self.assertEqual(Path(result['screenshot']).read_bytes(), b'PNG payload')
+
+    def test_capture_timeout_records_failure_without_inventing_an_endpoint(self):
+        for direct in (False, True):
+            with self.subTest(direct=direct):
+                self.assert_full_capture(direct, capture_timeout=True)
+
+    def test_screenshot_reads_share_one_deadline_across_fragments(self):
+        client = measurement.CDP.__new__(measurement.CDP)
+        client.pending = bytearray()
+        client.sock = Mock()
+        client.sock.recv.side_effect = [b'a', b'b']
+        client.capture_deadline = 180
+        with patch.object(measurement.time, 'monotonic', side_effect=[10, 179, 180]):
+            with self.assertRaises(TimeoutError):
+                client.read(3)
+        self.assertEqual([args[0][0] for args in client.sock.settimeout.call_args_list], [170, 1])
+        self.assertEqual(client.sock.recv.call_count, 2)
 
     def test_audit_timeout_preserves_capture_but_propagates_failure(self):
         for direct in (False, True):

@@ -129,6 +129,8 @@ def wait_for_chrome_page_target(opener, port, counter, deadline, interval, log_p
 
 
 class CDP:
+    capture_deadline = None
+
     def __init__(self, url):
         parsed = urllib.parse.urlparse(url)
         self.sock = socket.create_connection((parsed.hostname, parsed.port), timeout=15)
@@ -152,6 +154,11 @@ class CDP:
 
     def read(self, count):
         while len(self.pending) < count:
+            if self.capture_deadline is not None:
+                remaining = self.capture_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Chrome screenshot watchdog expired")
+                self.sock.settimeout(remaining)
             chunk = self.sock.recv(max(4096, count - len(self.pending)))
             if not chunk:
                 raise EOFError("CDP connection closed")
@@ -605,6 +612,7 @@ def run_chrome(args, prefix, api, client_factory=None):
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             counter = ProcessTreeCounter(api, process.pid)
             client = None
+            capture_failure = None
             audit_failure = None
             try:
                 with CounterSampler(counter, getattr(args, "sample_interval", .02)):
@@ -663,8 +671,25 @@ def run_chrome(args, prefix, api, client_factory=None):
                                                      "awaitPromise": True, "returnByValue": True})
                     if settle_seconds:
                         time.sleep(settle_seconds)
-                    data = client.call("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False})["data"]
-                    endpoint_at = time.monotonic()
+                    # The screenshot shares the launch watchdog. Recompute
+                    # remaining time on each read so events cannot extend it.
+                    prior_timeout = client.sock.gettimeout()
+                    client.capture_deadline = deadline
+                    try:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("Chrome screenshot watchdog expired")
+                        data = client.call("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False})["data"]
+                        endpoint_at = time.monotonic()
+                        if endpoint_at > deadline:
+                            raise TimeoutError("Chrome screenshot arrived after watchdog")
+                    except (OSError, EOFError, RuntimeError, ValueError, KeyError, TypeError) as error:
+                        capture_failure = dict(engine="chrome", command=command, url=args.url,
+                                               capture_error=repr(error), document=document,
+                                               timeout_seconds=args.timeout, capture_completed=False)
+                        raise
+                    finally:
+                        client.capture_deadline = None
+                        client.sock.settimeout(prior_timeout)
                     # Use only a complete polling pass BEFORE this response.
                     # A new report() sample would charge later Chrome work and
                     # would not be a lower bound at the stated endpoint.
@@ -717,6 +742,9 @@ def run_chrome(args, prefix, api, client_factory=None):
                 if client:
                     client.sock.close()
                 stop_process(process)
+                if capture_failure is not None:
+                    capture_failure["exit"] = process.poll()
+                    save_chrome_failure(prefix, capture_failure)
                 if audit_failure is not None:
                     screenshot.write_bytes(base64.b64decode(data))
                     audit_failure["exit"] = process.poll()
