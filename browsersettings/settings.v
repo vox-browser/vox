@@ -14,6 +14,10 @@ pub:
 	enable_custom_tab_titles bool
 	force_dark_enabled bool
 	faster_youtube bool
+	// Tracking-protection policy for the bundled ad filter lists.
+	tracking_protection_mode string = 'standard'
+	// Comma-separated hosts that skip filtering; strict mode ignores them.
+	tracking_protection_exceptions string
 	// GPU-accelerated scrolling is on unless the user turns it off: a profile
 	// saved before this setting existed keeps the default.
 	disable_gpu_canvas bool
@@ -71,8 +75,11 @@ pub fn (proxy Proxy) normalized() !Proxy {
 	port := proxy.port.trim_space()
 	sites := proxy.sites.trim_space()
 	languages := normalize_preferred_languages(proxy.languages)!
+	mode := parse_tracking_protection_mode(proxy.tracking_protection_mode)
+	exceptions := normalize_exception_sites(proxy.tracking_protection_exceptions)!
 	if !proxy.enabled {
-		return Proxy{ ...proxy, host: host, port: port, sites: sites, languages: languages }
+		return Proxy{ ...proxy, host: host, port: port, sites: sites, languages: languages,
+			tracking_protection_mode: mode.str(), tracking_protection_exceptions: exceptions }
 	}
 	if host == '' || host.bytes().any(it <= 32 || it == 127)
 		|| host.contains_any('/\\?#@') {
@@ -95,7 +102,8 @@ pub fn (proxy Proxy) normalized() !Proxy {
 	if parsed.hostname().contains(':') && !valid_ipv6_host(parsed.hostname()) {
 		return error('Enter a valid proxy hostname or IP address.')
 	}
-	return Proxy{ ...proxy, host: parsed.hostname(), port: port.int().str(), sites: normalize_proxy_sites(sites)!, languages: languages }
+	return Proxy{ ...proxy, host: parsed.hostname(), port: port.int().str(), sites: normalize_proxy_sites(sites)!, languages: languages,
+		tracking_protection_mode: mode.str(), tracking_protection_exceptions: exceptions }
 }
 
 // normalize_preferred_languages canonicalizes a comma-separated BCP47 list
@@ -313,7 +321,10 @@ pub fn save(input Proxy) ! {
 	file.close()
 	platform.atomic_replace_file(temporary, state.path)!
 	// Publish only after persistence succeeds so a failed save keeps the old route.
-	state.proxy = Proxy{ ...proxy, javascript_engine: proxy.javascript_engine.clone(), host: proxy.host.clone(), port: proxy.port.clone(), sites: proxy.sites.clone(), languages: proxy.languages.clone() }
+	state.proxy = Proxy{ ...proxy, javascript_engine: proxy.javascript_engine.clone(), host: proxy.host.clone(), port: proxy.port.clone(),
+		sites: proxy.sites.clone(), languages: proxy.languages.clone(),
+		tracking_protection_mode: proxy.tracking_protection_mode.clone(),
+		tracking_protection_exceptions: proxy.tracking_protection_exceptions.clone() }
 	state.configured = true
 	// Read the persisted identity on the next access rather than caching a stat
 	// that could belong to another process's save immediately after our rename.

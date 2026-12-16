@@ -10,6 +10,8 @@ import ui
 enum BrowserSettingsSection {
 	tabs
 	extensions
+	permissions
+	tracking
 	proxy
 	languages
 	advanced
@@ -17,9 +19,11 @@ enum BrowserSettingsSection {
 
 struct BrowserSettingsUI {
 mut:
-	open           bool
-	languages      string
-	section        BrowserSettingsSection
+	open                bool
+	languages           string
+	section             BrowserSettingsSection
+	permissions         &browsersettings.SitePermissions = unsafe { nil }
+	permission_selected string
 	proxy_draft    browsersettings.Proxy
 	proxy_baseline browsersettings.Proxy
 	proxy_error    string
@@ -42,6 +46,8 @@ fn (section BrowserSettingsSection) title() string {
 	return match section {
 		.tabs { browserui.tr('settings.tabs') }
 		.extensions { browserui.tr('settings.extensions') }
+		.permissions { 'Permissions' }
+		.tracking { 'Tracking protection' }
 		.proxy { browserui.tr('settings.proxy-section') }
 		.languages { browserui.tr('settings.languages') }
 		.advanced { browserui.tr('settings.advanced') }
@@ -55,6 +61,8 @@ fn browser_settings_sidebar(section BrowserSettingsSection) ui.TabBarConfig {
 		items: [
 			ui.TabBarItem{ id: 'tabs', label: browserui.tr('settings.tabs'), icon: 'square.stack.3d.up' },
 			ui.TabBarItem{ id: 'extensions', label: browserui.tr('settings.extensions'), icon: 'rectangle.grid.2x2' },
+			ui.TabBarItem{ id: 'permissions', label: 'Permissions', icon: 'hand.raised' },
+			ui.TabBarItem{ id: 'tracking', label: 'Tracking', icon: 'shield' },
 			ui.TabBarItem{ id: 'proxy', label: browserui.tr('settings.proxy-section'), icon: 'globe' },
 			ui.TabBarItem{ id: 'languages', label: browserui.tr('settings.languages'), icon: 'character.book.closed' },
 			ui.TabBarItem{ id: 'advanced', label: browserui.tr('settings.advanced'), icon: 'slider.horizontal.3' },
@@ -154,6 +162,8 @@ fn (state &BrowserSettingsUI) elements() ui.Element {
 	pane := match state.section {
 		.tabs { browser_settings_tabs_elements(browsersettings.current()) }
 		.extensions { state.extensions.elements() }
+		.permissions { browser_settings_permissions_elements(state) }
+		.tracking { browser_settings_tracking_elements(browsersettings.current(), active_site_address()) }
 		.proxy { browser_settings_proxy_elements(state.proxy_draft) }
 		.languages { browser_language_elements() }
 		.advanced { browser_settings_advanced_elements(browsersettings.current()) }
@@ -233,6 +243,15 @@ fn show_browser_settings_section(section BrowserSettingsSection) {
 }
 
 fn refresh_browser_settings() {
+	if address_bar_owner.app != unsafe { nil } {
+		mut app := address_bar_owner.app.active_browser_tab()
+		mut state := unsafe { browser_settings_ui }
+		state.permissions = app.site_permission_store()
+		if state.permission_selected != ''
+			&& !state.permissions.origins().any(it == state.permission_selected) {
+			state.permission_selected = ''
+		}
+	}
 	$if vox_ui2 ? {
 		ui.show_embedded_panel('settings', browserui.tr('settings.title'), browser_settings_width, browser_settings_height, browser_settings_ui.elements())
 	}
@@ -351,6 +370,91 @@ fn browser_settings_event(event string) {
 	if state.section == .extensions && event.starts_with('extensions-') {
 		state.extensions.handle_event(event)
 		return
+	}
+	if state.section == .permissions && address_bar_owner.app != unsafe { nil } {
+		if event.starts_with('settings-permissions-site|') {
+			state.permission_selected = event.all_after('settings-permissions-site|').clone()
+			refresh_browser_settings()
+			return
+		}
+		if event.starts_with('settings-permissions-clear|') {
+			origin := event.all_after('settings-permissions-clear|')
+			mut app := address_bar_owner.app.active_browser_tab()
+			mut store := app.site_permission_store()
+			store.clear_site(origin) or {
+				state.error = err.msg()
+				refresh_browser_settings()
+				return
+			}
+			if state.permission_selected == origin { state.permission_selected = '' }
+			refresh_browser_settings()
+			return
+		}
+		if event.starts_with('settings-permissions-cycle|') && state.permission_selected != '' {
+			kind := browsersettings.site_permission_from(event.all_after('settings-permissions-cycle|')) or { return }
+			mut app := address_bar_owner.app.active_browser_tab()
+			mut store := app.site_permission_store()
+			next := browsersettings.next_site_permission_decision(store.decision(state.permission_selected, kind))
+			store.set_decision(state.permission_selected, kind, next) or {
+				state.error = err.msg()
+				refresh_browser_settings()
+				return
+			}
+			refresh_browser_settings()
+			return
+		}
+	}
+	if state.section == .tracking {
+		if event.starts_with('settings-tracking-mode|') {
+			mode := browsersettings.parse_tracking_protection_mode(event.all_after('settings-tracking-mode|'))
+			browsersettings.save(browsersettings.Proxy{
+				...browsersettings.current()
+				tracking_protection_mode: mode.str()
+			}) or {
+				state.error = err.msg()
+				refresh_browser_settings()
+				return
+			}
+			state.error = ''
+			apply_tracking_protection_settings()
+			refresh_browser_settings()
+			return
+		}
+		if event == 'settings-tracking-clear' {
+			browsersettings.save(browsersettings.Proxy{
+				...browsersettings.current()
+				tracking_protection_exceptions: ''
+			}) or {
+				state.error = err.msg()
+				refresh_browser_settings()
+				return
+			}
+			state.error = ''
+			apply_tracking_protection_settings()
+			refresh_browser_settings()
+			return
+		}
+		if event == 'settings-tracking-exception' {
+			checked := ui.control_checked('settings-tracking-exception')
+			previous := browsersettings.current()
+			exceptions := browsersettings.set_exception_site(previous.tracking_protection_exceptions, active_site_address(), checked) or {
+				state.error = err.msg()
+				refresh_browser_settings()
+				return
+			}
+			browsersettings.save(browsersettings.Proxy{
+				...previous
+				tracking_protection_exceptions: exceptions
+			}) or {
+				state.error = err.msg()
+				refresh_browser_settings()
+				return
+			}
+			state.error = ''
+			apply_tracking_protection_settings()
+			refresh_browser_settings()
+			return
+		}
 	}
 	if state.section == .proxy && event in ['settings-enabled', 'settings-proxy-save'] {
 		state.save_proxy()

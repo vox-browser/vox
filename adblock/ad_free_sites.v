@@ -30,6 +30,7 @@ pub fn is_ad_free_site(url string) bool {
 // Whether the filter engine applies to the page at `document_url`.
 pub fn is_enabled_for_document(document_url string) bool {
 	return is_enabled() && !is_ad_free_site(document_url)
+		&& !is_tracking_protection_excepted(document_url)
 }
 
 // A navigation is judged by where it goes, so each redirect hop away from

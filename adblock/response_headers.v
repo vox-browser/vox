@@ -44,7 +44,10 @@ pub struct ResponseCheck {
 }
 
 pub fn prepare_response_check(request Request) ?ResponseCheck {
-	if !is_enabled() || request_is_on_ad_free_site(request) { return none }
+	if !is_enabled() || request_is_on_ad_free_site(request)
+		|| request_is_tracking_protection_excepted(request) {
+		return none
+	}
 	if !(request.url.starts_with('http://') || request.url.starts_with('https://')
 		|| request.url.starts_with('ws://') || request.url.starts_with('wss://')) {
 		return none

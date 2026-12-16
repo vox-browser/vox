@@ -353,6 +353,8 @@ fn (mut app BrowserApp) activate_browser_chrome(action string) {
 			app.navigate('about:home', true)
 		}
 		'address-submit' { app.submit_address_bar() }
+		'permission-allow' { app.resolve_site_permission_prompt(.allow) }
+		'permission-block' { app.resolve_site_permission_prompt(.block) }
 		else { return }
 	}
 	request_browser_frame()

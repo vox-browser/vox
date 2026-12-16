@@ -86,6 +86,14 @@ fn browser_document_is_ad_free(document &dom.Document) bool {
 	return adblock.is_ad_free_site(document.url.serialize())
 }
 
+// The full per-document filter policy: globally enabled, not an ad-free
+// optimization target, and not excepted by the user's tracking-protection list.
+fn browser_document_filters_enabled(document &dom.Document) bool {
+	work := platform.begin_thread_scratch('adblock document policy')
+	defer { work.finish() }
+	return adblock.is_enabled_for_document(document.url.serialize())
+}
+
 // The bundled filter set is immutable. Keep its CSS alongside the exact token
 // survey so an unchanged document need not serialize every token just to hit
 // the filter bridge's string-keyed memo. Procedural actions still run live.
