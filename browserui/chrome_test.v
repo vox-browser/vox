@@ -43,6 +43,14 @@ fn test_shortcuts_share_platform_policy_and_preserve_editing_commands() {
 	assert shortcut(ui.KeyEvent{ code: .d, cmd: true, alt: true }, false, true) == ''
 }
 
+fn test_screenshot_shortcuts_use_the_platform_command_modifier_and_print_screen() {
+	assert shortcut(ui.KeyEvent{ code: .s, cmd: true, shift: true }, false, true) == 'screenshot-save'
+	assert shortcut(ui.KeyEvent{ code: .s, ctrl: true, shift: true }, false, false) == 'screenshot-save'
+	assert shortcut(ui.KeyEvent{ code: .s, cmd: true }, false, true) == ''
+	assert shortcut(ui.KeyEvent{ code: .print_screen }, false, false) == 'screenshot-save'
+	assert shortcut(ui.KeyEvent{ code: .print_screen, alt: true }, false, false) == ''
+}
+
 fn test_command_brackets_traverse_history_and_shifted_brackets_switch_tabs() {
 	assert shortcut(ui.KeyEvent{ code: .left_bracket, cmd: true }, false, true) == 'back'
 	assert shortcut(ui.KeyEvent{ code: .right_bracket, cmd: true }, true, true) == 'forward'

@@ -309,6 +309,8 @@ const en_chrome_strings = {
 	'menu.devtools':         'Developer Tools'
 	'menu.inspect':          'Inspect Element'
 	'menu.console':          'JavaScript Console'
+	'menu.screenshot.save':  'Save Screenshot…'
+	'menu.screenshot.copy':  'Copy Screenshot'
 	'address.hint':          'Enter a URL'
 	'address.info':          'Page information'
 	'address.suggestions':   'Address suggestions'

@@ -16,6 +16,8 @@ const fa_chrome_strings = {
 	'menu.devtools':         'ابزارهای توسعه‌دهنده'
 	'menu.inspect':          'بازرسی عنصر'
 	'menu.console':          'کنسول جاوااسکریپت'
+	'menu.screenshot.save':  'ذخیرهٔ اسکرین‌شات…'
+	'menu.screenshot.copy':  'کپی اسکرین‌شات'
 	'address.hint':          'نشانی اینترنتی را وارد کنید'
 	'address.info':          'اطلاعات صفحه'
 	'address.suggestions':   'پیشنهادهای نشانی'

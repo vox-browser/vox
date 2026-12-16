@@ -6,12 +6,14 @@ import ui
 pub fn shortcut(event ui.KeyEvent, editing bool, macos bool) string {
 	devtools := devtools_shortcut(event, macos)
 	if devtools != '' { return devtools }
+	if event.code == .print_screen && !event.cmd && !event.ctrl && !event.alt { return 'screenshot-save' }
 	if event.alt { return '' }
 	command := if macos { event.cmd && !event.ctrl } else { event.ctrl && !event.cmd }
 	if event.ctrl && event.code == .tab {
 		return if event.shift { 'tab-previous' } else { 'tab-next' }
 	}
 	if command {
+		if event.shift && event.code == .s { return 'screenshot-save' }
 		if event.code in [.equal, .kp_add, .kp_equal] { return 'zoom-in' }
 		if !event.shift && event.code in [.minus, .kp_subtract] { return 'zoom-out' }
 		if !event.shift && event.code in [._0, .kp_0] { return 'zoom-reset' }

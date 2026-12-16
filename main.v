@@ -72,13 +72,18 @@ $if macos {
 
 fn C.schedule_native_screenshot(path string)
 fn C.schedule_native_document_screenshot(path string, top f64, width f64, height f64, owner voidptr, callback fn (voidptr))
+fn C.schedule_native_interactive_document_screenshot(path string, top f64, width f64, height f64, owner voidptr, callback fn (voidptr))
 
 // Capture delivers this callback synchronously on the main thread after its
 // measured PNG endpoint, while the owning browser is still alive.
 fn native_document_capture_audit(owner voidptr) {
-	app := unsafe { &BrowserApp(owner) }
+	mut app := unsafe { &BrowserApp(owner) }
 	browserjs.report_javascript_core_preparse('capture')
 	app.write_capture_audit_if_requested()
+	if app.screenshot_interactive {
+		app.complete_browser_screenshot(true, '')
+		request_browser_frame()
+	}
 }
 
 fn C.native_decode_video_frame(path &char, seconds f64, output_width &int, output_height &int, output_pitch &int) &u8
@@ -481,6 +486,11 @@ mut:
 	native_replay_scratch &platform.Arena = unsafe { nil }
 	screenshot_path                     string
 	screenshot_scheduled                bool
+	// A screenshot requested from the UI keeps the browser running after the
+	// capture, unlike the --screenshot launch mode.
+	screenshot_interactive              bool
+	screenshot_copy_to_clipboard        bool
+	screenshot_deadline_ns              i64
 	capture_readiness_last_reason       string
 	screenshot_viewport_height          int
 	screenshot_scroll_y                 int
@@ -1087,7 +1097,7 @@ fn fetch_page_with_scope(address string, base string, scope &browsernet.RequestS
 			url: resolved
 			markup: markup
 			status: 'Local file'
-			content_type: 'text/html'
+			content_type: local_file_content_type(file_name, markup)
 		}
 	}
 	if !resolved.starts_with('http://') && !resolved.starts_with('https://') {
@@ -1102,7 +1112,7 @@ fn fetch_page_with_scope(address string, base string, scope &browsernet.RequestS
 		}
 	}
 	response := result.response
-	content_type := response.header.get(.content_type) or { 'text/html' }
+	content_type := browser_response_content_type(response.header.get(.content_type) or { 'text/html' }, response.body)
 	// HTTP error responses can contain a real document, including a site's
 	// verification or sign-in UI. Only an empty error needs our fallback page.
 	if response.status_code < 200 || (response.status_code >= 400 && response.body == '') {
@@ -4025,6 +4035,13 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	} else if is_browser_new_tab_url(input_loaded.url) {
 		LoadedPage{...input_loaded, url: browser_new_tab_url, markup: app.browser_new_tab_markup(), content_type: 'text/html'}
 	} else { input_loaded }
+	// The inline PDF viewer host has no bundled pdf.js runtime yet, so a PDF
+	// response goes to the system viewer and its URL shows an ordinary page.
+	// This recurses once with text/html notice markup.
+	if notice := pdf_notice_page(loaded) {
+		app.install_loaded_page(notice, add_history)
+		return
+	}
 	mut navigation_work := app.begin_navigation_work()
 	defer { navigation_work.finish() }
 	heap_scripting_enabled := loaded.youtube == none && browser_scripting_enabled(loaded.url, app.script_policy)
@@ -8466,6 +8483,11 @@ fn (mut app BrowserApp) draw() {
 	// presented this first frame. This keeps TLS/framework initialization from
 	// delaying the window.
 	app.start_pending_navigation()
+	// A platform capture that never reports back must not leave the browser in
+	// capture mode forever.
+	if app.screenshot_interactive && interactive_screenshot_expired(app.screenshot_deadline_ns, i64(time.sys_mono_now())) {
+		app.complete_browser_screenshot(false, 'timed out')
+	}
 	if app.screenshot_path != '' && !app.screenshot_scheduled { app.trace_capture_readiness(paint_document) }
 	if app.screenshot_path != '' && !app.scroll_profile.enabled && !app.screenshot_scheduled && app.document != unsafe { nil } && !app.load_status.starts_with('Loading ') && !app.has_capture_blocking_background_resources() {
 		app.note_screenshot_initial_viewport(paint_document)
@@ -8486,7 +8508,7 @@ fn (mut app BrowserApp) draw() {
 			app.application.schedule_native_screenshot(app.screenshot_path)
 		}
 	}
-	$if linux || windows { app.application.finish_portable_frame() }
+	$if linux || windows { app.finish_portable_frame() }
 }
 
 fn (app &BrowserApp) element_at_window_point(mouse_x f32, mouse_y f32) ?&dom.Element {
@@ -9058,7 +9080,11 @@ fn run_browser(arguments []string) {
 			url: initial_url
 			markup: markup
 			status: 'Loaded locally'
-			content_type: 'text/html'
+			content_type: if initial_url.starts_with('file://') {
+				local_file_content_type(initial_url, markup)
+			} else {
+				'text/html'
+			}
 		}, true)
 	} else if !defer_remote_navigation {
 		app.navigate(initial_url, true)

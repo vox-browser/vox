@@ -15,7 +15,7 @@ fn (mut app BrowserApp) sync_window_activity() {
 	if app.document == unsafe { nil } {
 		return
 	}
-	force_capture_focus := app.screenshot_path != '' && os.getenv('VOX_CAPTURE_DOCUMENT_ACTIVE') == '1'
+	force_capture_focus := app.screenshot_path != '' && (app.screenshot_interactive || os.getenv('VOX_CAPTURE_DOCUMENT_ACTIVE') == '1')
 	mut active := (app.screenshot_path == '' || force_capture_focus) && app.is_active_browser_tab()
 	$if macos {
 		if active && !force_capture_focus && app.ctx != unsafe { nil } && app.ctx.native_rendering {

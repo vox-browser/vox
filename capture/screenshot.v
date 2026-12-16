@@ -12,7 +12,13 @@ fn (options &LaunchOptions) omits_capture_chrome(hidden_host bool, document_only
 
 fn (app &BrowserApp) schedule_document_screenshot(path string) bool {
 	$if macos {
-		if path != '' && os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1' {
+		if path == '' { return false }
+		if app.screenshot_interactive {
+			C.schedule_native_interactive_document_screenshot(path, f64(app.page_top()), f64(app.viewport_width),
+				f64(app.viewport_height), voidptr(app), native_document_capture_audit)
+			return true
+		}
+		if os.getenv('VOX_CAPTURE_DOCUMENT_ONLY') == '1' {
 			C.schedule_native_document_screenshot(path, f64(app.page_top()), f64(app.viewport_width),
 				f64(app.viewport_height), voidptr(app), native_document_capture_audit)
 			return true
