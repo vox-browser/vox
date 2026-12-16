@@ -144,3 +144,26 @@ pub fn (mut client PageClient) page_did_unregister_download(download_id u64) {
 	client.canceled_downloads_.delete(download_id)
 	client.record('unregister-download', download_id.str())
 }
+
+// download_ids returns every download this page client retains, lowest id
+// first, so an embedder can publish them without reaching the private map.
+pub fn (client &PageClient) download_ids() []u64 {
+	mut ids := []u64{cap: client.downloads_.len}
+	for id in client.downloads_.keys() {
+		ids << id
+	}
+	ids.sort()
+	return ids
+}
+
+// download_count reports whether an embedder has any download to publish.
+pub fn (client &PageClient) download_count() int {
+	return client.downloads_.len
+}
+
+// discard_download releases a terminal download's archive and live handles.
+// Later data or status callbacks for the id become no-ops.
+pub fn (mut client PageClient) discard_download(download_id u64) {
+	client.page_did_unregister_download(download_id)
+	client.downloads_.delete(download_id)
+}
