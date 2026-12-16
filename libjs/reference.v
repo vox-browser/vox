@@ -47,11 +47,11 @@ pub fn Reference.unresolvable(name Utf16String, strict bool) Reference {
 
 pub fn Reference.for_environment(environment Environment, name Utf16String, strict bool, coordinate ?EnvironmentCoordinate) Reference {
 	return Reference{
-		base_type: .environment
+		base_type:              .environment
 		// Environment bindings retain a string [[ReferencedName]], including
 		// strings supplied through the runtime API that resemble an index.
 		name:                   PropertyName{
-			string_value: &Utf16String{...name}
+			string_value: &Utf16String{ ...name }
 		}
 		strict:                 strict
 		base_environment:       environment
@@ -71,10 +71,10 @@ pub fn Reference.for_value(base Value, name PropertyName, this_value ?Value, str
 
 pub fn Reference.for_private(base Value, name PrivateName) Reference {
 	return Reference{
-		base_type: .value
-		base_value: base
+		base_type:    .value
+		base_value:   base
 		private_name: name
-		strict: true
+		strict:       true
 	}
 }
 
@@ -250,6 +250,7 @@ pub fn (reference Reference) put_value(mut vm VM, value Value) ! {
 				&& !vm.did_reach_stack_space_limit() {
 				length := u32(value.as_double())
 				if f64(length) == value.as_double() {
+					vm.note_intrinsic_mutation(voidptr(base_obj))
 					array.length = length
 					return
 				}

@@ -9,37 +9,48 @@ import os
 fn initialize_collection_intrinsics(mut vm VM, mut realm Realm) ! {
 	mut array := ArrayObject.create(mut vm, &realm, 0, realm.object_prototype_record())!.object
 	realm.array_prototype = array
+	// Watch the intrinsic prototype: any later mutation of it must invalidate
+	// guards that assume its method identities (intrinsic_epoch_test.v).
+	vm.watch_intrinsic(array)
 	for name, behaviour in {
-		'indexOf': NativeFunctionPointer(array_prototype_index_of)
-		'lastIndexOf': array_prototype_last_index_of
-		'join': array_prototype_join
-		'push': array_prototype_push
-		'pop': array_prototype_pop
-		'unshift': array_prototype_unshift
-		'slice': array_prototype_slice
-		'concat': array_prototype_concat
-		'fill': array_prototype_fill
-		'splice': array_prototype_splice
-		'forEach': array_prototype_for_each
-		'map': array_prototype_map
-		'findIndex': array_prototype_find_index
-		'findLast': array_prototype_find_last
+		'indexOf':       NativeFunctionPointer(array_prototype_index_of)
+		'lastIndexOf':   array_prototype_last_index_of
+		'join':          array_prototype_join
+		'push':          array_prototype_push
+		'pop':           array_prototype_pop
+		'unshift':       array_prototype_unshift
+		'slice':         array_prototype_slice
+		'concat':        array_prototype_concat
+		'fill':          array_prototype_fill
+		'splice':        array_prototype_splice
+		'forEach':       array_prototype_for_each
+		'map':           array_prototype_map
+		'findIndex':     array_prototype_find_index
+		'findLast':      array_prototype_find_last
 		'findLastIndex': array_prototype_find_last_index
-		'at': array_prototype_at
-		'sort': array_prototype_sort
-		'toSorted': array_prototype_to_sorted
-		'reverse': array_prototype_reverse
-		'shift': array_prototype_shift
-		'includes': array_prototype_includes
-		'every': array_prototype_every
-		'filter': array_prototype_filter
-		'flatMap': array_prototype_flat_map
-		'flat': array_prototype_flat
-		'find': array_prototype_find
-		'some': array_prototype_some
-		'reduce': array_prototype_reduce
-		'reduceRight': array_prototype_reduce_right
-	} { install_intrinsic_method(mut vm, &realm, mut array, name, if name in ['slice','splice'] { 2 } else if name in ['pop','shift','reverse','flat'] { 0 } else { 1 }, behaviour) }
+		'at':            array_prototype_at
+		'sort':          array_prototype_sort
+		'toSorted':      array_prototype_to_sorted
+		'reverse':       array_prototype_reverse
+		'shift':         array_prototype_shift
+		'includes':      array_prototype_includes
+		'every':         array_prototype_every
+		'filter':        array_prototype_filter
+		'flatMap':       array_prototype_flat_map
+		'flat':          array_prototype_flat
+		'find':          array_prototype_find
+		'some':          array_prototype_some
+		'reduce':        array_prototype_reduce
+		'reduceRight':   array_prototype_reduce_right
+	} {
+		install_intrinsic_method(mut vm, &realm, mut array, name, if name in ['slice', 'splice'] {
+			2
+		} else if name in ['pop', 'shift', 'reverse', 'flat'] {
+			0
+		} else {
+			1
+		}, behaviour)
+	}
 	install_intrinsic_method(mut vm, &realm, mut array, 'toString', 0, fn (mut vm VM) !Value {
 		object := vm.this_value().to_object_with_prototypes(mut vm, realm_primitive_prototypes())!
 		join := object.get(mut vm, PropertyName.from_str('join'))!
@@ -48,7 +59,9 @@ fn initialize_collection_intrinsics(mut vm VM, mut realm Realm) ! {
 	})
 	constructor := NativeFunction.create_constructor(mut vm, &realm, realm.function_prototype,
 		array_constructor_call, fn (mut vm VM, new_target &Object) !&Object {
-			parent := get_prototype_from_constructor(mut vm, new_target, fn (realm &Realm) &Object { return realm.array_prototype_record() })!
+			parent := get_prototype_from_constructor(mut vm, new_target, fn (realm &Realm) &Object {
+				return realm.array_prototype_record()
+			})!
 			return array_constructor_with_prototype(mut vm, parent)!.as_object()
 		}, 1, PropertyName.from_str('Array'))
 	mut array_constructor := constructor.object
@@ -59,35 +72,51 @@ fn initialize_collection_intrinsics(mut vm VM, mut realm Realm) ! {
 		return Value.from_bool(vm.argument(0).is_array(mut vm)!)
 	})
 	realm.array_constructor = array_constructor
-	array_constructor.define_native_accessor(mut vm, &realm, PropertyName.from_symbol(vm.well_known_symbol_species()), fn (mut vm VM) !Value { return vm.this_value() }, unsafe { nil }, attribute_configurable, realm.function_prototype)
+	array_constructor.define_native_accessor(mut vm, &realm, PropertyName.from_symbol(vm.well_known_symbol_species()), fn (mut vm VM) !Value {
+		return vm.this_value()
+	}, unsafe { nil }, attribute_configurable, realm.function_prototype)
+	vm.capture_array_intrinsic_guards(array)
 	mut text := StringObject.create(&realm, vm.empty_string(), realm.object_prototype_record()).object
 	realm.string_prototype = text
 	for name, behaviour in {
-		'toString': NativeFunctionPointer(string_prototype_to_string)
-		'valueOf': string_prototype_value_of
-		'charAt': string_prototype_char_at
-		'charCodeAt': string_prototype_char_code_at
-		'indexOf': string_prototype_index_of
-		'lastIndexOf': string_prototype_last_index_of
-		'includes': string_prototype_includes
-		'startsWith': string_prototype_starts_with
-		'endsWith': string_prototype_ends_with
-		'slice': string_prototype_slice
-		'substring': string_prototype_substring
-		'substr': string_prototype_substr
-		'toLowerCase': string_prototype_to_lowercase
-		'toUpperCase': string_prototype_to_uppercase
+		'toString':          NativeFunctionPointer(string_prototype_to_string)
+		'valueOf':           string_prototype_value_of
+		'charAt':            string_prototype_char_at
+		'charCodeAt':        string_prototype_char_code_at
+		'indexOf':           string_prototype_index_of
+		'lastIndexOf':       string_prototype_last_index_of
+		'includes':          string_prototype_includes
+		'startsWith':        string_prototype_starts_with
+		'endsWith':          string_prototype_ends_with
+		'slice':             string_prototype_slice
+		'substring':         string_prototype_substring
+		'substr':            string_prototype_substr
+		'toLowerCase':       string_prototype_to_lowercase
+		'toUpperCase':       string_prototype_to_uppercase
 		'toLocaleLowerCase': string_prototype_to_locale_lowercase
 		'toLocaleUpperCase': string_prototype_to_locale_uppercase
-		'localeCompare': string_prototype_locale_compare
-		'replace': string_prototype_replace
-	} { install_intrinsic_method(mut vm, &realm, mut text, name, if name in ['toString','valueOf','toLowerCase','toUpperCase','toLocaleLowerCase','toLocaleUpperCase'] { 0 } else if name in ['slice','substring','substr','replace'] { 2 } else { 1 }, behaviour) }
-	install_intrinsic_method(mut vm, &realm, mut text, 'split', 2, fn (mut vm VM) !Value { return string_prototype_split(mut vm, vm.realm().array_prototype_record()) })
+		'localeCompare':     string_prototype_locale_compare
+		'replace':           string_prototype_replace
+	} {
+		install_intrinsic_method(mut vm, &realm, mut text, name, if name in ['toString', 'valueOf',
+			'toLowerCase', 'toUpperCase', 'toLocaleLowerCase', 'toLocaleUpperCase'] {
+			0
+		} else if name in ['slice', 'substring', 'substr', 'replace'] {
+			2
+		} else {
+			1
+		}, behaviour)
+	}
+	install_intrinsic_method(mut vm, &realm, mut text, 'split', 2, fn (mut vm VM) !Value {
+		return string_prototype_split(mut vm, vm.realm().array_prototype_record())
+	})
 	initialize_string_text_methods(mut vm, &realm, mut text)
 	string_constructor := StringConstructor.create(mut vm, &realm, StringConstructorDependencies{
-		prototype: text
-		prototype_getter: fn (realm &Realm) &Object { return realm.string_prototype or { panic('String prototype absent') } }
-		primitives: realm_primitive_prototypes()
+		prototype:        text
+		prototype_getter: fn (realm &Realm) &Object {
+			return realm.string_prototype or { panic('String prototype absent') }
+		}
+		primitives:       realm_primitive_prototypes()
 	})
 	realm.string_constructor = string_constructor.object
 }
@@ -99,9 +128,15 @@ fn install_intrinsic_method(mut vm VM, realm &Realm, mut object Object, name str
 
 fn realm_primitive_prototypes() PrimitiveObjectPrototypes {
 	return PrimitiveObjectPrototypes{
-		string: fn (realm &Realm) &Object { return realm.string_prototype or { panic('String prototype absent') } }
-		number: fn (realm &Realm) &Object { return realm.number_prototype or { realm.object_prototype_record() } }
-		bigint: fn (realm &Realm) &Object { return realm.bigint_prototype or { panic('BigInt prototype absent') } }
+		string: fn (realm &Realm) &Object {
+			return realm.string_prototype or { panic('String prototype absent') }
+		}
+		number: fn (realm &Realm) &Object {
+			return realm.number_prototype or { realm.object_prototype_record() }
+		}
+		bigint: fn (realm &Realm) &Object {
+			return realm.bigint_prototype or { panic('BigInt prototype absent') }
+		}
 	}
 }
 
@@ -152,7 +187,9 @@ fn array_prototype_index_of(mut vm VM) !Value {
 			// Match the generic loop's iteration and HasProperty budget charges.
 			vm.consume_execution_budget()!
 			vm.consume_execution_budget()!
-			if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.direct_array_search_reads++ } }
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.direct_array_search_reads++ }
+			}
 			if is_strictly_equal(search, property.value) { return Value.from_f64(f64(index)) }
 			index++
 		}
@@ -172,7 +209,11 @@ fn array_prototype_join(mut vm VM) !Value {
 	if identity in vm.array_join_objects { return Value.from_string(vm.empty_string()) }
 	vm.array_join_objects[identity] = true
 	defer { vm.array_join_objects.delete(identity) }
-	separator := if vm.argument(0).is_undefined() { utf16_string(',') } else { vm.argument(0).to_primitive_string(mut vm)!.utf16 }
+	separator := if vm.argument(0).is_undefined() {
+		utf16_string(',')
+	} else {
+		vm.argument(0).to_primitive_string(mut vm)!.utf16
+	}
 	mut parts := []Utf16String{}
 	for index := u64(0); index < length; index++ {
 		vm.consume_execution_budget()!
@@ -189,7 +230,9 @@ const trace_for_each_arguments = os.getenv('VOX_LIBJS_TRACE_FOR_EACH') == '1'
 fn array_prototype_for_each(mut vm VM) !Value {
 	object, length := array_receiver(mut vm)!
 	callback := vm.argument(0)
-	if !callback.is_function() { return vm.throw_error_type(.type_error, .not_a_function, callback.str()) }
+	if !callback.is_function() {
+		return vm.throw_error_type(.type_error, .not_a_function, callback.str())
+	}
 	this_argument := vm.argument(1)
 	// Allocate once per invocation. Nested calls get independent storage.
 	source := Value.from_object(object)
@@ -223,11 +266,15 @@ fn array_prototype_for_each(mut vm VM) !Value {
 fn array_prototype_push(mut vm VM) !Value {
 	mut object, length := array_receiver(mut vm)!
 	count := u64(vm.argument_count())
-	if length + count > 9007199254740991 { return vm.throw_error(.type_error, 'Array-like length exceeds maximum safe integer') }
+	if length + count > 9007199254740991 {
+		return vm.throw_error(.type_error, 'Array-like length exceeds maximum safe integer')
+	}
 	if new_length := object.push_dense_array_elements(mut vm, length) {
 		return Value.from_f64(f64(new_length))
 	}
-	for index in 0 .. vm.argument_count() { object.set(mut vm, array_index_key(length + index), vm.argument(index), .yes)! }
+	for index in 0 .. vm.argument_count() {
+		object.set(mut vm, array_index_key(length + index), vm.argument(index), .yes)!
+	}
 	object.set(mut vm, vm.length_key(), Value.from_f64(f64(length + count)), .yes)!
 	return Value.from_f64(f64(length + count))
 }
@@ -287,7 +334,10 @@ fn prototype_chain_has_no_array_index_properties(object &Object) bool {
 fn array_prototype_pop(mut vm VM) !Value {
 	mut object, length := array_receiver(mut vm)!
 	if value := object.pop_dense_array_element(length) { return value }
-	if length == 0 { object.set(mut vm, vm.length_key(), Value.from_i32(0), .yes)!; return js_undefined() }
+	if length == 0 {
+		object.set(mut vm, vm.length_key(), Value.from_i32(0), .yes)!
+		return js_undefined()
+	}
 	key := array_index_key(length - 1)
 	value := object.get(mut vm, key)!
 	object.delete_property_or_throw(mut vm, key)!
@@ -326,15 +376,23 @@ fn (mut object Object) pop_dense_array_element(length u64) ?Value {
 fn array_prototype_unshift(mut vm VM) !Value {
 	mut object, length := array_receiver(mut vm)!
 	count := u64(vm.argument_count())
-	if length + count > 9007199254740991 { return vm.throw_error(.type_error, 'Array-like length exceeds maximum safe integer') }
+	if length + count > 9007199254740991 {
+		return vm.throw_error(.type_error, 'Array-like length exceeds maximum safe integer')
+	}
 	if count > 0 {
 		for index := length; index > 0; index-- {
 			vm.consume_execution_budget()!
 			from := array_index_key(index - 1)
 			to := array_index_key(index + count - 1)
-			if object.has_property_checked(mut vm, from)! { object.set(mut vm, to, object.get(mut vm, from)!, .yes)! } else { object.delete_property_or_throw(mut vm, to)! }
+			if object.has_property_checked(mut vm, from)! {
+				object.set(mut vm, to, object.get(mut vm, from)!, .yes)!
+			} else {
+				object.delete_property_or_throw(mut vm, to)!
+			}
 		}
-		for index in 0 .. vm.argument_count() { object.set(mut vm, array_index_key(index), vm.argument(index), .yes)! }
+		for index in 0 .. vm.argument_count() {
+			object.set(mut vm, array_index_key(index), vm.argument(index), .yes)!
+		}
 	}
 	object.set(mut vm, vm.length_key(), Value.from_f64(f64(length + count)), .yes)!
 	return Value.from_f64(f64(length + count))
@@ -353,7 +411,9 @@ fn array_species_constructor(mut vm VM, original &Object) !Value {
 }
 
 fn array_create_with_species_constructor(mut vm VM, constructor Value, length u64) !&Object {
-	if constructor.is_undefined() { return ArrayObject.create(mut vm, vm.realm(), length, vm.realm().array_prototype_record())!.object }
+	if constructor.is_undefined() {
+		return ArrayObject.create(mut vm, vm.realm(), length, vm.realm().array_prototype_record())!.object
+	}
 	return construct(mut vm, constructor, [Value.from_f64(f64(length))], none)
 }
 
@@ -365,13 +425,19 @@ fn array_species_create(mut vm VM, original &Object, length u64) !&Object {
 fn array_prototype_slice(mut vm VM) !Value {
 	object, length := array_receiver(mut vm)!
 	start := relative_array_index(mut vm, vm.argument(0), length)!
-	end := if vm.argument(1).is_undefined() { length } else { relative_array_index(mut vm, vm.argument(1), length)! }
+	end := if vm.argument(1).is_undefined() {
+		length
+	} else {
+		relative_array_index(mut vm, vm.argument(1), length)!
+	}
 	count := if end > start { end - start } else { u64(0) }
 	mut result := array_species_create(mut vm, object, count)!
 	for index := u64(0); index < count; index++ {
 		vm.consume_execution_budget()!
 		from := array_index_key(start + index)
-		if object.has_property_checked(mut vm, from)! { result.create_data_property_or_throw(mut vm, array_index_key(index), object.get(mut vm, from)!)! }
+		if object.has_property_checked(mut vm, from)! {
+			result.create_data_property_or_throw(mut vm, array_index_key(index), object.get(mut vm, from)!)!
+		}
 	}
 	result.set(mut vm, vm.length_key(), Value.from_f64(f64(count)), .yes)!
 	return Value.from_object(result)
@@ -381,22 +447,40 @@ fn array_prototype_splice(mut vm VM) !Value {
 	mut object, length := array_receiver(mut vm)!
 	start := relative_array_index(mut vm, vm.argument(0), length)!
 	insert_count := u64(if vm.argument_count() > 2 { vm.argument_count() - 2 } else { 0 })
-	deleted := if vm.argument_count() == 0 { u64(0) } else if vm.argument_count() == 1 { length - start } else { u64(math.min(math.max(vm.argument(1).to_integer_or_infinity(mut vm)!, 0), f64(length - start))) }
-	if length + insert_count - deleted > 9007199254740991 { return vm.throw_error(.type_error, 'Array-like length exceeds maximum safe integer') }
+	deleted := if vm.argument_count() == 0 {
+		u64(0)
+	} else if vm.argument_count() == 1 {
+		length - start
+	} else {
+		u64(math.min(math.max(vm.argument(1).to_integer_or_infinity(mut vm)!, 0), f64(length - start)))
+	}
+	if length + insert_count - deleted > 9007199254740991 {
+		return vm.throw_error(.type_error, 'Array-like length exceeds maximum safe integer')
+	}
 	mut result := array_species_create(mut vm, object, deleted)!
 	for index := u64(0); index < deleted; index++ {
 		vm.consume_execution_budget()!
 		from := array_index_key(start + index)
-		if object.has_property_checked(mut vm, from)! { result.create_data_property_or_throw(mut vm, array_index_key(index), object.get(mut vm, from)!)! }
+		if object.has_property_checked(mut vm, from)! {
+			result.create_data_property_or_throw(mut vm, array_index_key(index), object.get(mut vm, from)!)!
+		}
 	}
 	result.set(mut vm, vm.length_key(), Value.from_f64(f64(deleted)), .yes)!
 	if insert_count < deleted {
-		for index := start; index < length - deleted; index++ { move_array_property(mut vm, mut object, index + deleted, index + insert_count)! }
-		for index := length; index > length - deleted + insert_count; index-- { object.delete_property_or_throw(mut vm, array_index_key(index - 1))! }
+		for index := start; index < length - deleted; index++ {
+			move_array_property(mut vm, mut object, index + deleted, index + insert_count)!
+		}
+		for index := length; index > length - deleted + insert_count; index-- {
+			object.delete_property_or_throw(mut vm, array_index_key(index - 1))!
+		}
 	} else if insert_count > deleted {
-		for index := length - deleted; index > start; index-- { move_array_property(mut vm, mut object, index + deleted - 1, index + insert_count - 1)! }
+		for index := length - deleted; index > start; index-- {
+			move_array_property(mut vm, mut object, index + deleted - 1, index + insert_count - 1)!
+		}
 	}
-	for index := u64(0); index < insert_count; index++ { object.set(mut vm, array_index_key(start + index), vm.argument(u32(index + 2)), .yes)! }
+	for index := u64(0); index < insert_count; index++ {
+		object.set(mut vm, array_index_key(start + index), vm.argument(u32(index + 2)), .yes)!
+	}
 	object.set(mut vm, vm.length_key(), Value.from_f64(f64(length - deleted + insert_count)), .yes)!
 	return Value.from_object(result)
 }
@@ -404,5 +488,9 @@ fn array_prototype_splice(mut vm VM) !Value {
 fn move_array_property(mut vm VM, mut object Object, from u64, to u64) ! {
 	vm.consume_execution_budget()!
 	key := array_index_key(from)
-	if object.has_property_checked(mut vm, key)! { object.set(mut vm, array_index_key(to), object.get(mut vm, key)!, .yes)! } else { object.delete_property_or_throw(mut vm, array_index_key(to))! }
+	if object.has_property_checked(mut vm, key)! {
+		object.set(mut vm, array_index_key(to), object.get(mut vm, key)!, .yes)!
+	} else {
+		object.delete_property_or_throw(mut vm, array_index_key(to))!
+	}
 }
