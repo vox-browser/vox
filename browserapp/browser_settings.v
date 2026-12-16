@@ -99,13 +99,35 @@ fn browser_settings_card(id string, height f64, children []ui.Element) ui.Elemen
 	return ui.view(id, ui.rect(24, 64, 500, height), ui.BoxStyle{ bg: 0xf5f6f8, radius: 10 }, children)
 }
 
+fn browser_startup_radio_config(selected string) ui.RadioGroupConfig {
+	return ui.RadioGroupConfig{
+		id:      'settings-startup'
+		frame:   ui.rect(14, 112, 472, 78)
+		options: [
+			ui.RadioOption{ value: 'new-tab', label: browserui.tr('settings.startup-new-tab') },
+			ui.RadioOption{ value: 'continue', label: browserui.tr('settings.startup-continue') },
+			ui.RadioOption{ value: 'specific-pages', label: browserui.tr('settings.startup-specific') },
+		]
+		selected:            selected
+		accessibility_label: browserui.tr('settings.startup')
+	}
+}
+
 fn browser_settings_tabs_elements(draft browsersettings.Proxy) []ui.Element {
 	style := ui.TextStyle{ size: 13 }
+	help := ui.TextStyle{ size: 12, color: 0x525a66 }
+	mode := browsersettings.startup_mode_setting(browsersettings.startup_mode_from_setting(draft.startup_mode))
 	return [
-		browser_settings_card('settings-tabs-card', 90, [
+		browser_settings_card('settings-tabs-card', 272, [
 			ui.checkbox('settings-tab-coloring', browserui.tr('settings.tab-coloring'), draft.enable_tab_coloring, ui.rect(14, 11, 472, 26), style),
 			ui.view('settings-tabs-divider', ui.rect(14, 44, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
 			ui.checkbox('settings-custom-tab-titles', browserui.tr('settings.custom-titles'), draft.enable_custom_tab_titles, ui.rect(14, 53, 472, 26), style),
+			ui.view('settings-startup-divider', ui.rect(14, 86, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
+			ui.label('settings-startup-label', browserui.tr('settings.startup'), ui.rect(14, 92, 472, 20), ui.TextStyle{ size: 13, bold: true }),
+			ui.radio_group(browser_startup_radio_config(mode)) or { panic(err) },
+			ui.label('settings-startup-pages-label', browserui.tr('settings.startup-pages'), ui.rect(14, 192, 472, 20), style),
+			browser_settings_input('settings-startup-pages', draft.startup_pages, 'example.com, another.org', browserui.tr('settings.startup-pages-hint'), ui.rect(14, 214, 472, 26), mode == 'specific-pages'),
+			ui.label('settings-startup-help', browserui.tr('settings.startup-help'), ui.rect(14, 242, 472, 24), help),
 		]),
 	]
 }
@@ -365,6 +387,20 @@ fn browser_settings_event(event string) {
 		}
 		return
 	}
+	if state.section == .tabs {
+		mode := browsersettings.startup_mode_setting(browsersettings.startup_mode_from_setting(browsersettings.current().startup_mode))
+		config := browser_startup_radio_config(mode)
+		if value := ui.radio_group_value_from_action(config, event) {
+			state.save_startup(value)
+			refresh_browser_settings()
+			return
+		}
+		if event == 'settings-startup-pages-save' {
+			state.save_startup(config.selected)
+			refresh_browser_settings()
+			return
+		}
+	}
 	if (state.section == .tabs && event in ['settings-tab-coloring', 'settings-custom-tab-titles'])
 		|| (state.section == .advanced && event in ['settings-gpu-canvas', 'settings-libjs', 'settings-force-dark', 'settings-youtube']) {
 		state.save_checkbox(event)
@@ -399,6 +435,21 @@ fn (mut state BrowserSettingsUI) save_checkbox(event string) {
 		if !next.enable_custom_tab_titles && app.browser_ui().tab_title_editor != none { app.dismiss_browser_popup() }
 		app.invalidate_tab_customization_snapshot()
 	}
+}
+
+// Startup pages are read from the text field only while that mode is selected;
+// the other modes keep the saved list for when it is chosen again.
+fn (mut state BrowserSettingsUI) save_startup(mode string) {
+	previous := browsersettings.current()
+	pages := if mode == 'specific-pages' {
+		browsersettings.normalize_startup_pages(ui.text('settings-startup-pages').clone())
+	} else {
+		previous.startup_pages
+	}
+	next := browsersettings.Proxy{ ...previous, startup_mode: mode, startup_pages: pages }
+	state.error = ''
+	if next == previous { return }
+	browsersettings.save(next) or { state.error = err.msg() }
 }
 
 fn (app &BrowserApp) browser_settings_overlay(width int, height int) []ui.Element {
