@@ -30,6 +30,9 @@ pub mut:
 	// the tab is selected again. The selected tab is never hibernated.
 	hibernated   bool
 	hibernated_at i64
+	// pinned keeps a tab compact in the strip and follows it across restarts,
+	// selection, reordering and detach through the session record.
+	pinned       bool
 }
 
 pub struct Frame {

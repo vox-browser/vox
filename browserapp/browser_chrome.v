@@ -31,6 +31,7 @@ struct BrowserChromeState {
 	tab_coloring           bool
 	custom_tab_titles      bool
 	tab_colors             []browsertabs.TabColor
+	tab_pinned             []bool
 	selected_tab           int
 	debug                  bool
 	bookmarks_visible      bool
@@ -71,6 +72,7 @@ fn browser_chrome_changed_fields(previous BrowserChromeState, next BrowserChrome
 	if previous.tab_titles != next.tab_titles { fields << 'tab_titles' }
 	if previous.tab_favicons != next.tab_favicons { fields << 'tab_favicons' }
 	if previous.tab_loading != next.tab_loading { fields << 'tab_loading' }
+	if previous.tab_pinned != next.tab_pinned { fields << 'tab_pinned' }
 	if previous.selected_tab != next.selected_tab { fields << 'selected_tab' }
 	if previous.memory != next.memory { fields << 'memory' }
 	if previous.ui_version != next.ui_version { fields << 'ui_version' }
@@ -154,6 +156,7 @@ fn (app &BrowserApp) browser_chrome_state(width int, height int) BrowserChromeSt
 		tab_coloring:           tab_coloring
 		custom_tab_titles:      settings.enable_custom_tab_titles
 		tab_colors:             if tab_coloring { app.browser_tab_colors() } else { []browsertabs.TabColor{} }
+		tab_pinned:             app.browser_tab_pins()
 		selected_tab:           app.browser_selected_tab()
 		width:                  width
 		height:                 height
@@ -319,6 +322,10 @@ fn (mut app BrowserApp) activate_browser_chrome(action string) {
 		app.browser_popup_action(action)
 		return
 	}
+	if action.starts_with('tab-switcher:') {
+		app.browser_tab_switcher_action(action)
+		return
+	}
 	if action.starts_with('devtools:') {
 		app.devtools_action(action)
 		return
@@ -366,6 +373,7 @@ fn install_browser_menus() {
 				ui.menu_item_with_shortcut('settings-open', browserui.tr('menu.settings'), 'cmd+,'),
 				ui.menu_item('extensions-open', browserui.tr('menu.extensions')),
 				ui.menu_item_with_shortcut('history', browserui.tr('menu.history'), 'cmd+y'),
+				ui.menu_item_with_shortcut('tab-search', browserui.tr('tab.switcher.hint'), 'cmd+shift+a'),
 				ui.menu_item_with_shortcut('devtools-toggle', browserui.tr('menu.devtools'), 'cmd+alt+i'),
 				ui.menu_item_with_shortcut('devtools-inspect', browserui.tr('menu.inspect'), 'cmd+shift+c'),
 				ui.menu_item_with_shortcut('devtools-console', browserui.tr('menu.console'), 'cmd+alt+j'),

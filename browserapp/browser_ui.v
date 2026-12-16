@@ -30,10 +30,13 @@ mut:
 	select_popup_timer &platform.Timer = unsafe { nil }
 	tab_color       browsertabs.TabColor
 	tab_color_target string
+	pinned          bool
 	custom_tab_title string
 	tab_title_target string
 	tab_title_editor ?browserui.TabTitleEditor
 	tab_title_focus_pending bool
+	tab_switcher    ?browserui.TabSwitcher
+	tab_switcher_focus_pending bool
 	find_bar        ?browserui.FindBar
 	find_focus_pending bool
 	address_dropdown ?browserui.AddressDropdown
@@ -64,6 +67,7 @@ fn (mut app BrowserApp) refresh_browser_ui() {
 
 fn (app &BrowserApp) browser_popup_elements(width int, height int) []ui.Element {
 	state := app.browser_ui()
+	if switcher := state.tab_switcher { return switcher.elements(f64(width), f64(height)) }
 	if editor := state.tab_title_editor { return editor.elements(f64(width), f64(height)) }
 	if popup := state.popup {
 		if state.select_popup_timer != unsafe { nil } { return []ui.Element{} }
@@ -78,6 +82,9 @@ fn (mut app BrowserApp) dismiss_browser_popup() {
 	mut state := app.browser_ui()
 	if editor := state.tab_title_editor {
 		if ui.focused_id() == editor.input_id() { ui.blur_embedded_textbox() }
+	}
+	if switcher := state.tab_switcher {
+		if ui.focused_id() == switcher.input_id() { ui.blur_embedded_textbox() }
 	}
 	if state.select_node != unsafe { nil } && app.document != unsafe { nil }
 		&& state.select_document == app.document.unique_id() {
@@ -97,6 +104,8 @@ fn (mut app BrowserApp) dismiss_browser_popup() {
 	state.tab_title_target = ''
 	state.tab_title_editor = none
 	state.tab_title_focus_pending = false
+	state.tab_switcher = none
+	state.tab_switcher_focus_pending = false
 	state.popup = none
 	state.version++
 }
@@ -141,6 +150,7 @@ fn (mut app BrowserApp) browser_popup_action(action string) {
 }
 
 fn (mut app BrowserApp) handle_browser_popup_key(key string) bool {
+	if app.browser_ui().tab_switcher != none { return app.handle_browser_tab_switcher_key(key) }
 	mut state := app.browser_ui()
 	mut popup := state.popup or { return false }
 	if state.select_popup_timer != unsafe { nil } && key != 'escape' { return false }
@@ -275,6 +285,10 @@ fn browser_ui_key(event ui.KeyEvent) {
 		}
 		return
 	}
+	if app.browser_ui().tab_switcher != none {
+		if app.handle_browser_tab_switcher_key(event.code.name()) { ui.consume_key() }
+		return
+	}
 	if bar := app.browser_ui().find_bar {
 		if event.code == .escape && !event.cmd && !event.ctrl {
 			app.close_browser_find_bar()
@@ -305,7 +319,7 @@ fn browser_ui_key(event ui.KeyEvent) {
 	if action == '' { return }
 	$if vox_ui2 ? {
 		if ui.embedded_key_repeat() && action in ['bookmarks-toggle', 'bookmark-add', 'debug-toggle',
-			'tab-new', 'tab-close', 'devtools-toggle', 'devtools-inspect', 'devtools-console'] {
+			'tab-new', 'tab-close', 'tab-duplicate', 'tab-search', 'devtools-toggle', 'devtools-inspect', 'devtools-console'] {
 			ui.consume_key()
 			return
 		}

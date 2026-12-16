@@ -46,6 +46,7 @@ fn (app &BrowserApp) browser_tab_strip(chrome BrowserChromeState) ui.Element {
 			loading: loading
 			loading_frame: app.browser_ui().tab_loading_frame
 			hibernated: sleeping
+			pinned: index < chrome.tab_pinned.len && chrome.tab_pinned[index]
 			hibernate_action: if index == chrome.selected_tab || loading || index >= app.browser_tab_count() {
 				''
 			} else if sleeping {
@@ -60,6 +61,8 @@ fn (app &BrowserApp) browser_tab_strip(chrome BrowserChromeState) ui.Element {
 			color: if chrome.tab_coloring && index < chrome.tab_colors.len { chrome.tab_colors[index] } else { browsertabs.TabColor.none }
 			color_action: if chrome.tab_coloring { 'tab-color-menu:${app.browser_tab_identity(index)}' } else { '' }
 			rename_action: if chrome.custom_tab_titles { 'tab-rename:${app.browser_tab_identity(index)}' } else { '' }
+			pin_action: if index < chrome.tab_pinned.len && chrome.tab_pinned[index] { 'tab-unpin:${app.browser_tab_identity(index)}' } else { 'tab-pin:${app.browser_tab_identity(index)}' }
+			duplicate_action: 'tab-duplicate:${app.browser_tab_identity(index)}'
 		}
 		if moving { dragged << item } else { tabs << item }
 	}
