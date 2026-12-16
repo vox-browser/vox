@@ -130,8 +130,8 @@ pub enum WellKnownSymbol {
 }
 
 pub const well_known_symbol_names = ['asyncDispose', 'asyncIterator', 'dispose', 'hasInstance',
-	'isConcatSpreadable', 'iterator', 'match', 'matchAll', 'replace', 'replaceAll', 'search',
-	'species', 'split', 'toPrimitive', 'toStringTag', 'unscopables']
+	'isConcatSpreadable', 'iterator', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'species',
+	'split', 'toPrimitive', 'toStringTag', 'unscopables']
 
 pub struct GlobalSymbolRegistryEntry {
 pub:
@@ -207,7 +207,7 @@ pub mut:
 	referrer                 ImportedModuleReferrer
 	filename                 string
 	type_                    string
-	module_record                   Module
+	module_record            Module
 	has_once_started_linking bool
 }
 
@@ -246,18 +246,18 @@ pub fn (mut scope TypeErrorRealmScope) restore() {
 @[heap]
 pub struct VM {
 mut:
-	regexp_match_scratch &RegexVmScratch = unsafe { nil }
-	regexp_engine_cache []RegexEngineCacheEntry
-	short_utf8_strings map[string]&PrimitiveString
-	short_utf8_cache &ShortUtf8Cache = unsafe { nil }
+	regexp_match_scratch   &RegexVmScratch = unsafe { nil }
+	regexp_engine_cache    []RegexEngineCacheEntry
+	short_utf8_strings     map[string]&PrimitiveString
+	short_utf8_cache       &ShortUtf8Cache = unsafe { nil }
 	generated_string_cache []?&PrimitiveString
-	native_type_names []&PrimitiveString
-	global_binding_hints []GlobalBindingHint
-	global_read_sites []GlobalReadSite
-	string_to_atom_cache       []StringToAtomCacheEntry
-	fly_string_cache           []?&PrimitiveString
+	native_type_names      []&PrimitiveString
+	global_binding_hints   []GlobalBindingHint
+	global_read_sites      []GlobalReadSite
+	string_to_atom_cache   []StringToAtomCacheEntry
+	fly_string_cache       []?&PrimitiveString
 	// Sources whose syntax release_idle_syntax() may release (syntax_release.v).
-	syntax_sources []&ParsedSource
+	syntax_sources           []&ParsedSource
 	syntax_release_requested bool
 	// VOX_LIBJS_SYNTAX_DIAGNOSTICS: the realm whose compilations a syntax
 	// release reports; idle releases run without an execution context.
@@ -266,7 +266,7 @@ mut:
 	code_cache_directory string
 	code_cache_abi       string
 	// Sources whose file lacks functions (code_cache_completion.v).
-	code_cache_incomplete []&CodeCacheSource
+	code_cache_incomplete      []&CodeCacheSource
 	numeric_string_cache       []?&PrimitiveString
 	large_numeric_string_cache []NumericStringCacheEntry
 
@@ -284,52 +284,66 @@ mut:
 
 	saved_execution_context_stacks []SavedExecutionContextStack
 
+	// Intrinsic watchpoints (Phase 1). Pointers to intrinsic objects whose
+	// mutation invalidates compiled assumptions, and an epoch that changes
+	// whenever one of them is mutated. Empty by default, so an unwatched
+	// property write pays only a length load.
+	intrinsic_watch []voidptr
+	intrinsic_epoch u64 = 1
+	// Guarded Array.prototype identities captured after realm setup. The
+	// epoch snapshot proves the prototype is unchanged since capture.
+	array_prototype_pointer voidptr
+	array_push_key          PropertyName
+	array_push_value        Value
+	array_push_epoch        u64
+	array_push_guard_hits   u64
+
 	stack_info_        StackInfo
 	interpreter_stack_ InterpreterStack
 
 	// GlobalSymbolRegistry, https://tc39.es/ecma262/#table-globalsymbolregistry-record-fields
 	global_symbol_registry_ map[string]GlobalSymbolRegistryEntry
 
-	promise_jobs                       []PromiseJob
-	promise_reaction_trace_jobs         u64
-	intrinsic_promise_capability       PromiseCapabilityExecutor
-	promise_jobs_external bool
-	kept_objects []Value
+	promise_jobs                 []PromiseJob
+	promise_reaction_trace_jobs  u64
+	intrinsic_promise_capability PromiseCapabilityExecutor
+	promise_jobs_external        bool
+	kept_objects                 []Value
 	// With the collected heap, WeakRef targets until the next idle collection.
-	weak_ref_targets_until_idle []Value
-	running_promise_jobs bool
-	promise_job_errors []IError
+	weak_ref_targets_until_idle        []Value
+	running_promise_jobs               bool
+	promise_job_errors                 []IError
 	finalization_registry_cleanup_jobs datatypes.Deque[FinalizationRegistry]
 
 	empty_string_                  &PrimitiveString = unsafe { nil }
 	single_ascii_character_strings []&PrimitiveString
 	error_messages                 []Utf16String
 
-	loaded_modules []StoredModule
-	date_clock_epoch_ms_ ?f64
+	loaded_modules         []StoredModule
+	date_clock_epoch_ms_   ?f64
 	date_clock_started_ns_ i64
 
 	well_known_symbols_ []&Symbol
 
-	execution_generation_          u32
-	native_function_table          []NativeFunctionTableEntry
-	native_function_indices        map[string]u32
-	run_executable_depth           u32
+	execution_generation_   u32
+	native_function_table   []NativeFunctionTableEntry
+	native_function_indices map[string]u32
+	run_executable_depth    u32
 	// Explicit experimental tier; absent in ordinary/browser execution.
-	native_tier ?&NativeTier
-	native_lookup_index ?&NativeLookupIndex
-	compiler_validation_owner ?&CompilerValidationOwner
-	indexed_prototype_cache ?&IndexedPrototypeCache
-	weak_collection_registry ?&WeakCollectionRegistry
-	instruction_budget u64
-	instruction_budget_active bool
-	instruction_budget_error ?IError
-	proxy_operation_depth u32
-	external_budget_depth u32
-	array_join_objects map[voidptr]bool
-	module_execution_depth         u32
-	module_async_evaluation_count  u64 // [[ModuleAsyncEvaluationCount]]
-	private_environment_next_id    u64 = 1
+	native_tier                   ?&NativeTier
+	native_lookup_index           ?&NativeLookupIndex
+	compiler_validation_owner     ?&CompilerValidationOwner
+	indexed_prototype_cache       ?&IndexedPrototypeCache
+	weak_collection_registry      ?&WeakCollectionRegistry
+	instruction_budget            u64
+	instruction_budget_active     bool
+	instruction_budget_error      ?IError
+	proxy_operation_depth         u32
+	external_budget_depth         u32
+	array_join_objects            map[voidptr]bool
+	module_execution_depth        u32
+	module_async_evaluation_count u64 // [[ModuleAsyncEvaluationCount]]
+	private_environment_next_id   u64 = 1
 
 	debugger_ ?&Debugger
 	agent_    ?Agent
@@ -337,28 +351,28 @@ mut:
 	dynamic_imports_allowed bool
 pub mut:
 	length_property_key PropertyName
-	cached_strings CachedStrings
+	cached_strings      CachedStrings
 
-	on_promise_unhandled_rejection   fn (mut promise Promise) = unsafe { nil }
-	on_promise_rejection_handled     fn (mut promise Promise) = unsafe { nil }
+	on_promise_unhandled_rejection   fn (mut promise Promise)              = unsafe { nil }
+	on_promise_rejection_handled     fn (mut promise Promise)              = unsafe { nil }
 	on_unimplemented_property_access fn (object &Object, key PropertyName) = unsafe { nil }
 
 	// 16.2.1.10 HostLoadImportedModule ( referrer, moduleRequest, hostDefined, payload ), https://tc39.es/ecma262/#sec-HostLoadImportedModule
 	host_load_imported_module fn (referrer ImportedModuleReferrer, module_request ModuleRequest, host_defined voidptr, payload ImportedModulePayload) = unsafe { nil }
 
-	host_get_import_meta_properties      fn (module_record Module) []ImportMetaProperty      = unsafe { nil }
-	host_finalize_import_meta            fn (import_meta &Object, module_record Module)       = unsafe { nil }
-	host_get_supported_import_attributes fn () []Utf16String                         = unsafe { nil }
+	host_get_import_meta_properties      fn (module_record Module) []ImportMetaProperty = unsafe { nil }
+	host_finalize_import_meta            fn (import_meta &Object, module_record Module) = unsafe { nil }
+	host_get_supported_import_attributes fn () []Utf16String = unsafe { nil }
 
-	host_promise_rejection_tracker                 fn (mut promise Promise, operation RejectionOperation) = unsafe { nil }
+	host_promise_rejection_tracker                 fn (mut promise Promise, operation RejectionOperation)                        = unsafe { nil }
 	host_call_job_callback                         fn (mut job_callback JobCallback, this_value Value, arguments []Value) !Value = unsafe { nil }
-	host_enqueue_finalization_registry_cleanup_job fn (mut registry FinalizationRegistry) = unsafe { nil }
-	host_enqueue_promise_job                       fn (job PromiseJob, realm ?&Realm) = unsafe { nil }
+	host_enqueue_finalization_registry_cleanup_job fn (mut registry FinalizationRegistry)    = unsafe { nil }
+	host_enqueue_promise_job                       fn (job PromiseJob, realm ?&Realm)        = unsafe { nil }
 	host_make_job_callback                         fn (callback FunctionObject) &JobCallback = unsafe { nil }
-	host_trace_promise_reaction fn (promise_id u32, job_id u64, rejected bool, phase PromiseReactionTracePhase) = unsafe { nil }
-	host_trace_promise_rejection fn (promise_id u32, rejection PromiseTraceRejection) = unsafe { nil }
-	host_link_traced_promise fn (parent_promise_id u32, kind PromiseTraceLink) u32 = unsafe { nil }
-	host_get_code_for_eval                         fn (object &Object) ?&PrimitiveString = unsafe { nil }
+	host_trace_promise_reaction                    fn (promise_id u32, job_id u64, rejected bool, phase PromiseReactionTracePhase) = unsafe { nil }
+	host_trace_promise_rejection                   fn (promise_id u32, rejection PromiseTraceRejection)  = unsafe { nil }
+	host_link_traced_promise                       fn (parent_promise_id u32, kind PromiseTraceLink) u32 = unsafe { nil }
+	host_get_code_for_eval                         fn (object &Object) ?&PrimitiveString                 = unsafe { nil }
 	host_ensure_can_compile_strings                fn (realm &Realm, parameter_strings []Utf16String, body_string Utf16String, code_string Utf16String, compilation_type CompilationType, parameter_args []Value, body_arg Value) ! = unsafe { nil }
 	host_ensure_can_add_private_element            fn (mut object Object) ! = unsafe { nil }
 	host_resize_array_buffer                       fn (mut buffer ArrayBuffer, new_byte_length uint) !HandledByHost = unsafe { nil }
@@ -373,9 +387,9 @@ pub mut:
 	module_function_idle_ns i64
 	host_wants_syntax_release                      fn () = unsafe { nil }
 	// A job waits beside the code cache; the host starts a helper process.
-	host_wants_code_cache_completion               fn () = unsafe { nil }
-	host_system_utc_epoch_nanoseconds              fn (global &Object) big.Integer = unsafe { nil }
-	host_promise_job_queue_is_empty                fn () bool = unsafe { nil }
+	host_wants_code_cache_completion  fn () = unsafe { nil }
+	host_system_utc_epoch_nanoseconds fn (global &Object) big.Integer = unsafe { nil }
+	host_promise_job_queue_is_empty   fn () bool                      = unsafe { nil }
 
 	// ParseJSONModule needs the JSON parser translation; hosts can supply one.
 	parse_json_module fn (mut vm VM, realm &Realm, source_text string, filename string) !Module = unsafe { nil }
@@ -392,13 +406,19 @@ const nanoseconds_min_instant = '-8640000000000000000000'
 const nanoseconds_max_instant = '8640000000000000000000'
 
 pub fn VM.create() &VM {
-	$if test { configure_optimization_control_for_testing() }
+	$if test {
+		configure_optimization_control_for_testing()
+	}
 	mut vm := &VM{
-		length_property_key: PropertyName.from_str('length')
+		length_property_key:        PropertyName.from_str('length')
 		stack_info_:                StackInfo.new()
 		interpreter_stack_:         InterpreterStack.new()
 		string_to_atom_cache:       []StringToAtomCacheEntry{len: string_to_atom_cache_size}
-		short_utf8_cache:           if use_short_utf8_slots { &ShortUtf8Cache{} } else { unsafe { nil } }
+		short_utf8_cache:           if use_short_utf8_slots {
+			&ShortUtf8Cache{}
+		} else {
+			unsafe { nil }
+		}
 		fly_string_cache:           []?&PrimitiveString{len: fly_string_cache_size, init: none}
 		numeric_string_cache:       []?&PrimitiveString{len: numeric_string_cache_size, init: none}
 		large_numeric_string_cache: []NumericStringCacheEntry{len: large_numeric_string_cache_size}
@@ -876,7 +896,9 @@ pub fn (mut vm VM) save_execution_context_stack() {
 
 pub fn (mut vm VM) clear_execution_context_stack() {
 	for vm.execution_context_stack_.len > 0 { vm.execution_context_stack_.delete_last() }
-	for vm.execution_context_stack_previous_running_contexts.len > 0 { vm.execution_context_stack_previous_running_contexts.delete_last() }
+	for vm.execution_context_stack_previous_running_contexts.len > 0 {
+		vm.execution_context_stack_previous_running_contexts.delete_last()
+	}
 	vm.running_execution_context_ = none
 	vm.type_error_realm_override = none
 	vm.type_error_realm_override_depth = 0
@@ -1153,7 +1175,9 @@ pub fn (mut vm VM) resolve_this_binding() !Value {
 				environment = function.outer
 				continue
 			}
-			if function.this_binding_status == .uninitialized { return function.get_this_binding(mut vm) }
+			if function.this_binding_status == .uninitialized {
+				return function.get_this_binding(mut vm)
+			}
 			if mut tier := vm.native_tier {
 				if tier.diagnostics { tier.activity.direct_this_binding_reads++ }
 			}
@@ -1462,15 +1486,20 @@ pub fn (vm &VM) gather_roots(mut roots HeapRoots) {
 		context.visit_roots(mut roots)
 	}
 	for frame in vm.interpreter_stack_.recycled {
-		if cached := frame.context.cached_call_environment { expose_function_environment(cached); roots.add(voidptr(cached)) }
+		if cached := frame.context.cached_call_environment {
+			expose_function_environment(cached)
+			roots.add(voidptr(cached))
+		}
 	}
 	for context in vm.interpreter_stack_.parked_contexts() {
-		if cached := context.cached_call_environment { expose_function_environment(cached); roots.add(voidptr(cached)) }
+		if cached := context.cached_call_environment {
+			expose_function_environment(cached)
+			roots.add(voidptr(cached))
+		}
 	}
 	for saved_stack in vm.saved_execution_context_stacks {
 		for context in collect_execution_contexts_top_to_bottom(saved_stack.stack, saved_stack.previous_running_contexts,
-			saved_stack.running_execution_context)
-		{
+			saved_stack.running_execution_context) {
 			context.visit_roots(mut roots)
 		}
 	}
@@ -1514,8 +1543,11 @@ pub fn (mut vm VM) handle_exception(program_counter_argument u32, exception Valu
 		if handlers := vm.current_executable().exception_handlers_for_offset(program_counter) {
 			if depth := handlers.restore_scope_depth {
 				mut frame := vm.current_context()
-				if depth>frame.lexical_scope_depth { vm.set_reg(register_exception,exception);return .exit_from_executable }
-				for frame.lexical_scope_depth>depth {
+				if depth > frame.lexical_scope_depth {
+					vm.set_reg(register_exception, exception)
+					return .exit_from_executable
+				}
+				for frame.lexical_scope_depth > depth {
 					frame.leave_lexical_scope() or { return .exit_from_executable }
 				}
 			}
@@ -1643,7 +1675,7 @@ pub fn (mut vm VM) link_and_eval_module(mut module_record Module) ! {
 			vm.loaded_modules << StoredModule{
 				referrer:                 ImportedModuleReferrer.from_module(module_record)
 				filename:                 absolute_filename
-				module_record:                   module_record
+				module_record:            module_record
 				has_once_started_linking: true
 			}
 		}
@@ -1737,7 +1769,7 @@ pub fn (mut vm VM) load_imported_module(referrer ImportedModuleReferrer, module_
 		vm.loaded_modules << StoredModule{
 			referrer:                 referrer
 			filename:                 module_record.filename()
-			module_record:                   module_record
+			module_record:            module_record
 			has_once_started_linking: true
 		}
 	}
