@@ -41,6 +41,7 @@ mut:
 	syntax_type            SourceType
 	syntax_recursion_depth u32
 	syntax_last_use        i64
+	syntax_last_function_use i64
 	syntax_registered      bool
 	// Class element records the bytecode generator created from this syntax.
 	synthesized_records []&JsFunctionData

@@ -25,7 +25,7 @@ fn noted_layout_origin_limit() int {
 	}
 }
 
-fn attached_layout_origins(origins []&Node, root &Node) []&Node {
+fn attached_layout_origins(origins []LayoutInvalidationOrigin, root &Node) []LayoutInvalidationOrigin {
 	if retain_detached_layout_origins { return origins }
-	return origins.filter(voidptr(it.root()) == voidptr(root))
+	return origins.filter(voidptr(it.node.root()) == voidptr(root))
 }

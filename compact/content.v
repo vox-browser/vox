@@ -46,7 +46,17 @@ mut:
 	reply_workspace platform.ThreadScratchScope
 }
 
-fn install_compact_element_content_binding_with_policy(document &dom.Document, mut runtime browserjs.Runtime, policy CompactInitialElementPolicy) ! {
+fn (mut binding CompactElementQueryBinding) seed_initial_owners(elements []&dom.Element,
+	policy CompactInitialElementPolicy) {
+	for index, element in elements {
+		key := '__element_${index}'
+		binding.elements[key] = element
+		binding.keys[voidptr(element)] = key
+		if policy.seeds(element) { binding.materialized[key] = true }
+	}
+}
+
+fn install_compact_element_content_binding_with_policy(document &dom.Document, mut runtime browserjs.Runtime, policy CompactInitialElementPolicy) !&CompactElementQueryBinding {
 	elements := css.query_selector_all(unsafe { &dom.Node(document) }, '*')
 	mut binding := &CompactElementQueryBinding{
 		document: document
@@ -78,12 +88,7 @@ fn install_compact_element_content_binding_with_policy(document &dom.Document, m
 			return promise
 		})!
 	}
-	for index, element in elements {
-		key := '__element_${index}'
-		binding.elements[key] = element
-		binding.keys[voidptr(element)] = key
-		binding.materialized[key] = policy == .all_elements || compact_initial_element_state_needed(element)
-	}
+	binding.seed_initial_owners(elements, policy)
 	if runtime.engine == .javascriptcore {
 		runtime.install_node_event_target_binding(fn [binding] (key string) ?&dom.Node {
 			return binding.nodes[key] or { return none }
@@ -147,6 +152,7 @@ fn install_compact_element_content_binding_with_policy(document &dom.Document, m
 		mut runtime := unsafe { &browserjs.Runtime(binding.runtime) }
 		return runtime.javascript_event_target(unsafe { &dom.EventTarget(element) }, none)
 	})!
+	return binding
 }
 
 fn (mut binding CompactElementQueryBinding) query_with_temporary_reply(input string) !browserjs.HostFunctionReply {
@@ -220,8 +226,16 @@ fn (binding &CompactElementQueryBinding) initial_element_state(element &dom.Elem
 		''
 	}
 	index := if key.starts_with('__element_') { key['__element_'.len..].int() } else { -1 }
-	mut state := javascript_initial_element_state(element, key, index, parent_key,
-		element.document().url.serialize(), true)
+	if compact_query_diagnostics {
+		eprintln('VOX_COMPACT_INITIAL reuse=${!retain_initial_attribute_scans} image=${element.local_name() == 'img'}')
+	}
+	// Only image completion resolves a URL while building an element record.
+	base := if retain_initial_attribute_scans || element.local_name() == 'img' {
+		element.document().url.serialize()
+	} else {
+		''
+	}
+	mut state := javascript_initial_element_state(element, key, index, parent_key, base, true)
 	if voidptr(element.document()) != voidptr(binding.document) {
 		state['ownerDocumentKey'] = json2.Any('__document_${element.document().as_node().unique_id()}')
 	}
@@ -288,6 +302,9 @@ fn (mut binding CompactElementQueryBinding) query(input string) !string {
 	if action == 'flushDOM' { return 'null' }
 	if action == 'nativeAttribute' { return binding.native_attribute_query(key, selector) }
 	if action == 'nonce' { return binding.nonce_query(key, selector) }
+	if action == 'cssInsert' {
+		return binding.apply_sheet_request(compact_sheet_insert_request(key, selector)!)
+	}
 	if action == 'cssSheet' { return binding.css_sheet_query(selector) }
 	if action == 'typedStyleMap' { return binding.typed_style_map_query(key, selector) }
 	if action == 'linkSheet' { return binding.link_sheet_query(key) }

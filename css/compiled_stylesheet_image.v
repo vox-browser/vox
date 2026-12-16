@@ -150,14 +150,19 @@ struct CompiledTextLocation {
 	length int
 }
 
+const scalar_css_records = os.getenv('VOX_SCALAR_CSS_RECORDS') == '1'
+
 struct CompiledStylesheetWriter {
 	address u64
 mut:
 	bytes           []u8
+	empty_text      u64
 	texts           map[string]u64
 	text_locations  map[u64]CompiledTextLocation
 	graphs          map[voidptr]u64
 	pseudo_elements map[voidptr]u64
+	indexed_lists   []CompiledSourceList
+	source_slots    []u32
 	source_lists    map[u64][]CompiledWrittenSources
 }
 
@@ -179,13 +184,18 @@ fn point_array_at[T](mut target []T, address u64, count int) {
 }
 
 fn (mut w CompiledStylesheetWriter) reserve(size int) u64 {
-	for w.bytes.len % 8 != 0 { w.bytes << 0 }
+	if scalar_css_records {
+		for w.bytes.len % 8 != 0 { w.bytes << 0 }
+	}
+	// Include the alignment gap in the zero-filled region, even for an
+	// empty record. The returned address still points past the gap.
+	padding := (-w.bytes.len) & 7
 	start := w.bytes.len
 	unsafe {
-		w.bytes.grow_len(size)
-		vmemset(&u8(w.bytes.data) + start, 0, size)
+		w.bytes.grow_len(size + padding)
+		vmemset(&u8(w.bytes.data) + start, 0, size + padding)
 	}
-	return w.address + u64(start)
+	return w.address + u64(start + padding)
 }
 
 fn (mut w CompiledStylesheetWriter) store(address u64, source voidptr, size int) {
@@ -194,7 +204,11 @@ fn (mut w CompiledStylesheetWriter) store(address u64, source voidptr, size int)
 
 // Every text has a terminator and is marked as a literal: it is never freed.
 fn (mut w CompiledStylesheetWriter) text(value string) string {
-	address := if retain_compiled_stylesheet_text_keys {
+	address := if !scalar_css_records && value.len == 0 {
+		// Remember the mapped address, never a pointer into the growing buffer.
+		if w.empty_text == 0 { w.empty_text = w.reserve(1) }
+		w.empty_text
+	} else if retain_compiled_stylesheet_text_keys {
 		w.texts[value] or {
 			written := w.reserve(value.len + 1)
 			w.store(written, value.str, value.len)
@@ -233,7 +247,13 @@ fn (mut w CompiledStylesheetWriter) text_address(value string) u64 {
 }
 
 fn (mut w CompiledStylesheetWriter) name(source SelectorName) SelectorName {
-	return SelectorName{ name: w.text(source.name), lowercase_name: w.text(source.lowercase_name) }
+	name := w.text(source.name)
+	lower := if !scalar_css_records && source.name == source.lowercase_name {
+		name
+	} else {
+		w.text(source.lowercase_name)
+	}
+	return SelectorName{ name: name, lowercase_name: lower }
 }
 
 fn (mut w CompiledStylesheetWriter) qualified_name(source SelectorQualifiedName) SelectorQualifiedName {
@@ -404,9 +424,14 @@ fn (mut w CompiledStylesheetWriter) table(hashes []u64) (u64, int) {
 	return address, slots
 }
 
+const retain_compiled_source_map = os.getenv('VOX_RETAIN_COMPILED_SOURCE_MAP') == '1'
+const trace_compiled_source_index = os.getenv('VOX_TRACE_COMPILED_SOURCE_INDEX') == '1'
+
 struct CompiledSourceList {
 	sources []DeferredPropertySource
 	hash u64
+mut:
+	address u64
 }
 
 // Build the lookup table while collecting the records it addresses. Common
@@ -437,6 +462,21 @@ fn index_compiled_source_lists(lists [][]DeferredPropertySource) ([]CompiledSour
 // for every rule that has it.
 fn (mut w CompiledStylesheetWriter) sources(list []DeferredPropertySource, value u64) u64 {
 	if list.len == 0 { return 0 }
+	// Reuse the table destined for the file. Rule-only blocks (such as
+	// nested declarations) may be missing, so keep a separate overflow map.
+	if w.source_slots.len > 0 {
+		mask := w.source_slots.len - 1
+		mut position := int(value & u64(mask))
+		for w.source_slots[position] != 0 {
+			entry := unsafe { &w.indexed_lists[w.source_slots[position] - 1] }
+			if entry.hash == value && entry.sources.len == list.len
+				&& compiled_source_list_matches(list, unsafe { &DeferredPropertySource(entry.sources.data) }) {
+				if trace_compiled_source_index { eprintln('Vox source index: reused') }
+				return entry.address
+			}
+			position = (position + 1) & mask
+		}
+	}
 	candidates := w.source_lists[value] or { []CompiledWrittenSources{} }
 	for candidate in candidates {
 		if candidate.sources.len == list.len
@@ -444,6 +484,14 @@ fn (mut w CompiledStylesheetWriter) sources(list []DeferredPropertySource, value
 			return candidate.address
 		}
 	}
+	address := w.write_sources(list)
+	mut known := w.source_lists[value] or { []CompiledWrittenSources{} }
+	known << CompiledWrittenSources{sources: list, address: address}
+	w.source_lists[value] = known
+	return address
+}
+
+fn (mut w CompiledStylesheetWriter) write_sources(list []DeferredPropertySource) u64 {
 	address := w.reserve(list.len * int(sizeof(DeferredPropertySource)))
 	for index in 0 .. list.len {
 		source := unsafe { &list[index] }
@@ -456,9 +504,6 @@ fn (mut w CompiledStylesheetWriter) sources(list []DeferredPropertySource, value
 		}
 		w.store(address + u64(index) * u64(sizeof(DeferredPropertySource)), &written, int(sizeof(DeferredPropertySource)))
 	}
-	mut known := w.source_lists[value] or { []CompiledWrittenSources{} }
-	known << CompiledWrittenSources{sources: list, address: address}
-	w.source_lists[value] = known
 	return address
 }
 
@@ -479,16 +524,23 @@ fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]Defer
 		w.store(selectors + u64(index) * u64(sizeof(CompiledSelector)), &written, int(sizeof(CompiledSelector)))
 	}
 	selector_table, selector_slots := w.table(hashes)
-	distinct_lists, source_table := index_compiled_source_lists(lists)
+	mut distinct_lists, source_table := index_compiled_source_lists(lists)
 	records := w.reserve(distinct_lists.len * int(sizeof(CompiledDeclarationSources)))
-	for index, entry in distinct_lists {
+	for index, mut entry in distinct_lists {
 		list := entry.sources
+		entry.address = if retain_compiled_source_map { w.sources(list, entry.hash) }
+			else if list.len == 0 { u64(0) }
+			else { w.write_sources(list) }
 		record := CompiledDeclarationSources{
 			hash:    entry.hash
-			sources: unsafe { &DeferredPropertySource(voidptr(w.sources(list, entry.hash))) }
+			sources: unsafe { &DeferredPropertySource(voidptr(entry.address)) }
 			count:   u64(list.len)
 		}
 		w.store(records + u64(index) * u64(sizeof(CompiledDeclarationSources)), &record, int(sizeof(CompiledDeclarationSources)))
+	}
+	if !retain_compiled_source_map {
+		w.indexed_lists = distinct_lists
+		w.source_slots = source_table
 	}
 	table_size := source_table.len * int(sizeof(u32))
 	list_table := w.reserve(table_size)

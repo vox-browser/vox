@@ -97,3 +97,45 @@ fn test_json_stringify_charges_budget_for_surrogate_pairs_after_an_odd_length_pr
 	else { assert thrown_value(err).as_object().error_message()?.contains('instruction budget') }
 	assert json_stringify_eval(mut vm, 'JSON.stringify("x😀")')!.as_string().str() == '"x😀"'
 }
+
+fn test_json_tokens_preserve_non_ascii_keys_gaps_and_strings_across_growth() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert json_stringify_eval(mut vm, r'
+		var obj={"π":"\t雪\n😀\\\"","x":-1.25e-9,"a":[true,false,null]};
+		var expected="{\nΩ\"π\": \"\\t雪\\n😀\\\\\\\"\",\nΩ\"x\": -1.25e-9,\nΩ\"a\": [\nΩΩtrue,\nΩΩfalse,\nΩΩnull\nΩ]\n}";
+		JSON.stringify(obj,null,"Ω")===expected &&
+			JSON.stringify([obj,obj])==="["+JSON.stringify(obj)+","+JSON.stringify(obj)+"]"
+	')!.as_bool()
+}
+
+fn test_json_snapshots_enumerability_before_replacer_mutations() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert json_stringify_eval(mut vm, r'
+		var obj={a:1,b:2,c:3};
+		Object.defineProperty(obj,"hidden",{value:4,configurable:true});
+		var encoded=JSON.stringify(obj,function(k,v){
+			if(k==="a"){
+				Object.defineProperty(obj,"b",{enumerable:false,value:5});
+				Object.defineProperty(obj,"hidden",{enumerable:true});
+				delete obj.c;
+				obj.newKey=6;
+				obj.c=7;
+			}
+			return v;
+		});
+		encoded==="{\"a\":1,\"b\":5,\"c\":7}"
+	')!.as_bool()
+}
+
+fn test_json_numeric_keys_and_replacer_lists_keep_their_own_order() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert json_stringify_eval(mut vm, r'
+		var obj={z:1,10:2,2:3};
+		obj[Symbol("x")]=4;
+		JSON.stringify(obj)==="{\"2\":3,\"10\":2,\"z\":1}" &&
+			JSON.stringify({a:1,b:2},["b","a"])==="{\"b\":2,\"a\":1}"
+	')!.as_bool()
+}

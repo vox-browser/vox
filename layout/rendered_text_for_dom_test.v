@@ -114,3 +114,24 @@ fn test_dom_text_collection_keeps_first_letter_transforms_live_text_and_source_g
 	updated := text.layout_node() or { panic('missing updated text') }
 	assert updated.visual_lines().len > 0
 }
+
+fn test_dom_text_identity_follows_rendered_source_range_and_invalidation() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut text := dom_text_collection_test_node(document, 'one  two', 'collapse')
+	text.source_range_length_ = 3
+	for _ in 0 .. 2 {
+		assert collect_dom_rendered_text(text) == 'one'
+		assert text.dom_text_matches_rendering_ == !rescan_dom_text
+	}
+	text.source_range_length_ = none
+	for _ in 0 .. 2 {
+		assert collect_dom_rendered_text(text) == 'one two'
+		assert !text.dom_text_matches_rendering_
+	}
+	text.source_range_start_ = 5
+	text.source_range_length_ = 3
+	assert collect_dom_rendered_text(text) == 'two'
+	text.invalidate_text_for_rendering()
+	assert !text.dom_text_matches_rendering_
+}

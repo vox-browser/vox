@@ -14,6 +14,7 @@ import processmetrics
 import cpuraster
 import svg
 import time
+import sync.stdatomic
 
 fn paint_local_offset(node &Node, state &LayoutState, used &UsedValues) css.CSSPixelPoint {
 	mut offset := used.offset
@@ -45,6 +46,10 @@ fn paint_local_offset(node &Node, state &LayoutState, used &UsedValues) css.CSSP
 fn is_fully_truncated_inline_fragment(node &Node, state &LayoutState) bool {
 	styled := node.as_node_with_style() or { return false }
 	used := state.try_get(styled) or { return false }
+	return paint_fragment_is_truncated(node, state, used)
+}
+
+fn paint_fragment_is_truncated(node &Node, state &LayoutState, used &UsedValues) bool {
 	if used.is_invisible_for_line_clamp() {
 		return true
 	}
@@ -118,6 +123,14 @@ fn paint_cumulative_offset_with_cycle_guard(node &Node, state &LayoutState, used
 // that viewport, not the page. Painting applies the viewport transform later.
 fn layout_offset_in_svg_user_space(node &Node, state &LayoutState, used &UsedValues) css.CSSPixelPoint {
 	position := paint_cumulative_offset(node, state, used)
+	mut session := state.paint_coordinates_
+	cache := session != unsafe { nil } && !retain_svg_ancestor_walks
+	index := if styled := node.as_node_with_style() { int(styled.layout_index()) } else { -1 }
+	has_slot := cache && index >= 0 && index < session.entries.len
+	if has_slot && session.entries[index].no_svg_ancestor_for == voidptr(node) {
+		if svg_ancestor_diagnostics { session.svg_walk_hits++ }
+		return position
+	}
 	mut ancestor := node.parent()
 	for ancestor != none {
 		ancestor_node := ancestor or { break }
@@ -127,7 +140,22 @@ fn layout_offset_in_svg_user_space(node &Node, state &LayoutState, used &UsedVal
 			viewport_position := paint_cumulative_offset(ancestor_node, state, ancestor_used)
 			return css.CSSPixelPoint.new(position.x().minus(viewport_position.x()), position.y().minus(viewport_position.y()))
 		}
+		// Check the viewport itself first. An outermost SVG has no SVG
+		// ancestor, but its children still need its user-space origin.
+		if cache {
+			if styled := ancestor_node.as_node_with_style() {
+				parent_index := int(styled.layout_index())
+				if parent_index >= 0 && parent_index < session.entries.len
+					&& session.entries[parent_index].no_svg_ancestor_for == voidptr(ancestor_node) {
+					if svg_ancestor_diagnostics { session.svg_walk_hits++ }
+					break
+				}
+			}
+		}
 		ancestor = ancestor_node.parent()
+	}
+	if has_slot {
+		session.entries[index].no_svg_ancestor_for = voidptr(node)
 	}
 	return position
 }
@@ -272,18 +300,77 @@ fn paint_image_needs_color_context(value css.StyleValue) bool {
 	return true
 }
 
-fn paint_color_context_for_box(node &Node, computed &css.ComputedProperties,
-	current_color css.Color) css.ColorResolutionContext {
-	if computed.filter().has_filters() || computed.backdrop_filter().has_filters() {
-		return color_resolution_context_for_typed_node(node, current_color)
+enum BackgroundImageDemand {
+	empty
+	plain
+	color_context
+}
+
+const retain_empty_background_lookups = os.getenv('VOX_RETAIN_EMPTY_BACKGROUND_LOOKUPS') == '1'
+const background_demand_diagnostics = os.getenv('VOX_BACKGROUND_DEMAND_DIAGNOSTICS') == '1'
+
+__global skipped_background_lookups u64
+
+const retain_image_layer_reads = os.getenv('VOX_RETAIN_IMAGE_LAYER_READS') == '1'
+const trace_empty_image_layers = os.getenv('VOX_TRACE_EMPTY_IMAGE_LAYERS') == '1'
+
+__global empty_image_layer_hits u64
+
+fn can_skip_image_layers(computed &css.ComputedProperties, id css.PropertyID) bool {
+	if retain_image_layer_reads || !computed.has_only_none_image_layers(id) { return false }
+	if trace_empty_image_layers {
+		count := stdatomic.add_u64(&empty_image_layer_hits, 1)
+		if count % 1000 == 0 { eprintln('Vox empty image layer hits: ${count}') }
 	}
-	if image := computed.typed_property_value(.background_image) {
-		if paint_image_needs_color_context(image) {
-			return color_resolution_context_for_typed_node(node, current_color)
+	return true
+}
+
+// The same computed image determines whether the box needs a color context,
+// gradient resolution and coordinated layers. Only discard an entire list
+// when every entry is none. Mixed lists must keep their original indices.
+fn background_image_demand(computed &css.ComputedProperties) BackgroundImageDemand {
+	if retain_empty_background_lookups || !can_skip_image_layers(computed, .background_image) {
+		if image := computed.typed_property_value(.background_image) {
+			if retain_empty_background_lookups || !computed_image_value_has_no_layers(image) {
+				return if paint_image_needs_color_context(image) { .color_context } else { .plain }
+			}
 		}
 	}
-	// Ordinary resolved box colors and URL images do not consume a calculation
-	// context. Resolve font-relative metrics only for paint which needs them.
+	if retain_empty_background_lookups { return .plain }
+	if background_demand_diagnostics {
+		count := stdatomic.add_u64(&skipped_background_lookups, 1)
+		if count % 1000 == 0 {
+			eprintln('Vox empty backgrounds: ${count}')
+		}
+	}
+	return .empty
+}
+
+const repeat_paint_style_checks = os.getenv('VOX_REPEAT_PAINT_STYLE_CHECKS') == '1'
+const paint_style_check_diagnostics = os.getenv('VOX_PAINT_STYLE_CHECK_DIAGNOSTICS') == '1'
+
+__global cached_filter_checks u64
+__global skipped_overlay_checks u64
+
+// Use the same resolved filters that are passed to resolve_css_filter below.
+// Looking through ComputedProperties instead reinterprets both CSS values.
+fn paint_box_has_filters(values &css.ComputedValues) bool {
+	if repeat_paint_style_checks {
+		properties := unsafe { &css.ComputedProperties(values) }
+		return properties.filter().has_filters() || properties.backdrop_filter().has_filters()
+	}
+	if paint_style_check_diagnostics {
+		count := stdatomic.add_u64(&cached_filter_checks, 1)
+		if count % 1000 == 0 { eprintln('Vox cached filter checks: ${count}') }
+	}
+	return values.filter().has_filters() || values.backdrop_filter().has_filters()
+}
+
+fn paint_color_context_for_box(node &Node, computed &css.ComputedValues,
+	current_color css.Color, demand BackgroundImageDemand) css.ColorResolutionContext {
+	if demand == .color_context || paint_box_has_filters(computed) {
+		return color_resolution_context_for_typed_node(node, current_color)
+	}
 	return css.ColorResolutionContext{current_color: current_color}
 }
 
@@ -416,6 +503,16 @@ fn compatibility_overlay_data(node &Node, computed &css.ComputedProperties, used
 	// Viewport propagation overrides the box values without changing the
 	// originating element's computed CSS properties.
 	values := unsafe { &css.ComputedValues(computed) }
+	// Visible and clip axes cannot scroll or host a resize handle. Hidden
+	// axes can still resize, and the viewport scrolls even with visible.
+	if !repeat_paint_style_checks && !node.is_viewport()
+		&& values.overflow_x() in [.visible, .clip] && values.overflow_y() in [.visible, .clip] {
+		if paint_style_check_diagnostics {
+			count := stdatomic.add_u64(&skipped_overlay_checks, 1)
+			if count % 1000 == 0 { eprintln('Vox skipped overlay checks: ${count}') }
+		}
+		return none
+	}
 	padding_width := used.content_width().to_double() + used.padding_left.to_double() + used.padding_right.to_double()
 	padding_height := used.content_height().to_double() + used.padding_top.to_double() + used.padding_bottom.to_double()
 	can_scroll_horizontally := compatibility_overflow_allows_scrolling(values.overflow_x(), node.is_viewport()) && overflow.width.to_double() > padding_width
@@ -736,21 +833,30 @@ fn paintable_box_transform_reference_box(node &Node, computed &css.ComputedPrope
 	}
 }
 
-fn computed_border_colors(computed &css.ComputedValues) BoxColors {
-	return BoxColors{
-		top: computed.border_top().color
-		right: computed.border_right().color
-		bottom: computed.border_bottom().color
-		left: computed.border_left().color
-	}
-}
+const repeat_edge_reads = os.getenv('VOX_REPEAT_EDGE_READS') == '1'
+const trace_edge_reads = os.getenv('VOX_TRACE_EDGE_READS') == '1'
 
-fn computed_border_styles(computed &css.ComputedValues) BoxBorderStyles {
-	return BoxBorderStyles{
-		top: table_painting_line_style(computed.border_top().line_style)
-		right: table_painting_line_style(computed.border_right().line_style)
-		bottom: table_painting_line_style(computed.border_bottom().line_style)
-		left: table_painting_line_style(computed.border_left().line_style)
+// The resolved side contains both the color and the line style.
+fn computed_border_paint(computed &css.ComputedValues) (BoxColors, BoxBorderStyles) {
+	top := computed.border_top()
+	right := computed.border_right()
+	bottom := computed.border_bottom()
+	left := computed.border_left()
+	colors := BoxColors{top.color, right.color, bottom.color, left.color}
+	if repeat_edge_reads {
+		return colors, BoxBorderStyles{
+			top: table_painting_line_style(computed.border_top().line_style)
+			right: table_painting_line_style(computed.border_right().line_style)
+			bottom: table_painting_line_style(computed.border_bottom().line_style)
+			left: table_painting_line_style(computed.border_left().line_style)
+		}
+	}
+	if trace_edge_reads { eprintln('Vox shared border reads') }
+	return colors, BoxBorderStyles{
+		top: table_painting_line_style(top.line_style)
+		right: table_painting_line_style(right.line_style)
+		bottom: table_painting_line_style(bottom.line_style)
+		left: table_painting_line_style(left.line_style)
 	}
 }
 
@@ -829,8 +935,7 @@ fn paintable_box_hit_test_continuation(node &Node) i64 {
 	return i64(element.as_node().unique_id())
 }
 
-fn resolved_paintable_box_corner_radius(values &css.ComputedValues, radius css.BorderRadiusData, width CSSPixels, height CSSPixels) PaintableBoxPixelCornerRadius {
-	context := css.LengthResolutionContext.for_computed_properties(values)
+fn resolved_paintable_box_corner_radius(context css.LengthResolutionContext, radius css.BorderRadiusData, width CSSPixels, height CSSPixels) PaintableBoxPixelCornerRadius {
 	return PaintableBoxPixelCornerRadius{
 		horizontal: radius.horizontal_radius.to_px(context, width)
 		vertical: radius.vertical_radius.to_px(context, height)
@@ -857,14 +962,56 @@ fn paintable_box_border_radii_data(computed &css.ComputedValues, width CSSPixels
 		return BoxRadii{}
 	}
 	context := css.LengthResolutionContext.for_computed_properties(computed)
+	return border_radii_with_context(computed, context, width, height)
+}
+
+const retain_radius_contexts = os.getenv('VOX_RETAIN_RADIUS_CONTEXTS') == '1'
+const radius_context_diagnostics = os.getenv('VOX_RADIUS_CONTEXT_DIAGNOSTICS') == '1'
+
+__global skipped_radius_contexts u64
+
+// The overflow clip keeps the layout bounds. Chromium constrains the painted
+// corners against the snapped bounds, still using layout dimensions for %.
+fn projected_border_radii(node &Node, computed &css.ComputedValues, used &UsedValues,
+	bounds painting.Rect) (BoxRadii, BoxRadii) {
+	if !retain_radius_contexts && !computed.has_noninitial_border_radii() {
+		if radius_context_diagnostics {
+			count := stdatomic.add_u64(&skipped_radius_contexts, 1)
+			if count % 1000 == 0 { eprintln('Vox square corners: ${count}') }
+		}
+		return BoxRadii{}, BoxRadii{}
+	}
+	width := used.border_box_width()
+	height := used.border_box_height()
+	context := css.LengthResolutionContext.for_computed_properties(computed)
+	layout_radii := if retain_radius_contexts {
+		paintable_box_border_radii_data(computed, width, height)
+	} else {
+		border_radii_with_context(computed, context, width, height)
+	}
+	if !context.use_chromium_geometry || (retain_radius_contexts && !computed.has_noninitial_border_radii()) {
+		return layout_radii, layout_radii
+	}
+	snapped := pixel_snapped_layout_rect_at_scale(LayoutRect{bounds.x, bounds.y, bounds.width,
+		bounds.height}, chromium_paint_pixel_scale(voidptr(node)))
+	if !retain_radius_contexts && snapped.width == bounds.width && snapped.height == bounds.height {
+		return layout_radii, layout_radii
+	}
+	paint_radii := chromium_paintable_box_border_radii_constrained(computed, context,
+		width, height, f32(snapped.width), f32(snapped.height))
+	return paint_radii, layout_radii
+}
+
+fn border_radii_with_context(computed &css.ComputedValues, context css.LengthResolutionContext,
+	width CSSPixels, height CSSPixels) BoxRadii {
 	if context.use_chromium_geometry {
 		return chromium_paintable_box_border_radii(computed, context, width, height)
 	}
 
-	mut top_left := resolved_paintable_box_corner_radius(computed, computed.border_top_left_radius(), width, height)
-	mut top_right := resolved_paintable_box_corner_radius(computed, computed.border_top_right_radius(), width, height)
-	mut bottom_right := resolved_paintable_box_corner_radius(computed, computed.border_bottom_right_radius(), width, height)
-	mut bottom_left := resolved_paintable_box_corner_radius(computed, computed.border_bottom_left_radius(), width, height)
+	mut top_left := resolved_paintable_box_corner_radius(context, computed.border_top_left_radius(), width, height)
+	mut top_right := resolved_paintable_box_corner_radius(context, computed.border_top_right_radius(), width, height)
+	mut bottom_right := resolved_paintable_box_corner_radius(context, computed.border_bottom_right_radius(), width, height)
+	mut bottom_left := resolved_paintable_box_corner_radius(context, computed.border_bottom_left_radius(), width, height)
 
 	border_width := if width.raw_value() > 0 { width } else { CSSPixels.new(0) }
 	border_height := if height.raw_value() > 0 { height } else { CSSPixels.new(0) }
@@ -952,11 +1099,16 @@ fn computed_outline_line_style(style css.OutlineStyle) painting.LineStyle {
 // Direct translation of PaintableBox::outline_data(). ComputedValues already
 // carries the layout-node-resolved system accent color at this bridge boundary.
 fn paintable_box_outline_data(computed &css.ComputedValues) ?painting.BordersData {
+	// Outline offset still participates in ink bounds even without a stroke.
+	style := computed.outline_style()
+	if !repeat_edge_reads && style == .none_ {
+		if trace_edge_reads { eprintln('Vox absent outline') }
+		return none
+	}
 	mut outline_color := computed.outline_color()
-	mut line_style := computed_outline_line_style(computed.outline_style())
+	line_style := computed_outline_line_style(style)
 	mut outline_width := computed.outline_width().to_double()
-	if computed.outline_style() == .auto_ {
-		line_style = .solid
+	if style == .auto_ {
 		outline_color = computed.accent_color() or { outline_color }
 		outline_width = 2
 	}
@@ -1943,7 +2095,19 @@ fn computed_text_decoration_style(computed &css.ComputedProperties) string {
 	}
 }
 
+const retain_transform_reads = os.getenv('VOX_RETAIN_TRANSFORM_READS') == '1'
+const trace_transform_defaults = os.getenv('VOX_TRACE_TRANSFORM_DEFAULTS') == '1'
+
+__global transform_default_hits u64
+
 fn computed_transform_is_none(computed &css.ComputedProperties) bool {
+	if !retain_transform_reads && computed.has_only_none_transforms() {
+		if trace_transform_defaults {
+			count := stdatomic.add_u64(&transform_default_hits, 1)
+			if count % 1000 == 0 { eprintln('Vox transform defaults: ${count}') }
+		}
+		return true
+	}
 	if computed.translate() != none || computed.rotate() != none || computed.scale() != none {
 		return false
 	}
@@ -4028,7 +4192,8 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 	mut svg_clip := ?painting.SVGClipVisualData(none)
 	mut svg_mask := ?painting.SVGMaskVisualData(none)
 	text_color = computed.color()
-	mut color_context := paint_color_context_for_box(node, computed, text_color)
+	image_demand := background_image_demand(computed)
+	mut color_context := paint_color_context_for_box(node, computed, text_color, image_demand)
 	mut paint_element := element
 	if paint_element == none && node.is_generated_for_pseudo_element() {
 		paint_element = painted_owner_element(node)
@@ -4056,23 +4221,9 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		text_color = computed.color()
 		color_context.current_color = text_color
 		background_color = computed.background_color()
-		border_colors = computed_border_colors(computed)
+		border_colors, border_styles = computed_border_paint(computed)
 		border_color = border_colors.top
-		border_styles = computed_border_styles(computed)
-		layout_radii := paintable_box_border_radii_data(computed, used.border_box_width(), used.border_box_height())
-		radius_context := css.LengthResolutionContext.for_computed_properties(computed)
-		raw_radii := if computed.has_noninitial_border_radii() && radius_context.use_chromium_geometry {
-			snapped := pixel_snapped_layout_rect_at_scale(LayoutRect{border_box_bounds.x,
-				border_box_bounds.y, border_box_bounds.width, border_box_bounds.height}, chromium_paint_pixel_scale(voidptr(node)))
-			chromium_paintable_box_border_radii_constrained(computed, radius_context,
-				used.border_box_width(), used.border_box_height(), f32(snapped.width), f32(snapped.height))
-		} else {
-			layout_radii
-		}
-		border_radii = paintable_box_normalized_border_radii_data(raw_radii, computed, .no)
-		// The overflow clip keeps the unsnapped rect, so it keeps the radii
-		// constrained against that rect: an elliptical avatar stays an oval.
-		overflow_clip_radii = paintable_box_normalized_border_radii_data(layout_radii, computed, .no)
+		border_radii, overflow_clip_radii = projected_border_radii(node, computed, used, border_box_bounds)
 		border_radius = border_radii.top_left.x
 		if outline := paintable_box_outline_data(computed) {
 			outline_width = outline.top.width
@@ -4090,8 +4241,10 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		if shadows.len > 0 {
 			shadow = shadows[0]
 		}
-		background_gradient = computed_background_gradient(computed, used.border_box_width().to_double(), used.border_box_height().to_double(), color_context)
-		background_images = computed_background_image_layers(node, styled_element, computed, color_context)
+		if image_demand != .empty {
+			background_gradient = computed_background_gradient(computed, used.border_box_width().to_double(), used.border_box_height().to_double(), color_context)
+			background_images = computed_background_image_layers(node, styled_element, computed, color_context)
+		}
 		if positioned {
 			if computed_z_index := computed.z_index() {
 				z_index = computed_z_index
@@ -4263,12 +4416,11 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 
 	svg_clip = svg_url_clip_path_for_box(node, state, used)
 	svg_mask = svg_url_mask_for_box(node, state, used)
-	if svg_mask == none {
-		if target_element := paint_element {
-			svg_mask = css_opaque_exclusion_mask(node, computed, border_box_bounds, border_radii, used)
-			if svg_mask == none {
-				svg_mask = css_mask_image_for_box(target_element, computed, border_box_bounds, node)
-			}
+	// The attached SVG resource takes precedence over CSS image masks.
+	if svg_mask == none && paint_element != none && !can_skip_image_layers(computed, .mask_image) {
+		svg_mask = css_opaque_exclusion_mask(node, computed, border_box_bounds, border_radii, used)
+		if svg_mask == none {
+			svg_mask = css_mask_image_for_box(paint_element, computed, border_box_bounds, node)
 		}
 	}
 	if image_box := node.as_image_box() {
@@ -4878,6 +5030,9 @@ fn typed_paint_child_nodes(node &Node, state &LayoutState) []&Node {
 	return children
 }
 
+const repeat_fragment_geometry = os.getenv('VOX_REPEAT_FRAGMENT_GEOMETRY') == '1'
+const trace_fragment_geometry = os.getenv('VOX_TRACE_FRAGMENT_GEOMETRY') == '1'
+
 fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, state &LayoutState, container_position css.CSSPixelPoint) []TextLine {
 	mut lines := []TextLine{cap: used.line_boxes.len}
 	mut paint_parent_pieces := []InlineBoxPiece{}
@@ -4886,7 +5041,9 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 	// node and inline owner; resolve each context once per run of fragments.
 	mut context_node := unsafe { &Node(nil) }
 	mut context := css.ColorResolutionContext{}
-	mut selection_node := unsafe { &Node(nil) }
+	mut run_node := unsafe { &Node(nil) }
+	mut relative := css.CSSPixelPoint{}
+	mut shape_as_run := false
 	mut selection := TextSelectionStyle{}
 	mut selection_memo := SelectionStyleMemo{}
 	for line_index in 0 .. used.line_boxes.len {
@@ -4993,17 +5150,17 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					background = computed_paint_color(owner_computed, .background_color, color_context, background)
 					background_color_clip = background_box_name(owner_computed.background_color_clip())
 					if owner := painted_owner_element(inline_owner) {
-						// As for a box's own layers: only images that resolve colors or
-						// calculations need the owner's full context.
-						mut owner_color_context := paint_color_context_for_box(inline_owner, owner_computed,
-							owner_computed.color())
-						owner_color_context.current_color = owner_computed.color()
-						background_images = computed_background_image_layers(inline_owner, owner, owner_computed, owner_color_context)
+						demand := background_image_demand(owner_computed)
+						if demand != .empty {
+							owner_color_context := paint_color_context_for_box(inline_owner,
+								owner_computed, owner_computed.color(), demand)
+							background_images = computed_background_image_layers(inline_owner, owner,
+								owner_computed, owner_color_context)
+						}
 						inline_node_id = i64(owner.as_node().unique_id())
 					}
-					border_colors = computed_border_colors(owner_computed)
+					border_colors, border_styles = computed_border_paint(owner_computed)
 					border_color = border_colors.top
-					border_styles = computed_border_styles(owner_computed)
 					radii = paintable_box_border_radii_data(owner_computed, fragment.width(), fragment.height())
 					radius = radii.top_left.x
 					if outline := paintable_box_outline_data(owner_computed) {
@@ -5045,7 +5202,17 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					}
 				}
 			}
-			offset := css_pixel_point_add(fragment.offset(), inline_relative_offset(fragment.layout_node_, state))
+			// Wrapped fragments share the layout node's ancestor offsets and
+			// spacing. Keep line geometry and style-source metrics per fragment.
+			same_run := voidptr(run_node) == voidptr(fragment.layout_node_)
+			if !same_run || repeat_fragment_geometry {
+				relative = inline_relative_offset(fragment.layout_node_, state)
+				shape_as_run = resolved_text_spacing_for_shaping(fragment.layout_node_, .letter_spacing) == 0
+					&& resolved_text_spacing_for_shaping(fragment.layout_node_, .word_spacing) == 0
+			} else if trace_fragment_geometry {
+				eprintln('Vox text: reused fragment geometry')
+			}
+			offset := css_pixel_point_add(fragment.offset(), relative)
 			absolute_x := container_position.x().plus(offset.x()).to_double()
 			absolute_y := container_position.y().plus(offset.y()).to_double()
 			mut paint_line_top := container_position.y().to_double() + line_box.bottom().to_double() - line_box.height().to_double() - line_box.trimmed_block_start_.to_double()
@@ -5064,7 +5231,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 							for piece in paint_parent_pieces {
 								if piece.line_index == line_index && layout_nodes_same(piece.node, inline_parent) {
 									paint_line_top = container_position.y().plus(piece.border_box_rect.y)
-										.plus(inline_relative_offset(fragment.layout_node_, state).y()).to_double()
+										.plus(relative.y()).to_double()
 									break
 								}
 							}
@@ -5102,7 +5269,7 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 				mono: computed_font_is_monospace(computed)
 				font_smoothing: chromium_glyph_font_smoothing(fragment.layout_node_, computed)
 				text_run_id: text_run_identity(fragment.layout_node_)
-				shape_as_run: resolved_text_spacing_for_shaping(fragment.layout_node_, .letter_spacing) == 0 && resolved_text_spacing_for_shaping(fragment.layout_node_, .word_spacing) == 0
+				shape_as_run: shape_as_run
 				inline_node_id: inline_node_id
 				fragment_left_edge_away: fragment_index == 0 && first_fragment_continues_previous_line
 				fragment_right_edge_away: fragment_index == line_box.fragments_.len - 1
@@ -5174,17 +5341,28 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 					has_trailing_whitespace: fragment.has_trailing_whitespace()
 				}
 				text_shadows: computed_chromium_text_shadows(fragment.layout_node_, computed)
-				selection_style: if voidptr(selection_node) == voidptr(fragment.layout_node_) {
+				selection_style: if same_run {
 					selection
 				} else {
-					selection_node = fragment.layout_node_
-					selection = selection_style_with_memo(fragment.layout_node_, mut selection_memo)
+					run_node = fragment.layout_node_
+					selection = projected_selection_style(fragment.layout_node_, state, mut selection_memo)
 					selection
 				}
 			}
 		}
 		mut box_decorations := []TextFragment{}
-		if container.document().font_rendering_policy() == .chromium {
+		// Both nested decorations and hit regions are emitted from these
+		// pieces. Without any, even a decorated ancestor cannot contribute.
+		if !paint_parent_pieces_ready {
+			paint_parent_pieces = container_inline_box_pieces(container, used, state)
+			paint_parent_pieces_ready = true
+		}
+		project_pieces := paint_parent_pieces.len > 0 || project_empty_inline
+		if !project_pieces && inline_skip_diagnostics {
+			mut session := state.paint_coordinates_
+			if session != unsafe { nil } { session.lines_without_pieces++ }
+		}
+		if project_pieces && container.document().font_rendering_policy() == .chromium {
 			mut nested_owners := map[u64]bool{}
 			for fragment_index in 0 .. line_box.fragments_.len {
 				fragment := unsafe { &line_box.fragments_[fragment_index] }
@@ -5193,10 +5371,6 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 				}
 			}
 			if nested_owners.len > 0 {
-				if !paint_parent_pieces_ready {
-					paint_parent_pieces = container_inline_box_pieces(container, used, state)
-					paint_parent_pieces_ready = true
-				}
 				mut owner_ids := map[i64]bool{}
 				for piece in paint_parent_pieces {
 					if piece.line_index != line_index || piece.is_geometry_only_placeholder
@@ -5227,11 +5401,11 @@ fn uncached_text_lines_from_typed_layout(container &Node, used &UsedValues, stat
 			line_x = fragments[0].x
 			line_y = fragments[0].y
 		}
-  if !paint_parent_pieces_ready {
-   paint_parent_pieces = container_inline_box_pieces(container, used, state)
-   paint_parent_pieces_ready = true
-  }
-  inline_hits := inline_hit_regions_for_line(container,used,state,paint_parent_pieces,line_index,container_position)
+		inline_hits := if project_pieces {
+			inline_hit_regions_for_line(container, used, state, paint_parent_pieces, line_index, container_position)
+		} else {
+			[]InlineHitRegion{}
+		}
 		lines << TextLine{
 			x: line_x
 			y: line_y
@@ -5306,7 +5480,10 @@ fn selection_computed_properties(element &dom.Element, mut memo SelectionStyleMe
 	mut current := dom.AbstractElement.new(element, none)
 	for {
 		key := u64(voidptr(current.element()))
-		if memo.is_absent(key) { break }
+		if memo.is_absent(key) {
+			if selection_memo_diagnostics { memo.hits++ }
+			break
+		}
 		if computed := css.computed_properties_for_pseudo_element(current.element(), .selection) {
 			return computed
 		}
@@ -5329,11 +5506,24 @@ const selection_style_memo_size = 32
 struct SelectionStyleMemo {
 mut:
 	absent [selection_style_memo_size]u64
+	shared bool
+	hits   int
 	count  int
 	next   int
 }
 
+// A projection visits many unrelated branches. Mix the upper bits of
+// aligned element addresses into the slot, then compare the whole key.
+// A collision only evicts an earlier negative result.
+@[inline]
+fn selection_ancestor_slot(element u64) int {
+	return int(((element >> 4) ^ (element >> 11) ^ (element >> 19)) & (selection_style_memo_size - 1))
+}
+
 fn (memo &SelectionStyleMemo) is_absent(element u64) bool {
+	if memo.shared {
+		return element != 0 && memo.absent[selection_ancestor_slot(element)] == element
+	}
 	for index in 0 .. memo.count {
 		if memo.absent[index] == element { return true }
 	}
@@ -5341,6 +5531,10 @@ fn (memo &SelectionStyleMemo) is_absent(element u64) bool {
 }
 
 fn (mut memo SelectionStyleMemo) note_absent(element u64) {
+	if memo.shared {
+		memo.absent[selection_ancestor_slot(element)] = element
+		return
+	}
 	memo.absent[memo.next] = element
 	memo.next = (memo.next + 1) % selection_style_memo_size
 	if memo.count < selection_style_memo_size { memo.count++ }
@@ -5407,6 +5601,17 @@ fn selection_style_with_defaults(style TextSelectionStyle, defaults TextSelectio
 fn selection_style(node &Node) TextSelectionStyle {
 	mut memo := SelectionStyleMemo{}
 	return selection_style_with_memo(node, mut memo)
+}
+
+// Sibling containers often inherit through the same unstyled ancestors.
+// During projection only cache the absence of selection rules. Colors and
+// decorations still come from the current node, including its shadow host.
+fn projected_selection_style(node &Node, state &LayoutState, mut local SelectionStyleMemo) TextSelectionStyle {
+	if !local_selection_memo && state.paint_coordinates_ != unsafe { nil } {
+		mut session := unsafe { &PaintCoordinateSession(state.paint_coordinates_) }
+		return selection_style_with_memo(node, mut session.selection_memo)
+	}
+	return selection_style_with_memo(node, mut local)
 }
 
 fn selection_style_with_memo(node &Node, mut memo SelectionStyleMemo) TextSelectionStyle {

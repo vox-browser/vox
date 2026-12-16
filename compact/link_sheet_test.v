@@ -185,3 +185,37 @@ fn test_link_sheet_and_rule_bindings_survive_retiring_query_scratch() {
 		assert document.native_storage().arena.contains(sheet)
 	}
 }
+
+fn test_compact_sheet_insert_transport_preserves_index_and_raw_css() {
+	for invalid in ['', ' rule', '-1 a', '2', '1.0 a', '4294967296 x', '10000000000 x'] {
+		if _ := compact_sheet_insert_request('sheet', invalid) { assert false }
+	}
+	rule := '  .é::after { content: "a b"; }\n'
+	request := compact_sheet_insert_request('sheet', '4294967295 ' + rule)!
+	assert request.id == 'sheet'
+	assert request.op == 'insert'
+	assert request.index == u32(0xffffffff)
+	assert request.value == rule
+}
+
+fn test_compact_sheet_insert_keeps_live_order_nested_rules_and_errors() {
+	mut document := compact_sheet_test_document('<!doctype html><style id="s"></style>')
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close(); document.finalize() }
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const sheet=document.getElementById("s").sheet, rules=sheet.cssRules;
+sheet.insertRule("p {color: red}");
+if(sheet.insertRule("  @media screen {}", 1)!==1)throw Error("position");
+const group=rules[1];
+if(group.insertRule(".é::after { content: \"a b\"; }\n",0)!==0||group.cssRules.length!==1)throw Error("nested");
+if(!group.cssRules[0].cssText.includes("a b"))throw Error("quoted text");
+for(const [text,index,name] of [["a{}",-1,"IndexSizeError"],["",0,"SyntaxError"]]){
+ let caught=false;
+ try{sheet.insertRule(text,index);}catch(e){caught=e.name===name;}
+ if(!caught||rules.length!==2)throw Error(name);
+}
+console.log("insert passed");
+'], runtime, mut messages)
+	assert messages == ['insert passed']
+}

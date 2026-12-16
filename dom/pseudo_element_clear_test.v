@@ -42,3 +42,34 @@ fn test_clearing_missing_pseudo_keeps_other_pseudo_layout_owners_unchanged() {
 	element.set_pseudo_element_node(before, node)
 	assert voidptr(element.get_pseudo_element_node(before) or { panic('lost replacement owner') }) == voidptr(node)
 }
+
+fn test_first_letter_invalidation_finds_new_and_adopted_style_owners() {
+	mut source := Document.create(URL{ value: 'https://source.example/' })
+	mut destination := Document.create(URL{ value: 'https://destination.example/' })
+	defer {
+		destination.finalize()
+		source.finalize()
+	}
+	mut owner := source.create_element('div')!
+	child := source.create_element('span')!
+	mut parent := owner.as_node()
+	mut node := child.as_node()
+	parent.append_child(node)!
+	node.set_layout_node(&LayoutNode{})
+	owner.set_computed_properties(int(PseudoElement.before), &CSSComputedProperties_{})
+	assert !source.may_have_first_letter_
+	assert node.first_letter_owner_for_layout_subtree_from(node) == none
+
+	owner.set_computed_properties(int(PseudoElement.first_letter), &CSSComputedProperties_{})
+	assert source.may_have_first_letter_
+	found := node.first_letter_owner_for_layout_subtree_from(node) or { panic('missing owner') }
+	assert voidptr(found) == voidptr(owner)
+	assert !destination.may_have_first_letter_
+	destination.adopt_node(parent)
+	assert destination.may_have_first_letter_
+	node.set_layout_node(&LayoutNode{})
+	adopted := node.first_letter_owner_for_layout_subtree_from(node) or { panic('lost owner') }
+	assert voidptr(adopted) == voidptr(owner)
+	owner.set_computed_properties(int(PseudoElement.first_letter), none)
+	assert node.first_letter_owner_for_layout_subtree_from(node) == none
+}

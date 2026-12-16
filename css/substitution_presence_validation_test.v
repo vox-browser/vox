@@ -220,7 +220,11 @@ fn test_presence_validation_borrowed_pairs_preserve_cursor_and_marks() {
 fn test_presence_validation_preserves_nested_errors_and_eof_boundaries() {
 	for invalid_type in [TokenType.invalid, .bad_string, .bad_url, .function, .open_curly, .open_paren,
 		.open_square, .close_curly, .close_paren, .close_square, .end_of_file] {
-		invalid := ComponentValue.from_token(Token.create(invalid_type, 'bad'))
+		invalid := ComponentValue.from_token(if invalid_type == .function {
+			Token.create_function('bad', 'bad(')
+		} else {
+			Token.create(invalid_type, 'bad')
+		})
 		for nested in [
 			ComponentValue.from_function(Function{ name: 'f', value: [invalid] }),
 			ComponentValue.from_block(SimpleBlock{ value: [invalid] }),
@@ -312,7 +316,7 @@ fn test_presence_validation_does_not_copy_argument_sized_buffers() {
 	}
 	space := ComponentValue.from_token(Token.create_whitespace(' '))
 	mut values := []ComponentValue{len: 8193, init: space}
-	values[values.len - 1] = ComponentValue.from_token(Token.create_ident('name', 'name'))
+	values[values.len - 1] = ComponentValue.from_token(Token.create_ident('--name', '--name'))
 	// Warm the immutable EOF before entering the measured allocation scope.
 	for kind in [ArbitrarySubstitutionFunction.attr, .env, .inherit, .var_, .if_] {
 		assert arbitrary_substitution_arguments_are_valid(kind, values)
@@ -328,5 +332,5 @@ fn test_presence_validation_does_not_copy_argument_sized_buffers() {
 	assert storage.usage().used < i64(sizeof(ComponentValue)) * values.len
 	storage.release()
 	assert values[0].is(.whitespace)
-	assert values.last().is_ident('name')
+	assert values.last().is_ident('--name')
 }

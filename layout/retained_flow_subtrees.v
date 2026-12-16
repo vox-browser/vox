@@ -81,7 +81,13 @@ fn retained_flow_element_has_generated_pseudo_style(element &dom.Element) bool {
 	// unchanged main style and DOM children. That old tree cannot supply the
 	// newly generated boxes, even when its cached validation inputs still match.
 	for pseudo in [dom.PseudoElement.before, .after, .first_letter, .marker, .backdrop]! {
-		if dom.AbstractElement.new(element, pseudo).computed_properties() != none { return true }
+		record := element.get_pseudo_element(int(pseudo)) or { continue }
+		if record.computed_properties() != none { return true }
+		// A removed rule clears its computed style before the builder retires
+		// the previous generated box. Keeping that box would paint stale text.
+		if pseudo in [.before, .after] && record.layout_node() != none {
+			return true
+		}
 	}
 	return false
 }

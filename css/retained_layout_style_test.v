@@ -87,3 +87,23 @@ fn test_retained_layout_scalar_comparison_keeps_units_types_and_resource_identit
 	assert retained_layout_values_match(image, image)
 	assert !retained_layout_values_match(image, copy_image)
 }
+
+fn test_retained_layout_list_reuse_preserves_order_metadata_and_resource_identity() {
+	family := parse_css_value(ParsingParams{}, '"Inter", sans-serif', .font_family)?
+	copy_family := parse_css_value(ParsingParams{}, '"Inter", sans-serif', .font_family)?
+	reversed := parse_css_value(ParsingParams{}, 'sans-serif, "Inter"', .font_family)?
+	assert retained_layout_values_match(family, copy_family) == !retain_layout_list_identity
+	assert !retained_layout_values_match(family, reversed)
+	layers := parse_css_value(ParsingParams{}, 'none, none', .background_image)?
+	copy_layers := parse_css_value(ParsingParams{}, 'none, none', .background_image)?
+	assert retained_layout_values_match(layers, copy_layers) == !retain_layout_list_identity
+	resource := 'none, url("https://example.com/image.png")'
+	image := parse_css_value(ParsingParams{}, resource, .background_image)?
+	copy_image := parse_css_value(ParsingParams{}, resource, .background_image)?
+	assert !retained_layout_values_match(image, copy_image)
+	items := [StyleValue(StringStyleValue.create('Inter'))]
+	list := StyleValueList.create(items, .comma, .no)
+	assert !retained_layout_scalar_lists_match(&list, StyleValueList.create(items, .space, .no))
+	assert !retained_layout_scalar_lists_match(&list, StyleValueList.create(items, .comma, .yes))
+	assert !retained_layout_scalar_lists_match(&list, StyleValueList.create([], .comma, .no))
+}

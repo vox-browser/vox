@@ -184,46 +184,6 @@ fn canonical_property_name_from_metadata(name string) string {
 }
 
 fn property_id_from_canonical_name(name string) ?PropertyID {
-	if name == 'line-break' { return .line_break }
-	if name == 'grid-lanes-direction' { return .grid_lanes_direction }
-	if name == 'fit-tolerance' { return .fit_tolerance }
-	if name == 'grid-lanes-pack' { return .grid_lanes_pack }
-	if name == 'interpolate-size' { return .interpolate_size }
-
-	if name == 'overscroll-behavior-x' { return .overscroll_behavior_x }
-	if name == 'overscroll-behavior-y' { return .overscroll_behavior_y }
-	if name == 'overscroll-behavior-inline' { return .overscroll_behavior_inline }
-	if name == 'overscroll-behavior-block' { return .overscroll_behavior_block }
-	if name == 'overscroll-behavior' { return .overscroll_behavior }
-
-	if name == 'alignment-baseline' { return .alignment_baseline }
-	if name == 'baseline-shift' { return .baseline_shift }
-	if name == 'baseline-source' { return .baseline_source }
-
-	if name == 'border-shape' { return .border_shape }
-	if name == 'text-orientation' { return .text_orientation }
-	if name == 'forced-color-adjust' { return .forced_color_adjust }
-	if name == 'font-palette' { return .font_palette }
-	if name == 'font-size-adjust' { return .font_size_adjust }
-	if name == 'position-try' { return .position_try }
-	if name == 'animation-range' { return .animation_range }
-	if name == 'animation-range-end' { return .animation_range_end }
-	if name == 'animation-range-start' { return .animation_range_start }
-	if name == 'text-box-trim' { return .text_box_trim }
-	if name == 'text-box-edge' { return .text_box_edge }
-	if name == 'font-synthesis' { return .font_synthesis }
-	if name == 'font-synthesis-weight' { return .font_synthesis_weight }
-	if name == 'font-synthesis-style' { return .font_synthesis_style }
-	if name == 'font-synthesis-small-caps' { return .font_synthesis_small_caps }
-	if name == 'font-synthesis-position' { return .font_synthesis_position }
-	if name == 'hyphens' { return .hyphens }
-	if name == 'text-emphasis-style' { return .text_emphasis_style }
-	if name == 'text-emphasis-position' { return .text_emphasis_position }
-	if name == 'hyphenate-limit-lines' { return .hyphenate_limit_lines }
-	if name == 'hyphenate-limit-chars' { return .hyphenate_limit_chars }
-	if name == 'hyphenate-character' { return .hyphenate_character }
-	if name == 'field-sizing' { return .field_sizing }
-	if name == 'text-align-last' { return .text_align_last }
 	// Keep bucket selection scalar; wrap the result once after a full match.
 	mut value := PropertyID.webkit_box_orient
 	mut found := false
@@ -584,6 +544,15 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 						else {}
 					}
 				}
+				0x68 {
+					match name {
+						'hyphens' {
+							value = PropertyID.hyphens
+							found = true
+						}
+						else {}
+					}
+				}
 				0x6f {
 					match name {
 						'opacity' {
@@ -882,6 +851,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x6c {
 					match name {
+						'line-break' {
+							value = PropertyID.line_break
+							found = true
+						}
 						'line-clamp' {
 							value = PropertyID.line_clamp
 							found = true
@@ -1226,6 +1199,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 							value = PropertyID.border_right
 							found = true
 						}
+						'border-shape' {
+							value = PropertyID.border_shape
+							found = true
+						}
 						'border-style' {
 							value = PropertyID.border_style
 							found = true
@@ -1272,12 +1249,20 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x66 {
 					match name {
+						'field-sizing' {
+							value = PropertyID.field_sizing
+							found = true
+						}
 						'fill-opacity' {
 							value = PropertyID.fill_opacity
 							found = true
 						}
 						'font-kerning' {
 							value = PropertyID.font_kerning
+							found = true
+						}
+						'font-palette' {
+							value = PropertyID.font_palette
 							found = true
 						}
 						'font-variant' {
@@ -1331,6 +1316,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 					match name {
 						'padding-left' {
 							value = PropertyID.padding_left
+							found = true
+						}
+						'position-try' {
+							value = PropertyID.position_try
 							found = true
 						}
 						else {}
@@ -1438,6 +1427,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x66 {
 					match name {
+						'fit-tolerance' {
+							value = PropertyID.fit_tolerance
+							found = true
+						}
 						'flood-opacity' {
 							value = PropertyID.flood_opacity
 							found = true
@@ -1537,6 +1530,14 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x74 {
 					match name {
+						'text-box-edge' {
+							value = PropertyID.text_box_edge
+							found = true
+						}
+						'text-box-trim' {
+							value = PropertyID.text_box_trim
+							found = true
+						}
 						'text-overflow' {
 							value = PropertyID.text_overflow
 							found = true
@@ -1577,6 +1578,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x62 {
 					match name {
+						'baseline-shift' {
+							value = PropertyID.baseline_shift
+							found = true
+						}
 						'block-ellipsis' {
 							value = PropertyID.block_ellipsis
 							found = true
@@ -1605,6 +1610,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 					match name {
 						'flex-direction' {
 							value = PropertyID.flex_direction
+							found = true
+						}
+						'font-synthesis' {
+							value = PropertyID.font_synthesis
 							found = true
 						}
 						else {}
@@ -1745,6 +1754,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 							value = PropertyID.animation_delay
 							found = true
 						}
+						'animation-range' {
+							value = PropertyID.animation_range
+							found = true
+						}
 						else {}
 					}
 				}
@@ -1762,6 +1775,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 							value = PropertyID.background_size
 							found = true
 						}
+						'baseline-source' {
+							value = PropertyID.baseline_source
+							found = true
+						}
 						'border-collapse' {
 							value = PropertyID.border_collapse
 							found = true
@@ -1773,6 +1790,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 					match name {
 						'grid-column-end' {
 							value = PropertyID.grid_column_end
+							found = true
+						}
+						'grid-lanes-pack' {
+							value = PropertyID.grid_lanes_pack
 							found = true
 						}
 						else {}
@@ -1875,6 +1896,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x74 {
 					match name {
+						'text-align-last' {
+							value = PropertyID.text_align_last
+							found = true
+						}
 						'text-decoration' {
 							value = PropertyID.text_decoration
 							found = true
@@ -1933,10 +1958,23 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 						else {}
 					}
 				}
+				0x66 {
+					match name {
+						'font-size-adjust' {
+							value = PropertyID.font_size_adjust
+							found = true
+						}
+						else {}
+					}
+				}
 				0x69 {
 					match name {
 						'inset-inline-end' {
 							value = PropertyID.inset_inline_end
+							found = true
+						}
+						'interpolate-size' {
+							value = PropertyID.interpolate_size
 							found = true
 						}
 						else {}
@@ -1992,6 +2030,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x74 {
 					match name {
+						'text-orientation' {
+							value = PropertyID.text_orientation
+							found = true
+						}
 						'transform-origin' {
 							value = PropertyID.transform_origin
 							found = true
@@ -2178,6 +2220,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x61 {
 					match name {
+						'alignment-baseline' {
+							value = PropertyID.alignment_baseline
+							found = true
+						}
 						'animation-duration' {
 							value = PropertyID.animation_duration
 							found = true
@@ -2337,6 +2383,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 							value = PropertyID.animation_fill_mode
 							found = true
 						}
+						'animation-range-end' {
+							value = PropertyID.animation_range_end
+							found = true
+						}
 						else {}
 					}
 				}
@@ -2412,6 +2462,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 							value = PropertyID.font_optical_sizing
 							found = true
 						}
+						'forced-color-adjust' {
+							value = PropertyID.forced_color_adjust
+							found = true
+						}
 						else {}
 					}
 				}
@@ -2419,6 +2473,15 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 					match name {
 						'grid-template-areas' {
 							value = PropertyID.grid_template_areas
+							found = true
+						}
+						else {}
+					}
+				}
+				0x68 {
+					match name {
+						'hyphenate-character' {
+							value = PropertyID.hyphenate_character
 							found = true
 						}
 						else {}
@@ -2437,6 +2500,15 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 					match name {
 						'margin-inline-start' {
 							value = PropertyID.margin_inline_start
+							found = true
+						}
+						else {}
+					}
+				}
+				0x6f {
+					match name {
+						'overscroll-behavior' {
+							value = PropertyID.overscroll_behavior
 							found = true
 						}
 						else {}
@@ -2474,6 +2546,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x74 {
 					match name {
+						'text-emphasis-style' {
+							value = PropertyID.text_emphasis_style
+							found = true
+						}
 						'transition-behavior' {
 							value = PropertyID.transition_behavior
 							found = true
@@ -2532,8 +2608,21 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x66 {
 					match name {
+						'font-synthesis-style' {
+							value = PropertyID.font_synthesis_style
+							found = true
+						}
 						'font-variant-numeric' {
 							value = PropertyID.font_variant_numeric
+							found = true
+						}
+						else {}
+					}
+				}
+				0x67 {
+					match name {
+						'grid-lanes-direction' {
+							value = PropertyID.grid_lanes_direction
 							found = true
 						}
 						else {}
@@ -2624,6 +2713,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 							value = PropertyID.animation_composition
 							found = true
 						}
+						'animation-range-start' {
+							value = PropertyID.animation_range_start
+							found = true
+						}
 						else {}
 					}
 				}
@@ -2667,6 +2760,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 							value = PropertyID.font_feature_settings
 							found = true
 						}
+						'font-synthesis-weight' {
+							value = PropertyID.font_synthesis_weight
+							found = true
+						}
 						'font-variant-position' {
 							value = PropertyID.font_variant_position
 							found = true
@@ -2678,6 +2775,32 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 					match name {
 						'grid-template-columns' {
 							value = PropertyID.grid_template_columns
+							found = true
+						}
+						else {}
+					}
+				}
+				0x68 {
+					match name {
+						'hyphenate-limit-chars' {
+							value = PropertyID.hyphenate_limit_chars
+							found = true
+						}
+						'hyphenate-limit-lines' {
+							value = PropertyID.hyphenate_limit_lines
+							found = true
+						}
+						else {}
+					}
+				}
+				0x6f {
+					match name {
+						'overscroll-behavior-x' {
+							value = PropertyID.overscroll_behavior_x
+							found = true
+						}
+						'overscroll-behavior-y' {
+							value = PropertyID.overscroll_behavior_y
 							found = true
 						}
 						else {}
@@ -2799,6 +2922,15 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 						else {}
 					}
 				}
+				0x74 {
+					match name {
+						'text-emphasis-position' {
+							value = PropertyID.text_emphasis_position
+							found = true
+						}
+						else {}
+					}
+				}
 				else {}
 			}
 		}
@@ -2857,6 +2989,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 				}
 				0x66 {
 					match name {
+						'font-synthesis-position' {
+							value = PropertyID.font_synthesis_position
+							found = true
+						}
 						'font-variant-alternates' {
 							value = PropertyID.font_variant_alternates
 							found = true
@@ -3020,10 +3156,23 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 						else {}
 					}
 				}
+				0x66 {
+					match name {
+						'font-synthesis-small-caps' {
+							value = PropertyID.font_synthesis_small_caps
+							found = true
+						}
+						else {}
+					}
+				}
 				0x6f {
 					match name {
 						'overflow-clip-margin-left' {
 							value = PropertyID.overflow_clip_margin_left
+							found = true
+						}
+						'overscroll-behavior-block' {
+							value = PropertyID.overscroll_behavior_block
 							found = true
 						}
 						else {}
@@ -3073,6 +3222,10 @@ fn property_id_from_canonical_name(name string) ?PropertyID {
 						}
 						'overflow-clip-margin-right' {
 							value = PropertyID.overflow_clip_margin_right
+							found = true
+						}
+						'overscroll-behavior-inline' {
+							value = PropertyID.overscroll_behavior_inline
 							found = true
 						}
 						else {}

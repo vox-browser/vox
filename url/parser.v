@@ -250,6 +250,22 @@ fn basic_parse_with_encoder(input string, base ?&URL, encoder ?QueryEncoder) ?UR
 }
 
 fn basic_parse_in_workspace(input string, base ?&URL, encoder ?QueryEncoder) ?URL {
+	if !retain_resource_path_parser {
+		// A standalone URL must supply a scheme. Input preprocessing can
+		// remove whitespace but cannot introduce the required colon.
+		if base == none && !input.contains(':') {
+			if trace_resource_paths { eprintln('Vox resource path: no scheme') }
+			return none
+		}
+		if record := simple_resource_path(input, base) {
+			if trace_resource_paths { eprintln('Vox resource path: ${record.scheme}') }
+			return record
+		}
+	}
+	return parse_url_states(input, base, encoder)
+}
+
+fn parse_url_states(input string, base ?&URL, encoder ?QueryEncoder) ?URL {
 	code_points := parser_processed_input(input)
 	mut record := URL{}
 	mut state := ParserState.scheme_start

@@ -57,3 +57,81 @@ fn test_parked_frames_are_cleared_and_walked() {
 	mut roots := HeapRoots{}
 	vm.gather_roots(mut roots)
 }
+
+fn test_colliding_bodies_reuse_their_own_frames_and_evict_the_older_one() {
+	if !paired_frame_slots { return }
+	// Keep every executable alive until three addresses map to one pair.
+	mut groups := [][]&Executable{cap: parked_frame_slots}
+	for _ in 0 .. parked_frame_slots { groups << []&Executable{} }
+	mut bodies := []&Executable{}
+	for i in 0 .. parked_frame_slots + 1 {
+		body := &Executable{registers_and_locals_count: 8, constants: [Value.from_i32(i32(i))]}
+		slot := parked_frame_slot(body)
+		assert slot % 2 == 0 && slot + 1 < parked_frame_slots
+		groups[slot] << body
+		if groups[slot].len == 3 {
+			bodies = groups[slot].clone()
+			break
+		}
+	}
+	assert bodies.len == 3
+	mut stack := InterpreterStack.new()
+	mut frames := []&ExecutionContext{}
+	for i in [0, 1, 0, 2] {
+		body := bodies[i]
+		mut frame := stack.allocate_body_frame(body, 0) or { panic('frame') }
+		assert frame.values[8].as_double() == body.constants[0].as_double()
+		frame.executable = body
+		frames << frame
+		stack.release_body_frame(mut frame, 0)
+	}
+	assert voidptr(frames[0]) == voidptr(frames[2])
+	assert stack.parked_contexts().len == 2
+	assert stack.recycled.len == 1
+	assert voidptr(stack.recycled[0].context) == voidptr(frames[1])
+}
+
+fn test_parked_frame_refreshes_reserved_values_and_rechecks_constant_storage() {
+	mut stack := InterpreterStack.new()
+	mut body := &Executable{registers_and_locals_count: 5, constants: [Value.from_i32(7)]}
+	mut previous := voidptr(unsafe { nil })
+	for round in 0 .. 5 {
+		if round == 2 { body.constants = [Value.from_i32(9)] }
+		if round == 3 {
+			body.constants = []
+			body.registers_and_locals_count = 6
+		}
+		mut frame := stack.allocate_body_frame(body, 1) or { panic('frame') }
+		if round != 0 { assert voidptr(frame) == previous }
+		previous = voidptr(frame)
+		for i in 0 .. int(reserved_register_count) {
+			assert frame.values[i].is_special_empty_value()
+			frame.values[i] = Value.from_i32(123)
+		}
+		if round < 3 {
+			assert frame.values[5].as_double() == if round == 2 { 9 } else { 7 }
+		} else {
+			assert frame.values[5].is_undefined()
+		}
+		assert frame.argument(0).is_undefined()
+		frame.set_argument(0, Value.from_i32(42))
+		frame.executable = body
+		stack.release_body_frame(mut frame, 0)
+	}
+}
+
+fn test_parked_frames_bound_storage_and_route_larger_frames_to_pool() {
+	assert uint(parked_frame_slots) * parked_frame_bytes_limit == uint(16 * 1024 * 1024)
+	assert parked_frame_slots & (parked_frame_slots - 1) == 0
+	mut stack := InterpreterStack.new()
+	body := &Executable{registers_and_locals_count: u32(parked_frame_bytes_limit / sizeof(Value))}
+	mut frame := stack.allocate_body_frame(body, 0) or { panic('missing frame') }
+	frame.executable = body
+	assert frame.recycled_context_bytes() > parked_frame_bytes_limit
+	stack.release_body_frame(mut frame, 0)
+	assert stack.parked_contexts().len == 0
+	assert stack.recycled.len == 1
+	mut reused := stack.allocate_body_frame(body, 0) or { panic('missing pooled frame') }
+	assert voidptr(reused) == voidptr(frame)
+	stack.release_body_frame(mut reused, 0)
+}

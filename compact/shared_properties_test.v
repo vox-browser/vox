@@ -34,6 +34,15 @@ fn test_compact_common_accessors_share_functions_and_preserve_own_descriptors() 
 	run_document_javascript(document, document.url.serialize(), [r'
 const originals=[first,second,drawing],wrappers=originals.slice();
 for(let i=0;i<256;i++)wrappers.push(document.createElement(i%2?"span":"div"));
+for(const object of wrappers){
+ for(const name of ["getAttribute","hasAttribute","setAttribute","removeAttribute"]){
+  if(Object.hasOwn(object,name)||object[name]!==Element.prototype[name])throw new Error("shadowed "+name);
+ }
+ object.setAttribute("data-probe","ok");
+ if(!object.hasAttribute("data-probe")||object.getAttribute("data-probe")!=="ok")throw new Error("attribute read");
+ object.removeAttribute("data-probe");
+ if(object.hasAttribute("data-probe"))throw new Error("attribute removal");
+}
 // With the tree-version query, record-backed elements inherit firstChild
 // from Element.prototype, whose cached navigation getter the own accessor
 // would hide.
@@ -291,4 +300,32 @@ if(!panel.hidden||panel.getAttribute("hidden")!==""||order.length!==1)throw Erro
 console.log("hidden passed");
 '], runtime, mut messages)
 	assert messages == ['hidden passed'], messages.join('\n')
+}
+
+fn test_compact_element_literal_keeps_prototypes_and_owner_bound_insertions() {
+	mut document := shared_properties_document('<!doctype html><div id="host"></div><svg id="drawing"></svg>')!
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		retire_shared_properties_document(mut document)
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const span=document.createElement("span"), bold=document.createElement("b");
+for(const element of [host,drawing,span,bold]){
+ if(Object.hasOwn(element,"__proto__")||!(element instanceof Element))throw Error("prototype");
+ const keys=Object.keys(element);
+ if(keys.indexOf("insertBefore")!==keys.indexOf("appendChild")+1)throw Error("order");
+ for(const [name,arity] of [["appendChild",1],["insertBefore",2]]){
+  const d=Object.getOwnPropertyDescriptor(element,name);
+  if(!d.writable||!d.enumerable||!d.configurable||d.value.length!==arity||d.value.name!=="")throw Error("descriptor "+name);
+ }
+}
+if(!(host instanceof HTMLDivElement)||!(drawing instanceof SVGElement)||!(span instanceof HTMLSpanElement))throw Error("interface");
+const append=host.appendChild,insert=host.insertBefore;
+if(append(span)!==span||insert(bold,span)!==bold)throw Error("return");
+globalThis.ordered=host.firstChild===bold&&bold.nextSibling===span&&host.lastChild===span;
+'], runtime, mut messages)
+	assert messages == []string{}
+	assert runtime.evaluate_host('ordered')! == 'true'
 }

@@ -76,3 +76,21 @@ fn test_cached_system_ui_weight_ranges_and_family_names_keep_every_size_exact() 
 		assert coretext_weight_coordinate(regular) or { f32(400) } == 400
 	}
 }
+
+fn test_coretext_family_availability_and_face_selection_survive_replacement() {
+	$if macos {
+		assert coretext_family_available('Times')
+		assert !coretext_family_available('Vox Nonexistent Family 31079')
+		regular := coretext_match_family('Times', 400, false, 14) or { panic('Times') }
+		assert coretext_family_available('Helvetica')
+		other := coretext_match_family('Helvetica', 400, false, 14) or { panic('Helvetica') }
+		assert other.postscript_name != regular.postscript_name
+		assert coretext_family_available('Times')
+		bold := coretext_match_family('Times', 700, true, 14) or { panic('Times Bold Italic') }
+		assert bold.path == regular.path
+		assert bold.postscript_name != regular.postscript_name
+		assert bold.italic
+		assert bold.weight > regular.weight
+		assert !coretext_family_available('.hidden')
+	}
+}

@@ -7,14 +7,34 @@ import html
 import os
 import x.json2
 
+const retain_eager_vote_links = os.getenv('VOX_RETAIN_PARSER_WORK') == '1'
+
 enum CompactInitialElementPolicy {
 	all_elements
 	roots_and_ids
+	lazy_numbered_ids
 }
 
-fn compact_initial_element_state_needed(element &dom.Element) bool {
-	return element.get_attribute_value('id') != ''
-		|| element.local_name() in ['html', 'head', 'body']
+fn (policy CompactInitialElementPolicy) seeds(element &dom.Element) bool {
+	if policy == .all_elements || element.local_name() in ['html', 'head', 'body'] { return true }
+	id := element.get_attribute_value('id')
+	if id == '' { return false }
+	// A discussion exposes numbered comment and vote targets on Window.
+	// Their existing named accessors can fetch state on the first read.
+	if policy == .lazy_numbered_ids {
+		start := if id.starts_with('unv_') {
+			4
+		} else if !retain_eager_vote_links && id.starts_with('up_') {
+			3
+		} else {
+			0
+		}
+		for i in start .. id.len {
+			if !id[i].is_digit() { return true }
+		}
+		return start == id.len
+	}
+	return true
 }
 
 // The standalone snapshot adapter retains its complete metadata. A native
@@ -26,12 +46,21 @@ $if test {
 	}
 }
 
+const retain_initial_attribute_scans = os.getenv('VOX_RETAIN_INITIAL_ATTRIBUTE_SCANS') == '1'
+
+// These fixed keys are already lowercase. The qualified-name map preserves
+// the first matching attribute, just like get_attribute on HTML and SVG.
+@[inline]
+fn compact_initial_attribute(element &dom.Element, attributes map[string]json2.Any, name string) json2.Any {
+	if retain_initial_attribute_scans { return json2.Any(element.get_attribute_value(name)) }
+	return attributes[name] or { json2.Any('') }
+}
+
 fn javascript_initial_element_state(element &dom.Element, bridge_key string, element_index int,
 	parent_key string, current_url string, native_parent bool) map[string]json2.Any {
-	id := element.get_attribute_value('id')
 	attribute_records, attributes := browserjs.compact_attribute_state(element)
 	mut state := {
-		'id':               json2.Any(id)
+		'id':               compact_initial_attribute(element, attributes, 'id')
 		'bridgeKey':        json2.Any(bridge_key)
 		'elementIndex':     json2.Any(element_index)
 		// A prefixed element reports its qualified name, as created ones do.
@@ -39,14 +68,14 @@ fn javascript_initial_element_state(element &dom.Element, bridge_key string, ele
 		'namespaceURI':     json2.Any(element.namespace_uri() or { '' })
 		'attributes':       json2.Any(attributes)
 		'attributeRecords': json2.Any(attribute_records)
-		'src':              json2.Any(element.get_attribute_value('src'))
-		'width':            json2.Any(element.get_attribute_value('width'))
-		'height':           json2.Any(element.get_attribute_value('height'))
-		'className':        json2.Any(element.get_attribute_value('class'))
-		'styleText':        json2.Any(element.get_attribute_value('style'))
-		'onclick':          json2.Any(element.get_attribute_value('onclick'))
+		'src':              compact_initial_attribute(element, attributes, 'src')
+		'width':            compact_initial_attribute(element, attributes, 'width')
+		'height':           compact_initial_attribute(element, attributes, 'height')
+		'className':        compact_initial_attribute(element, attributes, 'class')
+		'styleText':        compact_initial_attribute(element, attributes, 'style')
+		'onclick':          compact_initial_attribute(element, attributes, 'onclick')
 		'hasChildren':      json2.Any(element.as_node().has_children())
-		'disabled':         json2.Any(element.has_attribute('disabled'))
+		'disabled':         json2.Any(if retain_initial_attribute_scans { element.has_attribute('disabled') } else { 'disabled' in attributes })
 		'parentKey':        json2.Any(parent_key)
 	}
 	if element.custom_element_is_value() != none { state['customizedBuiltIn'] = json2.Any(true) }
@@ -111,15 +140,19 @@ fn javascript_initial_state_for_elements(document &dom.Document, current_url str
 		element_keys[voidptr(element)] = '__element_${element_index}'
 	}
 	for element_index, element in all_elements {
-		if policy == .roots_and_ids && !compact_initial_element_state_needed(element) { continue
-		 }
+		if !policy.seeds(element) { continue }
 		bridge_key := '__element_${element_index}'
 		parent_key := if parent := element.as_node().parent_element() { element_keys[voidptr(parent)] or {
 				''} } else { '' }
 		elements[bridge_key] = json2.Any(javascript_initial_element_state(element, bridge_key,
-			element_index, parent_key, current_url, policy == .roots_and_ids))
+			element_index, parent_key, current_url, policy != .all_elements))
 	}
 
+	return javascript_initial_state_payload(document, current_url, scripts, elements)
+}
+
+fn javascript_initial_state_payload(document &dom.Document, current_url string, scripts []string,
+	elements map[string]json2.Any) map[string]json2.Any {
 	model := html.NavigableModel.navigable_with_active_document(document)
 	return {
 		'bodyHTMLDirty':                json2.Any(false)

@@ -185,3 +185,30 @@ fn test_cascade_scratch_growing_known_empty_active_ids_stays_in_bookkeeping_owne
 	$if prealloc { assert arena.contains(current.entry_heads_.active.data) }
 	third.finish()
 }
+
+fn test_cascade_reset_across_partial_chunks_and_reused_slots() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	defer { document.release_native_storage() }
+	computer := StyleComputer.new(document)
+	value := &dom.StyleValue{css_text: 'layer value'}
+	size := cascaded_property_entry_chunk_size
+	for count in [size + 1, size - 1, size, 1, 2 * size + 1] {
+		mut lease := computer.acquire_cascade_scratch()
+		mut properties := lease.properties
+		for i in 0 .. count {
+			properties.set_property(.color, value, .no, .author, 'layer-${i}', voidptr(value), none)
+		}
+		assert properties.allocated_entry_count_ == count
+		assert properties.entry_node(count - 1).previous == count - 2
+		lease.finish()
+		for i in 0 .. count {
+			node := properties.entry_node(i)
+			assert node.previous == -1
+			assert node.entry.source == unsafe { nil }
+			assert node.entry.property.value == unsafe { nil }
+			assert node.entry.layer_name == none
+			assert node.entry.source_shadow_root == none
+		}
+	}
+}

@@ -222,7 +222,7 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 			}
 			parsed.ensure_syntax()!
 		}
-		vm.note_syntax_use(parsed)
+		vm.note_syntax_use_for_compile(parsed, batch_stack_minimum == unsafe { nil })
 	}
 	mut stack_minimum := uint(0)
 	if batch_stack_minimum != unsafe { nil } {

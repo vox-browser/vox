@@ -1,6 +1,7 @@
 module layout
 
 import css
+import os
 import painting
 import svg
 import platform
@@ -516,8 +517,8 @@ fn (mut u UsedValues) set_node(node &NodeWithStyle, containing_block_used_values
 
 // Size resolves its actual payload, which can differ from its public tag.
 // A missing payload and absolute/percentage leaves never read node metrics.
-fn definite_size_needs_node_metrics(size css.Size) bool {
-	if value := size.length_percentage_ {
+fn definite_size_needs_node_metrics(payload ?css.LengthPercentage) bool {
+	if value := payload {
 		return !value.is_percentage() && !(value.is_length() && value.length().is_absolute())
 	}
 	return false
@@ -563,13 +564,18 @@ fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, 
 	if size.contains_percentage() && !containing_block_has_definite_size {
 		return none
 	}
-	mut needs_metrics := definite_size_needs_node_metrics(size)
-	if !needs_metrics && computed.box_sizing() != .content_box {
-		start_padding := computed.size_value(if width { .padding_left } else { .padding_top })
-		end_padding := computed.size_value(if width { .padding_right } else { .padding_bottom })
-		needs_metrics = definite_size_needs_node_metrics(start_padding)
-			|| definite_size_needs_node_metrics(end_padding)
+	values := node.computed_values()
+	border_box := values.box_sizing() != .content_box
+	mut start_padding := css.Size.make_auto()
+	mut end_padding := css.Size.make_auto()
+	if border_box {
+		// Read each edge once for both metric selection and the final adjustment.
+		start_padding = values.size_value(if width { .padding_left } else { .padding_top })
+		end_padding = values.size_value(if width { .padding_right } else { .padding_bottom })
 	}
+	needs_metrics := definite_size_needs_node_metrics(size.length_percentage_)
+		|| (border_box && (definite_size_needs_node_metrics(start_padding.length_percentage_)
+			|| definite_size_needs_node_metrics(end_padding.length_percentage_)))
 	mut context := css.LengthResolutionContext{}
 	if needs_metrics {
 		context = css.LengthResolutionContext.for_document(node.document())
@@ -586,50 +592,27 @@ fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, 
 	} else {
 		CSSPixels.new(0)
 	}
-	resolved := if size.is_calculated() {
+	// Synthetic sizes can have an absent or differently tagged payload.
+	// Only dereference a calculation when the payload actually holds one.
+	resolved := if size.is_calculated() && size.length_percentage_ != none
+		&& size.length_percentage().is_calculated() {
 		length := size.calculated().resolve_length(css.CalculationResolutionContext{
 			percentage_basis:css.Length.make_css_px(reference_value)
 			length_resolution_context:context
 		}) or { return none }
 		css_px(length.to_px_without_rounding(context))
 	} else { size.to_px(context, reference_value) }
-	return clamp_to_max_dimension_value(adjust_size_for_box_sizing(computed, size, resolved, width, containing_block_used_values, context))
-}
-
-fn adjust_size_for_box_sizing(computed &css.ComputedProperties, computed_size css.Size, unadjusted CSSPixels, width bool, containing_block_used_values ?&UsedValues, context css.LengthResolutionContext) CSSPixels {
-	if computed.box_sizing() == .content_box || computed_size.is_auto() {
-		return unadjusted
-	}
-	containing_block_width := if containing_block := containing_block_used_values {
+	if !border_box { return clamp_to_max_dimension_value(resolved) }
+	basis := if containing_block := containing_block_used_values {
 		containing_block.content_width()
 	} else {
 		CSSPixels.new(0)
 	}
-	mut border_and_padding := CSSPixels.new(0)
-	if width {
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .border_left_width, containing_block_width, context, true))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .padding_left, containing_block_width, context, false))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .border_right_width, containing_block_width, context, true))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .padding_right, containing_block_width, context, false))
-	} else {
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .border_top_width, containing_block_width, context, true))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .padding_top, containing_block_width, context, false))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .border_bottom_width, containing_block_width, context, true))
-		border_and_padding = border_and_padding.plus(resolve_computed_edge(computed, .padding_bottom, containing_block_width, context, false))
-	}
-	return unadjusted.minus(border_and_padding)
-}
-
-fn resolve_computed_edge(computed &css.ComputedProperties, property_id css.PropertyID, containing_block_width CSSPixels, context css.LengthResolutionContext, is_border bool) CSSPixels {
-	if is_border {
-		values := unsafe { &css.ComputedValues(computed) }
-		return values.border_data(property_id).width
-	}
-	size := computed.size_value(property_id)
-	if !size.is_length() && !size.is_percentage() && !size.is_calculated() {
-		return CSSPixels.new(0)
-	}
-	return size.to_px(context, containing_block_width)
+	start_border := values.border_data(if width { .border_left_width } else { .border_top_width })
+	end_border := values.border_data(if width { .border_right_width } else { .border_bottom_width })
+	edges := start_border.width.plus(start_padding.to_px(context, basis))
+		.plus(end_border.width).plus(end_padding.to_px(context, basis))
+	return clamp_to_max_dimension_value(resolved.minus(edges))
 }
 
 // --- Content size ---
@@ -1131,6 +1114,7 @@ mut:
 	intrinsic_seed_tree_revision_ u64
 	intrinsic_seed_paths_ map[u32][]&NodeWithStyle
 	intrinsic_seed_path_cost_ int
+	svg_paths_ map[string]&CachedSVGPathGeometry
 	inline_measurements_ map[u64][]&InlineMeasurementLayout
 	previous_inline_measurements_ map[u64]&RetainedInlineLayout
 	grid_measurements_ map[u64][]&GridMeasurementLayout
@@ -1176,6 +1160,7 @@ fn (mut pool MeasurementUsedValuesChunkPool) release() {
 	pool.intrinsic_seed_stamps_ = []u32{}
 	pool.intrinsic_seed_order_ = unsafe { nil }
 	pool.intrinsic_seed_paths_ = map[u32][]&NodeWithStyle{}
+	pool.svg_paths_ = map[string]&CachedSVGPathGeometry{}
 	pool.inline_measurements_ = map[u64][]&InlineMeasurementLayout{}
 	pool.previous_inline_measurements_ = map[u64]&RetainedInlineLayout{}
 	pool.grid_measurements_ = map[u64][]&GridMeasurementLayout{}
@@ -1326,6 +1311,8 @@ fn UsedValuesPage.new() &UsedValuesPage {
 	return &UsedValuesPage{}
 }
 
+const retain_scalar_measurement_pages = os.getenv('VOX_RETAIN_SCALAR_MEASUREMENT_PAGES') == '1'
+
 @[heap]
 struct UsedValuesPagedStore {
 mut:
@@ -1345,9 +1332,18 @@ fn (mut store UsedValuesPagedStore) ensure_capacity(count u32) {
 	defer { allocations.finish() }
 	// grow_len leaves the new slots uninitialized. Fill them before exposing
 	// the directory to a lookup, allocation, or traversal.
-	unsafe { store.pages.grow_len(required_page_count - old_length) }
-	for index in old_length .. required_page_count {
-		store.pages[index] = unsafe { &UsedValuesPage(nil) }
+	added := required_page_count - old_length
+	unsafe { store.pages.grow_len(added) }
+	// A probe for a late table cell can have thousands of empty directory
+	// slots before its first local page. Clear only the newly exposed tail.
+	if retain_scalar_measurement_pages {
+		for index in old_length .. required_page_count {
+			store.pages[index] = unsafe { &UsedValuesPage(nil) }
+		}
+	} else {
+		unsafe {
+			vmemset(&voidptr(store.pages.data) + old_length, 0, added * int(sizeof(voidptr)))
+		}
 	}
 }
 
@@ -1476,7 +1472,7 @@ mut:
 	// and the layout invalidations recorded against this pass.
 	relayout_records_ map[u32]RelayoutRecord
 	replaced_sizes_ map[u32]ReplacedSizeEntry
-	layout_invalidation_origins_ []&Node
+	layout_invalidation_origins_ []LayoutInvalidationOrigin
 	layout_invalidation_unbounded_ bool
 	resolved_anchor_positions_ bool
 	// Each box this pass positioned or sized against an anchor, with its
@@ -1492,6 +1488,7 @@ mut:
 	// The committed state whose clean subtrees this pass may reuse, and how
 	// each independent formatting context of this pass was laid out.
 	subtree_reuse_source_ &LayoutState = unsafe { nil }
+	subtree_font_generation_ u64
 	subtree_layout_decisions_ map[u64]SubtreeLayoutDecision
 	// The document tree order whose layout indexes key this pass's values.
 	layout_tree_order_ voidptr
@@ -1554,6 +1551,7 @@ fn (mut source LayoutState) new_measurement_for_subtree(subtree_root &NodeWithSt
 	return &LayoutState{
 		measurement_scratch_: scratch
 		subtree_root: subtree_root
+		subtree_font_generation_: source.subtree_font_generation_
 		measurement_reuse_source_: if source.subtree_root == none {
 			source.subtree_reuse_source_
 		} else {
@@ -1573,6 +1571,14 @@ fn (mut source LayoutState) new_measurement_for_subtree(subtree_root &NodeWithSt
 // its UsedValues pointers escape. Committed layout keeps its ordinary heap.
 fn (mut state LayoutState) release_measurement() {
 	mut arena := state.used_values_store.measurement_arena or { return }
+	// The scratch slot owns the directory, pages and value chunks together.
+	// Reset it once instead of visiting every hole to issue no-op frees.
+	mut scratch := state.measurement_scratch_
+	if scratch.slot != unsafe { nil } && !retain_scalar_measurement_pages {
+		assert arena.chunk_pool_ == unsafe { nil }
+		scratch.finish()
+		return
+	}
 	for page in state.used_values_store.pages {
 		free_measurement_allocation(page)
 	}
@@ -1581,7 +1587,6 @@ fn (mut state LayoutState) release_measurement() {
 	arena.release()
 	// This releases `state` too. Finish through a value copy and never touch
 	// the retired receiver afterwards.
-	mut scratch := state.measurement_scratch_
 	scratch.finish()
 }
 

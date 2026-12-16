@@ -242,3 +242,33 @@ fn test_generated_content_checks_live_subject_attributes_before_matching() {
 	link.set_attribute_value('href', 'post/spoiler')
 	assert scope.generated_pseudo_has_no_content_candidates(before, computer)
 }
+
+fn test_seeded_recompute_rechecks_absent_generated_content_after_class_changes() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.set_document_type(.html)
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut element := document.create_element('div')!
+	mut document_node := document.as_node()
+	document_node.append_child(element.as_node())!
+	add_document_author_style_sheet(document, 'div::before,div::after{padding:7px}' +
+		'.show::before,.show::after{--label:"visible";content:var(--label)}')
+	computer := css_style_computer_for(document)
+	mut target := dom.AbstractElement.new(element, none)
+	mut changed := false
+	for class_name in ['plain', 'show', 'plain', 'show'] {
+		element.set_attribute_value('class', class_name)
+		_, _ = computer.recompute_style_with_ancestor_filter(mut target, &changed, true)
+		for kind in [dom.PseudoElement.before, .after] {
+			pseudo := dom.AbstractElement.new(element, kind)
+			if class_name == 'show' {
+				assert pseudo.computed_properties() != none
+				assert pseudo.custom_property_data() != none
+			} else {
+				assert pseudo.computed_properties() == none
+				assert pseudo.custom_property_data() == none
+				assert computer.compute_style(pseudo).property(.padding_top, .no)?.css_text == '7px'
+			}
+		}
+	}
+}

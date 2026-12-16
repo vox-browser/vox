@@ -259,15 +259,26 @@ static CGContextRef raster_mask_rectangle(CGAffineTransform transform, int force
     CGContextSetRGBFillColor(context, .1, .5, .2, .9);
     CGContextFillRect(context, CGRectMake(0, 0, 96, 80));
     CGContextClipToRect(context, CGRectMake(8.25, 12.5, 60, 42));
-    CGContextSetAlpha(context, .7);
+    CGContextSetAlpha(context, 0);
     CGContextConcatCTM(context, transform);
 
-    float rect[4] = {21, 16, 22, 14};
+    float rect[12] = {21, 16, 22, 14};
     CGPathRef outline = CGPathCreateWithRect(CGRectMake(rect[0], rect[1], rect[2], rect[3]), NULL);
     // The stub always fills. The stroke flag makes the reference stage the
     // full bitmap without changing the synthetic coverage.
-    VoxGraphitePath path = {.segments = rect, .stroke = force_full};
-    assert(native_raster_svg_mask_path(context, &path, outline, raster_rectangle));
+    VoxGraphitePath path = {.segments = rect, .segment_count = 1, .stroke = force_full};
+    VoxMaskPathCache cache = {0};
+    assert(native_raster_svg_mask_path(context, &path, outline, raster_rectangle, &cache));
+    // Reuse only the source image. The second draw must honor the new alpha.
+    CGContextSetAlpha(context, .7);
+    assert(native_raster_svg_mask_path(context, &path, outline, raster_rectangle, &cache));
+    assert(cache.next == 1);
+    native_clear_mask_paths(&cache);
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, CGRectZero);
+    assert(native_raster_svg_mask_path(context, &path, outline, raster_rectangle, &cache));
+    assert(cache.next == 0);
+    CGContextRestoreGState(context);
     CGPathRelease(outline);
     return context;
 }
@@ -297,10 +308,114 @@ static void check_mask_path_raster_bounds(void)
     }
 }
 
+static void check_mask_fill_extent(void)
+{
+    float segments[3][12] = {{0, 0, 0}, {3, 0, 30, 48, 0, 48, 30}, {5}};
+    VoxGraphitePath path = {.segments = segments[0], .segment_count = 3};
+    float matrix[9] = {1.5, 0, 2.25, 0, 1.5, 3.5, 0, 0, 1};
+    CGRect canvas = CGRectMake(0, 0, 256, 256);
+    assert(CGRectEqualToRect(native_mask_fill_extent(&path, matrix, canvas),
+        CGRectMake(0, 0, 77, 51)));
+    matrix[1] = .25;
+    assert(CGRectEqualToRect(native_mask_fill_extent(&path, matrix, canvas), canvas));
+    matrix[1] = 0;
+    segments[1][0] = 4;
+    assert(CGRectEqualToRect(native_mask_fill_extent(&path, matrix, canvas), canvas));
+    segments[1][0] = 3;
+    segments[1][3] = NAN;
+    assert(CGRectEqualToRect(native_mask_fill_extent(&path, matrix, canvas), canvas));
+}
+
+static void check_mask_fill_rows(void)
+{
+    float segments[3][12] = {{0, 0, 0}, {3, 0, 10, 48, 0, 48, 30}, {5}};
+    float m[6] = {1, 0, 0, 1, 0, 100};
+    CGRect rect = CGRectMake(0, 200, 640, 400);
+    // Top is 100 pixels down the canvas. The page inset minus scroll
+    // adds five more pixels before the lowest cubic control point.
+    assert(native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7) == 41);
+    assert(native_mask_fill_rows(rect, 2, 700, segments[0], 3, m, 0, 12, 7) == 40);
+    assert(!native_mask_fill_rows(rect, 1.5, 700, segments[0], 3, m, 0, 12, 7));
+    assert(!native_mask_fill_rows(CGRectOffset(rect, 0, .5), 1, 700, segments[0], 3, m, 0, 12, 7));
+    m[1] = .5;
+    assert(!native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7));
+    m[1] = 0;
+    segments[1][6] = 200;
+    assert(!native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7));
+    segments[1][6] = NAN;
+    assert(!native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7));
+    segments[1][0] = 4;
+    assert(!native_mask_fill_rows(rect, 1, 700, segments[0], 3, m, 0, 12, 7));
+}
+
+static CGContextRef sparse_mask_scene(int scale, int luminance, int clip, int crop, CGFloat phase)
+{
+    size_t width = 640 * scale, height = 256 * scale;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef mask = CGBitmapContextCreate(NULL, width, height, 8, width * 4, space,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    assert(mask);
+    CGContextSetRGBFillColor(mask, .25, .9, .7, .8);
+    CGContextFillEllipseInRect(mask, CGRectMake(3, height - 39, 63, 37));
+    CGRect rect = CGRectMake(4 + phase, -190, 640, 256);
+    CGImageRef image = crop ? native_snapshot_svg_rgba_mask_for_placement(mask, luminance, &rect)
+        : native_snapshot_svg_rgba_mask_bitmap(mask, luminance);
+    CGContextRelease(mask);
+    assert(image && CGRectGetMaxY(rect) == 66);
+    assert(CGImageGetHeight(image) == rect.size.height * scale);
+    if (crop && !phase && !getenv("VOX_FULL_MASK_PLACEMENT") && !getenv("VOX_FULL_MASK_ROWS"))
+        assert(CGImageGetHeight(image) < height / 2);
+    else
+        assert(CGImageGetHeight(image) == height);
+
+    CGContextRef canvas = bitmap();
+    CGContextScaleCTM(canvas, scale, scale);
+    CGContextTranslateCTM(canvas, 0, 72.0 / scale - 66);
+    if (clip) CGContextClipToMask(canvas, rect, image);
+    else native_begin_svg_mask_layer_in_context(canvas, rect);
+    CGContextSetRGBFillColor(canvas, .4, .3, .2, 1);
+    CGContextFillRect(canvas, CGRectMake(0, -20, 96, 100));
+    if (!clip) {
+        CGContextSaveGState(canvas);
+        CGContextAddRect(canvas, CGRectMake(-200, -200, 800, 500));
+        CGContextAddRect(canvas, rect);
+        CGContextEOClip(canvas);
+        CGContextClearRect(canvas, CGRectMake(-200, -200, 800, 500));
+        CGContextRestoreGState(canvas);
+        CGContextSetBlendMode(canvas, kCGBlendModeDestinationIn);
+        CGContextDrawImage(canvas, rect, image);
+        CGContextEndTransparencyLayer(canvas);
+        CGContextRestoreGState(canvas);
+    }
+    CGImageRelease(image);
+    CGContextFlush(canvas);
+    return canvas;
+}
+
+static void check_sparse_mask_placement(void)
+{
+    for (int scale = 1; scale <= 2; ++scale)
+        for (int luminance = 0; luminance <= 1; ++luminance)
+            for (int clip = 0; clip <= 1; ++clip)
+                for (int phase = 0; phase <= 1; ++phase) {
+                    CGContextRef full = sparse_mask_scene(scale, luminance, clip, 0, phase * .5);
+                    CGContextRef crop = sparse_mask_scene(scale, luminance, clip, 1, phase * .5);
+                    size_t bytes = CGBitmapContextGetBytesPerRow(full) * 80;
+                    assert(memcmp(CGBitmapContextGetData(full), CGBitmapContextGetData(crop), bytes) == 0);
+                    assert(memcmp(CGBitmapContextGetData(full), (uint8_t[96 * 80 * 4]){0}, bytes) != 0);
+                    CGContextRelease(full);
+                    CGContextRelease(crop);
+                }
+}
+
 int main(void)
 {
+    check_sparse_mask_placement();
     check_mask_raster_replacement();
     check_mask_path_raster_bounds();
+    check_mask_fill_extent();
+    check_mask_fill_rows();
     check_large_alpha_mask_publication();
     for (int content = 0; content < 2; ++content) {
         uint64_t standard = native_svg_mask_cache_key(17, content, 1024, 640, 0, 64, 0, 1);

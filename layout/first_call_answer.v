@@ -1,7 +1,6 @@
 @[has_globals]
 module layout
 
-import css
 import os
 
 // First-call answers. A column flex container lays each item out at its
@@ -47,10 +46,6 @@ fn answer_first_call_from_first_record(mut state LayoutState, box &Node, mut box
 		|| box.descendant_needs_layout_update_ {
 		return none
 	}
-	if css.css_style_computer_for(box.document()).font_computer().environment_generation() !=
-		previous.committed_pass_.font_generation {
-		return none
-	}
 	styled := box.as_node_with_style() or { return none }
 	lookup := committed_values_lookup(previous, styled)
 	if lookup.values == unsafe { nil } { return none }
@@ -63,6 +58,7 @@ fn answer_first_call_from_first_record(mut state LayoutState, box &Node, mut box
 		|| subtree_reuse_blocked_with(previous, box, box, !retain_escaping_absolute_blocking) {
 		return none
 	}
+	if !subtree_fonts_match(state, previous, box) { return none }
 	mut retained := retain_geometry_allocations()
 	defer { retained.finish() }
 	apply_recorded_inner_layout(mut box_state, &first.before, &first.after)

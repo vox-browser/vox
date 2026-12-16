@@ -247,3 +247,26 @@ fn test_device_layout_box_keeps_its_scaled_faces_after_an_unrelated_font_change(
 	assert voidptr(box.first_available_computed_font(computer)) == voidptr(selected)
 	assert box.cached_computed_font_list_generation_ == computer.environment_generation()
 }
+
+fn test_device_projection_survives_only_unrelated_font_changes() {
+	mut document, target := device_retained_fixture()
+	defer { document.finalize() }
+	document.set_layout_coordinate_scale(2)
+	target.set_attribute_value('style', 'font-family:ProjectionProbe;font-size:17px')
+	source := up_to_date_computed_properties_for_element(target)
+	mut computer := unsafe { &FontComputer(css_style_computer_for(document).font_computer()) }
+	original := source.computed_font_list(computer)
+	previous := device_retained_box_style(source, document)
+	computer.clear_computed_font_cache('UnrelatedProbe')
+	assert computer.cached_cascade_is_current(original)
+	cached := computed_style_in_layout_coordinates(source, document)
+	assert (voidptr(cached) == voidptr(previous)) == !retain_device_font_generation_misses
+	if !retain_device_font_generation_misses {
+		assert previous.has_identical_retained_layout_inputs(source, document)
+	}
+	computer.clear_computed_font_cache('ProjectionProbe')
+	assert !computer.cached_cascade_is_current(original)
+	replaced := computed_style_in_layout_coordinates(source, document)
+	assert voidptr(replaced) != voidptr(cached)
+	assert voidptr(source.computed_font_list(computer)) != voidptr(original)
+}

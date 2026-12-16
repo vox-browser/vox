@@ -104,15 +104,18 @@ fn (mut host ElementWheelHost) install_raw_wheel_handler_compiler() ! {
 
 fn (mut host ElementWheelHost) raw_wheel_handler_element(target &dom.EventTarget) ?&dom.Element {
 	if !event_target_is_element(target) { return none }
-	host.refresh_elements()
-	for _, element in host.elements {
-		if voidptr(element) != voidptr(target) { continue }
-		if voidptr(element.document()) != voidptr(host.document) || !element_exposes_wheel_handler(element)
-			|| (element.is_html_element() && (element.local_name() in ['object', 'fieldset', 'output']
-				|| element.is_form_associated_custom_element())) { return none }
-		return element
+	element := unsafe { &dom.Node(target) }.as_element() or { return none }
+	if voidptr(element.document()) != voidptr(host.document) || !element_exposes_wheel_handler(element)
+		|| (element.is_html_element() && (element.local_name() in ['object', 'fieldset', 'output']
+			|| element.is_form_associated_custom_element())) { return none }
+	// The parser may have added the target after the first script created the
+	// realm. javascript_event_target can now bind it on demand during compilation,
+	// even if no selector has visited it. Standalone hosts still need a known key.
+	binding := host.runtime.event_binding() or { return none }
+	if !binding.node_resolver_ready {
+		_ = host.wheel_element_key(element) or { return none }
 	}
-	return none
+	return element
 }
 
 // Read the real cached control; compiling an attribute must not manufacture a

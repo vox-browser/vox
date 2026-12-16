@@ -110,3 +110,19 @@ fn test_viewport_used_paint_clipping_uses_box_overflow_without_changing_css() {
 	assert raw.overflow_x() == .auto_ && raw.overflow_y() == .auto_
 	assert source.overflow_x() == .auto_ && source.overflow_y() == .auto_
 }
+
+fn test_overlay_elision_preserves_hidden_axis_resizing_and_viewport_scrolling() {
+	mut document, node, used, source := viewport_used_paint_fixture()
+	defer { document.finalize() }
+	clipped := source.with_viewport_overrides(.clip, .visible, .horizontal_tb, .ltr, .auto_)
+	assert compatibility_overlay_data(node, clipped, used) == none
+	hidden := source.with_viewport_overrides(.hidden, .hidden, .horizontal_tb, .ltr, .auto_)
+	handle := compatibility_overlay_data(node, hidden, used) or { panic('missing resize handle') }
+	assert handle.has_resizer
+	assert !handle.can_scroll_horizontally && !handle.can_scroll_vertically
+	viewport := document_layout_result(document)?.root
+	visible := source.with_viewport_overrides(.visible, .visible, .horizontal_tb, .ltr, .auto_)
+	bars := compatibility_overlay_data(viewport, visible, used) or { panic('missing viewport bars') }
+	assert bars.can_scroll_horizontally && bars.can_scroll_vertically
+	assert !bars.has_resizer
+}

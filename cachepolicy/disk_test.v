@@ -87,6 +87,41 @@ fn test_preparing_and_discarding_a_response_leaves_the_previous_commit_readable(
 	assert (read_disk_entry(path, disk_test_limit) or { panic('committed entry') }).body == 'published'
 }
 
+fn test_disk_part_requires_a_nonempty_file_within_limit() {
+	path := disk_test_path('part')
+	defer { os.rmdir_all(os.dir(path)) or {} }
+	assert read_disk_part(path, 4) == none
+	os.mkdir_all(os.dir(path))!
+	assert read_disk_part(os.dir(path), 4) == none
+	os.write_file(path, '')!
+	assert read_disk_part(path, 4) == none
+	os.write_file(path, 'abcd')!
+	assert read_disk_part(path, 3) == none
+	assert read_disk_part(path, 4)? == 'abcd'
+}
+
+fn test_cache_publication_requires_exact_companion_paths() {
+	root := disk_test_path('companion-directory')
+	defer { os.rmdir_all(os.dir(root)) or {} }
+	path := os.join_path(root, 'nested', 'entry')
+	url := 'https://cache.example/assets'
+	response := disk_test_response('asset')
+	mut prepared := prepare_disk_response(path, url, 'body', response, disk_test_limit)
+	assert prepared.temporary_prefix != ''
+	// A directory at a companion path must neither receive a stray
+	// temporary file nor allow the commit record to become visible.
+	os.mkdir(path + '.url')!
+	assert !prepared.publish()
+	prepared.dispose()
+	assert os.ls(path + '.url')!.len == 0
+	assert !os.exists(path + '.timing.json')
+	assert read_disk_entry(path, disk_test_limit) == none
+	assert os.ls(os.dir(path))!.sorted() == ['entry', 'entry.url']
+	os.rmdir(path + '.url')!
+	assert store_disk_response(path, url, 'retry', response, disk_test_limit)
+	assert (read_disk_entry(path, disk_test_limit) or { panic('missing retry') }).body == 'retry'
+}
+
 fn test_no_store_and_failed_replacements_retire_previous_entry() {
 	path := disk_test_path('replace')
 	defer { os.rmdir_all(os.dir(path)) or {} }

@@ -3,6 +3,30 @@ module layout
 import css
 import dom
 
+fn test_sparse_measurement_pages_are_empty_after_nested_scratch_reuse() {
+	document := dom.Document.create(dom.url_about_blank())
+	node := NodeWithStyle.new(document, none, css.ComputedProperties.new())
+	mut source := LayoutState.new()
+	source.enable_measurement_chunk_pool()
+	source.measurement_chunk_pool_.scratch_enabled_ = true
+	mut outer := source.new_measurement_for_subtree(node)
+	late := u32(65539)
+	outer.used_values_store.allocate(late).set_content_width(CSSPixels.new(73))
+	for _ in 0 .. 3 {
+		mut inner := outer.new_measurement_for_subtree(node)
+		inner.used_values_store.allocate(1).set_content_width(CSSPixels.new(11))
+		inner.ensure_capacity(late + 1)
+		assert inner.used_values_store.get(late) == none
+		assert inner.used_values_store.get(late / 2) == none
+		inner.used_values_store.allocate(late).set_content_width(CSSPixels.new(29))
+		assert inner.used_values_store.find(1).content_width() == CSSPixels.new(11)
+		inner.release_measurement()
+		assert outer.used_values_store.find(late).content_width() == CSSPixels.new(73)
+	}
+	outer.release_measurement()
+	source.release_measurement_chunk_pool()
+}
+
 fn test_directory_growth_preserves_pages_and_initializes_every_gap() {
 	mut store := UsedValuesPagedStore{}
 	mut first := store.allocate(31)

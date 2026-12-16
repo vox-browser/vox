@@ -2,6 +2,7 @@ module css
 
 import dom
 import math
+import os
 
 pub enum ComputedDeclarationFlag {
 	no
@@ -20,8 +21,21 @@ pub fn PropertyNameAndID.from_id(property_id PropertyID) PropertyNameAndID {
 	}
 }
 
+const retain_shorthand_lists = os.getenv('VOX_RETAIN_SHORTHAND_LISTS') == '1'
+const trace_shorthand_checks = os.getenv('VOX_TRACE_SHORTHAND_CHECKS') == '1'
+
+// PropertyID groups all shorthands after the longhands. Classification
+// alone need not materialize the expansion, even for the 'all' shorthand.
+@[inline]
 pub fn property_is_shorthand(property_id PropertyID) bool {
-	return longhands_for_shorthand_local(property_id).len > 0
+	if retain_shorthand_lists {
+		return longhands_for_shorthand_local(property_id).len > 0
+	}
+	result := int(property_id) > int(last_longhand_property_id()) && int(property_id) <= int(PropertyID.container)
+	if trace_shorthand_checks {
+		eprintln('Vox CSS shorthand check: ${result}')
+	}
+	return result
 }
 
 pub enum PropertyMultiplicity {
@@ -723,9 +737,10 @@ fn inline_style_for_abstract_element(abstract_element dom.AbstractElement) ?&CSS
 		return unsafe { &CSSStyleProperties(bridge.css_handle) }
 	}
 	text := bridge.declarations_text
-	properties := parse_css_property_declaration_block_for_style_properties(ParsingParams{
-		document: element.document()
-	}, text)
+	params := ParsingParams{document: element.document()}
+	properties := simple_inline_block(params, text) or {
+		parse_css_property_declaration_block_for_style_properties(params, text)
+	}
 	mut mutable_properties := unsafe { properties }
 	mutable_properties.set_owner_node(abstract_element)
 	bridge.css_handle = voidptr(properties)

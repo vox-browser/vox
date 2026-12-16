@@ -5,6 +5,13 @@ import sokol.sapp
 #flag windows -lcomctl32
 #include "@VMODROOT/browserwindow/frame_windows.h"
 
+fn C.vox_current_virtual_key() u32
+fn C.VkKeyScanW(u16) i16
+
+pub fn current_key_is_plus(shift bool) bool {
+	return windows_plus_key(C.vox_current_virtual_key(), C.VkKeyScanW(u16(`+`)), shift)
+}
+
 fn C.vox_install_frame(voidptr, i32)
 fn C.vox_update_frame(voidptr, f64, f64, f64, f64) bool
 

@@ -1,7 +1,6 @@
 // HTMLMediaElement transport; the actual HTML model owns media state and ranges.
 module browserjs
 
-import css
 import dom
 import html
 
@@ -64,7 +63,7 @@ pub fn MediaElementHost.create(document &dom.Document, replay ?MediaElementRepla
 }
 
 pub fn MediaElementHost.create_with_created_element_hook(document &dom.Document,
-	replay ?MediaElementReplayHook, created_element_hook ?MediaElementCreatedHook) !&MediaElementHost {
+	replay ?MediaElementReplayHook, created_element_hook ?MediaElementCreatedHook, options HostElementOptions) !&MediaElementHost {
 	if document.relevant_settings_object() == unsafe { nil } {
 		_ = html.WindowModel.create_top_level(document, none, '')!
 	}
@@ -74,10 +73,8 @@ pub fn MediaElementHost.create_with_created_element_hook(document &dom.Document,
 		replay:   replay
 		created_element_hook: created_element_hook
 	}
-	for index, element in css.query_selector_all(unsafe { &dom.Node(document) }, '*') {
-		host.elements['__element_${index}'] = element
-		invalidate_element_key_index(voidptr(host))
-	}
+	host.elements = options.elements_for(document)
+	invalidate_element_key_index(voidptr(host))
 	return host
 }
 

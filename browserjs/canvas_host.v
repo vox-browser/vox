@@ -22,6 +22,7 @@ struct CanvasHostContext {
 @[heap]
 pub struct CanvasHost {
 	document &dom.Document
+	initial_version u64
 mut:
 	elements    map[string]&dom.Element
 	contexts    map[string]&CanvasHostContext
@@ -32,13 +33,36 @@ mut:
 }
 
 pub fn CanvasHost.create(document &dom.Document) &CanvasHost {
-	mut host := &CanvasHost{ document: document }
+	mut host := &CanvasHost{ document: document, initial_version: document.dom_tree_version() }
 	root := unsafe { &dom.Node(document) }
 	for index, element in css.query_selector_all(root, '*') {
 		host.elements['__element_${index}'] = element
-		invalidate_element_key_index(voidptr(host))
 	}
+	invalidate_element_key_index(voidptr(host))
 	return host
+}
+
+@[params]
+pub struct HostElementOptions {
+pub:
+	// Only during synchronous realm setup, before any author script runs.
+	initial &CanvasHost = unsafe { nil }
+}
+
+// Every native host owns its mutable map. The initial keys and owners are
+// identical until a tree mutation, so clone the index instead of walking the
+// DOM and formatting each key again for every host.
+fn (options HostElementOptions) elements_for(document &dom.Document) map[string]&dom.Element {
+	initial := options.initial
+	if initial != unsafe { nil } && voidptr(initial.document) == voidptr(document)
+		&& initial.initial_version == document.dom_tree_version() {
+		return initial.elements.clone()
+	}
+	mut result := map[string]&dom.Element{}
+	for index, element in css.query_selector_all(document.as_node(), '*') {
+		result['__element_${index}'] = element
+	}
+	return result
 }
 
 pub fn (mut host CanvasHost) install(mut runtime Runtime) ! {

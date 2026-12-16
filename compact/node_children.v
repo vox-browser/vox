@@ -95,7 +95,9 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 		limit := if value.len > 0 { value.int() } else { 0 }
 		mut reply := binding.begin_node_query_reply()
 		defer { reply.leave() }
-		mut nodes := []json2.Any{cap: if limit > 0 && limit < root.children.len { limit } else { root.children.len }}
+		count := if limit > 0 && limit < root.children.len { limit } else { root.children.len }
+		if !retain_child_reply_maps { return binding.encode_child_reply(root, count) }
+		mut nodes := []json2.Any{cap: count}
 		for child in root.children {
 			if limit > 0 && nodes.len >= limit { break }
 			nodes << binding.node_state(child)

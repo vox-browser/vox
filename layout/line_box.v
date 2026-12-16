@@ -616,7 +616,14 @@ pub fn (mut line LineBox) add_fragment_with_trailing_whitespace(layout_node &Nod
 					// Continue the previous fragment's text item at its unsnapped end.
 					origin := last.inline_offset_.minus(last.item_offset_)
 					item_prefix = last.item_prefix_ + last.item_width_
-					item_offset = CSSPixels.nearest_value_for(item_prefix)
+					// The bidi reorderer sums RTL fragment widths to detect
+					// margins and padding. Share one snapped boundary so
+					// fractional overlaps cannot masquerade as inline edges.
+					item_offset = if line.direction_ == .rtl {
+						inline_advance_to_css_pixels(item_prefix, run.font())
+					} else {
+						CSSPixels.nearest_value_for(item_prefix)
+					}
 					inline_offset = origin.plus(item_offset)
 					end := origin.plus(inline_advance_to_css_pixels(item_prefix + f64(run.width()),
 						run.font()))

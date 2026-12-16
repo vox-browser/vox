@@ -40,6 +40,7 @@ mut:
 	callbacks          map[voidptr]voidptr
 	providers          []EventWrapperProvider
 	target_providers   []EventTargetWrapperProvider
+	node_resolver_ready bool
 	factory            voidptr
 	define_trusted     voidptr
 	event_constructor  voidptr

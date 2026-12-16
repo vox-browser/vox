@@ -11,6 +11,11 @@ const computation_inherited_property = u8(1 << 0)
 const computation_with_initial_value = u8(1 << 1)
 const computation_with_cascaded_value = u8(1 << 2)
 const computation_with_inherited_value = u8(1 << 3)
+const computation_reuse_inherited_initial = u8(1 << 4)
+const retain_general_inherited_defaults = os.getenv('VOX_RETAIN_GENERAL_INHERITED_DEFAULTS') == '1'
+const retain_general_inherited_values = os.getenv('VOX_RETAIN_GENERAL_INHERITED_VALUES') == '1'
+const schedule_inherited_defaults = os.getenv('VOX_SCHEDULE_INHERITED_DEFAULTS') == '1'
+const trace_inherited_defaults = os.getenv('VOX_TRACE_INHERITED_DEFAULTS') == '1'
 
 struct ComputedPropertySchedule {
 mut:
@@ -19,6 +24,7 @@ mut:
 
 __global (
 	default_computed_property_schedule ComputedPropertySchedule
+	inherited_initial_indices []int
 	computed_property_order_offsets [number_of_longhand_properties]u16
 	computed_property_order_flags [number_of_longhand_properties]u8
 )
@@ -29,6 +35,7 @@ fn (mut schedule ComputedPropertySchedule) include(offset int) {
 }
 
 fn initialize_computed_property_schedule(order ComputedInterpolationPropertyIDs) {
+	inherited_initial_indices = []int{cap: order.len}
 	for offset, id in order {
 		index := int(id) - int(first_longhand_property_id())
 		computed_property_order_offsets[index] = u16(offset)
@@ -42,6 +49,16 @@ fn initialize_computed_property_schedule(order ComputedInterpolationPropertyIDs)
 		if property_requires_computation_with_initial_value(id) { flags |= computation_with_initial_value }
 		if property_requires_computation_with_cascaded_value(id) { flags |= computation_with_cascaded_value }
 		if property_requires_computation_with_inherited_value(id) { flags |= computation_with_inherited_value }
+		if !retain_general_inherited_defaults && flags & computation_inherited_property != 0
+			&& flags & computation_with_inherited_value == 0
+			&& !property_affects_computed_font_list(id) && !property_affects_font_metrics(id) {
+			initial := computed_interpolation_initial_value_cache[index]
+			keyword := computed_interpolation_style_value_keyword(initial) or { Keyword.invalid }
+			if keyword !in [.initial, .unset] {
+				flags |= computation_reuse_inherited_initial
+				inherited_initial_indices << index
+			}
+		}
 		computed_property_order_flags[offset] = flags
 	}
 }
@@ -81,4 +98,25 @@ fn (schedule &ComputedPropertySchedule) next_offset(start int) int {
 		word = schedule.words[word_index]
 	}
 	return (word_index << 6) + bits.trailing_zeros_64(word)
+}
+
+// The fresh child already contains these immutable initial values. Mark
+// inheritance before walking the dependency order, removing only entries
+// that would otherwise set the same bit and immediately continue.
+fn (mut schedule ComputedPropertySchedule) inherit_initial_values(parent &ComputedProperties,
+	cascade &CascadedProperties, mut child ComputedProperties) {
+	if schedule_inherited_defaults || use_full_computed_property_order || !use_computed_property_order_flags
+		|| parent.property_store_ == unsafe { nil }
+		|| (child.computed_property_graph_token_ != unsafe { nil }
+		&& child.computed_property_graph_token_.observed) { return }
+	first := int(first_longhand_property_id())
+	for index in inherited_initial_indices {
+		if cascade.contained_properties_cache_[first + index] != 0 { continue }
+		inherited := parent.property_store_.pages[index >> 4].values[index & 15]
+		if voidptr(inherited) != voidptr(computed_interpolation_initial_value_cache[index]) { continue }
+		child.property_inherited_[index >> 3] |= u8(1) << (index & 7)
+		offset := int(computed_property_order_offsets[index])
+		schedule.words[offset >> 6] &= ~(u64(1) << (offset & 63))
+		if trace_inherited_defaults { eprintln('Vox CSS: batched inherited initial') }
+	}
 }

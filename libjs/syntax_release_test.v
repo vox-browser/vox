@@ -465,3 +465,33 @@ fn test_parsing_a_released_source_again_asks_for_another_release() {
 	assert release_probe_eval(mut vm, 'later()') == '7'
 	assert requests.count == 2
 }
+
+fn test_demand_compiled_modules_keep_syntax_until_the_function_deadline() {
+	if keep_parse_syntax { return }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.syntax_idle_ns = 100
+	mut fixture := &ReleaseGraphFixture{vm: vm}
+	fixture.add('/active.js', 'function start() { return 7 } export const value = start(); export function later() { return value + 1 }')!
+	fixture.add('/unused.js', 'export function unused() { return 1 }')!
+	unused := fixture.evaluate('/unused.js')!
+	active := fixture.evaluate('/active.js')!
+	assert active.parsed.syntax_last_function_use > 0
+	assert unused.parsed.syntax_last_function_use == 0
+	// A template compile advances the ordinary deadline only.
+	demand := active.parsed.syntax_last_function_use
+	vm.note_syntax_use_for_compile(active.parsed, false)
+	assert active.parsed.syntax_last_function_use == demand
+	vm.module_function_idle_ns = active.parsed.syntax_last_use - demand + 300
+	first_due := vm.next_idle_syntax_release_ns() or { panic('missing first deadline') }
+	assert first_due == unused.parsed.syntax_last_use + vm.syntax_idle_ns
+	assert vm.release_idle_syntax(first_due) == 1
+	assert unused.parsed.syntax_is_released()
+	assert !active.parsed.syntax_is_released()
+	last_due := vm.next_idle_syntax_release_ns() or { panic('missing last deadline') }
+	assert last_due == demand + vm.module_function_idle_ns
+	assert vm.release_idle_syntax(last_due - 1) == 0
+	assert vm.release_idle_syntax(last_due) == 1
+	assert active.parsed.syntax_last_function_use == 0
+	assert vm.next_idle_syntax_release_ns() == none
+}

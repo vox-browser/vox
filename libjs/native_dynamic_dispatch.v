@@ -345,31 +345,54 @@ fn (mut vm VM) record_direct_virtual_length(array bool) {
 // A stable lexical hint can return the checked slot directly. Misses and
 // uninitialized bindings use the ordinary lookup and exception paths.
 @[inline]
-fn (mut vm VM) interpreted_binding_hint(frame &ExecutionContext, coordinate &u32, name &Utf16String) Value {
+fn (mut vm VM) checked_binding_hint_value(frame &ExecutionContext, coordinate &u32, name &Utf16String) Value {
 	hint := unsafe { *coordinate }
 	if hint == no_binding_hint { return js_special_empty_value() }
 	binding := vm.hinted_binding_slot[ExecutionContext](frame.lexical_environment, hint, name)
 	if binding == unsafe { nil } || !binding.initialized || binding.value.is_special_empty_value() {
 		return js_special_empty_value()
 	}
-	if mut tier := vm.native_tier {
-		if tier.diagnostics {
-			tier.activity.compact_reference_reads++
-			tier.activity.interpreted_binding_hint_hits++
-		}
-	}
 	return binding.value
 }
 
-// The interpreter already has the live frame and instruction index. A bound
-// lexical slot cannot run user code, so its successful read stays in the loop.
 @[inline]
-fn (mut vm VM) inline_interpreted_binding_hint(frame &ExecutionContext, executable &Executable, identifier u32, pc u32) Value {
-	name := unsafe { &Utf16String(executable.identifier_table.data) + identifier }
-	value := vm.interpreted_binding_hint(frame, executable.binding_hint(pc), name)
+fn (mut vm VM) interpreted_binding_hint(frame &ExecutionContext, coordinate &u32, name &Utf16String) Value {
+	value := vm.checked_binding_hint_value(frame, coordinate, name)
 	if !value.is_special_empty_value() {
 		if mut tier := vm.native_tier {
-			if tier.diagnostics { tier.activity.inline_interpreted_binding_hint_hits++ }
+			if tier.diagnostics {
+				tier.activity.compact_reference_reads++
+				tier.activity.interpreted_binding_hint_hits++
+			}
+		}
+	}
+	return value
+}
+
+const cache_binding_activity = os.getenv('VOX_LIBJS_CACHE_BINDING_ACTIVITY') != '0'
+
+// Checking the lexical slot cannot run user code. All three counters
+// belong to the same frame, including when diagnostics are disabled.
+@[inline]
+fn (mut vm VM) inline_interpreted_binding_hint(frame &ExecutionContext, executable &Executable, identifier u32, pc u32, frame_activity &NativeCodeActivity) Value {
+	name := unsafe { &Utf16String(executable.identifier_table.data) + identifier }
+	coordinate := executable.binding_hint(pc)
+	if !cache_binding_activity {
+		value := vm.interpreted_binding_hint(frame, coordinate, name)
+		if !value.is_special_empty_value() {
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.inline_interpreted_binding_hint_hits++ }
+			}
+		}
+		return value
+	}
+	value := vm.checked_binding_hint_value(frame, coordinate, name)
+	if !value.is_special_empty_value() {
+		mut activity := vm.dispatch_activity(frame_activity)
+		if activity != unsafe { nil } {
+			activity.compact_reference_reads++
+			activity.interpreted_binding_hint_hits++
+			activity.inline_interpreted_binding_hint_hits++
 		}
 	}
 	return value

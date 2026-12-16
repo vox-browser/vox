@@ -7,6 +7,10 @@
 module platform
 
 import math
+import os
+
+const linear_shaping_fonts = os.getenv('VOX_LINEAR_SHAPING_FONTS') == '1'
+const shaping_slot_diagnostics = os.getenv('VOX_SHAPING_SLOT_DIAGNOSTICS') == '1'
 
 const single_ascii_shape_cache_size = 128
 const max_shape_cache_fonts = 64
@@ -95,13 +99,30 @@ fn new_font_shape_cache(font_key string, tick u64) FontShapeCache {
 struct ShapingCache {
 mut:
 	fonts []FontShapeCache
+	recent_font_index int
+	recent_font_hits u64
 	tick  u64
 	storage &Arena = unsafe { nil }
 }
 
-fn (cache &ShapingCache) font_index(font_key string) int {
+fn (mut cache ShapingCache) font_index(font_key string) int {
+	// Consecutive runs often share a font. Keep only a slot number, never
+	// key bytes from the caller or a pointer into the resettable arena.
+	// Deleting an older font can shift the slot to a different key.
+	recent := cache.recent_font_index
+	if !linear_shaping_fonts && recent > 0 && recent < cache.fonts.len
+		&& cache.fonts[recent].font_key == font_key {
+		if shaping_slot_diagnostics {
+			cache.recent_font_hits++
+			if cache.recent_font_hits % 1000 == 0 {
+				eprintln('Vox shaping font slot hits=${cache.recent_font_hits}')
+			}
+		}
+		return recent
+	}
 	for index, font_cache in cache.fonts {
 		if font_cache.font_key == font_key {
+			cache.recent_font_index = index
 			return index
 		}
 	}
@@ -263,6 +284,7 @@ fn (mut cache ShapingCache) font_index_for_store(font_key string) int {
 		}
 		cache.fonts << new_font_shape_cache(font_key.clone(), cache.tick)
 		font_index = cache.fonts.len - 1
+		cache.recent_font_index = font_index
 	}
 	cache.fonts[font_index].last_used_tick = cache.tick
 	return font_index

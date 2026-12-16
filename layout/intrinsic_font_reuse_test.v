@@ -147,3 +147,37 @@ fn test_intrinsic_sizes_with_unresolved_fonts_retain_original_geometry_until_sel
 	assert calculate_min_content_width(mut state, box) == minimum
 	assert calculate_max_content_width(mut state, box) == maximum
 }
+
+fn test_subtree_font_reuse_requires_live_cascades_and_stable_pass_generation() {
+	mut document := html.parse_document('<!doctype html><div id="box" style="display:flow-root;font:16px monospace"><span style="font-family:serif">hello</span></div>')
+	defer { document.finalize() }
+	result := run_document_layout(document, 400, 200) or { panic('layout') }
+	prepare_intrinsic_epoch_fonts(result.root)
+	box := intrinsic_epoch_layout_node(result.root, 'box')?
+	styled := box.as_node_with_style()?
+	mut computer := css.css_style_computer_for(document).font_computer()
+	mut next := LayoutState.new()
+	computer.did_load_font('UnrelatedSubtreeFamily')
+	next.subtree_font_generation_ = computer.environment_generation()
+	assert next.subtree_font_generation_ != result.state.committed_pass_.font_generation
+	assert subtree_fonts_match(next, result.state, box)
+	mut measurement := next.new_measurement_for_subtree(styled)
+	defer { measurement.release_measurement() }
+	assert subtree_fonts_match(measurement, result.state, box)
+	computer.did_load_font('DuringLayout')
+	assert !subtree_fonts_match(next, result.state, box)
+	assert !subtree_fonts_match(measurement, result.state, box)
+	computer.clear_computed_font_cache('serif')
+	prepare_intrinsic_epoch_fonts(result.root)
+	next.subtree_font_generation_ = computer.environment_generation()
+	assert !subtree_fonts_match(next, result.state, box)
+}
+
+fn test_font_change_never_relaxes_incremental_or_viewport_checks() {
+	before := CommittedLayoutPass{ viewport_width: 400, font_generation: 1 }
+	after := CommittedLayoutPass{ ...before, font_generation: 2 }
+	assert !committed_layout_environment_matches(before, after)
+	assert subtree_environment_matches(before, after)
+	assert !subtree_environment_matches(before, CommittedLayoutPass{ ...after, viewport_width: 500 })
+	assert !subtree_environment_matches(before, CommittedLayoutPass{ ...after, style_environment: 1 })
+}

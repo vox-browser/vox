@@ -147,6 +147,38 @@ static void check_overlapping_rgba_pixels(void)
     }
 }
 
+static void check_sparse_mask_rows(void)
+{
+    enum { width = 1265, height = 480, pitch = width * 4, bytes = pitch * height };
+    uint8_t *pixels = malloc(bytes), *expected = malloc(bytes);
+    assert(pixels && expected);
+    memset(pixels, 0, bytes);
+    assert(native_svg_mask_rows_to_convert(pixels, pitch, height) <= 1);
+    // A single set bit in any SIMD lane must retain the entire block.
+    for (size_t j = 0; j < 4096; ++j) {
+        pixels[bytes - 4096 + j] = 1u << (j % 8);
+        assert(native_svg_mask_rows_to_convert(pixels, pitch, height) == height);
+        pixels[bytes - 4096 + j] = 0;
+    }
+    const size_t ends[] = {0, 1, pitch * 41, bytes - 4096, bytes - 4095, bytes};
+    for (int luminance = 0; luminance <= 1; ++luminance) {
+        for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); ++i) {
+            memset(pixels, 0, bytes);
+            for (size_t j = 0; j < ends[i]; ++j) pixels[j] = (uint8_t)(1 + j % 251);
+            size_t rows = native_svg_mask_rows_to_convert(pixels, pitch, height);
+            assert(rows * pitch >= ends[i] && rows <= height);
+            if (ends[i] == pitch * 41) assert(rows <= 42);
+            native_convert_svg_mask_pixels(pixels, pitch, expected, pitch, width, height,
+                1, luminance);
+            native_convert_rgba_svg_mask_pixels(pixels, pitch, pixels, pitch, width, height,
+                luminance);
+            assert(memcmp(pixels, expected, bytes) == 0);
+        }
+    }
+    free(expected);
+    free(pixels);
+}
+
 int main(void)
 {
     const size_t widths[] = {0, 1, 2, 7, 15, 16, 17, 31, 32, 33, 63, 65, 257, 1476, 1492};
@@ -167,6 +199,7 @@ int main(void)
     }
     native_convert_svg_mask_pixels(NULL, 0, NULL, 0, 0, 12, 1, 1);
     native_convert_svg_mask_pixels(NULL, 0, NULL, 0, 12, 0, 1, 1);
+    check_sparse_mask_rows();
     check_all_colors();
     check_overlapping_rgba_rows();
     check_overlapping_rgba_pixels();

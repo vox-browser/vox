@@ -54,9 +54,20 @@ pub const string_to_atom_cache_size = 2
 const fuse_short_ascii_fly_scan = os.getenv('VOX_LIBJS_FUSE_SHORT_ASCII_FLY_SCAN') != '0'
 const append_short_string_tails = os.getenv('VOX_LIBJS_APPEND_SHORT_STRING_TAILS') != '0'
 
+const direct_utf16_storage = os.getenv('VOX_LIBJS_DIRECT_UTF16_STORAGE') != '0'
+const trace_utf16_storage = os.getenv('VOX_LIBJS_TRACE_UTF16_STORAGE') == '1'
+
 pub fn utf16_string(text string) Utf16String {
-	// utf16() returns new storage; it needs no further copy.
-	return Utf16String.from_units(utf16(text))
+	if !direct_utf16_storage { return Utf16String.from_units(utf16(text)) }
+	if text.len == 0 { return Utf16String{} }
+	// The immutable string needs only the units, without a growable array
+	// header. Keep the writable view local until decoding has finished.
+	buffer := Utf16String{units: alloc_utf16_units(text.len), count: text.len}
+	mut units := buffer.as_slice()
+	count := decode_utf16_into(text, mut units)
+	if count < 0 { return Utf16String.from_units(utf16_from_runes(text)) }
+	if trace_utf16_storage { report_direct_utf16_storage() }
+	return Utf16String{units: buffer.units, count: count}
 }
 
 fn has_short_ascii_storage(text Utf16String) bool {

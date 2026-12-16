@@ -34,7 +34,7 @@ fn paint_subtree_refresh_node_is_eligible(result &DocumentLayoutResult, node &No
 	key := u64(voidptr(node))
 	slot := result.box_index.last[key] or { return false }
 	// Continuations and fragments have several boxes for one node.
-	first := result.box_index.first[key] or { return false }
+	first := result.first_transport_box(key) or { return false }
 	if voidptr(first) != voidptr(slot) || voidptr(slot) == voidptr(&result.paint_tree) {
 		return false
 	}

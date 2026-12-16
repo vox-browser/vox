@@ -45,6 +45,17 @@ fn test_retained_block_lines_stay_shared_across_replays_until_mutation() {
 	cache := initial.state.block_layouts_[u64(voidptr(root))] or { panic('missing cache') }
 	mut changed := document.get_element_by_id('changed')?
 	for contents in ['<p>First</p>', '<p>Second<br>line</p>'] {
+		// Incremental subtree replay borrows the committed lines. Save
+		// their addresses before the old layout state can be released.
+		previous := document_layout_result(document)?
+		mut committed := map[u32]voidptr{}
+		mut fragments := map[u32]voidptr{}
+		for entry in cache.values {
+			if entry.values.line_boxes.len == 0 { continue }
+			used := previous.state.try_get(entry.node)?
+			committed[entry.node.layout_index()] = used.line_boxes.data
+			fragments[entry.node.layout_index()] = used.line_boxes[0].fragments_.data
+		}
 		changed.set_inner_html(contents)!
 		document.update_layout(.debugging)
 		current := document_layout_result(document)?
@@ -53,8 +64,14 @@ fn test_retained_block_lines_stay_shared_across_replays_until_mutation() {
 		for entry in cache.values {
 			if entry.values.line_boxes.len == 0 { continue }
 			read := current.state.try_get(entry.node)?
-			assert read.line_boxes.data == entry.values.line_boxes.data
-			assert read.line_boxes[0].fragments_.data == entry.values.line_boxes[0].fragments_.data
+			assert read.line_boxes_are_shared_
+			if !disable_incremental_layout {
+				assert read.line_boxes.data == committed[entry.node.layout_index()]
+				assert read.line_boxes[0].fragments_.data == fragments[entry.node.layout_index()]
+			} else {
+				assert read.line_boxes.data == entry.values.line_boxes.data
+				assert read.line_boxes[0].fragments_.data == entry.values.line_boxes[0].fragments_.data
+			}
 			shared_count++
 		}
 		assert shared_count > 0

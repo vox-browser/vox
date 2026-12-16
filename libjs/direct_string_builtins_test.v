@@ -37,3 +37,27 @@ fn test_direct_string_builtins_match_the_native_functions() {
 		assert direct_string_builtin_calls_for_test > 8
 	}
 }
+
+fn test_direct_includes_only_handles_primitive_strings_without_position() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	direct_string_builtin_calls_for_test = 0
+	result := direct_string_builtins_run(mut vm, '
+		var out = ["a:b".includes(":"), "ab".includes(":"), "".includes(""),
+			"\\ud83d\\ude00".includes("\\ude00"), "abc".includes("a", 1)];
+		var needle = {
+			get [Symbol.match]() { out.push("match"); return false; },
+			toString() { out.push("needle"); return "a"; }
+		};
+		out.push("abc".includes(needle));
+		out.push(String.prototype.includes.call({toString() { out.push("text"); return "abc"; }}, "b"));
+		try { "abc".includes(/b/); } catch (e) { out.push(e.name); }
+		String.prototype.includes = function() { return "patched"; };
+		out.push("abc".includes("c"));
+		out.join(",")
+	')!.str()
+	assert result == '"true,false,true,true,false,match,needle,true,text,true,TypeError,patched"', result
+	enabled := os.getenv('VOX_LIBJS_DIRECT_STRING_BUILTINS') != '0'
+		&& os.getenv('VOX_LIBJS_DIRECT_STRING_INCLUDES') == '1'
+	assert direct_string_builtin_calls_for_test == if enabled { 4 } else { 0 }
+}

@@ -1,13 +1,26 @@
 #pragma once
 #include <windows.h>
 #include <commctrl.h>
+#include "../platform/native_state.h"
 
 // Sokol owns one top-level HWND. Keep its styles and window procedure so
 // Windows still manages the system menu, resizing, snapping and taskbar.
 static RECT vox_drag_region;
 
+// Sokol dispatches synchronously and only forwards the physical scan code.
+// Retain the layout-dependent virtual key for the duration of that dispatch.
+VOX_NATIVE_STATE WPARAM vox_frame_key;
+static unsigned vox_current_virtual_key(void) { return (unsigned)vox_frame_key; }
+
 static LRESULT CALLBACK vox_frame_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                                        UINT_PTR id, DWORD_PTR data) {
+    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+        WPARAM previous = vox_frame_key;
+        vox_frame_key = wp;
+        LRESULT result = DefSubclassProc(hwnd, msg, wp, lp);
+        vox_frame_key = previous;
+        return result;
+    }
     if (msg == WM_NCDESTROY)
         RemoveWindowSubclass(hwnd, vox_frame_proc, id);
     if (msg == WM_GETMINMAXINFO) {

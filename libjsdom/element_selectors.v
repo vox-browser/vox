@@ -12,6 +12,11 @@ fn (mut host Host) install_element_selectors() {
 		host.method_attributes(mut prototype, name, 1, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			native := host.element(mut vm)!
 			if vm.argument_count() == 0 { return vm.throw_error(.type_error, name + ' requires selectors') }
+			if name == 'matches' {
+				if matched := short_tag_query(vm.argument(0), native.as_node(), true) {
+					return libjs.Value.from_bool(matched)
+				}
+			}
 			persistent := platform.enter_persistent()
 			defer { platform.leave_persistent(persistent) }
 			selectors := vm.argument(0).to_primitive_string(mut vm)!.str()

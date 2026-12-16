@@ -2,6 +2,7 @@ module css
 
 
 import dom
+import os
 import processmetrics
 import platform
 
@@ -710,6 +711,7 @@ pub fn (scope &StyleScope) build_rule_cache_if_needed() {
 		return
 	}
 	mut mutable_scope := unsafe { &StyleScope(scope) }
+	mutable_scope.sheet_class_index_ = none
 	mutable_scope.build_rule_cache()
 }
 
@@ -847,6 +849,23 @@ fn style_scope_namespace_filter_for_rule(selector Selector, sheet &CSSStyleSheet
 	return default_namespace
 }
 
+const full_selector_insights = os.getenv('VOX_FULL_SELECTOR_INSIGHTS') == '1'
+const trace_plain_selectors = os.getenv('VOX_TRACE_PLAIN_SELECTORS') == '1'
+
+// These selectors cannot contribute attribute dependencies, nested selector
+// arguments, pseudo-class buckets or a pseudo-element target. Check ancestors
+// too, since their state can affect matching even with a plain subject.
+fn plain_rule_selector(selector Selector) bool {
+	compounds := selector.compound_selectors()
+	if compounds.len == 0 { return false }
+	for compound in compounds {
+		for simple in compound.simple_selectors {
+			if simple.type_ !in [.universal, .tag_name, .id, .class] { return false }
+		}
+	}
+	return true
+}
+
 fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 	mut context := unsafe { &RuleCacheBuildContext(raw_context) }
 	mut rule_caches := unsafe { &RuleCaches(context.rule_caches) }
@@ -939,41 +958,45 @@ fn style_scope_cache_rule(raw_context voidptr, rule &CSSRule) {
 		mut contains_root_pseudo_class := false
 		mut pseudo_element := ?PseudoElement(none)
 
-		StyleScope.collect_selector_insights(selector, mut mutable_insights)
+		if !full_selector_insights && plain_rule_selector(selector) {
+			if trace_plain_selectors { eprintln('Vox rule cache: plain selector') }
+		} else {
+			StyleScope.collect_selector_insights(selector, mut mutable_insights)
 
-		compound_selectors := selector.compound_selectors()
-		if compound_selectors.len != 0 {
-			last_compound_selector := compound_selectors[compound_selectors.len - 1]
-			for simple_selector in last_compound_selector.simple_selectors {
-				if !matching_rule.contains_pseudo_element {
-					if simple_selector.type_ == .pseudo_element {
-						matching_rule.contains_pseudo_element = true
-						// FIXME: This wrongly assumes there is only one pseudo-element per selector.
-						pseudo_element = simple_selector.pseudo_element().type_
-						matching_rule.slotted = simple_selector.pseudo_element().type_ == .slotted
-						matching_rule.contains_part_pseudo_element = simple_selector.pseudo_element().type_ == .part
+			compound_selectors := selector.compound_selectors()
+			if compound_selectors.len != 0 {
+				last_compound_selector := compound_selectors[compound_selectors.len - 1]
+				for simple_selector in last_compound_selector.simple_selectors {
+					if !matching_rule.contains_pseudo_element {
+						if simple_selector.type_ == .pseudo_element {
+							matching_rule.contains_pseudo_element = true
+							// FIXME: This wrongly assumes there is only one pseudo-element per selector.
+							pseudo_element = simple_selector.pseudo_element().type_
+							matching_rule.slotted = simple_selector.pseudo_element().type_ == .slotted
+							matching_rule.contains_part_pseudo_element = simple_selector.pseudo_element().type_ == .part
+						}
 					}
-				}
-				if !contains_root_pseudo_class {
-					if simple_selector.type_ == .pseudo_class && simple_selector.pseudo_class().type_ == .root {
-						contains_root_pseudo_class = true
+					if !contains_root_pseudo_class {
+						if simple_selector.type_ == .pseudo_class && simple_selector.pseudo_class().type_ == .root {
+							contains_root_pseudo_class = true
+						}
 					}
 				}
 			}
-		}
-		// ::part() can be followed by the pseudo-element actually being
-		// styled. Candidate lookup must index that target, not ::part itself.
-		pseudo_element = if target := selector.target_pseudo_element() { target.type_ } else { none }
-		matching_rule.pseudo_element = pseudo_element
+			// ::part() can be followed by the pseudo-element actually being
+			// styled. Candidate lookup must index that target, not ::part itself.
+			pseudo_element = if target := selector.target_pseudo_element() { target.type_ } else { none }
+			matching_rule.pseudo_element = pseudo_element
 
-		for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
-			if !selector.contains_pseudo_class(pseudo_class) { continue }
-			mut pseudo_class_cache := scope.pseudo_class_rule_cache[pseudo_class] or {
-				continue
+			for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
+				if !selector.contains_pseudo_class(pseudo_class) { continue }
+				mut pseudo_class_cache := scope.pseudo_class_rule_cache[pseudo_class] or {
+					continue
+				}
+				// Pseudo-class lookups ignore pseudo-element buckets.
+				pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
+				pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
 			}
-			// Pseudo-class lookups ignore pseudo-element buckets.
-			pseudo_class_cache.fold_id_and_class_name_case = fold_id_and_class_name_case
-			pseudo_class_cache.add_rule(matching_rule, none, contains_root_pseudo_class)
 		}
 
 		rule_cache.add_rule(matching_rule, pseudo_element, contains_root_pseudo_class)
@@ -2553,15 +2576,26 @@ fn style_scope_elements_equal(left &dom.Element, right &dom.Element) bool {
 	return voidptr(left) == voidptr(right)
 }
 
+const eager_scope_has_cache = os.getenv('VOX_EAGER_SCOPE_HAS_CACHE') == '1'
+const trace_scope_has_cache = os.getenv('VOX_TRACE_SCOPE_HAS_CACHE') == '1'
+
 fn style_scope_selector_list_matches_element(selectors SelectorList, element &dom.Element, subject &dom.Element, sheet ?&CSSStyleSheet, shadow_host ?&dom.Element, rule_root ?&dom.ShadowRoot, scope_root ?&dom.Element) bool {
 	mut mutable_sheet := ?&CSSStyleSheet(none)
 	if style_sheet := sheet {
 		mutable_sheet = unsafe { &CSSStyleSheet(style_sheet) }
 	}
 	mut context := MatchContext{
+		// This context lives for one candidate ancestor. matches_has_pseudo_class
+		// creates its cache on first use, including inside nested selectors.
+		has_result_cache: if eager_scope_has_cache { &HasResultCache{} } else { unsafe { nil } }
 		style_sheet_for_rule: mutable_sheet
 		subject: unsafe { &dom.Element(subject) }
 		collect_per_element_selector_involvement_metadata: true
+	}
+	defer {
+		if trace_scope_has_cache {
+			eprintln('Vox scope candidate: has_cache=${context.has_result_cache != unsafe { nil }}')
+		}
 	}
 	if root := rule_root {
 		context.rule_shadow_root = unsafe { &dom.ShadowRoot(root) }
@@ -2602,6 +2636,22 @@ fn style_scope_implicit_root(target &dom.Element, sheet ?&CSSStyleSheet, rule_ro
 	return none
 }
 
+const retain_scope_class_walk = os.getenv('VOX_RETAIN_SCOPE_CLASS_WALK') == '1'
+const trace_scope_class_walk = os.getenv('VOX_TRACE_SCOPE_CLASS_WALK') == '1'
+
+// Only a lone positive class can bypass the walk here. More complex
+// boundaries may record selector dependencies even when they don't match.
+// The document history is conservative on removal and when saturated.
+fn scope_class_definitely_absent(selectors SelectorList, target &dom.Element) bool {
+	if selectors.selectors.len != 1 { return false }
+	compounds := selectors.selectors[0].compound_selectors()
+	if compounds.len != 1 || compounds[0].combinator != .no_combinator { return false }
+	simple := compounds[0].simple_selectors
+	if simple.len != 1 || simple[0].type_ != .class { return false }
+	document := target.document()
+	return document != unsafe { nil } && !document.may_have_element_class(simple[0].name().name)
+}
+
 fn style_scope_find_root(scope_rule &CSSRule, target &dom.Element, sheet ?&CSSStyleSheet, shadow_host ?&dom.Element, rule_root ?&dom.ShadowRoot) ?&dom.Element {
 	scope_style_sheet := if descriptor_sheet := scope_rule.parent_style_sheet {
 		?&CSSStyleSheet(descriptor_sheet)
@@ -2631,6 +2681,11 @@ fn style_scope_find_root(scope_rule &CSSRule, target &dom.Element, sheet ?&CSSSt
 			return none
 		}
 		return root
+	}
+	if !retain_scope_class_walk && shadow_host == none && rule_root == none
+		&& scope_class_definitely_absent(start_selectors, target) {
+		if trace_scope_class_walk { eprintln('Vox scope: absent root class') }
+		return none
 	}
 	mut candidate := ?&dom.Element(target)
 	for {
