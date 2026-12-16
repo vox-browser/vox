@@ -1,9 +1,14 @@
 import unittest
+from pathlib import Path
 
-from generate_css_compat_metadata import block_end, merge_keywords, merge_properties
+from generate_css_compat_metadata import block_end, merge_keywords, merge_properties, rebuild_property_lookup
 
 
 class CompatibilityMetadataTest(unittest.TestCase):
+    def test_checked_in_dispatch_includes_compatibility_properties(self):
+        source = (Path(__file__).resolve().parents[1] / 'css/property_calculation_metadata.v').read_text()
+        self.assertEqual(rebuild_property_lookup(source), source)
+
     def test_v_block_scanner_ignores_quoted_and_commented_braces(self):
         source = "{ '}' /* } */ { x } // }\n } tail"
         self.assertEqual(source[block_end(source, 0):], ' tail')
@@ -56,6 +61,10 @@ pub fn property_initial_value_string(property_id PropertyID) string {
         self.assertIn(".legacy { 'preserve me' }", result['calculation'])
         self.assertNotIn('stale upstream value', result['calculation'])
         self.assertIn(".font_synthesis_style { 'auto' }", result['calculation'])
+        self.assertIn('match name.len {', result['calculation'])
+        self.assertIn('value = PropertyID.font_synthesis_style', result['calculation'])
+        self.assertIn('value = PropertyID.legacy', result['calculation'])
+        self.assertNotIn('if name ==', result['calculation'])
         self.assertIn('.translated_extension', result['shorthand'])
         self.assertEqual(result['shorthand'].count('.font_synthesis_style'), 2)
         self.assertEqual(merge_properties(result, generated, definitions), result)

@@ -131,3 +131,27 @@ fn test_svg_natural_dimensions_resolve_font_relative_and_absolute_lengths() {
 	assert width.to_double() == 40
 	assert height.to_double() == 17
 }
+
+fn test_ordinary_box_rechecks_natural_and_auto_ratio_sources() {
+	document := dom.Document.create(dom.url_about_blank())
+	mut box := Box.new(document, none, css.ComputedProperties.new())
+	assert box.preferred_aspect_ratio() == none
+	box.natural_size_ = css.SizeWithAspectRatio{ aspect_ratio: CSSPixelFraction.new(CSSPixels.new(3), CSSPixels.new(2)) }
+	assert box.preferred_aspect_ratio()?.numerator().to_double() == 3
+	box.has_auto_content_box_size_ = true
+	box.auto_content_box_size_ = css.SizeWithAspectRatio{ aspect_ratio: CSSPixelFraction.new(CSSPixels.new(5), CSSPixels.new(4)) }
+	assert box.preferred_aspect_ratio()?.numerator().to_double() == 5
+	box.has_auto_content_box_size_ = false
+	box.natural_size_ = css.SizeWithAspectRatio{}
+	assert box.preferred_aspect_ratio() == none
+}
+
+fn test_ordinary_box_keeps_specified_auto_ratio_fallback() {
+	document := dom.Document.create(dom.url_about_blank())
+	mut element := document.create_element('div') or { panic(err) }
+	element.set_attribute_value('style', 'aspect-ratio:auto 3/2')
+	style := css.css_style_computer_for(document).compute_style(dom.AbstractElement.new(element, none))
+	box := Box.new(document, element.as_node(), style)
+	ratio := box.preferred_aspect_ratio() or { panic('missing specified ratio') }
+	assert CSSPixels.new(120).divided_by_fraction(ratio).to_double() == 80
+}

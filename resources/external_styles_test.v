@@ -171,3 +171,20 @@ fn test_parser_stylesheet_link_discovery_observes_attributes_and_tree_order() {
 	body_node.append_child(fragment_node)!
 	assert discovery.links_in(document).map(it.get_attribute_value('id')) == ['first', 'inserted']
 }
+
+fn test_completion_resolves_the_live_preferred_set_only_for_titled_sheets() {
+	mut document := external_styles_test_document('<!doctype html><head>' +
+		'<style id="theme" title="Night"></style>' +
+		'<link id="sheet" rel="alternate stylesheet" title="Night" href="dark.css"></head>')
+	defer { document.finalize() }
+	mut theme := document.get_element_by_id('theme') or { panic('theme') }
+	mut sheet := document.get_element_by_id('sheet') or { panic('sheet') }
+	assert link_stylesheet_applies(sheet, none)
+	theme.set_attribute_value('title', 'Day')
+	assert !link_stylesheet_applies(sheet, none)
+	assert link_stylesheet_applies(sheet, 'Night')
+	sheet.remove_attribute('title')
+	assert !link_stylesheet_applies(sheet, none)
+	sheet.set_attribute_value('rel', 'stylesheet')
+	assert link_stylesheet_applies(sheet, none)
+}

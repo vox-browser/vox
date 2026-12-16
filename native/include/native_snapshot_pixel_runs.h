@@ -28,7 +28,19 @@ constexpr Code literal(unsigned symbol)
         : symbol <= 279 ? Code{reverse(symbol - 256, 7), 7}
         : Code{reverse(0xc0 + symbol - 280, 8), 8};
 }
-constexpr std::array<Code, 259> match_codes()
+// Opaque RGBA literals contain a 255 alpha byte in every pixel. Use a
+// precomputed dynamic DEFLATE tree with short codes for 255 and 0. The
+// remaining 68 eight-bit and 216 nine-bit codes fill the tree exactly.
+constexpr Code pixel_literal(unsigned symbol)
+{
+    if (symbol == 255) return {0, 2};
+    if (symbol == 0) return {reverse(4, 4), 4};
+    if (symbol <= 38) return {reverse(80 + symbol - 1, 8), 8};
+    if (symbol >= 256) return {reverse(118 + symbol - 256, 8), 8};
+    return {reverse(296 + symbol - 39, 9), 9};
+}
+
+constexpr std::array<Code, 259> match_codes(bool pixel)
 {
     constexpr unsigned bases[] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
     constexpr unsigned extra[] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
@@ -36,27 +48,28 @@ constexpr std::array<Code, 259> match_codes()
     for (unsigned length = 3; length <= 258; ++length) {
         unsigned index = 28;
         if (length != 258) { index = 0; while (index < 27 && length >= bases[index + 1]) ++index; }
-        auto code = literal(257 + index);
+        auto code = pixel ? pixel_literal(257 + index) : literal(257 + index);
         code.bits |= (length - bases[index]) << code.length;
         code.length += extra[index];
-        code.bits |= 24u << code.length; // reversed fixed distance code 3: distance four
-        code.length += 5;
+        // Distance four is symbol 3, the only distance we emit.
+        code.bits |= (pixel ? 1u : 24u) << code.length;
+        code.length += pixel ? 1 : 5;
         result[length] = code;
     }
     return result;
 }
-constexpr auto matches = match_codes();
-constexpr std::array<Code, 257> literal_codes()
+
+constexpr std::array<Code, 257> literal_codes(bool pixel)
 {
     std::array<Code, 257> result {};
-    for (unsigned i = 0; i < result.size(); ++i) result[i] = literal(i);
+    for (unsigned i = 0; i < result.size(); ++i) result[i] = pixel ? pixel_literal(i) : literal(i);
     return result;
 }
-constexpr auto literals = literal_codes();
+
 
 // Two literal codes for each little-endian byte pair: code bits in the low 24
 // bits and their combined length (at most 18) in the high byte.
-constexpr std::array<uint32_t, 65536> pair_codes_table()
+constexpr std::array<uint32_t, 65536> pair_codes_table(std::array<Code, 257> const& literals)
 {
     std::array<uint32_t, 65536> result {};
     for (unsigned pair = 0; pair < result.size(); ++pair) {
@@ -66,7 +79,14 @@ constexpr std::array<uint32_t, 65536> pair_codes_table()
     }
     return result;
 }
-constexpr auto pair_codes = pair_codes_table();
+struct Codes {
+    std::array<Code, 257> literals;
+    std::array<Code, 259> matches;
+    std::array<uint32_t, 65536> pairs;
+    bool pixel;
+};
+constexpr Codes fixed_codes {literal_codes(false), match_codes(false), pair_codes_table(literal_codes(false)), false};
+constexpr Codes pixel_codes {literal_codes(true), match_codes(true), pair_codes_table(literal_codes(true)), true};
 
 // LSB-first bit writer. While eight bytes of space remain it stores the whole
 // accumulator and commits only its complete bytes; near the end it commits
@@ -111,6 +131,26 @@ struct Writer {
         return true;
     }
 };
+
+// Final dynamic block with 286 literal/length symbols and four distance
+// symbols. Describe the lengths directly, without repeat codes. In the
+// code-length alphabet 8 and 9 take two bits, 0, 1, 2 and 4 take three.
+inline void write_pixel_header(Writer& writer)
+{
+    writer.put(5, 3);
+    writer.put(29, 5);
+    writer.put(3, 5);
+    writer.put(14, 4);
+    constexpr unsigned order[] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1};
+    constexpr Code lengths[19] = {
+        {1,3}, {5,3}, {3,3}, {}, {7,3}, {}, {}, {}, {0,2}, {2,2}
+    };
+    for (unsigned symbol : order) writer.put(lengths[symbol].length, 3);
+    for (unsigned symbol = 0; symbol < 286; ++symbol)
+        writer.put(lengths[pixel_literal(symbol).length]);
+    // Two one-bit distance codes for symbols 0 and 3.
+    for (unsigned length : {1, 0, 0, 1}) writer.put(lengths[length]);
+}
 
 // Count the bytes from `bytes` that equal the byte four positions earlier,
 // stopping at the first difference or after `available` bytes. The caller
@@ -212,7 +252,7 @@ struct RowSource {
 // four): extend it through refills and write its matches and leftover bytes.
 template<typename Source>
 [[gnu::always_inline]] inline size_t encode_run(Source& source, Writer& writer, size_t size, size_t position,
-    uint8_t const*& stream, size_t& loaded, bool wide_runs)
+    uint8_t const*& stream, size_t& loaded, bool wide_runs, Codes const& codes)
 {
     size_t start = position;
     for (;;) {
@@ -226,11 +266,11 @@ template<typename Source>
     size_t remaining = position - start;
     while (remaining >= 3) {
         unsigned length = remaining > 258 ? 258 : unsigned(remaining);
-        writer.put(matches[length]);
+        writer.put(codes.matches[length]);
         if (!writer.good) return position;
         remaining -= length;
     }
-    for (size_t byte = position - remaining; byte < position; ++byte) writer.put(literals[stream[byte]]);
+    for (size_t byte = position - remaining; byte < position; ++byte) writer.put(codes.literals[stream[byte]]);
     return position;
 }
 
@@ -238,9 +278,9 @@ template<typename Source>
 // together. A match starting inside this quartet may be missed; the
 // output-size ceiling still declines a poorly compressed stream.
 // `bytes` holds the four input bytes, the first in its low byte.
-[[gnu::always_inline]] inline void put_quad(Writer& writer, uint32_t bytes)
+[[gnu::always_inline]] inline void put_quad(Writer& writer, Codes const& codes, uint32_t bytes)
 {
-    uint32_t low = pair_codes[bytes & 0xffff], high = pair_codes[bytes >> 16];
+    uint32_t low = codes.pairs[bytes & 0xffff], high = codes.pairs[bytes >> 16];
     writer.put((low & 0xffffff) | (uint64_t(high & 0xffffff) << (low >> 24)), (low >> 24) + (high >> 24));
 }
 
@@ -255,18 +295,20 @@ template<typename Source>
 // needs no bounds checks; a run may still extend through later refills. The
 // last bytes of the stream take the checked loop.
 template<bool Quad, typename Source>
-inline size_t encode_stream(Source& source, size_t size, uint8_t* output, size_t limit, bool wide_runs)
+inline size_t encode_stream(Source& source, size_t size, uint8_t* output, size_t limit, bool wide_runs, Codes const& codes)
 {
     output[0] = 0x78; output[1] = 0x01;
     Writer writer {output + 2, limit - 6};
-    writer.put({3, 3}); // final block, fixed Huffman codes
+    if (codes.pixel) write_pixel_header(writer);
+    else writer.put({3, 3}); // final block, fixed Huffman codes
+    if (!writer.good) return 0;
     uint8_t const* stream = source.stream();
     size_t loaded = source.loaded(size);
     size_t position = 0;
     // No run can start in the first four bytes. Four single literals have the
     // same codes as a quad.
     if (size >= 4) {
-        put_quad(writer, quad_at(stream));
+        put_quad(writer, codes, quad_at(stream));
         position = 4;
     }
     for (;;) {
@@ -278,17 +320,17 @@ inline size_t encode_stream(Source& source, size_t size, uint8_t* output, size_t
             std::memcpy(&current, input, 4);
             std::memcpy(&previous, input - 4, 4);
             if (current == previous) {
-                position = encode_run(source, writer, size, position, stream, loaded, wide_runs);
+                position = encode_run(source, writer, size, position, stream, loaded, wide_runs, codes);
                 safe = loaded == size ? (size >= 8 ? size - 8 : 0) : loaded - 8;
             } else if (Quad) {
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-                put_quad(writer, current);
+                put_quad(writer, codes, current);
 #else
-                put_quad(writer, quad_at(input));
+                put_quad(writer, codes, quad_at(input));
 #endif
                 position += 4;
             } else {
-                writer.put(literals[input[0]]);
+                writer.put(codes.literals[input[0]]);
                 ++position;
             }
         }
@@ -301,16 +343,16 @@ inline size_t encode_stream(Source& source, size_t size, uint8_t* output, size_t
         if (!writer.good) return 0;
         uint8_t const* input = stream + position;
         if (position >= 4 && size - position >= 4 && !std::memcmp(input, input - 4, 4)) {
-            position = encode_run(source, writer, size, position, stream, loaded, wide_runs);
+            position = encode_run(source, writer, size, position, stream, loaded, wide_runs, codes);
         } else if (Quad && size - position >= 4) {
-            put_quad(writer, quad_at(input));
+            put_quad(writer, codes, quad_at(input));
             position += 4;
         } else {
-            writer.put(literals[input[0]]);
+            writer.put(codes.literals[input[0]]);
             ++position;
         }
     }
-    writer.put(literal(256));
+    writer.put(codes.literals[256]);
     if (!writer.finish()) return 0;
     return writer.size + 6;
 }
@@ -320,11 +362,13 @@ inline size_t encode(Source& source, size_t size, uint8_t* output, size_t limit)
 {
     bool const wide_runs = !std::getenv("VOX_DISABLE_WIDE_PIXEL_RUNS");
     bool const quad_literals = !std::getenv("VOX_DISABLE_QUAD_PIXEL_LITERALS");
-    size_t written = quad_literals ? encode_stream<true>(source, size, output, limit, wide_runs)
-        : encode_stream<false>(source, size, output, limit, wide_runs);
+    // On small inputs the extra tree header can cost more than it saves.
+    auto const& codes = size >= 65536 && !std::getenv("VOX_FIXED_PIXEL_CODES") ? pixel_codes : fixed_codes;
+    size_t written = quad_literals ? encode_stream<true>(source, size, output, limit, wide_runs, codes)
+        : encode_stream<false>(source, size, output, limit, wide_runs, codes);
     if (written && std::getenv("VOX_QUAD_PIXEL_LITERAL_DIAGNOSTICS"))
-        std::fprintf(stderr, "VOX_PIXEL_RUN_CODEC quad_literals=%d input=%zu output=%zu\n",
-            int(quad_literals && size >= 4), size, written);
+        std::fprintf(stderr, "VOX_PIXEL_RUN_CODEC quad_literals=%d input=%zu output=%zu pixel_codes=%d\n",
+            int(quad_literals && size >= 4), size, written, int(codes.pixel));
     return written;
 }
 

@@ -10,6 +10,12 @@ import os
 import platform
 import math
 
+const retain_pending_font_scopes = os.getenv('VOX_RETAIN_PENDING_FONT_SCOPES') == '1'
+const pending_font_scope_diagnostics = os.getenv('VOX_PENDING_FONT_SCOPE_DIAGNOSTICS') == '1'
+
+const scan_ascii_chunk_fonts = os.getenv('VOX_SCAN_ASCII_CHUNK_FONTS') == '1'
+const ascii_chunk_font_diagnostics = os.getenv('VOX_ASCII_CHUNK_FONT_DIAGNOSTICS') == '1'
+
 const retain_repeated_chunk_ascii_checks = os.getenv('VOX_RETAIN_REPEATED_CHUNK_ASCII_CHECKS') == '1'
 
 // TextNode::Chunk and TextNode::ChunkIterator split rendered text at font,
@@ -70,6 +76,11 @@ mut:
 	last_resort_font       ?&platform.Font
 	selected_font_storage_ &InvisibleFontSelectionStorage = unsafe { nil }
 	retain_selected_fonts_ bool
+	// One-based cascade positions, valid only during synchronous collection.
+	memoize_ascii_fonts_ bool
+	ascii_font_slots_ [128]u8
+	ascii_font_hits_ int
+	pending_scope_skips_ int
 pub mut:
 	current_index            int
 	grapheme_boundary_index  int = 1
@@ -96,6 +107,9 @@ fn text_node_chunk_invisible_font(font &platform.Font) &platform.Font {
 }
 
 fn (mut iterator TextNodeChunkIterator) install_font_cascade(font_cascade &css.FontCascadeList) {
+	if iterator.memoize_ascii_fonts_ {
+		iterator.ascii_font_slots_ = [128]u8{}
+	}
 	iterator.font_cascade_list = font_cascade
 	iterator.font_cascade_fonts = []&platform.Font{cap: font_cascade.fonts.len}
 	iterator.font_cascade_ranges = [][]css.UnicodeRange{cap: font_cascade.fonts.len}
@@ -307,31 +321,45 @@ fn (mut iterator TextNodeChunkIterator) font_for_code_point(code_point u32) &pla
 	if iterator.font_cascade_list == unsafe { nil } && iterator.font_cascade_fonts.len == 0 {
 		return iterator.synthetic_caps_font_for(iterator.font, code_point)
 	}
+	// Cache only the matching loaded font. Pending face visibility must
+	// still be resolved for this character, even on a hit.
+	memoize := iterator.memoize_ascii_fonts_ && code_point < 128
+	slot := if memoize { iterator.ascii_font_slots_[code_point] } else { u8(0) }
 	mut selected := iterator.last_resort_font or { iterator.font }
 	mut selected_index := iterator.font_cascade_fonts.len
-	for index, font in iterator.font_cascade_fonts {
-		ranges := iterator.font_cascade_ranges[index]
-		if ranges.len == 0 && font.contains_glyph(code_point) {
-			selected = font
-			selected_index = index
-			break
-		}
-		for range_ in ranges {
-			if range_.start <= code_point && code_point <= range_.end
-				&& font.contains_glyph(code_point) {
+	if slot != 0 {
+		if ascii_chunk_font_diagnostics { iterator.ascii_font_hits_++ }
+		selected_index = int(slot) - 1
+		selected = iterator.font_cascade_fonts[selected_index]
+	} else {
+		for index, font in iterator.font_cascade_fonts {
+			ranges := iterator.font_cascade_ranges[index]
+			if ranges.len == 0 && font.contains_glyph(code_point) {
 				selected = font
 				selected_index = index
 				break
 			}
+			for range_ in ranges {
+				if range_.start <= code_point && code_point <= range_.end
+					&& font.contains_glyph(code_point) {
+					selected = font
+					selected_index = index
+					break
+				}
+			}
+			if selected_index == index {
+				break
+			}
 		}
-		if selected_index == index {
-			break
+		if memoize && selected_index < iterator.font_cascade_fonts.len && selected_index < 255 {
+			iterator.ascii_font_slots_[code_point] = u8(selected_index + 1)
 		}
 	}
-	// An empty pending list cannot load a face or make this fallback invisible.
-	// Keep the full generation check for cascades with pending author faces.
+	// resolve_pending_faces stops at the first entry after the selected
+	// index. In that case no face can load or affect fallback visibility.
 	if iterator.font_cascade_list == unsafe { nil }
-		|| iterator.font_cascade_list.pending_faces.len == 0 {
+		|| iterator.font_cascade_list.pending_faces.len == 0
+		|| (memoize && iterator.font_cascade_list.pending_faces[0].font_index > selected_index) {
 		if selected_index == iterator.font_cascade_fonts.len {
 			if fallback := iterator.system_fallback_font(code_point) {
 				return fallback
@@ -339,23 +367,34 @@ fn (mut iterator TextNodeChunkIterator) font_for_code_point(code_point u32) &pla
 		}
 		return iterator.synthetic_caps_font_for(selected, code_point)
 	}
-	font_computer := css.css_style_computer_for(iterator.text_node.Node.document()).font_computer()
-	font_generation := font_computer.environment_generation()
-	fallback_is_invisible := iterator.fallback_visibility_for_code_point(code_point, selected_index)
-	if font_computer.environment_generation() != font_generation {
-		// A synchronously loaded URL-backed face invalidates the old cascade.
-		// Rebuild it before shaping this code point so the first layout uses the
-		// author font rather than retaining fallback metrics until another pass.
-		mut computed_values := unsafe { &css.ComputedProperties(iterator.text_node.Node.computed_values()) }
-		use_document := iterator.retain_selected_fonts_ && iterator.text_node != unsafe { nil }
-			&& cache_uses_entered_document_storage(iterator.text_node.Node.document())
-		mut retained := if use_document { platform.enter_retained_allocations() } else { platform.RetainedAllocationScope{} }
-		persistent := platform.enter_persistent_if(iterator.retain_selected_fonts_ && !use_document)
-		updated := computed_values.computed_font_list(font_computer)
-		platform.leave_persistent(persistent)
-		retained.finish()
-		iterator.install_font_cascade(updated)
-		return iterator.font_for_code_point(code_point)
+	mut fallback_is_invisible := false
+	visibility := if retain_pending_font_scopes {
+		?bool(none)
+	} else {
+		iterator.font_cascade_list.fallback_visibility_without_loading(code_point, selected_index)
+	}
+	if invisible := visibility {
+		if pending_font_scope_diagnostics { iterator.pending_scope_skips_++ }
+		fallback_is_invisible = invisible
+	} else {
+		font_computer := css.css_style_computer_for(iterator.text_node.Node.document()).font_computer()
+		font_generation := font_computer.environment_generation()
+		fallback_is_invisible = iterator.fallback_visibility_for_code_point(code_point, selected_index)
+		if font_computer.environment_generation() != font_generation {
+			// A synchronously loaded URL-backed face invalidates the old cascade.
+			// Rebuild it before shaping this code point so the first layout uses the
+			// author font rather than retaining fallback metrics until another pass.
+			mut computed_values := unsafe { &css.ComputedProperties(iterator.text_node.Node.computed_values()) }
+			use_document := iterator.retain_selected_fonts_ && iterator.text_node != unsafe { nil }
+				&& cache_uses_entered_document_storage(iterator.text_node.Node.document())
+			mut retained := if use_document { platform.enter_retained_allocations() } else { platform.RetainedAllocationScope{} }
+			persistent := platform.enter_persistent_if(iterator.retain_selected_fonts_ && !use_document)
+			updated := computed_values.computed_font_list(font_computer)
+			platform.leave_persistent(persistent)
+			retained.finish()
+			iterator.install_font_cascade(updated)
+			return iterator.font_for_code_point(code_point)
+		}
 	}
 	// Missing glyphs still select pending author faces before system fallback.
 	// This also applies their font-display period to the eventual fallback ink.

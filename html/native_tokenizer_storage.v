@@ -52,9 +52,9 @@ fn (mut p HTMLParser) next_parser_token(stop StopAtInsertionPoint) ?HTMLToken {
 		mut storage := p.tokenizer_storage
 		entry := storage.enter()
 		defer { storage.leave(entry) }
-		return p.tokenizer.next_token_impl(stop)
+		return p.tokenizer.next_tree_token(stop)
 	}
-	return p.tokenizer.next_token_impl(stop)
+	return p.tokenizer.next_tree_token(stop)
 }
 
 fn (mut p HTMLParser) parser_text_run(stop StopAtInsertionPoint) ?[]rune {

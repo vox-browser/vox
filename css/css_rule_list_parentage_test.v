@@ -82,3 +82,29 @@ fn test_detached_grouping_rule_can_insert_a_child() {
 	assert voidptr(child.parent_rule or { panic('missing owner rule') }) == voidptr(group)
 	assert child.parent_style_sheet == none
 }
+
+fn test_inserted_media_children_keep_their_sheet_and_resource_base() {
+	base := 'https://styles.test/theme/main.css'
+	mut sheet := CSSStyleSheet.create(CSSRuleList.create_empty(), MediaList.create_empty(), base)
+	assert sheet.insert_rule('@media screen { a { background-image: url(icon.png) } }', 0)! == 0
+	group := sheet.rules.item(0)?
+	child := group.css_rules()?.item(0)?
+	assert voidptr(group.parent_style_sheet?) == voidptr(sheet)
+	assert voidptr(child.parent_rule?) == voidptr(group)
+	assert voidptr(child.parent_style_sheet?) == voidptr(sheet)
+	assert child.style()?.get_property(.background_image)?.value.base_url? == base
+	sheet.delete_rule(0)!
+	assert group.parent_style_sheet == none
+	assert child.parent_style_sheet == none
+}
+
+fn test_insert_refreshes_the_resource_base_after_a_list_callback() {
+	mut sheet := CSSStyleSheet.create(CSSRuleList.create_empty(), MediaList.create_empty(),
+		'https://styles.test/old/main.css')
+	sheet.rules.on_change = fn [mut sheet] () {
+		sheet.base.location = 'https://styles.test/new/main.css'
+	}
+	assert sheet.insert_rule('a { background-image: url(icon.png) }', 0)! == 0
+	child := sheet.rules.item(0)?
+	assert child.style()?.get_property(.background_image)?.value.base_url? == 'https://styles.test/new/main.css'
+}

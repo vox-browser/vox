@@ -3,6 +3,7 @@ module html
 
 import os
 
+const rescan_text_positions = os.getenv('VOX_RESCAN_TEXT_POSITIONS') == '1'
 const disable_compact_text_run_positions = os.getenv('VOX_DISABLE_COMPACT_TEXT_RUN_POSITIONS') != ''
 const compact_text_run_position_diagnostics = os.getenv('VOX_COMPACT_TEXT_RUN_POSITION_DIAGNOSTICS') != ''
 
@@ -16,14 +17,25 @@ fn (mut t HTMLTokenizer) consume_parser_text_run(stop StopAtInsertionPoint) ?[]r
 	if t.state !in [.data, .rawtext, .script_data] || t.queued_tokens.len != 0
 		|| t.aborted || t.blocked || t.should_pause_before_next_input_character(stop) { return none }
 	start := t.current_offset
-	mut end := start
-	for end < t.decoded_input.len && end - start < 4096 {
-		if stop == .yes {
-			if point := t.insertion_point { if end >= point { break } }
+	mut limit := t.decoded_input.len
+	if limit - start > 4096 { limit = start + 4096 }
+	if stop == .yes {
+		if point := t.insertion_point {
+			if point < limit { limit = point }
 		}
-		if t.decoded_input[end] in [rune(`<`), 0, `\r`]
-			|| (t.state == .data && t.decoded_input[end] == `&`) { break }
+	}
+	mut end := start
+	mut lines := 0
+	mut line_start := start
+	data := t.state == .data
+	for end < limit {
+		c := t.decoded_input[end]
+		if c in [rune(`<`), 0, `\r`] || (data && c == `&`) { break }
 		end++
+		if c == `\n` && !rescan_text_positions {
+			lines++
+			line_start = end
+		}
 	}
 	if end == start { return none }
 	// next_token_impl normally resets this history before each token. A run
@@ -40,9 +52,14 @@ fn (mut t HTMLTokenizer) consume_parser_text_run(stop StopAtInsertionPoint) ?[]r
 		// The next token only needs its final position as its history origin.
 		if t.source_positions.len > 0 {
 			mut position := t.source_positions[0]
-			for code_point in t.decoded_input[start..end] {
-				if code_point == `\n` { position.line++; position.column = 0 }
-				else { position.column++ }
+			if rescan_text_positions {
+				for code_point in t.decoded_input[start..end] {
+					if code_point == `\n` { position.line++; position.column = 0 }
+					else { position.column++ }
+				}
+			} else {
+				position.line += lines
+				position.column = if lines == 0 { position.column + (end - start) } else { end - line_start }
 			}
 			t.source_positions[0] = position
 		}
@@ -50,7 +67,7 @@ fn (mut t HTMLTokenizer) consume_parser_text_run(stop StopAtInsertionPoint) ?[]r
 		t.current_offset = end
 		if compact_text_run_position_diagnostics && !compact_text_run_positions_reported {
 			compact_text_run_positions_reported = true
-			eprintln('Vox HTML text runs: retained final committed source position')
+			eprintln('Vox HTML text runs: retained final committed source position rescan=${rescan_text_positions}')
 		}
 	}
 	return t.decoded_input[start..end]
@@ -58,6 +75,10 @@ fn (mut t HTMLTokenizer) consume_parser_text_run(stop StopAtInsertionPoint) ?[]r
 
 fn (mut p HTMLParser) insert_text_run_if_available(stop StopAtInsertionPoint) bool {
 	if p.next_line_feed_can_be_ignored { return false }
+	// A tag opener always stops the text run. Avoid inspecting the open
+	// elements and entering token storage only to discover an empty run.
+	if !retain_parser_work && p.tokenizer.current_offset < p.tokenizer.decoded_input.len
+		&& p.tokenizer.decoded_input[p.tokenizer.current_offset] == `<` { return false }
 	body := p.insertion_mode in [.in_body, .in_cell, .in_caption]
 	if !body && p.insertion_mode != .text { return false }
 	current := p.current_node() or { return false }

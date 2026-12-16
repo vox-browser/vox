@@ -198,3 +198,22 @@ fn test_resolved_edge_reuse_keeps_relative_units_live_and_ignores_memos_when_sha
 	b := unsafe { &ComputedValues(second) }
 	assert a.resolved_box_model_edges(800) == b.uncached_resolved_box_model_edges(800)
 }
+
+fn test_calculated_edge_accessor_uses_typed_snapshot_after_setter() {
+	mut style := edge_resolution_style()
+	values := resolve_computed_values(style)
+	mut mutable := unsafe { &MutableComputedValues(style) }
+	parsed := parse_css_value_logic(.margin_left, 'calc(2px + 25%)') or { panic('calc') }
+	length := LengthPercentage.from_calculated(parsed as CalculatedStyleValue)
+	edge := LengthPercentageOrAuto.from_length_percentage(length)
+	box := LengthBox.with_values(edge, edge, edge, edge)
+	mutable.set_margin(box)
+	mutable.set_padding(box)
+	for width in [100.046875, 200.0, 100000000.0] {
+		expected := length.to_px(style.length_resolution_context(), CSSPixels.nearest_value_for(width))
+		for property in [PropertyID.margin_left, .padding_right] {
+			actual := values.length_percentage_to_px(property, width) or { panic('missing edge') }
+			assert actual == expected.to_double()
+		}
+	}
+}

@@ -8,6 +8,8 @@ import platform
 const computed_property_page_size = 16
 const computed_property_page_count = (number_of_longhand_properties + computed_property_page_size - 1) / computed_property_page_size
 const computed_property_page_pool_limit = 4096
+const disable_previous_property_pages = os.getenv('VOX_DISABLE_PREVIOUS_PROPERTY_PAGES') == '1'
+const previous_property_page_diagnostics = os.getenv('VOX_PREVIOUS_PROPERTY_PAGE_DIAGNOSTICS') == '1'
 const disable_written_page_publication = os.getenv('VOX_DISABLE_WRITTEN_PAGE_PUBLICATION') != ''
 
 @[heap]
@@ -98,6 +100,7 @@ mut:
 	pages map[u64]&ComputedPropertyPage
 	semantic_pages map[u64][]&ComputedPropertyPage
 	semantic_hits int
+	previous_hits int
 }
 
 __global computed_empty_property_page &ComputedPropertyPage
@@ -203,6 +206,27 @@ fn (mut pool ComputedPropertyPageInterner) intern(page &ComputedPropertyPage, ha
 }
 
 fn (computer &StyleComputer) publish_computed_property_pages(style &ComputedProperties) {
+	computer.publish_property_pages_with_previous(style, unsafe { nil })
+}
+
+fn previous_property_store(element dom.AbstractElement, computed &ComputedProperties) &ComputedPropertyStore {
+	if disable_previous_property_pages { return unsafe { nil } }
+	placeholder := element.computed_properties() or { return unsafe { nil } }
+	previous := computed_properties_from_dom(placeholder) or { return unsafe { nil } }
+	$if prealloc {
+		// An adopted node can carry a style from another retained arena.
+		// Share only stores prepared by the same document recycling pool.
+		if computed.property_store_ == unsafe { nil } || previous.property_store_ == unsafe { nil }
+			|| computed.property_store_.recycling == unsafe { nil }
+			|| voidptr(computed.property_store_.recycling) != voidptr(previous.property_store_.recycling) {
+			return unsafe { nil }
+		}
+	}
+	return previous.property_store_
+}
+
+fn (computer &StyleComputer) publish_property_pages_with_previous(style &ComputedProperties,
+	previous &ComputedPropertyStore) {
 	computer.begin_computed_property_page_batch()
 	defer { computer.end_computed_property_page_batch() }
 	if style.property_store_ == unsafe { nil } { return }
@@ -224,7 +248,23 @@ fn (computer &StyleComputer) publish_computed_property_pages(style &ComputedProp
 		// published style or the initial store, and was interned there.
 		if writable & (u32(1) << index) == 0 && !disable_written_page_publication { continue }
 		mut page := store.pages[index]
-		canonical := pool.intern(page, computed_property_page_hash(page))
+		// A reset can recascade thousands of elements without changing their
+		// computed values. Reuse the installed immutable page directly, so
+		// publication skips hashing and invalidation sees the same pointer.
+		// A writable page can still change in place and must never be shared.
+		canonical := if previous != unsafe { nil } && voidptr(previous) != voidptr(store)
+			&& previous.writable & (u32(1) << index) == 0
+			&& computed_property_pages_equal(previous.pages[index], page) {
+			if previous_property_page_diagnostics {
+				pool.previous_hits++
+				if pool.previous_hits == 1 || pool.previous_hits % 1000 == 0 {
+					eprintln('VOX_PREVIOUS_PROPERTY_PAGES hits=${pool.previous_hits}')
+				}
+			}
+			previous.pages[index]
+		} else {
+			pool.intern(page, computed_property_page_hash(page))
+		}
 		store.pages[index] = canonical
 		// A value-copy alias shares this store and observes the replacement.
 		// clone_raw_property_store() clears writable on the source, so a page

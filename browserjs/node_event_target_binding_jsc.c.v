@@ -54,6 +54,8 @@ pub fn (mut runtime Runtime) install_node_event_target_binding(lookup NodeEventT
 			return runtime.event_binding_type_error('Node wrapper resolver is already installed')
 		}
 		resolver.function = runtime.retain_javascript_value(args[0])!
+		mut binding := runtime.event_binding()!
+		binding.node_resolver_ready = true
 		return C.vox_jsc_JSValueMakeUndefined(runtime.context)
 	})!
 	runtime.install_event_target_wrapper_provider(EventTargetWrapperProvider{

@@ -28,6 +28,7 @@ fn (regex &RegExpObject) compiled() &RegexEngine {
 
 const regexp_last_index_key = PropertyName.from_str('lastIndex')
 const regexp_exec_key = PropertyName.from_str('exec')
+const retain_individual_flag_reads = os.getenv('VOX_LIBJS_INDIVIDUAL_FLAG_READS') == '1'
 const regexp_flags_key = PropertyName.from_str('flags')
 const regexp_index_key = PropertyName.from_str('index')
 const regexp_input_key = PropertyName.from_str('input')
@@ -167,7 +168,10 @@ fn create_regexp_object_record(mut vm VM, pattern Utf16String, text Utf16String,
 fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 	mut prototype := Object.create(&realm, realm.object_prototype)
 	realm.regexp_prototype = prototype
-	replacement := NativeFunction.create(mut vm, &realm, realm.function_prototype, regexp_symbol_replace, 2, PropertyName.from_symbol(vm.well_known_symbol_replace()), none)
+	mut flag_layout := &RegExpFlagLayout{}
+	replacement := NativeFunction.create(mut vm, &realm, realm.function_prototype, fn [flag_layout] (mut vm VM) !Value {
+		return regexp_symbol_replace(mut vm, flag_layout)
+	}, 2, PropertyName.from_symbol(vm.well_known_symbol_replace()), none)
 	prototype.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_replace()), Value.from_object(replacement.object), attribute_writable | attribute_configurable)
 	mut exec_function := NativeFunction.create(mut vm, &realm, realm.function_prototype, regexp_prototype_exec, 1, PropertyName.from_str('exec'), none)
 	exec_function.intrinsic_regexp_exec = true
@@ -180,11 +184,16 @@ fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 	})
 	flag_keys := ['hasIndices','global','ignoreCase','multiline','dotAll','unicode','unicodeSets','sticky'].map(PropertyName.from_str(it))
 	for name in ['source', 'flags', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'hasIndices'] {
-		mut getter := NativeFunction.create(mut vm, &realm, realm.function_prototype, fn [name, flag_keys] (mut vm VM) !Value {
+		mut getter := NativeFunction.create(mut vm, &realm, realm.function_prototype, fn [name, flag_keys, flag_layout] (mut vm VM) !Value {
 			if name == 'flags' {
 				if !vm.this_value().is_object() { return vm.throw_error(.type_error, 'RegExp flags requires an object') }
 				object := vm.this_value().as_object()
 				if use_intrinsic_regexp_flags() {
+					if !retain_individual_flag_reads {
+						if bits := flag_layout.read(mut vm, object) {
+							return Value.from_string(vm.create_string_from_str(regexp_flag_spellings[int(bits)]))
+						}
+					}
 					mut bits := u8(0)
 					for index, key in flag_keys {
 						if object.get(mut vm, key)!.to_boolean() { bits |= u8(1 << index) }
@@ -229,6 +238,7 @@ fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 		}
 		prototype.define_direct_accessor(PropertyName.from_str(name), getter.object, none, attribute_configurable)
 	}
+	flag_layout.capture(prototype, flag_keys)
 	match_function := NativeFunction.create(mut vm, &realm, realm.function_prototype, regexp_symbol_match, 1, PropertyName.from_symbol(vm.well_known_symbol_match()), none)
 	prototype.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_match()), Value.from_object(match_function.object), attribute_writable | attribute_configurable)
 	install_intrinsic_method(mut vm, &realm, mut prototype, 'toString', 0, fn (mut vm VM) !Value {
@@ -276,21 +286,46 @@ const regexp_diagnostic_trace = os.getenv('VOX_LIBJS_REGEXP_DIAGNOSTIC_TRACE') !
 
 fn (regex &RegExpObject) match_into_slots(mut vm VM, text &PrimitiveString, mut slots []i32) !bool {
 	if regexp_diagnostic_trace {
+		direct := regex.direct_last_index() != none
 		start := processmetrics.thread_instruction_snapshot()
 		matched := regex.match_into_slots_untraced(mut vm, text, mut slots)!
 		end := processmetrics.thread_instruction_snapshot()
-		eprintln('VOX_LIBJS_REGEXP instructions=${end.instructions - start.instructions} length=${text.utf16.len()} matched=${matched} flags=${regex.flags_text.str()} pattern=${regex.pattern.str().limit(160)}')
+		eprintln('VOX_LIBJS_REGEXP instructions=${end.instructions - start.instructions} length=${text.utf16.len()} matched=${matched} direct_index=${direct} flags=${regex.flags_text.str()} pattern=${regex.pattern.str().limit(160)}')
 		return matched
 	}
 	return regex.match_into_slots_untraced(mut vm, text, mut slots)
 }
 
+const direct_regexp_last_index = os.getenv('VOX_LIBJS_DIRECT_REGEXP_LAST_INDEX') != '0'
+
+// RegExp creation installs lastIndex first. Only keep a slot across the
+// engine call if reading it cannot invoke JavaScript. In particular, ToLength
+// on an object can reenter exec or make lastIndex read-only before the write.
+@[inline]
+fn (regex &RegExpObject) direct_last_index() ?i32 {
+	object := regex.object
+	if !direct_regexp_last_index || object.properties.len != 1 || !object.reads_directly()
+		|| !object.writes_directly() { return none }
+	property := object.own_property_at(0)
+	if !property.writable || !property.value.is_int32()
+		|| !property.key.equals(regexp_last_index_key) { return none }
+	return property.value.as_i32()
+}
+
 fn (regex &RegExpObject) match_into_slots_untraced(mut vm VM, text &PrimitiveString, mut slots []i32) !bool {
 	vm.consume_execution_budget()!
 	mut object := regex.object
-	mut start := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 	stateful := regex.flags.has(.global) || regex.flags.has(.sticky)
-	if !stateful { start = 0 }
+	mut direct := false
+	mut start := u64(0)
+	if index := regex.direct_last_index() {
+		direct = true
+		record_direct_property_read()
+		if stateful && index > 0 { start = u64(index) }
+	} else {
+		index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
+		if stateful { start = index }
+	}
 	mut matched := false
 	if start <= u64(text.utf16.len()) {
 		// Execution is synchronous and the engine only reads the immutable
@@ -299,12 +334,15 @@ fn (regex &RegExpObject) match_into_slots_untraced(mut vm VM, text &PrimitiveStr
 		if status == .limit_exceeded { return vm.throw_error(.internal_error, 'LibJS regular expression execution limit exceeded') }
 		matched = status == .match
 	}
-	if !matched {
-		if stateful { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
-		return false
+	if stateful {
+		next := Value.from_i32(if matched { slots[1] } else { i32(0) })
+		if direct && !vm.did_reach_stack_space_limit() {
+			object.set_own_property_value(0, next)
+		} else {
+			object.set(mut vm, regexp_last_index_key, next, .yes)!
+		}
 	}
-	if stateful { object.set(mut vm, regexp_last_index_key, Value.from_i32(slots[1]), .yes)! }
-	return true
+	return matched
 }
 
 fn (regex &RegExpObject) builtin_exec_slots(mut vm VM, text &PrimitiveString) ![]i32 {

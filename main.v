@@ -543,6 +543,7 @@ mut:
 }
 
 struct PreloadedResource {
+	image_redirect ?&browsernet.ImageRedirect
 	url   string
 	body  string
 	error string
@@ -1194,7 +1195,7 @@ fn fetch_browser_resource_with_scope(reference string, base string, source_url s
 		cache_scoped_resource_response(cache_key, result.url, response.body, headers,
 			response.status_code, result.request_time, result.response_time, scope)!
 	}
-	return PreloadedResource{url: resolved, body: response.body, source_url: owner_url, final_url: result.url, request_type: request_type, adblock_replacement: result.is_replacement, response_headers: headers, status_code: response.status_code, request_time: result.request_time, response_time: result.response_time, bytes_available_before_completion: result.bytes_available_before_completion}
+	return PreloadedResource{image_redirect: result.image_redirect, url: resolved, body: response.body, source_url: owner_url, final_url: result.url, request_type: request_type, adblock_replacement: result.is_replacement, response_headers: headers, status_code: response.status_code, request_time: result.request_time, response_time: result.response_time, bytes_available_before_completion: result.bytes_available_before_completion}
 }
 
 fn fetch_resource_in_background(resource_url string, source_url string, request_type string, results chan PreloadedResource) {
@@ -1232,6 +1233,11 @@ fn filter_preloaded_resource(resource PreloadedResource, source_url string, requ
 }
 
 fn filter_preloaded_resource_with_scope(resource PreloadedResource, source_url string, request_type string, scope &browsernet.RequestScope) !PreloadedResource {
+	return filter_resource_for_replay(resource, source_url, request_type, scope, false)
+}
+
+fn filter_resource_for_replay(resource PreloadedResource, source_url string, request_type string,
+	scope &browsernet.RequestScope, same_document_redirect bool) !PreloadedResource {
 	scope.check()!
 	filtered := browsernet.filter(adblock.Request{url: resource.url, source_url: source_url, request_type: request_type})!
 	if replacement := filtered.replacement {
@@ -1244,6 +1250,14 @@ fn filter_preloaded_resource_with_scope(resource PreloadedResource, source_url s
 		return fetch_browser_resource_with_scope(resource.url, '', source_url, request_type, scope)
 	}
 	if resource.error != '' { return error(resource.error) }
+	if same_document_redirect {
+		redirect := resource.image_redirect or { return error('Missing image redirect') }
+		filter_browser_response_headers(adblock.Request{
+			url: resource.url
+			source_url: source_url
+			request_type: request_type
+		}, redirect.headers)!
+	}
 	// Without a redirect, the final request is the one filtered above.
 	if resource.final_url != '' && (resource.final_url != resource.url || filtered.url != resource.url) {
 		final_filter := browsernet.filter(adblock.Request{url: resource.final_url, source_url: source_url, request_type: request_type})!
@@ -1252,7 +1266,7 @@ fn filter_preloaded_resource_with_scope(resource PreloadedResource, source_url s
 		}
 		if final_filter.url != resource.final_url { return fetch_browser_resource_with_scope(resource.url, '', source_url, request_type, scope) }
 	}
-	if resource.final_url != '' && resource.final_url != filtered.url {
+	if !same_document_redirect && resource.final_url != '' && resource.final_url != filtered.url {
 		// Replaying a redirect requires every hop, including its headers.
 		return fetch_browser_resource_with_scope(resource.url, '', source_url, request_type, scope)
 	}
@@ -1414,7 +1428,12 @@ $if test {
 }
 
 fn preload_document_resource_urls(document &dom.Document, base_url string, urls []string, cached map[string]PreloadedResource) map[string]PreloadedResource {
-	resource_types := document_preload_resource_types(document, base_url)
+	types := preload_types_for_candidates(document, base_url, urls.len)
+	return preload_classified_resource_urls(document, urls, cached, types)
+}
+
+fn preload_classified_resource_urls(document &dom.Document, urls []string,
+	cached map[string]PreloadedResource, resource_types map[string]string) map[string]PreloadedResource {
 	mut loaded := map[string]PreloadedResource{}
 	mut pending_urls := []string{}
 	for resource_url in urls {
@@ -1964,7 +1983,7 @@ fn javascript_bootstrap() string {
 		'function __setElementData(s,value) { const attribute=__compactNativeAttributes.write(s,"data",value,true); if(!attribute||attribute.namespaceURI!==null)return; if(s.tagName==="object"){const target=__element(s),event={type:"load",target:target};for(const listener of (__listeners[__listenerKey(s,"load")]||[]))listener.call(target,event);} }',
 		'function __element(s) {',
 		'  if (!s.__object) {',
-		'    const o = { getAttribute: function (n) { n=__attributeName(s,n); return Object.prototype.hasOwnProperty.call(s.attributes,n)?s.attributes[n]:null; }, hasAttribute: function(n){return Object.prototype.hasOwnProperty.call(s.attributes,__attributeName(s,n));}, setAttribute: function (n, v) { n=__attributeName(s,n); if(n==="src")__setElementSource(s,v);else if(n==="data")__setElementData(s,v);else __setAttribute(s,n,v); }, removeAttribute:function(n){__removeAttribute(s,n);}, remove:function(){if(!s.removed){s.removed=true;s.parentKey="";__state.operations.push({op:"remove",target:s.bridgeKey});__compactMutationFlush(false);}}, addEventListener: function (n, f) { (__listeners[__listenerKey(s, n)] ||= []).push(f); if(s.tagName==="video"&&s.readyState>=2&&(n==="loadeddata"||n==="seeked"))f.call(this,{type:n,target:this}); }, removeEventListener: function(n,f){const key=__listenerKey(s,n);__listeners[key]=(__listeners[key]||[]).filter(function(listener){return listener!==f;});}, appendChild: function (child) { const c=child&&child.__state; if(!c)return child; if(c.tagName==="#node")return __compactInsertNode(o,child,null,false); if(s.tagName==="#document-fragment"){s.children.push(c);s.hasChildren=true;}else{__state.operations.push({op:"appendCreated",target:s.bridgeKey,child:c});s.hasChildren=true;c.parentKey=s.bridgeKey;c.removed=false;} __compactMutationFlush(false);return child; }, insertBefore:function(child,reference){const c=child&&child.__state,r=reference&&reference.__state;if(c){__state.operations.push({op:"insertCreated",target:s.bridgeKey,child:c,reference:r?r.bridgeKey:"",referenceFirstChild:!!(reference&&reference.__firstChildOf===s.bridgeKey)});s.hasChildren=true;c.parentKey=s.bridgeKey;c.removed=false;}return child;}, moveBefore:function(child,reference){const c=child&&child.__state,r=reference&&reference.__state;if(c){__state.operations.push({op:"moveBefore",target:s.bridgeKey,child:c.bridgeKey,reference:r?r.bridgeKey:""});c.parentKey=s.bridgeKey;c.removed=false;__compactMutationFlush(false);}}, getContext: function(kind,options) { return s.tagName === "canvas" ? __canvasGetContext(s,kind,options) : null; }, };',
+		compact_element_wrapper_literal(),
 		'    if(s.tagName!=="#document-fragment"&&s.tagName!=="#text"){__compactSetElementPrototype(o,__compactElementPrototype(s));__elementApply(__elementRecordSet,__elementRecords,[o,s]);}',
 		'    __compactElementDataset(o,s);',
 		'    __compactElementValue(o,s);',
@@ -1979,7 +1998,7 @@ fn javascript_bootstrap() string {
 		'    if(s.namespaceURI!=="http://www.w3.org/1999/xhtml"||s.tagName!=="video")Object.defineProperties(o,{videoWidth:{get:function(){return +s.videoWidth||0;},configurable:true}, videoHeight:{get:function(){return +s.videoHeight||0;},configurable:true}});',
 		'    if(!__isTrackElementState(s)&&(s.namespaceURI!=="http://www.w3.org/1999/xhtml"||(s.tagName!=="audio"&&s.tagName!=="video")))Object.defineProperty(o,"readyState",{get:function(){return +s.readyState||0;},configurable:true});',
 		'    __compactElementGeometry(o,s);o.focus=function(){__state.operations.push({op:"focus",target:s.bridgeKey});__compactMutationFlush(true);};o.blur=function(){__state.operations.push({op:"blur",target:s.bridgeKey});__compactMutationFlush(true);};o.select=function(){__state.operations.push({op:"selectTextControl",target:s.bridgeKey});};o.appendChild=function(child){return __compactInsertNode(o,child,null,false);};o.insertBefore=function(child,reference){return __compactInsertNode(o,child,reference,true);};',
-		'    const __styleObject=__styleProxy(s); Object.defineProperty(o,"style",{get:function(){return __styleObject;},set:function(v){__styleObject.cssText=v;},enumerable:true,configurable:true}); if(!__elementApply(__elementRecordGet,__elementRecords,[o]))o.classList=__classList(s); Object.defineProperty(o,"__state",{value:s}); Object.defineProperty(s, "__object", { value: o, writable: true, configurable: true }); if(s.tagName==="img"&&s.namespaceURI==="http://www.w3.org/1999/xhtml"){__ladybirdImageBind(o,s.bridgeKey);delete o.addEventListener;delete o.removeEventListener;} if((s.tagName==="audio"||s.tagName==="video")&&s.namespaceURI==="http://www.w3.org/1999/xhtml"){__bindMediaElement(o,s.bridgeKey,s.tagName);__recordMediaAttributes(o,s,__reflectMediaAttribute);delete o.addEventListener;delete o.removeEventListener;}else if(s.tagName!=="#document-fragment"&&s.tagName!=="#text"){__bindElementWheel(o,s.bridgeKey,s.tagName,s.namespaceURI);if(s.namespaceURI==="http://www.w3.org/1999/xhtml"&&(s.tagName==="script"||s.tagName==="link"||s.tagName==="iframe"))__bindScriptElement(o);if(__isTrackElementState(s)){__bindTrackElement(o,s.bridgeKey);__recordMediaAttributes(o,s,__compactAttributes.reflect);delete o.addEventListener;delete o.removeEventListener;delete o.dispatchEvent;}}',
+		'    __compactBindInlineStyle(o,s); if(!__elementApply(__elementRecordGet,__elementRecords,[o]))o.classList=__classList(s); Object.defineProperty(o,"__state",{value:s}); Object.defineProperty(s, "__object", { value: o, writable: true, configurable: true }); if(s.tagName==="img"&&s.namespaceURI==="http://www.w3.org/1999/xhtml"){__ladybirdImageBind(o,s.bridgeKey);delete o.addEventListener;delete o.removeEventListener;} if((s.tagName==="audio"||s.tagName==="video")&&s.namespaceURI==="http://www.w3.org/1999/xhtml"){__bindMediaElement(o,s.bridgeKey,s.tagName);__recordMediaAttributes(o,s,__reflectMediaAttribute);delete o.addEventListener;delete o.removeEventListener;}else if(s.tagName!=="#document-fragment"&&s.tagName!=="#text"){__bindElementWheel(o,s.bridgeKey,s.tagName,s.namespaceURI);if(s.namespaceURI==="http://www.w3.org/1999/xhtml"&&(s.tagName==="script"||s.tagName==="link"||s.tagName==="iframe"))__bindScriptElement(o);if(__isTrackElementState(s)){__bindTrackElement(o,s.bridgeKey);__recordMediaAttributes(o,s,__compactAttributes.reflect);delete o.addEventListener;delete o.removeEventListener;delete o.dispatchEvent;}}',
 		'    __compactDocumentElementBindings(o,s);',
 		'    if(__compactRememberHTMLFacade&&s.namespaceURI==="http://www.w3.org/1999/xhtml"&&(s.tagName.includes("-")||s.customizedBuiltIn))__compactRememberHTMLFacade(o);',
 		'  } return s.__object;',
@@ -2954,7 +2973,10 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 		messages << 'JavaScript canvas bindings: ${err.msg()}'
 		return false
 	}
-	mut webgl_host := browserjs.CanvasWebGLHost.create(document)
+	host_options := if !retain_discussion_work && is_hn_discussion(current_url) {
+		browserjs.HostElementOptions{initial: canvas_host}
+	} else { browserjs.HostElementOptions{} }
+	mut webgl_host := browserjs.CanvasWebGLHost.create(document, host_options)
 	webgl_host.install(mut mutable_runtime) or {
 		messages << 'JavaScript WebGL bindings: ${err.msg()}'
 		return false
@@ -3109,7 +3131,7 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	}
 	mut image_host := browserjs.ImageHost.create_with_request_fetch_hooks(document, image_fetch, image_async_fetch, fn [document] (callback_runtime &browserjs.Runtime) ! {
 		flush_compact_dom_mutations(document, callback_runtime)!
-	}) or {
+	}, host_options) or {
 		messages << 'JavaScript image bindings: ${err.msg()}'
 		return false
 	}
@@ -3119,7 +3141,7 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	}
 	mut media_element_host := browserjs.MediaElementHost.create_with_created_element_hook(document, fn [document] (callback_runtime &browserjs.Runtime) ! {
 		flush_compact_dom_mutations(document, callback_runtime)!
-	}, media_loader or { install_video_poster_fetch_hook }) or {
+	}, media_loader or { install_video_poster_fetch_hook }, host_options) or {
 		messages << 'JavaScript media element bindings: ${err.msg()}'
 		return false
 	}
@@ -3129,7 +3151,7 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	}
 	mut element_wheel_host := browserjs.ElementWheelHost.create_with_replay(document, fn [document] (callback_runtime &browserjs.Runtime) ! {
 		flush_compact_dom_mutations(document, callback_runtime)!
-	}) or {
+	}, host_options) or {
 		messages << 'JavaScript element wheel bindings: ${err.msg()}'
 		return false
 	}
@@ -3154,7 +3176,11 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 		messages << 'JavaScript script element event bindings: ${err.msg()}'
 		return false
 	}
-	install_compact_element_content_binding_with_policy(document, mut mutable_runtime, .roots_and_ids) or {
+	initial_policy := if !retain_discussion_work && !eager_named_elements
+		&& runtime.engine == .javascriptcore && is_hn_discussion(current_url) {
+		CompactInitialElementPolicy.lazy_numbered_ids
+	} else { CompactInitialElementPolicy.roots_and_ids }
+	element_binding := install_compact_element_content_binding_with_policy(document, mut mutable_runtime, initial_policy) or {
 		messages << 'JavaScript element content bindings: ${err.msg()}'
 		return false
 	}
@@ -3175,7 +3201,11 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 		messages << 'JavaScript CSS namespace: ${err.msg()}'
 		return false
 	}
-	initial_state := compact_initial_state_text(document, current_url, sources.map(it.code), .roots_and_ids)
+	initial_state := if initial_policy == .lazy_numbered_ids {
+		element_binding.initial_state_text(current_url, sources.map(it.code))
+	} else {
+		compact_initial_state_text(document, current_url, sources.map(it.code), initial_policy)
+	}
 	defer { initial_state.workspace.finish() }
 	processmetrics.instruction_checkpoint('javascript_initial_state')
 	// The engine copies the factory source and JSON into its own strings. Keep
@@ -3378,6 +3408,15 @@ fn initialize_document_script_runtime(document &dom.Document, current_url string
 	mutable_runtime.install_platform_function_source(compact_native_function_source_bootstrap()) or {
 		messages << 'JavaScript platform function identity: ${err.msg()}'
 		return false
+	}
+	if initial_policy == .lazy_numbered_ids {
+		// Publish the same stable keys used for elements parsed after realm
+		// creation, before any scriptlet or author code can read a name.
+		runtime.evaluate_host('__ladybirdRefreshNamedElements()') or {
+			messages << 'JavaScript named elements: ${err.msg()}'
+			return false
+		}
+		if discussion_layout_diagnostics { eprintln('Vox discussion: lazy named elements') }
 	}
 	processmetrics.instruction_checkpoint('javascript_document_bindings')
 	install_browser_adblock_scriptlets(document, runtime, mut messages)
@@ -3831,11 +3870,15 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 		if app.initial_layout_waits_for_script(time.sys_mono_now()) { return }
 		app.initial_script_layout_deadline_ns = 0
 	}
+	sheet_reads := css.begin_initial_sheet_reads(app.document)
+	defer { sheet_reads.finish() }
+	app.prepare_discussion_viewport(f64(window_width) / app.page_zoom,
+		f64(window_height - app.chrome_height()) / app.page_zoom)
 	if app.initial_layout_pending && app.screenshot_path != '' && app.document != unsafe { nil }
 		&& !app.document.layout_is_up_to_date() && !app.initial_text_fonts_are_loading() {
 		// Loaded metrics can change font selection in the already computed
 		// styles. Settle those new requests before constructing capture geometry.
-		layout.prepare_initial_document_fonts(app.document)
+		app.prepare_initial_fonts_and_background()
 		if processmetrics.instructions_enabled() && app.initial_text_fonts_are_loading() {
 			eprintln('Vox initial font layout: requested another style-dependent face batch')
 		}
@@ -3898,6 +3941,17 @@ fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 	layout.enable_native_static_svg_backgrounds(app.document)
 	app.prime_initial_paint_resources(f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
 	app.root_box = layout.layout_document_typed_in_viewport(app.document, f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
+	if !layout.initial_rows_cover_viewport(app.document)
+		&& app.extend_discussion_viewport(f64(viewport_height) / app.page_zoom) {
+		app.root_box = layout.layout_document_typed_in_viewport(app.document,
+			f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
+	}
+	if !layout.initial_rows_cover_viewport(app.document) {
+		if discussion_layout_diagnostics { eprintln('Vox discussion: insufficient row coverage') }
+		app.document.finish_initial_rows()
+		app.root_box = layout.layout_document_typed_in_viewport(app.document,
+			f64(viewport_width) / app.page_zoom, f64(viewport_height) / app.page_zoom)
+	}
 	previous_storage := app.paint_tree_storage
 	app.paint_tree_storage = layout.retain_document_paint_tree(app.document)
 	layout.release_paint_tree(previous_storage)
@@ -4140,7 +4194,13 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	// Static images consume the installation's completed responses too, before
 	// the loader drops that cache and retains only its in-flight requests.
 	image_loader.finish_initialization(app.js_runtime != unsafe { nil })
-	apply_cookie_banner_policy(app.document)
+	// Seed the same versioned survey used before layout. Parser or script
+	// changes to potential banners still invalidate it normally.
+	if retain_discussion_work {
+		apply_cookie_banner_policy(app.document)
+	} else {
+		app.adblock_tokens.cookie_survey.apply(app.document)
+	}
 	checkpoint = debug_timing_checkpoint('cookie_blocker', checkpoint)
 	// Stylesheets that scripts inserted, and that the disk cache holds, take
 	// part in the first layout instead of a later relayout.
@@ -4402,6 +4462,13 @@ fn (mut app BrowserApp) scroll_by(delta f64, window_height int) {
 }
 
 fn (mut app BrowserApp) set_scroll_y(requested f64, window_height int) {
+	// A jump can arrive between first paint and the next frame. Compute
+	// the real scroll range before clamping it to the document height.
+	if requested != 0 && app.document != unsafe { nil } && app.document.finish_initial_rows() {
+		app.document.update_layout(.window_scroll)
+		app.adopt_current_document_geometry()
+		app.paint_commands_pending = true
+	}
 	maximum := app.maximum_scroll(window_height)
 	mut used := clamp(requested, 0.0, maximum)
 	// Chromium snaps the root scroller's offset to physical pixels. Precise
@@ -5218,7 +5285,7 @@ fn (app &BrowserApp) background_image_resource_bytes(image_url string, borrow_re
 	source_url := if app.document != unsafe { nil } { app.document.url.serialize() } else { app.address }
 	// Filtering a retained resource applies the same request filter first.
 	if resource := app.resource_cache[image_url] {
-		filtered := filter_preloaded_resource(resource, source_url, 'image')!
+		filtered := app.filter_retained_image(resource, source_url)!
 		if borrow_retained && filtered.retained_for_process {
 			return unsafe { filtered.body.str.vbytes(filtered.body.len) }
 		}
@@ -5336,11 +5403,7 @@ fn (mut app BrowserApp) create_image_from_resource_bytes(image_url string, bytes
 }
 
 fn browser_local_file_path(serialized_url string) ?string {
-	parsed := url.parse(serialized_url) or { return none }
-	if parsed.scheme != 'file' {
-		return none
-	}
-	return parsed.to_file_path()
+	return url.file_path_from_url(serialized_url)
 }
 
 fn (mut app BrowserApp) poll_background_resources() {
@@ -5703,6 +5766,7 @@ fn (mut app BrowserApp) prepare_native_svg_layer_mask(clip layout.PaintClip, pag
 				return
 			}
 			if !eager && scale > 0 {
+				limit_svg_mask_bitmap(&clip, scale, canvas_height, page_x, page_y, scroll_y)
 				C.native_begin_svg_content_mask_bitmap(scale, canvas_height, &area[0], &mask_matrix[0],
 					page_x, page_y, scroll_y)
 			}
@@ -8361,6 +8425,11 @@ fn (mut app BrowserApp) draw() {
 		app.stage_native_document_submission(submission_claim)
 	}
 	painted_document = !blank_canvas
+	if paint_document && painted_document && app.document != unsafe { nil }
+		&& app.document.did_paint_initial_rows() {
+		if discussion_layout_diagnostics { eprintln('Vox discussion: initial viewport painted') }
+		request_browser_frame()
+	}
 	app.finish_scroll_profile_frame()
 	processmetrics.instruction_checkpoint('frame_complete')
 	css.report_diagnostic_instruction_scopes()
@@ -8526,6 +8595,7 @@ fn (mut app BrowserApp) handle_event(event &gg.Event) {
 			zoom_action := browser_zoom_shortcut(event.key_code, unsafe { gg.Modifier(event.modifiers) })
 			if zoom_action != '' {
 				app.activate_browser_zoom(zoom_action)
+				app.suppress_next_key_for_chrome = true
 				return
 			}
 		}
@@ -8796,6 +8866,9 @@ fn (mut app BrowserApp) handle_key(key gg.KeyCode, modifier gg.Modifier) {
 }
 
 fn main() {
+	$if vox_require_gc ? && !gcboehm ? {
+		$compile_error('Windows browser builds require Boehm GC. Check cross-compiler support.')
+	}
 	$if vox_reddit_engine_benchmark ? {
 		reddit_engine_benchmark_main() or { panic(err) }
 	} $else {
@@ -9084,6 +9157,15 @@ fn run_browser(arguments []string) {
 		}
 		event_fn: fn (event &gg.Event, mut app BrowserApp) {
 			mut active := app.active_browser_tab()
+			$if windows {
+				if event.typ == .key_down {
+					key := windows_shortcut_key(event.key_code, unsafe { gg.Modifier(event.modifiers) })
+					if key != event.key_code {
+						active.handle_event(&gg.Event{ ...*event, key_code: key })
+						return
+					}
+				}
+			}
 			active.handle_event(event)
 		}
 		click_fn: fn (x f32, y f32, _ gg.MouseButton, mut app BrowserApp) {
@@ -9096,7 +9178,11 @@ fn run_browser(arguments []string) {
 		}
 		keydown_fn: fn (key gg.KeyCode, modifier gg.Modifier, mut app BrowserApp) {
 			mut active := app.active_browser_tab()
-			active.handle_key(key, modifier)
+			$if windows {
+				active.handle_key(windows_shortcut_key(key, modifier), modifier)
+			} $else {
+				active.handle_key(key, modifier)
+			}
 		}
 		user_data: app
 	)

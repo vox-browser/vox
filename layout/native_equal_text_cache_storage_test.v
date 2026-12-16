@@ -3,10 +3,16 @@ module layout
 import dom
 import html
 
-fn equal_text_cache_storage_document() !&dom.Document {
+fn equal_text_cache_storage_document(measure_arena bool) !&dom.Document {
 	url := dom.URL{ value: 'https://equal-text-cache.test/' }
 	mut document := html.create_navigation_document(url, url.origin(), none)!
-	document.enable_native_storage()
+	// Only the byte-count trial needs uncollected storage. A collected
+	// document routes allocations outside arena.usage().used.
+	if measure_arena {
+		document.enable_transient_native_storage()
+	} else {
+		document.enable_native_storage()
+	}
 	mut allocations := document.enter_native_storage()
 	html.parse_html_from_a_string(document, '<!doctype html><p><span id="stamp">2 days ago</span></p><main>' +
 		'<p>Unchanged <b>comment</b> text.</p>'.repeat(256) + '</main>')
@@ -25,7 +31,7 @@ fn retire_equal_text_cache_storage_document(mut document dom.Document) {
 }
 
 fn equal_text_cache_storage_trial(discard bool) !i64 {
-	mut document := equal_text_cache_storage_document()!
+	mut document := equal_text_cache_storage_document(true)!
 	defer { retire_equal_text_cache_storage_document(mut document) }
 	mut result := document_layout_result(document) or { return error('missing layout') }
 	mut owner := document.enter_native_storage()
@@ -54,7 +60,7 @@ fn test_real_relayout_moves_only_the_private_equal_text_index_and_keeps_snapshot
 	$if !prealloc {
 		return
 	}
-	mut document := equal_text_cache_storage_document()!
+	mut document := equal_text_cache_storage_document(false)!
 	defer { retire_equal_text_cache_storage_document(mut document) }
 	previous := document_layout_result(document)?
 	cache := previous.equal_text_cache
@@ -96,7 +102,7 @@ fn test_tree_only_layout_does_not_publish_an_old_equal_text_validation_index() {
 	$if !prealloc {
 		return
 	}
-	mut document := equal_text_cache_storage_document()!
+	mut document := equal_text_cache_storage_document(false)!
 	defer { retire_equal_text_cache_storage_document(mut document) }
 	assert document_layout_result(document)?.equal_text_cache != unsafe { nil }
 	// A native host keeps its presented projection until adopting a new one,
@@ -107,4 +113,24 @@ fn test_tree_only_layout_does_not_publish_an_old_equal_text_validation_index() {
 	stamp.set_text_content('Changed for a tree dump')!
 	_ = run_document_layout_for_tree_dump(document, 400, 300)?
 	assert document_layout_result(document)?.equal_text_cache == unsafe { nil }
+}
+
+fn test_equal_text_cache_reserves_current_tree_range_only() {
+	$if !prealloc { return }
+	mut document := equal_text_cache_storage_document(false)!
+	defer { retire_equal_text_cache_storage_document(mut document) }
+	result := document_layout_result(document)?
+	root := result.root
+	cache := result.equal_text_cache
+	count := equal_text_initial_capacity(root)
+	assert count > 256
+	assert count == cache.inputs.len + 1
+	if !retain_equal_text_growth {
+		assert cache.inputs.cap == count
+	}
+	copy := *root
+	assert equal_text_initial_capacity(&copy) == 0
+	mut actual := unsafe { &Node(root) }
+	actual.invalidate_tree_order()
+	assert equal_text_initial_capacity(root) == 0
 }

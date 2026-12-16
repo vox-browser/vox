@@ -104,3 +104,20 @@ console.log("initial transport passed");
 	assert messages == ['initial transport passed']
 	assert runtime.evaluate_host('field.value+"|"+area.value+"|"+label.textContent')! == 'after 雪😀|live λ|Updated'
 }
+
+fn test_initial_fields_match_qualified_dom_attributes() {
+	document := html.parse_document('<!doctype html><button id="field" CLASS="λ" disabled="" onclick="go()" style="color:red" width="5"></button><svg><use id="shape" height="8" xlink:href="#field"/></svg><p id="bare"></p>')
+	for id in ['field', 'shape', 'bare'] {
+		element := document.get_element_by_id(id) or { panic(id) }
+		state := javascript_initial_element_state(element, id, 0, '', '', true)
+		for name in ['id', 'class', 'style', 'width', 'height', 'onclick', 'src'] {
+			key := match name {
+				'class' { 'className' }
+				'style' { 'styleText' }
+				else { name }
+			}
+			assert (state[key] or { panic(key) }).str() == element.get_attribute_value(name)
+		}
+		assert json2.encode(state['disabled'] or { panic(id) }) == element.has_attribute('disabled').str()
+	}
+}

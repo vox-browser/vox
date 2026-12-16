@@ -17,8 +17,18 @@ pub:
 	replacement ?http.Response
 }
 
+// Only an unmodified, single HTTP redirect can be replayed with one
+// additional response header list. Keep both endpoints for policy checks.
+pub struct ImageRedirect {
+pub:
+	from_url string
+	to_url string
+	headers []adblock.ResponseHeader
+}
+
 pub struct HTTPResult {
 pub:
+	image_redirect ?&ImageRedirect
 	url            string
 	response       http.Response
 	is_replacement bool
@@ -54,7 +64,8 @@ pub fn filter_response(input adblock.Request, response http.Response) ! {
 	// and decoded decision are temporary unless we publish an error message.
 	scratch := platform.begin_thread_scratch('resource response filtering')
 	defer { scratch.finish() }
-	decision := adblock.check_response(input, response_headers(response))
+	pending := adblock.prepare_response_check(input) or { return }
+	decision := pending.check_headers(response_headers(response))
 	scratch.leave()
 	if decision.error != '' { return error('Adblock unavailable: ${decision.error}') }
 	if decision.blocked { return error('Blocked by adblock: ${decision.rule}') }
@@ -181,9 +192,11 @@ fn get_resource(input adblock.Request, ca_bundle string, scope &RequestScope, mo
 	speculative := mode == .speculative_script
 	mut resource_url := input.url
 	mut owns_slot := false
+	mut image_redirect := ?&ImageRedirect(none)
 	defer { if owns_slot { release_request_slot() } }
 	for hop in 0 .. 21 {
 		scope.check()!
+		unfiltered_url := resource_url
 		filtered := filter(adblock.Request{
 			url:          resource_url
 			source_url:   input.source_url
@@ -270,6 +283,9 @@ fn get_resource(input adblock.Request, ca_bundle string, scope &RequestScope, mo
 		scope.end_publication()
 		if response.status_code !in [301, 302, 303, 307, 308] {
 			return HTTPResult{
+				image_redirect: if hop == 1 && filtered.url == unfiltered_url && response.status_code == 200 {
+					image_redirect
+				} else { none }
 				url:      resource_url
 				response: response
 				request_time: request_time
@@ -301,6 +317,13 @@ fn get_resource(input adblock.Request, ca_bundle string, scope &RequestScope, mo
 			return error('Invalid redirect URL')
 		}
 		resource_url = redirect_url.serialize(false)
+		if hop == 0 && input.request_type == 'image' && filtered.url == input.url {
+			image_redirect = &ImageRedirect{
+				from_url: input.url
+				to_url: resource_url
+				headers: response_headers(response)
+			}
+		}
 	}
 	return error('Maximum number of redirects reached (20)')
 }

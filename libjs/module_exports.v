@@ -7,7 +7,12 @@ import processmetrics
 const collect_indexed_module_export_names = os.getenv('VOX_LIBJS_COLLECT_INDEXED_EXPORT_NAMES') != '0'
 const defer_module_export_resolve_path = os.getenv('VOX_LIBJS_DEFER_EXPORT_RESOLVE_PATH') != '0'
 const index_module_namespace_properties = os.getenv('VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES') == '1'
+const namespace_binding_hints = os.getenv('VOX_LIBJS_NAMESPACE_BINDING_HINTS') != '0'
+const trace_namespace_binding_hints = os.getenv('VOX_LIBJS_TRACE_NAMESPACE_HINTS') == '1'
+const direct_namespace_getters = os.getenv('VOX_LIBJS_DIRECT_NAMESPACE_GETTERS') != '0'
+const trace_namespace_getters = os.getenv('VOX_LIBJS_TRACE_NAMESPACE_GETTERS') == '1'
 const module_namespace_index_minimum = 16
+const ordered_module_namespace = os.getenv('VOX_LIBJS_ORDERED_MODULE_NAMESPACE') != '0'
 
 struct ModuleExportResolve {
 	target &SourceTextModule
@@ -183,47 +188,117 @@ fn (properties &ModuleNamespaceProperties) own_property_keys() []PropertyName {
 }
 
 fn (properties &ModuleNamespaceProperties) get_own_property(key PropertyName) ?PropertyDescriptor {
+	property := properties.find_export(key) or { return none }
+	return property.descriptor()
+}
+
+fn (properties &ModuleNamespaceProperties) find_export(key PropertyName) ?ModuleNamespaceProperty {
 	if properties.properties.len >= module_namespace_index_minimum && processmetrics.load_stages_enabled() {
 		stage := processmetrics.begin_thread_instruction_substage('libjs_module_namespace_lookup')
 		defer { stage.finish() }
-		return properties.lookup_property_descriptor(key)
+		return properties.lookup_export(key)
 	}
-	return properties.lookup_property_descriptor(key)
+	return properties.lookup_export(key)
 }
 
-fn (properties &ModuleNamespaceProperties) lookup_property_descriptor(key PropertyName) ?PropertyDescriptor {
+fn (properties &ModuleNamespaceProperties) lookup_export(key PropertyName) ?ModuleNamespaceProperty {
 	if key.is_symbol() { return none }
 	if properties.positions.count != 0 {
 		index := properties.positions.get(property_lookup_hash(key)) or { return none }
 		if properties.properties[index].key.equals(key) {
-			return properties.properties[index].descriptor()
+			return properties.properties[index]
 		}
 		// A hash collision still requires exact property-key comparison.
+	} else if ordered_module_namespace && properties.properties.len >= module_namespace_index_minimum
+		&& key.kind == .string_key && key.string_value != unsafe { nil } {
+		// Namespace creation emits distinct export names in UTF-16 order.
+		// Numeric keys no longer carry their original spelling. If we meet
+		// one, finish with exact key comparisons inside the remaining range.
+		mut low := 0
+		mut high := properties.properties.len
+		for low < high {
+			mid := low + (high - low) / 2
+			candidate := properties.properties[mid].key
+			if candidate.kind != .string_key || candidate.string_value == unsafe { nil } {
+				for i in low .. high {
+					if properties.properties[i].key.equals(key) {
+						return properties.properties[i]
+					}
+				}
+				return none
+			}
+			order := compare_module_names(candidate.string_value, key.string_value)
+			if order == 0 { return properties.properties[mid] }
+			if order < 0 { low = mid + 1 } else { high = mid }
+		}
+		return none
 	}
 	for property in properties.properties {
 		if property.key.equals(key) {
-			return property.descriptor()
+			return property
 		}
 	}
 	return none
 }
 
-fn module_name_less(a Utf16String,b Utf16String) bool {
-	bound := if a.len()<b.len() { a.len() } else { b.len() }
-	for index in 0 .. bound { if a.as_slice()[index]!=b.as_slice()[index] { return a.as_slice()[index]<b.as_slice()[index] } }
-	return a.len()<b.len()
+// Compare code units directly, including embedded NUL and surrogate pairs.
+fn compare_module_names(a &Utf16String, b &Utf16String) int {
+	bound := if a.count < b.count { a.count } else { b.count }
+	for i in 0 .. bound {
+		delta := int(unsafe { a.units[i] }) - int(unsafe { b.units[i] })
+		if delta != 0 { return delta }
+	}
+	return a.count - b.count
+}
+
+fn module_name_less(a Utf16String, b Utf16String) bool {
+	return compare_module_names(&a, &b) < 0
+}
+
+fn sort_module_namespace_names(mut names []Utf16String) {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_module_namespace_sort')
+	defer { stage.finish() }
+	if ordered_module_namespace && names.len >= module_namespace_index_minimum {
+		names.sort_with_compare(compare_module_names)
+		return
+	}
+	for index in 1 .. names.len {
+		mut cursor := index
+		for cursor > 0 && module_name_less(names[cursor], names[cursor - 1]) {
+			names[cursor], names[cursor - 1] = names[cursor - 1], names[cursor]
+			cursor--
+		}
+	}
+}
+
+// A named export has the same live target as an indirect import. Retain
+// only its slot number, never a value or a pointer into the binding vector.
+// Resolve lazily because a cycle can expose a namespace during linking.
+fn namespace_export_getter(resolved ResolvedModuleExport) NativeFunctionPointer {
+	if !namespace_binding_hints || resolved.namespace {
+		return fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) }
+	}
+	mut binding := &ModuleImportBinding{target: resolved.target, target_name: resolved.name}
+	return fn [mut binding] (mut vm VM) !Value {
+		mut environment := binding.target.module_environment or {
+			return vm.throw_error(.reference_error, 'Module has no environment')
+		}
+		previous := binding.target_index
+		if binding.direct_target_binding(environment) != unsafe { nil } {
+			if trace_namespace_binding_hints && previous >= 0 && previous == binding.target_index {
+				eprintln('VOX_NAMESPACE_HINT reused')
+			}
+			return environment.DeclarativeEnvironment.get_binding_value_direct(mut vm, binding.target_index)
+		}
+		return environment.get_binding_value(mut vm, binding.target_name, true)
+	}
 }
 
 pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Object {
 	if namespace := module_record.module_namespace_ { return namespace }
 	if module_record.module_status==.unlinked { return vm.throw_error(.internal_error,'Module must be linked before its namespace is observed') }
 	mut names := module_record.module_export_names([])
-	for index in 1 .. names.len {
-		mut cursor := index
-		for cursor>0 && module_name_less(names[cursor],names[cursor-1]) {
-			names[cursor],names[cursor-1]=names[cursor-1],names[cursor];cursor--
-		}
-	}
+	sort_module_namespace_names(mut names)
 	mut object := Object.create(module_record.module_realm,none)
 	object.class_name='Module'
 	module_record.module_namespace_=object
@@ -237,7 +312,7 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 		// Namespace creation fixes the target binding. Read its current value
 		// on every access, including before the target has been initialized.
 		getter := NativeFunction.create(mut vm,module_record.module_realm,module_record.module_realm.function_prototype,
-			fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) },0,key,'get')
+			namespace_export_getter(resolved),0,key,'get')
 		properties << ModuleNamespaceProperty{key,Value.from_object(getter.object)}
 	}
 	mut namespace_properties := &ModuleNamespaceProperties{properties: properties}

@@ -50,10 +50,10 @@ fn compositor_geometry_assert_transform(actual ?TransformationData, expected ?Tr
 fn compositor_geometry_check(style &ComputedProperties, document &dom.Document) {
 	oracle := &ComputedProperties{
 		...style
-		computed_layout_cache_:      nil
+		computed_layout_cache_:      unsafe { nil }
 		computed_values_resolved_:   false
-		shared_geometry_cache_:      nil
-		shared_geometry_provenance_: nil
+		shared_geometry_cache_:      unsafe { nil }
+		shared_geometry_provenance_: unsafe { nil }
 		layout_cache_owner_serial_:  0
 	}
 	actual := resolve_computed_values_for_document(style, document)
@@ -203,4 +203,25 @@ fn test_compositor_geometry_detaches_a_shared_snapshot_before_updating() {
 	assert old.computed_values_opacity_ == f32(.8)
 	assert old.rare_data().computed_values_transformations_[0].values[0].css_text == '3px'
 	assert voidptr(old.rare_data()) == voidptr(old_rare)
+}
+
+fn test_none_transform_shortcut_checks_every_longhand_and_rejects_animated_values() {
+	for id, text in {
+		PropertyID.translate: '1px'
+		.rotate:              '5deg'
+		.scale:               '2'
+		.transform:           'translateX(3px)'
+	} {
+		mut style := computed_properties_with_initial_values()
+		assert style.has_only_none_transforms()
+		value := compositor_geometry_value(id, text)
+		style.set_property(id, value, .no, .no)
+		assert !style.has_only_none_transforms()
+		style.set_property(id, &dom.StyleValue{css_text: text}, .no, .no)
+		assert !style.has_only_none_transforms()
+		style.set_property(id, compositor_geometry_value(id, 'none'), .no, .no)
+		assert style.has_only_none_transforms()
+		style.set_animated_property(id, value, .no, .no)
+		assert !style.has_only_none_transforms()
+	}
 }

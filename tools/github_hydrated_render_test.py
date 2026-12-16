@@ -1,4 +1,9 @@
 import copy
+import errno
+import json
+import shutil
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -19,6 +24,81 @@ def audit():
 
 
 class HydratedRenderTests(unittest.TestCase):
+    def test_completed_watchdog_capture_is_retained_once_and_disqualifies_the_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory) / '0-brave'
+            receipt = prefix.with_suffix('.failure-123.json')
+            row = dict(exit=2, valid=False, shutdown_forced=False, instructions=123,
+                       document_audit=audit(), pixels=dict(exact=True))
+            receipt.write_text(json.dumps(row))
+            prefix.with_suffix('.log').write_text('Teardown watchdog expired')
+            with patch.object(render, 'MacCounters'), patch.object(
+                    measurement, 'run_chrome', side_effect=measurement.ChromeShutdownError(row, receipt)) as run:
+                captured = render.capture_brave(None, prefix)
+                run.assert_called_once()
+            self.assertEqual(captured['instructions'], 123)
+            self.assertEqual(captured['document_audit'], audit())
+            self.assertEqual(captured['failure_receipt'], str(receipt))
+            self.assertFalse(render.clean_exits([dict(exit=0), captured]))
+            self.assertTrue(render.clean_exits([dict(exit=0), dict(exit=0, shutdown_forced=False)]))
+
+    def test_forced_crashed_or_unidentified_shutdown_still_stops_collection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory) / '0-brave'
+            receipt = prefix.with_suffix('.failure.json')
+            for code, forced, log in [(2, True, 'Teardown watchdog expired'),
+                                      (-11, False, 'Teardown watchdog expired'), (2, False, '')]:
+                row = dict(exit=code, valid=False, shutdown_forced=forced)
+                receipt.write_text(json.dumps(row))
+                prefix.with_suffix('.log').write_text(log)
+                with patch.object(render, 'MacCounters'), patch.object(
+                        measurement, 'run_chrome', side_effect=measurement.ChromeShutdownError(row, receipt)):
+                    with self.assertRaises(measurement.ChromeShutdownError):
+                        render.capture_brave(None, prefix)
+
+    def test_late_cache_write_retries_cleanup_only(self):
+        remove = shutil.rmtree
+        captures = []
+        with tempfile.TemporaryDirectory() as output:
+            def race(path):
+                cache = Path(path) / 'compiled-js'
+                if not cache.exists():
+                    cache.mkdir()
+                    raise OSError(errno.ENOTEMPTY, 'late write')
+                remove(path)
+
+            with patch.object(render.shutil, 'rmtree', side_effect=race), patch.object(render.time, 'sleep'):
+                with render.trial_profile(output) as profile:
+                    captures.append(profile)
+            self.assertEqual(captures, [profile])
+            self.assertFalse(Path(profile).exists())
+
+    def test_cache_rename_retries_cleanup_without_recapturing(self):
+        remove = shutil.rmtree
+        with tempfile.TemporaryDirectory() as output:
+            def race(path):
+                cache = Path(path) / 'script.jscc'
+                if not cache.exists():
+                    cache.touch()
+                    raise FileNotFoundError(errno.ENOENT, 'renamed', 'script.jscc.tmp')
+                remove(path)
+
+            with patch.object(render.shutil, 'rmtree', side_effect=race) as cleanup, patch.object(render.time, 'sleep'):
+                with render.trial_profile(output) as profile:
+                    self.assertEqual(cleanup.call_count, 0)
+                self.assertEqual(cleanup.call_count, 2)
+                self.assertFalse(Path(profile).exists())
+
+    def test_profile_cleanup_fails_on_persistent_or_unrelated_errors(self):
+        with tempfile.TemporaryDirectory() as output:
+            for code, calls in [(errno.ENOTEMPTY, 6), (errno.ENOENT, 6), (errno.EACCES, 1)]:
+                with patch.object(render.shutil, 'rmtree', side_effect=OSError(code, 'failure')) as remove, \
+                        patch.object(render.time, 'sleep'):
+                    with self.assertRaises(OSError):
+                        with render.trial_profile(output):
+                            pass
+                    self.assertEqual(remove.call_count, calls)
+
     def test_ssr_names_and_partial_rows_cannot_pass_retained_react_text(self):
         expected = render.content(audit())
         for name, text in [('rows', 'README.md'), ('latest', ''), ('readme', 'The complete')]:

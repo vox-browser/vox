@@ -412,7 +412,7 @@ fn (mut context SVGFormattingContext) layout_path_like_element(graphics_box &Nod
 	element := svg_element_for_layout_node(graphics_box) or { return }
 	if graphics_box.is_svg_geometry_box() {
 		if element.local_name() == 'path' {
-			geometry := cached_svg_path_geometry(graphics_box)
+			geometry := svg_path_geometry_for_pass(graphics_box, context.state.measurement_chunk_pool_)
 			stroke_width := visible_svg_stroke_width(graphics_box, context.viewport_size)
 			set_used_values_rect(mut graphics_state, inflate_svg_rect(quantize_svg_rect(geometry.bounds), stroke_width))
 			graphics_state.set_cached_svg_path(geometry)
@@ -453,13 +453,32 @@ fn svg_computed_path_instructions(graphics_box &Node) string {
 	return ''
 }
 
+const separate_svg_geometry = os.getenv('VOX_SEPARATE_SVG_GEOMETRY') == '1'
+const trace_shared_svg_geometry = os.getenv('VOX_TRACE_SHARED_SVG_GEOMETRY') == '1'
+
 fn cached_svg_path_geometry(graphics_box &Node) &CachedSVGPathGeometry {
+	return svg_path_geometry_for_pass(graphics_box, unsafe { nil })
+}
+
+// Each box retains an immutable document-owned path. The pass-local index
+// lets repeated icons share that path and its untransformed bounds. Stroke,
+// transforms and viewport-dependent geometry still belong to each box.
+fn svg_path_geometry_for_pass(graphics_box &Node, pool &MeasurementUsedValuesChunkPool) &CachedSVGPathGeometry {
 	mut geometry_box := unsafe { &SVGGeometryBox(graphics_box) }
 	instructions := svg_computed_path_instructions(graphics_box)
 	cached := geometry_box.cached_path_geometry
 	if cached != unsafe { nil } {
 		if cached.instructions == instructions {
 			return cached
+		}
+	}
+	share := !separate_svg_geometry && pool != unsafe { nil } && !pool.closed
+		&& instructions.len > 0 && instructions.len <= 8192
+	if share {
+		if existing := pool.svg_paths_[instructions] {
+			geometry_box.cached_path_geometry = existing
+			if trace_shared_svg_geometry { eprintln('Vox shared SVG geometry: bytes=${instructions.len}') }
+			return existing
 		}
 	}
 	// SVG path coordinates do not depend on the viewport. Layout probes can
@@ -477,6 +496,12 @@ fn cached_svg_path_geometry(graphics_box &Node) &CachedSVGPathGeometry {
 		has_stable_storage: !platform.transient_arena_entered()
 	}
 	geometry_box.cached_path_geometry = geometry
+	if share && geometry.has_stable_storage && pool.svg_paths_.len < 512 {
+		mut pass := unsafe { &MeasurementUsedValuesChunkPool(pool) }
+		mut index := pass.enter_measurement_cache()
+		pass.svg_paths_[owned_instructions] = geometry
+		index.finish()
+	}
 	return geometry
 }
 

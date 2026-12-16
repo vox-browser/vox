@@ -642,3 +642,103 @@ fn test_identical_whole_svg_image_draws_reuse_their_result() {
 		&parent[0], &viewport[0], unsafe { nil }) == 1
 	assert fresh == first
 }
+
+fn test_partial_border_transfers_match_whole_tile_and_preserve_backdrop_padding() {
+	for scale in [f32(1), 2] {
+		for msaa in [i32(0), 1] {
+			mut shape := C.VoxGraphiteShape{
+				matrix: [scale, 0, 0, 0, scale, -50, 0, 0, 1]!
+				rect: [f32(14) / scale, 0, 40 / scale, 120, 5, 5, 0, 0, 0, 0, 5, 5]!
+				fill: 8
+				border_widths: [f32(1), 0, 0, 1]!
+				anti_alias: 1
+				force_msaa: msaa
+				red: 151
+				green: 151
+				blue: 159
+				alpha: 31
+			}
+			assert partial_border_transfer(leaf, &shape).width < leaf.width
+			mut whole := tile_backdrop()
+			assert draw(whole.data, tile_width, tile_height, tile_width * 4, 1, &shape) == 1
+			mut rows := leaf_rows(tile_backdrop())
+			assert draw_region(rows.data, leaf_pitch, leaf, 1, &shape) == 1
+			assert rows == leaf_rows(whole)
+			shape.matrix[5] = 6
+			assert partial_border_transfer(leaf, &shape) == leaf
+			shape.matrix[5] = -50
+			shape.border_widths[1] = 1
+			assert partial_border_transfer(leaf, &shape) == leaf
+			shape.border_widths[1] = 0
+			shape.matrix[2] = 0.5
+			assert partial_border_transfer(leaf, &shape) == leaf
+		}
+	}
+}
+
+fn test_partial_border_on_wide_tile_matches_full_draw_with_translucent_backdrop() {
+	for scale in [f32(1), 2] {
+		for msaa in [i32(0), 1] {
+			shape := C.VoxGraphiteShape{
+				matrix: [scale, 0, 0, 0, scale, -50, 0, 0, 1]!
+				rect: [f32(14) / scale, 0, 303, 768, 12, 12, 0, 0, 0, 0, 0, 0]!
+				fill: 8
+				border_widths: [f32(1), 0, 0, 1]!
+				anti_alias: 1
+				force_msaa: msaa
+				red: 151
+				green: 151
+				blue: 159
+				alpha: 31
+			}
+			region := SurfaceRegion{...leaf, surface_width: 1280}
+			assert partial_border_transfer(region, &shape).width < region.width
+			mut whole := []u8{len: 1280 * tile_height * 4}
+			mut rows := leaf_rows(tile_backdrop())
+			for y in 0 .. leaf.height {
+				offset := ((leaf.y + y) * 1280 + leaf.x) * 4
+				for x in 0 .. leaf.width * 4 { whole[offset + x] = rows[y * leaf_pitch + x] }
+			}
+			assert draw(whole.data, 1280, tile_height, 1280 * 4, 1, &shape) == 1
+			assert draw_region(rows.data, leaf_pitch, region, 1, &shape) == 1
+			for y in 0 .. leaf.height {
+				offset := ((leaf.y + y) * 1280 + leaf.x) * 4
+				for x in 0 .. leaf.width * 4 { assert rows[y * leaf_pitch + x] == whole[offset + x] }
+			}
+			assert_padding_kept(rows)
+		}
+	}
+}
+
+fn test_partial_border_square_bottom_preserves_translucent_rows() {
+	for scale in [f32(1), 2] {
+		for msaa in [i32(0), 1] {
+			mut shape := C.VoxGraphiteShape{
+				matrix: [scale, 0, 0, 0, scale, 28 - 120 * scale, 0, 0, 1]!
+				rect: [f32(14) / scale, 0, 40 / scale, 120, 7, 7, 0, 0, 0, 0, 0, 0]!
+				fill: 8
+				border_widths: [f32(1), 0, 0, 1]!
+				anti_alias: 1
+				force_msaa: msaa
+				red: 151
+				green: 151
+				blue: 159
+				alpha: 31
+			}
+			if !wide_border_strips {
+				assert partial_border_transfer(leaf, &shape).width == 5 + int(scale)
+			}
+			mut whole := tile_backdrop()
+			assert draw(whole.data, tile_width, tile_height, tile_width * 4, 1, &shape) == 1
+			mut rows := leaf_rows(tile_backdrop())
+			assert draw_region(rows.data, leaf_pitch, leaf, 1, &shape) == 1
+			assert rows == leaf_rows(whole)
+			shape.border_widths[2] = 1
+			assert partial_border_transfer(leaf, &shape) == leaf
+			shape.border_widths[2] = 0
+			shape.rect[10] = 2
+			shape.rect[11] = 2
+			assert partial_border_transfer(leaf, &shape) == leaf
+		}
+	}
+}

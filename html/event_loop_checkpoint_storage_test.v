@@ -11,12 +11,29 @@ fn test_checkpoint_reuses_private_settings_snapshot_and_visits_vms_without_copyi
 	owner.bind_vm(first)
 	owner.attach_embedding_vm(first)
 	owner.attach_embedding_vm(second)
-	for _ in 0 .. 2 {
+	for i in 0 .. 2 {
 		realm := &ScriptingRealm{}
 		environment := Environment.create('checkpoint-storage', dom.url_about_blank(), none, none, none)
-		_ = create_environment_settings(realm, environment, .snapshot, owner)
+		mut settings := create_environment_settings(realm, environment, .snapshot, owner)
+		if i == 0 { continue }
+		target := &dom.EventTarget{}
+		mut scope := UniversalGlobalScopeMixin.create(target, realm)
+		settings.global_object_ = target
+		settings.universal_global_scope_ = scope
+		// A quiet checkpoint should not allocate snapshot storage.
+		initial_cap := owner.microtask_settings_snapshot_.cap
+		owner.perform_a_microtask_checkpoint()
+		if !always_snapshot_settings {
+			assert owner.microtask_settings_snapshot_.cap == initial_cap
+		}
+		// Work added by the last microtask must be observed in this checkpoint.
+		owner.enqueue_microtask(Task.create(.microtask, none, fn [mut scope] () {
+			scope.push_onto_about_to_be_notified_rejected_promises_list(dom.Promise.rejected(dom.js_string('late')))
+		}))
 	}
 	owner.perform_a_microtask_checkpoint()
+	assert !owner.has_pending_rejection_notifications()
+	assert owner.task_queue().has_runnable_tasks()
 	data := owner.microtask_settings_snapshot_.data
 	assert owner.microtask_settings_snapshot_.cap >= 2
 	assert owner.microtask_settings_snapshot_.len == 0

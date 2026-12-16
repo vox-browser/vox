@@ -97,3 +97,15 @@ fn test_document_domain_checks_receiver_before_converting_setter_argument() {
 	defer { host.close() }
 	assert document_state_eval(mut vm, 'var d=Object.getOwnPropertyDescriptor(Document.prototype,"domain"),n=0,converted=0,arg={toString(){converted++;return "document-state.test"}};try{d.get.call({})}catch(e){if(e instanceof TypeError)n++}try{d.set.call({},arg)}catch(e){if(e instanceof TypeError)n++}var sentinel={};try{d.set.call(document,{toString(){throw sentinel}})}catch(e){if(e===sentinel)n++}n===3&&converted===0&&d.enumerable&&d.configurable')!.as_bool()
 }
+
+fn test_document_referrer_is_a_read_only_string_from_the_receiving_document() {
+	mut host, mut vm, mut document := document_state_fixture()!
+	defer { host.close() }
+	assert document_state_eval(mut vm, 'document.referrer === "" && document.referrer.indexOf("#") === -1')!.as_bool()
+	document.set_referrer('https://source.test/path')
+	assert document_state_eval(mut vm, '
+		document.referrer = "changed";
+		document.referrer === "https://source.test/path" &&
+			Object.getOwnPropertyDescriptor(Document.prototype, "referrer").set === undefined
+	')!.as_bool()
+}

@@ -310,6 +310,8 @@ fn install_keyed_iterator_next(mut vm VM, realm &Realm, mut prototype Object, is
 			result.done, vm.realm().object_prototype))
 	}, 0, iterator_next_key, none)
 	next.iterator_step = step
+	next.intrinsic_keyed_next = true
+	next.keyed_next_is_map = is_map
 	prototype.define_direct_property(iterator_next_key, Value.from_object(next.object),
 		attribute_writable | attribute_configurable)
 }
@@ -334,4 +336,24 @@ fn keyed_iterator_step(mut vm VM, is_map bool) !IteratorStepValue {
 		iterator.done = true
 	}
 	return IteratorStepValue{done: true, value: js_undefined()}
+}
+
+const keyed_iterator_without_frame = os.getenv('VOX_LIBJS_KEYED_ITERATOR_WITHOUT_FRAME') != '0'
+
+// Only the intrinsic selected by GetIterator can take this path. A live key
+// or value needs no realm-specific allocation. Leave pairs, deleted slots
+// and potential exceptions to the framed step without moving the cursor.
+fn (mut record IteratorRecord) step_keyed_without_frame(mut vm VM, is_map bool) ?IteratorStepValue {
+	mut iterator := record.iterator.slots.keyed_iterator or { return none }
+	if iterator.collection.is_map != is_map || iterator.kind == .key_and_value
+		|| !vm.has_space_for_iterator_frame() { return none }
+	if iterator.done || iterator.index >= iterator.collection.entries.len {
+		iterator.done = true
+		return IteratorStepValue{done: true, value: js_undefined()}
+	}
+	entry := iterator.collection.entries[iterator.index]
+	if !entry.active || (vm.instruction_budget_active && vm.instruction_budget == 0) { return none }
+	vm.consume_execution_budget() or { return none }
+	iterator.index++
+	return IteratorStepValue{value: if is_map && iterator.kind == .value { entry.value } else { entry.key }}
 }

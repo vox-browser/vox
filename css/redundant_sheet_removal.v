@@ -30,12 +30,50 @@ fn redundant_sheet_rule_cannot_match(rule &CSSRule, document &dom.Document) bool
 	return true
 }
 
+const search_replacement_longhands = os.getenv('VOX_SEARCH_REPLACEMENT_LONGHANDS') == '1'
+
+// Equal name sequences preserve the order of every competing logical and
+// physical pair. Require unique canonical longhands so duplicate entries,
+// aliases and unexpanded shorthands still go through the general checks.
+fn replacement_longhands_aligned(a []CSSStyleProperty, b []CSSStyleProperty) bool {
+	if a.len != b.len { return false }
+	mut seen := [int(PropertyID.container) + 1]bool{}
+	for i, property in a {
+		if property.name != b[i].name { return false }
+		id := property_id_from_canonical_name(property.name) or { return false }
+		if property_is_shorthand(id) || seen[int(id)] { return false }
+		seen[int(id)] = true
+	}
+	return true
+}
+
 fn redundant_sheet_declarations_equal(left &CSSRule, right &CSSRule) bool {
 	a := left.declaration() or { return right.declaration_ == none && right.deferred_declaration_ == unsafe { nil } }
 	b := right.declaration() or { return false }
 	// Materialize deferred declarations in their normal document allocation scope.
 	if a.length() != b.length() || a.properties.len != b.properties.len
 		|| a.custom_properties.len != b.custom_properties.len { return false }
+	if !search_replacement_longhands && replacement_longhands_aligned(a.properties, b.properties) {
+		if redundant_sheet_removal_diagnostics {
+			eprintln('Vox aligned replacement longhands count=${a.properties.len}')
+		}
+		for i, property in a.properties {
+			other := b.properties[i]
+			if property.value != other.value || property.important != other.important
+				|| style_value_option_changed(property.style_value, other.style_value) { return false }
+		}
+	} else if !replacement_longhands_equal_by_name(a, b) {
+		return false
+	}
+	for name, property in a.custom_properties {
+		other := b.custom_properties[name] or { return false }
+		if property.important != other.important
+			|| style_value_option_changed(property.value, other.value) { return false }
+	}
+	return true
+}
+
+fn replacement_longhands_equal_by_name(a &CSSStyleProperties, b &CSSStyleProperties) bool {
 	for i, property in a.properties {
 		// CSSOM can serialize independent longhands as a shorthand whose
 		// expansion order differs, e.g. column-gap/row-gap becomes gap.
@@ -71,11 +109,6 @@ fn redundant_sheet_declarations_equal(left &CSSRule, right &CSSRule) bool {
 				}
 			}
 		}
-	}
-	for name, property in a.custom_properties {
-		other := b.custom_properties[name] or { return false }
-		if property.important != other.important
-			|| style_value_option_changed(property.value, other.value) { return false }
 	}
 	return true
 }
@@ -146,10 +179,21 @@ fn (list &StyleSheetList) removal_following_sheet_changes(sheet &CSSStyleSheet) 
 	if following.constructed || following.base.disabled
 		|| !following_owner.as_node().is_html_style_element()
 		|| sheet.base.location != following.base.location || sheet.base_url != following.base_url
-		|| sheet.base.media.media != following.base.media.media
-		|| sheet.did_match != following.did_match { return none }
+		|| sheet.base.media.media != following.base.media.media { return none }
+	// insertRule clears did_match even on an unconditional sheet.
+	replacement := pending_sheet_replacement(list.document(), sheet, following)
+	if sheet.did_match != following.did_match && !(replacement && following.did_match == none
+		&& (sheet.did_match or { false }) && following.base.media.length() == 0) { return none }
 	mut changed := []&CSSRule{}
-	if !redundant_sheet_rule_sequences_match(sheet.rules.rules, following.rules.rules, list.document(), mut changed) {
+	if replacement {
+		// Keyframes keep their own insertion and removal invalidations. Compare
+		// only the cascade of the remaining rules, in their original order.
+		left := sheet.rules.rules.filter(it.type_ != .keyframes)
+		right := following.rules.rules.filter(it.type_ != .keyframes)
+		if !redundant_sheet_rule_sequences_match(left, right, list.document(), mut changed) {
+			return none
+		}
+	} else if !redundant_sheet_rule_sequences_match(sheet.rules.rules, following.rules.rules, list.document(), mut changed) {
 		return none
 	}
 	return changed

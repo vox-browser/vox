@@ -35,6 +35,7 @@ struct BrowserImageRequestLoader {
 mut:
 	resources map[string]PreloadedResource
 	pending map[string][]html.HTMLImageFetchCompletion
+	redirects map[string]&browsernet.ImageRedirect
 	load_event_pending bool
 	transfers &BrowserImageTransferQueue = new_browser_image_transfer_queue()
 	cancelled bool
@@ -50,7 +51,7 @@ mut:
 }
 
 fn new_browser_image_request_loader(document &dom.Document, resources map[string]PreloadedResource) &BrowserImageRequestLoader {
-	types := document_preload_resource_types(document, document.base_url().serialize())
+	types := preload_types_for_candidates(document, document.base_url().serialize(), resources.len)
 	mut images := map[string]PreloadedResource{}
 	for address, resource in resources {
 		if (types[address] or { 'image' }) == 'image' { images[address] = resource }
@@ -241,21 +242,65 @@ fn (mut loader BrowserImageRequestLoader) request_now(image &dom.HTMLImageElemen
 // The loader can run inside a document or frame arena. A response it keeps for
 // the shell's cache must outlive that scope; call inside a persistent entry.
 fn persistent_preloaded_resource(resource PreloadedResource) PreloadedResource {
-	mut headers := []adblock.ResponseHeader{cap: resource.response_headers.len}
-	for header in resource.response_headers {
-		headers << adblock.ResponseHeader{name: header.name.clone(), value: header.value.clone()}
+	mut redirect := ?&browsernet.ImageRedirect(none)
+	if hop := resource.image_redirect {
+		redirect = &browsernet.ImageRedirect{
+			from_url: hop.from_url.clone()
+			to_url: hop.to_url.clone()
+			headers: persistent_image_headers(hop.headers)
+		}
 	}
 	return PreloadedResource{
 		...resource
+		image_redirect: redirect
 		url: resource.url.clone()
 		body: resource.body.clone()
 		error: resource.error.clone()
 		source_url: resource.source_url.clone()
 		final_url: resource.final_url.clone()
 		request_type: resource.request_type.clone()
-		response_headers: headers
+		response_headers: persistent_image_headers(resource.response_headers)
 		retained_for_process: true
 	}
+}
+
+fn persistent_image_headers(source []adblock.ResponseHeader) []adblock.ResponseHeader {
+	mut headers := []adblock.ResponseHeader{cap: source.len}
+	for header in source {
+		headers << adblock.ResponseHeader{name: header.name.clone(), value: header.value.clone()}
+	}
+	return headers
+}
+
+const disable_image_redirect_replay = os.getenv('VOX_DISABLE_IMAGE_REDIRECT_REPLAY') == '1'
+const trace_image_redirect_replay = os.getenv('VOX_TRACE_IMAGE_REDIRECT_REPLAY') == '1'
+
+// The shell cache survives navigation. Only a response delivered to this
+// document's loader can supply a redirect for another consumer in the page.
+fn (app &BrowserApp) can_replay_image_redirect(resource PreloadedResource, source string) bool {
+	hop := resource.image_redirect or { return false }
+	if disable_image_redirect_replay || resource.request_type != 'image' || resource.source_url != source
+		|| resource.url != hop.from_url || resource.final_url != hop.to_url || hop.headers.len == 0
+		|| resource.error != '' || resource.adblock_replacement || resource.status_code != 200 {
+		return false
+	}
+	loader := app.image_request_loader or { return false }
+	if loader.cancelled || voidptr(loader.document) != voidptr(app.document) { return false }
+	received := loader.redirects[resource.url] or { return false }
+	return voidptr(received) == voidptr(hop)
+}
+
+fn (app &BrowserApp) filter_retained_image(resource PreloadedResource, source string) !PreloadedResource {
+	if !app.can_replay_image_redirect(resource, source) {
+		return filter_preloaded_resource(resource, source, 'image')
+	}
+	scope := browsernet.new_request_scope()
+	defer { scope.release() }
+	result := filter_resource_for_replay(resource, source, 'image', scope, true)!
+	if trace_image_redirect_replay && result.image_redirect != none && result.body.str == resource.body.str {
+		eprintln('Vox reused image redirect: ${resource.url}')
+	}
+	return result
 }
 
 fn (mut app BrowserApp) poll_browser_image_requests() {
@@ -289,6 +334,11 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 				if resource.error == '' {
 					if address := dom.dom_url_parse(resource.url, loader.document.base_url(), 'UTF-8') {
 						if data := browser_decoded_resource_image(address, resource) { decoded = data }
+					}
+					if hop := resource.image_redirect {
+						persistent := platform.enter_persistent()
+						loader.redirects[resource.url] = hop
+						platform.leave_persistent(persistent)
 					}
 					app.retain_navigation_resource(resource.url, resource)
 				}

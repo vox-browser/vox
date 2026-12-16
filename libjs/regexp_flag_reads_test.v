@@ -27,9 +27,10 @@ fn test_intrinsic_regexp_flags_preserve_real_flags_and_generic_get_order_and_tru
 		}
 		vm.profile_native_code()!
 		vm.diagnose_native_code(true)!
-		assert regexp_flag_read_eval(mut vm, '/a/g.flags==="g"')!.as_bool()
+		assert regexp_flag_read_eval(mut vm, 'var re=/a/g;re.flags==="g"&&re.global')!.as_bool()
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.regexp_flag_getter_reads > 0) == enabled
+		assert (activity.regexp_flag_layout_reads > 0) == (enabled && !retain_individual_flag_reads && use_direct_property_reads())
 	}
 	set_intrinsic_regexp_flags_for_testing(true)
 }
@@ -87,4 +88,50 @@ fn test_regexp_flag_fast_reads_do_not_retain_per_read_keys_or_native_frames() {
 		}
 		assert platform.thread_arena_usage().used - before < 4096
 	}
+}
+
+fn test_regexp_flags_recheck_prototype_getters_and_key_positions() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert regexp_flag_read_eval(mut vm, '
+		var r=/a/ig, p=RegExp.prototype, original=Object.getOwnPropertyDescriptor(p,"global");
+		var before=r.flags, log="";
+		Object.defineProperty(p,"global",{configurable:true,get(){log+="g";return false}});
+		Object.defineProperty(p,"sticky",{configurable:true,get(){log+="y";return true}});
+		var changed=r.flags;
+		delete p.global;
+		Object.defineProperty(p,"global",original);
+		before==="gi" && changed==="iy" && r.flags==="giy" && log==="gyy"
+	')!.as_bool()
+}
+
+fn test_regexp_flags_fall_back_before_any_observable_getter_runs() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert regexp_flag_read_eval(mut vm, '
+		var r=/a/gu, before=r.flags, count=0;
+		Object.defineProperty(r,"global",{get(){
+			count++; Object.defineProperty(this,"sticky",{value:true}); return false;
+		}});
+		before==="gu" && r.flags==="uy" && count===1 && /b/v.flags==="v"
+	')!.as_bool()
+}
+
+fn test_regexp_flags_recheck_in_place_host_accessor_changes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	regex := regexp_flag_read_eval(mut vm, '/a/gy')!.as_object()
+	prototype := vm.realm().regexp_prototype or { panic('missing regexp prototype') }
+	index := prototype.find_own_property(PropertyName.from_str('global'))
+	mut accessor := prototype.stored_own_value(index).as_accessor()
+	original := accessor.getter
+	assert regex.get(mut vm, regexp_flags_key)!.as_string().str() == 'gy'
+	// Keep the same slot, key, and accessor object throughout.
+	accessor.set_getter(none)
+	assert regex.get(mut vm, regexp_flags_key)!.as_string().str() == 'y'
+	other := prototype.find_own_property(PropertyName.from_str('ignoreCase'))
+	accessor.set_getter(prototype.stored_own_value(other).as_accessor().getter)
+	assert regex.get(mut vm, regexp_flags_key)!.as_string().str() == 'y'
+	accessor.set_getter(original)
+	assert regex.get(mut vm, regexp_flags_key)!.as_string().str() == 'gy'
 }

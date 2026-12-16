@@ -1383,7 +1383,7 @@ pub type LayoutApplyAnimatedStyleCallback = fn (voidptr, voidptr) bool
 
 pub type LayoutApplyColorStyleCallback = fn (voidptr, voidptr) bool
 
-pub type LayoutSetNeedsLayoutUpdateCallback = fn (voidptr, bool)
+pub type LayoutSetNeedsLayoutUpdateCallback = fn (voidptr, bool, bool)
 
 pub type LayoutInvalidateTextForRenderingCallback = fn (voidptr)
 
@@ -3002,9 +3002,14 @@ pub mut:
 	active_contenteditable_element_ &Node = unsafe { nil }
 }
 
+pub interface PendingSheetInvalidation {
+	apply_sheet_invalidation(root &Node)
+}
+
 @[heap]
 pub struct StyleInvalidator {
 pub mut:
+	pending_sheet ?PendingSheetInvalidation
 	pending_invalidations           map[UniqueNodeID][]PendingDescendantInvalidation
 	active_descendant_invalidations []PendingDescendantInvalidation
 mut:
@@ -4042,7 +4047,10 @@ pub fn (mut n Navigable) set_active_document(document ?&Document) {
 	if old_document_pointer != new_document_pointer {
 		if container := n.container() {
 			mut owner := container.document()
-			owner.invalidate_layout_tree(.navigable_active_document_changed)
+			mut frame := unsafe { &Node(container) }
+			if document == none || !frame.refresh_iframe_document() {
+				owner.invalidate_layout_tree(.navigable_active_document_changed)
+			}
 			owner.set_needs_repaint()
 		}
 	}
@@ -5446,6 +5454,10 @@ pub mut:
 @[heap]
 pub struct Document {
 	ParentNode
+mut:
+	initial_row_boundary &Node = unsafe { nil }
+	initial_row_version  u64
+	initial_rows_shown   bool
 
 	// Core identity
 pub mut:
@@ -5466,6 +5478,7 @@ pub mut:
 	dom_tree_version_cell_                   &u64 = unsafe { nil }
 	light_dom_id_class_attribute_version_     u64
 	light_dom_element_version_                u64
+	device_layout_candidates_absent_          bool
 	light_dom_link_version_                   u64
 	script_element_tree_version_              u64
 	attribute_version_                       u64
@@ -5583,6 +5596,7 @@ pub mut:
 	media_element_inserted_hook_                   ?MediaElementInsertedHook
 	layout_engine_handle_                         voidptr = unsafe { nil }
 	may_have_position_try_layout_state_            bool
+	may_have_first_letter_                         bool
 	// Rendering-update generations that tell the CSS animation sampler when
 	// none of its retained sample storage can be reached any longer (see
 	// css/animation_samples.v). Layout publishes the scene numbers.
@@ -6348,6 +6362,17 @@ pub fn (d &Document) light_dom_element_version() u64 {
 
 pub fn (mut d Document) bump_light_dom_element_version() {
 	d.light_dom_element_version_++
+	d.device_layout_candidates_absent_ = false
+}
+
+// This negative result describes element names and namespaces only. Never
+// record a result that depends on the current style of a connected element.
+pub fn (d &Document) device_layout_candidates_absent() bool {
+	return d.device_layout_candidates_absent_
+}
+
+pub fn (mut d Document) note_no_device_layout_candidates() {
+	d.device_layout_candidates_absent_ = true
 }
 
 // A possible insertion, removal, or move of a link in the document's light
@@ -7817,6 +7842,9 @@ fn (d &Document) create_html_parser_for_scripting() !&HTMLParser {
 }
 
 pub fn (mut d Document) update_style() {
+	if d.initial_row_boundary != unsafe { nil } && d.initial_row_version != d.dom_tree_version {
+		d.finish_initial_rows()
+	}
 	load_instruction_stage := processmetrics.begin_instruction_stage('style_update')
 	defer { load_instruction_stage.finish() }
 	mut allocations := d.enter_native_storage()
@@ -7947,6 +7975,9 @@ pub fn (mut d Document) update_paint_and_hit_testing_properties_if_needed() {
 }
 
 // --- Layout ---
+const eager_layout_stabilization_count = os.getenv('VOX_EAGER_LAYOUT_STABILIZATION_COUNT') != ''
+const ordinary_layout_passes = 9
+
 fn layout_stabilization_element_count(node &Node) int {
 	mut count := if node.is_element() { 1 } else { 0 }
 	if element := node.as_element() {
@@ -7967,6 +7998,7 @@ fn (mut d Document) invalidate_layout_stabilization_count() {
 fn (mut d Document) cached_layout_stabilization_element_count() int {
 	if d.layout_stabilization_count_ < 0
 		|| d.layout_stabilization_count_tree_version_ != d.dom_tree_version {
+		if document_layout_diagnostics { eprintln('VOX_LAYOUT_STABILIZATION count') }
 		d.layout_stabilization_count_ = layout_stabilization_element_count(unsafe { &Node(&d) })
 		d.layout_stabilization_count_tree_version_ = d.dom_tree_version
 	}
@@ -8002,6 +8034,7 @@ fn (mut d Document) invalidate_pending_size_query_dependents() {
 }
 
 const document_layout_diagnostics = os_getenv_document_layout_diagnostics()
+const retain_layout_flag_walk = os.getenv('VOX_RETAIN_LAYOUT_FLAG_WALK') == '1'
 
 struct DocumentLayoutDirtyCount {
 	key   string
@@ -8024,7 +8057,11 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 	defer { load_instruction_stage.finish() }
 	mut allocations := d.enter_native_storage()
 	defer { allocations.finish() }
-	_ = reason
+	if d.initial_row_boundary != unsafe { nil } && (d.initial_row_version != d.dom_tree_version
+		|| reason !in [.debugging, .html_event_loop_rendering_update, .hosted_document_before_paint,
+			.document_readiness_complete, .font_face_set_ready]) {
+		d.finish_initial_rows()
+	}
 
 	// Document.cpp: Document::update_layout(). Only the active document of a
 	// navigable participates in layout.
@@ -8063,11 +8100,20 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 			eprintln('VOX_DOCUMENT_LAYOUT reason=${reason} us=${(vtime.sys_mono_now() - diag_started) / 1000} minstr=${instructions} style_us=${diag_style_ns / 1000} passes=${diag_passes} rebuilds=${diag_rebuilds} dirty=${summary.join(',')}')
 		}
 	}
-	// A size-query dependency points from a descendant to an ancestor, so one
-	// pass per connected element is a conservative exact bound for nested query
-	// containers, in addition to Ladybird's ordinary stabilization allowance.
-	layout_pass_limit := 9 + d.cached_layout_stabilization_element_count()
-	for _ in 0 .. layout_pass_limit {
+	// A size-query dependency points from a descendant to an ancestor.
+	// Only count connected elements if we reach the last ordinary pass.
+	// Sample once so later mutations cannot keep extending this flush.
+	mut layout_pass_limit := ordinary_layout_passes
+	if eager_layout_stabilization_count {
+		layout_pass_limit += d.cached_layout_stabilization_element_count()
+	} else if document_layout_diagnostics && (d.layout_stabilization_count_ < 0
+		|| d.layout_stabilization_count_tree_version_ != d.dom_tree_version) {
+		eprintln('VOX_LAYOUT_STABILIZATION deferred')
+	}
+	for pass := 0; pass < layout_pass_limit; pass++ {
+		if pass == ordinary_layout_passes - 1 && !eager_layout_stabilization_count {
+			layout_pass_limit += d.cached_layout_stabilization_element_count()
+		}
 		diag_style_started := if document_layout_diagnostics { vtime.sys_mono_now() } else { u64(0) }
 		d.update_style()
 		if document_layout_diagnostics { diag_style_ns += vtime.sys_mono_now() - diag_style_started }
@@ -8135,12 +8181,20 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 		d.layout_pass_generation++
 
 		// TreeBuilder consumes these DOM invalidations while rebuilding the tree.
-		document_node.for_each_shadow_including_inclusive_descendant(fn (node &Node) TraversalDecision {
-			mut mutable_node := unsafe { &Node(node) }
-			mutable_node.set_needs_layout_tree_update(false, .style_change)
-			mutable_node.set_child_needs_layout_tree_update(false)
-			return .@continue
-		})
+		clear_started := if document_layout_diagnostics { vtime.sys_mono_now() } else { u64(0) }
+		if retain_layout_flag_walk {
+			document_node.for_each_shadow_including_inclusive_descendant(fn (node &Node) TraversalDecision {
+				mut mutable_node := unsafe { &Node(node) }
+				mutable_node.set_needs_layout_tree_update(false, .style_change)
+				mutable_node.set_child_needs_layout_tree_update(false)
+				return .@continue
+			})
+		} else {
+			document_node.clear_layout_tree_flags_in_subtree()
+		}
+		if document_layout_diagnostics {
+			eprintln('VOX_LAYOUT_FLAGS generic=${retain_layout_flag_walk} us=${(vtime.sys_mono_now() - clear_started) / 1000}')
+		}
 		d.needs_full_layout_tree_update = false
 
 		d.set_needs_repaint()
@@ -13873,6 +13927,9 @@ pub fn (mut d Document) update_layout_if_needed_for_node(node &Node, reason Upda
 
 // C++: void Document::update_style_if_needed_for_element(AbstractElement const& abstract_element)
 pub fn (mut d Document) update_style_if_needed_for_element(element &Element) {
+	if d.initial_row_boundary != unsafe { nil } && element.el_computed_properties() == none {
+		d.finish_initial_rows()
+	}
 	if d.element_needs_style_update(element) {
 		d.update_style()
 	}
@@ -14444,6 +14501,7 @@ pub fn (d &Document) collect_documents_to_unfullscreen() []&Document {
 
 // C++: RefPtr<Painting::DisplayList> Document::record_display_list(HTML::PaintConfig config)
 pub fn (mut d Document) record_display_list() ?&DisplayList {
+	if d.finish_initial_rows() { d.update_layout(.dump_display_list) }
 	phase_mark := platform.arena_phase_begin()
 	defer {
 		platform.arena_phase_end('display_list', phase_mark)
@@ -14695,7 +14753,7 @@ struct IndicatedPart {
 
 // --- Supporting methods used by Document algorithms ---
 pub fn (si &StyleInvalidator) has_pending_invalidations() bool {
-	return si.pending_invalidations.len != 0
+	return si.pending_invalidations.len != 0 || si.pending_sheet != none
 }
 
 // Element.needs_style_update and entire_subtree_needs_style_update are in element.v

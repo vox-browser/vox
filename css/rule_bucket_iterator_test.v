@@ -62,3 +62,41 @@ fn test_pseudo_class_rule_comparison_reuses_contexts_without_candidate_vectors()
 	assert contexts.before.attempted_pseudo_class_matches.get(.hover)
 	assert contexts.after.attempted_pseudo_class_matches.get(.hover)
 }
+
+fn test_sparse_rule_indexes_preserve_empty_buckets_and_root_and_fallback() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut root := document.create_element('html')!
+	mut document_node := document.as_node()
+	document_node.append_child(root.as_node())!
+	root.set_attribute_value('class', 'one two')
+	root.set_attribute_value('id', 'target')
+	root.set_attribute_value('TITLE', 'value')
+	mut cache := RuleCache.new()
+	target := dom.AbstractElement.new(root, dom.PseudoElement.after)
+	mut empty := rule_bucket_iterator(cache, target)
+	assert empty.next()?.len == 0
+	assert empty.next()?.len == 0
+	assert empty.next() == none
+
+	cache.rules_by_pseudo_element[.after] = [&MatchingRule{ rule_index: 1 }]
+	cache.root_rules = [&MatchingRule{ rule_index: 2 }]
+	cache.rules_by_attribute_name['title'] = []&MatchingRule{}
+	cache.other_rules = [&MatchingRule{ rule_index: 3 }]
+	mut sparse := rule_bucket_iterator(cache, target)
+	assert sparse.next()?[0].rule_index == 1
+	assert sparse.next()?[0].rule_index == 2
+	assert sparse.next()?.len == 0
+	assert sparse.next()?[0].rule_index == 3
+	assert sparse.next() == none
+
+	cache.root_rules.clear()
+	cache.other_rules.clear()
+	cache.rules_by_attribute_name['title'] = [&MatchingRule{ rule_index: 4 }]
+	mut attributes := rule_bucket_iterator(cache, target)
+	assert attributes.next()?[0].rule_index == 1
+	assert attributes.next()?.len == 0
+	assert attributes.next()?[0].rule_index == 4
+	assert attributes.next()?.len == 0
+	assert attributes.next() == none
+}

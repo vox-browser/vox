@@ -8,6 +8,8 @@
 module html
 
 import dom
+import os
+import processmetrics
 
 // WebIDL callback conversion at the compact JS-value boundary. Object values
 // used here carry a CallbackType pointer in object_data.
@@ -68,6 +70,7 @@ mut:
 	// Indexes of definitions_: pages define hundreds of elements, and every
 	// element creation looks its name up.
 	definitions_by_name_          map[string]&CustomElementRegistration
+	has_customized_builtins_      bool
 	definitions_by_constructor_   map[u64]&CustomElementRegistration
 	when_defined_promise_map_     map[string]&dom.Promise
 	element_definition_is_running bool
@@ -278,6 +281,7 @@ pub fn (mut registry CustomElementRegistry) define_with_metadata(name string, id
 		lifecycle_callbacks: lifecycle_callbacks
 	}
 	registry.definitions_ << registration
+	if local_name != name { registry.has_customized_builtins_ = true }
 	registry.definitions_by_name_[name] = registration
 	registry.definitions_by_constructor_[identity.id] = registration
 	if registry.is_scoped_ {
@@ -320,27 +324,59 @@ pub fn (mut registry CustomElementRegistry) when_defined(name string) &dom.Promi
 	return promise
 }
 
+const scan_upgrade_definitions = os.getenv('VOX_SCAN_UPGRADE_DEFINITIONS') == '1'
+
+fn (registry &CustomElementRegistry) upgrade_definition(element &dom.Element) ?&dom.CustomElementDefinition {
+	if scan_upgrade_definitions {
+		for registration in registry.definitions_ {
+			if candidate_matches_custom_definition(element, registration) {
+				return registration.definition
+			}
+		}
+		return none
+	}
+	if element.namespace_uri() or { '' } != 'http://www.w3.org/1999/xhtml' {
+		return none
+	}
+	// define() forbids extending a custom element name. An autonomous
+	// definition and a customized built-in cannot compete for the same tag.
+	local_name := element.local_name()
+	if definition := registry.get_definition_with_name_and_local_name(local_name, local_name) {
+		return definition
+	}
+	if !registry.has_customized_builtins_ { return none }
+	// Preserve the candidate walk's live is-attribute check. The registered
+	// built-in must also extend this particular local name.
+	is_name := element.get_attribute_value('is')
+	if is_name == '' { return none }
+	return registry.get_definition_with_name_and_local_name(is_name, local_name)
+}
+
 fn registry_upgrade_node(node &dom.Node, registry &CustomElementRegistry) {
 	if element := node.as_element() {
 		if element.custom_element_registry() == voidptr(registry) {
-			for registration in registry.definitions_ {
-				if candidate_matches_custom_definition(element, registration) {
-					mut candidate := unsafe { element }
-					candidate.enqueue_a_custom_element_upgrade_reaction(registration.definition)
-					break
-				}
+			if definition := registry.upgrade_definition(element) {
+				mut candidate := unsafe { element }
+				candidate.enqueue_a_custom_element_upgrade_reaction(definition)
 			}
 		}
 		if shadow_root := element.shadow_root() {
 			registry_upgrade_node(unsafe { &dom.Node(shadow_root) }, registry)
 		}
 	}
-	for child in node.children_as_vector() {
+	// As in enqueue_upgrade_candidates, constructors run after the walk.
+	if scan_upgrade_definitions {
+		for child in node.children_as_vector() { registry_upgrade_node(child, registry) }
+		return
+	}
+	for child in node.children {
 		registry_upgrade_node(child, registry)
 	}
 }
 
 pub fn (registry &CustomElementRegistry) upgrade(root &dom.Node) {
+	stage := processmetrics.begin_thread_instruction_substage('custom_element_registry_upgrade')
+	defer { stage.finish() }
 	registry_upgrade_node(root, registry)
 }
 

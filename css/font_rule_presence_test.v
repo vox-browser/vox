@@ -55,3 +55,43 @@ fn test_font_rule_history_preserves_removal_for_every_owning_document() {
 	assert css_style_computer_for(second_document).font_face_set_.set_entries_.len == 0
 	if !disable_font_rule_presence { assert sheet.font_synchronization_had_rules_ }
 }
+
+fn test_empty_initial_media_keeps_first_owner_fonts_and_live_media_changes() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut scope := css_style_scope_for_node(document.as_node())
+	mut list := scope.style_sheet_list()
+	owner := document.create_element('style')!
+	mut sheet := parse_css_stylesheet_with_params(ParsingParams{document: document},
+		'@media all {@font-face{font-family:PresenceActive;src:local("Arial")}}' +
+		'@media not all {@font-face{font-family:PresenceHidden;src:local("Arial")}}', none)
+	list.initialize_a_css_style_sheet(mut sheet, owner, '', '', .no, .yes, none, none)
+	computer := css_style_computer_for(document)
+	assert sheet.base.media.matches()
+	assert computer.font_face_set_.set_entries_.len == 1
+	sheet.set_media('not all')
+	sheet.evaluate_media_queries(document)
+	assert !sheet.base.media.matches()
+	assert computer.font_face_set_.set_entries_.len == 0
+	sheet.set_media('')
+	sheet.evaluate_media_queries(document)
+	assert sheet.base.media.matches()
+	assert computer.font_face_set_.set_entries_.len == 1
+}
+
+fn test_initial_media_replaces_existing_queries_in_both_directions() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{})
+	mut list := StyleSheetList.create(document.as_node())
+	mut first := parse_css_stylesheet_with_params(ParsingParams{document: document}, '', none)
+	first.set_media('not all')
+	list.initialize_a_css_style_sheet(mut first, none, '', '', .no, .yes, none, none)
+	assert first.base.media.length() == 0
+	assert first.base.media.matches()
+	mut second := parse_css_stylesheet_with_params(ParsingParams{document: document}, '', none)
+	list.initialize_a_css_style_sheet(mut second, none, 'not all', '', .no, .yes, none, none)
+	assert second.base.media.length() == 1
+	assert !second.base.media.matches()
+}

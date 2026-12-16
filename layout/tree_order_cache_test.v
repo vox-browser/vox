@@ -210,3 +210,33 @@ fn test_tree_order_metadata_survives_collection_with_retained_tree() {
 	assert root.tree_order_.valid
 	tree_order_assert_matches_walk([root, child, leaf])
 }
+
+fn test_relayout_membership_after_reusing_order_with_detached_branch() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut root := Node.new(document, none)
+	mut branch := Node.new(document, none)
+	leaf := Node.new(document, none)
+	branch.append_child(leaf)
+	root.append_child(branch)
+	assign_layout_indexes(root)
+	assert relayout_has_root(leaf, root)
+	assert !relayout_has_root(leaf, branch)
+	root.remove_child(branch)
+	replacement := Node.new(document, none)
+	root.append_child(replacement)
+	refresh_layout_tree_order(root)
+	assert root.shares_current_tree_order(replacement)
+	assert !root.shares_current_tree_order(leaf)
+	assert !root.is_ancestor_of(branch)
+	assert !node_is_inclusive_ancestor(root, leaf)
+	assert node_is_inclusive_ancestor(branch, leaf)
+	assert !relayout_has_root(leaf, root)
+	assert relayout_has_root(leaf, branch)
+	assert relayout_has_root(replacement, root)
+	root.append_child(branch)
+	assign_layout_indexes(branch)
+	assert branch.shares_current_tree_order(leaf)
+	assert !relayout_has_root(leaf, branch)
+	assert relayout_has_root(leaf, root)
+}

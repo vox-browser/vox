@@ -28,3 +28,24 @@ fn test_non_scripted_resource_discovery_keeps_styles_for_hidden_image_planning()
 	assert foreground == ['https://discovery.test/content.png']
 	assert background == ['https://discovery.test/hidden.png']
 }
+
+fn test_file_preload_discovery_preserves_remote_styles_scripts_and_local_set_selection() {
+	loaded := LoadedPage{
+		url: 'file:///saved/chat.html'
+		markup: '<!doctype html>
+			<link rel="stylesheet" title="main" href="local.css">
+			<link rel="alternate stylesheet" title="other" href="https://cdn.test/other.css">
+			<link rel="alternate stylesheet" title="main" href="https://cdn.test/main.css">
+			<link rel="preload" as="style" href="assets/theme.css">
+			<link rel="preload" as="style" href="HTTPS://cdn.test/later.css">
+			<script src="local.js"></script><script src="http://cdn.test/run.js"></script>'
+	}
+	mut document := parse_page_preload_document(loaded, true)
+	defer { document.finalize() }
+	assert document_preload_resource_urls(document, document.base_url().serialize()) == [
+		'https://cdn.test/main.css', 'https://cdn.test/later.css', 'http://cdn.test/run.js']
+	// The effective base, not the navigation URL, determines where relative links go.
+	assert document_preload_resource_urls(document, 'https://base.test/a/') == [
+		'https://base.test/a/local.css', 'https://cdn.test/main.css', 'https://base.test/a/assets/theme.css',
+		'https://cdn.test/later.css', 'https://base.test/a/local.js', 'http://cdn.test/run.js']
+}

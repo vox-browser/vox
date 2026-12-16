@@ -9,6 +9,10 @@ $if prealloc {
 // arguments and growing compound/selector vectors.
 fn parse_owned_selector(text string) Selector {
 	if simple := simple_owned_selector(text) { return simple }
+	return parse_owned_complex_selector(text)
+}
+
+fn parse_owned_complex_selector(text string) Selector {
 	if can_construct_selector_in_retained_owner(text) {
 		report_retained_selector_construction()
 		return selector_from_text_impl(text.clone())

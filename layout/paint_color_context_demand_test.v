@@ -7,8 +7,13 @@ import painting
 
 fn test_box_paint_keeps_full_color_and_calculation_context_for_gradients_and_filters() {
 	for style in [
+		'background-image:none',
+		'background-image:none;filter:brightness(50%);backdrop-filter:blur(3px)',
 		'background:linear-gradient(currentColor,CanvasText);filter:drop-shadow(1px 2px 0 AccentColor)',
 		'background:radial-gradient(circle at 1em 2em,currentColor,Canvas);backdrop-filter:drop-shadow(2px 1px 0 currentColor)',
+		'background-image:none,none;filter:drop-shadow(1em 2px 0 AccentColor)',
+		'background-image:none;backdrop-filter:drop-shadow(2px 1em 0 currentColor)',
+		'background-image:none,linear-gradient(currentColor,CanvasText),none',
 		'background:conic-gradient(from 30deg,currentColor,CanvasText)',
 	] {
 		mut document := html.parse_document('<!doctype html><div id="target" style="color-scheme:dark;color:rgb(40,50,60);font-size:23px;width:80px;height:40px;' + style + '"></div>')
@@ -22,6 +27,7 @@ fn test_box_paint_keeps_full_color_and_calculation_context_for_gradients_and_fil
 		assert used.border_box_width().to_double() == 80
 		assert used.border_box_height().to_double() == 40
 		computed := node.computed_values()
+		assert paint_box_has_filters(computed) == style.contains('filter:')
 		box := uncached_block_box_from_typed_layout_shallow(node, state, [6]f64{})
 		full := color_resolution_context_for_typed_node(node, computed.color())
 		position := paint_cumulative_offset(node, state, used)
@@ -31,10 +37,15 @@ fn test_box_paint_keeps_full_color_and_calculation_context_for_gradients_and_fil
 			width:  used.border_box_width().to_double()
 			height: used.border_box_height().to_double()
 		}
-		actual_gradient := box.decorations().background_gradient or { panic('missing painted gradient') }
-		expected_gradient := computed_background_gradient(computed, bounds.width, bounds.height, full) or { panic('missing reference gradient') }
-		actual_gradient_value := *actual_gradient
-		assert actual_gradient_value.str() == expected_gradient.str()
+		if style.contains('gradient(') {
+			actual_gradient := box.decorations().background_gradient or { panic('missing painted gradient') }
+			expected_gradient := computed_background_gradient(computed, bounds.width, bounds.height, full) or { panic('missing reference gradient') }
+			actual_gradient_value := *actual_gradient
+			assert actual_gradient_value.str() == expected_gradient.str()
+		} else {
+			assert box.decorations().background_gradient == none
+			assert box.decorations().background_images.len == 0
+		}
 		if style.contains('filter:') {
 			assert box.filters().filter.has_filters() || box.filters().backdrop_filter.has_filters()
 		}

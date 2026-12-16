@@ -5,6 +5,9 @@
 module layout
 
 import encoding.utf8
+import os
+
+const rescan_dom_text = os.getenv('VOX_RESCAN_DOM_TEXT') == '1'
 
 fn collect_dom_rendered_text_with_chunks(text_node &TextNode) string {
 	mut iterator := TextNodeChunkIterator.new(text_node, false, false)
@@ -33,7 +36,27 @@ fn removed_dom_space_has_grapheme_extension(text string, index int) bool {
 // Collect it directly, retaining text-transform and source-fragment boundaries
 // from text_for_rendering() without rebuilding a font cascade or segmenters.
 fn collect_dom_rendered_text(text_node &TextNode) string {
-	text := text_node.text_for_rendering()
+	return collect_current_dom_text(text_node, text_node.text_for_rendering())
+}
+
+// The caller has just validated the rendering key, including whitespace
+// mode and source range. Cache only the identity result so no temporary
+// collapsed string or chunk storage survives the layout pass.
+fn collect_current_dom_text(text_node &TextNode, text string) string {
+	if rescan_dom_text { return scan_dom_rendered_text(text_node, text_node.text_for_rendering()) }
+	if text_node.dom_text_matches_rendering_ {
+		if trace_dom_attachment { eprintln('Vox reused unchanged DOM text') }
+		return text
+	}
+	collected := scan_dom_rendered_text(text_node, text)
+	if collected.len == text.len && voidptr(collected.str) == voidptr(text.str) {
+		mut node := unsafe { &TextNode(text_node) }
+		node.dom_text_matches_rendering_ = true
+	}
+	return collected
+}
+
+fn scan_dom_rendered_text(text_node &TextNode, text string) string {
 	if !utf8.validate_str(text) {
 		// Keep the existing decoder's replacement behavior for malformed input,
 		// including WTF-8 surrogate bytes. This uncommon path still uses the

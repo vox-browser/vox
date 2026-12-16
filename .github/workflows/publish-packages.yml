@@ -1,0 +1,125 @@
+name: Publish macOS and Linux packages
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+*'
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to build and publish
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: publish-packages-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+          sparse-checkout: packaging
+      - id: check
+        run: |
+          version=$(cat packaging/version.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "${RELEASE_TAG#v}" == "$version" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  arch:
+    needs: resolve
+    uses: ./.github/workflows/arch-release-package.yml
+    with:
+      release_ref: ${{ needs.resolve.outputs.commit }}
+      stage_release: true
+
+  debian:
+    needs: resolve
+    uses: ./.github/workflows/linux-release-package.yml
+    with:
+      release_tag: ${{ needs.resolve.outputs.commit }}
+      stage_release: true
+
+  macos:
+    needs: resolve
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+      - name: Prepare the release checkout and native dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          git checkout -B master
+          brew install freetype openssl ffmpeg libavif
+      - name: Bootstrap pinned V and V UI
+        run: |
+          fetch() {
+            git init "$2"
+            git -C "$2" fetch --depth=1 "https://github.com/vlang/$1.git" "$3"
+            git -C "$2" checkout --detach FETCH_HEAD
+          }
+          fetch v "$RUNNER_TEMP/v" 082337f6c9adde9e3532a5c9d1fcbc4104f7d445
+          fetch vc "$RUNNER_TEMP/v/vc" 34d104d0be4f1ae28bb3b307c036de1449c24f54
+          fetch ui "$RUNNER_TEMP/ui" 924c23da38834a944132fadf5ccad148161fa190
+          make -C "$RUNNER_TEMP/v" latest_tcc
+          python3 tools/run_memory_bounded.py \
+            --lock "$RUNNER_TEMP/compiler.lock" --report "$RUNNER_TEMP/compiler.json" -- \
+            make -C "$RUNNER_TEMP/v" local=1 CC=clang VEXE=./v 'VFLAGS=-cc clang -memory-limit 10G'
+          echo "$RUNNER_TEMP/v" >> "$GITHUB_PATH"
+          echo "V_BIN=$RUNNER_TEMP/v/v" >> "$GITHUB_ENV"
+          echo "UI2_SOURCE_DIR=$RUNNER_TEMP/ui" >> "$GITHUB_ENV"
+      - name: Build, ad-hoc sign, smoke test and verify the DMG
+        run: python3 tools/deploy_macos.py --no-publish
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: publish-macos
+          path: |
+            Build/deploy/*.dmg
+            Build/deploy/*.dmg.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - name: Show failed production build logs
+        if: failure()
+        run: find Build/production-build -name build.log -exec tail -n 120 {} \;
+
+  publish:
+    needs: [resolve, macos, arch, debian]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: publish-*
+          path: packages
+      - name: Publish verified packages and report missing targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: python3 tools/publish_packages.py

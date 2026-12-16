@@ -96,3 +96,24 @@ fn test_inherited_background_lists_still_recompute_against_the_child_layer_count
 	gc_collect()
 	assert parent_style.property(.background_repeat, .no)?.css_text == 'no-repeat, no-repeat'
 }
+
+fn test_font_context_inherits_metrics_but_keeps_current_query_subject() {
+	computer, _, _, child := on_demand_context_tree('font-size:4vw', 'font-size:150%;writing-mode:vertical-rl')
+	subject := dom.AbstractElement.new(child, none)
+	style := computer.compute_style(subject)
+	mut element := unsafe { &dom.Element(child) }
+	element.set_computed_properties(none, computed_properties_to_dom(style))
+	assert style.font_size().to_double() == 30
+	context := computer.make_computation_context_for_property(.font_size, style, subject).length_resolution_context
+	assert context.font_metrics.font_size.to_double() == 20
+	assert context.font_metrics_depend_on_viewport_metrics
+	assert !context.subject_inline_axis_is_horizontal
+	assert !context.subject_is_pseudo
+	assert context.query_container_cache != none
+	current := context.subject_element or { panic('missing query subject') }
+	assert voidptr(current) == voidptr(child)
+	pseudo := dom.AbstractElement.new(child, .before)
+	before := computer.make_computation_context_for_property(.font_size, style, pseudo).length_resolution_context
+	assert before.subject_is_pseudo
+	assert before.font_metrics.font_size.to_double() == 30
+}

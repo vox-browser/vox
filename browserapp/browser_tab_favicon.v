@@ -32,7 +32,7 @@ fn browser_favicon_url_in_subtree(root &dom.Node, document &dom.Document) string
 	mut favicon := ''
 	for child in root.children {
 		if link := child.as_element() {
-			if link.local_name() == 'link' && 'icon' in link_relations(link) {
+			if link.local_name() == 'link' && link_relations(link).icon {
 				href := link.get_attribute_value('href').trim_space()
 				if href != '' {
 					if address := document.encoding_parse_url(href) {

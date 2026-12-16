@@ -162,8 +162,9 @@ the import library remain under `Build/deps/windows`. The helper prepares
 native bridges and V UI, then runs the equivalent of:
 
 ```sh
-ui2_modules=$(sh tools/run_v_tool.sh prepare_ui2)
-v -b c -memory-limit 10G -prod -no-prod-options -enable-globals -gc none \
+windows_v=$(sh tools/run_v_tool.sh prepare_windows_gc)
+ui2_modules=$(sh tools/run_v_tool.sh prepare_ui2 "$windows_v")
+"$windows_v" -b c -memory-limit 10G -prod -no-prod-options -enable-globals -gc boehm -d vox_require_gc \
   -os windows -arch amd64 -cc x86_64-w64-mingw32-gcc \
   -d ui_custom_rendering -d sokol_d3d11 -d vox_gg_svg \
   -path "$PWD|$ui2_modules|@vmodules|@vlib" -o /tmp/Vox.exe .
@@ -187,7 +188,60 @@ backends can replay supported SVG fills and strokes through the same CPU
 rasterizer and texture cache that Linux uses. The OpenGL build tries the GG
 Canvas GPU renderer first when enabled.
 
-The Windows build uses `-gc none`; scoped `-prealloc` remains unavailable.
+The Windows browser uses V's bundled Boehm collector. Without collection,
+temporary page and frame allocations can accumulate for the process lifetime.
+Scoped `-prealloc` remains unavailable. Use the build helper when cross-compiling.
+Some V versions silently omit Boehm for a Windows target on another host.
+For affected V3 versions the helper builds a private compiler in the user cache
+that allows MinGW to compile V's bundled collector. The installed compiler
+stays unchanged. The browser's `vox_require_gc` check rejects builds that
+still omit the collector.
+
+### Hacker News memory check
+
+Run the following from a Windows shell with the browser's runtime DLLs
+available. Use a new profile directory for each run.
+
+```sh
+gcc -municode -std=gnu11 -O2 -Wall -Wextra -Werror tools/test_windows_hn_memory.c \
+  -o hn-memory.exe -luser32 -lgdi32 -lpsapi
+guard.exe 900000 3072 hn.out hn.err C:/tests/hn-memory.exe C:/tests/Vox.exe C:/tests/hn-profile
+```
+
+The driver opens live Hacker News with JavaScript enabled. It checks the
+document title, reports working set and private committed bytes every ten
+seconds for one minute, and requires a clean close. Each private-byte sample
+must stay below 1 GiB. This regression threshold is separate from the 3 GiB
+job limit. Private commit and total working set differ from Task Manager's
+private working set. For an offline check, append an absolute path to the
+archived HN HTML with its sibling resources. The driver enables file navigation
+only for that private fixture profile.
+
+#### Windows 11 VM check, 2026-12-15
+
+The MinGW production build with Boehm GC (SHA-256
+`35162ae5da4f128c6e2456f3500fd703719dd5cbc4ad73c8157eca894ace1279`)
+ran the archived `Tests/Browser/Brave/hn-home-instructions` homepage and
+its sibling resources from a local file with JavaScript enabled. With a
+3 GiB job limit and a 3,600,000 ms startup and test allowance, all seven
+samples passed. At 60 guest seconds after title detection the browser used
+342,024,192 bytes of working set and 585,932,800 bytes of private commit.
+The browser and guard exited 0. Earlier cold launches timed out before
+sampling, so this run used a local disk copy of the executable.
+
+A fresh launch with the same guard limit and a separate profile visibly
+rendered the story list. Windows `tasklist` reported 477,528, 360,880,
+361,296 and 361,416 KiB of working set at roughly three guest minute
+intervals. The console closed during manual shutdown, so the longer run
+has no confirmed exit code.
+
+The live site failed certificate verification in this VM. The earlier
+collector-free build also stayed below 1 GiB during its one-minute
+offline sample and failed the clean-close check. These diagnostics do
+not reproduce the reported 7 GB or establish a live-site reduction.
+
+### Platform limitations
+
 Process tab grouping uses the existing in-process fallback. Dedicated script
 worker processes, RequestServer socket event delivery and native video decoding
 remain unavailable. Compiling an

@@ -3,6 +3,14 @@ module platform
 import os
 
 pub const document_heap_element_threshold = 1024
+// Large static pages retain the initial DOM and style graph until navigation.
+// This limits the ordinary arena prefix, without allocating it up front.
+// Subsequent allocations remain eligible for collection.
+pub fn static_document_arena_reserve(element_count int, scripting_enabled bool) i64 {
+	if scripting_enabled || element_count < document_heap_element_threshold { return 0 }
+	return i64(32) * 1024 * 1024
+}
+
 const document_heap_capacity = uint(320) * 1024 * 1024
 
 $if gcboehm ? {

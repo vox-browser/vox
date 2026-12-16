@@ -59,7 +59,8 @@ fn test_viewport_projection_restores_offscreen_content_before_scroll_and_hit_tes
 	document.set_viewport_rect(dom.Rect{0, stub.border_box().y, 320, 100})
 	document.update_paint_and_hit_testing_properties_if_needed()
 	assert !result.paint_projection_incomplete
-	commands := display_list_commands(document.record_viewport_display_list()?)
+	view_list := document.record_viewport_display_list()?
+	commands := display_list_commands(view_list)
 	assert commands.any(it.color == 'rgb(0 0 255)')
 	assert result.paint_tree.find_box(interest_test_id(document, 'text')) != none
 	assert viewport_hit_test(voidptr(result), 10, 20, .exact) != none

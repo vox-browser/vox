@@ -1,5 +1,7 @@
 module querywire
 
+import strings
+
 // The native query bridge receives this JSON.stringify envelope frequently.
 // Strings in the result are owned by the caller, independent of input storage.
 pub struct CompactEnvelope {
@@ -40,6 +42,43 @@ pub fn parse_compact_envelope(input string) ?CompactEnvelope {
 		key: unsafe { input.substr_unsafe(key.start, key.end) }.clone()
 		action: unsafe { input.substr_unsafe(action.start, action.end) }.clone()
 		selector: unsafe { input.substr_unsafe(selector.start, selector.end) }.clone()
+	}
+}
+
+// A nested JSON payload (e.g. appendNode) quotes its strings inside the
+// selector. Decode exactly one layer, leaving the inner parser its escapes.
+// Keep snapshots, Unicode and control escapes on the general decoder.
+pub fn parse_escaped_selector_envelope(input string) ?CompactEnvelope {
+	if !input.ends_with('"}') { return none }
+	key := ascii_field(input, 0, '{"key":') or { return none }
+	action := ascii_field(input, key.end + 1, ',"action":') or { return none }
+	marker := ',"selector":"'
+	start := action.end + 1 + marker.len
+	end := input.len - 2
+	if start >= end || unsafe { input.substr_unsafe(action.end + 1, start) } != marker {
+		return none
+	}
+	mut escapes := 0
+	for i := start; i < end; i++ {
+		c := input[i]
+		if c == `\\` {
+			i++
+			if i >= end || (input[i] != `"` && input[i] != `\\`) { return none }
+			escapes++
+		} else if c == `"` || c < 0x20 || c >= 0x7f {
+			return none
+		}
+	}
+	if escapes == 0 { return none }
+	mut selector := strings.new_builder(end - start - escapes)
+	for i := start; i < end; i++ {
+		if input[i] == `\\` { i++ }
+		selector.write_u8(input[i])
+	}
+	return CompactEnvelope{
+		key: unsafe { input.substr_unsafe(key.start, key.end) }.clone()
+		action: unsafe { input.substr_unsafe(action.start, action.end) }.clone()
+		selector: selector.str()
 	}
 }
 

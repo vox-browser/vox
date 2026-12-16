@@ -187,11 +187,37 @@ fn decoded_html_string_for_tokenizer(input string) string {
 	return bytes.bytestr()
 }
 
+// The parser indexes source positions by code point. Fill the final buffer
+// directly for ASCII and let the UTF-8 decoder handle all other input,
+// including invalid sequences left after surrogate replacement.
+@[direct_array_access]
+fn tokenizer_input_runes(source string) []rune {
+	if retain_parser_work || source.len < 4096 { return source.runes() }
+	mut output := []rune{len: source.len}
+	mut count := 0
+	mut offset := 0
+	// Each iteration consumes at least one byte and writes exactly one rune.
+	for offset < source.len {
+		b := source[offset]
+		if b < 128 {
+			output[count] = rune(b)
+			offset++
+		} else {
+			code_point, size := utf8.decode_rune_at(source, offset)
+			output[count] = code_point
+			offset += size
+		}
+		count++
+	}
+	output.trim(count)
+	return output
+}
+
 pub fn HTMLTokenizer.new(input string) HTMLTokenizer {
 	source := decoded_html_string_for_tokenizer(input)
 	mut t := HTMLTokenizer{
 		source:              source
-		decoded_input:       source.runes()
+		decoded_input:       tokenizer_input_runes(source)
 		input_stream_closed: true
 	}
 	t.source_positions << Position{0, 0}

@@ -62,3 +62,21 @@ fn test_layout_distinguishes_nested_3d_context_roots_from_participants() {
 			result.scroll_state_snapshot).backface_culled
 	}
 }
+
+fn test_flat_children_keep_backface_and_perspective_without_a_synthetic_plane() {
+	mut document := html.parse_document('<!doctype html><style>div{width:60px;height:40px}#outer{transform-style:preserve-3d}#flat{backface-visibility:hidden;perspective:200px}</style><div id="outer"><div id="flat"><div></div></div></div>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 320, 200)
+	_ = document.record_display_list() or { panic('missing display list') }
+	mut result := document_layout_result(document) or { panic('missing layout') }
+	element := document.get_element_by_id('flat') or { panic('missing flat box') }
+	handle := element.as_node().unsafe_layout_node() or { panic('missing layout node') }.real_layout_handle()
+	box := result.retained_box_for_layout(handle) or { panic('missing paint box') }
+	assert box.own_transform_visual_context_idx == 0
+	own := result.visual_context_tree.node_at(box.accumulated_visual_context_index)
+	assert own.data is painting.BackfaceVisibilityVisualData
+	assert box.plane_root_for_descendants_idx == box.accumulated_visual_context_index
+	descendants := result.visual_context_tree.node_at(box.accumulated_visual_context_for_descendants_idx)
+	assert descendants.data is painting.PerspectiveVisualData
+	assert descendants.parent_index == box.accumulated_visual_context_index
+}

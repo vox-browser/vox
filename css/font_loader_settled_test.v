@@ -92,3 +92,28 @@ fn test_shared_completed_font_loader_keeps_its_remaining_sources_and_typeface() 
 		assert loader.typeface == first_typeface
 	}
 }
+
+fn test_exhausted_source_uses_visible_fallback_before_failure_task() {
+	previous_provider := unsafe { font_loading_task_provider_ }
+	install_font_loading_task_provider(font_loader_defer_completion)
+	defer {
+		unsafe { font_loading_task_provider_ = previous_provider }
+		unsafe { font_loader_completion_tasks.clear() }
+	}
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	computer := FontComputer.create_for_document(document)
+	mut face := FontFaceObject.construct_impl_for_font_computer(computer, 'Exhausted',
+		FontFaceSource.from_string('local("Missing test typeface")'), FontFaceDescriptors{display: 'block'})
+	assert face.status() == .unloaded
+	assert face.resolve_for_rendering() == .failed
+	assert face.resolve_for_rendering() == .failed
+	assert face.status() == .loading
+	assert face.font_download_timer_start_ns_ == none
+	unsafe {
+		assert font_loader_completion_tasks.len == 1
+		font_loader_completion_tasks[0]()
+	}
+	assert face.status() == .error
+	assert computer.visible_failure_has_no_alternative(face)
+}

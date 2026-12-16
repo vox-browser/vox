@@ -33,7 +33,12 @@ fn test_absent_background_and_mask_images_need_no_per_box_heap_storage() {
 		mask := computed.typed_property_value(.mask_image) or { panic('missing initial mask') }
 		assert background.as_value_list() != none
 		assert computed_image_value_has_no_layers(background)
+		if !retain_empty_background_lookups {
+			assert background_image_demand(computed) == .empty
+		}
 		assert computed_image_value_has_no_layers(mask)
+		assert can_skip_image_layers(computed, .mask_image) == !retain_image_layer_reads
+		assert can_skip_image_layers(computed, .background_image) == !retain_image_layer_reads
 		context := css.ColorResolutionContext{
 			current_color: css.Color{1, 2, 3, 255}
 		}
@@ -63,6 +68,8 @@ fn test_none_entries_preserve_nonempty_background_order_and_box_context() {
 	context := css.ColorResolutionContext{
 		current_color: css.Color{11, 22, 33, 255}
 	}
+	assert !can_skip_image_layers(computed, .background_image)
+	assert background_image_demand(computed) == .color_context
 	layers := computed_background_image_layers(node, element, computed, context)
 	assert layers.len == 2
 	assert layers[0].gradient_source != none
@@ -94,6 +101,7 @@ fn test_none_mask_entries_preserve_image_geometry_and_generated_masks() {
 		no_image_test_style('mask-image:none,linear-gradient(transparent,transparent),url("../mask.png"),none;image-rendering:pixelated')
 	defer { document.finalize() }
 	rect := painting.Rect{7, 9, 120, 60}
+	assert !can_skip_image_layers(computed, .mask_image)
 	mask := css_mask_image_for_box(element, computed, rect, node) or { panic('missing image mask') }
 	assert mask.bounding_rect == painting.IntRect{7, 9, 120, 60}
 	assert mask.mask_type == .alpha

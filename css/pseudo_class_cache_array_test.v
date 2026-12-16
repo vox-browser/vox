@@ -48,3 +48,29 @@ fn test_rule_cache_populates_every_supported_dynamic_pseudo_class() {
 		assert (cache.rules_by_class['probe'] or { panic('lost rules') })[0].selector.contains_pseudo_class(pseudo_class)
 	}
 }
+
+fn test_pseudo_cache_preserves_nested_membership_and_ordinary_buckets() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	add_document_author_style_sheet(document,
+		'.probe:first-child{color:red}.probe:is(:hover,:focus){color:blue}.probe{color:green}')
+	scope := css_style_scope_for_document(document)
+	for pseudo_class in style_scope_pseudo_classes_with_rule_cache() {
+		cache := scope.get_pseudo_class_rule_cache(pseudo_class) or { panic('missing cache') }
+		rules := cache.rules_by_class['probe'] or { []&MatchingRule{} }
+		if pseudo_class in [.hover, .focus] {
+			assert rules.len == 1
+			assert rules[0].selector.contains_pseudo_class(pseudo_class)
+		} else {
+			assert rules.len == 0
+		}
+	}
+	caches := scope.author_rule_cache or { panic('missing author cache') }
+	ordinary := caches.main.rules_by_class['probe'] or { panic('missing probe rules') }
+	assert ordinary.len == 3
+	for pseudo_class in [PseudoClass.hover, .focus] {
+		assert !ordinary[0].selector.contains_pseudo_class(pseudo_class)
+		assert ordinary[1].selector.contains_pseudo_class(pseudo_class)
+		assert !ordinary[2].selector.contains_pseudo_class(pseudo_class)
+	}
+}

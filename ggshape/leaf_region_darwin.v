@@ -1,6 +1,8 @@
 module ggshape
 
 import gg.canvas
+import math
+import os
 
 // SurfaceRegion is the rectangle of a raster surface that one document leaf
 // can change. A leaf is drawn on a surface of its compositor tile's size so
@@ -67,12 +69,65 @@ fn draw_path_region_with_context(mut ctx canvas.GpuContext, pixels &u8, pitch i3
 	return 1
 }
 
+const retain_full_border_transfers = os.getenv('VOX_RETAIN_FULL_BORDER_TRANSFERS') == '1'
+const wide_border_strips = os.getenv('VOX_WIDE_BORDER_STRIPS') == '1'
+const trace_border_transfers = os.getenv('VOX_TRACE_BORDER_TRANSFERS') == '1'
+
+// Mode 8 fills the outer rounded rectangle minus its inset. Between
+// corners, a missing right border has coincident inner and outer edges.
+// With integral device edges there is no fractional coverage there.
+// Keep two pixels of fringe and the original surface and sample grid.
+fn partial_border_transfer(region SurfaceRegion, shape &C.VoxGraphiteShape) SurfaceRegion {
+	if shape.fill != 8 || shape.has_underlay != 0 || shape.has_filter_clip != 0
+		|| shape.border_widths[1] != 0 || shape.border_widths[3] <= 0 {
+		return region
+	}
+	m := shape.matrix
+	if m[0] !in [f32(1), 2] || m[4] != m[0] || m[1] != 0 || m[3] != 0
+		|| m[6] != 0 || m[7] != 0 || m[8] != 1 { return region }
+	for value in [m[2], m[5], shape.rect[0], shape.rect[1], shape.rect[2], shape.rect[3]] {
+		if !math.is_finite(value) || math.abs(value) > 16384 || value != math.trunc(value) {
+			return region
+		}
+	}
+	mut inset := f32(0)
+	for value in shape.border_widths {
+		if !math.is_finite(value) || value < 0 { return region }
+		inset = math.max(inset, value)
+	}
+	for value in shape.rect[4..12] {
+		if !math.is_finite(value) || value < 0 { return region }
+		inset = math.max(inset, value)
+	}
+	if shape.rect[2] <= 2 * inset || shape.rect[3] <= 2 * inset { return region }
+	top := shape.rect[1] * m[4] + m[5]
+	margin := inset * m[0] + 2
+	if region.y < top + margin { return region }
+	// A square bottom with no bottom border has coincident inner and
+	// outer edges too. Only the left strip can change below the top arc.
+	square_bottom := shape.border_widths[2] == 0 && shape.rect[8] == 0
+		&& shape.rect[9] == 0 && shape.rect[10] == 0 && shape.rect[11] == 0
+	if region.y + region.height > top + shape.rect[3] * m[4] - margin
+		&& (wide_border_strips || !square_bottom) { return region }
+	// Away from the corners the radius does not contribute to ink width.
+	strip := if wide_border_strips { margin } else { shape.border_widths[3] * m[0] + 2 }
+	width := int(math.ceil(shape.rect[0] * m[0] + m[2] + strip)) - region.x
+	if width <= 0 || width >= region.width { return region }
+	return SurfaceRegion{...region, width: width}
+}
+
 // draw_region is draw() restricted to one region of the shape's surface, like
 // draw_path_region().
-pub fn draw_region(pixels &u8, pitch i32, region SurfaceRegion, has_background i32, shape &C.VoxGraphiteShape) i32 {
-	if shape == unsafe { nil } || !region.holds(pixels, pitch) || !supported(shape)
+pub fn draw_region(pixels &u8, pitch i32, requested SurfaceRegion, has_background i32, shape &C.VoxGraphiteShape) i32 {
+	if shape == unsafe { nil } || !requested.holds(pixels, pitch) || !supported(shape)
 		|| C.pthread_main_np() == 0 {
 		return 0
+	}
+	region := if has_background != 0 && !retain_full_border_transfers && shape.fill == 8 {
+		partial_border_transfer(requested, shape)
+	} else { requested }
+	if trace_border_transfers && shape.fill == 8 {
+		eprintln('Vox border transfer: ${requested.width} -> ${region.width} height=${region.height} backdrop=${has_background} rect=${shape.rect} matrix=${shape.matrix} widths=${shape.border_widths} underlay=${shape.has_underlay}')
 	}
 	if has_background != 0 && !retain_gpu_integral_rect_strokes
 		&& draw_integral_rect_stroke(pixels, pitch, region, shape) {

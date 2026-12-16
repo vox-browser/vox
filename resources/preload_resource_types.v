@@ -2,6 +2,20 @@ module main
 
 import css
 import dom
+import os
+
+const retain_empty_preload_scans = os.getenv('VOX_RETAIN_EMPTY_PRELOAD_SCANS') == '1'
+const trace_preload_scans = os.getenv('VOX_TRACE_PRELOAD_SCANS') == '1'
+
+// No resource can consume a type when both the request list and any
+// responses being classified are empty. Keep the index local to this pass.
+fn preload_types_for_candidates(document &dom.Document, base_url string, count int) map[string]string {
+	if count == 0 && !retain_empty_preload_scans {
+		if trace_preload_scans { eprintln('Vox preload: skipped empty classification') }
+		return map[string]string{}
+	}
+	return document_preload_resource_types(document, base_url)
+}
 
 // SVG image/filter resources can feed a mask or paint server before an HTML
 // image model exists. Keep those bytes in the static document's preload barrier,
