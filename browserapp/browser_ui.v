@@ -34,6 +34,9 @@ mut:
 	tab_title_target string
 	tab_title_editor ?browserui.TabTitleEditor
 	tab_title_focus_pending bool
+	password_prompt   ?browserui.PasswordPrompt
+	password_fill_target ?&dom.Element
+	password_fill_document dom.UniqueNodeID
 	find_bar        ?browserui.FindBar
 	find_focus_pending bool
 	address_dropdown ?browserui.AddressDropdown
@@ -64,6 +67,9 @@ fn (mut app BrowserApp) refresh_browser_ui() {
 
 fn (app &BrowserApp) browser_popup_elements(width int, height int) []ui.Element {
 	state := app.browser_ui()
+	// The save prompt outlives the navigation it was opened for, so it is a
+	// panel rather than a transient menu and takes precedence over one.
+	if prompt := state.password_prompt { return prompt.elements(f64(width), f64(app.page_top())) }
 	if editor := state.tab_title_editor { return editor.elements(f64(width), f64(height)) }
 	if popup := state.popup {
 		if state.select_popup_timer != unsafe { nil } { return []ui.Element{} }
@@ -97,6 +103,9 @@ fn (mut app BrowserApp) dismiss_browser_popup() {
 	state.tab_title_target = ''
 	state.tab_title_editor = none
 	state.tab_title_focus_pending = false
+	// The password prompt is not a popup: it must survive the navigation that
+	// follows a submitted login form.
+	state.password_fill_target = none
 	state.popup = none
 	state.version++
 }
@@ -290,6 +299,13 @@ fn browser_ui_key(event ui.KeyEvent) {
 	if app.handle_browser_popup_key(event.code.name()) {
 		ui.consume_key()
 		return
+	}
+	if _ := app.browser_ui().password_prompt {
+		if event.code == .escape {
+			app.dismiss_password_prompt()
+			ui.consume_key()
+			return
+		}
 	}
 	app.note_address_key(event)
 	if app.handle_address_suggestion_key(event) {

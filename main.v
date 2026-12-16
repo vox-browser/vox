@@ -8522,12 +8522,13 @@ fn (app &BrowserApp) link_at_point(mouse_x f32, mouse_y f32) ?string {
 	return none
 }
 
-fn (mut app BrowserApp) handle_click(_x f32, _y f32) {
+fn (mut app BrowserApp) handle_click(x f32, y f32) {
 	if app.suppress_next_click_for_chrome {
 		app.suppress_next_click_for_chrome = false
 		return
 	}
 	app.blur_address_bar()
+	app.maybe_show_password_fill_prompt(x, y)
 }
 
 // The compact JavaScriptCore bridge remains the page-script backend. Its click

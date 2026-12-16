@@ -10,6 +10,7 @@ import ui
 enum BrowserSettingsSection {
 	tabs
 	extensions
+	passwords
 	proxy
 	languages
 	advanced
@@ -42,6 +43,7 @@ fn (section BrowserSettingsSection) title() string {
 	return match section {
 		.tabs { browserui.tr('settings.tabs') }
 		.extensions { browserui.tr('settings.extensions') }
+		.passwords { 'Passwords' }
 		.proxy { browserui.tr('settings.proxy-section') }
 		.languages { browserui.tr('settings.languages') }
 		.advanced { browserui.tr('settings.advanced') }
@@ -55,6 +57,7 @@ fn browser_settings_sidebar(section BrowserSettingsSection) ui.TabBarConfig {
 		items: [
 			ui.TabBarItem{ id: 'tabs', label: browserui.tr('settings.tabs'), icon: 'square.stack.3d.up' },
 			ui.TabBarItem{ id: 'extensions', label: browserui.tr('settings.extensions'), icon: 'rectangle.grid.2x2' },
+			ui.TabBarItem{ id: 'passwords', label: 'Passwords', icon: 'key' },
 			ui.TabBarItem{ id: 'proxy', label: browserui.tr('settings.proxy-section'), icon: 'globe' },
 			ui.TabBarItem{ id: 'languages', label: browserui.tr('settings.languages'), icon: 'character.book.closed' },
 			ui.TabBarItem{ id: 'advanced', label: browserui.tr('settings.advanced'), icon: 'slider.horizontal.3' },
@@ -154,6 +157,7 @@ fn (state &BrowserSettingsUI) elements() ui.Element {
 	pane := match state.section {
 		.tabs { browser_settings_tabs_elements(browsersettings.current()) }
 		.extensions { state.extensions.elements() }
+		.passwords { browser_settings_password_elements() }
 		.proxy { browser_settings_proxy_elements(state.proxy_draft) }
 		.languages { browser_language_elements() }
 		.advanced { browser_settings_advanced_elements(browsersettings.current()) }
@@ -348,6 +352,16 @@ fn browser_settings_event(event string) {
 		ui.set_text('settings-languages', browsersettings.current().languages)
 		return
 	}
+	if state.section == .passwords && event.starts_with('settings-passwords-remove-') {
+		index := event.all_after('settings-passwords-remove-').int()
+		mut passwords := browser_passwords()
+		credentials := passwords.store.list()
+		if index >= 0 && index < credentials.len {
+			passwords.store.remove(credentials[index].origin, credentials[index].username)
+		}
+		refresh_browser_settings()
+		return
+	}
 	if state.section == .extensions && event.starts_with('extensions-') {
 		state.extensions.handle_event(event)
 		return
@@ -430,6 +444,47 @@ fn apply_preferred_languages() {
 	if !loader.is_initialized() { loader.initialize() }
 	mut resource := loader.ResourceLoader.the()
 	resource.set_preferred_languages(if languages.len == 0 { ['en-US'] } else { languages }) or { eprintln(err) }
+}
+
+// Saved credentials are session state, so the list is read from the password
+// manager instead of the settings profile. Removal is immediate.
+fn browser_settings_password_elements() []ui.Element {
+	style := ui.TextStyle{ size: 13 }
+	help := ui.TextStyle{ size: 12, color: 0x525a66 }
+	passwords := browser_passwords()
+	credentials := passwords.store.list()
+	configured := passwords.store.persistence_configured()
+	mut rows := []ui.Element{}
+	mut card_height := f64(72)
+	if credentials.len == 0 {
+		rows << ui.label('settings-passwords-empty', 'No saved passwords.', ui.rect(14, 14, 472, 20), help)
+	} else {
+		shown := if credentials.len > 6 { 6 } else { credentials.len }
+		for index in 0 .. shown {
+			credential := credentials[index]
+			top := 14 + f64(index) * 32
+			label := if credential.username == '' {
+				credential.origin
+			} else {
+				'${credential.username} · ${credential.origin}'
+			}
+			rows << ui.label('settings-passwords-row-${index}', label, ui.rect(14, top, 350, 26), style)
+			rows << browser_settings_button('settings-passwords-remove-${index}', 'Remove', 390, top, 96)
+		}
+		card_height = 14 + f64(shown) * 32 + 12
+		if credentials.len > shown {
+			rows << ui.label('settings-passwords-more', '…and ${credentials.len - shown} more', ui.rect(14,
+				card_height - 8, 472, 20), help)
+			card_height += 24
+		}
+	}
+	mut elements := [browser_settings_card('settings-passwords-card', card_height, rows)]
+	elements << ui.label('settings-passwords-persistence', if configured {
+		'Passwords are stored by the platform credential store.'
+	} else {
+		'Persistence is not configured: passwords are kept for this session only.'
+	}, ui.rect(24, 64 + card_height + 12, 500, 40), help)
+	return elements
 }
 
 fn browser_language_elements() []ui.Element {
