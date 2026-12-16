@@ -22,6 +22,7 @@ pub fn shortcut(event ui.KeyEvent, editing bool, macos bool) string {
 		if (event.code == .y && !event.shift) || (event.code == .h && event.shift) {
 			return 'history'
 		}
+		if event.shift && event.code == .t { return 'tab-reopen' }
 		if event.shift && event.code == .left_bracket { return 'tab-previous' }
 		if event.shift && event.code == .right_bracket { return 'tab-next' }
 		if !event.shift {

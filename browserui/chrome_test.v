@@ -28,6 +28,8 @@ fn test_shortcuts_share_platform_policy_and_preserve_editing_commands() {
 	assert shortcut(ui.KeyEvent{ code: .d, ctrl: true }, true, false) == 'bookmark-add'
 	assert shortcut(ui.KeyEvent{ code: .d, cmd: true, shift: true }, false, true) == 'debug-toggle'
 	assert shortcut(ui.KeyEvent{ code: .tab, ctrl: true, shift: true }, false, true) == 'tab-previous'
+	assert shortcut(ui.KeyEvent{ code: .t, cmd: true, shift: true }, false, true) == 'tab-reopen'
+	assert shortcut(ui.KeyEvent{ code: .t, ctrl: true, shift: true }, false, false) == 'tab-reopen'
 	assert shortcut(ui.KeyEvent{ code: ._8, cmd: true }, false, true) == 'tab-select:7'
 	assert shortcut(ui.KeyEvent{ code: .escape }, true, true) == 'address-cancel'
 	assert shortcut(ui.KeyEvent{ code: .left, cmd: true }, true, true) == ''

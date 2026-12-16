@@ -42,11 +42,22 @@ mut:
 	process_icon            string
 	pages                   []&BrowserApp
 	selected                int
+	// Most recently closed first; reopen pops the head. In-memory only for now.
+	recently_closed         []ClosedBrowserTab
 	pending_actions         []string
 	drag                    ?BrowserTabDrag
 	pending_detaches        []PendingTabDetach
 	open_window             fn (string) ! = open_detached_browser_window
 }
+
+// Reopen restores only the address; history, scroll and form state are a
+// follow-up, and the list is not persisted across restarts yet.
+struct ClosedBrowserTab {
+	url   string
+	title string
+}
+
+const recently_closed_tab_limit = 25
 
 struct BrowserTabDrag {
 	process_id string
@@ -205,6 +216,7 @@ fn (mut app BrowserApp) activate_tab_chrome(action string) {
 		}
 		'tab-last' { app.select_browser_tab(app.tabs.pages.len - 1) }
 		'tab-close' { app.close_browser_tab(app.tabs.selected) }
+		'tab-reopen' { app.reopen_closed_browser_tab() }
 		else {
 			if action.starts_with('tab-select:') {
 				app.select_browser_tab(action.all_after(':').int())
@@ -298,6 +310,8 @@ fn (mut app BrowserApp) close_browser_tab(index int) {
 	mut closing := app.tabs.pages[index]
 	was_selected := app.tabs.selected == index
 	if was_selected { closing.blur_address_bar() }
+	closing_url := if closing.document != unsafe { nil } { closing.document.url.serialize() } else { closing.address }
+	app.remember_closed_browser_tab(closing_url, closing.browser_tab_title())
 	app.tabs.pages.delete(index)
 	if app.tabs.selected > index { app.tabs.selected-- }
 	app.tabs.selected = math.min(app.tabs.selected, app.tabs.pages.len - 1)
@@ -307,6 +321,28 @@ fn (mut app BrowserApp) close_browser_tab(index int) {
 	} else {
 		mut selected := app.active_browser_tab()
 		selected.update_browser_chrome(selected.browser_chrome.width, selected.browser_chrome.height)
+	}
+}
+
+// Closed tabs are remembered in memory so Cmd/Ctrl+Shift+T can reopen them.
+// Only the address and title are restored for now; history, scroll and form
+// state, window-level entries and persistence across restarts are follow-ups.
+fn (mut app BrowserApp) remember_closed_browser_tab(url string, title string) {
+	if app.tabs == unsafe { nil } { return }
+	app.tabs.recently_closed.insert(0, ClosedBrowserTab{ url: url, title: title })
+	if app.tabs.recently_closed.len > recently_closed_tab_limit {
+		app.tabs.recently_closed = app.tabs.recently_closed[..recently_closed_tab_limit]
+	}
+}
+
+fn (mut app BrowserApp) reopen_closed_browser_tab() {
+	if app.tabs == unsafe { nil } || app.tabs.recently_closed.len == 0 { return }
+	closed := app.tabs.recently_closed[0]
+	app.tabs.recently_closed.delete(0)
+	if closed.url == '' || closed.url == 'about:blank' {
+		app.activate_tab_chrome('tab-new')
+	} else {
+		app.activate_tab_chrome('tab-open:${closed.url}')
 	}
 }
 
@@ -410,6 +446,7 @@ fn (mut app BrowserApp) cleanup_browser_tabs() {
 fn browser_tab_shortcut(key gg.KeyCode, modifier gg.Modifier) string {
 	command := modifier.has(.super) || modifier.has(.ctrl)
 	if modifier.has(.alt) { return '' }
+	if command && modifier.has(.shift) && key == .t { return 'tab-reopen' }
 	if command && !modifier.has(.shift) {
 		if key == .t { return 'tab-new' }
 		if key == .w { return 'tab-close' }
