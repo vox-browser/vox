@@ -5507,6 +5507,8 @@ pub mut:
 	scripting_enabled_by_embedder_ bool = true
 	font_size_keyword_policy_ FontSizeKeywordPolicy
 	font_rendering_policy_ FontRenderingPolicy
+	// A zero floor leaves computed font sizes unchanged.
+	minimum_font_size_ f64
 	layout_coordinate_scale_ f64
 	svg_use_resource_hook_ ?DocumentSVGUseResourceHook
 	defer_initial_svg_use_updates_ bool

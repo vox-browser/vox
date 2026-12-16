@@ -36,6 +36,7 @@ mut:
 	tab_title_focus_pending bool
 	find_bar        ?browserui.FindBar
 	find_focus_pending bool
+	reader          ?ReaderUI
 	address_dropdown ?browserui.AddressDropdown
 	// The next address edit came from a deletion, cut, paste or undo.
 	address_inline_blocked bool
@@ -174,6 +175,10 @@ fn browser_ui_event(event string) {
 		browser_settings_event(event)
 		return
 	}
+	if event.starts_with('reader-') {
+		app.reader_event(event)
+		return
+	}
 	if event == 'host-reopen' {
 		app.request_browser_reopen()
 		return
@@ -245,6 +250,11 @@ fn browser_ui_key(event ui.KeyEvent) {
 		$if !vox_ui2 ? {
 			if event.code !in [.tab, .space] { ui.consume_key() }
 		}
+		return
+	}
+	if app.browser_ui().reader != none && event.code == .escape && !event.cmd && !event.ctrl {
+		app.reader_event('reader-close')
+		ui.consume_key()
 		return
 	}
 	mut settings_keys := browser_settings_visible()

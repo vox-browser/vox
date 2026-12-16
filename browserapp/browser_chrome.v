@@ -333,6 +333,7 @@ fn (mut app BrowserApp) activate_browser_chrome(action string) {
 	}
 	match action {
 		'history' { app.open_browser_history() }
+		'reader-toggle' { app.toggle_reader_mode() }
 		'devtools-toggle' { app.toggle_devtools() }
 		'devtools-inspect' { app.start_devtools_picker() }
 		'devtools-console' { app.show_devtools_console() }
@@ -366,6 +367,7 @@ fn install_browser_menus() {
 				ui.menu_item_with_shortcut('settings-open', browserui.tr('menu.settings'), 'cmd+,'),
 				ui.menu_item('extensions-open', browserui.tr('menu.extensions')),
 				ui.menu_item_with_shortcut('history', browserui.tr('menu.history'), 'cmd+y'),
+				ui.menu_item_with_shortcut('reader-toggle', 'Reader Mode', 'cmd+shift+r'),
 				ui.menu_item_with_shortcut('devtools-toggle', browserui.tr('menu.devtools'), 'cmd+alt+i'),
 				ui.menu_item_with_shortcut('devtools-inspect', browserui.tr('menu.inspect'), 'cmd+shift+c'),
 				ui.menu_item_with_shortcut('devtools-console', browserui.tr('menu.console'), 'cmd+alt+j'),

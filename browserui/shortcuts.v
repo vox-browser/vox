@@ -24,6 +24,8 @@ pub fn shortcut(event ui.KeyEvent, editing bool, macos bool) string {
 		}
 		if event.shift && event.code == .left_bracket { return 'tab-previous' }
 		if event.shift && event.code == .right_bracket { return 'tab-next' }
+		// Safari's Reader shortcut; plain R stays reload.
+		if event.shift && event.code == .r { return 'reader-toggle' }
 		if !event.shift {
 			if macos && event.code == .left_bracket { return 'back' }
 			if macos && event.code == .right_bracket { return 'forward' }

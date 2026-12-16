@@ -11805,6 +11805,12 @@ pub fn (s &StyleComputer) recascade_font_size_if_needed(abstract_element dom.Abs
 	unsafe {
 		*depends_on_viewport_metrics = current_size_depends_on_viewport_metrics
 	}
+	// Monospace recascading writes the font size directly, so apply the
+	// embedder's floor here as well as in the regular computation path.
+	minimum_font_size := abstract_element.document().minimum_font_size()
+	if minimum_font_size > 0 && current_size.to_double() < minimum_font_size {
+		current_size = CSSPixels.nearest_value_for(minimum_font_size)
+	}
 	return dom_style_value_from_value_logic(StyleValue(LengthStyleValue.create(Length.make_css_px(current_size))))
 }
 

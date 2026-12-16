@@ -158,3 +158,53 @@ fn test_force_dark_defaults_off_and_survives_profile_reload() {
 	initialize(path)!
 	assert current().force_dark_enabled
 }
+
+fn test_minimum_font_size_validates_and_survives_profile_reload() {
+	assert (Proxy{ minimum_font_size: 14 }).normalized()!.minimum_font_size == 14
+	assert (Proxy{ minimum_font_size: 72 }).normalized()!.minimum_font_size == 72
+	for invalid in [-1, 73] {
+		if _ := (Proxy{ minimum_font_size: invalid }).normalized() {
+			assert false, invalid.str()
+		}
+	}
+	directory := os.join_path(os.temp_dir(), 'vox-settings-min-font-${os.getpid()}-${time.sys_mono_now()}')
+	defer { os.rmdir_all(directory) or {} }
+	path := os.join_path(directory, 'settings.json')
+	initialize(path)!
+	assert current().minimum_font_size == 0
+	save(Proxy{ ...current(), minimum_font_size: 18 })!
+	initialize(path)!
+	assert current().minimum_font_size == 18
+	// Profiles saved before the floor existed keep it disabled.
+	os.write_file(path, '{"enabled":true,"host":"127.0.0.1","port":"1080"}')!
+	initialize(path)!
+	assert current().minimum_font_size == 0
+}
+
+fn test_translation_preferences_normalize_validate_and_persist() {
+	proxy := Proxy{
+		translation_source_language: ' EN-us '
+		translation_target_language: 'fa'
+		translation_never_sites:      ' Example.com, news.test '
+	}.normalized()!
+	assert proxy.translation_source_language == 'en-US'
+	assert proxy.translation_target_language == 'fa'
+	assert proxy.translation_never_sites == 'example.com, news.test'
+	assert (Proxy{ translation_source_language: '' }).normalized()!.translation_source_language == ''
+	for bad in ['e2', 'fa!', 'en, fa'] {
+		if _ := (Proxy{ translation_target_language: bad }).normalized() {
+			assert false, bad
+		}
+	}
+	if _ := (Proxy{ translation_never_sites: 'https://example.com' }).normalized() {
+		assert false, 'never-translate entries are hostnames'
+	}
+	directory := os.join_path(os.temp_dir(), 'vox-settings-translation-${os.getpid()}-${time.sys_mono_now()}')
+	defer { os.rmdir_all(directory) or {} }
+	path := os.join_path(directory, 'settings.json')
+	initialize(path)!
+	save(Proxy{ ...current(), translation_target_language: 'fa', translation_never_sites: 'example.com' })!
+	initialize(path)!
+	assert current().translation_target_language == 'fa'
+	assert current().translation_never_sites == 'example.com'
+}
