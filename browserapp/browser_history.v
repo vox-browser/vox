@@ -52,6 +52,11 @@ fn browser_history_shortcut(key gg.KeyCode, modifier gg.Modifier) bool {
 fn (mut app BrowserApp) initialize_browser_history() {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
+	// A private window neither reads nor writes the shared history profile.
+	if app.private {
+		app.browsing_history = browserhistory.open('', browserhistory.now()) or { panic(err) }
+		return
+	}
 	app.browsing_history = browserhistory.open(browserhistory.default_path(), browserhistory.now()) or {
 		// Keep a corrupt/unreadable profile intact. Report the problem in the UI.
 		app.browsing_history_error = 'History could not be opened: ${err.msg()}'
@@ -81,7 +86,7 @@ fn (mut app BrowserApp) open_browser_history() {
 }
 
 fn (mut app BrowserApp) record_browser_visit(loaded LoadedPage) {
-	if app.browsing_history == unsafe { nil } || !browserhistory.eligible_url(loaded.url)
+	if app.private || app.browsing_history == unsafe { nil } || !browserhistory.eligible_url(loaded.url)
 		|| loaded.status == 'Navigation error' {
 		return
 	}

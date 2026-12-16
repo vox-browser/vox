@@ -195,6 +195,7 @@ fn (app &BrowserApp) address_suggestion_elements(chrome BrowserChromeState) []ui
 	if app.browser_ui_ == unsafe { nil } { return []ui.Element{} }
 	dropdown := app.browser_ui_.address_dropdown or { return []ui.Element{} }
 	top := tab_strip_height + address_field_top + address_field_height + 2
-	return dropdown.elements(address_field_left, top, browser_address_field_width(chrome.width),
+	return dropdown.elements(address_field_left, top, browser_address_field_width(chrome.width,
+		chrome.private),
 		f64(chrome.height) - status_bar_height - top - 4)
 }

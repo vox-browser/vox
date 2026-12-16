@@ -30,6 +30,9 @@ pub mut:
 	// the tab is selected again. The selected tab is never hibernated.
 	hibernated   bool
 	hibernated_at i64
+	// private marks a tab owned by a private-browsing window: its process keeps
+	// cookies in memory and does not write browsing history to the profile.
+	private bool
 }
 
 pub struct Frame {
@@ -54,6 +57,9 @@ pub mut:
 	shown  string
 	frame  Frame
 	reopen u64
+	// Every tab in a private-browsing window shares this flag, so a joining
+	// tab process inherits the window's profile isolation.
+	private bool
 	// A started, hidden new-tab process that is not in `tabs`; see adopt_spare.
 	spare Tab
 }

@@ -33,6 +33,16 @@ fn test_launch_options_accept_short_window_size_flags() {
 	if _ := parse_launch_options(['-width', '0']) { assert false }
 }
 
+fn test_launch_options_parse_private_flags() {
+	plain := parse_launch_options([])!
+	assert !plain.private && !plain.private_window
+	private := parse_launch_options(['--private', 'https://example.com'])!
+	assert private.private && !private.private_window
+	assert private.source == 'https://example.com'
+	window := parse_launch_options(['--private-window'])!
+	assert window.private && window.private_window
+}
+
 fn test_native_libjs_scripts_execute_without_the_javascriptcore_dom_bootstrap() {
 	document := html.parse_document('<div id="result">static</div>')
 	mut runtime := browserjs.Runtime.create_with_engine(.libjs)

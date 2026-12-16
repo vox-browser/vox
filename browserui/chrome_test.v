@@ -69,6 +69,19 @@ fn test_devtools_shortcuts_follow_chrome() {
 	assert shortcut(ui.KeyEvent{ code: .j, ctrl: true, shift: true }, false, false) == 'devtools-console'
 }
 
+fn test_private_window_shortcut_and_indicator() {
+	assert shortcut(ui.KeyEvent{ code: .n, cmd: true, shift: true }, false, true) == 'private-window'
+	assert shortcut(ui.KeyEvent{ code: .n, ctrl: true, shift: true }, false, false) == 'private-window'
+	assert shortcut(ui.KeyEvent{ code: .n, cmd: true, shift: true }, false, false) == ''
+	assert shortcut(ui.KeyEvent{ code: .n, cmd: true }, false, true) == ''
+	indicator := private_indicator(ui.rect(772, 35, 18, 18))
+	assert indicator.id == 'private-indicator'
+	assert indicator.tooltip == tr('window.private')
+	assert indicator.accessibility_label == tr('window.private')
+	assert indicator.frame == ui.rect(772, 35, 18, 18)
+	assert indicator.children[0].id == 'private-indicator-label'
+}
+
 fn vector_area(points []ui.VectorPoint) f64 {
 	mut area := 0.0
 	for i, p in points {

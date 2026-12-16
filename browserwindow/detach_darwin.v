@@ -16,6 +16,18 @@ pub fn open_tab_window(executable string, session string) bool {
 	return macos.msg_bool_id(task, 'launchAndReturnError:', nil_id())
 }
 
+// open_private_window launches `executable --private-window` as a new browser
+// process without waiting for it.
+pub fn open_private_window(executable string) bool {
+	task := macos.new('NSTask')
+	defer { macos.release(task) }
+	macos.msg_void1(task, 'setExecutableURL:', macos.msg_id1(macos.get_class('NSURL'),
+		'fileURLWithPath:', macos.nsstring(executable)))
+	macos.msg_void1(task, 'setArguments:', macos.msg_id1(macos.get_class('NSArray'),
+		'arrayWithObject:', macos.nsstring('--private-window')))
+	return macos.msg_bool_id(task, 'launchAndReturnError:', nil_id())
+}
+
 // pointer_location returns the mouse position in screen coordinates.
 pub fn pointer_location() (f64, f64) {
 	location := macos.msg_point(macos.get_class('NSEvent'), 'mouseLocation')

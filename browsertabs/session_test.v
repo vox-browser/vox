@@ -172,3 +172,67 @@ fn test_url_tab_opens_after_its_opener_without_stealing_background_focus() {
 	assert !session.state.tabs[1].activate
 	assert session.state.selected == session.id
 }
+
+fn test_private_session_record_survives_the_codec_and_marks_every_tab() {
+	mut session := create_with(Frame{ width: 800, height: 600 }, true)!
+	defer { session.leave() or {} }
+	assert session.private
+	assert session.state.private
+	assert session.state.tabs[0].private
+	restored := decode_session_state(session.encoded_state())!
+	assert restored.private
+	assert restored.tabs[0].private
+	// A joining process reads the flag from the shared record.
+	joined := &Session{ folder: session.folder, id: session.id }
+	loaded := joined.load()!
+	assert loaded.private && loaded.tabs[0].private
+}
+
+fn test_private_tab_children_inherit_the_private_marker() {
+	mut session := create_with(Frame{}, true)!
+	defer { session.leave() or {} }
+	output := os.join_path(session.folder, 'private-environment')
+	pid := session.open('/bin/sh', ['-c',
+		'printf "%s" "$VOX_PRIVATE" > "$1"; exec /bin/sleep 30', 'vox-private-test',
+		output], false, Frame{})!
+	defer {
+		C.vox_tabs_terminate(i32(pid))
+		for _ in 0 .. 200 {
+			if C.vox_tabs_reap(i32(pid)) != 0 { break }
+			time.sleep(10 * time.millisecond)
+		}
+	}
+	for _ in 0 .. 200 {
+		if os.exists(output) { break }
+		time.sleep(10 * time.millisecond)
+	}
+	assert os.read_file(output)! == '1'
+}
+
+fn test_ordinary_tab_children_do_not_inherit_a_private_marker() {
+	previous := os.getenv_opt('VOX_PRIVATE')
+	os.unsetenv('VOX_PRIVATE')
+	defer {
+		if value := previous {
+			os.setenv('VOX_PRIVATE', value, true)
+		}
+	}
+	mut session := create(Frame{})!
+	defer { session.leave() or {} }
+	output := os.join_path(session.folder, 'ordinary-environment')
+	pid := session.open('/bin/sh', ['-c',
+		'printf "[%s]" "$VOX_PRIVATE" > "$1"; exec /bin/sleep 30', 'vox-private-test',
+		output], false, Frame{})!
+	defer {
+		C.vox_tabs_terminate(i32(pid))
+		for _ in 0 .. 200 {
+			if C.vox_tabs_reap(i32(pid)) != 0 { break }
+			time.sleep(10 * time.millisecond)
+		}
+	}
+	for _ in 0 .. 200 {
+		if os.exists(output) { break }
+		time.sleep(10 * time.millisecond)
+	}
+	assert os.read_file(output)! == '[]'
+}

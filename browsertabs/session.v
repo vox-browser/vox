@@ -24,6 +24,9 @@ pub:
 	folder string
 	id     string
 pub mut:
+	// private is the window's profile-isolation flag, loaded from the shared
+	// session record so a joining tab process keeps the same policy.
+	private  bool
 	state    State
 	revision u64
 mut:
@@ -36,16 +39,28 @@ mut:
 }
 
 pub fn create(frame Frame) !&Session {
+	return create_with(frame, false)
+}
+
+// create_with starts a tab group. A private group never persists cookies or
+// browsing history, and every tab it spawns inherits that through VOX_PRIVATE.
+pub fn create_with(frame Frame, private bool) !&Session {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	initialize_session_codec()!
 	folder := create_session_directory(session_directory_root())!
 	os.chmod(folder, 0o700)!
 	id := rand.uuid_v4()
-	mut session := &Session{ folder: folder.clone(), id: id.clone() }
+	mut session := &Session{ folder: folder.clone(), id: id.clone(), private: private }
 	fd := session.lock()!
 	defer { C.vox_tabs_unlock(fd) }
-	state := State{ tabs: [Tab{ id: id, pid: os.getpid(), ready: true }], selected: id, shown: id, frame: frame }
+	state := State{
+		tabs:     [Tab{ id: id, pid: os.getpid(), ready: true, private: private }]
+		selected: id
+		shown:    id
+		frame:    frame
+		private:  private
+	}
 	session.save(state)!
 	session.remember(state)
 	return session
@@ -85,6 +100,7 @@ pub fn join(folder string, id string) !&Session {
 		&& !(state.spare.id == id && state.spare.pid == os.getpid()) {
 		return error('tab process is no longer in its session')
 	}
+	session.private = state.private
 	session.remember(state)
 	return session
 }
@@ -291,7 +307,7 @@ pub fn (mut session Session) open_after(executable string, arguments []string, b
 	if !background {
 		for mut tab in state.tabs { tab.activate = false }
 	}
-	tab := Tab{ id: id, pid: pid, activate: !background, loading: true }
+	tab := Tab{ id: id, pid: pid, activate: !background, loading: true, private: session.private }
 	opener := if opener_id == '' { -1 } else { tab_index(state.tabs, opener_id) }
 	if opener >= 0 {
 		state.tabs.insert(opener + 1, tab)
@@ -314,6 +330,13 @@ fn (mut session Session) spawn(executable string, arguments []string) !(string, 
 	mut environment := os.environ()
 	environment['VOX_TAB_GROUP'] = session.folder
 	environment['VOX_TAB_ID'] = id
+	// A private window's child starts with an in-memory cookie jar and no
+	// history file, exactly like the window that spawned it.
+	if session.private {
+		environment['VOX_PRIVATE'] = '1'
+	} else {
+		environment.delete('VOX_PRIVATE')
+	}
 	mut entries := []string{}
 	for key, value in environment { entries << '${key}=${value}' }
 	mut argv := []&char{}
@@ -351,7 +374,7 @@ pub fn (mut session Session) open_spare(executable string, arguments []string) !
 		return false
 	}
 	id, pid := session.spawn(executable, arguments)!
-	state.spare = Tab{ id: id, pid: pid, loading: true }
+	state.spare = Tab{ id: id, pid: pid, loading: true, private: session.private }
 	session.save(state) or {
 		C.vox_tabs_terminate(i32(pid))
 		return err
@@ -477,7 +500,7 @@ pub fn (session &Session) is_hibernated(index int) bool {
 // The same live document moves to a new window group. Keep reaping children
 // launched before detaching, even though their tab metadata stays in that group.
 pub fn (mut session Session) detach_self(frame Frame) !&Session {
-	mut detached := create(frame)!
+	mut detached := create_with(frame, session.private)!
 	index := session.index()
 	if index >= 0 {
 		detached.set_color(detached.id, session.state.tabs[index].color) or {

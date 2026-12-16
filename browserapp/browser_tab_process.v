@@ -130,7 +130,7 @@ fn (mut app BrowserApp) start_process_tabs() {
 	defer { platform.leave_persistent(persistent) }
 	folder := os.getenv('VOX_TAB_GROUP')
 	app.tabs.session = if folder == '' {
-		browsertabs.create(process_tab_window_frame()) or {
+		browsertabs.create_with(process_tab_window_frame(), app.private) or {
 			eprintln('Vox: ${err}')
 			app.quit_process_tab()
 			return
