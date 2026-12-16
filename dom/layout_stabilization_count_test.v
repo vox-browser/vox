@@ -61,3 +61,54 @@ fn test_stabilization_bound_tracks_adopted_nested_shadow_trees() {
 	assert destination.cached_layout_stabilization_element_count() == 5
 	assert source.cached_layout_stabilization_element_count() == 1
 }
+
+@[heap]
+struct StabilizationProbe {
+mut:
+	passes int
+	stop_at int
+}
+
+fn stabilization_layout(target voidptr, _ &Document, _ f64, _ f64, _ bool) voidptr {
+	mut probe := unsafe { &StabilizationProbe(target) }
+	probe.passes++
+	return target
+}
+
+fn stabilization_snapshot(target voidptr, document &Document, _ bool) bool {
+	probe := unsafe { &StabilizationProbe(target) }
+	if probe.passes >= probe.stop_at { return false }
+	mut owner := unsafe { &Document(document) }
+	owner.set_needs_full_layout_tree_update(true)
+	return true
+}
+
+fn test_layout_counts_elements_only_when_the_ordinary_budget_is_exhausted() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_navigable(&Navigable{ active_document_: document })
+	mut root := document.create_element_ns(namespace_html_uri, 'html')!
+	mut node := document.as_node()
+	node.append_child(root.as_node())!
+	document.set_needs_full_style_update(false)
+	node.set_needs_style_update(false)
+	node.set_child_needs_style_update(false)
+	mut probe := &StabilizationProbe{stop_at: 2}
+	document.set_layout_update_hook(DocumentLayoutUpdateHook{
+		target: probe
+		callback: stabilization_layout
+		snapshot_scroll_state_queries: stabilization_snapshot
+	})
+	document.update_layout(.debugging)
+	assert probe.passes == 2
+	if !eager_layout_stabilization_count {
+		assert document.layout_stabilization_count_ == -1
+	}
+	probe.passes = 0
+	probe.stop_at = 10
+	document.set_needs_full_layout_tree_update(true)
+	document.update_layout(.debugging)
+	assert probe.passes == 10
+	assert document.layout_stabilization_count_ == 1
+	assert document.layout_is_up_to_date()
+}

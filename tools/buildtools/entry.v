@@ -62,6 +62,10 @@ fn dispatch(name string, args []string) !int {
 			return 0
 		}
 		'parallel_browser_compile' { return parallel_command(args) }
+		'prepare_windows_gc' {
+			println(prepare_windows_gc(if args.len > 0 { args[0] } else { compiler() })!)
+			return 0
+		}
 		'prepare_parallel_v' {
 			println(prepare_parallel_v(if args.len > 0 { args[0] } else { compiler() })!)
 			return 0

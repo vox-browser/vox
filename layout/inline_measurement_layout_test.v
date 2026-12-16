@@ -311,6 +311,31 @@ fn test_committed_inline_consumes_measured_lines_with_document_ownership_and_cop
 	assert measurement_inline_lines(retained.lines) == lines
 }
 
+fn test_committed_inline_without_measurement_matches_uncached_lines() {
+	document := dom.Document.create(dom.url_about_blank())
+	container := measurement_inline_fixture(document, '')
+	styled := unsafe { &NodeWithStyle(container) }
+	mut state := LayoutState.new()
+	state.enable_measurement_chunk_pool()
+	defer { state.release_measurement_chunk_pool() }
+	space := AvailableSpace.new(AvailableSize.make_definite(CSSPixels.new(95)), AvailableSize.make_indefinite())
+	mut used := state.get_mutable(styled)
+	used.set_content_width(space.width.to_px_or_zero())
+	actual := run_inline_formatting_context_for_width(mut state, container, mut used, .normal,
+		space, none, false)
+	assert state.measurement_chunk_pool_.inline_measurements_.len == 0
+	assert !used.line_boxes_are_shared_
+	assert used.line_boxes.len > 0
+	mut oracle := LayoutState.new()
+	mut expected := oracle.get_mutable(styled)
+	expected.set_content_width(space.width.to_px_or_zero())
+	result := run_uncached_inline_formatting_context_for_width(mut oracle, container, mut expected,
+		.normal, space, none, false)
+	assert actual == result
+	assert measurement_inline_lines(used.line_boxes) == measurement_inline_lines(expected.line_boxes)
+	assert used.inline_end_static_position_rect() == expected.inline_end_static_position_rect()
+}
+
 fn test_committed_inline_misses_never_populate_or_evict_measurements() {
 	document := dom.Document.create(dom.url_about_blank())
 	container := measurement_inline_fixture(document, '')
@@ -418,4 +443,26 @@ fn test_closed_inline_measurement_reuses_modes_and_unused_available_height() {
 			}
 		}
 	}
+}
+
+fn test_inline_measurement_keeps_collected_metadata_and_owns_rendering_text() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	container := measurement_inline_fixture(document, '')
+	mut inputs := []RetainedInlineInput{}
+	assert collect_inline_inputs_with_measurement_roots(unsafe { &Node(container) }, true,
+		false, mut inputs)
+	assert inputs.len == 2
+	buffer := inputs.data
+	text := inputs[1].text
+	assert text.len > 0
+	parent := inputs[1].parent_id
+	owned := own_inline_measurement_inputs(mut inputs)
+	if !copy_inline_measurement_inputs {
+		assert owned.data == buffer
+	}
+	assert owned[0].text == ''
+	assert owned[1].parent_id == parent
+	assert owned[1].text == text
+	assert voidptr(owned[1].text.str) != voidptr(text.str)
 }

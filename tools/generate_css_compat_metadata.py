@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 from css_translation_extensions import PROPERTIES, KEYWORDS
+from generate_css_calculation_metadata import dispatched_lookup
 
 
 def block_end(source, opening):
@@ -116,6 +117,20 @@ def merge_all_members(source, identifiers):
     return source
 
 
+def rebuild_property_lookup(source):
+    # Use the translated reverse table, which can be ahead of upstream.
+    start, end = function_span(source, 'string_from_property_id')
+    rows = re.findall(r"(?m)^\t\t\.(\w+) \{ '([^']+)' \}", source[start:end])
+    opening, stop = function_span(source, 'property_id_from_canonical_name')
+    body = source[opening:stop]
+    existing = set(re.findall(r"(?:return \.|value = PropertyID\.)(\w+)", body))
+    if not rows or not existing.issubset({identifier for identifier, _ in rows}):
+        raise ValueError('incomplete reverse CSS property table')
+    lookup = dispatched_lookup([(name, identifier) for identifier, name in rows],
+                               'name', 'PropertyID')
+    return source[:opening + 1] + '\n' + lookup + source[stop - 1:]
+
+
 def merge_properties(current, generated, definitions):
     opening, end = function_span(current['calculation'], 'string_from_property_id')
     known = set(re.findall(r"(?m)^\t\t\.(\w+) \{ '[^']*' \}", current['calculation'][opening:end]))
@@ -126,11 +141,7 @@ def merge_properties(current, generated, definitions):
     result = dict(current)
     result['calculation'] = merge_property_arms(current['calculation'],
                                               generated['calculation'], set(added))
-    opening, _ = function_span(result['calculation'], 'property_id_from_canonical_name')
-    checks = ''.join("\n\tif name == '" + css + "' { return ." + identifier + ' }'
-                     for identifier, css in added.items())
-    result['calculation'] = (result['calculation'][:opening + 1] + checks +
-                             result['calculation'][opening + 1:])
+    result['calculation'] = rebuild_property_lookup(result['calculation'])
     result['shorthand'] = merge_property_arms(current['shorthand'],
                                             generated['shorthand'], set(added))
     longhands = {identifier for identifier, name in added.items()

@@ -3,6 +3,13 @@ module layout
 import dom
 import html
 
+// Exercise the flow builder itself. In-place sibling edits can skip the
+// builder entirely, and clean subtree reuse can return before flow validation.
+fn testsuite_begin() {
+	clean_subtree_reuse_suspended = true
+	in_place_tree_update_suspended = true
+}
+
 fn flow_svg_tree_handle(document &dom.Document, id string) voidptr {
 	element := document.get_element_by_id(id) or { panic(id) }
 	return element.as_node().unsafe_layout_node() or { panic('layout absent') }.real_layout_handle()
@@ -125,7 +132,7 @@ fn test_svg_tree_resources_text_animation_and_css_url_paints_keep_full_builder()
 		_ = layout_document_typed_in_viewport(document, 400, 300)
 		before := flow_svg_tree_handle(document, 'stable')
 		flow_svg_tree_change_sibling(mut document)
-		assert flow_svg_tree_handle(document, 'stable') != before
+		assert flow_svg_tree_handle(document, 'stable') != before, content
 		flow_svg_tree_full_oracle(mut document)
 	}
 }

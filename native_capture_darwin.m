@@ -2652,6 +2652,7 @@ typedef struct {
 static NativeSVGClipCacheEntry native_svg_clip_cache[NATIVE_SVG_CLIP_CACHE_SIZE];
 static NativeSVGMaskRasterCache native_svg_mask_raster_cache;
 static uint64_t native_svg_mask_frame;
+VOX_NATIVE_STATE VoxMaskPathCache native_mask_paths;
 static uint64_t native_svg_clip_cache_clock;
 static CGContextRef native_svg_clip_build_context;
 static CGImageRef native_svg_clip_image;
@@ -2829,6 +2830,32 @@ static CIFormat native_css_filter_bitmap_format(size_t bits_per_component,
 	return 0;
 }
 
+// Large filter inputs can contain long transparent bands. Keep the entire
+// image (including filter halos and row padding), but let calloc supply
+// zero blocks. Coalesce adjacent nonempty blocks into a single copy.
+static CFDataRef native_snapshot_backdrop_bytes(const UInt8 *pixels, size_t length) {
+	static const UInt8 zero[16384] = {0};
+	if (length < 16 * sizeof(zero) || getenv("VOX_BACKDROP_DENSE_COPY"))
+		return CFDataCreate(NULL, pixels, (CFIndex)length);
+	UInt8 *snapshot = NULL;
+	size_t start = 0, skipped = 0;
+	for (size_t offset = 0; offset <= length - sizeof(zero); offset += sizeof(zero)) {
+		if (memcmp(pixels + offset, zero, sizeof(zero)) != 0) continue;
+		if (!snapshot) {
+			snapshot = (UInt8 *)calloc(1, length);
+			if (!snapshot) return CFDataCreate(NULL, pixels, (CFIndex)length);
+		}
+		if (offset > start) memcpy(snapshot + start, pixels + start, offset - start);
+		start = offset + sizeof(zero);
+		skipped += sizeof(zero);
+	}
+	if (getenv("VOX_BACKDROP_COPY_DIAGNOSTICS"))
+		fprintf(stderr, "VOX_BACKDROP_COPY bytes=%zu skipped=%zu\n", length, skipped);
+	if (!snapshot) return CFDataCreate(NULL, pixels, (CFIndex)length);
+	if (start < length) memcpy(snapshot + start, pixels + start, length - start);
+	return CFDataCreateWithBytesNoCopy(NULL, snapshot, (CFIndex)length, kCFAllocatorMalloc);
+}
+
 static NativeCSSBackdropBitmap native_copy_css_backdrop_bitmap(CGContextRef context) {
 	NativeCSSBackdropBitmap bitmap = {
 		.width = CGBitmapContextGetWidth(context),
@@ -2846,7 +2873,7 @@ static NativeCSSBackdropBitmap native_copy_css_backdrop_bitmap(CGContextRef cont
 	if (!pixels) return bitmap;
 	// Core Image owns the immutable bytes directly. Snapshot once before
 	// drawing changes the backdrop instead of importing a Quartz snapshot.
-	bitmap.bytes = CFDataCreate(NULL, pixels, (CFIndex)(bitmap.pitch * bitmap.height));
+	bitmap.bytes = native_snapshot_backdrop_bytes(pixels, bitmap.pitch * bitmap.height);
 	if (bitmap.bytes) bitmap.color_space = CGColorSpaceRetain(color_space);
 	return bitmap;
 }
@@ -5632,6 +5659,23 @@ static CGContextRef native_allocate_svg_content_mask_bitmap(CGFloat scale,
 	return native_svg_clip_build_context;
 }
 
+int32_t native_svg_mask_path_rows(double scale, float canvas_height, const float *data,
+	int32_t count, const float *transform, float page_x, float page_y, float scroll_y) {
+	if (native_svg_clip_build_context || native_svg_clip_image) return 0;
+	return native_mask_fill_rows(native_svg_clip_rect, scale, canvas_height, data, count,
+		transform, page_x, page_y, scroll_y);
+}
+
+void native_limit_svg_mask_rows(int32_t rows) {
+	if (native_svg_clip_build_context || native_svg_clip_image || rows <= 0
+		|| rows >= native_svg_clip_rect.size.height) return;
+	if (getenv("VOX_MASK_ROWS_TRACE"))
+		fprintf(stderr, "Vox mask allocation %.0f %.0f %d\n", native_svg_clip_rect.size.width,
+			native_svg_clip_rect.size.height, rows);
+	native_svg_clip_rect.origin.y = CGRectGetMaxY(native_svg_clip_rect) - rows;
+	native_svg_clip_rect.size.height = rows;
+}
+
 void native_begin_svg_content_mask_bitmap(double scale, float canvas_height,
 	const float *area, const float *matrix, float page_x, float page_y, float scroll_y) {
 	size_t width = (size_t)MAX(1.0, ceil(native_svg_clip_rect.size.width * scale));
@@ -5799,7 +5843,7 @@ void native_add_svg_content_mask_path(const float *data, int segment_count,
 		draw.stroke_width = stroke_width;
 		draw.line_cap = line_cap; draw.line_join = line_join; draw.miter_limit = miter_limit;
 		if (native_raster_svg_mask_path(context, &draw, path,
-			vox_draw_document_path_pixels)) {
+			vox_draw_document_path_pixels, getenv("VOX_DISABLE_MASK_PATH_CACHE") ? NULL : &native_mask_paths)) {
 			CGContextRestoreGState(context);
 			CGPathRelease(path);
 			return;
@@ -5914,8 +5958,8 @@ static void native_finalize_svg_mask_cache(void) {
 	if (native_svg_clip_image == NULL && native_svg_clip_build_context != NULL) {
 		CGContextRef context = native_svg_clip_build_context;
 		if (native_svg_clip_build_is_color) {
-			native_svg_clip_image = native_snapshot_svg_rgba_mask_bitmap(context,
-				native_svg_clip_build_is_luminance);
+			native_svg_clip_image = native_snapshot_svg_rgba_mask_for_placement(context,
+				native_svg_clip_build_is_luminance, &native_svg_clip_rect);
 		}
 		if (native_svg_clip_image == NULL) {
 			native_svg_clip_image = native_copy_svg_mask_bitmap(context,
@@ -5936,6 +5980,7 @@ static CGImageRef native_svg_mask_image_for_placement(CGImageRef image, const in
 }
 
 void native_begin_svg_mask_frame(void) {
+	native_clear_mask_paths(&native_mask_paths);
 	++native_svg_mask_frame;
 }
 

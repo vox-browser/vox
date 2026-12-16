@@ -58,3 +58,29 @@ fn test_pending_finalization_covers_removed_and_created_content_and_control_edit
 	third := json2.decode[map[string]json2.Any](runtime.evaluate_host('__ladybirdFinalize()')!)!
 	assert (third['elements'] or { panic('missing pending map') }).as_map().len == 1
 }
+
+fn test_compact_edit_flags_keep_initial_values_and_independent_journals() {
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close() }
+	result := runtime.evaluate_host(r'
+const a={bridgeKey:"a",checkedDirty:false},b={bridgeKey:"b",innerHTMLDirty:true};
+const __state={elements:{a,b},operations:[],logs:[]},__canvases={},__elementApply=Reflect.apply;
+function __elementContent(state,name){return state[name];}
+' + compact_pending_elements_bootstrap() + r'
+if(a.checkedDirty!==false||b.checkedDirty!==undefined||a.innerHTMLDirty!==undefined)throw Error("initial flags");
+const first=JSON.parse(__compactTakePendingDOMState(false,false,true));
+if(first.elements.a||!first.elements.b.innerHTMLDirty||b.innerHTMLDirty!==false)throw Error("first replay");
+const names=["attributesDirty","textContentDirty","innerHTMLDirty","checkedDirty","indeterminateDirty"];
+for(const name of names){
+ const d=Object.getOwnPropertyDescriptor(a,name);
+ if(!d.enumerable||!d.configurable||!d.get||!d.set)throw Error("descriptor "+name);
+ a[name]=true;
+ __state.elements.a=a;
+ if(!a[name]||b[name]||__dirtyElementStates.size!==1)throw Error("isolation "+name);
+ const batch=JSON.parse(__compactTakePendingDOMState(false,false,true));
+ if(!batch.elements.a[name]||batch.elements.b||a[name]!==false||__dirtyElementStates.size)throw Error("drain "+name);
+}
+Object.getOwnPropertyDescriptor(a,"checkedDirty").get===Object.getOwnPropertyDescriptor(b,"checkedDirty").get;
+')!
+	assert result == (!retain_edit_closures).str()
+}

@@ -38,8 +38,13 @@ fn test_bullet_list_items_keep_their_boxes_across_rebuilds() {
 	}
 }
 
-fn test_ordinal_and_authored_markers_are_rebuilt() {
-	for list in ['<ol><li id="last">a</li></ol>', '<ul style="list-style-type:lower-roman"><li id="last">a</li></ul>',
+fn test_complete_builder_reuses_ordinals_but_rebuilds_authored_markers() {
+	// Exercise the complete builder's reuse policy independently of the
+	// in-place update, which can leave the whole list branch untouched.
+	previous := in_place_tree_update_suspended
+	in_place_tree_update_suspended = true
+	defer { in_place_tree_update_suspended = previous }
+	for index, list in ['<ol><li id="last">a</li></ol>', '<ul style="list-style-type:lower-roman"><li id="last">a</li></ul>',
 		'<style>li::marker{content:counter(list-item) ". "}</style><ul><li id="last">a</li></ul>'] {
 		mut document := html.parse_document('<!doctype html><div id="changed"></div><section id="stable">${list}</section>')
 		defer { document.finalize() }
@@ -47,7 +52,11 @@ fn test_ordinal_and_authored_markers_are_rebuilt() {
 		last := document.get_element_by_id('last')?
 		item := list_flow_handle(last)
 		list_flow_rebuild_elsewhere(mut document, 0)
-		assert list_flow_handle(last) != item
+		if index == 2 || retain_ordinal_marker_blocking {
+			assert list_flow_handle(last) != item
+		} else {
+			assert list_flow_handle(last) == item
+		}
 		list_flow_check_full_rebuild(mut document)
 	}
 }
@@ -65,4 +74,18 @@ fn test_restyled_marker_rebuilds_its_list_item() {
 	assert display_list_commands(recording).len > 0
 	list_flow_check_full_rebuild(mut document)
 	_ = item
+}
+
+fn test_in_place_update_observes_replaced_ordinal_marker_color() {
+	mut document := html.parse_document('<!doctype html><style>.red li::marker{color:#c00}</style><div id="changed"></div><ol id="list"><li>one</li></ol>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	mut list := document.get_element_by_id('list')?
+	for class_name in ['red', ''] {
+		list.set_attribute_value('class', class_name)
+		list_flow_rebuild_elsewhere(mut document, 1)
+		paint := document.record_display_list()?
+		assert paint.dump().contains('color=rgb(204 0 0) text=1.') == (class_name == 'red')
+		list_flow_check_full_rebuild(mut document)
+	}
 }

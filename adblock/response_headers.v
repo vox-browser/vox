@@ -34,23 +34,46 @@ pub:
 	value string
 }
 
-// Response-header filters run before response bytes enter a consumer or cache.
-// In particular, RU AdList identifies Pikabu ad payloads by a custom header.
-pub fn check_response(request Request, headers []ResponseHeader) Decision {
+// A pending check borrows the request for the lifetime of the caller's
+// response scratch arena. Only materialize the header list if a filter
+// might inspect it or the diagnostic log needs the original fields.
+pub struct ResponseCheck {
+	request Request
+	request_source string
+	log_only bool
+}
+
+pub fn prepare_response_check(request Request) ?ResponseCheck {
 	if !is_enabled() || request_is_on_ad_free_site(request)
 		|| request_is_tracking_protection_excepted(request) {
-		return Decision{}
+		return none
 	}
 	if !(request.url.starts_with('http://') || request.url.starts_with('https://')
 		|| request.url.starts_with('ws://') || request.url.starts_with('wss://')) {
-		return Decision{}
+		return none
 	}
 	request_source := encode_transport_json(request)
-	if response_cannot_match_header_filters(request_source) {
+	log_only := response_cannot_match_header_filters(request_source)
+	if log_only {
 		skipped_adblock_response_checks++
-		decision := Decision{}
-		record_response(request, headers, decision)
-		return decision
+		if os.getenv('VOX_ADBLOCK_LOG') == '' { return none }
+	}
+	return ResponseCheck{request: request, request_source: request_source, log_only: log_only}
+}
+
+// Response-header filters run before response bytes enter a consumer or cache.
+// In particular, RU AdList identifies Pikabu ad payloads by a custom header.
+pub fn check_response(request Request, headers []ResponseHeader) Decision {
+	pending := prepare_response_check(request) or { return Decision{} }
+	return pending.check_headers(headers)
+}
+
+pub fn (pending &ResponseCheck) check_headers(headers []ResponseHeader) Decision {
+	request := pending.request
+	request_source := pending.request_source
+	if pending.log_only {
+		record_response(request, headers, Decision{})
+		return Decision{}
 	}
 	result := evaluate_filter_decision('voxAdblockCheckResponse(${request_source},${encode_transport_json(headers)})') or {
 		decision := Decision{

@@ -55,6 +55,8 @@ fn test_text_spacing_percentages_resolve_against_the_font_size() {
 		percentage := text_spacing_test_width('letter-spacing:10%;word-spacing:20%', chromium)
 		length := text_spacing_test_width('letter-spacing:3px;word-spacing:6px', chromium)
 		assert math.abs(percentage - length) < .01, '${chromium} ${percentage} ${length}'
-		assert percentage > text_spacing_test_width('', chromium)
+		normal := text_spacing_test_width('', chromium)
+		assert percentage > normal
+		assert normal == text_spacing_test_width('letter-spacing:0px;word-spacing:0px', chromium)
 	}
 }

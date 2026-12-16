@@ -3,28 +3,33 @@ module main
 import browserjs
 import os
 
+fn restore_jsc_startup_options(previous map[string]string) {
+	mut options := jsc_dfg_thresholds.clone()
+	options << ['JSC_thresholdForJITAfterWarmUp', 'JSC_thresholdForJITSoon',
+		'JSC_thresholdForFTLOptimizeAfterWarmUp',
+		'JSC_forceMiniVMMode', 'JSC_miniVMHeapGrowthFactor']
+	for option in options {
+		if value := previous[option] { os.setenv(option, value, true) }
+		else { os.unsetenv(option) }
+	}
+}
+
 fn test_startup_policy_precedes_a_real_javascript_context() {
 	$if macos {
-		previous := os.getenv_opt('JSC_thresholdForJITAfterWarmUp')
-		previous_ftl := os.getenv_opt('JSC_thresholdForFTLOptimizeAfterWarmUp')
-		previous_mini := os.getenv_opt('JSC_forceMiniVMMode')
-		previous_growth := os.getenv_opt('JSC_miniVMHeapGrowthFactor')
-		defer {
-			if value := previous { os.setenv('JSC_thresholdForJITAfterWarmUp', value, true) }
-			else { os.unsetenv('JSC_thresholdForJITAfterWarmUp') }
-			if value := previous_ftl { os.setenv('JSC_thresholdForFTLOptimizeAfterWarmUp', value, true) }
-			else { os.unsetenv('JSC_thresholdForFTLOptimizeAfterWarmUp') }
-			if value := previous_mini { os.setenv('JSC_forceMiniVMMode', value, true) }
-			else { os.unsetenv('JSC_forceMiniVMMode') }
-			if value := previous_growth { os.setenv('JSC_miniVMHeapGrowthFactor', value, true) }
-			else { os.unsetenv('JSC_miniVMHeapGrowthFactor') }
-		}
+		previous := os.environ()
+		defer { restore_jsc_startup_options(previous) }
+		for option in jsc_dfg_thresholds { os.unsetenv(option) }
 		os.unsetenv('JSC_thresholdForJITAfterWarmUp')
+		os.unsetenv('JSC_thresholdForJITSoon')
 		os.unsetenv('JSC_thresholdForFTLOptimizeAfterWarmUp')
 		configure_browser_javascript_startup()
 		configure_browser_javascript_heap()
-		assert os.getenv('JSC_thresholdForJITAfterWarmUp') == '10000'
+		assert os.getenv('JSC_thresholdForJITAfterWarmUp') == '2500'
+		assert os.getenv_opt('JSC_thresholdForJITSoon') == none
 		assert os.getenv('JSC_thresholdForFTLOptimizeAfterWarmUp') == '1000000'
+		for option in jsc_dfg_thresholds {
+			assert os.getenv_opt(option)? == '10000'
+		}
 		mut runtime := browserjs.Runtime.create()
 		defer { runtime.close() }
 		assert runtime.evaluate_host('(()=>{let n=0;for(let i=0;i<100000;i++)n+=i;return n})()')! == '4999950000'
@@ -33,21 +38,33 @@ fn test_startup_policy_precedes_a_real_javascript_context() {
 	}
 }
 
+fn test_partial_dfg_override_preserves_the_callers_thresholds() {
+	$if macos {
+		previous := os.environ()
+		defer { restore_jsc_startup_options(previous) }
+		for explicit in jsc_dfg_thresholds {
+			for option in jsc_dfg_thresholds { os.unsetenv(option) }
+			os.setenv(explicit, '5000', true)
+			configure_browser_javascript_startup()
+			for option in jsc_dfg_thresholds {
+				if option == explicit { assert os.getenv_opt(option)? == '5000' }
+				else { assert os.getenv_opt(option) == none }
+			}
+		}
+	}
+}
+
 fn test_startup_warmup_preserves_explicit_engine_options() {
 	$if macos {
-		previous := os.getenv_opt('JSC_thresholdForJITAfterWarmUp')
-		previous_ftl := os.getenv_opt('JSC_thresholdForFTLOptimizeAfterWarmUp')
-		defer {
-			if value := previous { os.setenv('JSC_thresholdForJITAfterWarmUp', value, true) }
-			else { os.unsetenv('JSC_thresholdForJITAfterWarmUp') }
-			if value := previous_ftl { os.setenv('JSC_thresholdForFTLOptimizeAfterWarmUp', value, true) }
-			else { os.unsetenv('JSC_thresholdForFTLOptimizeAfterWarmUp') }
-		}
+		previous := os.environ()
+		defer { restore_jsc_startup_options(previous) }
 		for value in ['500', '2000', '10000', ''] {
+			os.setenv('JSC_thresholdForJITSoon', '50', true)
 			os.setenv('JSC_thresholdForJITAfterWarmUp', value, true)
 			os.setenv('JSC_thresholdForFTLOptimizeAfterWarmUp', value, true)
 			configure_browser_javascript_startup()
 			assert os.getenv_opt('JSC_thresholdForJITAfterWarmUp')? == value
+			assert os.getenv_opt('JSC_thresholdForJITSoon')? == '50'
 			assert os.getenv_opt('JSC_thresholdForFTLOptimizeAfterWarmUp')? == value
 		}
 	}

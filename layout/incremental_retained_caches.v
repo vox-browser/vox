@@ -21,7 +21,7 @@ fn relaid_or_detached_box(node &Node, root &Node, roots []&Node, relaid map[u32]
 	for relayout_root in roots {
 		if voidptr(relayout_root) == voidptr(node) { return true }
 	}
-	return voidptr(node.root()) != voidptr(root)
+	return !relayout_has_root(node, root)
 }
 
 fn block_layouts_outside_relayout_roots(committed map[u64]&RetainedBlockLayout, root &Node,

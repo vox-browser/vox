@@ -162,3 +162,30 @@ fn test_canvas_host_resizes_existing_dom_canvas_and_retains_the_native_context()
 	assert bitmap.width == 100
 	assert bitmap.height == 100
 }
+
+fn test_initial_element_index_is_independent_and_rejects_stale_documents() {
+	mut document := html.parse_document('<div id="first">one</div>')
+	mut other := html.parse_document('<span id="other">two</span>')
+	defer {
+		document.finalize()
+		other.finalize()
+	}
+	initial := CanvasHost.create(document)
+	options := HostElementOptions{initial: initial}
+	mut host := CanvasWebGLHost.create(document, options)
+	assert host.elements.len == initial.elements.len
+	for key, element in initial.elements {
+		copy := host.elements[key] or { panic('missing initial element') }
+		assert voidptr(copy) == voidptr(element)
+	}
+	host.elements.delete('__element_0')
+	assert '__element_0' in initial.elements
+	added := document.create_element('p')!
+	document.body()?.as_node().append_child(added.as_node())!
+	next := CanvasWebGLHost.create(document, options)
+	assert next.elements.len == initial.elements.len + 1
+	foreign := CanvasWebGLHost.create(other, options)
+	for _, element in foreign.elements {
+		assert voidptr(element.document()) == voidptr(other)
+	}
+}

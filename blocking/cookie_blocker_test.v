@@ -339,3 +339,17 @@ fn test_cookie_blocker_preserves_consent_controls_and_page_scroll_styles() {
 	assert overlay.get_attribute_value('style') == 'position: fixed'
 	assert !overlay.has_attribute('data-vox-cookie-blocked')
 }
+
+fn test_cookie_identity_prefilter_covers_fixed_and_token_patterns() {
+	for fragment in cookie_banner_identity_fragments {
+		assert has_cookie_identity_stem(fragment), fragment
+		assert has_cookie_banner_identity('div prefix-' + fragment + '-suffix'), fragment
+	}
+	for identity in ['div site-cookie-toast', 'form gdprbox', 'section consentroot'] {
+		assert has_cookie_banner_identity(identity), identity
+	}
+	for identity in ['div chat-message', 'div cookies sidebar', 'section privacy-policy',
+		'div dialog', 'header gdpr link', 'footer consent preferences'] {
+		assert !has_cookie_banner_identity(identity), identity
+	}
+}

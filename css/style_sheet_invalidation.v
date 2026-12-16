@@ -16,6 +16,8 @@ const retain_broad_filter_compound_invalidation = os.getenv('VOX_RETAIN_BROAD_FI
 // selector (`.ytp-button svg`) marks every element of that type.
 const retain_tag_compound_style_sheet_invalidation = os.getenv('VOX_RETAIN_TAG_COMPOUND_STYLE_SHEET_INVALIDATION') != ''
 
+const disable_generated_content_invalidation_match = os.getenv('VOX_DISABLE_GENERATED_CONTENT_MATCH') == '1'
+
 // A selector whose rightmost compound selects only by type. YouTube's late
 // player sheet has hundreds (`.ytp-x svg`, `.iv-card a`, `.caption-window h2`)
 // whose ancestors do not exist on the home page; marking every svg, path, a
@@ -412,7 +414,13 @@ fn (mut result StyleSheetInvalidationSet) add_matched_rule(rightmost_set Invalid
 			else { return false }
 		}
 	}
-	if _ := selector.pseudo_element() { return false }
+	if pseudo := selector.pseudo_element() {
+		// Generated content belongs to the subject element. Match its
+		// ancestors too, or e.g. .spinner div:after dirties every div.
+		if disable_generated_content_invalidation_match || tag == ''
+			|| pseudo.type_ !in [.before, .after] || selector.is_slotted()
+			|| selector.has_part_pseudo_element() { return false }
+	}
 	if selector.contains_pseudo_class(.has) || selector.contains_pseudo_class(.host)
 		|| selector.contains_pseudo_class(.scope) {
 		return false
@@ -454,7 +462,8 @@ fn style_sheet_element_matches_rule(element &dom.Element, rule &StyleSheetTagInv
 	if root := rule_shadow_root {
 		context.rule_shadow_root = unsafe { &dom.ShadowRoot(root) }
 	}
-	return matches(rule.selector, element, shadow_host, mut context, none, none, .normal, none)
+	pseudo := if target := rule.selector.target_pseudo_element() { ?PseudoElement(target.type_) } else { none }
+	return matches(rule.selector, element, shadow_host, mut context, pseudo, none, .normal, none)
 }
 
 fn (result &StyleSheetInvalidationSet) has_matched_rules() bool {
@@ -602,6 +611,27 @@ fn invalidate_elements_matching_style_sheet_invalidation(root &dom.Node, result 
 		mut document := unsafe { &dom.Document(root.document()) }
 		document.set_needs_repaint_with_invalidation(.no)
 		report_covered_style_sheet_invalidation(result)
+		return
+	}
+	if !has_anchor_rules && rule_shadow_root == none && root.is_document()
+		&& invalidate_sheet_class_candidates(root, result.invalidation_set) {
+		return
+	}
+	// Decide once per document walk. A later class mutation can make the
+	// same rule set relevant, so never prune the shared invalidation data.
+	if root.is_document() && rule_shadow_root == none && result.tag_rules.len > 0
+		&& !disable_sheet_tag_preflight && !sheet_tag_rules_possible(root.document(), result) {
+		if style_sheet_change_diagnostics {
+			eprintln('VOX_STYLE_SHEET_CHANGE action=skip-tag-probes tags=${result.tag_rules.len}')
+		}
+		remaining := StyleSheetInvalidationSet{
+			...*result
+			tag_rules: map[string][]StyleSheetTagInvalidationRule{}
+		}
+		invalidate_elements_matching_style_sheet_invalidation(root, &remaining, shadow_host, rule_shadow_root)
+		return
+	}
+	if !has_anchor_rules && invalidate_sheet_tag_list(root, result.invalidation_set) {
 		return
 	}
 	primary_dom_set := invalidation_set_to_dom(result.invalidation_set)
@@ -754,14 +784,18 @@ fn invalidate_root_for_style_sheet_change(root &dom.Node, result &StyleSheetInva
 	}
 }
 
-fn invalidate_owners_for_inserted_style_rule(mut style_sheet CSSStyleSheet, style_rule &CSSRule, reason dom.StyleInvalidationReason) {
+fn invalidate_owners_for_inserted_style_rule(mut style_sheet CSSStyleSheet, style_rule &CSSRule, index u32, reason dom.StyleInvalidationReason) {
 	note_style_sheet_content_mutation(style_sheet, .style_sheet_insert_rule)
-	style_sheet.did_match = none
-	mut invalidation := &StyleSheetInvalidationSet{}
-	extend_style_sheet_invalidation_set_with_style_rule(mut invalidation, style_rule)
+	if !style_sheet.extend_media_memo_for_insert(style_rule) {
+		style_sheet.did_match = none
+	}
 	for owner in style_sheet.owning_documents_or_shadow_roots {
 		mut scope := css_style_scope_for_node(owner)
 		scope.invalidate_rule_cache()
+		if restored_tag_reset(style_sheet, owner, style_rule, index) { continue }
+		if defer_sheet_insertions(style_sheet, owner, scope) { continue }
+		mut invalidation := &StyleSheetInvalidationSet{}
+		extend_style_sheet_invalidation_set_with_style_rule(mut invalidation, style_rule)
 		invalidate_root_for_style_sheet_change(owner, invalidation, reason, false)
 	}
 }
@@ -1057,4 +1091,27 @@ fn invalidate_owners_for_modified_keyframes_rule(mut style_sheet CSSStyleSheet, 
 
 fn element_or_pseudo_references_animation_name(element &dom.Element,animation_name string) bool {
  return element_or_pseudo_references_animation_names(element,{animation_name:true})
+}
+
+const disable_sheet_tag_preflight = os.getenv('VOX_DISABLE_SHEET_TAG_PREFLIGHT') == '1'
+
+// Only positive top-level classes are mandatory. Classes inside :not(),
+// :is() and other functional selectors cannot disqualify a rule here.
+fn sheet_tag_rules_possible(document &dom.Document, result &StyleSheetInvalidationSet) bool {
+	for _, rules in result.tag_rules {
+		for rule in rules {
+			mut absent := false
+			for compound in rule.selector.compound_selectors() {
+				for simple in compound.simple_selectors {
+					if simple.type_ == .class && !document.may_have_element_class(simple.name().name) {
+						absent = true
+						break
+					}
+				}
+				if absent { break }
+			}
+			if !absent { return true }
+		}
+	}
+	return false
 }

@@ -63,3 +63,40 @@ fn test_v_regex_engine_matches_pinned_rust_results_and_all_capture_slots() {
 	}
 	assert count == 26544
 }
+
+fn test_sticky_unit_checks_only_the_requested_position_and_copies_available_slots() {
+	for pattern in [r'\s', '[^a-z]', ' '] {
+		mut engine := RegexEngine.compile(pattern.runes(), RegexAstFlags{sticky: true})!
+		assert engine.hints.simple_scan != none
+		for input in [RegexInput(RegexAsciiInput{bytes: 'x '.bytes()}),
+			RegexInput(RegexUtf16Input{units: [u16(120), 32]})] {
+			for size in 0 .. 4 {
+				mut output := []i32{len: size, init: -77}
+				for start in [uint(0), 2, 3] {
+					assert engine.exec(input, start, mut output) == .no_match
+					for slot in output { assert slot == -77 }
+				}
+				assert engine.exec(input, 1, mut output) == .match
+				if size > 0 { assert output[0] == 1 }
+				if size > 1 { assert output[1] == 2 }
+				if size > 2 { assert output[2] == -77 }
+			}
+		}
+		assert (engine.scratch.registers.len == 0) == direct_sticky_unit
+	}
+}
+
+fn test_sticky_unit_keeps_quantifiers_captures_and_unicode_on_vm() {
+	mut output := [i32(-1), -1, -1, -1]
+	mut repeated := RegexEngine.compile(r'\s+'.runes(), RegexAstFlags{sticky: true})!
+	assert repeated.exec(RegexAsciiInput{bytes: '  x'.bytes()}, 0, mut output) == .match
+	assert output == [i32(0), 2, -1, -1]
+	mut captured := RegexEngine.compile(r'(\d)'.runes(), RegexAstFlags{sticky: true})!
+	assert captured.exec(RegexAsciiInput{bytes: 'a1'.bytes()}, 1, mut output) == .match
+	assert output == [i32(1), 2, 1, 2]
+	mut unicode := RegexEngine.compile(r'\S'.runes(), RegexAstFlags{sticky: true, unicode: true})!
+	input := RegexUtf16Input{units: [u16(0xd83d), 0xde00]}
+	assert unicode.exec(input, 0, mut output) == .match
+	assert output == [i32(0), 2, 1, 2]
+	assert unicode.exec(input, 1, mut output) == .no_match
+}

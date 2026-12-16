@@ -33,7 +33,7 @@ fn invalidation_for_deleted_style_rule(sheet &CSSStyleSheet, index u32) ?&StyleS
 	return invalidation
 }
 
-fn invalidate_owners_for_deleted_style_rule(mut sheet CSSStyleSheet, invalidation &StyleSheetInvalidationSet, previous_sheet_effects ?ShadowRootStylesheetEffects) bool {
+fn invalidate_owners_for_deleted_style_rule(mut sheet CSSStyleSheet, invalidation &StyleSheetInvalidationSet, deleted_rule ?&CSSRule, index u32, previous_sheet_effects ?ShadowRootStylesheetEffects) bool {
 	note_style_sheet_content_mutation(sheet, .style_sheet_delete_rule)
 	sheet.did_match = none
 	sheet.invalidate_shared_style_cache()
@@ -47,6 +47,9 @@ fn invalidate_owners_for_deleted_style_rule(mut sheet CSSStyleSheet, invalidatio
 	for owner in sheet.owning_documents_or_shadow_roots {
 		mut scope := css_style_scope_for_node(owner)
 		scope.invalidate_rule_cache()
+		if rule := deleted_rule {
+			if defer_tag_reset(sheet, owner, rule, index, invalidation) { continue }
+		}
 		invalidate_root_for_style_sheet_change(owner, invalidation, .style_sheet_delete_rule, false)
 	}
 	return !invalidation.invalidation_set.needs_invalidate_whole_subtree()

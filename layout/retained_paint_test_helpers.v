@@ -27,7 +27,7 @@ fn retained_paint_payload_equal[T](actual T, expected T) bool {
 		|| T is &BlockBoxMediaData || T is &BlockBoxDecorationData
 		|| T is &BlockBoxFilterData || T is &BlockBoxScrollSnapData
 		|| T is &BlockBoxClipData || T is &BlockBoxCanvasData || T is &BlockBoxSVGData
-		|| T is &PaintSVGPathData || T is &LinearGradient
+		|| T is &PaintSVGPathData || T is &SVGPathHitData || T is &LinearGradient
 		|| T is &painting.TableCellCoordinates || T is &painting.BordersDataWithElementKind
 		|| T is &painting.FieldSetPaintable || T is &CompatibilityOverlayData
 		|| T is &CompatibilityOverflowClip || T is &LayoutRect

@@ -90,9 +90,38 @@ fn test_unexpanded_variable_shorthand_and_pseudo_rules_stay_conservative() {
 	assert cascade_logical_mapping_inputs(pseudo, MatchingRuleSet{
 		author_rules: [LayerMatchingRules{rules: [rule]}]
 	}).has_logical_aliases
+}
+
+fn test_physical_svg_hints_keep_flow_properties_in_the_final_cascade() {
+	document := dom.Document.create(dom.url_about_blank())
 	mut svg := document.create_element_ns('http://www.w3.org/2000/svg', 'rect') or { panic(err) }
 	svg.set_attribute_value('width', '10')
-	assert cascade_logical_mapping_inputs(dom.AbstractElement.new(svg, none), MatchingRuleSet{}).has_logical_aliases
+	svg.set_attribute_value('direction', 'rtl')
+	svg.set_attribute_value('writing-mode', 'vertical-rl')
+	element := dom.AbstractElement.new(svg, none)
+	assert cascade_logical_mapping_inputs(element, MatchingRuleSet{}).has_logical_aliases == retain_svg_flow_cascade
+	computer := StyleComputer.new(document)
+	computed := computer.compute_style(element)
+	assert computed.direction() == .rtl
+	assert computed.writing_mode() == .vertical_rl
+}
+
+fn test_svg_logical_rules_and_inline_style_resolve_presentation_attributes() {
+	document := dom.Document.create(dom.url_about_blank())
+	mut svg := document.create_element_ns('http://www.w3.org/2000/svg', 'rect') or { panic(err) }
+	svg.set_attribute_value('direction', 'rtl')
+	element := dom.AbstractElement.new(svg, none)
+	computer := StyleComputer.new(document)
+	rules := MatchingRuleSet{author_rules: [LayerMatchingRules{
+		rules: [logical_context_test_rule('rect { margin-inline-start: 8px }')]
+	}]}
+	context := computer.logical_alias_context_for_cascade(element, .normal, rules)
+	assert context.direction == .rtl
+	cascaded := computer.compute_cascaded_values(element, false, .normal, rules, context, [])
+	assert cascaded.property(.margin_right)?.css_text == '8px'
+	svg.set_attribute_value('style', 'padding-inline-start:12px')
+	assert cascade_logical_mapping_inputs(element, MatchingRuleSet{}).has_logical_aliases
+	assert computer.compute_style(element).property(.padding_right, .no)?.css_text == '12px'
 }
 
 fn test_physical_html_presentational_hints_survive_fast_path() {
@@ -143,4 +172,66 @@ fn test_later_cascade_origin_can_override_inherited_flow_for_logical_aliases() {
 	assert context.writing_mode == .vertical_lr
 	cascaded := computer.compute_cascaded_values(element, false, .normal, rules, context, [])
 	assert cascaded.property(.padding_bottom)?.css_text == '11px'
+}
+
+fn test_svg_position_try_keeps_flow_mapping_without_other_logical_declarations() {
+	document := dom.Document.create(dom.url_about_blank())
+	mut svg := document.create_element_ns('http://www.w3.org/2000/svg', 'rect') or { panic(err) }
+	svg.set_attribute_value('direction', 'rtl')
+	element := dom.AbstractElement.new(svg, none)
+	mut override := CSSStyleProperties.create()
+	override.set_property('margin-inline-start', '21px', '')!
+	computed := compute_position_try_style(element, override)
+	assert computed.property(.margin_right, .no)?.css_text == '21px'
+}
+
+fn test_combined_mapping_scan_checks_later_author_layers_and_inline_variables() {
+	document := dom.Document.create(dom.url_about_blank())
+	element := logical_context_test_element(document, '')
+	flow := logical_context_test_rule('div { direction: rtl; margin-inline-start: 8px; }')
+	custom := logical_context_test_rule('div { --gap: 7px; }')
+	mut rules := MatchingRuleSet{
+		user_agent_rules: [custom]
+		user_rules: [custom]
+		author_rules: [LayerMatchingRules{rules: [flow]}]
+	}
+	assert !collect_mapping_inputs(element, rules, true).has_author_custom_properties
+	rules.author_rules << LayerMatchingRules{rules: [custom]}
+	inputs := collect_mapping_inputs(element, rules, true)
+	assert inputs.has_author_custom_properties
+	assert inputs.has_logical_aliases && inputs.needs_flow_cascade
+	inline_element := logical_context_test_element(document, '--gap: 11px')
+	assert !collect_mapping_inputs(inline_element, MatchingRuleSet{}, true).has_author_custom_properties
+	rules.author_rules.delete_last()
+	assert collect_mapping_inputs(inline_element, rules, true).has_author_custom_properties
+	pseudo := dom.AbstractElement.new(inline_element.element(), .before)
+	assert !collect_mapping_inputs(pseudo, rules, true).has_author_custom_properties
+}
+
+fn test_important_cascade_tracks_inline_layers_and_live_declaration_changes() {
+	document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	element := logical_context_test_element(document, 'height:17px!important')
+	computer := StyleComputer.new(document)
+	first := logical_context_test_rule('div { width:11px }')
+	last := logical_context_test_rule('div { width:23px; height:9px }')
+	rules := MatchingRuleSet{
+		author_rules: [
+			LayerMatchingRules{qualified_layer_name: 'first', rules: [first]},
+			LayerMatchingRules{rules: [last]},
+		]
+	}
+	rule := first.rule.rule or { panic('first rule') }
+	inline_values := computer.compute_cascaded_values(element, false, .normal, rules, none, [])
+	assert inline_values.property(.height)?.css_text == '17px'
+	plain := logical_context_test_element(document, '')
+	for index, expected in ['23px', '31px', '23px'] {
+		if index > 0 {
+			mut style := rule.style() or { panic('style') }
+			style.set_property('width', '31px', if index == 1 { 'important' } else { '' })!
+		}
+		values := computer.compute_cascaded_values(plain, false, .normal, rules, none, [])
+		assert values.property(.width)?.css_text == expected
+		assert values.property(.height)?.css_text == '9px'
+	}
 }

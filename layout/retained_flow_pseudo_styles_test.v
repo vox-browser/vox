@@ -27,7 +27,7 @@ fn covered_anchor_paint_oracle(mut document dom.Document) string {
 }
 
 fn test_style_anchor_insert_and_remove_rebuild_generated_geometry() {
-	for selector in ['.target ::before', '.target > *', '.target + *', '.target ~ *'] {
+	for selector in ['.target ::before', '.target ::after', '.target > *', '.target + *', '.target ~ *'] {
 		eprintln('Anchor selector ${selector}')
 		mut document := html.parse_document('<!doctype html><style id="sheet">body{margin:0}span{display:block}</style><section class="target"><span>child</span></section><p>sibling</p>')
 		defer { document.finalize() }
@@ -46,6 +46,10 @@ fn test_style_anchor_insert_and_remove_rebuild_generated_geometry() {
 }
 
 fn test_cached_flow_validation_rejects_new_generated_pseudo_styles() {
+	// In-place list edits bypass the retained flow cache this test exercises.
+	previous := in_place_tree_update_suspended
+	in_place_tree_update_suspended = true
+	defer { in_place_tree_update_suspended = previous }
 	for pseudo in ['before', 'after'] {
 		mut document := html.parse_document('<!doctype html><style id="sheet">body{margin:0}span{display:block}</style><section><span id="subject">child</span><i id="changed">changed</i></section>')
 		defer { document.finalize() }
@@ -65,5 +69,24 @@ fn test_cached_flow_validation_rejects_new_generated_pseudo_styles() {
 		document.set_needs_full_style_update(true)
 		sheet.insert_rule('#subject::${pseudo} { content:"generated";color:blue }', u32(sheet.rules.rules.len))!
 		assert covered_anchor_paint_oracle(mut document) != before
+	}
+}
+
+fn test_generated_style_records_are_visible_before_pseudo_boxes_exist() {
+	mut document := html.parse_document('<!doctype html><div id="subject">text</div>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 300, 200)
+	mut subject := document.get_element_by_id('subject') or { panic('subject') }
+	computed := css.computed_properties_for_element(subject) or { panic('missing style') }
+	assert subject.pseudo_element_record_count() == 0
+	assert !retained_flow_element_has_generated_pseudo_style(subject)
+	assert !retained_flow_element_has_generated_pseudo_style_except_static_marker(subject, computed)
+	for pseudo in [dom.PseudoElement.before, .after, .first_letter, .marker, .backdrop] {
+		subject.set_computed_properties(int(pseudo), &dom.CSSComputedProperties_{})
+		assert !subject.has_pseudo_elements()
+		assert retained_flow_element_has_generated_pseudo_style(subject)
+		assert retained_flow_element_has_generated_pseudo_style_except_static_marker(subject, computed)
+		subject.set_computed_properties(int(pseudo), none)
+		assert !retained_flow_element_has_generated_pseudo_style(subject)
 	}
 }

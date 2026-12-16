@@ -240,6 +240,8 @@ fn (mut cache CompiledStylesheetCache) write(sheet &CompiledStylesheet) ! {
 		compiled_stylesheet_address(sheet.key))
 	encode_stage.finish()
 	if bytes.len > compiled_stylesheet_maximum_bytes { return error('too large') }
+	publish_stage := processmetrics.begin_thread_instruction_substage('compiled_stylesheet_publish')
+	defer { publish_stage.finish() }
 	path := cache.path(sheet.key)
 	os.mkdir_all(os.dir(path))!
 	temporary := path + '.${os.getpid()}.tmp'

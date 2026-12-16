@@ -134,6 +134,7 @@ mut:
 	form_data_prototype &libjs.Object = unsafe { nil }
 	form_data_iterator_prototype &libjs.Object = unsafe { nil }
 	form_data_event_prototype &libjs.Object = unsafe { nil }
+	toggle_event_prototype &libjs.Object = unsafe { nil }
 	submit_event_prototype &libjs.Object = unsafe { nil }
 	form_data map[voidptr]&xhr.FormData
 	form_data_wrappers map[voidptr]&libjs.Object
@@ -298,6 +299,10 @@ pub fn Host.create(vm &libjs.VM, realm &libjs.Realm, document &dom.Document, hoo
 	host.install_read_only_rects()
 	host.install_client_rects()!
 	host.install_element_focus()
+	if !disable_libjs_popovers {
+		host.install_toggle_events()!
+		host.install_popovers()
+	}
 	host.install_element_offsets()
 	host.install_intersection_observers()
 	host.install_resize_observers()

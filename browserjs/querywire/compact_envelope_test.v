@@ -91,3 +91,37 @@ fn test_node_insertion_keys_borrow_canonical_fields() {
 		assert parse_node_insertion_keys(source) == none
 	}
 }
+
+fn test_escaped_selector_decodes_one_layer_and_owns_its_fields() {
+	for source in [
+		r'{"key":"__query_99","action":"appendNode","selector":"{\"child\":\"a\",\"reference\":\"\"}"}',
+		r'{"key":"x","action":"matches","selector":"[title=\"a\\\\b\"]"}',
+		r'{"key":"","action":"test","selector":"\\u0041\\n\\\""}',
+		r'{"key":"","action":"test","selector":"\"\"\\\\"}',
+	] {
+		input := source.clone()
+		for end in 0 .. input.len {
+			assert parse_escaped_selector_envelope(input[..end]) == none
+		}
+		envelope := parse_escaped_selector_envelope(input) or { panic(source) }
+		unsafe { C.memset(input.str, 'x'[0], uint(input.len)) }
+		gc_collect()
+		assert_envelope_matches_json(source, envelope)
+	}
+}
+
+fn test_escaped_selector_defers_other_escapes_snapshots_and_bad_syntax() {
+	for source in [
+		r'{"key":"","action":"","selector":"\"","snapshot":"{}"}',
+		r'{"key":"","action":"","selector":"\"","selector":"x"}',
+		r'{"key":"","action":"","selector":"\"\u0041"}',
+		r'{"key":"","action":"","selector":"\"\n"}',
+		r'{"key":"","action":"","selector":"\"🌍"}',
+		r'{"key":"","action":"","selector":"\"}',
+		r'{"key":"","action":"","selector":"\x"}',
+		r'{"key":"\"","action":"","selector":"\""}',
+		r'{"key":"","action":"","selector":"\"""}',
+	] {
+		assert parse_escaped_selector_envelope(source) == none
+	}
+}

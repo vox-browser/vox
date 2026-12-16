@@ -162,3 +162,25 @@ fn test_compact_attribute_writers_match_the_json2_encoding() {
 		assert out.str() == json2.encode(value)
 	}
 }
+
+fn test_compact_attribute_projection_at_stack_limit_preserves_first_qualified_name() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut element := document.create_element_ns(dom.namespace_svg_uri, 'svg')!
+	element.set_attribute_ns_for_bindings('urn:first', 'x:key', 'first')!
+	for i in 0 .. 14 {
+		element.set_attribute_value('data-${14 - i}', 'value ${i}')
+	}
+	element.set_attribute_ns_for_bindings('urn:second', 'x:key', 'second')!
+	for count in [16, 17] {
+		if count == 17 {
+			element.set_attribute_value('a', 'last')
+		}
+		records, attributes := compact_attribute_state(element)
+		assert records.len == count
+		assert attributes.len == count - 1
+		_, written := compact_attribute_writer_json(element)
+		assert written == json2.encode(attributes)
+		assert written.contains('"x:key":"first"')
+	}
+}

@@ -197,3 +197,21 @@ fn test_pseudo_style_recompute_clears_state_after_candidate_rule_removal() {
 	assert before.custom_property_data() == none
 	assert after.computed_properties() != none
 }
+
+fn test_direct_pseudo_lookup_checks_live_target_and_falls_through_to_classes() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut element := document.create_element('div')!
+	mut cache := RuleCache.new()
+	mut direct := &MatchingRule{pseudo_element: PseudoElement.before}
+	cache.rules_by_pseudo_element[.before] = [direct]
+	cache.rules_by_class['active'] = [&MatchingRule{pseudo_element: PseudoElement.before}]
+	subject := dom.AbstractElement.new(element, .before)
+	assert cache.has_pseudo_subject_candidate(subject, .before)
+	assert !cache.has_pseudo_subject_candidate(dom.AbstractElement.new(element, .after), .before)
+	direct.pseudo_element = PseudoElement.marker
+	assert !cache.has_pseudo_subject_candidate(subject, .before)
+	assert cache.has_pseudo_subject_candidate(subject, .marker)
+	element.set_attribute_value('class', 'active')
+	assert cache.has_pseudo_subject_candidate(subject, .before)
+}

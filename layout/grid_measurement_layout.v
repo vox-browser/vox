@@ -5,6 +5,8 @@ import css
 import dom
 import os
 
+const eager_measurement_keys = os.getenv('VOX_EAGER_MEASUREMENT_KEYS') == '1'
+const trace_measurement_key_skips = os.getenv('VOX_TRACE_MEASUREMENT_KEY_SKIPS') == '1'
 const disable_grid_measurement_reuse = os.getenv('VOX_DISABLE_GRID_MEASUREMENT_REUSE') != ''
 const grid_measurement_diagnostics = os.getenv('VOX_GRID_MEASUREMENT_DIAGNOSTICS') != ''
 const disable_relative_measurement_reuse = os.getenv('VOX_DISABLE_RELATIVE_MEASUREMENT_REUSE') != ''
@@ -210,10 +212,17 @@ fn run_grid_formatting_context_internal(mut state LayoutState, container &Node,
 		return run_uncached_grid_formatting_context_internal(mut state, container, mut used,
 			mode, space, width_only)
 	}
+	// Final layout only consumes measurements. With no entry it can skip
+	// walking the containing blocks and allocating the external bases.
+	mut previous := pool.grid_measurements_[node_key] or { []&GridMeasurementLayout{} }
+	if committed && previous.len == 0 && !eager_measurement_keys {
+		if trace_measurement_key_skips { eprintln('Vox skipped measurement key: grid') }
+		return run_uncached_grid_formatting_context_internal(mut state, container, mut used,
+			mode, space, width_only)
+	}
 	key := grid_measurement_key(state, container, used, space)
 	font_generation := css.css_style_computer_for(container.document()).font_computer().environment_generation()
 	style_environment := container.document().style_environment_version()
-	mut previous := pool.grid_measurements_[node_key] or { []&GridMeasurementLayout{} }
 	for cache_index, cached in previous {
 		keys_match := cached.key == key || (committed && cached.external_heights_independent
 			&& committed_grid_measurement_keys_match(&cached.key, &key))
@@ -276,10 +285,7 @@ fn run_grid_formatting_context_internal(mut state LayoutState, container &Node,
 	absolute_measurement := eligible && measurement_inputs_have_ordinary_absolute_descendants(inputs)
 	if opacity_measurement && !pool.admit_opacity_measurement(node_key) { eligible = false }
 	if absolute_measurement && !pool.admit_absolute_measurement(node_key) { eligible = false }
-	mut owned_inputs := []RetainedInlineInput{cap: inputs.len}
-	if eligible {
-		for input in inputs { owned_inputs << own_image_measurement_input(input) }
-	}
+	owned_inputs := own_measurement_inputs(mut inputs, eligible)
 	retained_inputs.finish()
 	result := run_uncached_grid_formatting_context_internal(mut state, container, mut used,
 		mode, space, width_only)

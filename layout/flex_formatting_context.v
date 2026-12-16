@@ -16,6 +16,7 @@ mut:
 	maximums          []CSSPixels
 	hypotheticals     []CSSPixels
 	targets           []CSSPixels
+	row_start         int
 }
 
 fn new_flex_line(capacity int, legacy_webkit_box bool) FlexLine {
@@ -1275,12 +1276,27 @@ fn flex_item_participates_in_baseline_alignment(container &Node, item &Node) boo
 		&& !property_is_auto(item.computed_values(), if row_axis { .margin_bottom } else { .margin_right })
 }
 
-fn flex_line_row_baseline_cross_size(state &LayoutState, container &Node, line FlexLine) CSSPixels {
+// These are computed style inputs, independent of the sizes and used
+// margins assigned by each phase. Keep them in order-modified item order
+// for this formatting context only, including reversed and wrapped lines.
+struct FlexRowAlignment {
+	cross FlexCrossAlignment
+	left_auto bool
+	right_auto bool
+	top_auto bool
+	bottom_auto bool
+}
+
+fn (a FlexRowAlignment) participates_in_baseline() bool {
+	return a.cross == .baseline && !a.top_auto && !a.bottom_auto
+}
+
+fn flex_line_row_baseline_cross_size(state &LayoutState, container &Node, line FlexLine, alignments []FlexRowAlignment) CSSPixels {
  mut size := CSSPixels.new(0)
  for preference in [BaselineSet.first,.last] {
   mut ascent,mut descent := CSSPixels.new(0),CSSPixels.new(0)
-  for item in line.items {
-   if !flex_item_participates_in_baseline_alignment(container,item) || flex_baseline_preference(container,item) != preference { continue }
+  for index, item in line.items {
+   if !alignments[line.row_start + index].participates_in_baseline() || flex_baseline_preference(container,item) != preference { continue }
    used := state.get(item.as_node_with_style() or { continue })
    baseline := grid_baseline_from_low(state,container,item,false,preference,0)
    ascent = css_pixels_max(ascent,baseline)
@@ -1508,9 +1524,19 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 	container_width := container_state.content_width()
 	column_gap := flex_formatting_context_main_gap(container, container_width, true)
 	row_gap := flex_formatting_context_cross_gap(container, container_state.content_height(), true)
+	mut alignments := []FlexRowAlignment{cap: items.len}
 	mut bases := []CSSPixels{cap: items.len}
 	mut edges := []CSSPixels{cap: items.len}
 	for item in items {
+		style := item.computed_values()
+		align := FlexRowAlignment{
+			cross: effective_flex_cross_alignment(container, item)
+			left_auto: property_is_auto(style, .margin_left)
+			right_auto: property_is_auto(style, .margin_right)
+			top_auto: property_is_auto(style, .margin_top)
+			bottom_auto: property_is_auto(style, .margin_bottom)
+		}
+		alignments << align
 		styled := item.as_node_with_style() or { continue }
 		mut item_state := state.mutable_internal_box_values(styled)
 		item_state.set_containing_block_used_values(container_state)
@@ -1520,10 +1546,9 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 		// inner cross size, clamped by its own cross-axis constraints.
 		if !wraps
 			&& container_state.has_definite_height()
-			&& effective_flex_cross_alignment(container, item) in [.stretch, .normal]
+			&& align.cross in [.stretch, .normal]
 			&& property_is_auto(item.computed_values(), .height)
-			&& !property_is_auto(item.computed_values(), .margin_top)
-			&& !property_is_auto(item.computed_values(), .margin_bottom) {
+			&& !align.top_auto && !align.bottom_auto {
 			inner_cross_size :=
 				container_state.content_height().minus(item_state.margin_top).minus(item_state.margin_bottom).minus(item_state.padding_top).minus(item_state.padding_bottom).minus(item_state.border_top).minus(item_state.border_bottom)
 			stretched_cross_size := clamp_layout_content_size(item, css_pixels_max(CSSPixels.new(0), inner_cross_size), container_state.content_height(), item_state, false)
@@ -1565,6 +1590,7 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 			&& occupied.plus(addition).raw_value() > container_width.raw_value() {
 			lines << line
 			line = new_flex_line(8, legacy_webkit_box)
+			line.row_start = index
 			occupied = CSSPixels.new(0)
 		}
 		line.items << item
@@ -1615,7 +1641,7 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 				?CSSPixels(none)
 			}
 			item_state := if offers_first_call_answers
-				&& !flex_item_participates_in_baseline_alignment(container, item) {
+				&& !alignments[current_line.row_start + index].participates_in_baseline() {
 				laid_out, answered := layout_first_call_of_flex_item_with_height(mut state, item,
 					mut container_state, container_width, item_container_height,
 					current_line.targets[index], natural_cross)
@@ -1631,7 +1657,7 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 		// Baseline alignment can shift a shorter item below the tallest one.
 		// The line must enclose the largest ascent and descent independently.
 		cross_size = css_pixels_max(cross_size, flex_line_row_baseline_cross_size(state,
-			container, current_line))
+			container, current_line, alignments))
 		// calculate_cross_size_of_each_flex_line(): "If the flex container is single-line and
 		// has a definite cross size, the cross size of the flex line is the flex container's
 		// inner cross size." is_single_line() is `flex-wrap: nowrap`, not "only one line came
@@ -1727,31 +1753,31 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 		} else {
 			0
 		}))
-		for item in current_line.items {
+		mut auto_main_margin_count := 0
+		for index, item in current_line.items {
+			align := alignments[current_line.row_start + index]
+			if align.left_auto {
+				auto_main_margin_count++
+			}
+			if align.right_auto {
+				auto_main_margin_count++
+			}
 			styled := item.as_node_with_style() or { continue }
 			total_main = total_main.plus(state.get(styled).margin_box_width())
-		}
-		mut auto_main_margin_count := 0
-		for item in current_line.items {
-			if property_is_auto(item.computed_values(), .margin_left) {
-				auto_main_margin_count++
-			}
-			if property_is_auto(item.computed_values(), .margin_right) {
-				auto_main_margin_count++
-			}
 		}
 		main_free_space := container_width.minus(total_main)
 		mut absorbed_main_space := false
 		if main_free_space.raw_value() > 0 && auto_main_margin_count > 0 {
 			mut margin_index := 0
-			for item in current_line.items {
+			for index, item in current_line.items {
+				align := alignments[current_line.row_start + index]
 				styled := item.as_node_with_style() or { continue }
 				mut item_state := state.mutable_internal_box_values(styled)
-				if property_is_auto(item.computed_values(), .margin_left) {
+				if align.left_auto {
 					item_state.margin_left = flex_fractional_share(main_free_space,margin_index,auto_main_margin_count)
 					margin_index++
 				}
-				if property_is_auto(item.computed_values(), .margin_right) {
+				if align.right_auto {
 					item_state.margin_right = flex_fractional_share(main_free_space,margin_index,auto_main_margin_count)
 					margin_index++
 				}
@@ -1777,9 +1803,10 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 			mut item_state := state.mutable_internal_box_values(styled)
 			main_start_margin := item_state.margin_left
 			main_end_margin := item_state.margin_right
-			alignment := effective_flex_cross_alignment(container, item)
-			top_margin_auto := property_is_auto(item.computed_values(), .margin_top)
-			bottom_margin_auto := property_is_auto(item.computed_values(), .margin_bottom)
+			align := alignments[current_line.row_start + item_index]
+			alignment := align.cross
+			top_margin_auto := align.top_auto
+			bottom_margin_auto := align.bottom_auto
 			if constrained := flex_cross_size_with_stretch_constraints(mut state, item, item_state, container_state.content_height(), cross_size, false) {
 				item_state = layout_independent_child_with_resolved_height(mut state, item, mut container_state, container_width, if container_state.has_definite_height() { container_state.content_height() } else { none }, current_line.targets[item_index], constrained)
 			}
@@ -1803,10 +1830,10 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 			}
 			// Cross-size relayout resolves computed auto margins to zero. The
 			// flex algorithm has already assigned their used main-axis values.
-			if property_is_auto(item.computed_values(), .margin_left) {
+			if align.left_auto {
 				item_state.margin_left = main_start_margin
 			}
-			if property_is_auto(item.computed_values(), .margin_right) {
+			if align.right_auto {
 				item_state.margin_right = main_end_margin
 			}
 			cross_free_space := cross_size.minus(item_state.margin_box_height())
@@ -1820,7 +1847,7 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 				item_state.margin_bottom = cross_free_space
 			} else {
 				cross_delta = flex_item_cross_alignment_offset(container, item, alignment, cross_size, item_state.margin_box_height())
-				if flex_item_participates_in_baseline_alignment(container, item) {
+				if align.participates_in_baseline() {
 					// Baseline-aligned items start at the line's cross-start edge, so the
 					// baseline shift always runs towards cross-end.
 					cross_delta = cross_delta.plus(flex_row_baseline_alignment_delta(state,container,item,current_line,cross_size))

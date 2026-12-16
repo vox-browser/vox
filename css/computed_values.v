@@ -1099,7 +1099,11 @@ pub fn (values &ComputedValues) length_percentage_to_px(property_id PropertyID, 
 		}
 	}
 	resolved := length_percentage or { return none }
-	if resolved.is_calculated() {
+	// Calculated box edges use the typed layout snapshot's fixed-point
+	// truncation, including Chromium's single-precision conversion. Reading
+	// the source property again can round differently or miss a typed setter.
+	if resolved.is_calculated() && property_id !in [.margin_left, .margin_right, .margin_top,
+		.margin_bottom, .padding_left, .padding_right, .padding_top, .padding_bottom] {
 		return computed_properties_length_percentage_to_px(unsafe { &ComputedProperties(values) },property_id,percentage_basis_px)
 	}
 	// Absolute lengths and percentages do not consume font, viewport or

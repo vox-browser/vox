@@ -8,9 +8,11 @@ module html
 
 import css
 import dom
+import math
 import os
 import strconv
 
+const sort_image_candidates = os.getenv('VOX_SORT_IMAGE_CANDIDATES') == '1'
 const parse_all_image_source_sizes = os.getenv('VOX_PARSE_ALL_IMAGE_SOURCE_SIZES') != ''
 const image_source_set_diagnostics = os.getenv('VOX_IMAGE_SOURCE_SET_DIAGNOSTICS') != ''
 
@@ -84,6 +86,33 @@ pub fn (source_set &SourceSet) select_an_image_source(device_pixel_ratio f64) Im
 		source := source_set.sources[0]
 		return ImageSourceAndPixelDensity{source, image_source_pixel_density(source)}
 	}
+	if sort_image_candidates || source_set.sources.len < 2 {
+		return source_set.select_sorted_image_source(device_pixel_ratio)
+	}
+	// Strict comparisons preserve the first URL for each density. Until a
+	// candidate meets the target keep the highest density, then the lowest
+	// qualifying one. No temporary candidate list is needed.
+	mut best := 0
+	mut density := image_source_pixel_density(source_set.sources[0])
+	if math.is_nan(density) { return source_set.select_sorted_image_source(device_pixel_ratio) }
+	for i in 1 .. source_set.sources.len {
+		next := image_source_pixel_density(source_set.sources[i])
+		if math.is_nan(next) { return source_set.select_sorted_image_source(device_pixel_ratio) }
+		if density >= device_pixel_ratio {
+			if next < device_pixel_ratio || next >= density { continue }
+		} else if next <= density {
+			continue
+		}
+		best = i
+		density = next
+	}
+	if image_source_set_diagnostics {
+		eprintln('Vox linear image selection candidates=${source_set.sources.len}')
+	}
+	return ImageSourceAndPixelDensity{source_set.sources[best], density}
+}
+
+fn (source_set &SourceSet) select_sorted_image_source(device_pixel_ratio f64) ImageSourceAndPixelDensity {
 	mut unique_sources := []ImageSource{}
 	for source in source_set.sources {
 		density := image_source_pixel_density(source)
@@ -177,6 +206,29 @@ fn parse_srcset_descriptor(descriptor string) (bool, ?i32, ?f64, ?i32) {
 	return false, none, none, none
 }
 
+const tokenize_srcset_widths = os.getenv('VOX_TOKENIZE_SRCSET_WIDTHS') == '1'
+const trace_srcset_widths = os.getenv('VOX_TRACE_SRCSET_WIDTHS') == '1'
+
+// Only consume a complete single width descriptor. Nine decimal digits
+// fit in i32. Longer widths, additional tokens and invalid descriptors
+// all go through the general tokenizer at the original position.
+fn single_srcset_width(input string, start int) (int, int) {
+	mut end := start
+	mut width := 0
+	for end < input.len && end - start < 9 && input[end] >= `0` && input[end] <= `9` {
+		width = width * 10 + int(input[end] - `0`)
+		end++
+	}
+	if width == 0 || end == input.len || input[end] != `w` { return 0, start }
+	end++
+	for end < input.len && is_number_ascii_whitespace(input[end]) {
+		end++
+	}
+	if end == input.len { return width, end }
+	if input[end] != `,` { return 0, start }
+	return width, end + 1
+}
+
 // https://html.spec.whatwg.org/multipage/images.html#parse-a-srcset-attribute
 pub fn parse_a_srcset_attribute(input string) SourceSet {
 	mut position := 0
@@ -196,6 +248,18 @@ pub fn parse_a_srcset_attribute(input string) SourceSet {
 			}
 		} else {
 			_, position = collect_srcset_characters(input, position, srcset_whitespace)
+			if !tokenize_srcset_widths {
+				width_value, next := single_srcset_width(input, position)
+				if width_value > 0 {
+					if trace_srcset_widths { eprintln('Vox direct srcset width') }
+					candidates.sources << ImageSource{
+						url: url
+						descriptor: WidthDescriptorValue{f64(width_value)}
+					}
+					position = next
+					continue
+				}
+			}
 			mut current_descriptor := []u8{}
 			mut state := SourceSetTokenizerState.in_descriptor
 			mut descriptors_complete := false

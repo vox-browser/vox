@@ -89,6 +89,9 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_INDEX_MODULE_EXPORT_IMPORTS',
 		'VOX_LIBJS_DEFER_EXPORT_RESOLVE_PATH',
 		'VOX_LIBJS_INDEX_MODULE_NAMESPACE_PROPERTIES',
+		'VOX_LIBJS_ORDERED_MODULE_NAMESPACE',
+		'VOX_LIBJS_DIRECT_REGEXP_LAST_INDEX',
+		'VOX_LIBJS_GENERIC_REPLACE_RESET',
 		'VOX_LIBJS_REUSE_MODULE_REQUEST_LIST',
 		'VOX_LIBJS_SKIP_LOADED_MODULE_GRAPHS',
 		'VOX_LIBJS_INTERPRETED_CALL_ARGUMENT_SPANS',
@@ -818,6 +821,7 @@ fn test_reference_completion_validates_the_cache_key_and_mapped_source() {
 	os.mkdir_all(os.dir(wrong_path))!
 	os.write_file_array(wrong_path, payload)!
 	assert vm.load_code_cache_for_key(none, .module, options, wrong_key) == none
+	assert vm.load_code_cache_for_key(none, none, options, wrong_key) == none
 	assert vm.load_code_cache_for_key(none, .module, ParseOptions{
 		max_recursion_depth: options.max_recursion_depth + 1
 	}, key) == none
@@ -859,6 +863,7 @@ fn test_completion_batch_reuses_worker_vm_for_newly_published_sources() {
 	if keep_parse_syntax { return }
 	directory := os.join_path(os.temp_dir(), 'vox-code-cache-shared-worker-${os.getpid()}')
 	defer { os.rmdir_all(directory) or {} }
+	options := ParseOptions{max_recursion_depth: 256}
 	mut sources := []string{}
 	mut batch := new_code_cache_completion_batch(directory)
 	mut first_worker := ?&VM(none)
@@ -872,7 +877,7 @@ fn test_completion_batch_reuses_worker_vm_for_newly_published_sources() {
 		vm.enable_code_cache(directory)!
 		vm.host_wants_code_cache_completion = fn () {}
 		mut fixture := code_cache_fixture(mut vm)
-		parsed := parse_source_releasable(source, .module, ParseOptions{})
+		parsed := parse_source_releasable(source, .module, options)
 		fixture.modules['/main.js'] = &SourceTextModule{
 			module_realm: vm.realm()
 			module_filename: '/main.js'
@@ -882,6 +887,9 @@ fn test_completion_batch_reuses_worker_vm_for_newly_published_sources() {
 		assert code_cache_release(mut vm) >= 1
 		assert !batch.complete_next()!
 		batch.refresh_jobs()
+		assert batch.entries.len == 1
+		job := os.read_file(os.join_path(batch.jobs, batch.entries[0]))!
+		assert (job.len == 0) == (empty_cache_jobs && code_cache_job_source_reference)
 		assert batch.complete_next()!
 		if number == 21 { first_worker = batch.vm }
 	}
@@ -901,7 +909,7 @@ fn test_completion_batch_reuses_worker_vm_for_newly_published_sources() {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
 		vm.enable_code_cache(directory)!
-		loaded := vm.load_code_cache(source, .module, ParseOptions{}) or { panic('load') }
+		loaded := vm.load_code_cache(source, .module, options) or { panic('load') }
 		mut fixture := code_cache_fixture(mut vm)
 		fixture.modules['/main.js'] = &SourceTextModule{
 			module_realm: vm.realm()

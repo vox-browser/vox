@@ -153,6 +153,8 @@ struct PreparedBrowserNavigationDocument {
 	markup string
 }
 
+const disable_local_html_arena_reserve = os.getenv('VOX_LOCAL_HTML_ARENA_RESERVE') == '0'
+const trace_local_html_arena_reserve = os.getenv('VOX_TRACE_LOCAL_HTML_ARENA_RESERVE') == '1'
 const disable_old_reddit_native_arena_reserve = os.getenv('VOX_OLD_REDDIT_NATIVE_ARENA_RESERVE') == '0'
 const old_reddit_native_arena_reserve = i64(32) * 1024 * 1024
 
@@ -169,10 +171,18 @@ fn prepare_loaded_browser_navigation_document(loaded LoadedPage, document_url do
 		&& document_url.scheme() == 'https' && document_url.serialized_host() == 'old.reddit.com'
 		&& loaded.content_type.all_before(';').trim_space().to_lower() == 'text/html' {
 		old_reddit_native_arena_reserve
+	} else if !scripting_enabled && !disable_local_html_arena_reserve && platform.js_heap_enabled()
+		&& document_url.scheme() == 'file'
+		&& loaded.content_type.all_before(';').trim_space().to_lower() == 'text/html' {
+		platform.static_document_arena_reserve(markup_start_tag_count(markup), scripting_enabled)
 	} else { i64(0) }
 	document := create_browser_navigation_document_input_with_response(encoding_name, document_url,
 		initiator_origin, previous, page, loaded.monotonic_response_time_ns, scripting_enabled,
 		loaded.javascript_url_source, loaded.response_headers, loaded.response_status, loaded.content_type, reserve)
+	if trace_local_html_arena_reserve && reserve > 0 && !scripting_enabled
+		&& document.native_storage() != unsafe { nil } {
+		eprintln('Vox local HTML arena: prefix=${reserve} collected=${platform.js_heap_routes(document.native_storage().arena)}')
+	}
 	return PreparedBrowserNavigationDocument{ document: document, markup: markup }
 }
 

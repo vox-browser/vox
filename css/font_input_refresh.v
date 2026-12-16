@@ -238,7 +238,7 @@ fn (s &StyleComputer) refresh_font_inputs(abstract_element dom.AbstractElement) 
 			live_pending_font_refresh_reported = true
 			eprintln('Vox font refresh: original live pending cascade keeps geometry')
 		}
-		retained_pending || original.equals(new_font_list)
+		retained_pending || original.keeps_font_geometry(new_font_list)
 	} else { false }
 	if !same_font || old_line_height != computed.line_height()
 		|| old_root_font_size != computed.root_font_size_px_

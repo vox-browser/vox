@@ -116,3 +116,22 @@ if(host.querySelector("span")!==child||child.getAttribute("data-value")!=="retai
 	assert child.get_attribute_value('data-value') == 'retained λ'
 	assert child.as_node().text_content()? == 'Привет 🌍 durable 🌍'
 }
+
+fn test_compact_query_nested_selector_with_and_without_pending_writes() {
+	prefix := r'{"key":"__query_1","action":"appendNode","selector":"{\"child\":\"__query_2\",\"reference\":\"\"}"'
+	for suffix in ['}', r',"snapshot":"{\"operations\":[]}","logCount":1}'] {
+		input := prefix + suffix
+		request := decode_compact_element_query_request(input)!
+		defer { request.workspace.finish() }
+		assert request.key == '__query_1'
+		assert request.action? == 'appendNode'
+		assert request.selector? == '{"child":"__query_2","reference":""}'
+		if suffix == '}' {
+			assert request.snapshot == none
+			assert request.log_count == 0
+		} else {
+			assert request.snapshot? == '{"operations":[]}'
+			assert request.log_count == 1
+		}
+	}
+}

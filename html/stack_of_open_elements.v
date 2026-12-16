@@ -111,6 +111,13 @@ pub fn (mut s StackOfOpenElements) insert_immediately_below(element_to_add &dom.
 }
 
 pub fn (s &StackOfOpenElements) contains(element &dom.Element) bool {
+	// The active formatting element is usually the current node.
+	if !retain_parser_work {
+		for i := s.elements.len - 1; i >= 0; i-- {
+			if same_element(s.elements[i], element) { return true }
+		}
+		return false
+	}
 	for el in s.elements {
 		if same_element(el, element) {
 			return true

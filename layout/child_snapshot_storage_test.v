@@ -47,3 +47,23 @@ fn test_layout_child_snapshot_uses_shadow_and_assigned_slot_children() {
 	assert voidptr(assigned_snapshot.children[0]) == voidptr(light.as_node())
 	assigned_snapshot.storage.finish()
 }
+
+fn test_layout_short_snapshots_survive_sibling_removal() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	for count in 0 .. 6 {
+		host := document.create_element_ns(dom.namespace_html_uri, 'div')!
+		mut parent := host.as_node()
+		for i in 0 .. count {
+			parent.append_child(document.create_text_node('child ${i}').as_node())!
+		}
+		snapshot := layout_tree_children_for_element(host)
+		defer { snapshot.storage.finish() }
+		if mut first := parent.first_child() { first.remove(false) }
+		parent.append_child(document.create_text_node('replacement').as_node())!
+		assert snapshot.children.len == count
+		for i in 0 .. count {
+			assert snapshot.children[i].text_content()? == 'child ${i}'
+		}
+	}
+}

@@ -1,7 +1,11 @@
 module layout
 
 import css
+import os
 import platform
+
+const retain_svg_ancestor_walks = os.getenv('VOX_RETAIN_SVG_ANCESTOR_WALKS') == '1'
+const svg_ancestor_diagnostics = os.getenv('VOX_SVG_ANCESTOR_DIAGNOSTICS') == '1'
 
 struct PaintCoordinateValue {
 	position   css.CSSPixelPoint
@@ -9,17 +13,30 @@ struct PaintCoordinateValue {
 	absolute_y u64
 }
 
+const local_selection_memo = os.getenv('VOX_LOCAL_SELECTION_MEMO') == '1'
+const selection_memo_diagnostics = os.getenv('VOX_SELECTION_MEMO_DIAGNOSTICS') == '1'
+
+const project_empty_inline = os.getenv('VOX_PROJECT_EMPTY_INLINE') == '1'
+const inline_skip_diagnostics = os.getenv('VOX_INLINE_SKIP_DIAGNOSTICS') == '1'
+
 struct PaintCoordinateEntry {
 mut:
 	owner  voidptr = unsafe { nil }
 	value  PaintCoordinateValue
 	status u8
+	// Layout ancestry can differ from the containing block chain. Only
+	// the node whose actual parents were checked can reuse this answer.
+	no_svg_ancestor_for voidptr = unsafe { nil }
 }
 
 @[heap]
 struct PaintCoordinateSession {
 mut:
 	entries []PaintCoordinateEntry
+	svg_walk_hits int
+	empty_containers int
+	lines_without_pieces int
+	selection_memo SelectionStyleMemo
 }
 
 struct PaintCoordinateScope {
@@ -37,7 +54,10 @@ fn begin_paint_coordinate_session(state &LayoutState) PaintCoordinateScope {
 	mut mutable_state := unsafe { &LayoutState(state) }
 	capacity := state.used_values_store.pages.len * int(layout_state_page_size)
 	mutable_state.paint_coordinates_ = if capacity <= 262144 {
-		&PaintCoordinateSession{ entries: []PaintCoordinateEntry{len: capacity} }
+		&PaintCoordinateSession{
+			entries: []PaintCoordinateEntry{len: capacity}
+			selection_memo: SelectionStyleMemo{shared: true}
+		}
 	} else {
 		unsafe { &PaintCoordinateSession(nil) }
 	}
@@ -47,6 +67,16 @@ fn begin_paint_coordinate_session(state &LayoutState) PaintCoordinateScope {
 
 fn (scope PaintCoordinateScope) finish() {
 	mut state := unsafe { &LayoutState(scope.state) }
+	if inline_skip_diagnostics && state.paint_coordinates_ != unsafe { nil } {
+		eprintln('Vox inline projection skipped containers=${state.paint_coordinates_.empty_containers} lines=${state.paint_coordinates_.lines_without_pieces}')
+	}
+	if svg_ancestor_diagnostics && state.paint_coordinates_ != unsafe { nil } {
+		eprintln('VOX_SVG_ANCESTOR hits=${state.paint_coordinates_.svg_walk_hits}')
+	}
+	if selection_memo_diagnostics && state.paint_coordinates_ != unsafe { nil }
+		&& state.paint_coordinates_.selection_memo.hits > 0 {
+		eprintln('Vox selection ancestor hits=${state.paint_coordinates_.selection_memo.hits}')
+	}
 	state.paint_coordinates_ = scope.previous
 	// Remove the borrowed table pointer before poisoning or freeing its bytes.
 	scope.scratch.finish()

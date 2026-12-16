@@ -99,3 +99,32 @@ fn test_sizes_attribute_uses_css_parser_media_and_math_algorithms() {
 	document.set_viewport_rect(dom.Rect{0, 0, 400, 600})
 	assert parse_a_sizes_attribute(element, '(max-width: 500px) 100px, (min-width: 501px) 50vw', none) == 100
 }
+
+fn test_image_source_selection_keeps_first_density_in_unsorted_lists() {
+	for candidates in [
+		'high 3x, low 0.5x, second-high 3x, middle 1.5x, tie 1.5x, zero 0x',
+		'large 300w, small 100w, duplicate 300w, medium 200w',
+		'a 1x, b 1x, c 1x',
+	] {
+		set := create_source_set('fallback', candidates, 100)
+		for scale in [0.0, 0.25, 0.5, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0] {
+			expected := set.select_sorted_image_source(scale)
+			actual := set.select_an_image_source(scale)
+			assert actual.source.url == expected.source.url
+			assert actual.pixel_density == expected.pixel_density
+		}
+	}
+}
+
+fn test_srcset_single_width_boundaries_and_tokenizer_fallback() {
+	set := parse_a_srcset_attribute('a 000320w\t , b 0w, c 2w 3w, d 4w 2x, e 5w 6h, f 7w(foo,bar), g 1000000000w, h 999999999w\n')
+	assert set.sources.map(it.url) == ['a', 'e', 'g', 'h']
+	for i, expected in [320, 5, 1000000000, 999999999] {
+		assert (set.sources[i].descriptor as WidthDescriptorValue).value == f64(expected)
+	}
+	mixed := parse_a_srcset_attribute('data:image/png,a 1w,b 2x, c, d 3w')
+	assert mixed.sources.map(it.url) == ['data:image/png,a', 'b', 'c', 'd']
+	assert density_of(mixed.sources[1]) == 2
+	assert mixed.sources[2].descriptor is EmptyImageSourceDescriptor
+	assert (mixed.sources[3].descriptor as WidthDescriptorValue).value == 3
+}

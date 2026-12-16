@@ -7,7 +7,12 @@
 @[has_globals]
 module platform
 
+import os
 import processmetrics
+
+const scan_timer_roots = os.getenv('VOX_SCAN_TIMER_ROOTS') == '1'
+const timer_root_diagnostics = os.getenv('VOX_TIMER_ROOT_DIAGNOSTICS') == '1'
+
 
 __global platform_active_timers_ []&Timer
 
@@ -19,12 +24,14 @@ pub mut:
 	on_timeout TimerCallback = unsafe { nil }
 mut:
 	active_      bool
-	activity_root_ bool
+	activity_root_slot_ int // One based, zero while unrooted.
 	interval_ms_ int
 	single_shot_ bool
 	interval_dirty_ bool
 	native_timer_ voidptr
 	registration_generation_ u64
+	queues_task_ bool
+	task_deadline_ns_ i64
 	allocation_owner_ &RetainedArena = unsafe { nil }
 }
 
@@ -65,7 +72,9 @@ pub fn (mut timer Timer) start_with_interval(interval_ms int) {
 	if timer.active_ { timer.take_activity_root(); return }
 	timer.interval_ms_ = interval_ms
 	timer.registration_generation_++
-	timer.native_timer_ = register_native_timer(&timer, interval_ms)
+	if !timer.schedule_task_deadline(interval_ms) {
+		timer.native_timer_ = register_native_timer(&timer, interval_ms)
+	}
 	timer.active_ = true
 	timer.take_activity_root()
 }
@@ -97,7 +106,11 @@ pub fn (mut timer Timer) stop() {
 
 fn (mut timer Timer) stop_registration() {
 	if !timer.active_ { return }
-	unregister_native_timer(timer.native_timer_)
+	if timer.task_deadline_ns_ != 0 {
+		timer.cancel_task_deadline()
+	} else {
+		unregister_native_timer(timer.native_timer_)
+	}
 	timer.native_timer_ = unsafe { nil }
 	timer.active_ = false
 }
@@ -105,21 +118,37 @@ fn (mut timer Timer) stop_registration() {
 fn (mut timer Timer) take_activity_root() {
 	persistent := enter_persistent()
 	defer { leave_persistent(persistent) }
-	if timer.activity_root_ { return }
-	timer.activity_root_ = true
+	if timer.has_activity_root() { return }
+	timer.activity_root_slot_ = platform_active_timers_.len + 1
 	if timer.allocation_owner_ != unsafe { nil } { timer.allocation_owner_.retain() }
 	platform_active_timers_ << &timer
 }
 
 fn (mut timer Timer) release_activity_root() {
-	if !timer.activity_root_ { return }
+	if !timer.has_activity_root() { return }
 	persistent := enter_persistent()
-	timer.activity_root_ = false
-	for index, active in platform_active_timers_ {
-		if voidptr(active) == voidptr(&timer) {
-			platform_active_timers_.delete(index)
-			break
+	slot := timer.activity_root_slot_ - 1
+	timer.activity_root_slot_ = 0
+	if scan_timer_roots {
+		for index, active in platform_active_timers_ {
+			if voidptr(active) == voidptr(&timer) {
+				platform_active_timers_.delete(index)
+				break
+			}
 		}
+	} else {
+		// This array keeps timers alive. Delivery order belongs to the native
+		// clock and task deadline queue, so the last root can fill any hole.
+		assert voidptr(platform_active_timers_[slot]) == voidptr(&timer)
+		if slot != platform_active_timers_.len - 1 {
+			mut moved := platform_active_timers_.last()
+			platform_active_timers_[slot] = moved
+			moved.activity_root_slot_ = slot + 1
+			if timer_root_diagnostics {
+				eprintln('Vox timer root swap count=${platform_active_timers_.len}')
+			}
+		}
+		platform_active_timers_.delete_last()
 	}
 	leave_persistent(persistent)
 	mut owner := timer.allocation_owner_
@@ -135,7 +164,7 @@ pub fn (timer &Timer) is_active() bool {
 }
 
 pub fn (timer &Timer) has_activity_root() bool {
-	return timer.activity_root_
+	return timer.activity_root_slot_ != 0
 }
 
 pub fn (timer &Timer) interval() int {

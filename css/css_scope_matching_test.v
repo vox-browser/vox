@@ -184,3 +184,56 @@ fn test_scope_proximity_wins_before_source_order() {
 
 	assert scope_matching_color(document, target) == 'rgb(255, 0, 0)'
 }
+
+fn test_scope_relational_roots_and_limits_follow_changed_descendants() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut root := scope_matching_element(document, 'html', 'root')
+	mut limit := scope_matching_element(document, 'div', 'limit')
+	mut target := scope_matching_element(document, 'span', 'target')
+	mut node := unsafe { &dom.Node(document) }
+	node.append_child(root.as_node())!
+	mut root_node := root.as_node()
+	root_node.append_child(limit.as_node())!
+	mut limit_node := limit.as_node()
+	limit_node.append_child(target.as_node())!
+	add_document_author_style_sheet(document, '.target { color: blue }
+		@scope (.root:has(.enabled)) to (.limit:has(.blocked)) { .target { color: red } }')
+	assert scope_matching_color(document, target) == 'rgb(0, 0, 255)'
+	target.set_attribute_value('class', 'target enabled')
+	assert scope_matching_color(document, target) == 'rgb(255, 0, 0)'
+	target.set_attribute_value('class', 'target enabled blocked')
+	assert scope_matching_color(document, target) == 'rgb(0, 0, 255)'
+	target.set_attribute_value('class', 'target enabled')
+	assert scope_matching_color(document, target) == 'rgb(255, 0, 0)'
+}
+
+fn test_scope_absent_class_preflight_observes_later_roots_and_quirks() {
+	for quirks in [false, true] {
+		mut document := dom.Document.create(dom.url_about_blank())
+		defer { document.finalize() }
+		if quirks { document.set_quirks_mode(.yes) }
+		mut root := scope_matching_element(document, 'html', 'other')
+		target := scope_matching_element(document, 'span', 'target')
+		mut node := unsafe { &dom.Node(document) }
+		node.append_child(root.as_node())!
+		mut parent := root.as_node()
+		parent.append_child(target.as_node())!
+		add_document_author_style_sheet(document, '.target { color: blue } @scope (.Root) { .target { color: red } }')
+		start := parse_selector_with_parser('.Root', map[string]bool{})?
+		assert scope_class_definitely_absent(start, target)
+		assert scope_matching_color(document, target) == 'rgb(0, 0, 255)'
+		for source in ['.Root, .other', ':not(.Root)', '.Root.other', '.other .Root', '.Root:has(.flag)'] {
+			selectors := parse_selector_with_parser(source, map[string]bool{})?
+			assert !scope_class_definitely_absent(selectors, target)
+		}
+		root.set_attribute_value('class', 'root')
+		assert !scope_class_definitely_absent(start, target)
+		expected := if quirks { 'rgb(255, 0, 0)' } else { 'rgb(0, 0, 255)' }
+		assert scope_matching_color(document, target) == expected
+		root.set_attribute_value('class', 'Root')
+		assert scope_matching_color(document, target) == 'rgb(255, 0, 0)'
+		root.remove_attribute('class')
+		assert scope_matching_color(document, target) == 'rgb(0, 0, 255)'
+	}
+}

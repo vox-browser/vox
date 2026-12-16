@@ -5382,6 +5382,23 @@ pub fn ComputedProperties.transformations_for_style_value(value &dom.StyleValue)
 	return []TransformationData{}
 }
 
+// Paint and overflow often only need to rule out transforms. Read the
+// retained keywords without unpacking four optional StyleValue graphs.
+// Animated and serialized values still need normal property resolution.
+pub fn (c &ComputedProperties) has_only_none_transforms() bool {
+	if c.has_animated_properties() { return false }
+	for id in [PropertyID.translate, .rotate, .scale, .transform]! {
+		value := c.raw_property_at_index(int(id) - int(first_longhand_property_id()))
+		if value == unsafe { nil } { continue }
+		if value.css_value_handle == unsafe { nil } { return false }
+		typed := unsafe { &TypedStyleValueBox(value.css_value_handle) }
+		if typed.value !is KeywordStyleValue || typed.value.keyword_ != .none_ {
+			return false
+		}
+	}
+	return true
+}
+
 pub fn (c &ComputedProperties) transformations() []TransformationData {
 	value := c.property(.transform, .yes) or { return []TransformationData{} }
 	return ComputedProperties.transformations_for_style_value(value)
@@ -11341,6 +11358,7 @@ pub mut:
 	is_doing_counter_style_cache_update bool
 	has_size_container_queries          bool
 mut:
+	sheet_class_index_ ?&SheetClassIndex
 	user_agent_only_shadow_cache_ &UserAgentOnlyShadowStyleCache = unsafe { nil }
 	adopted_user_agent_only_shadow_cache_ &UserAgentOnlyShadowStyleCache = unsafe { nil }
 	rule_cache_font_policy_ dom.FontRenderingPolicy
@@ -12369,7 +12387,12 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 			retain_repeated_inherited_parent || parent.has_animated_properties()
 		} else { false }
 		order := computed_interpolation_property_computation_order()
-		schedule := computed_property_schedule(cascaded_properties)
+		mut schedule := computed_property_schedule(cascaded_properties)
+		if !check_animated_inheritance {
+			if parent := inherited_computed {
+				schedule.inherit_initial_values(parent, cascaded_properties, mut properties)
+			}
+		}
 		for offset := schedule.next_offset(0); offset < order.len; offset = schedule.next_offset(offset + 1) {
 			property_id := order[offset]
 			property_index := int(property_id) - int(first_longhand_property_id())
@@ -12381,6 +12404,31 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 			computation_flags := if use_computed_property_order_flags {
 				unsafe { computed_property_order_flags[offset] }
 			} else { u8(0) }
+			// Fresh child styles already hold the immutable initial pointers. Keep
+			// the inheritance dependency even when there is no value to replace.
+			if !has_cascaded_property && computation_flags & computation_reuse_inherited_initial != 0
+				&& !check_animated_inheritance {
+				if parent := inherited_computed {
+					inherited := parent.raw_property_at_index(property_index)
+					if voidptr(inherited) == voidptr(computed_interpolation_initial_value_cache[property_index]) {
+						properties.set_property_inherited(property_id, .yes)
+						if trace_inherited_defaults { eprintln('Vox CSS: inherited initial') }
+						continue
+					}
+					// The schedule excludes font dependencies and values that
+					// require recomputation. Preserve the general fallback for
+					// empty slots and unresolved CSS-wide defaults.
+					if !retain_general_inherited_values && inherited != unsafe { nil } {
+						keyword := computed_interpolation_style_value_keyword(inherited) or { Keyword.invalid }
+						if keyword !in [.initial, .unset] {
+							properties.set_property_inherited(property_id, .yes)
+							properties.set_property_without_modifying_flags(property_id, inherited)
+							if trace_inherited_defaults { eprintln('Vox CSS: inherited computed value') }
+							continue
+						}
+					}
+				}
+			}
 			property_is_inherited := if use_computed_property_order_flags {
 				computation_flags & computation_inherited_property != 0
 			} else { computed_interpolation_is_inherited_property(property_id) }
@@ -14521,6 +14569,11 @@ pub fn (s &StyleComputer) build_matching_rule_set(abstract_element dom.AbstractE
 	return style_computer_build_matching_rule_set_impl(s, abstract_element, mut attempted_pseudo_class_matches, did_match_any_pseudo_element_rules, mode, scope)
 }
 
+const separate_declaration_scans = os.getenv('VOX_SEPARATE_DECLARATION_SCANS') == '1'
+const retain_svg_flow_cascade = os.getenv('VOX_RETAIN_SVG_FLOW_CASCADE') == '1'
+const svg_flow_diagnostics = os.getenv('VOX_SVG_FLOW_DIAGNOSTICS') == '1'
+const force_important_cascade = os.getenv('VOX_FORCE_IMPORTANT_CASCADE') == '1'
+const trace_important_cascade = os.getenv('VOX_TRACE_IMPORTANT_CASCADE') == '1'
 const retain_preliminary_flow_cascade = os.getenv('VOX_RETAIN_PRELIMINARY_FLOW_CASCADE') == '1'
 const inherited_flow_diagnostics = os.getenv('VOX_INHERITED_FLOW_DIAGNOSTICS') == '1'
 
@@ -14533,6 +14586,7 @@ struct LogicalMappingInputs {
 mut:
 	has_logical_aliases bool
 	needs_flow_cascade bool
+	has_author_custom_properties bool
 }
 
 fn (mut inputs LogicalMappingInputs) add_declaration(declaration &CSSStyleProperties) {
@@ -14541,51 +14595,66 @@ fn (mut inputs LogicalMappingInputs) add_declaration(declaration &CSSStyleProper
 	inputs.needs_flow_cascade = inputs.needs_flow_cascade || cache.flow_context_properties.len != 0
 }
 
-fn (mut inputs LogicalMappingInputs) add_rules(rules []ScopedMatchingRule) {
+fn (mut inputs LogicalMappingInputs) add_rules(rules []ScopedMatchingRule, check_custom bool) {
 	for scoped_rule in rules {
+		flow_done := inputs.has_logical_aliases && inputs.needs_flow_cascade
+		if flow_done && (!check_custom || inputs.has_author_custom_properties) { break }
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := rule.style() or { continue }
-		inputs.add_declaration(declaration)
-		if inputs.has_logical_aliases && inputs.needs_flow_cascade {
-			break
+		if check_custom && declaration.custom_properties.len != 0 {
+			inputs.has_author_custom_properties = true
 		}
+		if !flow_done { inputs.add_declaration(declaration) }
 	}
 }
 
 fn cascade_logical_mapping_inputs(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) LogicalMappingInputs {
-	// Other namespaces can contribute writing-mode and direction through
-	// presentational hints. HTML's directionality rules are stylesheet rules.
-	if !abstract_element.element().is_html_element() {
-		return LogicalMappingInputs{has_logical_aliases: true, needs_flow_cascade: true}
+	return collect_mapping_inputs(abstract_element, matching_rule_set, false)
+}
+
+fn collect_mapping_inputs(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet, check_custom bool) LogicalMappingInputs {
+	// SVG presentation attributes can set direction and writing-mode, but
+	// none of the hints collected below expands to a logical property.
+	// If any rule or inline declaration needs mapping, include those hints
+	// in the preliminary cascade instead of assuming inherited flow.
+	html := abstract_element.element().is_html_element()
+	force_flow := !html && (retain_svg_flow_cascade || !abstract_element.element().is_svg_element())
+	mut inputs := LogicalMappingInputs{
+		has_logical_aliases: force_flow
+		needs_flow_cascade: !html || retain_preliminary_flow_cascade
 	}
-	mut inputs := LogicalMappingInputs{needs_flow_cascade: retain_preliminary_flow_cascade}
-	inputs.add_rules(matching_rule_set.user_agent_rules)
-	if inputs.has_logical_aliases && inputs.needs_flow_cascade {
-		return inputs
-	}
-	inputs.add_rules(matching_rule_set.user_rules)
-	if inputs.has_logical_aliases && inputs.needs_flow_cascade {
-		return inputs
-	}
+	inputs.add_rules(matching_rule_set.user_agent_rules, false)
+	inputs.add_rules(matching_rule_set.user_rules, false)
+	// Only author layers participate in the custom property scan. A later
+	// layer may declare a variable even after flow metadata is complete.
 	for layer in matching_rule_set.author_rules {
-		inputs.add_rules(layer.rules)
-		if inputs.has_logical_aliases && inputs.needs_flow_cascade {
-			return inputs
-		}
+		inputs.add_rules(layer.rules, check_custom)
 	}
-	if abstract_element.pseudo_element() == none {
-		if inline_declaration := inline_style_for_abstract_element(abstract_element) {
-			inputs.add_declaration(inline_declaration)
+	flow_done := inputs.has_logical_aliases && inputs.needs_flow_cascade
+	check_inline := check_custom && !inputs.has_author_custom_properties && matching_rule_set.author_rules.len != 0
+	if !flow_done || check_inline {
+		if declaration := inline_style_for_abstract_element(abstract_element) {
+			if check_inline { inputs.has_author_custom_properties = declaration.custom_properties.len != 0 }
+			if !flow_done { inputs.add_declaration(declaration) }
 		}
 	}
 	return inputs
 }
 
 fn (s &StyleComputer) logical_alias_context_for_cascade(abstract_element dom.AbstractElement, mode ComputeStyleMode, matching_rule_set MatchingRuleSet) LogicalAliasMappingContext {
-	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_logical_mapping')
-	defer { load_instruction_stage.finish() }
-	inputs := cascade_logical_mapping_inputs(abstract_element, matching_rule_set)
+	return s.resolve_logical_context(abstract_element, mode, matching_rule_set,
+		cascade_logical_mapping_inputs(abstract_element, matching_rule_set))
+}
+
+fn (s &StyleComputer) resolve_logical_context(abstract_element dom.AbstractElement, mode ComputeStyleMode, matching_rule_set MatchingRuleSet, inputs LogicalMappingInputs) LogicalAliasMappingContext {
 	if !inputs.has_logical_aliases {
+		// A position-try declaration is outside the matched rule lists.
+		if s.position_try_override_ != none && abstract_element.element().is_svg_element() {
+			return s.compute_logical_alias_mapping_context(abstract_element, mode, matching_rule_set)
+		}
+		if svg_flow_diagnostics && abstract_element.element().is_svg_element() {
+			eprintln('Vox SVG flow: physical declarations')
+		}
 		// The complete cascade still computes both properties.
 		return LogicalAliasMappingContext{}
 	}
@@ -14917,6 +14986,11 @@ fn has_cascaded_custom_property_declarations(abstract_element dom.AbstractElemen
 const retain_unchanged_custom_property_publication = os.getenv('VOX_RETAIN_UNCHANGED_CUSTOM_PROPERTY_PUBLICATION') == '1'
 
 fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet) ?&dom.CSSCustomPropertyData_ {
+	return install_custom_property_data(abstract_element, matching_rule_set,
+		has_cascaded_custom_property_declarations(abstract_element, matching_rule_set))
+}
+
+fn install_custom_property_data(abstract_element dom.AbstractElement, matching_rule_set MatchingRuleSet, has_declarations bool) ?&dom.CSSCustomPropertyData_ {
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_custom_properties')
 	defer { load_instruction_stage.finish() }
 	diagnostic_scope_start := begin_diagnostic_instruction_scope()
@@ -14926,7 +15000,6 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 	// overlays still use the ordinary path to retain their separate sampled layer.
 	previous_data := abstract_element.custom_property_data()
 	has_overlay := if data := previous_data { data.is_animation_overlay() } else { false }
-	has_declarations := has_cascaded_custom_property_declarations(abstract_element, matching_rule_set)
 	if has_declarations {
 		mut element := unsafe { &dom.Element(abstract_element.element()) }
 		element.set_style_declares_custom_properties()
@@ -15009,7 +15082,7 @@ pub fn (s &StyleComputer) compute_style_impl(abstract_element dom.AbstractElemen
 		}
 		return none
 	}
-	s.publish_computed_property_pages(computed)
+	s.publish_property_pages_with_previous(computed, previous_property_store(abstract_element, computed))
 	return computed
 }
 
@@ -15108,12 +15181,22 @@ fn (s &StyleComputer) compute_style_impl_with_animated_custom_property_recompute
 		}
 	}
 
-	old_custom_property_data := install_custom_property_data_for_style(abstract_element, matching_rule_set)
+	input_stage := processmetrics.begin_thread_instruction_substage('style_declaration_inputs')
+	inputs := collect_mapping_inputs(abstract_element, matching_rule_set, !separate_declaration_scans)
+	has_custom := if separate_declaration_scans {
+		has_cascaded_custom_property_declarations(abstract_element, matching_rule_set)
+	} else {
+		inputs.has_author_custom_properties
+	}
+	input_stage.finish()
+	old_custom_property_data := install_custom_property_data(abstract_element, matching_rule_set, has_custom)
 	next_custom_checkpoint, custom_elapsed := css_style_profile_checkpoint(profile_checkpoint)
 	profile_checkpoint = next_custom_checkpoint
 	css_style_profile_custom_ns += custom_elapsed
 
-	logical_alias_mapping_context := s.logical_alias_context_for_cascade(abstract_element, mode, matching_rule_set)
+	logical_stage := processmetrics.begin_thread_instruction_substage('style_logical_mapping')
+	logical_alias_mapping_context := s.resolve_logical_context(abstract_element, mode, matching_rule_set, inputs)
+	logical_stage.finish()
 	next_logical_checkpoint, logical_elapsed := css_style_profile_checkpoint(profile_checkpoint)
 	profile_checkpoint = next_logical_checkpoint
 	css_style_profile_logical_ns += logical_elapsed
@@ -15245,8 +15328,30 @@ fn (s &StyleComputer) cascade_presentational_hints(abstract_element dom.Abstract
 	} else if abstract_element.element().is_svg_element() {
 		collect_svg_presentational_hints_with(mut hints, abstract_element.element(), properties_to_cascade, s)
 	}
+	deduplicate_presentational_hints(mut hints)
+	return hints
+}
+
+const retain_hint_map = os.getenv('VOX_RETAIN_HINT_MAP') == '1'
+const trace_hint_lists = os.getenv('VOX_TRACE_HINT_LISTS') == '1'
+
+fn deduplicate_presentational_hints(mut hints []StyleProperty) {
 	// Element-attached declarations have equal cascade priority. Publish only
 	// the last hint for each property, preserving the surviving source order.
+	// Most elements have few hints. Bound the backwards scan to 28
+	// comparisons and keep the map for larger lists.
+	if !retain_hint_map && hints.len <= 8 {
+		if trace_hint_lists { eprintln('Vox CSS: small hint list ${hints.len}') }
+		for i := hints.len - 2; i >= 0; i-- {
+			for j in i + 1 .. hints.len {
+				if hints[i].property_id == hints[j].property_id {
+					hints.delete(i)
+					break
+				}
+			}
+		}
+		return
+	}
 	mut seen_properties := map[PropertyID]bool{}
 	for i := hints.len - 1; i >= 0; i-- {
 		property_id := hints[i].property_id
@@ -15256,7 +15361,6 @@ fn (s &StyleComputer) cascade_presentational_hints(abstract_element dom.Abstract
 			seen_properties[property_id] = true
 		}
 	}
-	return hints
 }
 
 // compute_cascaded_values_into() with the presentational hints already
@@ -15274,10 +15378,10 @@ fn (s &StyleComputer) compute_cascaded_values_with_hints(mut cascaded_properties
 	}
 
 	// Normal user agent declarations
-	s.cascade_declarations(mut cascaded_properties, abstract_element, matching_rule_set.user_agent_rules, .user_agent, .no, none, logical_alias_mapping_context, properties_to_cascade)
+	mut importance := s.cascade_declarations_with_mask(mut cascaded_properties, abstract_element, matching_rule_set.user_agent_rules, .user_agent, .no, none, logical_alias_mapping_context, properties_to_cascade)
 
 	// Normal user declarations
-	s.cascade_declarations(mut cascaded_properties, abstract_element, matching_rule_set.user_rules, .user, .no, none, logical_alias_mapping_context, properties_to_cascade)
+	importance |= s.cascade_declarations_with_mask(mut cascaded_properties, abstract_element, matching_rule_set.user_rules, .user, .no, none, logical_alias_mapping_context, properties_to_cascade)
 
 	// Element::apply_presentational_hints(). These occupy their own origin
 	// between user and author rules and travel through the ordinary property
@@ -15294,13 +15398,21 @@ fn (s &StyleComputer) compute_cascaded_values_with_hints(mut cascaded_properties
 
 	// Normal author declarations, ordered by @layer, with un-@layer-ed rules last.
 	for layer in matching_rule_set.author_rules {
-		s.cascade_declarations(mut cascaded_properties, abstract_element, layer.rules, .author, .no, layer.qualified_layer_name, logical_alias_mapping_context, properties_to_cascade)
+		importance |= s.cascade_declarations_with_mask(mut cascaded_properties, abstract_element, layer.rules, .author, .no, layer.qualified_layer_name, logical_alias_mapping_context, properties_to_cascade)
 	}
 	if override := s.position_try_override_ {
 		if voidptr(override.target.element()) == voidptr(abstract_element.element())
 			&& override.target.pseudo_element() == abstract_element.pseudo_element() {
 			cascade_one_declaration(mut cascaded_properties,abstract_element,override.declaration,none,.author,.no,'\x00position-try',logical_alias_mapping_context,properties_to_cascade)
 		}
+	}
+
+	// The normal pass inspected every matched declaration, including
+	// important-only rules and inline styles. Position-try overrides apply
+	// only in the normal pass. Keep the original reverse order on any hit.
+	if !force_important_cascade && importance & 2 == 0 {
+		if trace_important_cascade { eprintln('Vox CSS: skipped empty important cascade') }
+		return
 	}
 
 	// Important author declarations, with un-@layer-ed rules first, followed by each @layer in reverse order.
@@ -15552,8 +15664,61 @@ fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cas
 	}
 }
 
+const retain_general_html_hints = os.getenv('VOX_RETAIN_GENERAL_HTML_HINTS') == '1'
+const trace_html_hints = os.getenv('VOX_TRACE_HTML_HINTS') == '1'
+
 fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, element &dom.Element, properties_to_cascade ComputedInterpolationPropertyIDs) {
-	tag_name := element.local_name().to_lower()
+	tag_name := if retain_general_html_hints {
+		element.local_name().to_lower()
+	} else {
+		element.lowercased_local_name()
+	}
+	if !retain_general_html_hints {
+		// Link colors are collected separately by collect_element_presentational_hints.
+		if tag_name in ['span', 'a', 'strong', 'b', 'i', 'em', 'code', 'time', 'script', 'link', 'style', 'meta'] {
+			if trace_html_hints { eprintln('Vox HTML hints: empty') }
+			return
+		}
+		if html_alignment_only_tag(tag_name) {
+			if trace_html_hints { eprintln('Vox HTML hints: alignment') }
+			collect_html_alignment_hint(mut cascaded_properties, element, properties_to_cascade, tag_name)
+			return
+		}
+	}
+	collect_general_html_hints(mut cascaded_properties, element, properties_to_cascade, tag_name)
+}
+
+fn html_alignment_only_tag(tag_name string) bool {
+	return tag_name in ['div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']
+}
+
+fn collect_html_alignment_hint(mut cascaded_properties []StyleProperty, element &dom.Element, properties_to_cascade ComputedInterpolationPropertyIDs, tag_name string) {
+	if align := element.get_attribute('align') {
+		lowercase_align := align.to_lower()
+		keyword := match lowercase_align {
+			'left' {
+				if tag_name == 'div' { Keyword.libweb_left } else { Keyword.left }
+			}
+			'right' {
+				if tag_name == 'div' { Keyword.libweb_right } else { Keyword.right }
+			}
+			'center' {
+				if tag_name == 'div' { Keyword.libweb_center } else { Keyword.center }
+			}
+			'justify' {
+				Keyword.justify
+			}
+			else {
+				Keyword.invalid
+			}
+		}
+		if keyword != .invalid {
+			set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+		}
+	}
+}
+
+fn collect_general_html_hints(mut cascaded_properties []StyleProperty, element &dom.Element, properties_to_cascade ComputedInterpolationPropertyIDs, tag_name string) {
 	if tag_name == 'body' {
 		if background_color := element.get_attribute('bgcolor') {
 			if value := parse_css_value_logic(.background_color, background_color) {
@@ -15766,30 +15931,8 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			}
 		}
 	}
-	if tag_name in ['div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'] {
-		if align := element.get_attribute('align') {
-			lowercase_align := align.to_lower()
-			keyword := match lowercase_align {
-				'left' {
-					if tag_name == 'div' { Keyword.libweb_left } else { Keyword.left }
-				}
-				'right' {
-					if tag_name == 'div' { Keyword.libweb_right } else { Keyword.right }
-				}
-				'center' {
-					if tag_name == 'div' { Keyword.libweb_center } else { Keyword.center }
-				}
-				'justify' {
-					Keyword.justify
-				}
-				else {
-					Keyword.invalid
-				}
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
-			}
-		}
+	if html_alignment_only_tag(tag_name) {
+		collect_html_alignment_hint(mut cascaded_properties, element, properties_to_cascade, tag_name)
 	}
 	input_accepts_dimensions := tag_name == 'input' && element.get_attribute_value('type').trim_space().to_lower() == 'image'
 	if tag_name in ['table', 'td', 'th', 'tr', 'col', 'colgroup', 'embed', 'object'] {
@@ -16700,7 +16843,12 @@ pub fn (s &StyleComputer) calculate_root_element_font_metrics(computed_propertie
 
 
 pub fn (s &StyleComputer) cascade_declarations(mut cascaded_properties CascadedProperties, abstract_element dom.AbstractElement, rules []ScopedMatchingRule, origin CascadeOrigin, important Important, layer_name ?string, logical_alias_mapping_context ?LogicalAliasMappingContext, properties_to_cascade ComputedInterpolationPropertyIDs) {
-	_ = s
+	s.cascade_declarations_with_mask(mut cascaded_properties, abstract_element, rules, origin,
+		important, layer_name, logical_alias_mapping_context, properties_to_cascade)
+}
+
+fn (s &StyleComputer) cascade_declarations_with_mask(mut cascaded_properties CascadedProperties, abstract_element dom.AbstractElement, rules []ScopedMatchingRule, origin CascadeOrigin, important Important, layer_name ?string, logical_alias_mapping_context ?LogicalAliasMappingContext, properties_to_cascade ComputedInterpolationPropertyIDs) u8 {
+	mut mask := u8(0)
 	// StyleComputer::cascade_declarations (StyleComputer.cpp:476): cascade each matching rule's
 	// declaration, then — for the author origin on a non-pseudo element — the element's inline style.
 	// Each declaration is handled by cascade_one_declaration (the inner cascade_style_declaration lambda),
@@ -16709,14 +16857,15 @@ pub fn (s &StyleComputer) cascade_declarations(mut cascaded_properties CascadedP
 	for scoped_rule in rules {
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := rule.style() or { continue }
-		cascade_one_declaration(mut cascaded_properties, abstract_element, declaration, scoped_rule.shadow_root, origin, important, layer_name, logical_alias_mapping_context, properties_to_cascade)
+		mask |= cascade_one_declaration(mut cascaded_properties, abstract_element, declaration, scoped_rule.shadow_root, origin, important, layer_name, logical_alias_mapping_context, properties_to_cascade)
 	}
 
 	if origin == .author && abstract_element.pseudo_element() == none {
 		if inline_declaration := inline_style_for_abstract_element(abstract_element) {
-			cascade_one_declaration(mut cascaded_properties, abstract_element, inline_declaration, none, origin, important, layer_name, logical_alias_mapping_context, properties_to_cascade)
+			mask |= cascade_one_declaration(mut cascaded_properties, abstract_element, inline_declaration, none, origin, important, layer_name, logical_alias_mapping_context, properties_to_cascade)
 		}
 	}
+	return mask
 }
 
 pub fn (s &StyleComputer) rule_cache_for_cascade_origin(origin CascadeOrigin, qualified_layer_name ?string, shadow_root ?&dom.ShadowRoot) ?&RuleCache {
@@ -16829,6 +16978,9 @@ pub fn (s &StyleComputer) get_computation_context_for_property(property_id Prope
 	return context
 }
 
+const retain_font_parent_context = os.getenv('VOX_RETAIN_FONT_PARENT_CONTEXT') == '1'
+const trace_font_parent_context = os.getenv('VOX_TRACE_FONT_PARENT_CONTEXT') == '1'
+
 fn (s &StyleComputer) make_computation_context_for_property(property_id PropertyID, computed_properties &ComputedProperties, abstract_element ?dom.AbstractElement) ComputationContext {
 	if property_uses_font_computation_context(property_id) {
 		// StyleComputer::get_computation_context_for_property() deliberately
@@ -16836,36 +16988,26 @@ fn (s &StyleComputer) make_computation_context_for_property(property_id Property
 		// partially built current style may contain the temporary 13px value used
 		// by monospace font-size recascading and must not be used here.
 		mut length_resolution_context := LengthResolutionContext.for_document(s.document_)
-		mut font_metrics := LengthFontMetrics.default()
+		// Only inherit the font metrics and their viewport dependency. The
+		// query container and writing mode below belong to the current subject.
+		length_resolution_context.font_metrics = LengthFontMetrics.default()
 		if current := abstract_element {
 			if parent := current.element_to_inherit_style_from() {
-				length_resolution_context = LengthResolutionContext.for_element(&parent)
+				if retain_font_parent_context {
+					length_resolution_context = LengthResolutionContext.for_element(&parent)
+					length_resolution_context.font_metrics = LengthFontMetrics.default()
+				} else if trace_font_parent_context {
+					eprintln('Vox font parent: direct metrics')
+				}
 				if dom_computed := parent.computed_properties() {
 					if inherited := computed_properties_from_dom(dom_computed) {
-						font_metrics = computed_interpolation_font_metrics_for_style(inherited, s.font_computer_)
+						length_resolution_context.font_metrics = computed_interpolation_font_metrics_for_style(inherited, s.font_computer_)
+						length_resolution_context.font_metrics_depend_on_viewport_metrics = inherited.font_metrics_depend_on_viewport_metrics()
 					}
 				}
 			}
 		}
-		length_resolution_context.font_metrics = font_metrics
 		length_resolution_context.root_font_metrics = s.root_element_font_metrics
-		length_resolution_context.font_metrics_depend_on_viewport_metrics = if current := abstract_element {
-			if parent := current.element_to_inherit_style_from() {
-				if dom_computed := parent.computed_properties() {
-					if inherited := computed_properties_from_dom(dom_computed) {
-						inherited.font_metrics_depend_on_viewport_metrics()
-					} else {
-						false
-					}
-				} else {
-					false
-				}
-			} else {
-				false
-			}
-		} else {
-			false
-		}
 		length_resolution_context.root_font_metrics_depend_on_viewport_metrics = s.root_element_font_metrics_depend_on_viewport_metrics
 		length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
 		length_resolution_context.subject_element = if current := abstract_element {

@@ -24,6 +24,9 @@ __elementRecords.set(a,sa);__elementRecords.set(b,sb);__elementRecords.set(svg,s
 	_ = runtime.evaluate_host(compact_element_geometry_bindings())!
 	_ = runtime.evaluate_host(r'
 __compactElementGeometry(a,sa);__compactElementGeometry(b,sb);__compactElementGeometry(svg,ss);
+const common="getBoundingClientRect,clientTop,clientLeft,clientWidth,clientHeight,scrollWidth,scrollHeight,scrollTop,scrollLeft";
+if(Object.keys(svg).join(",")!==common)throw new Error("foreign geometry keys");
+if(Object.keys(a).join(",")!==common+",offsetTop,offsetLeft,offsetWidth,offsetHeight,offsetParent")throw new Error("HTML geometry order");
 for(const name of ["clientTop","clientLeft","clientWidth","clientHeight","scrollWidth","scrollHeight","scrollTop","scrollLeft","offsetTop","offsetLeft","offsetWidth","offsetHeight","offsetParent"]){
  const descriptor=Object.getOwnPropertyDescriptor(a,name);
  if(!descriptor||!descriptor.enumerable||!descriptor.configurable||typeof descriptor.get!=="function")throw new Error("own descriptor "+name);

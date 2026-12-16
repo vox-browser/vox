@@ -45,3 +45,60 @@ fn test_named_node_map_uppercase_names_remain_supported_on_svg_and_xml_elements(
 	assert element.attributes().supported_property_names() == ['Uppercase']
 	assert element.attributes().is_supported_property_name('Uppercase')
 }
+
+fn test_attribute_lookup_folds_only_ascii_uppercase_in_html() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut element := document.create_element('div')!
+	element.set_attribute_ns_for_bindings(none, 'Style', 'mixed')!
+	element.set_attribute_ns_for_bindings(none, 'style', 'lower')!
+	element.set_attribute_ns_for_bindings(none, 'data-Ä', 'accent')!
+	assert element.get_attribute('style')? == 'lower'
+	assert element.get_attribute('Style')? == 'lower'
+	assert element.get_attribute('data-Ä')? == 'accent'
+	assert !element.has_attribute('data-ä')
+	mut svg := document.create_element_ns(namespace_svg_uri, 'svg')!
+	svg.set_attribute_ns_for_bindings(none, 'viewBox', 'original')!
+	assert svg.has_attribute('viewBox')
+	assert !svg.has_attribute('viewbox')
+	document.set_document_type(.xml)
+	assert element.get_attribute('Style')? == 'mixed'
+	assert element.get_attribute('style')? == 'lower'
+}
+
+fn test_attribute_length_filter_preserves_qualified_name_order_and_removal() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut element := document.create_element('div')!
+	element.set_attribute_value('id', 'short')
+	element.set_attribute_value('other', 'same length')
+	element.set_attribute_ns_for_bindings('urn:first', 'x:key', 'first')!
+	element.set_attribute_ns_for_bindings('urn:second', 'x:key', 'second')!
+	assert element.get_attribute('MISSING') == none
+	assert element.get_attribute('X:KEY')? == 'first'
+	element.remove_attribute('X:KEY')
+	assert element.get_attribute('x:key')? == 'second'
+	element.remove_attribute('x:key')
+	assert !element.has_attribute('X:KEY')
+	assert element.get_attribute('other')? == 'same length'
+	element.set_attribute_value('missing', 'added')
+	assert element.get_attribute('MISSING')? == 'added'
+}
+
+fn test_attribute_lookup_normalizes_before_first_same_length_comparison() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut element := document.create_element('div')!
+	element.set_attribute_value('id', 'short')
+	element.set_attribute_ns_for_bindings(none, 'dAta', 'literal')!
+	element.set_attribute_ns_for_bindings(none, 'data', 'folded')!
+	assert element.get_attribute('dAta')? == 'folded'
+	element.remove_attribute('dAta')
+	assert !element.has_attribute('dAta')
+	document.set_document_type(.xml)
+	assert element.get_attribute('dAta')? == 'literal'
+	assert !element.has_attribute('data')
+}

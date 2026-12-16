@@ -23,6 +23,37 @@ fn C.native_reuse_svg_mask_raster(u64, &i32) i32
 fn C.native_can_admit_svg_mask_raster() i32
 fn C.native_publish_svg_mask_raster(u64, i32, &i32) i32
 
+const full_svg_mask_bitmap = os.getenv('VOX_FULL_SVG_MASK_BITMAP') == '1'
+
+fn C.native_svg_mask_path_rows(f64, f32, &f32, i32, &f32, f32, f32, f32) i32
+fn C.native_limit_svg_mask_rows(i32)
+
+// Only constrain the fallback bitmap after shared raster lookup. Every
+// operation must have bounded ink before changing the placement.
+fn limit_svg_mask_bitmap(mask &layout.PaintClip, scale f64, canvas_height f32, page_x f32,
+	page_y f32, scroll_y f32) {
+	if full_svg_mask_bitmap { return }
+	mut rows := i32(0)
+	for i in 0 .. mask.mask_operations.len {
+		op := &mask.mask_operations[i]
+		if op.filter != unsafe { nil } { return }
+		if op.kind in [.begin_opacity, .end_opacity] { continue }
+		if op.kind != .path || op.has_stroke || !op.has_fill || op.fill_pattern != none
+			|| op.fill_linear_gradient != none || op.fill_radial_gradient != none
+			|| op.path_data.len == 0 || op.path_data.len % layout.compatibility_clip_path_segment_stride != 0 {
+			return
+		}
+		m := normalized_paint_transform(op.transform)
+		matrix := [f32(m[0]), f32(m[1]), f32(m[2]), f32(m[3]), f32(m[4]), f32(m[5])]!
+		height := C.native_svg_mask_path_rows(scale, canvas_height, &f32(op.path_data.data),
+			i32(op.path_data.len / layout.compatibility_clip_path_segment_stride), &matrix[0],
+			page_x, page_y, scroll_y)
+		if height == 0 { return }
+		rows = math.max(rows, height)
+	}
+	if rows > 0 { C.native_limit_svg_mask_rows(rows) }
+}
+
 fn shared_svg_mask_raster_key(mask &layout.PaintClip, area [4]i32, bounds painting.IntRect,
 	page_x f32, page_y f32, scale f64) u64 {
 	// Keep the native cache within its per-image memory budget. Both padding

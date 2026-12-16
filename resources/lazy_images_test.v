@@ -309,3 +309,25 @@ fn test_lazy_image_batch_discards_remaining_callbacks_after_reentrant_cancellati
 	assert !lazy_native_test_model(app, 'second').complete()
 	assert lazy_native_test_model(app, 'second').event_count('load') == 0
 }
+
+fn test_lazy_image_scan_keeps_distant_prefix_and_suffix_around_nearby_images() {
+	mut app := lazy_native_test_app('<style>img{position:absolute;width:10px;height:10px}</style>' +
+		'<img id="far1" loading="lazy" style="top:4000px" src="${lazy_native_png}">' +
+		'<img id="near1" loading="lazy" style="top:30px" src="${lazy_native_png}">' +
+		'<img id="near2" loading="lazy" style="top:60px" src="${lazy_native_wide_png}">' +
+		'<img id="far2" loading="lazy" style="top:4050px" src="${lazy_native_png}">', true)
+	defer { if mut owner := app.image_request_loader { owner.cancel() }; app.document.finalize() }
+	loader := app.image_request_loader?
+	app.relayout(320, 284)
+	assert app.has_resumable_lazy_image_requests()
+	assert app.resume_deferred_lazy_image_requests()
+	assert lazy_native_test_model(app, 'near1').complete()
+	assert lazy_native_test_model(app, 'near2').complete()
+	assert loader.deferred_lazy_images.len == 2
+	assert voidptr(loader.deferred_lazy_images[0].model) == voidptr(lazy_native_test_model(app, 'far1'))
+	assert voidptr(loader.deferred_lazy_images[1].model) == voidptr(lazy_native_test_model(app, 'far2'))
+	app.relayout(320, 284)
+	app.set_scroll_y(3900, 284)
+	assert app.resume_deferred_lazy_image_requests()
+	assert loader.deferred_lazy_images.len == 0
+}

@@ -136,11 +136,12 @@ pub fn (request &Request) apply_adblock_response(response &Response) &Response {
 	internal := response.unsafe_response()
 	work := platform.begin_thread_scratch('adblock response check')
 	defer { work.finish() }
+	pending := adblock.prepare_response_check(request.adblock_context()) or { return response }
 	mut headers := []adblock.ResponseHeader{}
 	for header in internal.header_list.headers() {
 		headers << adblock.ResponseHeader{name: header.name, value: header.value}
 	}
-	decision := adblock.check_response(request.adblock_context(), headers)
+	decision := pending.check_headers(headers)
 	if decision.error == '' && !decision.blocked { return response }
 	// Stop/error callbacks and the returned response belong to the caller.
 	work.leave()

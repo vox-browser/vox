@@ -93,3 +93,32 @@ fn test_mask_upload_preserves_parent_clip_and_opacity() {
 		}
 	}
 }
+
+fn C.vox_check_mask_cache() int
+
+fn test_mask_path_cache_checks_geometry_matrix_color_size_and_frame() {
+	assert C.vox_check_mask_cache() == 1
+}
+
+fn test_large_mask_fill_preserves_fractional_curve_coverage() {
+	segments := mask_test_segments('M0 0 C48 0 48 30 0 30 Z M3 8 L12 14 L3 20 Z')
+	mut reference := []u8{len: 128 * 128 * 4}
+	mut actual := []u8{len: 256 * 256 * 4}
+	assert C.vox_test_mask_path(reference.data, 128, segments.data, segments.len / 12,
+		2.25, 3.5, 1.5, 0, 0) == 1
+	assert C.vox_test_mask_path(actual.data, 256, segments.data, segments.len / 12,
+		2.25, 3.5, 1.5, 0, 0) == 1
+	assert reference[20 * 128 * 4 + 20 * 4] < 255
+	for y in 0 .. 256 {
+		for x in 0 .. 256 {
+			for c in 0 .. 4 {
+				expected := if x < 128 && y < 128 {
+					reference[(y * 128 + x) * 4 + c]
+				} else {
+					u8(255)
+				}
+				assert actual[(y * 256 + x) * 4 + c] == expected
+			}
+		}
+	}
+}

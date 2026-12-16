@@ -6,6 +6,7 @@ module layout
 
 import css
 import math
+import os
 import platform
 import processmetrics
 
@@ -153,6 +154,31 @@ fn measure_disposable_inline_width(mut state LayoutState, containing_block &Bloc
 		.intrinsic_sizing, space, none, true).automatic_content_width
 }
 
+const direct_single_text_width = os.getenv('VOX_DIRECT_SINGLE_TEXT_WIDTH') != '0'
+const trace_single_text_width = os.getenv('VOX_TRACE_SINGLE_TEXT_WIDTH') == '1'
+
+// A single unbroken run on an empty horizontal line cannot merge or chain
+// with a preceding fragment. Its shaped advance and inline edges are final.
+// Only disposable measurements can omit the line and its glyph ownership.
+fn single_text_intrinsic_width(container &BlockContainer, item &InlineLevelItem, width AvailableSize) ?CSSPixels {
+	if item.type_ != .text || item.length_in_node == 0 || item.glyph_run == none
+		|| item.style_source != none || item.is_all_whitespace || item.is_collapsible_whitespace
+		|| item.trailing_whitespace.length_in_code_units != 0 { return none }
+	node := item.node or { return none }
+	if !node.is_text_node() { return none }
+	style := node.computed_values()
+	if width.is_min_content() && (overflow_break_applies_to_style(style, width)
+		|| style.hyphens() == .auto_) { return none }
+	indent := container.computed_values().text_indent().length_percentage
+	if !indent.is_length() || !indent.length().is_absolute() || indent.length().raw_value() != 0 {
+		return none
+	}
+	// Match the saturating additions in LineBox.add_fragment_with_trailing_whitespace.
+	advance := item.margin_start.plus(item.border_start.plus(item.padding_start))
+		.plus(item.width).plus(item.padding_end.plus(item.border_end)).plus(item.margin_end)
+	return css_pixels_max(CSSPixels.new(0), advance)
+}
+
 fn run_uncached_inline_formatting_context_for_width(mut state LayoutState, containing_block &BlockContainer,
 	mut containing_block_used_values UsedValues, layout_mode LayoutMode, available_space AvailableSpace,
 	parent_block_context ?&BlockFormattingContext, width_only bool) InlineFormattingResult {
@@ -182,6 +208,15 @@ fn run_uncached_inline_formatting_context_for_width(mut state LayoutState, conta
 	defer {
 		iterator.release_item_vectors()
 		item_buffers.finish()
+	}
+	if width_only && direct_single_text_width && iterator.items.len == 1
+		&& first_line_style_source == none && parent_block_context == none
+		&& writing_mode == .horizontal_tb && (available_space.width.is_min_content()
+		|| available_space.width.is_max_content()) {
+		if width := single_text_intrinsic_width(containing_block, &iterator.items[0], available_space.width) {
+			if trace_single_text_width { eprintln('VOX_SINGLE_TEXT_WIDTH min=${available_space.width.is_min_content()}') }
+			return InlineFormattingResult{ automatic_content_width: width }
+		}
 	}
 	mut line_builder := LineBuilder.new_with_block_context(mut state, containing_block, containing_block_used_values, if writing_mode == .horizontal_tb { available_space.width } else { available_space.height }, direction, writing_mode, parent_block_context)
 	line_builder.first_line_style_source = first_line_style_source
@@ -556,6 +591,10 @@ fn run_uncached_inline_formatting_context_for_width(mut state LayoutState, conta
 }
 
 fn break_overflowing_text_item(mut line_builder LineBuilder, mut item InlineLevelItem) {
+	if line_builder.intrinsic_width_only && line_builder.available_width_for_current_line.is_min_content()
+		&& !retain_scalar_overflow_splits && line_builder.measure_independent_overflow_prefix(mut item) {
+		return
+	}
 	for {
 		// A split on the first line changes the pending remainder's cascade.
 		// Let the iterator resume it at the same UTF-16 offset in ordinary

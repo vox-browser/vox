@@ -2,6 +2,7 @@ module css
 
 import dom
 import strings
+import os
 
 // Extra low-level CSS primitive/layout helpers translated from the small LibWeb/CSS
 // primitive .cpp files. The core types live in css.v, misc_values.v, url_system.v,
@@ -324,121 +325,54 @@ pub fn serialize_a_comma_separated_string_list(items []string) string {
 	return items.join(', ')
 }
 
-fn component_value_token_type_is_one_of(token_type TokenType, values []TokenType) bool {
-	return token_type in values
-}
-
-fn component_values_need_comment_between(first ComponentValue, second ComponentValue) bool {
-	// https://drafts.csswg.org/css-syntax/#serialization
-	if first.is(.ident) {
-		if second.is_function() {
-			return true
-		}
-		// NB: ( may also be part of a block.
-		if second.is_block() && second.block().is_paren() {
-			return true
-		}
-		if !second.is_token() {
-			return false
-		}
-		if second.is_delim(u32(`-`)) {
-			return true
-		}
-		return component_value_token_type_is_one_of(second.token().token_type(), [
-			TokenType.ident,
-			.url,
-			.bad_url,
-			.number,
-			.percentage,
-			.dimension,
-			.cdc,
-			.open_paren,
-		])
-	}
-
-	if first.is(.at_keyword) || first.is(.hash) || first.is(.dimension) || first.is_delim(u32(`#`))
-		|| first.is_delim(u32(`-`)) {
-		if second.is_function() {
-			return true
-		}
-		if !second.is_token() {
-			return false
-		}
-		if second.token().token_type() == .delim {
-			return second.token().delim() == `-`
-		}
-		return component_value_token_type_is_one_of(second.token().token_type(), [
-			TokenType.ident,
-			.url,
-			.bad_url,
-			.number,
-			.percentage,
-			.dimension,
-			.cdc,
-		])
-	}
-
-	if first.is(.number) {
-		if second.is_function() {
-			return true
-		}
-		if !second.is_token() {
-			return false
-		}
-		if second.token().token_type() == .delim {
-			return second.token().delim() == `%`
-		}
-		return component_value_token_type_is_one_of(second.token().token_type(), [
-			TokenType.ident,
-			.url,
-			.bad_url,
-			.number,
-			.percentage,
-			.dimension,
-			.cdc,
-		])
-	}
-
-	if first.is_delim(u32(`@`)) {
-		if second.is_function() {
-			return true
-		}
-		if !second.is_token() {
-			return false
-		}
-		if second.token().token_type() == .delim {
-			return second.token().delim() == `-`
-		}
-		return component_value_token_type_is_one_of(second.token().token_type(), [
-			TokenType.ident,
-			.url,
-			.bad_url,
-			.cdc,
-		])
-	}
-
-	if first.is_delim(u32(`.`)) || first.is_delim(u32(`+`)) {
-		return second.is(.number) || second.is(.percentage) || second.is(.dimension)
-	}
-
-	if first.is_delim(u32(`/`)) {
-		return second.is_delim(u32(`*`))
-	}
-
-	return false
-}
-
 // https://drafts.csswg.org/css-syntax/#serialization
-fn serialize_a_series_of_component_values_into(mut builder strings.Builder, component_values []ComponentValue) {
-	eof := ComponentValue.from_token(Tokenizer.create_eof_token())
-	for index, current_token in component_values {
-		next_token := if index + 1 < component_values.len {
-			component_values[index + 1]
-		} else {
-			eof
+fn component_values_need_comment_between(first ComponentValue, second ComponentValue) bool {
+	if first.value !is &Token { return false }
+	left := first.value.token_type()
+	mut at_sign := false
+	match left {
+		.ident, .at_keyword, .hash, .dimension, .number {}
+		.delim {
+			match first.value.delim() {
+				`.`, `+` { return second.is(.number) || second.is(.percentage) || second.is(.dimension) }
+				`/` { return second.is_delim(u32(`*`)) }
+				`@` { at_sign = true }
+				`#`, `-` {}
+				else { return false }
+			}
 		}
-		builder.write_string(current_token.to_string())
-		if component_values_need_comment_between(current_token, next_token) {
+		else { return false }
+	}
+	if second.value is &Function { return true }
+	if second.value is &SimpleBlock { return left == .ident && second.value.is_paren() }
+	if second.value !is &Token { return false }
+	return match second.value.token_type() {
+		.ident, .url, .bad_url, .cdc { true }
+		.number, .percentage, .dimension { !at_sign }
+		.open_paren { left == .ident }
+		.delim { second.value.delim() == if left == .number { u32(`%`) } else { u32(`-`) } }
+		else { false }
+	}
+}
+
+const nested_css_builders = os.getenv('VOX_NESTED_CSS_BUILDERS') == '1'
+const trace_css_builders = os.getenv('VOX_TRACE_CSS_BUILDERS') == '1'
+
+fn serialize_a_series_of_component_values_into(mut builder strings.Builder, component_values []ComponentValue) {
+	for index, current in component_values {
+		// Keep separators local to this list as nested values write directly
+		// into the enclosing buffer. EOF never requires a separator.
+		if !nested_css_builders && current.value is &Function {
+			if trace_css_builders { eprintln('Vox CSS shared function builder') }
+			current.value.serialize_into(mut builder)
+		} else if !nested_css_builders && current.value is &SimpleBlock {
+			if trace_css_builders { eprintln('Vox CSS shared block builder') }
+			current.value.serialize_into(mut builder)
+		} else {
+			builder.write_string(current.to_string())
+		}
+		if index + 1 < component_values.len
+			&& component_values_need_comment_between(current, component_values[index + 1]) {
 			builder.write_string('/**/')
 		}
 	}

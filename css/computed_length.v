@@ -1,6 +1,20 @@
 module css
 
+import os
 import platform
+
+const retain_eager_spacing_basis = os.getenv('VOX_RETAIN_EAGER_SPACING_BASIS') == '1'
+
+// Computed normal spacing is already a zero length. Only resolve the font-size
+// basis for values that still need conversion, such as animated percentages.
+pub fn (c &ComputedProperties) text_spacing_length(property_id PropertyID) Length {
+	value := c.property(property_id, .yes) or { return Length.make_px(0) }
+	if !retain_eager_spacing_basis && value.css_value_handle != unsafe { nil } {
+		box := unsafe { &TypedStyleValueBox(value.css_value_handle) }
+		if box.value is LengthStyleValue { return box.value.length() }
+	}
+	return Length.from_style_value(value, Length.make_px(c.resolved_font_size_px()))
+}
 
 // Font-size metrics are already shared by the global size cache. Copy those
 // values into each context and resolve its live line heights without retaining

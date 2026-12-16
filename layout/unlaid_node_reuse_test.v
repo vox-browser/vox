@@ -41,3 +41,19 @@ fn test_whitespace_flex_runs_do_not_block_committed_subtree_reuse() {
 	assert unlaid_paint(document) == painted
 
 }
+
+fn test_reuse_checks_the_containing_block_of_fixed_and_absolute_children() {
+	mut document := html.parse_document('<!doctype html><body><section id="outer" style="position:relative"><div id="inner"><div id="child" style="position:absolute">a</div></div><div id="fixed" style="position:fixed">b</div></section></body>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	result := document_layout_result(document) or { panic('missing layout result') }
+	outer := unlaid_box(document, 'outer')
+	inner := unlaid_box(document, 'inner')
+	assert unlaid_box(document, 'child').is_absolutely_positioned()
+	assert unlaid_box(document, 'fixed').is_fixed_position()
+	assert unlaid_box(document, 'fixed').is_absolutely_positioned()
+	assert subtree_reuse_blocked(result.state, inner, inner)
+	assert !subtree_reuse_blocked(result.state, inner, outer)
+	assert subtree_reuse_blocked(result.state, outer, outer)
+	assert !subtree_reuse_blocked_with(result.state, outer, outer, true)
+}

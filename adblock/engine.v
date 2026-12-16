@@ -158,6 +158,11 @@ pub fn check(request Request) Decision {
 		|| request.url.starts_with('ws://') || request.url.starts_with('wss://')) {
 		return Decision{}
 	}
+	if rule := discord_filter_rule(request) {
+		decision := Decision{blocked: true, rule: rule}
+		record_request(request, decision)
+		return decision
+	}
 	result := evaluate_filter_decision('voxAdblockCheck(${encode_transport_json(request)})') or {
 		decision := Decision{error: err.msg()}
 		record_request(request, decision)

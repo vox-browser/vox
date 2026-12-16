@@ -53,3 +53,30 @@ fn test_direct_coordinating_queries_keep_noncomma_and_unresolved_values_on_the_o
 	quoted := dom_style_value_from_value_logic(StyleValue(StringStyleValue.create('none')))
 	assert !computed_coordinating_value_is_none(quoted)
 }
+
+fn test_paint_image_query_preserves_mixed_lists_and_animated_overrides() {
+	for id in [PropertyID.background_image, .mask_image] {
+		mut style := computed_properties_with_initial_values()
+		assert style.has_only_none_image_layers(id)
+		all_none := parse_css_value(ParsingParams{}, 'none, none', id)?
+		style.set_property(id, all_none, .no, .no)
+		assert style.has_only_none_image_layers(id)
+		mixed := parse_css_value(ParsingParams{}, 'none, linear-gradient(red, blue), none', id)?
+		style.set_animated_property(id, mixed, .no, .no)
+		assert !style.has_only_none_image_layers(id)
+		style.set_property(id, all_none, .no, .yes)
+		assert style.has_only_none_image_layers(id)
+		style.set_animated_property(id, mixed, .yes, .no)
+		assert !style.has_only_none_image_layers(id)
+	}
+}
+
+fn test_paint_image_query_declines_untyped_and_noncomma_lists() {
+	mut style := computed_properties_with_initial_values()
+	style.set_property(.mask_image, &dom.StyleValue{css_text: 'none'}, .no, .no)
+	assert !style.has_only_none_image_layers(.mask_image)
+	item := StyleValue(KeywordStyleValue.create(.none_))
+	space := dom_style_value_from_value_logic(StyleValue(StyleValueList.create([item], .space, .yes)))
+	style.set_property(.background_image, space, .no, .no)
+	assert !style.has_only_none_image_layers(.background_image)
+}

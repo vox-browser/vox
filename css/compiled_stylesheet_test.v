@@ -788,3 +788,78 @@ fn test_the_token_text_keeps_adjacent_texts_apart() {
 	mut unterminated := [CompiledRuleInput{ kind: .source, text: '@x "a' }, CompiledRuleInput{ kind: .source, text: 'b";' }]
 	if _ := compiled_token_text(mut unterminated) { assert false }
 }
+
+fn test_compiled_rule_sources_probe_collisions_and_share_unindexed_blocks() {
+	lists := compiled_test_sources()
+	mut writer := CompiledStylesheetWriter{ address: compiled_stylesheet_address('sources') }
+	writer.reserve(int(sizeof(CompiledStylesheetHeader)))
+	// Force equal hashes and wrap the probe from the final slot to zero.
+	value := u64(7)
+	first := writer.write_sources(lists[0])
+	second := writer.write_sources(lists[1])
+	writer.indexed_lists = [
+		CompiledSourceList{ sources: lists[0], hash: value, address: first },
+		CompiledSourceList{ sources: lists[1], hash: value, address: second },
+	]
+	writer.source_slots = []u32{len: 8}
+	writer.source_slots[7] = 1
+	writer.source_slots[0] = 2
+	size := writer.bytes.len
+	assert writer.sources(own_deferred_property_sources(lists[1]), value) == second
+	assert writer.sources(lists[0], value) == first
+	assert writer.bytes.len == size
+	other := [pack_deferred_property_source('color', 'tan', .no)]
+	extra := writer.sources(other, value)
+	assert extra != first && extra != second
+	assert writer.sources(own_deferred_property_sources(other), value) == extra
+	assert writer.sources(lists[0], value) == first
+}
+
+fn test_compiled_records_align_and_zero_dirty_padding() {
+	for length in 1 .. 9 {
+		mut writer := CompiledStylesheetWriter{
+			address: compiled_stylesheet_address('alignment')
+			bytes: []u8{len: 32, init: 0xff}
+		}
+		writer.bytes.trim(length)
+		assert writer.reserve(0) == writer.address + 8
+		assert writer.reserve(3) == writer.address + 8
+		assert writer.bytes.len == 11
+		assert writer.bytes[length - 1] == 0xff
+		for byte in writer.bytes[length..] { assert byte == 0 }
+	}
+}
+
+fn test_compiled_names_share_only_identical_spellings() {
+	mut writer := CompiledStylesheetWriter{ address: compiled_stylesheet_address('names') }
+	empty := writer.text('')
+	same := writer.name(SelectorName{ name: 'div', lowercase_name: 'div' })
+	mixed := writer.name(SelectorName{ name: 'DIV', lowercase_name: 'div' })
+	assert voidptr(same.name.str) == voidptr(same.lowercase_name.str)
+	assert voidptr(mixed.name.str) != voidptr(mixed.lowercase_name.str)
+	assert voidptr(mixed.lowercase_name.str) == voidptr(same.name.str)
+	writer.reserve(4096)
+	again := writer.text('')
+	assert voidptr(empty.str) == voidptr(again.str)
+	assert writer.bytes[..20] == '\x00\x00\x00\x00\x00\x00\x00\x00div\x00\x00\x00\x00\x00DIV\x00'.bytes()
+}
+
+fn test_compiled_stylesheet_directories_recover_after_removal_and_reject_files() {
+	folder := compiled_test_folder('directories')
+	defer { os.rmdir_all(folder) or {} }
+	root := os.join_path(folder, 'nested', 'compiled-css')
+	mut cache := CompiledStylesheetCache{directory: root, abi: 11}
+	sheet := &CompiledStylesheet{key: 'ab'.repeat(16), entries: compiled_test_entries()}
+	path := cache.path(sheet.key)
+	cache.write(sheet)!
+	assert os.is_file(path)
+	os.rmdir_all(root)!
+	cache.write(sheet)!
+	assert os.is_file(path)
+	os.rmdir_all(os.dir(path))!
+	os.write_file(os.dir(path), 'keep')!
+	mut rejected := false
+	cache.write(sheet) or { rejected = true }
+	assert rejected
+	assert os.read_file(os.dir(path))! == 'keep'
+}

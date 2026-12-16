@@ -201,3 +201,33 @@ console.log("style assignment passed");
 '], runtime, mut messages)
 	assert messages == ['style assignment passed']
 }
+
+fn test_compact_inline_style_first_access_after_binding_and_assignment() {
+	mut document := html.parse_document('<!doctype html><div id="host" style="width:10px"></div>')
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	run_document_javascript(document, 'about:blank', [r'
+const first=document.getElementById("host"), second=document.createElement("div");
+const descriptor=Object.getOwnPropertyDescriptor(first,"style");
+if(!descriptor.enumerable||!descriptor.configurable||!descriptor.get||!descriptor.set)throw Error("style descriptor");
+first.setAttribute("style","width:23px");
+const create=Object.create,proxy=globalThis.Proxy;
+let style;
+try {
+ Object.create=globalThis.Proxy=function(){throw Error("author constructor")};
+ style=first.style;
+} finally {Object.create=create;globalThis.Proxy=proxy;}
+if(style!==first.style||style.width!=="23px")throw Error("late declaration");
+second.style="height:17px";
+const other=second.style;
+if(other===style||other.height!=="17px"||other!==second.style)throw Error("setter first");
+second.setAttribute("style","color:red");
+if(other.height!==""||other.color!=="red"||style.width!=="23px")throw Error("owner isolation");
+console.log("late style passed");
+'], runtime, mut messages)
+	assert messages == ['late style passed']
+}

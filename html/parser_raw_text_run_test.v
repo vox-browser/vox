@@ -82,3 +82,21 @@ fn test_large_raw_text_parsing_preserves_dom_normalization_and_end_tag_boundarie
 	assert document.get_element_by_id('large')?.as_node().text_content()? == content.replace('\r\n', '\n').replace('\u0000', '�')
 	assert document.get_element_by_id('after')?.as_node().text_content()? == 'after'
 }
+
+fn test_text_run_position_at_newline_and_insertion_boundaries() {
+	for input in ['abc\n\n😀&end', 'x'.repeat(4095) + '\nλ<', '日本語\nabc\n<'] {
+		mut actual := HTMLTokenizer.new(input)
+		mut expected := HTMLTokenizer.new(input)
+		actual.skip(1)
+		expected.skip(1)
+		actual.insertion_point = 3
+		for stop in [StopAtInsertionPoint.yes, .no] {
+			run := actual.consume_parser_text_run(stop)?
+			if stop == .yes { assert run.len == 2 }
+			expected.skip(run.len)
+			assert actual.nth_last_position(0) == expected.nth_last_position(0)
+			assert actual.current_offset == expected.current_offset
+		}
+		assert actual.next_token() == expected.next_token()
+	}
+}

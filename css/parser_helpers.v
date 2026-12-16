@@ -46,7 +46,7 @@ pub fn parse_css_descriptor(context ParsingParams, at_rule_id AtRuleID, descript
 }
 
 pub fn parse_css_rule(context ParsingParams, css_text string) ?&CSSRule {
-	mut parser := RuleSelectorParser.create_decoded(context, css_text)
+	mut parser := RuleSelectorParser.for_cssom_rule(context, css_text)
 	return parser.parse_as_css_rule()
 }
 

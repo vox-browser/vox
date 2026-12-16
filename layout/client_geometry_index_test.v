@@ -57,10 +57,10 @@ fn test_client_geometry_index_matches_recursive_lookup_after_animation_and_refre
 	assert target.get_bounding_client_rect().x == 50
 	verify_client_geometry_indices(mut result, result.root)
 	handle := target.as_node().layout_node()?.real_layout_handle()
-	previous_box := result.box_index.first[u64(handle)] or { panic('missing original box') }
+	previous_box := result.first_transport_box(u64(handle)) or { panic('missing original box') }
 	refresh_document_paint_tree(document, mut result, 320, 200)
 	verify_client_geometry_indices(mut result, result.root)
-	refreshed_box := result.box_index.first[u64(handle)] or { panic('missing refreshed box') }
+	refreshed_box := result.first_transport_box(u64(handle)) or { panic('missing refreshed box') }
 	assert voidptr(previous_box) != voidptr(refreshed_box)
 	assert target.get_bounding_client_rect().x == 50
 }
@@ -104,4 +104,28 @@ fn test_client_geometry_index_reuses_its_arena_across_refresh_and_relayout() {
 		assert voidptr(resized.box_index_arena) == voidptr(arena)
 	}
 	verify_client_geometry_indices(mut resized, resized.root)
+}
+
+fn test_first_transport_box_distinguishes_viewport_alias_and_repeated_handles() {
+	root := &Node{}
+	handle := &Node{}
+	mut result := DocumentLayoutResult{
+		root: root
+		paint_tree: BlockBox{
+			children: [
+				BlockBox{layout_handle: voidptr(handle), accumulated_visual_context_index: 3},
+				BlockBox{layout_handle: voidptr(handle), accumulated_visual_context_index: 5},
+				BlockBox{layout_handle: voidptr(handle), accumulated_visual_context_index: 7},
+			]
+		}
+	}
+	result.ensure_boxes_by_layout_cache()
+	assert result.first_transport_box(u64(voidptr(root))) == none
+	assert result.first_transport_box(u64(voidptr(handle)))?.accumulated_visual_context_index == 3
+	assert result.retained_box_for_layout(voidptr(handle))?.accumulated_visual_context_index == 7
+	result.invalidate_boxes_by_layout_cache()
+	result.paint_tree.children[1].layout_handle = voidptr(root)
+	result.ensure_boxes_by_layout_cache()
+	assert result.first_transport_box(u64(voidptr(root)))?.accumulated_visual_context_index == 5
+	assert result.first_transport_box(u64(voidptr(handle)))?.accumulated_visual_context_index == 3
 }
