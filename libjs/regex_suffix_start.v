@@ -1,6 +1,10 @@
 module libjs
 
+import os
 import platform
+
+const optional_literal_suffix = os.getenv('VOX_LIBJS_OPTIONAL_SUFFIX') != '0'
+const trace_optional_suffix = os.getenv('VOX_LIBJS_TRACE_OPTIONAL_SUFFIX') == '1'
 
 // Bound the consumed prefix before a mandatory end-anchored character run.
 // An unbounded repetition contributes zero only when a literal required by
@@ -21,8 +25,14 @@ struct RegexSuffixStartAlternative {
 	prefix       RegexConditionalWidth
 }
 
+struct RegexOptionalLiteral {
+	unit u16
+	maximum ?u32
+}
+
 @[heap]
 struct RegexSuffixStartPlan {
+	optional_tail []RegexOptionalLiteral
 	alternatives []RegexSuffixStartAlternative
 }
 
@@ -150,6 +160,21 @@ fn regex_suffix_is_anchor(term RegexTerm, anchor RegexAssertionKind) bool {
 	return term.quantifier == none && atom is RegexAssertionKind && atom == anchor
 }
 
+// Store scalar copies in reverse matching order. The parsed terms belong
+// to the compiler's temporary syntax arena.
+fn regex_optional_literal_tail(terms []RegexTerm) ?[]RegexOptionalLiteral {
+	mut tail := []RegexOptionalLiteral{}
+	for i := terms.len - 2; i >= 0; i-- {
+		term := terms[i]
+		atom := term.atom
+		if atom !is RegexLiteral || atom.code_point > 0xffff { return none }
+		quantifier := term.quantifier or { return none }
+		if quantifier.min != 0 { return none }
+		tail << RegexOptionalLiteral{unit: u16(atom.code_point), maximum: quantifier.max}
+	}
+	return tail
+}
+
 fn regex_engine_suffix_start_plan(pattern RegexPatternAst, flags RegexAstFlags) ?&RegexSuffixStartPlan {
 	if !use_regex_suffix_starts() || flags.unicode || flags.unicode_sets || flags.ignore_case || flags.multiline || flags.sticky {
 		return none
@@ -175,7 +200,10 @@ fn regex_engine_suffix_start_plan(pattern RegexPatternAst, flags RegexAstFlags) 
 		if terms.len < 2 || !regex_suffix_is_anchor(terms.last(), .end_of_input) { return none }
 		tail := terms[terms.len - 2]
 		quantifier := tail.quantifier or { RegexQuantifier{ min: 1, max: u32(1), greedy: true } }
-		if quantifier.min == 0 { return none }
+		if quantifier.min == 0 {
+			if !optional_literal_suffix || pattern.disjunction.alternatives.len != 1 { return none }
+			return &RegexSuffixStartPlan{optional_tail: regex_optional_literal_tail(terms)?}
+		}
 		matcher := compiler.simple(tail.atom) or { return none }
 		prefix := regex_suffix_width_alternative(RegexAlternative{ terms: unsafe { terms[..terms.len - 2] } }) or { return none }
 		alternatives << RegexSuffixStartAlternative{ tail: regex_resolve_simple(matcher), minimum: quantifier.min, maximum: quantifier.max, prefix: prefix }
@@ -188,6 +216,24 @@ fn regex_engine_suffix_start_plan(pattern RegexPatternAst, flags RegexAstFlags) 
 fn (engine &RegexEngine) suffix_start_candidate(input RegexInput, start uint, plan &RegexSuffixStartPlan) ?uint {
 	length := input.len()
 	if start > length { return none }
+	if plan.optional_tail.len > 0 {
+		// Every earlier term can consume zero units. Taking the longest
+		// possible run from the right can only free earlier optional slots
+		// for more input, even with repeated literals or lazy quantifiers.
+		mut pos := length
+		for term in plan.optional_tail {
+			end := pos
+			for pos > start {
+				if limit := term.maximum {
+					if end - pos >= uint(limit) { break }
+				}
+				if input.code_unit(pos - 1) != term.unit { break }
+				pos--
+			}
+		}
+		if trace_optional_suffix { eprintln('VOX_OPTIONAL_SUFFIX skipped=${pos - start}') }
+		return pos
+	}
 	modifiers := RegexActiveModifiers{ dot_all: engine.flags.dot_all }
 	mut earliest := ?uint(none)
 	for alternative in plan.alternatives {

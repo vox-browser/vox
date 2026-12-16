@@ -132,6 +132,15 @@ const created=document.createElement("include-fragment");
 check(created.matches("include-fragment")&&!created.matches("div"),"created element");
 const prefixed=document.createElementNS("urn:test","p:item");
 check(prefixed.matches("item")&&!prefixed.matches("p"),"prefixed element");
+widget.setAttribute("data-mode","ready");
+check(!plain.matches(`x-widget[data-mode="ready"]`)&&widget.matches(`x-widget[data-mode="ready"]`),"qualified tag");
+check(!widget.matches(`x-widget[data-mode="other"]`)&&widget.matches("x-widget[data-mode]"),"attribute test");
+widget.removeAttribute("data-mode");
+check(!widget.matches("x-widget[data-mode]"),"attribute removal");
+check(plain.matches("x-widget[data-mode],div"),"alternate subject");
+let invalid=false;
+try{plain.matches(`x-widget[data-mode=]`);}catch(e){invalid=e.name==="SyntaxError";}
+check(invalid,"invalid attribute selector");
 globalThis.tagMatchesPassed=true;
 '], runtime, mut messages)
 	assert messages == []string{}

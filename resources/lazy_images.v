@@ -8,6 +8,7 @@ import painting
 import platform
 
 const disable_lazy_image_probe_cache = os.getenv('VOX_DISABLE_LAZY_IMAGE_PROBE_CACHE') != ''
+const retain_lazy_image_refreshes = os.getenv('VOX_RETAIN_LAZY_IMAGE_REFRESHES') == '1'
 const disable_lazy_image_batches = os.getenv('VOX_DISABLE_LAZY_IMAGE_BATCHES') != ''
 const lazy_image_batch_diagnostics = os.getenv('VOX_LAZY_IMAGE_BATCH_DIAGNOSTICS') != ''
 const lazy_image_probe_diagnostics = os.getenv('VOX_LAZY_IMAGE_PROBE_DIAGNOSTICS') != ''
@@ -86,10 +87,21 @@ fn browser_image_has_lazy_loading_policy(image &dom.HTMLImageElement) bool {
 }
 
 fn browser_lazy_image_needs_deferral(image &dom.HTMLImageElement) bool {
+	return lazy_image_needs_deferral_for_scan(image, none)
+}
+
+// A probe already refreshed the document's scroll and transform state.
+// Its height is valid only during a read-only scan of current requests.
+// Standalone checks and checks after callbacks still refresh individually.
+fn lazy_image_needs_deferral_for_scan(image &dom.HTMLImageElement, refreshed_height ?f64) bool {
 	if !browser_image_has_lazy_loading_policy(image) { return false }
 	element := unsafe { &dom.Element(image) }
+	if !element.as_node().is_connected() { return true }
+	if height := refreshed_height {
+		return !script_image_is_near_viewport(element, height)
+	}
 	document := element.document()
-	if !element.as_node().is_connected() || !document.layout_is_up_to_date()
+	if !document.layout_is_up_to_date()
 		|| document.needs_style_update_after_layout() {
 		return true
 	}
@@ -109,8 +121,10 @@ fn (app &BrowserApp) has_resumable_lazy_image_requests() bool {
 		return false
 	}
 	probe := app.deferred_lazy_image_probe(loader)
+	mut refreshed_height := ?f64(none)
 	if key := probe {
 		if loader.lazy_image_probe_matches(key) { return false }
+		if !retain_lazy_image_refreshes { refreshed_height = key.viewport.height }
 	}
 	mut all_current := true
 	for request in loader.deferred_lazy_images {
@@ -118,7 +132,7 @@ fn (app &BrowserApp) has_resumable_lazy_image_requests() bool {
 			all_current = false
 			continue
 		}
-		if !browser_lazy_image_needs_deferral(request.image) {
+		if !lazy_image_needs_deferral_for_scan(request.image, refreshed_height) {
 			return true
 		}
 	}
@@ -136,42 +150,41 @@ fn (mut app BrowserApp) resume_deferred_lazy_image_requests() bool {
 		return false
 	}
 	probe := app.deferred_lazy_image_probe(loader)
+	mut refreshed_height := ?f64(none)
 	if key := probe {
 		if loader.lazy_image_probe_matches(key) { return false }
+		if !retain_lazy_image_refreshes { refreshed_height = key.viewport.height }
 	}
 	// Animations can keep producing frames while every lazy image remains far
 	// away. Keep the existing queue storage on those frames.
+	requests := loader.deferred_lazy_images
+	mut eligible := []bool{}
 	mut needs_work := false
-	for request in loader.deferred_lazy_images {
-		if !request.is_current_for(loader.document)
-			|| !browser_lazy_image_needs_deferral(request.image) {
+	mut count := 0
+	for index, request in requests {
+		current := request.is_current_for(loader.document)
+		if current && lazy_image_needs_deferral_for_scan(request.image, refreshed_height) { continue }
+		if !needs_work {
 			needs_work = true
-			break
+			if disable_lazy_image_batches { break }
+			// The skipped prefix stays false. A stale request also needs a
+			// pass so its completion is discarded in queue order.
+			eligible = []bool{len: requests.len}
+		}
+		if current {
+			eligible[index] = true
+			count++
 		}
 	}
 	if !needs_work {
 		if key := probe { loader.cache_lazy_image_probe(key) }
 		return false
 	}
-	// Detach the current batch: a load handler can replace a source, append an
-	// image, or navigate and cancel this loader while a request completes.
-	requests := loader.deferred_lazy_images
-	// Intersection notifications describe one committed geometry snapshot.
-	// Select the whole nearby batch before a synchronous cached completion can
-	// invalidate layout or move a sibling. Recheck request ownership below.
-	mut eligible := []bool{}
-	if !disable_lazy_image_batches {
-		eligible = []bool{len: requests.len}
-		mut count := 0
-		for index, request in requests {
-			eligible[index] = request.is_current_for(loader.document)
-				&& !browser_lazy_image_needs_deferral(request.image)
-			if eligible[index] { count++ }
-		}
-		if lazy_image_batch_diagnostics {
-			eprintln('Vox lazy image batch: eligible=${count} queued=${requests.len}')
-		}
+	if lazy_image_batch_diagnostics && !disable_lazy_image_batches {
+		eprintln('Vox lazy image batch: eligible=${count} queued=${requests.len} refreshed_once=${refreshed_height != none}')
 	}
+	// Detach before callbacks. Recheck ownership, but preserve eligibility
+	// from the same geometry even if an earlier completion moved a sibling.
 	loader.deferred_lazy_images = []DeferredBrowserLazyImage{}
 	loader.lazy_image_queue_revision++
 	mut resumed := false

@@ -148,3 +148,35 @@ fn test_atomic_inline_projection_borrows_each_committed_line_box() {
 	}
 	arena.release()
 }
+
+fn test_wrapped_run_keeps_relative_offsets_and_resets_spacing_for_siblings() {
+	mut document := html.parse_document('<!doctype html><style>p{width:65px;margin:0}span{letter-spacing:2px}#shift span{position:relative;left:7px;top:3px}</style>' +
+		'<p id="base"><span>one two three four five six</span> end</p>' +
+		'<p id="shift"><span>one two three four five six</span> end</p>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout_document_typed_in_viewport(document, 320, 400)
+	base := storage_text_lines(document, 'base')
+	shift := storage_text_lines(document, 'shift')
+	assert base.len > 1 && base.len == shift.len
+	mut spaced := 0
+	mut ordinary := 0
+	for i, line in shift {
+		assert line.fragments.len == base[i].fragments.len
+		for j, fragment in line.fragments {
+			original := base[i].fragments[j]
+			assert fragment.text == original.text
+			if fragment.text.trim_space() == '' { continue }
+			if fragment.text.contains('end') {
+				assert fragment.shape_as_run
+				assert fragment.x == original.x
+				ordinary++
+			} else {
+				assert !fragment.shape_as_run
+				assert fragment.x == original.x + 7
+				spaced++
+			}
+		}
+	}
+	assert spaced > 1 && ordinary > 0
+}

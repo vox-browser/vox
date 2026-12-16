@@ -5,8 +5,12 @@
 module platform
 
 import crypto.sha256
+import fastsha256
 import gfxfont
 import os
+
+const portable_font_sha256 = os.getenv('VOX_PORTABLE_FONT_SHA256') == '1'
+const font_digest_diagnostics = os.getenv('VOX_FONT_DIGEST_DIAGNOSTICS') == '1'
 
 fn is_sfnt_font_data(data []u8) bool {
 	if data.len < 4 {
@@ -21,7 +25,11 @@ fn is_web_font_data(data []u8) bool {
 }
 
 fn prepared_font_cache_path(data []u8, suffix string) string {
-	digest := sha256.sum(data).hex()
+	// Hash the full decoded font, including collection and variation tables.
+	digest := if portable_font_sha256 { sha256.sum(data).hex() } else { fastsha256.sum(data).hex() }
+	if font_digest_diagnostics {
+		eprintln('Vox prepared font: bytes=${data.len} portable_override=${portable_font_sha256} digest=${digest}')
+	}
 	directory := os.join_path(os.temp_dir(), 'ladybird-v-fonts-${os.getpid()}')
 	os.mkdir_all(directory) or { return '' }
 	return os.join_path(directory, '${digest}.${suffix}')

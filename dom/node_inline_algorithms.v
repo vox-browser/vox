@@ -4,11 +4,34 @@
 //
 // Inline Node, ChildNode, NonDocumentTypeChildNode, and SlottableMixin entry
 // points translated from Libraries/LibWeb/DOM.
+@[has_globals]
 module dom
+
+import os
+
+const namespace_first_node_checks = os.getenv('VOX_NAMESPACE_FIRST_NODE_CHECKS') == '1'
+const node_name_check_diagnostics = os.getenv('VOX_NODE_NAME_CHECK_DIAGNOSTICS') == '1'
+
+__global node_name_namespace_skips u64
 
 fn (n &Node) element_has_namespace_and_one_local_name(namespace_ string, local_name string) bool {
 	element := n.as_element() or { return false }
-	return element.namespace_uri() or { '' } == namespace_ && element.local_name() == local_name
+	if namespace_first_node_checks {
+		return element.namespace_uri() or { '' } == namespace_ && element.local_name() == local_name
+	}
+	// Most interface probes miss on the local name alone. Avoid unpacking
+	// the optional namespace and comparing its URI on that path.
+	name := element.local_name()
+	if name.len != local_name.len || name != local_name {
+		if node_name_check_diagnostics {
+			node_name_namespace_skips++
+			if node_name_namespace_skips % 65536 == 1 {
+				eprintln('VOX_NODE_NAME_CHECK skipped=${node_name_namespace_skips}')
+			}
+		}
+		return false
+	}
+	return (element.namespace_uri() or { '' }) == namespace_
 }
 
 fn (n &Node) element_has_namespace_and_local_name(namespace_ string, local_names []string) bool {

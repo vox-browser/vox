@@ -293,3 +293,42 @@ fn test_failed_script_preload_does_not_suppress_image_request_for_the_same_url()
 	}
 	assert app.js_runtime.evaluate_host('thumbnail.complete&&thumbnail.naturalWidth===1')! == 'true'
 }
+
+fn test_retained_redirect_requires_the_current_loaders_exact_response() {
+	mut document := html.parse_document('<!doctype html><body>')
+	defer { document.finalize() }
+	mut loader := new_browser_image_request_loader(document, map[string]PreloadedResource{})
+	defer { loader.cancel() }
+	app := BrowserApp{
+		document: document
+		image_request_loader: loader
+	}
+	source := 'https://example.test/page'
+	address := 'https://example.test/image'
+	final := 'https://example.test/final.png'
+	response := persistent_preloaded_resource(PreloadedResource{
+		url: address
+		final_url: final
+		request_type: 'image'
+		source_url: source
+		status_code: 200
+		body: 'pixels'
+		image_redirect: &browsernet.ImageRedirect{
+			from_url: address
+			to_url: final
+			headers: [adblock.ResponseHeader{ name: 'Location', value: '/final.png' }]
+		}
+	})
+	assert !app.can_replay_image_redirect(response, source)
+	loader.redirects[address] = response.image_redirect or { panic('lost redirect') }
+	assert app.can_replay_image_redirect(response, source) == !disable_image_redirect_replay
+	assert !app.can_replay_image_redirect(response, source + '/other')
+	assert !app.can_replay_image_redirect(persistent_preloaded_resource(response), source)
+	assert !app.can_replay_image_redirect(PreloadedResource{ ...response, final_url: final + '?new' }, source)
+	assert !app.can_replay_image_redirect(PreloadedResource{ ...response, request_type: 'script' }, source)
+	assert !app.can_replay_image_redirect(PreloadedResource{ ...response, error: 'failed' }, source)
+	if !disable_image_redirect_replay {
+		filtered := app.filter_retained_image(response, source)!
+		assert filtered.body == 'pixels'
+	}
+}

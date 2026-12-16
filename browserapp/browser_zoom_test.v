@@ -133,6 +133,9 @@ fn test_zoom_is_bounded_invalidates_snapshots_and_is_not_deferred_as_page_input(
 	app.snapshot_hold_until = 1
 	app.navigation_work_depth = 1
 	app.handle_event(&gg.Event{ typ: .key_down, key_code: .equal, modifiers: u32(modifier) })
+	// GG always follows event_fn with keydown_fn for the same press.
+	app.handle_key(.equal, modifier)
+	assert !app.suppress_next_key_for_chrome
 	assert app.deferred_page_input.len == 0
 	assert app.page_zoom == 1.1
 	assert !app.snapshot_cached && !app.snapshot_hold

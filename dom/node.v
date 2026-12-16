@@ -1342,6 +1342,13 @@ fn (n &Node) copy_text_content_bytes(buffer &u8, recursive bool) int {
 }
 
 fn (n &Node) collect_text_content(recursive bool) string {
+	// A sole text child already holds the complete immutable string.
+	if !separate_html_buffers && n.children.len == 1 && n.children[0].is_text() {
+		if data := n.children[0].character_data() {
+			if trace_html_buffers { eprintln('Vox direct DOM text bytes=${data.data_.len}') }
+			return data.data_
+		}
+	}
 	length := n.text_content_byte_length(recursive)
 	if length == 0 { return '' }
 	bytes := []u8{len:length + 1}
@@ -1373,12 +1380,14 @@ pub fn (mut n Node) set_text_content(maybe_content ?string) ! {
 	// The textContent setter steps are to, if the given value is null, act as if it was the empty string instead,
 	// and then do as described below, switching on the interface this implements:
 	content := maybe_content or { '' }
+	mut hidden_text_clear := false
 	if n.is_document_fragment() || n.is_element() {
 		// If DocumentFragment or Element, string replace all with the given value within this.
 		// OPTIMIZATION: Replacing nothing with nothing is a no-op. Avoid all invalidation in this case.
 		if n.children.len == 0 && content.len == 0 {
 			return
 		}
+		hidden_text_clear = content.len == 0 && n.clears_hidden_text_without_boxes()
 		n.string_replace_all(content)
 	} else if mut character_data := n.character_data_mut() {
 		// If CharacterData, replace data with node this, offset 0, count this's length, and data the given value.
@@ -1390,7 +1399,13 @@ pub fn (mut n Node) set_text_content(maybe_content ?string) ! {
 	// Otherwise, do nothing.
 	if n.is_connected() {
 		n.invalidate_style(.node_set_text_content)
-		n.set_needs_layout_tree_update(true, .node_set_text_content)
+		// Keep :empty and ancestor selector invalidation. A style change
+		// that reveals the subtree schedules its own tree update.
+		if !hidden_text_clear {
+			n.set_needs_layout_tree_update(true, .node_set_text_content)
+		} else if document_layout_diagnostics {
+			eprintln('VOX_DOCUMENT_LAYOUT skipped=hidden_text_clear')
+		}
 	}
 	doc := n.document()
 	if doc != unsafe { nil } {
@@ -3153,6 +3168,11 @@ pub fn (mut n Node) set_document(document &Document) {
 	if element := n.as_element() {
 		mut mutable_element := unsafe { &Element(element) }
 		mutable_element.doc_ = document
+		// The previous list owner and its numbering belong to the old document.
+		mutable_element.ordinal_value_ = none
+		if element.get_pseudo_element(int(PseudoElement.first_letter)) != none {
+			note_first_letter_record(document)
+		}
 	}
 	if node_needs_style_update {
 		// NOTE: We unset and reset the "needs style update" flag here.
@@ -3492,10 +3512,17 @@ pub fn (mut n Node) set_needs_layout_tree_update(value bool, reason SetNeedsLayo
 	}
 }
 
+const repeat_first_letter_walk = os.getenv('VOX_REPEAT_FIRST_LETTER_WALK') == '1'
+const trace_first_letter_walk = os.getenv('VOX_TRACE_FIRST_LETTER_WALK') == '1'
+
 // DOM/Node.cpp: a generated first-letter owned by an ancestor may live inside
 // this node's layout subtree even when its DOM style owner lies outside it.
 pub fn (n &Node) first_letter_owner_for_layout_subtree_from(inclusive_ancestor &Node) ?&Element {
 	layout_root := n.unsafe_layout_node() or { return none }
+	document := inclusive_ancestor.document()
+	skip := !repeat_first_letter_walk && document != unsafe { nil } && !document.may_have_first_letter_
+	if trace_first_letter_walk { eprintln('VOX_FIRST_LETTER_WALK skipped=${skip}') }
+	if skip { return none }
 	mut ancestor := ?&Node(inclusive_ancestor)
 	for ancestor != none {
 		current := ancestor or { break }
@@ -3548,6 +3575,9 @@ pub fn (mut n Node) set_needs_style_update(value bool) {
 	if n.needs_style_update_ == value {
 		return
 	}
+	if style_dirty_backtrace_tag != '' && value && !n.needs_style_update_ {
+		trace_style_dirty_transition(&n, 'direct')
+	}
 	n.needs_style_update_ = value
 	if n.needs_style_update_ {
 		doc := n.document()
@@ -3568,6 +3598,9 @@ pub fn (mut n Node) set_needs_style_update(value bool) {
 }
 
 pub fn (mut n Node) set_needs_style_update_internal(value bool) {
+	if style_dirty_backtrace_tag != '' && value && !n.needs_style_update_ {
+		trace_style_dirty_transition(&n, 'internal')
+	}
 	n.needs_style_update_ = value
 }
 
@@ -3584,6 +3617,9 @@ pub fn (n &Node) entire_subtree_needs_style_update() bool {
 }
 
 pub fn (mut n Node) set_entire_subtree_needs_style_update(value bool) {
+	if style_dirty_backtrace_tag != '' && value && !n.entire_subtree_needs_style_update_ {
+		trace_style_dirty_transition(&n, 'subtree')
+	}
 	n.entire_subtree_needs_style_update_ = value
 }
 
@@ -3818,6 +3854,28 @@ pub fn (mut n Node) remove_all_children(suppress_observers bool) {
 	}
 }
 
+const walk_position_siblings = os.getenv('VOX_WALK_POSITION_SIBLINGS') == '1'
+const trace_position_index = os.getenv('VOX_TRACE_POSITION_INDEX') == '1'
+
+// Both nodes must be distinct children of the same parent. Insertions
+// and removals maintain index_in_parent_ for the entire affected suffix.
+fn sibling_document_position(node &Node, other &Node) u16 {
+	if trace_position_index {
+		// Number of next_sibling() calls made by the original forward scan.
+		steps := if other.index_in_parent_ < node.index_in_parent_ {
+			node.index_in_parent_ - other.index_in_parent_
+		} else {
+			other.parent_.children.len - other.index_in_parent_
+		}
+		eprintln('Vox DOM: indexed sibling order steps=${steps}')
+	}
+	return if other.index_in_parent_ < node.index_in_parent_ {
+		document_position_preceding
+	} else {
+		document_position_following
+	}
+}
+
 // https://dom.spec.whatwg.org/#dom-node-comparedocumentposition
 pub fn (n &Node) compare_document_position(other ?&Node) u16 {
 	other_node := other or {
@@ -3845,6 +3903,11 @@ pub fn (n &Node) compare_document_position(other ?&Node) u16 {
 		}
 		node2 = unsafe { &Node(owner.as_node()) }
 	}
+	// Attribute substitution can leave both operands on the same owner.
+	if !walk_position_siblings && node1.parent_ != unsafe { nil }
+		&& voidptr(node1.parent_) == voidptr(node2.parent_) && voidptr(node1) != voidptr(node2) {
+		return sibling_document_position(node2, node1)
+	}
 	if node1.root() != node2.root() {
 		return document_position_disconnected | document_position_implementation_specific | document_position_following
 	}
@@ -3866,6 +3929,10 @@ pub fn (n &Node) compare_document_position(other ?&Node) u16 {
 		ancestor1 := node1_ancestors[i]
 		ancestor2 := node2_ancestors[j]
 		if ancestor1 != ancestor2 {
+			// Below their common ancestor the two branches are siblings.
+			if !walk_position_siblings {
+				return sibling_document_position(ancestor2, ancestor1)
+			}
 			for sibling := ?&Node(ancestor1); sibling != none;  {
 				node := sibling or { break }
 				if node == ancestor2 {
@@ -4529,7 +4596,19 @@ fn (mut n Node) image_provider_contents_changed_impl(check_geometry bool) bool {
 	return pushed
 }
 
+fn (mut n Node) refresh_iframe_document() bool {
+	if !n.is_html_iframe_element() || n.document().unsafe_paintable() == none { return false }
+	layout := n.unsafe_layout_node() or { return false }
+	callback := layout.bridge_callbacks().refresh_iframe_document_callback
+	if callback == unsafe { nil } || !callback(layout.layout_handle) { return false }
+	n.set_needs_repaint(.paint_commands_and_hit_test_list)
+	return true
+}
+
 pub fn (mut n Node) set_needs_layout_update(reason SetNeedsLayoutReason) {
+	if reason == .finalize_a_cross_document_navigation && n.refresh_iframe_document() {
+		return
+	}
 	if document_layout_diagnostics && n.unsafe_layout_node() != none {
 		mut diag_document := unsafe { &Document(n.document()) }
 		diag_document.note_layout_dirty('layout', '${reason}', &n)
@@ -5772,9 +5851,8 @@ pub fn (mut si StyleInvalidator) enqueue_invalidation_plan(node &Node, reason St
 }
 
 pub fn (mut ln LayoutNode) set_needs_layout_update(reason SetNeedsLayoutReason) {
-	_ = reason
 	if ln.layout_handle != unsafe { nil } && ln.bridge_callbacks().set_needs_layout_update_callback != unsafe { nil } {
-		ln.bridge_callbacks().set_needs_layout_update_callback(ln.layout_handle, true)
+		ln.bridge_callbacks().set_needs_layout_update_callback(ln.layout_handle, true, reason == .layout_tree_update)
 	}
 	if ln.needs_layout_update_ {
 		return
@@ -5807,7 +5885,7 @@ pub fn (ln &LayoutNode) needs_layout_update() bool {
 pub fn (mut ln LayoutNode) reset_needs_layout_update() {
 	ln.needs_layout_update_ = false
 	if ln.layout_handle != unsafe { nil } && ln.bridge_callbacks().set_needs_layout_update_callback != unsafe { nil } {
-		ln.bridge_callbacks().set_needs_layout_update_callback(ln.layout_handle, false)
+		ln.bridge_callbacks().set_needs_layout_update_callback(ln.layout_handle, false, false)
 	}
 }
 
@@ -5846,4 +5924,25 @@ pub fn (ln &LayoutNode) apply_animated_style(css_computed_properties_handle void
 
 pub fn (ln &LayoutNode) paintables() []&Paintable {
 	return ln.paintables_.clone()
+}
+
+// After a successful document layout, clear both trees in host-first order.
+// Dirty descendants propagate through flat-tree parents, so even a clean
+// host may contain an unslotted light child with pending flags.
+fn (n &Node) clear_layout_tree_flags_in_subtree() {
+	if n.needs_layout_tree_update || n.child_needs_layout_tree_update
+		|| n.layout_tree_update_reasons != 0 {
+		mut node := unsafe { &Node(n) }
+		node.needs_layout_tree_update = false
+		node.child_needs_layout_tree_update = false
+		node.layout_tree_update_reasons = 0
+	}
+	if element := n.as_element() {
+		if shadow := element.shadow_root() {
+			shadow_root_as_node(shadow).clear_layout_tree_flags_in_subtree()
+		}
+	}
+	for child in n.children {
+		child.clear_layout_tree_flags_in_subtree()
+	}
 }

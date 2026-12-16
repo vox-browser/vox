@@ -311,3 +311,115 @@ fn test_deferred_native_rendering_preserves_queued_and_active_opportunities() {
 	client.did_finish_rendering_update()
 	assert !client.has_rendering_opportunity()
 }
+
+fn test_bbc_scripted_font_preparation_preserves_sync_queries_and_window_deadline() {
+	$if !macos { return }
+	for kind in ['capture', 'window', 'other'] {
+		mut app, mut fonts, mut face := initial_capture_font_fixture()
+		defer { app.document.finalize() }
+		mut document := unsafe { &dom.Document(app.document) }
+		address := if kind == 'other' { 'https://www.bbc.com.example/' } else { 'https://www.bbc.com/' }
+		document.set_url(dom.URL{value: address})
+		app.js_runtime = browserjs.Runtime.create()
+		defer { app.js_runtime.close() }
+		if kind == 'window' { app.screenshot_path = '' }
+		app.begin_frame_preparation()
+		app.prepare_initial_document_layout(320, 240 + app.chrome_height())
+		if kind == 'other' || disable_bbc_initial_font_layout {
+			assert !app.initial_layout_pending
+		} else {
+			assert app.initial_layout_pending
+			assert document.layout_root == unsafe { nil }
+			if kind == 'window' {
+				deadline := app.initial_script_layout_deadline_ns
+				assert deadline > 0
+				assert app.initial_layout_waits_for_script(deadline - 1)
+				assert !app.initial_layout_waits_for_script(deadline)
+				app.initial_script_layout_deadline_ns = 1
+			} else {
+				assert document.get_element_by_id('target')?.get_bounding_client_rect().width == 70
+				complete_initial_capture_font(mut fonts, mut face)
+			}
+		}
+		app.finish_frame_preparation()
+		assert !app.initial_layout_pending
+		assert document.layout_is_up_to_date()
+	}
+}
+
+fn test_bbc_buffered_image_replays_after_initial_font_wait_is_armed() {
+	$if !macos { return }
+	if disable_bbc_initial_font_layout || retain_initial_image_layout_order
+		|| disable_initial_image_completions { return }
+	mut app, mut fonts, mut face := initial_capture_font_fixture()
+	defer { app.document.finalize() }
+	mut document := unsafe { &dom.Document(app.document) }
+	address := 'https://www.bbc.com/'
+	document.set_url(dom.URL{value: address})
+	app.js_runtime = browserjs.Runtime.create()
+	defer { app.js_runtime.close() }
+	mut loader := new_browser_image_request_loader(document, map[string]PreloadedResource{})
+	image_url := address + 'fixture.png'
+	completed := chan bool{cap: 2}
+	loader.pending[address + '\n' + image_url] = [fn [completed] (decoded ?html.DecodedImageData) {
+		completed <- decoded == none
+	}]
+	if refill_image_queue_on_main { loader.transfers.active = 1 }
+	loader.results <- PreloadedResource{url: image_url, source_url: address, error: 'fixture failure'}
+	app.image_request_loader = loader
+	mut runtime := app.js_runtime
+	runtime.mark_document_state_dirty()
+	app.begin_frame_preparation()
+	app.prepare_initial_layout_and_images(320, 240 + app.chrome_height())
+	assert completed.len == 1
+	assert loader.pending.len == 0
+	assert !runtime.take_document_state_dirty()
+	assert app.initial_layout_pending
+	assert document.layout_root == unsafe { nil }
+	complete_initial_capture_font(mut fonts, mut face)
+	app.finish_frame_preparation()
+	assert !app.initial_layout_pending
+	assert document.layout_is_up_to_date()
+	assert completed.len == 1
+}
+
+fn test_initial_image_replay_preserves_geometry_reads_and_finishes_before_first_paint() {
+	for query in [false, true] {
+		address := dom.URL{value: 'https://github.com/fixture/project'}
+		mut document := html.parse_document_with_url('<!doctype html><div id="probe" style="width:73px"></div>', address)
+		defer { document.finalize() }
+		_ = html.WindowModel.create_top_level(document, none, 'initial-image-layout')!
+		layout.install_document_layout_hook(document)
+		mut app := BrowserApp{
+			document: document
+			ctx: &gg.Context{native_rendering: true}
+			js_runtime: browserjs.Runtime.create_with_engine(.libjs)
+		}
+		defer { app.js_runtime.close() }
+		mut runtime := app.js_runtime
+		runtime.mark_document_state_dirty()
+		mut loader := new_browser_image_request_loader(document, map[string]PreloadedResource{})
+		image_url := 'https://github.com/fixture.png'
+		if refill_image_queue_on_main { loader.transfers.active = 1 }
+		completed := chan bool{cap: 1}
+		loader.pending[address.serialize() + '\n' + image_url] = [fn [completed, query, document] (_ ?html.DecodedImageData) {
+			if query {
+				probe := document.get_element_by_id('probe') or { panic('missing probe') }
+				assert probe.get_bounding_client_rect().width == 73
+			}
+			completed <- true
+		}]
+		loader.results <- PreloadedResource{url: image_url, source_url: address.serialize(), error: 'fixture failure'}
+		app.image_request_loader = loader
+		app.prepare_initial_resource_viewport()
+		app.begin_frame_preparation()
+		app.prepare_initial_layout_and_images(320, 240 + app.chrome_height())
+		assert completed.len == 1
+		assert !runtime.take_document_state_dirty()
+		assert !app.adopting_initial_background_results
+		assert document.get_element_by_id('probe')?.get_bounding_client_rect().width == 73
+		assert document.layout_root != unsafe { nil }
+		assert !app.initial_layout_pending
+		app.finish_frame_preparation()
+	}
+}

@@ -3,6 +3,10 @@ module css
 
 import dom
 import math
+import os
+
+const trace_css_canonical = os.getenv('VOX_TRACE_CSS_CANONICAL') == '1'
+const css_alias_first = os.getenv('VOX_CSS_ALIAS_FIRST') == '1'
 
 // --- Small parser/JS/WebIDL boundary types ---
 pub struct AcceptedTypeRange {
@@ -157,7 +161,20 @@ pub fn PropertyNameAndID.from_name(name string) ?PropertyNameAndID {
 			is_custom_: true
 		}
 	}
-	canonical_name := canonical_property_name_from_metadata(to_ascii_lowercase(name))
+	lower := to_ascii_lowercase(name)
+	// The generated property index excludes legacy aliases. Only misses
+	// need to scan the alias table and resolve its target.
+	if !css_alias_first {
+		if id := property_id_from_canonical_name(lower) {
+			if trace_css_canonical { eprintln('Vox canonical CSS property: ${lower}') }
+			return PropertyNameAndID{
+				name_: lower
+				id_:   id
+			}
+		}
+	}
+	canonical_name := canonical_property_name_from_metadata(lower)
+	if !css_alias_first && canonical_name == lower { return none }
 	property_id := property_id_from_canonical_name(canonical_name) or { return none }
 	return PropertyNameAndID{
 		name_: canonical_name

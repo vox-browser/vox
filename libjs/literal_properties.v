@@ -3,6 +3,7 @@ module libjs
 import os
 
 const fast_literal_data_definitions = os.getenv('VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS') != '0'
+const reserved_literal_properties = os.getenv('VOX_LIBJS_RESERVED_LITERAL_PROPERTIES') != '0'
 const direct_literal_allocations = os.getenv('VOX_LIBJS_DIRECT_LITERAL_ALLOCATIONS') != '0'
 const direct_function_allocations = os.getenv('VOX_LIBJS_DIRECT_FUNCTION_ALLOCATIONS') != '0'
 const direct_literal_definitions = os.getenv('VOX_LIBJS_DIRECT_LITERAL_DEFINITIONS') != '0'
@@ -93,8 +94,39 @@ fn (mut vm VM) define_literal_operand(instruction &Instruction, base Value, key 
 		}
 		return
 	}
-	define_literal_property(mut vm, mut object, vm.operand_property_key(instruction.rhs, key)!,
-		value, instruction.annex_b)!
+	name := vm.operand_property_key(instruction.rhs, key)!
+	if reserved_literal_properties && append_reserved && instruction.annex_b
+		&& object.append_reserved_literal_property(name, value) {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.reserved_literal_properties++ }
+		}
+		return
+	}
+	define_literal_property(mut vm, mut object, name, value, instruction.annex_b)!
+}
+
+// The emitter proved this key is fresh. Use the ordinary shape transition
+// for attribute, ownership and key checks before publishing the packed value.
+fn (mut object Object) append_reserved_literal_property(key PropertyName, value Value) bool {
+	index := object.properties.len
+	shape := object.property_shape
+	if index >= object.properties.cap || shape == unsafe { nil } || shape.dense_array
+		|| !object.extensible || object.array_object != none || object.slots.indexed_properties != none
+		|| voidptr(object.exotic_slots) != voidptr(empty_exotic_object_slots) || value.is_accessor() {
+		return false
+	}
+	next := shape.transition(index, PropertyMetadata{
+		key: key
+		attributes: attribute_writable | attribute_enumerable | attribute_configurable
+	}) or {
+		// As in append_own_property, a rejected transition ends packed storage.
+		object.use_dictionary_properties(index + 1)
+		return false
+	}
+	unsafe { (&Value(object.properties.data))[index] = value }
+	object.properties.len++
+	object.property_shape = next
+	return true
 }
 
 // Capacity came from new_array. The implicit descriptors for every packed

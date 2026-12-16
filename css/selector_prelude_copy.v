@@ -4,20 +4,30 @@ import os
 
 const disable_direct_selector_prelude = os.getenv('VOX_DISABLE_DIRECT_SELECTOR_PRELUDE') != ''
 
-// Measures, then fills, one selector's serialized source.
+const measure_selector_prelude_first = os.getenv('VOX_MEASURE_SELECTOR_PRELUDE_FIRST') == '1'
+const trace_selector_prelude_writes = os.getenv('VOX_TRACE_SELECTOR_PRELUDE_WRITES') == '1'
+
 struct SelectorPreludeOutput {
+	capacity int
 mut:
-	counting bool = true
+	validate bool = true
 	length   int
 	bytes    &u8 = unsafe { nil }
 }
 
+// Reserve one byte for the terminator. Saturation makes all subsequent
+// writes no-ops, including closing punctuation in nested functions.
+@[inline]
 fn (mut output SelectorPreludeOutput) put(text string) {
-	if output.counting {
+	if text.len == 0 { return }
+	if measure_selector_prelude_first && output.validate {
 		output.length += text.len
 		return
 	}
-	if text.len == 0 { return }
+	if !measure_selector_prelude_first && text.len >= output.capacity - output.length {
+		output.length = output.capacity
+		return
+	}
 	unsafe { C.memcpy(output.bytes + output.length, text.str, uint(text.len)) }
 	output.length += text.len
 }
@@ -54,8 +64,7 @@ fn selector_prelude_name_verbatim(value string, source string, prefix int, suffi
 // Each accepted token serializes, exactly as parser_selector_prelude_to_string
 // does, as text it already owns or a constant. Anything else (an escaped
 // identifier that needs escaping again, a string that needs escaping, a number
-// without its source spelling) returns false in the counting walk, which
-// checks each piece once; the copy walk only writes them.
+// without its source spelling) falls back to the general serializer.
 fn selector_prelude_pieces(component &ComponentValue, mut output SelectorPreludeOutput) bool {
 	if component.value is &Token {
 		token := component.value
@@ -65,14 +74,14 @@ fn selector_prelude_pieces(component &ComponentValue, mut output SelectorPrelude
 				output.put(token.original_source_text_)
 			}
 			.ident {
-				if output.counting
+				if output.validate
 					&& !selector_prelude_name_verbatim(token.value, token.original_source_text_, 0, 0) {
 					return false
 				}
 				output.put(token.value)
 			}
 			.function {
-				if output.counting
+				if output.validate
 					&& !selector_prelude_name_verbatim(token.value, token.original_source_text_, 0, 1) {
 					return false
 				}
@@ -80,7 +89,7 @@ fn selector_prelude_pieces(component &ComponentValue, mut output SelectorPrelude
 				output.put('(')
 			}
 			.hash {
-				if output.counting && token.hash_type_ == .id
+				if output.validate && token.hash_type_ == .id
 					&& !selector_prelude_name_verbatim(token.value, token.original_source_text_, 1, 0) {
 					return false
 				}
@@ -88,14 +97,14 @@ fn selector_prelude_pieces(component &ComponentValue, mut output SelectorPrelude
 				output.put(token.value)
 			}
 			.string {
-				if output.counting && !selector_prelude_string_verbatim(token.value) { return false }
+				if output.validate && !selector_prelude_string_verbatim(token.value) { return false }
 				output.put('"')
 				output.put(token.value)
 				output.put('"')
 			}
 			.delim {
 				// trim_space() treats a vertical tab as whitespace; CSS does not.
-				if output.counting
+				if output.validate
 					&& (token.value.len != 1 || token.value[0] < 0x20 || token.value[0] >= 0x7f) {
 					return false
 				}
@@ -121,7 +130,7 @@ fn selector_prelude_pieces(component &ComponentValue, mut output SelectorPrelude
 		return true
 	} else if component.value is &Function {
 		function := component.value
-		if output.counting && !selector_prelude_name_verbatim(function.name,
+		if output.validate && !selector_prelude_name_verbatim(function.name,
 			function.name_token.original_source_text_, 0, 1) {
 			return false
 		}
@@ -138,8 +147,8 @@ fn selector_prelude_pieces(component &ComponentValue, mut output SelectorPrelude
 
 // Most selector preludes contain only plain identifiers, punctuation and
 // numbers with their source spelling. Their trimmed serialization is the
-// concatenation of strings the tokens already own. Measure it before writing
-// to the caller's bounded buffer. The result borrows that buffer.
+// concatenation of strings the tokens already own. The result borrows the
+// caller's buffer. On failure the caller discards any partial output.
 @[unsafe]
 fn direct_selector_prelude_text(values []ComponentValue, buffer &u8, capacity int) ?string {
 	if disable_direct_selector_prelude { return none }
@@ -147,17 +156,20 @@ fn direct_selector_prelude_text(values []ComponentValue, buffer &u8, capacity in
 	mut end := values.len
 	for start < end && selector_prelude_trimmed(unsafe { &values[start] }) { start++ }
 	for end > start && selector_prelude_trimmed(unsafe { &values[end - 1] }) { end-- }
-	mut output := SelectorPreludeOutput{}
+	mut output := SelectorPreludeOutput{capacity: capacity, bytes: buffer}
 	for index in start .. end {
-		if !selector_prelude_pieces(unsafe { &values[index] }, mut output) { return none }
+		if !selector_prelude_pieces(unsafe { &values[index] }, mut output)
+			|| output.length >= capacity { return none }
 	}
 	if output.length == 0 { return '' }
-	if output.length >= capacity { return none }
-	output.bytes = buffer
-	output.counting = false
-	output.length = 0
-	for index in start .. end {
-		selector_prelude_pieces(unsafe { &values[index] }, mut output)
+	if measure_selector_prelude_first {
+		output.validate = false
+		output.length = 0
+		for index in start .. end {
+			selector_prelude_pieces(unsafe { &values[index] }, mut output)
+		}
+	} else if trace_selector_prelude_writes {
+		eprintln('Vox selector: single pass')
 	}
 	unsafe { buffer[output.length] = 0 }
 	text := unsafe { buffer.vstring_with_len(output.length) }

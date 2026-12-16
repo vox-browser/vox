@@ -549,3 +549,79 @@ fn test_instruction_budget_aborts_a_loop_and_restores_block_environment() {
 	assert vm.running_execution_context() == base
 	assert vm.run_executable_depth() == 0
 }
+
+fn test_strict_equality_branch_preserves_budget_target_operand_and_resume() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	result := Operand.register(5)
+	for op in [OpCode.strict_equals, .strict_inequals] {
+		for jump in [OpCode.jump_if_true, .jump_if_false] {
+			for same_slot in [false, true] {
+				executable := &Executable{
+					registers_and_locals_count: 6
+					constants: [Value.from_i32(7), Value.from_bool(op != .strict_equals)]
+					instructions: [
+						Instruction{op: op, lhs: Operand.constant(0), rhs: Operand.constant(0), dst: result}
+						Instruction{op: jump, lhs: if same_slot { result } else { Operand.constant(1) }, target: 3}
+						Instruction{op: .end, lhs: Operand.constant(0)}
+						Instruction{op: .end, lhs: result}
+					]
+					bytecode_length: 4
+				}
+				condition := op == .strict_equals
+				taken := (condition == same_slot) == (jump == .jump_if_true)
+				for budget in [u64(1), 2] {
+					mut frame := bytecode_frame(mut vm, executable, [])
+					if _ := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: budget}) {
+						assert false
+					} else {
+						assert is_throw_completion(err)
+					}
+					assert frame.values[5].as_bool() == condition
+					assert frame.program_counter == if budget == 1 { u32(1) } else if taken { u32(3) } else { u32(2) }
+				}
+				mut frame := bytecode_frame(mut vm, executable, [])
+				value := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 3})!
+				assert value.is_boolean() == taken
+				if taken { assert value.as_bool() == condition }
+				if same_slot {
+					mut resumed := bytecode_frame(mut vm, executable, [])
+					resumed.values[5] = Value.from_bool(!condition)
+					vm.push_execution_context_checked(mut resumed)!
+					defer { vm.pop_execution_context() }
+					answer := vm.run_executable(mut resumed, executable, 1, ExecutionLimits{max_instructions: 2})!
+					assert answer.is_boolean() == !taken
+				}
+			}
+		}
+	}
+	stats := vm.diagnose_native_code(false)!
+	assert stats.interpreted_equality_branches == if inline_interpreter_dispatch && !separate_equality_branch { u64(8) } else { u64(0) }
+}
+
+fn test_dispatch_activity_follows_diagnostics_between_frames() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	result := Operand.register(5)
+	executable := &Executable{
+		registers_and_locals_count: 6
+		constants: [Value.from_i32(7)]
+		instructions: [
+			Instruction{op: .strict_equals, lhs: Operand.constant(0), rhs: Operand.constant(0), dst: result}
+			Instruction{op: .end, lhs: result}
+		]
+		bytecode_length: 2
+	}
+	for enabled in [true, false, true] {
+		vm.diagnose_native_code(enabled)!
+		mut frame := bytecode_frame(mut vm, executable, [])
+		value := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 2})!
+		assert value.is_boolean() && value.as_bool()
+		stats := vm.diagnose_native_code(false)!
+		expected := enabled && inline_interpreter_dispatch && inline_tagged_strict_equality
+		assert stats.interpreted_tagged_strict_equality_steps == if expected { u64(1) } else { u64(0) }
+	}
+}

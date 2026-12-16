@@ -212,28 +212,10 @@ pub struct ImageBox {
 mut:
 	svg_image_document_       ?&dom.Document
 	source_                   string
+	attribute_selection_      LayoutImageSelection
 	uses_content_replacement_ bool
 	// Resolution of the image-set() candidate that selected source_.
 	source_resolution_ f64 = 1.0
-}
-
-fn image_source_selected_from_attributes(element &dom.Element) string {
-	mut source := element.get_attribute_value('src')
-	srcset := element.get_attribute_value('srcset')
-	if srcset.len == 0 {
-		return source
-	}
-	sizes := element.get_attribute_value('sizes').trim_space().to_lower()
-	source_size := if sizes.ends_with('px') {
-		sizes[..sizes.len - 2].f64()
-	} else {
-		100.0
-	}
-	source_set := html.create_source_set(source, srcset, source_size)
-	if !source_set.is_empty() {
-		source = source_set.select_an_image_source(html.display_device_pixel_ratio()).source.url
-	}
-	return source
 }
 
 fn available_html_image_natural_size(element &dom.Element) ?css.SizeWithAspectRatio {
@@ -322,7 +304,7 @@ pub fn ImageBox.new(document &dom.Document, element &dom.Element, computed_value
 		ReplacedBox: replaced_box_base(document, element, computed_values)
 	}
 	box.is_image_box_ = true
-	source := image_source_for_layout(element)
+	source := box.select_layout_source(element)
 	box.source_ = source
 	if intrinsic_size := available_html_image_natural_size(element) {
 		box.natural_size_ = intrinsic_size
@@ -1002,7 +984,7 @@ pub fn (mut box ImageBox) reset_for_relayout() {
 					source = model.data()
 					provider_natural_size = available_object_image_natural_size(element)
 				} else {
-					source = image_source_for_layout(element)
+					source = box.select_layout_source(element)
 					provider_natural_size = available_html_image_natural_size(element)
 				}
 			}

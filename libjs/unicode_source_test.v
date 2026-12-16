@@ -110,3 +110,15 @@ fn test_literals_own_their_decoded_utf16() {
 	assert invalid_data.raw_strings[0].str() == r'bad\u{no}'
 	assert invalid_data.expressions[0].kind.tag == .null_literal
 }
+
+fn test_utf16_string_owns_only_the_decoded_prefix() {
+	for input in ['', 'a', '12345678', '123456789', 'a\x00b', 'α𐐀漢é',
+		'x'.repeat(255) + '𐐀' + 'abc'.repeat(100), 'abcdefgh\xff', '\xe2\x82',
+		'\xed\xa0\x80', '\xf4\x90\x80\x80'] {
+		mut bytes := input.bytes()
+		decoded := utf16_string(unsafe { bytes.bytestr() })
+		for mut b in bytes { b = 0 }
+		assert decoded.code_units() == utf16_from_runes(input)
+		assert decoded.code_units() == utf16(input)
+	}
+}

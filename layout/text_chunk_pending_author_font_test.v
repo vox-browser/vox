@@ -83,3 +83,39 @@ fn test_system_fallback_does_not_start_an_author_face_outside_its_unicode_range(
 	assert face.status() == .unloaded
 	assert face.font_download_timer_start_ns_ == none
 }
+
+fn test_ascii_chunk_font_slots_recheck_pending_faces_and_reset_on_replacement() {
+	$if !darwin { return }
+	mut document, mut iterator := pending_glyph_iterator()
+	defer { document.finalize() }
+	iterator.memoize_ascii_fonts_ = true
+	font := iterator.font_cascade_list.fonts[0].font
+	mut loaded := css.FontCascadeList.create()
+	loaded.add(font, [])
+	iterator.install_font_cascade(loaded)
+	assert !iterator.font_for_code_point(`A`).is_invisible
+	assert iterator.ascii_font_slots_[`A`] == 1
+
+	mut face := css.FontFaceObject.construct_impl('PendingLetter', css.FontFaceSource.from_string('url(waiting.woff)'),
+		css.FontFaceDescriptors{display: 'block', unicode_range: 'U+0041'})
+	face.status_ = .loading
+	face.set_font_display_time_for_testing(0)
+	mut pending := css.FontCascadeList.create()
+	pending.add_pending_face(face)
+	pending.add(font, [])
+	iterator.install_font_cascade(pending)
+	assert iterator.ascii_font_slots_[`A`] == 0
+	assert iterator.font_for_code_point(`A`).is_invisible
+	face.set_font_display_time_for_testing(3000)
+	assert !iterator.font_for_code_point(`A`).is_invisible
+	assert iterator.ascii_font_slots_[`A`] == 1
+
+	// A pending face after a matching face cannot hide its ink.
+	mut later := css.FontCascadeList.create()
+	later.add(font, [])
+	face.set_font_display_time_for_testing(0)
+	later.add_pending_face(face)
+	iterator.install_font_cascade(later)
+	assert !iterator.font_for_code_point(`A`).is_invisible
+	assert !iterator.font_for_code_point(`A`).is_invisible
+}

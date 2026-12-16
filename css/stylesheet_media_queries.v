@@ -11,9 +11,11 @@ fn (mut parser RuleSelectorParser) media_list_for_rule(prelude []ComponentValue)
 	// Transient whole-sheet conversion publishes all of its rules to one owner.
 	// CSSOM and other single-rule parsers keep the ordinary path.
 	if disable_stylesheet_media_query_reuse || !parser.component_input_transient {
-		mut list := MediaList.create_empty()
-		list.set_media_text(parser_component_values_to_string(prelude))
-		return list
+		// A fresh list has no existing match state or owner to invalidate.
+		// Publishing the rule through CSSOM advances the structural generation.
+		text := parser_component_values_to_string(prelude)
+		if text.trim_space() == '' { return MediaList.create_empty() }
+		return MediaList.create(media_query_entries_from_queries(parse_css_media_query_list_value_logic(text)))
 	}
 
 	scratch := platform.begin_thread_scratch('stylesheet media query text')

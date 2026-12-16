@@ -14,6 +14,7 @@ import performancetimeline
 import platform
 import indexeddb
 import math
+import os
 import serviceworker
 import storageapi
 import resourcetiming
@@ -21,6 +22,10 @@ import trustedtypes
 import webcrypto
 import webidl
 import contentsecuritypolicy
+
+const trace_timer_records = os.getenv('VOX_TRACE_TIMER_RECORDS') == '1'
+const separate_timer_callbacks = os.getenv('VOX_SEPARATE_TIMER_CALLBACKS') == '1'
+const trace_timer_callbacks = os.getenv('VOX_TRACE_TIMER_CALLBACKS') == '1'
 
 pub type TimerScriptEvaluator = fn (string) !
 
@@ -54,15 +59,13 @@ pub enum TimerThrottlingClass {
 	chained
 }
 
+// The clock callback retains the task steps, including the handler and
+// arguments. The map only needs scheduling state until the task runs.
 struct GlobalScopeTimer {
 mut:
-	id               i32
-	handler          TimerHandler
 	timeout_ms       i64
 	deadline_ms      f64
 	due_time_ms      f64
-	arguments        []dom.JSValue
-	repeat           bool
 	nesting_level    u32
 	throttling_class TimerThrottlingClass = .delayed
 	clock_           ?&Timer
@@ -442,6 +445,14 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) run_timer_initialization_steps(han
 		// The handle remains in the map after clock firing until the queued task
 		// completes; clearTimeout cancels even a task already queued.
 		if id !in owner.active_timers_ { return }
+		// Enter the current realm only after checking for cancellation.
+		mut context := unsafe { &TemporaryExecutionContext(nil) }
+		if !separate_timer_callbacks {
+			if mut realm := owner.error_reporting_realm_ {
+				context = TemporaryExecutionContext.create(mut realm, .yes)
+			}
+		}
+		defer { if context != unsafe { nil } { context.close() } }
 		if callback := handler.callback_record {
 			mut values := []webidl.Value{cap: arguments.len}
 			for argument in arguments {
@@ -473,44 +484,54 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) run_timer_initialization_steps(han
 			owner.remove_timer(id)
 		}
 	}
-	completion := fn [owner_handle, task_steps, nesting_level, id] () {
-		mut owner := unsafe { &WindowOrWorkerGlobalScopeMixin(owner_handle) }
-		mut timer := owner.active_timers_[id] or { return }
-		// The native repeating clock keeps its schedule when the interval is
-		// unchanged. Its next tick can precede the deadline recomputed after
-		// the previous task; only a pending/running firing should suppress it.
-		// Platform timer generations already reject deferred stale registrations.
-		if timer.firing_queued {
-			return
-		}
-		timer.firing_queued = true
-		owner.active_timers_[id] = timer
-		mut document := ?&dom.Document(none)
-		if window := owner.associated_window_ { document = window.associated_document() }
-		mut queued_task := Task.create(.timer_task, document, fn [owner_handle, task_steps, id] () {
+	// A task callback is already a complete HTML turn. Pass it straight
+	// through the clock instead of wrapping it at registration and delivery.
+	if separate_timer_callbacks {
+		completion := fn [owner_handle, task_steps, nesting_level, id] () {
 			mut owner := unsafe { &WindowOrWorkerGlobalScopeMixin(owner_handle) }
-			if id !in owner.active_timers_ { return }
-			// Keep the firing coalesced across nested event-loop work in the
-			// callback. Completion removes the timer or rearms it with a fresh flag.
-			if mut realm := owner.error_reporting_realm_ {
+			owner.queue_timer_firing(id, nesting_level, task_steps)
+		}
+		scope.arm_timeout(normalized_timeout, completion, id, repeat, throttling_class, nesting_level)
+	} else {
+		scope.arm_timeout(normalized_timeout, task_steps, id, repeat, throttling_class, nesting_level)
+	}
+	return id
+}
+
+fn (mut owner WindowOrWorkerGlobalScopeMixin) queue_timer_firing(id i32, nesting_level u32, task_steps fn ()) {
+	mut timer := owner.active_timers_[id] or { return }
+	// The native repeating clock keeps its schedule when the interval is
+	// unchanged. Its next tick can precede the deadline recomputed after
+	// the previous task; only a pending/running firing should suppress it.
+	// Platform timer generations already reject deferred stale registrations.
+	if timer.firing_queued {
+		return
+	}
+	timer.firing_queued = true
+	owner.active_timers_[id] = timer
+	mut document := ?&dom.Document(none)
+	if window := owner.associated_window_ { document = window.associated_document() }
+	mut steps := task_steps
+	if separate_timer_callbacks {
+		owner_handle := voidptr(&owner)
+		steps = fn [owner_handle, id, task_steps] () {
+			mut target := unsafe { &WindowOrWorkerGlobalScopeMixin(owner_handle) }
+			if id !in target.active_timers_ { return }
+			if mut realm := target.error_reporting_realm_ {
 				mut context := TemporaryExecutionContext.create(mut realm, .yes)
 				defer { context.close() }
 				task_steps()
 			} else {
 				task_steps()
 			}
-		})
-		queued_task.set_timer_nesting_level(nesting_level)
-		mut queue := owner.responsible_event_loop().task_queue()
-		queue.add(queued_task)
+		}
+	} else if trace_timer_callbacks {
+		eprintln('Vox queued direct timer callback')
 	}
-	scope.arm_timeout(normalized_timeout, completion, id, repeat, throttling_class)
-	mut timer := scope.active_timers_[id] or { panic('missing initialized timer') }
-	timer.handler = handler
-	timer.arguments = arguments.clone()
-	timer.nesting_level = nesting_level
-	scope.active_timers_[id] = timer
-	return id
+	mut queued_task := Task.create(.timer_task, document, steps)
+	queued_task.set_timer_nesting_level(nesting_level)
+	mut queue := owner.responsible_event_loop().task_queue()
+	queue.add(queued_task)
 }
 
 pub fn (mut scope WindowOrWorkerGlobalScopeMixin) set_timeout(handler TimerHandler, timeout i32, arguments []dom.JSValue) i32 {
@@ -978,7 +999,7 @@ pub fn (mut scope WindowOrWorkerGlobalScopeMixin) run_steps_after_a_timeout(time
 		owner.remove_timer(id)
 		completion_step()
 	}
-	scope.arm_timeout(timeout, remove_timer_and_complete, id, false, .chained)
+	scope.arm_timeout(timeout, remove_timer_and_complete, id, false, .chained, none)
 	return id
 }
 
@@ -988,7 +1009,7 @@ pub fn (mut scope WindowOrWorkerGlobalScopeMixin) run_steps_after_a_timeout_impl
 		scope.next_timer_id_++
 		new_id
 	}
-	scope.arm_timeout(timeout, completion_step, id, repeat, .chained)
+	scope.arm_timeout(timeout, completion_step, id, repeat, .chained, none)
 	return id
 }
 
@@ -998,7 +1019,7 @@ fn timer_delay_from(milliseconds f64) i32 {
 	return i32(math.ceil(milliseconds))
 }
 
-fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completion_step fn (), id i32, repeat bool, throttling_class TimerThrottlingClass) {
+fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completion_step fn (), id i32, repeat bool, throttling_class TimerThrottlingClass, task_nesting ?u32) {
 	if window := scope.associated_window_ {
 		if window.associated_document().has_been_destroyed() { return }
 	}
@@ -1007,11 +1028,17 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completio
 	deadline_ms := now_ms + f64(normalized_timeout)
 	due_time_ms := scope.timer_due_time(throttling_class, deadline_ms, now_ms)
 	owner_handle := voidptr(&scope)
-	completion := fn [owner_handle, throttling_class, completion_step] () {
+	completion := fn [owner_handle, throttling_class, completion_step, task_nesting, id] () {
 		mut owner := unsafe { &WindowOrWorkerGlobalScopeMixin(owner_handle) }
 		if owner.timers_frozen_ { return }
 		if throttling_class == .chained && owner.timers_are_throttled() {
 			owner.last_chained_timer_wake_up_ms_ = owner.timer_now_ms()
+		}
+		if !separate_timer_callbacks {
+			if nesting := task_nesting {
+				owner.queue_timer_firing(id, nesting, completion_step)
+				return
+			}
 		}
 		completion_step()
 	}
@@ -1023,6 +1050,7 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completio
 			TimerRepeating.no
 		}, throttling_class, deadline_ms)
 	}
+	if task_nesting != none && !repeat { clock.timer_.enable_task_deadline_queue() }
 	clock.set_callback(completion)
 	clock.set_throttling_class(throttling_class)
 	clock.set_deadline(deadline_ms)
@@ -1033,12 +1061,14 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completio
 			clock.set_interval(i32(normalized_timeout))
 		}
 	}
+	if trace_timer_records && task_nesting != none {
+		eprintln('Vox HTML timer record bytes=${sizeof(GlobalScopeTimer)}')
+	}
 	scope.active_timers_[id] = GlobalScopeTimer{
-		id:               id
+		nesting_level:    task_nesting or { 0 }
 		timeout_ms:       normalized_timeout
 		deadline_ms:      deadline_ms
 		due_time_ms:      due_time_ms
-		repeat:           repeat
 		throttling_class: throttling_class
 		clock_:           clock
 		frozen_remaining_ms: if scope.timers_frozen_ { ?f64(due_time_ms - now_ms) } else { none }

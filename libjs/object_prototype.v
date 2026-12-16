@@ -21,7 +21,7 @@ pub fn (prototype &ObjectPrototype) initialize(mut vm VM, realm &Realm, primitiv
 		'__lookupGetter__', '__lookupSetter__']
 	lengths := [1, 0, 0, 0, 1, 1, 2, 2, 1, 1]
 	for index, name in names {
-		function := NativeFunction.create(mut vm, realm, realm.function_prototype,
+		mut function := NativeFunction.create(mut vm, realm, realm.function_prototype,
 			fn [name, primitives] (mut vm VM) !Value {
 				return match name {
 					'hasOwnProperty' { object_prototype_has_own_property(mut vm, primitives)! }
@@ -36,6 +36,7 @@ pub fn (prototype &ObjectPrototype) initialize(mut vm VM, realm &Realm, primitiv
 					else { object_prototype_lookup_setter(mut vm, primitives)! }
 				}
 			}, lengths[index], PropertyName.from_str(name), none)
+		function.intrinsic_has_own_property = name == 'hasOwnProperty'
 		object.define_direct_property(PropertyName.from_str(name), Value.from_object(function.object),
 			attribute_writable | attribute_configurable)
 	}

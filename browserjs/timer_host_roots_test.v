@@ -87,3 +87,137 @@ globalThis.intervalRootTimer=setInterval(function(payload){
 	assert scope.reported_errors().len == 0
 	assert runtime.evaluate_host('intervalRootCalls')! == '32'
 }
+
+fn test_timer_empty_arguments_preserve_receiver_and_explicit_nullish_arguments() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	baseline := runtime.protected_values_.len
+	runtime.evaluate_host(r'
+globalThis.timerArgumentsSeen = [];
+function recordTimerArguments() {
+  timerArgumentsSeen.push([this === globalThis, arguments.length, arguments[0] === null, arguments[0] === undefined].join("/"));
+}
+setTimeout(recordTimerArguments);
+globalThis.intervalHandle = setInterval(function() {
+  clearInterval(intervalHandle);
+  recordTimerArguments.call(this);
+}, 60000);
+setTimeout(recordTimerArguments, 60000, null);
+setTimeout(recordTimerArguments, 60000, undefined);
+')!
+	scope.run_all_timers()
+	assert runtime.evaluate_host('timerArgumentsSeen.sort().join(",")')! == 'true/0/false/true,true/0/false/true,true/1/false/true,true/1/true/false'
+	assert runtime.protected_values_.len == baseline
+	assert host.ids.len == 0
+}
+
+fn test_timer_empty_arguments_preserve_repeat_flag_and_explicit_undefined() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	baseline := runtime.protected_values_.len
+	runtime.evaluate_host(r'
+globalThis.timerCalls = {once:0,repeat:0,explicit:0};
+setTimeout(function(){ if(arguments.length===0) timerCalls.once++ },60000);
+const repeating = setInterval(function(){
+  if(arguments.length===0) timerCalls.repeat++;
+  if(timerCalls.repeat===2) clearInterval(repeating);
+},60000);
+setTimeout(function(arg){ if(arguments.length===1 && arg===undefined) timerCalls.explicit++ },60000,undefined);
+')!
+	now := highresolutiontime.unsafe_shared_current_time()
+	scope.process_timers(now + 60001)
+	assert runtime.evaluate_host('JSON.stringify(timerCalls)')! == '{"once":1,"repeat":1,"explicit":1}'
+	assert scope.active_timer_count() == 1
+	scope.process_timers(now + 120002)
+	assert runtime.evaluate_host('timerCalls.repeat')! == '2'
+	assert scope.active_timer_count() == 0 && host.ids.len == 0
+	assert runtime.protected_values_.len == baseline
+	assert scope.reported_errors().len == 0
+}
+
+fn test_timer_delay_and_cancel_id_coerce_once_and_wrap_as_signed_longs() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	runtime.evaluate_host(r'
+globalThis.conversions = [];
+const id = setTimeout(() => conversions.push("ran"), {
+  valueOf() { conversions.push("delay"); return 60000.75 }
+});
+clearTimeout({valueOf() { conversions.push("id"); return id + 0.75 }});
+const second = setInterval(() => conversions.push("ran"), 4295027296);
+clearInterval(second + 4294967296);
+')!
+	assert scope.active_timer_count() == 0 && host.ids.len == 0
+	assert runtime.evaluate_host('conversions.join(",")')! == 'delay,id'
+}
+
+fn test_timer_reentrant_registration_and_duplicate_callback_roots() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	baseline := runtime.protected_values_.len
+	runtime.evaluate_host(r'
+globalThis.timerLog = [];
+function outer(a, b) {
+  if (a !== outer || b !== outer) throw "lost callback identity";
+  timerLog.push("outer");
+  setTimeout(function(){timerLog.push("inner")}, 60000);
+}
+setTimeout(outer, 60000, outer, outer);
+globalThis.drop = setTimeout(outer, 60000);
+')!
+	assert runtime.protected_values_.len == baseline + 4
+	runtime.evaluate_host('clearTimeout(drop)')!
+	assert runtime.protected_values_.len == baseline + 3
+	gc_collect()
+	// Use finite turns so the nested timer has a later, reachable deadline.
+	now := highresolutiontime.unsafe_shared_current_time()
+	scope.process_timers(now + 60001)
+	assert runtime.evaluate_host('timerLog.join(",")')! == 'outer'
+	assert runtime.protected_values_.len == baseline + 1
+	scope.process_timers(now + 120002)
+	assert runtime.evaluate_host('timerLog.join(",")')! == 'outer,inner'
+	assert scope.reported_errors().len == 0
+	assert host.ids.len == 0
+	assert runtime.protected_values_.len == baseline
+}
+
+fn test_timer_cross_cancellation_and_reentrant_delay_keep_their_operations() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	host := timer_roots_host(mut runtime)
+	mut scope := unsafe { &html.WindowOrWorkerGlobalScopeMixin(host.scope) }
+	baseline := runtime.protected_values_.len
+	runtime.evaluate_host(r'
+globalThis.timerLog = [];
+clearInterval(setTimeout(() => timerLog.push("unexpected timeout"), 60000));
+clearTimeout(setInterval(() => timerLog.push("unexpected interval"), 60000));
+setTimeout(function(arg) { timerLog.push(arg) }, {
+  valueOf() {
+    const id = setInterval(function(a,b) {
+      clearTimeout(id);
+      timerLog.push(a + b);
+    }, 60000, "in", "ner");
+    return 60000;
+  }
+}, "outer");
+')!
+	assert scope.active_timer_count() == 2
+	scope.process_timers(highresolutiontime.unsafe_shared_current_time() + 60001)
+	assert runtime.evaluate_host('timerLog.sort().join(",")')! == 'inner,outer'
+	assert scope.active_timer_count() == 0 && host.ids.len == 0
+	assert runtime.protected_values_.len == baseline
+	assert scope.reported_errors().len == 0
+}

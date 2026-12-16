@@ -78,3 +78,45 @@ fn test_stylesheet_component_spelling_outlives_released_tokenizer_storage() {
 	assert stream.dump_string().trim_space() == 'a{content:"β😀";--x:f([tail])}'
 	assert stream.values.any(it.is_ident('a'))
 }
+
+fn test_cssom_rule_stream_matches_decoded_tokens_and_rule_conversion() {
+	params := ParsingParams{declared_namespaces: {'s': true}}
+	surrogate := [u8(0xed), 0xa0, 0x80].bytestr()
+	for text in ['', '\ufeffa{color:red}', '.x{content:"' + surrogate + '"}',
+		'/*before*/\r\ns|a { --X: f(a,[b],{c}); content:"雪😀" }',
+		'@media (width > 1px){.box{width:calc(2px + 1%)}}', '.a{color:red}.b{}',
+		'a{--x:f([', 'a{content:"unterminated', '&:hover { color: blue }',
+		'.x{' + 'color:red;'.repeat(100) + '}'] {
+		expected := RuleSelectorParser.create_decoded(params, text)
+		actual := RuleSelectorParser.for_cssom_rule(params, text)
+		assert expected.tokens.len > 0
+		assert (actual.tokens.len > 0) == retain_cssom_rule_tokens
+		assert actual.token_stream.values.len == expected.token_stream.values.len
+		for i, value in expected.token_stream.values {
+			assert_stylesheet_components_equal(value, actual.token_stream.values[i])
+		}
+		for nested in [ParserNested.no, .yes] {
+			mut reference := RuleSelectorParser.create_decoded(params, text)
+			want := reference.parse_as_css_rule_with_nesting(nested)
+			got := parse_css_rule_with_params_and_nesting(params, text, nested)
+			if rule := want {
+				result := got or { panic('missing rule') }
+				assert result.css_text() == rule.css_text()
+			} else {
+				assert got == none
+			}
+		}
+	}
+}
+
+fn test_streamed_top_level_components_across_initial_capacity() {
+	for text in ['', '/**/', 'a', '.a{}', '.a {}', '.a,.b:hover{color:red}',
+		'a{b:f([x])}'.repeat(128), '.a{b:f([x'] {
+		reference := ParserTokenStream.from_tokens(Tokenizer.tokenize_decoded(text))
+		stream := ParserTokenStream.from_filtered_source(text, false)
+		assert stream.values.len == reference.values.len
+		for i, value in reference.values {
+			assert_stylesheet_components_equal(value, stream.values[i])
+		}
+	}
+}

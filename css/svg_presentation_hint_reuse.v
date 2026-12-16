@@ -14,12 +14,26 @@ import os
 // values every matching element shares are, and live as long as the styles
 // they appear in. Outside a style batch every call parses.
 const disable_svg_presentation_hint_reuse = os.getenv('VOX_DISABLE_SVG_PRESENTATION_HINT_REUSE') != ''
+const format_svg_hint_keys = os.getenv('VOX_FORMAT_SVG_HINT_KEYS') == '1'
+const trace_svg_hint_keys = os.getenv('VOX_TRACE_SVG_HINT_KEYS') == '1'
 const svg_presentation_hint_reuse_limit = 4096
+
+@[heap]
+struct SvgHintValues {
+mut:
+	entries map[string]&dom.StyleValue
+}
 
 @[heap]
 struct SvgPresentationHintCache {
 mut:
-	entries map[string]&dom.StyleValue
+	formatted map[string]&dom.StyleValue
+	groups map[int]&SvgHintValues
+	count int
+}
+
+fn svg_hint_group(property_id PropertyID, quirks bool) int {
+	return int(property_id) * 2 + int(quirks)
 }
 
 fn svg_presentation_hint_value(computer &StyleComputer, element &dom.Element, property_id PropertyID, source string) ?&dom.StyleValue {
@@ -28,11 +42,23 @@ fn svg_presentation_hint_value(computer &StyleComputer, element &dom.Element, pr
 		value := parse_svg_presentation_attribute_value(element.document(), property_id, source)?
 		return dom_style_value_from_value_logic(value)
 	}
-	quirks := if element.document().in_quirks_mode() { 'q' } else { 's' }
-	key := '${quirks}${int(property_id)}|${source}'
+	// Property and document mode select the table. The string map owns
+	// inserted keys, so a hit can use even a transient source directly.
+	quirks := element.document().in_quirks_mode()
+	group := svg_hint_group(property_id, quirks)
+	mut key := ''
+	if format_svg_hint_keys {
+		mode := if quirks { 'q' } else { 's' }
+		key = '${mode}${int(property_id)}|${source}'
+	}
 	if computer.svg_presentation_hints_ != unsafe { nil } {
-		if cached := computer.svg_presentation_hints_.entries[key] {
-			return cached
+		if format_svg_hint_keys {
+			if cached := computer.svg_presentation_hints_.formatted[key] { return cached }
+		} else if values := computer.svg_presentation_hints_.groups[group] {
+			if cached := values.entries[source] {
+				if trace_svg_hint_keys { eprintln('Vox SVG: borrowed hint bytes ${source.len}') }
+				return cached
+			}
 		}
 	}
 	value := parse_svg_presentation_attribute_value(element.document(), property_id, source)?
@@ -42,8 +68,19 @@ fn svg_presentation_hint_value(computer &StyleComputer, element &dom.Element, pr
 		owner.svg_presentation_hints_ = &SvgPresentationHintCache{}
 	}
 	mut cache := owner.svg_presentation_hints_
-	if cache.entries.len < svg_presentation_hint_reuse_limit {
-		cache.entries[key] = boxed
+	if cache.count < svg_presentation_hint_reuse_limit {
+		if format_svg_hint_keys {
+			cache.formatted[key] = boxed
+			cache.count++
+			return boxed
+		}
+		mut values := cache.groups[group] or {
+			created := &SvgHintValues{}
+			cache.groups[group] = created
+			created
+		}
+		values.entries[source] = boxed
+		cache.count++
 	}
 	return boxed
 }

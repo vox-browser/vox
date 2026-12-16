@@ -39,3 +39,29 @@ fn test_link_properties_reflect_and_sheet_exposes_the_same_native_owner() {
 	assert vm.run(mut after)!.as_bool()
 	assert loaded.base.disabled
 }
+
+fn test_constructed_sheet_selector_probes_use_native_css_rules() {
+	address := dom.URL{value: 'https://libjs-sheets.test/'}
+	document := html.parse_navigation_document('<body></body>', address, address.origin(), none)!
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), document, Hooks{})!
+	defer { host.close() }
+	mut probe := libjs.Script.parse('
+		var sheet = new CSSStyleSheet({disabled:true, media:"screen"});
+		sheet instanceof CSSStyleSheet && sheet.disabled && sheet.ownerNode === null &&
+			sheet.href === null && sheet.insertRule(".probe {}") === 0 &&
+			sheet.insertRule("div {}", 1) === 1 && sheet.deleteRule(0) === undefined &&
+			sheet.deleteRule(0) === undefined
+	', vm.realm(), 'probe.js', unsafe { nil })!
+	assert vm.run(mut probe)!.as_bool()
+	mut errors := libjs.Script.parse('
+		var errors = [];
+		for (const attempt of [()=>CSSStyleSheet(), ()=>sheet.deleteRule(0),
+			()=>sheet.insertRule("}"), ()=>sheet.insertRule.call({}, "body{}")]) {
+			try { attempt(); } catch (e) { errors.push(e.name); }
+		}
+		errors.join(",") === "TypeError,IndexSizeError,SyntaxError,TypeError"
+	', vm.realm(), 'errors.js', unsafe { nil })!
+	assert vm.run(mut errors)!.as_bool()
+}

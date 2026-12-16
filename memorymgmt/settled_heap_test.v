@@ -44,3 +44,19 @@ fn test_a_page_that_keeps_allocating_is_collected_less_and_less_often() {
 	assert delays == [10_000, 20_000, 40_000, 80_000, 160_000, 160_000, 160_000]
 	assert policy.activity() == 5000
 }
+
+fn test_recent_task_collection_can_merge_one_idle_scan_with_settled_cleanup() {
+	mut policy := SettledHeapPolicy{}
+	total := js_heap_collection_growth * 4
+	policy.idle_collection(total)
+	assert !policy.defer_recent_scan(total + settled_heap_minimum_bytes - 1, 0)
+	next := total * 2
+	assert !policy.defer_recent_scan(next, js_heap_collection_growth)
+	assert policy.defer_recent_scan(next, js_heap_collection_growth - 1)
+	assert policy.activity() == settled_heap_first_delay_ms
+	assert !policy.defer_recent_scan(next, 0)
+	collect, _ := policy.check(true, next)
+	assert collect
+	policy.idle_collection(next)
+	assert policy.defer_recent_scan(next + settled_heap_minimum_bytes, 0)
+}

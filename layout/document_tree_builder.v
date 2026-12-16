@@ -17,6 +17,7 @@ import url
 
 const disable_retained_viewport_paint_refresh = os.getenv('VOX_DISABLE_RETAINED_VIEWPORT_PAINT_REFRESH') != ''
 const viewport_paint_refresh_diagnostics = os.getenv('VOX_VIEWPORT_PAINT_REFRESH_DIAGNOSTICS') != ''
+const retain_initial_font_variants = os.getenv('VOX_RETAIN_INITIAL_FONT_VARIANTS') == '1'
 const retain_initial_font_walk = os.getenv('VOX_RETAIN_INITIAL_FONT_WALK') == '1'
 // Read once: every layout pass checked the environment several times.
 const layout_debug_timing = os.getenv('LADYBIRD_DEBUG_TIMING') != ''
@@ -340,7 +341,7 @@ fn prepare_document_for_layout(document &dom.Document) {
 // Prepare the same document/style inputs as a first layout without producing
 // geometry. Native navigation can return to its task queue after this step;
 // forced DOM geometry queries retain the ordinary installed layout hook.
-pub fn prepare_initial_document_fonts(document &dom.Document) {
+pub fn prepare_initial_document_fonts(document &dom.Document, options InitialResourceStyleOptions) {
 	mut font_policy := platform.begin_layout_font_policy_scope()
 	defer { font_policy.finish() }
 	mut allocations := document.enter_native_storage()
@@ -350,7 +351,7 @@ pub fn prepare_initial_document_fonts(document &dom.Document) {
 	prepare_document_style_inputs(document)
 	install_document_layout_hook(document)
 	mut owner := unsafe { &dom.Document(document) }
-	owner.update_style()
+	options.update_style(mut owner)
 	// Start only faces selected by rendered text, without building throwaway
 	// fallback geometry. Metric-only font queries intentionally do not fetch.
 	computer := css.css_style_computer_for(document).font_computer()
@@ -381,8 +382,14 @@ pub fn prepare_initial_document_fonts(document &dom.Document) {
 		}
 		fonts := computed.computed_font_list(computer)
 		if !retain_initial_font_walk && fonts.pending_faces.len == 0 { return .@continue }
-		for code_point in text.runes() {
-			_ = fonts.font_for_code_point_for_shaping(u32(code_point))
+		if retain_initial_font_variants {
+			for code_point in text.runes() {
+				_ = fonts.font_for_code_point_for_shaping(u32(code_point))
+			}
+		} else {
+			for code_point in text.runes() {
+				fonts.prepare_font_for_code_point(u32(code_point))
+			}
 		}
 		return .@continue
 	})
@@ -594,7 +601,7 @@ struct PaintBoxIndex {
 mut:
 	// Containing-block lookups include the Viewport's root-box mapping.
 	last map[u64]&BlockBox
-	// Client geometry follows the first transport box in tree order.
+	// First transport box for repeated handles and any real viewport entry.
 	first map[u64]&BlockBox
 }
 
@@ -969,33 +976,42 @@ struct SizeQueryContainerGeometry {
 	height       f64
 }
 
-fn snapshot_size_query_container_geometry(root &Node) map[u64]SizeQueryContainerGeometry {
-	mut geometries := map[u64]SizeQueryContainerGeometry{}
-	mut nodes := [root]
-	for nodes.len > 0 {
-		node := nodes.pop()
-		nodes << node.children()
-		dom_node := node.dom_node() or { continue }
-		container := dom_node.as_element() or { continue }
-		if !container.is_size_query_container() {
-			continue
-		}
-		identity := u64(voidptr(container))
-		if identity in geometries {
-			continue
-		}
-		previous := dom_node.unsafe_layout_node() or {
-			geometries[identity] = SizeQueryContainerGeometry{ container: container }
-			continue
-		}
-		geometries[identity] = SizeQueryContainerGeometry{
-			container:    container
-			has_geometry: previous.has_geometry_
-			width:        previous.content_width_
-			height:       previous.content_height_
+const separate_container_scan = os.getenv('VOX_SEPARATE_CONTAINER_SCAN') != ''
+
+fn snapshot_size_query_container(node &Node, mut geometries map[u64]SizeQueryContainerGeometry) {
+	dom_node := node.dom_node() or { return }
+	container := dom_node.as_element() or { return }
+	if !container.is_size_query_container() { return }
+	// Continuations share their primary element's committed geometry.
+	identity := u64(voidptr(container))
+	if identity in geometries { return }
+	previous := dom_node.unsafe_layout_node() or {
+		geometries[identity] = SizeQueryContainerGeometry{ container: container }
+		return
+	}
+	geometries[identity] = SizeQueryContainerGeometry{
+		container:    container
+		has_geometry: previous.has_geometry_
+		width:        previous.content_width_
+		height:       previous.content_height_
+	}
+}
+
+fn snapshot_layout_inputs(root &Node, mut sizes map[u32]ReplacedSizeEntry,
+	mut geometries map[u64]SizeQueryContainerGeometry) u64 {
+	stage := processmetrics.begin_thread_instruction_substage('layout_input_snapshot')
+	defer { stage.finish() }
+	signature := reset_images_and_sign_replaced_sizes_by_node(root, u64(0xcbf29ce484222325),
+		mut sizes, mut geometries)
+	if separate_container_scan {
+		mut nodes := [root]
+		for nodes.len > 0 {
+			node := nodes.pop()
+			nodes << node.children()
+			snapshot_size_query_container(node, mut geometries)
 		}
 	}
-	return geometries
+	return signature
 }
 
 // LayoutRustBridge's commit sink invalidates query dependents when a container's
@@ -1033,13 +1049,13 @@ fn invalidate_size_queries_after_geometry_commit(previous map[u64]SizeQueryConta
 fn run_document_geometry(document &dom.Document, root &Node, viewport &Viewport, viewport_width f64,
 	viewport_height f64, started u64) (&LayoutState, u64) {
 	return run_document_geometry_with_reuse(document, root, viewport, viewport_width, viewport_height,
-		started, false)
+		started, false, 0)
 }
 
 // `reuse`: clean subtrees may restore the previous committed layout
 // (incremental_layout.v); the caller has checked that its environment matches.
 fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport &Viewport, viewport_width f64,
-	viewport_height f64, started u64, reuse bool) (&LayoutState, u64) {
+	viewport_height f64, started u64, reuse bool, font_generation u64) (&LayoutState, u64) {
 	geometry_started := started
 	mut timing_checkpoint := started
 	mut state := LayoutState.new()
@@ -1055,6 +1071,7 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 		state.previous_state_ = unsafe { &LayoutState(previous.state) }
 		if reuse && !disable_incremental_layout && anchor_positions_allow_subtree_reuse(previous.state) {
 			state.subtree_reuse_source_ = unsafe { &LayoutState(previous.state) }
+			state.subtree_font_generation_ = font_generation
 		}
 	}
 	state.pass_serial_ = next_layout_pass_serial()
@@ -1122,14 +1139,16 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	// ImagePaintable::reset_for_relayout() refreshes image availability and alt
 	// text before geometry consumes the replaced element's natural dimensions.
 	mut replaced_sizes := map[u32]ReplacedSizeEntry{}
-	replaced_signature := reset_images_and_sign_replaced_sizes_by_node(root,
-		u64(0xcbf29ce484222325), mut replaced_sizes)
+	// The image reset walk still sees the previous DOM geometry, before preparation
+	// clears the live mirrors. Record query containers during that same walk.
+	mut previous_query_container_geometry := map[u64]SizeQueryContainerGeometry{}
+	replaced_signature := snapshot_layout_inputs(root, mut replaced_sizes,
+		mut previous_query_container_geometry)
 	pass := committed_layout_pass(document, viewport_width, viewport_height, replaced_signature)
 	// TreeBuilder upstream associates each DOM node with its Layout::Node as it
 	// is created. Install the opaque bridge before layout as well, so algorithms
 	// which run during layout (notably list-item ordinal resolution) observe the
 	// same complete layout tree. Geometry is refreshed after layout below.
-	previous_query_container_geometry := snapshot_size_query_container_geometry(root)
 	prepared_attachment := prepare_dom_layout_attachment(root)
 	initial_root_placeholder := prepared_attachment.root
 	mut mutable_document := unsafe { &dom.Document(document) }
@@ -1145,7 +1164,9 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	mut reuse := false
 	if previous := document_layout_result(document) {
 		if previous.state != unsafe { nil }
-			&& committed_layout_environment_matches(previous.state.committed_pass_, pass) {
+			&& subtree_environment_matches(previous.state.committed_pass_, pass)
+			&& (previous.state.committed_pass_.font_generation == pass.font_generation
+				|| (!disable_font_subtree_reuse && previous_state != unsafe { nil })) {
 			reuse = true
 			mark_changed_replaced_sizes(previous.state, replaced_sizes)
 		}
@@ -1174,7 +1195,8 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	}
 	if state == unsafe { nil } {
 		state, timing_checkpoint = run_document_geometry_with_reuse(document, root, viewport,
-			viewport_width, viewport_height, timing_checkpoint, reuse && !verify_incremental_layout_control)
+			viewport_width, viewport_height, timing_checkpoint, reuse && !verify_incremental_layout_control,
+			pass.font_generation)
 		if reuse && verify_incremental_layout {
 			mut full, _ := run_document_geometry(document, root, viewport, viewport_width,
 				viewport_height, timing_checkpoint)
@@ -1429,7 +1451,9 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	}
 	child_snapshot := layout_tree_children_for_element(element)
 	defer { child_snapshot.storage.finish() }
+	boundary := document.initial_row_boundary()
 	for child_node in child_snapshot.children {
+		if voidptr(child_node) == voidptr(boundary) { break }
 		// Textarea light-DOM text initializes its value; rendering traverses the
 		// UA-internal shadow tree instead.
 		if element.is_html_element() && element.local_name() in ['textarea', 'select', 'details']

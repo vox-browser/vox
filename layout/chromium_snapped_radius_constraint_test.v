@@ -1,6 +1,7 @@
 module layout
 
 import html
+import painting
 
 // Brave 156: GitHub's topic pills are 25.5px tall with a 9999.01px radius. Blink
 // constrains the radii against the pixel-snapped border box it paints, so
@@ -47,4 +48,36 @@ fn test_chromium_elliptical_radii_stay_an_oval_of_the_snapped_box() {
 	assert shadows.len == 1
 	assert shadows[0].corner_radii.top_left.x == 14 && shadows[0].corner_radii.top_left.y == 17,
 		'${shadows[0].corner_radii.top_left}'
+}
+
+fn test_projected_radii_keep_the_unsnapped_overflow_clip() {
+	mut document := html.parse_document('<!doctype html><style>
+		body{margin:0}div{width:54px;height:25.5px;overflow:hidden}
+		#pill{border-radius:9999.01px}#oval{border-radius:50%;height:26px}
+	</style><div id="square"></div><div id="pill"></div><div id="oval"></div>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	document.set_display_device_pixel_ratio(1)
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	for id in ['square', 'pill', 'oval'] {
+		element := document.get_element_by_id(id)?
+		node := unsafe { &Node(element.as_node().unsafe_layout_node()?.real_layout_handle()) }
+		// Fix the geometry in layout units independently of the viewport.
+		used := &UsedValues{
+			content_width_: CSSPixels.new(54)
+			content_height_: CSSPixels.nearest_value_for(if id == 'oval' { 26.0 } else { 25.5 })
+		}
+		paint, clip := projected_border_radii(node, node.computed_values(), used,
+			painting.Rect{0, 0, used.border_box_width().to_double(), used.border_box_height().to_double()})
+		if id == 'square' {
+			assert paint == BoxRadii{}
+			assert clip == BoxRadii{}
+		} else if id == 'pill' {
+			assert paint.top_left == CornerRadius{13, 13}
+			assert clip.top_left == CornerRadius{12.75, 12.75}
+		} else {
+			assert paint.top_left == CornerRadius{27, 13}
+			assert clip == paint
+		}
+	}
 }

@@ -105,3 +105,40 @@ fn has_static_matching_descendant_in(compound CompoundSelector, node &dom.Node,
 	}
 	return false
 }
+
+const retain_full_has_id_walk = os.getenv('VOX_RETAIN_FULL_HAS_ID_WALK') == '1'
+__global has_id_subtree_hits u64
+
+// For :has(#id descendant), try the indexed subtree before walking the
+// entire anchor. A failed probe proves nothing (duplicate IDs, detached
+// trees and quirks-mode case folding), so only a positive result is final.
+// Style invalidation needs the original visitation order and scope marks.
+fn has_indexed_descendant_match(selector Selector, anchor &dom.Element,
+	shadow_host ?&dom.Element, mut context MatchContext, scope ?&dom.ParentNode) bool {
+	if retain_full_has_id_walk || context.collect_per_element_selector_involvement_metadata
+		|| shadow_host != none || context.rule_shadow_root != none || context.slotted_element != none
+		|| context.part_owning_parent != none || context.for_host_part_matching { return false }
+	compounds := selector.compound_selectors()
+	if compounds.len != 2 || compounds[0].combinator != .descendant
+		|| compounds[1].combinator != .descendant || compounds[0].simple_selectors.len != 1 {
+		return false
+	}
+	first := &compounds[0].simple_selectors[0]
+	if first.type_ != .id || !static_has_simple_selectors(compounds[1].simple_selectors, 0) {
+		return false
+	}
+	document := anchor.document()
+	if document == unsafe { nil } { return false }
+	indexed := document.get_element_by_id(first.name().name) or { return false }
+	if !indexed.as_node().is_descendant_of(anchor.as_node()) { return false }
+	// Check the complete relative selector with the original anchor and scope.
+	if !has_matching_descendant_for_relative(selector, indexed.as_node(), shadow_host,
+		mut context, anchor, scope) { return false }
+	if static_has_descendant_diagnostics {
+		has_id_subtree_hits++
+		if has_id_subtree_hits & (has_id_subtree_hits - 1) == 0 {
+			eprintln('VOX_HAS_ID_SUBTREE hits=${has_id_subtree_hits}')
+		}
+	}
+	return true
+}

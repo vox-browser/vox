@@ -154,3 +154,38 @@ fn test_native_declarations_materialize_in_the_stylesheet_owner_on_first_access(
 		owner.finish()
 	}
 }
+
+fn test_small_linked_sheet_defers_unmatched_declarations_until_cssom_read() {
+	mut document := dom.Document.create(dom.URL{ value: 'https://example.test/' })
+	defer { document.finalize() }
+	link := document.create_element_ns(dom.namespace_html_uri, 'link')!
+	sheet := install_link_style_sheet(unsafe { &dom.HTMLLinkElement(link) },
+		'.unused { height: 7px } .target { width: 17px }', 'https://example.test/a.css', false)
+	unused := sheet.rules.rules[0].declaration() or { panic('missing unused declaration') }
+	target := sheet.rules.rules[1].declaration() or { panic('missing target declaration') }
+	assert target.deferred_declarations_ != none
+	assert target.get_property_value('width') == '17px'
+	assert target.deferred_declarations_ == none
+	assert unused.deferred_declarations_ != none
+}
+
+fn test_repeated_deferred_content_checks_follow_cssom_changes() {
+	for source in ['color:red;--content:"unused"', 'CoNtEnT:"generated"', 'all:initial'] {
+		sheet := deferred_sheet_for_test('div::before{${source}}')
+		rule := sheet.css_rules().item(0) or { panic('missing rule') }
+		mut declaration := rule.declaration() or { panic('missing declaration') }
+		for _ in 0 .. 3 {
+			assert declaration_may_set_content_without_parsing(declaration) == !source.starts_with('color')
+			assert declaration.deferred_declarations_ != none
+		}
+		if source.starts_with('all') {
+			declaration.remove_property('all')!
+			assert !declaration_may_set_content_without_parsing(declaration)
+		}
+		declaration.set_property('content', '"changed"', '')!
+		assert declaration.deferred_declarations_ == none
+		assert declaration_may_set_content_without_parsing(declaration)
+		declaration.remove_property('content')!
+		assert !declaration_may_set_content_without_parsing(declaration)
+	}
+}

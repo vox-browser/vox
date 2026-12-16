@@ -2,12 +2,62 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+@[has_globals]
 module layout
 
 import css
+import dom
+import os
+import processmetrics
+
+const separate_overflow_containment = os.getenv('VOX_SEPARATE_OVERFLOW_CONTAINMENT') == '1'
+const trace_overflow_containment = os.getenv('VOX_TRACE_OVERFLOW_CONTAINMENT') == '1'
+const retain_unused_alignment_bounds = os.getenv('VOX_RETAIN_UNUSED_ALIGNMENT_BOUNDS') == '1'
+const overflow_alignment_diagnostics = os.getenv('VOX_OVERFLOW_ALIGNMENT_DIAGNOSTICS') == '1'
+
+__global overflow_alignment_reported dom.UniqueNodeID
 
 // Translation of LayoutState.cpp's scrollable-overflow commit pass.
-type ContainedLayoutBoxes = map[u32][]&Node
+const repeat_overflow_geometry = os.getenv('VOX_REPEAT_OVERFLOW_GEOMETRY') == '1'
+const trace_overflow_geometry = os.getenv('VOX_TRACE_OVERFLOW_GEOMETRY') == '1'
+const hash_overflow_boxes = os.getenv('VOX_HASH_OVERFLOW_BOXES') == '1'
+const overflow_index_diagnostics = os.getenv('VOX_OVERFLOW_INDEX_DIAGNOSTICS') == '1'
+
+// Document passes already have compact layout ordinals. A one-based slot
+// points at the containing block's children in traversal order. Only actual
+// containing blocks need a list. Subtree passes and sparse indices keep the
+// map so their allocation does not scale with the whole document.
+struct ContainedLayoutBoxes {
+mut:
+	slots  []u32
+	groups [][]&Node
+	sparse map[u32][]&Node
+}
+
+fn (mut boxes ContainedLayoutBoxes) add(key u32, node &Node) {
+	if key >= boxes.slots.len {
+		mut contained := boxes.sparse[key] or { []&Node{} }
+		contained << node
+		boxes.sparse[key] = contained
+		return
+	}
+	slot := boxes.slots[key]
+	if slot == 0 {
+		boxes.groups << [node]
+		boxes.slots[key] = u32(boxes.groups.len)
+	} else {
+		boxes.groups[slot - 1] << node
+	}
+}
+
+fn (boxes &ContainedLayoutBoxes) children(key u32) ?[]&Node {
+	if key >= boxes.slots.len {
+		return boxes.sparse[key] or { return none }
+	}
+	slot := boxes.slots[key]
+	if slot == 0 { return none }
+	return boxes.groups[slot - 1]
+}
 
 struct PhysicalOverflowDirections {
 	horizontal_axis_is_positive bool = true
@@ -15,11 +65,17 @@ struct PhysicalOverflowDirections {
 }
 
 fn measure_document_scrollable_overflow(mut state LayoutState, root &Node) {
-	// LayoutState.cpp builds a hash map from each containing block to the boxes
-	// it contains. Keeping the same shape is important for large flat documents:
-	// scanning one document-wide list once per box makes this pass quadratic.
+	stage := processmetrics.begin_thread_instruction_substage('layout_scrollable_overflow')
+	defer { stage.finish() }
 	mut contained_boxes := ContainedLayoutBoxes{}
+	capacity := state.used_values_store.pages.len * int(layout_state_page_size)
+	if !hash_overflow_boxes && capacity > 0 && capacity <= 262144 {
+		contained_boxes.slots = []u32{len: capacity}
+	}
 	collect_contained_layout_boxes(root, state, mut contained_boxes)
+	if overflow_index_diagnostics {
+		eprintln('Vox overflow index groups=${contained_boxes.groups.len} sparse=${contained_boxes.sparse.len}')
+	}
 	measure_scrollable_overflow_for_subtree(mut state, root, contained_boxes)
 }
 
@@ -31,10 +87,7 @@ fn collect_contained_layout_boxes(node &Node, state &LayoutState, mut boxes Cont
 					if containing_block := node.containing_block() {
 						containing_block_node := unsafe { &Node(containing_block) }
 						if containing_block_styled := containing_block_node.as_node_with_style() {
-							key := containing_block_styled.layout_index()
-							mut contained := boxes[key] or { []&Node{} }
-							contained << node
-							boxes[key] = contained
+							boxes.add(containing_block_styled.layout_index(), node)
 						}
 					}
 				}
@@ -46,26 +99,43 @@ fn collect_contained_layout_boxes(node &Node, state &LayoutState, mut boxes Cont
 	}
 }
 
-fn measure_scrollable_overflow_for_subtree(mut state LayoutState, node &Node, contained_boxes ContainedLayoutBoxes) {
+fn measure_scrollable_overflow_for_subtree(mut state LayoutState, node &Node, contained_boxes &ContainedLayoutBoxes) {
 	if node.is_box() {
-		measure_scrollable_overflow(mut state, node, contained_boxes)
+		measure_scrollable_overflow(mut state, node, contained_boxes, unsafe { nil })
 	}
 	for child in node.children() {
 		measure_scrollable_overflow_for_subtree(mut state, child, contained_boxes)
 	}
 }
 
-fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes ContainedLayoutBoxes) css.CSSPixelRect {
-	styled := box.as_node_with_style() or { return css.CSSPixelRect{} }
-	used := state.try_get(styled) or { return css.CSSPixelRect{} }
+// A child's border and its descendant overflow use the same origin.
+// This record is borrowed only during the synchronous recursive call.
+struct OverflowGeometry {
+	styled   &NodeWithStyle
+	used     &UsedValues
+	position css.CSSPixelPoint
+}
+
+fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes &ContainedLayoutBoxes,
+	geometry &OverflowGeometry) css.CSSPixelRect {
+	styled := if geometry != unsafe { nil } { geometry.styled } else {
+		box.as_node_with_style() or { return css.CSSPixelRect{} }
+	}
+	used := if geometry != unsafe { nil } { geometry.used } else {
+		state.try_get(styled) or { return css.CSSPixelRect{} }
+	}
 	if existing := used.scrollable_overflow_rect() {
 		return existing
 	}
 	if used.svg_rendering_disabled() {
 		return css.CSSPixelRect{}
 	}
-
-	position := layout_offset_in_svg_user_space(box, state, used)
+	position := if geometry != unsafe { nil } {
+		if trace_overflow_geometry { eprintln('Vox reused overflow geometry') }
+		geometry.position
+	} else {
+		layout_offset_in_svg_user_space(box, state, used)
+	}
 	content_box := css.CSSPixelRect{
 		x: position.x()
 		y: position.y()
@@ -88,6 +158,18 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 		return scrollable_overflow_rect
 	}
 
+	// Only scroll containers inflate normal-flow content by end padding.
+	// Every box still propagates actual fragment and descendant overflow.
+	scroll_container := box.is_scroll_container()
+	need_alignment_bounds := scroll_container || retain_unused_alignment_bounds
+	if overflow_alignment_diagnostics && !need_alignment_bounds && box.has_children() {
+		identity := box.document().as_node().unique_id()
+		if overflow_alignment_reported != identity {
+			overflow_alignment_reported = identity
+			eprintln('Vox overflow: skipped unused alignment bounds on ${box.document().url.serialize()}')
+		}
+	}
+
 	// All line fragments which remain on this BlockContainer's PaintableWithLines.
 	if box.is_block_container() {
 		for line_box in used.line_boxes {
@@ -106,26 +188,29 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 					height: fragment.height()
 				}
 				scrollable_overflow_rect = overflow_rect_united(scrollable_overflow_rect, fragment_rect)
-				in_flow_and_floated_content_bounds = overflow_rect_united(in_flow_and_floated_content_bounds, fragment_rect)
+				if need_alignment_bounds {
+					in_flow_and_floated_content_bounds = overflow_rect_united(in_flow_and_floated_content_bounds, fragment_rect)
+				}
 			}
 		}
 	}
 	overflow_directions := physical_overflow_directions(box)
 
-	if contained := contained_boxes[styled.layout_index()] {
+	if contained := contained_boxes.children(styled.layout_index()) {
 		for child in contained {
 			if child.is_fixed_position() {
 				continue
 			}
-			if child_styled := child.as_node_with_style() {
-				if child_used := state.try_get(child_styled) {
-					if child_used.is_invisible_for_line_clamp() {
-						continue
-					}
-				}
+			child_styled := child.as_node_with_style() or { continue }
+			child_used := state.try_get(child_styled) or { continue }
+			if child_used.is_invisible_for_line_clamp() { continue }
+			child_geometry := OverflowGeometry{
+				styled: child_styled
+				used: child_used
+				position: layout_offset_in_svg_user_space(child, state, child_used)
 			}
-			raw_child_rect := overflow_box_border_rect(child, state) or { continue }
-			affine := overflow_rect_transform(child, state)
+			raw_child_rect := overflow_box_border_rect(child_used, child_geometry.position)
+			affine := overflow_rect_transform(child, state, child_used, child_geometry.position)
 			child_rect := if transform := affine {
 				overflow_transformed_rect(raw_child_rect, transform)
 			} else {
@@ -143,42 +228,46 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 			}
 			// Alignment bounds use the normal-flow margin box, before relative
 			// positioning, and remain relevant outside the reachable scroll area.
-			if !child.is_absolutely_positioned() {
-				if child_style := child.as_node_with_style() {
-					if child_used := state.try_get(child_style) {
-						dx := if child.computed_values().position() == .relative { child_used.inset_left } else { CSSPixels.new(0) }
-						dy := if child.computed_values().position() == .relative { child_used.inset_top } else { CSSPixels.new(0) }
-						// Normal block width balancing may put overconstraint into
-						// the used end margin. Overflow retains the authored margin.
-						basis := if box.computed_values().writing_mode() == .horizontal_tb { used.content_width() } else { used.content_height() }
-						edges := child.computed_values().resolved_box_model_edges(basis.to_double())
-						left_margin := if property_is_auto(child.computed_values(),.margin_left) { child_used.margin_left } else { edges.margin_left }
-						right_margin := if property_is_auto(child.computed_values(),.margin_right) { child_used.margin_right } else { edges.margin_right }
-      bottom_margin := child_used.collapsed_flow_margin_bottom() or { child_used.margin_bottom }
-						bounds := css.CSSPixelRect{
-							x:raw_child_rect.x.minus(dx).minus(left_margin)
-							y:raw_child_rect.y.minus(dy).minus(child_used.margin_top)
-							width:raw_child_rect.width.plus(left_margin).plus(right_margin)
-							height:raw_child_rect.height.plus(child_used.margin_top).plus(bottom_margin)
-						}
-						in_flow_and_floated_content_bounds = overflow_rect_united(in_flow_and_floated_content_bounds,bounds)
-					}
+			if need_alignment_bounds && !child.is_absolutely_positioned() {
+				dx := if child.computed_values().position() == .relative { child_used.inset_left } else { CSSPixels.new(0) }
+				dy := if child.computed_values().position() == .relative { child_used.inset_top } else { CSSPixels.new(0) }
+				// Normal block width balancing may put overconstraint into
+				// the used end margin. Overflow retains the authored margin.
+				basis := if box.computed_values().writing_mode() == .horizontal_tb { used.content_width() } else { used.content_height() }
+				edges := child.computed_values().resolved_box_model_edges(basis.to_double())
+				left_margin := if property_is_auto(child.computed_values(),.margin_left) { child_used.margin_left } else { edges.margin_left }
+				right_margin := if property_is_auto(child.computed_values(),.margin_right) { child_used.margin_right } else { edges.margin_right }
+				bottom_margin := child_used.collapsed_flow_margin_bottom() or { child_used.margin_bottom }
+				bounds := css.CSSPixelRect{
+					x:raw_child_rect.x.minus(dx).minus(left_margin)
+					y:raw_child_rect.y.minus(dy).minus(child_used.margin_top)
+					width:raw_child_rect.width.plus(left_margin).plus(right_margin)
+					height:raw_child_rect.height.plus(child_used.margin_top).plus(bottom_margin)
 				}
+				in_flow_and_floated_content_bounds = overflow_rect_united(in_flow_and_floated_content_bounds,bounds)
 			}
-   // A box wholly past the scroll origin in either axis is outside the
-   // reachable overflow region. Its unshifted normal-flow alignment bounds
-   // above still participate; its positioned border and descendants do not.
-   if box.is_scroll_container() && (wholly_in_unreachable_horizontal_axis || wholly_in_unreachable_vertical_axis) { continue }
+			// A box wholly past the scroll origin in either axis is outside the
+			// reachable overflow region. Its unshifted normal-flow alignment bounds
+			// above still participate; its positioned border and descendants do not.
+			if scroll_container && (wholly_in_unreachable_horizontal_axis || wholly_in_unreachable_vertical_axis) { continue }
 			if !overflow_rect_is_empty(child_rect) {
 				if !wholly_in_unreachable_horizontal_axis { scrollable_overflow_rect = overflow_rect_united_horizontally(scrollable_overflow_rect,child_rect) }
 				if !wholly_in_unreachable_vertical_axis { scrollable_overflow_rect = overflow_rect_united_vertically(scrollable_overflow_rect,child_rect) }
 			}
-			if child.has_layout_containment() || child.has_paint_containment() {
+			// The border contributes even when containment stops descendant overflow.
+			contained_child := if separate_overflow_containment {
+				child.has_layout_containment() || child.has_paint_containment()
+			} else {
+				if trace_overflow_containment { eprintln('Vox overflow containment') }
+				child.has_layout_or_paint_containment(child_styled.computed_values())
+			}
+			if contained_child {
 				continue
 			}
 			if child.computed_values().overflow_x() == .visible
 				|| child.computed_values().overflow_y() == .visible {
-				mut child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes)
+				mut child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes,
+					if repeat_overflow_geometry { unsafe { nil } } else { &child_geometry })
 				if transform := affine {
 					child_overflow = overflow_transformed_rect(child_overflow, transform)
 				}
@@ -194,7 +283,7 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 		}
 	}
 
-	if box.is_scroll_container() {
+	if scroll_container {
 		padded_content_bounds := padding_inflated_scrollable_overflow(content_box, padding_box, in_flow_and_floated_content_bounds, used, overflow_directions)
 		scrollable_overflow_rect = overflow_rect_united(scrollable_overflow_rect, padded_content_bounds)
 	}
@@ -227,7 +316,7 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 		width: css_pixels_max(right.minus(left), CSSPixels.new(0))
 		height: css_pixels_max(bottom.minus(top), CSSPixels.new(0))
 	}
-	has_scrollable_overflow := box.is_scroll_container()
+	has_scrollable_overflow := scroll_container
 		&& !overflow_rect_contains(padding_box, scrollable_overflow_rect)
 
 	mut mutable_used := state.mutable_box_values(styled)
@@ -326,10 +415,7 @@ fn padding_inflated_scrollable_overflow(content_box css.CSSPixelRect, padding_bo
 	}
 }
 
-fn overflow_box_border_rect(node &Node, state &LayoutState) ?css.CSSPixelRect {
-	styled := node.as_node_with_style() or { return none }
-	used := state.try_get(styled) or { return none }
-	position := layout_offset_in_svg_user_space(node, state, used)
+fn overflow_box_border_rect(used &UsedValues, position css.CSSPixelPoint) css.CSSPixelRect {
 	border_left := used.border_left_collapsed()
 	border_right := used.border_right_collapsed()
 	border_top := used.border_top_collapsed()
@@ -390,14 +476,11 @@ fn overflow_rect_united_vertically(a css.CSSPixelRect, b css.CSSPixelRect) css.C
 	}
 }
 
-fn overflow_rect_transform(node &Node, state &LayoutState) ?[6]f64 {
+fn overflow_rect_transform(node &Node, state &LayoutState, used &UsedValues, position css.CSSPixelPoint) ?[6]f64 {
 	computed := node.computed_values()
 	if computed_transform_is_none(computed) || !node.is_transformable() {
 		return none
 	}
-	styled := node.as_node_with_style() or { return none }
-	used := state.try_get(styled) or { return none }
-	position := layout_offset_in_svg_user_space(node, state, used)
 	reference := paintable_box_transform_reference_box(node, computed, used, position, state)
 	matrix := resolved_computed_transform_4x4_matrix(computed, reference.x, reference.y,
 		reference.width, reference.height)

@@ -396,17 +396,25 @@ static void* cpuraster_ct_exact_copy(void* base_ref, double text_size) {
     return (void*)font;
 }
 
-// Text shaping reads native advances for every run. Opening the face and
-// creating its exact copy for each read took about 2 ms of a Hacker News
-// load. A registered key never changes its descriptor, so keep recent copies
-// by key, face index and size; a plain file path is reopened, since its file
-// can change. VOX_DISABLE_EXACT_STRIKE_CACHE=1 creates a copy for each read.
+// Registered keys have immutable descriptors. For ordinary files, keep
+// the identity of the version used to build the strike. Check change time
+// too, since a writer can preserve the modification time.
 typedef struct {
     char* key;
     int index;
     float size;
     CTFontRef font;
+    int file_backed;
+    struct stat file;
 } cpuraster_ct_exact_strike;
+
+static int cpuraster_ct_same_revision(const struct stat* a, const struct stat* b) {
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size
+        && a->st_mtimespec.tv_sec == b->st_mtimespec.tv_sec
+        && a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec
+        && a->st_ctimespec.tv_sec == b->st_ctimespec.tv_sec
+        && a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
+}
 
 #define CPURASTER_CT_EXACT_STRIKE_SLOTS 16
 VOX_NATIVE_STATE pthread_mutex_t cpuraster_ct_exact_strike_lock VOX_NATIVE_STATE_INIT(PTHREAD_MUTEX_INITIALIZER);
@@ -417,14 +425,32 @@ VOX_NATIVE_STATE int cpuraster_ct_exact_strike_next;
 static CTFontRef cpuraster_ct_exact_strike_for_face(const char* path, int index, float size) {
     const char* disabled = getenv("VOX_DISABLE_EXACT_STRIKE_CACHE");
     int reuse = !disabled || !*disabled;
+    int file_backed = 0;
+    struct stat file = {0};
+    if (reuse) {
+        // Resolve the namespace before opening the face. A registry key
+        // can shadow a previously cached file, even when it looks like a path.
+        CTFontDescriptorRef registered = cpuraster_ct_registered_descriptor(path, NULL);
+        if (registered) {
+            CFRelease(registered);
+        } else {
+            const char* reopen = getenv("VOX_REOPEN_FILE_STRIKES");
+            file_backed = 1;
+            reuse = (!reopen || !*reopen) && path[0] == '/' && stat(path, &file) == 0
+                && S_ISREG(file.st_mode);
+        }
+    }
     if (reuse) {
         pthread_mutex_lock(&cpuraster_ct_exact_strike_lock);
         for (int i = 0; i < CPURASTER_CT_EXACT_STRIKE_SLOTS; ++i) {
             cpuraster_ct_exact_strike* strike = &cpuraster_ct_exact_strikes[i];
             if (strike->font && strike->index == index && strike->size == size
-                && strcmp(strike->key, path) == 0) {
+                && strike->file_backed == file_backed && strcmp(strike->key, path) == 0
+                && (!file_backed || cpuraster_ct_same_revision(&strike->file, &file))) {
                 CTFontRef found = (CTFontRef)CFRetain(strike->font);
                 pthread_mutex_unlock(&cpuraster_ct_exact_strike_lock);
+                if (file_backed && getenv("VOX_FILE_STRIKE_DIAGNOSTICS"))
+                    fprintf(stderr, "Vox file strike hit index=%d size=%g\n", index, size);
                 return found;
             }
         }
@@ -436,9 +462,11 @@ static CTFontRef cpuraster_ct_exact_strike_for_face(const char* path, int index,
     CTFontRef font = (CTFontRef)cpuraster_ct_exact_copy(base, size);
     CFRelease(base);
     if (!font || !reuse) return font;
-    CTFontDescriptorRef registered = cpuraster_ct_registered_descriptor(path, NULL);
-    if (!registered) return font;
-    CFRelease(registered);
+    // Don't publish a strike under an identity that changed while opening.
+    if (file_backed) {
+        struct stat after;
+        if (stat(path, &after) != 0 || !cpuraster_ct_same_revision(&file, &after)) return font;
+    }
     char* key = strdup(path);
     if (!key) return font;
     pthread_mutex_lock(&cpuraster_ct_exact_strike_lock);
@@ -447,7 +475,7 @@ static CTFontRef cpuraster_ct_exact_strike_for_face(const char* path, int index,
     CTFontRef replaced = slot->font;
     char* replaced_key = slot->key;
     *slot = (cpuraster_ct_exact_strike){.key = key, .index = index, .size = size,
-        .font = (CTFontRef)CFRetain(font)};
+        .font = (CTFontRef)CFRetain(font), .file_backed = file_backed, .file = file};
     pthread_mutex_unlock(&cpuraster_ct_exact_strike_lock);
     if (replaced) CFRelease(replaced);
     free(replaced_key);
@@ -461,10 +489,20 @@ static int cpuraster_ct_advances(const char* path, int index, float size,
     if (!glyphs || !widths || count <= 0 || !(size > 0) || !path) return 0;
     CTFontRef font = cpuraster_ct_exact_strike_for_face(path, index, size);
     if (!font) return 0;
-    for (int i = 0; i < count; ++i) {
-        CGSize advance;
-        CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs + i, &advance, 1);
-        widths[i] = (float)advance.width;
+    // CoreText returns each nominal advance in glyph order. Keep scratch
+    // bounded even for long runs and leave kerning to HarfBuzz.
+    enum { batch_size = 64 };
+    CGSize advances[batch_size];
+    const char* scalar = getenv("VOX_SCALAR_GLYPH_ADVANCES");
+    int limit = scalar && *scalar ? 1 : batch_size;
+    if (limit > 1 && count > 1 && getenv("VOX_GLYPH_BATCH_DIAGNOSTICS"))
+        fprintf(stderr, "Vox glyph batch count=%d\n", count);
+    for (int start = 0; start < count;) {
+        int n = count - start < limit ? count - start : limit;
+        CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs + start, advances, n);
+        for (int i = 0; i < n; ++i)
+            widths[start + i] = (float)advances[i].width;
+        start += n;
     }
     CFRelease(font);
     return 1;

@@ -1,5 +1,6 @@
 module main
 
+import dom
 import html
 import layout
 
@@ -103,4 +104,39 @@ fn test_native_device_viewport_is_independent_of_emulated_raster_scale() {
 	assert storage.grids[0].tile_height == 352
 	storage.update(commands, plan, 1024, 684, 0, 2)
 	assert storage.grids[0].tile_width == 544
+}
+
+fn test_unit_layout_scale_skips_early_embedding_style_resolution() {
+	mut document := html.parse_document('<!doctype html><div><iframe style="visibility:hidden"></iframe></div>')
+	defer { document.finalize() }
+	document.set_browsing_context(&dom.BrowsingContext{active_document_: document})
+	document.set_navigable(&dom.Navigable{active_document_: document})
+	before := document.style_invalidation_counters().element_style_recomputations
+	assert browser_layout_scale_for_ratio(document, 1) == 1
+	assert document.style_invalidation_counters().element_style_recomputations == before
+	assert browser_layout_scale_for_ratio(document, 2) == 2
+	assert document.style_invalidation_counters().element_style_recomputations > before
+}
+
+fn test_device_layout_rescans_after_connecting_nested_embedding() {
+	mut document := html.parse_document('<!doctype html><body id="host"><svg></svg></body>')
+	defer { document.finalize() }
+	host := document.get_element_by_id('host') or { panic('missing host') }
+	mut parent := host.as_node()
+	wrapper := document.create_element('div')!
+	mut subtree := wrapper.as_node()
+	mut frame := document.create_element('iframe')!
+	frame.set_attribute_value('style', 'display:none')
+	subtree.append_child(frame.as_node())!
+	assert browser_document_supports_device_layout(document)
+	assert document.device_layout_candidates_absent() == !repeat_device_layout_scan
+	parent.append_child(subtree)!
+	assert !document.device_layout_candidates_absent()
+	assert browser_document_supports_device_layout(document)
+	assert !document.device_layout_candidates_absent()
+	frame.remove_attribute('style')
+	assert !browser_document_supports_device_layout(document)
+	parent.set_text_content('removed')!
+	assert browser_document_supports_device_layout(document)
+	assert document.device_layout_candidates_absent() == !repeat_device_layout_scan
 }

@@ -204,3 +204,30 @@ fn test_hosted_scene_leases_release_nested_descendants_transitively() {
 		assert grandchild_owner.arena.usage().capacity == 0
 	}
 }
+
+fn test_iframe_navigation_replaces_hosted_scene_without_parent_layout() {
+	mut parent := hosted_scene_test_document('<!doctype html><iframe id="frame" style="width:180px;height:80px"></iframe>')
+	mut old := hosted_scene_test_document('<!doctype html><p>old child</p>')
+	mut next := hosted_scene_test_document('<!doctype html><p>new child</p>')
+	hosted_scene_test_attach(parent, old)
+	_ = run_document_layout(parent, 320, 200) or { panic('missing layout') }
+	parent_handle := parent.layout_engine_handle()
+	first := parent.record_display_list() or { panic('missing first scene') }
+	reader := retain_display_list_scene(first)
+	frame := parent.get_element_by_id('frame') or { panic('missing frame') }
+	mut node := unsafe { &dom.Node(frame.as_node()) }
+	mut navigable := node.content_navigable() or { panic('missing navigable') }
+	navigable.set_active_document(next)
+	node.set_needs_layout_update(.finalize_a_cross_document_navigation)
+	assert next.viewport_rect().width == 180
+	assert next.viewport_rect().height == 80
+	assert !node.unsafe_layout_node()?.needs_layout_update()
+	second := parent.record_display_list() or { panic('missing second scene') }
+	assert parent.layout_engine_handle() == parent_handle
+	assert hosted_scene_test_nested(display_list_commands(second)).nested_viewport_commands.any(it.text == 'new child')
+	assert hosted_scene_test_nested(display_list_commands(first)).nested_viewport_commands.any(it.text == 'old child')
+	release_display_list_scene(reader)
+	hosted_scene_test_retire(mut old)
+	hosted_scene_test_retire(mut next)
+	hosted_scene_test_retire(mut parent)
+}

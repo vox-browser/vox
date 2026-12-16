@@ -549,3 +549,31 @@ fn test_interpreted_binding_hints_keep_live_tdz_and_callee_receivers() {
 	}
 	assert activity.entries == 0 && activity.native_direct_binding_hops == 0
 }
+
+fn test_inline_binding_activity_tracks_diagnostics_across_frames() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	dynamic_test_run(mut vm, '
+		function outer(n) {
+			function read() { return n }
+			function call() { return read() }
+			return call() + call()
+		}
+		outer(1)
+	')!
+	for enabled in [true, false, true] {
+		vm.diagnose_native_code(enabled)!
+		assert dynamic_test_run(mut vm, 'outer(21) === 42')!.as_bool()
+		stats := vm.diagnose_native_code(false)!
+		assert stats.compact_reference_reads >= stats.interpreted_binding_hint_hits
+		assert stats.interpreted_binding_hint_hits >= stats.inline_interpreted_binding_hint_hits
+		if !enabled {
+			assert stats.compact_reference_reads == 0
+		} else if inline_interpreted_binding_hints && inline_interpreter_dispatch
+			&& inline_handlers_by_opcode[int(OpCode.get_binding)] == u8(InlineHandler.binding_read) {
+			assert stats.inline_interpreted_binding_hint_hits > 0
+		}
+	}
+}

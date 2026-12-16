@@ -6,6 +6,8 @@ import browserjs.querywire
 import os
 import x.json2
 
+const general_escaped_selectors = os.getenv('VOX_GENERAL_ESCAPED_SELECTORS') == '1'
+const trace_escaped_selectors = os.getenv('VOX_TRACE_ESCAPED_SELECTORS') == '1'
 const disable_compact_query_envelope = os.getenv('VOX_DISABLE_COMPACT_QUERY_ENVELOPE') != ''
 const compact_query_envelope_diagnostics = os.getenv('VOX_COMPACT_QUERY_ENVELOPE_DIAGNOSTICS') != ''
 
@@ -34,6 +36,16 @@ fn decode_compact_element_query_request(input string) !CompactElementQueryReques
 				key: envelope.key
 				action: envelope.action
 				selector: envelope.selector
+			}
+		}
+		if !general_escaped_selectors {
+			if envelope := querywire.parse_escaped_selector_envelope(input) {
+				if trace_escaped_selectors { eprintln('Vox escaped selector: '+envelope.action) }
+				return CompactElementQueryRequest{
+					key: envelope.key
+					action: envelope.action
+					selector: envelope.selector
+				}
 			}
 		}
 	}

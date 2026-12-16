@@ -46,6 +46,20 @@ fn test_native_source_strings_match_the_existing_decoder_and_empty_string_identi
 	}
 }
 
+fn test_short_source_word_boundaries_preserve_unaligned_slices_and_non_ascii_bytes() {
+	for offset in 0 .. 8 {
+		for position in 7 .. 17 {
+			for middle in ['Z', [u8(0)].bytestr(), 'é', '😀'] {
+				source := 'x'.repeat(offset + position) + middle + 'y'.repeat(9) + '!'
+				slice := source[offset..source.len - 1]
+				text := C.vox_browserjs_source_utf8_string(slice.str, uint(slice.len))
+				assert_source_string_units(text, libjs.utf16(slice))
+				C.JSStringRelease(text)
+			}
+		}
+	}
+}
+
 fn test_native_source_strings_own_their_storage_after_the_input_is_released() {
 	for input in ['ascii source', '日本語 😀 source', [u8(`A`), 0, `B`].bytestr(), '\xef\xbb\xbfsource',
 		[u8(0xed), 0xa0, 0x80].bytestr()] {

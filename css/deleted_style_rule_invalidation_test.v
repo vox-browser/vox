@@ -150,3 +150,52 @@ fn test_deleted_rule_preserves_preexisting_media_changes_and_old_shadow_host_eff
 	document.update_style()
 	assert deleted_rule_color(host) == 'rgb(0, 0, 255)'
 }
+
+const deleted_tag_reset = 'p,span,h1,h2,div,section,a,nav { color:red }'
+
+fn test_identical_tag_reset_replacement_preserves_unrelated_work() {
+	mut document, mut sheet, target, bystander := deleted_rule_fixture('div {color:blue} ${deleted_tag_reset} .target {color:lime}')
+	defer { document.finalize() }
+	previous := bystander.el_computed_properties() or { panic('missing style') }
+	assert deleted_rule_color(target) == 'rgb(0, 255, 0)'
+	sheet.delete_rule(1)!
+	sheet.delete_rule(1)!
+	sheet.insert_rule(deleted_tag_reset, 1)!
+	document.update_style()
+	assert deleted_rule_color(target) == 'rgb(255, 0, 0)'
+	assert deleted_rule_color(bystander) == 'rgb(255, 0, 0)'
+	current := bystander.el_computed_properties() or { panic('missing style') }
+	assert (voidptr(previous) == voidptr(current)) == !(retain_style_work || disable_sheet_tag_list || disable_deleted_style_rule_invalidation)
+}
+
+fn test_tag_reset_deletion_is_visible_to_intermediate_style_read() {
+	mut document, mut sheet, target, _ := deleted_rule_fixture('div {color:blue} ${deleted_tag_reset}')
+	defer { document.finalize() }
+	sheet.delete_rule(1)!
+	assert document.element_needs_style_update(target)
+	document.update_style()
+	assert deleted_rule_color(target) == 'rgb(0, 0, 255)'
+	sheet.insert_rule(deleted_tag_reset, 1)!
+	document.update_style()
+	assert deleted_rule_color(target) == 'rgb(255, 0, 0)'
+}
+
+fn test_tag_reset_changes_and_detached_rule_edits() {
+	mut document, mut sheet, target, _ := deleted_rule_fixture('${deleted_tag_reset} div {color:blue}')
+	defer { document.finalize() }
+	removed := sheet.css_rules().item(0) or { panic('missing rule') }
+	sheet.delete_rule(0)!
+	mut style := removed.style() or { panic('missing declarations') }
+	style.set_property('color', 'red', 'important')!
+	sheet.insert_rule(deleted_tag_reset.replace('red', 'red !important'), 0)!
+	document.update_style()
+	assert deleted_rule_color(target) == 'rgb(255, 0, 0)'
+	sheet.delete_rule(0)!
+	sheet.insert_rule(deleted_tag_reset.replace('div', 'h3'), 0)!
+	document.update_style()
+	assert deleted_rule_color(target) == 'rgb(0, 0, 255)'
+	sheet.delete_rule(0)!
+	sheet.insert_rule(deleted_tag_reset, 1)!
+	document.update_style()
+	assert deleted_rule_color(target) == 'rgb(255, 0, 0)'
+}

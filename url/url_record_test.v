@@ -107,3 +107,28 @@ fn test_includes_credentials() {
 	}.includes_credentials()
 	assert !URL{}.includes_credentials()
 }
+
+fn test_serialize_path_preserves_segment_boundaries() {
+	assert URL{}.serialize_path() == ''
+	assert URL{paths: ['']}.serialize_path() == '/'
+	assert URL{paths: ['', '', '']}.serialize_path() == '///'
+	record := URL{
+		scheme: 'example'
+		paths: ['', 'foo', '', 'a%2Fb', 'π', '']
+		query: 'q'
+		fragment: 'f'
+	}
+	assert record.serialize_path() == '//foo//a%2Fb/π/'
+	assert record.serialize(false) == 'example:/.//foo//a%2Fb/π/?q#f'
+	assert record.serialize(true) == 'example:/.//foo//a%2Fb/π/?q'
+	assert record.paths == ['', 'foo', '', 'a%2Fb', 'π', '']
+}
+
+fn test_serialize_long_resource_path() {
+	record := URL{
+		scheme: 'file'
+		host: Host.from_string('')
+		paths: []string{len: 1024, init: 'segment'}
+	}
+	assert record.serialize(false) == 'file://' + '/segment'.repeat(1024)
+}

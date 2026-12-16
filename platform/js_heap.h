@@ -76,6 +76,7 @@ int64_t vox_js_heap_bytes(void);
 int64_t vox_js_heap_mapped_bytes(void);
 int64_t vox_js_heap_collections(void);
 int64_t vox_js_heap_allocated_total(void);
+int64_t vox_js_heap_allocated_since_gc(void);
 int vox_js_heap_owns(void *pointer);
 int vox_js_heap_dump_blocks(const char *path);
 void vox_js_heap_label_scope(void *scope, const char *label, int length);

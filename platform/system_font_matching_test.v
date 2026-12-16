@@ -102,3 +102,16 @@ fn test_system_fallback_fonts_are_shared_by_face() {
 		assert voidptr(first) == voidptr(second)
 	}
 }
+
+fn test_persian_system_fallback_keeps_horizontal_line_gap() {
+	$if macos {
+		for size in [14, 16] {
+			base := &Font{ family: 'SystemUi', point_size: f32(size), weight: 400, font_rendering_policy: .chromium }
+			font := system_fallback_font(u32(`پ`), 'fa', base) or { panic('missing Persian fallback') }
+			metrics := font.inline_metrics()
+			assert metrics.line_gap == 1
+			assert metrics.ascent + metrics.descent + metrics.line_gap == if size == 14 { 18 } else { 21 }
+			assert base.inline_metrics().line_gap == 0
+		}
+	}
+}

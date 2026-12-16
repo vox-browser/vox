@@ -28,10 +28,3 @@ fn value_from_exact_integer(result i64) Value {
 	small := i32(result)
 	return if i64(small) == result { Value.from_i32(small) } else { value_from_double(f64(result)) }
 }
-
-@[inline]
-fn record_interpreted_tagged_integer(mut vm VM) {
-	if mut tier := vm.native_tier {
-		if tier.diagnostics { tier.activity.interpreted_tagged_integer_steps++ }
-	}
-}

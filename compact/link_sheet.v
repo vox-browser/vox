@@ -3,6 +3,7 @@ module main
 import browserjs
 import css
 import dom
+import os
 import platform
 import x.json2
 
@@ -89,7 +90,30 @@ fn (mut binding CompactElementQueryBinding) document_style_sheets_query(root &do
 }
 
 fn (mut binding CompactElementQueryBinding) css_sheet_query(source string) !string {
-	request := compact_decode_query[CompactSheetRequest](source)!
+	return binding.apply_sheet_request(compact_decode_query[CompactSheetRequest](source)!)
+}
+
+// The outer query already transports a key and a string. Prefix the CSS with
+// its unsigned index so quotes, spaces and newlines need only one JSON pass.
+fn compact_sheet_insert_request(key string, payload string) !CompactSheetRequest {
+	mut index := u64(0)
+	for i, c in payload {
+		if c == ` ` && i > 0 {
+			return CompactSheetRequest{
+				id: key
+				op: 'insert'
+				index: u32(index)
+				value: payload[i + 1..]
+			}
+		}
+		if i >= 10 || c < `0` || c > `9` { break }
+		index = index * 10 + u64(c - `0`)
+		if index > 0xffffffff { break }
+	}
+	return error('Invalid CSS insertion index')
+}
+
+fn (mut binding CompactElementQueryBinding) apply_sheet_request(request CompactSheetRequest) !string {
 	mut storage := binding.document.native_storage()
 	mut allocations := platform.RetainedArenaScope{}
 	if storage != unsafe { nil } { allocations = storage.enter_nested() }
@@ -283,10 +307,14 @@ fn (mut binding CompactElementQueryBinding) css_sheet_query(source string) !stri
 	return json2.encode(result)
 }
 
+const retain_nested_sheet_insert = os.getenv('VOX_RETAIN_NESTED_SHEET_INSERT') == '1'
+
 fn compact_link_sheet_bootstrap() string {
-	return r'
+	return 'const __directSheetInsert=${!retain_nested_sheet_insert};' + r'
 const __cssSheetRecords=new WeakMap(),__cssSheetCache=new Map(),__cssListRecords=new WeakMap(),__cssListCache=new Map(),__cssRuleRecords=new WeakMap(),__cssRuleCache=new Map(),__cssMediaRecords=new WeakMap(),__cssMediaCache=new Map();
-function __cssCall(id,op,fields={}){try{return __queryElements("","cssSheet",JSON.stringify(Object.assign({id,op},fields)));}catch(error){const match=/^(SecurityError|SyntaxError|IndexSizeError|HierarchyRequestError|NotAllowedError|InvalidStateError|NotFoundError):\s*(.*)/.exec(String(error.message));if(match)throw new DOMException(match[2],match[1]);throw error;}}
+function __cssCall(id,op,fields={}){try{
+ if(__directSheetInsert&&op==="insert")return __queryElements(id,"cssInsert",fields.index+" "+fields.value,true);
+ return __queryElements("","cssSheet",JSON.stringify(Object.assign({id,op},fields)));}catch(error){const match=/^(SecurityError|SyntaxError|IndexSizeError|HierarchyRequestError|NotAllowedError|InvalidStateError|NotFoundError):\s*(.*)/.exec(String(error.message));if(match)throw new DOMException(match[2],match[1]);throw error;}}
 const __cssString=value=>{if(typeof value==="symbol")throw new TypeError("Cannot convert a Symbol to a string");return String(value);};
 function __cssId(records,receiver){const id=__elementApply(__elementRecordGet,records,[receiver]);if(!id)throw new TypeError("Illegal CSSOM receiver");return id;}
 function StyleSheet(){throw new TypeError("Illegal StyleSheet constructor");}

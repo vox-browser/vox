@@ -418,3 +418,28 @@ fn test_platform_plugins_expose_upstream_process_singletons() {
 	assert ImageCodecPlugin.is_initialized()
 	assert ImageCodecPlugin.the() == codec
 }
+
+fn test_shaping_cache_revalidates_recent_font_after_eviction_and_reuse() {
+	mut cache := ShapingCache{}
+	params := ShapeParams.new(.common, 0, 0)
+	for i in 0 .. 4 {
+		cache_shape_for_test(mut cache, 'font-${i}', 'a', params, i + 1)
+	}
+	// Lookup through a different string allocation with the same bytes.
+	key := 'font-2'.clone()
+	assert cache.font_index(key) == 2
+	tick := cache.tick
+	assert cache.lookup(key, 'a', params)?.glyphs.len == 3
+	assert cache.tick == tick + 1
+	assert cache.fonts[2].last_used_tick == cache.tick
+	cache.evict_least_recently_used_font()
+	// Slot 2 now contains font-3.
+	assert cache.lookup(key, 'a', params)?.glyphs.len == 3
+	assert cache.font_index(key) == 1
+	assert cache.lookup('font-3', 'a', params)?.glyphs.len == 4
+	assert cache.font_index('font-0') == -1
+	cache.fonts.clear()
+	assert cache.font_index('font-3') == -1
+	cache_shape_for_test(mut cache, 'replacement', 'a', params, 5)
+	assert cache.lookup('replacement', 'a', params)?.glyphs.len == 5
+}

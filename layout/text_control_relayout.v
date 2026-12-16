@@ -61,12 +61,12 @@ fn text_control_containing(node &Node) ?&Node {
 
 // Called for every layout invalidation, before the already-dirty early exit:
 // a node first dirtied by propagation can later change itself.
-fn note_layout_invalidation_origin(node &Node) {
+fn note_layout_invalidation_origin(node &Node, kind LayoutOriginKind) {
 	if node.document_ == unsafe { nil } { return }
 	result := document_layout_result(node.document_) or { return }
 	if result.state == unsafe { nil } { return }
 	mut state := unsafe { &LayoutState(result.state) }
-	note_incremental_layout_origin(mut state, node)
+	note_incremental_layout_origin(mut state, node, kind)
 	if disable_text_control_relayout || state.general_layout_invalidation_ { return }
 	if control := text_control_containing(node) {
 		for existing in state.dirty_text_controls_ {
@@ -119,7 +119,10 @@ fn mix_optional_pixels(hash u64, value ?CSSPixels) u64 {
 fn mix_replaced_natural_size(hash u64, node &Node) u64 {
 	if !node.is_replaced_box() { return hash }
 	box := node.as_box() or { return hash }
-	size := box.natural_size()
+	return mix_replaced_size_snapshot(hash, node, box.natural_size())
+}
+
+fn mix_replaced_size_snapshot(hash u64, node &Node, size &css.SizeWithAspectRatio) u64 {
 	mut result := mix_optional_pixels(mix_optional_pixels(mix_signature(hash, u64(voidptr(node))),
 		size.width), size.height)
 	if ratio := size.aspect_ratio {
