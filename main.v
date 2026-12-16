@@ -8909,6 +8909,9 @@ fn run_browser(arguments []string) {
 		eprintln('Vox: could not load settings: ${err.msg()}')
 		exit(1)
 	}
+	// The chrome palette and V UI components follow the saved theme before the
+	// first window is drawn.
+	apply_saved_browser_theme()
 	css.enable_compiled_stylesheets(os.join_path(os.dir(browsersettings.default_path()), 'compiled-css'))
 	adblock.enable_persistent_decisions(os.join_path(os.dir(browsersettings.default_path()), 'adblock-decisions'))
 	browsercookies.initialize(os.join_path(os.dir(browsersettings.default_path()), 'cookies.json')) or {

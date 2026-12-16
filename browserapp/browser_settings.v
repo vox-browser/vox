@@ -64,9 +64,9 @@ fn browser_settings_sidebar(section BrowserSettingsSection) ui.TabBarConfig {
 		variant: .pill
 		animate: false
 		theme: ui.ComponentTheme{
-			background: 0xf3f4f6
-			muted_foreground: 0x343a44
-			primary: 0x2168d6
+			background: if browserui.chrome_dark() { browserui.chrome_theme().surface_alt } else { 0xf3f4f6 }
+			muted_foreground: if browserui.chrome_dark() { browserui.chrome_theme().text } else { 0x343a44 }
+			primary: if browserui.chrome_dark() { browserui.chrome_theme().progress } else { 0x2168d6 }
 		}
 		accessibility_label: 'Settings sections'
 	}
@@ -96,7 +96,7 @@ fn browser_settings_input(id string, value string, hint string, label string, fr
 }
 
 fn browser_settings_card(id string, height f64, children []ui.Element) ui.Element {
-	return ui.view(id, ui.rect(24, 64, 500, height), ui.BoxStyle{ bg: 0xf5f6f8, radius: 10 }, children)
+	return ui.view(id, ui.rect(24, 64, 500, height), ui.BoxStyle{ bg: browserui.chrome_theme().card, radius: 10 }, children)
 }
 
 fn browser_settings_tabs_elements(draft browsersettings.Proxy) []ui.Element {
@@ -104,7 +104,7 @@ fn browser_settings_tabs_elements(draft browsersettings.Proxy) []ui.Element {
 	return [
 		browser_settings_card('settings-tabs-card', 90, [
 			ui.checkbox('settings-tab-coloring', browserui.tr('settings.tab-coloring'), draft.enable_tab_coloring, ui.rect(14, 11, 472, 26), style),
-			ui.view('settings-tabs-divider', ui.rect(14, 44, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
+			ui.view('settings-tabs-divider', ui.rect(14, 44, 472, 1), ui.BoxStyle{ bg: browserui.chrome_theme().divider }, []),
 			ui.checkbox('settings-custom-tab-titles', browserui.tr('settings.custom-titles'), draft.enable_custom_tab_titles, ui.rect(14, 53, 472, 26), style),
 		]),
 	]
@@ -112,7 +112,7 @@ fn browser_settings_tabs_elements(draft browsersettings.Proxy) []ui.Element {
 
 fn browser_settings_proxy_elements(draft browsersettings.Proxy) []ui.Element {
 	style := ui.TextStyle{ size: 13 }
-	help := ui.TextStyle{ size: 12, color: 0x525a66 }
+	help := ui.TextStyle{ size: 12, color: browserui.chrome_theme().text_secondary }
 	return [
 		browser_settings_card('settings-proxy-card', 190, [
 			ui.checkbox('settings-enabled', browserui.tr('settings.proxy'), draft.enabled, ui.rect(14, 11, 472, 26), style),
@@ -131,20 +131,21 @@ fn browser_settings_proxy_elements(draft browsersettings.Proxy) []ui.Element {
 
 fn browser_settings_advanced_elements(draft browsersettings.Proxy) []ui.Element {
 	style := ui.TextStyle{ size: 13 }
-	help := ui.TextStyle{ size: 12, color: 0x525a66 }
+	help := ui.TextStyle{ size: 12, color: browserui.chrome_theme().text_secondary }
 	return [
-		browser_settings_card('settings-advanced-card', 262, [
+		browser_settings_card('settings-advanced-card', 272, [
 			ui.checkbox('settings-gpu-canvas', browserui.tr('settings.gpu'), !draft.disable_gpu_canvas, ui.rect(14, 10, 472, 24), style),
 			ui.label('settings-gpu-canvas-help', browserui.tr('settings.gpu-help'), ui.rect(34, 36, 452, 20), help),
-			ui.view('settings-advanced-divider', ui.rect(14, 65, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
+			ui.view('settings-advanced-divider', ui.rect(14, 65, 472, 1), ui.BoxStyle{ bg: browserui.chrome_theme().divider }, []),
 			ui.checkbox('settings-libjs', 'Use LibJS after background compilation (experimental)', draft.javascript_engine == 'libjs', ui.rect(14, 75, 472, 24), style),
 			ui.label('settings-libjs-help', 'Restart Vox to apply. JavaScriptCore is the default.', ui.rect(34, 101, 452, 20), help),
-			ui.view('settings-appearance-divider', ui.rect(14, 130, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
-			ui.checkbox('settings-force-dark', 'Force dark mode', draft.force_dark_enabled, ui.rect(14, 140, 472, 24), style),
-			ui.label('settings-force-dark-help', 'For pages without a dark theme.', ui.rect(34, 166, 452, 20), help),
-			ui.view('settings-youtube-divider', ui.rect(14, 195, 472, 1), ui.BoxStyle{ bg: 0xe1e3e7 }, []),
-			ui.checkbox('settings-youtube', 'Faster YouTube client', draft.faster_youtube, ui.rect(14, 205, 472, 24), style),
-			ui.label('settings-youtube-help', 'Search and play videos in this tab using yt-dlp and FFmpeg.', ui.rect(34, 231, 452, 20), help),
+			ui.view('settings-appearance-divider', ui.rect(14, 130, 472, 1), ui.BoxStyle{ bg: browserui.chrome_theme().divider }, []),
+			ui.checkbox('settings-dark-theme', 'Dark theme', draft.dark_theme, ui.rect(14, 138, 472, 24), style),
+			ui.checkbox('settings-force-dark', 'Force dark mode', draft.force_dark_enabled, ui.rect(14, 164, 472, 24), style),
+			ui.label('settings-force-dark-help', 'For pages without a dark theme.', ui.rect(34, 190, 452, 20), help),
+			ui.view('settings-youtube-divider', ui.rect(14, 216, 472, 1), ui.BoxStyle{ bg: browserui.chrome_theme().border }, []),
+			ui.checkbox('settings-youtube', 'Faster YouTube client', draft.faster_youtube, ui.rect(14, 224, 472, 24), style),
+			ui.label('settings-youtube-help', 'Search and play videos in this tab using yt-dlp and FFmpeg.', ui.rect(34, 250, 452, 20), help),
 		]),
 	]
 }
@@ -169,7 +170,7 @@ fn (state &BrowserSettingsUI) elements() ui.Element {
 			...ui.view('settings-pane', ui.rect(0, 0, browser_settings_content_width, 338), ui.BoxStyle{ transparent: true }, pane)
 			key: state.section.str()
 		},
-		ui.with_tooltip(ui.label('settings-error', message, ui.rect(24, 339, 500, 24), ui.TextStyle{ size: 12, color: 0xb42318 }), message),
+		ui.with_tooltip(ui.label('settings-error', message, ui.rect(24, 339, 500, 24), ui.TextStyle{ size: 12, color: browserui.chrome_theme().error }), message),
 	]
 	$if !vox_ui2 ? {
 		content << ui.Element{
@@ -180,9 +181,9 @@ fn (state &BrowserSettingsUI) elements() ui.Element {
 	}
 	return ui.view('settings-root', ui.rect(0, 0, browser_settings_width, browser_settings_height), ui.BoxStyle{}, [
 		ui.view('settings-sidebar', ui.rect(0, 0, browser_settings_sidebar_width, browser_settings_height), ui.BoxStyle{
-			bg: 0xf3f4f6
+			bg: browserui.chrome_theme().surface_alt
 			border_right: 1
-			border_color: 0xe1e3e7
+			border_color: browserui.chrome_theme().border
 		}, [sidebar]),
 		ui.view('settings-content', ui.rect(browser_settings_sidebar_width, 0, browser_settings_content_width, browser_settings_height), ui.BoxStyle{}, content),
 	])
@@ -366,7 +367,7 @@ fn browser_settings_event(event string) {
 		return
 	}
 	if (state.section == .tabs && event in ['settings-tab-coloring', 'settings-custom-tab-titles'])
-		|| (state.section == .advanced && event in ['settings-gpu-canvas', 'settings-libjs', 'settings-force-dark', 'settings-youtube']) {
+		|| (state.section == .advanced && event in ['settings-gpu-canvas', 'settings-libjs', 'settings-force-dark', 'settings-dark-theme', 'settings-youtube']) {
 		state.save_checkbox(event)
 		refresh_browser_settings()
 	}
@@ -381,6 +382,7 @@ fn (mut state BrowserSettingsUI) save_checkbox(event string) {
 		'settings-gpu-canvas' { browsersettings.Proxy{ ...previous, disable_gpu_canvas: !checked } }
 		'settings-youtube' { browsersettings.Proxy{ ...previous, faster_youtube: checked } }
 		'settings-force-dark' { browsersettings.Proxy{ ...previous, force_dark_enabled: checked } }
+		'settings-dark-theme' { browsersettings.Proxy{ ...previous, dark_theme: checked } }
 		'settings-libjs' { browsersettings.Proxy{ ...previous, javascript_engine: if checked { 'libjs' } else { 'javascriptcore' } } }
 		else { return }
 	}
@@ -394,11 +396,38 @@ fn (mut state BrowserSettingsUI) save_checkbox(event string) {
 	if previous.force_dark_enabled != next.force_dark_enabled {
 		apply_browser_appearance_to_open_tabs(next.force_dark_enabled)
 	}
+	if previous.dark_theme != next.dark_theme {
+		apply_browser_dark_theme(next.dark_theme)
+	}
 	if state.section == .tabs && address_bar_owner.app != unsafe { nil } {
 		mut app := address_bar_owner.app.active_browser_tab()
 		if !next.enable_custom_tab_titles && app.browser_ui().tab_title_editor != none { app.dismiss_browser_popup() }
 		app.invalidate_tab_customization_snapshot()
 	}
+}
+
+fn apply_browser_dark_theme(dark bool) {
+	browserui.set_chrome_dark(dark)
+	// V UI components follow the same choice; turning it off resumes the
+	// system appearance instead of forcing light.
+	if dark {
+		ui.set_stylesheet_dark(true)
+	} else {
+		ui.set_stylesheet_follow_system(true)
+	}
+	if address_bar_owner.app != unsafe { nil } {
+		mut app := address_bar_owner.app.active_browser_tab()
+		app.update_browser_chrome(app.browser_chrome.width, app.browser_chrome.height)
+		request_browser_frame()
+	}
+}
+
+// apply_saved_browser_theme restores the persisted theme at startup, before the
+// first window is drawn.
+fn apply_saved_browser_theme() {
+	if !browsersettings.current().dark_theme { return }
+	browserui.set_chrome_dark(true)
+	ui.set_stylesheet_dark(true)
 }
 
 fn (app &BrowserApp) browser_settings_overlay(width int, height int) []ui.Element {
@@ -413,7 +442,7 @@ fn (app &BrowserApp) browser_settings_overlay(width int, height int) []ui.Elemen
 		} else {
 			0
 		}, 0, if width > browser_settings_width { browser_settings_width } else { width },
-			if height > browser_settings_height { browser_settings_height } else { height }), 0xffffff,
+			if height > browser_settings_height { browser_settings_height } else { height }), browserui.chrome_theme().panel,
 			.both, [browser_settings_ui.elements()]),
 	])]
 }
@@ -449,7 +478,7 @@ fn browser_language_elements() []ui.Element {
 			},
 			browser_settings_button('settings-language-apply', browserui.tr('settings.apply'), 390, 12, 96),
 			ui.label('settings-languages-help', browserui.tr('settings.languages-help'),
-				ui.rect(14, 52, 472, 40), ui.TextStyle{ size: 12, color: 0x525a66 }),
+				ui.rect(14, 52, 472, 40), ui.TextStyle{ size: 12, color: browserui.chrome_theme().text_secondary }),
 		]),
 	]
 }

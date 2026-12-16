@@ -5,7 +5,6 @@ import ui
 
 pub const windows_strip_height = 36.0
 pub const windows_caption_width = 3 * 46.0
-const windows_strip_bg = u32(0xe8edf4)
 
 // Keep the host's draggable rectangle between the last interactive element
 // and the caption buttons, even when the visible range is full.
@@ -15,10 +14,11 @@ pub fn windows_drag_area(width f64, new_x f64) ui.Rect {
 }
 
 fn windows_caption_icon(action string, maximized bool) ui.VectorPath {
+	theme := chrome_theme()
 	if action == 'close' {
 		return ui.VectorPath{
 			points: tab_cross_glyph(23, 18, 14, 1.2, math.pi / 4)
-			fill:   0x202020
+			fill:   theme.text_strong
 		}
 	}
 	mut points := [ui.VectorPoint{ x: 18, y: 18.5 }, ui.VectorPoint{ x: 28, y: 18.5 }]
@@ -39,7 +39,7 @@ fn windows_caption_icon(action string, maximized bool) ui.VectorPath {
 		points:       points
 		closed:       action == 'zoom' && !maximized
 		fill_enabled: false
-		stroke:       0x202020
+		stroke:       theme.text_strong
 		stroke_width: 1
 	}
 }
@@ -64,6 +64,7 @@ fn windows_glyph_button(button ui.Element) ui.Element {
 
 fn windows_caption_buttons(width f64, maximized bool) []ui.Element {
 	mut buttons := []ui.Element{}
+	theme := chrome_theme()
 	for i, action in ['close', 'zoom', 'minimize'] {
 		label := match action {
 			'zoom' {
@@ -76,7 +77,7 @@ fn windows_caption_buttons(width f64, maximized bool) []ui.Element {
 		buttons << windows_glyph_button(ui.Element{
 			...ui.button('window-${action}', '', frame, ui.BoxStyle{
 				transparent: true
-				bg:          if action == 'close' { u32(0xff6868) } else { u32(0xd3d9e1) }
+				bg:          if action == 'close' { u32(0xff6868) } else { theme.button }
 			}, ui.TextStyle{})
 			vector:              windows_caption_icon(action, maximized)
 			tooltip:             label
@@ -87,13 +88,14 @@ fn windows_caption_buttons(width f64, maximized bool) []ui.Element {
 }
 
 fn windows_tab_surface(tab Tab) ui.VectorPath {
+	theme := chrome_theme()
 	if !tab.selected && !tab.dragging && tab.color == .none {
 		return ui.VectorPath{
 			points:       [ui.VectorPoint{ x: tab.width - 0.5, y: 7 },
 				ui.VectorPoint{ x: tab.width - 0.5, y: 23 }]
 			fill_enabled: false
 			closed:       false
-			stroke:       0xc0c7d0
+			stroke:       theme.tab_inactive_edge
 			stroke_width: 1
 		}
 	}

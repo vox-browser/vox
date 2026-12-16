@@ -25,18 +25,19 @@ pub fn status_bar(frame ui.Rect, footer string, memory string, options StatusBar
 	} else {
 		0.0
 	}
+	theme := chrome_theme()
 	mut children := [
 		ui.label('footer', footer, ui.rect(12, 0, footer_width - compilation_label_width, frame.height),
-			ui.TextStyle{ color: 0x555555, size: 12 }),
+			ui.TextStyle{ color: theme.text_muted, size: 12 }),
 		ui.Element{
 			...ui.label('build-time', build_time_label,
 				ui.rect(frame.width - 280, 0, 128, frame.height),
-				ui.TextStyle{ color: 0x555555, size: 12, align: .right })
+				ui.TextStyle{ color: theme.text_muted, size: 12, align: .right })
 			tooltip: tr('status.build-time')
 			accessibility_label: tr('status.build-time')
 		},
 		ui.label('memory', memory, ui.rect(frame.width - 140, 0, 128, frame.height),
-			ui.TextStyle{ color: 0x555555, size: 12, align: .right }),
+			ui.TextStyle{ color: theme.text_muted, size: 12, align: .right }),
 	]
 	if percent := options.javascript_compilation {
 		progress := ui.linear_progress(ui.LinearProgressConfig{
@@ -45,8 +46,8 @@ pub fn status_bar(frame ui.Rect, footer string, memory string, options StatusBar
 			value: f64(percent)
 			loading: percent == 0
 			reduce_motion: true
-			color: 0x2563ab
-			track_color: 0xcbd5e1
+			color: theme.progress
+			track_color: theme.progress_track
 			radius: 0
 			accessibility_label: 'Compiling JavaScript'
 		}) or { ui.Element{} }
@@ -54,8 +55,8 @@ pub fn status_bar(frame ui.Rect, footer string, memory string, options StatusBar
 		if compilation_label_width > 0 {
 			children << ui.label('js-compilation-label', 'Compiling JavaScript',
 				ui.rect(12 + footer_width - compilation_label_width, 0, compilation_label_width,
-					frame.height), ui.TextStyle{color: 0x555555, size: 12, align: .right})
+					frame.height), ui.TextStyle{color: theme.text_muted, size: 12, align: .right})
 		}
 	}
-	return ui.view('status-bar', frame, ui.BoxStyle{ bg: 0xececec }, children)
+	return ui.view('status-bar', frame, ui.BoxStyle{ bg: theme.surface_alt }, children)
 }

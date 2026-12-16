@@ -25,12 +25,7 @@ pub:
 
 // Inactive tabs sit slightly lighter than the strip so each silhouette reads as
 // a tab, with a softer outline; the selected tab matches the toolbar below it.
-const tab_strip_bg = u32(0xd8d8d8)
-const tab_strip_edge = u32(0xadadad)
-const tab_inactive_edge = u32(0xbababa)
-const tab_selected_text = u32(0x1f1f1f)
-const tab_inactive_text = u32(0x555555)
-const tab_glyph = u32(0x666666)
+// The colors come from chrome_theme() so the strip follows the selected theme.
 // Favicons, the loading arc and fallback icons share one slot, centered on the
 // title's line with room before the text.
 const tab_icon_x = 14.0
@@ -94,6 +89,9 @@ fn tab_context_menu(tab Tab) []ui.MenuEntry {
 }
 
 pub fn tab_fill(color browsertabs.TabColor, selected bool) u32 {
+	if chrome_dark_mode {
+		return tab_fill_dark(color, selected)
+	}
 	if selected {
 		return match color {
 			.none { u32(0xf7f7f7) }
@@ -246,6 +244,7 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 	height := if windows_style { windows_strip_height } else { 29.0 }
 	top := if windows_style { 6.0 } else { 5.0 }
 	band := (height - top - 16) / 2
+	theme := chrome_theme()
 	mut inactive := []ui.Element{}
 	mut selected := []ui.Element{}
 	mut dragged := []ui.Element{}
@@ -262,12 +261,12 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 		content << ui.Element{ ...icon, frame: ui.rect(tab_icon_x, band, 16, 16) }
 		// The title, icon and close cross share the 16px band centered in the tab.
 		content << ui.label('tab-title-${tab.index}', if tab.hibernated { '💤 ${tab.title}' } else { tab.title }, ui.rect(tab_title_x, band, math.max(0.0, paint_width - 30 - tab_title_x), 16),
-			ui.TextStyle{ size: 12, color: if tab.selected { tab_selected_text } else { tab_inactive_text } })
+			ui.TextStyle{ size: 12, color: if tab.selected { theme.tab_selected_text } else { theme.tab_inactive_text } })
 		close := ui.Element{
-			...ui.button('tab-close:${tab.index}', '', ui.rect(paint_width - 26, band, 16, 16), ui.BoxStyle{ transparent: true, bg: 0xd5d9df, radius: 4 }, ui.TextStyle{})
+			...ui.button('tab-close:${tab.index}', '', ui.rect(paint_width - 26, band, 16, 16), ui.BoxStyle{ transparent: true, bg: theme.tab_close_bg, radius: 4 }, ui.TextStyle{})
 			vector:              ui.VectorPath{
 				points: tab_cross_glyph(8, 8, if windows_style { 12 } else { 10 }, 1.25, math.pi / 4)
-				fill:   tab_glyph
+				fill:   theme.tab_glyph
 			}
 			tooltip:             close_tab_text(tab.title)
 			accessibility_label: close_tab_text(tab.title)
@@ -281,12 +280,12 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 			content << if tab.selected {
 				ui.view('tab-seam-${tab.index}', ui.rect(1, 23, paint_width - 2, 1), ui.BoxStyle{ bg: tab_fill(tab.color, true) }, [])
 			} else {
-				ui.view('tab-foot-${tab.index}', ui.rect(0, 23, paint_width, 1), ui.BoxStyle{ bg: tab_strip_edge }, [])
+				ui.view('tab-foot-${tab.index}', ui.rect(0, 23, paint_width, 1), ui.BoxStyle{ bg: theme.tab_edge }, [])
 			}
 			ui.VectorPath{
 				points:       classic_tab_outline(paint_width)
 				fill:         tab_fill(tab.color, tab.selected)
-				stroke:       if tab.selected { tab_strip_edge } else { tab_inactive_edge }
+				stroke:       if tab.selected { theme.tab_edge } else { theme.tab_inactive_edge }
 				stroke_width: 1
 			}
 		}
@@ -317,19 +316,19 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 	children << selected
 	children << dragged
 	new_button := ui.Element{
-		...ui.button('tab-new', '', ui.rect(new_x, top, 28, height - top), ui.BoxStyle{ transparent: true, bg: 0xd5dbe3, radius: 5 }, ui.TextStyle{})
+		...ui.button('tab-new', '', ui.rect(new_x, top, 28, height - top), ui.BoxStyle{ transparent: true, bg: theme.tab_new_bg, radius: 5 }, ui.TextStyle{})
 		vector:              ui.VectorPath{
 			points: tab_cross_glyph(14, band + 8, if windows_style { 14 } else { 11 }, 1.4, 0)
-			fill:   tab_glyph
+			fill:   theme.tab_glyph
 		}
 		tooltip:             tr('tab.new')
 		accessibility_label: tr('tab.new')
 	}
 	children << if windows_style { windows_glyph_button(new_button) } else { new_button }
 	background := if windows_style {
-		ui.BoxStyle{ bg: windows_strip_bg }
+		ui.BoxStyle{ bg: theme.windows_strip_bg }
 	} else {
-		ui.BoxStyle{ bg: tab_strip_bg, border_bottom: 1, border_color: tab_strip_edge }
+		ui.BoxStyle{ bg: theme.strip_bg, border_bottom: 1, border_color: theme.tab_edge }
 	}
 	return ui.Element{
 		...ui.view('tab-strip', ui.rect(0, 0, width, height), background, children)

@@ -13,6 +13,7 @@ pub:
 	enable_tab_coloring bool
 	enable_custom_tab_titles bool
 	force_dark_enabled bool
+	dark_theme bool
 	faster_youtube bool
 	// GPU-accelerated scrolling is on unless the user turns it off: a profile
 	// saved before this setting existed keeps the default.
