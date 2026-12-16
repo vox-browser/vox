@@ -5,6 +5,8 @@ import css
 import dom
 import os
 
+const svg_item_lookups = os.getenv('VOX_SVG_ITEM_LOOKUPS') == '1'
+const trace_svg_input_comparison = os.getenv('VOX_TRACE_SVG_INPUT_COMPARISON') == '1'
 const disable_retained_simple_svg = os.getenv('VOX_DISABLE_RETAINED_SIMPLE_SVG') != ''
 const disable_measurement_svg_use = os.getenv('VOX_DISABLE_MEASUREMENT_SVG_USE') != ''
 const retained_simple_svg_diagnostics = os.getenv('VOX_RETAINED_SIMPLE_SVG_DIAGNOSTICS') != ''
@@ -118,20 +120,51 @@ fn retained_simple_svg_input_with_use(node &Node, allow_use bool) ?&RetainedSimp
 	return &RetainedSimpleSVGInput{ elements: elements }
 }
 
+fn (previous &RetainedSVGAttribute) matches_attribute(current &dom.Attr_) bool {
+	return current.name() == previous.name && current.local_name() == previous.local_name
+		&& current.namespace_uri() == previous.namespace_uri
+		&& current.prefix__ == previous.prefix && current.value() == previous.value
+}
+
+// Both lists are read synchronously without callbacks. Check their lengths
+// before indexing them together, including when an attribute list disappeared.
+@[direct_array_access]
+fn retained_svg_attributes_match(element &dom.Element, saved []RetainedSVGAttribute) bool {
+	list := element.attribute_list() or { return saved.len == 0 }
+	if list.attrs.len != saved.len { return false }
+	for index in 0 .. saved.len {
+		if !saved[index].matches_attribute(list.attrs[index]) { return false }
+	}
+	return true
+}
+
+@[direct_array_access]
+fn retained_svg_children_match(parent &dom.Node, saved []u64) bool {
+	if parent.children.len != saved.len { return false }
+	for index in 0 .. saved.len {
+		if u64(parent.children[index].unique_id()) != saved[index] { return false }
+	}
+	return true
+}
+
 fn retained_simple_svg_input_is_current(input &RetainedSimpleSVGInput) bool {
+	if trace_svg_input_comparison && !svg_item_lookups {
+		eprintln('Vox paired SVG input comparison')
+	}
 	for saved in input.elements {
 		element := saved.element
 		child_parent := simple_svg_layout_child_parent(element)
+		if !svg_item_lookups {
+			if !retained_svg_attributes_match(element, saved.attributes)
+				|| !retained_svg_children_match(child_parent, saved.children) { return false }
+			continue
+		}
 		if element.attribute_list_size() != saved.attributes.len
 			|| child_parent.children.len != saved.children.len { return false }
 		if list := element.attribute_list() {
 			for index, previous in saved.attributes {
 				current := list.item(index) or { return false }
-				if current.name() != previous.name || current.local_name() != previous.local_name
-					|| current.namespace_uri() != previous.namespace_uri
-					|| current.prefix__ != previous.prefix || current.value() != previous.value {
-					return false
-				}
+				if !previous.matches_attribute(current) { return false }
 			}
 		}
 		for index, child in child_parent.children {

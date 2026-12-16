@@ -173,10 +173,44 @@ fn (scope &StyleScope) prepare_pseudo_candidate_rules() PseudoCandidateRules {
 	return rules
 }
 
-fn (rules &PseudoCandidateRules) has_candidate(element dom.AbstractElement, pseudo PseudoElement, bit u64) bool {
+const retain_selection_ancestor_walk = os.getenv('VOX_RETAIN_SELECTION_ANCESTOR_WALK') == '1'
+const trace_selection_ancestors = os.getenv('VOX_TRACE_SELECTION_ANCESTORS') == '1'
+
+// A descendant ::selection rule can put every element in its subject
+// bucket. During a top-down update the ordinary matcher's ancestor filter
+// is already populated. A definite miss can avoid constructing a style.
+// Keep the coarse answer for queries and cross-scope matching.
+fn (cache &RuleCache) selection_ancestors_possible(element dom.AbstractElement,
+	computer &StyleComputer) bool {
+	origin := element.element()
+	if origin.shadow_root() != none || origin.as_node().assigned_slot_internal() != none
+		|| origin.as_node().root().is_shadow_root() {
+		return true
+	}
+	selected := pseudo_subject_rule_cache_for_type(cache, .selection) or { return true }
+	mut buckets := rule_bucket_iterator(selected, element)
+	quirks := computer.in_quirks_document()
+	for {
+		bucket := buckets.next() or { break }
+		for rule in bucket {
+			if style_scope_selector_targets_pseudo_element(rule.selector, .selection)
+				&& !computer.rejects_rule_with_ancestor_filter(rule, quirks) {
+				return true
+			}
+		}
+	}
+	if trace_selection_ancestors { eprintln('Vox selection: no matching ancestors') }
+	return false
+}
+
+fn (rules &PseudoCandidateRules) has_candidate(element dom.AbstractElement, pseudo PseudoElement,
+	bit u64, computer &StyleComputer, ancestors_seeded bool) bool {
 	for index in 0 .. rules.count {
-		if rules.cache_types[index] & bit != 0
-			&& rules.caches[index].has_indexed_candidate_rule_for_pseudo_element(element, pseudo) {
+		if rules.cache_types[index] & bit == 0 { continue }
+		cache := rules.caches[index]
+		if !cache.has_indexed_candidate_rule_for_pseudo_element(element, pseudo) { continue }
+		if pseudo != .selection || !ancestors_seeded || retain_selection_ancestor_walk
+			|| cache.selection_ancestors_possible(element, computer) {
 			return true
 		}
 	}

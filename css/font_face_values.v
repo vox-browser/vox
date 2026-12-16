@@ -1970,6 +1970,8 @@ pub mut:
 	font_display_time_for_testing_ ?u32
 	font_display_failed_ bool
 	font_download_completed_ bool
+	no_loadable_source_ bool
+	rendered_invisible_fallback_ bool
 
 	// The relevant global owns loading tasks and Promise creation, independently of set membership.
 	environment_font_computer_ ?&FontComputer
@@ -2265,6 +2267,17 @@ fn (face &FontFaceObject) append_font_with_point_size(mut list FontCascadeList, 
 }
 
 // https://drafts.csswg.org/css-fonts-4/#font-display-timeline
+// A chunk iterator can stay in temporary storage only when rendering
+// cannot start a request, arm the display timer or acquire a load delayer.
+fn (face &FontFaceObject) rendering_requires_storage() bool {
+	if face.font_display_failed_ || face.status_ in [.error, .loaded] { return false }
+	if face.status_ != .loading || face.font_download_timer_start_ns_ == none { return true }
+	if loader := face.font_loader_ {
+		return loader.document_load_event_delayer_ == none && loader.is_loading()
+	}
+	return false
+}
+
 fn (mut face FontFaceObject) resolve_for_rendering() PendingFontState {
 	if face.font_display_failed_ || face.status_ == .error {
 		return .failed
@@ -2273,6 +2286,7 @@ fn (mut face FontFaceObject) resolve_for_rendering() PendingFontState {
 		return .visible
 	}
 	face.load_for_style()
+	if face.no_loadable_source_ { return .failed }
 	// A synchronously resolved font has nothing left to download. Start the
 	// display deadline only after attempting that resolution.
 	if face.font_download_timer_start_ns_ == none && !face.font_download_completed_ {
@@ -2740,6 +2754,8 @@ pub fn (mut face FontFaceObject) load_with_font_computer(font_computer &FontComp
 	return face.loaded()
 }
 
+const retain_empty_font_block = os.getenv('VOX_RETAIN_EMPTY_FONT_BLOCK') == '1'
+
 fn (mut face FontFaceObject) continue_url_load_with_font_computer(mut font_computer FontComputer) {
 	face_pointer := unsafe { &FontFaceObject(face) }
 	computer_pointer := unsafe { &FontComputer(font_computer) }
@@ -2749,7 +2765,15 @@ fn (mut face FontFaceObject) continue_url_load_with_font_computer(mut font_compu
 			mutable_face.finish_loading_from_typeface(typeface)
 		})
 	}
-	loader := font_computer.load_font_face(face.parsed_font_face(), on_load) or { return }
+	loader := font_computer.load_font_face(face.parsed_font_face(), on_load) or {
+		// No loader means the source list is exhausted. Keep status, promises
+		// and set events on the queued task, but there is no download to block on.
+		face.no_loadable_source_ = !retain_empty_font_block
+		if font_display_invalidation_diagnostics {
+			eprintln('Vox font exhausted: family=${face.family_} immediate=${face.no_loadable_source_}')
+		}
+		return
+	}
 	face.font_loader_ = loader
 
 	mut mutable_loader := unsafe { &FontLoader(loader) }
@@ -3758,6 +3782,8 @@ mut:
 	computed_cache_policy_ platform.FontRenderingPolicy
 	computed_cache_current_ bool
 	computed_cache_created_generation_ u64
+	visible_swap_fallback_ bool
+	primary_swap_used_ bool
 }
 
 // Same-binary control: a device-layout projection of a cascade never counts
@@ -3881,6 +3907,27 @@ pub fn (list &FontCascadeList) equals(other &FontCascadeList) bool {
 	if list.pending_faces.len != 0 || other.pending_faces.len != 0 {
 		return false
 	}
+	return list.same_resolved_fonts(other)
+}
+
+fn (face &FontFaceObject) failed_with_visible_fallback() bool {
+	return face.status_ == .error && !face.rendered_invisible_fallback_
+		&& (face.font_display_ == .swap || face.no_loadable_source_)
+}
+
+// Keep normal cascade equality strict and require a fully settled replacement.
+fn (list &FontCascadeList) keeps_font_geometry(other &FontCascadeList) bool {
+	if other.pending_faces.len != 0 { return false }
+	for pending in list.pending_faces {
+		face := pending.font_face
+		if face == unsafe { nil } || !face.failed_with_visible_fallback() {
+			return false
+		}
+	}
+	return list.same_resolved_fonts(other)
+}
+
+fn (list &FontCascadeList) same_resolved_fonts(other &FontCascadeList) bool {
 	if list.fonts.len != other.fonts.len {
 		return false
 	}
@@ -3907,9 +3954,10 @@ mut:
 	pending_index          int
 	rendering_with_fallback bool
 	invisible              bool
+	requires_storage       bool
 }
 
-fn (mut list FontCascadeList) resolve_pending_faces(code_point u32, through_font_index int, current PendingFontResolution) PendingFontResolution {
+fn (mut list FontCascadeList) resolve_pending_faces(code_point u32, through_font_index int, current PendingFontResolution, allow_load bool) PendingFontResolution {
 	mut result := current
 	for !result.rendering_with_fallback && result.pending_index < list.pending_faces.len
 		&& list.pending_faces[result.pending_index].font_index <= through_font_index {
@@ -3919,10 +3967,22 @@ fn (mut list FontCascadeList) resolve_pending_faces(code_point u32, through_font
 			continue
 		}
 		mut face := unsafe { &FontFaceObject(pending_face.font_face) }
+		if !allow_load && face.rendering_requires_storage() {
+			result.requires_storage = true
+			return result
+		}
+		if result.pending_index == 1 && list.pending_faces.len == 2 {
+			if list.device_layout_source_ != unsafe { nil } {
+				list.device_layout_source_.primary_swap_used_ = true
+			} else {
+				list.primary_swap_used_ = true
+			}
+		}
 		state := face.resolve_for_rendering()
 		if state == .failed {
 			continue
 		}
+		if state == .invisible { face.rendered_invisible_fallback_ = true }
 		result.invisible = state == .invisible
 		result.rendering_with_fallback = true
 	}
@@ -3970,47 +4030,70 @@ fn (list &FontCascadeList) font_with_visibility(font &PlatformFont, invisible bo
 	return variant
 }
 
-fn (list &FontCascadeList) font_for_code_point_internal(code_point u32, trigger_pending_loads bool) &PlatformFont {
+enum FontSelectionMode {
+	probe
+	prepare
+	shape
+}
+
+fn (list &FontCascadeList) font_for_code_point_internal(code_point u32, mode FontSelectionMode) &PlatformFont {
 	mut resolution := PendingFontResolution{}
 	mut mutable_list := unsafe { &FontCascadeList(list) }
 	for index, entry in list.fonts {
-		if trigger_pending_loads {
-			resolution = mutable_list.resolve_pending_faces(code_point, index, resolution)
+		if mode != .probe {
+			resolution = mutable_list.resolve_pending_faces(code_point, index, resolution, true)
 		}
 		if entry.unicode_ranges.len == 0 {
-			return list.font_with_visibility(unsafe { &list.fonts[index].font }, resolution.invisible)
+			return list.font_with_visibility(unsafe { &list.fonts[index].font }, mode == .shape && resolution.invisible)
 		}
 		for unicode_range in entry.unicode_ranges {
 			if unicode_range.start <= code_point && code_point <= unicode_range.end {
-				return list.font_with_visibility(unsafe { &list.fonts[index].font }, resolution.invisible)
+				return list.font_with_visibility(unsafe { &list.fonts[index].font }, mode == .shape && resolution.invisible)
 			}
 		}
 	}
-	if trigger_pending_loads {
-		resolution = mutable_list.resolve_pending_faces(code_point, list.fonts.len, resolution)
+	if mode != .probe {
+		resolution = mutable_list.resolve_pending_faces(code_point, list.fonts.len, resolution, true)
 	}
 	if list.last_resort_font != unsafe { nil } {
-		return list.font_with_visibility(list.last_resort_font, resolution.invisible)
+		return list.font_with_visibility(list.last_resort_font, mode == .shape && resolution.invisible)
 	}
 	panic('FontCascadeList must contain a font or a last-resort font')
 }
 
 // Gfx::FontCascadeList::font_for_code_point(). An empty unicode-range means
 // that the face covers the full Unicode range for cascade selection. Probes do
-// not start pending downloads; only the shaping entry point below does.
+// not start pending downloads; preparation and shaping do.
 pub fn (list &FontCascadeList) font_for_code_point(code_point u32) &PlatformFont {
-	return list.font_for_code_point_internal(code_point, false)
+	return list.font_for_code_point_internal(code_point, .probe)
 }
 
 pub fn (list &FontCascadeList) font_for_code_point_for_shaping(code_point u32) &PlatformFont {
-	return list.font_for_code_point_internal(code_point, true)
+	return list.font_for_code_point_internal(code_point, .shape)
+}
+
+// Initial layout only needs the download and display-period side effects.
+// Follow the same unicode-range and fallback order as shaping, but leave
+// construction of an invisible font variant to the first actual ink request.
+pub fn (list &FontCascadeList) prepare_font_for_code_point(code_point u32) {
+	_ = list.font_for_code_point_internal(code_point, .prepare)
 }
 
 // Layout performs the concrete platform glyph-coverage check. Resolve only the
 // pending author faces which precede that selected fallback in cascade order.
+// Recheck the current display period and record fallback use as usual.
+// A caller receiving none must retry with retained storage and generation
+// tracking because a synchronous load can replace the cascade.
+pub fn (list &FontCascadeList) fallback_visibility_without_loading(code_point u32, font_index int) ?bool {
+	mut mutable_list := unsafe { &FontCascadeList(list) }
+	resolution := mutable_list.resolve_pending_faces(code_point, font_index, PendingFontResolution{}, false)
+	if resolution.requires_storage { return none }
+	return resolution.invisible
+}
+
 pub fn (list &FontCascadeList) fallback_is_invisible_for_code_point_through(code_point u32, font_index int) bool {
 	mut mutable_list := unsafe { &FontCascadeList(list) }
-	resolution := mutable_list.resolve_pending_faces(code_point, font_index, PendingFontResolution{})
+	resolution := mutable_list.resolve_pending_faces(code_point, font_index, PendingFontResolution{}, true)
 	return resolution.invisible
 }
 
@@ -4432,6 +4515,7 @@ pub mut:
 	has_completed_initial_paint_ bool
 	initial_paint_had_pending_fonts_ bool
 	environment_generation_ u64 = 1
+	unchanged_geometry_generation_ u64
 mut:
 	environment_font_rendering_policy_ platform.FontRenderingPolicy
 	// Internal font computation only reads these valid empty maps. Public
@@ -4545,20 +4629,91 @@ fn (mut computer FontComputer) invalidate_font_face_display(face &FontFaceObject
 	computer.invalidate_selected_font_face_cascades(face, key.family_name, 'display invalidation')
 }
 
+// If the selected range fails, an overlapping range can still supply a
+// replacement. The exact slope and width were checked at cascade creation.
+fn (computer &FontComputer) visible_failure_has_no_alternative(face &FontFaceObject) bool {
+	if !face.failed_with_visible_fallback() {
+		return false
+	}
+	key := face.matching_key()
+	prefix := key.family_name.to_lower() + '|'
+	selected := key.id()
+	for id, _ in computer.font_faces {
+		if id == selected || !id.starts_with(prefix) { continue }
+		other := font_face_key_from_id(id)
+		if other.slope == key.slope && other.weight.min <= key.weight.max
+			&& other.weight.max >= key.weight.min {
+			return false
+		}
+	}
+	return true
+}
+
+const retain_exhausted_font_remeasure = os.getenv('VOX_RETAIN_EXHAUSTED_FONT_REMEASURE') == '1'
+
+// Cache membership still changes when a failed face retires. Only bridge
+// that single transition, never an earlier or subsequent font change.
+pub fn (computer &FontComputer) exhausted_face_preserved_geometry_since(generation u64) bool {
+	if generation == 0 || generation + 1 != computer.unchanged_geometry_generation_
+		|| computer.environment_generation() != computer.unchanged_geometry_generation_ {
+		return false
+	}
+	if font_display_invalidation_diagnostics {
+		eprintln('Vox exhausted font geometry reuse: generation=${generation}')
+	}
+	return true
+}
+
 fn (mut computer FontComputer) invalidate_selected_font_face_cascades(face &FontFaceObject,
 	family_name string, reason string) {
 	computer.environment_generation_++
 	mut affected := false
 	mut expired := []string{}
+	mut replacements := []&FontFaceObject{}
+	stable_swap := computer.visible_failure_has_no_alternative(face)
+	mut single_pending := true
 	for cache_key, list in computer.computed_font_cache {
 		if list.depends_on_pending_face(face) {
+			if list.pending_faces.len != 1 { single_pending = false }
+			// Two adjacent swap faces with identical coverage share the same
+			// visible fallback. Keep the cascade subscribed to the second face
+			// and carry forward only requests actually made for this list.
+			mut final_swap := list.pending_faces.len == 1
+			if stable_swap && list.visible_swap_fallback_ && list.pending_faces.len == 2 {
+				first := list.pending_faces[0].font_face
+				second := list.pending_faces[1].font_face
+				if voidptr(first) == voidptr(face) && second.status_ in [.unloaded, .loading] {
+					if list.primary_swap_used_ && !font_face_object_array_contains(replacements, second) {
+						replacements << second
+					}
+					continue
+				}
+				// Another list may have requested the secondary first. Its
+				// failure cannot affect this list while the primary is pending.
+				if voidptr(second) == voidptr(face) && first.status_ in [.unloaded, .loading] {
+					continue
+				}
+				final_swap = (voidptr(second) == voidptr(face)
+					&& computer.visible_failure_has_no_alternative(first))
+					|| (voidptr(first) == voidptr(face)
+					&& computer.visible_failure_has_no_alternative(second))
+			}
 			mut invalidated := unsafe { &FontCascadeList(list) }
 			invalidated.computed_cache_current_ = false
 			expired << cache_key
-			affected = true
+			affected = affected || !stable_swap || !list.visible_swap_fallback_
+				|| !final_swap
 		}
 	}
 	for cache_key in expired { computer.computed_font_cache.delete(cache_key) }
+	if face.no_loadable_source_ && single_pending && stable_swap && !affected && expired.len > 0
+		&& replacements.len == 0 && !retain_exhausted_font_remeasure {
+		computer.unchanged_geometry_generation_ = computer.environment_generation_
+	}
+	// Loading can reenter invalidation, so finish iterating the cache first.
+	for mut replacement in replacements {
+		replacement.resolve_for_rendering()
+	}
 	if (reason == 'completion' && font_completion_diagnostics)
 		|| (reason == 'display invalidation' && font_display_invalidation_diagnostics) {
 		eprintln('Vox font ${reason}: family=${face.family_} weight=${face.weight_} expired=${expired.len} retained=${computer.computed_font_cache.len}')
@@ -4915,6 +5070,34 @@ fn (mut computer FontComputer) compute_font_for_style_values_impl(font_family []
 			font_size_in_pt, variation, font_feature_data)
 	}
 
+	// A pending face by itself suppresses insertion of the default family.
+	// Only an already resolved author or platform family guarantees that
+	// removing it leaves the same list of concrete fonts.
+	if font_list.pending_faces.len in [1, 2] && font_list.fonts.len > 0 {
+		font_list.visible_swap_fallback_ = true
+		if font_list.pending_faces.len == 2 {
+			first := font_list.pending_faces[0]
+			second := font_list.pending_faces[1]
+			font_list.visible_swap_fallback_ = first.font_index == second.font_index
+				&& first.unicode_ranges == second.unicode_ranges
+				&& voidptr(first.font_face) != voidptr(second.font_face)
+		}
+		for pending in font_list.pending_faces {
+			face := pending.font_face
+			key := face.matching_key()
+			// Weight selection precedes availability. A nearest-weight face
+			// cannot switch weights on failure, and overlapping ranges are
+			// checked by visible_failure_has_no_alternative.
+			// A lone face may turn out to have no usable source. Adjacent
+			// faces still need swap on both to preserve visibility.
+			if (font_list.pending_faces.len == 2 && face.font_display_ != .swap)
+				|| key.slope != slope || key.width != int(variation.width) {
+				font_list.visible_swap_fallback_ = false
+				break
+			}
+		}
+	}
+
 	// NB: @font-feature-values can't apply to the default font since it's not loaded from CSS
 	default_font := platform_default_font_boundary(font_size_in_pt, variation, font_feature_data.to_shape_features(map[string][]u32{}))
 	if font_list.is_empty() {
@@ -5034,100 +5217,12 @@ fn (mut computer FontComputer) append_family_font_match(mut list FontCascadeList
 		matching_family_fonts = matching_family_fonts.filter(it.key.slope == slope)
 	}
 
-	// 3. font-weight is matched next.
-	// If a font does not have any concept of varying strengths of weights, its weight is mapped according list in the
-	// property definition. If bolder/lighter relative weights are used, the effective weight is calculated based on
-	// the inherited weight value, as described in the definition of the font-weight property.
-	// FIXME: "varying strengths of weights"
-	// If the matching set after performing the steps above includes faces with weight values containing the
-	// font-weight desired value, faces with weight values which do not include the desired font-weight value are
-	// removed from the matching set.
-
-	// FIXME: This whole function currently just returns the first match instead of progressing further, so we'll do that here too.
-	mut matching_weight_index := -1
-	for i, candidate in matching_family_fonts {
-		if candidate.key.weight.contains_inclusive(weight) {
-			matching_weight_index = i
-			break
-		}
-	}
-	if matching_weight_index >= 0 {
-		for i := matching_weight_index; i < matching_family_fonts.len; i++ {
-			candidate := unsafe { &matching_family_fonts[i] }
-			if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
-				font_feature_data, font_feature_values) {
-				return true
-			}
-		}
-	}
-
-	// If there is no face which contains the desired value, a weight value is chosen using the rules below:
-
-	// - If the desired weight is inclusively between 400 and 500, weights greater than or equal to the target weight
-	//   are checked in ascending order until 500 is hit and checked, followed by weights less than the target weight
-	//   in descending order, followed by weights greater than 500, until a match is found.
-	if weight >= 400 && weight <= 500 {
-		mut i := 0
-		for i < matching_family_fonts.len && matching_family_fonts[i].key.weight.min < weight {
-			i++
-		}
-		for ; i < matching_family_fonts.len && matching_family_fonts[i].key.weight.min <= 500; i++ {
-			candidate := unsafe { &matching_family_fonts[i] }
-			if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
-				font_feature_data, font_feature_values) {
-				return true
-			}
-		}
-		if append_matching_font_weight_descending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, false) {
-			return true
-		}
-		for ; i < matching_family_fonts.len; i++ {
-			candidate := unsafe { &matching_family_fonts[i] }
-			if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
-				font_feature_data, font_feature_values) {
-				return true
-			}
-		}
-	}
-	// - If the desired weight is less than 400, weights less than or equal to the desired weight are checked in
-	//   descending order followed by weights above the desired weight in ascending order until a match is found.
-	if weight < 400 {
-		if append_matching_font_weight_descending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, true) {
-			return true
-		}
-		if append_matching_font_weight_ascending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, false) {
-			return true
-		}
-	}
-	// - If the desired weight is greater than 500, weights greater than or equal to the desired weight are checked in
-	//   ascending order followed by weights below the desired weight in descending order until a match is found.
-	if weight > 500 {
-		if append_matching_font_weight_ascending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, true) {
-			return true
-		}
-		if append_matching_font_weight_descending(mut list, matching_family_fonts, weight,
-			font_size_in_pt, variations, font_feature_data, font_feature_values, false) {
-			return true
-		}
-	}
-
-	return false
-}
-
-fn append_matching_font_weight_ascending(mut list FontCascadeList, candidates []MatchingFontCandidate, target_weight int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32, inclusive bool) bool {
-	for index in 0 .. candidates.len {
-		candidate := unsafe { &candidates[index] }
-		if inclusive {
-			if candidate.key.weight.min < target_weight {
-				continue
-			}
-		} else if candidate.key.weight.min <= target_weight {
-			continue
-		}
+	// Choose a weight before trying downloads. If all faces covering it
+	// fail, continue with the next family rather than fetching other weights.
+	selected := matching_font_weight(matching_family_fonts, weight)
+	for i in 0 .. matching_family_fonts.len {
+		candidate := unsafe { &matching_family_fonts[i] }
+		if !candidate.key.weight.contains_inclusive(selected) { continue }
 		if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
 			font_feature_data, font_feature_values) {
 			return true
@@ -5136,22 +5231,24 @@ fn append_matching_font_weight_ascending(mut list FontCascadeList, candidates []
 	return false
 }
 
-fn append_matching_font_weight_descending(mut list FontCascadeList, candidates []MatchingFontCandidate, target_weight int, font_size_in_pt f32, variations FontVariationSettings, font_feature_data FontFeatureData, font_feature_values map[string][]u32, inclusive bool) bool {
-	for i := candidates.len - 1; i >= 0; i-- {
-		candidate := unsafe { &candidates[i] }
-		if inclusive {
-			if candidate.key.weight.max > target_weight {
-				continue
-			}
-		} else if candidate.key.weight.max >= target_weight {
-			continue
-		}
-		if candidate.append_font_with_point_size(mut list, font_size_in_pt, variations,
-			font_feature_data, font_feature_values) {
-			return true
-		}
+// CSS Fonts 4, font matching step 3. Use the nearest endpoints on each
+// side of the request. A variable range's upper bound can be closer than
+// a later range with a higher lower bound.
+fn matching_font_weight(candidates []MatchingFontCandidate, requested int) int {
+	mut below := 0
+	mut above := 0
+	for candidate in candidates {
+		bounds := candidate.key.weight
+		if bounds.contains_inclusive(requested) { return requested }
+		if bounds.max < requested && bounds.max > below { below = bounds.max }
+		if bounds.min > requested && (above == 0 || bounds.min < above) { above = bounds.min }
 	}
-	return false
+	if below == 0 { return above }
+	if above == 0 { return below }
+	// Between 400 and 500, search upwards through 500, then downwards,
+	// then above 500. Outside that interval prefer the outer direction.
+	if requested > 500 || (requested >= 400 && above <= 500) { return above }
+	return below
 }
 
 fn (mut computer FontComputer) font_feature_values_for_family(family_name string) map[string][]u32 {

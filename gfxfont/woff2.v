@@ -3,12 +3,15 @@
 // SPDX-License-Identifier: MIT AND BSD-2-Clause
 //
 // LibGfx/Font/WOFF2/Loader.cpp delegates to Google's woff2 library. This is a
-// pure V port of its decoder (woff2 v1.0.2 src/woff2_dec.cc, variable_length.cc,
-// table_tags.cc and woff2_common.cc), using vlib's V Brotli decoder.
+// V port of its decoder (woff2 v1.0.2 src/woff2_dec.cc, variable_length.cc,
+// table_tags.cc and woff2_common.cc), with platform or vlib Brotli decompression.
 module gfxfont
 
 import encoding.binary
+import os
 import x.compress.brotli
+
+const retain_woff2_glyph_allocations = os.getenv('VOX_RETAIN_WOFF2_GLYPH_ALLOCATIONS') == '1'
 
 const woff2_signature = u32(0x774f4632) // "wOF2"
 const woff2_ttc_flavor = u32(0x74746366) // "ttcf"
@@ -232,8 +235,18 @@ fn woff2_round4_u32(value u32) u32 {
 fn woff2_compute_ulong_sum(buf []u8) u32 {
 	mut checksum := u32(0)
 	aligned_size := buf.len & ~3
-	for i := 0; i < aligned_size; i += 4 {
-		checksum += binary.big_endian_u32_at(buf, i)
+	if retain_woff2_glyph_allocations {
+		for i := 0; i < aligned_size; i += 4 {
+			checksum += binary.big_endian_u32_at(buf, i)
+		}
+	} else {
+		// Each full word lies within buf. Byte loads also work for unaligned tables.
+		unsafe {
+			for i := 0; i < aligned_size; i += 4 {
+				checksum += (u32(buf[i]) << 24) | (u32(buf[i + 1]) << 16) |
+					(u32(buf[i + 2]) << 8) | u32(buf[i + 3])
+			}
+		}
 	}
 	// Treat a size not aligned on 4 as if it were padded with zeros.
 	if buf.len != aligned_size {
@@ -501,6 +514,18 @@ struct Woff2GlyfResult {
 	loca_checksum u32
 }
 
+// The caller fills the entire emitted prefix and Woff2Out.write copies it
+// before the next glyph. Keep the original per-glyph bounds on every write.
+fn woff2_glyph_buffer(mut scratch []u8, size int) []u8 {
+	if retain_woff2_glyph_allocations {
+		return []u8{len: size}
+	}
+	if scratch.len < size {
+		scratch = []u8{len: size}
+	}
+	return unsafe { scratch[..size] }
+}
+
 // Reconstructs the entire glyf and loca tables from the transformed glyf data.
 fn woff2_reconstruct_glyf(data []u8, mut glyf_table Woff2Table, mut loca_table Woff2Table, mut info Woff2FontInfo, mut out Woff2Out) ?Woff2GlyfResult {
 	num_sub_streams := 7
@@ -548,6 +573,7 @@ fn woff2_reconstruct_glyf(data []u8, mut glyf_table Woff2Table, mut loca_table W
 	bbox_bitmap := unsafe { bbox_stream.data[..bitmap_length] }
 	mut glyf_checksum := u32(0)
 	mut points := []Woff2Point{}
+	mut scratch := []u8{}
 	mut n_points_vec := []int{}
 	info.x_mins = []i16{len: int(info.num_glyphs)}
 	for i in 0 .. int(info.num_glyphs) {
@@ -565,7 +591,7 @@ fn woff2_reconstruct_glyf(data []u8, mut glyf_table Woff2Table, mut loca_table W
 			if composite.have_instructions {
 				instruction_size = int(glyph_stream.read_255_ushort()?)
 			}
-			glyph_buf = []u8{len: 12 + composite.size + instruction_size}
+			glyph_buf = woff2_glyph_buffer(mut scratch, 12 + composite.size + instruction_size)
 			glyph_size = woff2_store_16(mut glyph_buf, glyph_size, n_contours)
 			bbox := bbox_stream.read_bytes(8)?
 			copy(mut glyph_buf[glyph_size..], bbox)
@@ -604,8 +630,8 @@ fn woff2_reconstruct_glyf(data []u8, mut glyf_table Woff2Table, mut loca_table W
 			if total_n_points >= (1 << 27) || instruction_size >= (1 << 30) {
 				return none
 			}
-			glyph_buf = []u8{len: 12 + 2 * int(n_contours) + 5 * int(total_n_points) +
-				int(instruction_size)}
+			glyph_buf = woff2_glyph_buffer(mut scratch, 12 + 2 * int(n_contours) +
+				5 * int(total_n_points) + int(instruction_size))
 			glyph_size = woff2_store_16(mut glyph_buf, glyph_size, n_contours)
 			if have_bbox {
 				bbox := bbox_stream.read_bytes(8)?
@@ -1101,6 +1127,20 @@ fn woff2_brotli_decompress(data []u8) ![]u8 {
 	return error('brotli: stream end not found')
 }
 
+fn decode_woff2_tables(data []u8, expected int) ?[]u8 {
+	if expected <= 0 || u64(expected) > woff2_max_output_size || data.len == 0 {
+		return none
+	}
+	$if macos {
+		if !retain_v_woff2_brotli {
+			return decode_woff2_tables_macos(data, expected)
+		}
+	}
+	decoded := woff2_brotli_decompress(data) or { return none }
+	if decoded.len != expected { return none }
+	return decoded
+}
+
 fn woff2_convert_to_ttf(data []u8) ?[]u8 {
 	mut hdr := woff2_read_header(data)?
 	mut metadata := Woff2RebuildMetadata{}
@@ -1114,12 +1154,8 @@ fn woff2_convert_to_ttf(data []u8) ?[]u8 {
 	if compressed_end > u64(data.len) {
 		return none
 	}
-	mut uncompressed := woff2_brotli_decompress(data[int(hdr.compressed_offset)..int(compressed_end)]) or {
-		return none
-	}
-	if uncompressed.len != int(hdr.uncompressed_size) {
-		return none
-	}
+	mut uncompressed := decode_woff2_tables(data[int(hdr.compressed_offset)..int(compressed_end)],
+		int(hdr.uncompressed_size))?
 	for i in 0 .. metadata.font_infos.len {
 		woff2_reconstruct_font(mut uncompressed, mut metadata, mut hdr, i, mut out)?
 	}

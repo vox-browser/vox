@@ -72,3 +72,22 @@ fn test_name_lookup_checks_every_byte_inside_an_otherwise_matching_bucket() {
 		}
 	}
 }
+
+fn test_canonical_lookup_and_alias_fallback_preserve_property_names() {
+	for spelling, expected in {
+		'COLOR':              'color'
+		'FONT-STRETCH':       'font-width'
+		'-WebKit-Transform':  'transform'
+		'grid-gap':           'gap'
+		'flow-tolerance':     'fit-tolerance'
+		'Text-Align-Last':    'text-align-last'
+	} {
+		property := PropertyNameAndID.from_name(spelling)?
+		assert property.name() == expected
+		assert property.id()? == property_id_from_canonical_name(expected)?
+	}
+	custom := PropertyNameAndID.from_name('--MiXeD')?
+	assert custom.name() == '--MiXeD'
+	assert custom.id() == none
+	assert PropertyNameAndID.from_name('grid-gax') == none
+}

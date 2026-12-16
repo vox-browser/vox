@@ -183,17 +183,39 @@ fn array_prototype_join(mut vm VM) !Value {
 	return Value.from_string(vm.create_generated_join(parts))
 }
 
+const array_for_each_stack_arguments = os.getenv('VOX_LIBJS_FOR_EACH_STACK_ARGUMENTS') != '0'
+const trace_for_each_arguments = os.getenv('VOX_LIBJS_TRACE_FOR_EACH') == '1'
+
 fn array_prototype_for_each(mut vm VM) !Value {
 	object, length := array_receiver(mut vm)!
 	callback := vm.argument(0)
 	if !callback.is_function() { return vm.throw_error_type(.type_error, .not_a_function, callback.str()) }
 	this_argument := vm.argument(1)
+	// Allocate once per invocation. Nested calls get independent storage.
+	source := Value.from_object(object)
+	mut snapshot := if array_for_each_stack_arguments { unsafe { &Value(C.alloca(3 * uint(sizeof(Value)))) } }
+		else { unsafe { &Value(nil) } }
 	for index := u64(0); index < length; index++ {
 		vm.consume_execution_budget()!
 		value, present := object.read_present_array_index(mut vm, array_index_key(index))!
-		if present {
-			call(mut vm, callback, this_argument, [value, Value.from_f64(f64(index)), Value.from_object(object)])!
+		if !present { continue }
+		index_value := Value.from_f64(f64(index))
+		// A getter can replace the target. Resolve after each read and only
+		// lend arguments to callees that copy them before invoking user code.
+		if array_for_each_stack_arguments {
+			if target := borrowing_call_target(callback) {
+				unsafe {
+					snapshot[0] = value
+					snapshot[1] = index_value
+					snapshot[2] = source
+				}
+				if trace_for_each_arguments { eprintln('VOX_FOR_EACH stack') }
+				arguments := unsafe { borrow_argument_values(snapshot, 3) }
+				call_resolved_function(mut vm, target, this_argument, arguments)!
+				continue
+			}
 		}
+		call(mut vm, callback, this_argument, [value, index_value, source])!
 	}
 	return js_undefined()
 }

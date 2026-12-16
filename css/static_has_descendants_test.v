@@ -117,3 +117,41 @@ fn test_static_has_descendant_memo_matches_plain_walks_for_nested_anchors() {
 		assert static_has_descendant_compound(static_has_test_selector(text), none, probe) == none, text
 	}
 }
+
+fn test_indexed_has_descendant_matches_remain_scoped_and_live() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut anchor := document.create_element('section')!
+	mut root := document.as_node()
+	root.append_child(anchor.as_node())!
+	mut section := anchor.as_node()
+	mut row := document.create_element('div')!
+	row.set_attribute_value('id', 'row')
+	section.append_child(row.as_node())!
+	mut link := document.create_element('a')!
+	link.set_attribute_value('href', '/commit/1')
+	mut branch := row.as_node()
+	branch.append_child(link.as_node())!
+	text := '#row a[href*="/commit/"]'
+	selector := static_has_test_selector(text)
+	mut context := MatchContext{inside_has_argument_match: true}
+	assert has_indexed_descendant_match(selector, anchor, none, mut context, none) == !retain_full_has_id_walk
+	assert !has_indexed_descendant_match(selector, row, none, mut context, none)
+	context.collect_per_element_selector_involvement_metadata = true
+	assert !has_indexed_descendant_match(selector, anchor, none, mut context, none)
+	assert query_selector(root, 'section:has(${text})') != none
+	link.set_attribute_value('href', '/tree/')
+	assert query_selector(root, 'section:has(${text})') == none
+	mut duplicate := document.create_element('div')!
+	duplicate.set_attribute_value('id', 'row')
+	section.append_child(duplicate.as_node())!
+	mut second := duplicate.as_node()
+	mut target := document.create_element('a')!
+	target.set_attribute_value('href', '/commit/2')
+	second.append_child(target.as_node())!
+	assert query_selector(root, 'section:has(${text})') != none
+	duplicate.set_attribute_value('id', 'renamed')
+	assert query_selector(root, 'section:has(${text})') == none
+	assert query_selector(root, 'section:has(#renamed a)') != none
+}

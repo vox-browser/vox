@@ -1,9 +1,23 @@
 module libjs
 
 import os
+import sync.stdatomic
 
 const max_short_primitive_string_units = int(sizeof(voidptr)) - int(sizeof(u8))
-const short_utf16_compare = os.getenv('VOX_LIBJS_SHORT_UTF16_COMPARE') != '0'
+const utf16_compare_mode = os.getenv('VOX_LIBJS_SHORT_UTF16_COMPARE')
+const short_utf16_compare = utf16_compare_mode != '0'
+const medium_utf16_compare = short_utf16_compare && utf16_compare_mode != '8'
+const trace_medium_utf16_compare = os.getenv('VOX_LIBJS_UTF16_COMPARE_DIAGNOSTICS') == '1'
+
+__global medium_utf16_comparisons u64
+
+// Keep diagnostic string formatting and its stack frame out of every
+// property lookup, including builds with runtime diagnostics disabled.
+@[noinline]
+fn report_medium_utf16_compare() {
+	n := stdatomic.add_u64(&medium_utf16_comparisons, 1)
+	if n == 1 || n % 10000 == 0 { eprintln('VOX_UTF16_COMPARE medium=${n}') }
+}
 
 // UTF-16 strings retain a code-unit span. Builders use ordinary V arrays
 // until the final length is known.
@@ -189,6 +203,14 @@ fn utf16_spans_equal(a &u16, b &u16, count int) bool {
 		return unsafe { C.memcmp(a, b, sizeof(u64)) == 0
 			&& (count == 4 || C.memcmp(a + (count - 4), b + (count - 4), sizeof(u64)) == 0) }
 	}
+	// Nine through sixteen units fit in two potentially overlapping
+	// 16-byte reads. Neither load crosses the end of the mapped span.
+	// VOX_LIBJS_SHORT_UTF16_COMPARE=8 keeps the previous cutoff.
+	if count >= 9 && count <= 16 && medium_utf16_compare {
+		if trace_medium_utf16_compare { report_medium_utf16_compare() }
+		return unsafe { C.memcmp(a, b, 16) == 0
+			&& C.memcmp(a + (count - 8), b + (count - 8), 16) == 0 }
+	}
 	return unsafe { C.memcmp(a, b, uint(count) * sizeof(u16)) } == 0
 }
 
@@ -219,9 +241,18 @@ fn utf16_equals_ascii(units []u16, spelling string) bool {
 // units than bytes): ASCII bytes directly and well-formed multi-byte sequences
 // decoded in place. Any other byte sequence converts through runes(), which
 // defines the result for malformed input.
-@[direct_array_access]
 pub fn utf16(s string) []u16 {
 	mut units := []u16{len: s.len}
+	count := decode_utf16_into(s, mut units)
+	if count < 0 { return utf16_from_runes(s) }
+	unsafe { units.len = count }
+	return units
+}
+
+// The caller supplies one unit per input byte. Only the returned prefix
+// is initialized. A negative result requests the malformed-input fallback.
+@[direct_array_access]
+fn decode_utf16_into(s string, mut units []u16) int {
 	mut count := 0
 	mut i := 0
 	for i < s.len {
@@ -276,13 +307,10 @@ pub fn utf16(s string) []u16 {
 					continue
 				}
 			}
-			return utf16_from_runes(s)
+			return -1
 		}
 	}
-	unsafe {
-		units.len = count
-	}
-	return units
+	return count
 }
 
 fn utf16_from_runes(s string) []u16 {
@@ -312,6 +340,9 @@ fn string_from_utf16_lossy(data []u16) string {
 
 fn encode_utf16(data []u16, lossy bool) string {
 	if !disable_utf16_ascii_prefix && data.len == 0 { return '' }
+	if !disable_utf16_ascii_prefix && !disable_direct_ascii_string {
+		if text := utf16_direct_ascii_string(data) { return text }
+	}
 	mut buf := []u8{len: data.len}
 	mut index := if disable_utf16_ascii_prefix { 0 } else { utf16_copy_ascii_prefix(data, mut buf) }
 	// Only the prefix is initialized output. The existing encoder appends the
@@ -345,4 +376,12 @@ fn encode_utf16(data []u16, lossy bool) string {
 		index++
 	}
 	return buf.bytestr()
+}
+
+__global direct_utf16_decodes u64
+
+@[noinline]
+fn report_direct_utf16_storage() {
+	n := stdatomic.add_u64(&direct_utf16_decodes, 1)
+	if n == 1 || n % 10000 == 0 { eprintln('VOX_UTF16_STORAGE direct=${n}') }
 }

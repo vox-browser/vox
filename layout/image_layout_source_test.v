@@ -92,3 +92,43 @@ fn test_non_html_images_keep_attribute_source_selection() {
 		assert image_source_for_layout(element) == image_source_selected_from_attributes(element)
 	}
 }
+
+fn test_image_layout_fallback_rechecks_attributes_scale_and_live_request() {
+	document, mut element, model := image_source_test_document()
+	defer { document.finalize() }
+	old_scale := html.display_device_pixel_ratio()
+	defer { html.set_display_device_pixel_ratio(old_scale) }
+	html.set_display_device_pixel_ratio(1)
+	mut request := model.current_request()
+	request.set_state(.unavailable)
+	element.set_attribute_value('srcset', 'small.png 40w, large.png 80w')
+	mut box := ImageBox.new(document, element, css.ComputedProperties.new())
+	assert box.source() == 'small.png'
+	gc_collect()
+	box.reset_for_relayout()
+	assert box.source() == 'small.png'
+	html.set_display_device_pixel_ratio(2)
+	box.reset_for_relayout()
+	assert box.source() == 'large.png'
+	element.set_attribute_value('sizes', '20px')
+	box.reset_for_relayout()
+	assert box.source() == 'small.png'
+	element.set_attribute_value('srcset', 'other.png 3x')
+	html.set_display_device_pixel_ratio(1)
+	box.reset_for_relayout()
+	assert box.source() == 'fallback.png'
+	element.set_attribute_value('src', 'changed.png')
+	box.reset_for_relayout()
+	assert box.source() == 'changed.png'
+	mut current := model.current_request()
+	current.set_current_url('https://images.example/live.png')
+	current.set_state(.completely_available)
+	box.reset_for_relayout()
+	assert box.source() == 'https://images.example/live.png'
+	current.set_state(.broken)
+	box.reset_for_relayout()
+	assert box.source() == 'changed.png'
+	element.set_attribute_value('srcset', '')
+	box.reset_for_relayout()
+	assert box.source() == 'changed.png'
+}

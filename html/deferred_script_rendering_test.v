@@ -54,6 +54,7 @@ fn test_documents_skip_rendering_while_deferred_scripts_progress() {
 	deferred_rendering_process_events()
 	assert state.phase() == .waiting_for_deferred_scripts
 	assert !document_runs_deferred_scripts(document)
+	assert state.first_deferred_render_ns == none
 	// Ready to run: rendering waits for it.
 	document.script_blocking_style_sheet_set.clear()
 	enabled := os.getenv('VOX_RENDER_DURING_DEFERRED_SCRIPTS') == ''
@@ -68,4 +69,13 @@ fn test_documents_skip_rendering_while_deferred_scripts_progress() {
 	deferred_rendering_process_events()
 	assert state.phase() != .waiting_for_deferred_scripts
 	assert !document_runs_deferred_scripts(document)
+}
+
+fn test_deferred_rendering_deadline_starts_once_and_does_not_slide() {
+	mut state := &HTMLParserEndState{started_ns: 10}
+	first := state.started_ns + deferred_script_rendering_limit_ns + 1
+	assert state.defer_rendering_at(first) == defer_from_first_render
+	assert state.defer_rendering_at(first + deferred_script_rendering_limit_ns) == defer_from_first_render
+	assert !state.defer_rendering_at(first + deferred_script_rendering_limit_ns + 1)
+	assert !state.defer_rendering_at(first + 2 * deferred_script_rendering_limit_ns)
 }

@@ -152,13 +152,8 @@ fn grid_container_is_abspos_containing_block(container &Node, child &Node) bool 
 	return voidptr(containing_block) == voidptr(container)
 }
 
-fn set_grid_abspos_containing_rect(mut state LayoutState, container &Node, child &Node, rect css.CSSPixelRect) {
-	is_containing_block := grid_container_is_abspos_containing_block(container,child)
-	is_direct_grid_child := if parent := child.parent() {
-		voidptr(parent) == voidptr(container)
-	} else {
-		false
-	}
+fn set_grid_abspos_containing_rect(mut state LayoutState, container &Node, child &Node, rect css.CSSPixelRect,
+	is_containing_block bool, is_direct_grid_child bool) {
 	if !is_containing_block && !is_direct_grid_child { return }
 	styled := child.as_node_with_style() or { return }
 	mut child_state := state.get_mutable(styled)
@@ -204,22 +199,47 @@ struct GridAbsolutePositionContext {
  row_leading CSSPixels
 }
 
-fn set_grid_abspos_descendant_rects(mut state LayoutState, container &Node, ancestor &Node, context GridAbsolutePositionContext) {
- for child in ancestor.children() {
-  if child.is_absolutely_positioned() {
-   computed := child.computed_values()
-   column_start := grid_axis_placement(container,computed,true,true)
-   column_end := grid_axis_placement(container,computed,true,false)
-   row_start := grid_axis_placement(container,computed,false,true)
-   row_end := grid_axis_placement(container,computed,false,false)
-   column_position := resolve_grid_axis_position_for_context(column_start,column_end,context.column_lines.len,context.column_lines,context.subgridded_columns)
-   row_position := resolve_grid_axis_position_for_context(row_start,row_end,context.row_lines.len,context.row_lines,context.subgridded_rows)
-   x,width := grid_abspos_axis_bounds(container,true,column_start,column_end,column_position,context.implicit_columns,context.width,context.padding_left,context.padding_right,context.columns,context.column_gap,context.column_leading)
-   y,height := grid_abspos_axis_bounds(container,false,row_start,row_end,row_position,context.implicit_rows,context.height,context.padding_top,context.padding_bottom,context.rows,context.row_gap,context.row_leading)
-   set_grid_abspos_containing_rect(mut state,container,child,css.CSSPixelRect.new(x.to_double(),y.to_double(),width.to_double(),height.to_double()))
-  }
-  set_grid_abspos_descendant_rects(mut state,container,child,context)
- }
+const retain_grid_abspos_walk = os.getenv('VOX_RETAIN_GRID_ABSPOS_WALK') == '1'
+const grid_abspos_diagnostics = os.getenv('VOX_GRID_ABSPOS_DIAGNOSTICS') == '1'
+
+// Direct children use the grid for static alignment even when their containing
+// block is elsewhere. Deeper descendants only use it as a containing block.
+// Every fixed-position containing block also establishes an absolute one.
+fn set_grid_abspos_descendant_rects(mut state LayoutState, container &Node, ancestor &Node,
+	context &GridAbsolutePositionContext) {
+	mut descend := retain_grid_abspos_walk || voidptr(container) != voidptr(ancestor)
+	mut checked := descend
+	for child in ancestor.children() {
+		if child.is_absolutely_positioned() {
+			owned := grid_container_is_abspos_containing_block(container, child)
+			direct := if parent := child.parent() { voidptr(parent) == voidptr(container) } else { false }
+			if owned || direct || retain_grid_abspos_walk {
+				computed := child.computed_values()
+				column_start := grid_axis_placement(container,computed,true,true)
+				column_end := grid_axis_placement(container,computed,true,false)
+				row_start := grid_axis_placement(container,computed,false,true)
+				row_end := grid_axis_placement(container,computed,false,false)
+				column_position := resolve_grid_axis_position_for_context(column_start,column_end,context.column_lines.len,context.column_lines,context.subgridded_columns)
+				row_position := resolve_grid_axis_position_for_context(row_start,row_end,context.row_lines.len,context.row_lines,context.subgridded_rows)
+				x,width := grid_abspos_axis_bounds(container,true,column_start,column_end,column_position,context.implicit_columns,context.width,context.padding_left,context.padding_right,context.columns,context.column_gap,context.column_leading)
+				y,height := grid_abspos_axis_bounds(container,false,row_start,row_end,row_position,context.implicit_rows,context.height,context.padding_top,context.padding_bottom,context.rows,context.row_gap,context.row_leading)
+				set_grid_abspos_containing_rect(mut state, container, child,
+					css.CSSPixelRect.new(x.to_double(), y.to_double(), width.to_double(), height.to_double()),
+					owned, direct)
+			} else if grid_abspos_diagnostics {
+				eprintln('Vox grid: skipped unrelated positioned descendant')
+			}
+		}
+		if child.children().len == 0 { continue }
+		if !checked {
+			descend = container.establishes_an_absolute_positioning_containing_block()
+			checked = true
+			if !descend && grid_abspos_diagnostics {
+				eprintln('Vox grid: direct positioned children only')
+			}
+		}
+		if descend { set_grid_abspos_descendant_rects(mut state, container, child, context) }
+	}
 }
 
 fn resolve_grid_table_wrapper_width(mut state LayoutState, wrapper &Node, mut wrapper_state UsedValues, grid_area_width CSSPixels, alignment GridItemAlignment) CSSPixels {
@@ -985,10 +1005,25 @@ fn grid_cell_key(row int, column int) u64 {
 	return (u64(u32(row)) << 32) | u64(u32(column))
 }
 
-fn grid_area_is_free(occupied map[u64]bool, row int, column int, row_span int, column_span int) bool {
+const use_grid_cell_bits = os.getenv('VOX_GRID_CELL_MAP') != '1'
+const trace_grid_cell_bits = os.getenv('VOX_TRACE_GRID_BITS') == '1'
+
+// Most auto-placement probes stay near the explicit grid origin. Keep one
+// word per nearby row, with signed implicit tracks in the sparse map. Choose
+// storage per cell so overlapping rectangles can straddle either boundary.
+struct GridOccupancy {
+	bits bool
+mut:
+	rows [16]u64
+	sparse map[u64]bool
+}
+
+fn (occupied &GridOccupancy) is_free(row int, column int, row_span int, column_span int) bool {
 	for y in row .. row + row_span {
 		for x in column .. column + column_span {
-			if occupied[grid_cell_key(y, x)] {
+			if occupied.bits && u64(y) < 16 && u64(x) < 64 {
+				if occupied.rows[y] & (u64(1) << x) != 0 { return false }
+			} else if occupied.sparse[grid_cell_key(y, x)] {
 				return false
 			}
 		}
@@ -996,10 +1031,14 @@ fn grid_area_is_free(occupied map[u64]bool, row int, column int, row_span int, c
 	return true
 }
 
-fn occupy_grid_area(mut occupied map[u64]bool, placement GridItemPlacement) {
+fn (mut occupied GridOccupancy) mark(placement GridItemPlacement) {
 	for y in placement.row .. placement.row + placement.row_span {
 		for x in placement.column .. placement.column + placement.column_span {
-			occupied[grid_cell_key(y, x)] = true
+			if occupied.bits && u64(y) < 16 && u64(x) < 64 {
+				occupied.rows[y] |= u64(1) << x
+			} else {
+				occupied.sparse[grid_cell_key(y, x)] = true
+			}
 		}
 	}
 }
@@ -1104,7 +1143,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 	subgridded_rows := if transpose { physical_subgridded_columns } else { physical_subgridded_rows }
 
 	mut placements := []GridItemPlacement{}
-	mut occupied := map[u64]bool{}
+	mut occupied := GridOccupancy{bits: use_grid_cell_bits}
 	items := ordered_grid_items(container)
 	inputs := GridPlacementInputs{container: container, transpose: transpose, column_lines: column_lines,
 		row_lines: row_lines, subgridded_columns: subgridded_columns, subgridded_rows: subgridded_rows}
@@ -1177,7 +1216,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 		clamp_grid_item_placement_to_subgrid(mut placement, explicit_column_count,
 			explicit_row_count, subgridded_columns, subgridded_rows)
 		placements << placement
-		occupy_grid_area(mut occupied, placement)
+		occupied.mark(placement)
 	}
 
 	// Step 2: position items locked to a definite row in the first free column.
@@ -1195,7 +1234,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 			if cursor := row_cursors[row] { if cursor>column { column=cursor } }
 		}
 		for column < column_count
-			&& !grid_area_is_free(occupied, row, column, row_span, column_span) {
+			&& !occupied.is_free(row, column, row_span, column_span) {
 			column++
 		}
 		if column + column_span > column_count {
@@ -1212,7 +1251,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 		clamp_grid_item_placement_to_subgrid(mut placement, explicit_column_count,
 			explicit_row_count, subgridded_columns, subgridded_rows)
 		placements << placement
-		occupy_grid_area(mut occupied, placement)
+		occupied.mark(placement)
 	}
 
 	// Step 4: place every item whose row is still auto-positioned. Row flow
@@ -1242,13 +1281,13 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 				row++
 			}
 			cursor_column = column
-			for !grid_area_is_free(occupied, row, column, row_span, column_span) {
+			for !occupied.is_free(row, column, row_span, column_span) {
 				row++
 			}
 			cursor_row = row
 		} else if auto_flow.row {
 			for column + column_span > column_count
-				|| !grid_area_is_free(occupied, row, column, row_span, column_span) {
+				|| !occupied.is_free(row, column, row_span, column_span) {
 				column++
 				if column >= column_count {
 					column = implicit_minimum_column
@@ -1257,7 +1296,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 			}
 		} else {
 			for row + row_span > row_count
-				|| !grid_area_is_free(occupied, row, column, row_span, column_span) {
+				|| !occupied.is_free(row, column, row_span, column_span) {
 				row++
 				if row >= row_count {
 					row = implicit_minimum_row
@@ -1275,7 +1314,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 		clamp_grid_item_placement_to_subgrid(mut placement, explicit_column_count,
 			explicit_row_count, subgridded_columns, subgridded_rows)
 		placements << placement
-		occupy_grid_area(mut occupied, placement)
+		occupied.mark(placement)
 		// place_item_with_no_declared_position(): the cursor's major-axis
 		// position stays at the item's start line so subsequent items keep
 		// packing into the same row (or column); only the minor-axis position
@@ -1290,6 +1329,9 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 			cursor_column = column
 			cursor_row = row + row_span
 		}
+	}
+	if trace_grid_cell_bits && occupied.rows[0] != 0 {
+		eprintln('Vox grid bits: first row occupied, sparse cells=${occupied.sparse.len}')
 	}
 	mut minimum_column := 0
 	mut minimum_row := 0
@@ -3568,7 +3610,7 @@ fn run_uncached_grid_formatting_context_internal(mut state LayoutState, containe
 
  // Every abspos descendant whose containing block is this grid resolves
  // its own grid-placement properties, including through static wrappers.
- set_grid_abspos_descendant_rects(mut state,container,container,GridAbsolutePositionContext{
+ set_grid_abspos_descendant_rects(mut state,container,container,&GridAbsolutePositionContext{
   columns:columns,rows:rows,column_lines:column_lines,row_lines:row_lines,
   subgridded_columns:subgridded_columns,subgridded_rows:subgridded_rows,
   implicit_columns:placement_result.implicit_columns_before,implicit_rows:placement_result.implicit_rows_before,

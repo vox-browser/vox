@@ -1,7 +1,6 @@
 @[has_globals]
 module layout
 
-import css
 import os
 
 // Measurement subtree reuse. A flex or grid container measures an item by
@@ -108,10 +107,6 @@ fn reuse_committed_subtree_layout_in_measurement(mut state LayoutState, box &Nod
 		|| box.descendant_needs_layout_update_ {
 		return none
 	}
-	if css.css_style_computer_for(box.document()).font_computer().environment_generation() !=
-		previous.committed_pass_.font_generation {
-		return none
-	}
 	styled := box.as_node_with_style() or { return none }
 	lookup := committed_values_lookup(previous, styled)
 	if lookup.values == unsafe { nil } { return none }
@@ -137,6 +132,7 @@ fn reuse_committed_subtree_layout_in_measurement(mut state LayoutState, box &Nod
 		|| subtree_reuse_blocked(previous, box, box) {
 		return none
 	}
+	if !subtree_fonts_match(state, previous, box) { return none }
 	apply_recorded_inner_layout(mut box_state, &record.before, &record.after)
 	box_state.borrow_retained_line_boxes(committed.line_boxes)
 	for child in box.children() {

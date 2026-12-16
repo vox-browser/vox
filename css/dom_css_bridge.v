@@ -197,7 +197,11 @@ mut:
 	// document CSS style sheet list, keyed by their source so that rebuilding
 	// them on every layout neither duplicates nor reparses them.
 	link_sheets  []&CSSStyleSheet
-	link_sources []string
+	link_sources []LinkStyleSourceKey
+	link_locations []ResolvedLinkLocation
+	initial_reads_active bool
+	initial_reads_ready bool
+	link_base_url string
 	link_responses map[string]ImportedStyleSheetSource
 }
 
@@ -515,18 +519,57 @@ pub fn add_document_author_style_sheet_at(document &dom.Document, css_text strin
 	scope.invalidate_rule_cache()
 }
 
-struct DocumentStyleSource {
-	cache_key string
-	css_text  string
-	location  string
+// Keep the original immutable response strings. A serialized key would copy
+// every stylesheet on each sync and lose field boundaries around colons.
+struct LinkStyleSourceKey {
+	owner_id dom.UniqueNodeID
+	location string
 	response_url string
+	css_text string
+}
+
+struct DocumentStyleSource {
+	cache_key LinkStyleSourceKey
 	media     string
 	title     string
 	alternate bool
 	owner     &dom.Element = unsafe { nil }
 }
 
+const eager_link_source_keys = os.getenv('VOX_EAGER_LINK_SOURCE_KEYS') == '1'
+
+// Only a changed list needs its own retained key array. Media mutations
+// are forwarded separately to the live CSSOM sheets even on a cache hit.
+fn changed_link_source_keys(previous []LinkStyleSourceKey, sources []DocumentStyleSource) ?[]LinkStyleSourceKey {
+	if eager_link_source_keys {
+		keys := sources.map(it.cache_key)
+		if previous == keys { return none }
+		return keys
+	}
+	if previous.len == sources.len {
+		mut unchanged := true
+		for i in 0 .. sources.len {
+			if previous[i] != sources[i].cache_key {
+				unchanged = false
+				break
+			}
+		}
+		if unchanged {
+			if trace_local_sheet_reads && sources.len > 0 {
+				eprintln('Vox unchanged link keys: ${sources.len}')
+			}
+			return none
+		}
+	}
+	return sources.map(it.cache_key)
+}
+
+const retain_local_resource_records = os.getenv('VOX_RETAIN_LOCAL_RESOURCE_RECORDS') == '1'
+
 fn resolve_stylesheet_url(reference string, base_url string) ?string {
+	if !retain_local_resource_records {
+		if resolved := liburl.resolve_simple_file_reference(reference, base_url) { return resolved }
+	}
 	// Stylesheet lookups keep the serialized key. The parsed base, URL
 	// record and temporary components have no readers after serialization.
 	scratch := platform.begin_thread_scratch('stylesheet URL resolution')
@@ -540,8 +583,7 @@ fn resolve_stylesheet_url(reference string, base_url string) ?string {
 }
 
 fn local_path_for_stylesheet_url(serialized string) ?string {
-	parsed := liburl.parse(serialized) or { return none }
-	return parsed.to_file_path()
+	return liburl.file_path_from_url(serialized)
 }
 
 fn read_local_stylesheet(reference string, base_url string) ?(string, string) {
@@ -639,16 +681,49 @@ pub fn link_style_sheet_url(reference string, base_url string) ?string {
 	return resolve_stylesheet_url(reference, base_url)
 }
 
+const disable_link_location_reuse = os.getenv('VOX_DISABLE_LINK_LOCATION_REUSE') != ''
+const trace_link_location_reuse = os.getenv('VOX_TRACE_LINK_LOCATION_REUSE') != ''
+
+// Only URL parsing depends exclusively on the base and href. Never cache a
+// file response here. Link policy, file bytes and remote responses stay live.
+struct ResolvedLinkLocation {
+	href string
+	url string
+	path ?string
+}
+
+fn resolve_link_location(href string, base_url string) ?ResolvedLinkLocation {
+	url := resolve_stylesheet_url(href, base_url) or { return none }
+	return ResolvedLinkLocation{
+		href: href.clone()
+		url: url
+		path: local_path_for_stylesheet_url(url)
+	}
+}
+
 fn read_link_stylesheet(link &dom.Element, reference string, base_url string) ?(string, string) {
+	location := resolve_link_location(reference, base_url) or { return none }
+	return location.read(link)
+}
+
+fn (location &ResolvedLinkLocation) read(link &dom.Element) ?(string, string) {
+	if !link_accepts_stylesheet(link, location.url) { return none }
+	if path := location.path {
+		return os.read_file(path) or { return none }, location.url
+	}
+	return read_remote_link_stylesheet(link, location.url)
+}
+
+fn link_accepts_stylesheet(link &dom.Element, resolved_url string) bool {
 	if type_ := link.get_attribute_ns(none, 'type') {
-		mime := mimesniff.MimeType.parse(type_) or { return none }
-		if mime.essence() != 'text/css' { return none }
+		mime := mimesniff.MimeType.parse(type_) or { return false }
+		if mime.essence() != 'text/css' { return false }
 	}
-	resolved_url := resolve_stylesheet_url(reference, base_url) or { return none }
-	if link.document().is_svg_image_document() && dom.URL{value: resolved_url}.scheme() != 'data' { return none }
-	if path := local_path_for_stylesheet_url(resolved_url) {
-		return os.read_file(path) or { return none }, resolved_url
-	}
+	if link.document().is_svg_image_document() && dom.URL{value: resolved_url}.scheme() != 'data' { return false }
+	return true
+}
+
+fn read_remote_link_stylesheet(link &dom.Element, resolved_url string) ?(string, string) {
 	source := css_author_style_sheets_for(link.document()).link_responses[resolved_url] or {
 		remote_link_style_sheets[resolved_url] or { return none }
 	}
@@ -714,15 +789,19 @@ pub fn parse_owner_style_sheet_text(document &dom.Document, css_text string, loc
 	return parse_css_style_sheet_for_owner_node(document, css_text, location)
 }
 
+fn parse_css_style_sheet_for_owner_node(document &dom.Document, css_text string, location string) &CSSStyleSheet {
+	return parse_owner_sheet(document, css_text, location, css_text.len >= 16_384)
+}
+
 // Load imports before the sheet joins its style sheet list so imported fonts,
 // layers and style rules participate in the owner's initial invalidation.
 // Like local imports, the embedding browser's remote loader is synchronous.
-fn parse_css_style_sheet_for_owner_node(document &dom.Document, css_text string, location string) &CSSStyleSheet {
+fn parse_owner_sheet(document &dom.Document, css_text string, location string, defer_declarations bool) &CSSStyleSheet {
 	phase_mark := platform.arena_phase_begin()
 	defer {
 		platform.arena_phase_end('css_parse', phase_mark)
 	}
-	mut sheet := parse_css_stylesheet_in_workspace(ParsingParams{document: document}, css_text, location, none, css_text.len >= 16_384)
+	mut sheet := parse_css_stylesheet_in_workspace(ParsingParams{document: document}, css_text, location, none, defer_declarations)
 	sheet.base.type_string = 'text/css'
 	mut active_urls := map[string]bool{}
 	active_urls[location] = true
@@ -798,7 +877,10 @@ pub fn install_link_style_sheet_with_base(owner &dom.HTMLLinkElement, css_text s
 	mut scope := css_style_scope_for_scope_node(scope_node)
 	mut list := scope.style_sheet_list()
 	resource_base_url := base_url or { location }
-	mut sheet := parse_css_style_sheet_for_owner_node(element.document(), decode_stylesheet_response_text(css_text, false), resource_base_url)
+	// Linked CSS can be split across hundreds of small bundles. Parse selectors
+	// up front and leave unused style declarations lazy regardless of file size.
+	mut sheet := parse_owner_sheet(element.document(), decode_stylesheet_response_text(css_text,
+		false), resource_base_url, true)
 	sheet.base.location = location
 	sheet.set_base_url(base_url)
 	// Cache-only synchronization has no CORS response to approve. A Fetch
@@ -894,13 +976,27 @@ pub fn sync_document_style_elements(document &dom.Document) {
 	defer { allocations.finish() }
 	root := unsafe { &dom.Node(document) }
 	base_url := document.base_url().to_string()
-	mut link_sources := []DocumentStyleSource{}
-	for element in fallback_stylesheet_link_candidates(root) {
+	mut holder := css_author_style_sheets_for(document)
+	if holder.link_base_url != base_url || disable_link_location_reuse {
+		holder.link_locations.clear()
+		holder.link_base_url = base_url.clone()
+	}
+	mut link_sources := []DocumentStyleSource{cap: holder.link_sources.len}
+	mut slot := 0
+	candidates := fallback_stylesheet_link_candidates(root)
+	mut pending := []LocalSheetRead{}
+	mut reused := 0
+	mut batch_local := false
+	$if macos && prealloc {
+		batch_local = candidates.len >= local_sheet_read_threshold && !serial_local_sheet_reads
+			&& document.url.scheme() == 'file' && platform.is_main_thread()
+	}
+	for element in candidates {
 		if element.local_name() != 'link' {
 			continue
 		}
-		relations := element.get_attribute_value('rel').to_lower().fields()
-		if 'stylesheet' !in relations || element.has_attribute('disabled') {
+		relations := dom.resource_link_relations(element.get_attribute_value('rel'))
+		if !relations.stylesheet || element.has_attribute('disabled') {
 			continue
 		}
 		link := unsafe { &dom.HTMLLinkElement(element) }
@@ -908,23 +1004,52 @@ pub fn sync_document_style_elements(document &dom.Document) {
 			continue
 		}
 		href := element.get_attribute_value('href')
-		location := resolve_stylesheet_url(href, base_url) or { continue }
-		css_text, response_url := read_link_stylesheet(element, href, base_url) or { continue }
+		// Position is a lookup hint. A reordered link can share the resolved
+		// location only when its href still matches at this position.
+		if slot == holder.link_locations.len {
+			holder.link_locations << resolve_link_location(href, base_url) or { continue }
+		} else if holder.link_locations[slot].href != href {
+			holder.link_locations[slot] = resolve_link_location(href, base_url) or { continue }
+		} else if trace_link_location_reuse {
+			eprintln('Vox CSS: reused link location')
+		}
+		location := holder.link_locations[slot]
+		slot++
+		mut text := ''
+		mut response_url := location.url
+		if (batch_local || holder.initial_reads_ready) && location.path != none {
+			if !link_accepts_stylesheet(element, location.url) { continue }
+			index := link_sources.len
+			if holder.initial_reads_ready && index < holder.link_sources.len
+				&& holder.link_sources[index].owner_id == element.as_node().unique_id()
+				&& holder.link_sources[index].location == location.url {
+				text = holder.link_sources[index].css_text
+				reused++
+			} else if batch_local {
+				pending << LocalSheetRead{index, location.path or { continue }}
+			} else {
+				path := location.path or { continue }
+				text = os.read_file(path) or { continue }
+			}
+		} else {
+			text, response_url = location.read(element) or { continue }
+		}
 		link_sources << DocumentStyleSource{
-			cache_key: 'link:${element.as_node().unique_id()}:${location}:${response_url}:${css_text}'
-			css_text:  css_text
-			location:  location
-			response_url: response_url
+			cache_key: LinkStyleSourceKey{
+				owner_id: element.as_node().unique_id()
+				location: location.url
+				response_url: response_url
+				css_text: text
+			}
 			media:     element.get_attribute_value('media')
 			title:     element.get_attribute_value('title')
-			alternate: 'alternate' in relations
+			alternate: relations.alternate
 			owner:     element
 		}
 	}
-	sources := link_sources.map(it.cache_key)
-
-	holder := css_author_style_sheets_for(document)
-	if holder.link_sources != sources {
+	read_local_sheet_sources(mut link_sources, pending)
+	holder.link_locations.trim(slot)
+	if sources := changed_link_source_keys(holder.link_sources, link_sources) {
 		mut scope := css_style_scope_for_document(document)
 		mut list := scope.style_sheet_list()
 		for old_sheet in holder.link_sheets {
@@ -937,16 +1062,15 @@ pub fn sync_document_style_elements(document &dom.Document) {
 				}
 			}
 		}
-		mut parsed := []&CSSStyleSheet{cap: link_sources.len}
-		for source in link_sources {
-			sheet := install_link_style_sheet_with_base(unsafe { &dom.HTMLLinkElement(source.owner) },
-				source.css_text, source.location, source.alternate, source.response_url)
-			parsed << sheet
-		}
+		parsed := install_fallback_link_sheets(document, link_sources)
 		unsafe {
-			holder.link_sources = sources.clone()
+			holder.link_sources = sources
 			holder.link_sheets = parsed
 		}
+	}
+	holder.initial_reads_ready = holder.initial_reads_active
+	if trace_local_sheet_reads && reused > 0 {
+		eprintln('Vox local sheet snapshot: reused=${reused}')
 	}
 	// A resource cache hit must still forward live media changes to the existing
 	// object. Retain CSSOM edits and sheet identity across these mutations.
@@ -989,13 +1113,8 @@ pub fn style_sheet_for_owner_node(document &dom.Document, owner &dom.Element) ?&
 
 fn evaluate_media_rules_for_shadow_root(shadow_root &dom.ShadowRoot, document &dom.Document) {
 	mut scope := css_style_scope_for_shadow_root(shadow_root)
-	mut media_queries_changed_match_state := false
-	for sheet in scope.stylesheets_for_cascade_origin(.author) {
-		mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
-		if mutable_sheet.evaluate_media_queries(document) {
-			media_queries_changed_match_state = true
-		}
-	}
+	media_queries_changed_match_state := evaluate_sheet_media_queries(
+		scope.pending_media_sheets(document), document)
 	if !media_queries_changed_match_state {
 		return
 	}
@@ -1014,14 +1133,9 @@ fn evaluate_media_rules_for_shadow_root(shadow_root &dom.ShadowRoot, document &d
 // module graph, so the translated algorithm lives at this bridge rather than
 // in dom.Document.
 fn evaluate_media_rules_for_document(document &dom.Document) {
-	mut document_media_queries_changed_match_state := false
 	mut document_scope := css_style_scope_for_document(document)
-	for sheet in document_scope.stylesheets_for_cascade_origin(.author) {
-		mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
-		if mutable_sheet.evaluate_media_queries(document) {
-			document_media_queries_changed_match_state = true
-		}
-	}
+	document_media_queries_changed_match_state := evaluate_sheet_media_queries(
+		document_scope.pending_media_sheets(document), document)
 	// Each shadow scope is independent. Visit the document's registered roots
 	// instead of walking every ordinary element and text node to discover them.
 	// Disconnected hosts were excluded by the old shadow-including traversal.

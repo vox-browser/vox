@@ -1331,6 +1331,10 @@ pub fn (mut invalidator StyleInvalidator) visit_edges(mut visitor CellVisitor) {
 }
 
 pub fn (mut invalidator StyleInvalidator) invalidate(mut node Node) {
+	if pending := invalidator.pending_sheet {
+		invalidator.pending_sheet = none
+		pending.apply_sheet_invalidation(node)
+	}
 	invalidator.perform_pending_style_invalidations(mut node, false)
 	invalidator.pending_invalidations.clear()
 	invalidator.active_descendant_invalidations.clear()

@@ -106,3 +106,37 @@ fn test_array_literal_elements_append_in_order() {
 		}
 	}
 }
+
+fn test_reserved_literal_properties_keep_packed_values_and_fallback_order() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse('
+		function build(n) { return { x:n, y:n+1, x:n+2, get z(){return this.x} } }
+		let a=build(1), b=build(8);
+		let d=Object.getOwnPropertyDescriptor(a,"y");
+		Object.keys(a).join()==="x,y,z" && a.z===3 && b.z===10 && a.y===2 &&
+			d.writable && d.configurable && d.enumerable
+	', vm.realm(), 'reserved-properties.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_bool()
+	stats := vm.diagnose_native_code(false)!
+	assert (stats.reserved_literal_properties > 0) == (reserved_literal_properties && fast_literal_data_definitions)
+}
+
+fn test_reserved_literal_property_rejects_full_and_nonextensible_storage() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut object := Object.create(vm.realm(), none)
+	object.reserve_properties(1)
+	key := PropertyName.from_str('first')
+	object.extensible = false
+	assert !object.append_reserved_literal_property(key, Value.from_i32(1))
+	assert object.properties.len == 0
+	object.extensible = true
+	assert object.append_reserved_literal_property(key, Value.from_i32(2))
+	assert !object.append_reserved_literal_property(PropertyName.from_str('second'), Value.from_i32(3))
+	assert object.properties.len == 1
+	assert object.get(mut vm, key)!.as_i32() == 2
+}

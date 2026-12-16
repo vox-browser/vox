@@ -146,6 +146,9 @@ fn (mut host Host) registry_operation(mut vm libjs.VM, name string, capability ?
 		if !value.is_function() { return vm.throw_error(.type_error, 'Callback required') }
 		return if text := binding.native.get_name(u64(voidptr(value.as_object()))) { libjs.Value.from_string(vm.create_string_from_str(text)) } else { libjs.js_null() }
 	}
+	if name == 'get' {
+		if result := binding.short_registry_get(vm.argument(0)) { return result }
+	}
 	key := vm.argument(0).to_primitive_string(mut vm)!.str()
 	if name == 'get' {
 		id := binding.native.get(key) or { return libjs.js_undefined() }

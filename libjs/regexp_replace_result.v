@@ -1,6 +1,15 @@
 module libjs
 
 import math
+import os
+
+const materialize_literal_matches = os.getenv('VOX_LIBJS_MATERIALIZE_LITERAL_MATCHES') == '1'
+const trace_literal_matches = os.getenv('VOX_LIBJS_TRACE_LITERAL_MATCHES') == '1'
+
+const local_replace_slots = os.getenv('VOX_LIBJS_BORROW_REPLACE_SLOTS') != '0'
+const trace_local_replace_slots = os.getenv('VOX_LIBJS_BORROW_REPLACE_SLOTS_TRACE') == '1'
+
+const pooled_replace_exec = os.getenv('VOX_LIBJS_POOLED_REPLACE_EXEC') == '1'
 
 $if test {
 	__global internal_regexp_replace_results_disabled bool
@@ -17,6 +26,8 @@ struct RegExpReplaceResult {
 	object ?&Object
 	values []Value
 	position uint
+	span_end i32 = -1
+	capture_count uint
 	groups Value = js_undefined()
 }
 
@@ -27,9 +38,44 @@ struct RegExpReplaceParts {
 	named Value
 }
 
-fn (mut regex RegExpObject) builtin_replace_result(mut vm VM, text &PrimitiveString) !RegExpReplaceResult {
+// A fixed-array slice copies the buffer. Borrow it only for synchronous
+// matching and capture conversion, neither operation retains the array.
+@[unsafe]
+fn borrow_replace_bounds(data &i32, count int) []i32 {
+	return array{data: unsafe { data }, len: count, cap: count, element_size: int(sizeof(i32)), flags: .nofree}
+}
+
+fn (mut regex RegExpObject) builtin_replace_result(mut vm VM, text &PrimitiveString, literal bool) !RegExpReplaceResult {
+	// Only strings and offsets survive this call. Give each invocation its
+	// own bounds, including reentrant exec from lastIndex conversion.
+	count := int(regex.compiled().program.capture_count + 1) * 2
+	if local_replace_slots && count <= 8 {
+		mut storage := [8]i32{init: -1}
+		mut bounds := unsafe { borrow_replace_bounds(&i32(storage), count) }
+		if trace_local_replace_slots { eprintln('VOX_LOCAL_REPLACE_SLOTS count=${count}') }
+		if !regex.match_into_slots(mut vm, text, mut bounds)! { return RegExpReplaceResult{} }
+		return regex.replace_result_from_slots(mut vm, text, bounds, literal)
+	}
 	slots := regex.builtin_exec_slots(mut vm, text)!
 	if slots.len == 0 { return RegExpReplaceResult{} }
+	return regex.replace_result_from_slots(mut vm, text, slots, literal)
+}
+
+fn (regex &RegExpObject) replace_result_from_slots(mut vm VM, text &PrimitiveString, slots []i32, literal bool) !RegExpReplaceResult {
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.regexp_replace_results++ }
+	}
+	// Literal templates never inspect private captures. Retain only offsets
+	// and the count needed to charge the same budget after all exec calls.
+	if literal && regex.compiled().program.named_groups.len == 0 {
+		if trace_literal_matches { eprintln('VOX_LITERAL_MATCH slots=${slots.len}') }
+		return RegExpReplaceResult{
+			matched: true
+			position: uint(slots[0])
+			span_end: slots[1]
+			capture_count: uint(slots.len / 2 - 1)
+		}
+	}
 	mut values := []Value{cap: slots.len / 2}
 	for index := 0; index < slots.len; index += 2 {
 		values << if pair := regex_capture_pair(slots,uint(index/2)) {
@@ -47,9 +93,6 @@ fn (mut regex RegExpObject) builtin_replace_result(mut vm VM, text &PrimitiveStr
 		}
 		groups = Value.from_object(named)
 	}
-	if mut tier := vm.native_tier {
-		if tier.diagnostics { tier.activity.regexp_replace_results++ }
-	}
 	return RegExpReplaceResult{matched: true, values: values, position: uint(slots[0]), groups: groups}
 }
 
@@ -62,7 +105,24 @@ fn ordinary_replace_result(result Value) RegExpReplaceResult {
 // This is the same native call boundary as NativeFunction.call_in_frame, with
 // a typed internal return. In particular, budget failures and incompatible
 // receivers see the original exec function, realm, arguments and stack frame.
-fn (mut function NativeFunction) call_replace_exec_in_frame(mut vm VM, object &Object, text &PrimitiveString) !RegExpReplaceResult {
+fn (mut function NativeFunction) call_replace_exec_in_frame(mut vm VM, object &Object, text &PrimitiveString, literal bool) !RegExpReplaceResult {
+	if use_native_frame_slots() && !pooled_replace_exec {
+		mut stack := vm.interpreter_stack()
+		mark := stack.top()
+		mut callee := stack.allocate_native_frame(1) or {
+			return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
+		}
+		defer { stack.release_native_frame(mut callee, mark) }
+		// enter_call_frame copies the single argument before exec can reenter JS.
+		arguments := [Value.from_string(text)]!
+		function.enter_call_frame(mut vm, mut callee, Value.from_object(object), arguments[..])!
+		defer { vm.pop_current_context() }
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.regexp_replace_native_frames++ }
+		}
+		mut regex := regexp_receiver(mut vm)!
+		return regex.builtin_replace_result(mut vm, text, literal)
+	}
 	caller := vm.current_context()
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()
@@ -82,10 +142,10 @@ fn (mut function NativeFunction) call_replace_exec_in_frame(mut vm VM, object &O
 	vm.push_execution_context_checked(mut callee)!
 	defer { vm.pop_current_context() }
 	mut regex := regexp_receiver(mut vm)!
-	return regex.builtin_replace_result(mut vm, text)
+	return regex.builtin_replace_result(mut vm, text, literal)
 }
 
-fn regexp_exec_for_replace(mut vm VM, object &Object, text &PrimitiveString) !RegExpReplaceResult {
+fn regexp_exec_for_replace(mut vm VM, object &Object, text &PrimitiveString, literal bool) !RegExpReplaceResult {
 	$if test {
 		if internal_regexp_replace_results_disabled || builtin_profile_enabled {
 			return ordinary_replace_result(regexp_exec(mut vm, object, text)!)
@@ -96,7 +156,7 @@ fn regexp_exec_for_replace(mut vm VM, object &Object, text &PrimitiveString) !Re
 		mut function := exec.as_function()
 		if mut function is NativeFunction {
 			if function.intrinsic_regexp_exec {
-				return function.call_replace_exec_in_frame(mut vm, object, text)
+				return function.call_replace_exec_in_frame(mut vm, object, text, literal)
 			}
 		}
 		result := call(mut vm, exec, Value.from_object(object), [Value.from_string(text)])!
@@ -106,7 +166,7 @@ fn regexp_exec_for_replace(mut vm VM, object &Object, text &PrimitiveString) !Re
 		return ordinary_replace_result(result)
 	}
 	mut regex := object.regexp_object() or { return vm.throw_error(.type_error, 'RegExp exec requires RegExp internal slots') }
-	return regex.builtin_replace_result(mut vm, text)
+	return regex.builtin_replace_result(mut vm, text, literal)
 }
 
 fn (result RegExpReplaceResult) match_text(mut vm VM) !&PrimitiveString {

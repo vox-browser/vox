@@ -3,6 +3,7 @@ module css
 
 
 import dom
+import os
 import strings
 import platform
 
@@ -121,8 +122,28 @@ fn RuleSelectorParser.create_with_input(params ParsingParams, input string, enco
 // Stylesheet callers consume component values, never the public raw-token
 // array. Build that tree directly, keeping only one raw token at a time.
 fn RuleSelectorParser.create_for_stylesheet(params ParsingParams, input string) RuleSelectorParser {
+	return RuleSelectorParser.from_component_stream(params, stylesheet_parser_input(input))
+}
+
+const retain_cssom_rule_tokens = os.getenv('VOX_RETAIN_CSSOM_RULE_TOKENS') != ''
+const trace_cssom_rule_tokens = os.getenv('VOX_TRACE_CSSOM_RULE_TOKENS') != ''
+
+// CSSOM strings have already been decoded. Preserve a leading BOM and
+// normalize lone surrogates before streaming tokens into component values.
+// Only single-rule entry points use this path. Public parser constructors
+// still expose the complete raw token sequence.
+fn RuleSelectorParser.for_cssom_rule(params ParsingParams, input string) RuleSelectorParser {
+	if retain_cssom_rule_tokens { return RuleSelectorParser.create_decoded(params, input) }
+	diagnostic_scope_start := begin_diagnostic_instruction_scope()
+	defer { record_diagnostic_instruction_scope(0, diagnostic_scope_start) }
+	if trace_cssom_rule_tokens { eprintln('Vox CSSOM streamed rule bytes=${input.len}') }
+	filtered := filter_code_points_with_input(input, 'utf-8', .decoded_text)
+	return RuleSelectorParser.from_component_stream(params, ParserTokenStream.from_filtered_source(filtered, false))
+}
+
+fn RuleSelectorParser.from_component_stream(params ParsingParams, stream ParserTokenStream) RuleSelectorParser {
 	return RuleSelectorParser{
-		token_stream: stylesheet_parser_input(input)
+		token_stream: stream
 		document: params.document
 		mode: params.mode
 		value_context: params.value_context.clone()
@@ -183,16 +204,36 @@ fn ParserTokenStream.from_source(input string, encoding string) ParserTokenStrea
 
 fn ParserTokenStream.from_source_with_spelling(input string, encoding string,
 	borrow_spelling bool) ParserTokenStream {
+	return ParserTokenStream.from_filtered_source(filter_code_points(input, encoding), borrow_spelling)
+}
+
+const grow_streamed_css_components = os.getenv('VOX_GROW_STREAMED_CSS_COMPONENTS') == '1'
+const trace_streamed_css_components = os.getenv('VOX_TRACE_STREAMED_CSS_COMPONENTS') == '1'
+
+fn ParserTokenStream.from_filtered_source(input string, borrow_spelling bool) ParserTokenStream {
 	mut source := &StylesheetTokenSource{
-		tokenizer: Tokenizer.new(filter_code_points(input, encoding))
+		tokenizer: Tokenizer.new(input)
 	}
 	source.tokenizer.borrow_source_spelling = borrow_spelling
 	defer { source.tokenizer.input_arena.release() }
 	source.advance()
 	mut stream := RawTokenStream{source: source}
-	mut values := []ComponentValue{}
-	for !stream.next_token().is(.end_of_file) {
+	if grow_streamed_css_components {
+		mut values := []ComponentValue{}
+		for !stream.next_token().is(.end_of_file) {
+			values << parser_consume_a_component_value_from_tokens(mut stream)
+		}
+		return ParserTokenStream{values: values}
+	}
+	// A simple class rule contributes a dot, a name and one block. Reserve
+	// a small selector span even for long bodies, which have their own arrays.
+	if source.current.type_ == .end_of_file { return ParserTokenStream{} }
+	mut values := []ComponentValue{cap: 4}
+	for source.current.type_ != .end_of_file {
 		values << parser_consume_a_component_value_from_tokens(mut stream)
+	}
+	if trace_streamed_css_components {
+		eprintln('Vox streamed CSS components count=${values.len}')
 	}
 	return ParserTokenStream{values: values}
 }
@@ -3455,6 +3496,11 @@ fn parser_parse_validated_selector(selector_text string, mode ParserSelectorType
 	if trimmed.len == 0 {
 		return none
 	}
+	// The name-only parser validates child and descendant combinators as it
+	// scans. Relative selectors still need adaptation.
+	if mode == .standalone {
+		if simple := simple_owned_selector(trimmed) { return simple }
+	}
 	if mode == .standalone && (trimmed.starts_with('>') || trimmed.starts_with('+')
 		|| trimmed.starts_with('~')) {
 		return none
@@ -3467,7 +3513,11 @@ fn parser_parse_validated_selector(selector_text string, mode ParserSelectorType
 	}
 	// Syntax validation, namespace validation and the returned selector must
 	// share one graph instead of parsing the same complex selector three times.
-	mut selector := selector_from_text(trimmed)
+	mut selector := if mode == .standalone {
+		parse_owned_complex_selector(trimmed)
+	} else {
+		selector_from_text(trimmed)
+	}
 	compounds := selector.compound_selectors()
 	if parsed_selector_has_invalid_simple_selectors(trimmed, compounds, mode == .relative)
 		|| parser_selector_value_uses_undeclared_namespace(selector, declared_namespaces) {
@@ -4108,12 +4158,48 @@ pub fn to_arbitrary_substitution_function(name string) ?ArbitrarySubstitutionFun
 	return none
 }
 
+const retain_var_validation_workspace = os.getenv('VOX_RETAIN_VAR_VALIDATION_WORKSPACE') == '1'
+const trace_var_validation = os.getenv('VOX_TRACE_VAR_VALIDATION') == '1'
+
+// One custom-property identifier satisfies the entire var() grammar and
+// cannot contain nested substitution functions. Leave whitespace, fallbacks
+// and invalid names to the parser so its errors and partial flags survive.
+fn collect_plain_var(value &ComponentValue, mut presence SubstitutionFunctionsPresence) bool {
+	if retain_var_validation_workspace || !value.is_function_named('var') { return false }
+	args := value.function().value
+	if args.len != 1 || !args[0].is(.ident)
+		|| !is_a_custom_property_name_string(args[0].token().ident()) { return false }
+	presence.var = true
+	if trace_var_validation { eprintln('Vox CSS var: direct validation') }
+	return true
+}
+
+const full_flat_validation = os.getenv('VOX_FULL_FLAT_VALIDATION') == '1'
+const trace_flat_validation = os.getenv('VOX_TRACE_FLAT_VALIDATION') == '1'
+
+// A function with only token arguments cannot hide a substitution. The
+// function itself can still require argument validation or set a flag.
+fn flat_ordinary_function(value &ComponentValue) bool {
+	if value.value is &Function {
+		name := value.value.name
+		if is_a_custom_property_name_string(name)
+			|| to_arbitrary_substitution_function(name) != none { return false }
+		return !substitution_values_have_nested_values(value.value.value)
+	}
+	return false
+}
+
 // Parser::collect_arbitrary_substitution_function_presence(). Keeping this on
 // the parser boundary gives properties, descriptors, syntax parsing, and Typed
 // OM one recursive implementation for inspecting component values.
 pub fn collect_arbitrary_substitution_function_presence(values []ComponentValue, mut presence SubstitutionFunctionsPresence) ! {
 	if !disable_leaf_substitution_skip && !substitution_values_have_nested_values(values) {
 		report_leaf_substitution_skip()
+		return
+	}
+	if values.len == 1 && collect_plain_var(&values[0], mut presence) { return }
+	if !full_flat_validation && values.len == 1 && flat_ordinary_function(&values[0]) {
+		if trace_flat_validation { eprintln('Vox CSS: flat ordinary function') }
 		return
 	}
 	$if prealloc {
@@ -4142,6 +4228,11 @@ fn collect_arbitrary_substitution_function_presence_from_component(value Compone
 		report_leaf_substitution_skip()
 		return
 	}
+	if collect_plain_var(&value, mut presence) { return }
+	if !full_flat_validation && flat_ordinary_function(&value) {
+		if trace_flat_validation { eprintln('Vox CSS: flat ordinary function') }
+		return
+	}
 	$if prealloc {
 		scratch := platform.begin_thread_scratch('CSS substitution validation')
 		collect_substitution_presence_from_component_in_workspace(value, mut presence) or {
@@ -4157,6 +4248,29 @@ fn collect_arbitrary_substitution_function_presence_from_component(value Compone
 	collect_substitution_presence_from_component_in_workspace(value, mut presence)!
 }
 
+const retain_nested_var_grammar = os.getenv('VOX_RETAIN_NESTED_VAR_GRAMMAR') == '1'
+const trace_nested_var_validation = os.getenv('VOX_TRACE_NESTED_VAR_VALIDATION') == '1'
+
+// A single custom property name and an optional comma followed by literal
+// tokens satisfy the argument grammar and cannot add substitution flags.
+// An empty fallback is valid. Leave blocks, functions and possible syntax
+// errors to the full grammar so it preserves error order and partial flags.
+fn var_has_literal_arguments(args []ComponentValue) bool {
+	mut i := 0
+	for i < args.len && args[i].is(.whitespace) { i++ }
+	if i == args.len || !args[i].is(.ident)
+		|| !is_a_custom_property_name_string(args[i].token().ident()) { return false }
+	i++
+	for i < args.len && args[i].is(.whitespace) { i++ }
+	if i == args.len { return true }
+	if !args[i].is(.comma) { return false }
+	for index in i + 1 .. args.len {
+		if !args[index].is_token() || args[index].token().type_ !in [.whitespace, .number, .percentage,
+			.dimension, .ident, .hash, .string] { return false }
+	}
+	return true
+}
+
 // Argument validation borrows spans; only these scalar flags escape. Recursion
 // stays inside the same workspace and never publishes tokens.
 fn collect_substitution_presence_from_component_in_workspace(value ComponentValue, mut presence SubstitutionFunctionsPresence) ! {
@@ -4166,6 +4280,12 @@ fn collect_substitution_presence_from_component_in_workspace(value ComponentValu
 			presence.custom_function = true
 		}
 		if substitution_function := to_arbitrary_substitution_function(function.name) {
+			if substitution_function == .var_ && !retain_nested_var_grammar
+				&& var_has_literal_arguments(function.value) {
+				presence.var = true
+				if trace_nested_var_validation { eprintln('Vox CSS: literal var arguments') }
+				return
+			}
 			if !arbitrary_substitution_arguments_are_valid(substitution_function, function.value) {
 				return error('invalid arbitrary substitution function syntax')
 			}
@@ -4946,7 +5066,21 @@ fn replace_an_inherit_function(element ?dom.AbstractElement, mut guarded_context
 		declaration_value_list.first(), declaration_value_list.get(1))
 }
 
-fn replace_an_inherit_function_from_spans(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, first_argument []ComponentValue, second_argument ?[]ComponentValue) []ComponentValue {
+const stream_substitution_names = os.getenv('VOX_STREAM_SUBSTITUTION_NAMES') != ''
+
+// Argument grammar (including fallback validation) has already run. A
+// single identifier cannot contain substitutions or trailing tokens.
+fn substitution_property_name(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, first_argument []ComponentValue) string {
+	if !stream_substitution_names && first_argument.len == 1 {
+		value := first_argument[0]
+		if value.value is &Token && value.value.is(.ident) {
+			if leaf_substitution_diagnostics {
+				eprintln('Vox substitution: literal property name')
+			}
+			name := value.value.ident()
+			return if is_a_custom_property_name_string(name) { name } else { '' }
+		}
+	}
 	// The name parser only advances its cursor. A leaf argument has no work for
 	// substitution and can be borrowed without publishing a mutable result.
 	substituted_first_argument := if substitution_values_have_nested_values(first_argument) {
@@ -4960,10 +5094,15 @@ fn replace_an_inherit_function_from_spans(element ?dom.AbstractElement, mut guar
 	name_token := first_argument_tokens.consume_a_token()
 	first_argument_tokens.discard_whitespace()
 
-	if name_token.is(.ident) && is_a_custom_property_name_string(name_token.token().ident())
-		&& !first_argument_tokens.has_next_token() {
+	if !name_token.is(.ident) || first_argument_tokens.has_next_token() { return '' }
+	name := name_token.token().ident()
+	return if is_a_custom_property_name_string(name) { name } else { '' }
+}
+
+fn replace_an_inherit_function_from_spans(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, first_argument []ComponentValue, second_argument ?[]ComponentValue) []ComponentValue {
+	name := substitution_property_name(element, mut guarded_contexts, first_argument)
+	if name != '' {
 		if el := element {
-			name := name_token.token().ident()
 			if guarded_contexts.function_local_scopes.len > 0 {
 				popped := guarded_contexts.function_local_scopes.pop()
 				inherited := resolve_custom_property_for_function_scope(el, name, mut guarded_contexts)
@@ -5002,23 +5141,11 @@ fn replace_a_var_function(element ?dom.AbstractElement, mut guarded_contexts Gua
 }
 
 fn replace_a_var_function_from_spans(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, first_argument []ComponentValue, second_argument ?[]ComponentValue) []ComponentValue {
-	substituted_first_argument := if substitution_values_have_nested_values(first_argument) {
-		substitute_arbitrary_substitution_functions_with_optional_element(element,
-			mut guarded_contexts, first_argument, none)
-	} else {
-		first_argument
-	}
-	mut name_tokens := ParserTokenStream.from_values(substituted_first_argument)
-	name_tokens.discard_whitespace()
-	name_token := name_tokens.consume_a_token()
-	name_tokens.discard_whitespace()
-
+	custom_property_name := substitution_property_name(element, mut guarded_contexts, first_argument)
 	mut result := []ComponentValue{}
-	if name_tokens.has_next_token() || !name_token.is(.ident)
-		|| !is_a_custom_property_name_string(name_token.token().ident()) {
+	if custom_property_name == '' {
 		result = arbitrary_substitution_guaranteed_invalid_value()
 	} else if el := element {
-		custom_property_name := name_token.token().ident()
 		result = computed_custom_property_tokens_for_substitution(el, custom_property_name, mut guarded_contexts) or {
 			arbitrary_substitution_guaranteed_invalid_value()
 		}
@@ -5054,33 +5181,38 @@ fn substitution_values_have_nested_values(source []ComponentValue) bool {
 	return false
 }
 
+fn append_substitution_replacement(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts,
+	result []ComponentValue, remaining int, mut dest []ComponentValue) bool {
+	start := dest.len
+	match substitution_replacement_kind(result) {
+		.invalid {
+			dest << ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
+			return true
+		}
+		.flat { dest << result }
+		.nested {
+			if !substitute_arbitrary_substitution_functions_step_2_into(element,
+				mut guarded_contexts, result, mut dest) { return false }
+		}
+	}
+	// https://drafts.csswg.org/css-values-5/#long-substitution
+	// Only this expansion and the remaining input count toward the limit.
+	return remaining + (dest.len - start) <= 16384
+}
+
 // Flatten substitution results into the caller's fresh output buffer. Ordinary
 // functions and blocks still receive their own independently mutable children.
 // Failure propagates to the outer wrapper, which discards the partial output.
 fn substitute_arbitrary_substitution_functions_step_2_into(element ?dom.AbstractElement, mut guarded_contexts GuardedSubstitutionContexts, source []ComponentValue, mut dest []ComponentValue) bool {
-	if !substitution_values_have_nested_values(source) {
-		dest << source
-		return true
-	}
+	// Both callers have already established that the source has children.
 	for index, value in source {
 		if value.is_function() {
 			source_function := value.function()
 			if is_a_custom_property_name_string(source_function.name) {
 				result := replace_a_dashed_function(element, mut guarded_contexts,
 					source_function.name, source_function.value)
-				if contains_guaranteed_invalid_value(result) {
-					dest << ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
-				} else {
-					result_start := dest.len
-					if !substitute_arbitrary_substitution_functions_step_2_into(element,
-						mut guarded_contexts, result, mut dest) {
-						return false
-					}
-					result_length := dest.len - result_start
-					if source.len - index - 1 + result_length > 16384 {
-						return false
-					}
-				}
+				if !append_substitution_replacement(element, mut guarded_contexts, result,
+					source.len - index - 1, mut dest) { return false }
 				continue
 			}
 			if maybe_function_id := to_arbitrary_substitution_function(source_function.name) {
@@ -5091,7 +5223,19 @@ fn substitute_arbitrary_substitution_functions_step_2_into(element ?dom.Abstract
 					continue
 				}
 
-				result := if maybe_function_id == .var_ || maybe_function_id == .inherit {
+				// A lone custom-property ident has no fallback or nested name.
+				// Keep the same scope, cycle guards and expansion checks as the parser.
+				result := if maybe_function_id == .var_ && !disable_direct_var_lookup
+					&& element != none && early_result.len == 1 && early_result[0].is(.ident)
+					&& is_a_custom_property_name_string(early_result[0].token().ident()) {
+					if leaf_substitution_diagnostics {
+						eprintln('Vox substitution: direct var lookup')
+					}
+					computed_custom_property_tokens_for_substitution(element,
+						early_result[0].token().ident(), mut guarded_contexts) or {
+						arbitrary_substitution_guaranteed_invalid_value()
+					}
+				} else if maybe_function_id == .var_ || maybe_function_id == .inherit {
 					// The arguments are only read during this immediate call. Keep
 					// public grammar results owned, but avoid private span clones.
 					argument_values := parse_substitution_name_argument_spans(early_result) or {
@@ -5113,24 +5257,8 @@ fn substitute_arbitrary_substitution_functions_step_2_into(element ?dom.Abstract
 					replace_an_arbitrary_substitution_function(element, mut guarded_contexts, maybe_function_id, call_arguments)
 				}
 
-				if contains_guaranteed_invalid_value(result) {
-					dest << ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
-				} else {
-					result_start := dest.len
-					if !substitute_arbitrary_substitution_functions_step_2_into(element,
-						mut guarded_contexts, result, mut dest) {
-						return false
-					}
-					result_length := dest.len - result_start
-
-					// NB: Protect against the billion-laughs attack by limiting to an arbitrary large number of tokens.
-					// https://drafts.csswg.org/css-values-5/#long-substitution
-					// Match the original per-substitution check; an earlier output
-					// prefix is not part of this substitution's expansion length.
-					if source.len - index - 1 + result_length > 16384 {
-						return false
-					}
-				}
+				if !append_substitution_replacement(element, mut guarded_contexts, result,
+					source.len - index - 1, mut dest) { return false }
 				continue
 			}
 
@@ -5242,7 +5370,7 @@ pub fn parse_css_rule_with_params(params ParsingParams, rule_text string) ?&CSSR
 }
 
 pub fn parse_css_rule_with_params_and_nesting(params ParsingParams, rule_text string, nested ParserNested) ?&CSSRule {
-	mut parser := RuleSelectorParser.create_decoded(params, rule_text)
+	mut parser := RuleSelectorParser.for_cssom_rule(params, rule_text)
 	return parser.parse_as_css_rule_with_nesting(nested)
 }
 

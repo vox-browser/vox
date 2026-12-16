@@ -86,3 +86,33 @@ fn test_cached_rule_buckets_observe_empty_replaced_and_removed_entries() {
 		assert actual_pseudo[0].rule.rule_index == base + 5
 	}
 }
+
+fn test_rule_bucket_append_preserves_rule_identity_across_map_and_vector_growth() {
+	mut named := map[string][]&MatchingRule{}
+	mut pseudo := map[PseudoElement][]&MatchingRule{}
+	mut expected := []&MatchingRule{}
+	for i in 0 .. 129 {
+		rule := &MatchingRule{rule_index: uint(i)}
+		expected << rule
+		style_scope_push_rule(mut named, 'item-${i}', rule)
+		style_scope_push_rule(mut named, 'common', rule)
+		style_scope_push_pseudo_element_rule(mut pseudo, .before, rule)
+	}
+	assert named.len == expected.len + 1
+	common := named['common'] or { panic('missing shared bucket') }
+	before := pseudo[PseudoElement.before] or { panic('missing pseudo bucket') }
+	assert common.len == expected.len
+	assert before.len == expected.len
+	for i, rule in expected {
+		unique := named['item-${i}'] or { panic('missing individual bucket') }
+		assert unique.len == 1
+		assert voidptr(unique[0]) == voidptr(rule)
+		assert voidptr(common[i]) == voidptr(rule)
+		assert voidptr(before[i]) == voidptr(rule)
+	}
+	named.delete('common')
+	style_scope_push_rule(mut named, 'common', expected.last())
+	recreated := named['common'] or { panic('missing recreated bucket') }
+	assert recreated.len == 1
+	assert voidptr(recreated[0]) == voidptr(expected.last())
+}

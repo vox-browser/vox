@@ -2001,18 +2001,18 @@ fn test_grid_auto_placement_uses_order_modified_document_order() {
 }
 
 fn test_grid_occupation_uses_distinct_packed_signed_coordinates() {
-	mut occupied := map[u64]bool{}
+	mut occupied := GridOccupancy{bits: true}
 	placement := GridItemPlacement{
 		row: -2
 		column: -3
 		row_span: 2
 		column_span: 2
 	}
-	occupy_grid_area(mut occupied, placement)
-	assert !grid_area_is_free(occupied, -2, -3, 2, 2)
-	assert grid_area_is_free(occupied, -3, -2, 1, 1)
+	occupied.mark(placement)
+	assert !occupied.is_free(-2, -3, 2, 2)
+	assert occupied.is_free(-3, -2, 1, 1)
 	assert grid_cell_key(-1, 0) != grid_cell_key(0, -1)
-	assert occupied.len == 4
+	assert occupied.sparse.len == 4
 }
 
 fn test_grid_dense_auto_placement_backfills_earlier_holes() {
@@ -5776,4 +5776,25 @@ fn test_grid_auto_placement_cursor_keeps_the_row_of_spanning_items() {
 	assert d.offset.x().to_double() == 100
 	assert d.offset.y().to_double() == 50
 	assert used_for_id(result, 'grid').content_height().to_double() == 100
+}
+
+fn test_wrapped_reversed_flex_row_keeps_each_items_alignment_and_auto_margins() {
+	mut document := html.parse_document('<!doctype html><style>
+		#row { display:flex; flex-flow:row-reverse wrap; width:120px; align-items:flex-start }
+		#row > div { flex:none; width:50px; height:20px }
+		#row > .tall { height:60px }
+		#end { align-self:flex-end; margin-right:auto }
+		#middle { margin-left:auto; margin-top:auto; margin-bottom:auto }
+	</style><div id="row"><div class="tall"></div><div id="middle"></div><div class="tall"></div><div id="end"></div></div>')
+	defer { document.finalize() }
+	result := run_document_layout(document, 800, 600) or { panic('layout failed') }
+	middle := used_for_id(result, 'middle')
+	last := used_for_id(result, 'end')
+	assert middle.margin_left.to_double() == 20
+	assert middle.margin_top.to_double() == 20
+	assert middle.margin_bottom.to_double() == 20
+	assert middle.offset.y().to_double() == 20
+	assert last.margin_right.to_double() == 20
+	assert last.margin_left.to_double() == 0
+	assert last.offset.y().to_double() == 100
 }

@@ -54,16 +54,25 @@ fn (mut binding CompactElementQueryBinding) selector_matches(key string, selecto
 // load); the record answers without a native call.
 fn compact_tag_matches_bootstrap() string {
 	if retain_tag_matches_query { return '' }
-	return r'
+	return 'const __compactProbeTagAttributes=${!disable_selector_probes};' + r'
 const __compactTagSelector=/^[a-z][a-z0-9_-]*$/;
+// Only recognize a complete, valid type plus one simple attribute test.
+// A different local name rules it out even with pending attribute edits.
+// Possible hits still need native attribute matching and reaction delivery.
+const __compactTagAttributeSelector=/^([a-z][a-z0-9_-]*)\[[a-z][a-z0-9_-]*(?:="[-a-zA-Z0-9_]*")?\]$/;
 const __compactTagMatchesFallback=__queryElements;
 __queryElements=function(key,action,selector,raw){
- if(action==="matches"&&typeof key==="string"&&typeof selector==="string"&&__compactTagSelector.test(selector)){
+ if(action==="matches"&&typeof key==="string"&&typeof selector==="string"){
+  const single=__compactTagSelector.test(selector);
+  const compound=single||!__compactProbeTagAttributes?null:__compactTagAttributeSelector.exec(selector);
+  if(!single&&!compound)return __compactTagMatchesFallback(key,action,selector,raw);
   const record=__state.elements[key];
   const tag=record&&record.tagName;
   if(typeof tag==="string"&&tag.length!==0&&tag.charCodeAt(0)!==35){
    const colon=tag.indexOf(":");
-   return (colon<0?tag:tag.slice(colon+1))===selector;
+   const local=colon<0?tag:tag.slice(colon+1);
+   if(single)return local===selector;
+   if(local!==compound[1])return false;
   }
  }
  return __compactTagMatchesFallback(key,action,selector,raw);

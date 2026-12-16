@@ -54,21 +54,23 @@ fn extend_conditional_style_rule_invalidation(mut result StyleSheetInvalidationS
 
 fn invalidate_owners_for_inserted_conditional_style_rule(mut sheet CSSStyleSheet, rule &CSSRule) {
 	note_style_sheet_content_mutation(sheet, .style_sheet_insert_rule)
-	sheet.did_match = none
+	incremental := sheet.extend_media_memo_for_insert(rule)
+	if !incremental { sheet.did_match = none }
 	sheet.invalidate_shared_style_cache()
 	if document := sheet.owning_document() {
 		// First evaluation of the inserted group is new state. A change in an
 		// older rule can affect subjects outside this group's selector set.
-		if sheet.evaluate_media_queries(document) {
+		if !incremental && sheet.evaluate_media_queries(document) {
 			sheet.invalidate_owners(.style_sheet_insert_rule)
 			return
 		}
 	}
-	mut invalidation := &StyleSheetInvalidationSet{}
-	extend_conditional_style_rule_invalidation(mut invalidation, rule)
 	for owner in sheet.owning_documents_or_shadow_roots {
 		mut scope := css_style_scope_for_node(owner)
 		scope.invalidate_rule_cache()
+		if defer_sheet_insertions(sheet, owner, scope) { continue }
+		mut invalidation := &StyleSheetInvalidationSet{}
+		extend_conditional_style_rule_invalidation(mut invalidation, rule)
 		invalidate_root_for_style_sheet_change(owner, invalidation, .style_sheet_insert_rule, false)
 	}
 	if conditional_sheet_invalidation_diagnostics && !conditional_sheet_invalidation_reported {

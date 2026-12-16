@@ -103,3 +103,24 @@ fn test_selector_list_member_keeps_only_the_original_memo_entry() {
 		assert short.serialize() == source
 	}
 }
+
+fn test_selector_prelude_capacity_reserves_terminator_and_preserves_guard_bytes() {
+	for source in ['.card', ':is(.one,:not(.two))', 'a[title="abc"]', '.é', '.' + 'x'.repeat(254)] {
+		stream := ParserTokenStream.from_source(source, 'utf-8')
+		expected := parser_selector_prelude_to_string(stream.values).trim_space()
+		for capacity in 0 .. expected.len + 2 {
+			mut buffer := [258]u8{init: 0xab}
+			unsafe {
+				if text := direct_selector_prelude_text(stream.values, &buffer[1], capacity) {
+					assert capacity == expected.len + 1
+					assert text == expected
+					assert buffer[capacity] == 0
+				} else {
+					assert capacity <= expected.len
+				}
+			}
+			assert buffer[0] == 0xab
+			assert buffer[capacity + 1] == 0xab
+		}
+	}
+}

@@ -1,11 +1,88 @@
 module libjs
 
 import encoding.utf8
+import os
 
 // Runtime/GlobalObject.cpp::{encode,decode,decode_percent_encoded_byte} and the
 // four public URI functions. UTF-8 validation uses V's strict DFA in place of
 // AK::Utf8View's simdutf dependency; UTF-16 is retained throughout the algorithms.
-fn uri_encode(mut vm VM, units []u16, unescaped_set string) !Value {
+const uri_component_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()"
+const uri_extra_chars = ';/?:@&=+$,#'
+const retain_uri_encoder = os.getenv('VOX_LIBJS_RETAIN_URI_ENCODER') == '1'
+const uri_ascii_classes = make_uri_ascii_classes()
+
+fn make_uri_ascii_classes() [128]u8 {
+	mut classes := [128]u8{}
+	for ch in uri_component_chars { classes[ch] = 1 }
+	for ch in uri_extra_chars { classes[ch] = 2 }
+	return classes
+}
+
+@[inline]
+fn uri_unescaped(unit u16, component bool) bool {
+	if unit >= 128 { return false }
+	class := uri_ascii_classes[unit]
+	return class == 1 || (!component && class == 2)
+}
+
+// Validate surrogate pairs while sizing the single output buffer. Every
+// encoded UTF-8 byte becomes three ASCII code units, including embedded NUL.
+fn uri_encode(mut vm VM, input &PrimitiveString, component bool) !Value {
+	units := input.utf16.as_slice()
+	if retain_uri_encoder {
+		return uri_encode_scalar(mut vm, units, if component { uri_component_chars } else { uri_component_chars + uri_extra_chars })
+	}
+	mut length := 0
+	for i := 0; i < units.len; i++ {
+		unit := units[i]
+		if unit < 128 {
+			length += if uri_unescaped(unit, component) { 1 } else { 3 }
+		} else if unit < 0x800 {
+			length += 6
+		} else if is_utf16_high_surrogate(unit) {
+			if i + 1 == units.len || !is_utf16_low_surrogate(units[i + 1]) {
+				return vm.throw_error_type(.uri_error, .uri_malformed)
+			}
+			i++
+			length += 12
+		} else if is_utf16_low_surrogate(unit) {
+			return vm.throw_error_type(.uri_error, .uri_malformed)
+		} else {
+			length += 9
+		}
+	}
+	if length == units.len { return Value.from_string(input) }
+	mut encoded := []u16{len: length}
+	mut octets := [4]u8{}
+	hex := '0123456789ABCDEF'
+	mut at := 0
+	for i := 0; i < units.len; i++ {
+		unit := units[i]
+		if uri_unescaped(unit, component) {
+			encoded[at] = unit
+			at++
+			continue
+		}
+		mut scalar := u32(unit)
+		if is_utf16_high_surrogate(unit) {
+			i++
+			scalar = 0x10000 + (u32(unit - 0xd800) << 10) + u32(units[i] - 0xdc00)
+		}
+		// The sizing pass ensured a Unicode scalar and four bytes suffice.
+		count := unsafe { utf32_decode_to_buffer(scalar, mut &octets[0]) }
+		for j in 0 .. count {
+			octet := octets[j]
+			encoded[at] = u16(`%`)
+			encoded[at + 1] = u16(hex[octet >> 4])
+			encoded[at + 2] = u16(hex[octet & 15])
+			at += 3
+		}
+	}
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(encoded)))
+}
+
+// Same-binary comparison and differential test oracle.
+fn uri_encode_scalar(mut vm VM, units []u16, unescaped_set string) !Value {
 	mut encoded := []u16{}
 	mut index := 0
 	hex := '0123456789ABCDEF'.bytes()
@@ -103,14 +180,12 @@ fn uri_decode(mut vm VM, units []u16, reserved_set string) !Value {
 
 fn global_encode_uri(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_encode(mut vm, input.utf16.as_slice(),
-		";/?:@&=+$,abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()#")
+	return uri_encode(mut vm, input, false)
 }
 
 fn global_encode_uri_component(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_encode(mut vm, input.utf16.as_slice(),
-		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()")
+	return uri_encode(mut vm, input, true)
 }
 
 fn global_decode_uri(mut vm VM) !Value {

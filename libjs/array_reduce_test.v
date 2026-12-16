@@ -68,3 +68,36 @@ fn test_array_reductions_reopen_native_callbacks_without_compiler() {
 		vm.close_native_code()!
 	}
 }
+
+fn test_reduction_callbacks_keep_arguments_across_nested_calls_and_iterations() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	reduce_stack_calls = 0
+	assert reduce_eval(mut vm, '
+		var saved=[], source=[2,,5];
+		var sum=source.reduce(function(a,v,i,o){
+			saved.push(arguments);
+			return [v,1].reduceRight(function(x,y){return x+y},a);
+		},10);
+		sum===19 && saved.length===2 && saved[0]!==saved[1] &&
+			saved[0][0]===10 && saved[0][1]===2 && saved[0][2]===0 &&
+			saved[0][3]===source && saved[1][0]===13 && saved[1][2]===2
+	')!.as_bool()
+	assert reduce_stack_calls == if array_reduce_stack_arguments { u64(6) } else { u64(0) }
+}
+
+fn test_reduction_proxy_keeps_distinct_argument_lists() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	reduce_stack_calls = 0
+	assert reduce_eval(mut vm, '
+		var lists=[], source=[2,5,7];
+		var cb=new Proxy(function(){},{apply(t,self,args){
+			lists.push(args);return args[0]-args[1]
+		}});
+		source.reduceRight(cb)===0 && lists.length===2 &&
+			lists[0]!==lists[1] && lists[0][0]===7 && lists[0][1]===5 &&
+			lists[0][2]===1 && lists[0][3]===source && lists[1][0]===2
+	')!.as_bool()
+	assert reduce_stack_calls == 0
+}

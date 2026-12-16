@@ -74,14 +74,37 @@ fn normalize_attribute_namespace(namespace_ ?string) ?string {
 	return namespace_
 }
 
+const eager_attribute_names = os.getenv('VOX_EAGER_ATTRIBUTE_NAMES') == '1'
+const trace_attribute_names = os.getenv('VOX_TRACE_ATTRIBUTE_NAMES') == '1'
+
 fn (n &NamedNodeMap) attribute_index_by_name(qualified_name string) ?int {
-	effective_qualified_name := n.effective_attribute_name(qualified_name)
-	length := effective_qualified_name.len
+	// ASCII folding preserves byte length. Defer document and namespace
+	// checks until a same-length candidate and an uppercase byte exist.
+	length := qualified_name.len
+	mut name := qualified_name
+	mut resolved := eager_attribute_names
+	if resolved {
+		name = n.effective_attribute_name(qualified_name)
+	}
 	for index, attribute in n.attrs {
-		// Most names differ in length; skip the comparison call for them.
-		if attribute.name_.len == length && attribute.name_ == effective_qualified_name {
+		if attribute.name_.len != length {
+			continue
+		}
+		if !resolved {
+			resolved = true
+			for byte in qualified_name {
+				if byte >= `A` && byte <= `Z` {
+					name = n.effective_attribute_name(qualified_name)
+					break
+				}
+			}
+		}
+		if attribute.name_ == name {
 			return index
 		}
+	}
+	if trace_attribute_names && !resolved {
+		eprintln('Vox attribute lookup skipped normalization')
 	}
 	return none
 }
@@ -2766,6 +2789,15 @@ pub fn (e &Element) get_pseudo_element(typ int) ?&PseudoElement_ {
 	return unsafe { e.rare_data_.pseudo_element_data[typ] }
 }
 
+// Keep this conservative across style removal and layout box replacement.
+// A styled first letter can require invalidation before it has a layout box.
+fn note_first_letter_record(document &Document) {
+	if document != unsafe { nil } {
+		mut owner := unsafe { &Document(document) }
+		owner.may_have_first_letter_ = true
+	}
+}
+
 fn (mut e Element) ensure_pseudo_element(typ int) &PseudoElement_ {
 	mut data := e.ensure_rare_data()
 	if existing := data.pseudo_element_data[typ] {
@@ -2773,6 +2805,9 @@ fn (mut e Element) ensure_pseudo_element(typ int) &PseudoElement_ {
 	}
 	pe := &PseudoElement_{}
 	data.pseudo_element_data[typ] = pe
+	if typ == int(PseudoElement.first_letter) {
+		note_first_letter_record(e.document())
+	}
 	return pe
 }
 
@@ -2910,6 +2945,9 @@ pub fn (e &Element) custom_property_data(pseudo_element ?int) ?&CSSCustomPropert
 
 // --- run_attribute_change_steps ---
 pub fn (mut e Element) run_attribute_change_steps(local_name string, old_value ?string, value ?string, namespace_ ?string) {
+	if local_name == 'popovertarget' && namespace_ == none && e.popover_target_element() != none {
+		e.set_popover_target_element(none)
+	}
 	if e.as_node().is_html_base_element() {
 		mut base := unsafe { &HTMLBaseElement(&e) }
 		base.attribute_changed(local_name, old_value, value, namespace_)
@@ -3391,7 +3429,10 @@ fn serialize_element_start_tag(mut builder strings.Builder, element &Element) st
 	return tag_name
 }
 
-fn serialize_html_node(node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) string {
+const separate_html_buffers = os.getenv('VOX_SEPARATE_HTML_BUFFERS') == '1'
+const trace_html_buffers = os.getenv('VOX_TRACE_HTML_BUFFERS') == '1'
+
+fn serialized_html_leaf(node &Node) ?string {
 	if node.is_comment() {
 		comment := node.character_data() or { return '' }
 		return '<!--${comment.data()}-->'
@@ -3417,16 +3458,49 @@ fn serialize_html_node(node &Node, serializable_shadow_roots SerializableShadowR
 		}
 		return html_escape_text(character_data.data())
 	}
+	return none
+}
+
+// The fragment owns the output buffer. Keep leaf serialization separate
+// so a single text child can return its escaped or raw value directly.
+fn serialize_html_node(node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) string {
+	if value := serialized_html_leaf(node) { return value }
+	if !separate_html_buffers && mode == .inner && node.children.len == 1 && node.children[0].is_text() {
+		if element := node.as_element() {
+			if element.shadow_root() == none && !(element.is_html_element() && element.local_name() == 'template') {
+				if value := serialized_html_leaf(node.children[0]) {
+					if trace_html_buffers { eprintln('Vox direct HTML text bytes=${value.len}') }
+					return value
+				}
+			}
+		}
+	}
+	mut builder := strings.new_builder(0)
+	write_html_container(mut builder, node, serializable_shadow_roots, shadow_roots, mode)
+	return builder.str()
+}
+
+fn append_html_node(mut builder strings.Builder, node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) {
+	if separate_html_buffers {
+		builder.write_string(serialize_html_node(node, serializable_shadow_roots, shadow_roots, mode))
+	} else if value := serialized_html_leaf(node) {
+		builder.write_string(value)
+	} else {
+		write_html_container(mut builder, node, serializable_shadow_roots, shadow_roots, mode)
+	}
+}
+
+fn write_html_container(mut builder strings.Builder, node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, mode FragmentSerializationMode) {
 	if element := node.as_element() {
-		mut builder := strings.new_builder(0)
 		if mode == .outer {
 			tag_name := serialize_element_start_tag(mut builder, element)
-			if element.serializes_as_void() {
-				return builder.str()
-			}
-			builder.write_string(serialize_html_node(node, serializable_shadow_roots, shadow_roots, .inner))
-			builder.write_string('</${tag_name}>')
-			return builder.str()
+			if element.serializes_as_void() { return }
+			if trace_html_buffers && !separate_html_buffers { eprintln('Vox shared HTML element') }
+			append_html_node(mut builder, node, serializable_shadow_roots, shadow_roots, .inner)
+			builder.write_string('</')
+			builder.write_string(tag_name)
+			builder.write_string('>')
+			return
 		}
 
 		actual_node := if element.is_html_element() && element.local_name() == 'template' {
@@ -3464,21 +3538,19 @@ fn serialize_html_node(node &Node, serializable_shadow_roots SerializableShadowR
 					builder.write_string(' shadowrootcustomelementregistry=""')
 				}
 				builder.write_string('>')
-				builder.write_string(serialize_html_node(shadow_root_as_node(shadow_root), serializable_shadow_roots, shadow_roots, .inner))
+				append_html_node(mut builder, shadow_root_as_node(shadow_root), serializable_shadow_roots, shadow_roots, .inner)
 				builder.write_string('</template>')
 			}
 		}
 
 		for child in actual_node.children {
-			builder.write_string(serialize_html_node(child, serializable_shadow_roots, shadow_roots, .outer))
+			append_html_node(mut builder, child, serializable_shadow_roots, shadow_roots, .outer)
 		}
-		return builder.str()
+		return
 	}
-	mut builder := strings.new_builder(0)
 	for child in node.children {
-		builder.write_string(serialize_html_node(child, serializable_shadow_roots, shadow_roots, .outer))
+		append_html_node(mut builder, child, serializable_shadow_roots, shadow_roots, .outer)
 	}
-	return builder.str()
 }
 
 fn html_parser_serialize_html_fragment(node &Node, serializable_shadow_roots SerializableShadowRoots, shadow_roots []&ShadowRoot, fragment_serialization_mode FragmentSerializationMode) string {
@@ -5658,7 +5730,27 @@ pub fn (e &Element) matches_placeholder_shown_pseudo_class() bool {
 	return false
 }
 
+const namespace_first_links = os.getenv('VOX_NAMESPACE_FIRST_LINKS') == '1'
+const trace_link_candidates = os.getenv('VOX_TRACE_LINK_CANDIDATES') == '1'
+
 pub fn (e &Element) matches_link_pseudo_class() bool {
+	if namespace_first_links { return e.matches_link_by_namespace() }
+	// Presentational hints consult :link for every element. Only anchors
+	// and HTML image map areas need a namespace or attribute lookup.
+	name := e.local_name()
+	if name != 'a' && name != 'area' {
+		if trace_link_candidates { eprintln('Vox skipped link namespace') }
+		return false
+	}
+	ns := e.namespace_uri() or { return false }
+	if ns != namespace_html_uri && (name != 'a'
+		|| (ns != namespace_svg_uri && ns != 'http://www.w3.org/1998/Math/MathML')) {
+		return false
+	}
+	return e.has_attribute('href')
+}
+
+fn (e &Element) matches_link_by_namespace() bool {
 	name := e.local_name()
 	is_mathml_anchor := name == 'a'
 		&& (e.namespace_uri() or { '' }) == 'http://www.w3.org/1998/Math/MathML'
@@ -6630,8 +6722,12 @@ pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, v
 	}
 
 	if e.is_svg_element() {
-		if local_name == 'pathLength'
-			&& e.local_name() in ['circle', 'ellipse', 'line', 'path', 'polygon', 'polyline', 'rect']
+		// SVG layout reads these attributes directly. A style diff alone
+		// cannot invalidate a retained viewport or local transform.
+		if (local_name == 'transform'
+			|| (local_name in ['viewBox', 'preserveAspectRatio'] && e.local_name() == 'svg')
+			|| (local_name == 'pathLength'
+				&& e.local_name() in ['circle', 'ellipse', 'line', 'path', 'polygon', 'polyline', 'rect']))
 			&& !option_string_equal(old_value, value) {
 			mut node := unsafe { &Node(e.as_node()) }
 			node.set_needs_layout_update(.style_change)

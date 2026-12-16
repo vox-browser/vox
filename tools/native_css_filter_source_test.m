@@ -81,6 +81,31 @@ static void check_formats_and_ownership(void) {
     fprintf(stderr, "PASS %d exact padded RGBA/BGRA, opaque, straight-alpha, decode-array and source-lifetime comparisons\n", comparisons);
 }
 
+static void check_backdrop_snapshot_blocks(void) {
+    const size_t block = 16384;
+    for (size_t tail = 0; tail <= 7; tail += 7) {
+        size_t length = 32 * block + tail;
+        UInt8 *bytes = calloc(length, 1);
+        assert(bytes);
+        for (int mode = 0; mode < 3; ++mode) {
+            memset(bytes, mode == 2 ? 0xab : 0, length);
+            if (mode == 1) {
+                bytes[block - 1] = 9;
+                bytes[3 * block] = 12;
+                bytes[4 * block + 1] = 42;
+                bytes[length - 1] = 81;
+            }
+            CFDataRef dense = CFDataCreate(NULL, bytes, length);
+            CFDataRef snapshot = native_snapshot_backdrop_bytes(bytes, length);
+            memset(bytes, 0xff, length);
+            assert(snapshot && CFEqual(dense, snapshot));
+            CFRelease(snapshot);
+            CFRelease(dense);
+        }
+        free(bytes);
+    }
+}
+
 static void check_backdrop_snapshot_ownership(void) {
     const size_t width = 64, height = 40, pitch = width * 4 + 32;
     CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
@@ -464,6 +489,7 @@ static void check_repeated_frames(NSView *view, IMP paint, const char *label) {
 int main(void) { @autoreleasepool {
     native_initialize_css_filter_renderer();
     check_formats_and_ownership();
+    check_backdrop_snapshot_blocks();
     check_backdrop_snapshot_ownership();
     check_completed_bitmap_ownership();
     check_shared_spatial_source();

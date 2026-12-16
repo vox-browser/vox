@@ -6,6 +6,8 @@ fn test_regexp_literals_constructor_exec_and_string_match_use_v_engine() {
 		'/x/.test("abc")': 'false'
 		'var r=/a/g;r.exec("aba").index+":"+r.lastIndex+":"+r.exec("aba").index+":"+r.lastIndex': '"0:1:2:3"'
 		'var r=/a/g;r.lastIndex=9;r.test("a")+":"+r.lastIndex': '"false:0"'
+		r'var r=/\s/y;r.lastIndex=1;r.test("xx ")+":"+r.lastIndex': '"false:0"'
+		r'var r=/\s/dy;r.lastIndex=1;r.exec("x\uFEFF").indices[0].join(":")+":"+r.lastIndex': '"1:2:2"'
 		'var r=/a/y;r.lastIndex=1;r.exec("ba").index': '1'
 		'"a1 b22".match(/[0-9]+/g).join(",")': '"1,22"'
 		'"😀".match(/(?:)/gu).length': '2'

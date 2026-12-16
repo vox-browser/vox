@@ -4,7 +4,6 @@
 // All shader, raster, resource, validation and error logic remains in webgl/.
 module browserjs
 
-import css
 import dom
 import html
 import webgl
@@ -37,13 +36,10 @@ mut:
 	uniform_locations   map[string]&webgl.WebGLUniformLocation
 }
 
-pub fn CanvasWebGLHost.create(document &dom.Document) &CanvasWebGLHost {
+pub fn CanvasWebGLHost.create(document &dom.Document, options HostElementOptions) &CanvasWebGLHost {
 	mut host := &CanvasWebGLHost{ document: document }
-	root := unsafe { &dom.Node(document) }
-	for index, element in css.query_selector_all(root, '*') {
-		host.elements['__element_${index}'] = element
-		invalidate_element_key_index(voidptr(host))
-	}
+	host.elements = options.elements_for(document)
+	invalidate_element_key_index(voidptr(host))
 	return host
 }
 

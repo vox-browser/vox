@@ -16,6 +16,8 @@ mut:
 	valid      bool
 	next_index u32
 	revision u64
+	// A refresh reuses this object but leaves detached boxes with old ranges.
+	generation u64
 }
 
 fn (n &Node) note_containing_block_change() {
@@ -45,11 +47,18 @@ pub fn (n &Node) root() &Node {
 	return root
 }
 
-pub fn (n &Node) is_ancestor_of(other &Node) bool {
+@[inline]
+fn (n &Node) shares_current_tree_order(other &Node) bool {
 	order := n.tree_order_
-	if order != unsafe { nil } && order.valid
+	return order != unsafe { nil } && order.valid
 		&& voidptr(order) == voidptr(other.tree_order_)
-		&& n.tree_order_owner_ == voidptr(n) && other.tree_order_owner_ == voidptr(other) {
+		&& n.tree_order_owner_ == voidptr(n) && other.tree_order_owner_ == voidptr(other)
+		&& n.tree_order_generation_ == order.generation
+		&& other.tree_order_generation_ == order.generation
+}
+
+pub fn (n &Node) is_ancestor_of(other &Node) bool {
+	if n.shares_current_tree_order(other) {
 		// A copied Node carries its old range too. Check physical ownership so
 		// value copies keep the same pointer-identity semantics as a parent walk.
 		return n.tree_order_start_ < other.tree_order_start_

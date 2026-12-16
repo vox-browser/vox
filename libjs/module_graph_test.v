@@ -280,6 +280,31 @@ fn test_large_module_namespace_indexes_live_exports_by_exact_property_key() {
 	}
 }
 
+fn test_namespace_inherited_reads_keep_live_getter_and_missing_key_semantics() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut entry := SourceTextModule.parse('export let live=1; export function change(){live=42}',
+		vm.realm(), 'inherited.js', unsafe { nil })!
+	entry.link(mut vm)!
+	namespace := entry.get_module_namespace(mut vm)!
+	child := Object.create(vm.realm(), namespace)
+	key := PropertyName.from_str('live')
+	descriptor := namespace.get_own_property_checked(mut vm, key)!.descriptor?
+	getter := descriptor.getter?
+	if _ := child.get(mut vm, key) {
+		assert false, 'Uninitialized inherited export must throw'
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
+	}
+	evaluation := entry.evaluate(mut vm)!
+	assert evaluation.promise.state == .fulfilled
+	assert child.get(mut vm, key)!.as_double() == 1
+	call(mut vm, namespace.get(mut vm, PropertyName.from_str('change'))!, js_undefined(), [])!
+	assert child.get(mut vm, key)!.as_double() == 42
+	assert call(mut vm, getter, js_undefined(), [])!.as_double() == 42
+	assert child.get(mut vm, PropertyName.from_str('missing'))!.is_undefined()
+}
+
 fn test_module_namespace_lookup_handles_a_colliding_position() {
 	key := PropertyName.from_str('present')
 	alias := PropertyName.from_str('other')
@@ -755,4 +780,63 @@ fn test_module_export_import_index_keeps_live_names_and_namespaces_across_cache_
 	second := call(mut fixture.vm, read, js_undefined(), [])!
 	assert first.as_double() == 123
 	assert second.as_double() == 126
+}
+
+fn test_large_namespace_lookup_follows_utf16_order_and_preserves_distinct_keys() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	// UTF-16 sorts a leading surrogate before the private-use BMP character.
+	names := ['', '\x00', '02', '10', '2', 'a', 'a\x00', 'aa', 'ab', 'b', 'c', 'd', 'e',
+		'f', 'g', 'h', 'i', 'j', 'é', '😀', '\ue000']
+	mut source := ''
+	for i := names.len - 1; i >= 0; i-- {
+		label := names[i].replace('\x00', r'\u0000')
+		source += 'const x${i}=${i};export {x${i} as "${label}"};'
+	}
+	mut entry := SourceTextModule.parse(source, vm.realm(), 'ordered.js', unsafe { nil })!
+	entry.link(mut vm)!
+	assert entry.evaluate(mut vm)!.promise.state == .fulfilled
+	mut namespace := entry.get_module_namespace(mut vm)!
+	keys := namespace.own_property_keys()
+	for i, text in names {
+		key := PropertyName.from_str(text)
+		assert keys[i].equals(key), text
+		assert namespace.get(mut vm, key)!.as_double() == f64(i), text
+	}
+	for missing in ['\x00a', '01', '1', 'a\x00a', 'z', '😁', '\ue001'] {
+		assert !namespace.has_own_property(PropertyName.from_str(missing)), missing
+	}
+}
+
+fn test_namespace_getter_revalidates_position_when_module_environment_changes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut entry := SourceTextModule.parse('export let x=7', vm.realm(), 'slot.js', unsafe { nil })!
+	entry.link(mut vm)!
+	namespace := entry.get_module_namespace(mut vm)!
+	key := PropertyName.from_str('x')
+	assert entry.evaluate(mut vm)!.promise.state == .fulfilled
+	assert namespace.get(mut vm, key)!.as_double() == 7
+	entry.module_environment = none
+	if _ := namespace.get(mut vm, key) {
+		assert false, 'A cached slot cannot outlive its environment'
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
+	}
+	mut replacement := ModuleEnvironment.create(vm.realm())
+	entry.module_environment = replacement
+	other := utf16_string('other')
+	x := utf16_string('x')
+	replacement.create_mutable_binding(mut vm, other, false)!
+	replacement.initialize_binding(mut vm, other, Value.from_i32(99), .normal)!
+	replacement.create_mutable_binding(mut vm, x, false)!
+	if _ := namespace.get(mut vm, key) {
+		assert false, 'The replacement binding is still uninitialized'
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
+	}
+	replacement.initialize_binding(mut vm, x, Value.from_i32(42), .normal)!
+	assert namespace.get(mut vm, key)!.as_double() == 42
+	replacement.set_mutable_binding(mut vm, x, Value.from_i32(43), true)!
+	assert namespace.get(mut vm, key)!.as_double() == 43
 }

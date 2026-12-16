@@ -1,5 +1,7 @@
+@[has_globals]
 module layout
 
+import os
 import platform
 
 // Allocation lifetime is independent of line-cache reuse. Generated text,
@@ -53,7 +55,75 @@ fn index_layout_glyph_run(run &platform.GlyphRun, mut indexes map[u64]int,
 	runs << run
 }
 
+const retain_layout_glyph_map = os.getenv('VOX_RETAIN_LAYOUT_GLYPH_MAP') == '1'
+const trace_layout_glyph_copies = os.getenv('VOX_TRACE_LAYOUT_GLYPH_COPIES') == '1'
+const small_layout_run_capacity = 8
+__global small_layout_copy_count u64
+
+// Count references, including intrinsic runs, as an upper bound on distinct
+// identities. Large exports still build their index outside retained storage.
+fn small_layout_run_set(lines []LineBox) bool {
+	mut remaining := small_layout_run_capacity
+	for i in 0 .. lines.len {
+		line := &lines[i]
+		for j in 0 .. line.fragments_.len {
+			fragment := &line.fragments_[j]
+			if fragment.glyph_run_ != none { remaining-- }
+			if !isnil(fragment.intrinsic_glyph_runs_) {
+				remaining -= fragment.intrinsic_glyph_runs_.runs.len
+			}
+			if remaining < 0 { return false }
+		}
+	}
+	return true
+}
+
+struct SmallLayoutRunCopies {
+mut:
+	count int
+	keys [small_layout_run_capacity]u64
+	copies [small_layout_run_capacity]&platform.GlyphRun
+}
+
+fn (mut runs SmallLayoutRunCopies) owned(source &platform.GlyphRun) &platform.GlyphRun {
+	key := u64(voidptr(source))
+	for i in 0 .. runs.count {
+		if runs.keys[i] == key { return runs.copies[i] }
+	}
+	copy := source.clone_for_layout()
+	runs.keys[runs.count] = key
+	runs.copies[runs.count] = copy
+	runs.count++
+	return copy
+}
+
+struct IndexedLayoutRunCopies {
+	indexes map[u64]int
+	copies []&platform.GlyphRun
+}
+
+fn (runs &IndexedLayoutRunCopies) owned(source &platform.GlyphRun) &platform.GlyphRun {
+	return runs.copies[runs.indexes[u64(voidptr(source))]]
+}
+
 fn clone_inline_layout_lines(lines []LineBox, into_document bool) []LineBox {
+	if !retain_layout_glyph_map && small_layout_run_set(lines) {
+		if trace_layout_glyph_copies {
+			small_layout_copy_count++
+			if small_layout_copy_count % 1024 == 1 {
+				eprintln('VOX_SMALL_LAYOUT_COPY count=${small_layout_copy_count}')
+			}
+		}
+		if lines.len == 0 { return []LineBox{} }
+		mut retained := if into_document {
+			platform.enter_retained_allocations()
+		} else {
+			platform.RetainedAllocationScope{}
+		}
+		defer { retained.finish() }
+		mut runs := SmallLayoutRunCopies{}
+		return copy_layout_lines_with_runs(lines, mut runs)
+	}
 	mut run_indexes := map[u64]int{}
 	mut source_runs := []&platform.GlyphRun{}
 	for line_index in 0 .. lines.len {
@@ -80,6 +150,11 @@ fn clone_inline_layout_lines(lines []LineBox, into_document bool) []LineBox {
 	for index in 0 .. source_runs.len {
 		owned_runs[index] = source_runs[index].clone_for_layout()
 	}
+	mut runs := IndexedLayoutRunCopies{indexes: run_indexes, copies: owned_runs}
+	return copy_layout_lines_with_runs(lines, mut runs)
+}
+
+fn copy_layout_lines_with_runs[T](lines []LineBox, mut copies T) []LineBox {
 	mut result := []LineBox{cap: lines.len}
 	for line_index in 0 .. lines.len {
 		line := unsafe { &lines[line_index] }
@@ -93,14 +168,14 @@ fn clone_inline_layout_lines(lines []LineBox, into_document bool) []LineBox {
 			fragment := unsafe { &line.fragments_[fragment_index] }
 			mut run := ?&platform.GlyphRun(none)
 			if source := fragment.glyph_run_ {
-				run = owned_runs[run_indexes[u64(voidptr(source))]]
+				run = copies.owned(source)
 			}
 			mut intrinsic_runs := unsafe { &IntrinsicGlyphRuns(nil) }
 			if !isnil(fragment.intrinsic_glyph_runs_) {
 				borrowed := fragment.intrinsic_glyph_runs_.runs
 				mut runs := []&platform.GlyphRun{cap: borrowed.len}
 				for source in borrowed {
-					runs << owned_runs[run_indexes[u64(voidptr(source))]]
+					runs << copies.owned(source)
 				}
 				intrinsic_runs = &IntrinsicGlyphRuns{runs: runs}
 			}

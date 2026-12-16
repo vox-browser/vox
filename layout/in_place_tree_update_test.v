@@ -340,3 +340,50 @@ fn test_rebuilt_elements_keep_their_clean_descendants() {
 	}
 	in_place_matches_full_rebuild(mut document, 'declined')
 }
+
+fn test_text_shadow_host_rebuild_keeps_siblings_and_hides_light_text() {
+	mut document := html.parse_document('<!doctype html><div id="parent"><time-label id="host">light</time-label></div><p id="tail">tail</p>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	mut host := document.get_element_by_id('host')?
+	light := host.as_node().children[0]
+	assert light.unsafe_layout_node() != none
+	before := in_place_handle(document, 'tail')
+	start, _ := in_place_tree_update_statistics()
+	shadow := host.attach_shadow(dom.ShadowRootInit{ mode: .open })!
+	mut root := unsafe { &dom.Node(shadow) }
+	root.append_child(document.create_text_node('recent').as_node())!
+	document.update_layout(.debugging)
+	finish, _ := in_place_tree_update_statistics()
+	if !disable_in_place_tree_update && !disable_in_place_shadow_text && !disable_in_place_escalation {
+		assert finish == start + 1
+		assert in_place_handle(document, 'tail') == before
+		assert light.unsafe_layout_node() == none
+	}
+	recording := document.record_display_list()?
+	commands := display_list_commands(recording)
+	assert commands.any(it.kind == 'draw_text' && it.text.contains('recent'))
+	assert !commands.any(it.kind == 'draw_text' && it.text.contains('light'))
+	in_place_matches_full_rebuild(mut document, 'shadow text')
+	root.append_child(document.create_text_node(' update').as_node())!
+	document.update_layout(.debugging)
+	in_place_matches_full_rebuild(mut document, 'updated shadow text')
+	mut wrapper := document.create_element('span')!
+	wrapper.set_attribute_value('part', 'root')
+	mut span := wrapper.as_node()
+	span.append_child(document.create_text_node('wrapped').as_node())!
+	updates, _ := in_place_tree_update_statistics()
+	root.append_child(span)!
+	document.update_layout(.debugging)
+	applied, _ := in_place_tree_update_statistics()
+	if !disable_in_place_tree_update && !disable_in_place_shadow_text && !disable_in_place_escalation {
+		assert applied == updates + 1
+	}
+	wrapped := document.record_display_list()?
+	assert display_list_commands(wrapped).any(it.kind == 'draw_text' && it.text.contains('wrapped'))
+	in_place_matches_full_rebuild(mut document, 'wrapped shadow text')
+	span.append_child(document.create_element('slot')!.as_node())!
+	assert !in_place_shadow_text_host(host)
+	document.update_layout(.debugging)
+	in_place_matches_full_rebuild(mut document, 'shadow slot fallback')
+}

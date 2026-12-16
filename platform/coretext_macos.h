@@ -223,6 +223,10 @@ static int vox_ct_collection_index(const char *path, CTFontRef font) {
 // a font created at each requested size. A lock covers concurrent queries.
 VOX_NATIVE_STATE os_unfair_lock vox_ct_cache_lock VOX_NATIVE_STATE_INIT(OS_UNFAIR_LOCK_INIT);
 VOX_NATIVE_STATE CFMutableDictionaryRef vox_ct_selection_cache;
+// Availability and face selection often request the same family in succession.
+// Keep one positive result, independent of weight, slant and point size.
+VOX_NATIVE_STATE CFStringRef vox_ct_last_family;
+VOX_NATIVE_STATE CFArrayRef vox_ct_last_members;
 VOX_NATIVE_STATE CFMutableDictionaryRef vox_ct_collection_cache;
 // The family name and the `wght` axis range belong to the face file and its
 // PostScript name, not to the point size. CoreText derives both from the
@@ -545,6 +549,21 @@ static CFArrayRef vox_ct_family_members(const char *family) {
 	CFStringRef name = CFStringCreateWithCString(NULL, family, kCFStringEncodingUTF8);
 	if (!name)
 		return NULL;
+	int reuse = !getenv("VOX_RESCAN_CT_MEMBERS");
+	if (reuse) {
+		os_unfair_lock_lock(&vox_ct_cache_lock);
+		CFArrayRef cached = vox_ct_last_family && CFEqual(vox_ct_last_family, name)
+			? (CFArrayRef)CFRetain(vox_ct_last_members) : NULL;
+		os_unfair_lock_unlock(&vox_ct_cache_lock);
+		if (cached) {
+			CFRelease(name);
+			if (getenv("VOX_TRACE_CT_MEMBERS"))
+				fprintf(stderr, "Vox CT members: reused\n");
+			return cached;
+		}
+	}
+	if (getenv("VOX_TRACE_CT_MEMBERS"))
+		fprintf(stderr, "Vox CT members: enumerated\n");
 	const void *keys[] = { kCTFontFamilyNameAttribute };
 	const void *values[] = { name };
 	CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, 1,
@@ -555,10 +574,23 @@ static CFArrayRef vox_ct_family_members(const char *family) {
 	CFRelease(mandatory);
 	CFRelease(descriptor);
 	CFRelease(attributes);
-	CFRelease(name);
 	if (members && CFArrayGetCount(members) == 0) {
 		CFRelease(members);
-		return NULL;
+		members = NULL;
+	}
+	if (members && reuse) {
+		// Readers retain the array under the lock. Drop the displaced
+		// references outside it, after publishing the new pair together.
+		os_unfair_lock_lock(&vox_ct_cache_lock);
+		CFStringRef previous_name = vox_ct_last_family;
+		CFArrayRef previous_members = vox_ct_last_members;
+		vox_ct_last_family = name;
+		vox_ct_last_members = (CFArrayRef)CFRetain(members);
+		os_unfair_lock_unlock(&vox_ct_cache_lock);
+		if (previous_name) CFRelease(previous_name);
+		if (previous_members) CFRelease(previous_members);
+	} else {
+		CFRelease(name);
 	}
 	return members;
 }
@@ -627,6 +659,30 @@ static int vox_ct_match_family(const char *family, int weight, int italic, doubl
 // Character fallback through CoreText's language-aware cascade. The base font
 // determines the cascade list; a result naming the base face means CoreText
 // found no better face for the text.
+// CoreText can suppress the line gap on a fallback face (e.g. SF Arabic).
+// Recover the horizontal metrics only when its ascent and descent match
+// the selected instance, so variation-specific metrics still take priority.
+static int vox_ct_fill_fallback(CTFontRef font, vox_ct_face *face) {
+	if (!vox_ct_fill(font, face))
+		return 0;
+	unsigned units = CTFontGetUnitsPerEm(font);
+	if (face->leading != 0 || !units)
+		return 1;
+	CFDataRef table = CTFontCopyTable(font, kCTFontTableHhea, kCTFontTableOptionNoOptions);
+	if (table) {
+		if (CFDataGetLength(table) >= 10) {
+			const UInt8 *bytes = CFDataGetBytePtr(table);
+			double scale = CTFontGetSize(font) / units;
+			int gap = (int16_t)vox_ct_be16(bytes + 8);
+			if (gap > 0 && face->ascent == scale * (int16_t)vox_ct_be16(bytes + 4)
+				&& face->descent == -scale * (int16_t)vox_ct_be16(bytes + 6))
+				face->leading = scale * gap;
+		}
+		CFRelease(table);
+	}
+	return 1;
+}
+
 static int vox_ct_fallback(const unsigned short *text, int length, const char *language,
 	const char *base_family, int weight, int italic, double size, vox_ct_face *face) {
 	memset(face, 0, sizeof(*face));
@@ -678,12 +734,12 @@ static int vox_ct_fallback(const unsigned short *text, int length, const char *l
 		if (!same && desired && glyphs) {
 			CTFontRef styled = CTFontCreateCopyWithSymbolicTraits(font, size, NULL, desired, desired);
 			if (styled && CTFontGetGlyphsForCharacters(styled, (const UniChar *)text, glyphs, length))
-				ok = vox_ct_fill(styled, face);
+				ok = vox_ct_fill_fallback(styled, face);
 			if (styled)
 				CFRelease(styled);
 		}
 		if (!ok && !same && glyphs && CTFontGetGlyphsForCharacters(font, (const UniChar *)text, glyphs, length))
-			ok = vox_ct_fill(font, face);
+			ok = vox_ct_fill_fallback(font, face);
 		free(glyphs);
 		CFRelease(font);
 	}

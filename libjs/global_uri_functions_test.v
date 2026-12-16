@@ -109,3 +109,27 @@ fn test_uri_global_metadata_coercion_and_symbol_errors() {
 	assert execute_uri_source(mut vm, 'encodeURI(object);')!.as_string().str() == 'a%20b'
 	assert execute_uri_source(mut vm, 'decodeURI(object);')!.as_string().str() == 'a b'
 }
+
+fn test_uri_encoder_matches_scalar_at_utf8_boundaries_and_all_ascii_units() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut units := []u16{len: 128, init: u16(index)}
+	units << [u16(0x80), 0x7ff, 0x800, 0xd7ff, 0xd800, 0xdc00, 0xdbff, 0xdfff, 0xe000, 0xffff]
+	input := vm.create_string(Utf16String.from_slice(units))
+	for component in [true, false] {
+		allowed := if component { uri_component_chars } else { uri_component_chars + uri_extra_chars }
+		expected := uri_encode_scalar(mut vm, units, allowed)!
+		actual := uri_encode(mut vm, input, component)!
+		assert actual.as_string().str() == expected.as_string().str()
+		assert actual.as_string().utf16.len() == actual.as_string().str().len
+	}
+}
+
+fn test_uri_encoder_reuses_safe_input_and_handles_long_mixed_strings() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	safe := vm.create_string_from_str('abc123-_.~'.repeat(1024))
+	assert voidptr(uri_encode(mut vm, safe, true)!.as_string()) == voidptr(safe)
+	mixed := vm.create_string_from_str('a /😀%'.repeat(1024))
+	assert uri_encode(mut vm, mixed, true)!.as_string().str() == 'a%20%2F%F0%9F%98%80%25'.repeat(1024)
+}

@@ -23,7 +23,7 @@ fn (mut host Host) install_document_state() {
 		mut owner := unsafe { &Host(host) }
 		return owner.wrap_node_list(native.get_elements_by_name(name))
 	},libjs.attribute_writable|libjs.attribute_enumerable|libjs.attribute_configurable)
-	for name in ['documentURI','contentType','characterSet','charset','inputEncoding','compatMode','doctype','title','cookie','domain','hidden','visibilityState','activeElement','defaultView','location'] {
+	for name in ['documentURI','referrer','contentType','characterSet','charset','inputEncoding','compatMode','doctype','title','cookie','domain','hidden','visibilityState','activeElement','defaultView','location'] {
 		host.accessor(mut prototype, name, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			mut native := host.document_receiver(mut vm)!
 			persistent := platform.enter_persistent()
@@ -39,6 +39,7 @@ fn (mut host Host) install_document_state() {
 			}
 			text := match name {
 				'documentURI' { native.url.serialize() }
+				'referrer' { native.referrer() }
 				'contentType' { native.get_content_type() }
 				'characterSet','charset','inputEncoding' { native.character_set() }
 				'compatMode' { native.compat_mode() }

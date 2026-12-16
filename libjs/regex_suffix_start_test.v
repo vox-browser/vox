@@ -71,3 +71,43 @@ fn test_suffix_start_hints_skip_only_impossible_positions_and_retain_fallbacks()
 		assert fallback.suffix_starts == none
 	}
 }
+
+fn test_optional_literal_tail_skips_only_impossible_starts() {
+	defer {
+		set_regex_suffix_starts_for_testing(true)
+		diagnose_regex_suffix_starts_for_testing(false)
+	}
+	for pattern in [r'\/*\*?$', r'a*$', r'a{0,2}b?$', r'a??a{0,2}?$', r'a*b?a*$',
+		r'a{0}b*$', r'\u00e9*\x21?$', r'\uDE00?$'] {
+		set_regex_suffix_starts_for_testing(false)
+		mut control := RegexEngine.compile(pattern.runes(), RegexAstFlags{})!
+		set_regex_suffix_starts_for_testing(true)
+		mut engine := RegexEngine.compile(pattern.runes(), RegexAstFlags{})!
+		assert (engine.suffix_starts != none) == optional_literal_suffix
+		for text in ['', 'path///*', 'path//', 'path*', 'xaaaa', 'aaaab', 'abaaa', 'a\n', 'éé!', '😀'] {
+			input := RegexUtf16Input{units: utf16_string(text).as_slice()}
+			for start in 0 .. input.units.len + 2 {
+				mut expected := [i32(-1), -1, 17]
+				mut actual := expected.clone()
+				status := control.exec(input, uint(start), mut expected)
+				assert engine.exec(input, uint(start), mut actual) == status
+				assert actual == expected, '${pattern} on ${text} from ${start}'
+			}
+		}
+	}
+
+	mut route := RegexEngine.compile(r'\/*\*?$'.runes(), RegexAstFlags{})!
+	diagnose_regex_suffix_starts_for_testing(true)
+	mut pair := [i32(-1), -1]
+	assert route.exec(RegexAsciiInput{bytes: 'path///*'.bytes()}, 1, mut pair) == .match
+	assert pair == [i32(4), 8]
+	activity := diagnose_regex_suffix_starts_for_testing(false)
+	assert activity.skipped_positions == if optional_literal_suffix { u64(3) } else { u64(0) }
+}
+
+fn test_optional_literal_tail_rejects_mandatory_terms_and_alternatives() {
+	for pattern in [r'a+b?$', r'(a*)b?$', r'a*|b?$', r'a*b?', r'[ab]*$'] {
+		engine := RegexEngine.compile(pattern.runes(), RegexAstFlags{})!
+		assert engine.suffix_starts == none
+	}
+}

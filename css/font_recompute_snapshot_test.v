@@ -90,3 +90,35 @@ fn test_full_cascade_keeps_identical_settled_font_geometry() {
 		dom.AbstractElement.new(element, none))
 	assert !invalidation.needs_relayout()
 }
+
+fn test_failed_swap_keeps_only_unchanged_visible_fallback_geometry() {
+	for display in ['swap', 'block'] {
+		mut document := dom.Document.create(dom.url_about_blank())
+		defer { document.finalize() }
+		mut computer := FontComputer.create_for_document(document)
+		mut face := FontFaceObject.construct_impl_for_font_computer(computer, 'RecomputeSnapshot',
+			FontFaceSource.from_string('url(late.ttf)'), FontFaceDescriptors{weight: '500', display: display})
+		mut set := FontFaceSet.create_for_font_computer(computer)
+		set.add(face)!
+		set.set_is_pending_on_the_environment(true)
+		face.status_ = .loading
+		face.set_font_display_time_for_testing(0)
+		mut previous := recompute_snapshot_style()
+		original := previous.computed_font_list(computer)
+		assert original.pending_faces.len == 1
+		assert original.font_for_code_point_for_shaping(`A`).is_invisible == (display == 'block')
+		assert !original.keeps_font_geometry(original)
+		// A descriptor change cannot retroactively make old glyphs visible.
+		if display == 'block' { face.set_display('swap')! }
+		face.finish_loading_from_typeface(unsafe { nil })
+		mut next := recompute_snapshot_style()
+		replacement := next.computed_font_list(computer)
+		assert replacement.pending_faces.len == 0
+		assert !original.equals(replacement)
+		assert !original.keeps_font_geometry(FontCascadeList.create())
+		element := document.create_element('div')!
+		invalidation := compute_required_invalidation(previous, next, computer, none,
+			dom.AbstractElement.new(element, none))
+		assert invalidation.needs_relayout() == (display == 'block')
+	}
+}
