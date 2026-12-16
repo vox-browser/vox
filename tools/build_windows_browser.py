@@ -41,6 +41,11 @@ def main():
         raise SystemExit('Set V_BIN or put the current V compiler on PATH')
     compiler = str(Path(compiler).resolve())
 
+    if os.name != 'nt':
+        compiler = subprocess.check_output(
+            ['sh', str(repo / 'tools/run_v_tool.sh'), 'prepare_windows_gc', compiler],
+            cwd=repo, text=True).strip()
+
     # The Mesa runtime and its import libraries are prepared by the canonical
     # pinned V helper, also used by the native Windows build entrypoint.
     mesa_root = (args.deps_root or repo / 'Build/deps/windows').resolve()
@@ -74,7 +79,7 @@ def main():
             flags += ['-subsystem', 'console']
         if not args.opengl:
             flags += ['-d', 'sokol_d3d11']
-        run([compiler, '-memory-limit', '10G', *flags, '-enable-globals', '-gc', 'none',
+        run([compiler, '-memory-limit', '10G', *flags, '-enable-globals', '-gc', 'boehm', '-d', 'vox_require_gc',
              '-os', 'windows', '-arch', 'amd64', '-cc', environment['CC'],
              '-d', 'ui_custom_rendering',
              '-path', f'{repo}|{modules}|@vmodules|@vlib', '-o', output, '.'])

@@ -369,6 +369,8 @@ pub mut:
 	// How long a source's syntax stays attached after its last compile; an
 	// embedder can shorten it while a document loads.
 	syntax_idle_ns i64 = syntax_release_idle_ns
+	// Optional minimum retention after demand compilation in a module.
+	module_function_idle_ns i64
 	host_wants_syntax_release                      fn () = unsafe { nil }
 	// A job waits beside the code cache; the host starts a helper process.
 	host_wants_code_cache_completion               fn () = unsafe { nil }

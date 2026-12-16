@@ -220,3 +220,77 @@ fn test_collections_execute_through_persisted_native_code_in_a_fresh_realm() {
 		vm.close_native_code()!
 	}
 }
+
+fn test_keyed_steps_follow_live_entries_and_captured_next_method() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	mut keys := map_eval(mut vm, 'var m=new Map();m.set(undefined,1).set(2,3);m.keys()')!.as_object()
+	mut record := get_iterator_direct(mut vm, keys)!
+	first := iterator_step_value(mut vm, mut record)!
+	assert !first.done && first.value.is_undefined()
+	keys.define_direct_property(iterator_next_key, js_undefined(), attribute_configurable)
+	_ = map_eval(mut vm, 'm.delete(2);m.set(4,5)')!
+	assert iterator_step_value(mut vm, mut record)!.value.as_double() == 4
+	assert iterator_step_value(mut vm, mut record)!.done
+	_ = map_eval(mut vm, 'm.set(6,7)')!
+	assert iterator_step_value(mut vm, mut record)!.done
+	assert record.done
+	activity := vm.diagnose_native_code(false)!
+	assert activity.keyed_iterator_frame_elisions == if keyed_iterator_without_frame && direct_iterator_value_steps { u64(3) } else { u64(0) }
+	assert map_eval(mut vm, '
+		var a=[],s=new Set();s.add(8).add(9);
+		for(var x of m.values())a.push(x);
+		for(var y of s)a.push(y);
+		for(var z of m.entries())a.push(z[1]);
+		var i=m.keys();i.next=()=>({done:true});
+		for(var k of i)a.push(k);
+		a.join()==="1,5,7,8,9,1,5,7"
+	')!.as_bool()
+}
+
+fn test_keyed_steps_preserve_brand_and_stack_failures_before_advancing() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	keys := map_eval(mut vm, 'var m=new Map();m.set(1,2);m.keys()')!.as_object()
+	mut record := get_iterator_direct(mut vm, keys)!
+	mut stack := vm.interpreter_stack()
+	limit := stack.limit
+	stack.limit = stack.top_ + frame_size_in_bytes(0) - 1
+	if _ := iterator_step_value(mut vm, mut record) {
+		assert false, 'expected stack exhaustion'
+	} else {
+		assert is_throw_completion(err)
+	}
+	stack.limit = limit
+	assert record.done
+	assert iterator_step_value(mut vm, mut record)!.value.as_double() == 1
+	assert map_eval(mut vm, '
+		var s=new Set(),i=m.keys(),caught=false;
+		i.next=s.values().next;
+		try{for(var k of i){}}catch(e){caught=e instanceof TypeError}
+		caught
+	')!.as_bool()
+}
+
+fn test_keyed_steps_charge_each_visited_slot_and_keep_the_cursor_on_budget_failure() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	keys := map_eval(mut vm, 'var s=new Set();s.add(1).add(2).add(3);s.delete(2);s.values()')!.as_object()
+	mut record := get_iterator_direct(mut vm, keys)!
+	vm.instruction_budget_active = true
+	vm.instruction_budget = 2
+	assert iterator_step_value(mut vm, mut record)!.value.as_double() == 1
+	assert vm.instruction_budget == 1
+	if _ := iterator_step_value(mut vm, mut record) {
+		assert false, 'expected budget exhaustion after the deleted entry'
+	} else {
+		assert thrown_value(err).as_object().error_message()? == 'LibJS instruction budget exceeded'
+	}
+	assert record.done && vm.instruction_budget == 0
+	vm.instruction_budget = 1
+	assert iterator_step_value(mut vm, mut record)!.value.as_double() == 3
+	assert vm.instruction_budget == 0
+	assert iterator_step_value(mut vm, mut record)!.done
+}

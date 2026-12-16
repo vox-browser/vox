@@ -43,6 +43,18 @@ fn (cache &ComputedLayoutCache) rare_data() &ComputedLayoutRareData {
 	return &initial_computed_layout_rare_data
 }
 
+// Without a rare record, transforms, perspective, filters, masks and clips
+// are all initial. Check the remaining containing-block triggers in the same
+// snapshot. Position itself is handled by the absolute-positioning caller.
+pub fn (values &ComputedValues) has_initial_positioning_effects() bool {
+	cache := values.computed_layout_cache()
+	return cache.rare_data_ == unsafe { nil } && cache.computed_values_will_change_.is_auto()
+		&& cache.computed_values_backface_visibility_ != .hidden
+		&& !cache.computed_values_contain_.layout_containment
+		&& !cache.computed_values_contain_.paint_containment
+		&& cache.computed_values_content_visibility_ !in [.auto_, .hidden]
+}
+
 // The owning hot snapshot is already detached by ensure_computed_layout_cache.
 // Its write flag is cleared on every copy and when a bulk write is published,
 // so replacing one rare field cannot modify another style's shared snapshot.

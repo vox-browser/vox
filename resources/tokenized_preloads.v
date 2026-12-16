@@ -194,11 +194,11 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 		}
 		if name == 'style' && (token.attribute('title') or { '' }) != '' { return none }
 		if name == 'link' {
-			relations := (token.attribute('rel') or { '' }).to_lower().fields()
-			stylesheet := 'stylesheet' in relations
-			preload := 'preload' in relations && (token.attribute('as') or { '' }).to_lower() == 'style'
+			relations := dom.resource_link_relations(token.attribute('rel') or { '' })
+			stylesheet := relations.stylesheet
+			preload := relations.preload && (token.attribute('as') or { '' }).to_lower() == 'style'
 			if stylesheet {
-				if token.has_attribute('disabled') || 'alternate' in relations
+				if token.has_attribute('disabled') || relations.alternate
 					|| !html.is_supported_style_sheet_type_attribute(token.attribute('type')) {
 					return none
 				}

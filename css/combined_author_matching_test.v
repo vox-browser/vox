@@ -79,3 +79,34 @@ fn test_combined_author_matching_splits_layers_like_separate_collections() {
 	assert layered.any(it.starts_with('theme=[') && it != 'theme=[]')
 	assert layered[layered.len - 2].starts_with('=[') && layered[layered.len - 2] != '=[]'
 }
+
+fn test_matching_rule_set_tracks_subject_moves_between_document_and_shadow_tree() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	mut html := document.create_element('html')!
+	mut document_node := document.as_node()
+	document_node.append_child(html.as_node())!
+	mut head := combined_matching_element(mut document, mut html, 'head', '', '')
+	mut body := combined_matching_element(mut document, mut html, 'body', '', '')
+	style := combined_matching_element(mut document, mut head, 'style', '', '')
+	mut style_node := style.as_node()
+	style_node.append_child(document.create_text_node('.target { color: green }').as_node())!
+	mut host := combined_matching_element(mut document, mut body, 'div', '', '')
+	target := combined_matching_element(mut document, mut body, 'span', '', 'target')
+	document.update_style()
+	initial := combined_matching_layers(target, none, true)
+	assert initial.any(it.starts_with('=[') && it != '=[]')
+	root := host.attach_shadow(dom.ShadowRootInit{ mode: .open })!
+	mut shadow := root.as_node()
+	shadow.append_child(target.as_node())!
+	// Request the same document scope. Its ordinary author rule must no
+	// longer apply across the shadow boundary.
+	for combined in [true, false] {
+		inside := combined_matching_layers(target, none, combined)
+		assert inside.any(it == '=[]')
+	}
+	mut body_node := body.as_node()
+	body_node.append_child(target.as_node())!
+	assert combined_matching_layers(target, none, true) == initial
+}

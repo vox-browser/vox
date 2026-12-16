@@ -11,7 +11,9 @@ import sync.stdatomic
 const retain_compact_first_query = os.getenv('VOX_RETAIN_COMPACT_FIRST_QUERY') != ''
 // Same-binary control: validate the selector by matching it against the root.
 const retain_compact_first_validation_match = os.getenv('VOX_RETAIN_COMPACT_FIRST_VALIDATION_MATCH') != ''
+const disable_selector_probes = os.getenv('VOX_DISABLE_SELECTOR_PROBES') != ''
 const compact_first_diagnostics = os.getenv('VOX_COMPACT_FIRST_DIAGNOSTICS') != ''
+__global compact_first_probe_reported stdatomic.AtomicVal[bool]
 __global compact_first_reported stdatomic.AtomicVal[bool]
 
 // Same-binary control: ask the native DOM for every querySelector, without the
@@ -67,13 +69,23 @@ fn (mut binding CompactElementQueryBinding) selector_first(key string, selector 
 	}
 	// Preserve SyntaxError even when the receiver has no descendants. The
 	// query cache owns the selector data it publishes.
-	if retain_compact_first_validation_match {
-		_ = validation.matches(selector)!
+	probe := if disable_selector_probes || retain_compact_first_validation_match {
+		?bool(none)
 	} else {
-		css.require_document_selector(binding.document, selector)!
+		css.probe_selector_descendants(root, selector)
 	}
-	parent := unsafe { &dom.ParentNode(root) }
-	matched := parent.query_selector(selector) != none
+	if compact_first_diagnostics && probe != none && compact_first_probe_reported.compare_and_swap(false, true) {
+		eprintln('Vox selector first: probed descendants without a node list')
+	}
+	matched := probe or {
+		if retain_compact_first_validation_match {
+			_ = validation.matches(selector)!
+		} else {
+			css.require_document_selector(binding.document, selector)!
+		}
+		parent := unsafe { &dom.ParentNode(root) }
+		parent.query_selector(selector) != none
+	}
 	if !matched && compact_first_diagnostics && compact_first_reported.compare_and_swap(false, true) {
 		eprintln('Vox selector first: absent native query without JSON transport')
 	}

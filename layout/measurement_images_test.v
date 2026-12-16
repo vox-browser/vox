@@ -290,3 +290,32 @@ fn test_image_measurements_promote_nested_absolute_geometry_into_final_layout() 
 		}
 	}
 }
+
+fn test_measurement_inputs_own_borrowed_text_and_image_fields_in_collector_storage() {
+	mut document := measurement_image_document('flex', true, '<img id="photo" src="a.png">')
+	defer {
+		document.finalize()
+		document.release_native_storage()
+	}
+	node := measurement_image_node(document, 'photo')
+	text := 'rendered text'.clone()
+	src := 'a.png'.clone()
+	mut inputs := [RetainedInlineInput{
+		node: node
+		style: node.computed_values()
+		text: text
+		measurement_image: &MeasurementImageInput{src: src}
+	}]
+	buffer := inputs.data
+	owned := own_measurement_inputs(mut inputs, true)
+	if !copy_measurement_inputs {
+		assert owned.data == buffer
+	}
+	assert owned[0].text == text
+	assert voidptr(owned[0].text.str) != voidptr(text.str)
+	image := owned[0].measurement_image or { panic('missing image') }
+	assert image.src == src
+	assert voidptr(image.src.str) != voidptr(src.str)
+	mut rejected := owned.clone()
+	assert own_measurement_inputs(mut rejected, false).len == 0
+}

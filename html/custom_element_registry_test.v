@@ -198,3 +198,49 @@ fn test_custom_element_registry_indexes_many_definitions() {
 	para := custom_registry_find(unsafe { &dom.Node(document) }, 'p')?
 	assert para.ensure_custom_element_reaction_queue().len == 1
 }
+
+fn test_upgrade_finds_only_matching_definitions_in_detached_shadow_and_light_trees() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.set_document_type(.html)
+	mut registry := CustomElementRegistry.create(document)
+	scoped := CustomElementRegistry.construct(document)
+	mut host := document.create_element('div')!
+	shadow := host.attach_shadow(dom.ShadowRootInit{ mode: .open })!
+	mut shadow_node := dom.shadow_root_as_node(shadow)
+	widget := document.create_element('x-widget')!
+	shadow_node.append_child(widget.as_node())!
+	mut button := document.create_element('button')!
+	mut other := document.create_element('p')!
+	other.set_attribute_value('is', 'x-second')
+	foreign := document.create_element_ns('http://www.w3.org/2000/svg', 'x-widget')!
+	scoped_widget := document.create_element_with_options('x-widget', dom.ElementCreationOptions{
+		custom_element_registry: voidptr(scoped)
+	})!
+	mut root := host.as_node()
+	for child in [button, other, foreign, scoped_widget] {
+		root.append_child(child.as_node())!
+	}
+	registry.define('x-widget', CustomElementConstructor{ id: 1 }, ElementDefinitionOptions{})!
+	for i, name in ['x-first', 'x-second'] {
+		registry.define(name, CustomElementConstructor{ id: u64(i + 2) }, ElementDefinitionOptions{
+			extends: 'button'
+		})!
+	}
+	button.set_attribute_value('is', 'x-second')
+	registry.upgrade(root)
+	assert widget.ensure_custom_element_reaction_queue().len == 1
+	queue := button.ensure_custom_element_reaction_queue()
+	assert queue.len == 1
+	reaction := queue[0]
+	if reaction is dom.CustomElementUpgradeReaction {
+		assert reaction.custom_element_definition.constructor() == 3
+	} else {
+		assert false
+	}
+	for skipped in [other, foreign, scoped_widget] {
+		assert skipped.ensure_custom_element_reaction_queue().len == 0
+	}
+	button.remove_attribute('is')
+	registry.upgrade(button.as_node())
+	assert button.ensure_custom_element_reaction_queue().len == 1
+}

@@ -33,7 +33,12 @@ fn test_image_accept_survives_redirects_and_other_requests_keep_the_generic_acce
 	defer { listener.close() or {} }
 	server := spawn serve_accept_fixture(mut listener)
 	address := 'http://${listener.addr()!}'
-	assert get(adblock.Request{ url: address + '/start', source_url: address, request_type: 'image' }, '')!.response.body == 'ok'
+	image := get(adblock.Request{ url: address + '/start', source_url: address, request_type: 'image' }, '')!
+	assert image.response.body == 'ok'
+	redirect := image.image_redirect or { panic('missing image redirect') }
+	assert redirect.from_url == address + '/start'
+	assert redirect.to_url == address + '/final'
+	assert redirect.headers.any(it.name.to_lower() == 'location' && it.value == '/final')
 	assert get(adblock.Request{ url: address + '/other', source_url: address, request_type: 'script' }, '')!.response.body == 'ok'
 	assert server.wait() == [request_accept_header('image'), request_accept_header('image'), '*/*']
 	$if macos {
@@ -53,4 +58,28 @@ fn test_cross_origin_font_requests_carry_the_origin_and_no_cookies() {
 	script := resource_request_headers('https://fonts.gstatic.com/x.js', 'https://www.youtube.com/',
 		'script')
 	assert (script.get(.origin) or { '' }) == ''
+}
+
+fn serve_image_redirect_chain(mut listener net.TcpListener) {
+	for path in ['/second', '/last', ''] {
+		mut socket := listener.accept() or { panic(err) }
+		socket.set_read_timeout(3 * time.second)
+		mut bytes := []u8{len: 8192}
+		socket.read(mut bytes) or { panic(err) }
+		status := if path == '' { '200 OK' } else { '302 Found\r\nLocation: ${path}' }
+		socket.write_string('HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n') or { panic(err) }
+		socket.close() or {}
+	}
+}
+
+fn test_multiple_image_redirects_cannot_supply_single_hop_replay() {
+	mut listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	listener.set_accept_timeout(5 * time.second)
+	defer { listener.close() or {} }
+	server := spawn serve_image_redirect_chain(mut listener)
+	address := 'http://${listener.addr()!}'
+	image := get(adblock.Request{ url: address + '/first', source_url: address, request_type: 'image' }, '')!
+	server.wait()
+	assert image.url == address + '/last'
+	assert image.image_redirect == none
 }

@@ -96,8 +96,10 @@ fn collect_initial_background_preloads(node &dom.Node, mut found InitialBackgrou
 
 struct InitialBackgroundStyleVisit {
 	app &BrowserApp = unsafe { nil }
+	follow_quirks_body bool
 mut:
 	next &dom.Element = unsafe { nil }
+	resume &dom.Element = unsafe { nil }
 	found InitialBackgroundPreloads
 	jobs []ResourceFetchJob
 	visited int
@@ -128,9 +130,16 @@ fn initial_background_style_visit(context voidptr, element &dom.Element) bool {
 	if visit.next == unsafe { nil } || visit.found.urls.len >= visit.found.limit {
 		return false
 	}
-	// Style may visit a shadow tree or prioritize the quirks body earlier
-	// than the light-DOM walk. Advance only along the already styled prefix.
-	if voidptr(element) != voidptr(visit.next) { return true }
+	// Quirks tables inherit the body's color, so style visits the body before
+	// the head. Follow that subtree only after the root has been checked.
+	// Resume the ordinary scan at the skipped sibling once style is complete.
+	if voidptr(element) != voidptr(visit.next) {
+		if !visit.follow_quirks_body || visit.visited != 1 || element.local_name() != 'body'
+			|| !visit.app.document.in_quirks_mode() { return true }
+		body := visit.app.document.body() or { return true }
+		if voidptr(body) != voidptr(element) { return true }
+		visit.resume = visit.next
+	}
 	visit.visited++
 	first := visit.found.urls.len
 	visit.collect_next(element)
@@ -150,9 +159,10 @@ fn initial_background_style_visit(context voidptr, element &dom.Element) bool {
 }
 
 fn (mut app BrowserApp) prime_backgrounds_during_initial_style(width f64, height f64, limit int,
-	mut jobs []ResourceFetchJob) {
+	follow_quirks_body bool, mut jobs []ResourceFetchJob) {
 	mut visit := InitialBackgroundStyleVisit{
 		app: app
+		follow_quirks_body: follow_quirks_body
 		next: app.document.document_element() or { unsafe { nil } }
 		found: InitialBackgroundPreloads{limit: limit}
 		jobs: jobs
@@ -160,6 +170,7 @@ fn (mut app BrowserApp) prime_backgrounds_during_initial_style(width f64, height
 	layout.prepare_initial_resource_styles(app.document, width, height,
 		visitor: css.StyleUpdateVisitor{context: voidptr(&visit), visit: initial_background_style_visit})
 	first := visit.found.urls.len
+	if visit.resume != unsafe { nil } { visit.next = visit.resume }
 	// The ordinary scan handles the remainder when style did not visit a
 	// node, the visitor reached its limit, or the document was up to date.
 	for visit.next != unsafe { nil } && visit.found.urls.len < limit {
@@ -169,6 +180,30 @@ fn (mut app BrowserApp) prime_backgrounds_during_initial_style(width f64, height
 		app.enqueue_background_resource(visit.found.urls[index], mut visit.jobs)
 	}
 	jobs = visit.jobs
+}
+
+fn early_hacker_news_background(address string) bool {
+	return address.starts_with('https://news.ycombinator.com/')
+}
+
+// A deferred first layout can compute the cascade while selecting fonts.
+// Start the first visible background at that point. The normal paint resource
+// pass still handles the rest and coalesces any pending request.
+fn (mut app BrowserApp) prepare_initial_fonts_and_background() {
+	if disable_initial_background_preload || !app.document_paints_natively()
+		|| app.document.layout_root != unsafe { nil } || retain_post_style_background_preload
+		|| !early_hacker_news_background(app.document.url.serialize()) {
+		layout.prepare_initial_document_fonts(app.document)
+		return
+	}
+	mut visit := InitialBackgroundStyleVisit{
+		app: app
+		follow_quirks_body: true
+		next: app.document.document_element() or { unsafe { nil } }
+		found: InitialBackgroundPreloads{limit: 1}
+	}
+	layout.prepare_initial_document_fonts(app.document,
+		visitor: css.StyleUpdateVisitor{context: voidptr(&visit), visit: initial_background_style_visit})
 }
 
 fn (mut app BrowserApp) prime_initial_paint_resources(width f64, height f64) {
@@ -181,8 +216,10 @@ fn (mut app BrowserApp) prime_initial_paint_resources(width f64, height f64) {
 	}
 	if !disable_initial_background_preload {
 		limit := if disable_extended_initial_image_preloads { 4 } else { initial_image_preload_limit - jobs.len }
-		if !retain_post_style_background_preload && old_reddit_subreddit_listing(app.document.url.serialize()) {
-			app.prime_backgrounds_during_initial_style(width, height, limit, mut jobs)
+		document_url := app.document.url.serialize()
+		early_body := early_hacker_news_background(document_url)
+		if !retain_post_style_background_preload && (early_body || old_reddit_subreddit_listing(document_url)) {
+			app.prime_backgrounds_during_initial_style(width, height, limit, early_body, mut jobs)
 		} else {
 			layout.prepare_initial_resource_styles(app.document, width, height)
 			mut found := InitialBackgroundPreloads{limit: limit}

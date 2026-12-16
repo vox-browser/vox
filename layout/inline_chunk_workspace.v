@@ -36,10 +36,17 @@ fn collect_text_node_chunks(text &TextNode, wrap bool, respect_breaks bool,
 	defer { stage.finish() }
 	mut iterator := TextNodeChunkIterator.new_with_direction(text, wrap, respect_breaks, direction)
 	iterator.retain_selected_fonts_ = retain_fonts
+	iterator.memoize_ascii_fonts_ = !scan_ascii_chunk_fonts
 	mut chunks := []TextNodeChunk{}
 	for {
 		chunk := iterator.next() or { break }
 		chunks << chunk
+	}
+	if pending_font_scope_diagnostics && iterator.pending_scope_skips_ > 0 {
+		eprintln('Vox pending font scope skips=${iterator.pending_scope_skips_}')
+	}
+	if ascii_chunk_font_diagnostics && iterator.ascii_font_hits_ > 0 {
+		eprintln('Vox ASCII font hits=${iterator.ascii_font_hits_}')
 	}
 	if text_chunk_ascii_diagnostics && iterator.view_is_ascii && chunks.len > 0 {
 		eprintln('Vox ASCII text chunks: ${chunks.len} in ${iterator.view.len} bytes')

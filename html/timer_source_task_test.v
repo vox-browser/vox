@@ -65,7 +65,7 @@ fn test_string_timer_creates_source_classic_script_with_initiating_script_base_u
 	assert scope.active_timer_count() == 0
 }
 
-fn test_string_timer_checks_current_csp_before_classic_script_and_preserves_source_abort_step() {
+fn test_classic_timer_keeps_installation_policy_across_queued_execution() {
 	window := timer_source_task_window()
 	mut scope := window.window_or_worker_global_scope()
 	mut settings := window.environment_settings_.settings
@@ -75,20 +75,22 @@ fn test_string_timer_checks_current_csp_before_classic_script_and_preserves_sour
 		recorded.bases << 'executed'
 		return dom.js_undefined()
 	})
-	id := scope.set_timeout(timer_source_handler('blocked timer source'), 0, [])
-	settings.set_policy_container(&PolicyContainer{csp_list: [parse_response_csp_policy("script-src 'self'", .enforce, settings.origin())]})
-	scope.run_all_timers()
+	id := scope.set_timeout(timer_source_handler('accepted timer source'), 0, [])
+	assert id > 0
+	timer := scope.active_timers_[id] or { panic('missing timeout') }
+	mut clock := timer.clock_ or { panic('missing timer clock') }
+	clock.fire()
 	assert observation.bases.len == 0
-	assert scope.reported_errors().len == 1
-	reported := scope.reported_errors()[0].as_webidl_value()!
-	assert reported.kind == .string_
-	assert reported.string_value == 'EvalError: Blocked by Content Security Policy'
-	// Source string-compilation failure aborts the task before map removal.
-	assert id in scope.active_timers_
-	scope.clear_timeout(id)
-	settings.set_policy_container(&PolicyContainer{csp_list: [parse_response_csp_policy("script-src 'self'", .report, settings.origin())]})
-	scope.set_timeout(timer_source_handler('report-only timer source'), 0, [])
+	settings.set_policy_container(&PolicyContainer{csp_list: [parse_response_csp_policy("script-src 'self'", .enforce, settings.origin())]})
+	assert scope.set_timeout(timer_source_handler('blocked timer source'), 0, []) == 0
+	assert scope.active_timer_count() == 1
 	scope.run_all_timers()
 	assert observation.bases == ['executed']
+	assert scope.reported_errors().len == 0
+	assert scope.active_timer_count() == 0
+	settings.set_policy_container(&PolicyContainer{csp_list: [parse_response_csp_policy("script-src 'self'", .report, settings.origin())]})
+	assert scope.set_timeout(timer_source_handler('report-only timer source'), 0, []) > 0
+	scope.run_all_timers()
+	assert observation.bases == ['executed', 'executed']
 	assert scope.active_timer_count() == 0
 }

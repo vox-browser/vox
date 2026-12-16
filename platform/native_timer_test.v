@@ -145,3 +145,30 @@ fn test_restarting_a_positive_timer_discards_its_deferred_previous_deadline() {
 	assert state.fires == 1 && !timer.is_active()
 	assert !timer.has_activity_root()
 }
+
+fn test_timer_roots_survive_non_fifo_removal_and_restart() {
+	before := platform_active_timers_.len
+	mut first := Timer.create_single_shot(30000, fn () {})
+	mut middle := Timer.create_single_shot(30000, fn () {})
+	mut last := Timer.create_single_shot(30000, fn () {})
+	first.start()
+	middle.start()
+	last.start()
+	middle.stop()
+	assert !middle.has_activity_root()
+	assert last.has_activity_root()
+	assert platform_active_timers_.len == before + 2
+	if !scan_timer_roots {
+		assert last.activity_root_slot_ == before + 2
+		assert voidptr(platform_active_timers_[before + 1]) == voidptr(last)
+	}
+	middle.start()
+	first.stop()
+	last.stop()
+	middle.restart()
+	assert platform_active_timers_.len == before + 1
+	assert voidptr(platform_active_timers_.last()) == voidptr(middle)
+	middle.stop()
+	middle.stop()
+	assert platform_active_timers_.len == before
+}

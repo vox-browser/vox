@@ -35,6 +35,34 @@ fn test_initial_background_preloads_leave_gradients_image_sets_and_local_urls_to
 	assert urls.len == 0
 }
 
+fn test_hacker_news_background_discovery_during_font_selection() {
+	assert early_hacker_news_background('https://news.ycombinator.com/')
+	assert early_hacker_news_background('https://news.ycombinator.com/item?id=123')
+	assert !early_hacker_news_background('https://news.ycombinator.com.example.org/')
+	first := 'https://background.test/vote.svg'
+	mut document := html.parse_document('<html><head><style>.vote{background:url(${first})}</style></head><body><table><tr><td><div hidden class="vote"></div><div class="vote"></div></td></tr></table><div style="background:url(https://background.test/later.svg)"></div></body></html>')
+	defer { document.finalize() }
+	assert document.in_quirks_mode()
+	app := &BrowserApp{
+		document: document
+		resource_cache: {first: PreloadedResource{url: first}}
+	}
+	mut visit := InitialBackgroundStyleVisit{
+		app: app
+		follow_quirks_body: true
+		next: document.document_element() or { panic('document has no root') }
+		found: InitialBackgroundPreloads{limit: 1}
+	}
+	layout.prepare_initial_document_fonts(document,
+		visitor: css.StyleUpdateVisitor{context: voidptr(&visit), visit: initial_background_style_visit})
+	assert document.layout_root == unsafe { nil }
+	assert visit.resume != unsafe { nil }
+	assert visit.found.urls == [first]
+	mut found := InitialBackgroundPreloads{limit: 4}
+	collect_initial_background_preloads(document.as_node(), mut found)
+	assert found.urls == [first, 'https://background.test/later.svg']
+}
+
 fn test_background_discovery_resumes_after_the_early_style_prefix() {
 	first := 'https://background.test/first.svg'
 	last := 'https://background.test/last.svg'

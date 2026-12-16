@@ -204,8 +204,21 @@ fn retained_inline_text_fonts_are_current(inputs []RetainedInlineInput) bool {
 	return true
 }
 
+const repeat_retained_style_reads = os.getenv('VOX_REPEAT_RETAINED_STYLE_READS') == '1'
+const trace_retained_style_reads = os.getenv('VOX_TRACE_RETAINED_STYLE_READS') == '1'
+__global retained_style_read_checks u64
+
 fn retained_inline_inputs_are_current(inputs []RetainedInlineInput) bool {
 	for index, input in inputs {
+		// A replacement can preserve the parent's child count while detaching
+		// the old text node. Its inherited style is no longer accessible.
+		if index > 0 {
+			parent := input.node.parent() or { return false }
+			if u64(voidptr(parent)) != input.parent_id
+				|| input.node.index_in_parent_ != input.sibling_index {
+				return false
+			}
+		}
 		if svg_input := input.simple_svg {
 			owner := input.node.dom_node() or { return false }
 			if svg_input.elements.len == 0 || voidptr(owner) != voidptr(svg_input.elements[0].element.as_node()) { return false }
@@ -216,19 +229,25 @@ fn retained_inline_inputs_are_current(inputs []RetainedInlineInput) bool {
 			if current != *previous { return false }
 		}
 		if input.node.needs_layout_update()
-			|| voidptr(input.node.computed_values()) != voidptr(input.style)
-			|| input.node.computed_values().mutation_revision() != input.style_revision
-			|| input.node.computed_values().has_animated_properties()
-			|| input.node.child_count() != input.child_count {
+			|| voidptr(input.node.computed_values()) != voidptr(input.style) {
 			return false
 		}
-		if index > 0 {
-			parent := input.node.parent() or { return false }
-			if u64(voidptr(parent)) != input.parent_id
-				|| input.node.index_in_parent_ != input.sibling_index {
-				return false
+		// Membership and style identity are current. No callback intervenes
+		// before the revision and animation checks.
+		if repeat_retained_style_reads {
+			if input.node.computed_values().mutation_revision() != input.style_revision
+				|| input.node.computed_values().has_animated_properties() { return false }
+		} else {
+			if trace_retained_style_reads {
+				retained_style_read_checks++
+				if retained_style_read_checks % 1024 == 1 {
+					eprintln('VOX_RETAINED_STYLE_READS checked=${retained_style_read_checks}')
+				}
 			}
+			if input.style.mutation_revision() != input.style_revision
+				|| input.style.has_animated_properties() { return false }
 		}
+		if input.node.child_count() != input.child_count { return false }
 		if text := input.node.as_text_node() {
 			if text.text_for_rendering() != input.text
 				|| !retained_text_font_owner_is_current(text) { return false }

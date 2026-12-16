@@ -115,3 +115,24 @@ fn test_measurement_chunk_retains_nested_allocations_after_the_producer_returns(
 	}
 	arena.release()
 }
+
+fn test_measurement_line_arrays_remain_independent_after_probe_reuse() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	node := NodeWithStyle.new(document, none, css.ComputedProperties.new())
+	mut source := LayoutState.new()
+	mut original := source.get_mutable(node)
+	mut probe := LayoutState.new_for_subtree(node)
+	for capacity in [4, 0, 2, 0] {
+		original.line_boxes = []LineBox{cap: capacity}
+		mut copied := probe.populate_node_from(mut source, node)
+		assert copied.line_boxes.len == 0
+		assert copied.line_boxes.cap == capacity
+		copied.line_boxes << LineBox.new(.ltr, .horizontal_tb)
+		original.line_boxes << LineBox.new(.rtl, .horizontal_tb)
+		assert copied.line_boxes.data != original.line_boxes.data
+		assert copied.line_boxes.len == 1
+		probe.release_measurement()
+		assert original.line_boxes.len == 1
+	}
+}

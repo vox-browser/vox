@@ -1,5 +1,23 @@
 module url
 
+import os
+
+const retain_local_resource_records = os.getenv('VOX_RETAIN_LOCAL_RESOURCE_RECORDS') == '1'
+
+// An unreserved absolute path with an empty authority is already in
+// filesystem form. Copy it out of the source URL so callers can retain it.
+// All other inputs need URL parsing, decoding and platform conversion.
+pub fn file_path_from_url(serialized string) ?string {
+	if !retain_local_resource_records && !retain_resource_path_parser
+		&& serialized.starts_with('file:///')
+		&& simple_resource_segment_count(serialized, 'file:///'.len) > 0 {
+		if trace_resource_paths { eprintln('Vox resource path: direct filesystem path') }
+		return serialized['file://'.len..]
+	}
+	record := parse(serialized) or { return none }
+	return record.to_file_path()
+}
+
 // Convert only a file URL's decoded path to the host filesystem representation.
 // URL serialization retains the leading slash before a Windows drive letter;
 // Win32 file APIs need the drive path without it. Queries/fragments are metadata.

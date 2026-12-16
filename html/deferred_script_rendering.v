@@ -7,6 +7,8 @@ import time
 // Same-binary control: take rendering opportunities while the parser runs its
 // deferred scripts.
 const render_during_deferred_scripts = os.getenv('VOX_RENDER_DURING_DEFERRED_SCRIPTS') != ''
+const defer_from_first_render = os.getenv('VOX_DEFER_FROM_FIRST_RENDER') != '0'
+const trace_deferred_render = os.getenv('VOX_TRACE_DEFERRED_RENDER') == '1'
 // Rendering resumes after this long even while the deferred scripts progress.
 const deferred_script_rendering_limit_ns = u64(1_000_000_000)
 
@@ -26,15 +28,27 @@ const deferred_script_rendering_limit_ns = u64(1_000_000_000)
 // main thread would.
 pub fn document_runs_deferred_scripts(document &dom.Document) bool {
 	if render_during_deferred_scripts || !document.has_html_parser_end_state() { return false }
-	state := unsafe { &HTMLParserEndState(document.html_parser_end_state()) }
-	if state.phase_ != .waiting_for_deferred_scripts
-		|| time.sys_mono_now() - state.started_ns > deferred_script_rendering_limit_ns {
-		return false
+	mut state := unsafe { &HTMLParserEndState(document.html_parser_end_state()) }
+	if state.phase_ != .waiting_for_deferred_scripts { return false }
+	if document.pending_module_readiness_scripts == 0 {
+		script := document.first_script_to_execute_when_parsing_has_finished() or { return false }
+		if !html_script_element_is_ready_to_be_parser_executed(script)
+			|| document.has_a_style_sheet_that_is_blocking_scripts() { return false }
 	}
-	if document.pending_module_readiness_scripts > 0 { return true }
-	script := document.first_script_to_execute_when_parsing_has_finished() or { return false }
-	return html_script_element_is_ready_to_be_parser_executed(script)
-		&& !document.has_a_style_sheet_that_is_blocking_scripts()
+	return state.defer_rendering_at(time.sys_mono_now())
+}
+
+// Time spent rendering normally while waiting for a fetch does not consume
+// the suppression budget. Never renew it between scripts or across stalls.
+fn (mut state HTMLParserEndState) defer_rendering_at(now u64) bool {
+	if state.first_deferred_render_ns == none { state.first_deferred_render_ns = now }
+	start := if defer_from_first_render { state.first_deferred_render_ns or { now } }
+		else { state.started_ns }
+	deferred := now - start <= deferred_script_rendering_limit_ns
+	if trace_deferred_render {
+		eprintln('VOX_DEFERRED_RENDER elapsed=${now - state.started_ns} budget_elapsed=${now - start} deferred=${deferred}')
+	}
+	return deferred
 }
 
 // Readiness can make progress in the event loop without fetching another

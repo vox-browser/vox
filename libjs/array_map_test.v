@@ -109,7 +109,31 @@ fn (mut retainer MapArgumentRetainer) internal_call(mut vm VM, receiver Value, a
 	return arguments[0]
 }
 
-fn test_map_resolves_live_host_callbacks_and_gives_custom_callables_owned_arguments() {
+fn test_for_each_arguments_survive_nested_iteration_and_live_mutation() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert map_eval(mut vm, '
+		var saved=[], source=[10,20,30], receiver={}, total=0;
+		var result=source.forEach(function(v,i,o){
+			"use strict";
+			if(this!==receiver || o!==source || arguments.length!==3) throw 1;
+			saved.push(arguments);
+			[2,3].forEach(x=>{total+=x});
+			if(i===0){delete o[1];o[2]=40;o.push(50)}
+		},receiver);
+		result===undefined && total===10 && saved.length===2 && saved[0]!==saved[1]
+			&& saved[0][0]===10 && saved[0][1]===0 && saved[0][2]===source
+			&& saved[1][0]===40 && saved[1][1]===2 && saved[1][2]===source
+	')!.as_bool()
+	assert map_eval(mut vm, '
+		var seen=0;
+		try {[1,2,3].forEach(v=>{seen+=v;if(v===2)throw 42})}
+		catch(e){if(e!==42)throw e}
+		seen===3
+	')!.as_bool()
+}
+
+fn test_map_and_for_each_resolve_live_host_callbacks_and_give_custom_callables_owned_arguments() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	realm := vm.realm()
@@ -130,6 +154,12 @@ fn test_map_resolves_live_host_callbacks_and_gives_custom_callables_owned_argume
 	assert retainer.retained[0][0].as_i32() == 7 && retainer.retained[0][1].as_i32() == 0
 	assert retainer.retained[1][0].as_i32() == 9 && retainer.retained[1][1].as_i32() == 1
 	assert retainer.retained[0][2] == retainer.retained[1][2]
+	callback.set_callable(FunctionObject(original))
+	assert map_eval(mut vm, 'original.forEach(callback) === undefined')!.as_bool()
+	assert retainer.retained.len == 4
+	assert retainer.retained[2][0].as_i32() == 7 && retainer.retained[2][1].as_i32() == 0
+	assert retainer.retained[3][0].as_i32() == 9 && retainer.retained[3][1].as_i32() == 1
+	assert retainer.retained[2][2] == retainer.retained[0][2]
 }
 
 fn test_map_executes_persisted_native_code_in_a_fresh_vm_without_a_compiler() {

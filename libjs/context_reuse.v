@@ -7,11 +7,16 @@ import os
 const reusable_context_count_limit = 64
 const reusable_context_bytes_limit = uint(1024 * 1024)
 
-// call_body() frames are parked by body: a direct-mapped table of one cleared
-// frame per slot, keyed by the executable. A same-body hit needs no pool scan
+// call_body() frames are parked by body: two adjacent slots share a set,
+// with the most recently returned frame first. A same-body hit needs no pool scan
 // and finds the body's constants still in place.
-const parked_frame_slots = 256
-const parked_frame_bytes_limit = uint(64 * 1024)
+const paired_frame_slots = os.getenv('VOX_LIBJS_PAIRED_FRAME_SLOTS') != '0'
+// Most hot bodies have small frames. Spread them over more sets while
+// preserving the 16 MiB ceiling for parked frames and their environments.
+// Larger frames still participate in the bounded general pool.
+const max_parked_frame_slots = 1024
+const parked_frame_slots = if os.getenv('VOX_LIBJS_WIDE_FRAME_CACHE') == '0' { 256 } else { max_parked_frame_slots }
+const parked_frame_bytes_limit = uint(16 * 1024 * 1024) / uint(parked_frame_slots)
 
 // Same-binary control: every frame goes through the general pool.
 const pooled_frames_only = os.getenv('VOX_LIBJS_POOLED_FRAMES_ONLY') != ''
@@ -36,14 +41,15 @@ fn use_parked_frames() bool {
 @[heap]
 struct ParkedFrames {
 mut:
-	frames [parked_frame_slots]voidptr
-	owners [parked_frame_slots]voidptr
+	frames [max_parked_frame_slots]voidptr
+	owners [max_parked_frame_slots]voidptr
 }
 
 @[inline]
 fn parked_frame_slot(executable voidptr) int {
 	key := u64(executable)
-	return int(((key >> 4) ^ (key >> 12)) & u64(parked_frame_slots - 1))
+	slot := int(((key >> 4) ^ (key >> 12)) & u64(parked_frame_slots - 1))
+	return if paired_frame_slots { slot & ~1 } else { slot }
 }
 
 // parked_frame_slot() masks every slot below parked_frame_slots, so the call
@@ -64,6 +70,26 @@ fn (mut parked ParkedFrames) set_slot(slot int, frame voidptr, owner voidptr) {
 		(&voidptr(&parked.frames[0]))[slot] = frame
 		(&voidptr(&parked.owners[0]))[slot] = owner
 	}
+}
+
+// The first slot can be vacant while a caller is active. In particular,
+// a recursive return can replace a frame of the same owner in either slot.
+// Return only the displaced frame to the general pool.
+@[inline]
+fn (mut parked ParkedFrames) put_frame(owner voidptr, frame voidptr) voidptr {
+	slot := parked_frame_slot(owner)
+	first := parked.frame_at(slot)
+	first_owner := parked.owner_at(slot)
+	mut displaced := first
+	if paired_frame_slots && first_owner != owner {
+		second := slot + 1
+		if first != unsafe { nil } || parked.owner_at(second) == owner {
+			displaced = parked.frame_at(second)
+			parked.set_slot(second, first, first_owner)
+		}
+	}
+	parked.set_slot(slot, frame, owner)
+	return displaced
 }
 
 pub struct ContextReuseActivity {
@@ -121,14 +147,17 @@ fn use_direct_context_initialization() bool {
 fn (mut context ExecutionContext) initialize_reused_values(registers u32, constants []Value) bool {
 	if constants.len < 0 || context.values.len < 0
 		|| u64(registers) + u64(constants.len) > u64(context.values.len) { return false }
+	// A shorter previous register prefix can leave held constants inside
+	// the new reserved registers. Release them before writing empty values.
+	replace_constants := constants.len > 0 && !context.held.holds(constants, registers, context.values.data)
+	if replace_constants { context.release_held_constants() }
 	reserved := if registers < reserved_register_count { registers } else { reserved_register_count }
 	empty := js_special_empty_value()
 	unsafe {
 		mut values := &Value(context.values.data)
 		for slot in 0 .. int(reserved) { values[slot] = empty }
 	}
-	if constants.len > 0 && !context.held.holds(constants, registers, context.values.data) {
-		context.release_held_constants()
+	if replace_constants {
 		context.held = HeldConstants{
 			constants: constants.data
 			start:     registers
@@ -292,7 +321,10 @@ fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, argu
 	registers := executable.registers_and_locals_count
 	if use_parked_frames() && stack.parked != unsafe { nil } {
 		mut parked := stack.parked
-		parked_slot := parked_frame_slot(executable)
+		mut parked_slot := parked_frame_slot(executable)
+		if paired_frame_slots && parked.owner_at(parked_slot) != voidptr(executable) {
+			parked_slot++
+		}
 		if parked.owner_at(parked_slot) == voidptr(executable) {
 			mut context := unsafe { &ExecutionContext(parked.frame_at(parked_slot)) }
 			count := u64(registers) + u64(executable.constants.len) + arguments
@@ -302,6 +334,10 @@ fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, argu
 			if capacity >= count && capacity < count + count / 4 + 1 && new_top <= stack.limit {
 				parked.set_slot(parked_slot, unsafe { nil }, unsafe { nil })
 				$if test { parked_frame_hits_for_test++ }
+				if report_frame_pool_activity {
+					stack.parked_hits++
+					if paired_frame_slots && parked_slot % 2 == 1 { stack.parked_second_hits++ }
+				}
 				// allocate_reusable()'s reuse of a cleared record. The body's
 				// constants are normally still held in place from its last call.
 				constants := executable.constants
@@ -435,10 +471,8 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 			// Park it for the body's next call; a different body's frame in
 			// the slot moves to the pool.
 			mut parked := stack.parked
-			slot := parked_frame_slot(owner)
-			displaced := parked.frame_at(slot)
 			context.clear_for_reuse(recyclable_environment)
-			parked.set_slot(slot, voidptr(&context), voidptr(owner))
+			displaced := parked.put_frame(voidptr(owner), voidptr(&context))
 			if displaced != unsafe { nil } {
 				mut previous := unsafe { &ExecutionContext(displaced) }
 				stack.pool_cleared_context(mut previous, previous.recycled_context_bytes())

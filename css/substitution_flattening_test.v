@@ -124,3 +124,51 @@ fn test_substitution_name_borrowing_keeps_dynamic_names_and_function_local_owner
 	assert contexts.function_local_scopes[0] == scope
 	assert contexts.contexts.len == 0
 }
+
+fn test_direct_var_lookup_keeps_scope_case_and_fallback_semantics() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	target := document.create_element('div')!
+	element := dom.AbstractElement.new(target, none)
+	scope := &FunctionLocalScope{
+		function_identity: 7
+		values: {'--Color': FunctionLocalValue{tokens: parse_component_values_for_value_logic('red')}}
+	}
+	mut contexts := GuardedSubstitutionContexts{function_local_scopes: [scope]}
+	for source, expected in {
+		'VAR(--Color)': 'red'
+		'var(--Color,blue)': 'red'
+		'var(--color,blue)': 'blue'
+		'var(--,blue)': 'blue'
+		'var(--Color extra,blue)': 'blue'
+		'var(--missing,var(--Color))': 'red'
+	} {
+		input := parse_component_values_for_value_logic(source)
+		output := substitute_arbitrary_substitution_functions_for_element(element, mut contexts, input, none)
+		assert parser_component_values_original_text(output) == expected
+		assert contexts.contexts.len == 0
+	}
+	missing := substitute_arbitrary_substitution_functions_for_element(element, mut contexts,
+		parse_component_values_for_value_logic('var(--color)'), none)
+	assert contains_guaranteed_invalid_value(missing)
+	assert contexts.contexts.len == 0
+}
+
+fn test_substitution_replacement_validates_all_children_before_expansion() {
+	mut contexts := GuardedSubstitutionContexts{}
+	mut output := [ComponentValue.new('prefix')]
+	mut flat := ComponentValue.new('raw')
+	flat.attr_tainted = true
+	assert append_substitution_replacement(none, mut contexts, [flat], 16383, mut output)
+	assert output.len == 2 && output[1].attr_tainted
+	invalid := ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
+	bad := ComponentValue.from_function(Function{name: 'calc', value: [invalid]})
+	// Expanding the earlier fallback would fail the length check.
+	assert append_substitution_replacement(none, mut contexts,
+		[flattening_test_fallback(16384), bad], 0, mut output)
+	assert output.len == 3 && output[2].is_guaranteed_invalid()
+	assert append_substitution_replacement(none, mut contexts,
+		[flat, invalid], 0, mut output)
+	assert output.len == 4 && output[3].is_guaranteed_invalid()
+	assert !append_substitution_replacement(none, mut contexts, [flat], 16384, mut output)
+}

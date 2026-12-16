@@ -25,8 +25,13 @@ fn test_same_destination_scroll_interrupts_earlier_promise_and_resolves_final_sa
 	assert voidptr(second) != voidptr(first) && second.state() == .pending
 	html.perform_a_microtask_checkpoint()
 	assert first.state() == .fulfilled && first.scroll_interrupted_
-	time.sleep(250 * time.millisecond)
-	model.process_main_thread_smooth_scrolls()
+	// The duration depends on distance. Sample until the final event is
+	// queued, without running the microtask that resolves the second promise.
+	for _ in 0 .. 100 {
+		time.sleep(10 * time.millisecond)
+		model.process_main_thread_smooth_scrolls()
+		if document.pending_scroll_events.any(it.type_ == 'scrollend') { break }
+	}
 	assert window.scroll_y() == 400
 	assert second.state() == .pending
 	assert document.pending_scroll_events.filter(it.type_ == 'scroll').len == 1

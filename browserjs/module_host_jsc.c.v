@@ -607,13 +607,19 @@ fn (mut host ModuleHost) fetch_module(mut operation BrowserModuleOperation) {
 	url := dom.URL{ value: key }
 	owner := voidptr(host)
 	op := voidptr(operation)
-	callback := fn [owner, op] (script ?&html.Script) {
+	from_map := host.settings.module_map().get(url, 'javascript-or-wasm') != none
+	callback := fn [owner, op, from_map] (script ?&html.Script) {
 		mut host := unsafe { &ModuleHost(owner) }
 		mut operation := unsafe { &BrowserModuleOperation(op) }
+		if from_map && !host.closed && host.runtime.engine == .libjs {
+			if mapped := script {
+				if host.parse_mapped_libjs_module(operation, mapped) { return }
+			}
+		}
 		host.consume_script(mut operation, script)
 	}
 	runtime.own_closure(voidptr(callback))
-	if host.settings.module_map().get(url, 'javascript-or-wasm') != none {
+	if from_map {
 		module_host_trace('fetch-from-module-map', key, 'preload=${operation.preload}')
 		html.fetch_single_module_script(host.settings.realm(), url, host.settings, .script, entry.options,
 			host.settings.realm(), entry.referrer, none, entry.top_level, none, callback)

@@ -116,3 +116,19 @@ fn test_retained_text_owner_allows_live_pending_and_settled_cascades_after_unrel
 		assert (text.cached_inline_chunks_ or { panic('chunks were cleared') }).data == chunks.data
 	}
 }
+
+fn test_retained_inputs_reject_replaced_text_before_inherited_style_lookup() {
+	document, mut container, text, _ := retained_text_owner_fixture()
+	defer { document.finalize() }
+	root := unsafe { &Node(container) }
+	mut inputs := []RetainedInlineInput{}
+	assert collect_retained_inline_inputs(root, true, mut inputs)
+	assert retained_inline_inputs_are_current(inputs)
+	old := unsafe { &Node(text) }
+	replacement := TextNode.new(document, document.create_text_node('replacement').as_node(),
+		'replacement')
+	container.replace_child(unsafe { &Node(replacement) }, old)
+	assert old.parent() == none
+	assert root.child_count() == inputs[0].child_count
+	assert !retained_inline_inputs_are_current(inputs)
+}

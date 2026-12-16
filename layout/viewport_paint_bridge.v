@@ -12,6 +12,10 @@ import platform
 import processmetrics
 import strings
 
+const retain_flat_plane_checks = os.getenv('VOX_RETAIN_FLAT_PLANE_CHECKS') == '1'
+const flat_plane_diagnostics = os.getenv('VOX_FLAT_PLANE_DIAGNOSTICS') == '1'
+__global reported_flat_plane_skip bool
+
 // Same-binary control for the former scene-local step selection allocation.
 const filter_viewport_paint_steps = os.getenv('VOX_FILTER_VIEWPORT_PAINT_STEPS') != ''
 const rebuild_hit_test_plan_buffers = os.getenv('VOX_REBUILD_HIT_TEST_PLAN_BUFFERS') != ''
@@ -380,6 +384,20 @@ fn compatibility_live_scroll_offset(result &DocumentLayoutResult, frame &paintin
 	return painting.Point{}
 }
 
+const full_first_box_index = os.getenv('VOX_FULL_FIRST_BOX_INDEX') == '1'
+const trace_first_box_index = os.getenv('VOX_TRACE_FIRST_BOX_INDEX') == '1'
+
+// A single transport box is both the first and last. The viewport
+// alias in last is synthetic and must never supply client geometry.
+fn (result &DocumentLayoutResult) first_transport_box(key u64) ?&BlockBox {
+	index := result.box_index
+	if index.first.len != 0 {
+		if first := index.first[key] { return first }
+	}
+	if full_first_box_index || key == u64(voidptr(result.root)) { return none }
+	return index.last[key] or { return none }
+}
+
 fn (mut result DocumentLayoutResult) ensure_boxes_by_layout_cache() {
 	if result.box_index != unsafe { nil } { return }
 	// The index refers to the current projection and has its own rebuild
@@ -399,7 +417,14 @@ fn (mut result DocumentLayoutResult) ensure_boxes_by_layout_cache() {
 	// mandatory scroll frame on the root box. Keep its real layout identity in
 	// the lookup too: absolute descendants can have that Viewport, rather than
 	// the document element, as their containing block.
-	index.last[u64(voidptr(result.root))] = unsafe { &result.paint_tree }
+	root_key := u64(voidptr(result.root))
+	if existing := index.last[root_key] {
+		if root_key !in index.first { index.first[root_key] = existing }
+	}
+	index.last[root_key] = unsafe { &result.paint_tree }
+	if trace_first_box_index {
+		eprintln('Vox paint box index last=${index.last.len} first=${index.first.len}')
+	}
 	result.box_index = index
 }
 
@@ -424,8 +449,13 @@ fn collect_compatibility_box_indices(mut box BlockBox, mut last map[u64]&BlockBo
 	mut first map[u64]&BlockBox) {
 	if box.layout_handle != unsafe { nil } {
 		key := u64(box.layout_handle)
+		if full_first_box_index {
+			if key !in first { first[key] = unsafe { &box } }
+		} else if previous := last[key] {
+			// Save the original box before the second occurrence overwrites it.
+			if key !in first { first[key] = previous }
+		}
 		last[key] = unsafe { &box }
-		if key !in first { first[key] = unsafe { &box } }
 	}
 	for index in 0 .. box.children.len {
 		collect_compatibility_box_indices(mut box.children[index], mut last, mut first)
@@ -880,18 +910,23 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 	if clip := box.clips().clip_decided_by_parent {
 		own_state = tree.append(compatibility_clip_visual_data(box, *clip, BoxRadii{}), own_state)
 	}
+	has_transform := compatibility_box_has_own_transform_context(box)
 	mut enters_3d_sorting_plane := false
 	mut establishes_sorting_context := false
-	mut needs_synthetic_3d_plane := false
+	mut extends_context := false
 	if box.layout_handle != unsafe { nil } {
 		node := unsafe { &Node(box.layout_handle) }
-		enters_3d_sorting_plane = node.participates_in_a_3d_rendering_context()
-			|| node.establishes_or_extends_a_3d_rendering_context()
-		establishes_sorting_context = node.establishes_or_extends_a_3d_rendering_context()
-			&& !node.participates_in_a_3d_rendering_context()
-		needs_synthetic_3d_plane = node.establishes_or_extends_a_3d_rendering_context()
-			&& !box.uses_own_paint_transform_4x4
-			&& affine_is_compact_identity(box.own_paint_transform)
+		// Participation affects a transform node only. A flat box with no
+		// transform cannot create one, even inside a preserve-3d parent.
+		if retain_flat_plane_checks || has_transform || node.computed_values().transform_style() != .flat {
+			extends_context = node.establishes_or_extends_a_3d_rendering_context()
+			participates := node.participates_in_a_3d_rendering_context()
+			enters_3d_sorting_plane = participates || extends_context
+			establishes_sorting_context = extends_context && !participates
+		} else if flat_plane_diagnostics && platform.is_main_thread() && !reported_flat_plane_skip {
+			reported_flat_plane_skip = true
+			eprintln('VOX_FLAT_PLANE skipped ordinary box')
+		}
 	}
 	if box.sticky_scroll_frame_index > 0 {
 		own_state = tree.append(painting.ScrollVisualData{
@@ -937,7 +972,7 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 		own_state = tree.append(effects_data, own_state)
 		box.own_effects_visual_context_idx = own_state
 	}
-	if compatibility_box_has_own_transform_context(box) {
+	if has_transform {
 		own_state = tree.append(painting.TransformVisualData{
 			matrix: compatibility_painting_affine(box.own_paint_transform)
 			matrix_4x4: box.own_paint_transform_4x4
@@ -946,7 +981,7 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 			resets_backface_culling: enters_3d_sorting_plane
 		}, own_state)
 		box.own_transform_visual_context_idx = own_state
-	} else if needs_synthetic_3d_plane {
+	} else if extends_context {
 		// Preserve-3d needs an explicit plane even without a transform. A new
 		// context keeps the cull state of the plane it is flattened into;
 		// a participant only resets to that context's inherited state.
@@ -964,7 +999,7 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 				plane_root_index: inherited_plane_root
 			}, own_state)
 		}
-		plane_root_for_descendants = if node.establishes_or_extends_a_3d_rendering_context() {
+		plane_root_for_descendants = if extends_context {
 			inherited_plane_root
 		} else {
 			own_state
@@ -1053,8 +1088,11 @@ fn assign_compatibility_visual_contexts_with_coordinate_root(mut box BlockBox, v
 	mut descendants_state := own_state
 	if box.layout_handle != unsafe { nil } {
 		node := unsafe { &Node(box.layout_handle) }
-		if perspective := compatibility_perspective_visual_data(box, node.computed_values()) {
-			descendants_state = tree.append(perspective, descendants_state)
+		computed := node.computed_values()
+		if retain_flat_plane_checks || computed.perspective() != none {
+			if perspective := compatibility_perspective_visual_data(box, computed) {
+				descendants_state = tree.append(perspective, descendants_state)
+			}
 		}
 	}
 	if clip := box.overflow_clip {
@@ -1239,7 +1277,9 @@ fn build_compatibility_visual_contexts(mut result DocumentLayoutResult,
 			matrix: compatibility_painting_affine(layout_to_css_transform(result.document))
 		}, 0)
 	}
+	stage := processmetrics.begin_thread_instruction_substage('visual_context_assignment')
 	assign_compatibility_visual_contexts_with_coordinate_root(mut result.paint_tree, none, result.box_index.last, coordinate_root, mut result.visual_context_tree)
+	stage.finish()
 	result.needs_accumulated_visual_contexts = false
 }
 
@@ -1396,7 +1436,7 @@ fn (mut result DocumentLayoutResult) indexed_visual_context_for_layout_handle(la
 		return visual_context_index_for_layout_handle(result.paint_tree, layout_handle)
 	}
 	result.ensure_boxes_by_layout_cache()
-	box := result.box_index.first[u64(layout_handle)] or { return none }
+	box := result.first_transport_box(u64(layout_handle)) or { return none }
 	if os.getenv('VOX_VISUAL_CONTEXT_INDEX_DIAGNOSTICS') != '' {
 		eprintln('Vox client geometry: indexed visual context')
 	}
@@ -1415,7 +1455,7 @@ fn (mut result DocumentLayoutResult) client_rect_visual_context(layout_handle vo
 	mut current := unsafe { &Node(layout_handle) }.parent()
 	for {
 		ancestor := current or { break }
-		if box := result.box_index.first[u64(voidptr(ancestor))] {
+		if box := result.first_transport_box(u64(voidptr(ancestor))) {
 			return box.accumulated_visual_context_for_descendants_idx
 		}
 		current = ancestor.parent()
@@ -1591,9 +1631,14 @@ fn layout_paintable_image_contents_changed_with_geometry_check(target voidptr, l
 			broken_image_fallback_scale: chromium_broken_image_fallback_scale(source_node)
 		}
 	})
+	note_fixed_image_repaint(result.state, source_node)
 	layout_paintable_set_needs_repaint(target, layout_handle, .paint_commands)
-	if independent_size { report_positioned_definite_image_reuse() }
-	else if check_geometry { report_positioned_image_ratio_reuse() }
+	if independent_size {
+		if css_ratio_image_diagnostics && source_node.computed_values().height().is_auto() {
+			eprintln('Vox CSS ratio image repaint')
+		}
+		report_positioned_definite_image_reuse()
+	} else if check_geometry { report_positioned_image_ratio_reuse() }
 	return true
 }
 

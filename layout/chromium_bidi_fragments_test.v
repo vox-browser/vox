@@ -80,3 +80,10 @@ fn test_persian_fallback_spaces_round_the_text_item_once() {
 	assert 500.0 - left >= precise
 	assert 500.0 - left < precise + 1.0 / 64
 }
+
+fn test_fractional_rtl_fallback_runs_keep_adjacent_number_fragments_in_order() {
+	x := rtl_word_positions('صفحهٔ اصلی صفحهٔ اصلی <span>۱۲</span><span>۳۴</span>')
+	assert x.len >= 3
+	assert x[0] > x.last()
+	assert x[x.len - 2] < x.last()
+}

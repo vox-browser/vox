@@ -137,6 +137,20 @@ class SampleAggregationTests(unittest.TestCase):
         self.assertEqual(self_counts['render [Vox]'], 6)
         self.assertNotIn('mach_msg2_trap [libsystem_kernel.dylib]', inclusive)
 
+    def test_deep_script_stacks_preserve_sibling_and_caller_counts(self):
+        stack = ['getter [Vox]', 3, []]
+        for _ in range(2000):
+            stack = ['dispatch [Vox]', 3, [stack]]
+        tree = ['Main Thread', 5, [stack, ['dispatch [Vox]', 2, []]]]
+        self.assertEqual(aggregate.busy(tree), 5)
+        inclusive, own = aggregate.collections.Counter(), aggregate.collections.Counter()
+        aggregate.walk(tree, frozenset(), inclusive, own, 'dispatch', False)
+        self.assertEqual(inclusive, {'dispatch [Vox]': 5, 'getter [Vox]': 3})
+        self.assertEqual(own, {'dispatch [Vox]': 2, 'getter [Vox]': 3})
+        with patch.object(aggregate, 'parse', return_value=[tree]), patch('builtins.print') as output:
+            aggregate.callers(['sample'], 'getter', depth=2)
+        output.assert_called_once_with('   3.00  dispatch <- dispatch')
+
     def test_sample_parser_retains_thread_and_image_identity(self):
         sample = '''Header
 Call graph:

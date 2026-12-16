@@ -3,6 +3,7 @@ module main
 import browserjs
 import css
 import dom
+import os
 import platform
 import strings
 import x.json2
@@ -96,8 +97,13 @@ fn compact_inline_style_reply_json(element &dom.Element, result json2.Any) strin
 	return out.str()
 }
 
+const eager_inline_style = os.getenv('VOX_EAGER_INLINE_STYLE') == '1'
+const inline_style_diagnostics = os.getenv('VOX_INLINE_STYLE_DIAGNOSTICS') == '1'
+
 fn compact_inline_style_bootstrap() string {
-	return r'
+	return 'const __eagerInlineStyle=${eager_inline_style},__traceInlineStyle=${inline_style_diagnostics};' + r'
+const __inlineStyleCreate=Object.create,__inlineStyleProxy=Proxy;
+let __inlineStyleBindings=0,__inlineStyleProxies=0;
 const __inlineStyleOwners=new WeakMap();
 const __inlineStyleProperties=new Map();
 const __inlineStyleName=property=>property==="cssFloat"?"float":property.startsWith("--")?property:__styleName(property);
@@ -127,9 +133,22 @@ const __inlineStylePrototype={
  get parentRule(){__inlineStyleOwner(this);return null;},
  *[Symbol.iterator](){yield* __inlineStyleQuery(__inlineStyleOwner(this),"names");}
 };
+// Keep the own descriptor in its original slot. The declaration is live,
+// so its first read observes even attribute changes made after binding.
+function __compactBindInlineStyle(object,owner){
+ let declaration=__eagerInlineStyle?__styleProxy(owner):undefined;
+ Object.defineProperty(object,"style",{
+  get:function(){return declaration||(declaration=__styleProxy(owner));},
+  set:function(value){(declaration||(declaration=__styleProxy(owner))).cssText=value;},
+  enumerable:true,configurable:true
+ });
+ if(__traceInlineStyle && ++__inlineStyleBindings%250===0)
+  __state.logs.push("Vox inline styles: "+__inlineStyleBindings+" wrappers, "+__inlineStyleProxies+" proxies");
+}
 function __styleProxy(owner){
- const target=Object.create(__inlineStylePrototype);
- const proxy=new Proxy(target,{
+ if(__traceInlineStyle)++__inlineStyleProxies;
+ const target=__inlineStyleCreate(__inlineStylePrototype);
+ const proxy=new __inlineStyleProxy(target,{
   get(target,property,receiver){
    if(Reflect.has(target,property))return Reflect.get(target,property,receiver);
    if(typeof property!=="string")return undefined;

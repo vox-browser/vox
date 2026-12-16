@@ -174,6 +174,7 @@ pub fn (source &ParsedSource) release_syntax() {
 	owner.syntax_scope.discard('libjs-syntax')
 	owner.syntax_attached = false
 	owner.syntax_released = true
+	owner.syntax_last_function_use = 0
 }
 
 // Parses a released source again and attaches the bodies to its records.
@@ -238,9 +239,16 @@ pub fn (source &ParsedSource) ensure_syntax() ! {
 // Called on every compile from `source`: registers a releasable source with
 // the VM and restarts its idle period.
 fn (mut vm VM) note_syntax_use(source &ParsedSource) {
+	vm.note_syntax_use_for_compile(source, false)
+}
+
+fn (mut vm VM) note_syntax_use_for_compile(source &ParsedSource, demand_function bool) {
 	if source == unsafe { nil } || (!source.syntax_attached && !source.syntax_released) { return }
 	mut owner := unsafe { &ParsedSource(source) }
 	owner.syntax_last_use = time.sys_mono_now()
+	if demand_function && owner.syntax_type == .module {
+		owner.syntax_last_function_use = owner.syntax_last_use
+	}
 	if report_syntax_release && vm.syntax_report_realm == none && vm.has_running_execution_context() {
 		vm.syntax_report_realm = vm.current_realm()
 	}
@@ -276,7 +284,18 @@ fn (vm &VM) report_compiled_functions(source &ParsedSource) {
 	eprintln('LibJS syntax release source: ${source.source_text.len} B, scope ${source.syntax_scope.capacity()} B, ${compiled}/${functions} functions compiled, ${compiled_bytes}/${bytes} function source bytes, ${source.syntax_type} ${voidptr(source)} ${head}')
 }
 
-// Releases the syntax of sources not compiled from for `vm.syntax_idle_ns`.
+// Hydration often calls more functions from a module after a fetch resolves.
+// Honor the host's longer interval only for modules compiled on demand. Keep
+// the native template grace period anchored to the original idle deadline.
+fn (vm &VM) syntax_deadline(source &ParsedSource, deadline i64) i64 {
+	if vm.module_function_idle_ns <= vm.syntax_idle_ns || source.syntax_last_function_use == 0 {
+		return deadline
+	}
+	active_until := source.syntax_last_function_use + vm.module_function_idle_ns
+	return if active_until > deadline { active_until } else { deadline }
+}
+
+// Release syntax once both the source and any demand compilation are idle.
 // The embedder calls this when the page is idle; returns the number released.
 pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 	mut released := 0
@@ -285,7 +304,8 @@ pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 	for source in vm.syntax_sources {
 		if source.syntax_released || !source.syntax_attached { continue }
 		idle_deadline := source.syntax_last_use + vm.syntax_idle_ns
-		if now_ns < idle_deadline || vm.defer_native_template_syntax_release(source, idle_deadline, now_ns) {
+		if now_ns < vm.syntax_deadline(source, idle_deadline)
+			|| vm.defer_native_template_syntax_release(source, idle_deadline, now_ns) {
 			recent++
 			continue
 		}
@@ -320,7 +340,8 @@ fn (vm &VM) earliest_idle_syntax_release_ns() ?i64 {
 	mut found := false
 	for source in vm.syntax_sources {
 		if source.syntax_released || !source.syntax_attached { continue }
-		due := vm.native_template_syntax_deadline(source, source.syntax_last_use + vm.syntax_idle_ns)
+		due := vm.syntax_deadline(source, vm.native_template_syntax_deadline(source,
+			source.syntax_last_use + vm.syntax_idle_ns))
 		if !found || due < next {
 			next = due
 			found = true

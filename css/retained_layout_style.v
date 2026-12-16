@@ -37,6 +37,30 @@ fn retained_layout_color_needs_no_metrics(style &ComputedProperties, property Pr
 	}
 }
 
+const retain_layout_list_identity = os.getenv('VOX_RETAIN_LAYOUT_LIST_IDENTITY') == '1'
+
+// Restrict structural reuse to flat immutable lists. In particular, never
+// fall through to image equality for an entry with a separate resource.
+fn retained_layout_scalar_lists_match(previous &StyleValueList, current &StyleValueList) bool {
+	if previous.separator_ != current.separator_ || previous.collapsible_ != current.collapsible_
+		|| previous.values_.len != current.values_.len {
+		return false
+	}
+	for i in 0 .. previous.values_.len {
+		entry := &previous.values_[i]
+		if entry !is KeywordStyleValue && entry !is StringStyleValue && entry !is CustomIdentStyleValue {
+			return false
+		}
+		if !scalar_style_values_equal(entry, &current.values_[i]) {
+			return false
+		}
+	}
+	if retained_layout_style_diagnostics {
+		eprintln('Vox retained scalar list: length=${previous.values_.len}')
+	}
+	return true
+}
+
 fn retained_layout_values_match(previous &dom.StyleValue, current &dom.StyleValue) bool {
 	if voidptr(previous) == voidptr(current) { return true }
 	if previous == unsafe { nil } || current == unsafe { nil }
@@ -46,6 +70,13 @@ fn retained_layout_values_match(previous &dom.StyleValue, current &dom.StyleValu
 	a := unsafe { &TypedStyleValueBox(previous.css_value_handle) }
 	b := unsafe { &TypedStyleValueBox(current.css_value_handle) }
 	return match a.value {
+		StyleValueList {
+			if b.value is StyleValueList {
+				!retain_layout_list_identity && retained_layout_scalar_lists_match(&a.value, &b.value)
+			} else {
+				false
+			}
+		}
 		KeywordStyleValue {
 			if b.value is KeywordStyleValue { a.value.keyword_ == b.value.keyword_ } else { false }
 		}

@@ -255,6 +255,19 @@ pub fn iterator_step_value(mut vm VM, mut record IteratorRecord) !IteratorStepVa
 			if mut tier := vm.native_tier {
 				if tier.diagnostics { tier.activity.direct_iterator_value_steps++ }
 			}
+			if keyed_iterator_without_frame && function.intrinsic_keyed_next {
+				if step := record.step_keyed_without_frame(mut vm, function.keyed_next_is_map) {
+					if step.done { record.done = true }
+					if mut tier := vm.native_tier {
+						if tier.diagnostics {
+							tier.activity.keyed_iterator_frame_elisions++
+							count := tier.activity.keyed_iterator_frame_elisions
+							if count & (count - 1) == 0 { eprintln('VOX_KEYED_ITERATOR frame_elisions=${count}') }
+						}
+					}
+					return step
+				}
+			}
 			return record.run_native_iterator_step(mut vm, mut function)
 		}
 	}

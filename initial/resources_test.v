@@ -29,7 +29,9 @@ fn serve_gated_preload_image(mut listener net.TcpListener, requested chan bool, 
 		5 * time.second {}
 	}
 	body := base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=').bytestr()
-	socket.write_string('HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${body.len}\r\nConnection: close\r\n\r\n${body}') or { panic(err) }
+	// The final image-model decode reads the disk cache after this one-shot
+	// server closes. Only explicitly fresh responses can satisfy that lookup.
+	socket.write_string('HTTP/1.1 200 OK\r\nCache-Control: public, max-age=60\r\nContent-Type: image/png\r\nContent-Length: ${body.len}\r\nConnection: close\r\n\r\n${body}') or { panic(err) }
 	finished <- released
 }
 

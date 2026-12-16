@@ -195,6 +195,7 @@ fn (mut host Host) wrap_event(event &dom.Event) libjs.Value {
 		else if event.interface_ == .pop_state_event { host.pop_state_event_prototype }
 		else if event.interface_ == .message_event { host.message_event_prototype }
 		else if event.interface_ == .form_data_event { host.form_data_event_prototype }
+		else if event.interface_ == .toggle_event && host.toggle_event_prototype != unsafe { nil } { host.toggle_event_prototype }
 		else if event.interface_ == .submit_event { host.submit_event_prototype }
 		else if event.interface_ == .keyboard_event { host.keyboard_event_prototype }
 		else if libjsdom_is_mouse_event(event) { host.mouse_event_prototype }

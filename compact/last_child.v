@@ -9,6 +9,22 @@ import x.json2
 fn (mut binding CompactElementQueryBinding) node_state(node &dom.Node) json2.Any {
 	if node.is_document() { return binding.document_state(node.document()) }
 	if element := node.as_element() { return binding.element_state(element) }
+	key, parent_key := binding.non_element_node_keys(node)
+	mut state := {
+		'bridgeKey': json2.Any(key)
+		'nodeType':  json2.Any(int(node.node_type_value()))
+		'nodeName':  json2.Any(node.node_name())
+		'tagName':   json2.Any('#node')
+		'parentKey': json2.Any(parent_key)
+		'id':        json2.Any('')
+	}
+	if node.is_shadow_root() { state['isShadowRoot'] = json2.Any(true) }
+	return json2.Any(state)
+}
+
+// Both JSON encoders must register the same native node and parent
+// before the temporary reply is released.
+fn (mut binding CompactElementQueryBinding) non_element_node_keys(node &dom.Node) (string, string) {
 	key := '__node_${node.unique_id()}'
 	mut retained := platform.enter_retained_allocations()
 	binding.nodes[key] = node
@@ -22,16 +38,7 @@ fn (mut binding CompactElementQueryBinding) node_state(node &dom.Node) json2.Any
 		}
 	}
 	retained.finish()
-	mut state := {
-		'bridgeKey': json2.Any(key)
-		'nodeType':  json2.Any(int(node.node_type_value()))
-		'nodeName':  json2.Any(node.node_name())
-		'tagName':   json2.Any('#node')
-		'parentKey': json2.Any(parent_key)
-		'id':        json2.Any('')
-	}
-	if node.is_shadow_root() { state['isShadowRoot'] = json2.Any(true) }
-	return json2.Any(state)
+	return key, parent_key
 }
 
 fn (mut binding CompactElementQueryBinding) node_relation_query(root &dom.Node, relation string) string {
@@ -79,8 +86,10 @@ fn (mut binding CompactElementQueryBinding) node_value_query(root &dom.Node, act
 // each navigation separately, the same-binary control).
 const navigation_prefetch_limit = if os.getenv('VOX_DISABLE_NAVIGATION_PREFETCH') != '' { 0 } else { 64 }
 
+const retain_empty_child_queries = os.getenv('VOX_RETAIN_EMPTY_CHILD_QUERIES') == '1'
+
 fn compact_last_child_bootstrap() string {
-	return 'const __compactNavigationPrefetchLimit=${navigation_prefetch_limit};' + r'
+	return 'const __compactNavigationPrefetchLimit=${navigation_prefetch_limit},__compactSeedLeaves=${!retain_empty_child_queries};' + r'
 const __compactNodeRecords=new WeakMap(),__compactNodeGet=WeakMap.prototype.get;
 const __compactBindNodeTarget=typeof globalThis.__ladybirdBindNodeEventTarget==="function"?globalThis.__ladybirdBindNodeEventTarget:null;
 if(typeof globalThis.__ladybirdNodeEventTargetSetResolver==="function")globalThis.__ladybirdNodeEventTargetSetResolver(function(json){return __queryElement(JSON.parse(json));});
@@ -121,7 +130,10 @@ function __compactNavigationCache(state,version){
 // nextSibling) makes one native query instead of one per node.
 const __compactNavigationPrefetch=__compactNavigationPrefetchLimit>0?__compactNavigationPrefetchLimit:0;
 function __compactPrefetchChildren(state,name,version){
- const children=__queryElements(state.bridgeKey,"childNodes",String(__compactNavigationPrefetch));
+ // Only a fresh reply can tell us whether a child is empty. An identity-only
+ // reply can resolve to an older wrapper whose initial hasChildren is stale.
+ const records=__queryElements(state.bridgeKey,"childNodes",String(__compactNavigationPrefetch),__compactSeedLeaves);
+ const children=__compactSeedLeaves?records.map(__queryElement):records;
  const complete=children.length<__compactNavigationPrefetch;
  const value=name==="firstChild"?(children.length?children[0]:null):complete?(children.length?children[children.length-1]:null):__queryElements(state.bridgeKey,name,"");
  if(__compactHasPendingDOMState()||__compactTreeVersion()!==version)return value;
@@ -131,6 +143,16 @@ function __compactPrefetchChildren(state,name,version){
  for(let index=0;index<children.length;++index){
   const child=__compactNodeState(children[index]);if(!child)continue;
   const values=__compactNavigationCache(child,version).values;
+  if(__compactSeedLeaves){
+   // Character data and document types cannot acquire children. Element
+   // records have no nodeType field, so do not read one from the prototype.
+   const type=child.tagName==="#node"?child.nodeType:0;
+   if(type===3||type===4||type===7||type===8||type===10||
+      (records[index]===child&&child.hasChildren===false)){
+    values.firstChild=null;
+    values.lastChild=null;
+   }
+  }
   values.previousSibling=index>0?children[index-1]:null;
   if(index+1<children.length)values.nextSibling=children[index+1];else if(complete)values.nextSibling=null;
  }

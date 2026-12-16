@@ -147,45 +147,118 @@ fn record_relayout_root(mut state LayoutState, box &Node, snapshots RelayoutReco
 	drop_stale_first_relayout_record(mut state, box, index)
 }
 
-fn note_incremental_layout_origin(mut state LayoutState, node &Node) {
+const allow_child_list_root = os.getenv('VOX_CHILD_LIST_ROOT') != '0'
+
+// A DOM tree notification is provisional until the builder installs
+// the new list. Any direct geometry change rules out the inner root.
+enum LayoutOriginKind as u8 {
+	direct
+	tree
+	children
+}
+
+struct LayoutInvalidationOrigin {
+	node &Node
+mut:
+	kind LayoutOriginKind
+}
+
+fn note_incremental_layout_origin(mut state LayoutState, node &Node, kind LayoutOriginKind) {
 	if incremental_layout_diagnostics { note_relayout_origin_for_census(state, node) }
 	if state.layout_invalidation_unbounded_ { return }
-	for existing in state.layout_invalidation_origins_ {
-		if voidptr(existing) == voidptr(node) { return }
+	for mut existing in state.layout_invalidation_origins_ {
+		if voidptr(existing.node) == voidptr(node) {
+			// A direct invalidation takes precedence in either order.
+			if kind == .direct || existing.kind == .tree { existing.kind = kind }
+			return
+		}
 	}
 	if state.layout_invalidation_origins_.len >= noted_layout_origin_limit() {
 		state.layout_invalidation_unbounded_ = true
-		state.layout_invalidation_origins_ = []&Node{}
+		state.layout_invalidation_origins_ = []LayoutInvalidationOrigin{}
 		return
 	}
 	mut retained := retain_geometry_allocations()
 	defer { retained.finish() }
-	state.layout_invalidation_origins_ << unsafe { &Node(node) }
+	state.layout_invalidation_origins_ << LayoutInvalidationOrigin{node: unsafe { &Node(node) }, kind: kind}
+}
+
+const reread_natural_size = os.getenv('VOX_REREAD_NATURAL_SIZE') == '1'
+const trace_natural_size_snapshot = os.getenv('VOX_TRACE_NATURAL_SIZE_SNAPSHOT') == '1'
+
+// Use the same live dimensions for the per-node and whole-pass hashes.
+// Never retain this snapshot across passes, even for an unchanged tree.
+fn replaced_size_signatures(node &Node, hash u64) (u64, u64) {
+	if reread_natural_size {
+		return replaced_size_hash(node), mix_replaced_natural_size(hash, node)
+	}
+	seed := u64(0xcbf29ce484222325)
+	box := node.as_box() or { return seed, hash }
+	size := box.natural_size()
+	if trace_natural_size_snapshot {
+		eprintln('Vox shared natural size')
+	}
+	return mix_replaced_size_snapshot(seed, node, size), mix_replaced_size_snapshot(hash, node, size)
 }
 
 // ImagePaintable::reset_for_relayout() for every image, with each replaced
 // box's natural-size signature and their combination for this pass. Natural
 // sizes are read during layout rather than invalidated through layout nodes.
-fn reset_images_and_sign_replaced_sizes_by_node(node &Node, hash u64, mut sizes map[u32]ReplacedSizeEntry) u64 {
+fn reset_images_and_sign_replaced_sizes_by_node(node &Node, hash u64, mut sizes map[u32]ReplacedSizeEntry,
+	mut geometries map[u64]SizeQueryContainerGeometry) u64 {
+	if !separate_container_scan {
+		snapshot_size_query_container(node, mut geometries)
+	}
 	if image_box := node.as_image_box() {
 		mut mutable_image_box := unsafe { &ImageBox(image_box) }
 		mutable_image_box.reset_for_relayout()
 	}
 	mut result := hash
 	if node.is_replaced_box() {
-		own := mix_replaced_natural_size(u64(0xcbf29ce484222325), node)
+		own, combined := replaced_size_signatures(node, hash)
 		if styled := node.as_node_with_style() {
 			sizes[styled.layout_index()] = ReplacedSizeEntry{
 				node: node
 				hash: own
 			}
 		}
-		result = mix_replaced_natural_size(result, node)
+		result = combined
 	}
 	for child in node.children() {
-		result = reset_images_and_sign_replaced_sizes_by_node(child, result, mut sizes)
+		result = reset_images_and_sign_replaced_sizes_by_node(child, result, mut sizes, mut geometries)
 	}
 	return result
+}
+
+fn replaced_size_hash(node &Node) u64 {
+	return mix_replaced_natural_size(u64(0xcbf29ce484222325), node)
+}
+
+const disable_fixed_image_snapshot_refresh = os.getenv('VOX_DISABLE_FIXED_IMAGE_SNAPSHOT_REFRESH') == '1'
+const fixed_image_snapshot_diagnostics = os.getenv('VOX_FIXED_IMAGE_SNAPSHOT_DIAGNOSTICS') == '1'
+
+// The retained paintable already consumed this size and the box has fixed
+// geometry. Keep the per-node comparison current so an unrelated layout
+// doesn't invalidate its ancestors. Leave the aggregate signature and all
+// pending invalidations intact.
+fn note_fixed_image_repaint(state &LayoutState, node &Node) {
+	if disable_fixed_image_snapshot_refresh || state == unsafe { nil } || node.needs_layout_update() {
+		return
+	}
+	styled := node.as_node_with_style() or { return }
+	index := styled.layout_index()
+	previous := state.replaced_sizes_[index] or { return }
+	if voidptr(previous.node) != voidptr(node) { return }
+	current := replaced_size_hash(node)
+	if previous.hash == current || !image_geometry_is_fixed_by_style(node) { return }
+	mut committed := unsafe { &LayoutState(state) }
+	committed.replaced_sizes_[index] = ReplacedSizeEntry{
+		node: node
+		hash: current
+	}
+	if fixed_image_snapshot_diagnostics {
+		eprintln('VOX_INCREMENTAL_LAYOUT refreshed_fixed_image tag=${relayout_census_tag(node)}')
+	}
 }
 
 // Natural sizes are read during layout rather than reported through layout
@@ -210,15 +283,28 @@ fn incremental_layout_reject(reason string) {
 	}
 }
 
+const disable_font_subtree_reuse = os.getenv('VOX_DISABLE_FONT_SUBTREE_REUSE') != ''
+
 fn committed_layout_environment_matches(a CommittedLayoutPass, b CommittedLayoutPass) bool {
+	return a.font_generation == b.font_generation && subtree_environment_matches(a, b)
+}
+
+// A full pass may still restore individual clean contexts after a font load.
+// Incremental relayout skips entire branches without inspecting their fonts,
+// so it continues to require an exact match above.
+fn subtree_environment_matches(a CommittedLayoutPass, b CommittedLayoutPass) bool {
 	return a.viewport_width == b.viewport_width && a.viewport_height == b.viewport_height
-		&& a.coordinate_scale == b.coordinate_scale && a.font_generation == b.font_generation
+		&& a.coordinate_scale == b.coordinate_scale
 		&& a.font_policy == b.font_policy && a.style_environment == b.style_environment
 }
 
 // The nearest proper ancestor of `node` that can bound its relayout.
 fn incremental_relayout_root_above(previous &LayoutState, node &Node) ?&Node {
-	mut ancestor := node.parent()
+	return incremental_relayout_root_from(previous, node.parent())
+}
+
+fn incremental_relayout_root_from(previous &LayoutState, start ?&Node) ?&Node {
+	mut ancestor := start
 	mut candidate := ?&Node(none)
 	for ancestor != none {
 		current := ancestor or { break }
@@ -241,7 +327,25 @@ fn incremental_relayout_root_above(previous &LayoutState, node &Node) ?&Node {
 	return candidate
 }
 
+const walk_relayout_parents = os.getenv('VOX_WALK_RELAYOUT_PARENTS') != ''
+
+__global relayout_order_reported bool
+
+// Orders may be assigned to an attached subtree. Only a parentless member
+// of the same current order can be the actual root of the indexed node.
+fn relayout_has_root(node &Node, root &Node) bool {
+	if !walk_relayout_parents && node.shares_current_tree_order(root) {
+		if incremental_layout_diagnostics && !relayout_order_reported {
+			relayout_order_reported = true
+			eprintln('VOX_INCREMENTAL_LAYOUT indexed_root_check')
+		}
+		return root.parent() == none
+	}
+	return voidptr(node.root()) == voidptr(root)
+}
+
 fn node_is_inclusive_ancestor(ancestor &Node, node &Node) bool {
+	if !walk_relayout_parents { return ancestor.is_inclusive_ancestor_of(node) }
 	mut current := ?&Node(node)
 	for current != none {
 		candidate := current or { break }
@@ -296,11 +400,11 @@ fn relayout_incrementally(document &dom.Document, root &Node, previous &LayoutSt
 	if previous.committed_pass_.replaced_signature != pass.replaced_signature {
 		for key, entry in replaced {
 			prior := previous.replaced_sizes_[key] or {
-				origins << entry.node
+				origins << LayoutInvalidationOrigin{node: entry.node}
 				continue
 			}
 			if prior.hash != entry.hash || voidptr(prior.node) != voidptr(entry.node) {
-				origins << entry.node
+				origins << LayoutInvalidationOrigin{node: entry.node}
 			}
 		}
 	}
@@ -315,10 +419,16 @@ fn relayout_incrementally(document &dom.Document, root &Node, previous &LayoutSt
 	}
 	mut roots := []&Node{}
 	for origin in origins {
-		relayout_root := incremental_relayout_root_above(previous, origin) or {
-			report_missing_relayout_root(previous, origin)
+		// A retained container with only a child list change can bound its
+		// own inner layout. Escalation below always starts at its parent.
+		start := if origin.kind == .children { ?&Node(origin.node) } else { origin.node.parent() }
+		relayout_root := incremental_relayout_root_from(previous, start) or {
+			report_missing_relayout_root(previous, origin.node)
 			incremental_layout_reject('no-root')
 			return none
+		}
+		if incremental_layout_diagnostics {
+			eprintln('VOX_INCREMENTAL_LAYOUT origin=${relayout_census_tag(origin.node)} kind=${origin.kind} root=${relayout_census_tag(relayout_root)}')
 		}
 		add_incremental_relayout_root(mut roots, relayout_root)
 	}
@@ -391,7 +501,7 @@ fn try_incremental_relayout(document &dom.Document, root &Node, previous &Layout
 			node := values.node_
 			if node == unsafe { nil } || node.layout_index() in skipped { continue }
 			// A box an in-place tree update removed (in_place_tree_update.v).
-			if voidptr(unsafe { &Node(node) }.root()) != voidptr(root) { continue }
+			if !relayout_has_root(unsafe { &Node(node) }, root) { continue }
 			mut containing := ?&UsedValues(none)
 			if parent := committed_geometry_parent(unsafe { &Node(node) }, values) {
 				containing = state.get(parent)
@@ -583,6 +693,21 @@ fn committed_values_lookup(previous &LayoutState, styled &NodeWithStyle) Committ
 	}
 }
 
+fn subtree_fonts_match(state &LayoutState, previous &LayoutState, box &Node) bool {
+	generation := previous.committed_pass_.font_generation
+	current := css.css_style_computer_for(box.document()).font_computer().environment_generation()
+	if current == generation { return true }
+	// Only a change known at pass entry can be checked this way. A further
+	// completion during layout still requires the ordinary stabilization pass.
+	if current != state.subtree_font_generation_ || !intrinsic_fonts_are_unchanged_since(box, generation) {
+		return false
+	}
+	if incremental_layout_diagnostics {
+		eprintln('VOX_INCREMENTAL_LAYOUT reuse=unchanged-fonts')
+	}
+	return true
+}
+
 fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_state UsedValues,
 	space AvailableSpace) ?FormattingContextResult {
 	previous := state.subtree_reuse_source_
@@ -590,12 +715,6 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 		if incremental_layout_diagnostics {
 			if previous == unsafe { nil } { incremental_layout_fresh_counts[0]++ } else { incremental_layout_fresh_counts[1]++ }
 		}
-		return none
-	}
-	// A face that loads during this pass changes text metrics everywhere; the
-	// stabilization pass that follows lays out against it.
-	if css.css_style_computer_for(box.document()).font_computer().environment_generation() !=
-		previous.committed_pass_.font_generation {
 		return none
 	}
 	styled := box.as_node_with_style() or { return none }
@@ -636,6 +755,7 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 		}
 		return none
 	}
+	if !subtree_fonts_match(state, previous, box) { return none }
 	mut retained := retain_geometry_allocations()
 	defer { retained.finish() }
 	apply_recorded_inner_layout(mut box_state, &record.before, &record.after)
@@ -643,7 +763,7 @@ fn reuse_committed_subtree_layout(mut state LayoutState, box &Node, mut box_stat
 	for child in box.children() {
 		restore_committed_layout_node(mut state, previous, child)
 	}
-	carry_committed_layout_records(mut state, previous, box)
+	carry_committed_layout_records(mut state, previous, box, styled, lookup)
 	state.subtree_layout_decisions_[u64(voidptr(box))] = .reused
 	incremental_layout_reused_subtrees++
 	return record.result
@@ -776,34 +896,48 @@ fn restore_committed_layout_node(mut state LayoutState, previous &LayoutState, n
 			restored.scrollable_overflow_rect_ = none
 			restored.has_scrollable_overflow_ = false
 		}
-		carry_committed_layout_records(mut state, previous, node)
+		carry_committed_layout_records(mut state, previous, node, styled, lookup)
 	}
 	for child in node.children() {
 		restore_committed_layout_node(mut state, previous, child)
 	}
 }
 
-// Per-node records of the reuse source that a later pass may consult.
-fn carry_committed_layout_records(mut state LayoutState, previous &LayoutState, node &Node) {
-	styled := node.as_node_with_style() or { return }
-	lookup := committed_values_lookup(previous, styled)
+const repeat_layout_record_lookup = os.getenv('VOX_REPEAT_LAYOUT_RECORD_LOOKUP') == '1'
+const trace_layout_record_restore = os.getenv('VOX_TRACE_LAYOUT_RECORD_RESTORE') == '1'
+
+// Both callers already matched the node against the previous slot store.
+// Restoring geometry leaves the source slot mapping intact, so the same
+// source index remains valid even after a layout tree rebuild.
+fn carry_committed_layout_records(mut state LayoutState, previous &LayoutState, node &Node,
+	styled &NodeWithStyle, source CommittedValuesLookup) {
+	lookup := if repeat_layout_record_lookup {
+		committed_values_lookup(previous, node.as_node_with_style() or { return })
+	} else { source }
 	if lookup.values != unsafe { nil } {
 		index := styled.layout_index()
 		old_index := lookup.index
-		mut allocations := state.enter_relayout_record_allocations()
-		if record := previous.relayout_records_[old_index] {
-			if voidptr(record.node) == voidptr(node) {
-				state.relayout_records_[index] = RelayoutRecord{
-					...record
-					serial: state.pass_serial_
+		// Only these three maps allocate in the layout pass arena. Subgrid
+		// and retained layout caches must still transfer independently.
+		if repeat_layout_record_lookup || old_index in previous.relayout_records_
+			|| old_index in previous.first_relayout_records_ || old_index in previous.text_control_layouts_ {
+			mut allocations := state.enter_relayout_record_allocations()
+			if record := previous.relayout_records_[old_index] {
+				if voidptr(record.node) == voidptr(node) {
+					state.relayout_records_[index] = RelayoutRecord{
+						...record
+						serial: state.pass_serial_
+					}
 				}
 			}
+			carry_first_relayout_record(mut state, previous, node, old_index, index)
+			if record := previous.text_control_layouts_[old_index] {
+				state.text_control_layouts_[index] = record
+			}
+			allocations.finish()
+		} else if trace_layout_record_restore {
+			eprintln('Vox restore: no pass records')
 		}
-		carry_first_relayout_record(mut state, previous, node, old_index, index)
-		if record := previous.text_control_layouts_[old_index] {
-			state.text_control_layouts_[index] = record
-		}
-		allocations.finish()
 		if previous.subgrid_storage_ != unsafe { nil } {
 			if subgrid := previous.subgrid_storage_.values[old_index] {
 				mut storage := state.ensure_subgrid_storage()
@@ -1054,7 +1188,7 @@ const retain_incremental_anchor_ancestor_layout = os.getenv('VOX_RETAIN_INCREMEN
 // Whether an incremental pass of `root` restored `box`: it is still in that
 // layout tree and outside every relayout root's subtree.
 fn anchored_box_restored(box &Node, root &Node, skipped map[u32]bool) bool {
-	if voidptr(box.root()) != voidptr(root) { return false }
+	if !relayout_has_root(box, root) { return false }
 	styled := box.as_node_with_style() or { return false }
 	return styled.layout_index() !in skipped
 }

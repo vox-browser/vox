@@ -53,7 +53,7 @@ fn test_object_call_and_construction_box_values_and_honor_new_target() {
 	for value in [js_null(), js_undefined(), Value.from_bool(true), Value.from_i32(42),
 		Value.from_string(vm.create_string_from_str('abc')), Value.from_object(original),
 		Value.from_symbol(Symbol.create(none, .unique)),
-		Value.from_bigint(string_to_bigint(utf16_string('42'))?)] {
+		Value.from_bigint(string_to_bigint(utf16_string('42')) or { panic('invalid BigInt literal') })] {
 		called := call(mut vm, constructor, js_null(), [value])!.as_object()
 		created := construct(mut vm, constructor, [value], none)!
 		if value.is_object() {

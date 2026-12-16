@@ -1,6 +1,14 @@
 name: Arch Linux x86_64 release package
 
 on:
+  workflow_call:
+    inputs:
+      stage_release:
+        type: boolean
+        default: false
+      release_ref:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       release_ref:
@@ -23,7 +31,7 @@ concurrency:
 jobs:
   package:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -93,6 +101,18 @@ jobs:
             sudo chown -R "$(id -u):$(id -g)" source/Build
             find source/Build -type f -name '*.lock' -delete
           fi
+
+      - name: Stage validated package for the release workflow
+        if: ${{ inputs.stage_release }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: publish-arch
+          path: |
+            source/Build/deploy/*.pkg.tar.zst
+            source/Build/deploy/*.pkg.tar.zst.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
       - name: Show failed production build logs
         if: ${{ failure() }}
