@@ -2,6 +2,8 @@ module main
 
 import os
 
+const split_geometry_descriptors = os.getenv('VOX_SPLIT_GEOMETRY_DESCRIPTORS') == '1'
+const trace_geometry_descriptors = os.getenv('VOX_TRACE_GEOMETRY_DESCRIPTORS') == '1'
 const disable_shared_element_geometry = os.getenv('VOX_DISABLE_SHARED_ELEMENT_GEOMETRY') == '1'
 
 // Reuse accessor functions and descriptor records while keeping each wrapper's
@@ -37,7 +39,9 @@ function __compactElementGeometry(object,state){
 }
 '
 	}
-	return rectangle + r'
+	// Keep the HTML-only offsets after the common geometry keys. Both
+	// descriptor tables are private to the realm and hold no wrapper state.
+	return rectangle + 'const __splitGeometry=${split_geometry_descriptors},__traceGeometry=${trace_geometry_descriptors};' + r'
 function __compactReadElementGeometry(receiver,name){
  const own=__elementApply(__elementRecordGet,__elementRecords,[receiver]);
  if(!own)throw new TypeError("Illegal Element receiver");
@@ -46,7 +50,7 @@ function __compactReadElementGeometry(receiver,name){
 const __compactGeometryDescriptors={getBoundingClientRect:{
  value:function getBoundingClientRect(){return __compactBoundingRect(__compactReadElementGeometry(this,"rect"));},
  writable:true,enumerable:true,configurable:true
-}},__compactOffsetDescriptors={};
+}};
 for(const name of ["clientTop","clientLeft","clientWidth","clientHeight","scrollWidth","scrollHeight"]){
  __compactGeometryDescriptors[name]={get(){return __compactReadElementGeometry(this,name);},enumerable:true,configurable:true};
 }
@@ -57,12 +61,16 @@ for(const name of ["scrollTop","scrollLeft"]){
   __queryElements(own.bridgeKey,"setScroll",JSON.stringify({name,value}));
  },enumerable:true,configurable:true};
 }
+const __compactOffsetDescriptors=__splitGeometry?{}:{...__compactGeometryDescriptors};
 for(const name of ["offsetTop","offsetLeft","offsetWidth","offsetHeight"]){
  __compactOffsetDescriptors[name]={get(){return __compactReadElementGeometry(this,name);},enumerable:true,configurable:true};
 }
+let __geometryInstalls=0;
 function __compactElementGeometry(object,state){
- Object.defineProperties(object,__compactGeometryDescriptors);
- if(state.namespaceURI!=="http://www.w3.org/1999/xhtml")return;
+ const html=state.namespaceURI==="http://www.w3.org/1999/xhtml";
+ if(!html||__splitGeometry)Object.defineProperties(object,__compactGeometryDescriptors);
+ if(!html)return;
+ if(__traceGeometry&&!__splitGeometry&&++__geometryInstalls%500===0)__state.logs.push("Vox combined geometry "+__geometryInstalls);
  Object.defineProperties(object,__compactOffsetDescriptors);
  // Retain the existing owner-bound offsetParent accessor separately.
  Object.defineProperty(object,"offsetParent",{get(){return __queryElements(state.bridgeKey,"offsetParent","");},enumerable:true,configurable:true});

@@ -245,15 +245,16 @@ jobs:
           line="SHA-256 of $name (Windows 10 or later, x86-64): \`$digest\`"
           replace=()
           if [[ "$REPLACE_ASSET" == true ]]; then replace=(--clobber); fi
-          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json tagName > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$archive" -R "$GITHUB_REPOSITORY" "${replace[@]}"
-            body=$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body)
-            if [[ "$body" != *"$name"* ]]; then
-              gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --notes "$body"$'\n\n'"$line"
-            fi
-          else
-            gh release create "$RELEASE_TAG" "$archive" -R "$GITHUB_REPOSITORY" --verify-tag \
-              --title "$RELEASE_TAG" --notes "Vox $VERSION built from $RELEASE_COMMIT."$'\n\n'"$line"
+          # Another platform may create the release between view and create.
+          if ! gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$RELEASE_TAG" --notes "Vox $VERSION built from $RELEASE_COMMIT." ||
+              gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json tagName
+          fi
+          gh release upload "$RELEASE_TAG" "$archive" -R "$GITHUB_REPOSITORY" "${replace[@]}"
+          body=$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body)
+          if [[ "$body" != *"$name"* ]]; then
+            gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --notes "$body"$'\n\n'"$line"
           fi
           uploaded=$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json assets \
             --jq ".assets[] | select(.name == \"$name\") | .digest")

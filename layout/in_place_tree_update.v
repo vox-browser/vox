@@ -66,6 +66,30 @@ pub fn in_place_tree_update_statistics() (u64, u64) {
 	return in_place_tree_update_counts[0], in_place_tree_update_counts[1]
 }
 
+const disable_in_place_shadow_text = os.getenv('VOX_DISABLE_IN_PLACE_SHADOW_TEXT') != ''
+
+// Rebuild text-only custom elements as a unit. A plain span can wrap
+// shadow text, but no slots or nested hosts may distribute other boxes.
+fn in_place_shadow_text_host(element &dom.Element) bool {
+	if disable_in_place_shadow_text || !element.is_html_element()
+		|| !element.local_name().contains('-') { return false }
+	shadow := element.shadow_root() or { return false }
+	for child in element.as_node().children {
+		if !child.is_text() { return false }
+	}
+	shadow_node := unsafe { &dom.Node(shadow) }
+	for child in shadow_node.children {
+		if child.is_text() { continue }
+		wrapper := child.as_element() or { return false }
+		if !wrapper.is_html_element() || wrapper.local_name() != 'span'
+			|| wrapper.shadow_root() != none || wrapper.rendered_in_top_layer() { return false }
+		for text in child.children {
+			if !text.is_text() { return false }
+		}
+	}
+	return true
+}
+
 // One flagged element's box with its new child list.
 struct InPlaceChildList {
 	parent   &Node
@@ -79,6 +103,7 @@ struct InPlaceChildList {
 	unrendered []&dom.Element
 	// Elements that became display: contents, whose own box was dropped.
 	unboxed []&dom.Element
+	hidden_light_text []&dom.Node
 }
 
 struct InPlaceTreeUpdate {
@@ -243,6 +268,7 @@ fn (mut update InPlaceTreeUpdate) plan_branch(node &dom.Node) InPlacePlan {
 			// A changed <use> instance: the SVG viewport around it is built
 			// again by its parent's list (in_place_svg_is_closed).
 			if element.is_svg_element() && !disable_in_place_svg_use { return .escalate }
+			if !disable_in_place_escalation && in_place_shadow_text_host(element) { return .escalate }
 			update.decline('shadow-host')
 			return .declined
 		}
@@ -560,6 +586,7 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 	mut children := before.clone()
 	mut added := []&Node{}
 	mut unrendered := []&dom.Element{}
+	mut hidden_light_text := []&dom.Node{}
 	mut kept := map[u64]bool{}
 	mut child_nodes := []&dom.Node{cap: node.children.len}
 	mut unboxed := []&dom.Element{}
@@ -640,7 +667,13 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 				}
 			}
 		}
-		if child_element.shadow_root() != none { return update.decline('shadow-child') }
+		if child_element.shadow_root() != none {
+			if !in_place_shadow_text_host(child_element) { return update.decline('shadow-child') }
+			hidden_light_text << child.children
+			if in_place_tree_update_diagnostics {
+				eprintln('VOX_IN_PLACE_TREE_UPDATE shadow_text=${child_element.local_name()}')
+			}
+		}
 		rebuild_reason := if in_place_tree_update_diagnostics {
 			in_place_rebuild_reason(child, child_style, existing[key] or { unsafe { nil } },
 				update.forced[key])
@@ -710,6 +743,7 @@ fn (mut update InPlaceTreeUpdate) plan_child_list(node &dom.Node) bool {
 		added:      added
 		unrendered: unrendered
 		unboxed:    unboxed
+		hidden_light_text: hidden_light_text
 	}
 	return true
 }
@@ -1028,6 +1062,7 @@ fn (mut update InPlaceTreeUpdate) apply(previous &DocumentLayoutResult) {
 			detached.index_in_parent_ = -1
 			detached.children_.clear()
 		}
+		was_inline := parent.children_are_inline()
 		parent.invalidate_tree_order()
 		parent.children_.clear()
 		parent.set_children_are_inline(false)
@@ -1053,6 +1088,11 @@ fn (mut update InPlaceTreeUpdate) apply(previous &DocumentLayoutResult) {
 			mut element_node := unsafe { &dom.Node(element.as_node()) }
 			element_node.clear_layout_node_and_paintable()
 		}
+		// Only detach the now hidden light text once every list was accepted.
+		for light in list.hidden_light_text {
+			mut text := unsafe { &dom.Node(light) }
+			text.clear_layout_node_and_paintable()
+		}
 		for element in list.unrendered {
 			element.as_node().for_each_shadow_including_inclusive_descendant(fn (node &dom.Node) dom.TraversalDecision {
 				return clear_stale_layout_and_paint_node(node, none)
@@ -1060,7 +1100,11 @@ fn (mut update InPlaceTreeUpdate) apply(previous &DocumentLayoutResult) {
 		}
 		// Records the parent as an origin of the incremental relayout. New
 		// boxes have no committed values and are laid out afresh.
-		parent.set_needs_layout_update(true)
+		// A change to the box itself must still be handled by its parent.
+		children_only := allow_child_list_root && was_inline == parent.children_are_inline()
+			&& !parent.display().is_table_cell() && !in_place_display_is_row_group(parent.display())
+			&& retained_flow_style_matches(parent, list.computed)
+		parent.mark_layout_dirty(if children_only { LayoutOriginKind.children } else { LayoutOriginKind.direct })
 	}
 	// As the complete builder does: list ordinals derive from the boxes.
 	document_node := update.document.as_node()
@@ -1083,6 +1127,7 @@ fn (mut update InPlaceTreeUpdate) apply(previous &DocumentLayoutResult) {
 fn refresh_layout_tree_order(root &Node) {
 	if root.tree_order_ == unsafe { nil } || root.tree_order_owner_ != voidptr(root) { return }
 	mut order := unsafe { &LayoutTreeOrder(root.tree_order_) }
+	order.generation++
 	order.next_index = 0
 	refresh_layout_tree_order_in_subtree(root, mut order)
 	order.valid = true
@@ -1092,6 +1137,7 @@ fn refresh_layout_tree_order_in_subtree(node &Node, mut order LayoutTreeOrder) {
 	mut mutable_node := unsafe { &Node(node) }
 	mutable_node.tree_order_ = &order
 	mutable_node.tree_order_owner_ = voidptr(node)
+	mutable_node.tree_order_generation_ = order.generation
 	mutable_node.tree_order_start_ = order.next_index
 	order.next_index++
 	for child in node.children() {
@@ -1137,6 +1183,16 @@ const in_place_control_names = ['input', 'textarea', 'select', 'progress', 'mete
 	'legend', 'iframe', 'object', 'embed', 'canvas', 'video', 'audio', 'marquee']
 
 fn (mut update InPlaceTreeUpdate) tree_state_is_current(node &Node) bool {
+	// A marker can acquire a new paint style without dirtying its item's
+	// child list. The complete builder refreshes compatible kept markers
+	// and rebuilds incompatible ones. Nested markers have separate styles.
+	if box := node.as_list_item_marker_box() {
+		if (node.generated_for_ or { return update.decline('marker-origin') }) == .marker {
+			if marker := css.computed_properties_for_pseudo_element(box.list_item_element_, .marker) {
+				if box.source_style_ != voidptr(marker) { return update.decline('marker-style') }
+			}
+		}
+	}
 	if node.is_generated_for_pseudo_element() && generated_content_uses_document_state(node) {
 		update.counter_content = true
 	}

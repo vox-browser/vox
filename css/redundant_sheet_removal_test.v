@@ -243,3 +243,94 @@ fn test_following_sheet_removal_does_not_treat_changed_selectors_as_replacements
 	list.remove_sheet(list.sheets[0])
 	assert target.needs_style_update()
 }
+
+fn replacement_insertion_fixture() (&dom.Document, &StyleSheetList, &dom.Element) {
+	document, list, target := redundant_removal_fixture(['.target {color:red}' + '.other {color:green}'.repeat(31), ''])
+	mut scope := css_style_scope_for_document(document)
+	scope.style_sheets = list
+	return document, list, target
+}
+
+fn test_sheet_replacement_cancels_only_verified_insertions() {
+	for color in ['red', 'blue'] {
+		mut document, mut list, target := replacement_insertion_fixture()
+		mut following := list.sheets[1]
+		following.insert_rule('.target {color:${color}}', 0)!
+		for i in 1 .. 32 {
+			following.insert_rule('.other {color:green}', u32(i))!
+		}
+		assert document.element_needs_style_update(target)
+		list.remove_sheet(list.sheets[0])
+		assert document.style_invalidator().pending_sheet == none
+		assert target.needs_style_update() == (color == 'blue' || eager_sheet_insertions || retain_redundant_sheet_removal)
+		document.finalize()
+	}
+}
+
+fn test_sheet_replacement_read_applies_insertions_before_removal() {
+	mut document, list, target := replacement_insertion_fixture()
+	defer { document.finalize() }
+	mut following := list.sheets[1]
+	following.insert_rule('.target {color:blue}', 0)!
+	assert document.element_needs_style_update(target)
+	mut invalidator := document.style_invalidator()
+	mut root := document.as_node()
+	invalidator.invalidate(mut root)
+	assert target.needs_style_update()
+	assert invalidator.pending_sheet == none
+}
+
+fn test_sheet_replacement_incomplete_sequence_keeps_insertions() {
+	mut document, mut list, target := replacement_insertion_fixture()
+	defer { document.finalize() }
+	mut following := list.sheets[1]
+	following.insert_rule('.other {color:blue}', 0)!
+	following.insert_rule('.target {color:blue}', 1)!
+	list.remove_sheet(list.sheets[0])
+	assert (document.style_invalidator().pending_sheet != none) == !(eager_sheet_insertions || retain_redundant_sheet_removal)
+	mut invalidator := document.style_invalidator()
+	mut root := document.as_node()
+	invalidator.invalidate(mut root)
+	assert target.needs_style_update()
+}
+
+fn test_sheet_replacement_preserves_removed_animation_invalidation() {
+	mut document, mut list, target := redundant_removal_fixture(['@keyframes fade {to {opacity:0}}' + '.other {color:red}'.repeat(31), ''])
+	defer { document.finalize() }
+	mut scope := css_style_scope_for_document(document)
+	scope.style_sheets = list
+	mut computed := computed_properties_with_initial_values()
+	value := parse_css_value_logic(.animation_name, 'fade') or { panic('missing animation name') }
+	computed.set_property(.animation_name, dom_style_value_from_value_logic(value), .no, .no)
+	mut abstract_element := dom.AbstractElement.new(target, none)
+	abstract_element.set_computed_properties(computed_properties_to_dom(computed))
+	mut following := list.sheets[1]
+	for i in 0 .. 31 {
+		following.insert_rule('.other {color:red}', u32(i))!
+	}
+	assert !target.needs_style_update()
+	list.remove_sheet(list.sheets[0])
+	assert target.needs_style_update()
+	assert document.style_invalidator().pending_sheet == none
+}
+
+fn test_aligned_replacement_requires_unique_longhands_and_equal_values() {
+	width := CSSStyleProperty{name: 'width'}
+	color := CSSStyleProperty{name: 'color'}
+	assert replacement_longhands_aligned([width, color], [width, color])
+	assert !replacement_longhands_aligned([width, color], [color, width])
+	assert !replacement_longhands_aligned([width], [])
+	for name in ['margin', 'WIDTH', 'unknown-property', 'width'] {
+		items := [width, CSSStyleProperty{name: name}]
+		assert !replacement_longhands_aligned(items, items)
+	}
+	for suffix in ['1px;--x:red', '2px;--x:red', '1px!important;--x:red', '1px;--x:blue'] {
+		document, list, _ := redundant_removal_fixture([
+			'.target {color:red;width:1px;--x:red}',
+			'.target {color:red;width:${suffix}}',
+		])
+		assert list.removal_has_equivalent_following_sheet(list.sheets[0]) == (suffix == '1px;--x:red'
+			&& !retain_redundant_sheet_removal), suffix
+		document.finalize()
+	}
+}

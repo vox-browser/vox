@@ -7,6 +7,7 @@ import sync
 
 const stylesheet_rule_cache_minimum_bytes = 16_384
 const stylesheet_rule_cache_evicted_source_limit = 512 * 1024
+const copy_large_rule_cache_entries = os.getenv('VOX_COPY_LARGE_RULE_CACHE_ENTRIES') != ''
 const disable_stylesheet_rule_cache = os.getenv('VOX_DISABLE_STYLESHEET_RULE_CACHE') != ''
 const stylesheet_rule_cache_diagnostics = os.getenv('VOX_STYLESHEET_RULE_CACHE_DIAGNOSTICS') != ''
 
@@ -134,7 +135,21 @@ fn stylesheet_declaration_nodes(declarations []Declaration) int {
 	return nodes
 }
 
+// Reserve an estimated two tokens per syntax node for the copy, including
+// component wrappers, decoded strings and allocator overhead. Functions alone
+// embed two tokens. This soft admission limit can decline a compact tree that
+// would fit. publish() still checks the actual arena capacity.
+const estimated_rule_node_bytes = 192
+
+fn stylesheet_rule_copy_over_budget(source_bytes int, nodes int, budget i64) bool {
+	$if prealloc {
+		return !copy_large_rule_cache_entries && i64(source_bytes) + i64(nodes) * estimated_rule_node_bytes > budget
+	}
+	return false
+}
+
 struct StylesheetRulePayload {
+	declined bool
 	input string
 	rules []Rule
 	nodes int
@@ -157,7 +172,12 @@ fn copy_stylesheet_rule_payload(input string, rules []Rule, nodes int) Styleshee
 // touching cache state. The owner adopts its storage after the handoff.
 fn prepare_stylesheet_rule_payload(input string, rules []Rule, max_nodes int) (StylesheetRulePayload, platform.DetachedThreadScratch) {
 	nodes := stylesheet_rule_tree_nodes(rules)
-	if nodes > max_nodes { return StylesheetRulePayload{}, platform.DetachedThreadScratch{} }
+	if nodes > max_nodes || stylesheet_rule_copy_over_budget(input.len, nodes, stylesheet_rule_cache_.max_retained_bytes) {
+		if stylesheet_rule_cache_diagnostics {
+			eprintln('Vox stylesheet rules: declined worker copy bytes=${input.len} nodes=${nodes}')
+		}
+		return StylesheetRulePayload{declined: true}, platform.DetachedThreadScratch{}
+	}
 	scratch := platform.begin_thread_scratch('stylesheet rule cache')
 	payload := copy_stylesheet_rule_payload(input, rules, nodes)
 	return payload, scratch.detach()
@@ -170,7 +190,9 @@ fn prepare_stylesheet_rule_payload(input string, rules []Rule, max_nodes int) (S
 fn (mut cache StylesheetRuleCache) store(input string, rules []Rule) u64 {
 	if !cache.eligible(input) { return 0 }
 	nodes := stylesheet_rule_tree_nodes(rules)
-	if nodes > cache.max_nodes { return 0 }
+	if nodes > cache.max_nodes || stylesheet_rule_copy_over_budget(input.len, nodes, cache.max_retained_bytes) {
+		return 0
+	}
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
 	// Another parser or a cooperative checkpoint may already have published.

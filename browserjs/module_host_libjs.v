@@ -5,6 +5,7 @@ import dom
 import fetch
 import html
 import libjs
+import os
 import platform
 import processmetrics
 
@@ -181,6 +182,39 @@ fn (mut host ModuleHost) parse_libjs_module(key string,code string,starting_line
 	return created
 }
 
+const sync_map_parse = os.getenv('VOX_LIBJS_SYNC_MAP_PARSE') == '1'
+const trace_map_parse = os.getenv('VOX_LIBJS_TRACE_MAP_PARSE') == '1'
+
+// A completed modulepreload already owns its decoded source. Only schedule
+// syntax when an import arrives, keeping its waiters together until delivery.
+// Small sources stay synchronous to avoid a run-loop round trip.
+fn (mut host ModuleHost) parse_mapped_libjs_module(operation &BrowserModuleOperation, script &html.Script) bool {
+	if sync_map_parse || operation.preload || !libjs_background_parse_available() { return false }
+	module_script := unsafe { &html.JavaScriptModuleScript(script) }
+	if module_script.kind != .javascript || module_script.source.len < 4096 { return false }
+	if operation.key in host.runtime.libjs_modules_ || operation.key in host.libjs_preparsing { return false }
+	if !host.needs_libjs_module_parse(operation.key, module_script.source) { return false }
+	if !host.queue_libjs_import_parse(operation, module_script.source, LibJSParseDelivery{mapped: script}) {
+		return false
+	}
+	if trace_map_parse { eprintln('VOX_MAP_PARSE bytes=${module_script.source.len}') }
+	return true
+}
+
+struct LibJSParseDelivery {
+	mapped ?&html.Script
+	response ?&fetch.Response
+	callback html.OnFetchScriptComplete = unsafe { nil }
+}
+
+fn (host &ModuleHost) needs_libjs_module_parse(key string, source string) bool {
+	if parsed := host.libjs_preparsed[key] {
+		if libjs_preparsed_matches(parsed, source) { return false }
+	}
+	return !host.runtime.has_cached_libjs_frontend(source, .module, libjs_module_parse_options)
+		&& !host.runtime.agent_vm.has_code_cache(source, .module, libjs_module_parse_options)
+}
+
 // Parse a fetched JavaScript module on a worker, then resume its fetch from an
 // ordinary networking task on this thread. Returns false when the module is
 // handled synchronously by the regular fetch completion.
@@ -197,22 +231,23 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 	scratch := platform.begin_thread_scratch('LibJS module source lookup')
 	defer { scratch.finish() }
 	source := html.decode_module_script_source(fetched.body) or { return false }
-	if parsed := host.libjs_preparsed[operation.key] {
-		if libjs_preparsed_matches(parsed, source) { return false }
-	}
-	if runtime.has_cached_libjs_frontend(source, .module, libjs_module_parse_options) { return false }
-	// The compiled-code cache replaces the parse (libjs_frontend_cache.v).
-	if runtime.agent_vm.has_code_cache(source, .module, libjs_module_parse_options) { return false }
+	if !host.needs_libjs_module_parse(operation.key, source) { return false }
 	scratch.leave()
+	return host.queue_libjs_import_parse(operation, source, LibJSParseDelivery{
+		response: fetched.response
+		callback: callback
+	})
+}
+
+fn (mut host ModuleHost) queue_libjs_import_parse(operation &BrowserModuleOperation, source string, delivery LibJSParseDelivery) bool {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	owner := voidptr(host)
 	op := voidptr(operation)
 	key := operation.key.clone()
-	response := fetched.response
 	// Called once on this thread's run loop; it releases itself afterwards. The
 	// runtime does not own it, because a worker may still hold it at close.
-	done := fn [owner, op, key, response, callback] (parsed &libjs.ParsedSource) {
+	done := fn [owner, op, key, delivery] (parsed &libjs.ParsedSource) {
 		mut host := unsafe { &ModuleHost(owner) }
 		if host.closed {
 			parsed.release_syntax()
@@ -220,7 +255,7 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 		}
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		html.queue_a_task(.networking, host.settings.responsible_event_loop(), host.settings.responsible_document(), fn [owner, op, key, parsed, response, callback] () {
+		html.queue_a_task(.networking, host.settings.responsible_event_loop(), host.settings.responsible_document(), fn [owner, op, key, parsed, delivery] () {
 			mut host := unsafe { &ModuleHost(owner) }
 			if host.closed {
 				parsed.release_syntax()
@@ -230,12 +265,16 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 			defer { platform.leave_persistent(persistent) }
 			mut operation := unsafe { &BrowserModuleOperation(op) }
 			host.keep_libjs_preparsed(key, parsed)
+			if mapped := delivery.mapped {
+				host.consume_libjs_script(operation, mapped)
+				return
+			}
 			// The worker keeps the original decoded text, even when its
 			// syntax diagnostics require another parse on this thread.
 			host.complete_module_fetch(operation, html.FetchedModuleResponse{
-				response: response
+				response: delivery.response or { panic('Missing module response') }
 				decoded_source: parsed.source_text
-			}, callback)
+			}, delivery.callback)
 		})
 	}
 	// The worker can outlive the temporary decoder and the fetch callback.

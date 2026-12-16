@@ -84,10 +84,16 @@ fn run_flex_formatting_context_with_mode(mut state LayoutState, container &Node,
 	if pool.flex_measurement_rejections_[node_key] {
 		return run_uncached_flex_formatting_context_with_mode(mut state, container, mut used, mode, space)
 	}
+	// Final layout only consumes measurements. With no entry it can skip
+	// walking the containing blocks and allocating the external bases.
+	mut previous := pool.flex_measurements_[node_key] or { []&FlexMeasurementLayout{} }
+	if committed && previous.len == 0 && !eager_measurement_keys {
+		if trace_measurement_key_skips { eprintln('Vox skipped measurement key: flex') }
+		return run_uncached_flex_formatting_context_with_mode(mut state, container, mut used, mode, space)
+	}
 	key := flex_measurement_question(state, container, used, space)
 	font_generation := css.css_style_computer_for(container.document()).font_computer().environment_generation()
 	style_environment := container.document().style_environment_version()
-	mut previous := pool.flex_measurements_[node_key] or { []&FlexMeasurementLayout{} }
 	for cache_index, cached in previous {
 		keys_match := cached.key == key || (committed && cached.external_heights_independent
 			&& committed_flex_measurement_keys_match(&cached.key, &key))
@@ -161,10 +167,7 @@ fn run_flex_formatting_context_with_mode(mut state LayoutState, container &Node,
 	absolute_measurement := eligible && measurement_inputs_have_ordinary_absolute_descendants(inputs)
 	if opacity_measurement && !pool.admit_opacity_measurement(node_key) { eligible = false }
 	if absolute_measurement && !pool.admit_absolute_measurement(node_key) { eligible = false }
-	mut owned_inputs := []RetainedInlineInput{cap: inputs.len}
-	if eligible {
-		for input in inputs { owned_inputs << own_image_measurement_input(input) }
-	}
+	owned_inputs := own_measurement_inputs(mut inputs, eligible)
 	retained_inputs.finish()
 	result := run_uncached_flex_formatting_context_with_mode(mut state, container, mut used, mode, space)
 	// Normal flex publishes descendant geometry and the result. Never retain a

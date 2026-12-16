@@ -82,3 +82,28 @@ fn test_single_px_box_model_lengths_match_the_general_resolution() {
 		}
 	}
 }
+
+fn test_single_px_calc_edges_follow_rounding_and_percentage_changes() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut style := computed_properties_with_initial_values()
+	style.subject_element_ = document.create_element('div')!
+	values := resolve_computed_values(style)
+	mut mutable := unsafe { &MutableComputedValues(style) }
+	parsed := parse_css_value_logic(.margin_left, 'calc(-7.01562499px)') or { panic('calc') }
+	calc := LengthPercentageOrAuto.from_length_percentage(LengthPercentage.from_calculated(parsed as CalculatedStyleValue))
+	zero := LengthPercentageOrAuto.from_length(Length.make_px(0))
+	for percentage in [false, true] {
+		right := if percentage { LengthPercentageOrAuto.from_percentage(Percentage.new(25)) } else { zero }
+		mutable.set_margin(LengthBox.with_values(zero, right, zero, calc))
+		for width in [f64(200), 400, 400] {
+			edges := values.resolved_box_model_edges(width)
+			assert edges == values.uncached_resolved_box_model_edges(width)
+			assert edges.margin_left.to_double() < 0
+			assert values.length_percentage_to_px(.margin_left, width)? == edges.margin_left.to_double()
+			if percentage { assert edges.margin_right == CSSPixels.new(int(width / 4)) }
+		}
+		document.set_font_rendering_policy(.chromium)
+		assert values.resolved_box_model_edges(400) == values.uncached_resolved_box_model_edges(400)
+	}
+}

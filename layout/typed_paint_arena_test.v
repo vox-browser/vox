@@ -165,3 +165,40 @@ fn test_paint_projection_retains_only_final_slots_after_traversal_workspace_expi
 	}
 	arena.release()
 }
+
+fn test_paint_plan_flattens_wrappers_before_next_sibling_and_reuses_empty_stack() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut root := &Node{ document_: document, anonymous_: true, is_box_: true }
+	mut first := &Node{ document_: document, anonymous_: true, is_box_: true }
+	mut wrapper := &Node{ document_: document, is_inline_node_: true }
+	mut nested := &Node{ document_: document }
+	a := &Node{ document_: document, anonymous_: true, is_box_: true }
+	b := &Node{ document_: document, anonymous_: true, is_box_: true }
+	last := &Node{ document_: document, anonymous_: true, is_box_: true }
+	leaf := &Node{ document_: document, anonymous_: true, is_box_: true }
+	first.append_child(leaf)
+	nested.append_child(a)
+	wrapper.append_child(nested)
+	wrapper.append_child(b)
+	root.append_child(first)
+	root.append_child(wrapper)
+	root.append_child(last)
+	plan := typed_paint_arena_plan(root, LayoutState.new())
+	assert plan.len == 6
+	assert plan[0].first_child == 1 && plan[0].child_count == 4
+	assert plan[1].first_child == 5 && plan[1].child_count == 1
+	for index, expected in [first, a, b, last, leaf] {
+		assert voidptr(plan[index + 1].node) == voidptr(expected)
+		assert plan[index + 1].parent == if index == 4 { 1 } else { 0 }
+	}
+}
+
+fn test_paint_reference_compares_independently_allocated_svg_hit_data_by_value() {
+	a := &SVGPathHitData{ has_fill: true }
+	b := &SVGPathHitData{ has_fill: true }
+	stroked := &SVGPathHitData{ has_fill: true, has_stroke: true }
+	assert voidptr(a) != voidptr(b)
+	assert retained_paint_payload_equal(a, b)
+	assert !retained_paint_payload_equal(a, stroked)
+}

@@ -2,6 +2,11 @@
 module libjs
 
 import math
+import os
+
+const json_direct_ascii = os.getenv('VOX_LIBJS_JSON_DIRECT_ASCII') != '0'
+const trace_json_ascii = os.getenv('VOX_LIBJS_TRACE_JSON_ASCII') == '1'
+
 
 // Runtime/JSONObject.cpp::stringify_impl and SerializeJSONProperty. A local
 // UTF-16 builder preserves lone surrogates and checks every output growth.
@@ -89,7 +94,24 @@ fn (mut state JSONStringifyState) append(mut vm VM, units []u16) ! {
 }
 
 fn (mut state JSONStringifyState) ascii(mut vm VM, text string) ! {
-	state.append(mut vm, utf16_string(text).as_slice())!
+	// Only JSON syntax, short escapes and formatted numbers reach this
+	// helper. Property names, string contents and indentation stay UTF-16.
+	if !json_direct_ascii {
+		state.append(mut vm, utf16_string(text).as_slice())!
+		return
+	}
+	start := state.output.len
+	checked_js_string_length_sum(mut vm, uint(start), uint(text.len), .string_size_must_not_overflow)!
+	if trace_json_ascii { eprintln('VOX_JSON_ASCII direct') }
+	if text.len == 1 {
+		state.output << u16(text[0])
+		return
+	}
+	// Reserve the checked range once and initialize every new unit.
+	unsafe { state.output.grow_len(text.len) }
+	for index, byte in text {
+		state.output[start + index] = u16(byte)
+	}
 }
 
 fn (mut state JSONStringifyState) indent(mut vm VM, depth int) ! {

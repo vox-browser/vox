@@ -70,3 +70,29 @@ fn test_retained_inline_paint_preserves_old_transport_arrays_after_a_rebase() {
 	assert old.dump() == old_dump
 	retained_inline_paint_check(document, 'text')
 }
+
+fn test_inline_projection_distinguishes_empty_containers_plain_lines_and_nested_pieces() {
+	mut document := html.parse_document('<!doctype html><div id="empty"></div><p id="plain" style="width:65px">plain words wrap</p><p id="nested"><span style="background:red"><b>nested</b></span></p>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	root := layout_document_typed_in_viewport(document, 400, 300)
+	for id in ['empty', 'plain', 'nested'] {
+		element := document.get_element_by_id(id) or { panic('missing element') }
+		box := root.find_box(i64(element.as_node().unique_id())) or { panic('missing box') }
+		lines := box.lines
+		if id == 'empty' {
+			assert lines.len == 0
+		} else if id == 'plain' {
+			assert lines.len > 1
+			for line in lines {
+				assert line.fragments.len > 0
+				assert line.box_decorations.len == 0
+				assert line.inline_hit_regions.len == 0
+			}
+		} else {
+			assert lines.len == 1
+			assert lines[0].box_decorations.len > 0
+			assert lines[0].inline_hit_regions.len > 0
+		}
+	}
+}

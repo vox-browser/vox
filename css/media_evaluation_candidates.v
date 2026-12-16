@@ -6,8 +6,15 @@ import os
 import platform
 import sync.stdatomic
 
+// Opt in for experiments. Fewer CSSOM instructions did not translate into
+// lower launch-to-capture counts on the BBC replay.
+const incremental_media_insert = os.getenv('VOX_INCREMENTAL_MEDIA_INSERT') == '1'
 const disable_media_rule_candidates = os.getenv('VOX_DISABLE_MEDIA_RULE_CANDIDATES') != ''
 const media_rule_candidate_diagnostics = os.getenv('VOX_MEDIA_RULE_CANDIDATE_DIAGNOSTICS') != ''
+const full_media_snapshot = os.getenv('VOX_FULL_MEDIA_SNAPSHOT') == '1'
+const trace_media_snapshot = os.getenv('VOX_TRACE_MEDIA_SNAPSHOT') == '1'
+const media_environment_per_sheet = os.getenv('VOX_MEDIA_ENVIRONMENT_PER_SHEET') == '1'
+const trace_media_environment_reuse = os.getenv('VOX_TRACE_MEDIA_ENVIRONMENT_REUSE') == '1'
 const disable_media_evaluation_memo = os.getenv('VOX_DISABLE_MEDIA_EVALUATION_MEMO') != ''
 
 __global media_rule_structure_generation u64 = 1
@@ -47,24 +54,96 @@ fn media_evaluation_environment(document &dom.Document) MediaEvaluationEnvironme
 	}
 }
 
+// Local to one uninterrupted walk of a single document or shadow scope.
+// A memo hit cannot run author code. On a miss discard the snapshot before
+// evaluating rules, since evaluation can trigger callbacks.
+struct MediaEvaluationBatch {
+mut:
+	environment MediaEvaluationEnvironment
+	valid       bool
+}
+
+fn (sheet &CSSStyleSheet) media_memo_matches(document &dom.Document, generation u64,
+	environment MediaEvaluationEnvironment) bool {
+	return sheet.media_memo_document_ == voidptr(document) && sheet.media_memo_generation_ == generation
+		&& sheet.media_memo_environment_ == environment
+}
+
+struct PendingMediaSheets {
+	document    &dom.Document
+	generation  u64
+	environment MediaEvaluationEnvironment
+mut:
+	sheets []&CSSStyleSheet
+}
+
+// Reading a memo cannot run callbacks. Once a sheet needs evaluation,
+// snapshot it and every later sheet, even those currently up to date.
+// Evaluating that first sheet can change the environment or the sheet list.
+fn collect_pending_media_sheet(context voidptr, sheet &CSSStyleSheet) {
+	mut pending := unsafe { &PendingMediaSheets(context) }
+	if pending.sheets.len == 0 && sheet.media_memo_matches(pending.document,
+		pending.generation, pending.environment) {
+		return
+	}
+	pending.sheets << sheet
+}
+
+fn (scope &StyleScope) pending_media_sheets(document &dom.Document) []&CSSStyleSheet {
+	if full_media_snapshot || disable_media_evaluation_memo || media_environment_per_sheet
+		|| trace_media_environment_reuse {
+		return scope.stylesheets_for_cascade_origin(.author)
+	}
+	mut pending := PendingMediaSheets{
+		document: document
+		generation: stdatomic.load_u64(&media_rule_structure_generation)
+		environment: media_evaluation_environment(document)
+	}
+	scope.for_each_active_css_style_sheet_with_context(voidptr(&pending), collect_pending_media_sheet)
+	if pending.generation != stdatomic.load_u64(&media_rule_structure_generation) {
+		return scope.stylesheets_for_cascade_origin(.author)
+	}
+	if trace_media_snapshot && pending.sheets.len == 0 {
+		eprintln('Vox media snapshot empty')
+	}
+	return pending.sheets
+}
+
+fn evaluate_sheet_media_queries(sheets []&CSSStyleSheet, document &dom.Document) bool {
+	mut batch := MediaEvaluationBatch{}
+	mut changed := false
+	for sheet in sheets {
+		mut current := unsafe { &CSSStyleSheet(sheet) }
+		if current.evaluate_media_queries_in_batch(document, mut batch) {
+			changed = true
+		}
+	}
+	return changed
+}
+
 // Style updates evaluate every sheet's media queries (Ladybird instead waits for
 // a media-environment change). With the same document, environment and rule
 // structure, a repeated evaluation reproduces the same match states and reports
 // no change, so it is skipped. Structural edits, including MediaList changes and
 // loaded @import sheets, advance the shared generation.
-fn (mut sheet CSSStyleSheet) media_evaluation_is_current(document &dom.Document) bool {
+fn (mut sheet CSSStyleSheet) media_evaluation_is_current(document &dom.Document, mut batch MediaEvaluationBatch) bool {
 	if disable_media_evaluation_memo { return false }
 	generation := stdatomic.load_u64(&media_rule_structure_generation)
-	environment := media_evaluation_environment(document)
-	if sheet.media_memo_document_ == voidptr(document) && sheet.media_memo_generation_ == generation
-		&& sheet.media_memo_environment_ == environment {
+	if !batch.valid || media_environment_per_sheet {
+		batch.environment = media_evaluation_environment(document)
+	} else if trace_media_environment_reuse {
+		eprintln('Vox media environment reused')
+	}
+	if sheet.media_memo_matches(document, generation, batch.environment) {
+		batch.valid = true
 		return true
 	}
 	// The memo is written before evaluation: rules evaluated below cannot change
 	// the generation, while a callback that does so expires it again.
 	sheet.media_memo_document_ = voidptr(document)
 	sheet.media_memo_generation_ = generation
-	sheet.media_memo_environment_ = environment
+	sheet.media_memo_environment_ = batch.environment
+	batch.valid = false
 	return false
 }
 
@@ -135,4 +214,36 @@ fn (mut rule_list CSSRuleList) media_evaluation_candidates() []&CSSRule {
 		eprintln('Vox media candidates: total=${rule_list.rules.len} kept=${kept} pruned=${rule_list.rules.len - kept}')
 	}
 	return rule_list.media_evaluation_candidates_
+}
+
+// A successful top-level insert advances the structural generation exactly once.
+// Only the sheet's match memo can be extended. Candidate lists still rebuild on
+// the next full traversal, including after a viewport or MediaList change.
+fn (mut sheet CSSStyleSheet) extend_media_memo_for_insert(rule &CSSRule) bool {
+	if !incremental_media_insert || disable_media_evaluation_memo
+		|| sheet.media_memo_document_ == unsafe { nil } || sheet.base.media.length() != 0
+		|| !(sheet.did_match or { false }) {
+		return false
+	}
+	generation := stdatomic.load_u64(&media_rule_structure_generation)
+	if generation != sheet.media_memo_generation_ + 1 { return false }
+	if rule.type_ == .style {
+		// Ordinary selectors have no conditions. Nested rules need a full visit.
+		if children := rule.rules {
+			if children.rules.len != 0 { return false }
+		}
+	} else {
+		document := sheet.owning_document() or { return false }
+		if voidptr(document) != sheet.media_memo_document_
+			|| media_evaluation_environment(document) != sheet.media_memo_environment_ {
+			return false
+		}
+		mut inserted := [rule]
+		if evaluate_media_candidates(mut inserted, document) { return false }
+		if style_work_diagnostics {
+			eprintln('VOX_MEDIA_INSERT incremental rules=${sheet.rules.rules.len}')
+		}
+	}
+	sheet.media_memo_generation_ = generation
+	return true
 }

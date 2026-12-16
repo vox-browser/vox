@@ -69,7 +69,7 @@ fn inline_piece_decoration_fragment(piece InlineBoxPiece, container_position css
 	padding := BoxEdges{used.padding_top.to_double(), high_padding, used.padding_bottom.to_double(), low_padding}
 	border_width := piece.border_box_rect.width.to_double()
 	border_height := piece.border_box_rect.height.to_double()
-	border_colors := computed_border_colors(computed)
+	border_colors, border_styles := computed_border_paint(computed)
 	radii := paintable_box_border_radii_data(computed, piece.border_box_rect.width,
 		piece.border_box_rect.height)
 	shadows := computed_box_shadows(node, computed)
@@ -99,7 +99,7 @@ fn inline_piece_decoration_fragment(piece InlineBoxPiece, container_position css
 		padding: padding
 		border_color: border_colors.top
 		border_colors: border_colors
-		border_styles: computed_border_styles(computed)
+		border_styles: border_styles
 		border_radius: radii.top_left.x
 		border_radii: radii
 		outline_width: outline_width

@@ -56,3 +56,51 @@ fn test_committed_values_lookup_does_not_advance_the_allocation_cursor() {
 	}
 	assert workspace.usage().used == before
 }
+
+fn test_restore_carries_records_from_matching_previous_slot_after_reindex() {
+	mut previous := LayoutState.new()
+	mut state := LayoutState.new()
+	state.pass_serial_ = 12
+	styled := &NodeWithStyle{
+		Node: Node{has_style_: true}
+		layout_index_: 3
+		previous_layout_index_: 19
+	}
+	node := unsafe { &Node(styled) }
+	mut conflict := previous.used_values_store.allocate(3)
+	conflict.node_ = &NodeWithStyle{}
+	mut source := previous.used_values_store.allocate(19)
+	source.node_ = styled
+	previous.first_relayout_records_[19] = RelayoutRecord{node: node, serial: 7}
+	restore_committed_layout_node(mut state, previous, node)
+	first := state.first_relayout_records_[3] or { panic('missing first record') }
+	assert first.serial == 12
+	assert state.relayout_records_.len == 0
+	assert 19 !in state.first_relayout_records_
+	previous.first_relayout_records_.clear()
+	previous.relayout_records_[19] = RelayoutRecord{node: node, serial: 7}
+	previous.text_control_layouts_[19] = TextControlInnerLayout{}
+	restore_committed_layout_node(mut state, previous, node)
+	current := state.relayout_records_[3] or { panic('missing current record') }
+	assert current.serial == 12
+	assert 3 in state.text_control_layouts_
+}
+
+fn test_restore_keeps_inline_cache_without_pass_records() {
+	mut previous := LayoutState.new()
+	mut state := LayoutState.new()
+	styled := &NodeWithStyle{
+		Node: Node{has_style_: true}
+		layout_index_: 4
+	}
+	node := unsafe { &Node(styled) }
+	mut source := previous.used_values_store.allocate(4)
+	source.node_ = styled
+	key := u64(voidptr(node))
+	cache := &RetainedInlineLayout{}
+	previous.inline_layouts_[key] = cache
+	restore_committed_layout_node(mut state, previous, node)
+	restored := state.inline_layouts_[key] or { panic('missing inline cache') }
+	assert voidptr(restored) == voidptr(cache)
+	assert state.relayout_records_.len == 0
+}

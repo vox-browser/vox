@@ -2,10 +2,12 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+@[has_globals]
 module layout
 
 import dom
 import css
+import os
 import platform
 
 // Translation of Ladybird's Layout::Node (Layout/Node.h) — the base of the layout tree. In C++ Node is
@@ -91,6 +93,7 @@ mut:
 	table_fixup_skip_ bool
 	tree_order_       &LayoutTreeOrder = unsafe { nil }
 	tree_order_owner_ voidptr
+	tree_order_generation_ u64
 	tree_order_start_ u32
 	tree_order_end_   u32
 }
@@ -295,7 +298,11 @@ pub fn (mut n Node) set_needs_layout_update(value bool) {
 		n.needs_layout_update_ = false
 		return
 	}
-	note_layout_invalidation_origin(n)
+	n.mark_layout_dirty(.direct)
+}
+
+fn (mut n Node) mark_layout_dirty(kind LayoutOriginKind) {
+	note_layout_invalidation_origin(n, kind)
 	if n.needs_layout_update_ {
 		return
 	}
@@ -504,13 +511,34 @@ pub fn (n &Node) is_replaced_element() bool {
 	return dom_node.is_html_input_element()
 }
 
+const retain_atomic_inline_display = os.getenv('VOX_RETAIN_ATOMIC_INLINE_DISPLAY') == '1'
+const trace_atomic_inline = os.getenv('VOX_TRACE_ATOMIC_INLINE') == '1'
+__global atomic_inline_flow_checks u64
+
 pub fn (n &Node) is_atomic_inline() bool {
 	if n.is_replaced_element() || n.is_list_item_marker_box() {
 		return true
 	}
-	display := n.display()
-	return display.is_inline_outside()
-		&& (!display.is_flow_inside() || n.forms_containing_block_for_children())
+	if retain_atomic_inline_display {
+		display := n.display()
+		return display.is_inline_outside()
+			&& (!display.is_flow_inside() || n.forms_containing_block_for_children())
+	}
+	// Unstyled nodes always have inline flow display. For styled nodes,
+	// resolve display once before testing the remaining containing-block case.
+	if n.has_style_ {
+		display := n.display()
+		if !display.is_inline_outside() { return false }
+		if !display.is_flow_inside() { return true }
+	}
+	if trace_atomic_inline {
+		atomic_inline_flow_checks++
+		if atomic_inline_flow_checks % 65536 == 1 {
+			eprintln('VOX_ATOMIC_INLINE count=${atomic_inline_flow_checks}')
+		}
+	}
+	// Inline flow excludes flex and grid, and replaced boxes returned above.
+	return n.is_block_container() && !n.is_fragmented_inline()
 }
 
 pub fn (n &Node) is_fragmented_inline() bool {
@@ -724,13 +752,36 @@ pub fn (n &Node) has_inline_size_containment() bool {
 		|| computed.container_type().is_inline_size_container
 }
 
-pub fn (n &Node) has_layout_containment() bool {
+const separate_containment_checks = os.getenv('VOX_SEPARATE_CONTAINMENT_CHECKS') == '1'
+const trace_containment_checks = os.getenv('VOX_TRACE_CONTAINMENT_CHECKS') == '1'
+
+fn (n &Node) allows_layout_or_paint_containment() bool {
 	display := n.display()
 	if display.is_internal_table() && !display.is_table_cell() {
 		return false
 	}
-	// Non-atomic inline boxes cannot establish layout containment.
-	if display.is_inline_outside() && !n.is_atomic_inline() {
+	return !display.is_inline_outside() || n.is_atomic_inline()
+}
+
+// Stacking and positioning need either kind. Test the computed style once
+// before asking whether the box (particularly an inline) is eligible.
+fn (n &Node) has_layout_or_paint_containment(computed &css.ComputedValues) bool {
+	if separate_containment_checks {
+		return n.has_layout_containment() || n.has_paint_containment()
+	}
+	contain := computed.contain()
+	if !contain.layout_containment && !contain.paint_containment
+		&& computed.content_visibility() !in [.auto_, .hidden] {
+		if trace_containment_checks {
+			eprintln('Vox containment absent')
+		}
+		return false
+	}
+	return n.allows_layout_or_paint_containment()
+}
+
+pub fn (n &Node) has_layout_containment() bool {
+	if !n.allows_layout_or_paint_containment() {
 		return false
 	}
 	computed := n.computed_values()
@@ -745,12 +796,7 @@ pub fn (n &Node) has_style_containment() bool {
 }
 
 pub fn (n &Node) has_paint_containment() bool {
-	display := n.display()
-	if display.is_internal_table() && !display.is_table_cell() {
-		return false
-	}
-	// Non-atomic inline boxes cannot establish paint containment.
-	if display.is_inline_outside() && !n.is_atomic_inline() {
+	if !n.allows_layout_or_paint_containment() {
 		return false
 	}
 	computed := n.computed_values()
@@ -843,6 +889,9 @@ fn (n &Node) is_root_element() bool {
 	return element.is_html_element() && element.local_name() == 'html'
 }
 
+const retain_positioning_checks = os.getenv('VOX_RETAIN_POSITIONING_CHECKS') == '1'
+const trace_positioning_checks = os.getenv('VOX_TRACE_POSITIONING_CHECKS') == '1'
+
 // https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_positioned_layout/Stacking_context
 pub fn (n &Node) establishes_stacking_context() bool {
 	if !n.has_style() || n.is_svg_box() {
@@ -861,6 +910,14 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	}
 	if position == .fixed || position == .sticky || will_change.has_property(.position) {
 		return true
+	}
+	// A z-index can also apply via a flex or grid parent. Keep that check
+	// and all non-default positioning effects on the general path.
+	if !retain_positioning_checks && !has_z_index && computed.has_initial_positioning_effects() {
+		if trace_positioning_checks { eprintln('Vox initial positioning effects: stacking') }
+		return n.is_svg_foreign_object_box() || computed.isolation() == .isolate
+			|| computed.mix_blend_mode() != .normal || computed.view_transition_name() != none
+			|| computed.opacity() < 1.0
 	}
 	if (computed.transformations().len > 0
 		|| will_change.has_property(.transform)
@@ -889,7 +946,7 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	if computed.isolation() == .isolate || will_change.has_property(.isolation) {
 		return true
 	}
-	if n.has_layout_containment() || n.has_paint_containment() || will_change.has_property(.contain) {
+	if n.has_layout_or_paint_containment(computed) || will_change.has_property(.contain) {
 		return true
 	}
 	if computed.mix_blend_mode() != .normal || will_change.has_property(.mix_blend_mode) {
@@ -921,39 +978,7 @@ pub fn (n &Node) computed_values_establish_absolute_positioning_containing_block
 	if computed.position() != .static_ || will_change.has_property(.position) {
 		return true
 	}
-	if (computed.transformations().len > 0
-		|| will_change.has_property(.transform)
-		|| computed.translate() != none || will_change.has_property(.translate)
-		|| computed.rotate() != none || will_change.has_property(.rotate)
-		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
-		return true
-	}
-	if (computed.perspective() != none || will_change.has_property(.perspective))
-		&& n.is_transformable() {
-		return true
-	}
-	if (computed.filter().has_filters() || will_change.has_property(.filter))
-		&& !n.is_root_element() {
-		return true
-	}
-	if (computed.backdrop_filter().has_filters()
-		|| will_change.has_property(.backdrop_filter)) && !n.is_root_element() {
-		return true
-	}
-	if n.has_layout_containment() || n.has_paint_containment()
-		|| will_change.has_property(.contain) {
-		return true
-	}
-	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
-		&& n.is_transformable() {
-		return true
-	}
-	if (computed.backface_visibility() == .hidden
-		|| will_change.has_property(.backface_visibility)) && n.is_transformable()
-		&& n.participates_in_a_3d_rendering_context() {
-		return true
-	}
-	return false
+	return n.positioning_effects_establish_containing_block(computed, will_change)
 }
 
 pub fn (n &Node) establishes_an_absolute_positioning_containing_block() bool {
@@ -980,6 +1005,14 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 	}
 	computed := n.computed_values()
 	will_change := computed.will_change()
+	return n.positioning_effects_establish_containing_block(computed, will_change)
+}
+
+fn (n &Node) positioning_effects_establish_containing_block(computed &css.ComputedValues, will_change css.WillChange) bool {
+	if !retain_positioning_checks && computed.has_initial_positioning_effects() {
+		if trace_positioning_checks { eprintln('Vox initial positioning effects: containing block') }
+		return false
+	}
 	if (computed.transformations().len > 0
 		|| will_change.has_property(.transform)
 		|| computed.translate() != none || will_change.has_property(.translate)
@@ -999,7 +1032,7 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 		|| will_change.has_property(.backdrop_filter)) && !n.is_root_element() {
 		return true
 	}
-	if n.has_layout_containment() || n.has_paint_containment()
+	if n.has_layout_or_paint_containment(computed)
 		|| will_change.has_property(.contain) {
 		return true
 	}
@@ -1549,6 +1582,7 @@ fn assign_layout_indexes_in_subtree(node &Node, starting_index u32, mut order La
 	mut mutable_node := unsafe { &Node(node) }
 	mutable_node.tree_order_ = &order
 	mutable_node.tree_order_owner_ = voidptr(node)
+	mutable_node.tree_order_generation_ = order.generation
 	mutable_node.tree_order_start_ = order.next_index
 	order.next_index++
 	mut next_index := starting_index
@@ -2286,6 +2320,7 @@ pub mut:
 	text_for_rendering_           string
 	text_for_rendering_valid_     bool
 	rendered_text_is_ascii_       bool
+	dom_text_matches_rendering_   bool
 	rendered_utf16_length_        int
 	font_for_rendering_           ?&platform.Font
 	line_segmenter_               &dom.Segmenter = unsafe { nil }
@@ -2434,6 +2469,7 @@ pub fn (mut n TextNode) invalidate_text_for_rendering() {
 	n.text_for_rendering_cache_key_ = none
 	n.text_for_rendering_ = ''
 	n.rendered_text_is_ascii_ = false
+	n.dom_text_matches_rendering_ = false
 	n.rendered_utf16_length_ = 0
 	n.cached_inline_bidi_processing_ = none
 	n.rendered_text_edits_.clear()

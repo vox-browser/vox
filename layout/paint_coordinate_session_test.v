@@ -114,3 +114,34 @@ fn test_coordinate_tables_expire_without_retaining_temporary_storage_or_caller_p
 	}
 	arena.release()
 }
+
+fn test_svg_ancestor_cache_follows_layout_parents_and_expires_with_projection() {
+	nodes, values, state := coordinate_session_test_chain(4)
+	mut root := unsafe { &Node(nodes[0]) }
+	mut viewport := unsafe { &Node(nodes[1]) }
+	mut inner := unsafe { &Node(nodes[2]) }
+	leaf := unsafe { &Node(nodes[3]) }
+	root.append_child(viewport)
+	viewport.append_child(inner)
+	inner.append_child(leaf)
+	// The leaf skips both intermediate ancestors for positioning.
+	mut last := values[3]
+	last.set_containing_block_used_values(values[0])
+	first := begin_paint_coordinate_session(state)
+	_ = layout_offset_in_svg_user_space(inner, state, values[2])
+	assert layout_offset_in_svg_user_space(leaf, state, last) == css.CSSPixelPoint.from_values(2.5, -5)
+	if !retain_svg_ancestor_walks {
+		assert state.paint_coordinates_.entries[3].no_svg_ancestor_for == voidptr(leaf)
+	}
+	first.finish()
+	viewport.is_svg_svg_box_ = true
+	second := begin_paint_coordinate_session(state)
+	_ = layout_offset_in_svg_user_space(viewport, state, values[1])
+	assert layout_offset_in_svg_user_space(leaf, state, last) == css.CSSPixelPoint.from_values(0, 0)
+	assert state.paint_coordinates_.entries[3].no_svg_ancestor_for == unsafe { nil }
+	second.finish()
+	inner.is_svg_svg_box_ = true
+	third := begin_paint_coordinate_session(state)
+	assert layout_offset_in_svg_user_space(leaf, state, last) == css.CSSPixelPoint.from_values(-1.25, 2.5)
+	third.finish()
+}

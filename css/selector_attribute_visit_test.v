@@ -137,3 +137,24 @@ fn test_direct_attribute_namespace_names_remain_case_sensitive_and_missing_lists
 	assert direct_attribute_fixture_matches('[*|Key=value]', element, sheet)
 	assert !direct_attribute_fixture_matches('[*|key=value]', element, sheet)
 }
+
+fn test_attribute_value_case_after_name_lookup_matches_eager_case_during_mutation() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	document.set_document_type(.html)
+	for namespace in [dom.namespace_html_uri, 'http://www.w3.org/2000/svg'] {
+		mut element := document.create_element_ns(namespace, 'a')!
+		for expression in ['[type]', '[|type]', '[TYPE]', '[type=""]', '[type=text]',
+			'[|type=text]', '[type=text s]', '[TYPE=text i]', '[type^=te]', '[type~=text i]'] {
+			selector := direct_attribute_fixture_selector(expression)
+			for value in ['', 'T', 'Text', 'text', 'TEXT plain', '雪'] {
+				assert !matches_attribute(selector, none, element)
+				element.set_attribute_value('type', value)
+				expected := matches_attribute_in_namespace(selector, none, element,
+					selector_attribute_case_sensitivity(selector, element))
+				assert matches_attribute(selector, none, element) == expected, expression
+				element.remove_attribute('type')
+			}
+		}
+	}
+}

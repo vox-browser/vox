@@ -64,6 +64,30 @@ fn measurement_image_input(node &Node) ?MeasurementImageInput {
 	}
 }
 
+const copy_measurement_inputs = os.getenv('VOX_COPY_MEASUREMENT_INPUTS') == '1'
+const trace_measurement_inputs = os.getenv('VOX_TRACE_MEASUREMENT_INPUTS') == '1'
+
+// Both collectors build this private vector inside enter_measurement_cache.
+// Only the borrowed text and image data need to be copied before layout
+// resumes. The caller hands off the vector and never appends to it again.
+fn own_measurement_inputs(mut inputs []RetainedInlineInput, eligible bool) []RetainedInlineInput {
+	if copy_measurement_inputs {
+		mut owned := []RetainedInlineInput{cap: inputs.len}
+		if eligible {
+			for input in inputs { owned << own_image_measurement_input(input) }
+		}
+		return owned
+	}
+	if trace_measurement_inputs {
+		eprintln('Vox measurement inputs: eligible=${eligible} count=${inputs.len} bytes=${inputs.len * int(sizeof(RetainedInlineInput))}')
+	}
+	if !eligible { return []RetainedInlineInput{} }
+	for i in 0 .. inputs.len {
+		inputs[i] = own_image_measurement_input(inputs[i])
+	}
+	return inputs
+}
+
 fn own_image_measurement_input(input RetainedInlineInput) RetainedInlineInput {
 	return RetainedInlineInput{
 		...input

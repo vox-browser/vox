@@ -88,8 +88,34 @@ static unsigned rows_match_materialized(size_t row_bytes, size_t height, size_t 
     return 1;
 }
 
+static void test_opaque_literals_near_output_limit()
+{
+    using namespace vox_snapshot_pixel_runs;
+    // Flat background followed by varied opaque pixels. The same byte
+    // budget must still apply when the fixed block would have overflowed.
+    std::vector<uint8_t> input(4 * 1024 * 1024, 255), output(input.size());
+    uint32_t state = 0x10203040;
+    for (size_t i = 0; i < input.size() * 22 / 100; i += 4) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        for (unsigned j = 0; j < 3; ++j) input[i + j] = uint8_t(state >> (8 * j));
+    }
+    setenv("VOX_FIXED_PIXEL_CODES", "1", 1);
+    assert(!compress(input.data(), input.size(), output.data(), output.size()));
+    unsetenv("VOX_FIXED_PIXEL_CODES");
+    size_t written = compress(input.data(), input.size(), output.data(), output.size());
+    assert(written && written <= output_limit(input.size(), output.size()));
+    assert((output[2] & 7) == 5);
+    std::vector<uint8_t> decoded(input.size());
+    uLongf length = decoded.size();
+    assert(uncompress(decoded.data(), &length, output.data(), written) == Z_OK);
+    assert(length == input.size() && decoded == input);
+}
+
 int main()
 {
+    test_opaque_literals_near_output_limit();
     uint8_t byte = 0, output[32] {};
     assert(!vox_snapshot_pixel_runs::compress(nullptr, 4096, output, sizeof output));
     assert(!vox_snapshot_pixel_runs::compress(&byte, 4096, nullptr, sizeof output));

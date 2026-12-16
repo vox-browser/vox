@@ -170,6 +170,11 @@ fn (mut app BrowserApp) start_page_preload(loaded LoadedPage, add_history bool) 
 	// context would deactivate that document before its replacement is ready.
 	_ = prepare_markup_render_heap(loaded.markup, scripting_enabled)
 	if scripting_enabled && !disable_tokenized_navigation_preloads {
+		if discovery := discussion_stylesheet_preloads(loaded) {
+			if discussion_layout_diagnostics { eprintln('Vox discussion: head stylesheet discovery') }
+			app.start_tokenized_page_preload(loaded, add_history, discovery)
+			return
+		}
 		if discovery := tokenized_navigation_preloads(loaded) {
 			app.start_tokenized_page_preload(loaded, add_history, discovery)
 			return

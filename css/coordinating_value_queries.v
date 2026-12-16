@@ -21,6 +21,16 @@ fn computed_coordinating_value_is_none(value &dom.StyleValue) bool {
 	return computed_interpolation_style_value_keyword(value) or { Keyword.invalid } == .none_
 }
 
+// Paint can skip projection only for an absent image or an explicit
+// nonempty list of none keywords. Keep serialized values on the parser path.
+pub fn (c &ComputedProperties) has_only_none_image_layers(id PropertyID) bool {
+	value := c.property(id, .yes) or { return true }
+	if value.css_value_handle == unsafe { nil } { return false }
+	typed := unsafe { &TypedStyleValueBox(value.css_value_handle) }
+	if typed.value is StyleValueList && typed.value.size() == 0 { return false }
+	return computed_coordinating_value_is_none(value)
+}
+
 fn typed_coordinating_value_count(value &dom.StyleValue) ?int {
 	if value.css_value_handle == unsafe { nil } { return none }
 	typed := unsafe { &TypedStyleValueBox(value.css_value_handle) }

@@ -1,6 +1,7 @@
 module browserjs
 
 import dom
+import os
 import strings
 import x.json2
 
@@ -76,9 +77,51 @@ pub fn write_compact_attribute_records_json(mut out strings.Builder, element &do
 	out.write_u8(`]`)
 }
 
+const heap_attribute_projection = os.getenv('VOX_HEAP_ATTRIBUTE_PROJECTION') == '1'
+const trace_attribute_projection = os.getenv('VOX_TRACE_ATTRIBUTE_PROJECTION') == '1'
+
 // The `attributes` object of compact_attribute_state, as json2 encodes it:
 // the first value of each qualified name, keys sorted bytewise.
 pub fn write_compact_attributes_json(mut out strings.Builder, element &dom.Element) {
+	if !heap_attribute_projection {
+		list := element.attribute_list() or {
+			out.write_string('{}')
+			return
+		}
+		if list.attrs.len <= 16 {
+			if trace_attribute_projection {
+				eprintln('Vox stack attribute projection ${list.attrs.len}')
+			}
+			// Stable sorting keeps the first qualified name first, even when
+			// multiple namespaces supply it. Keep only indexes on the stack.
+			mut order := [16]int{}
+			for i, attr in list.attrs {
+				name := attr.name()
+				mut slot := i
+				for slot > 0 && list.attrs[order[slot - 1]].name() > name {
+					order[slot] = order[slot - 1]
+					slot--
+				}
+				order[slot] = i
+			}
+			out.write_u8(`{`)
+			mut previous := ''
+			for i in 0 .. list.attrs.len {
+				attr := list.attrs[order[i]]
+				name := attr.name()
+				if i > 0 {
+					if name == previous { continue }
+					out.write_u8(`,`)
+				}
+				write_compact_json_string(mut out, name)
+				out.write_u8(`:`)
+				write_compact_json_string(mut out, attr.value())
+				previous = name
+			}
+			out.write_u8(`}`)
+			return
+		}
+	}
 	mut names := []string{}
 	mut values := []string{}
 	if list := element.attribute_list() {

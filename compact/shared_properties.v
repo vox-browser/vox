@@ -1,5 +1,35 @@
 module main
 
+import os
+
+const retain_own_attribute_methods = os.getenv('VOX_RETAIN_OWN_ATTRIBUTE_METHODS') == '1'
+
+// Native elements inherit their attribute methods from Element.prototype.
+// Build the legacy literal separately to keep its own keys in the original order.
+fn compact_element_wrapper_literal() string {
+	attributes := r'
+ getAttribute: function (n) { n=__attributeName(s,n); return Object.prototype.hasOwnProperty.call(s.attributes,n)?s.attributes[n]:null; },
+ hasAttribute: function(n){return Object.prototype.hasOwnProperty.call(s.attributes,__attributeName(s,n));},
+ setAttribute: function (n, v) { n=__attributeName(s,n); if(n==="src")__setElementSource(s,v);else if(n==="data")__setElementData(s,v);else __setAttribute(s,n,v); },
+ removeAttribute:function(n){__removeAttribute(s,n);},
+'
+	members := r'
+ remove:function(){if(!s.removed){s.removed=true;s.parentKey="";__state.operations.push({op:"remove",target:s.bridgeKey});__compactMutationFlush(false);}},
+ addEventListener: function (n, f) { (__listeners[__listenerKey(s, n)] ||= []).push(f); if(s.tagName==="video"&&s.readyState>=2&&(n==="loadeddata"||n==="seeked"))f.call(this,{type:n,target:this}); },
+ removeEventListener: function(n,f){const key=__listenerKey(s,n);__listeners[key]=(__listeners[key]||[]).filter(function(listener){return listener!==f;});},
+ appendChild: function (child) { const c=child&&child.__state; if(!c)return child; if(c.tagName==="#node")return __compactInsertNode(o,child,null,false); if(s.tagName==="#document-fragment"){s.children.push(c);s.hasChildren=true;}else{__state.operations.push({op:"appendCreated",target:s.bridgeKey,child:c});s.hasChildren=true;c.parentKey=s.bridgeKey;c.removed=false;} __compactMutationFlush(false);return child; },
+ insertBefore:function(child,reference){const c=child&&child.__state,r=reference&&reference.__state;if(c){__state.operations.push({op:"insertCreated",target:s.bridgeKey,child:c,reference:r?r.bridgeKey:"",referenceFirstChild:!!(reference&&reference.__firstChildOf===s.bridgeKey)});s.hasChildren=true;c.parentKey=s.bridgeKey;c.removed=false;}return child;},
+ moveBefore:function(child,reference){const c=child&&child.__state,r=reference&&reference.__state;if(c){__state.operations.push({op:"moveBefore",target:s.bridgeKey,child:c.bridgeKey,reference:r?r.bridgeKey:""});c.parentKey=s.bridgeKey;c.removed=false;__compactMutationFlush(false);}},
+ getContext: function(kind,options) { return s.tagName === "canvas" ? __canvasGetContext(s,kind,options) : null; },
+'
+	legacy := '{ ' + attributes + ' ' + members + ' }'
+	if retain_own_attribute_methods {
+		return 'const o = ' + legacy + ';'
+	}
+	return 'const o = s.tagName==="#document-fragment"||s.tagName==="#text"?' + legacy +
+		':{ ' + members + ' };'
+}
+
 // Common facade accessors depend on their receiver, not on a per-element
 // closure. They stay own, non-enumerable properties while sharing the
 // functions across the realm; they are configurable so custom element classes
@@ -48,7 +78,7 @@ delete __compactRecordCommonProperties.textContent;delete __compactRecordSVGComm
 if(typeof globalThis.__ladybirdTreeVersion==="function"){delete __compactRecordCommonProperties.firstChild;delete __compactRecordSVGCommonProperties.firstChild;}
 function __compactElementCommonProperties(object,state){
  const record=!!__compactCommonElementGet(object);
- if(record)for(const name of ["getAttribute","hasAttribute","setAttribute","removeAttribute"])delete object[name];
+' + compact_legacy_attribute_cleanup() + r'
  if(!record)__elementApply(__elementRecordSet,__compactLegacyPropertyRecords,[object,state]);
  const svg=state&&state.namespaceURI==="http://www.w3.org/2000/svg";
  __compactDefineCommonProperties(object,record?(svg?__compactRecordSVGCommonProperties:__compactRecordCommonProperties):(svg?__compactSVGCommonProperties:__compactCommonProperties));
@@ -66,4 +96,9 @@ function __compactInstallObjectData(){Object.defineProperty(HTMLObjectElement.pr
  enumerable:true,configurable:true
 });}
 '
+}
+
+fn compact_legacy_attribute_cleanup() string {
+	if !retain_own_attribute_methods { return '' }
+	return r'if(record)for(const name of ["getAttribute","hasAttribute","setAttribute","removeAttribute"])delete object[name];'
 }

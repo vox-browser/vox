@@ -165,6 +165,13 @@ fn test_private_argument_dispatch_preserves_dynamic_names_and_local_scope_order(
 		'--value': dom.CSSCustomProperty_{value: custom_property_bridge_value(parse_custom_property_value('red'))}
 	}, parent_data))
 	for source, expected in {
+		'var(--value,green)': 'red'
+		'inherit(--value,green)': 'blue'
+		'var( --value ,green)': 'red'
+		'inherit( --value ,green)': 'blue'
+		'var(--Value,green)': 'green'
+		'inherit(--,green)': 'green'
+		'var(--value extra,green)': 'green'
 		'var(var(--name))': 'red'
 		'inherit(var(--name))': 'blue'
 		'var(--missing,outer([a],var(--value)))': 'outer([a],red)'

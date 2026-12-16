@@ -304,3 +304,23 @@ fn test_cached_media_rules_follow_each_documents_viewport_and_later_resizes() {
 	assert first.rules.rules[0].media?.matches()
 	assert first.rules.rules[0].css_rules()?.length() == 1
 }
+
+fn test_rule_copy_admission_preserves_raw_rules_without_allocating_worker_storage() {
+	$if prealloc {
+		if copy_large_rule_cache_entries { return }
+		source := rule_cache_test_source('.probe{color:red}')
+		mut parser := RuleSelectorParser.create(ParsingParams{}, source, 'utf-8')
+		raw := parser.parse_a_stylesheet(none)
+		nodes := stylesheet_rule_tree_nodes(raw.rules)
+		assert !stylesheet_rule_copy_over_budget(source.len, nodes, source.len + nodes * estimated_rule_node_bytes)
+		assert stylesheet_rule_copy_over_budget(source.len, nodes, source.len + nodes * estimated_rule_node_bytes - 1)
+		// Repeat references to model a large tree without parsing a huge sheet.
+		count := int(stylesheet_rule_cache_.max_retained_bytes / (nodes * estimated_rule_node_bytes)) + 1
+		rules := []Rule{len: count, init: raw.rules[0]}
+		assert stylesheet_rule_tree_nodes(rules) < stylesheet_rule_cache_.max_nodes
+		payload, storage := prepare_stylesheet_rule_payload(source, rules, stylesheet_rule_cache_.max_nodes)
+		assert payload.declined
+		assert storage.capacity() == 0
+		assert parser.convert_rules(raw.rules)[0].style()?.get_property_value('color') == 'red'
+	}
+}

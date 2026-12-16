@@ -86,9 +86,15 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 	// After the leading empty group, exercise both halves of a pair on their
 	// own and together, the scan chunk boundaries, a wholly empty intervening
 	// chunk, and an interior pointer in the partial final group.
-	offsets := [8, 9, 11, 12, 14, 15, 32, 39, 63, 64, 65, 68, 71, 72, 129, 138, 147, 156,
+	// Fill all lanes of a pair between sparse groups, so a misplaced
+	// section flag cannot drop a root at either end of a vector.
+	mut offsets := [8, 9, 11, 12, 14, 15, 32, 33, 34, 35, 36, 37, 38, 39,
+		40, 41, 42, 43, 44, 45, 46, 47, 63, 64, 65, 68, 71, 72, 129, 138, 147, 156,
 		165, 174, 255, 263, 264, 271, 511, 512, 519, 520, 959, 1015, 1023, 1024, 1025,
 		1032, 1035, 2047, 2048, 2065, 2084, 4138, 4150]
+	// A single interior pointer in each successive pair, shifting by one
+	// lane each time. A live neighbour cannot mask a missed half or lane.
+	for lane in 0 .. 16 { offsets << 1280 + 17 * lane }
 	mut weak := []voidptr{cap: offsets.len}
 	for index in 0 .. offsets.len {
 		// Interleave allocations across the two halves of the scan. The
@@ -96,7 +102,9 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 		position := if index % 2 == 0 { index / 2 } else { (offsets.len + 1) / 2 + index / 2 }
 		offset := offsets[position]
 		entered := js_heap_enter()
-		bytes := if index == 0 { 2 * 1024 * 1024 } else { 128 * 1024 }
+		// The last payload block must be in a different 16 MiB subdivision
+		// from its allocation start, regardless of alignment.
+		bytes := if index == 0 { 17 * 1024 * 1024 } else { 128 * 1024 }
 		object := unsafe { &u64(malloc_noscan(bytes)) }
 		// Keep the object alive through an interior address in a later heap block.
 		// The first reference also crosses a heap-section filter bucket.
@@ -107,7 +115,7 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 		// Repeating an interior pointer across lanes and scan groups must
 		// retain it. Distinct following pointers must still be marked.
 		unsafe {
-			if offset > offsets[0] && offset - 1 !in offsets {
+			if offset > offsets[0] && (offset < 1280 || offset >= 1552) && offset - 1 !in offsets {
 				roots[offset - 1] = candidate
 			}
 			roots[offset] = candidate
@@ -131,6 +139,52 @@ fn test_interior_heap_pointers_survive_across_arena_root_scan_boundaries() {
 			object := js_heap_weak_cell_read(cell)
 			assert object != unsafe { nil }
 			assert unsafe { *(&u64(&u8(object) - (index % 2) * 3)) } == 392 + u64(index)
+		}
+	}
+}
+
+// Force growth after the first scan. Both the original roots and the
+// first and last payload bytes of a new large object must remain visible.
+@[noinline]
+fn js_heap_add_boundary_roots(mut arena Arena) []voidptr {
+	entry := arena.enter()
+	roots := unsafe { &voidptr(malloc(2048 * int(sizeof(voidptr)))) }
+	unsafe { vmemset(roots, 0, 2048 * int(sizeof(voidptr))) }
+	arena.leave(entry)
+	mut weak := []voidptr{cap: 2}
+	for index in 0 .. 2 {
+		entered := js_heap_enter()
+		size := 8 * 1024 * 1024
+		base := unsafe { &u8(malloc_noscan(size)) }
+		assert js_heap_owns(base)
+		target := unsafe { base + index * (size - 1) }
+		unsafe { *target = u8(81 + index) }
+		js_heap_leave(entered)
+		unsafe { roots[index * 2047] = target }
+		weak << js_heap_weak_cell_new(target)
+	}
+	return weak
+}
+
+fn test_arena_roots_cover_new_heap_sections_after_growth() {
+	$if vox_js_heap ? {
+		entered := js_heap_enter()
+		js_heap_leave(entered)
+		if !js_heap_enabled() { return }
+		mut arena := new_arena('arena root growth')
+		defer { arena.release() }
+		old := js_heap_roots_test_store_arena_candidates(mut arena)
+		js_heap_collect()
+		fresh := js_heap_add_boundary_roots(mut arena)
+		assert js_heap_roots_test_clear_stack(40) > 0
+		js_heap_collect()
+		for cell in old {
+			assert js_heap_weak_cell_read(cell) != unsafe { nil }
+		}
+		for index, cell in fresh {
+			target := js_heap_weak_cell_read(cell)
+			assert target != unsafe { nil }
+			assert unsafe { *(&u8(target)) } == u8(81 + index)
 		}
 	}
 }

@@ -130,3 +130,55 @@ fn test_v_woff2_writer_preserves_output_limit() {
 	}
 	assert out.data.len == int(woff2_max_output_size)
 }
+
+fn test_woff2_table_decode_requires_exact_length_and_complete_stream() {
+	font := source_font_fixture('variable-font-example.woff2')
+	header := woff2_read_header(font) or { panic('invalid fixture') }
+	start := int(header.compressed_offset)
+	block := font[start..start + int(header.compressed_length)]
+	size := int(header.uncompressed_size)
+	decoded := decode_woff2_tables(block, size) or { panic('decode failed') }
+	assert decoded == woff2_brotli_decompress(block)!
+	for wrong in [0, size - 1, size + 1, int(woff2_max_output_size) + 1] {
+		if _ := decode_woff2_tables(block, wrong) {
+			assert false, 'accepted incorrect table size'
+		}
+	}
+	if _ := decode_woff2_tables(block[..block.len - 1], size) {
+		assert false, 'accepted truncated stream'
+	}
+}
+
+fn test_woff2_checksum_handles_unaligned_words_overflow_and_all_tail_lengths() {
+	data := []u8{len: 265, init: u8(index * 97 + 231)}
+	for offset in 0 .. 4 {
+		for size in 0 .. 261 {
+			bytes := data[offset..offset + size]
+			mut expected := u32(0)
+			for i, value in bytes {
+				expected += u32(value) << (24 - (i % 4) * 8)
+			}
+			assert woff2_compute_ulong_sum(bytes) == expected
+		}
+	}
+}
+
+fn test_woff2_reused_glyph_buffer_keeps_output_and_current_bounds() {
+	mut scratch := []u8{}
+	mut out := Woff2Out{}
+	for size in [128, 16, 65, 256, 12] {
+		mut buf := woff2_glyph_buffer(mut scratch, size)
+		assert buf.len == size
+		for i in 0 .. size {
+			buf[i] = u8(size + i)
+		}
+		out.write(buf) or { panic('write failed') }
+	}
+	mut offset := 0
+	for size in [128, 16, 65, 256, 12] {
+		for i in 0 .. size {
+			assert out.data[offset + i] == u8(size + i)
+		}
+		offset += size
+	}
+}

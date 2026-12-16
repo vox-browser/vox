@@ -97,6 +97,8 @@ pub mut:
 	binding_lookup_cache_hits u64
 	binding_lookup_cache_misses u64
 	regexp_flag_getter_reads u64
+	regexp_flag_layout_reads u64
+	direct_string_includes_calls u64
 	direct_declarative_binding_reads u64
 	indexed_binding_writes u64
 	native_binding_write_steps u64
@@ -142,6 +144,7 @@ pub mut:
 	native_module_binding_steps u64
 	native_direct_hinted_import_steps u64
 	regexp_replace_results u64
+	regexp_replace_native_frames u64
 	reused_frame_records u64
 	direct_body_frame_releases u64
 	bulk_cleared_native_arguments u64
@@ -168,6 +171,7 @@ pub mut:
 	native_shaped_property_stores u64
 	interpreted_shaped_property_stores u64
 	reserved_literal_indices u64
+	reserved_literal_properties u64
 	native_literal_definition_steps u64
 	native_literal_allocation_steps u64
 	interpreted_literal_allocation_steps u64
@@ -177,6 +181,7 @@ pub mut:
 	direct_iterator_value_steps u64
 	packed_array_iterator_steps u64
 	packed_array_iterator_frame_elisions u64
+	keyed_iterator_frame_elisions u64
 	direct_array_iterator_acquisitions u64
 	native_packed_named_hits u64
 	native_packed_computed_name_hits u64
@@ -225,6 +230,7 @@ pub mut:
 	direct_short_call_targets u64
 	native_binding_call_pairs u64
 	interpreted_move_pairs u64
+	interpreted_equality_branches u64
 	short_string_appends u64
 	reused_short_string_appends u64
 	borrowed_for_in_shape_snapshots u64

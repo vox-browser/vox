@@ -98,7 +98,7 @@ fn browser_document_favicon_url(document &dom.Document) string {
 	// relative and CDN-hosted icons survive navigation and browser restarts.
 	mut favicon := ''
 	for link in css.query_selector_all(document.as_node(), 'link[rel][href]') {
-		if 'icon' !in link_relations(link) { continue }
+		if !link_relations(link).icon { continue }
 		href := link.get_attribute_value('href').trim_space()
 		if href == '' { continue }
 		address := document.encoding_parse_url(href) or { continue }

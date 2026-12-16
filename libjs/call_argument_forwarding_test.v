@@ -80,3 +80,23 @@ fn test_forwarded_calls_preserve_arguments_objects_large_calls_receivers_and_thr
 	}
 	set_call_argument_forwarding_for_testing(true)
 }
+
+fn test_call_resolution_preserves_bound_receivers_nested_calls_and_revocation() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert forwarding_eval(mut vm, '
+		var invoke = Function.prototype.call;
+		function add(a,b) { return this.x+a+b }
+		var bound = add.bind({x:10}, 20);
+		var pair = Proxy.revocable(add, {});
+		var result = invoke.call(pair.proxy, {x:1}, 2, 3);
+		pair.revoke();
+		var errors = 0;
+		for (var bad of [pair.proxy, {}, 42]) {
+			try { invoke.call(bad, null, 4) }
+			catch (e) { if (e instanceof TypeError) errors++ }
+		}
+		result === 6 && errors === 3 && invoke.call(bound, {x:0}, 12) === 42
+	')!.as_bool()
+	assert vm.interpreter_stack().depth() == 0
+}

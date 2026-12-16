@@ -75,3 +75,72 @@ globalThis.result=[seen.join(","),back.join(","),empty.firstChild===null,empty.l
 	assert compact_navigation_query_counts[0] - before[0] == 0
 	assert messages == []string{}
 }
+
+fn test_navigation_prefetch_reuses_empty_children_only_at_the_observed_tree_version() {
+	$if !darwin { return }
+	mut document := html.parse_document('<!doctype html><div id="host"><span></span>text<!--comment--><b>full</b></div>')
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close() }
+	mut messages := []string{}
+	run_document_javascript(document, 'https://example.com/', [
+		r'globalThis.parentBox=document.getElementById("host");globalThis.leaf=parentBox.firstChild;',
+	], runtime, mut messages)
+	before := compact_navigation_query_counts[1]
+	assert runtime.evaluate_host(r'leaf.firstChild===null&&leaf.lastChild===null&&leaf.nextSibling.firstChild===null&&leaf.nextSibling.nextSibling.lastChild===null')! == 'true'
+	if !retain_empty_child_queries && navigation_prefetch_limit > 0 && !uncached_node_navigation {
+		assert compact_navigation_query_counts[1] == before
+	}
+	assert runtime.evaluate_host(r'parentBox.lastChild.firstChild.data')! == 'full'
+	// A new parent walk returns only the existing child identity. Its
+	// original hasChildren flag must not mask a native insertion.
+	host := document.get_element_by_id('host') or { panic('missing host') }
+	mut span := host.as_node().first_child() or { panic('missing span') }
+	span.append_child(document.create_text_node('native').as_node()) or { panic(err) }
+	assert runtime.evaluate_host(r'parentBox.firstChild===leaf&&leaf.lastChild.data==="native"')! == 'true'
+	assert runtime.evaluate_host(r'leaf.textContent="script";leaf.firstChild.data')! == 'script'
+	assert messages == []string{}
+}
+
+fn test_navigation_single_text_keeps_identity_and_discards_stale_answers() {
+	$if !darwin { return }
+	mut document := html.parse_document('<!doctype html><div id="host"><b>one</b><i>two</i><em>three<!--end--></em></div>')
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close(); document.finalize() }
+	mut messages := []string{}
+	run_document_javascript(document, 'https://example.com/', [
+		r'globalThis.bold=host.firstChild;globalThis.italic=bold.nextSibling;',
+	], runtime, mut messages)
+	assert runtime.evaluate_host(r'globalThis.leaf=bold.lastChild;leaf===bold.firstChild&&leaf.nodeType===3&&leaf.data==="one"&&leaf.nextSibling===null&&leaf.previousSibling===null&&leaf.firstChild===null')! == 'true'
+	assert runtime.evaluate_host(r'leaf.data="edited";bold.childNodes[0]===leaf&&bold.firstChild.data==="edited"')! == 'true'
+	assert runtime.evaluate_host(r'host.firstChild===bold&&host.lastChild.lastChild.nodeType===8')! == 'true'
+	host := document.get_element_by_id('host') or { panic('missing host') }
+	mut second := host.as_node().children[1]
+	second.append_child(document.create_text_node('native').as_node())!
+	assert runtime.evaluate_host(r'italic.firstChild.data==="two"&&italic.lastChild.data==="native"')! == 'true'
+	assert runtime.evaluate_host(r'host.firstChild===bold;bold.textContent="replaced";bold.lastChild!==leaf&&bold.firstChild.data==="replaced"')! == 'true'
+	assert messages == []string{}
+}
+
+fn test_child_list_dispatch_keeps_key_precedence_aliases_and_invalid_receivers() {
+	mut document := html.parse_document('<!doctype html><div id="host"></div><p id="other">text</p>')
+	mut runtime := browserjs.Runtime.create()
+	defer { runtime.close(); document.finalize() }
+	mut binding := &CompactElementQueryBinding{document: document, runtime: &runtime}
+	host := document.get_element_by_id('host') or { panic('host') }
+	other := document.get_element_by_id('other') or { panic('other') }
+	binding.elements['host'] = host
+	binding.elements['alias'] = host
+	for key in ['host', 'host', 'alias', 'host'] {
+		assert binding.query('{"key":"${key}","action":"childNodes","selector":"64"}')! == '[]'
+		assert binding.keys[voidptr(host)] == key
+	}
+	binding.nodes['alias'] = other.as_node()
+	assert binding.query('{"key":"alias","action":"childNodes","selector":"64"}')! != '[]'
+	assert binding.keys[voidptr(host)] == 'host'
+	assert binding.query('{"key":"","action":"childNodes","selector":"64"}')! != '[]'
+	binding.query('{"key":"missing","action":"childNodes","selector":""}') or {
+		assert err.msg() == 'TypeError: Invalid Element receiver'
+		return
+	}
+	assert false
+}

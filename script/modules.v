@@ -56,10 +56,10 @@ fn document_module_preloads(document &dom.Document, settings &html.EnvironmentSe
 	mut preloads := []DocumentModulePreload{}
 	mut seen := map[string]bool{}
 	for element in css.query_selector_all(document.as_node(), 'link[rel][href]') {
-		relations := element.get_attribute_value('rel').to_lower().fields()
+		relations := dom.resource_link_relations(element.get_attribute_value('rel'))
 		// A link that is also a stylesheet, icon or alternate takes the default
 		// fetch algorithm instead of the modulepreload one.
-		if 'modulepreload' !in relations || relations.any(it in ['stylesheet', 'icon', 'alternate']) {
+		if !relations.modulepreload || relations.stylesheet || relations.icon || relations.alternate {
 			continue
 		}
 		destination := element.get_attribute_value('as').trim_space().to_lower()

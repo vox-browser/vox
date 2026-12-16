@@ -34,3 +34,24 @@ fn test_large_relayout_roots_run_the_complete_pass() {
 	document.update_layout(.debugging)
 	assert (document.record_display_list() or { panic('full paint') }).dump() == listed
 }
+
+// The outer formatting context covers most of the tree. A child list
+// change inside the fixed inner box should only lay out that box.
+fn test_nested_child_list_uses_small_inner_root_before_large_ancestor() {
+	mut document := html.parse_document('<!doctype html><style>body{margin:0}#outer,#inner{overflow:hidden}#inner{height:60px}</style><body><div id="outer"><div id="inner"><p>first</p><p id="extra" style="display:none">second</p></div>' +
+		'<p>row</p>'.repeat(300) + '</div></body>')
+	defer { document.finalize() }
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	_ = layout_document_typed_in_viewport(document, 400, 300)
+	before := incremental_layout_pass_count()
+	mut extra := document.get_element_by_id('extra') or { panic('extra') }
+	extra.set_attribute_value('style', 'display:block')
+	document.update_layout(.debugging)
+	if allow_child_list_root && !disable_incremental_layout && !disable_in_place_tree_update {
+		assert incremental_layout_pass_count() > before
+	}
+	listed := (document.record_display_list() or { panic('paint') }).dump()
+	document.set_needs_full_layout_tree_update(true)
+	document.update_layout(.debugging)
+	assert (document.record_display_list() or { panic('full paint') }).dump() == listed
+}

@@ -162,3 +162,24 @@ pub fn shaped_text_safe_break_width_cached(mut local SafeBreakWidthCache,
 	if local.is_ascii { return cached_shape_safe_break_width(local.shape, start, length, text.len) }
 	return cached_shape_safe_latin_punctuation_width(local.shape, start, length)
 }
+
+// Check consecutive ASCII advances against one cache lookup. The first query
+// validates the generation and keys and updates recency. No cache operations
+// intervene while checking the remaining boundaries on that immutable shape.
+pub fn shaped_text_matches_independent_advances(mut local SafeBreakWidthCache,
+	letter_spacing f32, word_spacing f32, text string, start int, run &GlyphRun) bool {
+	if start < 0 || start >= text.len || run.glyphs_.len == 0
+		|| run.glyphs_.len > text.len - start || run.text_type() != .ltr || run.face() != .document {
+		return false
+	}
+	first := shaped_text_safe_break_width_cached(mut local, letter_spacing, word_spacing,
+		text, start, 1, run.font(), true) or { return false }
+	if !local.is_ascii || first != run.glyphs_[0].advance { return false }
+	for i in 1 .. run.glyphs_.len {
+		width := cached_shape_safe_break_width(local.shape, start + i, 1, text.len) or {
+			return false
+		}
+		if width != run.glyphs_[i].advance { return false }
+	}
+	return true
+}

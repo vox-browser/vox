@@ -14,6 +14,7 @@ import highresolutiontime
 import indexeddb
 import libjs
 import math
+import os
 import platform
 import processmetrics
 import time
@@ -602,13 +603,83 @@ pub fn (mut event_loop EventLoop) run_upon_reaching_step_1(steps fn()) {
 	event_loop.reached_step_1_tasks << Task.create(.unspecified, none, steps)
 }
 
+const separate_timer_turns = os.getenv('VOX_SEPARATE_TIMER_TURNS') == '1'
+const timer_turn_diagnostics = os.getenv('VOX_TIMER_TURN_DIAGNOSTICS') == '1'
+const separate_network_turns = os.getenv('VOX_SEPARATE_NETWORK_TURNS') == '1'
+const network_turn_diagnostics = os.getenv('VOX_NETWORK_TURN_DIAGNOSTICS') == '1'
+const max_shared_turns = 8
+const short_timer_batches = os.getenv('VOX_SHORT_TIMER_BATCHES') == '1'
+const max_timer_turns = 32
+const separate_message_wakeups = os.getenv('VOX_SEPARATE_MESSAGE_WAKEUPS') == '1'
+const message_wakeup_diagnostics = os.getenv('VOX_MESSAGE_WAKEUP_DIAGNOSTICS') == '1'
+const disable_font_task_batching = os.getenv('VOX_DISABLE_FONT_TASK_BATCHING') == '1'
+
+// Several faces can finish together. Returning to native drawing between
+// their queued tasks forces intermediate layouts with partially updated
+// metrics. Give adjacent font tasks a bounded share of one host wakeup.
+// Each still gets its own HTML turn, including the microtask checkpoint.
+fn (mut event_loop EventLoop) process_timer_turns() {
+	if event_loop.type_ != .window || event_loop.task_queue_.tasks.len == 0 {
+		event_loop.process()
+		return
+	}
+	source := event_loop.task_queue_.tasks[0].source
+	// Timers with a common deadline and completed worker parses can each
+	// arrive in bursts. Keep separate HTML turns and never cross sources.
+	timers := source == .timer_task && !separate_timer_turns
+	network := source == .networking && !separate_network_turns
+	if (timers || network) && event_loop.runnable_task_at_front(source) {
+		deadline := time.sys_mono_now() + 2 * time.millisecond
+		// Amortize native wakeups for an existing burst. Keep the shorter
+		// cap for network work and for a timer that keeps queuing itself.
+		// process_turn checks the deadline and next source after each task.
+		queued := event_loop.task_queue_.tasks.len
+		limit := if timers && !short_timer_batches && queued > max_shared_turns {
+			if queued < max_timer_turns { queued } else { max_timer_turns }
+		} else { max_shared_turns }
+		for turn in 1 .. limit {
+			if !event_loop.process_turn(deadline, source) { return }
+			if network && network_turn_diagnostics { eprintln('VOX_NETWORK_TURN shared=${turn + 1}') }
+			if timers && timer_turn_diagnostics { eprintln('VOX_TIMER_TURN shared=${turn + 1}') }
+		}
+		event_loop.process()
+		return
+	}
+	// MessageChannel schedulers often post their continuation during a
+	// task. Only run adjacent messages, never search past another source.
+	messages := source == .posted_message && !separate_message_wakeups
+	if (!messages && (source != .font_loading || disable_font_task_batching))
+		|| !event_loop.runnable_task_at_front(source) {
+		event_loop.process()
+		return
+	}
+	deadline := time.sys_mono_now() + if messages { 8 * time.millisecond } else { 4 * time.millisecond }
+	limit := if messages { 4 } else { 16 }
+	event_loop.process()
+	for index in 1 .. limit {
+		if !event_loop.scheduled || !event_loop.runnable_task_at_front(source)
+			|| time.sys_mono_now() >= deadline { break }
+		if messages && message_wakeup_diagnostics {
+			eprintln('VOX_MESSAGE_WAKEUP turn=${index + 1}')
+		}
+		event_loop.process()
+	}
+}
+
+fn (event_loop &EventLoop) runnable_task_at_front(source TaskSource) bool {
+	if event_loop.execution_paused || event_loop.reached_step_1_tasks.len != 0
+		|| event_loop.task_queue_.tasks.len == 0 { return false }
+	task := event_loop.task_queue_.tasks[0]
+	return task.source == source && task.is_runnable()
+}
+
 pub fn (mut event_loop EventLoop) schedule() {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	event_loop.scheduled = true
 	if event_loop.system_event_loop_timer_ == none {
 		event_loop.system_event_loop_timer_ = platform.Timer.create_single_shot(0, fn [mut event_loop] () {
-			event_loop.process()
+			event_loop.process_timer_turns()
 		})
 	}
 	mut timer := event_loop.system_event_loop_timer_ or { return }
@@ -716,9 +787,15 @@ pub fn (mut event_loop EventLoop) spin_until(goal_condition fn() bool) {
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model
 pub fn (mut event_loop EventLoop) process() {
+	event_loop.process_turn(0, .unspecified)
+}
+
+// Return true only when the native wakeup will immediately run another
+// turn from the same source. Manual processing always schedules the next turn normally.
+fn (mut event_loop EventLoop) process_turn(deadline i64, source TaskSource) bool {
 	load_instruction_stage := processmetrics.begin_instruction_stage('html_event_loop')
 	defer { load_instruction_stage.finish() }
-	if event_loop.execution_paused { return }
+	if event_loop.execution_paused { return false }
 	if mut timer := event_loop.system_event_loop_timer_ { timer.stop() }
 	event_loop.task_generation_++
 	event_loop.scheduled = false
@@ -769,6 +846,12 @@ pub fn (mut event_loop EventLoop) process() {
 			}
 		}
 	}
+	// No idle period can start with a runnable task at the front. Avoid
+	// arming a native timer only to stop it on entry to the next turn.
+	if deadline != 0 && event_loop.runnable_task_at_front(source)
+		&& time.sys_mono_now() < deadline {
+		return true
+	}
 	if event_loop.task_queue_.has_runnable_tasks() || (event_loop.microtask_queue.len > 0 && !event_loop.performing_a_microtask_checkpoint) {
 		event_loop.schedule()
 	}
@@ -803,6 +886,7 @@ pub fn (mut event_loop EventLoop) process() {
 			}
 		}
 	}
+	return false
 }
 
 // Queue rendering tasks for registered active documents.
@@ -1134,6 +1218,44 @@ pub fn (mut event_loop EventLoop) reset_rendering_scheduler_counters() {
 	event_loop.rendering_scheduler_counters_ = RenderingSchedulerCounters{}
 }
 
+const always_snapshot_settings = os.getenv('VOX_ALWAYS_SNAPSHOT_SETTINGS') == '1'
+const trace_rejection_snapshots = os.getenv('VOX_TRACE_REJECTION_SNAPSHOTS') == '1'
+
+fn (event_loop &EventLoop) has_pending_rejection_notifications() bool {
+	for settings in event_loop.related_environment_settings_objects_ {
+		scope := settings.universal_global_scope_
+		if scope != unsafe { nil } && scope.about_to_be_notified_rejected_promises_.len > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+fn (mut event_loop EventLoop) notify_checkpoint_rejections() {
+	// Scan only after the microtask drain. No script runs during this check.
+	// If any global has work, preserve the entire ordered snapshot below.
+	if !always_snapshot_settings && !event_loop.has_pending_rejection_notifications() {
+		if trace_rejection_snapshots { eprintln('Vox skipped rejection snapshot') }
+		return
+	}
+	// Rejection notification can change the related settings set. The source
+	// algorithm roots a snapshot before invoking each global's notification.
+	// Checkpoint reentry is guarded for the entire notification phase, so this
+	// private snapshot can retain its capacity without exposing a mutable list.
+	persistent := platform.enter_persistent()
+	for settings in event_loop.related_environment_settings_objects_ {
+		event_loop.microtask_settings_snapshot_ << settings
+	}
+	platform.leave_persistent(persistent)
+	for index in 0 .. event_loop.microtask_settings_snapshot_.len {
+		settings := event_loop.microtask_settings_snapshot_[index]
+		if settings.universal_global_scope_ != unsafe { nil } {
+			mut scope := settings.universal_global_scope_
+			scope.notify_about_rejected_promises()
+		}
+	}
+}
+
 // https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint
 pub fn (mut event_loop EventLoop) perform_a_microtask_checkpoint() {
 	if event_loop.execution_paused || event_loop.performing_a_microtask_checkpoint {
@@ -1155,22 +1277,7 @@ pub fn (mut event_loop EventLoop) perform_a_microtask_checkpoint() {
 		task.execute()
 		event_loop.currently_running_task_ = none
 	}
-	// Rejection notification can change the related settings set. The source
-	// algorithm roots a snapshot before invoking each global's notification.
-	// Checkpoint reentry is guarded for the entire notification phase, so this
-	// private snapshot can retain its capacity without exposing a mutable list.
-	persistent := platform.enter_persistent()
-	for settings in event_loop.related_environment_settings_objects_ {
-		event_loop.microtask_settings_snapshot_ << settings
-	}
-	platform.leave_persistent(persistent)
-	for index in 0 .. event_loop.microtask_settings_snapshot_.len {
-		settings := event_loop.microtask_settings_snapshot_[index]
-		if settings.universal_global_scope_ != unsafe { nil } {
-			mut scope := settings.universal_global_scope_
-			scope.notify_about_rejected_promises()
-		}
-	}
+	event_loop.notify_checkpoint_rejections()
 	indexeddb.cleanup_indexed_database_transactions(voidptr(&event_loop))
 	// ClearKeptObjects follows all reactions in this checkpoint. A WeakRef
 	// target stays stable across separate jobs in the same microtask drain.

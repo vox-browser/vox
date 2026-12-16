@@ -17,6 +17,18 @@ const __elementApply=Reflect.apply;
 function __elementContent(state,name){return state[name];}
 ' + compact_pending_elements_bootstrap() + r'
 enumerations=0;
+const readBatch=()=>__compactTakePendingDOMState(false,false,false);
+__state.logs.push("waiting");
+if(readBatch()!==null||__state.logs.join()!=="waiting")throw Error("clean query consumed output");
+__state.logs=[];
+__state.bodyTextDirty=true;
+if(!JSON.parse(readBatch()).bodyTextDirty||readBatch()!==null)throw Error("body-only batch");
+__state.operations.push({op:"focus",target:"b"});
+if(JSON.parse(readBatch()).operations.length!==1||readBatch()!==null)throw Error("operation-only batch");
+clean.b.checkedDirty=true;clean.b.checkedDirty=false;
+if(readBatch()!==null||__compactHasPendingDOMState())throw Error("cancelled edit retained");
+clean.b.checkedDirty=true;
+if(!JSON.parse(readBatch()).elements.b.checkedDirty||readBatch()!==null)throw Error("element-only batch");
 clean.a.textContent="first";clean.a.textContentDirty=true;
 __state.operations.push({op:"focus",target:"a"});
 __state.bodyHTMLDirty=true;__state.logs.push("outer");

@@ -504,10 +504,13 @@ pub fn (rule_list &CSSRuleList) for_each_effective_rule_with_context(order Trave
 
 // Returns whether the match state of any media queries changed after evaluation.
 pub fn (mut rule_list CSSRuleList) evaluate_media_queries(document &dom.Document) bool {
-	mut any_media_queries_changed_match_state := false
-
 	mut candidates := rule_list.media_evaluation_candidates()
 	report_media_group_evaluation(rule_list)
+	return evaluate_media_candidates(mut candidates, document)
+}
+
+fn evaluate_media_candidates(mut candidates []&CSSRule, document &dom.Document) bool {
+	mut any_media_queries_changed_match_state := false
 	for mut rule in candidates {
 		match rule.type_ {
 			.container_rule {
@@ -2082,6 +2085,9 @@ pub fn (sheet &CSSStyleSheet) make_parsing_params() ParsingParams {
 	}
 }
 
+const repeat_rule_attachment = os.getenv('VOX_REPEAT_RULE_ATTACHMENT') == '1'
+const trace_rule_attachment = os.getenv('VOX_TRACE_RULE_ATTACHMENT') == '1'
+
 // https://www.w3.org/TR/cssom/#dom-cssstylesheet-insertrule
 pub fn (mut sheet CSSStyleSheet) insert_rule(rule string, index u32) !u32 {
 	// 1. If the origin-clean flag is unset, throw a SecurityError exception.
@@ -2106,10 +2112,19 @@ pub fn (mut sheet CSSStyleSheet) insert_rule(rule string, index u32) !u32 {
 	}
 
 	// 6. Return the result of invoking insert a CSS rule rule in the CSS rules at index.
+	// The list attaches its new subtree before did_change(). A callback
+	// can change the sheet's base URL or ownership, so check for it before
+	// insertion. Imports also have loading side effects during attachment.
+	can_reuse_parent := !repeat_rule_attachment && sheet.rules.on_change == none
+		&& parsed_rule.type_ in [.style, .media, .keyframes]
 	result := sheet.rules.insert_a_css_rule(parsed_rule, index, .no, sheet.declared_namespaces())!
 
-	// NOTE: The spec doesn't say where to set the parent style sheet, so Ladybird does it here.
-	parsed_rule.set_parent_style_sheet(sheet)
+	parent := parsed_rule.parent_style_sheet or { unsafe { nil } }
+	if !can_reuse_parent || voidptr(parent) != voidptr(&sheet) {
+		parsed_rule.set_parent_style_sheet(sheet)
+	} else if trace_rule_attachment {
+		eprintln('Vox reused CSS rule parent ${parsed_rule.type_}')
+	}
 
 	owner_is_inline_style := if owner := sheet.base.owner_node {
 		owner.as_node().is_html_style_element()
@@ -2119,7 +2134,7 @@ pub fn (mut sheet CSSStyleSheet) insert_rule(rule string, index u32) !u32 {
 	if !sheet.constructed && owner_is_inline_style && parsed_rule.type_ == .keyframes {
 		invalidate_owners_for_modified_keyframes_rule(mut sheet, parsed_rule)
 	} else if !sheet.constructed && owner_is_inline_style && parsed_rule.type_ == .style {
-		invalidate_owners_for_inserted_style_rule(mut sheet, parsed_rule, .style_sheet_insert_rule)
+		invalidate_owners_for_inserted_style_rule(mut sheet, parsed_rule, index, .style_sheet_insert_rule)
 	} else if !sheet.constructed && owner_is_inline_style && can_target_inserted_conditional_style_rule(parsed_rule) {
 		invalidate_owners_for_inserted_conditional_style_rule(mut sheet, parsed_rule)
 	} else {
@@ -2148,7 +2163,7 @@ pub fn (mut sheet CSSStyleSheet) delete_rule(index u32) ! {
 	deleted_rule := sheet.rules.item(uint(index))
 	sheet.rules.remove_a_css_rule(index)!
 	if invalidation := deleted_style_invalidation {
-		if invalidate_owners_for_deleted_style_rule(mut sheet, invalidation, previous_sheet_effects) {
+		if invalidate_owners_for_deleted_style_rule(mut sheet, invalidation, deleted_rule, index, previous_sheet_effects) {
 			if rule := deleted_rule {
 				if rule.type_ in [.media, .supports] { report_deleted_conditional_style_rule(sheet) }
 			}
@@ -2686,7 +2701,12 @@ pub fn (mut sheet CSSStyleSheet) load_pending_image_resources(document &dom.Docu
 
 // Returns whether the match state of any media queries changed after evaluation.
 pub fn (mut sheet CSSStyleSheet) evaluate_media_queries(document &dom.Document) bool {
-	if sheet.media_evaluation_is_current(document) { return false }
+	mut batch := MediaEvaluationBatch{}
+	return sheet.evaluate_media_queries_in_batch(document, mut batch)
+}
+
+fn (mut sheet CSSStyleSheet) evaluate_media_queries_in_batch(document &dom.Document, mut batch MediaEvaluationBatch) bool {
+	if sheet.media_evaluation_is_current(document, mut batch) { return false }
 	mut any_media_queries_changed_match_state := false
 
 	mut media := unsafe { &MediaList(sheet.base.media) }
@@ -2941,11 +2961,25 @@ pub fn (mut list StyleSheetList) create_a_css_style_sheet(css_text string, type_
 	return sheet
 }
 
+const reset_empty_initial_media = os.getenv('VOX_RESET_EMPTY_INITIAL_MEDIA') == '1'
+const trace_empty_initial_media = os.getenv('VOX_TRACE_EMPTY_INITIAL_MEDIA') == '1'
+
 pub fn (mut list StyleSheetList) initialize_a_css_style_sheet(mut sheet CSSStyleSheet, owner_node ?&dom.Element, media string, title string, alternate StyleSheetListAlternate, origin_clean StyleSheetListOriginClean, parent_style_sheet ?&CSSStyleSheet, owner_rule ?&CSSRule) {
 	sheet.set_parent_css_style_sheet(parent_style_sheet)
 	sheet.set_owner_css_rule(owner_rule)
 	sheet.set_owner_node(owner_node)
-	sheet.set_media(media)
+	// An empty list already matches every medium. Resetting it here expires
+	// every sheet's media and font summaries before add_sheet attaches the
+	// first owner, loads fonts and evaluates the sheet.
+	if !reset_empty_initial_media && media.len == 0 && sheet.base.media.length() == 0
+		&& sheet.owning_documents_or_shadow_roots.len == 0 && sheet.did_match == none {
+		// The owner node makes nested media conditions observable to font
+		// activation before list insertion, just as with set_media().
+		if owner := owner_node { sheet.evaluate_media_queries(owner.document()) }
+		if trace_empty_initial_media { eprintln('Vox CSS: preserved empty initial media') }
+	} else {
+		sheet.set_media(media)
+	}
 	sheet.base.title = title
 	sheet.base.alternate = alternate == .yes
 	sheet.base.origin_clean = origin_clean == .yes
@@ -3131,7 +3165,18 @@ fn (mut list StyleSheetList) remove_sheet(sheet &CSSStyleSheet) {
 		mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
 		mutable_sheet.remove_owning_document_or_shadow_root(list.document_or_shadow_root)
 		for i, candidate in list.sheets {
-			if voidptr(candidate) == voidptr(sheet) { list.sheets.delete(i); break }
+			if voidptr(candidate) == voidptr(sheet) {
+				// The verified removal plan already covers changed declarations.
+				if pending_sheet_replacement(list.document(), sheet, list.sheets[i + 1]) {
+					mut doc := unsafe { &dom.Document(list.document()) }
+					mut invalidator := doc.style_invalidator()
+					invalidator.pending_sheet = none
+					invalidate_root_for_keyframes_rules_in_sheet(list.document_or_shadow_root, sheet)
+					if style_work_diagnostics { eprintln('VOX_SHEET_REPLACEMENT coalesced rules=${list.sheets[i + 1].rules.rules.len}') }
+				}
+				list.sheets.delete(i)
+				break
+			}
 		}
 		invalidate_css_style_scope_for_node(list.document_or_shadow_root)
 		invalidate_root_for_style_sheet_change(list.document_or_shadow_root, invalidation,

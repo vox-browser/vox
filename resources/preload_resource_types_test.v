@@ -47,3 +47,25 @@ fn test_preload_resource_types_rebuild_after_live_dom_and_scripting_policy_chang
 	assert document_preload_resource_types(document, base).len == 0
 	assert before['https://preload-types.test/dir/shared'] == 'stylesheet'
 }
+
+fn test_empty_preload_candidates_still_classify_cached_responses() {
+	mut document := preload_resource_type_test_document('<link rel="stylesheet" href="shared.css"><img src="shared.css"><img src="photo.png">')
+	defer { document.finalize() }
+	base := document.base_url().serialize()
+	if !retain_empty_preload_scans {
+		assert preload_types_for_candidates(document, base, 0).len == 0
+	}
+	shared := 'https://preload-types.test/dir/shared.css'
+	photo := 'https://preload-types.test/dir/photo.png'
+	cached := {
+		shared: PreloadedResource{url: shared}
+		photo: PreloadedResource{url: photo}
+	}
+	types := preload_types_for_candidates(document, base, cached.len)
+	assert types[shared] == 'stylesheet'
+	assert preload_classified_resource_urls(document, []string{}, cached, types).len == 0
+	mut loader := new_browser_image_request_loader(document, cached)
+	defer { loader.cancel() }
+	assert shared !in loader.resources
+	assert photo in loader.resources
+}

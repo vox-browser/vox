@@ -62,3 +62,39 @@ fn test_array_predicate_queries_execute_persisted_native_callbacks_without_compi
 		vm.close_native_code()!
 	}
 }
+
+fn test_array_predicates_keep_escaped_arguments_independent_across_nested_calls() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert predicate_query_eval(mut vm, '
+		var saved=[], a=[10,20];
+		for (var name of ["find","some","every"]) {
+			a[name](function(v,i) {
+				saved.push(arguments);
+				[99].some(function(){saved.push(arguments); return true});
+				return name==="every";
+			});
+		}
+		saved.length===12 && saved.every(function(args,i) {
+			return i%2 ? args[0]===99 && args[1]===0 && args[2]!==a :
+				args[0]===a[(i%4)/2] && args[1]===(i%4)/2 && args[2]===a;
+		})
+	')!.as_bool()
+}
+
+fn test_array_predicates_preserve_proxy_reads_and_callback_traps() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert predicate_query_eval(mut vm, '
+		var events=[], a=new Proxy({1:42,length:2},{
+			has(t,k){events.push("has"+k);return k in t},
+			get(t,k){events.push("get"+k);return t[k]}
+		});
+		var cb=new Proxy(function(){throw 1},{
+			apply(t,r,args){events.push("call"+args[1]);return args[0]===42 && args[2]===a}
+		});
+		Array.prototype.some.call(a,cb) && Array.prototype.every.call(a,cb) &&
+			Array.prototype.find.call(a,cb)===42 &&
+			events.join()==="getlength,has0,has1,get1,call1,getlength,has0,has1,get1,call1,getlength,get0,call0,get1,call1"
+	')!.as_bool()
+}

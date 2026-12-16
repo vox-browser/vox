@@ -29,11 +29,25 @@ mut:
 	// Bytes allocated before the last idle collection. Collections at the end
 	// of JavaScript tasks do not count: they keep WeakRef targets alive.
 	collected_at i64
+	deferred_cleanup bool
 }
 
 // Any idle collection, also the cleanup's own.
 fn (mut policy SettledHeapPolicy) idle_collection(allocated_total i64) {
 	policy.collected_at = allocated_total
+	policy.deferred_cleanup = false
+}
+
+// Avoid back-to-back scans when a task just collected a growing heap.
+// The settled timer must still have enough work to run. A second cleanup
+// collects even if continued activity keeps restarting that timer.
+fn (mut policy SettledHeapPolicy) defer_recent_scan(allocated_total i64, since_gc i64) bool {
+	if policy.deferred_cleanup || since_gc >= js_heap_collection_growth
+		|| allocated_total - policy.collected_at < settled_heap_minimum_bytes {
+		return false
+	}
+	policy.deferred_cleanup = true
+	return true
 }
 
 // Document work finished: the page may be settling now.
@@ -91,13 +105,19 @@ fn (mut app BrowserApp) collect_settled_heap(now_ns i64) {
 	}
 }
 
-fn (mut app BrowserApp) collect_js_heap() {
+fn (mut app BrowserApp) release_idle_weak_ref_targets() {
 	$if prealloc {
-		// Only idle collections may clear WeakRefs (VM.release_weak_ref_targets).
+		// End the keep-alive period at idle even if a recent scan lets us wait.
 		if app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs {
 			mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
 			vm.release_weak_ref_targets()
 		}
+	}
+}
+
+fn (mut app BrowserApp) collect_js_heap() {
+	$if prealloc {
+		app.release_idle_weak_ref_targets()
 		browserjs.release_closed_libjs_runtimes()
 		before := platform.js_heap_bytes()
 		app.memory_maintenance.js_heap_after_collection = platform.js_heap_collect()

@@ -55,3 +55,10 @@ fn test_document_heap_hint_is_bounded_preserves_overrides_and_keeps_managed_data
 		assert !prepare_document_heap(document_heap_element_threshold)
 	}
 }
+
+fn test_static_document_arena_prefix_is_bounded_and_excludes_scripted_pages() {
+	assert static_document_arena_reserve(document_heap_element_threshold - 1, false) == 0
+	assert static_document_arena_reserve(document_heap_element_threshold, true) == 0
+	assert static_document_arena_reserve(document_heap_element_threshold, false) == 32 * 1024 * 1024
+	assert static_document_arena_reserve(1_000_000, false) == 32 * 1024 * 1024
+}

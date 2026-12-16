@@ -48,33 +48,36 @@ def parse(path):
 
 
 def busy(node):
-    # callers()/tree.py may reuse a parsed tree; recomputing must replace the
-    # cached value rather than leave a stale fourth entry.
-    del node[3:]
-    child = sum(c[1] for c in node[2])
-    own = node[1] - child
-    base = node[0].split(' [')[0]
-    if base in IDLE or base in ('load_delay', 'exit_delay'):
-        node.append(0)
-        for c in node[2]:
-            busy(c)
-        node[3] = 0 if base in ('load_delay', 'exit_delay') else sum(c[3] for c in node[2])
-        return node[3]
-    node.append(own + sum(busy(c) for c in node[2]))
+    # JS and layout stacks can exceed Python's recursion limit. Finish
+    # children first, replacing any previous totals on a reused tree.
+    pending = [(node, False)]
+    while pending:
+        current, finished = pending.pop()
+        children = current[2]
+        if children and not finished:
+            pending.append((current, True))
+            pending.extend((child, False) for child in children)
+            continue
+        base = current[0].split(' [')[0]
+        own = 0 if base in IDLE else current[1] - sum(c[1] for c in children)
+        total = 0 if base in ('load_delay', 'exit_delay') else own + sum(c[3] for c in children)
+        current[3:] = [total]
     return node[3]
 
 
 def walk(node, seen, inclusive, selfc, under, active):
-    name = node[0]
-    active = active or (under is None) or under in name
-    if active and name not in seen and node[3]:
-        inclusive[name] += node[3]
-    child_busy = sum(c[3] for c in node[2])
-    if active and node[3] - child_busy > 0:
-        selfc[name] += node[3] - child_busy
-    seen = seen | {name}
-    for c in node[2]:
-        walk(c, seen, inclusive, selfc, under, active)
+    pending = [(node, seen, active)]
+    while pending:
+        current, ancestors, enabled = pending.pop()
+        name = current[0]
+        enabled = enabled or under is None or under in name
+        if enabled and name not in ancestors and current[3]:
+            inclusive[name] += current[3]
+        own = current[3] - sum(c[3] for c in current[2])
+        if enabled and own > 0:
+            selfc[name] += own
+        path = ancestors | {name}
+        pending.extend((child, path, enabled) for child in reversed(current[2]))
 
 
 def main():
@@ -122,12 +125,13 @@ def callers(files, needle, depth=4, top=25):
         n += 1
         for tree in parse(f):
             busy(tree)
-            def visit(node, ancestry):
+            pending = [(tree, [])]
+            while pending:
+                node, ancestry = pending.pop()
                 if needle == node[0].split(' [')[0] and node[3]:
-                    paths[' <- '.join(a.split(' [')[0][:60] for a in reversed(ancestry[-depth:]))] += node[3]
-                    return
-                for c in node[2]:
-                    visit(c, ancestry + [node[0]])
-            visit(tree, [])
+                    paths[' <- '.join(a.split(' [')[0][:60] for a in reversed(ancestry))] += node[3]
+                    continue
+                path = (ancestry + [node[0]])[-depth:]
+                pending.extend((child, path) for child in reversed(node[2]))
     for path, count in paths.most_common(top):
         print(f'{count / n:7.2f}  {path}')

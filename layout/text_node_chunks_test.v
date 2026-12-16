@@ -180,6 +180,7 @@ fn test_text_node_chunk_iterator_uses_fallback_for_missing_space_glyph() {
 	assert space_font.contains_glyph(u32(` `))
 
 	mut iterator := TextNodeChunkIterator{
+		memoize_ascii_fonts_: true
 		view: 'A A'
 		code_units: utf16_code_units_for_line_box('A A')
 		grapheme_boundaries: [0, 1, 2, 3]
@@ -194,6 +195,13 @@ fn test_text_node_chunk_iterator_uses_fallback_for_missing_space_glyph() {
 	assert first.font == letters_font
 	assert space.font == space_font
 	assert last.font == letters_font
+	assert iterator.ascii_font_slots_[`A`] == 1
+	assert iterator.ascii_font_slots_[` `] == 2
+	assert voidptr(iterator.font_for_code_point(`A`)) == voidptr(letters_font)
+	assert voidptr(iterator.font_for_code_point(` `)) == voidptr(space_font)
+	iterator.install_font_cascade(css.FontCascadeList.create())
+	assert iterator.ascii_font_slots_[`A`] == 0
+	assert iterator.ascii_font_slots_[` `] == 0
 }
 
 fn test_line_box_utf16_helpers_preserve_ascii_and_surrogate_offsets() {

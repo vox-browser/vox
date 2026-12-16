@@ -81,3 +81,28 @@ fn test_disjunctive_subject_masks_keep_attribute_alternatives_unmasked() {
 	assert cache.other_rules.len == 1
 	assert (cache.rules_by_attribute_name['title'] or { panic('attribute bucket') }).len == 1
 }
+
+fn test_empty_subject_union_keeps_order_overflow_and_replaced_rules() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	element := document.create_element('div')!
+	subject := dom.AbstractElement.new(element, none)
+	computer := css_style_computer_for(document)
+	mut cache := RuleCache.new()
+	cache.disjunctive_subject_masks_trusted_ = true
+	missed := parse_selector_with_parser(':is(.one,.two)', map[string]bool{})?.selectors[0]
+	plain := parse_selector_with_parser('*', map[string]bool{})?.selectors[0]
+	for i in 0 .. 67 {
+		cache.append_other_subject_rule(&MatchingRule{
+			selector: if i in [1, 4] { plain } else { missed }
+			rule_index: uint(i)
+		})
+	}
+	mut actual := []ScopedMatchingRule{}
+	style_scope_add_masked_other_rules(computer, subject, cache, none, none, none, mut actual)
+	assert actual.map(it.rule.rule_index) == [uint(1), 4, 66]
+	cache.other_rules[2] = &MatchingRule{selector: plain, rule_index: 99}
+	actual.clear()
+	style_scope_add_masked_other_rules(computer, subject, cache, none, none, none, mut actual)
+	assert actual.map(it.rule.rule_index) == [uint(1), 99, 4, 66]
+}

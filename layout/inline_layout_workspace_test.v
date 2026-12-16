@@ -271,3 +271,35 @@ fn test_closed_inline_workspace_empty_return_restores_geometry_scope() {
 	assert document_geometry_depth == depth
 	assert !platform.transient_arena_entered()
 }
+
+fn test_layout_run_copy_boundary_preserves_intrinsic_and_cross_line_aliases() {
+	font := &platform.Font{ family: 'SerenitySans', point_size: 16 }
+	run := platform.GlyphRun.new(font, .ltr, [platform.Glyph{ code_point: u32(`a`), advance: 7 }])
+	assert clone_inline_layout_lines([], false).len == 0
+	for count in [small_layout_run_capacity, small_layout_run_capacity + 1] {
+		mut intrinsic := [run]
+		for _ in 0 .. count - 3 {
+			intrinsic << run.clone_for_layout()
+		}
+		lines := [
+			LineBox{ fragments_: [LineBoxFragment{ glyph_run_: run }] },
+			LineBox{ fragments_: [LineBoxFragment{
+				glyph_run_: run
+				intrinsic_glyph_runs_: &IntrinsicGlyphRuns{ runs: intrinsic }
+			}] },
+		]
+		assert small_layout_run_set(lines) == (count == small_layout_run_capacity)
+		copied := clone_inline_layout_lines(lines, false)
+		first := copied[0].fragments_[0].glyph_run_?
+		last := copied[1].fragments_[0].glyph_run_?
+		owned := copied[1].fragments_[0].intrinsic_glyph_runs_.runs
+		assert voidptr(first) != voidptr(run)
+		assert voidptr(first) == voidptr(last)
+		assert voidptr(first) == voidptr(owned[0])
+		assert owned.len == intrinsic.len
+		for i in 1 .. owned.len {
+			assert voidptr(owned[i]) != voidptr(intrinsic[i])
+			assert voidptr(owned[i]) != voidptr(owned[i - 1])
+		}
+	}
+}

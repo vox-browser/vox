@@ -104,3 +104,21 @@ fn test_native_callback_call_preserves_thrown_values_reentry_and_promise_order()
 })()')! == 'true'
 	assert runtime.evaluate_host('nativeCallOrder.join(",")')! == 'callback,outer,reaction'
 }
+
+fn test_native_host_function_receives_empty_and_large_argument_vectors() {
+	$if !darwin && !linux { return }
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	runtime.define_value_host_function('__lastHostArgument', fn (_ voidptr, args []voidptr) !voidptr {
+		if args.len == 0 { return unsafe { nil } }
+		if args.len != 257 { return error('unexpected argument count') }
+		for i in 2 .. args.len {
+			if args[i] != args[i % 2] { return error('argument identity changed') }
+		}
+		return args.last()
+	})!
+	assert runtime.evaluate_host(r'(()=>{
+ const pair=[{},{}],args=Array.from({length:257},(_,i)=>pair[i%2]);
+ return __lastHostArgument()===undefined && __lastHostArgument(...args)===pair[0];
+})()')! == 'true'
+}

@@ -69,12 +69,36 @@ fn test_jsc_string_buffer_uses_the_callers_arena_without_a_temporary_heap_array(
 	before := owner.arena.usage().used
 	actual := js_string_to_v(runtime.context, value)!
 	after := owner.arena.usage().used
+	idl := runtime.binding_dom_string(value)!
 	entered.finish()
 	defer { owner.release() }
 	assert actual == 'short host transport'
 	$if prealloc {
 		assert owner.arena.contains(actual.str)
+		assert owner.arena.contains(idl.str)
+		assert idl == actual
 		if !retain_heap_jsc_string_buffer { assert after - before < 64 }
 		else { assert after - before >= 64 }
 	}
+}
+
+fn test_idl_string_buffer_preserves_conversion_bytes_and_exception_identity() {
+	mut runtime := Runtime.create()
+	defer { runtime.close() }
+	for source in ['""', 'String.fromCharCode(65,0,0xd800,0xdc00,0xd800)', '"λ雪😀"',
+		'"x".repeat(85)', '"x".repeat(86)', '"x".repeat(4096)'] {
+		value := runtime.evaluate_host_value(source)!
+		actual := runtime.binding_dom_string(value)!
+		assert actual == heap_jsc_string_conversion(runtime.context, value)!
+	}
+	object := runtime.evaluate_host_value('(globalThis.idlCalls=0,globalThis.idlMarker={},({toString(){idlCalls++;throw idlMarker}}))')!
+	if _ := runtime.binding_dom_string(object) {
+		assert false, 'expected the original exception'
+	} else {
+		assert err is JavaScriptValueException
+		if err is JavaScriptValueException {
+			assert err.value == runtime.evaluate_host_value('idlMarker')!
+		}
+	}
+	assert runtime.evaluate_host('idlCalls')! == '1'
 }

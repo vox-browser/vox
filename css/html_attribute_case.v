@@ -39,3 +39,13 @@ fn selector_html_attribute_is_case_insensitive(name string) bool {
 		else { false }
 	}
 }
+
+const trace_deferred_attribute_case = os.getenv('VOX_TRACE_DEFERRED_ATTRIBUTE_CASE') == '1'
+
+__global deferred_attribute_case_reported bool
+
+fn report_deferred_attribute_case() {
+	if deferred_attribute_case_reported { return }
+	deferred_attribute_case_reported = true
+	eprintln('Vox skipped attribute value case on missing name')
+}

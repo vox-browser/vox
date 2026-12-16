@@ -65,8 +65,10 @@ fn test_collection_growth_tracks_the_live_heap_and_stays_bounded() {
 		mib := 1024 * 1024
 		js_heap_collect()
 		initial := js_heap_collections()
+		assert js_heap_allocated_since_gc() < mib
 		allocate_js_heap_task_buffer(16 * mib)
 		assert js_heap_collections() > initial
+		assert js_heap_allocated_since_gc() < mib
 
 		entered := js_heap_enter()
 		kept := unsafe { malloc_noscan(48 * mib) }
@@ -76,8 +78,10 @@ fn test_collection_growth_tracks_the_live_heap_and_stays_bounded() {
 		large_heap := js_heap_collections()
 		for _ in 0 .. 3 { allocate_js_heap_task_buffer(16 * mib) }
 		assert js_heap_collections() == large_heap
+		assert js_heap_allocated_since_gc() >= 48 * mib
 		allocate_js_heap_task_buffer(16 * mib)
 		assert js_heap_collections() == large_heap + 1
+		assert js_heap_allocated_since_gc() < mib
 		assert unsafe { kept[16] } == 71
 	}
 }
@@ -119,5 +123,28 @@ fn test_allocation_collection_can_reuse_pages_before_explicit_release() {
 		js_heap_collect()
 		assert C.GC_get_unmapped_bytes() >= 135 * mib
 		assert unsafe { kept[0] } == 42
+	}
+}
+
+fn test_large_live_heap_task_growth_stays_within_allocation_limit() {
+	$if vox_js_heap ? {
+		if os.getenv('VOX_JS_HEAP_TASK_BYTES') != '' || os.getenv('VOX_JS_HEAP_ALLOC_BYTES') != ''
+			|| os.getenv('VOX_JS_HEAP_STRESS_BYTES') != '' { return }
+		mib := 1024 * 1024
+		entered := js_heap_enter()
+		assert entered != 0
+		kept := unsafe { malloc_noscan(136 * mib) }
+		unsafe { kept[16] = 93 }
+		js_heap_leave(entered)
+		assert js_heap_collect() >= 136 * mib
+		before := js_heap_collections()
+		scaled := os.getenv('VOX_JS_HEAP_SCALE_LARGE_TASKS') != '0'
+		tasks := if scaled { 8 } else { 4 }
+		for _ in 1 .. tasks { allocate_js_heap_task_buffer(16 * mib) }
+		assert js_heap_collections() == before
+		allocate_js_heap_task_buffer(16 * mib)
+		assert js_heap_collections() == before + 1
+		assert js_heap_allocated_since_gc() < mib
+		assert unsafe { kept[16] } == 93
 	}
 }
