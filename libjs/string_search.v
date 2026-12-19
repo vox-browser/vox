@@ -18,17 +18,21 @@ pub fn string_index_of(text Utf16String, search Utf16String, from_index uint) ?u
 		}
 		return none
 	}
-	// Scan for the first code unit, then compare the remainder in place.
+	// Scan for the first code unit in blocks, then compare the remainder in
+	// place at each candidate. The candidate order is unchanged.
 	units := text.units
 	needle := search.units
 	first := unsafe { needle[0] }
 	rest := search.len() - 1
 	last := int(length - search_length)
-	for index in int(from_index) .. last + 1 {
-		if unsafe { units[index] } == first
-			&& (rest == 0 || unsafe { utf16_spans_equal(units + index + 1, needle + 1, rest) }) {
+	mut from := int(from_index)
+	for {
+		index := utf16_find_unit(units, from, last + 1, first)
+		if index < 0 { break }
+		if rest == 0 || unsafe { utf16_spans_equal(units + index + 1, needle + 1, rest) } {
 			return uint(index)
 		}
+		from = index + 1
 	}
 	return none
 }
