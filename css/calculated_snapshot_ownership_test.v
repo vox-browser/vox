@@ -19,6 +19,42 @@ fn test_calculated_dimensions_are_not_document_wide_scalar_snapshots() {
 	}
 }
 
+fn test_calculated_edges_radii_and_lengths_are_not_document_wide_scalar_snapshots() {
+	base := computed_properties_with_initial_values()
+	_ = resolve_computed_values(base)
+	calculated := LengthPercentage.from_calculated(CalculatedStyleValue{})
+	edge := LengthPercentageOrAuto.from_length_percentage(calculated)
+	mut checked := 0
+	$for field in ComputedLayoutCache.fields {
+		mut copy := ComputedLayoutCache{ ...base.computed_layout_cache() }
+		mut applies := true
+		$if field.typ is LengthBox {
+			// Any one calculated side, as in margin: 0 calc(50% - 10px).
+			copy.$(field.name).left_ = edge
+		} $else $if field.typ is LengthPercentage {
+			copy.$(field.name) = calculated
+		} $else $if field.typ is LengthPercentageOrAuto {
+			copy.$(field.name) = edge
+		} $else $if field.typ is BorderRadiusData {
+			copy.$(field.name).vertical_radius = calculated
+		} $else $if field.typ is GapValue {
+			copy.$(field.name) = GapValue{ is_normal: false, length_percentage: calculated }
+		} $else $if field.typ is TextIndentData {
+			copy.$(field.name).length_percentage = calculated
+		} $else $if field.typ is TextDecorationThickness {
+			copy.$(field.name) = TextDecorationThickness{ is_auto: false, length_percentage: calculated }
+		} $else {
+			applies = false
+		}
+		if applies {
+			checked++
+			assert !idle_layout_snapshot_is_shareable(&copy), field.name
+		}
+	}
+	// inset, margin, padding, overflow-clip-margin and the four radii at least.
+	assert checked >= 8
+}
+
 fn calculated_snapshot_style(document &dom.Document, source string) &ComputedProperties {
 	mut style := computed_properties_with_initial_values()
 	style.set_property(.width, parse_css_value(ParsingParams{}, source, .width) or {

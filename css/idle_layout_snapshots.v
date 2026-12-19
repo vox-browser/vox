@@ -22,6 +22,11 @@ fn idle_layout_size_is_shareable(size Size) bool {
 	return true
 }
 
+fn idle_layout_length_box_is_shareable(box LengthBox) bool {
+	return !box.top_.is_calculated() && !box.right_.is_calculated()
+		&& !box.bottom_.is_calculated() && !box.left_.is_calculated()
+}
+
 fn idle_layout_snapshot_is_shareable(cache &ComputedLayoutCache) bool {
 	if cache.writable_owner_identity != 0 || !idle_layout_rare_data_is_shareable(cache.rare_data())
 		|| cache.computed_values_background_layers_.len != 0 {
@@ -31,6 +36,30 @@ fn idle_layout_snapshot_is_shareable(cache &ComputedLayoutCache) bool {
 	$for field in ComputedLayoutCache.fields {
 		$if field.typ is Size {
 			if !idle_layout_size_is_shareable(cache.$(field.name)) { return false }
+		}
+		// Equality follows a calculation graph, which a pooled snapshot can
+		// outlive (insets, margins and padding with calc() crashed on x.com).
+		$if field.typ is LengthBox {
+			if !idle_layout_length_box_is_shareable(cache.$(field.name)) { return false }
+		}
+		$if field.typ is LengthPercentage {
+			if cache.$(field.name).is_calculated() { return false }
+		}
+		$if field.typ is LengthPercentageOrAuto {
+			if cache.$(field.name).is_calculated() { return false }
+		}
+		$if field.typ is BorderRadiusData {
+			if cache.$(field.name).horizontal_radius.is_calculated()
+				|| cache.$(field.name).vertical_radius.is_calculated() { return false }
+		}
+		$if field.typ is GapValue {
+			if cache.$(field.name).length_percentage.is_calculated() { return false }
+		}
+		$if field.typ is TextIndentData {
+			if cache.$(field.name).length_percentage.is_calculated() { return false }
+		}
+		$if field.typ is TextDecorationThickness {
+			if cache.$(field.name).length_percentage.is_calculated() { return false }
 		}
 		$if field.name == 'device_layout_projection_' {
 			if voidptr(cache.$(field.name)) != unsafe { nil } { return false }
