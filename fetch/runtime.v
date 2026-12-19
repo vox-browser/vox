@@ -1473,7 +1473,10 @@ pub fn cors_preflight_fetch(mut request Request, host &FetchHost) &PendingRespon
 		})
 	}
 	{
-		mut pending := perform_host_fetch(FetchParams.create(preflight, FetchTimingInfo.create()), preflight, host)
+		// Fetching.cpp:2390: HTTP-network-or-cache fetch supplies Origin,
+		// User-Agent and fetch metadata. Servers such as api.x.com answer an
+		// OPTIONS request without Origin with 404.
+		mut pending := http_network_or_cache_fetch(FetchParams.create(preflight, FetchTimingInfo.create()), host)
 		if response := pending.response() {
 			return finish_cors_preflight_fetch(mut request, response, unsafe_names)
 		}

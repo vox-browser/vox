@@ -274,6 +274,36 @@ fn test_cors_preflight_rejects_malformed_allow_lists_and_accepts_authorization_w
 	assert !wildcard.is_network_error()
 }
 
+// Like api.x.com, reject an OPTIONS request that lacks the requesting origin.
+fn origin_checking_preflight_test_host(request &Request) !&Response {
+	mut response := Response.create()
+	if request.method == 'OPTIONS' {
+		if request.header_list.get('Origin') or { '' } != 'https://client.test'
+			|| request.header_list.get('Access-Control-Request-Method') or { '' } != 'PATCH'
+			|| request.header_list.get('Access-Control-Request-Headers') or { '' } != 'x-custom'
+			|| (request.header_list.get('User-Agent') or { '' }) == '' {
+			response.status = 404
+			return response
+		}
+		response.header_list.append(http.Header{ name: 'Access-Control-Allow-Methods', value: 'PATCH' })
+		response.header_list.append(http.Header{ name: 'Access-Control-Allow-Headers', value: 'X-Custom' })
+	}
+	response.status = 200
+	response.header_list.append(http.Header{ name: 'Access-Control-Allow-Origin', value: 'https://client.test' })
+	return response
+}
+
+fn test_cors_preflight_sends_origin_and_user_agent_through_http_network_or_cache_fetch() {
+	mut cache := PreflightCache.the()
+	cache.entries.clear()
+	mut request := preflight_test_request()
+	response := cors_preflight_fetch(mut request, FetchHost{
+		perform: origin_checking_preflight_test_host
+	}).response()?
+	assert !response.is_network_error(), response.network_error_message or { '' }
+	assert response.status == 200
+}
+
 fn test_cors_preflight_caps_cache_max_age() {
 	mut cache := PreflightCache.the()
 	cache.entries.clear()
