@@ -169,7 +169,8 @@ fn (mut vm VM) concatenate_string_units(prefix &PrimitiveString, suffix &Primiti
 	count := left.len() + right_length
 	if count == 0 { return vm.empty_string() }
 	if left.len() >= string_append_min_length && (right_length == 1 || (append_short_string_tails
-		&& right_length > 1 && right_length <= string_append_max_tail_length && prefix.claim_short_tail())) {
+		&& right_length > 1 && (right_length <= string_append_max_tail_length
+		|| (prefix.has_append_tail() && right_length <= left.len())) && prefix.claim_short_tail())) {
 		if result := append_string_tail(left, right) {
 			if right_length > 1 {
 				if mut tier := vm.native_tier {

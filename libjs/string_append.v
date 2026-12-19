@@ -6,8 +6,13 @@ const string_append_min_length = 64
 const string_append_max_tail_length = 8
 
 @[inline]
+fn (text &PrimitiveString) has_append_tail() bool {
+	return text.utf16.storage_ != unsafe { nil } && text.utf16.storage_.append_capacity != 0
+}
+
+@[inline]
 fn (text &PrimitiveString) claim_short_tail() bool {
-	if text.utf16.storage_ != unsafe { nil } && text.utf16.storage_.append_capacity != 0 { return true }
+	if text.has_append_tail() { return true }
 	if !text.may_grow_tail { return false }
 	mut claimed := unsafe { &text.tail_claimed }
 	return claimed.load() == 0 && claimed.compare_and_swap(0, 1)
