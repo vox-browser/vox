@@ -54,6 +54,27 @@ fn use_increment_jump_fusion() bool {
 	return true
 }
 
+// Fuse a move with the instruction that consumes its destination: a
+// define_property or put_property whose source operand is the moved value runs
+// in the move's dispatch.
+const fuse_move_consumers = os.getenv('VOX_LIBJS_FUSE_MOVE_CONSUMERS') != '0'
+
+$if test {
+	__global move_consumer_fusion_disabled bool
+	pub fn set_move_consumer_fusion_for_testing(enabled bool) {
+		move_consumer_fusion_disabled = !enabled
+	}
+}
+
+@[inline]
+fn use_move_consumer_fusion() bool {
+	if !fuse_move_consumers { return false }
+	$if test {
+		if move_consumer_fusion_disabled { return false }
+	}
+	return true
+}
+
 // Charge the instruction a fusion skips. The skipped instruction would have
 // been charged at the top of the next dispatch, before it executed, so budget
 // exhaustion order and the frame's error PC stay identical.
@@ -857,6 +878,31 @@ fn (mut vm VM) execute_property_write(instruction &Instruction, executable &Exec
 	Reference.for_value(left, key, none, instruction.strict).put_value(mut vm, source)!
 }
 
+// The property_write inline handler's body, shared with the mov fusion. The
+// caller has checked that the base is an object and the key and source
+// operands are initialized. Returns the next PC; a handled throw returns the
+// resume PC that handle_exception installed.
+@[inline]
+fn (mut vm VM) execute_property_write_inline(mut frame ExecutionContext, instruction &Instruction,
+	executable &Executable, left Value, right Value, source Value, pc u32, frame_activity &NativeCodeActivity) !u32 {
+	if interpreted_shaped_property_writes && !convert_constant_keys && use_direct_accessor_dispatch()
+		&& write_shaped_property(mut vm, executable, pc, unsafe { &Object(left.bits) }, right, source) {
+		$if test { if property_hint_diagnostics { property_hint_hits++ } }
+		mut activity := vm.dispatch_activity(frame_activity)
+		if activity != unsafe { nil } { activity.interpreted_shaped_property_stores++ }
+		return pc + 1
+	}
+	frame.program_counter = pc
+	vm.execute_property_write(instruction, executable, left, right, source) or {
+		if !is_throw_completion(err) { return err }
+		if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+			return frame.program_counter
+		}
+		return err
+	}
+	return frame.program_counter + 1
+}
+
 // Same-binary control: check every operand slot again while dispatching.
 const checked_interpreter_operands = os.getenv('VOX_LIBJS_CHECKED_OPERANDS') != ''
 const direct_interpreted_moves = os.getenv('VOX_LIBJS_DIRECT_INTERPRETED_MOVES') != '0'
@@ -1078,6 +1124,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				pc++
 				// Read the second source after committing the first write. If
 				// the budget or operand fails, dispatch the second PC normally.
+				mut consumer_destination := u32(slot.dst)
 				if u32(slot.src) == move_pair_tag && pc < bytecode_length && unsafe { instructions[pc].op == .mov }
 					&& (!budget_active || vm.instruction_budget != 0) {
 					second := unsafe { &slots[pc] }
@@ -1086,7 +1133,53 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if budget_active { vm.instruction_budget-- }
 						unsafe { values[second.dst] = second_value }
 						if frame_activity != unsafe { nil } { frame_activity.interpreted_move_pairs++ }
+						consumer_destination = u32(second.dst)
 						pc++
+					}
+				}
+				// The next instruction consumes the last moved value: run it in
+				// this dispatch, charging its budget first. Anything ineligible
+				// is left for the ordinary dispatch.
+				if use_move_consumer_fusion() && pc < bytecode_length {
+					next_op := unsafe { instructions[pc].op }
+					if next_op == .define_property || next_op == .put_property {
+						next_slot := unsafe { &slots[pc] }
+						if u32(next_slot.src) == consumer_destination {
+							if next_op == .define_property {
+								if handlers[int(next_op)] == u8(InlineHandler.literal_definition) {
+									vm.charge_fused_instruction(mut frame, pc, budget_active)!
+									frame.program_counter = pc
+									mut activity := vm.dispatch_activity(frame_activity)
+									if activity != unsafe { nil } { activity.interpreted_literal_definition_steps++ }
+									next := vm.define_literal_from_compact_slots(frame, unsafe { &instructions[pc] },
+										next_slot) or {
+										if !is_throw_completion(err) { return err }
+										if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+											pc = frame.program_counter
+											values = unsafe { &Value(frame.values.data) }
+											continue
+										}
+										return err
+									}
+									values = unsafe { &Value(frame.values.data) }
+									pc = next
+									continue
+								}
+							} else if handlers[int(next_op)] == u8(InlineHandler.property_write) {
+								left := unsafe { values[next_slot.lhs] }
+								right := unsafe { values[next_slot.rhs] }
+								source := unsafe { values[next_slot.src] }
+								if left.is_object() && u64(right.bits) != value_empty_bits
+									&& u64(source.bits) != value_empty_bits {
+									vm.charge_fused_instruction(mut frame, pc, budget_active)!
+									next := vm.execute_property_write_inline(mut frame, unsafe { &instructions[pc] },
+										executable, left, right, source, pc, frame_activity) or { return err }
+									values = unsafe { &Value(frame.values.data) }
+									pc = next
+									continue
+								}
+							}
+						}
 					}
 				}
 				continue
@@ -1679,26 +1772,10 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					// Nullish bases, uninitialized operands and non-object bases keep
 					// execute_instruction()'s messages and coercions.
 					if left.is_object() && u64(right.bits) != value_empty_bits && u64(source.bits) != value_empty_bits {
-						if interpreted_shaped_property_writes && !convert_constant_keys && use_direct_accessor_dispatch()
-							&& write_shaped_property(mut vm, executable, pc, unsafe { &Object(left.bits) }, right, source) {
-							$if test { if property_hint_diagnostics { property_hint_hits++ } }
-							mut activity := vm.dispatch_activity(frame_activity)
-							if activity != unsafe { nil } { activity.interpreted_shaped_property_stores++ }
-							pc++
-							continue
-						}
-						frame.program_counter = pc
-						vm.execute_property_write(instruction, executable, left, right, source) or {
-							if !is_throw_completion(err) { return err }
-							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
-								pc = frame.program_counter
-								values = unsafe { &Value(frame.values.data) }
-								continue
-							}
-							return err
-						}
+						next := vm.execute_property_write_inline(mut frame, instruction, executable,
+							left, right, source, pc, frame_activity) or { return err }
 						values = unsafe { &Value(frame.values.data) }
-						pc = frame.program_counter + 1
+						pc = next
 						continue
 					}
 				}
