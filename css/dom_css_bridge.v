@@ -1483,6 +1483,65 @@ pub fn document_css_animation_current_time(document &dom.Document, handle voidpt
 	return now - animation.start_time_
 }
 
+// The timing of a CSS transition's or animation's KeyframeEffect, for
+// AnimationEffect.getTiming()/getComputedTiming() on getAnimations() results.
+pub struct DocumentCSSAnimationTiming {
+pub:
+	delay      f64
+	duration   f64
+	iterations f64
+	fill       string
+	direction  string
+	easing     string
+	// The animation's current time; none while it has no current time.
+	local_time ?f64
+}
+
+fn css_fill_mode_name(mode AnimationFillMode) string {
+	return match mode {
+		.none_ { 'none' }
+		.forwards { 'forwards' }
+		.backwards { 'backwards' }
+		.both { 'both' }
+	}
+}
+
+fn css_direction_name(direction AnimationDirection) string {
+	return match direction {
+		.normal { 'normal' }
+		.reverse { 'reverse' }
+		.alternate { 'alternate' }
+		.alternate_reverse { 'alternate-reverse' }
+	}
+}
+
+pub fn document_css_animation_timing(document &dom.Document, handle voidptr) ?DocumentCSSAnimationTiming {
+	dom_style_computer := document.style_computer
+	if dom_style_computer == unsafe { nil } || dom_style_computer.css_handle == unsafe { nil } { return none }
+	style_computer := unsafe { &StyleComputer(dom_style_computer.css_handle) }
+	mut effect := unsafe { &KeyframeEffect(nil) }
+	// A CSS animation's effect easing is linear; its timing function applies
+	// per keyframe. A transition's effect carries transition-timing-function.
+	mut easing := 'linear'
+	if transition := document_css_transition_for_handle(style_computer, handle) {
+		effect = transition.keyframe_effect_
+		if effect != unsafe { nil } { easing = effect.timing_function_.to_string() }
+	} else {
+		animation := document_css_animation_for_handle(style_computer, handle) or { return none }
+		effect = animation.effect_
+	}
+	if effect == unsafe { nil } { return none }
+	return DocumentCSSAnimationTiming{
+		delay:      effect.specified_start_delay
+		duration:   effect.specified_iteration_duration
+		iterations: effect.iteration_count
+		fill:       css_fill_mode_name(effect.fill_mode)
+		direction:  css_direction_name(effect.playback_direction)
+		easing:     easing
+		local_time: document_css_animation_current_time(document, handle)
+	}
+}
+
 // Seeks a running CSS transition or animation; the next style update samples it there.
 pub fn document_css_animation_set_current_time(document &dom.Document, handle voidptr, time_ms f64) bool {
 	dom_style_computer := document.style_computer

@@ -145,6 +145,15 @@ fn compact_web_animation_time(value animations.NullableCSSNumberish) json2.Any {
 	}
 }
 
+// Infinity is not JSON; the script side converts the "Infinity" marker back.
+fn compact_numberish_json(value animations.CSSNumberish) json2.Any {
+	number := match value {
+		f64 { value }
+		animations.PercentageValue { value.value }
+	}
+	return if math.is_inf(number, 1) { json2.Any('Infinity') } else { json2.Any(number) }
+}
+
 fn compact_web_animation_state(key string, animation &animations.Animation) json2.Any {
 	return json2.Any({
 		'key':          json2.Any(key)
@@ -191,6 +200,62 @@ fn compact_effect_timing_json(timing animations.EffectTiming) json2.Any {
 			.alternate_reverse { 'alternate-reverse' }
 		})
 		'easing':         json2.Any(timing.easing)
+	})
+}
+
+// https://drafts.csswg.org/web-animations-1/#calculating-computed-timing
+// for the effect of a CSS transition or animation.
+fn compact_css_effect_timing_json(timing css.DocumentCSSAnimationTiming) json2.Any {
+	duration := if timing.duration > 0 { timing.duration } else { 0.0 }
+	iterations := if timing.iterations >= 0 { timing.iterations } else { 1.0 }
+	active := if duration == 0 || iterations == 0 { 0.0 } else { duration * iterations }
+	end_time := math.max(timing.delay + active, 0.0)
+	mut progress := json2.Any(json2.Null{})
+	mut current_iteration := json2.Any(json2.Null{})
+	if local := timing.local_time {
+		before := local < timing.delay
+		after := local >= timing.delay + active
+		backwards := timing.fill in ['backwards', 'both']
+		forwards := timing.fill in ['forwards', 'both']
+		if (!before && !after) || (before && backwards) || (after && forwards) {
+			elapsed := math.min(math.max(local - timing.delay, 0.0), active)
+			mut iteration := 0.0
+			mut simple := 0.0
+			if duration == 0 {
+				iteration = if after { iterations } else { 0.0 }
+				simple = if after { 1.0 } else { 0.0 }
+			} else if after && !math.is_inf(iterations, 1) {
+				iteration = math.max(math.ceil(iterations) - 1, 0.0)
+				simple = iterations - iteration
+				if simple == 0 { simple = 1.0 }
+			} else {
+				iteration = math.floor(elapsed / duration)
+				simple = (elapsed - iteration * duration) / duration
+			}
+			forward := match timing.direction {
+				'reverse' { false }
+				'alternate' { int(iteration) % 2 == 0 }
+				'alternate-reverse' { int(iteration) % 2 != 0 }
+				else { true }
+			}
+			progress = json2.Any(if forward { simple } else { 1 - simple })
+			current_iteration = if math.is_inf(iteration, 1) { json2.Any('Infinity') } else { json2.Any(iteration) }
+		}
+	}
+	return json2.Any({
+		'delay':            json2.Any(timing.delay)
+		'endDelay':         json2.Any(0.0)
+		'fill':             json2.Any(timing.fill)
+		'iterationStart':   json2.Any(0.0)
+		'iterations':       if math.is_inf(iterations, 1) { json2.Any('Infinity') } else { json2.Any(iterations) }
+		'duration':         json2.Any(duration)
+		'direction':        json2.Any(timing.direction)
+		'easing':           json2.Any(timing.easing)
+		'endTime':          if math.is_inf(end_time, 1) { json2.Any('Infinity') } else { json2.Any(end_time) }
+		'activeDuration':   if math.is_inf(active, 1) { json2.Any('Infinity') } else { json2.Any(active) }
+		'localTime':        if local := timing.local_time { json2.Any(local) } else { json2.Any(json2.Null{}) }
+		'progress':         progress
+		'currentIteration': current_iteration
 	})
 }
 
@@ -327,6 +392,9 @@ fn (mut binding CompactElementQueryBinding) web_animation_query(key string, sour
 				mut result := compact_effect_timing_json(computed.EffectTiming).as_map()
 				result['progress'] = if progress := computed.progress { json2.Any(progress) } else { json2.Any(json2.Null{}) }
 				result['currentIteration'] = if iteration := computed.current_iteration { json2.Any(iteration) } else { json2.Any(json2.Null{}) }
+				result['endTime'] = compact_numberish_json(computed.end_time)
+				result['activeDuration'] = compact_numberish_json(computed.active_duration)
+				result['localTime'] = if local := computed.local_time { compact_numberish_json(local) } else { json2.Any(json2.Null{}) }
 				return json2.encode(result)
 			}
 			else {}
@@ -356,6 +424,18 @@ fn (mut binding CompactElementQueryBinding) web_animation_query(key string, sour
 			}
 		}
 		return json2.encode(items)
+	}
+	if op == 'cssTiming' {
+		css_key := json_string_property(request, 'animation') or { return error('TypeError: Illegal KeyframeEffect receiver') }
+		for record in css.document_css_animations(binding.document) {
+			if compact_css_animation_key(record.handle) != css_key { continue }
+			timing := css.document_css_animation_timing(binding.document, record.handle) or { break }
+			return json2.encode(compact_css_effect_timing_json(timing))
+		}
+		// An animation that is no longer listed keeps an idle effect.
+		return json2.encode(compact_css_effect_timing_json(css.DocumentCSSAnimationTiming{
+			iterations: 1, fill: 'none', direction: 'normal', easing: 'linear'
+		}))
 	}
 	if op == 'cssCurrentTime' || op == 'cssCancel' {
 		css_key := json_string_property(request, 'animation') or { return error('TypeError: Illegal Animation receiver') }
@@ -555,7 +635,7 @@ fn compact_web_animations_bootstrap() string {
   },
   setKeyframes(frames){effectCall(this,"effectSetKeyframes",{keyframes:keyframes(frames)});},
   getTiming(){const timing=effectCall(this,"effectTiming");timing.iterations=timingNumber(timing.iterations);return timing;},
-  getComputedTiming(){const timing=effectCall(this,"effectComputedTiming");timing.iterations=timingNumber(timing.iterations);return timing;},
+  getComputedTiming(){const timing=effectCall(this,"effectComputedTiming");for(const name of ["iterations","endTime","activeDuration"])if(name in timing)timing[name]=timingNumber(timing[name]);return timing;},
   updateTiming(timing){effectCall(this,"effectUpdateTiming",{timing:options(timing===undefined?{}:timing)});}
  };
  for(const [name,value] of Object.entries(effectMembers))Object.defineProperty(name.endsWith("Keyframes")?KeyframeEffect.prototype:AnimationEffect.prototype,name,{value,writable:true,enumerable:true,configurable:true});
@@ -664,6 +744,12 @@ fn compact_web_animations_bootstrap() string {
    const effect=Object.create(KeyframeEffect.prototype);
    Object.defineProperty(effect,"target",{value:target===undefined?__queryElement(item.target):target,enumerable:true});
    Object.defineProperty(effect,"pseudoElement",{value:item.pseudoElement||null,enumerable:true});
+   // The effect timing reads the native CSS transition or animation.
+   const cssTiming=computed=>{const timing=call("",{op:"cssTiming",animation:item.key});
+    for(const name of ["iterations","endTime","activeDuration"])timing[name]=timingNumber(timing[name]);
+    if(!computed)for(const name of ["endTime","activeDuration","localTime","progress","currentIteration"])delete timing[name];return timing;};
+   Object.defineProperties(effect,{getTiming:{value:function getTiming(){return cssTiming(false);},writable:true,configurable:true},
+    getComputedTiming:{value:function getComputedTiming(){return cssTiming(true);},writable:true,configurable:true}});
    own={effect,key:item.key,transition:!!item.transition};
    __elementApply(set,cssStates,[object,own]);
    cssWrappers.set(item.key,object);

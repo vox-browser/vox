@@ -84,11 +84,45 @@ if(document.getElementById("other").getAnimations().length!==0)fail("other eleme
 transition.currentTime=5000;
 if(getComputedStyle(target).width!=="15px")fail("seek "+getComputedStyle(target).width);
 if(Math.abs(transition.currentTime-5000)>1)fail("current time "+transition.currentTime);
+const timing=transition.effect.getTiming(),computed=transition.effect.getComputedTiming();
+if(timing.duration!==10000||timing.delay!==0||timing.iterations!==1||"endTime" in timing||typeof timing.easing!=="string")fail("timing "+JSON.stringify(timing));
+if(computed.endTime!==10000||computed.activeDuration!==10000||Math.abs(computed.localTime-5000)>1||Math.abs(computed.progress-.5)>.001||computed.currentIteration!==0)fail("computed "+JSON.stringify(computed));
 let threw=false;try{new CSSTransition();}catch(error){threw=error instanceof TypeError;}
 if(!threw)fail("constructor");
 console.log("css transitions listed");
 '], runtime, mut messages)
 	assert messages == ['css transitions listed']
+}
+
+fn test_compact_css_animation_effects_report_timing() {
+	$if !darwin {
+		return
+	}
+	mut document := parse_browser_navigation_document('<!doctype html><style>@keyframes spin{to{opacity:0}}#finite{animation:spin 2s linear 500ms 3 alternate both}#forever{animation:spin 1s infinite}</style><div id="finite"></div><div id="forever"></div>',
+		dom.URL{ value: 'https://example.test/' }, none)
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const fail=message=>{throw new Error(message);};
+getComputedStyle(document.getElementById("finite")).opacity;
+const list=document.getAnimations();
+if(list.length!==2||!list.every(animation=>animation instanceof CSSAnimation))fail("count "+list.length);
+const [finite,forever]=list;
+const timing=finite.effect.getTiming();
+if(timing.duration!==2000||timing.delay!==500||timing.iterations!==3||timing.direction!=="alternate"||timing.fill!=="both"||timing.easing!=="linear")fail("timing "+JSON.stringify(timing));
+const computed=finite.effect.getComputedTiming();
+if(computed.endTime!==6500||computed.activeDuration!==6000)fail("computed "+JSON.stringify(computed));
+const endless=forever.effect.getComputedTiming();
+if(endless.iterations!==Infinity||endless.endTime!==Infinity||Number.isFinite(endless.endTime))fail("infinite "+JSON.stringify(endless));
+// The idle check pages run on every document animation.
+if(!document.getAnimations().some(animation=>animation.playState==="running"&&Number.isFinite(animation.effect?.getComputedTiming().endTime)))fail("finite running animation");
+console.log("css animation timing");
+'], runtime, mut messages)
+	assert messages == ['css animation timing']
 }
 
 fn test_compact_new_transition_applies_its_current_value_immediately() {
