@@ -137,6 +137,10 @@ fn patch_allocator(allocation string, prealloc string) !(string, string) {
 	used := allocation.contains('prealloc_realloc_copy_size(')
 	defined := prealloc.contains('fn prealloc_realloc_copy_size(')
 	if used && defined { return allocation, prealloc }
+	// Current V bounds the prealloc copy itself (prealloc_block_available).
+	if !used && !defined && allocation.contains('prealloc_block_available(b)') {
+		return allocation, prealloc
+	}
 	if used || defined || !prealloc.contains('fn prealloc_realloc(') {
 		return error('Unsupported V allocator: bounded v_realloc cannot be staged')
 	}

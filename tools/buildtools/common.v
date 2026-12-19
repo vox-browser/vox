@@ -120,6 +120,11 @@ fn link_to(path string, source string) ! {
 fn link_files(path string, source string) ! {
 	if os.is_link(path) || os.is_file(path) { os.rm(path)! }
 	mkdir(path)!
+	// A file removed from the source tree must not stay staged beside it.
+	for entry in listing(path)! {
+		if exists(join(source, os.file_name(entry))) { continue }
+		if os.is_dir(entry) && !os.is_link(entry) { os.rmdir_all(entry)! } else { os.rm(entry)! }
+	}
 	for entry in listing(source)! {
 		target := join(path, os.file_name(entry))
 		if os.is_dir(entry) { link_files(target, entry)! } else { link_to(target, entry)! }

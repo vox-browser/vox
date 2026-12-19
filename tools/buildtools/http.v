@@ -137,7 +137,19 @@ fn patch_request(source string) !string {
 		text = text[..start] + body + text[end..]
 	}
 	text = patch_receive_buffer(text)!
-	return replace_once(text, 'if req.proxy == unsafe { nil } && !req.disable_connection_reuse', 'if (req.proxy == unsafe { nil } || vox_transport_tunnels_proxy()) && !req.disable_connection_reuse')
+	return tunnel_proxy_connection_reuse(text)
+}
+
+// Proxied requests reuse pooled connections when Vox tunnels the proxy.
+// Current V spells the pointer check with a bare nil.
+fn tunnel_proxy_connection_reuse(text string) !string {
+	for check in ['req.proxy == unsafe { nil }', 'req.proxy == nil'] {
+		old := 'if ${check} && !req.disable_connection_reuse'
+		if text.count(old) == 1 {
+			return text.replace_once(old, 'if (${check} || vox_transport_tunnels_proxy()) && !req.disable_connection_reuse')
+		}
+	}
+	return error('Unsupported adapter source: expected one proxy connection-reuse check')
 }
 
 fn patch_receive_buffer(source string) !string {

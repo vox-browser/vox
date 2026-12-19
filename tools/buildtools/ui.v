@@ -163,6 +163,27 @@ fn stage_gg_image_sampler_helper(target string) ! {
 		read(join(root_dir(), 'tools/ui2/gg_image_samplers.v'))!)!
 }
 
+// Staging only adds and updates files. Remove entries whose source file no
+// longer exists (V renamed or deleted it, or a symlink target was removed) so
+// stale copies cannot redefine or import what the current GG replaced.
+// Generated helpers are written again by the same staging pass.
+fn prune_staged_gg(target string, source string, keep []string) ! {
+	for entry in listing(target)! {
+		name := os.file_name(entry)
+		if name in keep { continue }
+		counterpart := join(source, name)
+		if os.is_dir(entry) && !os.is_link(entry) {
+			if os.is_dir(counterpart) {
+				prune_staged_gg(entry, counterpart, [])!
+			} else {
+				os.rmdir_all(entry)!
+			}
+		} else if !exists(counterpart) || (os.is_link(entry) && !os.exists(entry)) {
+			os.rm(entry)!
+		}
+	}
+}
+
 fn prepare_gg_gradient(modules string, vlib string) ! {
 	source := join(vlib, 'gg')
 	gradient := join(source, 'canvas/gpu_gradient.v')
@@ -171,6 +192,7 @@ fn prepare_gg_gradient(modules string, vlib string) ! {
 	text := read(gradient)!.replace('bodies_tile := ' + original, "tile_source := snippets['bodies_tile'] + snippets['body_colorize_\${stops}']\n\tbodies_tile := tile_source.replace('_skTemp',")
 	target := join(modules, 'gg')
 	mkdir(target)!
+	prune_staged_gg(target, source, [gg_image_sampler_module])!
 	image_samplers := os.is_file(join(source, 'image.c.v'))
 	for entry in listing(source)! {
 		name := os.file_name(entry)
