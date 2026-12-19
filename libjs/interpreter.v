@@ -713,7 +713,7 @@ fn (mut vm VM) dispatch_activity(cached &NativeCodeActivity) &NativeCodeActivity
 	if mut tier := vm.native_tier {
 		if tier.diagnostics { return &tier.activity }
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[NativeCodeActivity]() }
 }
 
 // Interpreter/Interpreter.cpp::VM::run_executable, with a V dispatch loop in

@@ -42,5 +42,5 @@ fn (mut computer FontComputer) lookup_font_cache_key(key ComputedFontCacheKey,
 	}
 	owned := if scratch != unsafe { nil } { serialized.clone() } else { serialized }
 	if scratch != unsafe { nil } { scratch.reset() }
-	return unsafe { nil }, owned
+	return unsafe { platform.null_reference[FontCascadeList]() }, owned
 }

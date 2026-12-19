@@ -2844,7 +2844,7 @@ fn (face &FontFaceObject) load_first_available_url() &PlatformTypeface {
 			return typeface
 		}
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[PlatformTypeface]() }
 }
 
 // FontFaceState::create_for_constructor: both publication paths are separate
@@ -6235,12 +6235,12 @@ fn platform_load_font_from_url_boundary(raw_url string, family_name string) &Pla
 	// Frozen layout and pixel fixtures use file: resources. Prepare sfnt, WOFF,
 	// and WOFF2 sources through the platform font boundary before retaining the
 	// concrete file used by metrics, HarfBuzz shaping, and native replay.
-	parsed := liburl.parse(raw_url) or { return unsafe { nil } }
+	parsed := liburl.parse(raw_url) or { return unsafe { platform.null_reference[PlatformTypeface]() } }
 	if parsed.scheme != 'file' {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[PlatformTypeface]() }
 	}
-	path := parsed.to_file_path() or { return unsafe { nil } }
-	prepared_path := platform.prepare_font_file(path) or { return unsafe { nil } }
+	path := parsed.to_file_path() or { return unsafe { platform.null_reference[PlatformTypeface]() } }
+	prepared_path := platform.prepare_font_file(path) or { return unsafe { platform.null_reference[PlatformTypeface]() } }
 	return &PlatformTypeface{
 		family_name: family_name.clone()
 		source_path: prepared_path.clone()
@@ -6255,7 +6255,7 @@ fn resolve_font_face_source_url(source URL, parent_rule ?&CSSFontFaceRule) strin
 }
 
 fn platform_load_font_from_bytes_boundary(data []u8, family_name string) &PlatformTypeface {
-	prepared_path := platform.prepare_font_data(data) or { return unsafe { nil } }
+	prepared_path := platform.prepare_font_data(data) or { return unsafe { platform.null_reference[PlatformTypeface]() } }
 	return &PlatformTypeface{
 		family_name: family_name.clone()
 		source_path: prepared_path.clone()

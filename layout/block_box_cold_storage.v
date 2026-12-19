@@ -4,6 +4,7 @@ module layout
 import css
 import dom
 import painting
+import platform
 
 // Cold paint snapshots are immutable after publication. A copied box retains
 // its previous header when live media or style state publishes a replacement.
@@ -144,7 +145,7 @@ pub fn retained_block_box_media(value BlockBoxMediaData) &BlockBoxMediaData {
 		&& !value.form_control_indeterminate && value.form_control_enabled
 		&& !value.form_control_activated && value.fieldset_paintable == none {
 		if value.video_representation == .video_frame && value.replaced_image_position_x == '' && value.replaced_image_position_y == '' {
-			return unsafe { nil }
+			return unsafe { platform.null_reference[BlockBoxMediaData]() }
 		}
 		if value.video_representation == .transparent_black && value.replaced_image_position_x == '50%' && value.replaced_image_position_y == '50%' {
 			return ordinary_block_box_media
@@ -159,7 +160,7 @@ pub fn retained_block_box_decoration(value BlockBoxDecorationData) &BlockBoxDeco
 		&& value.shadows.len == 0 && value.background_gradient == none
 		&& value.background_images.len == 0 && value.background_color_clip == 'border-box'
 		&& value.background_paint_offset == painting.Point{} {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[BlockBoxDecorationData]() }
 	}
 	return &BlockBoxDecorationData{ ...value }
 }
@@ -167,7 +168,7 @@ pub fn retained_block_box_decoration(value BlockBoxDecorationData) &BlockBoxDeco
 pub fn retained_block_box_filter(value BlockBoxFilterData) &BlockBoxFilterData {
 	if !value.filter.has_filters() && value.filter.svg_filter_bounds() == none
 		&& !value.backdrop_filter.has_filters() && value.backdrop_filter.svg_filter_bounds() == none {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[BlockBoxFilterData]() }
 	}
 	return &BlockBoxFilterData{ ...value }
 }
@@ -181,14 +182,14 @@ pub fn retained_block_box_scroll_snap(value BlockBoxScrollSnapData) &BlockBoxScr
 		&& value.scroll_snap_align.inline_alignment == .none_ && value.scroll_snap_stop == .normal
 		&& value.scroll_snap_type.axis == .both && value.scroll_snap_type.strictness == .none_
 		&& empty_paint_box_edges(value.scroll_margin) && empty_paint_box_edges(value.scroll_padding) {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[BlockBoxScrollSnapData]() }
 	}
 	return &BlockBoxScrollSnapData{ ...value }
 }
 
 pub fn retained_block_box_clip(value BlockBoxClipData) &BlockBoxClipData {
 	if value.clip_decided_by_parent == none && value.css_clip == none && value.clip_path == none && value.svg_clip == none && value.svg_mask == none {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[BlockBoxClipData]() }
 	}
 	return &BlockBoxClipData{ ...value }
 }
@@ -199,7 +200,7 @@ pub fn retained_block_box_canvas(value BlockBoxCanvasData) &BlockBoxCanvasData {
 		&& value.canvas_x == 0 && value.canvas_y == 0 && value.canvas_width == 0
 		&& value.canvas_height == 0 && !value.paints_canvas_background
 		&& value.viewport_width == 0 && value.viewport_height == 0 {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[BlockBoxCanvasData]() }
 	}
 	return &BlockBoxCanvasData{ ...value }
 }

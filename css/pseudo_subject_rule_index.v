@@ -3,6 +3,7 @@ module css
 
 import dom
 import os
+import platform
 
 const disable_pseudo_subject_rule_index = os.getenv('VOX_DISABLE_PSEUDO_SUBJECT_RULE_INDEX') != ''
 // Answer has_candidate_rule_for_pseudo_element() by scanning every bucket.
@@ -49,7 +50,7 @@ fn report_pseudo_candidate_type_skips() {
 @[inline]
 fn (cache &RuleCache) indexed_pseudo_subject_target(target PseudoElement) &RuleCache {
 	index := cache.pseudo_subject_index_
-	if index == unsafe { nil } { return unsafe { nil } }
+	if index == unsafe { nil } { return unsafe { platform.null_reference[RuleCache]() } }
 	if use_sparse_pseudo_subject_index {
 		return index.sparse[target] or { unsafe { nil } }
 	}

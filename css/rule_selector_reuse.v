@@ -65,12 +65,12 @@ fn memoize_rule_selector(mut memo map[string]RuleSelectorMemoEntry, text string,
 fn (mut parser RuleSelectorParser) document_rule_selector_memo() &DocumentRuleSelectorMemo {
 	if disable_document_rule_selector_reuse || !platform.is_main_thread()
 		|| parser.document == unsafe { nil } {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[DocumentRuleSelectorMemo]() }
 	}
 	storage := parser.document.native_storage()
 	if storage == unsafe { nil }
 		|| voidptr(platform.current_retained_arena()) != voidptr(storage) {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[DocumentRuleSelectorMemo]() }
 	}
 	mut document := unsafe { &dom.Document(parser.document) }
 	if document.rule_selector_memo_handle_ == unsafe { nil } {

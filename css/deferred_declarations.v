@@ -83,7 +83,7 @@ fn current_style_rule_storage() &platform.RetainedArena {
 	if platform.arena_entered() && !platform.transient_arena_entered() {
 		return platform.current_retained_arena()
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[platform.RetainedArena]() }
 }
 
 fn (mut rule CSSRule) set_declaration(properties &CSSStyleProperties) {

@@ -6,6 +6,7 @@ module html
 
 import dom
 import webgl
+import platform
 
 pub enum HTMLCanvasContextKind {
 	none
@@ -54,7 +55,7 @@ fn html_canvas_element_create_webgl_context_for_version(element &dom.HTMLCanvasE
 	if state.transferred {
 		return error('InvalidStateError: canvas control was transferred to an OffscreenCanvas')
 	}
-	if state.context != none { return unsafe { nil } }
+	if state.context != none { return unsafe { platform.null_reference[webgl.WebGLRenderingContext]() } }
 	if context := state.webgl_context {
 		return if context.version == version { context } else { unsafe { nil } }
 	}
@@ -65,7 +66,7 @@ fn html_canvas_element_create_webgl_context_for_version(element &dom.HTMLCanvasE
 	if context.native.is_lost() {
 		mut target := unsafe { &dom.EventTarget(element) }
 		target.dispatch_event(dom.Event.create('webglcontextcreationerror', dom.EventInit{}))
-		return unsafe { nil }
+		return unsafe { platform.null_reference[webgl.WebGLRenderingContext]() }
 	}
 	width, height := html_canvas_element_dimensions(element)
 	context.set_size(int(width), int(height))

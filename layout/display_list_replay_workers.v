@@ -136,7 +136,7 @@ fn submit_cached_visual_leaf_prefix(plan []CompatibilityCachedVisualReplayStep,
 	}
 	prefix.ticket = cpuraster.start_background_raster_range(prefix, i32(plan.len),
 		materialize_cached_visual_leaf_prefix)
-	if prefix.ticket == unsafe { nil } { return unsafe { nil } }
+	if prefix.ticket == unsafe { nil } { return unsafe { platform.null_reference[CachedVisualLeafPrefix]() } }
 	return prefix
 }
 

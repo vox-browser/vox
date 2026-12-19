@@ -12,6 +12,7 @@ module html
 import cpuraster
 import dom
 import math
+import platform
 
 pub enum OffscreenRenderingContextID {
 	canvas_2d
@@ -154,7 +155,7 @@ pub fn (mut canvas OffscreenCanvas) get_context(context_id OffscreenRenderingCon
 		return error('InvalidStateError: OffscreenCanvas is detached')
 	}
 	if context_id != .canvas_2d {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[OffscreenCanvasRenderingContext2D]() }
 	}
 	if context := canvas.context_ {
 		return context

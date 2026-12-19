@@ -14083,7 +14083,7 @@ pub fn (d &Document) find_a_potential_indicated_element(fragment string) &Elemen
 	}
 
 	// 3. Return null.
-	return unsafe { nil }
+	return unsafe { platform.null_reference[Element]() }
 }
 
 fn find_anchor_with_name_in_subtree(node &Node, fragment string) ?&Element {

@@ -623,8 +623,8 @@ pub fn (c &HTMLCollection) element_cache_is_current() bool {
 // says whether the cache answered, the second is the element or nil past the
 // end.
 pub fn (c &HTMLCollection) cached_item(index int) (bool, &Element) {
-	if index < 0 || !c.element_cache_is_current() { return false, unsafe { nil } }
-	if index >= c.cached_elements.len { return true, unsafe { nil } }
+	if index < 0 || !c.element_cache_is_current() { return false, unsafe { platform.null_reference[Element]() } }
+	if index >= c.cached_elements.len { return true, unsafe { platform.null_reference[Element]() } }
 	return true, c.cached_elements[index]
 }
 

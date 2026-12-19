@@ -106,7 +106,7 @@ pub fn (mut s StyleComputer) disable_animation_sample_arenas() {
 fn (mut s StyleComputer) animation_sample_storage() &AnimationSampleStorage {
 	$if prealloc {
 		if s.document_ == unsafe { nil } || s.animation_sample_arenas_disabled_ {
-			return unsafe { nil }
+			return unsafe { platform.null_reference[AnimationSampleStorage]() }
 		}
 		if s.animation_samples_ == unsafe { nil } {
 			persistent := platform.enter_persistent()
@@ -123,7 +123,7 @@ fn (mut s StyleComputer) animation_sample_storage() &AnimationSampleStorage {
 		}
 		return s.animation_samples_
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[AnimationSampleStorage]() }
 }
 
 fn (mut storage AnimationSampleStorage) dispose() {
@@ -209,7 +209,7 @@ fn (mut storage AnimationSampleStorage) start_arena(document &dom.Document) {
 fn (s &StyleComputer) animation_layout_samples(style &ComputedProperties) &AnimationSampleStorage {
 	if !s.sampling_animation_frame_ || s.animation_layout_style_ == unsafe { nil }
 		|| voidptr(s.animation_layout_style_) != voidptr(style) {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[AnimationSampleStorage]() }
 	}
 	return s.animation_samples_
 }
@@ -552,7 +552,7 @@ fn (mut storage AnimationSampleStorage) adopt(value &dom.StyleValue) &dom.StyleV
 fn document_animation_samples(document &dom.Document) &AnimationSampleStorage {
 	if document == unsafe { nil } || document.style_computer == unsafe { nil }
 		|| document.style_computer.css_handle == unsafe { nil } {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[AnimationSampleStorage]() }
 	}
 	computer := unsafe { &StyleComputer(document.style_computer.css_handle) }
 	return computer.animation_samples_

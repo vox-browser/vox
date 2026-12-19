@@ -1,6 +1,7 @@
 module webgl
 
 import webgl.metal
+import platform
 
 fn metal_service_valid_query(target u32) bool {
     return target in [any_samples_passed,any_samples_passed_conservative,transform_feedback_primitives_written]
@@ -34,7 +35,7 @@ fn (context &MetalServiceContext) query_parameter(name u32,pname u32) u32 {
 }
 
 fn (context &MetalServiceContext) visibility_buffer() !&metal.GPUBuffer {
-    if context.active_queries[any_samples_passed]==0 && context.active_queries[any_samples_passed_conservative]==0 { return unsafe { nil } }
+    if context.active_queries[any_samples_passed]==0 && context.active_queries[any_samples_passed_conservative]==0 { return unsafe { platform.null_reference[metal.GPUBuffer]() } }
     return metal.GPUBuffer.create(context.target,8)
 }
 

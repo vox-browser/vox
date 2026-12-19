@@ -947,7 +947,7 @@ pub fn (n &Node) document() &Document {
 	if n.is_document() {
 		return unsafe { &Document(n) }
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[Document]() }
 }
 
 pub fn (n &Node) owner_document() ?&Document {

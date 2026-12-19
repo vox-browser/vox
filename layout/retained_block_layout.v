@@ -15,7 +15,7 @@ fn retained_block_snapshot_owner(document &dom.Document) &platform.RetainedArena
 		&& !platform.transient_arena_entered() {
 		return document.native_storage()
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[platform.RetainedArena]() }
 }
 
 fn retained_block_snapshot_lines(values &UsedValues, owner &platform.RetainedArena) []LineBox {

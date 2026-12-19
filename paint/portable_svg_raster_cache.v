@@ -170,7 +170,7 @@ fn (app &BrowserApp) portable_svg_raster_cache_index(path_len int, dash_len int,
 
 fn (app &BrowserApp) cached_portable_svg_raster(index int, values []f32) &PortableSVGRaster {
 	if index < 0 || index >= app.portable_raster_images.len || app.portable_svg_rasters == unsafe { nil } {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[PortableSVGRaster]() }
 	}
 	entry := &app.portable_svg_rasters.entries[index]
 	return if entry.matches_path(values) { entry } else { unsafe { nil } }

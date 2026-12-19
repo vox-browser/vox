@@ -134,7 +134,7 @@ pub fn current_retained_arena() &RetainedArena {
 			return arena_thread_state.retained
 		}
 	}
-	return unsafe { nil }
+	return unsafe { null_reference[RetainedArena]() }
 }
 
 // The ambient document owner may still be set while allocating in scratch
@@ -149,7 +149,7 @@ pub fn current_retained_allocation_owner() &RetainedArena {
 			}
 		}
 	}
-	return unsafe { nil }
+	return unsafe { null_reference[RetainedArena]() }
 }
 
 pub struct RetainedArenaScope {

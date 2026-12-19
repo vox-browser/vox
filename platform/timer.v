@@ -42,7 +42,7 @@ pub fn Timer.create() &Timer {
 fn timer_allocation_owner() &RetainedArena {
 	// Process-wide timers created in a persistent section have no document
 	// payload owner, even when that initialization runs during document work.
-	if !arena_entered() { return unsafe { nil } }
+	if !arena_entered() { return unsafe { null_reference[RetainedArena]() } }
 	return current_retained_arena()
 }
 

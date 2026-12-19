@@ -75,10 +75,10 @@ fn (environment &DeclarativeEnvironment) hinted_binding_reference(index int, nam
 
 @[inline]
 fn (environment &DeclarativeEnvironment) check_hinted_binding_slot(index int, name &Utf16String) &DeclarativeBinding {
-	if u64(index) >= u64(environment.bindings.len) { return unsafe { nil } }
+	if u64(index) >= u64(environment.bindings.len) { return unsafe { platform.null_reference[DeclarativeBinding]() } }
 	binding := unsafe { &DeclarativeBinding(environment.bindings.data) + index }
 	// Deleted bindings keep their slots (declarative_environment.v).
-	if binding.deleted || binding.name.count != name.count { return unsafe { nil } }
+	if binding.deleted || binding.name.count != name.count { return unsafe { platform.null_reference[DeclarativeBinding]() } }
 	if voidptr(binding.name.units) == voidptr(name.units) { return binding }
 	return match_distinct_hinted_binding_name(binding, name)
 }
@@ -86,7 +86,7 @@ fn (environment &DeclarativeEnvironment) check_hinted_binding_slot(index int, na
 @[noinline]
 fn match_distinct_hinted_binding_name(slot &DeclarativeBinding, name &Utf16String) &DeclarativeBinding {
 	mut binding := unsafe { &DeclarativeBinding(slot) }
-	if !utf16_spans_equal(binding.name.units, name.units, name.count) { return unsafe { nil } }
+	if !utf16_spans_equal(binding.name.units, name.units, name.count) { return unsafe { platform.null_reference[DeclarativeBinding]() } }
 	// Equal code units: let the binding share the identifier's storage so the
 	// next check from this site matches by pointer. Plain code-unit strings
 	// only; the name's value is unchanged.

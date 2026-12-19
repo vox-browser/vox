@@ -15,7 +15,7 @@ __global css_additional_builtin_list_styles_ = AdditionalBuiltinListStyles{}
 
 fn stored_list_style_type(value ListStyleType) &ListStyleType {
 	if value.kind == .none_ && value.name == '' && value.counter_style == none {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[ListStyleType]() }
 	}
 	if value.kind == .counter_style && (value.name == 'disc' || value.name == 'decimal') {
 		if counter := value.counter_style {

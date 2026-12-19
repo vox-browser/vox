@@ -1,4 +1,5 @@
 module css
+import platform
 
 // Construction boundary for callers that provide more than one old field.
 // Names and qualified names stay inline. Larger uncommon arms and multi-field
@@ -138,7 +139,7 @@ fn (selector &SimpleSelector) pseudo_element_payload() &PseudoElementSelector {
 	if selector.payload_kind_ == .expanded {
 		return unsafe { &selector.payload_.expanded.pseudo_element }
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[PseudoElementSelector]() }
 }
 
 pub fn SimpleSelector.with_invalid_text(type_ SimpleSelectorType, value string) SimpleSelector {

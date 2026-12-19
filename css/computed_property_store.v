@@ -147,7 +147,7 @@ pub fn (c &ComputedProperties) raw_property_count() int {
 
 pub fn (c &ComputedProperties) raw_property_at_index(index int) &dom.StyleValue {
 	if c.property_store_ == unsafe { nil } || index < 0 || index >= number_of_longhand_properties {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[dom.StyleValue]() }
 	}
 	return c.property_store_.pages[index >> 4].values[index & 15]
 }
@@ -171,7 +171,7 @@ fn (mut c ComputedProperties) set_raw_property_at_index(index int, value &dom.St
 }
 
 fn (c &ComputedProperties) clone_raw_property_store() &ComputedPropertyStore {
-	if c.property_store_ == unsafe { nil } { return unsafe { nil } }
+	if c.property_store_ == unsafe { nil } { return unsafe { platform.null_reference[ComputedPropertyStore]() } }
 	mut source := unsafe { &ComputedPropertyStore(c.property_store_) }
 	// All value aliases of the source see this freeze as well.
 	source.writable = 0
@@ -210,16 +210,16 @@ fn (computer &StyleComputer) publish_computed_property_pages(style &ComputedProp
 }
 
 fn previous_property_store(element dom.AbstractElement, computed &ComputedProperties) &ComputedPropertyStore {
-	if disable_previous_property_pages { return unsafe { nil } }
-	placeholder := element.computed_properties() or { return unsafe { nil } }
-	previous := computed_properties_from_dom(placeholder) or { return unsafe { nil } }
+	if disable_previous_property_pages { return unsafe { platform.null_reference[ComputedPropertyStore]() } }
+	placeholder := element.computed_properties() or { return unsafe { platform.null_reference[ComputedPropertyStore]() } }
+	previous := computed_properties_from_dom(placeholder) or { return unsafe { platform.null_reference[ComputedPropertyStore]() } }
 	$if prealloc {
 		// An adopted node can carry a style from another retained arena.
 		// Share only stores prepared by the same document recycling pool.
 		if computed.property_store_ == unsafe { nil } || previous.property_store_ == unsafe { nil }
 			|| computed.property_store_.recycling == unsafe { nil }
 			|| voidptr(computed.property_store_.recycling) != voidptr(previous.property_store_.recycling) {
-			return unsafe { nil }
+			return unsafe { platform.null_reference[ComputedPropertyStore]() }
 		}
 	}
 	return previous.property_store_

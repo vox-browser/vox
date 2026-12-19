@@ -63,7 +63,7 @@ fn (mut state LayoutState) copy_relayout_records(previous &LayoutState, include_
 
 fn (mut state LayoutState) block_snapshot_storage(document_owner &platform.RetainedArena) &platform.RetainedArena {
 	if document_owner == unsafe { nil } || state.used_values_store.layout_pass_arena == unsafe { nil } {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[platform.RetainedArena]() }
 	}
 	if state.block_snapshot_storage_ == unsafe { nil } {
 		state.block_snapshot_storage_ = platform.new_retained_arena('retained block snapshots')

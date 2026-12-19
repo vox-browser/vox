@@ -14,7 +14,7 @@ fn (mut invalidator StyleInvalidator) plan_storage_for_document(document &Docume
 			return invalidator.pending_plan_arena
 		}
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[platform.Arena]() }
 }
 
 // Sibling rules can enqueue descendant rules for a later branch in the

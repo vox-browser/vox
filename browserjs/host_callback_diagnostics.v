@@ -30,7 +30,7 @@ mut:
 }
 
 fn new_host_callback_diagnostic(name string) &HostCallbackDiagnostic {
-	if !host_callback_diagnostics_enabled { return unsafe { nil } }
+	if !host_callback_diagnostics_enabled { return unsafe { platform.null_reference[HostCallbackDiagnostic]() } }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut site := [12]voidptr{init: unsafe { nil }}

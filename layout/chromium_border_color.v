@@ -2,6 +2,7 @@ module layout
 
 import css
 import math
+import platform
 
 // Preserve computed color precision for opaque solid sides that share one
 // color. Invisible sides need no matching color; a border-bottom is common.
@@ -12,9 +13,9 @@ fn chromium_border_srgb_color(handle voidptr, widths BoxEdges, colors BoxColors,
 
 fn chromium_border_srgb_color_with_alpha(handle voidptr, widths BoxEdges, colors BoxColors,
 	styles BoxBorderStyles, allow_translucent bool) &PaintSRGBColor {
-	if handle == unsafe { nil } { return unsafe { nil } }
+	if handle == unsafe { nil } { return unsafe { platform.null_reference[PaintSRGBColor]() } }
 	node := unsafe { &Node(handle) }
-	if node.document().font_rendering_policy() != .chromium { return unsafe { nil } }
+	if node.document().font_rendering_policy() != .chromium { return unsafe { platform.null_reference[PaintSRGBColor]() } }
 	computed := unsafe { &css.ComputedProperties(node.computed_values()) }
 	properties := [css.PropertyID.border_top_color, .border_right_color, .border_bottom_color,
 		.border_left_color]!
@@ -26,15 +27,15 @@ fn chromium_border_srgb_color_with_alpha(handle voidptr, widths BoxEdges, colors
 	for index, size in sizes {
 		if size <= 0 || side_styles[index] in [.none, .hidden] { continue }
 		if side_styles[index] != .solid || (!allow_translucent && side_colors[index].a != 255) {
-			return unsafe { nil }
+			return unsafe { platform.null_reference[PaintSRGBColor]() }
 		}
-		value := computed.typed_property_value(properties[index]) or { return unsafe { nil } }
-		components := value.srgb_paint_components() or { return unsafe { nil } }
-		if !allow_translucent && components[3] != 1 { return unsafe { nil } }
+		value := computed.typed_property_value(properties[index]) or { return unsafe { platform.null_reference[PaintSRGBColor]() } }
+		components := value.srgb_paint_components() or { return unsafe { platform.null_reference[PaintSRGBColor]() } }
+		if !allow_translucent && components[3] != 1 { return unsafe { platform.null_reference[PaintSRGBColor]() } }
 		serialized := side_colors[index].serialize()
 		if chosen != unsafe { nil } {
 			if chosen.components != components || chosen.serialized != serialized {
-				return unsafe { nil }
+				return unsafe { platform.null_reference[PaintSRGBColor]() }
 			}
 		} else {
 			chosen = &PaintSRGBColor{serialized, components}

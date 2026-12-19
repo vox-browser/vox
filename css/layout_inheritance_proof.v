@@ -107,7 +107,7 @@ pub fn refresh_layout_inheritance_proof(previous &LayoutInheritanceProof,
 	target &ComputedProperties, source &ComputedProperties, document &dom.Document) &LayoutInheritanceProof {
 	eligible := layout_inheritance_can_capture(target, document)
 		&& layout_inheritance_can_capture(source, document)
-	if previous == unsafe { nil } && !eligible { return unsafe { nil } }
+	if previous == unsafe { nil } && !eligible { return unsafe { platform.null_reference[LayoutInheritanceProof]() } }
 	mut proof := unsafe { &LayoutInheritanceProof(previous) }
 	if proof == unsafe { nil } {
 		owner := document.native_storage()

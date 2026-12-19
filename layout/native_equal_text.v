@@ -42,7 +42,7 @@ struct NativeEqualTextReplacement {
 // Move its reusable vector after replacement geometry has finished consuming
 // the old result; published paint/geometry snapshots never read this cache.
 fn take_document_equal_text_cache(document &dom.Document) &NativeEqualTextCache {
-	mut previous := document_layout_result(document) or { return unsafe { nil } }
+	mut previous := document_layout_result(document) or { return unsafe { platform.null_reference[NativeEqualTextCache]() } }
 	cache := previous.equal_text_cache
 	previous.equal_text_cache = unsafe { nil }
 	return cache

@@ -311,10 +311,10 @@ pub fn html_canvas_element_get_context(element &dom.HTMLCanvasElement, type_ str
 		return error('InvalidStateError: canvas control was transferred to an OffscreenCanvas')
 	}
 	if type_ != '2d' {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[CanvasRenderingContext2D]() }
 	}
 	settings := CanvasRenderingContext2DSettings.from_js_value(options)!
-	if state.webgl_context != none { return unsafe { nil } }
+	if state.webgl_context != none { return unsafe { platform.null_reference[CanvasRenderingContext2D]() } }
 	if context := state.context {
 		return context
 	}

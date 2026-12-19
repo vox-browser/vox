@@ -4380,7 +4380,7 @@ fn compatibility_element_for_hit_node(node &dom.Node) &dom.Element {
 	if element := node.parent_element() {
 		return element
 	}
-	return unsafe { &dom.Element(nil) }
+	return unsafe { platform.null_reference[dom.Element]() }
 }
 
 fn compatibility_hit_test_result_for_node(node &dom.Node, index_in_node int,

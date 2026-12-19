@@ -52,7 +52,7 @@ fn new_module_summary(statements []ModuleStatementSummary) &ModuleSummary {
 }
 
 fn module_imported_locals(statements []ModuleStatementSummary) &ModuleImportedLocals {
-	if !index_module_export_imports { return unsafe { nil } }
+	if !index_module_export_imports { return unsafe { platform.null_reference[ModuleImportedLocals]() } }
 	mut imports := 0
 	mut local_exports := 0
 	for statement in statements {
@@ -62,7 +62,7 @@ fn module_imported_locals(statements []ModuleStatementSummary) &ModuleImportedLo
 			local_exports += statement.exports.len
 		}
 	}
-	if imports < 16 || imports > 4096 || local_exports < 8 { return unsafe { nil } }
+	if imports < 16 || imports > 4096 || local_exports < 8 { return unsafe { platform.null_reference[ModuleImportedLocals]() } }
 	mut locations := []ModuleImportLocation{cap: imports}
 	mut positions := PositionTable{}
 	positions.reset_for_entries(imports)
@@ -104,7 +104,7 @@ fn (summary &ModuleSummary) find_local_import(name Utf16String) ?ModuleLocalImpo
 fn module_export_positions(exports []ExportEntry) &PositionTable {
 	if !index_module_export_lists || exports.len < module_export_index_minimum
 		|| exports.len > module_export_index_limit {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[PositionTable]() }
 	}
 	mut positions := &PositionTable{}
 	positions.reset_for_entries(exports.len)

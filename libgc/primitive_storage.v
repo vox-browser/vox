@@ -3,6 +3,7 @@
 // LibGC/PrimitiveStorage.{h,cpp}: handle ownership and public storage operations.
 @[has_globals]
 module libgc
+import platform
 
 const primitive_storage_tag = ExternalEntityTableTag{ value: 0x00ff }
 
@@ -146,7 +147,7 @@ pub fn (mut storage PrimitiveStorage) free_handle(handle ExternalEntityTableHand
 }
 
 fn (storage &PrimitiveStorage) entry_for(handle ExternalEntityTableHandle) &PrimitiveStorageEntry {
-	if !storage.table.is_valid(handle, primitive_storage_tag) { return unsafe { nil } }
+	if !storage.table.is_valid(handle, primitive_storage_tag) { return unsafe { platform.null_reference[PrimitiveStorageEntry]() } }
 	assert u64(handle.index) < u64(storage.entries.len)
 	return unsafe { &storage.entries[int(handle.index)] }
 }

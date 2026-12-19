@@ -3,6 +3,7 @@ module main
 import layout
 import math
 import os
+import platform
 
 const parallel_gradient_stops = os.getenv('VOX_PARALLEL_GRADIENT_STOPS') == '1'
 const paint_gradient_stops_diagnostics = os.getenv('VOX_PAINT_GRADIENT_STOPS_DIAGNOSTICS') == '1'
@@ -100,7 +101,7 @@ fn (prepared &PaintGradientStops) packed() []f32 {
 }
 
 fn (batch &PaintGradientStopsBatch) slot_at(index int) &PaintGradientStops {
-	if batch.slots == unsafe { nil } { return unsafe { nil } }
+	if batch.slots == unsafe { nil } { return unsafe { platform.null_reference[PaintGradientStops]() } }
 	slot := unsafe { batch.slots[index] }
 	return if slot > 0 { unsafe { &batch.stops[slot - 1] } } else { unsafe { nil } }
 }

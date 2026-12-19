@@ -13,7 +13,7 @@ fn (host &Host) mouse_event_receiver(mut vm libjs.VM) !&dom.MouseEvent {
 }
 
 fn (host &Host) event_target_argument(mut vm libjs.VM, value libjs.Value) !&dom.EventTarget {
-	if value.is_nullish() { return unsafe { nil } }
+	if value.is_nullish() { return unsafe { platform.null_reference[dom.EventTarget]() } }
 	if value.is_object() {
 		if voidptr(value.as_object()) == voidptr(host.realm.global_object_record()) {
 			if window := host.document.get_window() { return unsafe { &dom.EventTarget(window) } }

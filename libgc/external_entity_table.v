@@ -4,6 +4,7 @@
 module libgc
 
 import math.bits
+import platform
 
 pub const external_entity_invalid_index = u32(0xffffffff)
 pub const external_entity_tag_count = u16(12870)
@@ -82,10 +83,10 @@ pub fn (mut table ExternalEntityTable) free_entry(handle ExternalEntityTableHand
 }
 
 fn (table &ExternalEntityTable) entry_for(handle ExternalEntityTableHandle, expected_tag ExternalEntityTableTag) &ExternalEntityTableEntry {
-	if !handle.is_valid() || u64(handle.index) >= u64(table.entries.len) { return unsafe { nil } }
+	if !handle.is_valid() || u64(handle.index) >= u64(table.entries.len) { return unsafe { platform.null_reference[ExternalEntityTableEntry]() } }
 	entry := unsafe { &table.entries[int(handle.index)] }
 	if !entry.allocated || entry.generation != handle.generation || entry.tag != expected_tag {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[ExternalEntityTableEntry]() }
 	}
 	return entry
 }

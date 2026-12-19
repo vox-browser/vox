@@ -253,7 +253,7 @@ fn own_invalidation_match_set(source &InvalidationSet) InvalidationSet {
 }
 
 fn (mut copy InvalidationGraphCopy) plan(source &InvalidationPlan) &InvalidationPlan {
-	if source == unsafe { nil } { return unsafe { nil } }
+	if source == unsafe { nil } { return unsafe { platform.null_reference[InvalidationPlan]() } }
 	mut entry := copy.plans[voidptr(source)] or { panic('unprepared invalidation graph') }
 	if entry.plan != unsafe { nil } { return entry.plan }
 	mut result := &InvalidationPlan{

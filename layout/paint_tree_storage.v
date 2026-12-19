@@ -40,7 +40,7 @@ pub fn enable_native_paint_tree_storage(document &dom.Document) {
 fn (mut result DocumentLayoutResult) acquire_paint_tree_storage(document &dom.Document) &PaintTreeStorage {
 	$if prealloc {
 		if document == unsafe { nil } || !document.recycle_native_paint_trees {
-			return unsafe { nil }
+			return unsafe { platform.null_reference[PaintTreeStorage]() }
 		}
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
@@ -59,7 +59,7 @@ fn (mut result DocumentLayoutResult) acquire_paint_tree_storage(document &dom.Do
 		pool.live << storage
 		return storage
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[PaintTreeStorage]() }
 }
 
 fn (mut storage PaintTreeStorage) retain() {

@@ -1995,7 +1995,7 @@ pub fn (e &Element) document() &Document {
 	if d := e.doc_ {
 		return d
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[Document]() }
 }
 
 pub fn (e &Element) id() ?string {
@@ -4757,7 +4757,7 @@ pub fn (e &Element) is_actually_disabled() bool {
 fn (mut e Element) insert_adjacent(where_ string, node &Node) !&Node {
 	match to_ascii_lowercase(where_) {
 		'beforebegin' {
-			parent := e.as_node().parent() or { return unsafe { nil } }
+			parent := e.as_node().parent() or { return unsafe { platform.null_reference[Node]() } }
 			mut mutable_parent := unsafe { &Node(parent) }
 			return mutable_parent.pre_insert(node, e.as_node())!
 		}
@@ -4770,7 +4770,7 @@ fn (mut e Element) insert_adjacent(where_ string, node &Node) !&Node {
 			return element_node.pre_insert(node, none)!
 		}
 		'afterend' {
-			parent := e.as_node().parent() or { return unsafe { nil } }
+			parent := e.as_node().parent() or { return unsafe { platform.null_reference[Node]() } }
 			mut mutable_parent := unsafe { &Node(parent) }
 			return mutable_parent.pre_insert(node, e.as_node().next_sibling())!
 		}
@@ -4783,7 +4783,7 @@ fn (mut e Element) insert_adjacent(where_ string, node &Node) !&Node {
 pub fn (mut e Element) insert_adjacent_element(where_ string, element &Element) !&Element {
 	returned_node := e.insert_adjacent(where_, element.as_node())!
 	if returned_node == unsafe { nil } {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[Element]() }
 	}
 	return returned_node.as_element() or { unsafe { nil } }
 }

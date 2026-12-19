@@ -211,7 +211,7 @@ fn compiled_rule_deferred_input(rule &CSSRule) &DeferredStyleDeclaration {
 	if declaration := rule.declaration_ {
 		if deferred := declaration.deferred_declarations_ { return deferred }
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[DeferredStyleDeclaration]() }
 }
 
 // The source of a raw rule, which parses to the same rule.

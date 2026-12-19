@@ -355,7 +355,7 @@ fn (batch &PaintCanvasBoundsBatch) screen_geometry_at(index int) &PaintCommandSc
 	if index < batch.screen_geometry.len && batch.screen_geometry[index].ready {
 		return unsafe { &batch.screen_geometry[index] }
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[PaintCommandScreenGeometry]() }
 }
 
 fn (batch &PaintCanvasBoundsBatch) gradient_stops_at(index int) &PaintGradientStops {
@@ -366,5 +366,5 @@ fn (batch &PaintCanvasBoundsBatch) svg_background_tiles_at(index int) &SVGBackgr
 	if index < batch.svg_background_tiles.len && batch.svg_background_tiles[index].ready {
 		return unsafe { &batch.svg_background_tiles[index] }
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[SVGBackgroundTiles]() }
 }

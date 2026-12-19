@@ -255,12 +255,12 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 
 @[inline]
 fn matching_shape_append(cell voidptr, offset int, metadata PropertyMetadata) &PropertyShape {
-	if cell == unsafe { nil } { return unsafe { nil } }
+	if cell == unsafe { nil } { return unsafe { platform.null_reference[PropertyShape]() } }
 	candidate := unsafe { &PropertyShape(cell) }
 	// The transition cache verified the immutable prefix before retaining
 	// this weak reference. Only the appended key and attributes can differ.
 	if property_metadata_equal(candidate.metadata[offset], metadata) { return candidate }
-	return unsafe { nil }
+	return unsafe { platform.null_reference[PropertyShape]() }
 }
 
 @[inline]

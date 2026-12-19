@@ -2,6 +2,7 @@ module layout
 
 import css
 import math
+import platform
 
 // Keep resolved RGB bytes and unquantized solid paint channels with their exact
 // transport strings. Shared recordings remain valid when force-dark or a caller
@@ -30,7 +31,7 @@ fn retained_svg_solid_color_data(fill_serialized string, fill ?css.Color,
 
 fn retained_svg_solid_color_data_with_srgb(fill_serialized string, fill ?css.Color,
 	stroke_serialized string, stroke ?css.Color, fill_components ?[4]f64, stroke_components ?[4]f64) &PaintSVGSolidColorData {
-	if fill == none && stroke == none { return unsafe { nil } }
+	if fill == none && stroke == none { return unsafe { platform.null_reference[PaintSVGSolidColorData]() } }
 	fill_color := fill or { css.Color{} }
 	stroke_color := stroke or { css.Color{} }
 	fill_srgb := if components := fill_components {

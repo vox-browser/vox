@@ -121,7 +121,7 @@ fn (mut cache CompiledStylesheetCache) open(params ParsingParams, text string) &
 	if cache.directory == '' || text.len < compiled_stylesheet_minimum_source || params.is_ua_style_sheet == .yes
 		|| params.rule_context.len > 0 || params.declared_namespaces.len > 0 || disable_rule_selector_reuse
 		|| params.document == unsafe { nil } || !platform.is_main_thread() {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[CompiledStylesheet]() }
 	}
 	key := compiled_stylesheet_key(text, cache.abi, params.document.font_rendering_policy().str())
 	if key !in cache.files {
@@ -132,8 +132,8 @@ fn (mut cache CompiledStylesheetCache) open(params ParsingParams, text string) &
 		now := int(time.utc().unix())
 		os.utime(path, now, now) or {}
 	}
-	header := cache.files[key] or { return unsafe { nil } }
-	if header == unsafe { nil } { return unsafe { nil } }
+	header := cache.files[key] or { return unsafe { platform.null_reference[CompiledStylesheet]() } }
+	if header == unsafe { nil } { return unsafe { platform.null_reference[CompiledStylesheet]() } }
 	return &CompiledStylesheet{ key: key, header: header }
 }
 
@@ -146,7 +146,7 @@ fn (mut cache CompiledStylesheetCache) map_file(path string, key string) &Compil
 		candidate := unsafe { &CompiledStylesheetHeader(bytes.data) }
 		if !candidate.is_valid(bytes, cache.abi) {
 			platform.unmap_file(bytes)
-			return unsafe { nil }
+			return unsafe { platform.null_reference[CompiledStylesheetHeader]() }
 		}
 		header = unsafe { candidate }
 	}

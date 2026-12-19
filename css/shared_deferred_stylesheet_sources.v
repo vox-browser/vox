@@ -31,12 +31,12 @@ fn release_stylesheet_storage_with(mut owner platform.RetainedArena,
 fn (mut entry StylesheetRuleEntry) shared_deferred_sources(document &dom.Document) &SharedDeferredStylesheetSources {
 	$if prealloc {
 		if disable_shared_deferred_stylesheet_sources || document == unsafe { nil } {
-			return unsafe { nil }
+			return unsafe { platform.null_reference[SharedDeferredStylesheetSources]() }
 		}
 		mut owner := document.native_storage()
 		if owner == unsafe { nil } || voidptr(owner) != voidptr(platform.current_retained_arena())
 			|| !platform.arena_entered() || platform.transient_arena_entered() {
-			return unsafe { nil }
+			return unsafe { platform.null_reference[SharedDeferredStylesheetSources]() }
 		}
 		if entry.deferred_sources_ != unsafe { nil } && voidptr(owner) in entry.deferred_sources_.owners {
 			return entry.deferred_sources_
@@ -61,7 +61,7 @@ fn (mut entry StylesheetRuleEntry) shared_deferred_sources(document &dom.Documen
 		shared.owners[voidptr(owner)] = true
 		return shared
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[SharedDeferredStylesheetSources]() }
 }
 
 fn (mut parser RuleSelectorParser) source_declarations_for_style_rule(declarations []Declaration) []DeferredPropertySource {

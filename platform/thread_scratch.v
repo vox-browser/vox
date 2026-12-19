@@ -190,7 +190,7 @@ pub fn (mut detached DetachedThreadScratch) discard(label string) {
 
 pub fn (mut detached DetachedThreadScratch) adopt(label string) &RetainedArena {
 	$if prealloc {
-		if detached.scope == unsafe { nil } { return unsafe { nil } }
+		if detached.scope == unsafe { nil } { return unsafe { null_reference[RetainedArena]() } }
 		_ = arena_state()
 		persistent := enter_persistent()
 		defer { leave_persistent(persistent) }
@@ -208,7 +208,7 @@ pub fn (mut detached DetachedThreadScratch) adopt(label string) &RetainedArena {
 			}
 		}
 	}
-	return unsafe { nil }
+	return unsafe { null_reference[RetainedArena]() }
 }
 
 fn clear_thread_scratch_lease(mut lease C.VoxThreadScratchLease) {

@@ -907,7 +907,7 @@ fn (object &HTMLObjectElementModel) container_document() &dom.Document {
 	if element := object.element_ {
 		return object_dom_element(element).document()
 	}
-	return unsafe { nil }
+	return unsafe { platform.null_reference[dom.Document]() }
 }
 
 pub fn (mut object HTMLObjectElementModel) resource_did_fail() {

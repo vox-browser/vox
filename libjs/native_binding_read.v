@@ -1,6 +1,7 @@
 module libjs
 
 import os
+import platform
 
 const recheck_binding_plans = os.getenv('VOX_LIBJS_RECHECK_BINDING_PLANS') == '1'
 const direct_binding_hop = os.getenv('VOX_LIBJS_DIRECT_BINDING_HOP') != '0'
@@ -271,18 +272,18 @@ fn native_declarative_binding_environment(environment Environment) &DeclarativeE
 	// state. Taking the address through V's interface smart cast boxes a copy
 	// of the interface even though this lookup only borrows the live record.
 	address := environment_identity(environment)
-	if address == unsafe { nil } { return unsafe { nil } }
+	if address == unsafe { nil } { return unsafe { platform.null_reference[DeclarativeEnvironment]() } }
 	if environment is FunctionEnvironment {
 		return unsafe { &DeclarativeEnvironment(&u8(address) + __offsetof(FunctionEnvironment, DeclarativeEnvironment)) }
 	}
 	if environment is DeclarativeEnvironment { return unsafe { &DeclarativeEnvironment(address) } }
-	return unsafe { nil }
+	return unsafe { platform.null_reference[DeclarativeEnvironment]() }
 }
 
 fn native_copied_declarative_binding_environment(environment Environment) &DeclarativeEnvironment {
 	if environment is FunctionEnvironment { return &environment.DeclarativeEnvironment }
 	if environment is DeclarativeEnvironment { return environment }
-	return unsafe { nil }
+	return unsafe { platform.null_reference[DeclarativeEnvironment]() }
 }
 
 // Specialize the shared walk so native and interpreter reads keep their own

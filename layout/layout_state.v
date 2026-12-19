@@ -1360,11 +1360,11 @@ fn (store &UsedValuesPagedStore) get(index u32) ?&UsedValues {
 fn (store &UsedValuesPagedStore) find(index u32) &UsedValues {
 	page_index := int(index >> layout_state_page_bits)
 	if page_index >= store.pages.len {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[UsedValues]() }
 	}
 	page := store.pages[page_index]
 	if page == unsafe { nil } {
-		return unsafe { nil }
+		return unsafe { platform.null_reference[UsedValues]() }
 	}
 	entry := page.entries[int(index & layout_state_page_mask)]
 	return unsafe { &UsedValues(entry) }
