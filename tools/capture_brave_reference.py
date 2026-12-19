@@ -291,7 +291,10 @@ def main() -> None:
                 if time.monotonic() > deadline:
                     raise RuntimeError('Brave navigation did not complete before the watchdog')
                 time.sleep(0.1)
-            cdp.call("Runtime.evaluate", {"expression": "document.fonts.ready.then(() => true)",
+            # Some applications (x.com) keep a font load pending indefinitely;
+            # bound the wait so the settle period still applies.
+            cdp.call("Runtime.evaluate", {"expression": "Promise.race([document.fonts.ready.then(() => true), "
+                                          "new Promise(resolve => setTimeout(() => resolve(false), 10000))])",
                                           "awaitPromise": True})
             time.sleep(args.settle)
             position = scroll_viewport(cdp, args.scroll_y, args.scroll_x,
