@@ -14,6 +14,81 @@ const direct_addition_dispatch = os.getenv('VOX_LIBJS_DIRECT_ADDITION_DISPATCH')
 const resolve_slow_operands = os.getenv('VOX_LIBJS_RESOLVE_SLOW_OPERANDS') == '1'
 const filter_bytecode_completion_checks = os.getenv('VOX_LIBJS_FILTER_BYTECODE_COMPLETION_CHECKS') != '0'
 
+// Fuse a comparison with the jump_if_false that consumes its result: both run in
+// one dispatch, and the skipped instruction's budget is still charged.
+const fuse_compare_branches = os.getenv('VOX_LIBJS_FUSE_COMPARE_BRANCHES') != '0'
+
+$if test {
+	__global compare_branch_fusion_disabled bool
+	pub fn set_compare_branch_fusion_for_testing(enabled bool) {
+		compare_branch_fusion_disabled = !enabled
+	}
+}
+
+@[inline]
+fn use_compare_branch_fusion() bool {
+	if !fuse_compare_branches { return false }
+	$if test {
+		if compare_branch_fusion_disabled { return false }
+	}
+	return true
+}
+
+// Fuse the loop tail: an increment followed by the unconditional jump back to
+// the loop head executes both in one dispatch.
+const fuse_increment_jump = os.getenv('VOX_LIBJS_FUSE_INCREMENT_JUMP') != '0'
+
+$if test {
+	__global increment_jump_fusion_disabled bool
+	pub fn set_increment_jump_fusion_for_testing(enabled bool) {
+		increment_jump_fusion_disabled = !enabled
+	}
+}
+
+@[inline]
+fn use_increment_jump_fusion() bool {
+	if !fuse_increment_jump { return false }
+	$if test {
+		if increment_jump_fusion_disabled { return false }
+	}
+	return true
+}
+
+// Fuse a move with the instruction that consumes its destination: a
+// define_property or put_property whose source operand is the moved value runs
+// in the move's dispatch.
+const fuse_move_consumers = os.getenv('VOX_LIBJS_FUSE_MOVE_CONSUMERS') != '0'
+
+$if test {
+	__global move_consumer_fusion_disabled bool
+	pub fn set_move_consumer_fusion_for_testing(enabled bool) {
+		move_consumer_fusion_disabled = !enabled
+	}
+}
+
+@[inline]
+fn use_move_consumer_fusion() bool {
+	if !fuse_move_consumers { return false }
+	$if test {
+		if move_consumer_fusion_disabled { return false }
+	}
+	return true
+}
+
+// Charge the instruction a fusion skips. The skipped instruction would have
+// been charged at the top of the next dispatch, before it executed, so budget
+// exhaustion order and the frame's error PC stay identical.
+@[inline]
+fn (mut vm VM) charge_fused_instruction(mut frame ExecutionContext, pc u32, budget_active bool) ! {
+	if !budget_active { return }
+	if vm.instruction_budget != 0 {
+		vm.instruction_budget--
+		return
+	}
+	frame.program_counter = pc
+	vm.consume_execution_budget()!
+}
+
 @[inline]
 fn (op OpCode) completes_bytecode_frame() bool {
 	return op in [.end, .await_value, .generator_start, .yield_value, .yield_iterator_result]
@@ -67,8 +142,11 @@ fn (vm &VM) cached_typeof(value Value) Value {
 		.bigint { vm.cached_strings.bigint }
 		.object {
 			object := unsafe { &Object(value.bits) }
-			if object.function_slots.callable != none { vm.cached_strings.function }
-			else { vm.cached_strings.object }
+			if object.function_slots.callable != none {
+				vm.cached_strings.function
+			} else {
+				vm.cached_strings.object
+			}
 		}
 		else { vm.cached_strings.object }
 	}
@@ -230,7 +308,11 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			} else {
 				execution.realm.async_generator_prototype
 			}
-			mut object := Object.create(execution.realm, if prototype.is_object() { ?&Object(prototype.as_object()) } else { fallback })
+			mut object := Object.create(execution.realm, if prototype.is_object() {
+				?&Object(prototype.as_object())
+			} else {
+				fallback
+			})
 			object.mut_exotic_slots().generator_execution = execution
 			// The saved frame owns the function while suspended. A completed
 			// generator must not retain the creating function's lexical scope.
@@ -295,20 +377,37 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			}
 			key := right.to_property_key(mut vm)!
 			reference := Reference.for_value(base.base, key, base.receiver, instruction.strict)
-			if instruction.op == .put_super_property { reference.put_value(mut vm, source)! }
-			else { result = reference.get_value(mut vm)! }
+			if instruction.op == .put_super_property {
+				reference.put_value(mut vm, source)!
+			} else {
+				result = reference.get_value(mut vm)!
+			}
 		}
-		.record_empty_class_field { record_class_field(mut vm, left, right.to_property_key(mut vm)!, source, instruction.identifier == 1, instruction.strict)! }
+		.record_empty_class_field {
+			record_class_field(mut vm, left, right.to_property_key(mut vm)!, source, instruction.identifier == 1, instruction.strict)!
+		}
 		.record_class_static_block { record_class_static_block(mut vm, left, right)! }
-		.enter_class_private_environment { enter_class_private_environment(mut vm, executable, instruction)! }
-		.record_private_class_method { record_private_class_method(mut vm, left, right, source, instruction.identifier, instruction.target == 1)! }
-		.get_private { result = make_private_reference(vm, left, resolve_class_private_name(mut vm, right)!.description).get_value(mut vm)! }
-		.put_private { make_private_reference(vm, left, resolve_class_private_name(mut vm, right)!.description).put_value(mut vm, source)! }
+		.enter_class_private_environment {
+			enter_class_private_environment(mut vm, executable, instruction)!
+		}
+		.record_private_class_method {
+			record_private_class_method(mut vm, left, right, source, instruction.identifier, instruction.target == 1)!
+		}
+		.get_private {
+			result = make_private_reference(vm, left, resolve_class_private_name(mut vm, right)!.description).get_value(mut vm)!
+		}
+		.put_private {
+			make_private_reference(vm, left, resolve_class_private_name(mut vm, right)!.description).put_value(mut vm, source)!
+		}
 		.has_private {
-			if !left.is_object() { return vm.throw_error(.type_error, 'Private in requires an object') }
+			if !left.is_object() {
+				return vm.throw_error(.type_error, 'Private in requires an object')
+			}
 			result = Value.from_bool(left.as_object().private_element_find(resolve_class_private_name(mut vm, right)!) != none)
 		}
-		.new_class_field_initializer { result = Value.from_object(create_class_field_initializer(mut vm, executable, instruction.identifier, left.to_property_key(mut vm)!)!) }
+		.new_class_field_initializer {
+			result = Value.from_object(create_class_field_initializer(mut vm, executable, instruction.identifier, left.to_property_key(mut vm)!)!)
+		}
 		.initialize_empty_static_fields { initialize_empty_static_fields(mut vm, left)! }
 		.get_argument { result = frame.argument(instruction.identifier) }
 		.get_rest_arguments {
@@ -331,7 +430,9 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 					if !step.done { values << step.value }
 				}
 				result = Value.from_object(ArrayObject.create_from(mut vm, vm.realm(), values, vm.realm().array_prototype_record())!.object)
-			} else if !record.done { iterator_step(mut vm, mut record)! }
+			} else if !record.done {
+				iterator_step(mut vm, mut record)!
+			}
 		}
 		.get_sync_iterator {
 			record := get_iterator_sync_value(mut vm, left)!
@@ -345,31 +446,45 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			mut record := left.get_iterator_record(mut vm)!
 			if !record.done {
 				record.done = true
-				completion := if instruction.op == .close_sync_iterator_throw { Completion{type_:.throw_,value:right} } else { normal_completion(js_undefined()) }
+				completion := if instruction.op == .close_sync_iterator_throw {
+					Completion{ type_: .throw_, value: right }
+				} else {
+					normal_completion(js_undefined())
+				}
 				closed := iterator_close(mut vm, record, completion)
-				if instruction.op == .close_sync_iterator && closed.is_error() { return closed.release_error() }
+				if instruction.op == .close_sync_iterator && closed.is_error() {
+					return closed.release_error()
+				}
 			}
 		}
-		.get_object_property_iterator { result = value_from_cell(voidptr(create_property_name_iterator(mut vm, left)!)) }
+		.get_object_property_iterator {
+			result = value_from_cell(voidptr(create_property_name_iterator(mut vm, left)!))
+		}
 		.property_name_iterator_next {
-			if left.tag() != .property_name_iterator { return vm.throw_error(.internal_error, 'Invalid property-name iterator') }
+			if left.tag() != .property_name_iterator {
+				return vm.throw_error(.internal_error, 'Invalid property-name iterator')
+			}
 			mut iterator := unsafe { &PropertyNameIterator(left.cell()) }
 			step := iterator.next(mut vm)!
 			if step.done { return instruction.target }
 			result = step.value
 		}
 		.require_object_coercible {
-			if left.is_nullish() { return vm.throw_error_type(.type_error,.to_object_null_or_undefined) }
+			if left.is_nullish() {
+				return vm.throw_error_type(.type_error, .to_object_null_or_undefined)
+			}
 		}
 		.to_property_key { result = property_key_value(mut vm, left)! }
 		.copy_object_excluding_keys {
-			mut excluded := []PropertyName{cap:int(instruction.arguments.len)}
+			mut excluded := []PropertyName{cap: int(instruction.arguments.len)}
 			for operand in executable.arguments_of(instruction.arguments) {
-				key := frame.values[operand.slot(executable,frame.argument_count,false)!]
-				if key.is_special_empty_value() { return vm.throw_error(.internal_error,'Uninitialized object rest key') }
+				key := frame.values[operand.slot(executable, frame.argument_count, false)!]
+				if key.is_special_empty_value() {
+					return vm.throw_error(.internal_error, 'Uninitialized object rest key')
+				}
 				excluded << key.to_property_key(mut vm)!
 			}
-			result=Value.from_object(copy_object_excluding_keys(mut vm,left,excluded)!)
+			result = Value.from_object(copy_object_excluding_keys(mut vm, left, excluded)!)
 		}
 		.new_regexp {
 			pattern := left.as_string().utf16
@@ -388,15 +503,27 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			if right.is_object() || right.is_null() {
 				mut object := left.as_object()
 				prototype := if right.is_object() { ?&Object(right.as_object()) } else { none }
-				if !object.internal_set_prototype_of(prototype) { return vm.throw_error_type(.type_error, .object_set_prototype_of_returned_false) }
+				if !object.internal_set_prototype_of(prototype) {
+					return vm.throw_error_type(.type_error, .object_set_prototype_of_returned_false)
+				}
 			}
 		}
 		.new_class_method {
-			prefix := if right.as_double() == 1 { ?string('get') } else if right.as_double() == 2 { ?string('set') } else { none }
+			prefix := if right.as_double() == 1 {
+				?string('get')
+			} else if right.as_double() == 2 {
+				?string('set')
+			} else {
+				none
+			}
 			result = Value.from_object(create_ecmascript_function(mut vm, executable, instruction.identifier, false, make_function_name(left.to_property_key(mut vm)!, prefix), false)!)
 		}
-		.new_class { result = create_base_class(mut vm, executable, instruction.identifier, left, right, source, instruction.strict)! }
-		.define_class_method { define_class_method(mut vm, left, right, source, instruction.identifier, instruction.strict)! }
+		.new_class {
+			result = create_base_class(mut vm, executable, instruction.identifier, left, right, source, instruction.strict)!
+		}
+		.define_class_method {
+			define_class_method(mut vm, left, right, source, instruction.identifier, instruction.strict)!
+		}
 		.super_construct_with_array {
 			argument_values := create_argument_list_from_array_like(mut vm, right)!
 			result = construct_super(mut vm, left, argument_values)!
@@ -405,7 +532,9 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			argument_values := create_argument_list_from_array_like(mut vm, source)!
 			result = if instruction.op == .construct_with_array {
 				Value.from_object(construct(mut vm, left, argument_values, none)!)
-			} else { call(mut vm, left, right, argument_values)! }
+			} else {
+				call(mut vm, left, right, argument_values)!
+			}
 		}
 		.delete_property {
 			// ToObject precedes ToPropertyKey for DeleteByValue as well.
@@ -469,14 +598,16 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 				} else {
 					Value.from_i32(bits)
 				}
-			} else { match instruction.op {
-				.bitwise_and { bitwise_and(mut vm, left, right)! }
-				.bitwise_or { bitwise_or(mut vm, left, right)! }
-				.bitwise_xor { bitwise_xor(mut vm, left, right)! }
-				.left_shift { left_shift(mut vm, left, right)! }
-				.right_shift { right_shift(mut vm, left, right)! }
-				else { unsigned_right_shift(mut vm, left, right)! }
-			} }
+			} else {
+				match instruction.op {
+					.bitwise_and { bitwise_and(mut vm, left, right)! }
+					.bitwise_or { bitwise_or(mut vm, left, right)! }
+					.bitwise_xor { bitwise_xor(mut vm, left, right)! }
+					.left_shift { left_shift(mut vm, left, right)! }
+					.right_shift { right_shift(mut vm, left, right)! }
+					else { unsigned_right_shift(mut vm, left, right)! }
+				}
+			}
 		}
 		.unary_plus {
 			result = left.to_number(mut vm)!
@@ -512,8 +643,10 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			vm.execute_binding_creation(frame, instruction, executable)!
 		}
 		.get_import_meta {
-			if vm.get_active_script_or_module().kind!=.module { return vm.throw_error(.internal_error,'ImportMeta requires an active module') }
-			result=Value.from_object(vm.get_import_meta())
+			if vm.get_active_script_or_module().kind != .module {
+				return vm.throw_error(.internal_error, 'ImportMeta requires an active module')
+			}
+			result = Value.from_object(vm.get_import_meta())
 		}
 		.jump {
 			next = instruction.target
@@ -534,7 +667,11 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		} else {
 			unsafe {
 				mut values := &Value(frame.values.data)
-				destination := if slots != nil { u32(slots.dst) } else { instruction.dst.validated_slot(executable) }
+				destination := if slots != nil {
+					u32(slots.dst)
+				} else {
+					instruction.dst.validated_slot(executable)
+				}
 				values[destination] = result
 			}
 		}
@@ -601,45 +738,105 @@ fn compute_inline_handlers() []u8 {
 			.jump_if_nullish { InlineHandler.nullish_branch }
 			.get_argument { InlineHandler.argument }
 			.end { InlineHandler.return_value }
-			.add, .sub, .mul, .less_than, .less_than_equals, .greater_than, .greater_than_equals { InlineHandler.number_binary }
+			.add, .sub, .mul, .less_than, .less_than_equals, .greater_than, .greater_than_equals {
+				InlineHandler.number_binary
+			}
 			.strict_equals, .strict_inequals { InlineHandler.strict_equality }
 			.loose_equals, .loose_inequals {
-				if inline_loose_equality { InlineHandler.loose_equality } else { InlineHandler.slow }
+				if inline_loose_equality {
+					InlineHandler.loose_equality
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.not_op { InlineHandler.logical_not }
-			.typeof_op { if direct_typeof_dispatch { InlineHandler.typeof_value } else { InlineHandler.slow } }
+			.typeof_op {
+				if direct_typeof_dispatch { InlineHandler.typeof_value } else { InlineHandler.slow }
+			}
 			.bitwise_and, .bitwise_or, .bitwise_xor, .left_shift, .right_shift,
-			.unsigned_right_shift { InlineHandler.number_bitwise }
+			.unsigned_right_shift {
+				InlineHandler.number_bitwise
+			}
 			.increment, .decrement { InlineHandler.increment }
 			.to_numeric { InlineHandler.to_numeric }
 			.nop { InlineHandler.nop }
-			.new_object, .new_array { if direct_literal_allocations { InlineHandler.literal_allocation } else { InlineHandler.slow } }
+			.new_object, .new_array {
+				if direct_literal_allocations {
+					InlineHandler.literal_allocation
+				} else {
+					InlineHandler.slow
+				}
+			}
 			.define_property {
-				if direct_literal_definitions && !slow_calling_dispatch { InlineHandler.literal_definition } else { InlineHandler.slow }
+				if direct_literal_definitions && !slow_calling_dispatch {
+					InlineHandler.literal_definition
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.new_function, .new_function_with_name {
-				if direct_function_allocations { InlineHandler.literal_allocation } else { InlineHandler.slow }
+				if direct_function_allocations {
+					InlineHandler.literal_allocation
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.get_property { InlineHandler.property_read }
 			.call { InlineHandler.call }
 			.get_binding { InlineHandler.binding_read }
 			.put_property { InlineHandler.property_write }
 			.get_callee_and_this { InlineHandler.callee_read }
-			.set_binding, .initialize_binding { if direct_binding_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
-			.set_variable { if direct_variable_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
+			.set_binding, .initialize_binding {
+				if direct_binding_write_dispatch {
+					InlineHandler.binding_write
+				} else {
+					InlineHandler.slow
+				}
+			}
+			.set_variable {
+				if direct_variable_write_dispatch {
+					InlineHandler.binding_write
+				} else {
+					InlineHandler.slow
+				}
+			}
 			.create_mutable_binding, .create_immutable_binding {
-				if direct_binding_creation_dispatch && !slow_calling_dispatch { InlineHandler.binding_creation } else { InlineHandler.slow }
+				if direct_binding_creation_dispatch && !slow_calling_dispatch {
+					InlineHandler.binding_creation
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.get_binding_reference, .read_binding_reference, .put_binding_reference {
-				if direct_binding_reference_dispatch && !slow_calling_dispatch { InlineHandler.binding_reference } else { InlineHandler.slow }
+				if direct_binding_reference_dispatch && !slow_calling_dispatch {
+					InlineHandler.binding_reference
+				} else {
+					InlineHandler.slow
+				}
 			}
-			.resolve_this_binding { if direct_this_dispatch { InlineHandler.this_read } else { InlineHandler.slow } }
-			.in_op { if direct_in_dispatch { InlineHandler.property_membership } else { InlineHandler.slow } }
+			.resolve_this_binding {
+				if direct_this_dispatch { InlineHandler.this_read } else { InlineHandler.slow }
+			}
+			.in_op {
+				if direct_in_dispatch {
+					InlineHandler.property_membership
+				} else {
+					InlineHandler.slow
+				}
+			}
 			.sync_iterator_next, .sync_iterator_step_value {
-				if direct_sync_iterator_dispatch && !slow_calling_dispatch { InlineHandler.sync_iterator_advance } else { InlineHandler.slow }
+				if direct_sync_iterator_dispatch && !slow_calling_dispatch {
+					InlineHandler.sync_iterator_advance
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.enter_function_body {
-				if direct_function_body_entry && !slow_calling_dispatch { InlineHandler.function_body_entry } else { InlineHandler.slow }
+				if direct_function_body_entry && !slow_calling_dispatch {
+					InlineHandler.function_body_entry
+				} else {
+					InlineHandler.slow
+				}
 			}
 			else { InlineHandler.slow }
 		})
@@ -679,6 +876,31 @@ fn (mut vm VM) execute_property_write(instruction &Instruction, executable &Exec
 		}
 	}
 	Reference.for_value(left, key, none, instruction.strict).put_value(mut vm, source)!
+}
+
+// The property_write inline handler's body, shared with the mov fusion. The
+// caller has checked that the base is an object and the key and source
+// operands are initialized. Returns the next PC; a handled throw returns the
+// resume PC that handle_exception installed.
+@[inline]
+fn (mut vm VM) execute_property_write_inline(mut frame ExecutionContext, instruction &Instruction,
+	executable &Executable, left Value, right Value, source Value, pc u32, frame_activity &NativeCodeActivity) !u32 {
+	if interpreted_shaped_property_writes && !convert_constant_keys && use_direct_accessor_dispatch()
+		&& write_shaped_property(mut vm, executable, pc, unsafe { &Object(left.bits) }, right, source) {
+		$if test { if property_hint_diagnostics { property_hint_hits++ } }
+		mut activity := vm.dispatch_activity(frame_activity)
+		if activity != unsafe { nil } { activity.interpreted_shaped_property_stores++ }
+		return pc + 1
+	}
+	frame.program_counter = pc
+	vm.execute_property_write(instruction, executable, left, right, source) or {
+		if !is_throw_completion(err) { return err }
+		if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+			return frame.program_counter
+		}
+		return err
+	}
+	return frame.program_counter + 1
 }
 
 // Same-binary control: check every operand slot again while dispatching.
@@ -721,7 +943,9 @@ fn (mut vm VM) dispatch_activity(cached &NativeCodeActivity) &NativeCodeActivity
 // own checked frames; upstream inline-call frames remain untranslated.
 pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Executable, entry_point u32, limits ExecutionLimits) !Value {
 	layout_vouched := vm.validate_execution(executable, frame.argument_count)!
-	$if test { vm.profile_executable_for_testing(executable, &frame) }
+	$if test {
+		vm.profile_executable_for_testing(executable, &frame)
+	}
 	if entry_point >= executable.bytecode_length { return error('Entry point out of range') }
 	required := u64(executable.registers_and_locals_count) + u64(executable.constants.len) +
 		frame.argument_count
@@ -745,7 +969,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	previous_environment := frame.lexical_environment
 	previous_private_environment := frame.private_environment
 	previous_scope_depth := frame.lexical_scope_depth
-	if !frame.async_resuming && !frame.generator_resuming { frame.lexical_scope_depth=0 }
+	if !frame.async_resuming && !frame.generator_resuming { frame.lexical_scope_depth = 0 }
 	own_budget := vm.run_executable_depth == 0 && vm.external_budget_depth == 0
 	previous_budget := vm.instruction_budget
 	previous_budget_active := vm.instruction_budget_active
@@ -761,7 +985,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	// nested calls and the promise checkpoint it runs while unwinding.
 	js_heap_entered := if vm.run_executable_depth == 1 || enter_every_frame_heap {
 		platform.js_heap_enter()
-	} else { 0 }
+	} else {
+		0
+	}
 	frame.executable = executable
 	frame.program_counter = entry_point
 	// `required` covers the reserved registers of every compiled body; other
@@ -769,8 +995,11 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	if frame.values.len >= int(reserved_register_count) {
 		unsafe {
 			mut registers := &Value(frame.values.data)
-			empty := if direct_executable_entry { Value{bits: voidptr(value_empty_bits)} }
-				else { js_special_empty_value() }
+			empty := if direct_executable_entry {
+				Value{ bits: voidptr(value_empty_bits) }
+			} else {
+				js_special_empty_value()
+			}
 			registers[register_exception] = empty
 			registers[register_return_value] = empty
 			uninitialized_this := if direct_executable_entry {
@@ -796,7 +1025,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		}
 		frame.lexical_environment = previous_environment
 		frame.private_environment = previous_private_environment
-		frame.lexical_scope_depth=previous_scope_depth
+		frame.lexical_scope_depth = previous_scope_depth
 		vm.run_executable_depth--
 		if js_heap_entered != 0 { platform.js_heap_leave(js_heap_entered) }
 		vm.running_execution_context_ = previous_context
@@ -837,7 +1066,11 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	} else {
 		executable.operand_slots_for(executable.operand_bases())
 	}
-	handlers := if slots == unsafe { nil } { slow_handlers_by_opcode } else { inline_handlers_by_opcode }
+	handlers := if slots == unsafe { nil } {
+		slow_handlers_by_opcode
+	} else {
+		inline_handlers_by_opcode
+	}
 	// Pure handlers keep their position here. Publish it before any action
 	// that can reenter the VM or inspect the frame, including a budget error.
 	bytecode_length := executable.bytecode_length
@@ -878,6 +1111,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		}
 		// The loop condition and the check above bound the index.
 		instruction := unsafe { &instructions[pc] }
+		$if test {
+			record_dispatched_opcode(instruction.op)
+		}
 		if instruction.op == .mov && direct_interpreted_moves && slots != unsafe { nil } {
 			// A move touches only frame storage. Dispatch it without reading the
 			// handler table. Empty operands still use the VM's error path.
@@ -888,6 +1124,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				pc++
 				// Read the second source after committing the first write. If
 				// the budget or operand fails, dispatch the second PC normally.
+				mut consumer_destination := u32(slot.dst)
 				if u32(slot.src) == move_pair_tag && pc < bytecode_length && unsafe { instructions[pc].op == .mov }
 					&& (!budget_active || vm.instruction_budget != 0) {
 					second := unsafe { &slots[pc] }
@@ -896,7 +1133,53 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if budget_active { vm.instruction_budget-- }
 						unsafe { values[second.dst] = second_value }
 						if frame_activity != unsafe { nil } { frame_activity.interpreted_move_pairs++ }
+						consumer_destination = u32(second.dst)
 						pc++
+					}
+				}
+				// The next instruction consumes the last moved value: run it in
+				// this dispatch, charging its budget first. Anything ineligible
+				// is left for the ordinary dispatch.
+				if use_move_consumer_fusion() && pc < bytecode_length {
+					next_op := unsafe { instructions[pc].op }
+					if next_op == .define_property || next_op == .put_property {
+						next_slot := unsafe { &slots[pc] }
+						if u32(next_slot.src) == consumer_destination {
+							if next_op == .define_property {
+								if handlers[int(next_op)] == u8(InlineHandler.literal_definition) {
+									vm.charge_fused_instruction(mut frame, pc, budget_active)!
+									frame.program_counter = pc
+									mut activity := vm.dispatch_activity(frame_activity)
+									if activity != unsafe { nil } { activity.interpreted_literal_definition_steps++ }
+									next := vm.define_literal_from_compact_slots(frame, unsafe { &instructions[pc] },
+										next_slot) or {
+										if !is_throw_completion(err) { return err }
+										if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+											pc = frame.program_counter
+											values = unsafe { &Value(frame.values.data) }
+											continue
+										}
+										return err
+									}
+									values = unsafe { &Value(frame.values.data) }
+									pc = next
+									continue
+								}
+							} else if handlers[int(next_op)] == u8(InlineHandler.property_write) {
+								left := unsafe { values[next_slot.lhs] }
+								right := unsafe { values[next_slot.rhs] }
+								source := unsafe { values[next_slot.src] }
+								if left.is_object() && u64(right.bits) != value_empty_bits
+									&& u64(source.bits) != value_empty_bits {
+									vm.charge_fused_instruction(mut frame, pc, budget_active)!
+									next := vm.execute_property_write_inline(mut frame, unsafe { &instructions[pc] },
+										executable, left, right, source, pc, frame_activity) or { return err }
+									values = unsafe { &Value(frame.values.data) }
+									pc = next
+									continue
+								}
+							}
+						}
 					}
 				}
 				continue
@@ -927,7 +1210,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.argument {
 					value := if instruction.identifier < frame.argument_count {
 						unsafe { values[frame.arguments_offset() + int(instruction.identifier)] }
-					} else { Value{} }
+					} else {
+						Value{}
+					}
 					unsafe { values[slot.dst] = value }
 					pc++
 					continue
@@ -935,7 +1220,11 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.nullish_branch {
 					value := unsafe { values[slot.lhs] }
 					if u64(value.bits) != value_empty_bits {
-						pc = if u64(value.bits) & ~value_null_bits == 0 { instruction.target } else { pc + 1 }
+						pc = if u64(value.bits) & ~value_null_bits == 0 {
+							instruction.target
+						} else {
+							pc + 1
+						}
 						continue
 					}
 				}
@@ -957,7 +1246,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						// Of the low-page immediates, only true is truthy.
 						condition := if bits < value_cell_min {
 							bits == value_true_bits
-						} else { value.to_boolean() }
+						} else {
+							value.to_boolean()
+						}
 						if condition == (instruction.op == .jump_if_true) {
 							pc = instruction.target
 						} else {
@@ -977,6 +1268,13 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if activity != unsafe { nil } { activity.interpreted_tagged_integer_steps++ }
 						unsafe { values[slot.dst] = result }
 						pc++
+						if use_compare_branch_fusion() && instruction.op == .less_than && pc < bytecode_length {
+							following := unsafe { &instructions[pc] }
+							if following.op == .jump_if_false && following.lhs.raw == instruction.dst.raw {
+								vm.charge_fused_instruction(mut frame, pc, budget_active)!
+								pc = if result.to_boolean() { pc + 1 } else { following.target }
+							}
+						}
 						continue
 					}
 					if left.is_number() && right.is_number() {
@@ -994,6 +1292,13 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							values[slot.dst] = result
 						}
 						pc++
+						if use_compare_branch_fusion() && instruction.op == .less_than && pc < bytecode_length {
+							following := unsafe { &instructions[pc] }
+							if following.op == .jump_if_false && following.lhs.raw == instruction.dst.raw {
+								vm.charge_fused_instruction(mut frame, pc, budget_active)!
+								pc = if result.to_boolean() { pc + 1 } else { following.target }
+							}
+						}
 						continue
 					}
 					if direct_addition_dispatch && instruction.op == .add
@@ -1169,6 +1474,10 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if activity != unsafe { nil } { activity.interpreted_tagged_integer_steps++ }
 						unsafe { values[slot.dst] = result }
 						pc++
+						if use_increment_jump_fusion() && pc < bytecode_length && unsafe { instructions[pc].op } == .jump {
+							vm.charge_fused_instruction(mut frame, pc, budget_active)!
+							pc = unsafe { instructions[pc].target }
+						}
 						continue
 					}
 					if value.is_number() {
@@ -1177,6 +1486,10 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							values[slot.dst] = Value.from_f64(value.as_double() + step)
 						}
 						pc++
+						if use_increment_jump_fusion() && pc < bytecode_length && unsafe { instructions[pc].op } == .jump {
+							vm.charge_fused_instruction(mut frame, pc, budget_active)!
+							pc = unsafe { instructions[pc].target }
+						}
 						continue
 					}
 				}
@@ -1294,7 +1607,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						// for bytecode covered by the compiler's ownership contract.
 						span := if interpreted_call_argument_spans && layout_vouched && u64(slot.src) <= required {
 							u32(slot.src)
-						} else { u32(0) }
+						} else {
+							u32(0)
+						}
 						if span != 0 {
 							mut activity := vm.dispatch_activity(frame_activity)
 							if activity != unsafe { nil } { activity.interpreted_call_argument_plans++ }
@@ -1457,26 +1772,10 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					// Nullish bases, uninitialized operands and non-object bases keep
 					// execute_instruction()'s messages and coercions.
 					if left.is_object() && u64(right.bits) != value_empty_bits && u64(source.bits) != value_empty_bits {
-						if interpreted_shaped_property_writes && !convert_constant_keys && use_direct_accessor_dispatch()
-							&& write_shaped_property(executable, pc, unsafe { &Object(left.bits) }, right, source) {
-							$if test { if property_hint_diagnostics { property_hint_hits++ } }
-							mut activity := vm.dispatch_activity(frame_activity)
-							if activity != unsafe { nil } { activity.interpreted_shaped_property_stores++ }
-							pc++
-							continue
-						}
-						frame.program_counter = pc
-						vm.execute_property_write(instruction, executable, left, right, source) or {
-							if !is_throw_completion(err) { return err }
-							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
-								pc = frame.program_counter
-								values = unsafe { &Value(frame.values.data) }
-								continue
-							}
-							return err
-						}
+						next := vm.execute_property_write_inline(mut frame, instruction, executable,
+							left, right, source, pc, frame_activity) or { return err }
 						values = unsafe { &Value(frame.values.data) }
-						pc = frame.program_counter + 1
+						pc = next
 						continue
 					}
 				}
@@ -1550,7 +1849,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		// Public executables retain the slow path's checked layout resolution.
 		fallback_slots := if !resolve_slow_operands && layout_vouched && slots != unsafe { nil } {
 			unsafe { &slots[pc] }
-		} else { unsafe { &OperandSlots(nil) } }
+		} else {
+			unsafe { &OperandSlots(nil) }
+		}
 		next := vm.execute_instruction(instruction, executable, fallback_slots) or {
 			if !is_throw_completion(err) { return err }
 			if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
@@ -1578,12 +1879,20 @@ pub fn (mut vm VM) call_with_limits(function Value, this_value Value, arguments 
 	previous_budget := vm.instruction_budget
 	previous_active := vm.instruction_budget_active
 	previous_error := vm.instruction_budget_error
-	if outer { vm.instruction_budget = limits.max_instructions; vm.instruction_budget_active = limits.max_instructions != 0; vm.instruction_budget_error = none }
+	if outer {
+		vm.instruction_budget = limits.max_instructions
+		vm.instruction_budget_active = limits.max_instructions != 0
+		vm.instruction_budget_error = none
+	}
 	vm.external_budget_depth++
 	defer {
 		if outer && !vm.is_executing_module() { vm.run_queued_promise_jobs() }
 		vm.external_budget_depth--
-		if outer { vm.instruction_budget = previous_budget; vm.instruction_budget_active = previous_active; vm.instruction_budget_error = previous_error }
+		if outer {
+			vm.instruction_budget = previous_budget
+			vm.instruction_budget_active = previous_active
+			vm.instruction_budget_error = previous_error
+		}
 	}
 	return call(mut vm, function, this_value, arguments)
 }
@@ -1598,11 +1907,19 @@ pub fn (mut vm VM) run_promise_job_with_limits(job PromiseJob, limits ExecutionL
 	outer := vm.run_executable_depth == 0 && vm.external_budget_depth == 0
 	previous_budget, previous_active := vm.instruction_budget, vm.instruction_budget_active
 	previous_error := vm.instruction_budget_error
-	if outer { vm.instruction_budget = limits.max_instructions; vm.instruction_budget_active = limits.max_instructions != 0; vm.instruction_budget_error = none }
+	if outer {
+		vm.instruction_budget = limits.max_instructions
+		vm.instruction_budget_active = limits.max_instructions != 0
+		vm.instruction_budget_error = none
+	}
 	vm.external_budget_depth++
 	defer {
 		vm.external_budget_depth--
-		if outer { vm.instruction_budget = previous_budget; vm.instruction_budget_active = previous_active; vm.instruction_budget_error = previous_error }
+		if outer {
+			vm.instruction_budget = previous_budget
+			vm.instruction_budget_active = previous_active
+			vm.instruction_budget_error = previous_error
+		}
 	}
 	vm.consume_execution_budget()!
 	return job()

@@ -21,9 +21,11 @@ pub:
 pub fn (object &Object) get_own_property_checked(mut vm VM, key PropertyName) !OwnPropertyResult {
 	if proxy := object.exotic_slots.proxy_object { return proxy.get_own_property(mut vm, key) }
 	if metadata := object.exotic_object_slots().legacy_platform_object {
-		if metadata.named_properties != none { return object.legacy_get_own_property_checked(mut vm, key) }
+		if metadata.named_properties != none {
+			return object.legacy_get_own_property_checked(mut vm, key)
+		}
 	}
-	return OwnPropertyResult{descriptor: object.internal_get_own_property(key)}
+	return OwnPropertyResult{ descriptor: object.internal_get_own_property(key) }
 }
 
 pub fn (object &Object) own_property_keys_checked(mut vm VM) ![]PropertyName {
@@ -64,11 +66,15 @@ pub fn (object &Object) has_property_checked(mut vm VM, key PropertyName) !bool 
 			}
 		} else {
 			if proxy := holder.exotic_slots.proxy_object {
-				if vm.did_reach_stack_space_limit() { return vm.throw_error_type(.internal_error, .call_stack_size_exceeded) }
+				if vm.did_reach_stack_space_limit() {
+					return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
+				}
 				return proxy.has(mut vm, key)
 			}
 			if array := holder.exotic_object_slots().typed_array {
-				if index := typed_array_property_index(key) { return is_valid_integer_index(array, index) }
+				if index := typed_array_property_index(key) {
+					return is_valid_integer_index(array, index)
+				}
 			}
 			if holder.get_own_property_checked(mut vm, key)!.descriptor != none { return true }
 		}
@@ -79,12 +85,16 @@ pub fn (object &Object) has_property_checked(mut vm VM, key PropertyName) !bool 
 
 pub fn (object &Object) get_prototype_of_checked(mut vm VM) !PrototypeResult {
 	if proxy := object.exotic_slots.proxy_object { return proxy.get_prototype_of(mut vm) }
-	return PrototypeResult{prototype: object.internal_get_prototype_of()}
+	return PrototypeResult{ prototype: object.internal_get_prototype_of() }
 }
 
 pub fn (mut object Object) set_prototype_of_checked(mut vm VM, prototype ?&Object) !bool {
-	if proxy := object.exotic_slots.proxy_object { return proxy.set_prototype_of(mut vm, prototype) }
-	return object.internal_set_prototype_of(prototype)
+	if proxy := object.exotic_slots.proxy_object {
+		return proxy.set_prototype_of(mut vm, prototype)
+	}
+	changed := object.internal_set_prototype_of(prototype)
+	if changed { vm.note_intrinsic_mutation(voidptr(object)) }
+	return changed
 }
 
 pub fn (object &Object) is_extensible_checked(mut vm VM) !bool {
@@ -98,11 +108,14 @@ pub fn (mut object Object) prevent_extensions_checked(mut vm VM) !bool {
 }
 
 pub fn (mut object Object) delete_checked(mut vm VM, key PropertyName) !bool {
+	vm.note_intrinsic_mutation(voidptr(object))
 	if proxy := object.exotic_slots.proxy_object { return proxy.delete_property(mut vm, key) }
 	if metadata := object.exotic_object_slots().legacy_platform_object {
 		if !(key.is_number() && metadata.indexed_properties != none) && metadata.named_properties != none {
 			if object.legacy_named_property_exposed(mut vm, key)! {
-				if deleter := metadata.named_deleter { return deleter.delete_named_property(mut vm, legacy_property_name(key)) }
+				if deleter := metadata.named_deleter {
+					return deleter.delete_named_property(mut vm, legacy_property_name(key))
+				}
 				return false
 			}
 		}
@@ -115,7 +128,9 @@ pub fn (object &Object) test_integrity_level_checked(mut vm VM, level IntegrityL
 	for key in object.own_property_keys_checked(mut vm)! {
 		if descriptor := object.get_own_property_checked(mut vm, key)!.descriptor {
 			if descriptor.configurable or { false } { return false }
-			if level == .frozen && descriptor.is_data_descriptor() && (descriptor.writable or { false }) { return false }
+			if level == .frozen && descriptor.is_data_descriptor() && (descriptor.writable or { false }) {
+				return false
+			}
 		}
 	}
 	return true

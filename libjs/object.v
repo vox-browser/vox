@@ -21,8 +21,8 @@ pub enum PropertyNameKind as u8 {
 pub union PropertyNamePayload {
 pub:
 	string_value &Utf16String = unsafe { nil }
-	symbol &Symbol = unsafe { nil }
-	number u32
+	symbol       &Symbol      = unsafe { nil }
+	number       u32
 }
 
 pub struct PropertyName {
@@ -52,14 +52,14 @@ fn property_name_array_index(name &Utf16String) u32 {
 pub fn PropertyName.from_utf16(name Utf16String) PropertyName {
 	index := property_name_array_index(&name)
 	if index != 0xffffffff { return PropertyName.from_number(index) }
-	return PropertyName{string_value: &Utf16String{...name}}
+	return PropertyName{ string_value: &Utf16String{ ...name } }
 }
 
 @[inline]
 fn PropertyName.from_primitive_string(text &PrimitiveString) PropertyName {
 	index := property_name_array_index(&text.utf16)
 	if index != 0xffffffff { return PropertyName.from_number(index) }
-	return PropertyName{string_value: &text.utf16}
+	return PropertyName{ string_value: &text.utf16 }
 }
 
 pub fn PropertyName.from_str(name string) PropertyName {
@@ -101,7 +101,9 @@ pub fn (name PropertyName) as_string() Utf16String {
 }
 
 pub fn (name PropertyName) as_symbol() &Symbol {
-	if name.kind != .symbol_key || name.symbol == unsafe { nil } { panic('PropertyName.as_symbol() called on a ${name.kind} key') }
+	if name.kind != .symbol_key || name.symbol == unsafe { nil } {
+		panic('PropertyName.as_symbol() called on a ${name.kind} key')
+	}
 	return name.symbol
 }
 
@@ -115,10 +117,13 @@ pub fn (a PropertyName) equals(b PropertyName) bool {
 	}
 	return match a.kind {
 		.string_key {
-			if voidptr(a.string_value) == voidptr(b.string_value) { true }
-			else if a.string_value == unsafe { nil } { b.string_value.len() == 0 }
-			else if b.string_value == unsafe { nil } { a.string_value.len() == 0 }
-			else {
+			if voidptr(a.string_value) == voidptr(b.string_value) {
+				true
+			} else if a.string_value == unsafe { nil } {
+				b.string_value.len() == 0
+			} else if b.string_value == unsafe { nil } {
+				a.string_value.len() == 0
+			} else {
 				a.string_value.count == b.string_value.count
 					&& utf16_spans_equal(a.string_value.units, b.string_value.units, a.string_value.count)
 			}
@@ -130,7 +135,9 @@ pub fn (a PropertyName) equals(b PropertyName) bool {
 
 pub fn (name PropertyName) str() string {
 	return match name.kind {
-		.string_key { if name.string_value == unsafe { nil } { '' } else { (*name.string_value).str() } }
+		.string_key {
+			if name.string_value == unsafe { nil } { '' } else { (*name.string_value).str() }
+		}
 		.number_key { name.number.str() }
 		.symbol_key { name.as_symbol().descriptive_string().str() }
 	}
@@ -175,29 +182,29 @@ pub mut:
 	// Only global objects carry this host-supplied receiver (for example WindowProxy).
 	global_this_value ?&Object
 	// The complete key index of indexed prototypes and very large objects.
-	indexed_properties ?&IndexedProperties
-	private_elements []PrivateElement // [[PrivateElements]], separate from own properties
-	error_data ?&ErrorData
-	intl_list_format ?&IntlListFormat
-	intl_number_format ?&IntlNumberFormat
+	indexed_properties        ?&IndexedProperties
+	private_elements          []PrivateElement // [[PrivateElements]], separate from own properties
+	error_data                ?&ErrorData
+	intl_list_format          ?&IntlListFormat
+	intl_number_format        ?&IntlNumberFormat
 	intl_relative_time_format ?&IntlRelativeTimeFormat
-	intl_collator ?&IntlCollator
-	intl_date_time_format ?&IntlDateTimeFormat
-	intl_locale          ?&IntlLocaleObject
-	bound_function       ?&BoundFunction
-	regexp_string_iterator ?&RegExpStringIterator
-	keyed_collection     ?&KeyedCollection
-	keyed_iterator       ?&KeyedCollectionIterator
-	weak_map             ?&WeakMapObject
-	weak_set             ?&WeakSetObject
-	weak_ref             ?&WeakRefObject
-	boolean_object       ?&BooleanObject // [[BooleanData]]
-	date_object          ?&DateObject // [[DateValue]]
-	number_object        ?&NumberObject  // [[NumberData]]
-	bigint_object        ?&BigIntObject  // [[BigIntData]]
-	symbol_object        ?&SymbolObject // [[SymbolData]]
-	string_iterator      ?&StringIterator
-	data_view            ?&DataView
+	intl_collator             ?&IntlCollator
+	intl_date_time_format     ?&IntlDateTimeFormat
+	intl_locale               ?&IntlLocaleObject
+	bound_function            ?&BoundFunction
+	regexp_string_iterator    ?&RegExpStringIterator
+	keyed_collection          ?&KeyedCollection
+	keyed_iterator            ?&KeyedCollectionIterator
+	weak_map                  ?&WeakMapObject
+	weak_set                  ?&WeakSetObject
+	weak_ref                  ?&WeakRefObject
+	boolean_object            ?&BooleanObject // [[BooleanData]]
+	date_object               ?&DateObject    // [[DateValue]]
+	number_object             ?&NumberObject  // [[NumberData]]
+	bigint_object             ?&BigIntObject  // [[BigIntData]]
+	symbol_object             ?&SymbolObject  // [[SymbolData]]
+	string_iterator           ?&StringIterator
+	data_view                 ?&DataView
 }
 
 const empty_object_slots = &ObjectSlots{}
@@ -215,8 +222,8 @@ pub mut:
 	string_object       ?&StringObject
 	array_iterator      ?&ArrayIterator
 	// A RegExp needs only its typed payload; the other rare slots stay shared.
-	regexp_data         &RegExpObject = unsafe { nil }
-	host_properties     ?HostProperties
+	regexp_data     &RegExpObject = unsafe { nil }
+	host_properties ?HostProperties
 	// Pointer options: a by-value LegacyPlatformObject would add 120 bytes.
 	legacy_platform_object ?&LegacyPlatformObject
 	promise_record         ?&Promise
@@ -236,8 +243,8 @@ mut:
 	native_initial_name ?&Utf16String
 	// ECMAScript functions can read their original executable's source span.
 	// Class constructors can supply their own [[SourceText]].
-	source_text     ?&Utf16String
-	native_callable bool
+	source_text            ?&Utf16String
+	native_callable        bool
 	global_object_accessor bool
 }
 
@@ -326,7 +333,7 @@ pub mut:
 	// The intrinsic record that selects this override remains a separate slice.
 	immutable_prototype bool
 	is_arguments_object bool // Also brands ordinary strict/unmapped arguments.
-	is_global_object bool
+	is_global_object    bool
 	// slots.indexed_properties is set; every own-property lookup tests this.
 	has_indexed_properties bool
 mut:
@@ -334,18 +341,18 @@ mut:
 	has_call bool
 pub mut:
 	// Rare internal slots, shared read-only while empty; write them through mut_slots().
-	slots &ObjectSlots = empty_object_slots
-	prototype  ?&Object
-	class_name string = 'Object'
-	array_object         ?&ArrayObject
+	slots        &ObjectSlots = empty_object_slots
+	prototype    ?&Object
+	class_name   string = 'Object'
+	array_object ?&ArrayObject
 mut:
 	// Objects with property_lookup_hint_minimum (8) or more properties keep
 	// lookup hints; a nullable pointer instead of a 16 B option.
-	lookup_hints &PropertyLookupHints = unsafe { nil }
-	properties ObjectPropertyStorage
-	property_shape &PropertyShape = unsafe { nil }
+	lookup_hints   &PropertyLookupHints = unsafe { nil }
+	properties     ObjectPropertyStorage
+	property_shape &PropertyShape       = unsafe { nil }
 	function_slots &ObjectFunctionSlots = empty_function_slots
-	exotic_slots &ObjectExoticSlots = empty_exotic_object_slots
+	exotic_slots   &ObjectExoticSlots   = empty_exotic_object_slots
 }
 
 // The same-executable memory control restores the old array header's size.
@@ -421,7 +428,9 @@ fn (object &Object) find_own_property(key PropertyName) int {
 	if object.has_dense_array_properties() {
 		return object.dense_array_property_position(key)
 	}
-	if use_indexed_properties() && object.has_indexed_properties { return object.find_indexed_property(key) }
+	if use_indexed_properties() && object.has_indexed_properties {
+		return object.find_indexed_property(key)
+	}
 	$if test {
 		if property_lookup_hints_disabled_for_test { return object.find_own_property_linear(key) }
 	}
@@ -482,7 +491,9 @@ pub fn (object &Object) internal_is_extensible() bool {
 
 pub fn (mut object Object) internal_prevent_extensions() bool {
 	if object.exotic_object_slots().legacy_platform_object != none { return false }
-	if array := object.exotic_object_slots().typed_array { if !is_typed_array_fixed_length(array) { return false } }
+	if array := object.exotic_object_slots().typed_array {
+		if !is_typed_array_fixed_length(array) { return false }
+	}
 	object.extensible = false
 	return true
 }
@@ -546,7 +557,11 @@ pub fn (object &Object) own_property_keys() []PropertyName {
 	if array := object.exotic_object_slots().typed_array { return array.own_property_keys() }
 	// Object.cpp::OrdinaryOwnPropertyKeys: indices in ascending order, followed
 	// by strings and then symbols in their respective creation orders.
-	string_length := if text := object.exotic_slots.string_object { text.value.utf16.len() } else { 0 }
+	string_length := if text := object.exotic_slots.string_object {
+		text.value.utf16.len()
+	} else {
+		0
+	}
 	array_length := object.array_object != none
 	mut index_count := string_length
 	mut string_count := if array_length { 1 } else { 0 }
@@ -604,12 +619,16 @@ pub fn (object &Object) own_property_keys() []PropertyName {
 
 // 10.1.5 [[GetOwnProperty]] ( P ), https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-getownproperty-p
 pub fn (object &Object) internal_get_own_property(key PropertyName) ?PropertyDescriptor {
-	if host := object.exotic_object_slots().host_properties { if descriptor := host.get_own_property(key) { return object.legacy_indexed_descriptor(key, descriptor) } }
+	if host := object.exotic_object_slots().host_properties {
+		if descriptor := host.get_own_property(key) {
+			return object.legacy_indexed_descriptor(key, descriptor)
+		}
+	}
 	if array := object.exotic_object_slots().typed_array {
 		if index := typed_array_property_index(key) {
 			value := typed_array_get_element(array, index)
 			if value.is_undefined() { return none }
-			return PropertyDescriptor{value: value, writable: true, enumerable: true, configurable: true}
+			return PropertyDescriptor{ value: value, writable: true, enumerable: true, configurable: true }
 		}
 	}
 	if array := object.array_object {
@@ -632,25 +651,61 @@ pub fn (object &Object) internal_get_own_property(key PropertyName) ?PropertyDes
 		}
 	}
 	return PropertyDescriptor{
-		value:        if arguments := object.exotic_slots.arguments_object { arguments.mapped_value(key) or { value } } else { value }
+		value:        if arguments := object.exotic_slots.arguments_object {
+			arguments.mapped_value(key) or { value }
+		} else {
+			value
+		}
 		writable:     property.writable
 		enumerable:   property.enumerable
 		configurable: property.configurable
 	}
 }
 
+// Intrinsic watchpoints (Phase 1). A watched object is an intrinsic record
+// whose mutation invalidates assumptions compiled around prototype lookups.
+// The list lives on the VM so the property-write path needs no realm lookup;
+// empty by default, so an unwatched write pays two loads.
+pub fn (mut vm VM) watch_intrinsic(object &Object) {
+	pointer := voidptr(object)
+	for watched in vm.intrinsic_watch {
+		if watched == pointer { return }
+	}
+	vm.intrinsic_watch << pointer
+}
+
+@[inline]
+fn (mut vm VM) note_intrinsic_mutation(object voidptr) {
+	if vm.intrinsic_watch.len == 0 { return }
+	for watched in vm.intrinsic_watch {
+		if watched == object {
+			vm.intrinsic_epoch++
+			return
+		}
+	}
+}
+
 // 10.1.6 [[DefineOwnProperty]] ( P, Desc ), https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-defineownproperty-p-desc
 pub fn (mut object Object) internal_define_own_property(mut vm VM, key PropertyName, descriptor PropertyDescriptor) !bool {
-	if proxy := object.exotic_slots.proxy_object { return proxy.define_own_property(mut vm, key, descriptor) }
+	vm.note_intrinsic_mutation(voidptr(object))
+	if proxy := object.exotic_slots.proxy_object {
+		return proxy.define_own_property(mut vm, key, descriptor)
+	}
 	if key.is_number() {
 		if legacy := object.exotic_object_slots().legacy_platform_object {
-			if legacy.indexed_properties != none { return object.legacy_define_indexed_property(mut vm, key, descriptor) }
+			if legacy.indexed_properties != none {
+				return object.legacy_define_indexed_property(mut vm, key, descriptor)
+			}
 		}
 	}
 	named := object.legacy_define_named_property(mut vm, key, descriptor)!
 	if named.handled { return named.success }
-	if mut arguments := object.exotic_slots.arguments_object { return arguments.define_own_property(mut object, key, descriptor) }
-	if mut array := object.exotic_object_slots().typed_array { return array.internal_define_own_property(mut vm, key, descriptor) }
+	if mut arguments := object.exotic_slots.arguments_object {
+		return arguments.define_own_property(mut object, key, descriptor)
+	}
+	if mut array := object.exotic_object_slots().typed_array {
+		return array.internal_define_own_property(mut vm, key, descriptor)
+	}
 	if mut array := object.array_object {
 		return array.internal_define_own_property(mut vm, key, descriptor)
 	}
@@ -673,7 +728,9 @@ pub fn (object &Object) internal_has_property(key PropertyName) bool {
 	for {
 		holder := current or { return false }
 		if array := holder.exotic_object_slots().typed_array {
-			if index := typed_array_property_index(key) { return is_valid_integer_index(array, index) }
+			if index := typed_array_property_index(key) {
+				return is_valid_integer_index(array, index)
+			}
 		}
 		if holder.internal_get_own_property(key) != none { return true }
 		current = holder.prototype
@@ -703,12 +760,17 @@ fn (object &Object) reads_key_directly(key PropertyName) bool {
 // [[Get]]'s direct path after the own lookup found no property.
 fn (object &Object) get_inherited(mut vm VM, key PropertyName, receiver Value) !Value {
 	if parent := object.prototype {
-		if vm.did_reach_stack_space_limit() { return vm.throw_error_type(.internal_error, .call_stack_size_exceeded) }
+		if vm.did_reach_stack_space_limit() {
+			return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
+		}
 		if found := vm.indexed_prototype_property(parent, key) {
 			if found.position == -1 { return found.holder.internal_get(mut vm, key, receiver) }
 			if found.position == -2 { return js_undefined() }
 			inherited := found.holder.own_property_value(found.position)
-			if !inherited.is_accessor() { record_direct_property_read(); return inherited }
+			if !inherited.is_accessor() {
+				record_direct_property_read()
+				return inherited
+			}
 			if use_direct_accessor_dispatch() {
 				vm.record_direct_accessor_dispatch(false)
 				return found.holder.get_accessor_value(mut vm, key, receiver, inherited.as_accessor())
@@ -784,12 +846,12 @@ pub fn (object &Object) internal_get(mut vm VM, key PropertyName, receiver Value
 	index := object.find_own_property(key)
 	// A host descriptor may have no ordinary property cell, or override a
 	// data/accessor cell. Only the matching owned Accessor carries cache state.
-	if index<0 || !object.stored_own_value(index).is_accessor() {
-		return call(mut vm,getter,accessor_this_value(getter, receiver),[]Value{})
+	if index < 0 || !object.stored_own_value(index).is_accessor() {
+		return call(mut vm, getter, accessor_this_value(getter, receiver), []Value{})
 	}
 	accessor := object.stored_own_value(index).as_accessor()
-	if !same_value(getter,accessor_function_value(accessor.getter)) {
-		return call(mut vm,getter,accessor_this_value(getter, receiver),[]Value{})
+	if !same_value(getter, accessor_function_value(accessor.getter)) {
+		return call(mut vm, getter, accessor_this_value(getter, receiver), []Value{})
 	}
 	return object.get_accessor_value(mut vm, key, receiver, accessor)
 }
@@ -836,8 +898,11 @@ fn (object &Object) get_accessor_value(mut vm VM, key PropertyName, receiver Val
 // 10.1.9.2 OrdinarySetWithOwnDescriptor.
 pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value, receiver Value) !bool {
 	assert !value.is_special_empty_value() && !receiver.is_special_empty_value()
+	vm.note_intrinsic_mutation(voidptr(object))
 	if proxy := object.exotic_slots.proxy_object { return proxy.set(mut vm, key, value, receiver) }
-	if vm.did_reach_stack_space_limit() { return vm.throw_error_type(.internal_error, .call_stack_size_exceeded) }
+	if vm.did_reach_stack_space_limit() {
+		return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
+	}
 	if receiver.is_object() && voidptr(receiver.as_object()) == voidptr(&object) {
 		if legacy := object.exotic_object_slots().legacy_platform_object {
 			if key.is_number() {
@@ -932,7 +997,9 @@ pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value
 pub fn (mut object Object) internal_delete(key PropertyName) bool {
 	if key.is_number() {
 		if legacy := object.exotic_object_slots().legacy_platform_object {
-			if indexed := legacy.indexed_properties { return !indexed.is_supported_property_index(key.number) }
+			if indexed := legacy.indexed_properties {
+				return !indexed.is_supported_property_index(key.number)
+			}
 		}
 	}
 	if array := object.exotic_object_slots().typed_array {
