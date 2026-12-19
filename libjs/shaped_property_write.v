@@ -11,7 +11,7 @@ const shaped_hint_write_mask = if shaped_hint_accessor_metadata {
 	attribute_writable
 }
 
-fn native_write_shaped_property(frame &ExecutionContext, executable &Executable, pc u32,
+fn native_write_shaped_property(mut vm VM, frame &ExecutionContext, executable &Executable, pc u32,
 	slots &OperandSlots) bool {
 	length := u64(frame.values.len)
 	if u64(slots.lhs) >= length || u64(slots.rhs) >= length || u64(slots.src) >= length {
@@ -21,14 +21,14 @@ fn native_write_shaped_property(frame &ExecutionContext, executable &Executable,
 	left := unsafe { values[slots.lhs] }
 	source := unsafe { values[slots.src] }
 	if !left.is_object() || source.is_special_empty_value() { return false }
-	return write_shaped_property(executable, pc, unsafe { &Object(left.bits) },
+	return write_shaped_property(mut vm, executable, pc, unsafe { &Object(left.bits) },
 		unsafe { values[slots.rhs] }, source)
 }
 
 // A matching hint on a packed ordinary object locates a live own property.
 // Callers have charged the instruction and checked the source value.
 // Rejected stores leave the object and hint unchanged for ordinary PutValue.
-fn write_shaped_property(executable &Executable, pc u32, object &Object, key Value,
+fn write_shaped_property(mut vm VM, executable &Executable, pc u32, object &Object, key Value,
 	source Value) bool {
 	if executable.property_hints.len != executable.instructions.len { return false }
 	position := unsafe { (&u32(executable.property_hints.data))[pc] }
@@ -48,7 +48,10 @@ fn write_shaped_property(executable &Executable, pc u32, object &Object, key Val
 	mut packed := unsafe { &Value(object.properties.data) }
 	previous := unsafe { packed[position] }
 	if (!shaped_hint_accessor_metadata && previous.is_accessor())
-		|| u64(previous.bits) == lazy_function_prototype_bits { return false }
+		|| u64(previous.bits) == lazy_function_prototype_bits {
+		return false
+	}
+	vm.note_intrinsic_mutation(voidptr(object))
 	unsafe { packed[position] = source }
 	return true
 }

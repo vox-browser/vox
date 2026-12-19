@@ -539,7 +539,7 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 	}
 	if handler == .property_write {
 		if has_slots && native_shaped_property_writes && use_direct_accessor_dispatch()
-			&& native_write_shaped_property(frame, invocation.executable, pc,
+			&& native_write_shaped_property(mut vm, frame, invocation.executable, pc,
 				unsafe { &invocation.operand_slots[pc] }) {
 			if diagnostic_tier != unsafe { nil } {
 				diagnostic_tier.activity.direct_slow_steps++

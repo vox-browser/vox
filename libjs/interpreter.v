@@ -14,6 +14,82 @@ const direct_addition_dispatch = os.getenv('VOX_LIBJS_DIRECT_ADDITION_DISPATCH')
 const resolve_slow_operands = os.getenv('VOX_LIBJS_RESOLVE_SLOW_OPERANDS') == '1'
 const filter_bytecode_completion_checks = os.getenv('VOX_LIBJS_FILTER_BYTECODE_COMPLETION_CHECKS') != '0'
 
+// Fuse a comparison with the jump_if_false that consumes its result: both run in
+// one dispatch, and the skipped instruction's budget is still charged.
+const fuse_compare_branches = os.getenv('VOX_LIBJS_FUSE_COMPARE_BRANCHES') != '0'
+
+$if test {
+	__global compare_branch_fusion_disabled bool
+	pub fn set_compare_branch_fusion_for_testing(enabled bool) {
+		compare_branch_fusion_disabled = !enabled
+	}
+}
+
+@[inline]
+fn use_compare_branch_fusion() bool {
+	if !fuse_compare_branches { return false }
+	$if test {
+		if compare_branch_fusion_disabled { return false }
+	}
+	return true
+}
+
+// Fuse the loop tail: an increment followed by the unconditional jump back to
+// the loop head executes both in one dispatch.
+const fuse_increment_jump = os.getenv('VOX_LIBJS_FUSE_INCREMENT_JUMP') != '0'
+
+$if test {
+	__global increment_jump_fusion_disabled bool
+	pub fn set_increment_jump_fusion_for_testing(enabled bool) {
+		increment_jump_fusion_disabled = !enabled
+	}
+}
+
+@[inline]
+fn use_increment_jump_fusion() bool {
+	if !fuse_increment_jump { return false }
+	$if test {
+		if increment_jump_fusion_disabled { return false }
+	}
+	return true
+}
+
+// Chain the instruction after an inline handler into the same dispatch
+// iteration instead of returning to the loop header. Every chained
+// instruction is charged its execution budget exactly as the loop header
+// charged it, so exhaustion order and the frame's error PC are unchanged.
+const chain_inline_handlers = os.getenv('VOX_LIBJS_CHAIN_INLINE_HANDLERS') != '0'
+
+$if test {
+	__global inline_handler_chaining_disabled bool
+	pub fn set_inline_handler_chaining_for_testing(enabled bool) {
+		inline_handler_chaining_disabled = !enabled
+	}
+}
+
+@[inline]
+fn use_inline_handler_chaining() bool {
+	if !chain_inline_handlers { return false }
+	$if test {
+		if inline_handler_chaining_disabled { return false }
+	}
+	return true
+}
+
+// Charge the instruction a fusion skips. The skipped instruction would have
+// been charged at the top of the next dispatch, before it executed, so budget
+// exhaustion order and the frame's error PC stay identical.
+@[inline]
+fn (mut vm VM) charge_fused_instruction(mut frame ExecutionContext, pc u32, budget_active bool) ! {
+	if !budget_active { return }
+	if vm.instruction_budget != 0 {
+		vm.instruction_budget--
+		return
+	}
+	frame.program_counter = pc
+	vm.consume_execution_budget()!
+}
+
 @[inline]
 fn (op OpCode) completes_bytecode_frame() bool {
 	return op in [.end, .await_value, .generator_start, .yield_value, .yield_iterator_result]
@@ -67,8 +143,11 @@ fn (vm &VM) cached_typeof(value Value) Value {
 		.bigint { vm.cached_strings.bigint }
 		.object {
 			object := unsafe { &Object(value.bits) }
-			if object.function_slots.callable != none { vm.cached_strings.function }
-			else { vm.cached_strings.object }
+			if object.function_slots.callable != none {
+				vm.cached_strings.function
+			} else {
+				vm.cached_strings.object
+			}
 		}
 		else { vm.cached_strings.object }
 	}
@@ -230,7 +309,11 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			} else {
 				execution.realm.async_generator_prototype
 			}
-			mut object := Object.create(execution.realm, if prototype.is_object() { ?&Object(prototype.as_object()) } else { fallback })
+			mut object := Object.create(execution.realm, if prototype.is_object() {
+				?&Object(prototype.as_object())
+			} else {
+				fallback
+			})
 			object.mut_exotic_slots().generator_execution = execution
 			// The saved frame owns the function while suspended. A completed
 			// generator must not retain the creating function's lexical scope.
@@ -295,20 +378,37 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			}
 			key := right.to_property_key(mut vm)!
 			reference := Reference.for_value(base.base, key, base.receiver, instruction.strict)
-			if instruction.op == .put_super_property { reference.put_value(mut vm, source)! }
-			else { result = reference.get_value(mut vm)! }
+			if instruction.op == .put_super_property {
+				reference.put_value(mut vm, source)!
+			} else {
+				result = reference.get_value(mut vm)!
+			}
 		}
-		.record_empty_class_field { record_class_field(mut vm, left, right.to_property_key(mut vm)!, source, instruction.identifier == 1, instruction.strict)! }
+		.record_empty_class_field {
+			record_class_field(mut vm, left, right.to_property_key(mut vm)!, source, instruction.identifier == 1, instruction.strict)!
+		}
 		.record_class_static_block { record_class_static_block(mut vm, left, right)! }
-		.enter_class_private_environment { enter_class_private_environment(mut vm, executable, instruction)! }
-		.record_private_class_method { record_private_class_method(mut vm, left, right, source, instruction.identifier, instruction.target == 1)! }
-		.get_private { result = make_private_reference(vm, left, resolve_class_private_name(mut vm, right)!.description).get_value(mut vm)! }
-		.put_private { make_private_reference(vm, left, resolve_class_private_name(mut vm, right)!.description).put_value(mut vm, source)! }
+		.enter_class_private_environment {
+			enter_class_private_environment(mut vm, executable, instruction)!
+		}
+		.record_private_class_method {
+			record_private_class_method(mut vm, left, right, source, instruction.identifier, instruction.target == 1)!
+		}
+		.get_private {
+			result = make_private_reference(vm, left, resolve_class_private_name(mut vm, right)!.description).get_value(mut vm)!
+		}
+		.put_private {
+			make_private_reference(vm, left, resolve_class_private_name(mut vm, right)!.description).put_value(mut vm, source)!
+		}
 		.has_private {
-			if !left.is_object() { return vm.throw_error(.type_error, 'Private in requires an object') }
+			if !left.is_object() {
+				return vm.throw_error(.type_error, 'Private in requires an object')
+			}
 			result = Value.from_bool(left.as_object().private_element_find(resolve_class_private_name(mut vm, right)!) != none)
 		}
-		.new_class_field_initializer { result = Value.from_object(create_class_field_initializer(mut vm, executable, instruction.identifier, left.to_property_key(mut vm)!)!) }
+		.new_class_field_initializer {
+			result = Value.from_object(create_class_field_initializer(mut vm, executable, instruction.identifier, left.to_property_key(mut vm)!)!)
+		}
 		.initialize_empty_static_fields { initialize_empty_static_fields(mut vm, left)! }
 		.get_argument { result = frame.argument(instruction.identifier) }
 		.get_rest_arguments {
@@ -331,7 +431,9 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 					if !step.done { values << step.value }
 				}
 				result = Value.from_object(ArrayObject.create_from(mut vm, vm.realm(), values, vm.realm().array_prototype_record())!.object)
-			} else if !record.done { iterator_step(mut vm, mut record)! }
+			} else if !record.done {
+				iterator_step(mut vm, mut record)!
+			}
 		}
 		.get_sync_iterator {
 			record := get_iterator_sync_value(mut vm, left)!
@@ -345,31 +447,45 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			mut record := left.get_iterator_record(mut vm)!
 			if !record.done {
 				record.done = true
-				completion := if instruction.op == .close_sync_iterator_throw { Completion{type_:.throw_,value:right} } else { normal_completion(js_undefined()) }
+				completion := if instruction.op == .close_sync_iterator_throw {
+					Completion{ type_: .throw_, value: right }
+				} else {
+					normal_completion(js_undefined())
+				}
 				closed := iterator_close(mut vm, record, completion)
-				if instruction.op == .close_sync_iterator && closed.is_error() { return closed.release_error() }
+				if instruction.op == .close_sync_iterator && closed.is_error() {
+					return closed.release_error()
+				}
 			}
 		}
-		.get_object_property_iterator { result = value_from_cell(voidptr(create_property_name_iterator(mut vm, left)!)) }
+		.get_object_property_iterator {
+			result = value_from_cell(voidptr(create_property_name_iterator(mut vm, left)!))
+		}
 		.property_name_iterator_next {
-			if left.tag() != .property_name_iterator { return vm.throw_error(.internal_error, 'Invalid property-name iterator') }
+			if left.tag() != .property_name_iterator {
+				return vm.throw_error(.internal_error, 'Invalid property-name iterator')
+			}
 			mut iterator := unsafe { &PropertyNameIterator(left.cell()) }
 			step := iterator.next(mut vm)!
 			if step.done { return instruction.target }
 			result = step.value
 		}
 		.require_object_coercible {
-			if left.is_nullish() { return vm.throw_error_type(.type_error,.to_object_null_or_undefined) }
+			if left.is_nullish() {
+				return vm.throw_error_type(.type_error, .to_object_null_or_undefined)
+			}
 		}
 		.to_property_key { result = property_key_value(mut vm, left)! }
 		.copy_object_excluding_keys {
-			mut excluded := []PropertyName{cap:int(instruction.arguments.len)}
+			mut excluded := []PropertyName{cap: int(instruction.arguments.len)}
 			for operand in executable.arguments_of(instruction.arguments) {
-				key := frame.values[operand.slot(executable,frame.argument_count,false)!]
-				if key.is_special_empty_value() { return vm.throw_error(.internal_error,'Uninitialized object rest key') }
+				key := frame.values[operand.slot(executable, frame.argument_count, false)!]
+				if key.is_special_empty_value() {
+					return vm.throw_error(.internal_error, 'Uninitialized object rest key')
+				}
 				excluded << key.to_property_key(mut vm)!
 			}
-			result=Value.from_object(copy_object_excluding_keys(mut vm,left,excluded)!)
+			result = Value.from_object(copy_object_excluding_keys(mut vm, left, excluded)!)
 		}
 		.new_regexp {
 			pattern := left.as_string().utf16
@@ -388,15 +504,27 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			if right.is_object() || right.is_null() {
 				mut object := left.as_object()
 				prototype := if right.is_object() { ?&Object(right.as_object()) } else { none }
-				if !object.internal_set_prototype_of(prototype) { return vm.throw_error_type(.type_error, .object_set_prototype_of_returned_false) }
+				if !object.internal_set_prototype_of(prototype) {
+					return vm.throw_error_type(.type_error, .object_set_prototype_of_returned_false)
+				}
 			}
 		}
 		.new_class_method {
-			prefix := if right.as_double() == 1 { ?string('get') } else if right.as_double() == 2 { ?string('set') } else { none }
+			prefix := if right.as_double() == 1 {
+				?string('get')
+			} else if right.as_double() == 2 {
+				?string('set')
+			} else {
+				none
+			}
 			result = Value.from_object(create_ecmascript_function(mut vm, executable, instruction.identifier, false, make_function_name(left.to_property_key(mut vm)!, prefix), false)!)
 		}
-		.new_class { result = create_base_class(mut vm, executable, instruction.identifier, left, right, source, instruction.strict)! }
-		.define_class_method { define_class_method(mut vm, left, right, source, instruction.identifier, instruction.strict)! }
+		.new_class {
+			result = create_base_class(mut vm, executable, instruction.identifier, left, right, source, instruction.strict)!
+		}
+		.define_class_method {
+			define_class_method(mut vm, left, right, source, instruction.identifier, instruction.strict)!
+		}
 		.super_construct_with_array {
 			argument_values := create_argument_list_from_array_like(mut vm, right)!
 			result = construct_super(mut vm, left, argument_values)!
@@ -405,7 +533,9 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			argument_values := create_argument_list_from_array_like(mut vm, source)!
 			result = if instruction.op == .construct_with_array {
 				Value.from_object(construct(mut vm, left, argument_values, none)!)
-			} else { call(mut vm, left, right, argument_values)! }
+			} else {
+				call(mut vm, left, right, argument_values)!
+			}
 		}
 		.delete_property {
 			// ToObject precedes ToPropertyKey for DeleteByValue as well.
@@ -469,14 +599,16 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 				} else {
 					Value.from_i32(bits)
 				}
-			} else { match instruction.op {
-				.bitwise_and { bitwise_and(mut vm, left, right)! }
-				.bitwise_or { bitwise_or(mut vm, left, right)! }
-				.bitwise_xor { bitwise_xor(mut vm, left, right)! }
-				.left_shift { left_shift(mut vm, left, right)! }
-				.right_shift { right_shift(mut vm, left, right)! }
-				else { unsigned_right_shift(mut vm, left, right)! }
-			} }
+			} else {
+				match instruction.op {
+					.bitwise_and { bitwise_and(mut vm, left, right)! }
+					.bitwise_or { bitwise_or(mut vm, left, right)! }
+					.bitwise_xor { bitwise_xor(mut vm, left, right)! }
+					.left_shift { left_shift(mut vm, left, right)! }
+					.right_shift { right_shift(mut vm, left, right)! }
+					else { unsigned_right_shift(mut vm, left, right)! }
+				}
+			}
 		}
 		.unary_plus {
 			result = left.to_number(mut vm)!
@@ -512,8 +644,10 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			vm.execute_binding_creation(frame, instruction, executable)!
 		}
 		.get_import_meta {
-			if vm.get_active_script_or_module().kind!=.module { return vm.throw_error(.internal_error,'ImportMeta requires an active module') }
-			result=Value.from_object(vm.get_import_meta())
+			if vm.get_active_script_or_module().kind != .module {
+				return vm.throw_error(.internal_error, 'ImportMeta requires an active module')
+			}
+			result = Value.from_object(vm.get_import_meta())
 		}
 		.jump {
 			next = instruction.target
@@ -534,7 +668,11 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		} else {
 			unsafe {
 				mut values := &Value(frame.values.data)
-				destination := if slots != nil { u32(slots.dst) } else { instruction.dst.validated_slot(executable) }
+				destination := if slots != nil {
+					u32(slots.dst)
+				} else {
+					instruction.dst.validated_slot(executable)
+				}
 				values[destination] = result
 			}
 		}
@@ -601,45 +739,105 @@ fn compute_inline_handlers() []u8 {
 			.jump_if_nullish { InlineHandler.nullish_branch }
 			.get_argument { InlineHandler.argument }
 			.end { InlineHandler.return_value }
-			.add, .sub, .mul, .less_than, .less_than_equals, .greater_than, .greater_than_equals { InlineHandler.number_binary }
+			.add, .sub, .mul, .less_than, .less_than_equals, .greater_than, .greater_than_equals {
+				InlineHandler.number_binary
+			}
 			.strict_equals, .strict_inequals { InlineHandler.strict_equality }
 			.loose_equals, .loose_inequals {
-				if inline_loose_equality { InlineHandler.loose_equality } else { InlineHandler.slow }
+				if inline_loose_equality {
+					InlineHandler.loose_equality
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.not_op { InlineHandler.logical_not }
-			.typeof_op { if direct_typeof_dispatch { InlineHandler.typeof_value } else { InlineHandler.slow } }
+			.typeof_op {
+				if direct_typeof_dispatch { InlineHandler.typeof_value } else { InlineHandler.slow }
+			}
 			.bitwise_and, .bitwise_or, .bitwise_xor, .left_shift, .right_shift,
-			.unsigned_right_shift { InlineHandler.number_bitwise }
+			.unsigned_right_shift {
+				InlineHandler.number_bitwise
+			}
 			.increment, .decrement { InlineHandler.increment }
 			.to_numeric { InlineHandler.to_numeric }
 			.nop { InlineHandler.nop }
-			.new_object, .new_array { if direct_literal_allocations { InlineHandler.literal_allocation } else { InlineHandler.slow } }
+			.new_object, .new_array {
+				if direct_literal_allocations {
+					InlineHandler.literal_allocation
+				} else {
+					InlineHandler.slow
+				}
+			}
 			.define_property {
-				if direct_literal_definitions && !slow_calling_dispatch { InlineHandler.literal_definition } else { InlineHandler.slow }
+				if direct_literal_definitions && !slow_calling_dispatch {
+					InlineHandler.literal_definition
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.new_function, .new_function_with_name {
-				if direct_function_allocations { InlineHandler.literal_allocation } else { InlineHandler.slow }
+				if direct_function_allocations {
+					InlineHandler.literal_allocation
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.get_property { InlineHandler.property_read }
 			.call { InlineHandler.call }
 			.get_binding { InlineHandler.binding_read }
 			.put_property { InlineHandler.property_write }
 			.get_callee_and_this { InlineHandler.callee_read }
-			.set_binding, .initialize_binding { if direct_binding_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
-			.set_variable { if direct_variable_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
+			.set_binding, .initialize_binding {
+				if direct_binding_write_dispatch {
+					InlineHandler.binding_write
+				} else {
+					InlineHandler.slow
+				}
+			}
+			.set_variable {
+				if direct_variable_write_dispatch {
+					InlineHandler.binding_write
+				} else {
+					InlineHandler.slow
+				}
+			}
 			.create_mutable_binding, .create_immutable_binding {
-				if direct_binding_creation_dispatch && !slow_calling_dispatch { InlineHandler.binding_creation } else { InlineHandler.slow }
+				if direct_binding_creation_dispatch && !slow_calling_dispatch {
+					InlineHandler.binding_creation
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.get_binding_reference, .read_binding_reference, .put_binding_reference {
-				if direct_binding_reference_dispatch && !slow_calling_dispatch { InlineHandler.binding_reference } else { InlineHandler.slow }
+				if direct_binding_reference_dispatch && !slow_calling_dispatch {
+					InlineHandler.binding_reference
+				} else {
+					InlineHandler.slow
+				}
 			}
-			.resolve_this_binding { if direct_this_dispatch { InlineHandler.this_read } else { InlineHandler.slow } }
-			.in_op { if direct_in_dispatch { InlineHandler.property_membership } else { InlineHandler.slow } }
+			.resolve_this_binding {
+				if direct_this_dispatch { InlineHandler.this_read } else { InlineHandler.slow }
+			}
+			.in_op {
+				if direct_in_dispatch {
+					InlineHandler.property_membership
+				} else {
+					InlineHandler.slow
+				}
+			}
 			.sync_iterator_next, .sync_iterator_step_value {
-				if direct_sync_iterator_dispatch && !slow_calling_dispatch { InlineHandler.sync_iterator_advance } else { InlineHandler.slow }
+				if direct_sync_iterator_dispatch && !slow_calling_dispatch {
+					InlineHandler.sync_iterator_advance
+				} else {
+					InlineHandler.slow
+				}
 			}
 			.enter_function_body {
-				if direct_function_body_entry && !slow_calling_dispatch { InlineHandler.function_body_entry } else { InlineHandler.slow }
+				if direct_function_body_entry && !slow_calling_dispatch {
+					InlineHandler.function_body_entry
+				} else {
+					InlineHandler.slow
+				}
 			}
 			else { InlineHandler.slow }
 		})
@@ -721,7 +919,9 @@ fn (mut vm VM) dispatch_activity(cached &NativeCodeActivity) &NativeCodeActivity
 // own checked frames; upstream inline-call frames remain untranslated.
 pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Executable, entry_point u32, limits ExecutionLimits) !Value {
 	layout_vouched := vm.validate_execution(executable, frame.argument_count)!
-	$if test { vm.profile_executable_for_testing(executable, &frame) }
+	$if test {
+		vm.profile_executable_for_testing(executable, &frame)
+	}
 	if entry_point >= executable.bytecode_length { return error('Entry point out of range') }
 	required := u64(executable.registers_and_locals_count) + u64(executable.constants.len) +
 		frame.argument_count
@@ -745,7 +945,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	previous_environment := frame.lexical_environment
 	previous_private_environment := frame.private_environment
 	previous_scope_depth := frame.lexical_scope_depth
-	if !frame.async_resuming && !frame.generator_resuming { frame.lexical_scope_depth=0 }
+	if !frame.async_resuming && !frame.generator_resuming { frame.lexical_scope_depth = 0 }
 	own_budget := vm.run_executable_depth == 0 && vm.external_budget_depth == 0
 	previous_budget := vm.instruction_budget
 	previous_budget_active := vm.instruction_budget_active
@@ -761,7 +961,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	// nested calls and the promise checkpoint it runs while unwinding.
 	js_heap_entered := if vm.run_executable_depth == 1 || enter_every_frame_heap {
 		platform.js_heap_enter()
-	} else { 0 }
+	} else {
+		0
+	}
 	frame.executable = executable
 	frame.program_counter = entry_point
 	// `required` covers the reserved registers of every compiled body; other
@@ -769,8 +971,11 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	if frame.values.len >= int(reserved_register_count) {
 		unsafe {
 			mut registers := &Value(frame.values.data)
-			empty := if direct_executable_entry { Value{bits: voidptr(value_empty_bits)} }
-				else { js_special_empty_value() }
+			empty := if direct_executable_entry {
+				Value{ bits: voidptr(value_empty_bits) }
+			} else {
+				js_special_empty_value()
+			}
 			registers[register_exception] = empty
 			registers[register_return_value] = empty
 			uninitialized_this := if direct_executable_entry {
@@ -796,7 +1001,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		}
 		frame.lexical_environment = previous_environment
 		frame.private_environment = previous_private_environment
-		frame.lexical_scope_depth=previous_scope_depth
+		frame.lexical_scope_depth = previous_scope_depth
 		vm.run_executable_depth--
 		if js_heap_entered != 0 { platform.js_heap_leave(js_heap_entered) }
 		vm.running_execution_context_ = previous_context
@@ -837,7 +1042,11 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	} else {
 		executable.operand_slots_for(executable.operand_bases())
 	}
-	handlers := if slots == unsafe { nil } { slow_handlers_by_opcode } else { inline_handlers_by_opcode }
+	handlers := if slots == unsafe { nil } {
+		slow_handlers_by_opcode
+	} else {
+		inline_handlers_by_opcode
+	}
 	// Pure handlers keep their position here. Publish it before any action
 	// that can reenter the VM or inspect the frame, including a budget error.
 	bytecode_length := executable.bytecode_length
@@ -867,249 +1076,177 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	// execute_instruction() to raise the existing error.
 	mut pc := entry_point
 	for pc < bytecode_length {
-		// consume_execution_budget(), with its call only for an exhausted budget.
-		if budget_active {
-			if vm.instruction_budget != 0 {
-				vm.instruction_budget--
-			} else {
-				frame.program_counter = pc
-				vm.consume_execution_budget()!
-			}
+		// Chain the next instruction into this iteration while it is also
+		// inline-handled. The pair counter records one dispatch per chain, so
+		// chained instructions stop being dispatched separately.
+		$if test {
+			dispatch_op := unsafe { instructions[pc].op }
+			record_dispatched_opcode(dispatch_op)
 		}
-		// The loop condition and the check above bound the index.
-		instruction := unsafe { &instructions[pc] }
-		if instruction.op == .mov && direct_interpreted_moves && slots != unsafe { nil } {
-			// A move touches only frame storage. Dispatch it without reading the
-			// handler table. Empty operands still use the VM's error path.
-			slot := unsafe { &slots[pc] }
-			value := unsafe { values[slot.lhs] }
-			if u64(value.bits) != value_empty_bits {
-				unsafe { values[slot.dst] = value }
-				pc++
-				// Read the second source after committing the first write. If
-				// the budget or operand fails, dispatch the second PC normally.
-				if u32(slot.src) == move_pair_tag && pc < bytecode_length && unsafe { instructions[pc].op == .mov }
-					&& (!budget_active || vm.instruction_budget != 0) {
-					second := unsafe { &slots[pc] }
-					second_value := unsafe { values[second.lhs] }
-					if u64(second_value.bits) != value_empty_bits {
-						if budget_active { vm.instruction_budget-- }
-						unsafe { values[second.dst] = second_value }
-						if frame_activity != unsafe { nil } { frame_activity.interpreted_move_pairs++ }
-						pc++
-					}
+		mut chained := false
+		for {
+			// The outer condition bounds the first entry; handlers can jump or
+			// advance past the end afterwards.
+			if pc >= bytecode_length { break }
+			if chained && !use_inline_handler_chaining() { break }
+			chained = true
+			// consume_execution_budget(), with its call only for an exhausted budget.
+			if budget_active {
+				if vm.instruction_budget != 0 {
+					vm.instruction_budget--
+				} else {
+					frame.program_counter = pc
+					vm.consume_execution_budget()!
 				}
-				continue
 			}
-		}
-		// AsmInterpreter handlers for operations that cannot throw or call out.
-		// execute_instruction() still handles every other case, including an
-		// uninitialized operand, so its prologue and long opcode chain are
-		// skipped only for these steps.
-		handler := unsafe { InlineHandler(handlers[int(instruction.op)]) }
-		if handler != .slow {
-			slot := unsafe { &slots[pc] }
-			match handler {
-				.mov {
-					value := unsafe { values[slot.lhs] }
-					if u64(value.bits) != value_empty_bits {
-						unsafe {
-							values[slot.dst] = value
-						}
-						pc++
-						continue
-					}
-				}
-				.jump {
-					pc = instruction.target
-					continue
-				}
-				.argument {
-					value := if instruction.identifier < frame.argument_count {
-						unsafe { values[frame.arguments_offset() + int(instruction.identifier)] }
-					} else { Value{} }
+			// The loop condition and the check above bound the index.
+			instruction := unsafe { &instructions[pc] }
+			if instruction.op == .mov && direct_interpreted_moves && slots != unsafe { nil } {
+				// A move touches only frame storage. Dispatch it without reading the
+				// handler table. Empty operands still use the VM's error path.
+				slot := unsafe { &slots[pc] }
+				value := unsafe { values[slot.lhs] }
+				if u64(value.bits) != value_empty_bits {
 					unsafe { values[slot.dst] = value }
 					pc++
+					// Read the second source after committing the first write. If
+					// the budget or operand fails, dispatch the second PC normally.
+					if u32(slot.src) == move_pair_tag && pc < bytecode_length && unsafe { instructions[pc].op == .mov }
+						&& (!budget_active || vm.instruction_budget != 0) {
+						second := unsafe { &slots[pc] }
+						second_value := unsafe { values[second.lhs] }
+						if u64(second_value.bits) != value_empty_bits {
+							if budget_active { vm.instruction_budget-- }
+							unsafe { values[second.dst] = second_value }
+							if frame_activity != unsafe { nil } { frame_activity.interpreted_move_pairs++ }
+							pc++
+						}
+					}
 					continue
 				}
-				.nullish_branch {
-					value := unsafe { values[slot.lhs] }
-					if u64(value.bits) != value_empty_bits {
-						pc = if u64(value.bits) & ~value_null_bits == 0 { instruction.target } else { pc + 1 }
-						continue
-					}
-				}
-				.return_value {
-					value := unsafe { values[slot.lhs] }
-					if u64(value.bits) != value_empty_bits {
-						unsafe {
-							values[register_return_value] = value
-							values[register_exception] = js_special_empty_value()
-						}
-						frame.program_counter = bytecode_length
-						return value
-					}
-				}
-				.branch {
-					value := unsafe { values[slot.lhs] }
-					bits := u64(value.bits)
-					if bits != value_empty_bits {
-						// Of the low-page immediates, only true is truthy.
-						condition := if bits < value_cell_min {
-							bits == value_true_bits
-						} else { value.to_boolean() }
-						if condition == (instruction.op == .jump_if_true) {
-							pc = instruction.target
-						} else {
-							pc++
-						}
-						continue
-					}
-				}
-				.number_binary {
-					left := unsafe { values[slot.lhs] }
-					right := unsafe { values[slot.rhs] }
-					if interpreted_tagged_integer_arithmetic
-						&& (u64(left.bits) & u64(right.bits)) >= value_i32_tag {
-						result := tagged_integer_binary(i32(u32(u64(left.bits))), i32(u32(u64(right.bits))),
-							instruction.op)
-						mut activity := vm.dispatch_activity(frame_activity)
-						if activity != unsafe { nil } { activity.interpreted_tagged_integer_steps++ }
-						unsafe { values[slot.dst] = result }
-						pc++
-						continue
-					}
-					if left.is_number() && right.is_number() {
-						x, y := left.as_double(), right.as_double()
-						result := match instruction.op {
-							.add { Value.from_f64(x + y) }
-							.sub { Value.from_f64(x - y) }
-							.mul { Value.from_f64(x * y) }
-							.less_than { Value.from_bool(x < y) }
-							.less_than_equals { Value.from_bool(x <= y) }
-							.greater_than { Value.from_bool(x > y) }
-							else { Value.from_bool(x >= y) }
-						}
-						unsafe {
-							values[slot.dst] = result
-						}
-						pc++
-						continue
-					}
-					if direct_addition_dispatch && instruction.op == .add
-						&& u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
-						frame.program_counter = pc
-						mut activity := vm.dispatch_activity(frame_activity)
-						if activity != unsafe { nil } { activity.interpreted_addition_steps++ }
-						result := add(mut vm, left, right) or {
-							if !is_throw_completion(err) { return err }
-							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
-								pc = frame.program_counter
-								values = unsafe { &Value(frame.values.data) }
-								continue
+			}
+			// AsmInterpreter handlers for operations that cannot throw or call out.
+			// execute_instruction() still handles every other case, including an
+			// uninitialized operand, so its prologue and long opcode chain are
+			// skipped only for these steps.
+			handler := unsafe { InlineHandler(handlers[int(instruction.op)]) }
+			if handler != .slow {
+				slot := unsafe { &slots[pc] }
+				match handler {
+					.mov {
+						value := unsafe { values[slot.lhs] }
+						if u64(value.bits) != value_empty_bits {
+							unsafe {
+								values[slot.dst] = value
 							}
-							return err
+							pc++
+							continue
 						}
-						values = unsafe { &Value(frame.values.data) }
-						unsafe { values[slot.dst] = result }
-						pc++
+					}
+					.jump {
+						pc = instruction.target
 						continue
 					}
-				}
-				.logical_not {
-					value := unsafe { values[slot.lhs] }
-					if u64(value.bits) != value_empty_bits {
-						unsafe {
-							values[slot.dst] = Value.from_bool(!value.to_boolean())
+					.argument {
+						value := if instruction.identifier < frame.argument_count {
+							unsafe { values[frame.arguments_offset() + int(instruction.identifier)] }
+						} else {
+							Value{}
 						}
+						unsafe { values[slot.dst] = value }
 						pc++
 						continue
 					}
-				}
-				.typeof_value {
-					value := unsafe { values[slot.lhs] }
-					if u64(value.bits) != value_empty_bits {
-						unsafe { values[slot.dst] = vm.cached_typeof(value) }
-						mut activity := vm.dispatch_activity(frame_activity)
-						if activity != unsafe { nil } { activity.interpreted_typeof_steps++ }
-						pc++
-						continue
-					}
-				}
-				.strict_equality {
-					// 7.2.15 IsStrictlyEqual: Numbers by value, different types
-					// unequal, and undefined, null, Booleans, Symbols and Objects
-					// by payload. Strings and BigInts compare their contents.
-					left := unsafe { values[slot.lhs] }
-					right := unsafe { values[slot.rhs] }
-					if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
-						mut known := true
-						mut equal := false
-						left_bits, right_bits := u64(left.bits), u64(right.bits)
-						if inline_tagged_strict_equality && (left_bits < value_cell_min
-							|| right_bits < value_cell_min || (left_bits & right_bits) >= value_i32_tag) {
-							equal = left_bits == right_bits
-							mut activity := vm.dispatch_activity(frame_activity)
-							if activity != unsafe { nil } { activity.interpreted_tagged_strict_equality_steps++ }
-						} else if direct_strict_value_equality && inline_tagged_strict_equality {
-							equal = strict_equal_cells_or_numbers(left, right)
-							mut activity := vm.dispatch_activity(frame_activity)
-							if activity != unsafe { nil } { activity.interpreted_direct_strict_equality_steps++ }
-						} else if left.is_number() && right.is_number() {
-							equal = left.as_double() == right.as_double()
-						} else if left.tag() != right.tag() {
-							equal = false
-						} else if left.tag() == .undefined || left.tag() == .null {
-							equal = true
-						} else if left.tag() == .boolean {
-							equal = left.as_bool() == right.as_bool()
-						} else if left.tag() == .object || left.tag() == .symbol {
-							equal = left.cell() == right.cell()
-						} else if left.tag() == .string {
-							if left.cell() == right.cell() {
-								equal = true
-							} else if left.as_string().utf16.len() != right.as_string().utf16.len() {
-								equal = false
+					.nullish_branch {
+						value := unsafe { values[slot.lhs] }
+						if u64(value.bits) != value_empty_bits {
+							pc = if u64(value.bits) & ~value_null_bits == 0 {
+								instruction.target
 							} else {
-								known = false
-							}
-						} else {
-							known = false
-						}
-						if known {
-							condition := equal == (instruction.op == .strict_equals)
-							unsafe { values[slot.dst] = Value.from_bool(condition) }
-							pc++
-							// The comparison is committed even if the next instruction
-							// exhausts the budget. A direct entry at the branch still
-							// reads its own operand through the normal handler.
-							if !separate_equality_branch && pc < bytecode_length
-								&& (!budget_active || vm.instruction_budget != 0) {
-								branch := unsafe { &instructions[pc] }
-								if branch.op in [.jump_if_true, .jump_if_false]
-									&& unsafe { slots[pc].lhs == slot.dst } {
-									if budget_active { vm.instruction_budget-- }
-									if frame_activity != unsafe { nil } { frame_activity.interpreted_equality_branches++ }
-									pc = if condition == (branch.op == .jump_if_true) { branch.target } else { pc + 1 }
-								}
+								pc + 1
 							}
 							continue
 						}
 					}
-				}
-				.loose_equality {
-					left := unsafe { values[slot.lhs] }
-					right := unsafe { values[slot.rhs] }
-					if !left.is_special_empty_value() && !right.is_special_empty_value() {
-						left_nullish, right_nullish := left.is_nullish(), right.is_nullish()
-						equal := if left_nullish || right_nullish {
-							// The VM resolves nullish operands before any author coercion.
+					.return_value {
+						value := unsafe { values[slot.lhs] }
+						if u64(value.bits) != value_empty_bits {
+							unsafe {
+								values[register_return_value] = value
+								values[register_exception] = js_special_empty_value()
+							}
+							frame.program_counter = bytecode_length
+							return value
+						}
+					}
+					.branch {
+						value := unsafe { values[slot.lhs] }
+						bits := u64(value.bits)
+						if bits != value_empty_bits {
+							// Of the low-page immediates, only true is truthy.
+							condition := if bits < value_cell_min {
+								bits == value_true_bits
+							} else {
+								value.to_boolean()
+							}
+							if condition == (instruction.op == .jump_if_true) {
+								pc = instruction.target
+							} else {
+								pc++
+							}
+							continue
+						}
+					}
+					.number_binary {
+						left := unsafe { values[slot.lhs] }
+						right := unsafe { values[slot.rhs] }
+						if interpreted_tagged_integer_arithmetic
+							&& (u64(left.bits) & u64(right.bits)) >= value_i32_tag {
+							result := tagged_integer_binary(i32(u32(u64(left.bits))), i32(u32(u64(right.bits))),
+								instruction.op)
 							mut activity := vm.dispatch_activity(frame_activity)
-							if activity != unsafe { nil } { activity.interpreted_loose_nullish_steps++ }
-							left_nullish && right_nullish
-						} else {
+							if activity != unsafe { nil } { activity.interpreted_tagged_integer_steps++ }
+							unsafe { values[slot.dst] = result }
+							pc++
+							if use_compare_branch_fusion() && instruction.op == .less_than && pc < bytecode_length {
+								following := unsafe { &instructions[pc] }
+								if following.op == .jump_if_false && following.lhs.raw == instruction.dst.raw {
+									vm.charge_fused_instruction(mut frame, pc, budget_active)!
+									pc = if result.to_boolean() { pc + 1 } else { following.target }
+								}
+							}
+							continue
+						}
+						if left.is_number() && right.is_number() {
+							x, y := left.as_double(), right.as_double()
+							result := match instruction.op {
+								.add { Value.from_f64(x + y) }
+								.sub { Value.from_f64(x - y) }
+								.mul { Value.from_f64(x * y) }
+								.less_than { Value.from_bool(x < y) }
+								.less_than_equals { Value.from_bool(x <= y) }
+								.greater_than { Value.from_bool(x > y) }
+								else { Value.from_bool(x >= y) }
+							}
+							unsafe {
+								values[slot.dst] = result
+							}
+							pc++
+							if use_compare_branch_fusion() && instruction.op == .less_than && pc < bytecode_length {
+								following := unsafe { &instructions[pc] }
+								if following.op == .jump_if_false && following.lhs.raw == instruction.dst.raw {
+									vm.charge_fused_instruction(mut frame, pc, budget_active)!
+									pc = if result.to_boolean() { pc + 1 } else { following.target }
+								}
+							}
+							continue
+						}
+						if direct_addition_dispatch && instruction.op == .add
+							&& u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
 							frame.program_counter = pc
-							result := is_loosely_equal(mut vm, left, right) or {
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_addition_steps++ }
+							result := add(mut vm, left, right) or {
 								if !is_throw_completion(err) { return err }
 								if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 									pc = frame.program_counter
@@ -1118,292 +1255,203 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 								}
 								return err
 							}
-							// Coercion may run author code and expose the frame.
 							values = unsafe { &Value(frame.values.data) }
-							result
-						}
-						unsafe { values[slot.dst] = Value.from_bool(equal == (instruction.op == .loose_equals)) }
-						pc++
-						continue
-					}
-				}
-				.number_bitwise {
-					left := unsafe { values[slot.lhs] }
-					right := unsafe { values[slot.rhs] }
-					if interpreted_tagged_bitwise && (u64(left.bits) & u64(right.bits)) >= value_i32_tag {
-						bits := number_bitwise_operation(i32(u32(u64(left.bits))),
-							i32(u32(u64(right.bits))), instruction.op)
-						// Only an unsigned result with its high bit set needs a double.
-						result := if instruction.op == .unsigned_right_shift && bits < 0 {
-							value_from_double(f64(u32(bits)))
-						} else {
-							Value.from_i32(bits)
-						}
-						mut activity := vm.dispatch_activity(frame_activity)
-						if activity != unsafe { nil } { activity.interpreted_tagged_bitwise_steps++ }
-						unsafe { values[slot.dst] = result }
-						pc++
-						continue
-					}
-					if left.is_number() && right.is_number() {
-						bits := number_bitwise_operation(number_to_i32(left.as_double()),
-							number_to_i32(right.as_double()), instruction.op)
-						result := if instruction.op == .unsigned_right_shift {
-							Value.from_f64(f64(u32(bits)))
-						} else {
-							Value.from_i32(bits)
-						}
-						unsafe {
-							values[slot.dst] = result
-						}
-						pc++
-						continue
-					}
-				}
-				.increment {
-					value := unsafe { values[slot.lhs] }
-					if interpreted_tagged_integer_arithmetic && value.is_int32() {
-						step := if instruction.op == .increment { i64(1) } else { i64(-1) }
-						result := value_from_exact_integer(i64(i32(u32(u64(value.bits)))) + step)
-						mut activity := vm.dispatch_activity(frame_activity)
-						if activity != unsafe { nil } { activity.interpreted_tagged_integer_steps++ }
-						unsafe { values[slot.dst] = result }
-						pc++
-						continue
-					}
-					if value.is_number() {
-						step := if instruction.op == .increment { 1.0 } else { -1.0 }
-						unsafe {
-							values[slot.dst] = Value.from_f64(value.as_double() + step)
-						}
-						pc++
-						continue
-					}
-				}
-				.to_numeric {
-					value := unsafe { values[slot.lhs] }
-					if value.is_number() {
-						unsafe {
-							values[slot.dst] = value
-						}
-						pc++
-						continue
-					}
-				}
-				.nop {
-					pc++
-					continue
-				}
-				.binding_reference {
-					frame.program_counter = pc
-					mut activity := vm.dispatch_activity(frame_activity)
-					if activity != unsafe { nil } { activity.interpreted_binding_reference_steps++ }
-					next := vm.execute_bytecode_binding_reference(mut frame, instruction, executable, slot) or {
-						if !is_throw_completion(err) { return err }
-						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
-							pc = frame.program_counter
-							values = unsafe { &Value(frame.values.data) }
-							continue
-						}
-						return err
-					}
-					values = unsafe { &Value(frame.values.data) }
-					pc = next
-					continue
-				}
-				.literal_definition {
-					frame.program_counter = pc
-					mut activity := vm.dispatch_activity(frame_activity)
-					if activity != unsafe { nil } { activity.interpreted_literal_definition_steps++ }
-					next := vm.define_literal_from_compact_slots(frame, instruction, slot) or {
-						if !is_throw_completion(err) { return err }
-						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
-							pc = frame.program_counter
-							values = unsafe { &Value(frame.values.data) }
-							continue
-						}
-						return err
-					}
-					values = unsafe { &Value(frame.values.data) }
-					pc = next
-					continue
-				}
-				.literal_allocation {
-					frame.program_counter = pc
-					mut activity := vm.dispatch_activity(frame_activity)
-					if activity != unsafe { nil } {
-						if instruction.op in [.new_function, .new_function_with_name] {
-							activity.interpreted_function_allocation_steps++
-						} else {
-							activity.interpreted_literal_allocation_steps++
-						}
-					}
-					vm.execute_literal_allocation(mut frame, instruction, executable, slot) or {
-						if !is_throw_completion(err) { return err }
-						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
-							pc = frame.program_counter
-							values = unsafe { &Value(frame.values.data) }
-							continue
-						}
-						return err
-					}
-					values = unsafe { &Value(frame.values.data) }
-					pc++
-					continue
-				}
-				.sync_iterator_advance {
-					frame.program_counter = pc
-					mut activity := vm.dispatch_activity(frame_activity)
-					if activity != unsafe { nil } { activity.interpreted_iterator_advance_steps++ }
-					pc = vm.execute_sync_iterator_advance(mut frame, instruction, u32(slot.lhs), u32(slot.dst)) or {
-						if !is_throw_completion(err) { return err }
-						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
-							pc = frame.program_counter
-							values = unsafe { &Value(frame.values.data) }
-							continue
-						}
-						return err
-					}
-					values = unsafe { &Value(frame.values.data) }
-					continue
-				}
-				.function_body_entry {
-					frame.program_counter = pc
-					mut activity := vm.dispatch_activity(frame_activity)
-					if activity != unsafe { nil } { activity.interpreted_function_body_entries++ }
-					enter_function_body(mut vm, mut frame, executable, true) or {
-						if !is_throw_completion(err) { return err }
-						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
-							pc = frame.program_counter
-							values = unsafe { &Value(frame.values.data) }
-							continue
-						}
-						return err
-					}
-					values = unsafe { &Value(frame.values.data) }
-					pc++
-					continue
-				}
-				.call {
-					left := unsafe { values[slot.lhs] }
-					right := unsafe { values[slot.rhs] }
-					if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
-						frame.program_counter = pc
-						// A mutable executable can change the argument vector without
-						// invalidating its ordinary slots. Only use cached call spans
-						// for bytecode covered by the compiler's ownership contract.
-						span := if interpreted_call_argument_spans && layout_vouched && u64(slot.src) <= required {
-							u32(slot.src)
-						} else { u32(0) }
-						if span != 0 {
-							mut activity := vm.dispatch_activity(frame_activity)
-							if activity != unsafe { nil } { activity.interpreted_call_argument_plans++ }
-						}
-						result := vm.execute_call_instruction_with_argument_slot(instruction, executable, left, right, span, 0) or {
-							if !is_throw_completion(err) { return err }
-							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
-								pc = frame.program_counter
-								values = unsafe { &Value(frame.values.data) }
-								continue
-							}
-							return err
-						}
-						values = unsafe { &Value(frame.values.data) }
-						unsafe {
-							values[slot.dst] = result
-						}
-						pc = frame.program_counter + 1
-						continue
-					}
-				}
-				.binding_read {
-					hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope
-						&& use_compact_reference_reads() && use_fast_binding_reads()
-					if hint_checked {
-						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc, frame_activity)
-						if u64(value.bits) != value_empty_bits {
-							unsafe { values[slot.dst] = value }
+							unsafe { values[slot.dst] = result }
 							pc++
 							continue
 						}
 					}
-					frame.program_counter = pc
-					result := vm.execute_binding_read(instruction, executable, hint_checked) or {
-						if !is_throw_completion(err) { return err }
-						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
-							pc = frame.program_counter
-							values = unsafe { &Value(frame.values.data) }
+					.logical_not {
+						value := unsafe { values[slot.lhs] }
+						if u64(value.bits) != value_empty_bits {
+							unsafe {
+								values[slot.dst] = Value.from_bool(!value.to_boolean())
+							}
+							pc++
 							continue
 						}
-						return err
 					}
-					values = unsafe { &Value(frame.values.data) }
-					unsafe {
-						values[slot.dst] = result
+					.typeof_value {
+						value := unsafe { values[slot.lhs] }
+						if u64(value.bits) != value_empty_bits {
+							unsafe { values[slot.dst] = vm.cached_typeof(value) }
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_typeof_steps++ }
+							pc++
+							continue
+						}
 					}
-					pc = frame.program_counter + 1
-					continue
-				}
-				.binding_write {
-					value := unsafe { values[slot.lhs] }
-					if u64(value.bits) != value_empty_bits {
-						frame.program_counter = pc
-						vm.execute_binding_write(instruction, executable, value) or {
-							if !is_throw_completion(err) { return err }
-							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
-								pc = frame.program_counter
-								values = unsafe { &Value(frame.values.data) }
+					.strict_equality {
+						// 7.2.15 IsStrictlyEqual: Numbers by value, different types
+						// unequal, and undefined, null, Booleans, Symbols and Objects
+						// by payload. Strings and BigInts compare their contents.
+						left := unsafe { values[slot.lhs] }
+						right := unsafe { values[slot.rhs] }
+						if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
+							mut known := true
+							mut equal := false
+							left_bits, right_bits := u64(left.bits), u64(right.bits)
+							if inline_tagged_strict_equality && (left_bits < value_cell_min
+								|| right_bits < value_cell_min || (left_bits & right_bits) >= value_i32_tag) {
+								equal = left_bits == right_bits
+								mut activity := vm.dispatch_activity(frame_activity)
+								if activity != unsafe { nil } { activity.interpreted_tagged_strict_equality_steps++ }
+							} else if direct_strict_value_equality && inline_tagged_strict_equality {
+								equal = strict_equal_cells_or_numbers(left, right)
+								mut activity := vm.dispatch_activity(frame_activity)
+								if activity != unsafe { nil } { activity.interpreted_direct_strict_equality_steps++ }
+							} else if left.is_number() && right.is_number() {
+								equal = left.as_double() == right.as_double()
+							} else if left.tag() != right.tag() {
+								equal = false
+							} else if left.tag() == .undefined || left.tag() == .null {
+								equal = true
+							} else if left.tag() == .boolean {
+								equal = left.as_bool() == right.as_bool()
+							} else if left.tag() == .object || left.tag() == .symbol {
+								equal = left.cell() == right.cell()
+							} else if left.tag() == .string {
+								if left.cell() == right.cell() {
+									equal = true
+								} else if left.as_string().utf16.len() != right.as_string().utf16.len() {
+									equal = false
+								} else {
+									known = false
+								}
+							} else {
+								known = false
+							}
+							if known {
+								condition := equal == (instruction.op == .strict_equals)
+								unsafe { values[slot.dst] = Value.from_bool(condition) }
+								pc++
+								// The comparison is committed even if the next instruction
+								// exhausts the budget. A direct entry at the branch still
+								// reads its own operand through the normal handler.
+								if !separate_equality_branch && pc < bytecode_length
+									&& (!budget_active || vm.instruction_budget != 0) {
+									branch := unsafe { &instructions[pc] }
+									if branch.op in [.jump_if_true, .jump_if_false]
+										&& unsafe { slots[pc].lhs == slot.dst } {
+										if budget_active { vm.instruction_budget-- }
+										if frame_activity != unsafe { nil } { frame_activity.interpreted_equality_branches++ }
+										pc = if condition == (branch.op == .jump_if_true) { branch.target } else { pc + 1 }
+									}
+								}
 								continue
 							}
-							return err
 						}
-						values = unsafe { &Value(frame.values.data) }
+					}
+					.loose_equality {
+						left := unsafe { values[slot.lhs] }
+						right := unsafe { values[slot.rhs] }
+						if !left.is_special_empty_value() && !right.is_special_empty_value() {
+							left_nullish, right_nullish := left.is_nullish(), right.is_nullish()
+							equal := if left_nullish || right_nullish {
+								// The VM resolves nullish operands before any author coercion.
+								mut activity := vm.dispatch_activity(frame_activity)
+								if activity != unsafe { nil } { activity.interpreted_loose_nullish_steps++ }
+								left_nullish && right_nullish
+							} else {
+								frame.program_counter = pc
+								result := is_loosely_equal(mut vm, left, right) or {
+									if !is_throw_completion(err) { return err }
+									if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+										pc = frame.program_counter
+										values = unsafe { &Value(frame.values.data) }
+										continue
+									}
+									return err
+								}
+								// Coercion may run author code and expose the frame.
+								values = unsafe { &Value(frame.values.data) }
+								result
+							}
+							unsafe { values[slot.dst] = Value.from_bool(equal == (instruction.op == .loose_equals)) }
+							pc++
+							continue
+						}
+					}
+					.number_bitwise {
+						left := unsafe { values[slot.lhs] }
+						right := unsafe { values[slot.rhs] }
+						if interpreted_tagged_bitwise && (u64(left.bits) & u64(right.bits)) >= value_i32_tag {
+							bits := number_bitwise_operation(i32(u32(u64(left.bits))),
+								i32(u32(u64(right.bits))), instruction.op)
+							// Only an unsigned result with its high bit set needs a double.
+							result := if instruction.op == .unsigned_right_shift && bits < 0 {
+								value_from_double(f64(u32(bits)))
+							} else {
+								Value.from_i32(bits)
+							}
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_tagged_bitwise_steps++ }
+							unsafe { values[slot.dst] = result }
+							pc++
+							continue
+						}
+						if left.is_number() && right.is_number() {
+							bits := number_bitwise_operation(number_to_i32(left.as_double()),
+								number_to_i32(right.as_double()), instruction.op)
+							result := if instruction.op == .unsigned_right_shift {
+								Value.from_f64(f64(u32(bits)))
+							} else {
+								Value.from_i32(bits)
+							}
+							unsafe {
+								values[slot.dst] = result
+							}
+							pc++
+							continue
+						}
+					}
+					.increment {
+						value := unsafe { values[slot.lhs] }
+						if interpreted_tagged_integer_arithmetic && value.is_int32() {
+							step := if instruction.op == .increment { i64(1) } else { i64(-1) }
+							result := value_from_exact_integer(i64(i32(u32(u64(value.bits)))) + step)
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_tagged_integer_steps++ }
+							unsafe { values[slot.dst] = result }
+							pc++
+							if use_increment_jump_fusion() && pc < bytecode_length && unsafe { instructions[pc].op } == .jump {
+								vm.charge_fused_instruction(mut frame, pc, budget_active)!
+								pc = unsafe { instructions[pc].target }
+							}
+							continue
+						}
+						if value.is_number() {
+							step := if instruction.op == .increment { 1.0 } else { -1.0 }
+							unsafe {
+								values[slot.dst] = Value.from_f64(value.as_double() + step)
+							}
+							pc++
+							if use_increment_jump_fusion() && pc < bytecode_length && unsafe { instructions[pc].op } == .jump {
+								vm.charge_fused_instruction(mut frame, pc, budget_active)!
+								pc = unsafe { instructions[pc].target }
+							}
+							continue
+						}
+					}
+					.to_numeric {
+						value := unsafe { values[slot.lhs] }
+						if value.is_number() {
+							unsafe {
+								values[slot.dst] = value
+							}
+							pc++
+							continue
+						}
+					}
+					.nop {
 						pc++
 						continue
 					}
-				}
-				.binding_creation {
-					frame.program_counter = pc
-					mut activity := vm.dispatch_activity(frame_activity)
-					if activity != unsafe { nil } { activity.interpreted_binding_creation_steps++ }
-					vm.execute_binding_creation(frame, instruction, executable) or {
-						if !is_throw_completion(err) { return err }
-						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
-							pc = frame.program_counter
-							values = unsafe { &Value(frame.values.data) }
-							continue
-						}
-						return err
-					}
-					values = unsafe { &Value(frame.values.data) }
-					pc++
-					continue
-				}
-				.this_read {
-					frame.program_counter = pc
-					mut activity := vm.dispatch_activity(frame_activity)
-					if activity != unsafe { nil } { activity.interpreted_this_read_steps++ }
-					result := vm.resolve_this_binding() or {
-						if !is_throw_completion(err) { return err }
-						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
-							pc = frame.program_counter
-							values = unsafe { &Value(frame.values.data) }
-							continue
-						}
-						return err
-					}
-					values = unsafe { &Value(frame.values.data) }
-					unsafe { values[slot.dst] = result }
-					pc++
-					continue
-				}
-				.property_membership {
-					left, right := unsafe { values[slot.lhs] }, unsafe { values[slot.rhs] }
-					if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
+					.binding_reference {
 						frame.program_counter = pc
 						mut activity := vm.dispatch_activity(frame_activity)
-						if activity != unsafe { nil } { activity.interpreted_in_steps++ }
-						result := in_operator(mut vm, left, right) or {
+						if activity != unsafe { nil } { activity.interpreted_binding_reference_steps++ }
+						next := vm.execute_bytecode_binding_reference(mut frame, instruction, executable, slot) or {
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
 								pc = frame.program_counter
@@ -1413,62 +1461,16 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							return err
 						}
 						values = unsafe { &Value(frame.values.data) }
-						unsafe { values[slot.dst] = result }
-						pc++
+						pc = next
 						continue
 					}
-				}
-				.callee_read {
-					hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope
-						&& use_compact_reference_reads() && use_fast_binding_reads()
-					if hint_checked {
-						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc, frame_activity)
-						if u64(value.bits) != value_empty_bits {
-							unsafe {
-								values[slot.dst] = value
-								values[slot.rhs] = js_undefined()
-							}
-							pc++
-							continue
-						}
-					}
-					frame.program_counter = pc
-					callee, receiver := vm.execute_callee_read(instruction, executable, hint_checked) or {
-						if !is_throw_completion(err) { return err }
-						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
-							pc = frame.program_counter
-							values = unsafe { &Value(frame.values.data) }
-							continue
-						}
-						return err
-					}
-					values = unsafe { &Value(frame.values.data) }
-					unsafe {
-						values[slot.dst] = callee
-						values[slot.rhs] = receiver
-					}
-					pc = frame.program_counter + 1
-					continue
-				}
-				.property_write {
-					left := unsafe { values[slot.lhs] }
-					right := unsafe { values[slot.rhs] }
-					source := unsafe { values[slot.src] }
-					// Nullish bases, uninitialized operands and non-object bases keep
-					// execute_instruction()'s messages and coercions.
-					if left.is_object() && u64(right.bits) != value_empty_bits && u64(source.bits) != value_empty_bits {
-						if interpreted_shaped_property_writes && !convert_constant_keys && use_direct_accessor_dispatch()
-							&& write_shaped_property(executable, pc, unsafe { &Object(left.bits) }, right, source) {
-							$if test { if property_hint_diagnostics { property_hint_hits++ } }
-							mut activity := vm.dispatch_activity(frame_activity)
-							if activity != unsafe { nil } { activity.interpreted_shaped_property_stores++ }
-							pc++
-							continue
-						}
+					.literal_definition {
 						frame.program_counter = pc
-						vm.execute_property_write(instruction, executable, left, right, source) or {
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_literal_definition_steps++ }
+						next := vm.define_literal_from_compact_slots(frame, instruction, slot) or {
 							if !is_throw_completion(err) { return err }
-							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+							if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
 								pc = frame.program_counter
 								values = unsafe { &Value(frame.values.data) }
 								continue
@@ -1476,55 +1478,112 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							return err
 						}
 						values = unsafe { &Value(frame.values.data) }
-						pc = frame.program_counter + 1
+						pc = next
 						continue
 					}
-				}
-				.property_read {
-					left := unsafe { values[slot.lhs] }
-					right := unsafe { values[slot.rhs] }
-					is_object := left.is_object()
-					if is_object && right.is_int32() && interpreted_packed_index_reads
-						&& use_compact_reference_reads() && use_direct_property_reads() {
-						// Packed elements are contiguous own data properties. The
-						// unsigned bound also rejects negative keys and trailing holes.
-						object := unsafe { &Object(left.bits) }
-						index := u32(u64(right.bits))
-						shape := object.property_shape
-						if shape != unsafe { nil } && shape.dense_array && u64(index) < u64(object.properties.len)
-							&& voidptr(object.exotic_slots) == voidptr(empty_exotic_object_slots) {
-							value := unsafe { (&Value(object.properties.data))[index] }
-							if u64(value.bits) != value_empty_bits {
-								record_direct_property_read()
-								mut activity := vm.dispatch_activity(frame_activity)
-								if activity != unsafe { nil } {
-									activity.compact_reference_reads++
-									activity.interpreted_packed_index_hits++
-								}
-								unsafe { values[slot.dst] = value }
-								pc++
-								continue
+					.literal_allocation {
+						frame.program_counter = pc
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } {
+							if instruction.op in [.new_function, .new_function_with_name] {
+								activity.interpreted_function_allocation_steps++
+							} else {
+								activity.interpreted_literal_allocation_steps++
 							}
 						}
+						vm.execute_literal_allocation(mut frame, instruction, executable, slot) or {
+							if !is_throw_completion(err) { return err }
+							if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
+								continue
+							}
+							return err
+						}
+						values = unsafe { &Value(frame.values.data) }
+						pc++
+						continue
 					}
-					if (is_object || left.is_string()) && u64(right.bits) != value_empty_bits {
-						hint := executable.property_hint(pc)
-						shaped_hint_checked := inline_interpreted_shaped_reads && is_object
-							&& interpreted_shaped_string_reads && !convert_constant_keys
-							&& use_compact_reference_reads() && use_primitive_property_keys() && right.is_string()
-						if shaped_hint_checked {
-							value := vm.interpreted_shaped_read(unsafe { &Object(left.bits) },
-								unsafe { &PrimitiveString(right.bits) }, unsafe { *hint }, true)
+					.sync_iterator_advance {
+						frame.program_counter = pc
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_iterator_advance_steps++ }
+						pc = vm.execute_sync_iterator_advance(mut frame, instruction, u32(slot.lhs), u32(slot.dst)) or {
+							if !is_throw_completion(err) { return err }
+							if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
+								continue
+							}
+							return err
+						}
+						values = unsafe { &Value(frame.values.data) }
+						continue
+					}
+					.function_body_entry {
+						frame.program_counter = pc
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_function_body_entries++ }
+						enter_function_body(mut vm, mut frame, executable, true) or {
+							if !is_throw_completion(err) { return err }
+							if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
+								continue
+							}
+							return err
+						}
+						values = unsafe { &Value(frame.values.data) }
+						pc++
+						continue
+					}
+					.call {
+						left := unsafe { values[slot.lhs] }
+						right := unsafe { values[slot.rhs] }
+						if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
+							frame.program_counter = pc
+							// A mutable executable can change the argument vector without
+							// invalidating its ordinary slots. Only use cached call spans
+							// for bytecode covered by the compiler's ownership contract.
+							span := if interpreted_call_argument_spans && layout_vouched && u64(slot.src) <= required {
+								u32(slot.src)
+							} else {
+								u32(0)
+							}
+							if span != 0 {
+								mut activity := vm.dispatch_activity(frame_activity)
+								if activity != unsafe { nil } { activity.interpreted_call_argument_plans++ }
+							}
+							result := vm.execute_call_instruction_with_argument_slot(instruction, executable, left, right, span, 0) or {
+								if !is_throw_completion(err) { return err }
+								if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+									pc = frame.program_counter
+									values = unsafe { &Value(frame.values.data) }
+									continue
+								}
+								return err
+							}
+							values = unsafe { &Value(frame.values.data) }
+							unsafe {
+								values[slot.dst] = result
+							}
+							pc = frame.program_counter + 1
+							continue
+						}
+					}
+					.binding_read {
+						hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope
+							&& use_compact_reference_reads() && use_fast_binding_reads()
+						if hint_checked {
+							value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc, frame_activity)
 							if u64(value.bits) != value_empty_bits {
-								record_interpreted_property_string_key(instruction.rhs)
 								unsafe { values[slot.dst] = value }
 								pc++
 								continue
 							}
 						}
 						frame.program_counter = pc
-						result := vm.execute_property_read_at(left, right, instruction.rhs, instruction.strict,
-							hint, shaped_hint_checked) or {
+						result := vm.execute_binding_read(instruction, executable, hint_checked) or {
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 								pc = frame.program_counter
@@ -1533,7 +1592,6 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							}
 							return err
 						}
-						// A getter may have replaced this frame's value storage.
 						values = unsafe { &Value(frame.values.data) }
 						unsafe {
 							values[slot.dst] = result
@@ -1541,31 +1599,234 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						pc = frame.program_counter + 1
 						continue
 					}
+					.binding_write {
+						value := unsafe { values[slot.lhs] }
+						if u64(value.bits) != value_empty_bits {
+							frame.program_counter = pc
+							vm.execute_binding_write(instruction, executable, value) or {
+								if !is_throw_completion(err) { return err }
+								if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+									pc = frame.program_counter
+									values = unsafe { &Value(frame.values.data) }
+									continue
+								}
+								return err
+							}
+							values = unsafe { &Value(frame.values.data) }
+							pc++
+							continue
+						}
+					}
+					.binding_creation {
+						frame.program_counter = pc
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_binding_creation_steps++ }
+						vm.execute_binding_creation(frame, instruction, executable) or {
+							if !is_throw_completion(err) { return err }
+							if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
+								continue
+							}
+							return err
+						}
+						values = unsafe { &Value(frame.values.data) }
+						pc++
+						continue
+					}
+					.this_read {
+						frame.program_counter = pc
+						mut activity := vm.dispatch_activity(frame_activity)
+						if activity != unsafe { nil } { activity.interpreted_this_read_steps++ }
+						result := vm.resolve_this_binding() or {
+							if !is_throw_completion(err) { return err }
+							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
+								continue
+							}
+							return err
+						}
+						values = unsafe { &Value(frame.values.data) }
+						unsafe { values[slot.dst] = result }
+						pc++
+						continue
+					}
+					.property_membership {
+						left, right := unsafe { values[slot.lhs] }, unsafe { values[slot.rhs] }
+						if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
+							frame.program_counter = pc
+							mut activity := vm.dispatch_activity(frame_activity)
+							if activity != unsafe { nil } { activity.interpreted_in_steps++ }
+							result := in_operator(mut vm, left, right) or {
+								if !is_throw_completion(err) { return err }
+								if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+									pc = frame.program_counter
+									values = unsafe { &Value(frame.values.data) }
+									continue
+								}
+								return err
+							}
+							values = unsafe { &Value(frame.values.data) }
+							unsafe { values[slot.dst] = result }
+							pc++
+							continue
+						}
+					}
+					.callee_read {
+						hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope
+							&& use_compact_reference_reads() && use_fast_binding_reads()
+						if hint_checked {
+							value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc, frame_activity)
+							if u64(value.bits) != value_empty_bits {
+								unsafe {
+									values[slot.dst] = value
+									values[slot.rhs] = js_undefined()
+								}
+								pc++
+								continue
+							}
+						}
+						frame.program_counter = pc
+						callee, receiver := vm.execute_callee_read(instruction, executable, hint_checked) or {
+							if !is_throw_completion(err) { return err }
+							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
+								continue
+							}
+							return err
+						}
+						values = unsafe { &Value(frame.values.data) }
+						unsafe {
+							values[slot.dst] = callee
+							values[slot.rhs] = receiver
+						}
+						pc = frame.program_counter + 1
+						continue
+					}
+					.property_write {
+						left := unsafe { values[slot.lhs] }
+						right := unsafe { values[slot.rhs] }
+						source := unsafe { values[slot.src] }
+						// Nullish bases, uninitialized operands and non-object bases keep
+						// execute_instruction()'s messages and coercions.
+						if left.is_object() && u64(right.bits) != value_empty_bits && u64(source.bits) != value_empty_bits {
+							if interpreted_shaped_property_writes && !convert_constant_keys && use_direct_accessor_dispatch()
+								&& write_shaped_property(mut vm, executable, pc, unsafe { &Object(left.bits) }, right, source) {
+								$if test { if property_hint_diagnostics { property_hint_hits++ } }
+								mut activity := vm.dispatch_activity(frame_activity)
+								if activity != unsafe { nil } { activity.interpreted_shaped_property_stores++ }
+								pc++
+								continue
+							}
+							frame.program_counter = pc
+							vm.execute_property_write(instruction, executable, left, right, source) or {
+								if !is_throw_completion(err) { return err }
+								if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+									pc = frame.program_counter
+									values = unsafe { &Value(frame.values.data) }
+									continue
+								}
+								return err
+							}
+							values = unsafe { &Value(frame.values.data) }
+							pc = frame.program_counter + 1
+							continue
+						}
+					}
+					.property_read {
+						left := unsafe { values[slot.lhs] }
+						right := unsafe { values[slot.rhs] }
+						is_object := left.is_object()
+						if is_object && right.is_int32() && interpreted_packed_index_reads
+							&& use_compact_reference_reads() && use_direct_property_reads() {
+							// Packed elements are contiguous own data properties. The
+							// unsigned bound also rejects negative keys and trailing holes.
+							object := unsafe { &Object(left.bits) }
+							index := u32(u64(right.bits))
+							shape := object.property_shape
+							if shape != unsafe { nil } && shape.dense_array && u64(index) < u64(object.properties.len)
+								&& voidptr(object.exotic_slots) == voidptr(empty_exotic_object_slots) {
+								value := unsafe { (&Value(object.properties.data))[index] }
+								if u64(value.bits) != value_empty_bits {
+									record_direct_property_read()
+									mut activity := vm.dispatch_activity(frame_activity)
+									if activity != unsafe { nil } {
+										activity.compact_reference_reads++
+										activity.interpreted_packed_index_hits++
+									}
+									unsafe { values[slot.dst] = value }
+									pc++
+									continue
+								}
+							}
+						}
+						if (is_object || left.is_string()) && u64(right.bits) != value_empty_bits {
+							hint := executable.property_hint(pc)
+							shaped_hint_checked := inline_interpreted_shaped_reads && is_object
+								&& interpreted_shaped_string_reads && !convert_constant_keys
+								&& use_compact_reference_reads() && use_primitive_property_keys() && right.is_string()
+							if shaped_hint_checked {
+								value := vm.interpreted_shaped_read(unsafe { &Object(left.bits) },
+									unsafe { &PrimitiveString(right.bits) }, unsafe { *hint }, true)
+								if u64(value.bits) != value_empty_bits {
+									record_interpreted_property_string_key(instruction.rhs)
+									unsafe { values[slot.dst] = value }
+									pc++
+									continue
+								}
+							}
+							frame.program_counter = pc
+							result := vm.execute_property_read_at(left, right, instruction.rhs, instruction.strict,
+								hint, shaped_hint_checked) or {
+								if !is_throw_completion(err) { return err }
+								if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+									pc = frame.program_counter
+									values = unsafe { &Value(frame.values.data) }
+									continue
+								}
+								return err
+							}
+							// A getter may have replaced this frame's value storage.
+							values = unsafe { &Value(frame.values.data) }
+							unsafe {
+								values[slot.dst] = result
+							}
+							pc = frame.program_counter + 1
+							continue
+						}
+					}
+					else {}
 				}
-				else {}
 			}
-		}
-		frame.program_counter = pc
-		// Share the ready table only for an immutable compiler-owned body.
-		// Public executables retain the slow path's checked layout resolution.
-		fallback_slots := if !resolve_slow_operands && layout_vouched && slots != unsafe { nil } {
-			unsafe { &slots[pc] }
-		} else { unsafe { &OperandSlots(nil) } }
-		next := vm.execute_instruction(instruction, executable, fallback_slots) or {
-			if !is_throw_completion(err) { return err }
-			if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
-				pc = frame.program_counter
-				values = unsafe { &Value(frame.values.data) }
-				continue
+			frame.program_counter = pc
+			// Share the ready table only for an immutable compiler-owned body.
+			// Public executables retain the slow path's checked layout resolution.
+			fallback_slots := if !resolve_slow_operands && layout_vouched && slots != unsafe { nil } {
+				unsafe { &slots[pc] }
+			} else {
+				unsafe { &OperandSlots(nil) }
 			}
-			return err
+			next := vm.execute_instruction(instruction, executable, fallback_slots) or {
+				if !is_throw_completion(err) { return err }
+				if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+					pc = frame.program_counter
+					values = unsafe { &Value(frame.values.data) }
+					continue
+				}
+				return err
+			}
+			if next >= completion_boundary && instruction.op.completes_bytecode_frame() {
+				frame.program_counter = next
+				return vm.reg(register_return_value)
+			}
+			values = unsafe { &Value(frame.values.data) }
+			pc = next
+			// A slow instruction ends the chain; the outer loop records and
+			// dispatches the next instruction.
+			break
 		}
-		if next >= completion_boundary && instruction.op.completes_bytecode_frame() {
-			frame.program_counter = next
-			return vm.reg(register_return_value)
-		}
-		values = unsafe { &Value(frame.values.data) }
-		pc = next
 	}
 	frame.program_counter = pc
 	return vm.throw_error(.internal_error, 'Bytecode fell off the end without End')
@@ -1578,12 +1839,20 @@ pub fn (mut vm VM) call_with_limits(function Value, this_value Value, arguments 
 	previous_budget := vm.instruction_budget
 	previous_active := vm.instruction_budget_active
 	previous_error := vm.instruction_budget_error
-	if outer { vm.instruction_budget = limits.max_instructions; vm.instruction_budget_active = limits.max_instructions != 0; vm.instruction_budget_error = none }
+	if outer {
+		vm.instruction_budget = limits.max_instructions
+		vm.instruction_budget_active = limits.max_instructions != 0
+		vm.instruction_budget_error = none
+	}
 	vm.external_budget_depth++
 	defer {
 		if outer && !vm.is_executing_module() { vm.run_queued_promise_jobs() }
 		vm.external_budget_depth--
-		if outer { vm.instruction_budget = previous_budget; vm.instruction_budget_active = previous_active; vm.instruction_budget_error = previous_error }
+		if outer {
+			vm.instruction_budget = previous_budget
+			vm.instruction_budget_active = previous_active
+			vm.instruction_budget_error = previous_error
+		}
 	}
 	return call(mut vm, function, this_value, arguments)
 }
@@ -1598,11 +1867,19 @@ pub fn (mut vm VM) run_promise_job_with_limits(job PromiseJob, limits ExecutionL
 	outer := vm.run_executable_depth == 0 && vm.external_budget_depth == 0
 	previous_budget, previous_active := vm.instruction_budget, vm.instruction_budget_active
 	previous_error := vm.instruction_budget_error
-	if outer { vm.instruction_budget = limits.max_instructions; vm.instruction_budget_active = limits.max_instructions != 0; vm.instruction_budget_error = none }
+	if outer {
+		vm.instruction_budget = limits.max_instructions
+		vm.instruction_budget_active = limits.max_instructions != 0
+		vm.instruction_budget_error = none
+	}
 	vm.external_budget_depth++
 	defer {
 		vm.external_budget_depth--
-		if outer { vm.instruction_budget = previous_budget; vm.instruction_budget_active = previous_active; vm.instruction_budget_error = previous_error }
+		if outer {
+			vm.instruction_budget = previous_budget
+			vm.instruction_budget_active = previous_active
+			vm.instruction_budget_error = previous_error
+		}
 	}
 	vm.consume_execution_budget()!
 	return job()
