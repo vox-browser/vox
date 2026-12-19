@@ -42,14 +42,16 @@ fn utf16_find_unit_naive(units &u16, start int, end int, needle u16) int {
 	return -1
 }
 
-// x86-64 uses the SSE2/AVX2 scan from utf16_unit_scan_amd64.h; every other
-// architecture (including the macOS arm64 production target) keeps the
-// auto-vectorizable scalar block loop.
+// x86-64 uses the SSE2/AVX2 scan from utf16_unit_scan_amd64.h. Other
+// architectures keep the element-at-a-time loop: without vectorization the
+// block loop measured about 3x slower than this loop on x64 with gcc, and no
+// arm64 runtime measurement exists yet. Revisit when the block loop is
+// measured on the target.
 fn utf16_find_unit(units &u16, start int, end int, needle u16) int {
 	$if amd64 {
 		if units != unsafe { nil } {
 			return C.vox_utf16_find_unit(units, start, end, needle)
 		}
 	}
-	return utf16_find_unit_block(units, start, end, needle)
+	return utf16_find_unit_naive(units, start, end, needle)
 }
