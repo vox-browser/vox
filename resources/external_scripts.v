@@ -22,6 +22,9 @@ struct BrowserScriptRequest {
 	element &dom.Element
 	url     string
 	ordered bool
+	// A script-inserted module script. The module host links its imports and
+	// dispatches the element's load/error event once evaluation settles.
+	module bool
 	// Parser-created elements keep scheduling, execution and events in HTML.
 	parser_model ?&html.HTMLScriptElementModel
 mut:
@@ -282,19 +285,21 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		} else {
 			''
 		}
-		// Dynamic module fetching/linking is a separate, still pending path.
-		if type_ != '' && !mimesniff.is_javascript_mime_type_essence_match(type_) {
+		is_module := type_.to_lower() == 'module'
+		if type_ != '' && !is_module && !mimesniff.is_javascript_mime_type_essence_match(type_) {
 			loader.candidates[pending_count] = element
 			pending_count++
 			continue
 		}
 		model.set_already_started(true)
-		if element.has_attribute('nomodule') { continue }
+		if !is_module && element.has_attribute('nomodule') { continue }
 		mut document := unsafe { &dom.Document(loader.document) }
 		mut request := &BrowserScriptRequest{
 			element: element
 			url:     resolve_document_reference(source, document.base_url().serialize())
+			// Script-inserted modules run when ready unless async was cleared.
 			ordered: !html.html_script_element_async(script)
+			module:  is_module
 			delayer: dom.DocumentLoadEventDelayer.new(mut document)
 		}
 		loader.requests << request
@@ -388,6 +393,11 @@ fn (mut loader BrowserScriptRequestLoader) execute_ready(runtime &browserjs.Runt
 			}
 			continue
 		}
+		if request.module {
+			loader.execute_dynamic_module(mut request, runtime, scope, mut messages)
+			if loader.cancelled { return }
+			continue
+		}
 		mut event_name := 'load'
 		if resource := filter_preloaded_resource_with_scope(request.resource, loader.document.url.serialize(), 'script', scope) {
 			run_compact_document_script(loader.document, browserjs.ScriptSource{
@@ -419,6 +429,42 @@ fn (mut loader BrowserScriptRequestLoader) execute_ready(runtime &browserjs.Runt
 	if pending_count < loader.requests.len {
 		loader.requests.delete_many(pending_count, loader.requests.len - pending_count)
 	}
+}
+
+// Mirrors the parser's module path: the fetched bytes become the top-level
+// module record and the host fetches and links its imports. Its completion
+// dispatches load (or error) on the element; only a failure to start the
+// evaluation is reported here.
+fn (mut loader BrowserScriptRequestLoader) execute_dynamic_module(mut request BrowserScriptRequest,
+	runtime &browserjs.Runtime, scope &browsernet.RequestScope, mut messages []string) {
+	mut started := false
+	if resource := filter_preloaded_resource_with_scope(request.resource, loader.document.url.serialize(), 'script', scope) {
+		runtime.preparse_libjs_document_module(request.url, resource.body)
+		started = true
+		run_compact_document_script(loader.document, browserjs.ScriptSource{
+			code:             resource.body
+			url:              request.url
+			source_type:      .module
+			// Without `element`, the host keeps these fetched bytes instead of
+			// fetching the src again; external_element receives load/error.
+			external_element: request.element
+		}, runtime) or {
+			// The host releases a failed evaluation without an event.
+			started = false
+			messages << 'JavaScript dynamic module: ${err.msg()}'
+		}
+	} else {
+		messages << 'Script ${request.url}: ${err.msg()}'
+	}
+	if loader.cancelled { return }
+	if !started {
+		runtime.dispatch_external_script_event(request.element, 'error') or {
+			messages << 'JavaScript script completion: ${err.msg()}'
+		}
+	}
+	request.delayer.finish()
+	mut mutable_runtime := unsafe { &browserjs.Runtime(runtime) }
+	mutable_runtime.mark_document_state_dirty()
 }
 
 fn run_compact_document_script(owner &dom.Document, source browserjs.ScriptSource, runtime &browserjs.Runtime) ! {

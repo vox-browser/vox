@@ -124,7 +124,7 @@ fn test_dynamic_failed_scripts_fire_error_once_and_reinsertion_does_not_retry() 
 	mut document, mut runtime, mut loader, mut messages := dynamic_script_fixture(r'
 globalThis.order=[];globalThis.failed=document.createElement("script");failed.src="missing.js";
 failed.onload=()=>order.push("wrong-load");failed.onerror=e=>order.push(e.isTrusted&&e.target===failed?"error":"wrong-error");document.head.appendChild(failed);
-for(const [type,nomodule] of [["application/json",false],["module",false],["",true]]){const s=document.createElement("script");s.type=type;s.src="ignored.js";if(nomodule)s.setAttribute("nomodule","");document.head.appendChild(s);}
+for(const [type,nomodule] of [["application/json",false],["",true]]){const s=document.createElement("script");s.type=type;s.src="ignored.js";if(nomodule)s.setAttribute("nomodule","");document.head.appendChild(s);}
 ')
 	defer {
 		loader.cancel()
@@ -139,6 +139,36 @@ for(const [type,nomodule] of [["application/json",false],["module",false],["",tr
 	assert messages.any(it.contains('Test fetch failure'))
 	runtime.evaluate_host('failed.remove();failed.src="changed.js";document.head.appendChild(failed);__ladybirdFlushPendingScriptMutations();')!
 	loader.discover()
+	assert loader.requests.len == 0
+	assert !document.anything_is_delaying_the_load_event()
+}
+
+fn test_dynamic_module_scripts_evaluate_as_modules_and_fire_load_or_error() {
+	mut document, mut runtime, mut loader, mut messages := dynamic_script_fixture(r'
+globalThis.order=[];
+for(const id of ["entry","broken"]){const s=document.createElement("script");s.type="MODULE";s.src=id+".js";
+s.setAttribute("nomodule","");s.onload=e=>order.push("load-"+id+":"+(e.isTrusted&&e.target===s));
+s.onerror=e=>order.push("error-"+id+":"+(e.isTrusted&&e.target===s));document.head.appendChild(s);}
+')
+	defer {
+		loader.cancel()
+		runtime.close()
+		document.finalize()
+	}
+	assert messages == []
+	assert loader.requests.len == 2
+	assert loader.requests.all(it.module && !it.ordered)
+	dynamic_script_response(loader, 'entry.js', 'import {value} from "data:text/javascript,export%20const%20value%3D42";order.push(value===42&&this===undefined?"module":"classic",document.currentScript===null,import.meta.url);', '')
+	dynamic_script_response(loader, 'broken.js', 'order.push("wrong-broken"', '')
+	loader.poll(runtime, mut messages)
+	settings := unsafe { &html.EnvironmentSettingsObject(document.relevant_settings_object()) }
+	mut loop := settings.responsible_event_loop()
+	deadline := time.sys_mono_now() + 5 * time.second
+	loop.spin_until(fn [runtime, deadline] () bool {
+		return (runtime.evaluate_host('order.length>=5') or { 'false' }) == 'true'
+			|| time.sys_mono_now() >= deadline
+	})
+	assert runtime.evaluate_host('JSON.stringify(order)')! == '["error-broken:true","module",true,"https://dynamic-script.example/entry.js","load-entry:true"]'
 	assert loader.requests.len == 0
 	assert !document.anything_is_delaying_the_load_event()
 }
