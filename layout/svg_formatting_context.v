@@ -46,8 +46,9 @@ fn scale_and_align_viewbox_content(preserve_aspect_ratio svg.PreserveAspectRatio
 	scaled_height := CSSPixels.nearest_value_for(f64(f32(view_box.height)) * uniform_scale)
 	remaining_x := box_state.content_width().minus(scaled_width)
 	remaining_y := box_state.content_height().minus(scaled_height)
-	mut offset_x := CSSPixels{}
-	mut offset_y := CSSPixels{}
+	// V 60c7276d69 names an empty layout alias literal after text.layout.
+	mut offset_x := css.CSSPixels{}
+	mut offset_y := css.CSSPixels{}
 	if box_state.has_definite_width() {
 		offset_x = match preserve_aspect_ratio.align {
 			.x_mid_y_min, .x_mid_y_mid, .x_mid_y_max {
@@ -57,7 +58,7 @@ fn scale_and_align_viewbox_content(preserve_aspect_ratio svg.PreserveAspectRatio
 				remaining_x
 			}
 			else {
-				CSSPixels{}
+				css.CSSPixels{}
 			}
 		}
 	}
@@ -71,7 +72,7 @@ fn scale_and_align_viewbox_content(preserve_aspect_ratio svg.PreserveAspectRatio
 				remaining_y
 			}
 			else {
-				CSSPixels{}
+				css.CSSPixels{}
 			}
 		}
 	}
@@ -1275,7 +1276,7 @@ fn (mut context SVGFormattingContext) layout_image_element(image_box &Node) {
 	computed := image_box.computed_values()
 	specified_width := computed.length_percentage_to_px(.width, context.viewport_size.width().to_double())
 	specified_height := computed.length_percentage_to_px(.height, context.viewport_size.height().to_double())
-	mut default_size := CSSPixelSize{}
+	mut default_size := css.CSSPixelSize{}
 	if intrinsic_result != none {
 		default_size = CSSPixelSize.from_values(300, 150)
 	}

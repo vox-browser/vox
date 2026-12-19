@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 module layout
+import css
 
 // Literal translation of ReplacedWithChildrenFormattingContext::run(). Media
 // controls and other replaced elements with a shadow child delegate the
@@ -41,7 +42,8 @@ fn run_replaced_with_children_formatting_context(mut state LayoutState, context_
 	wrapper_state.set_content_height(root_state.content_height())
 	wrapper_state.set_has_definite_width(true)
 	wrapper_state.set_has_definite_height(true)
-	origin := CSSPixelPoint{}
+	// V 60c7276d69 names an empty layout alias literal after text.layout.
+	origin := css.CSSPixelPoint{}
 	wrapper_state.set_content_offset(origin)
 	wrapper_state.set_containing_block_used_values(root_state)
 
