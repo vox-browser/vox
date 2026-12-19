@@ -26,7 +26,7 @@ pub fn arena_census() ArenaCensus {
 	$if prealloc {
 		mut cache := acquire_prealloc_recycle_cache()
 		bytes := cache.bytes
-		count := cache.count
+		count := cache.count()
 		release_prealloc_recycle_cache(cache)
 		return ArenaCensus{
 			thread:               thread_arena_usage()
@@ -69,8 +69,10 @@ pub fn dump_arena_blocks(path string) {
 	$if prealloc {
 		mut lines := []string{}
 		mut cache := acquire_prealloc_recycle_cache()
-		for index in 0 .. cache.count {
-			lines << 'pool ${cache.start(index)} ${cache.size(index)}'
+		for bin in 0 .. prealloc_recycle_cache_bins() {
+			for index in 0 .. cache.bin_count(bin) {
+				lines << 'pool ${cache.start(bin, index)} ${cache.size(bin, index)}'
+			}
 		}
 		release_prealloc_recycle_cache(cache)
 		mut existing := os.read_file(path) or { '' }

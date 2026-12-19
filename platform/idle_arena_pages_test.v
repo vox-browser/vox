@@ -37,17 +37,19 @@ fn test_idle_maintenance_discards_only_the_recycle_cache_payload() {
 		scratch.finish()
 		if arenas_poisoned() { return }
 		cache := acquire_prealloc_recycle_cache()
-		assert cache.count > 0
-		assert cache.count <= prealloc_recycle_cache_slots()
-		count := cache.count
+		assert cache.count() > 0
+		assert cache.count() <= prealloc_recycle_cache_slots()
+		count := cache.count()
 		capacity := cache.bytes
 		release_prealloc_recycle_cache(cache)
 		live := []u8{len:1024, init:19}
 		release_unused_browser_memory()
 		_ = acquire_prealloc_recycle_cache()
-		assert cache.count == count && cache.bytes == capacity
-		for index in 0 .. count {
-			assert C.vox_arena_test_resident_bytes(cache.start(index), uint(cache.size(index))) == 0
+		assert cache.count() == count && cache.bytes == capacity
+		for bin in 0 .. prealloc_recycle_cache_bins() {
+			for index in 0 .. cache.bin_count(bin) {
+				assert C.vox_arena_test_resident_bytes(cache.start(bin, index), uint(cache.size(bin, index))) == 0
+			}
 		}
 		release_prealloc_recycle_cache(cache)
 		assert live[0] == 19 && live[1023] == 19

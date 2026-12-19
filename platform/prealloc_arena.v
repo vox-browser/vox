@@ -43,6 +43,10 @@ mut:
 	current        &u8                = unsafe { nil }
 	stop           &u8                = unsafe { nil }
 	start          &u8                = unsafe { nil }
+	// Calloc bumps below zero_until skip their memset; V lowers it whenever it
+	// rewinds a block. Vox never moves `current` itself.
+	zero_until     &u8                = unsafe { nil }
+	floor          &u8                = unsafe { nil }
 	previous       &PreallocBlockView = unsafe { nil }
 	next           &PreallocBlockView = unsafe { nil }
 	scope          voidptr
@@ -58,6 +62,7 @@ struct PreallocScopeView {
 mut:
 	previous       &PreallocBlockView = unsafe { nil }
 	first          &PreallocBlockView = unsafe { nil }
+	cleanup_head   voidptr
 	saved_next     &PreallocBlockView = unsafe { nil }
 	min_address    uint
 	max_address    uint
@@ -74,11 +79,14 @@ mut:
 // record so the C compiler supplies field offsets and array capacity; a V-side
 // mirror must not guess the private allocator type's layout.
 $if prealloc {
+	// V keeps recycled blocks in size bins: counts[bin] entries of
+	// starts/sizes[bin * slots ..]. The bin and slot counts follow from the
+	// emitted field offsets.
 	struct C.VPreallocBlockPool {
 	mut:
 		lock   i32
-		count  int
 		bytes  i64
+		counts &int
 		starts &voidptr
 		sizes  &int
 	}
@@ -87,10 +95,24 @@ $if prealloc {
 	fn C.v_prealloc_atomic_cas_i32(pointer &i32, expected int, desired int) int
 	fn C.v_prealloc_atomic_store_i32(pointer &i32, value int) int
 
+	fn prealloc_recycle_cache_bins() int {
+		bytes := u64(&C.g_prealloc_block_pool.starts) - u64(&C.g_prealloc_block_pool.counts)
+		assert bytes > 0 && bytes % sizeof(int) == 0
+		return int(bytes / sizeof(int))
+	}
+
 	fn prealloc_recycle_cache_slots() int {
 		bytes := u64(&C.g_prealloc_block_pool.sizes) - u64(&C.g_prealloc_block_pool.starts)
 		assert bytes > 0 && bytes % sizeof(voidptr) == 0
 		return int(bytes / sizeof(voidptr))
+	}
+
+	// Slots of one size bin.
+	fn prealloc_recycle_cache_bin_slots() int {
+		bins := prealloc_recycle_cache_bins()
+		slots := prealloc_recycle_cache_slots()
+		assert slots % bins == 0
+		return slots / bins
 	}
 
 	fn acquire_prealloc_recycle_cache() &C.VPreallocBlockPool {
@@ -102,14 +124,29 @@ $if prealloc {
 		C.v_prealloc_atomic_store_i32(unsafe { &cache.lock }, 0)
 	}
 
-	fn (cache &C.VPreallocBlockPool) start(index int) voidptr {
-		assert index >= 0 && index < cache.count && cache.count <= prealloc_recycle_cache_slots()
-		return unsafe { cache.starts[index] }
+	// Recycled blocks in one bin.
+	fn (cache &C.VPreallocBlockPool) bin_count(bin int) int {
+		assert bin >= 0 && bin < prealloc_recycle_cache_bins()
+		count := unsafe { cache.counts[bin] }
+		assert count >= 0 && count <= prealloc_recycle_cache_bin_slots()
+		return count
 	}
 
-	fn (cache &C.VPreallocBlockPool) size(index int) int {
-		assert index >= 0 && index < cache.count && cache.count <= prealloc_recycle_cache_slots()
-		return unsafe { cache.sizes[index] }
+	// Recycled blocks across all bins.
+	fn (cache &C.VPreallocBlockPool) count() int {
+		mut total := 0
+		for bin in 0 .. prealloc_recycle_cache_bins() { total += cache.bin_count(bin) }
+		return total
+	}
+
+	fn (cache &C.VPreallocBlockPool) start(bin int, index int) voidptr {
+		assert index >= 0 && index < cache.bin_count(bin)
+		return unsafe { cache.starts[bin * prealloc_recycle_cache_bin_slots() + index] }
+	}
+
+	fn (cache &C.VPreallocBlockPool) size(bin int, index int) int {
+		assert index >= 0 && index < cache.bin_count(bin)
+		return unsafe { cache.sizes[bin * prealloc_recycle_cache_bin_slots() + index] }
 	}
 }
 
@@ -210,7 +247,16 @@ fn arena_state() &ArenaThreadState {
 fn verify_prealloc_layout() {
 	$if prealloc {
 		if sizeof(PreallocBlockView) != sizeof(VMemoryBlock)
-			|| sizeof(PreallocScopeView) != sizeof(VPreallocScope) {
+			|| sizeof(PreallocScopeView) != sizeof(VPreallocScope)
+			|| __offsetof(PreallocBlockView, start) != __offsetof(VMemoryBlock, start)
+			|| __offsetof(PreallocBlockView, previous) != __offsetof(VMemoryBlock, previous)
+			|| __offsetof(PreallocBlockView, next) != __offsetof(VMemoryBlock, next)
+			|| __offsetof(PreallocBlockView, scope) != __offsetof(VMemoryBlock, scope)
+			|| __offsetof(PreallocBlockView, is_scope) != __offsetof(VMemoryBlock, is_scope)
+			|| __offsetof(PreallocBlockView, mmap_allocated) != __offsetof(VMemoryBlock, mmap_allocated)
+			|| __offsetof(PreallocScopeView, first) != __offsetof(VPreallocScope, first)
+			|| __offsetof(PreallocScopeView, saved_next) != __offsetof(VPreallocScope, saved_next)
+			|| __offsetof(PreallocScopeView, refs) != __offsetof(VPreallocScope, refs) {
 			panic('platform arena mirrors do not match V prealloc blocks')
 		}
 	}
@@ -644,10 +690,11 @@ fn trim_thread_arena_recycle_pages() {
 		cache := acquire_prealloc_recycle_cache()
 		defer { release_prealloc_recycle_cache(cache) }
 		// The metadata stays warm while only the detached payload pages retire.
-		assert cache.count >= 0 && cache.count <= prealloc_recycle_cache_slots()
-		for index in 0 .. cache.count {
-			if C.vox_retire_unused_arena_pages(cache.start(index), uint(cache.size(index))) != 0 {
-				panic('could not trim recycled arena pages')
+		for bin in 0 .. prealloc_recycle_cache_bins() {
+			for index in 0 .. cache.bin_count(bin) {
+				if C.vox_retire_unused_arena_pages(cache.start(bin, index), uint(cache.size(bin, index))) != 0 {
+					panic('could not trim recycled arena pages')
+				}
 			}
 		}
 	}

@@ -58,6 +58,8 @@ typedef struct {
     char *current;
     char *stop;
     char *start;
+    char *zero_until;
+    char *floor;
     void *previous;
     void *next;
     void *scope;
