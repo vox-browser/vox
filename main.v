@@ -441,6 +441,10 @@ mut:
 	browser_chrome                      BrowserChromeState
 	browser_text_cache_                 &BrowserChromeTextCache = unsafe { nil }
 	chrome_debug                        bool
+	// Last window width seen by relayout. The chrome layout (compact or
+	// classic) and the document viewport both follow it; zero means no window
+	// has been laid out yet and keeps the classic desktop geometry.
+	window_width                        int
 	viewport_width                      int
 	viewport_height                     int
 	zoom_levels                         &browsersettings.ZoomLevels = unsafe { nil }
@@ -3655,7 +3659,7 @@ fn (app &BrowserApp) chrome_height() int {
 }
 
 fn (app &BrowserApp) page_top() f32 {
-	return f32(app.bookmark_bar_top() + if app.bookmark_bar_visible() { bookmark_bar_height } else { 0.0 })
+	return f32(app.bookmark_bar_top() + if app.bookmark_bar_shown() { bookmark_bar_height } else { 0.0 })
 }
 
 // status_height is the chrome below the document: the status bar and, when
@@ -3863,6 +3867,9 @@ fn focus_compact_browser_navigable(document &dom.Document) {
 fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 	// The enclosing relayout builds the first geometry after this adoption.
 	if app.adopting_initial_background_results { return }
+	// The chrome layout follows this width, including the toolbar height and
+	// whether a bookmark bar fits, so record it before any geometry is read.
+	if window_width > 0 { app.window_width = window_width }
 	load_instruction_stage := processmetrics.begin_instruction_stage('viewport_relayout')
 	defer { load_instruction_stage.finish() }
 	if app.initial_script_layout_deadline_ns != 0 {

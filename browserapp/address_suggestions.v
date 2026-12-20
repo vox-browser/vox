@@ -194,7 +194,8 @@ fn (mut app BrowserApp) activate_address_suggestion(action string) {
 fn (app &BrowserApp) address_suggestion_elements(chrome BrowserChromeState) []ui.Element {
 	if app.browser_ui_ == unsafe { nil } { return []ui.Element{} }
 	dropdown := app.browser_ui_.address_dropdown or { return []ui.Element{} }
-	top := tab_strip_height + address_field_top + address_field_height + 2
-	return dropdown.elements(address_field_left, top, browser_address_field_width(chrome.width),
+	layout := browser_chrome_layout(chrome.width)
+	top := layout.address_top + layout.address_height + 2
+	return dropdown.elements(layout.address_left, top, layout.address_width,
 		f64(chrome.height) - status_bar_height - top - 4)
 }

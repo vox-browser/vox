@@ -82,7 +82,7 @@ fn test_vector_tessellation_keeps_concave_cutouts_in_both_windings() {
 	points := [ui.VectorPoint{ x: 0, y: 0 }, ui.VectorPoint{ x: 10, y: 0 },
 		ui.VectorPoint{ x: 10, y: 4 }, ui.VectorPoint{ x: 4, y: 4 }, ui.VectorPoint{ x: 4, y: 10 },
 		ui.VectorPoint{ x: 0, y: 10 }]
-	for contour in [points, points.reverse(), classic_tab_outline(194), classic_tab_outline(82)] {
+	for contour in [points, points.reverse(), classic_tab_outline(194, 24), classic_tab_outline(82, 24)] {
 		path := ui.VectorPath{ points: contour }
 		triangles := path.triangles()
 		assert triangles.len == (contour.len - 2) * 3
@@ -119,6 +119,24 @@ fn test_classic_tabs_overlap_with_the_active_tab_above_its_neighbors() {
 	assert active.children[2].vector.points.len == 12
 	new_tab := strip.children.last()
 	assert new_tab.frame.height == 24 && new_tab.text == '' && new_tab.vector.points.len == 12
+}
+
+fn test_compact_tab_strip_uses_the_taller_touch_band() {
+	strip := tab_strip(390, [Tab{ index: 0, title: 'Phone', x: 62, width: 184, selected: true }], 258, compact: true)
+	assert strip.frame.height == compact_tab_strip_height
+	tab := strip.children[3]
+	assert tab.id == 'tab-0'
+	assert tab.frame.y == 6 && tab.frame.height == 30
+	// Icon, title and close cross stay centered in the taller band.
+	assert tab.children[0].frame.y == 7 && tab.children[1].frame.y == 7 && tab.children[2].frame.y == 7
+	assert tab.vector.points[0].y == 29.5
+	assert tab.children.last().id == 'tab-seam-0' && tab.children.last().frame.y == 29
+	assert strip.children.last().frame.height == 30
+	// The classic strip keeps its exact geometry.
+	classic := tab_strip(800, [Tab{ index: 0, title: 'Desk', x: 62, width: 184, selected: true }], 258)
+	assert classic.frame.height == 29
+	assert classic.children[3].frame.y == 5 && classic.children[3].frame.height == 24
+	assert classic.children[3].children.last().frame.y == 23
 }
 
 fn test_windows_tab_row_shares_caption_space_and_preserves_tab_actions() {

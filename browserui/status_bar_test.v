@@ -19,7 +19,7 @@ fn test_build_time_uses_utc_with_unpadded_day_and_padded_clock() {
 }
 
 fn test_status_bar_keeps_build_time_before_ram_and_clear_of_footer_on_resize() {
-	for width in [320.0, 800.0, 1000.0] {
+	for width in [800.0, 1000.0] {
 		frame := ui.rect(0, 600, width, 24)
 		bar := status_bar(frame, 'https://example.test/a/long/hovered/link', 'RAM: unavailable')
 		assert bar.id == 'status-bar' && bar.frame == frame
@@ -36,6 +36,18 @@ fn test_status_bar_keeps_build_time_before_ram_and_clear_of_footer_on_resize() {
 		assert memory.id == 'memory' && memory.text == 'RAM: unavailable'
 		assert memory.frame.x + memory.frame.width == width - 12
 		assert build.text_style.align == .right && memory.text_style.align == .right
+	}
+}
+
+fn test_compact_status_bar_keeps_only_the_footer() {
+	for width in [320.0, 390.0] {
+		frame := ui.rect(0, 600, width, 24)
+		bar := status_bar(frame, 'https://example.test/a/long/hovered/link', 'RAM: unavailable')
+		assert bar.id == 'status-bar' && bar.frame == frame
+		assert bar.children.len == 1
+		footer := bar.children[0]
+		assert footer.id == 'footer' && footer.text.starts_with('https://example.test/')
+		assert footer.frame == ui.rect(12, 0, width - 24, 24)
 	}
 }
 
@@ -85,10 +97,10 @@ fn test_status_bar_shows_compiler_batches_and_restores_the_footer_afterward() {
 	assert label.frame.x + label.frame.width < bar.children[1].frame.x
 
 	narrow := status_bar(ui.rect(0, 576, 320, 24), footer, memory, javascript_compilation: 0)
-	assert narrow.children.len == 4
-	assert narrow.children[3].accessibility_value == ''
-	assert narrow.children[3].children[0].children[0].frame.width == 320.0 * 0.35
-	assert narrow.children[0].frame.width == 16
+	assert narrow.children.len == 2
+	assert narrow.children[1].accessibility_value == ''
+	assert narrow.children[1].children[0].children[0].frame.width == 320.0 * 0.35
+	assert narrow.children[0].frame.width == 296
 
 	finished := status_bar(frame, footer, memory)
 	assert finished.children.len == 3

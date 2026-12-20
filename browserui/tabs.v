@@ -144,13 +144,17 @@ fn tab_cubic(mut points []ui.VectorPoint, c1 ui.VectorPoint, c2 ui.VectorPoint, 
 
 // The previous silhouette, with smooth shoulder tangents and a half-pixel
 // inset for its 1px outline. The same contour reaches both UI2 backends.
-fn classic_tab_outline(width f64) []ui.VectorPoint {
-	mut points := [ui.VectorPoint{ x: 0.5, y: 23.5 }]
-	tab_cubic(mut points, ui.VectorPoint{ x: 5.5, y: 23.5 }, ui.VectorPoint{ x: 10.5, y: 7.5 }, ui.VectorPoint{ x: 11.5, y: 4.5 })
+fn classic_tab_outline(width f64, height f64) []ui.VectorPoint {
+	bottom := height - 0.5
+	// The shoulder's lower control point follows the tab height so taller
+	// compact tabs keep the same silhouette (at 24 this is exactly 7.5).
+	shoulder := 4.5 + (bottom - 4.5) * 3.0 / 19.0
+	mut points := [ui.VectorPoint{ x: 0.5, y: bottom }]
+	tab_cubic(mut points, ui.VectorPoint{ x: 5.5, y: bottom }, ui.VectorPoint{ x: 10.5, y: shoulder }, ui.VectorPoint{ x: 11.5, y: 4.5 })
 	tab_cubic(mut points, ui.VectorPoint{ x: 12.5, y: 1.5 }, ui.VectorPoint{ x: 13.5, y: 0.5 }, ui.VectorPoint{ x: 16.5, y: 0.5 })
 	points << ui.VectorPoint{ x: width - 16.5, y: 0.5 }
 	tab_cubic(mut points, ui.VectorPoint{ x: width - 13.5, y: 0.5 }, ui.VectorPoint{ x: width - 12.5, y: 1.5 }, ui.VectorPoint{ x: width - 11.5, y: 4.5 })
-	tab_cubic(mut points, ui.VectorPoint{ x: width - 10.5, y: 7.5 }, ui.VectorPoint{ x: width - 5.5, y: 23.5 }, ui.VectorPoint{ x: width - 0.5, y: 23.5 })
+	tab_cubic(mut points, ui.VectorPoint{ x: width - 10.5, y: shoulder }, ui.VectorPoint{ x: width - 5.5, y: bottom }, ui.VectorPoint{ x: width - 0.5, y: bottom })
 	return points
 }
 
@@ -202,15 +206,18 @@ fn tab_fallback_icon(tab Tab) ui.Element {
 	}
 }
 
-fn classic_caption_buttons() []ui.Element {
+fn classic_caption_buttons(strip_height f64) []ui.Element {
 	colors := [u32(0xff5f57), 0xffbd2e, 0x28c840]!
+	// A taller compact strip centers the window controls instead of leaving
+	// them pinned to its top edge.
+	offset := if strip_height > classic_strip_height { (strip_height - classic_strip_height) / 2 } else { 0.0 }
 	mut buttons := []ui.Element{cap: 3}
 	$if macos {
 		for index, action in ['close', 'minimize', 'fullscreen'] {
 			label := tr(['window.mac-close', 'window.mac-minimize', 'window.fullscreen'][index])
 			buttons << ui.Element{
 				...ui.button('window-${action}', ['×', '−', '⤢'][index],
-					ui.rect(8 + f64(index) * 18, 7.5, 14, 14),
+					ui.rect(8 + f64(index) * 18, 7.5 + offset, 14, 14),
 					ui.BoxStyle{ bg: colors[index], radius: 7 }, ui.TextStyle{ size: 11, color: 0x252525, bold: true })
 				tooltip:             label
 				accessibility_label: label
@@ -219,7 +226,7 @@ fn classic_caption_buttons() []ui.Element {
 	} $else {
 		for index, action in ['close', 'minimize', 'zoom'] {
 			buttons << ui.Element{
-				...ui.button('window-${action}', '', ui.rect(10 + f64(index) * 16, 8, 12, 12),
+				...ui.button('window-${action}', '', ui.rect(10 + f64(index) * 16, 8 + offset, 12, 12),
 					ui.BoxStyle{ bg: colors[index], radius: 6 }, ui.TextStyle{})
 				tooltip:             window_button_text(action)
 				accessibility_label: window_button_text(action)
@@ -234,18 +241,29 @@ pub struct TabStripOptions {
 pub:
 	windows_style bool
 	maximized     bool
+	// Compact strips use the taller touch band; the tab silhouettes follow it.
+	compact bool
 }
+
+const classic_strip_height = 29.0
 
 pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.Element {
 	windows_style := options.windows_style
+	height := if windows_style {
+		windows_strip_height
+	} else if options.compact {
+		compact_tab_strip_height
+	} else {
+		classic_strip_height
+	}
 	mut children := if windows_style {
 		windows_caption_buttons(width, options.maximized)
 	} else {
-		classic_caption_buttons()
+		classic_caption_buttons(height)
 	}
-	height := if windows_style { windows_strip_height } else { 29.0 }
-	top := if windows_style { 6.0 } else { 5.0 }
-	band := (height - top - 16) / 2
+	top := if windows_style || options.compact { 6.0 } else { 5.0 }
+	tab_height := height - top
+	band := (tab_height - 16) / 2
 	mut inactive := []ui.Element{}
 	mut selected := []ui.Element{}
 	mut dragged := []ui.Element{}
@@ -279,19 +297,19 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 			windows_tab_surface(tab)
 		} else {
 			content << if tab.selected {
-				ui.view('tab-seam-${tab.index}', ui.rect(1, 23, paint_width - 2, 1), ui.BoxStyle{ bg: tab_fill(tab.color, true) }, [])
+				ui.view('tab-seam-${tab.index}', ui.rect(1, tab_height - 1, paint_width - 2, 1), ui.BoxStyle{ bg: tab_fill(tab.color, true) }, [])
 			} else {
-				ui.view('tab-foot-${tab.index}', ui.rect(0, 23, paint_width, 1), ui.BoxStyle{ bg: tab_strip_edge }, [])
+				ui.view('tab-foot-${tab.index}', ui.rect(0, tab_height - 1, paint_width, 1), ui.BoxStyle{ bg: tab_strip_edge }, [])
 			}
 			ui.VectorPath{
-				points:       classic_tab_outline(paint_width)
+				points:       classic_tab_outline(paint_width, tab_height)
 				fill:         tab_fill(tab.color, tab.selected)
 				stroke:       if tab.selected { tab_strip_edge } else { tab_inactive_edge }
 				stroke_width: 1
 			}
 		}
 		element := ui.Element{
-			...ui.view('tab-${tab.index}', ui.rect(tab.x, top, paint_width, height - top), ui.BoxStyle{ transparent: true }, content)
+			...ui.view('tab-${tab.index}', ui.rect(tab.x, top, paint_width, tab_height), ui.BoxStyle{ transparent: true }, content)
 			vector:              surface
 			key:                 'tab-${tab.index}'
 			action_id:           'tabdrag-${tab.index}'
@@ -317,7 +335,7 @@ pub fn tab_strip(width f64, tabs []Tab, new_x f64, options TabStripOptions) ui.E
 	children << selected
 	children << dragged
 	new_button := ui.Element{
-		...ui.button('tab-new', '', ui.rect(new_x, top, 28, height - top), ui.BoxStyle{ transparent: true, bg: 0xd5dbe3, radius: 5 }, ui.TextStyle{})
+		...ui.button('tab-new', '', ui.rect(new_x, top, 28, tab_height), ui.BoxStyle{ transparent: true, bg: 0xd5dbe3, radius: 5 }, ui.TextStyle{})
 		vector:              ui.VectorPath{
 			points: tab_cross_glyph(14, band + 8, if windows_style { 14 } else { 11 }, 1.4, 0)
 			fill:   tab_glyph
