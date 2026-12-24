@@ -79,7 +79,7 @@ fn push_compiler_output[T](mut values []T, value T, storage platform.ThreadScrat
 			storage.resume()
 			values << value
 			if previous != values.data {
-				prealloc_discard_pages(previous, bytes)
+				unsafe { prealloc_discard_pages(previous, bytes) }
 			}
 			storage.suspend()
 			return

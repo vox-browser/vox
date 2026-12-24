@@ -40,7 +40,7 @@ pub:
 
 @[heap]
 struct OwnedModuleFetchCallback {
-	callback OnFetchScriptComplete
+	callback OnFetchScriptComplete @[required]
 	captured_closures []voidptr
 	document_identity u64
 mut:

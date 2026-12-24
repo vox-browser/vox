@@ -59,6 +59,6 @@ fn (parser &Parser) release_scratch_pages() {
 
 fn release_parser_buffer_pages[T](buffer []T) {
 	$if prealloc {
-		prealloc_discard_pages(buffer.data, uint(buffer.cap) * uint(sizeof(T)))
+		unsafe { prealloc_discard_pages(buffer.data, uint(buffer.cap) * uint(sizeof(T))) }
 	}
 }
