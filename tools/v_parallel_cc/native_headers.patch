@@ -20,7 +20,7 @@ index 0000000..d6a012a
 +#include "sokol_v_post.c"
 +#endif
 diff --git a/vlib/v/driver/driver.v b/vlib/v/driver/driver.v
-index 69925f8..c664fca 100644
+index 9187a12..e13bcf5 100644
 --- a/vlib/v/driver/driver.v
 +++ b/vlib/v/driver/driver.v
 @@ -4633,6 +4633,10 @@ const v_parallel_cc_units_per_job = 4
@@ -79,14 +79,14 @@ index 69925f8..c664fca 100644
  	for line in prefix.split_into_lines() {
  		trimmed := line.trim_space()
  		if trimmed == '/* V3CACHE_NATIVE_DIRECTIVES_BEGIN */' {
-@@ -4812,22 +4823,20 @@ fn v_parallel_c_declaration_header(prefix string, vroot string) (string, string)
- 			poll_interface := '"' + c_include_path(os.join_path(vroot, 'vlib', 'os', 'fd_poll.h')) + '"'
- 			// A Windows path can name them with `\` as well (`D:\v\vlib\os/fd_poll.h`).
- 			normalized := argument.replace('\\', '/')
--			if reason.len == 0 && !argument.starts_with('<') && normalized != guard
--				&& normalized != poll_interface {
+@@ -4808,22 +4819,20 @@ fn v_parallel_c_declaration_header(prefix string, vroot string) (string, string)
+ 		if argument := v_include_directive_argument(line) {
+ 			// V never opens a header to look for state, so only system headers and the
+ 			// headers of the explicit stateless contract can be repeated in every unit.
+-			if reason.len == 0 && !argument.starts_with('<')
+-				&& !v_parallel_c_stateless_include(argument, vroot) {
 -				reason = 'native include ${argument} may contain shared state'
-+			if !argument.starts_with('<') && normalized != guard && normalized != poll_interface {
++			if !argument.starts_with('<') && !v_parallel_c_stateless_include(argument, vroot) {
 +				quoted_includes << argument
  			}
  		}
@@ -111,7 +111,7 @@ index 69925f8..c664fca 100644
  }
  
  fn merge_v_parallel_c_units(parts []string, max_units int) []string {
-@@ -4864,6 +4873,13 @@ fn merge_v_parallel_c_units(parts []string, max_units int) []string {
+@@ -4860,6 +4869,13 @@ fn merge_v_parallel_c_units(parts []string, max_units int) []string {
  }
  
  fn split_v_parallel_c_source(source string, max_units int) !(string, []string) {
@@ -125,7 +125,7 @@ index 69925f8..c664fca 100644
  	split := modulecache.split_generated_c(source)!
  	body_begin := '/* V3CACHE_BODY_BEGIN */\n'
  	begin := source.index(body_begin) or { return error('missing v3 parallel C body marker') }
-@@ -4896,7 +4912,7 @@ fn split_v_parallel_c_source(source string, max_units int) !(string, []string) {
+@@ -4892,7 +4908,7 @@ fn split_v_parallel_c_source(source string, max_units int) !(string, []string) {
  	if units.len == 0 {
  		return error('missing v3 parallel C unit markers')
  	}
@@ -134,7 +134,7 @@ index 69925f8..c664fca 100644
  }
  
  fn v_linux_cross_link_flags(flags []string) []string {
-@@ -5048,7 +5064,7 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
+@@ -5044,7 +5060,7 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  			output:    'failed to read generated C source ${source_path}: ${err.msg()}'
  		}
  	}
@@ -143,7 +143,7 @@ index 69925f8..c664fca 100644
  		return os.Result{
  			exit_code: 1
  			output:    'failed to split generated C source: ${err.msg()}'
-@@ -5056,9 +5072,11 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
+@@ -5052,9 +5068,11 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  	}
  	header_name := 'v_parallel_cc_${tempname.unique_token()}.h'
  	header_path := os.join_path_single(build_dir, header_name)
@@ -157,7 +157,7 @@ index 69925f8..c664fca 100644
  			eprintln('warning: -parallel-cc is falling back to a single C compilation unit: ${reason}')
  		}
  		return os.Result{
-@@ -5072,6 +5090,53 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
+@@ -5068,6 +5086,53 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  			output:    'failed to write parallel C header ${header_path}: ${err.msg()}'
  		}
  	}
@@ -211,7 +211,7 @@ index 69925f8..c664fca 100644
  	cache_root := v_parallel_c_cache_root()
  	mut use_object_cache := cache_objects && v_native_compiler_cacheable_in_root(c_compiler, vroot)
  	mut cached_header_path := ''
-@@ -5091,14 +5156,12 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
+@@ -5087,14 +5152,12 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  	}
  	mut tasks := []&V3ParallelCCompileTask{cap: bodies.len + 1}
  	mut objects := []string{cap: bodies.len + 1}
@@ -227,7 +227,7 @@ index 69925f8..c664fca 100644
  		owner := unit_index == 0
  		mut unit_path := os.join_path_single(build_dir, source_name)
  		mut rendered_source := ''
-@@ -5157,7 +5220,6 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
+@@ -5153,7 +5216,6 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  		task.args << ['-c', '-o', object_name, unit_path]
  		tasks << task
  	}
@@ -235,7 +235,7 @@ index 69925f8..c664fca 100644
  	mut dependency_work := []workers.Task{cap: tasks.len}
  	for task in tasks {
  		if task.cacheable {
-@@ -20881,6 +20943,10 @@ pub fn run(args []string) {
+@@ -20877,6 +20939,10 @@ pub fn run(args []string) {
  			if result.exit_code == v_parallel_cc_monolithic_exit_code
  				&& result.output == v_parallel_cc_monolithic_message {
  				v3_prepare_c_build_restart(cc_dir)
@@ -1276,10 +1276,10 @@ index 0000000..51861ef
 +	return semicolon < newline
 +}
 diff --git a/vlib/v/gen/c/cleanc.v b/vlib/v/gen/c/cleanc.v
-index c35f6b7..301ebba 100644
+index 52f297c..64139d5 100644
 --- a/vlib/v/gen/c/cleanc.v
 +++ b/vlib/v/gen/c/cleanc.v
-@@ -1498,6 +1498,7 @@ mut:
+@@ -1510,6 +1510,7 @@ mut:
  	embed_incbin               bool
  	embed_incbin_syms          map[string]bool
  	embed_incbin_syms_ready    bool
@@ -1287,7 +1287,7 @@ index c35f6b7..301ebba 100644
  	cache_native_input_paths   map[string]bool
  	program_body_only          bool
  	cached_program_cleanup     bool
-@@ -5099,6 +5100,10 @@ pub fn (mut g FlatGen) gen_with_used_options(a &flat.FlatAst, used_fns map[strin
+@@ -5113,6 +5114,10 @@ pub fn (mut g FlatGen) gen_with_used_options(a &flat.FlatAst, used_fns map[strin
  	unsafe { const_code.free() }
  	if g.cache_split {
  		g.writeln('/* V3CACHE_BODY_BEGIN */')
