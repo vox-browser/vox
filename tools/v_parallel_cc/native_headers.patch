@@ -1,6 +1,29 @@
+diff --git a/vlib/sokol/c/declaration.c.v b/vlib/sokol/c/declaration.c.v
+index e6fb1b7..a70cfe5 100644
+--- a/vlib/sokol/c/declaration.c.v
++++ b/vlib/sokol/c/declaration.c.v
+@@ -167,4 +167,4 @@ $if windows && sharedlive ? {
+ }
+ 
+ #include "@DIR/sokol_v_post.h"
+-#include "@DIR/sokol_v_post.c"
++#include "@DIR/sokol_v_post_owner.c"
+diff --git a/vlib/sokol/c/sokol_v_post_owner.c b/vlib/sokol/c/sokol_v_post_owner.c
+new file mode 100644
+index 0000000..d6a012a
+--- /dev/null
++++ b/vlib/sokol/c/sokol_v_post_owner.c
+@@ -0,0 +1,5 @@
++// The first parallel C unit owns the implementations. The declarations in
++// sokol_v_post.h are visible in every unit.
++#if !defined(V_PARALLEL_CC) || defined(V_PARALLEL_CC_OUT_0)
++#include "sokol_v_post.c"
++#endif
+diff --git a/vlib/v/driver/driver.v b/vlib/v/driver/driver.v
+index 69925f8..c664fca 100644
 --- a/vlib/v/driver/driver.v
 +++ b/vlib/v/driver/driver.v
-@@ -4145,6 +4145,10 @@ const v_parallel_cc_units_per_job = 4
+@@ -4633,6 +4633,10 @@ const v_parallel_cc_units_per_job = 4
  const v_parallel_cc_monolithic_define = 'v_parallel_cc_monolithic'
  const v_parallel_cc_monolithic_exit_code = 125
  const v_parallel_cc_monolithic_message = 'v3 parallel C source requires monolithic regeneration'
@@ -11,7 +34,7 @@
  const v_parallel_cc_cache_format = 'v3-parallel-cc-cache-v1'
  
  struct V3ParallelCCompileTask {
-@@ -4276,14 +4280,19 @@ fn v_parallel_c_unit_source(header_path string, body string, owner bool, is_sha
+@@ -4757,14 +4761,19 @@ fn v_parallel_c_unit_source(header_path string, body string, owner bool, is_shar
  	if header_path.len > 0 {
  		source.writeln('#include "${header_path}"')
  	}
@@ -35,7 +58,7 @@
  fn write_v_parallel_c_source(path string, header_name string, body string, owner bool, is_shared bool) ! {
  	os.write_file(path, v_parallel_c_unit_source(header_name, body, owner, is_shared))!
  }
-@@ -4306,13 +4315,15 @@ fn v_include_directive_argument(line string) ?string {
+@@ -4787,13 +4796,15 @@ fn v_include_directive_argument(line string) ?string {
  	return directive_text['include'.len..].trim_left(' \t')
  }
  
@@ -56,7 +79,7 @@
  	for line in prefix.split_into_lines() {
  		trimmed := line.trim_space()
  		if trimmed == '/* V3CACHE_NATIVE_DIRECTIVES_BEGIN */' {
-@@ -4331,22 +4342,20 @@ fn v_parallel_c_declaration_header(prefix string, vroot string) (string, string
+@@ -4812,22 +4823,20 @@ fn v_parallel_c_declaration_header(prefix string, vroot string) (string, string)
  			poll_interface := '"' + c_include_path(os.join_path(vroot, 'vlib', 'os', 'fd_poll.h')) + '"'
  			// A Windows path can name them with `\` as well (`D:\v\vlib\os/fd_poll.h`).
  			normalized := argument.replace('\\', '/')
@@ -88,7 +111,7 @@
  }
  
  fn merge_v_parallel_c_units(parts []string, max_units int) []string {
-@@ -4383,6 +4392,13 @@ fn merge_v_parallel_c_units(parts []string, max_units int) []string {
+@@ -4864,6 +4873,13 @@ fn merge_v_parallel_c_units(parts []string, max_units int) []string {
  }
  
  fn split_v_parallel_c_source(source string, max_units int) !(string, []string) {
@@ -102,7 +125,7 @@
  	split := modulecache.split_generated_c(source)!
  	body_begin := '/* V3CACHE_BODY_BEGIN */\n'
  	begin := source.index(body_begin) or { return error('missing v3 parallel C body marker') }
-@@ -4415,7 +4431,7 @@ fn split_v_parallel_c_source(source string, max_units int) !(string, []string)
+@@ -4896,7 +4912,7 @@ fn split_v_parallel_c_source(source string, max_units int) !(string, []string) {
  	if units.len == 0 {
  		return error('missing v3 parallel C unit markers')
  	}
@@ -111,7 +134,7 @@
  }
  
  fn v_linux_cross_link_flags(flags []string) []string {
-@@ -4567,7 +4583,7 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
+@@ -5048,7 +5064,7 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  			output:    'failed to read generated C source ${source_path}: ${err.msg()}'
  		}
  	}
@@ -120,7 +143,7 @@
  		return os.Result{
  			exit_code: 1
  			output:    'failed to split generated C source: ${err.msg()}'
-@@ -4575,9 +4591,11 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
+@@ -5056,9 +5072,11 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  	}
  	header_name := 'v_parallel_cc_${tempname.unique_token()}.h'
  	header_path := os.join_path_single(build_dir, header_name)
@@ -134,7 +157,7 @@
  			eprintln('warning: -parallel-cc is falling back to a single C compilation unit: ${reason}')
  		}
  		return os.Result{
-@@ -4591,6 +4609,53 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
+@@ -5072,6 +5090,53 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  			output:    'failed to write parallel C header ${header_path}: ${err.msg()}'
  		}
  	}
@@ -188,7 +211,7 @@
  	cache_root := v_parallel_c_cache_root()
  	mut use_object_cache := cache_objects && v_native_compiler_cacheable_in_root(c_compiler, vroot)
  	mut cached_header_path := ''
-@@ -4610,14 +4675,12 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
+@@ -5091,14 +5156,12 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  	}
  	mut tasks := []&V3ParallelCCompileTask{cap: bodies.len + 1}
  	mut objects := []string{cap: bodies.len + 1}
@@ -204,7 +227,7 @@
  		owner := unit_index == 0
  		mut unit_path := os.join_path_single(build_dir, source_name)
  		mut rendered_source := ''
-@@ -4676,7 +4739,6 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3C
+@@ -5157,7 +5220,6 @@ fn compile_v_parallel_c(source_path string, c_compiler string, c_flag_plan &V3CC
  		task.args << ['-c', '-o', object_name, unit_path]
  		tasks << task
  	}
@@ -212,10 +235,10 @@
  	mut dependency_work := []workers.Task{cap: tasks.len}
  	for task in tasks {
  		if task.cacheable {
-@@ -19636,6 +19698,10 @@ pub fn run(args []string) {
+@@ -20881,6 +20943,10 @@ pub fn run(args []string) {
  			if result.exit_code == v_parallel_cc_monolithic_exit_code
  				&& result.output == v_parallel_cc_monolithic_message {
- 				cleanup_c_build_dir(cc_dir)
+ 				v3_prepare_c_build_restart(cc_dir)
 +				if os.getenv(v_parallel_cc_require_split_env) != '' {
 +					eprintln('error: -parallel-cc cannot split this program into C units (${v_parallel_cc_require_split_env} is set; the reasons are listed above)')
 +					exit(v_parallel_cc_split_refused_exit_code)
@@ -223,6 +246,9 @@
  				mut regeneration_args := ['-d', v_parallel_cc_monolithic_define]
  				for arg in args {
  					if arg != macos_v_compat_c99_flag {
+diff --git a/vlib/v/driver/parallel_c_native_headers.v b/vlib/v/driver/parallel_c_native_headers.v
+new file mode 100644
+index 0000000..51861ef
 --- /dev/null
 +++ b/vlib/v/driver/parallel_c_native_headers.v
 @@ -0,0 +1,1023 @@
@@ -1249,9 +1275,34 @@
 +	newline := text.index('\n') or { text.len }
 +	return semicolon < newline
 +}
+diff --git a/vlib/v/gen/c/cleanc.v b/vlib/v/gen/c/cleanc.v
+index c35f6b7..301ebba 100644
+--- a/vlib/v/gen/c/cleanc.v
++++ b/vlib/v/gen/c/cleanc.v
+@@ -1498,6 +1498,7 @@ mut:
+ 	embed_incbin               bool
+ 	embed_incbin_syms          map[string]bool
+ 	embed_incbin_syms_ready    bool
++	embed_blob_segment strings.Builder
+ 	cache_native_input_paths   map[string]bool
+ 	program_body_only          bool
+ 	cached_program_cleanup     bool
+@@ -5099,6 +5100,10 @@ pub fn (mut g FlatGen) gen_with_used_options(a &flat.FlatAst, used_fns map[strin
+ 	unsafe { const_code.free() }
+ 	if g.cache_split {
+ 		g.writeln('/* V3CACHE_BODY_BEGIN */')
++		if g.embed_blob_segment.len > 0 {
++			g.write(g.embed_blob_segment.str())
++			g.write_parallel_cc_unit_marker()
++		}
+ 		g.gen_top_level_asm()
+ 		g.emit_cache_module_constants()
+ 		// `_vinit` and interface stubs depend on the complete entry program, but
+diff --git a/vlib/v/gen/c/struct.v b/vlib/v/gen/c/struct.v
+index a41fc02..008dbfa 100644
 --- a/vlib/v/gen/c/struct.v
 +++ b/vlib/v/gen/c/struct.v
-@@ -407,13 +407,15 @@ fn (g &FlatGen) embed_payload_node_indexes() []i32 {
+@@ -438,13 +438,15 @@ fn (g &FlatGen) embed_payload_node_indexes() []i32 {
  // they are bounded the same way and linked to one another when one is not enough.
  //
  // The objects are `static`: a parallel C build repeats this prefix in each unit,
@@ -1270,7 +1321,7 @@
  	for i in g.embed_payload_node_indexes() {
  		node := unsafe { &g.a.nodes[i] }
  		if node.kind != .string_literal || !node.is_embed_payload() {
-@@ -436,13 +438,33 @@ fn (mut g FlatGen) gen_embed_file_blobs() {
+@@ -467,13 +469,33 @@ fn (mut g FlatGen) gen_embed_file_blobs() {
  			defined++
  			continue
  		}
@@ -1305,7 +1356,7 @@
  		// The joined buffer has external linkage: a parallel C build repeats this
  		// prefix per unit, and a `static` pointer would leave every unit but the
  		// one that runs `_vinit` holding its own null copy. gen_embed_blob_joined
-@@ -595,8 +617,9 @@ fn (mut g FlatGen) gen_embed_blob_joins() {
+@@ -626,8 +648,9 @@ fn (mut g FlatGen) gen_embed_blob_joins() {
  
  // write_embed_blob_chunks emits `payload` as byte objects of an acceptable size,
  // followed by the tables that list them. Table `n` is named with the suffix `_tn`,
@@ -1317,7 +1368,7 @@
  	parts := embed_blob_part_count(payload.len)
  	for part in 0 .. parts {
  		offset := part * c_max_object_size
-@@ -618,7 +641,8 @@ fn (mut g FlatGen) write_embed_blob_chunks(sym string, payload string) {
+@@ -649,7 +672,8 @@ fn (mut g FlatGen) write_embed_blob_chunks(sym string, payload string) {
  		if listed > per_table {
  			listed = per_table
  		}
@@ -1327,27 +1378,8 @@
  		g.write_embed_blob_table_name(sym, table)
  		g.sb.write_string('[')
  		g.sb.write_decimal(i64(listed + 1))
---- a/vlib/v/gen/c/cleanc.v
-+++ b/vlib/v/gen/c/cleanc.v
-@@ -1376,6 +1376,7 @@ mut:
- 	embed_incbin               bool
- 	embed_incbin_syms          map[string]bool
- 	embed_incbin_syms_ready    bool
-+	embed_blob_segment strings.Builder
- 	cache_native_input_paths   map[string]bool
- 	program_body_only          bool
- 	cached_program_cleanup     bool
-@@ -4909,6 +4910,10 @@ pub fn (mut g FlatGen) gen_with_used_options(a &flat.FlatAst, used_fns map[strin
- 	unsafe { const_code.free() }
- 	if g.cache_split {
- 		g.writeln('/* V3CACHE_BODY_BEGIN */')
-+		if g.embed_blob_segment.len > 0 {
-+			g.write(g.embed_blob_segment.str())
-+			g.write_parallel_cc_unit_marker()
-+		}
- 		g.gen_top_level_asm()
- 		g.emit_cache_module_constants()
- 		// `_vinit` and interface stubs depend on the complete entry program, but
+diff --git a/vlib/v/workers/worker_pool.c.v b/vlib/v/workers/worker_pool.c.v
+index 732f069..485fed0 100644
 --- a/vlib/v/workers/worker_pool.c.v
 +++ b/vlib/v/workers/worker_pool.c.v
 @@ -230,6 +230,17 @@ pub fn new(size int) &Pool {
@@ -1368,19 +1400,3 @@
  	// Compiler phases deliberately oversubscribe the workers with small chunks
  	// so that uneven AST bodies do not leave cores idle. Buffer the whole normal
  	// batch: otherwise Pool.run has to wait for early completions while it is
---- a/vlib/sokol/c/declaration.c.v
-+++ b/vlib/sokol/c/declaration.c.v
-@@ -167,4 +167,4 @@ $if windows && sharedlive ? {
- }
- 
- #include "@DIR/sokol_v_post.h"
--#include "@DIR/sokol_v_post.c"
-+#include "@DIR/sokol_v_post_owner.c"
---- /dev/null
-+++ b/vlib/sokol/c/sokol_v_post_owner.c
-@@ -0,0 +1,5 @@
-+// The first parallel C unit owns the implementations. The declarations in
-+// sokol_v_post.h are visible in every unit.
-+#if !defined(V_PARALLEL_CC) || defined(V_PARALLEL_CC_OUT_0)
-+#include "sokol_v_post.c"
-+#endif
