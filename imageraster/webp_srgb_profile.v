@@ -60,6 +60,17 @@ fn icc_fixed(bytes []u8, at int) f32 {
 }
 
 fn icc_matrix_is_srgb(bytes []u8) bool {
+	return icc_matrix_matches_srgb(bytes, f32(1.0 / 4096))
+}
+
+// JPEG encoders use slightly different D50 adaptations of the sRGB primaries.
+// Allow up to 32 fixed-point units for the matrix only, keeping the same
+// transfer curve, tag and color-space checks as the WebP path.
+pub fn jpeg_icc_is_srgb(bytes []u8) bool {
+	return icc_matrix_matches_srgb(bytes, f32(1.0 / 2048))
+}
+
+fn icc_matrix_matches_srgb(bytes []u8, matrix_tolerance f32) bool {
 	if bytes.len < 132 || png_u32(bytes, 0) != u32(bytes.len)
 		|| bytes[8] !in [u8(2), 4] || bytes[12..16].bytestr() !in ['mntr', 'scnr']
 		|| bytes[16..24].bytestr() != 'RGB XYZ ' || bytes[36..40].bytestr() != 'acsp'
@@ -90,7 +101,7 @@ fn icc_matrix_is_srgb(bytes []u8) bool {
 			column := if kind == 'rXYZ' { 0 } else if kind == 'gXYZ' { 1 } else { 2 }
 			if size != 20 || data[..8] != 'XYZ \x00\x00\x00\x00'.bytes() { return false }
 			for row in 0 .. 3 {
-				if math.abs(icc_fixed(data, 8 + row * 4) - xyz[column * 3 + row]) >= f32(1.0 / 4096) { return false }
+				if math.abs(icc_fixed(data, 8 + row * 4) - xyz[column * 3 + row]) >= matrix_tolerance { return false }
 			}
 			seen |= u32(1) << column
 		} else if kind in ['rTRC', 'gTRC', 'bTRC'] {

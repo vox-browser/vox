@@ -9,46 +9,19 @@ import platform
 import yuv
 import os
 
-// Quartz expands a fractional source crop to whole texels before scaling it.
-// Resolve minified JPEG tiles at the snapped destination size so the native
-// draw only clips and composites the already sampled pixels.
-fn (mut app BrowserApp) jpeg_background_tile(image &gg.Image, url string, source painting.Rect,
-	destination painting.Rect) ?&gg.Image {
-	if image.path != '' || image.nr_channels != 6 || destination.width < 1 || destination.height < 1
-		|| source.width < destination.width * 2 || source.height < destination.height * 2
-		|| image.width > 4096 || image.height > 4096 || image.width * image.height > 4 * 1024 * 1024
-		|| C.native_raster_device_pixel_ratio() != 1 { return none }
-	mut scratch := platform.begin_thread_scratch('JPEG background sampling')
-	defer { scratch.finish() }
-	bytes := app.background_image_decode_bytes(url) or { return none }
-	if !yuv.jpeg_plane_orientation_supported(bytes) { return none }
-	tw, th := int(destination.width), int(destination.height)
-	crop := [source.x, source.y, source.width, source.height]!
-	key := '\x00jpeg-background:${fastsha256.sum(bytes).hex()}:${tw}x${th}:${crop}'
-	for i in 0 .. app.jpeg_background_tiles.len {
-		if app.jpeg_background_tiles[i].key == key {
-			return &app.jpeg_background_tiles[i].image
-		}
-	}
-	mut w, mut h, mut size, mut sampling := 0, 0, 0, 0
-	planes := C.native_decode_jpeg_yuv(bytes.data, uint(bytes.len), &w, &h, &size, &sampling)
+fn C.native_decode_jpeg_yuv_for_scaled_paint(bytes &u8, length uint, width &i32, height &i32,
+	size &i32, chroma_subsampling &i32) &u8
+
+fn jpeg_background_pixels(bytes []u8, image &gg.Image, crop [4]f64, tw int, th int) ?[]u8 {
+	if !yuv.jpeg_scaled_paint_supported(bytes) { return none }
+	mut w, mut h, mut size, mut sampling := i32(0), i32(0), i32(0), i32(0)
+	planes := C.native_decode_jpeg_yuv_for_scaled_paint(bytes.data, uint(bytes.len), &w, &h,
+		&size, &sampling)
 	if planes == unsafe { nil } { return none }
 	defer { C.native_free_jpeg_pixels(planes) }
 	if w != image.width || h != image.height { return none }
-	pixels := yuv.jpeg_background_pixels(unsafe { planes.vbytes(size) }, w, h, sampling == 2,
-		crop, tw, th) or { return none }
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
-	mut tile := &app.jpeg_background_tiles[app.next_jpeg_background_tile]
-	app.next_jpeg_background_tile = (app.next_jpeg_background_tile + 1) % app.jpeg_background_tiles.len
-	tile.key = key.clone()
-	tile.pixels.clear()
-	tile.pixels << pixels
-	tile.image = gg.Image{ width: tw, height: th, nr_channels: 5, ok: true, data: tile.pixels.data }
-	if os.getenv('VOX_DIAGNOSTIC_PNG') != '' {
-		eprintln('VOX_JPEG_BACKGROUND ${w}x${h} -> ${tw}x${th} crop=${crop}')
-	}
-	return &tile.image
+	return yuv.jpeg_background_pixels(unsafe { planes.vbytes(size) }, w, h, sampling == 2,
+		crop, tw, th)
 }
 
 // The plane-scaling path is limited to small circular minified avatars.
@@ -69,14 +42,16 @@ fn (mut app BrowserApp) draw_sampled_jpeg(command &layout.PaintCommand, image &g
 	for radius in clip[4..] { if radius != f32(destination.width) * .5 { return false } }
 	dw, dh := imageraster.decode_size(image.width, image.height, f64(destination.width), f64(destination.height)) or { return false }
 	bytes := app.background_image_decode_bytes(url) or { return false }
-	if !yuv.jpeg_plane_orientation_supported(bytes) { return false }
+	if bytes.len < 4 || bytes[0] != 255 || bytes[1] != 216 { return false }
 	key := '\x00scaled-planar-jpeg:${fastsha256.sum(bytes).hex()}:${dw}x${dh}'
 	mut decoded := &gg.Image{}
 	if id := app.background_image_ids[key] {
 		decoded = app.ctx.get_cached_image_by_idx(id)
 	} else {
-		mut w, mut h, mut size, mut sampling := 0, 0, 0, 0
-		planes := C.native_decode_jpeg_yuv(bytes.data, uint(bytes.len), &w, &h, &size, &sampling)
+		if !yuv.jpeg_scaled_paint_supported(bytes) { return false }
+		mut w, mut h, mut size, mut sampling := i32(0), i32(0), i32(0), i32(0)
+		planes := C.native_decode_jpeg_yuv_for_scaled_paint(bytes.data, uint(bytes.len), &w, &h,
+			&size, &sampling)
 		if planes == unsafe { nil } { return false }
 		defer { C.native_free_jpeg_pixels(planes) }
 		if w != image.width || h != image.height { return false }

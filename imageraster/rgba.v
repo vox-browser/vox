@@ -79,3 +79,17 @@ fn resize(source Image, width int, height int) Image {
 	output := cpuraster.resize_premultiplied_rgba(source.pixels, source.width, source.height, width, height) or { return Image{} }
 	return Image{ width: width, height: height, pixels: output }
 }
+
+// A full sRGB background tile uses the same rounded decode as an image
+// upload. Filter premultiplied pixels at the final snapped size, leaving
+// stronger residual minification and color conversion to the regular painter.
+pub fn png_background_pixels(bytes []u8, rgba []u8, width int, height int, tw int, th int) ?[]u8 {
+	if tw <= 0 || th <= 0 || tw > width / 2 || th > height / 2 { return none }
+	profile := png_sampling_profile(bytes)?
+	if profile.gamma != 0 { return none }
+	dw, dh := decode_size(width, height, f64(tw), f64(th))?
+	if f64(dw) / tw >= math.sqrt2 || f64(dh) / th >= math.sqrt2 { return none }
+	image := decode_rgba(rgba, width, height, dw, dh)?
+	if dw == tw && dh == th { return image.pixels }
+	return cpuraster.resize_premultiplied_rgba(image.pixels, dw, dh, tw, th)
+}

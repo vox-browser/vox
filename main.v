@@ -462,8 +462,8 @@ mut:
 	frame_aligned_wheel                 ?DeferredPageInput
 	dispatching_frame_aligned_wheel     bool
 	background_image_ids                map[string]int
-	jpeg_background_tiles               [4]JPEGBackgroundTile
-	next_jpeg_background_tile           int
+	sampled_background_tiles            [4]SampledBackgroundTile
+	next_sampled_background_tile        int
 	force_dark_image_states             map[string]int
 	force_dark_image_bitmaps            map[string]&dom.Bitmap_
 	force_dark_images                   map[string]&gg.Image
@@ -7451,7 +7451,7 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					local := chromium_background_local_origin(destination, source, device_clip, matrix, image.width, image.height,
 						app.chromium_background_uses_local_origin)
 					if scaling_mode != .nearest_neighbor && !command.apply_force_dark_to_image {
-						if tile := app.jpeg_background_tile(image, image_data.image_url, source, destination) {
+						if tile := app.sampled_background_tile(image, image_data.image_url, source, destination) {
 							image = tile
 							source = painting.Rect{0, 0, destination.width, destination.height}
 						}

@@ -274,12 +274,13 @@ static void native_make_paint_jpegs_idle(void)
 // chroma planes bilinearly. Supports 4:2:0 (chroma_subsampling 2) and 4:4:4
 // (chroma_subsampling 0). Returns the packed planes, or NULL for any other
 // stream.
-static uint8_t *native_decode_jpeg_yuv(const uint8_t *bytes, size_t length,
+// Scaled paint validates orientation and ICC tags in jpeg_scaled_paint_supported.
+static uint8_t *native_decode_jpeg_yuv_for_scaled_paint(const uint8_t *bytes, size_t length,
     int *width, int *height, int *size, int *chroma_subsampling)
 {
     *width = *height = *size = *chroma_subsampling = 0;
     if (!bytes || length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 || bytes[2] != 0xFF
-        || length > ULONG_MAX || native_jpeg_has_color_profile(bytes, length)) return NULL;
+        || length > ULONG_MAX) return NULL;
     native_load_jpeg_decoder();
     if (!tj_init_decompress || !tj_decompress_to_yuv_planes) return NULL;
     void *handle = tj_init_decompress();
@@ -319,6 +320,16 @@ static uint8_t *native_decode_jpeg_yuv(const uint8_t *bytes, size_t length,
     *width = w; *height = h; *size = (int)(y_size + 2 * uv_size);
     *chroma_subsampling = subsampling;
     return planes;
+}
+
+static uint8_t *native_decode_jpeg_yuv(const uint8_t *bytes, size_t length,
+    int *width, int *height, int *size, int *chroma_subsampling)
+{
+    if (bytes && native_jpeg_has_color_profile(bytes, length)) {
+        *width = *height = *size = *chroma_subsampling = 0;
+        return NULL;
+    }
+    return native_decode_jpeg_yuv_for_scaled_paint(bytes, length, width, height, size, chroma_subsampling);
 }
 
 static void native_free_jpeg_pixels(uint8_t *pixels) { free(pixels); }

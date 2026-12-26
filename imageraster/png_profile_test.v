@@ -44,3 +44,32 @@ fn test_png_legacy_profile_precedence_and_unsupported_metadata() {
 	truncated << [u8(0)]
 	assert png_sampling_profile(truncated[..truncated.len - 5]) == none
 }
+
+fn test_png_background_filters_the_premultiplied_decode_and_keeps_profile_fallbacks() {
+	srgb := png_profile_stream([png_profile_chunk('sRGB', [])])
+	// Transparent red surrounds opaque blue. The 4x4 decode has two blue
+	// columns, then a 3x3 tile samples 1/6 blue at either edge.
+	mut pixels := []u8{}
+	for y in 0 .. 8 {
+		for x in 0 .. 8 {
+			pixels << if x >= 2 && x < 6 { [u8(0), 0, 255, 255] } else { [u8(255), 0, 0, 0] }
+		}
+	}
+	tile := png_background_pixels(srgb, pixels, 8, 8, 3, 3) or { panic('sRGB tile') }
+	assert tile.len == 36
+	for row in 0 .. 3 {
+		start := row * 12
+		assert tile[start + 4..start + 8] == [u8(0), 0, 255, 255]
+		for edge in [start, start + 8] {
+			assert tile[edge] == 0 && tile[edge + 1] == 0
+			assert tile[edge + 2] == tile[edge + 3] && tile[edge + 3] in [u8(42), 43]
+		}
+	}
+	assert png_background_pixels(srgb, pixels, 8, 8, 5, 5) == none
+	assert png_background_pixels(srgb, pixels, 8, 8, 4, 2) == none
+	assert png_background_pixels(srgb, pixels[..255], 8, 8, 3, 3) == none
+	for chunk in [png_profile_chunk('gAMA', [u32(100000)]), png_profile_chunk('iCCP', []),
+		png_profile_chunk('acTL', [])] {
+		assert png_background_pixels(png_profile_stream([chunk]), pixels, 8, 8, 3, 3) == none
+	}
+}
