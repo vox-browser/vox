@@ -23,8 +23,8 @@ fn svg_gradient_group_test_command() layout.PaintCommand {
 fn test_gradient_fill_group_stops_at_layer_clip_or_effect_changes() {
 	base := svg_gradient_group_test_command()
 	assert chromium_svg_fill_run_end([base, base, base], [0, 0, 1], 0) == 2
-	assert chromium_svg_fill_run_end([base, base], [0, 1], 0) == 0
-	assert chromium_svg_fill_run_end([base], [0], 0) == 0
+	assert chromium_svg_fill_run_end([base, base], [0, 1], 0) == 1
+	assert chromium_svg_fill_run_end([base], [0], 0) == 1
 	assert chromium_svg_fill_run_end([base, base], [], 0) == 0
 	for barrier in [
 		layout.PaintCommand{ kind: 'begin_css_effect_layer' },
@@ -81,7 +81,7 @@ fn test_mixed_svg_fills_keep_one_multisample_pass_in_paint_order() {
 	}
 	for pair in [[solid, gradient], [gradient, solid]] {
 		assert chromium_svg_fill_run_end(pair, [2, 2], 0) == 2
-		assert chromium_svg_fill_run_end(pair, [2, 3], 0) == 0
+		assert chromium_svg_fill_run_end(pair, [2, 3], 0) == int(pair[0].svg_data.has_gradient_fill())
 	}
 	assert chromium_svg_fill_run_end([solid, solid, gradient, solid, gradient],
 		[1, 1, 1, 1, 1], 0) == 5
@@ -95,7 +95,7 @@ fn test_mixed_svg_fills_keep_one_multisample_pass_in_paint_order() {
 		layout.PaintCommand{ ...solid, has_clip: true, clip_width: 20, clip_height: 20 },
 		layout.PaintCommand{ kind: 'begin_css_filter_layer' },
 	] {
-		assert chromium_svg_fill_run_end([gradient, barrier, solid], [2, 2, 2], 0) == 0
+		assert chromium_svg_fill_run_end([gradient, barrier, solid], [2, 2, 2], 0) == 1
 		assert chromium_svg_fill_run_end([solid, gradient, barrier], [2, 2, 2], 0) == 2
 	}
 }
@@ -167,7 +167,7 @@ fn test_svg_opacity_batch_requires_balanced_graphics_scope_and_matching_clips() 
 	assert chromium_svg_foldable_fill([opening, inner, closing], [1, 1, 1], 0, 1)
 	assert !chromium_svg_foldable_fill([opening, inner, inner, closing], layers, 0, 1)
 	assert chromium_svg_fill_run_end([base, opening, inner, closing], layers, 0) == 4
-	assert chromium_svg_fill_run_end([base, opening, inner, closing], [0, 1, 1, 1], 0) == 0
+	assert chromium_svg_fill_run_end([base, opening, inner, closing], [0, 1, 1, 1], 0) == 1
 	assert chromium_svg_fill_run_end([opening, inner, inner, closing], layers, 1) == 3
 	assert chromium_svg_fill_run_end([opening, inner, inner, closing], [1, 1, 1, 2], 1) == 1
 	assert chromium_svg_fill_run_end([inner, inner], [1, 1], 0) == 0
@@ -178,11 +178,11 @@ fn test_svg_opacity_batch_requires_balanced_graphics_scope_and_matching_clips() 
 		layout.PaintVisualLayer{ ...*layer, opacity: 0.25 },
 	] {
 		other := layout.PaintCommand{ ...opening, visual_layer_data: &changed }
-		assert chromium_svg_fill_run_end([base, other, inner, closing], layers, 0) == 0
+		assert chromium_svg_fill_run_end([base, other, inner, closing], layers, 0) == 1
 		assert chromium_svg_fill_run_end([other, inner, inner, closing], layers, 1) == 1
 	}
 	clipped := layout.PaintCommand{ ...opening, has_clip: true, clip_width: 8, clip_height: 8 }
-	assert chromium_svg_fill_run_end([base, clipped, inner, closing], layers, 0) == 0
+	assert chromium_svg_fill_run_end([base, clipped, inner, closing], layers, 0) == 1
 	first := layout.PaintCommand{
 		...base
 		has_clip: true
@@ -199,7 +199,7 @@ fn test_svg_opacity_batch_requires_balanced_graphics_scope_and_matching_clips() 
 	}
 	assert chromium_svg_fill_run_end([first, opening, second, closing], layers, 0) == 4
 	narrow := layout.PaintCommand{ ...second, clip_width: 10 }
-	assert chromium_svg_fill_run_end([first, opening, narrow, closing], layers, 0) == 0
+	assert chromium_svg_fill_run_end([first, opening, narrow, closing], layers, 0) == 1
 	translucent := layout.PaintCommand{
 		...base
 		svg_data: &layout.PaintSVGPathData{ ...base.svg_data, fill_opacity: 0.5 }
@@ -294,7 +294,7 @@ fn test_svg_strokes_share_gradient_coverage_in_either_paint_order() {
 	}
 	for pair in [[gradient, stroke], [stroke, gradient], [stroke, stroke]] {
 		assert chromium_svg_fill_run_end(pair, [1, 1], 0) == 2
-		assert chromium_svg_fill_run_end(pair, [1, 2], 0) == 0
+		assert chromium_svg_fill_run_end(pair, [1, 2], 0) == int(pair[0].svg_data.has_gradient_fill())
 	}
 	assert chromium_svg_fill_run_end([stroke], [1], 0) == 0
 	dashed := layout.PaintCommand{
@@ -337,7 +337,7 @@ fn test_svg_strokes_share_gradient_coverage_in_either_paint_order() {
 			stroke_dasharray: [2.0]
 		} },
 	] {
-		assert chromium_svg_fill_run_end([gradient, barrier], [1, 1], 0) == 0
+		assert chromium_svg_fill_run_end([gradient, barrier], [1, 1], 0) == 1
 	}
 }
 
@@ -552,6 +552,29 @@ fn test_non_scaling_svg_stroke_preserves_single_graphics_opacity_surface() {
 		groups++
 		assert commands[i + 1].svg_data.non_scaling_stroke
 		assert !chromium_svg_foldable_fill(commands, plan.command_layers, i, 1)
+		assert chromium_svg_fill_run_end(commands, plan.command_layers, i) == i
+		assert chromium_svg_fill_run_end(commands, plan.command_layers, i + 1) == i + 2
+	}
+	assert groups == 1
+}
+
+fn test_isolated_svg_gradient_keeps_tile_sampling_before_non_scaling_stroke_layer() {
+	mut document := html.parse_document('<!doctype html><svg width="18.75" height="18.75" viewBox="0 0 20 20">
+		<radialGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient>
+		<path fill="url(#g)" d="M2 10L10 2L18 10L10 18Z"/>
+		<g opacity=".6"><path fill="none" stroke="#345" vector-effect="non-scaling-stroke"
+			stroke-dasharray="2.3 1.2" d="M2 10L10 2L18 10L10 18Z"/></g></svg>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 300, 200)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+	plan := layout.chromium_raster_layer_plan(document, commands, 1)
+	mut groups := 0
+	for i, command in commands {
+		if command.kind != 'begin_css_effect_layer' { continue }
+		groups++
+		assert commands[i - 1].fill_radial_gradient() != none
+		assert chromium_svg_fill_run_end(commands, plan.command_layers, i - 1) == i
 		assert chromium_svg_fill_run_end(commands, plan.command_layers, i) == i
 		assert chromium_svg_fill_run_end(commands, plan.command_layers, i + 1) == i + 2
 	}

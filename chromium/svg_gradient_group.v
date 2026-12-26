@@ -137,18 +137,13 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 			return start
 		}
 	}
-	// A single path with fill and stroke also needs a shared resolve.
-	if count == 1 && chromium_svg_batch_has_both_paints(&commands[first]) { return end }
-	if count > 1 && (folded || has_gradient || has_stroke || opacity != 1) { return end }
-	if has_stroke && commands[first].svg_data.non_scaling_stroke { return end }
-	// Even an isolated gradient stroke needs the stroke geometry and float
-	// opacity in the descriptor, including any dash intervals.
-	return if has_gradient && (has_stroke || folded || opacity != 1
-		|| commands[first].svg_data.fill_opacity != 1) {
-		end
-	} else {
-		start
-	}
+	// An isolated gradient still needs the tile's sample grid and dither,
+	// including when an opacity surface separates it from the next stroke.
+	if has_gradient { return end }
+	if count > 1 && (folded || has_stroke || opacity != 1) { return end }
+	if has_stroke && (commands[first].svg_data.non_scaling_stroke
+		|| chromium_svg_batch_has_both_paints(&commands[first])) { return end }
+	return start
 }
 
 fn chromium_svg_gradient_stops(gradient painting.SVGGradientPaintStyle) []f32 {
