@@ -2,6 +2,34 @@ module yuv
 
 import os
 
+fn test_scaled_jpeg_background_keeps_the_fractional_source_rectangle() {
+	mut planes := []u8{len: 96, init: 128}
+	for i in 0 .. 32 { planes[i] = u8(i % 8 * 20) }
+	// The half-size luma row is 10, 50, 90, 130. Sample the crop at
+	// destination pixel centers without expanding its edges to integers.
+	crop := [f64(0.25), 0, 6.5, 4]!
+	pixels := jpeg_background_pixels(planes, 8, 4, false, crop, 3, 2) or { panic('crop') }
+	for row in 0 .. 2 {
+		for x, value in [17, 60, 103] {
+			offset := (row * 3 + x) * 4
+			assert pixels[offset..offset + 4] == [u8(value), u8(value), u8(value), 255]
+		}
+	}
+	assert jpeg_background_pixels(planes, 8, 4, false, [f64(2), 0, 6.5, 4]!, 3, 2) == none
+	assert jpeg_background_pixels(planes, 8, 4, false, crop, 4, 2) == none
+}
+
+fn test_scaled_jpeg_background_keeps_odd_luma_and_ceil_chroma_extents() {
+	mut planes := []u8{len: 49 + 16 * 2, init: 128}
+	for i in 49 .. 65 { planes[i] = 138 }
+	crop := [f64(0), 0, 7, 7]!
+	pixels := jpeg_background_pixels(planes, 7, 7, true, crop, 3, 3) or { panic('odd 420') }
+	assert pixels.len == 36
+	assert pixels[..4] == [u8(128), 125, 146, 255]
+	assert pixels[32..] == pixels[..4]
+	assert jpeg_background_pixels(planes[..80], 7, 7, true, crop, 3, 3) == none
+}
+
 fn test_scaled_jpeg_upload_preserves_plane_values_before_rgb_clipping() {
 	mut planes := []u8{len: 24, init: 128}
 	for i, value in [0, 255, 0, 255] { planes[16 + i] = u8(value) }

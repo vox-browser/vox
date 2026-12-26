@@ -7,6 +7,15 @@ import yuv
 
 fn C.native_float_image_channel_marker() i32
 
+// Crops change continuously during a resize. Reuse a bounded set of buffers
+// for native background draws instead of registering each size in gg.
+struct JPEGBackgroundTile {
+mut:
+	key    string
+	pixels []u8
+	image  gg.Image
+}
+
 // Unscaled rounded JPEG draws use Chromium's image-shader path, whose chroma
 // samples differ from a direct libjpeg RGB image. Keep the ordinary image and
 // decoder for other draws; this cached paint variant owns its own pixels.

@@ -35,6 +35,10 @@ fn jpeg_rgb_byte(v f64) u8 { return u8(math.max(0, math.min(255, math.floor(v + 
 
 fn jpeg_chroma_sample(plane []u8, cw int, ch int, x int, y int, w int, h int) f64 {
 	xx, yy := (f64(x) + 0.5) * f64(cw) / f64(w) - 0.5, (f64(y) + 0.5) * f64(ch) / f64(h) - 0.5
+	return jpeg_plane_sample(plane, cw, ch, xx, yy)
+}
+
+fn jpeg_plane_sample(plane []u8, cw int, ch int, xx f64, yy f64) f64 {
 	ix, iy := int(math.floor(xx)), int(math.floor(yy))
 	a, b := xx - f64(ix), yy - f64(iy)
 	x0, x1 := math.max(0, math.min(cw - 1, ix)), math.max(0, math.min(cw - 1, ix + 1))

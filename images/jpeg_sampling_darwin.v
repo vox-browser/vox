@@ -9,6 +9,48 @@ import platform
 import yuv
 import os
 
+// Quartz expands a fractional source crop to whole texels before scaling it.
+// Resolve minified JPEG tiles at the snapped destination size so the native
+// draw only clips and composites the already sampled pixels.
+fn (mut app BrowserApp) jpeg_background_tile(image &gg.Image, url string, source painting.Rect,
+	destination painting.Rect) ?&gg.Image {
+	if image.path != '' || image.nr_channels != 6 || destination.width < 1 || destination.height < 1
+		|| source.width < destination.width * 2 || source.height < destination.height * 2
+		|| image.width > 4096 || image.height > 4096 || image.width * image.height > 4 * 1024 * 1024
+		|| C.native_raster_device_pixel_ratio() != 1 { return none }
+	mut scratch := platform.begin_thread_scratch('JPEG background sampling')
+	defer { scratch.finish() }
+	bytes := app.background_image_decode_bytes(url) or { return none }
+	if !yuv.jpeg_plane_orientation_supported(bytes) { return none }
+	tw, th := int(destination.width), int(destination.height)
+	crop := [source.x, source.y, source.width, source.height]!
+	key := '\x00jpeg-background:${fastsha256.sum(bytes).hex()}:${tw}x${th}:${crop}'
+	for i in 0 .. app.jpeg_background_tiles.len {
+		if app.jpeg_background_tiles[i].key == key {
+			return &app.jpeg_background_tiles[i].image
+		}
+	}
+	mut w, mut h, mut size, mut sampling := 0, 0, 0, 0
+	planes := C.native_decode_jpeg_yuv(bytes.data, uint(bytes.len), &w, &h, &size, &sampling)
+	if planes == unsafe { nil } { return none }
+	defer { C.native_free_jpeg_pixels(planes) }
+	if w != image.width || h != image.height { return none }
+	pixels := yuv.jpeg_background_pixels(unsafe { planes.vbytes(size) }, w, h, sampling == 2,
+		crop, tw, th) or { return none }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	mut tile := &app.jpeg_background_tiles[app.next_jpeg_background_tile]
+	app.next_jpeg_background_tile = (app.next_jpeg_background_tile + 1) % app.jpeg_background_tiles.len
+	tile.key = key.clone()
+	tile.pixels.clear()
+	tile.pixels << pixels
+	tile.image = gg.Image{ width: tw, height: th, nr_channels: 5, ok: true, data: tile.pixels.data }
+	if os.getenv('VOX_DIAGNOSTIC_PNG') != '' {
+		eprintln('VOX_JPEG_BACKGROUND ${w}x${h} -> ${tw}x${th} crop=${crop}')
+	}
+	return &tile.image
+}
+
 // The plane-scaling path is limited to small circular minified avatars.
 // Other image geometry, color profiles and sampling modes retain replay.
 fn (mut app BrowserApp) draw_sampled_jpeg(command &layout.PaintCommand, image &gg.Image, url string,

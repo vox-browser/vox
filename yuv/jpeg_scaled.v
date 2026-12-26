@@ -2,6 +2,43 @@ module yuv
 
 import math
 import cpuraster
+import imageraster
+
+// A single background tile may expose only a fractional rectangle of a
+// decoded JPEG. Choose the decode size for the complete scaled image, then
+// sample the visible subset in that texture before converting to RGB.
+pub fn jpeg_background_pixels(planes []u8, width int, height int, subsampled bool,
+	source [4]f64, tw int, th int) ?[]u8 {
+	if tw <= 0 || th <= 0 || tw > 2048 || th > 2048 || source.any(!math.is_finite(it) || it < 0)
+		|| source[2] < 2 * tw || source[3] < 2 * th
+		|| source[0] + source[2] > width || source[1] + source[3] > height {
+		return none
+	}
+	full_width := f64(tw) * width / source[2]
+	full_height := f64(th) * height / source[3]
+	dw, dh := imageraster.decode_size(width, height, full_width, full_height) or { return none }
+	// More severe residual minification needs another mip level.
+	if dw / full_width >= math.sqrt2 || dh / full_height >= math.sqrt2 { return none }
+	data := jpeg_scaled_planes(planes, width, height, dw, dh, subsampled) or { return none }
+	n := dw * dh
+	ys, us, vs := data[..n], data[n..2 * n], data[2 * n..]
+	mut pixels := []u8{len: tw * th * 4}
+	for y in 0 .. th {
+		sy := (source[1] + (y + 0.5) * source[3] / th) * dh / height - 0.5
+		for x in 0 .. tw {
+			sx := (source[0] + (x + 0.5) * source[2] / tw) * dw / width - 0.5
+			yy := jpeg_plane_sample(ys, dw, dh, sx, sy)
+			u := jpeg_plane_sample(us, dw, dh, sx, sy) - 128
+			v := jpeg_plane_sample(vs, dw, dh, sx, sy) - 128
+			i := (y * tw + x) * 4
+			pixels[i] = jpeg_rgb_byte(yy + 1.402 * v)
+			pixels[i + 1] = jpeg_rgb_byte(yy - 0.344136 * u - 0.714136 * v)
+			pixels[i + 2] = jpeg_rgb_byte(yy + 1.772 * u)
+			pixels[i + 3] = 255
+		}
+	}
+	return pixels
+}
 
 // Preserve independent full-range components until the GPU's final sample.
 pub fn jpeg_scaled_upload(planes []u8, width int, height int, tw int, th int, subsampled bool) ?[]u8 {
@@ -45,12 +82,12 @@ pub fn jpeg_scaled_colors(planes []u8, width int, height int, tw int, th int, su
 
 fn jpeg_scaled_planes(planes []u8, width int, height int, target_width int, target_height int, subsampled bool) ?[]u8 {
 	if width <= 0 || height <= 0 || width > 4096 || height > 4096 || width * height > 4 * 1024 * 1024
-		|| target_width <= 0 || target_height <= 0 || target_width > width || target_height > height
-		|| (subsampled && (width % 2 != 0 || height % 2 != 0)) {
+		|| target_width <= 0 || target_height <= 0 || target_width > width || target_height > height {
 		return none
 	}
-	cw, ch := if subsampled { width / 2 } else { width }, if subsampled {
-		height / 2
+	// TurboJPEG packs unpadded luma followed by two ceil-sized 4:2:0 planes.
+	cw, ch := if subsampled { (width + 1) / 2 } else { width }, if subsampled {
+		(height + 1) / 2
 	} else {
 		height
 	}

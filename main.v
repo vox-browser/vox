@@ -462,6 +462,8 @@ mut:
 	frame_aligned_wheel                 ?DeferredPageInput
 	dispatching_frame_aligned_wheel     bool
 	background_image_ids                map[string]int
+	jpeg_background_tiles               [4]JPEGBackgroundTile
+	next_jpeg_background_tile           int
 	force_dark_image_states             map[string]int
 	force_dark_image_bitmaps            map[string]&dom.Bitmap_
 	force_dark_images                   map[string]&gg.Image
@@ -7437,7 +7439,7 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 			// Chromium's tile grid like the original single-tile draw.
 			if single := chromium_single_tile {
 				destination := single.destination
-				source := single.source
+				mut source := single.source
 				scaling_mode := painting.to_gfx_scaling_mode(image_data.image_rendering,
 					painting.IntSize{image.width, image.height},
 					painting.IntSize{int(destination.width), int(destination.height)})
@@ -7448,6 +7450,12 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 				$if macos {
 					local := chromium_background_local_origin(destination, source, device_clip, matrix, image.width, image.height,
 						app.chromium_background_uses_local_origin)
+					if scaling_mode != .nearest_neighbor && !command.apply_force_dark_to_image {
+						if tile := app.jpeg_background_tile(image, image_data.image_url, source, destination) {
+							image = tile
+							source = painting.Rect{0, 0, destination.width, destination.height}
+						}
+					}
 					C.native_draw_image_part_transformed_background(image, local.destination_x, local.destination_y,
 						f32(destination.width), f32(destination.height), f32(source.x), f32(source.y),
 						f32(source.width), f32(source.height), local.clip_x, local.clip_y,
