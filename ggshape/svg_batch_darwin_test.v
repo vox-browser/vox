@@ -186,3 +186,48 @@ fn test_svg_nested_layers_restore_inside_out_on_shared_boundaries() {
 		assert full.all(it == 99)
 	}
 }
+
+fn test_svg_isolated_gradient_dither_uses_fill_bounds_inside_padded_viewport() {
+	data := svg_batch_square_segments()
+	identity := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+	stops := [f32(0.89), 0.72, 0.1, 1, 0, 0.82, 0.53, 0, 1, 1]
+	fill := C.VoxGraphitePath{
+		matrix:          [f32(0.875), 0, 1, 0, 0.875, 2, 0, 0, 1]!
+		segments:        data.data
+		segment_count:   5
+		gradient:        1
+		gradient_points: [f32(0), 0, 0, 24, 0, 0]!
+		gradient_matrix: identity
+		stops:           stops.data
+		stop_count:      2
+		opacity:         1
+	}
+	flags := i32(svg_isolated | svg_hard_viewport)
+	padded := [f32(0), 0, 24, 24]!
+	tight := [f32(1), 2, 21, 21]!
+	mut actual := []u8{len: 24 * 96}
+	mut expected := []u8{len: actual.len}
+	assert draw_svg_image(expected.data, 24, 24, 96, flags, &fill, 1, &identity[0],
+		&tight[0], []) == 1
+	assert draw_svg_image(actual.data, 24, 24, 96, flags, &fill, 1, &identity[0],
+		&padded[0], []) == 1
+	assert actual[(12 * 24 + 12) * 4 + 3] == 255
+	assert sha256.sum(actual) == sha256.sum(expected)
+}
+
+fn test_svg_gradient_layer_bounds_include_siblings_and_defer_strokes() {
+	data := svg_batch_square_segments()
+	fill := C.VoxGraphitePath{
+		matrix:        [f32(1), 0, 10, 0, 1, 4, 0, 0, 1]!
+		segments:      data.data
+		segment_count: 5
+		gradient:      1
+	}
+	mut batch := [C.VoxGraphitePath{layer_count: 2, layer_opacity: 0.5}, fill,
+		C.VoxGraphitePath{ ...fill, gradient: 0, matrix: [f32(1), 0, 22, 0, 1, 2, 0, 0, 1]! }]
+	bounds := svg_gradient_layer_bounds(batch.data, 3) or { panic('missing bounds') }
+	assert bounds.left() == 10 && bounds.right() == 46
+	assert bounds.top() == 2 && bounds.bottom() == 28
+	batch[2].stroke = 1
+	assert svg_gradient_layer_bounds(batch.data, 3) == none
+}

@@ -138,6 +138,35 @@ struct SVGOpacityLayer {
 	opacity f32
 }
 
+// Gradient dithering uses layer-local coordinates. The conservative viewport
+// includes padding for antialiasing, which must not move a fill layer's origin.
+// A stroke can extend beyond the path bounds, so keep its full viewport.
+fn svg_gradient_layer_bounds(paths &C.VoxGraphitePath, count i32) ?canvas.Rect {
+	mut gradient := false
+	for i in 0 .. int(count) {
+		path := unsafe { &paths[i] }
+		if path.stroke != 0 { return none }
+		gradient = gradient || path.gradient != 0
+	}
+	if !gradient { return none }
+	mut bounds := canvas.Rect{}
+	mut has_ink := false
+	for i in 0 .. int(count) {
+		path := unsafe { &paths[i] }
+		if path.segment_count == 0 { continue }
+		transform := canvas.Transform.new(canvas.Matrix.values(path.matrix))
+		if !transform.valid() { return none }
+		geometry := path_from_segments(path.segments, int(path.segment_count), path.even_odd != 0)
+		ink := transform.map_rect(geometry.bounds())
+		if !ink.is_finite() { return none }
+		if ink.is_empty_negative_or_nan() { continue }
+		bounds = if has_ink { bounds.join(ink) } else { ink }
+		has_ink = true
+	}
+	if !has_ink { return none }
+	return bounds
+}
+
 // record_svg_image adds an SVG image's draws to a surface that already holds
 // its backdrop: the pass's sample count, the parent matrix, the viewport and
 // rounded clips, and each descriptor.
@@ -157,7 +186,11 @@ fn record_svg_image(mut target canvas.GpuSurface, flags i32, paths &C.VoxGraphit
 		target.clip_rrect(rounded_rect(clip), .intersect, true)!
 	}
 	layered := flags & svg_isolated != 0 || (clips.len > 0 && flags & svg_direct_clip == 0)
-	if layered { target.save_layer(none)! }
+	if flags & svg_isolated != 0 {
+		target.save_layer(svg_gradient_layer_bounds(paths, count))!
+	} else if layered {
+		target.save_layer(none)!
+	}
 	mut layers := []SVGOpacityLayer{}
 	for index in 0 .. int(count) {
 		path := unsafe { &paths[index] }
