@@ -30,7 +30,7 @@ fn test_gradient_fill_group_stops_at_layer_clip_or_effect_changes() {
 		layout.PaintCommand{ kind: 'begin_css_effect_layer' },
 		layout.PaintCommand{ ...base, opacity: 0.5 },
 		layout.PaintCommand{ ...base, group_opacity: 0.5 },
-		layout.PaintCommand{ ...base, stroke_color: '#000', stroke_width: 1 },
+		layout.PaintCommand{ ...base, stroke_color: '#000', stroke_width: 0 },
 		layout.PaintCommand{ ...base, has_clip: true, clip_width: 10, clip_height: 10 },
 	] {
 		assert chromium_svg_fill_run_end([base, base, barrier, base], [0, 0, 0, 0], 0) == 2
@@ -88,7 +88,7 @@ fn test_mixed_svg_fills_keep_one_multisample_pass_in_paint_order() {
 	// Pure solid runs keep their own stroke and opacity handling.
 	assert chromium_svg_fill_run_end([solid, solid], [2, 2], 0) == 0
 	for barrier in [
-		layout.PaintCommand{ ...solid, stroke_color: '#eee', stroke_width: 1 },
+		layout.PaintCommand{ ...solid, stroke_color: '#eee', stroke_width: 0 },
 		layout.PaintCommand{ ...solid, color: '' },
 		layout.PaintCommand{ ...solid, opacity: 0.75 },
 		layout.PaintCommand{ ...solid, group_opacity: 0.75 },
@@ -303,9 +303,13 @@ fn test_svg_strokes_share_gradient_coverage_in_either_paint_order() {
 	}
 	assert chromium_svg_fill_run_end([gradient, dashed], [1, 1], 0) == 2
 	for barrier in [
-		layout.PaintCommand{ ...stroke, color: '#123' },
 		layout.PaintCommand{ ...stroke, stroke_width: 0 },
-		layout.PaintCommand{ ...stroke, svg_data: gradient.svg_data },
+		layout.PaintCommand{ ...stroke, svg_data: &layout.PaintSVGPathData{
+			...gradient.svg_data
+			svg_gradient_data: &layout.PaintSVGGradientData{
+				stroke_linear_gradient: painting.SVGLinearGradientPaintStyle{}
+			}
+		} },
 		layout.PaintCommand{ ...stroke, has_clip: true, clip_width: 5, clip_height: 5 },
 		layout.PaintCommand{ ...stroke, svg_data: &layout.PaintSVGPathData{
 			...stroke.svg_data
@@ -339,6 +343,72 @@ fn test_svg_stroke_opacity_keeps_parent_raster_and_adjacent_gradient() {
 		assert plan.command_layers[i - 1] == plan.command_layers[i]
 		assert chromium_svg_fill_run_end(commands, plan.command_layers, i - 1) == i + 3
 		assert commands[i + 1].svg_data.stroke_opacity == 0.5
+	}
+	assert groups == 1
+}
+
+fn test_svg_combined_fill_and_stroke_share_coverage_in_paint_order() {
+	gradient := svg_gradient_group_test_command()
+	solid := layout.PaintCommand{
+		kind: 'draw_svg_path'
+		color: '#f00'
+		svg_data: &layout.PaintSVGPathData{ path_data: gradient.svg_data.path_data }
+	}
+	for base in [solid, gradient] {
+		for stroke_first in [false, true] {
+			path := layout.PaintCommand{
+				...base
+				stroke_color: '#345'
+				stroke_width: 1.5
+				svg_data: &layout.PaintSVGPathData{
+					...base.svg_data
+					stroke_first: stroke_first
+					stroke_dasharray: [2.0, 1.0]
+					stroke_dashoffset: 0.25
+					stroke_opacity: 0.75
+					fill_opacity: 0.5
+				}
+			}
+			assert chromium_svg_fill_run_end([path], [1], 0) == 1
+			assert chromium_svg_fill_run_end([solid, path, gradient], [1, 1, 1], 0) == 3
+			assert chromium_svg_fill_run_end([path, solid], [1, 2], 0) == 1
+			mut colors := PaintColorCache{}
+			mut paths := []C.VoxGraphitePath{}
+			mut stops := [][]f32{}
+			assert colors.append_chromium_svg_paints(&path, 1, mut paths, mut stops)
+			assert paths.len == 2
+			fill := paths[int(stroke_first)]
+			stroke := paths[1 - int(stroke_first)]
+			assert fill.stroke == 0 && fill.dash_count == 0 && fill.opacity == 0.5
+			assert fill.gradient == int(base.color == '')
+			assert fill.gradient == 1 || fill.red == 255
+			assert stroke.stroke == 1 && stroke.gradient == 0 && stroke.opacity == 0.75
+			assert stroke.red == 51 && stroke.stroke_width == 1.5
+			assert stroke.dash_count == 2 && stroke.dash_offset == 0.25
+			assert voidptr(stroke.dash_intervals) == path.svg_data.stroke_dasharray.data
+			assert voidptr(fill.segments) == voidptr(stroke.segments)
+		}
+	}
+}
+
+fn test_svg_combined_path_keeps_opacity_on_the_composited_layer() {
+	mut document := html.parse_document('<!doctype html><svg width="20" height="20">
+		<linearGradient id="g"><stop stop-color="gold"/></linearGradient>
+		<path fill="url(#g)" stroke="#345" opacity=".5" paint-order="stroke fill"
+			d="M2 10L10 2L18 10L10 18Z"/></svg>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 300, 200)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+	plan := layout.chromium_raster_layer_plan(document, commands, 1)
+	mut groups := 0
+	for i, command in commands {
+		if command.kind != 'begin_css_effect_layer' { continue }
+		groups++
+		assert commands[i + 1].svg_data.stroke_first
+		assert !chromium_svg_foldable_fill(commands, plan.command_layers, i, 1)
+		assert chromium_svg_fill_run_end(commands, plan.command_layers, i) == i
+		assert chromium_svg_fill_run_end(commands, plan.command_layers, i + 1) == i + 2
 	}
 	assert groups == 1
 }

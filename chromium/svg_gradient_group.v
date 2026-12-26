@@ -21,13 +21,11 @@ fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64)
 		|| data.stroke_pattern != none {
 		return false
 	}
-	if command.stroke_color != '' {
-		// A descriptor carries one paint. Combined fills and strokes still
-		// need the leaf's paint-order handling.
-		if command.color != '' || data.svg_gradient_data != none || data.non_scaling_stroke
-			|| !(command.stroke_width > 0) { return false }
-	} else if data.svg_gradient_data == none {
-		if command.color == '' { return false }
+	if command.stroke_color != '' && (data.non_scaling_stroke || !(command.stroke_width > 0)) {
+		return false
+	}
+	if data.svg_gradient_data == none {
+		if command.color == '' && command.stroke_color == '' { return false }
 	} else if command.stroke_linear_gradient() != none || command.stroke_radial_gradient() != none
 		|| (command.fill_linear_gradient() == none && command.fill_radial_gradient() == none) {
 		return false
@@ -43,6 +41,12 @@ fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64)
 		}
 	}
 	return true
+}
+
+// After validation the only supported gradient is a fill. A single retained
+// path can still require two paints, which must share the group's opacity.
+fn chromium_svg_batch_has_both_paints(command &layout.PaintCommand) bool {
+	return command.stroke_color != '' && (command.color != '' || command.svg_data.svg_gradient_data != none)
 }
 
 // Entering an effect can copy the rectangular clip list. After both fills
@@ -65,6 +69,7 @@ fn chromium_svg_foldable_fill(commands []layout.PaintCommand, layers []int, star
 	inner := &commands[start + 1]
 	return layer.svg_graphics_opacity && closing.kind == layer.kind && closing.scope_id == layer.scope_id
 		&& chromium_svg_batch_paint_supported(inner, parent_opacity * layer.opacity)
+		&& !chromium_svg_batch_has_both_paints(inner)
 		&& chromium_svg_opacity_clip_contains_fill(opening, inner)
 }
 
@@ -118,6 +123,8 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 			return start
 		}
 	}
+	// A single path with fill and stroke also needs a shared resolve.
+	if count == 1 && chromium_svg_batch_has_both_paints(&commands[first]) { return end }
 	// Plain solid fills and isolated strokes retain their existing fallback.
 	if count > 1 && (folded || has_gradient || has_stroke || opacity != 1) { return end }
 	return if has_gradient && (folded || opacity != 1 || commands[first].svg_data.fill_opacity != 1) {
