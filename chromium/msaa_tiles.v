@@ -307,7 +307,9 @@ fn chromium_msaa_trigger_rect_with_transform(command &layout.PaintCommand,
 			if !(max_y >= min_y) {
 				return none
 			}
-			outset := math.max(command.stroke_width, 0) / 2 + 1
+			// A fill can inherit stroke-width even with stroke="none". Expanding
+			// for that width also shifts the dither grid of an isolated SVG layer.
+			outset := if has_stroke { math.max(command.stroke_width, 0) / 2 + 1 } else { 1.0 }
 			matrix := multiply_paint_transforms(transform, svg_data.path_transform)
 			return transformed_raster_bounds(matrix, min_x - outset, min_y - outset, max_x - min_x +
 				outset * 2, max_y - min_y + outset * 2)

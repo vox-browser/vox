@@ -327,6 +327,21 @@ fn test_chromium_msaa_tiles_come_from_multiply_clipped_draws_and_svg_paths() {
 	assert chromium_msaa_tiles([msaa_test_underline(140, 2)], 2, 256) == [1]
 }
 
+fn test_svg_fill_ignores_unused_stroke_width_for_tile_and_opacity_layer_bounds() {
+	fill := layout.PaintCommand{
+		...msaa_test_svg_path(260, 270, 'svg')
+		color:        '#345'
+		stroke_width: 12
+	}
+	assert chromium_msaa_tiles([fill], 1, 256) == [1]
+	assert chromium_msaa_trigger_bounds(fill)? == [f64(259), 271]
+	viewport := chromium_svg_run_viewport([fill], 0, 1, 1) or { panic('missing fill viewport') }
+	assert viewport == layout.LayoutRect{9, 259, 2, 12}
+	stroked := layout.PaintCommand{ ...fill, stroke_color: '#678' }
+	assert chromium_msaa_tiles([stroked], 1, 256) == [0, 1]
+	assert chromium_msaa_trigger_bounds(stroked)? == [f64(253), 277]
+}
+
 fn test_explicit_svg_ellipse_uses_analytic_fill_and_stroked_msaa_bounds() {
 	data := &layout.PaintSVGPathData{
 		path_data: [f32(6), 10, 250, 20, 270, 0, 0, 0, 0, 0, 0, 0]
