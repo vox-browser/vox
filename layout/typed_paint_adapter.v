@@ -2398,15 +2398,20 @@ fn svg_paint_viewport_size(node &Node, state &LayoutState) painting.Size {
 
 fn viewport_percentage_basis(node &Node, state &LayoutState) f64 {
 	viewport := svg_paint_viewport_size(node, state)
+	if node.document().font_rendering_policy() == .chromium {
+		return svg_normalized_diagonal(viewport.width, viewport.height)
+	}
 	return (viewport.width + viewport.height) * 0.5
 }
 
-fn resolved_svg_stroke_dasharray(computed &css.ComputedProperties, percentage_basis f64) []f64 {
+fn resolved_svg_stroke_dasharray(computed &css.ComputedProperties, percentage_basis f64, chromium bool) []f64 {
 	mut dasharray := []f64{}
 	context := computed.length_resolution_context()
 	reference := css.CSSPixels.nearest_value_for(percentage_basis)
 	for item in computed.stroke_dasharray() {
-		value := if item.is_length_percentage {
+		value := if item.is_length_percentage && chromium {
+			chromium_svg_stroke_length(item.length_percentage, context, percentage_basis)
+		} else if item.is_length_percentage {
 			item.length_percentage.to_px(context, reference).to_double()
 		} else {
 			item.number
@@ -2425,7 +2430,11 @@ fn resolved_svg_stroke_dasharray(computed &css.ComputedProperties, percentage_ba
 	return dasharray
 }
 
-fn resolved_svg_stroke_dashoffset(computed &css.ComputedValues, percentage_basis f64) f64 {
+fn resolved_svg_stroke_dashoffset(computed &css.ComputedValues, percentage_basis f64, chromium bool) f64 {
+	if chromium {
+		return chromium_svg_stroke_length(computed.stroke_dashoffset(), computed.length_resolution_context(),
+			percentage_basis)
+	}
 	return computed.stroke_dashoffset().to_px(computed.length_resolution_context(),
 		css.CSSPixels.nearest_value_for(percentage_basis)).to_double()
 }
@@ -3885,7 +3894,8 @@ fn collect_svg_mask_paint_operations(node &Node, state &LayoutState,
 			}
 		} else if svg_path := used.computed_svg_path() {
 			percentage_basis := viewport_percentage_basis(node, state)
-			stroke_width := computed.length_percentage_to_px(.stroke_width, percentage_basis) or { 1.0 }
+			chromium_stroke := node.document().font_rendering_policy() == .chromium
+			stroke_width := svg_used_stroke_width(computed, percentage_basis, chromium_stroke)
 			to_page := svg_resource_paint_transform(node, state, used,
 				resource_transform, object_bounding_box_units)
 			path := painting_clip_path_from_canvas_path(html.canvas_gfx_path_from_svg_path_with_precision(svg_path, node.document().font_rendering_policy() == .chromium), if computed.fill_rule() == .evenodd {
@@ -3941,10 +3951,10 @@ fn collect_svg_mask_paint_operations(node &Node, state &LayoutState,
 					mut dasharray := []f32{}
 					mut dashoffset := f32(0)
 					if has_stroke {
-						dashes := resolved_svg_stroke_dasharray(computed, percentage_basis)
+						dashes := resolved_svg_stroke_dasharray(computed, percentage_basis, chromium_stroke)
 						if dashes.len > 0 {
 							calibrated, offset := calibrated_svg_stroke_dashes(node, svg_path,
-								dashes, resolved_svg_stroke_dashoffset(computed, percentage_basis))
+								dashes, resolved_svg_stroke_dashoffset(computed, percentage_basis, chromium_stroke))
 							dasharray = calibrated.map(f32(it))
 							dashoffset = f32(offset)
 						}
@@ -4360,10 +4370,10 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 			chromium_svg_paint_components(node, .fill, svg_fill_rgba),
 			chromium_svg_paint_components(node, .stroke, svg_stroke_rgba))
 		percentage_basis := viewport_percentage_basis(node, state)
-		svg_stroke_width = svg_used_stroke_width(computed, percentage_basis,
-			node.document().font_rendering_policy() == .chromium)
-		svg_stroke_dasharray = resolved_svg_stroke_dasharray(computed, percentage_basis)
-		svg_stroke_dashoffset = resolved_svg_stroke_dashoffset(computed, percentage_basis)
+		chromium_stroke := node.document().font_rendering_policy() == .chromium
+		svg_stroke_width = svg_used_stroke_width(computed, percentage_basis, chromium_stroke)
+		svg_stroke_dasharray = resolved_svg_stroke_dasharray(computed, percentage_basis, chromium_stroke)
+		svg_stroke_dashoffset = resolved_svg_stroke_dashoffset(computed, percentage_basis, chromium_stroke)
 		svg_stroke_dasharray, svg_stroke_dashoffset = calibrated_svg_stroke_dashes(node, path,
 			svg_stroke_dasharray, svg_stroke_dashoffset)
 		svg_non_scaling_stroke = computed.vector_effect() == .non_scaling_stroke

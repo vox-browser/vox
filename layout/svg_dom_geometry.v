@@ -3,7 +3,6 @@ module layout
 import cpuraster
 import css
 import dom
-import math
 import painting
 import svg
 
@@ -47,15 +46,18 @@ pub fn svg_dom_geometry(element &dom.Element) SVGDOMGeometry {
 	path := svg.geometry_path(model,viewport_width,viewport_height)
 	projection := svg_paint_path_projection(path,if computed.fill_rule() == .evenodd { painting.WindingRule.even_odd } else { painting.WindingRule.nonzero },true,true)
 	bounds := svg_path_bounds(path) or { svg.Rect{} }
-	percentage_basis := (viewport_width+viewport_height)/2
+	chromium := element.document().font_rendering_policy() == .chromium
+	diagonal := svg_normalized_diagonal(viewport_width, viewport_height)
+	percentage_basis := if chromium { diagonal } else { (viewport_width + viewport_height) * 0.5 }
+	values := unsafe { &css.ComputedValues(computed) }
 	dashes, dash_offset := model.calibrated_stroke_dashes(path,
-		resolved_svg_stroke_dasharray(computed,percentage_basis),
-		unsafe { &css.ComputedValues(computed) }.stroke_dashoffset().to_px(computed.length_resolution_context(),css.CSSPixels.nearest_value_for(percentage_basis)).to_double())
+		resolved_svg_stroke_dasharray(computed, percentage_basis, chromium),
+		resolved_svg_stroke_dashoffset(values, percentage_basis, chromium))
 	return SVGDOMGeometry{
 		path:path
 		packed_path:cpuraster.PackedPath{segments:projection.packed_segments,even_odd:computed.fill_rule() == .evenodd}
 		bounds:dom.DOMRect{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height}
-		stroke_width:svg_used_stroke_width(unsafe { &css.ComputedValues(computed) },math.sqrt((viewport_width*viewport_width+viewport_height*viewport_height)/2),element.document().font_rendering_policy() == .chromium)
+		stroke_width:svg_used_stroke_width(values, diagonal, chromium)
 		stroke_cap:match computed.stroke_linecap() { .butt { 0 } .round { 1 } .square { 2 } }
 		stroke_join:match computed.stroke_linejoin() { .round { 0 } .bevel { 1 } else { 2 } }
 		stroke_miter:computed.stroke_miterlimit()
