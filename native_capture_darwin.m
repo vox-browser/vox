@@ -3385,7 +3385,7 @@ void native_begin_backdrop_filter_layer(float canvas_width, float canvas_height,
 	float bottom_right_x, float bottom_right_y, float bottom_left_x,
 	float bottom_left_y, float transform_a, float transform_b, float transform_c,
 	float transform_d, float transform_e, float transform_f, float page_x,
-	float page_y, float scroll_y, int source_outside_current_filter) {
+	float page_y, float scroll_y, int source_outside_current_filter, int parent_layers) {
 	if (native_css_filter_stack_depth >= NATIVE_CSS_FILTER_MAX_DEPTH) {
 		native_css_filter_overflow_depth++;
 		return;
@@ -3393,6 +3393,16 @@ void native_begin_backdrop_filter_layer(float canvas_width, float canvas_height,
 	CGContextRef destination = [[NSGraphicsContext currentContext] CGContext];
 	CGContextRef source = destination;
 	CGContextRef transparent_source = NULL;
+	// Only ordinary offscreen compositor groups share the parent's bitmap
+	// geometry. Stop at any intervening mask, filter or Quartz fallback.
+	if (!source_outside_current_filter && !native_opacity_group_overflow_depth) {
+		for (int i = native_opacity_group_depth - 1; i >= 0 && parent_layers > 0; --i, --parent_layers) {
+			const NativeOpacityGroup *group = &native_opacity_groups[i];
+			if (!group->offscreen || group->context != source || group->opacity != 1
+				|| group->blend_mode != 0) break;
+			source = group->parent;
+		}
+	}
 	if (source_outside_current_filter && native_css_filter_stack_depth > 0) {
 		NativeCSSFilterLayer const *current_filter =
 			&native_css_filter_stack[native_css_filter_stack_depth - 1];

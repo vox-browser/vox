@@ -215,6 +215,21 @@ fn bound_visual_effect_contents(mut commands []PaintCommand) {
 			continue
 		}
 		if stack.len == 0 { continue }
+		if command.kind == 'apply_backdrop_filter' && filters.len == 0 {
+			// Before the first draw a promoted surface is empty. Read through
+			// those surfaces, but keep the result and foreground in the group.
+			// The filter itself makes this scope unbounded below, so the next
+			// backdrop cannot skip past it or any previously painted siblings.
+			mut depth := 0
+			for i := stack.len - 1; i >= 0 && depth < 255; i-- {
+				scope := stack[i]
+				if !scope.bounded || scope.has_ink { break }
+				layer := commands[scope.begin].visual_layer_data or { break }
+				if !layer.backdrop_passthrough || layer.opacity != 1 || layer.blend_mode != .normal { break }
+				depth++
+			}
+			commands[index].backdrop_parent_layers = u8(depth)
+		}
 		if command.kind == 'end_css_effect_layer' {
 			mut bounds := stack.pop()
 			if bounds.filter_depth != filters.len { bounds.bounded = false }

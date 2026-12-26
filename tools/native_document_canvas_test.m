@@ -58,7 +58,7 @@ static void paint_frame(id view, SEL selector, NSRect rect) {
  if (scenario == 2) native_add_css_filter_operation(0, 1.25, 0, 0, (gg__Color){0});
  if (scenario == 3 || scenario == 4) {
   native_begin_backdrop_filter_layer(width, height, 4, 3, width-12, height-9,
-   2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0, scenario == 4);
+   2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0, scenario == 4, 0);
   native_add_css_filter_operation(0, 1.5, 0, 0, (gg__Color){0});
   native_end_backdrop_filter_layer(0.61);
   assert(NSGraphicsContext.currentContext.CGContext == root);
@@ -291,7 +291,7 @@ static CGImageRef render_backdrop_blur(BOOL control, BOOL bgra, enum BackdropCas
     if (scenario == backdrop_nearby_ink)
         CGContextFillRect(context, CGRectMake(39, 216, 8, 12));
     native_begin_backdrop_filter_layer(width, height, 48.25, 10.75, 40, 26,
-        2, 3, 3, 2, 2, 2, 3, 3, 1, 0.04, 0, 1, 0, 0, 0, 0, 0, 0);
+        2, 3, 3, 2, 2, 2, 3, 3, 1, 0.04, 0, 1, 0, 0, 0, 0, 0, 0, 0);
     native_add_css_filter_operation(0, 5.0, 0, 0, (gg__Color){0});
     if (scenario == backdrop_color_chain)
         native_add_css_filter_operation(3, 33.0, 0, 0, (gg__Color){0});
@@ -312,6 +312,39 @@ static CGImageRef render_backdrop_blur(BOOL control, BOOL bgra, enum BackdropCas
     CGImageRef image = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
     return image;
+}
+
+static void check_promoted_backdrop_source(void) {
+    test_scale = 1;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef canvases[3];
+    for (int i = 0; i < 3; ++i) {
+        canvases[i] = CGBitmapContextCreate(NULL, 16, 16, 8, 64, space,
+            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        assert(canvases[i]);
+        if (i > 0) native_opacity_groups[i-1] = (NativeOpacityGroup){
+            .offscreen = 1, .parent = canvases[i-1], .context = canvases[i], .opacity = 1
+        };
+    }
+    CGColorSpaceRelease(space);
+    CGContextSetRGBFillColor(canvases[0], 1, 0, 0, 1);
+    CGContextFillRect(canvases[0], CGRectMake(0, 0, 16, 16));
+    NSGraphicsContext *saved = NSGraphicsContext.currentContext;
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:canvases[2] flipped:NO];
+    native_opacity_group_depth = 2;
+    for (int isolated = 0; isolated <= 1; ++isolated) {
+        native_opacity_groups[0].opacity = isolated ? 0.5 : 1;
+        native_begin_backdrop_filter_layer(16, 16, 0, 0, 16, 16,
+            0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2);
+        NativeCSSFilterLayer *layer = &native_css_filter_stack[0];
+        assert(layer->destination == canvases[2] && layer->backdrop_bitmap.bytes);
+        assert(CFDataGetBytePtr(layer->backdrop_bitmap.bytes)[0] == (isolated ? 0 : 255));
+        native_end_backdrop_filter_layer(1);
+        CGContextClearRect(canvases[2], CGRectMake(0, 0, 16, 16));
+    }
+    native_opacity_group_depth = 0;
+    NSGraphicsContext.currentContext = saved;
+    for (int i = 0; i < 3; ++i) CGContextRelease(canvases[i]);
 }
 
 static void check_empty_backdrop_blurs(void) {
@@ -347,6 +380,7 @@ int main(void) {
   fprintf(stderr, "PASS %d exact root/nested/CSS/SVG/backdrop/overflow/state/immutable-frame comparisons; %d guarded rejections plus NULL\n", comparisons, rejected);
   check_background_initial_clear();
   check_shape_raster_ownership();
+  check_promoted_backdrop_source();
   check_empty_backdrop_blurs();
  }
 }

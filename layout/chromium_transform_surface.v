@@ -3,6 +3,24 @@ module layout
 import css
 import dom
 
+// Keep the foreground's independent raster origin without making a transform
+// hint hide the page from a descendant's backdrop filter.
+fn chromium_surface_passes_backdrop(box &BlockBox) bool {
+	if box.layout_handle == unsafe { nil } || box.filters().filter.has_filters() { return false }
+	// The box's own filter is its first draw. Once drawn it becomes the
+	// backdrop root for the children, even if its result is transparent.
+	if box.filters().backdrop_filter.has_filters() { return true }
+	node := unsafe { &Node(box.layout_handle) }
+	computed := node.computed_values()
+	hint := computed.will_change()
+	return computed.isolation() != .isolate && computed.clip_path() == none
+		&& computed.mask() == none && computed.mask_image() == none
+		&& !hint.has_property(.opacity) && !hint.has_property(.filter)
+		&& !hint.has_property(.backdrop_filter) && !hint.has_property(.mix_blend_mode)
+		&& !hint.has_property(.clip_path) && !hint.has_property(.mask_image)
+		&& !chromium_compositor_animation_properties(node).opacity
+}
+
 // Blink retains a composited surface for opacity/transform will-change hints and for
 // non-perspective 3D operations even when their matrix is affine. Painting the
 // descendants in a single ancestor picture changes their premultiplied rounding.

@@ -747,6 +747,7 @@ pub:
 	filter     ?painting.GfxFilter = ?painting.GfxFilter(none)
 	filter_output_clips &PaintClipList = unsafe { nil }
 	mask_clip  PaintClip
+	backdrop_passthrough bool
 	svg_graphics_opacity bool
 	// The command's clip was narrowed to known ink for surface allocation.
 	// clip_rect retains the original ancestor clip for compositor eligibility.
@@ -1069,6 +1070,8 @@ pub mut:
 	// layer while the filtered backdrop is painted into the layer with the box.
 	backdrop_filter_data           ?&painting.GfxFilter = ?&painting.GfxFilter(none)
 	backdrop_source_outside_filter bool
+	// Empty compositor surfaces above the pixels sampled by this filter.
+	backdrop_parent_layers u8
 	// Nested viewport replay can override the mask geometry while sharing the
 	// immutable layer snapshot retained by the original recording.
 	mask_clip_data ?&PaintClip = ?&PaintClip(none)

@@ -19,7 +19,9 @@ def entry_points(text):
         start = text.index(signature)
         return text[start:text.index("\n}\n", start) + 2]
 
-    declarations = text[text.index("#define NATIVE_CSS_FILTER_MAX_DEPTH"):
+    declarations = text[text.index("// A Chromium-profile opacity group"):
+                        text.index("VOX_NATIVE_STATE int native_opaque_layer_continuation")]
+    declarations += text[text.index("#define NATIVE_CSS_FILTER_MAX_DEPTH"):
                         text.index("// Run after the native draw has unwound.")]
     # This fixture does not use decoded SVG image nodes.
     declarations = declarations.replace(

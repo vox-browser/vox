@@ -613,6 +613,9 @@ fn scroll_raster_command_hash_ex(command &layout.PaintCommand, scroll f64, trans
 		}
 	}
 	h = srk_bool(h, command.backdrop_source_outside_filter)
+	if command.kind == 'apply_backdrop_filter' {
+		h = srk_int(h, command.backdrop_parent_layers)
+	}
 	if clip := command.mask_clip_data {
 		h = srk_mix(h, clip.cache_key)
 		h = srk_mix(h, clip.scope_id)

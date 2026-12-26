@@ -166,6 +166,7 @@ fn own_static_svg_command(command &PaintCommand) ?PaintCommand {
 		visual_layer_list:                layers
 		visual_layer_data:                layer
 		backdrop_source_outside_filter:   command.backdrop_source_outside_filter
+		backdrop_parent_layers:           command.backdrop_parent_layers
 		mask_clip_data:                   mask
 		fixed_to_viewport:                command.fixed_to_viewport
 		scrollbar_thumb_travel_ratio:     command.scrollbar_thumb_travel_ratio

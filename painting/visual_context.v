@@ -275,6 +275,8 @@ pub:
 	filter     ?GfxFilter
 	// A compositor surface also isolates descendants at full opacity.
 	isolated   bool
+	// A transform-only compositor surface does not establish a backdrop root.
+	backdrop_passthrough bool
 	svg_graphics_opacity bool
 }
 
