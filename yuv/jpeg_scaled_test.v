@@ -233,3 +233,60 @@ fn test_mildly_minified_jpeg_crop_samples_native_luma_and_chroma_centers() {
 	assert !jpeg_native_crop_supported(6, 4, [f64(0), 0, 6, 4]!, 5, 3)
 	assert !jpeg_native_crop_supported(6, 4, [f64(1), 0, 4, 4]!, 4, 4)
 }
+
+fn test_jpeg_background_subset_uses_enclosing_texel_bounds() {
+	assert !jpeg_background_subset(675, 1200, [f64(0), 0.777154, 675, 1198.445679]!)
+	assert jpeg_background_subset(675, 1200, [f64(0.148026), 1.036206, 674.703918, 1197.890503]!)
+	assert !jpeg_background_subset(10, 8, [f64(0.99), 0.99, 8.02, 6.02]!)
+	for crop in [[f64(1), 0, 9, 8]!, [f64(0), 1, 10, 7]!, [f64(0), 0, 9, 8]!,
+		[f64(0), 0, 10, 7]!] {
+		assert jpeg_background_subset(10, 8, crop)
+	}
+}
+
+fn test_minified_jpeg_subset_keeps_original_luma_unless_a_scaled_decode_is_reused() {
+	// Alternating columns collapse to uniform gray in a half-size decode.
+	mut planes := []u8{len: 40, init: u8(index % 2 * 200)}
+	planes << []u8{len: 20, init: 128}
+	crop := [f64(1), 0, 8, 4]!
+	original := jpeg_background_pixels(planes, 10, 4, true, crop, 3, 2) or { panic('crop') }
+	scaled := jpeg_background_pixels(planes, 10, 4, true, crop, 3, 2,
+		original_planes: false) or { panic('scaled crop') }
+	for y in 0 .. 2 {
+		for x, luma in [33, 100, 167] {
+			offset := (y * 3 + x) * 4
+			assert original[offset] == luma
+			assert scaled[offset] == 100
+		}
+	}
+	assert jpeg_background_pixels(planes[..59], 10, 4, true, crop, 3, 2) == none
+}
+
+fn test_jpeg_decode_history_preserves_first_draw_and_separates_resources_and_sizes() {
+	mut history := JpegDecodeHistory{}
+	assert history.select_decode(1, 'poster.jpg', 675, 1200, 285.125, 506.9, true)
+	assert history.select_decode(1, 'poster.jpg', 675, 1200, 285, 506, false)
+	assert !history.select_decode(1, 'poster.jpg?other', 675, 1200, 285, 506, false)
+	assert !history.select_decode(1, 'poster.jpg?other', 675, 1200, 285.125, 506.9, true)
+	assert !history.select_decode(1, 'poster.jpg', 675, 1200, 150, 270, false)
+	assert !history.select_decode(1, 'poster.jpg', 676, 1200, 285, 506, false)
+	assert !history.select_decode(2, 'poster.jpg', 675, 1200, 285, 506, false)
+}
+
+fn test_odd_jpeg_subset_keeps_chroma_on_two_pixel_centers() {
+	// The last chroma texel covers the seventh pixel and the padding.
+	// The crop samples midway between adjacent chroma values on both axes.
+	mut planes := []u8{len: 49, init: 128}
+	planes << []u8{len: 16, init: u8(98 + index % 4 * 20)}
+	planes << []u8{len: 16, init: u8(98 + index / 4 * 20)}
+	pixels := jpeg_background_pixels(planes, 7, 7, true, [f64(1), 1, 6, 6]!, 3, 3) or {
+		panic('odd crop')
+	}
+	for y, red in [100, 128, 156] {
+		for x, blue in [93, 128, 163] {
+			offset := (y * 3 + x) * 4
+			assert pixels[offset] == red
+			assert pixels[offset + 2] == blue
+		}
+	}
+}

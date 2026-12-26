@@ -5,7 +5,7 @@ import cpuraster
 import imageraster
 
 // A mildly minified crop uses the original JPEG planes. At half size
-// Chromium switches to a scaled decode. Intermediate scales need mip filtering.
+// full-image draws can use a scaled decode. Intermediate scales need mip filtering.
 pub fn jpeg_native_crop_supported(width int, height int, source [4]f64, tw int, th int) bool {
 	return tw > 0 && th > 0 && tw <= 2048 && th <= 2048
 		&& source[2] >= tw && source[3] >= th && (source[2] > tw || source[3] > th)
@@ -13,11 +13,26 @@ pub fn jpeg_native_crop_supported(width int, height int, source [4]f64, tw int, 
 		&& (source[2] < width || source[3] < height)
 }
 
+// A strict source subset cannot request a scaled decode of the entire
+// JPEG. Fractional insets still cover a texel until a whole row or column
+// is excluded by the enclosing integer source rectangle.
+pub fn jpeg_background_subset(width int, height int, source [4]f64) bool {
+	return source[0] >= 1 || source[1] >= 1
+		|| source[0] + source[2] <= width - 1 || source[1] + source[3] <= height - 1
+}
+
+@[params]
+pub struct JpegBackgroundOptions {
+pub:
+	// A previous draw of the same resource may already have selected a decode.
+	original_planes ?bool
+}
+
 // A single background tile may expose only a fractional rectangle of a
 // decoded JPEG. Choose the decode size for the complete scaled image, then
 // sample the visible subset in that texture before converting to RGB.
 pub fn jpeg_background_pixels(planes []u8, width int, height int, subsampled bool,
-	source [4]f64, tw int, th int) ?[]u8 {
+	source [4]f64, tw int, th int, options JpegBackgroundOptions) ?[]u8 {
 	native_crop := jpeg_native_crop_supported(width, height, source, tw, th)
 	if width <= 0 || height <= 0 || width > 4096 || height > 4096 || width * height > 4 * 1024 * 1024
 		|| tw <= 0 || th <= 0 || tw > 2048 || th > 2048 || source.any(!math.is_finite(it) || it < 0)
@@ -27,28 +42,33 @@ pub fn jpeg_background_pixels(planes []u8, width int, height int, subsampled boo
 	}
 	full_width := f64(tw) * width / source[2]
 	full_height := f64(th) * height / source[3]
+	use_original := native_crop || (options.original_planes or {
+		jpeg_background_subset(width, height, source)
+	})
 	mut dw, mut dh := width, height
-	if !native_crop {
+	if !use_original {
 		dw, dh = imageraster.decode_size(width, height, full_width, full_height) or { return none }
+		// More severe residual minification needs another mip level.
+		if dw / full_width >= math.sqrt2 || dh / full_height >= math.sqrt2 { return none }
 	}
-	// More severe residual minification needs another mip level.
-	if dw / full_width >= math.sqrt2 || dh / full_height >= math.sqrt2 { return none }
-	data := if native_crop { planes } else {
+	data := if use_original { planes } else {
 		jpeg_scaled_planes(planes, width, height, dw, dh, subsampled) or { return none }
 	}
-	cw := if native_crop && subsampled { (dw + 1) / 2 } else { dw }
-	ch := if native_crop && subsampled { (dh + 1) / 2 } else { dh }
+	cw := if use_original && subsampled { (dw + 1) / 2 } else { dw }
+	ch := if use_original && subsampled { (dh + 1) / 2 } else { dh }
 	if data.len != dw * dh + 2 * cw * ch { return none }
 	n := dw * dh
 	ys, us, vs := data[..n], data[n..n + cw * ch], data[n + cw * ch..]
 	mut pixels := []u8{len: tw * th * 4}
 	for y in 0 .. th {
 		sy := (source[1] + (y + 0.5) * source[3] / th) * dh / height - 0.5
-		cy := if ch == dh { sy } else { (sy + 0.5) * ch / dh - 0.5 }
+		// 4:2:0 chroma centers stay two luma pixels apart. The last
+		// chroma texel in an odd dimension also covers the padded pixel.
+		cy := if use_original && subsampled { (sy + 0.5) * 0.5 - 0.5 } else { sy }
 		for x in 0 .. tw {
 			sx := (source[0] + (x + 0.5) * source[2] / tw) * dw / width - 0.5
 			yy := jpeg_plane_sample(ys, dw, dh, sx, sy)
-			cx := if cw == dw { sx } else { (sx + 0.5) * cw / dw - 0.5 }
+			cx := if use_original && subsampled { (sx + 0.5) * 0.5 - 0.5 } else { sx }
 			u := jpeg_plane_sample(us, cw, ch, cx, cy) - 128
 			v := jpeg_plane_sample(vs, cw, ch, cx, cy) - 128
 			i := (y * tw + x) * 4

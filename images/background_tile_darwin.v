@@ -29,14 +29,20 @@ fn (mut app BrowserApp) sampled_background_tile(image &gg.Image, url string, sou
 	if !jpeg && (bytes[0] != 137 || image.data == unsafe { nil } || app.document == unsafe { nil }
 		|| source != painting.Rect{0, 0, f64(image.width), f64(image.height)}
 		|| app.document.rendering_device_pixel_ratio() != 1) { return none }
-	key := '\x00sampled-background:${fastsha256.sum(bytes).hex()}:${tw}x${th}:${crop}'
+	mut original := false
+	if jpeg && source.width >= 2 * tw && source.height >= 2 * th {
+		original = app.jpeg_decode_history.select_decode(app.navigation_generation, url,
+			image.width, image.height, f64(tw) * image.width / source.width,
+			f64(th) * image.height / source.height, yuv.jpeg_background_subset(image.width, image.height, crop))
+	}
+	key := '\x00sampled-background:${original}:${fastsha256.sum(bytes).hex()}:${tw}x${th}:${crop}'
 	for i in 0 .. app.sampled_background_tiles.len {
 		if app.sampled_background_tiles[i].key == key {
 			return &app.sampled_background_tiles[i].image
 		}
 	}
 	pixels := if jpeg {
-		jpeg_background_pixels(bytes, image, crop, tw, th) or { return none }
+		jpeg_background_pixels(bytes, image, crop, tw, th, original) or { return none }
 	} else {
 		rgba := unsafe { (&u8(image.data)).vbytes(image.width * image.height * 4) }
 		imageraster.png_background_pixels(bytes, rgba, image.width, image.height, tw, th) or { return none }

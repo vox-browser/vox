@@ -464,6 +464,7 @@ mut:
 	background_image_ids                map[string]int
 	sampled_background_tiles            [4]SampledBackgroundTile
 	next_sampled_background_tile        int
+	jpeg_decode_history                 yuv.JpegDecodeHistory
 	force_dark_image_states             map[string]int
 	force_dark_image_bitmaps            map[string]&dom.Bitmap_
 	force_dark_images                   map[string]&gg.Image
@@ -7018,6 +7019,15 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 						&& !(app.chromium_background_uses_local_origin && chromium_coincident_image_clip(command,
 							command.clip_list.items[gpu_image_ancestor_clip]))) {
 						C.native_add_corner_rounded_clip(f32(clip.x), f32(clip.y), f32(clip.width), f32(clip.height), f32(radii.top_left.horizontal), f32(radii.top_left.vertical), f32(radii.top_right.horizontal), f32(radii.top_right.vertical), f32(radii.bottom_right.horizontal), f32(radii.bottom_right.vertical), f32(radii.bottom_left.horizontal), f32(radii.bottom_left.vertical), f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
+					}
+					if gpu_clip && result.bitmap.scaling != .nearest_neighbor
+						&& source_rect == [f32(0), 0, f32(image.width), f32(image.height)]!
+						&& matrix[1] == 0 && matrix[2] == 0 && matrix[0] > 0 && matrix[3] > 0
+						&& image.width >= 2 * draw_rect.width * matrix[0]
+						&& image.height >= 2 * draw_rect.height * matrix[3] {
+						// A full-image draw can prime a later background of the same resource.
+						app.jpeg_decode_history.select_decode(app.navigation_generation, image_data.image_url,
+							image.width, image.height, draw_rect.width * matrix[0], draw_rect.height * matrix[3], false)
 					}
 					if app.draw_sampled_jpeg(command,image,image_data.image_url,draw_rect,source_rect,clip_data,matrix,
 						page_x,page_y,scroll_y,result.bitmap.scaling == .nearest_neighbor)

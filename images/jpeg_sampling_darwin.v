@@ -12,7 +12,7 @@ import os
 fn C.native_decode_jpeg_yuv_for_scaled_paint(bytes &u8, length uint, width &i32, height &i32,
 	size &i32, chroma_subsampling &i32) &u8
 
-fn jpeg_background_pixels(bytes []u8, image &gg.Image, crop [4]f64, tw int, th int) ?[]u8 {
+fn jpeg_background_pixels(bytes []u8, image &gg.Image, crop [4]f64, tw int, th int, original bool) ?[]u8 {
 	if !yuv.jpeg_scaled_paint_supported(bytes) { return none }
 	mut w, mut h, mut size, mut sampling := i32(0), i32(0), i32(0), i32(0)
 	planes := C.native_decode_jpeg_yuv_for_scaled_paint(bytes.data, uint(bytes.len), &w, &h,
@@ -21,7 +21,7 @@ fn jpeg_background_pixels(bytes []u8, image &gg.Image, crop [4]f64, tw int, th i
 	defer { C.native_free_jpeg_pixels(planes) }
 	if w != image.width || h != image.height { return none }
 	return yuv.jpeg_background_pixels(unsafe { planes.vbytes(size) }, w, h, sampling == 2,
-		crop, tw, th)
+		crop, tw, th, original_planes: original)
 }
 
 // The plane-scaling path is limited to small circular minified avatars.
