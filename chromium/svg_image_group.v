@@ -38,6 +38,9 @@ struct C.VoxGraphitePath {
 	has_float_color    int
 	float_color        [4]f32
 	gradient_premul    int
+	dash_count         int
+	dash_intervals     &f64
+	dash_offset        f64
 }
 
 fn C.native_draw_svg_path_batch(&C.VoxGraphitePath, int, &f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, &f32) int

@@ -382,13 +382,17 @@ fn chromium_single_svg_opacity_group(commands []PaintCommand, first int, end int
 	}
 	command := unsafe { &commands[first + 1] }
 	if command.kind != 'draw_svg_path' || command.svg_data == unsafe { nil }
-		|| (command.stroke_color != '' && command.stroke_width > 0)
 		|| (command.opacity != 1 && f32(command.opacity) != f32(layer.opacity))
 		|| f32(command.group_opacity) != f32(layer.opacity) {
 		return false
 	}
 	data := command.svg_data
 	if data.fill_pattern != none || data.stroke_pattern != none { return false }
+	// A stroke alone can fold graphics opacity into its paint just like a fill.
+	if command.stroke_color != '' && command.stroke_width > 0 {
+		return layer.svg_graphics_opacity && command.color == '' && data.svg_gradient_data == none
+			&& !data.non_scaling_stroke && data.stroke_dasharray.len % 2 == 0
+	}
 	if data.svg_gradient_data == none { return command.color != '' }
 	// Like a solid fill, a single gradient is one paint in the parent picture.
 	return layer.svg_graphics_opacity && command.stroke_linear_gradient() == none

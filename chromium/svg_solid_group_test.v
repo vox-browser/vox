@@ -329,3 +329,36 @@ fn test_svg_run_starting_with_opacity_uses_the_inner_path_viewport() {
 	viewport := chromium_svg_run_viewport(commands, 0, end) or { panic('missing viewport') }
 	assert viewport == layout.LayoutRect{33.25, 432.875, 10.5, 2.375}
 }
+
+fn test_svg_stroke_batch_encloses_transformed_miters_and_square_caps_before_clipping() {
+	stroke := layout.PaintCommand{
+		kind: 'draw_svg_path'
+		stroke_color: '#345'
+		stroke_width: 4
+		transform: [f64(2), 0, 0, 3, 10, 20]!
+		svg_data: &layout.PaintSVGPathData{
+			stroke_miterlimit: 4
+			path_data: [f32(0), 2, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+				1, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+				1, 8, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+		}
+	}
+	bounds := chromium_svg_batch_bounds(&stroke) or { panic('missing miter bounds') }
+	assert bounds == layout.LayoutRect{-3, -5, 46, 80}
+	square := layout.PaintCommand{
+		...stroke
+		svg_data: &layout.PaintSVGPathData{ ...stroke.svg_data, stroke_linecap: 2, stroke_linejoin: 1 }
+	}
+	viewport := chromium_svg_run_viewport([square, square], 0, 2) or { panic('square cap') }
+	assert viewport == layout.LayoutRect{7, 10, 26, 50}
+	clipped := layout.PaintCommand{
+		...stroke
+		has_clip: true
+		clip_x: 12.25
+		clip_y: 4.5
+		clip_width: 10
+		clip_height: 12
+	}
+	clip := chromium_svg_run_viewport([clipped, clipped], 0, 2) or { panic('clip') }
+	assert clip == layout.LayoutRect{12.25, 4.5, 10, 12}
+}

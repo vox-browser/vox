@@ -47,3 +47,39 @@ fn test_adjacent_svg_paths_share_samples_until_the_resolve() {
 		assert sha256.sum(pixels).hex() == expected, 'flags=${flags}'
 	}
 }
+
+fn test_svg_batch_cache_tracks_dash_intervals_and_phase_by_value() {
+	data := [f32(0), 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 24, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	mut intervals := [4.0, 4.0]
+	matrix := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+	viewport := [f32(0), 0, 24, 8]!
+	mut path := C.VoxGraphitePath{
+		matrix:         matrix
+		segments:       data.data
+		segment_count:  2
+		stroke:         1
+		stroke_width:   2
+		alpha:          255
+		dash_count:     2
+		dash_intervals: intervals.data
+	}
+	for step in 0 .. 4 {
+		// Reuse the same interval storage, then change only the phase.
+		intervals[0] = if step in [1, 2] { 2.0 } else { 4.0 }
+		path.dash_offset = if step == 2 { 2.0 } else { 0.0 }
+		mut pixels := []u8{len: 24 * 8 * 4}
+		assert draw_svg_image(pixels.data, 24, 8, 24 * 4, 6, &path, 1, &matrix[0],
+			&viewport[0], unsafe { nil }) == 1
+		for x in 0 .. 24 {
+			phase := (x + int(path.dash_offset)) % int(intervals[0] + intervals[1])
+			expected := if phase < int(intervals[0]) { u8(255) } else { u8(0) }
+			assert pixels[(4 * 24 + x) * 4 + 3] == expected
+		}
+	}
+	path.dash_count = 1
+	assert !path_supported(&path)
+	path.dash_count = 2
+	path.dash_intervals = unsafe { nil }
+	assert !path_supported(&path)
+}

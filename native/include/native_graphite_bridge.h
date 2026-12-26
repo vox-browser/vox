@@ -116,6 +116,10 @@ typedef struct {
     float float_color[4];
     // CSS interpolates premultiplied colors; SVG retains straight components.
     int gradient_premul;
+    // Borrowed for the synchronous SVG draw, in path-local units.
+    int dash_count;
+    const double *dash_intervals;
+    double dash_offset;
 } VoxGraphitePath;
 
 typedef struct {

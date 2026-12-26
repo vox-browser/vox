@@ -38,6 +38,9 @@ pub mut:
 	has_float_color    i32
 	float_color        [4]f32
 	gradient_premul    i32
+	dash_count         i32
+	dash_intervals     &f64
+	dash_offset        f64
 }
 
 // path_supported reports whether gg.canvas may reproduce the descriptor:
@@ -48,6 +51,10 @@ pub mut:
 fn path_supported(path &C.VoxGraphitePath) bool {
 	if path.gradient != 0 && (path.stops == unsafe { nil } || path.stop_count < 2
 		|| path.linear_color_space != 0) {
+		return false
+	}
+	if path.dash_count != 0 && (path.stroke == 0 || path.dash_count < 2
+		|| path.dash_count % 2 != 0 || path.dash_intervals == unsafe { nil }) {
 		return false
 	}
 	return path.segments != unsafe { nil } && path.segment_count > 0
@@ -288,6 +295,10 @@ fn draw_descriptor(mut target canvas.GpuSurface, path &C.VoxGraphitePath, parent
 	}
 	if pattern := dash {
 		geometry = dash_svg_geometry(geometry, pattern, path.matrix, non_scaling)!
+	} else if path.dash_count > 0 {
+		intervals := []f64{len: int(path.dash_count), init: unsafe { path.dash_intervals[index] }}
+		geometry = dash_svg_geometry(geometry, SVGPathDash{intervals, path.dash_offset},
+			path.matrix, non_scaling)!
 	}
 	mut color := shape_color([path.red, path.green, path.blue, path.alpha]!, path.has_float_color != 0,
 		path.float_color)

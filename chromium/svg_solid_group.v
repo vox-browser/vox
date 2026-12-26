@@ -1,5 +1,6 @@
 module main
 
+import cpuraster
 import layout
 import painting
 import math
@@ -15,7 +16,7 @@ fn chromium_svg_solid_path_supported(command &layout.PaintCommand) bool {
 // batches carry only their intersected rectangular viewport.
 fn chromium_svg_compositor_path_supported(command &layout.PaintCommand) bool {
 	// Whole pictures retain Skia's complete stroked-path bounds, including
-	// curves, round caps and joins. Only the scalar batch needs line-only bounds.
+	// curves, round caps and joins. Gap checks still need line-only bounds.
 	return chromium_shared_recording_clips_supported(command)
 		&& chromium_svg_simple_path_supported(command, true, true)
 }
@@ -26,7 +27,7 @@ fn chromium_svg_solid_path_supported_with_clips(command &layout.PaintCommand,
 }
 
 // A complete picture uses Skia's stroked-path bounds. It can retain round
-// caps, curves and joins which the compact scalar batch cannot enclose.
+// caps, curves and joins without the simple-path restrictions of gap checks.
 fn chromium_svg_picture_path_supported(command &layout.PaintCommand) bool {
 	return chromium_svg_simple_path_supported(command, false, true)
 }
@@ -48,9 +49,8 @@ fn chromium_svg_simple_path_supported(command &layout.PaintCommand,
 	}
 	if has_stroke && data.non_scaling_stroke { return false }
 	if has_stroke && !allow_curved_strokes {
-		// The scalar bounds below enclose transformed butt-ended line
-		// segments. Curves, joins and non-scaling strokes keep their existing
-		// replay path, which computes the complete stroked outline bounds.
+		// This predicate also protects callers using the narrower MSAA
+		// trigger bounds, which enclose only butt-ended line segments.
 		if data.stroke_linecap != 0 { return false }
 		mut at_start := false
 		stride := layout.compatibility_clip_path_segment_stride
@@ -185,6 +185,27 @@ fn (mut app BrowserApp) draw_chromium_svg_opacity_group(commands []layout.PaintC
 	return if drawn == start + 2 { start + 3 } else { start }
 }
 
+// A stroke can reach outside the MSAA trigger bounds at a square cap or
+// miter join. Enclose the decoded centerline (including corrected arc radii)
+// and expand in local coordinates before applying the path transform.
+fn chromium_svg_batch_bounds(command &layout.PaintCommand) ?layout.LayoutRect {
+	if command.stroke_color == '' { return chromium_msaa_trigger_rect(command) }
+	data := command.svg_data
+	if data == unsafe { nil } || data.non_scaling_stroke { return none }
+	width := f32(command.stroke_width)
+	miter := f32(data.stroke_miterlimit)
+	if !(width > 0) || !math.is_finite(f64(width)) || !math.is_finite(f64(miter)) {
+		return none
+	}
+	local := cpuraster.canvas_path(data.path_data, false).bounds() or { return none }
+	pad := portable_svg_stroke_outset(data, width, miter)
+	matrix := multiply_paint_transforms(command.transform, data.path_transform)
+	bounds := transformed_raster_bounds(matrix, f64(local.left) - pad, f64(local.top) - pad,
+		f64(local.right) - f64(local.left) + 2 * pad, f64(local.bottom) - f64(local.top) + 2 * pad)
+	// Antialiasing coverage is measured in destination pixels.
+	return layout.LayoutRect{bounds.x - 1, bounds.y - 1, bounds.width + 2, bounds.height + 2}
+}
+
 fn chromium_svg_run_viewport(commands []layout.PaintCommand, start int,
 	end int) ?layout.LayoutRect {
 	if start < 0 || end <= start || end > commands.len { return none }
@@ -194,7 +215,7 @@ fn chromium_svg_run_viewport(commands []layout.PaintCommand, start int,
 	mut bottom := math.inf(-1)
 	for index in start .. end {
 		if commands[index].kind in ['begin_css_effect_layer', 'end_css_effect_layer'] { continue }
-		bounds := chromium_msaa_trigger_rect(&commands[index]) or { return none }
+		bounds := chromium_svg_batch_bounds(&commands[index]) or { return none }
 		left = math.min(left, bounds.x)
 		top = math.min(top, bounds.y)
 		right = math.max(right, bounds.x + bounds.width)
@@ -273,6 +294,9 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 				blue:               color.b
 				alpha:              color.a
 				stroke:             int(stroke)
+				dash_count:         data.stroke_dasharray.len
+				dash_intervals:     data.stroke_dasharray.data
+				dash_offset:        data.stroke_dashoffset
 				line_cap:           data.stroke_linecap
 				line_join:          data.stroke_linejoin
 				non_scaling_stroke: int(data.non_scaling_stroke)

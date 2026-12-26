@@ -104,8 +104,12 @@ fn (mut key LeafCacheKey) add_path(path &C.VoxGraphitePath) {
 	mut inline_fields := *path
 	inline_fields.segments = unsafe { nil }
 	inline_fields.stops = unsafe { nil }
+	inline_fields.dash_intervals = unsafe { nil }
 	key.add(&inline_fields, int(sizeof(C.VoxGraphitePath)))
 	key.add(path.segments, int(path.segment_count) * 12 * int(sizeof(f32)))
+	if path.dash_count > 0 {
+		key.add(path.dash_intervals, int(path.dash_count) * int(sizeof(f64)))
+	}
 	if path.gradient != 0 {
 		key.add(path.stops, int(path.stop_count) * 5 * int(sizeof(f32)))
 	}

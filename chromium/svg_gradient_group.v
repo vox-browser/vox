@@ -4,23 +4,29 @@ import layout
 import math
 import painting
 
-// Adjacent solid and gradient fills must retain multisample coverage until the
-// last fill. Resolving each path separately exposes the background at seams.
+// Adjacent fills and solid strokes must retain multisample coverage until the
+// last paint. Resolving each path separately exposes the background at seams.
 // Only rectangular clips can be represented by the scalar batch viewport.
-fn chromium_svg_batch_fill_supported(command &layout.PaintCommand, opacity f64) bool {
+fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64) bool {
 	if command.kind != 'draw_svg_path' || command.opacity != command.group_opacity
 		|| command.group_opacity != opacity || command.blur != 0 || command.outer_shadow
-		|| command.scrollbar_axis != '' || command.svg_data == unsafe { nil } || command.stroke_color != ''
+		|| command.scrollbar_axis != '' || command.svg_data == unsafe { nil }
 		|| command.clip_outs.len != 0 || command.recording_clip != none {
 		return false
 	}
 	data := command.svg_data
 	if data.path_data.len < layout.compatibility_clip_path_segment_stride
-		|| data.stroke_dasharray.len != 0 || data.fill_pattern != none
+		|| (data.stroke_dasharray.len != 0 && (command.stroke_color == ''
+			|| data.stroke_dasharray.len % 2 != 0)) || data.fill_pattern != none
 		|| data.stroke_pattern != none {
 		return false
 	}
-	if data.svg_gradient_data == none {
+	if command.stroke_color != '' {
+		// A descriptor carries one paint. Combined fills and strokes still
+		// need the leaf's paint-order handling.
+		if command.color != '' || data.svg_gradient_data != none || data.non_scaling_stroke
+			|| !(command.stroke_width > 0) { return false }
+	} else if data.svg_gradient_data == none {
 		if command.color == '' { return false }
 	} else if command.stroke_linear_gradient() != none || command.stroke_radial_gradient() != none
 		|| (command.fill_linear_gradient() == none && command.fill_radial_gradient() == none) {
@@ -46,7 +52,7 @@ fn chromium_svg_same_fill_clip(a &layout.PaintCommand, b &layout.PaintCommand) b
 		&& a.clip_width == b.clip_width && a.clip_height == b.clip_height
 }
 
-// A single SVG graphics fill can absorb the scope's opacity. CSS opacity
+// A single SVG graphics paint can absorb the scope's opacity. CSS opacity
 // on an outer viewport and multi-paint groups still need their own surface.
 fn chromium_svg_foldable_fill(commands []layout.PaintCommand, layers []int, start int,
 	parent_opacity f64) bool {
@@ -58,7 +64,7 @@ fn chromium_svg_foldable_fill(commands []layout.PaintCommand, layers []int, star
 	closing := commands[start + 2].visual_layer_data or { return false }
 	inner := &commands[start + 1]
 	return layer.svg_graphics_opacity && closing.kind == layer.kind && closing.scope_id == layer.scope_id
-		&& chromium_svg_batch_fill_supported(inner, parent_opacity * layer.opacity)
+		&& chromium_svg_batch_paint_supported(inner, parent_opacity * layer.opacity)
 		&& chromium_svg_opacity_clip_contains_fill(opening, inner)
 }
 
@@ -81,12 +87,13 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 	mut first := start
 	mut count := 0
 	mut has_gradient := false
+	mut has_stroke := false
 	mut folded := false
 	for end < commands.len && count < 32768 && layers[end] == layers[start] {
 		wrapped := commands[end].kind == 'begin_css_effect_layer'
 		if wrapped {
 			if !chromium_svg_foldable_fill(commands, layers, end, opacity) { break }
-		} else if !chromium_svg_batch_fill_supported(&commands[end], opacity) {
+		} else if !chromium_svg_batch_paint_supported(&commands[end], opacity) {
 			break
 		}
 		index := if wrapped { end + 1 } else { end }
@@ -96,6 +103,7 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 			break
 		}
 		folded = folded || wrapped
+		has_stroke = has_stroke || commands[index].stroke_color != ''
 		has_gradient = has_gradient || commands[index].svg_data.svg_gradient_data != none
 		end += if wrapped { 3 } else { 1 }
 		count++
@@ -110,8 +118,8 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 			return start
 		}
 	}
-	// Plain solids retain the stroke-aware batch and single-paint fallback.
-	if count > 1 && (folded || has_gradient || opacity != 1) { return end }
+	// Plain solid fills and isolated strokes retain their existing fallback.
+	if count > 1 && (folded || has_gradient || has_stroke || opacity != 1) { return end }
 	return if has_gradient && (folded || opacity != 1 || commands[first].svg_data.fill_opacity != 1) {
 		end
 	} else {
