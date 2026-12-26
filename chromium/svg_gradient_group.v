@@ -46,30 +46,62 @@ fn chromium_svg_same_fill_clip(a &layout.PaintCommand, b &layout.PaintCommand) b
 		&& a.clip_width == b.clip_width && a.clip_height == b.clip_height
 }
 
-fn chromium_svg_gradient_run_end(commands []layout.PaintCommand, layers []int, start int) int {
+// A single SVG graphics fill can absorb the scope's opacity. CSS opacity
+// on an outer viewport and multi-paint groups still need their own surface.
+fn chromium_svg_foldable_fill(commands []layout.PaintCommand, layers []int, start int,
+	parent_opacity f64) bool {
+	if start < 0 || start + 2 >= commands.len || layers.len != commands.len
+		|| commands[start + 2].kind != 'end_css_effect_layer'
+		|| layers[start] != layers[start + 1] || layers[start] != layers[start + 2] { return false }
+	opening := &commands[start]
+	layer := normal_opacity_paint_layer(opening) or { return false }
+	closing := commands[start + 2].visual_layer_data or { return false }
+	inner := &commands[start + 1]
+	return layer.svg_graphics_opacity && closing.kind == layer.kind && closing.scope_id == layer.scope_id
+		&& chromium_svg_batch_fill_supported(inner, parent_opacity * layer.opacity)
+		&& chromium_svg_opacity_clip_contains_fill(opening, inner)
+}
+
+// Return the original command boundary, including any folded scopes. This
+// keeps culling synchronized without copying the retained paint commands.
+fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start int) int {
 	if start < 0 || start >= commands.len || layers.len != commands.len { return start }
-	first := &commands[start]
-	// Inside a balanced SVG group the native surface applies opacity once,
-	// after all the paths have resolved. Never scale its individual paints.
 	mut opacity := 1.0
-	if first.group_opacity != 1 {
+	// The first child of a multi-paint SVG layer may itself be a scope.
+	// Check the cumulative alpha carried by its leaves against both layers.
+	nested := start > 0 && commands[start].kind == 'begin_css_effect_layer'
+		&& commands[start - 1].kind == 'begin_css_effect_layer'
+	if nested || (commands[start].kind == 'draw_svg_path' && commands[start].group_opacity != 1) {
 		if start == 0 || layers[start - 1] != layers[start] { return start }
 		layer := normal_opacity_paint_layer(&commands[start - 1]) or { return start }
 		if !layer.svg_graphics_opacity { return start }
 		opacity = layer.opacity
 	}
-	if !chromium_svg_batch_fill_supported(first, opacity) { return start }
-	mut has_gradient := first.svg_data.svg_gradient_data != none
-	mut end := start + 1
-	for end < commands.len && end - start < 32768 {
-		next := &commands[end]
-		if layers[end] != layers[start] || !chromium_svg_batch_fill_supported(next, opacity)
-			|| !chromium_svg_same_fill_clip(first, next) {
+	mut end := start
+	mut first := start
+	mut count := 0
+	mut has_gradient := false
+	mut folded := false
+	for end < commands.len && count < 32768 && layers[end] == layers[start] {
+		wrapped := commands[end].kind == 'begin_css_effect_layer'
+		if wrapped {
+			if !chromium_svg_foldable_fill(commands, layers, end, opacity) { break }
+		} else if !chromium_svg_batch_fill_supported(&commands[end], opacity) {
 			break
 		}
-		has_gradient = has_gradient || next.svg_data.svg_gradient_data != none
-		end++
+		index := if wrapped { end + 1 } else { end }
+		if count == 0 {
+			first = index
+		} else if !chromium_svg_same_fill_clip(&commands[first], &commands[index]) {
+			break
+		}
+		folded = folded || wrapped
+		has_gradient = has_gradient || commands[index].svg_data.svg_gradient_data != none
+		end += if wrapped { 3 } else { 1 }
+		count++
 	}
+	if count == 0 { return start }
+	// A multi-paint surface applies its opacity once after all fills resolve.
 	if opacity != 1 {
 		if end >= commands.len || layers[end] != layers[start]
 			|| commands[end].kind != 'end_css_effect_layer' { return start }
@@ -78,46 +110,13 @@ fn chromium_svg_gradient_run_end(commands []layout.PaintCommand, layers []int, s
 			return start
 		}
 	}
-	return if has_gradient && (end - start >= 2 || opacity != 1 || first.svg_data.fill_opacity != 1) {
+	// Plain solids retain the stroke-aware batch and single-paint fallback.
+	if count > 1 && (folded || has_gradient || opacity != 1) { return end }
+	return if has_gradient && (folded || opacity != 1 || commands[first].svg_data.fill_opacity != 1) {
 		end
 	} else {
 		start
 	}
-}
-
-// Fold one graphics paint into its fill to avoid quantizing an intermediate
-// surface. A CSS opacity on the outer SVG viewport must still use a layer.
-fn chromium_svg_folded_fill(commands []layout.PaintCommand, layers []int, start int) ?layout.PaintCommand {
-	if start < 0 || start + 2 >= commands.len || layers.len != commands.len
-		|| commands[start + 2].kind != 'end_css_effect_layer'
-		|| layers[start] != layers[start + 1] || layers[start] != layers[start + 2] { return none }
-	opening := &commands[start]
-	layer := normal_opacity_paint_layer(opening) or { return none }
-	closing := commands[start + 2].visual_layer_data or { return none }
-	inner := &commands[start + 1]
-	if !layer.svg_graphics_opacity || closing.kind != layer.kind || closing.scope_id != layer.scope_id
-		|| !chromium_svg_batch_fill_supported(inner, layer.opacity)
-		|| !chromium_svg_opacity_clip_contains_fill(opening, inner) { return none }
-	return layout.PaintCommand{
-		...*inner
-		opacity: 1
-		group_opacity: 1
-		svg_data: &layout.PaintSVGPathData{
-			...inner.svg_data
-			fill_opacity: inner.svg_data.fill_opacity * layer.opacity
-		}
-	}
-}
-
-// Keep coverage together with the preceding fill at shared fractional edges.
-fn chromium_svg_opacity_pair(commands []layout.PaintCommand, layers []int, start int) ?[]layout.PaintCommand {
-	if start < 0 || start + 3 >= commands.len || layers.len != commands.len
-		|| commands[start + 1].kind != 'begin_css_effect_layer'
-		|| layers[start] != layers[start + 1]
-		|| !chromium_svg_batch_fill_supported(&commands[start], 1)
-		|| !chromium_svg_same_fill_clip(&commands[start], &commands[start + 2]) { return none }
-	folded := chromium_svg_folded_fill(commands, layers, start + 1) or { return none }
-	return [commands[start], folded]
 }
 
 fn chromium_svg_gradient_stops(gradient painting.SVGGradientPaintStyle) []f32 {
@@ -134,24 +133,20 @@ fn chromium_svg_gradient_stops(gradient painting.SVGGradientPaintStyle) []f32 {
 	return stops
 }
 
-fn (mut app BrowserApp) draw_chromium_svg_gradient_group(start int, page_y f32) int {
+fn (mut app BrowserApp) draw_chromium_svg_fill_group(commands []layout.PaintCommand,
+	layers []int, start int, page_x f32, page_y f32) int {
 	$if macos {
 		if !app.ctx.native_rendering || app.page_zoom != 1 || app.document == unsafe { nil }
 			|| app.document.font_rendering_policy() != .chromium {
 			return start
 		}
-		if pair := chromium_svg_opacity_pair(app.paint_commands,
-			app.chromium_raster_plan.command_layers, start) {
-			if app.draw_chromium_svg_run(pair, 0, 2, 0, page_y, 1) == 2 { return start + 4 }
-		}
-		end := chromium_svg_gradient_run_end(app.paint_commands,
-			app.chromium_raster_plan.command_layers, start)
-		return app.draw_chromium_svg_run(app.paint_commands, start, end, 0, page_y, 1)
+		end := chromium_svg_fill_run_end(commands, layers, start)
+		return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1)
 	}
 	return start
 }
 
-fn chromium_svg_gradient_path(command &layout.PaintCommand, mut stop_storage [][]f32) ?C.VoxGraphitePath {
+fn chromium_svg_gradient_path(command &layout.PaintCommand, opacity f64, mut stop_storage [][]f32) ?C.VoxGraphitePath {
 	data := command.svg_data
 	mut kind := 1
 	mut points := [6]f32{}
@@ -186,7 +181,7 @@ fn chromium_svg_gradient_path(command &layout.PaintCommand, mut stop_storage [][
 		gradient_points:    points
 		gradient_matrix:    [f32(local.a), f32(local.c), f32(local.e), f32(local.b),
 			f32(local.d), f32(local.f), f32(0), f32(0), f32(1)]!
-		opacity:            f32(data.fill_opacity)
+		opacity:            f32(data.fill_opacity * opacity)
 		stops:              stops.data
 	}
 }

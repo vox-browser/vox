@@ -177,12 +177,8 @@ fn chromium_svg_opacity_clip_contains_fill(opening &layout.PaintCommand, inner &
 
 fn (mut app BrowserApp) draw_chromium_svg_opacity_group(commands []layout.PaintCommand,
 	layers []int, start int, page_x f32, page_y f32) int {
-	if start >= 0 && start + 2 < commands.len && commands[start + 1].svg_data != unsafe { nil }
-		&& commands[start + 1].svg_data.svg_gradient_data != none {
-		fill := chromium_svg_folded_fill(commands, layers, start) or { return start }
-		drawn := app.draw_chromium_svg_run([fill], 0, 1, page_x, page_y, 1)
-		return if drawn == 1 { start + 3 } else { start }
-	}
+	end := app.draw_chromium_svg_fill_group(commands, layers, start, page_x, page_y)
+	if end > start { return end }
 	opacity := chromium_svg_folded_opacity(commands, layers, start) or { return start }
 	drawn := app.draw_chromium_svg_run(commands, start + 1, start + 2,
 		page_x, page_y, opacity)
@@ -197,6 +193,7 @@ fn chromium_svg_run_viewport(commands []layout.PaintCommand, start int,
 	mut right := math.inf(-1)
 	mut bottom := math.inf(-1)
 	for index in start .. end {
+		if commands[index].kind in ['begin_css_effect_layer', 'end_css_effect_layer'] { continue }
 		bounds := chromium_msaa_trigger_rect(&commands[index]) or { return none }
 		left = math.min(left, bounds.x)
 		top = math.min(top, bounds.y)
@@ -209,7 +206,9 @@ fn chromium_svg_run_viewport(commands []layout.PaintCommand, start int,
 	top = math.floor(top)
 	right = math.ceil(right)
 	bottom = math.ceil(bottom)
-	first := &commands[start]
+	first_index := if commands[start].kind == 'begin_css_effect_layer' { start + 1 } else { start }
+	if first_index >= end { return none }
+	first := &commands[first_index]
 	if first.has_clip {
 		left = math.max(left, first.clip_x)
 		top = math.max(top, first.clip_y)
@@ -235,9 +234,18 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 		mut stop_storage := [][]f32{}
 		for index in start .. end {
 			command := &commands[index]
+			if command.kind in ['begin_css_effect_layer', 'end_css_effect_layer'] { continue }
+			// Only a scope consumed by this batch folds into the paint. When
+			// replay started inside an open layer its opacity stays on the layer.
+			paint_opacity := if index > start && commands[index - 1].kind == 'begin_css_effect_layer' {
+				scope := commands[index - 1].visual_layer_data or { return start }
+				scope.opacity
+			} else {
+				opacity
+			}
 			data := command.svg_data
 			if data.svg_gradient_data != none {
-				gradient := chromium_svg_gradient_path(command, mut stop_storage) or { return start }
+				gradient := chromium_svg_gradient_path(command, paint_opacity, mut stop_storage) or { return start }
 				paths << gradient
 				continue
 			}
@@ -282,7 +290,7 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 					data.stroke_opacity
 				} else {
 					data.fill_opacity
-				} * opacity)
+				} * paint_opacity)
 			}
 		}
 		app.flush_rounded_rect_underlay(page_x, page_y, int(app.ctx.height))

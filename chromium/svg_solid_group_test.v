@@ -302,3 +302,30 @@ fn test_solid_svg_batch_can_omit_a_rounded_ancestor_that_cannot_touch_its_ink() 
 	clipped := layout.PaintCommand{ ...command, clip_list: &layout.PaintClipList{ items: [corner] } }
 	assert chromium_svg_solid_run_end([clipped, clipped], [], 0) == 0
 }
+
+fn test_svg_run_starting_with_opacity_uses_the_inner_path_viewport() {
+	command := layout.PaintCommand{
+		...scaled_svg_viewport_command()
+		has_clip:    true
+		clip_x:      33.25
+		clip_y:      432.875
+		clip_width:  10.5
+		clip_height: 2.375
+	}
+	layer := &layout.PaintVisualLayer{
+		kind: .css_effect
+		scope_id: 7
+		opacity: 0.5
+		svg_graphics_opacity: true
+	}
+	commands := [
+		layout.PaintCommand{ kind: 'begin_css_effect_layer', visual_layer_data: layer },
+		layout.PaintCommand{ ...command, opacity: 0.5, group_opacity: 0.5 },
+		layout.PaintCommand{ kind: 'end_css_effect_layer', visual_layer_data: layer },
+		command,
+	]
+	end := chromium_svg_fill_run_end(commands, [1, 1, 1, 1], 0)
+	assert end == 4
+	viewport := chromium_svg_run_viewport(commands, 0, end) or { panic('missing viewport') }
+	assert viewport == layout.LayoutRect{33.25, 432.875, 10.5, 2.375}
+}
