@@ -26,8 +26,16 @@ fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64)
 		return false
 	}
 	if command.stroke_color != '' || gradient_stroke {
-		if data.non_scaling_stroke || !(command.stroke_width > 0)
-			|| data.stroke_dasharray.len % 2 != 0 { return false }
+		if !(command.stroke_width > 0) || data.stroke_dasharray.len % 2 != 0 { return false }
+		if data.non_scaling_stroke {
+			// The batch cancels this matrix after mapping the centerline.
+			// Reject transforms that collapse at descriptor precision.
+			m := multiply_paint_transforms(command.transform, data.path_transform)
+			if !m.all(math.is_finite(f64(f32(it))))
+				|| f64(f32(m[0])) * f64(f32(m[3])) == f64(f32(m[1])) * f64(f32(m[2])) {
+				return false
+			}
+		}
 	} else if (command.color == '' && !gradient_fill) || data.stroke_dasharray.len != 0 {
 		return false
 	}
@@ -70,6 +78,10 @@ fn chromium_svg_foldable_fill(commands []layout.PaintCommand, layers []int, star
 	inner := &commands[start + 1]
 	return layer.svg_graphics_opacity && closing.kind == layer.kind && closing.scope_id == layer.scope_id
 		&& chromium_svg_batch_paint_supported(inner, parent_opacity * layer.opacity)
+		// A non-scaling stroke resolves on its own opacity surface before
+		// blending with neighboring paths, even for a single stroke.
+		&& !(inner.svg_data.non_scaling_stroke && (inner.stroke_color != ''
+			|| inner.svg_data.has_gradient_stroke()))
 		&& !chromium_svg_batch_has_both_paints(inner)
 		&& chromium_svg_opacity_clip_contains_fill(opening, inner)
 }
@@ -128,6 +140,7 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 	// A single path with fill and stroke also needs a shared resolve.
 	if count == 1 && chromium_svg_batch_has_both_paints(&commands[first]) { return end }
 	if count > 1 && (folded || has_gradient || has_stroke || opacity != 1) { return end }
+	if has_stroke && commands[first].svg_data.non_scaling_stroke { return end }
 	// Even an isolated gradient stroke needs the stroke geometry and float
 	// opacity in the descriptor, including any dash intervals.
 	return if has_gradient && (has_stroke || folded || opacity != 1
@@ -190,6 +203,14 @@ fn chromium_svg_gradient_path(command &layout.PaintCommand, stroke bool, opacity
 	geometry := chromium_svg_path_geometry(command, stroke)
 	alpha := if stroke { data.stroke_opacity } else { data.fill_opacity }
 	local := gradient.gradient_transform or { painting.Affine{} }
+	mut matrix := [f32(local.a), f32(local.c), f32(local.e), f32(local.b),
+		f32(local.d), f32(local.f), f32(0), f32(0), f32(1)]!
+	if geometry.non_scaling_stroke != 0 {
+		// The stroke is drawn after the path matrix has been cancelled.
+		// Its shader must follow the transformed centerline into layout space.
+		m := geometry.matrix
+		matrix = portable_svg_non_scaling_gradient_matrix([m[0], m[3], m[1], m[4], m[2], m[5]]!, matrix)
+	}
 	// SVG spread enumeration is pad/repeat/reflect; Skia is clamp/repeat/mirror.
 	return C.VoxGraphitePath{
 		...geometry
@@ -198,8 +219,7 @@ fn chromium_svg_gradient_path(command &layout.PaintCommand, stroke bool, opacity
 		linear_color_space: int(gradient.color_space == .linear_srgb)
 		stop_count:         stops.len / 5
 		gradient_points:    points
-		gradient_matrix:    [f32(local.a), f32(local.c), f32(local.e), f32(local.b),
-			f32(local.d), f32(local.f), f32(0), f32(0), f32(1)]!
+		gradient_matrix:    matrix
 		opacity:            f32(alpha * opacity)
 		stops:              stops.data
 	}

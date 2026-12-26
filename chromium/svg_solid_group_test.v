@@ -21,7 +21,7 @@ fn test_downscaled_svg_batch_viewport_keeps_the_last_covered_pixel_row() {
 	command := scaled_svg_viewport_command()
 	bounds := chromium_msaa_trigger_rect(&command) or { panic('bounds') }
 	assert bounds.y + bounds.height > 435.25 && bounds.y + bounds.height < 435.5
-	viewport := chromium_svg_run_viewport([command, command], 0, 2) or { panic('viewport') }
+	viewport := chromium_svg_run_viewport([command, command], 0, 2, 1) or { panic('viewport') }
 	assert viewport.y == 432 && viewport.y + viewport.height == 436
 	assert viewport.x == 32 && viewport.x + viewport.width == 50
 }
@@ -35,9 +35,9 @@ fn test_svg_batch_enclosure_preserves_fractional_author_clip_boundaries() {
 		clip_width:  10.5
 		clip_height: 2.375
 	}
-	viewport := chromium_svg_run_viewport([command, command], 0, 2) or { panic('viewport') }
+	viewport := chromium_svg_run_viewport([command, command], 0, 2, 1) or { panic('viewport') }
 	assert viewport == layout.LayoutRect{33.25, 432.875, 10.5, 2.375}
-	assert chromium_svg_run_viewport([], 0, 0) == none
+	assert chromium_svg_run_viewport([], 0, 0, 1) == none
 }
 
 fn svg_solid_group_test_command() layout.PaintCommand {
@@ -326,7 +326,7 @@ fn test_svg_run_starting_with_opacity_uses_the_inner_path_viewport() {
 	]
 	end := chromium_svg_fill_run_end(commands, [1, 1, 1, 1], 0)
 	assert end == 4
-	viewport := chromium_svg_run_viewport(commands, 0, end) or { panic('missing viewport') }
+	viewport := chromium_svg_run_viewport(commands, 0, end, 1) or { panic('missing viewport') }
 	assert viewport == layout.LayoutRect{33.25, 432.875, 10.5, 2.375}
 }
 
@@ -343,13 +343,13 @@ fn test_svg_stroke_batch_encloses_transformed_miters_and_square_caps_before_clip
 				1, 8, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 		}
 	}
-	bounds := chromium_svg_batch_bounds(&stroke) or { panic('missing miter bounds') }
+	bounds := chromium_svg_batch_bounds(&stroke, 1) or { panic('missing miter bounds') }
 	assert bounds == layout.LayoutRect{-3, -5, 46, 80}
 	square := layout.PaintCommand{
 		...stroke
 		svg_data: &layout.PaintSVGPathData{ ...stroke.svg_data, stroke_linecap: 2, stroke_linejoin: 1 }
 	}
-	viewport := chromium_svg_run_viewport([square, square], 0, 2) or { panic('square cap') }
+	viewport := chromium_svg_run_viewport([square, square], 0, 2, 1) or { panic('square cap') }
 	assert viewport == layout.LayoutRect{7, 10, 26, 50}
 	clipped := layout.PaintCommand{
 		...stroke
@@ -359,6 +359,36 @@ fn test_svg_stroke_batch_encloses_transformed_miters_and_square_caps_before_clip
 		clip_width: 10
 		clip_height: 12
 	}
-	clip := chromium_svg_run_viewport([clipped, clipped], 0, 2) or { panic('clip') }
+	clip := chromium_svg_run_viewport([clipped, clipped], 0, 2, 1) or { panic('clip') }
 	assert clip == layout.LayoutRect{12.25, 4.5, 10, 12}
+}
+
+fn test_non_scaling_svg_stroke_expands_after_viewbox_and_keeps_css_dash_lengths() {
+	base := scaled_svg_viewport_command()
+	command := layout.PaintCommand{
+		...base
+		color: ''
+		stroke_color: '#345'
+		stroke_width: 4
+		svg_data: &layout.PaintSVGPathData{
+			...base.svg_data
+			non_scaling_stroke: true
+			stroke_linejoin: 1
+			stroke_dasharray: [2.5, 1.25]
+			stroke_dashoffset: -0.5
+		}
+	}
+	assert chromium_svg_fill_run_end([command], [1], 0) == 1
+	assert !chromium_svg_solid_path_supported(&command)
+	// The mapped centerline spans (33,432.5) through (49,435.3).
+	viewport := chromium_svg_run_viewport([command], 0, 1, 1) or { panic('missing stroke') }
+	assert viewport == layout.LayoutRect{30, 429, 22, 10}
+	doubled := chromium_svg_run_viewport([command], 0, 1, 2) or { panic('missing scaled stroke') }
+	assert doubled == layout.LayoutRect{28, 427, 26, 14}
+	scaled := chromium_svg_layout_stroke(&command, 2)
+	geometry := chromium_svg_path_geometry(&scaled, true)
+	assert geometry.non_scaling_stroke == 1 && geometry.stroke_width == 8
+	assert geometry.dash_offset == -1 && scaled.svg_data.stroke_dasharray == [5.0, 2.5]
+	assert command.stroke_width == 4 && command.svg_data.stroke_dasharray == [2.5, 1.25]
+	assert command.svg_data.stroke_dashoffset == -0.5
 }

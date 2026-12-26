@@ -314,8 +314,8 @@ fn test_svg_strokes_share_gradient_coverage_in_either_paint_order() {
 	}
 	assert chromium_svg_fill_run_end([gradient_stroke], [1], 0) == 1
 	assert chromium_svg_fill_run_end([gradient, gradient_stroke], [1, 1], 0) == 2
-	stroke_bounds := chromium_svg_batch_bounds(&dashed) or { panic('missing stroke bounds') }
-	gradient_bounds := chromium_svg_batch_bounds(&gradient_stroke) or { panic('missing gradient bounds') }
+	stroke_bounds := chromium_svg_batch_bounds(&dashed, 1) or { panic('missing stroke bounds') }
+	gradient_bounds := chromium_svg_batch_bounds(&gradient_stroke, 1) or { panic('missing gradient bounds') }
 	assert gradient_bounds == stroke_bounds
 	for barrier in [
 		layout.PaintCommand{ ...stroke, stroke_width: 0 },
@@ -324,11 +324,13 @@ fn test_svg_strokes_share_gradient_coverage_in_either_paint_order() {
 		layout.PaintCommand{ ...gradient_stroke, svg_data: &layout.PaintSVGPathData{
 			...gradient_stroke.svg_data
 			non_scaling_stroke: true
+			path_transform: [f64(1), 2, 2, 4, 10, 20]!
 		} },
 		layout.PaintCommand{ ...stroke, has_clip: true, clip_width: 5, clip_height: 5 },
 		layout.PaintCommand{ ...stroke, svg_data: &layout.PaintSVGPathData{
 			...stroke.svg_data
 			non_scaling_stroke: true
+			path_transform: [f64(1), 0, 0, 0, 10, 20]!
 		} },
 		layout.PaintCommand{ ...stroke, svg_data: &layout.PaintSVGPathData{
 			...stroke.svg_data
@@ -493,4 +495,65 @@ fn test_svg_gradient_stroke_folds_only_single_paint_graphics_opacity() {
 		}
 	}
 	assert groups == 2
+}
+
+fn test_non_scaling_svg_gradient_follows_centerline_without_transforming_fill_twice() {
+	base := svg_gradient_group_test_command()
+	gradient := painting.SVGLinearGradientPaintStyle{
+		gradient: painting.SVGGradientPaintStyle{
+			color_stops: [painting.ColorStop{ color: painting.Color{255, 0, 0, 255} }]
+			gradient_transform: painting.Affine{3, 0, 0, 4, 5, 6}
+		}
+	}
+	command := layout.PaintCommand{
+		...base
+		transform: [f64(1), 0, 0, 1, 10, 20]!
+		stroke_width: 1.25
+		svg_data: &layout.PaintSVGPathData{
+			...base.svg_data
+			path_transform: [f64(0), 2, -3, 0, 1, 2]!
+			non_scaling_stroke: true
+			stroke_first: true
+			stroke_dasharray: [2.5, 1.25]
+			stroke_dashoffset: -0.5
+			svg_gradient_data: &layout.PaintSVGGradientData{
+				stroke_linear_gradient: gradient
+				fill_linear_gradient: gradient
+			}
+		}
+	}
+	assert chromium_svg_fill_run_end([command], [1], 0) == 1
+	mut colors := PaintColorCache{}
+	mut paths := []C.VoxGraphitePath{}
+	mut stops := [][]f32{}
+	assert colors.append_chromium_svg_paints(&command, 1, mut paths, mut stops)
+	assert paths.len == 2
+	assert paths[0].stroke == 1 && paths[0].non_scaling_stroke == 1
+	assert paths[0].stroke_width == 1.25 && paths[0].dash_offset == -0.5
+	assert paths[0].dash_count == 2 && voidptr(paths[0].dash_intervals) == command.svg_data.stroke_dasharray.data
+	assert paths[0].gradient_matrix == [f32(0), -12, -7, 6, 0, 32, 0, 0, 1]!
+	assert paths[1].stroke == 0 && paths[1].non_scaling_stroke == 0
+	assert paths[1].gradient_matrix == [f32(3), 0, 5, 0, 4, 6, 0, 0, 1]!
+}
+
+fn test_non_scaling_svg_stroke_preserves_single_graphics_opacity_surface() {
+	mut document := html.parse_document('<!doctype html><svg width="40" height="40" viewBox="0 0 20 20">
+		<path fill="black" d="M2 10L10 2L18 10Z"/>
+		<g opacity=".5"><path fill="none" stroke="red" vector-effect="non-scaling-stroke"
+			d="M2 10L10 2L18 10Z"/></g></svg>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 300, 200)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+	plan := layout.chromium_raster_layer_plan(document, commands, 1)
+	mut groups := 0
+	for i, command in commands {
+		if command.kind != 'begin_css_effect_layer' { continue }
+		groups++
+		assert commands[i + 1].svg_data.non_scaling_stroke
+		assert !chromium_svg_foldable_fill(commands, plan.command_layers, i, 1)
+		assert chromium_svg_fill_run_end(commands, plan.command_layers, i) == i
+		assert chromium_svg_fill_run_end(commands, plan.command_layers, i + 1) == i + 2
+	}
+	assert groups == 1
 }

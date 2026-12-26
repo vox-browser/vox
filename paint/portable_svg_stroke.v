@@ -14,6 +14,13 @@ fn portable_svg_stroke_outset(data &layout.PaintSVGPathData, width f32, miter f3
 
 fn portable_svg_stroke_bounds(data &layout.PaintSVGPathData, local cpuraster.Rect,
 	transform painting.Affine, viewport painting.Rect, width f32, miter f32) painting.IntRect {
+	bounds := portable_svg_stroke_enclosure(data, local, transform, width, miter)
+	return portable_pixel_bounds(bounds.intersection(viewport))
+}
+
+// Include antialiasing in destination pixels, and caps and joins in stroke space.
+fn portable_svg_stroke_enclosure(data &layout.PaintSVGPathData, local cpuraster.Rect,
+	transform painting.Affine, width f32, miter f32) painting.Rect {
 	pad := portable_svg_stroke_outset(data, width, miter)
 	rect := painting.Rect{f64(local.left), f64(local.top),
 		f64(local.right) - f64(local.left), f64(local.bottom) - f64(local.top)}
@@ -22,7 +29,7 @@ fn portable_svg_stroke_bounds(data &layout.PaintSVGPathData, local cpuraster.Rec
 	} else {
 		transform.map_rect(rect.inflated(pad, pad, pad, pad))
 	}
-	return portable_pixel_bounds(outline.inflated(1, 1, 1, 1).intersection(viewport))
+	return outline.inflated(1, 1, 1, 1)
 }
 
 fn (app &BrowserApp) portable_non_scaling_stroke_fringe(command &layout.PaintCommand) f32 {

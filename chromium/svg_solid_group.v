@@ -187,30 +187,27 @@ fn (mut app BrowserApp) draw_chromium_svg_opacity_group(commands []layout.PaintC
 
 // A stroke can reach outside the MSAA trigger bounds at a square cap or
 // miter join. Enclose the decoded centerline (including corrected arc radii)
-// and expand in local coordinates before applying the path transform.
-fn chromium_svg_batch_bounds(command &layout.PaintCommand) ?layout.LayoutRect {
+// and expand in the space in which the stroke is drawn.
+fn chromium_svg_batch_bounds(command &layout.PaintCommand, scale f64) ?layout.LayoutRect {
 	data := command.svg_data
 	if data == unsafe { nil } { return none }
 	if command.stroke_color == '' && !data.has_gradient_stroke() {
 		return chromium_msaa_trigger_rect(command)
 	}
-	if data.non_scaling_stroke { return none }
-	width := f32(command.stroke_width)
+	width := f32(command.stroke_width * if data.non_scaling_stroke { scale } else { 1.0 })
 	miter := f32(data.stroke_miterlimit)
 	if !(width > 0) || !math.is_finite(f64(width)) || !math.is_finite(f64(miter)) {
 		return none
 	}
 	local := cpuraster.canvas_path(data.path_data, false).bounds() or { return none }
-	pad := portable_svg_stroke_outset(data, width, miter)
-	matrix := multiply_paint_transforms(command.transform, data.path_transform)
-	bounds := transformed_raster_bounds(matrix, f64(local.left) - pad, f64(local.top) - pad,
-		f64(local.right) - f64(local.left) + 2 * pad, f64(local.bottom) - f64(local.top) + 2 * pad)
-	// Antialiasing coverage is measured in destination pixels.
-	return layout.LayoutRect{bounds.x - 1, bounds.y - 1, bounds.width + 2, bounds.height + 2}
+	m := multiply_paint_transforms(command.transform, data.path_transform)
+	bounds := portable_svg_stroke_enclosure(data, local,
+		painting.Affine{m[0], m[1], m[2], m[3], m[4], m[5]}, width, miter)
+	return layout.LayoutRect{bounds.x, bounds.y, bounds.width, bounds.height}
 }
 
 fn chromium_svg_run_viewport(commands []layout.PaintCommand, start int,
-	end int) ?layout.LayoutRect {
+	end int, scale f64) ?layout.LayoutRect {
 	if start < 0 || end <= start || end > commands.len { return none }
 	mut left := math.inf(1)
 	mut top := math.inf(1)
@@ -218,7 +215,7 @@ fn chromium_svg_run_viewport(commands []layout.PaintCommand, start int,
 	mut bottom := math.inf(-1)
 	for index in start .. end {
 		if commands[index].kind in ['begin_css_effect_layer', 'end_css_effect_layer'] { continue }
-		bounds := chromium_svg_batch_bounds(&commands[index]) or { return none }
+		bounds := chromium_svg_batch_bounds(&commands[index], scale) or { return none }
 		left = math.min(left, bounds.x)
 		top = math.min(top, bounds.y)
 		right = math.max(right, bounds.x + bounds.width)
@@ -253,6 +250,7 @@ fn chromium_svg_path_geometry(command &layout.PaintCommand, stroke bool) C.VoxGr
 		segment_count:      data.path_data.len / layout.compatibility_clip_path_segment_stride
 		even_odd:           int(data.fill_even_odd)
 		stroke:             int(stroke)
+		non_scaling_stroke: int(stroke && data.non_scaling_stroke)
 		dash_count:         if stroke { data.stroke_dasharray.len } else { 0 }
 		dash_intervals:     if stroke { data.stroke_dasharray.data } else { unsafe { nil } }
 		dash_offset:        if stroke { data.stroke_dashoffset } else { 0.0 }
@@ -315,6 +313,21 @@ fn (mut colors PaintColorCache) append_chromium_svg_paints(command &layout.Paint
 	return true
 }
 
+// Non-scaling strokes keep CSS lengths when the viewBox changes. Only
+// the document's layout scale should affect their width and dash pattern.
+fn chromium_svg_layout_stroke(command &layout.PaintCommand, scale f64) layout.PaintCommand {
+	data := command.svg_data
+	return layout.PaintCommand{
+		...*command
+		stroke_width: command.stroke_width * scale
+		svg_data: &layout.PaintSVGPathData{
+			...*data
+			stroke_dasharray: data.stroke_dasharray.map(it * scale)
+			stroke_dashoffset: data.stroke_dashoffset * scale
+		}
+	}
+}
+
 fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 	start int, end int, page_x f32, page_y f32, opacity f64) int {
 	$if macos {
@@ -323,11 +336,13 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 			return start
 		}
 		if end == start { return start }
-		viewport := chromium_svg_run_viewport(commands, start, end) or { return start }
+		scale := app.document.layout_coordinate_scale()
+		viewport := chromium_svg_run_viewport(commands, start, end, scale) or { return start }
 		if viewport.width <= 0 || viewport.height <= 0 { return end }
 		mut paths := []C.VoxGraphitePath{cap: end - start}
-		// Keep the gradient stop buffers alive until the native batch returns.
+		// Keep descriptor buffers alive until the native batch returns.
 		mut stop_storage := [][]f32{}
+		mut dash_storage := [][]f64{}
 		for index in start .. end {
 			command := &commands[index]
 			if command.kind in ['begin_css_effect_layer', 'end_css_effect_layer'] { continue }
@@ -339,7 +354,14 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 			} else {
 				opacity
 			}
-			if !app.paint_colors.append_chromium_svg_paints(command, paint_opacity, mut paths,
+			if scale != 1 && command.svg_data.non_scaling_stroke {
+				scaled := chromium_svg_layout_stroke(command, scale)
+				if scaled.svg_data.stroke_dasharray.len > 0 {
+					dash_storage << scaled.svg_data.stroke_dasharray
+				}
+				if !app.paint_colors.append_chromium_svg_paints(&scaled, paint_opacity, mut paths,
+					mut stop_storage) { return start }
+			} else if !app.paint_colors.append_chromium_svg_paints(command, paint_opacity, mut paths,
 				mut stop_storage) { return start }
 		}
 		app.flush_rounded_rect_underlay(page_x, page_y, int(app.ctx.height))
