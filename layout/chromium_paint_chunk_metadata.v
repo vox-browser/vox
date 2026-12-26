@@ -565,11 +565,27 @@ fn chromium_layerize_visible_paint_chunks(result &DocumentLayoutResult,
 	plan.command_layers.clear()
 	for _ in 0 .. commands.len { plan.command_layers << -1 }
 	for index in 0 .. plan.layers.len { plan.layers[index].command_indices.clear() }
+	mut layer := -1
 	for index, chunk in scratch.chunks {
 		group := scratch.command_chunk_groups[index]
-		if group < 0 { continue }
-		layer := scratch.paint_chunk_layers[group]
-		for command_index in chunk.command_index .. chunk.command_end {
+		mut start := chunk.command_index
+		if group >= 0 {
+			layer = scratch.paint_chunk_layers[group]
+		} else {
+			// The last enclosed chunk carries the end markers of its ancestors.
+			// If it was culled, close visible scopes on the last retained layer
+			// without replaying the hidden child's own commands.
+			if layer < 0 { continue }
+			start = chunk.command_end
+			for start > chunk.command_index + 1 {
+				command := &commands[start - 1]
+				if command.kind != 'end_css_effect_layer' { break }
+				effect := command.visual_layer_data or { break }
+				if !scratch.paint_visible_effects[effect.scope_id] { break }
+				start--
+			}
+		}
+		for command_index in start .. chunk.command_end {
 			plan.command_layers[command_index] = layer
 			plan.layers[layer].command_indices << command_index
 		}

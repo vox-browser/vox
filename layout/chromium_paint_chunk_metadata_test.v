@@ -141,6 +141,35 @@ fn test_culling_keeps_complete_nested_effect_scopes_for_escaping_visible_childre
 	}
 }
 
+fn test_culling_trailing_child_keeps_visible_ancestor_effect_ends() {
+	// The final child owns no visible ink, but the planner appends both
+	// ancestor end markers to its command range.
+	markup := chunk_metadata_document_markup() + '<div style="position:absolute;top:6400px;left:0;will-change:opacity">
+		<div style="position:relative;width:60px;height:60px;background:red;will-change:opacity">
+			<div style="position:absolute;top:-6200px;width:20px;height:20px;background:blue;will-change:opacity"></div>
+		</div>
+	</div>'
+	mut document := html.parse_document(markup)
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout_document_typed_in_viewport(document, 1280, 800)
+	commands := display_list_commands(document.record_display_list() or { panic('paint') })
+	mut plan := ChromiumRasterLayerPlan{}
+	update_chromium_raster_layer_plan_for_viewport(document, commands, 1,
+		LayoutRect{0, 6400, 1280, 800}, mut plan)
+	assert plan.has_paint_metadata
+	mut boundaries := []bool{}
+	for index, command in commands {
+		if command.kind !in ['begin_css_effect_layer', 'end_css_effect_layer'] { continue }
+		layer := plan.command_layers[index]
+		boundaries << (layer >= 0)
+		if layer >= 0 {
+			assert index in plan.layers[layer].command_indices
+		}
+	}
+	assert boundaries == [true, true, false, false, true, true]
+}
+
 fn test_short_root_scroll_metadata_retains_the_empty_content_padding() {
 	mut document := html.parse_document($embed_file('../Tests/Browser/Brave/input/compositor-css-gradients.html').to_string())
 	defer { document.finalize() }
