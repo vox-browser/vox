@@ -151,3 +151,38 @@ fn test_svg_child_opacity_resolves_before_shared_rounded_clip() {
 		&viewport[0], [clip]) == 0
 	assert unchanged == reference
 }
+
+fn test_svg_nested_layers_restore_inside_out_on_shared_boundaries() {
+	data := svg_batch_square_segments()
+	matrix := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+	base := C.VoxGraphitePath{matrix: matrix, segments: data.data, segment_count: 5, alpha: 255}
+	viewport := [f32(0), 0, 24, 24]!
+	flags := i32(svg_isolated | svg_hard_viewport)
+	region := SurfaceRegion{surface_width: 24, surface_height: 24, width: 24, height: 24}
+	red := C.VoxGraphitePath{ ...base, red: 255, layer_count: 2, layer_opacity: 0.5 }
+	blue := C.VoxGraphitePath{ ...base, blue: 255, layer_count: 1, layer_opacity: 0.5 }
+	opener := C.VoxGraphitePath{layer_count: 2, layer_opacity: 0.5}
+	center := (12 * 24 + 12) * 4
+	for i, paths in [[base, red, blue], [base, opener, blue],
+		[base, C.VoxGraphitePath{ ...opener, layer_opacity: 0.25 }, blue]] {
+		mut full := []u8{len: 24 * 96}
+		mut tile := []u8{len: full.len}
+		assert draw_svg_image(full.data, 24, 24, 96, flags, paths.data, 3, &matrix[0],
+			&viewport[0], []) == 1
+		assert draw_svg_image_region(tile.data, 96, region, flags, paths.data, 3, &matrix[0],
+			&viewport[0], []) == 1
+		assert full == tile
+		assert full[center..center + 4] == [[u8(64), 0, 64, 255], [u8(64), 0, 0, 255],
+			[u8(32), 0, 0, 255]][i]
+	}
+	for paths in [
+		[red, red, base],
+		[opener, C.VoxGraphitePath{ ...blue, layer_opacity: 0 }],
+		[base, C.VoxGraphitePath{ ...opener, layer_count: 1 }],
+	] {
+		mut full := []u8{len: 24 * 96, init: 99}
+		assert draw_svg_image(full.data, 24, 24, 96, flags, paths.data, i32(paths.len),
+			&matrix[0], &viewport[0], []) == 0
+		assert full.all(it == 99)
+	}
+}

@@ -220,6 +220,7 @@ fn draw_compositor_phase_svg(pixels &u8, width i32, height i32, pitch i32,
 	// Keep the established path unless the combined device mapping translates.
 	for i in 0 .. int(count) {
 		path := unsafe { &paths[i] }
+		if path.layer_count > 0 && path.segment_count == 0 { continue }
 		mut combined := [9]f32{}
 		for row in 0 .. 3 {
 			for col in 0 .. 3 {

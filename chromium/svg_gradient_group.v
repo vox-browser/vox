@@ -117,60 +117,75 @@ fn chromium_svg_foldable_fill(commands []layout.PaintCommand, layers []int, star
 
 const svg_scope_search_limit = 256
 
-// Keep a parent's paints and its isolated children on one surface so the
-// ancestor clip is applied once. Leave the parent boundaries to native replay.
-// Deeper or partial groups use the ordinary run scanner below.
+struct ChromiumSVGScope {
+	opening int
+	opacity f64
+}
+
+// Leave the parent boundaries to native replay. All the descendants must
+// share its raster layer and one clip, applied after resolving the children.
 fn chromium_svg_nested_group_end(commands []layout.PaintCommand, layers []int, start int) int {
 	if start <= 0 || start >= commands.len || layers.len != commands.len { return start }
 	parent := normal_opacity_paint_layer(&commands[start - 1]) or { return start }
 	if !parent.svg_graphics_opacity { return start }
-	mut child := -1
+	mut stack := []ChromiumSVGScope{}
 	mut first := -1
-	mut contributions := 0
-	mut isolated := false
-	mut opacity := parent.opacity
+	mut split := false
 	for i in start .. math.min(commands.len, start + svg_scope_search_limit) {
 		if layers[i] != layers[start - 1] { return start }
 		command := &commands[i]
+		opacity := if stack.len == 0 { parent.opacity } else { stack.last().opacity }
 		match command.kind {
 			'begin_css_effect_layer' {
-				if child >= 0 { return start }
+				if stack.len >= C.VOX_SVG_BATCH_MAX_LAYERS { return start }
 				scope := normal_opacity_paint_layer(command) or { return start }
 				if !scope.svg_graphics_opacity || f32(scope.opacity) <= 0 { return start }
-				child = i
-				opacity = parent.opacity * scope.opacity
+				stack << ChromiumSVGScope{i, opacity * scope.opacity}
 			}
 			'end_css_effect_layer' {
 				closing := command.visual_layer_data or { return start }
-				open_index := if child >= 0 { child } else { start - 1 }
+				open_index := if stack.len == 0 { start - 1 } else { stack.last().opening }
 				opening := commands[open_index].visual_layer_data or { return start }
 				if closing.kind != opening.kind || closing.scope_id != opening.scope_id { return start }
-				if child < 0 {
-					return if isolated && contributions > 1 { i } else { start }
+				if stack.len == 0 {
+					return if split { i } else { start }
 				}
-				if i == child + 1 { return start }
-				isolated = isolated || chromium_svg_needs_child_layer(commands, child)
-				contributions++
-				child = -1
-				opacity = parent.opacity
+				if i == open_index + 1 { return start }
+				stack.pop()
+				// Only an isolated child with siblings splits its parent's paints.
+				// The split may be inside a chain of single-child wrappers.
+				if commands[open_index - 1].kind != 'begin_css_effect_layer'
+					|| (i + 1 < commands.len && commands[i + 1].kind != 'end_css_effect_layer') {
+					split = split || chromium_svg_needs_child_layer(commands, open_index)
+				}
 			}
 			'draw_svg_path' {
-				if !chromium_svg_batch_paint_supported(command, opacity)
-					|| !chromium_svg_opacity_clip_contains_fill(&commands[start - 1], command)
-					|| (child >= 0 && !chromium_svg_opacity_clip_contains_fill(&commands[child], command)) {
-					return start
-				}
+				if !chromium_svg_batch_paint_supported(command, opacity) { return start }
 				if first < 0 {
+					if !chromium_svg_opacity_clip_contains_fill(&commands[start - 1], command) {
+						return start
+					}
 					first = i
 				} else if !chromium_svg_same_fill_clip(&commands[first], command) {
 					return start
 				}
-				if child < 0 { contributions++ }
+				// Check each new scope once, even if several open on this paint.
+				for j := i - 1; j >= start && commands[j].kind == 'begin_css_effect_layer'; j-- {
+					if !chromium_svg_opacity_clip_contains_fill(&commands[j], command) { return start }
+				}
 			}
 			else { return start }
 		}
 	}
 	return start
+}
+
+fn chromium_svg_first_path(commands []layout.PaintCommand, start int, end int) int {
+	mut index := start
+	for index < end && commands[index].kind == 'begin_css_effect_layer' {
+		index++
+	}
+	return index
 }
 
 // The native layer stack applies the enclosing opacity after the paths
@@ -332,6 +347,9 @@ fn chromium_svg_gradient_stops(gradient painting.SVGGradientPaintStyle) []f32 {
 // inherited from an already open group requires an isolated raster.
 fn chromium_svg_run_surface(commands []layout.PaintCommand, start int) ChromiumSVGSurface {
 	wrapped := commands[start].kind == 'begin_css_effect_layer'
+	if wrapped && commands[start + 1].kind == 'begin_css_effect_layer' {
+		return .opacity_group
+	}
 	first := if wrapped { start + 1 } else { start }
 	folded := if wrapped { commands[start].visual_layer().opacity } else { 1.0 }
 	return if commands[first].group_opacity == folded {
@@ -351,7 +369,7 @@ fn (mut app BrowserApp) draw_chromium_svg_fill_group(commands []layout.PaintComm
 		mut end := chromium_svg_nested_group_end(commands, layers, start)
 		if end == start { end = chromium_svg_fill_run_end(commands, layers, start) }
 		if end == start { return start }
-		first := if commands[start].kind == 'begin_css_effect_layer' { start + 1 } else { start }
+		first := chromium_svg_first_path(commands, start, end)
 		clips := chromium_svg_batch_clips(&commands[first]) or { return start }
 		return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1, clips,
 			chromium_svg_run_surface(commands, start))

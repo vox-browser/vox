@@ -223,7 +223,7 @@ fn chromium_svg_run_viewport(commands []layout.PaintCommand, start int,
 	top = math.floor(top)
 	right = math.ceil(right)
 	bottom = math.ceil(bottom)
-	first_index := if commands[start].kind == 'begin_css_effect_layer' { start + 1 } else { start }
+	first_index := chromium_svg_first_path(commands, start, end)
 	if first_index >= end { return none }
 	first := &commands[first_index]
 	if first.has_clip {
@@ -339,33 +339,40 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 		// Keep descriptor buffers alive until the native batch returns.
 		mut stop_storage := [][]f32{}
 		mut dash_storage := [][]f64{}
-		mut child_start := -1
-		mut child_opacity := f32(0)
+		mut children := []ChromiumSVGScope{}
 		mut paint_opacity := opacity
+		mut folded := false
 		for index in start .. end {
 			command := &commands[index]
 			if command.kind == 'begin_css_effect_layer' {
 				scope := command.visual_layer_data or { return start }
-				if chromium_svg_needs_child_layer(commands, index) {
-					child_start = paths.len
-					child_opacity = f32(scope.opacity)
-				} else {
+				folded = !chromium_svg_needs_child_layer(commands, index)
+				if folded {
 					paint_opacity = scope.opacity
+				} else {
+					children << ChromiumSVGScope{paths.len, scope.opacity}
+					// Two layers can start on the same paint. Reserve a separate
+					// descriptor for the outer one so neither opacity is lost.
+					if commands[index + 1].kind == 'begin_css_effect_layer' {
+						paths << C.VoxGraphitePath{}
+					}
 				}
 				continue
 			}
 			if command.kind == 'end_css_effect_layer' {
-				if child_start >= 0 {
-					// Count descriptors, since one command can emit both fill and stroke.
-					if paths.len == child_start { return start }
-					paths[child_start] = C.VoxGraphitePath{
-						...paths[child_start]
-						layer_count:   paths.len - child_start
-						layer_opacity: child_opacity
+				if folded {
+					folded = false
+					paint_opacity = opacity
+				} else {
+					if children.len == 0 { return start }
+					child := children.pop()
+					if paths.len == child.opening { return start }
+					paths[child.opening] = C.VoxGraphitePath{
+						...paths[child.opening]
+						layer_count:   paths.len - child.opening
+						layer_opacity: f32(child.opacity)
 					}
-					child_start = -1
 				}
-				paint_opacity = opacity
 				continue
 			}
 			if scale != 1 && command.svg_data.non_scaling_stroke {

@@ -171,11 +171,7 @@ pub fn draw_svg_image_region(pixels &u8, pitch i32, region SurfaceRegion, flags 
 		|| count <= 0 || count > 65536 || !region.holds(pixels, pitch) || C.pthread_main_np() == 0 {
 		return 0
 	}
-	for index in 0 .. int(count) {
-		if !path_supported(unsafe { &paths[index] }) {
-			return 0
-		}
-	}
+	if !svg_batch_supported(paths, count, flags) { return 0 }
 	mut key := new_leaf_cache_key(leaf_cache_svg_image, flags, pixels, pitch, region, flags & svg_backdrop != 0)
 	key.add_i32(count)
 	for index in 0 .. int(count) {

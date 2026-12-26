@@ -89,6 +89,9 @@ typedef struct {
     float intersect_clip[4];
 } VoxGraphiteShape;
 
+// Bound simultaneous offscreen surfaces during SVG batch replay.
+#define VOX_SVG_BATCH_MAX_LAYERS 8
+
 // An SVG path in the browser's serialized segment format: twelve floats per
 // segment, beginning with the segment kind.
 typedef struct {
@@ -120,7 +123,8 @@ typedef struct {
     int dash_count;
     const double *dash_intervals;
     double dash_offset;
-    // First paint of an isolated child in an SVG batch. Includes this paint.
+    // Span of an isolated child, including this descriptor. A zero-segment
+    // opener lets several layers begin on the same paint.
     int layer_count;
     float layer_opacity;
 } VoxGraphitePath;

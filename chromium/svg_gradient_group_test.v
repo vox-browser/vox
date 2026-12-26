@@ -747,6 +747,16 @@ fn test_nested_svg_batches_require_balanced_scopes_on_one_raster_layer() {
 		tint, layout.PaintCommand{ ...close, visual_layer_data: third }, end, close]
 	assert chromium_svg_fill_run_end(deep, []int{len: deep.len}, 2) == 6
 	assert chromium_svg_nested_group_end(deep, []int{len: deep.len}, 1) == 1
+	// A second paint in the innermost scope needs its own opacity surface.
+	mut overlap := deep.clone()
+	overlap.insert(5, tint)
+	mut shared := []int{len: overlap.len}
+	assert chromium_svg_nested_group_end(overlap, shared, 1) == overlap.len - 1
+	shared[5] = 1
+	assert chromium_svg_nested_group_end(overlap, shared, 1) == 1
+	shared[5] = 0
+	overlap[6] = end
+	assert chromium_svg_nested_group_end(overlap, shared, 1) == 1
 
 	for i in [0, 1, 3, 4, 5] {
 		mut split := layers.clone()
@@ -764,4 +774,37 @@ fn test_nested_svg_batches_require_balanced_scopes_on_one_raster_layer() {
 		assert chromium_svg_fill_run_end(invalid, layers, 2) == 2
 	}
 	assert chromium_svg_fill_run_end(commands[..5], layers[..5], 2) == 2
+}
+
+fn test_svg_nested_opacity_scopes_share_the_first_paint_and_keep_its_clip() {
+	mut document := html.parse_document('<!doctype html><div style="width:34px;height:34px;
+		overflow:hidden;border-radius:50%"><svg width="34" height="34" viewBox="0 0 20 20">
+		<g opacity=".6"><g opacity=".5"><g opacity=".7">
+			<path fill="#abc" stroke="#345" d="M1 1H19V19H1Z"/>
+			</g><path fill="red" d="M1 1H19V19Z"/></g>
+			<path fill="#123" d="M1 1V19H19Z"/></g>
+		</svg></div>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 300, 200)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+	plan := layout.chromium_raster_layer_plan(document, commands, 1)
+	mut first := -1
+	for i, command in commands {
+		if command.kind == 'draw_svg_path' {
+			first = i
+			break
+		}
+	}
+	assert first >= 3
+	start := first - 2
+	end := chromium_svg_nested_group_end(commands, plan.command_layers, start)
+	assert end == first + 5
+	assert chromium_svg_run_surface(commands, start) == .opacity_group
+	assert chromium_svg_first_path(commands, start, end) == first
+	clips := chromium_svg_batch_clips(&commands[first]) or { panic('missing clip') }
+	assert clips.len == 1
+	viewport := chromium_svg_run_viewport(commands, start, end, 1) or { panic('missing batch') }
+	ink := chromium_svg_run_viewport(commands, first, end, 1) or { panic('missing paint') }
+	assert viewport == ink
 }

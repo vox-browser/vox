@@ -69,11 +69,7 @@ fn draw_svg_image_pixels(pixels &u8, width i32, height i32, pitch i32, flags i32
 		|| C.pthread_main_np() == 0 {
 		return 0
 	}
-	for index in 0 .. int(count) {
-		if !path_supported(unsafe { &paths[index] }) {
-			return 0
-		}
-	}
+	if !svg_batch_supported(paths, count, flags) { return 0 }
 	// Repeated icons, such as a list's vote arrows, reach here with the same
 	// size, backdrop, descriptors and sub-pixel matrix. Each GPU draw then
 	// blocks on its own read-back; an identical earlier draw supplies the rows.
@@ -112,6 +108,36 @@ fn draw_svg_image_pixels(pixels &u8, width i32, height i32, pitch i32, flags i32
 	return 1
 }
 
+// Validate the entire batch before fetching cached pixels or opening layers.
+// A child must end no later than its enclosing layer, and a standalone
+// opener must cover at least one actual paint.
+fn svg_batch_supported(paths &C.VoxGraphitePath, count i32, flags i32) bool {
+	mut ends := []int{}
+	for index in 0 .. int(count) {
+		path := unsafe { &paths[index] }
+		if path.layer_count != 0 {
+			limit := if ends.len > 0 { ends.last() } else { int(count) }
+			if flags & svg_isolated == 0 || ends.len >= C.VOX_SVG_BATCH_MAX_LAYERS
+				|| path.layer_count < 1 || path.layer_count > limit - index
+				|| !(path.layer_opacity > 0 && path.layer_opacity <= 1) { return false }
+			ends << index + path.layer_count
+			if path.segment_count == 0 {
+				if path.layer_count < 2 || path.segments != unsafe { nil }
+					|| path.dash_count != 0 || path.gradient != 0 { return false }
+				continue
+			}
+		}
+		if !path_supported(path) { return false }
+		for ends.len > 0 && ends.last() == index + 1 { ends.pop() }
+	}
+	return ends.len == 0
+}
+
+struct SVGOpacityLayer {
+	end     int
+	opacity f32
+}
+
 // record_svg_image adds an SVG image's draws to a surface that already holds
 // its backdrop: the pass's sample count, the parent matrix, the viewport and
 // rounded clips, and each descriptor.
@@ -132,22 +158,17 @@ fn record_svg_image(mut target canvas.GpuSurface, flags i32, paths &C.VoxGraphit
 	}
 	layered := flags & svg_isolated != 0 || (clips.len > 0 && flags & svg_direct_clip == 0)
 	if layered { target.save_layer(none)! }
-	mut child_end := 0
-	mut opacity := f32(0)
+	mut layers := []SVGOpacityLayer{}
 	for index in 0 .. int(count) {
 		path := unsafe { &paths[index] }
 		if path.layer_count != 0 {
-			if flags & svg_isolated == 0 || index < child_end || path.layer_count < 1
-				|| path.layer_count > count - index || !(path.layer_opacity > 0 && path.layer_opacity <= 1) {
-				return error('invalid SVG opacity layer')
-			}
-			child_end = index + path.layer_count
-			opacity = path.layer_opacity
+			layers << SVGOpacityLayer{index + path.layer_count, path.layer_opacity}
 			target.save_layer(none)!
+			if path.segment_count == 0 { continue }
 		}
 		draw_descriptor(mut target, path, parent_matrix, none)!
-		if index + 1 == child_end {
-			target.restore_document_opacity(opacity)!
+		for layers.len > 0 && layers.last().end == index + 1 {
+			target.restore_document_opacity(layers.pop().opacity)!
 		}
 	}
 	if layered { target.restore() }
