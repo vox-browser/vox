@@ -174,7 +174,16 @@ fn contains_any_fragment(value string, fragments []string) bool {
 
 fn cookie_banner_identity(element &dom.Element) string {
 	label := element.get_attribute_value('aria-label').fields().join('-')
-	return '${element.local_name()} ${element.get_attribute_value('id')} ${element.get_attribute_value('class')} ${label} ${element.get_attribute_value('data-testid')}'.to_lower()
+	classes := element.get_attribute_value('class')
+	// Utility classes can reference a banner to make room for it, e.g.
+	// pb-[var(--cookie-banner-height)]. Only use plain class names as
+	// identity clues, keeping any real banner class on the same element.
+	names := if classes.contains('[') || classes.contains('(') {
+		classes.fields().filter(!it.contains('[') && !it.contains('(')).join(' ')
+	} else {
+		classes
+	}
+	return '${element.local_name()} ${element.get_attribute_value('id')} ${names} ${label} ${element.get_attribute_value('data-testid')}'.to_lower()
 }
 
 // Every fixed spelling and token heuristic requires one of these stems.

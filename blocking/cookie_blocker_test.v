@@ -114,6 +114,32 @@ fn test_cookie_blocker_does_not_hide_cookie_policy_content() {
 	}
 }
 
+fn test_cookie_blocker_ignores_banner_references_in_layout_utilities() {
+	mut document := html.parse_document('<!doctype html><body>
+		<div id="frame" class="flex pb-[max(0px,calc(var(--x-cookie-banner-clearance)-var(--safe-area-bottom)))]">
+			<main><button>Continue to X</button></main>
+			<footer><a href="/cookies">Cookies</a></footer>
+		</div>
+		<section id="layout" class="lg:pb-(--cookie-toast-height) [--consent-modal-offset:0px]">
+			<a href="/cookies">Cookies</a><button>Continue</button>
+			<div id="notice" class="pb-[var(--footer-height)] site-cookie-banner">
+				We use cookies. <button>Reject all</button>
+			</div>
+		</section>
+	</body>')
+	defer { document.finalize() }
+
+	assert hide_cookie_banners(document) == 1
+	for id in ['frame', 'layout'] {
+		container := document.get_element_by_id(id) or { panic('missing layout container') }
+		assert !container.has_attribute('data-vox-cookie-blocked')
+		assert !container.has_attribute('aria-hidden')
+		assert !container.has_attribute('style')
+	}
+	notice := document.get_element_by_id('notice') or { panic('missing cookie banner') }
+	assert_cookie_blocker_hidden(notice)
+}
+
 fn test_cookie_blocker_requires_consent_controls_for_heuristic_matches() {
 	mut document := html.parse_document('<section id="cookie-notice">
 		<p>We explain how to accept cookies or change your settings.</p>
