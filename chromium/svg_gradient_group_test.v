@@ -103,10 +103,10 @@ fn test_mixed_svg_fills_keep_one_multisample_pass_in_paint_order() {
 fn test_svg_gradient_batch_keeps_stop_storage_across_multiple_descriptors() {
 	gradient := svg_gradient_group_test_command()
 	mut buffers := [][]f32{}
-	first := chromium_svg_gradient_path(&gradient, 1, mut buffers) or { panic('missing gradient') }
+	first := chromium_svg_gradient_path(&gradient, false, 1, mut buffers) or { panic('missing gradient') }
 	assert first.gradient == 1 && first.stop_count == 2
 	for _ in 0 .. 16 {
-		_ = chromium_svg_gradient_path(&gradient, 1, mut buffers) or { panic('missing gradient') }
+		_ = chromium_svg_gradient_path(&gradient, false, 1, mut buffers) or { panic('missing gradient') }
 	}
 	assert buffers.len == 17
 	assert voidptr(first.stops) == buffers[0].data
@@ -140,7 +140,7 @@ fn test_svg_opacity_batches_keep_shared_coverage_and_apply_alpha_once() {
 			assert chromium_svg_fill_run_end(commands, plan.command_layers, i - 1) == i + 3
 			assert chromium_svg_fill_run_end(commands, plan.command_layers, i) == i + 3
 			mut buffers := [][]f32{}
-			paint := chromium_svg_gradient_path(&commands[i + 1], commands[i + 1].group_opacity,
+			paint := chromium_svg_gradient_path(&commands[i + 1], false, commands[i + 1].group_opacity,
 				mut buffers) or { panic('missing gradient') }
 			assert paint.opacity == f32(0.3)
 			assert commands[i + 1].svg_data.fill_opacity == 0.5
@@ -302,13 +302,28 @@ fn test_svg_strokes_share_gradient_coverage_in_either_paint_order() {
 		svg_data: &layout.PaintSVGPathData{ ...stroke.svg_data, stroke_dasharray: [2.0, 1.0] }
 	}
 	assert chromium_svg_fill_run_end([gradient, dashed], [1, 1], 0) == 2
+	gradient_stroke := layout.PaintCommand{
+		...dashed
+		stroke_color: ''
+		svg_data: &layout.PaintSVGPathData{
+			...dashed.svg_data
+			svg_gradient_data: &layout.PaintSVGGradientData{
+				stroke_linear_gradient: gradient.fill_linear_gradient()
+			}
+		}
+	}
+	assert chromium_svg_fill_run_end([gradient_stroke], [1], 0) == 1
+	assert chromium_svg_fill_run_end([gradient, gradient_stroke], [1, 1], 0) == 2
+	stroke_bounds := chromium_svg_batch_bounds(&dashed) or { panic('missing stroke bounds') }
+	gradient_bounds := chromium_svg_batch_bounds(&gradient_stroke) or { panic('missing gradient bounds') }
+	assert gradient_bounds == stroke_bounds
 	for barrier in [
 		layout.PaintCommand{ ...stroke, stroke_width: 0 },
-		layout.PaintCommand{ ...stroke, svg_data: &layout.PaintSVGPathData{
-			...gradient.svg_data
-			svg_gradient_data: &layout.PaintSVGGradientData{
-				stroke_linear_gradient: painting.SVGLinearGradientPaintStyle{}
-			}
+		layout.PaintCommand{ ...gradient_stroke, stroke_color: '#345' },
+		layout.PaintCommand{ ...gradient_stroke, stroke_width: 0 },
+		layout.PaintCommand{ ...gradient_stroke, svg_data: &layout.PaintSVGPathData{
+			...gradient_stroke.svg_data
+			non_scaling_stroke: true
 		} },
 		layout.PaintCommand{ ...stroke, has_clip: true, clip_width: 5, clip_height: 5 },
 		layout.PaintCommand{ ...stroke, svg_data: &layout.PaintSVGPathData{
@@ -411,4 +426,71 @@ fn test_svg_combined_path_keeps_opacity_on_the_composited_layer() {
 		assert chromium_svg_fill_run_end(commands, plan.command_layers, i + 1) == i + 2
 	}
 	assert groups == 1
+}
+
+fn test_svg_gradient_strokes_use_their_own_stops_and_stroke_geometry() {
+	mut document := html.parse_document('<!doctype html><svg width="20" height="20">
+		<linearGradient id="line"><stop stop-color="red"/></linearGradient>
+		<radialGradient id="spot"><stop stop-color="blue"/></radialGradient>
+		<path d="M2 10L10 2L18 10L10 18Z" fill="url(#spot)" stroke="url(#line)"
+			stroke-width="1.5" stroke-opacity=".75" fill-opacity=".25" stroke-linecap="square"
+			stroke-dasharray="2 1" stroke-dashoffset=".5" paint-order="stroke fill"/>
+		<path d="M2 10L10 2L18 10L10 18Z" fill="red" stroke="url(#spot)"/></svg>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 300, 200)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+		.filter(it.kind == 'draw_svg_path')
+	assert commands.len == 2
+	assert chromium_svg_fill_run_end(commands, [0, 0], 0) == 2
+	assert chromium_svg_fill_run_end(commands, [0, 1], 0) == 1
+	mut colors := PaintColorCache{}
+	mut paths := []C.VoxGraphitePath{}
+	mut stops := [][]f32{}
+	for command in commands {
+		assert colors.append_chromium_svg_paints(&command, 1, mut paths, mut stops)
+	}
+	assert paths.len == 4 && stops.len == 3
+	assert paths[0].stroke == 1 && paths[0].gradient == 1 && paths[0].opacity == 0.75
+	assert paths[0].line_cap == 2 && paths[0].stroke_width == 1.5
+	assert paths[0].dash_count == 2 && paths[0].dash_offset == 0.5
+	assert voidptr(paths[0].dash_intervals) == commands[0].svg_data.stroke_dasharray.data
+	assert paths[1].stroke == 0 && paths[1].gradient == 2 && paths[1].opacity == 0.25
+	assert paths[1].dash_count == 0 && voidptr(paths[1].segments) == voidptr(paths[0].segments)
+	assert voidptr(paths[0].stops) == stops[0].data && stops[0][0] == 1
+	assert voidptr(paths[1].stops) == stops[1].data && stops[1][2] == 1
+	assert paths[2].stroke == 0 && paths[2].gradient == 0 && paths[2].red == 255
+	assert paths[3].stroke == 1 && paths[3].gradient == 2
+}
+
+fn test_svg_gradient_stroke_folds_only_single_paint_graphics_opacity() {
+	mut document := html.parse_document('<!doctype html><svg width="20" height="20">
+		<linearGradient id="g"><stop stop-color="gold"/></linearGradient>
+		<path d="M2 10L10 2L18 10Z" fill="black"/>
+		<g opacity=".5"><path d="M2 10L10 2L18 10Z" fill="none" stroke="url(#g)"
+			stroke-opacity=".5" stroke-dasharray="2 1"/></g>
+		<g opacity=".5"><path d="M2 10L10 2L18 10Z" fill="black" stroke="url(#g)"/></g></svg>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 300, 200)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+	plan := layout.chromium_raster_layer_plan(document, commands, 1)
+	mut groups := 0
+	for i, command in commands {
+		if command.kind != 'begin_css_effect_layer' { continue }
+		groups++
+		if groups == 1 {
+			assert plan.command_layers[i - 1] == plan.command_layers[i]
+			assert chromium_svg_fill_run_end(commands, plan.command_layers, i - 1) == i + 3
+			assert chromium_svg_fill_run_end(commands, plan.command_layers, i) == i + 3
+			mut stops := [][]f32{}
+			paint := chromium_svg_gradient_path(&commands[i + 1], true, command.visual_layer().opacity,
+				mut stops) or { panic('missing stroke') }
+			assert paint.opacity == 0.25
+		} else {
+			assert !chromium_svg_foldable_fill(commands, plan.command_layers, i, 1)
+			assert chromium_svg_fill_run_end(commands, plan.command_layers, i + 1) == i + 2
+		}
+	}
+	assert groups == 2
 }

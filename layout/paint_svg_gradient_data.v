@@ -29,6 +29,16 @@ fn retained_svg_gradient_data(fill_linear ?painting.SVGLinearGradientPaintStyle,
 	}
 }
 
+pub fn (data &PaintSVGPathData) has_gradient_fill() bool {
+	gradients := data.svg_gradient_data or { return false }
+	return gradients.fill_linear_gradient != none || gradients.fill_radial_gradient != none
+}
+
+pub fn (data &PaintSVGPathData) has_gradient_stroke() bool {
+	gradients := data.svg_gradient_data or { return false }
+	return gradients.stroke_linear_gradient != none || gradients.stroke_radial_gradient != none
+}
+
 pub fn (command &PaintCommand) fill_linear_gradient() ?painting.SVGLinearGradientPaintStyle {
 	if command.svg_data == unsafe { nil } { return none }
 	data := command.svg_data.svg_gradient_data or { return none }

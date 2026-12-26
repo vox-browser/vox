@@ -388,16 +388,14 @@ fn chromium_single_svg_opacity_group(commands []PaintCommand, first int, end int
 	}
 	data := command.svg_data
 	if data.fill_pattern != none || data.stroke_pattern != none { return false }
-	// A stroke alone can fold graphics opacity into its paint just like a fill.
-	if command.stroke_color != '' && command.stroke_width > 0 {
-		return layer.svg_graphics_opacity && command.color == '' && data.svg_gradient_data == none
-			&& !data.non_scaling_stroke && data.stroke_dasharray.len % 2 == 0
+	// Only one paint can absorb the graphics opacity. A gradient stroke
+	// has no serialized stroke color, but still overlaps any fill.
+	if command.stroke_color != '' || data.has_gradient_stroke() {
+		return layer.svg_graphics_opacity && command.color == '' && !data.has_gradient_fill()
+			&& command.stroke_width > 0 && !data.non_scaling_stroke && data.stroke_dasharray.len % 2 == 0
 	}
 	if data.svg_gradient_data == none { return command.color != '' }
-	// Like a solid fill, a single gradient is one paint in the parent picture.
-	return layer.svg_graphics_opacity && command.stroke_linear_gradient() == none
-		&& command.stroke_radial_gradient() == none
-		&& (command.fill_linear_gradient() != none || command.fill_radial_gradient() != none)
+	return layer.svg_graphics_opacity && data.has_gradient_fill()
 }
 
 // A sticky scroll frame exists even when its scrollport has no scroll range.

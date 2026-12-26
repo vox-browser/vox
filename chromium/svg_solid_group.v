@@ -189,9 +189,12 @@ fn (mut app BrowserApp) draw_chromium_svg_opacity_group(commands []layout.PaintC
 // miter join. Enclose the decoded centerline (including corrected arc radii)
 // and expand in local coordinates before applying the path transform.
 fn chromium_svg_batch_bounds(command &layout.PaintCommand) ?layout.LayoutRect {
-	if command.stroke_color == '' { return chromium_msaa_trigger_rect(command) }
 	data := command.svg_data
-	if data == unsafe { nil } || data.non_scaling_stroke { return none }
+	if data == unsafe { nil } { return none }
+	if command.stroke_color == '' && !data.has_gradient_stroke() {
+		return chromium_msaa_trigger_rect(command)
+	}
+	if data.non_scaling_stroke { return none }
 	width := f32(command.stroke_width)
 	miter := f32(data.stroke_miterlimit)
 	if !(width > 0) || !math.is_finite(f64(width)) || !math.is_finite(f64(miter)) {
@@ -240,10 +243,30 @@ fn chromium_svg_run_viewport(commands []layout.PaintCommand, start int,
 	return layout.LayoutRect{left, top, right - left, bottom - top}
 }
 
+fn chromium_svg_path_geometry(command &layout.PaintCommand, stroke bool) C.VoxGraphitePath {
+	data := command.svg_data
+	matrix := multiply_paint_transforms(command.transform, data.path_transform)
+	return C.VoxGraphitePath{
+		matrix:             [f32(matrix[0]), f32(matrix[2]), f32(matrix[4]), f32(matrix[1]),
+			f32(matrix[3]), f32(matrix[5]), f32(0), f32(0), f32(1)]!
+		segments:           data.path_data.data
+		segment_count:      data.path_data.len / layout.compatibility_clip_path_segment_stride
+		even_odd:           int(data.fill_even_odd)
+		stroke:             int(stroke)
+		dash_count:         if stroke { data.stroke_dasharray.len } else { 0 }
+		dash_intervals:     if stroke { data.stroke_dasharray.data } else { unsafe { nil } }
+		dash_offset:        if stroke { data.stroke_dashoffset } else { 0.0 }
+		line_cap:           data.stroke_linecap
+		line_join:          data.stroke_linejoin
+		stroke_width:       f32(command.stroke_width)
+		miter_limit:        f32(data.stroke_miterlimit)
+	}
+}
+
 fn (mut colors PaintColorCache) chromium_svg_solid_path(command &layout.PaintCommand,
 	stroke bool, paint_opacity f64) C.VoxGraphitePath {
 	data := command.svg_data
-	matrix := multiply_paint_transforms(command.transform, data.path_transform)
+	geometry := chromium_svg_path_geometry(command, stroke)
 	color := if stroke {
 		colors.color_with_retained(command.stroke_color, 1,
 			command.retained_svg_stroke_color())
@@ -256,23 +279,11 @@ fn (mut colors PaintColorCache) chromium_svg_solid_path(command &layout.PaintCom
 		[f64(color.r) / 255, f64(color.g) / 255, f64(color.b) / 255, f64(color.a) / 255]!
 	}
 	return C.VoxGraphitePath{
-		matrix:             [f32(matrix[0]), f32(matrix[2]), f32(matrix[4]), f32(matrix[1]),
-			f32(matrix[3]), f32(matrix[5]), f32(0), f32(0), f32(1)]!
-		segments:           data.path_data.data
-		segment_count:      data.path_data.len / layout.compatibility_clip_path_segment_stride
-		even_odd:           int(data.fill_even_odd)
+		...geometry
 		red:                color.r
 		green:              color.g
 		blue:               color.b
 		alpha:              color.a
-		stroke:             int(stroke)
-		dash_count:         if stroke { data.stroke_dasharray.len } else { 0 }
-		dash_intervals:     if stroke { data.stroke_dasharray.data } else { unsafe { nil } }
-		dash_offset:        if stroke { data.stroke_dashoffset } else { 0.0 }
-		line_cap:           data.stroke_linecap
-		line_join:          data.stroke_linejoin
-		stroke_width:       f32(command.stroke_width)
-		miter_limit:        f32(data.stroke_miterlimit)
 		has_float_alpha:    1
 		has_float_color:    int(precise != none)
 		float_color:        [f32(components[0]), f32(components[1]), f32(components[2]),
@@ -290,18 +301,16 @@ fn (mut colors PaintColorCache) chromium_svg_solid_path(command &layout.PaintCom
 fn (mut colors PaintColorCache) append_chromium_svg_paints(command &layout.PaintCommand,
 	opacity f64, mut paths []C.VoxGraphitePath, mut stop_storage [][]f32) bool {
 	data := command.svg_data
-	stroke := command.stroke_color != '' && command.stroke_width > 0
-	if stroke && data.stroke_first {
-		paths << colors.chromium_svg_solid_path(command, true, opacity)
-	}
-	if data.svg_gradient_data != none {
-		gradient := chromium_svg_gradient_path(command, opacity, mut stop_storage) or { return false }
-		paths << gradient
-	} else if command.color != '' {
-		paths << colors.chromium_svg_solid_path(command, false, opacity)
-	}
-	if stroke && !data.stroke_first {
-		paths << colors.chromium_svg_solid_path(command, true, opacity)
+	order := [data.stroke_first, !data.stroke_first]!
+	for stroke in order {
+		if stroke && !(command.stroke_width > 0) { continue }
+		gradient := if stroke { data.has_gradient_stroke() } else { data.has_gradient_fill() }
+		if gradient {
+			paint := chromium_svg_gradient_path(command, stroke, opacity, mut stop_storage) or { return false }
+			paths << paint
+		} else if (stroke && command.stroke_color != '') || (!stroke && command.color != '') {
+			paths << colors.chromium_svg_solid_path(command, stroke, opacity)
+		}
 	}
 	return true
 }

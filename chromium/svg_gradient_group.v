@@ -4,7 +4,7 @@ import layout
 import math
 import painting
 
-// Adjacent fills and solid strokes must retain multisample coverage until the
+// Adjacent fills and strokes must retain multisample coverage until the
 // last paint. Resolving each path separately exposes the background at seams.
 // Only rectangular clips can be represented by the scalar batch viewport.
 fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64) bool {
@@ -16,18 +16,19 @@ fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64)
 	}
 	data := command.svg_data
 	if data.path_data.len < layout.compatibility_clip_path_segment_stride
-		|| (data.stroke_dasharray.len != 0 && (command.stroke_color == ''
-			|| data.stroke_dasharray.len % 2 != 0)) || data.fill_pattern != none
-		|| data.stroke_pattern != none {
+		|| data.fill_pattern != none || data.stroke_pattern != none {
 		return false
 	}
-	if command.stroke_color != '' && (data.non_scaling_stroke || !(command.stroke_width > 0)) {
+	gradient_fill := data.has_gradient_fill()
+	gradient_stroke := data.has_gradient_stroke()
+	if (data.svg_gradient_data != none && !gradient_fill && !gradient_stroke)
+		|| (gradient_fill && command.color != '') || (gradient_stroke && command.stroke_color != '') {
 		return false
 	}
-	if data.svg_gradient_data == none {
-		if command.color == '' && command.stroke_color == '' { return false }
-	} else if command.stroke_linear_gradient() != none || command.stroke_radial_gradient() != none
-		|| (command.fill_linear_gradient() == none && command.fill_radial_gradient() == none) {
+	if command.stroke_color != '' || gradient_stroke {
+		if data.non_scaling_stroke || !(command.stroke_width > 0)
+			|| data.stroke_dasharray.len % 2 != 0 { return false }
+	} else if (command.color == '' && !gradient_fill) || data.stroke_dasharray.len != 0 {
 		return false
 	}
 	if command.clip_list != unsafe { nil } {
@@ -43,10 +44,10 @@ fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64)
 	return true
 }
 
-// After validation the only supported gradient is a fill. A single retained
-// path can still require two paints, which must share the group's opacity.
+// A single retained path can require two paints, which share group opacity.
 fn chromium_svg_batch_has_both_paints(command &layout.PaintCommand) bool {
-	return command.stroke_color != '' && (command.color != '' || command.svg_data.svg_gradient_data != none)
+	return (command.stroke_color != '' || command.svg_data.has_gradient_stroke())
+		&& (command.color != '' || command.svg_data.has_gradient_fill())
 }
 
 // Entering an effect can copy the rectangular clip list. After both fills
@@ -109,6 +110,7 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 		}
 		folded = folded || wrapped
 		has_stroke = has_stroke || commands[index].stroke_color != ''
+			|| commands[index].svg_data.has_gradient_stroke()
 		has_gradient = has_gradient || commands[index].svg_data.svg_gradient_data != none
 		end += if wrapped { 3 } else { 1 }
 		count++
@@ -125,9 +127,11 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 	}
 	// A single path with fill and stroke also needs a shared resolve.
 	if count == 1 && chromium_svg_batch_has_both_paints(&commands[first]) { return end }
-	// Plain solid fills and isolated strokes retain their existing fallback.
 	if count > 1 && (folded || has_gradient || has_stroke || opacity != 1) { return end }
-	return if has_gradient && (folded || opacity != 1 || commands[first].svg_data.fill_opacity != 1) {
+	// Even an isolated gradient stroke needs the stroke geometry and float
+	// opacity in the descriptor, including any dash intervals.
+	return if has_gradient && (has_stroke || folded || opacity != 1
+		|| commands[first].svg_data.fill_opacity != 1) {
 		end
 	} else {
 		start
@@ -161,16 +165,19 @@ fn (mut app BrowserApp) draw_chromium_svg_fill_group(commands []layout.PaintComm
 	return start
 }
 
-fn chromium_svg_gradient_path(command &layout.PaintCommand, opacity f64, mut stop_storage [][]f32) ?C.VoxGraphitePath {
+fn chromium_svg_gradient_path(command &layout.PaintCommand, stroke bool, opacity f64,
+	mut stop_storage [][]f32) ?C.VoxGraphitePath {
 	data := command.svg_data
 	mut kind := 1
 	mut points := [6]f32{}
 	mut gradient := painting.SVGGradientPaintStyle{}
-	if linear := command.fill_linear_gradient() {
+	linear_style := if stroke { command.stroke_linear_gradient() } else { command.fill_linear_gradient() }
+	radial_style := if stroke { command.stroke_radial_gradient() } else { command.fill_radial_gradient() }
+	if linear := linear_style {
 		gradient = linear.gradient
 		points = [f32(linear.start_point.x), f32(linear.start_point.y),
 			f32(linear.end_point.x), f32(linear.end_point.y), f32(0), f32(0)]!
-	} else if radial := command.fill_radial_gradient() {
+	} else if radial := radial_style {
 		kind = 2
 		gradient = radial.gradient
 		points = [f32(radial.start_center.x), f32(radial.start_center.y),
@@ -180,15 +187,12 @@ fn chromium_svg_gradient_path(command &layout.PaintCommand, opacity f64, mut sto
 	if gradient.color_stops.len == 0 { return none }
 	stop_storage << chromium_svg_gradient_stops(gradient)
 	stops := stop_storage.last()
-	matrix := multiply_paint_transforms(command.transform, data.path_transform)
+	geometry := chromium_svg_path_geometry(command, stroke)
+	alpha := if stroke { data.stroke_opacity } else { data.fill_opacity }
 	local := gradient.gradient_transform or { painting.Affine{} }
 	// SVG spread enumeration is pad/repeat/reflect; Skia is clamp/repeat/mirror.
 	return C.VoxGraphitePath{
-		matrix:             [f32(matrix[0]), f32(matrix[2]), f32(matrix[4]), f32(matrix[1]),
-			f32(matrix[3]), f32(matrix[5]), f32(0), f32(0), f32(1)]!
-		segments:           data.path_data.data
-		segment_count:      data.path_data.len / layout.compatibility_clip_path_segment_stride
-		even_odd:           int(data.fill_even_odd)
+		...geometry
 		gradient:           kind
 		tile_mode:          int(gradient.spread_method)
 		linear_color_space: int(gradient.color_space == .linear_srgb)
@@ -196,7 +200,7 @@ fn chromium_svg_gradient_path(command &layout.PaintCommand, opacity f64, mut sto
 		gradient_points:    points
 		gradient_matrix:    [f32(local.a), f32(local.c), f32(local.e), f32(local.b),
 			f32(local.d), f32(local.f), f32(0), f32(0), f32(1)]!
-		opacity:            f32(data.fill_opacity * opacity)
+		opacity:            f32(alpha * opacity)
 		stops:              stops.data
 	}
 }
