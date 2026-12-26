@@ -124,7 +124,7 @@ fn chromium_svg_solid_paint_alpha(command &layout.PaintCommand, stroke bool, byt
 fn (mut app BrowserApp) draw_chromium_svg_solid_group(commands []layout.PaintCommand,
 	layers []int, start int, page_x f32, page_y f32) int {
 	end := chromium_svg_solid_run_end(commands, layers, start)
-	return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1)
+	return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1, unsafe { nil })
 }
 
 // One paint can carry the scope's opacity without quantizing an intermediate image.
@@ -154,15 +154,11 @@ fn chromium_svg_folded_opacity(commands []layout.PaintCommand, layers []int, sta
 }
 
 fn chromium_svg_opacity_clip_contains_fill(opening &layout.PaintCommand, inner &layout.PaintCommand) bool {
-	if !chromium_shared_recording_clips_supported(opening) { return false }
 	if opening.clip_outs.len != 0 || opening.recording_clip != none { return false }
-	if opening.clip_list != unsafe { nil } {
-		for clip in opening.clip_list.items {
-			clip_matrix := normalized_paint_transform(clip.transform)
-			if clip.corner_radii != layout.BoxRadii{} || clip_matrix[1] != 0 || clip_matrix[2] != 0 {
-				return false
-			}
-		}
+	outer := chromium_svg_batch_clip(opening) or { return false }
+	if outer[2] > 0 {
+		clip := chromium_svg_batch_clip(inner) or { return false }
+		if outer != clip { return false }
 	}
 	// Preserve the opening scope's ancestor bounds as well as the path clip.
 	if clip := opening.effect_ancestor_clip() {
@@ -181,7 +177,7 @@ fn (mut app BrowserApp) draw_chromium_svg_opacity_group(commands []layout.PaintC
 	if end > start { return end }
 	opacity := chromium_svg_folded_opacity(commands, layers, start) or { return start }
 	drawn := app.draw_chromium_svg_run(commands, start + 1, start + 2,
-		page_x, page_y, opacity)
+		page_x, page_y, opacity, unsafe { nil })
 	return if drawn == start + 2 { start + 3 } else { start }
 }
 
@@ -329,7 +325,7 @@ fn chromium_svg_layout_stroke(command &layout.PaintCommand, scale f64) layout.Pa
 }
 
 fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
-	start int, end int, page_x f32, page_y f32, opacity f64) int {
+	start int, end int, page_x f32, page_y f32, opacity f64, rounded_clip &f32) int {
 	$if macos {
 		if !app.ctx.native_rendering || app.page_zoom != 1 || app.document == unsafe { nil }
 			|| app.document.font_rendering_policy() != .chromium {
@@ -368,7 +364,7 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 		identity := [f32(1), 0, 0, 1, 0, 0]!
 		if C.native_draw_svg_path_batch(paths.data, paths.len, &identity[0], f32(viewport.x),
 			f32(viewport.y), f32(viewport.width), f32(viewport.height), page_x, page_y, 0,
-			f32(app.ctx.width), f32(app.ctx.height), unsafe { nil }) != 0 {
+			f32(app.ctx.width), f32(app.ctx.height), rounded_clip, 1) != 0 {
 			return end
 		}
 	}

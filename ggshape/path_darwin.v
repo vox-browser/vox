@@ -39,6 +39,9 @@ const svg_backdrop = 1
 const svg_force_msaa = 2
 // Scalar document batches clip their conservative viewport without edge AA.
 const svg_hard_viewport = 4
+// Inline SVG shares the parent's samples. A rounded background image
+// still needs its own layer before the rounded boundary is applied.
+pub const svg_direct_clip = 8
 
 // draw_svg_image implements vox_graphite_draw_svg_image_pixels() like the
 // backend's draw_svg_image_pixels(): the descriptors drawn after the SVG
@@ -121,19 +124,17 @@ fn record_svg_image(mut target canvas.GpuSurface, flags i32, paths &C.VoxGraphit
 	target.set_matrix(parent_matrix)
 	v := unsafe { [viewport[0], viewport[1], viewport[2], viewport[3]] }
 	target.clip_rect(canvas.Rect.xywh(v[0], v[1], v[2], v[3]), .intersect, flags & svg_hard_viewport == 0)!
-	layered := rounded_clip != unsafe { nil }
-	if layered {
+	layered := rounded_clip != unsafe { nil } && flags & svg_direct_clip == 0
+	if rounded_clip != unsafe { nil } {
 		mut values := [12]f32{}
 		for i in 0 .. 12 {
 			values[i] = unsafe { rounded_clip[i] }
 		}
 		target.clip_rrect(rounded_rect(values), .intersect, true)!
-		target.save_layer(none)!
+		if layered { target.save_layer(none)! }
 	}
 	for index in 0 .. int(count) {
 		draw_descriptor(mut target, unsafe { &paths[index] }, parent_matrix, none)!
 	}
-	if layered {
-		target.restore()
-	}
+	if layered { target.restore() }
 }

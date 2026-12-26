@@ -279,7 +279,7 @@ fn (mut app BrowserApp) draw_chromium_rounded_svg_background(command &layout.Pai
 		} else {
 			C.native_draw_svg_path_batch(paths.data, paths.len, &matrix[0], 0, 0,
 			f32(replay.content_width()), f32(replay.content_height()), page_x, page_y, 0,
-			f32(app.ctx.width), f32(app.ctx.height), &outer[0])
+			f32(app.ctx.width), f32(app.ctx.height), &outer[0], 0)
 		}
 		if success == 0 {
 			return false

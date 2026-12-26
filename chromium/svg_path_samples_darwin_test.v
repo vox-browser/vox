@@ -198,3 +198,35 @@ fn test_svg_batch_crossing_tile_gutters_blends_each_pixel_once() {
 		}
 	}
 }
+
+fn test_inline_svg_round_clip_keeps_gradient_coverage_on_document_tile() {
+	old := document_svg_grid
+	defer { document_svg_grid = old }
+	document_svg_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
+	mut document := html.parse_document('<!doctype html><style>body{margin:0}
+		div{position:absolute;left:80.546875px;top:530.625px;width:55px;height:55px;
+			overflow:hidden;border-radius:50%}svg{display:block}</style>
+		<div><svg width="55" height="55" viewBox="0 0 20 20">
+		<linearGradient id="g" x1="0%" x2="0%" y1="0%" y2="100%">
+			<stop stop-color="#e2b719"/><stop offset="1" stop-color="#d18800"/>
+		</linearGradient><path fill="url(#g)" d="M1 1H19V19H1Z"/></svg></div>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 1440, 900)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+		.filter(it.kind == 'draw_svg_path')
+	assert commands.len == 1
+	assert chromium_svg_fill_run_end(commands, [0], 0) == 1
+	clip := chromium_svg_batch_clip(&commands[0]) or { panic('missing clip') }
+	assert clip[4] == 27.5
+	mut stops := [][]f32{}
+	path := chromium_svg_gradient_path(&commands[0], false, 1, mut stops) or { panic('missing gradient') }
+	parent := [f32(1), 0, -81, 0, 1, -531, 0, 0, 1]!
+	viewport := [f32(81), 531, 55, 55]!
+	mut pixels := []u8{len: 55 * 55 * 4, init: 255}
+	assert draw_document_svg_tiles(pixels.data, 55, 55, 220, 7 | ggshape.svg_direct_clip, 81, 531,
+		&path, 1, &parent[0], &viewport[0], &clip[0]) == 1
+	// Chromium's partially covered edge at (92,580), in BGRA order.
+	offset := ((580 - 531) * 55 + 92 - 81) * 4
+	assert pixels[offset..offset + 4] == [u8(52), 162, 219, 255]
+}

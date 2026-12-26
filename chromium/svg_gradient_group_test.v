@@ -37,7 +37,7 @@ fn test_gradient_fill_group_stops_at_layer_clip_or_effect_changes() {
 	}
 }
 
-fn test_gradient_fill_group_accepts_shared_rectangular_clips_and_rejects_rounded_clips() {
+fn test_gradient_fill_group_accepts_shared_rectangular_clips_and_rejects_empty_rounded_clips() {
 	base := svg_gradient_group_test_command()
 	clipped := layout.PaintCommand{
 		...base
@@ -579,4 +579,60 @@ fn test_isolated_svg_gradient_keeps_tile_sampling_before_non_scaling_stroke_laye
 		assert chromium_svg_fill_run_end(commands, plan.command_layers, i + 1) == i + 2
 	}
 	assert groups == 1
+}
+
+fn test_svg_batch_preserves_transformed_rounded_clips_and_stops_at_different_corners() {
+	base := svg_gradient_group_test_command()
+	clip := layout.PaintClip{
+		rect: layout.LayoutRect{2, 4, 10, 12}
+		corner_radii: layout.BoxRadii{
+			top_left: layout.CornerRadius{1.25, 2}
+			top_right: layout.CornerRadius{3, 2.5}
+			bottom_right: layout.CornerRadius{4, 3}
+			bottom_left: layout.CornerRadius{2, 1}
+		}
+		transform: [f64(2), 0, 0, 3, 1.5, -2]!
+	}
+	first := layout.PaintCommand{
+		...base
+		has_clip: true
+		clip_x: 6
+		clip_y: 12
+		clip_width: 18
+		clip_height: 30
+		clip_list: &layout.PaintClipList{ items: [clip] }
+	}
+	descriptor := chromium_svg_batch_clip(&first) or { panic('missing rounded clip') }
+	assert descriptor == [f32(5.5), 10, 20, 36, 2.5, 6, 6, 7.5, 8, 9, 4, 3]!
+	duplicate := layout.PaintCommand{
+		...first
+		clip_list: &layout.PaintClipList{ items: [clip, layout.PaintClip{}, clip] }
+	}
+	assert chromium_svg_fill_run_end([first, duplicate], [0, 0], 0) == 2
+	assert chromium_svg_opacity_clip_contains_fill(&first, &duplicate)
+	other := layout.PaintClip{
+		...clip
+		corner_radii: layout.BoxRadii{ top_left: layout.CornerRadius{3, 3} }
+	}
+	changed := layout.PaintCommand{ ...first, clip_list: &layout.PaintClipList{ items: [other] } }
+	assert chromium_svg_fill_run_end([first, changed], [0, 0], 0) == 1
+	assert !chromium_svg_opacity_clip_contains_fill(&first, &changed)
+	for invalid in [
+		other,
+		layout.PaintClip{ ...clip, is_svg_mask: true },
+		layout.PaintClip{ ...clip, is_path: true },
+		layout.PaintClip{ ...clip, transform: [f64(1), 0.25, 0, 1, 0, 0]! },
+		layout.PaintClip{ ...clip, transform: [f64(-1), 0, 0, 1, 0, 0]! },
+	] {
+		path := layout.PaintCommand{ ...first, clip_list: &layout.PaintClipList{ items: [clip, invalid] } }
+		assert chromium_svg_fill_run_end([path], [0], 0) == 0
+	}
+	stroke := layout.PaintCommand{
+		...first
+		stroke_color: '#345'
+		stroke_width: 1.25
+		svg_data: &layout.PaintSVGPathData{ path_data: first.svg_data.path_data }
+	}
+	assert chromium_svg_fill_run_end([first, stroke], [0, 1], 0) == 1
+	assert chromium_svg_fill_run_end([first, stroke], [0, 1], 1) == 2
 }

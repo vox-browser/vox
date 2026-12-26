@@ -43,7 +43,7 @@ struct C.VoxGraphitePath {
 	dash_offset        f64
 }
 
-fn C.native_draw_svg_path_batch(&C.VoxGraphitePath, int, &f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, &f32) int
+fn C.native_draw_svg_path_batch(&C.VoxGraphitePath, int, &f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, &f32, int) int
 
 // Retain rectangular clipPath scopes in the image's local coordinates. Mapping
 // their paths into the page before creating a recording loses viewBox precision
@@ -206,7 +206,7 @@ fn (mut app BrowserApp) draw_chromium_svg_image_group(command layout.PaintComman
 		return C.native_draw_svg_path_batch(paths.data, paths.len, &outer[0],
 			f32(result.clip_rect.x - result.nested_rect.x), f32(result.clip_rect.y - result.nested_rect.y), f32(result.clip_rect.width),
 			f32(result.clip_rect.height), page_x, page_y, f32(scroll_y), f32(app.ctx.width),
-			f32(app.ctx.height), unsafe { nil }) != 0
+			f32(app.ctx.height), unsafe { nil }, 0) != 0
 	}
 	return false
 }

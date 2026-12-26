@@ -213,7 +213,7 @@ fn draw_compositor_phase_path(pixels &u8, width i32, height i32, pitch i32, path
 }
 
 fn draw_compositor_phase_svg(pixels &u8, width i32, height i32, pitch i32,
-	paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, clip &f32) bool {
+	paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, clip &f32, clip_flags i32) bool {
 	phase := compositor_raster_phase
 	if phase == [f64(0), 0]! { return false }
 	// A transformed compositor surface has a separate raster scale policy.
@@ -235,7 +235,7 @@ fn draw_compositor_phase_svg(pixels &u8, width i32, height i32, pitch i32,
 	for i in 0 .. 9 { matrix[i] = unsafe { parent[i] } }
 	matrix[2] += f32(1 - phase[0])
 	matrix[5] += f32(1 - phase[1])
-	if ggshape.draw_svg_image(source.data, width + 2, height + 2, (width + 2) * 4, 2 | 4,
+	if ggshape.draw_svg_image(source.data, width + 2, height + 2, (width + 2) * 4, 2 | 4 | clip_flags,
 		paths, count, &matrix[0], viewport, clip) == 0 {
 		return false
 	}

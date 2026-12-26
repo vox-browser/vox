@@ -83,7 +83,7 @@ fn (mut app BrowserApp) draw_chromium_svg_rectangular_mask(commands []layout.Pai
 		identity := [f32(1), 0, 0, 1, 0, 0]!
 		if C.native_draw_svg_path_batch(paths.data, paths.len, &identity[0], f32(left),
 			f32(top), f32(right - left), f32(bottom - top), page_x, page_y, 0,
-			f32(app.ctx.width), f32(app.ctx.height), unsafe { nil }) != 0 {
+			f32(app.ctx.width), f32(app.ctx.height), unsafe { nil }, 0) != 0 {
 			return end
 		}
 	}

@@ -644,7 +644,7 @@ fn draw_document_path_pixels(pixels &u8, width i32, height i32, pitch i32, backd
 @[export: 'vox_draw_document_svg_pixels']
 fn draw_document_svg_pixels(pixels &u8, width i32, height i32, pitch i32, backdrop i32,
 	first_x i32, first_y i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32,
-	rounded_clip &f32) i32 {
+	rounded_clip &f32, direct_clip i32) i32 {
 	// Deferred pictures and chrome can call outside the frame replay arena.
 	// All raster work is synchronous; only the caller-owned pixels survive.
 	work := platform.begin_thread_scratch('native raster callback')
@@ -655,11 +655,13 @@ fn draw_document_svg_pixels(pixels &u8, width i32, height i32, pitch i32, backdr
 		for i in 0 .. int(count) { converted << document_p3_path(unsafe { paths[i] }) }
 	}
 	draws := if converted.len > 0 { converted.data } else { paths }
-	if draw_compositor_phase_svg(pixels, width, height, pitch, draws, count, parent, viewport, rounded_clip) {
+	clip_flags := if direct_clip != 0 && rounded_clip != unsafe { nil } { i32(ggshape.svg_direct_clip) } else { i32(0) }
+	if draw_compositor_phase_svg(pixels, width, height, pitch, draws, count, parent, viewport,
+		rounded_clip, clip_flags) {
 		swap_document_raster_channels(pixels, width, height, pitch)
 		return 1
 	}
-	flags := (if backdrop != 0 { i32(1) } else { i32(0) }) | 2 | 4
+	flags := (if backdrop != 0 { i32(1) } else { i32(0) }) | 2 | 4 | clip_flags
 	mut result := draw_document_svg_tiles(pixels, width, height, pitch, flags, first_x, first_y,
 		draws, count, parent, viewport, rounded_clip)
 	if result == 0 {

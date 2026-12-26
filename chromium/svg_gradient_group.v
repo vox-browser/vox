@@ -6,7 +6,6 @@ import painting
 
 // Adjacent fills and strokes must retain multisample coverage until the
 // last paint. Resolving each path separately exposes the background at seams.
-// Only rectangular clips can be represented by the scalar batch viewport.
 fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64) bool {
 	if command.kind != 'draw_svg_path' || command.opacity != command.group_opacity
 		|| command.group_opacity != opacity || command.blur != 0 || command.outer_shadow
@@ -39,17 +38,34 @@ fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64)
 	} else if (command.color == '' && !gradient_fill) || data.stroke_dasharray.len != 0 {
 		return false
 	}
-	if command.clip_list != unsafe { nil } {
-		if !command.has_clip { return false }
-		for clip in command.clip_list.items {
-			matrix := normalized_paint_transform(clip.transform)
-			if clip.is_path || clip.is_svg_mask || clip.is_svg_content_mask || clip.path_components.len != 0
-				|| clip.corner_radii != layout.BoxRadii{} || matrix[1] != 0 || matrix[2] != 0 {
-				return false
-			}
-		}
+	return chromium_svg_batch_clip(command) != none
+}
+
+// The scalar viewport intersects the rectangular ancestors. The native
+// batch can also carry one rounded ancestor in the parent coordinate space.
+// An all-zero descriptor means no rounded clip, none means ordinary replay.
+fn chromium_svg_batch_clip(command &layout.PaintCommand) ?[12]f32 {
+	mut rounded := [12]f32{}
+	if !chromium_shared_recording_clips_supported(command) { return none }
+	if command.clip_list == unsafe { nil } { return rounded }
+	for clip in command.clip_list.items {
+		m := normalized_paint_transform(clip.transform)
+		if m[1] != 0 || m[2] != 0 { return none }
+		if clip.corner_radii == layout.BoxRadii{} { continue }
+		if m[0] <= 0 || m[3] <= 0 { return none }
+		r := clip.corner_radii
+		rect := clip.rect
+		mapped := [f32(rect.x * m[0] + m[4]), f32(rect.y * m[3] + m[5]),
+			f32(rect.width * m[0]), f32(rect.height * m[3]),
+			f32(r.top_left.x * m[0]), f32(r.top_left.y * m[3]),
+			f32(r.top_right.x * m[0]), f32(r.top_right.y * m[3]),
+			f32(r.bottom_right.x * m[0]), f32(r.bottom_right.y * m[3]),
+			f32(r.bottom_left.x * m[0]), f32(r.bottom_left.y * m[3])]!
+		if mapped[2] <= 0 || mapped[3] <= 0 || !mapped.all(math.is_finite(f64(it)))
+			|| (rounded[2] > 0 && rounded != mapped) { return none }
+		rounded = mapped
 	}
-	return true
+	return rounded
 }
 
 // A single retained path can require two paints, which share group opacity.
@@ -58,11 +74,15 @@ fn chromium_svg_batch_has_both_paints(command &layout.PaintCommand) bool {
 		&& (command.color != '' || command.svg_data.has_gradient_fill())
 }
 
-// Entering an effect can copy the rectangular clip list. After both fills
-// pass the checks above, their scalar intersections fully describe the clip.
+// Entering an effect can copy the clip list. Compare the resulting
+// boundaries when the retained lists differ.
 fn chromium_svg_same_fill_clip(a &layout.PaintCommand, b &layout.PaintCommand) bool {
-	return a.has_clip == b.has_clip && a.clip_x == b.clip_x && a.clip_y == b.clip_y
-		&& a.clip_width == b.clip_width && a.clip_height == b.clip_height
+	if a.has_clip != b.has_clip || a.clip_x != b.clip_x || a.clip_y != b.clip_y
+		|| a.clip_width != b.clip_width || a.clip_height != b.clip_height { return false }
+	if voidptr(a.clip_list) == voidptr(b.clip_list) { return true }
+	left := chromium_svg_batch_clip(a) or { return false }
+	right := chromium_svg_batch_clip(b) or { return false }
+	return left == right
 }
 
 // A single SVG graphics paint can absorb the scope's opacity. CSS opacity
@@ -140,6 +160,10 @@ fn chromium_svg_fill_run_end(commands []layout.PaintCommand, layers []int, start
 	// An isolated gradient still needs the tile's sample grid and dither,
 	// including when an opacity surface separates it from the next stroke.
 	if has_gradient { return end }
+	// A single paint at a raster boundary also needs its rounded clip
+	// applied before sample resolve, just like a multi-path batch.
+	if commands[first].clip_list != unsafe { nil }
+		&& commands[first].clip_list.items.any(it.corner_radii != layout.BoxRadii{}) { return end }
 	if count > 1 && (folded || has_stroke || opacity != 1) { return end }
 	if has_stroke && (commands[first].svg_data.non_scaling_stroke
 		|| chromium_svg_batch_has_both_paints(&commands[first])) { return end }
@@ -168,7 +192,11 @@ fn (mut app BrowserApp) draw_chromium_svg_fill_group(commands []layout.PaintComm
 			return start
 		}
 		end := chromium_svg_fill_run_end(commands, layers, start)
-		return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1)
+		if end == start { return start }
+		first := if commands[start].kind == 'begin_css_effect_layer' { start + 1 } else { start }
+		clip := chromium_svg_batch_clip(&commands[first]) or { return start }
+		return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1,
+			if clip[2] > 0 { &clip[0] } else { unsafe { nil } })
 	}
 	return start
 }
