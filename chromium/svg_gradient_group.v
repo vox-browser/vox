@@ -265,6 +265,19 @@ fn chromium_svg_gradient_stops(gradient painting.SVGGradientPaintStyle) []f32 {
 	return stops
 }
 
+// A folded scope contributes its own alpha to the path. Only opacity
+// inherited from an already open group requires an isolated raster.
+fn chromium_svg_run_surface(commands []layout.PaintCommand, start int) ChromiumSVGSurface {
+	wrapped := commands[start].kind == 'begin_css_effect_layer'
+	first := if wrapped { start + 1 } else { start }
+	folded := if wrapped { commands[start].visual_layer().opacity } else { 1.0 }
+	return if commands[first].group_opacity == folded {
+		ChromiumSVGSurface.inline_path
+	} else {
+		ChromiumSVGSurface.opacity_group
+	}
+}
+
 fn (mut app BrowserApp) draw_chromium_svg_fill_group(commands []layout.PaintCommand,
 	layers []int, start int, page_x f32, page_y f32) int {
 	$if macos {
@@ -276,7 +289,8 @@ fn (mut app BrowserApp) draw_chromium_svg_fill_group(commands []layout.PaintComm
 		if end == start { return start }
 		first := if commands[start].kind == 'begin_css_effect_layer' { start + 1 } else { start }
 		clips := chromium_svg_batch_clips(&commands[first]) or { return start }
-		return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1, clips)
+		return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1, clips,
+			chromium_svg_run_surface(commands, start))
 	}
 	return start
 }

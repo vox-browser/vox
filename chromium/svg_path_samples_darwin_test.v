@@ -231,3 +231,50 @@ fn test_inline_svg_round_clip_keeps_gradient_coverage_on_document_tile() {
 	offset := ((580 - 531) * 55 + 92 - 81) * 4
 	assert pixels[offset..offset + 4] == [u8(52), 162, 219, 255]
 }
+
+fn test_svg_group_resolves_fill_and_stroke_before_rounded_clip() {
+	old := document_svg_grid
+	defer { document_svg_grid = old }
+	document_svg_grid = DocumentGeometryGrid{width: 1472, height: 256, columns: 1, rows: 4}
+	// Chromium samples at (739,731) and (711,433). The first detects
+	// clipping the paints independently, the second forcing parent MSAA.
+	for i, size in [80, 34] {
+		y := [656, 406][i]
+		mut document := html.parse_document('<!doctype html><style>body{margin:0}
+			div{position:absolute;left:680.546875px;top:${y - 1}.625px;width:${size}px;height:${size}px;
+				overflow:hidden;border-radius:50%}svg{display:block}</style>
+			<div><svg width="${size}" height="${size}" viewBox="0 0 20 20">
+			<g opacity=".6"><path fill="#345" stroke="#abc" stroke-width="1.25"
+				d="M1 1H19V19H1Z"/></g></svg></div>')
+		defer { document.finalize() }
+		document.set_font_rendering_policy(.chromium)
+		_ = layout.layout_document_typed_in_viewport(document, 1440, 900)
+		commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+		mut index := -1
+		for j, command in commands {
+			if command.kind == 'draw_svg_path' { index = j }
+		}
+		assert index > 0
+		surface := chromium_svg_run_surface(commands, index)
+		assert surface == .opacity_group
+		clips := chromium_svg_batch_clips(&commands[index]) or { panic('missing clip') }
+		assert clips.len == 1
+		mut paths := []C.VoxGraphitePath{}
+		mut stops := [][]f32{}
+		mut colors := PaintColorCache{}
+		assert colors.append_chromium_svg_paints(&commands[index], 1, mut paths, mut stops)
+		assert paths.len == 2
+		parent := [f32(1), 0, -681, 0, 1, f32(-y), 0, 0, 1]!
+		viewport := [f32(681), f32(y), f32(size), f32(size)]!
+		mut pixels := []u8{len: size * size * 4}
+		assert draw_document_svg_pixels(pixels.data, i32(size), i32(size), i32(size * 4), 0,
+			681, i32(y), paths.data, 2, &parent[0], &viewport[0], clips.data, 1, i32(surface)) == 1
+		offset := if i == 0 { (75 * size + 58) * 4 } else { (27 * size + 30) * 4 }
+		// Composite premultiplied RGBA over white at the group's 3/5 opacity.
+		expected := if i == 0 { [231, 236, 241] } else { [206, 210, 214] }
+		for channel in 0 .. 3 {
+			ink := int(pixels[offset + 3]) - int(pixels[offset + channel])
+			assert 255 - (ink * 3 + 2) / 5 == expected[channel]
+		}
+	}
+}

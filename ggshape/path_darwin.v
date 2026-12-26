@@ -35,13 +35,16 @@ fn draw_path_pixels(pixels &u8, width i32, height i32, pitch i32, has_background
 }
 
 // The flags of vox_graphite_draw_svg_image_pixels().
-const svg_backdrop = 1
-const svg_force_msaa = 2
+pub const svg_backdrop = 1
+pub const svg_force_msaa = 2
 // Scalar document batches clip their conservative viewport without edge AA.
-const svg_hard_viewport = 4
+pub const svg_hard_viewport = 4
 // Inline SVG shares the parent's samples. A rounded background image
 // still needs its own layer before the rounded boundary is applied.
 pub const svg_direct_clip = 8
+// An SVG opacity group resolves its paths together even with a rectangular
+// viewport. Apply ancestor clips to the resulting image on restore.
+pub const svg_isolated = 16
 
 // draw_svg_image implements vox_graphite_draw_svg_image_pixels() like the
 // backend's draw_svg_image_pixels(): the descriptors drawn after the SVG
@@ -127,7 +130,7 @@ fn record_svg_image(mut target canvas.GpuSurface, flags i32, paths &C.VoxGraphit
 	for clip in clips {
 		target.clip_rrect(rounded_rect(clip), .intersect, true)!
 	}
-	layered := clips.len > 0 && flags & svg_direct_clip == 0
+	layered := flags & svg_isolated != 0 || (clips.len > 0 && flags & svg_direct_clip == 0)
 	if layered { target.save_layer(none)! }
 	for index in 0 .. int(count) {
 		draw_descriptor(mut target, unsafe { &paths[index] }, parent_matrix, none)!

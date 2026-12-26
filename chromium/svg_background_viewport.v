@@ -79,7 +79,7 @@ fn (mut app BrowserApp) draw_chromium_svg_background_viewport(source &layout.Pai
 		app.flush_rounded_rect_underlay(page_x, page_y, int(app.ctx.height))
 		return C.native_draw_svg_path_batch(paths.data, paths.len, &outer[0], f32(-pad_x),
 			f32(-pad_y), f32(w + pad_x * 2), f32(h + pad_y * 2), page_x, page_y,
-			f32(scroll_y), f32(app.ctx.width), f32(app.ctx.height), unsafe { nil }, 0) != 0
+			f32(scroll_y), f32(app.ctx.width), f32(app.ctx.height), unsafe { nil }, 0, int(ChromiumSVGSurface.image)) != 0
 	}
 	return false
 }

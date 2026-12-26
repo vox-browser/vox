@@ -139,6 +139,7 @@ fn test_svg_opacity_batches_keep_shared_coverage_and_apply_alpha_once() {
 			assert chromium_svg_opacity_clip_contains_fill(&commands[i], &commands[i + 1])
 			assert chromium_svg_fill_run_end(commands, plan.command_layers, i - 1) == i + 3
 			assert chromium_svg_fill_run_end(commands, plan.command_layers, i) == i + 3
+			assert chromium_svg_run_surface(commands, i) == .inline_path
 			mut buffers := [][]f32{}
 			paint := chromium_svg_gradient_path(&commands[i + 1], false, commands[i + 1].group_opacity,
 				mut buffers) or { panic('missing gradient') }
@@ -273,6 +274,7 @@ fn test_nested_svg_single_paint_folds_only_inside_balanced_parent() {
 	] {
 		assert chromium_svg_fill_run_end(commands, layers, 0) == 0
 		assert chromium_svg_fill_run_end(commands, layers, 1) == 5
+		assert chromium_svg_run_surface(commands, 1) == .opacity_group
 	}
 	wrong := layout.PaintCommand{ ...gradient, opacity: 0.25, group_opacity: 0.25 }
 	assert chromium_svg_fill_run_end([open, begin, wrong, end, sibling, close], layers, 1) == 1
@@ -670,6 +672,7 @@ fn test_svg_nested_non_scaling_stroke_splits_parent_without_consuming_opacity() 
 			continue
 		}
 		paths++
+		assert chromium_svg_run_surface(commands, i) == .opacity_group
 		assert end == i + 1
 		if paths == 2 {
 			assert command.svg_data.non_scaling_stroke

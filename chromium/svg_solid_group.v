@@ -124,7 +124,7 @@ fn chromium_svg_solid_paint_alpha(command &layout.PaintCommand, stroke bool, byt
 fn (mut app BrowserApp) draw_chromium_svg_solid_group(commands []layout.PaintCommand,
 	layers []int, start int, page_x f32, page_y f32) int {
 	end := chromium_svg_solid_run_end(commands, layers, start)
-	return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1, [][12]f32{})
+	return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1, [][12]f32{}, .inline_path)
 }
 
 // One paint can carry the scope's opacity without quantizing an intermediate image.
@@ -177,7 +177,7 @@ fn (mut app BrowserApp) draw_chromium_svg_opacity_group(commands []layout.PaintC
 	if end > start { return end }
 	opacity := chromium_svg_folded_opacity(commands, layers, start) or { return start }
 	drawn := app.draw_chromium_svg_run(commands, start + 1, start + 2,
-		page_x, page_y, opacity, [][12]f32{})
+		page_x, page_y, opacity, [][12]f32{}, .inline_path)
 	return if drawn == start + 2 { start + 3 } else { start }
 }
 
@@ -325,7 +325,7 @@ fn chromium_svg_layout_stroke(command &layout.PaintCommand, scale f64) layout.Pa
 }
 
 fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
-	start int, end int, page_x f32, page_y f32, opacity f64, clips [][12]f32) int {
+	start int, end int, page_x f32, page_y f32, opacity f64, clips [][12]f32, surface ChromiumSVGSurface) int {
 	$if macos {
 		if !app.ctx.native_rendering || app.page_zoom != 1 || app.document == unsafe { nil }
 			|| app.document.font_rendering_policy() != .chromium {
@@ -365,7 +365,7 @@ fn (mut app BrowserApp) draw_chromium_svg_run(commands []layout.PaintCommand,
 		rounded := if clips.len > 0 { clips.data } else { unsafe { nil } }
 		if C.native_draw_svg_path_batch(paths.data, paths.len, &identity[0], f32(viewport.x),
 			f32(viewport.y), f32(viewport.width), f32(viewport.height), page_x, page_y, 0,
-			f32(app.ctx.width), f32(app.ctx.height), rounded, clips.len) != 0 {
+			f32(app.ctx.width), f32(app.ctx.height), rounded, clips.len, int(surface)) != 0 {
 			return end
 		}
 	}
