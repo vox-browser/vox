@@ -382,13 +382,18 @@ fn chromium_single_svg_opacity_group(commands []PaintCommand, first int, end int
 	}
 	command := unsafe { &commands[first + 1] }
 	if command.kind != 'draw_svg_path' || command.svg_data == unsafe { nil }
-		|| command.color == '' || (command.stroke_color != '' && command.stroke_width > 0)
+		|| (command.stroke_color != '' && command.stroke_width > 0)
 		|| (command.opacity != 1 && f32(command.opacity) != f32(layer.opacity))
 		|| f32(command.group_opacity) != f32(layer.opacity) {
 		return false
 	}
 	data := command.svg_data
-	return data.fill_pattern == none && data.stroke_pattern == none && data.svg_gradient_data == none
+	if data.fill_pattern != none || data.stroke_pattern != none { return false }
+	if data.svg_gradient_data == none { return command.color != '' }
+	// Like a solid fill, a single gradient is one paint in the parent picture.
+	return layer.svg_graphics_opacity && command.stroke_linear_gradient() == none
+		&& command.stroke_radial_gradient() == none
+		&& (command.fill_linear_gradient() != none || command.fill_radial_gradient() != none)
 }
 
 // A sticky scroll frame exists even when its scrollport has no scroll range.

@@ -142,20 +142,25 @@ fn chromium_svg_folded_opacity(commands []layout.PaintCommand, layers []int, sta
 		&& inner.retained_svg_solid_alpha(inner.color == '') != none {
 		return none
 	}
-	if f32(inner.opacity) != f32(inner.group_opacity)
-		|| !chromium_shared_recording_clips_supported(opening) {
+	if f32(inner.opacity) != f32(inner.group_opacity) {
 		return none
 	}
 	matrix := multiply_paint_transforms(inner.transform, inner.svg_data.path_transform)
 	if matrix[0] != 1 || matrix[1] != 0 || matrix[2] != 0 || matrix[3] != 1 {
 		return none
 	}
-	if opening.clip_outs.len != 0 || opening.recording_clip != none { return none }
+	if !chromium_svg_opacity_clip_contains_fill(opening, inner) { return none }
+	return opening.visual_layer().opacity
+}
+
+fn chromium_svg_opacity_clip_contains_fill(opening &layout.PaintCommand, inner &layout.PaintCommand) bool {
+	if !chromium_shared_recording_clips_supported(opening) { return false }
+	if opening.clip_outs.len != 0 || opening.recording_clip != none { return false }
 	if opening.clip_list != unsafe { nil } {
 		for clip in opening.clip_list.items {
 			clip_matrix := normalized_paint_transform(clip.transform)
 			if clip.corner_radii != layout.BoxRadii{} || clip_matrix[1] != 0 || clip_matrix[2] != 0 {
-				return none
+				return false
 			}
 		}
 	}
@@ -164,14 +169,20 @@ fn chromium_svg_folded_opacity(commands []layout.PaintCommand, layers []int, sta
 		if !inner.has_clip || clip.x > inner.clip_x || clip.y > inner.clip_y
 			|| clip.x + clip.width < inner.clip_x + inner.clip_width
 			|| clip.y + clip.height < inner.clip_y + inner.clip_height {
-			return none
+			return false
 		}
 	}
-	return opening.visual_layer().opacity
+	return true
 }
 
 fn (mut app BrowserApp) draw_chromium_svg_opacity_group(commands []layout.PaintCommand,
 	layers []int, start int, page_x f32, page_y f32) int {
+	if start >= 0 && start + 2 < commands.len && commands[start + 1].svg_data != unsafe { nil }
+		&& commands[start + 1].svg_data.svg_gradient_data != none {
+		fill := chromium_svg_folded_fill(commands, layers, start) or { return start }
+		drawn := app.draw_chromium_svg_run([fill], 0, 1, page_x, page_y, 1)
+		return if drawn == 1 { start + 3 } else { start }
+	}
 	opacity := chromium_svg_folded_opacity(commands, layers, start) or { return start }
 	drawn := app.draw_chromium_svg_run(commands, start + 1, start + 2,
 		page_x, page_y, opacity)

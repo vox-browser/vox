@@ -1,5 +1,6 @@
 module main
 
+import html
 import layout
 import painting
 
@@ -110,4 +111,102 @@ fn test_svg_gradient_batch_keeps_stop_storage_across_multiple_descriptors() {
 	assert buffers.len == 17
 	assert voidptr(first.stops) == buffers[0].data
 	assert buffers[0][0] == 1 && buffers[0][1] == 0 && buffers[0][9] == 1
+}
+
+fn test_svg_opacity_batches_keep_shared_coverage_and_apply_alpha_once() {
+	mut document := html.parse_document('<!doctype html><style>body{margin:0}</style>
+		<svg width="18.75" height="18.75" viewBox="0 0 20 20">
+		<linearGradient id="g"><stop stop-color="gold"/><stop offset="1" stop-color="orange"/></linearGradient>
+		<path fill="black" d="M2 10L10 2L18 10L10 18Z"/>
+		<g opacity=".6"><path fill="url(#g)" fill-opacity=".5" d="M2 10L10 2L18 10L10 18Z"/></g>
+		<g opacity=".6"><path fill="black" d="M2 10L10 2L18 10L10 18Z"/>
+		<path fill="url(#g)" d="M2 10L10 2L18 10L10 18Z"/></g></svg>')
+	defer { document.finalize() }
+	document.set_font_rendering_policy(.chromium)
+	_ = layout.layout_document_typed_in_viewport(document, 300, 200)
+	commands := layout.display_list_commands(document.record_display_list() or { panic('missing SVG') })
+	plan := layout.chromium_raster_layer_plan(document, commands, 1)
+	mut groups := 0
+	for i, command in commands {
+		if command.kind != 'begin_css_effect_layer' { continue }
+		groups++
+		if groups == 1 {
+			assert plan.command_layers[i - 1] == plan.command_layers[i]
+			assert command.visual_layer().svg_graphics_opacity
+			assert chromium_svg_batch_fill_supported(&commands[i - 1], 1)
+			assert chromium_svg_batch_fill_supported(&commands[i + 1], command.visual_layer().opacity)
+			assert chromium_svg_same_fill_clip(&commands[i - 1], &commands[i + 1])
+			assert chromium_svg_opacity_clip_contains_fill(&commands[i], &commands[i + 1])
+			pair := chromium_svg_opacity_pair(commands, plan.command_layers, i - 1) or {
+				panic('expected a shared fill batch')
+			}
+			assert pair.len == 2
+			assert pair[0].svg_data.fill_opacity == 1
+			assert f32(pair[1].svg_data.fill_opacity) == f32(0.3)
+			assert pair[1].opacity == 1 && pair[1].group_opacity == 1
+			assert commands[i + 1].svg_data.fill_opacity == 0.5
+		} else {
+			assert chromium_svg_gradient_run_end(commands, plan.command_layers, i + 1) == i + 3
+			assert commands[i + 2].svg_data.fill_opacity == 1
+		}
+	}
+	assert groups == 2
+}
+
+fn test_svg_opacity_batch_requires_balanced_graphics_scope_and_matching_clips() {
+	layer := &layout.PaintVisualLayer{
+		kind: .css_effect
+		scope_id: 7
+		opacity: 0.5
+		svg_graphics_opacity: true
+	}
+	opening := layout.PaintCommand{ kind: 'begin_css_effect_layer', visual_layer_data: layer }
+	closing := layout.PaintCommand{ kind: 'end_css_effect_layer', visual_layer_data: layer }
+	base := svg_gradient_group_test_command()
+	inner := layout.PaintCommand{ ...base, opacity: 0.5, group_opacity: 0.5 }
+	layers := [1, 1, 1, 1]
+	folded := chromium_svg_folded_fill([opening, inner, closing], [1, 1, 1], 0) or {
+		panic('expected a single SVG fill')
+	}
+	assert folded.svg_data.fill_opacity == 0.5
+	assert chromium_svg_folded_fill([opening, inner, inner, closing], layers, 0) == none
+	assert chromium_svg_opacity_pair([base, opening, inner, closing], layers, 0) != none
+	assert chromium_svg_opacity_pair([base, opening, inner, closing], [0, 1, 1, 1], 0) == none
+	assert chromium_svg_gradient_run_end([opening, inner, inner, closing], layers, 1) == 3
+	assert chromium_svg_gradient_run_end([opening, inner, inner, closing], [1, 1, 1, 2], 1) == 1
+	assert chromium_svg_gradient_run_end([inner, inner], [1, 1], 0) == 0
+	for changed in [
+		layout.PaintVisualLayer{ ...*layer, scope_id: 8 },
+		layout.PaintVisualLayer{ ...*layer, svg_graphics_opacity: false },
+		layout.PaintVisualLayer{ ...*layer, blend_mode: .multiply },
+		layout.PaintVisualLayer{ ...*layer, opacity: 0.25 },
+	] {
+		other := layout.PaintCommand{ ...opening, visual_layer_data: &changed }
+		assert chromium_svg_opacity_pair([base, other, inner, closing], layers, 0) == none
+		assert chromium_svg_gradient_run_end([other, inner, inner, closing], layers, 1) == 1
+	}
+	clipped := layout.PaintCommand{ ...opening, has_clip: true, clip_width: 8, clip_height: 8 }
+	assert chromium_svg_opacity_pair([base, clipped, inner, closing], layers, 0) == none
+	first := layout.PaintCommand{
+		...base
+		has_clip: true
+		clip_width: 20
+		clip_height: 20
+		clip_list: &layout.PaintClipList{ items: [layout.PaintClip{}] }
+	}
+	second := layout.PaintCommand{
+		...inner
+		has_clip: true
+		clip_width: 20
+		clip_height: 20
+		clip_list: &layout.PaintClipList{ items: [layout.PaintClip{}] }
+	}
+	assert chromium_svg_opacity_pair([first, opening, second, closing], layers, 0) != none
+	narrow := layout.PaintCommand{ ...second, clip_width: 10 }
+	assert chromium_svg_opacity_pair([first, opening, narrow, closing], layers, 0) == none
+	translucent := layout.PaintCommand{
+		...base
+		svg_data: &layout.PaintSVGPathData{ ...base.svg_data, fill_opacity: 0.5 }
+	}
+	assert chromium_svg_gradient_run_end([translucent], [0], 0) == 1
 }
