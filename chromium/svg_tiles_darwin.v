@@ -29,7 +29,7 @@ fn svg_batch_raster_grid(current DocumentGeometryGrid, root ChromiumRasterGrid,
 // owning tile's sample grid, even when only a few pixels are transferred.
 fn draw_document_svg_tiles(pixels &u8, width i32, height i32, pitch i32, flags i32,
 	first_x int, first_y int, paths &C.VoxGraphitePath, count i32, parent &f32,
-	viewport &f32, rounded_clip &f32) i32 {
+	viewport &f32, clips [][12]f32) i32 {
 	grid := document_svg_grid
 	x0 := first_x - int(math.round(grid.origin_x))
 	y0 := first_y - int(math.round(grid.origin_y))
@@ -45,7 +45,7 @@ fn draw_document_svg_tiles(pixels &u8, width i32, height i32, pitch i32, flags i
 		matrix[2] += f32(region.x)
 		matrix[5] += f32(region.y)
 		return ggshape.draw_svg_image_region(pixels, pitch, region, flags, paths, count,
-			&matrix[0], viewport, rounded_clip)
+			&matrix[0], viewport, clips)
 	}
 	// Publish only the interior owned by each tile. Keep the original pixels
 	// for the untiled fallback if any part of the batch is unsupported.
@@ -71,7 +71,7 @@ fn draw_document_svg_tiles(pixels &u8, width i32, height i32, pitch i32, flags i
 			}
 			rows := unsafe { &result[(top - y0) * int(pitch) + (left - x0) * 4] }
 			if ggshape.draw_svg_image_region(rows, pitch, region, flags, paths, count,
-				&matrix[0], viewport, rounded_clip) == 0 {
+				&matrix[0], viewport, clips) == 0 {
 				return 0
 			}
 		}

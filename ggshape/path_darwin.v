@@ -50,16 +50,16 @@ pub const svg_direct_clip = 8
 // (or transparency), in a pass that is multisampled with
 // VOX_GRAPHITE_SVG_FORCE_MSAA. Descriptors gg.canvas cannot reproduce return
 // 0 without touching the pixels. It runs only on the main thread.
-pub fn draw_svg_image(pixels &u8, width i32, height i32, pitch i32, flags i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, rounded_clip &f32) i32 {
+pub fn draw_svg_image(pixels &u8, width i32, height i32, pitch i32, flags i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, clips [][12]f32) i32 {
 	result := draw_svg_image_pixels(pixels, width, height, pitch, flags, paths, count, parent,
-		viewport, rounded_clip)
+		viewport, clips)
 	if diagnostics {
-		eprintln('VOX_GG svg paths=${count} rounded=${int(rounded_clip != unsafe { nil })} drawn=${result}')
+		eprintln('VOX_GG svg paths=${count} rounded=${clips.len} drawn=${result}')
 	}
 	return result
 }
 
-fn draw_svg_image_pixels(pixels &u8, width i32, height i32, pitch i32, flags i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, rounded_clip &f32) i32 {
+fn draw_svg_image_pixels(pixels &u8, width i32, height i32, pitch i32, flags i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, clips [][12]f32) i32 {
 	if pixels == unsafe { nil } || paths == unsafe { nil } || parent == unsafe { nil }
 		|| viewport == unsafe { nil } || count <= 0
 		|| count > 65536 || width <= 0 || height <= 0 || pitch < width * 4
@@ -91,7 +91,7 @@ fn draw_svg_image_pixels(pixels &u8, width i32, height i32, pitch i32, flags i32
 	}
 	key.add_floats(parent, 9)
 	key.add_floats(viewport, 4)
-	key.add_floats(rounded_clip, 12)
+	key.add_floats(clips.data, clips.len * 12)
 	if key.fetch(pixels, pitch, region) { return 1 }
 	mut ctx := context() or { return 0 }
 	mut target := ctx.new_document_leaf_surface(int(width), int(height), 1) or { return 0 }
@@ -103,7 +103,7 @@ fn draw_svg_image_pixels(pixels &u8, width i32, height i32, pitch i32, flags i32
 	} else {
 		target.clear(canvas.Color4f{})
 	}
-	record_svg_image(mut target, flags, paths, count, parent, viewport, rounded_clip) or { return 0 }
+	record_svg_image(mut target, flags, paths, count, parent, viewport, clips) or { return 0 }
 	target.read_pixels(pixels, int(pitch)) or { return 0 }
 	key.store(pixels, pitch, region)
 	return 1
@@ -112,7 +112,7 @@ fn draw_svg_image_pixels(pixels &u8, width i32, height i32, pitch i32, flags i32
 // record_svg_image adds an SVG image's draws to a surface that already holds
 // its backdrop: the pass's sample count, the parent matrix, the viewport and
 // rounded clips, and each descriptor.
-fn record_svg_image(mut target canvas.GpuSurface, flags i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, rounded_clip &f32) ! {
+fn record_svg_image(mut target canvas.GpuSurface, flags i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, clips [][12]f32) ! {
 	if flags & svg_force_msaa != 0 {
 		target.draw_msaa_trigger()
 	}
@@ -124,15 +124,11 @@ fn record_svg_image(mut target canvas.GpuSurface, flags i32, paths &C.VoxGraphit
 	target.set_matrix(parent_matrix)
 	v := unsafe { [viewport[0], viewport[1], viewport[2], viewport[3]] }
 	target.clip_rect(canvas.Rect.xywh(v[0], v[1], v[2], v[3]), .intersect, flags & svg_hard_viewport == 0)!
-	layered := rounded_clip != unsafe { nil } && flags & svg_direct_clip == 0
-	if rounded_clip != unsafe { nil } {
-		mut values := [12]f32{}
-		for i in 0 .. 12 {
-			values[i] = unsafe { rounded_clip[i] }
-		}
-		target.clip_rrect(rounded_rect(values), .intersect, true)!
-		if layered { target.save_layer(none)! }
+	for clip in clips {
+		target.clip_rrect(rounded_rect(clip), .intersect, true)!
 	}
+	layered := clips.len > 0 && flags & svg_direct_clip == 0
+	if layered { target.save_layer(none)! }
 	for index in 0 .. int(count) {
 		draw_descriptor(mut target, unsafe { &paths[index] }, parent_matrix, none)!
 	}

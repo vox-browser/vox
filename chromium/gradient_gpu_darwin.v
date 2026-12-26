@@ -108,7 +108,7 @@ fn draw_document_gradient_tiles(pixels &u8, width i32, height i32, pitch i32, ba
 			if rows := leaf_tile_rows(grid, pixels, int(pitch), backdrop, x0, y0, ox, oy,
 				left, top, right, bottom) {
 				if ggshape.draw_svg_image_region(rows.pixels.data, i32(rows.pitch), rows.region, flags,
-					&draw, 1, &parent[0], &viewport[0], unsafe { nil }) != 0 {
+					&draw, 1, &parent[0], &viewport[0], [][12]f32{}) != 0 {
 					rows.publish(mut result, int(pitch), x0, y0, left, top, publish_left,
 						publish_top, publish_right, publish_bottom)
 					continue
@@ -123,7 +123,7 @@ fn draw_document_gradient_tiles(pixels &u8, width i32, height i32, pitch i32, ba
 				}
 			}
 			if ggshape.draw_svg_image(tile.data, i32(grid.width), i32(grid.height), i32(grid.width * 4),
-				flags, &draw, 1, &parent[0], &viewport[0], unsafe { nil }) == 0 {
+				flags, &draw, 1, &parent[0], &viewport[0], [][12]f32{}) == 0 {
 				return 0
 			}
 			for y in publish_top .. publish_bottom {

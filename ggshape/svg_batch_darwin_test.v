@@ -38,7 +38,7 @@ fn test_adjacent_svg_paths_share_samples_until_the_resolve() {
 	for flags in [i32(0), 1, 2, 3, 6, 7] {
 		mut pixels := []u8{len: 24 * 24 * 4, init: u8(252)}
 		for i in 0 .. 24 * 24 { pixels[i * 4 + 3] = 255 }
-		assert draw_svg_image(pixels.data, 24, 24, 24 * 4, flags, paths.data, 2, &parent[0], &viewport[0], unsafe { nil }) == 1
+		assert draw_svg_image(pixels.data, 24, 24, 24 * 4, flags, paths.data, 2, &parent[0], &viewport[0], [][12]f32{}) == 1
 		expected := if flags & 1 != 0 {
 			'bbd1707a4c42381ef8a5d2b58ac4b983edf7b5da19038031c1d61d61c588d9d4'
 		} else {
@@ -70,7 +70,7 @@ fn test_svg_batch_cache_tracks_dash_intervals_and_phase_by_value() {
 		path.dash_offset = if step == 2 { 2.0 } else { 0.0 }
 		mut pixels := []u8{len: 24 * 8 * 4}
 		assert draw_svg_image(pixels.data, 24, 8, 24 * 4, 6, &path, 1, &matrix[0],
-			&viewport[0], unsafe { nil }) == 1
+			&viewport[0], [][12]f32{}) == 1
 		for x in 0 .. 24 {
 			phase := (x + int(path.dash_offset)) % int(intervals[0] + intervals[1])
 			expected := if phase < int(intervals[0]) { u8(255) } else { u8(0) }
@@ -82,4 +82,32 @@ fn test_svg_batch_cache_tracks_dash_intervals_and_phase_by_value() {
 	path.dash_count = 2
 	path.dash_intervals = unsafe { nil }
 	assert !path_supported(&path)
+}
+
+fn test_svg_batch_intersects_and_caches_each_rounded_clip() {
+	data := [f32(0), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 24, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	matrix := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+	path := C.VoxGraphitePath{matrix: matrix, segments: data.data, segment_count: 5, alpha: 255}
+	viewport := [f32(0), 0, 24, 24]!
+	region := SurfaceRegion{surface_width: 24, surface_height: 24, width: 24, height: 24}
+	outer := [f32(0), 0, 24, 24, 12, 12, 0, 0, 0, 0, 0, 0]!
+	flags := i32(svg_force_msaa | svg_hard_viewport | svg_direct_clip)
+	for radius in [f32(12), 1, 12] {
+		// Change only the second clip's top-right corner between draws.
+		inner := [f32(0), 0, 24, 24, 0, 0, radius, radius, 0, 0, 0, 0]!
+		mut full := []u8{len: 24 * 24 * 4}
+		mut tile := []u8{len: full.len}
+		assert draw_svg_image(full.data, 24, 24, 96, flags, &path, 1, &matrix[0],
+			&viewport[0], [outer, inner]) == 1
+		assert draw_svg_image_region(tile.data, 96, region, flags, &path, 1, &matrix[0],
+			&viewport[0], [outer, inner]) == 1
+		assert full == tile
+		assert full[(24 + 1) * 4 + 3] == 0
+		assert full[(24 + 22) * 4 + 3] == if radius == 12 { u8(0) } else { u8(255) }
+		assert full[(12 * 24 + 12) * 4 + 3] == 255
+	}
 }

@@ -266,10 +266,10 @@ fn test_svg_image_regions_match_whole_tile_draws() {
 		for flags in [i32(0), 1, 1 | 2, 1 | 4, 1 | 2 | 4] {
 			mut whole := tile_backdrop()
 			assert draw_svg_image(whole.data, tile_width, tile_height, tile_width * 4, flags,
-				&path, 1, &parent[0], &viewport[0], unsafe { nil }) == 1
+				&path, 1, &parent[0], &viewport[0], [][12]f32{}) == 1
 			mut rows := leaf_rows(tile_backdrop())
 			assert draw_svg_image_region(rows.data, leaf_pitch, leaf, flags, &path, 1, &parent[0],
-				&viewport[0], unsafe { nil }) == 1
+				&viewport[0], [][12]f32{}) == 1
 			assert rows == leaf_rows(whole), 'gradient ${gradient} flags ${flags}'
 			assert rows != leaf_rows(tile_backdrop())
 			assert_padding_kept(rows)
@@ -326,7 +326,7 @@ fn test_unsupported_regions_leave_pixels_untouched() {
 		assert draw_shapes_region(rows.data, leaf_pitch, region, 1, &shape, 1) == 0
 		assert draw_path_region(rows.data, leaf_pitch, region, 1, &path, false) == 0
 		assert draw_svg_image_region(rows.data, leaf_pitch, region, 1, &path, 1, &identity[0],
-			&whole_viewport[0], unsafe { nil }) == 0
+			&whole_viewport[0], [][12]f32{}) == 0
 		assert rows == before
 	}
 	mut rows := before.clone()
@@ -544,17 +544,17 @@ fn test_cached_paths_follow_their_segment_data_not_its_address() {
 	viewport := [f32(0), 0, f32(tile_width), f32(tile_height)]!
 	mut image := leaf_rows(tile_backdrop())
 	assert draw_svg_image_region(image.data, leaf_pitch, leaf, 1 | 4, &same_path, 1, &parent[0],
-		&viewport[0], unsafe { nil }) == 1
+		&viewport[0], [][12]f32{}) == 1
 	mut image_again := leaf_rows(tile_backdrop())
 	assert draw_svg_image_region(image_again.data, leaf_pitch, leaf, 1 | 4, &same_path, 1, &parent[0],
-		&viewport[0], unsafe { nil }) == 1
+		&viewport[0], [][12]f32{}) == 1
 	assert leaf_cache_hits() == hits + 1
 	assert image_again == image
 	// A viewport that ends inside the path clips it.
 	narrower := [f32(0), 0, 30, f32(tile_height)]!
 	mut clipped := leaf_rows(tile_backdrop())
 	assert draw_svg_image_region(clipped.data, leaf_pitch, leaf, 1 | 4, &same_path, 1, &parent[0],
-		&narrower[0], unsafe { nil }) == 1
+		&narrower[0], [][12]f32{}) == 1
 	assert leaf_cache_hits() == hits + 1
 	assert clipped != image
 }
@@ -599,14 +599,14 @@ fn test_identical_whole_svg_image_draws_reuse_their_result() {
 	mut hits := leaf_cache_hits()
 	mut first := tile_backdrop()
 	assert draw_svg_image(first.data, tile_width, tile_height, tile_width * 4, flags, &path, 1,
-		&parent[0], &viewport[0], unsafe { nil }) == 1
+		&parent[0], &viewport[0], [][12]f32{}) == 1
 	assert leaf_cache_hits() == hits
 	// The same image at the same sub-pixel offset over the same backdrop.
 	copied := leaf_segments.clone()
 	same_path := leaf_path(copied)
 	mut second := tile_backdrop()
 	assert draw_svg_image(second.data, tile_width, tile_height, tile_width * 4, flags, &same_path,
-		1, &parent[0], &viewport[0], unsafe { nil }) == 1
+		1, &parent[0], &viewport[0], [][12]f32{}) == 1
 	assert leaf_cache_hits() == hits + 1
 	assert second == first
 	assert second != tile_backdrop()
@@ -615,15 +615,15 @@ fn test_identical_whole_svg_image_draws_reuse_their_result() {
 	shifted := [f32(1), 0, 0.5, 0, 1, 0.5, 0, 0, 1]!
 	mut moved := tile_backdrop()
 	assert draw_svg_image(moved.data, tile_width, tile_height, tile_width * 4, flags, &path, 1,
-		&shifted[0], &viewport[0], unsafe { nil }) == 1
+		&shifted[0], &viewport[0], [][12]f32{}) == 1
 	assert moved != first
 	mut other_backdrop := tile_backdrop()
 	other_backdrop[tile_width * 4 * 20 + 81] ^= 0x10
 	assert draw_svg_image(other_backdrop.data, tile_width, tile_height, tile_width * 4, flags, &path,
-		1, &parent[0], &viewport[0], unsafe { nil }) == 1
+		1, &parent[0], &viewport[0], [][12]f32{}) == 1
 	mut single_sampled := tile_backdrop()
 	assert draw_svg_image(single_sampled.data, tile_width, tile_height, tile_width * 4, 1 | 4, &path,
-		1, &parent[0], &viewport[0], unsafe { nil }) == 1
+		1, &parent[0], &viewport[0], [][12]f32{}) == 1
 	whole := SurfaceRegion{
 		surface_width:  tile_width
 		surface_height: tile_height
@@ -632,14 +632,14 @@ fn test_identical_whole_svg_image_draws_reuse_their_result() {
 	}
 	mut region := tile_backdrop()
 	assert draw_svg_image_region(region.data, tile_width * 4, whole, flags, &path, 1, &parent[0],
-		&viewport[0], unsafe { nil }) == 1
+		&viewport[0], [][12]f32{}) == 1
 	assert region == first
 	assert leaf_cache_hits() == hits
 	// Stored rows equal a fresh GPU draw.
 	C.vox_leaf_cache_clear()
 	mut fresh := tile_backdrop()
 	assert draw_svg_image(fresh.data, tile_width, tile_height, tile_width * 4, flags, &path, 1,
-		&parent[0], &viewport[0], unsafe { nil }) == 1
+		&parent[0], &viewport[0], [][12]f32{}) == 1
 	assert fresh == first
 }
 

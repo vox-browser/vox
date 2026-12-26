@@ -87,7 +87,7 @@ fn test_text_gradient_local_coordinates_match_the_brave_heading() {
 		mut pixels := []u8{len: 80 * 81 * 4}
 		identity := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
 		viewport := [f32(0), 0, 80, 81]!
-		assert draw_svg_image(pixels.data, 80, 81, 320, 4, &draw, 1, &identity[0], &viewport[0], unsafe { nil }) == 1
+		assert draw_svg_image(pixels.data, 80, 81, 320, 4, &draw, 1, &identity[0], &viewport[0], [][12]f32{}) == 1
 		mut different, mut checked := 0, 0
 		for y in 0 .. 79 {
 			for x in 0 .. 78 {

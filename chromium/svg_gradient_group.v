@@ -38,14 +38,13 @@ fn chromium_svg_batch_paint_supported(command &layout.PaintCommand, opacity f64)
 	} else if (command.color == '' && !gradient_fill) || data.stroke_dasharray.len != 0 {
 		return false
 	}
-	return chromium_svg_batch_clip(command) != none
+	return chromium_svg_batch_clips(command) != none
 }
 
-// The scalar viewport intersects the rectangular ancestors. The native
-// batch can also carry one rounded ancestor in the parent coordinate space.
-// An all-zero descriptor means no rounded clip, none means ordinary replay.
-fn chromium_svg_batch_clip(command &layout.PaintCommand) ?[12]f32 {
-	mut rounded := [12]f32{}
+// The viewport already intersects rectangular ancestors. Keep each distinct
+// rounded boundary in parent space, in the order it clips the path.
+fn chromium_svg_batch_clips(command &layout.PaintCommand) ?[][12]f32 {
+	mut rounded := [][12]f32{}
 	if !chromium_shared_recording_clips_supported(command) { return none }
 	if command.clip_list == unsafe { nil } { return rounded }
 	for clip in command.clip_list.items {
@@ -61,9 +60,12 @@ fn chromium_svg_batch_clip(command &layout.PaintCommand) ?[12]f32 {
 			f32(r.top_right.x * m[0]), f32(r.top_right.y * m[3]),
 			f32(r.bottom_right.x * m[0]), f32(r.bottom_right.y * m[3]),
 			f32(r.bottom_left.x * m[0]), f32(r.bottom_left.y * m[3])]!
-		if mapped[2] <= 0 || mapped[3] <= 0 || !mapped.all(math.is_finite(f64(it)))
-			|| (rounded[2] > 0 && rounded != mapped) { return none }
-		rounded = mapped
+		if mapped[2] <= 0 || mapped[3] <= 0 || !mapped.all(math.is_finite(f64(it))) {
+			return none
+		}
+		if rounded.len == 0 || rounded.last() != mapped {
+			rounded << mapped
+		}
 	}
 	return rounded
 }
@@ -80,8 +82,8 @@ fn chromium_svg_same_fill_clip(a &layout.PaintCommand, b &layout.PaintCommand) b
 	if a.has_clip != b.has_clip || a.clip_x != b.clip_x || a.clip_y != b.clip_y
 		|| a.clip_width != b.clip_width || a.clip_height != b.clip_height { return false }
 	if voidptr(a.clip_list) == voidptr(b.clip_list) { return true }
-	left := chromium_svg_batch_clip(a) or { return false }
-	right := chromium_svg_batch_clip(b) or { return false }
+	left := chromium_svg_batch_clips(a) or { return false }
+	right := chromium_svg_batch_clips(b) or { return false }
 	return left == right
 }
 
@@ -194,9 +196,8 @@ fn (mut app BrowserApp) draw_chromium_svg_fill_group(commands []layout.PaintComm
 		end := chromium_svg_fill_run_end(commands, layers, start)
 		if end == start { return start }
 		first := if commands[start].kind == 'begin_css_effect_layer' { start + 1 } else { start }
-		clip := chromium_svg_batch_clip(&commands[first]) or { return start }
-		return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1,
-			if clip[2] > 0 { &clip[0] } else { unsafe { nil } })
+		clips := chromium_svg_batch_clips(&commands[first]) or { return start }
+		return app.draw_chromium_svg_run(commands, start, end, page_x, page_y, 1, clips)
 	}
 	return start
 }

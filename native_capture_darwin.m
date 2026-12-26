@@ -1977,7 +1977,7 @@ void native_add_path_clip(const float *data, int segment_count, int even_odd,
 int native_draw_svg_path_batch(const VoxGraphitePath *paths, int count,
     const float *outer, float x, float y, float width, float height,
     float page_x, float page_y, float scroll_y, float canvas_width, float canvas_height,
-    const float *rounded_clip, int direct_clip) {
+    const float *rounded_clip, int direct_clip_count) {
     if (!paths || count <= 0 || count > 65536 || !outer || width <= 0 || height <= 0 ||
         [[NSGraphicsContext currentContext] CGContext] != native_font_compositing_context) return 0;
     extern int vox_document_paths_use_p3(VoxGraphitePath*, int);
@@ -2009,7 +2009,7 @@ int native_draw_svg_path_batch(const VoxGraphitePath *paths, int count,
     extern int vox_draw_document_svg_pixels(uint8_t*,int,int,int,int,int,int,VoxGraphitePath*,int,float*,float*,float*,int);
     int drawn=vox_draw_document_svg_pixels(pixels,w,h,w*4,backdrop,
         (int)lround((geometry[0]-page_x)*scale),(int)lround((geometry[1]-page_y+scroll_y)*scale),
-        (VoxGraphitePath*)paths,count,(float*)parent,(float*)viewport,(float*)rounded_clip,direct_clip);
+        (VoxGraphitePath*)paths,count,(float*)parent,(float*)viewport,(float*)rounded_clip,direct_clip_count);
     if(drawn)drawn=native_text_raster_finish_in_space(pixels,geometry[0],geometry[1],w,h,
         geometry[5],geometry[6],canvas_height,backdrop,p3,NO);
     free(pixels);return drawn;

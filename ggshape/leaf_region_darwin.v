@@ -166,7 +166,7 @@ pub fn draw_region(pixels &u8, pitch i32, requested SurfaceRegion, has_backgroun
 // draw_svg_image_region is draw_svg_image() restricted to one region of the
 // image's surface, like draw_path_region(). Dithered gradients keep the
 // surface's device coordinates.
-pub fn draw_svg_image_region(pixels &u8, pitch i32, region SurfaceRegion, flags i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, rounded_clip &f32) i32 {
+pub fn draw_svg_image_region(pixels &u8, pitch i32, region SurfaceRegion, flags i32, paths &C.VoxGraphitePath, count i32, parent &f32, viewport &f32, clips [][12]f32) i32 {
 	if paths == unsafe { nil } || parent == unsafe { nil } || viewport == unsafe { nil }
 		|| count <= 0 || count > 65536 || !region.holds(pixels, pitch) || C.pthread_main_np() == 0 {
 		return 0
@@ -183,7 +183,7 @@ pub fn draw_svg_image_region(pixels &u8, pitch i32, region SurfaceRegion, flags 
 	}
 	key.add_floats(parent, 9)
 	key.add_floats(viewport, 4)
-	key.add_floats(rounded_clip, 12)
+	key.add_floats(clips.data, clips.len * 12)
 	if key.fetch(pixels, pitch, region) { return 1 }
 	mut ctx := context() or { return 0 }
 	mut target := ctx.new_document_leaf_surface(region.surface_width, region.surface_height, 1) or {
@@ -199,7 +199,7 @@ pub fn draw_svg_image_region(pixels &u8, pitch i32, region SurfaceRegion, flags 
 	} else {
 		target.clear(canvas.Color4f{})
 	}
-	record_svg_image(mut target, flags, paths, count, parent, viewport, rounded_clip) or { return 0 }
+	record_svg_image(mut target, flags, paths, count, parent, viewport, clips) or { return 0 }
 	target.read_document_region(pixels, int(pitch), region.x, region.y, region.width, region.height) or {
 		return 0
 	}

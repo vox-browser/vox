@@ -602,8 +602,9 @@ fn test_svg_batch_preserves_transformed_rounded_clips_and_stops_at_different_cor
 		clip_height: 30
 		clip_list: &layout.PaintClipList{ items: [clip] }
 	}
-	descriptor := chromium_svg_batch_clip(&first) or { panic('missing rounded clip') }
-	assert descriptor == [f32(5.5), 10, 20, 36, 2.5, 6, 6, 7.5, 8, 9, 4, 3]!
+	clips := chromium_svg_batch_clips(&first) or { panic('missing rounded clip') }
+	assert clips.len == 1
+	assert clips[0] == [f32(5.5), 10, 20, 36, 2.5, 6, 6, 7.5, 8, 9, 4, 3]!
 	duplicate := layout.PaintCommand{
 		...first
 		clip_list: &layout.PaintClipList{ items: [clip, layout.PaintClip{}, clip] }
@@ -617,8 +618,17 @@ fn test_svg_batch_preserves_transformed_rounded_clips_and_stops_at_different_cor
 	changed := layout.PaintCommand{ ...first, clip_list: &layout.PaintClipList{ items: [other] } }
 	assert chromium_svg_fill_run_end([first, changed], [0, 0], 0) == 1
 	assert !chromium_svg_opacity_clip_contains_fill(&first, &changed)
+	nested := layout.PaintCommand{ ...first, clip_list: &layout.PaintClipList{ items: [clip, other] } }
+	copied := layout.PaintCommand{ ...first, clip_list: &layout.PaintClipList{ items: [clip, other, other] } }
+	stack := chromium_svg_batch_clips(&nested) or { panic('missing nested clips') }
+	assert stack.len == 2
+	assert stack[0] == clips[0]
+	assert stack[1] == [f32(5.5), 10, 20, 36, 6, 9, 0, 0, 0, 0, 0, 0]!
+	assert chromium_svg_fill_run_end([nested, copied, first], [0, 0, 0], 0) == 2
+	assert chromium_svg_opacity_clip_contains_fill(&nested, &copied)
+	assert !chromium_svg_opacity_clip_contains_fill(&nested, &first)
 	for invalid in [
-		other,
+		layout.PaintClip{ ...clip, rect: layout.LayoutRect{2, 4, 0, 12} },
 		layout.PaintClip{ ...clip, is_svg_mask: true },
 		layout.PaintClip{ ...clip, is_path: true },
 		layout.PaintClip{ ...clip, transform: [f64(1), 0.25, 0, 1, 0, 0]! },

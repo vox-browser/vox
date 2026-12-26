@@ -161,7 +161,7 @@ fn test_svg_batch_preserves_dashed_curve_samples_on_the_document_tile() {
 	viewport := [f32(680), 405, 35, 35]!
 	mut pixels := []u8{len: 40 * 40 * 4, init: 255}
 	assert draw_document_svg_tiles(pixels.data, 40, 40, 160, 7, 678, 403,
-		paths.data, 2, &parent[0], &viewport[0], unsafe { nil }) == 1
+		paths.data, 2, &parent[0], &viewport[0], [][12]f32{}) == 1
 	// Chromium's 34px viewBox stroke covers one sample at (701,434).
 	// Rendering on the cropped 40px surface instead loses that sample.
 	offset := ((434 - 403) * 40 + 701 - 678) * 4
@@ -189,7 +189,7 @@ fn test_svg_batch_crossing_tile_gutters_blends_each_pixel_once() {
 	viewport := [f32(1), 1, 10, 10]!
 	mut pixels := []u8{len: 12 * 56, init: 255}
 	assert draw_document_svg_tiles(pixels.data, 12, 12, 56, 7, 157, 257,
-		&path, 1, &parent[0], &viewport[0], unsafe { nil }) == 1
+		&path, 1, &parent[0], &viewport[0], [][12]f32{}) == 1
 	for y in 0 .. 12 {
 		for x in 0 .. 14 {
 			i := y * 56 + x * 4
@@ -217,15 +217,16 @@ fn test_inline_svg_round_clip_keeps_gradient_coverage_on_document_tile() {
 		.filter(it.kind == 'draw_svg_path')
 	assert commands.len == 1
 	assert chromium_svg_fill_run_end(commands, [0], 0) == 1
-	clip := chromium_svg_batch_clip(&commands[0]) or { panic('missing clip') }
-	assert clip[4] == 27.5
+	clips := chromium_svg_batch_clips(&commands[0]) or { panic('missing clip') }
+	assert clips.len == 1
+	assert clips[0][4] == 27.5
 	mut stops := [][]f32{}
 	path := chromium_svg_gradient_path(&commands[0], false, 1, mut stops) or { panic('missing gradient') }
 	parent := [f32(1), 0, -81, 0, 1, -531, 0, 0, 1]!
 	viewport := [f32(81), 531, 55, 55]!
 	mut pixels := []u8{len: 55 * 55 * 4, init: 255}
 	assert draw_document_svg_tiles(pixels.data, 55, 55, 220, 7 | ggshape.svg_direct_clip, 81, 531,
-		&path, 1, &parent[0], &viewport[0], &clip[0]) == 1
+		&path, 1, &parent[0], &viewport[0], clips) == 1
 	// Chromium's partially covered edge at (92,580), in BGRA order.
 	offset := ((580 - 531) * 55 + 92 - 81) * 4
 	assert pixels[offset..offset + 4] == [u8(52), 162, 219, 255]

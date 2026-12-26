@@ -80,7 +80,7 @@ fn test_rectangular_gradient_clip_keeps_brave_destination_geometry() {
 		for path in [linear, radial] {
 			draw := css_gradient_without_redundant_rect_clip(&path)
 			assert draw.has_clip == 0
-			assert draw_svg_image(pixels.data, 1024, 256, 4096, 7, &draw, 1, &identity[0], &viewport[0], unsafe { nil }) == 1
+			assert draw_svg_image(pixels.data, 1024, 256, 4096, 7, &draw, 1, &identity[0], &viewport[0], [][12]f32{}) == 1
 		}
 		mut count := 0
 		for y in 1 .. if origin == 384 { 255 } else { 130 } {

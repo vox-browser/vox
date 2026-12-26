@@ -107,7 +107,7 @@ fn test_non_scaling_strokes_match_graphite_with_clips_and_svg_parents() {
 			assert sha256.sum(actual).hex() == expected_hashes[receipt]
 			receipt++
 			for layer in [false, true] {
-				clip := if layer { unsafe { &rounded[0] } } else { unsafe { &f32(nil) } }
+				clip := if layer { [rounded] } else { [][12]f32{} }
 				actual = non_scaling_test_pixels()
 				assert draw_svg_image(actual.data, 48, 32, 51 * 4, background, &path, 1, &parent[0], &viewport[0], clip) == 1, 'matrix=${matrix} background=${background} layer=${layer}'
 				assert sha256.sum(actual).hex() == expected_hashes[receipt]
@@ -143,6 +143,6 @@ fn test_non_scaling_svg_decline_preserves_the_whole_target() {
 	parent := [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
 	viewport := [f32(0), 0, 48, 32]!
 	mut pixels := non_scaling_test_pixels()
-	assert draw_svg_image(pixels.data, 48, 32, 51 * 4, 1, paths.data, 2, &parent[0], &viewport[0], unsafe { nil }) == 0
+	assert draw_svg_image(pixels.data, 48, 32, 51 * 4, 1, paths.data, 2, &parent[0], &viewport[0], [][12]f32{}) == 0
 	assert pixels == non_scaling_test_pixels()
 }
