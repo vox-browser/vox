@@ -15338,12 +15338,16 @@ fn (mut parser Parser) parse_linear_gradient_side_or_corner(mut tokens Component
 	}
 	first_ident := first.token().ident().to_lower()
 	mut second_ident := ''
-	mut working_copy := tokens
-	working_copy.consume_whitespace()
-	if second := working_copy.consume() {
+	tokens.consume_whitespace()
+	// A side can be followed by an interpolation method ("to top in oklab").
+	// Only consume another side here, leaving "in" for the caller.
+	if second := tokens.peek() {
 		if second.is(.ident) {
-			second_ident = second.token().ident().to_lower()
-			tokens = working_copy
+			candidate := second.token().ident().to_lower()
+			if candidate in ['top', 'bottom', 'left', 'right'] {
+				second_ident = candidate
+				tokens.consume()
+			}
 		}
 	}
 	if second_ident.len == 0 {

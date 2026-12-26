@@ -97,6 +97,26 @@ fn test_gradient_rectangular_color_spaces_round_trip_srgb_endpoints() {
 	}
 }
 
+fn test_linear_gradient_interpolation_after_side_or_corner() {
+	source := 'linear-gradient(to top in oklab, #fff 52%, color-mix(in oklab, #fff 45%, transparent) 84%, color-mix(in oklab, #fff 0%, transparent) 100%)'
+	value := parse_css_value_logic(.background_image, source) or { panic('gradient after a single side did not parse') }
+	gradient := gradient_test_single_image(value).as_linear_gradient() or { panic('not a gradient') }
+	assert gradient.direction_[0] == LinearGradientDirection(LinearGradientSideOrCorner.top)
+	assert gradient.color_interpolation_method_ != none
+	assert gradient.interpolation_method() == ColorInterpolationMethod(RectangularColorSpace.oklab)
+	assert gradient.color_stop_list_.len == 3
+
+	corner_value := parse_css_value_logic(.background_image, 'linear-gradient(to right top in srgb, red, blue)') or {
+		panic('gradient after a corner did not parse')
+	}
+	corner := gradient_test_single_image(corner_value).as_linear_gradient() or { panic('not a gradient') }
+	assert corner.direction_[0] == LinearGradientDirection(LinearGradientSideOrCorner.top_right)
+	assert corner.interpolation_method() == ColorInterpolationMethod(RectangularColorSpace.srgb)
+	for invalid in ['to top bottom', 'to left left', 'to top unknown', 'to top in unknown'] {
+		assert parse_css_value_logic(.background_image, 'linear-gradient(${invalid}, red, blue)') == none
+	}
+}
+
 fn test_gradient_parsers_retain_interpolation_methods_and_upstream_stop_shapes() {
 	linear_value := parse_css_value_logic(.background_image, 'linear-gradient(30deg in srgb-linear, red 10% 20%, 35%, blue)') or {
 		panic('linear interpolation method did not parse')
